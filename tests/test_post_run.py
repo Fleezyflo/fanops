@@ -1011,3 +1011,9 @@ def test_finalize_does_not_downgrade_a_mid_network_park_to_failed(tmp_path, monk
     p = Ledger.load(cfg).posts["p1"]
     assert p.state is PostState.needs_reconcile
     assert p.model_dump() == landed
+
+
+def test_publish_run_drops_private_destination_predicate():
+    """Destination liveness lives on Accounts; the publish module must not keep a private copy."""
+    import fanops.post.run as publish_run
+    assert not hasattr(publish_run, "_non_active" + "_row")

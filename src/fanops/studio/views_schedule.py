@@ -182,8 +182,7 @@ def schedule_rows(led: Ledger, cfg: Config, *, now: datetime,
             row.ready, row.ready_reason = publish_readiness(led, p, cfg)
             row.why_suggested = explain_suggested_time(cfg, row)
         if p.state is PostState.queued:
-            from fanops.post.run import _non_active_row
-            if _non_active_row(accts, p.account) is not None:
+            if accts.non_active_row(p.account) is not None:
                 row.blocked_reason = "account not active — activate in Go Live"
         rows.append(row)
 

@@ -17,7 +17,7 @@
     "fanops.accounts": [
       {
         "call": "Ledger.transaction",
-        "line": 570
+        "line": 583
       }
     ],
     "fanops.canary": [
@@ -161,23 +161,23 @@
       },
       {
         "call": "Ledger.transaction",
-        "line": 222
+        "line": 206
       },
       {
         "call": "Ledger.transaction",
-        "line": 253
+        "line": 237
       },
       {
         "call": "Ledger.transaction",
-        "line": 399
+        "line": 382
       },
       {
         "call": "Ledger.transaction",
-        "line": 443
+        "line": 426
       },
       {
         "call": "Ledger.transaction",
-        "line": 478
+        "line": 461
       }
     ],
     "fanops.recaption": [
@@ -241,27 +241,27 @@
     "fanops.studio.actions_approve": [
       {
         "call": "Ledger.transaction",
-        "line": 72
+        "line": 71
       },
       {
         "call": "Ledger.transaction",
-        "line": 143
+        "line": 142
       },
       {
         "call": "Ledger.transaction",
-        "line": 163
+        "line": 162
       },
       {
         "call": "Ledger.transaction",
-        "line": 181
+        "line": 180
       },
       {
         "call": "Ledger.transaction",
-        "line": 216
+        "line": 215
       },
       {
         "call": "Ledger.transaction",
-        "line": 371
+        "line": 370
       }
     ],
     "fanops.studio.actions_casting": [
