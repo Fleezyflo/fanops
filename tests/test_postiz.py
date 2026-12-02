@@ -272,6 +272,22 @@ def test_publish_network_error_parks_needs_reconcile_no_repost(tmp_path, monkeyp
     assert led.posts["p1"].state is PostState.needs_reconcile
 
 
+def test_publish_ambiguous_transport_redacts_api_key(tmp_path, monkeypatch, mocker):
+    import requests as _rq
+    _cfg(tmp_path, monkeypatch)
+    monkeypatch.setenv("POSTIZ_API_KEY", "SUPERSECRETKEY")
+    cfg = Config(root=tmp_path)
+    led = _led(cfg, _post())
+    _capture(mocker)
+    mocker.patch("fanops.post.postiz.requests.post",
+                 side_effect=_rq.exceptions.ConnectionError("dropped SUPERSECRETKEY"))
+    led = PostizPoster(cfg).publish(led, "p1")
+    reason = led.posts["p1"].error_reason or ""
+    assert led.posts["p1"].state is PostState.needs_reconcile
+    assert "SUPERSECRETKEY" not in reason
+    assert "***" in reason
+
+
 def test_publish_pre_post_dedup_adopts_without_post(tmp_path, monkeypatch, mocker):
     cfg = _cfg(tmp_path, monkeypatch); led = _led(cfg, _post())
     post_mock = mocker.patch("fanops.post.postiz.requests.post")

@@ -633,9 +633,11 @@ class PostizPoster:
             if _is_never_sent_transport(exc):
                 raise
             # Body may have landed on Postiz (the response, not the request, was lost) — ambiguous,
-            # park for reconcile, never re-POST into a possible second live post.
+            # park for reconcile, never re-POST into a possible second live post. The exception text
+            # can echo the API key; same redact as _publish_one before it is stored.
+            red = redact(str(exc), self.cfg.postiz_api_key, self.cfg.zernio_api_key)
             led.set_post_state(post_id, PostState.needs_reconcile,
-                               error_reason=f"postiz network error, may be live: {str(exc)[:160]}")
+                               error_reason=f"postiz network error, may be live: {red}")
             return led
         if resp.status_code in (200, 201):
             body = None
