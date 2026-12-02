@@ -3,6 +3,7 @@ chain as far as it can and PAUSES at each agent gate (moments, captions). EVERY 
 call is wrapped so one bad source/moment/clip goes to `error` and is skipped — it never wedges
 the whole pass (FIX F03). Returns counts + awaiting{moments,captions}."""
 from __future__ import annotations
+from pathlib import Path
 from typing import Optional, TypedDict
 from datetime import datetime, timezone
 from fanops.config import Config
@@ -82,7 +83,8 @@ def resume_source(led: Ledger, source_id: str, *, from_stage: str = "auto", forc
                   cfg: Config | None = None) -> bool:
     """Transition an errored/empty source back into the pipeline. Returns True iff a transition was
     applied. Caller owns the ledger transaction. `from_stage`: 'auto' (default) preserves a good
-    transcript; 'catalogued' forces a full re-transcribe; 'transcribed' forces resume-at-signals.
+    transcript; 'catalogued' forces a full re-transcribe and drops the transcript sidecar so the
+    next pass cannot adopt it; 'transcribed' forces resume-at-signals.
     `force` + `from_stage='catalogued'` is the T0 reset recipe (purge caches, discard gates, rewind)."""
     s = led.sources.get(source_id)
     if s is None:
@@ -101,6 +103,13 @@ def resume_source(led: Ledger, source_id: str, *, from_stage: str = "auto", forc
         led.set_source_state(source_id, SourceState.transcribed, error_reason=None)
     else:
         s.meta["transcribed"] = False
+        # Clearing the flag is not a re-transcribe: transcribe_source adopts {stem}.json when it exists.
+        if from_stage == "catalogued" and cfg is not None and s.source_path:
+            sidecar = cfg.agent_io / "transcripts" / f"{Path(s.source_path).stem}.json"
+            try:
+                sidecar.unlink()
+            except FileNotFoundError:
+                pass
         led.set_source_state(source_id, SourceState.catalogued, error_reason=None)  # full retry: re-transcribe from the top
     return True
 
