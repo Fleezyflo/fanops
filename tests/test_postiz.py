@@ -908,6 +908,8 @@ def test_media_cache_hit_zernio_temp_not_reused():
     assert _media_cache_hit(
         "https://storage.zernio.com/temp/1752_abc_v.mp4?X-Amz-Algorithm=AWS4-HMAC-SHA256", "zernio") is False
     assert _media_cache_hit("https://media.zernio.com/m/1752_abc_v.mp4", "zernio") is True
+    assert _media_cache_hit(
+        "https://media.zernio.com/m/1752_abc_v.mp4?X-Amz-Signature=abc", "zernio") is False
 
 
 def test_ensure_clip_media_does_not_persist_zernio_temp(tmp_path, monkeypatch, mocker):
@@ -929,6 +931,28 @@ def test_ensure_clip_media_does_not_persist_zernio_temp(tmp_path, monkeypatch, m
     mocker.patch("requests.put", return_value=_R(200, {}))
     u = ensure_clip_media(led, cfg, "clip_1", backend="zernio")
     assert u == temp
+    assert led.clips["clip_1"].media_url is None
+
+
+def test_ensure_clip_media_does_not_persist_zernio_signed_url(tmp_path, monkeypatch, mocker):
+    from fanops.models import Clip, ClipState
+    from fanops.ledger import Ledger
+    from fanops.post.media import ensure_clip_media
+    monkeypatch.setenv("FANOPS_POSTER", "zernio")
+    cfg = _cfg(tmp_path, monkeypatch)
+    led = Ledger.load(cfg)
+    f = cfg.clips / "clip_1.mp4"; f.parent.mkdir(parents=True, exist_ok=True); f.write_bytes(b"V")
+    led.add_clip(Clip(id="clip_1", parent_id="m", path=str(f), state=ClipState.queued))
+    signed = "https://media.zernio.com/m/1752_abc_v.mp4?X-Amz-Signature=abc"
+    monkeypatch.setenv("ZERNIO_API_KEY", "sk_test")
+    def _zpost(url, **kw):
+        if "/media/presign" in str(url):
+            return _R(200, {"uploadUrl": "https://signed.example/u", "publicUrl": signed})
+        raise AssertionError(url)
+    mocker.patch("requests.post", side_effect=_zpost)
+    mocker.patch("requests.put", return_value=_R(200, {}))
+    u = ensure_clip_media(led, cfg, "clip_1", backend="zernio")
+    assert u == signed
     assert led.clips["clip_1"].media_url is None
 
 
