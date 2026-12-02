@@ -210,7 +210,8 @@ def approve_with_hook(cfg: Config, clip_id: str, *, now: Optional[datetime] = No
     removed = (m0.hook_removed if m0 is not None else None)
     if removed and not _warm_hooked_render(cfg, c0.parent_id, c0.aspect, removed):
         return ActionResult(ok=False, error="couldn't pre-render the hooked clip off the lock — retry approve")
-    approved = 0; cut_over_cap = 0
+    approved = 0; cut_over_cap = 0; skipped_not_active = 0
+    not_active_seen: set[str] = set()
     try:
         with Ledger.transaction(cfg) as led:
             clip = led.clips.get(clip_id)
@@ -223,11 +224,23 @@ def approve_with_hook(cfg: Config, clip_id: str, *, now: Optional[datetime] = No
             # `is_suppressed(clip)` guard three lines up already proved this lineage live, so `can_promote`
             # admits every awaiting post under it — but the predicate now has ONE author.
             ids = [p.id for p in led.review_posts() if p.parent_id == clip_id]
+            # Same non-active skip as _approve_ids_with_render, before the cap stamp and the hook restore.
+            accounts = Accounts.load(cfg)
+            eligible: list[str] = []
+            for pid in ids:
+                post = led.posts[pid]
+                row = accounts.non_active_row(post.account)
+                if row is not None:
+                    skipped_not_active += 1
+                    not_active_seen.add(row.status.value)
+                    get_logger(cfg)("approve", pid, "skipped_not_active", account=post.account, status=row.status.value)
+                    continue
+                eligible.append(pid)
             # The SAME cap the bulk engine enforces, from the SAME owner — a per-POST verdict, because one
             # clip's surfaces can straddle two platform ceilings. Asked BEFORE the restore so a fully-dropped
             # clip neither re-cuts nor spends its `hook_removed`, and counted so the refusal reaches the operator.
-            admitted = [pid for pid in ids if _over_cap_refusal(cfg, led, led.posts[pid]) is None]
-            cut_over_cap = len(ids) - len(admitted)
+            admitted = [pid for pid in eligible if _over_cap_refusal(cfg, led, led.posts[pid]) is None]
+            cut_over_cap = len(eligible) - len(admitted)
             mom = led.moments.get(clip.parent_id)
             restored = (mom.hook_removed if mom is not None else None)
             if admitted and restored:
@@ -243,15 +256,22 @@ def approve_with_hook(cfg: Config, clip_id: str, *, now: Optional[datetime] = No
                 led.set_clip_state(clip_id, orig.state)
             batch_posts = [led.posts[pid] for pid in admitted if pid in led.posts]
             sched = suggest_times_for_batch(cfg, batch_posts, now=now)
+            approved_ids: list[str] = []
             for pid in admitted:
                 sugg = sched.get(pid)
                 led.approve_post(pid, now_iso=now_iso, suggested_iso=sugg)
                 approved += 1
+                approved_ids.append(pid)
+            # approve_post keeps still-future mint times, so identical futures lockstep. Same respread
+            # as the bulk engine: rewrite each approved account's full queued set inside this transaction.
+            for handle in sorted({led.posts[i].account for i in approved_ids if i in led.posts}):
+                _apply_schedule_for_account(led, cfg, handle, now=now)
     except Exception as exc:
         get_logger(cfg)("approve_with_hook", clip_id, "approve_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"approve-with-hook failed: {str(exc)[:160]}")
     return ActionResult(ok=True, detail={"approved": approved, "clip_id": clip_id, "hook": bool(removed),
-                                         "cut_over_cap": cut_over_cap})
+                                         "cut_over_cap": cut_over_cap, "skipped_not_active": skipped_not_active,
+                                         "not_active_status": ", ".join(sorted(not_active_seen))})
 
 def _approve_matching(cfg: Config, pred=None, *, pred_for=None, now: Optional[datetime] = None,
                       detail: Optional[dict] = None) -> ActionResult:
