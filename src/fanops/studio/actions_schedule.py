@@ -8,7 +8,7 @@ from fanops.ledger import Ledger
 from fanops.models import PostState
 from fanops.audit import write_audit
 from fanops.log import get_logger
-from fanops.timeutil import parse_iso, iso_z
+from fanops.timeutil import parse_iso, iso_z, is_scheduled_due
 from fanops.studio.views import _imminent
 from fanops.studio.actions_common import ActionResult, _now
 from fanops.studio.actions_edit import _guard_editable_post
@@ -253,6 +253,36 @@ def randomize_account_schedule(cfg: Config, handle: str, *, days: int = 7, sourc
     return ActionResult(ok=True, detail={"rescheduled": moved, "handle": handle, "source_id": source_id})
 
 
+def _due_bucket_health(cfg: Config, *, handle: Optional[str], batch: Optional[str],
+                       now: datetime) -> Optional[str]:
+    """Probe each live backend this bucket would submit to. publish_now passes its post into
+    `_studio_publish_guard`; this bucket used to call the guard with no post, so the probe never ran."""
+    from fanops.accounts import Accounts
+    from fanops.post.run import _post_provider
+    from fanops.studio.actions_publish import _studio_publish_guard
+    led = Ledger.load(cfg)
+    accounts = Accounts.load(cfg)
+    seen: set[str] = set()
+    for post in led.posts.values():
+        if post.state is not PostState.queued:
+            continue
+        if handle and post.account != handle:
+            continue
+        if batch and post.batch_id != batch:
+            continue
+        if not is_scheduled_due(post, now):
+            continue
+        if accounts.non_active_row(post.account) is not None:
+            continue
+        prov = _post_provider(cfg, accounts, post)
+        if prov not in ("postiz", "zernio") or prov in seen:
+            continue
+        seen.add(prov)
+        if err := _studio_publish_guard(cfg, post):
+            return err
+    return None
+
+
 def publish_due_bucket(cfg: Config, *, handle: Optional[str] = None, batch: Optional[str] = None,
                        confirmed: bool = True, now: Optional[datetime] = None) -> ActionResult:
     """Publish every DUE queued post in scope (Schedule 'Publish all due'). LIVE requires confirm + shows rate."""
@@ -260,7 +290,8 @@ def publish_due_bucket(cfg: Config, *, handle: Optional[str] = None, batch: Opti
     from fanops.post.run import publish_due
     from fanops.studio.actions_publish import _studio_publish_guard
     from fanops.studio.views_results import due_publish_plan
-    plan = due_publish_plan(cfg, handle=handle, batch=batch, now=_now(now))
+    tick = _now(now)
+    plan = due_publish_plan(cfg, handle=handle, batch=batch, now=tick)
     if plan.due == 0:
         return ActionResult(ok=True, detail={"due": 0, "published": 0, "plan": plan.__dict__})
     if (err := _studio_publish_guard(cfg)):
@@ -270,8 +301,10 @@ def publish_due_bucket(cfg: Config, *, handle: Optional[str] = None, batch: Opti
         rate = f"~{plan.rate_per_min}/min Postiz cap" if plan.rate_per_min else "live backends"
         return ActionResult(ok=False, error=(f"LIVE: Publish all due ships {plan.due} post(s) ({rate}{tail}) — "
                             "tick the confirm box, then click again."))
+    if (err := _due_bucket_health(cfg, handle=handle, batch=batch, now=tick)):
+        return ActionResult(ok=False, error=err)
     try:
-        summary = publish_due(cfg, now=iso_z(_now(now)), account=handle, batch_id=batch)
+        summary = publish_due(cfg, now=iso_z(tick), account=handle, batch_id=batch)
     except AuthError as exc:
         key = Config.auth_key_name_from_error(exc)
         return ActionResult(ok=False, error=f"FATAL auth failure — check {key}: {str(exc)[:160]}")
