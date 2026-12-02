@@ -3,7 +3,9 @@ set -euo pipefail
 # check-locks.sh — CI drift guard (MOL-195 / CI-15). Fails a PR that changes pyproject.toml dependencies
 # without regenerating the hashed locks (requirements/ci-*.txt). Cheap: a git-diff check, no dep resolution.
 # Only what a lock is built from counts: the base dependencies plus the extras each lock's own pip-compile
-# header names. A change to an extra no lock is built from ([asr] is nightly-only, MOL-197) has no lock to
+# header names. Every lock whose header names a changed extra must be in the diff — regenerating one
+# lock does not cover another lock that compiles the same extra. Base dependencies are in every lock.
+# A change to an extra no lock is built from ([asr] is nightly-only, MOL-197) has no lock to
 # regenerate, so it passes. A lock with no readable header, or built with --all-extras, makes every extra count.
 #
 # Usage: check-locks.sh <base-ref>   (e.g. origin/main, or the PR base sha)
@@ -52,16 +54,20 @@ def dep_view(text: str, locked) -> dict:
                        if locked is None or norm(k) in locked}}
 
 base, lock_paths = sys.argv[1], sys.argv[2:]
-per_lock = [lock_extras(p) for p in lock_paths]
-locked = None if None in per_lock else set().union(*per_lock)
+per_lock = [(p, lock_extras(p)) for p in lock_paths]
 old = subprocess.run(["git", "show", f"{base}:pyproject.toml"], capture_output=True, text=True)
-if old.returncode != 0:            # base tree unreadable -> FAIL CLOSED and demand the locks
-    print("pyproject.toml at base unreadable — cannot prove dependencies unchanged")
+if old.returncode != 0:            # base tree unreadable -> FAIL CLOSED and demand every lock
+    print("pyproject.toml at base unreadable — cannot prove dependencies unchanged", file=sys.stderr)
+    for path, _extras in per_lock:
+        print(path)
     raise SystemExit(0)
 with open("pyproject.toml", encoding="utf-8") as fh:
     new_text = fh.read()
-if dep_view(old.stdout, locked) != dep_view(new_text, locked):
-    print("pyproject.toml [project] dependencies / optional-dependencies differ from base")
+# One comparison per lock, against the header on that lock. Print each path whose compiled
+# set moved. The shell requires every printed path; a sibling lock does not satisfy this one.
+for path, extras in per_lock:
+    if dep_view(old.stdout, extras) != dep_view(new_text, extras):
+        print(path)
 PY
 )" || py_status=$?
 if [[ "$py_status" -ne 0 ]]; then
@@ -74,12 +80,25 @@ if [[ -z "$pyproj_dep_change" ]]; then
   exit 0
 fi
 
-locks_changed="$(changed "${locks[@]}")"
-if [[ -n "$locks_changed" ]]; then
+# The comparison prints one required lock path per line. Every lock whose header compiles a
+# changed extra (base dependencies are in every lock) must be in the diff.
+missing=()
+while IFS= read -r lock; do
+  [[ -z "$lock" ]] && continue
+  if [[ -z "$(changed "$lock")" ]]; then
+    missing+=("$lock")
+  fi
+done <<< "$pyproj_dep_change"
+
+if [[ ${#missing[@]} -eq 0 ]]; then
   echo "[check-locks] pyproject deps changed AND locks regenerated — OK."
   exit 0
 fi
 
 echo "[check-locks] REFUSED: pyproject.toml dependencies changed but requirements/ci-*.txt were NOT regenerated." >&2
+echo "[check-locks] Every lock that compiles a changed dependency must be in the diff. Missing:" >&2
+for lock in "${missing[@]}"; do
+  echo "[check-locks]   $lock" >&2
+done
 echo "[check-locks] Run ./scripts/lock-deps.sh (linux/py3.12) and commit the updated locks." >&2
 exit 1
