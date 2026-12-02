@@ -77,6 +77,14 @@ def test_classify_spares_lift_degraded_bottom_post(tmp_path):
     r = classify_outcomes(led)
     assert r["losers"] == []                        # degraded bottom post spared from autonomous retire()
 
+def test_classify_excludes_lift_degraded_from_winners(tmp_path):
+    led = Ledger.load(Config(root=tmp_path))
+    _pool(led, _LIVE_SHAPE, degraded={"t1"})
+    r = classify_outcomes(led, winner_pct=0.3, retire_pct=0.2, lift_floor=20.0)
+    assert "t1" not in r["winners"] and "t2" in r["winners"]
+    surf = classify_outcomes(led, winner_pct=0.3, retire_pct=0.2, lift_floor=20.0, per_surface=True)
+    assert "t1" not in surf["winners"]
+
 def test_classify_retires_non_degraded_bottom_post(tmp_path):
     led = Ledger.load(Config(root=tmp_path))
     _pool(led, _LIVE_SHAPE)
