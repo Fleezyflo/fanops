@@ -240,6 +240,13 @@ def _publish_one(cfg: Config, post_id: str, backend: str, *, accounts: "Accounts
             return None                                # lost the race / not eligible — no-op (F11)
         if due_cutoff is not None and not is_scheduled_due(post, due_cutoff):   # M08: re-check dueness under lock
             return None
+        # publish_due drops these before the claim. publish_post / Publish now pass accounts and
+        # do not, so the claim itself must refuse a row Ledger.can_promote rejects. Leave it queued.
+        # accounts is None only for the direct test callers that exercise the network path (same
+        # carve-out as the live-ready guard below); those fixtures are not a publish-now claim.
+        if accounts is not None and not led.can_promote(post):
+            get_logger(cfg)("publish", post_id, "skipped_retired_lineage", account=post.account)
+            return None
         # F6-I / MOL-980: a row that exists and is not active must never enter submitting. Missing row
         # does NOT apply this guard (empty-registry / unknown-handle parity). accounts is None skips
         # the check (internal test callers that exercise the network path).
