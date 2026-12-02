@@ -110,7 +110,6 @@ class PostizMetricsClient:
                 get_logger(self.cfg)("postiz_metrics", str(sid), "fetch_failed", err=str(e)[:120])
                 if isinstance(e, (requests.ConnectionError, requests.Timeout)):
                     get_logger(self.cfg)("postiz_metrics", str(sid), "vendor_unreachable")
-                    break
                 continue
             rows.append({"postSubmissionId": sid, "metrics": metrics, "_raw_labels": labels})
         return rows

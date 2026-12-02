@@ -361,20 +361,24 @@ def test_postiz_banner_docker_timeout_not_mastra(tmp_path, monkeypatch):
     assert "POSTIZ_OPS.md" not in hint
 
 
-def test_postiz_metrics_connection_error_stops_remaining_ids(tmp_path, monkeypatch, mocker):
+@pytest.mark.parametrize("transport_error", ["connection", "timeout"])
+def test_postiz_metrics_transport_error_returns_later_ids(tmp_path, monkeypatch, mocker, transport_error):
     import requests as _rq
     from fanops.post.metrics import PostizMetricsClient
     cfg = _clean(monkeypatch, tmp_path)
     monkeypatch.setenv("POSTIZ_URL", "https://postiz.example.com")
     monkeypatch.setenv("POSTIZ_API_KEY", "pk")
-    seen = []
+    boom = _rq.ConnectionError if transport_error == "connection" else _rq.Timeout
+    good = [{"label": "Likes", "data": [{"total": "4", "date": "2026-06-12"}]}]
     def _get(url, **kw):
-        seen.append(url)
-        raise _rq.ConnectionError("down")
+        if str(url).endswith("/a"):
+            raise boom("down")
+        return _R(200, good)
     mocker.patch("fanops.post.metrics.postiz_read.requests.get", side_effect=_get)
     rows = PostizMetricsClient(cfg, submission_ids=["a", "b"]).list_posts()
-    assert rows == []
-    assert len(seen) == 1
+    by_sid = {r["postSubmissionId"]: r for r in rows}
+    assert "a" not in by_sid
+    assert by_sid["b"]["metrics"] == {"likes": 4.0}
 
 
 def test_postiz_banner_unknown_on_stale_snapshot(tmp_path, monkeypatch):
