@@ -1,12 +1,13 @@
 # tests/test_check_locks.py — CI-UNIT-LOCKDRIFT negative controls for scripts/check-locks.sh.
 #
-# The guard refuses a PR that changes pyproject.toml dependencies without regenerating the hashed
-# locks. It counts only what a lock is built from: the base dependencies plus the extras each lock's
-# own pip-compile header names. [asr] is on no lock's header (nightly-only, MOL-197), so a change to it
-# has nothing to regenerate and must pass. Before that fix the guard compared every extra and refused
-# an [asr] change that no relock could satisfy. A crash of the embedded interpreter is a refusal too:
-# `|| true` used to read that crash's empty stdout as OK. Each test drives the real script in a temp
-# git repo: a base commit, a PR commit on top of it, then the guard against the base.
+# The guard refuses a PR that changes pyproject.toml dependencies without regenerating every hashed
+# lock whose pip-compile header includes a changed extra. One regenerated lock does not cover a
+# sibling that compiles the same extra. It counts only what a lock is built from: the base dependencies
+# plus the extras each lock's own header names. [asr] is on no lock's header (nightly-only, MOL-197),
+# so a change to it has nothing to regenerate and must pass. Before that fix the guard compared every
+# extra and refused an [asr] change that no relock could satisfy. A crash of the embedded interpreter
+# is a refusal too: `|| true` used to read that crash's empty stdout as OK. Each test drives the real
+# script in a temp git repo: a base commit, a PR commit on top of it, then the guard against the base.
 from __future__ import annotations
 
 import os
@@ -15,8 +16,12 @@ import sys
 from pathlib import Path
 
 _SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "check-locks.sh"
-# The two locks the guard reads, each with the header pip-compile writes (see scripts/lock-deps.sh).
-_LOCK_EXTRAS = {"ci-unit.txt": "--extra=dev --extra=studio", "ci-e2e.txt": "--extra=dev --extra=transcribe"}
+# Header flags as pip-compile writes them on requirements/ci-*.txt. Same extras as scripts/lock-deps.sh:
+# unit compiles dev, framing, igscrape, studio; e2e compiles compose, dev, framing, studio, transcribe.
+_LOCK_EXTRAS = {
+    "ci-unit.txt": "--extra=dev --extra=framing --extra=igscrape --extra=studio",
+    "ci-e2e.txt": "--extra=compose --extra=dev --extra=framing --extra=studio --extra=transcribe",
+}
 _PYPROJECT = """\
 [project]
 name = "demo"
@@ -26,7 +31,10 @@ dependencies = ["requests>=2.31"]
 [project.optional-dependencies]
 dev = ["pytest>=8.0"]
 studio = ["flask>=3.0"]
+framing = ["opencv-python-headless>=4.9"]
+igscrape = ["instagrapi>=2.18.12"]
 transcribe = ["openai-whisper>=20231117"]
+compose = ["moviepy>=2.0"]
 asr = ["demucs>=4.0", "faster-whisper>=1.0"]
 """
 # No inherited GIT_* (a GIT_DIR would aim these commits at the real repo); python3 is this interpreter.
@@ -42,8 +50,12 @@ def _git(repo: Path, *args: str) -> str:
 
 def _guard_on_pr(
     repo: Path, old: str, new: str, *, guard_env: dict[str, str] | None = None,
+    touch: tuple[str, ...] = (),
 ) -> subprocess.CompletedProcess:
-    """Commit pyproject + both locks as the base, commit `old` -> `new` as the PR, run the guard on it."""
+    """Commit pyproject + both locks as the base, commit `old` -> `new` as the PR, run the guard on it.
+
+    `touch` names lock files the PR commit also rewrites (a partial relock).
+    """
     (repo / "requirements").mkdir()
     for name, extras in _LOCK_EXTRAS.items():
         (repo / "requirements" / name).write_text(
@@ -57,6 +69,9 @@ def _guard_on_pr(
     base = _git(repo, "rev-parse", "HEAD")
     assert old in _PYPROJECT, old
     (repo / "pyproject.toml").write_text(_PYPROJECT.replace(old, new), encoding="utf-8")
+    for name in touch:
+        lock = repo / "requirements" / name
+        lock.write_text(lock.read_text(encoding="utf-8") + "# relocked\n", encoding="utf-8")
     _git(repo, "commit", "-q", "-am", "pr")
     return subprocess.run(
         ["bash", str(_SCRIPT), base], cwd=repo, env=guard_env or _ENV, capture_output=True, text=True)
@@ -77,6 +92,26 @@ def test_unlocked_extra_change_passes(tmp_path):
     r = _guard_on_pr(tmp_path, 'asr = ["demucs>=4.0", "faster-whisper>=1.0"]',
                      'asr = ["demucs>=4.0", "faster-whisper>=1.0", "av<19"]')
     assert r.returncode == 0 and "OK" in r.stdout, r.stdout + r.stderr
+
+
+def test_shared_extra_with_only_unit_lock_is_refused(tmp_path):
+    # framing is on both headers. Refreshing only ci-unit.txt leaves the e2e lock stale.
+    r = _guard_on_pr(
+        tmp_path, 'framing = ["opencv-python-headless>=4.9"]',
+        'framing = ["opencv-python-headless>=4.9", "numpy>=2.0"]',
+        touch=("ci-unit.txt",))
+    assert r.returncode == 1 and "REFUSED" in r.stderr and "requirements/ci-e2e.txt" in r.stderr, (
+        r.stdout + r.stderr)
+    assert "requirements/ci-unit.txt" not in r.stderr, r.stderr
+
+
+def test_extra_on_one_header_does_not_require_the_other_lock(tmp_path):
+    # igscrape is compiled into the unit lock only. Touching that lock is the whole relock.
+    r = _guard_on_pr(
+        tmp_path, 'igscrape = ["instagrapi>=2.18.12"]',
+        'igscrape = ["instagrapi>=2.18.12", "pillow>=12"]',
+        touch=("ci-unit.txt",))
+    assert r.returncode == 0 and "locks regenerated" in r.stdout, r.stdout + r.stderr
 
 
 def test_crashing_interpreter_is_refused(tmp_path):
