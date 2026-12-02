@@ -103,6 +103,17 @@ def test_schedule_move_route_reschedules_and_rerenders_panel(tmp_path):
     assert b"09:00" in r.data
 
 
+def test_due_publish_plan_ignores_planned_account(tmp_path):
+    cfg = Config(root=tmp_path)
+    past = _z(_NOW - timedelta(hours=1))
+    _seed(cfg, pid="p1", when=past)
+    raw = json.loads(cfg.accounts_path.read_text())
+    raw["accounts"][0]["status"] = "planned"
+    cfg.accounts_path.write_text(json.dumps(raw))
+    plan = views.due_publish_plan(cfg, now=_NOW)
+    assert plan.due == 0 and plan.postiz_due == 0
+
+
 def test_due_publish_plan_estimates_postiz_rate(tmp_path, monkeypatch):
     monkeypatch.setenv("FANOPS_LIVE", "1")
     monkeypatch.setenv("FANOPS_POSTER", "postiz")
