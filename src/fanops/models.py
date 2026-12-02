@@ -815,6 +815,28 @@ class MomentHookDecision(BaseModel):
                                        # claude_json_meta proves the attached frames were never read; ingest lifts it
                                        # onto Moment.hook_frames_unread. Default False -> a model-only answer is unchanged.
 
+
+def on_screen_hook(text: str | None) -> str | None:
+    """Viewer-facing hook text. A MomentHookDecision envelope stuffed into the hook string is not text.
+
+    One unwrap: a string inner hook is kept; null or a non-string inner hook ships clean.
+    A hook that is the same string after unwrap is dropped so a self-envelope cannot recurse."""
+    raw = (text or "").strip()
+    if not raw:
+        return None
+    if len(raw) >= 2 and raw[0] == "{" and raw[-1] == "}":
+        try:
+            obj = json.loads(raw)
+        except json.JSONDecodeError:
+            return raw
+        if isinstance(obj, dict) and "hook" in obj and (
+                "hook_frames_unread" in obj or "request_id" in obj):
+            inner = obj.get("hook")
+            if not isinstance(inner, str) or inner.strip() == raw:
+                return None
+            return on_screen_hook(inner)
+    return raw
+
 class CaptionRequest(BaseModel):
     clip_id: str
     request_id: str

@@ -3,7 +3,7 @@ import json
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import (MomentPick, MomentHookDecision, Moment, Source, MomentDecision, MomentState,
-                           SourceState, Platform)
+                           SourceState, Platform, Fmt)
 from fanops.accounts import Accounts, Account, AccountStatus
 from fanops.moments import request_moments, ingest_moments, request_moment_hooks, ingest_moment_hooks
 from fanops.agentstep import request_path, response_path, latest_request_id
@@ -96,6 +96,23 @@ def test_null_hook_promotes_clean_to_decided(tmp_path):
     m = led.moments_of("src_1")[0]
     assert m.state is MomentState.decided and m.hook is None
     assert led.sources["src_1"].state is SourceState.moments_decided
+
+def test_schema_echo_hook_is_not_stored_or_burned(tmp_path):
+    """A MomentHookDecision dumped into the hook string is not on-screen text."""
+    from fanops.clip import _build_ass_text
+    cfg = Config(root=tmp_path); led = _seed_src(cfg)
+    led = _pick(led, cfg, owner="markmakmouly")
+    led = request_moment_hooks(led, cfg, "src_1")
+    rid = latest_request_id(cfg, "moment_hooks", "src_1.markmakmouly.10.00-28.00")
+    echo = '{"hook": null, "hook_frames_unread": true, "request_id": null}'
+    dec = MomentHookDecision(request_id=rid, hook=echo)
+    response_path(cfg, "moment_hooks", "src_1.markmakmouly.10.00-28.00").write_text(dec.model_dump_json())
+    led = ingest_moment_hooks(led, cfg, "src_1")
+    m = led.moments_of("src_1")[0]
+    assert m.state is MomentState.decided and m.hook is None
+    ass, failed = _build_ass_text(led, cfg, m.id, "clip_x", Fmt.r9x16, clip_start=m.start, clip_end=m.end)
+    assert ass is None and failed is False
+
 
 def test_null_hook_never_errors_source(tmp_path):
     # Regression: a null hook must NEVER drive the source to SourceState.error (the MOL-476 path is gone).

@@ -4,8 +4,17 @@ from pydantic import ValidationError
 from fanops.models import (
     Source, Moment, Clip, Post, Platform, SourceState, MomentState, ClipState, PostState,
     MomentRequest, MomentDecision, MomentPick, realized_seconds,
-    CaptionSet, CaptionItem,
+    CaptionSet, CaptionItem, on_screen_hook,
 )
+
+def test_on_screen_hook_drops_a_decision_envelope():
+    echo = '{"hook": null, "hook_frames_unread": true, "request_id": null}'
+    assert on_screen_hook(echo) is None
+    assert on_screen_hook('{"hook": "the part you replay", "request_id": "r1"}') == "the part you replay"
+    assert on_screen_hook("the part you replay") == "the part you replay"
+    assert on_screen_hook("  ") is None
+    assert on_screen_hook('{"score": 1}') == '{"score": 1}'
+
 
 def test_source_defaults_catalogued():
     s = Source(id="src_1", source_path="/s/x.mp4")
