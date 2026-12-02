@@ -763,6 +763,26 @@ def test_publish_post_planned_does_not_claim(tmp_path, monkeypatch, mocker):
     assert _posted(log) == []
 
 
+def test_publish_now_refuses_post_under_retired_lineage(tmp_path, monkeypatch, mocker):
+    """Publish now claims through _publish_one. A retired lineage must not be sent."""
+    from fanops.post.run import publish_post
+    _live(monkeypatch); cfg = Config(root=tmp_path); led = Ledger.load(cfg)
+    _write_accounts(cfg, [_acct_row("@a", "active")])
+    _queued(led, cfg, pid="p_ok", cid="c_ok", when="2026-06-02T18:00:00Z")
+    _queued(led, cfg, pid="p_ret", cid="c_ret", when="2026-06-02T18:00:00Z")
+    led.retire_clip("c_ret")
+    _http_media(led, "p_ok", "p_ret")
+    log = _wire_live(mocker)
+    assert publish_post(cfg, "p_ok") == PostState.published.value
+    assert publish_post(cfg, "p_ret") is None
+    again = Ledger.load(cfg)
+    assert again.posts["p_ok"].state is PostState.published
+    ret = again.posts["p_ret"]
+    assert ret.state is PostState.queued and ret.submission_started_at is None
+    assert len(_posted(log)) == 1
+    assert "skipped_retired_lineage" in cfg.log_path.read_text()
+
+
 def test_publish_due_stops_claiming_an_integration_after_429(tmp_path, monkeypatch, mocker):
     """First 429 fails that post; the next due post on the SAME account_id stays queued."""
     _live(monkeypatch)
