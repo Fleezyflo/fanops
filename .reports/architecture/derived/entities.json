@@ -572,7 +572,7 @@
           "surfaces",
           "transcript_excerpt"
         ],
-        "line": 818,
+        "line": 840,
         "name": "CaptionRequest"
       },
       {
@@ -582,7 +582,7 @@
           "language",
           "surface"
         ],
-        "line": 826,
+        "line": 848,
         "name": "CaptionItem"
       },
       {
@@ -590,7 +590,7 @@
           "items",
           "request_id"
         ],
-        "line": 837,
+        "line": 859,
         "name": "CaptionSet"
       },
       {
@@ -601,7 +601,7 @@
           "rationale",
           "tease_text"
         ],
-        "line": 846,
+        "line": 868,
         "name": "IntroMatchItem"
       },
       {
@@ -609,7 +609,7 @@
           "items",
           "request_id"
         ],
-        "line": 853,
+        "line": 875,
         "name": "IntroMatchDecision"
       }
     ],

@@ -7,7 +7,7 @@ import json, os, subprocess
 from pathlib import Path
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Clip, MomentState, ClipState, Fmt
+from fanops.models import Clip, MomentState, ClipState, Fmt, on_screen_hook
 from fanops.ids import child_id
 from fanops import overlay, framing
 from fanops.log import get_logger
@@ -92,7 +92,7 @@ def _build_ass_text(led: Ledger, cfg: Config, moment_id: str, cid: str, aspect: 
 
     READ-ONLY BY CONSTRUCTION: calls overlay.build_ass / build_supercut_ass, never overlay.write_ass."""
     m = led.moments[moment_id]
-    hook = ((m.hook or "").strip() or None)
+    hook = on_screen_hook(m.hook)
     segments: list = []                                # transcript captions never burned (hook-only since PR 994)
     if not hook and not segments:                        # no hook -> clean clip (transcript never burned)
         return None, False                               # nothing wanted -> not a failure

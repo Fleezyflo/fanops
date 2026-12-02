@@ -10,7 +10,7 @@ from pathlib import Path
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import (Moment, MomentRequest, MomentDecision, MomentPick, MomentState, SourceState,
-                           MomentHookRequest, MomentHookDecision)
+                           MomentHookRequest, MomentHookDecision, on_screen_hook)
 from fanops.ids import child_id
 from fanops.agentstep import write_request, read_response, latest_request_id, discard_gates_for, discard_gate, clear_attempts, gate_keys_for
 from fanops.hookcheck import is_weak_hook
@@ -795,8 +795,7 @@ def ingest_moment_hooks(led: Ledger, cfg: Config, source_id: str, accounts=None)
     cluster_used: set[str] = set()
     for m in picked:
         dec = decisions[m.id]
-        h = (dec.hook or "").strip()
-        hook = h or None
+        hook = on_screen_hook(dec.hook)
         hook_removed = None
         # Reject only MECHANICAL slop (is_weak_hook: exact cross/within-source dup, opening-template cluster)
         # OR an off-BRAND hook (brand_risk_flag). RF5: the post-generation PERSPECTIVE strip is REMOVED — the
