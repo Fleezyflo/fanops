@@ -18,6 +18,10 @@
       {
         "call": "Ledger.transaction",
         "line": 583
+      },
+      {
+        "call": "Ledger.transaction",
+        "line": 676
       }
     ],
     "fanops.canary": [
@@ -871,7 +875,7 @@
   },
   "totals": {
     "env_write_sites": 1,
-    "ledger_transaction_sites": 87,
+    "ledger_transaction_sites": 88,
     "lock_sites": 24,
     "mkdtemp_sites": 2,
     "network_sites_literal_requests": 15,
