@@ -669,4 +669,10 @@ def remove_account(cfg: Config, handle: str) -> str:
             raise KeyError(handle)
         raw["accounts"] = kept
         write_json_atomic(p, raw)
+    # Same demotion as set_status: a deleted handle is not active, so its queued posts must
+    # leave the publish queue. Missing-row non_active_row stays None — do not teach that predicate
+    # to treat absence as inactive.
+    from fanops.ledger import Ledger
+    with Ledger.transaction(cfg) as led:
+        led.unapprove_queued_for_account(handle)
     return handle
