@@ -59,13 +59,13 @@ HEAD and working tree `build_zernio_payload` (identical): `content` is the argum
 
 ### publish_due / needs_reconcile / drainable on HEAD
 
-`publish_due` (HEAD `run.py`): load queued posts, keep `_due_or_fail` (missing `scheduled_time` stays queued; unparseable time becomes `failed`). Drop `not can_promote` (`skipped_retired_lineage`). Drop `_non_active_row` (`skip_account_not_active`). `ensure_up` only when something remains. Per post: no provider stays queued; `dryrun` previews and stays queued; else `_publish_one`. Return counts `due`, `published`, `no_provider`, `no_integration_id`, `not_distributed`, `skipped_existing_id`, `not_live_ready`, `skipped_retired_lineage`, `skipped_not_active`. A `published` count is only the value `PostState.published` after finalize. `needs_reconcile` is not counted as published.
+`publish_due` (HEAD `run.py`): load queued posts, keep `_due_or_fail` (missing `scheduled_time` stays queued; unparseable time becomes `failed`). Drop `not can_promote` (`skipped_retired_lineage`). Drop `Accounts.non_active_row` (`skip_account_not_active`). `ensure_up` only when something remains. Per post: no provider stays queued; `dryrun` previews and stays queued; else `_publish_one`. Return counts `due`, `published`, `no_provider`, `no_integration_id`, `not_distributed`, `skipped_existing_id`, `not_live_ready`, `skipped_retired_lineage`, `skipped_not_active`. A `published` count is only the value `PostState.published` after finalize. `needs_reconcile` is not counted as published.
 
 `needs_reconcile` entry is the park section above. It is not a `publish_due` input state.
 
 Drainable, HEAD and this tree (both files clean in the relevant functions):
 
-`doctor._daemon_liveness_check` counts a queued post as drainable when `is_due_or_past`, age is past `2 * interval`, `can_promote`, and `_non_active_row` is None. It does not apply the dry-run, no-provider, or no-integration skips. The hint text is `{n} drainable past-due`.
+`doctor._daemon_liveness_check` counts a queued post as drainable when `is_due_or_past`, age is past `2 * interval`, `can_promote`, and `Accounts.non_active_row` is None. It does not apply the dry-run, no-provider, or no-integration skips. The hint text is `{n} drainable past-due`.
 
 `golive._drainable_past_due` is queued and `is_due_or_past` and `can_promote` and active row. A positive count refuses Go Live. No grace window.
 

@@ -180,7 +180,6 @@ def _daemon_liveness_check(cfg: Config, *, status_reader=None) -> dict:
     try:
         from fanops.ledger import Ledger
         from fanops.models import PostState
-        from fanops.post.run import _non_active_row
         from fanops.timeutil import is_due_or_past, parse_iso
         led = Ledger.load(cfg)
         accounts = Accounts.load(cfg)
@@ -198,7 +197,7 @@ def _daemon_liveness_check(cfg: Config, *, status_reader=None) -> dict:
             if not led.can_promote(p):
                 lineage += 1
                 continue
-            if _non_active_row(accounts, p.account) is not None:
+            if accounts.non_active_row(p.account) is not None:
                 parked += 1
                 continue
             backlog_n += 1; oldest_h = max(oldest_h, due_age / 3600.0)
@@ -240,6 +239,49 @@ def _daemon_liveness_check(cfg: Config, *, status_reader=None) -> dict:
     if backlog_unknown:
         parts.append("could not read the ledger to assess past-due backlog (fail-closed)")
     return _check(lbl, False, "; ".join(parts))
+
+
+def _queued_live_destination_check(cfg: Config) -> dict:
+    """Queued posts on a registry row that is not active.
+
+    Every PostState.queued row counts, not only past-due. OK when none. WARN when any,
+    with per-handle count and oldest scheduled_time. Does not write the ledger, set
+    error_reason, or change post state. Ledger read uses the daemon backlog decide posture."""
+    label = "every queued post has a live destination"
+    try:
+        from fanops.ledger import Ledger
+        from fanops.models import PostState
+        from fanops.timeutil import parse_iso
+        led = Ledger.load(cfg)
+        accounts = Accounts.load(cfg)
+        by_handle: dict[str, list[str]] = {}
+        for post in led.posts_in_state(PostState.queued):
+            row = accounts.non_active_row(post.account)
+            if row is None:
+                continue
+            by_handle.setdefault(row.handle, []).append(post.scheduled_time or "")
+    except Exception as e:
+        if decide("observability", 0) is EscalationPosture.degrade:
+            logging.getLogger("fanops.doctor").debug("queued destination liveness read failed: %s", e)
+            return _check(label, False, "could not read the ledger to assess queued destinations (fail-closed)")
+        raise
+    if not by_handle:
+        return _check(label, True, "")
+    parts: list[str] = []
+    for handle in sorted(by_handle):
+        times = by_handle[handle]
+        oldest = ""
+        oldest_dt = None
+        for raw in times:
+            try:
+                dt = parse_iso(raw)
+                if oldest_dt is None or dt < oldest_dt:
+                    oldest_dt = dt
+                    oldest = raw
+            except (ValueError, TypeError):
+                continue
+        parts.append(f"{handle}: {len(times)} queued, oldest {oldest or 'unscheduled'}")
+    return _check(label, severity="warn", hint="; ".join(parts))
 
 
 def _deploy_code_check(cfg: Config, *, daemon_status=None) -> dict | None:
@@ -557,6 +599,7 @@ def _assemble_doctor_checks(cfg: Config, *, get=None, postiz_probe=None, zernio_
     # Observe: status_reader from snapshot (no daemon.status / launchctl).
     dchk = _daemon_liveness_check(cfg, status_reader=daemon_status)
     checks.append(dchk)
+    checks.append(_queued_live_destination_check(cfg))
     dep = _deploy_code_check(cfg, daemon_status=daemon_status)
     if dep is not None:
         checks.append(dep)

@@ -233,6 +233,19 @@ class Accounts:
             return self.cfg.poster_backend                       # legacy bridge: keep the running channels live
         return None
 
+    def non_active_row(self, handle: str) -> Account | None:
+        """Row iff a registry entry exists and is not AccountStatus.active. None when the handle is
+        invalid, the handle has no row, or the row is active — a missing row must not apply this guard
+        (empty-registry / unknown-handle parity with channel_provider_if_ready)."""
+        try:
+            want = validate_account_handle(handle)
+        except ValueError:
+            return None
+        for a in self.accounts:
+            if a.handle == want:
+                return None if a.status is AccountStatus.active else a
+        return None
+
     def channel_provider_if_ready(self, handle: str, platform: Optional[Platform] = None) -> Optional[str]:
         """*** THE ONE per-channel capability the publish PRODUCER and the reconcile CONSUMER share (RC-3b). ***
 

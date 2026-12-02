@@ -443,6 +443,44 @@ def test_doctor_fails_on_dead_daemon_or_past_due_backlog(tmp_path, monkeypatch):
     assert c_d is not None and c_d["ok"] is True
 
 
+_DESTINATION_LABEL = "every queued post has a live destination"
+
+
+def _destination_check(cfg):
+    return next(c for c in doctor._assemble_doctor_checks(cfg, daemon_status=_fresh_daemon_reader)
+                if c["label"] == _DESTINATION_LABEL)
+
+
+def test_queued_non_active_destination_warns_with_handle_count_and_oldest(tmp_path):
+    """A future queued post on a non-active account warns; an active queued post does not count."""
+    from fanops.health_model import DepHealth, HealthReport, report_is_healthy
+    older = "2026-01-15T08:00:00Z"
+    future = "2027-06-01T00:00:00Z"
+    cfg = Config(root=tmp_path)
+    _write_accounts_for_daemon(cfg, [_acct_row("@gone", "retired"), _acct_row("@live", "active")])
+    _seed_queued_post(cfg, when=future, account="gone", pid="p_future", cid="c_future")
+    _seed_queued_post(cfg, when=older, account="gone", pid="p_old", cid="c_old")
+    _seed_queued_post(cfg, when="2027-04-01T00:00:00Z", account="live", pid="p_live", cid="c_live")
+    c = _destination_check(cfg)
+    assert c["severity"] == "warn" and c["ok"] is True
+    assert "gone" in c["hint"] and "2 queued" in c["hint"] and older in c["hint"]
+    assert future not in c["hint"] and "live" not in c["hint"]
+    other = doctor._check("unrelated probe", True)
+    rep = HealthReport(checks=[other, c], notes=[], deps=[DepHealth("d", True, "up")])
+    assert report_is_healthy(rep) is True
+
+
+def test_queued_destination_ok_when_active_or_empty(tmp_path):
+    empty = doctor._queued_live_destination_check(Config(root=tmp_path / "empty"))
+    assert empty["label"] == _DESTINATION_LABEL
+    assert empty["severity"] == "ok" and empty["ok"] is True and empty["hint"] == ""
+    cfg = Config(root=tmp_path / "active")
+    _write_accounts_for_daemon(cfg, [_acct_row("@live", "active")])
+    _seed_queued_post(cfg, when="2027-04-01T00:00:00Z", account="live")
+    active = doctor._queued_live_destination_check(cfg)
+    assert active["severity"] == "ok" and active["ok"] is True and active["hint"] == ""
+
+
 def test_daemon_backlog_ignores_retired_account_past_due(tmp_path):
     """Past-due queued posts on non-active accounts must not inflate drainable backlog (publish_due parity)."""
     from datetime import datetime, timezone, timedelta
