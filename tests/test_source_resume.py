@@ -94,6 +94,36 @@ def test_cli_retry_source_auto_preserves_transcript(tmp_path, monkeypatch):
     assert s.state is SourceState.transcribed and s.transcript and s.meta["transcribed"] is True
 
 
+def test_resume_catalogued_without_force_drops_transcript_sidecar(tmp_path, mocker):
+    # Non-force from_stage=catalogued must remove {stem}.json. transcribe_source adopts that
+    # sidecar whenever it is still on disk, so clearing meta["transcribed"] alone reuses stale ASR.
+    cfg = Config(root=tmp_path)
+    path = tmp_path / "clip.mp4"
+    path.write_bytes(b"SRC")
+    cache = cfg.agent_io / "transcripts" / "clip.json"
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    cache.write_text(json.dumps({"language": "en", "segments": [talk_seg("stale sidecar", start=0, end=1)]}))
+    with Ledger.transaction(cfg) as led:
+        led.add_source(Source(id="s1", source_path=str(path), state=SourceState.error,
+                              error_reason="TimeoutExpired: ffmpeg",
+                              transcript=[talk_seg("stale sidecar", start=0, end=1)],
+                              meta={"transcribed": True}))
+        assert resume_source(led, "s1", from_stage="catalogued", cfg=cfg) is True
+    assert not cache.exists()
+    produced = {"n": 0}
+
+    def _produce(led, _cfg, source_id, src, out_dir, model):
+        produced["n"] += 1
+        return led
+
+    mocker.patch("fanops.transcribe._produce_transcript", _produce)
+    from fanops.transcribe import transcribe_source
+    led = transcribe_source(Ledger.load(cfg), cfg, "s1")
+    assert produced["n"] == 1
+    assert led.sources["s1"].state is SourceState.catalogued
+    assert led.sources["s1"].meta.get("transcribed") is not True
+
+
 def test_cli_retry_source_from_stage_catalogued_forces_full_retry(tmp_path, monkeypatch):
     # The legacy full-retry stays reachable explicitly, even with a transcript present.
     monkeypatch.chdir(tmp_path)
