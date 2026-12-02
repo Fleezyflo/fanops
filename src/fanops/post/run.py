@@ -10,10 +10,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 import requests
 from fanops.config import Config
-from fanops.accounts import Account, AccountStatus, Accounts
+from fanops.accounts import Account, Accounts
 from fanops.errors import redact
 from fanops.ledger import Ledger
-from fanops.models import ErrorKind, Post, PostState, is_real_submission_id, validate_account_handle
+from fanops.models import ErrorKind, Post, PostState, is_real_submission_id
 from fanops.post import get_poster, get_media_uploader
 from fanops.post.media import ensure_clip_media, _uploader_kwargs, _media_cache_hit
 from fanops.post.publish_archive import _archive_published
@@ -199,22 +199,6 @@ def _unclaim_no_integration(cfg: Config, post_id: str, post: Post, *, unclaim: b
     get_logger(cfg)("publish", post_id, "no_integration_id", account=post.account, platform=post.platform.value)
 
 
-def _non_active_row(accounts: Accounts | None, handle: str) -> Account | None:
-    """Row iff a registry entry exists and is not AccountStatus.active. None when accounts is None,
-    the handle has no row, or the row is active — a missing row must not apply this guard
-    (empty-registry / unknown-handle parity with channel_provider_if_ready)."""
-    if accounts is None:
-        return None
-    try:
-        want = validate_account_handle(handle)
-    except ValueError:
-        return None
-    for a in accounts.accounts:
-        if a.handle == want:
-            return None if a.status is AccountStatus.active else a
-    return None
-
-
 def _note_queued_skip(cfg: Config, post: Post, reason: str) -> None:
     """A due row publish leaves queued records why: error_reason only, state stays queued."""
     if post.error_reason == reason:
@@ -259,8 +243,7 @@ def _publish_one(cfg: Config, post_id: str, backend: str, *, accounts: "Accounts
         # F6-I / MOL-980: a row that exists and is not active must never enter submitting. Missing row
         # does NOT apply this guard (empty-registry / unknown-handle parity). accounts is None skips
         # the check (internal test callers that exercise the network path).
-        row = _non_active_row(accounts, post.account)
-        if row is not None:
+        if accounts is not None and (row := accounts.non_active_row(post.account)) is not None:
             get_logger(cfg)("publish", post_id, "skip_account_not_active",
                             account=post.account, platform=post.platform.value, status=row.status.value)
             if _tally is not None:
@@ -520,7 +503,7 @@ def publish_due(cfg: Config, *, now: str | None = None, account: str | None = No
     # row is a no-op — empty registry / unknown handle keeps today's path.
     parked_not_active: dict[str, tuple[Post, Account]] = {}
     for p in due:
-        row = _non_active_row(accounts, p.account)
+        row = accounts.non_active_row(p.account)
         if row is not None:
             parked_not_active[p.id] = (p, row)
     by_acct: dict[str, tuple[Account, int]] = {}

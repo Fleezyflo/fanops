@@ -7,7 +7,6 @@ from fanops.accounts import Accounts
 from fanops.caption_compose import send_caption
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.post.run import _non_active_row
 from fanops.models import ClipState, PostState, PLATFORM_MAX_SECONDS, validate_account_handle
 from fanops.audit import write_audit
 from fanops.log import get_logger
@@ -94,7 +93,7 @@ def _approve_ids_with_render(cfg: Config, *, resolve_ids: Callable[[Ledger], Seq
                     skipped_retired += 1
                     get_logger(cfg)("approve", pid, "skipped_retired_lineage", account=post.account)
                     continue
-                row = _non_active_row(accounts, post.account)
+                row = accounts.non_active_row(post.account)
                 if row is not None:
                     skipped_not_active += 1
                     not_active_seen.add(row.status.value)

@@ -417,3 +417,25 @@ def test_concurrent_add_account_no_lost_update(tmp_path):
         for t in ts: t.join()
         handles = {x.handle for x in Accounts.load(cfg).accounts}
         assert a in handles and b in handles, f"iter {it}: lost update -> {sorted(handles)}"
+
+
+def test_inactive_registry_row_only(tmp_path):
+    """Inactive registry rows come back; active, missing, and invalid handles do not."""
+    from fanops.accounts import AccountStatus
+    cfg = Config(root=tmp_path)
+    _seed(cfg, [
+        {"handle": "@live", "account_id": "1", "platforms": ["instagram"], "status": "active"},
+        {"handle": "@gone", "account_id": "2", "platforms": ["instagram"], "status": "retired"},
+        {"handle": "warm", "account_id": "3", "platforms": ["instagram"], "status": "warming"},
+        {"handle": "plan", "account_id": "4", "platforms": ["instagram"], "status": "planned"},
+    ])
+    accts = Accounts.load(cfg)
+    retired = accts.non_active_row("@Gone")
+    assert retired is not None and retired.handle == "gone"
+    assert retired.status is AccountStatus.retired
+    assert accts.non_active_row("warm").status is AccountStatus.warming
+    assert accts.non_active_row("plan").status is AccountStatus.planned
+    assert accts.non_active_row("live") is None
+    assert accts.non_active_row("@missing") is None
+    assert accts.non_active_row("not a handle") is None
+    assert accts.non_active_row("") is None
