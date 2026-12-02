@@ -246,6 +246,8 @@ def due_publish_plan(cfg: Config, *, handle: Optional[str] = None, batch: Option
             continue
         if not is_scheduled_due(p, now):
             continue
+        if accounts.non_active_row(p.account) is not None:
+            continue
         due += 1
         if _post_provider(cfg, accounts, p) == "postiz":
             postiz += 1
