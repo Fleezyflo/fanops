@@ -2240,6 +2240,7 @@
         "fanops.timeutil"
       ],
       "lazy": [
+        "fanops.accounts",
         "fanops.errors",
         "fanops.post.run",
         "fanops.studio.actions_approve",
@@ -3404,7 +3405,7 @@
   "generated_by": "tools/arch",
   "generator_version": "arch/1.0.0",
   "hand_edits": "FORBIDDEN — this file is regenerated. Edit the code, or the DECLARED artifact it derives from, and re-run the regeneration command.",
-  "lazy_downward_count": 301,
+  "lazy_downward_count": 302,
   "lazy_lateral": [
     {
       "from": "fanops.accounts",
@@ -5256,7 +5257,7 @@
     "G2_module_sccs_total": 109,
     "G2_non_trivial_sccs": 8,
     "compile_edges_G1": 849,
-    "lazy_edges": 476,
+    "lazy_edges": 477,
     "lazy_edges_lateral": 49,
     "lazy_edges_strictly_upward": 126,
     "lazy_edges_to_equal_or_higher_level": 175,

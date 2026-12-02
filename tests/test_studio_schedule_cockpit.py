@@ -135,6 +135,30 @@ def test_publish_due_bucket_live_requires_confirm(tmp_path, monkeypatch):
     assert not res.ok and "tick" in (res.error or "").lower()
 
 
+class _Probe:
+    def __init__(self, code, body=None, text=""):
+        self.status_code = code
+        self._b = body if body is not None else {}
+        self.text = text
+
+    def json(self):
+        return self._b
+
+
+def test_publish_due_bucket_blocks_when_postiz_unhealthy(tmp_path, monkeypatch, mocker):
+    monkeypatch.setenv("FANOPS_LIVE", "1")
+    monkeypatch.setenv("FANOPS_POSTER", "postiz")
+    monkeypatch.setenv("POSTIZ_API_KEY", "pk")
+    monkeypatch.setenv("POSTIZ_URL", "https://postiz.example.com")
+    cfg = Config(root=tmp_path)
+    past = _z(_NOW - timedelta(hours=1))
+    _seed(cfg, pid="p1", when=past)
+    mocker.patch("fanops.post.postiz.requests.get", return_value=_Probe(502, {}, text="Bad Gateway"))
+    res = actions.publish_due_bucket(cfg, confirmed=True, now=_NOW)
+    assert res.ok is False and "POSTIZ_OPS" in (res.error or "")
+    assert Ledger.load(cfg).posts["p1"].state is PostState.queued
+
+
 def test_schedule_shows_approve_not_ship_and_publish_due(tmp_path, monkeypatch):
     cfg = Config(root=tmp_path)
     past = _z(_NOW - timedelta(hours=1))
