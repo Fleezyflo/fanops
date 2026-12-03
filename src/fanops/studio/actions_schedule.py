@@ -194,7 +194,6 @@ def randomize_account_schedule(cfg: Config, handle: str, *, days: int = 7, sourc
     """U7: scatter one account's queued posts across the next `days` operator-local days with 30-min min-gap
     and account-window clamp. Optional source_id scopes to one clip source. Seeded RNG for tests."""
     import random
-    from fanops.errors import fail_open
     from fanops.studio.views_common import _roll_into_window, clip_source_of
     from fanops.timeutil import _operator_zone
     handle = (handle or "").strip()
@@ -247,8 +246,7 @@ def randomize_account_schedule(cfg: Config, handle: str, *, days: int = 7, sourc
                     p.scheduled_time = iso_z(t)
                     moved += 1
     except Exception as exc:
-        with fail_open("studio.actions.randomize_account_schedule"):
-            raise exc
+        get_logger(cfg)("schedule", handle or "-", "randomize_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"randomize failed: {str(exc)[:160]}")
     return ActionResult(ok=True, detail={"rescheduled": moved, "handle": handle, "source_id": source_id})
 
