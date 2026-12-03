@@ -1,4 +1,4 @@
-<!-- Generated: 2026-07-03 | Source: docs/CODEMAPS + docs/CODEMAPS/subsystem-traces | Maintained by hand hereafter -->
+<!-- Generated: 2026-07-03 | Source: docs/CODEMAPS | Maintained by hand hereafter -->
 # FanOps configuration reference
 
 A projection of [CODEMAPS/system-lens-map.md](CODEMAPS/system-lens-map.md) §1.2–1.3 (the authoritative table,

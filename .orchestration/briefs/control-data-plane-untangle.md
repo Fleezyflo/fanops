@@ -145,7 +145,7 @@ Ledger multi-writer is **intentional** under `Ledger.transaction` (single flock 
 
 ## F — File index covered (α)
 
-`.orchestration/briefs/config-truth-plane.md` · `docs/CONFIG.md` · `docs/CODEMAPS/subsystem-traces/C8_ops_cli_daemon.md` · `docs/ENGINEERING_STANDARDS.md` (STD-PERSIST-01) · `docs/runbooks/RUNTIME.md` · `src/fanops/cli.py` · `src/fanops/config.py` · `src/fanops/daemon.py` · `src/fanops/doctor.py` · `src/fanops/health.py` · `src/fanops/health_model.py` · `src/fanops/learn_doctor.py` · `src/fanops/post/run.py` · `src/fanops/postiz_lifecycle.py` · `src/fanops/settings.py` · `src/fanops/studio/actions_run.py` · `src/fanops/studio/app.py` · `src/fanops/studio/app_routes_golive.py` · `src/fanops/studio/golive.py` · `src/fanops/studio/CLAUDE.md` · `src/fanops/CLAUDE.md`
+`.orchestration/briefs/config-truth-plane.md` · `docs/CONFIG.md` · `docs/ENGINEERING_STANDARDS.md` (STD-PERSIST-01) · `docs/runbooks/RUNTIME.md` · `src/fanops/cli.py` · `src/fanops/config.py` · `src/fanops/daemon.py` · `src/fanops/doctor.py` · `src/fanops/health.py` · `src/fanops/health_model.py` · `src/fanops/learn_doctor.py` · `src/fanops/post/run.py` · `src/fanops/postiz_lifecycle.py` · `src/fanops/settings.py` · `src/fanops/studio/actions_run.py` · `src/fanops/studio/app.py` · `src/fanops/studio/app_routes_golive.py` · `src/fanops/studio/golive.py` · `src/fanops/studio/CLAUDE.md` · `src/fanops/CLAUDE.md`
 
 ---
 

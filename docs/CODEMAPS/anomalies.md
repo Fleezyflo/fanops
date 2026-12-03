@@ -3,19 +3,17 @@
 > **Superseded on the wipe/restore path (RC-4/RC-5).** The §Summary "all HOLD / none CRITICAL" verdict below was **false when frozen**: `restore_snapshot` took no ledger lock, so a live writer's commit could be silently discarded — a real CRITICAL data-loss defect on the very wipe-confirmation invariant this file recorded as holding. Found after the freeze; **fixed** by #653 (restore serializes on the ledger lock) + #654 (`fanops restore` exposed). Authority: `docs/ARCHITECTURAL_LAWS.md` `LAW-PERSIST-02` — "Residual: none (defect discharged)."
 > **C1 re-verified against live source 2026-07-14** (4/6 entries were stale — see the C1 note); other clusters remain at the 2026-07-11 snapshot and likely carry similar rot until re-verified.
 
-<!-- Generated: 2026-07-03 | Source: 10 exhaustive Sonnet-agent subsystem traces (docs/CODEMAPS/subsystem-traces/C1-C10) cross-referenced against deterministic AST/call-graph analysis (.reports/) | Token estimate: ~1400 -->
+<!-- Generated: 2026-07-03 | Source: whole-tree trace cross-referenced against deterministic AST/call-graph analysis (.reports/) | Token estimate: ~1400 -->
 # FanOps Anomaly Ledger
 
 Every anomaly, dead-code lead, and silent-failure site found across the full whole-tree trace
-(see [full-trace-index.md](full-trace-index.md) for the trace methodology and coverage proof; that
-coverage is a snapshot, so a module added since generation was never swept).
+(coverage is a snapshot, so a module added since generation was never swept).
 Grouped by cluster, in file:line order. This is the flat, complete ledger — the index file
 summarizes and ranks; this file is exhaustive.
 
 None of the entries below are CRITICAL/blocking findings — the codebase's core safety invariants
 (no-auto-publish, wipe-confirmation, dryrun/live boundary, ledger cascade protection, bias-scope
-isolation) all independently HOLD, verified per-cluster (see the verdict table in
-full-trace-index.md). These are code-quality/legibility findings: dead code, unlogged swallows,
+isolation) all independently HOLD, verified per-cluster. These are code-quality/legibility findings: dead code, unlogged swallows,
 one wiring bug, one docs-staleness item.
 **⚠ CORRECTION (2026-07-16) — the paragraph above was FALSE for `wipe-confirmation` when written.**
 Recorded, not rewritten, per this repo's "correct the record, don't quietly patch" rule. The trace

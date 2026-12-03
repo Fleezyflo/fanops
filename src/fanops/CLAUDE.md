@@ -60,8 +60,7 @@
 - A MOL-numbered task: read the Linear ticket body — it carries the `file:line` anchors. There is NO tracked
   defect register (`.reports/` is gitignored apart from `.reports/architecture/`, so anything else under it is
   one machine's local artifact and is absent from a fresh clone).
-- Module→cluster split and the safety-verdict table: `docs/CODEMAPS/full-trace-index.md` (its module COUNTS are a
-  frozen snapshot and have drifted — `git ls-files 'src/fanops/**/*.py'` is the live number).
+- The live module list is `git ls-files 'src/fanops/**/*.py'`.
 - Any env-var question (default, effect, Studio-settable vs shell-only): `docs/CONFIG.md`.
 - Publish / schedule / reconcile internals, and the vendor wire (`posted_text_for` vs `Post.caption`):
   `post/CLAUDE.md`. Studio routes/actions/views: `studio/CLAUDE.md`. Test traps: `tests/CLAUDE.md`.

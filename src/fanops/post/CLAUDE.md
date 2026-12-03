@@ -1,4 +1,4 @@
-<!-- Edit-time rulebook for src/fanops/post/ (the sole network egress). Line anchors are a starting point, not a promise — trust the symbol, re-find the line. Approval/tab semantics = src/fanops/studio/CLAUDE.md; full trace = docs/CODEMAPS/subsystem-traces/C6. -->
+<!-- Edit-time rulebook for src/fanops/post/ (the sole network egress). Line anchors are a starting point, not a promise — trust the symbol, re-find the line. Approval/tab semantics = src/fanops/studio/CLAUDE.md. -->
 # src/fanops/post — the publish path
 
 The only place FanOps POSTs to a network. Get the invariants below wrong and you either publish an unapproved
@@ -137,5 +137,3 @@ operator diagnostics only: `fanops verify-live` and `fanops map-media` — never
 
 `AuthError` HALTS the run (never burns the queue); every other publish error → per-post `failed` (re-queueable)
 EXCEPT `needs_reconcile` (never downgraded). No bare `except:` in C6 — keep it that way.
-
-Full function-by-function detail: `docs/CODEMAPS/subsystem-traces/C6_crosspost_publish_post.md`.

@@ -3,8 +3,7 @@
 Permanent engineering record for the `centered_multi_untracked` reframe defect class. **Investigation is
 closed.** Future work on the reframe framing path should start here rather than re-discovering the evidence.
 The subject-aware / layout-aware framing decision that this set was written against has since SHIPPED; its
-record is main history (the PRs that landed it) and the as-built behaviour is
-[`C3_clip_production_framing.md`](../../CODEMAPS/subsystem-traces/C3_clip_production_framing.md).
+record is main history (the PRs that landed it).
 
 | Document | What it is |
 |---|---|
@@ -27,5 +26,4 @@ ignores where the subject actually is.
 Detection and rendering are **not** the primary demonstrated fault.
 
 ## Related
-- Subsystem trace: [C3 — Clip Production & Framing](../../CODEMAPS/subsystem-traces/C3_clip_production_framing.md).
 - Project memory: `reframe-cmu-investigation-gate`, `prefer-minimal-zoom-reframe`, `framing-trust-gate-pins-outcome-not-tuple`, `dynamic-reframer-built`.
