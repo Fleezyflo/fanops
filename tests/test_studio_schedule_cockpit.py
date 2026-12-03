@@ -170,6 +170,15 @@ def test_publish_due_bucket_blocks_when_postiz_unhealthy(tmp_path, monkeypatch, 
     assert Ledger.load(cfg).posts["p1"].state is PostState.queued
 
 
+def test_schedule_due_lane_badges_due(tmp_path):
+    cfg = Config(root=tmp_path)
+    _seed(cfg, pid="p1", when=_z(_NOW - timedelta(hours=1)))
+    html = _client(cfg).get("/schedule", query_string={"account": "a"}).data.decode()
+    row = html.split('class="schedule-bucket-row lane-due"', 1)[1].split("</li>", 1)[0]
+    assert "state-badge state-due" in row
+    assert "state-queued" not in row
+
+
 def test_schedule_shows_approve_not_ship_and_publish_due(tmp_path, monkeypatch):
     cfg = Config(root=tmp_path)
     past = _z(_NOW - timedelta(hours=1))
