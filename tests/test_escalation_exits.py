@@ -2,6 +2,21 @@
 from fanops.health_model import HealthReport, DepHealth, report_is_healthy
 
 
+def test_cmd_advance_open_gates_exits_1(tmp_path, monkeypatch):
+    from contextlib import contextmanager
+    from fanops import cli
+    @contextmanager
+    def _lease(_cfg):
+        yield
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(cli, "_check_accounts", lambda cfg: 0)
+    monkeypatch.setattr(cli, "_check_preflight", lambda cfg: 0)
+    monkeypatch.setattr(cli, "advance", lambda cfg, base_time: {"awaiting": {"moments": 1}})
+    monkeypatch.setattr(cli, "_heartbeat", lambda *a, **k: None)
+    monkeypatch.setattr("fanops.pipeline_run.run_lease", _lease)
+    assert cli.main(["advance"]) == 1
+
+
 def test_cmd_run_gates_blocked_exits_1(tmp_path, monkeypatch):
     from fanops import cli
     monkeypatch.chdir(tmp_path)
