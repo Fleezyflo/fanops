@@ -181,6 +181,16 @@ def test_randomize_account_schedule_seeded_window_gap_source(tmp_path):
     assert r_src.ok and r_src.detail["rescheduled"] == 2
 
 
+def test_randomize_account_schedule_failure_returns_result(tmp_path, monkeypatch):
+    cfg = Config(root=tmp_path)
+    _seed(cfg, pid="p1", when=_z(_NOW + timedelta(days=30)))
+    def boom(*_a, **_k):
+        raise RuntimeError("disk")
+    monkeypatch.setattr("fanops.studio.actions_schedule.Ledger.transaction", boom)
+    res = actions.randomize_account_schedule(cfg, "a", seed=1, now=_NOW)
+    assert res.ok is False and "randomize failed" in (res.error or "")
+
+
 # ---- 6: past day / past time rejected ----
 def test_reschedule_post_rejects_past_time(tmp_path):
     cfg = Config(root=tmp_path)
