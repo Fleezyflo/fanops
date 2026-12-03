@@ -58,9 +58,11 @@ def classify_outcomes(led: Ledger, *, winner_pct: float = 0.3, retire_pct: float
         winners: list[str] = []
         for key in sorted(buckets):
             rb = sorted(buckets[key], key=lambda p: p.metrics.get(LIFT_SCORE, 0.0), reverse=True)
-            winners.extend(p.id for p in rb[:max(1, round(len(rb) * winner_pct))])
+            winners.extend(p.id for p in rb[:max(1, round(len(rb) * winner_pct))]
+                           if not p.metrics.get("lift_degraded"))
     else:
-        winners = [p.id for p in ranked[:max(1, round(n * winner_pct))]]
+        winners = [p.id for p in ranked[:max(1, round(n * winner_pct))]
+                   if not p.metrics.get("lift_degraded")]
     # RETIREMENT — GLOBAL in both modes (no per-surface loser bucketing, D1). A winner (whichever
     # mode's set) is NEVER also a loser (stage-6 audit): with operator-raised pcts summing past 1 the
     # slices overlapped — one post amplified AND retired in the same pass; the win_set guard prevents
