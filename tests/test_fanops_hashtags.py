@@ -240,6 +240,17 @@ def test_cmd_hashtags_discover_reports_locks_and_writes_nothing(tmp_path, monkey
     assert cfg.hashtags_path.read_text() == before
 
 
+def test_cmd_hashtags_discover_ledger_load_failure_exits_1(tmp_path, monkeypatch):
+    from fanops.fanops_hashtags import cmd_hashtags_discover
+    cfg = Config(root=tmp_path)
+    def boom(_cfg):
+        raise OSError("unreadable ledger")
+    monkeypatch.setattr("fanops.ledger.Ledger.load", boom)
+    rc = cmd_hashtags_discover(cfg)
+    assert rc == 1
+    assert "discover_skipped" in cfg.log_path.read_text()
+
+
 def test_cmd_hashtags_discover_no_sources(tmp_path):
     from fanops.fanops_hashtags import cmd_hashtags_discover
     cfg = Config(root=tmp_path)

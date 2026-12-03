@@ -72,8 +72,8 @@ def cmd_hashtags_discover(cfg: Config) -> int:
     log = get_logger(cfg)
     try:
         led = Ledger.load(cfg)
-    except Exception as exc:                                  # noqa: BLE001 — a report must never break a schedule
-        get_logger(cfg)("hashtags", "-", "discover_skipped", level="warning", err=str(exc)[:160]); return 0
+    except Exception as exc:                                  # noqa: BLE001 — log the load failure, then exit non-zero
+        get_logger(cfg)("hashtags", "-", "discover_skipped", level="warning", err=str(exc)[:160]); return 1
     table = load_source_tag_locks(cfg)
     n = 0
     for src in led.sources.values():
