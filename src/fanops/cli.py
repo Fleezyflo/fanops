@@ -1158,7 +1158,8 @@ def cmd_advance(cfg: Config, args) -> int:
     from fanops.pipeline_run import run_lease
     with run_lease(cfg):
         s = advance(cfg, base_time=args.base_time)
-    _heartbeat(cfg, s); print(s); return 0
+    _heartbeat(cfg, s); print(s)
+    return 1 if _gates_blocked_note(s) else 0
 
 
 def cmd_unhold(cfg: Config, args) -> int:
