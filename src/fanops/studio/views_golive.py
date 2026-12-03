@@ -114,7 +114,7 @@ def golive_accounts(cfg: Config) -> list[GoLiveAccount]:
 
 
 def golive_demoted_accounts(cfg: Config) -> list:
-    """Phase 3: the PLANNED (demoted / never-activated) accounts as a read-model so Go-Live can render them with
+    """Phase 3: accounts that are not active (planned or warming) so Go-Live can render them with
     a Promote button — golive_accounts lists only active(), so a demote was a silent one-way door. Fail-open -> []
     on a malformed accounts.json (mirrors golive_accounts)."""
     try:
@@ -125,7 +125,7 @@ def golive_demoted_accounts(cfg: Config) -> list:
                                     integration_id=a.integrations.get(p.value) or a.account_id or "",
                                     backend=a.backends.get(p.value) or "")
                       for p in a.platforms])
-            for a in Accounts.load(cfg).accounts if a.status.value == "planned"]
+            for a in Accounts.load(cfg).accounts if a.status.value in ("planned", "warming")]
     except Exception as exc:
         from fanops.log import get_logger
         get_logger(cfg)("golive", "-", "accounts_error", err=str(exc)[:160])

@@ -832,6 +832,15 @@ def test_set_persona_unknown_handle_clean_error(tmp_path, monkeypatch):
     r = golive.set_persona(cfg, "@nope", "x")
     assert r.ok is False and "no such account" in r.error.lower()
 
+def test_golive_demoted_includes_warming(tmp_path, monkeypatch):
+    from fanops.studio import views
+    cfg = _clean(monkeypatch, tmp_path)
+    _seed_accounts(cfg, [{"handle": "@w", "account_id": "1", "platforms": ["instagram"], "status": "warming"}])
+    s = views.golive_status(cfg)
+    assert all(x.handle != "w" for x in s.accounts)
+    assert any(x.handle == "w" for x in s.demoted)
+
+
 def test_promote_account_planned_to_active_and_demoted_in_status(tmp_path, monkeypatch):
     from fanops.studio import views
     cfg = _clean(monkeypatch, tmp_path)
