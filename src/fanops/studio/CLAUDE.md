@@ -1,4 +1,4 @@
-<!-- Edit-time rulebook for src/fanops/studio/. Line anchors are a starting point, not a promise — trust the symbol, re-find the line. This file OWNS tab + approval-lifecycle semantics; route/action/view traces = docs/CODEMAPS/subsystem-traces/C9,C10. -->
+<!-- Edit-time rulebook for src/fanops/studio/. Line anchors are a starting point, not a promise — trust the symbol, re-find the line. This file OWNS tab + approval-lifecycle semantics. -->
 # src/fanops/studio — Flask cockpit rules
 
 Localhost single-operator UI (`fanops studio`, `127.0.0.1:8787`, no auth by design — don't add CSRF/rate-limit
@@ -74,8 +74,7 @@ queued post FIRST un-approves back to Review, THEN clears — a post is never le
 
 ## Where to look
 
-- Route/action + read-projection traces: `docs/CODEMAPS/subsystem-traces/C9_studio_backend.md`, `C10_studio_views.md`.
 - Go-Live onboarding, per-(handle × platform) integration ids, and the dryrun↔live flip: `docs/GOLIVE.md`
   (`accounts.json` `integrations` is per-platform; a legacy single `account_id` remains the fallback).
 - The Studio **Run** tab upload contract (`actions_run.save_uploads`, traversal-safe, inbox-bound, atomic, the
-  htmx-200 oversize quirk): the upload-safety audit in `C9_studio_backend.md`.
+  htmx-200 oversize quirk).
