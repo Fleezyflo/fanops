@@ -28,7 +28,7 @@ prints the exact next action for anything missing. Run it whenever a path step f
 
 ## 1. Produce content offline (no publishing yet)
 
-Either from the **Run** tab in `fanops studio` (Upload video → Ingest inbox → Prepare everything) or
+Either from the **Run** tab in Studio (`fanops studio --install`, then http://127.0.0.1:8787; Upload video → Ingest inbox → Prepare everything) or
 from the CLI:
 
 ```bash
@@ -96,7 +96,7 @@ Stays in `dryrun` (`FANOPS_POSTER=dryrun`) — nothing is ever transmitted autom
 
 ## The zero-terminal flow (Studio)
 
-`pip install -e '.[studio]'` → `fanops studio` → http://127.0.0.1:8787:
+`pip install -e '.[studio]'` → `fanops studio --install` → http://127.0.0.1:8787:
 
 **Run** (Upload video → Ingest inbox → Prepare everything) → **Gates** (answer moments, then captions,
 re-running a pass between — *only if you skipped `fanops autopilot`*) → **Review** (watch the cuts) →

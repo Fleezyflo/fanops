@@ -22,7 +22,7 @@ Prototype acceptance path — full checklist in **[docs/design/v0.1-ship-route.m
 
 1. **Install** — `python3.12 -m venv .venv && source .venv/bin/activate` then `pip install -e '.[dev,studio,asr,framing]'` and `./scripts/setup-hooks.sh`
 2. **Doctor** — `fanops doctor` exits 0 (green)
-3. **Studio + Go Live intake (S04)** — `fanops studio` → http://127.0.0.1:8787; Go-Live tab: connect Postiz (**Save & test**), add account(s), map each channel to Postiz integration; channel readiness matrix shows all active channels ready
+3. **Studio + Go Live intake (S04)** — `fanops studio --install` → http://127.0.0.1:8787; Go-Live tab: connect Postiz (**Save & test**), add account(s), map each channel to Postiz integration; channel readiness matrix shows all active channels ready
 4. **Upload (S02)** — Run tab: Upload video → Ingest inbox (chunked resumable upload)
 5. **Prepare + Review focus (S07)** — Run tab: Prepare everything; Review tab: bare `/review` account-first picker/auto-focus, approve selected
 6. **Schedule → publish** — Go live if not already (confirm checkbox); Schedule tab or Run tab publish with live confirm; post ships to real account
@@ -41,10 +41,10 @@ After the first run: upload → prepare → review/approve → schedule (if need
 | Command | Purpose |
 |---------|---------|
 | `fanops doctor` | **Primary** machine-health / readiness screen |
-| `fanops studio` | Local web UI (localhost:8787) — strip/Go-Live project doctor |
+| `fanops studio --install` | Local web UI (localhost:8787) — strip/Go-Live project doctor |
 | `fanops run` | One pipeline pass (ingest → clip → crosspost → publish due) |
 | `fanops status` | Ledger backlog counts (not a third healthy definition) |
-| `fanops daemon` | Hands-off launchd driver (macOS) |
+| `fanops daemon install` | Hands-off launchd driver (macOS) |
 
 Full CLI surface: `fanops --help`. Environment variables and defaults: [docs/CONFIG.md](docs/CONFIG.md).
 Machine-health channels: [docs/MACHINE_HEALTH.md](docs/MACHINE_HEALTH.md) (`/healthz` = process-only).
