@@ -21,6 +21,57 @@ logger = logging.getLogger(__name__)
 _EXPOSURE_STATES = frozenset({PostState.awaiting_approval, PostState.queued, PostState.published, PostState.analyzed, PostState.needs_reconcile, PostState.submitting, PostState.submitted})
 
 
+def _metric_number(v):
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return None
+    return float(v)
+
+
+def _positive_metric(v) -> bool:
+    num = _metric_number(v)
+    return num is not None and num > 0
+
+
+def _count_phrase(n, singular: str) -> str:
+    num = _metric_number(n)
+    plural = singular + "s"
+    if num is None:
+        return f"— {plural}"
+    if num.is_integer():
+        whole = int(num)
+        if whole == 1:
+            return f"1 {singular}"
+        return f"{whole:,} {plural}"
+    return f"{num:.1f} {plural}"
+
+
+def _watch_phrase(ms) -> str:
+    # igReelsAvgWatchTime is milliseconds. Show seconds a person can read, and name the unit.
+    num = _metric_number(ms)
+    if num is None:
+        return "— avg watch"
+    seconds = num / 1000.0
+    if abs(seconds - round(seconds)) < 0.05:
+        whole = int(round(seconds))
+        unit = "second" if whole == 1 else "seconds"
+        return f"{whole} {unit} avg watch"
+    shown = f"{seconds:.1f}".rstrip("0").rstrip(".")
+    return f"{shown} seconds avg watch"
+
+
+def _completion_phrase(rate) -> str:
+    # completionRate is 0-1. Label it as completion.
+    num = _metric_number(rate)
+    if num is None:
+        return "— completion"
+    pct = num * 100.0
+    if abs(pct - round(pct)) < 0.05:
+        shown = f"{int(round(pct))}%"
+    else:
+        shown = f"{pct:.1f}%"
+    return f"{shown} completion"
+
+
 @dataclass
 class PostedRow:
     post_id: str
@@ -58,6 +109,31 @@ class PostedRow:
     failure_kind: Optional[str] = None      # failed rows: one of _FAILURE_KINDS
     is_archived: bool = False               # R2: row from 06_published/ supplement (read-only, no repost/crosspost)
     inflight_headline: str = ""
+    views: Optional[float] = None            # plays. igReelsAvgWatchTime is stored as avg_watch_ms (milliseconds).
+    avg_watch_ms: Optional[float] = None
+    completion_rate: Optional[float] = None  # completionRate, 0-1
+    replays: Optional[float] = None
+
+    @property
+    def show_lift(self) -> bool:
+        # Lift leads only once a person saved or shared. Missing and zero are the same.
+        return _positive_metric(self.saves) or _positive_metric(self.shares)
+
+    @property
+    def plays_text(self) -> str:
+        return _count_phrase(self.views, "play")
+
+    @property
+    def watch_text(self) -> str:
+        return _watch_phrase(self.avg_watch_ms)
+
+    @property
+    def completion_text(self) -> str:
+        return _completion_phrase(self.completion_rate)
+
+    @property
+    def replays_text(self) -> str:
+        return _count_phrase(self.replays, "replay")
 
 
 _FAILURE_KINDS = ("rate_limit", "oversize", "bad_payload", "transient", "auth", "unknown")
@@ -219,6 +295,8 @@ def posted_library(led: Ledger, cfg: Config, *, account: Optional[str] = None, b
                       lift_score=p.metrics.get(LIFT_SCORE), published_at=p.published_at,
                       saves=p.metrics.get("saves"), shares=p.metrics.get("shares"),
                       retention=p.metrics.get("retention"), reach=p.metrics.get("reach"),
+                      views=p.metrics.get("views"), avg_watch_ms=p.metrics.get("igReelsAvgWatchTime"),
+                      completion_rate=p.metrics.get("completionRate"), replays=p.metrics.get("replays"),
                       batch_id=p.batch_id, batch_title=_batch_title(led, p.batch_id),
                       variant_hook=_hook_for_post(led, p) or None,
                       posted_via=classify_post_delivery(p), submission_id=p.submission_id,

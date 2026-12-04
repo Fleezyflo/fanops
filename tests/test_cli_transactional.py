@@ -50,7 +50,7 @@ def _analyzed(led, pid, *, lift, sid="src_1"):
     led.add_clip(Clip(id=cid, parent_id=mid, path="/c.mp4", state=ClipState.analyzed))
     led.add_post(Post(
         id=pid, parent_id=cid, account="a", account_id="1", platform=Platform.instagram,
-        caption="x", state=PostState.analyzed, metrics={"lift_score": lift},
+        caption="x", state=PostState.analyzed, metrics={"lift_score": lift, "saves": 1},
         public_url=f"https://example.test/{pid}"))
 
 
