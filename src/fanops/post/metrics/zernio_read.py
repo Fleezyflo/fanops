@@ -24,6 +24,8 @@ from fanops.text import safe_public_url
 # (diggCount=likes, playCount=views, collectCount=saves, shareCount, commentCount). `impressions` is
 # DELIBERATELY unmapped (the documented {"impressions":"reach"} mistake that froze Postiz learning — for
 # TikTok reach != impressions). Unknown labels are dropped (lift_score whitelists keys anyway).
+# igReelsAvgWatchTime is milliseconds, completionRate is 0-1, replays is a count. Recorded, not weighted.
+# igReelsVideoViewTotalTime is total watch time and is not replays.
 _ZERNIO_LABEL_MAP = {
     "likes": "likes", "like": "likes", "likecount": "likes", "like_count": "likes", "diggcount": "likes", "digg_count": "likes",
     "comments": "comments", "comment": "comments", "commentcount": "comments", "comment_count": "comments",
@@ -31,7 +33,10 @@ _ZERNIO_LABEL_MAP = {
     "saves": "saves", "save": "saves", "saved": "saves", "bookmarks": "saves", "favorites": "saves", "collectcount": "saves", "collect_count": "saves",
     "reach": "reach", "reachcount": "reach", "accountsreached": "reach", "accounts_reached": "reach",
     "views": "views", "view": "views", "viewcount": "views", "view_count": "views", "plays": "views", "playcount": "views", "play_count": "views", "videoviews": "views", "video_views": "views",
+    "igreelsavgwatchtime": "igReelsAvgWatchTime", "completionrate": "completionRate", "replays": "replays",
 }
+# These three often sit on the top-level analytics object. A mapped platform row hides that object.
+_TOP_LEVEL_ATTENTION = ("igReelsAvgWatchTime", "completionRate", "replays")
 _ZERNIO_WRAPS = ("metrics", "insights", "analytics", "stats", "data")
 
 
@@ -91,6 +96,20 @@ def _zernio_platform_metric_payload(row: dict) -> object | None:
     return row if _map_zernio_analytics(row) else None
 
 
+def _copy_top_level_attention(payload, body):
+    # A platform row wins, which hides watch time, completion, and replays when they sit only on
+    # the top-level analytics object. Copy those three onto the payload already chosen. No second fetch.
+    if not isinstance(payload, dict) or not isinstance(body, dict):
+        return payload
+    ana = body.get("analytics")
+    if not isinstance(ana, dict) or ana is payload:
+        return payload
+    extra = {k: ana[k] for k in _TOP_LEVEL_ATTENTION if k in ana and k not in payload}
+    if not extra:
+        return payload
+    return {**payload, **extra}
+
+
 def _zernio_analytics_payload(body) -> object:
     # Live GET /analytics?postId= shape: platformAnalytics[] FIRST (TikTok truth), else top-level analytics{}
     # when it maps to lift keys. A top-level analytics{} of platform-agnostic zeros (impressions/reach) must
@@ -104,7 +123,7 @@ def _zernio_analytics_payload(body) -> object:
                 continue
             payload = _zernio_platform_metric_payload(row)
             if payload is not None:
-                return payload
+                return _copy_top_level_attention(payload, body)
     ana = body.get("analytics")
     if isinstance(ana, dict) and ana and _map_zernio_analytics(ana):
         return ana

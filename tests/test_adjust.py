@@ -23,7 +23,7 @@ def _analyzed_post(led, lift, pid, cid, mid, sid):
                           state=MomentState.clipped))
     led.add_clip(Clip(id=cid, parent_id=mid, path="/c.mp4", state=ClipState.analyzed))
     led.add_post(Post(id=pid, parent_id=cid, account="a", account_id="1", platform=Platform.instagram,
-                      caption="x", state=PostState.analyzed, metrics={"lift_score": lift}, public_url="https://www.instagram.com/p/1/"))
+                      caption="x", state=PostState.analyzed, metrics={"lift_score": lift, "saves": 1}, public_url="https://www.instagram.com/p/1/"))
 
 # Retirement now needs a real POOL (adjust._MIN_SCORED_N / _MIN_DISTINCT_SCORES), so every fixture
 # below that asserts on losers carries at least that many distinctly-scored posts. The n=3/n=4 pools
@@ -220,7 +220,7 @@ def test_amplify_respects_per_source_budget(tmp_path):
                           reason="punchline", transcript_excerpt="they slept on me", state=MomentState.clipped))
     led.add_clip(Clip(id="c1", parent_id="m1", path="/c.mp4", state=ClipState.analyzed))
     led.add_post(Post(id="p1", parent_id="c1", account="a", account_id="1", platform=Platform.instagram,
-                      caption="x", state=PostState.analyzed, metrics={"lift_score": 400.0}, public_url="https://www.instagram.com/p/p1/"))
+                      caption="x", state=PostState.analyzed, metrics={"lift_score": 400.0, "saves": 1}, public_url="https://www.instagram.com/p/p1/"))
     led = amplify(led, cfg, ["p1"], max_amplify_per_source=3)
     # at the cap, the source is neither re-requested nor state-flipped
     assert led.sources["s1"].state is SourceState.moments_decided
@@ -243,7 +243,7 @@ def test_amplify_preserves_winners_published_lineage(tmp_path, monkeypatch):
                           reason="punchline", transcript_excerpt="they slept on me", state=MomentState.clipped))
     led.add_clip(Clip(id="c1", parent_id="m1", path="/c.mp4", state=ClipState.analyzed))
     led.add_post(Post(id="p1", parent_id="c1", account="a", account_id="1", platform=Platform.instagram,
-                      caption="x", state=PostState.published, submission_id="SUB123", metrics={"lift_score":400.0}, public_url="https://www.instagram.com/p/p1/"))
+                      caption="x", state=PostState.published, submission_id="SUB123", metrics={"lift_score":400.0, "saves": 1}, public_url="https://www.instagram.com/p/p1/"))
     led = amplify(led, cfg, ["p1"])
     rid = latest_request_id(cfg, "moments", "s1")
     response_path(cfg, "moments", "s1").write_text(MomentDecision(
@@ -390,7 +390,7 @@ def test_cmd_adjust_threads_per_surface_flag(tmp_path, monkeypatch):
     led.add_clip(Clip(id="c_s1", parent_id="m_s1", path="/c.mp4", state=ClipState.analyzed))
     led.add_post(Post(id="s1", parent_id="c_s1", account="small", account_id="1",
                       platform=Platform.instagram, caption="x", state=PostState.analyzed,
-                      metrics={"lift_score": 40}, public_url="https://www.instagram.com/p/s1/"))
+                      metrics={"lift_score": 40, "saves": 1}, public_url="https://www.instagram.com/p/s1/"))
     led.save()
     glob = classify_outcomes(led, winner_pct=0.3, retire_pct=0.2, lift_floor=20.0)
     assert "s1" not in glob["winners"]                       # crowded out globally

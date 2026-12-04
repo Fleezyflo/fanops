@@ -91,6 +91,12 @@ def amplify(led: Ledger, cfg: Config, winner_post_ids: list[str], *,
         post = led.posts.get(pid)
         if post is None:
             continue
+        metrics = post.metrics or {}
+        saves, shares = metrics.get("saves"), metrics.get("shares")
+        kept = isinstance(saves, (int, float)) and not isinstance(saves, bool) and saves > 0
+        shared = isinstance(shares, (int, float)) and not isinstance(shares, bool) and shares > 0
+        if not (kept or shared):
+            continue                                 # no save and no share: do not re-mine the source
         clip = led.clips.get(post.parent_id)
         moment = led.moments.get(clip.parent_id) if clip else None
         src = led.sources.get(moment.parent_id) if moment else None

@@ -39,9 +39,14 @@ _HIGH_WEIGHT = 1.0
 # (GET /public/v1/analytics/post/{id} — docs.postiz.com; IG postAnalytics emits Views/Reach/Saves/Likes/
 # Comments/Shares per instagram.provider.ts); TikTok via Zernio (_ZERNIO_LABEL_MAP). A metric the map
 # cannot emit is NOT a required primary for that platform and is NOT a lift_missing_keys gap. Add a label
-# to the map once; capability follows. Reach-only / likes-only noise still fails everywhere.
+# to the map once; capability follows. Watch time, completion, and replays are recorded on TikTok;
+# they are in this set only so it stays lockstep with the map. They are not `_W` weights and
+# `lift_score` does not read them. Reach-only / likes-only noise still fails everywhere.
 _POSTIZ_LIFT_KEYS = frozenset({"likes", "shares", "comments", "reach", "saves", "views"})
-_ZERNIO_LIFT_KEYS = frozenset({"likes", "comments", "shares", "saves", "reach", "views"})
+_ZERNIO_LIFT_KEYS = frozenset({
+    "likes", "comments", "shares", "saves", "reach", "views",
+    "igReelsAvgWatchTime", "completionRate", "replays",
+})
 _PLATFORM_METRICS: dict[Platform, frozenset[str]] = {
     Platform.instagram: _POSTIZ_LIFT_KEYS,
     Platform.tiktok:    _ZERNIO_LIFT_KEYS,
