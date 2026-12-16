@@ -259,6 +259,24 @@ def test_tag_line_ranks_by_the_platform_number_and_drops_the_artist_name(tmp_pat
     assert line == (["#c", "#a", "#b"], None)                              # 9, then the 7s by name; 0 is not active
 
 
+def test_tiktok_ranks_by_new_videos_per_day_whatever_the_reading_gap(tmp_path):
+    """NEGATIVE CONTROL. TikTok's number was the net new videos between two readings however far apart they
+    were, so a tag read a week apart outranked a busier one read a day apart: +70 in 7 days (10 a day) beat
+    +20 in a day (20 a day)."""
+    from fanops.tag_line import tag_line
+    cfg = Config(root=tmp_path)
+    led, post = _post(cfg, platform=Platform.tiktok)
+    name_tags(cfg, led, post, ["#week", "#day20", "#day15", "#day12"])
+    at = NOW - timedelta(hours=1)
+
+    def pair(days, grew):
+        return {"measured_at": iso_z(at), "videos": 1000.0 + grew,
+                "prev": {"measured_at": iso_z(at - timedelta(days=days)), "videos": 1000.0}}
+    (cfg.control / "tag_activity.json").write_text(json.dumps({"tiktok": {
+        "#week": pair(7, 70), "#day20": pair(1, 20), "#day15": pair(1, 15), "#day12": pair(1, 12)}}))
+    assert tag_line(cfg, led, post, now=NOW).tags == ["#day20", "#day15", "#day12"]
+
+
 def test_tag_line_holds_until_the_clip_is_judged_for_this_catalog(tmp_path):
     from fanops.tag_line import tag_line
     cfg = Config(root=tmp_path)

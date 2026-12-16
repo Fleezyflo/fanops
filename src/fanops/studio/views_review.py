@@ -4,6 +4,7 @@ bucketing/counting helpers the Review surface renders. Pure (no HTTP/Flask). Dep
 shared time/pagination primitives; never on a sibling surface module (schedule/posted/cockpit) — acyclic."""
 from __future__ import annotations
 import logging
+import math
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -44,13 +45,16 @@ def _display_handles(handles: list[str], by_norm: dict[str, str]) -> list[str]:
 
 
 def _count_text(n) -> Optional[str]:
-    """Print a measurement without truncating a fraction (`5730.5`, `118.5`)."""
+    """Print a measurement readably without hiding activity: an integer as is (`48`), a fraction of 1 or more
+    to one decimal place (`4.3`, `118.5`, `5730.5`), a fraction under 1 to two significant digits (`0.14`,
+    `0.04`), so a positive number never prints as `0`. Never scientific notation."""
     if n is None:
         return None
     f = float(n)
     if f.is_integer():
         return str(int(f))
-    return format(f, ".10f").rstrip("0").rstrip(".")
+    places = 1 if f >= 1 else 1 - math.floor(math.log10(f))      # under 1: two significant digits
+    return format(f, f".{places}f").rstrip("0").rstrip(".")
 
 
 @dataclass(frozen=True)

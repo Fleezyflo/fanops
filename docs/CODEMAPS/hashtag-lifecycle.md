@@ -91,14 +91,15 @@ raises). Manual: `fanops hashtags activity` (`cmd_hashtags_activity`, every due 
 - Candidates: the `catalog` of every sidecar row with `catalog_at`, minus the
   artist-name tags (`candidate_tags`). Legacy slogan rows carry no `catalog_at`.
 - Store: `00_control/tag_activity.json`, keyed platform → tag, with `measured_at`.
-  A tag is due when unmeasured or its record is 7 days old.
+  A tag is due when unmeasured or its record is 7 days old; a TikTok reading with no
+  usable baseline is due again once it is a day old (`_is_due`).
 - Read: `recent_activity(platform, tag, ...)` → `Activity(value, reason,
   measured_at)`. `value=None` is unmeasured with a typed reason — never zero.
   - instagram: `current_top_reel_play_max_7d`, only while its own
     `current_top_reel_play_max_7d_at` is under 7 days old (`hashtags.json`).
   - youtube: `search.list` `pageInfo.totalResults` (short videos, published in
     the last 7 days, `q=#tag`); key in the `x-goog-api-key` header only.
-  - tiktok: net new videos between two observations of the anonymous
+  - tiktok: net new videos per day between two observations of the anonymous
     challenge-detail `statsV2.videoCount` (undocumented endpoint).
 - Any platform-wide failure writes nothing, logs `unmeasured` with a typed
   reason, and holds that platform 12 h. No local quota meter.

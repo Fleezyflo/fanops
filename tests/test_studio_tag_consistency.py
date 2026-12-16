@@ -80,7 +80,7 @@ def test_review_chips_show_the_number_each_tag_was_ranked_by_in_its_platform_uni
     exactly what that platform's reader measures, in that platform's column — not the lock row's lock-era
     play counts (10 and 1 here)."""
     units = {"instagram": "top-Reel plays (7d)",              # current_top_reel_play_max_7d
-             "tiktok": "new videos",                          # net new videos between the last two readings
+             "tiktok": "new videos/day",                      # net new videos per day between the last two readings
              "youtube": "short videos (7d, approx.)"}         # search.list totalResults, videoDuration=short
     plats = (Platform.instagram, Platform.tiktok, Platform.youtube)
     led = _seed(cfg, [(f"p_{p.value}", "c1", p, PostState.awaiting_approval, FUTURE) for p in plats])
@@ -97,6 +97,16 @@ def test_review_chips_show_the_number_each_tag_was_ranked_by_in_its_platform_uni
         for value in (300, 200, 100):
             assert f" · {value} {unit}</span>" in column, (plat, value)
         assert not any(other in column for other in units.values() if other != unit), plat
+
+
+@pytest.mark.parametrize("value,text", [(48.0, "48"), (30 / 7, "4.3"), (118.5, "118.5"), (5730.5, "5730.5"),
+                                        (0.142857, "0.14"), (0.04, "0.04")])
+def test_a_chip_number_is_readable_and_a_positive_one_never_reads_zero(value, text):
+    """NEGATIVE CONTROL. TikTok's number is a per-day rate, and a chip printed up to 10 decimal places: 30 new
+    videos in 7 days read "4.2857142857". One decimal place at 1 or more, two significant digits under 1, so a
+    tag counted active never reads "0"."""
+    from fanops.studio.views_review import TagMetric
+    assert TagMetric("#t", value, "new videos/day").value_text == text
 
 
 def test_every_measured_platform_has_a_unit():
