@@ -110,11 +110,11 @@ def test_produce_lock_follows_play_rank(tmp_path):
     assert "quality_pass" not in rec
 
 
-def test_shortlist_drops_off_catalog_and_keeps_catalog_order(tmp_path, mocker):
+def test_shortlist_names_candidates_from_title_and_transcript(mocker):
+    """The nominator reads THIS video's title and transcript and returns hashtag names only."""
     captured = {}
-    envelope = {"structuredOutput": {
-        "keep": ["#hiphop", "#inventedslogan", "#rickross"],
-        "reject": ["#fyp"]}, "result": "", "session_id": "s"}
+    names = ["Tory Lanez", "#MeganTheeStallion", "#torylanez", 7, ""] + [f"#t{i}" for i in range(14)]
+    envelope = {"structuredOutput": {"names": names}, "result": "", "session_id": "s"}
 
     class R:
         returncode = 0
@@ -123,40 +123,22 @@ def test_shortlist_drops_off_catalog_and_keeps_catalog_order(tmp_path, mocker):
 
     def fake_run(cmd, **kw):
         captured["prompt"] = open(cmd[cmd.index("--prompt-file") + 1]).read()
-        if "--json-schema" in cmd:
-            captured["schema"] = json.loads(cmd[cmd.index("--json-schema") + 1])
+        captured["schema"] = json.loads(cmd[cmd.index("--json-schema") + 1])
         return R()
 
     mocker.patch("fanops.llm.subprocess.run", side_effect=fake_run)
     from fanops.source_tags import shortlist_source_tags
-    src = _src(title="Rick Ross talks tiers", language="en")
-    catalog = ["#rickross", "#hiphop", "#fyp", "#miami"]
-    names = shortlist_source_tags(src, "he says nobody left to fight", catalog)
-    assert names == ["#hiphop", "#rickross"]
-    assert "#inventedslogan" not in names
-    assert "keep" in captured["schema"]["properties"]
-    assert "names" not in captured["schema"].get("properties", {})
+    src = _src(title="Narrated breakdown of a trial", language="en")
+    out = shortlist_source_tags(src, "the jury heard Tory Lanez testify")
+    assert out == ["#torylanez", "#megantheestallion"] + [f"#t{i}" for i in range(10)]
+    assert set(captured["schema"]["properties"]) == {"names"}
     p = captured["prompt"]
-    assert "#rickross" in p and "#fyp" in p
+    assert "title: Narrated breakdown of a trial\n" in p
+    assert "language: en\n" in p
+    assert "transcript: the jury heard Tory Lanez testify\n" in p
+    assert "Instagram, TikTok or YouTube" in p
+    assert "catalog" not in p.lower()
     assert "mild to provocative" not in p.lower()
-    assert "Choose ONLY from the catalog" in p or "only from the catalog" in p.lower()
-
-
-def test_shortlist_empty_catalog_does_not_invent(mocker):
-    """Empty catalog is fail-closed: never invent names (skill: never invent)."""
-    envelope = {"structuredOutput": {"keep": ["#rickross", "#hiphop"], "reject": []},
-                "result": "", "session_id": "s"}
-
-    class R:
-        returncode = 0
-        stdout = json.dumps(envelope)
-        stderr = ""
-
-    mocker.patch("fanops.llm.subprocess.run", return_value=R())
-    from fanops.source_tags import shortlist_source_tags
-    names = shortlist_source_tags(_src(title="Rick Ross talks tiers"),
-                                  "he says nobody left to fight", [])
-    assert names == []
 
 
 def test_slogan_leftover_without_catalog_is_rejudged(tmp_path):
@@ -233,6 +215,7 @@ def test_unfinished_with_catalog_does_not_reshortlist(tmp_path):
 
 
 def test_researched_without_catalog_rejudges(tmp_path):
+    """A researched row without catalog_at holds pre-nominator slogans: it researches again."""
     cfg = _cfg(tmp_path)
     source_tag_locks_path(cfg).parent.mkdir(parents=True, exist_ok=True)
     source_tag_locks_path(cfg).write_text(json.dumps({
@@ -254,18 +237,16 @@ def test_researched_without_catalog_rejudges(tmp_path):
     )
     ensure_source_lock(cfg, _src(), client=client, research_fn=research, **_ok_graph())
     rec = load_source_tag_locks(cfg)["src_1"]
-    assert calls["n"] == 0
-    assert rec["lock"] == ["#whichwayamifacing"]
-    assert rec["pile"] == ["#whichwayamifacing"]
-    assert rec["researched_at"] == "2026-08-19T00:00:00Z"
-    assert "catalog" not in rec
-    assert client.search_calls == []
+    assert calls["n"] == 1
+    assert rec["lock"] == ["#rickross"]
+    assert rec["pile"] == ["#rickross"]
+    assert rec["catalog"] == ["#rickross"] and rec["catalog_at"]
+    assert rec["researched_at"] != "2026-08-19T00:00:00Z"
+    assert client.search_calls == ["rickross"]
 
 
-def test_catalog_search_feeds_judge(tmp_path, mocker):
-    envelope = {"structuredOutput": {
-        "keep": ["#rickross"],
-        "reject": ["#fyp", "#whichwayamifacing"]}, "result": "", "session_id": "s"}
+def test_shortlist_names_feed_exact_search(tmp_path, mocker):
+    envelope = {"structuredOutput": {"names": ["#rickross"]}, "result": "", "session_id": "s"}
 
     class R:
         returncode = 0
@@ -280,8 +261,7 @@ def test_catalog_search_feeds_judge(tmp_path, mocker):
         media_by_tag={"#rickross": [_Media(1, "", play_count=8)]},
     )
     ensure_source_lock(cfg, _src(title="Rick Ross"), client=client,
-                       research_fn=lambda s, e: shortlist_source_tags(s, e, ["#rickross"]),
-                       **_ok_graph())
+                       research_fn=shortlist_source_tags, **_ok_graph())
     rec = load_source_tag_locks(cfg)["src_1"]
     assert rec["lock"] == ["#rickross"]
     assert rec.get("catalog") == ["#rickross"]
@@ -293,9 +273,16 @@ def test_catalog_search_feeds_judge(tmp_path, mocker):
     assert "rick ross" not in client.search_calls
 
 
-def test_unattended_researched_without_catalog_resumes(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u")
+def test_lock_ready_reresearches_researched_row_without_catalog(tmp_path):
+    """The walker does not skip a researched slogan row that has no catalog_at."""
+    from fanops.ledger import Ledger
+    from fanops.models import Source, SourceState
     cfg = _cfg(tmp_path)
+    led = Ledger.load(cfg)
+    led.add_source(Source(id="src_1", source_path=str(tmp_path / "a.mp4"),
+                          state=SourceState.catalogued))
+    led.save()
+    _write_whisper(cfg, "a", text="Rick Ross talks tiers")
     source_tag_locks_path(cfg).parent.mkdir(parents=True, exist_ok=True)
     source_tag_locks_path(cfg).write_text(json.dumps({
         "src_1": {
@@ -304,18 +291,48 @@ def test_unattended_researched_without_catalog_resumes(tmp_path, monkeypatch):
             "researched_at": "2026-08-19T00:00:00Z",
         }
     }))
-    seen = []
-
-    def opener(_cfg, user=None):
-        seen.append(user)
-        raise AssertionError("finished lock must not open Safari")
-
-    ensure_source_lock(cfg, _src(title="Rick Ross"), open_client_fn=opener, **_ok_graph())
+    client = _SearchClient({"rickross": [_Hit("rickross")]},
+                           media_by_tag={"#rickross": [_Media(1, "", play_count=8)]})
+    lock_ready_sources(cfg, client=client, research_fn=lambda *_a: ["rickross"], **_ok_graph())
     rec = load_source_tag_locks(cfg)["src_1"]
-    assert rec["lock"] == ["#whichwayamifacing"]
-    assert rec["researched_at"] == "2026-08-19T00:00:00Z"
-    assert "catalog" not in rec
-    assert seen == []
+    assert rec["lock"] == ["#rickross"]
+    assert rec["catalog"] == ["#rickross"]
+    assert client.search_calls == ["rickross"]
+
+
+def test_research_never_admits_the_artist_name_tag(tmp_path, monkeypatch):
+    """The artist display-name and handle tags are no stranger's search: no Safari search, no pile slot."""
+    monkeypatch.delenv("FANOPS_ARTIST_NAME", raising=False)
+    cfg = _cfg(tmp_path)
+    names = ("mohflow", "mohflowmusic", "torylanez")
+    client = _SearchClient({n: [_Hit(n)] for n in names},
+                           media_by_tag={f"#{n}": [_Media(1, "", play_count=9)] for n in names})
+    ensure_source_lock(cfg, _src(), client=client,
+                       research_fn=lambda *_a: ["#MohFlow", "mohflowmusic", "torylanez"],
+                       **_ok_graph())
+    rec = load_source_tag_locks(cfg)["src_1"]
+    assert rec["catalog"] == ["#torylanez"]
+    assert rec["pile"] == ["#torylanez"]
+    assert rec["lock"] == ["#torylanez"]
+    assert client.search_calls == ["torylanez"]
+
+
+def test_nominated_name_without_exact_hit_or_plays_never_locks(tmp_path):
+    """Never invent: a nominated name reaches the lock only as an exact Safari hit with plays."""
+    cfg = _cfg(tmp_path)
+    client = _SearchClient(
+        {"torylanezcase": [_Hit("torylanez")], "torylanez": [_Hit("torylanez")],
+         "torylaneztrial": [_Hit("torylaneztrial")]},
+        media_by_tag={"#torylanez": [_Media(1, "", play_count=50)],
+                      "#torylaneztrial": [_Media(1, "", play_count=0)]},
+    )
+    ensure_source_lock(cfg, _src(), client=client,
+                       research_fn=lambda *_a: ["#torylanezcase", "#torylanez", "#torylaneztrial"],
+                       **_ok_graph())
+    rec = load_source_tag_locks(cfg)["src_1"]
+    assert rec["lock"] == ["#torylanez"]
+    assert rec["exact_miss"] == ["#torylanezcase"]
+    assert rec["researched_at"]
 
 
 def test_empty_title_search_does_not_stamp(tmp_path, mocker):
@@ -1316,6 +1333,40 @@ def test_advance_calls_lock_ready_after_produce():
     assert src.index("produce.run_all") < src.index("lock_ready_sources")
     assert "research_fn" in src
     assert "shortlist_source_tags" in src
+
+
+def test_advance_research_fn_names_the_transcript_subject(tmp_path, monkeypatch, mocker):
+    """Negative control for the live wiring: the research_fn advance passes names the clip's subject.
+
+    99e4152a made an empty catalog return [] while advance still passed one, so no source could
+    research. A transcript that names Tory Lanez must reach the lock as #torylanez."""
+    import fanops.pipeline as pipeline
+    from fanops.ledger import Ledger
+    from fanops.models import Source, SourceState
+    monkeypatch.delenv("FANOPS_POSTER", raising=False)
+    passed = {}
+    monkeypatch.setattr(pipeline, "lock_ready_sources", lambda _cfg, **kw: passed.update(kw))
+    cfg = _cfg(tmp_path)
+    pipeline.advance(cfg, base_time="2026-06-02T18:00:00Z")
+
+    def claude(prompt, schema, **_k):
+        names = ["Tory Lanez", "#megantheestallion"] if "Tory Lanez" in prompt else []
+        return {"names": names}, "m", False
+
+    mocker.patch("fanops.llm.claude_json_meta", claude)
+    led = Ledger.load(cfg)
+    led.add_source(Source(id="src_1", source_path=str(tmp_path / "a.mp4"),
+                          state=SourceState.catalogued))
+    led.save()
+    _write_whisper(cfg, "a", text="The jury heard Tory Lanez fired at Megan Thee Stallion.")
+    client = _SearchClient(
+        {"torylanez": [_Hit("torylanez")], "megantheestallion": [_Hit("megantheestallion")]},
+        media_by_tag={"#torylanez": [_Media(1, "", play_count=50)],
+                      "#megantheestallion": [_Media(1, "", play_count=40)]})
+    lock_ready_sources(cfg, client=client, research_fn=passed["research_fn"], **_ok_graph())
+    rec = load_source_tag_locks(cfg)["src_1"]
+    assert rec["catalog"] == ["#torylanez", "#megantheestallion"]
+    assert rec["lock"] == ["#torylanez", "#megantheestallion"]
 
 
 def test_graph_refused_still_stamps(tmp_path):

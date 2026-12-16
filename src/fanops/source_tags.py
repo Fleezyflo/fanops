@@ -6,10 +6,11 @@ never vetoes membership, never reorders the lock, and never withholds
 researched_at after scrape finished. Empty lock = scrape finished with zero
 admits. Caption waits on researched_at.
 
-`shortlist_source_tags` keeps a subset of a closed catalog (off-catalog dies).
-Empty catalog: `[]` — never invent. Search verifies the exact name
-(no siblings on the pile). Lock is keep ∩
-positive play_count admits in keep order, cap 12. Optional
+`shortlist_source_tags` names candidates from THIS video's title and transcript
+(people, event, topic, genre). The artist-name tag never enters the pile. Search
+verifies the exact name (no siblings on the pile). Lock is positive play_count
+admits in `play_rank_key` order, cap 12. A researched row without `catalog_at`
+predates that pass and is researched again. Optional
 `hydrate_locks_from_known` may write `hydrated_at` + lock from already-used
 tags (zero network) but must never write `researched_at` or open the caption
 gate. Sidecar is cfg.control / source_tag_locks.json — not a Config field, not

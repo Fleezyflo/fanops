@@ -4,8 +4,8 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 from fanops.controlio import write_json_atomic
-from fanops.hashtags import (_dedupe_norm, _norm, _num, _scrape_number, load_measurements,
-                             lock_from_pile)
+from fanops.hashtags import (_dedupe_norm, _norm, _num, _scrape_number, artist_tag_norms,
+                             load_measurements, lock_from_pile)
 from fanops.ig_hashtag_scrape import (ScrapeUnavailable, measure_and_harvest_scrape,
                                      scrape_session_dead, search_hashtags_scrape)
 from fanops.log import get_logger
@@ -216,7 +216,9 @@ def ensure_source_lock(cfg, source, *, excerpt=None, client=None, research_fn=No
                 if name not in verified:
                     search_needed = True
     # researched_at is not a reason to return while a catalog name is still pending.
-    if _researched(table, sid) and not _in_progress(prior) and (not catalog or not pending):
+    # A researched row without catalog_at predates the clip nominator: it researches again.
+    if (_researched(table, sid) and _has_catalog(prior) and not _in_progress(prior)
+            and (not catalog or not pending)):
         return False
     scrape_complete = bool(llm_names) and (
         (not pending)
@@ -247,7 +249,9 @@ def ensure_source_lock(cfg, source, *, excerpt=None, client=None, research_fn=No
         except Exception as exc:
             log("source_tags", sid, "research_fail", level="error", err=type(exc).__name__)
             return True
-        llm_names = _dedupe_norm(raw_names if isinstance(raw_names, list) else [])[:_RESEARCH_CAP]
+        banned = artist_tag_norms(getattr(cfg, "artist_name", None))
+        llm_names = [n for n in _dedupe_norm(raw_names if isinstance(raw_names, list) else [])
+                     if n not in banned][:_RESEARCH_CAP]
         catalog = list(llm_names)
         catalog_at = iso_z(datetime.now(timezone.utc))
         if not llm_names:

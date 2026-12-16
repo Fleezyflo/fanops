@@ -132,7 +132,7 @@ def lock_ready_sources(cfg, *, client=None, research_fn=None, open_client_fn=Non
                 continue
             sid = str(getattr(source, "id", "") or "")
             rec = table.get(sid) if isinstance(table.get(sid), dict) else {}
-            if not sid or (_researched(table, sid) and not _in_progress(rec)):
+            if not sid or (_researched(table, sid) and _has_catalog(rec) and not _in_progress(rec)):
                 continue
             jp = _transcript_json_path(cfg, source)
             has_json = bool(jp and jp.exists())

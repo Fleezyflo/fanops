@@ -530,7 +530,7 @@ def advance(cfg: Config, *, base_time: str) -> RunSummary:
     # Lock-free; saves nothing; fail-open per source. Results carry missing-transcript errors
     # the reduce transaction stamps onto the real ledger.
     produce_results = produce.run_all(cfg, aspects, log)
-    lock_ready_sources(cfg, research_fn=lambda s, e: shortlist_source_tags(s, e, []))
+    lock_ready_sources(cfg, research_fn=shortlist_source_tags)
 
     # AUDIT B4: the load-mutate-save COMMIT runs inside ONE ledger transaction — the lock is acquired
     # BEFORE load and the single save happens on clean exit. This closes the lost-update window the
