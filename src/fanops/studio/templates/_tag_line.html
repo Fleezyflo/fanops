@@ -1,11 +1,11 @@
 {# The tags this post sends: tag_line's three, each with the number it was ranked by on the post's platform,
-   in that platform's unit. A post short of three is held, and the row says why. One include per surface:
+   in that platform's unit. A held post (send_hold) says why. One include per surface:
    the moment column and the feed card. #}
-{% if s.editable and (s.shipped_tags or s.tags_held) %}
+{% if s.editable and (s.shipped_tags or s.held) %}
 <div class="tag-line">
   {% for row in s.shipped_tags %}
   <span class="chip tag">{{ row.tag }}{% if row.value_text %}<span class="reach-n"> · {{ row.value_text }} {{ row.unit }}</span>{% endif %}</span>
   {% endfor %}
-  {% if s.tags_held %}<span class="chip warn tags-held" title="this post waits in its slot until three tags qualify">{{ s.tags_held }}</span>{% endif %}
+  {% if s.held %}<span class="chip warn held" title="this post waits in its slot until the reason clears">{{ s.held }}</span>{% endif %}
 </div>
 {% endif %}

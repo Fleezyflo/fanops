@@ -17,10 +17,10 @@ def write_preview(cfg: Config, post, led: Ledger | None = None) -> None:
     """Write the would-send sidecar `<scheduled>/<post_id>.json` (0o600). Backend-neutral — a flat
     record of what a real poster WOULD send; the only consumer is the sidecar EXISTENCE check
     (dryrun-origin marker), never the internal shape, so a neutral summary is honest + sufficient.
-    A post the claim would hold (fewer than three qualifying tags) also records why: `tags_held`."""
+    A post the claim would hold (`send_hold`) also records why: `held`."""
     from datetime import datetime, timezone
-    from fanops.caption_compose import send_caption
-    from fanops.tag_line import load_reads, tag_line
+    from fanops.caption_compose import send_caption, send_hold
+    from fanops.tag_line import load_reads
     if led is None:
         led = Ledger.load(cfg)
     reads, now = load_reads(cfg), datetime.now(timezone.utc)
@@ -30,8 +30,8 @@ def write_preview(cfg: Config, post, led: Ledger | None = None) -> None:
                "media_urls": post.media_urls, "scheduled_time": post.scheduled_time}
     if post.platform.value == "youtube":
         payload["tags"] = list(tags)
-    if (held := tag_line(cfg, led, post, reads=reads, now=now).reason) is not None:
-        payload["tags_held"] = held
+    if (held := send_hold(cfg, led, post, reads=reads, now=now)) is not None:
+        payload["held"] = held
     cfg.scheduled.mkdir(parents=True, exist_ok=True)
     pp = cfg.scheduled / f"{post.id}.json"
     pp.write_text(json.dumps(payload, indent=2))

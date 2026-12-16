@@ -120,7 +120,7 @@ class SurfacePost:
     batch_created: Optional[str] = None
     clip_id: Optional[str] = None
     shipped_tags: list = field(default_factory=list)   # TagMetric rows for the tags send_caption will send
-    tags_held: Optional[str] = None        # unsent post short of three qualifying tags: tag_line's hold reason
+    held: Optional[str] = None             # unsent post the claim would hold: `send_hold`'s reason
     approve_caption: str = ""         # send_caption wire Approve compares; caption is the sentence
 
 
@@ -384,10 +384,9 @@ def _surface(post, *, persona, now: datetime, cfg: Config, led: Ledger, acct=Non
     _clip = led.clips.get(post.parent_id)
     _mom = led.moments.get(_clip.parent_id) if _clip is not None else None
     _phr = (_mom.hook_removed if _mom is not None else None)
-    # ARCH-007: caption_compose, tag_activity and tag_line are upward edges. They stay at call time.
-    from fanops.caption_compose import send_caption, split_posted_caption
+    # ARCH-007: caption_compose and tag_activity are upward edges. They stay at call time.
+    from fanops.caption_compose import send_caption, send_hold, split_posted_caption
     from fanops.tag_activity import UNITS, recent_activity
-    from fanops.tag_line import tag_line
     # Chips, hashtags, and approve_caption are what send_caption will send, decided over the same reads
     # and clock as the hold, so each chip shows the number tag_line ranked it by (in its platform's unit).
     # The operator caption is the sentence (_lineage_bits / Post.caption, or the
@@ -399,8 +398,8 @@ def _surface(post, *, persona, now: datetime, cfg: Config, led: Ledger, acct=Non
     _plat = post.platform.value
     shipped_tags = [TagMetric(t, recent_activity(_plat, t, store=reads.store, measurements=reads.measurements,
                                                  now=now).value, UNITS.get(_plat, "")) for t in _tags]
-    tags_held = (tag_line(cfg, led, post, reads=reads, now=now).reason
-                 if post.state in (PostState.awaiting_approval, PostState.queued) else None)
+    held = (send_hold(cfg, led, post, reads=reads, now=now)
+            if post.state in (PostState.awaiting_approval, PostState.queued) else None)
     ready, ready_reason = (None, None)
     if editable:
         from fanops.studio.views_results import publish_readiness
@@ -427,7 +426,7 @@ def _surface(post, *, persona, now: datetime, cfg: Config, led: Ledger, acct=Non
         length_cause=length_cause, framing_cause=framing_cause, cast_cause=cast_cause,
         tag_sources=tag_sources, thumb_url=f"/clip-thumb/{post.parent_id}",
         ready=ready, ready_reason=ready_reason,
-        clip_id=post.parent_id, shipped_tags=shipped_tags, tags_held=tags_held,
+        clip_id=post.parent_id, shipped_tags=shipped_tags, held=held,
         approve_caption=_text)
 
 def _card(led: Ledger, clip, posts, bucket: str, cfg: Config, personas: dict, now: datetime,

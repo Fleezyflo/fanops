@@ -45,6 +45,8 @@ RECENT_DAYS=7
 1. **Hooks: what would you say to keep the viewer watching?** One short
    line. Do not teach formulas or banned-example lists to the
    author — Review sees the raw draft. The renderer ships the string unchanged.
+   A clip that rendered without its hook holds its posts (`hook_unburned`,
+   `caption_compose.send_hold`) until it re-renders with the hook.
 2. **Exactly 3 hashtags per post. Hard.** Not 2, not 4. Enforced in code
    ([tag_line.py](../../../src/fanops/tag_line.py) `tag_line`, `TAGS_PER_POST`) and
    decided at the claim with fresh reads (`caption_compose.send_decision`), not by asking

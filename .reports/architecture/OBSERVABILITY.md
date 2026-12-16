@@ -47,7 +47,7 @@ brief.
 | **`adjust.retire` permanently retires a moment** (`C3-F10`) | `MomentState.retired` | — | ✗ | ✅ (learn pass logs) | ✗ | moment disappears from the render pool | ⚠ **per-item only**, and **irreversible** |
 | clip render failure | `ClipState.error` | ✅ | ✗ | ✅ | ✅ | ✅ | ✅ immediate+explicit |
 | source stage failure | `SourceState.error` | ✅ typed reason | ✗ | ✅ | ✅ | ✅ Resume button | ✅ immediate+explicit |
-| hook burn failed | `Clip.hook_burn_failed` | — | ✗ | ✅ | ✅ `RunSummary.hook_burn_failed` | ✅ | ✅ |
+| hook burn failed | `Clip.hook_burn_failed` | ✅ `hook_unburned:` on each unsent post (`send_hold` holds it) | ✗ | ✅ | ✅ `RunSummary.hook_burn_failed` | ✅ | ✅ |
 | publish failed (non-transient) | `PostState.failed` | ✅ **redacted** | ✗ | ✅ | ✅ | ✅ Recover cockpit | ✅ immediate+explicit |
 | **`GAVE UP:` terminal (Postiz only)** | `needs_reconcile` | ✅ `GAVE UP:` | ✗ | ✅ (logged **once**) | ✅ **`gave_up` is a disjoint digest bucket** | ✅ | ✅ **delayed+explicit — this is the system's best failure surface** |
 

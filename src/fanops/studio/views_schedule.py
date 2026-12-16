@@ -9,12 +9,12 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
-from fanops.caption_compose import send_caption
+from fanops.caption_compose import send_caption, send_hold
 from fanops.config import Config
 from fanops.accounts import Accounts
 from fanops.ledger import Ledger
 from fanops.models import PostState, RenderState
-from fanops.tag_line import load_reads, tag_line
+from fanops.tag_line import load_reads
 from fanops.timeutil import parse_iso, is_scheduled_due, schedule_utc
 from fanops.variant_learning import _hook_for_post
 from fanops.studio.views_common import RECENT_WINDOW_HOURS, _batch_title, _imminent, suggest_time, clip_source_of, account_color_hue
@@ -37,7 +37,7 @@ def tag_exposure(led: Ledger, cfg: Config) -> dict[str, list[tuple[str, int]]]:
         bucket = counts.setdefault(p.account, {})
         if p.state in (PostState.awaiting_approval, PostState.queued):
             reads = reads if reads is not None else load_reads(cfg)
-            if tag_line(cfg, led, p, reads=reads, now=now).reason is not None:
+            if send_hold(cfg, led, p, reads=reads, now=now) is not None:
                 continue
         _text, tags, _entry = send_caption(cfg, led, p, reads=reads, now=now)
         for t in tags:
@@ -77,7 +77,7 @@ class ScheduleRow:
     why_suggested: Optional[str] = None    # one plain sentence explaining the suggested time (account/platform/lead)
     bad_schedule: bool = False            # read-only: scheduled_time present but unparseable (M07 chip)
     inflight_headline: str = ""           # inflight lane: token-provenance copy, not a hardcoded waiting-for-link
-    blocked_reason: Optional[str] = None  # queued, not sent: non-active account (until Go Live) or the tags hold
+    blocked_reason: Optional[str] = None  # queued, not sent: non-active account (until Go Live) or `send_hold`
 
 
 # non-terminal render states a shippable artifact can be in (mirrors crosspost._REUSABLE_CLIP_STATES philosophy;
@@ -192,8 +192,8 @@ def schedule_rows(led: Ledger, cfg: Config, *, now: datetime,
         if p.state is PostState.queued:
             if accts.non_active_row(p.account) is not None:
                 row.blocked_reason = "account not active — activate in Go Live"
-            elif (held := tag_line(cfg, led, p, reads=reads, now=now).reason) is not None:
-                row.blocked_reason = held            # U3: held until three tags qualify; re-decided every tick
+            elif (held := send_hold(cfg, led, p, reads=reads, now=now)) is not None:
+                row.blocked_reason = held            # U3: `send_hold`'s reason; re-decided every tick
         rows.append(row)
 
     def _key(r: ScheduleRow):
@@ -241,8 +241,8 @@ class DuePublishPlan:
 
 def due_publish_plan(cfg: Config, *, handle: Optional[str] = None, batch: Optional[str] = None,
                      now: Optional[datetime] = None) -> DuePublishPlan:
-    """How many queued posts are due NOW in scope, and a Postiz throttle ETA (Sprint 6 guard). A post held
-    for tags (`tag_line`, the doctor's predicate) is not due work: publish_due will not send it."""
+    """How many queued posts are due NOW in scope, and a Postiz throttle ETA (Sprint 6 guard). A post
+    `send_hold` holds (the doctor's predicate) is not due work: publish_due will not send it."""
     from fanops.post.run import _post_provider
     now = now or datetime.now(timezone.utc)
     led = Ledger.load(cfg)
@@ -262,7 +262,7 @@ def due_publish_plan(cfg: Config, *, handle: Optional[str] = None, batch: Option
             continue
         if reads is None:
             reads = load_reads(cfg)
-        if tag_line(cfg, led, p, reads=reads, now=now).reason is not None:
+        if send_hold(cfg, led, p, reads=reads, now=now) is not None:
             continue
         due += 1
         if _post_provider(cfg, accounts, p) == "postiz":

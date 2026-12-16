@@ -35,10 +35,17 @@ stored caption. Call sites (symbols, re-find):
 | Postiz (every platform) | `content` / YouTube description | `posted_text_for` |
 | Postiz YouTube | `settings.tags` | the 3 tags in that content (`split_posted_caption`), shaped by `_youtube_tags` |
 | Zernio | `content` | `posted_text_for` |
-| dryrun | preview `text` | `send_caption` text (YouTube also writes the tag labels; a held post also writes `tags_held`) |
+| dryrun | preview `text` | `send_caption` text (YouTube also writes the tag labels; a held post also writes `held`) |
 
 There is no fallback: an empty lock, a missing catalog, an unjudged clip or a stale measurement holds
 the post; nothing ships the stored line (`tests/test_tag_line.py`).
+
+**Hold — `send_hold` is the one "may this post send now?" answer.** `send_decision.reason` is its
+answer and every hold reader asks it, so a new hold reason is one change there. The media first
+(`hook_hold`): a clip with `hook_burn_failed`, or in `error`, under a moment whose `on_screen_hook` is
+text, holds the post as `hook_unburned: <clip> (...)` until `pipeline._heal_hookless_clips` re-renders it
+with the hook. Then the tags (`tag_line`). The run.log outcome and the `publish_due` summary key are the
+reason's leading token (`tests/test_hook_hold.py`).
 
 No recaption from `moment.hook`. No HOLD of already-minted rows (`ingest_captions`
 tags-only HOLD is ingest, not send).
