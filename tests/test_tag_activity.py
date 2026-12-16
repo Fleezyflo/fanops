@@ -129,6 +129,22 @@ def test_tiktok_unknown_tag_is_a_measured_absence(tmp_path):
         Activity(0.0, None, iso_z(T0))
 
 
+def test_absent_reading_is_never_a_baseline(tmp_path):
+    """NEGATIVE CONTROL. A 10205 answer is a stated absence, never a baseline. Rotated into `prev` as 0 videos,
+    a transient or false 10205 made the next real reading report the tag's whole lifetime count (16072948) as
+    recent activity — the top of any ranking."""
+    cfg = Config(root=tmp_path)
+    _sidecar(cfg, {"src_1": _catalog(["#hiphop"])})
+    t8, t16 = T0 + timedelta(days=8), T0 + timedelta(days=16)
+    measure_activity_if_due(cfg, session=_Session(tiktok=lambda n: _TT_ABSENT), now=T0)
+    measure_activity_if_due(cfg, session=_Session(tiktok=lambda n: _tt_ok(videos="16072948")), now=t8)
+    assert recent_activity("tiktok", "#hiphop", store=load_activity(cfg), measurements={}, now=t8) == \
+        Activity(None, "no_baseline", iso_z(t8))
+    measure_activity_if_due(cfg, session=_Session(tiktok=lambda n: _tt_ok(videos="16073000")), now=t16)
+    assert recent_activity("tiktok", "#hiphop", store=load_activity(cfg), measurements={}, now=t16) == \
+        Activity(52.0, None, iso_z(t16))
+
+
 def test_tiktok_activity_is_net_new_videos_between_two_observations():
     def at(d):
         return iso_z(T0 - timedelta(days=d))

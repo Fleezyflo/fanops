@@ -222,14 +222,17 @@ def _edit(cfg):
 
 def _record(cfg, plat: str, tag: str, obs: dict, now: datetime) -> bool:
     """Persist one observation. Re-checks dueness under the lock, so an overlapping pass can never rotate a
-    TikTok baseline into a seconds-old one (which would read as zero growth). True when written."""
+    TikTok baseline into a seconds-old one (which would read as zero growth). An absent (10205) reading is a
+    stated absence, never a baseline: as 0 videos, a false 10205 would turn the next real reading's lifetime
+    count into "recent activity". True when written."""
     with _edit(cfg) as store:
         recs = dict(store.get(plat)) if isinstance(store.get(plat), dict) else {}
         prev = recs.get(tag)
         if isinstance(prev, dict) and _fresh(prev.get("measured_at"), now):
             return False
         rec = {"measured_at": iso_z(now), **obs}
-        if plat == "tiktok" and isinstance(prev, dict) and _ts(prev.get("measured_at")) and _count(prev.get("videos")) is not None:
+        if (plat == "tiktok" and isinstance(prev, dict) and prev.get("absent") is not True
+                and _ts(prev.get("measured_at")) and _count(prev.get("videos")) is not None):
             rec["prev"] = {k: prev[k] for k in ("measured_at", "videos", "views") if k in prev}
         recs[tag] = rec
         store[plat] = recs
