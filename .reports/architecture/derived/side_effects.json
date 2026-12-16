@@ -27,15 +27,15 @@
     "fanops.canary": [
       {
         "call": "Ledger.transaction",
-        "line": 527
+        "line": 530
       },
       {
         "call": "Ledger.transaction",
-        "line": 654
+        "line": 657
       },
       {
         "call": "Ledger.transaction",
-        "line": 770
+        "line": 773
       }
     ],
     "fanops.cli": [
@@ -131,11 +131,11 @@
     "fanops.pipeline": [
       {
         "call": "Ledger.transaction",
-        "line": 622
+        "line": 626
       },
       {
         "call": "Ledger.transaction",
-        "line": 649
+        "line": 653
       }
     ],
     "fanops.post.compress": [
@@ -628,7 +628,7 @@
     "fanops.canary": [
       {
         "call": "shutil.rmtree",
-        "line": 700
+        "line": 703
       }
     ],
     "fanops.cli": [
@@ -646,7 +646,7 @@
     "fanops.reframe_apply": [
       {
         "call": "shutil.rmtree",
-        "line": 849
+        "line": 854
       }
     ],
     "fanops.transcribe_engine": [

@@ -549,10 +549,11 @@ def _assert_preimage(paths: ReframePaths, dirs: RunDirs, led: Ledger, row: dict)
         raise PlanStale(f"{cid}: a post over this clip is now remote/publishable — refusing to swap its bytes")
 
 
-def apply_clip(paths: ReframePaths, dirs: RunDirs, led: Ledger, row: dict, *, run_id: str) -> dict:
+def apply_clip(paths: ReframePaths, dirs: RunDirs, led: Ledger, row: dict, *, run_id: str,
+               prod_cfg: Config | None = None) -> dict:
     """BACK UP -> RENDER TO STAGING -> VALIDATE -> COMMIT. Production is written in exactly two places, and
     only after every guard has passed. Any failure before the commit leaves production byte-identical
-    because nothing has been written to it."""
+    because nothing has been written to it. A failed render is logged to `prod_cfg`'s run.log."""
     cid = row["clip_id"]
     rec: dict = {"run_id": run_id, "clip_id": cid, "fp_old": row["fp_old"], "fp_new": row["fp_new"],
                  "payload_delta": row["payload_delta"]}
@@ -601,10 +602,14 @@ def apply_clip(paths: ReframePaths, dirs: RunDirs, led: Ledger, row: dict, *, ru
                                       top_bias=r["top_bias"], focus=focus, track=track,
                                       content_type=r["content_type"])
     except (OSError, subprocess.TimeoutExpired) as exc:
+        if prod_cfg is not None:
+            clipmod.log_render_failure(prod_cfg, cid, type(exc).__name__, getattr(exc, "stderr", None))
         return {**rec, "phase": "render", "status": "RENDER_FAILED", "error": type(exc).__name__}
     if getattr(res, "returncode", 1) != 0 or not staged.exists() or staged.stat().st_size == 0:
-        return {**rec, "phase": "render", "status": "RENDER_FAILED",
-                "error": f"rc={getattr(res, 'returncode', '?')}"}
+        error = f"rc={getattr(res, 'returncode', '?')}"
+        if prod_cfg is not None:
+            clipmod.log_render_failure(prod_cfg, cid, error, getattr(res, "stderr", None))
+        return {**rec, "phase": "render", "status": "RENDER_FAILED", "error": error}
 
     ok, fails = validate_output(str(staged), row)
     if not ok:
@@ -715,7 +720,7 @@ def apply_run(paths: ReframePaths, *, manifest: dict, run_id: str, source_id: st
         fails = 0
         for i, row in enumerate(rows, 1):
             try:
-                out = apply_clip(paths, dirs, led, row, run_id=run_id)
+                out = apply_clip(paths, dirs, led, row, run_id=run_id, prod_cfg=prod)
             except PlanStale as exc:
                 out = {"run_id": run_id, "clip_id": row["clip_id"], "phase": "preimage",
                        "status": "PREIMAGE_MISMATCH", "error": str(exc)[:300]}

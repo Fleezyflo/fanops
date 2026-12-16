@@ -8,6 +8,7 @@ the rollback, the ledger proof) runs for real against a real temp corpus on a re
 Mutation-proof for the headline guard: delete the `_refuse_if_migrating` call from clip.render_moment and
 test_normal_render_REFUSES_while_migration_lock_held fails."""
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -16,6 +17,7 @@ from fanops import clip as clipmod
 from fanops import reframe_apply as ra
 from fanops.config import Config
 from fanops.reframe import ReframePaths
+from tests.fixtures.ffmpeg_stderr import STDERR, assert_tail, logged
 
 
 # ---- a real, tiny corpus on disk -------------------------------------------------------------------
@@ -248,6 +250,18 @@ def test_render_failure_leaves_production_untouched(tmp_path, monkeypatch):
     out = ra.apply_clip(paths, d, _FakeLed(), row, run_id="rf_r")
     assert out["status"] == "RENDER_FAILED"
     assert Path(row["media_path"]).read_bytes() == b"OLD-PIXELS"
+
+
+def test_a_failed_render_logs_its_stderr_tail(tmp_path, monkeypatch):
+    """U4a: the failed render's run.log line carries the end of ffmpeg's stderr. Before, the stderr was dropped."""
+    cfg, paths, src = _corpus(tmp_path); row = _row(cfg, src); d = _dirs(cfg)
+    _stub_render(monkeypatch)
+    monkeypatch.setattr(clipmod, "render_reframed", lambda *a, **k: subprocess.CompletedProcess([], 254, "", STDERR))
+    out = ra.apply_clip(paths, d, _FakeLed(), row, run_id="rf_e", prod_cfg=cfg)
+    assert (out["status"], out["error"]) == ("RENDER_FAILED", "rc=254")
+    [line] = logged(cfg, "render_failed")
+    assert line["unit_id"] == "clip_a"
+    assert_tail(line, "rc=254")
 
 
 # ================ 9 · ATOMIC COMMIT: coherent mp4 + sidecar =======================================

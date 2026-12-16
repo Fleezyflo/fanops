@@ -23,6 +23,7 @@ def _handler_non_silent(body: list[ast.stmt]) -> bool:
 
     Known helpers: fail_open (always logs), get_logger/getLogger + logging levels + log (event log),
     _quarantine (pipeline: always logs before stamping error state),
+    log_render_failure (clip: always logs the failed render's run.log line),
     _capture_poll_exc (reconcile: defers into results; apply re-raises and logs).
     """
     for stmt in body:
@@ -39,7 +40,7 @@ def _handler_non_silent(body: list[ast.stmt]) -> bool:
             if isinstance(sub, ast.Call):
                 f = sub.func
                 n = _call_name(f)
-                if n in ("fail_open", "getLogger", "get_logger", "warning", "debug", "info", "error", "exception", "critical", "log", "_quarantine", "_capture_poll_exc"):
+                if n in ("fail_open", "getLogger", "get_logger", "warning", "debug", "info", "error", "exception", "critical", "log", "_quarantine", "_capture_poll_exc", "log_render_failure"):
                     return True
                 if isinstance(f, ast.Call) and _call_name(f.func) == "get_logger":
                     return True

@@ -499,6 +499,7 @@ def prepare_canary_lineage(cfg: Config, *, media_path: str, handle: str = CANARY
         if clip_final.exists():
             clip_final.unlink(missing_ok=True)    # a partial/invalid final is NEVER treated as complete
         tmp = _new_render_tmp(run_dir)
+        from fanops.clip import log_render_failure
         try:
             if segs is not None:
                 r = _do_render_supercut(str(media_dst), str(tmp), [tuple(x) for x in segs],
@@ -508,11 +509,13 @@ def prepare_canary_lineage(cfg: Config, *, media_path: str, handle: str = CANARY
                                       src_w=src_w, src_h=src_h)
         except Exception as exc:
             tmp.unlink(missing_ok=True)
-            get_logger(cfg)("canary", run_id, "render_failed", level="error", err=str(exc)[:140])
+            log_render_failure(cfg, run_id, f"{type(exc).__name__}: {str(exc)[:140]}", getattr(exc, "stderr", None))
             return _err(f"render failed (no ledger adoption): {str(exc)[:140]}")
         pok, preason = _strict_probe(cfg, tmp, expect_seconds=realized)
         if not pok:
             rc = getattr(r, "returncode", "n/a")
+            if rc not in (0, "n/a"):                  # ffmpeg itself failed: the end of its stderr says why
+                log_render_failure(cfg, run_id, f"ffmpeg rc={rc}", getattr(r, "stderr", None))
             tmp.unlink(missing_ok=True)
             return _err(f"rendered clip failed validation ({preason}; rc={rc}) — no ledger adoption")
         os.replace(tmp, clip_final)               # atomic promote of the strictly-validated artifact

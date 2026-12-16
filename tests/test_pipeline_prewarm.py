@@ -18,8 +18,10 @@ def _accts(cfg):
 
 
 def _seed_renderable(cfg):
+    src = cfg.sources / "src_1.mp4"                 # the render stage renders only a source file that is on disk
+    src.parent.mkdir(parents=True, exist_ok=True); src.write_bytes(b"V")
     led = Ledger.load(cfg)
-    led.add_source(Source(id="src_1", source_path=str(cfg.sources / "src_1.mp4"),
+    led.add_source(Source(id="src_1", source_path=str(src),
                           width=1920, height=1080, duration=120.0,
                           state=SourceState.moments_requested, meta={"transcribed": True}, transcript=[]))
     led.add_moment(Moment(id="mom_1", parent_id="src_1", content_token="t", start=10, end=28,
@@ -33,12 +35,13 @@ def test_render_subprocess_runs_with_no_ledger_lock_held(tmp_path, monkeypatch, 
     cfg = Config(root=tmp_path); _accts(cfg); _seed_renderable(cfg)
     acquired = {"ok": False}
     def render_run(cmd, **kw):
-        if not str(cmd[-1]).startswith("-"):
+        if str(cmd[-1]).endswith(".part.mp4"):            # the render; frame grabs write .jpg
             try:
                 with Ledger.transaction(cfg, timeout=2.0):
                     acquired["ok"] = True
             except Exception:
                 acquired["ok"] = False
+        if not str(cmd[-1]).startswith("-"):
             out = Path(cmd[-1]); out.parent.mkdir(parents=True, exist_ok=True); out.write_bytes(b"CLIP")
         class R: returncode = 0; stderr = ""; stdout = ""
         return R()

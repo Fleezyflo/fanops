@@ -27,7 +27,7 @@ from fanops.ledger import Ledger
 from fanops.models import SourceState, MomentState, Fmt
 from fanops.transcribe import transcribe_source
 from fanops.signals import detect_signals
-from fanops.clip import render_aspects_for
+from fanops.clip import _source_on_disk, render_aspects_for
 from fanops.stitch_render import prewarm_approved_stitches
 from fanops.artifacts import infer_resume_stage
 from fanops.log import get_logger
@@ -134,10 +134,11 @@ def _produce_one(cfg: Config, source_id: str, aspects: set[Fmt], *, log) -> Sour
     except Exception as e:
         get_logger(cfg)("produce", source_id, "warn", err=str(e)[:120])
         err = f"{type(e).__name__}: {e}"
+    on_disk = _source_on_disk(s)                         # a missing source file renders nothing; the render stage logs it
     for m in list(led.moments.values()):
         if m.parent_id != source_id:
             continue                                     # only THIS source's moments (disjoint paths)
-        if m.state is MomentState.decided:
+        if m.state is MomentState.decided and on_disk:
             try:
                 led, _ = render_aspects_for(led, cfg, m.id, aspects=aspects)
             except Exception as e:

@@ -266,7 +266,7 @@ def test_a_render_without_its_hook_is_never_captioned(tmp_path, monkeypatch, moc
     from fanops.agentstep import request_path
     from fanops.pipeline import _stage_refresh_caption_requests, _stage_render_and_caption
     cfg = _render_cfg(tmp_path, monkeypatch)
-    _moment(cfg, state=MomentState.decided).save()
+    _moment(cfg, state=MomentState.decided, source=_source_file(tmp_path)).save()
     renders = _ffmpeg(mocker, textfilter=False)
     accts = Accounts.load(cfg)
     with Ledger.transaction(cfg) as led:

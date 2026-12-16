@@ -7,6 +7,7 @@ No fanops.* SUT patches (framing._resolve, render_reframed, ffmpeg_has_textfilte
 from __future__ import annotations
 
 import json
+import subprocess
 from argparse import Namespace
 from pathlib import Path
 
@@ -22,6 +23,7 @@ from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, P
 from fanops.pipeline_run import paused
 from fanops.reframe import ReframePaths
 from fanops.render_fingerprint import fingerprint_of_payload
+from tests.fixtures.ffmpeg_stderr import STDERR, assert_tail, logged
 
 _OLD_ASS = "OLD-ASS-TEXT"
 _PROBE = json.dumps({
@@ -265,6 +267,32 @@ def test_backup_rollback_restores_ass(tmp_path, monkeypatch, mocker):
     assert rb["status"] == "ROLLED_BACK"
     assert Path(row["ass_path"]).read_text() == before_ass
     assert Path(row["media_path"]).read_bytes() == b"OLD-PIXELS"
+
+
+def test_a_failed_render_logs_its_stderr_tail(tmp_path, monkeypatch, mocker):
+    """U4a: the failed render's run.log line carries the end of ffmpeg's stderr. Before, the stderr was dropped."""
+    paths, cid, cfg = _corpus(tmp_path, monkeypatch)
+    reframe.snapshot_ledger(paths)
+    led = Ledger.load(paths.scratch_cfg)
+    _hermetic_apply(mocker)
+    payload_old = _stamp(cfg, led, cid)
+    ass_new = overlay.build_ass([], hook="wait for the last line", clip_start=payload_old["cs"],
+                                clip_end=payload_old["ce"], width=1080, height=1920)
+    dirs = ob.RunDirs.build(cfg, "or_fail")
+    dirs.mkdirs()
+    row = ob._plan_row(paths, led.clips[cid], _class_row_for_apply(payload_old, ass_new))
+
+    def run(cmd, **kw):                                   # the render cannot open its input; the probes answer
+        if cmd[0] == "ffmpeg" and "-i" in cmd:
+            return subprocess.CompletedProcess(cmd, 254, "", STDERR)
+        return subprocess.CompletedProcess(cmd, 0, _PROBE if cmd[0] == "ffprobe" else "Filters:\n subtitles\n drawtext\n", "")
+    mocker.patch("fanops.clip.subprocess.run", side_effect=run)
+    out = ob.apply_clip(paths, dirs, _FakeLed(cid), row, run_id="or_fail", prod_cfg=cfg)
+    assert (out["status"], out["error"]) == ("RENDER_FAILED", "rc=254")
+    assert Path(row["media_path"]).read_bytes() == b"OLD-PIXELS"
+    [line] = logged(cfg, "render_failed")
+    assert line["unit_id"] == cid
+    assert_tail(line, "rc=254")
 
 
 def test_overlay_keys_is_ass_only():
