@@ -153,11 +153,14 @@ def ensure_source_lock(cfg, source, *, excerpt=None, client=None, research_fn=No
                        open_client_fn=None, resolve_fn=None, measure_fn=None) -> bool:
     """LLM names, Safari scrape completes lock. Graph may attach; death still stamps.
 
+    Naming needs no seat: a row without a catalog is nominated before Safari opens, and the
+    answer, empty included, is saved in progress (catalog + catalog_at; researched_at and lock
+    untouched). A nominator exception writes nothing.
     Charge + rotate via try_cap. A tick with no injected client does one tag
     (instagrapi: delay_range on each XHR, spread work). All peers at cap / dead /
     missing → no researched_at unless a prior walk already finished. Empty finished
     scrape → lock [] + researched_at. Graph quota never withholds a finished scrape.
-    Returns True when this call used a scrape client (one live attempt).
+    Returns True when this call used a scrape client (one live attempt) or the nominator raised.
     """
     sid = str(getattr(source, "id", "") or "")
     if not sid:
@@ -230,20 +233,7 @@ def ensure_source_lock(cfg, source, *, excerpt=None, client=None, research_fn=No
                       lock_from_pile(llm_names, measurements, _LOCK_N), measurements,
                       catalog=catalog, catalog_at=catalog_at)
         return False
-    walk = _iter_lock_clients(cfg, client=client, open_client_fn=open_client_fn, sid=sid)
-    first = next(walk, None)
-    if first is None:
-        log("source_tags", sid, "no_scrape")
-        return False
-    already: dict[str, int] = {}
-    spare = iter(walk)
-    current = first
-    stagger = client is None
-    tags_this_walk = 0
-    if not _has_catalog(prior):
-        if research_fn is None:
-            log("source_tags", sid, "research_fail", level="error", err="research_empty")
-            return True
+    if not _has_catalog(prior) and research_fn is not None:
         try:
             raw_names = research_fn(source, _prose(source, excerpt))
         except Exception as exc:
@@ -256,10 +246,28 @@ def ensure_source_lock(cfg, source, *, excerpt=None, client=None, research_fn=No
         catalog_at = iso_z(datetime.now(timezone.utc))
         if not llm_names:
             log("source_tags", sid, "research_fail", level="error", err="research_empty")
-            return True
         verified = []
         pending = list(llm_names)
         search_needed = True
+        _write_in_progress(cfg, table, sid, pile=llm_names, verified=verified,
+                           measurements=measurements, remaining=pending,
+                           catalog=catalog, catalog_at=catalog_at)
+        # The rest of this call reads the row just written, never the pre-nomination copy.
+        prior = table[sid]
+        misses = []
+    walk = _iter_lock_clients(cfg, client=client, open_client_fn=open_client_fn, sid=sid)
+    first = next(walk, None)
+    if first is None:
+        log("source_tags", sid, "no_scrape")
+        return False
+    already: dict[str, int] = {}
+    spare = iter(walk)
+    current = first
+    stagger = client is None
+    tags_this_walk = 0
+    if not _has_catalog(prior):
+        log("source_tags", sid, "research_fail", level="error", err="research_empty")
+        return True
     retryable_fail = False
     while pending:
         if len(lock_from_pile(llm_names, measurements, _LOCK_N)) >= _LOCK_N:
