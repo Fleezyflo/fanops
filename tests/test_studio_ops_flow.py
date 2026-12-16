@@ -61,6 +61,8 @@ def test_publish_now_blocked_when_not_live(tmp_path, monkeypatch):
 def test_publish_due_blocked_when_not_live(tmp_path, monkeypatch):
     monkeypatch.delenv("FANOPS_LIVE", raising=False)
     cfg = Config(root=tmp_path); _seed(cfg, state=PostState.queued, when=_PAST)
+    from tag_line_fakes import qualify_all
+    qualify_all(cfg)                               # U3: due work is a post that sends; this one would
     res = actions.publish_due_bucket(cfg, confirmed=True)
     assert not res.ok and "not live" in res.error.lower()
 

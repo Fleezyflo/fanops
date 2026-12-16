@@ -14,6 +14,7 @@ from fanops.errors import fail_open
 from fanops.ledger import Ledger
 from fanops.models import ClipState, PostState, StitchState, SourceState
 from fanops.studio.views_review import awaiting_moment_count
+from fanops.tag_line import load_reads, tag_line
 from fanops.timeutil import parse_iso
 
 
@@ -40,22 +41,26 @@ def publish_queue(cfg: Config, *, now: Optional[datetime] = None,
     """Track B (manual / zero-dependency publishing): the worklist of `queued` posts the operator
     posts BY HAND. Each row carries the surface, caption, and the post id (Studio serves the clip at
     /media/<post_id>, marks it posted at /publish/posted/<post_id>). `due` = scheduled_time has
-    passed. Due-first, then by schedule. Lock-free read; mutation is actions.mark_published. P5: an
+    passed. `tags_held` = why a queued post is held (fewer than three qualifying tags), else None.
+    Due-first, then by schedule. Lock-free read; mutation is actions.mark_published. P5: an
     optional `account` filters the dict rows after the due-first sort (None default unchanged)."""
     now = now or datetime.now(timezone.utc)
     led = Ledger.load(cfg)
+    reads = None
     rows = []
     for p in led.posts.values():
         if p.state not in _MANUAL_QUEUE:                 # every state mark_published accepts by hand
             continue
+        reads = reads if reads is not None else load_reads(cfg)   # one read of the tag files for every row
         due = False
         if p.scheduled_time:
             with fail_open("studio.views_run.publish_queue"):
                 due = parse_iso(p.scheduled_time) <= now
+        held = tag_line(cfg, led, p, reads=reads, now=now).reason if p.state is PostState.queued else None
         rows.append({"post_id": p.id, "clip_id": p.parent_id, "account": p.account,
-                     "platform": p.platform.value, "caption": send_caption(cfg, led, p)[0],
+                     "platform": p.platform.value, "caption": send_caption(cfg, led, p, reads=reads, now=now)[0],
                      "state": p.state.value,
-                     "scheduled_time": p.scheduled_time, "due": due})
+                     "scheduled_time": p.scheduled_time, "due": due, "tags_held": held})
     # due-first; within a bucket by schedule. "9999" sentinel (not "") so a None/unscheduled post
     # sorts LAST, not as if it were the most urgent (ecc:python-review).
     rows.sort(key=lambda r: (not r["due"], r["scheduled_time"] or "9999"))

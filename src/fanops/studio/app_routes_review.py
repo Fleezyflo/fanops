@@ -284,7 +284,7 @@ def register_review_routes(app, cfg):
             return _review_panel(result=result)
         return render_template("_result.html", result=result)
 
-    def _render_tag_swap(post_id, swap, *, reburn_note=None, regen_hook_note=None, mutation_error=None):
+    def _render_swap_card(post_id, swap, *, reburn_note=None, regen_hook_note=None, mutation_error=None):
         led = Ledger.load(cfg)
         accounts = Accounts.load(cfg)
         now = datetime.now(timezone.utc)
@@ -313,21 +313,9 @@ def register_review_routes(app, cfg):
     def _render_swap_target(post_id, result, swap, **notes):
         if swap in ("card", "feed") and not _focus_arg():
             if result.ok:
-                return _render_tag_swap(post_id, swap, **notes)
-            return _render_tag_swap(post_id, swap, mutation_error=result.error or "")
+                return _render_swap_card(post_id, swap, **notes)
+            return _render_swap_card(post_id, swap, mutation_error=result.error or "")
         return None
-
-    @app.post("/swap-tag/<post_id>")
-    def do_swap_tag(post_id):
-        result = actions.swap_shipped_tag(
-            cfg, post_id, request.form.get("old_tag", ""), request.form.get("new_tag", ""))
-        swap = (request.form.get("swap") or "card").strip()
-        rendered = _render_swap_target(post_id, result, swap)
-        if rendered is not None:
-            return rendered
-        if not result.ok:
-            return render_template("_result.html", result=result)
-        return _render_tag_swap(post_id, swap)
 
     @app.post("/regenerate/<post_id>")
     def do_regenerate(post_id):

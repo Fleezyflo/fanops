@@ -1,6 +1,6 @@
 {# src/fanops/studio/templates/_personas_panel.html — the Personas tab body, htmx-swapped in place
    (#personas-panel). Each card: identity → inline editor → derived cut/hook/caption. Posted hashtags
-   are the source lock, not a persona corpus. Autoescape stays on (no |safe). #}
+   are each post's tag_line three, not a persona corpus. Autoescape stays on (no |safe). #}
 {% from "_persona_levers.html" import lever_fields, levers_reference %}
 {% from "_term.html" import term %}
 <div id="personas-panel" aria-live="polite">
@@ -25,7 +25,7 @@
   <section class="persona-step persona-add-step">
     <details class="disclosure-step">
       <summary class="step-summary">+ Add a persona</summary>
-      <p class="muted persona-levers-intro">Each persona has five knobs{{ term('lever') }} — voice, cut policy, intensity, hook angle, and niche — that shape clips, hooks, and captions. Posted hashtags come from the source lock, not the persona.</p>
+      <p class="muted persona-levers-intro">Each persona has five knobs{{ term('lever') }} — voice, cut policy, intensity, hook angle, and niche — that shape clips, hooks, and captions. Posted hashtags are chosen per post — 3 named in its clip and active on its platform — not by the persona.</p>
       {{ levers_reference(lever_ref) }}
       <p class="muted">Name it, set its voice and knobs.</p>
       <form hx-post="{{ url_for('do_personas_add') }}" hx-target="#personas-panel" hx-swap="outerHTML">
@@ -48,7 +48,7 @@
     {% for p in page.personas %}
       {# U9: THREE legible zones per card — (1) what this is, (2) what you can change, (3) what the system
          derives. The zones answer, in order: identity → editable knobs (with each knob's engine effect) →
-         derived cut / hook / caption (posted hashtags are the source lock). #}
+         derived cut / hook / caption (posted hashtags are each post's tag_line three). #}
       <article class="persona-card">
 
         {# ── Zone 1 — What this is (read-only identity) ───────────────────────────────────────────── #}

@@ -172,6 +172,9 @@ def test_golive_health_emits_banner_alert_when_a_dependency_is_down(tmp_path, mo
         led.add_post(Post(id="due_p1", parent_id="clip_1", account="ig", account_id="1", platform=Platform.instagram,
                           caption="fire", state=PostState.queued, scheduled_time="2020-01-01T12:00:00Z",
                           public_url="https://www.instagram.com/p/clip_1/"))
+    from tag_line_fakes import qualify
+    led = Ledger.load(cfg)
+    qualify(cfg, led, led.posts["due_p1"])         # U3: a post held for tags is not a stall; this one sends
     _seed_deps(cfg, [
         ("docker", True, "daemon up"),
         ("postiz", False, "unreachable", 502),

@@ -103,7 +103,7 @@ def test_card_and_compact_include_hook_textarea(tmp_path):
 
     def _order(html):
         hook_at = html.find('id="hook-p_edit"')
-        tags_at = html.find('class="tag-swaps"')
+        tags_at = html.find('class="tag-line"')
         return hook_at, tags_at
 
     for url in ("/review?account=all", "/review?account=all&compact=1"):
@@ -113,7 +113,7 @@ def test_card_and_compact_include_hook_textarea(tmp_path):
         assert hook_at >= 0 and tags_at > hook_at and cap_at > tags_at
         assert html.count('id="hook-p_edit"') == 1
         assert html.count('name="hook"') == 1
-        assert html.count('class="tag-swaps"') == 1
+        assert html.count('class="tag-line"') == 1
         assert "/reburn-hook/p_edit" in html
         assert 'hx-target="#card-clip_1"' in html
         assert "burned into this clip on approval" in html
@@ -129,7 +129,7 @@ def test_card_and_compact_include_hook_textarea(tmp_path):
     cap_at = feed.find('name="caption"')
     assert hook_at >= 0 and tags_at > hook_at and cap_at > tags_at
     assert feed.count('id="hook-p_edit"') == 1 and feed.count('name="hook"') == 1
-    assert feed.count('class="tag-swaps"') == 1
+    assert feed.count('class="tag-line"') == 1
     assert 'hx-target="#feed-p_edit"' in feed
     assert ">The pocket stays.</textarea>" in feed
     fmark = feed.find('class="hook-preburn"')
@@ -151,52 +151,28 @@ def test_reburn_route_unknown_post_clean_error(tmp_path):
     assert Ledger.load(cfg).moments["mom_1"].hook == "OLD HOOK"
 
 
-def test_swap_tag_route_shows_chosen_play_count(tmp_path):
-    from fanops.source_tags import source_tag_locks_path
-    from fanops.studio.app import create_app
-    cfg = Config(root=tmp_path)
-    led = _seed(cfg)
-    led.posts["p_edit"].caption = "The pocket stays."
-    led.posts["p_edit"].hashtags = ["#keep", "#low"]
-    led.save()
-    meas = {
-        "#keep": {"play_count": 10.0, "current_top_reel_play_max_7d": 1.0},
-        "#also": {"play_count": 50.5, "current_top_reel_play_max_7d": 2.0},
-        "#low": {"play_count": 3.0, "current_top_reel_play_max_7d": 1.0},
-    }
-    lock = ["#keep", "#also", "#low"]
-    path = source_tag_locks_path(cfg)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"src_1": {
-        "pile": lock, "lock": lock, "researched_at": "2026-08-17T00:00:00Z",
-        "measurements": meas,
-    }}))
-    from tag_line_fakes import qualify
-    qualify(cfg, led, led.posts["p_edit"], ["#keep", "#low", "#third"])   # U3: the line the swap edits
-    app = create_app(cfg); app.config.update(TESTING=True)
-    r = app.test_client().post("/swap-tag/p_edit", data={"old_tag": "#low", "new_tag": "#also", "swap": "card"})
-    assert r.status_code == 200
-    assert b"#also" in r.data and b"50.5" in r.data
-    saved = Ledger.load(cfg).posts["p_edit"]
-    assert saved.caption == "The pocket stays."
-    assert saved.state is PostState.awaiting_approval
-
-
-def test_failed_swap_keeps_the_review_card(tmp_path):
+def test_failed_hook_edit_keeps_the_review_card(tmp_path, monkeypatch):
+    """A failed hook re-burn re-renders the card it came from (`_render_swap_card`) with the error on it."""
     from fanops.studio.app import create_app
     cfg = Config(root=tmp_path)
     _seed(cfg)
+
+    def _boom(*_a, **_k):
+        raise RuntimeError("boom")
+    monkeypatch.setattr("fanops.clip.render_moment", _boom)
     app = create_app(cfg)
     app.config.update(TESTING=True)
     client = app.test_client()
-    card = client.post("/swap-tag/p_edit", data={"old_tag": "#missing", "new_tag": "#also", "swap": "card"})
+    card = client.post("/reburn-hook/p_edit", data={"hook": "NEW HOOK", "swap": "card"})
     body = card.data.decode()
     assert card.status_code == 200
     assert 'id="card-clip_1"' in body
-    assert "#missing is not on this post" in body
+    assert "re-burn render failed: boom" in body
     assert 'name="hook"' in body
-    feed = client.post("/swap-tag/p_edit", data={"old_tag": "#missing", "new_tag": "#also", "swap": "feed"})
+    feed = client.post("/reburn-hook/p_edit", data={"hook": "NEW HOOK", "swap": "feed"})
     feed_body = feed.data.decode()
     assert 'id="feed-p_edit"' in feed_body
-    assert "#missing is not on this post" in feed_body
-    assert Ledger.load(cfg).posts["p_edit"].state is PostState.awaiting_approval
+    assert "re-burn render failed: boom" in feed_body
+    saved = Ledger.load(cfg)
+    assert saved.posts["p_edit"].state is PostState.awaiting_approval
+    assert saved.moments["mom_1"].hook == "OLD HOOK"

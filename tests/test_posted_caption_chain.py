@@ -557,8 +557,7 @@ def test_youtube_regenerate_writes_shipped_tags(tmp_path):
     assert saved.clips[clip_id].meta_captions["a/youtube"]["tag_sources"] == {t: "lock" for t in shipped}
 
 
-def test_rotation_ignores_off_lock_tag_and_exposure_counts_the_shipped_line(tmp_path):
-    from fanops.studio.views_hashtags import rotation_health
+def test_exposure_counts_the_shipped_line_not_the_stored_tags(tmp_path):
     from fanops.studio.views_schedule import tag_exposure
     cfg = Config(root=tmp_path)
     led, sid, clip_id = _lineage(cfg)
@@ -571,10 +570,6 @@ def test_rotation_ignores_off_lock_tag_and_exposure_counts_the_shipped_line(tmp_
                       state=PostState.queued, created_at="2026-08-02T00:00:00Z"))
     for pid in ("p_old", "p_new"):
         qualify(cfg, led, led.posts[pid])
-    rows = rotation_health(led, cfg)
-    row = next(r for r in rows if r.account == "a")
-    assert row.lines == [["#keep"], ["#keep"]]       # the stored lines, lock-filtered (the read moves in U3b)
-    assert all("#offlock" not in tags for tags in row.lines)
     counted = dict(tag_exposure(led, cfg)["a"])
     assert counted == {t: 2 for t in TAGS}           # exposure counts what send_caption ships
 

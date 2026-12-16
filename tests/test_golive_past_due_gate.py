@@ -64,6 +64,8 @@ def _seed_clip_and_queued_post(cfg: Config, *, post_id: str, scheduled_iso: str)
                       platform=Platform.instagram, caption="c", state=PostState.queued,
                       scheduled_time=scheduled_iso, media_urls=["file:///clip_1_9x16.mp4"], public_url="https://www.instagram.com/p/1/"))
     led.save()
+    from tag_line_fakes import qualify
+    qualify(cfg, led, led.posts[post_id], now=FIXED_DT)   # U3: a post held for tags is not drainable; this one sends
     return post_id
 
 

@@ -44,7 +44,7 @@ def _display_handles(handles: list[str], by_norm: dict[str, str]) -> list[str]:
 
 
 def _count_text(n) -> Optional[str]:
-    """Print a lock measurement without truncating a fraction (`5730.5`, `118.5`)."""
+    """Print a measurement without truncating a fraction (`5730.5`, `118.5`)."""
     if n is None:
         return None
     f = float(n)
@@ -55,18 +55,15 @@ def _count_text(n) -> Optional[str]:
 
 @dataclass(frozen=True)
 class TagMetric:
-    """One review-menu tag plus the lock-row plays `play_rank_key` sorts by."""
+    """One tag the post sends, with the number `tag_line` ranked it by on the post's platform and that
+    platform's unit (`tag_activity.UNITS`). value None = not measured recently."""
     tag: str
-    play_count: Optional[float] = None
-    current_top_reel_play_max_7d: Optional[float] = None
+    value: Optional[float] = None
+    unit: str = ""
 
     @property
-    def play_text(self) -> Optional[str]:
-        return _count_text(self.play_count)
-
-    @property
-    def trend_text(self) -> Optional[str]:
-        return _count_text(self.current_top_reel_play_max_7d)
+    def value_text(self) -> Optional[str]:
+        return _count_text(self.value)
 
 
 @dataclass
@@ -122,9 +119,8 @@ class SurfacePost:
     batch_id: Optional[str] = None
     batch_created: Optional[str] = None
     clip_id: Optional[str] = None
-    corpus_stale: bool = False             # off-lock tags vs the source lock (ship drops them)
     shipped_tags: list = field(default_factory=list)   # TagMetric rows for the tags send_caption will send
-    lock_menu: list = field(default_factory=list)      # TagMetric rows for _source_lock_tags (play_rank_key)
+    tags_held: Optional[str] = None        # unsent post short of three qualifying tags: tag_line's hold reason
     approve_caption: str = ""         # send_caption wire Approve compares; caption is the sentence
 
 
@@ -255,44 +251,6 @@ def _cast_cause(led: Ledger, post, affinities) -> Optional[str]:
     return None
 
 
-def _post_source_id(led: Ledger, post) -> str:
-    clip = led.clips.get(getattr(post, "parent_id", None))
-    mom = led.moments.get(getattr(clip, "parent_id", None)) if clip is not None else None
-    return str(getattr(mom, "parent_id", "") or "") if mom is not None else ""
-
-
-def _metric_key(tag: str, meas: dict) -> str:
-    """Lock measurements are keyed `#…`. A bare YouTube label resolves to that key."""
-    # ARCH-007: hashtags is an upward edge. It stays at call time.
-    from fanops.hashtags import norm_tag
-    key = norm_tag(tag) if isinstance(tag, str) else ""
-    if key and key in meas:
-        return key
-    if isinstance(tag, str) and tag in meas:
-        return tag
-    return key or (tag if isinstance(tag, str) else "")
-
-
-def _tag_metric_rows(meas: dict, tags: list[str]) -> list[TagMetric]:
-    """Play counts from the lock row (`_hashtag_metrics_for`), one entry per tag, input order."""
-    # ARCH-007: caption_compose is an upward edge. It stays at call time.
-    from fanops.caption_compose import _hashtag_metrics_for
-    table = meas if isinstance(meas, dict) else {}
-    keys = [_metric_key(t, table) for t in tags]
-    found = _hashtag_metrics_for(table, [k for k in keys if k])
-    rows: list[TagMetric] = []
-    for tag, key in zip(tags, keys):
-        if not isinstance(tag, str) or not tag:
-            continue
-        rec = found.get(key) or {}
-        rows.append(TagMetric(
-            tag=tag,
-            play_count=rec.get("play_count"),
-            current_top_reel_play_max_7d=rec.get("current_top_reel_play_max_7d"),
-        ))
-    return rows
-
-
 def _send_tag_sources(tags, entry, *, youtube: bool) -> dict:
     """Sources for the chips `send_caption` will send. Keys are those tags; each value is `lock`.
 
@@ -313,27 +271,6 @@ def _send_tag_sources(tags, entry, *, youtube: bool) -> dict:
         elif t in raw:
             out[t] = "lock"
     return out
-
-
-def _caption_corpus_stale(cfg: Config, led: Ledger, post, locks=None) -> bool:
-    """True when a completed source lock exists and a tag `send_caption` will send is not on it. No lock → False."""
-    # ARCH-007: caption_compose and hashtags stay at call time.
-    from fanops.caption_compose import send_caption
-    from fanops.hashtags import _dedupe_norm
-    from fanops.source_tags import load_source_tag_locks
-    sid = _post_source_id(led, post)
-    if not sid:
-        return False
-    table = locks if isinstance(locks, dict) else load_source_tag_locks(cfg)
-    rec = table.get(sid)
-    if not isinstance(rec, dict):
-        return False
-    at = rec.get("researched_at")
-    if not (isinstance(at, str) and at.strip()):
-        return False
-    allowed = set(_dedupe_norm(rec.get("lock") or []))
-    _text, tags, _entry = send_caption(cfg, led, post)
-    return any(t not in allowed for t in _dedupe_norm(tags))
 
 
 def _operator_hook(mom) -> Optional[str]:
@@ -417,8 +354,15 @@ def _clip_preview_url(cfg: Config, led: Ledger, clip) -> str:
     return f"/clips/{clip.id}?v={_preview_cache_key(cfg, led, clip)}"
 
 
+def _reads(cfg: Config):
+    """The tag files `tag_line` decides from, loaded once for a whole view."""
+    # ARCH-007: tag_line is an upward edge. It stays at call time.
+    from fanops.tag_line import load_reads
+    return load_reads(cfg)
+
+
 def _surface(post, *, persona, now: datetime, cfg: Config, led: Ledger, acct=None, affinities=(),
-             locks=None) -> SurfacePost:
+             reads=None) -> SurfacePost:
     state = post.state.value
     # an awaiting_approval post is GATED — it cannot ship until approved, so it is never "imminent"
     # (no false "shipping now" badge) and is always editable (edit/regenerate/reschedule before approving).
@@ -440,20 +384,23 @@ def _surface(post, *, persona, now: datetime, cfg: Config, led: Ledger, acct=Non
     _clip = led.clips.get(post.parent_id)
     _mom = led.moments.get(_clip.parent_id) if _clip is not None else None
     _phr = (_mom.hook_removed if _mom is not None else None)
-    # ARCH-007: caption_compose is an upward edge. It stays at call time.
-    from fanops.caption_compose import (
-        send_caption, split_posted_caption, _source_lock_measurements, _source_lock_tags,
-    )
-    # Chips, hashtags, and approve_caption are what send_caption will send.
+    # ARCH-007: caption_compose, tag_activity and tag_line are upward edges. They stay at call time.
+    from fanops.caption_compose import send_caption, split_posted_caption
+    from fanops.tag_activity import UNITS, recent_activity
+    from fanops.tag_line import tag_line
+    # Chips, hashtags, and approve_caption are what send_caption will send, decided over the same reads
+    # and clock as the hold, so each chip shows the number tag_line ranked it by (in its platform's unit).
     # The operator caption is the sentence (_lineage_bits / Post.caption, or the
     # seed sentence when the post line is tags-only) — not the composed wire, on every platform.
-    _text, _tags, _entry = send_caption(cfg, led, post)
+    reads = reads if reads is not None else _reads(cfg)
+    _text, _tags, _entry = send_caption(cfg, led, post, reads=reads, now=now)
     _display = split_posted_caption(_text)[0]
     tag_sources = _send_tag_sources(_tags, _entry, youtube=post.platform.value == "youtube")
-    _src = led.sources.get(_mom.parent_id) if _mom is not None else None
-    _meas = _source_lock_measurements(cfg, _src)
-    shipped_tags = _tag_metric_rows(_meas, list(_tags))
-    lock_menu = _tag_metric_rows(_meas, _source_lock_tags(cfg, _src))
+    _plat = post.platform.value
+    shipped_tags = [TagMetric(t, recent_activity(_plat, t, store=reads.store, measurements=reads.measurements,
+                                                 now=now).value, UNITS.get(_plat, "")) for t in _tags]
+    tags_held = (tag_line(cfg, led, post, reads=reads, now=now).reason
+                 if post.state in (PostState.awaiting_approval, PostState.queued) else None)
     ready, ready_reason = (None, None)
     if editable:
         from fanops.studio.views_results import publish_readiness
@@ -480,20 +427,20 @@ def _surface(post, *, persona, now: datetime, cfg: Config, led: Ledger, acct=Non
         length_cause=length_cause, framing_cause=framing_cause, cast_cause=cast_cause,
         tag_sources=tag_sources, thumb_url=f"/clip-thumb/{post.parent_id}",
         ready=ready, ready_reason=ready_reason,
-        corpus_stale=_caption_corpus_stale(cfg, led, post, locks) if editable else False,
-        clip_id=post.parent_id, shipped_tags=shipped_tags, lock_menu=lock_menu,
+        clip_id=post.parent_id, shipped_tags=shipped_tags, tags_held=tags_held,
         approve_caption=_text)
 
 def _card(led: Ledger, clip, posts, bucket: str, cfg: Config, personas: dict, now: datetime,
-          active_handles: frozenset = frozenset(), acct_by_handle: Optional[dict] = None) -> ReviewCard:
+          active_handles: frozenset = frozenset(), acct_by_handle: Optional[dict] = None,
+          reads=None) -> ReviewCard:
     source_name, label, window, reason, language, excerpt = _lineage_for_clip(led, clip)
     accts = acct_by_handle or {}
     mom = led.moments.get(clip.parent_id)                 # the moment carries hook_removed (clip -> moment)
     _by_norm = _handle_display_map(accts)
     _affs = _display_handles(sorted(set(mom.affinities or [])), _by_norm) if mom is not None else []   # P13: Moment.affinities (the gate input)
-    from fanops.source_tags import load_source_tag_locks
-    locks = load_source_tag_locks(cfg)
-    surfaces = [_surface(p, persona=personas.get(p.account), now=now, cfg=cfg, led=led, acct=accts.get(p.account), affinities=_affs, locks=locks)
+    if posts and reads is None:
+        reads = _reads(cfg)                               # one read of the tag files for every surface on the card
+    surfaces = [_surface(p, persona=personas.get(p.account), now=now, cfg=cfg, led=led, acct=accts.get(p.account), affinities=_affs, reads=reads)
                 for p in sorted(posts, key=lambda p: (p.account, p.platform.value))]
     src_key = mom.parent_id if mom is not None else None   # Phase 4: stable source id (clip -> moment.parent_id); the ?source= key
     # Face 4: the REAL Batch this card belongs to — Post.batch_id (all posts on one clip share the lineage,
@@ -639,7 +586,7 @@ def review_matrix(led: Ledger, accounts: Accounts, cfg: Config, *, source_id: st
     # single-owner Moment.affinities (the crosspost gate input) instead of cast_handles_for rescanning per moment.
     _cast_idx = _affinity_index(led, source_id)
     _by_norm = _handle_display_map(acct_by_handle)
-    channels: dict = {}; rows = []
+    channels: dict = {}; rows = []; reads = None
     for m in moments:
         mposts = [p for c in clips_by_moment.get(m.id, []) for p in posts_by_clip.get(c.id, [])]
         mposts = [p for p in mposts if _state_matches(p, state)]
@@ -651,7 +598,8 @@ def review_matrix(led: Ledger, accounts: Accounts, cfg: Config, *, source_id: st
         _aff = _display_handles(_cast_idx.get(m.id, []), _by_norm)   # MOM-3: DERIVED from the durable AccountSelection (operator overrides included), not the legacy Moment.affinities tag; MOL-82: O(1) scoped-index lookup, not a per-moment whole-map rescan
         for key, plist in by_channel.items():
             lead = _pick_lead(plist)
-            sp = _surface(lead, persona=None, now=now, cfg=cfg, led=led, acct=acct_by_handle.get(lead.account), affinities=_aff)
+            reads = reads if reads is not None else _reads(cfg)   # one read of the tag files for the whole grid
+            sp = _surface(lead, persona=None, now=now, cfg=cfg, led=led, acct=acct_by_handle.get(lead.account), affinities=_aff, reads=reads)
             cells[key] = MatrixCell(channel=key, account=lead.account, platform=lead.platform.value,
                                     post_ids=[p.id for p in plist], lead_post_id=lead.id, state=sp.state,
                                     hook=sp.variant_hook, length_label=sp.length_label, framing=sp.framing,
@@ -738,7 +686,7 @@ def account_lanes(led: Ledger, accounts: Accounts, cfg: Config, *, source_id: st
     # a candidate that owns NO moment posts nothing for the owned moments -> the lane shows a "0 cast" badge.
     candidates = {a.handle for a in accounts.active() if casting_directive(a)}
     source_has_chosen = any(owners for owners in _cast_idx.values())   # any moment is attributed
-    lanes: list = []
+    lanes: list = []; reads = None
     for handle in handles:
         cast_ids = {mid for mid, owners in _cast_idx.items() if handle in owners}   # moments THIS account owns
         fans_all = not source_has_chosen   # no moment on this source is attributed -> everything fans to all
@@ -747,8 +695,10 @@ def account_lanes(led: Ledger, accounts: Accounts, cfg: Config, *, source_id: st
         for m in moments:
             mposts = [p for c in clips_by_moment.get(m.id, []) for p in posts_by_clip.get(c.id, [])
                       if p.account == handle and _state_matches(p, state)]
+            if mposts and reads is None:
+                reads = _reads(cfg)                       # one read of the tag files for every lane
             sp = _surface(_pick_lead(mposts), persona=persona, now=now, cfg=cfg, led=led, acct=acct,
-                          affinities=_display_handles(_cast_idx.get(m.id, []), _by_norm)) if mposts else None   # single-owner affinities view; O(1) scoped-index lookup
+                          affinities=_display_handles(_cast_idx.get(m.id, []), _by_norm), reads=reads) if mposts else None   # single-owner affinities view; O(1) scoped-index lookup
             rows.append(LaneRow(moment_id=m.id, window=f"{int(m.start)}–{int(m.end)}", reason=m.reason,
                                 hook=m.hook, is_cast=m.id in cast_ids,
                                 preview_url=preview_by_moment.get(m.id, ""), post=sp))
@@ -802,12 +752,13 @@ def review_buckets(led: Ledger, accounts: Accounts, cfg: Config, *, now: datetim
             if keep:
                 recent_by_clip.setdefault(p.parent_id, []).append(p)
     editable_cards: list[ReviewCard] = []
+    reads = _reads(cfg) if (queued_by_clip or recent_by_clip) else None   # one read of the tag files per page
     for clip_id, posts in queued_by_clip.items():
         clip = led.clips.get(clip_id)
         if clip is None:
             continue             # unreachable via can_promote (it fails closed on a missing clip) — kept for the type
         if not clip.held:        # a held clip belongs ONLY in the held bucket
-            editable_cards.append(_card(led, clip, posts, "editable", cfg, personas, now, active_handles, acct_by_handle))
+            editable_cards.append(_card(led, clip, posts, "editable", cfg, personas, now, active_handles, acct_by_handle, reads=reads))
     # editable cards: day-sorted (newest minting day first, 'undated' last) so _review_body.html can emit a
     # running day-header across the paginated slice WITHOUT touching pagination (content-lifecycle Phase 3 H8).
     for c in editable_cards: c.day = _card_day(led, c)
@@ -819,7 +770,7 @@ def review_buckets(led: Ledger, accounts: Accounts, cfg: Config, *, now: datetim
             continue
         clip = led.clips.get(clip_id)
         if clip is not None and not clip.held:        # (same rule for the recent/shipped bucket)
-            cards.append(_card(led, clip, posts, "recent", cfg, personas, now, active_handles, acct_by_handle))
+            cards.append(_card(led, clip, posts, "recent", cfg, personas, now, active_handles, acct_by_handle, reads=reads))
     clips_with_posts = {p.parent_id for p in led.posts.values()}
     for clip in led.clips.values():
         if clip.held:
@@ -1059,13 +1010,14 @@ def review_feed_rows(led: Ledger, accounts: Accounts, cfg: Config, *, now: datet
     personas = _personas(accounts)
     acct_by_handle = {a.handle: a for a in accounts.accounts}
     active_handles = frozenset(a.handle for a in accounts.active())
+    reads = _reads(cfg)                                    # one read of the tag files for the whole page
     rows: list[SurfacePost] = []
     for clip_id in page.items:
         clip = led.clips.get(clip_id)
         if clip is None:
             continue
         posts = queued_by_clip.get(clip_id, [])
-        card = _card(led, clip, posts, "editable", cfg, personas, now, active_handles, acct_by_handle)
+        card = _card(led, clip, posts, "editable", cfg, personas, now, active_handles, acct_by_handle, reads=reads)
         _, _, _, reason, _, _ = _lineage_for_clip(led, clip)
         mom = led.moments.get(clip.parent_id)
         src_key = mom.parent_id if mom is not None else None
@@ -1095,7 +1047,7 @@ def group_review_by_source(rows: list) -> list:
 
 
 def card_for_post(led: Ledger, accounts: Accounts, cfg: Config, post_id: str, *, now: datetime) -> Optional[ReviewCard]:
-    """The moment card that holds this post, so a tag swap can re-render `#card-<clip_id>`."""
+    """The moment card that holds this post, so a hook edit can re-render `#card-<clip_id>`."""
     p = led.posts.get(post_id)
     if p is None:
         return None

@@ -82,6 +82,9 @@ def _seed_due_postiz_post(cfg, *, pid="due_p1", when="2020-01-01T12:00:00Z", acc
         led.add_post(Post(id=pid, parent_id="clip_1", account=account, account_id=account_id,
                           platform=Platform.instagram, caption="fire", state=PostState.queued,
                           scheduled_time=when, public_url="dryrun://clip_1"))
+    from tag_line_fakes import qualify
+    led = Ledger.load(cfg)
+    qualify(cfg, led, led.posts[pid])        # U3: a post held for tags is not due work; this one sends
 
 
 # ------------------------------------------------------------------ D12: routing_source detail ----

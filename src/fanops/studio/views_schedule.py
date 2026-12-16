@@ -26,14 +26,20 @@ logger = logging.getLogger(__name__)
 def tag_exposure(led: Ledger, cfg: Config) -> dict[str, list[tuple[str, int]]]:
     """Per-account exposure of the tags `send_caption` will send (excludes rejected/failed/retired).
 
-    An off-lock tag left on `Post.hashtags` is not counted.
+    A tag left on `Post.hashtags` is not counted. An unsent post the claim would hold sends no tag, so it
+    adds no count. One read of the tag files and one clock for every unsent post's decision.
     """
+    reads, now = None, datetime.now(timezone.utc)
     counts: dict[str, dict[str, int]] = {}
     for p in led.posts.values():
         if p.state not in _EXPOSURE_STATES:
             continue
         bucket = counts.setdefault(p.account, {})
-        _text, tags, _entry = send_caption(cfg, led, p)
+        if p.state in (PostState.awaiting_approval, PostState.queued):
+            reads = reads if reads is not None else load_reads(cfg)
+            if tag_line(cfg, led, p, reads=reads, now=now).reason is not None:
+                continue
+        _text, tags, _entry = send_caption(cfg, led, p, reads=reads, now=now)
         for t in tags:
             bucket[t] = bucket.get(t, 0) + 1
     return {h: sorted(tags.items(), key=lambda x: (-x[1], x[0])) for h, tags in counts.items()}
@@ -235,12 +241,14 @@ class DuePublishPlan:
 
 def due_publish_plan(cfg: Config, *, handle: Optional[str] = None, batch: Optional[str] = None,
                      now: Optional[datetime] = None) -> DuePublishPlan:
-    """How many queued posts are due NOW in scope, and a Postiz throttle ETA (Sprint 6 guard)."""
+    """How many queued posts are due NOW in scope, and a Postiz throttle ETA (Sprint 6 guard). A post held
+    for tags (`tag_line`, the doctor's predicate) is not due work: publish_due will not send it."""
     from fanops.post.run import _post_provider
     now = now or datetime.now(timezone.utc)
     led = Ledger.load(cfg)
     accounts = Accounts.load(cfg)
     due = postiz = 0
+    reads = None
     for p in led.posts.values():
         if p.state is not PostState.queued:
             continue
@@ -251,6 +259,10 @@ def due_publish_plan(cfg: Config, *, handle: Optional[str] = None, batch: Option
         if not is_scheduled_due(p, now):
             continue
         if accounts.non_active_row(p.account) is not None:
+            continue
+        if reads is None:
+            reads = load_reads(cfg)
+        if tag_line(cfg, led, p, reads=reads, now=now).reason is not None:
             continue
         due += 1
         if _post_provider(cfg, accounts, p) == "postiz":

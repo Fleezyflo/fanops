@@ -13,7 +13,8 @@
       {% if r.clip_id %}<img class="sched-thumb" loading="lazy" src="{{ url_for('clip_thumb', clip_id=r.clip_id) }}" alt="">{% endif %}
       <div class="publish-row-text">
         <div class="publish-head"><strong>{{ r.account }}</strong> <span class="muted">{{ r.platform }}</span>
-          {% if r.due %}<span class="badge">DUE</span>{% else %}<span class="muted">{{ r.scheduled_time | localdt }}</span>{% endif %}</div>
+          {% if r.due %}<span class="badge">DUE</span>{% else %}<span class="muted">{{ r.scheduled_time | localdt }}</span>{% endif %}
+          {% if r.tags_held %}<span class="chip warn tags-held" title="this post waits in its slot until three tags qualify">{{ r.tags_held }}</span>{% endif %}</div>
         <p class="clamp-1">{{ r.caption or '—' }}</p>
       </div>
       <details class="row-actions">

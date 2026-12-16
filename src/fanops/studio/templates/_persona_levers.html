@@ -32,11 +32,11 @@
       <label>Niche · declared territory
         <input type="text" name="niche" value="{{ p.niche | join(', ') if p and p.niche else '' }}"
           placeholder="e.g. hiphop, drill" size="36" required
-          title="declared subject territory — posted hashtags come from the source lock, not this field"></label>
+          title="declared subject territory — posted hashtags are chosen per post (3 named in its clip, active on its platform), not this field"></label>
     </fieldset>
   </div>
   <div id="persona-compose-{{ cid }}" class="persona-compose" aria-live="polite">
-    <p class="muted">Change a knob above to see what this persona compiles to — cut policy drives length/crop, voice/hook drive writing, intensity filters peaks. Posted hashtags come from the source lock.</p>
+    <p class="muted">Change a knob above to see what this persona compiles to — cut policy drives length/crop, voice/hook drive writing, intensity filters peaks. Posted hashtags are chosen per post — 3 named in its clip and active on its platform.</p>
   </div>
 {% endmacro %}
 

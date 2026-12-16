@@ -48,6 +48,8 @@ _HOLD = timedelta(hours=12)          # a refusing platform is left alone this lo
 _PER_TICK = 4                        # due tags per platform per unattended tick (keeps a tick short)
 _TIKTOK_PACE_S = (1.0, 3.0)          # seconds between TikTok requests (the instagrapi default delay_range)
 _PLATFORMS = ("tiktok", "youtube")   # measured here; instagram is hashtag_refresh's
+# The unit of each platform's `recent_activity` value (the readers below), for display beside the number.
+UNITS = {"instagram": "top-Reel plays (7d)", "tiktok": "new videos", "youtube": "short videos (7d, approx.)"}
 _TIMEOUT_S = 20
 _TIKTOK = "https://www.tiktok.com"
 _YOUTUBE_SEARCH = "https://www.googleapis.com/youtube/v3/search"

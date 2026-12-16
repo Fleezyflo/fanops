@@ -67,7 +67,7 @@ def text_for_caption_edit(cfg: Config, led: Ledger, post, textarea: str) -> str:
 
     YouTube stores the textarea as-is. IG/TT that already contain tag tokens keep
     that composed string. A sentence with no tokens and a source lock is joined
-    with `post.hashtags` (after swaps) so `_parts_for_edit` ships those tags
+    with `post.hashtags` so `_parts_for_edit` ships those tags
     instead of clearing them.
     """
     from fanops.caption_compose import (compose_posted_caption, split_posted_caption,
@@ -139,53 +139,6 @@ def edit_caption(cfg: Config, post_id: str, caption: str, *, now: Optional[datet
         _write_seed_caption(led, p, caption=sentence, tags=stored, clip_id=clip_id)
         _stamp_edited(led, post_id, now)
     return ActionResult(ok=True, detail={"post_id": post_id, "caption": sentence, "hashtags": stored})
-
-
-def swap_shipped_tag(cfg: Config, post_id: str, old_tag: str, new_tag: str, *,
-                     now: Optional[datetime] = None) -> ActionResult:
-    """Replace one tag in the list `send_caption` is showing, then `ship_from_lock`.
-
-    `Post.caption` stays the sentence already stored (YouTube keeps its raw caption).
-    `Post.hashtags` becomes the shipped list. State is not touched.
-    """
-    from fanops.caption_compose import (send_caption, _source_lock_measurements, _source_lock_tags)
-    from fanops.hashtags import norm_tag, ship_from_lock
-    from fanops.recaption import _seed_clip_id
-    from fanops.studio import actions as _actions
-    now = _actions._now(now)
-    old_k, new_k = norm_tag(old_tag or ""), norm_tag(new_tag or "")
-    if not old_k or not new_k:
-        return ActionResult(ok=False, error="tag swap needs the current tag and the replacement")
-    preview = Ledger.load(cfg)
-    _p0, err0 = _guard_editable_post(preview, post_id, now)
-    if err0:
-        return ActionResult(ok=False, error=err0)
-    with Ledger.transaction(cfg) as led:
-        p, err = _guard_editable_post(led, post_id, now)
-        if err:
-            return ActionResult(ok=False, error=err)
-        _text, showing, _entry = send_caption(cfg, led, p)
-        replaced = False
-        nxt: list[str] = []
-        for t in showing:
-            if not replaced and norm_tag(t) == old_k:
-                nxt.append(new_tag)
-                replaced = True
-            else:
-                nxt.append(t)
-        if not replaced:
-            return ActionResult(ok=False, error=f"{old_tag} is not on this post")
-        src = _source_of(led, p)
-        shipped = ship_from_lock(
-            nxt, _source_lock_tags(cfg, src), artist_name=cfg.artist_name,
-            measurements=_source_lock_measurements(cfg, src))
-        p.hashtags = list(shipped)
-        _write_seed_caption(led, p, caption=(p.caption or ""), tags=list(shipped),
-                            clip_id=_seed_clip_id(led, p))
-        _stamp_edited(led, post_id, now)
-        return ActionResult(ok=True, detail={
-            "post_id": post_id, "caption": p.caption, "hashtags": list(shipped),
-            "state": p.state.value})
 
 
 def regenerate_caption(cfg: Config, post_id: str, guidance: str = "", *,

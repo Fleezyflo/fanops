@@ -54,7 +54,6 @@
           {% if card.bucket == 'editable' %}<label class="surface-pick"><input type="checkbox" name="ids" value="{{ s.post_id }}"{% if card.batch_id %} data-batch="{{ card.batch_id }}"{% endif %} aria-label="select {{ s.account }} {{ s.platform }} for approval"></label>{% endif %}
           <span class="surface-name">{{ s.account }} <span class="muted">{{ s.platform }}</span></span>
           {% if s.ready %}<span class="chip ok schedule-ready" title="{{ s.ready_reason or 'ready' }}">ready</span>{% elif s.ready is not none %}<span class="chip warn schedule-ready" title="{{ s.ready_reason }}">fix clip</span>{% endif %}
-          {% if s.corpus_stale %}<span class="chip warn corpus-stale" title="a tag on this post is not on the source lock — ship will drop off-lock tags">off-lock tags</span>{% endif %}
           {% if s.imminent %}<span class="badge {{ 'shipped' if s.state != 'queued' else '' }}">{{ 'shipped' if s.state != 'queued' else 'shipping now' }}</span>{% endif %}
           {# P5: per-surface reject — drop just THIS account's post (one id via hx-vals), without ticking the
              batch checkbox set. Same route as the bulk reject; the swap re-renders the scoped worklist. #}
@@ -74,7 +73,7 @@
         {% elif s.variant_hook %}
           <div class="surface-hook{{ ' compact-hook' if compact else '' }}" title="burned into this clip on approval">✦ {{ s.variant_hook }}</div>
         {% endif %}
-        {% with tag_swap='card', tag_swap_target='#card-' ~ card.clip_id %}{% include "_tag_selects.html" %}{% endwith %}
+        {% include "_tag_line.html" %}
         <div class="ro surface-caption">{{ s.caption }}</div>
         {% if s.editable and not compact %}<details class="surface-editor"><summary>Edit</summary>{% include "_surface_edit.html" %}</details>{% endif %}
         <div id="res-{{ s.post_id }}"></div>

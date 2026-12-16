@@ -1,5 +1,5 @@
 {# src/fanops/studio/templates/_surface_edit.html — caption save, regenerate, and reschedule for ONE
-   surface. The on-screen hook and the tag row live on the column (_hook_edit.html, _tag_selects.html).
+   surface. The on-screen hook and the tag row live on the column (_hook_edit.html, _tag_line.html).
    Rendered inline by _card.html and re-rendered STANDALONE by /regenerate (htmx outerHTML swap of
    #edit-<id>) so the regenerated caption lands straight back in the box. The per-surface result sink
    (#res-<id>) lives in _card.html, OUTSIDE this block, so it survives the regenerate swap. #}
@@ -15,6 +15,7 @@
   <form hx-post="{{ url_for('do_caption', post_id=s.post_id, **(_scope if focus_edit else {})) }}" hx-target="{{ _hx_target if focus_edit else '#res-' ~ s.post_id }}" hx-swap="{{ _hx_swap if focus_edit else 'innerHTML' }}">
     <label for="caption-{{ s.post_id }}">Caption — edit anything the system wrote</label>
     <textarea id="caption-{{ s.post_id }}" name="caption" rows="3">{{ s.caption }}</textarea>
+    {% include "_caption_tags_note.html" %}
     <button type="submit">Save caption</button>
   </form>
   <form hx-post="{{ url_for('do_regenerate', post_id=s.post_id, **(_scope if focus_edit else {})) }}" hx-target="{{ _hx_target if focus_edit else '#edit-' ~ s.post_id }}" hx-swap="{{ _hx_swap if focus_edit else 'outerHTML' }}">
