@@ -43,6 +43,9 @@ def _ff(mocker):
                 returncode=0; stderr=""
                 stdout = "video" if "codec_type" in joined else "1920\n1080\n20.0\n"
             return R()
+        if "-filters" in cmd:                          # the text-filter probe: this ffmpeg can burn the hook
+            class R: returncode=0; stderr=""; stdout=" .. subtitles  V->V  Render text subtitles"
+            return R()
         # a FLAG last-arg (e.g. the `ffmpeg -filters` capability probe) is NOT an output path —
         # writing it would drop a junk `-filters` file into the repo root on every suite run
         if not str(cmd[-1]).startswith("-"):
@@ -62,6 +65,7 @@ def test_advance_stops_at_gate_then_continues(tmp_path, monkeypatch, mocker):
     # dryrun-boundary: posts are born awaiting_approval; after operator approve they may be due, but
     # dryrun never reaches PostState.published (preview sidecar only). Walk the real gates + ledger.
     monkeypatch.delenv("FANOPS_POSTER", raising=False)
+    monkeypatch.setattr("fanops.overlay._TEXTFILTER_CACHE", None)   # probe afresh: a hookless clip is never captioned
     cfg = Config(root=tmp_path)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(json.dumps({"accounts": [

@@ -157,8 +157,8 @@ def test_publish_queue_names_why_a_queued_post_is_held(cfg):
                       ("p_ok", "c2", Platform.instagram, PostState.queued, PAST)])
     qualify(cfg, led, led.posts["p_ok"])
     rows = {r["post_id"]: r for r in publish_queue(cfg, now=_now())}
-    assert (rows["p_held"].get("tags_held") or "").startswith("tags_incomplete: 0/3")
-    assert rows["p_ok"].get("tags_held") is None
+    assert (rows["p_held"].get("held") or "").startswith("tags_incomplete: 0/3")
+    assert rows["p_ok"].get("held") is None
     assert "tags_incomplete: 0/3" in _client(cfg).get("/publish").data.decode()
 
 
@@ -171,8 +171,8 @@ def test_dryrun_preview_records_why_a_post_is_held(cfg):
         write_preview(cfg, led.posts[pid], led)
     held = json.loads((cfg.scheduled / "p_held.json").read_text())
     sends = json.loads((cfg.scheduled / "p_ok.json").read_text())
-    assert held.get("tags_held", "").startswith("tags_incomplete: 0/3")
-    assert "tags_held" not in sends
+    assert held.get("held", "").startswith("tags_incomplete: 0/3")
+    assert "held" not in sends
 
 
 def test_due_publish_plan_counts_only_posts_that_send(cfg):

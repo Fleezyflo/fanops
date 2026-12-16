@@ -1,5 +1,6 @@
 """Posted-caption compose helpers + source lock reads for the caption path. The tags a post ships
-are `tag_line`'s, decided at the claim (`send_decision`); see src/fanops/post/CLAUDE.md."""
+are `tag_line`'s, decided at the claim (`send_decision`); whether it may send now is `send_hold`'s;
+see src/fanops/post/CLAUDE.md."""
 from __future__ import annotations
 import hashlib
 import json
@@ -10,9 +11,11 @@ from fanops.config import Config
 from fanops.hashtags import (RECORD_NUM_FIELDS, artist_tag_norms, play_rank_key, ship_from_lock,
                              _dedupe_norm, _num, CAPTION_TAG_RE)
 from fanops.ledger import Ledger
-from fanops.models import PostState, _LIVE_POST_STATES
+from fanops.models import ClipState, PostState, _LIVE_POST_STATES, on_screen_hook
 from fanops.tag_line import tag_line
 from fanops.tagging import ARTIST_HANDLE
+
+HOOK_UNBURNED = "hook_unburned"   # the media hold's leading token (Post.error_reason, run.log, Studio)
 
 
 def _source_lock_record(cfg: Config, src) -> dict | None:
@@ -241,21 +244,47 @@ def _posted_sentence(cfg: Config, led: Ledger, post) -> tuple[str, dict | None]:
     return sentence, entry
 
 
+def hook_hold(led: Ledger, clip) -> str | None:
+    """Why this clip's file lacks the hook its renderer meant to burn, else None. "Meant to" is the
+    renderer's own predicate, `on_screen_hook(moment.hook)`: a moment with no hook, or with a decision
+    envelope stored as its hook, ships clean on purpose and is never held. A clip in `error` whose moment
+    wants a hook is held too: a failed render leaves the earlier file at its path."""
+    moment = led.moments.get(clip.parent_id) if clip is not None else None
+    if moment is None or not on_screen_hook(moment.hook):
+        return None
+    if clip.hook_burn_failed:
+        return f"{HOOK_UNBURNED}: {clip.id} (rendered without its hook)"
+    if clip.state is ClipState.error:
+        return f"{HOOK_UNBURNED}: {clip.id} (render failed)"
+    return None
+
+
+def send_hold(cfg: Config, led: Ledger, post, *, reads=None, now=None, line=None) -> str | None:
+    """THE answer to "may this post send now?": None, or why the claim holds it. The media first
+    (`hook_hold`), then the tags (`tag_line`). Every hold reader asks this. `line` is the post's
+    `tag_line` result when the caller already has it."""
+    held = hook_hold(led, led.clips.get(post.parent_id))
+    if held is not None:
+        return held
+    return (line if line is not None else tag_line(cfg, led, post, reads=reads, now=now)).reason
+
+
 class SendDecision(NamedTuple):
     text: str                  # vendor text for the post's platform: IG/TT tags last, YouTube tags first
     tags: list[str]            # `tag_line`'s ranked tags; exactly three when the post may ship
-    reason: str | None         # None when the post may ship, else the hold reason (`tags_incomplete: n/3 …`)
+    reason: str | None         # None when the post may ship, else `send_hold`'s reason
     entry: dict | None         # the surface entry the sentence binds
 
 
 def send_decision(cfg: Config, led: Ledger, post, *, reads=None, now=None) -> SendDecision:
-    """What this post ships if claimed now: its sentence plus `tag_line`'s tags. `reason` set → hold.
-    The claim (`post.run._publish_one`) calls this with fresh reads and stamps `text` on the post."""
+    """What this post ships if claimed now: its sentence plus `tag_line`'s tags. `reason` set → hold
+    (`send_hold`). The claim (`post.run._publish_one`) calls this with fresh reads and stamps `text` on
+    the post."""
     sentence, entry = _posted_sentence(cfg, led, post)
     line = tag_line(cfg, led, post, reads=reads, now=now)
     youtube = _platform_value(post) == "youtube"
     return SendDecision(compose_posted_caption(sentence, line.tags, youtube=youtube),
-                        list(line.tags), line.reason, entry)
+                        list(line.tags), send_hold(cfg, led, post, line=line), entry)
 
 
 def _youtube_tags(hashtags) -> list[dict]:

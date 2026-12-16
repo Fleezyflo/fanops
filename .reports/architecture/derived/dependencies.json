@@ -696,6 +696,7 @@
       ],
       "lazy": [
         "fanops",
+        "fanops.caption_compose",
         "fanops.daemon",
         "fanops.errors",
         "fanops.hashtag_refresh",
@@ -1382,20 +1383,24 @@
         "fanops.caption_compose",
         "fanops.clip",
         "fanops.config",
+        "fanops.controlio",
         "fanops.crosspost",
         "fanops.digest",
         "fanops.errors",
         "fanops.hookscore",
+        "fanops.ids",
         "fanops.ingest",
         "fanops.intro_match",
         "fanops.ledger",
         "fanops.log",
         "fanops.models",
         "fanops.moments",
+        "fanops.overlay",
         "fanops.pipeline_run",
         "fanops.post.run",
         "fanops.produce",
         "fanops.reconcile",
+        "fanops.reframe_apply",
         "fanops.responder",
         "fanops.router",
         "fanops.signals",
@@ -2180,6 +2185,7 @@
       ],
       "lazy": [
         "fanops.accounts",
+        "fanops.caption_compose",
         "fanops.errors",
         "fanops.post",
         "fanops.post.compress",
@@ -2188,8 +2194,7 @@
         "fanops.post.zernio",
         "fanops.postiz_lifecycle",
         "fanops.reconcile",
-        "fanops.studio.views_results",
-        "fanops.tag_line"
+        "fanops.studio.views_results"
       ],
       "optional": [],
       "typing": []
@@ -2468,6 +2473,7 @@
       ],
       "lazy": [
         "fanops",
+        "fanops.caption_compose",
         "fanops.daemon",
         "fanops.ledger",
         "fanops.models",
@@ -3083,7 +3089,7 @@
     "fanops.config": 122,
     "fanops.config_introspect": 0,
     "fanops.control": 4,
-    "fanops.controlio": 18,
+    "fanops.controlio": 19,
     "fanops.crosspost": 1,
     "fanops.cutover": 1,
     "fanops.cutover_postiz": 0,
@@ -3112,7 +3118,7 @@
     "fanops.health_types": 4,
     "fanops.hookcheck": 1,
     "fanops.hookscore": 2,
-    "fanops.ids": 13,
+    "fanops.ids": 14,
     "fanops.ig_hashtag_scrape": 4,
     "fanops.ig_safari_shell": 3,
     "fanops.ig_web_scrape": 0,
@@ -3138,7 +3144,7 @@
     "fanops.models": 69,
     "fanops.moment_hook_learning": 1,
     "fanops.moments": 4,
-    "fanops.overlay": 4,
+    "fanops.overlay": 5,
     "fanops.overlay_reburn": 0,
     "fanops.p4_dim_bias": 1,
     "fanops.paths_rebase": 0,
@@ -3177,7 +3183,7 @@
     "fanops.reconcile": 2,
     "fanops.reconcile_mirror": 1,
     "fanops.reframe": 2,
-    "fanops.reframe_apply": 1,
+    "fanops.reframe_apply": 2,
     "fanops.reframe_vf": 2,
     "fanops.render_fingerprint": 4,
     "fanops.responder": 3,
@@ -3347,7 +3353,7 @@
     "fanops.persona_research": 1,
     "fanops.persona_store": 4,
     "fanops.personas": 6,
-    "fanops.pipeline": 28,
+    "fanops.pipeline": 32,
     "fanops.pipeline_run": 3,
     "fanops.pipeline_status": 8,
     "fanops.post": 2,
@@ -3456,7 +3462,7 @@
   "generated_by": "tools/arch",
   "generator_version": "arch/1.0.0",
   "hand_edits": "FORBIDDEN — this file is regenerated. Edit the code, or the DECLARED artifact it derives from, and re-run the regeneration command.",
-  "lazy_downward_count": 310,
+  "lazy_downward_count": 311,
   "lazy_lateral": [
     {
       "from": "fanops.accounts",
@@ -4181,6 +4187,14 @@
       "to_level": 8
     },
     {
+      "from": "fanops.studio.actions_publish",
+      "from_level": 3,
+      "jump": 5,
+      "same_scc": false,
+      "to": "fanops.caption_compose",
+      "to_level": 8
+    },
+    {
       "from": "fanops.accounts",
       "from_level": 2,
       "jump": 4,
@@ -4267,14 +4281,6 @@
       "same_scc": false,
       "to": "fanops.moments",
       "to_level": 9
-    },
-    {
-      "from": "fanops.studio.actions_publish",
-      "from_level": 3,
-      "jump": 4,
-      "same_scc": false,
-      "to": "fanops.tag_line",
-      "to_level": 7
     },
     {
       "from": "fanops.studio.views_golive",
@@ -4691,6 +4697,14 @@
       "same_scc": false,
       "to": "fanops.timing_bias",
       "to_level": 5
+    },
+    {
+      "from": "fanops.doctor",
+      "from_level": 7,
+      "jump": 1,
+      "same_scc": false,
+      "to": "fanops.caption_compose",
+      "to_level": 8
     },
     {
       "from": "fanops.fanops_hashtags",
@@ -5371,11 +5385,11 @@
     "G2_largest_scc_size": 42,
     "G2_module_sccs_total": 109,
     "G2_non_trivial_sccs": 8,
-    "compile_edges_G1": 864,
-    "lazy_edges": 492,
+    "compile_edges_G1": 868,
+    "lazy_edges": 494,
     "lazy_edges_lateral": 53,
-    "lazy_edges_strictly_upward": 129,
-    "lazy_edges_to_equal_or_higher_level": 182,
+    "lazy_edges_strictly_upward": 130,
+    "lazy_edges_to_equal_or_higher_level": 183,
     "modules": 198,
     "optional_edges": 0,
     "typing_only_edges": 9

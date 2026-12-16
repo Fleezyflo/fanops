@@ -55,7 +55,7 @@ queued post FIRST un-approves back to Review, THEN clears — a post is never le
 ## Gate orders you must not reorder or shortcut
 
 - **Go-Live** (`golive.go_live`, `golive.py:581`): accounts-valid → ≥1 live-ready channel → past-due-backlog
-  check (counts only drainable posts: live lineage, active account, not held for tags) →
+  check (counts only drainable posts: live lineage, active account, not held by `send_hold`) →
   explicit `confirmed=True` → `_dual_write("FANOPS_LIVE", ...)` (`:632`, writes `.env` + `os.environ`).
   It deliberately NEVER writes `FANOPS_POSTER` (the D12 comment, `:652`) — per-channel routing via
   `set_account_backend` is the publish truth; go_live only *unsets* a stale `FANOPS_POSTER=dryrun`. `go_dryrun`

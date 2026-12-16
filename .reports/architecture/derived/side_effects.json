@@ -131,11 +131,11 @@
     "fanops.pipeline": [
       {
         "call": "Ledger.transaction",
-        "line": 524
+        "line": 622
       },
       {
         "call": "Ledger.transaction",
-        "line": 551
+        "line": 649
       }
     ],
     "fanops.post.compress": [
@@ -173,19 +173,19 @@
       },
       {
         "call": "Ledger.transaction",
-        "line": 407
+        "line": 409
       },
       {
         "call": "Ledger.transaction",
-        "line": 451
+        "line": 453
       },
       {
         "call": "Ledger.transaction",
-        "line": 486
+        "line": 488
       },
       {
         "call": "Ledger.transaction",
-        "line": 522
+        "line": 531
       }
     ],
     "fanops.recaption": [

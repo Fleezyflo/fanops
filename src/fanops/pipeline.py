@@ -3,13 +3,16 @@ chain as far as it can and PAUSES at each agent gate (moments, captions). EVERY 
 call is wrapped so one bad source/moment/clip goes to `error` and is skipped — it never wedges
 the whole pass (FIX F03). Returns counts + awaiting{moments,captions}."""
 from __future__ import annotations
+import copy
+import hashlib
+import json
 from pathlib import Path
 from typing import Optional, TypedDict
 from datetime import datetime, timezone
 from fanops.config import Config
-from fanops.errors import AuthError
+from fanops.errors import AuthError, StageBusyError
 from fanops.ledger import Ledger
-from fanops.models import (SourceState, MomentState, ClipState, PostState, Fmt, PLATFORM_ASPECT)
+from fanops.models import (SourceState, MomentState, ClipState, PostState, Fmt, PLATFORM_ASPECT, on_screen_hook)
 from fanops.accounts import Accounts
 from fanops.ingest import stage_inbox_candidates, ingest_staged, _archive_staged
 from fanops.transcribe import transcribe_source, adopt_transcript_keep_state
@@ -20,9 +23,11 @@ from fanops.router import route_moments
 from fanops.stitch_render import (mine_suggestions, render_approved_stitches,
                                   approved_disabled_count)
 from fanops.intro_match import request_intro_match, ingest_intro_match
-from fanops.clip import render_aspects_for
+from fanops.clip import render_aspects_for, render_moment
 from fanops.caption import request_captions, ingest_captions, caption_request_stale
-from fanops.caption_compose import _source_lock_completed, _source_lock_tags, _tags_off_lock
+from fanops.caption_compose import _source_lock_completed, _source_lock_tags, _tags_off_lock, hook_hold
+from fanops.controlio import write_json_atomic
+from fanops.ids import child_id
 from fanops.crosspost import crosspost_clips, owner_caption_surfaces
 from fanops.post.run import publish_due
 from fanops.reconcile import reconcile_due
@@ -31,8 +36,9 @@ from fanops.log import get_logger
 from fanops.agentstep import pending
 from fanops.responder import _SCHEMA as _RESPONDER_SCHEMA   # the answerable-gate registry; GATE_KINDS derives from it
 from fanops.timeutil import _aware_utc
-from fanops import produce
+from fanops import overlay, produce
 from fanops.pipeline_run import note_stage
+from fanops.reframe_apply import MigrationLockHeld
 from fanops.source_tags import lock_ready_sources, shortlist_source_tags
 
 def _aspects_for(accts: Accounts) -> set[Fmt]:
@@ -230,16 +236,106 @@ def _stage_moment_hooks(led: Ledger, cfg: Config, accts: Accounts, log) -> Ledge
     return led
 
 
+HOOK_RERENDER_NAME = "hook_rerender.json"   # {clip id: inputs digest of its last self-heal that did not heal}
+
+
+def _source_on_disk(src) -> bool:
+    """The file a render reads (`Source.source_path`, as ffmpeg opens it) is on disk."""
+    return src is not None and bool(src.source_path) and Path(src.source_path).is_file()
+
+
+def _hook_rerender_inputs(cfg: Config, src, hook: str) -> str:
+    """What decides whether a re-render burns `hook`: the source bytes, the text-filter probe, the hook text
+    and the font. A self-heal is tried once per value of this digest."""
+    raw = json.dumps([src.sha256, overlay.ffmpeg_has_textfilter(), hook, cfg.subtitle_font])
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def _hook_rerenders(cfg: Config, log) -> dict:
+    """The self-heals that did not heal, {clip id: inputs digest}. A file that will not parse reads as none
+    (each clip gets one more attempt, then the file is rewritten) and says so in run.log."""
+    path = cfg.control / HOOK_RERENDER_NAME
+    try:
+        raw = json.loads(path.read_text()) if path.exists() else {}
+    except (OSError, ValueError) as exc:
+        log("clip", "-", "hook_rerender_unreadable", level="warning", err=str(exc)[:120])
+        return {}
+    return raw if isinstance(raw, dict) else {}
+
+
+def _heal_hookless_clips(led: Ledger, cfg: Config, log) -> Ledger:
+    """Re-render ONE clipped moment per tick whose live bare clip lacks the hook its renderer meant to burn
+    (`hook_burn_failed`, `on_screen_hook`), so the posts `send_hold` holds can release. Only while the source
+    file is on disk and ffmpeg can burn text; otherwise nothing runs and nothing is logged. One encode per
+    tick, because it runs under the ledger lock: the clip whose earliest unsent post is due soonest, ties by
+    clip id. A hooked render keeps the old row's captions, holds and state (not its upload cache: the file
+    changed). Every other outcome is an attempt for these inputs: it keeps the old row (the old file is still
+    at its path) and is not tried again until one of `_hook_rerender_inputs` changes. That covers a render
+    that comes back without the hook, a failed render, and any raise except the two refusals made before
+    ffmpeg starts: `MigrationLockHeld` (`_refuse_if_migrating`) and `StageBusyError` (the render stage
+    lock). Those two record nothing, and the clip is tried again next tick."""
+    due = []
+    for c in led.clips.values():
+        if not c.hook_burn_failed or c.state in (ClipState.retired, ClipState.error):
+            continue
+        m = led.moments.get(c.parent_id)
+        if m is None or m.state is not MomentState.clipped or c.id != child_id("clip", m.id, c.aspect.value):
+            continue                                   # render_moment re-renders the moment's bare clip only
+        hook, src = on_screen_hook(m.hook), led.sources.get(m.parent_id)
+        if hook and _source_on_disk(src):
+            due.append((c, src, hook))
+    if not due or not overlay.ffmpeg_has_textfilter():
+        return led
+    tried = _hook_rerenders(cfg, log)
+    todo = [(c, inputs) for c, src, hook in due
+            if tried.get(c.id) != (inputs := _hook_rerender_inputs(cfg, src, hook))]
+    if not todo:
+        return led                                     # every candidate already came back without the hook
+    soonest: dict[str, str] = {}
+    for p in led.posts.values():
+        if p.state in (PostState.awaiting_approval, PostState.queued):
+            soonest[p.parent_id] = min(soonest.get(p.parent_id, "~"), p.scheduled_time or "~")
+    c, inputs = min(todo, key=lambda t: (soonest.get(t[0].id, "~"), t[0].id))
+    before = dict(tried)
+    try:
+        led, rc = render_moment(led, cfg, c.parent_id, aspect=c.aspect)
+    except (MigrationLockHeld, StageBusyError) as exc:   # refused before ffmpeg starts: next tick tries again
+        led.clips[c.id] = c
+        log("clip", c.id, "hook_rerender_deferred", level="warning", err=type(exc).__name__)
+        return led
+    except Exception as exc:                           # may follow the encode, so it counts as the attempt
+        rc = None
+        log("clip", c.id, "hook_rerender_failed", level="error", err=f"{type(exc).__name__}: {str(exc)[:120]}")
+    if rc is not None and rc.state is not ClipState.error and not rc.hook_burn_failed:
+        led.clips[c.id] = rc.model_copy(update={"meta_captions": copy.deepcopy(c.meta_captions), "held": c.held,
+                                                "held_reason": c.held_reason, "tagged_artist": c.tagged_artist})
+        led.set_clip_state(c.id, c.state)
+        tried.pop(c.id, None)
+        log("clip", c.id, "hook_rerendered")
+    else:
+        led.clips[c.id] = c                            # the old file is still at its path, and so is its row
+        tried[c.id] = inputs
+        if rc is not None:
+            log("clip", c.id, "hook_rerender_failed", level="warning",
+                err=rc.error_reason or "rendered without its hook")
+    if tried != before:
+        write_json_atomic(cfg.control / HOOK_RERENDER_NAME, tried)
+    return led
+
+
 def _stage_render_and_caption(led: Ledger, cfg: Config, accts: Accounts, aspects: set[Fmt], log) -> Ledger:
     """For each DECIDED moment: render its aspects, then request captions for each rendered clip, scoped to
     the owner's affinity-admitted surfaces (P10). A failed-aspect clip (ClipState.error) is NOT laundered into
-    a phantom captioned post with a dangling mp4. Per-moment quarantine."""
+    a phantom captioned post with a dangling mp4, and a render without the hook it was meant to burn
+    (`hook_hold`) is never captioned, so it mints no posts. Per-moment quarantine. Then the clipped moments
+    whose clip lacks its hook re-render (`_heal_hookless_clips`)."""
     for m in list(led.moments.values()):
         if m.state is MomentState.decided:
             try:
                 led, clips = render_aspects_for(led, cfg, m.id, aspects=aspects)
                 for clip in clips:
                     if clip.state is not ClipState.rendered: continue   # a failed-aspect clip (ClipState.error) must not be laundered into a phantom captioned post with a dangling mp4
+                    if hook_hold(led, clip) is not None: continue        # rendered without its hook: never captioned
                     # P10: scope the caption request to the moment OWNER's surfaces (affinity_admits — the SAME
                     # gate crosspost enforces). Casting OFF / an uncast moment -> all surfaces (byte-identical).
                     # Within a decision cycle this is a SUPERSET of the crosspost survivors (which narrow further
@@ -250,7 +346,7 @@ def _stage_render_and_caption(led: Ledger, cfg: Config, accts: Accounts, aspects
                                            accounts=accts)
             except Exception as e:
                 _quarantine(led, m.id, MomentState.error, "clip", e, log)
-    return led
+    return _heal_hookless_clips(led, cfg, log)
 
 
 def _stage_structural_hooks(led: Ledger, cfg: Config, log) -> Ledger:
@@ -287,6 +383,8 @@ def _stage_refresh_caption_requests(led: Ledger, cfg: Config, accts: Accounts, l
         m = led.moments.get(c.parent_id)
         if m is None or m.state not in (MomentState.decided, MomentState.clipped):
             continue
+        if hook_hold(led, c) is not None:
+            continue                                   # rendered without its hook: never captioned
         want = owner_caption_surfaces(cfg, m, accts)
         need = {f"{a}/{p.value}" for a, p in want}
         have = set(c.meta_captions or {})

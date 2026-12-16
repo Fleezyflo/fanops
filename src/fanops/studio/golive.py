@@ -594,7 +594,8 @@ def go_live(cfg: Config, confirmed: bool = False, *, now: "datetime | None" = No
     from datetime import datetime as _dt, timezone as _tz
     from fanops.ledger import Ledger as _Ledger
     from fanops.models import PostState as _PS
-    from fanops.tag_line import load_reads, tag_line
+    from fanops.caption_compose import send_hold
+    from fanops.tag_line import load_reads
     from fanops.timeutil import is_due_or_past
     _now = now if now is not None else _dt.now(_tz.utc)
     try:
@@ -607,11 +608,11 @@ def go_live(cfg: Config, confirmed: bool = False, *, now: "datetime | None" = No
     def _drainable_past_due(_p) -> bool:
         return (_p.state is _PS.queued and is_due_or_past(_p.scheduled_time, _now)
                 and _led.can_promote(_p) and accounts.non_active_row(_p.account) is None)
-    # U3: a post short of three qualifying tags is held, not drainable — the doctor's predicate, judged after
-    # lineage and the active account. A torn tag file raises ControlFileError, so the flip does not happen.
+    # U3: a post `send_hold` holds is not drainable — the doctor's predicate, judged after lineage and the
+    # active account. A torn tag file raises ControlFileError, so the flip does not happen.
     _due = [_p for _p in _led.posts.values() if _drainable_past_due(_p)]
     _reads = load_reads(cfg) if _due else None
-    _past_due = sum(1 for _p in _due if tag_line(cfg, _led, _p, reads=_reads, now=_now).reason is None)
+    _past_due = sum(1 for _p in _due if send_hold(cfg, _led, _p, reads=_reads, now=_now) is None)
     if _past_due:
         return ActionResult(ok=False, error=(
             f"not ready — {_past_due} queued post(s) are past-due. Respread the bucket first "

@@ -12,7 +12,7 @@
 <div class="result ok">Regenerated — the new hook is in the box below. Re-burn it, or regenerate again for another take.</div>
 {% endif %}
 {% if reburn_note is defined and reburn_note and reburn_note.post_id == s.post_id and not reburn_note.hook_burned %}
-<div class="result err">Hook saved, but ffmpeg couldn't burn it on screen (no libass / nothing burnable) — this surface ships CLEAN. Install libass to burn the text.</div>
+<div class="result err">Hook saved, but ffmpeg couldn't burn it on screen (no libass / nothing burnable) — this post is held until its clip renders with the hook.</div>
 {% endif %}
 {% if focus_edit %}
 <form class="hook-edit" hx-post="{{ url_for('do_reburn_hook', post_id=s.post_id, **_scope) }}" hx-target="{{ _hx_target }}" hx-swap="{{ _hx_swap }}">
