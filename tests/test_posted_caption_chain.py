@@ -420,7 +420,8 @@ def test_ig_schedule_queue_and_dryrun_match_posted_text(tmp_path):
     qualify(cfg, led, post)
     want = posted_text_for(cfg, led, post)
     assert want == "hello there\n" + line()
-    assert [r for r in schedule_rows(led, cfg, now=NOW) if r.post_id == post.id][0].caption == want
+    rows = schedule_rows(led, cfg, now=datetime.now(timezone.utc))   # the clock posted_text_for reads
+    assert [r for r in rows if r.post_id == post.id][0].caption == want
     queued = [r for r in publish_queue(cfg, now=NOW) if r["post_id"] == post.id]
     assert queued[0]["caption"] == want
     DryRunPoster(cfg).publish(led, post.id)

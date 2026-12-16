@@ -10,7 +10,7 @@ from tag_line_fakes import line, qualify_all
 def publish_due(cfg, **kw):
     """The real publish_due over posts that each carry a complete tag line (U3): this file tests the publish
     mechanism; the tag decision and its hold are tests/test_tag_line.py's."""
-    qualify_all(cfg)
+    qualify_all(cfg, now=kw.get("now"))              # measured on the clock this call reads
     return _publish_due(cfg, **kw)
 
 # publish-out-of-lock: publish_due(cfg, *, now) self-loads the ledger and publishes each due post via a

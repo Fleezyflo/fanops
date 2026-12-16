@@ -19,7 +19,7 @@ def publish_post(cfg, post_id):
 
 
 def publish_due(cfg, **kw):
-    qualify_all(cfg)
+    qualify_all(cfg, now=kw.get("now"))              # measured on the clock this call reads
     return _publish_due(cfg, **kw)
 
 

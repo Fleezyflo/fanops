@@ -23,7 +23,7 @@ from tag_line_fakes import qualify_all
 def publish_due(cfg, **kw):
     """The real producer over a post that carries a complete tag line (U3): backend capability is the only
     variable here; the tag decision and its hold are tests/test_tag_line.py's."""
-    qualify_all(cfg)
+    qualify_all(cfg, now=kw.get("now"))              # measured on the clock this call reads
     return _publish_due(cfg, **kw)
 
 

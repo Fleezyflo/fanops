@@ -1,13 +1,16 @@
 """Make a post's tag line qualify (U3): write the three files `tag_line.tag_line` reads. No network.
 
 A post ships exactly three tags, each named by its clip and active on its platform; anything less holds
-it. A test that expects a send calls `qualify` for that post; a test about the hold leaves it out."""
+it. A test that expects a send calls `qualify` for that post; a test about the hold leaves it out.
+Activity is fresh for 7 days from its stamp, so stamp it on the clock the test reads the line at: pass
+`now=` the `publish_due(now=...)` clock (or a moved test clock's start); leave it out when the read is
+on the real clock (publish_post, publish_now, advance, Studio pages)."""
 from __future__ import annotations
 import json
 from datetime import datetime, timedelta, timezone
 
 from fanops.hashtags import norm_tag
-from fanops.timeutil import iso_z
+from fanops.timeutil import iso_z, parse_iso
 
 TAGS = ("#syrianrap", "#arabrap", "#rapbattle")
 CATALOG_AT = "2026-12-01T00:00:00Z"
@@ -42,9 +45,18 @@ def name_tags(cfg, led, post, tags, *, catalog=(), named=None, catalog_at=CATALO
     save()
 
 
+def _clock(now) -> datetime:
+    """`now` as an aware datetime: a datetime, an ISO string (the `publish_due(now=...)` form), or None for
+    the real clock. Naive reads as UTC, the run.py convention."""
+    if now is None:
+        return datetime.now(timezone.utc)
+    ts = parse_iso(now) if isinstance(now, str) else now
+    return ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
+
+
 def measure(cfg, platform, tag, value, *, now=None) -> None:
     """`tag` shows `value` recent activity on `platform`, measured an hour before `now` (default: real now)."""
-    now = now or datetime.now(timezone.utc)
+    now = _clock(now)
     at, tag = iso_z(now - timedelta(hours=1)), norm_tag(tag)
     plat = str(getattr(platform, "value", platform))
     if plat == "instagram":

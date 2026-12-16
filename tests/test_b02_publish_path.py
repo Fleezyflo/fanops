@@ -12,7 +12,7 @@ from tag_line_fakes import qualify_all
 def publish_due(cfg, **kw):
     """The real publish_due over posts that each carry a complete tag line (U3); the tag decision and its
     hold are tests/test_tag_line.py's."""
-    qualify_all(cfg)
+    qualify_all(cfg, now=kw.get("now"))              # measured on the clock this call reads
     return _publish_due(cfg, **kw)
 
 

@@ -49,7 +49,7 @@ def _seed(cfg, pid, when, *, account="a", cid=None):
 def publish_due(cfg, **kw):
     """The real publish_due over posts that each carry a complete tag line (U3): a held post keeps its slot,
     so the re-slot is only observable on posts that would ship (tests/test_tag_line.py owns the hold)."""
-    qualify_all(cfg)
+    qualify_all(cfg, now=kw.get("now"))              # measured on the clock this call reads
     return _publish_due(cfg, **kw)
 
 
