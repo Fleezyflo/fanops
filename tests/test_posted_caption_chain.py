@@ -135,11 +135,10 @@ def test_lock_to_vendor_is_one_sentence_and_those_tags(tmp_path, mocker, monkeyp
 
     def _claude(prompt, schema, **_k):
         assert SENTENCE in prompt
-        return {"keep": list(names)}, "m", False
+        return {"names": list(names)}, "m", False
 
     mocker.patch("fanops.llm.claude_json_meta", _claude)
-    lock_ready_sources(cfg, client=client,
-                       research_fn=lambda s, e: shortlist_source_tags(s, e, names))
+    lock_ready_sources(cfg, client=client, research_fn=shortlist_source_tags)
     from fanops.hashtags import lock_from_pile, play_rank_key
     rec = load_source_tag_locks(cfg)[sid]
     meas = {
@@ -197,9 +196,8 @@ def test_finished_empty_lock_ships_sentence_without_tags(tmp_path, mocker, monke
     client = _Client({"quiet": [_Hit("quiet")]},
                      media_by_tag={"#quiet": [_Media(1, "", play_count=0)]})
     mocker.patch("fanops.llm.claude_json_meta",
-                 lambda prompt, schema, **_k: ({"keep": ["quiet"]}, "m", False))
-    lock_ready_sources(cfg, client=client,
-                       research_fn=lambda s, e: shortlist_source_tags(s, e, ["quiet"]))
+                 lambda prompt, schema, **_k: ({"names": ["quiet"]}, "m", False))
+    lock_ready_sources(cfg, client=client, research_fn=shortlist_source_tags)
     rec = load_source_tag_locks(cfg)[sid]
     assert rec["lock"] == []
     assert isinstance(rec.get("researched_at"), str) and rec["researched_at"].strip()
@@ -234,8 +232,7 @@ def test_missing_researched_at_opens_empty_caption_menu(tmp_path):
     def _closed(_cfg, user=None, **_k):
         raise ScrapeUnavailable("no scrape profile session")
 
-    lock_ready_sources(cfg, open_client_fn=_closed,
-                       research_fn=lambda s, e: shortlist_source_tags(s, e, []))
+    lock_ready_sources(cfg, open_client_fn=_closed, research_fn=shortlist_source_tags)
     assert sid not in load_source_tag_locks(cfg)
     led = request_captions(led, cfg, clip_id, [("a", Platform.instagram)])
     assert request_path(cfg, "captions", clip_id).exists()

@@ -13,11 +13,8 @@ _RESEARCH_CAP = 12
 _CATALOG_CAP = 30
 _RESEARCH_SCHEMA = {
     "type": "object",
-    "properties": {
-        "keep": {"type": "array", "items": {"type": "string"}},
-        "reject": {"type": "array", "items": {"type": "string"}},
-    },
-    "required": ["keep"],
+    "properties": {"names": {"type": "array", "items": {"type": "string"}}},
+    "required": ["names"],
 }
 
 
@@ -65,46 +62,36 @@ def _transcript_file_prose(cfg, source) -> str:
     return " ".join(parts)
 
 
-def shortlist_source_tags(source, excerpt, catalog) -> list[str]:
-    """One LLM pass. keep ∩ catalog. Empty catalog: [] — never invent."""
+def shortlist_source_tags(source, excerpt) -> list[str]:
+    """One LLM pass: hashtag names for what THIS video is about, from its title and transcript.
+
+    Names only. Safari exact search admits them; a name it cannot find never reaches the lock.
+    Inner whitespace is removed: a hashtag holds none, and a spaced name is a permanent exact_miss.
+    """
     from fanops.llm import claude_json_meta
-    allowed = _dedupe_norm(catalog)[:_CATALOG_CAP]
-    if not allowed:
-        return []
     raw_title = getattr(source, "title", None)
     title = raw_title.strip() if isinstance(raw_title, str) and raw_title.strip() else ""
     title_line = f"title: {title}\n" if title else ""
     language = getattr(source, "language", None) or ""
     prompt = (
-        "You judge Instagram hashtags for THIS video for a fan account that reposts it.\n"
-        "Choose ONLY from the catalog. keep = names a real person would search to find THIS clip "
-        "(artist/subject that actually appear, genre, format, topic).\n"
-        "reject = slogans, glued theses, unique compounds, sibling tracks, wallpaper padding.\n"
-        "Do not invent a name that is not in the catalog.\n"
+        "You name hashtags for THIS video for a fan account that reposts it.\n"
+        "Every name must name something in THIS video: a person it shows or talks about, "
+        "the event or case, the topic, or the genre.\n"
+        "Each name is a hashtag a stranger already searches on Instagram, TikTok or YouTube "
+        "to find a video like this.\n"
+        "Write each as one word with no spaces, spelled the way people already tag it.\n"
+        "No slogans, no sentence or thesis glued into one tag, no made-up compounds, "
+        "no #fyp or #viral padding.\n"
         f"{title_line}"
         f"language: {language}\n"
         f"transcript: {excerpt or ''}\n"
-        f"catalog: {', '.join(allowed)}\n"
-        "Return at most 12 keep names, catalog order unless a clearer fit comes first."
+        "Return at most 12 names, most specific first."
     )
     data, _model, _unread = claude_json_meta(prompt, _RESEARCH_SCHEMA)
-    keep = data.get("keep") if isinstance(data, dict) else None
-    if not isinstance(keep, list):
+    names = data.get("names") if isinstance(data, dict) else None
+    if not isinstance(names, list):
         return []
-    allow = set(allowed)
-    out: list[str] = []
-    for raw in keep:
-        if not isinstance(raw, str):
-            continue
-        n = _norm(raw)
-        if not n or n in out:
-            continue
-        if n not in allow:
-            continue
-        out.append(n)
-        if len(out) >= _RESEARCH_CAP:
-            break
-    return out
+    return _dedupe_norm(["".join(n.split()) for n in names if isinstance(n, str)])[:_RESEARCH_CAP]
 
 
 def used_tags_for_source(led, sid: str) -> list[str]:
