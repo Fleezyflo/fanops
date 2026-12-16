@@ -64,7 +64,7 @@ RECENT_DAYS=7
    each clip names (`judge_relevance_if_due`, cached in `clip_tag_relevance.json` against
    `catalog_at`); a name off the catalog is dropped. Activity:
    `tag_activity.recent_activity(post.platform, tag).value > 0` (Instagram: the 7-day top
-   Reel play max; TikTok: net new videos; YouTube: Shorts published in 7 days). Rank by
+   Reel play max; TikTok: net new videos per day; YouTube: Shorts published in 7 days). Rank by
    that value, highest first; the first 3 ship. Units differ per platform, so one line only
    compares one platform's numbers. `fanops hashtags renominate <source_id>` re-opens one
    source's catalog. No AR floor, no mega slot, no `VETTED` pool, no semantic ban-list on

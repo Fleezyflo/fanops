@@ -66,9 +66,9 @@ def measure(cfg, platform, tag, value, *, now=None) -> None:
     else:
         store, save = _edit(cfg.control / "tag_activity.json")
         recs = store.setdefault(plat, {})
-        if plat == "tiktok":
+        if plat == "tiktok":                                     # a pair a day apart: `value` new videos a day
             recs[tag] = {"measured_at": at, "videos": 1000 + value,
-                         "prev": {"measured_at": iso_z(now - timedelta(days=2)), "videos": 1000}}
+                         "prev": {"measured_at": iso_z(now - timedelta(hours=25)), "videos": 1000}}
         else:
             recs[tag] = {"measured_at": at, "videos_7d": value}
     save()

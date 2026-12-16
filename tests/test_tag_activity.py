@@ -142,15 +142,15 @@ def test_absent_reading_is_never_a_baseline(tmp_path):
         Activity(None, "no_baseline", iso_z(t8))
     measure_activity_if_due(cfg, session=_Session(tiktok=lambda n: _tt_ok(videos="16073000")), now=t16)
     assert recent_activity("tiktok", "#hiphop", store=load_activity(cfg), measurements={}, now=t16) == \
-        Activity(52.0, None, iso_z(t16))
+        Activity(6.5, None, iso_z(t16))                                   # 52 new videos in 8 days
 
 
-def test_tiktok_activity_is_net_new_videos_between_two_observations():
+def test_tiktok_activity_is_net_new_videos_per_day_between_two_observations():
     def at(d):
         return iso_z(T0 - timedelta(days=d))
     store = {"tiktok": {
         "#one": {"measured_at": at(1), "videos": 100.0, "views": 1.0},
-        "#grew": {"measured_at": at(1), "videos": 130.0, "views": 9.0,
+        "#grew": {"measured_at": at(1), "videos": 170.0, "views": 9.0,
                   "prev": {"measured_at": at(8), "videos": 100.0, "views": 1.0}},
         "#wide": {"measured_at": at(1), "videos": 130.0, "views": 9.0,
                   "prev": {"measured_at": at(16), "videos": 100.0, "views": 1.0}},
@@ -161,22 +161,72 @@ def test_tiktok_activity_is_net_new_videos_between_two_observations():
     def read(t):
         return recent_activity("tiktok", t, store=store, measurements={}, now=T0)
     assert read("#one").reason == "no_baseline"
-    assert read("#grew") == Activity(30.0, None, at(1))
+    assert read("#grew") == Activity(10.0, None, at(1))                  # 70 new videos in 7 days
     assert read("#wide").reason == "no_baseline"                         # pair more than 14 days apart
     assert read("#shrank") == Activity(0.0, None, at(1))                 # no net growth is TikTok's own count
     assert read("#old").reason == "stale"
 
 
-def test_tiktok_remeasure_inside_7_days_keeps_the_baseline(tmp_path):
+def test_tiktok_remeasure_inside_a_day_keeps_the_baseline(tmp_path):
+    """`_record` re-checks with `_is_due`: a reading with no baseline is taken again at a day, one with a
+    baseline at 7 days."""
     cfg = Config(root=tmp_path)
     assert ta._record(cfg, "tiktok", "#t", {"videos": 100.0, "views": 1.0}, T0) is True
     assert ta._record(cfg, "tiktok", "#t", {"videos": 101.0, "views": 2.0}, T0 + timedelta(hours=1)) is False
     assert load_activity(cfg)["tiktok"]["#t"] == {"measured_at": iso_z(T0), "videos": 100.0, "views": 1.0}
-    t7 = T0 + timedelta(days=7)
-    assert ta._record(cfg, "tiktok", "#t", {"videos": 140.0, "views": 9.0}, t7) is True
+    day1 = T0 + timedelta(days=1)
+    assert ta._record(cfg, "tiktok", "#t", {"videos": 140.0, "views": 9.0}, day1) is True
     rec = load_activity(cfg)["tiktok"]["#t"]
     assert rec["prev"] == {"measured_at": iso_z(T0), "videos": 100.0, "views": 1.0}
-    assert recent_activity("tiktok", "#t", store=load_activity(cfg), measurements={}, now=t7).value == 40.0
+    assert recent_activity("tiktok", "#t", store=load_activity(cfg), measurements={}, now=day1).value == 40.0
+    assert ta._record(cfg, "tiktok", "#t", {"videos": 150.0, "views": 9.0}, day1 + timedelta(days=2)) is False
+
+
+def test_a_first_tiktok_reading_is_read_again_a_day_later_and_its_post_ships(tmp_path):
+    """NEGATIVE CONTROL. A TikTok tag's first reading has no baseline, and nothing read it again until it was 7
+    days old: every post of a new video, and every TikTok post once the daemon resumed, held at least a week. A
+    reading with no usable baseline is due again at a day old, and the pair reads as new videos per day."""
+    from fanops.caption_compose import send_hold
+    from fanops.ledger import Ledger
+    from fanops.models import Clip, Moment, Platform, Post, Source
+    from tag_line_fakes import name_tags
+    cfg = Config(root=tmp_path)
+    tags = ["#one", "#two", "#three"]
+    _sidecar(cfg, {"src_1": _catalog(tags)})
+    for t in tags:
+        assert ta._record(cfg, "tiktok", t, {"videos": 1000.0, "views": 1.0}, T0 - timedelta(hours=25)) is True
+    sess = _Session(tiktok=lambda n: _tt_ok(videos="1050"))
+    assert measure_activity_if_due(cfg, session=sess, now=T0)["tiktok"] == {"measured": 3, "due": 3, "stopped": None}
+    store = load_activity(cfg)
+    for t in tags:                                                      # 50 new videos in 25 hours
+        assert recent_activity("tiktok", t, store=store, measurements={}, now=T0).value == pytest.approx(48.0)
+    led = Ledger.load(cfg)
+    led.add_source(Source(id="src_1", source_path="/s.mp4"))
+    led.add_moment(Moment(id="m_1", parent_id="src_1", start=0, end=7, reason="r"))
+    led.add_clip(Clip(id="c_1", parent_id="m_1", path="/c_1.mp4"))
+    led.add_post(Post(id="p_1", parent_id="c_1", account="a", account_id="1", platform=Platform.tiktok, caption="x"))
+    name_tags(cfg, led, led.posts["p_1"], tags)
+    assert send_hold(cfg, led, led.posts["p_1"], now=T0) is None
+
+
+_NOT_DUE = {                                                             # (age of the reading, the reading)
+    "no_baseline_23h": (timedelta(hours=23), {"videos": 100.0, "views": 1.0}),
+    "baseline_2d": (timedelta(days=2), {"videos": 120.0, "views": 9.0,
+                                        "prev": {"measured_at": iso_z(T0 - timedelta(days=3)), "videos": 100.0}}),
+    "absent_2d": (timedelta(days=2), {"videos": 0.0, "views": 0.0, "absent": True}),
+}
+
+
+@pytest.mark.parametrize("age,rec", list(_NOT_DUE.values()), ids=list(_NOT_DUE))
+def test_a_tiktok_reading_that_is_not_due_is_not_read(tmp_path, age, rec):
+    """A reading with no usable baseline waits a day. One with a baseline, or a stated absence, keeps the 7-day
+    cadence: at most one extra read per new tag, never a daily re-read."""
+    cfg = Config(root=tmp_path)
+    _sidecar(cfg, {"src_1": _catalog(["#t"])})
+    ta.activity_path(cfg).write_text(json.dumps({"tiktok": {"#t": {"measured_at": iso_z(T0 - age), **rec}}}))
+    sess = _Session()
+    assert measure_activity_if_due(cfg, session=sess, now=T0)["tiktok"] == {"measured": 0, "due": 0, "stopped": None}
+    assert sess.hosts("tiktok.com") == []
 
 
 def test_unattended_tick_measures_at_most_per_tick_due_tags(tmp_path):

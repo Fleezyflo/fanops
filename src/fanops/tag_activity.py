@@ -13,13 +13,14 @@ never zero activity: 0.0 appears only where the platform itself stated a zero.
              1,000,000. The key rides the `x-goog-api-key` header only, never a URL.
   tiktok     No official per-hashtag source exists. The anonymous challenge-detail request TikTok's public
              tag page makes returns LIFETIME totals (`statsV2`, exact digit strings; the legacy `stats` block
-             zeroes videoCount). Recent activity = net new videos between our last two observations, the
-             later under 7 days old and the pair at most 14 days apart. 0.0 when TikTok says the tag does not
-             exist (statusCode 10205). Undocumented endpoint; TikTok's terms forbid automated collection.
+             zeroes videoCount). Recent activity = net new videos per day between our last two observations,
+             the later under 7 days old and the pair at most 14 days apart. 0.0 when TikTok says the tag does
+             not exist (statusCode 10205). Undocumented endpoint; TikTok's terms forbid automated collection.
 
 TikTok and YouTube observations live in 00_control/tag_activity.json, keyed platform -> tag. A tag is
-due when it has no record or its record is 7 days old. Any platform-wide failure writes nothing, logs a
-typed reason, and holds that platform for 12 hours."""
+due when it has no record or its record is 7 days old; a TikTok reading with no usable baseline is due
+again once it is a day old (`_is_due`). Any platform-wide failure writes nothing, logs a typed reason, and
+holds that platform for 12 hours."""
 from __future__ import annotations
 import json
 import os
@@ -44,12 +45,13 @@ from fanops.timeutil import iso_z, parse_iso
 ACTIVITY_NAME = "tag_activity.json"
 MAX_AGE = timedelta(days=7)          # "recent", and the re-measure cadence (operator ruling 2026-12-16)
 _WINDOW_MAX = timedelta(days=14)     # TikTok: the widest observation pair still read as recent
+_BOOTSTRAP_GAP = timedelta(days=1)   # TikTok: a reading with no usable baseline is read again this soon
 _HOLD = timedelta(hours=12)          # a refusing platform is left alone this long (hashtag_refresh cadence)
 _PER_TICK = 4                        # due tags per platform per unattended tick (keeps a tick short)
 _TIKTOK_PACE_S = (1.0, 3.0)          # seconds between TikTok requests (the instagrapi default delay_range)
 _PLATFORMS = ("tiktok", "youtube")   # measured here; instagram is hashtag_refresh's
 # The unit of each platform's `recent_activity` value (the readers below), for display beside the number.
-UNITS = {"instagram": "top-Reel plays (7d)", "tiktok": "new videos", "youtube": "short videos (7d, approx.)"}
+UNITS = {"instagram": "top-Reel plays (7d)", "tiktok": "new videos/day", "youtube": "short videos (7d, approx.)"}
 _TIMEOUT_S = 20
 _TIKTOK = "https://www.tiktok.com"
 _YOUTUBE_SEARCH = "https://www.googleapis.com/youtube/v3/search"
@@ -165,7 +167,8 @@ def _tiktok(rec, now: datetime) -> Activity:
     v1, v2 = _count(prev.get("videos")), _count(rec.get("videos"))
     if t1 is None or t2 is None or v1 is None or v2 is None or not timedelta(0) < t2 - t1 <= _WINDOW_MAX:
         return Activity(None, "no_baseline", at)
-    return Activity(max(v2 - v1, 0.0), None, at)         # net new videos; deletions can offset posts
+    days = (t2 - t1) / timedelta(days=1)                 # a rate, so pairs of any gap compare
+    return Activity(max(v2 - v1, 0.0) / days, None, at)  # net new videos per day; deletions can offset posts
 
 
 def recent_activity(platform, tag, *, store: dict, measurements: dict, now: datetime) -> Activity:
@@ -203,14 +206,26 @@ def candidate_tags(cfg) -> list[str]:
     return out
 
 
+def _is_due(plat: str, rec, now: datetime) -> bool:
+    """THE re-measure predicate: `_due` selects with it and `_record` re-checks with it under the lock. Due
+    with no record or a record 7 days old. A TikTok reading `_tiktok` finds no usable baseline for (no
+    reading before it, an absent one before it, or a pair outside the window) is due again once it is a day
+    old, so a tag's first value can come a day after its first reading instead of a week."""
+    if not isinstance(rec, dict) or not _fresh(rec.get("measured_at"), now):
+        return True
+    return (plat == "tiktok" and _tiktok(rec, now).reason == "no_baseline"
+            and now - _ts(rec.get("measured_at")) >= _BOOTSTRAP_GAP)
+
+
 def _due(store: dict, plat: str, tags: list[str], now: datetime) -> list[str]:
-    """Never-measured first (candidate order), then oldest measurement first."""
+    """The tags `_is_due` names: never-measured first (candidate order), then oldest measurement first."""
     recs = store.get(plat) if isinstance(store.get(plat), dict) else {}
-    never = [t for t in tags if not isinstance(recs.get(t), dict)]
-    stale = [t for t in tags if isinstance(recs.get(t), dict) and not _fresh(recs[t].get("measured_at"), now)]
+    due = [t for t in tags if _is_due(plat, recs.get(t), now)]
+    never = [t for t in due if not isinstance(recs.get(t), dict)]
+    measured = [t for t in due if isinstance(recs.get(t), dict)]
     oldest = datetime.min.replace(tzinfo=timezone.utc)
-    stale.sort(key=lambda t: (_ts(recs[t].get("measured_at")) or oldest, t))
-    return never + stale
+    measured.sort(key=lambda t: (_ts(recs[t].get("measured_at")) or oldest, t))
+    return never + measured
 
 
 @contextmanager
@@ -223,14 +238,15 @@ def _edit(cfg):
 
 
 def _record(cfg, plat: str, tag: str, obs: dict, now: datetime) -> bool:
-    """Persist one observation. Re-checks dueness under the lock, so an overlapping pass can never rotate a
-    TikTok baseline into a seconds-old one (which would read as zero growth). An absent (10205) reading is a
-    stated absence, never a baseline: as 0 videos, a false 10205 would turn the next real reading's lifetime
-    count into "recent activity". True when written."""
+    """Persist one observation. Re-checks dueness under the lock with `_is_due`, the predicate that selected
+    the tag, so an overlapping pass can never rotate a TikTok baseline into a seconds-old one (a pair seconds
+    apart reads as zero growth or a spike). An absent (10205) reading is a stated absence, never a baseline:
+    as 0 videos, a false 10205 would turn the next real reading's lifetime count into "recent activity".
+    True when written."""
     with _edit(cfg) as store:
         recs = dict(store.get(plat)) if isinstance(store.get(plat), dict) else {}
         prev = recs.get(tag)
-        if isinstance(prev, dict) and _fresh(prev.get("measured_at"), now):
+        if not _is_due(plat, prev, now):
             return False
         rec = {"measured_at": iso_z(now), **obs}
         if (plat == "tiktok" and isinstance(prev, dict) and prev.get("absent") is not True
