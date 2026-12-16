@@ -6,6 +6,7 @@
 # cancellation, finite/bounded time validation, and a read-only NON-DISCLOSIVE baseline capture/compare.
 import json
 import argparse
+import subprocess
 from pathlib import Path
 import pytest
 from fanops.config import Config
@@ -13,6 +14,7 @@ from fanops.ledger import Ledger
 from fanops.models import (Source, Moment, Clip, Batch, Post, SourceState, MomentState, ClipState,
                            BatchState, PostState, Platform, Fmt)
 from fanops import canary
+from tests.fixtures.ffmpeg_stderr import STDERR, assert_tail, logged
 
 
 # ---------- fixtures / helpers ----------
@@ -424,6 +426,18 @@ def test_render_failure_zero_ledger_adoption(tmp_path, stub_render, monkeypatch)
     assert not r.ok and "render failed" in r.error
     assert Ledger.load(cfg).sources == {}                    # no adoption
     assert list((Path(cfg.base) / "canary").rglob("clip.*.part.mp4")) == []   # temp cleaned up
+
+
+def test_a_failed_render_logs_its_stderr_tail(tmp_path, stub_render, monkeypatch):
+    """U4a: ffmpeg exits 254 and writes nothing. The run.log line carries the end of its stderr; before, only the
+    rc reached the refusal."""
+    cfg = Config(root=tmp_path); _seed(cfg)
+    monkeypatch.setattr(canary, "_do_render_single", lambda *a, **k: subprocess.CompletedProcess([], 254, "", STDERR))
+    r = _prep(cfg, _media(tmp_path))
+    assert not r.ok and "rc=254" in r.error
+    assert Ledger.load(cfg).sources == {}
+    [line] = logged(cfg, "render_failed")
+    assert_tail(line, "ffmpeg rc=254")
 
 
 def test_zero_duration_render_refused(tmp_path, stub_render, monkeypatch):

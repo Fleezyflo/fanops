@@ -358,10 +358,14 @@ def apply_clip(paths: ReframePaths, dirs: RunDirs, led, row: dict, *, run_id: st
             src_w=rargs["src_w"], src_h=rargs["src_h"], extra_vf=extra_vf,
             top_bias=rargs["top_bias"], focus=focus, track=track, content_type=ct)
     except (OSError, TimeoutError) as exc:
+        if prod_cfg is not None:
+            clipmod.log_render_failure(prod_cfg, cid, type(exc).__name__, None)
         return {**rec, "phase": "render", "status": "RENDER_FAILED", "error": type(exc).__name__}
     if getattr(res, "returncode", 1) != 0 or not staged_mp4.exists() or staged_mp4.stat().st_size == 0:
-        return {**rec, "phase": "render", "status": "RENDER_FAILED",
-                "error": f"rc={getattr(res, 'returncode', '?')}"}
+        error = f"rc={getattr(res, 'returncode', '?')}"
+        if prod_cfg is not None:
+            clipmod.log_render_failure(prod_cfg, cid, error, getattr(res, "stderr", None))
+        return {**rec, "phase": "render", "status": "RENDER_FAILED", "error": error}
 
     ok, fails = ra.validate_output(str(staged_mp4), row)
     if not ok:

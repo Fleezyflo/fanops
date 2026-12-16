@@ -76,6 +76,35 @@ def test_produce_retries_asr_when_hook_windows_lack_speech(tmp_path, monkeypatch
     assert (cfg.agent_io / "transcripts" / "src_1.asr_retry").exists()
 
 
+def test_produce_renders_no_decided_moment_whose_source_file_is_missing(tmp_path, monkeypatch, mocker):
+    """U4a decision 3: the producer warms the same decided moments the render stage renders, so it spawns no
+    ffmpeg for them while the source file is missing, and renders them once it is restored."""
+    from fanops.log import get_logger
+    from fanops.models import Fmt
+    monkeypatch.setenv("FANOPS_SMART_FRAMING", "0")
+    cfg = Config(root=tmp_path)
+    src = cfg.sources / "src_m.mp4"
+    with Ledger.transaction(cfg) as led:
+        led.add_source(Source(id="src_m", source_path=str(src), state=SourceState.moments_requested,
+                              width=1920, height=1080, duration=20.0, meta={"transcribed": True},
+                              transcript=[{"start": 0, "end": 2, "text": "hi"}]))
+        led.add_moment(Moment(id="mom_m", parent_id="src_m", state=MomentState.decided,
+                              start=2.0, end=8.0, reason="r"))
+    def run(cmd, **kw):
+        if not str(cmd[-1]).startswith("-"):
+            out = Path(cmd[-1]); out.parent.mkdir(parents=True, exist_ok=True); out.write_bytes(b"X")
+        class R: returncode = 0; stderr = ""; stdout = ""
+        return R()
+    spawned = mocker.patch("fanops.clip.subprocess.run", side_effect=run)
+    _produce_one(cfg, "src_m", {Fmt.r9x16}, log=get_logger(cfg))
+    assert spawned.call_count == 0
+    src.parent.mkdir(parents=True, exist_ok=True)
+    src.write_bytes(b"V")
+    _produce_one(cfg, "src_m", {Fmt.r9x16}, log=get_logger(cfg))
+    renders = [c.args[0] for c in spawned.call_args_list if str(c.args[0][-1]).endswith(".part.mp4")]
+    assert renders and all(str(src) in cmd for cmd in renders)
+
+
 def test_produce_source_ids_skips_inventory_and_orders_newest_first(tmp_path):
     from fanops.produce import produce_source_ids
     cfg = Config(root=tmp_path)

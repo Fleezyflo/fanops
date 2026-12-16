@@ -207,6 +207,23 @@ def _refuse_if_migrating(cfg: Config, clip_id: str) -> None:
     assert_render_allowed(cfg, clip_id)
 
 
+def _source_on_disk(src) -> bool:
+    """The file a render reads (`Source.source_path`, as ffmpeg opens it) is on disk."""
+    return src is not None and bool(src.source_path) and Path(src.source_path).is_file()
+
+
+_STDERR_TAIL = 800   # ffmpeg prints its version banner first and the cause of a failure last
+
+
+def log_render_failure(cfg: Config, unit_id: str, reason: str, stderr, *, outcome: str = "render_failed") -> None:
+    """THE record of a failed ffmpeg render: one run.log error line with the short reason token the failure is
+    recorded under (a clip's error_reason, e.g. `ffmpeg rc=<rc>`) and the last _STDERR_TAIL characters of
+    ffmpeg's stderr, where the cause is. Stderr goes here, never into an error_reason. `stderr` is text, bytes
+    (a timeout's partial output) or None (ffmpeg never started)."""
+    text = stderr.decode("utf-8", "replace") if isinstance(stderr, bytes) else (stderr or "")
+    get_logger(cfg)("clip", unit_id, outcome, level="error", reason=reason, stderr_tail=text[-_STDERR_TAIL:])
+
+
 def render_moment(led: Ledger, cfg: Config, moment_id: str, *,
                   aspect: Fmt = Fmt.r9x16, cut_window: tuple[float, float] | None = None,
                   clip_id: str | None = None, born_state: ClipState = ClipState.rendered) -> tuple[Ledger, Clip]:
@@ -247,7 +264,7 @@ def render_moment(led: Ledger, cfg: Config, moment_id: str, *,
                 led.set_moment_state(moment_id, MomentState.clipped)
                 return led, clip
             sc_ok = False
-            sc_reason = None
+            sc_reason = sc_stderr = None
             try:
                 r = render_supercut_reframed(src.source_path, str(dst), spans, aspect.value,
                                              src_w=src.width or 0, src_h=src.height or 0,
@@ -255,10 +272,10 @@ def render_moment(led: Ledger, cfg: Config, moment_id: str, *,
                                              timeout=_FFMPEG_TIMEOUT)
                 sc_ok = r.returncode == 0 and dst.exists() and dst.stat().st_size > 0
                 if not sc_ok:
-                    out = dst.stat().st_size if dst.exists() else "missing"
-                    sc_reason = f"supercut rc={r.returncode} out={out}B: {(r.stderr or '')[:180]}"
+                    sc_reason, sc_stderr = f"supercut rc={r.returncode}", r.stderr
             except (FileNotFoundError, OSError, subprocess.TimeoutExpired) as exc:
                 sc_reason = f"{type(exc).__name__}: supercut render failed"
+                sc_stderr = getattr(exc, "stderr", None)
             if sc_ok:
                 clip = Clip(id=cid, parent_id=moment_id, state=born_state, path=str(dst), aspect=aspect,
                             first_frame_kind=None, cut_seconds=sc_cut_seconds, hook_burn_failed=hook_burn_failed)
@@ -272,7 +289,7 @@ def render_moment(led: Ledger, cfg: Config, moment_id: str, *,
                     except (OSError, ValueError): pass
                 except OSError: pass
                 return led, clip
-            get_logger(cfg)("clip", cid, "supercut_failed", reason=sc_reason)
+            log_render_failure(cfg, cid, sc_reason, sc_stderr, outcome="supercut_failed")
             clip = Clip(id=cid, parent_id=moment_id, state=ClipState.error, path=str(dst),
                         aspect=aspect, error_reason=sc_reason)
             led.clips[cid] = clip
@@ -329,16 +346,20 @@ def render_moment(led: Ledger, cfg: Config, moment_id: str, *,
             # raise escapes to the pipeline's per-moment quarantine, parking the moment in the
             # TERMINAL MomentState.error (never re-rendered) — a transient PATH glitch would wedge
             # it permanently, contradicting this module's fail-safe philosophy.
+            reason = f"toolchain missing: ffmpeg ({type(e).__name__})"
+            log_render_failure(cfg, cid, reason, None)
             clip = Clip(id=cid, parent_id=moment_id, state=ClipState.error, path=str(dst),
-                        aspect=aspect, error_reason=f"toolchain missing: ffmpeg ({type(e).__name__})")
+                        aspect=aspect, error_reason=reason)
             led.clips[cid] = clip
             return led, clip
-        except subprocess.TimeoutExpired:
+        except subprocess.TimeoutExpired as e:
             # ffmpeg HUNG (corrupt input, stuck filesystem) and was killed at the bound. Same
             # fail-safe shape as the branches above/below: ClipState.error, moment stays `decided`
             # so a re-run retries — an unbounded hang here held the ledger flock forever.
+            reason = f"ffmpeg timed out after {_FFMPEG_TIMEOUT:.0f}s"
+            log_render_failure(cfg, cid, reason, e.stderr)
             clip = Clip(id=cid, parent_id=moment_id, state=ClipState.error, path=str(dst),
-                        aspect=aspect, error_reason=f"ffmpeg timed out after {_FFMPEG_TIMEOUT:.0f}s")
+                        aspect=aspect, error_reason=reason)
             led.clips[cid] = clip
             return led, clip
         if r.returncode != 0 or not dst.exists() or dst.stat().st_size == 0:
@@ -346,8 +367,11 @@ def render_moment(led: Ledger, cfg: Config, moment_id: str, *,
             # errored (a dangling/empty path would otherwise masquerade as 'rendered' and blow up later in
             # crosspost/media-upload). The st_size>0 guard mirrors the segment-concat (:447) + warm-skip (:619)
             # checks. Leave the moment un-clipped so a re-run retries. Mirrors transcribe.py's pattern.
+            # The reason is a short token; the cause is at the END of ffmpeg's stderr and goes to run.log.
+            reason = f"ffmpeg rc={r.returncode}"
+            log_render_failure(cfg, cid, reason, r.stderr)
             clip = Clip(id=cid, parent_id=moment_id, state=ClipState.error, path=str(dst),
-                        aspect=aspect, error_reason=f"ffmpeg rc={r.returncode} out={dst.stat().st_size if dst.exists() else 'missing'}B: {(r.stderr or '')[:180]}")
+                        aspect=aspect, error_reason=reason)
             led.clips[cid] = clip
             return led, clip
         if is_stitch:

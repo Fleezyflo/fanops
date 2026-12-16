@@ -606,3 +606,63 @@ def test_advance_stamps_produce_error_when_transcript_missing(tmp_path, mocker):
     s2 = Ledger.load(cfg).sources["s1"]
     assert s2.state is SourceState.error
     assert "no JSON" in (s2.error_reason or "")
+
+
+# ---- U4a decision 3: a decided moment whose source file is missing waits without ffmpeg ----
+
+def _decided_on_missing_source(cfg, *, state=SourceState.moments_decided):
+    """Source `src_m` with two decided moments. Its file, the returned path, is not on disk. Saved."""
+    from fanops.models import Moment, MomentState
+    src = cfg.sources / "src_m.mp4"
+    with Ledger.transaction(cfg) as led:
+        led.add_source(Source(id="src_m", source_path=str(src), state=state, sha256="m", width=1920, height=1080,
+                              duration=20.0, meta={"transcribed": True},
+                              transcript=[{"start": 0, "end": 2, "text": "hi"}]))
+        for i, (start, end) in enumerate(((2.0, 8.0), (12.0, 18.0)), 1):
+            led.add_moment(Moment(id=f"mom_m{i}", parent_id="src_m", state=MomentState.decided,
+                                  start=start, end=end, reason="r"))
+    return src
+
+
+def _writing_ffmpeg(mocker):
+    """ffmpeg over a fake that writes the output it is asked for. Returns the mock."""
+    def run(cmd, **kw):
+        if not str(cmd[-1]).startswith("-"):
+            out = Path(cmd[-1]); out.parent.mkdir(parents=True, exist_ok=True); out.write_bytes(b"X")
+        class R: returncode = 0; stderr = ""; stdout = ""
+        return R()
+    return mocker.patch("fanops.clip.subprocess.run", side_effect=run)
+
+
+def test_a_decided_moment_whose_source_file_is_missing_waits_until_the_file_returns(tmp_path, mocker):
+    """Before U4a every tick spawned ffmpeg for each decided moment of a missing source file, and each run
+    failed (rc=254) into an error clip. Now the render stage spawns nothing for them and logs one warning per
+    source per tick saying how many moments wait. They stay decided, so the tick after the file is restored
+    renders them."""
+    from fanops.accounts import Accounts
+    from fanops.log import get_logger
+    from fanops.models import Fmt, MomentState
+    from fanops.pipeline import _stage_render_and_caption
+    cfg = Config(root=tmp_path); _accts_one(cfg)
+    src = _decided_on_missing_source(cfg)
+    run = _writing_ffmpeg(mocker)
+
+    def tick():
+        with Ledger.transaction(cfg) as led:
+            _stage_render_and_caption(led, cfg, Accounts.load(cfg), {Fmt.r9x16}, get_logger(cfg))
+        return Ledger.load(cfg)
+
+    def skipped():
+        return [(r["stage"], r["unit_id"], r["level"], r["reason"], r["moments"])
+                for r in map(json.loads, cfg.log_path.read_text().splitlines()) if r["outcome"] == "render_skipped"]
+
+    for ticks in (1, 2):
+        led = tick()
+        assert run.call_count == 0 and led.clips == {}
+        assert all(m.state is MomentState.decided for m in led.moments.values())
+        assert skipped() == [("clip", "src_m", "warning", "source_missing", "2")] * ticks
+    _put(src, b"V")
+    led = tick()
+    assert sorted(c.parent_id for c in led.clips.values()) == ["mom_m1", "mom_m2"]
+    assert all(m.state is MomentState.clipped for m in led.moments.values())
+    assert len(skipped()) == 2

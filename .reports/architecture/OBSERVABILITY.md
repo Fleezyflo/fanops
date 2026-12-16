@@ -45,7 +45,8 @@ brief.
 | **`_requeue_transient_failed_for_daemon` txn failed** (`C3-F3`) | no change | — | ✗ | **✗ — the only handler in `post/run.py` with no log** | ✗ | ✗ | 🔴 **SILENT** (blast radius nil today — the return value is discarded) |
 | **audit write failed** (disk full) | state **did** change | — | **✗ — the line is lost** | ✗ | ✗ | ✗ | 🔴 **SILENT** — *contract-correct* (`audit.py:46` docstring), but the record of a state change vanishes |
 | **`adjust.retire` permanently retires a moment** (`C3-F10`) | `MomentState.retired` | — | ✗ | ✅ (learn pass logs) | ✗ | moment disappears from the render pool | ⚠ **per-item only**, and **irreversible** |
-| clip render failure | `ClipState.error` | ✅ | ✗ | ✅ | ✅ | ✅ | ✅ immediate+explicit |
+| clip render failure | `ClipState.error` | ✅ short token (`ffmpeg rc=<rc>`) | ✗ | ✅ `render_failed` with `stderr_tail` (the last 800 characters of ffmpeg's stderr, where the cause is) | ✅ | ✅ | ✅ immediate+explicit |
+| decided moment whose source file is missing | stays `decided` (no ffmpeg runs; renders the tick after the file returns) | — | ✗ | ✅ one `render_skipped` warning per source per tick (`reason=source_missing`, `moments=<n>`) | ✗ | ✗ | ⚠ **run.log only** |
 | source stage failure | `SourceState.error` | ✅ typed reason | ✗ | ✅ | ✅ | ✅ Resume button | ✅ immediate+explicit |
 | hook burn failed | `Clip.hook_burn_failed` | ✅ `hook_unburned:` on each unsent post (`send_hold` holds it) | ✗ | ✅ | ✅ `RunSummary.hook_burn_failed` | ✅ | ✅ |
 | publish failed (non-transient) | `PostState.failed` | ✅ **redacted** | ✗ | ✅ | ✅ | ✅ Recover cockpit | ✅ immediate+explicit |

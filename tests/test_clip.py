@@ -7,6 +7,7 @@ from fanops.ledger import Ledger
 from fanops.models import Source, Moment, MomentState, ClipState, Fmt, Batch
 from fanops.clip import ffmpeg_clip_cmd, reframe_filter, render_moment, render_aspects_for, fit_window, snap_window
 from tests.fixtures.speech_segments import talk_seg, MUSIC_HALLUC, LOW_LOGPROB
+from tests.fixtures.ffmpeg_stderr import STDERR, assert_tail, logged
 
 
 @pytest.fixture(autouse=True)
@@ -161,9 +162,29 @@ def test_render_moment_records_error_on_ffmpeg_failure(tmp_path, mocker):
     mocker.patch("fanops.clip.subprocess.run", side_effect=fail_run)
     led, clip = render_moment(led, cfg, "mom_1", aspect=Fmt.r9x16)
     assert clip.state is ClipState.error
-    assert "boom" in (clip.error_reason or "")
+    assert clip.error_reason == "ffmpeg rc=1"                    # the short token; ffmpeg's words go to run.log
+    [line] = logged(cfg, "render_failed")
+    assert "boom" in line["stderr_tail"]
     assert clip.id in led.clips
     # moment must NOT advance to clipped on failure (so a re-run retries)
+    assert led.moments["mom_1"].state is MomentState.decided
+
+def test_a_failed_render_logs_its_stderr_tail(tmp_path, mocker, monkeypatch):
+    """Before U4a the clip's error_reason held the first 180 characters of stderr (the banner, never the cause)
+    and run.log had no line for the failure."""
+    monkeypatch.setenv("FANOPS_VISUAL_START", "0")
+    monkeypatch.setenv("FANOPS_SMART_FRAMING", "0")
+    cfg = Config(root=tmp_path); led = Ledger.load(cfg)
+    led.add_source(Source(id="src_1", source_path=str(cfg.sources / "src_1.mp4"), width=1920, height=1080))
+    led.add_moment(Moment(id="mom_1", parent_id="src_1", content_token="0-7",
+                          start=0, end=7, reason="r", state=MomentState.decided))
+    mocker.patch("fanops.clip.subprocess.run",
+                 return_value=subprocess.CompletedProcess([], 254, stdout="", stderr=STDERR))
+    led, clip = render_moment(led, cfg, "mom_1", aspect=Fmt.r9x16)
+    assert clip.state is ClipState.error and clip.error_reason == "ffmpeg rc=254"
+    [line] = logged(cfg, "render_failed")
+    assert line["unit_id"] == clip.id
+    assert_tail(line, "ffmpeg rc=254")
     assert led.moments["mom_1"].state is MomentState.decided
 
 def test_render_moment_records_error_on_empty_output(tmp_path, mocker):
@@ -785,6 +806,20 @@ def test_supercut_fail_open_to_envelope(tmp_path, mocker, monkeypatch):
     # while the envelope fallback is recorded as a successful intended render).
     assert clip.state is ClipState.error
     assert clip.error_reason
+
+def test_a_failed_supercut_logs_its_stderr_tail(tmp_path, mocker, monkeypatch):
+    """Before U4a the supercut's reason carried `out=` and the first 180 characters of stderr, and its
+    run.log line carried that same banner head."""
+    monkeypatch.setenv("FANOPS_VISUAL_START", "0")
+    monkeypatch.setenv("FANOPS_SMART_FRAMING", "0")
+    cfg, led = _supercut_moment_led(tmp_path, segments=[(10.0, 14.0), (30.0, 34.0)])
+    mocker.patch("fanops.clip.subprocess.run",
+                 return_value=subprocess.CompletedProcess([], 254, stdout="", stderr=STDERR))
+    led, clip = render_moment(led, cfg, "mom_1", aspect=Fmt.r9x16)
+    assert clip.state is ClipState.error and clip.error_reason == "supercut rc=254"
+    [line] = logged(cfg, "supercut_failed")
+    assert line["unit_id"] == clip.id
+    assert_tail(line, "supercut rc=254")
 
 def test_single_window_render_byte_identical(tmp_path, mocker, monkeypatch):
     monkeypatch.setenv("FANOPS_VISUAL_START", "0")

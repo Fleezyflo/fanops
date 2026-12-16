@@ -23,7 +23,7 @@ from fanops.router import route_moments
 from fanops.stitch_render import (mine_suggestions, render_approved_stitches,
                                   approved_disabled_count)
 from fanops.intro_match import request_intro_match, ingest_intro_match
-from fanops.clip import render_aspects_for, render_moment
+from fanops.clip import _source_on_disk, render_aspects_for, render_moment
 from fanops.caption import request_captions, ingest_captions, caption_request_stale
 from fanops.caption_compose import _source_lock_completed, _source_lock_tags, _tags_off_lock, hook_hold
 from fanops.controlio import write_json_atomic
@@ -239,11 +239,6 @@ def _stage_moment_hooks(led: Ledger, cfg: Config, accts: Accounts, log) -> Ledge
 HOOK_RERENDER_NAME = "hook_rerender.json"   # {clip id: inputs digest of its last self-heal that did not heal}
 
 
-def _source_on_disk(src) -> bool:
-    """The file a render reads (`Source.source_path`, as ffmpeg opens it) is on disk."""
-    return src is not None and bool(src.source_path) and Path(src.source_path).is_file()
-
-
 def _hook_rerender_inputs(cfg: Config, src, hook: str) -> str:
     """What decides whether a re-render burns `hook`: the source bytes, the text-filter probe, the hook text
     and the font. A self-heal is tried once per value of this digest."""
@@ -327,10 +322,17 @@ def _stage_render_and_caption(led: Ledger, cfg: Config, accts: Accounts, aspects
     """For each DECIDED moment: render its aspects, then request captions for each rendered clip, scoped to
     the owner's affinity-admitted surfaces (P10). A failed-aspect clip (ClipState.error) is NOT laundered into
     a phantom captioned post with a dangling mp4, and a render without the hook it was meant to burn
-    (`hook_hold`) is never captioned, so it mints no posts. Per-moment quarantine. Then the clipped moments
-    whose clip lacks its hook re-render (`_heal_hookless_clips`)."""
+    (`hook_hold`) is never captioned, so it mints no posts. Per-moment quarantine. A moment whose source file
+    is not on disk (`_source_on_disk`) is not rendered at all, so ffmpeg never spawns for it: one warning per
+    source per tick says how many moments wait, and they stay `decided`, so a restored file renders on the
+    next tick. Then the clipped moments whose clip lacks its hook re-render (`_heal_hookless_clips`)."""
+    waiting: dict[str, int] = {}
     for m in list(led.moments.values()):
         if m.state is MomentState.decided:
+            src = led.sources.get(m.parent_id)
+            if src is not None and not _source_on_disk(src):
+                waiting[src.id] = waiting.get(src.id, 0) + 1
+                continue
             try:
                 led, clips = render_aspects_for(led, cfg, m.id, aspects=aspects)
                 for clip in clips:
@@ -346,6 +348,8 @@ def _stage_render_and_caption(led: Ledger, cfg: Config, accts: Accounts, aspects
                                            accounts=accts)
             except Exception as e:
                 _quarantine(led, m.id, MomentState.error, "clip", e, log)
+    for sid, n in sorted(waiting.items()):
+        log("clip", sid, "render_skipped", level="warning", reason="source_missing", moments=n)
     return _heal_hookless_clips(led, cfg, log)
 
 
