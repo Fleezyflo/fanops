@@ -34,6 +34,15 @@ def test_hashtags_cli_help_is_safari_sidecar(capsys):
     assert "lock" in disc.lower()
 
 
+def test_hashtags_activity_help_names_both_platforms(capsys):
+    with pytest.raises(SystemExit) as e:
+        main(["hashtags", "activity", "--help"])
+    assert e.value.code == 0
+    out = capsys.readouterr().out.lower()
+    assert "tiktok" in out and "youtube" in out
+    assert "safari" not in out and "chrome" not in out and "harvest" not in out
+
+
 def test_gates_blocked_note_flags_remaining_gates():
     # After the run loop, gates still awaiting must produce a LOUD, distinct signal — not be buried
     # in the summary. (B1 already makes a sustained rate-limit halt loud; this covers gates that stay

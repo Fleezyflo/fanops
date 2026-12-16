@@ -188,6 +188,7 @@
     "fanops.studio.views_run",
     "fanops.studio.views_schedule",
     "fanops.studio_desktop",
+    "fanops.tag_activity",
     "fanops.tagging",
     "fanops.text",
     "fanops.timeutil",
@@ -393,6 +394,7 @@
     "fanops.studio.views_run": "S16_studio",
     "fanops.studio.views_schedule": "S16_studio",
     "fanops.studio_desktop": "S16_studio",
+    "fanops.tag_activity": "S10_caption_hashtag",
     "fanops.tagging": "S10_caption_hashtag",
     "fanops.text": "S01_foundation",
     "fanops.timeutil": "S01_foundation",
@@ -409,9 +411,9 @@
     "fanops.window_math": "S09_render"
   },
   "totals": {
-    "assigned": 196,
+    "assigned": 197,
     "ghosts": 0,
-    "modules": 196,
+    "modules": 197,
     "unassigned": 0
   },
   "unassigned_modules": []

@@ -2518,6 +2518,36 @@ def test_tick_remesure_igwebsession_fetch_writes_measurement_fields(tmp_path, mo
     assert extra <= set(RECORD_NUM_FIELDS) | set(RECORD_STR_FIELDS)
 
 
+def test_carried_reel_max_is_not_recent(tmp_path):
+    """NEGATIVE CONTROL (Unit: tag-activity-per-platform). A remesure whose Top sample has no recent Reel
+    carries the old 7-day max forward (MOL-691) under a fresh `measured_at`. Without a time of its own, an
+    8-day-old Reel read as "recent" to anything that trusted `measured_at`."""
+    from datetime import datetime, timedelta, timezone
+    from fanops.fanops_hashtags import refresh_store_if_due, reset_safari_tick_slot
+    from fanops.hashtags import load_measurements
+    from hashtag_scrape_fakes import _Media
+    cfg = Config(root=tmp_path)
+    _write_sidecar(cfg, ["#torylanez"])
+    t0 = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+    reel = _Media(10, "", play_count=900, product_type="clips", taken_at=t0 - timedelta(days=1))
+    assert refresh_store_if_due(cfg, scrape_client=_FakeClient(media_by_tag={"#torylanez": [reel]}), now=t0)["refreshed"]
+    first = load_measurements(cfg)
+    assert first["#torylanez"]["current_top_reel_play_max_7d_at"] == t0.isoformat()
+    t1 = t0 + timedelta(days=8)
+    reset_safari_tick_slot()                                            # a new tick
+    photo = _Media(10, "", play_count=50)                               # the new sample holds no recent Reel
+    assert refresh_store_if_due(cfg, scrape_client=_FakeClient(media_by_tag={"#torylanez": [photo]}), now=t1)["refreshed"]
+    rec = load_measurements(cfg)["#torylanez"]
+    assert rec["measured_at"] == t1.isoformat()
+    assert rec["current_top_reel_play_max_7d"] == 900.0                  # MOL-691 still carries the max ...
+    assert rec["current_top_reel_play_max_7d_at"] == t0.isoformat()      # ... with the time it was measured
+    from fanops.tag_activity import Activity, recent_activity
+    assert recent_activity("instagram", "#torylanez", store={}, measurements=first, now=t0 + timedelta(days=1)) == \
+        Activity(900.0, None, t0.isoformat())
+    assert recent_activity("instagram", "#torylanez", store={}, measurements=load_measurements(cfg), now=t1) == \
+        Activity(None, "no_recent_reel", t1.isoformat())
+
+
 def test_tick_remesure_opens_web_session_per_listed_user(tmp_path, monkeypatch):
     """Tick remesure calls open_client(cfg, user=u) for listed users."""
     from datetime import datetime, timezone

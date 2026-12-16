@@ -138,6 +138,7 @@
         "ig_hashtag_scrape",
         "ig_web_scrape",
         "meta_graph",
+        "tag_activity",
         "tagging"
       ]
     },

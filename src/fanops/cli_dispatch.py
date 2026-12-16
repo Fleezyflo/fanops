@@ -53,6 +53,9 @@ def dispatch(args, cfg: Config) -> int:
         if args.hashtags_cmd == "discover":
             from fanops.fanops_hashtags import cmd_hashtags_discover  # lazy: keeps it off the hot path
             return cmd_hashtags_discover(cfg)
+        if args.hashtags_cmd == "activity":
+            from fanops.tag_activity import cmd_hashtags_activity     # lazy: keeps it off the hot path
+            return cmd_hashtags_activity(cfg)
         return 2
     if args.cmd in ("lever", "threshold"):
         if getattr(args, "lever_cmd", None) == "docs" or getattr(args, "thresh_cmd", None) == "docs":

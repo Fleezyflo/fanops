@@ -24,7 +24,9 @@ INT32_MEDIA_COUNT = 2_147_483_647
 # written in pass N and silently stripped in pass N+1. New evidence MUST land here first.
 RECORD_NUM_FIELDS = ("play_count", "like_count", "media_count",
                      "current_top_reel_play_max_7d", "top_reel_sample_n")
-RECORD_STR_FIELDS = ("media_count_at",)
+# `current_top_reel_play_max_7d_at` is when THAT max was measured: a Reel-less remesure carries the old
+# max forward (MOL-691), so the record's `measured_at` cannot date it.
+RECORD_STR_FIELDS = ("media_count_at", "current_top_reel_play_max_7d_at")
 
 CAPTION_TAG_RE = re.compile(r"#[0-9A-Za-z_؀-ۿ]+")   # a hashtag in a caption: Latin + Arabic-block letters
 HARVEST_CAP = 5000                 # upper bound on distinct co-tags per harvest — untrusted-UGC guard

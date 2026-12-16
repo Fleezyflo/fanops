@@ -203,6 +203,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="report each source lock (read-only, zero network)",
         description="report each source lock (read-only, zero network)",
     )
+    hash_sub.add_parser(
+        "activity",
+        help="measure due candidate tags' recent activity on TikTok and YouTube now",
+        description="measure due candidate tags' recent activity on TikTok and YouTube now",
+    )
     p_lever = sub.add_parser("lever", help="persona lever reference docs (generated from the live registry)")
     lever_sub = p_lever.add_subparsers(dest="lever_cmd", required=True)
     lever_sub.add_parser("docs", help="regenerate docs/LEVERS.md + docs/LEVER-THRESHOLDS.md")
