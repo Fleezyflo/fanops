@@ -1,18 +1,16 @@
-"""Hashtags page read-model (pure; ZERO network). Posted tags are the per-source lock.
-The measurement cache meters those names (play_rank_key order) — it is not the caption menu.
+"""Hashtags page read-model (pure; ZERO network): the source locks and the Instagram measurement cache
+(play_rank_key order). Neither is the posted line — every post ships `tag_line`'s three.
 Every projection is a local file + ledger read."""
 from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Optional
 
-from fanops.caption_compose import _source_lock_completed, _source_lock_record
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.log import get_logger
-from fanops.hashtags import (SIZE_FIELD, TREND_FIELD, _norm, load_measurements, play_rank_key,
+from fanops.hashtags import (SIZE_FIELD, TREND_FIELD, load_measurements, play_rank_key,
                              tag_size, tag_trend)
-from fanops.studio.views_results import _EXPOSURE_STATES
 
 # TWO different Instagram fields, shown separately and never merged into one "score" (MOL-692): SIZE is
 # the tag's own lifetime post volume; TREND is the best plays on a Reel it carried in the last 7 days.
@@ -44,23 +42,12 @@ class StoreStatus:
 
 
 @dataclass
-class RotationAccount:
-    """Section 3: tag-line diversity observatory for one account — last N shipped tag lines plus a warn
-    when the agent reused an identical full line on consecutive posts. Not an ingest rotation mechanism;
-    ingest never substitutes or rotates tags — only `ship_from_lock` ∩ agent picks."""
-    account: str
-    warn: bool                         # True iff two adjacent (by created_at desc) posts shipped an identical tag line
-    lines: list = field(default_factory=list)   # [[tag, ...], ...] the recent tag lines (most-recent first)
-
-
-@dataclass
 class HashtagsPage:
     """The whole /hashtags read-model. Pure; assembled with zero network."""
     locks: list = field(default_factory=list)
     lock_ready: int = 0
     lock_total: int = 0
     store: Optional[StoreStatus] = None
-    rotation: list = field(default_factory=list)
 
 
 def _store_status(cfg: Config) -> StoreStatus:
@@ -87,43 +74,6 @@ def _store_status(cfg: Config) -> StoreStatus:
     order = sorted(m, key=lambda t: play_rank_key(t, m[t]))
     rows = [{"tag": t, "size": tag_size(m[t]), "trend": tag_trend(m[t])} for t in order]
     return StoreStatus(state="ok", age=age, oldest=(min(stamps) if stamps else None), tags=rows)
-
-
-def _exposure_tags(cfg: Config, led: Ledger, post) -> list:
-    """Stored tag order. A completed source lock drops names that are not on it."""
-    tags = [t for t in (getattr(post, "hashtags", None) or []) if isinstance(t, str)]
-    clip = led.clips.get(getattr(post, "parent_id", None))
-    moment = led.moments.get(getattr(clip, "parent_id", None)) if clip is not None else None
-    src = led.sources.get(getattr(moment, "parent_id", None)) if moment is not None else None
-    if not _source_lock_completed(cfg, src):
-        return tags
-    rec = _source_lock_record(cfg, src) or {}
-    raw = rec.get("lock") if isinstance(rec.get("lock"), list) else []
-    allowed = {_norm(t) for t in raw if isinstance(t, str)}
-    return [t for t in tags if _norm(t) in allowed]
-
-
-def rotation_health(led: Ledger, cfg: Config, *, n: int = 5) -> list:
-    """Tag-line diversity observatory: per account, last `n` in-flight/shipped posts (created_at desc).
-    Lines are the stored tag lists, in stored order. A completed source lock drops tags that are not on it.
-    A reordered line is not a duplicate.
-    Warn when two adjacent posts shipped an identical full tag line (agent shipped duplicate lines).
-    Name is historical (`rotation` in templates); there is no ingest rotation — only a read-model
-    duplicate-line warning. Pure read."""
-    by_account: dict[str, list] = {}
-    for p in led.posts.values():
-        if p.state not in _EXPOSURE_STATES:
-            continue
-        by_account.setdefault(p.account, []).append(p)
-    out: list[RotationAccount] = []
-    for account in sorted(by_account):
-        # created_at desc; None sorts last (a hand-built row without a birth stamp), stable by post id.
-        posts = sorted(by_account[account], key=lambda p: (p.created_at or "", p.id), reverse=True)[:n]
-        lines = [_exposure_tags(cfg, led, p) for p in posts]
-        norm_lines = [tuple(_norm(t) for t in ln) for ln in lines]
-        warn = any(norm_lines[i] and norm_lines[i] == norm_lines[i + 1] for i in range(len(norm_lines) - 1))
-        out.append(RotationAccount(account=account, warn=warn, lines=lines))
-    return out
 
 
 def _lock_rows(cfg: Config, led: Ledger) -> list:
@@ -164,5 +114,4 @@ def hashtags_page(cfg: Config, *, led: Optional[Ledger] = None, edit_href: str =
     return HashtagsPage(
         locks=locks, lock_ready=ready, lock_total=len(locks),
         store=_store_status(cfg),
-        rotation=rotation_health(led, cfg),
     )

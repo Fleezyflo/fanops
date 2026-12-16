@@ -299,15 +299,11 @@
       },
       {
         "call": "Ledger.transaction",
-        "line": 163
+        "line": 230
       },
       {
         "call": "Ledger.transaction",
-        "line": 277
-      },
-      {
-        "call": "Ledger.transaction",
-        "line": 328
+        "line": 281
       }
     ],
     "fanops.studio.actions_publish": [
@@ -879,7 +875,7 @@
   },
   "totals": {
     "env_write_sites": 1,
-    "ledger_transaction_sites": 89,
+    "ledger_transaction_sites": 88,
     "lock_sites": 24,
     "mkdtemp_sites": 2,
     "network_sites_literal_requests": 15,

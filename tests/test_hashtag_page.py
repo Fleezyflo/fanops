@@ -1,14 +1,14 @@
-# tests/test_hashtag_page.py — Hashtags page: source locks (ship menu), play-ranked cache, duplicate-line warn.
+# tests/test_hashtag_page.py — Hashtags page: source locks and the play-ranked cache.
 # GET is network-inert. Ban list deleted (MOL-515). Mirrors test_studio_app.py's client fixture.
 import json
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone
 
 import pytest
 pytest.importorskip("flask")  # the Studio web UI is an optional extra ([studio]); skip cleanly when Flask is absent
 
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Source, Moment, Clip, Post, Platform, PostState, ClipState, MomentState, Fmt
+from fanops.models import Source
 from fanops import personas as core
 from fanops import hashtags as hashtags_mod
 from fanops.hashtags import METRIC_FIELD, SIZE_FIELD, TREND_FIELD
@@ -20,10 +20,6 @@ def _client(cfg):
     app = create_app(cfg)
     app.config.update(TESTING=True)
     return app.test_client()
-
-
-def _z(dt):
-    return dt.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
 # ── ban list gone (MOL-515) ─────────────────────────────────────────────────────────────────────
@@ -46,7 +42,7 @@ def test_ban_routes_and_studio_module_are_gone(tmp_path):
     assert importlib.util.find_spec("fanops.studio.hashtags") is None
 
 
-# ── acceptance #1: GET renders the three sections with ZERO network calls ───────────────────────
+# ── acceptance #1: GET renders the two sections with ZERO network calls ───────────────────────
 
 def test_page_get_is_network_inert(tmp_path, monkeypatch):
     cfg = Config(root=tmp_path)
@@ -59,62 +55,13 @@ def test_page_get_is_network_inert(tmp_path, monkeypatch):
     r = _client(cfg).get("/hashtags")
     assert r.status_code == 200
     html = r.data.decode()
-    for needle in ("Source locks", "Measurement cache", "Rotation health"):
+    for needle in ("Source locks", "Measurement cache"):
         assert needle in html
     assert "Corpora at a glance" not in html
     assert "corpus leads" not in html
     assert "Lead:" not in html
     assert "Ban lane" not in html
     assert "/hashtags/ban" not in html
-
-
-# ── acceptance #3: rotation flags consecutive identical tag lines; green otherwise ──────────────
-
-def _seed_two_posts(cfg, tags_a, tags_b, *, account="a"):
-    from fanops.source_tags import source_tag_locks_path
-    led = Ledger.load(cfg)
-    led.add_source(Source(id="src_1", source_path="/s.mp4", language="en"))
-    led.add_moment(Moment(id="mom_1", parent_id="src_1", content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped))
-    led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/x.mp4", aspect=Fmt.r9x16, state=ClipState.queued))
-    now = datetime.now(timezone.utc)
-    led.add_post(Post(id="p_old", parent_id="clip_1", account=account, account_id="1", platform=Platform.instagram,
-                      caption="A", state=PostState.queued, hashtags=tags_a, created_at=_z(now - timedelta(hours=2))))
-    led.add_post(Post(id="p_new", parent_id="clip_1", account=account, account_id="1", platform=Platform.instagram,
-                      caption="B", state=PostState.queued, hashtags=tags_b, created_at=_z(now - timedelta(hours=1))))
-    led.save()
-    lock = list(dict.fromkeys([*tags_a, *tags_b]))
-    p = source_tag_locks_path(cfg)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps({
-        "src_1": {"pile": lock, "lock": lock, "researched_at": "2026-08-17T00:00:00Z"},
-    }))
-    return led
-
-
-def test_rotation_warns_on_consecutive_dupes(tmp_path):
-    cfg = Config(root=tmp_path)
-    # two consecutive posts on ONE account carrying the IDENTICAL full tag line -> the pre-S06 failure.
-    led = _seed_two_posts(cfg, ["#rap", "#hiphop"], ["#rap", "#hiphop"])
-    rows = views_hashtags.rotation_health(led, cfg)
-    row = next(r for r in rows if r.account == "a")
-    assert row.warn is True
-
-
-def test_rotation_reordered_line_is_not_a_dupe(tmp_path):
-    cfg = Config(root=tmp_path)
-    # a REORDERED line is a different line (rotation IS doing its job) — normalization preserves order.
-    led = _seed_two_posts(cfg, ["#rap", "#hiphop"], ["#hiphop", "#rap"])
-    rows = views_hashtags.rotation_health(led, cfg)
-    row = next(r for r in rows if r.account == "a")
-    assert row.warn is False
-
-
-def test_rotation_green_when_rotated(tmp_path):
-    cfg = Config(root=tmp_path)
-    led = _seed_two_posts(cfg, ["#rap", "#hiphop"], ["#trap", "#bars"])   # adjacent lines differ
-    rows = views_hashtags.rotation_health(led, cfg)
-    row = next(r for r in rows if r.account == "a")
-    assert row.warn is False
 
 
 # ── acceptance #4: the cache's three states, fail-open ──────────────────────────────────────────
@@ -210,7 +157,7 @@ def test_lock_row_shows_all_twelve(tmp_path):
 
 
 def test_persona_facts_lead_tags_are_empty(tmp_path):
-    """Caption hashtags are the source lock — persona_facts must not present corpus leads as the menu."""
+    """Caption hashtags are each post's tag_line three — persona_facts must not present corpus leads as the menu."""
     cfg = Config(root=tmp_path)
     pid = core.add_persona(cfg, name="Hip", voice="va", niche=["hiphop"], id="pa")
     now = datetime.now(timezone.utc).isoformat()

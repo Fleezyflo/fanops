@@ -1,4 +1,4 @@
-"""Hashtags route group: source locks (ship menu), measurement cache, duplicate-line warning.
+"""Hashtags route group: source locks and the measurement cache (neither is the posted line).
 GET is network-inert. Read-only."""
 from __future__ import annotations
 from flask import render_template, url_for

@@ -12,9 +12,10 @@
   {% if s.media_url %}<a class="feed-media" href="{{ s.media_url }}">Open media</a>{% endif %}
   {% if s.reason %}<p class="meta feed-reason">{{ s.reason }}</p>{% endif %}
   {% with hook_target='#feed-' ~ s.post_id, hook_scope='feed' %}{% include "_hook_edit.html" %}{% endwith %}
-  {% with tag_swap='feed', tag_swap_target='#feed-' ~ s.post_id %}{% include "_tag_selects.html" %}{% endwith %}
+  {% include "_tag_line.html" %}
   <form class="feed-edit" hx-post="{{ url_for('do_approve_with_edits', post_id=s.post_id, account=feed_account|default(active)) }}" hx-target="#review-body" hx-swap="outerHTML">
     <label class="feed-caption">Caption<textarea name="caption" rows="3">{{ s.caption }}</textarea></label>
+    {% include "_caption_tags_note.html" %}
     <div class="feed-actions">
       <button type="submit" class="primary">Approve</button>
       <button type="button" class="surface-reject" hx-post="{{ url_for('do_reject_posts', account=feed_account|default(active), offset=feed_page.offset if feed_page else 0) }}" hx-vals='{"ids": "{{ s.post_id }}"}' hx-target="#review-body" hx-swap="outerHTML">Reject</button>

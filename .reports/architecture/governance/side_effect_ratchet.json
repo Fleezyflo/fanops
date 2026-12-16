@@ -87,7 +87,7 @@
   },
   "ceilings": {
     "env_write_sites": 2,
-    "ledger_transaction_sites": 89,
+    "ledger_transaction_sites": 88,
     "mkdtemp_sites": 2,
     "network_sites_literal_requests": 17,
     "rmtree_sites": 7,

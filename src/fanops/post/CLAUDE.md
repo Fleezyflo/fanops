@@ -35,7 +35,7 @@ stored caption. Call sites (symbols, re-find):
 | Postiz (every platform) | `content` / YouTube description | `posted_text_for` |
 | Postiz YouTube | `settings.tags` | the 3 tags in that content (`split_posted_caption`), shaped by `_youtube_tags` |
 | Zernio | `content` | `posted_text_for` |
-| dryrun | preview `text` | `send_caption` text (YouTube also writes the tag labels) |
+| dryrun | preview `text` | `send_caption` text (YouTube also writes the tag labels; a held post also writes `tags_held`) |
 
 There is no fallback: an empty lock, a missing catalog, an unjudged clip or a stale measurement holds
 the post; nothing ships the stored line (`tests/test_tag_line.py`).

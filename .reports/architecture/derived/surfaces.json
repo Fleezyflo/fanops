@@ -1543,7 +1543,7 @@
     {
       "decorator": "app.post",
       "handler": "do_reburn_hook",
-      "line": 343,
+      "line": 331,
       "methods": [
         "POST"
       ],
@@ -1565,7 +1565,7 @@
     {
       "decorator": "app.post",
       "handler": "do_regenerate_hook",
-      "line": 353,
+      "line": 341,
       "methods": [
         "POST"
       ],
@@ -1576,7 +1576,7 @@
     {
       "decorator": "app.post",
       "handler": "do_regenerate",
-      "line": 333,
+      "line": 321,
       "methods": [
         "POST"
       ],
@@ -1609,7 +1609,7 @@
     {
       "decorator": "app.post",
       "handler": "do_restore_persona_hook",
-      "line": 338,
+      "line": 326,
       "methods": [
         "POST"
       ],
@@ -1994,7 +1994,7 @@
     {
       "decorator": "app.post",
       "handler": "do_snooze",
-      "line": 363,
+      "line": 351,
       "methods": [
         "POST"
       ],
@@ -2058,17 +2058,6 @@
       "path": "/stitches/release"
     },
     {
-      "decorator": "app.post",
-      "handler": "do_swap_tag",
-      "line": 321,
-      "methods": [
-        "POST"
-      ],
-      "module": "fanops.studio.app_routes_review",
-      "mutating": true,
-      "path": "/swap-tag/<post_id>"
-    },
-    {
       "decorator": "app.get",
       "handler": "thumb_clip",
       "line": 89,
@@ -2093,7 +2082,7 @@
     {
       "decorator": "app.post",
       "handler": "do_unhold",
-      "line": 368,
+      "line": 356,
       "methods": [
         "POST"
       ],
@@ -2108,8 +2097,8 @@
   "totals": {
     "cli_add_parser_sites": 77,
     "cli_verbs_unique": 72,
-    "route_endpoints": 148,
-    "route_endpoints_mutating": 106,
-    "route_unique_paths": 147
+    "route_endpoints": 147,
+    "route_endpoints_mutating": 105,
+    "route_unique_paths": 146
   }
 }

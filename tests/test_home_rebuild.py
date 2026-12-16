@@ -134,6 +134,9 @@ def test_home_no_contradictory_postiz_wording(tmp_path, monkeypatch):
         led.add_post(Post(id="due_p1", parent_id="c1", account="a", account_id="1",
                           platform=Platform.instagram, caption="x", state=PostState.queued,
                           scheduled_time="2020-01-01T12:00:00Z", public_url="dryrun://p1"))
+    from tag_line_fakes import qualify
+    led = Ledger.load(cfg)
+    qualify(cfg, led, led.posts["due_p1"])         # U3: a post held for tags is not a stall; this one sends
     cfg.control.mkdir(parents=True, exist_ok=True)
     from fanops.timeutil import iso_z
     cfg.deps_health_path.write_text(json.dumps({

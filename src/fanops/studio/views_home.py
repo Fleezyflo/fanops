@@ -43,11 +43,6 @@ class HomeBatch:                       # Face 2 fu: one batch row for the Home e
     is_zero_result: bool = False         # sources > 0 AND 0 posts — a run that birthed nothing
 
 
-def _post_is_due(p, now: datetime) -> bool:
-    from fanops.timeutil import is_scheduled_due
-    return p.state is PostState.queued and is_scheduled_due(p, now)
-
-
 def _post_live_today(p, now: datetime) -> bool:
     from fanops.studio.views_results import _classify_channel
     if _classify_channel(p.public_url) != "live":
@@ -213,8 +208,6 @@ def home_status(cfg: Config) -> HomeStatus:
         att = led.attention_counts()        # T2.5: the OWNED worklist, loaded ONCE for this view — never per row
         st = led.state_histogram()
         inflight = (st[PostState.needs_reconcile] + st[PostState.submitting] + st[PostState.submitted])
-        due_soon = sum(1 for p in led.posts.values()
-                       if p.state is PostState.queued and _post_is_due(p, datetime.now(timezone.utc)))
         live_today = sum(1 for p in led.posts.values()
                          if p.state in (PostState.published, PostState.analyzed)
                          and _post_live_today(p, datetime.now(timezone.utc)))
@@ -231,7 +224,6 @@ def home_status(cfg: Config) -> HomeStatus:
                   "awaiting_posts": st[PostState.awaiting_approval],
                   "scheduled": st[PostState.queued],
                   "inflight": inflight,
-                  "due_soon": due_soon,
                   "live_today": live_today,
                   "live_trackable": live_trackable,
                   "failed": failed, "failed_rate_limit": fb.get("rate_limit", 0),
@@ -244,7 +236,7 @@ def home_status(cfg: Config) -> HomeStatus:
         from fanops.log import get_logger
         get_logger(cfg)("home", "-", "error", err=str(exc)[:160])
         counts = {"sources": 0, "batches": None, "awaiting": 0, "awaiting_posts": 0, "scheduled": 0,
-                  "inflight": 0, "due_soon": 0, "live_today": 0, "live_trackable": 0, "failed": 0, "posted": 0}
+                  "inflight": 0, "live_today": 0, "live_trackable": 0, "failed": 0, "posted": 0}
         by_account = {}
     return HomeStatus(mode=mode, is_live=cfg.is_live, counts=counts, accounts=accounts, by_account=by_account)
 

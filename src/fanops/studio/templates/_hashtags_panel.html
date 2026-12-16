@@ -1,5 +1,5 @@
-{# src/fanops/studio/templates/_hashtags_panel.html — source locks (ship menu), measurement
-   cache (play-ranked meters), duplicate-line warning. Autoescape on. #}
+{# src/fanops/studio/templates/_hashtags_panel.html — source locks and the measurement cache (play-ranked
+   meters). Neither is the posted line: every post ships tag_line's three. Autoescape on. #}
 <div id="hashtags-panel" aria-live="polite">
   {% if result %}
     <div class="result {{ 'ok' if result.ok else 'err' }}">
@@ -11,7 +11,7 @@
   <section class="hashtag-section locks-section">
     <h3>Source locks</h3>
     <p class="muted">{{ page.lock_ready }} of {{ page.lock_total }} sources have a completed lock.
-      Caption and send pick only from that list (cap 4). Empty completed lock → no tags.</p>
+      The caption prompt sees that list; it is not the posted line.</p>
     {% if page.locks %}
       <table class="corpora-grid">
         <thead><tr><th>Source</th><th>Lock</th><th>State</th><th>Tags</th></tr></thead>
@@ -34,10 +34,10 @@
   <section class="hashtag-section store-section">
     <h3>Measurement cache</h3>
     {% if page.store.state == 'empty' %}
-      <p class="muted">Nothing remesured yet. This cache meters lock names — it is not the posted line.</p>
+      <p class="muted">Nothing remesured yet. This cache meters names — it is not the posted line.</p>
     {% elif page.store.state == 'unreadable' %}
-      <p class="result err">✗ cache unreadable — the file could not be parsed. Selection ships short until it
-        is rewritten; a breadcrumb was logged.</p>
+      <p class="result err">✗ cache unreadable — the file could not be parsed. No post's tags can be decided
+        until it is rewritten; a breadcrumb was logged.</p>
     {% else %}
       <p class="muted">{{ page.store.tags | length }} tags, play_count first (same order as the lock). Each chip
         shows Instagram's own <strong>{{ page.store.size_label }}</strong> and
@@ -48,28 +48,6 @@
           <span class="chip tag">{{ t.tag }}{% if t.size is not none %}<span class="reach-n"> · {{ t.size | int }} posts</span>{% endif %}{% if t.trend is not none %}<span class="reach-n"> · {{ t.trend | int }} plays/7d</span>{% endif %}</span>
         {% else %}<span class="muted">no measurements yet</span>{% endfor %}
       </div>
-    {% endif %}
-  </section>
-
-  <section class="hashtag-section rotation-section">
-    <h3>Rotation health</h3>
-    {% if page.rotation %}
-      <p class="muted">The last few tag lines per account. A warn flags two consecutive posts that shipped the
-        <em>identical</em> line. Ingest does not rotate: same picks and same lock produce the same line.</p>
-      {% for acc in page.rotation %}
-        <div class="rotation-account">
-          <strong>{{ acc.account }}</strong>
-          {% if acc.warn %}<span class="chip rotation-warn">consecutive duplicate line</span>
-          {% else %}<span class="chip rotation-ok">no consecutive duplicate</span>{% endif %}
-          <div class="rotation-lines">
-            {% for line in acc.lines %}
-              <div class="rotation-line">{% for t in line %}<span class="chip tag ro">{{ t }}</span>{% else %}<span class="muted">no tags</span>{% endfor %}</div>
-            {% else %}<span class="muted">no recent posts</span>{% endfor %}
-          </div>
-        </div>
-      {% endfor %}
-    {% else %}
-      <p class="muted">No shipped or queued posts yet — nothing to check.</p>
     {% endif %}
   </section>
 </div>

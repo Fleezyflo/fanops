@@ -43,7 +43,7 @@ def led_for_request(cfg: Config) -> Ledger:
 @dataclass
 class PersonaCard:
     """A2: one first-class Persona for the Personas page — editable fields + linked accounts.
-    Posted hashtags are the source lock, not `corpus`. NO secret."""
+    Posted hashtags are each post's `tag_line` three, not `corpus`. NO secret."""
     id: str
     name: str
     voice: str
@@ -192,7 +192,7 @@ class PersonasPage:
 
 def personas_page(cfg: Config, *, led: Optional[Ledger] = None) -> "PersonasPage":
     """The Personas-page read-model: every persona as a card (linked account handles + levers)
-    + every account's current persona link (connect dropdown). Posted hashtags are the source lock.
+    + every account's current persona link (connect dropdown). Posted hashtags are each post's `tag_line` three.
     Corrupt personas.json / unreadable control files raise ControlFileError (route layer maps to 200).
     `led` is accepted for call-compat; the surface reads no ledger."""
     try:

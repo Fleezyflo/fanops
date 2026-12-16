@@ -53,6 +53,7 @@
               <input name="language__{{ s.surface }}" placeholder="lang" value="{{ g.language or '' }}">
             </fieldset>
           {% endfor %}
+          {% include "_caption_tags_note.html" %}
           <button type="submit">Answer captions</button>
         </form>
         <div id="result-{{ g.key }}"></div>

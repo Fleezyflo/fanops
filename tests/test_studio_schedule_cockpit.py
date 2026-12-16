@@ -9,6 +9,7 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Post, Platform, PostState, Clip, ClipState, Source, Moment, MomentState, Fmt
 from fanops.studio import actions, views
+from tag_line_fakes import qualify_all
 
 _NOW = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
@@ -129,6 +130,7 @@ def test_due_publish_plan_estimates_postiz_rate(tmp_path, monkeypatch):
             led.add_post(Post(id=f"p{i}", parent_id="clip_1", account="a", account_id="ig_integ_1",
                               platform=Platform.instagram, caption="fire", state=PostState.queued,
                               scheduled_time=past, public_url="https://www.instagram.com/p/clip_1/"))
+    qualify_all(cfg, now=_NOW)                     # U3: a post held for tags is not due work; these send
     plan = views.due_publish_plan(cfg, now=_NOW)
     assert plan.due == 8 and plan.postiz_due == 8
     assert plan.rate_per_min == cfg.postiz_publish_per_min
@@ -142,6 +144,7 @@ def test_publish_due_bucket_live_requires_confirm(tmp_path, monkeypatch):
     cfg = Config(root=tmp_path)
     past = _z(_NOW - timedelta(hours=1))
     _seed(cfg, pid="p1", when=past)
+    qualify_all(cfg)                               # U3: due work is a post that sends (real clock: no now)
     res = actions.publish_due_bucket(cfg, confirmed=False)
     assert not res.ok and "tick" in (res.error or "").lower()
 
@@ -164,6 +167,7 @@ def test_publish_due_bucket_blocks_when_postiz_unhealthy(tmp_path, monkeypatch, 
     cfg = Config(root=tmp_path)
     past = _z(_NOW - timedelta(hours=1))
     _seed(cfg, pid="p1", when=past)
+    qualify_all(cfg, now=_NOW)                     # U3: due work is a post that sends
     mocker.patch("fanops.post.postiz.requests.get", return_value=_Probe(502, {}, text="Bad Gateway"))
     res = actions.publish_due_bucket(cfg, confirmed=True, now=_NOW)
     assert res.ok is False and "POSTIZ_OPS" in (res.error or "")
@@ -183,6 +187,7 @@ def test_schedule_shows_approve_not_ship_and_publish_due(tmp_path, monkeypatch):
     cfg = Config(root=tmp_path)
     past = _z(_NOW - timedelta(hours=1))
     _seed(cfg, pid="p1", when=past)
+    qualify_all(cfg)                               # U3: "Publish due" counts posts that send (real clock)
     html = _client(cfg).get("/schedule").data.decode()
     assert "schedule-guard" in html
     monkeypatch.setenv("FANOPS_LIVE", "1"); monkeypatch.setenv("FANOPS_POSTER", "postiz"); monkeypatch.setenv("POSTIZ_API_KEY", "k")
