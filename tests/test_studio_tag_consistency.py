@@ -99,6 +99,16 @@ def test_review_chips_show_the_number_each_tag_was_ranked_by_in_its_platform_uni
         assert not any(other in column for other in units.values() if other != unit), plat
 
 
+@pytest.mark.parametrize("value,text", [(48.0, "48"), (30 / 7, "4.3"), (118.5, "118.5"), (5730.5, "5730.5"),
+                                        (0.142857, "0.14"), (0.04, "0.04")])
+def test_a_chip_number_is_readable_and_a_positive_one_never_reads_zero(value, text):
+    """NEGATIVE CONTROL. TikTok's number is a per-day rate, and a chip printed up to 10 decimal places: 30 new
+    videos in 7 days read "4.2857142857". One decimal place at 1 or more, two significant digits under 1, so a
+    tag counted active never reads "0"."""
+    from fanops.studio.views_review import TagMetric
+    assert TagMetric("#t", value, "new videos/day").value_text == text
+
+
 def test_every_measured_platform_has_a_unit():
     from fanops import tag_activity
     assert set(tag_activity.UNITS) == {"instagram", *tag_activity._PLATFORMS}
