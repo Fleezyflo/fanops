@@ -17,28 +17,28 @@ post or break the reconcile handshake.
 
 Two facts, not one missing sentence. Neither is a reconcile / reauth / 400-parser job.
 
-**Caption — `send_caption` is the one send decision.** `Post.caption` stores the sentence. IG/TT
-vendor `content` is `posted_text_for` (the string half of `_posted_ship`: sentence plus at most four
-lock tags). YouTube vendor `content` is `Post.caption` raw; `settings.tags` labels come from
-`_youtube_tags` in `caption_compose` (`build_postiz_payload` calls that shaper). Studio review,
-schedule, the publish queue, and dryrun read `send_caption`. A posted row and reconcile's caption
-search show `Post.sent_content` when set, else that send text. Call sites (symbols, re-find):
+**Caption — `send_decision` is the one send decision, made at the claim.** `Post.caption` stores the
+sentence; its hashes, and `Post.hashtags`, never ship. `send_decision` composes the sentence (hashes
+stripped) with `tag_line`'s tags: exactly 3 catalog names the clip names, each with measured recent
+activity on the post's own platform (`tag_activity.recent_activity`). IG/TT put the tags after the
+sentence; YouTube puts them first. Fewer than 3 → the post is held: it stays `queued` in its slot with
+`error_reason` `tags_incomplete: k/3 (...)` and is decided again every tick (`publish_due` judges a due
+send before the catch-up re-slot; the `_publish_one` claim decides again with fresh reads). A post that
+qualifies is stamped `sent_content` in the claim, and the claim clears any reason left from the wait.
+The vendor sends exactly that text (`posted_text_for` returns `sent_content` on a `submitting` post).
+Studio review, schedule, the publish queue, and dryrun read `send_caption` (= `send_decision` for an
+unsent post). A posted row and reconcile's caption search show `Post.sent_content` when set, else the
+stored caption. Call sites (symbols, re-find):
 
 | Backend | Vendor field | Source |
 |---|---|---|
-| Postiz YouTube | `content` / description | `Post.caption` raw |
-| Postiz YouTube | `settings.tags` | `_youtube_tags` labels |
-| Postiz IG / TikTok | `content` | `posted_text_for` |
+| Postiz (every platform) | `content` / YouTube description | `posted_text_for` |
+| Postiz YouTube | `settings.tags` | the 3 tags in that content (`split_posted_caption`), shaped by `_youtube_tags` |
 | Zernio | `content` | `posted_text_for` |
 | dryrun | preview `text` | `send_caption` text (YouTube also writes the tag labels) |
 
-`posted_text_for` → `compose_posted_caption(post.caption, ship_from_lock(picks, source lock))`. When lock
-tags are present, compose strips `#` tokens then appends the intersection. Empty lock returns the original
-caption, hashes included (`test_compose_posted_caption_empty_lock_is_sentence_only`). YouTube does not
-compose.
-
-Measured (live ledger `/Users/molhamhomsi/FanOps`, pre-fix): 443/443 queued TikToks stored `Post.caption`
-as the hashtag line; 410 had no lock row. That is why the empty-lock return keeps the stored string.
+There is no fallback: an empty lock, a missing catalog, an unjudged clip or a stale measurement holds
+the post; nothing ships the stored line (`tests/test_tag_line.py`).
 
 No recaption from `moment.hook`. No HOLD of already-minted rows (`ingest_captions`
 tags-only HOLD is ingest, not send).

@@ -196,7 +196,8 @@ def _hermetic_llm(monkeypatch):
     to mock the probe would shell the live CLI. Tests that must inspect the real helper import
     `_REAL_GROK_MODELS_OK` and mock `fanops.llm.subprocess.run`. (3) `advance` passes the tag nominator
     (fanops.pipeline.shortlist_source_tags), which runs without a scrape seat, so it raises the same
-    transient error; a test that needs the real nominator in `advance` sets it back."""
+    transient error; a test that needs the real nominator in `advance` sets it back. (4) the run loop's
+    clip-relevance judge (fanops.tag_line._judge) raises the same way; a test injects `judge_fn`."""
     import shutil
     _real_which = shutil.which
     def _which(name, *a, **k):
@@ -209,6 +210,7 @@ def _hermetic_llm(monkeypatch):
         raise RuntimeError("hermetic unit suite: no live LLM (inject a model, or patch claude_json_meta)")
     monkeypatch.setattr("fanops.responder.claude_json_meta", _no_llm)
     monkeypatch.setattr("fanops.pipeline.shortlist_source_tags", _no_llm)
+    monkeypatch.setattr("fanops.tag_line._judge", _no_llm)
 
 
 # ── VCR: source external API shapes from the REAL call, never a guess ──────────────────────────────

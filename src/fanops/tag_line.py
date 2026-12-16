@@ -1,0 +1,211 @@
+# src/fanops/tag_line.py
+"""The tag line a post ships with: exactly three tags, each naming something in the post's clip and
+each showing measured recent activity on the post's own platform. A post with fewer is held.
+
+  candidates  the source row's `catalog` (the nominator's names; `catalog_at` set), artist-name tags
+              removed. A row without `catalog_at` has no candidates yet.
+  relevance   which candidates name something in THIS clip. Judged once per clip, one LLM call per
+              source (`judge_relevance_if_due`), cached in 00_control/clip_tag_relevance.json against
+              the catalog's `catalog_at`; a new catalog makes the cached judgment stale.
+  activity    `tag_activity.recent_activity(post.platform, tag)` must be above zero. Units differ per
+              platform, so one line only ever compares one platform's numbers.
+  rank        by that number, highest first; the first three ship.
+
+A tag's worth is the platform's own number, never a post that carried it (attribution severance)."""
+from __future__ import annotations
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import NamedTuple
+
+from fanops.controlio import control_file_txn, write_json_atomic
+from fanops.errors import ControlFileError, reason as _reason
+from fanops.hashtags import _dedupe_norm, artist_tag_norms, load_measurements
+from fanops.log import get_logger
+from fanops.source_tags_sidecar import _has_catalog, load_source_tag_locks
+from fanops.tag_activity import load_activity, recent_activity
+from fanops.timeutil import iso_z
+
+TAGS_PER_POST = 3                    # operator ruling 2026-12-16: exactly three, else the post is held
+TAGS_INCOMPLETE = "tags_incomplete"  # the hold reason's leading token (Post.error_reason, run.log, Studio)
+RELEVANCE_NAME = "clip_tag_relevance.json"
+_UNSENT = ("awaiting_approval", "queued")   # the posts that can still ship, so the clips worth judging
+_JUDGE_SCHEMA = {
+    "type": "object",
+    "properties": {"clips": {"type": "array", "items": {
+        "type": "object",
+        "properties": {"id": {"type": "string"},
+                       "names": {"type": "array", "items": {"type": "string"}}},
+        "required": ["id", "names"]}}},
+    "required": ["clips"],
+}
+
+
+class Reads(NamedTuple):
+    locks: dict                      # source_tag_locks.json: catalog + catalog_at per source
+    relevance: dict                  # clip_tag_relevance.json: the judged names per clip
+    store: dict                      # tag_activity.json: TikTok and YouTube readings
+    measurements: dict               # hashtags.json: Instagram readings
+
+
+class TagLine(NamedTuple):
+    tags: list[str]                  # ranked; exactly TAGS_PER_POST when the post may ship
+    reason: str | None               # None when the line is complete, else the hold reason
+
+
+def relevance_path(cfg) -> Path:
+    """Cache path. Not a Config field (config.py is a publish-lane hot file); mirrors activity_path."""
+    return cfg.control / RELEVANCE_NAME
+
+
+def load_relevance(cfg) -> dict:
+    """Read the cache. Missing file -> {}. Torn JSON or a non-object raises ControlFileError: a torn
+    cache must not read as "nothing judged" any more than a torn sidecar reads as empty."""
+    p = relevance_path(cfg)
+    if not p.exists():
+        return {}
+    try:
+        raw = json.loads(p.read_text())
+    except (OSError, ValueError, TypeError) as e:
+        raise ControlFileError(f"{p.name} invalid: {_reason(e)}") from e
+    if not isinstance(raw, dict):
+        raise ControlFileError(f"{p.name} invalid: top-level must be an object, got {type(raw).__name__}")
+    return raw
+
+
+def load_reads(cfg) -> Reads:
+    """Every file `tag_line` reads, loaded once. Load per batch; the readers raise on a torn file."""
+    return Reads(load_source_tag_locks(cfg), load_relevance(cfg), load_activity(cfg), load_measurements(cfg))
+
+
+def _held(n: int, why: str) -> str:
+    return f"{TAGS_INCOMPLETE}: {n}/{TAGS_PER_POST} ({why})"
+
+
+def tag_line(cfg, led, post, *, reads: Reads | None = None, now: datetime | None = None) -> TagLine:
+    """THE decision: the ranked tags this post may ship now, or why it is held. Pure over `reads`."""
+    reads = reads if reads is not None else load_reads(cfg)
+    now = now or datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)         # naive = canonical UTC (the run.py convention)
+    clip = led.clips.get(getattr(post, "parent_id", None))
+    moment = led.moments.get(clip.parent_id) if clip is not None else None
+    row = reads.locks.get(moment.parent_id) if moment is not None else None
+    if not _has_catalog(row):
+        return TagLine([], _held(0, "no catalog for this video yet"))
+    rec = reads.relevance.get(clip.id)
+    if not isinstance(rec, dict) or rec.get("catalog_at") != row["catalog_at"]:
+        return TagLine([], _held(0, "clip relevance not judged yet"))
+    catalog = set(_dedupe_norm(row["catalog"])) - artist_tag_norms(getattr(cfg, "artist_name", None))
+    judged = rec.get("tags") if isinstance(rec.get("tags"), list) else []
+    relevant = [t for t in _dedupe_norm(judged) if t in catalog]
+    plat = str(getattr(post.platform, "value", post.platform))
+    active: list[tuple[float, str]] = []
+    for t in relevant:
+        v = recent_activity(plat, t, store=reads.store, measurements=reads.measurements, now=now).value
+        if v is not None and v > 0:
+            active.append((v, t))
+    active.sort(key=lambda vt: (-vt[0], vt[1]))
+    tags = [t for _v, t in active[:TAGS_PER_POST]]
+    if len(tags) < TAGS_PER_POST:
+        return TagLine(tags, _held(len(tags), f"active on {plat}; {len(relevant)} name this clip"))
+    return TagLine(tags, None)
+
+
+def _judge(source, catalog: list[str], windows: dict[str, str]) -> dict[str, list[str]]:
+    """One LLM call: which of these catalog names name something in each clip. Names come back
+    filtered by the caller; a reply with no clips list raises LlmSchemaError (not an answer)."""
+    from fanops.llm import LlmSchemaError, claude_json_meta
+    raw_title = getattr(source, "title", None)
+    title = raw_title.strip() if isinstance(raw_title, str) and raw_title.strip() else ""
+    title_line = f"title: {title}\n" if title else ""
+    clips = "\n".join(f"- id: {cid}\n  transcript: {text}" for cid, text in windows.items())
+    prompt = (
+        "You decide which of THIS video's hashtags name something in each clip a fan account reposts.\n"
+        "A hashtag fits a clip when the clip shows or talks about it: a person, the event or case, "
+        "the topic, or the genre.\n"
+        "Use only hashtags from the list. Never write a new one.\n"
+        f"{title_line}"
+        f"language: {getattr(source, 'language', None) or ''}\n"
+        f"hashtags: {' '.join(catalog)}\n"
+        f"clips:\n{clips}\n"
+        "Return every clip id with the hashtags that fit it, an empty list when none does."
+    )
+    data, _model, _unread = claude_json_meta(prompt, _JUDGE_SCHEMA)
+    rows = data.get("clips") if isinstance(data, dict) else None
+    if not isinstance(rows, list):
+        raise LlmSchemaError(f"relevance reply has no clips list ({type(rows).__name__})")
+    out: dict[str, list[str]] = {}
+    for r in rows:
+        if isinstance(r, dict) and isinstance(r.get("id"), str) and isinstance(r.get("names"), list):
+            out[r["id"]] = ["".join(n.split()) for n in r["names"] if isinstance(n, str)]
+    return out
+
+
+def _record(cfg, records: dict[str, list[str]], *, catalog_at: str, now: datetime) -> None:
+    """Merge judged clips into the cache under its flock (an overlapping pass cannot drop a row)."""
+    with control_file_txn(cfg.control / (RELEVANCE_NAME + ".lock"), mkdir_parent=True):
+        table = load_relevance(cfg)
+        stamp = iso_z(now)
+        for cid, tags in records.items():
+            table[cid] = {"catalog_at": catalog_at, "tags": tags, "judged_at": stamp}
+        write_json_atomic(relevance_path(cfg), table)
+
+
+def judge_relevance_if_due(cfg, *, judge_fn=None, now: datetime | None = None) -> dict:
+    """The run-loop hook: judge the unsent clips of ONE source per call — the source whose unsent post
+    is due soonest — in one LLM call over that source's catalog. A clip is judged once per catalog
+    (`catalog_at`). Names off the catalog and the artist-name tags never land; a clip the reply leaves
+    out is recorded with none. An empty catalog records none without a call. Never raises: a torn
+    file or a failed call is logged and returned as {"error": <class>}, and nothing is written."""
+    log = get_logger(cfg)
+    try:
+        from fanops.ledger import Ledger
+        now = now or datetime.now(timezone.utc)
+        led = Ledger.load(cfg)
+        locks = load_source_tag_locks(cfg)
+        cache = load_relevance(cfg)
+        due: dict[str, tuple[str, list[str]]] = {}
+        for p in led.posts.values():
+            if p.state.value not in _UNSENT:
+                continue
+            clip = led.clips.get(p.parent_id)
+            moment = led.moments.get(clip.parent_id) if clip is not None else None
+            sid = moment.parent_id if moment is not None else ""
+            row = locks.get(sid)
+            if not _has_catalog(row):
+                continue
+            rec = cache.get(clip.id)
+            if isinstance(rec, dict) and rec.get("catalog_at") == row["catalog_at"]:
+                continue
+            first, ids = due.get(sid, ("~", []))
+            if clip.id not in ids:
+                ids.append(clip.id)
+            due[sid] = (min(first, p.scheduled_time or "~"), ids)
+        if not due:
+            return {}
+        sid = min(due, key=lambda s: (due[s][0], s))
+        row = locks[sid]
+        banned = artist_tag_norms(getattr(cfg, "artist_name", None))
+        catalog = [t for t in _dedupe_norm(row["catalog"]) if t not in banned]
+        clip_ids = sorted(due[sid][1])
+        named: dict = {}
+        if catalog:
+            windows = {}
+            for cid in clip_ids:
+                m = led.moments.get(led.clips[cid].parent_id)
+                windows[cid] = ((m.transcript_excerpt if m is not None else None) or "").strip()
+            named = (judge_fn or _judge)(led.sources.get(sid), catalog, windows)
+        allowed = set(catalog)
+        records = {}
+        for cid in clip_ids:
+            got = named.get(cid) if isinstance(named, dict) else None
+            records[cid] = [t for t in _dedupe_norm(got if isinstance(got, list) else []) if t in allowed]
+        _record(cfg, records, catalog_at=row["catalog_at"], now=now)
+        omitted = sum(1 for cid in clip_ids if not isinstance(named, dict) or cid not in named)
+        log("tag_relevance", sid, "judged", clips=len(clip_ids),
+            named=sum(1 for v in records.values() if v), omitted=omitted if catalog else 0)
+        return {"source": sid, "clips": len(clip_ids)}
+    except Exception as exc:                                   # noqa: BLE001 — the tick must never die here
+        log("tag_relevance", "-", "error", level="error", err=type(exc).__name__, detail=str(exc)[:160])
+        return {"error": type(exc).__name__}

@@ -34,8 +34,7 @@
   <section class="hashtag-section store-section">
     <h3>Measurement cache</h3>
     {% if page.store.state == 'empty' %}
-      <p class="muted">Nothing remesured yet. This cache meters lock names — posted tags still come from
-        each source lock.</p>
+      <p class="muted">Nothing remesured yet. This cache meters lock names — it is not the posted line.</p>
     {% elif page.store.state == 'unreadable' %}
       <p class="result err">✗ cache unreadable — the file could not be parsed. Selection ships short until it
         is rewritten; a breadcrumb was logged.</p>

@@ -60,8 +60,8 @@ LEVER_REGISTRY = [
      "does": "the strategy of the burned on-screen hook (free text; formerly curiosity vs challenge vs emotional vs result-first vs fomo)",
      "options": []},
     {"key": "niche", "label": "Territory seeds", "kind": "tags", "stage": "caption",
-     "does": "declared subject territory — not the caption menu; posted tags are the source lock; voice/levers "
-             "stay on captions+hooks, not discovery", "options": []},
+     "does": "declared subject territory — not the caption menu; posted tags are the clip's catalog names; "
+             "voice/levers stay on captions+hooks, not discovery", "options": []},
 ]
 
 

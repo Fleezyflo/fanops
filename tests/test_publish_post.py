@@ -7,7 +7,20 @@ import pytest
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Post, Clip, PostState, ClipState, Platform, Moment, MomentState
-from fanops.post.run import publish_post, publish_due
+from fanops.post.run import publish_due as _publish_due, publish_post as _publish_post
+from tag_line_fakes import qualify_all
+
+
+def publish_post(cfg, post_id):
+    """The real publish_post over posts that each carry a complete tag line (U3): this file tests the
+    Publish-now engine; the tag decision and its hold are tests/test_tag_line.py's."""
+    qualify_all(cfg)
+    return _publish_post(cfg, post_id)
+
+
+def publish_due(cfg, **kw):
+    qualify_all(cfg)
+    return _publish_due(cfg, **kw)
 
 
 def _mom1(led):

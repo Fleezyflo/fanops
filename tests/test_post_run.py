@@ -3,7 +3,15 @@ import pytest
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import ErrorKind, Post, Clip, Moment, PostState, ClipState, MomentState, Platform
-from fanops.post.run import publish_due
+from fanops.post.run import publish_due as _publish_due
+from tag_line_fakes import line, qualify_all
+
+
+def publish_due(cfg, **kw):
+    """The real publish_due over posts that each carry a complete tag line (U3): this file tests the publish
+    mechanism; the tag decision and its hold are tests/test_tag_line.py's."""
+    qualify_all(cfg)
+    return _publish_due(cfg, **kw)
 
 # publish-out-of-lock: publish_due(cfg, *, now) self-loads the ledger and publishes each due post via a
 # per-post claim->network->finalize discipline (network OUTSIDE the flock). So the unit setup must PERSIST
@@ -203,7 +211,7 @@ def test_publish_writes_06_published_archive(tmp_path, monkeypatch, mocker):
     assert rec_path.exists()
     rec = json.loads(rec_path.read_text())
     assert rec["post_id"] == "pa" and rec["clip_id"] == "c_pa" and rec["published_at"]
-    assert rec["account"] == "a" and rec["caption"] == "ship it"   # the network-phase post carried real fields
+    assert rec["account"] == "a" and rec["caption"] == "ship it\n" + line()   # the network-phase post carried real fields
 
 def test_archive_fail_open_when_published_dir_is_a_file(tmp_path, monkeypatch, mocker):
     # A record-write failure must NOT strand the live post: it still reaches published (archive swallowed)
@@ -756,6 +764,7 @@ def test_publish_post_planned_does_not_claim(tmp_path, monkeypatch, mocker):
     _queued(led, cfg, pid="p_now", cid="c_now", when="2026-06-02T18:00:00Z")
     _http_media(led, "p_now")
     log = _wire_live(mocker)
+    qualify_all(cfg)
     assert publish_post(cfg, "p_now") is None
     p = Ledger.load(cfg).posts["p_now"]
     assert p.state is PostState.queued and p.submission_started_at is None
@@ -773,6 +782,7 @@ def test_publish_now_refuses_post_under_retired_lineage(tmp_path, monkeypatch, m
     led.retire_clip("c_ret")
     _http_media(led, "p_ok", "p_ret")
     log = _wire_live(mocker)
+    qualify_all(cfg)
     assert publish_post(cfg, "p_ok") == PostState.published.value
     assert publish_post(cfg, "p_ret") is None
     again = Ledger.load(cfg)

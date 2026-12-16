@@ -97,7 +97,7 @@ which sits AFTER transcribe+signals+keyframes by construction (`pipeline._stage_
 
 ## Lens 2 — Hashtags: derivation, persistence, presentation to the LLMs
 
-> Live ship is `docs/CODEMAPS/hashtag-lifecycle.md` (`ship_from_lock`). Live vendor
+> Live ship is `docs/CODEMAPS/hashtag-lifecycle.md` (`tag_line`). Live vendor
 > `content` is `src/fanops/post/CLAUDE.md` (`posted_text_for` / `compose_posted_caption`).
 > `vet_hashtags` / `derive_corpus` are deleted (`tests/test_hashtag_layer_b_tombstone.py`).
 > §§2.1–2.5 below are the 2026-07 snapshot of that deleted path, not current send.
@@ -194,8 +194,9 @@ empty line. Recorded in `meta_captions[surface].tag_sources`.
   carries NO hashtag dimension; the store is ranked by the tag's OWN live Graph reach, never a post that used
   it (`hashtag_refresh` / `fanops_hashtags` facade). Pinned by `tests/test_hashtag_attribution_severance.py`
   (`test_lift_weights_carry_no_hashtag_dimension`, `test_no_learning_module_attributes_a_post_outcome_to_hashtags`).
-- **IG/TT vendor `content` is `posted_text_for` → `compose_posted_caption`.** Empty lock keeps stored
-  `Post.caption` (hashes included); lock tags append when present. YouTube sends `Post.caption` raw.
+- **Vendor `content` is `posted_text_for` → `compose_posted_caption`, decided at the claim.** The stored
+  `Post.caption` with its hashes stripped, plus `tag_line`'s exactly-3 tags (after the sentence on IG/TT,
+  first on YouTube); fewer than 3 holds the post. No fallback to stored tags.
   On-screen hook stays the moment gate. `_caption_entry` / `vet_hashtags` (`caption = " ".join(tags)`)
   are the deleted ingest snapshot, not the send path.
 

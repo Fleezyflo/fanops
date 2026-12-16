@@ -96,6 +96,8 @@ def test_card_and_compact_include_hook_textarea(tmp_path):
         "pile": lock, "lock": lock, "researched_at": "2026-08-17T00:00:00Z",
         "measurements": meas,
     }}))
+    from tag_line_fakes import qualify
+    qualify(cfg, led, led.posts["p_edit"], ["#keep", "#low", "#third"])   # U3: the tag row is the shipped line
     app = create_app(cfg); app.config.update(TESTING=True)
     client = app.test_client()
 
@@ -169,6 +171,8 @@ def test_swap_tag_route_shows_chosen_play_count(tmp_path):
         "pile": lock, "lock": lock, "researched_at": "2026-08-17T00:00:00Z",
         "measurements": meas,
     }}))
+    from tag_line_fakes import qualify
+    qualify(cfg, led, led.posts["p_edit"], ["#keep", "#low", "#third"])   # U3: the line the swap edits
     app = create_app(cfg); app.config.update(TESTING=True)
     r = app.test_client().post("/swap-tag/p_edit", data={"old_tag": "#low", "new_tag": "#also", "swap": "card"})
     assert r.status_code == 200

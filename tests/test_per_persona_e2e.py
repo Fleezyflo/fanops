@@ -182,6 +182,8 @@ def test_closed_loop_single_owner_lift_round_trip(tmp_path, monkeypatch, mocker)
     mocker.patch("fanops.post.postiz.requests.get", side_effect=_http)
     mocker.patch("fanops.post.postiz.requests.post", side_effect=_http)
     mocker.patch("fanops.post.metrics.postiz_read.requests.get", side_effect=_http)
+    from tag_line_fakes import qualify_all
+    qualify_all(cfg)                                 # U3: the approved post carries a complete tag line
     publish_due(cfg, now="2020-01-01T01:00:00Z")
     led = Ledger.load(cfg)
     assert led.posts[pid].state is PostState.published

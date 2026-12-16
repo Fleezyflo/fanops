@@ -446,12 +446,9 @@ def _surface(post, *, persona, now: datetime, cfg: Config, led: Ledger, acct=Non
     )
     # Chips, hashtags, and approve_caption are what send_caption will send.
     # The operator caption is the sentence (_lineage_bits / Post.caption, or the
-    # seed sentence when the post line is tags-only) — not the composed wire.
+    # seed sentence when the post line is tags-only) — not the composed wire, on every platform.
     _text, _tags, _entry = send_caption(cfg, led, post)
-    if post.platform.value == "youtube" or not _tags:
-        _display = _text
-    else:
-        _display = split_posted_caption(_text)[0]
+    _display = split_posted_caption(_text)[0]
     tag_sources = _send_tag_sources(_tags, _entry, youtube=post.platform.value == "youtube")
     _src = led.sources.get(_mom.parent_id) if _mom is not None else None
     _meas = _source_lock_measurements(cfg, _src)

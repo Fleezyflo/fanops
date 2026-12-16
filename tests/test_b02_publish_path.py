@@ -4,8 +4,16 @@ from datetime import datetime, timezone, timedelta
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Post, Clip, PostState, ClipState, Platform, Moment, MomentState
-from fanops.post.run import publish_due
+from fanops.post.run import publish_due as _publish_due
 from fanops.timeutil import schedule_utc
+from tag_line_fakes import qualify_all
+
+
+def publish_due(cfg, **kw):
+    """The real publish_due over posts that each carry a complete tag line (U3); the tag decision and its
+    hold are tests/test_tag_line.py's."""
+    qualify_all(cfg)
+    return _publish_due(cfg, **kw)
 
 
 class _R:

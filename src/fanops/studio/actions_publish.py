@@ -149,6 +149,10 @@ def publish_now(cfg: Config, post_id: str, *, confirmed: bool = True) -> ActionR
         return ActionResult(ok=False, error=f"post {post_id} is {st.value} — only a queued post can be published")
     if (err := _studio_publish_guard(cfg, post)):
         return ActionResult(ok=False, error=err)
+    # U3: the same decision the claim makes — a post short of three qualifying tags is held, not sent.
+    from fanops.tag_line import tag_line
+    if (held := tag_line(cfg, led, post).reason) is not None:
+        return ActionResult(ok=False, error=f"post {post_id} is held — {held}")
     if (pf := preflight_publish_media(cfg, post, led=led)):
         with fail_open("studio.actions.publish_now"):
             with Ledger.transaction(cfg) as led:

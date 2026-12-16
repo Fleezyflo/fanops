@@ -1,8 +1,9 @@
 # src/fanops/hashtags.py
-"""Hashtag helpers — caption ship + measurement cache.
+"""Hashtag helpers — caption-time picks + measurement cache.
 
-Posted tags: `ship_from_lock` — picks ∩ source lock, artist norms dropped, cap 4,
-then `play_rank_key`. No AR floor, no mega slot, no store ∪ corpus, no backfill.
+Caption-time picks: `ship_from_lock` — picks ∩ source lock, artist norms dropped, cap 4,
+then `play_rank_key`, written onto the minted row. No AR floor, no mega slot, no store ∪
+corpus, no backfill. The POSTED line is not this: it is `tag_line.tag_line` (exactly 3).
 """
 from __future__ import annotations
 import json, re
@@ -224,7 +225,7 @@ def lock_from_shortlist(names, measurements, n=12) -> list[str]:
 
 def ship_from_lock(picks, lock, n=4, *, artist_name: str | None = None,
                    measurements=None) -> list[str]:
-    """Caption ship: picks ∩ lock, cap n, drop artist norms, then `play_rank_key`.
+    """Caption-time picks: picks ∩ lock, cap n, drop artist norms, then `play_rank_key`.
 
     The cap walks the picks. Artist norms (`artist_tag_norms`) are dropped from
     that capped list. Survivors are ordered by `play_rank_key` on `measurements`

@@ -156,6 +156,8 @@ def test_publish_due_routes_per_account(tmp_path, monkeypatch, mocker):
     mocker.patch("requests.get", side_effect=_get)
     mocker.patch("requests.post", side_effect=_post)
     from fanops.post.run import publish_due
+    from tag_line_fakes import qualify_all
+    qualify_all(cfg)                                 # U3: each post carries a complete tag line
     publish_due(cfg)
     assert "postiz" in backends and "zernio" in backends
     led = Ledger.load(cfg)
@@ -188,6 +190,8 @@ def test_publish_due_no_overrides_uses_global(tmp_path, monkeypatch, mocker):
     mocker.patch("requests.get", side_effect=_get)
     mocker.patch("requests.post", side_effect=_post)
     from fanops.post.run import publish_due
+    from tag_line_fakes import qualify_all
+    qualify_all(cfg)                                 # U3: each post carries a complete tag line
     publish_due(cfg)
     assert backends == ["postiz"]
     assert Ledger.load(cfg).posts["pig"].state is not PostState.published

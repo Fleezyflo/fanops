@@ -1,7 +1,9 @@
-"""The posted caption is one sentence plus at most four tags from the source lock.
+"""The posted caption is one sentence plus exactly three tags from `tag_line` (U3).
 
-Transcript + scrape client finishes the lock; caption request, ingest, mint, Studio
-review, dryrun, Postiz content, and Zernio content all carry that same line.
+Transcript + scrape client finishes the lock; caption request, ingest and mint store the sentence
+and the caption-time picks. Studio review, dryrun, Postiz content and Zernio content all carry the
+same composed line: the stored sentence, hashes stripped, plus the three tags the clip names that are
+active on the post's platform. The lock and the stored tags never reach the wire.
 """
 import json
 from datetime import datetime, timezone
@@ -24,6 +26,7 @@ from fanops.source_tags import source_tag_locks_path
 from fanops.studio.views_review import _surface
 from fanops.tagging import should_tag
 from hashtag_scrape_fakes import _FakeClient, _Media
+from tag_line_fakes import TAGS, line, qualify
 
 NOW = datetime(2026, 8, 17, tzinfo=timezone.utc)
 SENTENCE = "They slept on the pocket."
@@ -172,24 +175,25 @@ def test_lock_to_vendor_is_one_sentence_and_those_tags(tmp_path, mocker, monkeyp
 
     led = crosspost_clips(led, cfg, Accounts.load(cfg), base_time="2026-06-02T18:00:00Z")
     post = next(p for p in led.posts.values() if p.platform is Platform.instagram)
-    want = SENTENCE + "\n" + " ".join(shipped)
     assert post.caption == SENTENCE
-    assert post.hashtags == shipped
+    assert post.hashtags == shipped                  # caption-time picks stay on the row; they never ship
+    surface = _surface(post, persona=None, now=NOW, cfg=cfg, led=led)
+    assert surface.caption == SENTENCE
+    assert surface.approve_caption == SENTENCE and surface.hashtags == []    # held: the clip is not judged yet
+    qualify(cfg, led, post)
+    want = SENTENCE + "\n" + line()
     surface = _surface(post, persona=None, now=NOW, cfg=cfg, led=led)
     assert surface.caption == SENTENCE
     assert surface.approve_caption == want
-    assert surface.hashtags == shipped
-    assert surface.tag_sources == {t: "lock" for t in shipped}
-    lock_meas = load_source_tag_locks(cfg)[sid]["measurements"]
-    assert [row.tag for row in surface.shipped_tags] == shipped
-    for row in surface.shipped_tags:
-        assert row.play_count == lock_meas[row.tag]["play_count"]
+    assert surface.hashtags == list(TAGS)
+    assert [row.tag for row in surface.shipped_tags] == list(TAGS)
     dry, postiz, zernio = _vendor_text(cfg, led, post, monkeypatch, mocker)
     assert dry == postiz == zernio == want
-    assert "#offlock" not in want and admitted[4] not in want
+    assert not set(shipped) & set(want.split()) and "#offlock" not in want
 
 
-def test_finished_empty_lock_ships_sentence_without_tags(tmp_path, mocker, monkeypatch):
+def test_finished_empty_lock_forecasts_the_bare_sentence_and_holds(tmp_path, mocker, monkeypatch):
+    from fanops.tag_line import tag_line
     cfg = Config(root=tmp_path)
     _accounts(cfg)
     led, sid, clip_id = _lineage(cfg, clip_id=_untagged_clip_id())
@@ -221,8 +225,9 @@ def test_finished_empty_lock_ships_sentence_without_tags(tmp_path, mocker, monke
     assert surface.caption == SENTENCE and surface.approve_caption == SENTENCE
     assert surface.hashtags == [] and surface.tag_sources == {}
     dry, postiz, zernio = _vendor_text(cfg, led, post, monkeypatch, mocker)
-    assert dry == postiz == zernio == SENTENCE
+    assert dry == postiz == zernio == SENTENCE       # the forecast: no stored hash, no tag
     assert "#" not in SENTENCE
+    assert tag_line(cfg, led, post).reason.startswith("tags_incomplete: 0/3")   # and the claim would hold it
 
 
 def test_missing_researched_at_opens_empty_caption_menu(tmp_path, mocker):
@@ -280,16 +285,16 @@ def test_longer_aspect_tag_list_does_not_replace_seed_sentence(tmp_path):
                       platform=Platform.instagram, caption=stale, hashtags=list(seed_tags)))
     led.add_post(Post(id="p_seed", parent_id="clip_seed", account="a", account_id="1",
                       platform=Platform.instagram, caption=stale, hashtags=list(seed_tags)))
-    want = seed_sentence + "\n" + " ".join(ranked)
+    want = seed_sentence + "\n" + line()
     for pid in ("p_aspect", "p_seed"):
         post = led.posts[pid]
+        qualify(cfg, led, post)
         assert _seed_clip_id(led, post) == "clip_seed"
         assert posted_text_for(cfg, led, post) == want
         surface = _surface(post, persona=None, now=NOW, cfg=cfg, led=led)
         assert surface.caption == seed_sentence
         assert surface.approve_caption == want
-        assert surface.hashtags == ranked
-        assert surface.tag_sources == {t: "lock" for t in seed_tags}
+        assert surface.hashtags == list(TAGS) and not set(ranked) & set(surface.hashtags)
         assert wrong not in surface.caption and wrong not in surface.approve_caption
 
 
@@ -360,23 +365,23 @@ def test_youtube_review_matches_payload_and_preview(tmp_path, monkeypatch, mocke
                 platform=Platform.youtube, caption=caption, hashtags=list(tags),
                 media_urls=["m1|http://x/m.mp4"])
     led.add_post(post)
-    labels = [row["label"] for row in _youtube_tags(tags)]
+    qualify(cfg, led, post)
+    labels = [row["label"] for row in _youtube_tags(list(TAGS))]
+    want = line() + "\nThey slept on the pocket."     # YouTube: the three first, the stored #raw stripped
     surface = _surface(post, persona=None, now=NOW, cfg=cfg, led=led)
-    assert surface.caption == caption and surface.approve_caption == caption
-    assert "#raw" in surface.caption and "\n#wave" not in surface.caption
+    assert surface.caption == "They slept on the pocket." and surface.approve_caption == want
     assert surface.hashtags == labels
-    assert surface.tag_sources == {label: "lock" for label in labels}
     payload = build_postiz_payload(
-        integration_id="yt_intg", platform="youtube", content=surface.caption,
+        integration_id="yt_intg", platform="youtube", content=surface.approve_caption,
         media_urls=post.media_urls, scheduled_time=None, post_type="post",
-        title="hook", hashtags=post.hashtags)
+        title="hook", hashtags=list(TAGS))
     body = payload["posts"][0]
-    assert body["value"][0]["content"] == caption
+    assert body["value"][0]["content"] == want
     assert [row["label"] for row in body["settings"]["tags"]] == labels == surface.hashtags
     before = (post.state, post.submission_id, post.public_url)
     write_preview(cfg, post, led)
     side = json.loads((cfg.scheduled / f"{post.id}.json").read_text())
-    assert side["text"] == caption and side["tags"] == labels
+    assert side["text"] == want and side["tags"] == labels
     assert "state" not in side and "submission_id" not in side and "public_url" not in side
     assert (post.state, post.submission_id, post.public_url) == before
     monkeypatch.setenv("POSTIZ_URL", "https://postiz.example.com")
@@ -394,7 +399,7 @@ def test_youtube_review_matches_payload_and_preview(tmp_path, monkeypatch, mocke
     mocker.patch("fanops.post.postiz.requests.post", side_effect=_post)
     PostizPoster(cfg).publish(led, post.id)
     wire = sent["body"]["posts"][0]
-    assert wire["value"][0]["content"] == caption
+    assert wire["value"][0]["content"] == want
     assert [row["label"] for row in wire["settings"]["tags"]] == labels
 
 
@@ -412,8 +417,9 @@ def test_ig_schedule_queue_and_dryrun_match_posted_text(tmp_path):
                 scheduled_time="2099-01-01T00:00:00Z", media_urls=["https://h/v.mp4"])
     led.add_post(post)
     led.save()
+    qualify(cfg, led, post)
     want = posted_text_for(cfg, led, post)
-    assert want == "hello there\n#keep"
+    assert want == "hello there\n" + line()
     assert [r for r in schedule_rows(led, cfg, now=NOW) if r.post_id == post.id][0].caption == want
     queued = [r for r in publish_queue(cfg, now=NOW) if r["post_id"] == post.id]
     assert queued[0]["caption"] == want
@@ -452,15 +458,15 @@ def test_edit_composed_box_stores_sentence_and_intersection(tmp_path):
     assert mc["tag_sources"] == {keep: "lock"}
     assert mc["hook"] == "H" and mc["axis"] == "ax" and mc["rationale"] == "why"
     assert mc["fallback"] is True and mc["hashtags_raw"] == ["#rawpick"]
+    qualify(cfg, saved, p)
     surface = _surface(p, persona=None, now=NOW, cfg=cfg, led=saved)
     assert surface.caption == "A new line about the pocket."
-    assert surface.approve_caption == "A new line about the pocket.\n#keep"
-    assert surface.approve_caption.count("#keep") == 1 and "#offlock" not in surface.approve_caption
-    assert "#keep" not in surface.caption
-    assert surface.hashtags == [keep]
+    assert surface.approve_caption == "A new line about the pocket.\n" + line()   # the stored pick never ships
+    assert keep not in surface.approve_caption and "#offlock" not in surface.approve_caption
+    assert surface.hashtags == list(TAGS)
 
 
-def test_youtube_edit_keeps_hashtags_for_settings_tags(tmp_path):
+def test_youtube_edit_stores_the_box_and_ships_the_tag_line(tmp_path):
     from fanops.caption_compose import _youtube_tags
     from fanops.studio.actions import edit_caption
     cfg = Config(root=tmp_path)
@@ -477,9 +483,11 @@ def test_youtube_edit_keeps_hashtags_for_settings_tags(tmp_path):
     saved = Ledger.load(cfg)
     p = saved.posts[post.id]
     assert p.caption == textarea and p.hashtags == stored
+    qualify(cfg, saved, p)
     surface = _surface(p, persona=None, now=NOW, cfg=cfg, led=saved)
-    labels = [row["label"] for row in _youtube_tags(stored)]
-    assert surface.caption == textarea and surface.approve_caption == textarea and surface.hashtags == labels
+    labels = [row["label"] for row in _youtube_tags(list(TAGS))]
+    assert surface.caption == "Brand new description"
+    assert surface.approve_caption == line() + "\nBrand new description" and surface.hashtags == labels
 
 
 def test_regenerate_writes_seed_sources_and_chips(tmp_path):
@@ -512,11 +520,11 @@ def test_regenerate_writes_seed_sources_and_chips(tmp_path):
     assert mc["caption"] == p.caption and mc["hashtags"] == shipped
     assert mc["tag_sources"] == {t: "lock" for t in shipped}
     assert mc["hook"] == "H" and mc["axis"] == "ax" and mc["rationale"] == "why" and mc["fallback"] is True
+    qualify(cfg, saved, p)
     surface = _surface(p, persona=None, now=NOW, cfg=cfg, led=saved)
-    assert surface.hashtags == shipped
-    assert surface.tag_sources == {t: "lock" for t in shipped}
+    assert surface.hashtags == list(TAGS)
     assert surface.caption == "Regenerated sentence."
-    assert surface.approve_caption == "Regenerated sentence.\n#also #keep"
+    assert surface.approve_caption == "Regenerated sentence.\n" + line()
 
 
 def test_youtube_regenerate_writes_shipped_tags(tmp_path):
@@ -540,13 +548,15 @@ def test_youtube_regenerate_writes_shipped_tags(tmp_path):
     p = saved.posts[post.id]
     shipped = ["#also", "#keep"]
     assert p.caption == "Fresh description." and p.hashtags == shipped
-    labels = [row["label"] for row in _youtube_tags(shipped)]
+    qualify(cfg, saved, p)
+    labels = [row["label"] for row in _youtube_tags(list(TAGS))]
     surface = _surface(p, persona=None, now=NOW, cfg=cfg, led=saved)
-    assert surface.caption == p.caption and surface.approve_caption == p.caption and surface.hashtags == labels
+    assert surface.caption == p.caption and surface.approve_caption == line() + "\n" + p.caption
+    assert surface.hashtags == labels
     assert saved.clips[clip_id].meta_captions["a/youtube"]["tag_sources"] == {t: "lock" for t in shipped}
 
 
-def test_rotation_ignores_off_lock_tag(tmp_path):
+def test_rotation_ignores_off_lock_tag_and_exposure_counts_the_shipped_line(tmp_path):
     from fanops.studio.views_hashtags import rotation_health
     from fanops.studio.views_schedule import tag_exposure
     cfg = Config(root=tmp_path)
@@ -558,12 +568,14 @@ def test_rotation_ignores_off_lock_tag(tmp_path):
     led.add_post(Post(id="p_new", parent_id=clip_id, account="a", account_id="1",
                       platform=Platform.instagram, caption="B", hashtags=["#keep", "#offlock"],
                       state=PostState.queued, created_at="2026-08-02T00:00:00Z"))
+    for pid in ("p_old", "p_new"):
+        qualify(cfg, led, led.posts[pid])
     rows = rotation_health(led, cfg)
     row = next(r for r in rows if r.account == "a")
-    assert row.lines == [["#keep"], ["#keep"]]
-    assert all("#offlock" not in line for line in row.lines)
+    assert row.lines == [["#keep"], ["#keep"]]       # the stored lines, lock-filtered (the read moves in U3b)
+    assert all("#offlock" not in tags for tags in row.lines)
     counted = dict(tag_exposure(led, cfg)["a"])
-    assert counted == {"#keep": 2}
+    assert counted == {t: 2 for t in TAGS}           # exposure counts what send_caption ships
 
 
 def test_publish_one_archives_the_send(tmp_path, monkeypatch, mocker):
@@ -573,8 +585,9 @@ def test_publish_one_archives_the_send(tmp_path, monkeypatch, mocker):
     cfg = Config(root=tmp_path)
     led, _clip_id, post = _ig_offlock(
         cfg, pid="p_pub", state=PostState.queued, public_url="https://instagram.com/reel/abc/")
+    qualify(cfg, led, post)
     text, send_tags, _entry = send_caption(cfg, led, post)
-    assert send_tags == ["#keep"] and "#offlock" not in text and text != post.caption
+    assert send_tags == list(TAGS) and "#offlock" not in text and text != post.caption
     sent, post_mock = _postiz_leg(monkeypatch, mocker, posts_body={"posts": []})
     final = _publish_one(cfg, post.id, "postiz")
     assert final == "published"
@@ -616,9 +629,10 @@ def test_unchanged_approve_keeps_off_lock_tag(tmp_path):
     led, clip_id, post = _ig_offlock(
         cfg, pid="p_ok", state=PostState.awaiting_approval, hook=hook, seed=True)
     stored = list(post.hashtags)
+    qualify(cfg, led, post)
     text, send_tags, _entry = send_caption(cfg, led, post)
     surface = _surface(post, persona=None, now=NOW, cfg=cfg, led=led)
-    assert send_tags == ["#keep"] and text != post.caption and "#offlock" in stored
+    assert send_tags == list(TAGS) and text != post.caption and "#offlock" in stored
     assert surface.caption == SENTENCE and surface.approve_caption == text
     res = approve_with_edits(cfg, post.id, caption=surface.caption, hook=hook, now=NOW)
     assert res.ok and res.detail["approved"] == 1

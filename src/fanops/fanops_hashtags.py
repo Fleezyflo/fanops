@@ -97,5 +97,20 @@ def cmd_hashtags_discover(cfg: Config) -> int:
         log("hashtags", "-", "no_sources", level="warning",
             hint="ingest a native source first"); return 0
     log("hashtags", "-", "discover_done", sources=n,
-        hint="posted tags = lock intersect model picks, cap 4")
+        hint="posted tags = exactly 3 catalog names this clip names, active on the post's platform; "
+             "fewer and the post is held")
+    return 0
+
+
+def cmd_hashtags_renominate(cfg: Config, source_id: str) -> int:
+    """`fanops hashtags renominate <source_id>` — re-open one source's catalog. The next tick names the
+    source again from its transcript and judges its clips against the new names; its posts are held
+    until three qualify. Writes only the sidecar row's `catalog_at`. Exit 1 when there is nothing to re-open."""
+    from fanops.source_tags_sidecar import clear_catalog_at
+    log = get_logger(cfg)
+    if not clear_catalog_at(cfg, source_id):
+        log("hashtags", source_id, "renominate_skipped", level="warning",
+            reason="no catalog on this source: unknown id, or not named yet (it is named on its own)")
+        return 1
+    log("hashtags", source_id, "renominate_queued", hint="the next tick names this source again")
     return 0

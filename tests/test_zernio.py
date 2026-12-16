@@ -14,6 +14,7 @@ from fanops.models import Post, Platform, PostState
 from fanops.post.zernio import (ZernioPoster, build_zernio_payload, zernio_list_accounts,
                                  zernio_check_auth, ZernioAccount)
 from fanops.post import get_poster
+from tag_line_fakes import line, qualify
 
 
 class _R:
@@ -113,17 +114,18 @@ def test_zernio_content_is_posted_text_for(tmp_path, monkeypatch, mocker):
                   "researched_at": "2026-08-17T00:00:00Z"},
     }))
     post = _post()
-    post.caption = "hello there"
+    post.caption = "hello there #invented"
     post.hashtags = ["#keep", "#invented"]
     led.add_post(post)
+    qualify(cfg, led, post)                          # U3: the line is tag_line's three, never the lock's or the post's
+    want = posted_text_for(cfg, led, led.posts["p1"])
+    assert want == "hello there\n" + line()
     cap = {}
     mocker.patch("fanops.post.zernio.requests.post",
                  side_effect=lambda *a, **kw: cap.update(json=kw.get("json")) or _R(201, {"_id": "z_1"}))
     ZernioPoster(cfg).publish(led, "p1")
-    want = posted_text_for(cfg, led, led.posts["p1"])
-    assert want == "hello there\n#keep"
     assert cap["json"]["content"] == want
-    assert led.posts["p1"].caption == "hello there"
+    assert led.posts["p1"].sent_content == want and led.posts["p1"].caption == "hello there #invented"
 
 
 # ---- publish state machine (mirrors Postiz safety) ----

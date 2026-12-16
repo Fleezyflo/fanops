@@ -120,8 +120,7 @@ def test_apply_syncs_posts_and_restores_clip_state(tmp_path):
     assert "#slept" in p.hashtags                                  # lock member survives the vet
     assert "#junkjunkjunk" not in p.hashtags                        # junk cannot reach a post
     text = posted_text_for(cfg, led, p)
-    assert text.startswith("fresh")
-    assert "#slept" in text
+    assert text == "fresh"                           # U3: stored picks never ship; the line is tag_line's
     assert "#junkjunkjunk" not in text
     assert p.state is PostState.awaiting_approval                   # approval lifecycle untouched
     assert p.edited_at

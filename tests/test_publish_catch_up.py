@@ -10,8 +10,9 @@ from fanops.config import Config
 from fanops.doctor import backlog_grace_s
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState
-from fanops.post.run import publish_due
+from fanops.post.run import publish_due as _publish_due
 from fanops.timeutil import iso_z, parse_iso
+from tag_line_fakes import qualify_all
 
 NOW = datetime(2026, 6, 2, 18, 0, tzinfo=timezone.utc)
 NOW_Z = iso_z(NOW)
@@ -43,6 +44,13 @@ def _seed(cfg, pid, when, *, account="a", cid=None):
                           platform=Platform.instagram, caption="ship it", post_type="post",
                           scheduled_time=when, state=PostState.queued,
                           media_urls=["https://h/v.mp4"], public_url="dryrun://x"))
+
+
+def publish_due(cfg, **kw):
+    """The real publish_due over posts that each carry a complete tag line (U3): a held post keeps its slot,
+    so the re-slot is only observable on posts that would ship (tests/test_tag_line.py owns the hold)."""
+    qualify_all(cfg)
+    return _publish_due(cfg, **kw)
 
 
 class _Ok:

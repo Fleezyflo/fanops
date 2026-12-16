@@ -59,6 +59,9 @@ def _seed_personas(cfg, *, hooks=True, two_clips=False):
 
 def test_card_renders_master_clip_and_per_account_text(tmp_path):
     cfg = Config(root=tmp_path); _seed_personas(cfg)
+    from tag_line_fakes import qualify
+    led = Ledger.load(cfg)                           # U3: the clip's tag line, the same on both instagram columns
+    qualify(cfg, led, led.posts["p_mark"], ["#marktag", "#perctag", "#crafttag"])
     html = _client(cfg).get("/review?view=list").data.decode()
     # ONE master/source clip player per card (left), NOT a per-account burned video each
     assert "/clips/clip_1" in html

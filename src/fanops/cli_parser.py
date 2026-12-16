@@ -208,6 +208,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="measure due candidate tags' recent activity on TikTok and YouTube now",
         description="measure due candidate tags' recent activity on TikTok and YouTube now",
     )
+    p_renom = hash_sub.add_parser(
+        "renominate",
+        help="re-open one source's tag names: the next tick names it again and re-judges its clips",
+        description="re-open one source's tag names: the next tick names it again and re-judges its clips",
+    )
+    p_renom.add_argument("source_id")
     p_lever = sub.add_parser("lever", help="persona lever reference docs (generated from the live registry)")
     lever_sub = p_lever.add_subparsers(dest="lever_cmd", required=True)
     lever_sub.add_parser("docs", help="regenerate docs/LEVERS.md + docs/LEVER-THRESHOLDS.md")

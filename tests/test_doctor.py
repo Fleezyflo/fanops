@@ -314,9 +314,11 @@ def _write_heartbeat(cfg, *, age_seconds):
         fh.write(json.dumps(rec, separators=(",", ":")) + "\n")
 
 def _seed_queued_post(cfg, *, when, account="a", pid="pq", cid="c1"):
-    """Add ONE queued post with scheduled_time=`when` (an ISO string) via the ledger."""
+    """Add ONE queued post with scheduled_time=`when` (an ISO string) via the ledger. It carries a complete
+    tag line (U3), so past due it is drainable backlog, not a post held for its tags."""
     from fanops.ledger import Ledger
     from fanops.models import Source, Moment, Clip, Post, Platform, PostState, ClipState, MomentState, Fmt
+    from tag_line_fakes import qualify
     led = Ledger.load(cfg)
     led.add_source(Source(id="s1", source_path="/s.mp4", language="en"))
     led.add_moment(Moment(id="m1", parent_id="s1", content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped))
@@ -324,6 +326,7 @@ def _seed_queued_post(cfg, *, when, account="a", pid="pq", cid="c1"):
     led.add_post(Post(id=pid, parent_id=cid, account=account, account_id="1", platform=Platform.instagram,
                       caption="x", state=PostState.queued, scheduled_time=when))
     led.save()
+    qualify(cfg, led, led.posts[pid])
 
 
 def _fresh_daemon_reader(_cfg, _interval):

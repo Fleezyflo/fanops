@@ -16,7 +16,20 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Post, Platform, PostState, Clip, ClipState, Moment, MomentState
 from fanops.accounts import Accounts
-from fanops.post.run import publish_due, publish_post
+from fanops.post.run import publish_due as _publish_due, publish_post as _publish_post
+from tag_line_fakes import qualify_all
+
+
+def publish_due(cfg, **kw):
+    """The real producer over a post that carries a complete tag line (U3): backend capability is the only
+    variable here; the tag decision and its hold are tests/test_tag_line.py's."""
+    qualify_all(cfg)
+    return _publish_due(cfg, **kw)
+
+
+def publish_post(cfg, post_id):
+    qualify_all(cfg)
+    return _publish_post(cfg, post_id)
 
 
 class _R:

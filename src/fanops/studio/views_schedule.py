@@ -14,6 +14,7 @@ from fanops.config import Config
 from fanops.accounts import Accounts
 from fanops.ledger import Ledger
 from fanops.models import PostState, RenderState
+from fanops.tag_line import load_reads, tag_line
 from fanops.timeutil import parse_iso, is_scheduled_due, schedule_utc
 from fanops.variant_learning import _hook_for_post
 from fanops.studio.views_common import RECENT_WINDOW_HOURS, _batch_title, _imminent, suggest_time, clip_source_of, account_color_hue
@@ -70,7 +71,7 @@ class ScheduleRow:
     why_suggested: Optional[str] = None    # one plain sentence explaining the suggested time (account/platform/lead)
     bad_schedule: bool = False            # read-only: scheduled_time present but unparseable (M07 chip)
     inflight_headline: str = ""           # inflight lane: token-provenance copy, not a hardcoded waiting-for-link
-    blocked_reason: Optional[str] = None  # queued + non-active account: publish_due skips until Go Live
+    blocked_reason: Optional[str] = None  # queued, not sent: non-active account (until Go Live) or the tags hold
 
 
 # non-terminal render states a shippable artifact can be in (mirrors crosspost._REUSABLE_CLIP_STATES philosophy;
@@ -140,6 +141,7 @@ def schedule_rows(led: Ledger, cfg: Config, *, now: datetime,
     open Posted or the CLI to see reconciling posts. P5: optional account/batch filters after sort."""
     recent_cutoff = now - timedelta(hours=RECENT_WINDOW_HOURS)
     accts = Accounts.load(cfg)
+    reads = load_reads(cfg)                          # one read of the tag files for every row's send decision
     rows: list[ScheduleRow] = []
     for p in led.posts.values():
         if p.state is PostState.queued:
@@ -175,7 +177,7 @@ def schedule_rows(led: Ledger, cfg: Config, *, now: datetime,
             backend=backend, error_reason=(p.error_reason or "")[:120] or None,
             suggested_time=suggest_time(cfg, p, now=now) if editable else None,
             batch_id=p.batch_id, batch_title=_batch_title(led, p.batch_id),
-            caption=send_caption(cfg, led, p)[0], variant_hook=_hook_for_post(led, p) or None,
+            caption=send_caption(cfg, led, p, reads=reads, now=now)[0], variant_hook=_hook_for_post(led, p) or None,
             bad_schedule=bool((p.scheduled_time or "").strip()) and schedule_utc(p.scheduled_time) is None,
             inflight_headline=inflight_headline(p) if lane == "inflight" else "")
         if editable:
@@ -184,6 +186,8 @@ def schedule_rows(led: Ledger, cfg: Config, *, now: datetime,
         if p.state is PostState.queued:
             if accts.non_active_row(p.account) is not None:
                 row.blocked_reason = "account not active — activate in Go Live"
+            elif (held := tag_line(cfg, led, p, reads=reads, now=now).reason) is not None:
+                row.blocked_reason = held            # U3: held until three tags qualify; re-decided every tick
         rows.append(row)
 
     def _key(r: ScheduleRow):

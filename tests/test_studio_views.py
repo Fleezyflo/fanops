@@ -975,13 +975,15 @@ def test_review_surface_caption_is_sentence_wire_is_posted_text(tmp_path):
                 hashtags=["#keep", "#invented"], state=PostState.awaiting_approval,
                 scheduled_time=_z(NOW + timedelta(hours=3)))
     led.add_post(post)
+    from tag_line_fakes import TAGS, line, qualify
+    qualify(cfg, led, post)                          # U3: the wire's tags are tag_line's three, not the lock's
     s = _surface(post, persona=None, now=NOW, cfg=cfg, led=led)
     want = posted_text_for(cfg, led, post)
-    assert want == "hello there\n#keep"
+    assert want == "hello there\n" + line()
     assert s.caption == "hello there"
     assert s.approve_caption == want
     assert post.caption == "hello there"
-    assert s.hashtags == ["#keep"]
+    assert s.hashtags == list(TAGS)
 
 
 # ---- Production redesign: classify_post_delivery + schedule inflight lane ----

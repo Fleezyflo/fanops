@@ -9,6 +9,7 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Platform, Fmt, PLATFORM_ASPECT, PLATFORM_MAX_SECONDS, Post, Source, Moment, Clip, ClipState, MomentState
 from fanops.post.postiz import build_postiz_payload, PostizPoster
+from tag_line_fakes import TAGS, line, qualify
 
 
 def _yt_post(**kw):
@@ -103,12 +104,14 @@ def test_publish_youtube_title_from_moment_hook(tmp_path, monkeypatch, mocker):
     cfg = Config(root=tmp_path); led = Ledger.load(cfg)
     _yt_lineage(led, hook="they slept on me")
     led.add_post(_yt_post(hashtags=["#wave", "alt"]))
+    qualify(cfg, led, led.posts["p1"])
     cap = _mock_post_ok(mocker)
     PostizPoster(cfg).publish(led, "p1")
     s = cap["json"]["posts"][0]["settings"]
     assert s["__type"] == "youtube" and s["title"] == "they slept on me" and s["type"] == "public"
-    assert cap["json"]["posts"][0]["value"][0]["content"] == "full description here"   # caption -> description
-    assert s["tags"] == [{"value": "wave", "label": "wave"}, {"value": "alt", "label": "alt"}]
+    content = cap["json"]["posts"][0]["value"][0]["content"]
+    assert content == line() + "\nfull description here"   # U3: the three first, then the caption -> description
+    assert s["tags"] == [{"value": t[1:], "label": t[1:]} for t in TAGS]
 
 def test_publish_youtube_title_falls_back_to_artist(tmp_path, monkeypatch, mocker):
     monkeypatch.setenv("POSTIZ_URL", "http://localhost:4007/api"); monkeypatch.setenv("POSTIZ_API_KEY", "k")
@@ -160,7 +163,7 @@ def test_publish_instagram_still_stub(tmp_path, monkeypatch, mocker):
     assert cap["json"]["posts"][0]["settings"] == {"__type": "instagram-standalone", "post_type": "post"}
 
 
-def test_youtube_still_uses_settings_tags_not_ig_compose(tmp_path, monkeypatch, mocker):
+def test_youtube_ships_the_tag_line_first_and_in_settings_tags(tmp_path, monkeypatch, mocker):
     import json
     from fanops.source_tags import source_tag_locks_path
     monkeypatch.setenv("POSTIZ_URL", "http://localhost:4007/api"); monkeypatch.setenv("POSTIZ_API_KEY", "k")
@@ -173,10 +176,11 @@ def test_youtube_still_uses_settings_tags_not_ig_compose(tmp_path, monkeypatch, 
                   "researched_at": "2026-08-17T00:00:00Z"},
     }))
     led.add_post(_yt_post(hashtags=["#wave", "#alt"]))
+    qualify(cfg, led, led.posts["p1"])
     cap = _mock_post_ok(mocker)
     PostizPoster(cfg).publish(led, "p1")
     body = cap["json"]["posts"][0]
-    assert body["value"][0]["content"] == "full description here"   # sentence, not IG compose
-    assert "\n#wave" not in body["value"][0]["content"]
-    assert body["settings"]["tags"] == [{"value": "wave", "label": "wave"}, {"value": "alt", "label": "alt"}]
+    assert body["value"][0]["content"] == line() + "\nfull description here"   # the three first, never the lock's
+    assert "#wave" not in body["value"][0]["content"]
+    assert body["settings"]["tags"] == [{"value": t[1:], "label": t[1:]} for t in TAGS]
     assert led.posts["p1"].caption == "full description here"

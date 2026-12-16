@@ -606,10 +606,11 @@ class PostizPoster:
         reason = publisher_refuses(post)
         if reason:
             raise ValueError(reason)
-        # IG/TT: compose sentence + lock tags at send. YouTube keeps the sentence as description
-        # and ships tags via settings.tags (`_youtube_tags`) — never dump the IG composed string.
-        from fanops.caption_compose import posted_text_for
-        content = post.caption if post.platform is Platform.youtube else posted_text_for(self.cfg, led, post)
+        # Every platform sends the text the claim decided (`posted_text_for`): IG/TT the sentence, then the
+        # three tags; YouTube the three tags first, then the sentence. YouTube's settings.tags are those tags.
+        from fanops.caption_compose import posted_text_for, split_posted_caption
+        content = posted_text_for(self.cfg, led, post)
+        post.sent_content = content
         # settings.__type is the Postiz integration identifier (instagram-standalone, youtube, …),
         # not FanOps Platform.value. Cutover already derives it this way; live publish must too.
         integration = next((i for i in postiz_list_integrations(self.cfg) if i.id == post.account_id), None)
@@ -620,7 +621,7 @@ class PostizPoster:
         payload = build_postiz_payload(integration_id=post.account_id, platform=integration.platform,
                                        content=content, media_urls=media_urls,
                                        scheduled_time=sched, post_type=declared,
-                                       title=title, hashtags=post.hashtags)
+                                       title=title, hashtags=split_posted_caption(content)[1])
         existing_sid, existing_raw = self._existing_submission_for_payload(led, post, payload)
         if existing_sid:
             return self._adopt_submission(led, post_id, existing_sid, existing_raw)
