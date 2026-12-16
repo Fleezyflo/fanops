@@ -457,7 +457,17 @@ def test_researched_catalog_still_searches_unmeasured_names(tmp_path):
     assert load_source_tag_locks(cfg)["src_1"].get("exact_miss") == [miss]
 
 
-def test_scrape_unavailable_leaves_sidecar_absent(tmp_path):
+def _only_catalog(cfg, names, sid="src_1"):
+    """The row a nomination leaves when no seat verified anything: the catalog, in progress."""
+    rec = load_source_tag_locks(cfg)[sid]
+    assert rec["catalog"] == names and rec["catalog_at"]
+    assert rec["remaining"] == names and rec["verified"] == [] and rec["lock"] == []
+    assert "researched_at" not in rec
+    return rec
+
+
+def test_scrape_unavailable_still_names_the_catalog(tmp_path):
+    """No seat: the catalog is named and saved in progress, with no researched_at and no lock."""
     cfg = _cfg(tmp_path)
     seen = {"research": 0}
 
@@ -468,10 +478,10 @@ def test_scrape_unavailable_leaves_sidecar_absent(tmp_path):
     def boom(_cfg):
         raise ScrapeUnavailable("no scrape session")
 
-    ensure_source_lock(cfg, _src(), research_fn=research, open_client_fn=boom, **_ok_graph())
-    assert seen["research"] == 0
-    assert not source_tag_locks_path(cfg).exists()
-    assert load_source_tag_locks(cfg) == {}
+    assert ensure_source_lock(cfg, _src(), research_fn=research, open_client_fn=boom,
+                              **_ok_graph()) is False
+    assert seen["research"] == 1
+    _only_catalog(cfg, ["#music"])
     assert SOURCE_TAG_LOCKS_NAME == "source_tag_locks.json"
 
 
@@ -494,26 +504,92 @@ def test_no_graph_still_stamps_researched_at(tmp_path):
     assert rec["pile"] == ["#music"]
 
 
-def test_injected_no_client_leaves_sidecar_absent(tmp_path):
+def test_no_client_keeps_only_the_catalog(tmp_path):
     cfg = _cfg(tmp_path)
     ensure_source_lock(cfg, _src(), client=None, research_fn=lambda *_a: ["music"],
                        open_client_fn=lambda _cfg: None, **_ok_graph())
-    assert not source_tag_locks_path(cfg).exists()
+    _only_catalog(cfg, ["#music"])
 
 
-def test_research_empty_or_raise_writes_nothing(tmp_path):
+def test_research_raise_writes_nothing(tmp_path):
+    """A nominator exception is transient: nothing is written and nothing is searched."""
     cfg = _cfg(tmp_path)
     client = _SearchClient({"music": [_Hit("music")]})
 
     def boom(_s, _e):
         raise RuntimeError("llm down")
 
-    ensure_source_lock(cfg, _src(), client=client, research_fn=lambda *_a: [], **_ok_graph())
-    ensure_source_lock(cfg, _src(sid="src_2"), client=client, research_fn=boom, **_ok_graph())
-    ensure_source_lock(cfg, _src(sid="src_3"), client=client, research_fn=lambda *_a: None,
-                       **_ok_graph())
+    assert ensure_source_lock(cfg, _src(), client=client, research_fn=boom, **_ok_graph()) is True
     assert not source_tag_locks_path(cfg).exists()
     assert client.search_calls == []
+
+
+def test_shortlist_reply_without_names_is_not_an_answer(tmp_path, mocker):
+    """A reply with no names list raises, so nothing is recorded. Only a real answer is final."""
+    envelope = {"structuredOutput": {"tags": ["#torylanez"]}, "result": "", "session_id": "s"}
+
+    class R:
+        returncode = 0
+        stdout = json.dumps(envelope)
+        stderr = ""
+
+    mocker.patch("fanops.llm.subprocess.run", return_value=R())
+    from fanops.llm import LlmSchemaError
+    from fanops.source_tags import shortlist_source_tags
+    with pytest.raises(LlmSchemaError):
+        shortlist_source_tags(_src(), "the jury heard Tory Lanez testify")
+    cfg = _cfg(tmp_path)
+    assert ensure_source_lock(cfg, _src(), research_fn=shortlist_source_tags,
+                              open_client_fn=lambda _cfg: None) is True
+    assert not source_tag_locks_path(cfg).exists()
+    logged = [json.loads(line) for line in cfg.log_path.read_text().splitlines() if line.strip()]
+    assert [r["err"] for r in logged if r.get("outcome") == "research_fail"] == ["LlmSchemaError"]
+
+
+def test_nomination_and_stamp_in_one_call_keep_the_nominated_catalog(tmp_path):
+    """One call, working seat: the stamp is written from the row the nomination saved.
+
+    The catalog is on disk before Safari is touched, and no pre-nomination copy (pile, lock,
+    exact_miss, empty catalog_at) reaches the walk or the stamp."""
+    cfg = _cfg(tmp_path)
+    source_tag_locks_path(cfg).parent.mkdir(parents=True, exist_ok=True)
+    source_tag_locks_path(cfg).write_text(json.dumps({
+        "src_1": {"pile": ["#whichwayamifacing"], "lock": ["#whichwayamifacing"],
+                  "researched_at": "2026-08-19T00:00:00Z", "exact_miss": ["#torylanezcase"]},
+    }))
+    calls = []
+    mid_walk = {}
+
+    class _Watch(_SearchClient):
+        def search_hashtags(self, query):
+            if not mid_walk:
+                mid_walk.update(load_source_tag_locks(cfg)["src_1"])
+            return super().search_hashtags(query)
+
+    client = _Watch(
+        {"torylanez": [_Hit("torylanez")], "megantheestallion": [_Hit("megantheestallion")],
+         "nohit": []},
+        media_by_tag={"#torylanez": [_Media(1, "", play_count=50)],
+                      "#megantheestallion": [_Media(1, "", play_count=40)]})
+
+    def research(_s, _e):
+        calls.append(1)
+        return ["torylanez", "megantheestallion", "nohit"]
+
+    assert ensure_source_lock(cfg, _src(), client=client, research_fn=research, **_ok_graph()) is True
+    named = ["#torylanez", "#megantheestallion", "#nohit"]
+    assert len(calls) == 1
+    assert mid_walk["catalog"] == named and mid_walk["catalog_at"]
+    assert mid_walk["remaining"] == named
+    assert mid_walk["researched_at"] == "2026-08-19T00:00:00Z"
+    assert mid_walk["lock"] == ["#whichwayamifacing"]
+    rec = load_source_tag_locks(cfg)["src_1"]
+    assert rec["catalog"] == named
+    assert rec["catalog_at"] == mid_walk["catalog_at"]
+    assert rec["lock"] == ["#torylanez", "#megantheestallion"]
+    assert rec["researched_at"] and rec["researched_at"] != "2026-08-19T00:00:00Z"
+    assert rec["exact_miss"] == ["#nohit"]
+    assert client.search_calls == ["torylanez", "megantheestallion", "nohit"]
 
 
 def test_ingest_141_request_12_sidecar_ships_subset(tmp_path):
@@ -738,7 +814,7 @@ def test_search_hashtags_scrape_reraises_challenge_subclass():
 
 def test_ensure_source_lock_login_required_stops_the_tick(tmp_path, monkeypatch):
     """LoginRequired freezes that user and ends the walk. Same-tick rotate onto the
-    next account is the burst instagrapi says to stop."""
+    next account is the burst instagrapi says to stop. The catalog was saved before the walk."""
     from instagrapi.exceptions import LoginRequired
     from fanops.ig_hashtag_scrape import scrape_session_path
 
@@ -761,7 +837,7 @@ def test_ensure_source_lock_login_required_stops_the_tick(tmp_path, monkeypatch)
         p.write_text("{}")
     ensure_source_lock(cfg, _src(), research_fn=lambda *_a: ["music"], open_client_fn=opener,
                        **_ok_graph())
-    assert not source_tag_locks_path(cfg).exists()
+    _only_catalog(cfg, ["#music"])
     assert seen == ["a"]
 
 
@@ -788,11 +864,11 @@ def test_ensure_source_lock_scrape_unavailable_stops_the_tick(tmp_path, monkeypa
         p.write_text("{}")
     ensure_source_lock(cfg, _src(), research_fn=lambda *_a: ["music"], open_client_fn=opener,
                        **_ok_graph())
-    assert not source_tag_locks_path(cfg).exists()
+    _only_catalog(cfg, ["#music"])
     assert seen == ["a"]
 
 
-def test_ensure_source_lock_all_dead_writes_nothing(tmp_path, monkeypatch):
+def test_ensure_source_lock_all_dead_keeps_only_the_catalog(tmp_path, monkeypatch):
     from instagrapi.exceptions import LoginRequired
     from fanops.ig_hashtag_scrape import scrape_session_path
 
@@ -812,7 +888,7 @@ def test_ensure_source_lock_all_dead_writes_nothing(tmp_path, monkeypatch):
 
     ensure_source_lock(cfg, _src(), research_fn=lambda *_a: ["music"], open_client_fn=opener,
                        **_ok_graph())
-    assert not source_tag_locks_path(cfg).exists()
+    _only_catalog(cfg, ["#music"])
 
 
 def _freeze_accounts(cfg, accounts: dict) -> None:
@@ -948,11 +1024,13 @@ def test_lock_ready_sources_no_whisper_errors_no_stamp(tmp_path):
 
 
 def test_lock_ready_no_seat_opens_safari_once_not_per_source(tmp_path, monkeypatch):
-    """No Instagram seat: probe users once, log no_scrape once, do not walk every source.
+    """No Instagram seat: probe users once per tick, nominate one source per tick, do not walk every source.
 
     Live 2026-08-19: lock_ready_sources logged no_scrape on ~30 unfinished sources in 37s.
     Each source called open_web_session → #music XHR. That is what logged the Safari
-    sessions out. A missing seat is one tick fact, not N probes."""
+    sessions out. A missing seat is one tick fact, not N probes.
+    Naming needs no seat: the newest source without a catalog is nominated and the rest wait a
+    tick. Its empty answer is kept without researched_at, so the next tick names the next source."""
     from fanops.ledger import Ledger
     from fanops.models import Source, SourceState
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "mark,wolf")
@@ -964,14 +1042,113 @@ def test_lock_ready_no_seat_opens_safari_once_not_per_source(tmp_path, monkeypat
         _write_whisper(cfg, stem)
     led.save()
     seen: list[str | None] = []
+    named: list[str] = []
 
     def opener(_cfg, user=None, **_k):
         seen.append(user)
         raise ScrapeUnavailable("no scrape session — run fanops hashtags scrape-login")
 
-    lock_ready_sources(cfg, open_client_fn=opener,
-                       research_fn=lambda *_a: (_ for _ in ()).throw(AssertionError("no LLM without a seat")))
+    def research(source, _e):
+        named.append(source.id)
+        return [] if source.id == "src_3" else ["music"]
+
+    lock_ready_sources(cfg, open_client_fn=opener, research_fn=research)
     assert seen == ["mark", "wolf"]
+    assert named == ["src_3"]
+    _only_catalog(cfg, [], sid="src_3")
+    lock_ready_sources(cfg, open_client_fn=opener, research_fn=research)
+    assert seen == ["mark", "wolf", "mark", "wolf"]
+    assert named == ["src_3", "src_2"]
+    _only_catalog(cfg, ["#music"], sid="src_2")
+    assert "src_1" not in load_source_tag_locks(cfg)
+
+
+def test_no_seat_names_tory_lanez_then_a_seat_verifies_it(tmp_path, monkeypatch, mocker):
+    """Negative control: with no Instagram seat, a transcript naming Tory Lanez still puts
+    #torylanez in the catalog (catalog_at set, no researched_at, no lock), where the per-platform
+    activity pass finds it. The next seat verifies that catalog by exact search, with no second
+    LLM call."""
+    from fanops.ledger import Ledger
+    from fanops.models import Source, SourceState
+    from fanops.source_tags import shortlist_source_tags
+    from fanops.tag_activity import candidate_tags
+    monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "mark")
+    cfg = _cfg(tmp_path)
+    led = Ledger.load(cfg)
+    led.add_source(Source(id="src_1", source_path=str(tmp_path / "a.mp4"),
+                          state=SourceState.catalogued))
+    led.save()
+    _write_whisper(cfg, "a", text="The jury heard Tory Lanez fired at Megan Thee Stallion.")
+    prompts = []
+
+    def claude(prompt, schema, **_k):
+        prompts.append(prompt)
+        names = ["Tory Lanez", "#megantheestallion"] if "Tory Lanez" in prompt else []
+        return {"names": names}, "m", False
+
+    mocker.patch("fanops.llm.claude_json_meta", claude)
+    seen = []
+
+    def dead(_cfg, user=None, **_k):
+        seen.append(user)
+        raise ScrapeUnavailable("no scrape profile session — run fanops hashtags scrape-login")
+
+    lock_ready_sources(cfg, open_client_fn=dead, research_fn=shortlist_source_tags)
+    named = ["#torylanez", "#megantheestallion"]
+    _only_catalog(cfg, named)
+    assert seen == ["mark"]
+    assert candidate_tags(cfg) == named
+    client = _SearchClient(
+        {"torylanez": [_Hit("torylanez")], "megantheestallion": [_Hit("megantheestallion")]},
+        media_by_tag={"#torylanez": [_Media(1, "", play_count=50)],
+                      "#megantheestallion": [_Media(1, "", play_count=40)]})
+    lock_ready_sources(cfg, client=client, research_fn=shortlist_source_tags, **_ok_graph())
+    rec = load_source_tag_locks(cfg)["src_1"]
+    assert len(prompts) == 1
+    assert client.search_calls == ["torylanez", "megantheestallion"]
+    assert rec["catalog"] == named and rec["lock"] == named and rec["researched_at"]
+
+
+def test_no_seat_nomination_keeps_a_researched_slogan_row_in_the_walk(tmp_path, monkeypatch):
+    """A researched slogan row without catalog_at, named with no seat, keeps its researched_at and
+    lock (nothing stamped, nothing built) and stays in progress, so the next seat searches the new
+    catalog instead of skipping a researched row."""
+    from fanops.ledger import Ledger
+    from fanops.models import Source, SourceState
+    monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "mark")
+    cfg = _cfg(tmp_path)
+    led = Ledger.load(cfg)
+    led.add_source(Source(id="src_1", source_path=str(tmp_path / "a.mp4"),
+                          state=SourceState.catalogued))
+    led.save()
+    _write_whisper(cfg, "a", text="Rick Ross talks tiers")
+    source_tag_locks_path(cfg).parent.mkdir(parents=True, exist_ok=True)
+    source_tag_locks_path(cfg).write_text(json.dumps({
+        "src_1": {"pile": ["#whichwayamifacing"], "lock": ["#whichwayamifacing"],
+                  "researched_at": "2026-08-19T00:00:00Z"},
+    }))
+    calls = []
+
+    def research(_s, _e):
+        calls.append(1)
+        return ["rickross"]
+
+    def dead(_cfg, user=None, **_k):
+        raise ScrapeUnavailable("no scrape profile session — run fanops hashtags scrape-login")
+
+    lock_ready_sources(cfg, open_client_fn=dead, research_fn=research)
+    rec = load_source_tag_locks(cfg)["src_1"]
+    assert rec["catalog"] == ["#rickross"] and rec["catalog_at"]
+    assert rec["remaining"] == ["#rickross"]
+    assert rec["researched_at"] == "2026-08-19T00:00:00Z"
+    assert rec["lock"] == ["#whichwayamifacing"]
+    client = _SearchClient({"rickross": [_Hit("rickross")]},
+                           media_by_tag={"#rickross": [_Media(1, "", play_count=8)]})
+    lock_ready_sources(cfg, client=client, research_fn=research, **_ok_graph())
+    rec = load_source_tag_locks(cfg)["src_1"]
+    assert calls == [1]
+    assert client.search_calls == ["rickross"]
+    assert rec["lock"] == ["#rickross"] and rec["researched_at"] != "2026-08-19T00:00:00Z"
 
 
 def test_lock_walk_records_why_scrape_was_unavailable(tmp_path, monkeypatch):
@@ -1282,6 +1459,40 @@ def test_lock_ready_sources_at_most_one(tmp_path):
     assert set(table) == {"src_1", "src_2"}
 
 
+def test_empty_nomination_does_not_starve_an_older_source(tmp_path):
+    """Negative control: a valid answer with zero names is kept, so the walk moves on.
+
+    On main an empty answer wrote nothing and ended the tick, so the newest source was asked
+    again every tick and no older source got a turn (live: 57 ticks in a row on one source)."""
+    from fanops.ledger import Ledger
+    from fanops.models import Source, SourceState
+    cfg = _cfg(tmp_path)
+    led = Ledger.load(cfg)
+    led.add_source(Source(id="src_new", source_path=str(tmp_path / "new.mp4"),
+                          state=SourceState.catalogued, created_at="2026-09-01T00:00:00Z"))
+    led.add_source(Source(id="src_old", source_path=str(tmp_path / "old.mp4"),
+                          state=SourceState.catalogued, created_at="2026-08-01T00:00:00Z"))
+    led.save()
+    _write_whisper(cfg, "new")
+    _write_whisper(cfg, "old")
+    named = []
+
+    def research(source, _e):
+        named.append(source.id)
+        return [] if source.id == "src_new" else ["music"]
+
+    client = _SearchClient({"music": [_Hit("music")]},
+                           media_by_tag={"#music": [_Media(1, "", play_count=8)]})
+    lock_ready_sources(cfg, client=client, research_fn=research, **_ok_graph())
+    lock_ready_sources(cfg, client=client, research_fn=research, **_ok_graph())
+    table = load_source_tag_locks(cfg)
+    assert named == ["src_new", "src_old"]
+    assert table["src_new"]["catalog"] == [] and table["src_new"]["catalog_at"]
+    assert table["src_new"]["lock"] == [] and table["src_new"]["researched_at"]
+    assert table["src_old"]["lock"] == ["#music"]
+    assert client.search_calls == ["music"]
+
+
 def test_lock_ready_sources_newest_created_at_first(tmp_path):
     """Unlocked-with-json walk is newest created_at first (same comparator as produce_source_ids).
 
@@ -1343,7 +1554,9 @@ def test_advance_research_fn_names_the_transcript_subject(tmp_path, monkeypatch,
     import fanops.pipeline as pipeline
     from fanops.ledger import Ledger
     from fanops.models import Source, SourceState
+    from fanops.source_tags import shortlist_source_tags
     monkeypatch.delenv("FANOPS_POSTER", raising=False)
+    monkeypatch.setattr(pipeline, "shortlist_source_tags", shortlist_source_tags)  # conftest stubs it
     passed = {}
     monkeypatch.setattr(pipeline, "lock_ready_sources", lambda _cfg, **kw: passed.update(kw))
     cfg = _cfg(tmp_path)

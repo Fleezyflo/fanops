@@ -67,8 +67,9 @@ def shortlist_source_tags(source, excerpt) -> list[str]:
 
     Names only. Safari exact search admits them; a name it cannot find never reaches the lock.
     Inner whitespace is removed: a hashtag holds none, and a spaced name is a permanent exact_miss.
+    A reply with no names list raises LlmSchemaError: it is not an answer, so nothing is recorded.
     """
-    from fanops.llm import claude_json_meta
+    from fanops.llm import LlmSchemaError, claude_json_meta
     raw_title = getattr(source, "title", None)
     title = raw_title.strip() if isinstance(raw_title, str) and raw_title.strip() else ""
     title_line = f"title: {title}\n" if title else ""
@@ -90,7 +91,7 @@ def shortlist_source_tags(source, excerpt) -> list[str]:
     data, _model, _unread = claude_json_meta(prompt, _RESEARCH_SCHEMA)
     names = data.get("names") if isinstance(data, dict) else None
     if not isinstance(names, list):
-        return []
+        raise LlmSchemaError(f"shortlist reply has no names list ({type(names).__name__})")
     return _dedupe_norm(["".join(n.split()) for n in names if isinstance(n, str)])[:_RESEARCH_CAP]
 
 

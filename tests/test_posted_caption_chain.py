@@ -225,15 +225,19 @@ def test_finished_empty_lock_ships_sentence_without_tags(tmp_path, mocker, monke
     assert "#" not in SENTENCE
 
 
-def test_missing_researched_at_opens_empty_caption_menu(tmp_path):
+def test_missing_researched_at_opens_empty_caption_menu(tmp_path, mocker):
+    """No seat: the source is named (catalog, no researched_at) and the caption menu stays empty."""
     cfg = Config(root=tmp_path)
     led, sid, clip_id = _lineage(cfg)
 
     def _closed(_cfg, user=None, **_k):
         raise ScrapeUnavailable("no scrape profile session")
 
+    mocker.patch("fanops.llm.claude_json_meta",
+                 lambda prompt, schema, **_k: ({"names": ["quiet"]}, "m", False))
     lock_ready_sources(cfg, open_client_fn=_closed, research_fn=shortlist_source_tags)
-    assert sid not in load_source_tag_locks(cfg)
+    rec = load_source_tag_locks(cfg)[sid]
+    assert rec["catalog"] == ["#quiet"] and rec["catalog_at"] and "researched_at" not in rec
     led = request_captions(led, cfg, clip_id, [("a", Platform.instagram)])
     assert request_path(cfg, "captions", clip_id).exists()
     assert led.clips[clip_id].state is ClipState.captions_requested

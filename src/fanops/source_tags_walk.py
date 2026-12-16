@@ -115,6 +115,8 @@ def lock_ready_sources(cfg, *, client=None, research_fn=None, open_client_fn=Non
     After the first no_scrape, later sources get a closed opener (no Safari) so
     leftover-complete rows can still cache-stamp. Re-opening Safari per unfinished
     source is what logged the accounts out.
+    Naming needs no seat: the first source without a catalog gets the tick's one nomination;
+    the sources after it get none this tick.
     Does not hydrate from used tags — that path must not mass-stamp researched_at.
     """
     from fanops.source_tags_scrape import ensure_source_lock
@@ -124,6 +126,7 @@ def lock_ready_sources(cfg, *, client=None, research_fn=None, open_client_fn=Non
         led = Ledger.load(cfg)
         table = load_source_tag_locks(cfg)
         opener = open_client_fn
+        nominate = research_fn
         sources = list(led.sources.values())
         sources.sort(key=lambda s: (getattr(s, "created_at", None) or "",
                                     str(getattr(s, "id", "") or "")), reverse=True)
@@ -145,12 +148,14 @@ def lock_ready_sources(cfg, *, client=None, research_fn=None, open_client_fn=Non
             walked = False
             try:
                 walked = bool(ensure_source_lock(cfg, source, excerpt=excerpt, client=client,
-                                                 research_fn=research_fn, open_client_fn=opener,
+                                                 research_fn=nominate, open_client_fn=opener,
                                                  resolve_fn=resolve_fn, measure_fn=measure_fn))
             except Exception as exc:
                 log("source_tags", sid, "error", level="error",
                     err=f"{type(exc).__name__}: {exc}"[:160])
                 return
+            if not _has_catalog(rec):
+                nominate = None
             table = load_source_tag_locks(cfg)
             rec = table.get(sid) if isinstance(table.get(sid), dict) else {}
             if walked or (_researched(table, sid) and _has_catalog(rec) and not _in_progress(rec)):
