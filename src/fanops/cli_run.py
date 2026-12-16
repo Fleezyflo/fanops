@@ -210,6 +210,14 @@ def cmd_run_pass(cfg: Config, base_time: str) -> _CmdRunPassOutcome:
     except Exception:
         with fail_open("cli._run_once hashtags refresh degrade:"):
             raise
+    # Per-platform recent activity for candidate tags (TikTok + YouTube; Instagram is the remesure above).
+    # Own try/except; measure_activity_if_due never raises and logs every typed unmeasured reason itself.
+    try:
+        from fanops.tag_activity import measure_activity_if_due
+        measure_activity_if_due(cfg)
+    except Exception:
+        with fail_open("cli._run_once tag_activity degrade:"):
+            raise
     # U3: throttled IG follower snapshot — own try/except; refresh_account_stats_if_due never raises.
     try:
         from fanops.fanops_account_stats import refresh_account_stats_if_due

@@ -421,7 +421,8 @@
         "fanops.lever_docs",
         "fanops.paths_rebase",
         "fanops.recaption",
-        "fanops.stranded_posts"
+        "fanops.stranded_posts",
+        "fanops.tag_activity"
       ],
       "optional": [],
       "typing": []
@@ -448,7 +449,8 @@
         "fanops.cli",
         "fanops.fanops_account_stats",
         "fanops.fanops_hashtags",
-        "fanops.pipeline_run"
+        "fanops.pipeline_run",
+        "fanops.tag_activity"
       ],
       "optional": [],
       "typing": []
@@ -2754,6 +2756,19 @@
       "optional": [],
       "typing": []
     },
+    "fanops.tag_activity": {
+      "compile": [
+        "fanops.controlio",
+        "fanops.errors",
+        "fanops.hashtags",
+        "fanops.log",
+        "fanops.source_tags_sidecar",
+        "fanops.timeutil"
+      ],
+      "lazy": [],
+      "optional": [],
+      "typing": []
+    },
     "fanops.tagging": {
       "compile": [
         "fanops.ledger",
@@ -3036,7 +3051,7 @@
     "fanops.config": 122,
     "fanops.config_introspect": 0,
     "fanops.control": 4,
-    "fanops.controlio": 16,
+    "fanops.controlio": 17,
     "fanops.crosspost": 1,
     "fanops.cutover": 1,
     "fanops.cutover_postiz": 0,
@@ -3046,7 +3061,7 @@
     "fanops.digest": 4,
     "fanops.discover": 1,
     "fanops.doctor": 1,
-    "fanops.errors": 54,
+    "fanops.errors": 55,
     "fanops.escalation": 6,
     "fanops.fanops_account_stats": 0,
     "fanops.fanops_hashtags": 0,
@@ -3057,7 +3072,7 @@
     "fanops.gate_keys": 3,
     "fanops.hashtag_refresh": 1,
     "fanops.hashtag_scrape_policy": 2,
-    "fanops.hashtags": 13,
+    "fanops.hashtags": 14,
     "fanops.health": 0,
     "fanops.health_model": 1,
     "fanops.health_probes": 2,
@@ -3084,7 +3099,7 @@
     "fanops.llm": 1,
     "fanops.llm_errors": 1,
     "fanops.llm_json": 1,
-    "fanops.log": 61,
+    "fanops.log": 62,
     "fanops.media_probe": 6,
     "fanops.meta_graph": 2,
     "fanops.metrics_schedule": 1,
@@ -3142,7 +3157,7 @@
     "fanops.source_tags": 1,
     "fanops.source_tags_scrape": 1,
     "fanops.source_tags_shortlist": 3,
-    "fanops.source_tags_sidecar": 4,
+    "fanops.source_tags_sidecar": 5,
     "fanops.source_tags_walk": 2,
     "fanops.speech_trust": 3,
     "fanops.stage_lock": 1,
@@ -3189,9 +3204,10 @@
     "fanops.studio.views_run": 1,
     "fanops.studio.views_schedule": 1,
     "fanops.studio_desktop": 0,
+    "fanops.tag_activity": 0,
     "fanops.tagging": 3,
     "fanops.text": 7,
-    "fanops.timeutil": 27,
+    "fanops.timeutil": 28,
     "fanops.timing_bias": 1,
     "fanops.track": 3,
     "fanops.transcribe": 3,
@@ -3387,6 +3403,7 @@
     "fanops.studio.views_run": 8,
     "fanops.studio.views_schedule": 9,
     "fanops.studio_desktop": 0,
+    "fanops.tag_activity": 6,
     "fanops.tagging": 2,
     "fanops.text": 0,
     "fanops.timeutil": 0,
@@ -3994,6 +4011,14 @@
       "to_level": 7
     },
     {
+      "from": "fanops.cli_dispatch",
+      "from_level": 1,
+      "jump": 5,
+      "same_scc": false,
+      "to": "fanops.tag_activity",
+      "to_level": 6
+    },
+    {
       "from": "fanops.config",
       "from_level": 0,
       "jump": 5,
@@ -4263,6 +4288,14 @@
       "jump": 2,
       "same_scc": false,
       "to": "fanops.fanops_account_stats",
+      "to_level": 6
+    },
+    {
+      "from": "fanops.cli_run",
+      "from_level": 4,
+      "jump": 2,
+      "same_scc": false,
+      "to": "fanops.tag_activity",
       "to_level": 6
     },
     {
@@ -4993,6 +5026,7 @@
     "fanops.studio.views_run": 8,
     "fanops.studio.views_schedule": 8,
     "fanops.studio_desktop": 0,
+    "fanops.tag_activity": 6,
     "fanops.tagging": 3,
     "fanops.text": 0,
     "fanops.timeutil": 0,
@@ -5206,7 +5240,8 @@
       "fanops.ig_safari_shell",
       "fanops.personas",
       "fanops.reframe_vf",
-      "fanops.source_tags_shortlist"
+      "fanops.source_tags_shortlist",
+      "fanops.tag_activity"
     ],
     "7": [
       "fanops.caption",
@@ -5251,17 +5286,17 @@
   ],
   "totals": {
     "G1_non_trivial_sccs": 0,
-    "G1_sccs_total": 196,
+    "G1_sccs_total": 197,
     "G1c_levels": 16,
     "G2_largest_scc_size": 40,
-    "G2_module_sccs_total": 109,
+    "G2_module_sccs_total": 110,
     "G2_non_trivial_sccs": 8,
-    "compile_edges_G1": 849,
-    "lazy_edges": 477,
+    "compile_edges_G1": 855,
+    "lazy_edges": 479,
     "lazy_edges_lateral": 49,
-    "lazy_edges_strictly_upward": 126,
-    "lazy_edges_to_equal_or_higher_level": 175,
-    "modules": 196,
+    "lazy_edges_strictly_upward": 128,
+    "lazy_edges_to_equal_or_higher_level": 177,
+    "modules": 197,
     "optional_edges": 0,
     "typing_only_edges": 9
   }

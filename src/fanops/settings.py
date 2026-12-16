@@ -194,6 +194,7 @@ class Settings(BaseSettings):
     META_GRAPH_TOKEN: Annotated[str | None, EnvVar(studio=True, dynamic=True)] = None
     META_IG_USER_ID: str | None = None
     META_GRAPH_URL: str = ""
+    YOUTUBE_API_KEY: str | None = None
     FANOPS_CORPUS_TARGET: int = 80
     FANOPS_HASHTAG_SCRAPE_TRY_CAP: int = 25
     FANOPS_HASHTAG_SCRAPE_COTAG_ENQUEUE: int = 40
@@ -265,7 +266,7 @@ class Settings(BaseSettings):
 
     @field_validator("ANTHROPIC_API_KEY", "POSTIZ_URL", "POSTIZ_API_KEY", "FANOPS_MEDIA_PUBLIC_BASE",
                      "R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET",
-                     "ZERNIO_API_KEY", "META_GRAPH_TOKEN", "META_IG_USER_ID",
+                     "ZERNIO_API_KEY", "META_GRAPH_TOKEN", "META_IG_USER_ID", "YOUTUBE_API_KEY",
                      "FANOPS_IG_SCRAPE_USER", "FANOPS_IG_SCRAPE_PASSWORD", "FANOPS_POSTIZ_COMPOSE_DIR",
                      "XDG_CACHE_HOME", "FANOPS_ROOT", "FANOPS_POSTIZ_ONDEMAND", "FANOPS_STUDIO_GENERATION",
                      mode="before")

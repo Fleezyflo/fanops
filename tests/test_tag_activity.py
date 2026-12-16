@@ -1,0 +1,314 @@
+# tests/test_tag_activity.py — per-platform recent activity (Unit: tag-activity-per-platform).
+"""A tag's recent activity is the platform's own number, measured per platform. A failure leaves the tag
+UNMEASURED (value None + a typed reason), never zero. No network: every request goes through `_Session`,
+whose payloads copy the shapes TikTok returned on 2026-12-16 (tag page shell, challenge-detail for
+#hiphop, statusCode 10205 for a name that does not exist)."""
+from __future__ import annotations
+import json
+from datetime import datetime, timedelta, timezone
+
+import pytest
+import requests
+
+import fanops.tag_activity as ta
+from fanops.config import Config
+from fanops.tag_activity import (Activity, candidate_tags, load_activity, measure_activity_if_due,
+                                 recent_activity)
+from fanops.timeutil import iso_z
+
+T0 = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+KEY = "test-youtube-key-not-real"
+
+
+@pytest.fixture(autouse=True)
+def _no_pacing(monkeypatch):
+    monkeypatch.setattr(ta, "_sleep", lambda s: None)
+
+
+class _Resp:
+    def __init__(self, status=200, body=None, raw=None):
+        self.status_code = status
+        self._body = body
+        self._raw = raw
+
+    def json(self):
+        if self._raw is not None:
+            return json.loads(self._raw)            # "" -> ValueError, like an empty requests body
+        return self._body
+
+
+class _Session:
+    """The network boundary. Routes by URL and records every call; `tiktok` / `youtube` map a tag name to a
+    _Resp or an exception to raise."""
+    def __init__(self, *, tiktok=None, youtube=None, page=None):
+        self.calls: list[dict] = []
+        self.tiktok = tiktok or (lambda name: _tt_ok())
+        self.youtube = youtube or (lambda q: _yt_ok(12))
+        self.page = page or (lambda: _Resp(200, raw="<html></html>"))
+
+    def get(self, url, params=None, headers=None, timeout=None):
+        self.calls.append({"url": url, "params": dict(params or {}), "headers": dict(headers or {})})
+        if "/api/challenge/detail/" in url:
+            out = self.tiktok(params["challengeName"])
+        elif "googleapis.com" in url:
+            out = self.youtube(params["q"])
+        elif "/tag/" in url:
+            out = self.page()
+        else:
+            raise AssertionError(f"unexpected url {url}")
+        if isinstance(out, BaseException):
+            raise out
+        return out
+
+    def hosts(self, needle):
+        return [c for c in self.calls if needle in c["url"]]
+
+
+def _tt_ok(videos="16072948", views="230666496005"):
+    """Observed #hiphop shape: the legacy `stats` block zeroes videoCount; `statsV2` carries exact strings."""
+    legacy = {"videoCount": 0, "viewCount": 230700000000}
+    return _Resp(200, {"challengeInfo": {"challenge": {"id": "5231", "title": "hiphop", "stats": legacy},
+                                         "challengeAnnouncement": {"body": "", "title": ""},
+                                         "stats": legacy, "statsV2": {"videoCount": videos, "viewCount": views}},
+                       "extra": {"fatal_item_ids": []}, "statusCode": 0, "status_code": 0, "status_msg": ""})
+
+
+_TT_ABSENT = _Resp(200, {"extra": {"fatal_item_ids": []}, "statusCode": 10205, "status_code": 0, "status_msg": ""})
+
+
+def _yt_ok(n):
+    return _Resp(200, {"kind": "youtube#searchListResponse", "pageInfo": {"totalResults": n, "resultsPerPage": 1},
+                       "items": []})
+
+
+def _yt_err(status, word):
+    return _Resp(status, {"error": {"code": status, "message": "x", "errors": [{"reason": word, "domain": "youtube"}]}})
+
+
+def _sidecar(cfg, rows: dict):
+    p = cfg.control / "source_tag_locks.json"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(rows))
+
+
+def _catalog(names):
+    return {"pile": list(names), "lock": [], "catalog": list(names), "catalog_at": "2026-12-01T00:00:00Z"}
+
+
+def _logs(cfg):
+    return [json.loads(ln) for ln in cfg.log_path.read_text().splitlines()] if cfg.log_path.exists() else []
+
+
+# ── Instagram (the carried-max negative control lives in test_fanops_hashtags.py) ─────────────────────────
+def test_instagram_unmeasured_reasons_are_typed():
+    fresh, old = iso_z(T0 - timedelta(days=1)), iso_z(T0 - timedelta(days=8))
+    ms = {"#stale": {"graph_id": "1", "measured_at": old, "current_top_reel_play_max_7d": 5.0,
+                     "current_top_reel_play_max_7d_at": old},
+          "#undated": {"graph_id": "2", "measured_at": fresh, "current_top_reel_play_max_7d": 5.0},
+          "#noreel": {"graph_id": "3", "measured_at": fresh, "play_count": 40.0}}
+    def read(t):
+        return recent_activity("instagram", t, store={}, measurements=ms, now=T0)
+    assert read("#never") == Activity(None, "never_measured", None)
+    assert read("#stale").reason == "stale"
+    assert read("#undated").reason == "undated"
+    assert read("#noreel").reason == "no_recent_reel"                    # Instagram never yields 0.0
+
+
+# ── TikTok ────────────────────────────────────────────────────────────────────────────────────────────────
+def test_tiktok_reads_statsv2_never_the_zeroed_legacy_stats():
+    assert ta._tiktok_observe(_Session(), "#hiphop") == {"videos": 16072948.0, "views": 230666496005.0}
+
+
+def test_tiktok_unknown_tag_is_a_measured_absence(tmp_path):
+    cfg = Config(root=tmp_path)
+    _sidecar(cfg, {"src_1": _catalog(["#qzxvkplmwtrhjn"])})
+    measure_activity_if_due(cfg, session=_Session(tiktok=lambda n: _TT_ABSENT), now=T0)
+    store = load_activity(cfg)
+    assert store["tiktok"]["#qzxvkplmwtrhjn"]["absent"] is True
+    assert recent_activity("tiktok", "#qzxvkplmwtrhjn", store=store, measurements={}, now=T0) == \
+        Activity(0.0, None, iso_z(T0))
+
+
+def test_tiktok_activity_is_net_new_videos_between_two_observations():
+    def at(d):
+        return iso_z(T0 - timedelta(days=d))
+    store = {"tiktok": {
+        "#one": {"measured_at": at(1), "videos": 100.0, "views": 1.0},
+        "#grew": {"measured_at": at(1), "videos": 130.0, "views": 9.0,
+                  "prev": {"measured_at": at(8), "videos": 100.0, "views": 1.0}},
+        "#wide": {"measured_at": at(1), "videos": 130.0, "views": 9.0,
+                  "prev": {"measured_at": at(16), "videos": 100.0, "views": 1.0}},
+        "#shrank": {"measured_at": at(1), "videos": 90.0, "views": 9.0,
+                    "prev": {"measured_at": at(8), "videos": 100.0, "views": 1.0}},
+        "#old": {"measured_at": at(8), "videos": 130.0, "views": 9.0,
+                 "prev": {"measured_at": at(15), "videos": 100.0, "views": 1.0}}}}
+    def read(t):
+        return recent_activity("tiktok", t, store=store, measurements={}, now=T0)
+    assert read("#one").reason == "no_baseline"
+    assert read("#grew") == Activity(30.0, None, at(1))
+    assert read("#wide").reason == "no_baseline"                         # pair more than 14 days apart
+    assert read("#shrank") == Activity(0.0, None, at(1))                 # no net growth is TikTok's own count
+    assert read("#old").reason == "stale"
+
+
+def test_tiktok_remeasure_inside_7_days_keeps_the_baseline(tmp_path):
+    cfg = Config(root=tmp_path)
+    assert ta._record(cfg, "tiktok", "#t", {"videos": 100.0, "views": 1.0}, T0) is True
+    assert ta._record(cfg, "tiktok", "#t", {"videos": 101.0, "views": 2.0}, T0 + timedelta(hours=1)) is False
+    assert load_activity(cfg)["tiktok"]["#t"] == {"measured_at": iso_z(T0), "videos": 100.0, "views": 1.0}
+    t7 = T0 + timedelta(days=7)
+    assert ta._record(cfg, "tiktok", "#t", {"videos": 140.0, "views": 9.0}, t7) is True
+    rec = load_activity(cfg)["tiktok"]["#t"]
+    assert rec["prev"] == {"measured_at": iso_z(T0), "videos": 100.0, "views": 1.0}
+    assert recent_activity("tiktok", "#t", store=load_activity(cfg), measurements={}, now=t7).value == 40.0
+
+
+def test_unattended_tick_measures_at_most_per_tick_due_tags(tmp_path):
+    cfg = Config(root=tmp_path)
+    names = [f"#tag{i}" for i in range(6)]
+    _sidecar(cfg, {"src_1": _catalog(names)})
+    sess = _Session()
+    out = measure_activity_if_due(cfg, session=sess, now=T0)
+    assert out["tiktok"] == {"measured": ta._PER_TICK, "due": 6, "stopped": None}
+    assert len(sess.hosts("/tag/")) == 1                                 # one anonymous cookie bootstrap
+    assert set(load_activity(cfg)["tiktok"]) == set(names[:ta._PER_TICK])
+
+
+# ── YouTube ───────────────────────────────────────────────────────────────────────────────────────────────
+def test_youtube_key_rides_the_header_only(tmp_path, monkeypatch):
+    monkeypatch.setenv("YOUTUBE_API_KEY", KEY)
+    cfg = Config(root=tmp_path)
+    _sidecar(cfg, {"src_1": _catalog(["#torylanez"])})
+    sess = _Session()
+    measure_activity_if_due(cfg, session=sess, now=T0)
+    (call,) = sess.hosts("googleapis.com")
+    assert call["headers"]["x-goog-api-key"] == KEY
+    assert KEY not in call["url"] and KEY not in json.dumps(call["params"])
+    assert call["params"] == {"part": "snippet", "type": "video", "videoDuration": "short", "maxResults": "1",
+                              "publishedAfter": "2026-11-24T12:00:00Z", "q": "#torylanez"}
+    assert recent_activity("youtube", "#torylanez", store=load_activity(cfg), measurements={}, now=T0) == \
+        Activity(12.0, None, iso_z(T0))
+
+
+def test_youtube_zero_results_is_a_measured_zero(tmp_path, monkeypatch):
+    monkeypatch.setenv("YOUTUBE_API_KEY", KEY)
+    cfg = Config(root=tmp_path)
+    _sidecar(cfg, {"src_1": _catalog(["#quiet"])})
+    measure_activity_if_due(cfg, session=_Session(youtube=lambda q: _yt_ok(0)), now=T0)
+    assert recent_activity("youtube", "#quiet", store=load_activity(cfg), measurements={}, now=T0).value == 0.0
+
+
+def test_missing_key_makes_no_youtube_call(tmp_path):
+    cfg = Config(root=tmp_path)
+    _sidecar(cfg, {"src_1": _catalog(["#torylanez"])})
+    sess = _Session()
+    out = measure_activity_if_due(cfg, session=sess, now=T0)
+    assert out["youtube"] == {"measured": 0, "due": 1, "stopped": "key_missing"}
+    assert sess.hosts("googleapis.com") == []
+    assert any(r["outcome"] == "unmeasured" and r.get("reason") == "key_missing" for r in _logs(cfg))
+    assert recent_activity("youtube", "#torylanez", store=load_activity(cfg), measurements={}, now=T0).value is None
+
+
+def test_quota_exhausted_mid_pass_keeps_what_was_measured(tmp_path, monkeypatch):
+    monkeypatch.setenv("YOUTUBE_API_KEY", KEY)
+    cfg = Config(root=tmp_path)
+    _sidecar(cfg, {"src_1": _catalog(["#a", "#b", "#c"])})
+    replies = iter([_yt_ok(5), _yt_err(403, "quotaExceeded")])
+    out = measure_activity_if_due(cfg, session=_Session(youtube=lambda q: next(replies)), now=T0)
+    assert out["youtube"] == {"measured": 1, "due": 3, "stopped": "quota_exhausted"}
+    store = load_activity(cfg)
+    assert set(store["youtube"]) == {"#a"}
+    for t in ("#b", "#c"):
+        assert recent_activity("youtube", t, store=store, measurements={}, now=T0) == \
+            Activity(None, "quota_exhausted", None)
+
+
+_FAILS = [
+    ("tiktok", {"tiktok": lambda n: _Resp(200, raw="")}, "blocked"),          # TikTok's refusal: an empty 200
+    ("tiktok", {"tiktok": lambda n: _Resp(403, raw="")}, "blocked"),
+    ("tiktok", {"page": lambda: _Resp(403, raw="")}, "blocked"),
+    ("tiktok", {"tiktok": lambda n: _Resp(503, raw="")}, "unreachable"),
+    ("tiktok", {"tiktok": lambda n: requests.ConnectionError("reset")}, "unreachable"),
+    ("tiktok", {"tiktok": lambda n: _Resp(200, {"statusCode": 10101})}, "refused"),
+    ("tiktok", {"tiktok": lambda n: _Resp(200, {"statusCode": 0, "challengeInfo": {}})}, "shape"),
+    ("tiktok", {"tiktok": lambda n: _tt_ok(videos="0", views="5")}, "shape"),  # the zeroed-counter pattern
+    ("youtube", {"youtube": lambda q: _yt_err(403, "quotaExceeded")}, "quota_exhausted"),
+    ("youtube", {"youtube": lambda q: _yt_err(403, "rateLimitExceeded")}, "rate_limited"),
+    ("youtube", {"youtube": lambda q: _yt_err(400, "keyInvalid")}, "refused"),
+    ("youtube", {"youtube": lambda q: _Resp(500, raw="")}, "unreachable"),
+    ("youtube", {"youtube": lambda q: requests.Timeout("slow")}, "unreachable"),
+    ("youtube", {"youtube": lambda q: _Resp(200, {"items": []})}, "shape"),
+]
+
+
+@pytest.mark.parametrize("plat,fakes,why", _FAILS)
+def test_every_failure_leaves_the_tag_unmeasured_and_holds_the_platform(tmp_path, monkeypatch, plat, fakes, why):
+    monkeypatch.setenv("YOUTUBE_API_KEY", KEY)
+    cfg = Config(root=tmp_path)
+    _sidecar(cfg, {"src_1": _catalog(["#torylanez"])})
+    sess = _Session(**fakes)
+    out = measure_activity_if_due(cfg, session=sess, now=T0)
+    assert out[plat]["stopped"] == why
+    store = load_activity(cfg)
+    assert "#torylanez" not in store.get(plat, {})                       # nothing written: never a zero
+    assert store["holds"][plat] == {"until": iso_z(T0 + timedelta(hours=12)), "reason": why}
+    assert recent_activity(plat, "#torylanez", store=store, measurements={}, now=T0) == Activity(None, why, None)
+    assert any(r["outcome"] == "unmeasured" and r.get("reason") == why and r["level"] == "error" for r in _logs(cfg))
+    host = "tiktok.com" if plat == "tiktok" else "googleapis.com"
+    before = len(sess.hosts(host))
+    measure_activity_if_due(cfg, session=sess, now=T0 + timedelta(hours=1))
+    assert len(sess.hosts(host)) == before                               # held: no request for 12 hours
+    assert any(r["outcome"] == "held" and r.get("reason") == why for r in _logs(cfg))
+
+
+def test_api_key_never_reaches_the_log_or_the_store(tmp_path, monkeypatch):
+    monkeypatch.setenv("YOUTUBE_API_KEY", KEY)
+    cfg = Config(root=tmp_path)
+    _sidecar(cfg, {"src_1": _catalog(["#torylanez"])})
+    leak = requests.ConnectionError(f"Max retries exceeded with url: /youtube/v3/search?key={KEY}")
+    measure_activity_if_due(cfg, session=_Session(youtube=lambda q: leak), now=T0)
+    assert KEY not in cfg.log_path.read_text()
+    assert KEY not in ta.activity_path(cfg).read_text()
+
+
+# ── Universe, wiring, verb ────────────────────────────────────────────────────────────────────────────────
+def test_candidates_are_catalog_names_without_artist_tags(tmp_path):
+    cfg = Config(root=tmp_path)
+    _sidecar(cfg, {"src_b": _catalog(["#torylanez", "#mohflow", "#hiphop"]),
+                   "src_a": _catalog(["#hiphop", "#arabicrap"]),
+                   "src_c": {"pile": ["#thecurtainisfacing"], "lock": ["#thecurtainisfacing"],
+                             "researched_at": "2026-08-18T21:37:07Z"}})       # legacy slogan lock: no catalog_at
+    assert candidate_tags(cfg) == ["#hiphop", "#arabicrap", "#torylanez"]
+
+
+def test_torn_store_is_logged_and_never_overwritten(tmp_path):
+    cfg = Config(root=tmp_path)
+    _sidecar(cfg, {"src_1": _catalog(["#torylanez"])})
+    ta.activity_path(cfg).write_text("{torn")
+    out = measure_activity_if_due(cfg, session=_Session(), now=T0)
+    assert out == {"error": "ControlFileError"}
+    assert ta.activity_path(cfg).read_text() == "{torn"
+    assert any(r["outcome"] == "error" and r.get("err") == "ControlFileError" for r in _logs(cfg))
+
+
+def test_run_pass_measures_tag_activity(tmp_path, monkeypatch):
+    from fanops.cli import _cmd_run_pass
+    monkeypatch.chdir(tmp_path)
+    cfg = Config(root=tmp_path)
+    _sidecar(cfg, {"src_1": _catalog(["#torylanez"])})
+    sess = _Session()
+    monkeypatch.setattr(ta, "_new_session", lambda: sess)
+    _cmd_run_pass(cfg, "2026-12-01T12:00:00Z")
+    assert "#torylanez" in load_activity(cfg)["tiktok"]
+    assert any(r["stage"] == "tag_activity" and r.get("reason") == "key_missing" for r in _logs(cfg))
+
+
+def test_activity_verb_measures_every_due_tag(tmp_path, monkeypatch):
+    from fanops.cli import main
+    monkeypatch.setenv("FANOPS_ROOT", str(tmp_path))
+    cfg = Config(root=tmp_path)
+    names = [f"#tag{i}" for i in range(ta._PER_TICK + 2)]
+    _sidecar(cfg, {"src_1": _catalog(names)})
+    monkeypatch.setattr(ta, "_new_session", lambda: _Session())
+    assert main(["hashtags", "activity"]) == 0
+    assert set(load_activity(cfg)["tiktok"]) == set(names)

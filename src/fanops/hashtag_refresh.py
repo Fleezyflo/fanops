@@ -498,11 +498,16 @@ def _refresh_pass(cfg: Config, *, scrape_client=None, now=None, known_names=None
                     fv = _num(metrics.get(fk))
                     if fv is not None:
                         rec[fk] = fv
-                if "current_top_reel_play_max_7d" not in rec:
+                if "current_top_reel_play_max_7d" in rec:
+                    rec["current_top_reel_play_max_7d_at"] = stamp
+                else:
                     for fk in ("current_top_reel_play_max_7d", "top_reel_sample_n"):
                         fv = _num(prev.get(fk))
                         if fv is not None:
                             rec[fk] = fv
+                    at = prev.get("current_top_reel_play_max_7d_at")
+                    if "current_top_reel_play_max_7d" in rec and isinstance(at, str) and at:
+                        rec["current_top_reel_play_max_7d_at"] = at   # carried value keeps its own time
                 vol = _num(media_count)
                 if vol is not None:
                     rec["media_count"] = vol; rec["media_count_at"] = stamp

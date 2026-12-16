@@ -69,6 +69,26 @@ recovery: `hashtag_refresh.cmd_hashtags_scrape_login` (instagrapi password login
 auth-death freeze per user). Live `hashtag_refresh.refresh_store()` without an injected client aborts
 `safari_only` — Layer A instagrapi harvest requires an authenticated client.
 
+## Tick — per-platform recent activity (`tag_activity`)
+
+`cli._cmd_run_pass` → `tag_activity.measure_activity_if_due` (own try/except; never
+raises). Manual: `fanops hashtags activity` (`cmd_hashtags_activity`, every due tag).
+
+- Candidates: the `catalog` of every sidecar row with `catalog_at`, minus the
+  artist-name tags (`candidate_tags`). Legacy slogan rows carry no `catalog_at`.
+- Store: `00_control/tag_activity.json`, keyed platform → tag, with `measured_at`.
+  A tag is due when unmeasured or its record is 7 days old.
+- Read: `recent_activity(platform, tag, ...)` → `Activity(value, reason,
+  measured_at)`. `value=None` is unmeasured with a typed reason — never zero.
+  - instagram: `current_top_reel_play_max_7d`, only while its own
+    `current_top_reel_play_max_7d_at` is under 7 days old (`hashtags.json`).
+  - youtube: `search.list` `pageInfo.totalResults` (short videos, published in
+    the last 7 days, `q=#tag`); key in the `x-goog-api-key` header only.
+  - tiktok: net new videos between two observations of the anonymous
+    challenge-detail `statsV2.videoCount` (undocumented endpoint).
+- Any platform-wide failure writes nothing, logs `unmeasured` with a typed
+  reason, and holds that platform 12 h. No local quota meter.
+
 ## Ship — `hashtags.ship_from_lock`
 
 Called from `caption` (ingest + compose helpers):
@@ -118,6 +138,7 @@ Public imports stay on `fanops_hashtags` (thin facade); implementation:
 | remesure orchestration + CLI refresh/scrape-login | `src/fanops/hashtag_refresh.py` |
 | cooldown, budget, freeze, peer selection | `src/fanops/hashtag_scrape_policy.py` |
 | facade re-exports + `cmd_hashtags_discover` | `src/fanops/fanops_hashtags.py` |
+| per-platform recent activity (TikTok, YouTube; reads Instagram's) | `src/fanops/tag_activity.py` |
 | run-loop tick wiring | `src/fanops/cli.py` (`_cmd_run_pass`) |
 | Layer B observatory derivation | `src/fanops/persona_research.py` |
 | scrape session envelope + Safari window bootstrap | `src/fanops/ig_hashtag_scrape.py` |
@@ -131,6 +152,8 @@ Public imports stay on `fanops_hashtags` (thin facade); implementation:
 - Sidecar: `00_control/source_tag_locks.json`.
 - Measurement cache: `00_control/hashtags.json` (remesure writes; not the
   caption membership set).
+- Per-platform activity: `00_control/tag_activity.json`; `YOUTUBE_API_KEY`
+  (absent → YouTube tags unmeasured, `key_missing`).
 - `FANOPS_CORPUS_TARGET` — Layer B observatory ceiling only.
 - `locks_pending` (`source_tags_sidecar`) — when any native source lock lacks
   `researched_at`, tick remesure defers (`refresh_store_if_due` → `locks_pending`).

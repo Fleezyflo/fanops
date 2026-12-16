@@ -486,6 +486,12 @@
       ],
       "reader_count": 1
     },
+    "YOUTUBE_API_KEY": {
+      "read_at": [
+        "fanops.tag_activity:351"
+      ],
+      "reader_count": 1
+    },
     "ZERNIO_API_KEY": {
       "read_at": [
         "fanops.config:493"
@@ -515,7 +521,7 @@
     "src/fanops/**/*.py"
   ],
   "totals": {
-    "env_vars_read": 82,
+    "env_vars_read": 83,
     "env_write_sites": 1
   }
 }

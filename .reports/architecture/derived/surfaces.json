@@ -2,6 +2,11 @@
   "$schema": "fanops-arch/derived/surfaces",
   "cli_verb_sites": [
     {
+      "line": 206,
+      "module": "fanops.cli_parser",
+      "verb": "activity"
+    },
+    {
       "line": 78,
       "module": "fanops.cli_parser",
       "verb": "adjust"
@@ -32,12 +37,12 @@
       "verb": "auth"
     },
     {
-      "line": 223,
+      "line": 228,
       "module": "fanops.cli_parser",
       "verb": "autopilot"
     },
     {
-      "line": 238,
+      "line": 243,
       "module": "fanops.cli_parser",
       "verb": "baseline"
     },
@@ -47,12 +52,12 @@
       "verb": "bulk-send-to-review"
     },
     {
-      "line": 227,
+      "line": 232,
       "module": "fanops.cli_parser",
       "verb": "canary"
     },
     {
-      "line": 236,
+      "line": 241,
       "module": "fanops.cli_parser",
       "verb": "cancel"
     },
@@ -62,7 +67,7 @@
       "verb": "census-retired"
     },
     {
-      "line": 239,
+      "line": 244,
       "module": "fanops.cli_parser",
       "verb": "compare"
     },
@@ -82,7 +87,7 @@
       "verb": "cutover"
     },
     {
-      "line": 215,
+      "line": 220,
       "module": "fanops.cli_parser",
       "verb": "daemon"
     },
@@ -92,7 +97,7 @@
       "verb": "digest"
     },
     {
-      "line": 235,
+      "line": 240,
       "module": "fanops.cli_parser",
       "verb": "discard"
     },
@@ -107,12 +112,12 @@
       "verb": "discover"
     },
     {
-      "line": 208,
+      "line": 213,
       "module": "fanops.cli_parser",
       "verb": "docs"
     },
     {
-      "line": 211,
+      "line": 216,
       "module": "fanops.cli_parser",
       "verb": "docs"
     },
@@ -127,7 +132,7 @@
       "verb": "doctor"
     },
     {
-      "line": 220,
+      "line": 225,
       "module": "fanops.cli_parser",
       "verb": "ensure"
     },
@@ -157,7 +162,7 @@
       "verb": "init"
     },
     {
-      "line": 217,
+      "line": 222,
       "module": "fanops.cli_parser",
       "verb": "install"
     },
@@ -172,7 +177,7 @@
       "verb": "learn"
     },
     {
-      "line": 206,
+      "line": 211,
       "module": "fanops.cli_parser",
       "verb": "lever"
     },
@@ -182,7 +187,7 @@
       "verb": "lift"
     },
     {
-      "line": 222,
+      "line": 227,
       "module": "fanops.cli_parser",
       "verb": "logs"
     },
@@ -227,7 +232,7 @@
       "verb": "posts"
     },
     {
-      "line": 229,
+      "line": 234,
       "module": "fanops.cli_parser",
       "verb": "prepare"
     },
@@ -312,7 +317,7 @@
       "verb": "retry-source"
     },
     {
-      "line": 212,
+      "line": 217,
       "module": "fanops.cli_parser",
       "verb": "run"
     },
@@ -327,12 +332,12 @@
       "verb": "status"
     },
     {
-      "line": 219,
+      "line": 224,
       "module": "fanops.cli_parser",
       "verb": "status"
     },
     {
-      "line": 221,
+      "line": 226,
       "module": "fanops.cli_parser",
       "verb": "stop"
     },
@@ -347,7 +352,7 @@
       "verb": "tail"
     },
     {
-      "line": 209,
+      "line": 214,
       "module": "fanops.cli_parser",
       "verb": "threshold"
     },
@@ -362,7 +367,7 @@
       "verb": "unhold"
     },
     {
-      "line": 225,
+      "line": 230,
       "module": "fanops.cli_parser",
       "verb": "up"
     },
@@ -378,6 +383,7 @@
     }
   ],
   "cli_verbs": [
+    "activity",
     "adjust",
     "advance",
     "amplify-variants",
@@ -2094,8 +2100,8 @@
     "src/fanops/**/*.py"
   ],
   "totals": {
-    "cli_add_parser_sites": 75,
-    "cli_verbs_unique": 70,
+    "cli_add_parser_sites": 76,
+    "cli_verbs_unique": 71,
     "route_endpoints": 148,
     "route_endpoints_mutating": 106,
     "route_unique_paths": 147
