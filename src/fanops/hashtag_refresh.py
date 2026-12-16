@@ -1,17 +1,18 @@
 # src/fanops/hashtag_refresh.py
 """Hashtag measurement cache refresh/remesure orchestration (00_control/hashtags.json).
 
-Live tick: `refresh_store_if_due` remeasures sidecar pile ∪ lock via instagrapi envelope
-(`open_client`). Operator
-`cmd_hashtags_refresh` runs the same remesure path. Layer A discovery harvest lives in
-`refresh_store` / `_refresh_pass` when `known_names` is None."""
+Live tick: `refresh_store_if_due` remeasures the Instagram names unsent posts can ship
+(`tag_line.demand`), most-demanded first and before they go stale, then the other sidecar pile ∪ lock
+names, via instagrapi envelope (`open_client`). `reserve_seat_for_demand` gives a due demanded name the
+tick's Safari slot ahead of the lock walk. Operator `cmd_hashtags_refresh` runs the same remesure path.
+Layer A discovery harvest lives in `refresh_store` / `_refresh_pass` when `known_names` is None."""
 from __future__ import annotations
 import os
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from fanops.config import Config
 from fanops.log import get_logger
-from fanops.hashtags import (RECORD_NUM_FIELDS, _norm, _metric, _num,
+from fanops.hashtags import (RECORD_NUM_FIELDS, _norm, _metric, _num, _scrape_number,
                              load_measurements, ranked_tags)
 from fanops.controlio import write_json_atomic
 from fanops.hashtag_scrape_policy import (
@@ -40,6 +41,7 @@ _COMPLETE_KEY = "last_complete_pass"   # sibling of tag records; gates the 12h t
 _REFRESH_CADENCE_S = 12 * 60 * 60   # the tick's refresh window, and the yardstick an outage is measured in
 _EXACT_NAME_QUOTA = 30              # remesure at most this many unique sidecar names / window (HV1-PR4)
 _EXACT_NAME_WINDOW_DAYS = 7
+_DEMAND_SEAT = "demand"             # the tick's Safari slot, reserved at tick start for demanded names
 # A torn cooldown file makes every policy read raise ControlFileError: no peer scrapes and no ladder clears it.
 _COOLDOWN_UNREADABLE_REMEDY = ("repair 00_control/" + _COOLDOWN_NAME + " to a JSON object (only the account records "
                                "you restore survive) or delete it (every scrape account's auth hold, backoff and "
@@ -255,32 +257,50 @@ def _sidecar_tick_names(cfg: Config) -> list[str]:
     return out
 
 
-def _quota_sidecar_names(names: list[str], cache: dict, now: datetime, *,
+def _quota_sidecar_names(names: list[str], cache: dict, now: datetime, *, demand: dict[str, int],
                          limit: int = _EXACT_NAME_QUOTA,
                          window_days: int = _EXACT_NAME_WINDOW_DAYS) -> list[str]:
-    """Names still allowed under the exact-name quota (≤limit unique / window). Oldest first."""
-    cutoff = now - timedelta(days=window_days)
-    recent = 0
-    rest: list[str] = []
-    for n in names:
-        rec = cache.get(n)
-        at = rec.get("measured_at") if isinstance(rec, dict) else None
-        ts = None
-        if isinstance(at, str) and at:
-            try:
-                ts = datetime.fromisoformat(at)
-            except ValueError:
-                ts = None
-        if ts is not None:
-            if ts.tzinfo is None:
-                ts = ts.replace(tzinfo=timezone.utc)
-            if ts >= cutoff:
-                recent += 1
-                continue
-        rest.append(n)
-    slots = max(0, int(limit) - recent)
-    rest.sort(key=lambda t: _staleness_sort_key(t, cache))
-    return rest[:slots]
+    """The names to remesure now, inside the exact-name quota: at most `limit` unique names measured per
+    `window_days` (a name counts once however often it is measured).
+
+    `demand` (tag -> unsent Instagram posts that can ship it) comes first, most posts first. The top `limit`
+    demanded names are kept fresh: one already counted in the window is measured again once it is
+    `tag_activity.MAX_AGE` less two cadences old, before `recent_activity` calls it stale, and takes no slot.
+    A name outside the window takes a free slot: demanded names by rank, then the other sidecar names,
+    oldest first."""
+    from fanops.tag_activity import MAX_AGE
+    window = now - timedelta(days=window_days)
+    counted = {n for n in {*names, *demand} if not _measured_due(cache.get(n), window)}
+    ranked = sorted(demand, key=lambda t: (-demand[t], t))
+    stale_by = now - (MAX_AGE - timedelta(seconds=2 * _REFRESH_CADENCE_S))
+    again = [t for t in ranked[:limit] if t in counted and _measured_due(cache.get(t), stale_by)]
+    rest = sorted((n for n in names if n not in counted and n not in demand),
+                  key=lambda t: _staleness_sort_key(t, cache))
+    slots = max(0, int(limit) - len(counted))
+    return again + ([t for t in ranked if t not in counted] + rest)[:slots]
+
+
+def _tick_visit(cfg: Config, now: datetime, names: list[str]) -> tuple[list[str], list[str]]:
+    """(visit, seat). `visit`: the names this pass remesures (`_quota_sidecar_names`, Instagram demand
+    first). `seat`: the part of it that may take the tick's Safari slot ahead of the lock walk —
+    demanded names Instagram has already answered with a number (a hashtags.json record or the lock
+    walk's stored meter: `_scrape_number`, the lock walk's own test). A name the lock walk found
+    Instagram does not have (`exact_miss`) and that nothing ever measured is neither demanded nor
+    visited: it never gets a record, so it would be due, and first, on every pass."""
+    from fanops.ledger import Ledger
+    from fanops.source_tags_sidecar import _union_lock_meters, load_source_tag_locks
+    from fanops.tag_line import demand
+    table = load_source_tag_locks(cfg)
+    cache = load_measurements(cfg)
+    meters = dict(cache)
+    _union_lock_meters(table, meters)
+    answered = {t for t, r in meters.items() if _scrape_number(r) is not None}
+    missing = {_norm(t) for row in table.values() if isinstance(row, dict)
+               for t in (row["exact_miss"] if isinstance(row.get("exact_miss"), list) else [])
+               if isinstance(t, str)} - answered
+    want = {t: n for t, n in demand(cfg, Ledger.load(cfg), "instagram", locks=table).items() if t not in missing}
+    visit = _quota_sidecar_names([n for n in names if n not in missing], cache, now, demand=want)
+    return visit, [t for t in visit if t in want and t in answered]
 
 
 def refresh_store(cfg: Config, *, scrape_client=None, now=None) -> dict:
@@ -298,11 +318,13 @@ def refresh_store(cfg: Config, *, scrape_client=None, now=None) -> dict:
         return _refresh_pass(cfg, scrape_client=scrape_client, now=now)
 
 
-def _refresh_pass(cfg: Config, *, scrape_client=None, now=None, known_names=None) -> dict:
+def _refresh_pass(cfg: Config, *, scrape_client=None, now=None, known_names=None, tick=False) -> dict:
     """Run one measurement pass and rewrite the cache. Returns a summary dict.
 
     `known_names` is the HV1-PR4 tick remesure path: measure exactly those names, no
     persona_terms / cotag harvest / Layer B. Default None is the manual Layer A pass.
+    `tick` (the run loop's remesure only): a pass that reached names, hit no platform stop and
+    recorded none still stamps `last_complete_pass`, so the same names are tried once per cadence.
 
     Order of work (MOL-855 due tiers — NOT every cached tag every pass):
       1. unmeasured anchors (niche roots never measured)
@@ -339,7 +361,8 @@ def _refresh_pass(cfg: Config, *, scrape_client=None, now=None, known_names=None
     `persona_research.refresh_corpora_if_due` gates on, so the next tick derives from it.
 
     ABORTS without writing when personas.json is CORRUPT, or when scrape cannot open (`no_scrape`).
-    `last_complete_pass` advances ONLY when the due queue was finished (throttled is False).
+    `last_complete_pass` advances ONLY when the due queue was finished (throttled is False), or on a
+    `tick` pass that recorded none (above).
 
     Every platform failure that means "stop touching this account" arms that account's cooldown via
     `_freeze_for` + `_persist_cooldown` (HT3/MOL-858): auth death → indefinite hold; else the
@@ -657,7 +680,11 @@ def _refresh_pass(cfg: Config, *, scrape_client=None, now=None, known_names=None
     cutoff = now - timedelta(days=_MAX_AGE_DAYS)
     fresh = _records_for_write(cache, anchor_set=_persist_anchors(), cutoff=cutoff)
     tag_mutated = fresh != pre_write
-    if measured == 0 and not tag_mutated and tried > 0:
+    # Tick only: names were reached, the platform did not stop us, and none answered with a number. The
+    # same names would answer the same way next tick, so the pass closes the cadence: one try per 12h,
+    # not one per tick holding the Safari slot. Every other pass keeps MOL-912's no-stamp, no-write rule.
+    unanswered = tick and measured == 0 and tried > 0 and not platform_stop
+    if measured == 0 and not tag_mutated and tried > 0 and not unanswered:
         # platform_stop → aborted = _freeze_for reason word; else honest zero-measured (MOL-912).
         # tried==0 (empty due queue) falls through so last_complete_pass can advance.
         if platform_stop:
@@ -675,7 +702,7 @@ def _refresh_pass(cfg: Config, *, scrape_client=None, now=None, known_names=None
         if cooldown is not None:
             out["cooldown_until"] = cooldown.get("until"); out["cooldown_streak"] = cooldown.get("streak")
         return out
-    if not throttled:
+    if not throttled or unanswered:
         fresh[_COMPLETE_KEY] = stamp
     elif prev_complete:
         fresh[_COMPLETE_KEY] = prev_complete
@@ -691,29 +718,35 @@ def _refresh_pass(cfg: Config, *, scrape_client=None, now=None, known_names=None
 
 
 
-def _remesure_sidecar(cfg: Config, *, scrape_client=None, now=None, names: list[str]) -> dict:
+def _remesure_sidecar(cfg: Config, *, scrape_client=None, now=None, names: list[str], tick=False) -> dict:
     """Tick remesure: measure `names` only. Same lease as refresh_store. No Layer A discovery."""
     with _pass_lease(cfg) as held:
         if not held:
             get_logger(cfg)("hashtags", "-", "pass_busy", reason="another measurement pass holds the lease")
             return {"written": False, "aborted": "busy",
                     "reason": "another Layer A measurement pass holds 00_control/hashtags.lock"}
-        return _refresh_pass(cfg, scrape_client=scrape_client, now=now, known_names=names)
+        return _refresh_pass(cfg, scrape_client=scrape_client, now=now, known_names=names, tick=tick)
 
 
 def refresh_store_if_due(cfg: Config, *, max_age_s: int = _REFRESH_CADENCE_S, scrape_client=None,
                          now=None) -> dict:
-    """The constant-update hook the run loop calls each tick: remesure sidecar pile∪lock names
-    at most once per `max_age_s` (default 12h), gated on `last_complete_pass` inside the cache —
-    NOT file mtime. Queue is NEVER `persona_terms` (HV1-PR4). Empty sidecar is a clean no-op
-    (`refreshed: False`), not `discovery_skip_no_niche`. Exact-name quota ≤30 unique / 7 days.
+    """The constant-update hook the run loop calls each tick: remesure the names `_tick_visit` picks —
+    the Instagram names unsent posts can ship, most-demanded first and before they go stale, then the
+    other sidecar pile∪lock names — at most once per `max_age_s` (default 12h), gated on
+    `last_complete_pass` inside the cache — NOT file mtime. Queue is NEVER `persona_terms` (HV1-PR4).
+    Empty sidecar is a clean no-op (`refreshed: False`), not `discovery_skip_no_niche`. Exact-name
+    quota ≤30 unique / 7 days.
+
+    One Safari use per tick: it runs when the lock walk left the slot free, or when
+    `reserve_seat_for_demand` reserved it at tick start; a reserved tick measures only the demanded
+    names Instagram has already answered.
 
     Configured = FANOPS_IG_SCRAPE_USER listed. Password / Chrome dumps / envelope json do not
     count. Envelope authority is the opener (`open_client`), not this gate — probing on every
     on every tick would hit Instagram when the cache is still fresh. A torn cooldown file
     refuses the tick (`refreshed: False`, no scrape) and logs `scrape_outage` at error with the
-    file, the cause and `_COOLDOWN_UNREADABLE_REMEDY`. That read runs before `locks_pending`, so a
-    pending native lock cannot hide it. Any other error -> a reason, NEVER raises.
+    file, the cause and `_COOLDOWN_UNREADABLE_REMEDY`; it is the first read, so nothing can hide
+    it. Any other error -> a reason, NEVER raises.
     Instagram platform-stop cooldown (MOL-695) is checked BEFORE opening scrape — never sleeps.
     MOL-858: the gate is global only when EVERY scrape peer is frozen or day-budget-exhausted.
     A skip under a freeze that has outlived the cadence also emits `scrape_outage` at
@@ -747,23 +780,22 @@ def refresh_store_if_due(cfg: Config, *, max_age_s: int = _REFRESH_CADENCE_S, sc
                                     reason, "inspect 00_control/" + _COOLDOWN_NAME))
             return {"refreshed": False, "reason": "cooldown", "level": level, "cooldown_reason": reason,
                     "until": cool.get("until"), "streak": cool.get("streak")}
-        from fanops.ledger import Ledger
-        from fanops.source_tags_sidecar import locks_pending
-        if locks_pending(cfg, Ledger.load(cfg)):
-            return {"refreshed": False, "reason": "locks_pending"}
         names = _sidecar_tick_names(cfg)
         if not names:
             return {"refreshed": False}
         age = _complete_pass_age_s(cfg, now_dt)               # None = no readable stamp -> due
         if age is not None and age < max_age_s:
             return {"refreshed": False, "reason": "fresh"}
-        visit = _quota_sidecar_names(names, load_measurements(cfg), now_dt)
+        visit, seat = _tick_visit(cfg, now_dt, names)
+        held = safari_tick_slot_claimed()
+        if held == _DEMAND_SEAT:                              # the lock walk yielded this tick to demand
+            visit = seat
         if not visit:
             return {"refreshed": False, "reason": "quota"}
-        if safari_tick_slot_claimed():
+        if held not in (None, _DEMAND_SEAT):
             return {"refreshed": False, "reason": "safari_tick_slot"}
         mark_safari_tick_slot("remesure")
-        r = _remesure_sidecar(cfg, scrape_client=scrape_client, now=now_dt, names=visit)
+        r = _remesure_sidecar(cfg, scrape_client=scrape_client, now=now_dt, names=visit, tick=True)
         if not r.get("written"):                              # no_scrape/no_progress: preserve, report
             return {"refreshed": False, **r}
         return {"refreshed": True, **r}
@@ -772,8 +804,39 @@ def refresh_store_if_due(cfg: Config, *, max_age_s: int = _REFRESH_CADENCE_S, sc
         return {"refreshed": False, "reason": f"error: {str(exc)}"}
 
 
+def reserve_seat_for_demand(cfg: Config, *, now=None) -> bool:
+    """Tick start (`cli_run.cmd_run_pass`, before `advance`): when a demanded Instagram name is due inside
+    the quota, reserve this tick's Safari slot for the remesure, so the lock walk yields it — the lock
+    walk returns when the slot is taken. A due demanded name is a held post, and `tag_line` reads nothing
+    the walk's Safari visits make (the lock and its meters); naming needs no seat and still runs. The
+    remesure's own gates come first (scrape users listed, cooldown, the 12h cadence), so the slot is
+    reserved only on a tick the remesure will use it; with nothing demanded due, the lock walk goes
+    first. Only names Instagram has already answered may reserve (`_tick_visit`). Read-only but for the
+    slot; one log line when it reserves. A torn control file returns False: the remesure's own read
+    reports it."""
+    from fanops.errors import ControlFileError
+    from fanops.ig_hashtag_scrape import scrape_users
+    now = now or datetime.now(timezone.utc)
+    try:
+        if not scrape_users(cfg) or _read_active_cooldown(cfg, now) is not None:
+            return False
+        names = _sidecar_tick_names(cfg)
+        age = _complete_pass_age_s(cfg, now)
+        if not names or (age is not None and age < _REFRESH_CADENCE_S):
+            return False
+        seat = _tick_visit(cfg, now, names)[1]
+    except ControlFileError:
+        return False
+    if not seat:
+        return False
+    mark_safari_tick_slot(_DEMAND_SEAT)
+    get_logger(cfg)("hashtags", "-", "seat_to_demand", due=len(seat))
+    return True
+
+
 def cmd_hashtags_refresh(cfg: Config) -> int:
-    """`fanops hashtags refresh` — instagrapi remesure of sidecar pile∪lock names. No persona harvest.
+    """`fanops hashtags refresh` — instagrapi remesure of the names the tick would pick now
+    (`_tick_visit`: Instagram demand first, then sidecar pile∪lock names). No persona harvest.
 
     Without FANOPS_IG_SCRAPE_USER or with no sidecar names / quota exhausted, aborts loudly (exit 2)."""
     from fanops.ig_hashtag_scrape import scrape_users
@@ -789,7 +852,7 @@ def cmd_hashtags_refresh(cfg: Config) -> int:
                         detail=("populate source_tag_locks.json with pile or lock names first"))
         return 2
     now_dt = datetime.now(timezone.utc)
-    visit = _quota_sidecar_names(names, load_measurements(cfg), now_dt)
+    visit = _tick_visit(cfg, now_dt, names)[0]
     if not visit:
         get_logger(cfg)("hashtags", "-", "refresh_aborted", level="error",
                         aborted="quota", reason="exact-name quota exhausted for this window",

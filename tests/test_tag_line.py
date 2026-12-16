@@ -435,3 +435,53 @@ def test_a_held_post_is_never_read_as_a_failure(tmp_path, monkeypatch, mocker):
     assert poll.call_count == 0
     after = Ledger.load(cfg).posts["p1"]
     assert (after.state, after.error_reason, after.error_kind) == (held.state, held.error_reason, None)
+
+
+# ---- demand: what the Instagram remesure keeps fresh (Unit: ig-tag-freshness) ----
+
+def test_demand_counts_the_unsent_posts_on_one_platform(tmp_path):
+    from fanops.tag_line import demand
+    cfg = Config(root=tmp_path)
+    for pid, platform, state in (("p1", Platform.instagram, PostState.queued),
+                                 ("p2", Platform.instagram, PostState.awaiting_approval),
+                                 ("p3", Platform.instagram, PostState.rejected),
+                                 ("p4", Platform.tiktok, PostState.queued)):
+        led, post = _post(cfg, pid=pid, platform=platform, state=state)
+        name_tags(cfg, led, post, ["#arabrap"])
+    led = Ledger.load(cfg)
+    assert demand(cfg, led, "instagram") == {"#arabrap": 2}
+    assert demand(cfg, led, Platform.tiktok) == {"#arabrap": 1}
+
+
+def test_demand_counts_only_names_judged_for_this_catalog(tmp_path, monkeypatch):
+    """The names `tag_line` would rank: on the catalog, judged against this catalog, the artist's name removed."""
+    from fanops.tag_line import demand
+    monkeypatch.setenv("FANOPS_ARTIST_NAME", "Moh Flow")
+    cfg = Config(root=tmp_path)
+    led, p1 = _post(cfg, pid="p1")
+    name_tags(cfg, led, p1, ["#mohflow", "#arabrap"], named=["#mohflow", "#arabrap", "#offcatalog"])
+    led, p2 = _post(cfg, pid="p2")
+    name_tags(cfg, led, p2, ["#damascus"])
+    rel = cfg.control / "clip_tag_relevance.json"
+    table = json.loads(rel.read_text())
+    table["clip_p2"]["catalog_at"] = "2026-01-01T00:00:00Z"               # judged against an older catalog
+    rel.write_text(json.dumps(table))
+    assert demand(cfg, Ledger.load(cfg), "instagram") == {"#arabrap": 1}
+
+
+def test_demand_names_what_the_tag_line_ranks(tmp_path):
+    """Once every demanded name is active, each post's line is exactly the names it was counted for."""
+    from fanops.tag_line import demand, load_reads, tag_line
+    cfg = Config(root=tmp_path)
+    led, p1 = _post(cfg, pid="p1")
+    name_tags(cfg, led, p1, ["#a", "#b", "#c"])
+    led, p2 = _post(cfg, pid="p2")
+    name_tags(cfg, led, p2, ["#b", "#c", "#d"])
+    led = Ledger.load(cfg)
+    want = demand(cfg, led, "instagram")
+    assert want == {"#a": 1, "#b": 2, "#c": 2, "#d": 1}
+    for i, tag in enumerate(sorted(want)):
+        measure(cfg, "instagram", tag, 10.0 * (i + 1), now=NOW)
+    reads = load_reads(cfg)
+    assert tag_line(cfg, led, led.posts["p1"], reads=reads, now=NOW) == (["#c", "#b", "#a"], None)
+    assert tag_line(cfg, led, led.posts["p2"], reads=reads, now=NOW) == (["#d", "#c", "#b"], None)

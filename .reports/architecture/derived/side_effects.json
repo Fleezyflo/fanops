@@ -99,15 +99,15 @@
       },
       {
         "call": "Ledger.transaction",
-        "line": 161
+        "line": 171
       },
       {
         "call": "Ledger.transaction",
-        "line": 174
+        "line": 184
       },
       {
         "call": "Ledger.transaction",
-        "line": 186
+        "line": 196
       }
     ],
     "fanops.ledger_wipe": [
@@ -443,11 +443,11 @@
     "fanops.hashtag_refresh": [
       {
         "call": "fcntl.flock",
-        "line": 225
+        "line": 227
       },
       {
         "call": "fcntl.flock",
-        "line": 231
+        "line": 233
       }
     ],
     "fanops.ledger": [

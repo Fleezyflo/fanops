@@ -10,6 +10,8 @@ each showing measured recent activity on the post's own platform. A post with fe
   activity    `tag_activity.recent_activity(post.platform, tag)` must be above zero. Units differ per
               platform, so one line only ever compares one platform's numbers.
   rank        by that number, highest first; the first three ship.
+  demand      how many unsent posts on a platform carry each relevant name (`demand`): what that
+              platform's measurement keeps fresh, most-carried first (`hashtag_refresh`).
 
 A tag's worth is the platform's own number, never a post that carried it (attribution severance)."""
 from __future__ import annotations
@@ -82,23 +84,31 @@ def _held(n: int, why: str) -> str:
     return f"{TAGS_INCOMPLETE}: {n}/{TAGS_PER_POST} ({why})"
 
 
+def _relevant(cfg, led, post, locks: dict, relevance: dict) -> tuple[list[str], str | None]:
+    """The catalog names judged to name something in this post's clip, artist-name tags removed, or why
+    there are none yet. The one candidate set: `tag_line` ranks it, `demand` counts it."""
+    clip = led.clips.get(getattr(post, "parent_id", None))
+    moment = led.moments.get(clip.parent_id) if clip is not None else None
+    row = locks.get(moment.parent_id) if moment is not None else None
+    if not _has_catalog(row):
+        return [], "no catalog for this video yet"
+    rec = relevance.get(clip.id)
+    if not isinstance(rec, dict) or rec.get("catalog_at") != row["catalog_at"]:
+        return [], "clip relevance not judged yet"
+    catalog = set(_dedupe_norm(row["catalog"])) - artist_tag_norms(getattr(cfg, "artist_name", None))
+    judged = rec.get("tags") if isinstance(rec.get("tags"), list) else []
+    return [t for t in _dedupe_norm(judged) if t in catalog], None
+
+
 def tag_line(cfg, led, post, *, reads: Reads | None = None, now: datetime | None = None) -> TagLine:
     """THE decision: the ranked tags this post may ship now, or why it is held. Pure over `reads`."""
     reads = reads if reads is not None else load_reads(cfg)
     now = now or datetime.now(timezone.utc)
     if now.tzinfo is None:
         now = now.replace(tzinfo=timezone.utc)         # naive = canonical UTC (the run.py convention)
-    clip = led.clips.get(getattr(post, "parent_id", None))
-    moment = led.moments.get(clip.parent_id) if clip is not None else None
-    row = reads.locks.get(moment.parent_id) if moment is not None else None
-    if not _has_catalog(row):
-        return TagLine([], _held(0, "no catalog for this video yet"))
-    rec = reads.relevance.get(clip.id)
-    if not isinstance(rec, dict) or rec.get("catalog_at") != row["catalog_at"]:
-        return TagLine([], _held(0, "clip relevance not judged yet"))
-    catalog = set(_dedupe_norm(row["catalog"])) - artist_tag_norms(getattr(cfg, "artist_name", None))
-    judged = rec.get("tags") if isinstance(rec.get("tags"), list) else []
-    relevant = [t for t in _dedupe_norm(judged) if t in catalog]
+    relevant, why = _relevant(cfg, led, post, reads.locks, reads.relevance)
+    if why is not None:
+        return TagLine([], _held(0, why))
     plat = str(getattr(post.platform, "value", post.platform))
     active: list[tuple[float, str]] = []
     for t in relevant:
@@ -110,6 +120,21 @@ def tag_line(cfg, led, post, *, reads: Reads | None = None, now: datetime | None
     if len(tags) < TAGS_PER_POST:
         return TagLine(tags, _held(len(tags), f"active on {plat}; {len(relevant)} name this clip"))
     return TagLine(tags, None)
+
+
+def demand(cfg, led, platform, *, locks: dict | None = None, relevance: dict | None = None) -> dict[str, int]:
+    """How many unsent posts on `platform` can ship each tag: every `queued` / `awaiting_approval` post
+    counts once for each name `_relevant` gives it. Reads post state and lineage only: no activity, and
+    nothing a post did once it shipped."""
+    locks = load_source_tag_locks(cfg) if locks is None else locks
+    relevance = load_relevance(cfg) if relevance is None else relevance
+    plat = str(getattr(platform, "value", platform))
+    out: dict[str, int] = {}
+    for p in led.posts.values():
+        if p.state.value in _UNSENT and str(getattr(p.platform, "value", p.platform)) == plat:
+            for t in _relevant(cfg, led, p, locks, relevance)[0]:
+                out[t] = out.get(t, 0) + 1
+    return out
 
 
 def _judge(source, catalog: list[str], windows: dict[str, str]) -> dict[str, list[str]]:

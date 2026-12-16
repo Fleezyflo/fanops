@@ -17,7 +17,8 @@ _WEB_APP_ID = "936619743392459"
 
 _LAST_REQUEST_MONO: dict[str, float] = {}
 
-_SAFARI_TICK_SLOT: str | None = None   # HT5: one Safari opener per daemon tick (lock OR remesure)
+_SAFARI_TICK_SLOT: str | None = None   # HT5: one Safari opener per daemon tick (lock OR remesure); `demand` =
+                                       # reserved at tick start for the remesure (hashtag_refresh, U3c)
 
 
 class LoginRequired(Exception):
@@ -55,7 +56,8 @@ def reset_safari_tick_slot() -> None:
 
 
 def mark_safari_tick_slot(consumer: str) -> None:
-    """Record which path opened Safari this tick (``lock`` or ``remesure``)."""
+    """Record which path opened Safari this tick (``lock`` or ``remesure``), or ``demand``: the slot
+    reserved at tick start for the remesure, so the lock walk does not open it."""
     global _SAFARI_TICK_SLOT
     _SAFARI_TICK_SLOT = consumer
 
