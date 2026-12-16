@@ -55,6 +55,8 @@ def test_live_published_post_reaches_analyzed(tmp_path, monkeypatch, mocker):
     mocker.patch.object(run, "get_poster", return_value=_OkPoster(cfg))
 
     # publish live (past schedule => due now): queued -> submitting -> submitted -> published
+    from tag_line_fakes import qualify_all
+    qualify_all(cfg)                                            # U3: the post carries a complete tag line
     publish_due(cfg)
     led = Ledger.load(cfg)
     p = led.posts["p1"]

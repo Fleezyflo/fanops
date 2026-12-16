@@ -117,6 +117,8 @@ def test_publish_now_writes_audit_entry(tmp_path, monkeypatch, mocker):
     monkeypatch.setenv("FANOPS_POSTER", "postiz")
     cfg = Config(root=tmp_path)
     _seed_queued_post(cfg, "p1")
+    from tag_line_fakes import qualify_all
+    qualify_all(cfg)                                 # U3: the post carries a complete tag line, so it is not held
     def _fake_publish(_cfg, pid):
         led = Ledger.load(_cfg)
         led.posts[pid] = led.posts[pid].model_copy(update={"state": PostState.published})

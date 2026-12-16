@@ -297,6 +297,9 @@ def test_429_is_not_resent_in_its_pass_and_returns_after_the_postiz_hour(tmp_pat
         led.add_post(Post(id="p1", parent_id="c1", account="a", account_id="ig1", platform=Platform.instagram,
                           caption="c", post_type="post", state=PostState.queued,
                           scheduled_time=iso_z(t0), media_urls=["https://h/v.mp4"]))
+    from tag_line_fakes import qualify
+    led = Ledger.load(cfg)
+    qualify(cfg, led, led.posts["p1"], now=t0)        # U3: a complete tag line on this clock, else it is held unsent
     sent = []
 
     def _post(url, **kw):                               # Postiz answers 429 until its hour has passed

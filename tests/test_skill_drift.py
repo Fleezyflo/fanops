@@ -1,5 +1,5 @@
 """Drift guard: the fanops-hook-hashtag SKILL.md is DOCUMENTATION; the source of truth is the code
-(ship_from_lock for caption ship; prompts._hook_spec engagement brief for hooks)."""
+(tag_line for the posted line; prompts._hook_spec engagement brief for hooks)."""
 import re
 from pathlib import Path
 from fanops.hashtags import (
@@ -8,6 +8,8 @@ from fanops.hashtags import (
     MID_MEDIA_FLOOR,
 )
 from fanops.prompts import _hook_spec
+from fanops.tag_activity import MAX_AGE
+from fanops.tag_line import TAGS_INCOMPLETE, TAGS_PER_POST
 
 _SKILL = Path(__file__).resolve().parents[1] / ".claude" / "skills" / "fanops-hook-hashtag" / "SKILL.md"
 
@@ -19,6 +21,12 @@ _COMPOSITION = {
     "MEGA_MEDIA_FLOOR": int(MEGA_MEDIA_FLOOR),
     "MID_MEDIA_FLOOR": int(MID_MEDIA_FLOOR),
     "INT32_MEDIA_COUNT": int(INT32_MEDIA_COUNT),
+}
+
+_SHIP = {
+    "TAGS_PER_POST": str(TAGS_PER_POST),
+    "TAGS_INCOMPLETE": TAGS_INCOMPLETE,
+    "RECENT_DAYS": str(MAX_AGE.days),
 }
 
 # Old Part 2 4-slot recipe — any of these in Part 2 means the skill is teaching deleted composition.
@@ -53,16 +61,20 @@ def _operator_rule(n: int) -> str:
     return m.group(0)
 
 
-def _composition_constants() -> dict[str, int]:
-    out: dict[str, int] = {}
-    for ln in _guard_block("composition").splitlines():
+def _guard_pairs(name: str) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for ln in _guard_block(name).splitlines():
         ln = ln.strip()
         if not ln or ln.startswith("#"):
             continue
         key, sep, raw = ln.partition("=")
-        assert sep, f"unparseable DRIFT-GUARD:composition line: {ln!r}"
-        out[key.strip()] = int(raw.replace("_", "").strip())
+        assert sep, f"unparseable DRIFT-GUARD:{name} line: {ln!r}"
+        out[key.strip()] = raw.strip()
     return out
+
+
+def _composition_constants() -> dict[str, int]:
+    return {k: int(v.replace("_", "")) for k, v in _guard_pairs("composition").items()}
 
 
 def test_skill_hook_patterns_match_code():
@@ -77,59 +89,62 @@ def test_skill_composition_constants_match_code():
     assert _composition_constants() == _COMPOSITION
 
 
-def test_skill_part2_is_ship_from_lock_not_banded_composition():
+def test_skill_ship_constants_match_code():
+    assert _guard_pairs("ship") == _SHIP
+
+
+def test_skill_part2_is_tag_line_not_lock_intersection():
     part2 = _part("Part 2").lower()
     for stale in _STALE_PART2:
         assert stale not in part2, f"Part 2 still teaches stale recipe {stale!r}"
-    assert "ship_from_lock" in part2
-    assert "source lock" in part2
-    assert "lock_from_pile" in part2
-    assert "play_rank_key" in part2
+    assert "tag_line" in part2
+    assert "catalog_at" in part2
+    assert "recent_activity" in part2
+    assert "exactly 3" in part2
+    assert "tags_incomplete" in part2 and "held" in part2
     assert "artist-name" in part2
-    assert "play_count" in part2
-    assert re.search(r"choose-key is `?play_count", part2)
-    assert "not the choose-key" not in part2
-    assert "clip fit" not in part2
-    assert "7-day" in part2 or "current_top_reel_play_max_7d" in part2
+    assert "no** fallback" in part2                  # stored hashtags / caption hashes never ship
+    assert "sent_content" in part2                   # the claim's decision is what the vendor sends
     assert "80-pile" in part2 or "_per_account_hashtag_stores" in part2
-    assert "store ∪ corpus" in part2 or "store u corpus" in part2  # named as NOT the caption menu
-    # Ship path must NOT claim AR floor / mega slot as consume rules.
-    assert "ar region floor" not in part2 or "no** ar region" in part2 or "no ar region" in part2
-    assert re.search(r"\bno\b.*\bar region floor\b|\bno\b.*\b_arabic\b", part2)
+    assert "store ∪ corpus" in part2 or "store u corpus" in part2  # named as NOT the posted line
+    assert re.search(r"\bno\b.*\bar region floor\b", part2)
     assert re.search(r"\bno\b.*\bmega", part2)
     assert "vet_hashtags" in part2 and "deleted" in part2
+    assert not re.search(r"3\s*[–-]\s*4", part2)
+    assert "cap 4" not in part2
 
 
-def test_skill_caption_is_sentence_plus_tags_not_tag_line():
+def test_skill_caption_is_sentence_plus_exactly_three_tags():
     text = _skill_text()
     assert "posted_text_for" in text
     assert "compose_posted_caption" in text
-    assert re.search(r"3\s*[–-]\s*4\s+tags", text, re.I)
+    assert "send_decision" in text
+    assert re.search(r"exactly 3", text, re.I)
+    assert not re.search(r"3\s*[–-]\s*4\s+tags", text, re.I)
+    assert not re.search(r"(max|cap) 4\b", text, re.I)
     assert re.search(r"moment\.hook", text, re.I)
-    assert "empty lock" in text.lower()
 
 
-def test_skill_operator_rule2_cites_ship_from_lock():
+def test_skill_operator_rule2_is_exactly_three_else_held():
     rule2 = _operator_rule(2)
-    assert "ship_from_lock" in rule2
+    assert "tag_line" in rule2 and "TAGS_PER_POST" in rule2
+    assert re.search(r"exactly 3", rule2, re.I)
+    assert "held" in rule2 and "tags_incomplete" in rule2
     assert "vet_hashtags" not in rule2
 
 
-def test_skill_operator_rule3_is_lock_membership():
+def test_skill_operator_rule3_is_clip_named_and_platform_active():
     rule3 = _operator_rule(3)
-    assert "ship_from_lock" in rule3
-    assert "source lock" in rule3.lower()
-    assert "shortlist_source_tags" in rule3
-    assert "lock_from_pile" in rule3
-    assert "play_rank_key" in rule3
-    assert "artist-name" in rule3.lower()
-    assert re.search(r"choose-key is `?play_count", rule3, re.I)
-    assert "80-pile" in rule3 or "store ∪ corpus" in rule3 or "store u corpus" in rule3
-    assert "empty lock" in rule3.lower()
-    assert "VETTED" in rule3 and re.search(r"no `?VETTED", rule3)
     flat = re.sub(r"\s+", " ", rule3)
+    assert "shortlist_source_tags" in rule3
+    assert "catalog_at" in rule3
+    assert "judge_relevance_if_due" in rule3 and "clip_tag_relevance.json" in rule3
+    assert "recent_activity" in rule3
+    assert "artist-name" in rule3.lower()
+    assert "80-pile" in rule3 or "store ∪ corpus" in rule3 or "store u corpus" in rule3
+    assert "renominate" in rule3
+    assert "VETTED" in rule3 and re.search(r"no `?VETTED", rule3)
     assert re.search(r"no semantic ban", flat, re.I)
-    assert "size_rank_key" not in rule3          # caption path; Layer B stays in Part 3
-    # No AR / mega consume claims on the ship rule.
+    assert "size_rank_key" not in rule3
     assert re.search(r"no AR floor|no ar floor", rule3, re.I)
     assert re.search(r"no mega", rule3, re.I)

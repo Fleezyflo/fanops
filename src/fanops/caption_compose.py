@@ -1,13 +1,17 @@
-"""Posted-caption compose helpers + source lock reads for the caption/ship path."""
+"""Posted-caption compose helpers + source lock reads for the caption path. The tags a post ships
+are `tag_line`'s, decided at the claim (`send_decision`); see src/fanops/post/CLAUDE.md."""
 from __future__ import annotations
 import hashlib
 import json
 import re
+from typing import NamedTuple
 from fanops.caption_ingest import is_tags_only_caption
 from fanops.config import Config
 from fanops.hashtags import (RECORD_NUM_FIELDS, artist_tag_norms, play_rank_key, ship_from_lock,
                              _dedupe_norm, _num, CAPTION_TAG_RE)
 from fanops.ledger import Ledger
+from fanops.models import PostState, _LIVE_POST_STATES
+from fanops.tag_line import tag_line
 from fanops.tagging import ARTIST_HANDLE
 
 
@@ -82,28 +86,20 @@ def _hash_stripped(text: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", text).strip()
 
 
-def compose_posted_caption(sentence, tags, *, drop_inline_tags: bool = False) -> str:
-    """Ship/display caption: sentence + lock tags. IG/TT send this; YouTube sends Post.caption raw.
+def compose_posted_caption(sentence, tags, *, youtube: bool = False) -> str:
+    """Vendor text: the stored sentence with every stored hash stripped, plus the tag line.
 
-    Strips `CAPTION_TAG_RE` matches and leftover `#` tokens from `sentence` so a previously
-    composed string is idempotent. If tags: `sentence + "\\n" + " ".join(tags[:4])`.
-    Empty/missing tags → original `sentence` (hashes included), not the hash-stripped remainder.
-    `drop_inline_tags` returns that stripped remainder instead — a non-empty source lock with
-    nothing left to append must not keep off-lock hashes.
+    IG/TT put the tags after the sentence; YouTube puts them first (it shows the first three by the
+    title). No tags → the stripped sentence: a stale stored hash never ships. Strips `CAPTION_TAG_RE`
+    matches and leftover `#` tokens, so a composed string composes to itself.
     """
     text = _hash_stripped(sentence or "")
-    line: list[str] = []
-    for raw in (tags or []):
-        tok = str(raw).strip() if raw is not None else ""
-        if tok:
-            line.append(tok)
-        if len(line) >= 4:
-            break
-    if line:
-        return f"{text}\n{' '.join(line)}" if text else " ".join(line)
-    if drop_inline_tags:
+    line = " ".join(tok for tok in (str(raw).strip() for raw in (tags or []) if raw is not None) if tok)
+    if not line:
         return text
-    return (sentence or "").strip()
+    if not text:
+        return line
+    return f"{line}\n{text}" if youtube else f"{text}\n{line}"
 
 
 def split_posted_caption(text) -> tuple[str, list[str]]:
@@ -221,48 +217,45 @@ def _lineage_bits(cfg: Config, led: Ledger, post):
 
 
 def _bound_entry(led: Ledger, post, clip, lock) -> dict | None:
-    """Surface entry `_posted_ship` binds when a lock is present, else None."""
+    """Surface entry `_posted_sentence` binds when a lock is present, else None."""
     if not lock or clip is None or led is None or post is None:
         return None
     found = _surface_entry(led, post, clip)
     return found if isinstance(found, dict) else None
 
 
-def _posted_ship(cfg: Config, led: Ledger, post) -> tuple[str, list[str], dict | None]:
-    """IG/TT send decision: composed caption, the tags that compose appends, and the entry.
+def _posted_sentence(cfg: Config, led: Ledger, post) -> tuple[str, dict | None]:
+    """The sentence a post ships, and the surface entry it binds.
 
-    Picks start as post.hashtags. When that caption is only a hashtag line and the
-    clip's surface entry has a real sentence whose tags intersect the lock, the
-    entry is the clip-fit allocation and replaces the stale post line. A real
-    sentence on the post is kept; the entry's tags are used only when post.hashtags
-    miss the lock entirely.
-
-    Empty/missing lock → original post.caption (hashes included) and no appended tags.
-    Non-empty lock and empty intersection → inline hashes stripped, nothing appended.
-    YouTube does not call this. Wire contract: src/fanops/post/CLAUDE.md.
+    The stored `Post.caption`. When that caption is only a hashtag line and the clip's surface entry
+    has a real sentence whose picks hit the source lock, the entry is the clip-fit caption minted for
+    this surface and its sentence replaces the stale line. Hashes are stripped later, by compose.
     """
-    sentence, clip, src, lock = _lineage_bits(cfg, led, post)
-    meas = _source_lock_measurements(cfg, src)
-    picks = getattr(post, "hashtags", None) if post is not None else None
+    sentence, clip, _src, lock = _lineage_bits(cfg, led, post)
     entry = _bound_entry(led, post, clip, lock)
     if entry is not None:
-        meta_picks = entry.get("hashtags") or []
         meta_sentence = (entry.get("caption") or "").strip()
-        meta_hit = ship_from_lock(meta_picks, lock, artist_name=cfg.artist_name, measurements=meas)
-        stale_line = (meta_hit and is_tags_only_caption(sentence) and meta_sentence
-                      and not is_tags_only_caption(meta_sentence))
-        if stale_line:
-            picks = meta_picks
+        if (meta_sentence and not is_tags_only_caption(meta_sentence) and is_tags_only_caption(sentence)
+                and ship_from_lock(entry.get("hashtags") or [], lock, artist_name=cfg.artist_name)):
             sentence = meta_sentence
-        elif meta_hit and not ship_from_lock(picks, lock, artist_name=cfg.artist_name,
-                                              measurements=meas):
-            picks = meta_picks
-    tags = ship_from_lock(picks, lock, n=4, artist_name=cfg.artist_name, measurements=meas)
-    if not lock:
-        return (sentence or "").strip(), [], None
-    if not tags:
-        return compose_posted_caption(sentence, tags, drop_inline_tags=True), [], entry
-    return compose_posted_caption(sentence, tags), tags, entry
+    return sentence, entry
+
+
+class SendDecision(NamedTuple):
+    text: str                  # vendor text for the post's platform: IG/TT tags last, YouTube tags first
+    tags: list[str]            # `tag_line`'s ranked tags; exactly three when the post may ship
+    reason: str | None         # None when the post may ship, else the hold reason (`tags_incomplete: n/3 …`)
+    entry: dict | None         # the surface entry the sentence binds
+
+
+def send_decision(cfg: Config, led: Ledger, post, *, reads=None, now=None) -> SendDecision:
+    """What this post ships if claimed now: its sentence plus `tag_line`'s tags. `reason` set → hold.
+    The claim (`post.run._publish_one`) calls this with fresh reads and stamps `text` on the post."""
+    sentence, entry = _posted_sentence(cfg, led, post)
+    line = tag_line(cfg, led, post, reads=reads, now=now)
+    youtube = _platform_value(post) == "youtube"
+    return SendDecision(compose_posted_caption(sentence, line.tags, youtube=youtube),
+                        list(line.tags), line.reason, entry)
 
 
 def _youtube_tags(hashtags) -> list[dict]:
@@ -279,28 +272,34 @@ def _youtube_tags(hashtags) -> list[dict]:
     return out
 
 
-def send_caption(cfg: Config, led: Ledger, post) -> tuple[str, list[str], dict | None]:
-    """The one send decision: `(text, tags, entry)`.
+def send_caption(cfg: Config, led: Ledger, post, *, reads=None, now=None) -> tuple[str, list[str], dict | None]:
+    """The one display of a post's send: `(text, tags, entry)`.
 
-    Instagram and TikTok return `_posted_ship`. YouTube returns `Post.caption` unchanged
-    (no compose, no hash strip) and the labels `_youtube_tags` puts in Postiz `settings.tags`.
-    The entry is the surface entry `_posted_ship` binds when a lock is present, else None.
+    A post that reached a platform (`_LIVE_POST_STATES`) shows what it sent: `Post.sent_content`, or
+    the stored caption when an older send recorded none. Any other post shows `send_decision` — what a
+    claim would send now, with fewer than three tags while the post is held. YouTube tags come back as
+    the bare labels `_youtube_tags` puts in Postiz `settings.tags`.
     """
+    if getattr(post, "state", None) in _LIVE_POST_STATES:
+        sent = getattr(post, "sent_content", None)
+        text = sent if isinstance(sent, str) else (getattr(post, "caption", None) or "")
+        tags = split_posted_caption(text)[1]
+        entry = _posted_sentence(cfg, led, post)[1]
+    else:
+        decision = send_decision(cfg, led, post, reads=reads, now=now)
+        text, tags, entry = decision.text, decision.tags, decision.entry
     if _platform_value(post) == "youtube":
-        text = getattr(post, "caption", None) if post is not None else ""
-        if not isinstance(text, str):
-            text = "" if text is None else str(text)
-        labels = [row["label"] for row in _youtube_tags(
-            getattr(post, "hashtags", None) if post is not None else None)]
-        _sentence, clip, _src, lock = _lineage_bits(cfg, led, post)
-        return text, labels, _bound_entry(led, post, clip, lock)
-    return _posted_ship(cfg, led, post)
+        return text, [row["label"] for row in _youtube_tags(tags)], entry
+    return text, tags, entry
 
 
 def posted_text_for(cfg: Config, led: Ledger, post) -> str:
-    """IG/TT vendor content. The string half of `_posted_ship`."""
-    text, _tags, _entry = _posted_ship(cfg, led, post)
-    return text
+    """Vendor `content` (Postiz, every platform; Zernio). A claimed post (`submitting`) sends the text
+    its claim decided, `Post.sent_content`; any other post gets what `send_decision` decides now."""
+    sent = getattr(post, "sent_content", None)
+    if getattr(post, "state", None) is PostState.submitting and isinstance(sent, str):
+        return sent
+    return send_decision(cfg, led, post).text
 
 
 def caption_shown(cfg: Config, led: Ledger, post) -> str:

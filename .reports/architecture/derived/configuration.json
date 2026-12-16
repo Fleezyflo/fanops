@@ -246,7 +246,7 @@
     },
     "FANOPS_POSTIZ_ONDEMAND": {
       "read_at": [
-        "fanops.doctor:348",
+        "fanops.doctor:356",
         "fanops.postiz_lifecycle:38"
       ],
       "reader_count": 2

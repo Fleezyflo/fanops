@@ -287,12 +287,30 @@ def _publish_one(cfg: Config, post_id: str, backend: str, *, accounts: "Accounts
             if _tally is not None:
                 _tally["skip_resubmit_existing_id"] = _tally.get("skip_resubmit_existing_id", 0) + 1
             return None                                # leave it `queued` — never claimed, never stranded
+        # U3: the send is decided HERE, with fresh reads, and carried on the post — the network phase sends
+        # exactly `sent_content`, so the wire cannot drift from the decision. Fewer than three tags that name
+        # the clip and are active on its platform: stays `queued` with the reason (publish_due holds a due post
+        # the same way each tick). accounts is None only for the direct test callers (same carve-out as above).
+        if accounts is not None:
+            from fanops.caption_compose import send_decision
+            decision = send_decision(cfg, led, post, now=due_cutoff)
+            if decision.reason is not None:
+                get_logger(cfg)("publish", post_id, "tags_incomplete", account=post.account,
+                                platform=post.platform.value, reason=decision.reason)
+                if post.error_reason != decision.reason:
+                    led.set_post_state(post_id, PostState.queued, error_reason=decision.reason)
+                if _tally is not None:
+                    _tally["tags_incomplete"] = _tally.get("tags_incomplete", 0) + 1
+                return None                            # held, not claimed — re-decided next tick
+            post.sent_content = decision.text
         # MOL-709: anchor the outbound ATTEMPT to a durable day, in the SAME txn as the claim, so a daily
         # volume ceiling can count in-flight posts (state alone carries no day). Re-stamped every claim —
         # see the field comment in models.py. NOT in _NET_POST_FIELDS: claim-determined, not network-
         # determined (same reason created_at is excluded — finalize must not rewrite it).
         post.submission_started_at = iso_z(datetime.now(timezone.utc))
-        led.set_post_state(post_id, PostState.submitting)  # crash-safe intent, persisted on txn exit (F11/B4)
+        # crash-safe intent, persisted on txn exit (F11/B4). A new attempt starts with no reason: one written
+        # while the post waited queued (a tags hold, a skip, a deferral) describes that wait, never this send.
+        led.set_post_state(post_id, PostState.submitting, error_reason=None)
     # ---- NETWORK (no lock held) ----
     led = Ledger.load(cfg)
     post = led.posts.get(post_id)
@@ -478,6 +496,41 @@ def _reslot_past_grace(cfg: Config, posts: list[Post], *, now: datetime) -> None
         log("publish", pid, "catch_up_respread", account=account, scheduled_time=stamp)
 
 
+def _hold_incomplete_tags(cfg: Config, led: Ledger, accounts: Accounts, due: list[Post], *,
+                          now: datetime) -> set[str]:
+    """Ids of the due sends the claim would hold: fewer than three tags name the clip and are active on its
+    platform (`tag_line`). Judged before the re-slot, so a held post keeps its slot and is not respread. The
+    reason lands as error_reason (state stays queued) in ONE transaction, only where it changed. A post an
+    earlier guard refuses (no provider, dryrun, no integration id, channel not live-ready, a real submission
+    id) is not judged here: it reaches that guard and keeps that reason."""
+    from fanops.tag_line import load_reads, tag_line
+    sends = [p for p in due
+             if (backend := _post_provider(cfg, accounts, p)) not in (None, "dryrun")
+             and not _missing_integration_id(backend, _resolve_publish_account_id(accounts, p), p)
+             and accounts.channel_provider_if_ready(p.account, p.platform) is not None
+             and not is_real_submission_id(p.submission_id)]
+    if not sends:
+        return set()
+    reads = load_reads(cfg)
+    held = {}
+    for p in sends:
+        line = tag_line(cfg, led, p, reads=reads, now=now)
+        if line.reason is not None:
+            held[p.id] = line.reason
+    changed = [p for p in sends if p.id in held and p.error_reason != held[p.id]]
+    if changed:
+        with Ledger.transaction(cfg) as cur:
+            for p in changed:
+                row = cur.posts.get(p.id)
+                if row is not None and row.state is PostState.queued:
+                    cur.set_post_state(p.id, PostState.queued, error_reason=held[p.id])
+        log = get_logger(cfg)
+        for p in changed:
+            log("publish", p.id, "tags_incomplete", account=p.account, platform=p.platform.value,
+                reason=held[p.id])
+    return set(held)
+
+
 def publish_due(cfg: Config, *, now: str | None = None, account: str | None = None, batch_id: str | None = None) -> dict:
     """Publish every DUE queued post, each via _publish_one (network OUTSIDE the ledger lock). Only
     'queued' is considered: a 'submitting' post stranded by a crash is NOT re-driven here (reconcile's
@@ -521,6 +574,11 @@ def publish_due(cfg: Config, *, now: str | None = None, account: str | None = No
         get_logger(cfg)("publish", handle, "skip_account_not_active",
                         account=handle, status=row.status.value, n=n)
     due = [p for p in due if p.id not in parked_not_active]
+    # U3: a post ships only with exactly three tags that name its clip and are active on its platform. Held
+    # here, BEFORE the re-slot: a held post keeps its slot and is decided again next tick, so it releases on
+    # its own once three qualify (then re-slots like any past-grace post). The claim decides again.
+    held = _hold_incomplete_tags(cfg, led, accounts, due, now=cutoff)
+    due = [p for p in due if p.id not in held]
     # Past the doctor's grace (two ticks): re-slot through the existing cadence owner and do not send
     # them on this tick. A pump that was down must not dump the backlog in one pass. Dryrun and
     # no-provider rows are not sends. Retired lineage and non-active handles were already removed.
@@ -537,6 +595,7 @@ def publish_due(cfg: Config, *, now: str | None = None, account: str | None = No
     log = get_logger(cfg)
     published = no_provider = no_integration_id = not_distributed = skipped_existing_id = not_live_ready = 0
     skipped_not_active = len(parked_not_active)
+    tags_incomplete = len(held)
     tripped: set[tuple[str, str]] = set()
     for post in due:
         provider = _post_provider(cfg, accounts, post)
@@ -571,11 +630,12 @@ def publish_due(cfg: Config, *, now: str | None = None, account: str | None = No
         skipped_existing_id += tally.get("skip_resubmit_existing_id", 0)   # RC-1/S03: refused-at-claim, left queued
         not_live_ready += tally.get("not_live_ready", 0)                   # RC-3b/S07: cred-less channel, left queued
         skipped_not_active += tally.get("skipped_not_active", 0)           # F6-I: non-active row, left queued
+        tags_incomplete += tally.get("tags_incomplete", 0)                 # U3: decided short at the claim
     return {"due": len(due), "published": published, "no_provider": no_provider,
             "no_integration_id": no_integration_id, "not_distributed": not_distributed,
             "skipped_existing_id": skipped_existing_id, "not_live_ready": not_live_ready,
             "skipped_retired_lineage": len(stranded), "skipped_not_active": skipped_not_active,
-            "respread": len(stale)}
+            "respread": len(stale), "tags_incomplete": tags_incomplete}
 
 
 def publish_post(cfg: Config, post_id: str) -> str | None:

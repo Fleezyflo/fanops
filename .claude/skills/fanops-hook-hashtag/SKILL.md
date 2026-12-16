@@ -1,23 +1,23 @@
 ---
 name: fanops-hook-hashtag
-description: Use when writing or reviewing on-screen HOOKS or HASHTAGS for FanOps clips, or when IG/TT vendor content, posted_text_for, compose_posted_caption, empty Zernio caption, or recaptioning already-minted rows is in play. The hook is one short line: what would you say to keep the viewer watching? Tags via ship_from_lock from the source lock only (3–4 tags, hard cap 4) — never invented words, never the 80-pile / store∪corpus, never AR floor / mega composition.
+description: Use when writing or reviewing on-screen HOOKS or HASHTAGS for FanOps clips, or when vendor content, send_decision, posted_text_for, tag_line, compose_posted_caption, a held post (tags_incomplete), empty Zernio caption, or recaptioning already-minted rows is in play. The hook is one short line: what would you say to keep the viewer watching? Every post ships EXACTLY 3 tags (catalog names this clip names, each with measured recent activity on the post's own platform) or it is held — never invented words, never a stored hash, never the 80-pile / store∪corpus, never AR floor / mega composition.
 ---
 
 # FanOps Hooks & Hashtags — researched, platform-measured
 
-> **Source of truth = code.** Hook patterns live in `prompts._hook_spec`. Caption
-> ship is `hashtags.ship_from_lock` (picks ∩ source lock, cap 4, then `play_rank_key`) — no AR floor,
-> no mega slot, no store ∪ corpus. `tests/test_skill_drift.py` keeps hook patterns
-> and ship rules honest. Caption membership is the source lock only. Lock is
-> `lock_from_pile` (positive `play_count`, `play_rank_key`, cap 12). The caption
-> menu drops the artist-name tag and is ordered by `play_rank_key`. The choose-key
-> is `play_count`; the tie is `current_top_reel_play_max_7d`. IG/TT vendor `content` is
-> `posted_text_for` → `compose_posted_caption` — `src/fanops/post/CLAUDE.md`.
+> **Source of truth = code.** Hook patterns live in `prompts._hook_spec`. The posted
+> tag line is `tag_line.tag_line`: exactly 3 (`TAGS_PER_POST`) names from the source
+> catalog that THIS clip names, each with `tag_activity.recent_activity(...).value > 0`
+> on the post's own platform, ranked by that value. Fewer than 3 → the post is held
+> (`tags_incomplete`). `caption_compose.send_decision` decides it at the claim; vendor
+> `content` is `posted_text_for` → `compose_posted_caption` — `src/fanops/post/CLAUDE.md`.
+> No AR floor, no mega slot, no store ∪ corpus. `tests/test_skill_drift.py` keeps hook
+> patterns and ship rules honest.
 
 The knowledge that drives two things the engine generates: the **on-screen hook**
-(big text in a clip's first ~2s) and the **posted tags** (lock membership, 3–4
-tags). The hook author is `prompts._hook_spec` (what would you say to keep the
-viewer watching). Already-minted `Post.caption` is the IG/TT wire string.
+(big text in a clip's first ~2s) and the **posted tags** (exactly 3 per post). The
+hook author is `prompts._hook_spec` (what would you say to keep the viewer watching).
+Already-minted `Post.caption` is the sentence; its hashes never ship.
 
 ## Drift guards (machine-readable; mirror-tested against the code)
 
@@ -26,11 +26,18 @@ viewer watching). Already-minted `Post.caption` is the IG/TT wire string.
 keep the viewer watching
 ```
 
-<!-- DRIFT-GUARD:composition — size-band constants on the measurement cache (hashtags.py). Integers only; equals MEGA_MEDIA_FLOOR / MID_MEDIA_FLOOR / INT32_MEDIA_COUNT. NOT applied by ship_from_lock. -->
+<!-- DRIFT-GUARD:composition — size-band constants on the measurement cache (hashtags.py). Integers only; equals MEGA_MEDIA_FLOOR / MID_MEDIA_FLOOR / INT32_MEDIA_COUNT. NOT applied to the posted line. -->
 ```text
 MEGA_MEDIA_FLOOR=2_000_000
 MID_MEDIA_FLOOR=10_000
 INT32_MEDIA_COUNT=2_147_483_647
+```
+
+<!-- DRIFT-GUARD:ship — the posted tag line. TAGS_PER_POST = tag_line.TAGS_PER_POST; TAGS_INCOMPLETE = tag_line.TAGS_INCOMPLETE (the hold reason's leading token); RECENT_DAYS = tag_activity.MAX_AGE in days. -->
+```text
+TAGS_PER_POST=3
+TAGS_INCOMPLETE=tags_incomplete
+RECENT_DAYS=7
 ```
 
 ## Operator hard rules (override any generic advice below)
@@ -38,22 +45,28 @@ INT32_MEDIA_COUNT=2_147_483_647
 1. **Hooks: what would you say to keep the viewer watching?** One short
    line. Do not teach formulas or banned-example lists to the
    author — Review sees the raw draft. The renderer ships the string unchanged.
-2. **Max 4 hashtags. Hard.** More than 4 is forbidden. Enforced in code
-   ([hashtags.py](../../../src/fanops/hashtags.py) `ship_from_lock`), not by asking
+2. **Exactly 3 hashtags per post. Hard.** Not 2, not 4. Enforced in code
+   ([tag_line.py](../../../src/fanops/tag_line.py) `tag_line`, `TAGS_PER_POST`) and
+   decided at the claim with fresh reads (`caption_compose.send_decision`), not by asking
    the model nicely. General guides say "use 20–30" — ignored; the operator rule wins.
-   IG/TT vendor `content` is `posted_text_for` → `compose_posted_caption` (stored
-   `Post.caption`; empty lock keeps hashes). 3–4 tags from the lock append when
-   present. Do not invent a sentence from `moment.hook` for already-minted rows.
-3. **Hashtags come from the source lock via `ship_from_lock`** — never words the
-   model invents, never the 80-pile / store ∪ corpus. Membership is the lock
-   (`hashtag_store` on every surface of that source). The lock is `lock_from_pile`
-   (positive `play_count`, `play_rank_key`, cap 12). `shortlist_source_tags` names
-   candidates; it does not order the lock. The artist-name tag is off the menu.
-   Caption picks at most 4 measured tags a stranger would search to find this window.
-   The choose-key is `play_count`; the tie is `current_top_reel_play_max_7d`
-   (the same order as `play_rank_key`). Menu position is not a reason.
-   Empty lock → empty tag line.
-   Invented / off-lock tags die. No AR floor, no mega slot, no `VETTED` pool, no semantic ban-list on the ship path.
+   Fewer than 3 qualify → the post is **held**: it stays queued in its slot with
+   `tags_incomplete: k/3 (...)` as its reason (the Schedule row shows it as `blocked`),
+   is decided again every tick, and releases on its own once 3 qualify. It never ships
+   short and never ships a stored hash. Do not invent a sentence from `moment.hook` for
+   already-minted rows.
+3. **Each tag names something in THAT clip and is active on THAT post's platform.**
+   Candidates are the source catalog: the names `shortlist_source_tags` gave the video
+   (`catalog`, stamped `catalog_at`), artist-name tag removed. Never words the model
+   invents for the post, never the 80-pile / store ∪ corpus, never `Post.hashtags` or the
+   hashes in `Post.caption`. Relevance: one LLM call per source judges which catalog names
+   each clip names (`judge_relevance_if_due`, cached in `clip_tag_relevance.json` against
+   `catalog_at`); a name off the catalog is dropped. Activity:
+   `tag_activity.recent_activity(post.platform, tag).value > 0` (Instagram: the 7-day top
+   Reel play max; TikTok: net new videos; YouTube: Shorts published in 7 days). Rank by
+   that value, highest first; the first 3 ship. Units differ per platform, so one line only
+   compares one platform's numbers. `fanops hashtags renominate <source_id>` re-opens one
+   source's catalog. No AR floor, no mega slot, no `VETTED` pool, no semantic ban-list on
+   the ship path.
 
 ---
 
@@ -70,48 +83,40 @@ HOOK placement is Alignment 5 (middle-centre), MarginV 0, `\fad(0,200)` in
 
 ---
 
-## Part 2 — Caption is language; tags are lock membership
+## Part 2 — Caption is language; tags are the clip's three
 
 ### Posted caption
 
 Ingest may HOLD tags-only (`caption_tags_only`) — that is ingest, not send.
-Already-minted `Post.caption` is what IG/TT ship via `posted_text_for` →
-`compose_posted_caption`. Empty lock keeps the stored caption, hashes included.
-When lock tags are present, hashes still strip from the sentence and the 3–4 tags
-append. YouTube sends `Post.caption` raw.
+Already-minted `Post.caption` is the sentence. At the claim, `send_decision` composes
+the vendor text with `compose_posted_caption`: every hash in the stored caption is
+stripped, then the 3 tags go on their own line — after the sentence on Instagram and
+TikTok, before it on YouTube (YouTube shows the first tags above the title). YouTube
+`settings.tags` are the same 3. The claim stamps the text on `Post.sent_content`, and
+the vendor sends exactly that (`posted_text_for`).
 
 On-screen hook stays the moment gate (`m.hook`). Do not add a caption-item `hook`
 field. Do not recaption the queue from `moment.hook`.
 
-### Membership and rank
+### The posted line (`tag_line`)
 
-Membership = **the source lock**. Same list on every surface of that source.
-Invented tags die. Off-lock tags die. Empty lock / missing sidecar → empty tag
-line from `ship_from_lock`; stored caption still ships on the IG/TT wire.
-**Never** the persona 80-pile
-(`_per_account_hashtag_stores` / `_aligned_pool`) or store ∪ corpus — those are
-not the caption menu.
-
-Lock is `lock_from_pile`: positive `play_count`, ordered by `play_rank_key`, cap 12.
-The caption menu is that lock with the artist-name tag removed, still in
-`play_rank_key` order. The choose-key is `play_count` (higher first). The tie is
-`current_top_reel_play_max_7d` (7-day reel max, higher first) — the same order as
-`play_rank_key`. Menu position is not a reason. `play_count` then
-`current_top_reel_play_max_7d` ranks the tags that fit this window, the same order
-as `play_rank_key`. It does not assign the highest `play_count` tags to every window.
-`media_count` is a post count on the row. `size_band` / `size_rank_key` may order cache chips; they are not the
-caption menu.
-
-### Shipped line (`ship_from_lock`)
-
-- `ship_from_lock` — picks ∩ lock, cap 4, artist-name tag dropped, then `play_rank_key` on the lock row's measurements
-- invented / off-lock tags die (not in the intersection)
-- empty lock → empty tag line; tags-only HOLD still holds
+- candidates: the source catalog (`catalog`, `catalog_at` set), artist-name tag dropped; no catalog yet → held
+- relevance: the catalog names this clip names (`clip_tag_relevance.json`, judged once per clip per `catalog_at`); not judged yet → held
+- activity: `recent_activity(post.platform, tag).value > 0`, measured within 7 days, in that platform's own unit
+- rank: that value, highest first; exactly 3 ship, fewer → held (`tags_incomplete`)
+- stored `Post.hashtags` and the hashes in `Post.caption` never ship: **no** fallback to them, ever
 - **no** AR region floor, **no** mega/untrusted slot cap, **no** backfill
 - no `VETTED` / `_MEGA` pool, no semantic ban-list
 - no mega / relevance / discovery-slot recipe
 
-`vet_hashtags` is deleted. Posted tags are lock ∩ picks only.
+The source lock (`lock_from_pile`: positive `play_count`, `play_rank_key`, cap 12) is
+the Instagram measurement shortlist the caption prompt still sees as `hashtag_store`,
+and `ship_from_lock` still writes caption-time picks ∩ lock onto the minted row.
+Neither is the posted line. `media_count` / `size_band` / `size_rank_key` may order
+cache chips; they are not the posted line either. **Never** the persona 80-pile
+(`_per_account_hashtag_stores` / `_aligned_pool`) or store ∪ corpus.
+
+`vet_hashtags` is deleted.
 
 ---
 
@@ -119,17 +124,18 @@ caption menu.
 
 Authority: `docs/CODEMAPS/hashtag-lifecycle.md`. Summary:
 
-1. **Source lock produce** (`shortlist_source_tags` names candidates; Safari scrape
-   stamps with `lock_from_pile`) — per-source sidecar `source_tag_locks.json`:
-   positive `play_count`, `play_rank_key`, cap 12. Caption surfaces read that lock
-   minus the artist-name tag, in `play_rank_key` order, as `hashtag_store`.
-   The choose-key is `play_count`; the tie is `current_top_reel_play_max_7d`.
-2. **Tick remesure** (`fanops_hashtags.refresh_store_if_due` on the run loop) —
-   remesure sidecar pile∪lock names only. **Not** persona discovery, **not**
-   `persona_terms`, **not** vocab expand on the loop (HV1-PR4).
-3. **Ship** (`caption` → `hashtags.ship_from_lock`) — picks ∩ lock, cap 4, artist-name
-   tag dropped, then `play_rank_key`. That is every posted tag.
-4. **Attribution severance** — a tag's worth is Instagram's own number for the
+1. **Source catalog + lock produce** (`shortlist_source_tags` names the video's
+   candidates — `catalog`, `catalog_at` — with no scrape seat; Safari scrape stamps the
+   lock with `lock_from_pile`) — per-source sidecar `source_tag_locks.json`.
+2. **Tick measure** — `fanops_hashtags.refresh_store_if_due` remesures sidecar names on
+   Instagram; `tag_activity.measure_activity_if_due` measures catalog names on TikTok and
+   YouTube. **Not** persona discovery, **not** `persona_terms`, **not** vocab expand on
+   the loop (HV1-PR4).
+3. **Tick relevance** (`tag_line.judge_relevance_if_due`) — one source per tick, one LLM
+   call: which catalog names each unsent clip names.
+4. **Ship** (`_publish_one` claim → `send_decision` → `tag_line`) — exactly 3, ranked by
+   the post's own platform's activity, or the post is held. That is every posted tag.
+5. **Attribution severance** — a tag's worth is the platform's own number for the
    tag, never a post that used it (`tests/test_hashtag_attribution_severance.py`).
 
 ## Wiring (where this lives in the engine)
@@ -137,8 +143,13 @@ Authority: `docs/CODEMAPS/hashtag-lifecycle.md`. Summary:
 - [source_tags.py](../../../src/fanops/source_tags.py) — per-source lock produce / sidecar.
 - [fanops_hashtags.py](../../../src/fanops/fanops_hashtags.py) — tick remesure
   (`refresh_store_if_due` / `_remesure_sidecar`); manual `refresh_store` for Layer A.
-- [hashtags.py](../../../src/fanops/hashtags.py) — `ship_from_lock` (caption ship).
-- [caption.py](../../../src/fanops/caption.py) — ingest/compose call `ship_from_lock`
+- [tag_line.py](../../../src/fanops/tag_line.py) — `tag_line` (the posted line, held when short) and
+  `judge_relevance_if_due` (which catalog names each clip names).
+- [tag_activity.py](../../../src/fanops/tag_activity.py) — `recent_activity` per platform.
+- [caption_compose.py](../../../src/fanops/caption_compose.py) — `send_decision` / `posted_text_for` /
+  `compose_posted_caption` (the vendor text).
+- [hashtags.py](../../../src/fanops/hashtags.py) — `ship_from_lock` (caption-time picks ∩ lock on the minted row).
+- [caption.py](../../../src/fanops/caption.py) — ingest calls `ship_from_lock`
   against the source lock.
 - [prompts.py](../../../src/fanops/prompts.py) `caption_prompt` — per-surface
   `hashtag_store` is the source lock.

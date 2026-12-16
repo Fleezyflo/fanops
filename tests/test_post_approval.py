@@ -159,5 +159,7 @@ def test_publish_due_fires_approved_queued(tmp_path, monkeypatch, mocker):
             led_.posts[post_id].public_url = "https://www.instagram.com/reel/AAA/"   # real permalink -> promotes to published
             return led_
     mocker.patch.object(run, "get_poster", return_value=_OkPoster(cfg))
+    from tag_line_fakes import qualify_all
+    qualify_all(cfg, now=_NOW)                       # U3: a complete tag line, measured on this test's clock
     publish_due(cfg, now=iso_z(_NOW))
     assert Ledger.load(cfg).posts["p1"].state is PostState.published

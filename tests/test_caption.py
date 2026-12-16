@@ -9,6 +9,7 @@ from fanops.caption import request_captions, ingest_captions
 from fanops.caption_compose import compose_posted_caption, posted_text_for
 from fanops.caption_ingest import brand_risk_flag, is_tags_only_caption
 from fanops.source_tags import source_tag_locks_path
+from tag_line_fakes import line, qualify
 
 def _ensure_completed_lock(cfg, sid="src_1", lock=()):
     """HV1-WALK: completed sidecar (researched_at + lock list). Empty list is a completed empty lock."""
@@ -678,7 +679,7 @@ def test_platform_derived_from_request_not_model_string(tmp_path):
     assert led.clips["clip_1"].state is ClipState.captioned
 
 
-# --- HV1-SHIP: compose sentence + lock tags at send/display only --------------------------------
+# --- U3: compose the stored sentence (hashes stripped) + tag_line's three, at send/display only ---------
 
 def test_compose_posted_caption_joins_sentence_and_lock_tags():
     assert compose_posted_caption("hello there", ["#keep", "#also"]) == "hello there\n#keep #also"
@@ -689,15 +690,15 @@ def test_compose_posted_caption_strips_hashes_from_sentence():
     assert compose_posted_caption("hello #orphan", ["#keep"]) == "hello\n#keep"
 
 
-def test_compose_posted_caption_empty_lock_is_sentence_only():
+def test_compose_posted_caption_without_tags_strips_every_stored_hash():
+    """No fallback: a stored hash never ships, tags or no tags (the post is held until three qualify)."""
     assert compose_posted_caption("hello there", []) == "hello there"
-    assert compose_posted_caption("hello #keep", []) == "hello #keep"
-    assert compose_posted_caption("#beatmaking #songwriting #music #musicblog", []) == (
-        "#beatmaking #songwriting #music #musicblog")
+    assert compose_posted_caption("hello #keep", []) == "hello"
+    assert compose_posted_caption("#beatmaking #songwriting #music #musicblog", []) == ""
     assert compose_posted_caption("hello there", None) == "hello there"
 
 
-def test_compose_posted_caption_drops_off_lock_and_invented(tmp_path):
+def test_posted_text_never_ships_the_stored_or_lock_tags(tmp_path):
     cfg = Config(root=tmp_path); led = Ledger.load(cfg); _clip(led, cfg)
     p = source_tag_locks_path(cfg)
     p.write_text(json.dumps({
@@ -707,7 +708,9 @@ def test_compose_posted_caption_drops_off_lock_and_invented(tmp_path):
     led.add_post(Post(id="p1", parent_id="clip_1", account="a", account_id="1",
                       platform=Platform.instagram, caption="hello there",
                       hashtags=["#keep", "#invented", "#offlock"]))
-    assert posted_text_for(cfg, led, led.posts["p1"]) == "hello there\n#keep"
+    assert posted_text_for(cfg, led, led.posts["p1"]) == "hello there"     # no tag line yet: held, bare sentence
+    qualify(cfg, led, led.posts["p1"])
+    assert posted_text_for(cfg, led, led.posts["p1"]) == "hello there\n" + line()
     assert led.posts["p1"].caption == "hello there"          # stored sentence unchanged
     assert led.posts["p1"].hashtags == ["#keep", "#invented", "#offlock"]
 
@@ -754,11 +757,13 @@ def test_posted_text_stale_tag_line_uses_clip_meta(tmp_path):
     led.add_post(Post(id="p_overlap", parent_id="clip_megan", account="a", account_id="1",
                       platform=Platform.instagram, caption=" ".join(overlap), hashtags=overlap))
     text = posted_text_for(cfg, led, led.posts["p_megan"])
-    assert text == sentence + "\n" + _play_line(tags)
+    assert text == sentence                          # the clip sentence; the line is tag_line's (none yet)
     assert "#realhiphop" not in text and "#freestyle" not in text
     overlap_text = posted_text_for(cfg, led, led.posts["p_overlap"])
     assert overlap_text == text
     assert "#90shiphop" not in overlap_text and "#pressconference" not in overlap_text
+    qualify(cfg, led, led.posts["p_megan"])
+    assert posted_text_for(cfg, led, led.posts["p_megan"]) == sentence + "\n" + line()
 
 
 def test_posted_text_does_not_attach_another_videos_tags(tmp_path):
@@ -782,10 +787,12 @@ def test_posted_text_does_not_attach_another_videos_tags(tmp_path):
     for pid, cid in (("p_megan", "clip_megan"), ("p_jussie", "clip_jussie")):
         led.add_post(Post(id=pid, parent_id=cid, account="a", account_id="1",
                           platform=Platform.instagram, caption=" ".join(stale), hashtags=list(stale)))
+    qualify(cfg, led, led.posts["p_megan"], megan[:3])
+    qualify(cfg, led, led.posts["p_jussie"], jussie[:3])
     text_m = posted_text_for(cfg, led, led.posts["p_megan"])
     text_j = posted_text_for(cfg, led, led.posts["p_jussie"])
-    assert text_m == sent_m + "\n" + _play_line(megan)
-    assert text_j == sent_j + "\n" + _play_line(jussie)
+    assert text_m == sent_m + "\n" + line(megan[:3])
+    assert text_j == sent_j + "\n" + line(jussie[:3])
     assert "#kelseyharris" not in text_j and "#jussiesmollett" not in text_m
     assert "#realhiphop" not in text_m and "#freestyle" not in text_j
 
@@ -805,8 +812,9 @@ def test_posted_text_aspect_clip_reads_same_moment_seed(tmp_path):
     stale = ["#realhiphop", "#freestyle", "#bars", "#undergroundhiphop"]
     led.add_post(Post(id="p_aspect", parent_id="clip_aspect", account="a", account_id="1",
                       platform=Platform.instagram, caption=" ".join(stale), hashtags=stale))
+    qualify(cfg, led, led.posts["p_aspect"])
     text = posted_text_for(cfg, led, led.posts["p_aspect"])
-    assert text == sentence + "\n" + _play_line(tags)
+    assert text == sentence + "\n" + line()
     assert "#realhiphop" not in text
 
 
@@ -826,7 +834,7 @@ def test_posted_text_empty_intersection_drops_stored_tag_line(tmp_path):
     assert "#kelseyharris" not in text
 
 
-def test_posted_text_empty_lock_keeps_stored_tag_line(tmp_path):
+def test_posted_text_empty_lock_never_ships_the_stored_tag_line(tmp_path):
     cfg = Config(root=tmp_path); led = Ledger.load(cfg); _clip(led, cfg)
     led.clips["clip_1"].meta_captions = {
         "a/instagram": {"caption": "A real sentence the empty lock must not swap in.",
@@ -835,11 +843,11 @@ def test_posted_text_empty_lock_keeps_stored_tag_line(tmp_path):
     led.add_post(Post(id="p1", parent_id="clip_1", account="a", account_id="1",
                       platform=Platform.instagram, caption="#beatmaking #songwriting",
                       hashtags=["#beatmaking", "#songwriting"]))
-    assert posted_text_for(cfg, led, led.posts["p1"]) == "#beatmaking #songwriting"
+    assert posted_text_for(cfg, led, led.posts["p1"]) == ""          # held: nothing of the stored line survives
 
 
-def test_posted_text_sentence_takes_clip_tags_when_post_tags_miss_the_lock(tmp_path):
-    """A real post sentence stays. Off-lock post.hashtags do not; the clip's lock picks do."""
+def test_posted_text_keeps_a_real_post_sentence_and_never_its_stale_tags(tmp_path):
+    """A real post sentence stays. Neither its stored tags nor the clip's lock picks ship; tag_line's do."""
     cfg = Config(root=tmp_path); led = Ledger.load(cfg)
     tags = ["#fiveminuteslater", "#kelseyharris", "#timestampsdontlie", "#evidenceovernarrative"]
     _locks(cfg, {"src_1": _locked_row(tags)})
@@ -852,9 +860,10 @@ def test_posted_text_sentence_takes_clip_tags_when_post_tags_miss_the_lock(tmp_p
     stale = ["#realhiphop", "#undergroundhiphop", "#freestyle", "#bars"]
     led.add_post(Post(id="p1", parent_id="clip_1", account="a", account_id="1",
                       platform=Platform.instagram, caption=sentence, hashtags=stale))
+    qualify(cfg, led, led.posts["p1"])
     text = posted_text_for(cfg, led, led.posts["p1"])
-    assert text == sentence + "\n" + _play_line(tags)
-    assert "#realhiphop" not in text and "#freestyle" not in text
+    assert text == sentence + "\n" + line()
+    assert "#realhiphop" not in text and "#freestyle" not in text and "#kelseyharris" not in text
     assert "Clip sentence not used." not in text
 
 
@@ -873,8 +882,7 @@ def test_posted_text_keeps_post_sentence_when_its_tags_hit_the_lock(tmp_path):
     led.add_post(Post(id="p1", parent_id="clip_1", account="a", account_id="1",
                       platform=Platform.instagram, caption=sentence, hashtags=picks))
     text = posted_text_for(cfg, led, led.posts["p1"])
-    kept = [t for t in picks if t not in {"#mohflow", "#mohflowmusic"}]
-    assert text == sentence + "\n" + _play_line(kept)
+    assert text == sentence                          # its picks stay stored; the line is tag_line's (none yet)
     assert "#mohflow" not in text and "#mohflowmusic" not in text
     assert "#oldmeta" not in text
 

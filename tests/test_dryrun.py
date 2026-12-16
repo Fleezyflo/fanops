@@ -62,9 +62,11 @@ def test_dryrun_preview_text_is_posted_text_for(tmp_path):
                       platform=Platform.instagram, caption="hello there", hashtags=["#keep", "#invented"],
                       media_urls=["https://h/v.mp4"], scheduled_time="2026-06-02T18:00:00Z",
                       state=PostState.queued))
+    from tag_line_fakes import line, qualify
+    qualify(cfg, led, led.posts["p1"])               # U3: the line is tag_line's three, never the lock's
     DryRunPoster(cfg).publish(led, "p1")
     body = json.loads((cfg.scheduled / "p1.json").read_text())
     want = posted_text_for(cfg, led, led.posts["p1"])
-    assert want == "hello there\n#keep"
+    assert want == "hello there\n" + line()
     assert body["text"] == want
     assert led.posts["p1"].caption == "hello there"

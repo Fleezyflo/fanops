@@ -1,20 +1,25 @@
 > Rewritten 2026-08-26 (HT6); scrape module table refreshed 2026-09-03 (SA-A5) — invariants map,
 > not auto-synced. When prose and code disagree, the code is right.
 
-# Codemap — hashtag lifecycle (lock produce → remesure → ship)
+# Codemap — hashtag lifecycle (catalog → measure → relevance → ship)
 
 The end-to-end path that decides every **posted** hashtag. Posted tags come from
-one place only: the **source lock**, shipped by `hashtags.ship_from_lock`.
+one place only: `tag_line.tag_line`, decided at the claim.
 
 ## The single rule everything else follows
 
-**Ship path = `ship_from_lock`.** Caption ingest / compose takes model picks ∩
-that source's lock, caps at 4, drops the artist-name tag, then orders the
-survivors with `play_rank_key` on the lock row's measurements. Empty / missing
-lock → empty tag line. A tags-only stored `Post.caption` **survives** on the
-IG/TT wire via `compose_posted_caption` — `src/fanops/post/CLAUDE.md`. No AR
-floor, no mega slot, no store ∪ corpus, no 80-pile, no `vet_hashtags` on the
-posted line.
+**Every post ships exactly 3 tags (`TAGS_PER_POST`) or is held.** The candidates
+are the source's `catalog` (names `shortlist_source_tags` gave the video, stamped
+`catalog_at`) minus the artist-name tag. The ones this clip names
+(`clip_tag_relevance.json`) that show `recent_activity(post.platform, tag).value > 0`
+are ranked by that value; the first 3 ship. Fewer → the post stays `queued` in its
+slot with `tags_incomplete: k/3 (...)` as its reason, is decided again every tick,
+and releases on its own. The stored `Post.caption`'s hashes and `Post.hashtags`
+never ship — there is no fallback (`src/fanops/post/CLAUDE.md`). No AR floor, no
+mega slot, no store ∪ corpus, no 80-pile, no `vet_hashtags` on the posted line.
+
+The source lock below is the Instagram measurement shortlist (and the caption
+prompt's `hashtag_store`); it is not the posted line.
 
 Lock membership is positive `play_count`, order is `play_rank_key`, cap 12
 (`hashtags.lock_from_pile`). The caption menu is that lock minus the artist-name
@@ -89,19 +94,31 @@ raises). Manual: `fanops hashtags activity` (`cmd_hashtags_activity`, every due 
 - Any platform-wide failure writes nothing, logs `unmeasured` with a typed
   reason, and holds that platform 12 h. No local quota meter.
 
-## Ship — `hashtags.ship_from_lock`
+## Tick — clip relevance (`tag_line.judge_relevance_if_due`)
 
-Called from `caption` (ingest + compose helpers):
+`cli._cmd_run_pass` → `judge_relevance_if_due` (own try/except; never raises). One
+source per tick — the one whose unsent post is due soonest — and one LLM call over its
+catalog: which names each unsent clip names. Stored in `00_control/clip_tag_relevance.json`
+as `{clip_id: {catalog_at, tags, judged_at}}`; a clip is judged again only when its
+source's `catalog_at` changes. A name off the catalog, or an artist-name tag, never lands.
+`fanops hashtags renominate <source_id>` drops one source's `catalog_at`: the walk names
+it again (no seat needed) and its clips are judged against the new names.
 
-```text
-tags = ship_from_lock(picks, _source_lock_tags(cfg, src), n=4,
-                      artist_name=cfg.artist_name, measurements=lock_row_measurements)
-```
+## Ship — `tag_line.tag_line` at the claim
 
-- Membership = lock only, artist-name tag off the menu and dropped again at ship
-- Order = `play_rank_key` on the lock row's measurements
-- Cap = 4 (walks the picks, then the survivors are reordered)
-- No floors, no backfill, no mega / AR composition
+`publish_due` judges each due send before the catch-up re-slot (a held post keeps its
+slot); the `_publish_one` claim decides again with fresh reads (`send_decision`) and
+stamps the composed text on `Post.sent_content`, which is what the vendor sends.
+
+- Candidates = source `catalog` (with `catalog_at`), artist-name tag dropped
+- Relevance = the clip's judged names; not judged yet → held
+- Activity = `recent_activity(post.platform, tag).value > 0`, per platform, 7-day window
+- Order = that value, highest first; exactly 3 ship, fewer → held (`tags_incomplete`)
+- Placement = after the sentence on Instagram / TikTok, first on YouTube (+ `settings.tags`)
+- No floors, no backfill, no mega / AR composition, no fallback to stored tags
+
+`hashtags.ship_from_lock` (picks ∩ lock, cap 4) is caption-time only: ingest writes it
+onto the minted row's `meta_captions` / `Post.hashtags`. It does not reach the wire.
 
 ## Layer B — deleted
 
@@ -130,7 +147,9 @@ Public imports stay on `fanops_hashtags` (thin facade); implementation:
 
 | Concern | File |
 |---|---|
-| caption ship (`ship_from_lock`) + lock menu helpers | `src/fanops/hashtags.py` |
+| the posted line (`tag_line`) + clip relevance (`judge_relevance_if_due`) | `src/fanops/tag_line.py` |
+| send decision + vendor text (`send_decision`, `posted_text_for`) | `src/fanops/caption_compose.py` |
+| caption-time picks (`ship_from_lock`) + lock menu helpers | `src/fanops/hashtags.py` |
 | caption ingest / compose | `src/fanops/caption.py` |
 | per-source lock producer | `src/fanops/source_tags.py` |
 | Safari session + tag API (`open_web_session`, `IgWebSession`) | `src/fanops/ig_web_scrape.py` |
@@ -154,6 +173,7 @@ Public imports stay on `fanops_hashtags` (thin facade); implementation:
   caption membership set).
 - Per-platform activity: `00_control/tag_activity.json`; `YOUTUBE_API_KEY`
   (absent → YouTube tags unmeasured, `key_missing`).
+- Clip relevance: `00_control/clip_tag_relevance.json`.
 - `FANOPS_CORPUS_TARGET` — Layer B observatory ceiling only.
 - `locks_pending` (`source_tags_sidecar`) — when any native source lock lacks
   `researched_at`, tick remesure defers (`refresh_store_if_due` → `locks_pending`).
@@ -161,7 +181,8 @@ Public imports stay on `fanops_hashtags` (thin facade); implementation:
 ## Tests
 
 `tests/test_source_tag_lock.py` / `test_source_tags.py` (lock produce),
-`test_caption.py` (ship_from_lock wiring), `test_hashtags.py` (helpers + legacy
+`test_tag_line.py` (the posted line, holds, relevance, renominate),
+`test_caption.py` (compose + caption-time `ship_from_lock`), `test_hashtags.py` (helpers + legacy
 `vet_hashtags`), `test_skill_drift.py` (skill honesty),
 `test_fanops_hashtags.py` (tick remesure), `test_ig_web_scrape.py` (Safari XHR),
 `test_hashtag_attribution_severance.py` (severance invariant).

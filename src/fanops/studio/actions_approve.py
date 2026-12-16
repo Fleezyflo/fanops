@@ -7,7 +7,7 @@ from fanops.accounts import Accounts
 from fanops.caption_compose import send_caption
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import ClipState, PostState, PLATFORM_MAX_SECONDS, validate_account_handle
+from fanops.models import ClipState, Platform, PostState, PLATFORM_MAX_SECONDS, validate_account_handle
 from fanops.audit import write_audit
 from fanops.log import get_logger
 from fanops.errors import fail_open
@@ -322,27 +322,22 @@ def approve_moment(cfg: Config, moment_id: str, *, now: Optional[datetime] = Non
         return lambda p: p.parent_id in clip_ids
     return _approve_matching(cfg, pred_for=_pred_for, now=now, detail={"moment": moment_id})
 
-def _wire_after_edit(cfg: Config, led: Ledger, post, edit_text: str) -> str:
-    """Send string `_parts_for_edit` would store from `edit_text`, for the Approve compare."""
-    from fanops.caption_compose import compose_posted_caption, _source_lock_tags
-    from fanops.studio.actions_edit import _parts_for_edit, _source_of
-    sentence, tags, keep = _parts_for_edit(cfg, led, post, edit_text)
-    if keep:
-        return sentence
-    if tags:
-        return compose_posted_caption(sentence, tags)
-    if _source_lock_tags(cfg, _source_of(led, post)):
-        return compose_posted_caption(sentence, [], drop_inline_tags=True)
-    return (edit_text or "").strip()
+def _wire_after_edit(post, edit_text: str, cur_text: str) -> str:
+    """The send string after this edit, for the Approve compare: the edit's sentence with the tags the
+    current send carries. The tags are decided at the claim, never by the box, so only the sentence can
+    differ from `cur_text`."""
+    from fanops.caption_compose import compose_posted_caption, split_posted_caption
+    return compose_posted_caption(split_posted_caption(edit_text)[0], split_posted_caption(cur_text)[1],
+                                  youtube=post.platform is Platform.youtube)
 
 
 def approve_with_edits(cfg: Config, post_id: str, *, caption: str, hook: Optional[str] = None,
                        now: Optional[datetime] = None) -> ActionResult:
     """U6: composite approve — persist caption/hook edits when dirty, then promote ONE awaiting post.
 
-    The feed textarea is the sentence. Compare the wire `_parts_for_edit` builds from
-    that sentence plus `post.hashtags` (after swaps) to `send_caption`. An absent hook
-    is left alone — Re-burn owns the on-screen line.
+    The feed textarea is the sentence. `_wire_after_edit` composes it with the tags the
+    current send carries and compares that to `send_caption`: only a changed sentence is an
+    edit. An absent hook is left alone — Re-burn owns the on-screen line.
     """
     from fanops.studio import actions as _actions
     from fanops.studio.actions_edit import (edit_caption, reburn_hook, _guard_editable_post,
@@ -359,7 +354,7 @@ def approve_with_edits(cfg: Config, post_id: str, *, caption: str, hook: Optiona
     edit_text = text_for_caption_edit(cfg, led, p, caption or "")
     cur_caption = send_caption(cfg, led, p)[0]
     cur_hook = ((mom.hook if mom is not None else None) or "").strip()
-    if _wire_after_edit(cfg, led, p, edit_text) != cur_caption:
+    if _wire_after_edit(p, edit_text, cur_caption) != cur_caption:
         res = edit_caption(cfg, post_id, edit_text, now=now)
         if not res.ok:
             return res

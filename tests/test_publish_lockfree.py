@@ -61,6 +61,8 @@ def test_advance_publishes_with_network_outside_the_lock(tmp_path, monkeypatch, 
             return led_
 
     mocker.patch.object(run, "get_poster", return_value=_LockProbePoster(cfg))
+    from tag_line_fakes import qualify_all
+    qualify_all(cfg)                                 # U3: the post carries a complete tag line, so it ships
     advance(cfg, base_time="2026-06-02T18:00:00Z")
     led = Ledger.load(cfg)
     assert acquired.get("p1") is True                       # the network ran with the lock free

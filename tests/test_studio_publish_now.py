@@ -7,6 +7,7 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Source, Moment, Clip, Post, Platform, PostState, ClipState, MomentState, Fmt
 from fanops.studio import actions
+from tag_line_fakes import qualify_all
 
 FUTURE = "2099-01-01T00:00:00Z"
 
@@ -23,7 +24,9 @@ def _seed(cfg, *, state=PostState.queued, when=FUTURE, media=None, post_type="po
                       platform=Platform.instagram, caption="ship it", state=state,
                       scheduled_time=when, media_urls=media or [], public_url="https://www.instagram.com/p/p1/",
                       post_type=post_type))
-    led.save(); return led
+    led.save()
+    qualify_all(cfg)                                 # U3: a seeded post carries a complete tag line
+    return led
 
 
 def _postiz_ready(cfg, monkeypatch):

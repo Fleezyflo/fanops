@@ -173,15 +173,19 @@
       },
       {
         "call": "Ledger.transaction",
-        "line": 389
+        "line": 407
       },
       {
         "call": "Ledger.transaction",
-        "line": 433
+        "line": 451
       },
       {
         "call": "Ledger.transaction",
-        "line": 468
+        "line": 486
+      },
+      {
+        "call": "Ledger.transaction",
+        "line": 522
       }
     ],
     "fanops.recaption": [
@@ -265,7 +269,7 @@
       },
       {
         "call": "Ledger.transaction",
-        "line": 390
+        "line": 385
       }
     ],
     "fanops.studio.actions_casting": [
@@ -313,7 +317,7 @@
       },
       {
         "call": "Ledger.transaction",
-        "line": 154
+        "line": 158
       }
     ],
     "fanops.studio.actions_recover": [
@@ -601,7 +605,7 @@
       },
       {
         "call": "requests.post",
-        "line": 628
+        "line": 629
       }
     ],
     "fanops.post.zernio": [
@@ -875,7 +879,7 @@
   },
   "totals": {
     "env_write_sites": 1,
-    "ledger_transaction_sites": 88,
+    "ledger_transaction_sites": 89,
     "lock_sites": 24,
     "mkdtemp_sites": 2,
     "network_sites_literal_requests": 15,

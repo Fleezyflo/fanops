@@ -64,6 +64,23 @@ def _persist_source_row(cfg, sid: str, row: dict) -> None:
         write_json_atomic(path, latest)
 
 
+def clear_catalog_at(cfg, sid: str) -> bool:
+    """Re-open one source's naming: drop its `catalog_at` under the txn. The next walk names the source
+    again (no seat needed), and its clips are judged again against the new catalog. False when the row
+    has no `catalog_at` (unknown source, or not named yet): nothing to re-open."""
+    path = source_tag_locks_path(cfg)
+    if not path.exists():
+        return False
+    with control_file_txn(_source_tag_locks_lock_path(cfg)):
+        latest = load_source_tag_locks(cfg)
+        row = latest.get(sid)
+        if not isinstance(row, dict) or "catalog_at" not in row:
+            return False
+        latest[sid] = {k: v for k, v in row.items() if k != "catalog_at"}
+        write_json_atomic(path, latest)
+    return True
+
+
 def load_graph_tag_cache(cfg) -> dict:
     """Read the Graph tag cache. Missing / corrupt / unreadable → {}. Never raises."""
     cache: dict = {}

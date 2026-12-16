@@ -242,6 +242,8 @@ def test_swap_shipped_tag_keeps_sentence_and_state(tmp_path):
         "pile": lock, "lock": lock, "researched_at": "2026-08-17T00:00:00Z",
         "measurements": meas,
     }}))
+    from tag_line_fakes import qualify
+    qualify(cfg, led, led.posts["p_edit"], ["#keep", "#low", "#third"])   # U3: the line the swap edits
     res = swap_shipped_tag(cfg, "p_edit", "#low", "#also", now=NOW)
     assert res.ok is True
     saved = Ledger.load(cfg)
@@ -362,6 +364,8 @@ def test_publish_now_non_auth_error_yields_ok_false_not_raise(tmp_path, monkeypa
     led.posts["p_edit"] = led.posts["p_edit"].model_copy(
         update={"media_urls": ["https://uploads.postiz.com/x.mp4"], "post_type": "post"})
     led.save()
+    from tag_line_fakes import qualify_all
+    qualify_all(cfg)                                 # U3: shippable, so the send itself raises (not the hold)
 
     class _R:
         def __init__(self, code, body=None, text=""):

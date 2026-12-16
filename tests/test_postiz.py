@@ -22,6 +22,9 @@ class _R:
     def json(s): return s._b
 
 
+from tag_line_fakes import line, qualify
+
+
 def _cfg(tmp_path, monkeypatch):
     monkeypatch.setenv("FANOPS_POSTER", "postiz")
     monkeypatch.setenv("POSTIZ_URL", "https://postiz.example.com")
@@ -174,15 +177,16 @@ def test_postiz_instagram_content_is_posted_text_for(tmp_path, monkeypatch, mock
                   "researched_at": "2026-08-17T00:00:00Z"},
     }))
     post = _post()
-    post.caption = "hello there"
+    post.caption = "hello there #invented"
     post.hashtags = ["#keep", "#invented"]
     led.add_post(post)
+    qualify(cfg, led, post)                          # U3: the line is tag_line's three, never the lock's or the post's
+    want = posted_text_for(cfg, led, led.posts["p1"])
+    assert want == "hello there\n" + line()
     cap = _capture(mocker)
     PostizPoster(cfg).publish(led, "p1")
-    want = posted_text_for(cfg, led, led.posts["p1"])
-    assert want == "hello there\n#keep"
     assert cap["json"]["posts"][0]["value"][0]["content"] == want
-    assert led.posts["p1"].caption == "hello there"
+    assert led.posts["p1"].sent_content == want and led.posts["p1"].caption == "hello there #invented"
 
 def test_media_uploader_dispatches_to_postiz(tmp_path, monkeypatch):
     assert get_media_uploader(_cfg(tmp_path, monkeypatch)) is postiz_upload_media

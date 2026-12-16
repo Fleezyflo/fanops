@@ -2248,7 +2248,7 @@ def test_hydrate_used_measured_writes_hydrated_at_not_researched_at(tmp_path):
     assert not load_source_tag_locks(cfg)["src_1"].get("researched_at")
     post = Ledger.load(cfg).posts["post_src_1"]
     text = posted_text_for(cfg, Ledger.load(cfg), post)
-    assert "#hiphop" in text and "#lyrics" in text and "#storeonly" in text
+    assert text == "x"                               # U3: a hydrated lock is not the posted line; tag_line's is
 
 
 def test_hydrate_store_tag_not_on_source_stays_out(tmp_path):
@@ -2375,7 +2375,7 @@ def _plant_other(cfg):
     return p
 
 
-def test_missing_sidecar_reads_empty_and_ships_stored_caption(tmp_path):
+def test_missing_sidecar_reads_empty_and_never_ships_the_stored_hashes(tmp_path):
     from fanops.caption_compose import posted_text_for
     cfg = _cfg(tmp_path)
     assert load_source_tag_locks(None) == {}
@@ -2383,7 +2383,7 @@ def test_missing_sidecar_reads_empty_and_ships_stored_caption(tmp_path):
     assert load_source_tag_locks(cfg) == {}
     led = _seed_source_with_tags(cfg, "src_1", ["#keep"])
     post = led.posts["post_src_1"].model_copy(update={"caption": "stored line #keep"})
-    assert posted_text_for(cfg, led, post) == "stored line #keep"
+    assert posted_text_for(cfg, led, post) == "stored line"      # U3: no fallback to the stored hashes
     assert not source_tag_locks_path(cfg).exists()
 
 
