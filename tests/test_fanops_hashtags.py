@@ -2060,8 +2060,10 @@ def test_tick_lock_then_remesure_one_safari_consumer(tmp_path, monkeypatch):
     assert rem.media_calls == []
 
 
-def test_refresh_store_if_due_skips_when_locks_pending(tmp_path):
-    """G2: unfinished native lock defers remesure — no Safari remesure slot."""
+def test_a_pending_native_lock_does_not_block_the_remesure(tmp_path):
+    """NEGATIVE CONTROL (Unit: ig-tag-freshness). The remesure used to wait until every native source was
+    researched (`locks_pending`), so one unfinished lock walk stopped every Instagram measurement for
+    months. The lock walk keeps first claim on the tick's Safari slot instead: a free slot is used."""
     from datetime import datetime, timezone
     from fanops.fanops_hashtags import refresh_store_if_due, reset_safari_tick_slot, safari_tick_slot_claimed
     from fanops.ledger import Ledger
@@ -2076,9 +2078,8 @@ def test_refresh_store_if_due_skips_when_locks_pending(tmp_path):
     t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
     client = _FakeClient({"#alpha": 10})
     out = refresh_store_if_due(cfg, scrape_client=client, now=t0, max_age_s=10)
-    assert out["refreshed"] is False and out["reason"] == "locks_pending"
-    assert safari_tick_slot_claimed() is None
-    assert client.media_calls == [] and client.info_calls == []
+    assert out["refreshed"] is True and client.media_calls == ["alpha"]
+    assert safari_tick_slot_claimed() == "remesure"
 
 
 def test_pending_locks_cannot_hide_an_unreadable_cooldown(tmp_path):
@@ -2156,7 +2157,8 @@ def test_refresh_store_if_due_runs_when_all_locks_complete(tmp_path):
 
 
 def test_lock_tick_still_runs_when_remesure_deferred(tmp_path, monkeypatch):
-    """G2: lock walk in advance is separate — remesure defer does not block pool completion."""
+    """The lock walk keeps first claim on the tick's Safari slot: with no demanded tag due it opens Safari,
+    and the remesure waits for a tick the slot is free."""
     from datetime import datetime, timezone
     from fanops.fanops_hashtags import refresh_store_if_due, reset_safari_tick_slot, safari_tick_slot_claimed
     from fanops.ledger import Ledger
@@ -2189,7 +2191,7 @@ def test_lock_tick_still_runs_when_remesure_deferred(tmp_path, monkeypatch):
     t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
     rem = _FakeClient({"#side": 10})
     out = refresh_store_if_due(cfg, scrape_client=rem, now=t0, max_age_s=10)
-    assert out["refreshed"] is False and out["reason"] == "locks_pending"
+    assert out["refreshed"] is False and out["reason"] == "safari_tick_slot"
     assert rem.media_calls == []
 
 
@@ -2609,3 +2611,320 @@ def test_ht3_scrape_user_blocked_day_budget(tmp_path, monkeypatch):
     assert scrape_user_blocked(cfg, "spent", t0) is True
     assert _healthy_scrape_users(cfg, t0, require_budget_room=True, require_session=False) == []
     assert _healthy_scrape_users(cfg, t0, require_budget_room=False, require_session=False) == ["spent"]
+
+
+# ---- U3c: the Instagram tags unsent posts can ship stay measured inside 7 days (Unit: ig-tag-freshness) ----
+
+_T0 = datetime(2026, 12, 16, 12, 0, tzinfo=timezone.utc)
+
+
+def _demanded(cfg, posts, *, sid="src_1", answered=()):
+    """Unsent Instagram posts from one source: post id -> the catalog names its clip names. The row mirrors a
+    finished live row (pile == catalog, catalog_at, researched_at); each `answered` name is on the lock with
+    the lock walk's stored meter."""
+    from tag_line_fakes import name_tags
+    from test_tag_line import _post
+    for pid, tags in posts.items():
+        led, post = _post(cfg, pid=pid, sid=sid)
+        name_tags(cfg, led, post, tags)
+    p = cfg.control / "source_tag_locks.json"
+    table = json.loads(p.read_text())
+    table[sid].update(pile=list(table[sid]["catalog"]), lock=list(answered), researched_at="2026-12-01T00:00:00Z",
+                      measurements={t: {"play_count": 500.0} for t in answered})
+    p.write_text(json.dumps(table))
+
+
+def _measured(cfg, at_by_tag, *, reel=500.0):
+    """hashtags.json: each tag measured at its time, with a 7-day Reel max stamped then."""
+    p = cfg.hashtags_path
+    p.parent.mkdir(parents=True, exist_ok=True)
+    blob = json.loads(p.read_text()) if p.exists() else {}
+    for tag, at in at_by_tag.items():
+        blob[tag] = {"graph_id": "g_" + tag[1:], "measured_at": at.isoformat(), "play_count": 500.0,
+                     "current_top_reel_play_max_7d": reel, "current_top_reel_play_max_7d_at": at.isoformat()}
+    p.write_text(json.dumps(blob))
+
+
+def _reel(now):
+    """A Top row that is a Reel from the day before `now`."""
+    from datetime import timedelta
+    from hashtag_scrape_fakes import _Media
+    return _Media(10, "", play_count=900, product_type="clips", taken_at=now - timedelta(days=1))
+
+
+def test_a_demanded_tag_is_measured_again_before_it_goes_stale(tmp_path):
+    """NEGATIVE CONTROL. A tag an unsent post can ship, measured 6 days and an hour ago, still counts in the
+    30-names-per-7-days window, and a counted name was measured again only once it left the window: it went
+    stale at 7 days and held the post. A demanded name is now measured again first, and stays recent."""
+    from datetime import timedelta
+    from fanops.fanops_hashtags import refresh_store_if_due
+    from fanops.tag_activity import recent_activity
+    cfg = Config(root=tmp_path)
+    _demanded(cfg, {"p1": ["#alpha"]}, answered=["#alpha"])
+    _measured(cfg, {"#alpha": _T0 - timedelta(days=6, hours=1)})
+    client = _FakeClient(media_by_tag={"#alpha": [_reel(_T0)]})
+    out = refresh_store_if_due(cfg, scrape_client=client, now=_T0)
+    assert out["refreshed"] is True and client.media_calls == ["alpha"]
+    later = _T0 + timedelta(days=2)                                     # 8 days after the earlier measurement
+    m = load_measurements(cfg)
+    assert recent_activity("instagram", "#alpha", store={}, measurements=m, now=later).value == 900.0
+
+
+def test_demanded_tags_come_before_never_measured_pile_names(tmp_path, monkeypatch):
+    """NEGATIVE CONTROL. Never-measured pile names went first, oldest then by name, so 35 of them from an old
+    row took every visit ahead of the tags unsent posts can ship. The demanded tags go first."""
+    from fanops.fanops_hashtags import refresh_store_if_due
+    monkeypatch.setenv("FANOPS_HASHTAG_SCRAPE_TRY_CAP", "3")
+    cfg = Config(root=tmp_path)
+    pile = [f"#a{i:02d}" for i in range(35)]
+    _write_sidecar(cfg, pile, sid="src_old")
+    _demanded(cfg, {"p1": ["#zz1", "#zz2", "#zz3"]})
+    client = _FakeClient({t: 5.0 for t in pile + ["#zz1", "#zz2", "#zz3"]})
+    assert refresh_store_if_due(cfg, scrape_client=client, now=_T0)["refreshed"] is True
+    assert client.media_calls == ["zz1", "zz2", "zz3"]
+
+
+def test_the_most_demanded_tag_is_measured_first(tmp_path, monkeypatch):
+    """NEGATIVE CONTROL. Rank is the number of unsent posts that can ship the tag: a tick that reaches one
+    name measures the most demanded one, not the first by name."""
+    from datetime import timedelta
+    from fanops.fanops_hashtags import refresh_store_if_due, reset_safari_tick_slot
+    monkeypatch.setenv("FANOPS_HASHTAG_SCRAPE_TRY_CAP", "1")
+    cfg = Config(root=tmp_path)
+    _demanded(cfg, {"p1": ["#a", "#b", "#c"], "p2": ["#b", "#c"], "p3": ["#b"]})
+    client = _FakeClient({"#a": 5.0, "#b": 5.0, "#c": 5.0})
+    for i in range(3):
+        reset_safari_tick_slot()                                        # a new tick
+        assert refresh_store_if_due(cfg, scrape_client=client, now=_T0 + timedelta(minutes=10 * i))["refreshed"]
+    assert client.media_calls == ["b", "c", "a"]
+
+
+def test_an_exact_miss_is_never_demanded_or_visited(tmp_path, monkeypatch):
+    """NEGATIVE CONTROL. A name the lock walk's exact search did not find never gets a record, so it was due,
+    and first, on every pass. It is left out unless something measured it after all."""
+    from datetime import timedelta
+    from fanops.fanops_hashtags import refresh_store_if_due, reset_safari_tick_slot
+    monkeypatch.setenv("FANOPS_HASHTAG_SCRAPE_TRY_CAP", "1")
+    cfg = Config(root=tmp_path)
+    _demanded(cfg, {"p1": ["#alpha", "#aaghost"]}, answered=["#alpha"])
+    p = cfg.control / "source_tag_locks.json"
+    table = json.loads(p.read_text())
+    table["src_1"]["exact_miss"] = ["#aaghost"]
+    p.write_text(json.dumps(table))
+    client = _FakeClient({"#alpha": 5.0, "#aaghost": 5.0})
+    assert refresh_store_if_due(cfg, scrape_client=client, now=_T0)["refreshed"] is True
+    assert client.info_calls == ["alpha"]
+    _measured(cfg, {"#aaghost": _T0 - timedelta(days=8)})              # measured once after all: it exists
+    reset_safari_tick_slot()
+    assert refresh_store_if_due(cfg, scrape_client=client, now=_T0 + timedelta(hours=1), max_age_s=1)["refreshed"]
+    assert client.info_calls == ["alpha", "aaghost"]
+
+
+def test_demand_keeps_30_tags_fresh_and_never_measures_more_than_30_in_7_days(tmp_path, monkeypatch):
+    """The exact-name quota holds with the early re-measures: never more than 30 unique names measured in
+    7 days. The 30 most demanded are measured again before they go stale; once posts stop needing them they
+    age out of the window, and the tags posts need now take their slots."""
+    from datetime import timedelta
+    from fanops.fanops_hashtags import refresh_store_if_due, reset_safari_tick_slot
+    from fanops.ledger import Ledger
+    from fanops.tag_activity import MAX_AGE
+    from tag_line_fakes import name_tags
+    monkeypatch.setenv("FANOPS_HASHTAG_SCRAPE_TRY_CAP", "40")
+    cfg = Config(root=tmp_path)
+    first = [f"#t{i:02d}" for i in range(30)]
+    second = [f"#u{i:02d}" for i in range(15)]
+    _demanded(cfg, {"p1": first, "p2": second})
+    client = _FakeClient({t: 5.0 for t in first + second})
+    seen: list[tuple[datetime, str]] = []
+    for k in range(36):                                                 # a pass every 12h for 18 days
+        now = _T0 + timedelta(hours=12 * k)
+        if k == 18:                                                     # day 9: p1's clip now names none of them
+            led = Ledger.load(cfg)
+            name_tags(cfg, led, led.posts["p1"], [], named=[])
+        reset_safari_tick_slot()
+        before = len(client.media_calls)
+        refresh_store_if_due(cfg, scrape_client=client, now=now)
+        seen += [(now, "#" + n) for n in client.media_calls[before:]]
+        assert len({t for at, t in seen if now - at < timedelta(days=7)}) <= 30, now
+        if k < 18:
+            m = load_measurements(cfg)
+            assert all(now - datetime.fromisoformat(m[t]["measured_at"]) < MAX_AGE for t in first), now
+    assert {t for _at, t in seen} >= set(second)
+
+
+def test_an_early_re_measure_never_re_dates_a_carried_reel(tmp_path):
+    """MOL-691 holds under the early re-measure: a new Top sample with no recent Reel carries the old 7-day
+    max with its own time, so the tag still goes quiet 7 days after that Reel was measured."""
+    from datetime import timedelta
+    from fanops.fanops_hashtags import refresh_store_if_due
+    from fanops.tag_activity import recent_activity
+    from hashtag_scrape_fakes import _Media
+    cfg = Config(root=tmp_path)
+    _demanded(cfg, {"p1": ["#alpha"]}, answered=["#alpha"])
+    then = _T0 - timedelta(days=6, hours=1)
+    _measured(cfg, {"#alpha": then}, reel=900.0)
+    photo = _Media(10, "", play_count=50)                               # the new sample holds no recent Reel
+    assert refresh_store_if_due(cfg, scrape_client=_FakeClient(media_by_tag={"#alpha": [photo]}), now=_T0)["refreshed"]
+    m = load_measurements(cfg)
+    assert m["#alpha"]["measured_at"] == _T0.isoformat()
+    assert m["#alpha"]["current_top_reel_play_max_7d"] == 900.0
+    assert m["#alpha"]["current_top_reel_play_max_7d_at"] == then.isoformat()
+    assert recent_activity("instagram", "#alpha", store={}, measurements=m, now=_T0 + timedelta(hours=12)).value == 900.0
+    assert recent_activity("instagram", "#alpha", store={}, measurements=m, now=_T0 + timedelta(days=1)).value is None
+
+
+def test_the_refresh_verb_measures_demanded_tags_first(tmp_path, monkeypatch):
+    """NEGATIVE CONTROL. `fanops hashtags refresh` picks what the tick picks: the tags unsent posts can ship
+    before the never-measured pile names that sort ahead of them."""
+    import fanops.ig_hashtag_scrape as igs
+    from fanops.fanops_hashtags import cmd_hashtags_refresh
+    monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u")
+    cfg = Config(root=tmp_path)
+    pile = [f"#a{i:02d}" for i in range(35)]
+    _write_sidecar(cfg, pile, sid="src_old")
+    _demanded(cfg, {"p1": ["#zz1"]})
+    clients = []
+
+    def fake_open(_cfg, user=None, **_k):
+        c = _FakeClient({t: 5.0 for t in pile + ["#zz1"]})
+        c._fanops_scrape_user = user or "u"
+        clients.append(c)
+        return c
+
+    monkeypatch.setattr(igs, "open_client", fake_open)
+    assert cmd_hashtags_refresh(cfg) == 0
+    assert [c.media_calls for c in clients] == [["zz1"]]
+
+
+def _tick(cfg, monkeypatch, tmp_path):
+    """One `_cmd_run_pass` whose advance is the real lock walk over an unfinished native source, every network
+    edge replaced. Returns (users the walk's Safari opener opened, clients the remesure's opener opened)."""
+    from types import SimpleNamespace
+    import fanops.cli as cli
+    import fanops.ig_hashtag_scrape as igs
+    import fanops.ig_web_scrape as iws
+    from fanops.ledger import Ledger
+    from fanops.models import Source, SourceState
+    from fanops.source_tags import lock_ready_sources
+    from test_source_tags import _Hit, _Media, _SearchClient, _ok_graph, _write_whisper
+    monkeypatch.chdir(tmp_path)
+    led = Ledger.load(cfg)
+    led.add_source(Source(id="src_new", source_path=str(tmp_path / "new.mp4"), state=SourceState.catalogued,
+                          created_at="2026-12-01T00:00:00Z"))
+    led.save()
+    _write_whisper(cfg, "new")
+    walk, remesure = [], []
+
+    def walk_open(_cfg, user=None, **_k):
+        walk.append(user)
+        return _SearchClient({"music": [_Hit("music")]}, media_by_tag={"#music": [_Media(1, "", play_count=8)]})
+
+    def remesure_open(_cfg, user=None, **_k):
+        c = _FakeClient(media_by_tag={"#alpha": [_reel(datetime.now(timezone.utc))]})
+        c._fanops_scrape_user = user
+        remesure.append(c)
+        return c
+
+    def advance(c, **_k):
+        lock_ready_sources(c, research_fn=lambda *_a: ["music"], **_ok_graph())
+        return {"awaiting": {}}
+
+    monkeypatch.setattr(iws, "open_web_session", walk_open)
+    monkeypatch.setattr(igs, "open_client", remesure_open)
+    monkeypatch.setattr(cli, "advance", advance)
+    monkeypatch.setattr(cli, "get_responder", lambda _c: SimpleNamespace(answer_pending=lambda _c: None))
+    monkeypatch.setattr("fanops.tag_activity.measure_activity_if_due", lambda _c: {})
+    monkeypatch.setattr("fanops.fanops_account_stats.refresh_account_stats_if_due", lambda _c: {})
+    cli._cmd_run_pass(cfg, "2026-12-16T12:00:00Z")
+    return walk, remesure
+
+
+def test_a_due_demanded_tag_takes_the_tick_from_the_lock_walk(tmp_path, monkeypatch):
+    """NEGATIVE CONTROL. One Safari use per tick, and the lock walk took it whenever it had work, so a tag a
+    held post needs went unmeasured while any lock was unfinished. A due demanded tag Instagram has answered
+    now takes the tick: the walk does not open Safari, and the tag is measured."""
+    from datetime import timedelta
+    monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "mark")
+    cfg = Config(root=tmp_path)
+    now = datetime.now(timezone.utc)
+    _demanded(cfg, {"p1": ["#alpha"]}, answered=["#alpha"])
+    _measured(cfg, {"#alpha": now - timedelta(days=6, hours=1)})
+    walk, remesure = _tick(cfg, monkeypatch, tmp_path)
+    assert walk == []
+    assert [c.media_calls for c in remesure] == [["alpha"]]
+    assert datetime.fromisoformat(load_measurements(cfg)["#alpha"]["measured_at"]) >= now
+    assert [r["due"] for r in _log_recs(cfg, "seat_to_demand")] == ["1"]
+
+
+def test_with_no_demanded_tag_due_the_lock_walk_keeps_the_tick(tmp_path, monkeypatch):
+    """When nothing a post needs is due, the lock walk opens Safari first and the remesure waits for a tick
+    the slot is free."""
+    from datetime import timedelta
+    monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "mark")
+    cfg = Config(root=tmp_path)
+    _demanded(cfg, {"p1": ["#alpha"]}, answered=["#alpha"])
+    _measured(cfg, {"#alpha": datetime.now(timezone.utc) - timedelta(days=1)})
+    walk, remesure = _tick(cfg, monkeypatch, tmp_path)
+    assert walk == ["mark"] and remesure == []
+    assert [r["reason"] for r in _log_recs(cfg, "store_refresh_skipped")] == ["safari_tick_slot"]
+    assert _log_recs(cfg, "seat_to_demand") == []
+
+
+def test_a_demanded_tag_instagram_never_answered_does_not_take_the_tick(tmp_path, monkeypatch):
+    """Safeguard 1: only a demanded tag Instagram has answered with a number (a hashtags.json record or the
+    lock walk's stored meter) takes the tick from the lock walk. An unverified one, which may never answer,
+    stays behind the walk."""
+    from fanops.fanops_hashtags import safari_tick_slot_claimed
+    from fanops.hashtag_refresh import reserve_seat_for_demand
+    monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "mark")
+    cfg = Config(root=tmp_path)
+    _demanded(cfg, {"p1": ["#alpha"]})
+    assert reserve_seat_for_demand(cfg, now=_T0) is False and safari_tick_slot_claimed() is None
+    p = cfg.control / "source_tag_locks.json"
+    table = json.loads(p.read_text())
+    table["src_1"]["measurements"] = {"#alpha": {"play_count": 500.0}}  # the lock walk measured it
+    p.write_text(json.dumps(table))
+    assert reserve_seat_for_demand(cfg, now=_T0) is True and safari_tick_slot_claimed() == "demand"
+    assert [r["due"] for r in _log_recs(cfg, "seat_to_demand")] == ["1"]
+
+
+def test_a_tick_pass_that_records_nothing_closes_the_cadence(tmp_path, monkeypatch):
+    """Safeguard 2: a tick pass that reached names, hit no platform stop and recorded none stamps
+    `last_complete_pass`, so a tag that stopped answering takes the tick once per 12h, not every tick. The
+    refresh verb's pass keeps MOL-912: no stamp, no write."""
+    from datetime import timedelta
+    from fanops.fanops_hashtags import _remesure_sidecar, refresh_store_if_due, reset_safari_tick_slot
+    from fanops.hashtag_refresh import reserve_seat_for_demand
+    monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "mark")
+    cfg = Config(root=tmp_path)
+    _demanded(cfg, {"p1": ["#alpha"]}, answered=["#alpha"])
+    client = _FakeClient(refuse_tags={"#alpha"})                        # Instagram no longer answers it
+    assert reserve_seat_for_demand(cfg, now=_T0) is True
+    out = refresh_store_if_due(cfg, scrape_client=client, now=_T0)
+    assert out["refreshed"] is True and out["measured"] == 0
+    assert json.loads(cfg.hashtags_path.read_text())["last_complete_pass"] == _T0.isoformat()
+    later = _T0 + timedelta(minutes=10)                                 # the next tick
+    reset_safari_tick_slot()
+    assert reserve_seat_for_demand(cfg, now=later) is False
+    assert refresh_store_if_due(cfg, scrape_client=client, now=later)["reason"] == "fresh"
+    assert client.info_calls == ["alpha"]
+    before = cfg.hashtags_path.read_bytes()
+    out = _remesure_sidecar(cfg, scrape_client=_FakeClient(refuse_tags={"#beta"}), names=["#beta"], now=later)
+    assert out["written"] is False and out["reason"] == "zero measured"
+    assert cfg.hashtags_path.read_bytes() == before
+
+
+def test_a_reserved_tick_measures_only_demanded_tags_instagram_answered(tmp_path, monkeypatch):
+    """A tick the lock walk yielded measures the demanded tags Instagram has answered and nothing else: an
+    unverified demanded tag and the other pile names wait for a tick the slot is free."""
+    from fanops.fanops_hashtags import refresh_store_if_due
+    from fanops.hashtag_refresh import reserve_seat_for_demand
+    monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "mark")
+    monkeypatch.setenv("FANOPS_HASHTAG_SCRAPE_TRY_CAP", "10")
+    cfg = Config(root=tmp_path)
+    _write_sidecar(cfg, ["#side"], sid="src_old")
+    _demanded(cfg, {"p1": ["#alpha", "#beta"]}, answered=["#alpha"])
+    client = _FakeClient({"#alpha": 5.0, "#beta": 5.0, "#side": 5.0})
+    assert reserve_seat_for_demand(cfg, now=_T0) is True
+    assert refresh_store_if_due(cfg, scrape_client=client, now=_T0)["refreshed"] is True
+    assert client.media_calls == ["alpha"]

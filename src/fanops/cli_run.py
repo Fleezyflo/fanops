@@ -104,6 +104,16 @@ def cmd_run_pass(cfg: Config, base_time: str) -> _CmdRunPassOutcome:
     if paused(cfg):
         get_logger(cfg)("run", "-", "paused")
         return _CmdRunPassOutcome(status={"paused": True, "awaiting": {}})
+    # U3c: a due demanded Instagram name takes this tick's Safari slot ahead of the lock walk in advance()
+    # (a held post waits on it; tag_line reads nothing the walk's Safari visits make, and naming needs no
+    # seat). Reads only and marks the slot; the remesure itself runs after advance. Nothing demanded due:
+    # the lock walk goes first.
+    try:
+        from fanops.hashtag_refresh import reserve_seat_for_demand
+        reserve_seat_for_demand(cfg)
+    except Exception:
+        with fail_open("cli._run_once demand seat degrade:"):
+            raise
     # unattended: respond to gates, advance, repeat until no progress.
     # BOTH the responder and advance() are inside the guard: advance()'s deterministic
     # stages are per-unit quarantined, but the responder (FIX H7 — the LLM model call or a
@@ -189,7 +199,7 @@ def cmd_run_pass(cfg: Config, base_time: str) -> _CmdRunPassOutcome:
             with fail_open("cli._run_once timing_bias degrade:"):
                 raise
     # HV1-PR4: vocab expand is not called from the run loop (it restocked persona search seeds).
-    # Module stays on disk; the tick remesures sidecar pile∪lock names only.
+    # Module stays on disk; the tick remesures demanded Instagram names first, then sidecar pile∪lock names.
     # WS2: remesure sidecar names at most once per cadence (12h), gated on last_complete_pass (not
     # file mtime) so a throttled write cannot buy silence. NOT gated on is_live_backend — only on
     # scrape session, handled inside the helper. Its OWN try/except; refresh_store_if_due never
@@ -204,8 +214,7 @@ def cmd_run_pass(cfg: Config, base_time: str) -> _CmdRunPassOutcome:
         elif r.get("refreshed"):
             get_logger(cfg)("hashtags", "-", "store_refreshed", measured=r.get("measured", 0), total=r.get("total", 0))
         elif r.get("reason") and r.get("reason") != "fresh":
-            # G2: locks_pending defers remesure until every native lock is stamped — same skip log as
-            # cooldown / quota / safari_tick_slot (not store_refresh_aborted).
+            # cooldown / quota / safari_tick_slot skips log here (not store_refresh_aborted).
             get_logger(cfg)("hashtags", "-", "store_refresh_skipped", reason=r.get("reason", ""))
     except Exception:
         with fail_open("cli._run_once hashtags refresh degrade:"):

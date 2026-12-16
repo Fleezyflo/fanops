@@ -453,6 +453,7 @@
         "fanops.cli",
         "fanops.fanops_account_stats",
         "fanops.fanops_hashtags",
+        "fanops.hashtag_refresh",
         "fanops.pipeline_run",
         "fanops.tag_activity",
         "fanops.tag_line"
@@ -821,7 +822,9 @@
         "fanops.persona_research",
         "fanops.personas",
         "fanops.source_tags",
-        "fanops.source_tags_sidecar"
+        "fanops.source_tags_sidecar",
+        "fanops.tag_activity",
+        "fanops.tag_line"
       ],
       "optional": [],
       "typing": []
@@ -3452,7 +3455,7 @@
   "generated_by": "tools/arch",
   "generator_version": "arch/1.0.0",
   "hand_edits": "FORBIDDEN — this file is regenerated. Edit the code, or the DECLARED artifact it derives from, and re-run the regeneration command.",
-  "lazy_downward_count": 309,
+  "lazy_downward_count": 310,
   "lazy_lateral": [
     {
       "from": "fanops.accounts",
@@ -3592,6 +3595,14 @@
     },
     {
       "from": "fanops.doctor",
+      "from_level": 7,
+      "jump": 0,
+      "same_scc": false,
+      "to": "fanops.tag_line",
+      "to_level": 7
+    },
+    {
+      "from": "fanops.hashtag_refresh",
       "from_level": 7,
       "jump": 0,
       "same_scc": false,
@@ -4279,6 +4290,14 @@
       "same_scc": false,
       "to": "fanops.paths_rebase",
       "to_level": 4
+    },
+    {
+      "from": "fanops.cli_run",
+      "from_level": 4,
+      "jump": 3,
+      "same_scc": false,
+      "to": "fanops.hashtag_refresh",
+      "to_level": 7
     },
     {
       "from": "fanops.cli_run",
@@ -5336,10 +5355,10 @@
     "G2_module_sccs_total": 109,
     "G2_non_trivial_sccs": 8,
     "compile_edges_G1": 865,
-    "lazy_edges": 487,
-    "lazy_edges_lateral": 51,
-    "lazy_edges_strictly_upward": 127,
-    "lazy_edges_to_equal_or_higher_level": 178,
+    "lazy_edges": 490,
+    "lazy_edges_lateral": 52,
+    "lazy_edges_strictly_upward": 128,
+    "lazy_edges_to_equal_or_higher_level": 180,
     "modules": 198,
     "optional_edges": 0,
     "typing_only_edges": 9

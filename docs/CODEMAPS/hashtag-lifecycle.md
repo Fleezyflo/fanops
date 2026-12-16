@@ -57,13 +57,22 @@ store ∪ corpus.
 `cli._cmd_run_pass` → `fanops_hashtags.refresh_store_if_due` (facade →
 `hashtag_refresh.refresh_store_if_due`):
 
-- Remesure **sidecar pile∪lock names** only (`hashtag_refresh._remesure_sidecar` /
-  `_refresh_pass(..., known_names=...)`).
+- Remesure the names `hashtag_refresh._tick_visit` picks (`_remesure_sidecar` /
+  `_refresh_pass(..., known_names=...)`): first the Instagram names unsent posts can
+  ship (`tag_line.demand`: unsent posts per judged-relevant catalog name, exact misses
+  removed), most posts first; then the other sidecar pile∪lock names.
+- A demanded name in the top of that ranking is measured again before
+  `recent_activity` calls it stale (`tag_activity.MAX_AGE` less two cadences); it is
+  already counted in the quota window, so it takes no slot.
 - Queue is **never** `persona_terms`. Vocab expand is **not** called from the
   run loop (HV1-PR4).
 - Cadence gated on `last_complete_pass` (default 12h), exact-name quota ≤30 /
-  7 days.
-- One tick slot mutex per tick (`ig_safari_shell`; names `lock` OR `remesure` only — network opens via `open_client`).
+  7 days. A tick pass that reaches names, hits no platform stop and records none
+  stamps `last_complete_pass` too (one try per cadence, not per tick).
+- One tick slot mutex per tick (`ig_safari_shell`; names `lock` OR `remesure` — network opens via `open_client`).
+  `hashtag_refresh.reserve_seat_for_demand` runs at tick start (`cli_run.cmd_run_pass`, before `advance`):
+  when a demanded name Instagram has already answered is due, it reserves the slot (`demand`), the lock walk
+  yields that tick, and the remesure measures those names only. Otherwise the lock walk goes first.
 - Cooldown / UTC day budget / peer LRU: `hashtag_scrape_policy` (`.hashtag_scrape_cooldown.json`).
 - Lock produce and remesure share `ig_hashtag_scrape.open_client` instagrapi envelope plane; scrape-login bootstraps
   envelope via `open_client(allow_reauth=True)`.
@@ -175,8 +184,6 @@ Public imports stay on `fanops_hashtags` (thin facade); implementation:
   (absent → YouTube tags unmeasured, `key_missing`).
 - Clip relevance: `00_control/clip_tag_relevance.json`.
 - `FANOPS_CORPUS_TARGET` — Layer B observatory ceiling only.
-- `locks_pending` (`source_tags_sidecar`) — when any native source lock lacks
-  `researched_at`, tick remesure defers (`refresh_store_if_due` → `locks_pending`).
 
 ## Tests
 

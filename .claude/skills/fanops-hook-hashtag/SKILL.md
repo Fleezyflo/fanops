@@ -127,8 +127,11 @@ Authority: `docs/CODEMAPS/hashtag-lifecycle.md`. Summary:
 1. **Source catalog + lock produce** (`shortlist_source_tags` names the video's
    candidates — `catalog`, `catalog_at` — with no scrape seat; Safari scrape stamps the
    lock with `lock_from_pile`) — per-source sidecar `source_tag_locks.json`.
-2. **Tick measure** — `fanops_hashtags.refresh_store_if_due` remesures sidecar names on
-   Instagram; `tag_activity.measure_activity_if_due` measures catalog names on TikTok and
+2. **Tick measure** — `fanops_hashtags.refresh_store_if_due` remesures on Instagram the
+   names unsent posts can ship first (`tag_line.demand`, most posts first, again before
+   they go stale), then the other sidecar names; a due demanded name takes the tick's
+   Safari slot ahead of the lock walk (`reserve_seat_for_demand`).
+   `tag_activity.measure_activity_if_due` measures catalog names on TikTok and
    YouTube. **Not** persona discovery, **not** `persona_terms`, **not** vocab expand on
    the loop (HV1-PR4).
 3. **Tick relevance** (`tag_line.judge_relevance_if_due`) — one source per tick, one LLM
