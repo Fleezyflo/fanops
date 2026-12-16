@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Optional, TypedDict
 from datetime import datetime, timezone
 from fanops.config import Config
-from fanops.errors import AuthError
+from fanops.errors import AuthError, StageBusyError
 from fanops.ledger import Ledger
 from fanops.models import (SourceState, MomentState, ClipState, PostState, Fmt, PLATFORM_ASPECT, on_screen_hook)
 from fanops.accounts import Accounts
@@ -38,6 +38,7 @@ from fanops.responder import _SCHEMA as _RESPONDER_SCHEMA   # the answerable-gat
 from fanops.timeutil import _aware_utc
 from fanops import overlay, produce
 from fanops.pipeline_run import note_stage
+from fanops.reframe_apply import MigrationLockHeld
 from fanops.source_tags import lock_ready_sources, shortlist_source_tags
 
 def _aspects_for(accts: Accounts) -> set[Fmt]:
@@ -263,13 +264,16 @@ def _hook_rerenders(cfg: Config, log) -> dict:
 
 
 def _heal_hookless_clips(led: Ledger, cfg: Config, log) -> Ledger:
-    """Re-render each CLIPPED moment whose live bare clip lacks the hook its renderer meant to burn
+    """Re-render ONE clipped moment per tick whose live bare clip lacks the hook its renderer meant to burn
     (`hook_burn_failed`, `on_screen_hook`), so the posts `send_hold` holds can release. Only while the source
-    file is on disk and ffmpeg can burn text; otherwise nothing runs and nothing is logged. A hooked render
-    keeps the old row's captions, holds and state (not its upload cache: the file changed). A render that
-    comes back without the hook, or fails, keeps the old row (the old file is still at its path) and is not
-    tried again until one of `_hook_rerender_inputs` changes. A raise happens before ffmpeg runs: it is
-    logged and tried again next tick."""
+    file is on disk and ffmpeg can burn text; otherwise nothing runs and nothing is logged. One encode per
+    tick, because it runs under the ledger lock: the clip whose earliest unsent post is due soonest, ties by
+    clip id. A hooked render keeps the old row's captions, holds and state (not its upload cache: the file
+    changed). Every other outcome is an attempt for these inputs: it keeps the old row (the old file is still
+    at its path) and is not tried again until one of `_hook_rerender_inputs` changes. That covers a render
+    that comes back without the hook, a failed render, and any raise except the two refusals made before
+    ffmpeg starts: `MigrationLockHeld` (`_refuse_if_migrating`) and `StageBusyError` (the render stage
+    lock). Those two record nothing, and the clip is tried again next tick."""
     due = []
     for c in led.clips.values():
         if not c.hook_burn_failed or c.state in (ClipState.retired, ClipState.error):
@@ -283,26 +287,35 @@ def _heal_hookless_clips(led: Ledger, cfg: Config, log) -> Ledger:
     if not due or not overlay.ffmpeg_has_textfilter():
         return led
     tried = _hook_rerenders(cfg, log)
+    todo = [(c, inputs) for c, src, hook in due
+            if tried.get(c.id) != (inputs := _hook_rerender_inputs(cfg, src, hook))]
+    if not todo:
+        return led                                     # every candidate already came back without the hook
+    soonest: dict[str, str] = {}
+    for p in led.posts.values():
+        if p.state in (PostState.awaiting_approval, PostState.queued):
+            soonest[p.parent_id] = min(soonest.get(p.parent_id, "~"), p.scheduled_time or "~")
+    c, inputs = min(todo, key=lambda t: (soonest.get(t[0].id, "~"), t[0].id))
     before = dict(tried)
-    for c, src, hook in due:
-        inputs = _hook_rerender_inputs(cfg, src, hook)
-        if tried.get(c.id) == inputs:
-            continue                                   # these exact inputs already came back without the hook
-        try:
-            led, rc = render_moment(led, cfg, c.parent_id, aspect=c.aspect)
-        except Exception as exc:                       # migration or stage lock: before ffmpeg, so retry next tick
-            led.clips[c.id] = c
-            log("clip", c.id, "hook_rerender_failed", level="error", err=f"{type(exc).__name__}: {str(exc)[:120]}")
-            continue
-        if rc.state is not ClipState.error and not rc.hook_burn_failed:
-            led.clips[c.id] = rc.model_copy(update={"meta_captions": copy.deepcopy(c.meta_captions), "held": c.held,
-                                                    "held_reason": c.held_reason, "tagged_artist": c.tagged_artist})
-            led.set_clip_state(c.id, c.state)
-            tried.pop(c.id, None)
-            log("clip", c.id, "hook_rerendered")
-        else:
-            led.clips[c.id] = c                        # the old file is still at its path, and so is its row
-            tried[c.id] = inputs
+    try:
+        led, rc = render_moment(led, cfg, c.parent_id, aspect=c.aspect)
+    except (MigrationLockHeld, StageBusyError) as exc:   # refused before ffmpeg starts: next tick tries again
+        led.clips[c.id] = c
+        log("clip", c.id, "hook_rerender_deferred", level="warning", err=type(exc).__name__)
+        return led
+    except Exception as exc:                           # may follow the encode, so it counts as the attempt
+        rc = None
+        log("clip", c.id, "hook_rerender_failed", level="error", err=f"{type(exc).__name__}: {str(exc)[:120]}")
+    if rc is not None and rc.state is not ClipState.error and not rc.hook_burn_failed:
+        led.clips[c.id] = rc.model_copy(update={"meta_captions": copy.deepcopy(c.meta_captions), "held": c.held,
+                                                "held_reason": c.held_reason, "tagged_artist": c.tagged_artist})
+        led.set_clip_state(c.id, c.state)
+        tried.pop(c.id, None)
+        log("clip", c.id, "hook_rerendered")
+    else:
+        led.clips[c.id] = c                            # the old file is still at its path, and so is its row
+        tried[c.id] = inputs
+        if rc is not None:
             log("clip", c.id, "hook_rerender_failed", level="warning",
                 err=rc.error_reason or "rendered without its hook")
     if tried != before:

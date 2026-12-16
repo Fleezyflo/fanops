@@ -4,6 +4,7 @@ without it (`hook_unburned`), every hold reader shows that hold, the pipeline ne
 re-renders it once it can, and the post releases after a hooked render. "Meant to burn" is the renderer's own
 predicate (`on_screen_hook`), so a decision envelope stored as the hook holds nothing and burns nothing."""
 import json
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -314,6 +315,58 @@ def test_no_re_render_without_the_source_or_the_text_filter(tmp_path, monkeypatc
     assert renders == [] and not [o for o in _outcomes(cfg) if o.startswith("hook_rerender")]
 
 
+def test_one_heal_per_tick_soonest_due_first(tmp_path, monkeypatch, mocker):
+    """The heal encodes under the ledger lock, so one clip per tick: the one whose earliest unsent post is due
+    soonest. A restored source with many hookless clips must not hold the lock for all of them at once."""
+    cfg = _render_cfg(tmp_path, monkeypatch)
+    _seed(cfg, source=_source_file(tmp_path), when=NOW + timedelta(hours=2))
+    cid2 = child_id("clip", "mom_2", Fmt.r9x16.value)
+    with Ledger.transaction(cfg) as led:
+        led.add_moment(Moment(id="mom_2", parent_id="src_1", content_token="10-17", start=10.0, end=17.0,
+                              reason="r", state=MomentState.clipped, hook=HOOK))
+        f = cfg.clips / f"{cid2}.mp4"
+        f.write_bytes(b"HOOKLESS")
+        led.add_clip(Clip(id=cid2, parent_id="mom_2", path=str(f), aspect=Fmt.r9x16, state=ClipState.queued,
+                          hook_burn_failed=True))
+        led.add_post(Post(id="p2", parent_id=cid2, account="a", account_id="ig_1", platform=Platform.instagram,
+                          caption=SENTENCE, state=PostState.queued, post_type="post",
+                          scheduled_time=iso_z(NOW + timedelta(hours=1))))
+    renders = _ffmpeg(mocker)
+    _tick(cfg)
+    clips = Ledger.load(cfg).clips
+    assert len(renders) == 1 and clips[cid2].hook_burn_failed is False and clips[CID].hook_burn_failed is True
+    _tick(cfg)
+    assert len(renders) == 2 and Ledger.load(cfg).clips[CID].hook_burn_failed is False
+
+
+@contextmanager
+def _render_locked(cfg, kind):
+    """Another process holds this render: a reframe migration's lock, or the clip's render stage lock."""
+    from fanops import reframe_apply, stage_lock
+    with pytest.MonkeyPatch.context() as mp:
+        if kind == "migration":
+            mp.setattr(reframe_apply, "migration_holder", lambda _cfg: {"run_id": "r1", "alive": True})
+            yield
+        else:
+            mp.setattr(stage_lock, "_DEFAULT_STAGE_TIMEOUT", 0.05)
+            with stage_lock.stage_lock(cfg, stage="render", key=CID):
+                yield
+
+
+@pytest.mark.parametrize("kind", ["migration", "stage"])
+def test_a_lock_that_refuses_before_ffmpeg_is_tried_again_next_tick(tmp_path, monkeypatch, mocker, kind):
+    """Positive control for the bound: the two refusals made before ffmpeg starts record nothing, so the clip is
+    tried again on the next tick, and heals once the lock is gone."""
+    cfg = _render_cfg(tmp_path, monkeypatch)
+    _seed(cfg, source=_source_file(tmp_path))
+    renders = _ffmpeg(mocker)
+    with _render_locked(cfg, kind):
+        assert _tick(cfg).hook_burn_failed is True and _tick(cfg).hook_burn_failed is True
+    assert renders == [] and _outcomes(cfg).count("hook_rerender_deferred") == 2
+    assert not (cfg.control / "hook_rerender.json").exists()
+    assert _tick(cfg).hook_burn_failed is False and len(renders) == 1
+
+
 # ---- negative controls ----
 
 def test_a_decision_envelope_stored_as_the_hook_wants_no_hook(tmp_path, monkeypatch, mocker):
@@ -345,3 +398,24 @@ def test_a_re_render_that_comes_back_hookless_is_not_retried(tmp_path, monkeypat
         led.sources["src_1"] = led.sources["src_1"].model_copy(update={"sha256": "sha_2"})
     _tick(cfg)
     assert _outcomes(cfg).count("hook_rerender_failed") == 2
+
+
+def test_a_raise_after_the_encode_is_one_attempt(tmp_path, monkeypatch, mocker):
+    """Any raise but the two lock refusals may follow the encode (here: an OSError once ffmpeg has run), so it is
+    the attempt for these inputs: the old row stays, and the next tick does not encode again."""
+    import fanops.pipeline as pipeline
+    cfg = _render_cfg(tmp_path, monkeypatch)
+    _seed(cfg, source=_source_file(tmp_path))
+    renders = _ffmpeg(mocker)
+    encode = pipeline.render_moment
+
+    def _encode_then_raise(*a, **k):
+        encode(*a, **k)
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(pipeline, "render_moment", _encode_then_raise)
+    clip = _tick(cfg)
+    assert len(renders) == 1 and _outcomes(cfg).count("hook_rerender_failed") == 1
+    assert clip.hook_burn_failed is True and clip.state is ClipState.queued and clip.meta_captions == CAPTIONS
+    assert _tick(cfg).hook_burn_failed is True
+    assert len(renders) == 1 and _outcomes(cfg).count("hook_rerender_failed") == 1
