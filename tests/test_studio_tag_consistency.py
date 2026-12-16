@@ -76,8 +76,12 @@ def _now():
 
 
 def test_review_chips_show_the_number_each_tag_was_ranked_by_in_its_platform_unit(cfg):
-    """Each chip carries the post's own platform's recent-activity number (300/200/100 here) in that
-    platform's unit, not the lock row's lock-era play counts (10 · 1 plays/7d)."""
+    """Each chip carries the post's own platform's recent-activity number (300/200/100 here), labelled with
+    exactly what that platform's reader measures, in that platform's column — not the lock row's lock-era
+    play counts (10 and 1 here)."""
+    units = {"instagram": "top-Reel plays (7d)",              # current_top_reel_play_max_7d
+             "tiktok": "new videos",                          # net new videos between the last two readings
+             "youtube": "short videos (7d, approx.)"}         # search.list totalResults, videoDuration=short
     plats = (Platform.instagram, Platform.tiktok, Platform.youtube)
     led = _seed(cfg, [(f"p_{p.value}", "c1", p, PostState.awaiting_approval, FUTURE) for p in plats])
     _lock(cfg, list(TAGS), measurements={t: {"play_count": 10.0, "current_top_reel_play_max_7d": 1.0}
@@ -85,9 +89,14 @@ def test_review_chips_show_the_number_each_tag_was_ranked_by_in_its_platform_uni
     for p in plats:
         qualify(cfg, led, led.posts[f"p_{p.value}"])
     html = _client(cfg).get("/review?account=all").data.decode()
-    for unit in ("plays/7d", "new videos", "Shorts/7d"):
+    for plat, unit in units.items():
+        label = f'aria-label="a {plat} review column"'
+        at = html.index(label) + len(label)
+        end = html.find('review column"', at)
+        column = html[at:end if end >= 0 else len(html)]
         for value in (300, 200, 100):
-            assert f" · {value} {unit}" in html, (unit, value)
+            assert f" · {value} {unit}</span>" in column, (plat, value)
+        assert not any(other in column for other in units.values() if other != unit), plat
 
 
 def test_every_measured_platform_has_a_unit():

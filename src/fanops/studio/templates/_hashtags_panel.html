@@ -45,7 +45,7 @@
         Last written {{ page.store.age | localdt or '—' }}{% if page.store.oldest %} · oldest measurement {{ page.store.oldest | localdt }}{% endif %}.</p>
       <div class="store-tags">
         {% for t in page.store.tags %}
-          <span class="chip tag">{{ t.tag }}{% if t.size is not none %}<span class="reach-n"> · {{ t.size | int }} posts</span>{% endif %}{% if t.trend is not none %}<span class="reach-n"> · {{ t.trend | int }} plays/7d</span>{% endif %}</span>
+          <span class="chip tag">{{ t.tag }}{% if t.size is not none %}<span class="reach-n"> · {{ t.size | int }} posts</span>{% endif %}{% if t.trend is not none %}<span class="reach-n"> · {{ t.trend | int }} top-Reel plays (7d)</span>{% endif %}</span>
         {% else %}<span class="muted">no measurements yet</span>{% endfor %}
       </div>
     {% endif %}
