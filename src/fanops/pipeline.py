@@ -466,18 +466,20 @@ def _reconcile_safe(cfg: Config, log) -> None:
             get_logger(cfg)("reconcile", "-", "error", err=str(e)[:120])
 
 
-def _publish_safe(cfg: Config, log) -> None:
+def _publish_safe(cfg: Config, log) -> bool:
     """publish-out-of-lock: publishing runs AFTER the main transaction COMMITS — its network I/O (media
     upload + poster.publish) must NOT hold the ledger flock (it would starve a concurrent Studio/daemon
     writer up to the 30s lock timeout). publish_due owns its locking: per-post claim->network->finalize,
     network lock-free. publish cutoff = real now (base_time anchors the crosspost SCHEDULE; publishing uses
-    actual now). A FATAL AuthError halts the run (F52)."""
+    actual now). A FATAL AuthError halts the run (F52). Returns True when the operator pause held the
+    publish (publish_due sent nothing), so the summary can say so."""
     try:
-        publish_due(cfg, now=None)
+        return publish_due(cfg, now=None).get("paused", False)
     except AuthError:
         raise                                            # F52: halt the run on a bad key
     except Exception as e:
         get_logger(cfg)("publish", "-", "error", err=str(e)[:120])
+        return False
 
 
 # WS2 (audit x-f2/xc-3): the ONE canonical list of agent-gate kinds. Every surface that enumerates gates —
@@ -516,7 +518,7 @@ _DIGEST_EXCLUDED_STATES: frozenset[PostState] = frozenset()
 # RunSummary keys that are NOT per-PostState counts (entity totals, deltas, derived splits, gates).
 _RUNSUMMARY_NON_STATE_KEYS = frozenset({
     "sources", "moments", "clips", "posts",
-    "published_in_run", "last_published_age_hours",
+    "published_in_run", "last_published_age_hours", "publish_paused",
     "holds", "hook_burn_failed", "frames_unread", "errors", "awaiting",
     "awaiting_actionable",      # T2.5: the DERIVED worklist beside the raw awaiting_approval census, not a state
 })
@@ -545,6 +547,7 @@ class RunSummary(TypedDict):
     retired: int
     published_in_run: int
     last_published_age_hours: Optional[float]
+    publish_paused: bool
     holds: int
     hook_burn_failed: int
     frames_unread: int
@@ -552,11 +555,12 @@ class RunSummary(TypedDict):
     awaiting: AwaitingCounts
 
 
-def _build_summary(cfg: Config, before: set) -> RunSummary:
+def _build_summary(cfg: Config, before: set, *, publish_paused: bool = False) -> RunSummary:
     """B5/E2 heartbeat + summary, built from a POST-publish READ-ONLY reload (the publish committed via its
     own finalize txns). published_in_run = published ids now MINUS `before` (snapshotted at main-txn ENTRY —
     the THIS-RUN delta, incl. reconcile-driven publishes); last_published_age_hours is the age (hours, 2dp)
-    of the newest published post's scheduled_time vs now, or None when none parses. Also writes the
+    of the newest published post's scheduled_time vs now, or None when none parses. publish_paused is what
+    this pass's publish_due reported: the operator pause held every send. Also writes the
     read-only digest from the same snapshot, OUTSIDE the lock."""
     led = Ledger.load(cfg)                               # post-publish snapshot, READ-ONLY (no save/lock)
     after = led.posts_in_state(PostState.published)
@@ -592,6 +596,8 @@ def _build_summary(cfg: Config, before: set) -> RunSummary:
         # B5/E2: this-run published delta + newest published age, for the heartbeat monitor.
         "published_in_run": published_in_run,
         "last_published_age_hours": last_published_age_hours,
+        # The operator pause held this pass's sends. Not `paused`: the heartbeat reads that as "did no work".
+        "publish_paused": publish_paused,
         "holds": sum(1 for c in led.clips.values() if c.held),
         # V2 M1/F9: clips that rendered but silently lost their on-screen hook (couldn't burn) —
         # surfaced here so the unattended operator sees the drop, not only in run.log.
@@ -693,7 +699,7 @@ def advance(cfg: Config, *, base_time: str) -> RunSummary:
         note_stage(cfg, "crosspost", "-")
         led = _stage_crosspost(led, cfg, accts, base_time, log)
     note_stage(cfg, "publish", "-")
-    _publish_safe(cfg, log)                              # publish-out-of-lock (own per-post locking)
+    publish_paused = _publish_safe(cfg, log)             # publish-out-of-lock (own per-post locking)
     note_stage(cfg, "reconcile", "-")
     _reconcile_safe(cfg, log)                            # reconcile AFTER publish: same-tick permalink back-fill
-    return _build_summary(cfg, before)                   # post-publish read-only snapshot + digest
+    return _build_summary(cfg, before, publish_paused=publish_paused)   # post-publish read-only snapshot + digest

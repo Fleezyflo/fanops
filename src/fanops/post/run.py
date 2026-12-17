@@ -545,7 +545,14 @@ def publish_due(cfg: Config, *, now: str | None = None, account: str | None = No
     'queued' is considered: a 'submitting' post stranded by a crash is NOT re-driven here (reconcile's
     job — auto-resubmitting could double-post a live post, FIX F11). A FATAL AuthError propagates
     (halt the queue, H8). Rows past the doctor's grace window are re-slotted through
-    `suggest_times_for_batch` and are not sent on this tick. Returns a small summary."""
+    `suggest_times_for_batch` and are not sent on this tick. Returns a small summary.
+    While the operator pause is on (`fanops pause`) it claims, uploads and sends nothing: one
+    `publish paused` line and {"paused": True}. Every caller inherits the hold: `advance` from the CLI
+    and Studio Run, and the Studio's Publish all due."""
+    from fanops.pipeline_run import paused, _paused_path
+    if paused(cfg):
+        get_logger(cfg)("publish", "-", "paused", marker=str(_paused_path(cfg)))
+        return {"paused": True}
     cutoff = _now(now)
     accounts = Accounts.load(cfg)                      # one load; per-post provider resolved off it (M3)
     _requeue_failed_posts(cfg)                         # MOL-125: bounded daemon retry for transient + 429 failed
@@ -658,7 +665,12 @@ def publish_post(cfg: Config, post_id: str) -> str | None:
     Studio. Same per-post claim->network->finalize path as publish_due but with NO due-gate and scoped
     to a single post. A missing/non-queued post is a no-op (returns None). A FATAL AuthError propagates
     (halt), matching publish_due. Returns the final post-state value (e.g. 'published'/'failed') or
-    None when nothing was claimable."""
+    None when nothing was claimable. While the operator pause is on nothing is claimable: it logs
+    `publish paused` with the marker path and returns None before any claim, upload or network call."""
+    from fanops.pipeline_run import paused, _paused_path
+    if paused(cfg):
+        get_logger(cfg)("publish", post_id, "paused", marker=str(_paused_path(cfg)))
+        return None
     from fanops.postiz_lifecycle import ensure_up
     ensure_up(cfg)                                     # operator clicked Publish-now: bring the local stack up
     post = Ledger.load(cfg).posts.get(post_id)         # resolve the per-channel provider for this one post

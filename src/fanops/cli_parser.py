@@ -39,7 +39,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="fanops")
     sub = parser.add_subparsers(dest="cmd", required=True)
     sub.add_parser("status"); sub.add_parser("ingest"); sub.add_parser("digest"); sub.add_parser("respond")
-    sub.add_parser("pause", help="stop the unattended pump (survives restarts; operator verbs still run)"); sub.add_parser("resume", help="clear the pause marker")
+    sub.add_parser("pause", help="stop the unattended pump and all publishing (survives restarts; other operator verbs still run)"); sub.add_parser("resume", help="clear the pause marker")
     p_reconcile = sub.add_parser("reconcile")
     p_reconcile.add_argument("--report-terminals", action="store_true",
                              help="S04: preview which parked posts the (state, age) rule WOULD escalate "

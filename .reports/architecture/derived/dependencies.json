@@ -1654,6 +1654,7 @@
       "lazy": [
         "fanops.caption_compose",
         "fanops.doctor",
+        "fanops.pipeline_run",
         "fanops.post.compress",
         "fanops.post.media",
         "fanops.post.postiz",
@@ -2191,6 +2192,7 @@
         "fanops.accounts",
         "fanops.caption_compose",
         "fanops.errors",
+        "fanops.pipeline_run",
         "fanops.post",
         "fanops.post.compress",
         "fanops.post.postiz",
@@ -3469,7 +3471,7 @@
   "generated_by": "tools/arch",
   "generator_version": "arch/1.0.0",
   "hand_edits": "FORBIDDEN — this file is regenerated. Edit the code, or the DECLARED artifact it derives from, and re-run the regeneration command.",
-  "lazy_downward_count": 311,
+  "lazy_downward_count": 313,
   "lazy_lateral": [
     {
       "from": "fanops.accounts",
@@ -5393,7 +5395,7 @@
     "G2_module_sccs_total": 109,
     "G2_non_trivial_sccs": 8,
     "compile_edges_G1": 873,
-    "lazy_edges": 494,
+    "lazy_edges": 496,
     "lazy_edges_lateral": 53,
     "lazy_edges_strictly_upward": 130,
     "lazy_edges_to_equal_or_higher_level": 183,

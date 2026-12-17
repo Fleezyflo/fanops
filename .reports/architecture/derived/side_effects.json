@@ -41,55 +41,55 @@
     "fanops.cli": [
       {
         "call": "Ledger.transaction",
-        "line": 125
+        "line": 126
       },
       {
         "call": "Ledger.transaction",
-        "line": 247
+        "line": 248
       },
       {
         "call": "Ledger.transaction",
-        "line": 285
+        "line": 286
       },
       {
         "call": "Ledger.transaction",
-        "line": 299
+        "line": 300
       },
       {
         "call": "Ledger.transaction",
-        "line": 312
+        "line": 313
       },
       {
         "call": "Ledger.transaction",
-        "line": 452
+        "line": 453
       },
       {
         "call": "Ledger.transaction",
-        "line": 1118
+        "line": 1119
       },
       {
         "call": "Ledger.transaction",
-        "line": 1133
+        "line": 1134
       },
       {
         "call": "Ledger.transaction",
-        "line": 1170
+        "line": 1171
       },
       {
         "call": "Ledger.transaction",
-        "line": 1180
+        "line": 1181
       },
       {
         "call": "Ledger.transaction",
-        "line": 1207
+        "line": 1208
       },
       {
         "call": "Ledger.transaction",
-        "line": 1216
+        "line": 1217
       },
       {
         "call": "Ledger.transaction",
-        "line": 1227
+        "line": 1228
       }
     ],
     "fanops.cli_run": [
@@ -131,11 +131,11 @@
     "fanops.pipeline": [
       {
         "call": "Ledger.transaction",
-        "line": 627
+        "line": 633
       },
       {
         "call": "Ledger.transaction",
-        "line": 654
+        "line": 660
       }
     ],
     "fanops.post.compress": [
@@ -313,7 +313,7 @@
       },
       {
         "call": "Ledger.transaction",
-        "line": 158
+        "line": 162
       }
     ],
     "fanops.studio.actions_recover": [
@@ -539,7 +539,7 @@
     "fanops.cli": [
       {
         "call": "tempfile.mkdtemp",
-        "line": 1397
+        "line": 1398
       }
     ],
     "fanops.post.compress": [
@@ -553,7 +553,7 @@
     "fanops.cli": [
       {
         "call": "requests.get",
-        "line": 237
+        "line": 238
       }
     ],
     "fanops.health_probes": [
@@ -634,7 +634,7 @@
     "fanops.cli": [
       {
         "call": "shutil.rmtree",
-        "line": 1429
+        "line": 1430
       }
     ],
     "fanops.post.compress": [

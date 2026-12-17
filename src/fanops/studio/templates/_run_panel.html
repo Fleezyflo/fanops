@@ -26,6 +26,9 @@
       {% if result.ok %}Done{% if result.detail %} — {% if result.detail.saved is defined %}{{ result.detail.saved|length }} added, {{ result.detail.skipped|length }} skipped{% else %}{{ result.detail }}{% endif %}{% endif %}{% if result.detail and result.detail.batch %} · batch '{{ result.detail.batch }}'{% endif %}
       {% else %}{{ result.error }}{% endif %}
     </div>
+    {% if result.detail and result.detail.publish_paused %}
+    <div class="result warn publish-paused">Publishing is paused — this pass sent nothing. Resume in Go Live to publish.</div>
+    {% endif %}
     {% if result.ok and result.detail and result.detail.retired_dedup %}
     <div class="result warn retired-dedup">
       {% for sid in result.detail.retired_dedup %}
