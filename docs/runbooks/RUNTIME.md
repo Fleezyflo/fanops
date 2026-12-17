@@ -536,8 +536,14 @@ per-unit quarantine). A **present-but-schema-invalid** response (`ValidationErro
 with outcome `invalid` and the gate stays pending — distinct from a transient/CLI **`error`**
 (audit N1: a malformed answer must not look identical to an absent one). Validation happens
 *before* the write, so a rejected response leaves **no** `*.response.json` on disk (never a
-half-write). A persistently-failing gate is retried up to the `run` loop's bounded passes
-(`for _ in range(10)`), then `run` exits cleanly with the gate still awaiting.
+half-write). A gate whose call fails (any failure but a rate or quota refusal, below) is tried **once
+per run pass**: the pass builds one responder, and that responder does not call a request again after
+its attempt failed, however many of the loop's respond→advance rounds (`for _ in range(10)`) follow;
+`run` then exits cleanly with the gate still awaiting. Its attempt ceiling (`escalation.ATTEMPT_CEILING`)
+therefore spans passes, not rounds. At the ceiling a `moments` gate flips its source to `error` and
+discards every account's `moments` gate of that source, so no further `moments` call targets the errored
+source; it waits for `retry-source`. A `moment_hooks` or `captions` gate at the ceiling writes an empty
+answer instead (fail-open).
 
 **Rate and quota refusals — one breaker for every LLM call.** A grok refusal for rate or quota (HTTP
 429; the free tier's `usage limit` included) is never the gate's or the video's fault: it burns no
