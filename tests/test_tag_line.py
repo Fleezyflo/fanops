@@ -440,7 +440,7 @@ def test_a_landed_judgment_clears_the_failed_stamp(tmp_path):
 
 
 def test_a_rate_limited_judge_stamps_nothing(tmp_path):
-    """Positive control: grok's rate or quota is not the source's failure. Nothing is stamped, so the next tick
+    """Positive control: the LLM's rate or quota is not the source's failure. Nothing is stamped, so the next tick
     judges the same source again: the breaker, not a stamp, holds the calls."""
     from fanops.llm import LlmRateLimitError
     from fanops.tag_line import judge_relevance_if_due, relevance_path
@@ -450,7 +450,7 @@ def test_a_rate_limited_judge_stamps_nothing(tmp_path):
 
     def refused(source, catalog, windows):
         calls.append(source.id)
-        raise LlmRateLimitError("grok rate-limited (status=429) after 4 retries: Error: usage limit")
+        raise LlmRateLimitError("claude rate-limited (status=429) after 4 retries: Error: usage limit")
 
     assert judge_relevance_if_due(cfg, judge_fn=refused, now=NOW) == {"error": "LlmRateLimitError"}
     assert not relevance_path(cfg).exists()
@@ -459,18 +459,18 @@ def test_a_rate_limited_judge_stamps_nothing(tmp_path):
     assert calls == ["src_1", "src_1"]
 
 
-def test_a_tripped_breaker_holds_the_judge_without_spawning_grok(tmp_path, mocker, monkeypatch):
-    """The real judge waits on the root's rate-limit breaker: no grok, no relevance written, no error line (the
-    breaker logged its trip once). Fails on 00b2777c: the judge reached grok every tick and logged an error."""
+def test_a_tripped_breaker_holds_the_judge_without_spawning_claude(tmp_path, mocker, monkeypatch):
+    """The real judge waits on the root's rate-limit breaker: no claude, no relevance written, no error line (the
+    breaker logged its trip once). Fails on 00b2777c: the judge reached the LLM every tick and logged an error."""
     import pytest
     from fanops.llm import LlmRateLimitError, claude_json
     from fanops.tag_line import judge_relevance_if_due, relevance_path
-    from grok_fakes import grok, outcomes
+    from claude_fakes import claude, outcomes
     monkeypatch.setattr("fanops.tag_line._judge", _real_judge)
     cfg = Config(root=tmp_path)
     _unsent_clips(cfg)
     spawns = []
-    mocker.patch("fanops.llm.subprocess.run", side_effect=grok(spawns, {"refuse": True}))
+    mocker.patch("fanops.llm.subprocess.run", side_effect=claude(spawns, {"refuse": True}))
     mocker.patch("fanops.llm._sleep")
     with pytest.raises(LlmRateLimitError):
         claude_json("q", {"type": "object"}, cfg=cfg)

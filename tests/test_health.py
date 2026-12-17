@@ -171,19 +171,19 @@ def test_system_health_lists_docker_postiz_zernio(tmp_path, monkeypatch):
     monkeypatch.setattr(health.subprocess, "Popen", _Popen({"docker info": 0}))
     _mock_probe(monkeypatch, status=200)                 # MOL-61: postiz row now rides the deeper probe
     rows = health.system_health(cfg)
-    assert [d.name for d in rows] == ["docker", "postiz", "zernio", "grok"]
+    assert [d.name for d in rows] == ["docker", "postiz", "zernio", "claude"]
     assert rows[-1].ok is True and rows[-1].detail == "on PATH"
 
 
-def test_missing_grok_cli_dep_row_is_a_failure(tmp_path, monkeypatch):
-    """A missing grok binary is a failing dependency row. Publish deps are untouched."""
+def test_missing_claude_cli_dep_row_is_a_failure(tmp_path, monkeypatch):
+    """A missing claude binary is a failing dependency row. Publish deps are untouched."""
     from fanops.health_types import Severity
     cfg = _cfg(tmp_path, monkeypatch)
-    monkeypatch.setattr("shutil.which", lambda name, *a, **k: None if name == "grok" else f"/usr/bin/{name}")
+    monkeypatch.setattr("shutil.which", lambda name, *a, **k: None if name == "claude" else f"/usr/bin/{name}")
     rows = {d.name: d for d in health.system_health(cfg)}
-    grok = rows["grok"]
-    assert grok.ok is False and grok.severity is Severity.FAIL
-    assert grok.detail == "grok CLI not on PATH"
+    claude = rows["claude"]
+    assert claude.ok is False and claude.severity is Severity.FAIL
+    assert claude.detail == "claude CLI not on PATH"
     assert rows["docker"].ok is True and rows["postiz"].ok is True and rows["zernio"].ok is True
 
 

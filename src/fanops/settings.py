@@ -429,7 +429,7 @@ class Settings(BaseSettings):
         return resolve_responder_mode(self.FANOPS_RESPONDER)
 
     def llm_transport(self) -> str:
-        # Always grok via resolve_llm_transport (leftover FANOPS_LLM_TRANSPORT values are ignored).
+        # Always claude via resolve_llm_transport (leftover FANOPS_LLM_TRANSPORT values are ignored).
         return resolve_llm_transport(self.FANOPS_LLM_TRANSPORT)
 
     def opt_on(self, raw: str, *, default: bool) -> bool:

@@ -114,16 +114,16 @@ def test_produce_lock_follows_play_rank(tmp_path):
 def test_shortlist_names_candidates_from_title_and_transcript(mocker, tmp_path):
     """The nominator reads THIS video's title and transcript and returns hashtag names only."""
     captured = {}
+    from claude_fakes import answer
     names = ["Tory Lanez", "#MeganTheeStallion", "#torylanez", 7, ""] + [f"#t{i}" for i in range(14)]
-    envelope = {"structuredOutput": {"names": names}, "result": "", "session_id": "s"}
 
     class R:
         returncode = 0
-        stdout = json.dumps(envelope)
+        stdout = answer({"names": names})
         stderr = ""
 
     def fake_run(cmd, **kw):
-        captured["prompt"] = open(cmd[cmd.index("--prompt-file") + 1]).read()
+        captured["prompt"] = json.loads(kw["input"])["message"]["content"][-1]["text"]
         captured["schema"] = json.loads(cmd[cmd.index("--json-schema") + 1])
         return R()
 
@@ -247,11 +247,11 @@ def test_researched_without_catalog_rejudges(tmp_path):
 
 
 def test_shortlist_names_feed_exact_search(tmp_path, mocker):
-    envelope = {"structuredOutput": {"names": ["#rickross"]}, "result": "", "session_id": "s"}
+    from claude_fakes import answer
 
     class R:
         returncode = 0
-        stdout = json.dumps(envelope)
+        stdout = answer({"names": ["#rickross"]})
         stderr = ""
 
     mocker.patch("fanops.llm.subprocess.run", return_value=R())
@@ -530,11 +530,11 @@ def test_research_raise_stamps_only_the_failed_naming(tmp_path):
 def test_shortlist_reply_without_names_is_not_an_answer(tmp_path, mocker):
     """A reply with no names list raises, so no catalog is recorded: only the failed naming is stamped.
     Only a real answer is final."""
-    envelope = {"structuredOutput": {"tags": ["#torylanez"]}, "result": "", "session_id": "s"}
+    from claude_fakes import answer
 
     class R:
         returncode = 0
-        stdout = json.dumps(envelope)
+        stdout = answer({"tags": ["#torylanez"]})
         stderr = ""
 
     mocker.patch("fanops.llm.subprocess.run", return_value=R())
@@ -2528,33 +2528,33 @@ def test_stamp_refuses_when_scrape_leaves_the_sidecar_corrupt(tmp_path):
 
 
 def test_a_rate_limited_nomination_records_nothing_against_the_source(tmp_path):
-    """grok's rate or quota is not this video's failure: no research_fail, no row, and no seat used (False), so
+    """The LLM's rate or quota is not this video's failure: no research_fail, no row, and no seat used (False), so
     the walk goes on. Fails on 00b2777c, which logged research_fail for every nominator exception (three per
     canary tick)."""
     from fanops.llm import LlmRateLimitError
     cfg = _cfg(tmp_path)
 
     def refused(_s, _e):
-        raise LlmRateLimitError("grok rate-limited (status=429) after 4 retries: Error: usage limit")
+        raise LlmRateLimitError("claude rate-limited (status=429) after 4 retries: Error: usage limit")
     assert ensure_source_lock(cfg, _src(), research_fn=refused, open_client_fn=lambda _cfg: None) is False
     assert not source_tag_locks_path(cfg).exists()
     assert "research_fail" not in cfg.log_path.read_text()
 
 
-def test_a_tripped_breaker_holds_the_nomination_without_spawning_grok(tmp_path, mocker):
-    """The walk's real nominator waits on the root's breaker: no grok, no row, no research_fail, no Safari seat."""
+def test_a_tripped_breaker_holds_the_nomination_without_spawning_claude(tmp_path, mocker):
+    """The walk's real nominator waits on the root's breaker: no claude, no row, no research_fail, no Safari seat."""
     from fanops.ledger import Ledger
     from fanops.llm import LlmRateLimitError, claude_json
     from fanops.models import Source, SourceState
     from fanops.source_tags import shortlist_source_tags
-    from grok_fakes import grok
+    from claude_fakes import claude
     cfg = _cfg(tmp_path)
     led = Ledger.load(cfg)
     led.add_source(Source(id="src_1", source_path=str(tmp_path / "a.mp4"), state=SourceState.catalogued))
     led.save()
     _write_whisper(cfg, "a", text="The jury heard Tory Lanez fired at Megan Thee Stallion.")
     spawns = []
-    mocker.patch("fanops.llm.subprocess.run", side_effect=grok(spawns, {"refuse": True}))
+    mocker.patch("fanops.llm.subprocess.run", side_effect=claude(spawns, {"refuse": True}))
     mocker.patch("fanops.llm._sleep")
     with pytest.raises(LlmRateLimitError):
         claude_json("q", {"type": "object"}, cfg=cfg)               # one refusal trips the root's breaker
@@ -2622,12 +2622,12 @@ def test_a_failed_naming_waits_and_the_next_source_is_named(tmp_path):
 
 
 def test_a_held_naming_stamps_nothing_and_the_seat_goes_to_the_next_source(tmp_path, mocker, monkeypatch):
-    """Negative control: a nomination the rate-limit breaker held is grok's, not this video's, so nothing is
+    """Negative control: a nomination the rate-limit breaker held is the LLM's, not this video's, so nothing is
     stamped. It used no seat, so the walk goes on and the next source's Safari scrape (the walk's non-LLM
     work) runs that tick. Fails on 3ad9adb2: the held nomination ended the walk on every tick of the outage."""
     from fanops.llm import LlmRateLimitError, claude_json
     from fanops.source_tags import shortlist_source_tags
-    from grok_fakes import grok
+    from claude_fakes import claude
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "mark")
     cfg = _cfg(tmp_path)
     _two_sources(cfg, tmp_path)
@@ -2636,7 +2636,7 @@ def test_a_held_naming_stamps_nothing_and_the_seat_goes_to_the_next_source(tmp_p
         "pile": ["#music"], "verified": [], "remaining": ["#music"], "lock": [],
         "catalog": ["#music"], "catalog_at": "2026-12-01T00:00:00Z"}}))
     spawns = []
-    mocker.patch("fanops.llm.subprocess.run", side_effect=grok(spawns, {"refuse": True}))
+    mocker.patch("fanops.llm.subprocess.run", side_effect=claude(spawns, {"refuse": True}))
     mocker.patch("fanops.llm._sleep")
     with pytest.raises(LlmRateLimitError):
         claude_json("q", {"type": "object"}, cfg=cfg)               # one refusal trips the root's breaker
@@ -2650,7 +2650,7 @@ def test_a_held_naming_stamps_nothing_and_the_seat_goes_to_the_next_source(tmp_p
     lock_ready_sources(cfg, research_fn=partial(shortlist_source_tags, cfg=cfg), open_client_fn=opener,
                        **_ok_graph())
     table = load_source_tag_locks(cfg)
-    assert len(spawns) == before and "src_new" not in table                # held: no grok, nothing stamped
+    assert len(spawns) == before and "src_new" not in table                # held: no claude, nothing stamped
     assert "research_fail" not in cfg.log_path.read_text()
     assert opened == ["mark"] and client.search_calls == ["music"]       # the tick's seat went to src_old
     assert table["src_old"]["lock"] == ["#music"] and table["src_old"]["researched_at"]

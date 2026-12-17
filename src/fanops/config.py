@@ -70,11 +70,10 @@ _STAGE = {
 # poster_backend. dryrun = posts nothing; postiz = free self-hosted (IG/YouTube); zernio = hosted TikTok.
 PosterBackend = Literal["dryrun", "postiz", "zernio"]
 _VALID_BACKENDS = frozenset({"dryrun", "postiz", "zernio"})
-_VALID_LLM_TRANSPORTS = frozenset({"grok"})
-# Model tier -> grok model id. None = grok's own default model: the call passes no `-m`, so a version
-# the vendor retires is never requested. An explicit id (FANOPS_LLM_MODEL, or a tier set to one here)
-# is passed as given; the run preflight and doctor refuse one `grok models` does not serve.
-_GROK_MODEL_ALIASES: dict[str, str | None] = {"opus": None, "sonnet": None}
+_VALID_LLM_TRANSPORTS = frozenset({"claude"})
+# The tier aliases `claude --model` takes; Claude Code resolves each to its current model, so a retired
+# model id is never requested. FANOPS_LLM_MODEL is honoured only when it is one of these or a `claude-` id.
+_CLAUDE_MODEL_TIERS = frozenset({"opus", "sonnet", "haiku"})
 _VALID_RESPONDERS = frozenset({"llm"})
 # Live (real-posting) backends: a per-account backend override pointing at one of these is a real
 # "go live for this account" and must be creds-gated + confirmed, like the global go_live (dryrun isn't).
@@ -137,24 +136,25 @@ def _pick_timeout_aware_model(duration_seconds: float | None, *, chain: tuple[st
     return chain[min(idx + max(0, timeout_attempts), len(chain) - 1)]
 
 def resolve_llm_transport(raw: str | None = None) -> str:
-    """Grok is the only LLM CLI. Leftover FANOPS_LLM_TRANSPORT values are ignored."""
+    """Claude Code is the only LLM CLI. Leftover FANOPS_LLM_TRANSPORT values are ignored."""
     v = (raw if raw is not None else os.getenv("FANOPS_LLM_TRANSPORT") or "").strip().lower()
-    if v and v != "grok":
-        _log.warning("ignoring FANOPS_LLM_TRANSPORT=%r (grok is the only transport)", v)
-    return "grok"
+    if v and v != "claude":
+        _log.warning("ignoring FANOPS_LLM_TRANSPORT=%r (claude is the only transport)", v)
+    return "claude"
 
-def resolve_grok_model(model: str | None = None, kind: str | None = None) -> str | None:
-    """The id a grok call passes as `-m`, or None for grok's own default model (no `-m`). A given
-    `model` (an id or a tier alias) wins; else FANOPS_LLM_MODEL, unless it is a leftover non-grok id;
+def resolve_llm_model(model: str | None = None, kind: str | None = None) -> str:
+    """The model a claude call passes as `--model`. A given `model` wins; else FANOPS_LLM_MODEL when it
+    names a Claude model (a tier alias or a `claude-` id), any other leftover ignored with a warning;
     else the tier of gate `kind`, the strong tier when no gate is named (tag nominator, relevance
-    judge). The one place a model id is resolved, and the sole reader of FANOPS_LLM_MODEL."""
+    judge). The one place a model is resolved, and the sole reader of FANOPS_LLM_MODEL."""
     if model:
-        return _GROK_MODEL_ALIASES.get(model, model)
+        return model
     pin = (os.getenv("FANOPS_LLM_MODEL") or "").strip()
-    mapped = _GROK_MODEL_ALIASES.get(pin, pin)
-    if pin and (mapped is None or mapped.startswith("grok-")):
-        return mapped
-    return _GROK_MODEL_ALIASES[_GATE_MODEL_DEFAULTS.get(kind, "sonnet") if kind else "opus"]
+    if pin in _CLAUDE_MODEL_TIERS or pin.startswith("claude-"):
+        return pin
+    if pin:
+        _log.warning("ignoring FANOPS_LLM_MODEL=%r (not a Claude model)", pin)
+    return _GATE_MODEL_DEFAULTS.get(kind, "sonnet") if kind else "opus"
 
 # THE boolean-word vocabulary for every FANOPS_* flag, declared once. It used to be hand-copied into
 # twenty property bodies below and declared a third time in settings.py — a word added to one copy and
@@ -327,12 +327,11 @@ class Config:
 
     @property
     def anthropic_api_key(self) -> str | None:
-        # VESTIGIAL (2026-06-04): the autonomous responder now uses the operator's EXISTING `claude`
+        # VESTIGIAL (2026-06-04): the autonomous responder uses the operator's EXISTING `claude`
         # subscription via plain `claude -p` (NOT `--bare`), so it rides the OAuth/keychain login and
         # does NOT need ANTHROPIC_API_KEY. The preflight (cli._check_preflight) therefore keys off
-        # `claude` being on PATH, NOT this var. Kept (harmless) for any third-party/Bedrock setup that
-        # exports the key, and for backward compat — but it is NOT required for the default subscription
-        # path. If `ANTHROPIC_API_KEY` happens to be set, `claude` will use it; if not, it uses the login.
+        # `claude` being on PATH and logged in, NOT this var. Kept for backward compat. A set
+        # `ANTHROPIC_API_KEY` never reaches `claude`: llm._claude_env pops it from the child env.
         v = os.getenv("ANTHROPIC_API_KEY")
         return v.strip() if v and v.strip() else None
 
@@ -663,11 +662,11 @@ class Config:
 
     @property
     def llm_cli_binary(self) -> str:
-        return "grok"
+        return "claude"
 
-    def llm_model_for(self, kind: str) -> str | None:
-        # This gate's grok model id, or None for grok's own default (no `-m`): resolve_grok_model.
-        return resolve_grok_model(kind=kind)
+    def llm_model_for(self, kind: str) -> str:
+        # This gate's `claude --model`: resolve_llm_model.
+        return resolve_llm_model(kind=kind)
 
     @property
     def artist_name(self) -> str:

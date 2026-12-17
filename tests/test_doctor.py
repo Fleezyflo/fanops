@@ -4,6 +4,7 @@ import json
 import logging
 from fanops.config import Config
 from fanops import doctor
+from tests.conftest import _REAL_CLAUDE_LOGIN_STATUS   # bound at collection, before the autouse stub
 
 _KEY = "sk-postiz-LEAK-CANARY-1234567890"          # a recognizable sentinel: must never reach the report
 
@@ -88,10 +89,10 @@ def test_doctor_always_checks_llm_cli(tmp_path, monkeypatch):
     # surfaced — empty/unset OR the literal 'llm' both resolve to llm; there is no responder that skips it.
     monkeypatch.delenv("FANOPS_RESPONDER", raising=False)
     rep = doctor.doctor_report(Config(root=tmp_path))
-    assert any("grok" in c["label"].lower() for c in rep["checks"])
+    assert any("claude" in c["label"].lower() for c in rep["checks"])
     monkeypatch.setenv("FANOPS_RESPONDER", "llm")
     rep2 = doctor.doctor_report(Config(root=tmp_path))
-    assert any("grok" in c["label"].lower() for c in rep2["checks"])
+    assert any("claude" in c["label"].lower() for c in rep2["checks"])
 
 
 def test_doctor_flags_bad_responder_and_still_checks_cli(tmp_path, monkeypatch):
@@ -101,53 +102,82 @@ def test_doctor_flags_bad_responder_and_still_checks_cli(tmp_path, monkeypatch):
     rep = doctor.doctor_report(Config(root=tmp_path))
     resp_checks = [c for c in rep["checks"] if "FANOPS_RESPONDER" in c["label"]]
     assert resp_checks and all(not c["ok"] for c in resp_checks)
-    assert any("grok" in c["label"].lower() for c in rep["checks"])
+    assert any("claude" in c["label"].lower() for c in rep["checks"])
 
 
-def test_doctor_grok_transport_checks_grok(tmp_path, monkeypatch, mocker):
+def _login_row(tmp_path, monkeypatch, mocker, **reported) -> dict:
+    """doctor's `claude on PATH` row, the real login probe reading a claude that reports `reported`."""
+    from claude_fakes import auth_status
     monkeypatch.setenv("FANOPS_RESPONDER", "llm")
-    monkeypatch.setenv("FANOPS_LLM_TRANSPORT", "grok")
-    mocker.patch("fanops.llm.grok_models", return_value=[])
+    monkeypatch.setattr("fanops.llm.claude_login_status", _REAL_CLAUDE_LOGIN_STATUS)
+    mocker.patch("fanops.llm.subprocess.run", side_effect=auth_status(**reported))
     rep = doctor.doctor_report(Config(root=tmp_path))
-    assert any("grok" in c["label"].lower() for c in rep["checks"])
-    path = next(c for c in rep["checks"] if c["label"] == "grok on PATH")
-    assert path["ok"] is True
-    assert not any("NOT proof" in (c.get("hint") or "") for c in rep["checks"])
+    return next(c for c in rep["checks"] if c["label"] == "claude on PATH")
 
 
-def test_doctor_grok_models_fail_is_fail_check(tmp_path, monkeypatch, mocker):
-    monkeypatch.setenv("FANOPS_RESPONDER", "llm")
-    monkeypatch.setenv("FANOPS_LLM_TRANSPORT", "grok")
-    mocker.patch("fanops.llm.grok_models", return_value=None)
-    rep = doctor.doctor_report(Config(root=tmp_path))
-    grok_checks = [c for c in rep["checks"] if "grok" in c["label"].lower()]
-    assert grok_checks and any(c["ok"] is False for c in grok_checks)
-    fail = next(c for c in grok_checks if c["ok"] is False)
-    assert "grok login" in (fail.get("hint") or "")
+def _ends_in(days: int) -> str:
+    from datetime import datetime, timedelta, timezone
+    return (datetime.now(timezone.utc) + timedelta(days=days)).isoformat().replace("+00:00", "Z")
 
 
-def test_doctor_names_an_unserved_model(tmp_path, monkeypatch, mocker):
-    # The same refusal as the run preflight: FANOPS_LLM_MODEL names a model grok does not serve.
-    monkeypatch.setenv("FANOPS_RESPONDER", "llm")
-    monkeypatch.setenv("FANOPS_LLM_MODEL", "grok-4.6")
-    mocker.patch("fanops.llm.grok_models", return_value=["grok-4.7", "grok-4.7-build-fast"])
-    rep = doctor.doctor_report(Config(root=tmp_path))
-    path = next(c for c in rep["checks"] if c["label"] == "grok on PATH")
+def test_doctor_checks_claude_whatever_the_leftover_transport(tmp_path, monkeypatch, mocker):
+    # The live .env still holds FANOPS_LLM_TRANSPORT=cursor: doctor checks claude all the same.
+    monkeypatch.setenv("FANOPS_LLM_TRANSPORT", "cursor")
+    path = _login_row(tmp_path, monkeypatch, mocker)
+    assert path["ok"] is True and path["hint"] == "signed in with claude.ai"
+    assert "NOT proof" not in path["hint"]
+
+
+def test_doctor_not_logged_in_is_a_fail_check(tmp_path, monkeypatch, mocker):
+    path = _login_row(tmp_path, monkeypatch, mocker, loggedIn=False, authMethod="none")
+    assert path["ok"] is False and "claude auth login" in path["hint"] and "claude setup-token" in path["hint"]
+
+
+def test_doctor_names_a_login_that_bills_the_api(tmp_path, monkeypatch, mocker):
+    # The same refusal as the run preflight: claude signed in some way that bills the Anthropic API.
+    path = _login_row(tmp_path, monkeypatch, mocker, authMethod="api_key")
     assert path["ok"] is False
-    assert "grok-4.6" in path["hint"] and "grok-4.7, grok-4.7-build-fast" in path["hint"]
+    assert "api_key" in path["hint"] and "bills the Anthropic API" in path["hint"]
 
 
-def test_doctor_grok_missing_hint_names_login(tmp_path, monkeypatch):
+def test_doctor_passes_a_setup_token_login(tmp_path, monkeypatch, mocker):
+    # Negative control (fails on f12e7ebd, which refused it): the `claude setup-token` token is the plan.
+    path = _login_row(tmp_path, monkeypatch, mocker, authMethod="oauth_token", loginExpiresAt=None)
+    assert path["ok"] is True and path["severity"] == "info" and path["hint"] == "signed in with oauth_token"
+
+
+def test_doctor_warns_within_a_week_of_a_stored_login_ending(tmp_path, monkeypatch, mocker):
+    # Negative control (fails on f12e7ebd, which never read the end date): the operator's stored login ends, and the
+    # daemon then stops calling the LLM. Three days out is a WARN naming the unattended path; personal fields never
+    # reach the row.
+    ends = _ends_in(3)
+    path = _login_row(tmp_path, monkeypatch, mocker, loginExpiresAt=ends, email="someone@example.invalid",
+                      orgName="Acme Org", accountUuid="acct-1")
+    assert path["ok"] is True and path["severity"] == "warn"
+    hint = path["hint"]
+    assert hint.startswith(f"signed in with claude.ai; this login ends by {ends[:10]}")
+    assert "The daemon stops calling the LLM when it ends" in hint
+    assert f"`claude setup-token` + CLAUDE_CODE_OAUTH_TOKEN in {tmp_path / '.env'}" in hint
+    assert not [p for p in ("someone@example.invalid", "Acme Org", "acct-1") if p in hint]
+
+
+def test_doctor_passes_a_stored_login_a_month_out(tmp_path, monkeypatch, mocker):
+    ends = _ends_in(30)
+    path = _login_row(tmp_path, monkeypatch, mocker, loginExpiresAt=ends)
+    assert path["ok"] is True and path["severity"] == "info"
+    assert path["hint"] == f"signed in with claude.ai; this login ends by {ends[:10]}"
+
+
+def test_doctor_claude_missing_hint_names_login(tmp_path, monkeypatch):
     monkeypatch.setenv("FANOPS_RESPONDER", "llm")
-    monkeypatch.setenv("FANOPS_LLM_TRANSPORT", "grok")
     import shutil
     _real = shutil.which
-    monkeypatch.setattr("shutil.which", lambda b, *a, **k: None if b == "grok" else _real(b, *a, **k))
+    monkeypatch.setattr("shutil.which", lambda b, *a, **k: None if b == "claude" else _real(b, *a, **k))
     rep = doctor.doctor_report(Config(root=tmp_path))
-    grok = next(c for c in rep["checks"] if "grok" in c["label"].lower())
-    assert grok["ok"] is False
-    hint = grok.get("hint") or ""
-    assert "grok login" in hint and "API key" in hint
+    claude = next(c for c in rep["checks"] if "claude" in c["label"].lower())
+    assert claude["ok"] is False
+    hint = claude.get("hint") or ""
+    assert "claude auth login" in hint and "API key" in hint
 
 def test_doctor_notes_learning_unvalidated(tmp_path, monkeypatch):
     rep = doctor.doctor_report(Config(root=tmp_path))
@@ -758,12 +788,12 @@ def _by_label(rep, needle):
     return next((c for c in rep["checks"] if needle in c["label"]), None)
 
 
-def test_cli_on_path_and_models_ok_is_pass(tmp_path, monkeypatch):
-    """Grok on PATH + logged in (grok_models) is a login-probe PASS — never the old claude/cursor
+def test_cli_on_path_and_logged_in_is_pass(tmp_path, monkeypatch):
+    """claude on PATH + signed in on the plan (claude_login_status) is a login-probe PASS — never the old
     'PATH is NOT proof of login' WARN. Autouse `_hermetic_llm` already stubs both."""
     monkeypatch.setenv("FANOPS_RESPONDER", "llm")
     rep = doctor.doctor_report(Config(root=tmp_path))
-    cli = next(c for c in rep["checks"] if c["label"] == "grok on PATH")
+    cli = next(c for c in rep["checks"] if c["label"] == "claude on PATH")
     assert cli["ok"] is True and cli.get("severity") != "warn"
     assert "NOT proof" not in (cli.get("hint") or "")
 
@@ -930,19 +960,35 @@ def test_doctor_note_dryrun_when_not_live(tmp_path, monkeypatch):
 
 
 def test_doctor_shows_the_rate_limit_breaker_while_it_holds(tmp_path, mocker):
-    """`doctor` names a held breaker (until when, and grok's refusal) and drops it once the window runs out.
+    """`doctor` names a held breaker (until when, and claude's refusal) and drops it once the window runs out.
     Fails on 00b2777c: there was no breaker, so a quota outage showed only as gates aging."""
     import pytest
     from fanops.llm import LlmRateLimitError, claude_json
-    from grok_fakes import expire, grok
+    from claude_fakes import claude, expire
     cfg = Config(root=tmp_path)
-    label = "LLM calls not held by the grok rate-limit breaker"
+    label = "LLM calls not held by the breaker"
     assert not any(c["label"] == label for c in doctor._operational_sensor_checks(cfg))
-    mocker.patch("fanops.llm.subprocess.run", side_effect=grok([], {"refuse": True}))
+    mocker.patch("fanops.llm.subprocess.run", side_effect=claude([], {"refuse": True}))
     mocker.patch("fanops.llm._sleep")
     with pytest.raises(LlmRateLimitError):
         claude_json("q", {"type": "object"}, cfg=cfg)
     row = next(c for c in doctor._operational_sensor_checks(cfg) if c["label"] == label)
     assert row["severity"] == "warn" and "usage limit" in row["hint"] and "wait until" in row["hint"]
+    assert row["hint"].startswith("the LLM refused for rate or quota")
     expire(cfg)
     assert not any(c["label"] == label for c in doctor._operational_sensor_checks(cfg))
+
+
+def test_doctor_names_the_login_when_a_login_failure_holds_the_breaker(tmp_path, mocker):
+    """A hold for a login failure says so, never "rate or quota": the fix is a login, not a wait."""
+    import pytest
+    from fanops.llm import LlmAuthError, claude_json
+    from claude_fakes import LOGIN_REFUSAL, claude
+    cfg = Config(root=tmp_path)
+    mocker.patch("fanops.llm.subprocess.run", side_effect=claude([], {"refuse": True}, refusal=LOGIN_REFUSAL))
+    with pytest.raises(LlmAuthError):
+        claude_json("q", {"type": "object"}, cfg=cfg)
+    row = next(c for c in doctor._operational_sensor_checks(cfg) if c["label"] == "LLM calls not held by the breaker")
+    assert row["severity"] == "warn"
+    assert row["hint"].startswith("claude is not signed in on your Claude plan (run `claude auth login`)")
+    assert "rate" not in row["hint"].lower()

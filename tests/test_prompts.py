@@ -272,8 +272,8 @@ def test_picker_prompt_and_vision_wrapper_json_only():
     assert "ONLY the JSON object matching the provided schema" in p     # A8.2 emphatic ONLY-JSON
     assert "no prose" in p.lower()
     assert "do not describe or narrate the frames" in p.lower()       # A8.3 no describe-frames invite
-    src = inspect.getsource(llm_mod._build_grok_cmd)
-    assert '"type": "image"' in src and "data" in src                 # inline b64 ACP image block
+    src = inspect.getsource(llm_mod._user_message)
+    assert '"type": "image"' in src and '"base64"' in src and "data" in src   # inline b64 image block
     assert "file://" not in src
     assert "hook" not in src.lower()                                  # A8.1 gate-neutral attach
 

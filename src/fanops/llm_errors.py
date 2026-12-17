@@ -13,9 +13,16 @@ class LlmRateLimitError(RuntimeError):
     nothing (the asymmetry the publishers' backoff already fixed; the creative path lacked it)."""
 
 
+class LlmAuthError(LlmRateLimitError):
+    """claude is not signed in on the operator's Claude plan: logged out, the login ended or was revoked, a 401.
+    The account's state, never the gate's fault, so it is held like a quota refusal: raised on the first response,
+    it trips the one breaker that holds every call and burns no gate attempt. The breaker's probe clears it once the
+    login is back."""
+
+
 class LlmCallHeldError(LlmRateLimitError):
-    """The rate-limit breaker held this call: grok refused one for rate or quota and the cool-down has
-    not run out, so grok was never spawned. The breaker logged the refusal once; a caller logs nothing."""
+    """The breaker held this call: the LLM refused one for rate, quota or login and the cool-down has not
+    run out, so the LLM CLI was never spawned. The breaker logged the refusal once; a caller logs nothing."""
 
 
 class LlmContextLimitError(RuntimeError):

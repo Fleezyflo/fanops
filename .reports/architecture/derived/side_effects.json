@@ -65,31 +65,31 @@
       },
       {
         "call": "Ledger.transaction",
-        "line": 1119
+        "line": 1120
       },
       {
         "call": "Ledger.transaction",
-        "line": 1134
+        "line": 1135
       },
       {
         "call": "Ledger.transaction",
-        "line": 1171
+        "line": 1172
       },
       {
         "call": "Ledger.transaction",
-        "line": 1181
+        "line": 1182
       },
       {
         "call": "Ledger.transaction",
-        "line": 1208
+        "line": 1209
       },
       {
         "call": "Ledger.transaction",
-        "line": 1217
+        "line": 1218
       },
       {
         "call": "Ledger.transaction",
-        "line": 1228
+        "line": 1229
       }
     ],
     "fanops.cli_run": [
@@ -215,7 +215,7 @@
     "fanops.responder": [
       {
         "call": "Ledger.transaction",
-        "line": 217
+        "line": 218
       }
     ],
     "fanops.responder_policy": [
@@ -433,7 +433,7 @@
     "fanops.daemon": [
       {
         "call": "fcntl.flock",
-        "line": 453
+        "line": 452
       }
     ],
     "fanops.hashtag_refresh": [
@@ -539,7 +539,7 @@
     "fanops.cli": [
       {
         "call": "tempfile.mkdtemp",
-        "line": 1398
+        "line": 1399
       }
     ],
     "fanops.post.compress": [
@@ -634,7 +634,7 @@
     "fanops.cli": [
       {
         "call": "shutil.rmtree",
-        "line": 1430
+        "line": 1431
       }
     ],
     "fanops.post.compress": [
@@ -691,39 +691,39 @@
     "fanops.daemon": [
       {
         "call": "subprocess.run",
-        "line": 213
+        "line": 212
       },
       {
         "call": "subprocess.run",
-        "line": 310
+        "line": 309
       },
       {
         "call": "subprocess.run",
-        "line": 315
+        "line": 314
       },
       {
         "call": "subprocess.run",
-        "line": 943
+        "line": 942
       },
       {
         "call": "subprocess.run",
-        "line": 970
+        "line": 969
       },
       {
         "call": "subprocess.run",
-        "line": 975
+        "line": 974
       },
       {
         "call": "subprocess.run",
-        "line": 1009
+        "line": 1008
       },
       {
         "call": "subprocess.run",
-        "line": 1082
+        "line": 1081
       },
       {
         "call": "subprocess.run",
-        "line": 1098
+        "line": 1097
       }
     ],
     "fanops.discover": [
@@ -783,11 +783,11 @@
     "fanops.llm": [
       {
         "call": "subprocess.run",
-        "line": 285
+        "line": 262
       },
       {
         "call": "subprocess.run",
-        "line": 356
+        "line": 371
       }
     ],
     "fanops.media_probe": [
