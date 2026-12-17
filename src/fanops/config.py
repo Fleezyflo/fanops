@@ -71,7 +71,10 @@ _STAGE = {
 PosterBackend = Literal["dryrun", "postiz", "zernio"]
 _VALID_BACKENDS = frozenset({"dryrun", "postiz", "zernio"})
 _VALID_LLM_TRANSPORTS = frozenset({"grok"})
-_GROK_MODEL_ALIASES = {"opus": "grok-4.6", "sonnet": "grok-4.5"}
+# Model tier -> grok model id. None = grok's own default model: the call passes no `-m`, so a version
+# the vendor retires is never requested. An explicit id (FANOPS_LLM_MODEL, or a tier set to one here)
+# is passed as given; the run preflight and doctor refuse one `grok models` does not serve.
+_GROK_MODEL_ALIASES: dict[str, str | None] = {"opus": None, "sonnet": None}
 _VALID_RESPONDERS = frozenset({"llm"})
 # Live (real-posting) backends: a per-account backend override pointing at one of these is a real
 # "go live for this account" and must be creds-gated + confirmed, like the global go_live (dryrun isn't).
@@ -139,6 +142,19 @@ def resolve_llm_transport(raw: str | None = None) -> str:
     if v and v != "grok":
         _log.warning("ignoring FANOPS_LLM_TRANSPORT=%r (grok is the only transport)", v)
     return "grok"
+
+def resolve_grok_model(model: str | None = None, kind: str | None = None) -> str | None:
+    """The id a grok call passes as `-m`, or None for grok's own default model (no `-m`). A given
+    `model` (an id or a tier alias) wins; else FANOPS_LLM_MODEL, unless it is a leftover non-grok id;
+    else the tier of gate `kind`, the strong tier when no gate is named (tag nominator, relevance
+    judge). The one place a model id is resolved, and the sole reader of FANOPS_LLM_MODEL."""
+    if model:
+        return _GROK_MODEL_ALIASES.get(model, model)
+    pin = (os.getenv("FANOPS_LLM_MODEL") or "").strip()
+    mapped = _GROK_MODEL_ALIASES.get(pin, pin)
+    if pin and (mapped is None or mapped.startswith("grok-")):
+        return mapped
+    return _GROK_MODEL_ALIASES[_GATE_MODEL_DEFAULTS.get(kind, "sonnet") if kind else "opus"]
 
 # THE boolean-word vocabulary for every FANOPS_* flag, declared once. It used to be hand-copied into
 # twenty property bodies below and declared a third time in settings.py — a word added to one copy and
@@ -649,23 +665,9 @@ class Config:
     def llm_cli_binary(self) -> str:
         return "grok"
 
-    @property
-    def llm_model(self) -> str | None:
-        # FANOPS_LLM_MODEL global override (full id or alias). None/blank → per-gate llm_model_for /
-        # cursor AUTO. Sole door for this key; claude_json_meta must not getenv it.
-        g = os.getenv("FANOPS_LLM_MODEL")
-        return g.strip() if g and g.strip() else None
-
-    def llm_model_for(self, kind: str) -> str:
-        # Per-gate grok id. Aliases always apply (opus→grok-4.6, sonnet→grok-4.5). A leftover
-        # FANOPS_LLM_MODEL pin that is not a grok- id maps to the per-gate grok default so it
-        # cannot reach `grok -m`.
-        g = self.llm_model
-        name = g if g else _GATE_MODEL_DEFAULTS.get(kind, "sonnet")
-        mapped = _GROK_MODEL_ALIASES.get(name, name)
-        if not mapped.startswith("grok-"):
-            return _GROK_MODEL_ALIASES[_GATE_MODEL_DEFAULTS.get(kind, "sonnet")]
-        return mapped
+    def llm_model_for(self, kind: str) -> str | None:
+        # This gate's grok model id, or None for grok's own default (no `-m`): resolve_grok_model.
+        return resolve_grok_model(kind=kind)
 
     @property
     def artist_name(self) -> str:

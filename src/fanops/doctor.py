@@ -496,7 +496,7 @@ def _assemble_doctor_checks(cfg: Config, *, get=None, postiz_probe=None, zernio_
     # 2. gates are answered ONLY by the LLM, so the LLM CLI is ALWAYS required on PATH (mirrors preflight —
     # no longer gated on FANOPS_RESPONDER=llm, since there is no other responder). A bad FANOPS_RESPONDER
     # value is surfaced as its own failing check rather than a traceback.
-    from fanops.llm import grok_models_ok
+    from fanops.llm import grok_models_problem
     try:
         cfg.responder_mode                               # validate FANOPS_RESPONDER (empty/'llm' ok; anything else raises)
         responder_err = None
@@ -508,10 +508,8 @@ def _assemble_doctor_checks(cfg: Config, *, get=None, postiz_probe=None, zernio_
     if shutil.which(cli_bin) is None:
         checks.append(_check(f"{cli_bin} on PATH", False,
                              "install Grok CLI + run `grok login` (session file, no API key)"))
-    elif not grok_models_ok():
-        checks.append(_check(f"{cli_bin} on PATH", False,
-                             "grok is on PATH but `grok models` failed — run `grok login` "
-                             "(session file, no API key)"))
+    elif (grok_problem := grok_models_problem()):
+        checks.append(_check(f"{cli_bin} on PATH", False, grok_problem))
     else:
         checks.append(_check(f"{cli_bin} on PATH", True, ""))
     # 2b. brand brief present + non-empty. context.md is injected verbatim into every moment +

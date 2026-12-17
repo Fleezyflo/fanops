@@ -298,16 +298,16 @@ def test_advance_exits_cleanly_on_auth_error(tmp_path, monkeypatch, mocker, caps
 # failing dep row (health_probes.dep_health_list), not a process-wide exit 2: LLM stages stop
 # on ToolchainMissingError, publish and reconcile still run. `grok models` failure (binary
 # present, not logged in) and a bad FANOPS_RESPONDER still exit 2. Poster creds are unchanged.
-# Tests patch shutil.which to control `grok` presence deterministically. grok_models_ok is
-# forced False on the missing-binary cases so a login-probe refusal cannot hide behind the
-# autouse stub (which returns True).
+# Tests patch shutil.which to control `grok` presence deterministically. The grok_models probe
+# is forced to fail (None) on the missing-binary cases so a login-probe refusal cannot hide behind
+# the autouse stub (which reports logged in).
 
 def test_preflight_missing_grok_is_not_a_process_refusal(tmp_path, monkeypatch, mocker, capsys):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("FANOPS_RESPONDER", "llm")
     monkeypatch.delenv("BLOTATO_API_KEY", raising=False)     # isolate the assertion to the llm case
     mocker.patch("shutil.which", return_value=None)          # the trap: llm responder, no `grok`
-    mocker.patch("fanops.llm.grok_models_ok", return_value=False)
+    mocker.patch("fanops.llm.grok_models", return_value=None)
     from fanops.config import Config
     from fanops.cli import _check_preflight
     from fanops.health_probes import dep_health_list
@@ -333,7 +333,7 @@ def test_missing_grok_advance_still_publishes_and_reconciles(tmp_path, monkeypat
     def _which(name, *a, **k):
         return None if name == "grok" else real_which(name, *a, **k)
     mocker.patch("shutil.which", side_effect=_which)
-    mocker.patch("fanops.llm.grok_models_ok", return_value=False)
+    mocker.patch("fanops.llm.grok_models", return_value=None)
     from fanops.config import Config
     import fanops.pipeline as pipeline
     cfg = Config(root=tmp_path); cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
@@ -370,7 +370,7 @@ def test_preflight_missing_grok_default_responder_is_not_a_process_refusal(tmp_p
     monkeypatch.delenv("FANOPS_RESPONDER", raising=False)
     monkeypatch.delenv("BLOTATO_API_KEY", raising=False)
     mocker.patch("shutil.which", return_value=None)
-    mocker.patch("fanops.llm.grok_models_ok", return_value=False)
+    mocker.patch("fanops.llm.grok_models", return_value=None)
     from fanops.config import Config
     from fanops.cli import _check_preflight
     rc = _check_preflight(Config(root=tmp_path))
@@ -381,7 +381,7 @@ def test_preflight_missing_grok_default_responder_is_not_a_process_refusal(tmp_p
 
 
 def test_preflight_passes_llm_when_claude_present_no_api_key(tmp_path, monkeypatch, mocker):
-    # Correctly-configured live cutover: FANOPS_RESPONDER=llm, `grok` ON PATH, grok_models_ok,
+    # Correctly-configured live cutover: FANOPS_RESPONDER=llm, `grok` ON PATH and logged in,
     # NO ANTHROPIC_API_KEY, postiz + its key. Must pass — the gate does NOT require an API key.
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("FANOPS_RESPONDER", "llm")
@@ -389,7 +389,7 @@ def test_preflight_passes_llm_when_claude_present_no_api_key(tmp_path, monkeypat
     monkeypatch.setenv("FANOPS_POSTER", "postiz")
     monkeypatch.setenv("POSTIZ_URL", "https://p.example.com"); monkeypatch.setenv("POSTIZ_API_KEY", "pk")
     mocker.patch("shutil.which", return_value="/usr/local/bin/grok")
-    mocker.patch("fanops.llm.grok_models_ok", return_value=True)
+    mocker.patch("fanops.llm.grok_models", return_value=[])
     from fanops.config import Config
     from fanops.cli import _check_preflight
     assert _check_preflight(Config(root=tmp_path)) == 0
@@ -399,7 +399,7 @@ def test_preflight_grok_absent_does_not_refuse(tmp_path, monkeypatch, mocker, ca
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("FANOPS_LLM_TRANSPORT", "grok")
     mocker.patch("shutil.which", side_effect=lambda b: "/usr/local/bin/claude" if b == "claude" else None)
-    mocker.patch("fanops.llm.grok_models_ok", return_value=False)
+    mocker.patch("fanops.llm.grok_models", return_value=None)
     from fanops.config import Config
     from fanops.cli import _check_preflight
     assert _check_preflight(Config(root=tmp_path)) == 0
@@ -414,7 +414,7 @@ def test_preflight_grok_does_not_blanket_fail_vision(tmp_path, monkeypatch, mock
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("FANOPS_LLM_TRANSPORT", "grok")
     mocker.patch("shutil.which", side_effect=lambda b: "/usr/local/bin/grok" if b == "grok" else None)
-    mocker.patch("fanops.llm.grok_models_ok", return_value=True)
+    mocker.patch("fanops.llm.grok_models", return_value=[])
     from fanops.config import Config
     from fanops.cli import _check_preflight
     assert _check_preflight(Config(root=tmp_path)) == 0
@@ -424,11 +424,48 @@ def test_preflight_grok_models_fail_is_exit_2(tmp_path, monkeypatch, mocker, cap
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("FANOPS_LLM_TRANSPORT", "grok")
     mocker.patch("shutil.which", side_effect=lambda b: "/usr/local/bin/grok" if b == "grok" else None)
-    mocker.patch("fanops.llm.grok_models_ok", return_value=False)
+    mocker.patch("fanops.llm.grok_models", return_value=None)
     from fanops.config import Config
     from fanops.cli import _check_preflight
     assert _check_preflight(Config(root=tmp_path)) == 2
     assert "grok login" in capsys.readouterr().err
+
+
+def test_preflight_refuses_an_unserved_model_and_run_makes_no_gate_call(tmp_path, monkeypatch, mocker, capsys):
+    # FANOPS_LLM_MODEL=grok-4.6 while grok serves only grok-4.7: every gate call would fail "unknown
+    # model id" and burn its attempts. The preflight refuses first, naming the unserved id and the
+    # served list, so the run never reaches a gate: the only grok call is the `models` probe.
+    from tests.conftest import _GROK_MODELS_STDOUT, _REAL_GROK_MODELS
+    monkeypatch.setenv("FANOPS_ROOT", str(tmp_path))           # explicit root: no daemon-divergence refusal
+    monkeypatch.setenv("FANOPS_LLM_MODEL", "grok-4.6")
+    monkeypatch.setattr("fanops.llm.grok_models", _REAL_GROK_MODELS)
+    argv = []
+    def grok(cmd, **kw):
+        argv.append(cmd)
+        return type("R", (), {"returncode": 0, "stdout": _GROK_MODELS_STDOUT, "stderr": ""})()
+    mocker.patch("fanops.llm.subprocess.run", side_effect=grok)
+    import fanops.cli_run as cli_run
+    run_pass = mocker.patch.object(cli_run, "cmd_run_pass")
+    from fanops.config import Config
+    cfg = Config(root=tmp_path); cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
+    cfg.accounts_path.write_text(json.dumps(
+        {"accounts": [{"handle": "@x", "account_id": "1", "platforms": ["instagram"], "status": "active"}]}))
+    assert main(["run"]) == 2
+    err = capsys.readouterr().err
+    assert "grok-4.6" in err and "grok-4.7, grok-4.7-build-fast" in err
+    assert argv == [["grok", "--no-auto-update", "models"]]
+    run_pass.assert_not_called()
+
+
+def test_preflight_passes_a_served_model(tmp_path, monkeypatch, mocker):
+    from tests.conftest import _GROK_MODELS_STDOUT, _REAL_GROK_MODELS
+    monkeypatch.setenv("FANOPS_LLM_MODEL", "grok-4.7")
+    monkeypatch.setattr("fanops.llm.grok_models", _REAL_GROK_MODELS)
+    class R: returncode = 0; stdout = _GROK_MODELS_STDOUT; stderr = ""
+    mocker.patch("fanops.llm.subprocess.run", return_value=R())
+    from fanops.config import Config
+    from fanops.cli import _check_preflight
+    assert _check_preflight(Config(root=tmp_path)) == 0
 
 
 def test_heartbeat_flushes_stdout_after_the_line(tmp_path, monkeypatch):

@@ -258,15 +258,18 @@ def test_captions_model_passes_window_frames_as_images(mocker, tmp_path):
     _default_claude_model("captions", {"clip_id": "c", "frames": []}, cfg=cfg)
     assert not spy.call_args.kwargs.get("images")
 
-def test_moment_hooks_gate_pins_opus(mocker, tmp_path):
+def test_moment_hooks_gate_pins_opus(mocker, monkeypatch, tmp_path):
     # The hook author is the CREATIVE vision gate -> opus (the watch-through driver), like the old
     # single-pass moments gate. (The pick pass also stays opus; the cost is owned, see plan D5.)
+    # Both tiers are grok's own default today, so pin opus here to see which tier the gate asks for.
+    from fanops import config
+    monkeypatch.setitem(config._GROK_MODEL_ALIASES, "opus", "grok-strong")
     cfg = Config(root=tmp_path)
     meta = mocker.patch("fanops.responder.claude_json_meta", return_value=({"hook": "x"}, "claude-opus-4-x", False))
     from fanops.responder import _default_claude_model
     _default_claude_model("moment_hooks", {"source_id": "s", "moment_id": "m", "token": "1.00-5.00",
                                            "start": 1.0, "end": 5.0}, cfg=cfg)
-    assert meta.call_args.kwargs["model"] == "grok-4.6"
+    assert meta.call_args.kwargs["model"] == "grok-strong"
 
 def test_moment_hooks_responder_writes_valid_decision(tmp_path, monkeypatch):
     # End-to-end gate round-trip: a moment_hooks request is answered into a schema-valid

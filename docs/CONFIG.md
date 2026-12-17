@@ -52,7 +52,7 @@ Hand-editing `.env` while a long-lived process runs requires restart; Studio go-
 |---|---|---|---|
 | `FANOPS_RESPONDER` | `llm` | Vestigial validate-or-refuse — leave unset or set `llm`; any other value is a hard refuse (`doctor`/preflight). Not Studio-settable. | deprecated |
 | `FANOPS_LLM_TRANSPORT` | ignored | Vestigial, ignored; grok is the only CLI. Leftover values do not select another binary. | deprecated |
-| `FANOPS_LLM_MODEL` | per-gate | Force ONE model across all gates | .env |
+| `FANOPS_LLM_MODEL` | grok's default | Force ONE grok model id on every LLM call. Unset: no call passes `-m`, so grok's own default model answers. `run`/`advance`/`doctor` refuse an id that `grok models` does not list | .env |
 | `ANTHROPIC_API_KEY` | None | Vestigial, unset; the responder does not use a `claude` subscription. | deprecated |
 
 ## Pipeline: ingest / transcribe / signals / framing
