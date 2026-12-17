@@ -512,21 +512,24 @@ def test_no_client_keeps_only_the_catalog(tmp_path):
     _only_catalog(cfg, ["#music"])
 
 
-def test_research_raise_writes_nothing(tmp_path):
-    """A nominator exception is transient: nothing is written and nothing is searched."""
+def test_research_raise_stamps_only_the_failed_naming(tmp_path):
+    """A nominator exception that is not a rate limit stamps `catalog_failed_at` and writes nothing else.
+    Nothing is searched and no seat is used (False), so the walk goes on."""
     cfg = _cfg(tmp_path)
     client = _SearchClient({"music": [_Hit("music")]})
 
     def boom(_s, _e):
         raise RuntimeError("llm down")
 
-    assert ensure_source_lock(cfg, _src(), client=client, research_fn=boom, **_ok_graph()) is True
-    assert not source_tag_locks_path(cfg).exists()
+    assert ensure_source_lock(cfg, _src(), client=client, research_fn=boom, **_ok_graph()) is False
+    assert list(load_source_tag_locks(cfg)) == ["src_1"]
+    assert list(load_source_tag_locks(cfg)["src_1"]) == ["catalog_failed_at"]
     assert client.search_calls == []
 
 
 def test_shortlist_reply_without_names_is_not_an_answer(tmp_path, mocker):
-    """A reply with no names list raises, so nothing is recorded. Only a real answer is final."""
+    """A reply with no names list raises, so no catalog is recorded: only the failed naming is stamped.
+    Only a real answer is final."""
     envelope = {"structuredOutput": {"tags": ["#torylanez"]}, "result": "", "session_id": "s"}
 
     class R:
@@ -541,8 +544,8 @@ def test_shortlist_reply_without_names_is_not_an_answer(tmp_path, mocker):
     with pytest.raises(LlmSchemaError):
         shortlist_source_tags(_src(), "the jury heard Tory Lanez testify", cfg=cfg)
     assert ensure_source_lock(cfg, _src(), research_fn=partial(shortlist_source_tags, cfg=cfg),
-                              open_client_fn=lambda _cfg: None) is True
-    assert not source_tag_locks_path(cfg).exists()
+                              open_client_fn=lambda _cfg: None) is False
+    assert list(load_source_tag_locks(cfg)["src_1"]) == ["catalog_failed_at"]
     logged = [json.loads(line) for line in cfg.log_path.read_text().splitlines() if line.strip()]
     assert [r["err"] for r in logged if r.get("outcome") == "research_fail"] == ["LlmSchemaError"]
 
@@ -1211,7 +1214,8 @@ def test_stop_dead_keeps_platform_text_out_of_the_log(tmp_path):
 def test_lock_ready_closed_seat_refusals_log_at_info(tmp_path, monkeypatch):
     """One error line per scrape user names the real cause; the sources after it meet the closed seat at info.
 
-    Main logged neither, and the closed seat's own text pointed at scrape-login whatever the cause."""
+    Main logged neither, and the closed seat's own text pointed at scrape-login whatever the cause.
+    The sources after it carry catalogs: a source the tick does not name has nothing to scrape and never asks."""
     from fanops.ledger import Ledger
     from fanops.models import Source, SourceState
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "mark,wolf")
@@ -1222,6 +1226,10 @@ def test_lock_ready_closed_seat_refusals_log_at_info(tmp_path, monkeypatch):
                               state=SourceState.catalogued, created_at=f"2026-09-0{i}T00:00:00Z"))
         _write_whisper(cfg, stem)
     led.save()
+    named = {"pile": ["#music"], "verified": [], "remaining": ["#music"], "lock": [],
+             "catalog": ["#music"], "catalog_at": "2026-09-04T00:00:00Z"}
+    source_tag_locks_path(cfg).parent.mkdir(parents=True, exist_ok=True)
+    source_tag_locks_path(cfg).write_text(json.dumps({"src_1": named, "src_2": named}))
     reason = "scrape-reason-visible: real refusal"
 
     def opener(_cfg, user=None, **_k):
@@ -2520,14 +2528,15 @@ def test_stamp_refuses_when_scrape_leaves_the_sidecar_corrupt(tmp_path):
 
 
 def test_a_rate_limited_nomination_records_nothing_against_the_source(tmp_path):
-    """grok's rate or quota is not this video's failure: no research_fail, no row, the tick's walk ends.
-    Fails on 00b2777c, which logged research_fail for every nominator exception (three per canary tick)."""
+    """grok's rate or quota is not this video's failure: no research_fail, no row, and no seat used (False), so
+    the walk goes on. Fails on 00b2777c, which logged research_fail for every nominator exception (three per
+    canary tick)."""
     from fanops.llm import LlmRateLimitError
     cfg = _cfg(tmp_path)
 
     def refused(_s, _e):
         raise LlmRateLimitError("grok rate-limited (status=429) after 4 retries: Error: usage limit")
-    assert ensure_source_lock(cfg, _src(), research_fn=refused, open_client_fn=lambda _cfg: None) is True
+    assert ensure_source_lock(cfg, _src(), research_fn=refused, open_client_fn=lambda _cfg: None) is False
     assert not source_tag_locks_path(cfg).exists()
     assert "research_fail" not in cfg.log_path.read_text()
 
@@ -2555,3 +2564,122 @@ def test_a_tripped_breaker_holds_the_nomination_without_spawning_grok(tmp_path, 
     assert len(spawns) == before and opened == []
     assert not source_tag_locks_path(cfg).exists()
     assert "research_fail" not in cfg.log_path.read_text()
+
+
+def _two_sources(cfg, tmp_path):
+    """src_new (the newest) and src_old: catalogued, each with a transcript, neither named."""
+    from fanops.ledger import Ledger
+    from fanops.models import Source, SourceState
+    led = Ledger.load(cfg)
+    for sid, day in (("src_new", "02"), ("src_old", "01")):
+        led.add_source(Source(id=sid, source_path=str(tmp_path / f"{sid}.mp4"), state=SourceState.catalogued,
+                              created_at=f"2026-12-{day}T00:00:00Z"))
+        _write_whisper(cfg, sid)
+    led.save()
+
+
+def _age_failed_naming(cfg, sid, age):
+    """Move one row's `catalog_failed_at` `age` into the past: the walk reads the real clock."""
+    from datetime import datetime, timezone
+    from fanops.timeutil import iso_z
+    table = load_source_tag_locks(cfg)
+    table[sid]["catalog_failed_at"] = iso_z(datetime.now(timezone.utc) - age)
+    source_tag_locks_path(cfg).write_text(json.dumps(table))
+
+
+def test_a_failed_naming_waits_and_the_next_source_is_named(tmp_path):
+    """Negative control: a nominator that fails for this video's own reason (a schema error) stamps its row
+    `catalog_failed_at`; the next tick names the next source, and the failed one gets exactly one retry once
+    RETRY_AFTER has passed. Fails on 3ad9adb2: the newest source was nominated, failed and ended the walk on
+    every tick (canary u5b: three research_fail on one source, no nominator event for the other two)."""
+    from datetime import timedelta
+    from fanops.llm import LlmSchemaError
+    from fanops.source_tags_sidecar import RETRY_AFTER
+    cfg = _cfg(tmp_path)
+    _two_sources(cfg, tmp_path)
+    named = []
+
+    def research(source, _e):
+        named.append(source.id)
+        if source.id == "src_new":
+            raise LlmSchemaError("shortlist reply has no names list (NoneType)")
+        return ["music"]
+
+    lock_ready_sources(cfg, research_fn=research)
+    assert named == ["src_new"]
+    assert list(load_source_tag_locks(cfg)) == ["src_new"]
+    assert list(load_source_tag_locks(cfg)["src_new"]) == ["catalog_failed_at"]
+    lock_ready_sources(cfg, research_fn=research)
+    assert named == ["src_new", "src_old"]
+    _only_catalog(cfg, ["#music"], sid="src_old")
+    _age_failed_naming(cfg, "src_new", RETRY_AFTER - timedelta(minutes=1))
+    lock_ready_sources(cfg, research_fn=research)
+    assert named == ["src_new", "src_old"]                              # a minute short: still waiting
+    _age_failed_naming(cfg, "src_new", RETRY_AFTER + timedelta(minutes=1))
+    lock_ready_sources(cfg, research_fn=research)
+    lock_ready_sources(cfg, research_fn=research)
+    assert named == ["src_new", "src_old", "src_new"]                   # one retry; it failed again, so it waits
+
+
+def test_a_held_naming_stamps_nothing_and_the_seat_goes_to_the_next_source(tmp_path, mocker, monkeypatch):
+    """Negative control: a nomination the rate-limit breaker held is grok's, not this video's, so nothing is
+    stamped. It used no seat, so the walk goes on and the next source's Safari scrape (the walk's non-LLM
+    work) runs that tick. Fails on 3ad9adb2: the held nomination ended the walk on every tick of the outage."""
+    from fanops.llm import LlmRateLimitError, claude_json
+    from fanops.source_tags import shortlist_source_tags
+    from grok_fakes import grok
+    monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "mark")
+    cfg = _cfg(tmp_path)
+    _two_sources(cfg, tmp_path)
+    source_tag_locks_path(cfg).parent.mkdir(parents=True, exist_ok=True)
+    source_tag_locks_path(cfg).write_text(json.dumps({"src_old": {
+        "pile": ["#music"], "verified": [], "remaining": ["#music"], "lock": [],
+        "catalog": ["#music"], "catalog_at": "2026-12-01T00:00:00Z"}}))
+    spawns = []
+    mocker.patch("fanops.llm.subprocess.run", side_effect=grok(spawns, {"refuse": True}))
+    mocker.patch("fanops.llm._sleep")
+    with pytest.raises(LlmRateLimitError):
+        claude_json("q", {"type": "object"}, cfg=cfg)               # one refusal trips the root's breaker
+    before, opened = len(spawns), []
+    client = _SearchClient({"music": [_Hit("music")]}, media_by_tag={"#music": [_Media(1, "", play_count=8)]})
+
+    def opener(_cfg, user=None, **_k):
+        opened.append(user)
+        return client
+
+    lock_ready_sources(cfg, research_fn=partial(shortlist_source_tags, cfg=cfg), open_client_fn=opener,
+                       **_ok_graph())
+    table = load_source_tag_locks(cfg)
+    assert len(spawns) == before and "src_new" not in table                # held: no grok, nothing stamped
+    assert "research_fail" not in cfg.log_path.read_text()
+    assert opened == ["mark"] and client.search_calls == ["music"]       # the tick's seat went to src_old
+    assert table["src_old"]["lock"] == ["#music"] and table["src_old"]["researched_at"]
+
+
+def test_a_landed_naming_clears_the_failed_stamp(tmp_path):
+    """Positive control: once RETRY_AFTER has passed, a naming that lands rebuilds the row with its catalog and
+    without `catalog_failed_at`."""
+    from datetime import timedelta
+    from fanops.ledger import Ledger
+    from fanops.llm import LlmSchemaError
+    from fanops.models import Source, SourceState
+    from fanops.source_tags_sidecar import RETRY_AFTER
+    cfg = _cfg(tmp_path)
+    led = Ledger.load(cfg)
+    led.add_source(Source(id="src_1", source_path=str(tmp_path / "a.mp4"), state=SourceState.catalogued))
+    led.save()
+    _write_whisper(cfg, "a")
+    replies = [LlmSchemaError("shortlist reply has no names list (NoneType)"), ["music"]]
+
+    def research(_s, _e):
+        reply = replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    lock_ready_sources(cfg, research_fn=research)
+    assert list(load_source_tag_locks(cfg)["src_1"]) == ["catalog_failed_at"]
+    _age_failed_naming(cfg, "src_1", RETRY_AFTER + timedelta(minutes=1))
+    lock_ready_sources(cfg, research_fn=research)
+    assert replies == []
+    assert "catalog_failed_at" not in _only_catalog(cfg, ["#music"])

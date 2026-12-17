@@ -41,7 +41,11 @@ stored on the tag — never an invented blended `reach`. Persisted record shape 
 ## Produce — per-source lock (Safari)
 
 `source_tags` owns `00_control/source_tag_locks.json`. `shortlist_source_tags`
-is the produce LLM pass (live: `research_fn` on `lock_ready_sources`). Safari
+is the produce LLM pass (live: `research_fn` on `lock_ready_sources`), one
+nomination per tick, newest source first. A nomination that fails for the video's
+own reason stamps `catalog_failed_at` on its row, and the walk names other sources
+until `source_tags_sidecar.retry_due`; a rate-limited one stamps nothing. Neither
+ends the walk: it used no seat. Safari
 scrape (`ig_web_scrape`) admits those names
 (`researched_at` + `lock`). Graph may cache/confirm a `graph_metric`; Graph
 never vetoes membership, never reorders the lock, and never withholds
@@ -111,6 +115,9 @@ source per tick — the one whose unsent post is due soonest — and one LLM cal
 catalog: which names each unsent clip names. Stored in `00_control/clip_tag_relevance.json`
 as `{clip_id: {catalog_at, tags, judged_at}}`; a clip is judged again only when its
 source's `catalog_at` changes. A name off the catalog, or an artist-name tag, never lands.
+A judge call that fails for the source's own reason stamps `{source_id: {judge_failed_at}}`
+there: the next tick judges the next source, and this one waits until `retry_due` (the
+naming rule). A rate limit stamps nothing.
 `fanops hashtags renominate <source_id>` drops one source's `catalog_at`: the walk names
 it again (no seat needed) and its clips are judged against the new names.
 
