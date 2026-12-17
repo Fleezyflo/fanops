@@ -31,7 +31,7 @@ def gates_blocked_note(s) -> str | None:
     if open_gates:
         detail = " ".join(f"{k}={v}" for k, v in open_gates.items())
         return (f"gates STILL BLOCKED after the run loop: {detail} — the responder is not clearing "
-                f"them (rate limit? repeated validation failures? run `fanops doctor`)")
+                f"them (claude not signed in? rate limit? repeated validation failures? run `fanops doctor`)")
     return None
 
 

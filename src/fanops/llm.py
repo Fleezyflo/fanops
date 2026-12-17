@@ -8,15 +8,16 @@ stream-json --output-format stream-json --verbose --json-schema <schema> --tools
 gets one prompt-side schema retry. `--tools ""` keeps the call a pure generator, and `--safe-mode` loads no
 CLAUDE.md, hooks, skills, plugins or MCP servers.
 
-AUTH: the operator's `claude` login on their Claude plan (OAuth), never an API key. `--bare` cannot be used:
-it reads only ANTHROPIC_API_KEY or an apiKeyHelper, never OAuth. `_claude_env` pops ANTHROPIC_API_KEY,
-ANTHROPIC_AUTH_TOKEN and ANTHROPIC_BASE_URL so billing never moves to the API or a proxy. The run preflight
-and doctor refuse when `claude_login_problem` names one.
+AUTH: the operator's Claude plan, never an API key: a `claude auth login` (claude.ai) or a `claude setup-token`
+token in CLAUDE_CODE_OAUTH_TOKEN. `--bare` cannot be used: it reads only ANTHROPIC_API_KEY or an apiKeyHelper,
+never OAuth. `_claude_env` drops every ANTHROPIC_* variable, so billing never moves to the API or a proxy, and
+every CLAUDE* variable but the plan token and the config dir. The run preflight and doctor refuse when
+`claude_login_problem` names a problem.
 
-RATE LIMITS: a rate or quota refusal raises LlmRateLimitError (a quota refusal, or any use of paid overage,
-on the first response; a per-minute one after the in-call backoff) and trips ONE breaker,
-00_control/llm_breaker.json. Until it runs out, every call raises LlmCallHeldError without spawning claude;
-then one call probes. `claude_json_meta` is the only door, so every gate, the tag nominator, the relevance
+REFUSALS: a rate, quota or login refusal raises LlmRateLimitError (a quota refusal, any use of paid overage, or a
+login failure — LlmAuthError — on the first response; a per-minute one after the in-call backoff) and trips ONE
+breaker, 00_control/llm_breaker.json. Until it runs out, every call raises LlmCallHeldError without spawning
+claude; then one call probes. `claude_json_meta` is the only door, so every gate, the tag nominator, the relevance
 judge and Studio Regenerate wait on the same breaker, across processes and ticks.
 """
 from __future__ import annotations
@@ -26,6 +27,7 @@ from pathlib import Path
 from fanops.controlio import control_file_txn, write_json_atomic
 from fanops.errors import ToolchainMissingError
 from fanops.llm_errors import (
+    LlmAuthError,
     LlmCallHeldError,
     LlmContextLimitError,
     LlmFramesUnreadError,  # noqa: F401 — re-export; test_responder imports from here
@@ -68,13 +70,21 @@ def _salvage_json(raw: str, schema: dict) -> dict | None:
 
 # A quota refusal: the plan's usage limit, which resets in hours, so no in-call retry can outlast it and it
 # raises on the first refusal. claude streams a rate_limit_event whose status is "rejected" for it, and words
-# it "Usage limit reached" / "… usage limit …". Overage (paid extra usage) is held the same way: never spent
-# silently. A per-minute refusal can clear in seconds, so it keeps the in-call backoff.
-_QUOTA_MARKERS = ("usage limit", "limit reached")
+# it "Usage limit reached" / "You've hit your weekly limit" (https://code.claude.com/docs/en/errors). Overage
+# (paid extra usage) is held the same way: never spent silently. A per-minute refusal can clear in seconds, so it
+# keeps the in-call backoff.
+_QUOTA_MARKERS = ("usage limit", "limit reached", "hit your")
 _RATE_LIMIT_MARKERS = ("rate limit", "too many requests", "429", "503", "529", "overloaded")
-_CLAUDE_TOOLCHAIN_MARKERS = ("not logged in", "please run /login", "invalid api key", "oauth token has expired")
-# Never in the child env: each moves billing off the operator's Claude plan, to the API or a proxy.
-_BILLING_ENV = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL")
+# A login failure: claude's wording for a missing, ended, revoked or rejected login
+# (https://code.claude.com/docs/en/errors), besides an expired or revoked OAuth token and a 401.
+_LOGIN_MARKERS = ("not logged in", "run /login", "failed to authenticate", "login expired", "authentication required",
+                  "session token", "please login again", "invalid api key", "invalid authentication credentials",
+                  "authentication_error", "api error: 401")
+_PLAN_LOGINS = frozenset({"claude.ai", "oauth_token"})   # `claude auth login`, and a `claude setup-token` token
+_BILLS = {"api_key": "the Anthropic API", "api_key_helper": "the Anthropic API", "third_party": "a cloud provider"}
+# The only CLAUDE* variables a call keeps (https://code.claude.com/docs/en/env-vars): the plan token
+# `claude setup-token` makes, and the configuration directory that holds the operator's login.
+_KEPT_CLAUDE_ENV = frozenset({"CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CONFIG_DIR"})
 
 # HTTP statuses claude -p surfaces (in the result line's api_error_status) when the request is
 # rejected pre-processing and is therefore SAFE to retry. A 429 is the common one (usage spike).
@@ -134,7 +144,7 @@ def _json_schema_flag_rejected(returncode: int, body: str) -> bool:
     return returncode != 0 and "--json-schema" in (body or "") and _is_toolchain_error(body)
 
 
-_BREAKER_NAME = "llm_breaker.json"           # 00_control/: the LLM refused for rate or quota; calls wait until `until`
+_BREAKER_NAME = "llm_breaker.json"           # 00_control/: the LLM refused for rate, quota or login; calls wait until `until`
 _BREAKER_COOLDOWN = timedelta(minutes=15)     # one probe per window
 
 
@@ -162,7 +172,8 @@ def _held_until(rec: dict, now: datetime) -> datetime | None:
 
 
 def breaker_hold(cfg, now: datetime | None = None) -> dict | None:
-    """The breaker's record while it holds calls ({until, reason, tripped_at}), else None. Never raises."""
+    """The breaker's record while it holds calls ({until, reason, tripped_at}, and login: True for a login
+    failure), else None. Never raises."""
     p = breaker_path(cfg)
     if not p.exists():
         return None
@@ -186,40 +197,48 @@ def _breaker_admit(cfg, now: datetime) -> None:
         write_json_atomic(p, {**rec, "until": iso_z(now + _BREAKER_COOLDOWN), "probe_at": iso_z(now)})
 
 
-def _breaker_trip(cfg, now: datetime, reason: str) -> None:
-    """Hold every call for one window. Logs a trip from closed or from a refused probe, never a
-    refusal that lands while the breaker already holds."""
+def _hold_cause(rec: dict | None) -> str:
+    """What a breaker record holds calls for, as its run.log outcomes name it."""
+    return "login_required" if rec and rec.get("login") is True else "rate_limit"
+
+
+def _breaker_trip(cfg, now: datetime, reason: str, *, login: bool = False) -> None:
+    """Hold every call for one window; `login` marks a login failure rather than a rate or quota refusal.
+    Logs a trip from closed or from a refused probe, never a refusal that lands while the breaker already holds."""
     p = breaker_path(cfg)
     until = now + _BREAKER_COOLDOWN
+    rec = {"until": iso_z(until), "reason": reason[:300], "tripped_at": iso_z(now), **({"login": True} if login else {})}
     with control_file_txn(p.with_name(_BREAKER_NAME + ".lock"), mkdir_parent=True):
         prev = _breaker_record(p) if p.exists() else None
-        write_json_atomic(p, {"until": iso_z(until), "reason": reason[:300], "tripped_at": iso_z(now)})
+        write_json_atomic(p, rec)
     if prev is None or "probe_at" in prev or _held_until(prev, now) is None:
-        get_logger(cfg)("llm", "-", "rate_limit_tripped", level="error", until=iso_z(until), err=reason[:160])
+        get_logger(cfg)("llm", "-", f"{_hold_cause(rec)}_tripped", level="error", until=iso_z(until), err=reason[:160])
 
 
 def _breaker_clear(cfg) -> None:
-    """A call ended in anything but a rate or quota refusal, so every call may spawn the LLM again. Logs once."""
+    """A call ended in anything but a rate, quota or login refusal, so every call may spawn the LLM again. Logs
+    once."""
     p = breaker_path(cfg)
     if not p.exists():
         return
     with control_file_txn(p.with_name(_BREAKER_NAME + ".lock")):
         if not p.exists():
             return
+        cause = _hold_cause(_breaker_record(p))
         p.unlink()
-    get_logger(cfg)("llm", "-", "rate_limit_cleared")
+    get_logger(cfg)("llm", "-", f"{cause}_cleared")
 
 
 def claude_json_meta(prompt, schema, *, cfg, timeout=300.0, images=None, model=None, read_root=None):
     """The one door every LLM call goes through. While the breaker in cfg.control holds, raise
-    LlmCallHeldError and spawn nothing. A rate or quota refusal trips it; any other outcome clears it."""
+    LlmCallHeldError and spawn nothing. A rate, quota or login refusal trips it; any other outcome clears it."""
     _breaker_admit(cfg, datetime.now(timezone.utc))
     if isinstance(schema, dict):
         schema = _claude_strict_schema(schema)
     try:
         out = _claude_json_meta(prompt, schema, timeout=timeout, images=images, model=model, read_root=read_root)
     except LlmRateLimitError as e:
-        _breaker_trip(cfg, datetime.now(timezone.utc), str(e))
+        _breaker_trip(cfg, datetime.now(timezone.utc), str(e), login=isinstance(e, LlmAuthError))
         raise
     except Exception:
         _breaker_clear(cfg)
@@ -228,29 +247,50 @@ def claude_json_meta(prompt, schema, *, cfg, timeout=300.0, images=None, model=N
     return out
 
 def _claude_env() -> dict:
-    """This process's env minus `_BILLING_ENV`, and minus an enclosing Claude Code session's wiring
-    (CLAUDECODE, CLAUDE_CODE_*), so a fanops command run inside one does not inherit it.
-    CLAUDE_CODE_OAUTH_TOKEN is a Claude-plan login, so it stays."""
+    """This process's env minus every ANTHROPIC_* variable (each can move billing off the operator's Claude plan,
+    to the API or a proxy) and every CLAUDE* variable but `_KEPT_CLAUDE_ENV`, so an enclosing Claude Code session's
+    wiring (CLAUDECODE, CLAUDE_CODE_*, CLAUDE_EFFORT, CLAUDE_AGENT_SDK_*) never reaches the call."""
     return {k: v for k, v in os.environ.items()
-            if k not in _BILLING_ENV and k != "CLAUDECODE"
-            and (k == "CLAUDE_CODE_OAUTH_TOKEN" or not k.startswith("CLAUDE_CODE_"))}
+            if not k.startswith("ANTHROPIC_") and (not k.startswith("CLAUDE") or k in _KEPT_CLAUDE_ENV)}
 
-def claude_login_problem() -> str | None:
-    """Why claude cannot answer on the operator's Claude plan, else None: `claude auth status --json`
-    (no tokens spent), run in the calls' own env, says it is not logged in, or signed in some way that
-    bills the Anthropic API. The run preflight and doctor refuse with it. Never raises."""
+def claude_login_status() -> dict | None:
+    """The operator's claude login as `claude auth status --json` reports it (no tokens spent;
+    https://code.claude.com/docs/en/cli-reference), run in the calls' own env, reduced to loggedIn, authMethod
+    and loginExpiresAt — a stored login's latest expected end, as an aware datetime, or None. Never the email, org
+    or ids. None when claude says it is not logged in (exit 1) or the probe fails. Never raises."""
     try:
         r = subprocess.run(["claude", "auth", "status", "--json"], timeout=15, env=_claude_env(),
                            capture_output=True, text=True, errors="replace")
         status = json.loads(r.stdout) if r.returncode == 0 else None
     except (OSError, subprocess.TimeoutExpired, ValueError):
-        status = None
-    if not isinstance(status, dict) or status.get("loggedIn") is not True:
-        return "claude is not logged in. Run `claude auth login` with your Claude account (no API key)."
-    if status.get("authMethod") != "claude.ai":
-        return (f"claude is signed in with {status.get('authMethod')}, which bills the Anthropic API, not "
-                "your Claude plan. Run `claude auth login` with your Claude account.")
-    return None
+        return None
+    if not isinstance(status, dict):
+        return None
+    ends = status.get("loginExpiresAt")
+    try:
+        ends = parse_iso(ends) if ends else None
+    except (AttributeError, TypeError, ValueError):
+        logger.warning("claude auth status: unreadable loginExpiresAt %r", ends)
+        ends = None
+    if ends is not None and ends.tzinfo is None:
+        ends = ends.replace(tzinfo=timezone.utc)
+    return {"loggedIn": status.get("loggedIn"), "authMethod": status.get("authMethod"), "loginExpiresAt": ends}
+
+def claude_login_problem(status: dict | None, env_file) -> str | None:
+    """Why claude cannot answer on the operator's Claude plan, else None. A `claude auth login` (claude.ai) and a
+    `claude setup-token` token (oauth_token) are the plan; an API key or apiKeyHelper bills the Anthropic API and a
+    third-party login a cloud provider (the authMethod values: https://code.claude.com/docs/en/cli-reference).
+    `env_file` is the .env every tick re-reads, where an unattended token goes. The run preflight and doctor refuse
+    with it."""
+    method = (status or {}).get("authMethod")
+    if not status or status.get("loggedIn") is not True or method in (None, "none"):
+        return (f"claude is not logged in. Run `claude auth login`; for unattended runs, `claude setup-token` and "
+                f"set CLAUDE_CODE_OAUTH_TOKEN in {env_file}.")
+    if method in _PLAN_LOGINS:
+        return None
+    bills = _BILLS.get(method)
+    return (f"claude is signed in with {method}" + (f", which bills {bills}" if bills else "")
+            + ", not your Claude plan. Run `claude auth login` with your Claude account.")
 
 def _build_claude_cmd(schema: dict | None, model: str) -> list[str]:
     """Every call's argv, text or vision. No `--bare`: it reads only an API key, never the operator's login."""
@@ -302,9 +342,11 @@ def _quota_refusal(events: list[dict]) -> str | None:
             return "overage in use (paid extra usage)"
     return None
 
-def _is_claude_toolchain(body: str) -> bool:
-    t = (body or "").lower()
-    return _is_toolchain_error(t) or any(m in t for m in _CLAUDE_TOOLCHAIN_MARKERS)
+def _login_refused(said: str, status) -> bool:
+    """True when a failed call (`said` lowercased, the result line's api_error_status) says claude is not signed
+    in: its login wording, an expired or revoked OAuth token, or a 401."""
+    return (status == 401 or any(m in said for m in _LOGIN_MARKERS)
+            or ("oauth token" in said and ("expired" in said or "revoked" in said)))
 
 def _claude_json_meta(prompt: str, schema: dict, *, timeout: float = 300.0,
                       images: list[str] | None = None, model: str | None = None,
@@ -350,10 +392,15 @@ def _claude_json_meta(prompt: str, schema: dict, *, timeout: float = 300.0,
                     text = result.get("result") if result else None
                     said = "\n".join(s for s in (text if isinstance(text, str) else "", other, r.stderr or "") if s)
                 low = (said or "").lower()
-                why = _quota_refusal(events) or ("usage limit" if any(m in low for m in _QUOTA_MARKERS) else None)
+                status = result.get("api_error_status") if said is not None and result else None
+                why = _quota_refusal(events)
+                if why is None and _login_refused(low, status):
+                    # the account's state, never the gate's: held like quota, no in-call retry
+                    raise LlmAuthError(f"claude is not signed in (run `claude auth login`): {said.strip()[:160]}")
+                if why is None and any(m in low for m in _QUOTA_MARKERS):
+                    why = "usage limit"
                 if why:
                     raise LlmRateLimitError(f"claude out of quota: {why}" + (f": {said.strip()[:160]}" if said else ""))
-                status = result.get("api_error_status") if said is not None and result else None
                 rl = status if status in _RATELIMIT_STATUSES else (
                     429 if r.returncode != 0 and any(m in low for m in _RATE_LIMIT_MARKERS) else None)
                 if rl is None:
@@ -378,7 +425,7 @@ def _claude_json_meta(prompt: str, schema: dict, *, timeout: float = 300.0,
         body = said[:300]
         if _is_context_limit(body):
             raise LlmContextLimitError(f"claude context limit (rc={r.returncode}): {body}")
-        if _is_claude_toolchain(body):
+        if _is_toolchain_error(body):
             raise LlmToolchainError(f"claude toolchain error (rc={r.returncode}): {body}")
         raise RuntimeError(f"claude failed (rc={r.returncode}): {body}")
     usage = result.get("modelUsage")

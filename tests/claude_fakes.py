@@ -11,6 +11,7 @@ import json
 import subprocess
 
 # `claude auth status --json` as measured from claude 2.1.339 logged in with claude.ai, its personal fields left out.
+# It exits 0 when logged in, 1 when not (https://code.claude.com/docs/en/cli-reference).
 AUTH_STATUS = {"loggedIn": True, "authMethod": "claude.ai", "apiProvider": "firstParty", "subscriptionType": "max"}
 
 INIT ={"type": "system", "subtype": "init", "tools": ["StructuredOutput"], "mcp_servers": [],
@@ -54,27 +55,32 @@ QUOTA_REFUSAL = stream(INIT, rate_limit_event("rejected"), result_line(text=QUOT
 # A per-minute refusal: the API's 429 on the result line, no plan window rejected.
 RPM_REFUSAL = stream(INIT, result_line(text="API Error: 429 rate_limit_error: too many requests per minute",
                                        is_error=True, api_error_status=429))
+# A logged-out claude (https://code.claude.com/docs/en/errors words it so). claude exits 1.
+LOGIN_REFUSAL = stream(INIT, result_line(text="Not logged in · Please run /login", is_error=True))
 
 
-def claude(spawns: list, state: dict, reply: dict | None = None):
-    """A `subprocess.run` for fanops.llm: refuses for quota while state["refuse"], else answers `reply`.
-    Every claude argv it is handed lands in `spawns`."""
+def claude(spawns: list, state: dict, reply: dict | None = None, refusal: str = QUOTA_REFUSAL):
+    """A `subprocess.run` for fanops.llm: refuses with `refusal` (quota unless given) while state["refuse"],
+    else answers `reply`. Every claude argv it is handed lands in `spawns`."""
     def run(cmd, **_kw):
         spawns.append(cmd)
         if state["refuse"]:
-            return type("R", (), {"returncode": 1, "stdout": QUOTA_REFUSAL, "stderr": ""})()
+            return type("R", (), {"returncode": 1, "stdout": refusal, "stderr": ""})()
         return type("R", (), {"returncode": 0, "stdout": answer(reply or {"x": 1}), "stderr": ""})()
     return run
 
 
 def auth_status(**status):
-    """A `subprocess.run` for fanops.llm: `claude auth status --json` reports AUTH_STATUS updated by `status`, and
-    anything else runs for real. Build it before patching: it holds the real subprocess.run."""
+    """A `subprocess.run` for fanops.llm: `claude auth status --json` reports AUTH_STATUS updated by `status` (exit 1
+    when that is not logged in), and anything else runs for real. Build it before patching: it holds the real
+    subprocess.run."""
     real = subprocess.run
 
     def run(cmd, *a, **kw):
         if list(cmd[:3]) == ["claude", "auth", "status"]:
-            return type("R", (), {"returncode": 0, "stdout": json.dumps({**AUTH_STATUS, **status}), "stderr": ""})()
+            reported = {**AUTH_STATUS, **status}
+            return type("R", (), {"returncode": 0 if reported["loggedIn"] else 1, "stdout": json.dumps(reported),
+                                  "stderr": ""})()
         return real(cmd, *a, **kw)
     return run
 

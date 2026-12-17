@@ -4,7 +4,7 @@ import json
 import logging
 from fanops.config import Config
 from fanops import doctor
-from tests.conftest import _REAL_CLAUDE_LOGIN_PROBLEM   # bound at collection, before the autouse stub
+from tests.conftest import _REAL_CLAUDE_LOGIN_STATUS   # bound at collection, before the autouse stub
 
 _KEY = "sk-postiz-LEAK-CANARY-1234567890"          # a recognizable sentinel: must never reach the report
 
@@ -105,39 +105,67 @@ def test_doctor_flags_bad_responder_and_still_checks_cli(tmp_path, monkeypatch):
     assert any("claude" in c["label"].lower() for c in rep["checks"])
 
 
-def test_doctor_checks_claude_whatever_the_leftover_transport(tmp_path, monkeypatch, mocker):
-    # The live .env still holds FANOPS_LLM_TRANSPORT=cursor: doctor checks claude all the same.
+def _login_row(tmp_path, monkeypatch, mocker, **reported) -> dict:
+    """doctor's `claude on PATH` row, the real login probe reading a claude that reports `reported`."""
     from claude_fakes import auth_status
     monkeypatch.setenv("FANOPS_RESPONDER", "llm")
-    monkeypatch.setenv("FANOPS_LLM_TRANSPORT", "cursor")
-    monkeypatch.setattr("fanops.llm.claude_login_problem", _REAL_CLAUDE_LOGIN_PROBLEM)
-    mocker.patch("fanops.llm.subprocess.run", side_effect=auth_status())
+    monkeypatch.setattr("fanops.llm.claude_login_status", _REAL_CLAUDE_LOGIN_STATUS)
+    mocker.patch("fanops.llm.subprocess.run", side_effect=auth_status(**reported))
     rep = doctor.doctor_report(Config(root=tmp_path))
-    path = next(c for c in rep["checks"] if c["label"] == "claude on PATH")
-    assert path["ok"] is True
-    assert not any("NOT proof" in (c.get("hint") or "") for c in rep["checks"])
+    return next(c for c in rep["checks"] if c["label"] == "claude on PATH")
+
+
+def _ends_in(days: int) -> str:
+    from datetime import datetime, timedelta, timezone
+    return (datetime.now(timezone.utc) + timedelta(days=days)).isoformat().replace("+00:00", "Z")
+
+
+def test_doctor_checks_claude_whatever_the_leftover_transport(tmp_path, monkeypatch, mocker):
+    # The live .env still holds FANOPS_LLM_TRANSPORT=cursor: doctor checks claude all the same.
+    monkeypatch.setenv("FANOPS_LLM_TRANSPORT", "cursor")
+    path = _login_row(tmp_path, monkeypatch, mocker)
+    assert path["ok"] is True and path["hint"] == "signed in with claude.ai"
+    assert "NOT proof" not in path["hint"]
 
 
 def test_doctor_not_logged_in_is_a_fail_check(tmp_path, monkeypatch, mocker):
-    from claude_fakes import auth_status
-    monkeypatch.setenv("FANOPS_RESPONDER", "llm")
-    monkeypatch.setattr("fanops.llm.claude_login_problem", _REAL_CLAUDE_LOGIN_PROBLEM)
-    mocker.patch("fanops.llm.subprocess.run", side_effect=auth_status(loggedIn=False))
-    rep = doctor.doctor_report(Config(root=tmp_path))
-    path = next(c for c in rep["checks"] if c["label"] == "claude on PATH")
-    assert path["ok"] is False and "claude auth login" in (path.get("hint") or "")
+    path = _login_row(tmp_path, monkeypatch, mocker, loggedIn=False, authMethod="none")
+    assert path["ok"] is False and "claude auth login" in path["hint"] and "claude setup-token" in path["hint"]
 
 
 def test_doctor_names_a_login_that_bills_the_api(tmp_path, monkeypatch, mocker):
     # The same refusal as the run preflight: claude signed in some way that bills the Anthropic API.
-    from claude_fakes import auth_status
-    monkeypatch.setenv("FANOPS_RESPONDER", "llm")
-    monkeypatch.setattr("fanops.llm.claude_login_problem", _REAL_CLAUDE_LOGIN_PROBLEM)
-    mocker.patch("fanops.llm.subprocess.run", side_effect=auth_status(authMethod="api_key"))
-    rep = doctor.doctor_report(Config(root=tmp_path))
-    path = next(c for c in rep["checks"] if c["label"] == "claude on PATH")
+    path = _login_row(tmp_path, monkeypatch, mocker, authMethod="api_key")
     assert path["ok"] is False
     assert "api_key" in path["hint"] and "bills the Anthropic API" in path["hint"]
+
+
+def test_doctor_passes_a_setup_token_login(tmp_path, monkeypatch, mocker):
+    # Negative control (fails on f12e7ebd, which refused it): the `claude setup-token` token is the plan.
+    path = _login_row(tmp_path, monkeypatch, mocker, authMethod="oauth_token", loginExpiresAt=None)
+    assert path["ok"] is True and path["severity"] == "info" and path["hint"] == "signed in with oauth_token"
+
+
+def test_doctor_warns_within_a_week_of_a_stored_login_ending(tmp_path, monkeypatch, mocker):
+    # Negative control (fails on f12e7ebd, which never read the end date): the operator's stored login ends, and the
+    # daemon then stops calling the LLM. Three days out is a WARN naming the unattended path; personal fields never
+    # reach the row.
+    ends = _ends_in(3)
+    path = _login_row(tmp_path, monkeypatch, mocker, loginExpiresAt=ends, email="someone@example.invalid",
+                      orgName="Acme Org", accountUuid="acct-1")
+    assert path["ok"] is True and path["severity"] == "warn"
+    hint = path["hint"]
+    assert hint.startswith(f"signed in with claude.ai; this login ends by {ends[:10]}")
+    assert "The daemon stops calling the LLM when it ends" in hint
+    assert f"`claude setup-token` + CLAUDE_CODE_OAUTH_TOKEN in {tmp_path / '.env'}" in hint
+    assert not [p for p in ("someone@example.invalid", "Acme Org", "acct-1") if p in hint]
+
+
+def test_doctor_passes_a_stored_login_a_month_out(tmp_path, monkeypatch, mocker):
+    ends = _ends_in(30)
+    path = _login_row(tmp_path, monkeypatch, mocker, loginExpiresAt=ends)
+    assert path["ok"] is True and path["severity"] == "info"
+    assert path["hint"] == f"signed in with claude.ai; this login ends by {ends[:10]}"
 
 
 def test_doctor_claude_missing_hint_names_login(tmp_path, monkeypatch):
@@ -761,7 +789,7 @@ def _by_label(rep, needle):
 
 
 def test_cli_on_path_and_logged_in_is_pass(tmp_path, monkeypatch):
-    """claude on PATH + logged in (claude_login_problem) is a login-probe PASS — never the old
+    """claude on PATH + signed in on the plan (claude_login_status) is a login-probe PASS — never the old
     'PATH is NOT proof of login' WARN. Autouse `_hermetic_llm` already stubs both."""
     monkeypatch.setenv("FANOPS_RESPONDER", "llm")
     rep = doctor.doctor_report(Config(root=tmp_path))
@@ -938,7 +966,7 @@ def test_doctor_shows_the_rate_limit_breaker_while_it_holds(tmp_path, mocker):
     from fanops.llm import LlmRateLimitError, claude_json
     from claude_fakes import claude, expire
     cfg = Config(root=tmp_path)
-    label = "LLM calls not held by the rate-limit breaker"
+    label = "LLM calls not held by the breaker"
     assert not any(c["label"] == label for c in doctor._operational_sensor_checks(cfg))
     mocker.patch("fanops.llm.subprocess.run", side_effect=claude([], {"refuse": True}))
     mocker.patch("fanops.llm._sleep")
@@ -946,5 +974,21 @@ def test_doctor_shows_the_rate_limit_breaker_while_it_holds(tmp_path, mocker):
         claude_json("q", {"type": "object"}, cfg=cfg)
     row = next(c for c in doctor._operational_sensor_checks(cfg) if c["label"] == label)
     assert row["severity"] == "warn" and "usage limit" in row["hint"] and "wait until" in row["hint"]
+    assert row["hint"].startswith("the LLM refused for rate or quota")
     expire(cfg)
     assert not any(c["label"] == label for c in doctor._operational_sensor_checks(cfg))
+
+
+def test_doctor_names_the_login_when_a_login_failure_holds_the_breaker(tmp_path, mocker):
+    """A hold for a login failure says so, never "rate or quota": the fix is a login, not a wait."""
+    import pytest
+    from fanops.llm import LlmAuthError, claude_json
+    from claude_fakes import LOGIN_REFUSAL, claude
+    cfg = Config(root=tmp_path)
+    mocker.patch("fanops.llm.subprocess.run", side_effect=claude([], {"refuse": True}, refusal=LOGIN_REFUSAL))
+    with pytest.raises(LlmAuthError):
+        claude_json("q", {"type": "object"}, cfg=cfg)
+    row = next(c for c in doctor._operational_sensor_checks(cfg) if c["label"] == "LLM calls not held by the breaker")
+    assert row["severity"] == "warn"
+    assert row["hint"].startswith("claude is not signed in on your Claude plan (run `claude auth login`)")
+    assert "rate" not in row["hint"].lower()

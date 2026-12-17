@@ -244,7 +244,7 @@ def judge_relevance_if_due(cfg, *, judge_fn=None, now: datetime | None = None) -
             try:
                 named = (judge_fn or partial(_judge, cfg=cfg))(led.sources.get(sid), catalog, windows)
             except Exception as exc:
-                if not isinstance(exc, LlmRateLimitError):     # the LLM's rate or quota is not this source's
+                if not isinstance(exc, LlmRateLimitError):     # the LLM's rate, quota or login is not this source's
                     _note_judge_failed(cfg, sid, now=now)
                 raise
         allowed = set(catalog)

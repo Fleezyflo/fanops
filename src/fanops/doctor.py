@@ -10,6 +10,7 @@ not in this module.
 from __future__ import annotations
 import logging
 import shutil
+from datetime import datetime, timedelta, timezone
 from fanops.config import Config
 from fanops.accounts import Accounts
 from fanops.personas import Personas
@@ -472,19 +473,45 @@ def _operational_sensor_checks(cfg: Config) -> list[dict]:
         else:
             raise
 
-    # 6. LLM rate-limit breaker — the LLM refused a call for rate or quota, so every LLM call (gates, the tag
+    # 6. LLM breaker — the LLM refused a call for rate, quota or login, so every LLM call (gates, the tag
     #    nominator, the relevance judge, Studio Regenerate) waits without spawning the CLI until it runs out, then
     #    one call probes. Severity.WARN: it clears itself; the stale-gate sensor above owns the blocking verdict.
     from fanops.llm import breaker_hold
     held = breaker_hold(cfg)
     if held:
+        why = ("claude is not signed in on your Claude plan (run `claude auth login`)" if held.get("login")
+               else "the LLM refused for rate or quota")
         out.append(_check(
-            "LLM calls not held by the rate-limit breaker",
+            "LLM calls not held by the breaker",
             severity="warn",
-            hint=f"the LLM refused for rate or quota; LLM calls wait until {held.get('until')}, then one call "
-                 f"probes — {held.get('reason') or 'rate limit'}"[:300]))
+            hint=f"{why}; LLM calls wait until {held.get('until')}, then one call probes — "
+                 f"{held.get('reason') or 'rate limit'}"[:300]))
 
     return out
+
+
+_LOGIN_ENDING_SOON = timedelta(days=7)
+
+
+def _claude_login_check(cfg: Config, cli_bin: str) -> dict:
+    """The `claude on PATH` row once claude is on PATH. FAIL when it cannot answer on the operator's Claude plan;
+    else INFO naming the login method and, for a stored login, the latest date it ends by (`loginExpiresAt`) — WARN
+    within 7 days of it, since the unattended daemon stops calling the LLM when the login ends. Never the email, org
+    or ids."""
+    from fanops.llm import claude_login_problem, claude_login_status
+    env_file = cfg.root / ".env"
+    status = claude_login_status()
+    if (problem := claude_login_problem(status, env_file)):
+        return _check(f"{cli_bin} on PATH", False, problem)
+    hint = f"signed in with {status.get('authMethod')}"
+    ends = status.get("loginExpiresAt")
+    if ends is not None:
+        hint += f"; this login ends by {ends.date().isoformat()}"
+        if ends - datetime.now(timezone.utc) <= _LOGIN_ENDING_SOON:
+            return _check(f"{cli_bin} on PATH", severity="warn",
+                          hint=f"{hint}. The daemon stops calling the LLM when it ends; `claude setup-token` + "
+                               f"CLAUDE_CODE_OAUTH_TOKEN in {env_file} keeps unattended runs signed in")
+    return _check(f"{cli_bin} on PATH", hint=hint, severity="info")
 
 
 def _assemble_doctor_checks(cfg: Config, *, get=None, postiz_probe=None, zernio_auth=None,
@@ -508,7 +535,6 @@ def _assemble_doctor_checks(cfg: Config, *, get=None, postiz_probe=None, zernio_
     # 2. gates are answered ONLY by the LLM, so the LLM CLI is ALWAYS required on PATH (mirrors preflight —
     # no longer gated on FANOPS_RESPONDER=llm, since there is no other responder). A bad FANOPS_RESPONDER
     # value is surfaced as its own failing check rather than a traceback.
-    from fanops.llm import claude_login_problem
     try:
         cfg.responder_mode                               # validate FANOPS_RESPONDER (empty/'llm' ok; anything else raises)
         responder_err = None
@@ -520,10 +546,8 @@ def _assemble_doctor_checks(cfg: Config, *, get=None, postiz_probe=None, zernio_
     if shutil.which(cli_bin) is None:
         checks.append(_check(f"{cli_bin} on PATH", False,
                              "install Claude Code + run `claude auth login` with your Claude account (no API key)"))
-    elif (login_problem := claude_login_problem()):
-        checks.append(_check(f"{cli_bin} on PATH", False, login_problem))
     else:
-        checks.append(_check(f"{cli_bin} on PATH", True, ""))
+        checks.append(_claude_login_check(cfg, cli_bin))
     # 2b. brand brief present + non-empty. context.md is injected verbatim into every moment +
     # caption decision (the #1 output lever); its absence used to be SILENT (load_guidance now warns,
     # but a preflight is the visible gate). Read directly + safely so the report never crashes.

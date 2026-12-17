@@ -21,7 +21,7 @@ from fanops.escalation import ATTEMPT_CEILING as _GATE_DETERMINISTIC_MAX  # noqa
 from fanops.gate_keys import gate_source_id as _gate_source_id
 from fanops.errors import ToolchainMissingError, fail_open
 from fanops.llm import (claude_json_meta, LlmTimeoutError, LlmRateLimitError, LlmContextLimitError,
-                        LlmSchemaError, LlmToolchainError, LlmFramesUnreadError, LlmCallHeldError)
+                        LlmSchemaError, LlmToolchainError, LlmFramesUnreadError, LlmCallHeldError, LlmAuthError)
 from fanops.prompts import moment_pick_prompt, moment_hook_prompt, caption_prompt
 from fanops.control import guidance_sha
 from fanops.log import get_logger
@@ -143,9 +143,10 @@ class LlmResponder:
             write_response(cfg, kind, key, obj.model_dump_json(indent=2))   # ATOMIC (audit): no torn-read window for a concurrent reader
             clear_attempts(cfg, kind, key)    # MOL-236: success resets the per-gate attempt counter
             return True
-        except LlmRateLimitError as e:      # the LLM's rate or quota, never the gate's: no attempt burns (timeout retry too)
+        except LlmRateLimitError as e:      # the LLM's rate, quota or login, never the gate's: no attempt burns (timeout retry too)
             if not isinstance(e, LlmCallHeldError):   # a held call spawned nothing, and the breaker logged its trip
-                log("responder", f"{kind}:{key}", "rate_limit", err=str(e)[:160])
+                log("responder", f"{kind}:{key}", "login_required" if isinstance(e, LlmAuthError) else "rate_limit",
+                    err=str(e)[:160])
             return False
         except LlmContextLimitError as e:   # MOL-960: context-limit burns shared attempts (not infinite-pending)
             log("responder", f"{kind}:{key}", "context_limit", err=str(e)[:160])

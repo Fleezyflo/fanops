@@ -53,7 +53,7 @@ Hand-editing `.env` while a long-lived process runs requires restart; Studio go-
 | `FANOPS_RESPONDER` | `llm` | Vestigial validate-or-refuse — leave unset or set `llm`; any other value is a hard refuse (`doctor`/preflight). Not Studio-settable. | deprecated |
 | `FANOPS_LLM_TRANSPORT` | ignored | Vestigial, ignored; `claude` is the only CLI. Leftover values do not select another binary. | deprecated |
 | `FANOPS_LLM_MODEL` | each call's tier | Force ONE Claude model on every LLM call: a tier alias (`opus`, `sonnet`, `haiku`) or a `claude-` model id. Unset: each call passes its tier as `--model` (`opus` for the moment gates, the tag nominator and the relevance judge; `sonnet` for captions), which claude resolves to its current model. Any other value (a leftover `grok-` id, `auto`) is ignored with a warning | .env |
-| `ANTHROPIC_API_KEY` | None | Vestigial, unset. The responder rides the operator's Claude plan login and pops this key from `claude`'s env, so it never bills the Anthropic API. | deprecated |
+| `ANTHROPIC_API_KEY` | None | Vestigial, unset. The responder rides the operator's Claude plan login and drops every `ANTHROPIC_*` variable from `claude`'s env, so it never bills the Anthropic API. | deprecated |
 
 ## Pipeline: ingest / transcribe / signals / framing
 | Var | Default | Effect | Set |

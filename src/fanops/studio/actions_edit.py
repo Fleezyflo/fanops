@@ -194,7 +194,7 @@ def regenerate_caption(cfg: Config, post_id: str, guidance: str = "", *,
                **({"hashtag_metrics": hashtag_metrics} if hashtag_metrics else {})}
     if model is None:
         # Gates are answered ONLY by the LLM, so Regenerate always uses the LLM (an injected `model` is the
-        # test/programmatic path — unchanged). cfg: the call waits on this root's rate-limit breaker.
+        # test/programmatic path — unchanged). cfg: the call waits on this root's breaker (rate, quota or login).
         from functools import partial
         from fanops.llm import claude_json
         model = partial(claude_json, cfg=cfg)

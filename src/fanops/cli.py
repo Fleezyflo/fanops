@@ -960,14 +960,14 @@ def _check_preflight(cfg: Config) -> int:
         failing row from health_probes.dep_health_list. LLM stages stop (the responder
         quarantines ToolchainMissingError per gate). Publish and reconcile still run.
 
-      - `claude` on PATH but not logged in on the operator's Claude plan (`claude auth status`):
-        hard exit 2, before any gate can burn an attempt. Login is the claude.ai account, never
-        an API key.
+      - `claude` on PATH but not signed in on the operator's Claude plan (`claude auth status`:
+        a claude.ai login or a `claude setup-token` token): hard exit 2, before any gate is
+        called. Never an API key, an apiKeyHelper or a cloud provider.
 
       - FANOPS_RESPONDER set to anything but 'llm' (or unset): HARD REFUSE — there is no manual mode to
         fall back to, so a bad value must fail loudly rather than silently stop answering gates."""
     import shutil
-    from fanops.llm import claude_login_problem
+    from fanops.llm import claude_login_problem, claude_login_status
     problems = []
     try:
         cfg.responder_mode                               # validate FANOPS_RESPONDER (empty/'llm' ok; else raises)
@@ -975,7 +975,8 @@ def _check_preflight(cfg: Config) -> int:
         problems.append(str(e))
     cli_bin = cfg.llm_cli_binary
     # Missing binary is health_probes.llm_cli_dep_health (a failure row), not this refusal.
-    if shutil.which(cli_bin) is not None and (login_problem := claude_login_problem()):
+    if shutil.which(cli_bin) is not None and (login_problem := claude_login_problem(claude_login_status(),
+                                                                                    cfg.root / ".env")):
         problems.append(login_problem)
     _raw_poster = (cfg.poster_backend_raw or "").strip().lower()
     if _raw_poster == "postiz" and (cfg.postiz_url is None or cfg.postiz_api_key is None):

@@ -1017,6 +1017,42 @@ def test_quota_refusals_burn_no_attempt_and_never_flip_the_source(tmp_path, mock
     assert outcomes(cfg, "llm") == ["rate_limit_tripped"] * 3
 
 
+def test_a_logged_out_claude_burns_no_attempt_and_the_gate_is_answered_once_it_signs_in(tmp_path, mocker,
+                                                                                         monkeypatch):
+    # Negative control (fails on f12e7ebd, which read "Not logged in" as the gate's toolchain fault: every pass burned
+    # an attempt, and at the ceiling the source flipped to error). A login failure is the account's state: across four
+    # passes nothing burns, the source keeps its state, and the breaker holds every call. Once claude is signed in
+    # again, the next pass's probe clears the breaker and the gate is answered.
+    import fanops.llm as llm
+    from fanops.agentstep import _attempts_path, response_path
+    from fanops.ledger import Ledger
+    from fanops.models import SourceState
+    from claude_fakes import LOGIN_REFUSAL, breaker_file, claude, expire, outcomes
+    monkeypatch.setattr("fanops.responder.claude_json_meta", llm.claude_json_meta)   # the real seam
+    cfg = Config(root=tmp_path)
+    _seed_source_and_moments_gate(cfg)
+    spawns, state = [], {"refuse": True}
+    mocker.patch("fanops.llm.subprocess.run",
+                 side_effect=claude(spawns, state, reply={"picks": []}, refusal=LOGIN_REFUSAL))
+    for _ in range(4):
+        before = len(spawns)
+        assert LlmResponder(cfg).answer_pending(cfg) == 0
+        assert len(spawns) == before + 1                        # one refused call per pass, never retried
+        assert llm.breaker_hold(cfg) is not None                # held: every other call waits
+        assert not _attempts_path(cfg, "moments", "src_1").exists()
+        assert Ledger.load(cfg).sources["src_1"].state is SourceState.signalled
+        expire(cfg)                                             # the window runs out before the next pass
+    assert outcomes(cfg, "responder") == ["login_required"] * 4
+    assert outcomes(cfg, "llm") == ["login_required_tripped"] * 4
+    state["refuse"] = False                                     # the operator signs in again
+    assert LlmResponder(cfg).answer_pending(cfg) == 1           # the probe answers the gate ...
+    assert response_path(cfg, "moments", "src_1").exists()
+    assert not breaker_file(cfg).exists()                       # ... and clears the breaker
+    assert not _attempts_path(cfg, "moments", "src_1").exists()
+    # the clear, then the answered call's provenance line
+    assert outcomes(cfg, "llm") == ["login_required_tripped"] * 4 + ["login_required_cleared", "call"]
+
+
 def test_a_rate_limit_on_the_timeout_retry_burns_no_attempt(tmp_path, monkeypatch):
     # The timeout retry runs inside the timeout handler, so a rate limit raised there skipped the rate-limit
     # branch and fell through to the generic one, which burns an attempt.

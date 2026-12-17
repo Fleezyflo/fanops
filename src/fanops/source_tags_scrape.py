@@ -238,7 +238,7 @@ def ensure_source_lock(cfg, source, *, excerpt=None, client=None, research_fn=No
     if not _has_catalog(prior) and research_fn is not None:
         try:
             raw_names = research_fn(source, _prose(source, excerpt))
-        except LlmRateLimitError:          # the LLM's rate or quota, not this video's: no research_fail (the breaker logged it)
+        except LlmRateLimitError:          # the LLM's rate, quota or login, not this video's: no research_fail (the breaker logged it)
             return False
         except Exception as exc:
             log("source_tags", sid, "research_fail", level="error", err=type(exc).__name__)

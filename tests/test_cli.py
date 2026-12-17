@@ -1,7 +1,7 @@
 import json
 import pytest
 from fanops.cli import main
-from tests.conftest import _REAL_CLAUDE_LOGIN_PROBLEM   # bound at collection, before the autouse stub
+from tests.conftest import _REAL_CLAUDE_LOGIN_STATUS   # bound at collection, before the autouse stub
 
 def test_hashtags_cli_help_is_safari_sidecar(capsys):
     """Current hashtags help is instagrapi envelope — no Chrome/Safari harvest."""
@@ -308,7 +308,7 @@ def test_preflight_missing_claude_is_not_a_process_refusal(tmp_path, monkeypatch
     monkeypatch.setenv("FANOPS_RESPONDER", "llm")
     monkeypatch.delenv("BLOTATO_API_KEY", raising=False)     # isolate the assertion to the llm case
     mocker.patch("shutil.which", return_value=None)          # the trap: llm responder, no `claude`
-    mocker.patch("fanops.llm.claude_login_problem", return_value="claude is not logged in")
+    mocker.patch("fanops.llm.claude_login_status", return_value=None)   # logged out: refuses if ever consulted
     from fanops.config import Config
     from fanops.cli import _check_preflight
     from fanops.health_probes import dep_health_list
@@ -333,7 +333,7 @@ def test_missing_claude_advance_still_publishes_and_reconciles(tmp_path, monkeyp
     def _which(name, *a, **k):
         return None if name == "claude" else real_which(name, *a, **k)
     mocker.patch("shutil.which", side_effect=_which)
-    mocker.patch("fanops.llm.claude_login_problem", return_value="claude is not logged in")
+    mocker.patch("fanops.llm.claude_login_status", return_value=None)
     from fanops.config import Config
     import fanops.pipeline as pipeline
     cfg = Config(root=tmp_path); cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
@@ -370,7 +370,7 @@ def test_preflight_missing_claude_default_responder_is_not_a_process_refusal(tmp
     monkeypatch.delenv("FANOPS_RESPONDER", raising=False)
     monkeypatch.delenv("BLOTATO_API_KEY", raising=False)
     mocker.patch("shutil.which", return_value=None)
-    mocker.patch("fanops.llm.claude_login_problem", return_value="claude is not logged in")
+    mocker.patch("fanops.llm.claude_login_status", return_value=None)
     from fanops.config import Config
     from fanops.cli import _check_preflight
     rc = _check_preflight(Config(root=tmp_path))
@@ -388,7 +388,6 @@ def test_preflight_passes_llm_when_claude_present_no_api_key(tmp_path, monkeypat
     monkeypatch.setenv("FANOPS_POSTER", "postiz")
     monkeypatch.setenv("POSTIZ_URL", "https://p.example.com"); monkeypatch.setenv("POSTIZ_API_KEY", "pk")
     mocker.patch("shutil.which", return_value="/usr/local/bin/claude")
-    mocker.patch("fanops.llm.claude_login_problem", return_value=None)
     from fanops.config import Config
     from fanops.cli import _check_preflight
     assert _check_preflight(Config(root=tmp_path)) == 0
@@ -399,7 +398,6 @@ def test_preflight_ignores_a_leftover_transport(tmp_path, monkeypatch, mocker, c
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("FANOPS_LLM_TRANSPORT", "cursor")
     mocker.patch("shutil.which", side_effect=lambda b: "/usr/local/bin/claude" if b == "claude" else None)
-    mocker.patch("fanops.llm.claude_login_problem", return_value=None)
     from fanops.config import Config
     from fanops.cli import _check_preflight
     assert _check_preflight(Config(root=tmp_path)) == 0
@@ -408,16 +406,19 @@ def test_preflight_ignores_a_leftover_transport(tmp_path, monkeypatch, mocker, c
 
 
 def test_preflight_not_logged_in_is_exit_2(tmp_path, monkeypatch, mocker, capsys):
-    # Negative control (fails on 34481cb2, which asked grok): claude on PATH but logged out refuses the run.
+    # Negative control (fails on 34481cb2, which asked grok): claude on PATH but logged out refuses the run, naming
+    # the unattended path: a `claude setup-token` token in the .env every tick re-reads.
     from claude_fakes import auth_status
     monkeypatch.chdir(tmp_path)
     mocker.patch("shutil.which", side_effect=lambda b: "/usr/local/bin/claude" if b == "claude" else None)
-    monkeypatch.setattr("fanops.llm.claude_login_problem", _REAL_CLAUDE_LOGIN_PROBLEM)
-    mocker.patch("fanops.llm.subprocess.run", side_effect=auth_status(loggedIn=False))
+    monkeypatch.setattr("fanops.llm.claude_login_status", _REAL_CLAUDE_LOGIN_STATUS)
+    mocker.patch("fanops.llm.subprocess.run", side_effect=auth_status(loggedIn=False, authMethod="none"))
     from fanops.config import Config
     from fanops.cli import _check_preflight
     assert _check_preflight(Config(root=tmp_path)) == 2
-    assert "claude auth login" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "claude auth login" in err and "claude setup-token" in err
+    assert f"CLAUDE_CODE_OAUTH_TOKEN in {tmp_path / '.env'}" in err
 
 
 def test_preflight_refuses_a_login_that_bills_the_api_and_run_makes_no_gate_call(tmp_path, monkeypatch, mocker,
@@ -426,7 +427,7 @@ def test_preflight_refuses_a_login_that_bills_the_api_and_run_makes_no_gate_call
     # the operator's Claude plan. The preflight refuses first, naming the method, so the run never reaches a
     # gate: the only claude spawn is the free `auth status` probe.
     monkeypatch.setenv("FANOPS_ROOT", str(tmp_path))           # explicit root: no daemon-divergence refusal
-    monkeypatch.setattr("fanops.llm.claude_login_problem", _REAL_CLAUDE_LOGIN_PROBLEM)
+    monkeypatch.setattr("fanops.llm.claude_login_status", _REAL_CLAUDE_LOGIN_STATUS)
     argv = []
     def claude(cmd, **kw):
         argv.append(cmd)
@@ -446,13 +447,28 @@ def test_preflight_refuses_a_login_that_bills_the_api_and_run_makes_no_gate_call
     run_pass.assert_not_called()
 
 
-def test_preflight_passes_a_claude_plan_login(tmp_path, monkeypatch, mocker):
+@pytest.mark.parametrize("method", ["claude.ai", "oauth_token"])
+def test_preflight_passes_a_plan_login(method, tmp_path, monkeypatch, mocker):
+    # Negative control for oauth_token (fails on f12e7ebd, which refused it): the `claude setup-token` token is the
+    # Claude plan too, and the unattended path.
     from claude_fakes import auth_status
-    monkeypatch.setattr("fanops.llm.claude_login_problem", _REAL_CLAUDE_LOGIN_PROBLEM)
-    mocker.patch("fanops.llm.subprocess.run", side_effect=auth_status())
+    monkeypatch.setattr("fanops.llm.claude_login_status", _REAL_CLAUDE_LOGIN_STATUS)
+    mocker.patch("fanops.llm.subprocess.run", side_effect=auth_status(authMethod=method))
     from fanops.config import Config
     from fanops.cli import _check_preflight
     assert _check_preflight(Config(root=tmp_path)) == 0
+
+
+@pytest.mark.parametrize("method, bills", [("api_key_helper", "the Anthropic API"), ("third_party", "a cloud provider")])
+def test_preflight_refuses_a_login_off_the_plan(method, bills, tmp_path, monkeypatch, mocker, capsys):
+    # Negative control (fails on f12e7ebd, which called third_party an Anthropic API bill).
+    from claude_fakes import auth_status
+    monkeypatch.setattr("fanops.llm.claude_login_status", _REAL_CLAUDE_LOGIN_STATUS)
+    mocker.patch("fanops.llm.subprocess.run", side_effect=auth_status(authMethod=method))
+    from fanops.config import Config
+    from fanops.cli import _check_preflight
+    assert _check_preflight(Config(root=tmp_path)) == 2
+    assert f"signed in with {method}, which bills {bills}, not your Claude plan" in capsys.readouterr().err
 
 
 def test_heartbeat_flushes_stdout_after_the_line(tmp_path, monkeypatch):

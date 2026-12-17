@@ -8,9 +8,9 @@ from fanops.llm import claude_json, _claude_strict_schema
 from fanops.source_tags_shortlist import shortlist_source_tags
 from fanops.tag_line import _judge as _real_judge          # bound before the autouse _hermetic_llm stubs it
 from fanops.timeutil import parse_iso
-from claude_fakes import (AUTH_STATUS, INIT, RPM_REFUSAL, answer, breaker_file, claude, expire, outcomes,
-                          rate_limit_event, result_line, stream)
-from tests.conftest import _REAL_CLAUDE_LOGIN_PROBLEM
+from claude_fakes import (AUTH_STATUS, INIT, LOGIN_REFUSAL, RPM_REFUSAL, answer, breaker_file, claude, expire,
+                          outcomes, rate_limit_event, result_line, stream)
+from tests.conftest import _REAL_CLAUDE_LOGIN_STATUS
 
 _SCHEMA = {"type": "object", "properties": {"x": {"type": "integer"}}, "required": ["x"]}
 
@@ -354,18 +354,22 @@ def test_an_unreadable_frame_is_a_toolchain_error(mocker, cfg, tmp_path):
     assert run.call_count == 0
 
 
-def test_the_child_env_bills_the_claude_plan_only(mocker, monkeypatch, cfg):
-    # Negative control (fails on 34481cb2, which passed ANTHROPIC_API_KEY through): billing never moves to the API
-    # or a proxy, and an enclosing Claude Code session's wiring is not inherited. Its OAuth token is a plan login.
-    for k, v in {"ANTHROPIC_API_KEY": "sk-ant-leftover", "ANTHROPIC_AUTH_TOKEN": "tok",
-                 "ANTHROPIC_BASE_URL": "http://proxy.invalid", "CLAUDECODE": "1", "CLAUDE_CODE_ENTRYPOINT": "cli",
-                 "CLAUDE_CODE_SSE_PORT": "4242", "CLAUDE_CODE_OAUTH_TOKEN": "plan-login"}.items():
+def test_the_child_env_keeps_only_the_plan_login(mocker, monkeypatch, cfg):
+    # Negative control (fails on f12e7ebd, which dropped three ANTHROPIC_* keys, CLAUDECODE and CLAUDE_CODE_* only):
+    # no ANTHROPIC_* variable reaches the call (each can move billing off the plan or pick its model), nor any
+    # CLAUDE* one an enclosing Claude Code session sets (CLAUDE_EFFORT caps the effort), but the plan token and the
+    # config dir holding the operator's login stay.
+    for k, v in {"ANTHROPIC_API_KEY": "leftover-key", "ANTHROPIC_AUTH_TOKEN": "tok",
+                 "ANTHROPIC_BASE_URL": "http://proxy.invalid", "ANTHROPIC_MODEL": "claude-haiku-leftover",
+                 "CLAUDECODE": "1", "CLAUDE_CODE_ENTRYPOINT": "cli", "CLAUDE_EFFORT": "low", "CLAUDE_PID": "4242",
+                 "CLAUDE_AGENT_SDK_VERSION": "0.9", "CLAUDE_CODE_OAUTH_TOKEN": "plan-login",
+                 "CLAUDE_CONFIG_DIR": "/nonexistent/claude-config"}.items():
         monkeypatch.setenv(k, v)
     run = _answering(mocker)
     claude_json("q", _SCHEMA, cfg=cfg)
     child = run.call_args.kwargs["env"]
-    assert not {"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDECODE",
-                "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SSE_PORT"} & set(child)
+    assert not [k for k in child if k.startswith("ANTHROPIC")]
+    assert {k for k in child if k.startswith("CLAUDE")} == {"CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CONFIG_DIR"}
     assert child["CLAUDE_CODE_OAUTH_TOKEN"] == "plan-login" and child["HOME"]
 
 
@@ -418,21 +422,65 @@ def test_a_missing_claude_is_toolchain_missing(mocker, cfg):
         claude_json("q", _SCHEMA, cfg=cfg)
 
 
-@pytest.mark.parametrize("said", [
+@pytest.mark.parametrize("said", [            # claude's wording (https://code.claude.com/docs/en/errors)
     "Not logged in · Please run /login",
-    "Invalid API key · Please run /login",
+    "Login reached its time limit · Please run /login",
+    "Failed to authenticate: this login reached its time limit",
+    "Failed to authenticate: your claude.ai login expired",
+    "Failed to authenticate: OAuth session expired and could not be refreshed",
+    "OAuth token revoked",
     "OAuth token has expired. Please obtain a new token or refresh your existing token.",
+    "Invalid API key",
+    "Authentication required · Sign in again to continue",
+    'API Error: 401 {"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}',
 ])
-def test_a_logged_out_claude_is_a_toolchain_error(said, mocker, cfg):
-    # Negative control (fails on 34481cb2, which spawned grok and read the last two as plain failures): no login is
-    # the install's fault, deterministic — never a rate limit, never retried, never held.
-    from fanops.llm import LlmRateLimitError, LlmToolchainError
+def test_a_login_failure_is_held_on_the_first_response(said, mocker, cfg):
+    # Negative control (fails on f12e7ebd, which read a login failure as the gate's toolchain fault, so each gate
+    # burned an attempt): the account's state holds every call like quota. The first response raises LlmAuthError,
+    # nothing retries or sleeps, and the breaker holds every call after it, naming the login.
+    from fanops.llm import LlmAuthError, LlmCallHeldError
     run = mocker.patch("fanops.llm.subprocess.run",
                        return_value=_done(stream(INIT, result_line(text=said, is_error=True)), rc=1))
-    with pytest.raises(LlmToolchainError, match="claude toolchain error") as ei:
+    sleep = mocker.patch("fanops.llm._sleep")
+    with pytest.raises(LlmAuthError, match="not signed in"):
         claude_json("q", _SCHEMA, cfg=cfg)
-    assert not isinstance(ei.value, LlmRateLimitError) and run.call_count == 1
-    assert not breaker_file(cfg).exists()
+    with pytest.raises(LlmCallHeldError, match="not signed in"):
+        claude_json("q", _SCHEMA, cfg=cfg)
+    assert run.call_count == 1 and sleep.call_count == 0
+    assert json.loads(breaker_file(cfg).read_text())["login"] is True
+    assert outcomes(cfg, "llm") == ["login_required_tripped"]
+
+
+def test_a_401_api_error_status_is_a_login_failure(mocker, cfg):
+    # Negative control (fails on f12e7ebd, where a 401 was a plain failure): the status alone says so.
+    from fanops.llm import LlmAuthError
+    refused = stream(INIT, result_line(text="API Error: request refused", is_error=True, api_error_status=401))
+    run = mocker.patch("fanops.llm.subprocess.run", return_value=_done(refused, rc=1))
+    with pytest.raises(LlmAuthError):
+        claude_json("q", _SCHEMA, cfg=cfg)
+    assert run.call_count == 1 and breaker_file(cfg).exists()
+
+
+def test_a_bad_flag_stays_a_toolchain_error_and_holds_nothing(mocker, cfg):
+    # Positive control: a broken install is the install's fault, not the account's — LlmToolchainError, no hold.
+    from fanops.llm import LlmRateLimitError, LlmToolchainError
+    mocker.patch("fanops.llm.subprocess.run", return_value=_done("", rc=1, stderr="error: unknown option '--safe-mode'"))
+    with pytest.raises(LlmToolchainError) as ei:
+        claude_json("q", _SCHEMA, cfg=cfg)
+    assert not isinstance(ei.value, LlmRateLimitError) and not breaker_file(cfg).exists()
+
+
+def test_a_login_hold_clears_once_the_login_is_back(mocker, cfg):
+    from fanops.llm import LlmAuthError
+    spawns, state = [], {"refuse": True}
+    mocker.patch("fanops.llm.subprocess.run", side_effect=claude(spawns, state, refusal=LOGIN_REFUSAL))
+    with pytest.raises(LlmAuthError):
+        claude_json("q", _SCHEMA, cfg=cfg)
+    expire(cfg)
+    state["refuse"] = False                                           # the operator signed in again
+    assert claude_json("q", _SCHEMA, cfg=cfg) == {"x": 1}            # the probe answers ...
+    assert not breaker_file(cfg).exists() and len(spawns) == 2       # ... and clears the hold
+    assert outcomes(cfg, "llm") == ["login_required_tripped", "login_required_cleared"]
 
 
 # --- models: each call names its tier; FANOPS_LLM_MODEL forces one Claude model on all ---
@@ -502,28 +550,51 @@ def test_a_leftover_grok_pin_is_ignored(path, mocker, monkeypatch, tmp_path, cap
 
 # --- the login probe the run preflight and doctor refuse with ---
 
-def test_a_claude_plan_login_is_no_problem(mocker, monkeypatch):
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-leftover")
-    run = mocker.patch("fanops.llm.subprocess.run", return_value=_done(json.dumps(AUTH_STATUS)))
-    assert _REAL_CLAUDE_LOGIN_PROBLEM() is None
+_ENV_FILE = "/fanops-root/.env"
+
+
+def _probe(mocker, *, rc=0, **reported):
+    """The real probe's reading of a `claude auth status --json` reporting AUTH_STATUS updated by `reported`."""
+    run = mocker.patch("fanops.llm.subprocess.run", return_value=_done(json.dumps({**AUTH_STATUS, **reported}), rc=rc))
+    return _REAL_CLAUDE_LOGIN_STATUS(), run
+
+
+@pytest.mark.parametrize("method", ["claude.ai", "oauth_token"])
+def test_a_plan_login_is_no_problem(method, mocker, monkeypatch):
+    # Negative control (fails on f12e7ebd, which refused oauth_token): a `claude setup-token` token is the plan
+    # too, the path the CLI itself recommends for unattended jobs.
+    from fanops.llm import claude_login_problem
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "leftover-key")
+    status, run = _probe(mocker, authMethod=method)
+    assert claude_login_problem(status, _ENV_FILE) is None
     assert run.call_args[0][0] == ["claude", "auth", "status", "--json"]
     assert "ANTHROPIC_API_KEY" not in run.call_args.kwargs["env"]          # it asks about the calls' own login
 
 
-def test_not_logged_in_is_a_problem(mocker):
-    mocker.patch("fanops.llm.subprocess.run", return_value=_done(json.dumps({**AUTH_STATUS, "loggedIn": False})))
-    assert "claude auth login" in _REAL_CLAUDE_LOGIN_PROBLEM()
+@pytest.mark.parametrize("method, bills", [("api_key", "the Anthropic API"), ("api_key_helper", "the Anthropic API"),
+                                           ("third_party", "a cloud provider")])
+def test_a_login_that_bills_something_else_is_refused(method, bills, mocker):
+    # Negative control (fails on f12e7ebd for third_party, which it called an Anthropic API bill).
+    from fanops.llm import claude_login_problem
+    status, _run = _probe(mocker, authMethod=method)
+    problem = claude_login_problem(status, _ENV_FILE)
+    assert f"signed in with {method}, which bills {bills}, not your Claude plan" in problem
 
 
-def test_a_login_that_bills_the_api_is_a_problem(mocker):
-    mocker.patch("fanops.llm.subprocess.run",
-                 return_value=_done(json.dumps({**AUTH_STATUS, "authMethod": "api_key"})))
-    problem = _REAL_CLAUDE_LOGIN_PROBLEM()
-    assert "api_key" in problem and "bills the Anthropic API" in problem
+@pytest.mark.parametrize("rc, reported", [(1, {"loggedIn": False, "authMethod": "none"}),
+                                          (0, {"loggedIn": True, "authMethod": "none"})])
+def test_not_logged_in_names_the_unattended_path(rc, reported, mocker):
+    from fanops.llm import claude_login_problem
+    status, _run = _probe(mocker, rc=rc, **reported)
+    problem = claude_login_problem(status, _ENV_FILE)
+    assert "claude auth login" in problem and "claude setup-token" in problem
+    assert f"CLAUDE_CODE_OAUTH_TOKEN in {_ENV_FILE}" in problem
 
 
 @pytest.mark.parametrize("fails", ["exit", "garbage", "absent", "timeout"])
 def test_a_probe_that_fails_is_a_problem_never_a_raise(fails, mocker):
+    from fanops.llm import claude_login_problem
+
     def run(cmd, **kw):
         if fails == "absent":
             raise FileNotFoundError(2, "No such file", cmd[0])
@@ -531,7 +602,21 @@ def test_a_probe_that_fails_is_a_problem_never_a_raise(fails, mocker):
             raise subprocess.TimeoutExpired(cmd, kw["timeout"])
         return _done("not json" if fails == "garbage" else json.dumps(AUTH_STATUS), rc=1 if fails == "exit" else 0)
     mocker.patch("fanops.llm.subprocess.run", side_effect=run)
-    assert "claude auth login" in _REAL_CLAUDE_LOGIN_PROBLEM()
+    assert _REAL_CLAUDE_LOGIN_STATUS() is None
+    assert "claude auth login" in claude_login_problem(None, _ENV_FILE)
+
+
+def test_the_status_carries_the_login_end_and_no_personal_fields(mocker):
+    from datetime import datetime, timezone
+    status, _run = _probe(mocker, email="someone@example.invalid", orgId="org-1", orgName="Org",
+                          accountUuid="acct-1", loginExpiresAt="2026-12-25T17:04:11.000Z")
+    assert status == {"loggedIn": True, "authMethod": "claude.ai",
+                      "loginExpiresAt": datetime(2026, 12, 25, 17, 4, 11, tzinfo=timezone.utc)}
+
+
+def test_an_unreadable_login_end_is_no_date(mocker):
+    status, _run = _probe(mocker, loginExpiresAt="soon")
+    assert status["loginExpiresAt"] is None and status["authMethod"] == "claude.ai"
 
 
 # --- quota and rate refusals, and the rate-limit breaker ---
