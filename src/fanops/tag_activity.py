@@ -336,14 +336,16 @@ def _record_failure(cfg, plat: str, tag: str, reason: str, now: datetime) -> Non
 
 def _hold(cfg, plat: str, why: str, now: datetime) -> None:
     """Stop the platform for `_HOLD`, as {until, reason, since, streak}. The streak counts retries that failed
-    again: it grows only when this pass is the retry after the previous hold ran out (within one more `_HOLD`),
-    keeping `since`. A hold still running is a concurrent pass's and is left alone; an older record that no
-    success cleared starts a new streak. The next successful count deletes it (`_record`)."""
+    again: it grows only when this pass is the retry after the previous hold ran out, within one more `_HOLD` plus
+    `_BOOTSTRAP_GAP` (tags that each failed on their own wait `_BOOTSTRAP_GAP`, so their retry lands that long after
+    the failure, past a window of one `_HOLD`), keeping `since`. A hold still running is a concurrent pass's and is
+    left alone; an older record that no success cleared starts a new streak. The next successful count deletes it
+    (`_record`)."""
     with _edit(cfg) as store:
         prev = counting_stop(store, plat)
         if prev is not None and now < prev["until"]:
             return
-        retry = prev is not None and now < prev["until"] + _HOLD
+        retry = prev is not None and now < prev["until"] + _HOLD + _BOOTSTRAP_GAP
         holds = dict(store.get("holds")) if isinstance(store.get("holds"), dict) else {}
         holds[plat] = {"until": iso_z(now + _HOLD), "reason": why, "since": iso_z(prev["since"] if retry else now),
                        "streak": prev["streak"] + 1 if retry else 1}

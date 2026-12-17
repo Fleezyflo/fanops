@@ -418,8 +418,7 @@ def test_a_fresh_count_is_counted_again_from_day_six(tmp_path, monkeypatch):
 
 def test_the_streak_grows_only_on_a_retry_after_the_hold(tmp_path):
     """A stop counts the retries that failed again. A pass while the hold still runs is a concurrent pass's: the record
-    is left alone. The retry after the hold ran out adds one and keeps `since`. A record older than that, which no
-    success cleared, starts a new streak: one blip weeks later is not a platform failing for weeks."""
+    is left alone. The retry after the hold ran out adds one and keeps `since`."""
     cfg = Config(root=tmp_path)
 
     def stop():
@@ -432,10 +431,35 @@ def test_the_streak_grows_only_on_a_retry_after_the_hold(tmp_path):
     ta._hold(cfg, "tiktok", "blocked", t12)                                 # the retry once it ran out
     assert stop() == {"until": iso_z(t12 + timedelta(hours=12)), "reason": "blocked", "since": iso_z(T0),
                       "streak": 2}
-    late = t12 + timedelta(hours=24)                                        # past until + one more hold
-    ta._hold(cfg, "tiktok", "blocked", late)
-    assert stop() == {"until": iso_z(late + timedelta(hours=12)), "reason": "blocked", "since": iso_z(late),
-                      "streak": 1}
+
+
+def test_tags_refused_again_after_their_wait_escalate_the_stop(tmp_path):
+    """NEGATIVE CONTROL. When every due tag failed on its own, each waits `_BOOTSTRAP_GAP`, so the next try lands a day
+    after the failure, outside a retry window of one `_HOLD`: the streak never reached 2 and the strip alert never
+    fired. The window takes that wait in."""
+    cfg = Config(root=tmp_path)
+    _sidecar(cfg, {"src_1": _catalog(["#a", "#b"])})
+    refuse = _Session(tiktok=lambda n: _Resp(200, {"statusCode": 10101}))
+    assert measure_activity_if_due(cfg, session=refuse, now=T0)["tiktok"]["stopped"] == "refused"
+    assert load_activity(cfg)["holds"]["tiktok"]["streak"] == 1
+    again = T0 + timedelta(hours=24, minutes=1)
+    assert measure_activity_if_due(cfg, session=refuse, now=again)["tiktok"]["stopped"] == "refused"
+    assert load_activity(cfg)["holds"]["tiktok"] == {"until": iso_z(again + timedelta(hours=12)), "reason": "refused",
+                                                    "since": iso_z(T0), "streak": 2}
+    assert ta.counting_stopped_signal(cfg) == [{"platform": "tiktok", "name": "TikTok", "reason": "refused",
+                                                "since": iso_z(T0)}]
+
+
+def test_a_failure_after_the_retry_window_starts_a_new_streak(tmp_path):
+    """A stop no success cleared that fails again later than one more `_HOLD` plus `_BOOTSTRAP_GAP` after it ran out is
+    a new stop: one blip weeks later is not a platform failing for weeks. A minute inside that window, it is the retry."""
+    edge = T0 + ta._HOLD + ta._HOLD + ta._BOOTSTRAP_GAP                      # until + _HOLD + _BOOTSTRAP_GAP
+    for at, since, streak in ((edge - timedelta(minutes=1), T0, 2), (edge + timedelta(minutes=1), None, 1)):
+        cfg = Config(root=tmp_path / str(streak))
+        ta._hold(cfg, "tiktok", "blocked", T0)
+        ta._hold(cfg, "tiktok", "blocked", at)
+        assert load_activity(cfg)["holds"]["tiktok"] == {"until": iso_z(at + ta._HOLD), "reason": "blocked",
+                                                        "since": iso_z(since or at), "streak": streak}
 
 
 def test_a_hold_written_before_streaks_reads_as_streak_one():

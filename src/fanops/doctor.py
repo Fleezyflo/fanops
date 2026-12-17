@@ -385,7 +385,8 @@ def _count_remedy(plat: str, reason: str) -> str:
 def _tag_counting_checks(cfg: Config, now: datetime) -> list[dict]:
     """One row per platform FanOps counts tags on (TikTok, YouTube), judged on the outcome, not on stop records
     alone: the names unsent posts need (`tag_line.demand`), each fresh / waiting / due / zero, the last successful
-    count, and the recorded stop. No row when nothing needs a name. FAIL only while a queued post on that platform is
+    count (its `sources` stamp; for a store written before that stamp, its newest reading), and the recorded stop.
+    No row when nothing needs a name. FAIL only while a queued post on that platform is
     held for its tags (`send_hold`) and the cause will not clear on its own: a stop whose retry failed too (streak 2
     or more), a changed answer shape, a missing YouTube key, or due names with no successful count for
     `_COUNT_FAIL_AFTER`. WARN: any recorded stop or missing key, or due names with no success for `_COUNT_WARN_AFTER`.
@@ -394,7 +395,7 @@ def _tag_counting_checks(cfg: Config, now: datetime) -> list[dict]:
     from fanops.ledger import Ledger
     from fanops.models import PostState
     from fanops.pipeline_run import paused
-    from fanops.tag_activity import NAMES, count_summary, counting_source, counting_stop
+    from fanops.tag_activity import NAMES, _ts, count_summary, counting_source, counting_stop
     from fanops.tag_line import TAGS_INCOMPLETE, demand, load_reads
     from fanops.timeutil import iso_z
     led, reads, is_paused = Ledger.load(cfg), load_reads(cfg), paused(cfg)
@@ -406,6 +407,10 @@ def _tag_counting_checks(cfg: Config, now: datetime) -> list[dict]:
         n = count_summary(plat, needed, store=reads.store, now=now)
         stop, src = counting_stop(reads.store, plat), counting_source(reads.store, plat)
         last_ok = src["last_success_at"]
+        if last_ok is None:                      # a store from before the `sources` stamp: its newest reading
+            recs = reads.store.get(plat) if isinstance(reads.store.get(plat), dict) else {}
+            last_ok = max((t for t in (_ts(r.get("measured_at")) for r in recs.values() if isinstance(r, dict))
+                           if t is not None), default=None)
         quiet = None if last_ok is None else now - last_ok             # since the last successful count
         stalled_warn = n["due"] > 0 and (quiet is None or quiet > _COUNT_WARN_AFTER)
         stalled_fail = n["due"] > 0 and (quiet is None or quiet > _COUNT_FAIL_AFTER)

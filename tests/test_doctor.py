@@ -1084,6 +1084,18 @@ def test_tag_counting_fails_on_a_cause_that_will_not_clear_on_its_own(tmp_path):
     assert row["severity"] == "fail" and "hasn't succeeded since" in row["hint"] and "3 due" in row["hint"]
 
 
+def test_tag_counting_reads_a_store_from_before_the_last_success_stamp(tmp_path):
+    """NEGATIVE CONTROL. A store written before `sources` existed has readings but no last-success stamp; read as
+    "never succeeded", a working counter was a FAIL ("hasn't succeeded since it began") as soon as one needed name was
+    due and its post held. The newest reading is that platform's last successful count."""
+    cfg = Config(root=tmp_path)
+    rec = {"measured_at": _at(hours=1), "videos": 1100.0, "prev": {"measured_at": _at(hours=25), "videos": 1000.0}}
+    _counting(cfg, store={"tiktok": {"#a": rec, "#b": rec}})                # "#c" never counted
+    row = _counting_row(cfg)
+    assert row["severity"] != "fail" and "since it began" not in row["hint"]
+    assert "1 due" in row["hint"] and "1 queued post(s) held for their tags" in row["hint"]
+
+
 def test_tag_counting_stall_without_a_stop_warns_then_fails(tmp_path):
     """Counting judged on its outcome: due names and no successful count is a stall whatever stopped it (an
     unexpected error, a dead tick), with or without a stop record."""
