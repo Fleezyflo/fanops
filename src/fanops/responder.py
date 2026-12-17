@@ -63,7 +63,7 @@ _VISION_GATES = ("moments", "moment_hooks", "captions")   # gates whose payload 
 def _default_claude_model(kind: str, payload: dict, *, cfg: Config | None = None, log=None) -> dict:
     """The production model: hand claude -p the committed prompt + the gate's JSON schema, on the model
     cfg.llm_model_for(kind) resolves (the tier is PER-GATE — opus for the creative VISION moments gate,
-    sonnet for the mechanical caption gate; a tier left None follows grok's own default model, so a
+    sonnet for the mechanical caption gate; claude resolves a tier alias to its current model, so a
     version the vendor retires is never requested, and the provenance line names the model that answered). For
     the VISION gates (`moments` = window picks, `moment_hooks` = the frame-seeing on-screen-hook author,
     `captions` = this clip's window), also hand the relevant frames (top-level `frames`) as images with
@@ -143,7 +143,7 @@ class LlmResponder:
             write_response(cfg, kind, key, obj.model_dump_json(indent=2))   # ATOMIC (audit): no torn-read window for a concurrent reader
             clear_attempts(cfg, kind, key)    # MOL-236: success resets the per-gate attempt counter
             return True
-        except LlmRateLimitError as e:      # grok's rate or quota, never the gate's: no attempt burns (timeout retry too)
+        except LlmRateLimitError as e:      # the LLM's rate or quota, never the gate's: no attempt burns (timeout retry too)
             if not isinstance(e, LlmCallHeldError):   # a held call spawned nothing, and the breaker logged its trip
                 log("responder", f"{kind}:{key}", "rate_limit", err=str(e)[:160])
             return False

@@ -266,15 +266,13 @@ def test_captions_model_passes_window_frames_as_images(mocker, tmp_path):
 def test_moment_hooks_gate_pins_opus(mocker, monkeypatch, tmp_path):
     # The hook author is the CREATIVE vision gate -> opus (the watch-through driver), like the old
     # single-pass moments gate. (The pick pass also stays opus; the cost is owned, see plan D5.)
-    # Both tiers are grok's own default today, so pin opus here to see which tier the gate asks for.
-    from fanops import config
-    monkeypatch.setitem(config._GROK_MODEL_ALIASES, "opus", "grok-strong")
+    monkeypatch.delenv("FANOPS_LLM_MODEL", raising=False)
     cfg = Config(root=tmp_path)
     meta = mocker.patch("fanops.responder.claude_json_meta", return_value=({"hook": "x"}, "claude-opus-4-x", False))
     from fanops.responder import _default_claude_model
     _default_claude_model("moment_hooks", {"source_id": "s", "moment_id": "m", "token": "1.00-5.00",
                                            "start": 1.0, "end": 5.0}, cfg=cfg)
-    assert meta.call_args.kwargs["model"] == "grok-strong"
+    assert meta.call_args.kwargs["model"] == "opus"
 
 def test_moment_hooks_responder_writes_valid_decision(tmp_path, monkeypatch):
     # End-to-end gate round-trip: a moment_hooks request is answered into a schema-valid
@@ -984,25 +982,25 @@ def test_terminate_gate_source_captions_stamps_degraded(tmp_path, monkeypatch):
     assert data.get("items") == [] and data.get("request_id") == rid
 
 
-# --- grok quota refusals (2026-12-17 canary): never the gate's fault, never an attempt ---
+# --- quota refusals (the 2026-12-17 canary): never the gate's fault, never an attempt ---
 
 def test_quota_refusals_burn_no_attempt_and_never_flip_the_source(tmp_path, mocker, monkeypatch):
-    # Negative control for the canary: grok refused every call for quota, the refusal was a plain RuntimeError,
+    # Negative control for the canary: the LLM refused every call for quota, the refusal was a plain RuntimeError,
     # each tick burned an attempt, and at the ceiling (3) two sources flipped to error. Here three ticks each
-    # reach grok (the breaker's window runs out in between) and each is refused: nothing burns, both gates stay
+    # reach claude (the breaker's window runs out in between) and each is refused: nothing burns, both gates stay
     # pending, the source keeps its state. In a tick the first refusal holds the second gate, which logs nothing.
     import fanops.llm as llm
     from fanops.agentstep import _attempts_path, request_path, response_path, write_request
     from fanops.ledger import Ledger
     from fanops.models import SourceState
-    from grok_fakes import expire, grok, outcomes
+    from claude_fakes import claude, expire, outcomes
     monkeypatch.setattr("fanops.responder.claude_json_meta", llm.claude_json_meta)   # the real seam
     cfg = Config(root=tmp_path)
     _seed_source_and_moments_gate(cfg)
     write_request(cfg, kind="moments", key="src_1.b",
                   payload={"source_id": "src_1", "duration": 10.0, "transcript": [], "signal_peaks": []})
     spawns = []
-    mocker.patch("fanops.llm.subprocess.run", side_effect=grok(spawns, {"refuse": True}))
+    mocker.patch("fanops.llm.subprocess.run", side_effect=claude(spawns, {"refuse": True}))
     mocker.patch("fanops.llm._sleep")
     per_tick = []
     for _ in range(3):
@@ -1031,7 +1029,7 @@ def test_a_rate_limit_on_the_timeout_retry_burns_no_attempt(tmp_path, monkeypatc
 
     def model(kind, payload):
         calls.append(kind)
-        raise LlmTimeoutError("timed out") if len(calls) == 1 else LlmRateLimitError("grok rate-limited")
+        raise LlmTimeoutError("timed out") if len(calls) == 1 else LlmRateLimitError("claude rate-limited")
     assert LlmResponder(cfg, model=model).answer_pending(cfg) == 0
     assert len(calls) == 2
     assert not _attempts_path(cfg, "moments", "src_1").exists()
@@ -1039,7 +1037,7 @@ def test_a_rate_limit_on_the_timeout_retry_burns_no_attempt(tmp_path, monkeypatc
 
 
 def test_a_schema_error_still_burns_an_attempt(tmp_path, mocker, monkeypatch):
-    # Positive control: only a rate or quota refusal is exempt. grok answering garbage is an attempt as before.
+    # Positive control: only a rate or quota refusal is exempt. claude answering garbage is an attempt as before.
     import fanops.llm as llm
     from fanops.agentstep import _attempts_path
     monkeypatch.setattr("fanops.responder.claude_json_meta", llm.claude_json_meta)
@@ -1086,12 +1084,12 @@ def _seed_account_gates(cfg, sid, handles, **source):
 
 def _schema_fail(kind, payload):
     from fanops.llm import LlmSchemaError
-    raise LlmSchemaError("grok output could not parse as JSON envelope")
+    raise LlmSchemaError("claude output could not parse as stream-json (no result line)")
 
 
 def test_a_failing_gate_is_called_once_per_run_pass_and_flips_on_the_third(tmp_path, mocker, monkeypatch):
     # Negative control for canary u5 (fails on b7fefbd2): cmd_run_pass makes up to ten respond->advance rounds
-    # and built a responder each round, so a gate whose grok answer was not JSON was called every round and hit
+    # and built a responder each round, so a gate whose LLM answer was not JSON was called every round and hit
     # the attempt ceiling inside one pass. Now the pass calls it once however many rounds run, so the ceiling
     # takes three passes (three ticks) and a transient failure has time to clear.
     import fanops.llm as llm
@@ -1099,23 +1097,23 @@ def test_a_failing_gate_is_called_once_per_run_pass_and_flips_on_the_third(tmp_p
     from fanops.ledger import Ledger
     from fanops.models import SourceState
     from fanops.responder import _GATE_DETERMINISTIC_MAX
-    from grok_fakes import garbage
+    from claude_fakes import garbage
     monkeypatch.setattr("fanops.responder.claude_json_meta", llm.claude_json_meta)   # the real seam
     cfg = Config(root=tmp_path)
     _seed_source_and_moments_gate(cfg, state=SourceState.moments_requested)
     spawns = []
     mocker.patch("fanops.llm.subprocess.run", side_effect=garbage(spawns))
 
-    def grok_calls():
-        return sum(1 for cmd in spawns if cmd[0] == "grok")    # the patch is process-wide: count grok's argv only
+    def claude_calls():
+        return sum(1 for cmd in spawns if cmd[0] == "claude")  # the patch is process-wide: count claude's argv only
     for n in range(1, _GATE_DETERMINISTIC_MAX):
         rounds, out = _run_pass(cfg, monkeypatch)
         assert rounds > 1 and out.gates_stderr                  # the gate stayed open through every round
-        assert grok_calls() == n                                # ...and grok was called once in the pass
+        assert claude_calls() == n                              # ...and claude was called once in the pass
         assert json.loads(_attempts_path(cfg, "moments", "src_1").read_text())["n"] == n
         assert Ledger.load(cfg).sources["src_1"].state is SourceState.moments_requested
     rounds, out = _run_pass(cfg, monkeypatch)
-    assert grok_calls() == _GATE_DETERMINISTIC_MAX and rounds == 1 and out.gates_stderr is None
+    assert claude_calls() == _GATE_DETERMINISTIC_MAX and rounds == 1 and out.gates_stderr is None
     src = Ledger.load(cfg).sources["src_1"]
     assert src.state is SourceState.error and "deterministic ceiling" in src.error_reason
     assert pending(cfg, kind="moments") == [] and not _attempts_path(cfg, "moments", "src_1").exists()
@@ -1171,7 +1169,7 @@ def test_a_ceiling_flipped_source_is_never_reopened_automatically(tmp_path):
     from fanops.produce import run_all
     from fanops.responder import _GATE_DETERMINISTIC_MAX
     from fanops.signals import _SIDECAR_V
-    from grok_fakes import outcomes
+    from claude_fakes import outcomes
     from tests.fixtures.speech_segments import talk_seg
     cfg = Config(root=tmp_path)
     video = tmp_path / "vid.mp4"

@@ -472,16 +472,16 @@ def _operational_sensor_checks(cfg: Config) -> list[dict]:
         else:
             raise
 
-    # 6. LLM rate-limit breaker — grok refused a call for rate or quota, so every LLM call (gates, the tag
-    #    nominator, the relevance judge, Studio Regenerate) waits without spawning grok until it runs out, then
+    # 6. LLM rate-limit breaker — the LLM refused a call for rate or quota, so every LLM call (gates, the tag
+    #    nominator, the relevance judge, Studio Regenerate) waits without spawning the CLI until it runs out, then
     #    one call probes. Severity.WARN: it clears itself; the stale-gate sensor above owns the blocking verdict.
     from fanops.llm import breaker_hold
     held = breaker_hold(cfg)
     if held:
         out.append(_check(
-            "LLM calls not held by the grok rate-limit breaker",
+            "LLM calls not held by the rate-limit breaker",
             severity="warn",
-            hint=f"grok refused for rate or quota; LLM calls wait until {held.get('until')}, then one call "
+            hint=f"the LLM refused for rate or quota; LLM calls wait until {held.get('until')}, then one call "
                  f"probes — {held.get('reason') or 'rate limit'}"[:300]))
 
     return out
@@ -508,7 +508,7 @@ def _assemble_doctor_checks(cfg: Config, *, get=None, postiz_probe=None, zernio_
     # 2. gates are answered ONLY by the LLM, so the LLM CLI is ALWAYS required on PATH (mirrors preflight —
     # no longer gated on FANOPS_RESPONDER=llm, since there is no other responder). A bad FANOPS_RESPONDER
     # value is surfaced as its own failing check rather than a traceback.
-    from fanops.llm import grok_models_problem
+    from fanops.llm import claude_login_problem
     try:
         cfg.responder_mode                               # validate FANOPS_RESPONDER (empty/'llm' ok; anything else raises)
         responder_err = None
@@ -519,9 +519,9 @@ def _assemble_doctor_checks(cfg: Config, *, get=None, postiz_probe=None, zernio_
     cli_bin = cfg.llm_cli_binary
     if shutil.which(cli_bin) is None:
         checks.append(_check(f"{cli_bin} on PATH", False,
-                             "install Grok CLI + run `grok login` (session file, no API key)"))
-    elif (grok_problem := grok_models_problem()):
-        checks.append(_check(f"{cli_bin} on PATH", False, grok_problem))
+                             "install Claude Code + run `claude auth login` with your Claude account (no API key)"))
+    elif (login_problem := claude_login_problem()):
+        checks.append(_check(f"{cli_bin} on PATH", False, login_problem))
     else:
         checks.append(_check(f"{cli_bin} on PATH", True, ""))
     # 2b. brand brief present + non-empty. context.md is injected verbatim into every moment +

@@ -14,8 +14,8 @@ class LlmRateLimitError(RuntimeError):
 
 
 class LlmCallHeldError(LlmRateLimitError):
-    """The rate-limit breaker held this call: grok refused one for rate or quota and the cool-down has
-    not run out, so grok was never spawned. The breaker logged the refusal once; a caller logs nothing."""
+    """The rate-limit breaker held this call: the LLM refused one for rate or quota and the cool-down has
+    not run out, so the LLM CLI was never spawned. The breaker logged the refusal once; a caller logs nothing."""
 
 
 class LlmContextLimitError(RuntimeError):

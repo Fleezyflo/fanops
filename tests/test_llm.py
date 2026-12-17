@@ -1,5 +1,6 @@
 # tests/test_llm.py
 import json
+import subprocess
 from datetime import timedelta
 from types import SimpleNamespace
 import pytest
@@ -7,8 +8,9 @@ from fanops.llm import claude_json, _claude_strict_schema
 from fanops.source_tags_shortlist import shortlist_source_tags
 from fanops.tag_line import _judge as _real_judge          # bound before the autouse _hermetic_llm stubs it
 from fanops.timeutil import parse_iso
-from grok_fakes import QUOTA_MESSAGE, QUOTA_REFUSAL, RPM_REFUSAL, breaker_file, expire, grok, outcomes
-from tests.conftest import _GROK_MODELS_STDOUT, _REAL_GROK_MODELS
+from claude_fakes import (AUTH_STATUS, INIT, RPM_REFUSAL, answer, breaker_file, claude, expire, outcomes,
+                          rate_limit_event, result_line, stream)
+from tests.conftest import _REAL_CLAUDE_LOGIN_PROBLEM
 
 _SCHEMA = {"type": "object", "properties": {"x": {"type": "integer"}}, "required": ["x"]}
 
@@ -20,16 +22,9 @@ def cfg(tmp_path):
     return Config(root=tmp_path)
 
 
-def _grok_ok_env(obj, *, num_turns=1, model_key="grok-4.6-build"):
-    return {
-        "text": json.dumps(obj),
-        "stopReason": "end_turn",
-        "sessionId": "s",
-        "requestId": "r",
-        "num_turns": num_turns,
-        "structuredOutput": obj,
-        "modelUsage": {model_key: {"modelCalls": 1}},
-    }
+def _done(stdout, *, rc=0, stderr=""):
+    """A finished claude for `fanops.llm.subprocess.run` to hand back."""
+    return type("R", (), {"returncode": rc, "stdout": stdout, "stderr": stderr})()
 
 
 def _json_schema_reject():
@@ -62,7 +57,7 @@ def test_claude_strict_schema_clears_moment_decision_prefix_items():
 
 def test_claude_json_sends_strict_schema_without_prefix_items(mocker, cfg):
     from fanops.models import MomentDecision
-    class R: returncode = 0; stdout = json.dumps(_grok_ok_env({"picks": []})); stderr = ""
+    class R: returncode = 0; stdout = answer({"picks": []}); stderr = ""
     run = mocker.patch("fanops.llm.subprocess.run", return_value=R())
     claude_json("pick", MomentDecision.model_json_schema(), cfg=cfg)
     cmd = run.call_args[0][0]
@@ -73,7 +68,7 @@ def test_claude_json_sends_strict_schema_without_prefix_items(mocker, cfg):
 def test_claude_json_raises_on_nonzero_exit(mocker, cfg):
     class R: returncode = 1; stdout = ""; stderr = "auth failed"
     mocker.patch("fanops.llm.subprocess.run", return_value=R())
-    with pytest.raises(RuntimeError, match="grok failed"):
+    with pytest.raises(RuntimeError, match="claude failed"):
         claude_json("q", _SCHEMA, cfg=cfg)
 
 # --- toolchain error: unknown option / unrecognized option / usage: in body -> LlmToolchainError ---
@@ -130,8 +125,8 @@ def test_claude_json_raises_on_unparseable_output(mocker, cfg):
         claude_json("q", _SCHEMA, cfg=cfg)
 
 def test_claude_json_raises_on_non_object_json(mocker, cfg):
-    # Valid JSON but not an object (null/array/number/string) must become the typed
-    # LlmSchemaError, not a raw AttributeError from env.get(...).
+    # Valid JSON but not an object (null/array/number/string) is no stream-json event, so there is no result
+    # line: the typed LlmSchemaError, not a raw AttributeError from .get(...).
     from fanops.llm import LlmSchemaError
     for stdout in ("null", "[1, 2]", "42", "\"hi\""):
         class R: returncode = 0; stderr = ""
@@ -144,7 +139,7 @@ def test_claude_json_hard_failure_not_retried(mocker, cfg):
     # a non-rate-limit nonzero exit (e.g. auth) must FAIL FAST — no backoff, no retry.
     class R: returncode = 1; stdout = ""; stderr = "auth failed"
     run = mocker.patch("fanops.llm.subprocess.run", return_value=R())
-    with pytest.raises(RuntimeError, match="grok failed"):
+    with pytest.raises(RuntimeError, match="claude failed"):
         claude_json("q", _SCHEMA, cfg=cfg)
     assert run.call_count == 1
 
@@ -250,8 +245,7 @@ def test_claude_json_salvages_prose_wrapped_result(mocker, cfg):
     from fanops.llm import LlmSchemaError
     picks = {"picks": [{"id": "m1", "score": 0.9}]}   # missing schema required field "x"
     prose = f'Here are my picks: {json.dumps(picks)}'
-    env = _grok_ok_env({"x": 1}); del env["structuredOutput"]; env["text"] = prose
-    class R: returncode = 0; stdout = json.dumps(env); stderr = ""
+    class R: returncode = 0; stdout = stream(result_line(text=prose)); stderr = ""
     mocker.patch("fanops.llm.subprocess.run", return_value=R())
     with pytest.raises(LlmSchemaError):
         claude_json("pick moments", _SCHEMA, cfg=cfg)
@@ -260,8 +254,7 @@ def test_claude_json_salvage_logs_warning_breadcrumb(mocker, caplog, cfg):
     import logging
     picks = {"x": 7}
     prose = f'prose {json.dumps(picks)}'
-    env = _grok_ok_env({"x": 1}); del env["structuredOutput"]; env["text"] = prose
-    class R: returncode = 0; stdout = json.dumps(env); stderr = ""
+    class R: returncode = 0; stdout = stream(result_line(text=prose)); stderr = ""
     mocker.patch("fanops.llm.subprocess.run", return_value=R())
     with caplog.at_level(logging.WARNING, logger="fanops.llm"):
         claude_json("q", _SCHEMA, cfg=cfg)
@@ -270,7 +263,7 @@ def test_claude_json_salvage_logs_warning_breadcrumb(mocker, caplog, cfg):
 
 def test_claude_json_happy_path_no_salvage_warning(mocker, caplog, cfg):
     import logging
-    class R: returncode = 0; stdout = json.dumps(_grok_ok_env({"x": 7})); stderr = ""
+    class R: returncode = 0; stdout = answer({"x": 7}); stderr = ""
     mocker.patch("fanops.llm.subprocess.run", return_value=R())
     with caplog.at_level(logging.WARNING, logger="fanops.llm"):
         assert claude_json("q", _SCHEMA, cfg=cfg) == {"x": 7}
@@ -278,17 +271,15 @@ def test_claude_json_happy_path_no_salvage_warning(mocker, caplog, cfg):
 
 def test_claude_json_raises_schema_error_when_repair_fails(mocker, cfg):
     from fanops.llm import LlmSchemaError
-    env = _grok_ok_env({"x": 1}); del env["structuredOutput"]; env["text"] = "prose with no json object"
-    class R: returncode = 0; stdout = json.dumps(env); stderr = ""
+    class R: returncode = 0; stdout = stream(result_line(text="prose with no json object")); stderr = ""
     mocker.patch("fanops.llm.subprocess.run", return_value=R())
-    with pytest.raises(LlmSchemaError, match="no structuredOutput or JSON text"):
+    with pytest.raises(LlmSchemaError, match="no structured_output or JSON result"):
         claude_json("q", _SCHEMA, cfg=cfg)
 
 def test_claude_json_no_finalizer_without_images_even_when_repair_fails(mocker, cfg):
     from fanops.llm import LlmSchemaError
-    env = _grok_ok_env({"x": 1}); del env["structuredOutput"]; env["text"] = "prose with no json object"
-    run = mocker.patch("fanops.llm.subprocess.run", return_value=type("R", (), {
-        "returncode": 0, "stdout": json.dumps(env), "stderr": ""})())
+    run = mocker.patch("fanops.llm.subprocess.run",
+                       return_value=_done(stream(result_line(text="prose with no json object"))))
     with pytest.raises(LlmSchemaError):
         claude_json("q", _SCHEMA, cfg=cfg)
     assert run.call_count == 1
@@ -306,153 +297,145 @@ def test_extract_json_object_from_prose():
 
 def test_no_json_object_raises_llm_schema_error(mocker, cfg):
     from fanops.llm import LlmSchemaError
-    env = _grok_ok_env({"x": 1}); del env["structuredOutput"]; env["text"] = "pure prose with no extractable object"
-    class R: returncode = 0; stdout = json.dumps(env); stderr = ""
+    class R: returncode = 0; stdout = stream(result_line(text="pure prose with no extractable object")); stderr = ""
     mocker.patch("fanops.llm.subprocess.run", return_value=R())
-    with pytest.raises(LlmSchemaError, match="no structuredOutput or JSON text"):
+    with pytest.raises(LlmSchemaError, match="no structured_output or JSON result"):
         claude_json("q", _SCHEMA, cfg=cfg)
 
 
-# --- grok transport ---
+# --- the claude transport: one invocation, the operator's Claude plan ---
 
-def test_dispatch_routes_grok(mocker, monkeypatch, cfg):
-    monkeypatch.setenv("FANOPS_LLM_TRANSPORT", "grok")
-    monkeypatch.delenv("FANOPS_LLM_MODEL", raising=False)
-    class R: returncode = 0; stdout = json.dumps(_grok_ok_env({"x": 1})); stderr = ""
-    run = mocker.patch("fanops.llm.subprocess.run", return_value=R())
-    assert claude_json("q", _SCHEMA, cfg=cfg) == {"x": 1}
+def _answering(mocker, obj=None, **kw):
+    return mocker.patch("fanops.llm.subprocess.run", return_value=_done(answer(obj or {"x": 1}, **kw)))
+
+
+def test_every_call_is_one_safe_mode_stream_json_invocation(mocker, cfg):
+    # Negative control (fails on 34481cb2, which spawned grok): text and vision alike run one `claude -p` shape —
+    # stream-json in and out, the operator's customizations off, no tools, nothing saved — from a fresh temp dir,
+    # and never `--bare`, which reads only an API key, never the operator's login. The prompt rides stdin.
+    run = _answering(mocker)
+    assert claude_json("SECRET_TRANSCRIPT_TOKEN", _SCHEMA, cfg=cfg) == {"x": 1}
     cmd = run.call_args[0][0]
-    assert cmd[0] == "grok"
-    assert "--no-auto-update" in cmd
-    assert "-p" not in cmd
-    assert "--prompt-file" in cmd
-    assert "--json-schema" in cmd
-    assert "--tools" in cmd and cmd[cmd.index("--tools") + 1] == ""
-    assert "--disable-web-search" in cmd and "--no-subagents" in cmd
-    assert "--strict-mcp-config" not in cmd
-    assert "--allowedTools" not in cmd
-    assert "--bare" not in cmd
-    assert "-m" not in cmd                                           # pin unset → grok's own default model
-    assert "q" not in cmd
-    assert run.call_args.kwargs.get("input") in (None, "")
+    assert cmd[:2] == ["claude", "-p"]
+    assert {"--safe-mode", "--verbose", "--no-session-persistence"} <= set(cmd)
+    assert cmd[cmd.index("--input-format") + 1] == "stream-json"
+    assert cmd[cmd.index("--output-format") + 1] == "stream-json"
+    assert cmd[cmd.index("--tools") + 1] == ""
+    assert json.loads(cmd[cmd.index("--json-schema") + 1]) == _SCHEMA
+    assert "--bare" not in cmd and not any("SECRET_TRANSCRIPT_TOKEN" in a for a in cmd)
+    assert "fanops-claude-" in run.call_args.kwargs["cwd"]
+    msg = json.loads(run.call_args.kwargs["input"])
+    assert msg == {"type": "user", "message": {"role": "user", "content": [
+        {"type": "text", "text": "SECRET_TRANSCRIPT_TOKEN"}]}}
 
-def test_grok_pops_xai_api_key_from_child_env(mocker, monkeypatch, cfg):
-    monkeypatch.setenv("FANOPS_LLM_TRANSPORT", "grok")
-    monkeypatch.setenv("XAI_API_KEY", "xai-should-not-leak")
-    monkeypatch.setenv("GROK_CODE_XAI_API_KEY", "also-no")
-    class R: returncode = 0; stdout = json.dumps(_grok_ok_env({"x": 1})); stderr = ""
-    run = mocker.patch("fanops.llm.subprocess.run", return_value=R())
+
+def test_vision_frames_ride_stdin_as_image_blocks_before_the_text(mocker, cfg, tmp_path):
+    # Negative control (fails on 34481cb2, whose grok took the frames in argv, after the text): the one stream-json
+    # user message carries each frame as a base64 image block, png or jpeg by extension, then the prompt.
+    import base64
+    png, jpg = tmp_path / "a.png", tmp_path / "b.JPG"
+    png.write_bytes(b"\x89PNG frame"); jpg.write_bytes(b"\xff\xd8 frame")
+    run = _answering(mocker)
+    claude_json("what colour", _SCHEMA, cfg=cfg, images=[str(png), str(jpg)])
+    content = json.loads(run.call_args.kwargs["input"])["message"]["content"]
+    assert [b["type"] for b in content] == ["image", "image", "text"]
+    assert content[0]["source"] == {"type": "base64", "media_type": "image/png",
+                                    "data": base64.b64encode(b"\x89PNG frame").decode()}
+    assert content[1]["source"]["media_type"] == "image/jpeg"
+    assert content[2] == {"type": "text", "text": "what colour"}
+    assert not any(content[0]["source"]["data"] in a for a in run.call_args[0][0])
+
+
+def test_an_unreadable_frame_is_a_toolchain_error(mocker, cfg, tmp_path):
+    from fanops.llm import LlmToolchainError
+    run = _answering(mocker)
+    with pytest.raises(LlmToolchainError, match="frame unreadable"):
+        claude_json("q", _SCHEMA, cfg=cfg, images=[str(tmp_path / "gone.png")])
+    assert run.call_count == 0
+
+
+def test_the_child_env_bills_the_claude_plan_only(mocker, monkeypatch, cfg):
+    # Negative control (fails on 34481cb2, which passed ANTHROPIC_API_KEY through): billing never moves to the API
+    # or a proxy, and an enclosing Claude Code session's wiring is not inherited. Its OAuth token is a plan login.
+    for k, v in {"ANTHROPIC_API_KEY": "sk-ant-leftover", "ANTHROPIC_AUTH_TOKEN": "tok",
+                 "ANTHROPIC_BASE_URL": "http://proxy.invalid", "CLAUDECODE": "1", "CLAUDE_CODE_ENTRYPOINT": "cli",
+                 "CLAUDE_CODE_SSE_PORT": "4242", "CLAUDE_CODE_OAUTH_TOKEN": "plan-login"}.items():
+        monkeypatch.setenv(k, v)
+    run = _answering(mocker)
     claude_json("q", _SCHEMA, cfg=cfg)
     child = run.call_args.kwargs["env"]
-    assert "XAI_API_KEY" not in child
-    assert "GROK_CODE_XAI_API_KEY" not in child
+    assert not {"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDECODE",
+                "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SSE_PORT"} & set(child)
+    assert child["CLAUDE_CODE_OAUTH_TOKEN"] == "plan-login" and child["HOME"]
 
-def test_grok_prompt_file_not_argv(mocker, monkeypatch, cfg):
-    monkeypatch.setenv("FANOPS_LLM_TRANSPORT", "grok")
-    class R: returncode = 0; stdout = json.dumps(_grok_ok_env({"x": 3})); stderr = ""
-    run = mocker.patch("fanops.llm.subprocess.run", return_value=R())
-    claude_json("SECRET_TRANSCRIPT_TOKEN", _SCHEMA, cfg=cfg)
+
+def test_a_structured_answer_returns_with_the_model_that_answered(mocker, cfg):
+    # Positive control: structured_output is the object; modelUsage's first key names the model that answered.
+    from fanops.llm import claude_json_meta
+    run = _answering(mocker, {"x": 7}, model="claude-opus-5-5")
+    assert claude_json_meta("q", _SCHEMA, cfg=cfg, model="opus") == ({"x": 7}, "claude-opus-5-5", False)
     cmd = run.call_args[0][0]
-    assert "SECRET_TRANSCRIPT_TOKEN" not in cmd
-    pf = cmd[cmd.index("--prompt-file") + 1]
-    assert pf.startswith("/")
+    assert cmd[cmd.index("--model") + 1] == "opus"
 
-def test_grok_structuredOutput_preferred(mocker, monkeypatch, cfg):
-    monkeypatch.setenv("FANOPS_LLM_TRANSPORT", "grok")
-    env = _grok_ok_env({"x": 7}); env["text"] = "prose that is not the object"
-    class R: returncode = 0; stdout = json.dumps(env); stderr = ""
-    mocker.patch("fanops.llm.subprocess.run", return_value=R())
+
+def test_structured_output_wins_over_the_result_text(mocker, cfg):
+    mocker.patch("fanops.llm.subprocess.run",
+                 return_value=_done(stream(INIT, result_line({"x": 7}, text="prose that is not the object"))))
     assert claude_json("q", _SCHEMA, cfg=cfg) == {"x": 7}
 
-def test_grok_text_json_when_no_structuredOutput(mocker, monkeypatch, cfg):
-    monkeypatch.setenv("FANOPS_LLM_TRANSPORT", "grok")
-    env = _grok_ok_env({"x": 4}); del env["structuredOutput"]
-    class R: returncode = 0; stdout = json.dumps(env); stderr = ""
-    mocker.patch("fanops.llm.subprocess.run", return_value=R())
+
+def test_the_result_text_when_no_structured_output(mocker, cfg):
+    mocker.patch("fanops.llm.subprocess.run", return_value=_done(stream(result_line(text=json.dumps({"x": 4})))))
     assert claude_json("q", _SCHEMA, cfg=cfg) == {"x": 4}
 
-def test_grok_answered_model_prefers_modelUsage_key(mocker, monkeypatch, cfg):
-    monkeypatch.setenv("FANOPS_LLM_TRANSPORT", "grok")
-    env = _grok_ok_env({"x": 1}, model_key="grok-4.6-build")
-    class R: returncode = 0; stdout = json.dumps(env); stderr = ""
-    mocker.patch("fanops.llm.subprocess.run", return_value=R())
+
+def test_the_answered_model_falls_back_to_the_pin_without_modelUsage(mocker, cfg):
     from fanops.llm import claude_json_meta
-    _, model, _ = claude_json_meta("q", _SCHEMA, model="grok-4.5", cfg=cfg)
-    assert model == "grok-4.6-build"
+    line = result_line({"x": 1})
+    del line["modelUsage"]
+    mocker.patch("fanops.llm.subprocess.run", return_value=_done(stream(line)))
+    assert claude_json_meta("q", _SCHEMA, cfg=cfg, model="sonnet")[1] == "sonnet"
 
-def test_grok_answered_model_falls_back_to_pin_without_modelUsage(mocker, monkeypatch, cfg):
-    monkeypatch.setenv("FANOPS_LLM_TRANSPORT", "grok")
-    env = _grok_ok_env({"x": 1}); del env["modelUsage"]
-    class R: returncode = 0; stdout = json.dumps(env); stderr = ""
-    mocker.patch("fanops.llm.subprocess.run", return_value=R())
-    from fanops.llm import claude_json_meta
-    _, model, _ = claude_json_meta("q", _SCHEMA, model="grok-4.5", cfg=cfg)
-    assert model == "grok-4.5"
 
-def test_grok_never_passes_opus_sonnet(mocker, monkeypatch, cfg):
-    monkeypatch.setenv("FANOPS_LLM_TRANSPORT", "grok")
-    class R: returncode = 0; stdout = json.dumps(_grok_ok_env({"x": 1})); stderr = ""
-    run = mocker.patch("fanops.llm.subprocess.run", return_value=R())
-    claude_json("q", _SCHEMA, model="opus", cfg=cfg)
-    cmd = run.call_args[0][0]
-    assert "-m" not in cmd                                           # the opus tier is grok's own default
-    assert "opus" not in cmd and "sonnet" not in cmd
+def test_a_cli_without_json_schema_gets_one_prompt_side_retry(mocker, cfg):
+    calls = []
 
-def test_grok_missing_binary(mocker, monkeypatch, cfg):
+    def run(cmd, **kw):
+        calls.append((cmd, kw["input"]))
+        return _json_schema_reject() if "--json-schema" in cmd else _done(stream(result_line(text='{"x": 2}')))
+    mocker.patch("fanops.llm.subprocess.run", side_effect=run)
+    assert claude_json("q", _SCHEMA, cfg=cfg) == {"x": 2}
+    assert len(calls) == 2 and "--json-schema" not in calls[1][0]
+    text = json.loads(calls[1][1])["message"]["content"][-1]["text"]
+    assert text.startswith("Respond with ONLY a single JSON object") and text.endswith("q")
+
+
+def test_a_missing_claude_is_toolchain_missing(mocker, cfg):
     from fanops.errors import ToolchainMissingError
-    monkeypatch.setenv("FANOPS_LLM_TRANSPORT", "grok")
     def absent(cmd, **kw): raise FileNotFoundError(2, "No such file", cmd[0])
     mocker.patch("fanops.llm.subprocess.run", side_effect=absent)
-    with pytest.raises(ToolchainMissingError, match="grok") as ei:
-        claude_json("q", _SCHEMA, cfg=cfg)
-    assert "FANOPS_LLM_TRANSPORT=claude" not in str(ei.value)
-
-def test_grok_unknown_model_is_toolchain_error(mocker, monkeypatch, cfg):
-    from fanops.llm import LlmToolchainError
-    monkeypatch.setenv("FANOPS_LLM_TRANSPORT", "grok")
-    class R:
-        returncode = 1
-        stdout = json.dumps({"type": "error", "message": "Couldn't set model 'x': Invalid params: \"unknown model id\""})
-        stderr = ""
-    mocker.patch("fanops.llm.subprocess.run", return_value=R())
-    with pytest.raises(LlmToolchainError, match="grok"):
+    with pytest.raises(ToolchainMissingError, match="claude not found on PATH"):
         claude_json("q", _SCHEMA, cfg=cfg)
 
-def test_grok_rate_limit_raises_typed_after_retries(mocker, monkeypatch, cfg):
-    from fanops.llm import LlmRateLimitError
-    monkeypatch.setenv("FANOPS_LLM_TRANSPORT", "grok")
-    class RL:
-        returncode = 1
-        stdout = json.dumps({"type": "error", "message": "rate limit 429"})
-        stderr = ""
-    run = mocker.patch("fanops.llm.subprocess.run", return_value=RL())
-    mocker.patch("fanops.llm._sleep")
-    with pytest.raises(LlmRateLimitError):
+
+@pytest.mark.parametrize("said", [
+    "Not logged in · Please run /login",
+    "Invalid API key · Please run /login",
+    "OAuth token has expired. Please obtain a new token or refresh your existing token.",
+])
+def test_a_logged_out_claude_is_a_toolchain_error(said, mocker, cfg):
+    # Negative control (fails on 34481cb2, which spawned grok and read the last two as plain failures): no login is
+    # the install's fault, deterministic — never a rate limit, never retried, never held.
+    from fanops.llm import LlmRateLimitError, LlmToolchainError
+    run = mocker.patch("fanops.llm.subprocess.run",
+                       return_value=_done(stream(INIT, result_line(text=said, is_error=True)), rc=1))
+    with pytest.raises(LlmToolchainError, match="claude toolchain error") as ei:
         claude_json("q", _SCHEMA, cfg=cfg)
-    assert run.call_count == 5   # _MAX_RL_RETRIES 4 → 5 attempts
+    assert not isinstance(ei.value, LlmRateLimitError) and run.call_count == 1
+    assert not breaker_file(cfg).exists()
 
 
-# --- served models: no call names a model unless FANOPS_LLM_MODEL does ---
-
-_SERVED = ("grok-4.7", "grok-4.7-build-fast")
-
-
-def _served_only_grok(calls: list):
-    """A grok that serves only _SERVED, as grok 1.0.77 did on 2026-12-17. `models` lists them; a call
-    naming any other model fails as every canary call did. Each generation argv lands in `calls`."""
-    def run(cmd, **kw):
-        if cmd[-1] == "models":
-            return type("R", (), {"returncode": 0, "stdout": _GROK_MODELS_STDOUT, "stderr": ""})()
-        calls.append(cmd)
-        model = cmd[cmd.index("-m") + 1] if "-m" in cmd else None
-        if model is not None and model not in _SERVED:
-            err = {"type": "error", "message": f"Couldn't set model '{model}': Invalid params: \"unknown model id\""}
-            return type("R", (), {"returncode": 1, "stdout": json.dumps(err), "stderr": ""})()
-        reply = {"names": ["#a"], "clips": [{"id": "c1", "names": ["#a"]}]}
-        return type("R", (), {"returncode": 0, "stdout": json.dumps(_grok_ok_env(reply, model_key="grok-4.7")),
-                              "stderr": ""})()
-    return run
-
+# --- models: each call names its tier; FANOPS_LLM_MODEL forces one Claude model on all ---
 
 def _gate(kind, payload):
     def call(cfg):
@@ -462,7 +445,7 @@ def _gate(kind, payload):
 
 
 _SRC = SimpleNamespace(title="t", language="en")
-# Every path that calls grok: the three gates, the tag nominator, the clip-relevance judge.
+# Every path that calls claude: the three gates, the tag nominator, the clip-relevance judge — and its tier.
 _CALL_PATHS = {
     "moments gate": _gate("moments", {"source_id": "s", "duration": 42.0, "transcript": [],
                                       "signal_peaks": [], "language": "en", "guidance": ""}),
@@ -472,80 +455,201 @@ _CALL_PATHS = {
     "tag nominator": lambda cfg: shortlist_source_tags(_SRC, "x", cfg=cfg),
     "relevance judge": lambda cfg: _real_judge(_SRC, ["#a"], {"c1": "x"}, cfg=cfg),
 }
+_TIER = {"moments gate": "opus", "moment_hooks gate": "opus", "captions gate": "sonnet",
+         "tag nominator": "opus", "relevance judge": "opus"}
 
 
-@pytest.mark.parametrize("path", sorted(_CALL_PATHS))
-def test_unpinned_call_names_no_model(path, mocker, monkeypatch, tmp_path):
-    # Negative control for the 2026-12-17 canary: grok served only grok-4.7, and every gate, the
-    # nominator and the judge asked for the retired pins grok-4.6 / grok-4.5, so all 64 calls failed
-    # "unknown model id". With FANOPS_LLM_MODEL unset, a call follows grok's own default model.
+def _models_asked(mocker, monkeypatch, tmp_path, path) -> list[str]:
+    """Run call path `path` once against an answering claude; the `--model` each spawn named."""
     import fanops.llm as llm
     from fanops.config import Config
-    monkeypatch.delenv("FANOPS_LLM_MODEL", raising=False)
     monkeypatch.setattr("fanops.responder.claude_json_meta", llm.claude_json_meta)   # the real seam
     calls = []
-    mocker.patch("fanops.llm.subprocess.run", side_effect=_served_only_grok(calls))
+
+    def run(cmd, **kw):
+        calls.append(cmd)
+        return _done(answer({"names": ["#a"], "clips": [{"id": "c1", "names": ["#a"]}]}))
+    mocker.patch("fanops.llm.subprocess.run", side_effect=run)
     _CALL_PATHS[path](Config(root=tmp_path))
-    assert len(calls) == 1
-    assert "-m" not in calls[0]
-    assert not {"grok-4.6", "grok-4.5"} & set(calls[0])
+    return [c[c.index("--model") + 1] for c in calls]
 
 
 @pytest.mark.parametrize("path", sorted(_CALL_PATHS))
-def test_pinned_call_passes_the_id_as_given(path, mocker, monkeypatch, tmp_path):
-    # FANOPS_LLM_MODEL forces ONE model on every call: the gates, the nominator and the judge alike.
-    import fanops.llm as llm
-    from fanops.config import Config
+def test_each_call_path_names_its_tier(path, mocker, monkeypatch, tmp_path):
+    # Unpinned: the moment gates and a call naming no gate (nominator, judge) ask for opus, captions for sonnet.
+    # claude resolves each alias to its current model, so no retired id is ever requested.
+    monkeypatch.delenv("FANOPS_LLM_MODEL", raising=False)
+    assert _models_asked(mocker, monkeypatch, tmp_path, path) == [_TIER[path]]
+
+
+@pytest.mark.parametrize("pin", ["haiku", "claude-opus-5-5"])
+@pytest.mark.parametrize("path", sorted(_CALL_PATHS))
+def test_a_claude_pin_forces_every_call_path(path, pin, mocker, monkeypatch, tmp_path):
+    monkeypatch.setenv("FANOPS_LLM_MODEL", pin)
+    assert _models_asked(mocker, monkeypatch, tmp_path, path) == [pin]
+
+
+@pytest.mark.parametrize("path", sorted(_CALL_PATHS))
+def test_a_leftover_grok_pin_is_ignored(path, mocker, monkeypatch, tmp_path, caplog):
+    # Negative control (fails on 34481cb2, which passed a grok- pin as given): a pin that names no Claude model never
+    # reaches --model; each call keeps its tier, and the ignored pin is named in a warning.
+    import logging
     monkeypatch.setenv("FANOPS_LLM_MODEL", "grok-4.7")
-    monkeypatch.setattr("fanops.responder.claude_json_meta", llm.claude_json_meta)
-    calls = []
-    mocker.patch("fanops.llm.subprocess.run", side_effect=_served_only_grok(calls))
-    _CALL_PATHS[path](Config(root=tmp_path))
-    assert len(calls) == 1 and calls[0][calls[0].index("-m") + 1] == "grok-4.7"
+    with caplog.at_level(logging.WARNING):
+        assert _models_asked(mocker, monkeypatch, tmp_path, path) == [_TIER[path]]
+    assert any("FANOPS_LLM_MODEL" in r.getMessage() and "grok-4.7" in r.getMessage() for r in caplog.records)
 
 
-def test_grok_models_lists_the_served_ids(mocker):
-    class R: returncode = 0; stdout = _GROK_MODELS_STDOUT; stderr = ""
-    run = mocker.patch("fanops.llm.subprocess.run", return_value=R())
-    assert _REAL_GROK_MODELS() == ["grok-4.7", "grok-4.7-build-fast"]
-    assert run.call_args[0][0] == ["grok", "--no-auto-update", "models"]
+# --- the login probe the run preflight and doctor refuse with ---
+
+def test_a_claude_plan_login_is_no_problem(mocker, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-leftover")
+    run = mocker.patch("fanops.llm.subprocess.run", return_value=_done(json.dumps(AUTH_STATUS)))
+    assert _REAL_CLAUDE_LOGIN_PROBLEM() is None
+    assert run.call_args[0][0] == ["claude", "auth", "status", "--json"]
+    assert "ANTHROPIC_API_KEY" not in run.call_args.kwargs["env"]          # it asks about the calls' own login
 
 
-def test_grok_models_is_none_when_the_probe_fails(mocker):
-    class R: returncode = 1; stdout = ""; stderr = "not logged in"
-    mocker.patch("fanops.llm.subprocess.run", return_value=R())
-    assert _REAL_GROK_MODELS() is None
-    mocker.patch("fanops.llm.subprocess.run", side_effect=FileNotFoundError(2, "No such file", "grok"))
-    assert _REAL_GROK_MODELS() is None
+def test_not_logged_in_is_a_problem(mocker):
+    mocker.patch("fanops.llm.subprocess.run", return_value=_done(json.dumps({**AUTH_STATUS, "loggedIn": False})))
+    assert "claude auth login" in _REAL_CLAUDE_LOGIN_PROBLEM()
 
 
-# --- quota refusals and the rate-limit breaker (2026-12-17 canary: grok's free usage ran out) ---
+def test_a_login_that_bills_the_api_is_a_problem(mocker):
+    mocker.patch("fanops.llm.subprocess.run",
+                 return_value=_done(json.dumps({**AUTH_STATUS, "authMethod": "api_key"})))
+    problem = _REAL_CLAUDE_LOGIN_PROBLEM()
+    assert "api_key" in problem and "bills the Anthropic API" in problem
 
-@pytest.mark.parametrize("stdout, stderr", [
-    ("", QUOTA_REFUSAL),
-    (json.dumps({"type": "error", "message": QUOTA_MESSAGE, "cwd": "/tmp/fanops-grok-x"}), ""),
-    (json.dumps({"type": "error", "message": "Couldn't start session: ..."}), QUOTA_REFUSAL),
-], ids=["stderr", "stdout-error-object", "stdout-unrelated"])
-def test_quota_refusal_is_a_rate_limit_on_either_stream(stdout, stderr, mocker):
-    # Negative control for the canary: grok's quota refusal matched no rate-limit marker, so each gate got a
-    # plain RuntimeError, burned an attempt, and two sources flipped to error at the ceiling. It is a rate
-    # limit now, on whichever stream grok prints it (the run.log body is stderr-first; with --output-format
-    # json grok documents an error object on stdout), raised on the first refusal: no retry, no sleep.
-    from fanops.llm import LlmRateLimitError, _grok_json_meta
-    run = mocker.patch("fanops.llm.subprocess.run",
-                       return_value=type("R", (), {"returncode": 1, "stdout": stdout, "stderr": stderr})())
+
+@pytest.mark.parametrize("fails", ["exit", "garbage", "absent", "timeout"])
+def test_a_probe_that_fails_is_a_problem_never_a_raise(fails, mocker):
+    def run(cmd, **kw):
+        if fails == "absent":
+            raise FileNotFoundError(2, "No such file", cmd[0])
+        if fails == "timeout":
+            raise subprocess.TimeoutExpired(cmd, kw["timeout"])
+        return _done("not json" if fails == "garbage" else json.dumps(AUTH_STATUS), rc=1 if fails == "exit" else 0)
+    mocker.patch("fanops.llm.subprocess.run", side_effect=run)
+    assert "claude auth login" in _REAL_CLAUDE_LOGIN_PROBLEM()
+
+
+# --- quota and rate refusals, and the rate-limit breaker ---
+
+def test_a_rejected_rate_limit_event_is_quota_on_the_first_call(mocker, cfg):
+    # Negative control (fails on 34481cb2): the plan's refusal is the rejected rate_limit_event claude streams,
+    # whatever the result line says. It raises on the first response — no retry, no sleep — and trips the breaker.
+    from fanops.llm import LlmCallHeldError, LlmRateLimitError
+    refused = stream(INIT, rate_limit_event("rejected"), result_line(text="Request refused", is_error=True))
+    run = mocker.patch("fanops.llm.subprocess.run", return_value=_done(refused, rc=1))
     sleep = mocker.patch("fanops.llm._sleep")
-    with pytest.raises(LlmRateLimitError, match="out of quota.*usage limit"):
-        _grok_json_meta("q", _SCHEMA)
+    with pytest.raises(LlmRateLimitError, match="out of quota: usage limit") as ei:
+        claude_json("q", _SCHEMA, cfg=cfg)
+    assert not isinstance(ei.value, LlmCallHeldError)
+    assert run.call_count == 1 and sleep.call_count == 0 and breaker_file(cfg).exists()
+
+
+def test_overage_in_use_is_held_like_quota(mocker, cfg):
+    # Negative control (fails on 34481cb2): the plan let this call through on paid overage and it answered, but
+    # extra usage is never spent silently — the first such response raises and every call after it is held.
+    from fanops.llm import LlmCallHeldError, LlmRateLimitError
+    run = mocker.patch("fanops.llm.subprocess.run",
+                       return_value=_done(answer({"x": 1}, limit=rate_limit_event("allowed", overage=True))))
+    sleep = mocker.patch("fanops.llm._sleep")
+    with pytest.raises(LlmRateLimitError, match="overage") as ei:
+        claude_json("q", _SCHEMA, cfg=cfg)
+    assert not isinstance(ei.value, LlmCallHeldError)
+    with pytest.raises(LlmCallHeldError):
+        claude_json("q", _SCHEMA, cfg=cfg)
     assert run.call_count == 1 and sleep.call_count == 0
 
 
-def test_a_quota_refusal_spawns_grok_once_and_holds_the_next_call(mocker, cfg):
-    # Negative control: a quota resets over a rolling 24 hours, so retrying it in the call bought nothing but
-    # 5 grok spawns and up to a minute of sleep. One spawn, no sleep, then the breaker holds every call.
+def test_a_timeout_that_sat_on_a_usage_limit_is_quota_not_a_timeout(mocker, cfg):
+    # Negative control (fails on 34481cb2): claude can wait out a usage limit until it resets, so the call times out.
+    # Its partial stdout — bytes, as subprocess hands it over — holds the rejected event: that is quota, which burns
+    # no gate attempt, never a timeout, which does.
+    from fanops.llm import LlmRateLimitError, LlmTimeoutError
+    partial = stream(INIT, rate_limit_event("rejected")).encode()
+
+    def run(cmd, **kw):
+        raise subprocess.TimeoutExpired(cmd, kw["timeout"], output=partial)
+    mocker.patch("fanops.llm.subprocess.run", side_effect=run)
+    with pytest.raises(LlmRateLimitError, match="out of quota: usage limit") as ei:
+        claude_json("q", _SCHEMA, cfg=cfg, timeout=5)
+    assert not isinstance(ei.value, LlmTimeoutError) and breaker_file(cfg).exists()
+
+
+def test_a_timeout_with_no_refusal_is_still_a_timeout(mocker, cfg):
+    # Positive control: partial stdout that refuses nothing (an allowed event) is a plain timeout.
+    from fanops.llm import LlmTimeoutError
+    partial = stream(INIT, rate_limit_event()).encode()
+
+    def run(cmd, **kw):
+        raise subprocess.TimeoutExpired(cmd, kw["timeout"], output=partial)
+    mocker.patch("fanops.llm.subprocess.run", side_effect=run)
+    with pytest.raises(LlmTimeoutError, match="claude timed out"):
+        claude_json("q", _SCHEMA, cfg=cfg, timeout=5)
+    assert not breaker_file(cfg).exists()
+
+
+def test_an_api_error_status_529_backs_off_then_raises(mocker, cfg):
+    # Negative control (fails on 34481cb2, which named every rate refusal 429): an overload rejected before
+    # processing is safe to retry, so it keeps the in-call backoff, then raises naming its status.
+    from fanops.llm import _MAX_RL_RETRIES, LlmCallHeldError, LlmRateLimitError
+    overloaded = stream(INIT, result_line(text="API Error: server overload", is_error=True, api_error_status=529))
+    run = mocker.patch("fanops.llm.subprocess.run", return_value=_done(overloaded, rc=1))
+    sleep = mocker.patch("fanops.llm._sleep")
+    with pytest.raises(LlmRateLimitError, match=f"status=529\\) after {_MAX_RL_RETRIES} retries") as ei:
+        claude_json("q", _SCHEMA, cfg=cfg)
+    assert not isinstance(ei.value, LlmCallHeldError)
+    assert run.call_count == _MAX_RL_RETRIES + 1 and sleep.call_count == _MAX_RL_RETRIES
+
+
+def test_rate_wording_on_a_failed_exit_backs_off_then_raises(mocker, cfg):
+    from fanops.llm import _MAX_RL_RETRIES, LlmRateLimitError
+    run = mocker.patch("fanops.llm.subprocess.run",
+                       return_value=_done("", rc=1, stderr="API Error: 429 Too Many Requests"))
+    mocker.patch("fanops.llm._sleep")
+    with pytest.raises(LlmRateLimitError, match="rate-limited"):
+        claude_json("q", _SCHEMA, cfg=cfg)
+    assert run.call_count == _MAX_RL_RETRIES + 1
+
+
+def test_status_digits_inside_event_lines_are_no_rate_limit(mocker, cfg):
+    # Event lines carry ids, durations and token counts, and one can spell 429 or 529. Only what a failed call said
+    # (the result line's text, stdout that is not an event, stderr) is read for a refusal.
+    noisy = stream({**INIT, "session_id": "5290c429-1111-4000-8000-000000000529"},
+                   {**result_line(text="API Error: 500 internal server error", is_error=True), "duration_ms": 4291})
+    run = mocker.patch("fanops.llm.subprocess.run", return_value=_done(noisy, rc=1))
+    with pytest.raises(RuntimeError, match="claude failed") as ei:
+        claude_json("q", _SCHEMA, cfg=cfg)
+    assert type(ei.value) is RuntimeError and run.call_count == 1 and not breaker_file(cfg).exists()
+
+
+@pytest.mark.parametrize("said", ["Usage limit reached ∙ resets 3am", "You've reached your individual usage limit"])
+def test_usage_limit_wording_on_a_failed_call_is_quota(said, mocker, cfg):
+    # The wording claude prints for a usage limit is quota too when no event says so: raised on the first refusal.
+    from fanops.llm import LlmRateLimitError
+    run = mocker.patch("fanops.llm.subprocess.run", return_value=_done("", rc=1, stderr=said))
+    sleep = mocker.patch("fanops.llm._sleep")
+    with pytest.raises(LlmRateLimitError, match="out of quota"):
+        claude_json("q", _SCHEMA, cfg=cfg)
+    assert run.call_count == 1 and sleep.call_count == 0
+
+
+def test_usage_limit_wording_inside_an_answer_is_no_refusal(mocker, cfg):
+    # A clip about a limit reached is an answer: refusal wording counts only on a call that failed.
+    _answering(mocker, {"x": 1, "why": "his patience limit reached zero, a usage limit of the soul"})
+    assert claude_json("q", _SCHEMA, cfg=cfg)["x"] == 1
+    assert not breaker_file(cfg).exists()
+
+
+def test_a_quota_refusal_spawns_claude_once_and_holds_the_next_call(mocker, cfg):
+    # The quota resets in hours, so retrying it in the call bought nothing but spawns and sleep. One spawn, no
+    # sleep, then the breaker holds every call.
     from fanops.llm import LlmCallHeldError, LlmRateLimitError, breaker_path
     spawns = []
-    mocker.patch("fanops.llm.subprocess.run", side_effect=grok(spawns, {"refuse": True}))
+    mocker.patch("fanops.llm.subprocess.run", side_effect=claude(spawns, {"refuse": True}))
     sleep = mocker.patch("fanops.llm._sleep")
     with pytest.raises(LlmRateLimitError) as refused:
         claude_json("q", _SCHEMA, cfg=cfg)
@@ -554,7 +658,7 @@ def test_a_quota_refusal_spawns_grok_once_and_holds_the_next_call(mocker, cfg):
     for _ in range(3):
         with pytest.raises(LlmCallHeldError, match="usage limit"):
             claude_json("q", _SCHEMA, cfg=cfg)
-    assert len(spawns) == 1 and sleep.call_count == 0               # held: grok never spawned again
+    assert len(spawns) == 1 and sleep.call_count == 0               # held: claude never spawned again
     assert breaker_path(cfg) == breaker_file(cfg)                    # persisted in the root's 00_control/
     rec = json.loads(breaker_file(cfg).read_text())
     assert parse_iso(rec["until"]) - parse_iso(rec["tripped_at"]) == timedelta(minutes=15)
@@ -565,8 +669,7 @@ def test_a_per_minute_429_still_backs_off_in_the_call(mocker, cfg):
     # Positive control: a per-minute refusal can clear in seconds, so it keeps the in-call backoff: _MAX_RL_RETRIES
     # retries with a sleep before each, and only then the LlmRateLimitError that trips the breaker.
     from fanops.llm import _MAX_RL_RETRIES, LlmCallHeldError, LlmRateLimitError
-    run = mocker.patch("fanops.llm.subprocess.run",
-                       return_value=type("R", (), {"returncode": 1, "stdout": "", "stderr": RPM_REFUSAL})())
+    run = mocker.patch("fanops.llm.subprocess.run", return_value=_done(RPM_REFUSAL, rc=1))
     sleep = mocker.patch("fanops.llm._sleep")
     with pytest.raises(LlmRateLimitError, match=f"after {_MAX_RL_RETRIES} retries") as refused:
         claude_json("q", _SCHEMA, cfg=cfg)
@@ -575,19 +678,18 @@ def test_a_per_minute_429_still_backs_off_in_the_call(mocker, cfg):
     assert breaker_file(cfg).exists()
 
 
-def test_a_second_process_within_the_cooldown_spawns_no_grok(mocker, cfg, tmp_path):
+def test_a_second_process_within_the_cooldown_spawns_no_claude(mocker, cfg, tmp_path):
     # The breaker is a file, not process memory: another process inside the window (the next daemon tick,
-    # Studio) raises LlmCallHeldError and never reaches grok, here a stub on PATH that would leave a mark.
+    # Studio) raises LlmCallHeldError and never reaches claude, here a stub on PATH that would leave a mark.
     import os
-    import subprocess
     import sys
     from fanops.llm import LlmRateLimitError
     real_run = subprocess.run                                        # the patch below replaces subprocess.run
-    mocker.patch("fanops.llm.subprocess.run", side_effect=grok([], {"refuse": True}))
+    mocker.patch("fanops.llm.subprocess.run", side_effect=claude([], {"refuse": True}))
     mocker.patch("fanops.llm._sleep")
     with pytest.raises(LlmRateLimitError):
         claude_json("q", _SCHEMA, cfg=cfg)
-    stub, mark = tmp_path / "bin" / "grok", tmp_path / "grok-ran"
+    stub, mark = tmp_path / "bin" / "claude", tmp_path / "claude-ran"
     stub.parent.mkdir()
     stub.write_text(f"#!/bin/sh\ntouch '{mark}'\nexit 1\n")
     stub.chmod(0o755)
@@ -603,7 +705,7 @@ def test_a_second_process_within_the_cooldown_spawns_no_grok(mocker, cfg, tmp_pa
 def test_after_the_window_one_call_probes_while_the_others_wait(mocker, cfg):
     from fanops.llm import LlmCallHeldError, LlmRateLimitError
     spawns, state, waited = [], {"refuse": True, "caller_meanwhile": False}, []
-    answer = grok(spawns, state)
+    answering = claude(spawns, state)
 
     def run(cmd, **kw):
         if state["caller_meanwhile"]:                                # a second caller arrives while the probe is out
@@ -611,7 +713,7 @@ def test_after_the_window_one_call_probes_while_the_others_wait(mocker, cfg):
             with pytest.raises(LlmCallHeldError):
                 claude_json("q2", _SCHEMA, cfg=cfg)
             waited.append(len(spawns))
-        return answer(cmd, **kw)
+        return answering(cmd, **kw)
     mocker.patch("fanops.llm.subprocess.run", side_effect=run)
     mocker.patch("fanops.llm._sleep")
     with pytest.raises(LlmRateLimitError):
@@ -623,14 +725,14 @@ def test_after_the_window_one_call_probes_while_the_others_wait(mocker, cfg):
     assert len(spawns) == before + 1 and waited == [before]          # ... alone: the caller that came meanwhile waited
     assert not breaker_file(cfg).exists()                            # ... and clears the breaker
     claude_json("q", _SCHEMA, cfg=cfg)
-    assert len(spawns) == before + 2                                 # every call reaches grok again
+    assert len(spawns) == before + 2                                 # every call reaches claude again
     assert outcomes(cfg, "llm") == ["rate_limit_tripped", "rate_limit_cleared"]
 
 
 def test_a_refused_probe_holds_every_call_for_another_window(mocker, cfg):
     from fanops.llm import LlmCallHeldError, LlmRateLimitError, breaker_hold
     spawns = []
-    mocker.patch("fanops.llm.subprocess.run", side_effect=grok(spawns, {"refuse": True}))
+    mocker.patch("fanops.llm.subprocess.run", side_effect=claude(spawns, {"refuse": True}))
     mocker.patch("fanops.llm._sleep")
     with pytest.raises(LlmRateLimitError):
         claude_json("q", _SCHEMA, cfg=cfg)
@@ -638,7 +740,7 @@ def test_a_refused_probe_holds_every_call_for_another_window(mocker, cfg):
     assert breaker_hold(cfg) is None
     with pytest.raises(LlmRateLimitError) as probe:
         claude_json("q", _SCHEMA, cfg=cfg)
-    assert not isinstance(probe.value, LlmCallHeldError) and len(spawns) == 2    # the probe reached grok, refused
+    assert not isinstance(probe.value, LlmCallHeldError) and len(spawns) == 2    # the probe reached claude, refused
     for _ in range(3):
         with pytest.raises(LlmCallHeldError):
             claude_json("q", _SCHEMA, cfg=cfg)
@@ -647,17 +749,17 @@ def test_a_refused_probe_holds_every_call_for_another_window(mocker, cfg):
 
 
 def test_any_other_answer_clears_the_breaker(mocker, cfg):
-    # Only a rate or quota refusal holds the breaker. A probe that grok answers with garbage shows it is serving
-    # again: the schema error stands, and the next call reaches grok.
+    # Only a rate or quota refusal holds the breaker. A probe that claude answers with garbage shows it is serving
+    # again: the schema error stands, and the next call reaches claude.
     from fanops.llm import LlmRateLimitError, LlmSchemaError
     spawns, state = [], {"refuse": True}
-    refusing = grok(spawns, state)
+    refusing = claude(spawns, state)
 
     def run(cmd, **kw):
         if state["refuse"]:
             return refusing(cmd, **kw)
         spawns.append(cmd)
-        return type("R", (), {"returncode": 0, "stdout": "not json at all", "stderr": ""})()
+        return _done("not json at all")
     mocker.patch("fanops.llm.subprocess.run", side_effect=run)
     mocker.patch("fanops.llm._sleep")
     with pytest.raises(LlmRateLimitError):
@@ -671,9 +773,9 @@ def test_any_other_answer_clears_the_breaker(mocker, cfg):
 
 
 def test_an_unreadable_breaker_record_holds_nothing(mocker, cfg):
-    # A hand-mangled record must not hold every LLM call for good: the next call probes and grok decides.
+    # A hand-mangled record must not hold every LLM call for good: the next call probes and claude decides.
     spawns = []
-    mocker.patch("fanops.llm.subprocess.run", side_effect=grok(spawns, {"refuse": False}))
+    mocker.patch("fanops.llm.subprocess.run", side_effect=claude(spawns, {"refuse": False}))
     breaker_file(cfg).parent.mkdir(parents=True, exist_ok=True)
     breaker_file(cfg).write_text("{not json")
     assert claude_json("q", _SCHEMA, cfg=cfg) == {"x": 1}
@@ -686,7 +788,7 @@ def test_every_call_path_waits_on_a_tripped_breaker(path, mocker, monkeypatch, c
     import fanops.llm as llm
     monkeypatch.setattr("fanops.responder.claude_json_meta", llm.claude_json_meta)
     spawns = []
-    mocker.patch("fanops.llm.subprocess.run", side_effect=grok(spawns, {"refuse": True}))
+    mocker.patch("fanops.llm.subprocess.run", side_effect=claude(spawns, {"refuse": True}))
     mocker.patch("fanops.llm._sleep")
     with pytest.raises(llm.LlmRateLimitError):
         claude_json("q", _SCHEMA, cfg=cfg)

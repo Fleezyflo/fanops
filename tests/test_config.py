@@ -39,37 +39,41 @@ def test_tuning_passes_clean_overrides_unchanged(tmp_path):
     assert t["offbrand_en"] == ["\\bpls\\b"] and t["lift_weights"] == {"saves": 5}
 
 def test_llm_model_per_gate_defaults(monkeypatch, tmp_path):
-    # Unset: every gate follows grok's own default model (None = no `-m`). The pinned grok-4.6 /
-    # grok-4.5 these resolved to were retired by the vendor and failed every call ("unknown model id").
+    # Unset: each gate passes its tier alias as `--model` (the moment gates opus, captions sonnet, an unknown
+    # gate the mechanical tier). claude resolves an alias to its current model, so no retired id is requested.
     monkeypatch.delenv("FANOPS_LLM_MODEL", raising=False)
     c = Config(root=tmp_path)
-    assert c.llm_model_for("moments") is None
-    assert c.llm_model_for("captions") is None
-    assert c.llm_model_for("unknown_kind") is None
+    assert [c.llm_model_for(k) for k in ("moments", "moment_hooks", "captions", "unknown_kind")] == [
+        "opus", "opus", "sonnet", "sonnet"]
 
-def test_llm_model_tiers_split_with_one_edit(monkeypatch, tmp_path):
-    # Both tiers stay wired per gate, so pinning one is one edit to _GROK_MODEL_ALIASES: the moment
-    # gates and a call naming no gate (tag nominator, relevance judge) take opus, captions take sonnet.
+def test_llm_model_without_a_gate_takes_the_strong_tier(monkeypatch):
+    # A call naming no gate (tag nominator, relevance judge) takes opus; a model the caller names wins.
     from fanops import config
     monkeypatch.delenv("FANOPS_LLM_MODEL", raising=False)
-    monkeypatch.setitem(config._GROK_MODEL_ALIASES, "opus", "grok-strong")
-    monkeypatch.setitem(config._GROK_MODEL_ALIASES, "sonnet", "grok-fast")
-    c = Config(root=tmp_path)
-    assert [c.llm_model_for(k) for k in ("moments", "moment_hooks", "captions")] == [
-        "grok-strong", "grok-strong", "grok-fast"]
-    assert config.resolve_grok_model() == "grok-strong"
+    assert config.resolve_llm_model() == "opus"
+    assert config.resolve_llm_model("sonnet") == "sonnet"
 
-def test_llm_model_global_override_forces_all_gates(monkeypatch, tmp_path):
-    # D1: leftover FANOPS_LLM_MODEL=claude-opus-4-x must not reach -m; each gate keeps its tier.
-    monkeypatch.setenv("FANOPS_LLM_MODEL", "claude-opus-4-x")
+@pytest.mark.parametrize("pin", ["opus", "sonnet", "haiku", "claude-opus-5-5"])
+def test_llm_model_claude_override_forces_all_gates(monkeypatch, tmp_path, pin):
+    # FANOPS_LLM_MODEL naming a Claude model (a tier alias or a claude- id) forces it on every gate.
+    monkeypatch.setenv("FANOPS_LLM_MODEL", pin)
     c = Config(root=tmp_path)
-    assert c.llm_model_for("moments") is None
-    assert c.llm_model_for("captions") is None
+    assert c.llm_model_for("moments") == pin and c.llm_model_for("captions") == pin
+
+@pytest.mark.parametrize("pin", ["grok-4.7", "auto", "gpt-5"])
+def test_llm_model_leftover_non_claude_override_is_ignored(monkeypatch, tmp_path, caplog, pin):
+    # Negative control (fails on 34481cb2, which passed a grok- pin as given): a pin naming no Claude model never
+    # reaches --model. Each gate keeps its tier, and the ignored pin is named in a warning.
+    monkeypatch.setenv("FANOPS_LLM_MODEL", pin)
+    c = Config(root=tmp_path)
+    with caplog.at_level(logging.WARNING):
+        assert c.llm_model_for("moments") == "opus" and c.llm_model_for("captions") == "sonnet"
+    assert any("FANOPS_LLM_MODEL" in r.getMessage() and pin in r.getMessage() for r in caplog.records)
 
 def test_llm_model_blank_override_falls_back_to_per_gate(monkeypatch, tmp_path):
     monkeypatch.setenv("FANOPS_LLM_MODEL", "   ")               # whitespace-only -> per-gate tiers
     c = Config(root=tmp_path)
-    assert c.llm_model_for("moments") is None and c.llm_model_for("captions") is None
+    assert c.llm_model_for("moments") == "opus" and c.llm_model_for("captions") == "sonnet"
 
 def test_hook_router_default_off(monkeypatch, tmp_path):
     # M2 structural-hooks router: opt-in, default OFF (observe-only annotation when on; non-regression)
@@ -155,53 +159,32 @@ def test_responder_llm_explicit(monkeypatch, tmp_path):
     assert Config(root=tmp_path).responder_mode == "llm"
 
 def test_llm_transport_defaults_claude_when_unset(monkeypatch, tmp_path):
-    # D1: unset FANOPS_LLM_TRANSPORT resolves to grok (the only transport).
+    # Unset FANOPS_LLM_TRANSPORT resolves to claude (the only transport).
     monkeypatch.delenv("FANOPS_LLM_TRANSPORT", raising=False)
     cfg = Config(root=tmp_path)
-    assert cfg.llm_transport == "grok" and cfg.llm_cli_binary == "grok"
+    assert cfg.llm_transport == "claude" and cfg.llm_cli_binary == "claude"
 
-def test_llm_transport_grok(monkeypatch, tmp_path):
-    monkeypatch.setenv("FANOPS_LLM_TRANSPORT", "grok")
-    cfg = Config(root=tmp_path)
-    assert cfg.llm_transport == "grok" and cfg.llm_cli_binary == "grok"
-
-def test_llm_transport_claude_env_is_ignored(monkeypatch, tmp_path, caplog):
-    # D1: leftover FANOPS_LLM_TRANSPORT=claude cannot select another CLI.
+def test_llm_transport_claude_is_quiet(monkeypatch, tmp_path, caplog):
     monkeypatch.setenv("FANOPS_LLM_TRANSPORT", "claude")
     with caplog.at_level(logging.WARNING):
         cfg = Config(root=tmp_path)
-        assert cfg.llm_transport == "grok" and cfg.llm_cli_binary == "grok"
-    assert any("FANOPS_LLM_TRANSPORT" in r.getMessage() for r in caplog.records)
+        assert cfg.llm_transport == "claude" and cfg.llm_cli_binary == "claude"
+    assert not any("FANOPS_LLM_TRANSPORT" in r.getMessage() for r in caplog.records)
 
-def test_llm_model_for_maps_aliases_when_transport_grok(monkeypatch, tmp_path):
-    monkeypatch.setenv("FANOPS_LLM_TRANSPORT", "grok")
-    monkeypatch.delenv("FANOPS_LLM_MODEL", raising=False)
-    c = Config(root=tmp_path)
-    assert c.llm_model_for("moments") is None
-    assert c.llm_model_for("moment_hooks") is None
-    assert c.llm_model_for("captions") is None
-
-def test_llm_model_for_grok_pin_passthrough(monkeypatch, tmp_path):
-    monkeypatch.setenv("FANOPS_LLM_TRANSPORT", "grok")
-    monkeypatch.setenv("FANOPS_LLM_MODEL", "grok-4.6")
-    c = Config(root=tmp_path)
-    assert c.llm_model_for("captions") == "grok-4.6"
-
-def test_llm_model_for_claude_unchanged(monkeypatch, tmp_path):
-    # D1: aliases always apply (transport is always grok).
-    monkeypatch.delenv("FANOPS_LLM_TRANSPORT", raising=False)
-    monkeypatch.delenv("FANOPS_LLM_MODEL", raising=False)
-    c = Config(root=tmp_path)
-    assert c.llm_model_for("moments") is None
-    assert c.llm_model_for("captions") is None
-
-def test_llm_transport_unknown_warns_and_falls_back(monkeypatch, tmp_path, caplog):
-    # D1: unknown leftover cannot select another CLI — resolve ignores it and returns grok.
-    monkeypatch.setenv("FANOPS_LLM_TRANSPORT", "openai")
+@pytest.mark.parametrize("leftover", ["grok", "cursor", "openai"])
+def test_llm_transport_leftover_warns_and_selects_nothing(monkeypatch, tmp_path, caplog, leftover):
+    # A leftover FANOPS_LLM_TRANSPORT (the live .env still holds cursor) cannot select another CLI.
+    monkeypatch.setenv("FANOPS_LLM_TRANSPORT", leftover)
     with caplog.at_level(logging.WARNING):
         cfg = Config(root=tmp_path)
-        assert cfg.llm_transport == "grok"
+        assert cfg.llm_transport == "claude" and cfg.llm_cli_binary == "claude"
     assert any("FANOPS_LLM_TRANSPORT" in r.getMessage() for r in caplog.records)
+
+def test_llm_model_for_ignores_a_leftover_transport(monkeypatch, tmp_path):
+    monkeypatch.setenv("FANOPS_LLM_TRANSPORT", "grok")
+    monkeypatch.delenv("FANOPS_LLM_MODEL", raising=False)
+    c = Config(root=tmp_path)
+    assert [c.llm_model_for(k) for k in ("moments", "moment_hooks", "captions")] == ["opus", "opus", "sonnet"]
 
 def test_is_live_backend_requires_backend_and_key(monkeypatch, tmp_path):
     # Stage-6 audit: the "live backend + key" guard gates the learning passes and reconcile at

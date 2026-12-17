@@ -123,7 +123,7 @@ def test_copytruncate_when_append_proven(tmp_path):
 def test_crash_loop_tail_survives_rotation_and_the_next_write_starts_the_file(tmp_path):
     cfg = _cfg(tmp_path)
     err = cfg.reports / "daemon.err"
-    refusal = b"preflight: refusing to run\n  - `grok` is not on PATH\n"
+    refusal = b"preflight: refusing to run\n  - `claude` is not on PATH\n"
     writer = os.open(err, os.O_WRONLY | os.O_CREAT | os.O_APPEND)   # how launchd holds StandardErrorPath
     try:
         os.write(writer, b"older output\n" * 64 + refusal)

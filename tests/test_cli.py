@@ -1,7 +1,7 @@
 import json
 import pytest
 from fanops.cli import main
-from tests.conftest import _GROK_MODELS_STDOUT, _REAL_GROK_MODELS   # bound at collection, before the autouse stub
+from tests.conftest import _REAL_CLAUDE_LOGIN_PROBLEM   # bound at collection, before the autouse stub
 
 def test_hashtags_cli_help_is_safari_sidecar(capsys):
     """Current hashtags help is instagrapi envelope — no Chrome/Safari harvest."""
@@ -295,20 +295,20 @@ def test_advance_exits_cleanly_on_auth_error(tmp_path, monkeypatch, mocker, caps
 
 
 # --- T1: startup preflight auth-check (the silent-zero-output guard) ------------------------
-# Catches the #1 cutover trap BEFORE a run does silent nothing. A missing `grok` binary is a
+# Catches the #1 cutover trap BEFORE a run does silent nothing. A missing `claude` binary is a
 # failing dep row (health_probes.dep_health_list), not a process-wide exit 2: LLM stages stop
-# on ToolchainMissingError, publish and reconcile still run. `grok models` failure (binary
-# present, not logged in) and a bad FANOPS_RESPONDER still exit 2. Poster creds are unchanged.
-# Tests patch shutil.which to control `grok` presence deterministically. The grok_models probe
-# is forced to fail (None) on the missing-binary cases so a login-probe refusal cannot hide behind
-# the autouse stub (which reports logged in).
+# on ToolchainMissingError, publish and reconcile still run. `claude` on PATH but not logged in on
+# the operator's Claude plan, and a bad FANOPS_RESPONDER, still exit 2. Poster creds are unchanged.
+# Tests patch shutil.which to control `claude` presence deterministically. The login probe is forced
+# to report a problem on the missing-binary cases, so a login refusal cannot hide behind the autouse
+# stub (which reports logged in): a missing binary must never reach the probe.
 
-def test_preflight_missing_grok_is_not_a_process_refusal(tmp_path, monkeypatch, mocker, capsys):
+def test_preflight_missing_claude_is_not_a_process_refusal(tmp_path, monkeypatch, mocker, capsys):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("FANOPS_RESPONDER", "llm")
     monkeypatch.delenv("BLOTATO_API_KEY", raising=False)     # isolate the assertion to the llm case
-    mocker.patch("shutil.which", return_value=None)          # the trap: llm responder, no `grok`
-    mocker.patch("fanops.llm.grok_models", return_value=None)
+    mocker.patch("shutil.which", return_value=None)          # the trap: llm responder, no `claude`
+    mocker.patch("fanops.llm.claude_login_problem", return_value="claude is not logged in")
     from fanops.config import Config
     from fanops.cli import _check_preflight
     from fanops.health_probes import dep_health_list
@@ -317,13 +317,12 @@ def test_preflight_missing_grok_is_not_a_process_refusal(tmp_path, monkeypatch, 
     assert _check_preflight(cfg) == 0
     err = capsys.readouterr().err
     assert "refusing to run" not in err and "Traceback" not in err
-    assert "claude" not in err.lower()
-    grok = next(d for d in dep_health_list(cfg) if d.name == "grok")
-    assert grok.ok is False and grok.severity is Severity.FAIL
-    assert grok.detail == "grok CLI not on PATH"
+    claude = next(d for d in dep_health_list(cfg) if d.name == "claude")
+    assert claude.ok is False and claude.severity is Severity.FAIL
+    assert claude.detail == "claude CLI not on PATH"
 
 
-def test_missing_grok_advance_still_publishes_and_reconciles(tmp_path, monkeypatch, mocker, capsys):
+def test_missing_claude_advance_still_publishes_and_reconciles(tmp_path, monkeypatch, mocker, capsys):
     # Wiring proof: advance still calls preflight (after _check_accounts), and a missing binary
     # does not return there. Publish and reconcile — the stages after the LLM gates — still run.
     monkeypatch.chdir(tmp_path)
@@ -332,9 +331,9 @@ def test_missing_grok_advance_still_publishes_and_reconciles(tmp_path, monkeypat
     import shutil
     real_which = shutil.which
     def _which(name, *a, **k):
-        return None if name == "grok" else real_which(name, *a, **k)
+        return None if name == "claude" else real_which(name, *a, **k)
     mocker.patch("shutil.which", side_effect=_which)
-    mocker.patch("fanops.llm.grok_models", return_value=None)
+    mocker.patch("fanops.llm.claude_login_problem", return_value="claude is not logged in")
     from fanops.config import Config
     import fanops.pipeline as pipeline
     cfg = Config(root=tmp_path); cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
@@ -365,85 +364,75 @@ def test_preflight_refuses_manual_responder(tmp_path, monkeypatch, capsys):
     assert "FANOPS_RESPONDER" in err and "Traceback" not in err
 
 
-def test_preflight_missing_grok_default_responder_is_not_a_process_refusal(tmp_path, monkeypatch, mocker, capsys):
+def test_preflight_missing_claude_default_responder_is_not_a_process_refusal(tmp_path, monkeypatch, mocker, capsys):
     # Empty/unset FANOPS_RESPONDER → llm. A missing CLI still does not refuse the process.
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("FANOPS_RESPONDER", raising=False)
     monkeypatch.delenv("BLOTATO_API_KEY", raising=False)
     mocker.patch("shutil.which", return_value=None)
-    mocker.patch("fanops.llm.grok_models", return_value=None)
+    mocker.patch("fanops.llm.claude_login_problem", return_value="claude is not logged in")
     from fanops.config import Config
     from fanops.cli import _check_preflight
     rc = _check_preflight(Config(root=tmp_path))
     assert rc == 0
     err = capsys.readouterr().err
     assert "refusing to run" not in err and "Traceback" not in err
-    assert "claude" not in err.lower()
 
 
 def test_preflight_passes_llm_when_claude_present_no_api_key(tmp_path, monkeypatch, mocker):
-    # Correctly-configured live cutover: FANOPS_RESPONDER=llm, `grok` ON PATH and logged in,
-    # NO ANTHROPIC_API_KEY, postiz + its key. Must pass — the gate does NOT require an API key.
+    # Correctly-configured live cutover: FANOPS_RESPONDER=llm, `claude` ON PATH and logged in on the
+    # Claude plan, NO ANTHROPIC_API_KEY, postiz + its key. Must pass — the gate never wants an API key.
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("FANOPS_RESPONDER", "llm")
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     monkeypatch.setenv("FANOPS_POSTER", "postiz")
     monkeypatch.setenv("POSTIZ_URL", "https://p.example.com"); monkeypatch.setenv("POSTIZ_API_KEY", "pk")
-    mocker.patch("shutil.which", return_value="/usr/local/bin/grok")
-    mocker.patch("fanops.llm.grok_models", return_value=[])
+    mocker.patch("shutil.which", return_value="/usr/local/bin/claude")
+    mocker.patch("fanops.llm.claude_login_problem", return_value=None)
     from fanops.config import Config
     from fanops.cli import _check_preflight
     assert _check_preflight(Config(root=tmp_path)) == 0
 
 
-def test_preflight_grok_absent_does_not_refuse(tmp_path, monkeypatch, mocker, capsys):
+def test_preflight_ignores_a_leftover_transport(tmp_path, monkeypatch, mocker, capsys):
+    # The live .env still holds FANOPS_LLM_TRANSPORT=cursor: it selects nothing, claude answers.
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("FANOPS_LLM_TRANSPORT", "grok")
+    monkeypatch.setenv("FANOPS_LLM_TRANSPORT", "cursor")
     mocker.patch("shutil.which", side_effect=lambda b: "/usr/local/bin/claude" if b == "claude" else None)
-    mocker.patch("fanops.llm.grok_models", return_value=None)
+    mocker.patch("fanops.llm.claude_login_problem", return_value=None)
     from fanops.config import Config
     from fanops.cli import _check_preflight
     assert _check_preflight(Config(root=tmp_path)) == 0
     err = capsys.readouterr().err
     assert "refusing to run" not in err and "Traceback" not in err
-    assert "moments/hooks stay on Claude" not in err
-    assert "set LLM transport to claude" not in err
-    assert "claude" not in err.lower()
 
 
-def test_preflight_grok_does_not_blanket_fail_vision(tmp_path, monkeypatch, mocker):
+def test_preflight_not_logged_in_is_exit_2(tmp_path, monkeypatch, mocker, capsys):
+    # Negative control (fails on 34481cb2, which asked grok): claude on PATH but logged out refuses the run.
+    from claude_fakes import auth_status
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("FANOPS_LLM_TRANSPORT", "grok")
-    mocker.patch("shutil.which", side_effect=lambda b: "/usr/local/bin/grok" if b == "grok" else None)
-    mocker.patch("fanops.llm.grok_models", return_value=[])
-    from fanops.config import Config
-    from fanops.cli import _check_preflight
-    assert _check_preflight(Config(root=tmp_path)) == 0
-
-
-def test_preflight_grok_models_fail_is_exit_2(tmp_path, monkeypatch, mocker, capsys):
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("FANOPS_LLM_TRANSPORT", "grok")
-    mocker.patch("shutil.which", side_effect=lambda b: "/usr/local/bin/grok" if b == "grok" else None)
-    mocker.patch("fanops.llm.grok_models", return_value=None)
+    mocker.patch("shutil.which", side_effect=lambda b: "/usr/local/bin/claude" if b == "claude" else None)
+    monkeypatch.setattr("fanops.llm.claude_login_problem", _REAL_CLAUDE_LOGIN_PROBLEM)
+    mocker.patch("fanops.llm.subprocess.run", side_effect=auth_status(loggedIn=False))
     from fanops.config import Config
     from fanops.cli import _check_preflight
     assert _check_preflight(Config(root=tmp_path)) == 2
-    assert "grok login" in capsys.readouterr().err
+    assert "claude auth login" in capsys.readouterr().err
 
 
-def test_preflight_refuses_an_unserved_model_and_run_makes_no_gate_call(tmp_path, monkeypatch, mocker, capsys):
-    # FANOPS_LLM_MODEL=grok-4.6 while grok serves only grok-4.7: every gate call would fail "unknown
-    # model id" and burn its attempts. The preflight refuses first, naming the unserved id and the
-    # served list, so the run never reaches a gate: the only grok call is the `models` probe.
+def test_preflight_refuses_a_login_that_bills_the_api_and_run_makes_no_gate_call(tmp_path, monkeypatch, mocker,
+                                                                                  capsys):
+    # Negative control (fails on 34481cb2): claude signed in with an API key would bill the Anthropic API, not
+    # the operator's Claude plan. The preflight refuses first, naming the method, so the run never reaches a
+    # gate: the only claude spawn is the free `auth status` probe.
     monkeypatch.setenv("FANOPS_ROOT", str(tmp_path))           # explicit root: no daemon-divergence refusal
-    monkeypatch.setenv("FANOPS_LLM_MODEL", "grok-4.6")
-    monkeypatch.setattr("fanops.llm.grok_models", _REAL_GROK_MODELS)
+    monkeypatch.setattr("fanops.llm.claude_login_problem", _REAL_CLAUDE_LOGIN_PROBLEM)
     argv = []
-    def grok(cmd, **kw):
+    def claude(cmd, **kw):
         argv.append(cmd)
-        return type("R", (), {"returncode": 0, "stdout": _GROK_MODELS_STDOUT, "stderr": ""})()
-    mocker.patch("fanops.llm.subprocess.run", side_effect=grok)
+        return type("R", (), {"returncode": 0, "stdout": json.dumps({"loggedIn": True, "authMethod": "api_key"}),
+                              "stderr": ""})()
+    mocker.patch("fanops.llm.subprocess.run", side_effect=claude)
     import fanops.cli_run as cli_run
     run_pass = mocker.patch.object(cli_run, "cmd_run_pass")
     from fanops.config import Config
@@ -452,16 +441,15 @@ def test_preflight_refuses_an_unserved_model_and_run_makes_no_gate_call(tmp_path
         {"accounts": [{"handle": "@x", "account_id": "1", "platforms": ["instagram"], "status": "active"}]}))
     assert main(["run"]) == 2
     err = capsys.readouterr().err
-    assert "grok-4.6" in err and "grok-4.7, grok-4.7-build-fast" in err
-    assert argv == [["grok", "--no-auto-update", "models"]]
+    assert "api_key" in err and "bills the Anthropic API" in err
+    assert argv == [["claude", "auth", "status", "--json"]]
     run_pass.assert_not_called()
 
 
-def test_preflight_passes_a_served_model(tmp_path, monkeypatch, mocker):
-    monkeypatch.setenv("FANOPS_LLM_MODEL", "grok-4.7")
-    monkeypatch.setattr("fanops.llm.grok_models", _REAL_GROK_MODELS)
-    class R: returncode = 0; stdout = _GROK_MODELS_STDOUT; stderr = ""
-    mocker.patch("fanops.llm.subprocess.run", return_value=R())
+def test_preflight_passes_a_claude_plan_login(tmp_path, monkeypatch, mocker):
+    from claude_fakes import auth_status
+    monkeypatch.setattr("fanops.llm.claude_login_problem", _REAL_CLAUDE_LOGIN_PROBLEM)
+    mocker.patch("fanops.llm.subprocess.run", side_effect=auth_status())
     from fanops.config import Config
     from fanops.cli import _check_preflight
     assert _check_preflight(Config(root=tmp_path)) == 0

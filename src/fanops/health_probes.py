@@ -79,7 +79,7 @@ def zernio_dep_health(cfg: Config) -> DepHealth:
 
 
 def llm_cli_dep_health(cfg: Config) -> DepHealth:
-    """The grok binary. Missing is a failure row: LLM stages stop, publish and reconcile do not."""
+    """The claude binary. Missing is a failure row: LLM stages stop, publish and reconcile do not."""
     import shutil
     name = cfg.llm_cli_binary
     if shutil.which(name) is None:
@@ -92,7 +92,7 @@ def dep_health_list(cfg: Config, *, postiz_probe=None) -> list[DepHealth]:
 
     Docker is the local Postiz stack's engine. No live Postiz-routed channel → skip it (a
     Zernio-only deployment must not FAIL doctor because Docker Desktop is stopped).
-    grok is always a row. A missing binary fails that row only — it does not refuse the process."""
+    claude is always a row. A missing binary fails that row only — it does not refuse the process."""
     from fanops import health as health_mod
     from fanops.health import _postiz_compose_dir
     if not _backend_is_postiz(cfg):

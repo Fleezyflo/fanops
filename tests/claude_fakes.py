@@ -1,0 +1,110 @@
+"""A claude that answers or refuses the way Claude Code 2.1.339 does under `--output-format stream-json`. No real
+claude ever runs.
+
+Shaped as measured on 2026-12-17 under the launchd-like env: an answered call streamed system/init, assistant,
+user, rate_limit_event, then result; the result carried `structured_output` and `modelUsage` keyed by the model
+that answered (`claude-sonnet-5-5` for `--model sonnet`); the rate_limit_event read status "allowed",
+rateLimitType "seven_day", overageStatus "rejected", isUsingOverage false. A refused call's event carries status
+"rejected", and the binary words that refusal "Usage limit reached"."""
+from __future__ import annotations
+import json
+import subprocess
+
+# `claude auth status --json` as measured from claude 2.1.339 logged in with claude.ai, its personal fields left out.
+AUTH_STATUS = {"loggedIn": True, "authMethod": "claude.ai", "apiProvider": "firstParty", "subscriptionType": "max"}
+
+INIT ={"type": "system", "subtype": "init", "tools": ["StructuredOutput"], "mcp_servers": [],
+        "apiKeySource": "none", "model": "claude-sonnet-5-5"}
+
+
+def rate_limit_event(status: str = "allowed", *, overage: bool = False) -> dict:
+    """claude's rate_limit_event as measured, with the plan's `status` and whether overage is in use."""
+    return {"type": "rate_limit_event", "rate_limit_info": {
+        "status": status, "resetsAt": 1766400000, "rateLimitType": "seven_day", "overageStatus": "rejected",
+        "overageDisabledReason": "org_level_disabled", "isUsingOverage": overage}}
+
+
+def result_line(obj: dict | None = None, *, model: str = "claude-sonnet-5-5", text: str | None = None,
+                is_error: bool = False, api_error_status: int | None = None) -> dict:
+    """The stream's last line. An answer carries `obj` as structured_output and the answering model as
+    modelUsage's first key; a failure carries is_error, its text as `result`, and maybe an api_error_status."""
+    line = {"type": "result", "subtype": "success", "is_error": is_error, "num_turns": 2,
+            "result": text if text is not None else json.dumps(obj), "modelUsage": {model: {"inputTokens": 3214}}}
+    if obj is not None:
+        line["structured_output"] = obj
+    if api_error_status is not None:
+        line["api_error_status"] = api_error_status
+    return line
+
+
+def stream(*events: dict) -> str:
+    """stream-json stdout: one JSON object per line."""
+    return "".join(json.dumps(ev) + "\n" for ev in events)
+
+
+def answer(obj: dict, *, model: str = "claude-sonnet-5-5", limit: dict | None = None) -> str:
+    """A whole answered call's stdout, its rate_limit_event `limit` (allowed when not given)."""
+    return stream(INIT, {"type": "assistant", "message": {"role": "assistant", "content": []}},
+                  limit or rate_limit_event(), result_line(obj, model=model))
+
+
+QUOTA_TEXT = "Usage limit reached"
+# The plan refused the call: a rejected rate_limit_event, then a failed result. claude exits 1.
+QUOTA_REFUSAL = stream(INIT, rate_limit_event("rejected"), result_line(text=QUOTA_TEXT, is_error=True))
+# A per-minute refusal: the API's 429 on the result line, no plan window rejected.
+RPM_REFUSAL = stream(INIT, result_line(text="API Error: 429 rate_limit_error: too many requests per minute",
+                                       is_error=True, api_error_status=429))
+
+
+def claude(spawns: list, state: dict, reply: dict | None = None):
+    """A `subprocess.run` for fanops.llm: refuses for quota while state["refuse"], else answers `reply`.
+    Every claude argv it is handed lands in `spawns`."""
+    def run(cmd, **_kw):
+        spawns.append(cmd)
+        if state["refuse"]:
+            return type("R", (), {"returncode": 1, "stdout": QUOTA_REFUSAL, "stderr": ""})()
+        return type("R", (), {"returncode": 0, "stdout": answer(reply or {"x": 1}), "stderr": ""})()
+    return run
+
+
+def auth_status(**status):
+    """A `subprocess.run` for fanops.llm: `claude auth status --json` reports AUTH_STATUS updated by `status`, and
+    anything else runs for real. Build it before patching: it holds the real subprocess.run."""
+    real = subprocess.run
+
+    def run(cmd, *a, **kw):
+        if list(cmd[:3]) == ["claude", "auth", "status"]:
+            return type("R", (), {"returncode": 0, "stdout": json.dumps({**AUTH_STATUS, **status}), "stderr": ""})()
+        return real(cmd, *a, **kw)
+    return run
+
+
+def garbage(spawns: list):
+    """A `subprocess.run` for fanops.llm whose claude exits 0 with output that is not stream-json, so every call is
+    an LlmSchemaError: a failure of the gate's own, not a rate limit. Every claude argv lands in `spawns`."""
+    def run(cmd, **_kw):
+        spawns.append(cmd)
+        return type("R", (), {"returncode": 0, "stdout": "not json at all", "stderr": ""})()
+    return run
+
+
+def breaker_file(cfg):
+    """Where the rate-limit breaker persists: the root's 00_control/."""
+    return cfg.control / "llm_breaker.json"
+
+
+def expire(cfg) -> None:
+    """Run the breaker's window out: its record's `until` moves into the past. No record: nothing to run out."""
+    p = breaker_file(cfg)
+    if p.exists():
+        rec = json.loads(p.read_text())
+        rec["until"] = "2000-01-01T00:00:00Z"
+        p.write_text(json.dumps(rec))
+
+
+def outcomes(cfg, stage: str) -> list[str]:
+    """The run.log outcomes `stage` logged, in order."""
+    if not cfg.log_path.exists():
+        return []
+    rows = [json.loads(line) for line in cfg.log_path.read_text().splitlines() if line.strip()]
+    return [r["outcome"] for r in rows if r.get("stage") == stage]

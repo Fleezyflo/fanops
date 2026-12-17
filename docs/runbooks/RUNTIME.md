@@ -42,9 +42,9 @@ Environment variables (read at runtime from `.env`, see `src/fanops/config.py`):
 | `POSTIZ_URL` | URL | Base URL of your Postiz instance (required when any channel routes to `postiz`). |
 | `POSTIZ_API_KEY` | string | Postiz public API key (`x-api-key`). Required when any channel routes to `postiz`. |
 | `ZERNIO_API_KEY` | string | Zernio API key. Required when any channel routes to `zernio` (TikTok). |
-| `FANOPS_RESPONDER` | `llm` (only) | Gates are answered ONLY by the LLM responder (grok CLI on the operator's `grok login` session file — NO API key, **do not set `XAI_API_KEY`**). Leave unset (resolves to `llm`) or set `llm`; **any other value is a hard refuse** (`doctor`/`advance`/`run` exit non-zero). `advance`/`run` also **hard-fail (exit 2) unless `grok` is on PATH** and `grok models` succeeds. Claude CLI is not required. |
-| `FANOPS_LLM_TRANSPORT` | ignored | Vestigial, ignored; grok is the only CLI. Leftover values do not select another binary. All three gates (hooks, captions, moments) are answered by `grok`. Captions use `grok --prompt-file`; vision uses `--prompt-json` ACP image blocks with inline base64 `data`. **Do not set `XAI_API_KEY`** in FanOps `.env`/cron/launchd — the child env **pops** `XAI_API_KEY` and `GROK_CODE_XAI_API_KEY` (`grok login` session file). Missing `grok` or failed `grok models` → exit 2. Claude CLI is not required. |
-| `grok` (CLI, logged in) | — | Required. Grok is the only gate binary. `grok login` session file — **no `XAI_API_KEY`**, **no `ANTHROPIC_API_KEY`**. `grok` absent ⇒ `advance`/`run` exit 2 (the silent-zero-output guard). Claude CLI is not required. Historical `--bare` forced Anthropic API-key auth; that key stays unset because Grok does not use it. |
+| `FANOPS_RESPONDER` | `llm` (only) | Gates are answered ONLY by the LLM responder (`claude -p` on the operator's Claude plan login — NO API key). Leave unset (resolves to `llm`) or set `llm`; **any other value is a hard refuse** (`doctor`/`advance`/`run` exit non-zero). `advance`/`run` also **hard-fail (exit 2) when `claude` is on PATH but not logged in on the Claude plan** (`claude auth status`). |
+| `FANOPS_LLM_TRANSPORT` | ignored | Vestigial, ignored; `claude` is the only CLI. Leftover values do not select another binary. All three gates (hooks, captions, moments), the tag nominator and the relevance judge are answered by `claude -p --safe-mode`, stream-json in and out: the prompt, and any frames as inline base64 image blocks, ride stdin. The child env **pops** `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and `ANTHROPIC_BASE_URL`, so billing stays on the Claude plan. |
+| `claude` (CLI, logged in) | — | Required. Claude Code is the only gate binary, logged in with the operator's Claude account (`claude auth login`) — **no `ANTHROPIC_API_KEY`**. Never `--bare`: it reads only an API key, never that login. `claude` absent ⇒ a failing dependency row (LLM stages stop; publish and reconcile still run); logged out, or signed in a way that bills the Anthropic API ⇒ `advance`/`run` exit 2. |
 | `FANOPS_ARTIST_NAME` | string (optional) | Artist **display name** used as the YouTube title fallback when a post has no explicit title (audit h). Default `"Moh Flow"` (unchanged). Distinct from the `@mohflow` caption mention (`tagging.ARTIST_HANDLE`). |
 | `FANOPS_BURN_SUBS` | `1`/`true`/… (default **ON**) \| `0`/`false`/`no`/`off` | **Legacy** transcript-caption toggle — **ignored at render since PR 994** (hook-only overlay). Render always burns the retention hook (`Moment.hook`) when present; transcript captions are never layered. Kept for settings/doctor registration parity only. See `docs/CONFIG.md`. |
 | `FANOPS_SUBTITLE_FONT` | string (optional) | Font face for the `.ass` subtitles. Default `"Arial Unicode MS"` — an Arabic-capable face so RTL captions render. Override if the host lacks that font or you prefer another Unicode/Arabic typeface. |
@@ -88,20 +88,15 @@ autonomous run — it logs a warning and falls back to all defaults.
 `fanops advance` and `fanops run` call `_check_preflight(cfg)` (`src/fanops/cli.py`) **before**
 doing any work, right after `_check_accounts`. It **refuses to run (exit 2, one-line message to
 stderr, no traceback)** for the env mismatches that would otherwise make the pipeline do
-credentialless *nothing* — the #1 cutover trap (not only two: LLM-CLI PATH/login, Postiz, Zernio,
-and grok `models`). Preflight requires `grok` on PATH and a passing `grok models` probe
-(`cfg.llm_cli_binary` is always `grok`; leftover `FANOPS_LLM_TRANSPORT` values are ignored):
+credentialless *nothing* — the #1 cutover trap (LLM-CLI login, Postiz, Zernio). When `claude`
+(`cfg.llm_cli_binary`; leftover `FANOPS_LLM_TRANSPORT` values are ignored) is on PATH, preflight
+requires its login probe, `claude auth status --json` (no tokens spent), to pass:
 
-- **`grok` is not on PATH (or `grok models` fails)** — grok is the only transport. The responder
-  shells the grok CLI (`grok login` session file; **no `XAI_API_KEY`** in FanOps `.env`/cron/launchd).
-  With no `grok` binary it would fail every gate, clear nothing, and publish nothing **without crashing**
-  (the preflight hard-blocks the binary-absent case; a logged-out `grok` fails `grok models` and also
-  exits 2). Claude CLI is not required. Vision is `--prompt-json` ACP image with inline base64 `data`
-  (not a blanket refuse at preflight).
-- **`FANOPS_LLM_MODEL` names a model `grok models` does not list** — every LLM call would fail with
-  `unknown model id`, and each gate would burn its attempts (a `moments` gate then flips its source
-  to `error`). The refusal names the unserved id and the served list. Leave `FANOPS_LLM_MODEL` unset:
-  then no call passes `-m`, and grok's own default model answers.
+- **`claude` is on PATH but not logged in on the Claude plan** — the probe fails, reports `loggedIn`
+  false, or names an auth method other than `claude.ai` (one that bills the Anthropic API). Every gate
+  would fail and burn its attempts (a `moments` gate then flips its source to `error`). Run
+  `claude auth login` with your Claude account. A missing `claude` binary is not this refusal: it is a
+  failing dependency row — LLM stages stop, publish and reconcile still run.
 - **`FANOPS_POSTER=postiz` but `POSTIZ_URL` / `POSTIZ_API_KEY` unset** — publishing would fail auth.
 - **Any channel routed to `zernio` but `ZERNIO_API_KEY` unset** — TikTok publish would fail auth.
 
@@ -149,7 +144,7 @@ fanops advance                  # now the normal pipeline clips/captions/schedul
 
 ## Daily loop (hand-answering gates)
 
-Gates are answered ONLY by the LLM (`fanops respond`/`run` shell `grok`), but you can still
+Gates are answered ONLY by the LLM (`fanops respond`/`run` shell `claude`), but you can still
 review and hand-answer them in the Studio Gates tab — or, at the file layer, by writing the
 `*.response.json` files yourself. This section describes that human-in-the-loop cadence.
 
@@ -162,7 +157,7 @@ review and hand-answer them in the Studio Gates tab — or, at the file layer, b
    correlates — see `agentstep.py`.) The creative instructions you are answering *to*
    live in `context.md` and are injected into each request as `guidance`.
    - Or run **`fanops respond`** to answer them automatically with the LLM responder
-     (`grok`, using your `grok login` session — this is the default answer path).
+     (`claude`, on your Claude plan login — this is the default answer path).
 3. **`fanops advance`** again — ingests the moment decisions, renders the per-aspect
    clips, and opens the **caption** requests. Answer those the same way (or `respond`),
    then `advance` once more to crosspost and publish what is due.
@@ -193,8 +188,9 @@ fanops run [--base-time T]
 
 `run` drives the gates with the LLM responder and advances until the pipeline is
 **stable** (no pending moments **and** no pending captions), up to **10 iterations**. Gates
-are answered ONLY by the LLM, so unattended operation just needs `grok` on `PATH` and
-authenticated (`grok login` — see below); the preflight hard-fails (exit 2) if it is missing.
+are answered ONLY by the LLM, so unattended operation just needs `claude` on `PATH` and
+logged in on your Claude plan (`claude auth login` — see below); the preflight hard-fails (exit 2) if it
+is not logged in.
 
 **The learning loop closes inside `run` (E1).** After the respond→advance loop converges,
 `run` runs one `track`+`adjust` pass — `pull_metrics → classify_outcomes → amplify → retire`
@@ -232,10 +228,10 @@ two `\theartbeat\t` lines in `run.log` and pages if (a) the latest `heartbeat` t
 prior one or is older than the cron interval (cron dead), (b) `published_in_run == 0` for the
 last N lines (stuck pipeline), or (c) `last_published_age_hours` exceeds a threshold.
 
-**Catching a silently-unauthed responder.** Because the responder shells `grok` using
-the host's `grok login` session file (see *the autonomous LLM
-responder* below) — a responder that is **running but logged out** (`grok login` was never run
-on the host) fails every gate with "Not logged in", clears nothing, and publishes nothing, **without
+**Catching a silently-unauthed responder.** Because the responder shells `claude` using
+the host's Claude login (see *the autonomous LLM
+responder* below) — a responder that is **running but logged out** (the login expired, or
+`claude auth login` was never run on the host) fails every gate with "Not logged in", clears nothing, and publishes nothing, **without
 crashing** (each gate is quarantined and logged). The dead-man's-switch is how you catch this failure:
 `published_in_run` stays **0 forever** *and* the digest's **"Pending agent gates"** section keeps
 naming the same unanswered gates. The heartbeat proves the cron is alive; the zero delta + the
@@ -277,7 +273,7 @@ Each `advance()` pass runs inside a **run lease** when invoked as a top-level dr
 not re-acquire. Recovery verbs (`retry-source`, `resolve`, …) use only the **ledger lock** — a mid-run
 commit can still surface `LockBusyError`; retry the mutate, not the run.
 
-The slow grok responder call runs **outside** the ledger flock (by design) but **inside** the
+The slow claude responder call runs **outside** the ledger flock (by design) but **inside** the
 run lease when a driver holds it — the `request_id` TOCTOU guard in `responder.py` detects a mid-call
 re-seed but cannot repair it; the run lease is the cross-driver prevention it always lacked.
 
@@ -505,30 +501,37 @@ analyzed posts and acts on the tails (`src/fanops/adjust.py`):
 The system answers its own gates autonomously with a model — no human in the loop. Set
 `FANOPS_RESPONDER=llm`. The responder (`src/fanops/responder.py::LlmResponder`) reads each
 pending request, calls the model, validates the output against the gate's schema, and writes
-the response file. **`get_responder(cfg)` returns a working responder out of the box** — grok
+the response file. **`get_responder(cfg)` returns a working responder out of the box** — `claude`
 is the only CLI; there is no stub to fill.
 
-**Transport — grok CLI, not an SDK.** The default model (`_default_claude_model`) shells grok
-via `src/fanops/llm.py::claude_json` → `_grok_json_meta`. Captions use `grok --prompt-file`;
-vision uses `--prompt-json` ACP image blocks with inline base64 `data`. `--json-schema` is the
-native structured path; `--tools ""` keeps the call a pure generator. Chosen over an SDK to keep
+**Transport — the Claude Code CLI, not an SDK.** The default model (`_default_claude_model`) shells
+`claude -p` via `src/fanops/llm.py::claude_json` → `_claude_json_meta`: one invocation for every call,
+`--safe-mode --input-format stream-json --output-format stream-json --verbose --json-schema <schema>
+--tools "" --no-session-persistence --model <tier>`, from a fresh temp dir. stdin carries one user
+message: the frames as inline base64 image blocks, then the prompt. `--json-schema` is the structured
+path (`structured_output` on the result line); `--tools ""` keeps the call a pure generator;
+`--safe-mode` loads no CLAUDE.md, hooks, skills, plugins or MCP servers. Each call asks for a tier alias
+that claude resolves to its current model — `opus` for the moment gates, the tag nominator and the
+relevance judge, `sonnet` for captions — unless `FANOPS_LLM_MODEL` names one Claude model for every
+call. Chosen over an SDK to keep
 one toolchain (no second SDK dependency) and fit the codebase's shell-a-binary idiom (like
 ffmpeg/whisper). The prompt is built from a **committed template**
 (`src/fanops/prompts.py::moment_prompt` / `caption_prompt`) and paired with the gate's exact
 pydantic JSON schema, so most "LLM returned malformed JSON" risk collapses into
 `structured_output`.
 
-**Requirement — `grok` on `PATH` AND logged in (`grok login` session file; load-bearing).**
-**Do not set `XAI_API_KEY`** — `_grok_env` pops `XAI_API_KEY` and `GROK_CODE_XAI_API_KEY` so a
-leftover key cannot override the session file. Claude CLI is not required. Historical `--bare`
-was a Claude-subscription choice: under `--bare`, Anthropic auth is STRICTLY
-`ANTHROPIC_API_KEY` and OAuth/keychain are NEVER read. That key stays unset because Grok does
-not use it. Cron/launchd inherit the user's grok session file. Failure modes, both
-**quarantined per request** (not a crash): if `grok` is absent, `claude_json` raises
-`ToolchainMissingError` (and the preflight hard-blocks the run); if `grok` is present but logged
-OUT, `grok models` / the gate call fail → the gate logs `error` and stays pending (so a
-logged-out host yields **zero autonomous content**, silently but loggedly — check `run.log` for
-repeated `responder … error … Not logged in`, and run `grok login`).
+**Requirement — `claude` on `PATH` AND logged in on the operator's Claude plan (load-bearing).**
+The login is the operator's Claude account (`claude auth login`), never an API key. Never `--bare`:
+under `--bare`, Anthropic auth is STRICTLY `ANTHROPIC_API_KEY` and OAuth/keychain are NEVER read.
+`_claude_env` pops `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and `ANTHROPIC_BASE_URL` from the
+child env, so a leftover key or proxy cannot move billing to the Anthropic API, and drops an enclosing
+Claude Code session's `CLAUDECODE` / `CLAUDE_CODE_*` wiring (`CLAUDE_CODE_OAUTH_TOKEN`, a plan login,
+stays). Cron/launchd read the user's login. Failure modes, both **quarantined per request** (not a
+crash): if `claude` is absent, `claude_json` raises `ToolchainMissingError` (a failing dependency row;
+LLM stages stop); if `claude` is present but logged OUT, the preflight refuses `run`/`advance`, and a
+call that still runs fails as `LlmToolchainError` — a gate logs `toolchain_error` and burns an attempt
+(so a logged-out host yields **zero autonomous content** — check `run.log` for repeated
+`Not logged in`, and run `claude auth login`).
 
 **Per-request quarantine (audit H2 / N1).** `answer_pending` isolates each gate: one bad
 request logs and leaves *that* gate pending, and never halts the others (mirrors `advance()`'s
@@ -545,13 +548,17 @@ discards every account's `moments` gate of that source, so no further `moments` 
 source; it waits for `retry-source`. A `moment_hooks` or `captions` gate at the ceiling writes an empty
 answer instead (fail-open).
 
-**Rate and quota refusals — one breaker for every LLM call.** A grok refusal for rate or quota (HTTP
-429; the free tier's `usage limit` included) is never the gate's or the video's fault: it burns no
-attempt, logs no `research_fail`, and records nothing against the source. The first refusal trips the
-breaker in `00_control/llm_breaker.json` — a quota refusal at once (a 24-hour quota outlasts any in-call
-wait), a per-minute 429 after the in-call backoff. Until the window (`llm._BREAKER_COOLDOWN`) runs
-out, every LLM call — the three gates, the tag nominator, the relevance judge, Studio Regenerate, in
-any process — raises `LlmCallHeldError` without spawning grok. Then one call probes: a refusal holds
+**Rate and quota refusals — one breaker for every LLM call.** A claude refusal for rate or quota is
+never the gate's or the video's fault: it burns no attempt, logs no `research_fail`, and records nothing
+against the source. Quota is the plan's usage limit — a `rate_limit_event` with status `rejected` on
+claude's stream, or its `usage limit` / `limit reached` wording on a failed call — and any use of paid
+overage (`isUsingOverage`), which is never spent silently. A call that times out while claude waits out a
+usage limit is quota, not a timeout. The first refusal trips the breaker in `00_control/llm_breaker.json`
+— a quota refusal at once (the plan's limit resets in hours, outlasting any in-call wait), a per-minute
+refusal (`api_error_status` 429/503/529, or rate wording on a failed exit) after the in-call backoff.
+Until the window (`llm._BREAKER_COOLDOWN`) runs out, every LLM call — the three gates, the tag nominator,
+the relevance judge, Studio Regenerate, in any process — raises `LlmCallHeldError` without spawning
+claude. Then one call probes: a refusal holds
 every call for another window; any other answer clears it. `run.log` gets one `llm rate_limit_tripped`
 line per trip and one `llm rate_limit_cleared`, never a line per held call, and `fanops doctor` shows
 the hold (WARN) until it clears.
@@ -582,7 +589,7 @@ forge instructions.
 
 **To use a different model** (e.g. for tests or an alternate backend): inject a callable —
 `LlmResponder(cfg, model=my_callable)`, where `my_callable(kind, payload) -> dict`. The default
-grok path is used only when no model is injected.
+claude path is used only when no model is injected.
 
 ---
 
@@ -652,10 +659,10 @@ design goal is **honest surfacing** (a loud doctor check / logged breadcrumb), N
 |---|---|---|
 | **Half-live / one-valid-channel** (banner says LIVE, every publish halts in `queued`) | doctor check *"live route exists (FANOPS_LIVE=1 actually publishes)"* (`is_live and not live_route_exists`); a route-read hiccup logs a `half_live_error` breadcrumb rather than a silent pass. | Route a channel to a provider with creds in Go-Live, or `fanops` back to dryrun. |
 | **`FANOPS_ROOT` shell vs daemon plist divergence** (CLI roots at cwd, daemon pinned elsewhere → two ledgers) | `daemon.root_divergence` → `ERROR` + exit 2 on every verb except `fanops daemon status` (which prints both roots). See `docs/CONFIG.md` (Bootstrap). | Export `FANOPS_ROOT` (or `cd` to the workspace) so shell and daemon share one ledger. |
-| **Credentials soft-stall** (creds present but dead/logged-out → keeps running, ships/verifies nothing, no crash) | doctor checks *"`grok` on PATH"* (logged-in responder), Postiz/Zernio reach; at runtime the heartbeat's `published_in_run == 0` across N runs + the digest's **Pending agent gates** list. | Re-auth the named surface (`grok login`, fix the key) — grep `run.log` for repeated `Not logged in`. |
+| **Credentials soft-stall** (creds present but dead/logged-out → keeps running, ships/verifies nothing, no crash) | doctor checks *"`claude` on PATH"* (logged-in responder), Postiz/Zernio reach; at runtime the heartbeat's `published_in_run == 0` across N runs + the digest's **Pending agent gates** list. | Re-auth the named surface (`claude auth login`, fix the key) — grep `run.log` for repeated `Not logged in`. |
 | **Postiz nginx-green / Node crash-loop** (docker health-check passes while the Node backend crash-loops) | doctor check *"Postiz backend reachable (real /integrations probe, not the nginx health-check)"* (`postiz_doctor_check`, probes PAST nginx). | Restart / rebuild the Postiz stack; see `docs/POSTIZ_OPS.md`. |
 | **Daemon stale heartbeat** (pump dead/stopped → approved posts silently never send) | doctor check *"publish daemon alive + queue draining (heartbeat + past-due backlog)"* (`_daemon_liveness_check`; FAIL-CLOSED when the heartbeat is absent or older than 3× the tick, or queued posts are past-due). | Restart the pump (`fanops daemon install` / `fanops daemon status`). |
-| **Responder pending-forever** (gates never clear → pipeline alive but stuck) | the digest's **`## Pending agent gates (responder has not cleared)`** section (same gate re-named across runs) + the heartbeat zero-delta; doctor's *"FANOPS_RESPONDER valid"* + LLM-CLI-on-PATH checks catch the misconfig up front. | Fix the login, not the scheduler: `grok login`, correct `FANOPS_RESPONDER`, then re-run. |
+| **Responder pending-forever** (gates never clear → pipeline alive but stuck) | the digest's **`## Pending agent gates (responder has not cleared)`** section (same gate re-named across runs) + the heartbeat zero-delta; doctor's *"FANOPS_RESPONDER valid"* + LLM-CLI-on-PATH checks catch the misconfig up front. | Fix the login, not the scheduler: `claude auth login`, correct `FANOPS_RESPONDER`, then re-run. |
 
 **Explicitly OUT OF SCOPE (do not build):** daemon self-heal of IG/Meta credentials, and any
 auto-remediation that ships or promotes content to clear a wedge. Wedges are surfaced for a
@@ -689,20 +696,19 @@ cp .env.example .env
 # FANOPS_POSTER=postiz   # legacy hint; per-channel backends are set in Go-Live
 ```
 
-**5. Ensure `grok` is logged in on the host** *(required for the autonomous LLM responder)* —
-   the responder shells the grok CLI, so it uses your **`grok login` session file** — **no API
-   key needed**. **Do not set `XAI_API_KEY`**. Claude CLI is not required. Historical `--bare`
-   ignored OAuth/keychain and would have forced an `ANTHROPIC_API_KEY`; that key stays unset
-   because Grok does not use it. Just log in once:
+**5. Ensure `claude` is logged in on the host** *(required for the autonomous LLM responder)* —
+   the responder shells Claude Code (`claude -p`), so it uses your **Claude account login** (your
+   Claude plan) — **no API key needed**. Do not set `ANTHROPIC_API_KEY`: the responder pops it from
+   the child env, and never uses `--bare` (which would read only that key). Just log in once:
 
 ```bash
-grok login                                # one-time: authenticate the grok session on this host
+claude auth login                         # one-time: sign in with your Claude account on this host
 # FANOPS_RESPONDER defaults to llm — no need to set it; gates are always answered by the LLM
-grok --no-auto-update models              # smoke: confirms the logged-in session (no API key)
+claude auth status                        # smoke: authMethod claude.ai = your Claude plan (no tokens spent)
 ```
-   NOTE: cron/launchd runs as your user and inherits the same grok session file, so a `grok
-   login` done once in your shell is available to the scheduled `fanops run`. No `XAI_API_KEY`
-   or `ANTHROPIC_API_KEY` export is required.
+   NOTE: cron/launchd runs as your user and reads the same login, so a `claude auth login` done
+   once in your shell is available to the scheduled `fanops run`. No `ANTHROPIC_API_KEY` export is
+   required.
    ──────────────────────────────────────────────────────────────────────────────
    *Everything below is already built — these are verification + scheduling steps.*
 
@@ -728,9 +734,9 @@ fanops run    # dryrun default — schedules payloads, posts nothing
 ```cron
 */30 * * * * export FANOPS_ROOT=$HOME/FanOps && cd "$FANOPS_ROOT" && /path/to/.venv/bin/fanops run >> run.out 2>&1
 ```
-   (No `XAI_API_KEY` or `ANTHROPIC_API_KEY` in the cron line — the responder uses the host's
-   `grok login` session file. The cron job runs as your user and inherits that session, so the
-   one-time `grok login` from step 5 covers it.)
+   (No `ANTHROPIC_API_KEY` in the cron line — the responder uses the host's Claude login. The cron
+   job runs as your user and reads that login, so the one-time `claude auth login` from step 5
+   covers it.)
    Then point an **external monitor** at the heartbeat (see *Heartbeat / dead-man's-switch*
    above): page if the `heartbeat` ts stops advancing (cron is dead), or if
    **`published_in_run == 0` for N consecutive runs** (the pipeline is alive but stuck — most

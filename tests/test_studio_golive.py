@@ -955,7 +955,7 @@ def test_golive_status_carries_responder_and_daemon(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path); monkeypatch.setenv("FANOPS_RESPONDER", "llm")
     st = views.golive_status(cfg)
     assert st.responder_mode == "llm"
-    assert st.llm_transport == "grok" and st.llm_cli_binary == "grok"
+    assert st.llm_transport == "claude" and st.llm_cli_binary == "claude"
     assert st.daemon is None or isinstance(st.daemon, dict)        # dict on darwin, None off-darwin — never raises
 
 def test_golive_has_no_transport_switch(tmp_path, monkeypatch):
@@ -970,8 +970,9 @@ def test_golive_has_no_transport_switch(tmp_path, monkeypatch):
     assert 'name="transport"' not in html
     assert "captions only; moments/hooks stay on Claude" not in html
     assert "Hands-off processing" in html and "LLM transport" in html
-    assert "gates are answered by <code>grok</code>" in html
-    assert "Each tick invokes <code>grok</code> to answer pending gates." in html
+    assert "gates are answered by <code>claude</code>" in html
+    assert "Each tick invokes <code>claude</code> to answer pending gates." in html
+    assert "grok" not in html
 
 def test_golive_panel_shows_hands_off_section(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)

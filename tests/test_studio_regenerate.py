@@ -214,13 +214,13 @@ def test_regenerate_vets_from_persona_aligned_store_not_global(tmp_path):
 
 def test_regenerate_waits_on_a_tripped_breaker(tmp_path, mocker):
     """Regenerate's default model goes through the gates' door: under a tripped rate-limit breaker it spawns
-    no grok, says why, and keeps the caption. Fails on 00b2777c: the click reached grok whatever its quota."""
+    no claude, says why, and keeps the caption. Fails on 00b2777c: the click reached the LLM whatever its quota."""
     import pytest
     from fanops.llm import LlmRateLimitError, claude_json
-    from grok_fakes import grok
+    from claude_fakes import claude
     cfg = Config(root=tmp_path); _seed(cfg, caption="KEEP")
     spawns = []
-    mocker.patch("fanops.llm.subprocess.run", side_effect=grok(spawns, {"refuse": True}))
+    mocker.patch("fanops.llm.subprocess.run", side_effect=claude(spawns, {"refuse": True}))
     mocker.patch("fanops.llm._sleep")
     with pytest.raises(LlmRateLimitError):
         claude_json("q", {"type": "object"}, cfg=cfg)

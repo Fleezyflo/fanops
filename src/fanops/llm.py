@@ -1,19 +1,23 @@
 # src/fanops/llm.py
-"""Wire an LLM via the Grok CLI (`grok --prompt-file` / `--prompt-json`), not an SDK.
+"""Wire an LLM via the Claude Code CLI in headless print mode (`claude -p`), not an SDK.
 
-Captions use `--prompt-file`; vision uses `--prompt-json` with inline base64 ACP image blocks.
-`--json-schema` is the native structured path; a CLI that rejects the flag gets one prompt-side
-schema retry. `--tools ""` keeps the call a pure generator.
+Every call, text or vision, is one invocation from a fresh temp dir: `claude -p --safe-mode --input-format
+stream-json --output-format stream-json --verbose --json-schema <schema> --tools "" --no-session-persistence
+--model <m>`. stdin carries ONE stream-json user message: the frames as base64 image blocks, then the prompt.
+`--json-schema` is the structured path (the result line's `structured_output`); a CLI that rejects the flag
+gets one prompt-side schema retry. `--tools ""` keeps the call a pure generator, and `--safe-mode` loads no
+CLAUDE.md, hooks, skills, plugins or MCP servers.
 
-AUTH: `ANTHROPIC_API_KEY` stays unset — Grok uses the operator's `grok login` session, and
-`_grok_env` pops `XAI_API_KEY` / `GROK_CODE_XAI_API_KEY` so a leftover key cannot override it.
-Historical `--bare` was a Claude-subscription choice; we still do not provision an Anthropic API key.
+AUTH: the operator's `claude` login on their Claude plan (OAuth), never an API key. `--bare` cannot be used:
+it reads only ANTHROPIC_API_KEY or an apiKeyHelper, never OAuth. `_claude_env` pops ANTHROPIC_API_KEY,
+ANTHROPIC_AUTH_TOKEN and ANTHROPIC_BASE_URL so billing never moves to the API or a proxy. The run preflight
+and doctor refuse when `claude_login_problem` names one.
 
-RATE LIMITS: a rate or quota refusal raises LlmRateLimitError (a quota refusal on the first response, a
-per-minute one after the in-call backoff) and trips ONE breaker, 00_control/llm_breaker.json. Until it runs
-out, every call raises LlmCallHeldError without spawning grok; then one call probes. `claude_json_meta` is
-the only door, so every gate, the tag nominator, the relevance judge and Studio Regenerate wait on the same
-breaker, across processes and ticks.
+RATE LIMITS: a rate or quota refusal raises LlmRateLimitError (a quota refusal, or any use of paid overage,
+on the first response; a per-minute one after the in-call backoff) and trips ONE breaker,
+00_control/llm_breaker.json. Until it runs out, every call raises LlmCallHeldError without spawning claude;
+then one call probes. `claude_json_meta` is the only door, so every gate, the tag nominator, the relevance
+judge and Studio Regenerate wait on the same breaker, across processes and ticks.
 """
 from __future__ import annotations
 import base64, errno, json, logging, os, random, subprocess, tempfile, time
@@ -62,16 +66,17 @@ def _salvage_json(raw: str, schema: dict) -> dict | None:
             f"salvaged object missing schema required keys: {', '.join(missing)}")
     return salvaged
 
-_GROK_SUPPORTS_VISION = True  # measured: inline b64 ACP image, 64x64 crimson → color=red. empty data+file:// DROPPED.
-# A quota refusal. grok 1.0.77's free tier prints "Error: You’ve reached your free Grok Build usage limit for
-# now. …" (its apostrophe is U+2019, so no marker spans it); "free-usage-exhausted" is that refusal's API code.
-# The quota resets over a rolling 24 hours, so no in-call retry can outlast it: it raises on the first refusal.
-_GROK_QUOTA_MARKERS = ("usage limit", "free-usage-exhausted")
-_GROK_RATE_LIMIT_MARKERS = ("rate limit", "too many requests", "429", "503", "529", "overloaded",
-                            *_GROK_QUOTA_MARKERS)
-_GROK_TOOLCHAIN_MARKERS = ("unknown model", "invalid params", "not logged in")
+# A quota refusal: the plan's usage limit, which resets in hours, so no in-call retry can outlast it and it
+# raises on the first refusal. claude streams a rate_limit_event whose status is "rejected" for it, and words
+# it "Usage limit reached" / "… usage limit …". Overage (paid extra usage) is held the same way: never spent
+# silently. A per-minute refusal can clear in seconds, so it keeps the in-call backoff.
+_QUOTA_MARKERS = ("usage limit", "limit reached")
+_RATE_LIMIT_MARKERS = ("rate limit", "too many requests", "429", "503", "529", "overloaded")
+_CLAUDE_TOOLCHAIN_MARKERS = ("not logged in", "please run /login", "invalid api key", "oauth token has expired")
+# Never in the child env: each moves billing off the operator's Claude plan, to the API or a proxy.
+_BILLING_ENV = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL")
 
-# HTTP statuses claude -p surfaces (in the stdout envelope's api_error_status) when the request is
+# HTTP statuses claude -p surfaces (in the result line's api_error_status) when the request is
 # rejected pre-processing and is therefore SAFE to retry. A 429 is the common one (usage spike).
 _RATELIMIT_STATUSES = {429, 503, 529}
 _MAX_RL_RETRIES = 4                                  # total attempts = retries + 1
@@ -128,21 +133,8 @@ def _json_schema_flag_rejected(returncode: int, body: str) -> bool:
     mistaken for it."""
     return returncode != 0 and "--json-schema" in (body or "") and _is_toolchain_error(body)
 
-def _rate_limit_status(returncode: int, stdout: str) -> int | None:
-    """The retryable rate-limit status if this result is one, else None. claude -p emits a nonzero
-    rc AND a JSON envelope on stdout carrying `api_error_status` when rate-limited (observed live).
-    A nonzero exit with NO such envelope is a hard failure (auth, bad args) — NOT retried."""
-    if returncode == 0:
-        return None
-    try:
-        env = json.loads(stdout)
-    except (json.JSONDecodeError, ValueError):
-        return None
-    status = env.get("api_error_status") if isinstance(env, dict) else None
-    return status if status in _RATELIMIT_STATUSES else None
 
-
-_BREAKER_NAME = "llm_breaker.json"           # 00_control/: grok refused for rate or quota; calls wait until `until`
+_BREAKER_NAME = "llm_breaker.json"           # 00_control/: the LLM refused for rate or quota; calls wait until `until`
 _BREAKER_COOLDOWN = timedelta(minutes=15)     # one probe per window
 
 
@@ -190,7 +182,7 @@ def _breaker_admit(cfg, now: datetime) -> None:
         rec = _breaker_record(p)
         until = _held_until(rec, now)
         if until is not None:
-            raise LlmCallHeldError(f"grok held until {iso_z(until)}: {rec.get('reason') or 'rate limit'}"[:300])
+            raise LlmCallHeldError(f"LLM calls held until {iso_z(until)}: {rec.get('reason') or 'rate limit'}"[:300])
         write_json_atomic(p, {**rec, "until": iso_z(now + _BREAKER_COOLDOWN), "probe_at": iso_z(now)})
 
 
@@ -207,7 +199,7 @@ def _breaker_trip(cfg, now: datetime, reason: str) -> None:
 
 
 def _breaker_clear(cfg) -> None:
-    """A call ended in anything but a rate or quota refusal, so every call may spawn grok again. Logs once."""
+    """A call ended in anything but a rate or quota refusal, so every call may spawn the LLM again. Logs once."""
     p = breaker_path(cfg)
     if not p.exists():
         return
@@ -225,7 +217,7 @@ def claude_json_meta(prompt, schema, *, cfg, timeout=300.0, images=None, model=N
     if isinstance(schema, dict):
         schema = _claude_strict_schema(schema)
     try:
-        out = _grok_json_meta(prompt, schema, timeout=timeout, images=images, model=model, read_root=read_root)
+        out = _claude_json_meta(prompt, schema, timeout=timeout, images=images, model=model, read_root=read_root)
     except LlmRateLimitError as e:
         _breaker_trip(cfg, datetime.now(timezone.utc), str(e))
         raise
@@ -235,203 +227,179 @@ def claude_json_meta(prompt, schema, *, cfg, timeout=300.0, images=None, model=N
     _breaker_clear(cfg)
     return out
 
-def _resolve_grok_model(model: str | None) -> str | None:
-    from fanops.config import resolve_grok_model
-    return resolve_grok_model(model)
+def _claude_env() -> dict:
+    """This process's env minus `_BILLING_ENV`, and minus an enclosing Claude Code session's wiring
+    (CLAUDECODE, CLAUDE_CODE_*), so a fanops command run inside one does not inherit it.
+    CLAUDE_CODE_OAUTH_TOKEN is a Claude-plan login, so it stays."""
+    return {k: v for k, v in os.environ.items()
+            if k not in _BILLING_ENV and k != "CLAUDECODE"
+            and (k == "CLAUDE_CODE_OAUTH_TOKEN" or not k.startswith("CLAUDE_CODE_"))}
 
-def _build_grok_cmd(prompt_path: str, model: str | None, *, cwd: str, schema: dict,
-                    schema_flag: bool = True, images: list[str] | None = None,
-                    prompt_text: str = "") -> list[str]:
-    resolved = _resolve_grok_model(model)
-    cmd = ["grok", "--no-auto-update", "--cwd", cwd]
-    if images:
-        blocks = [{"type": "text", "text": prompt_text}]
-        for path in images:
-            try:
-                raw = Path(path).read_bytes()
-            except OSError as e:
-                raise LlmToolchainError(f"grok vision frame unreadable {path}: {e}") from e
-            mime = "image/jpeg" if path.lower().endswith((".jpg", ".jpeg")) else "image/png"
-            blocks.append({"type": "image", "mimeType": mime, "data": base64.b64encode(raw).decode("ascii")})
-        cmd += ["--prompt-json", json.dumps(blocks)]
-    else:
-        cmd += ["--prompt-file", prompt_path]
-    if schema_flag:
-        cmd += ["--json-schema", json.dumps(schema)]
-    cmd += ["--output-format", "json", "--tools", "", "--disable-web-search", "--no-subagents"]
-    if resolved:                                    # None = grok's own default model: no `-m`
-        cmd += ["-m", resolved]
-    return cmd
-
-def _grok_env() -> dict:
-    e = os.environ.copy()
-    e.pop("XAI_API_KEY", None)
-    e.pop("GROK_CODE_XAI_API_KEY", None)
-    e.update({
-        "GROK_CLAUDE_HOOKS_ENABLED": "0",
-        "GROK_CLAUDE_MCPS_ENABLED": "0",
-        "GROK_CLAUDE_SKILLS_ENABLED": "0",
-        "GROK_CLAUDE_AGENTS_ENABLED": "0",
-        "GROK_CURSOR_HOOKS_ENABLED": "0",
-        "GROK_CURSOR_MCPS_ENABLED": "0",
-        "GROK_DISABLE_AUTOUPDATER": "1",
-    })
-    return e
-
-def grok_models() -> list[str] | None:
-    """The model ids `grok --no-auto-update models` lists, or None when it fails (not logged in,
-    binary missing, timeout). Never raises."""
+def claude_login_problem() -> str | None:
+    """Why claude cannot answer on the operator's Claude plan, else None: `claude auth status --json`
+    (no tokens spent), run in the calls' own env, says it is not logged in, or signed in some way that
+    bills the Anthropic API. The run preflight and doctor refuse with it. Never raises."""
     try:
-        r = subprocess.run(["grok", "--no-auto-update", "models"], timeout=15,
-                            env=_grok_env(), capture_output=True, text=True, errors="replace")
-    except (FileNotFoundError, OSError, subprocess.TimeoutExpired):
-        return None
-    if r.returncode != 0:
-        return None
-    rows = (ln.split() for ln in (r.stdout or "").partition("Available models:")[2].splitlines())
-    return [p[1] for p in rows if len(p) > 1 and p[0] in ("*", "-")]
-
-def grok_models_problem() -> str | None:
-    """Why grok cannot serve the pipeline, else None: not logged in, or an explicit model id a call
-    would pass as `-m` that `grok models` does not list. The run preflight and doctor refuse with
-    it, so an unserved id never reaches a gate. Never raises."""
-    from fanops.config import _GATE_MODEL_DEFAULTS, resolve_grok_model
-    served = grok_models()
-    if served is None:
-        return ("`grok models` failed — grok is on PATH but not logged in. Run `grok login` "
-                "(session file, no API key).")
-    unserved = sorted({resolve_grok_model(kind=k) for k in (None, *_GATE_MODEL_DEFAULTS)}
-                      - {None} - set(served))
-    if unserved:
-        return (f"grok does not serve {', '.join(unserved)}; `grok models` serves "
-                f"{', '.join(served) or 'nothing'}. Unset FANOPS_LLM_MODEL to follow grok's "
-                "default model, or set it to a served id.")
+        r = subprocess.run(["claude", "auth", "status", "--json"], timeout=15, env=_claude_env(),
+                           capture_output=True, text=True, errors="replace")
+        status = json.loads(r.stdout) if r.returncode == 0 else None
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        status = None
+    if not isinstance(status, dict) or status.get("loggedIn") is not True:
+        return "claude is not logged in. Run `claude auth login` with your Claude account (no API key)."
+    if status.get("authMethod") != "claude.ai":
+        return (f"claude is signed in with {status.get('authMethod')}, which bills the Anthropic API, not "
+                "your Claude plan. Run `claude auth login` with your Claude account.")
     return None
 
-def _grok_out(stdout: str, stderr: str) -> str:
-    """Both streams, lowercased: grok may print a refusal on either."""
-    return f"{stdout or ''}\n{stderr or ''}".lower()
+def _build_claude_cmd(schema: dict | None, model: str) -> list[str]:
+    """Every call's argv, text or vision. No `--bare`: it reads only an API key, never the operator's login."""
+    return (["claude", "-p", "--safe-mode", "--input-format", "stream-json", "--output-format", "stream-json",
+             "--verbose"] + (["--json-schema", json.dumps(schema)] if schema is not None else [])
+            + ["--tools", "", "--no-session-persistence", "--model", model])
 
-def _grok_rate_limit_status(returncode: int, stdout: str, stderr: str) -> int | None:
-    rl = _rate_limit_status(returncode, stdout)
-    if rl is not None:
-        return rl
-    if returncode == 0:
-        return None
-    if any(m in _grok_out(stdout, stderr) for m in _GROK_RATE_LIMIT_MARKERS):
-        return 429
+def _user_message(text: str, images: list[str] | None) -> str:
+    """The one stream-json user message stdin carries: each frame as a base64 image block, then the prompt."""
+    content = []
+    for path in images or ():
+        try:
+            raw = Path(path).read_bytes()
+        except OSError as e:
+            raise LlmToolchainError(f"claude vision frame unreadable {path}: {e}") from e
+        mime = "image/jpeg" if path.lower().endswith((".jpg", ".jpeg")) else "image/png"
+        content.append({"type": "image", "source": {"type": "base64", "media_type": mime,
+                                                    "data": base64.b64encode(raw).decode("ascii")}})
+    content.append({"type": "text", "text": text})
+    return json.dumps({"type": "user", "message": {"role": "user", "content": content}}) + "\n"
+
+def _stream(stdout) -> tuple[list[dict], str]:
+    """claude's stream-json stdout split into its events and whatever else it printed. A timeout's
+    partial stdout arrives as bytes even under text=True."""
+    if isinstance(stdout, bytes):
+        stdout = stdout.decode("utf-8", "replace")
+    events, other = [], []
+    for line in (stdout or "").splitlines():
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            ev = None
+        if isinstance(ev, dict):
+            events.append(ev)
+        elif line.strip():
+            other.append(line)
+    return events, "\n".join(other)
+
+def _quota_refusal(events: list[dict]) -> str | None:
+    """Why the plan refused this call for quota, from its rate_limit_events, else None: the usage limit
+    (status "rejected"), or overage in use (paid extra usage)."""
+    for ev in events:
+        info = ev.get("rate_limit_info") if ev.get("type") == "rate_limit_event" else None
+        if not isinstance(info, dict):
+            continue
+        if info.get("status") == "rejected":
+            return f"usage limit reached ({info.get('rateLimitType') or 'plan'})"
+        if info.get("isUsingOverage") is True:
+            return "overage in use (paid extra usage)"
     return None
 
-def _is_grok_toolchain(body: str) -> bool:
+def _is_claude_toolchain(body: str) -> bool:
     t = (body or "").lower()
-    return _is_toolchain_error(t) or any(m in t for m in _GROK_TOOLCHAIN_MARKERS)
+    return _is_toolchain_error(t) or any(m in t for m in _CLAUDE_TOOLCHAIN_MARKERS)
 
-def _write_grok_prompt(path: str, text: str) -> None:
-    fd = os.open(path, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600)
-    try:
-        os.write(fd, text.encode())
-    finally:
-        os.close(fd)
+def _claude_json_meta(prompt: str, schema: dict, *, timeout: float = 300.0,
+                      images: list[str] | None = None, model: str | None = None,
+                      read_root: str | None = None) -> tuple[dict, str, bool]:
+    """Call `claude -p` with a JSON schema; return (object, the model that answered, frames_unread=False)."""
+    from fanops.config import resolve_llm_model
+    pin = resolve_llm_model(model)
+    with tempfile.TemporaryDirectory(prefix="fanops-claude-") as tmpdir:
 
-def _grok_json_meta(prompt: str, schema: dict, *, timeout: float = 300.0,
-                    images: list[str] | None = None, model: str | None = None,
-                    read_root: str | None = None) -> tuple[dict, str | None, bool]:
-    """Call `grok` with a JSON schema; return (object, model, frames_unread=False)."""
-    pin = _resolve_grok_model(model)
-    with tempfile.TemporaryDirectory(prefix="fanops-grok-") as tmpdir:
-        prompt_path = os.path.join(tmpdir, "prompt.txt")
-
-        def _run(prompt_text: str) -> dict:
-            def _attempt(schema_flag: bool) -> subprocess.CompletedProcess:
-                body_text = prompt_text if schema_flag else _prompt_side_schema(schema, prompt_text)
-                if not images:
-                    _write_grok_prompt(prompt_path, body_text)
-                cmd = _build_grok_cmd(prompt_path, model, cwd=tmpdir, schema=schema,
-                                      schema_flag=schema_flag, images=images, prompt_text=body_text)
-                if sum(len(a) + 1 for a in cmd) > 900_000:
-                    raise LlmContextLimitError("grok argv exceeded ARG_MAX")
-                delay = _RL_BASE_DELAY
-                for attempt in range(_MAX_RL_RETRIES + 1):
-                    try:
-                        r = subprocess.run(
-                            cmd, check=False, capture_output=True, text=True,
-                            timeout=timeout, cwd=tmpdir, env=_grok_env())
-                    except FileNotFoundError as e:
-                        raise ToolchainMissingError(
-                            f"grok not found on PATH — install Grok CLI ({type(e).__name__})") from e
-                    except OSError as e:
-                        if e.errno == errno.E2BIG:
-                            raise LlmContextLimitError("grok argv exceeded ARG_MAX") from e
-                        raise ToolchainMissingError(
-                            f"grok not found on PATH — install Grok CLI ({type(e).__name__})") from e
-                    except subprocess.TimeoutExpired as e:
-                        raise LlmTimeoutError(f"grok timed out after {timeout}s") from e
-                    rl = _grok_rate_limit_status(r.returncode, r.stdout, r.stderr)
-                    if rl is None:
-                        return r
-                    quota = any(m in _grok_out(r.stdout, r.stderr) for m in _GROK_QUOTA_MARKERS)
-                    if quota or attempt >= _MAX_RL_RETRIES:      # the backoff is for per-minute limits only
-                        raise LlmRateLimitError(
-                            (f"grok out of quota (status={rl})" if quota else
-                             f"grok rate-limited (status={rl}) after {_MAX_RL_RETRIES} retries")
-                            + f": {(r.stderr or r.stdout or '').strip()[:160]}")
-                    logger.warning("grok rate-limited (status=%s) — backing off %.1fs "
-                                   "(attempt %d/%d)", rl, delay, attempt + 1, _MAX_RL_RETRIES)
-                    _sleep(delay + random.uniform(0, delay))
-                    delay *= 2
-                return r
-            r = _attempt(True)
-            if _json_schema_flag_rejected(r.returncode, r.stderr or r.stdout):
-                logger.warning("grok CLI rejected --json-schema (outdated install?) — retrying with "
-                               "prompt-side schema")
-                r = _attempt(False)
-            if r.returncode != 0:
-                body = (r.stderr or r.stdout or "")[:300]
-                if _is_context_limit(body):
-                    raise LlmContextLimitError(f"grok context limit (rc={r.returncode}): {body}")
-                if _is_grok_toolchain(body):
-                    raise LlmToolchainError(f"grok toolchain error (rc={r.returncode}): {body}")
-                raise RuntimeError(f"grok failed (rc={r.returncode}): {body}")
-            try:
-                env = json.loads(r.stdout)
-            except Exception as e:
-                raise LlmSchemaError(
-                    f"grok output could not parse as JSON envelope: {(r.stdout or '')[:300]}") from e
-            if not isinstance(env, dict):
-                raise LlmSchemaError(
-                    f"grok output could not parse as JSON envelope (not an object): {(r.stdout or '')[:300]}")
-            return env
-
-        env = _run(prompt)
-
-        def _resolve_from_env(e: dict) -> dict | None:
-            so = e.get("structuredOutput")
-            if isinstance(so, dict):
-                return so
-            text = e.get("text")
-            if isinstance(text, str):
+        def _attempt(schema_flag: bool) -> tuple[subprocess.CompletedProcess, dict | None, str | None]:
+            """One call, backed off on a per-minute refusal: (process, its result line, what it said if it
+            failed, else None). A call fails on a nonzero exit, no result line, or is_error. What it said is
+            the result line's text, stdout that is not an event, and stderr; event lines are left out, since
+            their ids, durations and token counts can spell a status code."""
+            cmd = _build_claude_cmd(schema if schema_flag else None, pin)
+            if sum(len(a) + 1 for a in cmd) > 900_000:        # the prompt rides stdin: only the schema grows argv
+                raise LlmContextLimitError("claude argv exceeded ARG_MAX")
+            message = _user_message(prompt if schema_flag else _prompt_side_schema(schema, prompt), images)
+            delay = _RL_BASE_DELAY
+            for attempt in range(_MAX_RL_RETRIES + 1):
                 try:
-                    parsed = json.loads(text)
-                    if isinstance(parsed, dict):
-                        return parsed
-                except (json.JSONDecodeError, ValueError):
-                    pass
-                salvaged = _salvage_json(text, schema)
-                if salvaged is not None:
-                    logger.warning("grok text salvaged via JSON-repair (prose-wrapped reply)")
-                    return salvaged
-            return None
+                    r = subprocess.run(cmd, input=message, check=False, capture_output=True, text=True,
+                                       timeout=timeout, cwd=tmpdir, env=_claude_env())
+                except FileNotFoundError as e:
+                    raise ToolchainMissingError(
+                        f"claude not found on PATH — install Claude Code ({type(e).__name__})") from e
+                except OSError as e:
+                    if e.errno == errno.E2BIG:
+                        raise LlmContextLimitError("claude argv exceeded ARG_MAX") from e
+                    raise ToolchainMissingError(
+                        f"claude not found on PATH — install Claude Code ({type(e).__name__})") from e
+                except subprocess.TimeoutExpired as e:
+                    # claude can sit out a usage limit until it resets: that call is out of quota, not slow,
+                    # so it must not count as a timeout, which is a gate attempt.
+                    why = _quota_refusal(_stream(e.stdout)[0])
+                    if why:
+                        raise LlmRateLimitError(f"claude out of quota: {why}") from e
+                    raise LlmTimeoutError(f"claude timed out after {timeout}s") from e
+                events, other = _stream(r.stdout)
+                result = next((ev for ev in reversed(events) if ev.get("type") == "result"), None)
+                said = None
+                if r.returncode != 0 or result is None or result.get("is_error") is True:
+                    text = result.get("result") if result else None
+                    said = "\n".join(s for s in (text if isinstance(text, str) else "", other, r.stderr or "") if s)
+                low = (said or "").lower()
+                why = _quota_refusal(events) or ("usage limit" if any(m in low for m in _QUOTA_MARKERS) else None)
+                if why:
+                    raise LlmRateLimitError(f"claude out of quota: {why}" + (f": {said.strip()[:160]}" if said else ""))
+                status = result.get("api_error_status") if said is not None and result else None
+                rl = status if status in _RATELIMIT_STATUSES else (
+                    429 if r.returncode != 0 and any(m in low for m in _RATE_LIMIT_MARKERS) else None)
+                if rl is None:
+                    return r, result, said
+                if attempt >= _MAX_RL_RETRIES:
+                    raise LlmRateLimitError(f"claude rate-limited (status={rl}) after {_MAX_RL_RETRIES} retries: "
+                                            f"{(said or '').strip()[:160]}")
+                logger.warning("claude rate-limited (status=%s) — backing off %.1fs "
+                               "(attempt %d/%d)", rl, delay, attempt + 1, _MAX_RL_RETRIES)
+                _sleep(delay + random.uniform(0, delay))
+                delay *= 2
+            return r, result, said
 
-        usage = env.get("modelUsage")
-        if isinstance(usage, dict) and usage:
-            first = next(iter(usage), None)
-            resolved = first if isinstance(first, str) and first.strip() else pin
-        else:
-            resolved = pin
-        obj = _resolve_from_env(env)
-        if obj is not None:
-            return obj, resolved, False
-        raise LlmSchemaError(f"grok envelope had no structuredOutput or JSON text: {env}")
+        r, result, said = _attempt(True)
+        if _json_schema_flag_rejected(r.returncode, r.stderr or r.stdout):
+            logger.warning("claude CLI rejected --json-schema (outdated install?) — retrying with "
+                           "prompt-side schema")
+            r, result, said = _attempt(False)
+    if r.returncode == 0 and result is None:
+        raise LlmSchemaError(f"claude output could not parse as stream-json (no result line): {(r.stdout or '')[:300]}")
+    if said is not None:
+        body = said[:300]
+        if _is_context_limit(body):
+            raise LlmContextLimitError(f"claude context limit (rc={r.returncode}): {body}")
+        if _is_claude_toolchain(body):
+            raise LlmToolchainError(f"claude toolchain error (rc={r.returncode}): {body}")
+        raise RuntimeError(f"claude failed (rc={r.returncode}): {body}")
+    usage = result.get("modelUsage")
+    first = next(iter(usage), None) if isinstance(usage, dict) else None
+    answered = first if isinstance(first, str) and first.strip() else pin
+    so = result.get("structured_output")
+    if isinstance(so, dict):
+        return so, answered, False
+    text = result.get("result")
+    if isinstance(text, str):
+        try:
+            parsed = json.loads(text)
+        except ValueError:
+            parsed = None
+        if isinstance(parsed, dict):
+            return parsed, answered, False
+        salvaged = _salvage_json(text, schema)
+        if salvaged is not None:
+            logger.warning("claude result salvaged via JSON-repair (prose-wrapped reply)")
+            return salvaged, answered, False
+    raise LlmSchemaError(f"claude result had no structured_output or JSON result: {result}")
 
 def claude_json(prompt: str, schema: dict, *, cfg, timeout: float = 300.0,
                 images: list[str] | None = None, model: str | None = None,

@@ -433,7 +433,7 @@
     "fanops.daemon": [
       {
         "call": "fcntl.flock",
-        "line": 453
+        "line": 452
       }
     ],
     "fanops.hashtag_refresh": [
@@ -691,39 +691,39 @@
     "fanops.daemon": [
       {
         "call": "subprocess.run",
-        "line": 213
+        "line": 212
       },
       {
         "call": "subprocess.run",
-        "line": 310
+        "line": 309
       },
       {
         "call": "subprocess.run",
-        "line": 315
+        "line": 314
       },
       {
         "call": "subprocess.run",
-        "line": 943
+        "line": 942
       },
       {
         "call": "subprocess.run",
-        "line": 970
+        "line": 969
       },
       {
         "call": "subprocess.run",
-        "line": 975
+        "line": 974
       },
       {
         "call": "subprocess.run",
-        "line": 1009
+        "line": 1008
       },
       {
         "call": "subprocess.run",
-        "line": 1082
+        "line": 1081
       },
       {
         "call": "subprocess.run",
-        "line": 1098
+        "line": 1097
       }
     ],
     "fanops.discover": [
@@ -783,11 +783,11 @@
     "fanops.llm": [
       {
         "call": "subprocess.run",
-        "line": 285
+        "line": 243
       },
       {
         "call": "subprocess.run",
-        "line": 356
+        "line": 329
       }
     ],
     "fanops.media_probe": [
