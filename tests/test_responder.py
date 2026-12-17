@@ -1021,32 +1021,37 @@ def test_a_logged_out_claude_burns_no_attempt_and_the_gate_is_answered_once_it_s
                                                                                          monkeypatch):
     # Negative control (fails on f12e7ebd, which read "Not logged in" as the gate's toolchain fault: every pass burned
     # an attempt, and at the ceiling the source flipped to error). A login failure is the account's state: across four
-    # passes nothing burns, the source keeps its state, and the breaker holds every call. Once claude is signed in
-    # again, the next pass's probe clears the breaker and the gate is answered.
+    # real run passes nothing burns, the source keeps its state, and the breaker holds every call, so each pass makes
+    # one refused call however many rounds it runs. Once claude is signed in again, the next pass's probe clears the
+    # breaker and the gate is answered.
     import fanops.llm as llm
-    from fanops.agentstep import _attempts_path, response_path
+    from fanops.agentstep import _attempts_path, pending, response_path
     from fanops.ledger import Ledger
     from fanops.models import SourceState
     from claude_fakes import LOGIN_REFUSAL, breaker_file, claude, expire, outcomes
     monkeypatch.setattr("fanops.responder.claude_json_meta", llm.claude_json_meta)   # the real seam
     cfg = Config(root=tmp_path)
-    _seed_source_and_moments_gate(cfg)
+    _seed_source_and_moments_gate(cfg, state=SourceState.moments_requested)
     spawns, state = [], {"refuse": True}
     mocker.patch("fanops.llm.subprocess.run",
                  side_effect=claude(spawns, state, reply={"picks": []}, refusal=LOGIN_REFUSAL))
-    for _ in range(4):
-        before = len(spawns)
-        assert LlmResponder(cfg).answer_pending(cfg) == 0
-        assert len(spawns) == before + 1                        # one refused call per pass, never retried
-        assert llm.breaker_hold(cfg) is not None                # held: every other call waits
+
+    def claude_calls():
+        return sum(1 for cmd in spawns if cmd[0] == "claude")  # the patch is process-wide: count claude's argv only
+    for n in range(1, 5):
+        rounds, out = _run_pass(cfg, monkeypatch)
+        assert rounds > 1 and out.gates_stderr                  # the gate stayed open through every round ...
+        assert claude_calls() == n                              # ... one refused call; the breaker held the rest
+        assert llm.breaker_hold(cfg) is not None
         assert not _attempts_path(cfg, "moments", "src_1").exists()
-        assert Ledger.load(cfg).sources["src_1"].state is SourceState.signalled
+        assert Ledger.load(cfg).sources["src_1"].state is SourceState.moments_requested
         expire(cfg)                                             # the window runs out before the next pass
     assert outcomes(cfg, "responder") == ["login_required"] * 4
     assert outcomes(cfg, "llm") == ["login_required_tripped"] * 4
     state["refuse"] = False                                     # the operator signs in again
-    assert LlmResponder(cfg).answer_pending(cfg) == 1           # the probe answers the gate ...
-    assert response_path(cfg, "moments", "src_1").exists()
+    rounds, out = _run_pass(cfg, monkeypatch)
+    assert claude_calls() == 5 and rounds == 1 and out.gates_stderr is None   # the probe answers the gate ...
+    assert response_path(cfg, "moments", "src_1").exists() and pending(cfg, kind="moments") == []
     assert not breaker_file(cfg).exists()                       # ... and clears the breaker
     assert not _attempts_path(cfg, "moments", "src_1").exists()
     # the clear, then the answered call's provenance line
