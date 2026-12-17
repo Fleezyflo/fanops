@@ -17,7 +17,7 @@ from fanops.source_tags_sidecar import (_LOCK_N, _has_catalog, _in_progress, _re
                                         _write_in_progress, _cache_lookup, _cached_metric,
                                         _note_graph_id, _note_graph_metric,
                                         graph_search_quota_status, load_source_tag_locks,
-                                        source_tag_locks_path)
+                                        note_catalog_failed, source_tag_locks_path)
 from fanops.source_tags_shortlist import _CATALOG_CAP, _RESEARCH_CAP, _prose
 from fanops.source_tags_walk import (_advance_lock_client, _charge_lock_tag,
                                      _iter_lock_clients, _remember_dead_dump)
@@ -156,12 +156,13 @@ def ensure_source_lock(cfg, source, *, excerpt=None, client=None, research_fn=No
 
     Naming needs no seat: a row without a catalog is nominated before Safari opens, and the
     answer, empty included, is saved in progress (catalog + catalog_at; researched_at and lock
-    untouched). A nominator exception writes nothing.
+    untouched). A rate-limited nominator writes nothing; any other nominator exception stamps
+    `catalog_failed_at` (the walk names the row again once `retry_due`) and writes nothing else.
     Charge + rotate via try_cap. A tick with no injected client does one tag
     (instagrapi: delay_range on each XHR, spread work). All peers at cap / dead /
     missing → no researched_at unless a prior walk already finished. Empty finished
     scrape → lock [] + researched_at. Graph quota never withholds a finished scrape.
-    Returns True when this call used a scrape client (one live attempt) or the nominator raised.
+    Returns True when this call used a scrape client (one live attempt).
     """
     sid = str(getattr(source, "id", "") or "")
     if not sid:
@@ -238,10 +239,11 @@ def ensure_source_lock(cfg, source, *, excerpt=None, client=None, research_fn=No
         try:
             raw_names = research_fn(source, _prose(source, excerpt))
         except LlmRateLimitError:          # grok's rate or quota, not this video's: no research_fail (the breaker logged it)
-            return True
+            return False
         except Exception as exc:
             log("source_tags", sid, "research_fail", level="error", err=type(exc).__name__)
-            return True
+            note_catalog_failed(cfg, sid, datetime.now(timezone.utc))
+            return False
         banned = artist_tag_norms(getattr(cfg, "artist_name", None))
         llm_names = [n for n in _dedupe_norm(raw_names if isinstance(raw_names, list) else [])
                      if n not in banned][:_RESEARCH_CAP]

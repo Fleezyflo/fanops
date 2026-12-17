@@ -368,8 +368,8 @@ def test_relevance_keeps_catalog_names_only(tmp_path, monkeypatch):
     assert rel["clip_p0"]["tags"] == ["#damascus"] and rel["clip_p1"]["tags"] == []
 
 
-def test_relevance_failure_writes_nothing_and_never_raises(tmp_path):
-    from fanops.tag_line import judge_relevance_if_due, relevance_path
+def test_relevance_failure_stamps_only_the_source_and_never_raises(tmp_path):
+    from fanops.tag_line import judge_relevance_if_due, load_relevance
     cfg = Config(root=tmp_path)
     _unsent_clips(cfg)
 
@@ -377,7 +377,86 @@ def test_relevance_failure_writes_nothing_and_never_raises(tmp_path):
         raise RuntimeError("model down")
 
     assert judge_relevance_if_due(cfg, judge_fn=judge, now=NOW) == {"error": "RuntimeError"}
+    assert load_relevance(cfg) == {"src_1": {"judge_failed_at": iso_z(NOW)}}        # no judgment, only the stamp
+
+
+def _two_sources(cfg):
+    """src_a's unsent post is due first, src_b's an hour later: both catalogued, neither judged."""
+    _post(cfg, pid="pa", sid="src_a", when=NOW + timedelta(hours=1), state=PostState.awaiting_approval)
+    _post(cfg, pid="pb", sid="src_b", when=NOW + timedelta(hours=2), state=PostState.awaiting_approval)
+    side = cfg.control / "source_tag_locks.json"
+    side.parent.mkdir(parents=True, exist_ok=True)
+    row = {"catalog": ["#arabrap", "#damascus"], "catalog_at": CATALOG_AT}
+    side.write_text(json.dumps({"src_a": row, "src_b": row}))
+
+
+def test_a_failing_judge_waits_and_the_next_source_is_judged(tmp_path):
+    """Negative control: a judge call that fails for the source's own reason (a schema error) stamps the source
+    `judge_failed_at`; the next tick judges the next soonest-due source, one call per tick, and the failed one
+    is judged again once RETRY_AFTER has passed. Fails on 3ad9adb2: the soonest-due source was judged, failed
+    and was judged again on every tick, so no other source's clips were ever judged."""
+    from fanops.llm import LlmSchemaError
+    from fanops.source_tags_sidecar import RETRY_AFTER
+    from fanops.tag_line import judge_relevance_if_due, load_relevance
+    cfg = Config(root=tmp_path)
+    _two_sources(cfg)
+    calls = []
+
+    def judge(source, catalog, windows):
+        calls.append(source.id)
+        if source.id == "src_a":
+            raise LlmSchemaError("relevance reply has no clips list (NoneType)")
+        return {cid: ["#arabrap"] for cid in windows}
+
+    assert judge_relevance_if_due(cfg, judge_fn=judge, now=NOW) == {"error": "LlmSchemaError"}
+    assert load_relevance(cfg) == {"src_a": {"judge_failed_at": iso_z(NOW)}}
+    assert judge_relevance_if_due(cfg, judge_fn=judge, now=NOW + timedelta(minutes=1)) == {"source": "src_b",
+                                                                                         "clips": 1}
+    assert judge_relevance_if_due(cfg, judge_fn=judge, now=NOW + RETRY_AFTER - timedelta(minutes=1)) == {}
+    assert calls == ["src_a", "src_b"]                                                # a minute short: A waits
+    assert judge_relevance_if_due(cfg, judge_fn=judge, now=NOW + RETRY_AFTER + timedelta(minutes=1)) == {
+        "error": "LlmSchemaError"}
+    assert calls == ["src_a", "src_b", "src_a"]
+
+
+def test_a_landed_judgment_clears_the_failed_stamp(tmp_path):
+    """Positive control: once RETRY_AFTER has passed, a judgment of the stamped source lands and drops its
+    `judge_failed_at`."""
+    from fanops.source_tags_sidecar import RETRY_AFTER
+    from fanops.tag_line import judge_relevance_if_due, load_relevance
+    cfg = Config(root=tmp_path)
+    _unsent_clips(cfg)
+
+    def broken(source, catalog, windows):
+        raise RuntimeError("model down")
+
+    def judge(source, catalog, windows):
+        return {cid: ["#arabrap"] for cid in windows}
+
+    assert judge_relevance_if_due(cfg, judge_fn=broken, now=NOW) == {"error": "RuntimeError"}
+    later = NOW + RETRY_AFTER + timedelta(minutes=1)
+    assert judge_relevance_if_due(cfg, judge_fn=judge, now=later) == {"source": "src_1", "clips": 2}
+    assert sorted(load_relevance(cfg)) == ["clip_p0", "clip_p1"]
+
+
+def test_a_rate_limited_judge_stamps_nothing(tmp_path):
+    """Positive control: grok's rate or quota is not the source's failure. Nothing is stamped, so the next tick
+    judges the same source again: the breaker, not a stamp, holds the calls."""
+    from fanops.llm import LlmRateLimitError
+    from fanops.tag_line import judge_relevance_if_due, relevance_path
+    cfg = Config(root=tmp_path)
+    _unsent_clips(cfg)
+    calls = []
+
+    def refused(source, catalog, windows):
+        calls.append(source.id)
+        raise LlmRateLimitError("grok rate-limited (status=429) after 4 retries: Error: usage limit")
+
+    assert judge_relevance_if_due(cfg, judge_fn=refused, now=NOW) == {"error": "LlmRateLimitError"}
     assert not relevance_path(cfg).exists()
+    assert judge_relevance_if_due(cfg, judge_fn=refused, now=NOW + timedelta(minutes=1)) == {
+        "error": "LlmRateLimitError"}
+    assert calls == ["src_1", "src_1"]
 
 
 def test_a_tripped_breaker_holds_the_judge_without_spawning_grok(tmp_path, mocker, monkeypatch):

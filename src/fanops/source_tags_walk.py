@@ -7,7 +7,7 @@ from fanops.ig_hashtag_scrape import ScrapeUnavailable
 from fanops.log import get_logger
 from fanops.source_tags_shortlist import (_prose, _transcript_file_prose, _transcript_json_path)
 from fanops.source_tags_sidecar import (_has_catalog, _in_progress, _researched,
-                                        load_source_tag_locks)
+                                        load_source_tag_locks, retry_due)
 
 
 def _call_opener(opener, cfg, user=None):
@@ -116,7 +116,9 @@ def lock_ready_sources(cfg, *, client=None, research_fn=None, open_client_fn=Non
     leftover-complete rows can still cache-stamp. Re-opening Safari per unfinished
     source is what logged the accounts out.
     Naming needs no seat: the first source without a catalog gets the tick's one nomination;
-    the sources after it get none this tick.
+    the sources after it get none this tick, and a source whose naming failed waits until
+    `retry_due`. A source without a catalog has nothing to scrape, so one the tick does not
+    name is passed over. A failed or rate-limited nomination used no seat: the walk goes on.
     Does not hydrate from used tags — that path must not mass-stamp researched_at.
     """
     from fanops.source_tags_scrape import ensure_source_lock
@@ -127,6 +129,7 @@ def lock_ready_sources(cfg, *, client=None, research_fn=None, open_client_fn=Non
         table = load_source_tag_locks(cfg)
         opener = open_client_fn
         nominate = research_fn
+        now = datetime.now(timezone.utc)
         sources = list(led.sources.values())
         sources.sort(key=lambda s: (getattr(s, "created_at", None) or "",
                                     str(getattr(s, "id", "") or "")), reverse=True)
@@ -144,6 +147,8 @@ def lock_ready_sources(cfg, *, client=None, research_fn=None, open_client_fn=Non
                     continue
                 log("source_tags", sid, "no_transcript", level="error")
                 continue
+            if not _has_catalog(rec) and (nominate is None or not retry_due(rec.get("catalog_failed_at"), now)):
+                continue
             excerpt = _transcript_file_prose(cfg, source) or _prose(source)
             walked = False
             try:
@@ -160,7 +165,8 @@ def lock_ready_sources(cfg, *, client=None, research_fn=None, open_client_fn=Non
             rec = table.get(sid) if isinstance(table.get(sid), dict) else {}
             if walked or (_researched(table, sid) and _has_catalog(rec) and not _in_progress(rec)):
                 return
-            opener = _closed
+            if _has_catalog(rec):          # it asked for a seat and found none; a row still unnamed never asked
+                opener = _closed
     except Exception as exc:
         log("source_tags", "-", "error", level="error",
             err=f"{type(exc).__name__}: {exc}"[:160])

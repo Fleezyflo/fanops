@@ -14,6 +14,7 @@ GRAPH_TAG_CACHE_NAME = "graph_hashtag_cache.json"
 _LOCK_N = 12
 _SEARCH_QUOTA = 30
 _SEARCH_WINDOW_DAYS = 7
+RETRY_AFTER = timedelta(hours=12)    # a source whose naming or judging call failed waits this long (`retry_due`)
 _METER_KEYS = ("play_count", "like_count", "media_count",
                "current_top_reel_play_max_7d", "top_reel_sample_n", "graph_metric")
 
@@ -81,6 +82,16 @@ def clear_catalog_at(cfg, sid: str) -> bool:
     return True
 
 
+def note_catalog_failed(cfg, sid: str, now: datetime) -> None:
+    """Stamp one source's failed naming (`catalog_failed_at`) under the txn, keeping the row's other fields.
+    The walk names it again once `retry_due`; a naming that lands rebuilds the row without the stamp."""
+    with control_file_txn(_source_tag_locks_lock_path(cfg)):
+        latest = load_source_tag_locks(cfg)
+        row = latest.get(sid)
+        latest[sid] = {**(row if isinstance(row, dict) else {}), "catalog_failed_at": iso_z(now)}
+        write_json_atomic(source_tag_locks_path(cfg), latest)
+
+
 def load_graph_tag_cache(cfg) -> dict:
     """Read the Graph tag cache. Missing / corrupt / unreadable → {}. Never raises."""
     cache: dict = {}
@@ -105,6 +116,13 @@ def _parse_iso(raw) -> datetime | None:
     if ts.tzinfo is None:
         ts = ts.replace(tzinfo=timezone.utc)
     return ts
+
+
+def retry_due(failed_at, now: datetime) -> bool:
+    """THE backoff rule naming and judging share: a source whose LLM call failed for a reason of its own (not
+    a rate limit) is tried again once RETRY_AFTER has passed since that stamp. No stamp: due."""
+    at = _parse_iso(failed_at)
+    return at is None or now - at >= RETRY_AFTER
 
 
 def _cache_tags(cache: dict) -> dict:

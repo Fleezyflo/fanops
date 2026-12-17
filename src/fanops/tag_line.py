@@ -6,7 +6,8 @@ each showing measured recent activity on the post's own platform. A post with fe
               removed. A row without `catalog_at` has no candidates yet.
   relevance   which candidates name something in THIS clip. Judged once per clip, one LLM call per
               source (`judge_relevance_if_due`), cached in 00_control/clip_tag_relevance.json against
-              the catalog's `catalog_at`; a new catalog makes the cached judgment stale.
+              the catalog's `catalog_at`; a new catalog makes the cached judgment stale. A source whose
+              judge call failed is keyed there too, `{judge_failed_at}`, until a judgment of it lands.
   activity    `tag_activity.recent_activity(post.platform, tag)` must be above zero. Units differ per
               platform, so one line only ever compares one platform's numbers.
   rank        by that number, highest first; the first three ship.
@@ -24,9 +25,9 @@ from typing import NamedTuple
 from fanops.controlio import control_file_txn, write_json_atomic
 from fanops.errors import ControlFileError, reason as _reason
 from fanops.hashtags import _dedupe_norm, artist_tag_norms, load_measurements
-from fanops.llm_errors import LlmCallHeldError
+from fanops.llm_errors import LlmCallHeldError, LlmRateLimitError
 from fanops.log import get_logger
-from fanops.source_tags_sidecar import _has_catalog, load_source_tag_locks
+from fanops.source_tags_sidecar import _has_catalog, load_source_tag_locks, retry_due
 from fanops.tag_activity import load_activity, recent_activity
 from fanops.timeutil import iso_z
 
@@ -170,13 +171,24 @@ def _judge(source, catalog: list[str], windows: dict[str, str], *, cfg) -> dict[
     return out
 
 
-def _record(cfg, records: dict[str, list[str]], *, catalog_at: str, now: datetime) -> None:
-    """Merge judged clips into the cache under its flock (an overlapping pass cannot drop a row)."""
+def _record(cfg, sid: str, records: dict[str, list[str]], *, catalog_at: str, now: datetime) -> None:
+    """Merge one source's judged clips into the cache under its flock (an overlapping pass cannot drop a
+    row), and drop that source's `judge_failed_at`: a judgment of it landed."""
     with control_file_txn(cfg.control / (RELEVANCE_NAME + ".lock"), mkdir_parent=True):
         table = load_relevance(cfg)
         stamp = iso_z(now)
         for cid, tags in records.items():
             table[cid] = {"catalog_at": catalog_at, "tags": tags, "judged_at": stamp}
+        table.pop(sid, None)
+        write_json_atomic(relevance_path(cfg), table)
+
+
+def _note_judge_failed(cfg, sid: str, *, now: datetime) -> None:
+    """Stamp a source whose judge call failed for a reason of its own under the cache's flock: the run loop
+    judges the other sources and comes back to it once `retry_due`."""
+    with control_file_txn(cfg.control / (RELEVANCE_NAME + ".lock"), mkdir_parent=True):
+        table = load_relevance(cfg)
+        table[sid] = {"judge_failed_at": iso_z(now)}
         write_json_atomic(relevance_path(cfg), table)
 
 
@@ -185,7 +197,9 @@ def judge_relevance_if_due(cfg, *, judge_fn=None, now: datetime | None = None) -
     is due soonest — in one LLM call over that source's catalog. A clip is judged once per catalog
     (`catalog_at`). Names off the catalog and the artist-name tags never land; a clip the reply leaves
     out is recorded with none. An empty catalog records none without a call. Never raises: a torn
-    file or a failed call is logged and returned as {"error": <class>}, and nothing is written. A call
+    file or a failed call is logged and returned as {"error": <class>}, and no judgment is written. A
+    call that failed for a reason of its own stamps its source `judge_failed_at`, so the next call
+    judges the next source and this one waits until `retry_due`; a rate limit stamps nothing. A call
     the rate-limit breaker held returns the same way unlogged: the breaker logged its trip."""
     log = get_logger(cfg)
     try:
@@ -203,6 +217,9 @@ def judge_relevance_if_due(cfg, *, judge_fn=None, now: datetime | None = None) -
             sid = moment.parent_id if moment is not None else ""
             row = locks.get(sid)
             if not _has_catalog(row):
+                continue
+            failed = cache.get(sid)
+            if not retry_due(failed.get("judge_failed_at") if isinstance(failed, dict) else None, now):
                 continue
             rec = cache.get(clip.id)
             if isinstance(rec, dict) and rec.get("catalog_at") == row["catalog_at"]:
@@ -224,13 +241,18 @@ def judge_relevance_if_due(cfg, *, judge_fn=None, now: datetime | None = None) -
             for cid in clip_ids:
                 m = led.moments.get(led.clips[cid].parent_id)
                 windows[cid] = ((m.transcript_excerpt if m is not None else None) or "").strip()
-            named = (judge_fn or partial(_judge, cfg=cfg))(led.sources.get(sid), catalog, windows)
+            try:
+                named = (judge_fn or partial(_judge, cfg=cfg))(led.sources.get(sid), catalog, windows)
+            except Exception as exc:
+                if not isinstance(exc, LlmRateLimitError):     # grok's rate or quota is not this source's
+                    _note_judge_failed(cfg, sid, now=now)
+                raise
         allowed = set(catalog)
         records = {}
         for cid in clip_ids:
             got = named.get(cid) if isinstance(named, dict) else None
             records[cid] = [t for t in _dedupe_norm(got if isinstance(got, list) else []) if t in allowed]
-        _record(cfg, records, catalog_at=row["catalog_at"], now=now)
+        _record(cfg, sid, records, catalog_at=row["catalog_at"], now=now)
         omitted = sum(1 for cid in clip_ids if not isinstance(named, dict) or cid not in named)
         log("tag_relevance", sid, "judged", clips=len(clip_ids),
             named=sum(1 for v in records.values() if v), omitted=omitted if catalog else 0)
