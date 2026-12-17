@@ -61,9 +61,10 @@ _PROMPT = {"moments": moment_pick_prompt, "moment_hooks": moment_hook_prompt, "c
 _VISION_GATES = ("moments", "moment_hooks", "captions")   # gates whose payload MAY carry top-level `frames` to attach
 
 def _default_claude_model(kind: str, payload: dict, *, cfg: Config | None = None, log=None) -> dict:
-    """The production model: hand claude -p the committed prompt + the gate's JSON schema, PINNED to
-    cfg.llm_model_for(kind) (V2 M1/F1 — an unpinned `claude -p` drifts with the CLI default; the tier is
-    PER-GATE — opus for the creative VISION moments gate, sonnet for the mechanical caption gate). For
+    """The production model: hand claude -p the committed prompt + the gate's JSON schema, on the model
+    cfg.llm_model_for(kind) resolves (the tier is PER-GATE — opus for the creative VISION moments gate,
+    sonnet for the mechanical caption gate; a tier left None follows grok's own default model, so a
+    version the vendor retires is never requested, and the provenance line names the model that answered). For
     the VISION gates (`moments` = window picks, `moment_hooks` = the frame-seeing on-screen-hook author,
     `captions` = this clip's window), also hand the relevant frames (top-level `frames`) as images with
     the keyframe `read_root`. Unread frames raise LlmFramesUnreadError and the gate stays pending. When
@@ -93,7 +94,7 @@ class LlmResponder:
     tests so no network/subprocess is needed."""
     def __init__(self, cfg: Config, model: Optional[Callable[[str, dict], dict]] = None):
         self.cfg = cfg
-        # the default model binds cfg so it pins cfg.llm_model + emits the provenance line; an injected
+        # the default model binds cfg so it resolves cfg.llm_model_for + emits the provenance line; an injected
         # test model keeps the bare (kind, payload) -> dict contract.
         self._model = model or (lambda kind, payload: _default_claude_model(kind, payload, cfg=cfg))
 

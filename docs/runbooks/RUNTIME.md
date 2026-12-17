@@ -98,6 +98,10 @@ and grok `models`). Preflight requires `grok` on PATH and a passing `grok models
   (the preflight hard-blocks the binary-absent case; a logged-out `grok` fails `grok models` and also
   exits 2). Claude CLI is not required. Vision is `--prompt-json` ACP image with inline base64 `data`
   (not a blanket refuse at preflight).
+- **`FANOPS_LLM_MODEL` names a model `grok models` does not list** — every LLM call would fail with
+  `unknown model id`, and each gate would burn its attempts (a `moments` gate then flips its source
+  to `error`). The refusal names the unserved id and the served list. Leave `FANOPS_LLM_MODEL` unset:
+  then no call passes `-m`, and grok's own default model answers.
 - **`FANOPS_POSTER=postiz` but `POSTIZ_URL` / `POSTIZ_API_KEY` unset** — publishing would fail auth.
 - **Any channel routed to `zernio` but `ZERNIO_API_KEY` unset** — TikTok publish would fail auth.
 

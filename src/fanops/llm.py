@@ -131,11 +131,9 @@ def claude_json_meta(prompt, schema, *, timeout=300.0, images=None, model=None, 
         schema = _claude_strict_schema(schema)
     return _grok_json_meta(prompt, schema, timeout=timeout, images=images, model=model, read_root=read_root)
 
-def _resolve_grok_model(model: str | None) -> str:
-    from fanops.config import _GROK_MODEL_ALIASES
-    if not model:
-        return "grok-4.6"
-    return _GROK_MODEL_ALIASES.get(model, model)
+def _resolve_grok_model(model: str | None) -> str | None:
+    from fanops.config import resolve_grok_model
+    return resolve_grok_model(model)
 
 def _build_grok_cmd(prompt_path: str, model: str | None, *, cwd: str, schema: dict,
                     schema_flag: bool = True, images: list[str] | None = None,
@@ -156,8 +154,9 @@ def _build_grok_cmd(prompt_path: str, model: str | None, *, cwd: str, schema: di
         cmd += ["--prompt-file", prompt_path]
     if schema_flag:
         cmd += ["--json-schema", json.dumps(schema)]
-    cmd += ["--output-format", "json", "--tools", "", "--disable-web-search", "--no-subagents",
-            "-m", resolved]
+    cmd += ["--output-format", "json", "--tools", "", "--disable-web-search", "--no-subagents"]
+    if resolved:                                    # None = grok's own default model: no `-m`
+        cmd += ["-m", resolved]
     return cmd
 
 def _grok_env() -> dict:
@@ -175,14 +174,35 @@ def _grok_env() -> dict:
     })
     return e
 
-def grok_models_ok() -> bool:
-    """True iff `grok --no-auto-update models` exits 0 (logged-in session). Never raises."""
+def grok_models() -> list[str] | None:
+    """The model ids `grok --no-auto-update models` lists, or None when it fails (not logged in,
+    binary missing, timeout). Never raises."""
     try:
         r = subprocess.run(["grok", "--no-auto-update", "models"], timeout=15,
-                            env=_grok_env(), capture_output=True)
-        return r.returncode == 0
+                            env=_grok_env(), capture_output=True, text=True, errors="replace")
     except (FileNotFoundError, OSError, subprocess.TimeoutExpired):
-        return False
+        return None
+    if r.returncode != 0:
+        return None
+    rows = (ln.split() for ln in (r.stdout or "").partition("Available models:")[2].splitlines())
+    return [p[1] for p in rows if len(p) > 1 and p[0] in ("*", "-")]
+
+def grok_models_problem() -> str | None:
+    """Why grok cannot serve the pipeline, else None: not logged in, or an explicit model id a call
+    would pass as `-m` that `grok models` does not list. The run preflight and doctor refuse with
+    it, so an unserved id never reaches a gate. Never raises."""
+    from fanops.config import _GATE_MODEL_DEFAULTS, resolve_grok_model
+    served = grok_models()
+    if served is None:
+        return ("`grok models` failed — grok is on PATH but not logged in. Run `grok login` "
+                "(session file, no API key).")
+    unserved = sorted({resolve_grok_model(kind=k) for k in (None, *_GATE_MODEL_DEFAULTS)}
+                      - {None} - set(served))
+    if unserved:
+        return (f"grok does not serve {', '.join(unserved)}; `grok models` serves "
+                f"{', '.join(served) or 'nothing'}. Unset FANOPS_LLM_MODEL to follow grok's "
+                "default model, or set it to a served id.")
+    return None
 
 def _grok_rate_limit_status(returncode: int, stdout: str, stderr: str) -> int | None:
     rl = _rate_limit_status(returncode, stdout)

@@ -1,7 +1,11 @@
 # tests/test_llm.py
 import json
+from types import SimpleNamespace
 import pytest
 from fanops.llm import claude_json, _claude_strict_schema
+from fanops.source_tags_shortlist import shortlist_source_tags
+from fanops.tag_line import _judge as _real_judge          # bound before the autouse _hermetic_llm stubs it
+from tests.conftest import _GROK_MODELS_STDOUT, _REAL_GROK_MODELS
 
 _SCHEMA = {"type": "object", "properties": {"x": {"type": "integer"}}, "required": ["x"]}
 
@@ -318,7 +322,7 @@ def test_dispatch_routes_grok(mocker, monkeypatch):
     assert "--strict-mcp-config" not in cmd
     assert "--allowedTools" not in cmd
     assert "--bare" not in cmd
-    assert "-m" in cmd and cmd[cmd.index("-m") + 1] == "grok-4.6"   # pin unset → default
+    assert "-m" not in cmd                                           # pin unset → grok's own default model
     assert "q" not in cmd
     assert run.call_args.kwargs.get("input") in (None, "")
 
@@ -381,7 +385,7 @@ def test_grok_never_passes_opus_sonnet(mocker, monkeypatch):
     run = mocker.patch("fanops.llm.subprocess.run", return_value=R())
     claude_json("q", _SCHEMA, model="opus")
     cmd = run.call_args[0][0]
-    assert cmd[cmd.index("-m") + 1] == "grok-4.6"
+    assert "-m" not in cmd                                           # the opus tier is grok's own default
     assert "opus" not in cmd and "sonnet" not in cmd
 
 def test_grok_missing_binary(mocker, monkeypatch):
@@ -416,3 +420,90 @@ def test_grok_rate_limit_raises_typed_after_retries(mocker, monkeypatch):
     with pytest.raises(LlmRateLimitError):
         claude_json("q", _SCHEMA)
     assert run.call_count == 5   # _MAX_RL_RETRIES 4 → 5 attempts
+
+
+# --- served models: no call names a model unless FANOPS_LLM_MODEL does ---
+
+_SERVED = ("grok-4.7", "grok-4.7-build-fast")
+
+
+def _served_only_grok(calls: list):
+    """A grok that serves only _SERVED, as grok 1.0.77 did on 2026-12-17. `models` lists them; a call
+    naming any other model fails as every canary call did. Each generation argv lands in `calls`."""
+    def run(cmd, **kw):
+        if cmd[-1] == "models":
+            return type("R", (), {"returncode": 0, "stdout": _GROK_MODELS_STDOUT, "stderr": ""})()
+        calls.append(cmd)
+        model = cmd[cmd.index("-m") + 1] if "-m" in cmd else None
+        if model is not None and model not in _SERVED:
+            err = {"type": "error", "message": f"Couldn't set model '{model}': Invalid params: \"unknown model id\""}
+            return type("R", (), {"returncode": 1, "stdout": json.dumps(err), "stderr": ""})()
+        reply = {"names": ["#a"], "clips": [{"id": "c1", "names": ["#a"]}]}
+        return type("R", (), {"returncode": 0, "stdout": json.dumps(_grok_ok_env(reply, model_key="grok-4.7")),
+                              "stderr": ""})()
+    return run
+
+
+def _gate(kind, payload):
+    def call(cfg):
+        from fanops.responder import _default_claude_model
+        return _default_claude_model(kind, payload, cfg=cfg)
+    return call
+
+
+_SRC = SimpleNamespace(title="t", language="en")
+# Every path that calls grok: the three gates, the tag nominator, the clip-relevance judge.
+_CALL_PATHS = {
+    "moments gate": _gate("moments", {"source_id": "s", "duration": 42.0, "transcript": [],
+                                      "signal_peaks": [], "language": "en", "guidance": ""}),
+    "moment_hooks gate": _gate("moment_hooks", {"source_id": "s", "moment_id": "m", "token": "1.00-5.00",
+                                                "start": 1.0, "end": 5.0}),
+    "captions gate": _gate("captions", {"clip_id": "c1", "start": 1.0, "end": 5.0}),
+    "tag nominator": lambda cfg: shortlist_source_tags(_SRC, "x"),
+    "relevance judge": lambda cfg: _real_judge(_SRC, ["#a"], {"c1": "x"}),
+}
+
+
+@pytest.mark.parametrize("path", sorted(_CALL_PATHS))
+def test_unpinned_call_names_no_model(path, mocker, monkeypatch, tmp_path):
+    # Negative control for the 2026-12-17 canary: grok served only grok-4.7, and every gate, the
+    # nominator and the judge asked for the retired pins grok-4.6 / grok-4.5, so all 64 calls failed
+    # "unknown model id". With FANOPS_LLM_MODEL unset, a call follows grok's own default model.
+    import fanops.llm as llm
+    from fanops.config import Config
+    monkeypatch.delenv("FANOPS_LLM_MODEL", raising=False)
+    monkeypatch.setattr("fanops.responder.claude_json_meta", llm.claude_json_meta)   # the real seam
+    calls = []
+    mocker.patch("fanops.llm.subprocess.run", side_effect=_served_only_grok(calls))
+    _CALL_PATHS[path](Config(root=tmp_path))
+    assert len(calls) == 1
+    assert "-m" not in calls[0]
+    assert not {"grok-4.6", "grok-4.5"} & set(calls[0])
+
+
+@pytest.mark.parametrize("path", sorted(_CALL_PATHS))
+def test_pinned_call_passes_the_id_as_given(path, mocker, monkeypatch, tmp_path):
+    # FANOPS_LLM_MODEL forces ONE model on every call: the gates, the nominator and the judge alike.
+    import fanops.llm as llm
+    from fanops.config import Config
+    monkeypatch.setenv("FANOPS_LLM_MODEL", "grok-4.7")
+    monkeypatch.setattr("fanops.responder.claude_json_meta", llm.claude_json_meta)
+    calls = []
+    mocker.patch("fanops.llm.subprocess.run", side_effect=_served_only_grok(calls))
+    _CALL_PATHS[path](Config(root=tmp_path))
+    assert len(calls) == 1 and calls[0][calls[0].index("-m") + 1] == "grok-4.7"
+
+
+def test_grok_models_lists_the_served_ids(mocker):
+    class R: returncode = 0; stdout = _GROK_MODELS_STDOUT; stderr = ""
+    run = mocker.patch("fanops.llm.subprocess.run", return_value=R())
+    assert _REAL_GROK_MODELS() == ["grok-4.7", "grok-4.7-build-fast"]
+    assert run.call_args[0][0] == ["grok", "--no-auto-update", "models"]
+
+
+def test_grok_models_is_none_when_the_probe_fails(mocker):
+    class R: returncode = 1; stdout = ""; stderr = "not logged in"
+    mocker.patch("fanops.llm.subprocess.run", return_value=R())
+    assert _REAL_GROK_MODELS() is None
+    mocker.patch("fanops.llm.subprocess.run", side_effect=FileNotFoundError(2, "No such file", "grok"))
+    assert _REAL_GROK_MODELS() is None

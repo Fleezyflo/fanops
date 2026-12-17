@@ -17,7 +17,10 @@ from fanops.errors import LockBusyError
 from fanops.ledger import Ledger
 from fanops.settings import BOOL_ENV_FIELDS
 
-_REAL_GROK_MODELS_OK = _fanops_llm.grok_models_ok          # original helper; autouse stubs the module attr
+_REAL_GROK_MODELS = _fanops_llm.grok_models                # original probe; autouse stubs the module attr
+# `grok --no-auto-update models` stdout, verbatim from grok 1.0.77 logged in with grok.com (2026-12-17).
+_GROK_MODELS_STDOUT = ("You are logged in with grok.com.\n\nDefault model: grok-4.7\n\nAvailable models:\n"
+                       "  * grok-4.7 (default)\n  - grok-4.7-build-fast\n")
 
 
 def ledger_lock_is_free(cfg) -> bool:
@@ -191,10 +194,11 @@ def _hermetic_llm(monkeypatch):
     Tests that inject their own model bypass (2); tests that exercise the default model re-patch
     fanops.responder.claude_json_meta themselves (their patch wins, applied after this autouse fixture);
     tests that need the CLI genuinely ABSENT (preflight/doctor failure paths) monkeypatch shutil.which
-    back to return None for the binary. `_which` pretends `grok` is on PATH, so grok_models_ok is also
-    stubbed True — otherwise a doctor/preflight test that sets FANOPS_LLM_TRANSPORT=grok and forgets
-    to mock the probe would shell the live CLI. Tests that must inspect the real helper import
-    `_REAL_GROK_MODELS_OK` and mock `fanops.llm.subprocess.run`. (3) `advance` passes the tag nominator
+    back to return None for the binary. `_which` pretends `grok` is on PATH, so the grok_models probe
+    is also stubbed logged in (an empty served list: with FANOPS_LLM_MODEL unset no call names a model,
+    so nothing needs serving) — otherwise a doctor/preflight test that forgets to mock the probe would
+    shell the live CLI. Tests that must inspect the real probe import `_REAL_GROK_MODELS` and mock
+    `fanops.llm.subprocess.run`. (3) `advance` passes the tag nominator
     (fanops.pipeline.shortlist_source_tags), which runs without a scrape seat, so it raises the same
     transient error; a test that needs the real nominator in `advance` sets it back. (4) the run loop's
     clip-relevance judge (fanops.tag_line._judge) raises the same way; a test injects `judge_fn`."""
@@ -205,7 +209,7 @@ def _hermetic_llm(monkeypatch):
             return f"/usr/bin/{name}"                     # pretend the LLM CLI is installed — never actually run
         return _real_which(name, *a, **k)
     monkeypatch.setattr("shutil.which", _which)
-    monkeypatch.setattr(_fanops_llm, "grok_models_ok", lambda: True)
+    monkeypatch.setattr(_fanops_llm, "grok_models", lambda: [])
     def _no_llm(*_a, **_k):
         raise RuntimeError("hermetic unit suite: no live LLM (inject a model, or patch claude_json_meta)")
     monkeypatch.setattr("fanops.responder.claude_json_meta", _no_llm)

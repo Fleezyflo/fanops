@@ -107,7 +107,7 @@ def test_doctor_flags_bad_responder_and_still_checks_cli(tmp_path, monkeypatch):
 def test_doctor_grok_transport_checks_grok(tmp_path, monkeypatch, mocker):
     monkeypatch.setenv("FANOPS_RESPONDER", "llm")
     monkeypatch.setenv("FANOPS_LLM_TRANSPORT", "grok")
-    mocker.patch("fanops.llm.grok_models_ok", return_value=True)
+    mocker.patch("fanops.llm.grok_models", return_value=[])
     rep = doctor.doctor_report(Config(root=tmp_path))
     assert any("grok" in c["label"].lower() for c in rep["checks"])
     path = next(c for c in rep["checks"] if c["label"] == "grok on PATH")
@@ -118,12 +118,23 @@ def test_doctor_grok_transport_checks_grok(tmp_path, monkeypatch, mocker):
 def test_doctor_grok_models_fail_is_fail_check(tmp_path, monkeypatch, mocker):
     monkeypatch.setenv("FANOPS_RESPONDER", "llm")
     monkeypatch.setenv("FANOPS_LLM_TRANSPORT", "grok")
-    mocker.patch("fanops.llm.grok_models_ok", return_value=False)
+    mocker.patch("fanops.llm.grok_models", return_value=None)
     rep = doctor.doctor_report(Config(root=tmp_path))
     grok_checks = [c for c in rep["checks"] if "grok" in c["label"].lower()]
     assert grok_checks and any(c["ok"] is False for c in grok_checks)
     fail = next(c for c in grok_checks if c["ok"] is False)
     assert "grok login" in (fail.get("hint") or "")
+
+
+def test_doctor_names_an_unserved_model(tmp_path, monkeypatch, mocker):
+    # The same refusal as the run preflight: FANOPS_LLM_MODEL names a model grok does not serve.
+    monkeypatch.setenv("FANOPS_RESPONDER", "llm")
+    monkeypatch.setenv("FANOPS_LLM_MODEL", "grok-4.6")
+    mocker.patch("fanops.llm.grok_models", return_value=["grok-4.7", "grok-4.7-build-fast"])
+    rep = doctor.doctor_report(Config(root=tmp_path))
+    path = next(c for c in rep["checks"] if c["label"] == "grok on PATH")
+    assert path["ok"] is False
+    assert "grok-4.6" in path["hint"] and "grok-4.7, grok-4.7-build-fast" in path["hint"]
 
 
 def test_doctor_grok_missing_hint_names_login(tmp_path, monkeypatch):
@@ -748,7 +759,7 @@ def _by_label(rep, needle):
 
 
 def test_cli_on_path_and_models_ok_is_pass(tmp_path, monkeypatch):
-    """Grok on PATH + grok_models_ok is a login-probe PASS — never the old claude/cursor
+    """Grok on PATH + logged in (grok_models) is a login-probe PASS — never the old claude/cursor
     'PATH is NOT proof of login' WARN. Autouse `_hermetic_llm` already stubs both."""
     monkeypatch.setenv("FANOPS_RESPONDER", "llm")
     rep = doctor.doctor_report(Config(root=tmp_path))

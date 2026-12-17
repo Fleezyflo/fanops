@@ -65,31 +65,31 @@
       },
       {
         "call": "Ledger.transaction",
-        "line": 1119
+        "line": 1118
       },
       {
         "call": "Ledger.transaction",
-        "line": 1134
+        "line": 1133
       },
       {
         "call": "Ledger.transaction",
-        "line": 1171
+        "line": 1170
       },
       {
         "call": "Ledger.transaction",
-        "line": 1181
+        "line": 1180
       },
       {
         "call": "Ledger.transaction",
-        "line": 1208
+        "line": 1207
       },
       {
         "call": "Ledger.transaction",
-        "line": 1217
+        "line": 1216
       },
       {
         "call": "Ledger.transaction",
-        "line": 1228
+        "line": 1227
       }
     ],
     "fanops.cli_run": [
@@ -215,7 +215,7 @@
     "fanops.responder": [
       {
         "call": "Ledger.transaction",
-        "line": 203
+        "line": 204
       }
     ],
     "fanops.responder_policy": [
@@ -539,7 +539,7 @@
     "fanops.cli": [
       {
         "call": "tempfile.mkdtemp",
-        "line": 1398
+        "line": 1397
       }
     ],
     "fanops.post.compress": [
@@ -634,7 +634,7 @@
     "fanops.cli": [
       {
         "call": "shutil.rmtree",
-        "line": 1430
+        "line": 1429
       }
     ],
     "fanops.post.compress": [
@@ -787,7 +787,7 @@
       },
       {
         "call": "subprocess.run",
-        "line": 229
+        "line": 249
       }
     ],
     "fanops.media_probe": [

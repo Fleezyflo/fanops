@@ -960,12 +960,13 @@ def _check_preflight(cfg: Config) -> int:
         quarantines ToolchainMissingError per gate). Publish and reconcile still run.
 
       - `grok` on PATH but `grok models` fails: hard exit 2. Login is the grok session file,
-        not an API key.
+        not an API key. So is an explicit model id (FANOPS_LLM_MODEL) that `grok models` does
+        not list: refused here, before any gate can burn an attempt on it.
 
       - FANOPS_RESPONDER set to anything but 'llm' (or unset): HARD REFUSE — there is no manual mode to
         fall back to, so a bad value must fail loudly rather than silently stop answering gates."""
     import shutil
-    from fanops.llm import grok_models_ok
+    from fanops.llm import grok_models_problem
     problems = []
     try:
         cfg.responder_mode                               # validate FANOPS_RESPONDER (empty/'llm' ok; else raises)
@@ -973,10 +974,8 @@ def _check_preflight(cfg: Config) -> int:
         problems.append(str(e))
     cli_bin = cfg.llm_cli_binary
     # Missing binary is health_probes.llm_cli_dep_health (a failure row), not this refusal.
-    if shutil.which(cli_bin) is not None and not grok_models_ok():
-        problems.append(
-            "`grok models` failed — grok is on PATH but not logged in. Run `grok login` "
-            "(session file, no API key).")
+    if shutil.which(cli_bin) is not None and (grok_problem := grok_models_problem()):
+        problems.append(grok_problem)
     _raw_poster = (cfg.poster_backend_raw or "").strip().lower()
     if _raw_poster == "postiz" and (cfg.postiz_url is None or cfg.postiz_api_key is None):
         miss = " and ".join(n for n, v in (("POSTIZ_URL", cfg.postiz_url),
