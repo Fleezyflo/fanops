@@ -1,6 +1,7 @@
 import json
 import pytest
 from fanops.cli import main
+from tests.conftest import _GROK_MODELS_STDOUT, _REAL_GROK_MODELS   # bound at collection, before the autouse stub
 
 def test_hashtags_cli_help_is_safari_sidecar(capsys):
     """Current hashtags help is instagrapi envelope — no Chrome/Safari harvest."""
@@ -435,7 +436,6 @@ def test_preflight_refuses_an_unserved_model_and_run_makes_no_gate_call(tmp_path
     # FANOPS_LLM_MODEL=grok-4.6 while grok serves only grok-4.7: every gate call would fail "unknown
     # model id" and burn its attempts. The preflight refuses first, naming the unserved id and the
     # served list, so the run never reaches a gate: the only grok call is the `models` probe.
-    from tests.conftest import _GROK_MODELS_STDOUT, _REAL_GROK_MODELS
     monkeypatch.setenv("FANOPS_ROOT", str(tmp_path))           # explicit root: no daemon-divergence refusal
     monkeypatch.setenv("FANOPS_LLM_MODEL", "grok-4.6")
     monkeypatch.setattr("fanops.llm.grok_models", _REAL_GROK_MODELS)
@@ -458,7 +458,6 @@ def test_preflight_refuses_an_unserved_model_and_run_makes_no_gate_call(tmp_path
 
 
 def test_preflight_passes_a_served_model(tmp_path, monkeypatch, mocker):
-    from tests.conftest import _GROK_MODELS_STDOUT, _REAL_GROK_MODELS
     monkeypatch.setenv("FANOPS_LLM_MODEL", "grok-4.7")
     monkeypatch.setattr("fanops.llm.grok_models", _REAL_GROK_MODELS)
     class R: returncode = 0; stdout = _GROK_MODELS_STDOUT; stderr = ""
