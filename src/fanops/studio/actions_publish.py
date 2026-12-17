@@ -61,7 +61,11 @@ def _studio_publish_guard(cfg: Config, post=None) -> Optional[str]:
     into a DEAD backend. T10: once the per-post provider is resolved, exercise that provider's REAL health
     (Postiz's docker health-check is nginx-only and LIES while the Node backend crash-loops; Zernio auth can
     lapse) and FAIL FAST with an ops pointer BEFORE the poster runs, instead of submitting-then-parking the
-    post in needs_reconcile. FAIL CLOSED: an unhealthy probe / failed auth blocks. The probe never echoes a key."""
+    post in needs_reconcile. FAIL CLOSED: an unhealthy probe / failed auth blocks. The probe never echoes a key.
+    The operator pause refuses first, naming its marker: a paused click probes, shrinks and sends nothing."""
+    from fanops.pipeline_run import paused, _paused_path
+    if paused(cfg):
+        return f"Publishing is paused ({_paused_path(cfg)}) — resume to send."
     if not cfg.is_live:
         return "Not live — flip Go Live before publishing. Nothing reaches social in dryrun."
     if post is not None:

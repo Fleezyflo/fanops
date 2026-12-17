@@ -85,7 +85,8 @@ def cmd_status(cfg: Config) -> int:
     return 0
 
 def cmd_pause(cfg: Config, *, on: bool) -> int:
-    """Operator brake for the unattended pump. The marker survives restarts; operator verbs are unaffected."""
+    """Operator brake: the unattended pump stands down and nothing publishes by any path. The marker survives
+    restarts; other operator verbs still run (`fanops advance` steps the pipeline but sends nothing)."""
     from fanops.pipeline_run import set_paused, _paused_path
     set_paused(cfg, on)
     # The confirmation routes through get_logger (-> run.log + stderr), NOT a new print(), so the

@@ -197,7 +197,11 @@ from "passed silently" would rebuild the blind spot it exists to close.
 - **Operator brake:** `pipeline_run.paused` — the `00_control/paused` marker written by `fanops pause`
   — is checked at the top of `cli._cmd_run_pass`, BEFORE the run lease is taken. A paused pump logs
   `run/paused`, still emits its heartbeat (silence would look like a dead pump), and does no pipeline
-  work; operator verbs such as `fanops advance` stay unblocked.
+  work; operator verbs such as `fanops advance` stay unblocked. Nothing publishes by any path while it
+  is on: `post.run.publish_due` and `post.run.publish_post` return before any claim, upload or network
+  call (`publish/paused`), so `fanops advance` and Studio Run step the pipeline but send nothing, and
+  both Studio publish buttons refuse in `studio.actions_publish._studio_publish_guard`
+  (`tests/test_pause_holds_publishing.py`).
 - **Weak-hook gate:** `hookcheck.is_weak_hook` — rejects empty / feed-wide-duplicate / template-cluster
   hooks at the crosspost mint (`src/fanops/moments.py` call site).
 - **Cascade-delete peers (MOL-809):** `Ledger.retire_source` (whole-source empty-keep-set; CLI gates
