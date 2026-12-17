@@ -11,6 +11,7 @@ each showing measured recent activity on the post's own platform. A post with fe
   activity    `tag_activity.recent_activity(post.platform, tag)` must be above zero. Units differ per
               platform, so one line only ever compares one platform's numbers.
   rank        by that number, highest first; the first three ship.
+  hold        fewer than three: the post is held, its reason naming one stable cause (`_cause`).
   demand      how many unsent posts on a platform carry each relevant name (`demand`): what that
               platform's measurement keeps fresh, most-carried first (`hashtag_refresh`).
 
@@ -28,12 +29,20 @@ from fanops.hashtags import _dedupe_norm, artist_tag_norms, load_measurements
 from fanops.llm_errors import LlmCallHeldError, LlmRateLimitError
 from fanops.log import get_logger
 from fanops.source_tags_sidecar import _has_catalog, load_source_tag_locks, retry_due
-from fanops.tag_activity import load_activity, recent_activity
+from fanops.tag_activity import Activity, counting_source, counting_stop, load_activity, recent_activity
 from fanops.timeutil import iso_z
 
 TAGS_PER_POST = 3                    # operator ruling 2026-12-16: exactly three, else the post is held
 TAGS_INCOMPLETE = "tags_incomplete"  # the hold reason's leading token (Post.error_reason, run.log, Studio)
 RELEVANCE_NAME = "clip_tag_relevance.json"
+_CAUSES = (                          # an unmeasured name's reason -> the hold's cause, first match wins
+    ("count_failed", "some names could not be counted"),
+    ("stale", "counts expired"),
+    ("never_measured", "not counted yet"),
+    ("no_baseline", "waiting for a second count"),
+    ("no_recent_reel", "no recent reels"),
+    ("undated", "counts undated"),
+)
 _UNSENT = ("awaiting_approval", "queued")   # the posts that can still ship, so the clips worth judging
 _JUDGE_SCHEMA = {
     "type": "object",
@@ -87,6 +96,24 @@ def _held(n: int, why: str) -> str:
     return f"{TAGS_INCOMPLETE}: {n}/{TAGS_PER_POST} ({why})"
 
 
+def _cause(plat: str, store: dict, short: list[Activity]) -> str:
+    """Why the names without a positive number lack one, as fixed words: no time, no count, no response text, so a
+    held post's reason changes only when its cause does (`_hold_due_sends` rewrites the ledger on a change). While a
+    name is unmeasured, the platform's stop (until a count clears it) or YouTube's missing key comes first, then the
+    names' own reasons (`_CAUSES`); a counted zero is `no new videos`. Every name active, too few: `too few names`."""
+    if not short:
+        return "too few names"
+    unread = [a.reason for a in short if a.value is None]
+    if not unread:
+        return "no new videos"
+    stop = counting_stop(store, plat)
+    if stop is not None:
+        return f"{plat} counting stopped: {stop['reason']}"
+    if plat == "youtube" and counting_source(store, plat)["key_missing"]:
+        return "youtube key missing"
+    return next((words for reason, words in _CAUSES if reason in unread), min(unread))
+
+
 def _relevant(cfg, led, post, locks: dict, relevance: dict) -> tuple[list[str], str | None]:
     """The catalog names judged to name something in this post's clip, artist-name tags removed, or why
     there are none yet. The one candidate set: `tag_line` ranks it, `demand` counts it."""
@@ -114,14 +141,18 @@ def tag_line(cfg, led, post, *, reads: Reads | None = None, now: datetime | None
         return TagLine([], _held(0, why))
     plat = str(getattr(post.platform, "value", post.platform))
     active: list[tuple[float, str]] = []
+    short: list[Activity] = []
     for t in relevant:
-        v = recent_activity(plat, t, store=reads.store, measurements=reads.measurements, now=now).value
-        if v is not None and v > 0:
-            active.append((v, t))
+        a = recent_activity(plat, t, store=reads.store, measurements=reads.measurements, now=now)
+        if a.value is not None and a.value > 0:
+            active.append((a.value, t))
+        else:
+            short.append(a)
     active.sort(key=lambda vt: (-vt[0], vt[1]))
     tags = [t for _v, t in active[:TAGS_PER_POST]]
     if len(tags) < TAGS_PER_POST:
-        return TagLine(tags, _held(len(tags), f"active on {plat}; {len(relevant)} name this clip"))
+        why = f"active on {plat}; {len(relevant)} name this clip; {_cause(plat, reads.store, short)}"
+        return TagLine(tags, _held(len(tags), why))
     return TagLine(tags, None)
 
 

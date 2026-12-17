@@ -119,7 +119,7 @@ def test_two_qualifying_tags_hold_the_post_in_its_slot(tmp_path, monkeypatch, mo
     assert sent == [] and summary["tags_incomplete"] == 1 and summary["respread"] == 0
     held = Ledger.load(cfg).posts["p1"]
     assert held.state is PostState.queued and held.scheduled_time == iso_z(when)
-    assert held.error_reason == "tags_incomplete: 2/3 (active on instagram; 2 name this clip)"
+    assert held.error_reason == "tags_incomplete: 2/3 (active on instagram; 2 name this clip; too few names)"
 
 
 def test_five_qualifying_tags_ship_the_top_three_and_record_the_send(tmp_path, monkeypatch, mocker):
@@ -174,7 +174,7 @@ def test_a_held_post_releases_on_its_own_and_the_claim_drops_the_hold_reason(tmp
     run.publish_due(cfg, now=iso_z(NOW))
     held = Ledger.load(cfg).posts["p1"]
     assert not seen and held.state is PostState.queued
-    assert held.error_reason == "tags_incomplete: 2/3 (active on instagram; 3 name this clip)"
+    assert held.error_reason == "tags_incomplete: 2/3 (active on instagram; 3 name this clip; not counted yet)"
     measure(cfg, Platform.instagram, TAGS[2], 100, now=NOW)               # the next remesure lands
     run.publish_due(cfg, now=iso_z(NOW + timedelta(seconds=30)))
     assert seen == {"state": PostState.submitting, "reason": None, "sent": SENTENCE + "\n" + " ".join(TAGS)}
@@ -193,7 +193,7 @@ def test_names_active_only_on_another_platform_do_not_count(tmp_path, monkeypatc
     publish_due(cfg, now=iso_z(NOW))
     assert sent == []
     reason = Ledger.load(cfg).posts["p1"].error_reason
-    assert reason == "tags_incomplete: 0/3 (active on tiktok; 3 name this clip)"
+    assert reason == "tags_incomplete: 0/3 (active on tiktok; 3 name this clip; not counted yet)"
 
 
 def test_the_claim_decides_again_with_fresh_reads(tmp_path, monkeypatch, mocker):
@@ -244,7 +244,7 @@ def test_the_schedule_row_shows_the_hold(tmp_path):
     led, post = _post(cfg, when=NOW + timedelta(days=1))
     qualify(cfg, led, post, TAGS[:2], now=NOW)
     row = next(r for r in schedule_rows(Ledger.load(cfg), cfg, now=NOW) if r.post_id == "p1")
-    assert row.blocked_reason == "tags_incomplete: 2/3 (active on instagram; 2 name this clip)"
+    assert row.blocked_reason == "tags_incomplete: 2/3 (active on instagram; 2 name this clip; too few names)"
     assert row.caption == SENTENCE + "\n" + " ".join(TAGS[:2]) and row.lane != "inflight"
 
 
@@ -295,7 +295,95 @@ def test_a_stale_measurement_is_not_activity(tmp_path):
     cfg = Config(root=tmp_path)
     led, post = _post(cfg)
     qualify(cfg, led, post, TAGS, now=NOW - timedelta(days=8))
-    assert tag_line(cfg, led, post, now=NOW).reason == "tags_incomplete: 0/3 (active on instagram; 3 name this clip)"
+    assert tag_line(cfg, led, post, now=NOW).reason == "tags_incomplete: 0/3 (active on instagram; 3 name this clip; counts expired)"
+
+
+# ---- the hold's cause: one stable phrase, from the tag files only (Unit: tag-source-health) ----
+
+def _ago(**kw) -> str:
+    return iso_z(NOW - timedelta(**kw))
+
+
+_ZERO = {"measured_at": _ago(hours=1), "videos": 1000.0, "prev": {"measured_at": _ago(hours=25), "videos": 1000.0}}
+_FIRST = {"measured_at": _ago(hours=1), "videos": 1000.0}                    # a first reading: no baseline yet
+_STALE = {"measured_at": _ago(days=8), "videos": 1000.0}
+_FAILED = {"failed": {"reason": "shape", "at": _ago(hours=1)}}
+_STOP = {"until": _ago(hours=1), "reason": "blocked", "since": _ago(hours=25), "streak": 2}   # ran out, not cleared
+_CAUSE_CASES = {                                                            # platform, tag_activity.json, the cause
+    "stop": ("tiktok", {"holds": {"tiktok": _STOP}}, "tiktok counting stopped: blocked"),
+    "stop_first": ("youtube", {"holds": {"youtube": dict(_STOP, reason="quota_exhausted", until=_ago(hours=-1))},
+                               "sources": {"youtube": {"key_missing": True}}}, "youtube counting stopped: quota_exhausted"),
+    "key": ("youtube", {"sources": {"youtube": {"key_missing": True}}}, "youtube key missing"),
+    "count_failed": ("tiktok", {"tiktok": {TAGS[0]: _FAILED, TAGS[1]: _STALE}}, "some names could not be counted"),
+    "stale": ("tiktok", {"tiktok": {TAGS[0]: _STALE, TAGS[1]: _FIRST}}, "counts expired"),
+    "never": ("tiktok", {"tiktok": {TAGS[0]: _FIRST, TAGS[1]: _ZERO}}, "not counted yet"),
+    "no_baseline": ("tiktok", {"tiktok": {t: _FIRST for t in TAGS[:2]} | {TAGS[2]: _ZERO}},
+                    "waiting for a second count"),
+    "zero": ("tiktok", {"tiktok": {t: _ZERO for t in TAGS}}, "no new videos"),
+    "stop_but_counted": ("tiktok", {"holds": {"tiktok": _STOP}, "tiktok": {t: _ZERO for t in TAGS}}, "no new videos"),
+}
+
+
+def test_each_hold_cause_and_the_order_they_are_named_in(tmp_path):
+    """A held line names why its names show no number: a platform's stop or YouTube's missing key while a name is
+    unmeasured, then the names' own reasons (failed, expired, never counted, waiting for a second count), and last a
+    counted zero. A stop is named until a count clears it, not only while it runs."""
+    from fanops.tag_line import tag_line
+    for case, (plat, store, cause) in _CAUSE_CASES.items():
+        cfg = Config(root=tmp_path / case)
+        led, post = _post(cfg, platform=Platform(plat))
+        name_tags(cfg, led, post, TAGS)
+        (cfg.control / "tag_activity.json").write_text(json.dumps(store))
+        assert tag_line(cfg, led, post, now=NOW).reason == \
+            f"tags_incomplete: 0/3 (active on {plat}; 3 name this clip; {cause})", case
+
+
+def test_instagram_holds_name_a_missing_reel_or_date(tmp_path):
+    from fanops.tag_line import tag_line
+    fresh = _ago(hours=1)
+    for case, rec, cause in (("noreel", {"measured_at": fresh, "play_count": 40.0}, "no recent reels"),
+                             ("undated", {"measured_at": fresh, "current_top_reel_play_max_7d": 5.0}, "counts undated")):
+        cfg = Config(root=tmp_path / case)
+        led, post = _post(cfg)
+        name_tags(cfg, led, post, TAGS)
+        cfg.hashtags_path.parent.mkdir(parents=True, exist_ok=True)
+        cfg.hashtags_path.write_text(json.dumps({t: {"graph_id": t[1:], **rec} for t in TAGS}))
+        assert tag_line(cfg, led, post, now=NOW).reason == \
+            f"tags_incomplete: 0/3 (active on instagram; 3 name this clip; {cause})", case
+
+
+def test_a_held_posts_text_stays_the_same_until_its_cause_changes(tmp_path):
+    """NEGATIVE CONTROL. Text carrying a time or a moving count would change on every tick, and `_hold_due_sends`
+    rewrites the ledger and logs a line for each held post whose text changed. Two ticks 40 minutes apart, one more
+    name counted in between, the same state class: the same text. The same holds across a stop running out."""
+    from fanops.tag_line import tag_line
+    cfg = Config(root=tmp_path)
+    led, post = _post(cfg, platform=Platform.tiktok)
+    name_tags(cfg, led, post, TAGS)
+    act = cfg.control / "tag_activity.json"
+    act.write_text(json.dumps({"tiktok": {TAGS[0]: _FIRST}}))
+    first = tag_line(cfg, led, post, now=NOW).reason
+    act.write_text(json.dumps({"tiktok": {TAGS[0]: _FIRST, TAGS[1]: dict(_FIRST, measured_at=iso_z(NOW))}}))
+    assert tag_line(cfg, led, post, now=NOW + timedelta(minutes=40)).reason == first
+    assert first == "tags_incomplete: 0/3 (active on tiktok; 3 name this clip; not counted yet)"
+    act.write_text(json.dumps({"holds": {"tiktok": dict(_STOP, until=_ago(hours=-1))}}))
+    running = tag_line(cfg, led, post, now=NOW).reason
+    assert tag_line(cfg, led, post, now=NOW + timedelta(hours=2)).reason == running        # it ran out meanwhile
+    assert running.endswith("; tiktok counting stopped: blocked)")
+
+
+def test_every_cause_keeps_the_hold_kind_and_reads_as_a_hold():
+    """The leading token and n/3 never move: the tally key, the run.log outcome, reconcile's prefix check and the
+    Studio error text read every new phrase as the same hold."""
+    from fanops.post.run import _hold_kind
+    from fanops.reconcile import _AWAITING_PERMALINK_PREFIX
+    from fanops.studio.views_posted import operator_error
+    causes = [c for _p, _s, c in _CAUSE_CASES.values()] + ["too few names", "no recent reels", "counts undated"]
+    for cause in causes:
+        text = f"tags_incomplete: 1/3 (active on youtube; 12 name this clip; {cause})"
+        assert _hold_kind(text) == "tags_incomplete"
+        assert not text.startswith(_AWAITING_PERMALINK_PREFIX)
+        assert operator_error(text).startswith("tags_incomplete: 1/3 (active on youtube")
 
 
 def test_compose_strips_every_stored_hash_and_places_the_line_per_platform():

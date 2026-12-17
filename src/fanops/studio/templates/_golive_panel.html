@@ -200,7 +200,9 @@
     </div>
     <ul class="checks">
       {% for c in status.checks %}
-        <li class="{{ 'warn' if c.ok and c.warn else ('ok' if c.ok else 'err') }}">{{ '⚠' if c.ok and c.warn else ('✓' if c.ok else '✗') }} {{ c.label }}{% if not c.ok and c.hint %} — <span class="muted">{{ c.hint }}</span>{% elif c.ok and c.warn and c.warn_hint %} — <span class="muted">{{ c.warn_hint }}</span>{% endif %}</li>
+        {# each row by its severity (doctor._check): warn ⚠, fail/unknown ✗, info/ok ✓; every non-ok row shows its hint #}
+        {% set sev = c.severity or ('ok' if c.ok else 'fail') %}
+        <li class="{{ 'warn' if sev == 'warn' else ('ok' if sev in ('ok', 'info') else 'err') }}">{{ '⚠' if sev == 'warn' else ('✓' if sev in ('ok', 'info') else '✗') }} {{ c.label }}{% if sev != 'ok' and c.hint %} — <span class="muted">{{ c.hint }}</span>{% endif %}</li>
       {% endfor %}
     </ul>
     {% for n in status.notes %}<p class="muted">{{ n }}</p>{% endfor %}

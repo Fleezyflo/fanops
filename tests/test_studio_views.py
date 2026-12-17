@@ -1150,3 +1150,46 @@ def test_auth_failures_are_labeled_and_never_retryable():
     assert "auth" in _FAILURE_KINDS
     assert "auth" not in _RETRYABLE_FAILURES
     assert failure_label("auth") == "Reconnect account"
+
+
+# ---- the counting-stop alert on every page (Unit: tag-source-health) ----
+
+def _counting_stop(cfg, **stop):
+    import json
+    p = cfg.control / "tag_activity.json"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps({"holds": {"tiktok": {"until": "2026-12-17T12:00:00Z", "reason": "blocked",
+                                                   "since": "2026-12-16T12:00:00Z", **stop}}}))
+    return p
+
+
+def test_strip_alerts_a_counting_stop_that_failed_its_retry_or_changed_shape(tmp_path, monkeypatch):
+    """The strip reads tag_activity.json only. A first stop clears itself and raises no alert; a stop whose retry
+    failed too, or an answer whose shape changed, does. A torn file raises none and is logged (fail-open)."""
+    from fanops.config import Config
+    from fanops.studio.views import build_system_strip
+    monkeypatch.chdir(tmp_path)
+    cfg = Config(root=tmp_path)
+    _counting_stop(cfg, streak=1)
+    assert build_system_strip(cfg)["counting_stopped"] == []
+    _counting_stop(cfg, streak=2)
+    assert build_system_strip(cfg)["counting_stopped"] == [
+        {"platform": "tiktok", "name": "TikTok", "reason": "blocked", "since": "2026-12-16T12:00:00Z"}]
+    _counting_stop(cfg, streak=1, reason="shape")
+    assert [a["reason"] for a in build_system_strip(cfg)["counting_stopped"]] == ["shape"]
+    _counting_stop(cfg).write_text("{torn")
+    assert build_system_strip(cfg)["counting_stopped"] == []
+    assert '"outcome":"read_failed"' in cfg.log_path.read_text()
+
+
+def test_every_page_carries_the_counting_stop_alert(tmp_path, monkeypatch):
+    from fanops.config import Config
+    from fanops.studio.app import create_app
+    monkeypatch.chdir(tmp_path)
+    cfg = Config(root=tmp_path)
+    _counting_stop(cfg, streak=2)
+    app = create_app(cfg)
+    app.config.update(TESTING=True)
+    body = app.test_client().get("/golive").get_data(as_text=True)
+    assert '<a class="strip-alert danger" href="/golive"' in body
+    assert "TikTok counting stopped (blocked) since 2026-12-16" in body

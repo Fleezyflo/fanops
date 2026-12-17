@@ -362,12 +362,99 @@ def _doctor_notes(cfg: Config, deps: list[DepHealth]) -> list[str]:
     return notes
 
 
+_COUNT_WARN_AFTER = timedelta(hours=2)     # due names with no successful count this long: WARN
+_COUNT_FAIL_AFTER = timedelta(hours=12)    # ... this long, while a queued post is held for its tags: FAIL
+
+
+def _count_remedy(plat: str, reason: str) -> str:
+    """The operator's next step for a recorded counting stop, per the reasons `tag_activity` stops on."""
+    from fanops.tag_activity import _HOLD, MAX_AGE, NAMES
+    name, hours = NAMES[plat], int(_HOLD.total_seconds() // 3600)
+    if plat == "tiktok" and reason in ("blocked", "refused"):
+        return (f"TikTok is refusing FanOps's counts. Nothing to do now: FanOps retries every {hours} hours, and "
+                f"earlier counts stay valid for {MAX_AGE.days} days.")
+    if reason == "refused":
+        return "YouTube refused the key. Check YOUTUBE_API_KEY, and that the YouTube Data API v3 is enabled for it."
+    return {"unreachable": f"{name} could not be reached. FanOps retries in {hours} hours.",
+            "shape": f"{name}'s answer changed shape. FanOps needs a code update to read it.",
+            "quota_exhausted": "YouTube's daily API quota is used up. It resets at midnight Pacific time.",
+            "rate_limited": f"YouTube is limiting requests. FanOps retries in {hours} hours.",
+            }.get(reason, "See the tag_activity lines in run.log.")
+
+
+def _tag_counting_checks(cfg: Config, now: datetime) -> list[dict]:
+    """One row per platform FanOps counts tags on (TikTok, YouTube), judged on the outcome, not on stop records
+    alone: the names unsent posts need (`tag_line.demand`), each fresh / waiting / due / zero, the last successful
+    count (its `sources` stamp; for a store written before that stamp, its newest reading), and the recorded stop.
+    No row when nothing needs a name. FAIL only while a queued post on that platform is
+    held for its tags (`send_hold`) and the cause will not clear on its own: a stop whose retry failed too (streak 2
+    or more), a changed answer shape, a missing YouTube key, or due names with no successful count for
+    `_COUNT_FAIL_AFTER`. WARN: any recorded stop or missing key, or due names with no success for `_COUNT_WARN_AFTER`.
+    A pause is INFO: counting stops with the pipeline by design."""
+    from fanops.caption_compose import send_hold
+    from fanops.ledger import Ledger
+    from fanops.models import PostState
+    from fanops.pipeline_run import paused
+    from fanops.tag_activity import NAMES, _ts, count_summary, counting_source, counting_stop
+    from fanops.tag_line import TAGS_INCOMPLETE, demand, load_reads
+    from fanops.timeutil import iso_z
+    led, reads, is_paused = Ledger.load(cfg), load_reads(cfg), paused(cfg)
+    rows = []
+    for plat, name in NAMES.items():
+        needed = demand(cfg, led, plat, locks=reads.locks, relevance=reads.relevance)
+        if not needed:
+            continue
+        n = count_summary(plat, needed, store=reads.store, now=now)
+        stop, src = counting_stop(reads.store, plat), counting_source(reads.store, plat)
+        last_ok = src["last_success_at"]
+        if last_ok is None:                      # a store from before the `sources` stamp: its newest reading
+            recs = reads.store.get(plat) if isinstance(reads.store.get(plat), dict) else {}
+            last_ok = max((t for t in (_ts(r.get("measured_at")) for r in recs.values() if isinstance(r, dict))
+                           if t is not None), default=None)
+        quiet = None if last_ok is None else now - last_ok             # since the last successful count
+        stalled_warn = n["due"] > 0 and (quiet is None or quiet > _COUNT_WARN_AFTER)
+        stalled_fail = n["due"] > 0 and (quiet is None or quiet > _COUNT_FAIL_AFTER)
+        held = sum(1 for p in led.posts_in_state(PostState.queued)
+                   if str(getattr(p.platform, "value", p.platform)) == plat
+                   and (send_hold(cfg, led, p, reads=reads, now=now) or "").startswith(TAGS_INCOMPLETE))
+        lasting = (stop is not None and (stop["streak"] >= 2 or stop["reason"] == "shape")
+                   or src["key_missing"] or stalled_fail)
+        if is_paused:
+            sev = "info"
+        elif held and lasting:
+            sev = "fail"
+        elif stop is not None or src["key_missing"] or stalled_warn:
+            sev = "warn"
+        else:
+            sev = "info"
+        parts = ["counting is paused with the pipeline"] if is_paused else []
+        if stop is not None:
+            parts.append(f"{name} counting stopped ({stop['reason']}) since {iso_z(stop['since'])}, "
+                         f"{stop['streak']} in a row; next try after {iso_z(stop['until'])} — "
+                         f"{_count_remedy(plat, stop['reason'])}")
+        elif src["key_missing"]:
+            parts.append(f"no YOUTUBE_API_KEY — Add YOUTUBE_API_KEY to {cfg.root / '.env'}.")
+        elif stalled_warn:
+            parts.append(f"Counting hasn't succeeded since {iso_z(last_ok) if last_ok else 'it began'}; "
+                         f"see the tag_activity lines in run.log.")
+        parts.append(f"{n['fresh']} fresh, {n['waiting']} waiting, {n['due']} due, {n['zero']} zero of the "
+                     f"{len(needed)} names unsent posts need")
+        if n["second_count_at"] is not None:
+            parts.append(f"first second count due {iso_z(n['second_count_at'])}")
+        if n["expires_at"] is not None:
+            parts.append(f"oldest needed count expires {iso_z(n['expires_at'])}")
+        if held:
+            parts.append(f"{held} queued post(s) held for their tags")
+        rows.append(_check(f"{name} tag counting making progress", severity=sev, hint="; ".join(parts)))
+    return rows
+
+
 def _operational_sensor_checks(cfg: Config) -> list[dict]:
     """Operational sensors for live backlog. Progress-blocking classes emit Severity.FAIL so
     report_is_healthy / doctor exit are NONZERO (MOL-960/MOL-965). Optional Layer A scrape cooldown
     is Severity.WARN (non-blocking); an unreadable cooldown file is Severity.FAIL (nothing scrapes until
     the operator repairs it). Any other cooldown-sensor error is Severity.FAIL. Other sensor read
-    failures → Severity.UNKNOWN (required → unhealthy).
+    failures → Severity.UNKNOWN (required → unhealthy). TikTok / YouTube tag counting: `_tag_counting_checks`.
     No mutation. Severity is set at construction via _check — not a post-hoc ok+warn soft-lie."""
     from datetime import datetime, timezone
     out: list[dict] = []
@@ -486,6 +573,20 @@ def _operational_sensor_checks(cfg: Config) -> list[dict]:
             severity="warn",
             hint=f"{why}; LLM calls wait until {held.get('until')}, then one call probes — "
                  f"{held.get('reason') or 'rate limit'}"[:300]))
+
+    # 7. TikTok / YouTube tag counting, judged on its outcome: are the names unsent posts need counted, and is
+    #    counting making progress. No row when no unsent post needs a name.
+    try:
+        out.extend(_tag_counting_checks(cfg, datetime.now(timezone.utc)))
+    except Exception as e:
+        if decide("operator", 0) is EscalationPosture.nonzero:
+            out.append(_check(
+                "tag counting sensor readable",
+                severity="unknown",
+                hint=f"tag counting sensor failed ({type(e).__name__}: {str(e)[:120]}) — doctor cannot prove "
+                     f"the names waiting posts need are being counted"))
+        else:
+            raise
 
     return out
 
