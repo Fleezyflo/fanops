@@ -7,7 +7,7 @@ from fanops.llm import claude_json, _claude_strict_schema
 from fanops.source_tags_shortlist import shortlist_source_tags
 from fanops.tag_line import _judge as _real_judge          # bound before the autouse _hermetic_llm stubs it
 from fanops.timeutil import parse_iso
-from grok_fakes import QUOTA_MESSAGE, QUOTA_REFUSAL, breaker_file, expire, grok, outcomes
+from grok_fakes import QUOTA_MESSAGE, QUOTA_REFUSAL, RPM_REFUSAL, breaker_file, expire, grok, outcomes
 from tests.conftest import _GROK_MODELS_STDOUT, _REAL_GROK_MODELS
 
 _SCHEMA = {"type": "object", "properties": {"x": {"type": "integer"}}, "required": ["x"]}
@@ -530,32 +530,49 @@ def test_quota_refusal_is_a_rate_limit_on_either_stream(stdout, stderr, mocker):
     # Negative control for the canary: grok's quota refusal matched no rate-limit marker, so each gate got a
     # plain RuntimeError, burned an attempt, and two sources flipped to error at the ceiling. It is a rate
     # limit now, on whichever stream grok prints it (the run.log body is stderr-first; with --output-format
-    # json grok documents an error object on stdout). The in-call backoff is kept: 1 call + 4 retries.
+    # json grok documents an error object on stdout), raised on the first refusal: no retry, no sleep.
     from fanops.llm import LlmRateLimitError, _grok_json_meta
     run = mocker.patch("fanops.llm.subprocess.run",
                        return_value=type("R", (), {"returncode": 1, "stdout": stdout, "stderr": stderr})())
-    mocker.patch("fanops.llm._sleep")
-    with pytest.raises(LlmRateLimitError, match="usage limit"):
+    sleep = mocker.patch("fanops.llm._sleep")
+    with pytest.raises(LlmRateLimitError, match="out of quota.*usage limit"):
         _grok_json_meta("q", _SCHEMA)
-    assert run.call_count == 5
+    assert run.call_count == 1 and sleep.call_count == 0
 
 
-def test_after_one_refusal_the_next_call_spawns_no_grok(mocker, cfg):
+def test_a_quota_refusal_spawns_grok_once_and_holds_the_next_call(mocker, cfg):
+    # Negative control: a quota resets over a rolling 24 hours, so retrying it in the call bought nothing but
+    # 5 grok spawns and up to a minute of sleep. One spawn, no sleep, then the breaker holds every call.
     from fanops.llm import LlmCallHeldError, LlmRateLimitError, breaker_path
     spawns = []
     mocker.patch("fanops.llm.subprocess.run", side_effect=grok(spawns, {"refuse": True}))
-    mocker.patch("fanops.llm._sleep")
+    sleep = mocker.patch("fanops.llm._sleep")
     with pytest.raises(LlmRateLimitError) as refused:
         claude_json("q", _SCHEMA, cfg=cfg)
-    assert not isinstance(refused.value, LlmCallHeldError) and len(spawns) == 5
+    assert not isinstance(refused.value, LlmCallHeldError)
+    assert len(spawns) == 1 and sleep.call_count == 0
     for _ in range(3):
         with pytest.raises(LlmCallHeldError, match="usage limit"):
             claude_json("q", _SCHEMA, cfg=cfg)
-    assert len(spawns) == 5                                          # held: grok never spawned again
+    assert len(spawns) == 1 and sleep.call_count == 0               # held: grok never spawned again
     assert breaker_path(cfg) == breaker_file(cfg)                    # persisted in the root's 00_control/
     rec = json.loads(breaker_file(cfg).read_text())
     assert parse_iso(rec["until"]) - parse_iso(rec["tripped_at"]) == timedelta(minutes=15)
     assert outcomes(cfg, "llm") == ["rate_limit_tripped"]            # one line when it trips, none per held call
+
+
+def test_a_per_minute_429_still_backs_off_in_the_call(mocker, cfg):
+    # Positive control: a per-minute refusal can clear in seconds, so it keeps the in-call backoff: _MAX_RL_RETRIES
+    # retries with a sleep before each, and only then the LlmRateLimitError that trips the breaker.
+    from fanops.llm import _MAX_RL_RETRIES, LlmCallHeldError, LlmRateLimitError
+    run = mocker.patch("fanops.llm.subprocess.run",
+                       return_value=type("R", (), {"returncode": 1, "stdout": "", "stderr": RPM_REFUSAL})())
+    sleep = mocker.patch("fanops.llm._sleep")
+    with pytest.raises(LlmRateLimitError, match=f"after {_MAX_RL_RETRIES} retries") as refused:
+        claude_json("q", _SCHEMA, cfg=cfg)
+    assert not isinstance(refused.value, LlmCallHeldError)
+    assert run.call_count == _MAX_RL_RETRIES + 1 and sleep.call_count == _MAX_RL_RETRIES
+    assert breaker_file(cfg).exists()
 
 
 def test_a_second_process_within_the_cooldown_spawns_no_grok(mocker, cfg, tmp_path):
@@ -621,11 +638,11 @@ def test_a_refused_probe_holds_every_call_for_another_window(mocker, cfg):
     assert breaker_hold(cfg) is None
     with pytest.raises(LlmRateLimitError) as probe:
         claude_json("q", _SCHEMA, cfg=cfg)
-    assert not isinstance(probe.value, LlmCallHeldError) and len(spawns) == 10   # the probe reached grok, refused
+    assert not isinstance(probe.value, LlmCallHeldError) and len(spawns) == 2    # the probe reached grok, refused
     for _ in range(3):
         with pytest.raises(LlmCallHeldError):
             claude_json("q", _SCHEMA, cfg=cfg)
-    assert len(spawns) == 10 and breaker_hold(cfg) is not None       # held for a fresh window
+    assert len(spawns) == 2 and breaker_hold(cfg) is not None        # held for a fresh window
     assert outcomes(cfg, "llm") == ["rate_limit_tripped", "rate_limit_tripped"]  # the trip, the refused probe
 
 

@@ -541,8 +541,9 @@ half-write). A persistently-failing gate is retried up to the `run` loop's bound
 
 **Rate and quota refusals — one breaker for every LLM call.** A grok refusal for rate or quota (HTTP
 429; the free tier's `usage limit` included) is never the gate's or the video's fault: it burns no
-attempt, logs no `research_fail`, and records nothing against the source. The first refusal (after the in-call backoff)
-trips the breaker in `00_control/llm_breaker.json`: until its window (`llm._BREAKER_COOLDOWN`) runs
+attempt, logs no `research_fail`, and records nothing against the source. The first refusal trips the
+breaker in `00_control/llm_breaker.json` — a quota refusal at once (a 24-hour quota outlasts any in-call
+wait), a per-minute 429 after the in-call backoff. Until the window (`llm._BREAKER_COOLDOWN`) runs
 out, every LLM call — the three gates, the tag nominator, the relevance judge, Studio Regenerate, in
 any process — raises `LlmCallHeldError` without spawning grok. Then one call probes: a refusal holds
 every call for another window; any other answer clears it. `run.log` gets one `llm rate_limit_tripped`

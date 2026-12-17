@@ -1024,7 +1024,7 @@ def test_quota_refusals_burn_no_attempt_and_never_flip_the_source(tmp_path, mock
         assert LlmResponder(cfg).answer_pending(cfg) == 0
         per_tick.append(len(spawns) - before)
         expire(cfg)
-    assert per_tick == [5, 5, 5]                    # one refused call per tick (its in-call backoff kept); one held
+    assert per_tick == [1, 1, 1]                    # one refused call per tick, never retried; the other gate held
     for key in ("src_1", "src_1.b"):
         assert not _attempts_path(cfg, "moments", key).exists()
         assert request_path(cfg, "moments", key).exists() and not response_path(cfg, "moments", key).exists()

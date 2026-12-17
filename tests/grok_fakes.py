@@ -11,6 +11,10 @@ import json
 QUOTA_MESSAGE = ("You’ve reached your free Grok Build usage limit for now. Get SuperGrok for much higher "
                  "limits, or try again later: https://grok.com/supergrok?referrer=grok-build")
 QUOTA_REFUSAL = f"Error: {QUOTA_MESSAGE}\n"
+# The per-minute refusal (grok's log in the canary: a `resource-exhausted` 429, Requests per Minute 23/21) as the
+# binary's message table words it. Its print was not captured: the canary's run.log shows only the quota text.
+RPM_REFUSAL = ("Error: You’ve hit your team’s API rate limit. Ask a team admin to purchase more credits for "
+               "higher limits, or try again later. See https://docs.x.ai/developers/rate-limits#rate-limit-tiers\n")
 
 
 def envelope(obj: dict) -> str:

@@ -783,11 +783,11 @@
     "fanops.llm": [
       {
         "call": "subprocess.run",
-        "line": 282
+        "line": 285
       },
       {
         "call": "subprocess.run",
-        "line": 350
+        "line": 356
       }
     ],
     "fanops.media_probe": [

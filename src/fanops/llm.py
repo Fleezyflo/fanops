@@ -9,10 +9,11 @@ AUTH: `ANTHROPIC_API_KEY` stays unset — Grok uses the operator's `grok login` 
 `_grok_env` pops `XAI_API_KEY` / `GROK_CODE_XAI_API_KEY` so a leftover key cannot override it.
 Historical `--bare` was a Claude-subscription choice; we still do not provision an Anthropic API key.
 
-RATE LIMITS: a rate or quota refusal raises LlmRateLimitError and trips ONE breaker,
-00_control/llm_breaker.json. Until it runs out, every call raises LlmCallHeldError without spawning
-grok; then one call probes. `claude_json_meta` is the only door, so every gate, the tag nominator, the
-relevance judge and Studio Regenerate wait on the same breaker, across processes and ticks.
+RATE LIMITS: a rate or quota refusal raises LlmRateLimitError (a quota refusal on the first response, a
+per-minute one after the in-call backoff) and trips ONE breaker, 00_control/llm_breaker.json. Until it runs
+out, every call raises LlmCallHeldError without spawning grok; then one call probes. `claude_json_meta` is
+the only door, so every gate, the tag nominator, the relevance judge and Studio Regenerate wait on the same
+breaker, across processes and ticks.
 """
 from __future__ import annotations
 import base64, errno, json, logging, os, random, subprocess, tempfile, time
@@ -62,10 +63,12 @@ def _salvage_json(raw: str, schema: dict) -> dict | None:
     return salvaged
 
 _GROK_SUPPORTS_VISION = True  # measured: inline b64 ACP image, 64x64 crimson → color=red. empty data+file:// DROPPED.
-# "usage limit" is grok 1.0.77's quota refusal, "Error: You’ve reached your free Grok Build usage limit for
+# A quota refusal. grok 1.0.77's free tier prints "Error: You’ve reached your free Grok Build usage limit for
 # now. …" (its apostrophe is U+2019, so no marker spans it); "free-usage-exhausted" is that refusal's API code.
+# The quota resets over a rolling 24 hours, so no in-call retry can outlast it: it raises on the first refusal.
+_GROK_QUOTA_MARKERS = ("usage limit", "free-usage-exhausted")
 _GROK_RATE_LIMIT_MARKERS = ("rate limit", "too many requests", "429", "503", "529", "overloaded",
-                            "usage limit", "free-usage-exhausted")
+                            *_GROK_QUOTA_MARKERS)
 _GROK_TOOLCHAIN_MARKERS = ("unknown model", "invalid params", "not logged in")
 
 # HTTP statuses claude -p surfaces (in the stdout envelope's api_error_status) when the request is
@@ -305,14 +308,17 @@ def grok_models_problem() -> str | None:
                 "default model, or set it to a served id.")
     return None
 
+def _grok_out(stdout: str, stderr: str) -> str:
+    """Both streams, lowercased: grok may print a refusal on either."""
+    return f"{stdout or ''}\n{stderr or ''}".lower()
+
 def _grok_rate_limit_status(returncode: int, stdout: str, stderr: str) -> int | None:
     rl = _rate_limit_status(returncode, stdout)
     if rl is not None:
         return rl
     if returncode == 0:
         return None
-    body = f"{stdout or ''}\n{stderr or ''}".lower()    # grok may print the refusal on either stream
-    if any(m in body for m in _GROK_RATE_LIMIT_MARKERS):
+    if any(m in _grok_out(stdout, stderr) for m in _GROK_RATE_LIMIT_MARKERS):
         return 429
     return None
 
@@ -363,10 +369,12 @@ def _grok_json_meta(prompt: str, schema: dict, *, timeout: float = 300.0,
                     rl = _grok_rate_limit_status(r.returncode, r.stdout, r.stderr)
                     if rl is None:
                         return r
-                    if attempt >= _MAX_RL_RETRIES:
+                    quota = any(m in _grok_out(r.stdout, r.stderr) for m in _GROK_QUOTA_MARKERS)
+                    if quota or attempt >= _MAX_RL_RETRIES:      # the backoff is for per-minute limits only
                         raise LlmRateLimitError(
-                            f"grok rate-limited (status={rl}) after {_MAX_RL_RETRIES} retries: "
-                            f"{(r.stderr or r.stdout or '').strip()[:160]}")
+                            (f"grok out of quota (status={rl})" if quota else
+                             f"grok rate-limited (status={rl}) after {_MAX_RL_RETRIES} retries")
+                            + f": {(r.stderr or r.stdout or '').strip()[:160]}")
                     logger.warning("grok rate-limited (status=%s) — backing off %.1fs "
                                    "(attempt %d/%d)", rl, delay, attempt + 1, _MAX_RL_RETRIES)
                     _sleep(delay + random.uniform(0, delay))
