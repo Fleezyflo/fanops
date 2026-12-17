@@ -99,15 +99,15 @@
       },
       {
         "call": "Ledger.transaction",
-        "line": 171
+        "line": 174
       },
       {
         "call": "Ledger.transaction",
-        "line": 184
+        "line": 187
       },
       {
         "call": "Ledger.transaction",
-        "line": 196
+        "line": 199
       }
     ],
     "fanops.ledger_wipe": [
@@ -215,13 +215,13 @@
     "fanops.responder": [
       {
         "call": "Ledger.transaction",
-        "line": 205
+        "line": 217
       }
     ],
     "fanops.responder_policy": [
       {
         "call": "Ledger.transaction",
-        "line": 52
+        "line": 55
       }
     ],
     "fanops.studio.actions": [

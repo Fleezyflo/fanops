@@ -34,6 +34,15 @@ def grok(spawns: list, state: dict, reply: dict | None = None):
     return run
 
 
+def garbage(spawns: list):
+    """A `subprocess.run` for fanops.llm whose grok exits 0 with output that is not a JSON envelope, so every call
+    is an LlmSchemaError: a failure of the gate's own, not a rate limit. Every grok argv lands in `spawns`."""
+    def run(cmd, **_kw):
+        spawns.append(cmd)
+        return type("R", (), {"returncode": 0, "stdout": "not json at all", "stderr": ""})()
+    return run
+
+
 def breaker_file(cfg):
     """Where the rate-limit breaker persists: the root's 00_control/."""
     return cfg.control / "llm_breaker.json"

@@ -6,7 +6,7 @@ from typing import Callable, Protocol
 
 from fanops.config import Config
 from fanops.models import SourceState
-from fanops.agentstep import latest_request_id, write_response, discard_gate
+from fanops.agentstep import latest_request_id, write_response, discard_gates_for
 from fanops.gate_keys import gate_source_id as _gate_source_id
 from fanops.errors import fail_open
 from fanops.escalation import ATTEMPT_CEILING as _GATE_DETERMINISTIC_MAX
@@ -43,7 +43,10 @@ def terminate_enrichment_gate_failopen(
 
 
 def terminate_moments_gate_failclosed(cfg: Config, kind: str, key: str, reason: str) -> None:
-    """Moments gate ceiling -> SourceState.error (fail-closed); discard pending gate on success."""
+    """Moments gate ceiling -> SourceState.error (fail-closed). On the flip, discard EVERY moments gate of
+    that source (one per targeted account): a sibling left pending would keep calling the LLM for an errored
+    source, its attempt counter reset at each ceiling. Its moment_hooks and captions gates stay: they belong
+    to moments already picked."""
     from fanops.ledger import Ledger
 
     saved = False
@@ -63,4 +66,4 @@ def terminate_moments_gate_failclosed(cfg: Config, kind: str, key: str, reason: 
                 )
                 saved = True
     if saved:
-        discard_gate(cfg, kind, key)  # H07: terminal moments gate must not linger pending
+        discard_gates_for(cfg, "moments", sid)  # H07: no moments gate of the flipped source lingers pending

@@ -121,11 +121,14 @@ def cmd_run_pass(cfg: Config, base_time: str) -> _CmdRunPassOutcome:
     # guards, and publish_due RE-RAISES on fatal auth (bad key/401) by design. So a raise
     # from either degrades cleanly here (log one line + stop) rather than crashing the
     # unattended cron loop with a traceback.
-    s = None
+    # ONE responder serves the whole pass (built in round 1, inside this guard): a gate whose attempt failed
+    # is not called again in a later round, so its attempt ceiling spans passes, not rounds.
+    s = responder = None
     with run_lease(cfg):
         for _ in range(10):
             try:
-                cli.get_responder(cfg).answer_pending(cfg)
+                responder = responder or cli.get_responder(cfg)
+                responder.answer_pending(cfg)
                 s = cli.advance(cfg, base_time=base_time)
             except Exception as e:
                 # Progress spine: converge fault → NONZERO (None → cmd_run exit 1; loop skips tick).

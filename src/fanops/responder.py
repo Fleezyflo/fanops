@@ -91,22 +91,31 @@ def _default_claude_model(kind: str, payload: dict, *, cfg: Config | None = None
 
 class LlmResponder:
     """model(kind, request_payload_dict) -> response_dict. Defaults to `claude -p`; injectable for
-    tests so no network/subprocess is needed."""
+    tests so no network/subprocess is needed. ONE responder serves one run pass (cli_run.cmd_run_pass,
+    studio actions_run.run_prepare): a request whose attempt failed is not called again by the same
+    responder, so a failing gate is tried once per pass however many respond->advance rounds it makes."""
     def __init__(self, cfg: Config, model: Optional[Callable[[str, dict], dict]] = None):
         self.cfg = cfg
         # the default model binds cfg so it resolves cfg.llm_model_for + emits the provenance line; an injected
         # test model keeps the bare (kind, payload) -> dict contract.
         self._model = model or (lambda kind, payload: _default_claude_model(kind, payload, cfg=cfg))
+        self._failed_rids: set[str] = set()   # request ids whose attempt failed on this responder (in-process only)
 
     def _answer_one(self, cfg: Config, kind: str, model_cls, key: str, log) -> bool:
         # One gate's answer (the verbatim body of the old inner loop). Returns True iff a fresh,
         # schema-valid response was written; False on stale-reseed / ValidationError / transient error
         # (gate stays pending, quarantined — never raises). EVERY guard here is per-key local state
-        # (rid_before/rid_after, the unique response_path), so it is already thread-safe: the pooled
-        # fan-out runs N of these concurrently without shared mutable state or a lock.
+        # (rid_before/rid_after, the unique response_path) plus self._failed_rids, a set whose add and `in`
+        # are atomic, so the pooled fan-out runs N of these concurrently without a lock.
+        rid_before = None                       # the request answered here, once its file is read
         try:                                    # decision (b): quarantine per request
-            data = json.loads(request_path(cfg, kind, key).read_text())
+            try:
+                data = json.loads(request_path(cfg, kind, key).read_text())
+            except FileNotFoundError:           # discarded after answer_pending's snapshot: a sibling's ceiling
+                return False                    # flipped its source to error (terminate_moments_gate_failclosed)
             rid_before = data["request_id"]     # M23: same atomic read as payload — no TOCTOU between reads
+            if rid_before in self._failed_rids:
+                return False                    # its attempt already failed in this run pass: the next pass retries it
             payload = data
             try:
                 out = self._model(kind, payload)
@@ -115,7 +124,7 @@ class LlmResponder:
                 try:
                     out = self._model(kind, payload)
                 except LlmTimeoutError as e:
-                    self._on_deterministic_fail(cfg, kind, key, f"timeout x2 in pass: {e}", log)
+                    self._on_deterministic_fail(cfg, kind, key, rid_before, f"timeout x2 in pass: {e}", log)
                     return False
             except LlmFramesUnreadError as e:
                 # Frames were attached but never opened. Reason-only is not a hook — leave pending.
@@ -140,30 +149,33 @@ class LlmResponder:
             return False
         except LlmContextLimitError as e:   # MOL-960: context-limit burns shared attempts (not infinite-pending)
             log("responder", f"{kind}:{key}", "context_limit", err=str(e)[:160])
-            self._on_deterministic_fail(cfg, kind, key, f"agent gate {kind} over context limit: {str(e)[:160]}", log,
+            self._on_deterministic_fail(cfg, kind, key, rid_before, f"agent gate {kind} over context limit: {str(e)[:160]}", log,
                                        failure_class="context_limit")
             return False
         except ValidationError as e:        # present-but-invalid: log "invalid", gate stays pending
             log("responder", f"{kind}:{key}", "invalid", err=str(e)[:160])
-            self._on_deterministic_fail(cfg, kind, key, f"agent gate {kind} schema invalid: {str(e)[:160]}", log)
+            self._on_deterministic_fail(cfg, kind, key, rid_before, f"agent gate {kind} schema invalid: {str(e)[:160]}", log)
         except LlmSchemaError as e:         # MOL-227: unparseable LLM envelope -> labelled degrade, not transient
             log("responder", f"{kind}:{key}", "schema_error", err=str(e)[:160])
-            self._on_deterministic_fail(cfg, kind, key, f"agent gate {kind} schema error: {str(e)[:160]}", log)
+            self._on_deterministic_fail(cfg, kind, key, rid_before, f"agent gate {kind} schema error: {str(e)[:160]}", log)
         except (LlmToolchainError, ToolchainMissingError) as e:
             log("responder", f"{kind}:{key}", "toolchain_error", err=str(e)[:160])
-            self._on_deterministic_fail(cfg, kind, key, f"agent gate {kind} toolchain error: {str(e)[:160]}", log)
+            self._on_deterministic_fail(cfg, kind, key, rid_before, f"agent gate {kind} toolchain error: {str(e)[:160]}", log)
         except Exception as e:              # MOL-960: burn shared attempt ceiling; MOL-227: do NOT stamp degraded on bare Exception
             get_logger(cfg)("responder", f"{kind}:{key}", "error", err=str(e)[:160])
+            if rid_before is not None: self._failed_rids.add(rid_before)   # an unreadable request has no id to skip
             n = record_attempt(cfg, kind, key)
             if decide("generic", n) is EscalationPosture.terminate:
                 self._terminate_gate_source(cfg, kind, key, f"agent gate {kind} error: {str(e)[:160]}")
                 esc_clear_attempts(cfg, kind, key)
         return False
 
-    def _on_deterministic_fail(self, cfg: Config, kind: str, key: str, reason: str, log,
+    def _on_deterministic_fail(self, cfg: Config, kind: str, key: str, rid: str, reason: str, log,
                                *, failure_class: str = "deterministic") -> None:
-        """Stamp degraded AND burn shared attempts via fanops.escalation. At ceiling → terminal matrix."""
+        """Stamp degraded AND burn shared attempts via fanops.escalation. At ceiling → terminal matrix.
+        The burned request `rid` is not called again by this responder (one run pass)."""
         self._mark_gate_degraded(cfg, kind, key, reason)
+        self._failed_rids.add(rid)
         n = record_attempt(cfg, kind, key)
         if decide(failure_class, n) is EscalationPosture.terminate:
             self._terminate_gate_source(cfg, kind, key, reason)
