@@ -992,3 +992,120 @@ def test_doctor_names_the_login_when_a_login_failure_holds_the_breaker(tmp_path,
     assert row["severity"] == "warn"
     assert row["hint"].startswith("claude is not signed in on your Claude plan (run `claude auth login`)")
     assert "rate" not in row["hint"].lower()
+
+
+# ---- TikTok / YouTube tag counting, judged on its outcome (Unit: tag-source-health) ----
+
+def _counting(cfg, *, platform="tiktok", state="queued", store=None, names=("#a", "#b", "#c")):
+    """One post on `platform` in `state` whose clip names `names`, and tag_activity.json = `store`."""
+    from fanops.ledger import Ledger
+    from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
+    from tag_line_fakes import name_tags
+    led = Ledger.load(cfg)
+    led.add_source(Source(id="s1", source_path="/s.mp4", language="en"))
+    led.add_moment(Moment(id="m1", parent_id="s1", content_token="0-7", start=0, end=7, reason="r",
+                          state=MomentState.clipped))
+    led.add_clip(Clip(id="c1", parent_id="m1", path="/c.mp4", aspect=Fmt.r9x16, state=ClipState.queued))
+    led.add_post(Post(id="p1", parent_id="c1", account="a", account_id="1", platform=Platform(platform),
+                      caption="x", state=PostState(state), scheduled_time="2026-12-18T00:00:00Z"))
+    led.save()
+    name_tags(cfg, led, led.posts["p1"], list(names))
+    (cfg.control / "tag_activity.json").write_text(json.dumps(store or {}))
+
+
+def _counting_row(cfg, name="TikTok"):
+    return next((c for c in doctor._operational_sensor_checks(cfg) if c["label"].startswith(f"{name} tag counting")),
+                None)
+
+
+def _at(**ago) -> str:
+    from datetime import datetime, timedelta, timezone
+    from fanops.timeutil import iso_z
+    return iso_z(datetime.now(timezone.utc) - timedelta(**ago))
+
+
+def _stop(streak=1, reason="blocked", **kw) -> dict:
+    return {"holds": {"tiktok": {"until": _at(hours=-11), "reason": reason, "since": _at(hours=1), "streak": streak}},
+            **kw}
+
+
+def test_tag_counting_has_no_row_when_no_unsent_post_needs_a_name(tmp_path):
+    """No demand, no row: nothing to count is not a health signal (and the fake-ledger sensor test stays all-FAIL)."""
+    cfg = Config(root=tmp_path)
+    assert _counting_row(cfg) is None and _counting_row(cfg, "YouTube") is None
+    _counting(cfg, platform="instagram", store=_stop(streak=3))
+    assert _counting_row(cfg) is None and _counting_row(cfg, "YouTube") is None
+
+
+def test_tag_counting_is_info_while_the_needed_names_are_fresh(tmp_path):
+    cfg = Config(root=tmp_path)
+    rec = {"measured_at": _at(hours=1), "videos": 1100.0, "prev": {"measured_at": _at(hours=25), "videos": 1000.0}}
+    _counting(cfg, store={"tiktok": {t: rec for t in ("#a", "#b", "#c")},
+                          "sources": {"tiktok": {"last_success_at": _at(hours=1)}}})
+    row = _counting_row(cfg)
+    assert row["severity"] == "info" and row["ok"] is True
+    assert "3 fresh, 0 waiting, 0 due, 0 zero of the 3 names unsent posts need" in row["hint"]
+    assert "oldest needed count expires" in row["hint"]
+
+
+def test_tag_counting_warns_on_a_first_stop(tmp_path):
+    cfg = Config(root=tmp_path)
+    _counting(cfg, store=_stop(streak=1, sources={"tiktok": {"last_success_at": _at(hours=1)}}))
+    row = _counting_row(cfg)
+    assert row["severity"] == "warn" and row["ok"] is True
+    assert "TikTok counting stopped (blocked)" in row["hint"] and "TikTok is refusing" in row["hint"]
+
+
+def test_tag_counting_fails_only_while_a_queued_post_is_held_for_its_tags(tmp_path):
+    """A stop that failed its retry is a FAIL only when it holds a post that would ship: a post still awaiting
+    approval is not held, so the row is a WARN, never a FAIL while posts still ship."""
+    store = _stop(streak=2, sources={"tiktok": {"last_success_at": _at(hours=1)}})
+    queued = Config(root=tmp_path / "queued")
+    _counting(queued, store=store)
+    row = _counting_row(queued)
+    assert row["severity"] == "fail" and row["ok"] is False and "1 queued post(s) held for their tags" in row["hint"]
+    waiting = Config(root=tmp_path / "waiting")
+    _counting(waiting, state="awaiting_approval", store=store)
+    assert _counting_row(waiting)["severity"] == "warn"
+
+
+def test_tag_counting_fails_on_a_cause_that_will_not_clear_on_its_own(tmp_path):
+    shape = Config(root=tmp_path / "shape")
+    _counting(shape, store=_stop(reason="shape", sources={"tiktok": {"last_success_at": _at(hours=1)}}))
+    row = _counting_row(shape)
+    assert row["severity"] == "fail" and "needs a code update" in row["hint"]
+    key = Config(root=tmp_path / "key")
+    _counting(key, platform="youtube", store={"sources": {"youtube": {"key_missing": True}}})
+    row = _counting_row(key, "YouTube")
+    assert row["severity"] == "fail" and f"Add YOUTUBE_API_KEY to {key.root / '.env'}" in row["hint"]
+    stalled = Config(root=tmp_path / "stalled")
+    _counting(stalled, store={"sources": {"tiktok": {"last_success_at": _at(hours=13)}}})
+    row = _counting_row(stalled)
+    assert row["severity"] == "fail" and "hasn't succeeded since" in row["hint"] and "3 due" in row["hint"]
+
+
+def test_tag_counting_stall_without_a_stop_warns_then_fails(tmp_path):
+    """Counting judged on its outcome: due names and no successful count is a stall whatever stopped it (an
+    unexpected error, a dead tick), with or without a stop record."""
+    for hours, sev in ((1, "info"), (3, "warn"), (13, "fail")):
+        cfg = Config(root=tmp_path / str(hours))
+        _counting(cfg, store={"sources": {"tiktok": {"last_success_at": _at(hours=hours)}}})
+        assert _counting_row(cfg)["severity"] == sev, hours
+
+
+def test_tag_counting_reads_info_while_the_pipeline_is_paused(tmp_path):
+    from fanops.pipeline_run import set_paused
+    cfg = Config(root=tmp_path)
+    _counting(cfg, store=_stop(streak=2))
+    set_paused(cfg, True)
+    row = _counting_row(cfg)
+    assert row["severity"] == "info" and row["hint"].startswith("counting is paused with the pipeline")
+
+
+def test_tag_counting_sensor_failure_is_an_unknown_row(tmp_path, monkeypatch):
+    def torn(_cfg):
+        raise RuntimeError("torn tag file")
+    monkeypatch.setattr("fanops.tag_line.load_reads", torn)
+    row = next(c for c in doctor._operational_sensor_checks(Config(root=tmp_path))
+               if c["label"] == "tag counting sensor readable")
+    assert row["severity"] == "unknown" and row["ok"] is False and "torn tag file" in row["hint"]

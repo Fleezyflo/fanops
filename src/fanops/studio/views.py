@@ -312,6 +312,13 @@ def build_system_strip(cfg: Config) -> dict:
     except Exception as exc:
         get_logger(cfg)("system_strip", "-", "insights_blocked_error", err=str(exc)[:160])
         insights_blocked = False
+    # Tag counting stopped and not clearing on its own (a failed retry, a changed answer shape): tag_activity.json only.
+    try:
+        from fanops.tag_activity import counting_stopped_signal
+        counting_stopped = counting_stopped_signal(cfg)
+    except Exception as exc:
+        get_logger(cfg)("system_strip", "-", "counting_stopped_error", err=str(exc)[:160])
+        counting_stopped = []
     try:
         from fanops.health_model import half_live_state
         hl = half_live_state(cfg)
@@ -329,6 +336,7 @@ def build_system_strip(cfg: Config) -> dict:
     return {"is_live": cfg.is_live, "mode": sending_backend_label(cfg, deps_from_snapshot(cfg)), "blocked_gates": blocked,
             "strip_metrics_unknown": strip_metrics_unknown,
             "recoverable_sources": recoverable, "failed": failed, "insights_blocked": insights_blocked,
+            "counting_stopped": counting_stopped,
             "errored_sources": errored, "errored_first_id": errored_first_id,
             "half_live": half_live, "half_live_hint": half_live_hint,
             "postiz_down": postiz_down}

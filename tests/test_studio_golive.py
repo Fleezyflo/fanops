@@ -1001,3 +1001,19 @@ def test_golive_pause_route_writes_and_clears_the_marker(tmp_path, monkeypatch):
     r_off = c.post("/golive/pause", data={"on": ""})
     assert r_off.status_code == 200 and paused(cfg) is False
     assert "○ running" in r_off.get_data(as_text=True)
+
+
+def test_readiness_shows_each_row_by_its_severity_with_its_hint(tmp_path, monkeypatch):
+    """Go Live readiness reads each row's severity and hint, the doctor's row contract. It read `warn`/`warn_hint`,
+    keys no row carries, so every WARN rendered as a green ✓ and its hint never showed (Unit: tag-source-health)."""
+    from fanops import doctor
+    cfg = _clean(monkeypatch, tmp_path)
+    rows = [doctor._check(f"{sev} row", hint=f"{sev} hint", severity=sev)
+            for sev in ("warn", "fail", "unknown", "info", "ok")]
+    monkeypatch.setattr(doctor, "_operational_sensor_checks", lambda c: rows)
+    body = _client(cfg).get("/golive").get_data(as_text=True)
+    assert '⚠ warn row — <span class="muted">warn hint</span>' in body
+    assert '✗ fail row — <span class="muted">fail hint</span>' in body
+    assert '✗ unknown row — <span class="muted">unknown hint</span>' in body
+    assert '✓ info row — <span class="muted">info hint</span>' in body
+    assert "✓ ok row</li>" in body

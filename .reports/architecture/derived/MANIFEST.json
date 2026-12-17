@@ -1,9 +1,9 @@
 {
   "$schema": "fanops-arch/derived/MANIFEST",
   "artifacts": {
-    "configuration.json": "f3a0e829215da330",
-    "contract_surface.json": "edd34bfc7e1cfb4e",
-    "dependencies.json": "e52d06973a43af77",
+    "configuration.json": "6204756211af1360",
+    "contract_surface.json": "ebd6a13bc50a8be9",
+    "dependencies.json": "3b38bbcd43e6d90d",
     "entities.json": "0ad559a3a88540d0",
     "modules.json": "d5cede28116beb1a",
     "ratchets.json": "7bbfb40034b1e21f",
@@ -13,7 +13,7 @@
   },
   "confidence": "CERTAIN",
   "determinism_contract": "Regenerating with no source change MUST reproduce these digests byte-for-byte. Nothing here stamps a wall-clock time: a generated artifact that changes on every run trains reviewers to ignore its diff.",
-  "fingerprint": "ed2265533f541afe",
+  "fingerprint": "ca464c80a762467e",
   "generated_by": "tools/arch",
   "generator_version": "arch/1.0.0",
   "hand_edits": "FORBIDDEN — this file is regenerated. Edit the code, or the DECLARED artifact it derives from, and re-run the regeneration command.",
