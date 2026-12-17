@@ -8,6 +8,7 @@ from pathlib import Path
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
+from fanops.tag_line import _judge as _real_judge          # bound before the autouse _hermetic_llm stubs it
 from fanops.timeutil import iso_z
 from tag_line_fakes import CATALOG_AT, TAGS, measure, name_tags, qualify
 
@@ -377,6 +378,27 @@ def test_relevance_failure_writes_nothing_and_never_raises(tmp_path):
 
     assert judge_relevance_if_due(cfg, judge_fn=judge, now=NOW) == {"error": "RuntimeError"}
     assert not relevance_path(cfg).exists()
+
+
+def test_a_tripped_breaker_holds_the_judge_without_spawning_grok(tmp_path, mocker, monkeypatch):
+    """The real judge waits on the root's rate-limit breaker: no grok, no relevance written, no error line (the
+    breaker logged its trip once). Fails on 00b2777c: the judge reached grok every tick and logged an error."""
+    import pytest
+    from fanops.llm import LlmRateLimitError, claude_json
+    from fanops.tag_line import judge_relevance_if_due, relevance_path
+    from grok_fakes import grok, outcomes
+    monkeypatch.setattr("fanops.tag_line._judge", _real_judge)
+    cfg = Config(root=tmp_path)
+    _unsent_clips(cfg)
+    spawns = []
+    mocker.patch("fanops.llm.subprocess.run", side_effect=grok(spawns, {"refuse": True}))
+    mocker.patch("fanops.llm._sleep")
+    with pytest.raises(LlmRateLimitError):
+        claude_json("q", {"type": "object"}, cfg=cfg)
+    before = len(spawns)
+    assert judge_relevance_if_due(cfg, now=NOW) == {"error": "LlmCallHeldError"}
+    assert len(spawns) == before and not relevance_path(cfg).exists()
+    assert outcomes(cfg, "tag_relevance") == []
 
 
 # ---- the verb ----

@@ -17,12 +17,14 @@ A tag's worth is the platform's own number, never a post that carried it (attrib
 from __future__ import annotations
 import json
 from datetime import datetime, timezone
+from functools import partial
 from pathlib import Path
 from typing import NamedTuple
 
 from fanops.controlio import control_file_txn, write_json_atomic
 from fanops.errors import ControlFileError, reason as _reason
 from fanops.hashtags import _dedupe_norm, artist_tag_norms, load_measurements
+from fanops.llm_errors import LlmCallHeldError
 from fanops.log import get_logger
 from fanops.source_tags_sidecar import _has_catalog, load_source_tag_locks
 from fanops.tag_activity import load_activity, recent_activity
@@ -137,9 +139,10 @@ def demand(cfg, led, platform, *, locks: dict | None = None, relevance: dict | N
     return out
 
 
-def _judge(source, catalog: list[str], windows: dict[str, str]) -> dict[str, list[str]]:
+def _judge(source, catalog: list[str], windows: dict[str, str], *, cfg) -> dict[str, list[str]]:
     """One LLM call: which of these catalog names name something in each clip. Names come back
-    filtered by the caller; a reply with no clips list raises LlmSchemaError (not an answer)."""
+    filtered by the caller; a reply with no clips list raises LlmSchemaError (not an answer). `cfg` is
+    the root whose rate-limit breaker the call waits on."""
     from fanops.llm import LlmSchemaError, claude_json_meta
     raw_title = getattr(source, "title", None)
     title = raw_title.strip() if isinstance(raw_title, str) and raw_title.strip() else ""
@@ -156,7 +159,7 @@ def _judge(source, catalog: list[str], windows: dict[str, str]) -> dict[str, lis
         f"clips:\n{clips}\n"
         "Return every clip id with the hashtags that fit it, an empty list when none does."
     )
-    data, _model, _unread = claude_json_meta(prompt, _JUDGE_SCHEMA)
+    data, _model, _unread = claude_json_meta(prompt, _JUDGE_SCHEMA, cfg=cfg)
     rows = data.get("clips") if isinstance(data, dict) else None
     if not isinstance(rows, list):
         raise LlmSchemaError(f"relevance reply has no clips list ({type(rows).__name__})")
@@ -182,7 +185,8 @@ def judge_relevance_if_due(cfg, *, judge_fn=None, now: datetime | None = None) -
     is due soonest — in one LLM call over that source's catalog. A clip is judged once per catalog
     (`catalog_at`). Names off the catalog and the artist-name tags never land; a clip the reply leaves
     out is recorded with none. An empty catalog records none without a call. Never raises: a torn
-    file or a failed call is logged and returned as {"error": <class>}, and nothing is written."""
+    file or a failed call is logged and returned as {"error": <class>}, and nothing is written. A call
+    the rate-limit breaker held returns the same way unlogged: the breaker logged its trip."""
     log = get_logger(cfg)
     try:
         from fanops.ledger import Ledger
@@ -220,7 +224,7 @@ def judge_relevance_if_due(cfg, *, judge_fn=None, now: datetime | None = None) -
             for cid in clip_ids:
                 m = led.moments.get(led.clips[cid].parent_id)
                 windows[cid] = ((m.transcript_excerpt if m is not None else None) or "").strip()
-            named = (judge_fn or _judge)(led.sources.get(sid), catalog, windows)
+            named = (judge_fn or partial(_judge, cfg=cfg))(led.sources.get(sid), catalog, windows)
         allowed = set(catalog)
         records = {}
         for cid in clip_ids:
@@ -232,5 +236,6 @@ def judge_relevance_if_due(cfg, *, judge_fn=None, now: datetime | None = None) -
             named=sum(1 for v in records.values() if v), omitted=omitted if catalog else 0)
         return {"source": sid, "clips": len(clip_ids)}
     except Exception as exc:                                   # noqa: BLE001 — the tick must never die here
-        log("tag_relevance", "-", "error", level="error", err=type(exc).__name__, detail=str(exc)[:160])
+        if not isinstance(exc, LlmCallHeldError):              # a held call spawned nothing; the breaker logged its trip
+            log("tag_relevance", "-", "error", level="error", err=type(exc).__name__, detail=str(exc)[:160])
         return {"error": type(exc).__name__}

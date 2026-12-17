@@ -8,12 +8,20 @@ schema retry. `--tools ""` keeps the call a pure generator.
 AUTH: `ANTHROPIC_API_KEY` stays unset — Grok uses the operator's `grok login` session, and
 `_grok_env` pops `XAI_API_KEY` / `GROK_CODE_XAI_API_KEY` so a leftover key cannot override it.
 Historical `--bare` was a Claude-subscription choice; we still do not provision an Anthropic API key.
+
+RATE LIMITS: a rate or quota refusal raises LlmRateLimitError and trips ONE breaker,
+00_control/llm_breaker.json. Until it runs out, every call raises LlmCallHeldError without spawning
+grok; then one call probes. `claude_json_meta` is the only door, so every gate, the tag nominator, the
+relevance judge and Studio Regenerate wait on the same breaker, across processes and ticks.
 """
 from __future__ import annotations
 import base64, errno, json, logging, os, random, subprocess, tempfile, time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from fanops.controlio import control_file_txn, write_json_atomic
 from fanops.errors import ToolchainMissingError
 from fanops.llm_errors import (
+    LlmCallHeldError,
     LlmContextLimitError,
     LlmFramesUnreadError,  # noqa: F401 — re-export; test_responder imports from here
     LlmRateLimitError,
@@ -25,6 +33,8 @@ from fanops.llm_errors import (
 )
 from fanops.llm_json import _extract_json_object
 from fanops.llm_json import _json_candidates  # noqa: F401 — re-export for test_llm
+from fanops.log import get_logger
+from fanops.timeutil import iso_z, parse_iso
 
 logger = logging.getLogger("fanops.llm")
 _sleep = time.sleep                                  # indirection so tests can stub the backoff wait
@@ -52,7 +62,10 @@ def _salvage_json(raw: str, schema: dict) -> dict | None:
     return salvaged
 
 _GROK_SUPPORTS_VISION = True  # measured: inline b64 ACP image, 64x64 crimson → color=red. empty data+file:// DROPPED.
-_GROK_RATE_LIMIT_MARKERS = ("rate limit", "too many requests", "429", "503", "529", "overloaded")
+# "usage limit" is grok 1.0.77's quota refusal, "Error: You’ve reached your free Grok Build usage limit for
+# now. …" (its apostrophe is U+2019, so no marker spans it); "free-usage-exhausted" is that refusal's API code.
+_GROK_RATE_LIMIT_MARKERS = ("rate limit", "too many requests", "429", "503", "529", "overloaded",
+                            "usage limit", "free-usage-exhausted")
 _GROK_TOOLCHAIN_MARKERS = ("unknown model", "invalid params", "not logged in")
 
 # HTTP statuses claude -p surfaces (in the stdout envelope's api_error_status) when the request is
@@ -126,10 +139,98 @@ def _rate_limit_status(returncode: int, stdout: str) -> int | None:
     return status if status in _RATELIMIT_STATUSES else None
 
 
-def claude_json_meta(prompt, schema, *, timeout=300.0, images=None, model=None, read_root=None):
+_BREAKER_NAME = "llm_breaker.json"           # 00_control/: grok refused for rate or quota; calls wait until `until`
+_BREAKER_COOLDOWN = timedelta(minutes=15)     # one probe per window
+
+
+def breaker_path(cfg) -> Path:
+    """The breaker's record. Not a Config field (config.py is a publish-lane hot file)."""
+    return cfg.control / _BREAKER_NAME
+
+
+def _breaker_record(p: Path) -> dict:
+    """The record; {} when unreadable, which holds nothing: the next call probes and rewrites it."""
+    try:
+        rec = json.loads(p.read_text())
+    except (OSError, ValueError):
+        return {}
+    return rec if isinstance(rec, dict) else {}
+
+
+def _held_until(rec: dict, now: datetime) -> datetime | None:
+    """When the record stops holding calls, if it still holds them at `now`."""
+    try:
+        until = parse_iso(rec["until"])
+        return until if until > now else None
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return None
+
+
+def breaker_hold(cfg, now: datetime | None = None) -> dict | None:
+    """The breaker's record while it holds calls ({until, reason, tripped_at}), else None. Never raises."""
+    p = breaker_path(cfg)
+    if not p.exists():
+        return None
+    rec = _breaker_record(p)
+    return rec if _held_until(rec, now or datetime.now(timezone.utc)) else None
+
+
+def _breaker_admit(cfg, now: datetime) -> None:
+    """Raise LlmCallHeldError while the breaker holds. Once the window runs out this call is its one
+    probe: the record holds every other call for one more window while the probe runs."""
+    p = breaker_path(cfg)
+    if not p.exists():
+        return
+    with control_file_txn(p.with_name(_BREAKER_NAME + ".lock")):
+        if not p.exists():
+            return
+        rec = _breaker_record(p)
+        until = _held_until(rec, now)
+        if until is not None:
+            raise LlmCallHeldError(f"grok held until {iso_z(until)}: {rec.get('reason') or 'rate limit'}"[:300])
+        write_json_atomic(p, {**rec, "until": iso_z(now + _BREAKER_COOLDOWN), "probe_at": iso_z(now)})
+
+
+def _breaker_trip(cfg, now: datetime, reason: str) -> None:
+    """Hold every call for one window. Logs a trip from closed or from a refused probe, never a
+    refusal that lands while the breaker already holds."""
+    p = breaker_path(cfg)
+    until = now + _BREAKER_COOLDOWN
+    with control_file_txn(p.with_name(_BREAKER_NAME + ".lock"), mkdir_parent=True):
+        prev = _breaker_record(p) if p.exists() else None
+        write_json_atomic(p, {"until": iso_z(until), "reason": reason[:300], "tripped_at": iso_z(now)})
+    if prev is None or "probe_at" in prev or _held_until(prev, now) is None:
+        get_logger(cfg)("llm", "-", "rate_limit_tripped", level="error", until=iso_z(until), err=reason[:160])
+
+
+def _breaker_clear(cfg) -> None:
+    """A call ended in anything but a rate or quota refusal, so every call may spawn grok again. Logs once."""
+    p = breaker_path(cfg)
+    if not p.exists():
+        return
+    with control_file_txn(p.with_name(_BREAKER_NAME + ".lock")):
+        if not p.exists():
+            return
+        p.unlink()
+    get_logger(cfg)("llm", "-", "rate_limit_cleared")
+
+
+def claude_json_meta(prompt, schema, *, cfg, timeout=300.0, images=None, model=None, read_root=None):
+    """The one door every LLM call goes through. While the breaker in cfg.control holds, raise
+    LlmCallHeldError and spawn nothing. A rate or quota refusal trips it; any other outcome clears it."""
+    _breaker_admit(cfg, datetime.now(timezone.utc))
     if isinstance(schema, dict):
         schema = _claude_strict_schema(schema)
-    return _grok_json_meta(prompt, schema, timeout=timeout, images=images, model=model, read_root=read_root)
+    try:
+        out = _grok_json_meta(prompt, schema, timeout=timeout, images=images, model=model, read_root=read_root)
+    except LlmRateLimitError as e:
+        _breaker_trip(cfg, datetime.now(timezone.utc), str(e))
+        raise
+    except Exception:
+        _breaker_clear(cfg)
+        raise
+    _breaker_clear(cfg)
+    return out
 
 def _resolve_grok_model(model: str | None) -> str | None:
     from fanops.config import resolve_grok_model
@@ -210,7 +311,7 @@ def _grok_rate_limit_status(returncode: int, stdout: str, stderr: str) -> int | 
         return rl
     if returncode == 0:
         return None
-    body = (stdout or stderr or "").lower()
+    body = f"{stdout or ''}\n{stderr or ''}".lower()    # grok may print the refusal on either stream
     if any(m in body for m in _GROK_RATE_LIMIT_MARKERS):
         return 429
     return None
@@ -264,7 +365,8 @@ def _grok_json_meta(prompt: str, schema: dict, *, timeout: float = 300.0,
                         return r
                     if attempt >= _MAX_RL_RETRIES:
                         raise LlmRateLimitError(
-                            f"grok rate-limited (status={rl}) after {_MAX_RL_RETRIES} retries")
+                            f"grok rate-limited (status={rl}) after {_MAX_RL_RETRIES} retries: "
+                            f"{(r.stderr or r.stdout or '').strip()[:160]}")
                     logger.warning("grok rate-limited (status=%s) — backing off %.1fs "
                                    "(attempt %d/%d)", rl, delay, attempt + 1, _MAX_RL_RETRIES)
                     _sleep(delay + random.uniform(0, delay))
@@ -323,11 +425,11 @@ def _grok_json_meta(prompt: str, schema: dict, *, timeout: float = 300.0,
             return obj, resolved, False
         raise LlmSchemaError(f"grok envelope had no structuredOutput or JSON text: {env}")
 
-def claude_json(prompt: str, schema: dict, *, timeout: float = 300.0,
+def claude_json(prompt: str, schema: dict, *, cfg, timeout: float = 300.0,
                 images: list[str] | None = None, model: str | None = None,
                 read_root: str | None = None) -> dict:
     """Bare-dict contract preserved for every caller that doesn't need provenance — including
-    studio/actions.py, which binds `model = claude_json` and calls it expecting a dict (audit C2:
-    a tuple-return there would TypeError). The model-aware path is claude_json_meta."""
-    return claude_json_meta(prompt, schema, timeout=timeout, images=images, model=model,
+    studio/actions_edit.py, which binds `model = partial(claude_json, cfg=cfg)` and calls it expecting a
+    dict (audit C2: a tuple-return there would TypeError). The model-aware path is claude_json_meta."""
+    return claude_json_meta(prompt, schema, cfg=cfg, timeout=timeout, images=images, model=model,
                             read_root=read_root)[0]

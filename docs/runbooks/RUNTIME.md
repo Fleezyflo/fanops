@@ -539,6 +539,16 @@ with outcome `invalid` and the gate stays pending — distinct from a transient/
 half-write). A persistently-failing gate is retried up to the `run` loop's bounded passes
 (`for _ in range(10)`), then `run` exits cleanly with the gate still awaiting.
 
+**Rate and quota refusals — one breaker for every LLM call.** A grok refusal for rate or quota (HTTP
+429; the free tier's `usage limit` included) is never the gate's or the video's fault: it burns no
+attempt, logs no `research_fail`, and records nothing against the source. The first refusal (after the in-call backoff)
+trips the breaker in `00_control/llm_breaker.json`: until its window (`llm._BREAKER_COOLDOWN`) runs
+out, every LLM call — the three gates, the tag nominator, the relevance judge, Studio Regenerate, in
+any process — raises `LlmCallHeldError` without spawning grok. Then one call probes: a refusal holds
+every call for another window; any other answer clears it. `run.log` gets one `llm rate_limit_tripped`
+line per trip and one `llm rate_limit_cleared`, never a line per held call, and `fanops doctor` shows
+the hold (WARN) until it clears.
+
 **Schemas / payloads** (the model returns a dict that must validate against the gate kind):
 
 - **`kind == "moments"`** → must validate as **`MomentDecision`**. Request `payload` fields the

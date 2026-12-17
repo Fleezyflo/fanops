@@ -21,7 +21,7 @@ from fanops.escalation import ATTEMPT_CEILING as _GATE_DETERMINISTIC_MAX  # noqa
 from fanops.gate_keys import gate_source_id as _gate_source_id
 from fanops.errors import ToolchainMissingError, fail_open
 from fanops.llm import (claude_json_meta, LlmTimeoutError, LlmRateLimitError, LlmContextLimitError,
-                        LlmSchemaError, LlmToolchainError, LlmFramesUnreadError)
+                        LlmSchemaError, LlmToolchainError, LlmFramesUnreadError, LlmCallHeldError)
 from fanops.prompts import moment_pick_prompt, moment_hook_prompt, caption_prompt
 from fanops.control import guidance_sha
 from fanops.log import get_logger
@@ -74,7 +74,7 @@ def _default_claude_model(kind: str, payload: dict, *, cfg: Config | None = None
     schema = _SCHEMA[kind].model_json_schema()
     images = (payload.get("frames") or None) if kind in _VISION_GATES else None   # pick: source stills; hook and caption: this window's stills
     prompt = _PROMPT[kind](payload)
-    out, answered, frames_unread = claude_json_meta(prompt, schema, images=images,
+    out, answered, frames_unread = claude_json_meta(prompt, schema, cfg=cfg, images=images,
                                      model=(cfg.llm_model_for(kind) if cfg else None),
                                      read_root=(str(cfg.agent_io / "keyframes") if images and cfg else None))
     if cfg is not None:
@@ -121,9 +121,6 @@ class LlmResponder:
                 # Frames were attached but never opened. Reason-only is not a hook — leave pending.
                 log("responder", f"{kind}:{key}", "frames_unread", err=str(e)[:160])
                 return False
-            except LlmRateLimitError as e:
-                log("responder", f"{kind}:{key}", "rate_limit", err=str(e)[:160])
-                return False
             rid_after = latest_request_id(cfg, kind, key)
             if rid_after is None or rid_after != rid_before:
                 log("responder", f"{kind}:{key}", "stale",
@@ -137,6 +134,10 @@ class LlmResponder:
             write_response(cfg, kind, key, obj.model_dump_json(indent=2))   # ATOMIC (audit): no torn-read window for a concurrent reader
             clear_attempts(cfg, kind, key)    # MOL-236: success resets the per-gate attempt counter
             return True
+        except LlmRateLimitError as e:      # grok's rate or quota, never the gate's: no attempt burns (timeout retry too)
+            if not isinstance(e, LlmCallHeldError):   # a held call spawned nothing, and the breaker logged its trip
+                log("responder", f"{kind}:{key}", "rate_limit", err=str(e)[:160])
+            return False
         except LlmContextLimitError as e:   # MOL-960: context-limit burns shared attempts (not infinite-pending)
             log("responder", f"{kind}:{key}", "context_limit", err=str(e)[:160])
             self._on_deterministic_fail(cfg, kind, key, f"agent gate {kind} over context limit: {str(e)[:160]}", log,

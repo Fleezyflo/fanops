@@ -927,3 +927,22 @@ def test_doctor_note_dryrun_when_not_live(tmp_path, monkeypatch):
     monkeypatch.delenv("FANOPS_LIVE", raising=False); monkeypatch.delenv("FANOPS_POSTER", raising=False)
     note = doctor._doctor_notes(Config(root=tmp_path), [])[0]
     assert note == "poster backend: dryrun (dryrun — writes payloads, posts nothing)"
+
+
+def test_doctor_shows_the_rate_limit_breaker_while_it_holds(tmp_path, mocker):
+    """`doctor` names a held breaker (until when, and grok's refusal) and drops it once the window runs out.
+    Fails on 00b2777c: there was no breaker, so a quota outage showed only as gates aging."""
+    import pytest
+    from fanops.llm import LlmRateLimitError, claude_json
+    from grok_fakes import expire, grok
+    cfg = Config(root=tmp_path)
+    label = "LLM calls not held by the grok rate-limit breaker"
+    assert not any(c["label"] == label for c in doctor._operational_sensor_checks(cfg))
+    mocker.patch("fanops.llm.subprocess.run", side_effect=grok([], {"refuse": True}))
+    mocker.patch("fanops.llm._sleep")
+    with pytest.raises(LlmRateLimitError):
+        claude_json("q", {"type": "object"}, cfg=cfg)
+    row = next(c for c in doctor._operational_sensor_checks(cfg) if c["label"] == label)
+    assert row["severity"] == "warn" and "usage limit" in row["hint"] and "wait until" in row["hint"]
+    expire(cfg)
+    assert not any(c["label"] == label for c in doctor._operational_sensor_checks(cfg))

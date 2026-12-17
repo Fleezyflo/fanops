@@ -3,6 +3,7 @@
 from __future__ import annotations
 import inspect
 import json
+from functools import partial
 from types import SimpleNamespace
 
 import pytest
@@ -110,7 +111,7 @@ def test_produce_lock_follows_play_rank(tmp_path):
     assert "quality_pass" not in rec
 
 
-def test_shortlist_names_candidates_from_title_and_transcript(mocker):
+def test_shortlist_names_candidates_from_title_and_transcript(mocker, tmp_path):
     """The nominator reads THIS video's title and transcript and returns hashtag names only."""
     captured = {}
     names = ["Tory Lanez", "#MeganTheeStallion", "#torylanez", 7, ""] + [f"#t{i}" for i in range(14)]
@@ -129,7 +130,7 @@ def test_shortlist_names_candidates_from_title_and_transcript(mocker):
     mocker.patch("fanops.llm.subprocess.run", side_effect=fake_run)
     from fanops.source_tags import shortlist_source_tags
     src = _src(title="Narrated breakdown of a trial", language="en")
-    out = shortlist_source_tags(src, "the jury heard Tory Lanez testify")
+    out = shortlist_source_tags(src, "the jury heard Tory Lanez testify", cfg=_cfg(tmp_path))
     assert out == ["#torylanez", "#megantheestallion"] + [f"#t{i}" for i in range(10)]
     assert set(captured["schema"]["properties"]) == {"names"}
     p = captured["prompt"]
@@ -261,7 +262,7 @@ def test_shortlist_names_feed_exact_search(tmp_path, mocker):
         media_by_tag={"#rickross": [_Media(1, "", play_count=8)]},
     )
     ensure_source_lock(cfg, _src(title="Rick Ross"), client=client,
-                       research_fn=shortlist_source_tags, **_ok_graph())
+                       research_fn=partial(shortlist_source_tags, cfg=cfg), **_ok_graph())
     rec = load_source_tag_locks(cfg)["src_1"]
     assert rec["lock"] == ["#rickross"]
     assert rec.get("catalog") == ["#rickross"]
@@ -536,10 +537,10 @@ def test_shortlist_reply_without_names_is_not_an_answer(tmp_path, mocker):
     mocker.patch("fanops.llm.subprocess.run", return_value=R())
     from fanops.llm import LlmSchemaError
     from fanops.source_tags import shortlist_source_tags
-    with pytest.raises(LlmSchemaError):
-        shortlist_source_tags(_src(), "the jury heard Tory Lanez testify")
     cfg = _cfg(tmp_path)
-    assert ensure_source_lock(cfg, _src(), research_fn=shortlist_source_tags,
+    with pytest.raises(LlmSchemaError):
+        shortlist_source_tags(_src(), "the jury heard Tory Lanez testify", cfg=cfg)
+    assert ensure_source_lock(cfg, _src(), research_fn=partial(shortlist_source_tags, cfg=cfg),
                               open_client_fn=lambda _cfg: None) is True
     assert not source_tag_locks_path(cfg).exists()
     logged = [json.loads(line) for line in cfg.log_path.read_text().splitlines() if line.strip()]
@@ -1093,7 +1094,7 @@ def test_no_seat_names_tory_lanez_then_a_seat_verifies_it(tmp_path, monkeypatch,
         seen.append(user)
         raise ScrapeUnavailable("no scrape profile session — run fanops hashtags scrape-login")
 
-    lock_ready_sources(cfg, open_client_fn=dead, research_fn=shortlist_source_tags)
+    lock_ready_sources(cfg, open_client_fn=dead, research_fn=partial(shortlist_source_tags, cfg=cfg))
     named = ["#torylanez", "#megantheestallion"]
     _only_catalog(cfg, named)
     assert seen == ["mark"]
@@ -1102,7 +1103,7 @@ def test_no_seat_names_tory_lanez_then_a_seat_verifies_it(tmp_path, monkeypatch,
         {"torylanez": [_Hit("torylanez")], "megantheestallion": [_Hit("megantheestallion")]},
         media_by_tag={"#torylanez": [_Media(1, "", play_count=50)],
                       "#megantheestallion": [_Media(1, "", play_count=40)]})
-    lock_ready_sources(cfg, client=client, research_fn=shortlist_source_tags, **_ok_graph())
+    lock_ready_sources(cfg, client=client, research_fn=partial(shortlist_source_tags, cfg=cfg), **_ok_graph())
     rec = load_source_tag_locks(cfg)["src_1"]
     assert len(prompts) == 1
     assert client.search_calls == ["torylanez", "megantheestallion"]
@@ -2516,3 +2517,41 @@ def test_stamp_refuses_when_scrape_leaves_the_sidecar_corrupt(tmp_path):
     with pytest.raises(ControlFileError):
         ensure_source_lock(cfg, _src(), client=torn, research_fn=lambda *_a: ["music"])
     assert p.read_text() == "{"
+
+
+def test_a_rate_limited_nomination_records_nothing_against_the_source(tmp_path):
+    """grok's rate or quota is not this video's failure: no research_fail, no row, the tick's walk ends.
+    Fails on 00b2777c, which logged research_fail for every nominator exception (three per canary tick)."""
+    from fanops.llm import LlmRateLimitError
+    cfg = _cfg(tmp_path)
+
+    def refused(_s, _e):
+        raise LlmRateLimitError("grok rate-limited (status=429) after 4 retries: Error: usage limit")
+    assert ensure_source_lock(cfg, _src(), research_fn=refused, open_client_fn=lambda _cfg: None) is True
+    assert not source_tag_locks_path(cfg).exists()
+    assert "research_fail" not in cfg.log_path.read_text()
+
+
+def test_a_tripped_breaker_holds_the_nomination_without_spawning_grok(tmp_path, mocker):
+    """The walk's real nominator waits on the root's breaker: no grok, no row, no research_fail, no Safari seat."""
+    from fanops.ledger import Ledger
+    from fanops.llm import LlmRateLimitError, claude_json
+    from fanops.models import Source, SourceState
+    from fanops.source_tags import shortlist_source_tags
+    from grok_fakes import grok
+    cfg = _cfg(tmp_path)
+    led = Ledger.load(cfg)
+    led.add_source(Source(id="src_1", source_path=str(tmp_path / "a.mp4"), state=SourceState.catalogued))
+    led.save()
+    _write_whisper(cfg, "a", text="The jury heard Tory Lanez fired at Megan Thee Stallion.")
+    spawns = []
+    mocker.patch("fanops.llm.subprocess.run", side_effect=grok(spawns, {"refuse": True}))
+    mocker.patch("fanops.llm._sleep")
+    with pytest.raises(LlmRateLimitError):
+        claude_json("q", {"type": "object"}, cfg=cfg)               # one refusal trips the root's breaker
+    before, opened = len(spawns), []
+    lock_ready_sources(cfg, research_fn=partial(shortlist_source_tags, cfg=cfg),
+                       open_client_fn=lambda _cfg, user=None, **_k: opened.append(user))
+    assert len(spawns) == before and opened == []
+    assert not source_tag_locks_path(cfg).exists()
+    assert "research_fail" not in cfg.log_path.read_text()

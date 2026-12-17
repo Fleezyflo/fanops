@@ -13,6 +13,11 @@ class LlmRateLimitError(RuntimeError):
     nothing (the asymmetry the publishers' backoff already fixed; the creative path lacked it)."""
 
 
+class LlmCallHeldError(LlmRateLimitError):
+    """The rate-limit breaker held this call: grok refused one for rate or quota and the cool-down has
+    not run out, so grok was never spawned. The breaker logged the refusal once; a caller logs nothing."""
+
+
 class LlmContextLimitError(RuntimeError):
     """`claude -p` rejected the request as too large for the model context. Typed (AGENT-2) so the responder
     turns a payload-too-big failure into a VISIBLE degraded gate state instead of an infinite-pending wedge."""
