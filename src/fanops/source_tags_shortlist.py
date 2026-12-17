@@ -62,12 +62,13 @@ def _transcript_file_prose(cfg, source) -> str:
     return " ".join(parts)
 
 
-def shortlist_source_tags(source, excerpt) -> list[str]:
+def shortlist_source_tags(source, excerpt, *, cfg) -> list[str]:
     """One LLM pass: hashtag names for what THIS video is about, from its title and transcript.
 
     Names only. Safari exact search admits them; a name it cannot find never reaches the lock.
     Inner whitespace is removed: a hashtag holds none, and a spaced name is a permanent exact_miss.
     A reply with no names list raises LlmSchemaError: it is not an answer, so nothing is recorded.
+    `cfg` is the root whose rate-limit breaker the call waits on (the walk's research_fn binds it).
     """
     from fanops.llm import LlmSchemaError, claude_json_meta
     raw_title = getattr(source, "title", None)
@@ -88,7 +89,7 @@ def shortlist_source_tags(source, excerpt) -> list[str]:
         f"transcript: {excerpt or ''}\n"
         "Return at most 12 names, most specific first."
     )
-    data, _model, _unread = claude_json_meta(prompt, _RESEARCH_SCHEMA)
+    data, _model, _unread = claude_json_meta(prompt, _RESEARCH_SCHEMA, cfg=cfg)
     names = data.get("names") if isinstance(data, dict) else None
     if not isinstance(names, list):
         raise LlmSchemaError(f"shortlist reply has no names list ({type(names).__name__})")

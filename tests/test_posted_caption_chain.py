@@ -6,6 +6,7 @@ same composed line: the stored sentence, hashes stripped, plus the three tags th
 active on the post's platform. The lock and the stored tags never reach the wire.
 """
 import json
+from functools import partial
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -141,7 +142,7 @@ def test_lock_to_vendor_is_one_sentence_and_those_tags(tmp_path, mocker, monkeyp
         return {"names": list(names)}, "m", False
 
     mocker.patch("fanops.llm.claude_json_meta", _claude)
-    lock_ready_sources(cfg, client=client, research_fn=shortlist_source_tags)
+    lock_ready_sources(cfg, client=client, research_fn=partial(shortlist_source_tags, cfg=cfg))
     from fanops.hashtags import lock_from_pile, play_rank_key
     rec = load_source_tag_locks(cfg)[sid]
     meas = {
@@ -201,7 +202,7 @@ def test_finished_empty_lock_forecasts_the_bare_sentence_and_holds(tmp_path, moc
                      media_by_tag={"#quiet": [_Media(1, "", play_count=0)]})
     mocker.patch("fanops.llm.claude_json_meta",
                  lambda prompt, schema, **_k: ({"names": ["quiet"]}, "m", False))
-    lock_ready_sources(cfg, client=client, research_fn=shortlist_source_tags)
+    lock_ready_sources(cfg, client=client, research_fn=partial(shortlist_source_tags, cfg=cfg))
     rec = load_source_tag_locks(cfg)[sid]
     assert rec["lock"] == []
     assert isinstance(rec.get("researched_at"), str) and rec["researched_at"].strip()
@@ -240,7 +241,7 @@ def test_missing_researched_at_opens_empty_caption_menu(tmp_path, mocker):
 
     mocker.patch("fanops.llm.claude_json_meta",
                  lambda prompt, schema, **_k: ({"names": ["quiet"]}, "m", False))
-    lock_ready_sources(cfg, open_client_fn=_closed, research_fn=shortlist_source_tags)
+    lock_ready_sources(cfg, open_client_fn=_closed, research_fn=partial(shortlist_source_tags, cfg=cfg))
     rec = load_source_tag_locks(cfg)[sid]
     assert rec["catalog"] == ["#quiet"] and rec["catalog_at"] and "researched_at" not in rec
     led = request_captions(led, cfg, clip_id, [("a", Platform.instagram)])

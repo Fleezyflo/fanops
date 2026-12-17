@@ -131,11 +131,11 @@
     "fanops.pipeline": [
       {
         "call": "Ledger.transaction",
-        "line": 626
+        "line": 627
       },
       {
         "call": "Ledger.transaction",
-        "line": 653
+        "line": 654
       }
     ],
     "fanops.post.compress": [
@@ -215,7 +215,7 @@
     "fanops.responder": [
       {
         "call": "Ledger.transaction",
-        "line": 204
+        "line": 205
       }
     ],
     "fanops.responder_policy": [
@@ -299,11 +299,11 @@
       },
       {
         "call": "Ledger.transaction",
-        "line": 230
+        "line": 231
       },
       {
         "call": "Ledger.transaction",
-        "line": 281
+        "line": 282
       }
     ],
     "fanops.studio.actions_publish": [
@@ -783,11 +783,11 @@
     "fanops.llm": [
       {
         "call": "subprocess.run",
-        "line": 181
+        "line": 285
       },
       {
         "call": "subprocess.run",
-        "line": 249
+        "line": 356
       }
     ],
     "fanops.media_probe": [

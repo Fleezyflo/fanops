@@ -194,9 +194,10 @@ def regenerate_caption(cfg: Config, post_id: str, guidance: str = "", *,
                **({"hashtag_metrics": hashtag_metrics} if hashtag_metrics else {})}
     if model is None:
         # Gates are answered ONLY by the LLM, so Regenerate always uses the LLM (an injected `model` is the
-        # test/programmatic path — unchanged).
+        # test/programmatic path — unchanged). cfg: the call waits on this root's rate-limit breaker.
+        from functools import partial
         from fanops.llm import claude_json
-        model = claude_json
+        model = partial(claude_json, cfg=cfg)
     try:                                                # the slow generation, OUTSIDE any lock
         out = model(caption_prompt(payload), CaptionSet.model_json_schema())
     except ToolchainMissingError as exc:
@@ -379,7 +380,7 @@ def regenerate_hook(cfg: Config, post_id: str, guidance: str = "", *,
             from fanops.llm import LlmFramesUnreadError, claude_json_meta
             try:
                 out, _answered, frames_unread = claude_json_meta(
-                    prompt, schema, images=frames, model=cfg.llm_model_for("moment_hooks"),
+                    prompt, schema, cfg=cfg, images=frames, model=cfg.llm_model_for("moment_hooks"),
                     read_root=(str(cfg.agent_io / "keyframes") if frames else None))
             except LlmFramesUnreadError as exc:
                 get_logger(cfg)("regenerate_hook", post_id, "frames_unread", err=str(exc)[:160])

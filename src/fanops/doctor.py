@@ -472,6 +472,18 @@ def _operational_sensor_checks(cfg: Config) -> list[dict]:
         else:
             raise
 
+    # 6. LLM rate-limit breaker — grok refused a call for rate or quota, so every LLM call (gates, the tag
+    #    nominator, the relevance judge, Studio Regenerate) waits without spawning grok until it runs out, then
+    #    one call probes. Severity.WARN: it clears itself; the stale-gate sensor above owns the blocking verdict.
+    from fanops.llm import breaker_hold
+    held = breaker_hold(cfg)
+    if held:
+        out.append(_check(
+            "LLM calls not held by the grok rate-limit breaker",
+            severity="warn",
+            hint=f"grok refused for rate or quota; LLM calls wait until {held.get('until')}, then one call "
+                 f"probes — {held.get('reason') or 'rate limit'}"[:300]))
+
     return out
 
 

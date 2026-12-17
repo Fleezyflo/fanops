@@ -303,3 +303,23 @@ def test_regenerate_hook_route_swaps_hook_field(tmp_path, monkeypatch):
     assert saved.moments["mom_1"].hook == "the pocket routed"
     assert saved.posts["p_edit"].state is PostState.awaiting_approval
     assert saved.posts["p_edit"].caption == "KEEP CAPTION"
+
+
+def test_regenerate_hook_waits_on_a_tripped_breaker(tmp_path, monkeypatch, mocker):
+    """Regenerate goes through the gates' door: under a tripped rate-limit breaker it spawns no grok, says why,
+    and keeps the hook. Fails on 00b2777c: the click reached grok whatever its quota."""
+    import pytest
+    from fanops.llm import LlmRateLimitError, claude_json
+    from grok_fakes import grok
+    cfg = Config(root=tmp_path); _seed(cfg)
+    monkeypatch.setattr("fanops.moments._window_frames", lambda *a, **k: [])
+    spawns = []
+    mocker.patch("fanops.llm.subprocess.run", side_effect=grok(spawns, {"refuse": True}))
+    mocker.patch("fanops.llm._sleep")
+    with pytest.raises(LlmRateLimitError):
+        claude_json("q", {"type": "object"}, cfg=cfg)
+    before = len(spawns)
+    res = regenerate_hook(cfg, "p_edit", "", now=NOW)
+    assert res.ok is False and "held until" in (res.error or "")
+    assert len(spawns) == before
+    assert Ledger.load(cfg).moments["mom_1"].hook == "OLD HOOK"

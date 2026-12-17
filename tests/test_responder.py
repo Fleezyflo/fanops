@@ -996,3 +996,70 @@ def test_terminate_gate_source_captions_stamps_degraded(tmp_path, monkeypatch):
     assert "captions" in src.degraded_reason
     data = json.loads(response_path(cfg, "captions", "clip_1").read_text())
     assert data.get("items") == [] and data.get("request_id") == rid
+
+
+# --- grok quota refusals (2026-12-17 canary): never the gate's fault, never an attempt ---
+
+def test_quota_refusals_burn_no_attempt_and_never_flip_the_source(tmp_path, mocker, monkeypatch):
+    # Negative control for the canary: grok refused every call for quota, the refusal was a plain RuntimeError,
+    # each tick burned an attempt, and at the ceiling (3) two sources flipped to error. Here three ticks each
+    # reach grok (the breaker's window runs out in between) and each is refused: nothing burns, both gates stay
+    # pending, the source keeps its state. In a tick the first refusal holds the second gate, which logs nothing.
+    import fanops.llm as llm
+    from fanops.agentstep import _attempts_path, request_path, response_path, write_request
+    from fanops.ledger import Ledger
+    from fanops.models import SourceState
+    from grok_fakes import expire, grok, outcomes
+    monkeypatch.setattr("fanops.responder.claude_json_meta", llm.claude_json_meta)   # the real seam
+    cfg = Config(root=tmp_path)
+    _seed_source_and_moments_gate(cfg)
+    write_request(cfg, kind="moments", key="src_1.b",
+                  payload={"source_id": "src_1", "duration": 10.0, "transcript": [], "signal_peaks": []})
+    spawns = []
+    mocker.patch("fanops.llm.subprocess.run", side_effect=grok(spawns, {"refuse": True}))
+    mocker.patch("fanops.llm._sleep")
+    per_tick = []
+    for _ in range(3):
+        before = len(spawns)
+        assert LlmResponder(cfg).answer_pending(cfg) == 0
+        per_tick.append(len(spawns) - before)
+        expire(cfg)
+    assert per_tick == [1, 1, 1]                    # one refused call per tick, never retried; the other gate held
+    for key in ("src_1", "src_1.b"):
+        assert not _attempts_path(cfg, "moments", key).exists()
+        assert request_path(cfg, "moments", key).exists() and not response_path(cfg, "moments", key).exists()
+    assert Ledger.load(cfg).sources["src_1"].state is SourceState.signalled
+    assert outcomes(cfg, "responder") == ["rate_limit"] * 3
+    assert outcomes(cfg, "llm") == ["rate_limit_tripped"] * 3
+
+
+def test_a_rate_limit_on_the_timeout_retry_burns_no_attempt(tmp_path, monkeypatch):
+    # The timeout retry runs inside the timeout handler, so a rate limit raised there skipped the rate-limit
+    # branch and fell through to the generic one, which burns an attempt.
+    from fanops.agentstep import _attempts_path, response_path
+    from fanops.llm import LlmRateLimitError, LlmTimeoutError
+    monkeypatch.setenv("FANOPS_RESPONDER", "llm")
+    cfg = Config(root=tmp_path)
+    _seed_source_and_moments_gate(cfg)
+    calls = []
+
+    def model(kind, payload):
+        calls.append(kind)
+        raise LlmTimeoutError("timed out") if len(calls) == 1 else LlmRateLimitError("grok rate-limited")
+    assert LlmResponder(cfg, model=model).answer_pending(cfg) == 0
+    assert len(calls) == 2
+    assert not _attempts_path(cfg, "moments", "src_1").exists()
+    assert not response_path(cfg, "moments", "src_1").exists()
+
+
+def test_a_schema_error_still_burns_an_attempt(tmp_path, mocker, monkeypatch):
+    # Positive control: only a rate or quota refusal is exempt. grok answering garbage is an attempt as before.
+    import fanops.llm as llm
+    from fanops.agentstep import _attempts_path
+    monkeypatch.setattr("fanops.responder.claude_json_meta", llm.claude_json_meta)
+    cfg = Config(root=tmp_path)
+    _seed_source_and_moments_gate(cfg)
+    mocker.patch("fanops.llm.subprocess.run",
+                 return_value=type("R", (), {"returncode": 0, "stdout": "not json at all", "stderr": ""})())
+    assert LlmResponder(cfg).answer_pending(cfg) == 0
+    assert _attempts_path(cfg, "moments", "src_1").exists()

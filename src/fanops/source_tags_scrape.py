@@ -8,6 +8,7 @@ from fanops.hashtags import (_dedupe_norm, _norm, _num, _scrape_number, artist_t
                              load_measurements, lock_from_pile)
 from fanops.ig_hashtag_scrape import (ScrapeUnavailable, measure_and_harvest_scrape,
                                      scrape_session_dead, search_hashtags_scrape)
+from fanops.llm_errors import LlmRateLimitError
 from fanops.log import get_logger
 from fanops.meta_graph import (GraphQuotaExhausted, GraphRefused, GraphThrottled,
                                GraphUnreachable, measure_and_harvest, resolve_hashtag)
@@ -236,6 +237,8 @@ def ensure_source_lock(cfg, source, *, excerpt=None, client=None, research_fn=No
     if not _has_catalog(prior) and research_fn is not None:
         try:
             raw_names = research_fn(source, _prose(source, excerpt))
+        except LlmRateLimitError:          # grok's rate or quota, not this video's: no research_fail (the breaker logged it)
+            return True
         except Exception as exc:
             log("source_tags", sid, "research_fail", level="error", err=type(exc).__name__)
             return True
