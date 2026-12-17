@@ -7,7 +7,7 @@ from typing import Optional
 from fanops.config import Config
 from fanops.errors import fail_open
 from fanops.ledger import Ledger
-from fanops.models import Platform, Post, PostState
+from fanops.models import LIFT_SCORE, Platform, Post, PostState
 from fanops.ids import child_id, surface_key, _hash
 from fanops.timeutil import iso_z
 from fanops.log import get_logger
@@ -27,17 +27,30 @@ def _warm_target_aspect(cfg: Config, moment_id: str, aspect) -> None:
         _clip_for_aspect(Ledger.load(cfg), cfg, moment_id, aspect)
 
 
-def repost_post(cfg: Config, post_id: str) -> ActionResult:
+def _waiting_surfaces(led: Ledger, account: str) -> set:
+    """(clip id, platform) of every post of `account` still waiting to send. The bulk re-post skips these, so
+    a re-run never mints a second copy of a clip that is already waiting."""
+    return {(p.parent_id, p.platform) for p in led.posts.values()
+            if p.account == account and p.state in Ledger._UNSHIPPED_POST_STATES}
+
+
+def repost_post(cfg: Config, post_id: str, *, skip_if_waiting: bool = False) -> ActionResult:
     """'Post again' (post-approval-lifecycle): spawn a NEW awaiting_approval post from the SAME clip+surface
     as a shipped post, re-entering the approval gate. The source post stays immutable history. Honors
     fan-accounts-repost-freely — reposting is allowed; this is NOT a supersede. The new id is content-
     addressed with a repost epoch (count of existing posts for this clip+surface) so it never collides with
     the original or a prior repost, and `add_post`'s setdefault therefore does not silently drop it. The
-    operator schedules it on approval (scheduled_time=None). One transaction, never a 500."""
+    operator schedules it on approval (scheduled_time=None). One transaction, never a 500.
+    `skip_if_waiting` (the bulk re-post only): when this clip already has a post waiting on this account and
+    platform, mint nothing and report `already_waiting`. It is checked inside the mint's own transaction, so a
+    "Post again" click landing between the bulk pick and this mint is not doubled."""
     try:
         with Ledger.transaction(cfg) as led:
             src = led.posts.get(post_id)
             if src is None: return ActionResult(ok=False, error=f"no such post: {post_id}")
+            if skip_if_waiting and (src.parent_id, src.platform) in _waiting_surfaces(led, src.account):
+                return ActionResult(ok=True, detail={"post_id": None, "source_id": post_id, "already_waiting": True,
+                                                     "batch_id": src.batch_id, "account": src.account})
             skey = surface_key(src.account, src.platform.value)
             epoch = sum(1 for p in led.posts.values()                       # originals + prior reposts for this surface
                         if p.parent_id == src.parent_id and p.account == src.account and p.platform is src.platform)
@@ -59,6 +72,49 @@ def repost_post(cfg: Config, post_id: str) -> ActionResult:
         get_logger(cfg)("repost", post_id, "repost_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"repost failed: {str(exc)[:160]}")
     return ActionResult(ok=True, detail={"post_id": new_id, "source_id": post_id, "batch_id": src.batch_id, "account": src.account})
+
+
+def _lift(post: Post) -> Optional[float]:
+    v = (post.metrics or {}).get(LIFT_SCORE)
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
+def repost_live_posts(cfg: Config, account: str, *, platform: Optional[str] = None, limit: Optional[int] = None,
+                      dry_run: bool = False) -> ActionResult:
+    """`fanops repost`: 'Post again' for one account's live posts in bulk, best lift first (unscored last).
+    A live post can't be retagged where it stands: TikTok has no caption edit, and the Instagram API can't
+    edit a published caption. Re-posting is how a shipped clip gets the right tags, because the send path
+    strips every stored hashtag and appends tag_line's 3, or holds the post. A thin composer over repost_post,
+    with no new Post() mint site: each re-post is born awaiting_approval and unscheduled, so nothing ships until
+    the operator approves it. One re-post per clip and platform. A clip already waiting on this account is
+    skipped, so a re-run mints nothing twice. `limit` caps how many are minted; `dry_run` mints nothing and
+    lists the live posts it would re-post, in order."""
+    if limit is not None and limit < 1: return ActionResult(ok=False, error="limit must be at least 1")
+    if platform is not None and platform not in {p.value for p in Platform}:
+        return ActionResult(ok=False, error=f"unknown platform: {platform}")
+    led = Ledger.load(cfg)                    # read-only pick; each mint is repost_post's own transaction
+    live = [p for p in led.posts.values() if p.account == account and p.state in Ledger._LIVE_POST_STATES
+            and (platform is None or p.platform.value == platform)]
+    if not live: return ActionResult(ok=False, error=f"no live posts for {account}" + (f" on {platform}" if platform else ""))
+    live.sort(key=lambda p: (_lift(p) is None, -(_lift(p) or 0.0), p.id))
+    waiting = _waiting_surfaces(led, account)
+    picked, seen = [], set()
+    for p in live:
+        surface = (p.parent_id, p.platform)
+        if surface in waiting or surface in seen: continue
+        seen.add(surface); picked.append(p)
+        if limit and len(picked) >= limit: break
+    detail = {"account": account, "platform": platform, "live": len(live), "dry_run": dry_run,
+              "already_waiting": len({(p.parent_id, p.platform) for p in live} & waiting)}
+    if dry_run: return ActionResult(ok=True, detail={**detail, "would_repost": [p.id for p in picked]})
+    minted, failed = [], []
+    for p in picked:
+        r = repost_post(cfg, p.id, skip_if_waiting=True)
+        if not r.ok: failed.append({"source_id": p.id, "error": r.error})
+        elif not r.detail.get("already_waiting"): minted.append(r.detail["post_id"])
+    detail = {**detail, "minted": minted, "failed": failed}
+    if failed and not minted: return ActionResult(ok=False, error=f"every re-post failed ({len(failed)})", detail=detail)
+    return ActionResult(ok=True, detail=detail)
 
 
 def repost_to_other_accounts(cfg: Config, post_id: str, *, target_accounts: Optional[list] = None,

@@ -135,6 +135,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_bsr = sub.add_parser("bulk-send-to-review", help="(R3) revert posts to awaiting_approval; clears scheduled_time/public_url/metrics/published_at")
     p_bsr.add_argument("post_ids", nargs="+")
     p_bsr.add_argument("--reason", required=True, help="operator intent recorded in the audit (e.g. bad_batch_revert)")
+    p_rp = sub.add_parser("repost", help="'Post again' an account's live posts in bulk, best lift first; each re-post waits in Review "
+                                         "and gets the right tags when it sends")
+    p_rp.add_argument("account")
+    p_rp.add_argument("--platform", help="only this platform's live posts")
+    p_rp.add_argument("--limit", type=int, help="re-post at most N clips")
+    p_rp.add_argument("--dry-run", action="store_true", help="list the live posts it would re-post; mint nothing")
     p_studio = sub.add_parser("studio", help="local content-cockpit web UI (Review/Schedule/Lift)")
     p_studio.add_argument("--host", default="127.0.0.1")   # localhost only; no auth in v1
     p_studio.add_argument("--port", type=int, default=8787)

@@ -2,7 +2,7 @@
   "$schema": "fanops-arch/derived/surfaces",
   "cli_verb_sites": [
     {
-      "line": 206,
+      "line": 212,
       "module": "fanops.cli_parser",
       "verb": "activity"
     },
@@ -32,17 +32,17 @@
       "verb": "audit"
     },
     {
-      "line": 157,
+      "line": 163,
       "module": "fanops.cli_parser",
       "verb": "auth"
     },
     {
-      "line": 234,
+      "line": 240,
       "module": "fanops.cli_parser",
       "verb": "autopilot"
     },
     {
-      "line": 249,
+      "line": 255,
       "module": "fanops.cli_parser",
       "verb": "baseline"
     },
@@ -52,12 +52,12 @@
       "verb": "bulk-send-to-review"
     },
     {
-      "line": 238,
+      "line": 244,
       "module": "fanops.cli_parser",
       "verb": "canary"
     },
     {
-      "line": 247,
+      "line": 253,
       "module": "fanops.cli_parser",
       "verb": "cancel"
     },
@@ -67,7 +67,7 @@
       "verb": "census-retired"
     },
     {
-      "line": 250,
+      "line": 256,
       "module": "fanops.cli_parser",
       "verb": "compare"
     },
@@ -82,12 +82,12 @@
       "verb": "config"
     },
     {
-      "line": 155,
+      "line": 161,
       "module": "fanops.cli_parser",
       "verb": "cutover"
     },
     {
-      "line": 226,
+      "line": 232,
       "module": "fanops.cli_parser",
       "verb": "daemon"
     },
@@ -97,7 +97,7 @@
       "verb": "digest"
     },
     {
-      "line": 246,
+      "line": 252,
       "module": "fanops.cli_parser",
       "verb": "discard"
     },
@@ -107,17 +107,17 @@
       "verb": "discover"
     },
     {
-      "line": 201,
+      "line": 207,
       "module": "fanops.cli_parser",
       "verb": "discover"
     },
     {
-      "line": 219,
+      "line": 225,
       "module": "fanops.cli_parser",
       "verb": "docs"
     },
     {
-      "line": 222,
+      "line": 228,
       "module": "fanops.cli_parser",
       "verb": "docs"
     },
@@ -127,12 +127,12 @@
       "verb": "doctor"
     },
     {
-      "line": 188,
+      "line": 194,
       "module": "fanops.cli_parser",
       "verb": "doctor"
     },
     {
-      "line": 231,
+      "line": 237,
       "module": "fanops.cli_parser",
       "verb": "ensure"
     },
@@ -142,7 +142,7 @@
       "verb": "gc"
     },
     {
-      "line": 189,
+      "line": 195,
       "module": "fanops.cli_parser",
       "verb": "hashtags"
     },
@@ -162,7 +162,7 @@
       "verb": "init"
     },
     {
-      "line": 228,
+      "line": 234,
       "module": "fanops.cli_parser",
       "verb": "install"
     },
@@ -172,22 +172,22 @@
       "verb": "intake"
     },
     {
-      "line": 186,
+      "line": 192,
       "module": "fanops.cli_parser",
       "verb": "learn"
     },
     {
-      "line": 217,
+      "line": 223,
       "module": "fanops.cli_parser",
       "verb": "lever"
     },
     {
-      "line": 163,
+      "line": 169,
       "module": "fanops.cli_parser",
       "verb": "lift"
     },
     {
-      "line": 233,
+      "line": 239,
       "module": "fanops.cli_parser",
       "verb": "logs"
     },
@@ -197,7 +197,7 @@
       "verb": "map-media"
     },
     {
-      "line": 161,
+      "line": 167,
       "module": "fanops.cli_parser",
       "verb": "metrics"
     },
@@ -212,7 +212,7 @@
       "verb": "p4-bias"
     },
     {
-      "line": 184,
+      "line": 190,
       "module": "fanops.cli_parser",
       "verb": "paths-rebase"
     },
@@ -222,7 +222,7 @@
       "verb": "pause"
     },
     {
-      "line": 158,
+      "line": 164,
       "module": "fanops.cli_parser",
       "verb": "post"
     },
@@ -232,7 +232,7 @@
       "verb": "posts"
     },
     {
-      "line": 240,
+      "line": 246,
       "module": "fanops.cli_parser",
       "verb": "prepare"
     },
@@ -252,7 +252,7 @@
       "verb": "pull"
     },
     {
-      "line": 172,
+      "line": 178,
       "module": "fanops.cli_parser",
       "verb": "purge"
     },
@@ -277,14 +277,19 @@
       "verb": "reframe"
     },
     {
-      "line": 191,
+      "line": 197,
       "module": "fanops.cli_parser",
       "verb": "refresh"
     },
     {
-      "line": 211,
+      "line": 217,
       "module": "fanops.cli_parser",
       "verb": "renominate"
+    },
+    {
+      "line": 138,
+      "module": "fanops.cli_parser",
+      "verb": "repost"
     },
     {
       "line": 83,
@@ -297,7 +302,7 @@
       "verb": "respond"
     },
     {
-      "line": 182,
+      "line": 188,
       "module": "fanops.cli_parser",
       "verb": "restore"
     },
@@ -322,12 +327,12 @@
       "verb": "retry-source"
     },
     {
-      "line": 223,
+      "line": 229,
       "module": "fanops.cli_parser",
       "verb": "run"
     },
     {
-      "line": 196,
+      "line": 202,
       "module": "fanops.cli_parser",
       "verb": "scrape-login"
     },
@@ -337,17 +342,17 @@
       "verb": "status"
     },
     {
-      "line": 230,
+      "line": 236,
       "module": "fanops.cli_parser",
       "verb": "status"
     },
     {
-      "line": 232,
+      "line": 238,
       "module": "fanops.cli_parser",
       "verb": "stop"
     },
     {
-      "line": 138,
+      "line": 144,
       "module": "fanops.cli_parser",
       "verb": "studio"
     },
@@ -357,7 +362,7 @@
       "verb": "tail"
     },
     {
-      "line": 220,
+      "line": 226,
       "module": "fanops.cli_parser",
       "verb": "threshold"
     },
@@ -372,7 +377,7 @@
       "verb": "unhold"
     },
     {
-      "line": 236,
+      "line": 242,
       "module": "fanops.cli_parser",
       "verb": "up"
     },
@@ -382,7 +387,7 @@
       "verb": "verify-live"
     },
     {
-      "line": 165,
+      "line": 171,
       "module": "fanops.cli_parser",
       "verb": "wipe"
     }
@@ -441,6 +446,7 @@
     "reframe",
     "refresh",
     "renominate",
+    "repost",
     "resolve",
     "respond",
     "restore",
@@ -2095,8 +2101,8 @@
     "src/fanops/**/*.py"
   ],
   "totals": {
-    "cli_add_parser_sites": 77,
-    "cli_verbs_unique": 72,
+    "cli_add_parser_sites": 78,
+    "cli_verbs_unique": 73,
     "route_endpoints": 147,
     "route_endpoints_mutating": 105,
     "route_unique_paths": 146

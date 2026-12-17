@@ -546,6 +546,16 @@ def cmd_bulk_send_to_review(cfg: Config, args) -> int:
     return 0
 
 
+def cmd_repost(cfg: Config, args) -> int:
+    """`fanops repost <account> [--platform P] [--limit N] [--dry-run]` — 'Post again' an account's live posts in
+    bulk, best lift first. Each re-post waits in Review (awaiting_approval); prints the result as JSON."""
+    from fanops.studio.actions import repost_live_posts
+    res = repost_live_posts(cfg, args.account, platform=args.platform, limit=args.limit, dry_run=args.dry_run)
+    if not res.ok:
+        print(res.error, file=sys.stderr); return 2
+    print(json.dumps(res.detail, indent=2)); return 0
+
+
 # dryrun-boundary M3: cmd_revert_phantom_published + cmd_doctor_fix_ghosts are DELETED. Both existed
 # only to detect/heal reconcile-laundered or pre-R1 ghost `published` rows — a class the boundary makes
 # unconstructable. The migration-on-read back-fill they mirrored is gone from Ledger.load; the 29 legacy

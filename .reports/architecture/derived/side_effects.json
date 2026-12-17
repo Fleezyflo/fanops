@@ -65,15 +65,11 @@
       },
       {
         "call": "Ledger.transaction",
-        "line": 1120
+        "line": 1130
       },
       {
         "call": "Ledger.transaction",
-        "line": 1135
-      },
-      {
-        "call": "Ledger.transaction",
-        "line": 1172
+        "line": 1145
       },
       {
         "call": "Ledger.transaction",
@@ -81,15 +77,19 @@
       },
       {
         "call": "Ledger.transaction",
-        "line": 1209
+        "line": 1192
       },
       {
         "call": "Ledger.transaction",
-        "line": 1218
+        "line": 1219
       },
       {
         "call": "Ledger.transaction",
-        "line": 1229
+        "line": 1228
+      },
+      {
+        "call": "Ledger.transaction",
+        "line": 1239
       }
     ],
     "fanops.cli_run": [
@@ -285,11 +285,11 @@
     "fanops.studio.actions_crosspost": [
       {
         "call": "Ledger.transaction",
-        "line": 38
+        "line": 48
       },
       {
         "call": "Ledger.transaction",
-        "line": 141
+        "line": 197
       }
     ],
     "fanops.studio.actions_edit": [
@@ -539,7 +539,7 @@
     "fanops.cli": [
       {
         "call": "tempfile.mkdtemp",
-        "line": 1399
+        "line": 1409
       }
     ],
     "fanops.post.compress": [
@@ -634,7 +634,7 @@
     "fanops.cli": [
       {
         "call": "shutil.rmtree",
-        "line": 1431
+        "line": 1441
       }
     ],
     "fanops.post.compress": [
