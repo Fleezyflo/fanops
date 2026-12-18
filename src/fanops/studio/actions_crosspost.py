@@ -121,18 +121,18 @@ def retag_live_posts(cfg: Config, account: str, *, limit: Optional[int] = None, 
                      open_session=None) -> ActionResult:
     """`fanops retag-live`: the right 3 tags on an account's live posts, where they stand. Each post's text is
     `send_decision`'s (its sentence, every stored hashtag stripped, tag_line's 3 appended), or the post is held
-    with its reason. On Instagram the caption is edited through the account's own logged-in web session, since
+    with tag_line's reason; its clip's hook can't hold it, because the video is already out and only the caption
+    changes. On Instagram the caption is edited through the account's own logged-in web session, since
     the Instagram API can't edit a published caption; the new text is stamped as the post's `sent_content`, so a
     re-run skips it. Other platforms decide only (`dry_run`): TikTok has no caption edit for a post older than 7
     days, and their re-posts (`fanops repost`) carry the tags. The first session error (login, checkpoint,
     feedback, throttle, day budget) stops the run; nothing after it is sent and a re-run continues. `limit`
     caps the posts retagged."""
-    import re
     from fanops.caption_compose import send_decision
     from fanops.ig_hashtag_scrape import ScrapeUnavailable
     from fanops.ig_safari_shell import ChallengeRequired, LoginRequired, WebThrottled
     from fanops.ig_web_scrape import media_pk_from_url, open_web_session
-    from fanops.tag_line import load_reads
+    from fanops.tag_line import load_reads, tag_line
     if limit is not None and limit < 1: return ActionResult(ok=False, error="limit must be at least 1")
     led = Ledger.load(cfg)
     live = sorted((p for p in led.posts.values() if p.account == account and p.state in Ledger._LIVE_POST_STATES),
@@ -141,11 +141,11 @@ def retag_live_posts(cfg: Config, account: str, *, limit: Optional[int] = None, 
     reads, now = load_reads(cfg), _now(None)
     held, todo, done = {}, [], 0
     for p in live:
+        line = tag_line(cfg, led, p, reads=reads, now=now)
+        if line.reason is not None:
+            held[line.reason] = held.get(line.reason, 0) + 1; continue
         d = send_decision(cfg, led, p, reads=reads, now=now)
-        if d.reason is not None:
-            why = re.sub(r"clip_[0-9a-f]+", "<clip>", d.reason)
-            held[why] = held.get(why, 0) + 1
-        elif p.sent_content == d.text: done += 1
+        if p.sent_content == d.text: done += 1
         else: todo.append((p, d))
     platforms = sorted({p.platform.value for p in live})
     detail = {"account": account, "platforms": platforms, "live": len(live), "dry_run": dry_run, "held": held,

@@ -75,6 +75,22 @@ def test_a_held_post_is_never_touched(tmp_path):
     assert all(p.sent_content is None for p in Ledger.load(cfg).posts.values())
 
 
+def test_a_live_clip_without_its_hook_is_still_retagged(tmp_path):
+    """The hook hold stops a hookless clip from SENDING; a live post's video is already out, so only its
+    tags can hold a retag."""
+    from fanops.caption_compose import send_hold
+    cfg = Config(root=tmp_path)
+    _seed(cfg)
+    with Ledger.transaction(cfg) as led:
+        led.moments["m_p1"] = led.moments["m_p1"].model_copy(update={"hook": "He said it first"})
+        led.clips["c_p1"] = led.clips["c_p1"].model_copy(update={"hook_burn_failed": True})
+    led = Ledger.load(cfg)
+    assert send_hold(cfg, led, led.posts["p1"]).startswith("hook_unburned")
+    s = _Session()
+    r = actions.retag_live_posts(cfg, "a0", open_session=lambda c, user: s)
+    assert r.ok and r.detail["edited"] == ["p1", "p2"] and r.detail["held"] == {}
+
+
 def test_the_first_session_error_stops_the_run(tmp_path):
     cfg = Config(root=tmp_path)
     _seed(cfg)
