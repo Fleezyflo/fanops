@@ -12,10 +12,11 @@ Never dump_settings. Never 9222/9223. Never system Chrome.
 """
 from __future__ import annotations
 
+import re
 import time  # noqa: F401 — tests monkeypatch time.sleep via ig_web_scrape facade
 from datetime import datetime, timezone
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 from fanops.config import Config
 from fanops.hashtags import _norm
@@ -40,6 +41,21 @@ from fanops.ig_safari_shell import (
 _safari_xhr = safari_xhr
 _safari_fetch = safari_fetch
 _pace_live_safari = pace_live_safari
+
+_CODE_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+_POST_LINK = re.compile(r"instagram\.com/(?:reels?|p|tv)/([A-Za-z0-9_-]+)")
+
+
+def media_pk_from_url(url: str | None) -> str | None:
+    """The media pk behind an instagram.com /reel/ or /p/ link: the shortcode's first 11 characters read as a
+    base-64 number. The web API addresses a post by pk; the Graph media id a post carries is another id."""
+    m = _POST_LINK.search(url or "")
+    if m is None:
+        return None
+    pk = 0
+    for ch in m.group(1)[:11]:
+        pk = pk * 64 + _CODE_ALPHABET.index(ch)
+    return str(pk)
 
 
 class IgWebSession:
@@ -95,6 +111,15 @@ class IgWebSession:
             body="include_persistent=0&max_id=&page=0&surface=grid&tab=top",
         )
         return _collect_medias(data)[: max(int(amount), 0)]
+
+    def edit_caption(self, media_pk: str, caption: str) -> None:
+        """POST /api/v1/media/{pk}/edit_media/: replace a published post's caption in place, through the
+        account's own session (the Instagram API can't edit a published caption). A reply without status ok
+        raises."""
+        data = self._json("POST", f"https://www.instagram.com/api/v1/media/{media_pk}/edit_media/",
+                          body=urlencode({"caption_text": caption}))
+        if data.get("status") != "ok":
+            raise RuntimeError(f"caption edit not ok: {str(data.get('message') or data.get('status'))[:80]}")
 
     def _json(self, method: str, url: str, *, body: str | None = None) -> dict:
         if self._fetch is not None:

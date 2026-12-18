@@ -141,6 +141,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_rp.add_argument("--platform", help="only this platform's live posts")
     p_rp.add_argument("--limit", type=int, help="re-post at most N clips")
     p_rp.add_argument("--dry-run", action="store_true", help="list the live posts it would re-post; mint nothing")
+    p_rt = sub.add_parser("retag-live", help="put the right 3 tags on an account's live posts in place (Instagram: "
+                                             "edits each caption through the account's own web session)")
+    p_rt.add_argument("account")
+    p_rt.add_argument("--limit", type=int, help="retag at most N posts")
+    p_rt.add_argument("--dry-run", action="store_true", help="show each live post's new tags or hold reason; edit nothing")
     p_studio = sub.add_parser("studio", help="local content-cockpit web UI (Review/Schedule/Lift)")
     p_studio.add_argument("--host", default="127.0.0.1")   # localhost only; no auth in v1
     p_studio.add_argument("--port", type=int, default=8787)
