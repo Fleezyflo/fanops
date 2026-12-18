@@ -18,6 +18,7 @@ each showing measured recent activity on the post's own platform. A post with fe
 A tag's worth is the platform's own number, never a post that carried it (attribution severance)."""
 from __future__ import annotations
 import json
+import sys
 from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path
@@ -223,6 +224,23 @@ def _note_judge_failed(cfg, sid: str, *, now: datetime) -> None:
         write_json_atomic(relevance_path(cfg), table)
 
 
+def _clip_text(led, clip_id: str) -> str:
+    """All the clip says: its full-trust transcript over the cut it was rendered from (the spans of a
+    supercut), uncapped. The judge decides whether the CLIP names a tag, so it reads the whole clip; the
+    stored `transcript_excerpt` stops at 240 chars, and a name said after that never reached the judge
+    (canary U5 B2: "Help. Tori shot Meg." fell past it). No trusted speech: the stored excerpt."""
+    from fanops.speech_trust import excerpt_for_window
+    m = led.moments.get(led.clips[clip_id].parent_id)
+    if m is None:
+        return ""
+    src = led.sources.get(m.parent_id)
+    text = ""
+    if src is not None:                  # the pick is the cut (fit_window only clamps it to the file's end)
+        spans = list(m.segments) if m.segments and len(m.segments) >= 2 else None
+        text = excerpt_for_window(src, m.start, m.end, spans=spans, max_chars=sys.maxsize)
+    return (text or m.transcript_excerpt or "").strip()
+
+
 def judge_relevance_if_due(cfg, *, judge_fn=None, now: datetime | None = None) -> dict:
     """The run-loop hook: judge the unsent clips of ONE source per call — the source whose unsent post
     is due soonest — in one LLM call over that source's catalog. A clip is judged once per catalog
@@ -268,10 +286,7 @@ def judge_relevance_if_due(cfg, *, judge_fn=None, now: datetime | None = None) -
         clip_ids = sorted(due[sid][1])
         named: dict = {}
         if catalog:
-            windows = {}
-            for cid in clip_ids:
-                m = led.moments.get(led.clips[cid].parent_id)
-                windows[cid] = ((m.transcript_excerpt if m is not None else None) or "").strip()
+            windows = {cid: _clip_text(led, cid) for cid in clip_ids}
             try:
                 named = (judge_fn or partial(_judge, cfg=cfg))(led.sources.get(sid), catalog, windows)
             except Exception as exc:
