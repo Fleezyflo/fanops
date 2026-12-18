@@ -2138,11 +2138,16 @@
       ],
       "lazy": [
         "fanops.accounts",
+        "fanops.caption_compose",
         "fanops.crosspost",
+        "fanops.ig_hashtag_scrape",
+        "fanops.ig_safari_shell",
+        "fanops.ig_web_scrape",
         "fanops.models",
         "fanops.studio",
         "fanops.studio.actions",
-        "fanops.studio.actions_approve"
+        "fanops.studio.actions_approve",
+        "fanops.tag_line"
       ],
       "optional": [],
       "typing": []
@@ -4200,6 +4205,14 @@
       "to_level": 8
     },
     {
+      "from": "fanops.studio.actions_crosspost",
+      "from_level": 3,
+      "jump": 5,
+      "same_scc": false,
+      "to": "fanops.caption_compose",
+      "to_level": 8
+    },
+    {
       "from": "fanops.studio.actions_publish",
       "from_level": 3,
       "jump": 5,
@@ -4296,6 +4309,22 @@
       "to_level": 9
     },
     {
+      "from": "fanops.studio.actions_crosspost",
+      "from_level": 3,
+      "jump": 4,
+      "same_scc": false,
+      "to": "fanops.ig_web_scrape",
+      "to_level": 7
+    },
+    {
+      "from": "fanops.studio.actions_crosspost",
+      "from_level": 3,
+      "jump": 4,
+      "same_scc": false,
+      "to": "fanops.tag_line",
+      "to_level": 7
+    },
+    {
       "from": "fanops.studio.views_golive",
       "from_level": 3,
       "jump": 4,
@@ -4366,6 +4395,14 @@
       "same_scc": false,
       "to": "fanops.fanops_hashtags",
       "to_level": 8
+    },
+    {
+      "from": "fanops.studio.actions_crosspost",
+      "from_level": 3,
+      "jump": 3,
+      "same_scc": false,
+      "to": "fanops.ig_safari_shell",
+      "to_level": 6
     },
     {
       "from": "fanops.studio.views_library",
@@ -4574,6 +4611,14 @@
       "same_scc": false,
       "to": "fanops.studio.actions",
       "to_level": 15
+    },
+    {
+      "from": "fanops.studio.actions_crosspost",
+      "from_level": 3,
+      "jump": 2,
+      "same_scc": false,
+      "to": "fanops.ig_hashtag_scrape",
+      "to_level": 5
     },
     {
       "from": "fanops.studio.actions_edit",
@@ -5399,10 +5444,10 @@
     "G2_module_sccs_total": 109,
     "G2_non_trivial_sccs": 8,
     "compile_edges_G1": 873,
-    "lazy_edges": 500,
+    "lazy_edges": 505,
     "lazy_edges_lateral": 53,
-    "lazy_edges_strictly_upward": 130,
-    "lazy_edges_to_equal_or_higher_level": 183,
+    "lazy_edges_strictly_upward": 135,
+    "lazy_edges_to_equal_or_higher_level": 188,
     "modules": 198,
     "optional_edges": 0,
     "typing_only_edges": 9

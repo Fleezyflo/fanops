@@ -556,6 +556,16 @@ def cmd_repost(cfg: Config, args) -> int:
     print(json.dumps(res.detail, indent=2)); return 0
 
 
+def cmd_retag_live(cfg: Config, args) -> int:
+    """`fanops retag-live <account> [--limit N] [--dry-run]` — the right 3 tags on an account's live posts in
+    place; prints the result as JSON (a refusal or a stop before any edit goes to stderr, exit 2)."""
+    from fanops.studio.actions import retag_live_posts
+    res = retag_live_posts(cfg, args.account, limit=args.limit, dry_run=args.dry_run)
+    if not res.ok:
+        print(res.error, file=sys.stderr); return 2
+    print(json.dumps(res.detail, indent=2, ensure_ascii=False)); return 0
+
+
 # dryrun-boundary M3: cmd_revert_phantom_published + cmd_doctor_fix_ghosts are DELETED. Both existed
 # only to detect/heal reconcile-laundered or pre-R1 ghost `published` rows — a class the boundary makes
 # unconstructable. The migration-on-read back-fill they mirrored is gone from Ledger.load; the 29 legacy
