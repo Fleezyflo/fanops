@@ -89,6 +89,7 @@ def dispatch(args, cfg: Config) -> int:
         return cli.cmd_audit(cfg, args)
     if args.cmd == "bulk-send-to-review":
         return cli.cmd_bulk_send_to_review(cfg, args)
+    if args.cmd == "repost":   return cli.cmd_repost(cfg, args)
     if args.cmd == "unhold":     return cli.cmd_unhold(cfg, args)
     if args.cmd == "retry-source": return cli.cmd_retry_source(cfg, args)
     if args.cmd == "retire-source": return cli.cmd_retire_source(cfg, args)

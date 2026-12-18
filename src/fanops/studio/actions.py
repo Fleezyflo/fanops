@@ -24,7 +24,7 @@ from fanops.studio.actions_segments import set_segments, clear_segments  # noqa:
 from fanops.studio.actions_edit import edit_caption, reburn_hook, regenerate_caption, regenerate_hook, _guard_editable_post  # noqa: F401
 from fanops.studio.actions_schedule import (SNOOZE_DAYS, _normalize_z, reschedule_post, clear_time, accept_suggested_account, snooze_clip, _seconds_away, reschedule_bucket, shift_account_schedule, reschedule_account, randomize_account_schedule, publish_due_bucket)  # noqa: F401
 from fanops.studio.actions_publish import (mark_published, _studio_publish_guard, preflight_publish_media, reconcile_inflight, publish_now)  # noqa: F401
-from fanops.studio.actions_crosspost import (repost_post, repost_to_other_accounts, crosspost_to_account, crosspost_all_to_account, _warm_target_aspect)  # noqa: F401
+from fanops.studio.actions_crosspost import (repost_post, repost_live_posts, repost_to_other_accounts, crosspost_to_account, crosspost_all_to_account, _warm_target_aspect)  # noqa: F401
 from fanops.studio.actions_recover import (retry_rate_limited_failures, retry_oversize_failures, retry_transient_failures, recover_posts, bulk_send_to_review, resolve_post, _refuse_retired, _rearm_to_queued)  # noqa: F401
 
 _GATE_MODELS = {"moments": MomentDecision, "moment_hooks": MomentHookDecision, "captions": CaptionSet}
