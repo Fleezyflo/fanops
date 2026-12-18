@@ -456,6 +456,43 @@ def test_relevance_keeps_catalog_names_only(tmp_path, monkeypatch):
     assert rel["clip_p0"]["tags"] == ["#damascus"] and rel["clip_p1"]["tags"] == []
 
 
+def test_judge_reads_the_whole_clip_not_the_stored_excerpt(tmp_path):
+    """Canary U5 B2: the stored excerpt stops at 240 chars, so a name said later in the clip ("Help. Tori
+    shot Meg.") never reached the judge and the post held. The judge reads the whole cut, nothing past it."""
+    from fanops.tag_line import judge_relevance_if_due
+    from tests.fixtures.speech_segments import talk_seg
+    cfg = Config(root=tmp_path)
+    _unsent_clips(cfg, n=1)
+    led = Ledger.load(cfg)
+    lead = " ".join(["word"] * 60)                                        # 299 chars said before the name
+    led.sources["src_1"] = led.sources["src_1"].model_copy(update={"duration": 20.0, "transcript": [
+        talk_seg(lead, start=0.0, end=5.0), talk_seg("Help. Tori shot Meg.", start=5.0, end=7.0),
+        talk_seg("after the cut", start=8.0, end=9.0)]})
+    led.save()
+    seen = {}
+
+    def judge(source, catalog, windows):
+        seen.update(windows)
+        return {}
+
+    assert judge_relevance_if_due(cfg, judge_fn=judge, now=NOW) == {"source": "src_1", "clips": 1}
+    assert seen == {"clip_p0": f"{lead} Help. Tori shot Meg."}
+
+
+def test_judge_reads_the_stored_excerpt_when_the_clip_has_no_trusted_speech(tmp_path):
+    from fanops.tag_line import judge_relevance_if_due
+    cfg = Config(root=tmp_path)
+    _unsent_clips(cfg, n=1)                                               # the source carries no transcript
+    seen = {}
+
+    def judge(source, catalog, windows):
+        seen.update(windows)
+        return {}
+
+    judge_relevance_if_due(cfg, judge_fn=judge, now=NOW)
+    assert seen == {"clip_p0": SENTENCE}
+
+
 def test_relevance_failure_stamps_only_the_source_and_never_raises(tmp_path):
     from fanops.tag_line import judge_relevance_if_due, load_relevance
     cfg = Config(root=tmp_path)
