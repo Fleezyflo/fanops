@@ -33,7 +33,7 @@ stored caption. Call sites (symbols, re-find):
 | Backend | Vendor field | Source |
 |---|---|---|
 | Zernio | `content` / YouTube description | `posted_text_for` |
-| Zernio YouTube | root `tags`; `platformSpecificData.title` | the 3 tags in that content (`split_posted_caption`); the moment's hook (`zernio.py::_youtube_title`) |
+| Zernio YouTube | `platformOptions.tags`; `platformOptions.title` | the 3 tags in that content (`split_posted_caption`); the moment's hook (`zernio.py::_youtube_title`) |
 | dryrun | preview `text` | `send_caption` text (YouTube also writes the tag labels; a held post also writes `held`) |
 
 There is no fallback: an empty lock, a missing catalog, an unjudged clip or a stale measurement holds
@@ -52,7 +52,8 @@ tags-only HOLD is ingest, not send).
 **Media — Zernio `mediaItems`.** `build_zernio_payload` raises `ValueError` matching `no media` when
 `media_urls` is empty (`test_payload_omits_media_when_none`). Queued rows are `media_urls=[]` until
 `_ensure_media`. `_publish_one` maps that `ValueError` to `failed`/`bad_payload`. A 400 is already
-`TerminalFailure` — leave `reconcile.py`, nested `tiktokSettings`, and `ZERNIO_API_URL` alone.
+`TerminalFailure` — leave `reconcile.py` and `ZERNIO_API_URL` alone. Zernio API v2 takes each destination's options
+in `platforms[].platformOptions`, flat camelCase (`zernio.py::_tiktok_options`); v1's nested `tiktokSettings` answers 400.
 
 ## Publish handshake (`_publish_one`, `run.py::_publish_one`)
 
@@ -96,8 +97,9 @@ tests `tests/test_zernio_idempotency.py`.
   vendor dumps that must never land in `error_reason` (display-only prose). Classification is
   `ErrorKind` at the write site (MOL-781) — never substring-scanned from the reason string. Bodies ride
   only `ReconciliationRequired` reasons, which are never auto-requeued.
-- **Idempotency does NOT replace the queued-only claim.** The ~5-min window cannot span the 600s daemon
-  interval. The header closes the *within-attempt* hole; the claim closes the *cross-pass* hole. Both required.
+- **Idempotency does NOT replace the queued-only claim.** Zernio keeps an `Idempotency-Key` 24 h, and the same
+  key with a DIFFERENT body answers 422 `idempotency_key_reused`, which parks `needs_reconcile`. The header closes the
+  *within-attempt* hole; the claim closes the *cross-pass* hole. Both required.
 
 `zernio_outcome.py`'s types are **private to the Zernio backend** — they must never cross the `Poster`
 protocol (`publish(led, post_id) -> Ledger`). `dryrun.py` does not import them, by design.

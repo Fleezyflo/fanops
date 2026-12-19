@@ -415,7 +415,7 @@ class Config:
         # to the public endpoint; ZERNIO_API_URL overrides it (parity with the docs' env var, e.g. a
         # regional host or a test double). The poster trims a trailing slash.
         v = (os.getenv("ZERNIO_API_URL") or "").strip()
-        return v or "https://zernio.com/api/v1"
+        return v or "https://api.zernio.com/v2"
 
     @property
     def zernio_api_key(self) -> str | None:

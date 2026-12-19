@@ -32,7 +32,7 @@ Hand-editing `.env` while a long-lived process runs requires restart; Studio go-
 |---|---|---|---|
 | `FANOPS_LIVE` | derived | THE dryrun↔live switch (set only through `go_live`, confirm-gated) | S |
 | `FANOPS_POSTER` | `dryrun` | Legacy global poster backend: `dryrun` or `zernio`. Any other value reads as dryrun + a warning. Studio can UNSET (clear) only | .env |
-| `ZERNIO_API_URL` | `https://zernio.com/api/v1` | Zernio API base (Instagram, TikTok, YouTube) | .env |
+| `ZERNIO_API_URL` | `https://api.zernio.com/v2` | Zernio API base (Instagram, TikTok, YouTube) | .env |
 | `ZERNIO_API_KEY` | None | Zernio API key (write-only) | S |
 | `FANOPS_ZERNIO_MAX_UPLOAD_MB` | 4 | Zernio upload preflight cap (every Zernio upload) | .env |
 
