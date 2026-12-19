@@ -902,16 +902,17 @@ def _version_signal(cfg: Config) -> tuple[str | None, str]:
     daemon.ensure adopts disk code through the same settle and run_held guards as a mismatch.
     NB: the signal follows the CODE tree, NOT cfg.root — cfg.root is the DATA
     workspace and (by design, the FANOPS_ROOT split) may have no .git. Fail-open with a breadcrumb:
-    a git error / missing binary degrades to the version fallback."""
+    a git error, a missing git binary or a hung rev-parse degrades to the version fallback."""
     from fanops.errors import fail_open
     import fanops, pathlib
-    head = None
-    with fail_open("version_signal.git"):
-        code_root = pathlib.Path(fanops.__file__).resolve().parent
-        r = subprocess.run(["git", "-C", str(code_root), "rev-parse", "HEAD"],
-                           capture_output=True, text=True, timeout=15)
-        if r.returncode == 0 and r.stdout.strip():
-            head = r.stdout.strip()
+    code_root = pathlib.Path(fanops.__file__).resolve().parent
+    try:
+        with fail_open("version_signal.git"):                 # logs the failure, then re-raises
+            r = subprocess.run(["git", "-C", str(code_root), "rev-parse", "HEAD"],
+                               capture_output=True, text=True, timeout=15)
+    except (OSError, subprocess.SubprocessError):             # no git binary, or it hung: degrade, as documented
+        r = None
+    head = r.stdout.strip() if r is not None and r.returncode == 0 else ""
     if head:
         return head, "git-head"
     try:
