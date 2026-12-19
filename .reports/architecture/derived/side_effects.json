@@ -707,27 +707,27 @@
       },
       {
         "call": "subprocess.run",
-        "line": 911
+        "line": 937
       },
       {
         "call": "subprocess.run",
-        "line": 938
+        "line": 965
       },
       {
         "call": "subprocess.run",
-        "line": 943
+        "line": 970
       },
       {
         "call": "subprocess.run",
-        "line": 977
+        "line": 1004
       },
       {
         "call": "subprocess.run",
-        "line": 1050
+        "line": 1077
       },
       {
         "call": "subprocess.run",
-        "line": 1066
+        "line": 1093
       }
     ],
     "fanops.discover": [
