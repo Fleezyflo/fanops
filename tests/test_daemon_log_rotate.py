@@ -255,7 +255,7 @@ def test_ensure_continues_when_rotate_fails(tmp_path, monkeypatch):
         raise OSError("full")
 
     monkeypatch.setattr(daemon, "rotate_launchd_logs", boom)
-    monkeypatch.setattr(daemon, "_last_heartbeat_code", lambda _c: "same")     # pump is on disk code:
+    monkeypatch.setattr(daemon, "_pump_code", lambda _c, _pid: "same")     # pump is on disk code:
     monkeypatch.setattr(daemon, "_version_signal", lambda _c: ("same", "git-head"))   # nothing to adopt
     uid = os.getuid()
     main_print = f"gui/{uid}/{daemon.LABEL}"
@@ -279,7 +279,7 @@ def test_ensure_rotates_an_over_cap_log_and_decides_as_before(tmp_path, monkeypa
 
     monkeypatch.setattr(daemon, "LAUNCHD_LOG_ROTATE_BYTES", 8)
     monkeypatch.setattr(daemon, "launchd_fd_is_append", probe)
-    monkeypatch.setattr(daemon, "_last_heartbeat_code", lambda _c: "same")
+    monkeypatch.setattr(daemon, "_pump_code", lambda _c, _pid: "same")
     monkeypatch.setattr(daemon, "_version_signal", lambda _c: ("same", "git-head"))
     uid = os.getuid()
     main_print = f"gui/{uid}/{daemon.LABEL}"

@@ -16,8 +16,8 @@ from fanops import daemon_studio
 
 
 def _heartbeat_line(ts: str, *, code: str = "deadbeef") -> str:
-    # EXACT shape get_logger writes for _heartbeat (JSON; daemon._heartbeat_age_s reads stage+ts+origin=loop,
-    # daemon._last_heartbeat_code reads `code` — the running-HEAD SHA the pump reports each tick).
+    # EXACT shape get_logger writes for _heartbeat (JSON; daemon._heartbeat_age_s reads stage+ts+origin=loop).
+    # Its `code` is not what the keeper reads: daemon._pump_code reads the pid-bound tick record (_tick_line).
     import json
     rec = {"ts": ts, "level": "info", "stage": "heartbeat", "unit_id": "-", "outcome": "ok", "origin": "loop",
            "heartbeat": ts, "fanops_version": "0.3.0", "published_in_run": "0", "code": code}
@@ -489,55 +489,51 @@ def test_status_no_heartbeat_handles_empty_log(tmp_path, monkeypatch):
     assert rep["heartbeat_age_s"] is None
 
 
-# ── _last_heartbeat_code (the keeper's running-SHA reader) ───────────────────────────────────
+# ── _pump_code (the keeper's running-SHA reader, bound to the live pump PID) ──────────────────
 
-def test_last_heartbeat_code_reads_code_from_loop_heartbeat(tmp_path):
-    # A loop heartbeat carrying `code` -> that SHA is returned (the last one wins if several).
+def _tick_line(ts: str, *, pid: int, code: str) -> str:
+    # EXACT shape get_logger writes for the loop's tick attestation (cli.cmd_run): every value stringified.
+    rec = {"ts": ts, "level": "info", "stage": "run", "unit_id": "-", "outcome": "tick",
+           "pid": str(pid), "code": code}
+    return json.dumps(rec, separators=(",", ":")) + "\n"
+
+
+def test_pump_code_reads_the_tick_of_that_pid(tmp_path):
     cfg = Config(root=tmp_path)
     cfg.reports.mkdir(parents=True, exist_ok=True)
     now = datetime.now(timezone.utc).isoformat()
-    cfg.log_path.write_text(_heartbeat_line(now, code="cafef00d"))
-    assert daemon._last_heartbeat_code(cfg) == "cafef00d"
+    cfg.log_path.write_text(_tick_line(now, pid=4321, code="cafef00d"))
+    assert daemon._pump_code(cfg, 4321) == "cafef00d"
 
 
-def test_last_heartbeat_code_none_when_no_log(tmp_path):
-    # No run.log -> None. A loaded ensure treats that miss as a mismatch.
+def test_pump_code_none_without_a_log_or_a_pid(tmp_path):
+    # No run.log, or no live pump process -> None. A loaded ensure treats that miss as a mismatch.
     cfg = Config(root=tmp_path)
-    assert daemon._last_heartbeat_code(cfg) is None
+    assert daemon._pump_code(cfg, 4321) is None
+    cfg.reports.mkdir(parents=True, exist_ok=True)
+    now = datetime.now(timezone.utc).isoformat()
+    cfg.log_path.write_text(_tick_line(now, pid=4321, code="cafef00d"))
+    assert daemon._pump_code(cfg, None) is None
 
 
-def test_last_heartbeat_code_none_when_code_field_absent(tmp_path):
-    # A pre-upgrade loop heartbeat with NO `code` key -> None (loaded ensure treats the miss as a mismatch).
+def test_pump_code_never_reads_a_previous_process(tmp_path):
+    # 2026-12-19: the keeper SIGTERM'd a fresh pump on disk code because the newest loop heartbeat in run.log
+    # belonged to the PREVIOUS process. Neither that heartbeat nor another pid's tick speaks for this pid.
     cfg = Config(root=tmp_path)
     cfg.reports.mkdir(parents=True, exist_ok=True)
-    ts = datetime.now(timezone.utc).isoformat()
-    rec = {"ts": ts, "level": "info", "stage": "heartbeat", "unit_id": "-", "outcome": "ok",
-           "origin": "loop", "heartbeat": ts, "fanops_version": "0.3.0"}       # no `code`
-    cfg.log_path.write_text(json.dumps(rec) + "\n")
-    assert daemon._last_heartbeat_code(cfg) is None
+    now = datetime.now(timezone.utc).isoformat()
+    cfg.log_path.write_text(_tick_line(now, pid=91000, code="62836ad3") + _heartbeat_line(now, code="62836ad3"))
+    assert daemon._pump_code(cfg, 93104) is None
 
 
-def test_last_heartbeat_code_ignores_non_loop_and_non_heartbeat(tmp_path):
-    # A non-loop heartbeat (no origin=loop) and an ordinary stage line both carry no owned `code` for the
-    # keeper -> None. Only a stage==heartbeat + origin==loop record counts (same filter as _heartbeat_age_s).
+def test_pump_code_keeps_the_newest_record_of_a_reused_pid(tmp_path):
+    # A pid the OS handed out again: the newest record of that pid is the live process's (scan-forward-overwrite).
     cfg = Config(root=tmp_path)
     cfg.reports.mkdir(parents=True, exist_ok=True)
-    ts = datetime.now(timezone.utc).isoformat()
-    manual_hb = {"ts": ts, "stage": "heartbeat", "unit_id": "-", "outcome": "ok",
-                 "heartbeat": ts, "code": "manual"}                            # NO origin=loop
-    activity = {"ts": ts, "stage": "llm", "unit_id": "-", "outcome": "ok", "code": "activity"}
-    cfg.log_path.write_text(json.dumps(manual_hb) + "\n" + json.dumps(activity) + "\n")
-    assert daemon._last_heartbeat_code(cfg) is None
-
-
-def test_last_heartbeat_code_keeps_last_of_several(tmp_path):
-    # Multiple loop heartbeats -> the LAST record's code wins (scan-forward-overwrite, like _heartbeat_age_s).
-    cfg = Config(root=tmp_path)
-    cfg.reports.mkdir(parents=True, exist_ok=True)
-    t0 = datetime.now(timezone.utc).isoformat()
-    t1 = datetime.now(timezone.utc).isoformat()
-    cfg.log_path.write_text(_heartbeat_line(t0, code="old111") + _heartbeat_line(t1, code="new222"))
-    assert daemon._last_heartbeat_code(cfg) == "new222"
+    now = datetime.now(timezone.utc).isoformat()
+    cfg.log_path.write_text(_tick_line(now, pid=4321, code="old111") + _tick_line(now, pid=5555, code="other")
+                            + _tick_line(now, pid=4321, code="new222"))
+    assert daemon._pump_code(cfg, 4321) == "new222"
 
 
 # ── Task 4: stop + tail_logs ─────────────────────────────────────────────────────────────────

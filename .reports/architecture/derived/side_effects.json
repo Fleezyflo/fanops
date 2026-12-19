@@ -65,31 +65,31 @@
       },
       {
         "call": "Ledger.transaction",
-        "line": 1133
+        "line": 1136
       },
       {
         "call": "Ledger.transaction",
-        "line": 1148
+        "line": 1151
       },
       {
         "call": "Ledger.transaction",
-        "line": 1185
+        "line": 1188
       },
       {
         "call": "Ledger.transaction",
-        "line": 1195
+        "line": 1198
       },
       {
         "call": "Ledger.transaction",
-        "line": 1222
+        "line": 1225
       },
       {
         "call": "Ledger.transaction",
-        "line": 1231
+        "line": 1234
       },
       {
         "call": "Ledger.transaction",
-        "line": 1242
+        "line": 1245
       }
     ],
     "fanops.cli_run": [
@@ -437,7 +437,7 @@
     "fanops.daemon": [
       {
         "call": "fcntl.flock",
-        "line": 442
+        "line": 440
       }
     ],
     "fanops.hashtag_refresh": [
@@ -543,7 +543,7 @@
     "fanops.cli": [
       {
         "call": "tempfile.mkdtemp",
-        "line": 1412
+        "line": 1415
       }
     ],
     "fanops.post.compress": [
@@ -638,7 +638,7 @@
     "fanops.cli": [
       {
         "call": "shutil.rmtree",
-        "line": 1444
+        "line": 1447
       }
     ],
     "fanops.post.compress": [
@@ -699,35 +699,35 @@
       },
       {
         "call": "subprocess.run",
-        "line": 302
+        "line": 300
       },
       {
         "call": "subprocess.run",
-        "line": 307
+        "line": 305
       },
       {
         "call": "subprocess.run",
-        "line": 913
+        "line": 911
       },
       {
         "call": "subprocess.run",
-        "line": 940
+        "line": 938
       },
       {
         "call": "subprocess.run",
-        "line": 945
+        "line": 943
       },
       {
         "call": "subprocess.run",
-        "line": 979
+        "line": 977
       },
       {
         "call": "subprocess.run",
-        "line": 1052
+        "line": 1050
       },
       {
         "call": "subprocess.run",
-        "line": 1068
+        "line": 1066
       }
     ],
     "fanops.discover": [
