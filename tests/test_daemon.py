@@ -799,3 +799,17 @@ def test_cli_root_divergence_refuses_except_daemon_status(tmp_path, monkeypatch,
     assert main(["daemon", "status"]) == 0
     out = capsys.readouterr().out
     assert "DIFFERS" in out
+
+
+def test_version_signal_degrades_when_git_is_missing_or_hangs(tmp_path, monkeypatch):
+    """NEGATIVE CONTROL. The docstring promised that a missing git binary degrades to the version fallback, but
+    fail_open logs and re-raises: a missing git (FileNotFoundError) or a hung rev-parse (TimeoutExpired) escaped
+    into the keeper's ensure, the pump's start and the doctor's deploy check."""
+    import fanops
+    cfg = Config(root=tmp_path)
+    expected = (str(fanops.__version__), "version") if fanops.__version__ else (None, "unavailable")
+    for exc in (FileNotFoundError(2, "No such file or directory: 'git'"), subprocess.TimeoutExpired(["git"], 15)):
+        def boom(*_a, _exc=exc, **_k):
+            raise _exc
+        monkeypatch.setattr("subprocess.run", boom)
+        assert daemon._version_signal(cfg) == expected
