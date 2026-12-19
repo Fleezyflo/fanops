@@ -11,7 +11,6 @@ class EscalationPosture(str, Enum):
     nonzero = "nonzero"
 
 ATTEMPT_CEILING = 3
-_GATE_DETERMINISTIC_MAX = ATTEMPT_CEILING  # legacy name; sole numeric home is ATTEMPT_CEILING
 
 def record_attempt(cfg: Config, scope: str, key: str) -> int:
     """Thin wrapper — agentstep is the only on-disk attempt store."""

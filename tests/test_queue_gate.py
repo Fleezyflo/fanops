@@ -34,8 +34,7 @@ def _toolchain(mocker):
             out = Path(cmd[-1]); out.parent.mkdir(parents=True, exist_ok=True); out.write_bytes(b"X")
         class R: returncode=0; stderr=""; stdout=""
         return R()
-    for mod in ("transcribe", "signals", "clip", "ingest", "media_probe"):
-        mocker.patch(f"fanops.{mod}.subprocess.run", side_effect=fake)
+    mocker.patch("subprocess.run", side_effect=fake)          # one global: every module shells the same subprocess.run
 
 
 def _put_video(cfg, mocker, name="a.mp4", data=None):

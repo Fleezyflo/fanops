@@ -988,11 +988,11 @@ def test_baseline_discloses_nothing_verbatim_across_the_whole_manifest(tmp_path)
 # ---------- no forbidden calls ----------
 
 def test_prepare_invokes_no_pipeline_publish_or_network(tmp_path, stub_render, monkeypatch):
-    import fanops.pipeline, fanops.crosspost, fanops.post.run, fanops.reconcile, fanops.studio.actions
+    import fanops.pipeline, fanops.crosspost, fanops.post.run, fanops.reconcile, fanops.studio.actions_crosspost
     spies = {}
     for mod, name in [(fanops.pipeline, "advance"), (fanops.crosspost, "crosspost_clips"),
                       (fanops.post.run, "publish_due"), (fanops.post.run, "publish_post"),
-                      (fanops.reconcile, "reconcile_due"), (fanops.studio.actions, "crosspost_to_account")]:
+                      (fanops.reconcile, "reconcile_due"), (fanops.studio.actions_crosspost, "crosspost_to_account")]:
         spy = pytest.importorskip("unittest.mock").MagicMock(side_effect=AssertionError(f"{name} called"))
         monkeypatch.setattr(mod, name, spy); spies[name] = spy
     cfg = Config(root=tmp_path); _seed(cfg)

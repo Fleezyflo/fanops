@@ -1245,6 +1245,7 @@ def _redeploy_studio(cfg: Config, *, wait: bool = False) -> bool:
         _log.debug("daemon._redeploy_studio.plist_generation fail-open: %s: %s",
                    type(exc).__name__, str(exc)[:200], exc_info=True)
     
+    from fanops import daemon_studio
     return daemon_studio._studio_port_answers_within(expect_sha=sha, expect_gen=expect_gen, old_pid=old_pid)
 
 

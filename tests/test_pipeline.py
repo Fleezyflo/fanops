@@ -52,8 +52,7 @@ def _ff(mocker):
             out = Path(cmd[-1]); out.parent.mkdir(parents=True, exist_ok=True); out.write_bytes(b"X")
         class R: returncode=0; stderr=""; stdout=""
         return R()
-    for mod in ("transcribe", "signals", "clip", "ingest", "media_probe"):
-        mocker.patch(f"fanops.{mod}.subprocess.run", side_effect=fake)
+    mocker.patch("subprocess.run", side_effect=fake)          # one global: every module shells the same subprocess.run
 
 class _Http:
     status_code = 200
@@ -193,8 +192,7 @@ def test_one_bad_source_does_not_wedge_the_pass(tmp_path, monkeypatch, mocker):
             out = Path(cmd[-1]); out.parent.mkdir(parents=True, exist_ok=True); out.write_bytes(b"X")
         class R: returncode=0; stderr=""; stdout=""
         return R()
-    for mod in ("transcribe", "signals", "clip", "ingest", "media_probe"):
-        mocker.patch(f"fanops.{mod}.subprocess.run", side_effect=fake)
+    mocker.patch("subprocess.run", side_effect=fake)          # one global: every module shells the same subprocess.run
     advance(cfg, base_time="2026-06-02T18:00:00Z")
     led = Ledger.load(cfg)
     states = sorted(x.state.value for x in led.sources.values())
@@ -232,8 +230,7 @@ def test_advance_auto_resumes_error_source_with_warm_transcript(tmp_path, monkey
             out = Path(cmd[-1]); out.parent.mkdir(parents=True, exist_ok=True); out.write_bytes(b"X")
         class R: returncode=0; stderr=""; stdout=""
         return R()
-    for mod in ("transcribe", "signals", "clip", "ingest", "media_probe"):
-        mocker.patch(f"fanops.{mod}.subprocess.run", side_effect=fake)
+    mocker.patch("subprocess.run", side_effect=fake)          # one global: every module shells the same subprocess.run
     advance(cfg, base_time="2026-06-02T18:00:00Z")
     after_first = len(asr_calls)
     assert after_first >= 1
@@ -594,8 +591,7 @@ def test_advance_stamps_produce_error_when_transcript_missing(tmp_path, mocker):
             return R()
         class R: returncode=0; stderr=""; stdout=""
         return R()
-    for mod in ("transcribe", "signals", "clip", "ingest", "media_probe"):
-        mocker.patch(f"fanops.{mod}.subprocess.run", side_effect=fake)
+    mocker.patch("subprocess.run", side_effect=fake)          # one global: every module shells the same subprocess.run
     advance(cfg, base_time="2026-06-02T18:00:00Z")
     s = Ledger.load(cfg).sources["s1"]
     assert s.state is SourceState.error

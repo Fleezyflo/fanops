@@ -129,8 +129,7 @@ def test_main_reduce_txn_is_short(tmp_path, monkeypatch, mocker):
             stdout = ""
         return R()
 
-    for mod in ("transcribe", "signals", "clip", "ingest", "media_probe"):
-        mocker.patch(f"fanops.{mod}.subprocess.run", side_effect=record)
+    mocker.patch("subprocess.run", side_effect=record)          # one global: every module shells the same subprocess.run
 
     from fanops.pipeline import advance
     advance(cfg, base_time="2026-06-29T12:00:00Z")
