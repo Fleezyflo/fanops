@@ -742,6 +742,30 @@ def tail_logs(cfg: Config, n: int = 40) -> str:
 
 # ── internals ────────────────────────────────────────────────────────────────────────────────
 
+_LOG_TAIL_BLOCK = 1 << 16                             # bytes per backwards read of run.log
+
+
+def _log_lines_newest_first(p: Path):
+    """run.log's lines newest first: the lines `p.read_text().splitlines()` yields, reversed (an empty
+    line may be dropped; every reader skips blank lines). Reads fixed-size blocks backwards from EOF, so a
+    reader that stops at its newest match touches only the tail of an append-only log that is never
+    rotated; with no match it still reads the whole file, as the forward read did. Splits on b"\\n",
+    which never falls inside a UTF-8 sequence, then applies `str.splitlines()` to each line, so a record
+    holding U+2028 or NEL breaks exactly as the forward read broke it. Raises OSError."""
+    with p.open("rb") as fh:
+        pos = fh.seek(0, os.SEEK_END)
+        tail = b""
+        while pos > 0:
+            step = min(_LOG_TAIL_BLOCK, pos)
+            pos -= step
+            fh.seek(pos)
+            lines = (fh.read(step) + tail).split(b"\n")
+            tail = lines[0]                               # may begin in the block before this one
+            for raw in reversed(lines[1:]):
+                yield from reversed(raw.decode("utf-8").splitlines())
+        yield from reversed(tail.decode("utf-8").splitlines())
+
+
 def _heartbeat_age_s(cfg: Config) -> float | None:
     """Age in seconds of the last loop-origin heartbeat in run.log, or None if no log / no heartbeat
     / a short or unparseable file. JSON counts only when stage=heartbeat AND origin=loop (MANUAL
@@ -752,16 +776,18 @@ def _heartbeat_age_s(cfg: Config) -> float | None:
         return None
     try:
         last_ts = None
-        for line in p.read_text().splitlines():
+        for line in _log_lines_newest_first(p):
             if not line.strip():
                 continue
             try:
                 rec = json.loads(line)
                 if rec.get("stage") == "heartbeat" and rec.get("origin") == "loop":
                     last_ts = rec.get("ts")
+                    break
             except json.JSONDecodeError:
                 if "\theartbeat\t" in line:
                     last_ts = line.split("\t", 1)[0]
+                    break
     except OSError:
         return None
     if last_ts is None:
@@ -800,15 +826,14 @@ def _pump_code(cfg: Config, pid: int | None) -> str | None:
     if pid is None or not p.exists():
         return None
     try:
-        code = None
-        for line in p.read_text().splitlines():
+        for line in _log_lines_newest_first(p):
             try:
                 rec = json.loads(line)
             except json.JSONDecodeError:
                 continue
             if rec.get("stage") == "run" and rec.get("outcome") == "tick" and rec.get("pid") == str(pid):
-                code = rec.get("code")
-        return code
+                return rec.get("code")
+        return None
     except OSError:
         return None
 
@@ -853,7 +878,7 @@ def _newest_activity_ts(cfg: Config) -> datetime | None:
         return None
     last_ts = None
     try:
-        for line in p.read_text().splitlines():
+        for line in _log_lines_newest_first(p):
             if not line.strip():
                 continue
             try:
@@ -865,6 +890,7 @@ def _newest_activity_ts(cfg: Config) -> datetime | None:
             ts = rec.get("ts")
             if ts:
                 last_ts = ts
+                break
     except OSError:
         return None
     if last_ts is None:
@@ -902,16 +928,17 @@ def _version_signal(cfg: Config) -> tuple[str | None, str]:
     daemon.ensure adopts disk code through the same settle and run_held guards as a mismatch.
     NB: the signal follows the CODE tree, NOT cfg.root — cfg.root is the DATA
     workspace and (by design, the FANOPS_ROOT split) may have no .git. Fail-open with a breadcrumb:
-    a git error / missing binary degrades to the version fallback."""
+    a git error, a missing git binary or a hung rev-parse degrades to the version fallback."""
     from fanops.errors import fail_open
     import fanops, pathlib
-    head = None
-    with fail_open("version_signal.git"):
-        code_root = pathlib.Path(fanops.__file__).resolve().parent
-        r = subprocess.run(["git", "-C", str(code_root), "rev-parse", "HEAD"],
-                           capture_output=True, text=True, timeout=15)
-        if r.returncode == 0 and r.stdout.strip():
-            head = r.stdout.strip()
+    code_root = pathlib.Path(fanops.__file__).resolve().parent
+    try:
+        with fail_open("version_signal.git"):                 # logs the failure, then re-raises
+            r = subprocess.run(["git", "-C", str(code_root), "rev-parse", "HEAD"],
+                               capture_output=True, text=True, timeout=15)
+    except (OSError, subprocess.SubprocessError):             # no git binary, or it hung: degrade, as documented
+        r = None
+    head = r.stdout.strip() if r is not None and r.returncode == 0 else ""
     if head:
         return head, "git-head"
     try:
