@@ -59,8 +59,8 @@ def mark_published(cfg: Config, post_id: str, url: Optional[str] = None) -> Acti
 def _studio_publish_guard(cfg: Config, post=None) -> Optional[str]:
     """Studio publish actions must not silently dryrun when the operator expects live — and must not submit
     into a DEAD backend. T10: once the per-post provider is resolved, exercise that provider's REAL health
-    (Postiz's docker health-check is nginx-only and LIES while the Node backend crash-loops; Zernio auth can
-    lapse) and FAIL FAST with an ops pointer BEFORE the poster runs, instead of submitting-then-parking the
+    (Zernio auth can lapse while the host answers) and FAIL FAST with an ops pointer BEFORE the poster runs,
+    instead of submitting-then-parking the
     post in needs_reconcile. FAIL CLOSED: an unhealthy probe / failed auth blocks. The probe never echoes a key.
     The operator pause refuses first, naming its marker: a paused click probes, shrinks and sends nothing."""
     from fanops.pipeline_run import paused, _paused_path
@@ -77,27 +77,16 @@ def _studio_publish_guard(cfg: Config, post=None) -> Optional[str]:
             return (f"{post.account} on {post.platform.value} routes to dryrun — map the channel in Go Live → Accounts.")
         if prov is None:
             return (f"{post.account} on {post.platform.value} is not mapped — connect the channel in Go Live.")
-        if prov == "postiz":
-            from fanops.post import postiz as _postiz            # module ref so a test monkeypatch on the symbol applies
-            health = _postiz.postiz_health_probe(cfg)
-            if not health.healthy:
-                from fanops.postiz_lifecycle import ensure_up
-                ensure_up(cfg)                                 # self-heal: wake idle-stopped local stack once
-                health = _postiz.postiz_health_probe(cfg)
-            if not health.healthy:
-                return (f"Postiz backend unhealthy ({health.status_code or 'unreachable'}) — its docker health-check "
-                        f"is nginx-only and can lie while the Node backend crash-loops. Publishing now would submit "
-                        f"then park in needs_reconcile. Fix Postiz first; see docs/POSTIZ_OPS.md.")
-        elif prov == "zernio":
+        if prov == "zernio":
             from fanops.post import zernio as _zernio            # module ref so a test monkeypatch on the symbol applies
             from fanops.errors import ZernioAuthError
             try:
                 if not _zernio.zernio_check_auth(cfg):
                     return ("Zernio unreachable — publishing now would submit then park. Check ZERNIO_API_KEY / the "
-                            "Zernio API; see docs/POSTIZ_OPS.md.")
+                            "Zernio API; see docs/design/zernio-switchover.md.")
             except ZernioAuthError:
                 return ("Zernio rejected the API key (401) — check ZERNIO_API_KEY in the Studio Go-Live tab; "
-                        "see docs/POSTIZ_OPS.md.")
+                        "see docs/design/zernio-switchover.md.")
     return None
 
 
@@ -173,9 +162,8 @@ def publish_now(cfg: Config, post_id: str, *, confirmed: bool = True) -> ActionR
         state = publish_post(cfg, post_id)
     except AuthError as exc:
         # UI-LIE-FIX: the auth-key name comes from the EXCEPTION CLASS, not a backend guess
-        # (PostizAuthError -> POSTIZ_API_KEY, etc). This is unambiguous: the backend that raised
-        # owns the key. Replaces the old `if cfg.poster_backend == 'postiz'` ternary that lied on
-        # per-channel deployments and didn't even know zernio existed.
+        # (ZernioAuthError -> ZERNIO_API_KEY, etc). This is unambiguous: the backend that raised
+        # owns the key. Replaces the old ternary on `cfg.poster_backend` that lied on per-channel deployments.
         key = Config.auth_key_name_from_error(exc)
         return ActionResult(ok=False, error=f"FATAL auth failure — check {key}: {str(exc)[:160]}")
     except Exception as exc:

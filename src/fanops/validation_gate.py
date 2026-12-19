@@ -3,8 +3,7 @@ which re-mines sources off lift_score) must not ACT on metrics whose field shape
 confirmed against live analytics. learning_validated(cfg) is True once cutover.json metrics_confirmed
 is set — and that is now stamped AUTOMATICALLY (NO operator step): the first real, non-degraded
 analyzed metric pulled from a LIVE backend proves the field shape against track._W and auto-confirms it
-(track._auto_validate_metrics_shape). The legacy `fanops cutover metrics` probe still works as an early
-manual shortcut, but is no longer required. This is a correctness gate (don't learn on an unproven /
+(track._auto_validate_metrics_shape). This is a correctness gate (don't learn on an unproven /
 mis-keyed metric shape), not an operator gate — it opens on real data, never on a manual ritual. Until
 then the consequential actuator stays inert even with its kill switch ON ('OFF until proven', structural).
 Pure read, no side effects; takes cfg, imports no actuator."""
@@ -50,7 +49,7 @@ def dim_collecting_progress(led, dim: str, *, min_n: int = _MIN_ATTRIBUTED_N) ->
 
 
 def p4_unlocked(led, cfg: Config, dim: str) -> bool:
-    """The full P4 unlock for ranking `dim`: PLUMBING proven (cutover metrics_confirmed) AND enough
+    """The full P4 unlock for ranking `dim`: PLUMBING proven (cutover.json metrics_confirmed) AND enough
     attributed SIGNAL. Both are required — never rank a dim on a live metrics shape that was never
     confirmed, nor on thin data. P4's actuators stay frozen until this is True for the dim they rank."""
     return learning_validated(cfg) and enough_attributed_signal(led, dim)

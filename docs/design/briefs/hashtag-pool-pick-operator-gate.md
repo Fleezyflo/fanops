@@ -188,7 +188,7 @@ PY
 <post_id>
 ```
 
-4. **Live:** compare Postiz/Zernio published `content` for that post to the string above (per `src/fanops/post/CLAUDE.md`).
+4. **Live:** compare the Zernio published `content` for that post to the string above (per `src/fanops/post/CLAUDE.md`).
 
 **Pass**
 

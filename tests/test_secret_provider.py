@@ -21,9 +21,9 @@ def test_get_secret_returns_keyring_value(monkeypatch):
         @staticmethod
         def get_password(service, username):
             assert service == "fanops"
-            return " ring-secret " if username == "POSTIZ_API_KEY" else None
+            return " ring-secret " if username == "ZERNIO_API_KEY" else None
     sp = _reload_secret_provider(monkeypatch, _Kr())
-    assert sp.get_secret("POSTIZ_API_KEY") == "ring-secret"
+    assert sp.get_secret("ZERNIO_API_KEY") == "ring-secret"
 
 
 def test_get_secret_absent_returns_none(monkeypatch):
@@ -32,7 +32,7 @@ def test_get_secret_absent_returns_none(monkeypatch):
         def get_password(service, username):
             return None
     sp = _reload_secret_provider(monkeypatch, _Kr())
-    assert sp.get_secret("POSTIZ_API_KEY") is None
+    assert sp.get_secret("ZERNIO_API_KEY") is None
 
 
 def test_get_secret_import_error_is_silent(monkeypatch, caplog):
@@ -41,7 +41,7 @@ def test_get_secret_import_error_is_silent(monkeypatch, caplog):
     monkeypatch.delitem(sys.modules, "keyring", raising=False)
     sp = importlib.reload(secret_provider)
     with caplog.at_level(logging.WARNING):
-        assert sp.get_secret("POSTIZ_API_KEY") is None
+        assert sp.get_secret("ZERNIO_API_KEY") is None
     assert not any("keyring" in r.getMessage().lower() for r in caplog.records)
 
 
@@ -70,7 +70,7 @@ def test_set_secret_verifies_readback(monkeypatch):
             return None                      # ...but never persisted it
     sp = _reload_secret_provider(monkeypatch, _DropKr())
     with pytest.raises(OSError, match="round-trip"):
-        sp.set_secret("POSTIZ_API_KEY", "vanishes")
+        sp.set_secret("ZERNIO_API_KEY", "vanishes")
 
 
 def test_set_secret_readback_mismatch_raises(monkeypatch):
@@ -84,7 +84,7 @@ def test_set_secret_readback_mismatch_raises(monkeypatch):
             return "something-else"
     sp = _reload_secret_provider(monkeypatch, _WrongKr())
     with pytest.raises(OSError, match="round-trip"):
-        sp.set_secret("POSTIZ_API_KEY", "intended")
+        sp.set_secret("ZERNIO_API_KEY", "intended")
 
 
 def test_set_secret_round_trips_on_good_backend(monkeypatch):
@@ -98,23 +98,22 @@ def test_set_secret_round_trips_on_good_backend(monkeypatch):
         def get_password(service, username):
             return _GoodKr._v.get((service, username))
     sp = _reload_secret_provider(monkeypatch, _GoodKr())
-    sp.set_secret("POSTIZ_API_KEY", "persists")     # must not raise
-    assert sp.get_secret("POSTIZ_API_KEY") == "persists"
+    sp.set_secret("ZERNIO_API_KEY", "persists")     # must not raise
+    assert sp.get_secret("ZERNIO_API_KEY") == "persists"
 
 
 def test_resolve_secret_keyring_wins(monkeypatch):
-    monkeypatch.setattr(secret_provider, "get_secret", lambda k, quiet=False: "kr" if k == "POSTIZ_API_KEY" else None)
-    assert secret_provider.resolve_secret("POSTIZ_API_KEY", "env") == "kr"
+    monkeypatch.setattr(secret_provider, "get_secret", lambda k, quiet=False: "kr" if k == "ZERNIO_API_KEY" else None)
+    assert secret_provider.resolve_secret("ZERNIO_API_KEY", "env") == "kr"
 
 
 def test_resolve_secret_falls_back_unchanged(monkeypatch):
     monkeypatch.setattr(secret_provider, "get_secret", lambda k, quiet=False: None)
-    assert secret_provider.resolve_secret("POSTIZ_API_KEY", "env-val") == "env-val"
-    assert secret_provider.resolve_secret("POSTIZ_API_KEY", None) is None
+    assert secret_provider.resolve_secret("ZERNIO_API_KEY", "env-val") == "env-val"
+    assert secret_provider.resolve_secret("ZERNIO_API_KEY", None) is None
 
 
 @pytest.mark.parametrize("prop,env_key,env_val", [
-    ("postiz_api_key", "POSTIZ_API_KEY", "env-postiz"),
     ("zernio_api_key", "ZERNIO_API_KEY", "env-zernio"),
     ("meta_graph_token", "META_GRAPH_TOKEN", "env-meta"),
 ])
@@ -126,7 +125,6 @@ def test_config_secret_property_keyring_wins(monkeypatch, tmp_path, prop, env_ke
 
 
 @pytest.mark.parametrize("prop,env_key,env_val", [
-    ("postiz_api_key", "POSTIZ_API_KEY", "env-postiz"),
     ("zernio_api_key", "ZERNIO_API_KEY", "env-zernio"),
     ("meta_graph_token", "META_GRAPH_TOKEN", "env-meta"),
 ])
@@ -159,12 +157,12 @@ def test_meta_token_for_global_keyring_when_no_per_handle(monkeypatch, tmp_path)
 
 def test_config_no_keyring_backend_byte_identical_to_env(monkeypatch, tmp_path, caplog):
     """Headless / no-backend CI: ImportError on keyring must not change the env read."""
-    monkeypatch.setenv("POSTIZ_API_KEY", "only-env")
+    monkeypatch.setenv("ZERNIO_API_KEY", "only-env")
     monkeypatch.delitem(sys.modules, "keyring", raising=False)
     importlib.reload(secret_provider)
     with caplog.at_level(logging.WARNING):
         cfg = Config(root=tmp_path)
-        assert cfg.postiz_api_key == "only-env"
+        assert cfg.zernio_api_key == "only-env"
 
 
 class _BrokenKr:
@@ -178,9 +176,9 @@ def test_broken_backend_warns_once(monkeypatch, caplog):
     get_secret runs on every secret-property read; the per-read warning once flooded studio.err 64k lines."""
     sp = _reload_secret_provider(monkeypatch, _BrokenKr())   # fresh reload -> _backend_warned = False
     with caplog.at_level(logging.WARNING, logger="fanops.secret_provider"):
-        assert sp.get_secret("POSTIZ_API_KEY") is None
-        assert sp.get_secret("POSTIZ_API_KEY") is None
         assert sp.get_secret("ZERNIO_API_KEY") is None
+        assert sp.get_secret("ZERNIO_API_KEY") is None
+        assert sp.get_secret("META_GRAPH_TOKEN") is None
     warnings = [r for r in caplog.records if "keyring read unavailable" in r.getMessage()]
     assert len(warnings) == 1                                # exactly ONE across 3 broken reads
 
@@ -189,7 +187,7 @@ def test_broken_backend_quiet_never_warns(monkeypatch, caplog):
     """quiet=True suppresses the breadcrumb entirely, even on a broken backend."""
     sp = _reload_secret_provider(monkeypatch, _BrokenKr())
     with caplog.at_level(logging.WARNING, logger="fanops.secret_provider"):
-        assert sp.get_secret("POSTIZ_API_KEY", quiet=True) is None
+        assert sp.get_secret("ZERNIO_API_KEY", quiet=True) is None
         assert sp.get_secret("META_GRAPH_TOKEN", quiet=True) is None
     assert not [r for r in caplog.records if "keyring read unavailable" in r.getMessage()]
 

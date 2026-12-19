@@ -1,9 +1,9 @@
 """M4b — the Go-Live discover/adopt UI routes. `/golive/discover` lists every channel the connected
-schedulers (Postiz + Zernio) already hold; `/golive/adopt` creates + maps the operator-ticked rows (and
+scheduler (Zernio) already holds; `/golive/adopt` creates + maps the operator-ticked rows (and
 routes them to their scheduler when confirmed). The backend (golive.discover_channels/adopt_channels) is
 unit-tested in test_golive_discover.py; THESE prove the Flask wiring + the indexed form parsing.
 
-os.environ-leak guard: the routes read POSTIZ/ZERNIO keys via the env; restore the baseline after each
+os.environ-leak guard: the routes read the ZERNIO key via the env; restore the baseline after each
 test so a setenv never leaks into a later test (pytest-os-environ-leak-guard)."""
 import json
 import os
@@ -12,7 +12,7 @@ import pytest
 from fanops.config import Config
 from fanops.studio import golive
 
-_ENV_KEYS = ("FANOPS_LIVE", "FANOPS_POSTER", "POSTIZ_URL", "POSTIZ_API_KEY", "ZERNIO_API_KEY")
+_ENV_KEYS = ("FANOPS_LIVE", "FANOPS_POSTER", "ZERNIO_API_KEY")
 _ENV_BASELINE = {k: os.environ.get(k) for k in _ENV_KEYS}
 
 
@@ -63,30 +63,27 @@ def _seed_deps(cfg, rows):
 
 def test_discover_route_lists_connected_channels(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path); _seed(cfg, [])
-    monkeypatch.setenv("POSTIZ_API_KEY", "pk")
-    monkeypatch.setenv("POSTIZ_URL", "http://127.0.0.1:4007/api")
     monkeypatch.setenv("ZERNIO_API_KEY", "zk")
     def _get(url, **_k):
         u = str(url)
-        if "integrations" in u:
-            return _R([{"id": "ig_1", "name": "Mark", "identifier": "instagram"}])
         if "accounts" in u:
-            return _R({"accounts": [{"_id": "z_1", "name": "llllllll", "platform": "tiktok"}]})
+            return _R({"accounts": [{"_id": "z_1", "name": "llllllll", "platform": "tiktok"},
+                                    {"_id": "ig_1", "name": "Mark", "platform": "instagram"}]})
         raise AssertionError(f"unexpected GET {url}")
-    monkeypatch.setattr(golive.postiz.requests, "get", _get)
+    monkeypatch.setattr(golive.zernio.requests, "get", _get)
     r = _client(cfg).post("/golive/discover")
     assert r.status_code == 200
     body = r.data.decode()
-    assert "llllllll" in body and "z_1" in body          # the Zernio channel is surfaced for adoption
-    assert "ig_1" in body                                 # the Postiz channel too
+    assert "llllllll" in body and "z_1" in body          # the TikTok channel is surfaced for adoption
+    assert "ig_1" in body                                 # the Instagram channel too
     assert "Adopt" in body                                # the adopt form rendered
 
 
 def test_discover_route_refused_without_a_connected_provider(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path); _seed(cfg, [])   # neither POSTIZ nor ZERNIO key
+    cfg = _clean(monkeypatch, tmp_path); _seed(cfg, [])   # no ZERNIO key
     r = _client(cfg).post("/golive/discover")
     assert r.status_code == 200                           # htmx-swap-safe even on refusal
-    assert b"connect Postiz or Zernio" in r.data
+    assert b"connect Zernio first" in r.data
 
 
 def test_adopt_route_creates_and_maps_ticked_row(tmp_path, monkeypatch):
@@ -126,14 +123,13 @@ def test_golive_health_route_renders_dependency_strip(tmp_path, monkeypatch):
     # Issue 1: /golive/health renders the dependency strip from deps_health.json. A DOWN row must show.
     cfg = _clean(monkeypatch, tmp_path); _seed(cfg, [])
     _seed_deps(cfg, [
-        ("docker", True, "daemon up"),
-        ("postiz", False, "unreachable", 502),
-        ("zernio", True, "reachable"),
+        ("zernio", False, "unreachable", 502),
+        ("claude", True, "on PATH"),
     ])
     r = _client(cfg).get("/golive/health")
     assert r.status_code == 200
     body = r.data.decode()
-    assert "docker" in body and "postiz" in body and "zernio" in body
+    assert "zernio" in body and "claude" in body
     assert "unreachable" in body                          # the down dependency is surfaced, not buried
 
 
@@ -143,25 +139,22 @@ def test_golive_health_failing_dep_row_carries_loud_class(tmp_path, monkeypatch)
     # for a down dep so the studio.css .checks li.err solid-fill treatment lands on it.
     cfg = _clean(monkeypatch, tmp_path); _seed(cfg, [])
     _seed_deps(cfg, [
-        ("docker", True, "daemon up"),
-        ("postiz", False, "unreachable", 502),
-        ("zernio", True, "reachable"),
+        ("zernio", False, "unreachable", 502),
+        ("claude", True, "on PATH"),
     ])
     body = _client(cfg).get("/golive/health").data.decode()
-    # the postiz row is the failing one — it must carry the loud err class.
-    assert re.search(r'class="[^"]*\berr\b[^"]*"[^>]*>[^<]*postiz', body), \
-        "failing postiz dependency row must carry the loud 'err' class"
+    # the zernio row is the failing one — it must carry the loud err class.
+    assert re.search(r'class="[^"]*\berr\b[^"]*"[^>]*>[^<]*zernio', body), \
+        "failing zernio dependency row must carry the loud 'err' class"
 
 
 def test_golive_health_emits_banner_alert_when_a_dependency_is_down(tmp_path, monkeypatch):
-    # MOL-48 fix 2 + S10: a down Postiz with a DUE postiz-routed post is a real stall — promote to the
-    # dep-alert banner. Parked-idle Postiz (reaper-stopped, zero due) must NOT raise this alert (see
-    # test_truth_surfaces.py); here we seed the stall path so the banner contract stays covered.
+    # MOL-48 fix 2: a down Zernio with a DUE zernio-routed post is a real stall — promote to the
+    # dep-alert banner; here we seed the stall path so the banner contract stays covered.
     cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setenv("FANOPS_LIVE", "1"); monkeypatch.setenv("POSTIZ_URL", "http://127.0.0.1:5000")
-    monkeypatch.setenv("POSTIZ_API_KEY", "pk")
+    monkeypatch.setenv("FANOPS_LIVE", "1"); monkeypatch.setenv("ZERNIO_API_KEY", "zk")
     _seed(cfg, [{"handle": "ig", "account_id": "1", "platforms": ["instagram"], "status": "active",
-                 "integrations": {"instagram": "ig_1"}, "backends": {"instagram": "postiz"}}])
+                 "integrations": {"instagram": "ig_1"}, "backends": {"instagram": "zernio"}}])
     from fanops.ledger import Ledger
     from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
     with Ledger.transaction(cfg) as led:
@@ -176,13 +169,12 @@ def test_golive_health_emits_banner_alert_when_a_dependency_is_down(tmp_path, mo
     led = Ledger.load(cfg)
     qualify(cfg, led, led.posts["due_p1"])         # U3: a post held for tags is not a stall; this one sends
     _seed_deps(cfg, [
-        ("docker", True, "daemon up"),
-        ("postiz", False, "unreachable", 502),
-        ("zernio", True, "reachable"),
+        ("zernio", False, "unreachable", 502),
+        ("claude", True, "on PATH"),
     ])
     body = _client(cfg).get("/golive/health").data.decode()
-    assert "dep-alert" in body, "a real Postiz stall must raise a banner-level alert above the strip"
-    assert "postiz" in body.split("dep-alert", 1)[1][:200], "the alert must name the down dependency (postiz)"
+    assert "dep-alert" in body, "a real Zernio stall must raise a banner-level alert above the strip"
+    assert "zernio" in body.split("dep-alert", 1)[1][:200], "the alert must name the down dependency (zernio)"
     assert "cannot ship" in body.lower()
 
 
@@ -190,9 +182,8 @@ def test_golive_health_no_banner_when_all_deps_up(tmp_path, monkeypatch):
     # the banner is failure-only: all-green must NOT raise it (no false alarm).
     cfg = _clean(monkeypatch, tmp_path); _seed(cfg, [])
     _seed_deps(cfg, [
-        ("docker", True, "daemon up"),
-        ("postiz", True, "reachable", 200),
-        ("zernio", True, "reachable"),
+        ("zernio", True, "reachable", 200),
+        ("claude", True, "on PATH"),
     ])
     body = _client(cfg).get("/golive/health").data.decode()
     assert "dep-alert" not in body, "all-green health must not raise a dependency alert banner"
@@ -201,16 +192,15 @@ def test_golive_health_no_banner_when_all_deps_up(tmp_path, monkeypatch):
 def test_golive_health_refresh_is_live_read_not_write(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path); _seed(cfg, [])
     _seed_deps(cfg, [
-        ("docker", True, "daemon up"),
-        ("postiz", True, "reachable", 200),
-        ("zernio", True, "reachable"),
+        ("zernio", True, "reachable", 200),
+        ("claude", True, "on PATH"),
     ])
     before = cfg.deps_health_path.read_text()
     mtime = cfg.deps_health_path.stat().st_mtime
     body = _client(cfg).get("/golive/health?refresh=1").data.decode()
     assert cfg.deps_health_path.read_text() == before
     assert cfg.deps_health_path.stat().st_mtime == mtime
-    assert "docker" in body
+    assert "zernio" in body
     assert "deps unknown" not in body.lower()
 
 

@@ -37,10 +37,8 @@ Environment variables (read at runtime from `.env`, see `src/fanops/config.py`):
 
 | Var | Values | Effect |
 |---|---|---|
-| `FANOPS_POSTER` | `dryrun` (default) \| `postiz` \| `zernio` | Legacy global publish backend hint. **Per-channel routing in `accounts.json` is the source of truth** — set backends in the Studio Go-Live tab. `dryrun` never hits the network. |
+| `FANOPS_POSTER` | `dryrun` (default) \| `zernio` | Legacy global publish backend hint. **Per-channel routing in `accounts.json` is the source of truth** — set backends in the Studio Go-Live tab. `dryrun` never hits the network. Any other value reads as `dryrun` with a warning. |
 | `FANOPS_LIVE` | `0` (default) \| `1` | Global live/dryrun switch. Set **only** via Studio Go-Live (`golive.go_live`). When unset/`0`, every publish path halts at the dryrun boundary even if a channel is routed live. |
-| `POSTIZ_URL` | URL | Base URL of your Postiz instance (required when any channel routes to `postiz`). |
-| `POSTIZ_API_KEY` | string | Postiz public API key (`x-api-key`). Required when any channel routes to `postiz`. |
 | `ZERNIO_API_KEY` | string | Zernio API key. Required when any channel routes to `zernio` (Instagram, TikTok, YouTube). |
 | `claude` (CLI, logged in) | — | Required. Claude Code is the only gate binary, on the operator's Claude plan: a `claude auth login` with their Claude account, or a `claude setup-token` token in `CLAUDE_CODE_OAUTH_TOKEN` — **no `ANTHROPIC_API_KEY`**. Never `--bare`: it reads only an API key, never that login. `claude` absent ⇒ a failing dependency row (LLM stages stop; publish and reconcile still run); logged out, or signed in a way that bills the Anthropic API or a cloud provider ⇒ `advance`/`run` exit 2. |
 | `FANOPS_ARTIST_NAME` | string (optional) | Artist **display name** used as the YouTube title fallback when a post has no explicit title (audit h). Default `"Moh Flow"` (unchanged). Distinct from the `@mohflow` caption mention (`tagging.ARTIST_HANDLE`). |
@@ -86,7 +84,7 @@ autonomous run — it logs a warning and falls back to all defaults.
 `fanops advance` and `fanops run` call `_check_preflight(cfg)` (`src/fanops/cli.py`) **before**
 doing any work, right after `_check_accounts`. It **refuses to run (exit 2, one-line message to
 stderr, no traceback)** for the env mismatches that would otherwise make the pipeline do
-credentialless *nothing* — the #1 cutover trap (LLM-CLI login, Postiz, Zernio). When `claude`
+credentialless *nothing* — the #1 cutover trap (LLM-CLI login, Zernio). When `claude`
 (`cfg.llm_cli_binary`) is on PATH, preflight
 requires its login probe, `claude auth status --json` (no tokens spent), to pass:
 
@@ -97,7 +95,6 @@ requires its login probe, `claude auth status --json` (no tokens spent), to pass
   `claude auth login` with your Claude account; for unattended runs, see setup step 5. A missing `claude`
   binary is not this refusal: it is a failing dependency row — LLM stages stop, publish and reconcile
   still run.
-- **`FANOPS_POSTER=postiz` but `POSTIZ_URL` / `POSTIZ_API_KEY` unset** — publishing would fail auth.
 - **Any channel routed to `zernio` but `ZERNIO_API_KEY` unset** — publishing would fail auth.
 
 The **default `dryrun` + `manual` config (no keys) trips neither and passes cleanly (exit 0)**,
@@ -240,7 +237,7 @@ naming the same unanswered gates. The heartbeat proves the cron is alive; the ze
 pending-gates list prove it is making no progress — so the operator knows to fix the **login**
 (grep `run.log` for `login_required`), not the scheduler.
 
-**Graceful degradation on a fatal auth error.** If a fatal Postiz/Zernio auth error escapes
+**Graceful degradation on a fatal auth error.** If a fatal Zernio auth error escapes
 the publish step (bad or missing API key, or a `401`), `run` does **not** crash
 with a traceback. It prints `run halted: <Error>: <message>` to **stderr** and exits with
 **code 1**. This is deliberate: a bad key would otherwise fail every post in turn, so the
@@ -445,7 +442,7 @@ same pass, because every staggered time is pushed after `T`.
 **`fanops track [--window 30d]`** pulls per-post metrics and moves published posts to
 `analyzed`:
 
-- On a **live backend with creds**, pulls metrics from the live publish backend (Postiz/Zernio) and moves
+- On a **live backend with creds**, pulls metrics from the live publish backend (Zernio) and moves
   published posts to `analyzed`. If no live route / backend creds, it **skips cleanly** —
   `track skipped: ...` — rather than erroring.
 - Matches metric rows to posts by `submission_id`; **failed posts are skipped** (they
@@ -601,24 +598,29 @@ claude path is used only when no model is injected.
 
 ---
 
-## Publish backends (Postiz / Zernio)
+## Publish backend (Zernio)
 
-Live publishing uses **Zernio** (hosted: Instagram Reels, TikTok, YouTube Shorts); the self-hosted **Postiz** is
-retiring (`docs/design/zernio-switchover.md`). The Blotato `rest`/`mcp` backends were removed — valid `FANOPS_POSTER`
-values are `dryrun | postiz | zernio`.
+Live publishing uses **Zernio** (hosted: Instagram Reels, TikTok, YouTube Shorts —
+`docs/design/zernio-switchover.md`). The earlier self-hosted scheduler and the Blotato `rest`/`mcp` backends
+were removed — valid `FANOPS_POSTER` values are `dryrun | zernio`.
 
 **Per-channel routing in `accounts.json` is the source of truth** (set in Studio Go-Live). The global
 `FANOPS_POSTER` env var is a legacy bridge only.
 
-- **Postiz** — `POSTIZ_URL` + `POSTIZ_API_KEY`; each `(handle × platform)` maps to a Postiz
-  `integration_id`. See `docs/POSTIZ_SETUP.md` and `docs/RUNBOOK.md`.
 - **Zernio** — `ZERNIO_API_KEY`; each channel connected in Zernio and adopted in Go-Live routes to the Zernio
   backend.
+- **A channel still routed to a retired backend** loads and keeps its integration id but routes nowhere: its
+  posts stay `queued`, its metrics are skipped, and `FANOPS_POSTER` never bridges it. `fanops doctor` warns and
+  Go-Live names it until it is adopted to Zernio (`docs/GOLIVE.md`, *A channel still routed to a retired
+  backend*).
 - **Metrics** — one Zernio analytics sweep per pass reads every Zernio-routed post, matched by Zernio's post id or
   the platform's own post id (`Post.media_id`), so reels another backend published are read too. Follower counts
   come from Zernio's connected accounts. Meta Graph is not on the `fanops track` path (#1196).
 
 Setup walkthrough: `docs/GOLIVE.md` (choose a path) and `docs/RUNBOOK.md` (linear first run).
+
+A host that ran the retired self-hosted backend has a one-time clean-up (launchd agents, `.env` lines, the
+`FANOPS_POSTER` value): `docs/design/zernio-switchover.md`, *What the operator does*, step 4.
 
 ---
 
@@ -627,8 +629,8 @@ Setup walkthrough: `docs/GOLIVE.md` (choose a path) and `docs/RUNBOOK.md` (linea
 These cannot be automated and gate a live run:
 
 1. **Create the fan accounts** on the platforms (Instagram, TikTok).
-2. **Connect Postiz and/or Zernio in the Studio Go-Live tab** — add handles, map each channel to
-   its Postiz integration id (IG) or Zernio backend (TikTok), then go live when readiness checks pass.
+2. **Connect the accounts in Zernio, then adopt them in the Studio Go-Live tab** — connect Zernio (API
+   key), Discover → Adopt each channel, then go live when readiness checks pass.
    See `docs/RUNBOOK.md` steps 1–8. Until an account is `active` with mapped integrations, it is not
    a posting surface.
 3. **Review brand-risk HOLDs in the digest.** Clips that tripped the caption guardrails
@@ -649,12 +651,11 @@ is a product change, never a "cleanup".
 |---|---|---|
 | **Review → approve** | `ledger.approve_post` — the ONLY promotion `awaiting_approval → queued`; publish paths iterate `queued` only. Bulk approve adds a batch confirm above `actions_approve.BULK_APPROVE_CONFIRM_AT` (15). | Approval is the single structural barrier to a live post. Approved ≠ live; nothing auto-promotes. |
 | **Go live** | `golive.go_live(confirmed=True)` — accounts-valid → ≥1 live-ready channel → backlog check → explicit confirm → `_dual_write("FANOPS_LIVE", …)`. `go_dryrun` (safe direction) needs no confirm. | The dryrun↔live flip is the blast-radius switch; a stray POST must never flip it. |
-| **Route a channel live** | `golive.set_account_backend(confirmed=True)` (creds present + confirm); `golive.adopt_channels(confirmed=True)`; `golive.validate_learning(confirmed=True)` posts ONE operator-selected throwaway, never auto-picked. | Each maps a REAL account to a live provider — creds alone are not consent. |
+| **Route a channel live** | `golive.set_account_backend(confirmed=True)` (creds present + confirm); `golive.adopt_channels(confirmed=True)`. | Each maps a REAL account to a live provider — creds alone are not consent. |
 | **Wipe ledger** | `actions_wipe.confirm_wipe` — typed `CONFIRM_WORD = "REMOVE"` → mandatory snapshot → `snapshot_is_restorable` → `execute_wipe` (re-checks confirm). | Ledger state is production data; a typed word + restorable snapshot is the floor. |
 | **Hashtag scrape login** | `fanops hashtags scrape-login` → `cmd_hashtags_scrape_login` / `open_client(allow_reauth=True)`: instagrapi password login (cold-start or LoginRequired restore via `_clear_auth_keep_device`), then promotes the device envelope. Lock produce and remesure load the envelope via `open_client` (instagrapi — not `ig_web_scrape.open_web_session` / Safari XHR). No browser window. | Google Chrome is the operator's daily / DevTools browser. A FanOps Chrome instance hijacks the Dock. Lock/remesure use the on-disk instagrapi envelope. |
 | **Meta token mint / rotation** | Off-platform + Studio Go-Live write (`META_GRAPH_TOKEN` / `META_GRAPH_TOKEN__<slug>`, write-only). See `docs/META_CREDS_OPS.md`. | Minting/rotating a Graph token is a human credential act; `fanops doctor` does not introspect token expiry (no `debug_token` check). |
 | **Release parked footage / re-opens** | `FANOPS_QUEUE_GATE` (default ON) holds new footage pending and PARKS machine-origin re-opens (`adjust.amplify`); the operator releases via the Studio **Make** tab (`actions_run.release_reopens` / `release_batch` / `release_all_held`, live path requires `confirmed=True`). | Auto-ingest and machine re-opens are held so a human decides what enters production. |
-| **Cutover to a real account** | `cutover` requires `CONFIRM_FLAG = "--i-understand-this-posts-to-a-real-account"` (`cutover_postiz` refuses without it). | It posts to a real channel to confirm lift-field shape; the flag is the explicit acknowledgment. |
 
 **Explicitly OUT OF SCOPE (do not build):** a CLI `approve` that bypasses `ledger.approve_post`;
 auto-promotion of `awaiting_approval → queued`; daemon self-heal of IG/Meta credentials
@@ -670,8 +671,7 @@ design goal is **honest surfacing** (a loud doctor check / logged breadcrumb), N
 |---|---|---|
 | **Half-live / one-valid-channel** (banner says LIVE, every publish halts in `queued`) | doctor check *"live route exists (FANOPS_LIVE=1 actually publishes)"* (`is_live and not live_route_exists`); a route-read hiccup logs a `half_live_error` breadcrumb rather than a silent pass. | Route a channel to a provider with creds in Go-Live, or `fanops` back to dryrun. |
 | **`FANOPS_ROOT` shell vs daemon plist divergence** (CLI roots at cwd, daemon pinned elsewhere → two ledgers) | `daemon.root_divergence` → `ERROR` + exit 2 on every verb except `fanops daemon status` (which prints both roots). See `docs/CONFIG.md` (Bootstrap). | Export `FANOPS_ROOT` (or `cd` to the workspace) so shell and daemon share one ledger. |
-| **Credentials soft-stall** (creds present but dead/logged-out → keeps running, ships/verifies nothing, no crash) | doctor checks *"`claude` on PATH"* (logged-in responder), Postiz/Zernio reach; at runtime the heartbeat's `published_in_run == 0` across N runs + the digest's **Pending agent gates** list. | Re-auth the named surface (`claude auth login`, fix the key) — grep `run.log` for repeated `Not logged in`. |
-| **Postiz nginx-green / Node crash-loop** (docker health-check passes while the Node backend crash-loops) | doctor check *"Postiz backend reachable (real /integrations probe, not the nginx health-check)"* (`postiz_doctor_check`, probes PAST nginx). | Restart / rebuild the Postiz stack; see `docs/POSTIZ_OPS.md`. |
+| **Credentials soft-stall** (creds present but dead/logged-out → keeps running, ships/verifies nothing, no crash) | doctor checks *"`claude` on PATH"* (logged-in responder), *"Zernio backend auth ok"*; at runtime the heartbeat's `published_in_run == 0` across N runs + the digest's **Pending agent gates** list. | Re-auth the named surface (`claude auth login`, fix the key) — grep `run.log` for repeated `Not logged in`. |
 | **Daemon stale heartbeat** (pump dead/stopped → approved posts silently never send) | doctor check *"publish daemon alive + queue draining (heartbeat + past-due backlog)"* (`_daemon_liveness_check`; FAIL-CLOSED when the heartbeat is absent or older than 3× the tick, or queued posts are past-due). | Restart the pump (`fanops daemon install` / `fanops daemon status`). |
 | **Responder pending-forever** (gates never clear → pipeline alive but stuck) | the digest's **`## Pending agent gates (responder has not cleared)`** section (same gate re-named across runs) + the heartbeat zero-delta; doctor's LLM-CLI-on-PATH check catches the misconfig up front. | Fix the login, not the scheduler: `claude auth login`, then re-run. |
 
@@ -685,26 +685,25 @@ human to resolve.
 
 The bridge from "code-complete" to "live." Everything below the dashed line in step 5 is
 already built and tested; steps 1–3 and the credential exports are the **only** work that
-cannot be automated (real accounts, Postiz/Zernio connections, and secrets). Run the steps
+cannot be automated (real accounts, Zernio connections, and secrets). Run the steps
 **in order** from the repo root — the canonical script is **`docs/RUNBOOK.md`**.
 
 **1. Create the real fan accounts** *(human-only)* — make the actual Instagram / TikTok
    accounts you intend to post from. This is off-platform; FanOps never creates accounts.
 
-**2. Stand up Postiz + connect in Studio** *(human-only)* — follow `docs/POSTIZ_SETUP.md`, then
-   Studio Go-Live → **Connect Postiz** (URL + API key). For TikTok, connect Zernio and paste
-   `ZERNIO_API_KEY`.
+**2. Connect the accounts in Zernio + connect Zernio in Studio** *(human-only)* — follow
+   `docs/design/zernio-switchover.md` (*What the operator does*), then Studio Go-Live → **Connect Zernio**
+   (API key).
 
-**3. Add + map accounts in Studio** — Go-Live → add handles, map each channel to its Postiz
-   integration (Refresh from Postiz → Save). Per-platform integration ids live in `accounts.json`.
+**3. Adopt the accounts in Studio** — Go-Live → **Discover channels (Zernio)** → tick each channel and the
+   route confirm → **Adopt selected**. Per-platform integration ids live in `accounts.json`.
 
-**4. Set publish env in `.env`.** Copy `.env.example` → `.env` and fill Postiz/Zernio keys:
+**4. Set publish env in `.env`.** Copy `.env.example` → `.env`. The Zernio key lives in the keychain
+   (step 2), not here:
 
 ```bash
 cp .env.example .env
-# POSTIZ_URL=https://postiz.example.com
-# POSTIZ_API_KEY=...
-# FANOPS_POSTER=postiz   # legacy hint; per-channel backends are set in Go-Live
+# FANOPS_POSTER=dryrun   # legacy hint; per-channel backends are set in Go-Live
 ```
 
 **5. Ensure `claude` is logged in on the host** *(required for the autonomous LLM responder)* —
@@ -734,7 +733,7 @@ claude auth status                        # smoke: authMethod claude.ai = your C
    *Everything below is already built — these are verification + scheduling steps.*
 
 **6. Run `fanops doctor` and a dryrun pipeline pass** — confirm toolchain + accounts readiness
-   before going live in Studio (Go-Live → readiness checks). Postiz connectivity is tested when
+   before going live in Studio (Go-Live → readiness checks). The Zernio key is tested when
    you Save & test in the Go-Live tab. The doctor screen requires the ASR engine
    (`faster-whisper`, the `[asr]` extra). Transcribe refuses without it; there is no whisper CLI
    fallback. Install the extra:
@@ -774,9 +773,9 @@ manual surface when the monitor fires: `unhold` a reviewed clip, `resolve` an am
 
 Confirm these via `fanops doctor` and the Studio Go-Live readiness panel:
 
-- **Postiz connectivity** — `POSTIZ_URL` + `POSTIZ_API_KEY` set; Save & test succeeds in Go-Live.
-- **Per-channel mapping** — every active channel has an integration id (Postiz) or zernio backend (TikTok).
-- **Meta Graph (imported-media insights)** — optional: `META_GRAPH_TOKEN` / per-handle tokens for `fanops map-media` and imported-row insights (`pull_imported_insights`). Authored-post lift metrics come from Postiz/Zernio, not Graph. Scope blocks surface on the Studio Home strip (`insights_blocked.json`), not in `fanops doctor`.
+- **Zernio connectivity** — `ZERNIO_API_KEY` set; Save & test succeeds in Go-Live; doctor *"Zernio backend auth ok"*.
+- **Per-channel mapping** — every active channel has a Zernio integration id and `backends: zernio`; no doctor warning naming a retired route.
+- **Meta Graph (imported-media insights)** — optional: `META_GRAPH_TOKEN` / per-handle tokens for `fanops map-media` and imported-row insights (`pull_imported_insights`). Authored-post lift metrics come from Zernio, not Graph. Scope blocks surface on the Studio Home strip (`insights_blocked.json`), not in `fanops doctor`.
 - **Metrics field shape** — IG reach/engagement keys match `track._W`; re-weight via `tuning.json` if needed.
 
 Historical Blotato MCP/rest integration notes were removed — those backends no longer exist in `src/`.
@@ -817,8 +816,8 @@ deferred from the original plan, and surfaced during the build.
   post.id)}"`), so a post parked after a pure network timeout is no longer id-less — it carries a
   `fanops_` token and IS polled. A real `postSubmissionId` from the response (2xx or an ambiguous-5xx
   body) overwrites the token. A synthetic client token is not a real scheduler id, so polling it may **404**;
-  `reconcile_posts` now **contains that per-post poll error** (mirrors `publish_due`): a
-  `PostizAuthError` propagates (halt — every poll will 401), any other poll error leaves THAT post
+  `reconcile_posts` now **contains that per-post poll error** (mirrors `publish_due`): a fatal
+  `AuthError` propagates (halt — every poll will 401), any other poll error leaves THAT post
   **parked, never `failed`** (a poll error is not evidence the post failed — it may be live) and the
   loop continues so later posts still reconcile. The irreducible residue (a post with genuinely no
   `submission_id` at all) is skipped for **human** reconcile (the digest's "Needs reconcile" section).
@@ -831,14 +830,13 @@ deferred from the original plan, and surfaced during the build.
   unchanged and no new REQUIRED file is introduced. The file is OPTIONAL: a corrupt/unreadable
   `tuning.json` logs a warning and falls back to defaults rather than crashing the run. See the
   *Optional override file* block under *Environment variables* above.
-- **(c) REST backoff jitter — DONE (Phase D, D4).** The `429` backoff is now jittered:
-  `time.sleep(delay + random.uniform(0, delay)); delay *= 2` (`post/postiz.py`), so retries no
-  longer fire in lockstep across surfaces. Still bounded by `_MAX_RETRIES` (exhaustion → `failed`,
-  re-queueable since a 429 is rejected pre-processing). *(Network-error handling was already resolved: C1 catches
-  `requests.exceptions.RequestException` in `PostizPoster.publish` and parks the post in
-  `needs_reconcile` rather than letting it escape to `publish_due`. Network errors are **not**
-  retried in-ladder on purpose — a timeout after the body was sent is ambiguous, so retrying
-  could double-post.)*
+- **(c) REST backoff jitter — DONE (Phase D, D4).** Zernio's create retries are jittered:
+  `delay + random.uniform(0, delay)`, doubling (`post/zernio.py::ZernioPoster._create`), so retries no
+  longer fire in lockstep across surfaces. They are bounded by `_MAX_RETRIES` and a deadline inside the
+  idempotency window, and every retry carries the same `x-request-id`. A `429` past that budget parks
+  `needs_reconcile`, never `failed` — the create may already have landed. *(Network errors: a connect that
+  never reached Zernio is retried; a read timeout is retried in-window as a replay; any other drop after the
+  body was sent parks `needs_reconcile` rather than re-POST — retrying it could double-post.)*
 - **(d) Per-source ranking in `adjust`.** Ranking is global; the retirement floor is derived
   from that one global median, so cross-source unfairness is damped but not solved.
 - **(e) Media size cap / size-aware upload timeout — DONE (tail).** `upload_media`
@@ -870,7 +868,7 @@ deferred from the original plan, and surfaced during the build.
   (`ruff check src/` is green). The duplicated `_parse` ISO-8601 helpers were consolidated into
   a single `timeutil.parse_iso`, and poster base URLs were consolidated — both
   formerly copy-pasted across `run.py`, `crosspost.py`, `tagging.py`, `media.py`,
-  `post/postiz.py`, `metrics.py`.
+  the retired scheduler client, `metrics.py`.
 - **(j) Per-account creative variation — v1 DELETED + v2 DONE (caption-bias loop).**
   **v1** (`FANOPS_CREATIVE_VARIATION`): **REMOVED** — not a live flag (see [docs/FLAGS.md](../FLAGS.md) /
   `tests/test_no_ghosts.py`). Setting the env var does nothing. Today one owner-moment hook burns at
@@ -962,13 +960,13 @@ launchctl print "gui/$(id -u)/com.fanops.keeper" 2>/dev/null | rg ThrottleInterv
 Note the main pump interval (`fanops daemon status` prints it) — you will pass the same value to
 `fanops daemon install --interval …` after the move.
 
-### 3. Stop all five launchd labels + process checks
+### 3. Stop every launchd label + process checks
 
-Boot out every FanOps LaunchAgent (main pump, keeper, studio, and the two poll-timer siblings):
+Boot out every FanOps LaunchAgent (main pump, keeper, studio):
 
 ```bash
 UID=$(id -u)
-for lbl in com.fanops.run com.fanops.keeper com.fanops.studio com.fanops.postiz-reaper com.fanops.media-sync; do
+for lbl in com.fanops.run com.fanops.keeper com.fanops.studio; do
   launchctl bootout "gui/$UID/$lbl" 2>/dev/null || true
 done
 pgrep -fl 'fanops (run|studio|daemon)' || echo "no fanops processes"
@@ -1013,7 +1011,7 @@ export FANOPS_ROOT="$HOME/FanOps"
 
 Open a **new** terminal and confirm: `echo $FANOPS_ROOT` → `/Users/you/FanOps`.
 
-### 7. Reinstall daemon + studio; hand-patch sibling plists
+### 7. Reinstall daemon + studio
 
 From the repo venv, with `FANOPS_ROOT` exported:
 
@@ -1024,11 +1022,6 @@ source .venv/bin/activate
 fanops daemon install --interval <captured-interval>    # com.fanops.run + com.fanops.keeper
 fanops studio --install                               # com.fanops.studio KeepAlive resident
 ```
-
-**Sibling poll-timers** (`com.fanops.postiz-reaper`, `com.fanops.media-sync`) are host-level plists
-outside this repo — if you installed them manually, hand-patch each plist's `WorkingDirectory` to
-`$FANOPS_ROOT` (same as the main daemon) and `launchctl bootstrap` reload. Skip if you never installed
-them.
 
 ### 8. Verify with `FANOPS_ROOT` set
 

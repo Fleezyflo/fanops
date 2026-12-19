@@ -85,14 +85,13 @@ def test_cmd_track_empty_ledger_exits_0(tmp_path, monkeypatch, capsys):
 
 def test_cmd_track_network_runs_outside_the_lock(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("FANOPS_POSTER", "postiz")
-    monkeypatch.setenv("POSTIZ_URL", "https://postiz.example.com")
-    monkeypatch.setenv("POSTIZ_API_KEY", "pk")
+    monkeypatch.setenv("FANOPS_POSTER", "zernio")
+    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
         led.add_post(Post(
             id="p", parent_id="c", account="a", account_id="1", platform=Platform.instagram,
-            caption="x", state=PostState.published, submission_id="postiz_1",
+            caption="x", state=PostState.published, submission_id="zsub_1",
             public_url="https://example.test/p"))
     seen = {}
 
@@ -110,14 +109,13 @@ def test_cmd_track_network_runs_outside_the_lock(tmp_path, monkeypatch):
 def test_learn_pass_fetch_runs_outside_the_lock(tmp_path, monkeypatch):
     from fanops.cli import _learn_pass
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("FANOPS_POSTER", "postiz")
-    monkeypatch.setenv("POSTIZ_URL", "https://postiz.example.com")
-    monkeypatch.setenv("POSTIZ_API_KEY", "pk")
+    monkeypatch.setenv("FANOPS_POSTER", "zernio")
+    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
         led.add_post(Post(
             id="p", parent_id="c", account="a", account_id="1", platform=Platform.instagram,
-            caption="x", state=PostState.published, submission_id="postiz_1",
+            caption="x", state=PostState.published, submission_id="zsub_1",
             public_url="https://example.test/p"))
     seen = {}
 
@@ -272,38 +270,11 @@ def test_cmd_reconcile_still_promotes_published(tmp_path, monkeypatch):
     assert again.posts["p"].public_url == "https://www.tiktok.com/@tt/video/7"
 
 
-def test_cmd_reconcile_postiz_date_windows_each_post(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("FANOPS_POSTER", "postiz")
-    monkeypatch.setenv("POSTIZ_URL", "https://postiz.example.com")
-    monkeypatch.setenv("POSTIZ_API_KEY", "pk")
-    monkeypatch.delenv("BLOTATO_API_KEY", raising=False)
-    cfg = Config(root=tmp_path)
-    with Ledger.transaction(cfg) as led:
-        led.add_post(Post(
-            id="p", parent_id="c", account="a", account_id="1", platform=Platform.instagram,
-            caption="x", state=PostState.needs_reconcile, submission_id="postiz_9",
-            scheduled_time="2099-01-01T00:00:00Z", public_url="dryrun://p"))
-    seen = {}
-
-    def fake_get(url, **kw):
-        seen["params"] = kw.get("params")
-        return _Resp({"posts": [{"id": "postiz_9", "state": "PUBLISHED",
-                                 "releaseURL": "https://www.instagram.com/reel/X/"}]})
-
-    monkeypatch.setattr("requests.get", fake_get)
-    assert main(["reconcile"]) == 0
-    p = seen.get("params") or {}
-    assert "date" not in p and p["startDate"] <= "2099-01-01" <= p["endDate"]
-    assert Ledger.load(cfg).posts["p"].state is PostState.published
-
-
-def test_cmd_reconcile_postiz_without_key_skips_cleanly(tmp_path, monkeypatch, capsys):
+def test_cmd_reconcile_zernio_without_key_skips_cleanly(tmp_path, monkeypatch, capsys):
     from fanops import cli
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("FANOPS_POSTER", "postiz")
-    monkeypatch.setenv("POSTIZ_URL", "https://postiz.example.com")
-    monkeypatch.delenv("POSTIZ_API_KEY", raising=False)
+    monkeypatch.setenv("FANOPS_POSTER", "zernio")
+    monkeypatch.delenv("ZERNIO_API_KEY", raising=False)
     monkeypatch.delenv("BLOTATO_API_KEY", raising=False)
     cfg = Config(root=tmp_path)
     Ledger.load(cfg).save()

@@ -6,7 +6,6 @@ pytest.importorskip("flask")
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import (Source, Moment, MomentState, Clip, Post, Platform, PostState, ClipState)
-from fanops.studio import views
 from fanops.studio import views_home
 
 
@@ -128,39 +127,6 @@ def test_refresh_account_stats_throttle(tmp_path, monkeypatch):
     assert stats["a"]["followers"] == 100 and "b" not in stats
     assert refresh_account_stats_if_due(cfg, max_age_s=43200)["refreshed"] is False
     assert len(calls) == 1
-
-
-def test_home_no_contradictory_postiz_wording(tmp_path, monkeypatch):
-    cfg = Config(root=tmp_path); _accounts(cfg)
-    monkeypatch.setenv("FANOPS_LIVE", "1")
-    monkeypatch.setenv("FANOPS_POSTER", "postiz")
-    monkeypatch.setenv("POSTIZ_URL", "http://127.0.0.1:5000")
-    monkeypatch.setenv("POSTIZ_API_KEY", "pk")
-    with Ledger.transaction(cfg) as led:
-        _live_clip(led)
-        led.add_post(Post(id="due_p1", parent_id="c1", account="a", account_id="1",
-                          platform=Platform.instagram, caption="x", state=PostState.queued,
-                          scheduled_time="2020-01-01T12:00:00Z", public_url="dryrun://p1"))
-    from tag_line_fakes import qualify
-    led = Ledger.load(cfg)
-    qualify(cfg, led, led.posts["due_p1"])         # U3: a post held for tags is not a stall; this one sends
-    cfg.control.mkdir(parents=True, exist_ok=True)
-    from fanops.timeutil import iso_z
-    cfg.deps_health_path.write_text(json.dumps({
-        "checked_at": iso_z(datetime.now(timezone.utc)),
-        "deps": [
-            {"name": "docker", "ok": True, "detail": "up", "status_code": None},
-            {"name": "postiz", "ok": False, "detail": "down", "status_code": 502},
-            {"name": "zernio", "ok": True, "detail": "skipped", "status_code": None},
-        ],
-    }))
-    html = _client(cfg).get("/").data.decode().lower()
-    strip = views.build_system_strip(cfg)
-    hint = ((strip.get("postiz_down") or {}).get("hint") or "").lower()
-    assert "stalled" in hint
-    assert "stalled" in html
-    assert "cannot ship" not in html
-    assert "starts on publish" not in html
 
 
 def test_gallery_htmx_pagination(tmp_path):

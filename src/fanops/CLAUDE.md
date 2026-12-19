@@ -30,7 +30,7 @@
   P11 casting teardown.) Adding a new learning signal = same shape: off by default, frozen until validated,
   generation/schedule only.
 - **Never mass-reformat** (no `black`/`ruff format`; compact one-liner style is deliberate — pyproject comments).
-  Never run live `fanops` verbs speculatively (they hit Postiz/Meta Graph).
+  Never run live `fanops` verbs speculatively (they hit Zernio/Meta Graph).
 
 ## Traps that waste an edit or a deletion
 

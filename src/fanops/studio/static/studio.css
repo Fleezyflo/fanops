@@ -409,7 +409,7 @@ input[type=checkbox] { width:auto; accent-color:var(--accent); transform:scale(1
    live-publish safety. SOLID --danger fill + on-fill --danger-ink (the MOL-43-tuned 6.70:1 pair) + bold,
    so it INTERRUPTS the scan instead of differing from a passing row by a 35%-alpha border tint alone. */
 .checks li.err { background:var(--danger); color:var(--danger-ink); border-color:var(--danger); font-weight:600; }
-/* MOL-48: banner-level alert raised above §4 when a SYSTEM dependency (docker/postiz/zernio — the sole
+/* MOL-48: banner-level alert raised above §4 when a SYSTEM dependency (zernio/claude — the sole
    feed of the .deps strip) is down; loud fill, matching the LIVE/warn banner weight. One per view. */
 .dep-alert { background:var(--danger); color:var(--danger-ink); border-radius:var(--r-sm); padding:.5rem .7rem; margin:0 0 var(--s-3); font-weight:600; }
 .golive-map { margin:.5rem 0; }

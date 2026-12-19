@@ -294,24 +294,15 @@ def _needs_reconcile_post():
     return Post(id="p", parent_id="c", account="a", account_id="1", platform=Platform.instagram,
                caption="x", state=PostState.needs_reconcile, submission_id="sub_x", public_url="https://www.instagram.com/p/p/")
 
-def test_advance_postiz_now_reconciles_its_parked_posts(tmp_path, monkeypatch, mocker):
-    monkeypatch.setenv("FANOPS_POSTER", "postiz"); monkeypatch.setenv("POSTIZ_URL", "https://postiz.example.com")
-    monkeypatch.setenv("POSTIZ_API_KEY", "pk"); monkeypatch.delenv("BLOTATO_API_KEY", raising=False)
-    cfg = Config(root=tmp_path); led = Ledger.load(cfg); led.add_post(_needs_reconcile_post()); led.save()
-    spy = mocker.patch("fanops.post.metrics.postiz_read.requests.get", return_value=_Http())
-    advance(cfg, base_time="2026-06-02T18:00:00Z")
-    assert spy.called
-    assert Ledger.load(cfg).posts["p"].state is PostState.needs_reconcile
-
-def test_postiz_without_key_is_not_live_backend(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_POSTER", "postiz"); monkeypatch.setenv("POSTIZ_URL", "https://postiz.example.com")
-    monkeypatch.delenv("POSTIZ_API_KEY", raising=False); monkeypatch.delenv("BLOTATO_API_KEY", raising=False)
+def test_zernio_without_key_is_not_live_backend(tmp_path, monkeypatch):
+    monkeypatch.setenv("FANOPS_POSTER", "zernio")
+    monkeypatch.delenv("ZERNIO_API_KEY", raising=False); monkeypatch.delenv("BLOTATO_API_KEY", raising=False)
     assert Config(root=tmp_path).is_live_backend is False
 
 def test_advance_dryrun_never_reconciles(tmp_path, monkeypatch, mocker):
     monkeypatch.setenv("FANOPS_POSTER", "dryrun")
     cfg = Config(root=tmp_path); led = Ledger.load(cfg); led.add_post(_needs_reconcile_post()); led.save()
-    spy = mocker.patch("fanops.post.metrics.postiz_read.requests.get", return_value=_Http())
+    spy = mocker.patch("fanops.post.metrics.zernio_read.requests.get", return_value=_Http())
     advance(cfg, base_time="2026-06-02T18:00:00Z")
     assert not spy.called
     assert Ledger.load(cfg).posts["p"].state is PostState.needs_reconcile

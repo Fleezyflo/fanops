@@ -1,7 +1,7 @@
 # tests/test_metrics_path_ratchet.py — tier-c-metrics-ratchet: meta_graph stays off the metrics pull path.
 """Binary AST gate: zero `meta_graph` imports on the published-post metrics pull path.
 
-Published-post metrics route through Postiz/Zernio (`fanops.post.metrics`). Meta Graph is operator
+Published-post metrics route through Zernio (`fanops.post.metrics`). Meta Graph is operator
 diagnostics only (verify-live, map-media, imported-media insights). This ratchet keeps Graph from
 creeping back onto pull_metrics / learn_pass.
 
@@ -26,7 +26,7 @@ _METRICS_DIR = _ROOT / "src" / "fanops" / "post" / "metrics"
 _TRACK = _ROOT / "src" / "fanops" / "track.py"
 _CLI_RUN = _ROOT / "src" / "fanops" / "cli_run.py"
 _TRACK_PULL_FNS = ("_metrics_client_for", "_default_list_posts")
-_FIX = "metrics pull uses Postiz/Zernio (fanops.post.metrics), not meta_graph"
+_FIX = "metrics pull uses Zernio (fanops.post.metrics), not meta_graph"
 
 
 def _imports_meta_graph(node: ast.AST) -> list[int]:
@@ -120,8 +120,8 @@ def test_pull_imported_insights_is_out_of_ratchet_scope():
         "    from fanops import meta_graph\n"
         "    return meta_graph.media_insights(cfg, 'm1', 'REELS')\n"
         "def _metrics_client_for(cfg, backend, submission_ids):\n"
-        "    from fanops.post.metrics import PostizMetricsClient\n"
-        "    return PostizMetricsClient(cfg).list_posts\n"
+        "    from fanops.post.metrics.zernio_read import ZernioMetricsClient\n"
+        "    return ZernioMetricsClient(cfg).list_posts\n"
     )
     tree = ast.parse(planted)
     insights = _fn_by_name(tree, "pull_imported_insights")

@@ -167,12 +167,11 @@ def apply_variant_amplify(led: Ledger, cfg: Config) -> Ledger:
         # OFF-until-proven (Phase 2): the kill switch is ON but no real metrics row has confirmed
         # lift_score's field shape yet. This unfreezes AUTOMATICALLY on the first real, non-degraded
         # live metric (track._auto_validate_metrics_shape stamps cutover.json metrics_confirmed) — NOT
-        # an operator step; `fanops cutover metrics` is only an OPTIONAL early shortcut to prove the
-        # shape before real posts accumulate. Amplifying now would re-mine sources off a possibly-
+        # an operator step. Amplifying now would re-mine sources off a possibly-
         # meaningless lift — stay inert, but LOG the why (not silent) so the operator knows it's gated
         # on validation, not on a weak signal.
         get_logger(cfg)("variant_amplify", "-", "skipped_unvalidated",
-                        hint="auto-unfreezes on the first real non-degraded live metric (optional early: `fanops cutover metrics`)")
+                        hint="auto-unfreezes on the first real non-degraded live metric")
         return led
     # Streak update + candidate build share ONE broad guard: a failure here means zero candidates (a
     # genuinely different failure mode than one bad candidate mid-loop), so it fails the whole pass to a

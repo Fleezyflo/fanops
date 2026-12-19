@@ -775,13 +775,6 @@ def test_59_the_poster_protocol_signature_is_unchanged():
     assert list(sig.parameters) == ["self", "led", "post_id"]
     assert inspect.signature(ZernioPoster.publish).return_annotation == sig.return_annotation
 
-def test_60_postiz_does_not_know_about_the_zernio_outcome_types():
-    # D7 NEGATIVE CONTROL: structural proof that postiz.py was not dragged into this change.
-    src = Path(inspect.getfile(__import__("fanops.post.postiz", fromlist=["x"]))).read_text()
-    assert "zernio_outcome" not in src and "ReconciliationRequired" not in src
-    from fanops.post.postiz import PostizPoster
-    assert list(inspect.signature(PostizPoster.publish).parameters) == ["self", "led", "post_id"]
-
 def test_61_dryrun_does_not_know_about_the_zernio_outcome_types():
     src = Path(inspect.getfile(__import__("fanops.post.dryrun", fromlist=["x"]))).read_text()
     assert "zernio_outcome" not in src and "ReconciliationRequired" not in src

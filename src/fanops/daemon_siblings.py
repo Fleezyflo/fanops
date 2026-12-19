@@ -15,29 +15,13 @@ KEEPER_LABEL = "com.fanops.keeper"
 KEEPER_POLL_INTERVAL_S = 120
 
 # ── M2-D: host-level poll-timer siblings (explicitly NOT KeepAlive residents) ────────────────
-# Decision (MOL-355): com.fanops.postiz-reaper + com.fanops.media-sync stay StartInterval 300s
-# poll-timers — NOT the KeepAlive+--loop model used by com.fanops.run (M2-B). Each sibling is a
-# short cron-style job: launchd fires it, it runs one bounded unit of work, exits cleanly, sleeps
-# until the next StartInterval. KeepAlive would be wrong for both:
-#   • postiz-reaper — probes whether local Postiz is idle and STOPS the Docker stack to reclaim RAM;
-#     pairs with postiz_lifecycle.ensure_up (on-demand bring-up at publish). A resident process would
-#     fight that on-demand/idle-stop cycle or respawn a successful one-shot endlessly.
-#   • media-sync — batch-scans and mirrors uploads to R2 (~5 min). Publish-time mirror in postiz.py
-#     is the correctness path; this job is a convenience pre-mirror. Fire-and-exit cron semantics,
-#     not a long-lived sync daemon.
+# Decision (MOL-355): a sibling is a StartInterval poll-timer — NOT the KeepAlive+--loop model used by
+# com.fanops.run (M2-B). It is a short cron-style job: launchd fires it, it runs one bounded unit of work,
+# exits cleanly, sleeps until the next StartInterval. The keeper is the one sibling.
 # Silent death is still caught: M2-C readiness alarms treat plist-on-disk + launchctl-not-loaded as
 # ALARM for every installed agent in the fleet (main pump + siblings).
-SIBLING_POLL_INTERVAL_S = 300
-SIBLING_POLL_TIMERS_RATIONALE = (
-    "postiz-reaper and media-sync remain StartInterval poll-timers (300s): each is a short "
-    "cron-style job (run → exit → sleep until next fire), not a KeepAlive resident. "
-    "Reaper stops idle local Postiz (RAM); media-sync pre-mirrors to R2 (publish path mirrors inline). "
-    "M2-C readiness alarms still flag plist-on-disk + not-loaded for every installed sibling."
-)
-_POSTIZ_REAPER_LABEL = "com.fanops.postiz-reaper"
+SIBLING_POLL_INTERVAL_S = 300                    # default StartInterval for a sibling that names none
 SIBLING_POLL_AGENTS: tuple[dict[str, str | int], ...] = (
-    {"label": _POSTIZ_REAPER_LABEL, "short": "Postiz reaper"},
-    {"label": "com.fanops.media-sync", "short": "media-sync"},
     {"label": KEEPER_LABEL, "short": "daemon keeper", "poll_interval_s": KEEPER_POLL_INTERVAL_S},
 )
 
@@ -74,43 +58,6 @@ def _install_keeper(cfg: Config) -> dict:
     from fanops.controlio import write_text_atomic
     write_text_atomic(kp, render_keeper_plist(cfg))
     return {"keeper_loaded": daemon._load_plist(kp, KEEPER_LABEL), "keeper_plist": str(kp)}
-
-
-def render_postiz_reaper_plist(cfg: Config) -> str:
-    """StartInterval poll-timer: `postiz-ondemand.sh reap` every 300s. Idle-stops local Postiz.
-
-    Not a KeepAlive resident — one bounded reap, then exit, until the next StartInterval.
-    """
-    from fanops import daemon
-    from fanops.postiz_lifecycle import _ondemand_script
-    path = daemon._daemon_path()
-    pl = {
-        "Label": _POSTIZ_REAPER_LABEL,
-        "ProgramArguments": ["bash", str(_ondemand_script()), "reap"],
-        "StartInterval": SIBLING_POLL_INTERVAL_S,
-        "WorkingDirectory": str(cfg.root),
-        "StandardOutPath": str(cfg.reports / "postiz-reaper.out"),
-        "StandardErrorPath": str(cfg.reports / "postiz-reaper.err"),
-        "EnvironmentVariables": {"PATH": path, "HOME": str(Path.home())},
-    }
-    return plistlib.dumps(pl).decode()
-
-
-def _install_postiz_reaper(cfg: Config) -> dict | None:
-    """Load com.fanops.postiz-reaper when the on-demand script exists and POSTIZ_URL is local.
-
-    Absent script → no plist (nothing to reap). macOS only (`daemon._require_darwin`)."""
-    from fanops import daemon
-    from fanops.postiz_lifecycle import _is_local, _ondemand_script
-    script = _ondemand_script()
-    if not script.exists() or not _is_local(getattr(cfg, "postiz_url", None) or ""):
-        return None
-    daemon._require_darwin()
-    pp = sibling_plist_path(_POSTIZ_REAPER_LABEL)
-    pp.parent.mkdir(parents=True, exist_ok=True)
-    from fanops.controlio import write_text_atomic
-    write_text_atomic(pp, render_postiz_reaper_plist(cfg))
-    return {"reaper_loaded": daemon._load_plist(pp, _POSTIZ_REAPER_LABEL), "reaper_plist": str(pp)}
 
 
 def ensure_keeper_loaded(cfg: Config) -> bool:

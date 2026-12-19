@@ -1,4 +1,4 @@
-"""Go-Live route group for the Studio: Postiz connection, per-account/channel integration mapping, the
+"""Go-Live route group for the Studio: Zernio connection, per-account/channel integration mapping, the
 dryrun<->live switch, casting/lever toggles, and the A/B learning-loop intent flags. register_golive_routes
 (app, cfg) registers them on the shared app under their ORIGINAL endpoint names (function names unchanged, so
 url_for is byte-identical); create_app calls it. Helpers/constants come from app (fully loaded before create_app
@@ -23,14 +23,10 @@ def register_golive_routes(app, cfg):
         return render_template("_golive_panel.html", status=views_golive.golive_status(cfg), result=result,
                                all_platforms=_ALL_PLATFORMS, effects=_LEVER_EFFECTS, tab="golive")
 
-    @app.post("/golive/config")
-    def do_golive_config():
-        return _golive_panel(golive.set_postiz_config(cfg, request.form.get("url", ""), request.form.get("key", "")))
-
     @app.post("/golive/account/add")
     def do_golive_account_add():
         # Onboard a new account from the UI: handle + platform checkboxes + optional persona -> a new
-        # active/postiz account appended to accounts.json (no JSON hand-edit), ready to map below.
+        # active account appended to accounts.json (no JSON hand-edit), ready to map below.
         return _golive_panel(golive.add_account(cfg, request.form.get("handle", ""),
                                                 request.form.getlist("platform"),
                                                 request.form.get("persona", "")))
@@ -122,13 +118,9 @@ def register_golive_routes(app, cfg):
         # Demote an account to `planned` — it leaves the active publishing fan-out but keeps its row/history.
         return _golive_panel(golive.demote_account(cfg, request.form.get("handle", "")))
 
-    @app.post("/golive/refresh")
-    def do_golive_refresh():
-        return _golive_panel(golive.refresh_integrations(cfg))
-
     @app.post("/golive/discover")
     def do_golive_discover():
-        # M4b: list every channel the connected schedulers (Postiz + Zernio) already hold, each proposed
+        # M4b: list every channel the connected scheduler (Zernio) already holds, each proposed
         # for one-click adoption (handle + provider + id + deterministic match). discover_channels never
         # writes — the operator confirms each row in adopt; re-render the panel with the proposed rows.
         return _golive_panel(golive.discover_channels(cfg))
@@ -149,7 +141,6 @@ def register_golive_routes(app, cfg):
         from fanops.health import SnapshotFreshness, read_dep_snapshot, system_health
         from fanops.health_projectors import project_deps_from_rows
         from fanops.health_types import DepHealth
-        from fanops.studio import views_common
         compact = request.args.get("compact")
         live = request.args.get("refresh") == "1" and not compact
         deps_unknown = None
@@ -163,13 +154,11 @@ def register_golive_routes(app, cfg):
                 health = [DepHealth(name="deps", ok=False, detail=deps_unknown)]
             else:
                 health = project_deps_from_rows(sr.data.get("deps") or [])
-        postiz_hint = views_common.postiz_autostart_hint(cfg)
         # Unknown ≠ confirmed down — no "Dependency down" banner for snapshot miss/stale.
-        blocking_deps = ([] if deps_unknown else
-                         [d for d in health if not d.ok and not (d.name == "postiz" and postiz_hint.get("parked"))])
+        blocking_deps = [] if deps_unknown else [d for d in health if not d.ok]
         if compact:
             return render_template("_health_pills.html", health=health, deps_unknown=deps_unknown)
-        return render_template("_golive_health.html", health=health, postiz_hint=postiz_hint,
+        return render_template("_golive_health.html", health=health,
                                blocking_deps=blocking_deps, deps_unknown=deps_unknown)
 
     @app.get("/golive/connect")
@@ -203,7 +192,7 @@ def register_golive_routes(app, cfg):
             handle, platform = rest.rsplit("__", 1)
             picks.append((handle, platform, v))
         if not picks:
-            return _golive_panel(actions.ActionResult(ok=False, error="pick a Postiz integration for at least one channel"))
+            return _golive_panel(actions.ActionResult(ok=False, error="enter an integration id for at least one channel"))
         errors = [r.error for r in (golive.map_account(cfg, h, p, v) for h, p, v in picks) if not r.ok]
         if errors:
             return _golive_panel(actions.ActionResult(ok=False, error="; ".join(errors)))
@@ -219,11 +208,3 @@ def register_golive_routes(app, cfg):
     @app.post("/golive/dryrun")
     def do_golive_dryrun():
         return _golive_panel(golive.go_dryrun(cfg))
-
-    @app.post("/golive/validate")
-    def do_golive_validate():
-        # M3: run the Postiz cutover from the browser to unfreeze the learning loop — posts ONE real
-        # throwaway probe to the operator-SELECTED integration behind a confirm. validate_learning
-        # re-gates (live-postiz + known integration + confirm); a stray POST can't fire it.
-        return _golive_panel(golive.validate_learning(cfg, integration_id=request.form.get("integration_id"),
-                                                       confirmed=request.form.get("confirm") == "1"))

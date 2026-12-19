@@ -1,4 +1,4 @@
-# tests/test_truth_surfaces.py — S10: Studio truth-surface reconciliation (Postiz parked, Run idle label, Review picker progress).
+# tests/test_truth_surfaces.py — S10: Studio truth-surface reconciliation (Run idle label, Review picker progress).
 import fcntl
 import json
 import os
@@ -8,10 +8,8 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import (Source, SourceState, Moment, MomentState, Clip, ClipState,
                             Post, PostState, Platform, Fmt)
-from fanops.studio import views
 
-_ENV_KEYS = ("FANOPS_LIVE", "FANOPS_POSTER", "POSTIZ_URL", "POSTIZ_API_KEY", "ZERNIO_API_KEY",
-             "FANOPS_POSTIZ_AUTOSTART")
+_ENV_KEYS = ("FANOPS_LIVE", "FANOPS_POSTER", "ZERNIO_API_KEY")
 _ENV_BASELINE = {k: os.environ.get(k) for k in _ENV_KEYS}
 NOW = datetime(2026, 6, 6, 12, 0, tzinfo=timezone.utc)
 
@@ -27,101 +25,11 @@ def _restore_env():
         os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
 
 
-def _clean(monkeypatch, tmp_path):
-    monkeypatch.chdir(tmp_path)
-    for k in _ENV_KEYS:
-        monkeypatch.delenv(k, raising=False)
-    return Config(root=tmp_path)
-
-
-def _seed_accounts(cfg, handles=("@ig",)):
-    cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(json.dumps({"accounts": [
-        {"handle": h.lstrip("@"), "account_id": "1", "platforms": ["instagram"], "status": "active",
-         "integrations": {"instagram": "ig_1"}, "backends": {"instagram": "postiz"}}
-        for h in handles]}))
-
-
 def _client(cfg):
     from fanops.studio.app import create_app
     app = create_app(cfg)
     app.config.update(TESTING=True)
     return app.test_client()
-
-
-def _seed_due_postiz_post(cfg, *, when="2020-01-01T12:00:00Z"):
-    with Ledger.transaction(cfg) as led:
-        if not led.sources:
-            led.add_source(Source(id="src_1", source_path="/v/s.mp4", language="en"))
-            led.add_moment(Moment(id="mom_1", parent_id="src_1", content_token="0-7", start=0, end=7,
-                                  reason="r", state=MomentState.clipped))
-            led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c/clip_1.mp4", aspect=Fmt.r9x16,
-                              state=ClipState.queued))
-        led.add_post(Post(id="due_p1", parent_id="clip_1", account="ig", account_id="1",
-                          platform=Platform.instagram, caption="fire", state=PostState.queued,
-                          scheduled_time=when, public_url="https://www.instagram.com/p/clip_1/"))
-    from tag_line_fakes import qualify
-    led = Ledger.load(cfg)
-    qualify(cfg, led, led.posts["due_p1"])         # U3: a post held for tags is not a stall; this one sends
-
-
-def _seed_postiz_down_snapshot(cfg, *, status_code=502):
-    from fanops.timeutil import iso_z
-    cfg.control.mkdir(parents=True, exist_ok=True)
-    cfg.deps_health_path.write_text(json.dumps({
-        "checked_at": iso_z(datetime.now(timezone.utc)),
-        "deps": [
-            {"name": "docker", "ok": True, "detail": "daemon up", "status_code": None},
-            {"name": "postiz", "ok": False, "detail": "unreachable", "status_code": status_code},
-            {"name": "zernio", "ok": True, "detail": "skipped (not configured)", "status_code": None},
-        ],
-    }))
-
-
-def test_golive_postiz_parked_matches_strip_no_blocker(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setenv("FANOPS_LIVE", "1")
-    monkeypatch.setenv("POSTIZ_URL", "http://127.0.0.1:5000")
-    monkeypatch.setenv("POSTIZ_API_KEY", "pk")
-    _seed_accounts(cfg)
-    _seed_postiz_down_snapshot(cfg)
-    body = _client(cfg).get("/golive/health").data.decode()
-    assert "dep-alert" not in body
-    assert "cannot ship" not in body.lower()
-    assert "starts on publish" in body.lower()
-    assert "parked" in body.lower()
-
-
-def test_golive_postiz_stall_still_blocks(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setenv("FANOPS_LIVE", "1")
-    monkeypatch.setenv("POSTIZ_URL", "http://127.0.0.1:5000")
-    monkeypatch.setenv("POSTIZ_API_KEY", "pk")
-    _seed_accounts(cfg)
-    _seed_due_postiz_post(cfg)
-    _seed_postiz_down_snapshot(cfg)
-    body = _client(cfg).get("/golive/health").data.decode()
-    assert "dep-alert" in body
-    assert "cannot ship" in body.lower()
-    strip = views.build_system_strip(cfg)
-    pd = strip.get("postiz_down") or {}
-    assert pd.get("danger") is True
-    assert "stalled" in (pd.get("hint") or "").lower()
-
-
-def test_postiz_header_honest_when_autostart_off(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setenv("FANOPS_LIVE", "1")
-    monkeypatch.setenv("POSTIZ_URL", "https://postiz.example.com")
-    monkeypatch.setenv("POSTIZ_API_KEY", "pk")
-    monkeypatch.setenv("FANOPS_POSTIZ_AUTOSTART", "0")
-    _seed_accounts(cfg)
-    _seed_postiz_down_snapshot(cfg)
-    strip = views.build_system_strip(cfg)
-    pd = strip.get("postiz_down") or {}
-    hint = (pd.get("hint") or "").lower()
-    assert pd.get("show") is True
-    assert "starts on publish" not in hint
 
 
 def test_run_idle_shows_queued_not_in_progress(tmp_path):

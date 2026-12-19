@@ -182,10 +182,10 @@ def _seed_failures(cfg):
     with Ledger.transaction(cfg) as led:
         _source(led, "src_1"); _source(led, "src_2")
         _clip(led, "clip_1", sid="src_1"); _clip(led, "clip_2", sid="src_2")
-        _failed(led, "f_a1", "clip_1", "a", "postiz 429", batch_id="bx", error_kind=ErrorKind.rate_limit)
+        _failed(led, "f_a1", "clip_1", "a", "429 (body withheld)", batch_id="bx", error_kind=ErrorKind.rate_limit)
         _failed(led, "f_a2", "clip_1", "a", "zernio 413", batch_id="by", error_kind=ErrorKind.oversize)
-        _failed(led, "f_a3", "clip_2", "a", "postiz 400", batch_id="bx", error_kind=ErrorKind.bad_payload)
-        _failed(led, "f_b1", "clip_1", "b", "postiz 429", batch_id="bx", error_kind=ErrorKind.rate_limit)
+        _failed(led, "f_a3", "clip_2", "a", "zernio 400", batch_id="bx", error_kind=ErrorKind.bad_payload)
+        _failed(led, "f_b1", "clip_1", "b", "429 (body withheld)", batch_id="bx", error_kind=ErrorKind.rate_limit)
 
 
 def test_failure_rollup_scopes_never_exceed_the_unscoped_total(tmp_path):

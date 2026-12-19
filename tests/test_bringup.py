@@ -1,11 +1,11 @@
 """`fanops up` — one-step self-healing bring-up composer (brief docs/design/briefs/16-one-step-bring-up.md).
 
-The composer chains four planes in dependency order — git (advisory) -> postiz (gate) -> daemon
-(gate) -> studio (report) — and ends in ONE honest READY / NOT-READY verdict. Every external plane
-is MOCKED here: the suite NEVER shells real docker / launchctl / git-network (CLAUDE.md forbids
-speculative live CLI, and parallel local suites crash the host). We drive the seams the composer
-delegates to (`postiz-ondemand.sh ensure`, `daemon.ensure`, `_launchctl kickstart`, the socket
-probe) and assert the ORDER, the SHORT-CIRCUIT, the git-advisory-never-mutates invariant, the
+The composer chains three planes in dependency order — git (advisory) -> daemon (gate) -> studio
+(report) — and ends in ONE honest READY / NOT-READY verdict. Every external plane is MOCKED here: the
+suite NEVER shells real launchctl / git-network (CLAUDE.md forbids speculative live CLI, and parallel
+local suites crash the host). We drive the seams the composer delegates to (`daemon.ensure`,
+`_launchctl kickstart`, the socket probe) and assert the ORDER, the SHORT-CIRCUIT, the
+git-advisory-never-mutates invariant, the
 daemon freshness restart, the honest verdict, idempotent re-run, and the non-darwin typed skip.
 
 os.environ / HOME are sandboxed per test via monkeypatch (clean teardown; no leak — tests/CLAUDE.md)."""
@@ -55,31 +55,6 @@ def _write_heartbeat(cfg: Config, *, ts: datetime, version: str = "0.3.0") -> No
         fh.write(json.dumps(rec) + "\n")
 
 
-def _point_ondemand_at_real_file(tmp_path, monkeypatch):
-    """Create a real on-demand script file and point FANOPS_POSTIZ_ONDEMAND at it, so the plane's
-    `script.exists()` guard passes. The subprocess result (`bash <script> ensure`) is controlled by
-    the test's own monkeypatch on daemon.subprocess.run, not by the file's contents."""
-    script = tmp_path / "postiz-ondemand.sh"
-    script.write_text("#!/usr/bin/env bash\nexit 0\n")
-    monkeypatch.setenv("FANOPS_POSTIZ_ONDEMAND", str(script))
-    return script
-
-
-# ── plane resolution: the on-demand script path override ──────────────────────────────────────
-
-def test_resolve_ondemand_script_env_override(tmp_path, monkeypatch):
-    script = tmp_path / "custom-ondemand.sh"
-    script.write_text("#!/usr/bin/env bash\n")
-    monkeypatch.setenv("FANOPS_POSTIZ_ONDEMAND", str(script))
-    assert daemon._ondemand_script() == script
-
-
-def test_resolve_ondemand_script_defaults_to_home(tmp_path, monkeypatch):
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.delenv("FANOPS_POSTIZ_ONDEMAND", raising=False)
-    assert daemon._ondemand_script() == tmp_path / "postiz-selfhost" / "postiz-ondemand.sh"
-
-
 # ── git plane: ADVISORY, non-mutating ─────────────────────────────────────────────────────────
 
 def test_git_plane_reports_behind_without_failing_and_never_mutates(tmp_path, monkeypatch):
@@ -113,88 +88,31 @@ def test_git_plane_fetch_failure_is_still_advisory(tmp_path, monkeypatch):
     assert plane["ok"] is True                       # a fetch failure never blocks bring-up
 
 
-# ── postiz plane: shells out to the on-demand script; honest gate ─────────────────────────────
+# ── the composer: three planes, no scheduler stack to shell ───────────────────────────────────
 
-def test_postiz_plane_ready_on_script_exit_0(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_POSTER", "postiz")
-    _point_ondemand_at_real_file(tmp_path, monkeypatch)
-    ran: list[list[str]] = []
-    def fake_run(cmd, *a, **k):
-        ran.append(list(cmd))
-        return subprocess.CompletedProcess(cmd, 0, stdout="postiz: up", stderr="")
-    monkeypatch.setattr(daemon.subprocess, "run", fake_run)
-    cfg = Config(root=tmp_path)
-
-    plane = daemon._plane_postiz(cfg)
-
-    assert plane["ok"] is True
-    assert any(c[:1] == ["bash"] and c[-1] == "ensure" for c in ran)   # reused verbatim, not reimplemented
-
-
-def test_postiz_plane_notready_on_nonzero_surfaces_stderr_tail(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_POSTER", "postiz")
-    _point_ondemand_at_real_file(tmp_path, monkeypatch)
-    def fake_run(cmd, *a, **k):
-        return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="postiz: WARNING backend did not answer\nMASTRA...\n")
-    monkeypatch.setattr(daemon.subprocess, "run", fake_run)
-    cfg = Config(root=tmp_path)
-
-    plane = daemon._plane_postiz(cfg)
-
-    assert plane["ok"] is False
-    assert "did not answer" in plane["detail"] or "MASTRA" in plane["detail"]
-
-
-def test_postiz_plane_notready_when_script_absent(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_POSTER", "postiz")
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.delenv("FANOPS_POSTIZ_ONDEMAND", raising=False)   # default path, which does not exist
-    cfg = Config(root=tmp_path)
-    plane = daemon._plane_postiz(cfg)
-    assert plane["ok"] is False
-    assert "postiz-ondemand.sh" in plane["detail"]                # names the missing script, does not crash
-
-
-def test_up_zernio_only_skips_postiz_and_reaches_ready(tmp_path, monkeypatch):
-    """Live Zernio, Postiz creds present, no Postiz-routed channel: up does not shell ensure,
-    postiz is [skip], and daemon/studio are still reached (READY, no first_fail)."""
-    import json
+def test_up_composes_git_daemon_studio_and_reaches_ready(tmp_path, monkeypatch):
+    """A live Zernio deployment brings up three planes in order — git, daemon, studio — and shells no
+    scheduler stack on the way (Zernio is hosted). READY, no first_fail, a 3-plane report."""
     monkeypatch.setenv("FANOPS_LIVE", "1")
     monkeypatch.setenv("ZERNIO_API_KEY", "zk")
-    monkeypatch.setenv("POSTIZ_API_KEY", "pk")
-    monkeypatch.setenv("POSTIZ_URL", "http://127.0.0.1:4007")
-    monkeypatch.delenv("FANOPS_POSTER", raising=False)
-    script = tmp_path / "postiz-ondemand.sh"
-    script.write_text("#!/usr/bin/env bash\nexit 0\n")
-    monkeypatch.setenv("FANOPS_POSTIZ_ONDEMAND", str(script))
-    cfg = Config(root=tmp_path)
-    cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(json.dumps({"accounts": [
-        {"handle": "@tk", "platforms": ["tiktok"], "status": "active",
-         "integrations": {"tiktok": "tk_1"}, "backends": {"tiktok": "zernio"}}]}))
+    order: list = []
+    _stub_planes(monkeypatch, order_sink=order)
     bash: list = []
 
     def run(cmd, *a, **k):
-        argv = list(cmd)
-        if argv[:1] == ["bash"]:
-            bash.append(argv)
+        if list(cmd)[:1] == ["bash"]:
+            bash.append(list(cmd))
         return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
     monkeypatch.setattr(daemon.subprocess, "run", run)
-    monkeypatch.setattr(daemon, "_plane_git", lambda c: {"plane": "git", "ok": True, "detail": "advisory"})
-    monkeypatch.setattr(daemon, "_plane_daemon", lambda c, **k: {"plane": "daemon", "ok": True, "detail": "up"})
-    monkeypatch.setattr(daemon, "_plane_studio",
-                        lambda c: {"plane": "studio", "ok": True, "report_only": True, "detail": "up"})
 
-    res = daemon.up(cfg)
+    res = daemon.up(Config(root=tmp_path))
 
+    assert order == ["git", "daemon", "studio"]
     assert bash == []
     assert res["ready"] is True and res["first_fail"] is None
-    assert res["postiz"]["ok"] is True and res["postiz"]["skipped"] is True
-    assert "deferred" in res["postiz"]["detail"]
-    assert res["daemon"] is not None and res["studio"] is not None
     report = daemon.format_up_report(res)
-    assert any(line.startswith("  [skip] postiz:") for line in report)
+    assert [ln.split("] ", 1)[1].split(":", 1)[0] for ln in report[:-1]] == ["git", "daemon", "studio"]
     assert report[-1] == "READY"
 
 
@@ -441,7 +359,7 @@ def test_heartbeat_fresh_since_true_on_any_new_line_not_only_loop_heartbeat(tmp_
     assert daemon._heartbeat_fresh_since(cfg, since, tries=2, step=0.0) is True
 
 
-def _stub_planes(monkeypatch, *, git=True, postiz=True, daemon_ok=True, studio=True,
+def _stub_planes(monkeypatch, *, git=True, daemon_ok=True, studio=True,
                  order_sink=None):
     """Replace each plane helper with a stub that records call order and returns a fixed verdict."""
     def mk(name, ok, extra=None):
@@ -454,14 +372,13 @@ def _stub_planes(monkeypatch, *, git=True, postiz=True, daemon_ok=True, studio=T
             return d
         return _p
     monkeypatch.setattr(daemon, "_plane_git", mk("git", git, {"behind": 0}))
-    monkeypatch.setattr(daemon, "_plane_postiz", mk("postiz", postiz))
     monkeypatch.setattr(daemon, "_plane_daemon", mk("daemon", daemon_ok, {"restarted": False}))
     monkeypatch.setattr(daemon, "_plane_studio", mk("studio", studio, {"report_only": True}))
 
 
 def test_no_publish_side_effect_in_bringup(tmp_path, monkeypatch):
     # Bring-up must never publish / flip live. Assert the composer touches no ledger/publish seam:
-    # every plane it calls is git/postiz-script/launchctl/socket only. Guard by rejecting FANOPS_LIVE.
+    # every plane it calls is git/launchctl/socket only. Guard by rejecting FANOPS_LIVE.
     _stub_planes(monkeypatch)
     monkeypatch.delenv("FANOPS_LIVE", raising=False)
     cfg = Config(root=tmp_path)

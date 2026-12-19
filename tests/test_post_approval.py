@@ -134,12 +134,11 @@ def test_publish_due_ignores_awaiting_approval(tmp_path):
 def test_publish_due_fires_approved_queued(tmp_path, monkeypatch, mocker):
     # Control: once approved (queued) and due, the same post DOES publish. dryrun-boundary: a dryrun post no
     # longer reaches `published` (it's held at the distribution seam), so this control now runs on a genuinely
-    # LIVE backend (postiz) with a stubbed poster — the submitted->published promotion in run.py then fires and
+    # LIVE backend (zernio) with a stubbed poster — the submitted->published promotion in run.py then fires and
     # the terminal state is published. (The approval GATE itself — unapproved never publishes — is pinned by
     # test_publish_due_ignores_awaiting_approval above and is boundary-independent.)
     from fanops.post.run import publish_due
-    monkeypatch.setenv("FANOPS_POSTER", "postiz"); monkeypatch.setenv("POSTIZ_URL", "https://p.example.com")
-    monkeypatch.setenv("POSTIZ_API_KEY", "pk")
+    monkeypatch.setenv("FANOPS_POSTER", "zernio"); monkeypatch.setenv("ZERNIO_API_KEY", "zk")
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
         # Materialize `m1`: the clip named it but the row was never added. Harmless while the publish guard

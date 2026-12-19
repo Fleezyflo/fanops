@@ -94,7 +94,7 @@ def test_load_missing_file_is_empty_registry(tmp_path):
 
 
 # ---- M1: per-platform integration model (the real go-live fix). A handle's Instagram and TikTok are
-# DIFFERENT Postiz integrations, so each (handle, platform) must resolve to its OWN id. `integrations`
+# DIFFERENT scheduler integrations, so each (handle, platform) must resolve to its OWN id. `integrations`
 # is additive: a legacy single `account_id` stays the fallback so existing accounts.json just works.
 from fanops.models import Platform
 
@@ -154,7 +154,7 @@ def test_validate_flags_per_platform_unmapped_channel(tmp_path):
     cfg = Config(root=tmp_path)
     _seed(cfg, [{"handle": "@a", "account_id": "", "platforms": ["instagram", "tiktok"],
                  "status": "active", "integrations": {"instagram": "ig_1"},
-                 "backends": {"instagram": "postiz"}}])
+                 "backends": {"instagram": "zernio"}}])
     problems = Accounts.load(cfg).validate()
     assert any("tiktok" in p for p in problems)
     # R2: the only instagram mention allowed is one that doesn't carry the missing-id phrasing.
@@ -166,7 +166,7 @@ def test_validate_passes_fully_per_platform_mapped(tmp_path):
     cfg = Config(root=tmp_path)
     _seed(cfg, [{"handle": "@a", "account_id": "", "platforms": ["instagram", "tiktok"],
                  "status": "active", "integrations": {"instagram": "ig_1", "tiktok": "tk_9"},
-                 "backends": {"instagram": "postiz", "tiktok": "postiz"}}])
+                 "backends": {"instagram": "zernio", "tiktok": "zernio"}}])
     assert Accounts.load(cfg).validate() == []
 
 def test_validate_legacy_single_account_id_still_passes(tmp_path):

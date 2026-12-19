@@ -5,8 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Optional
 
-from fanops.accounts import Accounts
-from fanops.config import Config
+from fanops.accounts import RETIRED_ROUTE_FIX, Accounts, retired_route_note
+from fanops.config import _RETIRED_BACKENDS, Config
 
 
 @dataclass
@@ -16,7 +16,7 @@ class GoLiveChannel:
                                # shared account_id fallback, else "" (unmapped). NEVER a secret.
     backend: str = ""          # Zernio slice 4: the per-(handle, platform) backend OVERRIDE (e.g. "zernio");
                                # "" == no override -> the global FANOPS_POSTER. Surfaced so the operator sees
-                               # WHICH scheduler each channel publishes through (IG postiz, TikTok zernio).
+                               # WHICH scheduler each channel publishes through (a retired one included).
 
 
 @dataclass
@@ -45,13 +45,11 @@ class GoLiveAccount:
 class GoLiveStatus:
     mode: str
     is_live: bool
-    postiz_url: Optional[str]
-    key_set: bool              # BOOL only — the POSTIZ_API_KEY value is NEVER carried in this read-model
     accounts: list[GoLiveAccount]
     checks: list[dict]
     notes: list[str]
     zernio_key_set: bool = False       # Zernio slice 4: BOOL only — ZERNIO_API_KEY present (connect-block state)
-    learning_validated: bool = False   # M3: cutover.json metrics_confirmed — the loop is unfrozen on this backend
+    learning_validated: bool = False   # cutover.json metrics_confirmed — a real live metric unfroze the loop
     account_casting: bool = False      # per-account moment casting ON (FANOPS_ACCOUNT_CASTING) — distinct moment sets per account
     clip_profile: str = "talk"         # clip-length band (FANOPS_CLIP_PROFILE): talk 12-22s / song 18-35s
     llm_cli_binary: str = "claude"     # claude is the only CLI
@@ -147,9 +145,9 @@ def _window_open_now(cfg: Config, handle: str) -> bool:
 
 
 def _blocker_priority(msg: str) -> int:
-    if msg == "connect Postiz or Zernio first": return 0
+    if msg == "connect Zernio first": return 0
     if msg == "map an integration id": return 1
-    if msg == "route to a scheduler backend": return 2
+    if msg == "route to a scheduler backend" or msg.endswith(RETIRED_ROUTE_FIX): return 2
     if msg.startswith("connect ") and "first (set " in msg: return 3
     if msg == "link a persona": return 4
     return 99
@@ -157,8 +155,8 @@ def _blocker_priority(msg: str) -> int:
 
 def _channel_first_blocker(cfg: Config, *, mapped: bool, has_integ: bool, has_backend: bool,
                            backend: str, persona_ok: bool) -> str:
-    if not cfg.postiz_api_key and not cfg.zernio_api_key:
-        return "connect Postiz or Zernio first"
+    if not cfg.zernio_api_key:
+        return "connect Zernio first"
     if not mapped:
         return "map an integration id"
     if has_integ and not has_backend:
@@ -168,7 +166,7 @@ def _channel_first_blocker(cfg: Config, *, mapped: bool, has_integ: bool, has_ba
     if backend:
         from fanops.config import _LIVE_BACKENDS
         if backend in _LIVE_BACKENDS and not cfg.backend_has_creds(backend):
-            need = {"zernio": "ZERNIO_API_KEY", "postiz": "POSTIZ_API_KEY"}.get(backend, "the backend's API key")
+            need = {"zernio": "ZERNIO_API_KEY"}.get(backend, "the backend's API key")
             return f"connect {backend} first (set {need})"
     if cfg.account_casting and not persona_ok:
         return "link a persona"
@@ -198,8 +196,10 @@ def channel_readiness(cfg: Config) -> list[ChannelReadiness]:
             r2 = (has_integ and not has_backend) or (has_backend and not has_integ)
             in_live = (a.handle, pv, backend) in live_ready if backend else False
             ready = in_live and not r2 and (not cfg.account_casting or persona_ok)
-            blocker = _channel_first_blocker(cfg, mapped=mapped, has_integ=has_integ, has_backend=has_backend,
-                                             backend=backend, persona_ok=persona_ok)
+            # A channel routed to a retired backend resolves to no provider; name it rather than read "ready".
+            blocker = (retired_route_note(a.handle, pv) if a.backends.get(pv) in _RETIRED_BACKENDS else
+                       _channel_first_blocker(cfg, mapped=mapped, has_integ=has_integ, has_backend=has_backend,
+                                              backend=backend, persona_ok=persona_ok))
             if blocker:
                 ready = False
             out.append(ChannelReadiness(handle=a.handle, platform=pv, backend=backend, mapped=mapped, creds=creds,
@@ -210,7 +210,7 @@ def channel_readiness(cfg: Config) -> list[ChannelReadiness]:
 
 def _next_blocker(channels: list[ChannelReadiness]) -> str:
     if not channels:
-        return "connect Postiz or Zernio first"
+        return "connect Zernio first"
     blockers = [c.first_blocker for c in channels if c.first_blocker]
     if not blockers:
         return ""
@@ -231,8 +231,10 @@ def _card_next_anchor(handle: str, blocker: str, channels: list[ChannelReadiness
     channel of this handle whose own first_blocker is that phrase (the deep-linked form id in the card body)."""
     if not blocker:
         return ""
-    if blocker == "connect Postiz or Zernio first" or (blocker.startswith("connect ") and "first (set " in blocker):
+    if blocker == "connect Zernio first" or (blocker.startswith("connect ") and "first (set " in blocker):
         return "#golive-connect"
+    if blocker.endswith(RETIRED_ROUTE_FIX):
+        return "#golive-discover"
     if blocker == "map an integration id":
         ch = next((c for c in channels if c.first_blocker == blocker), None)
         return f"#map-{handle}-{ch.platform}" if ch else "#golive-connect"
@@ -268,12 +270,12 @@ def onboarding_account_cards(cfg: Config) -> list[AccountOnboardingCard]:
 
 
 def golive_status(cfg: Config) -> GoLiveStatus:
-    """Lock-free read-model for the Go-Live tab: the publish mode (dryrun/live), whether Postiz is
-    configured (postiz_url is shown — it is NON-secret; key_set is a BOOL only, the key itself is never
-    exposed), the ACTIVE accounts to map, and doctor readiness via health_model projectors (MOL-965 WP2).
+    """Lock-free read-model for the Go-Live tab: the publish mode (dryrun/live), whether Zernio is
+    configured (zernio_key_set is a BOOL only, the key itself is never exposed), the ACTIVE accounts to map,
+    and doctor readiness via health_model projectors (MOL-965 WP2).
 
     Accounts are listed PER-CHANNEL: each active handle carries one GoLiveChannel per platform, because a
-    handle's Instagram and TikTok are DIFFERENT Postiz integrations (M1). Each channel's integration_id is
+    handle's Instagram and TikTok are DIFFERENT scheduler integrations (M1). Each channel's integration_id is
     the effective current id — the per-platform integrations[platform], else the shared account_id
     fallback, else "" (unmapped). Tolerates a malformed accounts.json (falls back to an empty list) so the
     tab never 500s. Readiness checks/notes/half-live come from build_health_report → project_golive_readiness
@@ -299,15 +301,13 @@ def golive_status(cfg: Config) -> GoLiveStatus:
         mode=_views._publish_mode_label(cfg),               # provider-aware (M3); 'dryrun' when not live
         is_live=cfg.is_live,
         half_live=ready["half_live"], half_live_hint=ready["half_live_hint"],
-        postiz_url=cfg.postiz_url,                    # non-secret; shown so the operator can confirm config
-        key_set=cfg.postiz_api_key is not None,       # BOOL only — the API key value is NEVER exposed
         zernio_key_set=cfg.zernio_api_key is not None,  # Zernio slice 4: BOOL only (connect-block state)
         accounts=accts,
         channels=chans, next_blocker=_next_blocker(chans),
         account_cards=onboarding_account_cards(cfg),   # U12: account-centric cards (display re-projection of channels)
         checks=ready["checks"],
         notes=ready["notes"],
-        learning_validated=learning_validated(cfg),    # M3: shows whether the loop is unfrozen (cutover done)
+        learning_validated=learning_validated(cfg),    # shows whether a real live metric unfroze the loop
         account_casting=cfg.account_casting,           # per-account moment casting toggle state (persona diff)
         clip_profile=cfg.clip_profile,                 # clip-length band (talk/song)
         llm_cli_binary=cfg.llm_cli_binary,

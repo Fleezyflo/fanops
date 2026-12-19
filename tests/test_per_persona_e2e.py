@@ -138,10 +138,9 @@ def test_per_persona_single_owner_e2e_through_crosspost(tmp_path, mocker, monkey
 
 
 def test_closed_loop_single_owner_lift_round_trip(tmp_path, monkeypatch, mocker):
-    """P15 closed-loop: crosspost mint → approve → publish (real PostizPoster, mocked HTTP) → metrics."""
+    """P15 closed-loop: crosspost mint → approve → publish (real ZernioPoster, mocked HTTP) → metrics."""
     monkeypatch.setenv("FANOPS_LIVE", "1")
-    monkeypatch.setenv("FANOPS_POSTER", "postiz"); monkeypatch.setenv("POSTIZ_URL", "https://p.example.com")
-    monkeypatch.setenv("POSTIZ_API_KEY", "pk")
+    monkeypatch.setenv("FANOPS_POSTER", "zernio"); monkeypatch.setenv("ZERNIO_API_KEY", "zk")
     cfg = Config(root=tmp_path); accts = _seed_persona_accounts(cfg)
     cfg.clips.mkdir(parents=True, exist_ok=True)
     base = cfg.clips / "trust.mp4"; base.write_bytes(b"X")
@@ -161,7 +160,7 @@ def test_closed_loop_single_owner_lift_round_trip(tmp_path, monkeypatch, mocker)
     approve_posts(cfg, [pid], now=FIXED_DT)
     p = Ledger.load(cfg).posts[pid]
     p.scheduled_time = "2020-01-01T00:50:00Z"
-    p.media_urls = ["https://uploads.postiz.com/v.mp4"]
+    p.media_urls = ["https://media.zernio.com/m/v.mp4"]
     with Ledger.transaction(cfg) as tx:
         tx.posts[pid] = p
 
@@ -172,16 +171,10 @@ def test_closed_loop_single_owner_lift_round_trip(tmp_path, monkeypatch, mocker)
             return self._body
     def _http(url, **kw):
         u = str(url)
-        if "/integrations" in u:
-            return _R(200, [{"id": "1", "identifier": "instagram-standalone", "name": "ig"}])
-        if "/posts" in u and kw.get("json") is not None:
-            return _R(201, {"id": "sub_trust", "permalink": "https://www.instagram.com/reel/TRUST/"})
-        if "/posts" in u:
-            return _R(200, {"posts": []})
+        if u.endswith("/posts") and kw.get("json") is not None:
+            return _R(201, {"_id": "sub_trust", "permalink": "https://www.instagram.com/reel/TRUST/"})
         raise AssertionError(f"unexpected HTTP {u}")
-    mocker.patch("fanops.post.postiz.requests.get", side_effect=_http)
-    mocker.patch("fanops.post.postiz.requests.post", side_effect=_http)
-    mocker.patch("fanops.post.metrics.postiz_read.requests.get", side_effect=_http)
+    mocker.patch("fanops.post.zernio.requests.post", side_effect=_http)
     from tag_line_fakes import qualify_all
     qualify_all(cfg, now="2020-01-01T01:00:00Z")     # U3: a complete tag line, measured on this test's clock
     publish_due(cfg, now="2020-01-01T01:00:00Z")

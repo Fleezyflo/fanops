@@ -10,11 +10,11 @@ def _safe(cfg, text, limit: int = 200) -> str:
     # and a 5xx/proxy/WAF page can reflect the presented key). cfg may be None (legacy callers) -> no-op.
     if cfg is None:
         return (text or "")[:limit]
-    return redact(text, cfg.postiz_api_key, cfg.zernio_api_key, limit=limit)
+    return redact(text, cfg.zernio_api_key, limit=limit)
 
 
 def poster_fail_reason(*sources) -> str | None:
-    """Short human reason from a Postiz/Zernio row. Never a stack dump. Never a secret."""
+    """Short human reason from a Zernio row. Never a stack dump. Never a secret."""
     import json as _json
 
     def coerce(v):

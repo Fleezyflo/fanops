@@ -8,18 +8,13 @@
     {% else %}<span class="strip-dryrun">● DRYRUN</span><span class="muted">· local only</span>{% endif %}
   </div>
   {% if system_strip.half_live %}<div class="strip-alert danger" role="alert">{{ system_strip.half_live_hint }}</div>{% endif %}
-  {# D13b/MOL-124: Postiz unhealthy — danger only when due postiz posts are waiting; else muted idle. #}
-  {% if system_strip.postiz_down and system_strip.postiz_down.show %}
-    {% if system_strip.postiz_down.danger %}<div class="strip-alert danger" role="alert">{{ system_strip.postiz_down.hint }}</div>
-    {% else %}<span class="muted">{{ system_strip.postiz_down.hint }}</span>{% endif %}
-  {% endif %}
   <div class="strip-deps" hx-get="{{ url_for('do_golive_health', compact=1) }}" hx-trigger="load" hx-swap="innerHTML"><span class="muted">deps…</span></div>
   {% if system_strip.strip_metrics_unknown %}<a class="strip-alert danger" href="{{ url_for('gates') }}">gate metrics unknown</a>
   {% elif system_strip.blocked_gates %}<a class="strip-alert danger" href="{{ url_for('gates') }}">{{ system_strip.blocked_gates }} gate{{ 's' if system_strip.blocked_gates != 1 else '' }} blocked</a>{% endif %}
   {% if system_strip.failed %}<a class="strip-alert danger" href="{{ url_for('posted', delivery='failed') }}">{{ system_strip.failed }} failed</a>{% endif %}
   {# MOL-123 / U5: an errored/moments_empty source means clip production silently stalled — surface it LOUD, linking to the first source's Library detail for diagnosis. #}
   {% if system_strip.errored_sources %}<a class="strip-alert danger" href="{% if system_strip.errored_first_id %}{{ url_for('library_source', source_id=system_strip.errored_first_id) }}{% else %}{{ url_for('run_panel') }}{% endif %}" title="A source failed mid-pipeline (e.g. a signal-detection timeout). Open Library to read the reason and Resume it.">{{ system_strip.errored_sources }} source{{ 's' if system_strip.errored_sources != 1 else '' }} errored</a>{% endif %}
-  {% if system_strip.insights_blocked %}<a class="strip-alert danger" href="{{ url_for('golive_view') }}" title="Grant the instagram_manage_insights token scope — imported IG reach/retention is frozen at its last snapshot until then; shipped Postiz metrics are unaffected">Imported IG insights blocked</a>{% endif %}
+  {% if system_strip.insights_blocked %}<a class="strip-alert danger" href="{{ url_for('golive_view') }}" title="Grant the instagram_manage_insights token scope — imported IG reach/retention is frozen at its last snapshot until then; shipped Zernio metrics are unaffected">Imported IG insights blocked</a>{% endif %}
   {% for a in system_strip.counting_stopped %}<a class="strip-alert danger" href="{{ url_for('golive_view') }}" title="Posts on {{ a.name }} that need these counts are held. Go Live readiness names the cause and what to do.">{{ a.name }} counting stopped ({{ a.reason }}) since {{ a.since | localdt }}</a>{% endfor %}
   <div class="strip-daemon" hx-get="{{ url_for('home_daemon_health') }}" hx-trigger="load" hx-swap="innerHTML"></div>
 </div>

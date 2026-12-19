@@ -257,7 +257,7 @@ def test_apply_amplify_inert_until_learning_validated(tmp_path, monkeypatch):
     """OFF-until-proven (Phase 2): the kill switch is ON and every gate is met, but with NO confirmed
     live metrics row, amplify must stay inert — re-mining a source on a lift_score whose field shape
     has never been confirmed against live Blotato is the over-build trap — and it must LOG
-    skipped_unvalidated (not silently), so the operator knows to run `fanops cutover`."""
+    skipped_unvalidated (not silently), so the operator knows it waits on the first real metric."""
     monkeypatch.setenv("FANOPS_VARIANT_AMPLIFY", "1")
     cfg = Config(root=tmp_path)
     led = _led(cfg, _winset(8, "WIN", 90.0))
@@ -384,35 +384,35 @@ def test_ucb_flag_does_not_change_amplify_candidates(tmp_path, monkeypatch):
     assert len(off) == 1 and off[0]["winning_hook"] == "WIN"   # a REAL candidate (not two empties), still WIN
 
 
-# ---- M2 Task 5c: is_live_backend gate site #3 — variant-amplify stays FROZEN on postiz until cutover ----
-def test_apply_amplify_postiz_inert_until_metrics_confirmed(tmp_path, monkeypatch):
-    # The is_live_backend redefinition (M2) makes postiz "live", but apply_variant_amplify self-guards
+# ---- M2 Task 5c: is_live_backend gate site #3 — variant-amplify stays FROZEN on zernio until validated ----
+def test_apply_amplify_zernio_inert_until_metrics_confirmed(tmp_path, monkeypatch):
+    # The is_live_backend redefinition (M2) makes zernio "live", but apply_variant_amplify self-guards
     # on learning_validated (cutover.json metrics_confirmed) — so the speculative actuator must STILL be
-    # inert on a postiz+key backend with the kill switch ON until M3's cutover confirms the lift fields.
+    # inert on a zernio+key backend with the kill switch ON until a real metric confirms the lift fields.
     monkeypatch.setenv("FANOPS_VARIANT_AMPLIFY", "1")
-    monkeypatch.setenv("FANOPS_POSTER", "postiz"); monkeypatch.setenv("POSTIZ_URL", "https://postiz.example.com")
-    monkeypatch.setenv("POSTIZ_API_KEY", "pk"); monkeypatch.delenv("BLOTATO_API_KEY", raising=False)
+    monkeypatch.setenv("FANOPS_POSTER", "zernio")
+    monkeypatch.setenv("ZERNIO_API_KEY", "zk"); monkeypatch.delenv("BLOTATO_API_KEY", raising=False)
     cfg = Config(root=tmp_path)
     led = _led(cfg, _winset(8, "WIN", 90.0)); _seed_lineage(led)
     led.variant_streaks["a|instagram"] = {"hook": "WIN", "fingerprint": "x", "streak": 3}
     before = _frozen(led)
-    apply_variant_amplify(led, cfg)                      # no cutover.json -> inert despite full gate + live postiz
+    apply_variant_amplify(led, cfg)                      # no cutover.json -> inert despite full gate + live zernio
     assert _frozen(led) == before
     assert not request_path(cfg, "moments", "s1").exists()
     assert "skipped_unvalidated" in cfg.log_path.read_text()
 
-def test_apply_amplify_postiz_amplifies_once_metrics_confirmed(tmp_path, monkeypatch):
-    # Symmetric: the SAME postiz-backed candidate DOES amplify once cutover writes metrics_confirmed (M3).
+def test_apply_amplify_zernio_amplifies_once_metrics_confirmed(tmp_path, monkeypatch):
+    # Symmetric: the SAME zernio-backed candidate DOES amplify once cutover.json carries metrics_confirmed.
     monkeypatch.setenv("FANOPS_QUEUE_GATE", "0")   # T2.3: learning gate under test, not queue admission
     monkeypatch.setenv("FANOPS_VARIANT_AMPLIFY", "1")
-    monkeypatch.setenv("FANOPS_POSTER", "postiz"); monkeypatch.setenv("POSTIZ_URL", "https://postiz.example.com")
-    monkeypatch.setenv("POSTIZ_API_KEY", "pk"); monkeypatch.delenv("BLOTATO_API_KEY", raising=False)
+    monkeypatch.setenv("FANOPS_POSTER", "zernio")
+    monkeypatch.setenv("ZERNIO_API_KEY", "zk"); monkeypatch.delenv("BLOTATO_API_KEY", raising=False)
     cfg = Config(root=tmp_path)
     led = _led(cfg, _winset(8, "WIN", 90.0)); _seed_lineage(led)
     led.variant_streaks["a|instagram"] = {"hook": "WIN", "fingerprint": "x", "streak": 3}
-    _validate(cfg)                                       # simulate M3: metrics_confirmed=True
+    _validate(cfg)                                       # simulate the stamp: metrics_confirmed=True
     apply_variant_amplify(led, cfg)
-    assert led.sources["s1"].state is SourceState.moments_requested   # amplified once validated, even on postiz
+    assert led.sources["s1"].state is SourceState.moments_requested   # amplified once validated, even on zernio
 
 
 def test_update_streaks_returns_none_mutates_in_place(tmp_path):

@@ -1,14 +1,10 @@
 """Live dependency health (Issue 1: "nothing should be silently off").
 
-MOL-298: runtime dependency verdicts are a THIN VIEW over health_model (one Postiz probe owner).
+MOL-298: runtime dependency verdicts are a THIN VIEW over health_model (one probe owner per dependency).
 `system_health(cfg)` -> health_model.dep_health_list."""
 from __future__ import annotations
 import json
 import logging
-import os
-import shutil
-import signal
-import subprocess
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from enum import Enum
@@ -19,8 +15,6 @@ from fanops.health_probes import dep_health_list
 from fanops.health_types import DepHealth
 
 _log = logging.getLogger("fanops.health")
-
-_DOCKER_INFO_TIMEOUT = 8
 
 _SNAPSHOT_TTL_S = 1800  # 3× default daemon tick; constant beside reader (no new FANOPS_* knob)
 
@@ -35,24 +29,6 @@ class SnapshotRead:
     freshness: SnapshotFreshness
     data: dict | None = None
 
-def _docker_health() -> DepHealth:
-    """Docker daemon verdict (tests patch health.subprocess.Popen — kept here, not in health_model)."""
-    if not shutil.which("docker"):
-        return DepHealth("docker", False, "docker CLI not installed")
-    try:
-        p = subprocess.Popen(["docker", "info"], start_new_session=True,
-                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        try:
-            p.communicate(timeout=_DOCKER_INFO_TIMEOUT)
-        except subprocess.TimeoutExpired:
-            os.killpg(p.pid, signal.SIGKILL)
-            p.wait()
-            raise
-        return DepHealth("docker", p.returncode == 0, "daemon up" if p.returncode == 0 else "daemon down")
-    except Exception as exc:
-        _log.warning("_docker_health: docker info failed (%s)", exc)
-        return DepHealth("docker", False, f"{type(exc).__name__}")
-
 def system_health(cfg: Config) -> list[DepHealth]:
     """Thin view: runtime dependency rows from the unified health model."""
     return dep_health_list(cfg)
@@ -61,36 +37,21 @@ def zernio_health(cfg: Config) -> DepHealth:
     from fanops.health_probes import zernio_dep_health
     return zernio_dep_health(cfg)
 
-def _postiz_compose_dir(cfg: Config) -> Path | None:
-    """Where the Postiz docker-compose stack lives, so the launch can bring it up. FANOPS_POSTIZ_COMPOSE_DIR
-    overrides; otherwise the conventional self-host path. Returns None when neither exists (nothing to start)."""
-    v = (cfg.postiz_compose_dir or "").strip()
-    candidate = Path(v).expanduser() if v else (Path.home() / "postiz-selfhost" / "postiz-docker-compose")
-    return candidate if candidate.is_dir() else None
-
 def refresh_runtime_snapshots(cfg: Config) -> None:
     refresh_dep_snapshot(cfg)
     refresh_daemon_strip_snapshot(cfg)
     refresh_strip_metrics(cfg)
 
 def refresh_dep_snapshot(cfg: Config) -> list:
-    """Exactly one Postiz network call when configured (dep_health_list postiz_probe= seam)."""
+    """Probe every runtime dependency once and write the deps_health.json snapshot the Studio reads."""
     from fanops.health_probes import dep_health_list
-    from fanops.post.postiz import postiz_health_probe
     from fanops.controlio import write_json_atomic
     from fanops.timeutil import iso_z
     from datetime import datetime, timezone
-    held = []
-    def _once(c):
-        if not held:
-            held.append(postiz_health_probe(c))
-        return held[0]
-    deps = dep_health_list(cfg, postiz_probe=_once)
-    postiz_status = held[0].status_code if held else None
+    deps = dep_health_list(cfg)
     write_json_atomic(cfg.deps_health_path, {
         "checked_at": iso_z(datetime.now(timezone.utc)),
-        "deps": [{"name": d.name, "ok": d.ok, "detail": d.detail,
-                  "status_code": (postiz_status if d.name == "postiz" else None)} for d in deps],
+        "deps": [{"name": d.name, "ok": d.ok, "detail": d.detail} for d in deps],
     })
     return deps
 

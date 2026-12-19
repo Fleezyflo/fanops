@@ -1,5 +1,5 @@
 # tests/test_learn_doctor.py
-# F2 — read-only learning-loop field-shape doctor. Answers ONE question: does the LIVE Postiz
+# F2 — read-only learning-loop field-shape doctor. Answers ONE question: does the LIVE Zernio
 # analytics field shape carry the `reach` signal lift_score/reach-attribution need? The verdict is
 # per-key on `reach` (mapped from the live `reach` label) — NOT all of _W: `retention` is genuinely
 # absent from the live label set (reported, never gated). `saves` now maps (the 2026-06-21 label fix).
@@ -50,7 +50,7 @@ def test_verdict_no_data_on_zero_posts(tmp_path):
 
 
 def test_verdict_no_data_when_rows_have_no_usable_analytics(tmp_path):
-    # A row present but empty metrics+labels (Postiz analytics lag / isolated fetch failure) is NOT a
+    # A row present but empty metrics+labels (Zernio analytics lag / isolated fetch failure) is NOT a
     # FAIL and NOT a PASS — it is NO-DATA (no signal to judge yet).
     cfg, led = _led_with_shipped(tmp_path)
     rows = [{"postSubmissionId": "s_A", "metrics": {}, "_raw_labels": []}]
@@ -61,7 +61,7 @@ def test_verdict_no_data_when_rows_have_no_usable_analytics(tmp_path):
 
 def test_reach_pass_with_retention_unmapped(tmp_path):
     # THE C3 correction: the doctor gates ONLY on `reach`, not all of _W. `retention` is genuinely absent
-    # from the live Postiz label set, so an all-_W verdict would permanently FAIL; a reach-bearing row
+    # from the live Zernio label set, so an all-_W verdict would permanently FAIL; a reach-bearing row
     # PASSes and surfaces retention as a known gap. (`saves` now maps — the 2026-06-21 label fix.)
     cfg, led = _led_with_shipped(tmp_path)
     rows = [{"postSubmissionId": "s_A", "metrics": {"reach": 9000}, "_raw_labels": ["Reach"]}]
@@ -71,7 +71,7 @@ def test_reach_pass_with_retention_unmapped(tmp_path):
     assert rep["gating_key"] == "reach"
 
 
-def test_cmd_non_postiz_backend_exits_zero_with_guidance(tmp_path):
+def test_cmd_without_zernio_creds_exits_zero_with_guidance(tmp_path):
     # Default (dryrun) backend: no network, no crash, exit 0, clear guidance — never reaches the client.
     import json
     cfg = Config(root=tmp_path)
@@ -79,13 +79,13 @@ def test_cmd_non_postiz_backend_exits_zero_with_guidance(tmp_path):
     assert rc == 0
     recs = [json.loads(line) for line in cfg.log_path.read_text().splitlines()]
     hints = [r.get("hint", "") for r in recs if r["outcome"] == "missing_backend"]
-    assert hints and "postiz" in hints[0].lower()
+    assert hints and "zernio" in hints[0].lower()
     assert "FANOPS_POSTER" not in hints[0]
 
 
 def test_cmd_logs_verdict_without_sidecar(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_POSTER", "postiz")
-    monkeypatch.setenv("POSTIZ_API_KEY", "sk-test-doctor")
+    monkeypatch.setenv("FANOPS_POSTER", "zernio")
+    monkeypatch.setenv("ZERNIO_API_KEY", "sk-test-doctor")
     cfg, led = _led_with_shipped(tmp_path)
     led.save()                                          # cmd reloads the ledger from disk
     rows = [{"postSubmissionId": "s_A", "metrics": {"reach": 4242}, "_raw_labels": ["impressions"]}]
@@ -97,10 +97,10 @@ def test_cmd_logs_verdict_without_sidecar(tmp_path, monkeypatch):
     assert reports and reports[-1]["verdict"] == "PASS"
 
 
-def test_cmd_never_logs_the_postiz_key(tmp_path, monkeypatch):
-    # Sentinel discipline (mirror PostizMetricsClient): the key value must never reach stdout.
-    monkeypatch.setenv("FANOPS_POSTER", "postiz")
-    monkeypatch.setenv("POSTIZ_API_KEY", "sk-SECRET-VALUE-zzz")
+def test_cmd_never_logs_the_zernio_key(tmp_path, monkeypatch):
+    # Sentinel discipline (mirror ZernioMetricsClient): the key value must never reach stdout.
+    monkeypatch.setenv("FANOPS_POSTER", "zernio")
+    monkeypatch.setenv("ZERNIO_API_KEY", "sk-SECRET-VALUE-zzz")
     cfg, led = _led_with_shipped(tmp_path)
     led.save()
     rows = [{"postSubmissionId": "s_A", "metrics": {"reach": 1}, "_raw_labels": ["impressions"]}]
@@ -123,8 +123,8 @@ def test_cmd_propagates_a_real_code_bug(tmp_path, monkeypatch):
     # The catch-all must NOT mask genuine bugs as "analytics fetch failed". A KeyError/TypeError from
     # inside the report logic is a code defect and must surface as a traceback, not a silent exit 0.
     import pytest
-    monkeypatch.setenv("FANOPS_POSTER", "postiz")
-    monkeypatch.setenv("POSTIZ_API_KEY", "sk-x")
+    monkeypatch.setenv("FANOPS_POSTER", "zernio")
+    monkeypatch.setenv("ZERNIO_API_KEY", "sk-x")
     cfg, led = _led_with_shipped(tmp_path); led.save()
     def boom(w): raise KeyError("a real bug, not a network failure")
     with pytest.raises(KeyError):
@@ -134,10 +134,10 @@ def test_cmd_propagates_a_real_code_bug(tmp_path, monkeypatch):
 def test_cmd_transport_failure_is_not_a_healthy_exit(tmp_path, monkeypatch):
     # A 503 from the list_posts seam is a health-gate failure — must not exit 0.
     import json
-    monkeypatch.setenv("FANOPS_POSTER", "postiz")
-    monkeypatch.setenv("POSTIZ_API_KEY", "sk-x")
+    monkeypatch.setenv("FANOPS_POSTER", "zernio")
+    monkeypatch.setenv("ZERNIO_API_KEY", "sk-x")
     cfg, led = _led_with_shipped(tmp_path); led.save()
-    def neterr(w): raise RuntimeError("postiz analytics 503: upstream down")
+    def neterr(w): raise RuntimeError("zernio analytics 503: upstream down")
     rc = cmd_learn_doctor(cfg, list_posts=neterr)
     assert rc != 0
     recs = [json.loads(line) for line in cfg.log_path.read_text().splitlines()]

@@ -64,7 +64,7 @@ def test_m05_ingest_stage_hash_copy_lock_free_and_dedup(tmp_path, monkeypatch, m
 
 
 def test_m04_reconcile_liveness_branches_lock_free_and_applied(tmp_path, monkeypatch, mocker):
-    """M04: liveness enrichment runs lock-free; IG rests on Postiz confirmation only."""
+    """M04: liveness enrichment runs lock-free; IG rests on Zernio's confirmation only."""
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("FANOPS_POSTER", "zernio")
     monkeypatch.setenv("ZERNIO_API_KEY", "k")

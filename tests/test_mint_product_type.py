@@ -1,5 +1,5 @@
 # MOL-789: product_type is declared INPUT at the three Post() mint sites in publishing-service vocab.
-# Instagram → Postiz "post" (never Meta AD|FEED|STORY|REELS). TikTok → None (Zernio OpenAPI createPost
+# Instagram → "post" (never Meta AD|FEED|STORY|REELS). TikTok → None (Zernio OpenAPI createPost
 # has no post-type enum; TikTokPlatformData.mediaType is video|photo only).
 import json
 from datetime import datetime, timezone
@@ -8,7 +8,6 @@ from fanops.config import Config
 from fanops.crosspost import crosspost_clips
 from fanops.ledger import Ledger
 from fanops.models import (Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source)
-from fanops.post.postiz import build_postiz_payload
 from fanops.studio import actions_crosspost
 
 
@@ -99,23 +98,3 @@ def test_crosspost_to_account_declares_ig_post_and_tiktok_none(tmp_path):
     led = Ledger.load(cfg)
     assert led.posts[ig.detail["post_id"]].post_type == "post"
     assert led.posts[tt.detail["post_id"]].post_type is None
-
-
-def test_minted_ig_row_survives_build_postiz_payload(tmp_path):
-    # LANDMINE: minting Meta uppercase would raise in build_postiz_payload. A mint-site-only assert
-    # would miss that outage — prove the declared token reaches the validator end-to-end.
-    cfg = Config(root=tmp_path)
-    with Ledger.transaction(cfg) as led:
-        led.add_clip(Clip(id="clip_1", parent_id="m1", path="/c/clip_1.mp4", state=ClipState.published))
-        led.add_post(Post(id="p1", parent_id="clip_1", account="a", account_id="ig_1",
-                          platform=Platform.instagram, caption="fire", state=PostState.published,
-                          scheduled_time="2026-06-01T00:00:00Z", public_url="https://ig/reel/x",
-                          post_type="REELS"))
-    new_id = actions_crosspost.repost_post(cfg, "p1").detail["post_id"]
-    minted = Ledger.load(cfg).posts[new_id]
-    assert minted.post_type == "post"
-    payload = build_postiz_payload(
-        integration_id=minted.account_id, platform=minted.platform.value, content=minted.caption,
-        media_urls=["m1|https://cdn/a.mp4"], scheduled_time="2026-06-02T18:00:00Z",
-        post_type=minted.post_type)
-    assert payload["posts"][0]["settings"] == {"__type": "instagram", "post_type": "post"}

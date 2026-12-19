@@ -298,7 +298,7 @@ def test_prepare_refuses_shared_persona(tmp_path, stub_render):
 
 
 def test_prepare_refuses_wrong_backend_or_missing_integration(tmp_path, stub_render):
-    cfg = Config(root=tmp_path); _seed(cfg, backend="postiz")
+    cfg = Config(root=tmp_path); _seed(cfg, backend="dryrun")
     assert not _prep(cfg, _media(tmp_path)).ok
     cfg2 = Config(root=tmp_path / "b"); _seed(cfg2, integ=None)
     assert not _prep(cfg2, _media(tmp_path)).ok

@@ -9,7 +9,7 @@ from fanops.studio import golive
 from fanops.studio import views_golive
 
 
-_ENV_KEYS = ("FANOPS_LIVE", "FANOPS_POSTER", "POSTIZ_URL", "POSTIZ_API_KEY", "ZERNIO_API_KEY",
+_ENV_KEYS = ("FANOPS_LIVE", "FANOPS_POSTER", "ZERNIO_API_KEY",
              "FANOPS_ACCOUNT_CASTING")
 _ENV_BASELINE = {k: os.environ.get(k) for k in _ENV_KEYS}
 
@@ -43,12 +43,20 @@ def _ch(st, handle, platform):
     return next(c for c in st.channels if c.handle == handle and c.platform == platform)
 
 
+def _zernio_offline(monkeypatch):
+    # A ZERNIO_API_KEY arms the doctor's live Zernio probes (the auth read + the dep GET) on every Go-Live
+    # read; stub both so no test reaches the network.
+    from fanops.health_types import DepHealth
+    monkeypatch.setattr(golive.zernio, "zernio_check_auth", lambda c: True)
+    monkeypatch.setattr("fanops.health_probes.zernio_dep_health", lambda c: DepHealth("zernio", True, "reachable"))
+
+
 # ---- channel_readiness truth table ----
 def test_readiness_fresh_workspace_no_accounts(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
     st = views_golive.golive_status(cfg)
     assert st.channels == []
-    assert st.next_blocker == "connect Postiz or Zernio first"
+    assert st.next_blocker == "connect Zernio first"
 
 
 def test_readiness_no_scheduler_keys_blocks_first(tmp_path, monkeypatch):
@@ -57,12 +65,12 @@ def test_readiness_no_scheduler_keys_blocks_first(tmp_path, monkeypatch):
     st = views_golive.golive_status(cfg)
     ch = _ch(st, "ig", "instagram")
     assert ch.mapped is False and ch.ready is False
-    assert ch.first_blocker == "connect Postiz or Zernio first"
-    assert st.next_blocker == "connect Postiz or Zernio first"
+    assert ch.first_blocker == "connect Zernio first"
+    assert st.next_blocker == "connect Zernio first"
 
 
 def test_readiness_unmapped_after_scheduler_connected(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path); monkeypatch.setenv("POSTIZ_API_KEY", "pk")
+    cfg = _clean(monkeypatch, tmp_path); monkeypatch.setenv("ZERNIO_API_KEY", "zk"); _zernio_offline(monkeypatch)
     _seed(cfg, [{"handle": "ig", "account_id": "", "platforms": ["instagram"], "status": "active"}])
     st = views_golive.golive_status(cfg)
     ch = _ch(st, "ig", "instagram")
@@ -70,7 +78,7 @@ def test_readiness_unmapped_after_scheduler_connected(tmp_path, monkeypatch):
 
 
 def test_readiness_r2_integration_without_backend(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path); monkeypatch.setenv("POSTIZ_API_KEY", "pk")
+    cfg = _clean(monkeypatch, tmp_path); monkeypatch.setenv("ZERNIO_API_KEY", "zk"); _zernio_offline(monkeypatch)
     _seed(cfg, [{"handle": "ig", "account_id": "", "platforms": ["instagram"], "status": "active",
                  "integrations": {"instagram": "ig_1"}}])
     st = views_golive.golive_status(cfg)
@@ -80,28 +88,31 @@ def test_readiness_r2_integration_without_backend(tmp_path, monkeypatch):
 
 
 def test_readiness_missing_creds_for_backend(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path)                       # no POSTIZ key
+    cfg = _clean(monkeypatch, tmp_path)                       # no ZERNIO key
+    _seed(cfg, [{"handle": "ig", "account_id": "", "platforms": ["instagram"], "status": "active",
+                 "integrations": {"instagram": "ig_1"}, "backends": {"instagram": "zernio"}}])
+    st = views_golive.golive_status(cfg)
+    ch = _ch(st, "ig", "instagram")
+    assert ch.first_blocker == "connect Zernio first"   # global key absent -> #1 first
+
+
+def test_readiness_retired_postiz_route_when_zernio_connected(tmp_path, monkeypatch):
+    # A channel accounts.json still routes to the retired Postiz backend publishes nowhere, Zernio connected or
+    # not: the fleet row reads not-ready and names the adopt-to-Zernio fix.
+    from fanops.accounts import retired_route_note
+    cfg = _clean(monkeypatch, tmp_path); monkeypatch.setenv("ZERNIO_API_KEY", "zk"); _zernio_offline(monkeypatch)
     _seed(cfg, [{"handle": "ig", "account_id": "", "platforms": ["instagram"], "status": "active",
                  "integrations": {"instagram": "ig_1"}, "backends": {"instagram": "postiz"}}])
     st = views_golive.golive_status(cfg)
     ch = _ch(st, "ig", "instagram")
-    assert ch.first_blocker == "connect Postiz or Zernio first"   # global keys absent -> #1 first
-
-
-def test_readiness_missing_postiz_creds_when_zernio_connected(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path); monkeypatch.setenv("ZERNIO_API_KEY", "zk")
-    _seed(cfg, [{"handle": "ig", "account_id": "", "platforms": ["instagram"], "status": "active",
-                 "integrations": {"instagram": "ig_1"}, "backends": {"instagram": "postiz"}}])
-    st = views_golive.golive_status(cfg)
-    ch = _ch(st, "ig", "instagram")
-    assert ch.first_blocker == "connect postiz first (set POSTIZ_API_KEY)"
+    assert ch.ready is False and ch.first_blocker == retired_route_note("ig", "instagram")
 
 
 def test_readiness_persona_required_when_casting_on(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path); monkeypatch.setenv("POSTIZ_API_KEY", "pk")
+    cfg = _clean(monkeypatch, tmp_path); monkeypatch.setenv("ZERNIO_API_KEY", "zk"); _zernio_offline(monkeypatch)
     monkeypatch.setenv("FANOPS_ACCOUNT_CASTING", "1")
     _seed(cfg, [{"handle": "ig", "account_id": "", "platforms": ["instagram"], "status": "active",
-                 "integrations": {"instagram": "ig_1"}, "backends": {"instagram": "postiz"}}])
+                 "integrations": {"instagram": "ig_1"}, "backends": {"instagram": "zernio"}}])
     st = views_golive.golive_status(cfg)
     ch = _ch(st, "ig", "instagram")
     assert ch.creds is True and ch.persona is False and ch.ready is False
@@ -146,9 +157,9 @@ def test_readiness_window_always_true(tmp_path, monkeypatch):
 
 
 def test_readiness_mapped_falls_back_to_account_id(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path); monkeypatch.setenv("POSTIZ_API_KEY", "pk")
+    cfg = _clean(monkeypatch, tmp_path); monkeypatch.setenv("ZERNIO_API_KEY", "zk"); _zernio_offline(monkeypatch)
     _seed(cfg, [{"handle": "ig", "account_id": "shared", "platforms": ["instagram"], "status": "active",
-                 "backends": {"instagram": "postiz"}}])
+                 "backends": {"instagram": "zernio"}}])
     ch = _ch(views_golive.golive_status(cfg), "ig", "instagram")
     assert ch.mapped is True
 
@@ -194,7 +205,7 @@ def test_go_live_succeeds_when_all_channels_ready(tmp_path, monkeypatch):
 def test_panel_shows_next_blocker_banner(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
     html = _client(cfg).get("/golive").get_data(as_text=True)
-    assert "Next:" in html and "connect Postiz or Zernio first" in html
+    assert "Next:" in html and "connect Zernio first" in html
 
 
 def test_panel_onboarding_card_fresh_all_x(tmp_path, monkeypatch):
@@ -218,11 +229,10 @@ def test_panel_onboarding_card_live_ready_all_check(tmp_path, monkeypatch):
 
 
 def test_panel_youtube_checklist_when_no_youtube_discovered(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path); monkeypatch.setenv("POSTIZ_API_KEY", "pk")
+    cfg = _clean(monkeypatch, tmp_path); monkeypatch.setenv("ZERNIO_API_KEY", "zk"); _zernio_offline(monkeypatch)
     _seed(cfg, [{"handle": "yt", "account_id": "", "platforms": ["youtube"], "status": "active"}])
-    monkeypatch.setattr(golive.postiz, "postiz_list_integrations",
+    monkeypatch.setattr(golive.zernio, "zernio_list_accounts",
                         lambda c: [type("R", (), {"id": "ig_1", "name": "Mark", "platform": "instagram"})()])
-    monkeypatch.setattr(golive.zernio, "zernio_list_accounts", lambda c: [])
     r = _client(cfg).post("/golive/discover")
     assert b"youtube-checklist" in r.data
 

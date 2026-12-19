@@ -20,7 +20,7 @@ def test_set_env_var_floors_mode_to_owner_only(tmp_path):
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX file mode bits")
 def test_set_env_var_creates_owner_only_env(tmp_path):
     env = tmp_path / ".env"
-    autopilot.set_env_var(env, "POSTIZ_URL", "https://p.example.com")
+    autopilot.set_env_var(env, "ZERNIO_API_URL", "https://p.example.com")
     assert env.exists()
     assert os.stat(env).st_mode & 0o077 == 0
 
@@ -28,7 +28,7 @@ def test_set_env_var_creates_owner_only_env(tmp_path):
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX file mode bits")
 def test_unset_env_var_floors_mode_to_owner_only(tmp_path):
     env = tmp_path / ".env"
-    env.write_text("FANOPS_LIVE=1\nPOSTIZ_URL=https://p.example.com\n")
+    env.write_text("FANOPS_LIVE=1\nZERNIO_API_URL=https://p.example.com\n")
     os.chmod(env, 0o644)
     autopilot.unset_env_var(env, "FANOPS_LIVE")
     assert "FANOPS_LIVE" not in env.read_text()

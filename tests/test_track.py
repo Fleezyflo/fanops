@@ -54,13 +54,13 @@ def _pub(led, pid="p1"):
                       platform=Platform.instagram, caption="x", state=PostState.published, public_url="https://www.instagram.com/p/c/"))
 
 def test_record_marks_lift_degraded_when_high_weight_metric_absent(tmp_path):
-    # A Postiz-shaped row (no saves/retention — Postiz can't deliver them) -> the lift_score is
+    # A row missing saves (and retention, which no backend delivers) -> the lift_score is
     # partial: stamp lift_degraded + name the missing high-weight keys so the objective is HONEST.
     cfg = Config(root=tmp_path); led = Ledger.load(cfg); _pub(led)
     led = record_metrics(led, "p1", {"reach": 50000, "shares": 30, "likes": 200})
     m = led.posts["p1"].metrics
     assert m["lift_degraded"] is True
-    assert m["lift_missing_keys"] == ["saves"]                # retention not a Postiz IG gap
+    assert m["lift_missing_keys"] == ["saves"]                # retention is not an IG capability gap
     assert "lift_score" in m                                  # still scored (on the present metrics)
 
 def test_record_not_degraded_on_full_metric_set(tmp_path):
@@ -86,7 +86,7 @@ def test_lift_degraded_marker_does_not_corrupt_a_later_lift_score(tmp_path):
     assert led.posts["p1"].metrics["lift_degraded"] is True
 
 def test_record_marks_degraded_when_high_weight_metric_is_present_but_null(tmp_path):
-    # D1: a backend row carrying a primary key with a NULL value (e.g. Postiz returns {"saves": None})
+    # D1: a backend row carrying a primary key with a NULL value (e.g. a backend returns {"saves": None})
     # is AS untrustworthy as one omitting it — lift_score drops the null (isinstance guard), so the
     # objective is partial. The marker must catch present-but-null, not only present-but-absent.
     cfg = Config(root=tmp_path); led = Ledger.load(cfg); _pub(led)
@@ -188,21 +188,19 @@ def test_pull_leaves_unmatched_published_post(tmp_path):
     assert "lift_score" not in led.posts["pmiss"].metrics
 
 def test_pull_default_binding_requires_key(tmp_path, monkeypatch):
-    # The default (non-injected) path actually wires PostizMetricsClient, which needs a key. Slice-5: the
+    # The default (non-injected) path actually wires ZernioMetricsClient, which needs a key. Slice-5: the
     # per-post router builds a client ONLY for backends that have pollable posts, so the key is demanded
     # when there IS something to fetch (a published post) — the real contract, not an empty-ledger no-op.
     # H1: the no-override channel resolves via effective_provider, so it needs a LIVE legacy global to
-    # bridge to postiz — a dryrun global would now correctly SKIP the post (no client, no key).
-    from fanops.errors import PostizAuthError
-    monkeypatch.setenv("FANOPS_POSTER", "postiz"); monkeypatch.setenv("POSTIZ_URL", "https://p.example.com")
-    monkeypatch.delenv("POSTIZ_API_KEY", raising=False)         # URL present, KEY absent -> the key is what's demanded
+    # bridge to zernio — a dryrun global would now correctly SKIP the post (no client, no key).
+    from fanops.errors import ZernioAuthError
+    monkeypatch.setenv("FANOPS_POSTER", "zernio")
+    monkeypatch.delenv("ZERNIO_API_KEY", raising=False)         # KEY absent -> the key is what's demanded
     cfg = Config(root=tmp_path); led = Ledger.load(cfg)
-    # Leg 2: a YOUTUBE post still routes to PostizMetricsClient (IG now reads Graph), so the Postiz key
-    # is what's demanded here — the contract (a live Postiz channel with no key raises) is unchanged.
     led.add_post(Post(id="p1", parent_id="c", account="a", account_id="1", platform=Platform.youtube,
                       caption="x", state=PostState.published, submission_id="s1", public_url="https://www.instagram.com/p/p1/"))
     import pytest
-    with pytest.raises(PostizAuthError, match="POSTIZ_API_KEY"):
+    with pytest.raises(ZernioAuthError, match="ZERNIO_API_KEY"):
         pull_metrics(led, cfg)                                 # no list_posts injected -> default binding
 
 # --- T2 (audit b): the lift weights (the optimization target) are operator-tunable via tuning.json ---
@@ -230,52 +228,71 @@ def test_defaults_unchanged_without_tuning_json(tmp_path):
     assert lift_score({"saves": 10, "shares": 5, "retention": 2, "reach": 1000, "likes": 20}) == 68.0
 
 
-# ---- M2 Task 3: backend-polymorphic _default_list_posts + BOTH id-threading sites (postiz per-post fetch) ----
+# ---- M2 Task 3: backend-polymorphic _default_list_posts + BOTH id-threading sites (the Zernio sweep) ----
 class _R:                                                       # FileStorage-free fake response (mirrors test_metrics._R)
     def __init__(s, c, b): s.status_code = c; s._b = b; s.text = str(b)
     def json(s): return s._b
 
-def _postiz_env(monkeypatch):
-    monkeypatch.setenv("FANOPS_POSTER", "postiz"); monkeypatch.setenv("POSTIZ_URL", "https://postiz.example.com")
-    monkeypatch.setenv("POSTIZ_API_KEY", "pk"); monkeypatch.delenv("BLOTATO_API_KEY", raising=False)
+def _zernio_env(monkeypatch):
+    monkeypatch.setenv("FANOPS_POSTER", "zernio"); monkeypatch.setenv("ZERNIO_API_KEY", "zk")
+    monkeypatch.delenv("BLOTATO_API_KEY", raising=False)
+
+def _sweep(sid, analytics, platform="youtube"):
+    # One page of Zernio's GET /analytics list (AnalyticsListResponse): the row matched by latePostId.
+    return {"posts": [{"latePostId": sid, "platforms": [{"platform": platform, "syncStatus": "synced",
+                                                         "analytics": analytics}]}],
+            "pagination": {"page": 1, "pages": 1}}
 
 def _published(pid, sid):
-    # Leg 2: IG metrics now come from Meta Graph, so these Postiz-READER plumbing tests use YouTube — the
-    # remaining Postiz-published platform whose metrics still route to PostizMetricsClient (IG-via-Postiz-
-    # analytics is a dead path post-Leg-2). What they verify (id threading, lift compute) is reader-generic.
+    # What these verify (id threading, lift compute) is reader-generic; YouTube is one Zernio-read platform.
     return Post(id=pid, parent_id="c", account="a", account_id="1", platform=Platform.youtube,
                 caption="x", state=PostState.published, submission_id=sid, public_url="https://www.instagram.com/p/c/")
 
-def test_default_list_posts_postiz_backend_fetches_per_post(tmp_path, monkeypatch, mocker):
+def test_default_list_posts_zernio_backend_sweeps_for_ids(tmp_path, monkeypatch, mocker):
     from fanops.track import _default_list_posts
-    _postiz_env(monkeypatch); cfg = Config(root=tmp_path)
-    mocker.patch("requests.get",
-                 return_value=_R(200, [{"label": "Shares", "data": [{"total": "4", "date": "2026-06-12"}]}]))
+    _zernio_env(monkeypatch); cfg = Config(root=tmp_path)
+    spy = mocker.patch("requests.get", return_value=_R(200, _sweep("sid1", {"shares": 4})))
     rows = list(_default_list_posts(cfg, submission_ids=["sid1"])("30d"))
-    assert rows == [{"postSubmissionId": "sid1", "metrics": {"shares": 4.0}, "_raw_labels": ["Shares"]}]
+    assert rows == [{"postSubmissionId": "sid1", "metrics": {"shares": 4.0}, "_raw_labels": ["shares"]}]
+    assert spy.call_args[0][0].rstrip("/").endswith("/analytics")        # one list sweep, never a read per post
 
-def test_default_list_posts_postiz_no_ids_yields_empty(tmp_path, monkeypatch, mocker):
+def test_default_list_posts_zernio_no_ids_yields_empty(tmp_path, monkeypatch, mocker):
     from fanops.track import _default_list_posts
-    _postiz_env(monkeypatch); cfg = Config(root=tmp_path)
+    _zernio_env(monkeypatch); cfg = Config(root=tmp_path)
     spy = mocker.patch("requests.get")
     assert list(_default_list_posts(cfg)("30d")) == []          # positional → submission_ids=None → [] no-op
     spy.assert_not_called()
 
-def test_default_list_posts_routes_ig_to_postiz(tmp_path, monkeypatch, mocker):
-    # IG metrics route through Postiz like other backends (retention unavailable via Postiz).
+def test_default_list_posts_routes_ig_to_zernio(tmp_path, monkeypatch, mocker):
+    # IG metrics route through the Zernio sweep like every other platform (retention unavailable there).
     from fanops.track import _default_list_posts
-    _postiz_env(monkeypatch); cfg = Config(root=tmp_path)
+    _zernio_env(monkeypatch); cfg = Config(root=tmp_path)
     igp = Post(id="ig1", parent_id="c", account="a", account_id="1", platform=Platform.instagram,
                caption="x", state=PostState.published, submission_id="s_ig",
                public_url="https://www.instagram.com/reel/AAA/")
-    spy = mocker.patch("requests.get",
-                       return_value=_R(200, [{"label": "Reach", "data": [{"total": "1000", "date": "d"}]}]))
+    spy = mocker.patch("requests.get", return_value=_R(200, _sweep("s_ig", {"reach": 1000}, "instagram")))
     rows = list(_default_list_posts(cfg, posts=[igp])("30d"))
     assert len(rows) == 1 and rows[0]["postSubmissionId"] == "s_ig"
     assert rows[0]["metrics"]["reach"] == 1000.0
     url = spy.call_args[0][0]
-    assert "analytics/post/s_ig" in url
+    assert url.rstrip("/").endswith("/analytics")
     assert "graph.facebook" not in url
+
+def test_default_list_posts_skips_a_retired_route(tmp_path, monkeypatch, mocker):
+    # A channel accounts.json still routes to the retired backend routes nowhere: its posts are not fetched at
+    # all (no client, no request), and FANOPS_POSTER=zernio never bridges them.
+    from fanops.track import _default_list_posts
+    _zernio_env(monkeypatch); cfg = Config(root=tmp_path)
+    cfg.control.mkdir(parents=True, exist_ok=True)
+    cfg.accounts_path.write_text(json.dumps({"accounts": [
+        {"handle": "a", "account_id": "", "platforms": ["instagram"], "status": "active",
+         "integrations": {"instagram": "1"}, "backends": {"instagram": "postiz"}}]}))
+    igp = Post(id="ig1", parent_id="c", account="a", account_id="1", platform=Platform.instagram,
+               caption="x", state=PostState.published, submission_id="s_ig",
+               public_url="https://www.instagram.com/reel/AAA/")
+    spy = mocker.patch("requests.get")
+    assert list(_default_list_posts(cfg, posts=[igp])("30d")) == []
+    spy.assert_not_called()
 
 def test_default_list_posts_tiktok_still_routes_to_zernio(tmp_path, monkeypatch, mocker):
     # Non-IG is UNCHANGED: a TikTok post still routes to its zernio metrics reader, never to Graph.
@@ -306,37 +323,32 @@ def test_metrics_client_unknown_backend_fails_closed(tmp_path):
     with pytest.raises(ValueError, match="unknown backend"):
         _metrics_client_for(Config(root=tmp_path), "rest", ["ignored"])
 
-def test_cmd_track_postiz_threads_published_ids(tmp_path, monkeypatch, mocker):
-    # 3a: cmd_track must snapshot the ledger's published ids and thread them into the postiz client —
-    # WITHOUT this, it builds submission_ids=None → fetches [] → the post is never matched (silent regression).
+def test_cmd_track_zernio_threads_published_ids(tmp_path, monkeypatch, mocker):
+    # 3a: cmd_track must snapshot the ledger's published ids and thread them into the zernio client —
+    # WITHOUT this, it builds keys=None → fetches [] → the post is never matched (silent regression).
     from fanops.cli import cmd_track
-    _postiz_env(monkeypatch); cfg = Config(root=tmp_path)
+    _zernio_env(monkeypatch); cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
         led.add_post(_published("p1", "sid1"))
-    spy = mocker.patch("requests.get",
-                       return_value=_R(200, [{"label": "Shares", "data": [{"total": "7", "date": "2026-06-12"}]}]))
+    spy = mocker.patch("requests.get", return_value=_R(200, _sweep("sid1", {"shares": 7})))
     cmd_track(cfg, "30d")
-    assert "analytics/post/sid1" in spy.call_args[0][0]          # the snapshot id was threaded, not an empty fetch
+    spy.assert_called()                                         # the snapshot id was threaded, not an empty no-op
     assert Ledger.load(cfg).posts["p1"].state is PostState.analyzed
 
-def test_pull_metrics_no_list_posts_postiz_fetches_published_ids(tmp_path, monkeypatch, mocker):
-    # 3b: the no-list_posts learn-pass caller (cli.py:594) must also thread ids, else postiz fetches [].
-    _postiz_env(monkeypatch); cfg = Config(root=tmp_path); led = Ledger.load(cfg)
+def test_pull_metrics_no_list_posts_zernio_fetches_published_ids(tmp_path, monkeypatch, mocker):
+    # 3b: the no-list_posts learn-pass caller must also thread ids, else the zernio client fetches [].
+    _zernio_env(monkeypatch); cfg = Config(root=tmp_path); led = Ledger.load(cfg)
     led.add_post(_published("p1", "sid1"))
-    spy = mocker.patch("requests.get",
-                       return_value=_R(200, [{"label": "Shares", "data": [{"total": "9", "date": "2026-06-12"}]}]))
-    led = pull_metrics(led, cfg)                                 # no list_posts injected → default postiz binding
-    assert "analytics/post/sid1" in spy.call_args[0][0]
+    spy = mocker.patch("requests.get", return_value=_R(200, _sweep("sid1", {"shares": 9})))
+    led = pull_metrics(led, cfg)                                 # no list_posts injected → default zernio binding
+    spy.assert_called()
     assert led.posts["p1"].state is PostState.analyzed and led.posts["p1"].metrics["shares"] == 9.0
 
-# ---- M2 Task 6: the full chain — documented Postiz array → analyzed + EXACT weighted lift_score ----
-def test_pull_metrics_postiz_computes_lift_score(tmp_path, monkeypatch, mocker):
-    _postiz_env(monkeypatch); cfg = Config(root=tmp_path); led = Ledger.load(cfg)
+# ---- M2 Task 6: the full chain — a Zernio analytics row → analyzed + EXACT weighted lift_score ----
+def test_pull_metrics_zernio_computes_lift_score(tmp_path, monkeypatch, mocker):
+    _zernio_env(monkeypatch); cfg = Config(root=tmp_path); led = Ledger.load(cfg)
     led.add_post(_published("p1", "sid1"))
-    arr = [{"label": "Likes", "data": [{"total": "2", "date": "d"}]},
-           {"label": "Shares", "data": [{"total": "5", "date": "d"}]},
-           {"label": "Reach", "data": [{"total": "1000", "date": "d"}]}]
-    mocker.patch("requests.get", return_value=_R(200, arr))
+    mocker.patch("requests.get", return_value=_R(200, _sweep("sid1", {"likes": 2, "shares": 5, "reach": 1000})))
     led = pull_metrics(led, cfg)
     p = led.posts["p1"]
     assert p.state is PostState.analyzed
@@ -453,24 +465,23 @@ def test_pull_no_published_at_flips_analyzed_no_row(tmp_path):
     p = led.posts["p1"]
     assert p.state is PostState.analyzed and p.metrics["saves"] == 7 and p.metrics_series == []
 
-# ---- T5: Postiz-degraded honesty on the series row ----
-def test_pull_postiz_row_carries_lift_degraded(tmp_path):
+# ---- T5: degraded honesty on the series row ----
+def test_pull_partial_row_carries_lift_degraded(tmp_path):
     cfg = Config(root=tmp_path); led = Ledger.load(cfg); _pub_at(led)
     rows = [{"postSubmissionId": "s_A", "metrics": {"shares": 30, "reach": 50000, "likes": 200}}]
     led = pull_metrics(led, cfg, list_posts=lambda w: rows, now=_PUB + timedelta(hours=5))
     row = led.posts["p1"].metrics_series[0]
     assert row["lift_degraded"] is True
-    assert row["lift_missing_keys"] == ["saves"]                # retention not a Postiz IG gap
+    assert row["lift_missing_keys"] == ["saves"]                # retention is not an IG capability gap
 
 def test_cmd_track_prints_series_and_degraded_summary(tmp_path, monkeypatch, mocker, capsys):
-    # cmd_track summarizes the pass: series rows ADDED and how many were degraded. A Postiz-shaped row
-    # (shares only) on a >4h-old post adds exactly one degraded row.
+    # cmd_track summarizes the pass: series rows ADDED and how many were degraded. A shares-only row
+    # on a >4h-old post adds exactly one degraded row.
     from fanops.cli import cmd_track
-    _postiz_env(monkeypatch); cfg = Config(root=tmp_path)
+    _zernio_env(monkeypatch); cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
-        _pub_at(led, sub="sid1", platform=Platform.youtube)     # Leg 2: YT still uses the Postiz reader; published 2026-01-01 -> well past 4h
-    mocker.patch("requests.get",
-                 return_value=_R(200, [{"label": "Shares", "data": [{"total": "7", "date": "d"}]}]))
+        _pub_at(led, sub="sid1", platform=Platform.youtube)     # published 2026-01-01 -> well past 4h
+    mocker.patch("requests.get", return_value=_R(200, _sweep("sid1", {"shares": 7})))
     cmd_track(cfg, "30d")
     out = capsys.readouterr().out
     assert "series_rows+=1" in out and "degraded=1" in out
@@ -478,22 +489,20 @@ def test_cmd_track_prints_series_and_degraded_summary(tmp_path, monkeypatch, moc
 def test_cmd_track_threads_analyzed_post_ids_too(tmp_path, monkeypatch, mocker):
     # P3 widened the published-id snapshot to published|analyzed so an analyzed post keeps being
     # re-polled (its series accumulates later offsets through the year). Pin that an ANALYZED post's
-    # submission_id is threaded into the Postiz per-post fetch, not silently dropped (review completeness).
+    # submission_id is threaded into the Zernio sweep's match keys, not silently dropped (review completeness).
     from fanops.cli import cmd_track
-    _postiz_env(monkeypatch); cfg = Config(root=tmp_path)
+    _zernio_env(monkeypatch); cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
-        # Leg 2: YouTube still routes to the Postiz per-post reader (IG->Graph); the published|analyzed
-        # id-threading contract this pins is reader-generic.
         led.add_post(Post(id="pa", parent_id="c", account="a", account_id="1", platform=Platform.youtube,
                           caption="x", state=PostState.analyzed, submission_id="sidA",
                           published_at=iso_z(_PUB), metrics={"saves": 1, "lift_score": 4.0}, public_url="https://www.instagram.com/p/pa/"))
-    spy = mocker.patch("requests.get",
-                       return_value=_R(200, [{"label": "Shares", "data": [{"total": "3", "date": "d"}]}]))
+    spy = mocker.patch("requests.get", return_value=_R(200, _sweep("sidA", {"shares": 3})))
     cmd_track(cfg, "30d")
-    assert "analytics/post/sidA" in spy.call_args[0][0]   # analyzed post's id threaded, not dropped
+    spy.assert_called()
+    assert Ledger.load(cfg).posts["pa"].metrics["shares"] == 3   # analyzed post's id threaded, not dropped
 
 
-# ---- de-gated learning: real non-degraded live metrics auto-confirm the shape (NO operator cutover step) ----
+# ---- de-gated learning: real non-degraded live metrics auto-confirm the shape (NO operator step) ----
 def _pub_post(led, sid="sub1"):
     led.add_post(Post(id="p1", parent_id="c1", account="a", account_id="1", platform=Platform.instagram,
                       caption="x", state=PostState.published, submission_id=sid, public_url="https://www.instagram.com/p/p1/"))
@@ -503,9 +512,9 @@ _DEGRADED = {"likes": 3, "reach": 1000}                                         
 
 def test_pull_live_non_degraded_auto_validates_learning(tmp_path, monkeypatch):
     # The first REAL, non-degraded analyzed metric from a LIVE backend proves the metric field-shape against
-    # _W — exactly what `fanops cutover metrics` did by hand. learning_validated flips True with NO operator step.
+    # _W. learning_validated flips True with NO operator step.
     from fanops.validation_gate import learning_validated
-    monkeypatch.setenv("FANOPS_POSTER", "postiz"); monkeypatch.setenv("POSTIZ_URL", "https://x"); monkeypatch.setenv("POSTIZ_API_KEY", "k")
+    monkeypatch.setenv("FANOPS_POSTER", "zernio"); monkeypatch.setenv("ZERNIO_API_KEY", "k")
     cfg = Config(root=tmp_path); led = Ledger.load(cfg); _pub_post(led); led.save()
     assert learning_validated(cfg) is False
     pull_metrics(led, cfg, list_posts=lambda w: [{"postSubmissionId": "sub1", "metrics": _FULL}])
@@ -521,10 +530,37 @@ def test_pull_dryrun_never_auto_validates(tmp_path, monkeypatch):
 def test_pull_degraded_metric_never_auto_validates(tmp_path, monkeypatch):
     # A degraded row (a primary weighted key absent) is the unproven/mis-keyed case the gate exists for.
     from fanops.validation_gate import learning_validated
-    monkeypatch.setenv("FANOPS_POSTER", "postiz"); monkeypatch.setenv("POSTIZ_URL", "https://x"); monkeypatch.setenv("POSTIZ_API_KEY", "k")
+    monkeypatch.setenv("FANOPS_POSTER", "zernio"); monkeypatch.setenv("ZERNIO_API_KEY", "k")
     cfg = Config(root=tmp_path); led = Ledger.load(cfg); _pub_post(led); led.save()
     pull_metrics(led, cfg, list_posts=lambda w: [{"postSubmissionId": "sub1", "metrics": _DEGRADED}])
     assert learning_validated(cfg) is False
+
+
+def test_metrics_confirmed_stamp_is_atomic_no_torn_file_on_crash(tmp_path, monkeypatch):
+    # XC-3: a crash mid-write leaves the PRIOR valid cutover.json (atomic os.replace), never a half-file — a torn
+    # file reads fail-closed and would silently RE-FREEZE learning. Simulate the crash by making os.replace raise
+    # AFTER the tmp is written, then assert the original stands and that a real stamp keeps its other keys.
+    import os
+    import pytest
+    from fanops.track import _stamp_metrics_confirmed
+    from fanops.validation_gate import learning_validated
+    cfg = Config(root=tmp_path)
+    cfg.cutover_path.parent.mkdir(parents=True, exist_ok=True)
+    cfg.cutover_path.write_text(json.dumps({"submission_id": "sub_1"}))
+    good = cfg.cutover_path.read_text()
+    real_replace = os.replace
+    def boom(src, dst):
+        raise OSError("simulated crash during replace")
+    monkeypatch.setattr(os, "replace", boom)
+    with pytest.raises(OSError):
+        _stamp_metrics_confirmed(cfg)                                          # the "crash"
+    monkeypatch.setattr(os, "replace", real_replace)
+    assert cfg.cutover_path.read_text() == good                               # prior valid file intact — never torn
+    assert not list(cfg.cutover_path.parent.glob(cfg.cutover_path.name + ".*tmp"))   # no leftover tmp
+    _stamp_metrics_confirmed(cfg)
+    assert json.loads(cfg.cutover_path.read_text()) == {"submission_id": "sub_1", "metrics_confirmed": True,
+                                                        "metrics_confirmed_auto": True}
+    assert learning_validated(cfg) is True
 
 
 def test_pull_skips_post_with_fanops_token_submission_id(tmp_path):

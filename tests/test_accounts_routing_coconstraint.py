@@ -1,10 +1,10 @@
 """R2 RED — accounts.json routing co-constraint.
 
 PRD Evidence (lifecycle-deep-audit-2026-06 + this session's cisumwolfhom incident):
-`cisumwolfhom` had `integrations.instagram=cmqno5ops0...` set (operator-connected via Postiz UI
-in a prior session) but `backends.instagram` was unset. Result: the routing resolver fell back
+`cisumwolfhom` had `integrations.instagram=cmqno5ops0...` set (operator-connected via the scheduler's
+UI in a prior session) but `backends.instagram` was unset. Result: the routing resolver fell back
 to the global `FANOPS_POSTER=dryrun` bridge and the channel went through DryRunPoster instead
-of PostizPoster. The operator never saw an error — the system silently posted to dryrun on a
+of the live poster. The operator never saw an error — the system silently posted to dryrun on a
 "live" config.
 
 Root: `accounts.json` per-platform routing has TWO independent writers (`set_backend`,
@@ -53,7 +53,7 @@ def test_accounts_validate_passes_when_both_set(tmp_path):
     must not over-trigger on the canonical happy path."""
     cfg = Config(root=tmp_path)
     _seed_accounts(cfg, integrations={"instagram": "cmqno5ops0xyz"},
-                   backends={"instagram": "postiz"})
+                   backends={"instagram": "zernio"})
 
     accts = Accounts.load(cfg)
     problems = accts.validate()
@@ -84,7 +84,7 @@ def test_accounts_validate_catches_drift_per_platform(tmp_path):
     cfg = Config(root=tmp_path)
     _seed_accounts(cfg, platforms=["instagram", "tiktok"],
                    integrations={"instagram": "ig_id", "tiktok": "tk_id"},
-                   backends={"tiktok": "postiz"})    # ig drift, tk clean
+                   backends={"tiktok": "zernio"})    # ig drift, tk clean
 
     accts = Accounts.load(cfg)
     problems = accts.validate()
@@ -126,7 +126,7 @@ def test_legacy_set_backend_alone_leaves_drift_caught_by_validator(tmp_path):
     cfg = Config(root=tmp_path)
     _seed_accounts(cfg, integrations={}, backends={})
 
-    set_backend(cfg, "@a", "instagram", "postiz")    # backend set, integration NOT
+    set_backend(cfg, "@a", "instagram", "zernio")    # backend set, integration NOT
 
     accts = Accounts.load(cfg)
     drift = [p for p in accts.validate()
@@ -155,7 +155,7 @@ def test_doctor_fix_routing_lists_drift_in_dryrun_mode(tmp_path, monkeypatch, ca
     assert rc == 0
     assert "a" in out and "instagram" in out, (
         f"doctor --fix-routing did not name the drifted channel; output={out!r}")
-    assert "postiz" in out.lower() or "propose" in out.lower(), (
+    assert "zernio" in out.lower() or "propose" in out.lower(), (
         f"doctor --fix-routing did not propose a fix; output={out!r}")
     # And the file is UNCHANGED — read-only.
     after = Accounts.load(cfg)

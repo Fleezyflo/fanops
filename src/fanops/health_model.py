@@ -13,11 +13,6 @@ from fanops.health_types import DepHealth, HealthReport
 _log = logging.getLogger("fanops.health")
 
 
-def snapshot_postiz_probe(cfg: Config):
-    from fanops.health_probes import snapshot_postiz_probe as _impl
-    return _impl(cfg)
-
-
 def snapshot_daemon_status(cfg: Config, interval: int) -> dict:
     from fanops.health_probes import snapshot_daemon_status as _impl
     return _impl(cfg, interval)
@@ -79,7 +74,7 @@ def render_prometheus_metrics(cfg: Config) -> str:
     return "\n".join(out) + "\n"
 
 
-def build_health_report(cfg: Config, *, get=None, postiz_probe=None, zernio_auth=None,
+def build_health_report(cfg: Config, *, get=None, zernio_auth=None,
                         led=None, list_posts=None, live_get=None,
                         probe_policy: Literal["live", "observe"] = "live",
                         daemon_status=None) -> HealthReport:
@@ -92,27 +87,24 @@ def build_health_report(cfg: Config, *, get=None, postiz_probe=None, zernio_auth
     probe_policy:
       - 'live' (default): real network/launchd probes — doctor / CLI / Go-Live readiness.
       - 'observe': snapshot + local cfg only — CP observe (MOL-965 WP2-fix2).
-        Defaults postiz_probe→snapshot_postiz_probe, daemon_status→snapshot_daemon_status,
-        deps→deps_from_snapshot; strip metrics freshness check (WP3); skips Meta token
+        Defaults daemon_status→snapshot_daemon_status, deps→deps_from_snapshot; strip metrics freshness check (WP3); skips Meta token
         network + bounded live confirm.
     Explicit injectables always win over policy defaults.
     """
     from fanops.doctor import _assemble_doctor_checks, _doctor_notes
     if probe_policy == "observe":
-        if postiz_probe is None:
-            postiz_probe = snapshot_postiz_probe
         if daemon_status is None:
             daemon_status = snapshot_daemon_status
     checks = _assemble_doctor_checks(
-        cfg, get=get, postiz_probe=postiz_probe, zernio_auth=zernio_auth,
+        cfg, get=get, zernio_auth=zernio_auth,
         daemon_status=daemon_status, probe_policy=probe_policy)
     if probe_policy == "observe":
         deps = deps_from_snapshot(cfg)
-        fshape = None  # no live Postiz list_posts on observe
+        fshape = None  # no live analytics sweep on observe
         # WP3: strip metrics TTL is a required observe signal — UNKNOWN → unhealthy.
         checks.append(strip_metrics_freshness_check(cfg))
     else:
-        deps = dep_health_list(cfg, postiz_probe=postiz_probe)
+        deps = dep_health_list(cfg)
         fshape = build_field_shape(cfg, led=led, list_posts=list_posts)
     notes = _doctor_notes(cfg, deps)
     return HealthReport(checks=checks, notes=notes, deps=deps, field_shape=fshape)

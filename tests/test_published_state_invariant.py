@@ -196,7 +196,7 @@ def test_is_real_submission_id_still_excludes_fanops_prefix():
 
 
 def test_is_real_submission_id_accepts_real_backend_ids():
-    """RED (firewall): a real Postiz id (cm…) or a Blotato numeric id stays True."""
+    """RED (firewall): a real backend id (cm…) or a Blotato numeric id stays True."""
     assert is_real_submission_id("cmqeb1uuv0001o579bjcdj7my") is True
     assert is_real_submission_id("17841414501372977") is True
 
@@ -242,7 +242,7 @@ def test_dryrun_poster_writes_preview_and_no_artifacts(tmp_path):
 # ───────────────────────────────────────────────────────────────────────────
 # D2 — _publish_one MUST refuse to flip submitted→published if public_url is empty
 # (parks the post in needs_reconcile so the next reconcile pass can back-fill the URL;
-# this also catches a future Postiz poster that returns 'submitted' but with no permalink yet)
+# this also catches a Zernio create that returns 'submitted' but with no permalink yet)
 # ───────────────────────────────────────────────────────────────────────────
 
 def test_publish_one_parks_post_without_url_in_needs_reconcile(tmp_path, monkeypatch, mocker):
@@ -250,12 +250,11 @@ def test_publish_one_parks_post_without_url_in_needs_reconcile(tmp_path, monkeyp
     in state=published. _publish_one must park the post in needs_reconcile (audit trail: explicit
     publish_missing_url breadcrumb) so reconcile.py can heal it on the next pass.
 
-    Drive the real Postiz poster: a 201 with id and no releaseURL is the async-permalink case."""
+    Drive the real Zernio poster: a 201 with an id and no permalink is the async-permalink case."""
     from fanops.post.run import _publish_one
 
-    monkeypatch.setenv("FANOPS_POSTER", "postiz")
-    monkeypatch.setenv("POSTIZ_URL", "https://p.example.com")
-    monkeypatch.setenv("POSTIZ_API_KEY", "k")
+    monkeypatch.setenv("FANOPS_POSTER", "zernio")
+    monkeypatch.setenv("ZERNIO_API_KEY", "k")
     cfg = Config(root=tmp_path)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(
@@ -270,7 +269,7 @@ def test_publish_one_parks_post_without_url_in_needs_reconcile(tmp_path, monkeyp
     led.add_post(Post(
         id="post_g", parent_id=clip.id, account="a", account_id="ig_a",
         platform=Platform.instagram, caption="c", state=PostState.queued, post_type="post",
-        media_urls=["https://uploads.postiz.com/x.mp4"],
+        created_at="2026-06-01T00:00:00Z", media_urls=["https://media.zernio.com/m/x.mp4"],
     ))
     led.save()
 
@@ -279,14 +278,9 @@ def test_publish_one_parks_post_without_url_in_needs_reconcile(tmp_path, monkeyp
             self.status_code = code; self._b = {} if body is None else body; self.text = text
         def json(self):
             return self._b
-    def _get(url, **kw):
-        if "integrations" in str(url):
-            return _R(200, [{"id": "ig_a", "name": "a", "identifier": "instagram-standalone"}])
-        return _R(200, {"posts": []})
-    mocker.patch("requests.get", side_effect=_get)
-    mocker.patch("requests.post", return_value=_R(201, {"id": "postiz_1"}))  # id, no permalink
+    mocker.patch("requests.post", return_value=_R(201, {"_id": "z_1"}))  # id, no permalink
 
-    _publish_one(cfg, "post_g", backend="postiz")
+    _publish_one(cfg, "post_g", backend="zernio")
     # The post MUST NOT end in published — it has no permalink
     led_after = Ledger.load(cfg)
     p = led_after.posts["post_g"]

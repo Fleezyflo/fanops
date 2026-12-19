@@ -40,27 +40,19 @@ class _R:
 
 
 def _live(monkeypatch):
-    monkeypatch.setenv("FANOPS_POSTER", "postiz")
-    monkeypatch.setenv("POSTIZ_URL", "https://p.example.com")
-    monkeypatch.setenv("POSTIZ_API_KEY", "pk")
+    monkeypatch.setenv("FANOPS_POSTER", "zernio")
+    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
 
 
 def _wire(mocker):
-    """Postiz over a `requests` double: every create-post body lands in the returned list."""
+    """Zernio over a `requests` double: every create-post body lands in the returned list."""
     sent = []
-
-    def _get(url, **kw):
-        if "integrations" in str(url):
-            return _R(200, [{"id": "ig_1", "name": "a", "identifier": "instagram-standalone"},
-                            {"id": "tt_1", "name": "a", "identifier": "tiktok"},
-                            {"id": "yt_1", "name": "a", "identifier": "youtube"}])
-        return _R(200, {"posts": []})
 
     def _post(url, **kw):
         sent.append(kw.get("json") or {})
-        return _R(201, {"id": "postiz_1"})
+        return _R(201, {"_id": "z_1"})
 
-    mocker.patch("requests.get", side_effect=_get)
+    mocker.patch("requests.get", return_value=_R(200, {"accounts": []}))   # the Studio guard's auth probe
     mocker.patch("requests.post", side_effect=_post)
     return sent
 
@@ -97,11 +89,11 @@ def _source_file(tmp_path):
 
 
 def _moment(cfg, *, hook=HOOK, state=MomentState.clipped, source="/s.mp4") -> Ledger:
-    """Account `a` on Instagram via Postiz, and one moment with `hook` on a 20s source. Not saved."""
+    """Account `a` on Instagram via Zernio, and one moment with `hook` on a 20s source. Not saved."""
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(json.dumps({"accounts": [{
         "handle": "a", "account_id": "ig_1", "platforms": ["instagram"], "status": "active",
-        "integrations": {"instagram": "ig_1"}, "backends": {"instagram": "postiz"}}]}))
+        "integrations": {"instagram": "ig_1"}, "backends": {"instagram": "zernio"}}]}))
     led = Ledger.load(cfg)
     led.add_source(Source(id="src_1", source_path=str(source), language="en", width=1920, height=1080,
                           duration=20.0, sha256="sha_1"))
@@ -122,7 +114,7 @@ def _seed(cfg, *, hook=HOOK, burn_failed=True, clip_state=ClipState.queued, sour
                       hook_burn_failed=burn_failed, meta_captions=json.loads(json.dumps(CAPTIONS)),
                       media_url="https://h/old.mp4"))
     led.add_post(Post(id="p1", parent_id=CID, account="a", account_id="ig_1", platform=Platform.instagram,
-                      caption=SENTENCE, state=PostState.queued, post_type="post",
+                      caption=SENTENCE, state=PostState.queued, post_type="post", created_at=iso_z(NOW - timedelta(days=1)),
                       scheduled_time=iso_z(when or NOW - timedelta(seconds=60)), media_urls=["https://h/v.mp4"]))
     led.save()
     qualify(cfg, led, led.posts["p1"], now=clock)
@@ -167,7 +159,7 @@ def test_the_claim_holds_it_and_tallies_the_hook(tmp_path, monkeypatch, mocker):
     _seed(cfg)
     sent = _wire(mocker)
     tally = {}
-    assert _publish_one(cfg, "p1", "postiz", accounts=Accounts.load(cfg), _tally=tally, due_cutoff=NOW) is None
+    assert _publish_one(cfg, "p1", "zernio", accounts=Accounts.load(cfg), _tally=tally, due_cutoff=NOW) is None
     assert sent == [] and tally == {"hook_unburned": 1}
     held = Ledger.load(cfg).posts["p1"]
     assert held.state is PostState.queued and held.error_reason == UNBURNED
@@ -229,8 +221,7 @@ def test_a_hook_held_post_is_never_read_as_a_failure(tmp_path, monkeypatch, mock
     """The hook hold rides error_reason on a QUEUED post, like the tags hold. No error surface may count it,
     bucket it, retry it or reconcile it."""
     from fanops import digest
-    from fanops.post.publish_requeue import (_heal_obsolete_failed_for_daemon, _requeue_rate_limited_for_daemon,
-                                             _requeue_transient_failed_for_daemon)
+    from fanops.post.publish_requeue import _requeue_rate_limited_for_daemon, _requeue_transient_failed_for_daemon
     from fanops.post.run import publish_due
     from fanops.reconcile import reconcile_due
     from fanops.studio.views_common import is_transient_failure
@@ -250,7 +241,6 @@ def test_a_hook_held_post_is_never_read_as_a_failure(tmp_path, monkeypatch, mock
     assert posted_library(led, cfg, delivery="failed") == [] and posted_library(led, cfg, delivery="all") == []
     assert inflight_watch(led, cfg, now=NOW) == []
     assert _requeue_transient_failed_for_daemon(cfg) == 0 and _requeue_rate_limited_for_daemon(cfg) == 0
-    assert _heal_obsolete_failed_for_daemon(cfg) == 0
     poll = mocker.patch("requests.get", side_effect=AssertionError("a held post is never polled"))
     reconcile_due(cfg)
     assert poll.call_count == 0

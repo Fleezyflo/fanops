@@ -155,10 +155,7 @@
         "post.media",
         "post.metrics",
         "post.metrics.common",
-        "post.metrics.postiz_read",
         "post.metrics.zernio_read",
-        "post.postiz",
-        "post.postiz_errors",
         "post.providers",
         "post.publish_archive",
         "post.publish_dryrun",
@@ -166,8 +163,7 @@
         "post.publish_requeue",
         "post.run",
         "post.zernio",
-        "post.zernio_outcome",
-        "postiz_lifecycle"
+        "post.zernio_outcome"
       ]
     },
     "S13_reconcile_metrics": {
@@ -265,8 +261,6 @@
     "S18_health_diag": {
       "modules": [
         "audit",
-        "cutover",
-        "cutover_postiz",
         "doctor",
         "health",
         "health_model",

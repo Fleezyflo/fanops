@@ -62,7 +62,7 @@ def test_media_insights_real_shape_is_a_data_list_of_named_values():
 
 @pytest.mark.vcr
 def test_does_not_exist_error_is_NOT_a_scope_error():
-    """THE motivating bug, pinned to the real wire: a request for a non-Instagram id (e.g. a Postiz id)
+    """THE motivating bug, pinned to the real wire: a request for a non-Instagram id (e.g. a scheduler's post id)
     returns a `GraphMethodException` (code 100, subcode 33, "...does not exist..."). This is NOT a missing
     scope — `_is_scope_error` returning True on it is the false-block. This test records that real body and
     asserts the correct classification. It is EXPECTED-RED against the current `_is_scope_error` (which

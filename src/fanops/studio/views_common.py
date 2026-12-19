@@ -1,10 +1,7 @@
 """Shared read-model primitives for the Studio (no HTTP, no Flask): pagination, the terminology glossary,
 account-universe extraction, the time helpers (imminence + the deterministic per-post suggestion) and the
 batch-title lookup that several surfaces reuse. Imports ONLY fanops.* — never a sibling views_* module — so
-every surface module AND the views.py facade can depend on it without an import cycle.
-
-postiz_health_for_banner is snapshot-only (deps_health.json via read_dep_snapshot); it does not touch the
-network."""
+every surface module AND the views.py facade can depend on it without an import cycle."""
 from __future__ import annotations
 import logging
 from dataclasses import dataclass
@@ -61,7 +58,7 @@ TERM_DEFS = {
     "batch": "a named, account-targeted group of ingested footage",
     "surface": "one account-on-one-platform destination for a clip",
     "variant": "this account's own version of the clip (its hook/cut/caption)",
-    "integration": "the Postiz channel a handle+platform publishes through",
+    "integration": "the scheduler channel a handle+platform publishes through",
 }
 
 
@@ -282,107 +279,6 @@ def _batch_title(led: Ledger, bid: Optional[str]) -> Optional[str]:
     # yields None (renders no label), never an AttributeError. Dict lookup, no I/O.
     b = led.get_batch(bid) if bid else None
     return b.name if b is not None else None
-
-
-# D13b: the Postiz-down banner read-model. Snapshot-only — reads deps_health.json; never probes.
-
-
-def _any_channel_routes_to_postiz(cfg: Config) -> bool:
-    """True when at least one ACTIVE account channel's effective provider is postiz (intent, not creds —
-    a down Postiz is exactly when creds-readiness is moot). Fail-open False: an unreadable registry never
-    raises here (the banner just doesn't show)."""
-    try:
-        from fanops.accounts import load_accounts_safe
-        accounts, err = load_accounts_safe(cfg)
-        if err:
-            return False
-        for a in accounts.active():
-            for p in a.platforms:
-                if accounts.effective_provider(a.handle, p) == "postiz":
-                    return True
-    except Exception as e:
-        _log.warning("postiz-route check failed (banner suppressed): %s", e)
-    return False
-
-
-def postiz_health_for_banner(cfg: Config, *, now: "float | None" = None) -> dict:
-    """D13b read-model for the Studio Postiz-down banner. Returns {show, danger, status, hint}. Snapshot-only
-    (deps_health.json); no network. `danger` is True ONLY when the postiz row is unhealthy AND at least one
-    due postiz-routed post is waiting — a reaper-idle stack with nothing to publish is muted idle, not a stall.
-    `show` is True for danger OR muted idle OR unknown freshness when a channel routes to postiz.
-    Missing/stale/unreadable snapshot → show unknown (never silent hide). `now` unused (caller compat)."""
-    if not _any_channel_routes_to_postiz(cfg):
-        return {"show": False, "danger": False, "status": None, "hint": ""}
-    try:
-        from fanops.health import SnapshotFreshness, read_dep_snapshot
-        sr = read_dep_snapshot(cfg)
-        if sr.freshness is not SnapshotFreshness.FRESH or not isinstance(sr.data, dict):
-            return {"show": True, "danger": False, "status": None,
-                    "hint": f"Postiz health unknown (snapshot {sr.freshness.value})"}
-        snap = sr.data
-        deps = snap.get("deps") or []
-        row = next((d for d in deps if isinstance(d, dict) and d.get("name") == "postiz"), None)
-        docker_row = next((d for d in deps if isinstance(d, dict) and d.get("name") == "docker"), None)
-        if row is None:
-            return {"show": False, "danger": False, "status": None, "hint": ""}
-        status = row.get("status_code")
-        if row.get("ok"):
-            return {"show": False, "danger": False, "status": status, "hint": ""}
-        postiz_due = 0
-        try:
-            from fanops.studio.views_schedule import due_publish_plan
-            postiz_due = due_publish_plan(cfg).postiz_due
-        except Exception as e:
-            _log.warning("due_publish_plan failed in banner read (treat as idle): %s", e)
-        if postiz_due <= 0:
-            if _postiz_local_autostart(cfg):
-                hint = "Postiz idle (starts on publish)"
-            else:
-                where = f" (status: {status})" if status is not None else ""
-                hint = f"Postiz API unreachable{where}"
-            return {"show": True, "danger": False, "status": status, "hint": hint}
-        if status is not None:
-            hint = (f"Postiz API unhealthy (status: {status}) — publishes via Postiz are stalled. The container's "
-                    "health check is nginx-only and can lie; check `docker logs postiz` (see "
-                    "docs/POSTIZ_OPS.md).")
-        elif docker_row is not None and not docker_row.get("ok"):
-            detail = docker_row.get("detail") or ""
-            hint = f"Docker engine not answering ({detail})" if detail else "Docker engine not answering"
-        else:
-            hint = "Postiz API unreachable (no HTTP status)"
-        return {"show": True, "danger": True, "status": status, "hint": hint}
-    except Exception as e:
-        _log.warning("postiz banner snapshot read failed (showing unknown): %s", e)
-        return {"show": True, "danger": False, "status": None, "hint": "Postiz health unknown (read failed)"}
-
-
-def _postiz_local_autostart(cfg: Config) -> bool:
-    """True when local Postiz would auto-start on publish (presentation gate — no docker/script probe)."""
-    if not cfg.postiz_autostart:
-        return False
-    from fanops.postiz_lifecycle import _backend_is_postiz, _is_local
-    if not _backend_is_postiz(cfg):
-        return False
-    return _is_local(cfg.postiz_url or "")
-
-
-def postiz_autostart_hint(cfg: Config, *, now: "float | None" = None) -> dict:
-    """S10 golive/strip presentation: parked local Postiz (reaper-idle) vs a real publish stall.
-    Returns {parked, hint, danger, block_alert, show, status}. Reuses postiz_health_for_banner (snapshot-only)."""
-    banner = postiz_health_for_banner(cfg, now=now)
-    local_autostart = _postiz_local_autostart(cfg)
-    danger = bool(banner.get("danger"))
-    parked = bool(banner.get("show") and not danger and local_autostart)
-    if parked:
-        hint = "Postiz idle (starts on publish)"
-    elif banner.get("show") and not danger:
-        sc = banner.get("status")
-        where = f" (status: {sc})" if sc is not None else ""
-        hint = f"Postiz API unreachable{where}"
-    else:
-        hint = banner.get("hint") or ""
-    return {"parked": parked, "hint": hint, "danger": danger, "block_alert": danger,
-            "show": bool(banner.get("show")), "status": banner.get("status")}
 
 
 # MOL-781: transient classification reads Post.error_kind — never substring-scans error_reason.

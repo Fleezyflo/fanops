@@ -6,7 +6,7 @@ entry: metadata (name, kind, creds_env, available) + lazy factories for its post
 These factories return the exact poster classes / uploader functions the hand-written dispatch
 returned, and the lazy imports are preserved (building the registry imports no optional dep).
 `kind`: 'hosted' = the scheduler holds the social OAuth, FanOps sends a key + remote id
-(Postiz/Zernio); 'local' = dryrun; 'direct' (future) = FanOps holds the OAuth + does the native
+(Zernio); 'local' = dryrun; 'direct' (future) = FanOps holds the OAuth + does the native
 upload (YouTube). `available=False` (future) = registered-but-not-built."""
 from __future__ import annotations
 from dataclasses import dataclass
@@ -16,15 +16,13 @@ from fanops.config import Config
 
 
 # ── lazy factories (import the optional dep only when the provider is actually used) ──────────────────
-def _postiz_poster(cfg: Config): from fanops.post.postiz import PostizPoster; return PostizPoster(cfg)
 def _zernio_poster(cfg: Config): from fanops.post.zernio import ZernioPoster; return ZernioPoster(cfg)
 def _dryrun_poster(cfg: Config): from fanops.post.dryrun import DryRunPoster; return DryRunPoster(cfg)
 
-def _postiz_uploader(cfg: Config): from fanops.post.postiz import postiz_upload_media; return postiz_upload_media
 def _zernio_uploader(cfg: Config): from fanops.post.zernio import zernio_upload_media; return zernio_upload_media
 def _dryrun_uploader(cfg: Config):
     from fanops.post.media import dryrun_media_url
-    return lambda c, p, **_kw: dryrun_media_url(p)          # file:// — **kw absorbs account_id from ensure_*
+    return lambda c, p: dryrun_media_url(p)                 # file:// — no network
 
 
 @dataclass(frozen=True)
@@ -38,12 +36,11 @@ class Provider:
 
     def has_creds(self, cfg: Config) -> bool:
         # live-capable == this provider has its credential. dryrun (no creds_env) is never live. Delegates
-        # to the one cfg home so the postiz/zernio key checks stay single-sourced.
+        # to the one cfg home so the backend key checks stay single-sourced.
         return bool(self.creds_env) and cfg.backend_has_creds(self.name)
 
 
 PROVIDERS: dict[str, Provider] = {
-    "postiz": Provider("postiz", "hosted", "POSTIZ_API_KEY", True, _postiz_poster, _postiz_uploader),
     "zernio": Provider("zernio", "hosted", "ZERNIO_API_KEY", True, _zernio_poster, _zernio_uploader),
     "dryrun": Provider("dryrun", "local", "", True, _dryrun_poster, _dryrun_uploader),
 }

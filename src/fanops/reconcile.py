@@ -1,50 +1,36 @@
 """Reconcile stage (AUDIT H4). Resolves posts stranded in `submitting` (crash mid-publish, FIX F11)
-or `needs_reconcile` (ambiguous 5xx / network timeout after the body was sent, AUDIT C1). Two
-backends, two READ shapes. Zernio has a true per-post lookup (GET /posts/{postSubmissionId} ->
-status in-progress|failed|published|scheduled + publicUrl) and is polled one real backend id at a
-time (`is_real_submission_id`; a `fanops_` birth token 400s). Postiz has no per-post endpoint at
-all, so it is MIRRORED: ONE bulk read of GET /public/v1/posts over the widest window
-(PostizStatusClient.list_all) is projected onto every Postiz-backed post carrying a REAL
-submission id — pending, resting published/analyzed, AND held (`failed`/`error`/`queued` with a
-real sid). Either shape REQUIRES the submission id.
+or `needs_reconcile` (ambiguous 5xx / network timeout after the body was sent, AUDIT C1). Zernio has a
+true per-post lookup (GET /posts/{postSubmissionId} -> status in-progress|failed|published|scheduled +
+publicUrl) and is polled one real backend id at a time (`is_real_submission_id`; a `fanops_` birth token
+400s). The read REQUIRES the submission id. Besides the pending set, a TikTok `failed` post with a real id is
+polled too, so a post the vendor later published (or re-queued) is not left showing a stale failure.
 
-The mirror is STATELESS: Postiz's row is the single truth, and a pass over unchanged rows writes
-ZERO ledger bytes. The row's `state` token is kept VERBATIM on `Post.postiz_state` (observability
-only, MOL-784) and written only when the token CHANGED. What an observation may DO is bounded:
+What an observation may DO is bounded:
 
-  PUBLISHED, first observation on a pending OR held post -> promote (public_url <- releaseURL,
-                                                    media_id <- releaseId, published_at, publish
-                                                    buckets), behind the IG/TikTok liveness gates
-  ERROR, on a pending post                       -> the failed branch (incl. the candidate hold)
-  ERROR, on a held `queued` post                 -> by the stored cause (_route_held_vendor_error):
-                                                    transient -> sid cleared, queued (resubmit);
-                                                    other -> failed with that kind; none -> left
-  QUEUE, on a held `failed` post                 -> queued, sid kept, errors cleared (vendor recovered)
-  absent, on a held `failed` post                -> rejected (vendor row gone; Studio discard)
-  QUEUE / absent / anything else on pending      -> nothing but the postiz_state mirror
-  ANY later change on an ALREADY-published post  -> nothing but the postiz_state mirror
+  published, on a pending OR TikTok `failed` post -> promote (public_url, media_id <- the platform post id,
+                                                    published_at, publish buckets), behind the TikTok
+                                                    liveness gate
+  failed, on a pending post                      -> the failed branch (incl. the candidate hold)
+  scheduled, on a TikTok `failed` post           -> queued, sid kept, errors cleared (vendor recovered)
+  anything else                                  -> nothing (a pending post only age-escalates)
 
-No mirrored observation EVER moves a RESTING post into a re-queueable state — `failed` is
-re-queueable, so a mirror able to write it from published is a double-post vector. Promoting OUT
-of `failed` when the vendor is QUEUE/PUBLISHED is the inverse: it stops Studio lying. A post the
-backend stops resolving is LATE, not failed, and lateness is DERIVED from the row and the schedule
-at read time by the digest — never stamped into `error_reason`, because a stamp is a decision and
-this module makes none.
+No observation EVER moves a RESTING post into a re-queueable state — `failed` is re-queueable, so a reader
+able to write it from published is a double-post vector. A post the backend stops resolving is LATE, not
+failed, and lateness is DERIVED from the row and the schedule at read time by the digest — never stamped
+into `error_reason`, because a stamp is a decision and this module makes none.
 
 Consequence (the honest boundary): AUDIT H1 (Phase D) stamps EVERY crossposted post with a client
-idempotency token (submission_id="fanops_..."), which is not a real backend id, so such a post can
-never appear in a Postiz window and is never a Zernio GET key. It is never mirrored and never
-carries a postiz_state, but it IS still visited, so the (state, age) escalation can move a
-crash-stranded `submitting` claim into `needs_reconcile`. A post with genuinely NO submission_id
-at all (older data) is SKIPPED for human reconcile (the digest surfaces it). A real backend id
-from an ambiguous-5xx body overwrites the token, making that post cleanly auto-reconcilable. We
-never guess a post's fate — a wrong guess either drops a live post (untrackable) or re-queues a
-live one (double-publish), the exact C1/cascade hazards.
+idempotency token (submission_id="fanops_..."), which is not a real backend id, so such a post is never
+a Zernio GET key, but it IS still visited, so the (state, age) escalation can move a crash-stranded
+`submitting` claim into `needs_reconcile`. A post with genuinely NO submission_id at all (older data) is
+SKIPPED for human reconcile (the digest surfaces it). A real backend id from an ambiguous-5xx body
+overwrites the token, making that post cleanly auto-reconcilable. We never guess a post's fate — a wrong
+guess either drops a live post (untrackable) or re-queues a live one (double-publish), the exact
+C1/cascade hazards.
 
-A FATAL auth failure from EITHER backend (the shared AuthError base) halts the pass. A TRANSPORT
-failure is a log line and nothing else: a failed bulk fetch mirrors nobody this pass, and a failed
-Zernio poll leaves its post byte-identical. `fanops resolve <id> published --url` stays the manual
-route for a post the backend never surfaces. dryrun never reaches here (gated upstream)."""
+A FATAL auth failure (the shared AuthError base) halts the pass. A TRANSPORT failure is a log line and
+nothing else: a failed Zernio poll leaves its post byte-identical. `fanops resolve <id> published --url`
+stays the manual route for a post the backend never surfaces. dryrun never reaches here (gated upstream)."""
 from __future__ import annotations
 from typing import Optional
 from fanops.config import Config
@@ -56,14 +42,8 @@ from fanops.text import safe_public_url
 from fanops.timeutil import parse_iso, iso_z, publish_buckets
 from fanops.reconcile_mirror import (
     GetStatus,
-    _MIRROR_ABSENT,
-    _MIRROR_HELD,
-    _MIRROR_PUBLISHED,
-    _MIRROR_RESTING,
     _RECONCILABLE,
     _default_get_status,
-    _mirror_info,
-    _mirror_update,
     _reconcile_reads,
 )
 from datetime import datetime, timezone, timedelta
@@ -79,29 +59,9 @@ from datetime import datetime, timezone, timedelta
 _SUBMITTING_ESCALATE_AFTER = timedelta(hours=24)
 # Sprint 4: submitting with no submission_id cannot be polled — park needs_reconcile after grace (H02).
 _SUBMITTING_HEAL_AFTER = timedelta(minutes=15)
-# MOL-117: after this many consecutive IG confirm transport fail-opens on a Postiz-published row with a
-# safe URL, reconcile escalates to Postiz-rest promotion (same as _GATE_REST) instead of retrying forever.
-IG_CONFIRM_FAILOPEN_ESCALATE_AFTER = 3
-# The platforms whose own post id (Postiz releaseId, Zernio platformPostId) lands in Post.media_id at promotion:
+# The platforms whose own post id (Zernio platformPostId) lands in Post.media_id at promotion:
 # Instagram's media id and YouTube's video id. Zernio reads stats by that id for posts it did not publish.
 _MEDIA_ID_PLATFORMS = frozenset({Platform.instagram, Platform.youtube})
-
-
-def _ig_failopen_maybe_escalate(post, led: Ledger, captured_url, log) -> tuple:
-    """IG _GATE_FAILOPEN: persist safe URL, count consecutive fail-opens, escalate after cap.
-    Returns (post, escalate) — escalate=True falls through to Postiz-rest promotion."""
-    safe_url = safe_public_url(captured_url)
-    if not safe_url:
-        log("reconcile", post.id, "ig_confirm_transport_failopen")
-        return post, False
-    n = int(getattr(post, "ig_confirm_failopen_count", 0) or 0) + 1
-    post = post.model_copy(update={"public_url": safe_url, "ig_confirm_failopen_count": n})
-    led.posts[post.id] = post
-    if n >= IG_CONFIRM_FAILOPEN_ESCALATE_AFTER:
-        log("reconcile", post.id, "ig_confirm_failopen_postiz_rest_fallback")
-        return post, True
-    log("reconcile", post.id, "ig_confirm_transport_failopen")
-    return post, False
 
 
 def _tiktok_url_confirmed(cfg: Config, post, url: Optional[str], sub: Optional[str],
@@ -751,7 +711,7 @@ def _remint_birth_tokens(led: Ledger, cfg: Config, ids: list[str], now: datetime
 
 # Prefix on error_reason marking a TikTok post the REST gate refused to let rest in a terminal-positive
 # state (published/analyzed) because its LIVENESS is NOT confirmed — no live-verifiable url (oEmbed author
-# != reported username) / no real submission_id. IG rests on Postiz confirmation only (no Graph gate).
+# != reported username) / no real submission_id. IG rests on the backend's confirmation only (no Graph gate).
 # It is now the ONLY prefix reconcile writes to error_reason. A TikTok post carrying it is QUARANTINED to
 # needs_reconcile: reconcile_posts refuses to re-promote it while still unconfirmed, and the digest surfaces it.
 _UNVERIFIED_PREFIX = "unverified:"
@@ -814,82 +774,31 @@ def reconcile_due(cfg: Config) -> dict[str, int]:
     """One reconcile pass: every network READ runs OUTSIDE the ledger flock, and only the apply runs
     inside a tight transaction (mirrors cmd_reconcile; M1, same fix as publish #89).
 
-    Postiz is read ONCE — `PostizStatusClient.list_all` returns the whole corpus in a single call — and
-    the rows are projected onto every mirrored post before the lock is taken. Zernio keeps its per-post
-    poll. Both feed reconcile_posts inside ONE Ledger.transaction, which re-checks each post's CURRENT
-    state under the lock, so a post that moved between read and apply is handled correctly.
+    Zernio is polled per post before the lock is taken. The results feed reconcile_posts inside ONE
+    Ledger.transaction, which re-checks each post's CURRENT state under the lock, so a post that moved
+    between read and apply is handled correctly.
 
-    Failure is graded, not uniform. A FATAL AuthError from either backend halts the pass (every read
-    would fail). A TRANSPORT failure of the bulk fetch mirrors NOBODY this pass — it is a log line, and
-    the ledger is untouched, because a fetch that did not happen is not evidence about any post. A
-    Zernio poll error is CAPTURED and re-raised inside the apply so its per-post containment (log,
-    leave the row alone) stays where the rest of the per-post logic lives.
+    Failure is graded, not uniform. A FATAL AuthError halts the pass (every read would fail). A poll error
+    is CAPTURED and re-raised inside the apply so its per-post containment (log, leave the row alone) stays
+    where the rest of the per-post logic lives.
 
-    Fetch = mirrored / polled (network). Visit = token_only + local apply (no network). Age
-    ladder and husk reject run even when fetch is empty. Unpollable is not invisible.
-
-    The local Postiz stack is woken (ensure_up) ONLY while a mirrored post is PENDING: state in
-    _RECONCILABLE, and `mirrored` holds real submission ids only. That read is the one that can resolve
-    a post, so it wakes the stack every pass until Postiz does. Resting, held, token_only and polled
-    reads never wake it: against a stopped stack the bulk read is the transport failure above
-    (mirror_fetch_error, nobody mirrored), and with nothing pending the reaper stops the stack once idle.
+    Fetch = polled (network). Visit = token_only + local apply (no network): the apply answers a token_only
+    post with no observation, so only the (state, age) escalation can move it. Age ladder and husk reject
+    run even when fetch is empty. Unpollable is not invisible.
 
     Empty fetch -> local-only transaction (husk reject). Caller gates on backend/key. Returns the
     resolved counts."""
     snapshot = Ledger.load(cfg)
     healed = heal_stranded_submitting(cfg)
     log = get_logger(cfg)
-    mirrored, token_only, polled = _reconcile_reads(cfg, snapshot, log)
-    if not (mirrored or token_only or polled):
+    token_only, polled = _reconcile_reads(cfg, snapshot, log)
+    if not (token_only or polled):
         with Ledger.transaction(cfg) as led:
             _reject_exhausted_husks(led, cfg, log)
         return {"needs_reconcile": len(snapshot.posts_in_state(PostState.needs_reconcile)),
                 "published": len(snapshot.posts_in_state(PostState.published)),
                 "healed_submitting": healed}
-    if any(p.state in _RECONCILABLE for p in mirrored):  # a PENDING Postiz post: wake the stack to resolve it
-        from fanops.postiz_lifecycle import ensure_up
-        ensure_up(cfg)
-    polled_as: dict[str, str] = {}                       # post_id -> submission_id at read time (stale guard)
-    mirror: dict[str, dict] = {}                         # sid -> the observation reconcile_posts applies
-    # Every PENDING post on the Postiz side starts UNOBSERVED: status unknown, no postiz_state key, so the
-    # apply writes nothing on its behalf. A successful window overwrites that with the real observation. A
-    # failed window therefore degrades to exactly this: visited, un-mirrored, un-written.
-    for p in mirrored + token_only:
-        if p.state in _RECONCILABLE or (p.state in _MIRROR_HELD and is_real_submission_id(p.submission_id)):
-            mirror[p.submission_id] = {"status": "unknown"}
-            polled_as[p.id] = p.submission_id
-    if mirrored:
-        window = None
-        try:
-            from fanops.post.metrics.postiz_read import PostizStatusClient
-            window = PostizStatusClient(cfg).list_all()   # ONE call, widest window, no lock held
-        except AuthError:
-            raise                                        # bad key: every read fails -> halt, don't grind
-        except Exception as exc:
-            get_logger(cfg)("reconcile", "-", "mirror_fetch_error", err=str(exc)[:200], posts=len(mirrored))
-        if window is not None:
-            for p in mirrored:
-                info = _mirror_info(window.get(p.submission_id))
-                if info["status"] == "published" and (
-                        p.state in _RECONCILABLE or p.state in _MIRROR_HELD):
-                    _enrich_poll_liveness(cfg, p, info)
-                mirror[p.submission_id] = info
-            log("reconcile", "-", "mirror_window", rows=len(window), posts=len(mirrored))
-            failed_sids = sorted(sid for sid, i in mirror.items() if i.get("status") == "failed")
-            if failed_sids:
-                # The window's ERROR rows carry no cause (the public API hides Post.error), so the
-                # stamp below would read "no detail" for every one of them. postiz_errors reads the
-                # self-host's own Postgres for the stored failure and classifies it; a shortfall
-                # (remote stack, no docker, timeout) leaves the info dict untouched — same stamp as
-                # before, and the failed= vs detailed= counts on this event surface the degradation.
-                from fanops.post.postiz_errors import classify_error_text, fetch_error_details
-                details = fetch_error_details(failed_sids)
-                for sid, text in details.items():
-                    kind, why = classify_error_text(text)
-                    if why:
-                        mirror[sid]["errorMessage"] = why
-                        mirror[sid]["errorKind"] = kind
-                log("reconcile", "-", "error_detail", failed=len(failed_sids), detailed=len(details))
+    polled_as: dict[str, str] = {p.id: p.submission_id for p in token_only}   # post_id -> sid at read time (stale guard)
     results: dict[str, object] = {}                      # sid -> info dict OR captured Exception
     if polled:
         poll = _default_get_status(cfg, snapshot)        # only built when Zernio work exists; never dryrun
@@ -909,63 +818,28 @@ def reconcile_due(cfg: Config) -> dict[str, int]:
         if isinstance(r, Exception): raise r             # reconcile_posts' per-post except logs it
         return r
     with Ledger.transaction(cfg) as led:
-        led = reconcile_posts(led, cfg, get_status=cached, polled_as=polled_as, mirror=mirror)
+        led = reconcile_posts(led, cfg, get_status=cached, polled_as=polled_as)
         return {"needs_reconcile": len(led.posts_in_state(PostState.needs_reconcile)),
                 "published": len(led.posts_in_state(PostState.published)),
                 "healed_submitting": healed}
 
 
-def _route_held_vendor_error(led: Ledger, post, info: dict, log) -> None:
-    """A `queued` row whose real sid the vendor reports ERROR. publish_due refuses a real sid on every
-    tick, so the row moves only where the stored vendor cause sends it. Postiz `ERROR` with no release
-    proves nothing published; without that proof, or without a classified cause, the row stays put.
-
-      transient (media fetch / vendor 5xx) -> sid cleared, stays queued: publish_due resubmits
-      any other classified cause           -> failed with that kind, sid kept (Studio retry clears it)"""
-    kind, why = info.get("errorKind"), info.get("errorMessage")
-    if info.get("postiz_state") != "ERROR" or info.get("released") or kind is None or not why:
-        log("reconcile", post.id, "left: queued holds real sid on vendor ERROR")
-        return
-    sid = post.submission_id
-    if kind is ErrorKind.transient:
-        led.posts[post.id] = post.model_copy(update={"submission_id": None, "postiz_state": None})
-        led.set_post_state(post.id, PostState.queued, error_kind=ErrorKind.transient,
-                           error_reason=f"vendor ERROR on {sid}: {why} — dead submission cleared, resubmitting")
-        log("reconcile", post.id, "requeued: vendor ERROR transient, dead sid cleared", sid=sid)
-        return
-    led.set_post_state(post.id, PostState.failed, error_kind=kind,
-                       error_reason=f"reconciled: poster reports failed ({why})")
-    log("reconcile", post.id, "failed: queued held real sid on vendor ERROR", kind=kind.value)
-
-
 def reconcile_posts(led: Ledger, cfg: Config, *, get_status: Optional[GetStatus] = None,
                     now: Optional[datetime] = None,
-                    polled_as: dict[str, str] | None = None,
-                    mirror: dict[str, dict] | None = None) -> Ledger:
-    """The in-lock APPLY. `mirror` is the caller's pre-fetched Postiz observations, keyed by submission
-    id — this function performs NO bulk read of its own, because the read belongs outside the flock. A
-    submission id present in `mirror` is answered from it and never polled; everything else pending goes
-    through the `get_status` seam (Zernio's per-post GET, or a direct caller's stub)."""
+                    polled_as: dict[str, str] | None = None) -> Ledger:
+    """The in-lock APPLY. Every pending post with a real submission id, and every TikTok `failed` one, is
+    answered through the `get_status` seam (Zernio's per-post GET read before the lock, or a direct
+    caller's stub) — this function performs no read of its own, because the read belongs outside the flock."""
     poll = get_status or _default_get_status(cfg, led)
     now = now or datetime.now(timezone.utc)               # clock injected by tests; real callers default to UTC now
     log = get_logger(cfg)
-    mirror = mirror or {}
     _reject_exhausted_husks(led, cfg, log)
     _auto_heal_unbound_submissions(cfg, led, poll, log, now)
-    # RESTING posts (published/analyzed) the caller mirrored. The ONLY thing that may happen to one of them
-    # here is the postiz_state snapshot: a row that changed, or vanished, is RECORDED and nothing more. It
-    # is deliberately not a re-decision — `failed` is re-queueable, so a mirror allowed to move a live post
-    # into it is a double-post vector, and no backend row is evidence enough to spend a second publish on.
-    for post in [p for p in led.posts.values()
-                 if p.state in _MIRROR_RESTING and p.submission_id in mirror]:
-        upd = _mirror_update(post, mirror[post.submission_id])
-        if upd:
-            led.posts[post.id] = post.model_copy(update=upd)
-            log("reconcile", post.id, "mirrored", postiz_state=upd["postiz_state"], resting=post.state.value)
     remint_ids: list[str] = []
     for post in [p for p in led.posts.values()
                  if p.state in _RECONCILABLE
-                 or (p.state in _MIRROR_HELD and is_real_submission_id(p.submission_id))]:
+                 or (p.platform is Platform.tiktok and p.state is PostState.failed
+                     and is_real_submission_id(p.submission_id))]:
         if not post.submission_id:
             log("reconcile", post.id, "skipped: no submission_id")
             continue                       # no id -> cannot be looked up at all -> human reconcile
@@ -986,38 +860,27 @@ def reconcile_posts(led: Ledger, cfg: Config, *, get_status: Optional[GetStatus]
             else:
                 log("reconcile", post.id, "skipped: client token is not a backend id")
             continue
-        if post.submission_id in mirror:
-            info = mirror[post.submission_id]
-        else:
-            # Per-post resilience (mirrors publish_due, run.py:70-76): one post's poll error must NOT
-            # abort the whole pass — uncaught, that raise strands every post LATER in iteration order
-            # (an order-dependent availability bug). Contain it to THIS post.
-            try:
-                info = poll(post.submission_id) or {}
-            except AuthError:
-                raise                      # bad key/401 (Postiz OR Zernio): EVERY read will fail ->
-                                           # halt, don't grind. Type-matched on the shared AuthError
-                                           # base (P2) so any backend's 401 halts.
-            except Exception as exc:
-                # A read failure is NOT evidence about the post — it MAY be live. It buys a LOG LINE
-                # and nothing else: no state, and no prose into error_reason, which three substring
-                # parsers read and which used to carry this as a permanent do-not-look-again latch.
-                # The (state, age) escalation still applies, because it never consulted the read.
-                term = _apply_age_terminal(post, now)
-                if term is not None:
-                    led.posts[post.id] = post.model_copy(update=term["update"])
-                    log("reconcile", post.id, term["log"])
-                    continue
-                get_logger(cfg)("reconcile", post.id, "poll-error", err=str(exc)[:200])   # the detail rides the log stream
+        # Per-post resilience (mirrors publish_due, run.py:70-76): one post's poll error must NOT
+        # abort the whole pass — uncaught, that raise strands every post LATER in iteration order
+        # (an order-dependent availability bug). Contain it to THIS post.
+        try:
+            info = poll(post.submission_id) or {}
+        except AuthError:
+            raise                          # bad key/401: EVERY read will fail -> halt, don't grind.
+                                           # Type-matched on the shared AuthError base (P2) so any
+                                           # backend's 401 halts.
+        except Exception as exc:
+            # A read failure is NOT evidence about the post — it MAY be live. It buys a LOG LINE
+            # and nothing else: no state, and no prose into error_reason, which three substring
+            # parsers read and which used to carry this as a permanent do-not-look-again latch.
+            # The (state, age) escalation still applies, because it never consulted the read.
+            term = _apply_age_terminal(post, now)
+            if term is not None:
+                led.posts[post.id] = post.model_copy(update=term["update"])
+                log("reconcile", post.id, term["log"])
                 continue
-        mirror_upd = _mirror_update(post, info)           # {} unless the observed row token actually moved
-        if mirror_upd:
-            # Land the snapshot FIRST and rebind, so it survives whichever branch runs below (each one
-            # model_copy's from `post`) and so it lands ALONE when none of them writes. Nothing else in
-            # this pass may be inferred from it: it is what the row said, not what we concluded.
-            post = post.model_copy(update=mirror_upd)
-            led.posts[post.id] = post
-            log("reconcile", post.id, "mirrored", postiz_state=mirror_upd["postiz_state"])
+            get_logger(cfg)("reconcile", post.id, "poll-error", err=str(exc)[:200])   # the detail rides the log stream
+            continue
         status = (info.get("status") or "").lower()
         if status == "published":
             liv = info.get("liveness")
@@ -1104,9 +967,6 @@ def reconcile_posts(led: Ledger, cfg: Config, *, get_status: Optional[GetStatus]
                 get_logger(cfg)("reconcile", post.id, "archive_error", err=str(exc)[:120])   # fail-open: never block a recovered publish
             log("reconcile", post.id, "published")
         elif status == "failed":
-            if post.state is PostState.queued:
-                _route_held_vendor_error(led, post, info, log)
-                continue
             if post.state in (PostState.failed, PostState.error):
                 log("reconcile", post.id, "left: still failed")
                 continue
@@ -1138,20 +998,12 @@ def reconcile_posts(led: Ledger, cfg: Config, *, get_status: Optional[GetStatus]
                     error_kind=info.get("errorKind") or ErrorKind.unknown, error_reason=reason)
             log("reconcile", post.id, "failed", err=reason[:120])
         else:
-            # QUEUE / in-progress / scheduled / unknown / absent.
+            # in-progress / scheduled / unknown.
             if post.state in (PostState.failed, PostState.error):
-                raw = (info.get("postiz_state") or "")
-                if raw == _MIRROR_ABSENT:
-                    led.set_post_state(post.id, PostState.rejected, error_reason=None, error_kind=None)
-                    log("reconcile", post.id, "rejected: vendor row absent")
-                    continue
-                if status == "scheduled" or raw == "QUEUE":
+                if status == "scheduled":
                     led.set_post_state(post.id, PostState.queued, error_reason=None, error_kind=None)
                     log("reconcile", post.id, "requeued: vendor recovered to QUEUE")
                     continue
-                log("reconcile", post.id, f"left: {status or 'unknown'}")
-                continue
-            if post.state is PostState.queued:
                 log("reconcile", post.id, f"left: {status or 'unknown'}")
                 continue
             # Pending: the observation did not RESOLVE the post. Age-escalate submitting only.
@@ -1204,31 +1056,26 @@ def report_terminals(led: Ledger, now: Optional[datetime] = None) -> list[dict]:
         lp = led.posts[late["post_id"]]
         out.append({"post_id": lp.id, "state": lp.state.value, "event": "note lateness",
                     "would_set_state": lp.state.value,
-                    "reason": (f"{late['hours_late']}h past scheduled_time; "
-                               f"postiz_state={late['postiz_state'] or 'never mirrored'}")})
+                    "reason": f"{late['hours_late']}h past scheduled_time"})
     return out
 
 
 def pending_lateness(led: Ledger, now: Optional[datetime] = None) -> list[dict]:
-    """REPORT-ONLY: every pending post whose schedule has passed and whose mirrored Postiz row has NOT
-    reported publication. This is the LATENESS the module header names — DERIVED from the row and the
+    """REPORT-ONLY: every pending post whose schedule has passed and whose backend has NOT reported
+    publication. This is the LATENESS the module header names — DERIVED from the post and the
     schedule at read time, never stamped, because a stamp is a decision and this module makes none.
 
-    PURE: reads the ledger, writes nothing, and is a function of (state, schedule, submission id,
-    postiz_state) alone. One dict per late post — `post_id`, `platform`, `hours_late`, `postiz_state`
-    (None = never mirrored) — in ledger order, like every other read-only surface here.
+    PURE: reads the ledger, writes nothing, and is a function of (state, schedule, submission id)
+    alone. One dict per late post — `post_id`, `platform`, `hours_late` — in ledger order, like every
+    other read-only surface here.
 
     The predicate, whole:
 
       state in _RECONCILABLE   — the pending set. `queued` is deliberately OUT: it has no outbound
                                  attempt and therefore no backend row to be late against.
-      real submission id       — a `fanops_` client token can never match a Postiz window row, so its
-                                 postiz_state is permanently unknowable; reporting it as late would be
-                                 a claim about a backend we cannot have heard from.
+      real submission id       — a `fanops_` client token names no backend row; reporting it as late
+                                 would be a claim about a backend we cannot have heard from.
       _parked_age > 0          — the schedule has actually passed (a future post is not late).
-      postiz_state != PUBLISHED — the row is still non-terminal. A pending post whose row DID publish is
-                                 held back by a liveness gate, not by the backend; that is a different
-                                 problem and this section must not claim it as lateness.
 
     Deliberately NO grace window: "past schedule" is the whole test, so a post that parked
     `needs_reconcile` moments ago reports 0h. Inventing a threshold would be this module deciding
@@ -1241,8 +1088,6 @@ def pending_lateness(led: Ledger, now: Optional[datetime] = None) -> list[dict]:
         age = _parked_age(post, now)
         if age is None or age.total_seconds() <= 0:
             continue
-        if (post.postiz_state or "").strip().upper() == _MIRROR_PUBLISHED:
-            continue
         out.append({"post_id": post.id, "platform": post.platform.value,
-                    "hours_late": int(age.total_seconds() // 3600), "postiz_state": post.postiz_state})
+                    "hours_late": int(age.total_seconds() // 3600)})
     return out

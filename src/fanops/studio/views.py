@@ -12,7 +12,6 @@ from fanops.errors import ControlFileError, fail_open
 from fanops.ledger import Ledger
 from fanops.health_probes import deps_from_snapshot
 from fanops.health_projectors import sending_backend_label
-from fanops.studio import views_common   # module alias for build_system_strip's health/banner delegates (D13b)
 
 
 def led_for_request(cfg: Config) -> Ledger:
@@ -255,28 +254,6 @@ def _publish_mode_label(cfg: Config) -> str:
     return cfg.effective_publish_mode()
 
 
-def _postiz_down_on_helper_raise(cfg: Config) -> dict:
-    """Outer except for postiz_health_for_banner: show unknown if a channel routes to postiz OR the
-    route-check failed; hide only when we can prove no channel routes to postiz. Lives here so we
-    never re-touch publish-hot views_common for a strip-only raise shield (MOL-963 R2d)."""
-    unknown = {"show": True, "danger": False, "status": None,
-               "hint": "Postiz health unknown (read failed)"}
-    try:
-        from fanops.accounts import load_accounts_safe
-        accounts, err = load_accounts_safe(cfg)
-        if err:
-            return {**unknown, "hint": "Postiz health unknown (route check failed)"}
-        for a in accounts.active():
-            for plat in a.platforms:
-                if accounts.effective_provider(a.handle, plat) == "postiz":
-                    return unknown
-        return {"show": False, "danger": False, "status": None, "hint": ""}
-    except Exception as exc:
-        from fanops.log import get_logger
-        get_logger(cfg)("system_strip", "-", "postiz_route_check_error", err=str(exc)[:160])
-        return {**unknown, "hint": "Postiz health unknown (route check failed)"}
-
-
 def build_system_strip(cfg: Config) -> dict:
     """Global system strip read-model: LIVE/DRYRUN mode + blocked gate count + failed-post alert. Health dots lazy-load via htmx."""
     from fanops.log import get_logger                     # a strip sub-read failure is RECORDED, never a silently-zeroed badge
@@ -321,20 +298,12 @@ def build_system_strip(cfg: Config) -> dict:
     except Exception as exc:
         get_logger(cfg)("system_strip", "-", "half_live_error", err=str(exc)[:160])
         half_live, half_live_hint = True, "readiness unavailable — not confirmed LIVE"
-    # D13b: Postiz-down banner — snapshot-only (deps_health.json).
-    # Helper raise → unknown when a channel routes to postiz OR the route-check itself failed; else hide.
-    try:
-        postiz_down = views_common.postiz_health_for_banner(cfg)
-    except Exception as exc:
-        get_logger(cfg)("system_strip", "-", "postiz_down_error", err=str(exc)[:160])
-        postiz_down = _postiz_down_on_helper_raise(cfg)
     return {"is_live": cfg.is_live, "mode": sending_backend_label(cfg, deps_from_snapshot(cfg)), "blocked_gates": blocked,
             "strip_metrics_unknown": strip_metrics_unknown,
             "recoverable_sources": recoverable, "failed": failed, "insights_blocked": insights_blocked,
             "counting_stopped": counting_stopped,
             "errored_sources": errored, "errored_first_id": errored_first_id,
-            "half_live": half_live, "half_live_hint": half_live_hint,
-            "postiz_down": postiz_down}
+            "half_live": half_live, "half_live_hint": half_live_hint}
 
 
 

@@ -3,8 +3,7 @@
    CTA (card.next_blocker -> card.next_anchor) and the RELOCATED per-handle onboarding forms in the body.
    Every hx-post endpoint / field name / hx-target / hx-swap is byte-identical to the pre-U12 panel — only
    the LAYOUT moved (station matrix -> per-account card). Rendered by _golive_panel.html for each card in
-   status.account_cards. Expects `card` (AccountOnboardingCard), `integrations` (discover result | None),
-   `status` (GoLiveStatus). The API key / Meta token stay WRITE-ONLY: no secret is ever rendered as a value. #}
+   status.account_cards. Expects `card` (AccountOnboardingCard) and `status` (GoLiveStatus). The API key / Meta token stay WRITE-ONLY: no secret is ever rendered as a value. #}
 {% set a = card.account %}
 {% set demoted = card.channels|length == 0 %}
 <article class="onboarding-card{{ ' is-demoted' if demoted else '' }}" data-handle="{{ a.handle }}">
@@ -59,19 +58,8 @@
         <tr id="map-{{ a.handle }}-{{ ch.platform }}">
           <td><strong>{{ a.handle }}</strong> <span class="muted">{{ ch.platform }}</span></td>
           <td>
-            {% if integrations %}
-              {% set matches = integrations|selectattr('platform', 'equalto', ch.platform)|list %}
-              {% set opts = matches if matches else integrations %}
-              <select name="map__{{ a.handle }}__{{ ch.platform }}" aria-label="Postiz integration for {{ a.handle }} {{ ch.platform }}">
-                <option value="">— keep current ({{ ch.integration_id or 'unmapped' }}) —</option>
-                {% for it in opts %}
-                  <option value="{{ it.id }}" {{ 'selected' if it.id == ch.integration_id else '' }}>{{ it.name }} · {{ it.platform }} ({{ it.id }})</option>
-                {% endfor %}
-              </select>
-            {% else %}
-              <span class="muted">current: {{ ch.integration_id or 'unmapped' }}</span>
-              <input type="text" name="map__{{ a.handle }}__{{ ch.platform }}" placeholder="paste integration id (or Discover to pick)">
-            {% endif %}
+            <span class="muted">current: {{ ch.integration_id or 'unmapped' }}</span>
+            <input type="text" name="map__{{ a.handle }}__{{ ch.platform }}" placeholder="paste integration id (or Discover to pick)">
           </td>
         </tr>
         {% endfor %}
@@ -88,7 +76,7 @@
       <label class="backend-pick">backend
         <select name="backend" aria-label="Scheduler backend for {{ a.handle }} {{ ch.platform }}">
           <option value="default" {{ 'selected' if not ch.backend else '' }}>default (global)</option>
-          {% for b in ['postiz', 'zernio', 'dryrun'] %}<option value="{{ b }}" {{ 'selected' if b == ch.backend else '' }}>{{ b }}</option>{% endfor %}
+          {% for b in ['zernio', 'dryrun'] %}<option value="{{ b }}" {{ 'selected' if b == ch.backend else '' }}>{{ b }}</option>{% endfor %}
         </select></label>
       <label class="confirm">⚠ <input type="checkbox" name="confirm" value="1"> publish to the REAL account</label>
       <button type="submit">Set backend</button>

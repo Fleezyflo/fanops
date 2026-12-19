@@ -193,7 +193,7 @@ from "passed silently" would rebuild the blind spot it exists to close.
   one key, `00_control/cutover.json` `metrics_confirmed`. It is **auto-stamped open** by
   `track._auto_validate_metrics_shape` on the first real, non-degraded analyzed metric from a live
   backend, and it **never re-closes** — nothing in the tree writes `metrics_confirmed` False
-  (`cutover_postiz` and the auto-stamp write only `True`). So it proves the metric FIELD-SHAPE and
+  (its only writer, the auto-stamp, writes only `True`). So it proves the metric FIELD-SHAPE and
   says nothing about intent. What it actually freezes: `variant_amplify`, `variant_transfer` (at
   `caption._transferred_hooks` plus the digest "borrowing" label), and — through `p4_unlocked`, which
   adds an attributed-signal floor on top of it — `p4_dim_bias` and `timing_bias`. Consent is a

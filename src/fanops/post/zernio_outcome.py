@@ -1,5 +1,5 @@
 """The typed result of ONE Zernio create attempt (POST /posts). PRIVATE to the Zernio backend: it never
-crosses the Poster protocol, which stays `publish(led, post_id) -> Ledger` for EVERY backend. postiz.py,
+crosses the Poster protocol, which stays `publish(led, post_id) -> Ledger` for EVERY backend.
 dryrun.py and post/__init__.py neither import nor know about this module, and must stay that way — an
 unrelated backend does not pay for a Zernio contract quirk (report 11 §4/§10, invariant I-11).
 

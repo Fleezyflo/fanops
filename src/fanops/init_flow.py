@@ -22,18 +22,13 @@ def write_context_template(cfg: Config) -> bool:
     return True
 
 
-def run_init(cfg: Config, *, postiz_url: str = "", postiz_key: str = "",
-             go_live: bool = False, validate_learning: bool = False) -> dict:
+def run_init(cfg: Config, *, go_live: bool = False) -> dict:
     """Walk a fresh checkout toward doctor-clean ready-to-go-live. Idempotent + resumable."""
     steps: list[str] = []
     if write_context_template(cfg):
         steps.append("wrote context.md template")
-    if postiz_url.strip():
-        from fanops.studio.golive import set_postiz_config
-        res = set_postiz_config(cfg, postiz_url.strip(), postiz_key)
-        steps.append(f"postiz: {'ok' if res.ok else res.error}")
     state = setup_state(cfg)
-    if state in ("CONNECTED", "VALIDATED", "LIVE") and cfg.postiz_api_key:
+    if state in ("CONNECTED", "VALIDATED", "LIVE") and cfg.zernio_api_key:
         from fanops.studio.golive import discover_channels
         res = discover_channels(cfg)
         steps.append(f"discover_channels: {'ok' if res.ok else res.error}")
@@ -48,12 +43,6 @@ def run_init(cfg: Config, *, postiz_url: str = "", postiz_key: str = "",
         from fanops.studio.golive import go_live
         gl = go_live(cfg, confirmed=True)
         result["go_live"] = gl.ok
-        result["state"] = setup_state(cfg)
-        result["next"] = setup_next_action(cfg)
-    if validate_learning:
-        from fanops.studio.golive import validate_learning
-        vl = validate_learning(cfg, confirmed=True)
-        result["validate_learning"] = vl.ok
         result["state"] = setup_state(cfg)
         result["next"] = setup_next_action(cfg)
     return result

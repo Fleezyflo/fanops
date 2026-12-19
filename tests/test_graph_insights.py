@@ -86,7 +86,7 @@ def test_metrics_for_graph_product_type_feed_excludes_reels_only():
 
 
 def test_insights_metrics_for_service_tokens():
-    # Service post-type tokens (Postiz) map to the Meta table keys used in _MEDIA_METRICS.
+    # Service post-type tokens (post|story) map to the Meta table keys used in _MEDIA_METRICS.
     post_m = meta_graph.insights_metrics_for("post")
     story_m = meta_graph.insights_metrics_for("story")
     assert "ig_reels_avg_watch_time" in post_m

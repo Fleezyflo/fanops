@@ -1,7 +1,7 @@
 """T4 — the STATE TRANSITION enforces identity-of-truth (not a read-only verb nobody runs).
 
 A post may only REST in published/analyzed if its identity is CONFIRMED:
-  IG      -> Postiz status==published + a real releaseURL (media_id arrives at promotion from releaseId)
+  IG      -> backend status==published + a real releaseURL (media_id arrives at promotion from releaseId)
   TikTok  -> a live-verified public_url (T8 oEmbed author==handle); for T4 the gate requires at
              least a non-empty safe_public_url AND a real (non fanops_) submission_id.
 An UNCONFIRMED post QUARANTINES to a visible parked state (needs_reconcile) with a clear error_reason
@@ -10,7 +10,7 @@ STABLE across passes (idempotent): a post awaiting its verifier lands in the SAM
 it never flips published<->parked every tick (that would be thrash, not a park).
 
 Enforcement points:
-  - reconcile_posts published branch: IG rests on Postiz confirmation; TikTok REST-gate + oEmbed.
+  - reconcile_posts published branch: IG rests on backend confirmation; TikTok REST-gate + oEmbed.
   - Authored-post feed-match enrichment was deleted (MOL-775); it is not a liveness source.
 """
 from fanops.cli import main
@@ -32,52 +32,52 @@ def _post(led, pid, state, *, platform=Platform.instagram, sub=None, url=None, m
                       post_type=post_type, published_at=published_at, error_reason=error_reason))
 
 
-# ------------------------------------- IG: reconcile liveness stands on Postiz-confirmation --------
-def test_reconcile_promotes_postiz_confirmed_ig_even_without_media_id(tmp_path):
-    # THE 6-STUCK-POSTS FIX, reconcile side. An IG post parked in needs_reconcile whose Postiz get_status
+# ------------------------------------ IG: reconcile liveness stands on backend confirmation --------
+def test_reconcile_promotes_backend_confirmed_ig_even_without_media_id(tmp_path):
+    # THE 6-STUCK-POSTS FIX, reconcile side. An IG post parked in needs_reconcile whose backend get_status
     # returns status==published + a real releaseURL RESTS published — even though media_id is None.
-    # Liveness authority is Postiz's published-confirmation, NOT a Graph media_id match.
+    # Liveness authority is the backend's published-confirmation, NOT a Graph media_id match.
     cfg = Config(root=tmp_path); led = Ledger.load(cfg)
-    _post(led, "confirmed", PostState.needs_reconcile, sub="postiz_real_1",
+    _post(led, "confirmed", PostState.needs_reconcile, sub="zreal_1",
           url="https://www.instagram.com/reel/CONFIRMED/", media_id=None, error_reason=None)
     led = reconcile_posts(led, cfg, get_status=lambda sid: {
         "status": "published", "publicUrl": "https://www.instagram.com/reel/CONFIRMED/"})
     p = led.posts["confirmed"]
-    assert p.state is PostState.published                # rests on the Postiz-confirmed releaseURL
+    assert p.state is PostState.published                # rests on the backend-confirmed releaseURL
     assert p.media_id is None                            # Graph enrichment absent -> never fabricated
     assert p.error_reason is None                        # a clean promotion (no stale reason survives)
 
 
-def test_reconcile_parks_ig_not_confirmed_by_postiz(tmp_path):
-    # PHANTOM PROTECTION intact (the hole must NOT reopen): an IG post whose Postiz get_status does NOT
+def test_reconcile_parks_ig_not_confirmed_by_backend(tmp_path):
+    # PHANTOM PROTECTION intact (the hole must NOT reopen): an IG post whose backend get_status does NOT
     # confirm published — here status 'unknown' (the row is absent / not published) — does NOT rest. A
-    # stored public_url alone is never liveness proof; only a Postiz published-confirmation is.
+    # stored public_url alone is never liveness proof; only a backend published-confirmation is.
     cfg = Config(root=tmp_path); led = Ledger.load(cfg)
-    _post(led, "phantom", PostState.needs_reconcile, sub="postiz_real_1",
+    _post(led, "phantom", PostState.needs_reconcile, sub="zreal_1",
           url="https://www.instagram.com/reel/PHANTOM/", media_id=None, error_reason=None)
     led = reconcile_posts(led, cfg, get_status=lambda sid: {"status": "unknown"})
     p = led.posts["phantom"]
-    assert p.state is PostState.needs_reconcile          # NOT rested — Postiz never confirmed it published
+    assert p.state is PostState.needs_reconcile          # NOT rested — the backend never confirmed it published
     assert p.state is not PostState.published
 
 
 def test_reconcile_parks_ig_published_but_no_releaseurl(tmp_path):
-    # PHANTOM PROTECTION, the no-releaseURL shape: Postiz get_status returns status==published but NO
+    # PHANTOM PROTECTION, the no-releaseURL shape: the backend's get_status returns status==published but NO
     # publicUrl (releaseURL absent -> get_status omits it), and the post has no prior url. That is NOT a
     # confirmed liveness signal (a published row must carry a real releaseURL) -> parked, never a ghost row.
     cfg = Config(root=tmp_path); led = Ledger.load(cfg)
-    _post(led, "norel", PostState.needs_reconcile, sub="postiz_real_1", media_id=None, error_reason=None)
+    _post(led, "norel", PostState.needs_reconcile, sub="zreal_1", media_id=None, error_reason=None)
     led = reconcile_posts(led, cfg, get_status=lambda sid: {"status": "published", "publicUrl": None})
     p = led.posts["norel"]
     assert p.state is PostState.needs_reconcile          # published-with-no-url stays parked (R1 fail-closed)
     assert p.state is not PostState.published
 
 
-def test_reconcile_promotes_fresh_ig_post_on_postiz_confirmation(tmp_path):
+def test_reconcile_promotes_fresh_ig_post_on_backend_confirmation(tmp_path):
     # A FRESH IG post (no unverified sentinel, no media_id yet) MUST still promote to published on a valid
-    # Postiz-confirmed URL. media_id is stamped at promotion from releaseId when the backend supplies it.
+    # backend-confirmed URL. media_id is stamped at promotion from releaseId when the backend supplies it.
     cfg = Config(root=tmp_path); led = Ledger.load(cfg)
-    _post(led, "fresh", PostState.needs_reconcile, sub="postiz_fresh",
+    _post(led, "fresh", PostState.needs_reconcile, sub="zfresh",
           url="https://www.instagram.com/reel/FRESH/", media_id=None, error_reason=None)
     led = reconcile_posts(led, cfg, get_status=lambda sid: {
         "status": "published", "publicUrl": "https://www.instagram.com/reel/FRESH/"})
@@ -153,8 +153,8 @@ def test_tiktok_park_is_stable_across_two_passes(tmp_path):
     assert second.error_reason == first.error_reason     # identical -> stable, not thrash
 
 
-def test_ig_with_meta_creds_rests_on_postiz_only(tmp_path):
-    # Credentialed account (ig_user_id set) still rests on Postiz confirmation — no Graph gate.
+def test_ig_with_meta_creds_rests_on_backend_only(tmp_path):
+    # Credentialed account (ig_user_id set) still rests on backend confirmation — no Graph gate.
     import json
     cfg = Config(root=tmp_path)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
@@ -163,7 +163,7 @@ def test_ig_with_meta_creds_rests_on_postiz_only(tmp_path):
          "ig_user_id": "ig-cred-99"}]}))
     led = Ledger.load(cfg)
     url = "https://www.instagram.com/reel/CRED/"
-    _post(led, "cred", PostState.needs_reconcile, sub="postiz_cred", account="@cred",
+    _post(led, "cred", PostState.needs_reconcile, sub="zcred", account="@cred",
           url=url, media_id=None, error_reason=None)
     led = reconcile_posts(led, cfg, get_status=lambda sid: {
         "status": "published", "publicUrl": url, "releaseId": "mid_cred"})

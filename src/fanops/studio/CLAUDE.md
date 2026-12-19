@@ -16,7 +16,7 @@ actions, views) changes still require a Studio restart.
   `actions.py`, `actions_approve.py`, `actions_casting.py`, `actions_run.py`. Helpers (no transaction):
   `actions_common.py`, `actions_wipe.py`. Never mutate the ledger outside a transaction.
 - **`views*.py` are pure reads** — projections of `Ledger.load`, no ledger/control-file writes. The sanctioned
-  live-GET exception is gone; `views_common.postiz_health_for_banner` is snapshot-only. `lineage_stats` and
+  live-GET exception is gone. `lineage_stats` and
   `account_median_deltas` (`views_posted.py`) return new annotated
   lists via `dataclasses.replace` — MOL-70 parity, no in-place mutation. `suggest_time` lives in
   `views_common.py::suggest_time` and `clear_time` in `actions_schedule.py::clear_time`; import each from there —
@@ -32,7 +32,7 @@ operator discard. The tabs:
 - **Review** — the approve worklist (per-surface checkboxes → batch Approve/Reject; bulk-approve by moment
   (`approve_clip`) or account (`approve_account`); cast chips; batch-grouped).
 - **Schedule** — the approved-posts bucket cockpit (per-row Move / Use suggested / Clear time / Publish now /
-  Send back to Review, each row's Postiz integration shown). **Reschedule all** re-spreads via
+  Send back to Review, each row's integration id shown). **Reschedule all** re-spreads via
   `crosspost.surface_time`; the 40-min auto-stagger is reachable ONLY here, never imposed on one post.
 - **Posted** — the all-time shipped library (live URL + lift) + **Post again** (`actions.repost_post` mints a
   fresh awaiting_approval repost with an epoch-suffixed id — a repost, explicitly NOT a supersede).
@@ -67,7 +67,7 @@ queued post FIRST un-approves back to Review, THEN clears — a post is never le
 
 ## Secrets & persona-tab boundaries
 
-- **Every API key is write-only** (`POSTIZ_API_KEY`, `ZERNIO_API_KEY`, `META_GRAPH_TOKEN__<slug>`): set via
+- **Every API key is write-only** (`ZERNIO_API_KEY`, `META_GRAPH_TOKEN__<slug>`): set via
   `golive._dual_write`, NEVER rendered back into any template/response. Don't add a field that echoes one.
 - **Persona edits are authoritative** — a blank lever field CLEARS it (`personas.py`). Niche is the exception:
   an empty niche is refused (`persona niche is required`). Posted hashtags are `tag_line`'s three (catalog

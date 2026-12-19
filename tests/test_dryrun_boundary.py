@@ -17,6 +17,7 @@ from datetime import datetime, timezone
 
 from fanops import doctor
 from fanops.config import Config
+from fanops.health_types import DepHealth
 from fanops.ledger import Ledger
 from fanops.models import Post, PostState, Platform, Clip, ClipState, Moment, MomentState, SourceState
 from fanops.post.run import publish_due
@@ -112,7 +113,7 @@ def _ship_route_workspace(cfg):
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(json.dumps({"accounts": [
         {"handle": "ig", "account_id": "", "platforms": ["instagram"], "status": "active",
-         "integrations": {"instagram": "ig_1"}, "backends": {"instagram": "postiz"}, "persona": "v"},
+         "integrations": {"instagram": "ig_1"}, "backends": {"instagram": "zernio"}, "persona": "v"},
     ]}))
 
 
@@ -126,8 +127,12 @@ def test_ship_route_steps_2_6_dryrun_smoke(tmp_path, monkeypatch, mocker):
     # v0.1 ship route steps 2–6 in one dryrun workspace (docs/design/v0.1-ship-route.md).
     cfg = _cfg(tmp_path, monkeypatch)
     _ship_route_workspace(cfg)
-    monkeypatch.setenv("POSTIZ_API_KEY", "pk")
+    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
     monkeypatch.setenv("FANOPS_ACCOUNT_CASTING", "0")
+    # The key turns on two live reads the doctor makes — the authenticated /accounts probe and the dependency
+    # row. Both answer offline here: this smoke pins the workspace, not Zernio's reachability.
+    monkeypatch.setattr("fanops.post.zernio.zernio_check_auth", lambda cfg: True)
+    monkeypatch.setattr("fanops.health_probes.zernio_dep_health", lambda cfg: DepHealth("zernio", True, "reachable"))
 
     # §0 step 2 · Doctor — workspace structurally ready (brand brief + accounts valid).
     rep = doctor.doctor_report(cfg)

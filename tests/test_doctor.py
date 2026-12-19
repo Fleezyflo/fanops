@@ -6,25 +6,20 @@ from fanops.config import Config
 from fanops import doctor
 from tests.conftest import _REAL_CLAUDE_LOGIN_STATUS   # bound at collection, before the autouse stub
 
-_KEY = "sk-postiz-LEAK-CANARY-1234567890"          # a recognizable sentinel: must never reach the report
+_KEY = "sk-zernio-LEAK-CANARY-1234567890"          # a recognizable sentinel: must never reach the report
 
-def _postiz_cfg(tmp_path, *, mapped=True, validated=True):
-    """A Config for the M4 Postiz-learning-ready check: one ACTIVE account (fully mapped, or with an
-    unmapped instagram channel) + cutover.json (metrics_confirmed or not). Writes via cfg paths so the
-    data-root layout (MohFlow-FanOps/00_control) is never hand-guessed (mirrors test_doctor_notes_review_queue_count)."""
+def _zernio_cfg(tmp_path, *, mapped=True):
+    """One ACTIVE account, fully mapped to Zernio or with an unmapped instagram channel. Writes via cfg paths
+    so the data-root layout (MohFlow-FanOps/00_control) is never hand-guessed."""
     cfg = Config(root=tmp_path)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     integ = {"instagram": "ig_1"} if mapped else {}
     # R2: a mapped channel pairs integrations[p] with backends[p] (no drift); unmapped stays empty.
-    backs = {"instagram": "postiz"} if mapped else {}
+    backs = {"instagram": "zernio"} if mapped else {}
     cfg.accounts_path.write_text(json.dumps({"accounts": [
-        {"handle": "@probe", "platforms": ["instagram"], "status": "active", "access": "postiz",
+        {"handle": "@probe", "platforms": ["instagram"], "status": "active",
          "integrations": integ, "backends": backs}]}))
-    cfg.cutover_path.write_text(json.dumps({"metrics_confirmed": bool(validated)}))
     return cfg
-
-def _learning_check(rep):
-    return next((c for c in rep["checks"] if "learning" in c["label"].lower() and "postiz" in c["label"].lower()), None)
 
 
 def _env_check(rep):
@@ -33,7 +28,7 @@ def _env_check(rep):
 
 def test_doctor_fails_on_bad_fanops_poster_typo(tmp_path, monkeypatch):
     # strict doctor path must FAIL LOUD on a typo'd FANOPS_POSTER — runtime Config still dryruns (W4).
-    monkeypatch.setenv("FANOPS_POSTER", "positz")        # typo of "postiz"
+    monkeypatch.setenv("FANOPS_POSTER", "zernoi")        # typo of "zernio"
     rep = doctor.doctor_report(Config(root=tmp_path))
     ec = _env_check(rep)
     assert ec is not None and ec["ok"] is False
@@ -48,7 +43,7 @@ def test_doctor_passes_valid_env(tmp_path, monkeypatch):
 
 
 def test_runtime_config_failopen_on_poster_typo_while_doctor_fails(tmp_path, monkeypatch, caplog):
-    monkeypatch.setenv("FANOPS_POSTER", "positz")
+    monkeypatch.setenv("FANOPS_POSTER", "zernoi")
     with caplog.at_level(logging.WARNING):
         c = Config(root=tmp_path)
     assert c.poster_backend == "dryrun"
@@ -161,8 +156,10 @@ def test_doctor_claude_missing_hint_names_login(tmp_path, monkeypatch):
     assert "claude auth login" in hint and "API key" in hint
 
 def test_doctor_notes_learning_unvalidated(tmp_path, monkeypatch):
+    # No operator step unfreezes learning: the note says it confirms itself on the first real live metric.
     rep = doctor.doctor_report(Config(root=tmp_path))
-    assert any("cutover" in n.lower() for n in rep["notes"])    # points at the go-live harness
+    note = next(n for n in rep["notes"] if n.startswith("learning loop:"))
+    assert "NOT validation-confirmed" in note and "confirms itself" in note
 
 def test_doctor_notes_review_queue_count(tmp_path, monkeypatch):
     cfg = Config(root=tmp_path)
@@ -178,49 +175,20 @@ def test_cli_doctor_runs_and_prints(tmp_path, monkeypatch, capsys):
     assert rc in (0, 1)
     assert "doctor" in capsys.readouterr().out.lower()
 
-# --- M4: Postiz-learning readiness check + Blotato-string fixes ---
+# --- Zernio key hygiene + Blotato-string fixes ---
 
-def test_doctor_postiz_learning_ready_all_green(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_POSTER", "postiz"); monkeypatch.setenv("POSTIZ_API_KEY", _KEY)
-    rep = doctor.doctor_report(_postiz_cfg(tmp_path))
-    c = _learning_check(rep)
-    assert c is not None and c["ok"] is True            # key set + every channel mapped + cutover confirmed
-
-def test_doctor_postiz_learning_not_ready_key_unset(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_POSTER", "postiz"); monkeypatch.delenv("POSTIZ_API_KEY", raising=False)
-    rep = doctor.doctor_report(_postiz_cfg(tmp_path))
-    c = _learning_check(rep)
-    assert c is None  # B11: no Postiz creds -> learning checks omitted (not a vacuous pass)
-
-def test_doctor_postiz_learning_not_ready_channel_unmapped(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_POSTER", "postiz"); monkeypatch.setenv("POSTIZ_API_KEY", _KEY)
-    rep = doctor.doctor_report(_postiz_cfg(tmp_path, mapped=False))
-    c = _learning_check(rep)
-    assert c is not None and c["ok"] is False and "map" in c["hint"].lower()
-
-def test_doctor_postiz_learning_not_ready_cutover_unconfirmed(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_POSTER", "postiz"); monkeypatch.setenv("POSTIZ_API_KEY", _KEY)
-    rep = doctor.doctor_report(_postiz_cfg(tmp_path, validated=False))
-    c = _learning_check(rep)
-    assert c is not None and c["ok"] is False and "Validate learning" in c["hint"]
-
-def test_doctor_report_never_leaks_postiz_key(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_POSTER", "postiz"); monkeypatch.setenv("POSTIZ_API_KEY", _KEY)
-    rep = doctor.doctor_report(_postiz_cfg(tmp_path))
+def test_doctor_report_never_leaks_zernio_key(tmp_path, monkeypatch):
+    from fanops.health_types import DepHealth
+    monkeypatch.setenv("FANOPS_POSTER", "zernio"); monkeypatch.setenv("ZERNIO_API_KEY", _KEY)
+    monkeypatch.setattr("fanops.health_probes.zernio_dep_health", lambda c: DepHealth("zernio", True, "reachable"))
+    rep = doctor.doctor_report(_zernio_cfg(tmp_path), zernio_auth=lambda c: True)
     assert _KEY not in json.dumps(rep)                  # the key VALUE must never reach a label/hint/note
 
 def test_doctor_accounts_hint_names_studio_not_blotato(tmp_path, monkeypatch):
     # line-38 Blotato-string fix: the accounts-mapping hint must name the real post-PR#22 path (Studio), not Blotato
-    monkeypatch.setenv("FANOPS_POSTER", "postiz"); monkeypatch.setenv("POSTIZ_API_KEY", _KEY)
-    rep = doctor.doctor_report(_postiz_cfg(tmp_path, mapped=False))     # @probe instagram unmapped -> problem surfaced
+    rep = doctor.doctor_report(_zernio_cfg(tmp_path, mapped=False))     # @probe instagram unmapped -> problem surfaced
     ac = [c for c in rep["checks"] if "accounts.json" in c["label"]][0]
     assert ac["ok"] is False and "Blotato" not in ac["hint"] and "Studio" in ac["hint"]
-
-def test_doctor_learning_note_names_studio_validate(tmp_path, monkeypatch):
-    # line-57 Blotato-string fix: the unvalidated-learning note names the Studio Validate learning step
-    rep = doctor.doctor_report(Config(root=tmp_path))
-    assert any("Validate learning" in n for n in rep["notes"])
-
 
 def test_doctor_ship_report_omits_insights_check(tmp_path):
     # No doctor emits IG insights checks — ship doctor must not emit it even when blocked.
@@ -232,36 +200,10 @@ def test_doctor_ship_report_omits_insights_check(tmp_path):
 
 
 
-# --- T10: Postiz real-probe + Zernio auth in doctor (network-injected) ---
-
-def _postiz_check(rep):
-    return next((c for c in rep["checks"] if "postiz" in c["label"].lower() and ("reachable" in c["label"].lower() or "backend" in c["label"].lower())), None)
+# --- T10: Zernio auth in doctor (network-injected) ---
 
 def _zernio_check(rep):
     return next((c for c in rep["checks"] if "zernio" in c["label"].lower()), None)
-
-
-def test_doctor_postiz_real_probe_healthy(tmp_path, monkeypatch):
-    # A postiz deployment WITH a key + a HEALTHY real probe -> the Postiz-reachable check passes.
-    from fanops.post.postiz import PostizHealth
-    monkeypatch.setenv("FANOPS_POSTER", "postiz"); monkeypatch.setenv("POSTIZ_API_KEY", _KEY)
-    cfg = _postiz_cfg(tmp_path)
-    rep = doctor.doctor_report(cfg, postiz_probe=lambda c: PostizHealth(True, 200, ""))
-    c = _postiz_check(rep)
-    assert c is not None and c["ok"] is True
-
-
-def test_doctor_postiz_real_probe_unhealthy(tmp_path, monkeypatch):
-    # The nginx health-check LIES; the real probe (GET /integrations) is 502 -> doctor reports Postiz down,
-    # with the POSTIZ_OPS pointer, NEVER the key.
-    from fanops.post.postiz import PostizHealth
-    monkeypatch.setenv("FANOPS_POSTER", "postiz"); monkeypatch.setenv("POSTIZ_API_KEY", _KEY)
-    cfg = _postiz_cfg(tmp_path)
-    down = PostizHealth(False, 502, "Postiz backend unreachable (502) — see docs/POSTIZ_OPS.md.")
-    rep = doctor.doctor_report(cfg, postiz_probe=lambda c: down)
-    c = _postiz_check(rep)
-    assert c is not None and c["ok"] is False and "POSTIZ_OPS" in c["hint"]
-    assert _KEY not in json.dumps(rep)
 
 
 def test_doctor_zernio_auth_ok_and_fail(tmp_path, monkeypatch):
@@ -287,15 +229,12 @@ def test_doctor_zernio_auth_ok_and_fail(tmp_path, monkeypatch):
     assert zc3 is not None and zc3["ok"] is False
 
 
-def test_doctor_zernio_only_skips_postiz_dep_and_still_checks_zernio(tmp_path, monkeypatch):
-    """Postiz creds with no live Postiz route: reach check omitted, dep row skipped, Zernio still runs.
-    A compose dir on disk must not make doctor probe (and FAIL) a stopped Docker daemon."""
-    from fanops import health
-    compose = tmp_path / "compose"
-    compose.mkdir()
-    monkeypatch.setenv("FANOPS_POSTIZ_COMPOSE_DIR", str(compose))
-    monkeypatch.setenv("POSTIZ_API_KEY", _KEY)
-    monkeypatch.setenv("POSTIZ_URL", "http://127.0.0.1:4007/api")
+def test_doctor_zernio_deployment_checks_zernio_and_lists_no_retired_deps(tmp_path, monkeypatch):
+    """A Zernio-only live deployment: Zernio auth is checked, and the dependency rows hold no Postiz or Docker
+    entry — the retired backend's leftover creds and compose dir are never probed."""
+    from fanops import health_probes
+    from fanops.health_types import DepHealth
+    monkeypatch.setenv("POSTIZ_API_KEY", _KEY)                      # leftover creds of the retired backend
     monkeypatch.setenv("ZERNIO_API_KEY", "zk-not-a-secret")
     monkeypatch.setenv("FANOPS_LIVE", "1")
     monkeypatch.delenv("FANOPS_POSTER", raising=False)
@@ -305,17 +244,35 @@ def test_doctor_zernio_only_skips_postiz_dep_and_still_checks_zernio(tmp_path, m
         {"handle": "@tk", "platforms": ["tiktok"], "status": "active",
          "integrations": {"tiktok": "tk_1"}, "backends": {"tiktok": "zernio"}}]}))
 
-    def boom(*a, **k):
-        raise AssertionError("postiz/docker probe must not run on a Zernio-only live deployment")
-
-    monkeypatch.setattr(health, "_docker_health", boom)
-    rep = doctor.doctor_report(cfg, postiz_probe=boom, zernio_auth=lambda c: True)
-    assert _postiz_check(rep) is None
+    monkeypatch.setattr(health_probes, "zernio_dep_health", lambda c: DepHealth("zernio", True, "reachable"))
+    rep = doctor.doctor_report(cfg, zernio_auth=lambda c: True)
     zc = _zernio_check(rep)
     assert zc is not None and zc["ok"] is True
-    deps = {d["name"]: d for d in rep["deps"]}
-    assert deps["postiz"]["ok"] is True and deps["postiz"]["detail"] == "skipped (not routed live)"
-    assert deps["docker"]["ok"] is True and deps["docker"]["detail"] == "skipped (not routed live)"
+    names = {d["name"] for d in rep["deps"]}
+    assert "zernio" in names and not names & {"postiz", "docker"}
+    assert _KEY not in json.dumps(rep)
+
+
+def test_doctor_warns_on_a_channel_still_routed_to_the_retired_backend(tmp_path, monkeypatch):
+    """A channel accounts.json still routes to Postiz is a WARN naming the operator steps — never a FAIL, and
+    never an accounts.json problem (validate() blocks runs; this must not stop the other channels)."""
+    from fanops.accounts import retired_route_note
+    cfg = Config(root=tmp_path)
+    cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
+    cfg.accounts_path.write_text(json.dumps({"accounts": [
+        {"handle": "perca.late", "account_id": "", "platforms": ["instagram"], "status": "active",
+         "integrations": {"instagram": "cmqno5ops0abcdefghijklmno"}, "backends": {"instagram": "postiz"}},
+        {"handle": "molhamhomsi", "account_id": "", "platforms": ["instagram"], "status": "retired",
+         "integrations": {"instagram": "cmqno5ops0abcdefghijklmnp"}, "backends": {"instagram": "postiz"}}]}))
+    rep = doctor.doctor_report(cfg)
+    note = retired_route_note("perca.late", "instagram")
+    warn = [c for c in rep["checks"] if c["label"] == note]
+    assert len(warn) == 1
+    assert warn[0]["severity"] == "warn" and warn[0]["ok"] is True
+    assert "docs/design/zernio-switchover.md" in warn[0]["hint"]
+    assert not any("molhamhomsi" in c["label"] for c in rep["checks"])   # a retired account strands nothing
+    acct = next(c for c in rep["checks"] if c["label"].startswith("accounts.json valid"))
+    assert acct["ok"] is True
 
 
 # --- T12: permanent daemon-liveness + past-due-backlog guard (fail-closed) ---
@@ -366,7 +323,7 @@ def _write_accounts_for_daemon(cfg, rows):
 
 def _acct_row(handle, status, account_id="1"):
     return {"handle": handle, "account_id": account_id, "platforms": ["instagram"],
-            "status": status, "backends": {"instagram": "postiz"},
+            "status": status, "backends": {"instagram": "zernio"},
             "integrations": {"instagram": account_id}}
 
 
@@ -910,37 +867,28 @@ def test_approval_backlog_is_info_note_only_not_a_warn(tmp_path, monkeypatch):
     assert not any("approval" in c["label"].lower() for c in doctor._operational_sensor_checks(cfg))
 
 
-def test_postiz_ondemand_missing_script_is_an_info_note(tmp_path, monkeypatch):
-    """FANOPS_POSTIZ_ONDEMAND is a bootstrap-only path override. If set to a missing script, doctor emits
-    a lean INFO note (a `fanops up` bring-up concern) — not a publish-path failure."""
-    monkeypatch.setenv("FANOPS_POSTIZ_ONDEMAND", str(tmp_path / "nope" / "postiz-ondemand.sh"))
-    notes = doctor._doctor_notes(Config(root=tmp_path), [])
-    assert any("FANOPS_POSTIZ_ONDEMAND" in n and "does not exist" in n for n in notes)
-
-
 def _routed_live(tmp_path, monkeypatch):
     """Live per-channel routing with the legacy FANOPS_POSTER unset (resolves to dryrun)."""
     monkeypatch.delenv("FANOPS_POSTER", raising=False)
     monkeypatch.setenv("FANOPS_LIVE", "1")
-    monkeypatch.setenv("POSTIZ_URL", "http://127.0.0.1:5000"); monkeypatch.setenv("POSTIZ_API_KEY", "pk")
     monkeypatch.setenv("ZERNIO_API_KEY", "zk")
     cfg = Config(root=tmp_path)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(json.dumps({"accounts": [
         {"handle": "@ig", "account_id": "1", "platforms": ["instagram"], "status": "active",
-         "backends": {"instagram": "postiz"}, "integrations": {"instagram": "1"}},
+         "backends": {"instagram": "zernio"}, "integrations": {"instagram": "1"}},
         {"handle": "@tk", "account_id": "2", "platforms": ["tiktok"], "status": "active",
          "backends": {"tiktok": "zernio"}, "integrations": {"tiktok": "2"}}]}))
     return cfg
 
 
 def test_doctor_note_names_the_routed_backend_not_legacy_dryrun(tmp_path, monkeypatch):
-    """is_live with FANOPS_POSTER unset: the note names what sends (postiz, zernio), never 'dryrun (LIVE)'."""
+    """is_live with FANOPS_POSTER unset: the note names what sends (zernio), never 'dryrun (LIVE)'."""
     from fanops.health_types import DepHealth
     cfg = _routed_live(tmp_path, monkeypatch)
     assert cfg.poster_backend == "dryrun" and cfg.is_live
-    deps = [DepHealth("postiz", True, "reachable"), DepHealth("zernio", True, "reachable")]
-    assert doctor._doctor_notes(cfg, deps)[0] == "poster backend: postiz, zernio (LIVE)"
+    deps = [DepHealth("zernio", True, "reachable")]
+    assert doctor._doctor_notes(cfg, deps)[0] == "poster backend: zernio (LIVE)"
 
 
 def test_doctor_note_carries_the_sending_dep_detail(tmp_path, monkeypatch):
@@ -948,11 +896,10 @@ def test_doctor_note_carries_the_sending_dep_detail(tmp_path, monkeypatch):
     `deps` row annotates every sending provider."""
     from fanops.health_types import DepHealth, Severity
     cfg = _routed_live(tmp_path, monkeypatch)
-    down = [DepHealth("postiz", False, "unreachable"), DepHealth("zernio", True, "reachable")]
-    assert doctor._doctor_notes(cfg, down)[0] == "poster backend: postiz (unreachable), zernio (LIVE)"
+    down = [DepHealth("zernio", False, "unreachable")]
+    assert doctor._doctor_notes(cfg, down)[0] == "poster backend: zernio (unreachable) (LIVE)"
     unknown = [DepHealth("deps", False, "deps unknown (snapshot stale)", severity=Severity.UNKNOWN)]
-    assert doctor._doctor_notes(cfg, unknown)[0] == (
-        "poster backend: postiz (deps unknown (snapshot stale)), zernio (deps unknown (snapshot stale)) (LIVE)")
+    assert doctor._doctor_notes(cfg, unknown)[0] == "poster backend: zernio (deps unknown (snapshot stale)) (LIVE)"
 
 
 def test_doctor_note_dryrun_when_not_live(tmp_path, monkeypatch):

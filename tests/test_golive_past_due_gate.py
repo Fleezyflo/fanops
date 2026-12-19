@@ -21,7 +21,7 @@ from fanops.studio import golive
 FIXED_DT = datetime(2026, 6, 29, 12, 0, 0, tzinfo=timezone.utc)
 FIXED_ISO = iso_z(FIXED_DT)
 
-_ENV_KEYS = ("FANOPS_LIVE", "FANOPS_POSTER", "POSTIZ_URL", "POSTIZ_API_KEY", "ZERNIO_API_KEY")
+_ENV_KEYS = ("FANOPS_LIVE", "FANOPS_POSTER", "ZERNIO_API_KEY")
 _ENV_BASELINE = {k: os.environ.get(k) for k in _ENV_KEYS}
 
 
@@ -42,12 +42,12 @@ def _clean(monkeypatch, tmp_path):
 def _seed_live_ready(cfg: Config, monkeypatch) -> None:
     """Seed enough that the OTHER go_live gates (accounts valid, ready channel, creds present) all
     pass — so any failure isolates to the past-due gate this test is pinning."""
-    monkeypatch.setenv("POSTIZ_API_KEY", "k")
+    monkeypatch.setenv("ZERNIO_API_KEY", "k")
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(json.dumps({"accounts": [
         {"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active",
          "integrations": {"instagram": "ig_1"},
-         "backends": {"instagram": "postiz"}}]}))
+         "backends": {"instagram": "zernio"}}]}))
 
 
 def _seed_clip_and_queued_post(cfg: Config, *, post_id: str, scheduled_iso: str) -> str:
@@ -172,7 +172,7 @@ def test_go_live_past_due_gate_counts_only_drainable_posts(tmp_path, monkeypatch
     led.save()
     raw = json.loads(cfg.accounts_path.read_text())
     raw["accounts"].append({"handle": "@b", "account_id": "2", "platforms": ["instagram"], "status": "planned",
-                            "integrations": {"instagram": "ig_2"}, "backends": {"instagram": "postiz"}})
+                            "integrations": {"instagram": "ig_2"}, "backends": {"instagram": "zernio"}})
     cfg.accounts_path.write_text(json.dumps(raw))
 
     res = golive.go_live(cfg, confirmed=True, now=FIXED_DT)

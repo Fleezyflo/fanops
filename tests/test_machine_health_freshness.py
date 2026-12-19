@@ -11,10 +11,8 @@ from fanops.health_model import (
     build_health_report,
     deps_from_snapshot,
     snapshot_daemon_status,
-    snapshot_postiz_probe,
     strip_metrics_freshness_check,
 )
-from fanops.health_probes import postiz_doctor_check
 from fanops.health_projectors import project_strip_health
 from fanops.health_types import (
     STRIP_METRICS_CHECK_LABEL,
@@ -96,19 +94,6 @@ def test_daemon_liveness_snapshot_unknown_is_severity_unknown_not_no_heartbeat(t
     hint = (c.get("hint") or "").lower()
     assert "snapshot" in hint
     assert "no daemon heartbeat" not in hint
-
-
-def test_postiz_snapshot_unknown_is_severity_unknown(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_POSTER", "postiz")
-    monkeypatch.setenv("POSTIZ_URL", "http://127.0.0.1:5000")
-    monkeypatch.setenv("POSTIZ_API_KEY", "pk")
-    cfg = _cfg(tmp_path, monkeypatch)
-    # No deps snapshot → snapshot_postiz_probe unknown
-    h = snapshot_postiz_probe(cfg)
-    assert h.healthy is False and "snapshot" in (h.hint or "").lower()
-    chk = postiz_doctor_check(cfg, probe=snapshot_postiz_probe)
-    assert chk is not None
-    assert check_severity(chk) is Severity.UNKNOWN
 
 
 def test_observe_missing_snapshots_report_unhealthy_not_green(tmp_path, monkeypatch):

@@ -1,7 +1,7 @@
 """Zernio poster backend — a HOSTED scheduler (FANOPS_POSTER=zernio, or a per-account override). Lets
 FanOps publish TikTok WITHOUT passing TikTok app review: Zernio owns the TikTok app/OAuth, so the
 operator connects their TikTok accounts inside Zernio's dashboard and FanOps only needs an API key + the
-resulting account _ids. Same swappable-poster slot as Postiz, SAME asymmetric-retry safety: a bad key
+resulting account _ids. Same swappable-poster slot as dryrun, with asymmetric-retry safety: a bad key
 halts the queue by TYPE (ZernioAuthError); a 5xx / network drop after the body was sent parks
 needs_reconcile rather than re-POST a possible live post (idempotency note below).
 
@@ -263,7 +263,7 @@ def _tiktok_settings() -> dict:
 
 
 def _zernio_media_url(u: str) -> str:
-    # Postiz upload cache stores "id|https://…"; Zernio needs the bare hosted URL only.
+    # A legacy upload cache stores "id|https://…"; Zernio needs the bare hosted URL only.
     if "|" in u:
         _, rest = u.split("|", 1)
         if rest.startswith("http"):
@@ -643,7 +643,7 @@ class ZernioPoster:
         return ReconciliationRequired("retries_exhausted", f"no verdict after {_MAX_RETRIES} attempts — may be live")
 
     def publish(self, led: Ledger, post_id: str) -> Ledger:
-        """Poster protocol — signature UNCHANGED and shared with postiz/dryrun (invariant I-11). The SOLE
+        """Poster protocol — signature UNCHANGED and shared with dryrun (invariant I-11). The SOLE
         site mapping a Zernio create result onto the ledger, so each rule ("a 409 is never failed", "a
         candidate is never a submission_id") has exactly one owner to review."""
         post = led.posts[post_id]

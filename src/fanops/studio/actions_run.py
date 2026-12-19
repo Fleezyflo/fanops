@@ -549,7 +549,7 @@ def run_advance(cfg: Config, base_time: Optional[str] = None, *, confirmed: bool
         # live-ready provider's key (advance iterates accounts in deterministic order, so the first
         # failure is the first provider). Falls back to FANOPS_POSTER if no live channel exists.
         # UI-LIE-FIX: derive the auth-key name from the EXCEPTION CLASS, not a backend guess.
-        # The error type IS the truth (PostizAuthError -> POSTIZ_API_KEY, etc).
+        # The error type IS the truth (ZernioAuthError -> ZERNIO_API_KEY, etc).
         key = Config.auth_key_name_from_error(exc)
         return ActionResult(ok=False, error=f"FATAL auth failure — check {key}: {str(exc)[:160]}")
     except Exception as exc:

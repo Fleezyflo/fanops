@@ -1,12 +1,14 @@
 """Track stage: pull + record per-post performance. saves/shares/retention = algorithmic
 lift; likes ~ noise. lift_score WHITELISTS keys (FIX F23/F42 — unknown fields are
 ignored, never KeyError). pull_metrics binds the metrics reader per-account through _default_list_posts
-(postiz/zernio per-post analytics), stays injectable for tests; rows match
+(the Zernio analytics sweep), stays injectable for tests; rows match
 published/analyzed posts by submission_id."""
 from __future__ import annotations
+import json
 from datetime import datetime, timedelta, timezone
 from typing import Callable, Optional
 from fanops.config import Config
+from fanops.controlio import write_json_atomic
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.metrics_schedule import due_offset
@@ -29,25 +31,23 @@ def _metrics_trackable(cfg: Config, sid: Optional[str]) -> bool:
 
 _W = {"saves": 4.0, "shares": 4.0, "retention": 3.0, "reach": 0.001, "likes": 0.05}
 # T4 (honest lift): a weight at/above this is a PRIMARY signal (saves/shares/retention). When a primary
-# key is ABSENT from a metrics row — e.g. Postiz cannot deliver saves/retention — the lift_score is a
+# key is ABSENT from a metrics row — e.g. no platform delivers retention — the lift_score is a
 # PARTIAL objective; record_metrics stamps lift_degraded so the operator sees it instead of trusting a
 # reach/shares-dominated scalar. reach (0.001) / likes (0.05) are low-weight proxies, never "missing".
 _HIGH_WEIGHT = 1.0
 
 # Platform CAPABILITY: which lift keys a platform's analytics can STRUCTURALLY deliver — lockstep with the
-# read maps (MOL-16/17). Published-post metrics: IG/youtube/facebook/twitter via Postiz
-# (GET /public/v1/analytics/post/{id} — docs.postiz.com; IG postAnalytics emits Views/Reach/Saves/Likes/
-# Comments/Shares per instagram.provider.ts); TikTok via Zernio (_ZERNIO_LABEL_MAP). A metric the map
-# cannot emit is NOT a required primary for that platform and is NOT a lift_missing_keys gap. Add a label
-# to the map once; capability follows. Reach-only / likes-only noise still fails everywhere.
-_POSTIZ_LIFT_KEYS = frozenset({"likes", "shares", "comments", "reach", "saves", "views"})
-_ZERNIO_LIFT_KEYS = frozenset({"likes", "comments", "shares", "saves", "reach", "views"})
+# read map (MOL-16/17). Published-post metrics come from Zernio's analytics (_ZERNIO_LABEL_MAP), the same key
+# set on every platform. A metric the map cannot emit (retention) is NOT a required primary for that platform
+# and is NOT a lift_missing_keys gap. Add a label to the map once; capability follows. Reach-only / likes-only
+# noise still fails everywhere.
+_LIFT_KEYS = frozenset({"likes", "comments", "shares", "saves", "reach", "views"})
 _PLATFORM_METRICS: dict[Platform, frozenset[str]] = {
-    Platform.instagram: _POSTIZ_LIFT_KEYS,
-    Platform.tiktok:    _ZERNIO_LIFT_KEYS,
-    Platform.youtube:   _POSTIZ_LIFT_KEYS,
-    Platform.facebook:  _POSTIZ_LIFT_KEYS,
-    Platform.twitter:   _POSTIZ_LIFT_KEYS,
+    Platform.instagram: _LIFT_KEYS,
+    Platform.tiktok:    _LIFT_KEYS,
+    Platform.youtube:   _LIFT_KEYS,
+    Platform.facebook:  _LIFT_KEYS,
+    Platform.twitter:   _LIFT_KEYS,
 }
 
 def _platform_delivers(platform: Optional[Platform], key: str) -> bool:
@@ -63,12 +63,12 @@ ListPosts = Callable[[str], list[dict]]
 def _shape_proves_learning(metrics: dict, *, weights: Optional[dict] = None,
                            platform: Optional[Platform] = None, require_ig_retention: bool = False) -> bool:
     """True when a live analyzed row proves the metric field-shape for learning unfreeze. Fails closed
-    on present-but-null primaries (D1), reach-only / likes-only noise, and degraded Postiz (missing
+    on present-but-null primaries (D1), reach-only / likes-only noise, and a degraded row (missing
     saves — reach+shares is not enough). A full platform-available primary set always proves. `reach`
     + `saves` still proves; TikTok also proves on reach+shares (Zernio pin). MOL-17: `platform` names
     the row's Platform so a metric the platform CANNOT deliver is not a missing primary. MOL-18c:
     `require_ig_retention` (default OFF, caller-gated on cfg.ig_retention_proof) tightens Instagram
-    to require present-numeric retention even though Postiz capability omits it (Graph can deliver
+    to require present-numeric retention even though the Zernio capability omits it (Graph can deliver
     it). Fail-OPEN for platform None/unknown and for platforms that structurally can't (TikTok)."""
     if LIFT_SCORE not in metrics:
         return False
@@ -81,7 +81,7 @@ def _shape_proves_learning(metrics: dict, *, weights: Optional[dict] = None,
         if k in raw and (raw[k] is None or not isinstance(raw[k], (int, float)) or isinstance(raw[k], bool)):
             return False                                    # D1: explicit null/non-numeric in the live row
     if require_ig_retention and platform is Platform.instagram:
-        r = metrics.get("retention")                        # flag ON: IG must show retention to prove (Postiz map omits it)
+        r = metrics.get("retention")                        # flag ON: IG must show retention to prove (the Zernio map omits it)
         if not (isinstance(r, (int, float)) and not isinstance(r, bool)):
             return False                                    # Instagram without retention -> unproven
     if not _missing_high_weight(metrics, weights, platform):
@@ -90,7 +90,7 @@ def _shape_proves_learning(metrics: dict, *, weights: Optional[dict] = None,
     has_saves = isinstance(metrics.get("saves"), (int, float)) and not isinstance(metrics.get("saves"), bool)
     has_shares = isinstance(metrics.get("shares"), (int, float)) and not isinstance(metrics.get("shares"), bool)
     if has_reach and has_saves:
-        return True                                         # reach + saves proves (Postiz/Zernio)
+        return True                                         # reach + saves proves
     if platform is Platform.tiktok and has_reach and has_shares:
         return True                                         # TikTok pin: reach+shares still proves without saves
     if has_saves:
@@ -247,33 +247,29 @@ def pull_imported_insights(led: Ledger, cfg: Config, *, get=None,
 
 def _metrics_client_for(cfg: Config, backend: str, submission_ids: Optional[list[str]], *,
                         since: Optional[str] = None) -> ListPosts:
-    # One backend's metrics fetcher. postiz reads per post; zernio sweeps its analytics once and matches each row
-    # to these ids (Zernio post ids and platform post ids), from `since` (the oldest post's day).
+    # One backend's metrics fetcher. zernio sweeps its analytics once and matches each row to these ids
+    # (Zernio post ids and platform post ids), from `since` (the oldest post's day).
     # An unknown backend FAILS CLOSED + legibly (mirrors #251-#263): a stale FANOPS_POSTER already
     # degrades to dryrun at cfg (W4), so an unrecognized backend reaching here is a real routing bug,
-    # not a silent fallback. Lazy imports keep requests/postiz/zernio off the dryrun/core path.
-    if backend == "postiz":
-        from fanops.post.metrics.postiz_read import PostizMetricsClient
-        return PostizMetricsClient(cfg, submission_ids=submission_ids).list_posts
+    # not a silent fallback. Lazy imports keep requests/zernio off the dryrun/core path.
     if backend == "zernio":
         from fanops.post.metrics.zernio_read import ZernioMetricsClient
         return ZernioMetricsClient(cfg, keys=submission_ids, since=since).list_posts
-    raise ValueError(f"unknown backend {backend!r}: no metrics client (expected postiz/zernio)")
+    raise ValueError(f"unknown backend {backend!r}: no metrics client (expected zernio)")
 
 def _default_list_posts(cfg: Config, *, submission_ids: Optional[list[str]] = None,
                         posts: Optional[list] = None) -> ListPosts:
     # Backend-polymorphic. `posts` (per-post routing, zernio): group the pollable posts by RESOLVED backend
     # (an accounts.json `backends` override -> else the global FANOPS_POSTER) and fetch each group from its
-    # own client, concatenating the rows — so IG-via-Postiz and TikTok-via-Zernio metrics pull in ONE pass.
-    # When every post resolves to the global backend (no overrides), this is byte-identical to a single
-    # client. `submission_ids` (back-compat / a true single-backend deployment): ALL ids -> the global
+    # own client, concatenating the rows. A post on a channel routed nowhere (no provider, or a retired
+    # backend) is not fetched at all. When every post resolves to the global backend (no overrides), this is
+    # byte-identical to a single client. `submission_ids` (back-compat / a true single-backend deployment): ALL ids -> the global
     # backend's client (UNCHANGED). Lazy imports keep deps off the dryrun/core path.
     if posts is None:
         return _metrics_client_for(cfg, cfg.poster_backend, submission_ids)
     from fanops.accounts import load_accounts_safe
     accounts, err = load_accounts_safe(cfg)
     if err: get_logger(cfg)("backend_route", "accounts", "load_failed_global_fallback", err=err)
-    # IG metrics route through Postiz like other backends; retention unavailable via Postiz (accepted tradeoff).
     groups: dict[str, list[str]] = {}
     oldest: Optional[str] = None
     for p in posts:
@@ -283,7 +279,7 @@ def _default_list_posts(cfg: Config, *, submission_ids: Optional[list[str]] = No
         keys = groups.setdefault(backend, [])
         keys.append(p.submission_id)
         if backend == "zernio":
-            # Zernio reads a post it did not publish by the platform's own id (an Instagram reel Postiz published).
+            # Zernio reads a post it did not publish by the platform's own id (a reel published before Zernio).
             if p.media_id: keys.append(p.media_id)
             day = (p.published_at or "")[:10]
             if day and (oldest is None or day < oldest): oldest = day
@@ -303,9 +299,9 @@ def pull_metrics(led: Ledger, cfg: Config, *, list_posts: Optional[ListPosts] = 
     # now_iso). The fetch id-set + match-set are PUBLISHED OR ANALYZED (P3): an analyzed post stays
     # re-pollable so its series accumulates later cadence offsets. due_offset returns None once a post's
     # series is complete (or the post predates published_at), so a finished/timeline-less post is still
-    # fetched + flipped/updated but records no new row. Inert id-thread for any non-postiz backend (ignored).
-    # No feed enumeration on the pull path (MOL-790/775): media_id arrives at promotion from Postiz
-    # releaseId; post_type at mint.
+    # fetched + flipped/updated but records no new row.
+    # No feed enumeration on the pull path (MOL-790/775): media_id arrives at promotion (the status body's
+    # platform post id); post_type at mint.
     now = now or datetime.now(timezone.utc)
     pollable = (PostState.published, PostState.analyzed)
     fetch = list_posts or _default_list_posts(
@@ -335,14 +331,26 @@ def pull_metrics(led: Ledger, cfg: Config, *, list_posts: Optional[ListPosts] = 
     return led
 
 
+def _stamp_metrics_confirmed(cfg: Config) -> None:
+    """Merge the auto-validation stamp into cutover.json (atomic, every other key kept) — the file
+    validation_gate.learning_validated reads."""
+    from fanops.errors import fail_open                  # lazy: track keeps its errors import call-time
+    p = cfg.cutover_path
+    state: dict = {}
+    if p.exists():
+        with fail_open("track._stamp_metrics_confirmed"):
+            raw = json.loads(p.read_text())
+            state = raw if isinstance(raw, dict) else {}
+    write_json_atomic(p, {**state, "metrics_confirmed": True, "metrics_confirmed_auto": True})
+
+
 def _auto_validate_metrics_shape(led: Ledger, cfg: Config) -> None:
-    """De-gated learning (the operator's `fanops cutover metrics` step is removed): the FIRST real,
-    non-degraded analyzed metric pulled from a LIVE backend PROVES the metric field-shape against _W —
-    exactly what the manual cutover reconciled by hand. A degraded Postiz row (missing saves) does
+    """De-gated learning (no operator step): the FIRST real, non-degraded analyzed metric pulled from a
+    LIVE backend PROVES the metric field-shape against _W. A degraded row (missing saves) does
     NOT prove; likes-only / reach-only noise does not prove. Auto-stamp cutover.json `metrics_confirmed`
     so `learning_validated` unfreezes with NO operator probe. dryrun never reaches a real analytics row,
     so it never falsely unfreezes; a DEGRADED row is the unproven/mis-keyed case the gate exists for
-    and never stamps. Idempotent (skips once confirmed); the manual cutover still works."""
+    and never stamps. Idempotent (skips once confirmed)."""
     log = get_logger(cfg)
     if not cfg.is_live:
         log("learning", "auto_validate", "frozen_not_live"); return   # dryrun never proves a real shape
@@ -360,6 +368,5 @@ def _auto_validate_metrics_shape(led: Ledger, cfg: Config) -> None:
         else:
             log("learning", "auto_validate", "frozen_all_degraded", n=len(analyzed))   # rows exist, all missing a primary key
         return
-    from fanops import cutover
-    cutover._save_state(cfg, {"metrics_confirmed": True, "metrics_confirmed_auto": True})  # real data proved it
+    _stamp_metrics_confirmed(cfg)                                # real data proved it
     log("learning", "auto_validate", "unfrozen_on_real_metric", post=proven.id)   # the proof landed

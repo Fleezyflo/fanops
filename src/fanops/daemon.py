@@ -257,7 +257,6 @@ from fanops.daemon_siblings import (  # noqa: E402
     KEEPER_LABEL,
     KEEPER_POLL_INTERVAL_S,
     _install_keeper,
-    _install_postiz_reaper,
     ensure_keeper_loaded,
     keeper_plist_path,
 )
@@ -338,11 +337,7 @@ def install(cfg: Config, *, interval: int) -> dict:
     write_text_atomic(pp, render_plist(cfg, interval=interval))
     loaded = _load_plist(pp, LABEL)
     keeper = _install_keeper(cfg)
-    out = {"plist": str(pp), "interval": interval, "loaded": loaded, **keeper}
-    reaper = _install_postiz_reaper(cfg)
-    if reaper:
-        out.update(reaper)
-    return out
+    return {"plist": str(pp), "interval": interval, "loaded": loaded, **keeper}
 
 # launchd opens StandardOutPath / StandardErrorPath once and does not rotate them. Those fds are
 # O_APPEND, so the keeper can copytruncate without a kickstart: the next write goes to EOF.
@@ -839,25 +834,15 @@ def _pump_code(cfg: Config, pid: int | None) -> str | None:
 
 
 # ── one-step bring-up (`fanops up`) ────────────────────────────────────────────────────────────
-# Composes the four planes a cold/half-broken machine needs — git freshness (advisory), Docker+Postiz
-# (self-healing via the existing on-demand script), daemon freshness (restart-onto-current-code), and
-# Studio (report-only) — into ONE ordered, idempotent sequence that ends in a single honest verdict.
-# Brief: docs/design/briefs/16-one-step-bring-up.md. Reuses `postiz-ondemand.sh ensure` verbatim
-# (its docker_up + honest 200/401 probe + Mastra self-heal) and daemon.ensure's aliveness contract;
-# it reimplements NONE of Docker/compose/launchd. Never publishes (posts are born awaiting_approval),
+# Composes the three planes a cold/half-broken machine needs — git freshness (advisory), daemon freshness
+# (restart-onto-current-code), and Studio (report-only) — into ONE ordered, idempotent sequence that ends
+# in a single honest verdict. Brief: docs/design/briefs/16-one-step-bring-up.md. Reuses daemon.ensure's
+# aliveness contract; it reimplements NONE of launchd. Never publishes (posts are born awaiting_approval),
 # never flips FANOPS_LIVE. The git plane never mutates the tree; the daemon plane's `ensure` may
 # fast-forward it (`_fast_forward_checkout`).
 
-_DEFAULT_ONDEMAND = Path.home() / "postiz-selfhost" / "postiz-ondemand.sh"
-_ONDEMAND_WAIT_S = 200          # cold Postiz boot budget (script's own WAIT_S=180 + slack)
 _KICKSTART_HEARTBEAT_TRIES = 60 # confirm one fresh loop heartbeat after a restart (~2 min at 2s)
 _KICKSTART_HEARTBEAT_STEP = 2.0
-
-
-def _ondemand_script() -> Path:
-    """Path to the self-hosted Postiz on-demand script. Single resolver: postiz_lifecycle._ondemand_script."""
-    from fanops.postiz_lifecycle import _ondemand_script as resolve
-    return resolve()
 
 
 def _tail(text: str, n: int = 6) -> str:
@@ -948,7 +933,7 @@ def _version_signal(cfg: Config) -> tuple[str | None, str]:
     return (str(__version__), "version") if __version__ else (None, "unavailable")
 
 
-# ── the four planes (each returns a small verdict dict; tests drive them in isolation) ──────────
+# ── the three planes (each returns a small verdict dict; tests drive them in isolation) ─────────
 
 def _plane_git(cfg: Config) -> dict:
     """ADVISORY git freshness: `git fetch`, then report how far the CODE checkout's `main` trails
@@ -983,33 +968,6 @@ def _plane_git(cfg: Config) -> dict:
     else:
         detail = f"main is {behind} commit(s) behind origin/main — sync is the operator's call (bring-up does not mutate the tree)"
     return {"plane": "git", "ok": True, "behind": behind, "ahead": ahead, "detail": detail}
-
-
-def _plane_postiz(cfg: Config) -> dict:
-    """Docker + Postiz plane: shell out to `postiz-ondemand.sh ensure` (which starts Docker, brings
-    the stack up idempotently, self-heals the Mastra crash-loop, and runs the honest 200/401-past-nginx
-    probe — all reused verbatim). Gate: exit 0 = Postiz ready; non-zero surfaces the script's stderr
-    tail (the honest diagnostic). A missing script emits a clear NOT-READY for this plane, no crash.
-    No live Postiz-routed channel → skipped (ok, not a gate): Zernio-only bring-up does not start
-    Docker or Postiz."""
-    from fanops.postiz_lifecycle import _backend_is_postiz
-    if not _backend_is_postiz(cfg):
-        return {"plane": "postiz", "ok": True, "skipped": True,
-                "detail": "deferred (no live Postiz-routed channel; Zernio/other backends unaffected)"}
-    script = _ondemand_script()
-    if not script.exists():
-        return {"plane": "postiz", "ok": False,
-                "detail": f"on-demand script not found at {script} — set FANOPS_POSTIZ_ONDEMAND or install ~/postiz-selfhost/postiz-ondemand.sh"}
-    try:
-        r = subprocess.run(["bash", str(script), "ensure"], capture_output=True, text=True, timeout=_ONDEMAND_WAIT_S)
-    except subprocess.TimeoutExpired:
-        return {"plane": "postiz", "ok": False, "detail": f"postiz-ondemand.sh ensure timed out after {_ONDEMAND_WAIT_S}s"}
-    except OSError as e:
-        return {"plane": "postiz", "ok": False, "detail": f"could not run postiz-ondemand.sh ({type(e).__name__}: {e})"}
-    if r.returncode == 0:
-        return {"plane": "postiz", "ok": True, "detail": _tail(r.stdout, 2) or "backend answering past nginx"}
-    tail = _tail(r.stderr) or _tail(r.stdout) or f"exit {r.returncode}"
-    return {"plane": "postiz", "ok": False, "detail": tail}
 
 
 _LOCK_PIN_RE = re.compile(r"^([A-Za-z0-9_.-]+)==(\S+)")
@@ -1306,20 +1264,13 @@ def _plane_studio(cfg: Config) -> dict:
 
 
 def up(cfg: Config, *, kickstart: bool = True) -> dict:
-    """Compose the four planes in dependency order, gating each GATING plane on the prior's real
-    health signal, and return ONE verdict. git (advisory) -> postiz (gate) -> daemon (gate) ->
-    studio (report). Short-circuits at the first FAILING gate (postiz/daemon): a plane whose probe
-    fails stops the sequence with its diagnostic (honesty principle — never READY on an unproven
-    plane). git behind-main and a down Studio are surfaced but never block READY."""
+    """Compose the three planes in dependency order, gating the GATING plane on its real health
+    signal, and return ONE verdict. git (advisory) -> daemon (gate) -> studio (report). Short-circuits
+    at a FAILING daemon gate: its diagnostic stops the sequence (honesty principle — never READY on an
+    unproven plane). git behind-main and a down Studio are surfaced but never block READY."""
     git = _plane_git(cfg)
-    result = {"git": git, "postiz": None, "daemon": None, "studio": None,
+    result = {"git": git, "daemon": None, "studio": None,
               "ready": False, "first_fail": None, "verdict": ""}
-
-    postiz = _plane_postiz(cfg); result["postiz"] = postiz
-    if not postiz["ok"]:
-        result["first_fail"] = "postiz"
-        result["verdict"] = _render_verdict(result)
-        return result
 
     daemon_p = _plane_daemon(cfg, kickstart=kickstart); result["daemon"] = daemon_p
     if not daemon_p["ok"]:
@@ -1343,7 +1294,7 @@ def _render_verdict(result: dict) -> str:
 
 
 def format_up_report(result: dict) -> list[str]:
-    """The 4-line plane status + the verdict, for the CLI to print. A plane not reached (short-circuit)
+    """The 3-line plane status + the verdict, for the CLI to print. A plane not reached (short-circuit)
     prints as pending."""
     def line(name: str) -> str:
         p = result.get(name)
@@ -1351,4 +1302,4 @@ def format_up_report(result: dict) -> list[str]:
             return f"  [ -- ] {name}: (not reached)"
         mark = "skip" if p.get("skipped") else ("ok  " if p["ok"] else "DOWN")
         return f"  [{mark}] {name}: {p.get('detail', '')}"
-    return [line("git"), line("postiz"), line("daemon"), line("studio"), result["verdict"]]
+    return [line("git"), line("daemon"), line("studio"), result["verdict"]]

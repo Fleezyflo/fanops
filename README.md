@@ -1,6 +1,6 @@
 # FanOps
 
-**MOH FLOW FAN OPS** — an intelligent clip + cross-post engine for fan accounts. FanOps ingests long-form video, picks the best moments, cuts platform-ready clips (per-account length, framing, and hooks), writes captions, and cross-posts to Instagram (via Postiz) and TikTok (via Zernio). A local web cockpit (**FanOps Studio**) is where you review clips, approve the queue, schedule posts, manage personas, and go live — without touching JSON or env vars by hand.
+**MOH FLOW FAN OPS** — an intelligent clip + cross-post engine for fan accounts. FanOps ingests long-form video, picks the best moments, cuts platform-ready clips (per-account length, framing, and hooks), writes captions, and cross-posts to Instagram, TikTok and YouTube (via Zernio). A local web cockpit (**FanOps Studio**) is where you review clips, approve the queue, schedule posts, manage personas, and go live — without touching JSON or env vars by hand.
 
 ## Requirements
 
@@ -22,7 +22,7 @@ Prototype acceptance path — full checklist in **[docs/design/v0.1-ship-route.m
 
 1. **Install** — `python3.12 -m venv .venv && source .venv/bin/activate` then `pip install -e '.[dev,studio,asr,framing]'` and `./scripts/setup-hooks.sh`
 2. **Doctor** — `fanops doctor` exits 0 (green)
-3. **Studio + Go Live intake (S04)** — `fanops studio --install` → http://127.0.0.1:8787; Go-Live tab: connect Postiz (**Save & test**), add account(s), map each channel to Postiz integration; channel readiness matrix shows all active channels ready
+3. **Studio + Go Live intake (S04)** — `fanops studio --install` → http://127.0.0.1:8787; Go-Live tab: connect Zernio (API key, **Save & test**), then **Discover** → **Adopt** each channel connected in Zernio; channel readiness matrix shows all active channels ready
 4. **Upload (S02)** — Run tab: Upload video → Ingest inbox (chunked resumable upload)
 5. **Prepare + Review focus (S07)** — Run tab: Prepare everything; Review tab: bare `/review` account-first picker/auto-focus, approve selected
 6. **Schedule → publish** — Go live if not already (confirm checkbox); Schedule tab or Run tab publish with live confirm; post ships to real account
@@ -55,7 +55,7 @@ Machine-health channels: [docs/MACHINE_HEALTH.md](docs/MACHINE_HEALTH.md) (`/hea
 |-----|----------------|
 | [docs/RUNBOOK.md](docs/RUNBOOK.md) | First end-to-end run (canonical operator script) |
 | [docs/GOLIVE.md](docs/GOLIVE.md) | Publishing paths and safety |
-| [docs/POSTIZ_SETUP.md](docs/POSTIZ_SETUP.md) | Stand up Postiz |
+| [docs/design/zernio-switchover.md](docs/design/zernio-switchover.md) | The publishing backend (Zernio) and how to connect accounts to it |
 | [docs/MACHINE_HEALTH.md](docs/MACHINE_HEALTH.md) | Primary = doctor; projections; `/healthz` process-only |
 | [docs/ENFORCEMENT.md](docs/ENFORCEMENT.md) | What actually enforces each rule |
 | [docs/ENGINEERING_STANDARDS.md](docs/ENGINEERING_STANDARDS.md) | Craft guidance (not a gate) |

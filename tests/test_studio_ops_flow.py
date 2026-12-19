@@ -129,7 +129,8 @@ def test_publish_page_dryrun_guard_banner(tmp_path, monkeypatch):
 
 def test_operator_error_strips_backend_codes():
     from fanops.studio.views_posted import operator_error
-    assert "postiz" not in operator_error("postiz 429 too many requests").lower()
+    assert "zernio" not in operator_error("zernio 429 too many requests").lower()
+    assert "postiz" not in operator_error("postiz 429 too many requests").lower()   # rows the retired backend failed
     assert operator_error("", kind="rate_limit") == "Rate limited"
 
 def test_accept_suggested_spreads_multiple_posts(tmp_path):
@@ -184,7 +185,7 @@ def test_posted_failure_chip_uses_label(tmp_path):
     (cdir / "c0.mp4").write_bytes(b"V")
     led.add_clip(Clip(id="c0", parent_id="m1", path=str(cdir / "c0.mp4"), aspect=Fmt.r9x16, state=ClipState.queued))
     led.add_post(Post(id="p0", parent_id="c0", account="a", account_id="ig1", platform=Platform.instagram,
-                      caption="c", state=PostState.failed, error_reason="postiz 429",
+                      caption="c", state=PostState.failed, error_reason="zernio 429",
                       error_kind=ErrorKind.rate_limit, public_url="https://www.instagram.com/p/p/"))
     led.save()
     html = _client(cfg).get("/posted?delivery=failed").data.decode()

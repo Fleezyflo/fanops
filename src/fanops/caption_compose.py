@@ -288,10 +288,9 @@ def send_decision(cfg: Config, led: Ledger, post, *, reads=None, now=None) -> Se
 
 
 def _youtube_tags(hashtags) -> list[dict]:
-    # YouTube tags are bare keywords — strip a leading '#', dedupe, drop empties. Postiz's
-    # @IsYoutubeTagsLength caps the total label length (~500); stop before it so a long hashtag list
-    # can't 422 the whole post. Best-effort SEO, never load-bearing. THE tag shaper:
-    # build_postiz_payload and send_caption both call this.
+    # YouTube tags are bare keywords — strip a leading '#', dedupe, drop empties, and stop before YouTube's
+    # ~500-character tag budget so a long hashtag list can't fail the whole post. Best-effort SEO, never
+    # load-bearing. send_caption shows these labels for a YouTube post.
     out, used = [], 0
     for h in (hashtags or []):
         t = (h or "").lstrip("#").strip()
@@ -307,7 +306,7 @@ def send_caption(cfg: Config, led: Ledger, post, *, reads=None, now=None) -> tup
     A post that reached a platform (`_LIVE_POST_STATES`) shows what it sent: `Post.sent_content`, or
     the stored caption when an older send recorded none. Any other post shows `send_decision` — what a
     claim would send now, with fewer than three tags while the post is held. YouTube tags come back as
-    the bare labels `_youtube_tags` puts in Postiz `settings.tags`.
+    the bare labels `_youtube_tags` shapes.
     """
     if getattr(post, "state", None) in _LIVE_POST_STATES:
         sent = getattr(post, "sent_content", None)
@@ -323,7 +322,7 @@ def send_caption(cfg: Config, led: Ledger, post, *, reads=None, now=None) -> tup
 
 
 def posted_text_for(cfg: Config, led: Ledger, post) -> str:
-    """Vendor `content` (Postiz, every platform; Zernio). A claimed post (`submitting`) sends the text
+    """Vendor `content` (Zernio, every platform). A claimed post (`submitting`) sends the text
     its claim decided, `Post.sent_content`; any other post gets what `send_decision` decides now."""
     sent = getattr(post, "sent_content", None)
     if getattr(post, "state", None) is PostState.submitting and isinstance(sent, str):

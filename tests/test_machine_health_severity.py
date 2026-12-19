@@ -24,7 +24,7 @@ def test_dep_health_severity_derived_from_ok():
     assert up.severity is Severity.OK
     down = DepHealth("docker", False, "daemon down")
     assert down.severity is Severity.FAIL
-    skipped = DepHealth("postiz", True, "skipped (not configured)", severity=Severity.INFO)
+    skipped = DepHealth("zernio", True, "skipped (not configured)", severity=Severity.INFO)
     assert skipped.severity is Severity.INFO
 
 
@@ -54,7 +54,7 @@ def test_report_is_healthy_severity_table():
     )
     assert report_is_healthy(unk_rep) is False  # required UNKNOWN → unhealthy
 
-    dep_down = HealthReport(checks=[_check("a", True)], notes=[], deps=[DepHealth("postiz", False, "down")])
+    dep_down = HealthReport(checks=[_check("a", True)], notes=[], deps=[DepHealth("zernio", False, "down")])
     assert report_is_healthy(dep_down) is False
     assert overall_severity(dep_down) is Severity.FAIL
 

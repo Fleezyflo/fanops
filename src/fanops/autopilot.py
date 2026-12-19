@@ -8,7 +8,7 @@ operation and reports readiness:
      left for go-live (including that the LLM CLI is present on PATH).
 
 dryrun by default (produces fully-scheduled posts, publishes NOTHING). Going live is a
-SEPARATE, deliberate step via Postiz (self-hosted) or the manual publish-queue — never assumed here.
+SEPARATE, deliberate step via Zernio or the manual publish-queue — never assumed here.
 This module wires autonomy of the per-clip WORK; it never publishes and never edits the ledger."""
 from __future__ import annotations
 from pathlib import Path
@@ -39,7 +39,7 @@ def _env_rewrite_lock(env_path: Path):
 
 def set_env_var(env_path: Path, key: str, value: str) -> None:
     """Idempotently set `KEY=value` in a .env file, PRESERVING every other line (the file may hold
-    secrets like POSTIZ_API_KEY). Updates an existing assignment in place (tolerating `KEY = value`
+    secrets like ZERNIO_API_KEY). Updates an existing assignment in place (tolerating `KEY = value`
     spacing AND a dotenv `export KEY=value` prefix, which it keeps; ignoring a commented `# KEY=...`);
     appends if absent; creates the file if missing. NB: line endings are normalized to `\\n`.
     A value containing a newline is REJECTED (ValueError) — it would inject an arbitrary KEY=VALUE

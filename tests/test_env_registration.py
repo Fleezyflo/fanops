@@ -188,9 +188,8 @@ def test_the_marker_defaults_to_registering_nothing():
 def test_infra_keys_are_registered_bootstrap_or_process():
     reg = env_registry()
     assert reg["FANOPS_ROOT"].kind == "bootstrap"
-    assert reg["FANOPS_POSTIZ_ONDEMAND"].kind == "bootstrap"
     assert reg["FANOPS_STUDIO_GENERATION"].kind == "process"
-    assert {"FANOPS_ROOT", "FANOPS_POSTIZ_ONDEMAND", "FANOPS_STUDIO_GENERATION"}.isdisjoint(STUDIO_SETTABLE)
+    assert {"FANOPS_ROOT", "FANOPS_STUDIO_GENERATION"}.isdisjoint(STUDIO_SETTABLE)
 
 
 def test_secret_dynamic_families_are_marked_on_the_parent():

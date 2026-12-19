@@ -8,8 +8,8 @@ from fanops.models import Post, Platform, PostState, Source, Moment, Clip, Sourc
 
 def validate_learning(cfg):
     """Mark the live-validation precondition (metrics_confirmed) so learning actuators may run."""
-    from fanops import cutover
-    cutover._save_state(cfg, {"metrics_confirmed": True})
+    from fanops.track import _stamp_metrics_confirmed
+    _stamp_metrics_confirmed(cfg)
 
 
 def seed_lineage(led, *, source_id="s1", clip_id="c1", moment_id="m1"):

@@ -12,15 +12,15 @@ def test_config_rows_from_settings_model_fields(tmp_path, monkeypatch):
     rows = config_rows(cfg)
     names = {r["name"] for r in rows}
     assert "FANOPS_LLM_MODEL" in names
-    assert "POSTIZ_API_KEY" in names
+    assert "ZERNIO_API_KEY" in names
     assert len(rows) == len(Settings.model_fields)
 
 
 def test_config_row_shows_env_source_and_masks_secret(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("POSTIZ_API_KEY", "sekret")
+    monkeypatch.setenv("ZERNIO_API_KEY", "sekret")
     cfg = Config(root=tmp_path)
-    row = next(r for r in config_rows(cfg) if r["name"] == "POSTIZ_API_KEY")
+    row = next(r for r in config_rows(cfg) if r["name"] == "ZERNIO_API_KEY")
     assert row["source"] == "os.environ"
     assert row["effective"] == "(set)"
     assert row["studio"] is True
@@ -57,9 +57,9 @@ def test_config_row_shows_keychain_source_for_keyring_secret(tmp_path, monkeypat
     install_mem_keyring(monkeypatch)
     monkeypatch.chdir(tmp_path)
     from fanops import secret_provider
-    secret_provider.set_secret("POSTIZ_API_KEY", "from-keyring")
+    secret_provider.set_secret("ZERNIO_API_KEY", "from-keyring")
     cfg = Config(root=tmp_path)
-    row = next(r for r in config_rows(cfg) if r["name"] == "POSTIZ_API_KEY")
+    row = next(r for r in config_rows(cfg) if r["name"] == "ZERNIO_API_KEY")
     assert row["source"] == "keychain"
 
 
@@ -67,10 +67,10 @@ def test_config_keychain_source_wins_over_stale_dotenv_plaintext(tmp_path, monke
     install_mem_keyring(monkeypatch)
     monkeypatch.chdir(tmp_path)
     from fanops import secret_provider
-    (tmp_path / ".env").write_text("POSTIZ_API_KEY=stale-plaintext\n")
-    secret_provider.set_secret("POSTIZ_API_KEY", "from-keyring")
+    (tmp_path / ".env").write_text("ZERNIO_API_KEY=stale-plaintext\n")
+    secret_provider.set_secret("ZERNIO_API_KEY", "from-keyring")
     cfg = Config(root=tmp_path)
-    row = next(r for r in config_rows(cfg) if r["name"] == "POSTIZ_API_KEY")
+    row = next(r for r in config_rows(cfg) if r["name"] == "ZERNIO_API_KEY")
     assert row["source"] == "keychain"
 
 
@@ -89,11 +89,11 @@ def test_config_validation_error_returns_1(tmp_path, monkeypatch, capsys):
 def test_config_keychain_source_wins_over_stale_os_environ(tmp_path, monkeypatch):
     install_mem_keyring(monkeypatch)
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("POSTIZ_API_KEY", "stale-shell")
+    monkeypatch.setenv("ZERNIO_API_KEY", "stale-shell")
     from fanops import secret_provider
-    secret_provider.set_secret("POSTIZ_API_KEY", "from-keyring")
+    secret_provider.set_secret("ZERNIO_API_KEY", "from-keyring")
     cfg = Config(root=tmp_path)
-    row = next(r for r in config_rows(cfg) if r["name"] == "POSTIZ_API_KEY")
+    row = next(r for r in config_rows(cfg) if r["name"] == "ZERNIO_API_KEY")
     assert row["source"] == "keychain"
 
 
@@ -101,7 +101,6 @@ def test_config_row_infra_keys_non_studio_with_kind(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     rows = {r["name"]: r for r in config_rows(Config(root=tmp_path))}
     assert rows["FANOPS_ROOT"]["kind"] == "bootstrap" and rows["FANOPS_ROOT"]["studio"] is False
-    assert rows["FANOPS_POSTIZ_ONDEMAND"]["kind"] == "bootstrap" and rows["FANOPS_POSTIZ_ONDEMAND"]["studio"] is False
     assert rows["FANOPS_STUDIO_GENERATION"]["kind"] == "process" and rows["FANOPS_STUDIO_GENERATION"]["studio"] is False
     assert rows["META_GRAPH_TOKEN"]["dynamic"] is True
     assert rows["FANOPS_IG_SCRAPE_PASSWORD"]["dynamic"] is True

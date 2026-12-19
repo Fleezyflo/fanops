@@ -19,7 +19,7 @@ FUTURE = "2099-01-01T00:00:00Z"
 PAST = "2020-01-01T00:00:00Z"
 NOTE = ("Tags are chosen automatically: 3 per post, named in this clip and active on its platform. "
         "Hashtags typed here are removed.")
-_ENV = ("FANOPS_LIVE", "FANOPS_POSTER", "POSTIZ_URL", "POSTIZ_API_KEY", "ZERNIO_API_KEY")
+_ENV = ("FANOPS_LIVE", "FANOPS_POSTER", "ZERNIO_API_KEY")
 
 
 @pytest.fixture
@@ -186,7 +186,7 @@ def test_dryrun_preview_records_why_a_post_is_held(cfg):
 
 
 def test_due_publish_plan_counts_only_posts_that_send(cfg):
-    """Schedule's "Publish due (N)", its confirm text and the Postiz-stall banner all read this count."""
+    """Schedule's "Publish due (N)" and its confirm text both read this count."""
     from fanops.studio.views_schedule import due_publish_plan
     led = _seed(cfg, [("p_ok", "c1", Platform.instagram, PostState.queued, PAST),
                       ("p_held", "c2", Platform.instagram, PostState.queued, PAST)])
@@ -197,9 +197,9 @@ def test_due_publish_plan_counts_only_posts_that_send(cfg):
 def test_go_live_does_not_count_a_post_held_for_tags(cfg, monkeypatch):
     """The past-due gate counts what a live tick would drain; a post short of three tags is held, not fired."""
     from fanops.studio import golive
-    monkeypatch.setenv("POSTIZ_API_KEY", "k")
+    monkeypatch.setenv("ZERNIO_API_KEY", "k")
     live_ready = [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active",
-                   "integrations": {"instagram": "ig_1"}, "backends": {"instagram": "postiz"}}]
+                   "integrations": {"instagram": "ig_1"}, "backends": {"instagram": "zernio"}}]
     led = _seed(cfg, [("p1", "c1", Platform.instagram, PostState.queued, PAST)], accounts=live_ready)
     held = golive.go_live(cfg, confirmed=False, now=_now())
     assert held.ok is False and "tick the confirm box" in (held.error or "")

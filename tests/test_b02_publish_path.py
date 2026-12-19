@@ -1,4 +1,4 @@
-# B02 publish-path integrity: at-most-once (H01/H02) + only-when-due (M07/M08) + hardening (M09/L17)
+# B02 publish-path integrity: at-most-once (H01/H02) + only-when-due (M07/M08) + hardening (M09)
 import requests as _rq
 from datetime import datetime, timezone, timedelta
 from fanops.config import Config
@@ -26,13 +26,6 @@ class _R:
         return self._b
 
 
-def _live_postiz(monkeypatch):
-    monkeypatch.setenv("FANOPS_POSTER", "postiz")
-    monkeypatch.setenv("POSTIZ_URL", "https://postiz.example.com")
-    monkeypatch.setenv("POSTIZ_API_KEY", "pk")
-    monkeypatch.setenv("FANOPS_LIVE", "1")
-
-
 def _live_zernio(monkeypatch):
     monkeypatch.setenv("FANOPS_POSTER", "zernio")
     monkeypatch.setenv("ZERNIO_API_KEY", "sk_test")
@@ -49,8 +42,8 @@ def _seed_queued(cfg, pid="p1", cid="c1", *, sched="2020-01-01T00:00:00Z", sub=N
                               state=MomentState.clipped))
         led.add_clip(Clip(id=cid, parent_id="mom_1", path=str(f), state=ClipState.queued))
         # created_at: required to publish on the Zernio path (report 11 §8.4) — the per-incarnation
-        # discriminator in the x-request-id. Harmless for the Postiz path, and it makes the fixture match
-        # what production actually mints (every mint site stamps it).
+        # discriminator in the x-request-id. It makes the fixture match what production actually mints
+        # (every mint site stamps it).
         led.add_post(Post(id=pid, parent_id=cid, account="a", account_id="1", platform=Platform.instagram,
                           caption="c", scheduled_time=sched, state=PostState.queued,
                           post_type="post", created_at="2026-07-16T13:31:00Z",
@@ -58,50 +51,17 @@ def _seed_queued(cfg, pid="p1", cid="c1", *, sched="2020-01-01T00:00:00Z", sub=N
                           submission_id=sub))
 
 
-def _postiz_http(mocker, *, on_post=None):
-    """Vendor-edge HTTP. GET /integrations is the real list_integrations path — not a fanops.* stub."""
-    log = {"posts": 0, "uploads": 0}
-    def _get(url, **kw):
-        if "integrations" in str(url):
-            return _R(200, [{"id": "1", "name": "ig", "identifier": "instagram-standalone"}])
-        return _R(200, {"posts": []})
+def _zernio_http(mocker):
+    """Vendor-edge HTTP on the `requests` library, not a fanops.* stub: every POST is a Zernio create."""
+    log = {"posts": 0}
     def _post(url, **kw):
-        u = str(url)
-        if "/upload" in u:
-            log["uploads"] += 1
-            return _R(201, {"id": "img1", "path": "https://uploads.postiz.com/v.mp4"})
         log["posts"] += 1
-        if on_post is not None:
-            return on_post(url, **kw)
-        return _R(201, {"id": "postiz_1"})
-    mocker.patch("requests.get", side_effect=_get)
+        return _R(201, {"_id": "z_1"})
     mocker.patch("requests.post", side_effect=_post)
-    mocker.patch("requests.put", return_value=_R(200, {}))
     return log
 
 
-# ---- H01: Postiz ConnectTimeout does not retry; ConnectionError parks immediately ----
-def test_postiz_connection_error_single_attempt_parks_needs_reconcile(tmp_path, monkeypatch, mocker):
-    from fanops.post.postiz import PostizPoster
-    _live_postiz(monkeypatch)
-    cfg = Config(root=tmp_path)
-    _seed_queued(cfg)
-    with Ledger.transaction(cfg) as lg:
-        lg.posts["p1"] = lg.posts["p1"].model_copy(update={"state": PostState.submitting})
-    led = Ledger.load(cfg)
-    calls = {"n": 0}
-    def post_side(url, **kw):
-        if "/posts" in str(url) and "/upload" not in str(url):
-            calls["n"] += 1
-            raise _rq.exceptions.ConnectionError("connection dropped")
-        return _R(201, {"id": "img1", "path": "https://uploads.postiz.com/v.mp4"})
-    _postiz_http(mocker, on_post=post_side)
-    PostizPoster(cfg).publish(led, "p1")
-    assert led.posts["p1"].state is PostState.needs_reconcile
-    assert led.posts["p1"].state is not PostState.published
-    assert calls["n"] == 1
-
-
+# ---- H01: Zernio ConnectionError parks immediately; ConnectTimeout retries ----
 def test_zernio_connection_error_single_attempt_parks_needs_reconcile(tmp_path, monkeypatch, mocker):
     from fanops.post.zernio import ZernioPoster
     _live_zernio(monkeypatch)
@@ -160,7 +120,7 @@ def test_heal_stranded_submitting_parks_needs_reconcile(tmp_path):
 def test_publish_due_skips_healed_needs_reconcile_post(tmp_path, monkeypatch, mocker):
     from fanops.reconcile import heal_stranded_submitting
     from fanops.timeutil import iso_z
-    _live_postiz(monkeypatch)
+    _live_zernio(monkeypatch)
     cfg = Config(root=tmp_path)
     old = iso_z(datetime.now(timezone.utc) - timedelta(hours=2))
     f = cfg.clips / "c.mp4"; f.parent.mkdir(parents=True, exist_ok=True); f.write_bytes(b"V")
@@ -173,7 +133,7 @@ def test_publish_due_skips_healed_needs_reconcile_post(tmp_path, monkeypatch, mo
                       post_type="post", media_urls=["https://cdn/v.mp4"]))
     led.save()
     heal_stranded_submitting(cfg)
-    log = _postiz_http(mocker)
+    log = _zernio_http(mocker)
     publish_due(cfg, now=iso_z(datetime.now(timezone.utc)))
     assert log["posts"] == 0
     p = Ledger.load(cfg).posts["stuck"]
@@ -190,10 +150,10 @@ def test_schedule_utc_naive_is_canonical_utc():
 
 def test_publish_due_naive_past_publishes(tmp_path, monkeypatch, mocker):
     # A due naive schedule must enter the real publish path. Leftover dryrun:// is not a permalink.
-    _live_postiz(monkeypatch)
+    _live_zernio(monkeypatch)
     cfg = Config(root=tmp_path)
     _seed_queued(cfg, sched="2026-06-01 23:59")   # one minute past, inside the doctor grace window
-    log = _postiz_http(mocker)
+    log = _zernio_http(mocker)
     publish_due(cfg, now="2026-06-02T00:00:00Z")
     p = Ledger.load(cfg).posts["p1"]
     assert log["posts"] >= 1
@@ -219,33 +179,14 @@ def test_publish_due_naive_future_stays_queued(tmp_path, monkeypatch, mocker):
     assert p.state is not PostState.published
 
 
-# ---- M09: cross-backend cache miss ----
-def test_media_cache_postiz_rejects_bare_https(tmp_path, monkeypatch, mocker):
-    monkeypatch.setenv("FANOPS_POSTER", "postiz"); monkeypatch.setenv("POSTIZ_URL", "https://p.example.com")
-    monkeypatch.setenv("POSTIZ_API_KEY", "pk")
-    cfg = Config(root=tmp_path); led = Ledger.load(cfg)
-    f = cfg.clips / "c.mp4"; f.parent.mkdir(parents=True, exist_ok=True); f.write_bytes(b"V")
-    led.add_clip(Clip(id="c", parent_id="m", path=str(f), state=ClipState.queued,
-                      media_url="https://cdn.zernio.test/v.mp4"))
-    uploads = {"n": 0}
-    def _post(url, **kw):
-        if "/upload" in str(url):
-            uploads["n"] += 1
-            return _R(201, {"id": "img1", "path": "https://cdn.postiz.test/v.mp4"})
-        raise AssertionError(url)
-    mocker.patch("requests.post", side_effect=_post)
-    from fanops.post.media import ensure_clip_media
-    url = ensure_clip_media(led, cfg, "c", backend="postiz")
-    assert url == "img1|https://cdn.postiz.test/v.mp4"
-    assert uploads["n"] == 1
-
-
-def test_media_cache_zernio_rejects_postiz_composite_and_localhost(tmp_path, monkeypatch, mocker):
+# ---- M09: a cached URL Zernio cannot use is a cache miss ----
+def test_media_cache_zernio_rejects_legacy_composite_and_localhost(tmp_path, monkeypatch, mocker):
+    # "img1|https://…" is the retired backend's upload cache format, still on old clip rows.
     monkeypatch.setenv("FANOPS_POSTER", "zernio"); monkeypatch.setenv("ZERNIO_API_KEY", "sk")
     cfg = Config(root=tmp_path); led = Ledger.load(cfg)
     f = cfg.clips / "c.mp4"; f.parent.mkdir(parents=True, exist_ok=True); f.write_bytes(b"V")
     led.add_clip(Clip(id="c", parent_id="m", path=str(f), state=ClipState.queued,
-                      media_url="img1|https://cdn.postiz.test/v.mp4"))
+                      media_url="img1|https://cdn.example.test/v.mp4"))
     presigns = {"n": 0}
     def _post(url, **kw):
         if "/media/presign" in str(url):
@@ -262,23 +203,3 @@ def test_media_cache_zernio_rejects_postiz_composite_and_localhost(tmp_path, mon
     url2 = ensure_clip_media(led, cfg, "c", backend="zernio")
     assert url2 == "https://media.zernio.test/v.mp4"
     assert presigns["n"] == 2
-
-
-# ---- L17: mirror streams the file handle (never Path.read_bytes of the whole clip) ----
-def test_mirror_media_to_r2_streams_file_handle(tmp_path, monkeypatch, mocker):
-    from fanops.post.postiz import _mirror_media_to_r2
-    monkeypatch.setenv("FANOPS_MEDIA_PUBLIC_BASE", "https://pub.r2.dev/fanops")
-    monkeypatch.setenv("R2_ACCOUNT_ID", "acct")
-    monkeypatch.setenv("R2_ACCESS_KEY_ID", "ak")
-    monkeypatch.setenv("R2_SECRET_ACCESS_KEY", "sk")
-    monkeypatch.setenv("R2_BUCKET", "clips")
-    cfg = Config(root=tmp_path)
-    f = tmp_path / "v.mp4"; f.write_bytes(b"VIDEO")
-    cap = {}
-    def _put(url, **kw):
-        cap["data"] = kw.get("data")
-        return type("_R", (), {"status_code": 200})()
-    mocker.patch("fanops.post.postiz.requests.put", side_effect=_put)
-    url = _mirror_media_to_r2(cfg, f)
-    assert url.startswith("https://pub.r2.dev/fanops/fanops/")
-    assert hasattr(cap["data"], "read")

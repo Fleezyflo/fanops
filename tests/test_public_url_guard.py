@@ -1,7 +1,7 @@
-"""M2 public_url scheme-guard: a public_url captured from a backend (Postiz releaseURL / Blotato
+"""M2 public_url scheme-guard: a public_url captured from a backend (a Zernio permalink / Blotato
 publicUrl) must be a valid https:// permalink or nothing — never a malformed/non-http string persisted
 and later surfaced as a dead 'live URL'. The guard runs at the automated CAPTURE points (reconcile +
-the postiz publish-time permalink); operator-supplied URLs (`fanops resolve --url`, Studio mark-posted)
+the publish-time permalink); operator-supplied URLs (`fanops resolve --url`, Studio mark-posted)
 are the operator's explicit intent and stay untouched."""
 from fanops.config import Config
 from fanops.ledger import Ledger

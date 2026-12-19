@@ -134,9 +134,10 @@ def test_reconcile_keeps_the_youtube_video_id_and_the_instagram_media_id(tmp_pat
 
 
 # ---- stats ----
-def test_an_instagram_reel_postiz_published_reads_its_stats_from_zernio_by_media_id(tmp_path, monkeypatch, mocker):
-    """Once an Instagram channel routes to Zernio, its reels Postiz published (a Postiz submission id, no Zernio
-    post id) are read from Zernio's analytics by Post.media_id, the platform's own id: one sweep, every post."""
+def test_an_instagram_reel_published_before_zernio_reads_its_stats_from_zernio_by_media_id(tmp_path, monkeypatch, mocker):
+    """Once an Instagram channel routes to Zernio, its reels the retired backend published (that backend's
+    submission id, no Zernio post id) are read from Zernio's analytics by Post.media_id, the platform's own id:
+    one sweep, every post."""
     from fanops.accounts import add_account, set_backend, write_integration
     from fanops.track import pull_metrics
     monkeypatch.setenv("ZERNIO_API_KEY", "sk_test")
@@ -146,7 +147,7 @@ def test_an_instagram_reel_postiz_published_reads_its_stats_from_zernio_by_media
     write_integration(cfg, "perca.late", "instagram", "zacc_ig")
     set_backend(cfg, "perca.late", "instagram", "zernio")
     led = Ledger.load(cfg)
-    led.add_post(Post(id="old", parent_id="c", account="perca.late", account_id="postiz_ch", platform=Platform.instagram,
+    led.add_post(Post(id="old", parent_id="c", account="perca.late", account_id="old_ch", platform=Platform.instagram,
                       caption="c", state=PostState.published, submission_id="cmtj8awio0000p8i8t1np9728",
                       media_id="18073328816754628", published_at="2026-08-01T10:00:00Z",
                       public_url="https://www.instagram.com/reel/Ddg8MNAjhJm/"))

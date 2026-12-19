@@ -465,8 +465,8 @@ def test_base_confirm_stays_quiet_warn_no_danger_fill():
 def _run_html_live(cfg, monkeypatch):
     # Render /run with a real live switch so BOTH confirm forms are emitted (the live-arming state).
     monkeypatch.setenv("FANOPS_LIVE", "1")
-    monkeypatch.setenv("FANOPS_POSTER", "postiz")
-    monkeypatch.setenv("POSTIZ_API_KEY", "pk")
+    monkeypatch.setenv("FANOPS_POSTER", "zernio")
+    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
     return _html(cfg, "/run")
 
 

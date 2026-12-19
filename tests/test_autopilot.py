@@ -36,12 +36,12 @@ def test_set_env_var_creates_file_when_absent(tmp_path):
 
 
 def test_set_env_var_preserves_other_lines(tmp_path):
-    # The .env holds secrets (POSTIZ_API_KEY etc.) — setting one key must NEVER drop the others.
+    # The .env holds secrets (ZERNIO_API_KEY etc.) — setting one key must NEVER drop the others.
     env = tmp_path / ".env"
-    env.write_text("POSTIZ_API_KEY=s3cret\nFANOPS_WHISPER_MODEL=turbo\n")
+    env.write_text("ZERNIO_API_KEY=s3cret\nFANOPS_WHISPER_MODEL=turbo\n")
     autopilot.set_env_var(env, "FANOPS_CLIP_PROFILE", "song")
     body = env.read_text()
-    assert "POSTIZ_API_KEY=s3cret" in body
+    assert "ZERNIO_API_KEY=s3cret" in body
     assert "FANOPS_WHISPER_MODEL=turbo" in body
     assert "FANOPS_CLIP_PROFILE=song" in body
 
@@ -49,12 +49,12 @@ def test_set_env_var_preserves_other_lines(tmp_path):
 def test_set_unset_env_var_sequential_preserves_other_lines(tmp_path):
     # flock around read-modify-replace must not change the atomic line-preserving contract.
     env = tmp_path / ".env"
-    env.write_text("POSTIZ_API_KEY=s3cret\nFANOPS_WHISPER_MODEL=turbo\n# keep me\n")
+    env.write_text("ZERNIO_API_KEY=s3cret\nFANOPS_WHISPER_MODEL=turbo\n# keep me\n")
     autopilot.set_env_var(env, "FANOPS_LLM_MODEL", "opus")
     autopilot.set_env_var(env, "FANOPS_CLIP_PROFILE", "tight")
     autopilot.unset_env_var(env, "FANOPS_LLM_MODEL")
     body = env.read_text()
-    assert "POSTIZ_API_KEY=s3cret" in body
+    assert "ZERNIO_API_KEY=s3cret" in body
     assert "FANOPS_WHISPER_MODEL=turbo" in body
     assert "# keep me" in body
     assert "FANOPS_CLIP_PROFILE=tight" in body
@@ -76,13 +76,13 @@ def test_set_unset_env_var_lock_busy_raises_oserror(tmp_path, monkeypatch):
 
     monkeypatch.setattr(ledger, "_file_lock", lambda *a, **k: _Busy())
     env = tmp_path / ".env"
-    env.write_text("POSTIZ_API_KEY=s3cret\n")
+    env.write_text("ZERNIO_API_KEY=s3cret\n")
     with pytest.raises(OSError, match="lock busy"):
         autopilot.set_env_var(env, "FANOPS_CLIP_PROFILE", "song")
-    assert env.read_text() == "POSTIZ_API_KEY=s3cret\n"
+    assert env.read_text() == "ZERNIO_API_KEY=s3cret\n"
     with pytest.raises(OSError, match="lock busy"):
-        autopilot.unset_env_var(env, "POSTIZ_API_KEY")
-    assert env.read_text() == "POSTIZ_API_KEY=s3cret\n"
+        autopilot.unset_env_var(env, "ZERNIO_API_KEY")
+    assert env.read_text() == "ZERNIO_API_KEY=s3cret\n"
 
 
 def test_set_env_var_updates_in_place_no_duplicate(tmp_path):
@@ -109,12 +109,12 @@ def test_set_env_var_updates_export_prefixed_line(tmp_path):
 
 def test_set_env_var_rejects_newline_in_value(tmp_path):
     # A value with an embedded newline would inject an arbitrary KEY=VALUE line into .env (could
-    # silently overwrite POSTIZ_API_KEY/BLOTATO_API_KEY). Reject it; leave the file untouched.
+    # silently overwrite ZERNIO_API_KEY/BLOTATO_API_KEY). Reject it; leave the file untouched.
     import pytest
     env = tmp_path / ".env"
     env.write_text("BLOTATO_API_KEY=keep\n")
     with pytest.raises(ValueError):
-        autopilot.set_env_var(env, "POSTIZ_API_KEY", "good\nBLOTATO_API_KEY=hijacked")
+        autopilot.set_env_var(env, "ZERNIO_API_KEY", "good\nBLOTATO_API_KEY=hijacked")
     body = env.read_text()
     assert "hijacked" not in body and "BLOTATO_API_KEY=keep" in body     # no partial write
 
@@ -122,7 +122,7 @@ def test_set_env_var_rejects_newline_in_value(tmp_path):
 def test_set_env_var_is_atomic_no_tmp_leftover(tmp_path):
     # Written via temp + os.replace so a crash mid-write never truncates the secrets-bearing .env.
     env = tmp_path / ".env"
-    autopilot.set_env_var(env, "POSTIZ_URL", "https://p.example.com")
+    autopilot.set_env_var(env, "ZERNIO_API_URL", "https://p.example.com")
     assert env.read_text().strip().endswith("https://p.example.com")
     assert list(tmp_path.glob("*.tmp")) == []                            # temp file cleaned up
 

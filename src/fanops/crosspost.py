@@ -239,7 +239,7 @@ def _mint_surface_post(led: Ledger, cfg: Config, clip, m, surf, i: int, *,
     existing = led.posts.get(pid)
     if existing is not None:
         return 0
-    # post_type: Postiz IG service vocab ("post"); TikTok stays None — Zernio OpenAPI v1.0.4
+    # post_type: the IG service vocab ("post"); TikTok stays None — Zernio OpenAPI v1.0.4
     # POST /v1/posts (createPost) has no post-type enum (TikTokPlatformData.mediaType is video|photo only).
     led.add_post(Post(
         # BORN awaiting_approval (post-approval-lifecycle): nothing publishes until the operator

@@ -86,12 +86,12 @@ def operator_error(msg: str | None, *, kind: str | None = None) -> str:
     clean = msg.strip()
     low = clean.lower()
     if low.startswith("submitted_awaiting_permalink"):
-        return "Accepted — waiting for Postiz."
+        return "Accepted — waiting for its link."
     if "published_no_url" in low:
         return "Published — waiting for link."
     if "not live" in low or "dryrun" in low:
         return "Publishing is off until you go live."
-    for tag in ("postiz", "zernio"):
+    for tag in ("postiz", "zernio"):                   # postiz: rows the retired backend failed keep its prefix
         if low.startswith(tag + " "):
             rest = clean.split(None, 1)[-1] if " " in clean else ""
             if rest[:3].isdigit():
@@ -440,8 +440,8 @@ def lift_rows(led: Ledger, cfg: Config, accounts: Optional[Accounts] = None, *,
     if not variant_posts:
         any_analyzed = any(p.state is PostState.analyzed for p in posts_view)
         if not any_analyzed:
-            variant_empty_reason = ("No results yet — connect Postiz (Go Live) so posts come back "
-                                    "with analytics. (Needs a POSTIZ_API_KEY.)")
+            variant_empty_reason = ("No results yet — connect Zernio (Go Live) so posts come back "
+                                    "with analytics. (Needs a ZERNIO_API_KEY.)")
         else:
             variant_empty_reason = ("No analyzed posts with a burned hook and lift_score yet.")
     else:
