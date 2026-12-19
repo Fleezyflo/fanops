@@ -29,6 +29,9 @@ def test_loop_refreshes_snapshots_before_pass(tmp_path, monkeypatch):
     monkeypatch.setattr("fanops.health.refresh_runtime_snapshots", lambda _cfg: order.append("refresh"))
     monkeypatch.setattr("fanops.cli._cmd_run_pass", lambda _cfg, _base: (order.append("pass") or {"ok": True}))
     monkeypatch.setattr("fanops.cli._heartbeat", lambda *_a, **_k: None)
+    # The tick attests its code SHA first; the real snapshot runs `git rev-parse`, whose subprocess wait
+    # calls the process-wide time.sleep this test turns into its loop exit.
+    monkeypatch.setattr("fanops.cli._running_code_sha", lambda _cfg: "c0ffee" * 6 + "abcd")
     monkeypatch.setattr("fanops.cli.time.sleep", lambda *_a, **_k: (_ for _ in ()).throw(RuntimeError("stop")))
     with pytest.raises(RuntimeError, match="stop"):
         main(["run", "--loop", "--interval", "60s"])
