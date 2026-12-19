@@ -61,7 +61,8 @@ def _media_cache_hit(url: str, backend: str) -> bool:
     return url.startswith("http")
 
 
-def ensure_render_media(led: Ledger, cfg: Config, render_id: str, local_path: str, backend: str) -> str:
+def ensure_render_media(led: Ledger, cfg: Config, render_id: str, local_path: str, backend: str, *,
+                        cap: int | None = None) -> str:
     """Upload a per-account render's file ONCE; cache the public URL on the Render and reuse it (FIX-F44
     parity for variants — CULM-2; approval re-points media_urls to file://<render> every cycle, so without a
     per-render cache each approve->publish re-uploaded). A missing render (race/GC) falls back to a direct
@@ -71,13 +72,15 @@ def ensure_render_media(led: Ledger, cfg: Config, render_id: str, local_path: st
         return r.media_url
     from fanops.post import get_media_uploader          # lazy: avoid the post/__init__ <-> media import cycle
     path = resolve_media_path(cfg, local_path, "render") or Path(local_path)
-    url = get_media_uploader(cfg, backend)(cfg, path)
+    url = get_media_uploader(cfg, backend)(cfg, path, cap=cap)
     if r is not None and _media_cache_hit(url, backend):
         r.media_url = url                             # persisted in run.py's finalize txn (mirrors clip_media)
     return url
 
-def ensure_clip_media(led: Ledger, cfg: Config, clip_id: str, backend: str | None = None) -> str:
-    """Upload the clip's file once; cache the public URL on the Clip and reuse it."""
+def ensure_clip_media(led: Ledger, cfg: Config, clip_id: str, backend: str | None = None, *,
+                      cap: int | None = None) -> str:
+    """Upload the clip's file once; cache the public URL on the Clip and reuse it. `cap`: the post's upload
+    ceiling (`compress.upload_cap_bytes`), None for none."""
     clip = led.clips[clip_id]
     b = backend or cfg.poster_backend
     if clip.media_url and _media_cache_hit(clip.media_url, b):
@@ -86,7 +89,7 @@ def ensure_clip_media(led: Ledger, cfg: Config, clip_id: str, backend: str | Non
     # Lazy import avoids a post/__init__ <-> media import cycle.
     from fanops.post import get_media_uploader
     path = resolve_media_path(cfg, clip.path, "clip") or Path(clip.path)
-    url = get_media_uploader(cfg, b)(cfg, path)
+    url = get_media_uploader(cfg, b)(cfg, path, cap=cap)
     if _media_cache_hit(url, b):
         clip.media_url = url
     return url

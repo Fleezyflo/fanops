@@ -195,7 +195,7 @@ def test_size_sent_and_is_post_shrink_bytes(tmp_path, monkeypatch, mocker):
         return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
     mocker.patch("fanops.post.compress.subprocess.run", side_effect=_ffmpeg)
     p = _mock_presign(mocker); _mock_put(mocker)
-    zernio_upload_media(cfg, big)
+    zernio_upload_media(cfg, big, cap=cfg.zernio_max_upload_bytes)     # the TikTok ceiling, as _ensure_media passes it
     sent = p.call_args_list[0].kwargs["json"]
     assert isinstance(sent["size"], int)
     assert sent["size"] == 900
@@ -653,6 +653,51 @@ def test_zernio_upload_rejects_oversize_before_network(tmp_path, monkeypatch, mo
     post = mocker.patch("fanops.post.zernio.requests.post")
     put = mocker.patch("fanops.post.zernio.requests.put")
     with pytest.raises(RuntimeError, match="oversize"):
-        zernio_upload_media(cfg, f)
+        zernio_upload_media(cfg, f, cap=cfg.zernio_max_upload_bytes)   # TikTok's ceiling, as _ensure_media passes it
     post.assert_not_called()
     put.assert_not_called()
+
+
+# ---- the upload ceiling is TikTok's alone (docs/design/zernio-switchover.md) ----
+def _queued_on(cfg, platform, size):
+    """A queued post on `platform` whose clip is `size` bytes, no media_urls: _ensure_media uploads the clip."""
+    f = cfg.clips / "c1.mp4"; f.parent.mkdir(parents=True, exist_ok=True); f.write_bytes(b"V" * size)
+    with Ledger.transaction(cfg) as led:
+        led.add_clip(Clip(id="c1", parent_id="mom_1", path=str(f), state=ClipState.queued))
+        led.add_post(Post(id="p1", parent_id="c1", account="a", account_id="z1", platform=platform, caption="c",
+                          scheduled_time="2020-01-01T00:00:00Z", state=PostState.queued,
+                          created_at="2026-12-19T13:31:00Z"))
+    return f
+
+
+def test_instagram_and_youtube_upload_the_render_at_full_size(tmp_path, monkeypatch, mocker):
+    """NEGATIVE CONTROL. The uploader once applied TikTok's 4 MB ceiling to every upload, so an Instagram Reel or a
+    YouTube Short was transcoded down (or refused) on its way to Zernio. Presign pre-validates up to 5 GB."""
+    from fanops.post.run import _ensure_media
+    for platform in (Platform.instagram, Platform.youtube):
+        (tmp_path / platform.value).mkdir()
+        cfg = _cfg(tmp_path / platform.value, monkeypatch)
+        _queued_on(cfg, platform, 5 * 1024 * 1024)
+        shrink = mocker.patch("fanops.post.zernio.maybe_shrink_for_cap")
+        p = _mock_presign(mocker); _mock_put(mocker)
+        led = Ledger.load(cfg)
+        post = led.posts["p1"]
+        _ensure_media(led, cfg, post, "zernio")
+        assert post.media_urls == [_PUBLIC_URL]
+        assert p.call_args_list[0].kwargs["json"]["size"] == 5 * 1024 * 1024      # the bytes as rendered
+        shrink.assert_not_called()
+
+
+def test_tiktok_keeps_its_upload_ceiling(tmp_path, monkeypatch, mocker):
+    """TikTok still uploads at most FANOPS_ZERNIO_MAX_UPLOAD_MB: a clip that cannot be shrunk under it is refused
+    before presign (no ffmpeg in unit CI, so the shrink fails open and the file stays oversize)."""
+    from fanops.post.run import _ensure_media
+    monkeypatch.setenv("FANOPS_ZERNIO_MAX_UPLOAD_MB", "4")
+    cfg = _cfg(tmp_path, monkeypatch)
+    _queued_on(cfg, Platform.tiktok, 5 * 1024 * 1024)
+    mocker.patch("fanops.post.compress.subprocess.run", side_effect=FileNotFoundError("ffmpeg"))
+    p = _mock_presign(mocker); _mock_put(mocker)
+    led = Ledger.load(cfg)
+    with pytest.raises(RuntimeError, match="zernio oversize"):
+        _ensure_media(led, cfg, led.posts["p1"], "zernio")
+    assert p.call_count == 0
