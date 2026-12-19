@@ -148,13 +148,12 @@ def _blocker_priority(msg: str) -> int:
     if msg == "connect Zernio first": return 0
     if msg == "map an integration id": return 1
     if msg == "route to a scheduler backend" or msg.endswith(RETIRED_ROUTE_FIX): return 2
-    if msg.startswith("connect ") and "first (set " in msg: return 3
     if msg == "link a persona": return 4
     return 99
 
 
 def _channel_first_blocker(cfg: Config, *, mapped: bool, has_integ: bool, has_backend: bool,
-                           backend: str, persona_ok: bool) -> str:
+                           persona_ok: bool) -> str:
     if not cfg.zernio_api_key:
         return "connect Zernio first"
     if not mapped:
@@ -163,11 +162,6 @@ def _channel_first_blocker(cfg: Config, *, mapped: bool, has_integ: bool, has_ba
         return "route to a scheduler backend"
     if has_backend and not has_integ:
         return "map an integration id"
-    if backend:
-        from fanops.config import _LIVE_BACKENDS
-        if backend in _LIVE_BACKENDS and not cfg.backend_has_creds(backend):
-            need = {"zernio": "ZERNIO_API_KEY"}.get(backend, "the backend's API key")
-            return f"connect {backend} first (set {need})"
     if cfg.account_casting and not persona_ok:
         return "link a persona"
     return ""
@@ -199,7 +193,7 @@ def channel_readiness(cfg: Config) -> list[ChannelReadiness]:
             # A channel routed to a retired backend resolves to no provider; name it rather than read "ready".
             blocker = (retired_route_note(a.handle, pv) if a.backends.get(pv) in _RETIRED_BACKENDS else
                        _channel_first_blocker(cfg, mapped=mapped, has_integ=has_integ, has_backend=has_backend,
-                                              backend=backend, persona_ok=persona_ok))
+                                              persona_ok=persona_ok))
             if blocker:
                 ready = False
             out.append(ChannelReadiness(handle=a.handle, platform=pv, backend=backend, mapped=mapped, creds=creds,
@@ -231,7 +225,7 @@ def _card_next_anchor(handle: str, blocker: str, channels: list[ChannelReadiness
     channel of this handle whose own first_blocker is that phrase (the deep-linked form id in the card body)."""
     if not blocker:
         return ""
-    if blocker == "connect Zernio first" or (blocker.startswith("connect ") and "first (set " in blocker):
+    if blocker == "connect Zernio first":
         return "#golive-connect"
     if blocker.endswith(RETIRED_ROUTE_FIX):
         return "#golive-discover"
