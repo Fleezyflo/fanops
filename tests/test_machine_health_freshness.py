@@ -8,19 +8,21 @@ from fanops.config import Config
 from fanops.doctor import _check, _daemon_liveness_check
 from fanops.health import SnapshotFreshness
 from fanops.health_model import (
-    STRIP_METRICS_CHECK_LABEL,
-    HealthReport,
-    Severity,
     build_health_report,
-    check_severity,
     deps_from_snapshot,
-    overall_severity,
-    postiz_doctor_check,
-    project_strip_health,
-    report_is_healthy,
     snapshot_daemon_status,
     snapshot_postiz_probe,
     strip_metrics_freshness_check,
+)
+from fanops.health_probes import postiz_doctor_check
+from fanops.health_projectors import project_strip_health
+from fanops.health_types import (
+    STRIP_METRICS_CHECK_LABEL,
+    HealthReport,
+    Severity,
+    check_severity,
+    overall_severity,
+    report_is_healthy,
 )
 from fanops.timeutil import iso_z
 

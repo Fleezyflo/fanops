@@ -12,72 +12,10 @@ from fanops.ids import child_id
 from fanops import overlay, framing
 from fanops.log import get_logger
 from fanops.errors import ToolchainMissingError
-from fanops.render_fingerprint import (  # noqa: F401 — re-export for tests and legacy clipmod callers
-    _REFRAME_GEOM_V,
-    _fingerprint_matches,
-    _render_fingerprint,
-    _render_fingerprint_payload,
-    fingerprint_of_payload,
-    fingerprint_payload_bytes,
-)
-from fanops.reframe_vf import (  # noqa: F401 — re-export for tests and legacy clipmod callers
-    _TARGETS,
-    _SAFE_MARGIN_FRAC,
-    _SMALL_FACE_FRAC,
-    _ZOOM_MAX,
-    _ZOOM_MAX_FAR,
-    _ZOOM_MAX_TRACK,
-    _EYELINE_FRAC,
-    _FACE_FRAC_MUSIC,
-    _FACE_FRAC_TALK,
-    _GENTLE_MIN_FACE_FRAC,
-    _GENTLE_ZOOM_MAX,
-    _adaptive_zoom_max,
-    _already_aspect,
-    _ch0_for,
-    _clamp,
-    _crop_box,
-    _focus_crop,
-    _place,
-    _safe_dims,
-    _safe_origin,
-    _segment_chain,
-    _segments_filter_complex,
-    _stack_filter_complex,
-    _step_expr,
-    _target_frac,
-    _track_crop,
-    _zoom_h,
-    reframe_filter,
-)
-from fanops.clip_ffmpeg import (  # noqa: F401 — re-export for tests and legacy clipmod callers
-    _FFMPEG_TIMEOUT,
-    _supercut_span_entries,
-    ffmpeg_clip_cmd,
-    ffmpeg_segments_cmd,
-    ffmpeg_stack_cmd,
-    ffmpeg_supercut_cmd,
-    render_reframed,
-    render_supercut_reframed,
-)
-from fanops.window_math import (  # noqa: F401 — re-export for tests and legacy clipmod callers
-    _SNAP_MAX_SHIFT_S,
-    _nearest,
-    _trusted_transcript,
-    fit_window,
-    realized_clip_seconds,
-    snap_window,
-)
-from fanops.visual_start import (  # noqa: F401 — re-export for tests and legacy clipmod callers
-    _VSTART_CANDIDATES,
-    _VSTART_MAX_SHIFT_S,
-    _VSTART_MIN_MOVE_S,
-    _VSTART_PROBE_TIMEOUT,
-    _VSTART_V,
-    _probe_frame_strength,
-    _vstart_candidate_times,
-    pick_visual_start,
-)
+from fanops.render_fingerprint import _fingerprint_matches, _render_fingerprint
+from fanops.reframe_vf import _TARGETS
+from fanops.clip_ffmpeg import _FFMPEG_TIMEOUT, _supercut_span_entries, render_reframed, render_supercut_reframed
+from fanops.window_math import fit_window
 
 def _build_ass_text(led: Ledger, cfg: Config, moment_id: str, cid: str, aspect: Fmt,
                     *, clip_start: float, clip_end: float,
@@ -176,7 +114,7 @@ def _resolve_framing(cfg: Config, src, cs: float, ce: float):
 # None on any failure (the caller treats an unprobeable stitch as invalid -> error + bare-clip fallback).
 # Module-level so tests can patch it without a real ffprobe (mirrors the subprocess.run patch pattern).
 def _probe_duration(path: str) -> float | None:
-    from fanops.ingest import probe_dimensions          # local: avoid an import cycle at module load
+    from fanops.media_probe import probe_dimensions          # local: avoid an import cycle at module load
     from fanops.errors import ToolchainMissingError
     try:
         _, _, dur = probe_dimensions(Path(path))

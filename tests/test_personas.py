@@ -9,6 +9,8 @@ import pytest
 from fanops.config import Config
 from fanops.accounts import Accounts, link_persona, set_clip_profile
 from fanops import personas as P
+from fanops import persona_directives
+from fanops import persona_store
 
 
 def _write_accounts(cfg, rows):
@@ -20,7 +22,7 @@ def _write_accounts(cfg, rows):
 
 def test_add_and_load_persona(tmp_path):
     cfg = Config(root=tmp_path)
-    pid = P.add_persona(cfg, name="Music Blogger", voice="champions craft", niche=["hiphop"])
+    pid = persona_store.add_persona(cfg, name="Music Blogger", voice="champions craft", niche=["hiphop"])
     p = P.Personas.load(cfg).get(pid)
     assert p is not None
     assert p.voice == "champions craft"
@@ -29,21 +31,21 @@ def test_add_and_load_persona(tmp_path):
 
 def test_add_persona_rejects_duplicate(tmp_path):
     cfg = Config(root=tmp_path)
-    P.add_persona(cfg, name="Dupe", niche=["hiphop"])
+    persona_store.add_persona(cfg, name="Dupe", niche=["hiphop"])
     with pytest.raises(ValueError):
-        P.add_persona(cfg, name="Dupe", niche=["hiphop"])
+        persona_store.add_persona(cfg, name="Dupe", niche=["hiphop"])
 
 
 def test_add_persona_requires_name(tmp_path):
     cfg = Config(root=tmp_path)
     with pytest.raises(ValueError):
-        P.add_persona(cfg, name="   ")
+        persona_store.add_persona(cfg, name="   ")
 
 
 def test_update_persona_fields(tmp_path):
     cfg = Config(root=tmp_path)
-    pid = P.add_persona(cfg, name="Z", voice="old", niche=["hiphop"])
-    P.update_persona(cfg, pid, voice="new")
+    pid = persona_store.add_persona(cfg, name="Z", voice="old", niche=["hiphop"])
+    persona_store.update_persona(cfg, pid, voice="new")
     p = P.Personas.load(cfg).get(pid)
     assert p.voice == "new"
 
@@ -51,7 +53,7 @@ def test_update_persona_fields(tmp_path):
 def test_update_unknown_persona_raises(tmp_path):
     cfg = Config(root=tmp_path)
     with pytest.raises(KeyError):
-        P.update_persona(cfg, "ghost", voice="x")
+        persona_store.update_persona(cfg, "ghost", voice="x")
 
 
 # --- niche (A-10): declared terms, per-entry validated at BOTH writers ---------------------------
@@ -74,41 +76,41 @@ def test_load_ignores_leftover_intake_keys(tmp_path):
 
 def test_persona_round_trips_a_niche_normalized(tmp_path):
     cfg = Config(root=tmp_path)
-    pid = P.add_persona(cfg, name="Nicher", niche=["hiphop", " #ArabicRap ", "hiphop"])
+    pid = persona_store.add_persona(cfg, name="Nicher", niche=["hiphop", " #ArabicRap ", "hiphop"])
     assert P.Personas.load(cfg).get(pid).niche == ["hiphop", "arabicrap"]   # stripped, de-hashed, lowered, deduped
-    P.update_persona(cfg, pid, niche=["syria"])
+    persona_store.update_persona(cfg, pid, niche=["syria"])
     assert P.Personas.load(cfg).get(pid).niche == ["syria"]
 
 
 def test_add_persona_refuses_missing_and_empty_niche(tmp_path):
     cfg = Config(root=tmp_path)
     with pytest.raises(ValueError, match="persona niche is required"):
-        P.add_persona(cfg, name="No Niche")
+        persona_store.add_persona(cfg, name="No Niche")
     with pytest.raises(ValueError, match="persona niche is required"):
-        P.add_persona(cfg, name="No Niche", niche=[])
+        persona_store.add_persona(cfg, name="No Niche", niche=[])
     assert P.Personas.load(cfg).get("no-niche") is None
 
 
 def test_update_persona_refuses_clearing_niche(tmp_path):
     cfg = Config(root=tmp_path)
-    pid = P.add_persona(cfg, name="Keep Niche", niche=["hiphop"])
+    pid = persona_store.add_persona(cfg, name="Keep Niche", niche=["hiphop"])
     with pytest.raises(ValueError, match="persona niche is required"):
-        P.update_persona(cfg, pid, niche=[])
+        persona_store.update_persona(cfg, pid, niche=[])
     assert P.Personas.load(cfg).get(pid).niche == ["hiphop"]
 
 
 def test_add_persona_refuses_a_defective_niche_entry(tmp_path):
     cfg = Config(root=tmp_path)
     with pytest.raises(ValueError, match="keysmash"):
-        P.add_persona(cfg, name="Bad", niche=["fypppppppppp"])
+        persona_store.add_persona(cfg, name="Bad", niche=["fypppppppppp"])
     assert P.Personas.load(cfg).get("bad") is None   # refused BEFORE the lock — nothing was written
 
 
 def test_update_persona_refuses_a_defective_niche_entry(tmp_path):
     cfg = Config(root=tmp_path)
-    pid = P.add_persona(cfg, name="Good", niche=["hiphop"])
+    pid = persona_store.add_persona(cfg, name="Good", niche=["hiphop"])
     with pytest.raises(ValueError, match="keysmash"):
-        P.update_persona(cfg, pid, niche=["fypppppppppp"])
+        persona_store.update_persona(cfg, pid, niche=["fypppppppppp"])
     assert P.Personas.load(cfg).get(pid).niche == ["hiphop"]   # the refusal left the stored value intact
 
 
@@ -116,23 +118,23 @@ def test_apply_auto_corpus_normalizes_dedupes_and_REPLACES(tmp_path):
     # The corpus is a DERIVED value, so the writer replaces it wholesale: no pin partition, no merge, no
     # absent-meta-means-pinned rule. Those protected hand-curated entries and, in doing so, froze rotation.
     cfg = Config(root=tmp_path)
-    pid = P.add_persona(cfg, name="Z", niche=["hiphop"])
-    P.apply_auto_corpus(cfg, pid, tags=["DetroitRap", "#detroitrap", 7, "", "#flintbars"], meta={})
+    pid = persona_store.add_persona(cfg, name="Z", niche=["hiphop"])
+    persona_store.apply_auto_corpus(cfg, pid, tags=["DetroitRap", "#detroitrap", 7, "", "#flintbars"], meta={})
     assert P.Personas.load(cfg).get(pid).hashtag_corpus == ["#detroitrap", "#flintbars"]
-    P.apply_auto_corpus(cfg, pid, tags=["#newone"], meta={})
+    persona_store.apply_auto_corpus(cfg, pid, tags=["#newone"], meta={})
     assert P.Personas.load(cfg).get(pid).hashtag_corpus == ["#newone"]   # REPLACED, not merged
 
 
 def test_apply_auto_corpus_unknown_persona_raises(tmp_path):
     cfg = Config(root=tmp_path)
     with pytest.raises(KeyError):
-        P.apply_auto_corpus(cfg, "ghost", tags=["#x"], meta={})
+        persona_store.apply_auto_corpus(cfg, "ghost", tags=["#x"], meta={})
 
 
 def test_delete_persona(tmp_path):
     cfg = Config(root=tmp_path)
-    pid = P.add_persona(cfg, name="Gone", niche=["hiphop"])
-    P.delete_persona(cfg, pid)
+    pid = persona_store.add_persona(cfg, name="Gone", niche=["hiphop"])
+    persona_store.delete_persona(cfg, pid)
     assert P.Personas.load(cfg).get(pid) is None
 
 
@@ -141,7 +143,7 @@ def test_delete_persona(tmp_path):
 def test_link_persona_sets_account_field(tmp_path):
     cfg = Config(root=tmp_path)
     _write_accounts(cfg, [{"handle": "@a", "platforms": ["instagram"], "status": "active"}])
-    pid = P.add_persona(cfg, name="P1", voice="voice-1", niche=["hiphop"])
+    pid = persona_store.add_persona(cfg, name="P1", voice="voice-1", niche=["hiphop"])
     link_persona(cfg, "@a", pid)
     raw = json.loads(cfg.accounts_path.read_text())
     assert raw["accounts"][0]["persona_id"] == pid
@@ -156,7 +158,7 @@ def test_link_unknown_account_raises(tmp_path):
 
 def test_load_hydrates_linked_account_from_persona(tmp_path):
     cfg = Config(root=tmp_path)
-    pid = P.add_persona(cfg, name="P1", voice="curator voice", niche=["hiphop"])
+    pid = persona_store.add_persona(cfg, name="P1", voice="curator voice", niche=["hiphop"])
     _write_accounts(cfg, [{"handle": "@a", "platforms": ["instagram"], "status": "active",
                            "persona": "stale inline", "persona_id": pid}])
     a = Accounts.load(cfg).accounts[0]
@@ -173,7 +175,7 @@ def test_load_failopen_when_personas_absent(tmp_path):
 
 def test_load_unlinked_account_is_byte_identical(tmp_path):
     cfg = Config(root=tmp_path)
-    P.add_persona(cfg, name="Other", voice="other voice", niche=["hiphop"])   # a persona exists but this account isn't linked
+    persona_store.add_persona(cfg, name="Other", voice="other voice", niche=["hiphop"])   # a persona exists but this account isn't linked
     _write_accounts(cfg, [{"handle": "@a", "platforms": ["instagram"], "status": "active",
                            "persona": "my own voice"}])
     a = Accounts.load(cfg).accounts[0]
@@ -187,7 +189,7 @@ def test_unlinking_a_persona_leaves_no_stale_hydrated_state(tmp_path):
     # tag_lean never leak into accounts.json, and the next load reads the inline persona again. This pins that
     # contract so a future hydrated-save path can't silently strand a stale hydrated value on unlink.
     cfg = Config(root=tmp_path)
-    pid = P.add_persona(cfg, name="P1", voice="curator voice", niche=["hiphop"])
+    pid = persona_store.add_persona(cfg, name="P1", voice="curator voice", niche=["hiphop"])
     _write_accounts(cfg, [{"handle": "@a", "platforms": ["instagram"], "status": "active",
                            "persona": "my own inline voice"}])
     link_persona(cfg, "@a", pid)
@@ -211,7 +213,7 @@ def test_migrate_from_accounts_creates_and_links(tmp_path):
         {"handle": "@perca", "platforms": ["instagram"], "status": "active",
          "persona": "underground zine"},
     ])
-    P.migrate_from_accounts(cfg)
+    persona_store.migrate_from_accounts(cfg)
     assert len(P.Personas.load(cfg).all()) == 2
     accts = Accounts.load(cfg)
     for a in accts.accounts:
@@ -220,7 +222,7 @@ def test_migrate_from_accounts_creates_and_links(tmp_path):
     by_handle = {a.handle: a for a in accts.accounts}
     assert by_handle["mark"].persona == "music blogger curator"
     # idempotent: a second run creates nothing new and re-links nothing
-    P.migrate_from_accounts(cfg)
+    persona_store.migrate_from_accounts(cfg)
     assert len(P.Personas.load(cfg).all()) == 2
 
 
@@ -235,7 +237,7 @@ def test_migrate_preserves_inline_cut_spec(tmp_path):
     _write_accounts(cfg, [{"handle": "@a", "platforms": ["instagram"], "status": "active",
                            "persona": "hypewoman energy", "framing": "top"}])
     set_clip_profile(cfg, "@a", "long")               # operator hand-set an inline cut spec
-    P.migrate_from_accounts(cfg)
+    persona_store.migrate_from_accounts(cfg)
     a = Accounts.load(cfg).accounts[0]                 # reloaded + hydrated (now linked)
     assert a.persona_id and a.persona == "hypewoman energy"   # voice carried
     assert a.clip_profile == "long" and a.framing == "top"   # inline cut spec NOT lost through migrate+hydrate
@@ -244,7 +246,7 @@ def test_migrate_preserves_inline_cut_spec(tmp_path):
 def test_migrate_skips_accounts_without_persona(tmp_path):
     cfg = Config(root=tmp_path)
     _write_accounts(cfg, [{"handle": "@blank", "platforms": ["instagram"], "status": "active"}])
-    P.migrate_from_accounts(cfg)
+    persona_store.migrate_from_accounts(cfg)
     assert P.Personas.load(cfg).all() == []
 
 
@@ -253,7 +255,7 @@ def test_migrate_skips_unsluggable_handle(tmp_path):
     cfg = Config(root=tmp_path)
     _write_accounts(cfg, [{"handle": "@@@", "platforms": ["instagram"], "status": "active",
                            "persona": "some voice"}])
-    out = P.migrate_from_accounts(cfg)
+    out = persona_store.migrate_from_accounts(cfg)
     assert out["created"] == [] and out["linked"] == []
     assert P.Personas.load(cfg).all() == []
     assert Accounts.load(cfg).accounts[0].persona_id is None
@@ -261,9 +263,9 @@ def test_migrate_skips_unsluggable_handle(tmp_path):
 
 def test_update_persona_rejects_blank_name(tmp_path):
     cfg = Config(root=tmp_path)
-    pid = P.add_persona(cfg, name="Real", niche=["hiphop"])
+    pid = persona_store.add_persona(cfg, name="Real", niche=["hiphop"])
     with pytest.raises(ValueError):
-        P.update_persona(cfg, pid, name="   ")
+        persona_store.update_persona(cfg, pid, name="   ")
 
 
 def test_apply_auto_corpus_truncates_at_the_cap(tmp_path):
@@ -271,8 +273,8 @@ def test_apply_auto_corpus_truncates_at_the_cap(tmp_path):
     # raise into the unattended run.
     from fanops.persona_store import _CORPUS_CAP
     cfg = Config(root=tmp_path)
-    pid = P.add_persona(cfg, name="Full", niche=["hiphop"])
-    P.apply_auto_corpus(cfg, pid, tags=[f"#tag{i}" for i in range(_CORPUS_CAP + 10)], meta={})
+    pid = persona_store.add_persona(cfg, name="Full", niche=["hiphop"])
+    persona_store.apply_auto_corpus(cfg, pid, tags=[f"#tag{i}" for i in range(_CORPUS_CAP + 10)], meta={})
     corpus = P.Personas.load(cfg).get(pid).hashtag_corpus
     assert len(corpus) == _CORPUS_CAP and corpus[0] == "#tag0"
 
@@ -280,7 +282,7 @@ def test_apply_auto_corpus_truncates_at_the_cap(tmp_path):
 # --- MOL-175: baked archetype personas (seed data) ---------------------------------------------
 
 def test_baked_personas_load():
-    baked = P.baked_personas()
+    baked = persona_store.baked_personas()
     assert 3 <= len(baked) <= 5
     ids = [p.id for p in baked]
     assert len(set(ids)) == len(ids)
@@ -299,8 +301,8 @@ def test_baked_personas_load():
 
 def test_each_baked_persona_coherent(tmp_path):
     cfg = Config(root=tmp_path)
-    for p in P.baked_personas():
-        rows = P.manifest(cfg, p)
+    for p in persona_store.baked_personas():
+        rows = persona_directives.manifest(cfg, p)
         assert rows, f"manifest empty for {p.id}"
         assert all(r["health"] == "ok" for r in rows), {r["key"]: r["health"] for r in rows if r["health"] != "ok"}
 
@@ -309,7 +311,7 @@ def test_credibility_first_pick_includes_scope_not_band(tmp_path):
     from fanops.accounts import Accounts
     from fanops.moments import _pick_personas
     cfg = Config(root=tmp_path)
-    P.ensure_baked_personas(cfg)
+    persona_store.ensure_baked_personas(cfg)
     _write_accounts(cfg, [{"handle": "@trust", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
     link_persona(cfg, "@trust", "credibility-first")
     specs = _pick_personas(cfg, Accounts.load(cfg))
@@ -321,10 +323,10 @@ def test_credibility_first_pick_includes_scope_not_band(tmp_path):
 
 def test_baked_personas_mappable_to_account(tmp_path):
     cfg = Config(root=tmp_path)
-    added = P.ensure_baked_personas(cfg)
+    added = persona_store.ensure_baked_personas(cfg)
     assert added
     pid = added[0]
-    baked = next(p for p in P.baked_personas() if p.id == pid)
+    baked = next(p for p in persona_store.baked_personas() if p.id == pid)
     _write_accounts(cfg, [{"handle": "@map", "platforms": ["instagram"], "status": "active", "persona": "stale"}])
     link_persona(cfg, "@map", pid)
     a = Accounts.load(cfg).accounts[0]

@@ -7,7 +7,10 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import (Source, Moment, Clip, Post, Platform, PostState, ClipState, MomentState, Fmt,
                            ErrorKind)
-from fanops.studio import actions, views
+from fanops.studio import actions_publish
+from fanops.studio import actions_schedule
+from fanops.studio import views_home
+from fanops.studio import views_schedule
 
 _NOW = datetime(2026, 6, 15, 12, 0, tzinfo=timezone.utc)
 _FUTURE = "2099-06-06T12:00:00Z"
@@ -55,7 +58,7 @@ def test_publish_now_blocked_when_not_live(tmp_path, monkeypatch):
     monkeypatch.delenv("FANOPS_LIVE", raising=False)
     monkeypatch.delenv("FANOPS_POSTER", raising=False)
     cfg = Config(root=tmp_path); _seed(cfg, state=PostState.queued)
-    res = actions.publish_now(cfg, "p1")
+    res = actions_publish.publish_now(cfg, "p1")
     assert not res.ok and "not live" in res.error.lower()
 
 def test_publish_due_blocked_when_not_live(tmp_path, monkeypatch):
@@ -63,7 +66,7 @@ def test_publish_due_blocked_when_not_live(tmp_path, monkeypatch):
     cfg = Config(root=tmp_path); _seed(cfg, state=PostState.queued, when=_PAST)
     from tag_line_fakes import qualify_all
     qualify_all(cfg)                               # U3: due work is a post that sends; this one would
-    res = actions.publish_due_bucket(cfg, confirmed=True)
+    res = actions_schedule.publish_due_bucket(cfg, confirmed=True)
     assert not res.ok and "not live" in res.error.lower()
 
 def test_schedule_cockpit_shows_next_slot(tmp_path):
@@ -80,13 +83,13 @@ def test_inflight_watch_strip_on_schedule(tmp_path):
 def test_accept_suggested_account(tmp_path):
     cfg = Config(root=tmp_path); _accounts(cfg); _seed(cfg, state=PostState.queued, when=_PAST)
     before = Ledger.load(cfg).posts["p1"].scheduled_time
-    res = actions.accept_suggested_account(cfg, "a", now=_NOW)
+    res = actions_schedule.accept_suggested_account(cfg, "a", now=_NOW)
     assert res.ok and res.detail.get("rescheduled", 0) >= 1
     assert Ledger.load(cfg).posts["p1"].scheduled_time != before
 
 def test_account_work_counts_includes_inflight(tmp_path):
     cfg = Config(root=tmp_path); _accounts(cfg); _seed(cfg, state=PostState.needs_reconcile, when=_PAST)
-    wc = views.account_work_counts(cfg)
+    wc = views_home.account_work_counts(cfg)
     assert wc["a"]["inflight"] == 1 and wc["a"]["awaiting"] == 0
 
 def test_reconcile_strip_partial_route(tmp_path):
@@ -125,7 +128,7 @@ def test_publish_page_dryrun_guard_banner(tmp_path, monkeypatch):
 
 
 def test_operator_error_strips_backend_codes():
-    from fanops.studio.views import operator_error
+    from fanops.studio.views_posted import operator_error
     assert "postiz" not in operator_error("postiz 429 too many requests").lower()
     assert operator_error("", kind="rate_limit") == "Rate limited"
 
@@ -141,22 +144,22 @@ def test_accept_suggested_spreads_multiple_posts(tmp_path):
         led.add_post(Post(id=f"p{i}", parent_id=cid, account="a", account_id="ig1", platform=Platform.instagram,
                           caption="c", state=PostState.queued, scheduled_time=_PAST, public_url="https://www.instagram.com/p/p/"))
     led.save()
-    res = actions.accept_suggested_account(cfg, "a", now=_NOW)
+    res = actions_schedule.accept_suggested_account(cfg, "a", now=_NOW)
     assert res.ok and res.detail["rescheduled"] == 2
     times = {Ledger.load(cfg).posts[f"p{i}"].scheduled_time for i in range(2)}
     assert len(times) == 2 and times.pop() != times.pop()
 
 def test_cockpit_off_suggestion_zero_after_accept(tmp_path):
     cfg = Config(root=tmp_path); _accounts(cfg); _seed(cfg, state=PostState.queued, when=_PAST)
-    actions.accept_suggested_account(cfg, "a", now=_NOW)
+    actions_schedule.accept_suggested_account(cfg, "a", now=_NOW)
     led = Ledger.load(cfg)
-    cockpit = views.schedule_cockpit(led, cfg, "a", now=_NOW + timedelta(hours=1))
+    cockpit = views_schedule.schedule_cockpit(led, cfg, "a", now=_NOW + timedelta(hours=1))
     assert cockpit.off_suggestion == 0
 
 def test_reconcile_inflight_blocked_when_not_live(tmp_path, monkeypatch):
     monkeypatch.delenv("FANOPS_LIVE", raising=False)
     cfg = Config(root=tmp_path)
-    res = actions.reconcile_inflight(cfg)
+    res = actions_publish.reconcile_inflight(cfg)
     assert not res.ok and "go live" in res.error.lower()
 
 def test_account_work_counts_skips_timeless_queued(tmp_path):
@@ -170,7 +173,7 @@ def test_account_work_counts_skips_timeless_queued(tmp_path):
     led.add_post(Post(id="p0", parent_id="c0", account="a", account_id="ig1", platform=Platform.instagram,
                       caption="c", state=PostState.queued, scheduled_time=None, public_url="https://www.instagram.com/p/p/"))
     led.save()
-    assert views.account_work_counts(cfg).get("a", {}).get("scheduled", 0) == 0
+    assert views_home.account_work_counts(cfg).get("a", {}).get("scheduled", 0) == 0
 
 def test_posted_failure_chip_uses_label(tmp_path):
     cfg = Config(root=tmp_path); _accounts(cfg)

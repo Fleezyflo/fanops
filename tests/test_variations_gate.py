@@ -11,7 +11,7 @@ from fanops.prompts import caption_prompt
 
 def _clip(led, cfg):
     import json
-    from fanops.source_tags import source_tag_locks_path
+    from fanops.source_tags_sidecar import source_tag_locks_path
     led.add_source(Source(id="src_1", source_path="/s.mp4", language="en"))
     led.add_moment(Moment(id="mom_1", parent_id="src_1", content_token="0-7", start=0, end=7,
                           reason="r", transcript_excerpt="they slept on me"))

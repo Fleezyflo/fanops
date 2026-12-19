@@ -831,7 +831,7 @@ def test_discover_and_intake_via_cli(tmp_path, monkeypatch, mocker):
     cfg = Config(root=tmp_path)
     assert (cfg.review / "manifest.json").exists()
     # approve the one entry, then intake
-    from fanops.ingest import sha256_of
+    from fanops.media_probe import sha256_of
     eid = sha256_of(bank / "v.mp4")[:16]
     (cfg.review / "approved").mkdir(parents=True, exist_ok=True)
     (cfg.review / f"{eid}.jpg").rename(cfg.review / "approved" / f"{eid}.jpg")

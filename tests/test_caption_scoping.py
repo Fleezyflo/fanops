@@ -55,7 +55,7 @@ def test_caption_request_stale_when_surface_set_drifts(tmp_path):
 
 def test_caption_request_stale_legacy_no_fingerprint_wrong_menu(tmp_path):
     from fanops.models import Platform, Source, Moment, Clip, ClipState, MomentState, Fmt
-    from fanops.source_tags import source_tag_locks_path
+    from fanops.source_tags_sidecar import source_tag_locks_path
     from fanops.agentstep import write_request
     cfg = Config(root=tmp_path)
     want = [("a", Platform.instagram)]
@@ -80,7 +80,7 @@ def test_caption_request_stale_legacy_no_fingerprint_wrong_menu(tmp_path):
 
 def test_caption_request_stale_legacy_no_fingerprint_even_if_menu_matches(tmp_path):
     from fanops.models import Platform, Source, Moment, Clip, ClipState, MomentState, Fmt
-    from fanops.source_tags import source_tag_locks_path
+    from fanops.source_tags_sidecar import source_tag_locks_path
     from fanops.agentstep import write_request
     cfg = Config(root=tmp_path)
     want = [("a", Platform.instagram)]
@@ -103,7 +103,7 @@ def test_caption_request_stale_legacy_no_fingerprint_even_if_menu_matches(tmp_pa
 
 def test_caption_request_stale_legacy_corpus_key_wrong_menu(tmp_path):
     from fanops.models import Platform, Source, Moment, Clip, ClipState, MomentState, Fmt
-    from fanops.source_tags import source_tag_locks_path
+    from fanops.source_tags_sidecar import source_tag_locks_path
     from fanops.agentstep import write_request
     cfg = Config(root=tmp_path)
     want = [("a", Platform.instagram)]
@@ -128,7 +128,7 @@ def test_caption_request_stale_legacy_corpus_key_wrong_menu(tmp_path):
 
 def test_caption_request_stale_fingerprint_present_menu_mismatch(tmp_path):
     from fanops.models import Platform, Source, Moment, Clip, ClipState, MomentState, Fmt
-    from fanops.source_tags import source_tag_locks_path
+    from fanops.source_tags_sidecar import source_tag_locks_path
     from fanops.caption_compose import _lock_fingerprint
     from fanops.agentstep import write_request
     cfg = Config(root=tmp_path)
@@ -156,7 +156,7 @@ def test_caption_request_stale_fingerprint_present_menu_mismatch(tmp_path):
 
 def test_caption_request_stale_when_lock_menu_changes(tmp_path):
     from fanops.models import Platform, Source, Moment, Clip, ClipState, MomentState, Fmt
-    from fanops.source_tags import source_tag_locks_path
+    from fanops.source_tags_sidecar import source_tag_locks_path
     cfg = Config(root=tmp_path)
     want = [("a", Platform.instagram)]
     lock_p = source_tag_locks_path(cfg)
@@ -181,7 +181,7 @@ def test_caption_request_stale_when_completed_lock_has_no_frames_list(tmp_path):
     # A completed lock whose on-disk request has no frames list, while the source file exists, is
     # stale so refresh rewrites it. An empty frames list is the honest probe. No file → not this stale.
     from fanops.models import Platform, Source, Moment, Clip, ClipState, MomentState, Fmt
-    from fanops.source_tags import source_tag_locks_path
+    from fanops.source_tags_sidecar import source_tag_locks_path
     from fanops.caption_compose import _lock_fingerprint
     from fanops.agentstep import write_request
     cfg = Config(root=tmp_path)
@@ -265,7 +265,7 @@ def test_casting_on_scopes_request_and_loses_no_post(tmp_path, monkeypatch, mock
     led.add_source(Source(id="src_1", source_path="/s.mp4", width=1920, height=1080, language="en"))
     led.add_moment(_moment(affinities=["a"]))                               # cast to @a only
     led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c.mp4", aspect=Fmt.r9x16, state=ClipState.rendered))
-    from fanops.source_tags import source_tag_locks_path
+    from fanops.source_tags_sidecar import source_tag_locks_path
     lock_p = source_tag_locks_path(cfg)
     lock_p.parent.mkdir(parents=True, exist_ok=True)
     lock_p.write_text(json.dumps({
@@ -314,7 +314,7 @@ def test_recast_after_caption_skips_uncaptioned_surface(tmp_path, monkeypatch, m
 
 def _refresh_fixture(tmp_path, *, clip_state, meta_captions):
     from fanops.pipeline import _stage_refresh_caption_requests
-    from fanops.source_tags import source_tag_locks_path
+    from fanops.source_tags_sidecar import source_tag_locks_path
     cfg = Config(root=tmp_path)
     _seed_accounts(cfg, [_acct("a")])
     clip_path = cfg.clips / "c.mp4"
@@ -371,7 +371,7 @@ def test_refresh_skips_queued_clip_with_on_lock_meta_captions(tmp_path):
 
 def test_refresh_opens_caption_gate_for_rendered_clip(tmp_path):
     from fanops.pipeline import _stage_refresh_caption_requests
-    from fanops.source_tags import source_tag_locks_path
+    from fanops.source_tags_sidecar import source_tag_locks_path
     from fanops.agentstep import latest_request_id
     cfg = Config(root=tmp_path)
     _seed_accounts(cfg, [_acct("a")])

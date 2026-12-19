@@ -78,7 +78,7 @@ def _store_status(cfg: Config) -> StoreStatus:
 
 def _lock_rows(cfg: Config, led: Ledger) -> list:
     """Per native source: lock membership. Missing sidecar / no researched_at is not a completed empty lock."""
-    from fanops.source_tags import load_source_tag_locks
+    from fanops.source_tags_sidecar import load_source_tag_locks
     table = load_source_tag_locks(cfg)
     rows: list[LockRow] = []
     for src in led.sources.values():

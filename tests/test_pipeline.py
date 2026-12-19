@@ -97,7 +97,7 @@ def test_advance_stops_at_gate_then_continues(tmp_path, monkeypatch, mocker):
     response_path(cfg, "moment_hooks", hook_key).write_text(
         MomentHookDecision(request_id=hrid, hook="wait for the beat switch").model_dump_json())
 
-    from fanops.source_tags import source_tag_locks_path
+    from fanops.source_tags_sidecar import source_tag_locks_path
     lock_p = source_tag_locks_path(cfg)
     lock_p.parent.mkdir(parents=True, exist_ok=True)
     lock_p.write_text(json.dumps({

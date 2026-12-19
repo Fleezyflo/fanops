@@ -8,7 +8,8 @@ import json
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Post, PostState, Platform
-from fanops.learn_doctor import field_shape_report, cmd_learn_doctor
+from fanops.field_shape import field_shape_report
+from fanops.learn_doctor import cmd_learn_doctor
 
 
 def _led_with_shipped(tmp_path, *, sub="s_A", state=PostState.published):

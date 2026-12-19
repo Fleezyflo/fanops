@@ -50,7 +50,7 @@ def test_advance_reconciles_with_polls_outside_the_lock(tmp_path, monkeypatch, m
             return _R(200, {"status": "published", "publicUrl": url})
         return _R(200, {"posts": []})
 
-    mocker.patch("fanops.post.metrics.requests.get", side_effect=_get)
+    mocker.patch("requests.get", side_effect=_get)
     advance(cfg, base_time="2026-06-02T18:00:00Z")
     led = Ledger.load(cfg)
     assert acquired.get("zernio_sid_1") is True           # the poll ran with the lock free

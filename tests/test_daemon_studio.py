@@ -6,6 +6,7 @@ import pytest
 
 from fanops.config import Config
 from fanops import daemon
+from fanops import daemon_studio as daemon_studio_mod
 
 
 def _fake_launchctl(**spec):
@@ -25,7 +26,7 @@ def _fake_launchctl(**spec):
 
 def test_render_studio_plist_keepalive_resident(tmp_path):
     cfg = Config(root=tmp_path)
-    pl = plistlib.loads(daemon.render_studio_plist(cfg).encode())
+    pl = plistlib.loads(daemon_studio_mod.render_studio_plist(cfg).encode())
     assert pl["Label"] == daemon.STUDIO_LABEL
     assert pl["KeepAlive"] == {"SuccessfulExit": False}
     assert pl["RunAtLoad"] is True
@@ -46,7 +47,7 @@ def test_install_studio_bootstraps(tmp_path, monkeypatch):
     cfg = Config(root=tmp_path)
     uid = os.getuid()
 
-    res = daemon.install_studio(cfg)
+    res = daemon_studio_mod.install_studio(cfg)
 
     pp = daemon.studio_plist_path()
     assert pp.exists()
@@ -64,13 +65,13 @@ def test_install_studio_writes_the_rendered_plist_verbatim(tmp_path, monkeypatch
     monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl(bootout=(1, ""), bootstrap=(0, "")))
     cfg = Config(root=tmp_path)
 
-    res = daemon.install_studio(cfg)
+    res = daemon_studio_mod.install_studio(cfg)
 
     # MOL-728: the plist now carries a per-install `generation` nonce, so re-rendering with no argument
     # can never reproduce it. Compare against the generation install_studio actually minted — that still
     # proves what this test is for: the atomic writer landed EXACTLY what render produced.
     pp = daemon.studio_plist_path()
-    assert pp.read_text() == daemon.render_studio_plist(cfg, generation=res["generation"])
+    assert pp.read_text() == daemon_studio_mod.render_studio_plist(cfg, generation=res["generation"])
     assert plistlib.loads(pp.read_bytes())["Label"] == daemon.STUDIO_LABEL   # a real, parseable plist
     assert list(pp.parent.glob("*.tmp")) == []                               # no temp residue on the happy path
 
@@ -87,7 +88,7 @@ def test_install_studio_replace_failure_keeps_prior_plist_and_skips_load(tmp_pat
     cfg = Config(root=tmp_path)
     pp = daemon.studio_plist_path()
     pp.parent.mkdir(parents=True, exist_ok=True)
-    pp.write_text(daemon.render_studio_plist(cfg, port=9999))     # a prior, DIFFERENT install
+    pp.write_text(daemon_studio_mod.render_studio_plist(cfg, port=9999))     # a prior, DIFFERENT install
     prior = pp.read_bytes()
     real_replace = controlio.os.replace
     def boom(src, dst, *a, **k):
@@ -96,7 +97,7 @@ def test_install_studio_replace_failure_keeps_prior_plist_and_skips_load(tmp_pat
     monkeypatch.setattr(controlio.os, "replace", boom)
 
     with pytest.raises(OSError, match="simulated interruption"):
-        daemon.install_studio(cfg)
+        daemon_studio_mod.install_studio(cfg)
     monkeypatch.undo()
 
     assert pp.read_bytes() == prior                                           # prior plist survives byte-for-byte
@@ -112,9 +113,9 @@ def test_stop_studio_remove_unlinks_plist(tmp_path, monkeypatch):
     cfg = Config(root=tmp_path)
     pp = daemon.studio_plist_path()
     pp.parent.mkdir(parents=True, exist_ok=True)
-    pp.write_text(daemon.render_studio_plist(cfg))
+    pp.write_text(daemon_studio_mod.render_studio_plist(cfg))
 
-    res = daemon.stop_studio(cfg, remove=True)
+    res = daemon_studio_mod.stop_studio(cfg, remove=True)
 
     assert res["stopped"] is True
     assert res.get("removed") is True
@@ -125,15 +126,15 @@ def _stub_poll(monkeypatch, fingerprints):
     """Port accepts; /_fingerprint yields `fingerprints` in order; sleep is a no-op that counts."""
     reads, sleeps = [], []
     seq = iter(fingerprints)
-    monkeypatch.setattr(daemon, "_studio_port_answers", lambda *a, **k: True)
-    monkeypatch.setattr(daemon, "_studio_get_fingerprint", lambda *a, **k: reads.append(1) or next(seq))
+    monkeypatch.setattr(daemon_studio_mod, "_studio_port_answers", lambda *a, **k: True)
+    monkeypatch.setattr(daemon_studio_mod, "_studio_get_fingerprint", lambda *a, **k: reads.append(1) or next(seq))
     monkeypatch.setattr(daemon.time, "sleep", lambda s: sleeps.append(s))
     return reads, sleeps
 
 
 def test_studio_poll_expected_generation_never_answers_is_false(monkeypatch):
     reads, sleeps = _stub_poll(monkeypatch, [None] * 5)
-    assert daemon._studio_port_answers_within(expect_gen="gen-B", tries=5, step=2.0) is False
+    assert daemon_studio_mod._studio_port_answers_within(expect_gen="gen-B", tries=5, step=2.0) is False
     assert len(reads) == 5
     assert sleeps == [2.0] * 4
 
@@ -141,7 +142,7 @@ def test_studio_poll_expected_generation_never_answers_is_false(monkeypatch):
 def test_studio_poll_expected_generation_answers_on_third_try(monkeypatch):
     fp = {"pid": 9, "generation": "gen-B", "sha": "sha-X"}
     reads, sleeps = _stub_poll(monkeypatch, [None, None, fp, fp, fp])
-    assert daemon._studio_port_answers_within(expect_gen="gen-B", tries=5, step=2.0) is True
+    assert daemon_studio_mod._studio_port_answers_within(expect_gen="gen-B", tries=5, step=2.0) is True
     assert len(reads) == 3
     assert sleeps == [2.0] * 2
 
@@ -167,4 +168,4 @@ def test_install_studio_raises_on_non_darwin(tmp_path, monkeypatch):
     monkeypatch.setattr(daemon.sys, "platform", "linux")
     cfg = Config(root=tmp_path)
     with pytest.raises(RuntimeError, match="macOS"):
-        daemon.install_studio(cfg)
+        daemon_studio_mod.install_studio(cfg)

@@ -11,7 +11,8 @@
 # observed live 2026-07-16: pids 49425 -> 51695 -> 52493 -> 52886 -> 53266 in ~8 minutes, last_exit -15,
 # heartbeat SHA frozen the whole time.
 from fanops.config import Config
-from fanops.daemon import KEEPER_POLL_INTERVAL_S, _adopt_settle_s
+from fanops.daemon import _adopt_settle_s
+from fanops.daemon_siblings import KEEPER_POLL_INTERVAL_S
 
 
 def test_settle_exceeds_the_keeper_poll_interval(tmp_path):

@@ -278,7 +278,8 @@ def golive_status(cfg: Config) -> GoLiveStatus:
     fallback, else "" (unmapped). Tolerates a malformed accounts.json (falls back to an empty list) so the
     tab never 500s. Readiness checks/notes/half-live come from build_health_report → project_golive_readiness
     (no second doctor assembly, no parallel half-live compute)."""
-    from fanops.health_model import build_health_report, project_golive_readiness
+    from fanops.health_model import build_health_report
+    from fanops.health_projectors import project_golive_readiness
     from fanops.studio import views as _views
     accts = golive_accounts(cfg)                      # shared helper (single source of truth for the accounts read-model)
     try:

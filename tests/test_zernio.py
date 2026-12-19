@@ -100,7 +100,7 @@ def test_zernio_content_is_posted_text_for(tmp_path, monkeypatch, mocker):
     import json
     from fanops.caption_compose import posted_text_for
     from fanops.models import Clip, ClipState, Moment, MomentState, Source
-    from fanops.source_tags import source_tag_locks_path
+    from fanops.source_tags_sidecar import source_tag_locks_path
     cfg = _cfg(tmp_path, monkeypatch)
     led = Ledger.load(cfg)
     led.add_source(Source(id="src_1", source_path="/s.mp4"))

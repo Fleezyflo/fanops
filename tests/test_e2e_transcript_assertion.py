@@ -13,7 +13,7 @@ The E2E's real contract (its own comment) is "the transcript is non-empty and ca
 real espeak transcript captured from the failing CI log. The E2E does not assert a vocoder token
 (`"anymore"`).
 """
-from fanops.transcribe import real_transcript_signal
+from fanops.speech_trust import real_transcript_signal
 
 # The two transcripts whisper-tiny ACTUALLY produced from the E2E's sample, verbatim:
 #   - macOS `say`  : "They slept on me not anymore." (passed the old "slept" check)

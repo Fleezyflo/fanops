@@ -347,7 +347,8 @@ def _hydrate_from_personas(accts: "Accounts", cfg: Config) -> None:
     The personas import is lazy (personas imports accounts in migrate -> avoid a cycle). Voice-match: an
     unlinked account whose inline persona equals a Persona.voice still hydrates (derived cut spec + levers)
     in memory."""
-    from fanops.personas import Personas, resolved_cut_spec
+    from fanops.personas import Personas
+    from fanops.persona_directives import resolved_cut_spec
     reg = Personas.load(cfg)
     for acc in accts.accounts:
         per = _persona_for_account(acc, reg)

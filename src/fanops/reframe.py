@@ -37,6 +37,8 @@ from enum import Enum
 from pathlib import Path
 
 from fanops import clip as clipmod
+from fanops import visual_start
+from fanops import window_math
 from fanops import framing
 from fanops.render_fingerprint import (
     _REFRAME_GEOM_V,
@@ -128,7 +130,7 @@ class ReframePaths:
         """The historical visual-start DECISION, recovered from its sidecar with NO ffmpeg probe."""
         try:
             d = json.loads((self.production_clips / f"vstart_{key}.json").read_text())
-            if d.get("v") != clipmod._VSTART_V:
+            if d.get("v") != visual_start._VSTART_V:
                 return None                                    # stale schema: the decision could have changed
             return float(d["start"]), str(d["kind"])
         except (OSError, json.JSONDecodeError, KeyError, ValueError, TypeError):
@@ -258,7 +260,7 @@ def _seed_scratch_vstart(paths: ReframePaths, cfg: Config, m, src) -> None:
     dur = src.duration or 0.0
     hi = dur if dur > 0 else float("inf")
     cs, ce = clipmod.fit_window(m.start, m.end, dur, lo=0.0, hi=hi)
-    cs, ce = clipmod.snap_window(cs, ce, clipmod._trusted_transcript(src), duration=src.duration or 0.0)
+    cs, ce = window_math.snap_window(cs, ce, window_math._trusted_transcript(src), duration=src.duration or 0.0)
     key = vstart_key(src.source_path, cs, ce)
     v = paths.read_vstart(key)
     if v is None:
@@ -266,7 +268,7 @@ def _seed_scratch_vstart(paths: ReframePaths, cfg: Config, m, src) -> None:
     dest = cfg.clips / f"vstart_{key}.json"
     paths.assert_write_target(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_text(json.dumps({"v": clipmod._VSTART_V, "start": v[0], "kind": v[1]}))
+    dest.write_text(json.dumps({"v": visual_start._VSTART_V, "start": v[0], "kind": v[1]}))
 
 
 def current_payload(paths: ReframePaths, cfg: Config, led: Ledger, c):
@@ -566,7 +568,7 @@ def attribution(cfg: Config) -> dict:
                                                  "619,645:src/fanops/clip.py") or "").splitlines()[:1],
         "cv2_version": cv2_v, "numpy_version": numpy_v,
         "yunet_model_path": model.name, "yunet_model_sha256": model_sha,
-        "reframe_geom_v": _REFRAME_GEOM_V, "vstart_cache_v": clipmod._VSTART_V,
+        "reframe_geom_v": _REFRAME_GEOM_V, "vstart_cache_v": visual_start._VSTART_V,
         "detect_cache_v": framing._DETECT_V, "sidecar_v": framing._SIDECAR_V,
         # These enter the payload: a flipped flag drifts EVERY clip.
         "smart_framing": cfg.smart_framing, "aware_reframe": cfg.aware_reframe,

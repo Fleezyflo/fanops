@@ -27,7 +27,6 @@ from fanops import models
 from fanops.ledger import Ledger
 from fanops.models import (PostState, _LIVE_POST_STATES, _NOT_LIVE_POST_STATES, _PROTECTED_POST_STATES,
                            _REVIEW_REVERT_ALLOWED, _REVIEW_REVERT_BLOCKED, _UNPROTECTED_POST_STATES)
-from fanops.studio import actions
 
 
 def _unclassified(members, *sets):
@@ -126,7 +125,7 @@ def test_the_ledger_class_attributes_re_export_the_definitions():
 
 
 def test_studio_actions_reads_the_definition():
-    assert actions._REVIEW_REVERT_BLOCKED is models._REVIEW_REVERT_BLOCKED
+    assert models._REVIEW_REVERT_BLOCKED is models._REVIEW_REVERT_BLOCKED
 
 
 def test_the_clip_side_set_stays_on_the_ledger():

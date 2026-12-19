@@ -9,7 +9,8 @@ import pytest
 pytest.importorskip("flask")
 from fanops.config import Config
 from fanops.errors import ZernioAuthError
-from fanops.studio import golive, views
+from fanops.studio import golive
+from fanops.studio import views_golive
 from tests.keyring_fake import install_mem_keyring
 
 _KEYS = ("ZERNIO_API_KEY", "FANOPS_POSTER")
@@ -122,15 +123,15 @@ def test_refresh_zernio_accounts_returns_list(tmp_path, monkeypatch):
 # ---- read-model: status carries zernio_key_set; channel carries its backend ----
 def test_golive_status_carries_zernio_key_set(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
-    assert views.golive_status(cfg).zernio_key_set is False
+    assert views_golive.golive_status(cfg).zernio_key_set is False
     monkeypatch.setenv("ZERNIO_API_KEY", "sk_x")
-    assert views.golive_status(cfg).zernio_key_set is True
+    assert views_golive.golive_status(cfg).zernio_key_set is True
 
 def test_golive_channel_carries_backend_override(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
     _seed(cfg, [{"handle": "@tk", "account_id": "acc", "platforms": ["tiktok"],
                  "status": "active", "backends": {"tiktok": "zernio"}}])
-    acct = views.golive_accounts(cfg)[0]
+    acct = views_golive.golive_accounts(cfg)[0]
     assert acct.channels[0].backend == "zernio"
 
 

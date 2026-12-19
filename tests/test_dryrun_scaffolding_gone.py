@@ -23,9 +23,9 @@ def test_no_doctor_fix_ghosts_symbol():
 
 def test_is_phantom_published_is_removed():
     # The phantom-row DETECTOR is deleted — nothing produces a phantom `published` row any more, so there
-    # is nothing to detect. The symbol must be gone from views_results.
-    import fanops.studio.views_results as vr
-    assert not hasattr(vr, "is_phantom_published"), \
+    # is nothing to detect. The symbol must be gone from views_posted.
+    import fanops.studio.views_posted as vp
+    assert not hasattr(vp, "is_phantom_published"), \
         "is_phantom_published must be deleted (M3) — the phantom-detector is dead code post-boundary"
 
 
@@ -33,7 +33,7 @@ def test_classify_channel_still_labels_unknown_url_dryrun():
     # FIREWALL: deleting the dedicated `dryrun://` branch must NOT change the label. An empty/unknown-scheme
     # url still classifies as 'dryrun' via the fall-through — the Posted chip is unaffected, only the dead
     # branch goes.
-    from fanops.studio.views_results import _classify_channel
+    from fanops.studio.views_posted import _classify_channel
     assert _classify_channel(None) == "dryrun"
     assert _classify_channel("") == "dryrun"
     assert _classify_channel("dryrun://p1") == "dryrun"          # legacy value still reads as dryrun

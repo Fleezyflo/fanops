@@ -9,7 +9,7 @@ pytest.importorskip("flask")
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import LIFT_SCORE, Clip, ClipState, Fmt, Moment, Platform, Post, PostState, Source
-from fanops.studio import actions
+from fanops.studio import actions_crosspost
 
 _LIVE = (PostState.published, PostState.analyzed)
 
@@ -41,7 +41,7 @@ def test_reposts_each_live_clip_once_best_lift_first_born_waiting(tmp_path):
                 ("p_high", "c2", "a0", Platform.instagram, PostState.analyzed, 3.0),
                 ("p_high_again", "c2", "a0", Platform.instagram, PostState.analyzed, 0.1),   # an earlier re-post of c2
                 ("p_unscored", "c3", "a0", Platform.instagram, PostState.published, None)])
-    r = actions.repost_live_posts(cfg, "a0")
+    r = actions_crosspost.repost_live_posts(cfg, "a0")
     assert r.ok and r.detail["live"] == 4 and not r.detail["failed"]
     led = Ledger.load(cfg)
     minted = [led.posts[i] for i in r.detail["minted"]]
@@ -55,12 +55,12 @@ def test_limit_takes_the_best_and_a_rerun_mints_nothing_twice(tmp_path):
     cfg = Config(root=tmp_path)
     _seed(cfg, [("p1", "c1", "a0", Platform.tiktok, PostState.analyzed, 1.0),
                 ("p2", "c2", "a0", Platform.tiktok, PostState.analyzed, 2.0)])
-    r1 = actions.repost_live_posts(cfg, "a0", limit=1)
+    r1 = actions_crosspost.repost_live_posts(cfg, "a0", limit=1)
     assert [Ledger.load(cfg).posts[i].parent_id for i in r1.detail["minted"]] == ["c2"]
-    r2 = actions.repost_live_posts(cfg, "a0", limit=1)
+    r2 = actions_crosspost.repost_live_posts(cfg, "a0", limit=1)
     assert [Ledger.load(cfg).posts[i].parent_id for i in r2.detail["minted"]] == ["c1"]   # c2 is already waiting
     assert r2.detail["already_waiting"] == 1
-    r3 = actions.repost_live_posts(cfg, "a0")
+    r3 = actions_crosspost.repost_live_posts(cfg, "a0")
     assert r3.ok and r3.detail["minted"] == [] and r3.detail["already_waiting"] == 2
     assert len(_waiting(cfg, "a0")) == 2
 
@@ -70,7 +70,7 @@ def test_dry_run_lists_in_order_and_mints_nothing(tmp_path):
     _seed(cfg, [("p1", "c1", "a0", Platform.instagram, PostState.analyzed, 1.0),
                 ("p2", "c2", "a0", Platform.instagram, PostState.analyzed, 2.0)])
     before = len(Ledger.load(cfg).posts)
-    r = actions.repost_live_posts(cfg, "a0", dry_run=True)
+    r = actions_crosspost.repost_live_posts(cfg, "a0", dry_run=True)
     assert r.ok and r.detail["would_repost"] == ["p2", "p1"] and "minted" not in r.detail
     assert len(Ledger.load(cfg).posts) == before
 
@@ -82,7 +82,7 @@ def test_only_this_accounts_live_posts_on_the_named_platform(tmp_path):
                 ("other", "c3", "a1", Platform.tiktok, PostState.analyzed, 9.0),
                 ("rej", "c4", "a0", Platform.tiktok, PostState.rejected, None),
                 ("q", "c5", "a0", Platform.tiktok, PostState.queued, None)])
-    r = actions.repost_live_posts(cfg, "a0", platform="tiktok", dry_run=True)
+    r = actions_crosspost.repost_live_posts(cfg, "a0", platform="tiktok", dry_run=True)
     assert r.ok and r.detail["would_repost"] == ["tt"]
 
 
@@ -90,21 +90,21 @@ def test_nothing_live_and_bad_arguments_are_refused(tmp_path):
     cfg = Config(root=tmp_path)
     _seed(cfg, [("q", "c1", "a0", Platform.tiktok, PostState.queued, None),
                 ("p1", "c2", "a1", Platform.tiktok, PostState.analyzed, 1.0)])
-    assert not actions.repost_live_posts(cfg, "a0").ok                       # a0 has nothing live
-    assert not actions.repost_live_posts(cfg, "a1", limit=0).ok
-    assert not actions.repost_live_posts(cfg, "a1", platform="myspace").ok
+    assert not actions_crosspost.repost_live_posts(cfg, "a0").ok                       # a0 has nothing live
+    assert not actions_crosspost.repost_live_posts(cfg, "a1", limit=0).ok
+    assert not actions_crosspost.repost_live_posts(cfg, "a1", platform="myspace").ok
     assert _waiting(cfg, "a0") == [] and _waiting(cfg, "a1") == []
 
 
 def test_skip_if_waiting_is_checked_inside_the_mint_and_the_button_still_reposts_freely(tmp_path):
     cfg = Config(root=tmp_path)
     _seed(cfg, [("p1", "c1", "a0", Platform.instagram, PostState.analyzed, 1.0)])
-    first = actions.repost_post(cfg, "p1")
+    first = actions_crosspost.repost_post(cfg, "p1")
     assert first.ok and first.detail["post_id"]
-    again = actions.repost_post(cfg, "p1", skip_if_waiting=True)
+    again = actions_crosspost.repost_post(cfg, "p1", skip_if_waiting=True)
     assert again.ok and again.detail["already_waiting"] and again.detail["post_id"] is None
     assert len(_waiting(cfg, "a0")) == 1
-    assert actions.repost_post(cfg, "p1").ok                                 # Studio's "Post again" is unchanged
+    assert actions_crosspost.repost_post(cfg, "p1").ok                                 # Studio's "Post again" is unchanged
     assert len(_waiting(cfg, "a0")) == 2
 
 

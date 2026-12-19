@@ -520,7 +520,7 @@ def test_a_failing_judge_waits_and_the_next_source_is_judged(tmp_path):
     `judge_failed_at`; the next tick judges the next soonest-due source, one call per tick, and the failed one
     is judged again once RETRY_AFTER has passed. Fails on 3ad9adb2: the soonest-due source was judged, failed
     and was judged again on every tick, so no other source's clips were ever judged."""
-    from fanops.llm import LlmSchemaError
+    from fanops.llm_errors import LlmSchemaError
     from fanops.source_tags_sidecar import RETRY_AFTER
     from fanops.tag_line import judge_relevance_if_due, load_relevance
     cfg = Config(root=tmp_path)
@@ -567,7 +567,7 @@ def test_a_landed_judgment_clears_the_failed_stamp(tmp_path):
 def test_a_rate_limited_judge_stamps_nothing(tmp_path):
     """Positive control: the LLM's rate or quota is not the source's failure. Nothing is stamped, so the next tick
     judges the same source again: the breaker, not a stamp, holds the calls."""
-    from fanops.llm import LlmRateLimitError
+    from fanops.llm_errors import LlmRateLimitError
     from fanops.tag_line import judge_relevance_if_due, relevance_path
     cfg = Config(root=tmp_path)
     _unsent_clips(cfg)
@@ -588,7 +588,8 @@ def test_a_tripped_breaker_holds_the_judge_without_spawning_claude(tmp_path, moc
     """The real judge waits on the root's rate-limit breaker: no claude, no relevance written, no error line (the
     breaker logged its trip once). Fails on 00b2777c: the judge reached the LLM every tick and logged an error."""
     import pytest
-    from fanops.llm import LlmRateLimitError, claude_json
+    from fanops.llm import claude_json
+    from fanops.llm_errors import LlmRateLimitError
     from fanops.tag_line import judge_relevance_if_due, relevance_path
     from claude_fakes import claude, outcomes
     monkeypatch.setattr("fanops.tag_line._judge", _real_judge)

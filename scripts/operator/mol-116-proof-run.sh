@@ -97,7 +97,7 @@ for pid in "${PROOF_IDS[@]}"; do
   echo "--- publish_now $pid ---"
   $PY -c "
 from fanops.config import Config
-from fanops.studio.actions import publish_now
+from fanops.studio.actions_publish import publish_now
 print(publish_now(Config(), '${pid}', confirmed=True))
 "
 done

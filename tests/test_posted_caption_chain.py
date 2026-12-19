@@ -22,8 +22,10 @@ from fanops.ledger import Ledger
 from fanops.models import (CaptionItem, CaptionSet, Clip, ClipState, Moment, MomentState,
                            Platform, Post, PostState, Source)
 from fanops.recaption import _seed_clip_id
-from fanops.source_tags import load_source_tag_locks, lock_ready_sources, shortlist_source_tags
-from fanops.source_tags import source_tag_locks_path
+from fanops.source_tags_shortlist import shortlist_source_tags
+from fanops.source_tags_sidecar import load_source_tag_locks
+from fanops.source_tags_walk import lock_ready_sources
+from fanops.source_tags_sidecar import source_tag_locks_path
 from fanops.studio.views_review import _surface
 from fanops.tagging import should_tag
 from hashtag_scrape_fakes import _FakeClient, _Media
@@ -434,7 +436,7 @@ def test_ig_schedule_queue_and_dryrun_match_posted_text(tmp_path):
 
 
 def test_edit_composed_box_stores_sentence_and_intersection(tmp_path):
-    from fanops.studio.actions import edit_caption
+    from fanops.studio.actions_edit import edit_caption
     cfg = Config(root=tmp_path)
     led, sid, clip_id = _lineage(cfg)
     keep = "#keep"
@@ -470,7 +472,7 @@ def test_edit_composed_box_stores_sentence_and_intersection(tmp_path):
 
 def test_youtube_edit_stores_the_box_and_ships_the_tag_line(tmp_path):
     from fanops.caption_compose import _youtube_tags
-    from fanops.studio.actions import edit_caption
+    from fanops.studio.actions_edit import edit_caption
     cfg = Config(root=tmp_path)
     led, sid, clip_id = _lineage(cfg, clip_id="ytedit")
     stored = ["#wave", "#offlock"]
@@ -493,7 +495,7 @@ def test_youtube_edit_stores_the_box_and_ships_the_tag_line(tmp_path):
 
 
 def test_regenerate_writes_seed_sources_and_chips(tmp_path):
-    from fanops.studio.actions import regenerate_caption
+    from fanops.studio.actions_edit import regenerate_caption
     cfg = Config(root=tmp_path)
     led, sid, clip_id = _lineage(cfg)
     _lock(cfg, sid, ["#keep", "#also"])
@@ -531,7 +533,7 @@ def test_regenerate_writes_seed_sources_and_chips(tmp_path):
 
 def test_youtube_regenerate_writes_shipped_tags(tmp_path):
     from fanops.caption_compose import _youtube_tags
-    from fanops.studio.actions import regenerate_caption
+    from fanops.studio.actions_edit import regenerate_caption
     cfg = Config(root=tmp_path)
     led, sid, clip_id = _lineage(cfg, clip_id="ytregen")
     _lock(cfg, sid, ["#keep", "#also"])

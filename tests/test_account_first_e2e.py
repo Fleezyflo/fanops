@@ -15,7 +15,7 @@ from fanops.models import Source, Moment, Clip, BatchState, PostState, ClipState
 from fanops.accounts import Accounts
 from fanops.batches import create_batch
 from fanops.crosspost import crosspost_clips
-from fanops.studio.actions import approve_posts
+from fanops.studio.actions_approve import approve_posts
 from fanops.timeutil import parse_iso
 
 FIXED = "2026-06-21T00:00:00.000001Z"

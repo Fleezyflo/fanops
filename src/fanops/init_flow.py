@@ -37,7 +37,8 @@ def run_init(cfg: Config, *, postiz_url: str = "", postiz_key: str = "",
         from fanops.studio.golive import discover_channels
         res = discover_channels(cfg)
         steps.append(f"discover_channels: {'ok' if res.ok else res.error}")
-    from fanops.health_model import build_health_report, report_is_healthy, check_severity, Severity
+    from fanops.health_model import build_health_report
+    from fanops.health_types import report_is_healthy, check_severity, Severity
     hm = build_health_report(cfg)
     failed = [c for c in hm.checks if check_severity(c) in (Severity.FAIL, Severity.UNKNOWN)]
     # doctor_clean tracks the same severity predicate as cmd_doctor / cmd_health / cmd_autopilot

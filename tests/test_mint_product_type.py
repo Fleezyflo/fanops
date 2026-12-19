@@ -9,7 +9,7 @@ from fanops.crosspost import crosspost_clips
 from fanops.ledger import Ledger
 from fanops.models import (Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source)
 from fanops.post.postiz import build_postiz_payload
-from fanops.studio import actions
+from fanops.studio import actions_crosspost
 
 
 def _seed_pipeline(cfg, mocker, *, platforms, captions):
@@ -58,7 +58,7 @@ def test_repost_post_declares_ig_post_never_copies_meta_vocab(tmp_path):
                           platform=Platform.instagram, caption="fire", state=PostState.published,
                           scheduled_time="2026-06-01T00:00:00Z", public_url="https://ig/reel/x",
                           post_type="REELS"))   # legacy Meta vocab on the shipped row
-    new_id = actions.repost_post(cfg, "p1").detail["post_id"]
+    new_id = actions_crosspost.repost_post(cfg, "p1").detail["post_id"]
     np = Ledger.load(cfg).posts[new_id]
     assert np.post_type == "post"                 # declared service vocab, not "REELS"
 
@@ -71,7 +71,7 @@ def test_repost_post_tiktok_declares_none(tmp_path):
                           platform=Platform.tiktok, caption="fire", state=PostState.published,
                           scheduled_time="2026-06-01T00:00:00Z", public_url="https://tiktok.com/x",
                           post_type="video"))     # would-be Zernio mediaType — must NOT be copied
-    new_id = actions.repost_post(cfg, "p1").detail["post_id"]
+    new_id = actions_crosspost.repost_post(cfg, "p1").detail["post_id"]
     assert Ledger.load(cfg).posts[new_id].post_type is None
 
 
@@ -93,8 +93,8 @@ def test_crosspost_to_account_declares_ig_post_and_tiktok_none(tmp_path):
                           meta_captions={"b/instagram": {"caption": "reuse", "hashtags": ["#x"]},
                                          "b/tiktok": {"caption": "tt", "hashtags": ["#y"]}}))
     now = datetime(2026, 6, 2, 18, 0, tzinfo=timezone.utc)
-    ig = actions.crosspost_to_account(cfg, "clip_0", "b", "instagram", now=now)
-    tt = actions.crosspost_to_account(cfg, "clip_0", "b", "tiktok", now=now)
+    ig = actions_crosspost.crosspost_to_account(cfg, "clip_0", "b", "instagram", now=now)
+    tt = actions_crosspost.crosspost_to_account(cfg, "clip_0", "b", "tiktok", now=now)
     assert ig.ok and tt.ok
     led = Ledger.load(cfg)
     assert led.posts[ig.detail["post_id"]].post_type == "post"
@@ -111,7 +111,7 @@ def test_minted_ig_row_survives_build_postiz_payload(tmp_path):
                           platform=Platform.instagram, caption="fire", state=PostState.published,
                           scheduled_time="2026-06-01T00:00:00Z", public_url="https://ig/reel/x",
                           post_type="REELS"))
-    new_id = actions.repost_post(cfg, "p1").detail["post_id"]
+    new_id = actions_crosspost.repost_post(cfg, "p1").detail["post_id"]
     minted = Ledger.load(cfg).posts[new_id]
     assert minted.post_type == "post"
     payload = build_postiz_payload(

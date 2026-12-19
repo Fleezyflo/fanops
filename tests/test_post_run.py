@@ -145,7 +145,7 @@ def test_is_fatal_auth_error_matches_by_type_not_substring():
     # in the message. So it fires on a reworded auth error (under-fire fixed) and does NOT fire on a
     # non-auth error whose text happens to contain "401" (over-fire fixed).
     from fanops.errors import PostizAuthError
-    from fanops.post.run import _is_fatal_auth_error
+    from fanops.post.publish_errors import _is_fatal_auth_error
     assert _is_fatal_auth_error(PostizAuthError("invalid credentials")) is True       # no "401" text
     assert _is_fatal_auth_error(RuntimeError("postiz 503: upstream 401abc")) is False  # "401" but not auth
     assert _is_fatal_auth_error(RuntimeError("POSTIZ_API_KEY missing")) is False       # substring, not the type
@@ -545,7 +545,7 @@ def test_archive_published_is_owner_only_with_no_world_readable_window(tmp_path)
     # L2 (audit): the published-post archive (operator handle + live permalink + creative) is written 0600
     # ATOMICALLY (no write-then-chmod world-readable window) into a 0700 day-dir (not world-listable).
     import stat
-    from fanops.post.run import _archive_published
+    from fanops.post.publish_archive import _archive_published
     cfg = Config(root=tmp_path)
     post = Post(id="p_arch", parent_id="clip_1", account="a", account_id="98432",
                 platform=Platform.instagram, caption="c", state=PostState.published,
@@ -567,7 +567,7 @@ def test_archive_published_rewrite_replaces_inode_and_relocks_a_loose_prior_file
     # older build lands owner-only WITHOUT any tighten-after-write chmod, and carries the new content.
     # (reconcile.py re-fires _archive_published on an already-archived post, so re-archive is a live path.)
     import json, stat
-    from fanops.post.run import _archive_published
+    from fanops.post.publish_archive import _archive_published
     cfg = Config(root=tmp_path)
     _archive_published(cfg, _arch_post("p_re", "https://example/first"))
     ap = cfg.published / "2026-06-02" / "p_re.json"

@@ -8,6 +8,7 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Source, SourceState
 from fanops.studio import views, actions
+from fanops.studio import views_run
 
 
 def _cfg(tmp_path, monkeypatch):
@@ -58,7 +59,7 @@ def test_strip_clean_when_no_errored_sources(tmp_path, monkeypatch):
 def test_pipeline_status_lists_errored_sources_with_reason(tmp_path, monkeypatch):
     cfg = _cfg(tmp_path, monkeypatch)
     _add_errored(cfg, "src_1", reason="TimeoutExpired: ffmpeg silencedetect timed out after 600.0 seconds")
-    status = views.pipeline_status(cfg)
+    status = views_run.pipeline_status(cfg)
     errored = status["errored"]
     assert len(errored) == 1
     row = errored[0]
@@ -71,7 +72,7 @@ def test_pipeline_status_includes_moments_empty_as_recoverable(tmp_path, monkeyp
     cfg = _cfg(tmp_path, monkeypatch)
     with Ledger.transaction(cfg) as led:
         led.add_source(Source(id="empty_1", source_path="/x/e.mp4", state=SourceState.moments_empty, origin_kind="native"))
-    ids = [r["id"] for r in views.pipeline_status(cfg)["errored"]]
+    ids = [r["id"] for r in views_run.pipeline_status(cfg)["errored"]]
     assert "empty_1" in ids
 
 

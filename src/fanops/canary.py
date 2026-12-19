@@ -74,19 +74,7 @@ from fanops.canary_identity import (
     _sha256_text,
     _sweep_render_temps,
 )
-from fanops import canary_identity as _canary_identity
-from fanops import canary_baseline as _canary_baseline
 from fanops.canary_baseline import _sep_digest
-
-# Public re-exports (tests import via fanops.canary)
-CANARY_RUN_ID_VERSION = _canary_identity.CANARY_RUN_ID_VERSION
-CANARY_RUN_NAMESPACE = _canary_identity.CANARY_RUN_NAMESPACE
-_HEX64_RE = _canary_identity._HEX64_RE
-_parse_canonical_name = _canary_identity._parse_canonical_name
-_canon = _canary_identity._canon
-BASELINE_FORMAT_VERSION = _canary_baseline.BASELINE_FORMAT_VERSION
-capture_canary_baseline = _canary_baseline.capture_canary_baseline
-compare_canary_baseline = _canary_baseline.compare_canary_baseline
 
 
 # ActionResult lives under S16 (studio); import it LAZILY so canary carries no compile-time studio edge
@@ -116,11 +104,11 @@ def _do_probe(path: Path):
     return probe_dimensions(path)
 
 def _do_render_single(src: str, dst: str, cs: float, ce: float, aspect_value: str, *, src_w: int, src_h: int):
-    from fanops.clip import render_reframed
+    from fanops.clip_ffmpeg import render_reframed
     return render_reframed(src, dst, cs, ce, aspect_value, src_w=src_w, src_h=src_h)
 
 def _do_render_supercut(src: str, dst: str, spans: list, aspect_value: str, *, src_w: int, src_h: int):
-    from fanops.clip import render_supercut_reframed
+    from fanops.clip_ffmpeg import render_supercut_reframed
     return render_supercut_reframed(src, dst, spans, aspect_value, src_w=src_w, src_h=src_h)
 
 _REASON_MAX = 180

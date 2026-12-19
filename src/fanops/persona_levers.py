@@ -85,7 +85,7 @@ PERSONA_EDITABLE_CHANNELS = {
     "intensity": ("peak-filter",),
     "selection_scope": ("casting-selection-scope",),
     "hook_angle": ("hook-angle",),
-    # niche owns the hashtags editor channel — persona_terms returns niche ONLY (MOL-637).
+    # niche owns the hashtags editor channel — niche_terms returns niche ONLY (MOL-637).
     "niche": ("hashtags",),
 }
 

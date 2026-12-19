@@ -10,6 +10,13 @@ from flask import render_template, request
 from fanops.accounts import Accounts
 from fanops.ledger import Ledger
 from fanops.studio import actions, views
+from fanops.studio import actions_approve
+from fanops.studio import actions_casting
+from fanops.studio import actions_edit
+from fanops.studio import actions_schedule
+from fanops.studio import actions_segments
+from fanops.studio import views_common
+from fanops.studio import views_review
 from fanops.studio.actions_edit import text_for_caption_edit
 from fanops.studio.views_common import REVIEW_FEED_SLICE
 from fanops.studio.views_review import card_for_post, feed_surface_for_post
@@ -24,7 +31,7 @@ def register_review_routes(app, cfg):
         view = _view_arg()
         compact = _compact_arg()
         ultra = _ultra_arg()
-        pending_full = {h: n for h, n in views.review_awaiting_by_account_led(led).items() if n > 0}
+        pending_full = {h: n for h, n in views_review.review_awaiting_by_account_led(led).items() if n > 0}
         bare_entry = (not account and not batch and not source and not state and not account_all
                       and view is None and "compact" not in request.args and "ultra" not in request.args)
         single_bare = bare_entry and len(pending_full) == 1
@@ -40,7 +47,7 @@ def register_review_routes(app, cfg):
         scoped = bool(scope_account or batch or source or state or account_all)
         cards_full = None
         if show_feed:
-            bucket_tallies = views.review_scope_bucket_counts(led, cfg, now=now, account=scope_account,
+            bucket_tallies = views_review.review_scope_bucket_counts(led, cfg, now=now, account=scope_account,
                                                             batch=batch, source=source, state=state)
             counts = {"awaiting": bucket_tallies["editable"], "prepared": bucket_tallies["prepared"],
                       "held": bucket_tallies["held"]}
@@ -48,31 +55,31 @@ def register_review_routes(app, cfg):
                         "held": bucket_tallies["held"], "prepared": bucket_tallies["prepared"]}
             bucket_totals = bucket_tallies
             cards = []
-            feed_page = views.review_feed_rows(led, accounts, cfg, now=now, account=feed_account,
+            feed_page = views_review.review_feed_rows(led, accounts, cfg, now=now, account=feed_account,
                                                batch=batch, source=source, state=state,
                                                offset=_offset_arg(), page_size=REVIEW_FEED_SLICE)
             feed_rows_full = None
             sources = []
-            awaiting_by_account = {feed_account: views.review_awaiting_by_account_led(led).get(feed_account, 0)}
-            page = views.paginate([], _offset_arg())
+            awaiting_by_account = {feed_account: views_review.review_awaiting_by_account_led(led).get(feed_account, 0)}
+            page = views_common.paginate([], _offset_arg())
         else:
-            cards_full = views.review_buckets(led, accounts, cfg, now=now)
-            cards = (views.review_buckets(led, accounts, cfg, now=now, account=scope_account, batch=batch,
+            cards_full = views_review.review_buckets(led, accounts, cfg, now=now)
+            cards = (views_review.review_buckets(led, accounts, cfg, now=now, account=scope_account, batch=batch,
                                           source=source, state=state) if scoped else cards_full)
             if switcher_only:
                 cards = []
-            counts = views.review_counts(cards)
-            progress = views.review_progress(cards_full if switcher_only else cards)
-            sources = views.source_universe(cards_full)
+            counts = views_review.review_counts(cards)
+            progress = views_review.review_progress(cards_full if switcher_only else cards)
+            sources = views_review.source_universe(cards_full)
             feed_page = None
             feed_rows_full = None
             bucket_tally = Counter(c.bucket for c in cards)
             bucket_totals = {k: bucket_tally[k] for k in ("editable", "prepared", "held", "recent")}
-            page = views.paginate(cards, _offset_arg())
-            acct_cards = views.review_buckets(led, accounts, cfg, now=now, account=account, batch=batch,
+            page = views_common.paginate(cards, _offset_arg())
+            acct_cards = views_review.review_buckets(led, accounts, cfg, now=now, account=account, batch=batch,
                                               source=source, state=state)
-            awaiting_by_account = views.review_awaiting_by_account(acct_cards)
-        full_counts = views.review_counts(cards_full) if (switcher_only and cards_full is not None) else counts
+            awaiting_by_account = views_review.review_awaiting_by_account(acct_cards)
+        full_counts = views_review.review_counts(cards_full) if (switcher_only and cards_full is not None) else counts
         picker_accounts = []
         if len(pending_full) >= 1:
             active_map = {a.handle: a for a in accounts.active()}
@@ -82,13 +89,13 @@ def register_review_routes(app, cfg):
                 plats = [getattr(p, "value", p) for p in acct.platforms]
                 picker_accounts.append({"handle": h, "platforms": plats, "pending": n,
                                         "active": h == feed_account})
-        choices = views.source_choices(led)
+        choices = views_review.source_choices(led)
         focused = source if source else (choices[0][0] if choices else None)
         show_matrix = view == "matrix" and not show_feed
-        matrix = (views.review_matrix(led, accounts, cfg, source_id=focused, now=now, state=(state or "awaiting"))
+        matrix = (views_review.review_matrix(led, accounts, cfg, source_id=focused, now=now, state=(state or "awaiting"))
                   if (show_matrix and focused) else None)
         show_lanes = view == "lanes" and not show_feed
-        lanes = (views.account_lanes(led, accounts, cfg, source_id=focused, now=now, state=(state or "awaiting"))
+        lanes = (views_review.account_lanes(led, accounts, cfg, source_id=focused, now=now, state=(state or "awaiting"))
                  if (show_lanes and focused) else None)
         ctx = dict(cards=page.items, page=page, bucket_totals=bucket_totals, tab="review", compact=compact, ultra=ultra,
                    active_view=view, awaiting_by_account=awaiting_by_account, backend=cfg.poster_backend,
@@ -119,7 +126,7 @@ def register_review_routes(app, cfg):
         feed_account = account if account and account != "all" else None
         if not feed_account:
             return "", 404
-        feed_page = views.review_feed_rows(led, accounts, cfg, now=now, account=feed_account,
+        feed_page = views_review.review_feed_rows(led, accounts, cfg, now=now, account=feed_account,
                                            batch=batch, source=source, state=state,
                                            offset=_offset_arg(), page_size=REVIEW_FEED_SLICE)
         return render_template("_review_feed_slice.html", feed=feed_page.items, feed_page=feed_page,
@@ -134,7 +141,7 @@ def register_review_routes(app, cfg):
             return render_template("_result.html", result=result)
         if post_id is None:
             return render_template("_result.html", result=result)
-        s = views.surface_for_post(views.led_for_request(cfg), Accounts.load(cfg), post_id,
+        s = views_review.surface_for_post(views.led_for_request(cfg), Accounts.load(cfg), post_id,
                                    now=datetime.now(timezone.utc), cfg=cfg)
         if s is None:
             return render_template("_result.html",
@@ -150,9 +157,9 @@ def register_review_routes(app, cfg):
         # of the filter itself. The filters now ride the poll URL (_review_live.html) and are re-applied here.
         led = views.led_for_request(cfg); accounts = Accounts.load(cfg); account = _account_arg()
         batch = _batch_arg(); source = _source_arg(); state = _state_arg()
-        cards = views.review_buckets(led, accounts, cfg, now=datetime.now(timezone.utc), account=account,
+        cards = views_review.review_buckets(led, accounts, cfg, now=datetime.now(timezone.utc), account=account,
                                      batch=batch, source=source, state=state)
-        counts = views.review_counts(cards)
+        counts = views_review.review_counts(cards)
         try:
             shown = max(0, int(request.args.get("shown", 0)))
         except (TypeError, ValueError):
@@ -166,46 +173,46 @@ def register_review_routes(app, cfg):
 
     @app.post("/posts/approve")
     def do_approve_posts():
-        return _review_panel(actions.approve_posts(cfg, request.form.getlist("ids"),
+        return _review_panel(actions_approve.approve_posts(cfg, request.form.getlist("ids"),
                                                confirmed=bool(request.form.get("batch_confirm"))))
 
     @app.post("/posts/reject")
     def do_reject_posts():
-        return _review_panel(actions.reject_posts(cfg, request.form.getlist("ids")))
+        return _review_panel(actions_approve.reject_posts(cfg, request.form.getlist("ids")))
 
     @app.post("/posts/unapprove/<post_id>")
     def do_unapprove_post(post_id):
-        return _review_panel(actions.unapprove_post(cfg, post_id))
+        return _review_panel(actions_approve.unapprove_post(cfg, post_id))
 
     @app.post("/posts/approve-with-edits/<post_id>")
     def do_approve_with_edits(post_id):
         hook = request.form.get("hook") if "hook" in request.form else None
-        return _review_panel(actions.approve_with_edits(cfg, post_id,
+        return _review_panel(actions_approve.approve_with_edits(cfg, post_id,
                           caption=request.form.get("caption", ""), hook=hook))
 
     @app.post("/posts/approve-with-hook/<clip_id>")
     def do_approve_with_hook(clip_id):
-        return _review_panel(actions.approve_with_hook(cfg, clip_id))
+        return _review_panel(actions_approve.approve_with_hook(cfg, clip_id))
 
     @app.post("/posts/approve-as-is/<clip_id>")
     def do_approve_as_is(clip_id):
-        return _review_panel(actions.approve_as_is(cfg, clip_id))
+        return _review_panel(actions_approve.approve_as_is(cfg, clip_id))
 
     @app.post("/posts/approve-batch/<batch_id>")
     def do_approve_batch(batch_id):
-        return _review_panel(actions.approve_batch(cfg, batch_id))
+        return _review_panel(actions_approve.approve_batch(cfg, batch_id))
 
     @app.post("/posts/approve-clip/<clip_id>")
     def do_approve_clip(clip_id):
-        return _review_panel(actions.approve_clip(cfg, clip_id))
+        return _review_panel(actions_approve.approve_clip(cfg, clip_id))
 
     @app.post("/posts/approve-account")
     def do_approve_account():
-        return _review_panel(actions.approve_account(cfg, _account_arg(), batch=_batch_arg(), source=_source_arg()))
+        return _review_panel(actions_approve.approve_account(cfg, _account_arg(), batch=_batch_arg(), source=_source_arg()))
 
     @app.post("/posts/approve-moment/<moment_id>")
     def do_approve_moment(moment_id):
-        return _review_panel(actions.approve_moment(cfg, moment_id))
+        return _review_panel(actions_approve.approve_moment(cfg, moment_id))
 
     @app.post("/posts/approve-channel")
     def do_approve_channel():
@@ -213,7 +220,7 @@ def register_review_routes(app, cfg):
         ch_source = request.args.get("ch_source") or None
         if not ch_account or not ch_source:
             return _review_panel(actions.ActionResult(ok=False, error="Approve column needs a channel and its source."))
-        return _review_panel(actions.approve_account(cfg, ch_account,
+        return _review_panel(actions_approve.approve_account(cfg, ch_account,
                              platform=(request.args.get("ch_platform") or None), source=ch_source))
 
     @app.post("/cast/add/<moment_id>")
@@ -221,14 +228,14 @@ def register_review_routes(app, cfg):
         src = _source_arg(); acct = request.args.get("cast_account") or _account_arg()
         if not src or not acct:
             return _review_panel(actions.ActionResult(ok=False, error="Cast override needs a source and an account."))
-        return _review_panel(actions.cast_add(cfg, src, acct, moment_id))
+        return _review_panel(actions_casting.cast_add(cfg, src, acct, moment_id))
 
     @app.post("/cast/remove/<moment_id>")
     def do_cast_remove(moment_id):
         src = _source_arg(); acct = request.args.get("cast_account") or _account_arg()
         if not src or not acct:
             return _review_panel(actions.ActionResult(ok=False, error="Cast override needs a source and an account."))
-        return _review_panel(actions.cast_remove(cfg, src, acct, moment_id))
+        return _review_panel(actions_casting.cast_remove(cfg, src, acct, moment_id))
 
     @app.post("/segments/set/<moment_id>")
     def do_set_segments(moment_id):
@@ -245,31 +252,31 @@ def register_review_routes(app, cfg):
                 pairs.append((float(a), float(b)))
         except (ValueError, AttributeError):
             return _review_panel(actions.ActionResult(ok=False, error="Segments must be start-end pairs separated by semicolons."))
-        return _review_panel(actions.set_segments(cfg, src, moment_id, pairs))
+        return _review_panel(actions_segments.set_segments(cfg, src, moment_id, pairs))
 
     @app.post("/segments/clear/<moment_id>")
     def do_clear_segments(moment_id):
         src = _source_arg()
         if not src:
             return _review_panel(actions.ActionResult(ok=False, error="Clear segments needs a source."))
-        return _review_panel(actions.clear_segments(cfg, src, moment_id))
+        return _review_panel(actions_segments.clear_segments(cfg, src, moment_id))
 
     def _render_surface_edit(post_id, result, *, regen_note=None, reburn_note=None):
         return _focus_mutation_response(result, regen_note=regen_note, reburn_note=reburn_note, post_id=post_id)
 
     @app.post("/reschedule/<post_id>")
     def do_reschedule(post_id):
-        result = actions.reschedule_post(cfg, post_id, _time_arg())
+        result = actions_schedule.reschedule_post(cfg, post_id, _time_arg())
         return render_template("_result.html", result=result)
 
     @app.post("/reschedule-surface/<post_id>")
     def do_reschedule_surface(post_id):
-        result = actions.reschedule_post(cfg, post_id, _time_arg())
+        result = actions_schedule.reschedule_post(cfg, post_id, _time_arg())
         return _render_surface_edit(post_id, result)
 
     @app.post("/clear/<post_id>")
     def do_clear(post_id):
-        result = actions.clear_time(cfg, post_id)
+        result = actions_schedule.clear_time(cfg, post_id)
         return _render_surface_edit(post_id, result)
 
     @app.post("/caption/<post_id>")
@@ -279,7 +286,7 @@ def register_review_routes(app, cfg):
         post = led.posts.get(post_id)
         if post is not None:
             raw = text_for_caption_edit(cfg, led, post, raw)
-        result = actions.edit_caption(cfg, post_id, raw)
+        result = actions_edit.edit_caption(cfg, post_id, raw)
         if _focus_arg():
             return _review_panel(result=result)
         return render_template("_result.html", result=result)
@@ -291,7 +298,7 @@ def register_review_routes(app, cfg):
         compact = _compact_arg()
         ultra = _ultra_arg()
         compact_param = "ultra" if ultra else (1 if compact else None)
-        page = views.paginate([], _offset_arg())
+        page = views_common.paginate([], _offset_arg())
         active = _account_arg()
         if swap == "feed":
             s = feed_surface_for_post(led, accounts, post_id, now=now, cfg=cfg)
@@ -319,7 +326,7 @@ def register_review_routes(app, cfg):
 
     @app.post("/regenerate/<post_id>")
     def do_regenerate(post_id):
-        result = actions.regenerate_caption(cfg, post_id, request.form.get("guidance") or "")
+        result = actions_edit.regenerate_caption(cfg, post_id, request.form.get("guidance") or "")
         return _focus_mutation_response(result, regen_note=result.detail if result.ok else None, post_id=post_id)
 
     @app.post("/restore-persona-hook/<post_id>")
@@ -339,7 +346,7 @@ def register_review_routes(app, cfg):
 
     @app.post("/regenerate-hook/<post_id>")
     def do_regenerate_hook(post_id):
-        result = actions.regenerate_hook(cfg, post_id, request.form.get("guidance") or "")
+        result = actions_edit.regenerate_hook(cfg, post_id, request.form.get("guidance") or "")
         swap = (request.form.get("swap") or "").strip()
         note = result.detail if result.ok else None
         rendered = _render_swap_target(post_id, result, swap, reburn_note=note, regen_hook_note=note)
@@ -349,7 +356,7 @@ def register_review_routes(app, cfg):
 
     @app.post("/snooze/<clip_id>")
     def do_snooze(clip_id):
-        result = actions.snooze_clip(cfg, clip_id)
+        result = actions_schedule.snooze_clip(cfg, clip_id)
         return render_template("_result.html", result=result)
 
     @app.post("/unhold/<clip_id>")

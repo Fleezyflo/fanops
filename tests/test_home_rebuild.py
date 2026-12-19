@@ -7,6 +7,7 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import (Source, Moment, MomentState, Clip, Post, Platform, PostState, ClipState)
 from fanops.studio import views
+from fanops.studio import views_home
 
 
 def _live_clip(led, *, sid="s_lin", mid="m", cid="c1"):
@@ -56,7 +57,7 @@ def test_home_accounts_panel_posted_total_and_badge(tmp_path):
                           caption="z", state=PostState.awaiting_approval, public_url="https://www.instagram.com/p/p3/"))
         led.add_post(Post(id="p4", parent_id="c1", account="a", account_id="1", platform=Platform.instagram,
                           caption="w", state=PostState.queued, public_url="https://www.instagram.com/p/p4/"))
-    panel = views.home_accounts_panel(cfg)
+    panel = views_home.home_accounts_panel(cfg)
     assert len(panel) == 1
     assert panel[0]["posted_total"] == 2
     assert panel[0]["awaiting"] == 1
@@ -66,9 +67,9 @@ def test_home_accounts_panel_followers_fail_open(tmp_path):
     cfg = Config(root=tmp_path); _accounts(cfg)
     cfg.account_stats_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.account_stats_path.write_text(json.dumps({"a": {"followers": 4200, "fetched_at": "2026-06-01T00:00:00Z"}}))
-    assert views.home_accounts_panel(cfg)[0]["followers"] == 4200
+    assert views_home.home_accounts_panel(cfg)[0]["followers"] == 4200
     cfg.account_stats_path.unlink()
-    assert views.home_accounts_panel(cfg)[0]["followers"] == "—"
+    assert views_home.home_accounts_panel(cfg)[0]["followers"] == "—"
 
 
 def test_home_source_gallery_ordering_and_pagination(tmp_path):
@@ -77,10 +78,10 @@ def test_home_source_gallery_ordering_and_pagination(tmp_path):
         for i in range(15):
             led.add_source(Source(id=f"s{i}", source_path=f"/v{i}.mp4", origin_kind="native",
                                   created_at=f"2026-06-{i+1:02d}T00:00:00Z"))
-    g1 = views.home_source_gallery(cfg, page=1, per_page=12)
+    g1 = views_home.home_source_gallery(cfg, page=1, per_page=12)
     assert g1["total"] == 15 and g1["pages"] == 2 and len(g1["entries"]) == 12
     assert g1["entries"][0]["id"] == "s14"
-    g2 = views.home_source_gallery(cfg, page=2, per_page=12)
+    g2 = views_home.home_source_gallery(cfg, page=2, per_page=12)
     assert len(g2["entries"]) == 3
     assert g2["entries"][0]["thumb_url"] == "/thumb/source/s2"
 
@@ -96,7 +97,7 @@ def test_home_week_calendar_operator_tz_bucket(tmp_path, monkeypatch):
         led.add_clip(Clip(id="c1", parent_id="m", path="/c.mp4", state=ClipState.queued))
         led.add_post(Post(id="p1", parent_id="c1", account="a", account_id="1", platform=Platform.instagram,
                           caption="x", state=PostState.queued, scheduled_time=st, public_url="https://www.instagram.com/p/p1/"))
-    cal = views.home_week_calendar(cfg)
+    cal = views_home.home_week_calendar(cfg)
     from fanops.timeutil import _operator_zone, parse_iso
     zone = _operator_zone(cfg)
     expected = parse_iso(st).astimezone(zone).date().isoformat()

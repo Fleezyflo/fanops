@@ -7,8 +7,8 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import SourceState
 from fanops.errors import ToolchainMissingError, DownloadError
-from fanops.ingest import (ingest_drops, sha256_of, is_excluded, scan_local, probe_dimensions,
-                           has_video_stream, download_url, stage_inbox_candidates, _archive_dir)
+from fanops.ingest import ingest_drops, scan_local, download_url, stage_inbox_candidates, _archive_dir
+from fanops.media_probe import sha256_of, is_excluded, probe_dimensions, has_video_stream
 
 @pytest.fixture(autouse=True)
 def _gate_off(monkeypatch):

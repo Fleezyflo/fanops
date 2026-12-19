@@ -7,7 +7,9 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Source, SourceState, Moment, MomentState, Clip, ClipState, Post, PostState, Platform
 from fanops.agentstep import write_request, pending
-from fanops.studio import views
+from fanops.studio import views_library
+from fanops.studio import views_posted
+from fanops.studio import views_schedule
 
 
 def _client(cfg):
@@ -32,7 +34,7 @@ def _seed(cfg, fn):
 def test_library_catalog_wraps_asset_catalog_shape(tmp_path):
     cfg = Config(root=tmp_path)
     _seed(cfg, lambda led: _src(led, cfg))
-    cat = views.library_catalog(cfg)
+    cat = views_library.library_catalog(cfg)
     assert "native" in cat and "third_party" in cat and "backlog" in cat
     assert cat["native"][0]["stage_strip"] and len(cat["native"][0]["stage_strip"]) == 11
 
@@ -43,7 +45,7 @@ def test_library_catalog_fail_open_on_read_error(tmp_path):
     cfg.ledger_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.ledger_path.write_bytes(b"not-a-sqlite-database")
     with pytest.raises(ControlFileError):
-        views.library_catalog(cfg)
+        views_library.library_catalog(cfg)
 
 
 # ---- 2-6: strip truth matrix ----
@@ -55,7 +57,7 @@ def test_strip_disk_artifact_transcribe_beats_empty_ledger(tmp_path):
     side.write_text(json.dumps({"language": "en", "segments": [
         {"start": 0, "end": 1, "text": "hi", "avg_logprob": -0.2, "compression_ratio": 1.1},
     ]}))
-    strip = views.library_catalog(cfg)["native"][0]["stage_strip"]
+    strip = views_library.library_catalog(cfg)["native"][0]["stage_strip"]
     tx = next(c for c in strip if c["key"] == "transcribe")
     assert tx["status"] == "done"
 
@@ -64,7 +66,7 @@ def test_strip_ledger_transcribed_beats_missing_sidecar(tmp_path):
     cfg = Config(root=tmp_path)
     _seed(cfg, lambda led: _src(led, cfg, state=SourceState.transcribed, meta={"transcribed": True},
                                  transcript=[{"start": 0, "end": 1, "text": "hi"}]))
-    strip = views.library_catalog(cfg)["native"][0]["stage_strip"]
+    strip = views_library.library_catalog(cfg)["native"][0]["stage_strip"]
     assert next(c for c in strip if c["key"] == "transcribe")["status"] == "done"
 
 
@@ -74,14 +76,14 @@ def test_strip_third_party_inert(tmp_path):
         led.add_source(Source(id="tp", source_path="/x.jpg", origin_kind="third_party",
                               state=SourceState.catalogued))
     _seed(cfg, _fn)
-    row = views.library_catalog(cfg)["third_party"][0]
+    row = views_library.library_catalog(cfg)["third_party"][0]
     assert all(c["status"] == "inert" for c in row["stage_strip"])
 
 
 def test_strip_retired_inventory_inert(tmp_path):
     cfg = Config(root=tmp_path)
     _seed(cfg, lambda led: _src(led, cfg, state=SourceState.retired))
-    row = views.library_catalog(cfg)["native"][0]
+    row = views_library.library_catalog(cfg)["native"][0]
     assert all(c["status"] == "inert" for c in row["stage_strip"])
 
 
@@ -90,7 +92,7 @@ def test_strip_dotted_source_gate_prefix_not_split(tmp_path):
     sid = "artist.clip.01"
     _seed(cfg, lambda led: _src(led, cfg, sid=sid, state=SourceState.signalled, meta={"transcribed": True}))
     write_request(cfg, kind="moments", key=f"{sid}.acct_a", payload={"source_id": sid, "duration": 10})
-    strip = views.library_catalog(cfg)["native"][0]["stage_strip"]
+    strip = views_library.library_catalog(cfg)["native"][0]["stage_strip"]
     moments = next(c for c in strip if c["key"] == "moments")
     assert moments["status"] == "pending" and moments["gate_key"] == f"{sid}.acct_a"
 
@@ -99,11 +101,11 @@ def test_strip_dotted_source_gate_prefix_not_split(tmp_path):
 def test_manifest_parity_status_ignores_manifest(tmp_path):
     cfg = Config(root=tmp_path)
     _seed(cfg, lambda led: _src(led, cfg, state=SourceState.transcribed, meta={"transcribed": True}))
-    without = [c["status"] for c in views.source_pipeline_map(cfg, "src_1", offset=0)["stage_strip"]]
+    without = [c["status"] for c in views_library.source_pipeline_map(cfg, "src_1", offset=0)["stage_strip"]]
     mp = cfg.agent_io / "manifests" / "src_1.json"
     mp.parent.mkdir(parents=True, exist_ok=True)
     mp.write_text(json.dumps({"v": 1, "source_id": "src_1", "stages": {"transcribe": {"at": "2020-01-01T00:00:00+00:00"}}}))
-    with_at = views.source_pipeline_map(cfg, "src_1", offset=0)["stage_strip"]
+    with_at = views_library.source_pipeline_map(cfg, "src_1", offset=0)["stage_strip"]
     assert [c["status"] for c in with_at] == without
     assert next(c for c in with_at if c["key"] == "transcribe").get("at")
 
@@ -111,7 +113,7 @@ def test_manifest_parity_status_ignores_manifest(tmp_path):
 # ---- 8-11: detail map ----
 def test_detail_unknown_source_404(tmp_path):
     cfg = Config(root=tmp_path)
-    assert views.source_pipeline_map(cfg, "nope") is None
+    assert views_library.source_pipeline_map(cfg, "nope") is None
     assert _client(cfg).get("/library/nope").status_code == 404
 
 
@@ -124,7 +126,7 @@ def test_detail_counts_and_links(tmp_path):
         Path(cfg.clips / "c1.mp4").parent.mkdir(parents=True, exist_ok=True)
         Path(cfg.clips / "c1.mp4").write_bytes(b"v")
     _seed(cfg, _fn)
-    d = views.source_pipeline_map(cfg, "src_1", offset=0)
+    d = views_library.source_pipeline_map(cfg, "src_1", offset=0)
     assert d["stats"]["clips"] == 1 and d["media_url"] == "/source-media/src_1"
 
 
@@ -135,9 +137,9 @@ def test_transcript_paging_200_segments(tmp_path):
     side.parent.mkdir(parents=True, exist_ok=True)
     side.write_text(json.dumps({"segments": segs}))
     _seed(cfg, lambda led: _src(led, cfg))
-    p0 = views.source_pipeline_map(cfg, "src_1", offset=0)["transcript"]
+    p0 = views_library.source_pipeline_map(cfg, "src_1", offset=0)["transcript"]
     assert len(p0.segments) == 200 and p0.next_offset == 200 and p0.word_count == 400
-    p1 = views.source_pipeline_map(cfg, "src_1", offset=200)["transcript"]
+    p1 = views_library.source_pipeline_map(cfg, "src_1", offset=200)["transcript"]
     assert len(p1.segments) == 50 and p1.next_offset is None
 
 
@@ -147,7 +149,7 @@ def test_transcript_unreadable_sidecar_degrades_and_logs(tmp_path, caplog):
     side.parent.mkdir(parents=True, exist_ok=True)
     side.write_text("{bad")
     _seed(cfg, lambda led: _src(led, cfg, transcript=[{"start": 0, "end": 1, "text": "ledger"}]))
-    tx = views.source_pipeline_map(cfg, "src_1", offset=0)["transcript"]
+    tx = views_library.source_pipeline_map(cfg, "src_1", offset=0)["transcript"]
     assert tx.source == "ledger" and tx.segments[0]["text"] == "ledger"
 
 
@@ -155,8 +157,8 @@ def test_transcript_unreadable_sidecar_degrades_and_logs(tmp_path, caplog):
 def test_eleven_stage_labels(tmp_path):
     cfg = Config(root=tmp_path)
     _seed(cfg, lambda led: _src(led, cfg))
-    labels = [c["label"] for c in views.library_catalog(cfg)["native"][0]["stage_strip"]]
-    assert labels == [s["label"] for s in views.STAGES]
+    labels = [c["label"] for c in views_library.library_catalog(cfg)["native"][0]["stage_strip"]]
+    assert labels == [s["label"] for s in views_library.STAGES]
 
 
 def test_library_list_links_detail(tmp_path):
@@ -219,7 +221,7 @@ def test_schedule_source_filter_view(tmp_path):
                           state=PostState.queued, caption="b"))
     _seed(cfg, _fn)
     from datetime import datetime, timezone
-    rows = views.schedule_rows(Ledger.load(cfg), cfg, now=datetime.now(timezone.utc), source="src_a")
+    rows = views_schedule.schedule_rows(Ledger.load(cfg), cfg, now=datetime.now(timezone.utc), source="src_a")
     assert len(rows) == 1 and rows[0].clip_id == "c1"
 
 
@@ -239,7 +241,7 @@ def test_posted_source_filter_route(tmp_path):
                           state=PostState.analyzed, caption="y", public_url="https://example.com/q",
                           metrics={"lift_score": 0.5}))
     _seed(cfg, _fn)
-    rows = views.posted_library(Ledger.load(cfg), cfg, source="src_a")
+    rows = views_posted.posted_library(Ledger.load(cfg), cfg, source="src_a")
     assert len(rows) == 1
     r = _client(cfg).get("/posted?source=src_a")
     assert r.status_code == 200 and b"source-chips" in r.data
@@ -251,7 +253,7 @@ def test_gates_deep_link_resolves_pending_row(tmp_path):
     _seed(cfg, lambda led: _src(led, cfg, state=SourceState.signalled, meta={"transcribed": True}))
     key = "src_1.a"
     write_request(cfg, kind="moments", key=key, payload={"source_id": "src_1", "duration": 10})
-    idx = views.library_catalog(cfg)["native"][0]["stage_strip"]
+    idx = views_library.library_catalog(cfg)["native"][0]["stage_strip"]
     cell = next(c for c in idx if c.get("gate_key") == key)
     assert cell["gate_url"] == f"/gates#gate-{key}"
     assert key in pending(cfg, kind="moments")

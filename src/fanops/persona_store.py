@@ -3,7 +3,7 @@
 byte-identical). Every mutator mirrors accounts.py exactly: a per-file flock serializes the
 read-modify-write (no lost update from two concurrent Studio writers) and an atomic temp+os.replace
 never leaves a torn file. The validators are the WRITE boundary — a typo'd lever raises BEFORE the lock
-so the file never lands a record that won't reload. All names are re-exported from fanops.personas."""
+so the file never lands a record that won't reload."""
 from __future__ import annotations
 from pathlib import Path
 from typing import Optional

@@ -31,11 +31,11 @@ def _sampled_submission_ids(led: Ledger) -> list[str]:
 
 def _default_fetch(led: Ledger, cfg: Config):
     # Lazy import keeps requests/postiz off the dryrun/core path (mirrors track._default_list_posts).
-    from fanops.post.metrics import PostizMetricsClient
+    from fanops.post.metrics.postiz_read import PostizMetricsClient
     return PostizMetricsClient(cfg, submission_ids=_sampled_submission_ids(led)).list_posts
 
 
-def _field_shape_report_core(led: Ledger, cfg: Config, *, window: str = "30d", list_posts=None) -> dict:
+def field_shape_report(led: Ledger, cfg: Config, *, window: str = "30d", list_posts=None) -> dict:
     """Pure read: pull sampled posts' live analytics and judge the `reach` field shape. `list_posts`
     is injectable for tests; None -> the per-post PostizMetricsClient over the shipped-post ids."""
     fetch = list_posts or _default_fetch(led, cfg)
@@ -60,5 +60,5 @@ def _field_shape_report_core(led: Ledger, cfg: Config, *, window: str = "30d", l
 def _mapped_lift_keys() -> set:
     # The lift keys the live Postiz backend can actually deliver (the label map's targets). Imported
     # lazily so the metrics module (requests) stays off the core path.
-    from fanops.post.metrics import _POSTIZ_LABEL_MAP
+    from fanops.post.metrics.postiz_read import _POSTIZ_LABEL_MAP
     return set(_POSTIZ_LABEL_MAP.values())

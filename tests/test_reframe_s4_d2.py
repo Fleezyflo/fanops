@@ -25,7 +25,8 @@
 # presenter, exactly as the real data does, so a score-based anchor would fail them.
 import pytest
 from fanops.config import Config
-from fanops import framing, clip
+from fanops import framing
+from fanops import render_fingerprint
 from fanops.framing_outcomes import (FramingOutcome as _FO, FramingStrategy as _FS,
                                      FramingEventType as _FE, StrategyState)
 
@@ -173,4 +174,4 @@ def test_pip_never_produces_a_track(monkeypatch, cfg):
     durably is the TRACK: a PIP layout must never yield an active-speaker track, whatever composes it."""
     r = _resolve(monkeypatch, cfg, _D2, spy=_Spy())
     assert r.track is None
-    assert clip._REFRAME_GEOM_V == 5
+    assert render_fingerprint._REFRAME_GEOM_V == 5

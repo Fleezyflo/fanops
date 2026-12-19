@@ -10,7 +10,7 @@ from fanops.config import Config
 from fanops.accounts import Accounts
 from fanops.ledger import Ledger
 from fanops.models import Source, Moment, Clip, Post, Platform, PostState, ClipState, MomentState
-from fanops.studio import views
+from fanops.studio import views_review
 
 NOW = datetime(2026, 6, 24, 12, 0, tzinfo=timezone.utc)
 def _z(dt): return dt.isoformat().replace("+00:00", "Z")
@@ -44,11 +44,11 @@ def _seed(cfg):
 
 def _matrix(cfg):
     led = Ledger.load(cfg); accts = Accounts.load(cfg)
-    return views.review_matrix(led, accts, cfg, source_id="src1", now=NOW)
+    return views_review.review_matrix(led, accts, cfg, source_id="src1", now=NOW)
 
 def test_source_choices_only_sources_with_moments(tmp_path):
     cfg = _cfg(tmp_path); _seed(cfg)
-    choices = views.source_choices(Ledger.load(cfg))
+    choices = views_review.source_choices(Ledger.load(cfg))
     ids = [sid for sid, _ in choices]
     assert ids == ["src1"]   # src0 has no moments → excluded; src1 present
 
@@ -100,5 +100,5 @@ def test_render_id_none_cell_still_renders(tmp_path):
 def test_empty_source_short_circuits(tmp_path):
     cfg = _cfg(tmp_path); _seed(cfg)
     led = Ledger.load(cfg); accts = Accounts.load(cfg)
-    mv = views.review_matrix(led, accts, cfg, source_id="src0", now=NOW)   # src0 has no moments
+    mv = views_review.review_matrix(led, accts, cfg, source_id="src0", now=NOW)   # src0 has no moments
     assert mv.rows == [] and mv.columns == []

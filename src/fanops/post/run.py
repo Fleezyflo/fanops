@@ -24,13 +24,6 @@ from fanops.timeutil import parse_iso as _parse, iso_z, publish_buckets as _publ
 from fanops.log import get_logger
 from fanops.text import safe_public_url
 
-# Re-exports: keep test/studio/reconcile import sites stable (from fanops.post.run import …).
-from fanops.post.publish_requeue import (  # noqa: F401
-    _DAEMON_TRANSIENT_MAX,
-    _requeue_rate_limited_for_daemon,
-    _requeue_transient_failed_for_daemon,
-)
-
 def _now(now: str | None) -> datetime:
     return _parse(now) if now else datetime.now(timezone.utc)
 

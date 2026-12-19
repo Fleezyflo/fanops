@@ -20,6 +20,7 @@ from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, ErrorKind, Post, Platform, PostState, is_real_submission_id
 from fanops.post import Poster
 from fanops.post import run as run_mod
+from fanops.post import publish_requeue
 from fanops.post import zernio
 from fanops.post.zernio import (ZernioPoster, _request_id, _require_request_identity, _parse_create_body,
                                 _extract_409_candidate, _retry_after_s, _ZERNIO_REQ_NS, _REQ_NAME_V,
@@ -171,7 +172,7 @@ def test_10_daemon_transient_requeue_keeps_the_same_uuid(tmp_path, monkeypatch):
     p = _post(); before = _request_id(p)
     p = p.model_copy(update={"state": PostState.failed, "error_reason": "publish transient error (retries exhausted): read timed out"})
     led = _led(cfg, p); led.save()
-    run_mod._requeue_transient_failed_for_daemon(cfg)
+    publish_requeue._requeue_transient_failed_for_daemon(cfg)
     after = Ledger.load(cfg).posts[p.id]
     assert after.created_at == _BIRTH
     assert _request_id(after) == before
@@ -587,7 +588,7 @@ def test_45c_a_held_candidate_row_is_not_selected_by_the_transient_requeue(tmp_p
     out = rec_mod.reconcile_posts(_led(cfg, p), cfg,
                                   get_status=lambda sid: {"status": "failed", "errorMessage": "read timed out"})
     out.save()
-    assert run_mod._requeue_transient_failed_for_daemon(cfg) == 0
+    assert publish_requeue._requeue_transient_failed_for_daemon(cfg) == 0
     after = Ledger.load(cfg).posts[p.id]
     assert after.state is PostState.needs_reconcile
     # Holding the row out of `failed` (no error_kind) is what makes prose harmless under MOL-781.
@@ -644,7 +645,7 @@ def test_48_ui_renders_the_candidate_distinctly_from_the_submission_id(tmp_path,
     # "submission_id" means "the backend id OF this post"; a candidate means "a record the backend holds that
     # MIGHT be this post". The UI must not let the two read alike.
     cfg = _cfg(tmp_path, monkeypatch)
-    from fanops.studio.views_results import inflight_watch
+    from fanops.studio.views_schedule import inflight_watch
     p = _post().model_copy(update={"state": PostState.needs_reconcile})
     p.submission_id = "fanops_token"; p.reconcile_candidate_id = "z_other"
     row = inflight_watch(_led(cfg, p), cfg)[0]
@@ -746,7 +747,7 @@ def test_56_daemon_requeue_ignores_needs_reconcile(tmp_path, monkeypatch):
     p = _post().model_copy(update={"state": PostState.needs_reconcile})
     p.error_reason = "zernio duplicate_content_409: candidate=z_other ..."
     led = _led(cfg, p); led.save()
-    run_mod._requeue_transient_failed_for_daemon(cfg)
+    publish_requeue._requeue_transient_failed_for_daemon(cfg)
     assert Ledger.load(cfg).posts[p.id].state is PostState.needs_reconcile
 
 def test_57_the_four_burned_failed_records_need_no_migration(tmp_path, monkeypatch):

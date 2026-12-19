@@ -6,6 +6,7 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Source, Moment, Clip, Post, Platform, PostState, ClipState, MomentState, Fmt
 from fanops.studio import views
+from fanops.studio import views_home
 
 def _accounts(cfg):
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
@@ -47,7 +48,7 @@ def test_approve_on_feed_stays_in_review_not_schedule(tmp_path):
 
 def test_review_handoff_picks_busiest_account(tmp_path):
     cfg = Config(root=tmp_path); _accounts(cfg); _seed(cfg, n=3)
-    h = views.review_handoff(cfg)
+    h = views_home.review_handoff(cfg)
     assert h["account"] == "a" and h["awaiting"] == 3
 
 def test_schedule_auto_ship_false_without_daemon(tmp_path, monkeypatch):
@@ -72,7 +73,7 @@ def test_review_handoff_includes_dominant_batch(tmp_path):
         led.add_post(Post(id=f"p{i}", parent_id="c0", account="a", account_id="ig1", platform=Platform.instagram,
                           caption="c", state=PostState.awaiting_approval, batch_id=bid))
     led.save()
-    h = views.review_handoff(cfg)
+    h = views_home.review_handoff(cfg)
     assert h.get("batch") == "b1"
 
 def test_feed_shows_hook_in_edit_form(tmp_path):

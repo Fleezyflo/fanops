@@ -354,7 +354,7 @@ def _put_signed(upload_url: str, path: Path, ctype: str):
             raise _scrubbed_transport(exc, "signed-put") from None
 
 
-def zernio_upload_media(cfg: Config, path: Path, *, account_id: str | None = None) -> str:
+def zernio_upload_media(cfg: Config, path: Path) -> str:
     """Upload a local file to Zernio via the OFFICIAL presigned flow and return the public URL to reference
     in mediaItems[] (OpenAPI 3.1.0 `Zernio API v1.0.4`, paths./v1/media/presign, retrieved 2026-07-16):
       1) POST {base}/media/presign {"filename","contentType","size"} -> {uploadUrl, publicUrl, key, expiresIn}
@@ -367,8 +367,7 @@ def zernio_upload_media(cfg: Config, path: Path, *, account_id: str | None = Non
     2026-07-16, burning four posts. There is deliberately NO fallback to it: it is the wrong contract for this
     integration and is no longer operationally reliable (report 09 §6, §8.6).
 
-    account_id is retained for call-site compatibility (media._uploader_kwargs passes it) and is UNUSED —
-    presign is account-agnostic, unlike the per-account token mint it replaces. 401 -> typed ZernioAuthError;
+    Presign is account-agnostic, unlike the per-account token mint it replaces. 401 -> typed ZernioAuthError;
     other non-2xx -> RuntimeError carrying bounded, redacted evidence."""
     ctype = "video/mp4"                                  # a contentType enum member (presign schema)
     cap = cfg.zernio_max_upload_bytes                    # UNCHANGED: the 4 MB legacy cap is its own fix (report 09 §4.5)
@@ -450,7 +449,7 @@ def zernio_check_auth(cfg: Config) -> bool:
 
 def _extract_zernio_permalink(body) -> Optional[str]:
     # metrics imports this module for _zbase/_zkey; permalink needs _zernio_platform_rows from metrics.
-    from fanops.post.metrics import _zernio_platform_rows
+    from fanops.post.metrics.zernio_read import _zernio_platform_rows
     for p in _zernio_platform_rows(body):
         for k in ("platformPostUrl", "permalink", "postUrl", "publicUrl", "url", "link", "shareUrl", "share_url", "releaseURL"):
             v = p.get(k)

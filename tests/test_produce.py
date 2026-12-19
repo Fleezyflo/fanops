@@ -51,7 +51,7 @@ def test_produce_one_returns_error_when_whisper_fails(tmp_path, mocker):
             stderr = "boom"
             stdout = ""
         return R()
-    mocker.patch("fanops.transcribe.subprocess.run", side_effect=fake_whisper)
+    mocker.patch("subprocess.run", side_effect=fake_whisper)
     res = _produce_one(cfg, "s1", set(), log=lambda *a, **k: None)
     assert res.error_reason
     assert Ledger.load(cfg).sources["s1"].state is SourceState.catalogued
@@ -70,7 +70,7 @@ def test_produce_retries_asr_when_hook_windows_lack_speech(tmp_path, monkeypatch
                               meta={"transcribed": True}))
         led.moments["m1"] = Moment(id="m1", parent_id="src_1", state=MomentState.picked,
                                    content_token="14.00-22.00", start=14.0, end=22.0, reason="r")
-    mocker.patch("fanops.transcribe.subprocess.run", side_effect=lambda *a, **k: type(
+    mocker.patch("subprocess.run", side_effect=lambda *a, **k: type(
         "R", (), {"returncode": 1, "stderr": "x", "stdout": ""})())
     _produce_one(cfg, "src_1", set(), log=lambda *a, **k: None)
     assert (cfg.agent_io / "transcripts" / "src_1.asr_retry").exists()

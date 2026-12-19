@@ -7,7 +7,7 @@ pytest.importorskip("flask")   # Studio is the optional [studio] extra — skip 
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Source, SourceState
-from fanops.studio import views
+from fanops.studio import views_run
 
 
 def _client(cfg):
@@ -43,13 +43,13 @@ def _no_spawn(monkeypatch):
 # ---- read-models ----
 def test_asset_catalog_splits_native_and_third_party(tmp_path):
     cfg = Config(root=tmp_path); _seed_mixed(cfg)
-    cat = views.asset_catalog(cfg)
+    cat = views_run.asset_catalog(cfg)
     assert [s["id"] for s in cat["native"]] == ["src_n"]
     assert len(cat["third_party"]) == 1 and cat["third_party"][0]["origin_kind"] == "third_party"
 
 def test_asset_catalog_fail_open_on_absent_ledger(tmp_path):
     # the tab must never 500 — an empty/torn ledger yields empty lists, not an exception
-    cat = views.asset_catalog(Config(root=tmp_path))
+    cat = views_run.asset_catalog(Config(root=tmp_path))
     assert cat["native"] == [] and cat["third_party"] == []
 
 def test_asset_catalog_records_read_failure_not_silent(tmp_path):
@@ -58,7 +58,7 @@ def test_asset_catalog_records_read_failure_not_silent(tmp_path):
     cfg = Config(root=tmp_path)
     cfg.ledger_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.ledger_path.write_bytes(b"not a sqlite database")
-    cat = views.asset_catalog(cfg)
+    cat = views_run.asset_catalog(cfg)
     assert cat == {"native": [], "third_party": [],
                    "backlog": {"actionable": 0, "blocked_on_gates": 0, "recoverable": 0, "inventory": 0},
                    "run_active": False}
@@ -73,7 +73,7 @@ def test_asset_catalog_surfaces_degraded_reason(tmp_path):
     with Ledger.transaction(cfg) as led:
         led.add_source(Source(id="src_bad", source_path="/bad.mp4", state=SourceState.catalogued,
                               degraded_reason="probe_failed"))
-    row = views.asset_catalog(cfg)["native"][0]
+    row = views_run.asset_catalog(cfg)["native"][0]
     assert row.get("degraded_reason") == "probe_failed"          # the degradation channel reaches the UI read-model
 
 def test_library_route_shows_degraded_marker(tmp_path):
@@ -89,7 +89,7 @@ def test_library_route_shows_degraded_marker(tmp_path):
 
 def test_pipeline_status_chain_count_excludes_third_party(tmp_path):
     cfg = Config(root=tmp_path); _seed_mixed(cfg)
-    st = views.pipeline_status(cfg)
+    st = views_run.pipeline_status(cfg)
     assert st["sources"] == 1 and st["third_party"] == 1     # chain count native-only; third-party shown apart
 
 

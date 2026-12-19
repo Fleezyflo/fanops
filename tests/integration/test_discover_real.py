@@ -18,7 +18,7 @@ def test_discover_real_thumbnails_then_intake_to_inbox(tmp_path):
     thumbs = list(cfg.review.glob("*.jpg"))
     assert len(thumbs) == 2 and all(t.stat().st_size > 0 for t in thumbs)   # REAL viewable jpgs
     # operator approves keep.mp4
-    from fanops.ingest import sha256_of
+    from fanops.media_probe import sha256_of
     keep_eid = sha256_of(bank / "keep.mp4")[:16]
     (cfg.review / "approved").mkdir(parents=True, exist_ok=True)
     (cfg.review / f"{keep_eid}.jpg").rename(cfg.review / "approved" / f"{keep_eid}.jpg")

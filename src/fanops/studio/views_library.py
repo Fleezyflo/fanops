@@ -38,8 +38,8 @@ STAGES = (
 
 def _gate_page_index(cfg: Config) -> dict[str, str]:
     """Map gate key -> /gates#gate-{key} deep link (forward keys, never parsed from handles)."""
-    from fanops.studio import views
-    return {r["key"]: f"/gates#gate-{r['key']}" for r in views.gate_rows(cfg) if r.get("key")}
+    from fanops.studio import views_run
+    return {r["key"]: f"/gates#gate-{r['key']}" for r in views_run.gate_rows(cfg) if r.get("key")}
 
 
 def _gates_for_source(cfg: Config, led: Ledger, source_id: str, *, pend: dict[str, set[str]]) -> dict[str, list[str]]:
@@ -179,7 +179,7 @@ def _stage_strip(cfg: Config, led: Ledger, row: dict, *, moms, clips_bm, posts_b
 def library_catalog(cfg: Config) -> dict:
     """Wrap asset_catalog with a compact stage_strip per row (manifest-free on list).
     Torn/unreadable ledger (ControlFileError) propagates; other read errors stay empty-catalog."""
-    from fanops.studio.views import asset_catalog
+    from fanops.studio.views_run import asset_catalog
     try:
         cat = asset_catalog(cfg)
         led = Ledger.load(cfg)
@@ -214,7 +214,7 @@ class TranscriptPage:
 def _transcript_page(cfg: Config, led: Ledger, src, offset: int) -> TranscriptPage:
     """200-seg pages; words[] count-only; ledger fallback labelled; trust_tier recomputed from quality keys."""
     from fanops.artifacts import transcript_sidecar_path
-    from fanops.transcribe import _trust_tier
+    from fanops.speech_trust import _trust_tier
     segs, source = [], "none"
     lang = getattr(src, "language", None)
     side = transcript_sidecar_path(cfg, src.source_path or "")

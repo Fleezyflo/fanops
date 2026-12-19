@@ -176,7 +176,8 @@ def _judge(source, catalog: list[str], windows: dict[str, str], *, cfg) -> dict[
     """One LLM call: which of these catalog names name something in each clip. Names come back
     filtered by the caller; a reply with no clips list raises LlmSchemaError (not an answer). `cfg` is
     the root whose rate-limit breaker the call waits on."""
-    from fanops.llm import LlmSchemaError, claude_json_meta
+    from fanops.llm import claude_json_meta
+    from fanops.llm_errors import LlmSchemaError
     raw_title = getattr(source, "title", None)
     title = raw_title.strip() if isinstance(raw_title, str) and raw_title.strip() else ""
     title_line = f"title: {title}\n" if title else ""

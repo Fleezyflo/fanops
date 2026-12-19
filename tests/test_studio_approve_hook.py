@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Source, Moment, Clip, Post, Platform, PostState, ClipState, MomentState, Fmt
-from fanops.studio.actions import approve_with_hook, approve_as_is
+from fanops.studio.actions_approve import approve_with_hook, approve_as_is
 import pytest
 
 

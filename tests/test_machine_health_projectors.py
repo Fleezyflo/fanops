@@ -10,12 +10,8 @@ from fanops.config import Config
 from fanops.doctor import _check
 from fanops.studio import views
 from fanops.timeutil import iso_z
-from fanops.health_model import (
-    HALF_LIVE_CHECK_LABEL,
-    DepHealth,
-    HealthReport,
-    Severity,
-    build_health_report,
+from fanops.health_model import build_health_report
+from fanops.health_projectors import (
     half_live_state,
     project_daemon_slice,
     project_daemon_strip,
@@ -25,6 +21,7 @@ from fanops.health_model import (
     project_prometheus_health,
     project_strip_health,
 )
+from fanops.health_types import HALF_LIVE_CHECK_LABEL, DepHealth, HealthReport, Severity
 
 
 def test_half_live_state_is_the_one_compute(tmp_path, monkeypatch):
@@ -161,8 +158,8 @@ def test_project_prometheus_health_gauges():
 def test_golive_status_unhealthy_on_empty_root(tmp_path, monkeypatch):
     """Go-Live readiness uses the real constructor — empty root is not doctor-clean."""
     monkeypatch.chdir(tmp_path)
-    from fanops.studio import views
-    st = views.golive_status(Config(root=tmp_path))
+    from fanops.studio import views_golive
+    st = views_golive.golive_status(Config(root=tmp_path))
     assert st.checks and any(not c.get("ok", True) for c in st.checks)
 
 
@@ -212,7 +209,8 @@ def test_observe_build_health_report_skips_live_postiz_and_daemon_status(tmp_pat
         raise AssertionError("observe must not HTTP")
 
     monkeypatch.setattr("requests.get", fake_get)
-    from fanops.health_model import build_health_report, project_strip_health
+    from fanops.health_model import build_health_report
+    from fanops.health_projectors import project_strip_health
     rep = build_health_report(cfg, probe_policy="observe")
     strip = project_strip_health(rep)
     assert http == []

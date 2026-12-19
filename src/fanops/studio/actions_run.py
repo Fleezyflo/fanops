@@ -374,7 +374,7 @@ def upload_finalize(cfg: Config, upload_id: str, *, batch_name: str = "", target
         except OSError: pass
         return ActionResult(ok=False, error="sha256 mismatch — upload rejected")
     try:
-        from fanops.ingest import has_video_stream                # local import so a test's mocker.patch is seen
+        from fanops.media_probe import has_video_stream                # local import so a test's mocker.patch is seen
         try:
             probe = has_video_stream(tmp)
             if probe is None:
@@ -430,7 +430,7 @@ def save_uploads(cfg: Config, files: Sequence[FileStorage], *, probe: bool = Tru
         try:
             f.save(str(tmp))                                          # FileStorage.save streams in chunks (no full-buffer)
             if probe:
-                from fanops.ingest import has_video_stream                # local import so a test's mocker.patch is seen
+                from fanops.media_probe import has_video_stream                # local import so a test's mocker.patch is seen
                 try:
                     has_video = has_video_stream(tmp)
                     if has_video is None:

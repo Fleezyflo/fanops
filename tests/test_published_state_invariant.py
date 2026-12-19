@@ -351,7 +351,7 @@ def test_mark_published_rejects_empty_url(tmp_path):
     """RED: mark_published(cfg, post_id, url='') -> error. Today url is Optional and an empty
     string passes through, producing the same ghost-row class as D1. The operator says
     'I posted by hand' — that MEANS they have a link; refuse the action without one."""
-    from fanops.studio.actions import mark_published
+    from fanops.studio.actions_publish import mark_published
 
     cfg = Config(root=tmp_path)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
@@ -376,7 +376,7 @@ def test_mark_published_rejects_empty_url(tmp_path):
 def test_mark_published_rejects_none_url(tmp_path):
     """RED: explicit None url also refused (today's default — the failure mode that produced
     ghost rows in the wild)."""
-    from fanops.studio.actions import mark_published
+    from fanops.studio.actions_publish import mark_published
 
     cfg = Config(root=tmp_path)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
@@ -399,7 +399,7 @@ def test_mark_published_rejects_none_url(tmp_path):
 def test_mark_published_accepts_real_url(tmp_path):
     """RED (firewall): the happy path — operator pastes a real link, mark_published advances
     state=published and writes public_url."""
-    from fanops.studio.actions import mark_published
+    from fanops.studio.actions_publish import mark_published
 
     cfg = Config(root=tmp_path)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)

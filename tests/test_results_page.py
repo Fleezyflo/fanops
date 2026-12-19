@@ -11,7 +11,7 @@ from fanops.config import Config
 from fanops.digest import aggregate_by_dim
 from fanops.ledger import Ledger
 from fanops.models import Post, Platform, PostState, Clip, ClipState, LIFT_SCORE, Source, Moment
-from fanops.studio import views
+from fanops.studio import views_posted
 
 
 def _client(cfg):
@@ -85,7 +85,7 @@ def test_whats_working_collecting_state(tmp_path):
     cfg = Config(root=tmp_path); led = Ledger.load(cfg); _validate(cfg)
     for i in range(3):                                    # 3 (< 8) analyzed posts on one clip_profile value
         _dim_post(led, f"cp{i}", dim="clip_profile", value="short", reach=100.0 + i)
-    panel = views.whats_working_panel(led, cfg)
+    panel = views_posted.whats_working_panel(led, cfg)
     length = next(r for r in panel if r.dim == "clip_profile")
     assert length.state == "collecting"
     assert length.values == []                            # nothing ranked while collecting
@@ -100,7 +100,7 @@ def test_whats_working_ranked_matches_aggregate_by_dim(tmp_path):
         _dim_post(led, f"sh{i}", dim="clip_profile", value="short", reach=1000.0)
     for i in range(8):
         _dim_post(led, f"lo{i}", dim="clip_profile", value="long", reach=100.0)
-    panel = views.whats_working_panel(led, cfg)
+    panel = views_posted.whats_working_panel(led, cfg)
     length = next(r for r in panel if r.dim == "clip_profile")
     assert length.state == "ranked"
     expected = sorted(aggregate_by_dim(led, "clip_profile").items(), key=lambda kv: -kv[1]["reach_mean"])
@@ -134,7 +134,7 @@ def test_no_duplicate_reach_aggregation(tmp_path):
         _dim_post(led, f"sh{i}", dim="clip_profile", value="short", reach=1000.0)
     for i in range(8):
         _dim_post(led, f"lo{i}", dim="clip_profile", value="long", reach=100.0)
-    panel = views.whats_working_panel(led, cfg)
+    panel = views_posted.whats_working_panel(led, cfg)
     length = next(r for r in panel if r.dim == "clip_profile")
     expected = sorted(aggregate_by_dim(led, "clip_profile").items(), key=lambda kv: -kv[1]["reach_mean"])
     assert length.state == "ranked"

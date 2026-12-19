@@ -15,13 +15,14 @@ from datetime import datetime, timedelta, timezone
 
 from fanops.config import Config
 from fanops import daemon
+from fanops import daemon_studio
 
 
 def _stub_answering_fingerprint(monkeypatch, cfg):
     """A raw accept is not a fresh resident. The wait poll asks for the running sha."""
     sha, _src = daemon._version_signal(cfg)
     monkeypatch.setattr(
-        daemon, "_studio_get_fingerprint",
+        daemon_studio, "_studio_get_fingerprint",
         lambda *a, **k: {"sha": sha, "pid": 4242, "generation": "brought-up"},
     )
 
@@ -342,7 +343,7 @@ def test_daemon_plane_off_darwin_typed_skip_no_exception(tmp_path, monkeypatch):
 
 def test_studio_plane_reports_up_when_port_answers(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setattr(daemon, "_studio_port_answers", lambda *_a, **_k: True)
+    monkeypatch.setattr(daemon_studio, "_studio_port_answers", lambda *_a, **_k: True)
     plane = daemon._plane_studio(Config(root=tmp_path))
     assert plane["ok"] is True
     assert plane["report_only"] is True
@@ -350,7 +351,7 @@ def test_studio_plane_reports_up_when_port_answers(tmp_path, monkeypatch):
 
 def test_studio_plane_reports_down_with_launch_command(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setattr(daemon, "_studio_port_answers", lambda *_a, **_k: False)
+    monkeypatch.setattr(daemon_studio, "_studio_port_answers", lambda *_a, **_k: False)
     plane = daemon._plane_studio(Config(root=tmp_path))
     assert plane["ok"] is False
     assert plane["report_only"] is True
@@ -364,7 +365,7 @@ def test_studio_plane_kickstarts_when_plist_present(tmp_path, monkeypatch):
     pp.write_text("<plist/>")
     fake = _fake_launchctl(kickstart=(0, ""))
     monkeypatch.setattr(daemon.subprocess, "run", fake)
-    monkeypatch.setattr(daemon, "_studio_port_answers", lambda *_a, **_k: True)
+    monkeypatch.setattr(daemon_studio, "_studio_port_answers", lambda *_a, **_k: True)
     cfg = Config(root=tmp_path)
     _stub_answering_fingerprint(monkeypatch, cfg)
     plane = daemon._plane_studio(cfg)
@@ -390,7 +391,7 @@ def test_studio_plane_waits_for_port_to_come_back_after_kickstart(tmp_path, monk
     def sleep(_s):
         n["i"] += 1
 
-    monkeypatch.setattr(daemon, "_studio_port_answers", answers)
+    monkeypatch.setattr(daemon_studio, "_studio_port_answers", answers)
     monkeypatch.setattr(daemon.time, "sleep", sleep)
     plane = daemon._plane_studio(cfg)
     assert plane["ok"] is True and plane["report_only"] is True

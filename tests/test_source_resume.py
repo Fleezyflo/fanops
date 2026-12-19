@@ -117,7 +117,7 @@ def test_resume_catalogued_without_force_drops_transcript_sidecar(tmp_path, mock
         return led
 
     mocker.patch("fanops.transcribe._produce_transcript", _produce)
-    from fanops.transcribe import transcribe_source
+    from fanops.transcribe_engine import transcribe_source
     led = transcribe_source(Ledger.load(cfg), cfg, "s1")
     assert produced["n"] == 1
     assert led.sources["s1"].state is SourceState.catalogued

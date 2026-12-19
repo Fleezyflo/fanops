@@ -25,7 +25,7 @@ from pathlib import Path
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import SourceState, MomentState, Fmt
-from fanops.transcribe import transcribe_source
+from fanops.transcribe_engine import transcribe_source
 from fanops.signals import detect_signals
 from fanops.clip import _source_on_disk, render_aspects_for
 from fanops.stitch_render import prewarm_approved_stitches
@@ -121,7 +121,7 @@ def _produce_one(cfg: Config, source_id: str, aspects: set[Fmt], *, log) -> Sour
             sig_src = led.sources[source_id]
         else:
             from fanops.moments import source_needs_asr_retry
-            from fanops.transcribe import asr_retry_marker
+            from fanops.transcribe_engine import asr_retry_marker
             if source_needs_asr_retry(led, cfg, source_id):
                 log("produce", source_id, "asr_retry_for_hooks")
                 led = transcribe_source(led, cfg, source_id, force=True)

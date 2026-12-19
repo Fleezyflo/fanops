@@ -145,7 +145,7 @@ Authority: `docs/CODEMAPS/hashtag-lifecycle.md`. Summary:
 
 ## Wiring (where this lives in the engine)
 
-- [source_tags.py](../../../src/fanops/source_tags.py) — per-source lock produce / sidecar.
+- [source_tags_scrape.py](../../../src/fanops/source_tags_scrape.py) — per-source lock produce; [source_tags_sidecar.py](../../../src/fanops/source_tags_sidecar.py) — the sidecar.
 - [fanops_hashtags.py](../../../src/fanops/fanops_hashtags.py) — tick remesure
   (`refresh_store_if_due` / `_remesure_sidecar`); manual `refresh_store` for Layer A.
 - [tag_line.py](../../../src/fanops/tag_line.py) — `tag_line` (the posted line, held when short) and

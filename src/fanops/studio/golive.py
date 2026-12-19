@@ -39,7 +39,7 @@ from fanops.errors import CutoverError, PostizAuthError, ToolchainMissingError, 
 from fanops.models import Platform
 from fanops.post import postiz, zernio
 from fanops.settings import OPERATOR_FLAGS
-from fanops.studio.actions import ActionResult
+from fanops.studio.actions_common import ActionResult
 
 _PLATFORM_VALUES = frozenset(p.value for p in Platform)   # the platforms FanOps can route (M3)
 

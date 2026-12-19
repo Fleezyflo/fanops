@@ -4,8 +4,9 @@ import subprocess
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, Source, SourceState
-from fanops.ingest import ingest_drops, sha256_of
-from fanops.studio import views
+from fanops.ingest import ingest_drops
+from fanops.media_probe import sha256_of
+from fanops.studio import views_run
 from fanops.studio.actions_run import run_ingest
 
 
@@ -44,7 +45,7 @@ def test_asset_catalog_includes_retire_preview(tmp_path):
         led.add_source(Source(id="src_x", source_path="/show.mp4", origin_kind="native", sha256="d"))
         led.add_moment(Moment(id="m0", parent_id="src_x", content_token="t", start=0, end=2, reason="a"))
         led.add_clip(Clip(id="c0", parent_id="m0", path="/c0.mp4", state=ClipState.rendered))
-    row = next(r for r in views.asset_catalog(cfg)["native"] if r["id"] == "src_x")
+    row = next(r for r in views_run.asset_catalog(cfg)["native"] if r["id"] == "src_x")
     assert row["retire_preview"]["delete_moments"] == 1 and row["retire_preview"]["delete_clips"] == 1
 
 

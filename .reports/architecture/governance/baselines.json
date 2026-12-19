@@ -28,7 +28,11 @@
     "route REMOVED: POST /swap-tag/<post_id>",
     "environment variable ANTHROPIC_API_KEY is no longer read — a deployment setting it now has NO EFFECT, silently",
     "environment variable FANOPS_LLM_TRANSPORT is no longer read — a deployment setting it now has NO EFFECT, silently",
-    "environment variable FANOPS_RESPONDER is no longer read — a deployment setting it now has NO EFFECT, silently"
+    "environment variable FANOPS_RESPONDER is no longer read — a deployment setting it now has NO EFFECT, silently",
+    "LAZY IMPORT HOISTED TO MODULE LEVEL: fanops.moments -> fanops.persona_directives. The layer DAG holds only because this was deferred to call time. This can break the process at START (GB-1 / ARCH-007).",
+    "LAZY IMPORT HOISTED TO MODULE LEVEL: fanops.studio.actions_schedule -> fanops.studio.views_common. The layer DAG holds only because this was deferred to call time. This can break the process at START (GB-1 / ARCH-007).",
+    "module fanops.source_tags was REMOVED — every KB claim about it is now about nothing",
+    "module fanops.studio.views_results was REMOVED — every KB claim about it is now about nothing"
   ],
   "approved_breaking_changes_note": "Breaking facts a REVIEWED PR declared on purpose — each line is the reason string `impact` itself printed, verbatim. `impact --strict` fails on the breaking facts NOT listed here, so DELETING is allowed and deleting SILENTLY is not. UNKNOWN_IMPACT is never declarable. Entries self-retire: a removal reason can only be produced by the diff that performs the removal, so a stale line cannot mask a later change — it remains as the record of a deliberate break. THE ONLY AUTHOR-DECLARED KEY IN THIS FILE; every other one is derived, and `baseline --accept` carries this one forward.",
   "approved_compile_cycles": [],

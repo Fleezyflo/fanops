@@ -3,7 +3,8 @@ from pathlib import Path
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Source, Moment, MomentState, ClipState, Fmt
-from fanops.clip import render_moment, snap_window, _trusted_transcript
+from fanops.clip import render_moment
+from fanops.window_math import snap_window, _trusted_transcript
 from tests.fixtures.speech_segments import talk_seg, LOW_LOGPROB, LEGACY_EN
 
 

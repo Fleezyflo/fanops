@@ -14,7 +14,7 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Source, SourceState
 from fanops.signals import _SIDECAR_V
-from fanops.transcribe import transcribe_source
+from fanops.transcribe_engine import transcribe_source
 from tests.fixtures.speech_segments import talk_seg
 
 
@@ -44,7 +44,7 @@ def test_double_transcribe_spawns_one_whisper(tmp_path, mocker, monkeypatch):
             stdout = ""
         return R()
 
-    mocker.patch("fanops.transcribe.subprocess.run", side_effect=slow_run)
+    mocker.patch("subprocess.run", side_effect=slow_run)
 
     def race():
         local_led = Ledger.load(cfg)
@@ -85,7 +85,7 @@ def test_transcribe_short_circuits_on_existing_json(tmp_path, mocker, monkeypatc
             stdout = ""
         return R()
 
-    mocker.patch("fanops.transcribe.subprocess.run", side_effect=fake_run)
+    mocker.patch("subprocess.run", side_effect=fake_run)
     transcribe_source(led, cfg, "src_warm")
     assert calls == [], (
         f"transcribe_source spawned a subprocess despite an existing JSON: {calls}")

@@ -11,7 +11,7 @@ from fanops.ledger import Ledger
 from fanops.accounts import Accounts
 from fanops.models import (Source, Moment, Clip, Post, Batch, Platform, PostState, ClipState,
                            MomentState, Fmt)
-from fanops.studio.views import ReviewCard, review_buckets, group_review_by_batch
+from fanops.studio.views_review import ReviewCard, review_buckets, group_review_by_batch
 
 NOW = datetime(2026, 6, 6, 12, 0, tzinfo=timezone.utc)
 def _z(dt): return dt.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")

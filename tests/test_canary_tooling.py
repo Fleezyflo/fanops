@@ -14,6 +14,8 @@ from fanops.ledger import Ledger
 from fanops.models import (Source, Moment, Clip, Batch, Post, SourceState, MomentState, ClipState,
                            BatchState, PostState, Platform, Fmt)
 from fanops import canary
+from fanops import canary_baseline
+from fanops import canary_identity
 from tests.fixtures.ffmpeg_stderr import STDERR, assert_tail, logged
 
 
@@ -203,8 +205,8 @@ def test_delimiter_like_input_cannot_alias_another_run(tmp_path):
 
 
 def test_concrete_pinned_namespace():
-    assert str(canary.CANARY_RUN_NAMESPACE) == "a1c9e6d2-7b34-5f81-9e0a-2d6f4c8b1e73"
-    assert canary.CANARY_RUN_ID_VERSION == "1" and canary.BASELINE_FORMAT_VERSION == "1"
+    assert str(canary_identity.CANARY_RUN_NAMESPACE) == "a1c9e6d2-7b34-5f81-9e0a-2d6f4c8b1e73"
+    assert canary_identity.CANARY_RUN_ID_VERSION == "1" and canary_baseline.BASELINE_FORMAT_VERSION == "1"
 
 
 # ---------- idempotency + terminal-after-discard (Phase 3) ----------
@@ -332,9 +334,9 @@ def test_prepare_invalid_media_refused_before_mutation(tmp_path, stub_render):
 
 def test_canon_rejects_nonfinite_values():
     with pytest.raises(ValueError):
-        canary._canon({"x": float("inf")})
+        canary_identity._canon({"x": float("inf")})
     with pytest.raises(ValueError):
-        canary._canon({"x": float("nan")})
+        canary_identity._canon({"x": float("nan")})
 
 
 @pytest.mark.parametrize("start,end", [("nan", "4"), ("inf", "4"), ("0", "nan"), ("-1", "4")])
@@ -413,7 +415,7 @@ def test_discard_cleanup_never_escapes_run_dir(tmp_path, stub_render):
 def test_render_leaves_no_temp_and_stamps_clip_sha(tmp_path, stub_render):
     cfg = Config(root=tmp_path); _seed(cfg)
     res = _prep(cfg, _media(tmp_path))
-    assert res.ok and canary._HEX64_RE.match(res.detail["clip_sha256"])
+    assert res.ok and canary_identity._HEX64_RE.match(res.detail["clip_sha256"])
     run_dir = Path(res.detail["run_dir"])
     assert (run_dir / "clip.mp4").exists()
     assert list(run_dir.glob("clip.*.part.mp4")) == []       # the unique temp was atomically consumed
@@ -720,8 +722,8 @@ def test_baseline_capture_is_candidate_and_deterministic(tmp_path):
     _seed_posts(cfg, [Post(id="post_a", parent_id="c", account="x", account_id="i",
                            platform=Platform.tiktok, caption="hi", state=PostState.awaiting_approval)])
     out1 = tmp_path / "b1.json"; out2 = tmp_path / "b2.json"
-    r1 = canary.capture_canary_baseline(cfg, output=str(out1))
-    canary.capture_canary_baseline(cfg, output=str(out2))
+    r1 = canary_baseline.capture_canary_baseline(cfg, output=str(out1))
+    canary_baseline.capture_canary_baseline(cfg, output=str(out2))
     assert r1.ok and r1.detail["status"] == "candidate"
     m1 = json.loads(out1.read_text()); m2 = json.loads(out2.read_text())
     assert m1["status"] == "candidate" and m1["format_version"] == "1"
@@ -739,7 +741,7 @@ def test_baseline_emits_no_raw_url_or_token_from_any_post(tmp_path):
                            platform=Platform.tiktok, caption="caption https://leak.example/x", state=PostState.published,
                            submission_id="REAL-SUBMISSION-SECRET", public_url=secret_perma,
                            media_urls=[secret_url])])
-    out = tmp_path / "b.json"; assert canary.capture_canary_baseline(cfg, output=str(out)).ok
+    out = tmp_path / "b.json"; assert canary_baseline.capture_canary_baseline(cfg, output=str(out)).ok
     text = out.read_text()
     for leak in (secret_url, secret_perma, "REAL-SUBMISSION-SECRET", "INTEG-SECRET-1", "leak.example"):
         assert leak not in text, leak                        # NOTHING URL/token-bearing appears verbatim
@@ -747,7 +749,7 @@ def test_baseline_emits_no_raw_url_or_token_from_any_post(tmp_path):
 
 def test_capture_has_no_accepted_flag():
     import inspect
-    sig = inspect.signature(canary.capture_canary_baseline)
+    sig = inspect.signature(canary_baseline.capture_canary_baseline)
     assert "accepted" not in sig.parameters                  # capture cannot self-accept
 
 
@@ -755,17 +757,17 @@ def test_compare_detects_raw_and_separates_layers(tmp_path):
     cfg = Config(root=tmp_path); _seed(cfg)
     _seed_posts(cfg, [Post(id="post_a", parent_id="c", account="x", account_id="i", platform=Platform.tiktok,
                            caption="hi", state=PostState.awaiting_approval, scheduled_time="2026-01-01T00:00:00Z")])
-    base = tmp_path / "b.json"; canary.capture_canary_baseline(cfg, output=str(base))
+    base = tmp_path / "b.json"; canary_baseline.capture_canary_baseline(cfg, output=str(base))
     with Ledger.transaction(cfg) as led:
         led.posts["post_a"] = led.posts["post_a"].model_copy(update={"scheduled_time": "2026-02-02T00:00:00Z"})
-    c = canary.compare_canary_baseline(cfg, baseline=str(base))
+    c = canary_baseline.compare_canary_baseline(cfg, baseline=str(base))
     assert c.ok and c.detail["mismatch"] and c.detail["scheduling_changed"] == ["post_a"]
     assert c.detail["safety_critical_changed"] == {}
     with Ledger.transaction(cfg) as led:
         del led.posts["post_a"]
         led.posts["post_b"] = Post(id="post_b", parent_id="c", account="x", account_id="i",
                                    platform=Platform.tiktok, caption="new", state=PostState.awaiting_approval)
-    c2 = canary.compare_canary_baseline(cfg, baseline=str(base))
+    c2 = canary_baseline.compare_canary_baseline(cfg, baseline=str(base))
     assert c2.detail["added"] == ["post_b"] and c2.detail["removed"] == ["post_a"] and c2.detail["mismatch"]
 
 
@@ -773,17 +775,17 @@ def test_compare_safety_field_named(tmp_path):
     cfg = Config(root=tmp_path); _seed(cfg)
     _seed_posts(cfg, [Post(id="post_a", parent_id="c", account="x", account_id="i", platform=Platform.tiktok,
                            caption="hi", state=PostState.awaiting_approval)])
-    base = tmp_path / "b.json"; canary.capture_canary_baseline(cfg, output=str(base))
+    base = tmp_path / "b.json"; canary_baseline.capture_canary_baseline(cfg, output=str(base))
     with Ledger.transaction(cfg) as led:
         led.posts["post_a"] = led.posts["post_a"].model_copy(update={"state": PostState.queued})
-    c = canary.compare_canary_baseline(cfg, baseline=str(base))
+    c = canary_baseline.compare_canary_baseline(cfg, baseline=str(base))
     assert "state" in c.detail["safety_critical_changed"]["post_a"]
 
 
 def test_compare_rejects_wrong_format_version(tmp_path):
     cfg = Config(root=tmp_path); _seed(cfg)
     bad = tmp_path / "bad.json"; bad.write_text(json.dumps({"format_version": "999"}))
-    assert not canary.compare_canary_baseline(cfg, baseline=str(bad)).ok
+    assert not canary_baseline.compare_canary_baseline(cfg, baseline=str(bad)).ok
 
 
 def test_compare_rejects_malformed_or_null_baseline(tmp_path):
@@ -794,7 +796,7 @@ def test_compare_rejects_malformed_or_null_baseline(tmp_path):
                                "canonicalization": {"json": "x", "row_order": "x", "aggregate": "x", "hash": "sha256"},
                                "schema_version": 11, "post_count": 0, "state_distribution": {}, "repo_commit": "x",
                                "digests": None, "per_post_manifest": None, "per_post_layers": None, "frozen_incident": None}))
-    r = canary.compare_canary_baseline(cfg, baseline=str(bad))
+    r = canary_baseline.compare_canary_baseline(cfg, baseline=str(bad))
     assert not r.ok and "invalid baseline" in r.error
 
 
@@ -897,11 +899,11 @@ _BAD_WINDOWS = [
 def test_prepare_and_canonical_name_reject_the_same_invalid_windows(bw):
     _w, werr = canary._normalized_window(bw["start"], bw["end"], bw["segments"])
     assert werr is not None, bw                              # prepare's structural rule refuses...
-    cn = canary._canon({"version": "1", "handle": "fanops_canary", "platform": "tiktok",
+    cn = canary_identity._canon({"version": "1", "handle": "fanops_canary", "platform": "tiktok",
                         "media_sha256": "a" * 64, "start": bw["start"], "end": bw["end"],
                         "segments": bw["segments"], "caption_sha256": "b" * 64, "hashtags": [],
                         "hook_sha256": None, "run_label": None})
-    _obj, perr = canary._parse_canonical_name(cn)
+    _obj, perr = canary_identity._parse_canonical_name(cn)
     assert perr is not None, bw                              # ...and so does run-record authentication
 
 
@@ -930,7 +932,7 @@ def _baseline(cfg, tmp_path, mutate=None):
     _seed_posts(cfg, [Post(id="post_a", parent_id="c", account="x", account_id="i",
                            platform=Platform.tiktok, caption="hi", state=PostState.awaiting_approval)])
     p = tmp_path / "b.json"
-    assert canary.capture_canary_baseline(cfg, output=str(p)).ok
+    assert canary_baseline.capture_canary_baseline(cfg, output=str(p)).ok
     man = json.loads(p.read_text())
     if mutate: mutate(man)
     p.write_text(json.dumps(man))
@@ -939,7 +941,7 @@ def _baseline(cfg, tmp_path, mutate=None):
 
 def test_roundtrip_baseline_validates(tmp_path):
     cfg = Config(root=tmp_path); _seed(cfg)
-    assert canary.compare_canary_baseline(cfg, baseline=str(_baseline(cfg, tmp_path))).ok
+    assert canary_baseline.compare_canary_baseline(cfg, baseline=str(_baseline(cfg, tmp_path))).ok
 
 
 _CORRUPTIONS = [
@@ -961,7 +963,7 @@ _CORRUPTIONS = [
 @pytest.mark.parametrize("name,mutate", _CORRUPTIONS, ids=[c[0] for c in _CORRUPTIONS])
 def test_baseline_schema_rejects_every_corruption_class(tmp_path, name, mutate):
     cfg = Config(root=tmp_path); _seed(cfg)
-    res = canary.compare_canary_baseline(cfg, baseline=str(_baseline(cfg, tmp_path, mutate)))
+    res = canary_baseline.compare_canary_baseline(cfg, baseline=str(_baseline(cfg, tmp_path, mutate)))
     assert not res.ok and "invalid baseline" in res.error
 
 
@@ -975,7 +977,7 @@ def test_baseline_discloses_nothing_verbatim_across_the_whole_manifest(tmp_path)
                            platform=Platform.tiktok, caption=s["cap"], state=PostState.published,
                            submission_id=s["sub"], public_url=s["pub"], media_urls=[s["sig"]],
                            reconcile_candidate_id=s["cand"], error_reason=s["err"], media_id=s["mid"])])
-    out = tmp_path / "b.json"; assert canary.capture_canary_baseline(cfg, output=str(out)).ok
+    out = tmp_path / "b.json"; assert canary_baseline.capture_canary_baseline(cfg, output=str(out)).ok
     text = out.read_text()
     for k, v in s.items():
         assert v not in text, k
@@ -1002,7 +1004,7 @@ def test_prepare_invokes_no_pipeline_publish_or_network(tmp_path, stub_render, m
 # ---------- CLI segment parsing (Phase 8 finite guard) ----------
 
 def test_parse_segments_rejects_malformed_or_nonfinite_input(tmp_path):
-    from fanops.cli import _parse_segments
+    from fanops.cli_parser import _parse_segments
     assert _parse_segments("0-2,5-7") == [(0.0, 2.0), (5.0, 7.0)]
     for bad in ("not-a-range", "1", "a-b", "0-", "nan-1", "0-inf"):
         with pytest.raises(argparse.ArgumentTypeError):

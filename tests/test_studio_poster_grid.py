@@ -7,7 +7,7 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Source, Moment, Clip, Post, Platform, PostState, ClipState, MomentState, Fmt
 from fanops.studio.app import create_app
-from fanops.studio import views
+from fanops.studio import views_common
 
 FAR = "2099-06-01T00:00:00Z"
 
@@ -76,43 +76,43 @@ def test_publish_scan_list_uses_lazy_thumbs_not_video_grid(tmp_path, monkeypatch
 def test_review_grid_capped_with_visible_count(tmp_path, monkeypatch):
     monkeypatch.delenv("FANOPS_POSTER", raising=False)
     cfg = Config(root=tmp_path); _accounts(cfg)
-    _seed(cfg, n_clips=views.GRID_PAGE_SIZE + 5, state=PostState.awaiting_approval)
+    _seed(cfg, n_clips=views_common.GRID_PAGE_SIZE + 5, state=PostState.awaiting_approval)
     html = _client(cfg).get("/review?account=all").data.decode()
     cards = html.count('class="card clip-card"')
-    assert cards <= views.GRID_PAGE_SIZE, "the grid must be capped to a page"
-    assert str(views.GRID_PAGE_SIZE + 5) in html, "the TOTAL count must be visible (not silently truncated)"
+    assert cards <= views_common.GRID_PAGE_SIZE, "the grid must be capped to a page"
+    assert str(views_common.GRID_PAGE_SIZE + 5) in html, "the TOTAL count must be visible (not silently truncated)"
     assert "show more" in html.lower()
 
 
 def test_publish_grid_capped_with_visible_count(tmp_path, monkeypatch):
     monkeypatch.delenv("FANOPS_POSTER", raising=False)
     cfg = Config(root=tmp_path); _accounts(cfg)
-    _seed(cfg, n_clips=views.GRID_PAGE_SIZE + 4)
+    _seed(cfg, n_clips=views_common.GRID_PAGE_SIZE + 4)
     html = _client(cfg).get("/publish").data.decode()
     rows = html.count('class="publish-row"')
-    assert rows <= views.GRID_PAGE_SIZE
-    assert str(views.GRID_PAGE_SIZE + 4) in html
+    assert rows <= views_common.GRID_PAGE_SIZE
+    assert str(views_common.GRID_PAGE_SIZE + 4) in html
     assert "show more" in html.lower()
 
 
 def test_review_show_more_offset_returns_remainder(tmp_path, monkeypatch):
     monkeypatch.delenv("FANOPS_POSTER", raising=False)
     cfg = Config(root=tmp_path); _accounts(cfg)
-    total = views.GRID_PAGE_SIZE + 6
+    total = views_common.GRID_PAGE_SIZE + 6
     _seed(cfg, n_clips=total, state=PostState.awaiting_approval)
-    html = _client(cfg).get(f"/review?view=list&offset={views.GRID_PAGE_SIZE}").data.decode()
+    html = _client(cfg).get(f"/review?view=list&offset={views_common.GRID_PAGE_SIZE}").data.decode()
     cards = html.count('class="card clip-card"')
-    assert cards == total - views.GRID_PAGE_SIZE       # the remainder shows on the next page
+    assert cards == total - views_common.GRID_PAGE_SIZE       # the remainder shows on the next page
 
 
 def test_publish_show_more_offset_returns_remainder(tmp_path, monkeypatch):
     monkeypatch.delenv("FANOPS_POSTER", raising=False)
     cfg = Config(root=tmp_path); _accounts(cfg)
-    total = views.GRID_PAGE_SIZE + 3
+    total = views_common.GRID_PAGE_SIZE + 3
     _seed(cfg, n_clips=total)
-    html = _client(cfg).get(f"/publish?offset={views.GRID_PAGE_SIZE}").data.decode()
+    html = _client(cfg).get(f"/publish?offset={views_common.GRID_PAGE_SIZE}").data.decode()
     rows = html.count('class="publish-row"')
-    assert rows == total - views.GRID_PAGE_SIZE
+    assert rows == total - views_common.GRID_PAGE_SIZE
 
 
 def test_review_oversize_and_garbage_offset_never_500(tmp_path, monkeypatch):

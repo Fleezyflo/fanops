@@ -429,9 +429,6 @@
     "tests/test_studio_views.py",
     "tests/test_fail_open_logging_mol67.py"
   ],
-  "src/fanops/studio/views_results.py": [
-    "tests/test_studio_views.py"
-  ],
   "src/fanops/studio/views_review.py": [
     "tests/test_studio_views.py"
   ],

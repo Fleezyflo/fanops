@@ -6,7 +6,9 @@ from datetime import datetime, timezone, timedelta
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Post, Platform, PostState, Clip, ClipState, Source, Moment, MomentState, Fmt
-from fanops.studio import actions, views
+from fanops.studio import actions_schedule
+from fanops.studio import views_common
+from fanops.studio import views_schedule
 
 _NOW = datetime(2099, 6, 15, 12, 0, tzinfo=timezone.utc)
 
@@ -37,7 +39,7 @@ def _seed(cfg, *, pid="p1", state=PostState.queued, account="a", when=None, sour
 
 # ---- 1: account_color_hue is SHA1(handle)[:8] % 360 — pin the digest, not f(x)==f(x) ----
 def test_account_color_hue_deterministic():
-    from fanops.studio.views import account_color_hue
+    from fanops.studio.views_common import account_color_hue
     assert account_color_hue("a") == 319
     assert account_color_hue("b") == 318
     assert 0 <= account_color_hue("a") < 360
@@ -58,13 +60,13 @@ def test_schedule_calendar_month_chips_and_account_filter(tmp_path):
                           scheduled_time=_z(datetime(2099, 6, 21, 10, 0, tzinfo=timezone.utc)),
                           public_url="https://www.instagram.com/p/clip_2/"))
     led = Ledger.load(cfg)
-    rows = views.schedule_rows(led, cfg, now=_NOW)
-    cal_all = views.schedule_calendar_month(rows, cfg, year=2099, month=6, now=_NOW)
+    rows = views_schedule.schedule_rows(led, cfg, now=_NOW)
+    cal_all = views_schedule.schedule_calendar_month(rows, cfg, year=2099, month=6, now=_NOW)
     chips_all = [c for w in cal_all.weeks for d in w for c in d.chips if d.in_month]
     assert len(chips_all) == 2
     hues = {c.account: c.hue for c in chips_all}
-    assert hues["a"] == views.account_color_hue("a")
-    cal_a = views.schedule_calendar_month(rows, cfg, year=2099, month=6, account="a", now=_NOW)
+    assert hues["a"] == views_common.account_color_hue("a")
+    cal_a = views_schedule.schedule_calendar_month(rows, cfg, year=2099, month=6, account="a", now=_NOW)
     chips_a = [c for w in cal_a.weeks for d in w for c in d.chips if d.in_month]
     assert len(chips_a) == 1 and chips_a[0].account == "a"
 
@@ -81,14 +83,14 @@ def test_schedule_calendar_month_reports_offscreen_chips(tmp_path):
                           platform=Platform.instagram, caption="later", state=PostState.queued,
                           scheduled_time=_z(datetime(2099, 8, 2, 9, 0, tzinfo=timezone.utc)),
                           public_url="https://www.instagram.com/p/clip_1/"))
-    rows = views.schedule_rows(Ledger.load(cfg), cfg, now=_NOW)
-    empty = views.schedule_calendar_month(rows, cfg, year=2099, month=6, now=_NOW)
+    rows = views_schedule.schedule_rows(Ledger.load(cfg), cfg, now=_NOW)
+    empty = views_schedule.schedule_calendar_month(rows, cfg, year=2099, month=6, now=_NOW)
     assert not [c for w in empty.weeks for d in w for c in d.chips]     # June really does place nothing
     assert (empty.shown, empty.offscreen) == (0, 2)
     assert empty.offscreen_ym == "2099-07"                              # the EARLIEST offscreen month, not the last
-    inm = views.schedule_calendar_month(rows, cfg, year=2099, month=7, now=_NOW)
+    inm = views_schedule.schedule_calendar_month(rows, cfg, year=2099, month=7, now=_NOW)
     assert (inm.shown, inm.offscreen, inm.offscreen_ym) == (1, 1, "2099-08")   # July shows one, August still pending
-    full = views.schedule_calendar_month(rows, cfg, year=2099, month=8, now=_NOW)
+    full = views_schedule.schedule_calendar_month(rows, cfg, year=2099, month=8, now=_NOW)
     assert (full.shown, full.offscreen, full.offscreen_ym) == (1, 1, "2099-07")
 
 def test_schedule_empty_month_names_where_the_posts_are(tmp_path):
@@ -122,8 +124,8 @@ def test_schedule_bucket_split_by_source(tmp_path):
                           platform=Platform.instagram, caption="src2", state=PostState.queued,
                           scheduled_time=None, public_url="https://www.instagram.com/p/clip_2/"))
     led = Ledger.load(cfg)
-    rows = views.schedule_rows(led, cfg, now=_NOW, account="a")
-    bucket = views.schedule_bucket_split(led, rows)
+    rows = views_schedule.schedule_rows(led, cfg, now=_NOW, account="a")
+    bucket = views_schedule.schedule_bucket_split(led, rows)
     assert "timed" in bucket and "untimed" in bucket
     assert "src_1" in bucket["timed"] and len(bucket["timed"]["src_1"]) == 1
     assert bucket["timed"]["src_1"][0].post_id == "timed"
@@ -162,11 +164,11 @@ def test_randomize_account_schedule_seeded_window_gap_source(tmp_path):
         led.add_post(Post(id="p3", parent_id="clip_2", account="a", account_id="ig_integ_1",
                           platform=Platform.instagram, caption="src2", state=PostState.queued,
                           scheduled_time=_z(_NOW + timedelta(days=30)), public_url="https://www.instagram.com/p/clip_2/"))
-    r1 = actions.randomize_account_schedule(cfg, "a", seed=42, now=_NOW)
+    r1 = actions_schedule.randomize_account_schedule(cfg, "a", seed=42, now=_NOW)
     assert r1.ok and r1.detail["rescheduled"] == 3
     led1 = Ledger.load(cfg)
     times1 = sorted(parse_iso(led1.posts[pid].scheduled_time) for pid in ("p1", "p2", "p3"))
-    assert actions.randomize_account_schedule(cfg, "a", seed=42, now=_NOW).ok
+    assert actions_schedule.randomize_account_schedule(cfg, "a", seed=42, now=_NOW).ok
     led2 = Ledger.load(cfg)
     times2 = sorted(parse_iso(led2.posts[pid].scheduled_time) for pid in ("p1", "p2", "p3"))
     assert times1 == times2
@@ -177,7 +179,7 @@ def test_randomize_account_schedule_seeded_window_gap_source(tmp_path):
     for i in range(1, len(times1)):
         gap = (times1[i] - times1[i - 1]).total_seconds()
         assert gap >= 30 * 60
-    r_src = actions.randomize_account_schedule(cfg, "a", seed=99, source_id="src_1", now=_NOW)
+    r_src = actions_schedule.randomize_account_schedule(cfg, "a", seed=99, source_id="src_1", now=_NOW)
     assert r_src.ok and r_src.detail["rescheduled"] == 2
 
 
@@ -187,7 +189,7 @@ def test_randomize_account_schedule_failure_returns_result(tmp_path, monkeypatch
     def boom(*_a, **_k):
         raise RuntimeError("disk")
     monkeypatch.setattr("fanops.studio.actions_schedule.Ledger.transaction", boom)
-    res = actions.randomize_account_schedule(cfg, "a", seed=1, now=_NOW)
+    res = actions_schedule.randomize_account_schedule(cfg, "a", seed=1, now=_NOW)
     assert res.ok is False and "randomize failed" in (res.error or "")
 
 
@@ -196,7 +198,7 @@ def test_reschedule_post_rejects_past_time(tmp_path):
     cfg = Config(root=tmp_path)
     _seed(cfg, pid="p1")
     past = _z(_NOW - timedelta(hours=1))
-    r = actions.reschedule_post(cfg, post_id="p1", new_time=past, now=_NOW)
+    r = actions_schedule.reschedule_post(cfg, post_id="p1", new_time=past, now=_NOW)
     assert not r.ok and "future" in (r.error or "").lower()
     r2 = _client(cfg).post("/schedule/move/p1", data={"new_time": "2020-01-01T12:00"})
     assert r2.status_code == 200

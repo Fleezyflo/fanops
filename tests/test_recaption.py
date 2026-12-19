@@ -13,7 +13,7 @@ from fanops.models import (CaptionItem, CaptionSet, Clip, ClipState, Moment, Mom
                            Platform, Post, PostState, Source)
 from fanops.caption_compose import posted_text_for
 from fanops.recaption import _journal_path, run_recaption
-from fanops.source_tags import source_tag_locks_path
+from fanops.source_tags_sidecar import source_tag_locks_path
 from fanops.timeutil import iso_z
 
 NOW = datetime(2026, 7, 25, 12, 0, tzinfo=timezone.utc)

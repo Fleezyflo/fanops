@@ -4,7 +4,7 @@ from pathlib import Path
 from fanops.config import Config
 from fanops import persona_levers as pl
 from fanops import moments
-from fanops.personas import baked_personas
+from fanops.persona_store import baked_personas
 
 _ROOT = Path(__file__).resolve().parents[1]
 _LEVERS_PATH = _ROOT / "docs" / "LEVERS.md"

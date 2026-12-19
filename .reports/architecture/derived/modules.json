@@ -138,7 +138,6 @@
     "fanops.secret_provider",
     "fanops.settings",
     "fanops.signals",
-    "fanops.source_tags",
     "fanops.source_tags_scrape",
     "fanops.source_tags_shortlist",
     "fanops.source_tags_sidecar",
@@ -183,7 +182,6 @@
     "fanops.studio.views_library",
     "fanops.studio.views_live",
     "fanops.studio.views_posted",
-    "fanops.studio.views_results",
     "fanops.studio.views_review",
     "fanops.studio.views_run",
     "fanops.studio.views_schedule",
@@ -345,7 +343,6 @@
     "fanops.secret_provider": "S02_configuration",
     "fanops.settings": "S02_configuration",
     "fanops.signals": "S06_media_analysis",
-    "fanops.source_tags": "S10_caption_hashtag",
     "fanops.source_tags_scrape": "S10_caption_hashtag",
     "fanops.source_tags_shortlist": "S10_caption_hashtag",
     "fanops.source_tags_sidecar": "S10_caption_hashtag",
@@ -390,7 +387,6 @@
     "fanops.studio.views_library": "S16_studio",
     "fanops.studio.views_live": "S16_studio",
     "fanops.studio.views_posted": "S16_studio",
-    "fanops.studio.views_results": "S16_studio",
     "fanops.studio.views_review": "S16_studio",
     "fanops.studio.views_run": "S16_studio",
     "fanops.studio.views_schedule": "S16_studio",
@@ -413,9 +409,9 @@
     "fanops.window_math": "S09_render"
   },
   "totals": {
-    "assigned": 198,
+    "assigned": 196,
     "ghosts": 0,
-    "modules": 198,
+    "modules": 196,
     "unassigned": 0
   },
   "unassigned_modules": []

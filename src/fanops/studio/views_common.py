@@ -330,7 +330,7 @@ def postiz_health_for_banner(cfg: Config, *, now: "float | None" = None) -> dict
             return {"show": False, "danger": False, "status": status, "hint": ""}
         postiz_due = 0
         try:
-            from fanops.studio.views_results import due_publish_plan
+            from fanops.studio.views_schedule import due_publish_plan
             postiz_due = due_publish_plan(cfg).postiz_due
         except Exception as e:
             _log.warning("due_publish_plan failed in banner read (treat as idle): %s", e)

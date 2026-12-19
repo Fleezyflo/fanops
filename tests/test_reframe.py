@@ -9,6 +9,8 @@ import json
 import pytest
 
 from fanops import clip as clipmod
+from fanops import render_fingerprint
+from fanops import window_math
 from fanops import framing
 from fanops import reframe
 from fanops.config import Config
@@ -70,13 +72,13 @@ def _corpus(tmp_path, monkeypatch, *, hook=None, framing_pin=None, segments=None
         dur = src.duration or 0.0
         hi = dur if dur > 0 else float("inf")
         cs, ce = clipmod.fit_window(m.start, m.end, dur, lo=0.0, hi=hi)
-        cs, ce = clipmod.snap_window(cs, ce, clipmod._trusted_transcript(src), duration=src.duration)
+        cs, ce = window_math.snap_window(cs, ce, window_math._trusted_transcript(src), duration=src.duration)
         ass, _ = clipmod._build_ass_text(led, cfg, "mom_1", cid, Fmt.r9x16, clip_start=cs, clip_end=ce)
-        p = clipmod._render_fingerprint_payload(src.source_path, cs, ce, Fmt.r9x16.value, 1920, 1080,
+        p = render_fingerprint._render_fingerprint_payload(src.source_path, cs, ce, Fmt.r9x16.value, 1920, 1080,
                                                 ass or "", top_bias=clipmod._moment_top_bias(m, cfg),
                                                 focus=None, track=None, content_type=None)   # CENTERED
         (cfg.clips / f"{cid}.render.json").write_text(
-            json.dumps({"fp": clipmod.fingerprint_of_payload(p)}))
+            json.dumps({"fp": render_fingerprint.fingerprint_of_payload(p)}))
     return ReframePaths.build(prod, tmp_path / "scratch"), cid
 
 
@@ -210,8 +212,8 @@ def test_candidate_dedup_is_on_canonical_BYTES_not_dict_equality(tmp_path, monke
     a = {"cs": 0.0, "ce": 5.0}
     b = {"cs": -0.0, "ce": 5.0}
     assert a == b                                              # dict-equal ...
-    assert clipmod.fingerprint_payload_bytes(a) != clipmod.fingerprint_payload_bytes(b)   # ... byte-distinct
-    assert clipmod.fingerprint_of_payload(a) != clipmod.fingerprint_of_payload(b)
+    assert render_fingerprint.fingerprint_payload_bytes(a) != render_fingerprint.fingerprint_payload_bytes(b)   # ... byte-distinct
+    assert render_fingerprint.fingerprint_of_payload(a) != render_fingerprint.fingerprint_of_payload(b)
 
 
 def test_provenance_labels_are_a_SET_never_one_fabricated_label(tmp_path, monkeypatch):
@@ -383,7 +385,7 @@ def test_attribution_stamps_everything_that_could_change_a_fingerprint(tmp_path,
               "vstart_cache_v", "detect_cache_v", "sidecar_v", "smart_framing", "aware_reframe",
               "visual_start", "burn_subs", "clip_profile", "fingerprint_last_changed_commit"):
         assert k in a, f"attribution is missing {k}"
-    assert a["reframe_geom_v"] == clipmod._REFRAME_GEOM_V
+    assert a["reframe_geom_v"] == render_fingerprint._REFRAME_GEOM_V
 
 
 # ── RC-10 (S09): cmd_reframe must not leak the /tmp scratch it mints for a dry-run ────────────────

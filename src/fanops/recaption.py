@@ -94,7 +94,7 @@ def _sync_posts(led: Ledger, cfg: Config, clip, post_ids: list[str], now: dateti
     Same key contract as crosspost (`account/platform`, legacy `@`-prefixed fallback). Queued posts
     inside the imminent window are SKIPPED (shipping — same fail-safe as the Studio edit guard).
     Returns (synced, skipped_imminent). Post states are never touched."""
-    from fanops.studio.views import _imminent            # Flask-free read-model (cli.cmd_publish_queue precedent)
+    from fanops.studio.views_common import _imminent            # Flask-free read-model (cli.cmd_publish_queue precedent)
     synced = skipped = 0
     for pid in post_ids:
         p = led.posts.get(pid)

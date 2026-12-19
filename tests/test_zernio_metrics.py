@@ -14,11 +14,16 @@ from fanops.ledger import Ledger
 from fanops.models import Post, PostState, Platform
 from fanops.timeutil import iso_z
 from fanops.accounts import add_account, set_backend
-from fanops.post.metrics import (ZernioMetricsClient, ZernioStatusClient,
-                                  _map_zernio_analytics, _zernio_analytics_payload, _ZERNIO_STATE_MAP)
+from fanops.post.metrics.zernio_read import (
+    ZernioMetricsClient,
+    ZernioStatusClient,
+    _map_zernio_analytics,
+    _zernio_analytics_payload,
+    _ZERNIO_STATE_MAP,
+)
 from fanops.track import _default_list_posts, pull_metrics
-from fanops.reconcile import (_capture_publish_fields, _default_get_status, _tiktok_url_confirmed,
-                              reconcile_posts)
+from fanops.reconcile import _capture_publish_fields, _tiktok_url_confirmed, reconcile_posts
+from fanops.reconcile_mirror import _default_get_status
 
 _PUB = datetime(2026, 1, 1, 0, 0, 0, tzinfo=timezone.utc)
 
@@ -77,7 +82,7 @@ def test_map_analytics_non_container_is_empty():
 # ---------------------------------------------------------------- ZernioMetricsClient ----
 def test_metrics_client_fetches_per_post_rows(tmp_path, monkeypatch, mocker):
     _zenv(monkeypatch); cfg = Config(root=tmp_path)
-    spy = mocker.patch("fanops.post.metrics.requests.get",
+    spy = mocker.patch("requests.get",
                        return_value=_R(200, {"likes": 3, "saves": 30}))
     rows = ZernioMetricsClient(cfg, submission_ids=["zid"]).list_posts("30d")
     assert spy.call_args[0][0].endswith("/analytics") and spy.call_args[1]["params"]["postId"] == "zid"                # per-post analytics endpoint
@@ -85,13 +90,13 @@ def test_metrics_client_fetches_per_post_rows(tmp_path, monkeypatch, mocker):
 
 def test_metrics_client_no_ids_no_network(tmp_path, monkeypatch, mocker):
     _zenv(monkeypatch); cfg = Config(root=tmp_path)
-    spy = mocker.patch("fanops.post.metrics.requests.get")
+    spy = mocker.patch("requests.get")
     assert ZernioMetricsClient(cfg, submission_ids=None).list_posts("30d") == []
     spy.assert_not_called()                                            # None -> [] (no crash for cmd_track/cutover callers)
 
 def test_metrics_client_401_raises_autherror_halts(tmp_path, monkeypatch, mocker):
     _zenv(monkeypatch); cfg = Config(root=tmp_path)
-    mocker.patch("fanops.post.metrics.requests.get", return_value=_R(401, {"error": "sk_leak?"}))
+    mocker.patch("requests.get", return_value=_R(401, {"error": "sk_leak?"}))
     with pytest.raises(ZernioAuthError) as ei:
         ZernioMetricsClient(cfg, submission_ids=["zid"]).list_posts("30d")
     assert "sk_test" not in str(ei.value) and "sk_leak" not in str(ei.value)   # body + key WITHHELD
@@ -104,7 +109,7 @@ def test_metrics_client_per_post_failure_is_skipped_not_emitted_as_empty(tmp_pat
     def by_id(url, **kw):
         sid = (kw.get("params") or {}).get("postId", "")
         return _R(503, "down") if sid == "bad" else _R(200, {"saves": 2})
-    mocker.patch("fanops.post.metrics.requests.get", side_effect=by_id)
+    mocker.patch("requests.get", side_effect=by_id)
     rows = ZernioMetricsClient(cfg, submission_ids=["bad", "ok"]).list_posts("30d")
     assert [r["postSubmissionId"] for r in rows] == ["ok"]             # bad SKIPPED, no empty row, no raise
     assert rows[0]["metrics"] == {"saves": 2.0}                        # the healthy post still measured
@@ -119,34 +124,34 @@ def test_metrics_client_missing_key_raises_at_construction(tmp_path, monkeypatch
 def test_status_published_returns_permalink(tmp_path, monkeypatch, mocker):
     _zenv(monkeypatch); cfg = Config(root=tmp_path)
     url = "https://www.tiktok.com/@mark/video/7300000000000000000"
-    spy = mocker.patch("fanops.post.metrics.requests.get",
+    spy = mocker.patch("requests.get",
                        return_value=_R(200, {"status": "published", "permalink": url}))
     assert ZernioStatusClient(cfg).get_status("zid") == {"status": "published", "publicUrl": url}
     assert "posts/zid" in spy.call_args[0][0]
 
 def test_status_failed(tmp_path, monkeypatch, mocker):
     _zenv(monkeypatch); cfg = Config(root=tmp_path)
-    mocker.patch("fanops.post.metrics.requests.get", return_value=_R(200, {"status": "error"}))
+    mocker.patch("requests.get", return_value=_R(200, {"status": "error"}))
     assert ZernioStatusClient(cfg).get_status("zid") == {"status": "failed"}
 
 def test_status_failed_reads_platform_error_message(tmp_path, monkeypatch, mocker):
     _zenv(monkeypatch); cfg = Config(root=tmp_path)
     msg = "TikTok direct posting is at capacity right now."
     body = {"post": {"platforms": [{"status": "failed", "errorMessage": msg}]}}
-    mocker.patch("fanops.post.metrics.requests.get", return_value=_R(200, body))
+    mocker.patch("requests.get", return_value=_R(200, body))
     assert ZernioStatusClient(cfg).get_status("zid")["errorMessage"] == msg
 
 def test_status_unknown_state_parks_never_failed(tmp_path, monkeypatch, mocker):
     # processing/queued/anything-unrecognized -> 'scheduled' (parked) — NEVER guessed failed (a failed is
     # re-queueable -> the double-post hazard for a possibly-live post).
     _zenv(monkeypatch); cfg = Config(root=tmp_path)
-    mocker.patch("fanops.post.metrics.requests.get", return_value=_R(200, {"status": "processing"}))
+    mocker.patch("requests.get", return_value=_R(200, {"status": "processing"}))
     assert ZernioStatusClient(cfg).get_status("zid") == {"status": "scheduled"}
 
 def test_status_permalink_from_nested_and_aliases(tmp_path, monkeypatch, mocker):
     _zenv(monkeypatch); cfg = Config(root=tmp_path)
     body = {"post": {"state": "posted", "postUrl": "https://www.tiktok.com/@x/video/1"}}
-    mocker.patch("fanops.post.metrics.requests.get", return_value=_R(200, body))
+    mocker.patch("requests.get", return_value=_R(200, body))
     assert ZernioStatusClient(cfg).get_status("zid") == {"status": "published", "publicUrl": "https://www.tiktok.com/@x/video/1"}
 
 def test_status_permalink_from_platforms_array(tmp_path, monkeypatch, mocker):
@@ -154,12 +159,12 @@ def test_status_permalink_from_platforms_array(tmp_path, monkeypatch, mocker):
     _zenv(monkeypatch); cfg = Config(root=tmp_path)
     url = "https://www.tiktok.com/@hrmnyco/video/7656936928327027969"
     body = {"post": {"platforms": [{"status": "published", "platformPostUrl": url}]}}
-    mocker.patch("fanops.post.metrics.requests.get", return_value=_R(200, body))
+    mocker.patch("requests.get", return_value=_R(200, body))
     assert ZernioStatusClient(cfg).get_status("zid") == {"status": "published", "publicUrl": url}
 
 def test_status_401_raises_autherror(tmp_path, monkeypatch, mocker):
     _zenv(monkeypatch); cfg = Config(root=tmp_path)
-    mocker.patch("fanops.post.metrics.requests.get", return_value=_R(401, {"k": "sk_secret"}))
+    mocker.patch("requests.get", return_value=_R(401, {"k": "sk_secret"}))
     with pytest.raises(ZernioAuthError) as ei:
         ZernioStatusClient(cfg).get_status("zid")
     assert "sk_secret" not in str(ei.value)
@@ -188,7 +193,7 @@ def test_default_get_status_global_zernio_binds_zernio_client(tmp_path, monkeypa
 def test_metrics_client_uses_analytics_query_postid(tmp_path, monkeypatch, mocker):
     # Live Zernio contract (docs.zernio.com 2026-06): GET /v1/analytics?postId= — NOT /analytics/posts/{id}.
     _zenv(monkeypatch); cfg = Config(root=tmp_path)
-    spy = mocker.patch("fanops.post.metrics.requests.get",
+    spy = mocker.patch("requests.get",
                        return_value=_R(200, {"analytics": {"likes": 5, "saves": 2}}))
     rows = ZernioMetricsClient(cfg, submission_ids=["zid123"]).list_posts("30d")
     assert rows[0]["metrics"] == {"likes": 5.0, "saves": 2.0}
@@ -201,7 +206,7 @@ def test_metrics_client_uses_analytics_query_postid(tmp_path, monkeypatch, mocke
 def test_metrics_client_platform_analytics_shape(tmp_path, monkeypatch, mocker):
     _zenv(monkeypatch); cfg = Config(root=tmp_path)
     body = {"platformAnalytics": [{"platform": "tiktok", "analytics": {"likes": 9, "views": 1000, "saves": 3}}]}
-    mocker.patch("fanops.post.metrics.requests.get", return_value=_R(200, body))
+    mocker.patch("requests.get", return_value=_R(200, body))
     rows = ZernioMetricsClient(cfg, submission_ids=["zid"]).list_posts("30d")
     assert rows[0]["metrics"] == {"likes": 9.0, "views": 1000.0, "saves": 3.0}
 
@@ -226,7 +231,7 @@ def test_metrics_client_flat_platform_analytics_row(tmp_path, monkeypatch, mocke
     _zenv(monkeypatch); cfg = Config(root=tmp_path)
     body = {"analytics": {"likes": 0, "views": 0},
             "platformAnalytics": [{"platform": "tiktok", "likes": 42, "views": 8000, "shares": 3}]}
-    mocker.patch("fanops.post.metrics.requests.get", return_value=_R(200, body))
+    mocker.patch("requests.get", return_value=_R(200, body))
     rows = ZernioMetricsClient(cfg, submission_ids=["zid"]).list_posts("30d")
     assert rows == [{"postSubmissionId": "zid", "metrics": {"likes": 42.0, "views": 8000.0, "shares": 3.0},
                      "_raw_labels": ["platform", "likes", "views", "shares"]}]
@@ -234,7 +239,7 @@ def test_metrics_client_flat_platform_analytics_row(tmp_path, monkeypatch, mocke
 
 def test_metrics_client_202_sync_pending_skipped(tmp_path, monkeypatch, mocker):
     _zenv(monkeypatch); cfg = Config(root=tmp_path)
-    mocker.patch("fanops.post.metrics.requests.get", return_value=_R(202, {"message": "sync pending"}))
+    mocker.patch("requests.get", return_value=_R(202, {"message": "sync pending"}))
     assert ZernioMetricsClient(cfg, submission_ids=["zid"]).list_posts("30d") == []
 
 # ---------------------------------------------------------------- per-post (mixed) dispatch ----
@@ -263,7 +268,7 @@ def test_default_list_posts_mixed_routes_each_post_to_its_backend(tmp_path, monk
                 {"label": "Saves", "data": [{"total": "9", "date": "2026-06-12"}]},
             ])
         return _R(200, [])
-    mocker.patch("fanops.post.metrics.requests.get", side_effect=by_url)
+    mocker.patch("requests.get", side_effect=by_url)
     rows = _default_list_posts(cfg, posts=list(led.posts.values()))("30d")
     by_sub = {r["postSubmissionId"]: r["metrics"] for r in rows}
     assert by_sub["zsid"] == {"saves": 40.0}                               # zernio post measured via Zernio
@@ -280,7 +285,7 @@ def test_pull_metrics_mixed_backends_analyzes_both(tmp_path, monkeypatch, mocker
         if "postiz" in url or "analytics" in url:
             return _R(200, [{"label": "Saves", "data": [{"total": "20", "date": "2026-06-12"}]}])
         return _R(200, [])
-    mocker.patch("fanops.post.metrics.requests.get", side_effect=by_url)
+    mocker.patch("requests.get", side_effect=by_url)
     led = pull_metrics(led, cfg)
     assert led.posts["tt"].state is PostState.analyzed and led.posts["tt"].metrics["saves"] == 50.0
     assert led.posts["ig"].state is PostState.analyzed and led.posts["ig"].metrics["saves"] == 20.0
@@ -307,7 +312,7 @@ def test_default_get_status_mixed_routes_each_sid(tmp_path, monkeypatch, mocker)
                                                                     "platformPostUrl": tt_url,
                                                                     "accountId": {"_id": "z1", "username": "tt"}}]}})
         raise AssertionError(f"Postiz list must not be hit from the per-post poller: {url}")
-    mocker.patch("fanops.post.metrics.requests.get", side_effect=by_url)
+    mocker.patch("requests.get", side_effect=by_url)
     mirror = {"psid": {"status": "published", "publicUrl": ig_url, "postiz_state": "PUBLISHED"}}
     led = reconcile_posts(led, cfg, mirror=mirror)   # TT via _default_get_status; IG via mirror
     assert led.posts["tt"].state is PostState.published and led.posts["tt"].public_url == tt_url
@@ -321,7 +326,7 @@ def test_default_list_posts_corrupt_accounts_degrades_to_global(tmp_path, monkey
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text("{ this is not json")
     led = Ledger.load(cfg); led.add_post(_published("tt", "zsid"))
-    mocker.patch("fanops.post.metrics.requests.get", return_value=_R(200, {"saves": 1}))
+    mocker.patch("requests.get", return_value=_R(200, {"saves": 1}))
     rows = _default_list_posts(cfg, posts=list(led.posts.values()))("30d")   # global=zernio -> all routed to zernio
     assert rows == [{"postSubmissionId": "zsid", "metrics": {"saves": 1.0}, "_raw_labels": ["saves"]}]
 
@@ -331,8 +336,11 @@ def test_default_list_posts_corrupt_accounts_degrades_to_global(tmp_path, monkey
 # verify_tiktok_permalink is the bool gate (`not` the verdict). A matching oEmbed author still accepts.
 # A 200 with no author is oembed_no_author and the bool stays False; tiktok_permalink_verdict is what
 # reconcile will call once it can pass the analytics row. The getter is injected — tests never hit the network.
-from fanops.post.metrics import (verify_tiktok_permalink, zernio_permalink_from_analytics,
-                                  zernio_reported_tiktok_username)
+from fanops.post.metrics.zernio_read import (
+    verify_tiktok_permalink,
+    zernio_permalink_from_analytics,
+    zernio_reported_tiktok_username,
+)
 from fanops.post.metrics.zernio_read import tiktok_permalink_verdict
 
 
@@ -471,7 +479,7 @@ def test_status_published_surfaces_reported_username(tmp_path, monkeypatch, mock
     # REST-gate verifies against it WITHOUT a second fetch). Additive: only present when derivable.
     _zenv(monkeypatch); cfg = Config(root=tmp_path)
     body = {"post": {"platforms": [_LIVE_ZERNIO_TIKTOK_ROW]}}
-    mocker.patch("fanops.post.metrics.requests.get", return_value=_R(200, body))
+    mocker.patch("requests.get", return_value=_R(200, body))
     out = ZernioStatusClient(cfg).get_status("zid")
     assert out["status"] == "published"
     assert out["publicUrl"] == "https://www.tiktok.com/@wahed_bared/video/7658622855357173009"
@@ -634,7 +642,7 @@ def test_status_lists_each_tiktok_row_without_dropping_callers(tmp_path, monkeyp
              "platformPostUrl": "https://www.tiktok.com/@someone_else/video/42"}
     ig = {"platform": "instagram", "accountId": {"_id": "IG", "username": "ig"}, "status": "published"}
     body = {"post": {"platforms": [row, ig, other]}}
-    mocker.patch("fanops.post.metrics.requests.get", return_value=_R(200, body))
+    mocker.patch("requests.get", return_value=_R(200, body))
     out = ZernioStatusClient(cfg).get_status("zid")
     assert out["status"] == "published"
     assert out["publicUrl"] == row["platformPostUrl"]
@@ -662,7 +670,7 @@ def test_reconcile_tiktok_rests_when_oembed_author_equals_zernio_reported_userna
         if "oembed" in u:                                          # the REST-gate live verify
             return _OE(200, {"author_unique_id": "wahed_bared", "author_url": "https://www.tiktok.com/@wahed_bared"})
         return _R(200, status_body)                               # the GET /posts/{id} status body (carries the username)
-    mocker.patch("fanops.post.metrics.requests.get", side_effect=by_url)
+    mocker.patch("requests.get", side_effect=by_url)
     led = reconcile_posts(led, cfg)                               # real per-post dispatch (no injected get_status)
     p = led.posts["tt"]
     assert p.state is PostState.published and p.public_url == url  # oEmbed author == Zernio-reported username -> rests
@@ -680,7 +688,7 @@ def test_reconcile_tiktok_parks_when_oembed_author_mismatches_zernio_reported(tm
     def by_url(u, **kw):
         if "oembed" in u: return _OE(200, {"author_unique_id": "wahed_bared"})
         return _R(200, {"post": {"platforms": [mismatched_row]}})
-    mocker.patch("fanops.post.metrics.requests.get", side_effect=by_url)
+    mocker.patch("requests.get", side_effect=by_url)
     led = reconcile_posts(led, cfg)
     p = led.posts["tt"]
     assert p.state is PostState.needs_reconcile                   # oEmbed author != Zernio-reported username -> parked
@@ -701,7 +709,7 @@ def test_reconcile_tiktok_parks_when_zernio_reports_no_username(tmp_path, monkey
     def by_url(u, **kw):
         if "oembed" in u: return _OE(200, {"author_unique_id": "wahed_bared"})
         return _R(200, {"post": {"platforms": [row_no_user, decoy]}})
-    mocker.patch("fanops.post.metrics.requests.get", side_effect=by_url)
+    mocker.patch("requests.get", side_effect=by_url)
     led = reconcile_posts(led, cfg)
     p = led.posts["tt"]
     assert p.state is PostState.needs_reconcile                   # no reported username -> fail-closed -> parked
@@ -724,7 +732,7 @@ def test_reconcile_tiktok_rests_only_when_oembed_author_matches(tmp_path, monkey
     _tt_post(led, "tt", "zreal_1", account="mark")
     url = "https://www.tiktok.com/@mark/video/7"
     def oembed_get(u, **kw): return _OE(200, {"author_unique_id": "mark", "author_url": "https://www.tiktok.com/@mark"})
-    mocker.patch("fanops.post.metrics.requests.get", side_effect=oembed_get)   # the oEmbed verify getter
+    mocker.patch("requests.get", side_effect=oembed_get)   # the oEmbed verify getter
     led = reconcile_posts(led, cfg, get_status=lambda sid: {"status": "published", "publicUrl": url, "tiktokUsername": "mark"})
     p = led.posts["tt"]
     assert p.state is PostState.published and p.public_url == url   # live-verified -> rests
@@ -738,7 +746,7 @@ def test_reconcile_tiktok_stays_parked_when_oembed_author_mismatch(tmp_path, mon
     _tt_post(led, "tt", "zreal_1", account="mark")
     url = "https://www.tiktok.com/@intruder/video/7"
     def oembed_get(u, **kw): return _OE(200, {"author_unique_id": "intruder"})
-    mocker.patch("fanops.post.metrics.requests.get", side_effect=oembed_get)
+    mocker.patch("requests.get", side_effect=oembed_get)
     led = reconcile_posts(led, cfg, get_status=lambda sid: {"status": "published", "publicUrl": url, "tiktokUsername": "mark"})
     p = led.posts["tt"]
     assert p.state is PostState.needs_reconcile                    # author mismatch -> parked, not rested
@@ -792,7 +800,7 @@ def test_tiktok_analytics_fallback_unparks_after_oembed_verify(tmp_path, monkeyp
         if "oembed" in u:
             return _OE(200, {"author_unique_id": "mark", "author_url": "https://www.tiktok.com/@mark"})
         raise AssertionError(f"unexpected GET {u}")
-    mocker.patch("fanops.post.metrics.requests.get", side_effect=by_url)
+    mocker.patch("requests.get", side_effect=by_url)
     # status endpoint (the get_status seam) reports published-with-no-url — the R1 park would fire, but the
     # analytics fallback back-fills a verified url + username so the post reaches a REAL terminal state.
     led = reconcile_posts(led, cfg, get_status=lambda sid: {"status": "published", "publicUrl": None})
@@ -809,7 +817,7 @@ def test_tiktok_analytics_fallback_still_parks_when_unverifiable(tmp_path, monke
         if u.endswith("/analytics"):
             return _OE(200, {"platformAnalytics": [{"platform": "tiktok", "playCount": 9000}]})   # no url
         raise AssertionError(f"unexpected GET {u}")                # oEmbed never reached (no url to verify)
-    mocker.patch("fanops.post.metrics.requests.get", side_effect=by_url)
+    mocker.patch("requests.get", side_effect=by_url)
     led = reconcile_posts(led, cfg, get_status=lambda sid: {"status": "published", "publicUrl": None})
     p = led.posts["tt"]
     assert p.state is PostState.needs_reconcile                    # no verifiable url anywhere -> parked
@@ -901,7 +909,7 @@ def test_reconcile_parks_missing_author_and_rests_when_analytics_proves(tmp_path
         if "oembed" in u:
             return _OE(200, _NO_AUTHOR)
         return _OE(200, {"post": {"platforms": [{"platform": "tiktok", "platformPostId": _VID}]}})
-    mocker.patch("fanops.post.metrics.requests.get", side_effect=parked_get)
+    mocker.patch("requests.get", side_effect=parked_get)
     led = reconcile_posts(led, cfg, get_status=lambda sid: status)
     p = led.posts["tt"]
     assert p.state is PostState.needs_reconcile
@@ -918,7 +926,7 @@ def test_reconcile_parks_missing_author_and_rests_when_analytics_proves(tmp_path
             return _OE(200, _NO_AUTHOR)
         assert (kw.get("params") or {}).get("postId") == "zreal_1"
         return _OE(200, _analytics_row(account="z1", username="backlikeineveeft"))
-    mocker.patch("fanops.post.metrics.requests.get", side_effect=proven_get)
+    mocker.patch("requests.get", side_effect=proven_get)
     led2 = reconcile_posts(led2, cfg, get_status=lambda sid: status)
     assert led2.posts["tt"].state is PostState.published
     assert led2.posts["tt"].public_url == url

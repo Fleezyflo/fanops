@@ -30,7 +30,6 @@ from fanops.llm_errors import (
     LlmAuthError,
     LlmCallHeldError,
     LlmContextLimitError,
-    LlmFramesUnreadError,  # noqa: F401 — re-export; test_responder imports from here
     LlmRateLimitError,
     LlmSchemaError,
     LlmTimeoutError,
@@ -39,7 +38,6 @@ from fanops.llm_errors import (
     _is_toolchain_error,
 )
 from fanops.llm_json import _extract_json_object
-from fanops.llm_json import _json_candidates  # noqa: F401 — re-export for test_llm
 from fanops.log import get_logger
 from fanops.timeutil import iso_z, parse_iso
 

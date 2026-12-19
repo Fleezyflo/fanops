@@ -58,6 +58,12 @@ captured.
   `cmd_status` / `cmd_up` / `/healthz` must not call the constructor; Studio may not import
   `doctor_report`; `ok`+`warn` check dicts without `severity` cannot grow. Operator contract:
   [docs/MACHINE_HEALTH.md](MACHINE_HEALTH.md).
+- **`tests/test_no_reexports.py`** — one owner per symbol: no module in `src/fanops` re-exports a name it
+  imports, so every import and every patch names the module that defines the symbol. Refuses a
+  `noqa: F401` anywhere in `src/fanops`, a module-level alias of an imported name (`_x = imported_name`,
+  or `x = fanops_module.attr`), and an `__all__` that lists an imported name. Negative controls inject one
+  re-export into a temp copy of `src/fanops`, and each shape into a fixture package, and assert the
+  finder fires. Removal condition: permanent by policy.
 
 ## Deployed-state probes — the plane no static check can reach
 `python -m tools.ci deployed [--require-live]`, in the `reconcile` job (weekly + `workflow_dispatch`).

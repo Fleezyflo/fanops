@@ -12,9 +12,12 @@ from argparse import Namespace
 from pathlib import Path
 
 from fanops import clip as clipmod
+from fanops import render_fingerprint
+from fanops import window_math
 from fanops import framing
 from fanops import overlay
 from fanops import overlay_reburn as ob
+from fanops import apply_common
 from fanops import reframe
 from fanops.config import Config
 from fanops.ids import child_id
@@ -74,9 +77,9 @@ def _stamp(cfg, led, cid, *, ass=_OLD_ASS):
     dur = src.duration or 0.0
     hi = dur if dur > 0 else float("inf")
     cs, ce = clipmod.fit_window(m.start, m.end, dur, lo=0.0, hi=hi)
-    cs, ce = clipmod.snap_window(cs, ce, clipmod._trusted_transcript(src), duration=src.duration)
+    cs, ce = window_math.snap_window(cs, ce, window_math._trusted_transcript(src), duration=src.duration)
     tb = clipmod._moment_top_bias(m, cfg)
-    p = clipmod._render_fingerprint_payload(
+    p = render_fingerprint._render_fingerprint_payload(
         src.source_path, cs, ce, Fmt.r9x16.value, 1920, 1080, ass,
         top_bias=tb, focus=None, track=None, content_type=None)
     (cfg.clips / f"{cid}.render.json").write_text(json.dumps({"fp": fingerprint_of_payload(p)}))
@@ -263,7 +266,7 @@ def test_backup_rollback_restores_ass(tmp_path, monkeypatch, mocker):
     assert out["status"] == "MIGRATED"
     assert Path(row["ass_path"]).read_text() == ass_new
     assert (dirs.backups / f"{cid}.ass").read_text() == before_ass
-    rb = ob.rollback_clip(dirs, row)
+    rb = apply_common.rollback_clip(dirs, row)
     assert rb["status"] == "ROLLED_BACK"
     assert Path(row["ass_path"]).read_text() == before_ass
     assert Path(row["media_path"]).read_bytes() == b"OLD-PIXELS"

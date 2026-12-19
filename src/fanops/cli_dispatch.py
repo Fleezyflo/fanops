@@ -45,10 +45,10 @@ def dispatch(args, cfg: Config) -> int:
         return 2
     if args.cmd == "hashtags":
         if args.hashtags_cmd == "refresh":
-            from fanops.fanops_hashtags import cmd_hashtags_refresh   # lazy: keeps it off the hot path
+            from fanops.hashtag_refresh import cmd_hashtags_refresh   # lazy: keeps it off the hot path
             return cmd_hashtags_refresh(cfg)
         if args.hashtags_cmd == "scrape-login":
-            from fanops.fanops_hashtags import cmd_hashtags_scrape_login
+            from fanops.hashtag_refresh import cmd_hashtags_scrape_login
             return cmd_hashtags_scrape_login(cfg)
         if args.hashtags_cmd == "discover":
             from fanops.fanops_hashtags import cmd_hashtags_discover  # lazy: keeps it off the hot path

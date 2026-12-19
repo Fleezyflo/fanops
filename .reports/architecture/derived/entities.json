@@ -96,7 +96,7 @@
     ],
     "fanops.health": [
       {
-        "line": 26,
+        "line": 27,
         "members": [
           "FRESH",
           "MISSING",
@@ -266,7 +266,7 @@
     ],
     "fanops.reframe": [
       {
-        "line": 66,
+        "line": 68,
         "members": [
           "ALREADY_REFRAMED",
           "DRIFT",

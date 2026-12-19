@@ -26,9 +26,9 @@ def test_hydrate_failopen_logs_breadcrumb_on_corrupt_personas(tmp_path):
 
 def test_hydrate_still_applies_when_personas_valid(tmp_path):
     # Negative control: a valid linked persona still overrides the inline voice.
-    from fanops import personas as P
+    from fanops import persona_store
     cfg = Config(root=tmp_path)
-    pid = P.add_persona(cfg, name="P1", voice="curator voice", niche=["hiphop"])
+    pid = persona_store.add_persona(cfg, name="P1", voice="curator voice", niche=["hiphop"])
     _write_accounts(cfg, [{"handle": "@a", "platforms": ["instagram"], "status": "active",
                            "persona": "stale inline", "persona_id": pid}])
     a = Accounts.load(cfg).accounts[0]

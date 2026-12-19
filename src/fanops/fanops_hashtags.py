@@ -1,74 +1,18 @@
 # src/fanops/fanops_hashtags.py
-"""Hashtag measurement cache writer (00_control/hashtags.json) — thin facade.
+"""The `fanops hashtags discover` / `renominate` commands.
 
-Implementation lives in `hashtag_scrape_policy` (cooldown/budget), `ig_safari_shell`
-(Safari tick slot), and `hashtag_refresh` (refresh/remesure orchestration). All public
-symbols remain importable from this module for backward compatibility."""
+The measurement cache writer lives in `hashtag_scrape_policy` (cooldown/budget), `ig_safari_shell`
+(Safari tick slot), and `hashtag_refresh` (refresh/remesure orchestration)."""
 from __future__ import annotations
 
 from fanops.config import Config
 from fanops.log import get_logger
-from fanops.controlio import write_json_atomic  # noqa: F401 — tests patch via fh.write_json_atomic
-
-# Backward-compat re-exports (tests / ig_web_scrape / doctor import via fanops_hashtags)
-from fanops.hashtag_scrape_policy import (  # noqa: F401
-    _AUTH_DEATH_DELAY_S,
-    _AUTH_DEATH_NAMES,
-    _AUTH_DEATH_REASON,
-    _AUTH_HOLD_REASONS,
-    _CHECKPOINT_DELAY_S,
-    _COOLDOWN_DELAYS_S,
-    _SCRAPE_COTAG_ENQUEUE_CAP,
-    _SCRAPE_DAY_BUDGET,
-    _SCRAPE_TRY_CAP,
-    _account_rec,
-    _block_view_for_rec,
-    _charge_scrape_user,
-    _clear_cooldown,
-    _cooldown_delay_s,
-    _cooldown_path,
-    _day_room,
-    _day_used,
-    _freeze_for,
-    _healthy_scrape_users,
-    _is_auth_hold,
-    _is_frozen,
-    _load_cooldown_blob,
-    _outage_level,
-    _persist_cooldown,
-    _pick_healthy_scrape_user,
-    _read_active_cooldown,
-    _scrub_expired_accounts,
-    _user_attempt_room,
-    _utc_day,
-    scrape_user_blocked,
-)
-from fanops.ig_safari_shell import (  # noqa: F401
-    mark_safari_tick_slot,
-    reset_safari_tick_slot,
-    safari_tick_slot_claimed,
-)
-from fanops.hashtag_refresh import (  # noqa: F401
-    _MEASURE_MAX_AGE_DAYS,
-    _REFRESH_CADENCE_S,
-    _VOLUME_MAX_AGE_DAYS,
-    _pass_lease,
-    _refresh_pass,
-    _remesure_sidecar,
-    _scrape_cotag_enqueue_cap,
-    _scrape_parallel,
-    _scrape_try_cap,
-    cmd_hashtags_refresh,
-    cmd_hashtags_scrape_login,
-    refresh_store,
-    refresh_store_if_due,
-)
 
 
 def cmd_hashtags_discover(cfg: Config) -> int:
     """`fanops hashtags discover` — each native source's lock. READ-ONLY, ZERO NETWORK."""
     from fanops.ledger import Ledger
-    from fanops.source_tags import load_source_tag_locks
+    from fanops.source_tags_sidecar import load_source_tag_locks
     log = get_logger(cfg)
     try:
         led = Ledger.load(cfg)

@@ -12,6 +12,7 @@ import pytest
 from fanops.config import Config
 from fanops.errors import ToolchainMissingError
 from fanops import daemon
+from fanops import daemon_studio
 
 
 def _heartbeat_line(ts: str, *, code: str = "deadbeef") -> str:
@@ -62,7 +63,7 @@ def test_parse_interval_rejects_sub_minute(raw):
 def test_studio_plist_uses_managed_launch_path(tmp_path):
     cfg = Config(root=tmp_path)
 
-    pl = plistlib.loads(daemon.render_studio_plist(cfg).encode())
+    pl = plistlib.loads(daemon_studio.render_studio_plist(cfg).encode())
 
     assert pl["ProgramArguments"] == [
         daemon._fanops_bin(),
@@ -345,7 +346,7 @@ def test_status_alive_mid_pass_despite_stale_heartbeat(tmp_path, monkeypatch):
 def test_status_stage_stuck_when_stage_held_and_log_silent(tmp_path, monkeypatch):
     # WEDGED: a stage IS held AND the newest run.log line is SILENT past the ceiling. Verdict names the
     # stage + the SILENCE (not stage_age — the word is "SILENT").
-    from fanops.health_model import _STAGE_HANG_CEILING_S
+    from fanops.health_probes import _STAGE_HANG_CEILING_S
     cfg = Config(root=tmp_path)
     cfg.reports.mkdir(parents=True, exist_ok=True)
     silent_ts = (datetime.now(timezone.utc) - timedelta(seconds=_STAGE_HANG_CEILING_S + 120))
@@ -441,7 +442,7 @@ def test_status_and_doctor_agree_no_split_brain(tmp_path, monkeypatch, scenario)
     """THE anti-split-brain assertion (the test that would have caught the old bug): daemon.status and
     doctor._daemon_liveness_check derive alive/dead from the SAME liveness owner (daemon_progress), so
     they MUST agree on every fixture. Backlog is kept empty so the only signal is liveness."""
-    from fanops.health_model import _STAGE_HANG_CEILING_S
+    from fanops.health_probes import _STAGE_HANG_CEILING_S
     from fanops.doctor import _daemon_liveness_check
     cfg = Config(root=tmp_path)
     cfg.reports.mkdir(parents=True, exist_ok=True)

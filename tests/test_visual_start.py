@@ -3,7 +3,7 @@ shift (the top muted-autoplay lever after the text hook). It probes a few candid
 signalstats (the clip.py subprocess seam), scores them purely (frames.py), and CACHES the decision in
 a sidecar so the in-lock commit pass adopts it with no ffmpeg — preserving Phase D's lock-free render."""
 from pathlib import Path
-from fanops.clip import pick_visual_start, _vstart_candidate_times
+from fanops.visual_start import pick_visual_start, _vstart_candidate_times
 
 
 def _stats(yavg, ymin, ymax):

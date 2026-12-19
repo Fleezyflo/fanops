@@ -1,8 +1,15 @@
 # tests/test_speech_trust.py — segment_trusted / trusted_segments / window_has_trusted_speech / excerpt_for_window
 from fanops.models import Source, SourceState
-from fanops.transcribe import (segment_trusted, trusted_segments, window_has_trusted_speech,
-                                excerpt_for_window, _segment_metadata_pass,
-                                _trust_tier, _AVG_LOGPROB_MIN, _COMPRESSION_RATIO_MAX)
+from fanops.speech_trust import (
+    segment_trusted,
+    trusted_segments,
+    window_has_trusted_speech,
+    excerpt_for_window,
+    _segment_metadata_pass,
+    _trust_tier,
+    _AVG_LOGPROB_MIN,
+    _COMPRESSION_RATIO_MAX,
+)
 from tests.fixtures.speech_segments import (GOOD_AR, MUSIC_HALLUC, LOW_LOGPROB, LATIN_JUNK_AR,
                                               CJK_JUNK_EN, LEGACY_EN, talk_seg)
 

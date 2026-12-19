@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 from fanops.config import Config
 from fanops import daemon
+from fanops import daemon_studio
 
 
 @pytest.fixture
@@ -88,7 +89,7 @@ def _stub_fingerprint(monkeypatch, payload):
 
 def test_render_studio_plist_carries_generation(cfg):
     # MOL-728: Verify generation is injected into plist environment
-    plist_str = daemon.render_studio_plist(cfg, generation="test-gen-123")
+    plist_str = daemon_studio.render_studio_plist(cfg, generation="test-gen-123")
     pl = plistlib.loads(plist_str.encode())
     assert pl["EnvironmentVariables"]["FANOPS_STUDIO_GENERATION"] == "test-gen-123"
     # Verify the launch command is --managed
@@ -109,7 +110,7 @@ def test_install_studio_owns_generation(cfg, monkeypatch):
     # MOL-728: install_studio generates a 32-char hex generation when none supplied
     _darwin_home(cfg, monkeypatch)
     _stub_launchctl(monkeypatch, list_rc=1)
-    res = daemon.install_studio(cfg)
+    res = daemon_studio.install_studio(cfg)
     assert res["studio_loaded"] is True
     assert len(res["generation"]) == 32
     assert int(res["generation"], 16) >= 0
@@ -128,20 +129,20 @@ def test_install_studio_verifies_pid_and_generation(cfg, monkeypatch):
     fp = {"pid": 5678, "generation": "gen-B", "sha": "sha-X"}
     _stub_fingerprint(monkeypatch, fp)
 
-    res = daemon.install_studio(cfg, generation="gen-B", wait=True)
+    res = daemon_studio.install_studio(cfg, generation="gen-B", wait=True)
     assert res["studio_loaded"] is True
     assert res["old_pid"] == 1234
 
     fp["pid"] = 1234
-    res = daemon.install_studio(cfg, generation="gen-B", wait=True)
+    res = daemon_studio.install_studio(cfg, generation="gen-B", wait=True)
     assert res["studio_loaded"] is False
 
     fp["pid"] = 5678
     fp["generation"] = "gen-A"
-    res = daemon.install_studio(cfg, generation="gen-B", wait=True)
+    res = daemon_studio.install_studio(cfg, generation="gen-B", wait=True)
     assert res["studio_loaded"] is False
 
-    res = daemon.install_studio(cfg, generation="gen-B")
+    res = daemon_studio.install_studio(cfg, generation="gen-B")
     assert res["studio_loaded"] is True
 
 
@@ -163,13 +164,13 @@ def test_redeploy_poll_rejection_cases(cfg, monkeypatch):
     # MOL-728: _studio_port_answers_within rejection logic at socket/http edges
     _stub_port(monkeypatch, up=True)
     _stub_fingerprint(monkeypatch, {"pid": 5678, "sha": "sha-X"})
-    assert daemon._studio_port_answers_within(expect_gen="gen-B", tries=1, step=0) is False
+    assert daemon_studio._studio_port_answers_within(expect_gen="gen-B", tries=1, step=0) is False
 
     _stub_fingerprint(monkeypatch, None)
-    assert daemon._studio_port_answers_within(expect_gen="gen-B", tries=1, step=0) is False
+    assert daemon_studio._studio_port_answers_within(expect_gen="gen-B", tries=1, step=0) is False
 
     _stub_port(monkeypatch, up=False)
-    assert daemon._studio_port_answers_within(expect_gen="gen-B", tries=1, step=0) is False
+    assert daemon_studio._studio_port_answers_within(expect_gen="gen-B", tries=1, step=0) is False
 
 
 def test_redeploy_studio_verifies_full_lifecycle(cfg, monkeypatch):

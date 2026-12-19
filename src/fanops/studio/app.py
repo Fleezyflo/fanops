@@ -14,6 +14,14 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Platform
 from fanops.studio import views, actions
+from fanops.studio import actions_approve
+from fanops.studio import actions_publish
+from fanops.studio import views_common
+from fanops.studio import views_home
+from fanops.studio import views_posted
+from fanops.studio import views_review
+from fanops.studio import views_run
+from fanops.studio import views_schedule
 from fanops.studio.app_request import (
     _account_arg,
     _compact_arg,
@@ -24,7 +32,7 @@ from fanops.studio.app_request import (
     _ultra_arg,
     _view_arg,
 )
-from fanops.personas import lever_catalog        # the code-derived lever catalog (every option + its real effect)
+from fanops.persona_directives import lever_catalog        # the code-derived lever catalog (every option + its real effect)
 from fanops.timeutil import to_local_display, to_local_display_hybrid, to_local_input  # local-time rendering at the web boundary
 
 logger = logging.getLogger(__name__)
@@ -103,23 +111,23 @@ def create_app(cfg: Config) -> Flask:
     # Face 4: group the editable Review cards by their REAL Batch (Post.batch_id) for collapsible
     # per-batch <details> sections. Pure read-model helper (views), exposed as a filter so the
     # already-paginated card slice is grouped at render time without threading it through every route.
-    app.jinja_env.filters["group_review_by_batch"] = views.group_review_by_batch
-    app.jinja_env.filters["group_review_by_source"] = views.group_review_by_source
+    app.jinja_env.filters["group_review_by_batch"] = views_review.group_review_by_batch
+    app.jinja_env.filters["group_review_by_source"] = views_review.group_review_by_source
     # S2/S4: the provenance projection (a surface -> ordered "value ← cause" ProvChips), exposed as a Jinja
     # GLOBAL so _card.html can render the surface-spec via the shared _prov cause_chip macro (one renderer, no
     # parallel hand-rolled chips). Pure + fail-open ([] for an undifferentiated surface -> the row stays absent).
-    app.jinja_env.globals["provenance_chips"] = views.provenance_chips
+    app.jinja_env.globals["provenance_chips"] = views_review.provenance_chips
     # S3: the Make tab's "do this next" projection (pipeline_status counts -> {key,label,hint}). A Jinja GLOBAL so
     # _run_next.html reads it off the `status` BOTH render paths already pass — no handler change. Pure + fail-open.
-    app.jinja_env.globals["run_next_step"] = views.run_next_step
+    app.jinja_env.globals["run_next_step"] = views_run.run_next_step
     # S6: proportional micro-bar width (value vs the column peak from metric_peaks). Jinja GLOBAL so the
     # Posted/Results tables read it directly off the `peaks` dict the routes pass. Pure + fail-safe.
-    app.jinja_env.globals["bar_pct"] = views.bar_pct
+    app.jinja_env.globals["bar_pct"] = views_posted.bar_pct
     # S9: the plain-language glossary lookup. A Jinja GLOBAL (not a context processor) so the _term.html macro —
     # which is imported context-isolated via {% from %} — can resolve term_def() inside itself. Pure, fail-soft.
-    app.jinja_env.globals["term_def"] = views.term_def
-    app.jinja_env.filters["operator_error"] = views.operator_error
-    app.jinja_env.filters["failure_label"] = views.failure_label
+    app.jinja_env.globals["term_def"] = views_common.term_def
+    app.jinja_env.filters["operator_error"] = views_posted.operator_error
+    app.jinja_env.filters["failure_label"] = views_posted.failure_label
 
 
     @app.context_processor
@@ -167,7 +175,7 @@ def create_app(cfg: Config) -> Flask:
         empty = {"awaiting": 0, "scheduled": 0, "failed": 0, "inflight": 0}
         if request.endpoint not in _INFLIGHT_SURFACES:
             return {"account_session": {"handle": acct, **empty}}
-        wc = views.account_work_counts(cfg).get(acct, empty)
+        wc = views_home.account_work_counts(cfg).get(acct, empty)
         return {"account_session": {"handle": acct, **wc}}
 
     @app.context_processor
@@ -177,7 +185,7 @@ def create_app(cfg: Config) -> Flask:
         try:
             led = Ledger.load(cfg)
             acct = _account_arg()
-            return {"inflight_watch": views.inflight_watch(led, cfg, account=acct)}
+            return {"inflight_watch": views_schedule.inflight_watch(led, cfg, account=acct)}
         except Exception as exc:
             logger.warning("inflight_watch inject failed (empty watch): %s", exc)
             return {"inflight_watch": []}
@@ -199,7 +207,7 @@ def create_app(cfg: Config) -> Flask:
         from flask import g
         from fanops.errors import ControlFileError
         try:
-            st = views.home_status(cfg)
+            st = views_home.home_status(cfg)
         except ControlFileError:
             return {}
         strip = getattr(g, "fanops_system_strip", None)
@@ -207,12 +215,12 @@ def create_app(cfg: Config) -> Flask:
             strip = views.build_system_strip(cfg)
         np: dict = {}
         if st.counts.get("awaiting", 0) > 0:
-            np = views.review_nav_params(cfg, _account_arg())
+            np = views_home.review_nav_params(cfg, _account_arg())
         elif st.counts.get("failed", 0) > 0:
             np = {"delivery": "failed"}
         elif st.counts.get("inflight", 0) > 0:
             np = {"delivery": "inflight"}
-        return {"spine": views.build_spine(counts=st.counts, has_accounts=bool(st.accounts), here=here,
+        return {"spine": views_home.build_spine(counts=st.counts, has_accounts=bool(st.accounts), here=here,
                                             inflight=st.counts.get("inflight", 0),
                                             blocked_gates=strip.get("blocked_gates"),
                                             strip_metrics_unknown=bool(strip.get("strip_metrics_unknown")),
@@ -263,30 +271,30 @@ def create_app(cfg: Config) -> Flask:
     @app.get("/stitches")
     def stitches():
         # M3 approval spine + M4 release: suggestions awaiting approval AND rendered drafts awaiting release.
-        return render_template("stitches.html", plans=views.pending_stitches(cfg),
-                               drafts=views.pending_stitch_drafts(cfg), tab="stitches")
+        return render_template("stitches.html", plans=views_run.pending_stitches(cfg),
+                               drafts=views_run.pending_stitch_drafts(cfg), tab="stitches")
 
     def _stitches_panel(res):
-        return render_template("_stitches_panel.html", plans=views.pending_stitches(cfg),
-                               drafts=views.pending_stitch_drafts(cfg), result=res, tab="stitches")
+        return render_template("_stitches_panel.html", plans=views_run.pending_stitches(cfg),
+                               drafts=views_run.pending_stitch_drafts(cfg), result=res, tab="stitches")
 
     @app.post("/stitches/approve")
     def do_approve_stitches():
-        return _stitches_panel(actions.approve_stitches(cfg, request.form.getlist("ids")))
+        return _stitches_panel(actions_approve.approve_stitches(cfg, request.form.getlist("ids")))
 
     @app.post("/stitches/dismiss")
     def do_dismiss_stitches():
-        return _stitches_panel(actions.dismiss_stitches(cfg, request.form.getlist("ids")))
+        return _stitches_panel(actions_approve.dismiss_stitches(cfg, request.form.getlist("ids")))
 
     @app.post("/stitches/release")
     def do_release_stitches():
         # M4 second gate: promote a reviewed rendered stitch_draft clip -> captioned (crosspost-eligible).
-        return _stitches_panel(actions.release_stitches(cfg, request.form.getlist("ids")))
+        return _stitches_panel(actions_approve.release_stitches(cfg, request.form.getlist("ids")))
 
     @app.get("/candidates")
     def candidates():
         # Track C: approve discover footage in the browser (replaces the Finder drag into approved/).
-        return render_template("candidates.html", rows=views.review_candidates(cfg), tab="footage")
+        return render_template("candidates.html", rows=views_run.review_candidates(cfg), tab="footage")
 
     @app.post("/candidates/approve/<eid>")
     def do_approve_candidate(eid):
@@ -301,9 +309,9 @@ def create_app(cfg: Config) -> Flask:
         # download (/media/<post_id>) + the caption to copy + a "Mark posted" button. Capped to a page
         # (the 164-<video>-at-once perf problem); the total stays visible with a show-more link.
         account = _account_arg(); now = datetime.now(timezone.utc)
-        rows_full = views.publish_queue(cfg, now=now)                                 # universe for chips
-        rows = rows_full if account is None else views.publish_queue(cfg, now=now, account=account)
-        page = views.paginate(rows, _offset_arg())
+        rows_full = views_run.publish_queue(cfg, now=now)                                 # universe for chips
+        rows = rows_full if account is None else views_run.publish_queue(cfg, now=now, account=account)
+        page = views_common.paginate(rows, _offset_arg())
         return render_template("publish.html", rows=page.items, page=page, tab="publish",
                                # R3-followup UI-LIE-FIX: per-channel truth, not the legacy global.
                                backend=views._publish_mode_label(cfg),
@@ -312,7 +320,7 @@ def create_app(cfg: Config) -> Flask:
     @app.post("/publish/posted/<post_id>")
     def do_mark_posted(post_id):
         return render_template("_result.html",
-                               result=actions.mark_published(cfg, post_id, request.form.get("url") or None))
+                               result=actions_publish.mark_published(cfg, post_id, request.form.get("url") or None))
 
     @app.post("/publish/now/<post_id>")
     def do_publish_now(post_id):
@@ -320,19 +328,19 @@ def create_app(cfg: Config) -> Flask:
         # the pipeline uses — dryrun marks it published locally; a live backend posts (same confirm
         # checkbox as the Run actions). Ignores the post's future schedule (the operator clicked ship).
         return render_template("_result.html",
-                               result=actions.publish_now(cfg, post_id, confirmed=bool(request.form.get("confirm"))))
+                               result=actions_publish.publish_now(cfg, post_id, confirmed=bool(request.form.get("confirm"))))
 
     @app.get("/reconcile-strip")
     def reconcile_strip_partial():
         led = Ledger.load(cfg); acct = _account_arg()
-        return render_template("_reconcile_strip.html", inflight_watch=views.inflight_watch(led, cfg, account=acct),
+        return render_template("_reconcile_strip.html", inflight_watch=views_schedule.inflight_watch(led, cfg, account=acct),
                                nav_account=acct, tab=request.args.get("tab", ""))
 
     @app.get("/gates")
     def gates():
         # Phase 3a: the moment/caption agent gates — the actual product decisions — answerable from
         # the browser instead of hand-editing 04_agent_io JSON. Lock-free read like the other tabs.
-        return render_template("gates.html", rows=views.gate_rows(cfg), tab="gates")
+        return render_template("gates.html", rows=views_run.gate_rows(cfg), tab="gates")
 
     @app.post("/gates/answer/<kind>/<key>")
     def do_answer_gate(kind, key):

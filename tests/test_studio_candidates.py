@@ -7,10 +7,11 @@ import types
 
 from fanops.config import Config
 from fanops.ids import make_id
-from fanops.ingest import sha256_of
+from fanops.media_probe import sha256_of
 from fanops.ledger import Ledger
 from fanops.models import Source, SourceState
-from fanops.studio import views, actions
+from fanops.studio import actions
+from fanops.studio import views_run
 
 
 def _thumb(cfg, eid="abc"):
@@ -57,16 +58,16 @@ def _no_spawn(monkeypatch):
 # ---- views.review_candidates ----
 def test_lists_unapproved_candidates(tmp_path):
     cfg = Config(root=tmp_path); _thumb(cfg, "abc"); _thumb(cfg, "def")
-    assert {c["eid"] for c in views.review_candidates(cfg)} == {"abc", "def"}
+    assert {c["eid"] for c in views_run.review_candidates(cfg)} == {"abc", "def"}
 
 def test_excludes_already_approved(tmp_path):
     cfg = Config(root=tmp_path); _thumb(cfg, "abc")
     (cfg.review / "approved").mkdir(parents=True, exist_ok=True)
     (cfg.review / "approved" / "def.jpg").write_bytes(b"J")
-    assert {c["eid"] for c in views.review_candidates(cfg)} == {"abc"}
+    assert {c["eid"] for c in views_run.review_candidates(cfg)} == {"abc"}
 
 def test_empty_when_no_review_dir(tmp_path):
-    assert views.review_candidates(Config(root=tmp_path)) == []
+    assert views_run.review_candidates(Config(root=tmp_path)) == []
 
 
 # ---- actions.approve_candidate ----

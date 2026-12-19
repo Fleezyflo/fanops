@@ -8,10 +8,12 @@ from __future__ import annotations
 
 from fanops.config import Config
 from fanops import personas as core
+from fanops import persona_directives
+from fanops import persona_store
 from fanops.errors import fail_open
 from fanops.log import get_logger
 from fanops.accounts import link_persona as _link_persona
-from fanops.studio.actions import ActionResult
+from fanops.studio.actions_common import ActionResult
 
 _NICHE_OMIT = object()  # edit without a niche field preserves the stored niche
 
@@ -68,7 +70,7 @@ def preview_compose(cfg: Config, form) -> ActionResult:
     except Exception as exc:
         get_logger(cfg)("personas", "-", "compose_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"could not compose: {str(exc)[:160]}")
-    return ActionResult(ok=True, detail=core.compose_breakdown(cfg, per))
+    return ActionResult(ok=True, detail=persona_directives.compose_breakdown(cfg, per))
 
 
 def create_persona(cfg: Config, name: str, voice: str = "",
@@ -79,7 +81,7 @@ def create_persona(cfg: Config, name: str, voice: str = "",
     name + niche + each lever value at the A1 write boundary; a duplicate id / unknown lever / blank name
     / empty niche -> a clean one-line error, never a 500. The cut (length) is DERIVED from cut_policy."""
     try:
-        pid = core.add_persona(cfg, name=name, voice=voice,
+        pid = persona_store.add_persona(cfg, name=name, voice=voice,
                                content_focus=content_focus, cut_policy=cut_policy,
                                selection_scope=selection_scope, hook_angle=hook_angle,
                                intensity=intensity, niche=_parse_niche(niche))
@@ -105,7 +107,7 @@ def edit_persona(cfg: Config, pid: str, name: str = "", voice: str = "",
         upd = dict(name=name, voice=voice, cut_policy=(cut_policy or []), hook_angle=hook_angle, intensity=intensity)
         if niche is not _NICHE_OMIT:
             upd["niche"] = _parse_niche(niche)
-        core.update_persona(cfg, pid, **upd)
+        persona_store.update_persona(cfg, pid, **upd)
     except KeyError:
         return ActionResult(ok=False, error=f"no such persona: {pid}")
     except ValueError as exc:                            # unknown lean or lever / blank name
@@ -123,7 +125,7 @@ def delete_persona(cfg: Config, pid: str) -> ActionResult:
     if not pid:
         return ActionResult(ok=False, error="no persona selected")
     try:
-        core.delete_persona(cfg, pid)
+        persona_store.delete_persona(cfg, pid)
     except KeyError:
         return ActionResult(ok=False, error=f"no such persona: {pid}")
     except Exception as exc:
@@ -162,7 +164,7 @@ def set_niche(cfg: Config, pid: str, niche: str = "") -> ActionResult:
     if not pid:
         return ActionResult(ok=False, error="no persona selected")
     try:
-        core.update_persona(cfg, pid, niche=_parse_niche(niche))
+        persona_store.update_persona(cfg, pid, niche=_parse_niche(niche))
     except KeyError:
         return ActionResult(ok=False, error=f"no such persona: {pid}")
     except ValueError as exc:
@@ -177,7 +179,7 @@ def run_migration(cfg: Config) -> ActionResult:
     """One-click: lift every account's inline persona string into a first-class Persona and link it
     (idempotent). The bridge from the brief-seeded persona strings to editable, connectable records."""
     try:
-        out = core.migrate_from_accounts(cfg)
+        out = persona_store.migrate_from_accounts(cfg)
     except Exception as exc:
         get_logger(cfg)("personas", "-", "migration_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"migration failed: {str(exc)[:160]}")

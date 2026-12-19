@@ -5,7 +5,7 @@ pytest.importorskip("flask")
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Post, Platform, PostState, Clip, ClipState, Source, Moment
-from fanops.studio import views
+from fanops.studio import views_posted
 
 
 def _client(cfg):
@@ -26,7 +26,7 @@ def _archive_fixture(cfg, *, post_id="p1", day="2026-07-05", **fields):
 def test_posted_archive_rows_reads_fixture(tmp_path):
     cfg = Config(root=tmp_path)
     _archive_fixture(cfg)
-    rows = views.posted_archive_rows(cfg)
+    rows = views_posted.posted_archive_rows(cfg)
     assert len(rows) == 1
     r = rows[0]
     assert r.post_id == "p1" and r.clip_id == "c1" and r.account == "a" and r.platform == "instagram"
@@ -38,7 +38,7 @@ def test_posted_archive_rows_reads_fixture(tmp_path):
 def test_posted_archive_rows_dryrun_url(tmp_path):
     cfg = Config(root=tmp_path)
     _archive_fixture(cfg, post_id="p2", public_url="dryrun://p2")
-    r = views.posted_archive_rows(cfg)[0]
+    r = views_posted.posted_archive_rows(cfg)[0]
     assert r.posted_via == "dryrun"
 
 
@@ -52,14 +52,14 @@ def test_posted_archive_rows_dedupes_ledger(tmp_path):
         led.add_post(Post(id="p1", parent_id="c1", account="a", account_id="1", platform=Platform.instagram,
                           caption="ledger", state=PostState.published, public_url="https://instagram.com/p/ledger",
                           published_at="2026-07-05T12:05:00Z"))
-    ledger_ids = {r.post_id for r in views.posted_library(Ledger.load(cfg), cfg)}
-    rows = views.posted_archive_rows(cfg, ledger_ids=ledger_ids)
+    ledger_ids = {r.post_id for r in views_posted.posted_library(Ledger.load(cfg), cfg)}
+    rows = views_posted.posted_archive_rows(cfg, ledger_ids=ledger_ids)
     assert all(r.post_id != "p1" for r in rows)
 
 
 def test_posted_archive_rows_missing_dir_fail_open(tmp_path):
     cfg = Config(root=tmp_path)
-    assert views.posted_archive_rows(cfg) == []
+    assert views_posted.posted_archive_rows(cfg) == []
 
 
 def test_posted_renders_archived_row_without_post_again(tmp_path):

@@ -249,7 +249,7 @@ def _published(pid, sid):
 def test_default_list_posts_postiz_backend_fetches_per_post(tmp_path, monkeypatch, mocker):
     from fanops.track import _default_list_posts
     _postiz_env(monkeypatch); cfg = Config(root=tmp_path)
-    mocker.patch("fanops.post.metrics.requests.get",
+    mocker.patch("requests.get",
                  return_value=_R(200, [{"label": "Shares", "data": [{"total": "4", "date": "2026-06-12"}]}]))
     rows = list(_default_list_posts(cfg, submission_ids=["sid1"])("30d"))
     assert rows == [{"postSubmissionId": "sid1", "metrics": {"shares": 4.0}, "_raw_labels": ["Shares"]}]
@@ -257,7 +257,7 @@ def test_default_list_posts_postiz_backend_fetches_per_post(tmp_path, monkeypatc
 def test_default_list_posts_postiz_no_ids_yields_empty(tmp_path, monkeypatch, mocker):
     from fanops.track import _default_list_posts
     _postiz_env(monkeypatch); cfg = Config(root=tmp_path)
-    spy = mocker.patch("fanops.post.metrics.requests.get")
+    spy = mocker.patch("requests.get")
     assert list(_default_list_posts(cfg)("30d")) == []          # positional → submission_ids=None → [] no-op
     spy.assert_not_called()
 
@@ -268,7 +268,7 @@ def test_default_list_posts_routes_ig_to_postiz(tmp_path, monkeypatch, mocker):
     igp = Post(id="ig1", parent_id="c", account="a", account_id="1", platform=Platform.instagram,
                caption="x", state=PostState.published, submission_id="s_ig",
                public_url="https://www.instagram.com/reel/AAA/")
-    spy = mocker.patch("fanops.post.metrics.requests.get",
+    spy = mocker.patch("requests.get",
                        return_value=_R(200, [{"label": "Reach", "data": [{"total": "1000", "date": "d"}]}]))
     rows = list(_default_list_posts(cfg, posts=[igp])("30d"))
     assert len(rows) == 1 and rows[0]["postSubmissionId"] == "s_ig"
@@ -284,7 +284,7 @@ def test_default_list_posts_tiktok_still_routes_to_zernio(tmp_path, monkeypatch,
     cfg = Config(root=tmp_path)
     tk = Post(id="tk1", parent_id="c", account="a", account_id="1", platform=Platform.tiktok,
               caption="x", state=PostState.published, submission_id="s_tk", public_url="https://www.instagram.com/p/c/")
-    spy = mocker.patch("fanops.post.metrics.requests.get", return_value=_R(200, {"reach": 5}))
+    spy = mocker.patch("requests.get", return_value=_R(200, {"reach": 5}))
     rows = list(_default_list_posts(cfg, posts=[tk])("30d"))
     assert len(rows) == 1 and rows[0]["postSubmissionId"] == "s_tk"
     assert rows[0]["metrics"]["reach"] == 5
@@ -310,7 +310,7 @@ def test_cmd_track_postiz_threads_published_ids(tmp_path, monkeypatch, mocker):
     _postiz_env(monkeypatch); cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
         led.add_post(_published("p1", "sid1"))
-    spy = mocker.patch("fanops.post.metrics.requests.get",
+    spy = mocker.patch("requests.get",
                        return_value=_R(200, [{"label": "Shares", "data": [{"total": "7", "date": "2026-06-12"}]}]))
     cmd_track(cfg, "30d")
     assert "analytics/post/sid1" in spy.call_args[0][0]          # the snapshot id was threaded, not an empty fetch
@@ -320,7 +320,7 @@ def test_pull_metrics_no_list_posts_postiz_fetches_published_ids(tmp_path, monke
     # 3b: the no-list_posts learn-pass caller (cli.py:594) must also thread ids, else postiz fetches [].
     _postiz_env(monkeypatch); cfg = Config(root=tmp_path); led = Ledger.load(cfg)
     led.add_post(_published("p1", "sid1"))
-    spy = mocker.patch("fanops.post.metrics.requests.get",
+    spy = mocker.patch("requests.get",
                        return_value=_R(200, [{"label": "Shares", "data": [{"total": "9", "date": "2026-06-12"}]}]))
     led = pull_metrics(led, cfg)                                 # no list_posts injected → default postiz binding
     assert "analytics/post/sid1" in spy.call_args[0][0]
@@ -333,7 +333,7 @@ def test_pull_metrics_postiz_computes_lift_score(tmp_path, monkeypatch, mocker):
     arr = [{"label": "Likes", "data": [{"total": "2", "date": "d"}]},
            {"label": "Shares", "data": [{"total": "5", "date": "d"}]},
            {"label": "Reach", "data": [{"total": "1000", "date": "d"}]}]
-    mocker.patch("fanops.post.metrics.requests.get", return_value=_R(200, arr))
+    mocker.patch("requests.get", return_value=_R(200, arr))
     led = pull_metrics(led, cfg)
     p = led.posts["p1"]
     assert p.state is PostState.analyzed
@@ -466,7 +466,7 @@ def test_cmd_track_prints_series_and_degraded_summary(tmp_path, monkeypatch, moc
     _postiz_env(monkeypatch); cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
         _pub_at(led, sub="sid1", platform=Platform.youtube)     # Leg 2: YT still uses the Postiz reader; published 2026-01-01 -> well past 4h
-    mocker.patch("fanops.post.metrics.requests.get",
+    mocker.patch("requests.get",
                  return_value=_R(200, [{"label": "Shares", "data": [{"total": "7", "date": "d"}]}]))
     cmd_track(cfg, "30d")
     out = capsys.readouterr().out
@@ -484,7 +484,7 @@ def test_cmd_track_threads_analyzed_post_ids_too(tmp_path, monkeypatch, mocker):
         led.add_post(Post(id="pa", parent_id="c", account="a", account_id="1", platform=Platform.youtube,
                           caption="x", state=PostState.analyzed, submission_id="sidA",
                           published_at=iso_z(_PUB), metrics={"saves": 1, "lift_score": 4.0}, public_url="https://www.instagram.com/p/pa/"))
-    spy = mocker.patch("fanops.post.metrics.requests.get",
+    spy = mocker.patch("requests.get",
                        return_value=_R(200, [{"label": "Shares", "data": [{"total": "3", "date": "d"}]}]))
     cmd_track(cfg, "30d")
     assert "analytics/post/sidA" in spy.call_args[0][0]   # analyzed post's id threaded, not dropped

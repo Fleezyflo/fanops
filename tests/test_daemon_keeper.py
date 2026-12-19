@@ -4,6 +4,7 @@ import os, plistlib, subprocess
 
 from fanops.config import Config
 from fanops import daemon
+from fanops import daemon_siblings
 
 
 def _fake_launchctl(**spec):
@@ -130,11 +131,11 @@ def test_install_loads_postiz_reaper_when_local_script_exists(tmp_path, monkeypa
 
     res = daemon.install(cfg, interval=600)
 
-    pp = daemon.sibling_plist_path("com.fanops.postiz-reaper")
+    pp = daemon_siblings.sibling_plist_path("com.fanops.postiz-reaper")
     assert pp.exists()
     pl = plistlib.loads(pp.read_bytes())
     assert pl["ProgramArguments"] == ["bash", str(script), "reap"]
-    assert pl["StartInterval"] == daemon.SIBLING_POLL_INTERVAL_S
+    assert pl["StartInterval"] == daemon_siblings.SIBLING_POLL_INTERVAL_S
     assert ["launchctl", "bootstrap", f"gui/{uid}", str(pp)] in fake.calls
     assert res["reaper_loaded"] is True
     assert res["reaper_plist"] == str(pp)
@@ -151,7 +152,7 @@ def test_install_skips_postiz_reaper_without_ondemand_script(tmp_path, monkeypat
 
     res = daemon.install(cfg, interval=600)
 
-    assert not daemon.sibling_plist_path("com.fanops.postiz-reaper").exists()
+    assert not daemon_siblings.sibling_plist_path("com.fanops.postiz-reaper").exists()
     assert "reaper_loaded" not in res
     assert not any("postiz-reaper" in " ".join(c) for c in fake.calls)
 
@@ -168,7 +169,7 @@ def test_install_skips_postiz_reaper_when_postiz_url_is_remote(tmp_path, monkeyp
 
     res = daemon.install(cfg, interval=600)
 
-    assert not daemon.sibling_plist_path("com.fanops.postiz-reaper").exists()
+    assert not daemon_siblings.sibling_plist_path("com.fanops.postiz-reaper").exists()
     assert "reaper_loaded" not in res
 
 
@@ -177,7 +178,7 @@ def test_keeper_in_sibling_agents_status(tmp_path, monkeypatch):
     monkeypatch.setattr(daemon.sys, "platform", "darwin")
     monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl())
 
-    reps = daemon.sibling_agents_status()
+    reps = daemon_siblings.sibling_agents_status()
     keeper = next(r for r in reps if r["label"] == daemon.KEEPER_LABEL)
 
     assert keeper["short"] == "daemon keeper"
@@ -204,7 +205,7 @@ def test_ensure_keeper_loaded_bootstraps_when_plist_unloaded(tmp_path, monkeypat
     cfg = Config(root=tmp_path)
     cfg.reports.mkdir(parents=True, exist_ok=True)
     daemon.keeper_plist_path().parent.mkdir(parents=True, exist_ok=True)
-    daemon.keeper_plist_path().write_text(daemon.render_keeper_plist(cfg))
+    daemon.keeper_plist_path().write_text(daemon_siblings.render_keeper_plist(cfg))
     fake = _fake_launchctl(bootout=(1, ""), bootstrap=(0, ""), **{keeper_print: (1, "")})
     def run(cmd, *a, **k):
         if len(cmd) > 1 and cmd[1] == "print" and cmd[2] == keeper_print:

@@ -5,21 +5,22 @@ url_for is byte-identical); create_app calls it. Helpers/constants come from app
 runs, so importing them here is cycle-free)."""
 from __future__ import annotations
 from flask import render_template, request
-from fanops.studio import actions, golive, views
+from fanops.studio import actions, golive
+from fanops.studio import views_golive
 from fanops.studio.app import _ALL_PLATFORMS, _LEVER_EFFECTS
 
 
 def register_golive_routes(app, cfg):
     @app.get("/golive")
     def golive_view():
-        return render_template("golive.html", status=views.golive_status(cfg), result=None,
+        return render_template("golive.html", status=views_golive.golive_status(cfg), result=None,
                                all_platforms=_ALL_PLATFORMS, effects=_LEVER_EFFECTS, tab="golive")
 
     def _golive_panel(result):
         # Re-render the panel with FRESH golive_status after an action (htmx swaps #golive-panel), so the
         # mode banner + readiness checks update in place — mirrors _run_panel. S8: `effects` carries the
         # engine-true _LEVER_EFFECTS so the clip-length bands render from the catalog, never a stale literal.
-        return render_template("_golive_panel.html", status=views.golive_status(cfg), result=result,
+        return render_template("_golive_panel.html", status=views_golive.golive_status(cfg), result=result,
                                all_platforms=_ALL_PLATFORMS, effects=_LEVER_EFFECTS, tab="golive")
 
     @app.post("/golive/config")
@@ -146,7 +147,8 @@ def register_golive_routes(app, cfg):
     @app.get("/golive/health")
     def do_golive_health():
         from fanops.health import SnapshotFreshness, read_dep_snapshot, system_health
-        from fanops.health_model import DepHealth, project_deps_from_rows
+        from fanops.health_projectors import project_deps_from_rows
+        from fanops.health_types import DepHealth
         from fanops.studio import views_common
         compact = request.args.get("compact")
         live = request.args.get("refresh") == "1" and not compact
@@ -172,17 +174,17 @@ def register_golive_routes(app, cfg):
 
     @app.get("/golive/connect")
     def golive_connect():
-        return render_template("golive_page.html", status=views.golive_status(cfg), result=None,
+        return render_template("golive_page.html", status=views_golive.golive_status(cfg), result=None,
                                step="connect", all_platforms=_ALL_PLATFORMS, effects=_LEVER_EFFECTS, tab="golive")
 
     @app.get("/golive/accounts")
     def golive_accounts_page():
-        return render_template("golive_page.html", status=views.golive_status(cfg), result=None,
+        return render_template("golive_page.html", status=views_golive.golive_status(cfg), result=None,
                                step="accounts", all_platforms=_ALL_PLATFORMS, effects=_LEVER_EFFECTS, tab="golive")
 
     @app.get("/golive/live")
     def golive_live_page():
-        return render_template("golive_page.html", status=views.golive_status(cfg), result=None,
+        return render_template("golive_page.html", status=views_golive.golive_status(cfg), result=None,
                                step="live", all_platforms=_ALL_PLATFORMS, effects=_LEVER_EFFECTS, tab="golive")
 
     @app.post("/golive/map")

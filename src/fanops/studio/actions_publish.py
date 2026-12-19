@@ -192,7 +192,7 @@ def publish_now(cfg: Config, post_id: str, *, confirmed: bool = True) -> ActionR
         # dryrun-boundary M3: the "LIVE publish accidentally ran dryrun -> dryrun:// url" guard is gone —
         # nothing writes a dryrun:// url any more, and a dryrun provider is boundary-skipped before it can
         # reach _publish_one on a live system. The row can't be constructed, so there's nothing to catch.
-        from fanops.studio.views_results import classify_post_delivery
+        from fanops.studio.views_posted import classify_post_delivery
         delivery = classify_post_delivery(pub) if pub else "dryrun"
         outcome = {"live": "live_shipped", "inflight": "inflight_submitted", "dryrun": "dryrun_local"}.get(delivery, "live_shipped")
         write_audit(cfg, "publish_now", [post_id], reason="studio_publish_now",

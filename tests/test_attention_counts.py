@@ -189,7 +189,7 @@ def test_the_studio_surfaces_agree_with_the_cli_and_metrics(tmp_path):
     """The Studio half of the same agreement, named surface by surface — Home's headline, Home's per-account
     badge, and the Review worklist the operator actually clicks through."""
     from fanops.accounts import Accounts
-    from fanops.studio.views import home_status, account_work_counts
+    from fanops.studio.views_home import home_status, account_work_counts
     from fanops.studio.views_review import review_buckets, review_counts
     cfg = Config(root=tmp_path)
     led = _one_live_one_stranded(cfg)
@@ -206,7 +206,7 @@ def test_the_review_handoff_batch_pickers_ignore_dead_lineage(tmp_path):
     """Rows 5: `review_handoff` / `review_nav_params` choose the batch the operator is sent to. Off a raw
     state tally the LARGER batch wins even when every post in it is stranded — the handoff link then lands
     on a Review page showing nothing. Off the owned worklist the live batch wins."""
-    from fanops.studio.views import review_handoff, review_nav_params
+    from fanops.studio.views_home import review_handoff, review_nav_params
     cfg = Config(root=tmp_path); _seed_accounts(cfg)
     with Ledger.transaction(cfg) as led:
         _lineage(led, mom_id="mom_live", clip_id="clip_live")
@@ -222,7 +222,7 @@ def test_the_review_handoff_batch_pickers_ignore_dead_lineage(tmp_path):
 def test_an_account_whose_work_is_all_stranded_offers_no_handoff(tmp_path):
     """The negative control for row 4: with every awaiting post stranded the badge is 0, so Home offers no
     Review handoff at all rather than sending the operator to an empty page."""
-    from fanops.studio.views import review_handoff, account_work_counts
+    from fanops.studio.views_home import review_handoff, account_work_counts
     cfg = Config(root=tmp_path); _seed_accounts(cfg)
     with Ledger.transaction(cfg) as led:
         _lineage(led, mom_id="mom_dead", clip_id="clip_dead", moment_state=MomentState.retired)
@@ -321,7 +321,7 @@ def test_home_and_metrics_read_state_histogram_not_a_hand_rolled_counter(tmp_pat
     cfg = Config(root=tmp_path)
     led = _one_live_one_stranded(cfg)
     hist = led.state_histogram()
-    from fanops.studio.views import home_status
+    from fanops.studio.views_home import home_status
     assert home_status(cfg).counts["awaiting_posts"] == hist[PostState.awaiting_approval] == 2
     body = _metrics_body(cfg, monkeypatch)
     for state in PostState:

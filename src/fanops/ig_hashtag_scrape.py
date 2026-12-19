@@ -341,11 +341,6 @@ def ensure_scrape_safari(cfg: Config, user: str | None = None, *, restart: bool 
         return False
 
 
-def ensure_scrape_chrome(cfg: Config, user: str | None = None, *, restart: bool = False) -> bool:
-    """Back-compat name. Opens Safari. Does not launch Chrome."""
-    return ensure_scrape_safari(cfg, user, restart=restart)
-
-
 def wait_for_scrape_profile_auth(cfg: Config, user: str, *, timeout_s: float = 300,
                                  sleep=None, clock=None) -> tuple[str, str] | None:
     """Poll Safari's Instagram tab until a logged-in probe succeeds."""
@@ -417,7 +412,7 @@ def open_client(cfg: Config, *, client_factory=None, allow_reauth: bool = False,
         raise ScrapeUnavailable("FANOPS_IG_SCRAPE_USER unset")
     if user is None:
         # Lazy import: fanops_hashtags imports open_client inside functions — no cycle at import time.
-        from fanops.fanops_hashtags import _pick_healthy_scrape_user
+        from fanops.hashtag_scrape_policy import _pick_healthy_scrape_user
         now = now or datetime.now(timezone.utc)
         chosen = _pick_healthy_scrape_user(cfg, now, allow_reauth=allow_reauth,
                                           require_budget_room=False)

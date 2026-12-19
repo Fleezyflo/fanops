@@ -165,7 +165,7 @@ def test_caption_menu_drops_artist_norms_and_orders_by_play(tmp_path):
     from fanops.config import Config
     from fanops.ledger import Ledger
     from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Source
-    from fanops.source_tags import source_tag_locks_path
+    from fanops.source_tags_sidecar import source_tag_locks_path
 
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
@@ -209,7 +209,7 @@ def test_caption_request_hashtag_store_equals_lock(tmp_path):
     from fanops.config import Config
     from fanops.ledger import Ledger
     from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Source
-    from fanops.source_tags import source_tag_locks_path
+    from fanops.source_tags_sidecar import source_tag_locks_path
 
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)

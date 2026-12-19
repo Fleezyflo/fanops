@@ -82,7 +82,7 @@ def pace_since_last(cfg: Config | None, user: str | None) -> None:
     if last_m is not None:
         elapsed = time.monotonic() - last_m
     elif cfg is not None and user:
-        from fanops.fanops_hashtags import _account_rec, _load_cooldown_blob
+        from fanops.hashtag_scrape_policy import _account_rec, _load_cooldown_blob
         from fanops.timeutil import parse_iso
         raw = _account_rec(_load_cooldown_blob(cfg), user).get("last_request_at")
         if isinstance(raw, str) and raw:
@@ -101,11 +101,6 @@ def pace_since_last(cfg: Config | None, user: str | None) -> None:
     wait = need - elapsed
     if wait > 0:
         time.sleep(wait)
-
-
-def pace_live_safari() -> None:
-    """Back-compat name. Unattended live XHRs use pace_since_last per user."""
-    pace_since_last(None, "")
 
 
 def safari_logged_in(user: str) -> bool:
@@ -222,9 +217,7 @@ def safari_xhr(method: str, url: str, body: str | None = None, user: str | None 
 def safari_fetch(method: str, url: str, body: str | None = None, user: str | None = None,
                  cfg: Config | None = None) -> dict:
     """THE Instagram web request. Delay, count, freeze, then XHR. No bypass."""
-    from fanops.fanops_hashtags import (
-        _charge_scrape_user, _day_room, scrape_user_blocked,
-    )
+    from fanops.hashtag_scrape_policy import _charge_scrape_user, _day_room, scrape_user_blocked
     now = datetime.now(timezone.utc)
     if cfg is not None and user:
         # scrape_user_blocked includes day-budget exhaustion (HT3); _day_room is belt-and-suspenders.

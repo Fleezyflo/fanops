@@ -732,12 +732,13 @@ def test_scrape_try_cap_noninteger_raises_at_settings_but_runtime_fails_open(mon
     """A non-integer try-cap raises at the strict boundary (doctor) yet the runtime reader keeps its
     module default — the strict copy is no longer cosmetic, both route through parse_scrape_cap."""
     from pydantic import ValidationError
-    from fanops import fanops_hashtags
+    from fanops import config as config_mod
+    from fanops import hashtag_refresh
     monkeypatch.setenv("FANOPS_HASHTAG_SCRAPE_TRY_CAP", "notanint")
     with pytest.raises(ValidationError) as ei:
         _validate_settings()
     assert "FANOPS_HASHTAG_SCRAPE_TRY_CAP" in str(ei.value)
-    assert fanops_hashtags._scrape_try_cap() == fanops_hashtags._SCRAPE_TRY_CAP
+    assert hashtag_refresh._scrape_try_cap() == config_mod._SCRAPE_TRY_CAP_DEFAULT
 
 
 def test_auto_adopt_is_registered_boolenv(monkeypatch, tmp_path):
@@ -765,7 +766,7 @@ def test_layer_a_daemon_llm_product_flags_go_through_config():
     """WP2: Layer A / daemon / llm must not getenv product knobs that Config now owns.
     Dynamic FANOPS_IG_SCRAPE_PASSWORD_<SLUG> stays on os.environ membership (arch extractor)."""
     import inspect
-    from fanops import fanops_hashtags as fh
+    from fanops import hashtag_refresh as hashtag_refresh_mod
     from fanops import ig_hashtag_scrape as igs
     from fanops.daemon import ensure
     from fanops.llm import claude_json_meta
@@ -777,9 +778,9 @@ def test_layer_a_daemon_llm_product_flags_go_through_config():
     assert 'os.getenv("FANOPS_IG_SCRAPE_PASSWORD")' not in pw_src
     assert "os.environ" in pw_src                              # SLUG keys stay dynamic
     for fn, prop in (
-        (fh._scrape_try_cap, "hashtag_scrape_try_cap"),
-        (fh._scrape_cotag_enqueue_cap, "hashtag_scrape_cotag_enqueue"),
-        (fh._scrape_parallel, "hashtag_scrape_parallel"),
+        (hashtag_refresh_mod._scrape_try_cap, "hashtag_scrape_try_cap"),
+        (hashtag_refresh_mod._scrape_cotag_enqueue_cap, "hashtag_scrape_cotag_enqueue"),
+        (hashtag_refresh_mod._scrape_parallel, "hashtag_scrape_parallel"),
     ):
         src = inspect.getsource(fn)
         assert prop in src and "os.getenv" not in src

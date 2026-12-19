@@ -9,7 +9,7 @@ import pytest
 pytest.importorskip("flask")
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.studio import views
+from fanops.studio import views_common
 
 
 def _accounts(cfg, rows):
@@ -29,19 +29,19 @@ def _client(cfg):
 
 # ── TERM_DEFS / term_def: the frozen glossary, fail-soft ───────────────────────────────────────────
 def test_term_defs_covers_the_seven_terms():
-    assert set(views.TERM_DEFS) == {"moment", "cast", "lever", "batch", "surface", "variant", "integration"}
-    assert all(isinstance(v, str) and v for v in views.TERM_DEFS.values())   # every def is non-empty prose
+    assert set(views_common.TERM_DEFS) == {"moment", "cast", "lever", "batch", "surface", "variant", "integration"}
+    assert all(isinstance(v, str) and v for v in views_common.TERM_DEFS.values())   # every def is non-empty prose
 
 
 def test_term_def_returns_the_canonical_definition():
-    assert views.term_def("moment") == "a worth-clipping window in the source video"
-    assert views.term_def("integration") == "the Postiz channel a handle+platform publishes through"
+    assert views_common.term_def("moment") == "a worth-clipping window in the source video"
+    assert views_common.term_def("integration") == "the Postiz channel a handle+platform publishes through"
 
 
 def test_term_def_is_fail_soft_on_unknown_or_nonstring():
-    assert views.term_def("not-a-term") is None     # unknown key -> None, never KeyError
-    assert views.term_def(None) is None             # non-string -> None, never raises
-    assert views.term_def(123) is None
+    assert views_common.term_def("not-a-term") is None     # unknown key -> None, never KeyError
+    assert views_common.term_def(None) is None             # non-string -> None, never raises
+    assert views_common.term_def(123) is None
 
 
 # ── the macro: a focusable inline PHRASING element, keyboard-accessible, NO JavaScript ─────────────

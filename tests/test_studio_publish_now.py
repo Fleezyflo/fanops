@@ -6,7 +6,8 @@ import json
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Source, Moment, Clip, Post, Platform, PostState, ClipState, MomentState, Fmt
-from fanops.studio import actions
+from fanops.studio import actions_crosspost
+from fanops.studio import actions_publish
 from tag_line_fakes import qualify_all
 
 FUTURE = "2099-01-01T00:00:00Z"
@@ -54,26 +55,26 @@ def test_publish_now_dryrun_blocked_in_studio(tmp_path, monkeypatch):
     monkeypatch.delenv("FANOPS_LIVE", raising=False)
     monkeypatch.delenv("FANOPS_POSTER", raising=False)
     cfg = Config(root=tmp_path); _seed(cfg)
-    res = actions.publish_now(cfg, "p1")
+    res = actions_publish.publish_now(cfg, "p1")
     assert not res.ok and "not live" in res.error.lower()
     assert Ledger.load(cfg).posts["p1"].state is PostState.queued
 
 def test_publish_now_unknown_post(tmp_path, monkeypatch):
     monkeypatch.delenv("FANOPS_POSTER", raising=False)
     cfg = Config(root=tmp_path); _seed(cfg)
-    res = actions.publish_now(cfg, "nope")
+    res = actions_publish.publish_now(cfg, "nope")
     assert res.ok is False and "no such post" in res.error.lower()
 
 def test_publish_now_non_queued_rejected(tmp_path, monkeypatch):
     monkeypatch.delenv("FANOPS_POSTER", raising=False)
     cfg = Config(root=tmp_path); _seed(cfg, state=PostState.published)
-    res = actions.publish_now(cfg, "p1")
+    res = actions_publish.publish_now(cfg, "p1")
     assert res.ok is False and "only a queued" in res.error.lower()
 
 def test_publish_now_live_requires_confirm(tmp_path, monkeypatch):
     monkeypatch.setenv("FANOPS_POSTER", "postiz"); monkeypatch.setenv("POSTIZ_API_KEY", "pk")
     cfg = Config(root=tmp_path); _seed(cfg)
-    res = actions.publish_now(cfg, "p1", confirmed=False)
+    res = actions_publish.publish_now(cfg, "p1", confirmed=False)
     assert res.ok is False and "confirm" in res.error.lower()
     assert Ledger.load(cfg).posts["p1"].state is PostState.queued           # not shipped without confirm
 
@@ -84,7 +85,7 @@ def test_publish_now_surfaces_fatal_auth(tmp_path, monkeypatch, mocker):
     mocker.patch("fanops.post.postiz.requests.get",
                  return_value=_R(200, [{"id": "1", "identifier": "instagram-standalone", "name": "ig"}]))
     mocker.patch("fanops.post.postiz.requests.post", return_value=_R(401, {}, text="unauthorized"))
-    res = actions.publish_now(cfg, "p1", confirmed=True)
+    res = actions_publish.publish_now(cfg, "p1", confirmed=True)
     assert res.ok is False and "FATAL" in res.error and "POSTIZ_API_KEY" in res.error
 
 
@@ -112,7 +113,7 @@ def test_crosspost_all_rejects_source_equals_target(tmp_path, monkeypatch):
     # is a no-op (every clip already lives there). Reject up front with a clear message, before any work.
     monkeypatch.delenv("FANOPS_POSTER", raising=False)
     cfg = Config(root=tmp_path)
-    res = actions.crosspost_all_to_account(cfg, "a", "a", "instagram")
+    res = actions_crosspost.crosspost_all_to_account(cfg, "a", "a", "instagram")
     assert res.ok is False and "same" in res.error.lower()
 
 def test_review_shows_approval_not_publish_now(tmp_path, monkeypatch):
@@ -135,7 +136,7 @@ def test_publish_now_blocks_when_postiz_probe_unhealthy(tmp_path, monkeypatch, m
     _postiz_ready(cfg, monkeypatch)
     _seed(cfg, media=["https://uploads.postiz.com/x.mp4"])
     mocker.patch("fanops.post.postiz.requests.get", return_value=_R(502, {}, text="Bad Gateway"))
-    res = actions.publish_now(cfg, "p1", confirmed=True)
+    res = actions_publish.publish_now(cfg, "p1", confirmed=True)
     assert res.ok is False and "POSTIZ_OPS" in res.error
     assert Ledger.load(cfg).posts["p1"].state is PostState.queued           # NOT submitted-then-parked
 
@@ -160,7 +161,7 @@ def _seed_cap_reuse(cfg, *, window, cut_seconds):
 
 def test_cap_reads_realized_not_envelope(tmp_path):
     # envelope 120s > IG 90s cap, but cut_seconds 60s -> reuse ADMITS (MOL-179).
-    from fanops.studio.actions import crosspost_to_account
+    from fanops.studio.actions_crosspost import crosspost_to_account
     cfg = Config(root=tmp_path); _seed_cap_reuse(cfg, window=(0.0, 120.0), cut_seconds=60.0)
     r = crosspost_to_account(cfg, "clip_0", "b", "instagram")
     assert r.ok and r.detail.get("already_exists") is False
@@ -168,7 +169,7 @@ def test_cap_reads_realized_not_envelope(tmp_path):
 
 def test_cap_old_clip_falls_back_to_envelope(tmp_path):
     # cut_seconds=None -> envelope 120s > IG 90s -> reuse REJECTED (MOL-179).
-    from fanops.studio.actions import crosspost_to_account
+    from fanops.studio.actions_crosspost import crosspost_to_account
     cfg = Config(root=tmp_path); _seed_cap_reuse(cfg, window=(0.0, 120.0), cut_seconds=None)
     r = crosspost_to_account(cfg, "clip_0", "b", "instagram")
     assert not r.ok and "exceeds" in (r.error or "")
@@ -205,4 +206,4 @@ def test_publish_guard_passes_when_postiz_probe_healthy(tmp_path, monkeypatch, m
     _seed(cfg, media=["https://uploads.postiz.com/x.mp4"])
     mocker.patch("fanops.post.postiz.requests.get", return_value=_R(200, []))
     post = Ledger.load(cfg).posts["p1"]
-    assert actions._studio_publish_guard(cfg, post) is None                   # healthy probe -> not blocked
+    assert actions_publish._studio_publish_guard(cfg, post) is None                   # healthy probe -> not blocked

@@ -57,14 +57,14 @@ def test_garbage_body_under_lease_short_form(tmp_path):
 
 
 def test_pipeline_status_stamps_matching_backlog_row(tmp_path):
-    from fanops.studio import views
+    from fanops.studio import views_run
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
         led.add_source(Source(id="src-1", source_path="x.mp4", state=SourceState.catalogued))
     fd = _hold_lock(cfg, {"pid": 4242, "started": "2020-01-01T00:00:00Z"})
     try:
         note_stage(cfg, "produce", "src-1")
-        st = views.pipeline_status(cfg)
+        st = views_run.pipeline_status(cfg)
         assert st.get("run_chip") == "produce:src-1"
         rows = {r["id"]: r for r in st["backlog_rows"]}
         assert rows["src-1"].get("active_stage") == "produce"

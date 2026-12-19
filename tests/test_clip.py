@@ -5,7 +5,10 @@ from pathlib import Path
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Source, Moment, MomentState, ClipState, Fmt, Batch
-from fanops.clip import ffmpeg_clip_cmd, reframe_filter, render_moment, render_aspects_for, fit_window, snap_window
+from fanops.clip import render_moment, render_aspects_for
+from fanops.clip_ffmpeg import ffmpeg_clip_cmd
+from fanops.reframe_vf import reframe_filter
+from fanops.window_math import fit_window, snap_window
 from tests.fixtures.speech_segments import talk_seg, MUSIC_HALLUC, LOW_LOGPROB
 from tests.fixtures.ffmpeg_stderr import STDERR, assert_tail, logged
 
@@ -77,7 +80,7 @@ def test_ffmpeg_clip_cmd_threads_top_bias():
 def test_render_fingerprint_includes_top_bias():
     # Toggling aware-reframe on an already-rendered clip MUST bust the Phase D warm-skip (a different
     # crop is different bytes) — so the fingerprint depends on the bias.
-    from fanops.clip import _render_fingerprint
+    from fanops.render_fingerprint import _render_fingerprint
     base = _render_fingerprint("/s.mp4", 0.0, 10.0, "1:1", 1080, 1920, "")
     biased = _render_fingerprint("/s.mp4", 0.0, 10.0, "1:1", 1080, 1920, "", top_bias=True)
     assert base != biased
@@ -573,7 +576,7 @@ def _vstart_key(src_path, start, end):
 
 def test_probe_frame_strength_returns_sharpness(mocker):
     # The probe now also derives a sharpness proxy from a SECOND Laplacian-convolution pass (its YAVG).
-    from fanops.clip import _probe_frame_strength
+    from fanops.visual_start import _probe_frame_strength
     def run(cmd, **kw):
         j = " ".join(str(x) for x in cmd)
         class R:
@@ -586,7 +589,7 @@ def test_probe_frame_strength_returns_sharpness(mocker):
 
 def test_probe_frame_strength_sharpness_is_fail_open(mocker):
     # If the Laplacian pass dies, sharpness degrades to None (contrast-only downstream) — never raises.
-    from fanops.clip import _probe_frame_strength
+    from fanops.visual_start import _probe_frame_strength
     def run(cmd, **kw):
         j = " ".join(str(x) for x in cmd)
         if "convolution" in j:
@@ -602,7 +605,7 @@ def test_pick_visual_start_rejects_stale_unversioned_sidecar(tmp_path, mocker):
     # C2/H2: a pre-Theme-3 vstart sidecar (no "v") must NOT be adopted — else the source serves the
     # old, sharpness-blind decision forever. Stale -> cache miss -> re-probe + rewrite versioned.
     import json
-    from fanops.clip import pick_visual_start
+    from fanops.visual_start import pick_visual_start
     out = tmp_path / "clips"; out.mkdir()
     src = f"{tmp_path}/s.mp4"; start, end = 10.0, 12.0
     key = _vstart_key(src, start, end)
@@ -620,7 +623,7 @@ def test_pick_visual_start_rejects_stale_unversioned_sidecar(tmp_path, mocker):
 
 def test_pick_visual_start_adopts_versioned_sidecar(tmp_path, mocker):
     import json
-    from fanops.clip import pick_visual_start
+    from fanops.visual_start import pick_visual_start
     out = tmp_path / "clips"; out.mkdir()
     src = f"{tmp_path}/s.mp4"; start, end = 10.0, 12.0
     key = _vstart_key(src, start, end)
@@ -860,9 +863,14 @@ def test_native_default_render_has_no_template_overlay(tmp_path, mocker, monkeyp
 # Reframe dry-run seams: the fingerprint payload split, and the extracted _build_ass_text.
 # These GUARD the refactor — they do not test the dry-run itself (that is test_reframe_dryrun.py).
 # ---------------------------------------------------------------------------------------------------
-from fanops.clip import (_build_ass_text, _render_fingerprint, _render_fingerprint_payload,   # noqa: E402
-                         _REFRAME_GEOM_V,
-                         fingerprint_of_payload, fingerprint_payload_bytes)
+from fanops.clip import _build_ass_text
+from fanops.render_fingerprint import (
+    _render_fingerprint,
+    _render_fingerprint_payload,
+    _REFRAME_GEOM_V,
+    fingerprint_of_payload,
+    fingerprint_payload_bytes,
+)
 
 _FP_KW = dict(src_path="/s.mp4", cs=1.0, ce=11.0, aspect_value="9:16", src_w=1920, src_h=1080, ass_text="X")
 _FOCUS4 = (0.61, 0.44, 0.30, 0.38)          # subject lock: zooms  -> geom True

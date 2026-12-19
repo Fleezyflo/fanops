@@ -5,8 +5,9 @@ pytest.importorskip("flask")   # Studio is the optional [studio] extra
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import StitchPlan, StitchState, Clip, ClipState, Fmt
-from fanops.studio import views
-from fanops.studio import actions
+from fanops.studio import views_run
+from fanops.studio import actions_approve
+from fanops.studio import actions_common
 
 
 def _client(cfg):
@@ -21,7 +22,7 @@ def _seed_suggested(cfg, pid="sp1", strategy="impact_cut"):
 # ---- read-model ----
 def test_pending_stitches_lists_suggested(tmp_path):
     cfg = Config(root=tmp_path); _seed_suggested(cfg)
-    plans = views.pending_stitches(cfg)
+    plans = views_run.pending_stitches(cfg)
     assert [p["id"] for p in plans] == ["sp1"] and plans[0]["strategy_key"] == "impact_cut"
 
 def test_pending_stitches_surfaces_intro_tease(tmp_path):
@@ -30,19 +31,19 @@ def test_pending_stitches_surfaces_intro_tease(tmp_path):
     with Ledger.transaction(cfg) as led:
         led.add_stitch_plan(StitchPlan(id="it1", clip_id="clip_1", strategy_key="intro_tease",
                                        asset_ids=["intro1"], rank_score=0.9, rationale="stage entrance pairs"))
-    rows = views.pending_stitches(cfg)
+    rows = views_run.pending_stitches(cfg)
     assert len(rows) == 1 and rows[0]["strategy_key"] == "intro_tease"
     assert rows[0]["rationale"] == "stage entrance pairs" and rows[0]["asset_ids"] == ["intro1"]
 
 def test_pending_stitches_empty_ledger_is_empty(tmp_path):
     # Honest empty path: a workspace with no ledger rows yields []. Do not patch Ledger.load to raise.
-    assert views.pending_stitches(Config(root=tmp_path)) == []
+    assert views_run.pending_stitches(Config(root=tmp_path)) == []
 
 def test_pending_stitches_excludes_non_suggested(tmp_path):
     cfg = Config(root=tmp_path); _seed_suggested(cfg, "sp1")
     with Ledger.transaction(cfg) as led:
         led.approve_stitch_plan("sp1")                            # approved -> no longer pending
-    assert views.pending_stitches(cfg) == []
+    assert views_run.pending_stitches(cfg) == []
 
 
 # ---- routes ----
@@ -76,12 +77,12 @@ def _seed_stitch_draft(cfg, *, base_state=ClipState.captioned, caps=None):
 
 def test_pending_stitch_drafts_lists_rendered_drafts(tmp_path):
     cfg = Config(root=tmp_path); _seed_stitch_draft(cfg)
-    drafts = views.pending_stitch_drafts(cfg)
+    drafts = views_run.pending_stitch_drafts(cfg)
     assert [d["id"] for d in drafts] == ["stitch_x"]
 
 def test_release_promotes_stitch_draft_and_inherits_captions(tmp_path):
     cfg = Config(root=tmp_path); _seed_stitch_draft(cfg)
-    r = actions.release_stitches(cfg, ["stitch_x"])
+    r = actions_approve.release_stitches(cfg, ["stitch_x"])
     assert r.ok
     led = Ledger.load(cfg)
     c = led.clips["stitch_x"]
@@ -93,7 +94,7 @@ def test_release_only_touches_stitch_draft(tmp_path):
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
         led.clips["plain"] = Clip(id="plain", parent_id="m1", path="/x/plain.mp4", state=ClipState.rendered)
-    actions.release_stitches(cfg, ["plain"])
+    actions_approve.release_stitches(cfg, ["plain"])
     assert Ledger.load(cfg).clips["plain"].state is ClipState.rendered
 
 def test_release_route(tmp_path):
@@ -109,7 +110,7 @@ def test_pending_stitches_surfaces_rationale_ordered_by_rank(tmp_path):
                                        rank_score=0.3, rationale="impact peak at 4.0s (score 0.3)"))
         led.add_stitch_plan(StitchPlan(id="hi", clip_id="c2", strategy_key="impact_cut",
                                        rank_score=0.9, rationale="impact peak at 11.0s (score 0.9)"))
-    plans = views.pending_stitches(cfg)
+    plans = views_run.pending_stitches(cfg)
     assert [p["id"] for p in plans] == ["hi", "lo"]               # best-fit (highest rank) first
     assert plans[0]["rationale"] == "impact peak at 11.0s (score 0.9)"
     assert plans[0]["rank_score"] == 0.9
@@ -126,7 +127,7 @@ def test_inherit_captions_deep_copies(tmp_path):
     # in-place edit to the source's inner {caption,hashtags} dict can't silently corrupt the other clip
     # (dict()/model_copy share the inner dicts — latent today, defended here).
     src = {"a/instagram": {"caption": "c", "hashtags": ["#x"]}}
-    out = actions._inherit_captions(src)
+    out = actions_common._inherit_captions(src)
     out["a/instagram"]["caption"] = "MUTATED"; out["a/instagram"]["hashtags"].append("#y")
     assert src["a/instagram"] == {"caption": "c", "hashtags": ["#x"]}    # source untouched -> deep copy
-    assert actions._inherit_captions(None) == {}                         # None -> empty, never crashes
+    assert actions_common._inherit_captions(None) == {}                         # None -> empty, never crashes

@@ -11,7 +11,7 @@ import json
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import (Clip, ClipState, ErrorKind, Fmt, Moment, MomentState, Platform, Post, PostState, Source)
-from fanops.studio import actions
+from fanops.studio import actions_recover
 
 import pytest
 
@@ -43,7 +43,7 @@ def test_bulk_send_to_review_refuses_retired_lineage(tmp_path):
     _chain(led, "live", state=PostState.queued, error_reason=None, error_kind=None)
     _chain(led, "dead", retire="moment", state=PostState.queued, error_reason=None, error_kind=None)
     led.save()
-    res = actions.bulk_send_to_review(cfg, ["live", "dead"], reason="test")
+    res = actions_recover.bulk_send_to_review(cfg, ["live", "dead"], reason="test")
     assert res.ok, res
     assert res.detail["moved"] == 1 and res.detail["skipped_retired"] == 1
     after = Ledger.load(cfg).posts
@@ -58,7 +58,7 @@ def test_refusal_writes_a_breadcrumb(tmp_path):
     led = Ledger.load(cfg)
     _chain(led, "dead", retire="clip", state=PostState.queued, error_reason=None, error_kind=None)
     led.save()
-    assert actions.bulk_send_to_review(cfg, ["dead"], reason="test").ok
+    assert actions_recover.bulk_send_to_review(cfg, ["dead"], reason="test").ok
     recs = [json.loads(x) for x in cfg.log_path.read_text().splitlines() if x.strip()]
     hit = [r for r in recs if r["outcome"] == "skipped_retired_lineage"]
     assert len(hit) == 1, f"expected ONE refusal breadcrumb, got {recs}"
@@ -73,7 +73,7 @@ def test_recover_posts_retry_refuses_retired_lineage(tmp_path):
     _chain(led, "live")
     _chain(led, "dead", retire="clip")
     led.save()
-    res = actions.recover_posts(cfg, ["live", "dead"], action="retry", reason="test")
+    res = actions_recover.recover_posts(cfg, ["live", "dead"], action="retry", reason="test")
     assert res.ok, res
     assert res.detail["retried"] == 1 and res.detail["skipped_retired"] == 1
     after = Ledger.load(cfg).posts
@@ -88,7 +88,7 @@ def test_recover_posts_discard_still_works_on_retired_lineage(tmp_path):
     led = Ledger.load(cfg)
     _chain(led, "dead", retire="moment")
     led.save()
-    res = actions.recover_posts(cfg, ["dead"], action="discard", reason="test")
+    res = actions_recover.recover_posts(cfg, ["dead"], action="discard", reason="test")
     assert res.ok, res
     assert res.detail["discarded"] == 1 and res.detail["skipped_retired"] == 0
     assert Ledger.load(cfg).posts["dead"].state is PostState.rejected
@@ -107,7 +107,7 @@ def test_each_retry_verb_refuses_retired_lineage(tmp_path, verb, reason_text, ki
     _chain(led, "live", error_reason=reason_text, error_kind=kind)
     _chain(led, "dead", retire=retire, error_reason=reason_text, error_kind=kind)
     led.save()
-    res = getattr(actions, verb)(cfg)
+    res = getattr(actions_recover, verb)(cfg)
     assert res.ok, res
     assert res.detail["retried"] == 1 and res.detail["skipped_retired"] == 1
     after = Ledger.load(cfg).posts
@@ -123,7 +123,7 @@ def test_stored_retired_post_is_not_revertible(tmp_path):
     led = Ledger.load(cfg)
     _chain(led, "self", state=PostState.retired, error_reason=None, error_kind=None)
     led.save()
-    res = actions.bulk_send_to_review(cfg, ["self"], reason="test")
+    res = actions_recover.bulk_send_to_review(cfg, ["self"], reason="test")
     assert res.ok, res
     assert res.detail["moved"] == 0 and res.detail["skipped_retired"] == 1
     assert Ledger.load(cfg).posts["self"].state is PostState.retired
@@ -137,7 +137,7 @@ def test_retry_oversize_does_not_transcode_a_refused_post(tmp_path):
     _chain(led, "dead", retire="clip", error_reason=_OVERSIZE, error_kind=ErrorKind.oversize)
     led.posts["dead"].media_urls = ["file:///orig.mp4"]
     led.save()
-    res = actions.retry_oversize_failures(cfg)
+    res = actions_recover.retry_oversize_failures(cfg)
     assert res.ok and res.detail["skipped_retired"] == 1 and res.detail["retried"] == 0
     after = Ledger.load(cfg).posts["dead"]
     assert after.state is PostState.failed and after.media_urls == ["file:///orig.mp4"]

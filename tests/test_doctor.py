@@ -478,7 +478,7 @@ def _destination_check(cfg):
 
 def test_queued_non_active_destination_warns_with_handle_count_and_oldest(tmp_path):
     """A future queued post on a non-active account warns; an active queued post does not count."""
-    from fanops.health_model import DepHealth, HealthReport, report_is_healthy
+    from fanops.health_types import DepHealth, HealthReport, report_is_healthy
     older = "2026-01-15T08:00:00Z"
     future = "2027-06-01T00:00:00Z"
     cfg = Config(root=tmp_path)
@@ -595,7 +595,7 @@ def test_doctor_hint_says_log_silent_when_stage_wedged(tmp_path, monkeypatch):
     # mid-pass hint says "log SILENT {n}s", NOT "has run {stage_age}s" — silence is the wedged signal.
     import fcntl, json, os
     from datetime import datetime, timezone, timedelta
-    from fanops.health_model import _STAGE_HANG_CEILING_S
+    from fanops.health_probes import _STAGE_HANG_CEILING_S
     from fanops.pipeline_run import _lock_path
     cfg = Config(root=tmp_path)
     _write_heartbeat(cfg, age_seconds=3 * 3600)             # stale loop heartbeat
@@ -943,7 +943,8 @@ def test_doctor_shows_the_rate_limit_breaker_while_it_holds(tmp_path, mocker):
     """`doctor` names a held breaker (until when, and claude's refusal) and drops it once the window runs out.
     Fails on 00b2777c: there was no breaker, so a quota outage showed only as gates aging."""
     import pytest
-    from fanops.llm import LlmRateLimitError, claude_json
+    from fanops.llm import claude_json
+    from fanops.llm_errors import LlmRateLimitError
     from claude_fakes import claude, expire
     cfg = Config(root=tmp_path)
     label = "LLM calls not held by the breaker"
@@ -962,7 +963,8 @@ def test_doctor_shows_the_rate_limit_breaker_while_it_holds(tmp_path, mocker):
 def test_doctor_names_the_login_when_a_login_failure_holds_the_breaker(tmp_path, mocker):
     """A hold for a login failure says so, never "rate or quota": the fix is a login, not a wait."""
     import pytest
-    from fanops.llm import LlmAuthError, claude_json
+    from fanops.llm import claude_json
+    from fanops.llm_errors import LlmAuthError
     from claude_fakes import LOGIN_REFUSAL, claude
     cfg = Config(root=tmp_path)
     mocker.patch("fanops.llm.subprocess.run", side_effect=claude([], {"refuse": True}, refusal=LOGIN_REFUSAL))

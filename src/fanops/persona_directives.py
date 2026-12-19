@@ -3,8 +3,7 @@
 byte-identical). The structured per-characteristic levers compile into the SUBSTANTIVE per-dimension
 instruction (casting/hook/caption) the real pipeline prompts read; the same constants drive the
 operator-facing lever catalog, the live compose breakdown, and the persona_facts transparency read.
-Everything here is PURE + duck-typed (serves a Persona OR a hydrated Account); all functions are
-re-exported from fanops.personas so every existing `from fanops.personas import ...` keeps working."""
+Everything here is PURE + duck-typed (serves a Persona OR a hydrated Account)."""
 from __future__ import annotations
 from fanops.config import Config
 from fanops import persona_levers as _levers
@@ -291,7 +290,7 @@ def produces_summary(breakdown: dict) -> list[str]:
 def persona_facts(cfg: Config, p) -> dict:
     """Transparency read: cut framing + niche terms. Caption hashtags are the source lock
     (`ship_from_lock`), not a persona compile output — `lead_tags` is always []. Length is the pick."""
-    from fanops.persona_research import persona_terms
+    from fanops.persona_research import niche_terms
     _, fr = resolved_cut_spec(p)
     return {"length_band": "", "framing": fr, "lead_tags": [],
-            "terms": persona_terms(p, cfg)}
+            "terms": niche_terms(p)}

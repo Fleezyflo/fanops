@@ -9,7 +9,8 @@ import json
 import os
 import pytest
 from fanops.config import Config
-from fanops.studio import golive, views
+from fanops.studio import golive
+from fanops.studio import views_golive
 from fanops.meta_graph import per_account_token_env_key
 from tests.keyring_fake import install_mem_keyring
 
@@ -64,7 +65,7 @@ def _ch_of(card, platform):
 
 def _rd(cfg, handle, platform):
     """The fleet channel_readiness row for this (handle, platform) — the identity the card must reproject."""
-    return next(c for c in views.channel_readiness(cfg) if c.handle == handle and c.platform == platform)
+    return next(c for c in views_golive.channel_readiness(cfg) if c.handle == handle and c.platform == platform)
 
 
 # ---- re-projection identity: the card ladder EQUALS channel_readiness (never a second computation) ----
@@ -76,7 +77,7 @@ def test_cards_reproject_channel_readiness(tmp_path, monkeypatch):
         {"handle": "ig", "account_id": "", "platforms": ["instagram"], "status": "active",
          "integrations": {"instagram": "ig_1"}},                                                  # R2 drift — not ready
     ])
-    cards = views.onboarding_account_cards(cfg)
+    cards = views_golive.onboarding_account_cards(cfg)
     assert {c.account.handle for c in cards} == {"tk", "ig"}
     for card in cards:
         for ch in card.channels:
@@ -93,7 +94,7 @@ def test_each_active_account_gets_one_card(tmp_path, monkeypatch):
         {"handle": "ig", "account_id": "", "platforms": ["instagram"], "status": "active"},
         {"handle": "tk", "account_id": "", "platforms": ["tiktok"], "status": "active"},
     ])
-    cards = views.onboarding_account_cards(cfg)
+    cards = views_golive.onboarding_account_cards(cfg)
     assert [c.account.handle for c in cards] == ["ig", "tk"]     # one card per active handle, order preserved
 
 
@@ -103,7 +104,7 @@ def test_demoted_account_gets_a_card(tmp_path, monkeypatch):
         {"handle": "ig", "account_id": "", "platforms": ["instagram"], "status": "active"},   # gates the surface
         {"handle": "sleeper", "account_id": "", "platforms": ["instagram"], "status": "planned"},
     ])
-    cards = views.onboarding_account_cards(cfg)
+    cards = views_golive.onboarding_account_cards(cfg)
     assert "sleeper" in {c.account.handle for c in cards}        # a demoted account is not a dead-end
     # a demoted account has no live channel_readiness rows (only active() is projected) -> empty ladder, promote CTA
     assert _card(cards, "sleeper").channels == []
@@ -116,9 +117,9 @@ def test_card_cta_matches_worst_channel_blocker(tmp_path, monkeypatch):
     # backend-less ("route to a scheduler backend", prio 2). The card CTA must pick the WORST (lowest prio number).
     _seed(cfg, [{"handle": "ig", "account_id": "", "platforms": ["instagram", "tiktok"], "status": "active",
                  "integrations": {"tiktok": "tk_1"}, "backends": {"tiktok": "zernio"}}])
-    card = _card(views.onboarding_account_cards(cfg), "ig")
+    card = _card(views_golive.onboarding_account_cards(cfg), "ig")
     blockers = {c.first_blocker for c in card.channels if c.first_blocker}
-    worst = min(blockers, key=views._blocker_priority)          # the SAME ordering the fleet next_blocker uses
+    worst = min(blockers, key=views_golive._blocker_priority)          # the SAME ordering the fleet next_blocker uses
     assert card.next_blocker == worst
     assert card.next_blocker == "map an integration id"
 
@@ -127,7 +128,7 @@ def test_ready_card_has_empty_blocker_no_cta(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path); monkeypatch.setenv("ZERNIO_API_KEY", "sk")
     _seed(cfg, [{"handle": "tk", "account_id": "", "platforms": ["tiktok"], "status": "active",
                  "integrations": {"tiktok": "tk_1"}, "backends": {"tiktok": "zernio"}, "persona": "v"}])
-    card = _card(views.onboarding_account_cards(cfg), "tk")
+    card = _card(views_golive.onboarding_account_cards(cfg), "tk")
     assert all(c.ready for c in card.channels)
     assert card.next_blocker == "" and card.next_anchor == ""    # ready -> ready chip, no CTA
 
@@ -136,7 +137,7 @@ def test_ready_card_has_empty_blocker_no_cta(tmp_path, monkeypatch):
 def test_card_cta_anchor_for_map_blocker(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path); monkeypatch.setenv("POSTIZ_API_KEY", "pk")
     _seed(cfg, [{"handle": "ig", "account_id": "", "platforms": ["instagram"], "status": "active"}])
-    card = _card(views.onboarding_account_cards(cfg), "ig")
+    card = _card(views_golive.onboarding_account_cards(cfg), "ig")
     assert card.next_blocker == "map an integration id"
     assert "map-ig-instagram" in card.next_anchor               # deep-links to THIS handle's unmapped-channel form
 
@@ -145,7 +146,7 @@ def test_card_cta_anchor_for_backend_blocker(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path); monkeypatch.setenv("POSTIZ_API_KEY", "pk")
     _seed(cfg, [{"handle": "ig", "account_id": "", "platforms": ["instagram"], "status": "active",
                  "integrations": {"instagram": "ig_1"}}])   # mapped, no backend -> route to a scheduler backend
-    card = _card(views.onboarding_account_cards(cfg), "ig")
+    card = _card(views_golive.onboarding_account_cards(cfg), "ig")
     assert card.next_blocker == "route to a scheduler backend"
     assert "backend-ig-instagram" in card.next_anchor
 
@@ -153,7 +154,7 @@ def test_card_cta_anchor_for_backend_blocker(tmp_path, monkeypatch):
 def test_card_cta_anchor_for_connect_blocker(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)                          # NO scheduler key -> connect-first
     _seed(cfg, [{"handle": "ig", "account_id": "", "platforms": ["instagram"], "status": "active"}])
-    card = _card(views.onboarding_account_cards(cfg), "ig")
+    card = _card(views_golive.onboarding_account_cards(cfg), "ig")
     assert card.next_blocker == "connect Postiz or Zernio first"
     assert card.next_anchor == "#golive-connect"
 
@@ -163,7 +164,7 @@ def test_card_cta_anchor_for_persona_blocker(tmp_path, monkeypatch):
     monkeypatch.setenv("FANOPS_ACCOUNT_CASTING", "1")
     _seed(cfg, [{"handle": "ig", "account_id": "", "platforms": ["instagram"], "status": "active",
                  "integrations": {"instagram": "ig_1"}, "backends": {"instagram": "postiz"}}])
-    card = _card(views.onboarding_account_cards(cfg), "ig")
+    card = _card(views_golive.onboarding_account_cards(cfg), "ig")
     assert card.next_blocker == "link a persona"
     assert card.next_anchor == "#persona-ig"
 
@@ -172,7 +173,7 @@ def test_card_cta_anchor_for_persona_blocker(tmp_path, monkeypatch):
 def test_golive_status_carries_account_cards(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path); monkeypatch.setenv("POSTIZ_API_KEY", "pk")
     _seed(cfg, [{"handle": "ig", "account_id": "", "platforms": ["instagram"], "status": "active"}])
-    st = views.golive_status(cfg)
+    st = views_golive.golive_status(cfg)
     assert [c.account.handle for c in st.account_cards] == ["ig"]
 
 
@@ -202,4 +203,4 @@ def test_fresh_workspace_add_account_first(tmp_path, monkeypatch):
     html = _client(cfg).get("/golive").get_data(as_text=True)
     assert "/golive/account/add" in html
     assert 'name="handle"' in html and "Add account" in html    # the add-account form is present on an empty workspace
-    assert views.onboarding_account_cards(cfg) == []             # and there are no account cards to hunt through
+    assert views_golive.onboarding_account_cards(cfg) == []             # and there are no account cards to hunt through

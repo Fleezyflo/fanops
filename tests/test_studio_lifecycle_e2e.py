@@ -49,23 +49,23 @@ def test_studio_real_lifecycle_replacement(tmp_path, monkeypatch):
     assert studio_mod.studio_plist_path().name == f"{temp_label}.plist"
 
     try:
-        res_a = daemon.install_studio(cfg, host=host, port=temp_port, wait=True)
+        res_a = studio_mod.install_studio(cfg, host=host, port=temp_port, wait=True)
         if not res_a.get("studio_loaded"):
             pytest.fail(f"Generation A did not answer within the Studio port budget: {res_a.get('error')}")
         gen_a = res_a["generation"]
         assert len(gen_a) == 32
-        fp_a = daemon._studio_get_fingerprint(host=host, port=temp_port)
+        fp_a = studio_mod._studio_get_fingerprint(host=host, port=temp_port)
         assert fp_a is not None and fp_a.get("generation") == gen_a
         pid_a = fp_a["pid"]
 
-        res_b = daemon.install_studio(cfg, host=host, port=temp_port, wait=True)
+        res_b = studio_mod.install_studio(cfg, host=host, port=temp_port, wait=True)
         if not res_b.get("studio_loaded"):
             pytest.fail(f"Generation B did not answer within the Studio port budget: {res_b.get('error')}")
         gen_b = res_b["generation"]
         assert len(gen_b) == 32
-        fp_b = daemon._studio_get_fingerprint(host=host, port=temp_port)
+        fp_b = studio_mod._studio_get_fingerprint(host=host, port=temp_port)
         assert fp_b is not None and fp_b.get("generation") == gen_b
         assert fp_b["pid"] != pid_a
         assert gen_b != gen_a
     finally:
-        daemon.stop_studio(cfg, remove=True)
+        studio_mod.stop_studio(cfg, remove=True)

@@ -10,7 +10,7 @@ from fanops.artifacts import manifest_path
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Source, SourceState
-from fanops.transcribe import transcribe_source
+from fanops.transcribe_engine import transcribe_source
 
 
 def test_produce_transcript_stamps_engine_model_and_wall_time(tmp_path, mocker, monkeypatch):
@@ -25,7 +25,7 @@ def test_produce_transcript_stamps_engine_model_and_wall_time(tmp_path, mocker, 
             json.dumps({"language": "en", "segments": [{"start": 0.0, "end": 1.0, "text": "hi"}]}))
         class R: returncode = 0; stderr = ""; stdout = ""
         return R()
-    mocker.patch("fanops.transcribe.subprocess.run", side_effect=fake_run)
+    mocker.patch("subprocess.run", side_effect=fake_run)
     transcribe_source(led, cfg, "s1")
     rec = json.loads(manifest_path(cfg, "s1").read_text())["stages"]["transcribe"]
     assert rec["engine"] == "faster-whisper" and rec["model"] == "large-v3"   # 60s source -> accuracy pick

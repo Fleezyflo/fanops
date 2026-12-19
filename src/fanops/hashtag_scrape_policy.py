@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from fanops.config import Config, _SCRAPE_COTAG_ENQUEUE_DEFAULT, _SCRAPE_TRY_CAP_DEFAULT
+from fanops.config import Config
 from fanops.controlio import write_json_atomic
 
 _COOLDOWN_NAME = ".hashtag_scrape_cooldown.json"  # Instagram platform-stop backoff (MOL-695); never sleep
@@ -25,8 +25,6 @@ _AUTH_HOLD_REASONS = frozenset({
 })
 # MOL-858 nests budget+freeze under accounts[user].
 _SCRAPE_DAY_BUDGET = 40        # request-units per UTC day per scrape account (accounts[user].used)
-_SCRAPE_TRY_CAP = _SCRAPE_TRY_CAP_DEFAULT
-_SCRAPE_COTAG_ENQUEUE_CAP = _SCRAPE_COTAG_ENQUEUE_DEFAULT
 
 _DEFAULT_OUTAGE_CADENCE_S = 12 * 60 * 60  # matches fanops_hashtags._REFRESH_CADENCE_S
 

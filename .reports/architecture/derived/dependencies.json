@@ -9,13 +9,7 @@
       "fanops.caption_ingest",
       "fanops.config",
       "fanops.controlio",
-      "fanops.fanops_hashtags",
-      "fanops.hashtag_refresh",
-      "fanops.hashtag_scrape_policy",
       "fanops.hashtags",
-      "fanops.ig_hashtag_scrape",
-      "fanops.ig_safari_shell",
-      "fanops.ig_web_scrape",
       "fanops.ledger",
       "fanops.ledger_bridge",
       "fanops.ledger_sqlite",
@@ -24,24 +18,18 @@
       "fanops.meta_graph",
       "fanops.persona_directives",
       "fanops.persona_research",
-      "fanops.persona_store",
       "fanops.personas",
       "fanops.post",
       "fanops.post.compress",
       "fanops.post.dryrun",
       "fanops.post.media",
-      "fanops.post.metrics",
       "fanops.post.metrics.postiz_read",
       "fanops.post.metrics.zernio_read",
       "fanops.post.postiz",
       "fanops.post.providers",
       "fanops.post.zernio",
       "fanops.postiz_lifecycle",
-      "fanops.source_tags",
-      "fanops.source_tags_scrape",
-      "fanops.source_tags_shortlist",
       "fanops.source_tags_sidecar",
-      "fanops.source_tags_walk",
       "fanops.tag_activity",
       "fanops.tag_line",
       "fanops.tagging"
@@ -68,7 +56,6 @@
       "fanops.reconcile",
       "fanops.studio.views_common",
       "fanops.studio.views_posted",
-      "fanops.studio.views_results",
       "fanops.studio.views_review",
       "fanops.studio.views_schedule",
       "fanops.timing_bias",
@@ -85,21 +72,6 @@
       "fanops.studio.app_routes_personas"
     ],
     [
-      "fanops.studio.views",
-      "fanops.studio.views_golive",
-      "fanops.studio.views_home",
-      "fanops.studio.views_library",
-      "fanops.studio.views_live",
-      "fanops.studio.views_run"
-    ],
-    [
-      "fanops.studio.actions",
-      "fanops.studio.actions_approve",
-      "fanops.studio.actions_crosspost",
-      "fanops.studio.actions_edit",
-      "fanops.studio.actions_schedule"
-    ],
-    [
       "fanops.artifacts",
       "fanops.signals",
       "fanops.transcribe",
@@ -112,8 +84,17 @@
       "fanops.reframe_apply"
     ],
     [
+      "fanops.hashtag_scrape_policy",
+      "fanops.ig_hashtag_scrape",
+      "fanops.ig_safari_shell"
+    ],
+    [
       "fanops.prompts",
       "fanops.prompts_caption"
+    ],
+    [
+      "fanops.source_tags_scrape",
+      "fanops.source_tags_walk"
     ]
   ],
   "confidence": "CERTAIN",
@@ -142,6 +123,7 @@
       ],
       "lazy": [
         "fanops.ledger",
+        "fanops.persona_directives",
         "fanops.personas"
       ],
       "optional": [],
@@ -188,7 +170,8 @@
       ],
       "lazy": [
         "fanops.signals",
-        "fanops.transcribe"
+        "fanops.speech_trust",
+        "fanops.transcribe_engine"
       ],
       "optional": [],
       "typing": []
@@ -240,7 +223,6 @@
     },
     "fanops.canary": {
       "compile": [
-        "fanops",
         "fanops.accounts",
         "fanops.audit",
         "fanops.canary_baseline",
@@ -253,6 +235,7 @@
       ],
       "lazy": [
         "fanops.clip",
+        "fanops.clip_ffmpeg",
         "fanops.controlio",
         "fanops.media_probe",
         "fanops.personas",
@@ -300,15 +283,15 @@
         "fanops.hashtags",
         "fanops.ledger",
         "fanops.models",
-        "fanops.personas",
+        "fanops.persona_directives",
         "fanops.variant_learning",
         "fanops.variant_transfer"
       ],
       "lazy": [
-        "fanops.clip",
         "fanops.moments",
-        "fanops.transcribe",
-        "fanops.validation_gate"
+        "fanops.speech_trust",
+        "fanops.validation_gate",
+        "fanops.window_math"
       ],
       "optional": [],
       "typing": []
@@ -324,7 +307,7 @@
         "fanops.tagging"
       ],
       "lazy": [
-        "fanops.source_tags"
+        "fanops.source_tags_sidecar"
       ],
       "optional": [],
       "typing": []
@@ -368,7 +351,6 @@
         "fanops.pipeline",
         "fanops.reconcile",
         "fanops.responder",
-        "fanops.timing_bias",
         "fanops.track",
         "fanops.variant_amplify"
       ],
@@ -377,6 +359,7 @@
         "fanops.accounts",
         "fanops.audit",
         "fanops.canary",
+        "fanops.canary_baseline",
         "fanops.cli_dispatch",
         "fanops.compose",
         "fanops.config_introspect",
@@ -387,6 +370,7 @@
         "fanops.doctor",
         "fanops.health",
         "fanops.health_model",
+        "fanops.health_types",
         "fanops.ingest",
         "fanops.init_flow",
         "fanops.ledger_wipe",
@@ -401,10 +385,11 @@
         "fanops.reconcile",
         "fanops.reframe",
         "fanops.reframe_apply",
-        "fanops.studio.actions",
+        "fanops.studio.actions_crosspost",
+        "fanops.studio.actions_recover",
         "fanops.studio.app",
-        "fanops.studio.views",
-        "fanops.studio.views_results",
+        "fanops.studio.views_posted",
+        "fanops.studio.views_run",
         "fanops.studio_desktop",
         "fanops.text",
         "fanops.timeutil",
@@ -421,6 +406,7 @@
         "fanops",
         "fanops.cli",
         "fanops.fanops_hashtags",
+        "fanops.hashtag_refresh",
         "fanops.learn_doctor",
         "fanops.lever_docs",
         "fanops.paths_rebase",
@@ -452,11 +438,12 @@
         "fanops",
         "fanops.cli",
         "fanops.fanops_account_stats",
-        "fanops.fanops_hashtags",
         "fanops.hashtag_refresh",
+        "fanops.ig_safari_shell",
         "fanops.pipeline_run",
         "fanops.tag_activity",
-        "fanops.tag_line"
+        "fanops.tag_line",
+        "fanops.timing_bias"
       ],
       "optional": [],
       "typing": []
@@ -475,14 +462,13 @@
         "fanops.overlay",
         "fanops.reframe_vf",
         "fanops.render_fingerprint",
-        "fanops.visual_start",
         "fanops.window_math"
       ],
       "lazy": [
         "fanops.artifacts",
         "fanops.errors",
         "fanops.impact_cut",
-        "fanops.ingest",
+        "fanops.media_probe",
         "fanops.reframe_apply",
         "fanops.stage_lock"
       ],
@@ -564,7 +550,8 @@
         "fanops.models",
         "fanops.overlay",
         "fanops.tagging",
-        "fanops.timeutil"
+        "fanops.timeutil",
+        "fanops.window_math"
       ],
       "lazy": [
         "fanops.timing_bias"
@@ -596,7 +583,7 @@
       "lazy": [
         "fanops.cutover",
         "fanops.models",
-        "fanops.post.metrics",
+        "fanops.post.metrics.postiz_read",
         "fanops.track"
       ],
       "optional": [],
@@ -614,7 +601,7 @@
         "fanops.controlio",
         "fanops.daemon_studio",
         "fanops.errors",
-        "fanops.health_model",
+        "fanops.health_probes",
         "fanops.pipeline_run",
         "fanops.postiz_lifecycle"
       ],
@@ -663,6 +650,7 @@
         "fanops.p4_dim_bias",
         "fanops.reach_ranking",
         "fanops.reconcile",
+        "fanops.reconcile_mirror",
         "fanops.timing_bias",
         "fanops.validation_gate",
         "fanops.variant_amplify"
@@ -698,10 +686,14 @@
         "fanops",
         "fanops.caption_compose",
         "fanops.daemon",
+        "fanops.daemon_siblings",
         "fanops.errors",
         "fanops.hashtag_refresh",
         "fanops.hashtag_scrape_policy",
         "fanops.health_model",
+        "fanops.health_probes",
+        "fanops.health_projectors",
+        "fanops.health_types",
         "fanops.ig_hashtag_scrape",
         "fanops.ledger",
         "fanops.llm",
@@ -748,15 +740,10 @@
     "fanops.fanops_hashtags": {
       "compile": [
         "fanops.config",
-        "fanops.controlio",
-        "fanops.hashtag_refresh",
-        "fanops.hashtag_scrape_policy",
-        "fanops.ig_safari_shell",
         "fanops.log"
       ],
       "lazy": [
         "fanops.ledger",
-        "fanops.source_tags",
         "fanops.source_tags_sidecar"
       ],
       "optional": [],
@@ -770,7 +757,7 @@
         "fanops.track"
       ],
       "lazy": [
-        "fanops.post.metrics"
+        "fanops.post.metrics.postiz_read"
       ],
       "optional": [],
       "typing": []
@@ -785,7 +772,7 @@
       "compile": [
         "fanops.errors",
         "fanops.framing_outcomes",
-        "fanops.transcribe"
+        "fanops.speech_trust"
       ],
       "lazy": [
         "fanops",
@@ -824,7 +811,6 @@
         "fanops.ledger",
         "fanops.persona_research",
         "fanops.personas",
-        "fanops.source_tags",
         "fanops.source_tags_sidecar",
         "fanops.tag_activity",
         "fanops.tag_line"
@@ -857,13 +843,15 @@
     "fanops.health": {
       "compile": [
         "fanops.config",
-        "fanops.health_model"
+        "fanops.health_probes",
+        "fanops.health_types"
       ],
       "lazy": [
         "fanops",
         "fanops.controlio",
         "fanops.daemon",
-        "fanops.health_model",
+        "fanops.daemon_siblings",
+        "fanops.health_probes",
         "fanops.ledger",
         "fanops.models",
         "fanops.pipeline_status",
@@ -960,7 +948,7 @@
       ],
       "lazy": [
         "fanops.errors",
-        "fanops.fanops_hashtags",
+        "fanops.hashtag_scrape_policy",
         "fanops.ig_safari_shell",
         "fanops.secret_provider"
       ],
@@ -973,7 +961,7 @@
         "fanops.ig_hashtag_scrape"
       ],
       "lazy": [
-        "fanops.fanops_hashtags",
+        "fanops.hashtag_scrape_policy",
         "fanops.ig_hashtag_scrape",
         "fanops.timeutil"
       ],
@@ -988,7 +976,7 @@
         "fanops.ig_safari_shell"
       ],
       "lazy": [
-        "fanops.fanops_hashtags",
+        "fanops.hashtag_scrape_policy",
         "fanops.ig_hashtag_scrape"
       ],
       "optional": [],
@@ -1040,6 +1028,7 @@
       ],
       "lazy": [
         "fanops.health_model",
+        "fanops.health_types",
         "fanops.studio.golive"
       ],
       "optional": [],
@@ -1147,7 +1136,7 @@
         "fanops.config",
         "fanops.moments",
         "fanops.persona_levers",
-        "fanops.personas"
+        "fanops.persona_store"
       ],
       "lazy": [
         "fanops.log"
@@ -1208,7 +1197,7 @@
       "lazy": [
         "fanops.accounts",
         "fanops.models",
-        "fanops.post.metrics"
+        "fanops.post.metrics.zernio_read"
       ],
       "optional": [],
       "typing": []
@@ -1244,7 +1233,6 @@
       "compile": [
         "fanops.accounts",
         "fanops.agentstep",
-        "fanops.clip",
         "fanops.config",
         "fanops.control",
         "fanops.hookcheck",
@@ -1254,19 +1242,20 @@
         "fanops.log",
         "fanops.models",
         "fanops.moment_hook_learning",
-        "fanops.personas",
-        "fanops.timeutil"
+        "fanops.persona_directives",
+        "fanops.timeutil",
+        "fanops.window_math"
       ],
       "lazy": [
         "fanops.accounts",
         "fanops.caption_ingest",
         "fanops.ids",
         "fanops.persona_directives",
-        "fanops.personas",
         "fanops.prompts",
         "fanops.signals",
+        "fanops.speech_trust",
         "fanops.text",
-        "fanops.transcribe"
+        "fanops.transcribe_engine"
       ],
       "optional": [],
       "typing": []
@@ -1370,10 +1359,7 @@
       "compile": [
         "fanops.config",
         "fanops.errors",
-        "fanops.persona_directives",
-        "fanops.persona_levers",
-        "fanops.persona_research",
-        "fanops.persona_store"
+        "fanops.persona_levers"
       ],
       "lazy": [],
       "optional": [],
@@ -1409,16 +1395,17 @@
         "fanops.responder",
         "fanops.router",
         "fanops.signals",
-        "fanops.source_tags",
+        "fanops.source_tags_shortlist",
+        "fanops.source_tags_walk",
         "fanops.stitch_render",
         "fanops.timeutil",
-        "fanops.transcribe"
+        "fanops.transcribe_engine"
       ],
       "lazy": [
         "fanops.agentstep",
         "fanops.artifacts",
         "fanops.pipeline_status",
-        "fanops.transcribe"
+        "fanops.transcribe_engine"
       ],
       "optional": [],
       "typing": []
@@ -1504,11 +1491,7 @@
       "typing": []
     },
     "fanops.post.metrics": {
-      "compile": [
-        "fanops.post.metrics.common",
-        "fanops.post.metrics.postiz_read",
-        "fanops.post.metrics.zernio_read"
-      ],
+      "compile": [],
       "lazy": [],
       "optional": [],
       "typing": []
@@ -1681,7 +1664,7 @@
       ],
       "lazy": [
         "fanops.caption_compose",
-        "fanops.post.metrics"
+        "fanops.post.metrics.zernio_read"
       ],
       "optional": [],
       "typing": []
@@ -1710,12 +1693,12 @@
         "fanops.models",
         "fanops.signals",
         "fanops.stitch_render",
-        "fanops.transcribe"
+        "fanops.transcribe_engine"
       ],
       "lazy": [
         "fanops.moments",
         "fanops.pipeline_run",
-        "fanops.transcribe"
+        "fanops.transcribe_engine"
       ],
       "optional": [],
       "typing": []
@@ -1757,7 +1740,7 @@
       ],
       "lazy": [
         "fanops.crosspost",
-        "fanops.studio.views"
+        "fanops.studio.views_common"
       ],
       "optional": [],
       "typing": []
@@ -1777,11 +1760,12 @@
         "fanops.accounts",
         "fanops.caption_compose",
         "fanops.models",
-        "fanops.post.metrics",
+        "fanops.post.metrics.postiz_read",
         "fanops.post.metrics.zernio_read",
         "fanops.post.postiz_errors",
         "fanops.post.publish_archive",
-        "fanops.post.run",
+        "fanops.post.publish_requeue",
+        "fanops.post.zernio",
         "fanops.postiz_lifecycle",
         "fanops.studio.views_common"
       ],
@@ -1797,7 +1781,8 @@
       ],
       "lazy": [
         "fanops.accounts",
-        "fanops.post.metrics"
+        "fanops.post.metrics.common",
+        "fanops.post.metrics.zernio_read"
       ],
       "optional": [],
       "typing": []
@@ -1812,7 +1797,9 @@
         "fanops.ids",
         "fanops.ledger",
         "fanops.log",
-        "fanops.render_fingerprint"
+        "fanops.render_fingerprint",
+        "fanops.visual_start",
+        "fanops.window_math"
       ],
       "lazy": [],
       "optional": [],
@@ -1862,6 +1849,7 @@
         "fanops.escalation",
         "fanops.gate_keys",
         "fanops.llm",
+        "fanops.llm_errors",
         "fanops.log",
         "fanops.models",
         "fanops.prompts",
@@ -1936,17 +1924,6 @@
       "optional": [],
       "typing": []
     },
-    "fanops.source_tags": {
-      "compile": [
-        "fanops.source_tags_scrape",
-        "fanops.source_tags_shortlist",
-        "fanops.source_tags_sidecar",
-        "fanops.source_tags_walk"
-      ],
-      "lazy": [],
-      "optional": [],
-      "typing": []
-    },
     "fanops.source_tags_scrape": {
       "compile": [
         "fanops.controlio",
@@ -1970,7 +1947,8 @@
         "fanops.source_tags_sidecar"
       ],
       "lazy": [
-        "fanops.llm"
+        "fanops.llm",
+        "fanops.llm_errors"
       ],
       "optional": [],
       "typing": []
@@ -1994,7 +1972,7 @@
         "fanops.source_tags_sidecar"
       ],
       "lazy": [
-        "fanops.fanops_hashtags",
+        "fanops.hashtag_scrape_policy",
         "fanops.ig_safari_shell",
         "fanops.ig_web_scrape",
         "fanops.ledger",
@@ -2058,16 +2036,9 @@
         "fanops.ledger",
         "fanops.log",
         "fanops.models",
-        "fanops.studio.actions_approve",
-        "fanops.studio.actions_casting",
         "fanops.studio.actions_common",
-        "fanops.studio.actions_crosspost",
         "fanops.studio.actions_edit",
-        "fanops.studio.actions_publish",
-        "fanops.studio.actions_recover",
-        "fanops.studio.actions_run",
-        "fanops.studio.actions_schedule",
-        "fanops.studio.actions_segments"
+        "fanops.studio.actions_run"
       ],
       "lazy": [
         "fanops.agentstep",
@@ -2094,7 +2065,6 @@
         "fanops.log",
         "fanops.models",
         "fanops.studio.actions_common",
-        "fanops.studio.views",
         "fanops.studio.views_common",
         "fanops.timeutil"
       ],
@@ -2102,8 +2072,9 @@
         "fanops.caption_compose",
         "fanops.clip",
         "fanops.studio",
-        "fanops.studio.actions",
-        "fanops.studio.actions_edit"
+        "fanops.studio.actions_common",
+        "fanops.studio.actions_edit",
+        "fanops.window_math"
       ],
       "optional": [],
       "typing": []
@@ -2144,8 +2115,6 @@
         "fanops.ig_safari_shell",
         "fanops.ig_web_scrape",
         "fanops.models",
-        "fanops.studio",
-        "fanops.studio.actions",
         "fanops.studio.actions_approve",
         "fanops.tag_line"
       ],
@@ -2160,7 +2129,7 @@
         "fanops.log",
         "fanops.models",
         "fanops.studio.actions_common",
-        "fanops.studio.views",
+        "fanops.studio.views_common",
         "fanops.timeutil"
       ],
       "lazy": [
@@ -2171,16 +2140,18 @@
         "fanops.hashtags",
         "fanops.hookcheck",
         "fanops.llm",
+        "fanops.llm_errors",
         "fanops.models",
         "fanops.moment_hook_learning",
         "fanops.moments",
-        "fanops.personas",
+        "fanops.persona_directives",
         "fanops.prompts",
         "fanops.recaption",
         "fanops.responder",
+        "fanops.speech_trust",
         "fanops.studio",
-        "fanops.studio.actions",
-        "fanops.transcribe"
+        "fanops.studio.actions_common",
+        "fanops.window_math"
       ],
       "optional": [],
       "typing": []
@@ -2207,7 +2178,7 @@
         "fanops.post.zernio",
         "fanops.postiz_lifecycle",
         "fanops.reconcile",
-        "fanops.studio.views_results"
+        "fanops.studio.views_posted"
       ],
       "optional": [],
       "typing": []
@@ -2225,10 +2196,10 @@
       "lazy": [
         "fanops.models",
         "fanops.post.compress",
-        "fanops.post.run",
+        "fanops.post.publish_requeue",
         "fanops.reconcile",
         "fanops.studio.views_common",
-        "fanops.studio.views_results"
+        "fanops.studio.views_posted"
       ],
       "optional": [],
       "typing": []
@@ -2270,7 +2241,7 @@
         "fanops.models",
         "fanops.studio.actions_common",
         "fanops.studio.actions_edit",
-        "fanops.studio.views",
+        "fanops.studio.views_common",
         "fanops.timeutil"
       ],
       "lazy": [
@@ -2280,7 +2251,7 @@
         "fanops.studio.actions_approve",
         "fanops.studio.actions_publish",
         "fanops.studio.views_common",
-        "fanops.studio.views_results",
+        "fanops.studio.views_schedule",
         "fanops.timeutil"
       ],
       "optional": [],
@@ -2316,11 +2287,19 @@
         "fanops.config",
         "fanops.ledger",
         "fanops.models",
-        "fanops.personas",
+        "fanops.persona_directives",
         "fanops.studio",
         "fanops.studio.actions",
+        "fanops.studio.actions_approve",
+        "fanops.studio.actions_publish",
         "fanops.studio.app_request",
         "fanops.studio.views",
+        "fanops.studio.views_common",
+        "fanops.studio.views_home",
+        "fanops.studio.views_posted",
+        "fanops.studio.views_review",
+        "fanops.studio.views_run",
+        "fanops.studio.views_schedule",
         "fanops.timeutil"
       ],
       "lazy": [
@@ -2345,6 +2324,7 @@
         "fanops.config",
         "fanops.studio",
         "fanops.studio.views",
+        "fanops.studio.views_review",
         "fanops.timeutil"
       ],
       "lazy": [
@@ -2360,11 +2340,12 @@
         "fanops.studio.actions",
         "fanops.studio.app",
         "fanops.studio.golive",
-        "fanops.studio.views"
+        "fanops.studio.views_golive"
       ],
       "lazy": [
         "fanops.health",
-        "fanops.health_model",
+        "fanops.health_projectors",
+        "fanops.health_types",
         "fanops.studio",
         "fanops.studio.views_common"
       ],
@@ -2385,7 +2366,10 @@
       "compile": [
         "fanops.studio",
         "fanops.studio.actions",
-        "fanops.studio.views"
+        "fanops.studio.actions_publish",
+        "fanops.studio.actions_recover",
+        "fanops.studio.views",
+        "fanops.studio.views_home"
       ],
       "lazy": [],
       "optional": [],
@@ -2431,7 +2415,11 @@
         "fanops.ledger",
         "fanops.studio",
         "fanops.studio.actions",
+        "fanops.studio.actions_approve",
+        "fanops.studio.actions_casting",
         "fanops.studio.actions_edit",
+        "fanops.studio.actions_schedule",
+        "fanops.studio.actions_segments",
         "fanops.studio.app_request",
         "fanops.studio.views",
         "fanops.studio.views_common",
@@ -2445,8 +2433,11 @@
       "compile": [
         "fanops.studio",
         "fanops.studio.actions",
-        "fanops.studio.views",
-        "fanops.studio.views_live"
+        "fanops.studio.actions_run",
+        "fanops.studio.views_home",
+        "fanops.studio.views_library",
+        "fanops.studio.views_live",
+        "fanops.studio.views_run"
       ],
       "lazy": [
         "fanops.studio.app_request"
@@ -2459,9 +2450,17 @@
         "fanops.accounts",
         "fanops.ledger",
         "fanops.studio",
-        "fanops.studio.actions",
+        "fanops.studio.actions_approve",
+        "fanops.studio.actions_crosspost",
+        "fanops.studio.actions_publish",
+        "fanops.studio.actions_recover",
+        "fanops.studio.actions_schedule",
         "fanops.studio.app_request",
-        "fanops.studio.views"
+        "fanops.studio.views",
+        "fanops.studio.views_common",
+        "fanops.studio.views_home",
+        "fanops.studio.views_posted",
+        "fanops.studio.views_schedule"
       ],
       "lazy": [],
       "optional": [],
@@ -2482,7 +2481,7 @@
         "fanops.post.zernio",
         "fanops.secret_provider",
         "fanops.settings",
-        "fanops.studio.actions"
+        "fanops.studio.actions_common"
       ],
       "lazy": [
         "fanops",
@@ -2504,8 +2503,10 @@
         "fanops.config",
         "fanops.errors",
         "fanops.log",
+        "fanops.persona_directives",
+        "fanops.persona_store",
         "fanops.personas",
-        "fanops.studio.actions"
+        "fanops.studio.actions_common"
       ],
       "lazy": [
         "fanops.personas"
@@ -2545,26 +2546,22 @@
         "fanops.health_projectors",
         "fanops.ledger",
         "fanops.studio",
-        "fanops.studio.views_common",
-        "fanops.studio.views_golive",
-        "fanops.studio.views_home",
-        "fanops.studio.views_library",
-        "fanops.studio.views_live",
-        "fanops.studio.views_results",
-        "fanops.studio.views_review",
-        "fanops.studio.views_run"
+        "fanops.studio.views_common"
       ],
       "lazy": [
         "fanops",
         "fanops.accounts",
         "fanops.daemon",
+        "fanops.daemon_siblings",
         "fanops.hashtags",
         "fanops.health",
-        "fanops.health_model",
+        "fanops.health_probes",
+        "fanops.health_projectors",
         "fanops.lever_docs",
         "fanops.log",
         "fanops.meta_graph",
         "fanops.models",
+        "fanops.persona_directives",
         "fanops.personas",
         "fanops.pipeline",
         "fanops.pipeline_run",
@@ -2586,7 +2583,7 @@
         "fanops.health",
         "fanops.models",
         "fanops.postiz_lifecycle",
-        "fanops.studio.views_results",
+        "fanops.studio.views_schedule",
         "fanops.timeutil"
       ],
       "optional": [],
@@ -2601,6 +2598,7 @@
         "fanops.config",
         "fanops.doctor",
         "fanops.health_model",
+        "fanops.health_projectors",
         "fanops.log",
         "fanops.models",
         "fanops.pipeline_run",
@@ -2620,7 +2618,7 @@
         "fanops.log"
       ],
       "lazy": [
-        "fanops.source_tags"
+        "fanops.source_tags_sidecar"
       ],
       "optional": [],
       "typing": []
@@ -2639,12 +2637,13 @@
         "fanops.personas",
         "fanops.studio",
         "fanops.studio.views",
-        "fanops.studio.views_results",
+        "fanops.studio.views_golive",
+        "fanops.studio.views_posted",
         "fanops.timeutil"
       ],
       "optional": [],
       "typing": [
-        "fanops.studio.views"
+        "fanops.studio.views_golive"
       ]
     },
     "fanops.studio.views_library": {
@@ -2660,10 +2659,10 @@
         "fanops.artifacts",
         "fanops.log",
         "fanops.pipeline_status",
+        "fanops.speech_trust",
         "fanops.studio",
-        "fanops.studio.views",
         "fanops.studio.views_review",
-        "fanops.transcribe"
+        "fanops.studio.views_run"
       ],
       "optional": [],
       "typing": []
@@ -2705,15 +2704,6 @@
       "optional": [],
       "typing": []
     },
-    "fanops.studio.views_results": {
-      "compile": [
-        "fanops.studio.views_posted",
-        "fanops.studio.views_schedule"
-      ],
-      "lazy": [],
-      "optional": [],
-      "typing": []
-    },
     "fanops.studio.views_review": {
       "compile": [
         "fanops.accounts",
@@ -2721,7 +2711,7 @@
         "fanops.config",
         "fanops.ledger",
         "fanops.models",
-        "fanops.personas",
+        "fanops.persona_directives",
         "fanops.post.media",
         "fanops.studio.actions_common",
         "fanops.studio.preview_media",
@@ -2730,7 +2720,7 @@
       ],
       "lazy": [
         "fanops.caption_compose",
-        "fanops.studio.views_results",
+        "fanops.studio.views_schedule",
         "fanops.tag_activity",
         "fanops.tag_line"
       ],
@@ -2755,9 +2745,9 @@
         "fanops.models",
         "fanops.pipeline_run",
         "fanops.pipeline_status",
+        "fanops.speech_trust",
         "fanops.studio",
-        "fanops.studio.views",
-        "fanops.transcribe"
+        "fanops.studio.views"
       ],
       "optional": [],
       "typing": []
@@ -2818,6 +2808,7 @@
       "lazy": [
         "fanops.ledger",
         "fanops.llm",
+        "fanops.llm_errors",
         "fanops.speech_trust"
       ],
       "optional": [],
@@ -2874,7 +2865,8 @@
         "fanops.cutover",
         "fanops.errors",
         "fanops.meta_graph",
-        "fanops.post.metrics",
+        "fanops.post.metrics.postiz_read",
+        "fanops.post.metrics.zernio_read",
         "fanops.validation_gate"
       ],
       "optional": [],
@@ -2882,9 +2874,7 @@
     },
     "fanops.transcribe": {
       "compile": [
-        "fanops.speech_trust",
-        "fanops.transcribe_engine",
-        "fanops.vocals"
+        "fanops.transcribe_engine"
       ],
       "lazy": [],
       "optional": [],
@@ -2901,9 +2891,11 @@
         "fanops.stage_lock"
       ],
       "lazy": [
+        "fanops",
         "fanops.artifacts",
         "fanops.pipeline_run",
-        "fanops.transcribe"
+        "fanops.transcribe",
+        "fanops.vocals"
       ],
       "optional": [],
       "typing": []
@@ -2973,7 +2965,7 @@
         "fanops.models"
       ],
       "lazy": [
-        "fanops.transcribe"
+        "fanops.speech_trust"
       ],
       "optional": [],
       "typing": []
@@ -3078,7 +3070,7 @@
     ]
   },
   "fan_in_compile": {
-    "fanops": 17,
+    "fanops": 16,
     "fanops._fwrun": 0,
     "fanops.accounts": 21,
     "fanops.adjust": 3,
@@ -3101,13 +3093,13 @@
     "fanops.cli_dispatch": 0,
     "fanops.cli_parser": 1,
     "fanops.cli_run": 1,
-    "fanops.clip": 7,
+    "fanops.clip": 6,
     "fanops.clip_ffmpeg": 1,
     "fanops.compose": 1,
     "fanops.config": 122,
     "fanops.config_introspect": 0,
     "fanops.control": 4,
-    "fanops.controlio": 20,
+    "fanops.controlio": 19,
     "fanops.crosspost": 1,
     "fanops.cutover": 1,
     "fanops.cutover_postiz": 0,
@@ -3126,19 +3118,19 @@
     "fanops.framing": 6,
     "fanops.framing_outcomes": 3,
     "fanops.gate_keys": 3,
-    "fanops.hashtag_refresh": 1,
-    "fanops.hashtag_scrape_policy": 2,
+    "fanops.hashtag_refresh": 0,
+    "fanops.hashtag_scrape_policy": 1,
     "fanops.hashtags": 15,
     "fanops.health": 0,
-    "fanops.health_model": 1,
-    "fanops.health_probes": 2,
+    "fanops.health_model": 0,
+    "fanops.health_probes": 3,
     "fanops.health_projectors": 4,
-    "fanops.health_types": 4,
+    "fanops.health_types": 5,
     "fanops.hookcheck": 1,
     "fanops.hookscore": 2,
     "fanops.ids": 14,
     "fanops.ig_hashtag_scrape": 4,
-    "fanops.ig_safari_shell": 3,
+    "fanops.ig_safari_shell": 2,
     "fanops.ig_web_scrape": 0,
     "fanops.impact_cut": 1,
     "fanops.ingest": 3,
@@ -3153,7 +3145,7 @@
     "fanops.ledger_wipe": 1,
     "fanops.lever_docs": 0,
     "fanops.llm": 1,
-    "fanops.llm_errors": 3,
+    "fanops.llm_errors": 4,
     "fanops.llm_json": 1,
     "fanops.log": 64,
     "fanops.media_probe": 6,
@@ -3166,11 +3158,11 @@
     "fanops.overlay_reburn": 0,
     "fanops.p4_dim_bias": 1,
     "fanops.paths_rebase": 0,
-    "fanops.persona_directives": 1,
+    "fanops.persona_directives": 5,
     "fanops.persona_levers": 4,
-    "fanops.persona_research": 1,
-    "fanops.persona_store": 1,
-    "fanops.personas": 7,
+    "fanops.persona_research": 0,
+    "fanops.persona_store": 2,
+    "fanops.personas": 2,
     "fanops.pipeline": 2,
     "fanops.pipeline_run": 3,
     "fanops.pipeline_status": 0,
@@ -3179,9 +3171,9 @@
     "fanops.post.dryrun": 0,
     "fanops.post.media": 4,
     "fanops.post.metrics": 0,
-    "fanops.post.metrics.common": 3,
-    "fanops.post.metrics.postiz_read": 1,
-    "fanops.post.metrics.zernio_read": 1,
+    "fanops.post.metrics.common": 2,
+    "fanops.post.metrics.postiz_read": 0,
+    "fanops.post.metrics.zernio_read": 0,
     "fanops.post.postiz": 3,
     "fanops.post.postiz_errors": 0,
     "fanops.post.providers": 0,
@@ -3210,26 +3202,25 @@
     "fanops.secret_provider": 2,
     "fanops.settings": 2,
     "fanops.signals": 2,
-    "fanops.source_tags": 1,
-    "fanops.source_tags_scrape": 1,
+    "fanops.source_tags_scrape": 0,
     "fanops.source_tags_shortlist": 3,
-    "fanops.source_tags_sidecar": 6,
+    "fanops.source_tags_sidecar": 5,
     "fanops.source_tags_walk": 2,
     "fanops.speech_trust": 3,
     "fanops.stage_lock": 1,
     "fanops.stitch_render": 2,
     "fanops.stranded_posts": 0,
     "fanops.studio": 11,
-    "fanops.studio.actions": 8,
-    "fanops.studio.actions_approve": 1,
+    "fanops.studio.actions": 5,
+    "fanops.studio.actions_approve": 3,
     "fanops.studio.actions_casting": 1,
-    "fanops.studio.actions_common": 12,
+    "fanops.studio.actions_common": 14,
     "fanops.studio.actions_crosspost": 1,
     "fanops.studio.actions_edit": 3,
-    "fanops.studio.actions_publish": 1,
-    "fanops.studio.actions_recover": 1,
-    "fanops.studio.actions_run": 1,
-    "fanops.studio.actions_schedule": 1,
+    "fanops.studio.actions_publish": 3,
+    "fanops.studio.actions_recover": 2,
+    "fanops.studio.actions_run": 2,
+    "fanops.studio.actions_schedule": 2,
     "fanops.studio.actions_segments": 1,
     "fanops.studio.actions_wipe": 1,
     "fanops.studio.app": 2,
@@ -3247,35 +3238,34 @@
     "fanops.studio.personas": 1,
     "fanops.studio.preview_media": 2,
     "fanops.studio.thumb_media": 0,
-    "fanops.studio.views": 11,
-    "fanops.studio.views_common": 8,
+    "fanops.studio.views": 6,
+    "fanops.studio.views_common": 12,
     "fanops.studio.views_golive": 1,
     "fanops.studio.views_hashtags": 1,
-    "fanops.studio.views_home": 1,
+    "fanops.studio.views_home": 4,
     "fanops.studio.views_library": 1,
-    "fanops.studio.views_live": 3,
-    "fanops.studio.views_posted": 2,
-    "fanops.studio.views_results": 1,
-    "fanops.studio.views_review": 3,
-    "fanops.studio.views_run": 1,
-    "fanops.studio.views_schedule": 1,
+    "fanops.studio.views_live": 2,
+    "fanops.studio.views_posted": 3,
+    "fanops.studio.views_review": 4,
+    "fanops.studio.views_run": 2,
+    "fanops.studio.views_schedule": 2,
     "fanops.studio_desktop": 0,
     "fanops.tag_activity": 1,
     "fanops.tag_line": 3,
     "fanops.tagging": 3,
     "fanops.text": 7,
     "fanops.timeutil": 30,
-    "fanops.timing_bias": 1,
+    "fanops.timing_bias": 0,
     "fanops.track": 3,
-    "fanops.transcribe": 3,
-    "fanops.transcribe_engine": 1,
+    "fanops.transcribe": 0,
+    "fanops.transcribe_engine": 3,
     "fanops.validation_gate": 5,
     "fanops.variant_amplify": 1,
     "fanops.variant_learning": 7,
     "fanops.variant_transfer": 2,
     "fanops.visual_start": 1,
-    "fanops.vocals": 1,
-    "fanops.window_math": 1
+    "fanops.vocals": 0,
+    "fanops.window_math": 4
   },
   "fan_out_compile": {
     "fanops": 0,
@@ -3290,25 +3280,25 @@
     "fanops.autopilot": 2,
     "fanops.bands": 0,
     "fanops.batches": 2,
-    "fanops.canary": 10,
+    "fanops.canary": 9,
     "fanops.canary_baseline": 4,
     "fanops.canary_identity": 4,
     "fanops.caption": 11,
     "fanops.caption_compose": 7,
     "fanops.caption_ingest": 4,
     "fanops.casting": 0,
-    "fanops.cli": 23,
+    "fanops.cli": 22,
     "fanops.cli_dispatch": 1,
     "fanops.cli_parser": 0,
     "fanops.cli_run": 8,
-    "fanops.clip": 14,
+    "fanops.clip": 13,
     "fanops.clip_ffmpeg": 4,
     "fanops.compose": 0,
     "fanops.config": 0,
     "fanops.config_introspect": 3,
     "fanops.control": 1,
     "fanops.controlio": 1,
-    "fanops.crosspost": 12,
+    "fanops.crosspost": 13,
     "fanops.cutover": 4,
     "fanops.cutover_postiz": 4,
     "fanops.daemon": 4,
@@ -3320,7 +3310,7 @@
     "fanops.errors": 0,
     "fanops.escalation": 2,
     "fanops.fanops_account_stats": 5,
-    "fanops.fanops_hashtags": 6,
+    "fanops.fanops_hashtags": 2,
     "fanops.field_shape": 4,
     "fanops.frames": 0,
     "fanops.framing": 3,
@@ -3329,7 +3319,7 @@
     "fanops.hashtag_refresh": 6,
     "fanops.hashtag_scrape_policy": 2,
     "fanops.hashtags": 1,
-    "fanops.health": 2,
+    "fanops.health": 3,
     "fanops.health_model": 4,
     "fanops.health_probes": 4,
     "fanops.health_projectors": 2,
@@ -3370,15 +3360,15 @@
     "fanops.persona_levers": 0,
     "fanops.persona_research": 1,
     "fanops.persona_store": 4,
-    "fanops.personas": 6,
-    "fanops.pipeline": 32,
+    "fanops.personas": 3,
+    "fanops.pipeline": 33,
     "fanops.pipeline_run": 3,
     "fanops.pipeline_status": 8,
     "fanops.post": 2,
     "fanops.post.compress": 2,
     "fanops.post.dryrun": 3,
     "fanops.post.media": 2,
-    "fanops.post.metrics": 3,
+    "fanops.post.metrics": 0,
     "fanops.post.metrics.common": 1,
     "fanops.post.metrics.postiz_read": 5,
     "fanops.post.metrics.zernio_read": 6,
@@ -3400,17 +3390,16 @@
     "fanops.recaption": 10,
     "fanops.reconcile": 8,
     "fanops.reconcile_mirror": 4,
-    "fanops.reframe": 9,
+    "fanops.reframe": 11,
     "fanops.reframe_apply": 11,
     "fanops.reframe_vf": 2,
     "fanops.render_fingerprint": 0,
-    "fanops.responder": 11,
+    "fanops.responder": 12,
     "fanops.responder_policy": 6,
     "fanops.router": 1,
     "fanops.secret_provider": 0,
     "fanops.settings": 1,
     "fanops.signals": 7,
-    "fanops.source_tags": 4,
     "fanops.source_tags_scrape": 10,
     "fanops.source_tags_shortlist": 2,
     "fanops.source_tags_sidecar": 4,
@@ -3420,8 +3409,8 @@
     "fanops.stitch_render": 7,
     "fanops.stranded_posts": 2,
     "fanops.studio": 0,
-    "fanops.studio.actions": 16,
-    "fanops.studio.actions_approve": 12,
+    "fanops.studio.actions": 9,
+    "fanops.studio.actions_approve": 11,
     "fanops.studio.actions_casting": 4,
     "fanops.studio.actions_common": 0,
     "fanops.studio.actions_crosspost": 8,
@@ -3432,22 +3421,22 @@
     "fanops.studio.actions_schedule": 9,
     "fanops.studio.actions_segments": 5,
     "fanops.studio.actions_wipe": 6,
-    "fanops.studio.app": 9,
-    "fanops.studio.app_request": 4,
+    "fanops.studio.app": 17,
+    "fanops.studio.app_request": 5,
     "fanops.studio.app_routes_golive": 5,
     "fanops.studio.app_routes_hashtags": 3,
-    "fanops.studio.app_routes_home": 3,
+    "fanops.studio.app_routes_home": 6,
     "fanops.studio.app_routes_live": 3,
     "fanops.studio.app_routes_media": 3,
     "fanops.studio.app_routes_personas": 4,
-    "fanops.studio.app_routes_review": 9,
-    "fanops.studio.app_routes_run": 4,
-    "fanops.studio.app_routes_schedule": 6,
+    "fanops.studio.app_routes_review": 13,
+    "fanops.studio.app_routes_run": 7,
+    "fanops.studio.app_routes_schedule": 14,
     "fanops.studio.golive": 14,
-    "fanops.studio.personas": 7,
+    "fanops.studio.personas": 9,
     "fanops.studio.preview_media": 4,
     "fanops.studio.thumb_media": 3,
-    "fanops.studio.views": 15,
+    "fanops.studio.views": 8,
     "fanops.studio.views_common": 4,
     "fanops.studio.views_golive": 2,
     "fanops.studio.views_hashtags": 4,
@@ -3455,7 +3444,6 @@
     "fanops.studio.views_library": 5,
     "fanops.studio.views_live": 3,
     "fanops.studio.views_posted": 8,
-    "fanops.studio.views_results": 2,
     "fanops.studio.views_review": 11,
     "fanops.studio.views_run": 9,
     "fanops.studio.views_schedule": 10,
@@ -3467,7 +3455,7 @@
     "fanops.timeutil": 0,
     "fanops.timing_bias": 6,
     "fanops.track": 6,
-    "fanops.transcribe": 3,
+    "fanops.transcribe": 1,
     "fanops.transcribe_engine": 7,
     "fanops.validation_gate": 1,
     "fanops.variant_amplify": 8,
@@ -3480,7 +3468,7 @@
   "generated_by": "tools/arch",
   "generator_version": "arch/1.0.0",
   "hand_edits": "FORBIDDEN — this file is regenerated. Edit the code, or the DECLARED artifact it derives from, and re-run the regeneration command.",
-  "lazy_downward_count": 317,
+  "lazy_downward_count": 341,
   "lazy_lateral": [
     {
       "from": "fanops.accounts",
@@ -3496,6 +3484,14 @@
       "jump": 0,
       "same_scc": false,
       "to": "fanops.signals",
+      "to_level": 3
+    },
+    {
+      "from": "fanops.artifacts",
+      "from_level": 3,
+      "jump": 0,
+      "same_scc": false,
+      "to": "fanops.transcribe_engine",
       "to_level": 3
     },
     {
@@ -3515,12 +3511,12 @@
       "to_level": 2
     },
     {
-      "from": "fanops.caption",
-      "from_level": 9,
+      "from": "fanops.canary",
+      "from_level": 4,
       "jump": 0,
       "same_scc": false,
-      "to": "fanops.moments",
-      "to_level": 9
+      "to": "fanops.clip",
+      "to_level": 4
     },
     {
       "from": "fanops.cli",
@@ -3528,14 +3524,6 @@
       "jump": 0,
       "same_scc": false,
       "to": "fanops.pipeline_status",
-      "to_level": 12
-    },
-    {
-      "from": "fanops.cli",
-      "from_level": 12,
-      "jump": 0,
-      "same_scc": false,
-      "to": "fanops.studio.views",
       "to_level": 12
     },
     {
@@ -3555,6 +3543,14 @@
       "to_level": 0
     },
     {
+      "from": "fanops.crosspost",
+      "from_level": 5,
+      "jump": 0,
+      "same_scc": false,
+      "to": "fanops.timing_bias",
+      "to_level": 5
+    },
+    {
       "from": "fanops.cutover",
       "from_level": 4,
       "jump": 0,
@@ -3569,6 +3565,22 @@
       "same_scc": false,
       "to": "fanops.cutover",
       "to_level": 4
+    },
+    {
+      "from": "fanops.cutover_postiz",
+      "from_level": 4,
+      "jump": 0,
+      "same_scc": false,
+      "to": "fanops.post.metrics.postiz_read",
+      "to_level": 4
+    },
+    {
+      "from": "fanops.daemon",
+      "from_level": 2,
+      "jump": 0,
+      "same_scc": false,
+      "to": "fanops.health_probes",
+      "to_level": 2
     },
     {
       "from": "fanops.daemon",
@@ -3612,19 +3624,43 @@
     },
     {
       "from": "fanops.doctor",
-      "from_level": 7,
+      "from_level": 4,
       "jump": 0,
       "same_scc": false,
-      "to": "fanops.hashtag_refresh",
-      "to_level": 7
+      "to": "fanops.transcribe",
+      "to_level": 4
     },
     {
-      "from": "fanops.doctor",
-      "from_level": 7,
+      "from": "fanops.fanops_hashtags",
+      "from_level": 2,
       "jump": 0,
       "same_scc": false,
-      "to": "fanops.tag_line",
-      "to_level": 7
+      "to": "fanops.ledger",
+      "to_level": 2
+    },
+    {
+      "from": "fanops.field_shape",
+      "from_level": 4,
+      "jump": 0,
+      "same_scc": false,
+      "to": "fanops.post.metrics.postiz_read",
+      "to_level": 4
+    },
+    {
+      "from": "fanops.framing",
+      "from_level": 1,
+      "jump": 0,
+      "same_scc": false,
+      "to": "fanops.keyframes",
+      "to_level": 1
+    },
+    {
+      "from": "fanops.framing",
+      "from_level": 1,
+      "jump": 0,
+      "same_scc": false,
+      "to": "fanops.stage_lock",
+      "to_level": 1
     },
     {
       "from": "fanops.hashtag_refresh",
@@ -3633,6 +3669,14 @@
       "same_scc": false,
       "to": "fanops.tag_line",
       "to_level": 7
+    },
+    {
+      "from": "fanops.health",
+      "from_level": 3,
+      "jump": 0,
+      "same_scc": false,
+      "to": "fanops.post.postiz",
+      "to_level": 3
     },
     {
       "from": "fanops.health_probes",
@@ -3659,6 +3703,14 @@
       "to_level": 2
     },
     {
+      "from": "fanops.init_flow",
+      "from_level": 5,
+      "jump": 0,
+      "same_scc": false,
+      "to": "fanops.studio.golive",
+      "to_level": 5
+    },
+    {
       "from": "fanops.keyframes",
       "from_level": 1,
       "jump": 0,
@@ -3673,14 +3725,6 @@
       "same_scc": false,
       "to": "fanops.router",
       "to_level": 2
-    },
-    {
-      "from": "fanops.meta_graph",
-      "from_level": 5,
-      "jump": 0,
-      "same_scc": false,
-      "to": "fanops.post.metrics",
-      "to_level": 5
     },
     {
       "from": "fanops.metrics_schedule",
@@ -3747,12 +3791,12 @@
       "to_level": 3
     },
     {
-      "from": "fanops.produce",
-      "from_level": 9,
+      "from": "fanops.reconcile",
+      "from_level": 4,
       "jump": 0,
       "same_scc": false,
-      "to": "fanops.moments",
-      "to_level": 9
+      "to": "fanops.post.metrics.postiz_read",
+      "to_level": 4
     },
     {
       "from": "fanops.reconcile",
@@ -3787,12 +3831,28 @@
       "to_level": 7
     },
     {
-      "from": "fanops.studio.actions_approve",
-      "from_level": 13,
+      "from": "fanops.studio.actions_edit",
+      "from_level": 4,
       "jump": 0,
       "same_scc": false,
-      "to": "fanops.studio.actions_edit",
-      "to_level": 13
+      "to": "fanops.clip",
+      "to_level": 4
+    },
+    {
+      "from": "fanops.studio.actions_edit",
+      "from_level": 4,
+      "jump": 0,
+      "same_scc": false,
+      "to": "fanops.hashtags",
+      "to_level": 4
+    },
+    {
+      "from": "fanops.studio.actions_edit",
+      "from_level": 4,
+      "jump": 0,
+      "same_scc": false,
+      "to": "fanops.moments",
+      "to_level": 4
     },
     {
       "from": "fanops.studio.actions_publish",
@@ -3823,6 +3883,14 @@
       "from_level": 3,
       "jump": 0,
       "same_scc": false,
+      "to": "fanops.post.publish_requeue",
+      "to_level": 3
+    },
+    {
+      "from": "fanops.studio.actions_recover",
+      "from_level": 3,
+      "jump": 0,
+      "same_scc": false,
       "to": "fanops.studio.views_common",
       "to_level": 3
     },
@@ -3836,35 +3904,27 @@
     },
     {
       "from": "fanops.studio.app",
-      "from_level": 16,
-      "jump": 0,
-      "same_scc": false,
-      "to": "fanops.studio.app_routes_home",
-      "to_level": 16
-    },
-    {
-      "from": "fanops.studio.app",
-      "from_level": 16,
-      "jump": 0,
-      "same_scc": false,
-      "to": "fanops.studio.app_routes_review",
-      "to_level": 16
-    },
-    {
-      "from": "fanops.studio.app",
-      "from_level": 16,
-      "jump": 0,
-      "same_scc": false,
-      "to": "fanops.studio.app_routes_run",
-      "to_level": 16
-    },
-    {
-      "from": "fanops.studio.app",
-      "from_level": 16,
+      "from_level": 11,
       "jump": 0,
       "same_scc": false,
       "to": "fanops.studio.app_routes_schedule",
-      "to_level": 16
+      "to_level": 11
+    },
+    {
+      "from": "fanops.studio.views",
+      "from_level": 4,
+      "jump": 0,
+      "same_scc": false,
+      "to": "fanops.hashtags",
+      "to_level": 4
+    },
+    {
+      "from": "fanops.studio.views_common",
+      "from_level": 3,
+      "jump": 0,
+      "same_scc": false,
+      "to": "fanops.health",
+      "to_level": 3
     },
     {
       "from": "fanops.studio.views_golive",
@@ -3875,20 +3935,20 @@
       "to_level": 3
     },
     {
-      "from": "fanops.studio.views_library",
+      "from": "fanops.studio.views_hashtags",
+      "from_level": 5,
+      "jump": 0,
+      "same_scc": false,
+      "to": "fanops.source_tags_sidecar",
+      "to_level": 5
+    },
+    {
+      "from": "fanops.studio.views_home",
       "from_level": 4,
       "jump": 0,
       "same_scc": false,
-      "to": "fanops.transcribe",
+      "to": "fanops.studio.views",
       "to_level": 4
-    },
-    {
-      "from": "fanops.studio.views_review",
-      "from_level": 7,
-      "jump": 0,
-      "same_scc": false,
-      "to": "fanops.tag_line",
-      "to_level": 7
     },
     {
       "from": "fanops.studio.views_schedule",
@@ -3909,36 +3969,12 @@
   ],
   "lazy_upward": [
     {
-      "from": "fanops.studio.actions_crosspost",
-      "from_level": 3,
-      "jump": 12,
-      "same_scc": false,
-      "to": "fanops.studio.actions",
-      "to_level": 15
-    },
-    {
       "from": "fanops.cli_dispatch",
       "from_level": 1,
       "jump": 11,
       "same_scc": false,
       "to": "fanops.cli",
       "to_level": 12
-    },
-    {
-      "from": "fanops.studio.actions_crosspost",
-      "from_level": 3,
-      "jump": 10,
-      "same_scc": false,
-      "to": "fanops.studio.actions_approve",
-      "to_level": 13
-    },
-    {
-      "from": "fanops.cli_dispatch",
-      "from_level": 1,
-      "jump": 9,
-      "same_scc": false,
-      "to": "fanops.lever_docs",
-      "to_level": 10
     },
     {
       "from": "fanops.cli_dispatch",
@@ -3949,11 +3985,11 @@
       "to_level": 10
     },
     {
-      "from": "fanops.studio.views_golive",
+      "from": "fanops.health",
       "from_level": 3,
       "jump": 9,
       "same_scc": false,
-      "to": "fanops.studio.views",
+      "to": "fanops.pipeline_status",
       "to_level": 12
     },
     {
@@ -3965,44 +4001,12 @@
       "to_level": 12
     },
     {
-      "from": "fanops.compose",
-      "from_level": 0,
-      "jump": 8,
-      "same_scc": false,
-      "to": "fanops.clip",
-      "to_level": 8
-    },
-    {
-      "from": "fanops.health",
+      "from": "fanops.doctor",
       "from_level": 4,
       "jump": 8,
       "same_scc": false,
       "to": "fanops.pipeline_status",
       "to_level": 12
-    },
-    {
-      "from": "fanops.init_flow",
-      "from_level": 8,
-      "jump": 8,
-      "same_scc": false,
-      "to": "fanops.studio.golive",
-      "to_level": 16
-    },
-    {
-      "from": "fanops.studio.actions_publish",
-      "from_level": 3,
-      "jump": 8,
-      "same_scc": false,
-      "to": "fanops.studio.views_results",
-      "to_level": 11
-    },
-    {
-      "from": "fanops.studio.actions_recover",
-      "from_level": 3,
-      "jump": 8,
-      "same_scc": false,
-      "to": "fanops.studio.views_results",
-      "to_level": 11
     },
     {
       "from": "fanops.studio.actions_run",
@@ -4013,60 +4017,12 @@
       "to_level": 11
     },
     {
-      "from": "fanops.studio.views_common",
-      "from_level": 3,
-      "jump": 8,
-      "same_scc": false,
-      "to": "fanops.studio.views_results",
-      "to_level": 11
-    },
-    {
-      "from": "fanops.studio.views_home",
-      "from_level": 4,
-      "jump": 8,
-      "same_scc": false,
-      "to": "fanops.studio.views",
-      "to_level": 12
-    },
-    {
       "from": "fanops.studio.views_library",
       "from_level": 4,
       "jump": 8,
       "same_scc": false,
       "to": "fanops.pipeline_status",
       "to_level": 12
-    },
-    {
-      "from": "fanops.studio.views_library",
-      "from_level": 4,
-      "jump": 8,
-      "same_scc": false,
-      "to": "fanops.studio.views",
-      "to_level": 12
-    },
-    {
-      "from": "fanops.cli_dispatch",
-      "from_level": 1,
-      "jump": 7,
-      "same_scc": false,
-      "to": "fanops.fanops_hashtags",
-      "to_level": 8
-    },
-    {
-      "from": "fanops.digest",
-      "from_level": 4,
-      "jump": 7,
-      "same_scc": false,
-      "to": "fanops.p4_dim_bias",
-      "to_level": 11
-    },
-    {
-      "from": "fanops.digest",
-      "from_level": 4,
-      "jump": 7,
-      "same_scc": false,
-      "to": "fanops.variant_amplify",
-      "to_level": 11
     },
     {
       "from": "fanops.studio.actions_publish",
@@ -4077,60 +4033,76 @@
       "to_level": 10
     },
     {
-      "from": "fanops.studio.actions_recover",
-      "from_level": 3,
-      "jump": 7,
-      "same_scc": false,
-      "to": "fanops.post.run",
-      "to_level": 10
-    },
-    {
-      "from": "fanops.studio.views_home",
+      "from": "fanops.studio.views",
       "from_level": 4,
       "jump": 7,
       "same_scc": false,
-      "to": "fanops.studio.views_results",
+      "to": "fanops.pipeline",
       "to_level": 11
     },
     {
-      "from": "fanops.reconcile",
-      "from_level": 4,
+      "from": "fanops.studio.views_common",
+      "from_level": 3,
+      "jump": 7,
+      "same_scc": false,
+      "to": "fanops.studio.views_schedule",
+      "to_level": 10
+    },
+    {
+      "from": "fanops.cli_dispatch",
+      "from_level": 1,
       "jump": 6,
       "same_scc": false,
-      "to": "fanops.post.run",
-      "to_level": 10
+      "to": "fanops.hashtag_refresh",
+      "to_level": 7
+    },
+    {
+      "from": "fanops.studio.actions",
+      "from_level": 5,
+      "jump": 6,
+      "same_scc": false,
+      "to": "fanops.pipeline",
+      "to_level": 11
     },
     {
       "from": "fanops.studio.actions_crosspost",
       "from_level": 3,
       "jump": 6,
       "same_scc": false,
-      "to": "fanops.crosspost",
+      "to": "fanops.studio.actions_approve",
       "to_level": 9
     },
     {
-      "from": "fanops.studio.actions_run",
+      "from": "fanops.studio.actions_edit",
+      "from_level": 4,
+      "jump": 6,
+      "same_scc": false,
+      "to": "fanops.recaption",
+      "to_level": 10
+    },
+    {
+      "from": "fanops.studio.actions_publish",
       "from_level": 3,
       "jump": 6,
       "same_scc": false,
-      "to": "fanops.moments",
+      "to": "fanops.studio.views_posted",
       "to_level": 9
     },
     {
-      "from": "fanops.studio.views_common",
+      "from": "fanops.studio.actions_recover",
       "from_level": 3,
       "jump": 6,
       "same_scc": false,
-      "to": "fanops.crosspost",
+      "to": "fanops.studio.views_posted",
       "to_level": 9
     },
     {
-      "from": "fanops.autopilot",
-      "from_level": 2,
+      "from": "fanops.cli_dispatch",
+      "from_level": 1,
       "jump": 5,
       "same_scc": false,
-      "to": "fanops.doctor",
-      "to_level": 7
+      "to": "fanops.lever_docs",
+      "to_level": 6
     },
     {
       "from": "fanops.cli_dispatch",
@@ -4147,22 +4119,6 @@
       "same_scc": false,
       "to": "fanops.meta_graph",
       "to_level": 5
-    },
-    {
-      "from": "fanops.doctor",
-      "from_level": 7,
-      "jump": 5,
-      "same_scc": false,
-      "to": "fanops.pipeline_status",
-      "to_level": 12
-    },
-    {
-      "from": "fanops.health_probes",
-      "from_level": 2,
-      "jump": 5,
-      "same_scc": false,
-      "to": "fanops.doctor",
-      "to_level": 7
     },
     {
       "from": "fanops.post.dryrun",
@@ -4197,14 +4153,6 @@
       "to_level": 9
     },
     {
-      "from": "fanops.stitch_render",
-      "from_level": 3,
-      "jump": 5,
-      "same_scc": false,
-      "to": "fanops.clip",
-      "to_level": 8
-    },
-    {
       "from": "fanops.studio.actions_crosspost",
       "from_level": 3,
       "jump": 5,
@@ -4221,28 +4169,44 @@
       "to_level": 8
     },
     {
-      "from": "fanops.accounts",
-      "from_level": 2,
-      "jump": 4,
+      "from": "fanops.studio.actions_schedule",
+      "from_level": 5,
+      "jump": 5,
       "same_scc": false,
-      "to": "fanops.personas",
-      "to_level": 6
+      "to": "fanops.post.run",
+      "to_level": 10
     },
     {
-      "from": "fanops.canary",
+      "from": "fanops.studio.actions_schedule",
+      "from_level": 5,
+      "jump": 5,
+      "same_scc": false,
+      "to": "fanops.studio.views_schedule",
+      "to_level": 10
+    },
+    {
+      "from": "fanops.studio.views_home",
       "from_level": 4,
-      "jump": 4,
+      "jump": 5,
       "same_scc": false,
-      "to": "fanops.clip",
-      "to_level": 8
+      "to": "fanops.studio.views_posted",
+      "to_level": 9
     },
     {
-      "from": "fanops.cli",
-      "from_level": 12,
-      "jump": 4,
+      "from": "fanops.studio.views_library",
+      "from_level": 4,
+      "jump": 5,
       "same_scc": false,
-      "to": "fanops.studio.app",
-      "to_level": 16
+      "to": "fanops.studio.views_run",
+      "to_level": 9
+    },
+    {
+      "from": "fanops.studio.views_review",
+      "from_level": 5,
+      "jump": 5,
+      "same_scc": false,
+      "to": "fanops.studio.views_schedule",
+      "to_level": 10
     },
     {
       "from": "fanops.cli_dispatch",
@@ -4253,28 +4217,20 @@
       "to_level": 5
     },
     {
-      "from": "fanops.cli_run",
+      "from": "fanops.compose",
+      "from_level": 0,
+      "jump": 4,
+      "same_scc": false,
+      "to": "fanops.clip",
+      "to_level": 4
+    },
+    {
+      "from": "fanops.doctor",
       "from_level": 4,
       "jump": 4,
       "same_scc": false,
-      "to": "fanops.fanops_hashtags",
+      "to": "fanops.caption_compose",
       "to_level": 8
-    },
-    {
-      "from": "fanops.health_model",
-      "from_level": 3,
-      "jump": 4,
-      "same_scc": false,
-      "to": "fanops.doctor",
-      "to_level": 7
-    },
-    {
-      "from": "fanops.health_model",
-      "from_level": 3,
-      "jump": 4,
-      "same_scc": false,
-      "to": "fanops.studio.views_review",
-      "to_level": 7
     },
     {
       "from": "fanops.persona_directives",
@@ -4301,14 +4257,6 @@
       "to_level": 8
     },
     {
-      "from": "fanops.responder",
-      "from_level": 5,
-      "jump": 4,
-      "same_scc": false,
-      "to": "fanops.moments",
-      "to_level": 9
-    },
-    {
       "from": "fanops.studio.actions_crosspost",
       "from_level": 3,
       "jump": 4,
@@ -4325,36 +4273,20 @@
       "to_level": 7
     },
     {
-      "from": "fanops.studio.views_golive",
-      "from_level": 3,
+      "from": "fanops.studio.actions_edit",
+      "from_level": 4,
       "jump": 4,
       "same_scc": false,
-      "to": "fanops.doctor",
-      "to_level": 7
+      "to": "fanops.caption_compose",
+      "to_level": 8
     },
     {
-      "from": "fanops.studio.views_hashtags",
+      "from": "fanops.studio.actions_schedule",
       "from_level": 5,
       "jump": 4,
       "same_scc": false,
-      "to": "fanops.source_tags",
+      "to": "fanops.studio.actions_approve",
       "to_level": 9
-    },
-    {
-      "from": "fanops.studio.views_review",
-      "from_level": 7,
-      "jump": 4,
-      "same_scc": false,
-      "to": "fanops.studio.views_results",
-      "to_level": 11
-    },
-    {
-      "from": "fanops.cli",
-      "from_level": 12,
-      "jump": 3,
-      "same_scc": false,
-      "to": "fanops.studio.actions",
-      "to_level": 15
     },
     {
       "from": "fanops.cli_dispatch",
@@ -4381,20 +4313,36 @@
       "to_level": 7
     },
     {
+      "from": "fanops.doctor",
+      "from_level": 4,
+      "jump": 3,
+      "same_scc": false,
+      "to": "fanops.hashtag_refresh",
+      "to_level": 7
+    },
+    {
+      "from": "fanops.doctor",
+      "from_level": 4,
+      "jump": 3,
+      "same_scc": false,
+      "to": "fanops.tag_line",
+      "to_level": 7
+    },
+    {
+      "from": "fanops.fanops_hashtags",
+      "from_level": 2,
+      "jump": 3,
+      "same_scc": false,
+      "to": "fanops.source_tags_sidecar",
+      "to_level": 5
+    },
+    {
       "from": "fanops.hashtag_scrape_policy",
       "from_level": 2,
       "jump": 3,
       "same_scc": false,
       "to": "fanops.ig_hashtag_scrape",
       "to_level": 5
-    },
-    {
-      "from": "fanops.ig_hashtag_scrape",
-      "from_level": 5,
-      "jump": 3,
-      "same_scc": false,
-      "to": "fanops.fanops_hashtags",
-      "to_level": 8
     },
     {
       "from": "fanops.studio.actions_crosspost",
@@ -4405,12 +4353,20 @@
       "to_level": 6
     },
     {
-      "from": "fanops.studio.views_library",
-      "from_level": 4,
+      "from": "fanops.studio.golive",
+      "from_level": 5,
       "jump": 3,
       "same_scc": false,
-      "to": "fanops.studio.views_review",
-      "to_level": 7
+      "to": "fanops.caption_compose",
+      "to_level": 8
+    },
+    {
+      "from": "fanops.studio.views_review",
+      "from_level": 5,
+      "jump": 3,
+      "same_scc": false,
+      "to": "fanops.caption_compose",
+      "to_level": 8
     },
     {
       "from": "fanops.studio.views_run",
@@ -4418,14 +4374,6 @@
       "jump": 3,
       "same_scc": false,
       "to": "fanops.pipeline_status",
-      "to_level": 12
-    },
-    {
-      "from": "fanops.studio.views_run",
-      "from_level": 9,
-      "jump": 3,
-      "same_scc": false,
-      "to": "fanops.studio.views",
       "to_level": 12
     },
     {
@@ -4437,12 +4385,12 @@
       "to_level": 4
     },
     {
-      "from": "fanops.canary",
-      "from_level": 4,
+      "from": "fanops.autopilot",
+      "from_level": 2,
       "jump": 2,
       "same_scc": false,
-      "to": "fanops.personas",
-      "to_level": 6
+      "to": "fanops.doctor",
+      "to_level": 4
     },
     {
       "from": "fanops.cli_dispatch",
@@ -4465,16 +4413,24 @@
       "from_level": 4,
       "jump": 2,
       "same_scc": false,
+      "to": "fanops.ig_safari_shell",
+      "to_level": 6
+    },
+    {
+      "from": "fanops.cli_run",
+      "from_level": 4,
+      "jump": 2,
+      "same_scc": false,
       "to": "fanops.tag_activity",
       "to_level": 6
     },
     {
       "from": "fanops.clip",
-      "from_level": 8,
+      "from_level": 4,
       "jump": 2,
       "same_scc": false,
       "to": "fanops.reframe_apply",
-      "to_level": 10
+      "to_level": 6
     },
     {
       "from": "fanops.compose",
@@ -4493,12 +4449,52 @@
       "to_level": 2
     },
     {
-      "from": "fanops.hashtag_refresh",
-      "from_level": 7,
+      "from": "fanops.digest",
+      "from_level": 4,
       "jump": 2,
       "same_scc": false,
-      "to": "fanops.source_tags",
-      "to_level": 9
+      "to": "fanops.p4_dim_bias",
+      "to_level": 6
+    },
+    {
+      "from": "fanops.digest",
+      "from_level": 4,
+      "jump": 2,
+      "same_scc": false,
+      "to": "fanops.variant_amplify",
+      "to_level": 6
+    },
+    {
+      "from": "fanops.doctor",
+      "from_level": 4,
+      "jump": 2,
+      "same_scc": false,
+      "to": "fanops.tag_activity",
+      "to_level": 6
+    },
+    {
+      "from": "fanops.framing",
+      "from_level": 1,
+      "jump": 2,
+      "same_scc": false,
+      "to": "fanops.artifacts",
+      "to_level": 3
+    },
+    {
+      "from": "fanops.health_model",
+      "from_level": 3,
+      "jump": 2,
+      "same_scc": false,
+      "to": "fanops.studio.views_review",
+      "to_level": 5
+    },
+    {
+      "from": "fanops.health_probes",
+      "from_level": 2,
+      "jump": 2,
+      "same_scc": false,
+      "to": "fanops.doctor",
+      "to_level": 4
     },
     {
       "from": "fanops.health_probes",
@@ -4509,28 +4505,12 @@
       "to_level": 4
     },
     {
-      "from": "fanops.health_probes",
-      "from_level": 2,
-      "jump": 2,
-      "same_scc": false,
-      "to": "fanops.health",
-      "to_level": 4
-    },
-    {
       "from": "fanops.health_projectors",
       "from_level": 1,
       "jump": 2,
       "same_scc": false,
       "to": "fanops.escalation",
       "to_level": 3
-    },
-    {
-      "from": "fanops.ig_safari_shell",
-      "from_level": 6,
-      "jump": 2,
-      "same_scc": false,
-      "to": "fanops.fanops_hashtags",
-      "to_level": 8
     },
     {
       "from": "fanops.keyframes",
@@ -4573,14 +4553,6 @@
       "to_level": 3
     },
     {
-      "from": "fanops.post.zernio",
-      "from_level": 3,
-      "jump": 2,
-      "same_scc": false,
-      "to": "fanops.post.metrics",
-      "to_level": 5
-    },
-    {
       "from": "fanops.postiz_lifecycle",
       "from_level": 0,
       "jump": 2,
@@ -4589,28 +4561,12 @@
       "to_level": 2
     },
     {
-      "from": "fanops.recaption",
-      "from_level": 10,
-      "jump": 2,
-      "same_scc": false,
-      "to": "fanops.studio.views",
-      "to_level": 12
-    },
-    {
-      "from": "fanops.reconcile_mirror",
+      "from": "fanops.studio.actions_crosspost",
       "from_level": 3,
       "jump": 2,
       "same_scc": false,
-      "to": "fanops.post.metrics",
+      "to": "fanops.crosspost",
       "to_level": 5
-    },
-    {
-      "from": "fanops.studio.actions_approve",
-      "from_level": 13,
-      "jump": 2,
-      "same_scc": false,
-      "to": "fanops.studio.actions",
-      "to_level": 15
     },
     {
       "from": "fanops.studio.actions_crosspost",
@@ -4621,14 +4577,6 @@
       "to_level": 5
     },
     {
-      "from": "fanops.studio.actions_edit",
-      "from_level": 13,
-      "jump": 2,
-      "same_scc": false,
-      "to": "fanops.studio.actions",
-      "to_level": 15
-    },
-    {
       "from": "fanops.studio.actions_run",
       "from_level": 3,
       "jump": 2,
@@ -4637,20 +4585,44 @@
       "to_level": 5
     },
     {
-      "from": "fanops.studio.views_home",
+      "from": "fanops.studio.golive",
+      "from_level": 5,
+      "jump": 2,
+      "same_scc": false,
+      "to": "fanops.tag_line",
+      "to_level": 7
+    },
+    {
+      "from": "fanops.studio.views",
       "from_level": 4,
       "jump": 2,
       "same_scc": false,
-      "to": "fanops.personas",
+      "to": "fanops.lever_docs",
       "to_level": 6
     },
     {
-      "from": "fanops.studio.views_posted",
-      "from_level": 9,
+      "from": "fanops.studio.views",
+      "from_level": 4,
       "jump": 2,
       "same_scc": false,
-      "to": "fanops.variant_amplify",
-      "to_level": 11
+      "to": "fanops.tag_activity",
+      "to_level": 6
+    },
+    {
+      "from": "fanops.studio.views_common",
+      "from_level": 3,
+      "jump": 2,
+      "same_scc": false,
+      "to": "fanops.crosspost",
+      "to_level": 5
+    },
+    {
+      "from": "fanops.studio.views_review",
+      "from_level": 5,
+      "jump": 2,
+      "same_scc": false,
+      "to": "fanops.tag_line",
+      "to_level": 7
     },
     {
       "from": "fanops.track",
@@ -4661,44 +4633,28 @@
       "to_level": 5
     },
     {
-      "from": "fanops.track",
-      "from_level": 3,
-      "jump": 2,
+      "from": "fanops.cli_dispatch",
+      "from_level": 1,
+      "jump": 1,
       "same_scc": false,
-      "to": "fanops.post.metrics",
+      "to": "fanops.fanops_hashtags",
+      "to_level": 2
+    },
+    {
+      "from": "fanops.cli_run",
+      "from_level": 4,
+      "jump": 1,
+      "same_scc": false,
+      "to": "fanops.timing_bias",
       "to_level": 5
     },
     {
-      "from": "fanops.window_math",
-      "from_level": 2,
-      "jump": 2,
-      "same_scc": false,
-      "to": "fanops.transcribe",
-      "to_level": 4
-    },
-    {
-      "from": "fanops.artifacts",
+      "from": "fanops.clip_ffmpeg",
       "from_level": 3,
       "jump": 1,
       "same_scc": false,
-      "to": "fanops.transcribe",
-      "to_level": 4
-    },
-    {
-      "from": "fanops.caption_compose",
-      "from_level": 8,
-      "jump": 1,
-      "same_scc": false,
-      "to": "fanops.source_tags",
-      "to_level": 9
-    },
-    {
-      "from": "fanops.clip_ffmpeg",
-      "from_level": 7,
-      "jump": 1,
-      "same_scc": false,
       "to": "fanops.clip",
-      "to_level": 8
+      "to_level": 4
     },
     {
       "from": "fanops.config",
@@ -4715,22 +4671,6 @@
       "same_scc": false,
       "to": "fanops.ledger",
       "to_level": 2
-    },
-    {
-      "from": "fanops.cutover_postiz",
-      "from_level": 4,
-      "jump": 1,
-      "same_scc": false,
-      "to": "fanops.post.metrics",
-      "to_level": 5
-    },
-    {
-      "from": "fanops.daemon",
-      "from_level": 2,
-      "jump": 1,
-      "same_scc": false,
-      "to": "fanops.health_model",
-      "to_level": 3
     },
     {
       "from": "fanops.daemon_siblings",
@@ -4758,27 +4698,27 @@
     },
     {
       "from": "fanops.doctor",
-      "from_level": 7,
-      "jump": 1,
-      "same_scc": false,
-      "to": "fanops.caption_compose",
-      "to_level": 8
-    },
-    {
-      "from": "fanops.fanops_hashtags",
-      "from_level": 8,
-      "jump": 1,
-      "same_scc": false,
-      "to": "fanops.source_tags",
-      "to_level": 9
-    },
-    {
-      "from": "fanops.field_shape",
       "from_level": 4,
       "jump": 1,
       "same_scc": false,
-      "to": "fanops.post.metrics",
+      "to": "fanops.ig_hashtag_scrape",
       "to_level": 5
+    },
+    {
+      "from": "fanops.health_model",
+      "from_level": 3,
+      "jump": 1,
+      "same_scc": false,
+      "to": "fanops.doctor",
+      "to_level": 4
+    },
+    {
+      "from": "fanops.health_probes",
+      "from_level": 2,
+      "jump": 1,
+      "same_scc": false,
+      "to": "fanops.health",
+      "to_level": 3
     },
     {
       "from": "fanops.health_probes",
@@ -4797,14 +4737,6 @@
       "to_level": 6
     },
     {
-      "from": "fanops.ig_web_scrape",
-      "from_level": 7,
-      "jump": 1,
-      "same_scc": false,
-      "to": "fanops.fanops_hashtags",
-      "to_level": 8
-    },
-    {
       "from": "fanops.ledger",
       "from_level": 2,
       "jump": 1,
@@ -4821,12 +4753,12 @@
       "to_level": 2
     },
     {
-      "from": "fanops.persona_store",
-      "from_level": 5,
+      "from": "fanops.moments",
+      "from_level": 4,
       "jump": 1,
       "same_scc": false,
-      "to": "fanops.personas",
-      "to_level": 6
+      "to": "fanops.caption_ingest",
+      "to_level": 5
     },
     {
       "from": "fanops.pipeline",
@@ -4861,6 +4793,14 @@
       "to_level": 3
     },
     {
+      "from": "fanops.post.zernio",
+      "from_level": 3,
+      "jump": 1,
+      "same_scc": false,
+      "to": "fanops.post.metrics.zernio_read",
+      "to_level": 4
+    },
+    {
       "from": "fanops.prompts",
       "from_level": 0,
       "jump": 1,
@@ -4869,20 +4809,12 @@
       "to_level": 1
     },
     {
-      "from": "fanops.reconcile",
-      "from_level": 4,
+      "from": "fanops.reconcile_mirror",
+      "from_level": 3,
       "jump": 1,
       "same_scc": false,
-      "to": "fanops.post.metrics",
-      "to_level": 5
-    },
-    {
-      "from": "fanops.source_tags_walk",
-      "from_level": 7,
-      "jump": 1,
-      "same_scc": false,
-      "to": "fanops.fanops_hashtags",
-      "to_level": 8
+      "to": "fanops.post.metrics.zernio_read",
+      "to_level": 4
     },
     {
       "from": "fanops.source_tags_walk",
@@ -4891,6 +4823,30 @@
       "same_scc": false,
       "to": "fanops.source_tags_scrape",
       "to_level": 8
+    },
+    {
+      "from": "fanops.stitch_render",
+      "from_level": 3,
+      "jump": 1,
+      "same_scc": false,
+      "to": "fanops.clip",
+      "to_level": 4
+    },
+    {
+      "from": "fanops.studio.actions_edit",
+      "from_level": 4,
+      "jump": 1,
+      "same_scc": false,
+      "to": "fanops.caption_ingest",
+      "to_level": 5
+    },
+    {
+      "from": "fanops.studio.actions_edit",
+      "from_level": 4,
+      "jump": 1,
+      "same_scc": false,
+      "to": "fanops.responder",
+      "to_level": 5
     },
     {
       "from": "fanops.studio.actions_publish",
@@ -4917,28 +4873,68 @@
       "to_level": 4
     },
     {
-      "from": "fanops.studio.app",
-      "from_level": 16,
-      "jump": 1,
-      "same_scc": false,
-      "to": "fanops.studio.app_routes_golive",
-      "to_level": 17
-    },
-    {
-      "from": "fanops.studio.app",
-      "from_level": 16,
-      "jump": 1,
-      "same_scc": false,
-      "to": "fanops.studio.app_routes_personas",
-      "to_level": 17
-    },
-    {
-      "from": "fanops.studio.views_common",
+      "from": "fanops.studio.actions_run",
       "from_level": 3,
       "jump": 1,
       "same_scc": false,
-      "to": "fanops.health",
+      "to": "fanops.moments",
       "to_level": 4
+    },
+    {
+      "from": "fanops.studio.app",
+      "from_level": 11,
+      "jump": 1,
+      "same_scc": false,
+      "to": "fanops.cli",
+      "to_level": 12
+    },
+    {
+      "from": "fanops.studio.app",
+      "from_level": 11,
+      "jump": 1,
+      "same_scc": false,
+      "to": "fanops.studio.app_routes_golive",
+      "to_level": 12
+    },
+    {
+      "from": "fanops.studio.app",
+      "from_level": 11,
+      "jump": 1,
+      "same_scc": false,
+      "to": "fanops.studio.app_routes_personas",
+      "to_level": 12
+    },
+    {
+      "from": "fanops.studio.views",
+      "from_level": 4,
+      "jump": 1,
+      "same_scc": false,
+      "to": "fanops.meta_graph",
+      "to_level": 5
+    },
+    {
+      "from": "fanops.studio.views_golive",
+      "from_level": 3,
+      "jump": 1,
+      "same_scc": false,
+      "to": "fanops.doctor",
+      "to_level": 4
+    },
+    {
+      "from": "fanops.studio.views_golive",
+      "from_level": 3,
+      "jump": 1,
+      "same_scc": false,
+      "to": "fanops.studio.views",
+      "to_level": 4
+    },
+    {
+      "from": "fanops.studio.views_library",
+      "from_level": 4,
+      "jump": 1,
+      "same_scc": false,
+      "to": "fanops.studio.views_review",
+      "to_level": 5
     },
     {
       "from": "fanops.studio.views_live",
@@ -4966,11 +4962,11 @@
     },
     {
       "from": "fanops.studio.views_review",
-      "from_level": 7,
+      "from_level": 5,
       "jump": 1,
       "same_scc": false,
-      "to": "fanops.caption_compose",
-      "to_level": 8
+      "to": "fanops.tag_activity",
+      "to_level": 6
     },
     {
       "from": "fanops.track",
@@ -4978,6 +4974,22 @@
       "jump": 1,
       "same_scc": false,
       "to": "fanops.cutover",
+      "to_level": 4
+    },
+    {
+      "from": "fanops.track",
+      "from_level": 3,
+      "jump": 1,
+      "same_scc": false,
+      "to": "fanops.post.metrics.postiz_read",
+      "to_level": 4
+    },
+    {
+      "from": "fanops.track",
+      "from_level": 3,
+      "jump": 1,
+      "same_scc": false,
+      "to": "fanops.post.metrics.zernio_read",
       "to_level": 4
     },
     {
@@ -4993,7 +5005,7 @@
     "fanops": 0,
     "fanops._fwrun": 1,
     "fanops.accounts": 2,
-    "fanops.adjust": 10,
+    "fanops.adjust": 5,
     "fanops.agentstep": 2,
     "fanops.apply_common": 0,
     "fanops.artifacts": 3,
@@ -5013,14 +5025,14 @@
     "fanops.cli_dispatch": 1,
     "fanops.cli_parser": 0,
     "fanops.cli_run": 4,
-    "fanops.clip": 8,
-    "fanops.clip_ffmpeg": 7,
+    "fanops.clip": 4,
+    "fanops.clip_ffmpeg": 3,
     "fanops.compose": 0,
     "fanops.config": 0,
     "fanops.config_introspect": 2,
     "fanops.control": 1,
     "fanops.controlio": 1,
-    "fanops.crosspost": 9,
+    "fanops.crosspost": 5,
     "fanops.cutover": 4,
     "fanops.cutover_postiz": 4,
     "fanops.daemon": 2,
@@ -5028,20 +5040,20 @@
     "fanops.daemon_studio": 1,
     "fanops.digest": 4,
     "fanops.discover": 4,
-    "fanops.doctor": 7,
+    "fanops.doctor": 4,
     "fanops.errors": 0,
     "fanops.escalation": 3,
     "fanops.fanops_account_stats": 6,
-    "fanops.fanops_hashtags": 8,
+    "fanops.fanops_hashtags": 2,
     "fanops.field_shape": 4,
     "fanops.frames": 0,
-    "fanops.framing": 5,
+    "fanops.framing": 1,
     "fanops.framing_outcomes": 0,
     "fanops.gate_keys": 0,
     "fanops.hashtag_refresh": 7,
     "fanops.hashtag_scrape_policy": 2,
     "fanops.hashtags": 4,
-    "fanops.health": 4,
+    "fanops.health": 3,
     "fanops.health_model": 3,
     "fanops.health_probes": 2,
     "fanops.health_projectors": 1,
@@ -5055,7 +5067,7 @@
     "fanops.impact_cut": 2,
     "fanops.ingest": 3,
     "fanops.ingest_shard": 2,
-    "fanops.init_flow": 8,
+    "fanops.init_flow": 5,
     "fanops.intro_match": 3,
     "fanops.keyframes": 1,
     "fanops.learn_doctor": 5,
@@ -5063,7 +5075,7 @@
     "fanops.ledger_bridge": 3,
     "fanops.ledger_sqlite": 1,
     "fanops.ledger_wipe": 3,
-    "fanops.lever_docs": 10,
+    "fanops.lever_docs": 6,
     "fanops.llm": 2,
     "fanops.llm_errors": 0,
     "fanops.llm_json": 0,
@@ -5073,16 +5085,16 @@
     "fanops.metrics_schedule": 0,
     "fanops.models": 1,
     "fanops.moment_hook_learning": 3,
-    "fanops.moments": 9,
+    "fanops.moments": 4,
     "fanops.overlay": 0,
-    "fanops.overlay_reburn": 11,
-    "fanops.p4_dim_bias": 11,
+    "fanops.overlay_reburn": 7,
+    "fanops.p4_dim_bias": 6,
     "fanops.paths_rebase": 4,
     "fanops.persona_directives": 1,
     "fanops.persona_levers": 0,
     "fanops.persona_research": 5,
     "fanops.persona_store": 5,
-    "fanops.personas": 6,
+    "fanops.personas": 1,
     "fanops.pipeline": 11,
     "fanops.pipeline_run": 2,
     "fanops.pipeline_status": 12,
@@ -5090,7 +5102,7 @@
     "fanops.post.compress": 2,
     "fanops.post.dryrun": 3,
     "fanops.post.media": 3,
-    "fanops.post.metrics": 5,
+    "fanops.post.metrics": 0,
     "fanops.post.metrics.common": 1,
     "fanops.post.metrics.postiz_read": 4,
     "fanops.post.metrics.zernio_read": 4,
@@ -5105,16 +5117,16 @@
     "fanops.post.zernio": 3,
     "fanops.post.zernio_outcome": 0,
     "fanops.postiz_lifecycle": 0,
-    "fanops.produce": 9,
+    "fanops.produce": 5,
     "fanops.prompts": 0,
     "fanops.prompts_caption": 1,
     "fanops.reach_ranking": 0,
     "fanops.recaption": 10,
     "fanops.reconcile": 4,
     "fanops.reconcile_mirror": 3,
-    "fanops.reframe": 9,
-    "fanops.reframe_apply": 10,
-    "fanops.reframe_vf": 6,
+    "fanops.reframe": 5,
+    "fanops.reframe_apply": 6,
+    "fanops.reframe_vf": 2,
     "fanops.render_fingerprint": 0,
     "fanops.responder": 5,
     "fanops.responder_policy": 4,
@@ -5122,7 +5134,6 @@
     "fanops.secret_provider": 0,
     "fanops.settings": 1,
     "fanops.signals": 3,
-    "fanops.source_tags": 9,
     "fanops.source_tags_scrape": 8,
     "fanops.source_tags_shortlist": 6,
     "fanops.source_tags_sidecar": 5,
@@ -5132,34 +5143,34 @@
     "fanops.stitch_render": 3,
     "fanops.stranded_posts": 3,
     "fanops.studio": 0,
-    "fanops.studio.actions": 15,
-    "fanops.studio.actions_approve": 13,
+    "fanops.studio.actions": 5,
+    "fanops.studio.actions_approve": 9,
     "fanops.studio.actions_casting": 3,
     "fanops.studio.actions_common": 0,
     "fanops.studio.actions_crosspost": 3,
-    "fanops.studio.actions_edit": 13,
+    "fanops.studio.actions_edit": 4,
     "fanops.studio.actions_publish": 3,
     "fanops.studio.actions_recover": 3,
     "fanops.studio.actions_run": 3,
-    "fanops.studio.actions_schedule": 14,
-    "fanops.studio.actions_segments": 10,
+    "fanops.studio.actions_schedule": 5,
+    "fanops.studio.actions_segments": 5,
     "fanops.studio.actions_wipe": 4,
-    "fanops.studio.app": 16,
-    "fanops.studio.app_request": 13,
-    "fanops.studio.app_routes_golive": 17,
+    "fanops.studio.app": 11,
+    "fanops.studio.app_request": 6,
+    "fanops.studio.app_routes_golive": 12,
     "fanops.studio.app_routes_hashtags": 6,
-    "fanops.studio.app_routes_home": 16,
+    "fanops.studio.app_routes_home": 6,
     "fanops.studio.app_routes_live": 5,
-    "fanops.studio.app_routes_media": 14,
-    "fanops.studio.app_routes_personas": 17,
-    "fanops.studio.app_routes_review": 16,
-    "fanops.studio.app_routes_run": 16,
-    "fanops.studio.app_routes_schedule": 16,
-    "fanops.studio.golive": 16,
-    "fanops.studio.personas": 16,
+    "fanops.studio.app_routes_media": 7,
+    "fanops.studio.app_routes_personas": 12,
+    "fanops.studio.app_routes_review": 10,
+    "fanops.studio.app_routes_run": 10,
+    "fanops.studio.app_routes_schedule": 11,
+    "fanops.studio.golive": 5,
+    "fanops.studio.personas": 6,
     "fanops.studio.preview_media": 4,
     "fanops.studio.thumb_media": 5,
-    "fanops.studio.views": 12,
+    "fanops.studio.views": 4,
     "fanops.studio.views_common": 3,
     "fanops.studio.views_golive": 3,
     "fanops.studio.views_hashtags": 5,
@@ -5167,8 +5178,7 @@
     "fanops.studio.views_library": 4,
     "fanops.studio.views_live": 3,
     "fanops.studio.views_posted": 9,
-    "fanops.studio.views_results": 11,
-    "fanops.studio.views_review": 7,
+    "fanops.studio.views_review": 5,
     "fanops.studio.views_run": 9,
     "fanops.studio.views_schedule": 10,
     "fanops.studio_desktop": 0,
@@ -5182,7 +5192,7 @@
     "fanops.transcribe": 4,
     "fanops.transcribe_engine": 3,
     "fanops.validation_gate": 1,
-    "fanops.variant_amplify": 11,
+    "fanops.variant_amplify": 6,
     "fanops.variant_learning": 2,
     "fanops.variant_transfer": 3,
     "fanops.visual_start": 1,
@@ -5211,6 +5221,7 @@
       "fanops.metrics_schedule",
       "fanops.overlay",
       "fanops.persona_levers",
+      "fanops.post.metrics",
       "fanops.post.zernio_outcome",
       "fanops.postiz_lifecycle",
       "fanops.prompts",
@@ -5232,6 +5243,7 @@
       "fanops.controlio",
       "fanops.daemon_siblings",
       "fanops.daemon_studio",
+      "fanops.framing",
       "fanops.health_projectors",
       "fanops.keyframes",
       "fanops.ledger_sqlite",
@@ -5239,6 +5251,7 @@
       "fanops.media_probe",
       "fanops.models",
       "fanops.persona_directives",
+      "fanops.personas",
       "fanops.post.metrics.common",
       "fanops.post.providers",
       "fanops.post.publish_errors",
@@ -5250,48 +5263,20 @@
       "fanops.vocals"
     ],
     "10": [
-      "fanops.adjust",
-      "fanops.lever_docs",
       "fanops.post.run",
       "fanops.recaption",
-      "fanops.reframe_apply",
-      "fanops.studio.actions_segments",
+      "fanops.studio.app_routes_review",
+      "fanops.studio.app_routes_run",
       "fanops.studio.views_schedule"
     ],
     "11": [
-      "fanops.overlay_reburn",
-      "fanops.p4_dim_bias",
       "fanops.pipeline",
-      "fanops.studio.views_results",
-      "fanops.variant_amplify"
+      "fanops.studio.app",
+      "fanops.studio.app_routes_schedule"
     ],
     "12": [
       "fanops.cli",
       "fanops.pipeline_status",
-      "fanops.studio.views"
-    ],
-    "13": [
-      "fanops.studio.actions_approve",
-      "fanops.studio.actions_edit",
-      "fanops.studio.app_request"
-    ],
-    "14": [
-      "fanops.studio.actions_schedule",
-      "fanops.studio.app_routes_media"
-    ],
-    "15": [
-      "fanops.studio.actions"
-    ],
-    "16": [
-      "fanops.studio.app",
-      "fanops.studio.app_routes_home",
-      "fanops.studio.app_routes_review",
-      "fanops.studio.app_routes_run",
-      "fanops.studio.app_routes_schedule",
-      "fanops.studio.golive",
-      "fanops.studio.personas"
-    ],
-    "17": [
       "fanops.studio.app_routes_golive",
       "fanops.studio.app_routes_personas"
     ],
@@ -5303,6 +5288,7 @@
       "fanops.canary_identity",
       "fanops.config_introspect",
       "fanops.daemon",
+      "fanops.fanops_hashtags",
       "fanops.hashtag_scrape_policy",
       "fanops.health_probes",
       "fanops.hookscore",
@@ -5314,6 +5300,7 @@
       "fanops.post.compress",
       "fanops.post.postiz_errors",
       "fanops.post.publish_dryrun",
+      "fanops.reframe_vf",
       "fanops.router",
       "fanops.variant_learning",
       "fanops.window_math"
@@ -5321,7 +5308,9 @@
     "3": [
       "fanops.artifacts",
       "fanops.canary_baseline",
+      "fanops.clip_ffmpeg",
       "fanops.escalation",
+      "fanops.health",
       "fanops.health_model",
       "fanops.ingest",
       "fanops.intro_match",
@@ -5354,73 +5343,82 @@
     "4": [
       "fanops.canary",
       "fanops.cli_run",
+      "fanops.clip",
       "fanops.cutover",
       "fanops.cutover_postiz",
       "fanops.digest",
       "fanops.discover",
+      "fanops.doctor",
       "fanops.field_shape",
       "fanops.hashtags",
-      "fanops.health",
+      "fanops.moments",
       "fanops.paths_rebase",
       "fanops.post.metrics.postiz_read",
       "fanops.post.metrics.zernio_read",
       "fanops.reconcile",
       "fanops.responder_policy",
+      "fanops.studio.actions_edit",
       "fanops.studio.actions_wipe",
       "fanops.studio.preview_media",
+      "fanops.studio.views",
       "fanops.studio.views_home",
       "fanops.studio.views_library",
       "fanops.transcribe"
     ],
     "5": [
+      "fanops.adjust",
       "fanops.caption_ingest",
-      "fanops.framing",
+      "fanops.crosspost",
       "fanops.ig_hashtag_scrape",
+      "fanops.init_flow",
       "fanops.learn_doctor",
       "fanops.meta_graph",
       "fanops.persona_research",
       "fanops.persona_store",
-      "fanops.post.metrics",
+      "fanops.produce",
+      "fanops.reframe",
       "fanops.responder",
       "fanops.source_tags_sidecar",
+      "fanops.studio.actions",
+      "fanops.studio.actions_schedule",
+      "fanops.studio.actions_segments",
       "fanops.studio.app_routes_live",
+      "fanops.studio.golive",
       "fanops.studio.thumb_media",
       "fanops.studio.views_hashtags",
+      "fanops.studio.views_review",
       "fanops.timing_bias"
     ],
     "6": [
       "fanops.fanops_account_stats",
       "fanops.ig_safari_shell",
-      "fanops.personas",
-      "fanops.reframe_vf",
+      "fanops.lever_docs",
+      "fanops.p4_dim_bias",
+      "fanops.reframe_apply",
       "fanops.source_tags_shortlist",
+      "fanops.studio.app_request",
       "fanops.studio.app_routes_hashtags",
-      "fanops.tag_activity"
+      "fanops.studio.app_routes_home",
+      "fanops.studio.personas",
+      "fanops.tag_activity",
+      "fanops.variant_amplify"
     ],
     "7": [
-      "fanops.clip_ffmpeg",
-      "fanops.doctor",
       "fanops.hashtag_refresh",
       "fanops.ig_web_scrape",
+      "fanops.overlay_reburn",
       "fanops.source_tags_walk",
-      "fanops.studio.views_review",
+      "fanops.studio.app_routes_media",
       "fanops.tag_line"
     ],
     "8": [
       "fanops.caption_compose",
-      "fanops.clip",
-      "fanops.fanops_hashtags",
-      "fanops.init_flow",
       "fanops.source_tags_scrape"
     ],
     "9": [
       "fanops.caption",
-      "fanops.crosspost",
-      "fanops.moments",
       "fanops.post.publish_archive",
-      "fanops.produce",
-      "fanops.reframe",
-      "fanops.source_tags",
+      "fanops.studio.actions_approve",
       "fanops.studio.views_posted",
       "fanops.studio.views_run"
     ]
@@ -5438,17 +5436,17 @@
   ],
   "totals": {
     "G1_non_trivial_sccs": 0,
-    "G1_sccs_total": 198,
-    "G1c_levels": 18,
-    "G2_largest_scc_size": 42,
-    "G2_module_sccs_total": 109,
+    "G1_sccs_total": 196,
+    "G1c_levels": 13,
+    "G2_largest_scc_size": 30,
+    "G2_module_sccs_total": 126,
     "G2_non_trivial_sccs": 8,
-    "compile_edges_G1": 873,
-    "lazy_edges": 505,
-    "lazy_edges_lateral": 53,
-    "lazy_edges_strictly_upward": 135,
-    "lazy_edges_to_equal_or_higher_level": 188,
-    "modules": 198,
+    "compile_edges_G1": 872,
+    "lazy_edges": 532,
+    "lazy_edges_lateral": 62,
+    "lazy_edges_strictly_upward": 129,
+    "lazy_edges_to_equal_or_higher_level": 191,
+    "modules": 196,
     "optional_edges": 0,
     "typing_only_edges": 9
   }

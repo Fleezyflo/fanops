@@ -9,7 +9,7 @@ from fanops.models import PostState
 from fanops.audit import write_audit
 from fanops.log import get_logger
 from fanops.timeutil import parse_iso, iso_z, is_scheduled_due
-from fanops.studio.views import _imminent
+from fanops.studio.views_common import _imminent
 from fanops.studio.actions_common import ActionResult, _now
 from fanops.studio.actions_edit import _guard_editable_post
 
@@ -287,7 +287,7 @@ def publish_due_bucket(cfg: Config, *, handle: Optional[str] = None, batch: Opti
     from fanops.errors import AuthError
     from fanops.post.run import publish_due
     from fanops.studio.actions_publish import _studio_publish_guard
-    from fanops.studio.views_results import due_publish_plan
+    from fanops.studio.views_schedule import due_publish_plan
     tick = _now(now)
     plan = due_publish_plan(cfg, handle=handle, batch=batch, now=tick)
     if plan.due == 0:

@@ -24,7 +24,7 @@ def _remember_dead_dump(cfg, client, exc) -> None:
     user = getattr(client, "_fanops_scrape_user", None)
     if not isinstance(user, str) or not user:
         return
-    from fanops.fanops_hashtags import _account_rec, _is_frozen, _load_cooldown_blob, _persist_cooldown
+    from fanops.hashtag_scrape_policy import _account_rec, _is_frozen, _load_cooldown_blob, _persist_cooldown
     now = datetime.now(timezone.utc)
     if _is_frozen(_account_rec(_load_cooldown_blob(cfg), user), now):
         return
@@ -44,7 +44,7 @@ def _iter_lock_clients(cfg, *, client, open_client_fn, now=None, sid="-"):
     if client is not None:
         yield client
         return
-    from fanops.fanops_hashtags import (_freeze_for, _persist_cooldown)
+    from fanops.hashtag_scrape_policy import _freeze_for, _persist_cooldown
     from fanops.ig_safari_shell import mark_safari_tick_slot, safari_tick_slot_claimed
     if safari_tick_slot_claimed():
         return
@@ -82,7 +82,7 @@ def _lock_identity(cli) -> str | None:
 
 def _advance_lock_client(cfg, current, spare, already):
     """Next client with remaining try_cap room, or None."""
-    from fanops.fanops_hashtags import _user_attempt_room
+    from fanops.hashtag_scrape_policy import _user_attempt_room
     cand = current
     while cand is not None:
         user = _lock_identity(cand)

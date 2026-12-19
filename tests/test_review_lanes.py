@@ -12,7 +12,7 @@ from fanops.config import Config
 from fanops.accounts import Accounts
 from fanops.ledger import Ledger
 from fanops.models import (Source, Moment, Clip, Post, Platform, PostState, ClipState, MomentState)
-from fanops.studio import views
+from fanops.studio import views_review
 
 NOW = datetime(2026, 6, 24, 12, 0, tzinfo=timezone.utc)
 def _z(dt): return dt.isoformat().replace("+00:00", "Z")
@@ -44,7 +44,7 @@ def _cast(cfg, moment_id, handles):
 
 def _lanes(cfg):
     led = Ledger.load(cfg); accts = Accounts.load(cfg)
-    return views.account_lanes(led, accts, cfg, source_id="src1", now=NOW)
+    return views_review.account_lanes(led, accts, cfg, source_id="src1", now=NOW)
 
 def _lane(view, handle):
     return next(ln for ln in view.lanes if ln.account == handle)
@@ -128,7 +128,7 @@ def test_affinity_only_account_gets_a_lane(tmp_path):
 def test_unknown_source_yields_empty_view(tmp_path):
     cfg = _cfg(tmp_path); _seed_moments(cfg)
     led = Ledger.load(cfg); accts = Accounts.load(cfg)
-    view = views.account_lanes(led, accts, cfg, source_id="does_not_exist", now=NOW)
+    view = views_review.account_lanes(led, accts, cfg, source_id="does_not_exist", now=NOW)
     assert view.source_id == "does_not_exist"
     assert all(len(ln.rows) == 0 for ln in view.lanes)           # accounts may get lanes, but with zero rows
 

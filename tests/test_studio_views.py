@@ -1,7 +1,7 @@
 # tests/test_studio_views.py — CREATE
 import pytest
 from datetime import datetime, timezone, timedelta
-from fanops.studio.views import _imminent, IMMINENT_THRESHOLD_MINUTES
+from fanops.studio.views_common import _imminent, IMMINENT_THRESHOLD_MINUTES
 
 NOW = datetime(2026, 6, 6, 12, 0, tzinfo=timezone.utc)
 
@@ -36,7 +36,7 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.accounts import Accounts
 from fanops.models import ErrorKind, Source, Moment, Clip, Post, Platform, PostState, ClipState, MomentState, Fmt, Render, RenderState
-from fanops.studio.views import review_buckets
+from fanops.studio.views_review import review_buckets
 from fanops.timeutil import parse_iso
 
 def _seed_accounts(cfg, accounts):
@@ -163,7 +163,7 @@ def test_held_clip_with_queued_post_only_in_held_not_editable(tmp_path):
     cards = review_buckets(led, Accounts.load(cfg), cfg, now=NOW)
     assert [c.bucket for c in cards if c.clip_id == "clip_1"] == ["held"]
 
-from fanops.studio.views import schedule_rows
+from fanops.studio.views_schedule import schedule_rows
 
 def test_schedule_rows_sorted_with_recent_and_imminent_flags(tmp_path):
     cfg = Config(root=tmp_path)
@@ -205,7 +205,7 @@ def test_schedule_row_blocked_reason_for_planned_account(tmp_path):
     assert by_id["p_planned"].blocked_reason == "account not active — activate in Go Live"
 
 
-from fanops.studio.views import lift_rows
+from fanops.studio.views_posted import lift_rows
 
 def test_lift_empty_no_analyzed_posts(tmp_path):
     cfg = Config(root=tmp_path)
@@ -340,7 +340,7 @@ def test_lift_amplify_section_present_when_flag_on(tmp_path, monkeypatch):
 
 
 # ── T-15 (MOL-102): Δ-vs-account-MEDIAN annotator (additive sibling of lineage_stats' Δ-vs-best) ──────
-from fanops.studio.views_results import LiftRow, account_median_deltas
+from fanops.studio.views_posted import LiftRow, account_median_deltas
 
 def _lr(account, lift, hook="h"):
     return LiftRow(variant_hook=hook, account=account, platform="instagram", lift_score=lift, loop_state="s")
@@ -455,7 +455,7 @@ def test_lift_compound_row_demotes_delta_vs_best_when_arrow_shows(tmp_path):
 
 def test_golive_status_reports_learning_validated(tmp_path):
     # M3: the Go-Live read-model exposes whether the loop is unfrozen (cutover.json metrics_confirmed).
-    from fanops.studio.views import golive_status
+    from fanops.studio.views_golive import golive_status
     from fanops import cutover
     cfg = Config(root=tmp_path)
     assert golive_status(cfg).learning_validated is False     # no cutover.json yet
@@ -467,7 +467,7 @@ def test_review_counts_tallies_buckets(tmp_path):
     # The Review live-poller's single source of truth: bucket tallies built from the SAME cards the
     # worklist renders. awaiting=editable (approve worklist), prepared=post-less clips, held=brand-risk;
     # 'recent' (shipped) is NOT a waiting count and is excluded.
-    from fanops.studio.views import review_counts
+    from fanops.studio.views_review import review_counts
     cfg = Config(root=tmp_path)
     _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
     led = Ledger.load(cfg); _lineage(led)                       # clip_1 queued, no posts -> prepared
@@ -485,7 +485,7 @@ def test_review_counts_tallies_buckets(tmp_path):
     assert counts == {"awaiting": 1, "prepared": 1, "held": 1}  # recent excluded
 
 def test_review_counts_empty_is_all_zero(tmp_path):
-    from fanops.studio.views import review_counts
+    from fanops.studio.views_review import review_counts
     assert review_counts([]) == {"awaiting": 0, "prepared": 0, "held": 0}
 
 
@@ -598,7 +598,7 @@ def test_review_day_treats_an_unparseable_mint_as_absent_and_falls_back_visibly(
 
 def test_review_body_poller_count_unchanged(tmp_path):
     # H8 safety: the day-sort must NOT change the awaiting count (review_counts reads count, not order).
-    from fanops.studio.views import review_counts
+    from fanops.studio.views_review import review_counts
     cfg = Config(root=tmp_path)
     _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
     led = Ledger.load(cfg)
@@ -612,7 +612,7 @@ def test_review_body_poller_count_unchanged(tmp_path):
     assert review_counts(cards)["awaiting"] == 2                # both editable, sort didn't drop one
 
 def test_group_posted_by_day_publish_day(tmp_path):
-    from fanops.studio.views import group_posted_by_day, PostedRow
+    from fanops.studio.views_posted import group_posted_by_day, PostedRow
     rows = [PostedRow(post_id="p1", clip_id="c", account="a", platform="instagram", caption="x",
                       public_url=None, scheduled_time="2026-06-01T00:00:00Z", lift_score=None,
                       published_at="2026-06-05T10:00:00Z"),
@@ -635,7 +635,7 @@ def test_group_posted_by_day_publish_day(tmp_path):
     assert [r.post_id for r in by_day["undated"]] == ["p4"]
 
 def test_group_posted_by_day_naive_is_undated(tmp_path):
-    from fanops.studio.views import group_posted_by_day, PostedRow
+    from fanops.studio.views_posted import group_posted_by_day, PostedRow
     rows = [PostedRow(post_id="pn", clip_id="c", account="a", platform="instagram", caption="x",
                       public_url=None, scheduled_time="2026-06-05T00:00:00", lift_score=None,
                       published_at=None)]   # NAIVE scheduled_time -> undated (no local-tz guess)
@@ -645,7 +645,7 @@ def test_group_posted_by_day_naive_is_undated(tmp_path):
 def test_group_posted_by_day_operator_tz_shifts_day(tmp_path, monkeypatch):
     # MOL-83: a 23:30Z ts falls on 2026-01-02 in Asia/Dubai (+04) but 2026-01-01 in UTC.
     # With cfg carrying that operator_tz, the row groups under the LOCAL day, not the UTC day.
-    from fanops.studio.views import group_posted_by_day, PostedRow
+    from fanops.studio.views_posted import group_posted_by_day, PostedRow
     monkeypatch.setenv("FANOPS_OPERATOR_TZ", "Asia/Dubai")
     cfg = Config(root=tmp_path)
     rows = [PostedRow(post_id="p1", clip_id="c", account="a", platform="instagram", caption="x",
@@ -656,7 +656,7 @@ def test_group_posted_by_day_operator_tz_shifts_day(tmp_path, monkeypatch):
 
 def test_posted_library_row_carries_published_at(tmp_path):
     # PostedRow must expose published_at so the grouper keys on the TRUE publish day.
-    from fanops.studio.views import posted_library
+    from fanops.studio.views_posted import posted_library
     cfg = Config(root=tmp_path); led = Ledger.load(cfg)
     led.add_clip(Clip(id="clip_1", parent_id="m1", path="/c.mp4", state=ClipState.published))
     led.add_post(Post(id="p1", parent_id="clip_1", account="a", account_id="1", platform=Platform.instagram,
@@ -685,7 +685,7 @@ def _post(account="a", platform=Platform.instagram, parent_id="clip_1"):
                 caption="x", state=PostState.awaiting_approval, public_url="https://www.instagram.com/p/p/")
 
 def test_suggest_time_is_deterministic_and_future(tmp_path):
-    from fanops.studio.views import suggest_time
+    from fanops.studio.views_common import suggest_time
     cfg = Config(root=tmp_path)
     p = _post()
     a = suggest_time(cfg, p, now=NOW); b = suggest_time(cfg, p, now=NOW)
@@ -696,7 +696,7 @@ def test_suggest_time_index_zero_no_stagger(tmp_path):
     # two posts on the SAME surface (same account/platform/date) get index=0 each -> NOT 40 min apart.
     # surface_time's clip_id seed differs per parent_id, so they may differ slightly, but never by a
     # full _STEP_MIN (40 min) — that stagger only appears for index>0 (Reschedule-all).
-    from fanops.studio.views import suggest_time
+    from fanops.studio.views_common import suggest_time
     cfg = Config(root=tmp_path)
     a = suggest_time(cfg, _post(parent_id="clip_a"), now=NOW)
     b = suggest_time(cfg, _post(parent_id="clip_b"), now=NOW)
@@ -705,7 +705,7 @@ def test_suggest_time_index_zero_no_stagger(tmp_path):
 def test_suggest_time_strictly_after_now_when_lead_zero(tmp_path, monkeypatch):
     # publish_lead_minutes==0 (default) + a degenerate seed (offset 0) could land == now; the +1s nudge
     # keeps it strictly future. Probe seeds until one yields raw == now, then assert the nudge fired.
-    from fanops.studio.views import suggest_time
+    from fanops.studio.views_common import suggest_time
     from fanops.crosspost import surface_time
     monkeypatch.delenv("FANOPS_PUBLISH_LEAD_MINUTES", raising=False)   # lead == 0
     cfg = Config(root=tmp_path)
@@ -723,14 +723,14 @@ def test_suggest_time_strictly_after_now_when_lead_zero(tmp_path, monkeypatch):
 
 def test_surfacepost_carries_suggested_time(tmp_path):
     # an awaiting (editable) surface carries a strictly-future suggestion on its read-model.
-    from fanops.studio.views import _surface
+    from fanops.studio.views_review import _surface
     cfg = Config(root=tmp_path)
     s = _surface(_post(), persona=None, now=NOW, cfg=cfg, led=Ledger.load(cfg))
     assert s.suggested_time is not None and parse_iso(s.suggested_time) > NOW
 
 def test_schedulerow_carries_suggested_time(tmp_path):
     # a queued (editable) row carries the suggestion; a read-only past row carries None.
-    from fanops.studio.views import schedule_rows
+    from fanops.studio.views_schedule import schedule_rows
     cfg = Config(root=tmp_path); led = Ledger.load(cfg)
     led.add_post(Post(id="pq", parent_id="clip_1", account="a", account_id="1", platform=Platform.instagram,
                       caption="x", state=PostState.queued, scheduled_time=_z(NOW + timedelta(hours=3))))
@@ -744,14 +744,14 @@ def test_schedulerow_carries_suggested_time(tmp_path):
 def test_suggested_time_with_broken_clip_lineage_still_renders(tmp_path):
     # the suggestion needs ONLY account/platform/parent_id (all on the Post) — a post whose parent clip
     # is missing from the ledger still builds the read-model with a suggestion; no crash.
-    from fanops.studio.views import _surface
+    from fanops.studio.views_review import _surface
     cfg = Config(root=tmp_path)
     s = _surface(_post(parent_id="ghost_clip"), persona=None, now=NOW, cfg=cfg, led=Ledger.load(cfg))
     assert s.suggested_time is not None and parse_iso(s.suggested_time) > NOW
 
 
 # ---- Sprint 0: ops truth (home failed/live_trackable + spine recovery CTA) ----
-from fanops.studio.views import build_spine
+from fanops.studio.views_home import build_spine
 
 def _spine_counts(**kw):
     base = {"sources": 0, "batches": 0, "awaiting": 0, "scheduled": 0, "posted": 0, "failed": 0, "live_trackable": 0}
@@ -768,7 +768,8 @@ def test_build_spine_caught_up_only_when_live_trackable_and_clean():
     assert "caught up" in spine.next_label.lower()
 
 # ---- Face 2: home_status / golive_accounts / home_batches (status home + batch entry + per-account metrics) ----
-from fanops.studio.views import home_status, golive_accounts, home_batches, golive_status
+from fanops.studio.views_golive import golive_accounts, golive_status
+from fanops.studio.views_home import home_status, home_batches
 from fanops.batches import create_batch
 
 def _seed_home(cfg):
@@ -960,7 +961,7 @@ def test_review_surface_length_label_absent_when_no_profile(tmp_path):
 
 def test_review_surface_caption_is_sentence_wire_is_posted_text(tmp_path):
     from fanops.caption_compose import posted_text_for
-    from fanops.source_tags import source_tag_locks_path
+    from fanops.source_tags_sidecar import source_tag_locks_path
     from fanops.studio.views_review import _surface
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg); _lineage(led)
@@ -987,7 +988,8 @@ def test_review_surface_caption_is_sentence_wire_is_posted_text(tmp_path):
 
 
 # ---- Production redesign: classify_post_delivery + schedule inflight lane ----
-from fanops.studio.views_results import classify_post_delivery, schedule_lanes
+from fanops.studio.views_posted import classify_post_delivery
+from fanops.studio.views_schedule import schedule_lanes
 from fanops.models import PostState as PS
 
 
@@ -1037,7 +1039,7 @@ def test_posted_library_delivery_filter(tmp_path):
     with pytest.raises(ValidationError):
         Post(id="pd", parent_id="c1", account="a", account_id="1", platform=Platform.instagram,
              caption="dry", state=PS.published, public_url="dryrun://pd")
-    from fanops.studio.views_results import posted_library
+    from fanops.studio.views_posted import posted_library
     assert len(posted_library(led, cfg, delivery="live")) == 1
     assert posted_library(led, cfg, delivery="live")[0].post_id == "pl"
     assert {r.post_id for r in posted_library(led, cfg)} == {"pl"}   # default Posted library is live only
@@ -1045,7 +1047,7 @@ def test_posted_library_delivery_filter(tmp_path):
 
 
 # ---- Sprint 1: failure classification + recovery cockpit ----
-from fanops.studio.views_results import classify_failure, failure_rollup
+from fanops.studio.views_posted import classify_failure, failure_rollup
 
 
 def _fail_post(pid, reason, *, kind=None):
@@ -1080,7 +1082,7 @@ def test_posted_library_stamps_failure_kind(tmp_path):
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
     led.add_post(_fail_post("fx", "postiz 429", kind=ErrorKind.rate_limit))
-    from fanops.studio.views_results import posted_library
+    from fanops.studio.views_posted import posted_library
     row = posted_library(led, cfg, delivery="failed")[0]
     assert row.failure_kind == "rate_limit"
 
@@ -1088,7 +1090,7 @@ def test_posted_library_stamps_failure_kind(tmp_path):
 def test_error_kind_ignores_digits_in_error_reason():
     """MOL-781 negative control: prose containing 400/429 cannot override typed error_kind."""
     from fanops.studio.views_common import is_transient_failure
-    from fanops.studio.views_results import operator_error
+    from fanops.studio.views_posted import operator_error
     p = _fail_post("neg", "operator note mentions 400 and 429 deliberately", kind=ErrorKind.transient)
     assert classify_failure(p) == "transient"
     assert is_transient_failure(p) is True
@@ -1096,7 +1098,7 @@ def test_error_kind_ignores_digits_in_error_reason():
 
 
 def test_inflight_headline_from_token_provenance():
-    from fanops.studio.views_results import inflight_headline
+    from fanops.studio.views_schedule import inflight_headline
     fake = _fail_post("f", "x")
     fake.submission_id = "fanops_abc"
     assert inflight_headline(fake) == "No backend id — cannot fetch a link"
@@ -1109,7 +1111,7 @@ def test_inflight_headline_from_token_provenance():
 
 
 def test_operator_error_submitted_awaiting_is_not_published_waiting():
-    from fanops.studio.views_results import operator_error
+    from fanops.studio.views_posted import operator_error
     parked = ("submitted_awaiting_permalink: backend accepted without a public URL — "
               "reconcile will back-fill")
     assert operator_error(parked) == "Accepted — waiting for Postiz."
@@ -1122,13 +1124,13 @@ def test_posted_library_failure_kind_filter(tmp_path):
     led = Ledger.load(cfg)
     led.add_post(_fail_post("a", "postiz 429", kind=ErrorKind.rate_limit))
     led.add_post(_fail_post("b", "zernio 413", kind=ErrorKind.oversize))
-    from fanops.studio.views_results import posted_library
+    from fanops.studio.views_posted import posted_library
     assert len(posted_library(led, cfg, delivery="failed", failure_kind="rate_limit")) == 1
     assert posted_library(led, cfg, delivery="failed", failure_kind="rate_limit")[0].post_id == "a"
 
 
 def test_delivery_audit_counts_buckets(tmp_path):
-    from fanops.studio.views_results import delivery_audit
+    from fanops.studio.views_posted import delivery_audit
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
     led.add_post(Post(id="pl", parent_id="c1", account="a", account_id="1", platform=Platform.instagram,
@@ -1146,7 +1148,7 @@ def test_auth_failures_are_labeled_and_never_retryable():
     # The auth kind exists so a dead channel credential (Postiz refreshNeeded) stops masquerading as
     # a retryable "unknown": recover_posts consumes _RETRYABLE_FAILURES directly, so this pin is the
     # behavior "retry skips auth-dead posts instead of re-burning them until reconnect".
-    from fanops.studio.views_results import _FAILURE_KINDS, _RETRYABLE_FAILURES, failure_label
+    from fanops.studio.views_posted import _FAILURE_KINDS, _RETRYABLE_FAILURES, failure_label
     assert "auth" in _FAILURE_KINDS
     assert "auth" not in _RETRYABLE_FAILURES
     assert failure_label("auth") == "Reconnect account"

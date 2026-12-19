@@ -5,6 +5,7 @@ pytest.importorskip("flask")
 from fanops.config import Config
 from fanops.accounts import link_persona
 from fanops import personas as core
+from fanops import persona_store
 from fanops.studio import views
 from fanops.persona_directives import casting_directive, hook_directive, caption_directive, derive_cut_spec
 from fanops.studio.app import _LEVER_EFFECTS
@@ -23,7 +24,7 @@ def _client(cfg):
 
 def test_persona_card_directives_match_compiler_verbatim(tmp_path):
     cfg = Config(root=tmp_path)
-    pid = core.add_persona(cfg, name="Z", voice="devoted fan", cut_policy=["punchlines"],
+    pid = persona_store.add_persona(cfg, name="Z", voice="devoted fan", cut_policy=["punchlines"],
                            selection_scope="controversy_seeking", hook_angle="curiosity", niche=["hiphop"])
     p = core.Personas.load(cfg).get(pid)
     card = next(c for c in views.personas_page(cfg).personas if c.id == pid)
@@ -34,9 +35,9 @@ def test_persona_card_directives_match_compiler_verbatim(tmp_path):
 
 def test_lever_detail_rows_joins_option_effect(tmp_path):
     cfg = Config(root=tmp_path)
-    pid = core.add_persona(cfg, name="Z", cut_policy=["punchlines"], hook_angle="curiosity", niche=["hiphop"])
+    pid = persona_store.add_persona(cfg, name="Z", cut_policy=["punchlines"], hook_angle="curiosity", niche=["hiphop"])
     p = core.Personas.load(cfg).get(pid)
-    from fanops.personas import lever_catalog, manifest
+    from fanops.persona_directives import lever_catalog, manifest
     cat = lever_catalog()
     rows = views._lever_detail_rows(cfg, p, manifest(cfg, p), cat, _LEVER_EFFECTS)
     # MOL-523: hook_angle/content_focus are free text and carry NO option effects — cut_policy is the
@@ -54,7 +55,7 @@ def test_lever_detail_rows_joins_option_effect(tmp_path):
 def test_account_provenance_persona_derived_clip_profile(tmp_path):
     cfg = Config(root=tmp_path)
     _seed_accounts(cfg, [{"handle": "@a", "platforms": ["instagram"], "status": "active", "clip_profile": "long"}])
-    pid = core.add_persona(cfg, name="P", voice="v", cut_policy=["punchlines"], niche=["hiphop"])
+    pid = persona_store.add_persona(cfg, name="P", voice="v", cut_policy=["punchlines"], niche=["hiphop"])
     link_persona(cfg, "@a", pid)
     p = core.Personas.load(cfg).get(pid)
     prov = views._account_provenance(cfg, p, ["a"])
@@ -65,7 +66,7 @@ def test_account_provenance_persona_derived_clip_profile(tmp_path):
 def test_account_provenance_account_only_clip_profile(tmp_path):
     cfg = Config(root=tmp_path)
     _seed_accounts(cfg, [{"handle": "@a", "platforms": ["instagram"], "status": "active", "clip_profile": "long"}])
-    pid = core.add_persona(cfg, name="P", voice="v", niche=["hiphop"])
+    pid = persona_store.add_persona(cfg, name="P", voice="v", niche=["hiphop"])
     link_persona(cfg, "@a", pid)
     p = core.Personas.load(cfg).get(pid)
     prov = views._account_provenance(cfg, p, ["a"])
@@ -75,14 +76,14 @@ def test_account_provenance_account_only_clip_profile(tmp_path):
 
 def test_drawer_unlinked_persona_shows_drives_no_accounts(tmp_path):
     cfg = Config(root=tmp_path)
-    pid = core.add_persona(cfg, name="Lonely", voice="x", niche=["hiphop"])
+    pid = persona_store.add_persona(cfg, name="Lonely", voice="x", niche=["hiphop"])
     html = _client(cfg).get(f"/personas/drawer/{pid}").data.decode()
     assert "Drives no accounts" in html
 
 
 def test_drawer_failopen_when_provenance_raises(tmp_path, monkeypatch):
     cfg = Config(root=tmp_path)
-    pid = core.add_persona(cfg, name="Z", voice="x", niche=["hiphop"])
+    pid = persona_store.add_persona(cfg, name="Z", voice="x", niche=["hiphop"])
 
     def _boom(*a, **k):
         raise RuntimeError("prov fail")
@@ -96,7 +97,7 @@ def test_drawer_failopen_when_provenance_raises(tmp_path, monkeypatch):
 
 def test_drawer_smoke_effective_persona_section(tmp_path):
     cfg = Config(root=tmp_path)
-    pid = core.add_persona(cfg, name="Z", voice="devoted fan", cut_policy=["punchlines"], hook_angle="curiosity", niche=["hiphop"])
+    pid = persona_store.add_persona(cfg, name="Z", voice="devoted fan", cut_policy=["punchlines"], hook_angle="curiosity", niche=["hiphop"])
     html = _client(cfg).get(f"/personas/drawer/{pid}").data.decode()
     assert 'class="effective-persona"' in html
     assert "<pre" in html and "Pick" in html

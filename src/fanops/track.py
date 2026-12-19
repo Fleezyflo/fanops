@@ -251,10 +251,10 @@ def _metrics_client_for(cfg: Config, backend: str, submission_ids: Optional[list
     # degrades to dryrun at cfg (W4), so an unrecognized backend reaching here is a real routing bug,
     # not a silent fallback. Lazy imports keep requests/postiz/zernio off the dryrun/core path.
     if backend == "postiz":
-        from fanops.post.metrics import PostizMetricsClient
+        from fanops.post.metrics.postiz_read import PostizMetricsClient
         return PostizMetricsClient(cfg, submission_ids=submission_ids).list_posts
     if backend == "zernio":
-        from fanops.post.metrics import ZernioMetricsClient
+        from fanops.post.metrics.zernio_read import ZernioMetricsClient
         return ZernioMetricsClient(cfg, submission_ids=submission_ids).list_posts
     raise ValueError(f"unknown backend {backend!r}: no metrics client (expected postiz/zernio)")
 

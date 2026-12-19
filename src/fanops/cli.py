@@ -22,12 +22,10 @@ from fanops.reconcile import reconcile_due
 from fanops.adjust import classify_outcomes, amplify, retire
 from fanops.variant_amplify import apply_variant_amplify
 from fanops.p4_dim_bias import apply_p4_dim_bias
-from fanops.timing_bias import apply_timing_bias  # noqa: F401  # re-export for tests / cli_run patch surface
 
 from fanops import autopilot, daemon
 from fanops.log import get_logger
 from fanops.cli_parser import build_parser
-from fanops.cli_parser import _parse_segments  # noqa: F401  # re-export for tests
 
 def cmd_status(cfg: Config) -> int:
     led = Ledger.load(cfg)
@@ -96,7 +94,7 @@ def cmd_pause(cfg: Config, *, on: bool) -> int:
 
 def cmd_recover_audit(cfg: Config) -> int:
     """Read-only delivery bucket table (Sprint 3) — no ledger mutations."""
-    from fanops.studio.views_results import delivery_audit
+    from fanops.studio.views_posted import delivery_audit
     aud = delivery_audit(Ledger.load(cfg))
     print(f"live_trackable={aud['live_trackable']} inflight={aud['inflight']} "
           f"queued={aud['queued']} failed={aud['failed']}")
@@ -321,7 +319,7 @@ def cmd_p4_bias(cfg: Config) -> int:
 def cmd_publish_queue(cfg: Config) -> int:
     # Track B: the manual / no-service free path. Print the queued posts to post BY HAND (clip id +
     # caption + surface), then the operator marks each done with `fanops resolve <id> published`.
-    from fanops.studio.views import publish_queue       # Flask-free read-model (studio.__init__ is too)
+    from fanops.studio.views_run import publish_queue       # Flask-free read-model (studio.__init__ is too)
     rows = publish_queue(cfg)
     if not rows:
         print("publish queue empty (no queued posts)"); return 0
@@ -333,7 +331,8 @@ def cmd_publish_queue(cfg: Config) -> int:
 
 def cmd_health(cfg: Config, args=None) -> int:
     """MOL-299: dependency health from the unified model — human text or --json."""
-    from fanops.health_model import build_health_report, report_is_healthy, check_severity, Severity, overall_severity
+    from fanops.health_model import build_health_report
+    from fanops.health_types import report_is_healthy, check_severity, Severity, overall_severity
     rep = build_health_report(cfg)
     if args is not None and getattr(args, "json", False):
         print(json.dumps(rep.to_json_dict(), indent=2))
@@ -367,13 +366,14 @@ def cmd_doctor(cfg: Config, args=None) -> int:
     # accounts.json (handle, platform) drift state with a proposed fix; never auto-writes).
     if args is not None and getattr(args, "fix_routing", False):
         return _cmd_doctor_fix_routing(cfg)
-    from fanops.health_model import build_health_report, report_is_healthy
+    from fanops.health_model import build_health_report
+    from fanops.health_types import report_is_healthy
     rep = build_health_report(cfg)
     if args is not None and getattr(args, "json", False):
         print(json.dumps(rep.to_json_dict(), indent=2))
         return 0 if report_is_healthy(rep) else 1
     print("fanops doctor")
-    from fanops.health_model import check_severity, Severity
+    from fanops.health_types import check_severity, Severity
     _MARK = {Severity.OK: "PASS", Severity.INFO: "INFO", Severity.WARN: "WARN",
              Severity.FAIL: "FAIL", Severity.UNKNOWN: "FAIL"}
     for c in rep.checks:
@@ -489,6 +489,7 @@ def cmd_resolve(cfg: Config, args) -> int:
 def cmd_canary(cfg: Config, args) -> int:
     """Isolated canary tooling — never touches advance/crosspost/publish/reconcile/Zernio/Postiz/HTTP."""
     from fanops import canary
+    from fanops import canary_baseline
     sub = args.canary_cmd
     if sub == "prepare":
         segs = args.segments or None            # already parsed + validated by argparse (type=_parse_segments)
@@ -501,9 +502,9 @@ def cmd_canary(cfg: Config, args) -> int:
     elif sub == "cancel":
         res = canary.cancel_canary_post(cfg, args.post_id, reason=args.reason)
     elif sub == "baseline":
-        res = canary.capture_canary_baseline(cfg, output=args.output)
+        res = canary_baseline.capture_canary_baseline(cfg, output=args.output)
     elif sub == "compare":
-        res = canary.compare_canary_baseline(cfg, baseline=args.baseline)
+        res = canary_baseline.compare_canary_baseline(cfg, baseline=args.baseline)
     else:
         print(f"unknown canary subcommand: {sub!r}", file=sys.stderr); return 2
     if not res.ok:
@@ -534,7 +535,7 @@ def cmd_audit(cfg: Config, args) -> int:
 def cmd_bulk_send_to_review(cfg: Config, args) -> int:
     """(R3/D7) `fanops bulk-send-to-review p1 p2 ... --reason=…` — revert N posts to
     awaiting_approval and clear publish telemetry. Atomic; audited."""
-    from fanops.studio.actions import bulk_send_to_review
+    from fanops.studio.actions_recover import bulk_send_to_review
     res = bulk_send_to_review(cfg, list(args.post_ids), reason=args.reason)
     if not res.ok:
         print(res.error, file=sys.stderr); return 2
@@ -549,7 +550,7 @@ def cmd_bulk_send_to_review(cfg: Config, args) -> int:
 def cmd_repost(cfg: Config, args) -> int:
     """`fanops repost <account> [--platform P] [--limit N] [--dry-run]` — 'Post again' an account's live posts in
     bulk, best lift first. Each re-post waits in Review (awaiting_approval); prints the result as JSON."""
-    from fanops.studio.actions import repost_live_posts
+    from fanops.studio.actions_crosspost import repost_live_posts
     res = repost_live_posts(cfg, args.account, platform=args.platform, limit=args.limit, dry_run=args.dry_run)
     if not res.ok:
         print(res.error, file=sys.stderr); return 2
@@ -559,7 +560,7 @@ def cmd_repost(cfg: Config, args) -> int:
 def cmd_retag_live(cfg: Config, args) -> int:
     """`fanops retag-live <account> [--limit N] [--dry-run]` — the right 3 tags on an account's live posts in
     place; prints the result as JSON (a refusal or a stop before any edit goes to stderr, exit 2)."""
-    from fanops.studio.actions import retag_live_posts
+    from fanops.studio.actions_crosspost import retag_live_posts
     res = retag_live_posts(cfg, args.account, limit=args.limit, dry_run=args.dry_run)
     if not res.ok:
         print(res.error, file=sys.stderr); return 2
@@ -866,7 +867,7 @@ def cmd_autopilot(cfg: Config, args) -> int:
         print(f"  daemon    -> loaded ({d['interval']}s cadence, survives logout, restarts on crash)   check: fanops daemon status")
     else:
         print(f"  daemon    -> not installed ({res['daemon_note']})")
-    from fanops.health_model import HealthReport, DepHealth, report_is_healthy, check_severity, Severity
+    from fanops.health_types import HealthReport, DepHealth, report_is_healthy, check_severity, Severity
     deps_raw = res.get("deps") or []
     deps = [d if isinstance(d, DepHealth) else DepHealth(d["name"], d["ok"], d.get("detail") or "",
                                                          severity=d.get("severity"))
@@ -1114,13 +1115,13 @@ def _studio_port_busy(host: str, port: int) -> bool:
 def _studio_ipv6_foreign_listener(port: int) -> bool:
     """True when ::1:port accepts but is not FanOps /_fingerprint (e.g. Cursor MCP → 'Not found.')."""
     import socket
-    from fanops import daemon
+    from fanops import daemon_studio
     try:
         with socket.create_connection(("::1", port), timeout=1.0):
             pass
     except OSError:
         return False
-    return daemon._studio_get_fingerprint("::1", port) is None
+    return daemon_studio._studio_get_fingerprint("::1", port) is None
 
 
 
@@ -1271,16 +1272,16 @@ def cmd_studio(cfg: Config, args) -> int:
     # LAZY import (spec §10): Flask is an optional extra; importing create_app here — never at
     # module top — keeps `import fanops.cli` (hence every other verb) working on a core,
     # no-[studio] install. Mirrors the discover/intake lazy-import idiom (cli.py:325,334).
-    from fanops.daemon_studio import _studio_bind_host_refused
+    from fanops.daemon_studio import _studio_bind_host_refused, install_studio, stop_studio
     if (refused := _studio_bind_host_refused(args.host)):
         print(refused, file=sys.stderr); return 2
     if args.install:
-        res = daemon.install_studio(cfg, host=args.host, port=args.port, wait=True)
+        res = install_studio(cfg, host=args.host, port=args.port, wait=True)
         print(f"Studio service installed -> {res['studio_plist']}")
         print(f"Always-on at http://{args.host}:{args.port} (launchd KeepAlive; runs at login)")
         return 0 if res.get("studio_loaded") else 1
     if args.uninstall:
-        res = daemon.stop_studio(cfg, remove=True)
+        res = stop_studio(cfg, remove=True)
         print(f"Studio service stopped -> {res['plist']}" + (" (plist removed)" if res.get("removed") else ""))
         return 0 if res.get("stopped") else 1
     if args.app:

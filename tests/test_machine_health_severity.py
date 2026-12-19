@@ -2,14 +2,7 @@
 from __future__ import annotations
 
 from fanops.config import Config
-from fanops.health_model import (
-    DepHealth,
-    HealthReport,
-    Severity,
-    check_severity,
-    overall_severity,
-    report_is_healthy,
-)
+from fanops.health_types import DepHealth, HealthReport, Severity, check_severity, overall_severity, report_is_healthy
 from fanops.doctor import _check
 
 

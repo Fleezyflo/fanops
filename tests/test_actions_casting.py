@@ -7,7 +7,7 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Source, Moment, MomentState
 from fanops.casting import affinity_admits
-from fanops.studio import actions
+from fanops.studio import actions_casting
 
 
 def _seed(cfg):
@@ -24,7 +24,7 @@ def _mom(led, mid):
 
 def test_cast_add_writes_affinities(tmp_path):
     cfg = Config(root=tmp_path); _seed(cfg)
-    res = actions.cast_add(cfg, "s", "a", "m0")
+    res = actions_casting.cast_add(cfg, "s", "a", "m0")
     assert res.ok
     led = Ledger.load(cfg)
     assert led.moments["m0"].affinities == ["a"]               # mutated the affinities tag, not an AccountSelection
@@ -35,8 +35,8 @@ def test_cast_add_writes_affinities(tmp_path):
 
 def test_cast_remove_pops_affinities(tmp_path):
     cfg = Config(root=tmp_path); _seed(cfg)
-    assert actions.cast_add(cfg, "s", "a", "m0").ok
-    assert actions.cast_remove(cfg, "s", "a", "m0").ok
+    assert actions_casting.cast_add(cfg, "s", "a", "m0").ok
+    assert actions_casting.cast_remove(cfg, "s", "a", "m0").ok
     led = Ledger.load(cfg)
     assert led.moments["m0"].affinities == []                  # emptied -> fans to all (persona-blind), no stuck record
     assert affinity_admits(cfg, _mom(led, "m0"), "a") is True   # affinities==[] -> admit all
@@ -46,8 +46,8 @@ def test_operator_override_may_co_own(tmp_path):
     # the operator override may deliberately add a SECOND owner (the human escape hatch). The picker enforces
     # single-owner; this manual path does not — affinities grows to a co-owned set.
     cfg = Config(root=tmp_path); _seed(cfg)
-    assert actions.cast_add(cfg, "s", "a", "m0").ok
-    assert actions.cast_add(cfg, "s", "b", "m0").ok
+    assert actions_casting.cast_add(cfg, "s", "a", "m0").ok
+    assert actions_casting.cast_add(cfg, "s", "b", "m0").ok
     led = Ledger.load(cfg)
     assert led.moments["m0"].affinities == ["a", "b"]          # co-owned
     assert affinity_admits(cfg, _mom(led, "m0"), "a") is True
@@ -58,29 +58,29 @@ def test_operator_override_may_co_own(tmp_path):
 def test_cast_affinities_reads_moment_tag(tmp_path):
     # the Review cast chips read Moment.affinities (the single gate input), operator overrides included.
     cfg = Config(root=tmp_path); _seed(cfg)
-    actions.cast_add(cfg, "s", "a", "m0"); actions.cast_add(cfg, "s", "b", "m0")
+    actions_casting.cast_add(cfg, "s", "a", "m0"); actions_casting.cast_add(cfg, "s", "b", "m0")
     led = Ledger.load(cfg)
     assert led.moments["m0"].affinities == ["a", "b"]
     assert led.moments["m1"].affinities == []               # m1 cast to nobody -> fans to all
-    actions.cast_remove(cfg, "s", "a", "m0")
+    actions_casting.cast_remove(cfg, "s", "a", "m0")
     assert Ledger.load(cfg).moments["m0"].affinities == ["b"]
 
 
 def test_cast_add_is_idempotent(tmp_path):
     cfg = Config(root=tmp_path); _seed(cfg)
-    assert actions.cast_add(cfg, "s", "a", "m0").ok
-    assert actions.cast_add(cfg, "s", "a", "m0").ok            # re-add
+    assert actions_casting.cast_add(cfg, "s", "a", "m0").ok
+    assert actions_casting.cast_add(cfg, "s", "a", "m0").ok            # re-add
     assert Ledger.load(cfg).moments["m0"].affinities == ["a"]  # sorted-set union -> no duplicate
 
 
 def test_cast_add_rejects_unknown_moment(tmp_path):
     cfg = Config(root=tmp_path); _seed(cfg)
-    assert actions.cast_add(cfg, "s", "a", "nope").ok is False
+    assert actions_casting.cast_add(cfg, "s", "a", "nope").ok is False
 
 
 def test_cast_remove_on_missing_moment_is_noop(tmp_path):
     cfg = Config(root=tmp_path); _seed(cfg)
-    res = actions.cast_remove(cfg, "s", "a", "gone")
+    res = actions_casting.cast_remove(cfg, "s", "a", "gone")
     assert res.ok and res.detail.get("noop") is True
 
 
