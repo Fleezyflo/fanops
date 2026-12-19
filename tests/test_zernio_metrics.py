@@ -1,10 +1,10 @@
-"""Slice 5 — Zernio reconcile + metrics. ZernioMetricsClient reads per-post TikTok analytics into the
-lift/learning loop (mirrors PostizMetricsClient); ZernioStatusClient resolves a parked post's live state +
+"""Slice 5 — Zernio reconcile + metrics. ZernioMetricsClient reads per-post analytics into the
+lift/learning loop; ZernioStatusClient resolves a parked post's live state +
 TikTok permalink for reconcile (mirrors BlotatoStatusClient — Zernio HAS a real single-post lookup). The
 analytics/status response SHAPES are INTEGRATION CHECKPOINTS: the maps accept the documented aliases +
 common nestings, locked offline here, verified live by the operator. The headline proof is per-post
-DISPATCH: with the operator's real deployment (global=postiz for IG, a per-account tiktok->zernio
-override), one metrics pull / one reconcile pass routes EACH submission to its own backend's client."""
+DISPATCH: with IG riding the global zernio and a per-account tiktok->zernio override, one metrics pull
+routes EACH submission through its channel's route to the Zernio client."""
 import json
 import pytest
 from datetime import datetime, timezone
@@ -38,7 +38,6 @@ def _zenv(monkeypatch):
     monkeypatch.setenv("FANOPS_POSTER", "zernio")
     monkeypatch.setenv("ZERNIO_API_KEY", "sk_test")
     monkeypatch.delenv("ZERNIO_API_URL", raising=False)
-    monkeypatch.delenv("POSTIZ_API_KEY", raising=False)
     monkeypatch.delenv("BLOTATO_API_KEY", raising=False)
 
 
@@ -102,8 +101,8 @@ def test_metrics_client_sweeps_the_list_once_not_per_post(tmp_path, monkeypatch,
 
 
 def test_metrics_client_reads_a_post_zernio_did_not_publish_by_its_platform_id(tmp_path, monkeypatch, mocker):
-    """An Instagram reel Postiz published has no Zernio post id (latePostId null); its row matches the post's
-    media_id, the platform's own id."""
+    """An Instagram reel published before Zernio has no Zernio post id (latePostId null); its row matches the
+    post's media_id, the platform's own id."""
     _zenv(monkeypatch); cfg = Config(root=tmp_path)
     mocker.patch("requests.get", return_value=_R(200, _sweep(
         _row(None, "18073328816754628", {"reach": 500, "saves": 9, "impressions": 900}))))
@@ -133,7 +132,7 @@ def test_metrics_client_no_ids_no_network(tmp_path, monkeypatch, mocker):
     _zenv(monkeypatch); cfg = Config(root=tmp_path)
     spy = mocker.patch("requests.get")
     assert ZernioMetricsClient(cfg, keys=None).list_posts("30d") == []
-    spy.assert_not_called()                                            # None -> [] (no crash for cmd_track/cutover callers)
+    spy.assert_not_called()                                            # None -> [] (no crash for cmd_track callers)
 
 def test_metrics_client_401_raises_autherror_halts(tmp_path, monkeypatch, mocker):
     _zenv(monkeypatch); cfg = Config(root=tmp_path)
@@ -249,11 +248,11 @@ def test_metrics_client_platform_metrics_key(tmp_path, monkeypatch, mocker):
 
 # ---------------------------------------------------------------- per-post (mixed) dispatch ----
 def _mixed_ledger(cfg):
-    # IG via the global (postiz) + a TikTok account overridden to zernio — the operator's real deployment.
+    # IG via the global (zernio) + a TikTok account explicitly routed to zernio.
     add_account(cfg, "@tt", [Platform.tiktok], status="active")
     set_backend(cfg, "@tt", "tiktok", "zernio")
     led = Ledger.load(cfg)
-    # IG + TikTok in one pass — each routes to its publish backend's metrics reader.
+    # IG + TikTok in one pass — each routes through its channel's backend to the metrics reader.
     ig = _published("ig", "psid", account="ig", platform=Platform.instagram)
     ig = ig.model_copy(update={"public_url": "https://www.instagram.com/reel/AAA/"})
     led.add_post(ig)
@@ -261,67 +260,44 @@ def _mixed_ledger(cfg):
     return led
 
 def test_default_list_posts_mixed_routes_each_post_to_its_backend(tmp_path, monkeypatch, mocker):
-    monkeypatch.setenv("FANOPS_POSTER", "postiz"); monkeypatch.setenv("POSTIZ_URL", "https://p.example.com")
-    monkeypatch.setenv("POSTIZ_API_KEY", "pk"); monkeypatch.setenv("ZERNIO_API_KEY", "sk_test")
-    monkeypatch.delenv("BLOTATO_API_KEY", raising=False)
+    _zenv(monkeypatch)
     cfg = Config(root=tmp_path); led = _mixed_ledger(cfg)
-    def by_url(url, **kw):
-        if "zernio" in url: return _R(200, _sweep(_row("zsid", analytics={"saves": 40})))   # the TikTok post -> Zernio
-        if "postiz" in url or "analytics" in url:
-            return _R(200, [
-                {"label": "Reach", "data": [{"total": "500", "date": "2026-06-12"}]},
-                {"label": "Saves", "data": [{"total": "9", "date": "2026-06-12"}]},
-            ])
-        return _R(200, [])
-    mocker.patch("requests.get", side_effect=by_url)
+    spy = mocker.patch("requests.get", return_value=_R(200, _sweep(
+        _row("zsid", analytics={"saves": 40}), _row("psid", analytics={"reach": 500, "saves": 9}, platform="instagram"))))
     rows = _default_list_posts(cfg, posts=list(led.posts.values()))("30d")
     by_sub = {r["postSubmissionId"]: r["metrics"] for r in rows}
-    assert by_sub["zsid"] == {"saves": 40.0}                               # zernio post measured via Zernio
-    assert by_sub["psid"]["reach"] == 500 and by_sub["psid"]["saves"] == 9  # IG post measured via Postiz
+    assert by_sub["zsid"] == {"saves": 40.0}                               # explicit route measured via Zernio
+    assert by_sub["psid"]["reach"] == 500 and by_sub["psid"]["saves"] == 9  # IG post (global route) measured via Zernio
+    assert spy.call_count == 1                                             # both routes share one sweep
 
 def test_pull_metrics_mixed_backends_analyzes_both(tmp_path, monkeypatch, mocker):
-    # ONE pull_metrics pass measures IG-via-Postiz AND TikTok-via-Zernio.
-    monkeypatch.setenv("FANOPS_POSTER", "postiz"); monkeypatch.setenv("POSTIZ_URL", "https://p.example.com")
-    monkeypatch.setenv("POSTIZ_API_KEY", "pk"); monkeypatch.setenv("ZERNIO_API_KEY", "sk_test")
-    monkeypatch.delenv("BLOTATO_API_KEY", raising=False)
+    # ONE pull_metrics pass measures the IG post (global route) AND the TikTok post (explicit route) via Zernio.
+    _zenv(monkeypatch)
     cfg = Config(root=tmp_path); led = _mixed_ledger(cfg)
-    def by_url(url, **kw):
-        if "zernio" in url: return _R(200, _sweep(_row("zsid", analytics={"saves": 50})))
-        if "postiz" in url or "analytics" in url:
-            return _R(200, [{"label": "Saves", "data": [{"total": "20", "date": "2026-06-12"}]}])
-        return _R(200, [])
-    mocker.patch("requests.get", side_effect=by_url)
+    mocker.patch("requests.get", return_value=_R(200, _sweep(
+        _row("zsid", analytics={"saves": 50}), _row("psid", analytics={"saves": 20}, platform="instagram"))))
     led = pull_metrics(led, cfg)
     assert led.posts["tt"].state is PostState.analyzed and led.posts["tt"].metrics["saves"] == 50.0
     assert led.posts["ig"].state is PostState.analyzed and led.posts["ig"].metrics["saves"] == 20.0
 
-def test_default_get_status_mixed_routes_each_sid(tmp_path, monkeypatch, mocker):
-    # MOL-820: Postiz is mirror-only; Zernio keeps the per-post poll. Same-pass mixed corpus: IG via
-    # `mirror=`, TT via `_default_get_status` — which must NOT construct PostizStatusClient (P4).
-    monkeypatch.setenv("FANOPS_POSTER", "postiz"); monkeypatch.setenv("POSTIZ_URL", "https://p.example.com")
-    monkeypatch.setenv("POSTIZ_API_KEY", "pk"); monkeypatch.setenv("ZERNIO_API_KEY", "sk_test")
-    monkeypatch.delenv("BLOTATO_API_KEY", raising=False)
+def test_default_get_status_routes_a_zernio_sid_to_the_per_post_poll(tmp_path, monkeypatch, mocker):
+    # Zernio keeps the per-post poll: a TikTok post routed to zernio resolves via `_default_get_status`.
+    _zenv(monkeypatch)
     cfg = Config(root=tmp_path)
     add_account(cfg, "@tt", [Platform.tiktok], status="active"); set_backend(cfg, "@tt", "tiktok", "zernio")
     led = Ledger.load(cfg)
     led.add_post(Post(id="tt", parent_id="c", account="tt", account_id="z1", platform=Platform.tiktok,
                       caption="x", state=PostState.needs_reconcile, submission_id="zsid", public_url="dryrun://tt"))
-    led.add_post(Post(id="ig", parent_id="c", account="ig", account_id="1", platform=Platform.instagram,
-                      caption="x", state=PostState.needs_reconcile, submission_id="psid",
-                      scheduled_time="2099-01-01T00:00:00Z", public_url="dryrun://ig"))
     tt_url = "https://www.tiktok.com/@tt/video/7"
-    ig_url = "https://www.instagram.com/reel/X/"
     def by_url(url, **kw):
         if "oembed" in url: return _R(200, {"author_unique_id": "tt", "author_url": "https://www.tiktok.com/@tt"})
         if "zernio" in url: return _R(200, {"post": {"platforms": [{"platform": "tiktok", "status": "published",
                                                                     "platformPostUrl": tt_url,
                                                                     "accountId": {"_id": "z1", "username": "tt"}}]}})
-        raise AssertionError(f"Postiz list must not be hit from the per-post poller: {url}")
+        raise AssertionError(f"unexpected GET from the per-post poller: {url}")
     mocker.patch("requests.get", side_effect=by_url)
-    mirror = {"psid": {"status": "published", "publicUrl": ig_url, "postiz_state": "PUBLISHED"}}
-    led = reconcile_posts(led, cfg, mirror=mirror)   # TT via _default_get_status; IG via mirror
+    led = reconcile_posts(led, cfg)                  # TT via _default_get_status
     assert led.posts["tt"].state is PostState.published and led.posts["tt"].public_url == tt_url
-    assert led.posts["ig"].state is PostState.published and led.posts["ig"].public_url == ig_url
 
 
 def test_default_list_posts_corrupt_accounts_degrades_to_global(tmp_path, monkeypatch, mocker):

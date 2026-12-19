@@ -21,7 +21,6 @@ hardcoded total rots; the `FANOPS_*` name-set here is instead enforced against t
 | Var | Default | Effect | Set |
 |---|---|---|---|
 | `FANOPS_ROOT` | cwd | MohFlow-FanOps tree root; locates `.env`. **Shell/export only — never a `.env` key** (circular). | shell |
-| `FANOPS_POSTIZ_ONDEMAND` | `$HOME/postiz-selfhost/postiz-ondemand.sh` | Path override for `fanops up` Postiz on-demand script. | shell |
 | `FANOPS_STUDIO_GENERATION` | (daemon) | Written by `daemon.install_studio` into the Studio plist; Studio reads at import. Never set in `.env`. | process |
 
 Because `FANOPS_ROOT` is shell-only, an interactive shell that never exported it silently roots at `cwd` — a different ledger than the daemon (pinned via its plist `WorkingDirectory`). Any `fanops` CLI command other than `fanops daemon status` exits 2 with an `ERROR:` on stderr when it falls back to `cwd` while an installed daemon is pinned elsewhere (`daemon.root_divergence`); `daemon status` still runs and shows both roots. Export `FANOPS_ROOT` (or `cd` to the workspace) to clear it.
@@ -32,20 +31,10 @@ Hand-editing `.env` while a long-lived process runs requires restart; Studio go-
 | Var | Default | Effect | Set |
 |---|---|---|---|
 | `FANOPS_LIVE` | derived | THE dryrun↔live switch (set only through `go_live`, confirm-gated) | S |
-| `FANOPS_POSTER` | `dryrun` | Legacy global poster backend; unknown→dryrun+warn. Studio can UNSET (clear) only | .env |
-| `POSTIZ_URL` | None | Postiz instance base URL | S |
-| `POSTIZ_API_KEY` | None | Postiz API key (write-only, never rendered) | S |
+| `FANOPS_POSTER` | `dryrun` | Legacy global poster backend: `dryrun` or `zernio`. Any other value reads as dryrun + a warning. Studio can UNSET (clear) only | .env |
 | `ZERNIO_API_URL` | `https://zernio.com/api/v1` | Zernio API base (Instagram, TikTok, YouTube) | .env |
 | `ZERNIO_API_KEY` | None | Zernio API key (write-only) | S |
-| `FANOPS_POSTIZ_AUTOSTART` | `1` (on) | Auto-start the local Postiz stack (`postiz_lifecycle`) | .env |
-| `FANOPS_POSTIZ_COMPOSE_DIR` | (blank) | Postiz docker-compose dir for `health` | .env |
-| `FANOPS_POSTIZ_PUBLISH_PER_MIN` | 4 | Postiz publish throttle (0=off) | .env |
-| `FANOPS_MEDIA_PUBLIC_BASE` | None | Public HTTPS base for mirrored clip media (R2/CDN) | .env |
-| `R2_ACCOUNT_ID` | None | Cloudflare R2 account id (S3-compatible mirror) | .env |
-| `R2_ACCESS_KEY_ID` | None | R2 access key (write-only) | .env |
-| `R2_SECRET_ACCESS_KEY` | None | R2 secret key (write-only) | .env |
-| `R2_BUCKET` | None | R2 bucket for mirrored clips | .env |
-| `FANOPS_ZERNIO_MAX_UPLOAD_MB` | 4 | Zernio TikTok upload preflight cap | .env |
+| `FANOPS_ZERNIO_MAX_UPLOAD_MB` | 4 | Zernio upload preflight cap (every Zernio upload) | .env |
 
 ## LLM gates (models)
 | Var | Default | Effect | Set |
@@ -147,10 +136,6 @@ Speech-trust filtering is **invariant always-on** — there is no env switch for
 | `FANOPS_SHOW_EXTRAS` | off | Show Footage + Stitches in the Studio Library rail group (U13); default OFF hides the power-user extras | .env |
 | `FANOPS_AUTO_ADOPT` | on | Daemon code-drift self-heal: the keeper kickstarts the pump when the SHA its live process attests at the top of every tick differs from the SHA on disk (`daemon.ensure`). A registered `BoolEnv` — off-words disable, a typo keeps the default ON (was a raw `!= "0"` read where `false`/`off` stayed ON) | .env |
 
-When `FANOPS_POSTIZ_ONDEMAND` is set but points at a missing script, `fanops doctor` adds an informational note (the on-demand plane is a `fanops up` bring-up concern, not a publish gate).
-
-Resting state is Docker and the local Postiz stack **down** after the reaper's idle stop. `postiz_lifecycle.ensure_up` starts the stack by running `postiz-ondemand.sh ensure` for a due Postiz publish, and at reconcile only while a Postiz-mirrored post is pending (`if any(p.state in _RECONCILABLE for p in mirrored): ensure_up`). Studio launch does not wake Postiz. `fanops up` starts the stack the same way. That script starts Docker; FanOps does not bring Docker up itself. A Zernio-only live deployment (Postiz credentials may exist, but no channel routes to Postiz) skips the Postiz plane and does not start Docker or Postiz. `fanops daemon install` installs the `com.fanops.postiz-reaper` launchd poll-timer (idle stop) when that on-demand script exists and `POSTIZ_URL` is local.
-
 **Machine health:** primary operator channel is `fanops doctor` over `build_health_report`. Studio Home /
 Go-Live / `/metrics` are projections of that report. `/healthz` is process liveness only; `fanops up`
 is bring-up, not machine-healthy. Channel registry + CI ratchets: [MACHINE_HEALTH.md](MACHINE_HEALTH.md).
@@ -161,7 +146,7 @@ shell access. This is by design (system-lens-map Finding 2).
 
 ## Secrets storage (M4 — keychain, not `.env`)
 
-Studio Go-Live now persists the three operator secrets (`POSTIZ_API_KEY`, `ZERNIO_API_KEY`, `META_GRAPH_TOKEN`
+Studio Go-Live now persists the operator secrets it sets (`ZERNIO_API_KEY`, `META_GRAPH_TOKEN`
 and per-handle `META_GRAPH_TOKEN__<slug>`) in the **OS keychain only** — never plaintext `.env`. New writes
 scrub the key from `.env`, but **pre-existing plaintext copies are not auto-removed**: rotate or delete any
 stale `KEY=...` lines in `.env` by hand (or re-save via Go-Live, which unsets them). `fanops config` labels

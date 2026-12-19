@@ -10,14 +10,14 @@ human reconcile (the digest surfaces them). reconcile_posts:
   - 'in-progress'/'scheduled' -> leave pending as-is (not yet resolved), except an aged
     submitted_awaiting_permalink row that still has no https URL (missing-url terminal)
   - no submission_id      -> skipped (cannot poll; human reconcile)
-  - failed/queued + real sid -> still observed (MOL-991): QUEUE recovers failed to queued; PUBLISHED
-    promotes; vendor absent rejects failed; resting published never reopens failed
+  - a TikTok failed + real sid -> still observed: 'scheduled' recovers it to queued; 'published'
+    promotes; resting published is never re-decided
 """
 import itertools
 
 import pytest
 from fanops.config import Config
-from fanops.errors import PostizAuthError
+from fanops.errors import ZernioAuthError
 from fanops.ledger import Ledger
 from fanops.models import ErrorKind, Post, PostState, Platform
 from fanops.reconcile import reconcile_due, reconcile_posts
@@ -83,7 +83,7 @@ def test_reconcile_marks_failed_when_not_live(tmp_path):
     led = reconcile_posts(led, cfg, get_status=get_status)
     assert led.posts["p2"].state is PostState.failed
     assert "platform rejected" in (led.posts["p2"].error_reason or "")
-    assert led.posts["p2"].submission_id == "sub_2"              # Postiz keep-sid
+    assert led.posts["p2"].submission_id == "sub_2"              # non-TikTok keeps the sid
 
 
 def test_tiktok_failed_poll_without_candidate_remints_transient(tmp_path):
@@ -125,8 +125,8 @@ def test_reconcile_skips_posts_without_submission_id(tmp_path):
 
 
 def test_reconcile_does_not_redecide_resting_posts_via_get_status(tmp_path):
-    # published/analyzed stay mirror-only: a get_status published observation must not move them,
-    # and must not even be consulted (resting writes are postiz_state from `mirror` only).
+    # published/analyzed are never re-decided: a get_status published observation must not move them,
+    # and must not even be consulted.
     cfg = Config(root=tmp_path); led = Ledger.load(cfg)
     for pid, st in [("pub", PostState.published), ("an", PostState.analyzed)]:
         _post(led, pid, st, sub=f"sub_{pid}")
@@ -139,65 +139,51 @@ def test_reconcile_does_not_redecide_resting_posts_via_get_status(tmp_path):
     assert led.posts["an"].state is PostState.analyzed
 
 
+def _tiktok_failed(led, pid="f", sub="z_1", reason="reconciled: poster reports failed (Refresh channel needed)"):
+    led.add_post(Post(id=pid, parent_id="c", account="a", account_id="1", platform=Platform.tiktok,
+                      caption="x", state=PostState.failed, submission_id=sub,
+                      error_kind=ErrorKind.unknown, error_reason=reason))
+
+
 def test_failed_with_real_sid_queue_observation_returns_to_queued(tmp_path):
-    # Vendor recovered (QUEUE / scheduled). failed is not _RECONCILABLE, but a real sid is still
+    # Vendor recovered (scheduled). failed is not _RECONCILABLE, but a TikTok real sid is still
     # observed: promote OUT of failed to queued, keep the sid (skip_resubmit), clear the stamp.
     cfg = Config(root=tmp_path); led = Ledger.load(cfg)
-    led.add_post(Post(id="f", parent_id="c", account="a", account_id="1", platform=Platform.instagram,
-                      caption="x", state=PostState.failed, submission_id="postiz_1",
-                      error_kind=ErrorKind.unknown, error_reason="reconciled: poster reports failed (Refresh channel needed)"))
-    led = reconcile_posts(led, cfg, get_status=lambda sid: {"status": "scheduled", "postiz_state": "QUEUE"})
+    _tiktok_failed(led)
+    led = reconcile_posts(led, cfg, get_status=lambda sid: {"status": "scheduled"})
     p = led.posts["f"]
     assert p.state is PostState.queued
-    assert p.submission_id == "postiz_1"
+    assert p.submission_id == "z_1"
     assert p.error_reason is None
     assert p.error_kind is None
 
 
 def test_failed_with_real_sid_published_observation_promotes(tmp_path):
     cfg = Config(root=tmp_path); led = Ledger.load(cfg)
-    led.add_post(Post(id="f", parent_id="c", account="a", account_id="1", platform=Platform.instagram,
-                      caption="x", state=PostState.failed, submission_id="postiz_1",
-                      error_kind=ErrorKind.unknown, error_reason="reconciled: poster reports failed (Refresh channel needed)"))
+    _tiktok_failed(led)
+    url = "https://www.tiktok.com/@tt/video/1"
     led = reconcile_posts(led, cfg, get_status=lambda sid: {
-        "postSubmissionId": sid, "status": "published", "publicUrl": "https://ig.com/p/1"})
+        "postSubmissionId": sid, "status": "published", "liveness": {"captured_url": url, "tiktok_ok": True}})
     p = led.posts["f"]
     assert p.state is PostState.published
-    assert p.public_url == "https://ig.com/p/1"
+    assert p.public_url == url
     assert p.error_reason is None
 
 
 def test_failed_with_real_sid_error_observation_stays_failed(tmp_path):
     cfg = Config(root=tmp_path); led = Ledger.load(cfg)
-    led.add_post(Post(id="f", parent_id="c", account="a", account_id="1", platform=Platform.instagram,
-                      caption="x", state=PostState.failed, submission_id="postiz_1",
-                      error_kind=ErrorKind.unknown, error_reason="reconciled: poster reports failed (x)"))
+    _tiktok_failed(led, reason="reconciled: poster reports failed (x)")
     before = led.posts["f"].model_dump()
-    led = reconcile_posts(led, cfg, get_status=lambda sid: {
-        "status": "failed", "errorMessage": "still blocked", "postiz_state": "ERROR"})
+    led = reconcile_posts(led, cfg, get_status=lambda sid: {"status": "failed", "errorMessage": "still blocked"})
     p = led.posts["f"]
     assert p.state is PostState.failed
-    assert p.submission_id == "postiz_1"
-    # error stamp may refresh; must not become queued/published
-    assert p.state is not PostState.queued
-    assert before["submission_id"] == p.submission_id
-
-
-def test_failed_with_real_sid_absent_observation_rejects(tmp_path):
-    cfg = Config(root=tmp_path); led = Ledger.load(cfg)
-    led.add_post(Post(id="f", parent_id="c", account="a", account_id="1", platform=Platform.instagram,
-                      caption="x", state=PostState.failed, submission_id="postiz_1",
-                      error_kind=ErrorKind.unknown, error_reason="token expired"))
-    led = reconcile_posts(led, cfg, get_status=lambda sid: {"status": "unknown", "postiz_state": "absent"})
-    assert led.posts["f"].state is PostState.rejected
-    assert led.posts["f"].submission_id == "postiz_1"
+    assert p.submission_id == "z_1"
+    assert p.model_dump() == before                     # a still-failed observation writes nothing
 
 
 def test_failed_with_real_sid_unknown_observation_is_byte_identical(tmp_path):
     cfg = Config(root=tmp_path); led = Ledger.load(cfg)
-    led.add_post(Post(id="f", parent_id="c", account="a", account_id="1", platform=Platform.instagram,
-                      caption="x", state=PostState.failed, submission_id="postiz_1",
-                      error_kind=ErrorKind.unknown, error_reason="reconciled: poster reports failed (x)"))
+    _tiktok_failed(led, reason="reconciled: poster reports failed (x)")
     before = led.posts["f"].model_dump()
     led = reconcile_posts(led, cfg, get_status=lambda sid: {"status": "unknown"})
     assert led.posts["f"].model_dump() == before
@@ -205,9 +191,7 @@ def test_failed_with_real_sid_unknown_observation_is_byte_identical(tmp_path):
 
 def test_failed_with_real_sid_raising_poll_is_byte_identical(tmp_path):
     cfg = Config(root=tmp_path); led = Ledger.load(cfg)
-    led.add_post(Post(id="f", parent_id="c", account="a", account_id="1", platform=Platform.instagram,
-                      caption="x", state=PostState.failed, submission_id="postiz_1",
-                      error_kind=ErrorKind.unknown, error_reason="reconciled: poster reports failed (x)"))
+    _tiktok_failed(led, reason="reconciled: poster reports failed (x)")
     before = led.posts["f"].model_dump()
     def boom(sid):
         raise RuntimeError("transport")
@@ -215,30 +199,20 @@ def test_failed_with_real_sid_raising_poll_is_byte_identical(tmp_path):
     assert led.posts["f"].model_dump() == before
 
 
-def test_queued_with_real_sid_published_observation_promotes(tmp_path):
+def test_held_non_tiktok_rows_are_not_observed(tmp_path):
+    # Only a TikTok `failed` row is polled. An Instagram failed/queued row holding a real sid has no
+    # observation source, so the apply never consults get_status for it and writes nothing.
     cfg = Config(root=tmp_path); led = Ledger.load(cfg)
+    led.add_post(Post(id="f", parent_id="c", account="a", account_id="1", platform=Platform.instagram,
+                      caption="x", state=PostState.failed, submission_id="z_1",
+                      error_kind=ErrorKind.unknown, error_reason="reconciled: poster reports failed (x)"))
     led.add_post(Post(id="q", parent_id="c", account="a", account_id="1", platform=Platform.instagram,
-                      caption="x", state=PostState.queued, submission_id="postiz_1"))
-    led = reconcile_posts(led, cfg, get_status=lambda sid: {
-        "postSubmissionId": sid, "status": "published", "publicUrl": "https://ig.com/p/1"})
-    p = led.posts["q"]
-    assert p.state is PostState.published
-    assert p.public_url == "https://ig.com/p/1"
-    assert p.submission_id == "postiz_1"
-
-
-def test_queued_with_real_sid_queue_observation_stays_queued(tmp_path):
-    cfg = Config(root=tmp_path); led = Ledger.load(cfg)
-    led.add_post(Post(id="q", parent_id="c", account="a", account_id="1", platform=Platform.instagram,
-                      caption="x", state=PostState.queued, submission_id="postiz_1"))
-    before = led.posts["q"].model_dump()
-    led = reconcile_posts(led, cfg, get_status=lambda sid: {"status": "scheduled", "postiz_state": "QUEUE"})
-    p = led.posts["q"]
-    assert p.state is PostState.queued
-    assert p.submission_id == "postiz_1"
-    # postiz_state may land; state must not leave queued
-    assert p.state is PostState.queued
-    assert before["state"] == "queued"
+                      caption="x", state=PostState.queued, submission_id="z_2"))
+    before = {k: v.model_dump() for k, v in led.posts.items()}
+    calls = []
+    led = reconcile_posts(led, cfg, get_status=lambda sid: calls.append(sid) or {"status": "published"})
+    assert calls == []
+    assert {k: v.model_dump() for k, v in led.posts.items()} == before
 
 
 def test_failed_no_sid_retry_capped_with_published_sibling_is_rejected(tmp_path):
@@ -246,10 +220,10 @@ def test_failed_no_sid_retry_capped_with_published_sibling_is_rejected(tmp_path)
     led.add_post(Post(id="husk", parent_id="clip_1", account="a", account_id="1",
                       platform=Platform.instagram, caption="x", state=PostState.failed,
                       submission_id=None, error_kind=ErrorKind.rate_limit,
-                      error_reason="postiz 429 (body withheld)", daemon_transient_retry=3))
+                      error_reason="vendor 429 (body withheld)", daemon_transient_retry=3))
     led.add_post(Post(id="live", parent_id="clip_1", account="a", account_id="1",
                       platform=Platform.instagram, caption="x", state=PostState.published,
-                      submission_id="postiz_live", public_url="https://ig.com/p/1"))
+                      submission_id="z_live", public_url="https://ig.com/p/1"))
     led = reconcile_posts(led, cfg, get_status=lambda sid: {"status": "published"})
     assert led.posts["husk"].state is PostState.rejected
     assert led.posts["live"].state is PostState.published
@@ -263,7 +237,7 @@ def test_failed_no_sid_retry_capped_on_retired_account_is_rejected(tmp_path):
     led.add_post(Post(id="husk", parent_id="clip_1", account="gone", account_id="1",
                       platform=Platform.youtube, caption="x", state=PostState.failed,
                       submission_id=None, error_kind=ErrorKind.rate_limit,
-                      error_reason="postiz 429 (body withheld)", daemon_transient_retry=3))
+                      error_reason="vendor 429 (body withheld)", daemon_transient_retry=3))
     led = reconcile_posts(led, cfg, get_status=lambda sid: {"status": "unknown"})
     assert led.posts["husk"].state is PostState.rejected
 
@@ -277,7 +251,7 @@ def test_failed_no_sid_retry_capped_on_retired_account_is_rejected_via_reconcile
     led.add_post(Post(id="husk", parent_id="clip_1", account="gone", account_id="1",
                       platform=Platform.youtube, caption="x", state=PostState.failed,
                       submission_id=None, error_kind=ErrorKind.rate_limit,
-                      error_reason="postiz 429 (body withheld)", daemon_transient_retry=3))
+                      error_reason="vendor 429 (body withheld)", daemon_transient_retry=3))
     led.save()
     reconcile_due(cfg)
     assert Ledger.load(cfg).posts["husk"].state is PostState.rejected
@@ -291,13 +265,13 @@ def test_failed_no_sid_retry_capped_without_sibling_on_active_account_stays_fail
     led.add_post(Post(id="husk", parent_id="clip_1", account="a", account_id="1",
                       platform=Platform.instagram, caption="x", state=PostState.failed,
                       submission_id=None, error_kind=ErrorKind.rate_limit,
-                      error_reason="postiz 429 (body withheld)", daemon_transient_retry=3))
+                      error_reason="vendor 429 (body withheld)", daemon_transient_retry=3))
     led = reconcile_posts(led, cfg, get_status=lambda sid: {"status": "unknown"})
     assert led.posts["husk"].state is PostState.failed
 
 
 def test_reconcile_does_not_poll_a_client_token_post(tmp_path, monkeypatch):
-    # fanops_ is a birth idempotency token, not a Zernio/Postiz row id.
+    # fanops_ is a birth idempotency token, not a backend row id.
     # GET /posts/fanops_* 400s (Invalid post ID) and can never resolve the row.
     # A leftover Postiz cuid on a Zernio TikTok channel is the same miss:
     # GET /posts/cm… 400s Invalid post ID format — do not poll it.
@@ -320,7 +294,7 @@ def test_reconcile_does_not_poll_a_client_token_post(tmp_path, monkeypatch):
                       platform=Platform.tiktok, caption="x",
                       state=PostState.needs_reconcile,
                       submission_id="cmqeb1uuv0001o579bjcdj7my"))
-    _mirrored, _token_only, zpolled = _reconcile_reads(cfg, led, lambda *a, **k: None)
+    _token_only, zpolled = _reconcile_reads(cfg, led, lambda *a, **k: None)
     assert zpolled == []
     assert "pz" in [p.id for p in _token_only]
     assert led.posts["pz"].state is PostState.needs_reconcile
@@ -397,7 +371,7 @@ def test_reconcile_read_error_writes_nothing_and_only_logs(tmp_path):
     _post(led, "tok", PostState.submitting, sub="sub_cafe")
     before = led.posts["tok"].model_dump()
     def get_status(sid):
-        raise RuntimeError("postiz status 404: postSubmissionId not found")
+        raise RuntimeError("zernio status 404: postSubmissionId not found")
     led = reconcile_posts(led, cfg, get_status=get_status)
     assert led.posts["tok"].model_dump() == before               # the row is untouched, error_reason included
     log = cfg.log_path.read_text() if cfg.log_path.exists() else ""
@@ -496,26 +470,16 @@ def test_reconcile_halts_on_fatal_auth_error(tmp_path):
     # grinding through the whole ledger is pointless — an AuthError from get_status propagates
     # (halt the pass) rather than being recorded per-post on every parked post. Distinct from a
     # per-post RuntimeError (a single 404), which is contained. Type-matched on the AuthError BASE
-    # (the halt is backend-agnostic — PostizAuthError stands in now Blotato is gone).
+    # (the halt is backend-agnostic — ZernioAuthError stands in for the base).
     cfg = Config(root=tmp_path); led = Ledger.load(cfg)
     _post(led, "p", PostState.needs_reconcile, sub="sub_x")
     def get_status(sid):
-        raise PostizAuthError("postiz status 401: bad key")
-    with pytest.raises(PostizAuthError):
+        raise ZernioAuthError("Zernio 401 on post status — check ZERNIO_API_KEY (response body withheld)")
+    with pytest.raises(ZernioAuthError):
         reconcile_posts(led, cfg, get_status=get_status)
 
 
-# ---- P2 Task 4: backend dispatch in _default_get_status + widened AuthError halt ----
-class _R:
-    def __init__(s, c, b): s.status_code = c; s._b = b; s.text = str(b)
-    def json(s): return s._b
-
-def _postiz_env(monkeypatch):
-    monkeypatch.setenv("FANOPS_POSTER", "postiz")
-    monkeypatch.setenv("POSTIZ_URL", "https://postiz.example.com")
-    monkeypatch.setenv("POSTIZ_API_KEY", "pk")
-    monkeypatch.delenv("BLOTATO_API_KEY", raising=False)
-
+# ---- P2 Task 4: backend dispatch in _default_get_status ----
 def test_status_client_unknown_backend_fails_closed(tmp_path):
     # An unknown backend must never silently construct a status poller. Message names only the
     # backends `_status_client_for` can serve (zernio). A stale FANOPS_POSTER=rest already degrades
@@ -524,23 +488,14 @@ def test_status_client_unknown_backend_fails_closed(tmp_path):
     with pytest.raises(ValueError, match=r"expected zernio"):
         _status_client_for(Config(root=tmp_path), "rest", None)
 
-def test_status_client_postiz_is_not_a_poller(tmp_path):
-    # MOL-820: Postiz is mirror-only; the per-post arm is gone.
-    from fanops.reconcile_mirror import _status_client_for
-    with pytest.raises(ValueError, match=r"expected zernio"):
-        _status_client_for(Config(root=tmp_path), "postiz", None)
-
-def test_reconcile_postiz_persists_ig_media_id_from_releaseId(tmp_path, monkeypatch, mocker):
-    # MOL-112 foundation: reconcile stamps media_id from the Postiz row's releaseId at promote time —
-    # via the mirror observation (MOL-820 deleted the per-post get_status path).
-    _postiz_env(monkeypatch)
+def test_reconcile_persists_ig_media_id_from_releaseId(tmp_path):
+    # MOL-112 foundation: reconcile stamps media_id from the observation's releaseId (Zernio's
+    # platformPostId) at promote time.
     cfg = Config(root=tmp_path); led = Ledger.load(cfg)
-    _post(led, "pp", PostState.needs_reconcile, sub="postiz_99")
+    _post(led, "pp", PostState.needs_reconcile, sub="z_99")
     url = "https://www.instagram.com/reel/DZvZ8Itkaxz/"
     rid = "17841456789012345"
-    mirror = {"postiz_99": {"status": "published", "publicUrl": url, "releaseId": rid, "postiz_state": "PUBLISHED"}}
-    led = reconcile_posts(led, cfg, mirror=mirror,
-                          get_status=lambda sid: (_ for _ in ()).throw(AssertionError("postiz must not poll")))
+    led = reconcile_posts(led, cfg, get_status=lambda sid: {"status": "published", "publicUrl": url, "releaseId": rid})
     assert led.posts["pp"].state is PostState.published
     assert led.posts["pp"].media_id == rid
 
@@ -554,20 +509,6 @@ def test_reconcile_poll_error_log_carries_the_error_detail(tmp_path):
     reconcile_posts(led, cfg, get_status=boom)
     log = cfg.log_path.read_text() if cfg.log_path.exists() else ""
     assert "poll-error" in log and "SENTINEL-ERR" in log          # the error detail rides the log line
-
-def test_reconcile_halts_on_postiz_auth_error(tmp_path):
-    # The widened auth-halt catch (BlotatoAuthError → the shared AuthError base): a Postiz 401 in the
-    # status poll must ALSO halt the pass (not grind a bogus error onto every parked post). Before the
-    # widen, PostizAuthError (a sibling of BlotatoAuthError, not a subclass) slipped to the per-post
-    # contain branch and never propagated.
-    from fanops.errors import PostizAuthError
-    cfg = Config(root=tmp_path); led = Ledger.load(cfg)
-    _post(led, "p", PostState.needs_reconcile, sub="sub_x")
-    def get_status(sid):
-        raise PostizAuthError("Postiz 401 — bad key (body withheld)")
-    with pytest.raises(PostizAuthError):
-        reconcile_posts(led, cfg, get_status=get_status)
-
 
 def test_reconcile_published_captures_real_id_over_fanops_token(tmp_path):
     # A fanops_ birth token is not a GET key, so a published poll body cannot overwrite it.
@@ -753,14 +694,14 @@ def test_no_legacy_reason_latches_a_post_out_of_the_pass(tmp_path, legacy):
     cfg = Config(root=tmp_path); led = Ledger.load(cfg)
     url, rid = "https://www.instagram.com/reel/DZvZ8Itkaxz/", "17841456789012345"
     led.add_post(Post(id="pg", parent_id="c", account="a", account_id="1", platform=Platform.instagram,
-                      caption="x", state=PostState.needs_reconcile, submission_id="postiz_real_1",
+                      caption="x", state=PostState.needs_reconcile, submission_id="z_real_1",
                       error_reason=legacy, public_url="https://www.instagram.com/p/pg/"))
     calls = []
     def get_status(sid):
         calls.append(sid); return {"status": "published", "publicUrl": url, "releaseId": rid}
     led = reconcile_posts(led, cfg, get_status=get_status)
     p = led.posts["pg"]
-    assert calls == ["postiz_real_1"]                    # visited — the reason no longer suppresses it
+    assert calls == ["z_real_1"]                         # visited — the reason no longer suppresses it
     assert p.state is PostState.published
     assert p.public_url == url and p.media_id == rid     # promotion carries permalink + media_id, same pass
     assert p.error_reason is None                        # the stale reason does not survive the resolution
@@ -773,7 +714,7 @@ def test_a_real_token_past_the_old_horizon_is_also_untouched(tmp_path):
     from datetime import datetime, timezone, timedelta
     cfg = Config(root=tmp_path); led = Ledger.load(cfg)
     led.add_post(Post(id="pr", parent_id="c", account="a", account_id="1", platform=Platform.instagram,
-                      caption="x", state=PostState.needs_reconcile, submission_id="postiz_REAL_1",
+                      caption="x", state=PostState.needs_reconcile, submission_id="z_REAL_1",
                       scheduled_time=(datetime.now(timezone.utc) - timedelta(hours=80)).isoformat()))
     before = led.posts["pr"].model_dump()
     led = reconcile_posts(led, cfg, get_status=lambda sid: {"status": "in-progress"})
@@ -782,7 +723,7 @@ def test_a_real_token_past_the_old_horizon_is_also_untouched(tmp_path):
 
 # ── S04 / RC-2: the terminal ladder is a pure function of (state, age) ───────────────────────────
 @pytest.mark.parametrize("backend,poll,token,reason", list(itertools.product(
-    ["postiz", "zernio"],
+    ["zernio"],
     ["published", "failed", "unknown", "raises"],
     ["fanops_FAKE", "blotato_REAL"],
     ["", "stuck 9h past schedule — check the channel"])))
@@ -804,7 +745,7 @@ def test_terminal_ladder_matrix(tmp_path, backend, poll, token, reason, monkeypa
     def get_status(sid):
         polled.append(sid)
         if poll == "raises": raise RuntimeError(f"{backend} 404")
-        if poll == "published": return {"status": "published", "publicUrl": "https://x/p/1", "postSubmissionId": "postiz_REAL"}
+        if poll == "published": return {"status": "published", "publicUrl": "https://x/p/1", "postSubmissionId": "z_REAL"}
         if poll == "failed": return {"status": "failed", "errorMessage": "rejected"}
         return {"status": "unknown"}
     led = reconcile_posts(led, cfg, get_status=get_status)
@@ -846,7 +787,7 @@ def test_needs_reconcile_poll_promotes_within_the_window_before_giveup(tmp_path)
 
 
 def test_an_unresolved_observation_never_writes_a_re_queueable_state(tmp_path):
-    # PRESERVATION — the double-post safety the whole design rests on, restated for the mirror. `failed` is
+    # PRESERVATION — the double-post safety the whole design rests on, restated for the per-post read. `failed` is
     # RE-QUEUEABLE (_requeue_transient_failed_for_daemon reads posts_in_state(failed)), so anything able to
     # write it from an ABSENCE of evidence licences a second publish of a post that may well be live. An
     # unresolved observation therefore writes no state at all — not `failed`, not a label, nothing.
@@ -901,7 +842,7 @@ def test_report_terminals_previews_the_escalation_and_the_lateness_and_writes_no
     # MOL-791: the preview carries TWO row kinds in ONE shape, told apart by would_set_state vs state.
     #   esc   — 30h `submitting`, CLIENT token: I5 unpollable close fires (would_set_state MOVES to
     #           needs_reconcile). No lateness row: a fanops_ token can never match a backend row.
-    #   old   — 80h `needs_reconcile`, REAL id, never mirrored: the deleted give-up rung would have
+    #   old   — 80h `needs_reconcile`, REAL id, never resolved: the deleted give-up rung would have
     #           declared it lost; now it previews as LATENESS ONLY (would_set_state == state).
     #   fresh — 2h `submitting`, client token: previews nothing at all.
     # And, as before, the whole call WRITES NOTHING.
@@ -924,33 +865,31 @@ def test_report_terminals_previews_the_escalation_and_the_lateness_and_writes_no
     assert writes[0]["would_set_state"] == "needs_reconcile" and "unpollable" in writes[0]["reason"]
     assert [r["post_id"] for r in late] == ["old"]            # esc (client token) + fresh (on time) are silent
     assert late[0]["state"] == "needs_reconcile" and late[0]["event"] == "note lateness"
-    assert "80h past scheduled_time" in late[0]["reason"] and "never mirrored" in late[0]["reason"]
+    assert late[0]["reason"] == "80h past scheduled_time"
     assert set(late[0]) == set(writes[0])                     # ONE row shape — cli.py's loop renders both
     assert led.posts["esc"].error_reason is None              # WROTE NOTHING — pure preview
     assert led.posts["esc"].state is PostState.submitting
     assert led.posts["old"].error_reason is None and led.posts["old"].state is PostState.needs_reconcile
 
 
-def test_pending_lateness_excludes_a_row_the_backend_already_published(tmp_path):
-    # MOL-791: lateness is "the backend has not published", NOT "this post is old". A pending post whose
-    # MIRRORED row says PUBLISHED is held back by a liveness gate on our side — the backend answered.
-    # Claiming that as lateness would point the operator at the wrong system.
+def test_pending_lateness_lists_only_overdue_pending_posts(tmp_path):
+    # MOL-791: lateness is "the backend has not published by the schedule": a pending post past its
+    # scheduled_time is late; one scheduled in the future is not, and neither is a resting post.
     from datetime import datetime, timezone, timedelta
     from fanops.reconcile import pending_lateness
     cfg = Config(root=tmp_path); led = Ledger.load(cfg)
     stale = (datetime.now(timezone.utc) - timedelta(hours=30)).isoformat()
     led.add_post(Post(id="silent", parent_id="c", account="a", account_id="1", platform=Platform.instagram,
-                      caption="x", state=PostState.needs_reconcile, submission_id="pz_1",
-                      scheduled_time=stale, postiz_state="QUEUE"))
-    led.add_post(Post(id="answered", parent_id="c", account="a", account_id="1", platform=Platform.instagram,
-                      caption="x", state=PostState.needs_reconcile, submission_id="pz_2",
-                      scheduled_time=stale, postiz_state="PUBLISHED"))
+                      caption="x", state=PostState.needs_reconcile, submission_id="z_1", scheduled_time=stale))
     led.add_post(Post(id="future", parent_id="c", account="a", account_id="1", platform=Platform.instagram,
-                      caption="x", state=PostState.submitting, submission_id="pz_3",
+                      caption="x", state=PostState.submitting, submission_id="z_3",
                       scheduled_time=(datetime.now(timezone.utc) + timedelta(hours=3)).isoformat()))
+    led.add_post(Post(id="done", parent_id="c", account="a", account_id="1", platform=Platform.instagram,
+                      caption="x", state=PostState.published, submission_id="z_2", scheduled_time=stale,
+                      public_url="https://www.instagram.com/p/done/"))
     rows = pending_lateness(led)
     assert [r["post_id"] for r in rows] == ["silent"]
-    assert rows[0] == {"post_id": "silent", "platform": "instagram", "hours_late": 30, "postiz_state": "QUEUE"}
+    assert rows[0] == {"post_id": "silent", "platform": "instagram", "hours_late": 30}
 
 
 def test_a_parked_post_is_re_visited_and_re_logged_every_pass(tmp_path, mocker):
@@ -1005,439 +944,112 @@ def test_heal_submitting_with_real_sid_unchanged(tmp_path):
     assert Ledger.load(cfg).posts["real"].state is PostState.submitting
 
 
-# ---- MOL-788: the Postiz mirror. ONE bulk read of the backend's rows, projected onto every Postiz-backed
-# post with a real id — pending AND resting. Postiz's row is the single truth; an unchanged row is not a
-# write; and no mirrored observation may move a post into a re-queueable state. --------------------------
+# ---- reconcile_due over the Zernio per-post read ----------------------------------------------------------
 
 _IG_URL = "https://www.instagram.com/reel/DZvZ8Itkaxz/"
 _IG_RID = "17841456789012345"
 
 
-def _mirror_env(monkeypatch):
-    monkeypatch.setenv("FANOPS_POSTER", "postiz")
-    monkeypatch.setenv("POSTIZ_URL", "https://postiz.example.com")
-    monkeypatch.setenv("POSTIZ_API_KEY", "pk")
+def _zernio_env(monkeypatch):
+    monkeypatch.setenv("FANOPS_POSTER", "zernio")
+    monkeypatch.setenv("ZERNIO_API_KEY", "sk")
     monkeypatch.delenv("BLOTATO_API_KEY", raising=False)
 
 
-def _serve_window(mocker, rows, *, code=200, boom=None, seen=None):
-    """Answer EVERY Postiz GET this pass makes with one window (or fail it). `seen` collects the params of
-    each call, so a test can prove the corpus is read once and over the widest bounds."""
-    def fake_get(url_, **kw):
-        if seen is not None:
-            seen.append(kw.get("params") or {})
-        if boom is not None:
-            raise boom
-        return _R(code, {"posts": rows} if code == 200 else {"error": "nope"})
-    mocker.patch("requests.get", side_effect=fake_get)
-
-
 def _seed(cfg, pid, state, sub, *, url=None, hours_ago=1, account="a", platform=Platform.instagram,
-          error_reason=None, postiz_state=None):
+          error_reason=None):
     from datetime import datetime, timezone, timedelta
     led = Ledger.load(cfg)
     led.add_post(Post(id=pid, parent_id="c", account=account, account_id="1", platform=platform,
-                      caption="x", state=state, submission_id=sub, public_url=url,
-                      error_reason=error_reason, postiz_state=postiz_state,
+                      caption="x", state=state, submission_id=sub, public_url=url, error_reason=error_reason,
                       scheduled_time=(datetime.now(timezone.utc) - timedelta(hours=hours_ago)).isoformat()))
     led.save()
     return led
 
 
-def test_mirror_promotes_a_post_the_deleted_ladder_would_have_abandoned(tmp_path, monkeypatch, mocker):
+def _serve_posts(monkeypatch, bodies, *, code=200, gets=None):
+    """Answer Zernio's GET /posts/{id} from `bodies` (keyed by id); `gets` collects every id asked for."""
+    from types import SimpleNamespace
+    def fake_get(url, **kw):
+        sid = str(url).rstrip("/").rsplit("/", 1)[-1]
+        if gets is not None:
+            gets.append(sid)
+        body = bodies.get(sid, {}) if code == 200 else {"error": "nope"}
+        return SimpleNamespace(status_code=code, text="{}", json=lambda: body)
+    monkeypatch.setattr("fanops.post.metrics.zernio_read.requests.get", fake_get)
+
+
+def test_a_post_long_past_schedule_is_still_polled_and_promoted(tmp_path, monkeypatch):
     # THE OUTAGE REGRESSION, end to end. A post 100h past schedule is far past the horizon at which the
-    # deleted ladder declared it lost and stopped looking. The mirror asks the one question that can be
-    # answered — what does the row say — and the row says PUBLISHED, so the post is promoted with its real
-    # permalink and Graph media id in the SAME pass. One GET serves the whole corpus, over the widest window
-    # the API accepts, because a narrow window is the mechanism that manufactures a false "absent".
-    _mirror_env(monkeypatch)
+    # deleted ladder declared it lost and stopped looking. The pass asks the one question that can be
+    # answered — what does the backend say — and it says published, so the post is promoted with its real
+    # permalink and platform media id in the SAME pass.
+    _zernio_env(monkeypatch)
     cfg = Config(root=tmp_path)
-    _seed(cfg, "pg", PostState.needs_reconcile, "postiz_1", hours_ago=100)
-    seen = []
-    _serve_window(mocker, [{"id": "postiz_1", "state": "PUBLISHED",
-                            "releaseURL": _IG_URL, "releaseId": _IG_RID}], seen=seen)
+    _seed(cfg, "pg", PostState.needs_reconcile, "z_1", hours_ago=100)
+    gets = []
+    _serve_posts(monkeypatch, {"z_1": {"status": "published", "platforms": [
+        {"platform": "instagram", "platformPostUrl": _IG_URL, "platformPostId": _IG_RID}]}}, gets=gets)
     reconcile_due(cfg)
     p = Ledger.load(cfg).posts["pg"]
     assert p.state is PostState.published
     assert p.public_url == _IG_URL and p.media_id == _IG_RID
-    assert p.postiz_state == "PUBLISHED"                     # the raw token, verbatim, not re-mapped
     assert p.error_reason is None
-    assert len(seen) == 1                                    # ONE read for the corpus, not one per post
-    assert seen[0]["startDate"] == "2000-01-01" and seen[0]["endDate"] == "2100-12-31"
+    assert gets == ["z_1"]
 
 
-# ---- The Postiz wake. reconcile_due wakes the local stack ONLY while a mirrored post is pending (real sid, state
-# in _RECONCILABLE): that read can resolve it. Every other read leaves the stack asleep, so the reaper can stop it.
-# ensure_up is a pytest no-op, so the pin is the spy. ----------------------------------------------------------
-
-def test_reconcile_due_wakes_postiz_for_pending_mirrored_post(tmp_path, monkeypatch, mocker):
-    _mirror_env(monkeypatch)
-    cfg = Config(root=tmp_path)
-    _seed(cfg, "pg", PostState.needs_reconcile, "postiz_1")
-    _serve_window(mocker, [{"id": "postiz_1", "state": "PUBLISHED",
-                            "releaseURL": _IG_URL, "releaseId": _IG_RID}])
-    ensure = mocker.patch("fanops.postiz_lifecycle.ensure_up")
-    reconcile_due(cfg)
-    ensure.assert_called_once_with(cfg)
-    p = Ledger.load(cfg).posts["pg"]
-    assert p.state is PostState.published and p.public_url == _IG_URL
-
-
-def test_reconcile_due_resting_and_held_mirror_leaves_postiz_asleep(tmp_path, monkeypatch, mocker):
-    # Resting and held rows are mirrored every pass, but none of them waits on Postiz. Waking for them is what
-    # kept the stack up 24/7. They are still READ: the wake is gated, not the mirror.
-    _mirror_env(monkeypatch)
-    cfg = Config(root=tmp_path)
-    _seed(cfg, "pa", PostState.analyzed, "postiz_1", url=_IG_URL)
-    _seed(cfg, "pq", PostState.queued, "postiz_2")
-    seen = []
-    _serve_window(mocker, [{"id": "postiz_1", "state": "PUBLISHED", "releaseURL": _IG_URL, "releaseId": _IG_RID},
-                           {"id": "postiz_2", "state": "QUEUE", "releaseURL": None, "releaseId": None}], seen=seen)
-    ensure = mocker.patch("fanops.postiz_lifecycle.ensure_up")
-    reconcile_due(cfg)
-    ensure.assert_not_called()
-    led = Ledger.load(cfg)
-    assert len(seen) == 1
-    assert led.posts["pa"].postiz_state == "PUBLISHED" and led.posts["pq"].postiz_state == "QUEUE"
-
-
-def test_reconcile_due_zernio_and_token_reads_leave_postiz_asleep(tmp_path, monkeypatch, mocker):
-    # Both posts are pending, but no Postiz row can resolve either: the TikTok one is a per-post Zernio GET, and a
-    # `fanops_` token names no row. The Zernio read still runs; the stack stays asleep.
-    from types import SimpleNamespace
+def test_reconcile_due_polls_the_zernio_id_never_the_token(tmp_path, monkeypatch):
+    # Both posts are pending. The TikTok one is a per-post Zernio GET; a `fanops_` token names no row and is
+    # never asked about.
     from fanops.accounts import add_account, set_backend
-    _mirror_env(monkeypatch)
-    monkeypatch.setenv("ZERNIO_API_KEY", "sk")
+    _zernio_env(monkeypatch)
     cfg = Config(root=tmp_path)
     add_account(cfg, "@tt", [Platform.tiktok], status="active")
     set_backend(cfg, "@tt", "tiktok", "zernio")
     _seed(cfg, "tt", PostState.needs_reconcile, "6aa2bb24bf207c028b657feb", account="tt", platform=Platform.tiktok)
     _seed(cfg, "tok", PostState.needs_reconcile, "fanops_deadbeef")
     gets = []
-    def fake_get(url, **kw):
-        gets.append(str(url).rstrip("/").rsplit("/", 1)[-1])
-        return SimpleNamespace(status_code=200, text="{}",
-                               json=lambda: {"post": {"platforms": [{"status": "processing"}]}})
-    monkeypatch.setattr("fanops.post.metrics.zernio_read.requests.get", fake_get)
-    ensure = mocker.patch("fanops.postiz_lifecycle.ensure_up")
+    _serve_posts(monkeypatch, {"6aa2bb24bf207c028b657feb": {"status": "processing"}}, gets=gets)
     reconcile_due(cfg)
-    ensure.assert_not_called()
     assert gets == ["6aa2bb24bf207c028b657feb"]
 
 
-def test_a_published_row_that_vanishes_is_recorded_absent_never_reopened(tmp_path, monkeypatch, mocker):
-    # A post that already published keeps being mirrored for life. When its row disappears from the window,
-    # THAT is recorded — and only that. Reopening the post would be the double-post vector: the permalink we
-    # hold is the evidence it shipped, and a backend forgetting its own row is not evidence it did not.
-    _mirror_env(monkeypatch)
-    cfg = Config(root=tmp_path)
-    _seed(cfg, "pp", PostState.published, "postiz_1", url=_IG_URL)
-    _serve_window(mocker, [])
-    reconcile_due(cfg)
-    p = Ledger.load(cfg).posts["pp"]
-    assert p.postiz_state == "absent"
-    assert p.state is PostState.published and p.public_url == _IG_URL
-    assert p.error_reason is None                            # the absence buys no prose in the parsed field
-
-
-def test_an_error_row_on_a_published_post_is_recorded_never_failed(tmp_path, monkeypatch, mocker):
-    # The sharpest edge of the contract. A published post whose row later reads ERROR is SURFACED via
-    # postiz_state and moved nowhere. `failed` is re-queueable, so mirroring an ERROR into it would hand the
-    # daemon a licence to re-publish a post that is live on the platform. The operator decides; the mirror
-    # only makes the disagreement visible.
-    _mirror_env(monkeypatch)
-    cfg = Config(root=tmp_path)
-    _seed(cfg, "pp", PostState.published, "postiz_1", url=_IG_URL, postiz_state="PUBLISHED")
-    _serve_window(mocker, [{"id": "postiz_1", "state": "ERROR", "releaseURL": None, "releaseId": None}])
-    mocker.patch("fanops.post.postiz_errors.subprocess.run", side_effect=OSError("no docker"))
-    reconcile_due(cfg)
-    p = Ledger.load(cfg).posts["pp"]
-    assert p.postiz_state == "ERROR"
-    assert p.state is PostState.published                     # NOT failed, NOT needs_reconcile
-    assert p.error_reason is None
-
-
-def test_mirror_promotes_failed_row_when_postiz_is_queue(tmp_path, monkeypatch, mocker):
-    # THE STUDIO-79 ROUTE: failed + real sid was invisible to the mirror, so QUEUE in Postiz left
-    # Studio failed forever. One window row with state QUEUE must return the ledger post to queued
-    # without reminting (sid kept).
-    _mirror_env(monkeypatch)
-    cfg = Config(root=tmp_path)
-    _seed(cfg, "ff", PostState.failed, "postiz_1", error_reason="reconciled: poster reports failed (Refresh channel needed)")
-    _serve_window(mocker, [{"id": "postiz_1", "state": "QUEUE", "releaseURL": None, "releaseId": None}])
-    reconcile_due(cfg)
-    p = Ledger.load(cfg).posts["ff"]
-    assert p.state is PostState.queued
-    assert p.submission_id == "postiz_1"
-    assert p.error_reason is None
-    assert p.postiz_state == "QUEUE"
-
-
-def test_mirror_promotes_failed_row_when_postiz_is_published(tmp_path, monkeypatch, mocker):
-    _mirror_env(monkeypatch)
-    cfg = Config(root=tmp_path)
-    _seed(cfg, "ff", PostState.failed, "postiz_1", error_reason="reconciled: poster reports failed (Refresh channel needed)")
-    _serve_window(mocker, [{"id": "postiz_1", "state": "PUBLISHED",
-                            "releaseURL": _IG_URL, "releaseId": _IG_RID}])
-    reconcile_due(cfg)
-    p = Ledger.load(cfg).posts["ff"]
-    assert p.state is PostState.published
-    assert p.public_url == _IG_URL
-    assert p.submission_id == "postiz_1"
-
-
-def test_mirror_rejects_failed_row_when_postiz_row_is_absent(tmp_path, monkeypatch, mocker):
-    _mirror_env(monkeypatch)
-    cfg = Config(root=tmp_path)
-    _seed(cfg, "ff", PostState.failed, "postiz_1", error_reason="Token expired")
-    _serve_window(mocker, [])
-    reconcile_due(cfg)
-    p = Ledger.load(cfg).posts["ff"]
-    assert p.state is PostState.rejected
-    assert p.submission_id == "postiz_1"
-    assert p.postiz_state == "absent"
-
-
-def test_mirror_promotes_queued_with_real_sid_when_postiz_is_published(tmp_path, monkeypatch, mocker):
-    _mirror_env(monkeypatch)
-    cfg = Config(root=tmp_path)
-    _seed(cfg, "qq", PostState.queued, "postiz_1")
-    _serve_window(mocker, [{"id": "postiz_1", "state": "PUBLISHED",
-                            "releaseURL": _IG_URL, "releaseId": _IG_RID}])
-    reconcile_due(cfg)
-    p = Ledger.load(cfg).posts["qq"]
-    assert p.state is PostState.published
-    assert p.public_url == _IG_URL
-
-
-def test_an_error_row_on_a_pending_post_still_resolves_it_failed(tmp_path, monkeypatch, mocker):
-    # The same token on a post that never published means the opposite thing, and the branch is unchanged:
-    # nothing is live, so `failed` is safe and re-queueing is the correct affordance.
-    _mirror_env(monkeypatch)
-    cfg = Config(root=tmp_path)
-    _seed(cfg, "pn", PostState.needs_reconcile, "postiz_1")
-    _serve_window(mocker, [{"id": "postiz_1", "state": "ERROR", "releaseURL": None, "releaseId": None,
-                            "error": "API access blocked."}])
-    mocker.patch("fanops.post.postiz_errors.subprocess.run", side_effect=OSError("no docker"))
-    reconcile_due(cfg)
-    p = Ledger.load(cfg).posts["pn"]
-    assert p.state is PostState.failed
-    assert p.postiz_state == "ERROR"
-    assert "API access blocked." in (p.error_reason or "")
-    assert "no detail" not in (p.error_reason or "")
-
-
-def test_a_failed_row_carries_the_real_cause_when_the_db_read_resolves(tmp_path, monkeypatch, mocker):
-    # The window's ERROR row carries no cause (the public API hides Post.error), so reconcile enriches
-    # from the self-host's Postgres. A resolved read must land BOTH halves on the ledger row: the typed
-    # kind (auth -> Studio retry skips it) and a reason a human can act on — while keeping the
-    # "poster reports failed" prefix the reason-scanners pin.
-    import base64
-    from types import SimpleNamespace
-    from fanops.models import ErrorKind
-    _mirror_env(monkeypatch)
-    cfg = Config(root=tmp_path)
-    _seed(cfg, "pn", PostState.needs_reconcile, "postiz_1")
-    _serve_window(mocker, [{"id": "postiz_1", "state": "ERROR", "releaseURL": None, "releaseId": None}])
-    blob = base64.b64encode(b"Refresh channel needed").decode()
-    mocker.patch("fanops.post.postiz_errors.subprocess.run",
-                 return_value=SimpleNamespace(returncode=0, stdout=f"postiz_1|{blob}\n", stderr=""))
-    d = cfg.root / "bin"; d.mkdir(exist_ok=True)
-    docker = d / "docker"; docker.write_text("#!/bin/sh\nexit 0\n"); docker.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{d}:{cfg.root}")
-    reconcile_due(cfg)
-    p = Ledger.load(cfg).posts["pn"]
-    assert p.state is PostState.failed
-    assert p.error_kind is ErrorKind.auth
-    assert "poster reports failed" in p.error_reason
-    assert "reconnect" in p.error_reason.lower()
-
-
-def test_a_failed_row_without_detail_stamps_exactly_the_old_no_detail(tmp_path, monkeypatch, mocker):
-    # The degrade contract: a shortfall of the DB read (no docker / OSError launching it) must leave
-    # the stamp byte-identical to the pre-enrichment behavior — unknown kind, "(no detail)" reason —
-    # never a half-invented cause. Nonzero docker/psql and TimeoutExpired raise (test_postiz_errors).
-    from fanops.models import ErrorKind
-    _mirror_env(monkeypatch)
-    cfg = Config(root=tmp_path)
-    _seed(cfg, "pn", PostState.needs_reconcile, "postiz_1")
-    _serve_window(mocker, [{"id": "postiz_1", "state": "ERROR", "releaseURL": None, "releaseId": None}])
-    mocker.patch("fanops.post.postiz_errors.subprocess.run", side_effect=OSError("no docker"))
-    reconcile_due(cfg)
-    p = Ledger.load(cfg).posts["pn"]
+def test_a_failed_observation_without_detail_stamps_exactly_no_detail(tmp_path):
+    # The stamp other readers pin: a failed observation with no message lands the unknown kind and the
+    # exact "(no detail)" reason — never a half-invented cause — and a non-TikTok row keeps its sid.
+    cfg = Config(root=tmp_path); led = Ledger.load(cfg)
+    _post(led, "pn", PostState.needs_reconcile, sub="z_1")
+    led = reconcile_posts(led, cfg, get_status=lambda sid: {"status": "failed"})
+    p = led.posts["pn"]
     assert p.state is PostState.failed
     assert p.error_kind is ErrorKind.unknown
-    assert p.error_reason.endswith("(no detail)")
-    assert p.submission_id == "postiz_1"
+    assert p.error_reason == "reconciled: poster reports failed (no detail)"
+    assert p.submission_id == "z_1"
 
 
-def _ig_fetch_failure(code_and_text: str) -> str:
-    """The stored Postiz envelope shape observed live on queued IG rows (ids and trace ids redacted)."""
-    inner = ('{\\"error\\":{\\"message\\":\\"Fatal\\",\\"type\\":\\"OAuthException\\",\\"code\\":-1,'
-             '\\"error_subcode\\":2207077,\\"is_transient\\":false,\\"error_user_msg\\":\\"An internal '
-             f'server error has occurred. Video download failed with: HTTP error code {code_and_text}\\",'
-             '\\"fbtrace_id\\":\\"REDACTED\\"}}')
-    return ('{"cause":{"failure":{"applicationFailureInfo":{"type":"bad_body","nonRetryable":true}}},'
-            f'"type":"bad_body","nonRetryable":true,"details":[{{"identifier":"","json":"{inner}"}}],'
-            '"failure":{"message":"Activity task failed"}}')
-
-
-def _held_queued_on_vendor_error(tmp_path, monkeypatch, mocker, stored_error, *, row_extra=None):
-    """A queued IG row holding real sid postiz_1; the window says ERROR and Postgres holds `stored_error`
-    (None = the DB read is unavailable). Runs one reconcile_due pass and returns the reloaded row."""
-    import base64
-    from types import SimpleNamespace
-    _mirror_env(monkeypatch)
-    cfg = Config(root=tmp_path)
-    _seed(cfg, "qe", PostState.queued, "postiz_1", postiz_state="ERROR")
-    _serve_window(mocker, [{"id": "postiz_1", "state": "ERROR", "releaseURL": None, "releaseId": None,
-                            **(row_extra or {})}])
-    if stored_error is None:
-        mocker.patch("fanops.post.postiz_errors.subprocess.run", side_effect=OSError("no docker"))
-    else:
-        blob = base64.b64encode(stored_error.encode()).decode()
-        mocker.patch("fanops.post.postiz_errors.subprocess.run",
-                     return_value=SimpleNamespace(returncode=0, stdout=f"postiz_1|{blob}\n", stderr=""))
-        d = cfg.root / "bin"; d.mkdir(exist_ok=True)
-        docker = d / "docker"; docker.write_text("#!/bin/sh\nexit 0\n"); docker.chmod(0o755)
-        monkeypatch.setenv("PATH", f"{d}:{cfg.root}")
-    reconcile_due(cfg)
-    return Ledger.load(cfg).posts["qe"]
-
-
-@pytest.mark.parametrize("observed,code", [
-    ("503. Service Unavailable", "503"),                 # cisumwolfhom post_507a879b8b49
-    ("500. Fwdproxy failed to fetch headers", "500"),    # cisumwolfhom post_613357845954
-    ("502. Bad Gateway", "502"),                         # markmakmouly post_10e9099dc150
-])
-def test_queued_real_sid_on_ig_media_fetch_error_clears_sid_for_resubmit(tmp_path, monkeypatch, mocker,
-                                                                          observed, code):
-    # The three live rows: IG could not download the media, ERROR with no release. Nothing published, so
-    # the dead sid is cleared and the row stays queued — publish_due's real-sid refusal no longer applies.
-    p = _held_queued_on_vendor_error(tmp_path, monkeypatch, mocker, _ig_fetch_failure(observed))
-    assert p.state is PostState.queued
-    assert p.submission_id is None
-    assert p.postiz_state is None
-    assert p.error_kind is ErrorKind.transient
-    assert f"HTTP {code}" in p.error_reason and "postiz_1" in p.error_reason
-
-
-def test_queued_real_sid_on_refresh_channel_needed_fails_auth_keeping_sid(tmp_path, monkeypatch, mocker):
-    # A dead channel credential: resubmitting re-fails until the operator reconnects, so the row goes to
-    # failed/auth (Studio: "Reconnect account"); the sid stays so the MOL-991 mirror still watches it.
-    p = _held_queued_on_vendor_error(tmp_path, monkeypatch, mocker, "Refresh channel needed")
-    assert p.state is PostState.failed
-    assert p.submission_id == "postiz_1"
-    assert p.error_kind is ErrorKind.auth
-    assert "reconnect" in p.error_reason.lower()
-
-
-def test_queued_real_sid_on_platform_content_rejection_fails_with_vendor_reason(tmp_path, monkeypatch, mocker):
-    # A platform refusal of the post itself: the operator edits, then Studio retry (which clears the sid).
-    stored = '{"error":{"message":"Invalid parameter","error_user_msg":"The video aspect ratio is not supported."}}'
-    p = _held_queued_on_vendor_error(tmp_path, monkeypatch, mocker, stored)
-    assert p.state is PostState.failed
-    assert p.submission_id == "postiz_1"
-    assert p.error_kind is ErrorKind.unknown
-    assert "aspect ratio is not supported" in p.error_reason
-
-
-def test_queued_real_sid_on_error_without_stored_cause_is_left(tmp_path, monkeypatch, mocker):
-    # No cause read (no docker): the path cannot be chosen, so nothing moves and the sid is kept.
-    p = _held_queued_on_vendor_error(tmp_path, monkeypatch, mocker, None)
-    assert p.state is PostState.queued
-    assert p.submission_id == "postiz_1"
-    assert p.error_kind is None
-
-
-def test_queued_real_sid_on_error_row_naming_a_release_is_left(tmp_path, monkeypatch, mocker):
-    # An ERROR row that still carries a release is not proof of no-publish: never clear that sid.
-    p = _held_queued_on_vendor_error(tmp_path, monkeypatch, mocker, _ig_fetch_failure("503. Service Unavailable"),
-                                     row_extra={"releaseURL": _IG_URL, "releaseId": _IG_RID})
-    assert p.state is PostState.queued
-    assert p.submission_id == "postiz_1"
-    assert p.error_kind is None
-
-
-def test_a_second_pass_over_unchanged_rows_writes_nothing(tmp_path, monkeypatch, mocker):
-    # THE ZERO-BYTE PROPERTY. The mirror runs on every daemon tick over the whole corpus; if an identical
-    # row counted as a write, every published post in the ledger would be rewritten forever, and every
-    # downstream reader watching for change would see nothing but noise.
-    _mirror_env(monkeypatch)
-    cfg = Config(root=tmp_path)
-    _seed(cfg, "pp", PostState.published, "postiz_1", url=_IG_URL)
-    rows = [{"id": "postiz_1", "state": "PUBLISHED", "releaseURL": _IG_URL, "releaseId": _IG_RID}]
-    _serve_window(mocker, rows)
-    reconcile_due(cfg)
-    after_first = Ledger.load(cfg).posts["pp"].model_dump()
-    assert after_first["postiz_state"] == "PUBLISHED"         # pass 1 DID record the first observation
-    log_before = cfg.log_path.read_text() if cfg.log_path.exists() else ""
-    reconcile_due(cfg)
-    assert Ledger.load(cfg).posts["pp"].model_dump() == after_first
-    new_lines = (cfg.log_path.read_text() if cfg.log_path.exists() else "")[len(log_before):]
-    assert "postiz_state" not in new_lines                   # and no per-post mirror event was emitted
-
-
-def test_a_transport_failure_mirrors_nobody(tmp_path, monkeypatch, mocker):
-    # A fetch that did not happen is not evidence about any post. It buys one log line, and every row —
-    # pending and resting alike — is left exactly as it was.
-    _mirror_env(monkeypatch)
-    cfg = Config(root=tmp_path)
-    _seed(cfg, "pp", PostState.published, "postiz_1", url=_IG_URL)
-    _seed(cfg, "pn", PostState.needs_reconcile, "postiz_2")
-    before = {k: v.model_dump() for k, v in Ledger.load(cfg).posts.items()}
-    _serve_window(mocker, [], boom=RuntimeError("connreset SENTINEL-NET"))
-    reconcile_due(cfg)
-    assert {k: v.model_dump() for k, v in Ledger.load(cfg).posts.items()} == before
-    log = cfg.log_path.read_text() if cfg.log_path.exists() else ""
-    assert "mirror_fetch_error" in log and "SENTINEL-NET" in log
-
-
-def test_a_401_on_the_bulk_read_halts_the_pass(tmp_path, monkeypatch, mocker):
+def test_a_401_on_the_status_read_halts_the_pass(tmp_path, monkeypatch):
     # A bad key makes every read fail — grinding the whole corpus against it is pointless and the halt is
-    # what the CLI turns into "reconcile skipped". Unchanged from the per-post era, on the new read.
-    from fanops.errors import PostizAuthError
-    _mirror_env(monkeypatch)
+    # what the CLI turns into "reconcile skipped".
+    _zernio_env(monkeypatch)
     cfg = Config(root=tmp_path)
-    _seed(cfg, "pn", PostState.needs_reconcile, "postiz_1")
-    _serve_window(mocker, [], code=401)
-    with pytest.raises(PostizAuthError):
+    _seed(cfg, "pn", PostState.needs_reconcile, "z_1")
+    _serve_posts(monkeypatch, {}, code=401)
+    with pytest.raises(ZernioAuthError):
         reconcile_due(cfg)
 
 
-def test_a_zernio_backed_resting_post_is_never_stamped_absent(tmp_path, monkeypatch, mocker):
-    # THE SCOPE OF THE MIRROR IS ONE BACKEND. A TikTok post published through Zernio is structurally absent
-    # from every Postiz window, so mirroring it would stamp `absent` on the first pass and INVENT an
-    # observation about a backend that was never asked. postiz_state stays None for it, forever.
-    from fanops.accounts import add_account, set_backend
-    _mirror_env(monkeypatch)
-    cfg = Config(root=tmp_path)
-    add_account(cfg, "@tt", [Platform.tiktok], status="active")
-    set_backend(cfg, "@tt", "tiktok", "zernio")
-    _seed(cfg, "ig", PostState.published, "postiz_1", url=_IG_URL)
-    _seed(cfg, "tt", PostState.analyzed, "zernio_real_1", url="https://www.tiktok.com/@tt/video/1",
-          account="tt", platform=Platform.tiktok)
-    _serve_window(mocker, [{"id": "postiz_1", "state": "PUBLISHED",
-                            "releaseURL": _IG_URL, "releaseId": _IG_RID}])
-    reconcile_due(cfg)
-    led = Ledger.load(cfg)
-    assert led.posts["ig"].postiz_state == "PUBLISHED"
-    assert led.posts["tt"].postiz_state is None               # never asked about -> never answered for
-    assert led.posts["tt"].state is PostState.analyzed
-
-
-def test_a_client_token_post_is_never_mirrored_but_still_escalates(tmp_path, monkeypatch, mocker):
-    # A `fanops_` idempotency token is not a Postiz row id, so no window can ever hold it: mirroring it
-    # would record a permanent `absent` that says nothing about the post. It is still VISITED, because the
-    # (state, age) ladder un-strands a crash-stranded submit claim — I5 parks an unpollable token past
-    # 24h as needs_reconcile (never GET, never mirrored, no error_kind).
-    _mirror_env(monkeypatch)
+def test_a_client_token_post_is_never_polled_but_still_escalates(tmp_path, monkeypatch):
+    # A `fanops_` idempotency token is not a backend id, so no read can answer it. It is still VISITED,
+    # because the (state, age) ladder un-strands a crash-stranded submit claim — I5 parks an unpollable
+    # token past 24h as needs_reconcile (never GET, no error_kind).
+    _zernio_env(monkeypatch)
     cfg = Config(root=tmp_path)
     _seed(cfg, "tok", PostState.submitting, "fanops_deadbeef", hours_ago=30)
-    _serve_window(mocker, [])
+    gets = []
+    _serve_posts(monkeypatch, {}, gets=gets)
     reconcile_due(cfg)
     p = Ledger.load(cfg).posts["tok"]
-    assert p.postiz_state is None                             # no row could name it -> no observation
+    assert gets == []
     assert p.state is PostState.needs_reconcile
     assert p.error_kind is None
     assert "unpollable" in (p.error_reason or "")
@@ -1457,10 +1069,9 @@ def test_reconcile_reads_puts_zernio_fanops_token_on_token_only_never_polled(tmp
                       caption="x", state=PostState.needs_reconcile, submission_id="fanops_deadbeef"))
     led.add_post(Post(id="real", parent_id="c", account="tt", account_id="1", platform=Platform.tiktok,
                       caption="x", state=PostState.needs_reconcile, submission_id="zernio_real_1"))
-    mirrored, token_only, polled = _reconcile_reads(cfg, led, lambda *a, **k: None)
+    token_only, polled = _reconcile_reads(cfg, led, lambda *a, **k: None)
     assert [p.id for p in token_only] == ["tok"]
     assert [p.id for p in polled] == ["real"]
-    assert mirrored == []
 
 
 def _zernio_reads(monkeypatch, *, bodies, lists=None, list_boom=False, oembed="wahed_bared", seen=None):
@@ -1541,7 +1152,7 @@ def test_reopen_tiktok_no_detail_and_unpollable_without_candidate(tmp_path):
     led.posts["tt_up"] = led.posts["tt_up"].model_copy(update={
         "platform": Platform.tiktok, "reconcile_candidate_id": None,
         "error_reason": "unpollable fanops_* after 30h: GET 400 Invalid post ID; remint maybe-sent"})
-    _post(led, "ig_nd", PostState.failed, sub="postiz_1")
+    _post(led, "ig_nd", PostState.failed, sub="z_ig_1")
     led.posts["ig_nd"] = led.posts["ig_nd"].model_copy(update={
         "error_kind": ErrorKind.unknown,
         "error_reason": "reconciled: poster reports failed (no detail)"})
@@ -1645,10 +1256,32 @@ def test_reconcile_reads_zernio_queued_real_sid_not_polled(tmp_path, monkeypatch
     led.add_post(Post(id="tt_q", parent_id="c", account="tt", account_id="1",
                       platform=Platform.tiktok, caption="x", state=PostState.queued,
                       submission_id="6aa2bb24bf207c028b657feb"))
-    mirrored, token_only, polled = _reconcile_reads(cfg, led, lambda *a, **k: None)
+    token_only, polled = _reconcile_reads(cfg, led, lambda *a, **k: None)
     assert [p.id for p in polled] == []
     assert [p.id for p in token_only] == []
-    assert mirrored == []
+
+
+def test_reconcile_reads_skips_a_channel_still_routed_to_the_retired_backend(tmp_path, monkeypatch):
+    # accounts.json still routes the channel to Postiz (retired): it resolves to no provider, and a live
+    # FANOPS_POSTER never re-bridges it — its id belongs to the retired backend. Logged as work not done; the
+    # unregistered handle beside it still bridges to the global and is polled.
+    import json
+    from fanops.reconcile_mirror import _reconcile_reads
+    monkeypatch.setenv("FANOPS_POSTER", "zernio")
+    monkeypatch.setenv("ZERNIO_API_KEY", "sk")
+    cfg = Config(root=tmp_path)
+    cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
+    cfg.accounts_path.write_text(json.dumps({"accounts": [
+        {"handle": "a", "account_id": "", "platforms": ["instagram"], "status": "active",
+         "integrations": {"instagram": "i1"}, "backends": {"instagram": "postiz"}}]}))
+    led = Ledger.load(cfg)
+    _post(led, "pr", PostState.needs_reconcile, sub="real_1")                  # account "a": the retired route
+    led.add_post(Post(id="pb", parent_id="c", account="b", account_id="1", platform=Platform.instagram,
+                      caption="x", state=PostState.needs_reconcile, submission_id="real_2"))
+    logs = []
+    token_only, polled = _reconcile_reads(cfg, led, lambda *a, **k: logs.append(a))
+    assert token_only == [] and [p.id for p in polled] == ["pb"]
+    assert ("reconcile", "pr", "skipped: no live provider") in logs
 
 
 def _tiktok_unbound(led, pid, *, sub="fanops_tok", caption="beat drop #fyp", account_id="integ-1",
@@ -1981,16 +1614,16 @@ def test_published_no_url_terminal_after_age_window(tmp_path):
     def _row(pid, when, url=""):
         led.add_post(Post(id=pid, parent_id="c", account="a", account_id="1",
                           platform=Platform.instagram, caption="x",
-                          state=PostState.needs_reconcile, submission_id=f"postiz_{pid}",
+                          state=PostState.needs_reconcile, submission_id=f"z_{pid}",
                           scheduled_time=when, public_url=url or None))
 
     _row("old", old)
     _row("young", fresh)
     _row("junk", old)
     bodies = {
-        "postiz_old": {"status": "published", "liveness": {"published_no_url": True, "captured_url": None}},
-        "postiz_young": {"status": "published", "liveness": {"published_no_url": True, "captured_url": None}},
-        "postiz_junk": {"status": "published", "publicUrl": "javascript:alert(1)",
+        "z_old": {"status": "published", "liveness": {"published_no_url": True, "captured_url": None}},
+        "z_young": {"status": "published", "liveness": {"published_no_url": True, "captured_url": None}},
+        "z_junk": {"status": "published", "publicUrl": "javascript:alert(1)",
                         "liveness": {"published_no_url": True, "captured_url": None}},
     }
     led = reconcile_posts(led, cfg, now=now, get_status=lambda sid: bodies[sid])
@@ -1998,7 +1631,7 @@ def test_published_no_url_terminal_after_age_window(tmp_path):
     assert old_p.state is PostState.rejected
     assert old_p.error_reason == _MISSING_URL_TERMINAL
     assert old_p.public_url is None
-    assert old_p.submission_id == "postiz_old"
+    assert old_p.submission_id == "z_old"
     young = led.posts["young"]
     assert young.state is PostState.needs_reconcile
     assert "publish_missing_url_at_reconcile" in (young.error_reason or "")
@@ -2023,10 +1656,10 @@ def test_published_no_url_captures_body_permalink(tmp_path):
     tt = "https://www.tiktok.com/@h/video/9"
     led.add_post(Post(id="ig", parent_id="c", account="a", account_id="1",
                       platform=Platform.instagram, caption="x",
-                      state=PostState.needs_reconcile, submission_id="postiz_ig"))
+                      state=PostState.needs_reconcile, submission_id="z_ig"))
     led.add_post(Post(id="nest", parent_id="c", account="a", account_id="1",
                       platform=Platform.instagram, caption="x",
-                      state=PostState.needs_reconcile, submission_id="postiz_nest"))
+                      state=PostState.needs_reconcile, submission_id="z_nest"))
     led.add_post(Post(id="tt", parent_id="c", account="tt", account_id="1",
                       platform=Platform.tiktok, caption="x",
                       state=PostState.needs_reconcile, submission_id="zernio_tt"))
@@ -2035,8 +1668,8 @@ def test_published_no_url_captures_body_permalink(tmp_path):
                       state=PostState.needs_reconcile, submission_id="zernio_ok"))
     no = {"published_no_url": True, "captured_url": None}
     bodies = {
-        "postiz_ig": {"status": "published", "publicUrl": ig, "liveness": {**no, "new_sub": "postiz_ig"}},
-        "postiz_nest": {"status": "published",
+        "z_ig": {"status": "published", "publicUrl": ig, "liveness": {**no, "new_sub": "z_ig"}},
+        "z_nest": {"status": "published",
                         "platforms": [{"platformPostUrl": "https://www.instagram.com/p/nested/"}],
                         "liveness": dict(no)},
         "zernio_tt": {"status": "published", "publicUrl": tt, "liveness": {**no, "new_sub": "zernio_tt"}},
@@ -2073,22 +1706,22 @@ def test_awaiting_permalink_captures_https_even_past_the_window(tmp_path):
     url = "https://www.instagram.com/p/backfill/"
     led.add_post(Post(id="cap", parent_id="c", account="a", account_id="1",
                       platform=Platform.instagram, caption="x",
-                      state=PostState.needs_reconcile, submission_id="postiz_cap",
+                      state=PostState.needs_reconcile, submission_id="z_cap",
                       error_reason=_AWAITING_PERMALINK, scheduled_time=old))
     led.add_post(Post(id="junk", parent_id="c", account="a", account_id="1",
                       platform=Platform.instagram, caption="x",
-                      state=PostState.needs_reconcile, submission_id="postiz_junk",
+                      state=PostState.needs_reconcile, submission_id="z_junk",
                       error_reason=_AWAITING_PERMALINK, scheduled_time=old))
     bodies = {
-        "postiz_cap": {"status": "published", "publicUrl": url},
-        "postiz_junk": {"status": "in-progress", "publicUrl": "javascript:alert(1)"},
+        "z_cap": {"status": "published", "publicUrl": url},
+        "z_junk": {"status": "in-progress", "publicUrl": "javascript:alert(1)"},
     }
     led = reconcile_posts(led, cfg, now=now, get_status=lambda sid: bodies[sid])
     cap = led.posts["cap"]
     assert cap.state is PostState.published
     assert cap.public_url == url
     assert cap.error_reason is None
-    assert cap.submission_id == "postiz_cap"
+    assert cap.submission_id == "z_cap"
     junk = led.posts["junk"]
     assert junk.state is PostState.rejected
     assert junk.public_url is None
@@ -2112,23 +1745,23 @@ def test_awaiting_permalink_terminal_after_age_window(tmp_path):
     def _row(pid, when, reason=_AWAITING_PERMALINK):
         led.add_post(Post(id=pid, parent_id="c", account="a", account_id="1",
                           platform=Platform.instagram, caption="x",
-                          state=PostState.needs_reconcile, submission_id=f"postiz_{pid}",
+                          state=PostState.needs_reconcile, submission_id=f"z_{pid}",
                           error_reason=reason, scheduled_time=when))
 
     _row("old", old)
     _row("young", fresh)
     _row("pub", old)
-    _row("other", old, reason="postiz network error, may be live")
+    _row("other", old, reason="zernio network error, may be live")
     held_url = "https://www.instagram.com/p/still-pending/"
     _row("held", old)
     before_other = led.posts["other"].model_dump()
     before_young = led.posts["young"].model_dump()
     bodies = {
-        "postiz_old": {"status": "in-progress"},
-        "postiz_young": {"status": "scheduled"},
-        "postiz_pub": {"status": "published", "liveness": {"published_no_url": True, "captured_url": None}},
-        "postiz_other": {"status": "in-progress"},
-        "postiz_held": {"status": "in-progress", "publicUrl": held_url},
+        "z_old": {"status": "in-progress"},
+        "z_young": {"status": "scheduled"},
+        "z_pub": {"status": "published", "liveness": {"published_no_url": True, "captured_url": None}},
+        "z_other": {"status": "in-progress"},
+        "z_held": {"status": "in-progress", "publicUrl": held_url},
     }
     led = reconcile_posts(led, cfg, now=now, get_status=lambda sid: bodies[sid])
     old_p = led.posts["old"]
@@ -2136,7 +1769,7 @@ def test_awaiting_permalink_terminal_after_age_window(tmp_path):
     assert old_p.error_reason == _MISSING_URL_TERMINAL
     assert old_p.error_kind is None
     assert old_p.public_url is None
-    assert old_p.submission_id == "postiz_old"
+    assert old_p.submission_id == "z_old"
     assert old_p.state is not PostState.queued
     assert old_p.state is not PostState.failed
     assert led.posts["pub"].state is PostState.rejected
@@ -2173,7 +1806,7 @@ def test_awaiting_permalink_poll_error_is_not_a_terminal(tmp_path):
     now = datetime(2026, 11, 1, tzinfo=timezone.utc)
     led.add_post(Post(id="down", parent_id="c", account="a", account_id="1",
                       platform=Platform.instagram, caption="x",
-                      state=PostState.needs_reconcile, submission_id="postiz_down",
+                      state=PostState.needs_reconcile, submission_id="z_down",
                       error_reason=_AWAITING_PERMALINK,
                       scheduled_time=(now - timedelta(hours=80)).isoformat()))
     before = led.posts["down"].model_dump()

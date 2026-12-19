@@ -2,7 +2,7 @@
   "$schema": "fanops-arch/derived/surfaces",
   "cli_verb_sites": [
     {
-      "line": 217,
+      "line": 204,
       "module": "fanops.cli_parser",
       "verb": "activity"
     },
@@ -27,47 +27,42 @@
       "verb": "audit"
     },
     {
-      "line": 131,
+      "line": 128,
       "module": "fanops.cli_parser",
       "verb": "audit"
     },
     {
-      "line": 168,
-      "module": "fanops.cli_parser",
-      "verb": "auth"
-    },
-    {
-      "line": 245,
+      "line": 232,
       "module": "fanops.cli_parser",
       "verb": "autopilot"
     },
     {
-      "line": 260,
+      "line": 247,
       "module": "fanops.cli_parser",
       "verb": "baseline"
     },
     {
-      "line": 135,
+      "line": 132,
       "module": "fanops.cli_parser",
       "verb": "bulk-send-to-review"
     },
     {
-      "line": 249,
+      "line": 236,
       "module": "fanops.cli_parser",
       "verb": "canary"
     },
     {
-      "line": 258,
+      "line": 245,
       "module": "fanops.cli_parser",
       "verb": "cancel"
     },
     {
-      "line": 128,
+      "line": 125,
       "module": "fanops.cli_parser",
       "verb": "census-retired"
     },
     {
-      "line": 261,
+      "line": 248,
       "module": "fanops.cli_parser",
       "verb": "compare"
     },
@@ -82,12 +77,7 @@
       "verb": "config"
     },
     {
-      "line": 166,
-      "module": "fanops.cli_parser",
-      "verb": "cutover"
-    },
-    {
-      "line": 237,
+      "line": 224,
       "module": "fanops.cli_parser",
       "verb": "daemon"
     },
@@ -97,7 +87,7 @@
       "verb": "digest"
     },
     {
-      "line": 257,
+      "line": 244,
       "module": "fanops.cli_parser",
       "verb": "discard"
     },
@@ -107,17 +97,17 @@
       "verb": "discover"
     },
     {
-      "line": 212,
+      "line": 199,
       "module": "fanops.cli_parser",
       "verb": "discover"
     },
     {
-      "line": 230,
+      "line": 217,
       "module": "fanops.cli_parser",
       "verb": "docs"
     },
     {
-      "line": 233,
+      "line": 220,
       "module": "fanops.cli_parser",
       "verb": "docs"
     },
@@ -127,12 +117,12 @@
       "verb": "doctor"
     },
     {
-      "line": 199,
+      "line": 186,
       "module": "fanops.cli_parser",
       "verb": "doctor"
     },
     {
-      "line": 242,
+      "line": 229,
       "module": "fanops.cli_parser",
       "verb": "ensure"
     },
@@ -142,12 +132,12 @@
       "verb": "gc"
     },
     {
-      "line": 200,
+      "line": 187,
       "module": "fanops.cli_parser",
       "verb": "hashtags"
     },
     {
-      "line": 114,
+      "line": 111,
       "module": "fanops.cli_parser",
       "verb": "health"
     },
@@ -162,7 +152,7 @@
       "verb": "init"
     },
     {
-      "line": 239,
+      "line": 226,
       "module": "fanops.cli_parser",
       "verb": "install"
     },
@@ -172,22 +162,17 @@
       "verb": "intake"
     },
     {
-      "line": 197,
+      "line": 184,
       "module": "fanops.cli_parser",
       "verb": "learn"
     },
     {
-      "line": 228,
+      "line": 215,
       "module": "fanops.cli_parser",
       "verb": "lever"
     },
     {
-      "line": 174,
-      "module": "fanops.cli_parser",
-      "verb": "lift"
-    },
-    {
-      "line": 244,
+      "line": 231,
       "module": "fanops.cli_parser",
       "verb": "logs"
     },
@@ -195,11 +180,6 @@
       "line": 76,
       "module": "fanops.cli_parser",
       "verb": "map-media"
-    },
-    {
-      "line": 172,
-      "module": "fanops.cli_parser",
-      "verb": "metrics"
     },
     {
       "line": 65,
@@ -212,7 +192,7 @@
       "verb": "p4-bias"
     },
     {
-      "line": 195,
+      "line": 182,
       "module": "fanops.cli_parser",
       "verb": "paths-rebase"
     },
@@ -222,17 +202,12 @@
       "verb": "pause"
     },
     {
-      "line": 169,
-      "module": "fanops.cli_parser",
-      "verb": "post"
-    },
-    {
-      "line": 117,
+      "line": 114,
       "module": "fanops.cli_parser",
       "verb": "posts"
     },
     {
-      "line": 251,
+      "line": 238,
       "module": "fanops.cli_parser",
       "verb": "prepare"
     },
@@ -242,7 +217,7 @@
       "verb": "promote-source"
     },
     {
-      "line": 116,
+      "line": 113,
       "module": "fanops.cli_parser",
       "verb": "publish-queue"
     },
@@ -252,12 +227,12 @@
       "verb": "pull"
     },
     {
-      "line": 183,
+      "line": 170,
       "module": "fanops.cli_parser",
       "verb": "purge"
     },
     {
-      "line": 119,
+      "line": 116,
       "module": "fanops.cli_parser",
       "verb": "recaption"
     },
@@ -277,17 +252,17 @@
       "verb": "reframe"
     },
     {
-      "line": 202,
+      "line": 189,
       "module": "fanops.cli_parser",
       "verb": "refresh"
     },
     {
-      "line": 222,
+      "line": 209,
       "module": "fanops.cli_parser",
       "verb": "renominate"
     },
     {
-      "line": 138,
+      "line": 135,
       "module": "fanops.cli_parser",
       "verb": "repost"
     },
@@ -302,7 +277,7 @@
       "verb": "respond"
     },
     {
-      "line": 193,
+      "line": 180,
       "module": "fanops.cli_parser",
       "verb": "restore"
     },
@@ -312,7 +287,7 @@
       "verb": "resume"
     },
     {
-      "line": 144,
+      "line": 141,
       "module": "fanops.cli_parser",
       "verb": "retag-live"
     },
@@ -332,12 +307,12 @@
       "verb": "retry-source"
     },
     {
-      "line": 234,
+      "line": 221,
       "module": "fanops.cli_parser",
       "verb": "run"
     },
     {
-      "line": 207,
+      "line": 194,
       "module": "fanops.cli_parser",
       "verb": "scrape-login"
     },
@@ -347,27 +322,27 @@
       "verb": "status"
     },
     {
-      "line": 241,
+      "line": 228,
       "module": "fanops.cli_parser",
       "verb": "status"
     },
     {
-      "line": 243,
+      "line": 230,
       "module": "fanops.cli_parser",
       "verb": "stop"
     },
     {
-      "line": 149,
+      "line": 146,
       "module": "fanops.cli_parser",
       "verb": "studio"
     },
     {
-      "line": 133,
+      "line": 130,
       "module": "fanops.cli_parser",
       "verb": "tail"
     },
     {
-      "line": 231,
+      "line": 218,
       "module": "fanops.cli_parser",
       "verb": "threshold"
     },
@@ -382,7 +357,7 @@
       "verb": "unhold"
     },
     {
-      "line": 247,
+      "line": 234,
       "module": "fanops.cli_parser",
       "verb": "up"
     },
@@ -392,7 +367,7 @@
       "verb": "verify-live"
     },
     {
-      "line": 176,
+      "line": 163,
       "module": "fanops.cli_parser",
       "verb": "wipe"
     }
@@ -403,7 +378,6 @@
     "advance",
     "amplify-variants",
     "audit",
-    "auth",
     "autopilot",
     "baseline",
     "bulk-send-to-review",
@@ -413,7 +387,6 @@
     "compare",
     "compose",
     "config",
-    "cutover",
     "daemon",
     "digest",
     "discard",
@@ -430,15 +403,12 @@
     "intake",
     "learn",
     "lever",
-    "lift",
     "logs",
     "map-media",
-    "metrics",
     "overlay-reburn",
     "p4-bias",
     "paths-rebase",
     "pause",
-    "post",
     "posts",
     "prepare",
     "promote-source",
@@ -642,7 +612,7 @@
     {
       "decorator": "app.post",
       "handler": "do_golive_account_add",
-      "line": 31,
+      "line": 27,
       "methods": [
         "POST"
       ],
@@ -653,7 +623,7 @@
     {
       "decorator": "app.post",
       "handler": "do_golive_account_backend",
-      "line": 98,
+      "line": 94,
       "methods": [
         "POST"
       ],
@@ -664,7 +634,7 @@
     {
       "decorator": "app.post",
       "handler": "do_golive_account_demote",
-      "line": 121,
+      "line": 117,
       "methods": [
         "POST"
       ],
@@ -675,7 +645,7 @@
     {
       "decorator": "app.post",
       "handler": "do_golive_account_persona",
-      "line": 106,
+      "line": 102,
       "methods": [
         "POST"
       ],
@@ -686,7 +656,7 @@
     {
       "decorator": "app.post",
       "handler": "do_golive_account_promote",
-      "line": 111,
+      "line": 107,
       "methods": [
         "POST"
       ],
@@ -697,7 +667,7 @@
     {
       "decorator": "app.post",
       "handler": "do_golive_account_remove",
-      "line": 116,
+      "line": 112,
       "methods": [
         "POST"
       ],
@@ -708,7 +678,7 @@
     {
       "decorator": "app.get",
       "handler": "golive_accounts_page",
-      "line": 181,
+      "line": 170,
       "methods": [
         "GET"
       ],
@@ -719,7 +689,7 @@
     {
       "decorator": "app.post",
       "handler": "do_golive_adopt",
-      "line": 137,
+      "line": 129,
       "methods": [
         "POST"
       ],
@@ -730,7 +700,7 @@
     {
       "decorator": "app.post",
       "handler": "do_golive_amplify",
-      "line": 63,
+      "line": 59,
       "methods": [
         "POST"
       ],
@@ -741,7 +711,7 @@
     {
       "decorator": "app.post",
       "handler": "do_golive_casting",
-      "line": 39,
+      "line": 35,
       "methods": [
         "POST"
       ],
@@ -750,20 +720,9 @@
       "path": "/golive/casting"
     },
     {
-      "decorator": "app.post",
-      "handler": "do_golive_config",
-      "line": 27,
-      "methods": [
-        "POST"
-      ],
-      "module": "fanops.studio.app_routes_golive",
-      "mutating": true,
-      "path": "/golive/config"
-    },
-    {
       "decorator": "app.get",
       "handler": "golive_connect",
-      "line": 176,
+      "line": 165,
       "methods": [
         "GET"
       ],
@@ -774,7 +733,7 @@
     {
       "decorator": "app.post",
       "handler": "do_golive_daemon_install",
-      "line": 46,
+      "line": 42,
       "methods": [
         "POST"
       ],
@@ -785,7 +744,7 @@
     {
       "decorator": "app.post",
       "handler": "do_golive_daemon_uninstall",
-      "line": 52,
+      "line": 48,
       "methods": [
         "POST"
       ],
@@ -796,7 +755,7 @@
     {
       "decorator": "app.post",
       "handler": "do_golive_discover",
-      "line": 130,
+      "line": 122,
       "methods": [
         "POST"
       ],
@@ -807,7 +766,7 @@
     {
       "decorator": "app.post",
       "handler": "do_golive_dryrun",
-      "line": 220,
+      "line": 209,
       "methods": [
         "POST"
       ],
@@ -818,7 +777,7 @@
     {
       "decorator": "app.get",
       "handler": "do_golive_health",
-      "line": 148,
+      "line": 140,
       "methods": [
         "GET"
       ],
@@ -829,7 +788,7 @@
     {
       "decorator": "app.post",
       "handler": "do_golive_learn_amplify",
-      "line": 68,
+      "line": 64,
       "methods": [
         "POST"
       ],
@@ -840,7 +799,7 @@
     {
       "decorator": "app.post",
       "handler": "do_golive_learn_retire",
-      "line": 73,
+      "line": 69,
       "methods": [
         "POST"
       ],
@@ -851,7 +810,7 @@
     {
       "decorator": "app.post",
       "handler": "do_golive_learning",
-      "line": 57,
+      "line": 53,
       "methods": [
         "POST"
       ],
@@ -862,7 +821,7 @@
     {
       "decorator": "app.get",
       "handler": "golive_live_page",
-      "line": 186,
+      "line": 175,
       "methods": [
         "GET"
       ],
@@ -873,7 +832,7 @@
     {
       "decorator": "app.post",
       "handler": "do_golive_live",
-      "line": 213,
+      "line": 202,
       "methods": [
         "POST"
       ],
@@ -884,7 +843,7 @@
     {
       "decorator": "app.post",
       "handler": "do_golive_map",
-      "line": 191,
+      "line": 180,
       "methods": [
         "POST"
       ],
@@ -895,7 +854,7 @@
     {
       "decorator": "app.post",
       "handler": "do_golive_pause",
-      "line": 78,
+      "line": 74,
       "methods": [
         "POST"
       ],
@@ -905,19 +864,8 @@
     },
     {
       "decorator": "app.post",
-      "handler": "do_golive_refresh",
-      "line": 126,
-      "methods": [
-        "POST"
-      ],
-      "module": "fanops.studio.app_routes_golive",
-      "mutating": true,
-      "path": "/golive/refresh"
-    },
-    {
-      "decorator": "app.post",
       "handler": "do_golive_transfer",
-      "line": 88,
+      "line": 84,
       "methods": [
         "POST"
       ],
@@ -928,7 +876,7 @@
     {
       "decorator": "app.post",
       "handler": "do_golive_ucb",
-      "line": 83,
+      "line": 79,
       "methods": [
         "POST"
       ],
@@ -938,19 +886,8 @@
     },
     {
       "decorator": "app.post",
-      "handler": "do_golive_validate",
-      "line": 224,
-      "methods": [
-        "POST"
-      ],
-      "module": "fanops.studio.app_routes_golive",
-      "mutating": true,
-      "path": "/golive/validate"
-    },
-    {
-      "decorator": "app.post",
       "handler": "do_golive_zernio_config",
-      "line": 93,
+      "line": 89,
       "methods": [
         "POST"
       ],
@@ -2107,10 +2044,10 @@
     "src/fanops/**/*.py"
   ],
   "totals": {
-    "cli_add_parser_sites": 79,
-    "cli_verbs_unique": 74,
-    "route_endpoints": 147,
-    "route_endpoints_mutating": 105,
-    "route_unique_paths": 146
+    "cli_add_parser_sites": 74,
+    "cli_verbs_unique": 69,
+    "route_endpoints": 144,
+    "route_endpoints_mutating": 102,
+    "route_unique_paths": 143
   }
 }

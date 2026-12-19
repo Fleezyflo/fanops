@@ -11,29 +11,25 @@ from fanops.post.providers import PROVIDERS, get_provider, Provider
 
 
 def test_registry_has_every_backend():
-    assert set(PROVIDERS) == {"dryrun", "postiz", "zernio"}
+    assert set(PROVIDERS) == {"dryrun", "zernio"}
     assert all(isinstance(p, Provider) for p in PROVIDERS.values())
 
 
 def test_provider_metadata():
-    assert PROVIDERS["postiz"].kind == "hosted" and PROVIDERS["postiz"].creds_env == "POSTIZ_API_KEY"
     assert PROVIDERS["zernio"].kind == "hosted" and PROVIDERS["zernio"].creds_env == "ZERNIO_API_KEY"
     assert PROVIDERS["dryrun"].kind == "local" and PROVIDERS["dryrun"].creds_env == ""
     assert all(p.available for p in PROVIDERS.values())                # nothing stubbed yet (youtube lands in M5)
 
 
 def test_get_poster_delegates_to_same_classes(tmp_path, monkeypatch):
-    # posters construct against their creds (PostizPoster needs POSTIZ_URL/key, etc.); set them so
+    # posters construct against their creds (ZernioPoster needs ZERNIO_API_KEY); set it so
     # construction succeeds and we can assert the CLASS the registry resolves. Force dryrun intent so
     # get_poster(cfg, "dryrun") isn't caught by the LIVE-system guard on a leaked FANOPS_LIVE/POSTER.
     monkeypatch.delenv("FANOPS_LIVE", raising=False); monkeypatch.delenv("FANOPS_POSTER", raising=False)
-    monkeypatch.setenv("POSTIZ_URL", "https://p.example.com"); monkeypatch.setenv("POSTIZ_API_KEY", "pk")
     monkeypatch.setenv("ZERNIO_API_KEY", "sk")
     cfg = Config(root=tmp_path)
-    from fanops.post.postiz import PostizPoster
     from fanops.post.zernio import ZernioPoster
     from fanops.post.dryrun import DryRunPoster
-    assert isinstance(get_poster(cfg, "postiz"), PostizPoster)
     assert isinstance(get_poster(cfg, "zernio"), ZernioPoster)
     assert isinstance(get_poster(cfg, "dryrun"), DryRunPoster)
 
@@ -46,9 +42,7 @@ def test_get_poster_unknown_backend_falls_back_to_dryrun(tmp_path):
 
 def test_get_media_uploader_delegates(tmp_path):
     cfg = Config(root=tmp_path)
-    from fanops.post.postiz import postiz_upload_media
     from fanops.post.zernio import zernio_upload_media
-    assert get_media_uploader(cfg, "postiz") is postiz_upload_media
     assert get_media_uploader(cfg, "zernio") is zernio_upload_media
     assert callable(get_media_uploader(cfg, "dryrun"))             # the file:// lambda
 
@@ -70,10 +64,8 @@ def test_get_media_uploader_unknown_raises_when_live(tmp_path, monkeypatch):
 def test_get_media_uploader_known_backends_ok_when_live(tmp_path, monkeypatch):
     # LIVE + known hosted backend still resolves (refusal is unknown-only, not every live call).
     monkeypatch.setenv("FANOPS_LIVE", "1")
-    from fanops.post.postiz import postiz_upload_media
     from fanops.post.zernio import zernio_upload_media
     cfg = Config(root=tmp_path)
-    assert get_media_uploader(cfg, "postiz") is postiz_upload_media
     assert get_media_uploader(cfg, "zernio") is zernio_upload_media
 
 
@@ -84,11 +76,12 @@ def test_dryrun_uploader_is_offline(tmp_path, monkeypatch):
 
 
 def test_provider_has_creds(tmp_path, monkeypatch):
-    monkeypatch.setenv("POSTIZ_API_KEY", "pk"); monkeypatch.delenv("ZERNIO_API_KEY", raising=False)
+    monkeypatch.setenv("ZERNIO_API_KEY", "sk")
     cfg = Config(root=tmp_path)
-    assert PROVIDERS["postiz"].has_creds(cfg) is True
-    assert PROVIDERS["zernio"].has_creds(cfg) is False
+    assert PROVIDERS["zernio"].has_creds(cfg) is True
     assert PROVIDERS["dryrun"].has_creds(cfg) is False              # no creds_env -> never live
+    monkeypatch.delenv("ZERNIO_API_KEY")
+    assert PROVIDERS["zernio"].has_creds(cfg) is False
 
 
 def test_get_provider_lookup_and_fallback(tmp_path):

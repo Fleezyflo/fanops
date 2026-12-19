@@ -17,7 +17,7 @@ def test_upload_cap_only_zernio_tiktok(tmp_path):
     cfg = Config(root=tmp_path)
     p = Post(id="p", parent_id="c", account="a", account_id="1", platform=Platform.tiktok, caption="x")
     assert upload_cap_bytes(cfg, p, "zernio") == cfg.zernio_max_upload_bytes
-    assert upload_cap_bytes(cfg, p, "postiz") is None
+    assert upload_cap_bytes(cfg, p, "dryrun") is None
 
 
 def test_media_path_for_post_prefers_render(tmp_path):

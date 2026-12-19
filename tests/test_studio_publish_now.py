@@ -12,7 +12,7 @@ from tag_line_fakes import qualify_all
 
 FUTURE = "2099-01-01T00:00:00Z"
 
-def _seed(cfg, *, state=PostState.queued, when=FUTURE, media=None, post_type="post"):
+def _seed(cfg, *, state=PostState.queued, when=FUTURE, post_type="post"):
     led = Ledger.load(cfg)
     cdir = cfg.clips; cdir.mkdir(parents=True, exist_ok=True)
     (cdir / "clip_1.mp4").write_bytes(b"V")
@@ -23,22 +23,21 @@ def _seed(cfg, *, state=PostState.queued, when=FUTURE, media=None, post_type="po
                       state=ClipState.queued))
     led.add_post(Post(id="p1", parent_id="clip_1", account="a", account_id="1",
                       platform=Platform.instagram, caption="ship it", state=state,
-                      scheduled_time=when, media_urls=media or [], public_url="https://www.instagram.com/p/p1/",
+                      scheduled_time=when, media_urls=[], public_url="https://www.instagram.com/p/p1/",
                       post_type=post_type))
     led.save()
     qualify_all(cfg)                                 # U3: a seeded post carries a complete tag line
     return led
 
 
-def _postiz_ready(cfg, monkeypatch):
+def _zernio_ready(cfg, monkeypatch):
     monkeypatch.setenv("FANOPS_LIVE", "1")
-    monkeypatch.setenv("FANOPS_POSTER", "postiz")
-    monkeypatch.setenv("POSTIZ_API_KEY", "pk")
-    monkeypatch.setenv("POSTIZ_URL", "https://postiz.example.com")
+    monkeypatch.setenv("FANOPS_POSTER", "zernio")
+    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(json.dumps({"accounts": [
         {"handle": "a", "account_id": "1", "platforms": ["instagram"], "status": "active",
-         "integrations": {"instagram": "1"}, "backends": {"instagram": "postiz"}}]}))
+         "integrations": {"instagram": "1"}, "backends": {"instagram": "zernio"}}]}))
 
 
 class _R:
@@ -72,7 +71,7 @@ def test_publish_now_non_queued_rejected(tmp_path, monkeypatch):
     assert res.ok is False and "only a queued" in res.error.lower()
 
 def test_publish_now_live_requires_confirm(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_POSTER", "postiz"); monkeypatch.setenv("POSTIZ_API_KEY", "pk")
+    monkeypatch.setenv("FANOPS_POSTER", "zernio"); monkeypatch.setenv("ZERNIO_API_KEY", "zk")
     cfg = Config(root=tmp_path); _seed(cfg)
     res = actions_publish.publish_now(cfg, "p1", confirmed=False)
     assert res.ok is False and "confirm" in res.error.lower()
@@ -80,13 +79,13 @@ def test_publish_now_live_requires_confirm(tmp_path, monkeypatch):
 
 def test_publish_now_surfaces_fatal_auth(tmp_path, monkeypatch, mocker):
     cfg = Config(root=tmp_path)
-    _postiz_ready(cfg, monkeypatch)
-    _seed(cfg, media=["https://uploads.postiz.com/x.mp4"])
-    mocker.patch("fanops.post.postiz.requests.get",
-                 return_value=_R(200, [{"id": "1", "identifier": "instagram-standalone", "name": "ig"}]))
-    mocker.patch("fanops.post.postiz.requests.post", return_value=_R(401, {}, text="unauthorized"))
+    _zernio_ready(cfg, monkeypatch)
+    _seed(cfg)
+    mocker.patch("fanops.post.zernio.requests.get",
+                 return_value=_R(200, [{"_id": "1", "platform": "instagram", "username": "ig"}]))
+    mocker.patch("fanops.post.zernio.requests.post", return_value=_R(401, {}, text="unauthorized"))
     res = actions_publish.publish_now(cfg, "p1", confirmed=True)
-    assert res.ok is False and "FATAL" in res.error and "POSTIZ_API_KEY" in res.error
+    assert res.ok is False and "FATAL" in res.error and "ZERNIO_API_KEY" in res.error
 
 
 # ---- Flask wiring ----
@@ -129,15 +128,15 @@ def test_review_shows_approval_not_publish_now(tmp_path, monkeypatch):
 
 # ---- T10: publish preflight fail-fast on an unhealthy real backend probe ----
 
-def test_publish_now_blocks_when_postiz_probe_unhealthy(tmp_path, monkeypatch, mocker):
-    # The nginx health-check LIES; Postiz is crash-looping (502 on the real /integrations probe). A publish
-    # must FAIL FAST with a POSTIZ_OPS pointer BEFORE submitting — never submit-then-park in needs_reconcile.
+def test_publish_now_blocks_when_zernio_probe_unhealthy(tmp_path, monkeypatch, mocker):
+    # Zernio is down (502 on the real /accounts probe). A publish must FAIL FAST with an ops pointer
+    # BEFORE submitting — never submit-then-park in needs_reconcile.
     cfg = Config(root=tmp_path)
-    _postiz_ready(cfg, monkeypatch)
-    _seed(cfg, media=["https://uploads.postiz.com/x.mp4"])
-    mocker.patch("fanops.post.postiz.requests.get", return_value=_R(502, {}, text="Bad Gateway"))
+    _zernio_ready(cfg, monkeypatch)
+    _seed(cfg)
+    mocker.patch("fanops.post.zernio.requests.get", return_value=_R(502, {}, text="Bad Gateway"))
     res = actions_publish.publish_now(cfg, "p1", confirmed=True)
-    assert res.ok is False and "POSTIZ_OPS" in res.error
+    assert res.ok is False and "zernio-switchover" in res.error
     assert Ledger.load(cfg).posts["p1"].state is PostState.queued           # NOT submitted-then-parked
 
 
@@ -199,11 +198,11 @@ def test_approve_rejects_over_cap_realized(tmp_path):
     assert Ledger.load(cfg).posts["p1"].state is PostState.awaiting_approval
 
 
-def test_publish_guard_passes_when_postiz_probe_healthy(tmp_path, monkeypatch, mocker):
+def test_publish_guard_passes_when_zernio_probe_healthy(tmp_path, monkeypatch, mocker):
     # A HEALTHY real probe must NOT block — the guard is fail-fast on down, transparent when up.
     cfg = Config(root=tmp_path)
-    _postiz_ready(cfg, monkeypatch)
-    _seed(cfg, media=["https://uploads.postiz.com/x.mp4"])
-    mocker.patch("fanops.post.postiz.requests.get", return_value=_R(200, []))
+    _zernio_ready(cfg, monkeypatch)
+    _seed(cfg)
+    mocker.patch("fanops.post.zernio.requests.get", return_value=_R(200, []))
     post = Ledger.load(cfg).posts["p1"]
     assert actions_publish._studio_publish_guard(cfg, post) is None                   # healthy probe -> not blocked

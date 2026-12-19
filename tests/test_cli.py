@@ -65,7 +65,7 @@ def test_main_learn_doctor_dispatches_read_only(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     assert main(["learn", "doctor"]) == 0
     log = Config(root=tmp_path).log_path.read_text().lower()
-    assert "postiz" in log
+    assert "zernio" in log
 
 def test_advance_exits_cleanly_when_ffprobe_absent(tmp_path, monkeypatch, capsys):
     # ffprobe missing at ingest (ingest_drops runs OUTSIDE the pipeline quarantine) must NOT crash
@@ -245,7 +245,9 @@ def test_reconcile_command_promotes_published(tmp_path, monkeypatch, capsys, moc
     monkeypatch.setenv("FANOPS_POSTER", "zernio")
     monkeypatch.setenv("ZERNIO_API_KEY", "k")
     cfg = Config(root=tmp_path); led = Ledger.load(cfg)
-    led.add_post(Post(id="p", parent_id="c", account="a", account_id="1", platform=Platform.twitter,
+    # Instagram: a platform the global zernio serves, so the channel has a provider to poll (a platform it
+    # does not serve resolves to none and is skipped, like publish).
+    led.add_post(Post(id="p", parent_id="c", account="a", account_id="1", platform=Platform.instagram,
                       caption="x", state=PostState.needs_reconcile, submission_id="sub_x", public_url="https://www.instagram.com/p/p/"))
     led.save()
     # cmd_reconcile now delegates to reconcile.reconcile_due, which binds the poller via
@@ -277,12 +279,12 @@ def test_run_halts_cleanly_on_advance_error(tmp_path, monkeypatch, mocker):
 
 
 def test_advance_exits_cleanly_on_auth_error(tmp_path, monkeypatch, mocker, capsys):
-    # AUDIT H8: a PostizAuthError (bad/missing key) escaping advance is operator-actionable —
+    # AUDIT H8: a ZernioAuthError (bad/missing key) escaping advance is operator-actionable —
     # `fanops advance` must print a clean one-line pointer and exit nonzero, not crash-dump.
-    from fanops.errors import PostizAuthError
+    from fanops.errors import ZernioAuthError
     monkeypatch.chdir(tmp_path)
     import fanops.cli as cli
-    mocker.patch.object(cli, "advance", side_effect=PostizAuthError("Postiz 401 — check POSTIZ_API_KEY"))
+    mocker.patch.object(cli, "advance", side_effect=ZernioAuthError("Zernio 401 — check ZERNIO_API_KEY"))
     # advance gates on _check_accounts first; give it a valid active account so we reach advance().
     from fanops.config import Config
     cfg = Config(root=tmp_path); cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
@@ -291,7 +293,7 @@ def test_advance_exits_cleanly_on_auth_error(tmp_path, monkeypatch, mocker, caps
     rc = cli.main(["advance"])
     assert rc != 0
     err = capsys.readouterr().err
-    assert "Traceback" not in err and "POSTIZ_API_KEY" in err
+    assert "Traceback" not in err and "ZERNIO_API_KEY" in err
 
 
 # --- T1: startup preflight auth-check (the silent-zero-output guard) ------------------------
@@ -350,11 +352,11 @@ def test_missing_claude_advance_still_publishes_and_reconciles(tmp_path, monkeyp
 
 def test_preflight_passes_llm_when_claude_present_no_api_key(tmp_path, monkeypatch, mocker):
     # Correctly-configured live cutover: `claude` ON PATH and logged in on the
-    # Claude plan, NO ANTHROPIC_API_KEY, postiz + its key. Must pass — the gate never wants an API key.
+    # Claude plan, NO ANTHROPIC_API_KEY, zernio + its key. Must pass — the gate never wants an API key.
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    monkeypatch.setenv("FANOPS_POSTER", "postiz")
-    monkeypatch.setenv("POSTIZ_URL", "https://p.example.com"); monkeypatch.setenv("POSTIZ_API_KEY", "pk")
+    monkeypatch.setenv("FANOPS_POSTER", "zernio")
+    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
     mocker.patch("shutil.which", return_value="/usr/local/bin/claude")
     from fanops.config import Config
     from fanops.cli import _check_preflight
@@ -522,34 +524,11 @@ def test_run_learning_pass_entered_with_live_backend_and_key(tmp_path, monkeypat
     assert rc == 0
     assert spy.call_count == 1                                # learning pass runs once when live+keyed
 
-def test_run_learning_pass_entered_with_postiz_backend_and_key(tmp_path, monkeypatch, mocker):
-    # M2 gate site #2 (the headline unfreeze): a postiz+key deployment is now live, so cmd_run's learn
-    # block fires EXACTLY ONCE on Postiz — the change that turns the loop on for the operator's real
-    # backend. Spies keep it network-free; flip the backend to dryrun and it stops (covered above).
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("FANOPS_POSTER", "postiz")            # live postiz backend
-    monkeypatch.setenv("POSTIZ_URL", "https://postiz.example.com")
-    monkeypatch.setenv("POSTIZ_API_KEY", "pk-test")          # postiz key present
-    monkeypatch.delenv("BLOTATO_API_KEY", raising=False)     # NO blotato key — postiz is live on its own key
-    import fanops.cli as cli
-    mocker.patch.object(cli, "_default_list_posts", return_value=lambda w: [])   # ECC fix #1: stub two-phase fetch
-    spy = mocker.patch.object(cli, "pull_metrics", side_effect=lambda led, cfg, **kw: led)
-    mocker.patch.object(cli, "classify_outcomes", return_value={"winners": [], "losers": []})
-    mocker.patch.object(cli, "amplify", side_effect=lambda led, cfg, winners, **kw: led)
-    mocker.patch.object(cli, "retire", side_effect=lambda led, losers, **kw: led)
-    from fanops.config import Config
-    cfg = Config(root=tmp_path); cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(json.dumps(
-        {"accounts": [{"handle": "@x", "account_id": "1", "platforms": ["instagram"], "status": "active"}]}))
-    rc = main(["run", "--base-time", "2026-06-02T18:00:00Z"])
-    assert rc == 0
-    assert spy.call_count == 1                                # learning pass runs once when postiz+keyed
-
 def _run_with_live_learning_stubs(tmp_path, monkeypatch, mocker):
-    # shared setup: a live postiz backend with the learn-pass network stubbed (spies keep it offline).
+    # shared setup: a live zernio backend with the learn-pass network stubbed (spies keep it offline).
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("FANOPS_POSTER", "postiz"); monkeypatch.setenv("POSTIZ_URL", "https://postiz.example.com")
-    monkeypatch.setenv("POSTIZ_API_KEY", "pk-test"); monkeypatch.delenv("BLOTATO_API_KEY", raising=False)
+    monkeypatch.setenv("FANOPS_POSTER", "zernio")
+    monkeypatch.setenv("ZERNIO_API_KEY", "k-test"); monkeypatch.delenv("BLOTATO_API_KEY", raising=False)
     import fanops.cli as cli
     mocker.patch.object(cli, "_default_list_posts", return_value=lambda w: [])
     mocker.patch.object(cli, "pull_metrics", side_effect=lambda led, cfg, **kw: led)
@@ -567,7 +546,7 @@ def test_run_fires_p4_dim_bias_when_flag_on_and_live(tmp_path, monkeypatch, mock
     # the P4(b) cross-account reach dim-bias actuator must fire in the AUTONOMOUS run loop when its flag
     # is on + live backend — symmetric with apply_variant_amplify. Before, it was reachable ONLY via the
     # manual `fanops p4-bias` verb, so unattended runs never applied it. Network-free (spied); the actuator
-    # self-guards on the flag AND stays validation-frozen until cutover, so wiring it in is fail-SAFE.
+    # self-guards on the flag AND stays validation-frozen until learning validates, so wiring it in is fail-SAFE.
     monkeypatch.setenv("FANOPS_P4_DIM_BIAS", "1")            # operator intent ON
     spy = _run_with_live_learning_stubs(tmp_path, monkeypatch, mocker)
     assert main(["run", "--base-time", "2026-06-02T18:00:00Z"]) == 0
@@ -913,7 +892,6 @@ def test_studio_managed_path_runs_without_reloader(tmp_path, monkeypatch, mocker
     fake_app = mocker.Mock()
     create_app = mocker.Mock(return_value=fake_app)
     mocker.patch("fanops.studio.app.create_app", create_app)
-    ensure = mocker.patch("fanops.postiz_lifecycle.ensure_up")
     mocker.patch("fanops.health.system_health", return_value=[])
     mocker.patch.object(cli, "_studio_port_busy", return_value=False)
 
@@ -934,7 +912,6 @@ def test_studio_managed_path_runs_without_reloader(tmp_path, monkeypatch, mocker
     assert kwargs["debug"] is False
     assert kwargs["threaded"] is True
     assert kwargs["use_reloader"] is False
-    ensure.assert_not_called()
 
 
 def test_studio_dev_reload_path_enables_reloader(tmp_path, monkeypatch, mocker):
@@ -1061,8 +1038,8 @@ def test_run_learn_block_logs_auth_error_with_type_name(tmp_path, monkeypatch, m
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("FANOPS_POSTER", "zernio"); monkeypatch.setenv("ZERNIO_API_KEY", "k-test")
     import fanops.cli as cli
-    from fanops.errors import PostizAuthError
-    mocker.patch.object(cli, "pull_metrics", side_effect=PostizAuthError("postiz 401 — bad key"))
+    from fanops.errors import ZernioAuthError
+    mocker.patch.object(cli, "pull_metrics", side_effect=ZernioAuthError("zernio 401 — bad key"))
     from fanops.config import Config
     cfg = Config(root=tmp_path); cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(json.dumps(
@@ -1070,7 +1047,7 @@ def test_run_learn_block_logs_auth_error_with_type_name(tmp_path, monkeypatch, m
     rc = main(["run", "--base-time", "2026-06-02T18:00:00Z"])
     assert rc == 0                                            # learn hiccup is swallowed (run stays 0)
     log = cfg.log_path.read_text() if cfg.log_path.exists() else ""
-    assert "PostizAuthError" in log                         # the type name is in the breadcrumb
+    assert "ZernioAuthError" in log                         # the type name is in the breadcrumb
 
 def test_main_hashtags_refresh_writes_the_cache_failopen(tmp_path, monkeypatch, capsys):
     # Without scrape session Layer A aborts loudly (exit 2) and leaves the cache untouched.

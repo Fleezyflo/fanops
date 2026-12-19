@@ -30,7 +30,7 @@ _SEV_RANK = {
 
 @dataclass(frozen=True)
 class DepHealth:
-    """One runtime dependency's live verdict (docker / postiz / zernio). Severity is mandatory."""
+    """One runtime dependency's live verdict (zernio / claude). Severity is mandatory."""
     name: str
     ok: bool
     detail: str

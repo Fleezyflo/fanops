@@ -1,7 +1,7 @@
 """The posted caption is one sentence plus exactly three tags from `tag_line` (U3).
 
 Transcript + scrape client finishes the lock; caption request, ingest and mint store the sentence
-and the caption-time picks. Studio review, dryrun, Postiz content and Zernio content all carry the
+and the caption-time picks. Studio review, dryrun and Zernio content all carry the
 same composed line: the stored sentence, hashes stripped, plus the three tags the clip names that are
 active on the post's platform. The lock and the stored tags never reach the wire.
 """
@@ -95,33 +95,22 @@ def _lineage(cfg, *, sid="src_1", clip_id="seed0", clip_state=ClipState.rendered
 
 def _vendor_text(cfg, led, post, monkeypatch, mocker):
     from fanops.post.dryrun import DryRunPoster
-    from fanops.post.postiz import PostizIntegration, PostizPoster
     from fanops.post.zernio import ZernioPoster
 
     DryRunPoster(cfg).publish(led, post.id)
     dry = json.loads((cfg.scheduled / f"{post.id}.json").read_text())["text"]
-    post.media_urls = ["https://uploads.postiz.com/x.mp4"]
-    monkeypatch.setenv("POSTIZ_URL", "https://postiz.example.com")
-    monkeypatch.setenv("POSTIZ_API_KEY", "k")
+    post.media_urls = ["https://media.zernio.com/m/x.mp4"]
     monkeypatch.setenv("ZERNIO_API_KEY", "sk_test")
-    mocker.patch("fanops.post.postiz.postiz_list_integrations",
-                 return_value=[PostizIntegration(post.account_id, "a", "instagram")])
-    mocker.patch("fanops.post.postiz.PostizPoster._existing_submission_for_payload",
-                 return_value=(None, None))
     sent: list[tuple[str, dict]] = []
 
     def _post(url, **kw):
         sent.append((url, kw.get("json") or {}))
-        return _R(201, {"id": "ok", "_id": "ok"})
+        return _R(201, {"_id": "ok"})
 
-    # postiz and zernio share the requests module; one patch covers both POSTs.
-    mocker.patch("fanops.post.postiz.requests.post", side_effect=_post)
-    PostizPoster(cfg).publish(led, post.id)
+    mocker.patch("fanops.post.zernio.requests.post", side_effect=_post)
     ZernioPoster(cfg)._create(led.posts[post.id], led)
-    postiz = next(body["posts"][0]["value"][0]["content"]
-                  for url, body in sent if "postiz" in url)
     zernio = next(body["content"] for url, body in sent if "zernio" in url)
-    return dry, postiz, zernio
+    return dry, zernio
 
 
 def test_lock_to_vendor_is_one_sentence_and_those_tags(tmp_path, mocker, monkeypatch):
@@ -190,8 +179,8 @@ def test_lock_to_vendor_is_one_sentence_and_those_tags(tmp_path, mocker, monkeyp
     assert surface.approve_caption == want
     assert surface.hashtags == list(TAGS)
     assert [row.tag for row in surface.shipped_tags] == list(TAGS)
-    dry, postiz, zernio = _vendor_text(cfg, led, post, monkeypatch, mocker)
-    assert dry == postiz == zernio == want
+    dry, zernio = _vendor_text(cfg, led, post, monkeypatch, mocker)
+    assert dry == zernio == want
     assert not set(shipped) & set(want.split()) and "#offlock" not in want
 
 
@@ -227,8 +216,8 @@ def test_finished_empty_lock_forecasts_the_bare_sentence_and_holds(tmp_path, moc
     surface = _surface(post, persona=None, now=NOW, cfg=cfg, led=led)
     assert surface.caption == SENTENCE and surface.approve_caption == SENTENCE
     assert surface.hashtags == [] and surface.tag_sources == {}
-    dry, postiz, zernio = _vendor_text(cfg, led, post, monkeypatch, mocker)
-    assert dry == postiz == zernio == SENTENCE       # the forecast: no stored hash, no tag
+    dry, zernio = _vendor_text(cfg, led, post, monkeypatch, mocker)
+    assert dry == zernio == SENTENCE                 # the forecast: no stored hash, no tag
     assert "#" not in SENTENCE
     assert tag_line(cfg, led, post).reason.startswith("tags_incomplete: 0/3")   # and the claim would hold it
 
@@ -317,29 +306,23 @@ def _ig_offlock(cfg, *, pid, state, public_url=None, hook=None, seed=False):
     post = Post(id=pid, parent_id=clip_id, account="a", account_id="98432",
                 platform=Platform.instagram, caption=SENTENCE, hashtags=list(stored),
                 state=state, post_type="post", public_url=public_url,
-                media_urls=["https://uploads.postiz.com/x.mp4"],
+                media_urls=["https://media.zernio.com/m/x.mp4"], created_at="2026-06-01T00:00:00Z",
                 scheduled_time="2026-06-02T18:00:00Z")
     led.add_post(post)
     led.save()
     return led, clip_id, post
 
 
-def _postiz_leg(monkeypatch, mocker, *, posts_body):
-    from fanops.post.postiz import PostizIntegration
-    monkeypatch.setenv("FANOPS_POSTER", "postiz")
-    monkeypatch.setenv("POSTIZ_URL", "https://postiz.example.com")
-    monkeypatch.setenv("POSTIZ_API_KEY", "k")
+def _zernio_leg(monkeypatch, mocker):
+    monkeypatch.setenv("FANOPS_POSTER", "zernio")
+    monkeypatch.setenv("ZERNIO_API_KEY", "sk_test")
     sent = {}
 
     def _post(url, **kw):
         sent["json"] = kw.get("json") or {}
-        return _R(201, {"id": "postiz_1"})
+        return _R(201, {"_id": "z_1"})
 
-    post_mock = mocker.patch("fanops.post.postiz.requests.post", side_effect=_post)
-    mocker.patch("fanops.post.postiz.postiz_list_integrations",
-                 return_value=[PostizIntegration("98432", "a", "instagram")])
-    mocker.patch("fanops.post.metrics.postiz_read.requests.get",
-                 return_value=_R(200, posts_body))
+    post_mock = mocker.patch("fanops.post.zernio.requests.post", side_effect=_post)
     return sent, post_mock
 
 
@@ -354,7 +337,7 @@ def _lock(cfg, sid, tags):
 def test_youtube_review_matches_payload_and_preview(tmp_path, monkeypatch, mocker):
     from fanops.caption_compose import _youtube_tags
     from fanops.post.dryrun import write_preview
-    from fanops.post.postiz import PostizIntegration, PostizPoster, build_postiz_payload
+    from fanops.post.zernio import ZernioPoster, build_zernio_payload
     cfg = Config(root=tmp_path)
     led, sid, clip_id = _lineage(cfg, clip_id="ytclip")
     tags = ["#wave", "#alt"]
@@ -366,7 +349,7 @@ def test_youtube_review_matches_payload_and_preview(tmp_path, monkeypatch, mocke
     }}
     post = Post(id="p_yt", parent_id=clip_id, account="a", account_id="yt_intg",
                 platform=Platform.youtube, caption=caption, hashtags=list(tags),
-                media_urls=["m1|http://x/m.mp4"])
+                media_urls=["https://media.zernio.com/m/m.mp4"], created_at="2026-06-01T00:00:00Z")
     led.add_post(post)
     qualify(cfg, led, post)
     labels = [row["label"] for row in _youtube_tags(list(TAGS))]
@@ -374,36 +357,29 @@ def test_youtube_review_matches_payload_and_preview(tmp_path, monkeypatch, mocke
     surface = _surface(post, persona=None, now=NOW, cfg=cfg, led=led)
     assert surface.caption == "They slept on the pocket." and surface.approve_caption == want
     assert surface.hashtags == labels
-    payload = build_postiz_payload(
-        integration_id="yt_intg", platform="youtube", content=surface.approve_caption,
-        media_urls=post.media_urls, scheduled_time=None, post_type="post",
-        title="hook", hashtags=list(TAGS))
-    body = payload["posts"][0]
-    assert body["value"][0]["content"] == want
-    assert [row["label"] for row in body["settings"]["tags"]] == labels == surface.hashtags
+    payload = build_zernio_payload(
+        account_id="yt_intg", platform="youtube", content=surface.approve_caption,
+        media_urls=post.media_urls, scheduled_time=None, title="hook", tags=list(TAGS))
+    assert payload["content"] == want
+    assert payload["tags"] == labels == surface.hashtags
     before = (post.state, post.submission_id, post.public_url)
     write_preview(cfg, post, led)
     side = json.loads((cfg.scheduled / f"{post.id}.json").read_text())
     assert side["text"] == want and side["tags"] == labels
     assert "state" not in side and "submission_id" not in side and "public_url" not in side
     assert (post.state, post.submission_id, post.public_url) == before
-    monkeypatch.setenv("POSTIZ_URL", "https://postiz.example.com")
-    monkeypatch.setenv("POSTIZ_API_KEY", "k")
-    mocker.patch("fanops.post.postiz.postiz_list_integrations",
-                 return_value=[PostizIntegration("yt_intg", "yt", "youtube")])
-    mocker.patch("fanops.post.postiz.PostizPoster._existing_submission_for_payload",
-                 return_value=(None, None))
+    monkeypatch.setenv("ZERNIO_API_KEY", "sk_test")
     sent = {}
 
     def _post(url, **kw):
         sent["body"] = kw.get("json") or {}
-        return _R(201, {"id": "ok"})
+        return _R(201, {"_id": "ok"})
 
-    mocker.patch("fanops.post.postiz.requests.post", side_effect=_post)
-    PostizPoster(cfg).publish(led, post.id)
-    wire = sent["body"]["posts"][0]
-    assert wire["value"][0]["content"] == want
-    assert [row["label"] for row in wire["settings"]["tags"]] == labels
+    mocker.patch("fanops.post.zernio.requests.post", side_effect=_post)
+    ZernioPoster(cfg).publish(led, post.id)
+    wire = sent["body"]
+    assert wire["content"] == want
+    assert wire["tags"] == labels
 
 
 def test_ig_schedule_queue_and_dryrun_match_posted_text(tmp_path):
@@ -587,11 +563,11 @@ def test_publish_one_archives_the_send(tmp_path, monkeypatch, mocker):
     qualify(cfg, led, post)
     text, send_tags, _entry = send_caption(cfg, led, post)
     assert send_tags == list(TAGS) and "#offlock" not in text and text != post.caption
-    sent, post_mock = _postiz_leg(monkeypatch, mocker, posts_body={"posts": []})
-    final = _publish_one(cfg, post.id, "postiz")
+    sent, post_mock = _zernio_leg(monkeypatch, mocker)
+    final = _publish_one(cfg, post.id, "zernio")
     assert final == "published"
     post_mock.assert_called_once()
-    wire = sent["json"]["posts"][0]["value"][0]["content"]
+    wire = sent["json"]["content"]
     assert wire == text
     loaded = Ledger.load(cfg)
     saved = loaded.posts[post.id]
@@ -601,23 +577,6 @@ def test_publish_one_archives_the_send(tmp_path, monkeypatch, mocker):
     rec = json.loads(files[0].read_text())
     assert rec["caption"] == wire and rec["hashtags"] == send_tags
     assert posted_library(loaded, cfg)[0].caption == wire
-
-
-def test_publish_one_adopted_duplicate_keeps_the_submission(tmp_path, monkeypatch, mocker):
-    from fanops.caption_compose import send_caption
-    from fanops.post.run import _publish_one
-    cfg = Config(root=tmp_path)
-    led, _clip_id, post = _ig_offlock(cfg, pid="p_adopt", state=PostState.queued)
-    text, _tags, _entry = send_caption(cfg, led, post)
-    _sent, post_mock = _postiz_leg(monkeypatch, mocker, posts_body={"posts": [{
-        "id": "postiz_existing", "state": "QUEUE",
-        "integration": {"id": "98432"}, "content": text,
-    }]})
-    final = _publish_one(cfg, post.id, "postiz")
-    post_mock.assert_not_called()
-    saved = Ledger.load(cfg).posts[post.id]
-    assert final == "needs_reconcile"
-    assert saved.submission_id == "postiz_existing"
 
 
 def test_unchanged_approve_keeps_off_lock_tag(tmp_path):

@@ -28,38 +28,30 @@ class _R:
 
 
 def _live(monkeypatch):
-    monkeypatch.setenv("FANOPS_POSTER", "postiz")
-    monkeypatch.setenv("POSTIZ_URL", "https://p.example.com")
-    monkeypatch.setenv("POSTIZ_API_KEY", "pk")
+    monkeypatch.setenv("FANOPS_POSTER", "zernio")
+    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
 
 
 def _wire(mocker):
-    """Postiz over a `requests` double: every create-post body lands in the returned list."""
+    """Zernio over a `requests` double: every create-post body lands in the returned list."""
     sent = []
-
-    def _get(url, **kw):
-        if "integrations" in str(url):
-            return _R(200, [{"id": "ig_1", "name": "a", "identifier": "instagram-standalone"},
-                            {"id": "tt_1", "name": "a", "identifier": "tiktok"},
-                            {"id": "yt_1", "name": "a", "identifier": "youtube"}])
-        return _R(200, {"posts": []})
 
     def _post(url, **kw):
         sent.append(kw.get("json") or {})
-        return _R(201, {"id": "postiz_1"})
+        return _R(201, {"_id": "z_1"})
 
-    mocker.patch("requests.get", side_effect=_get)
+    mocker.patch("requests.get", return_value=_R(200, {"accounts": []}))   # the Studio guard's auth probe
     mocker.patch("requests.post", side_effect=_post)
     return sent
 
 
 def _accounts(cfg):
-    """Handle `a` on all three platforms, each routed to Postiz with its own integration."""
+    """Handle `a` on all three platforms, each routed to Zernio with its own integration."""
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(json.dumps({"accounts": [{
         "handle": "a", "account_id": "ig_1", "platforms": ["instagram", "tiktok", "youtube"], "status": "active",
         "integrations": {p.value: i for p, i in _ACCOUNT_ID.items()},
-        "backends": {p.value: "postiz" for p in _ACCOUNT_ID}}]}))
+        "backends": {p.value: "zernio" for p in _ACCOUNT_ID}}]}))
 
 
 def _post(cfg, *, pid="p1", platform=Platform.instagram, caption=SENTENCE, hashtags=(), when=None,
@@ -76,7 +68,7 @@ def _post(cfg, *, pid="p1", platform=Platform.instagram, caption=SENTENCE, hasht
                           state=MomentState.clipped, transcript_excerpt=SENTENCE))
     led.add_clip(Clip(id=cid, parent_id=f"mom_{pid}", path=str(f), state=ClipState.queued))
     led.add_post(Post(id=pid, parent_id=cid, account="a", account_id=_ACCOUNT_ID[platform], platform=platform,
-                      caption=caption, hashtags=list(hashtags), state=state,
+                      caption=caption, hashtags=list(hashtags), state=state, created_at=iso_z(NOW - timedelta(days=1)),
                       post_type=None if platform is Platform.youtube else "post",
                       scheduled_time=iso_z(when or NOW - timedelta(seconds=60)),
                       media_urls=["https://h/v.mp4"]))
@@ -131,13 +123,13 @@ def test_five_qualifying_tags_ship_the_top_three_and_record_the_send(tmp_path, m
     sent = _wire(mocker)
     publish_due(cfg, now=iso_z(NOW))
     assert len(sent) == 1
-    content = sent[0]["posts"][0]["value"][0]["content"]
+    content = sent[0]["content"]
     assert content == SENTENCE + "\n#t2 #t4 #t3"
     saved = Ledger.load(cfg).posts["p1"]
-    assert saved.sent_content == content and saved.submission_id == "postiz_1"
+    assert saved.sent_content == content and saved.submission_id == "z_1"
 
 
-def test_youtube_puts_the_three_tags_first_and_in_settings_tags(tmp_path, monkeypatch, mocker):
+def test_youtube_puts_the_three_tags_first_and_in_tags(tmp_path, monkeypatch, mocker):
     from fanops.post.run import publish_due
     _live(monkeypatch)
     cfg = Config(root=tmp_path)
@@ -146,9 +138,9 @@ def test_youtube_puts_the_three_tags_first_and_in_settings_tags(tmp_path, monkey
     sent = _wire(mocker)
     publish_due(cfg, now=iso_z(NOW))
     assert len(sent) == 1
-    body = sent[0]["posts"][0]
-    assert body["value"][0]["content"] == " ".join(TAGS) + "\n" + SENTENCE
-    assert [row["label"] for row in body["settings"]["tags"]] == [t[1:] for t in TAGS]
+    body = sent[0]
+    assert body["content"] == " ".join(TAGS) + "\n" + SENTENCE
+    assert body["tags"] == [t[1:] for t in TAGS]
 
 
 # ---- the hold: in place, visible, released on its own ----
@@ -206,7 +198,7 @@ def test_the_claim_decides_again_with_fresh_reads(tmp_path, monkeypatch, mocker)
     qualify(cfg, led, post, TAGS[:2], now=NOW)
     sent = _wire(mocker)
     tally = {}
-    assert _publish_one(cfg, "p1", "postiz", accounts=Accounts.load(cfg), _tally=tally, due_cutoff=NOW) is None
+    assert _publish_one(cfg, "p1", "zernio", accounts=Accounts.load(cfg), _tally=tally, due_cutoff=NOW) is None
     held = Ledger.load(cfg).posts["p1"]
     assert sent == [] and tally == {"tags_incomplete": 1}
     assert held.state is PostState.queued and held.error_reason.startswith("tags_incomplete: 2/3")
@@ -218,12 +210,12 @@ def test_an_earlier_refusal_keeps_its_reason(tmp_path, monkeypatch, mocker):
     _live(monkeypatch)
     cfg = Config(root=tmp_path)
     led, _post_row = _post(cfg)
-    led.posts["p1"].submission_id = "postiz_real_1"
+    led.posts["p1"].submission_id = "z_real_1"
     led.save()
     sent = _wire(mocker)
     publish_due(cfg, now=iso_z(NOW))
     saved = Ledger.load(cfg).posts["p1"]
-    assert sent == [] and saved.error_reason.startswith("publish skipped: already submitted as postiz_real_1")
+    assert sent == [] and saved.error_reason.startswith("publish skipped: already submitted as z_real_1")
 
 
 def test_publish_now_returns_the_hold_reason(tmp_path, monkeypatch, mocker):
@@ -653,8 +645,7 @@ def test_a_held_post_is_never_read_as_a_failure(tmp_path, monkeypatch, mocker):
     """Ruling 2: the hold rides error_reason on a QUEUED post. No error surface may count it, bucket it,
     retry it or reconcile it."""
     from fanops import digest
-    from fanops.post.publish_requeue import (_heal_obsolete_failed_for_daemon, _requeue_rate_limited_for_daemon,
-                                             _requeue_transient_failed_for_daemon)
+    from fanops.post.publish_requeue import _requeue_rate_limited_for_daemon, _requeue_transient_failed_for_daemon
     from fanops.post.run import publish_due
     from fanops.reconcile import reconcile_due
     from fanops.studio.views_common import is_transient_failure
@@ -674,7 +665,6 @@ def test_a_held_post_is_never_read_as_a_failure(tmp_path, monkeypatch, mocker):
     assert posted_library(led, cfg, delivery="failed") == [] and posted_library(led, cfg, delivery="all") == []
     assert inflight_watch(led, cfg, now=NOW) == []
     assert _requeue_transient_failed_for_daemon(cfg) == 0 and _requeue_rate_limited_for_daemon(cfg) == 0
-    assert _heal_obsolete_failed_for_daemon(cfg) == 0
     poll = mocker.patch("requests.get", side_effect=AssertionError("a held post is never polled"))
     reconcile_due(cfg)
     assert poll.call_count == 0

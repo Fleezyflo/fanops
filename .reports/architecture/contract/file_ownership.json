@@ -99,16 +99,6 @@
       "ratchets": {"swallow": "*** NOT IN BASELINE -> 0 allowed. ***", "print": "not scoped"}
     },
 
-    "src/fanops/post/metrics/postiz_read.py": {
-      "owner": "S05",
-      "permitted_region": "`PostizStatusClient` / `PostizMetricsClient` read paths only.",
-      "forbidden_within_the_file": [
-        "*** The 5xx -> RuntimeError path (parked, never guessed `failed`). ***",
-        "*** The 401 -> ZernioAuthError halt. ***"
-      ],
-      "ratchets": {"swallow": "*** NOT IN BASELINE -> 0 allowed. ***", "print": "not scoped"}
-    },
-
     "src/fanops/studio/actions.py": {
       "owner": "*** SPLIT — PARTITIONED BY FUNCTION ***",
       "partition": {

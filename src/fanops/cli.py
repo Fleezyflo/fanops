@@ -1,4 +1,4 @@
-"""CLI. Commands include: status, ingest, advance, respond, track, adjust, gc, digest, run … and the recovery/live verbs (reconcile, resolve, pull, doctor, studio, cutover, hashtags, daemon, autopilot).
+"""CLI. Commands include: status, ingest, advance, respond, track, adjust, gc, digest, run … and the recovery/live verbs (reconcile, resolve, pull, doctor, studio, hashtags, daemon, autopilot).
 advance() lives in pipeline.py; track/adjust close the feedback loop (FIX F04); respond drains
 the agent gates via the responder (FIX F02/F13); gc reclaims disk (FIX F83); run loops
 respond+advance until stable for unattended operation."""
@@ -6,7 +6,7 @@ from __future__ import annotations
 import json, os, subprocess, sys, time
 from fanops.config import Config
 from dotenv import load_dotenv
-from fanops.errors import AuthError, ControlFileError, CutoverError, DownloadError, LockBusyError, RunBusyError, ToolchainMissingError, fail_open
+from fanops.errors import AuthError, ControlFileError, DownloadError, LockBusyError, RunBusyError, ToolchainMissingError, fail_open
 from fanops.escalation import EscalationPosture, decide  # cmd_run loop spine only
 from fanops import cli_run
 from fanops.ledger import Ledger
@@ -108,18 +108,18 @@ def cmd_track(cfg: Config, window: str) -> int:
     # The metrics FETCH (up to ~30s network) runs OUTSIDE the ledger lock; only the apply
     # (record_metrics on the freshly-loaded ledger) runs inside a tight transaction — so a slow
     # fetch never serializes behind the flock, and a concurrent advance can't clobber the result.
-    # Snapshot the published submission_ids FIRST (postiz/zernio read per-post analytics, so the client
-    # must know which ids to fetch).
+    # Snapshot the published submission_ids FIRST (the Zernio sweep matches rows to these posts' ids, so the
+    # client must know which ids to fetch).
     led0 = Ledger.load(cfg)
     # P3: poll PUBLISHED OR ANALYZED posts (an analyzed post stays re-pollable so its metrics_series
     # accumulates later cadence offsets through the year; due_offset returns None once it's complete).
-    # Slice-5: pass the POST OBJECTS so the fetch routes each to its own backend (IG-via-Postiz +
-    # TikTok-via-Zernio in ONE pass); a no-override deployment is byte-identical to the old id-list path.
+    # Slice-5: pass the POST OBJECTS so the fetch routes each to its own backend in ONE pass; a no-override
+    # deployment is byte-identical to the old id-list path.
     pollable_posts = [p for p in led0.posts.values()
                       if p.submission_id and p.state in (PostState.published, PostState.analyzed)]
     try:
         rows = list(_default_list_posts(cfg, posts=pollable_posts)(window))   # network, NO lock held
-    except (RuntimeError, AuthError) as e:               # postiz no-key raises PostizAuthError, not RuntimeError -> skip cleanly (mirror cmd_reconcile)
+    except (RuntimeError, AuthError) as e:               # a missing/rejected key raises AuthError, not RuntimeError -> skip cleanly (mirror cmd_reconcile)
         print(f"track skipped: {e}"); return 0
     with Ledger.transaction(cfg) as led:
         # apply the pre-fetched rows: pull_metrics matches them to still-pollable posts in THIS
@@ -138,10 +138,10 @@ def cmd_track(cfg: Config, window: str) -> int:
 
 def cmd_reconcile(cfg: Config, *, report_terminals: bool = False) -> int:
     # AUDIT H4 + M1: resolve posts stranded in submitting/needs_reconcile against the backend. reconcile_due
-    # reads OUTSIDE the lock against a lock-free snapshot (Postiz in ONE bulk window, Zernio per post), then
+    # reads OUTSIDE the lock against a lock-free snapshot (Zernio per post), then
     # applies the cached observations in ONE tight transaction (a read error is contained per-post — logged,
     # the row untouched, never guessed failed). Needs a key (dryrun has no live status source) — skip cleanly
-    # if absent, like track: the read raises RuntimeError (no live provider) / PostizAuthError (no key) when
+    # if absent, like track: the read raises RuntimeError (no live provider) / ZernioAuthError (no key) when
     # not configured, and a mid-pass fatal AuthError likewise = "can't reconcile, skip".
     if report_terminals:
         # S04 report-only (ships FIRST): preview which posts the (state, age) rule WOULD escalate, WITHOUT
@@ -396,8 +396,7 @@ def _cmd_doctor_fix_routing(cfg: Config) -> int:
     """R2 read-only surveyor: walk accounts.json, list every (handle, platform) routing-drift state
     with a proposed fix the operator can paste. NEVER auto-writes — drift is a sensitive config
     decision (which backend owns this id?), the operator picks. Drift = integrations[p] XOR backends[p].
-    Proposes `postiz` for an IG/YouTube integration (the only realistic provider today) and asks the
-    operator to pick postiz-or-zernio for TikTok. Exit 0 (read-only, never the failure exit)."""
+    Proposes `zernio` (it serves every platform). Exit 0 (read-only, never the failure exit)."""
     from fanops.accounts import load_accounts_safe
     accts, err = load_accounts_safe(cfg)
     if err:
@@ -413,8 +412,7 @@ def _cmd_doctor_fix_routing(cfg: Config) -> int:
                 continue                            # both set (clean) or both unset (legacy) — fine
             drift_count += 1
             if has_integ and not has_backend:
-                proposal = ("postiz" if p.value in ("instagram", "youtube")
-                            else "postiz OR zernio (operator picks)")
+                proposal = "zernio"
                 integ_id = a.integrations.get(p.value)
                 print(f"  DRIFT: {a.handle}/{p.value}: integrations={integ_id!r}, backends=<UNSET>")
                 print(f"     fix: Studio Go-Live tab → map {a.handle}/{p.value} to backend {proposal} "
@@ -487,7 +485,7 @@ def cmd_resolve(cfg: Config, args) -> int:
 
 
 def cmd_canary(cfg: Config, args) -> int:
-    """Isolated canary tooling — never touches advance/crosspost/publish/reconcile/Zernio/Postiz/HTTP."""
+    """Isolated canary tooling — never touches advance/crosspost/publish/reconcile/Zernio/HTTP."""
     from fanops import canary
     from fanops import canary_baseline
     sub = args.canary_cmd
@@ -573,22 +571,9 @@ def cmd_retag_live(cfg: Config, args) -> int:
 # rows were pruned outright (M4). No detector, no healer, no CLI verb.
 
 
-def cmd_cutover(cfg: Config, args) -> int:
-    # The live-cutover validation harness (Phase 1). Lazy-import so the rest of the CLI never pays for
-    # it and there's no import cycle. Each action prints its result as JSON and returns 0; a refusal/
-    # failure raises CutoverError -> main()'s ladder -> one clean line + exit 2. NEVER reached by
-    # run/advance — this is a manual, operator-only go-live probe.
-    from fanops import cutover
-    act = args.cutover_action
-    if act == "auth":    print(json.dumps(cutover.cutover_auth(cfg), indent=2)); return 0
-    if act == "post":    print(json.dumps(cutover.cutover_post(cfg, args.account_id, confirmed=args.confirmed), indent=2)); return 0
-    if act == "metrics": print(json.dumps(cutover.cutover_metrics(cfg, args.submission_id), indent=2)); return 0
-    if act == "lift":    print(json.dumps(cutover.cutover_lift(cfg, args.submission_id), indent=2)); return 0
-    return 2
-
 def cmd_wipe(cfg: Config, args) -> int:
     # ledger-rebuild M4 (MOL-223): read-only preview by default; snapshot-gated execute via sentence-flags
-    # (mirrors cutover's confirm pattern). Routes through ledger_wipe directly — NOT actions_wipe (Studio
+    # (an explicit confirm, like go_live's). Routes through ledger_wipe directly — NOT actions_wipe (Studio
     # semantics stay scoped: keep_history=True only). Lazy-import keeps the hot CLI path light.
     from fanops import ledger_wipe
     include_shipped = args.include_shipped_history
@@ -818,8 +803,8 @@ def cmd_daemon(cfg: Config, args) -> int:
 
 def cmd_up(cfg: Config, args) -> int:
     """`fanops up` — one-step self-healing bring-up (brief docs/design/briefs/16-one-step-bring-up.md).
-    Composes git-freshness (advisory) -> Docker+Postiz (self-healing on-demand script) -> daemon
-    freshness (restart-onto-current-code) -> Studio (report), and prints a 4-line plane status + ONE
+    Composes git-freshness (advisory) -> daemon freshness (restart-onto-current-code) -> Studio
+    (report), and prints a 3-line plane status + ONE
     READY / NOT-READY verdict. Non-zero exit on NOT-READY. Publishes NOTHING (posts stay
     awaiting_approval), never flips FANOPS_LIVE, never mutates the tree. Degrades honestly off-darwin
     (the daemon plane reports a typed skip) — mirrors cmd_daemon's try/except, never a raw traceback."""
@@ -836,10 +821,7 @@ def cmd_up(cfg: Config, args) -> int:
 def cmd_init(cfg: Config, args) -> int:
     """MOL-303: thin setup walk — doctor checklist + golive setters, idempotent/resumable."""
     from fanops.init_flow import run_init
-    res = run_init(cfg, postiz_url=getattr(args, "postiz_url", "") or "",
-                   postiz_key=getattr(args, "postiz_key", "") or "",
-                   go_live=getattr(args, "go_live", False),
-                   validate_learning=getattr(args, "validate_learning", False))
+    res = run_init(cfg, go_live=getattr(args, "go_live", False))
     print(f"fanops init — setup={res['state']} next={res['next']}")
     for s in res["steps"]:
         print(f"  · {s}")
@@ -853,7 +835,7 @@ def cmd_init(cfg: Config, args) -> int:
 def cmd_autopilot(cfg: Config, args) -> int:
     # One command -> autonomous: install the supervising daemon + print a readiness report (doctor).
     # Gates are always answered by the LLM, so there is no AI switch to flip. dryrun by default
-    # (publishes nothing); going live is a separate, deliberate step via Postiz or the manual publish-queue.
+    # (publishes nothing); going live is a separate, deliberate step via Zernio or the manual publish-queue.
     try:
         interval = daemon.parse_interval(args.interval)
         res = autopilot.autopilot(cfg, interval=interval, install_daemon=not args.no_daemon)
@@ -883,7 +865,7 @@ def cmd_autopilot(cfg: Config, args) -> int:
         print("  readiness -> unhealthy (dependency / severity)")
     else:
         print("  readiness -> all checks pass")
-    print("  go-live (separate, when you want posts to ship): self-host Postiz (FANOPS_POSTER=postiz) OR `fanops publish-queue` by hand")
+    print("  go-live (separate, when you want posts to ship): connect Zernio in Studio Go-Live OR `fanops publish-queue` by hand")
     return 0 if report_is_healthy(rep) else 1
 
 
@@ -922,7 +904,7 @@ def main(argv: list[str] | None = None) -> int:
         print(str(e), file=sys.stderr)
         return 1
     except AuthError as e:
-        # Bad/missing poster key (Postiz or Zernio, or a 401) escaping a publish — operator-actionable.
+        # Bad/missing poster key (Zernio, or a 401) escaping a publish — operator-actionable.
         # str(e) carries the backend-specific message. One clean line + exit 2 (config-level, like
         # ControlFileError), not a stack dump (AUDIT H8).
         # In `run` this is already caught by the loop guard; this covers advance/other commands.
@@ -939,12 +921,6 @@ def main(argv: list[str] | None = None) -> int:
         # yt-dlp ran but exited non-zero (dead/geoblocked URL) during `pull` — pre-Source, outside
         # any quarantine. Without this the discarded rc let `pull` print "pulled -> 0 sources" as
         # success; surface the one-line reason (stderr tail) + exit 2, like the toolchain/timeout arms.
-        print(str(e), file=sys.stderr)
-        return 2
-    except CutoverError as e:
-        # An operator refusal/failure in the live-cutover harness (dryrun backend, missing confirm
-        # flag, no key, non-2xx POST, metrics not landed yet). One actionable line + exit 2 — it is
-        # never a pipeline/ledger error, only the manual go-live probe needing a different input.
         print(str(e), file=sys.stderr)
         return 2
     except subprocess.TimeoutExpired as e:
@@ -992,12 +968,6 @@ def _check_preflight(cfg: Config) -> int:
                                                                                     cfg.root / ".env")):
         problems.append(login_problem)
     _raw_poster = (cfg.poster_backend_raw or "").strip().lower()
-    if _raw_poster == "postiz" and (cfg.postiz_url is None or cfg.postiz_api_key is None):
-        miss = " and ".join(n for n, v in (("POSTIZ_URL", cfg.postiz_url),
-                                           ("POSTIZ_API_KEY", cfg.postiz_api_key)) if v is None)
-        problems.append(
-            f"Global poster set to postiz but {miss} not set — connect Postiz in Studio Go-Live "
-            "(POSTIZ_URL + POSTIZ_API_KEY). Publishing would fail.")
     if _raw_poster == "zernio" and cfg.zernio_api_key is None:
         problems.append(
             "Global poster set to zernio but ZERNIO_API_KEY not set — connect Zernio in Studio Go-Live. "

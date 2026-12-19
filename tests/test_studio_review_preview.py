@@ -24,8 +24,8 @@ def _seed_personas(cfg, *, hooks=True, two_clips=False):
     variant_hook, no media_urls, shared base clip). two_clips=True => a 2nd card to test radio-name uniqueness."""
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(json.dumps({"accounts": [
-        {"handle": "markmakmouly", "account_id": "", "platforms": ["instagram"], "status": "active", "access": "postiz", "persona": "craft", "integrations": {"instagram": "ig1"}},
-        {"handle": "perca.late", "account_id": "", "platforms": ["instagram"], "status": "active", "access": "postiz", "persona": "raw", "integrations": {"instagram": "ig2"}}]}))
+        {"handle": "markmakmouly", "account_id": "", "platforms": ["instagram"], "status": "active", "persona": "craft", "integrations": {"instagram": "ig1"}},
+        {"handle": "perca.late", "account_id": "", "platforms": ["instagram"], "status": "active", "persona": "raw", "integrations": {"instagram": "ig2"}}]}))
     cfg.clips.mkdir(parents=True, exist_ok=True)
     base = cfg.clips / "base.mp4"; base.write_bytes(b"\x00\x00\x00\x18ftypmp42BASECLIP")
     va = cfg.clips / "va.mp4"; va.write_bytes(b"\x00\x00\x00\x18ftypmp42VARIANTA")

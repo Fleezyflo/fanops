@@ -8,7 +8,7 @@ import logging
 _log = logging.getLogger("fanops.secret_provider")
 _backend_warned = False   # broken-keyring breadcrumb fires ONCE per process (fail-open house norm)
 _SERVICE = "fanops"
-_SECRET_KEYS = frozenset({"POSTIZ_API_KEY", "ZERNIO_API_KEY", "META_GRAPH_TOKEN", "FANOPS_IG_SCRAPE_PASSWORD"})
+_SECRET_KEYS = frozenset({"ZERNIO_API_KEY", "META_GRAPH_TOKEN", "FANOPS_IG_SCRAPE_PASSWORD"})
 _PER_HANDLE_TOKEN_PREFIX = "META_GRAPH_TOKEN__"
 _PER_USER_SCRAPE_PASSWORD_PREFIX = "FANOPS_IG_SCRAPE_PASSWORD_"
 

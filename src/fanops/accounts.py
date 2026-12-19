@@ -9,7 +9,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Optional, NamedTuple
 from pydantic import BaseModel, Field, field_validator
-from fanops.config import Config, _LIVE_BACKENDS, _BACKEND_PLATFORMS, FRAMING_NAMES, _VALID_BACKENDS
+from fanops.config import Config, _LIVE_BACKENDS, _BACKEND_PLATFORMS, FRAMING_NAMES, _RETIRED_BACKENDS, _VALID_BACKENDS
 from fanops.errors import ControlFileError, reason as _reason
 from fanops.models import Platform, validate_account_handle
 from fanops.bands import PROFILE_NAMES                # the valid per-account clip_profile names (M2 length tier)
@@ -38,18 +38,20 @@ def _normalize_row_backends(row: dict, i: int, skipped: list[str]) -> None:
     """RC-3: accounts.json is operator-hand-editable, so a per-channel backend VALUE arrives at load
     UNVALIDATED — set_backend (the sole normalizer) guards only the Studio/CLI write path. Apply the
     same normalization here (strip+lower) so a case/whitespace variant is REPAIRED, and DROP+FLAG any
-    value still outside _VALID_BACKENDS, so a typo ('postis') can never reach the downstream resolvers
+    value still outside _VALID_BACKENDS, so a typo ('zernoi') can never reach the downstream resolvers
     that each mishandle an unknown differently (get_poster silently builds a DryRunPoster on a LIVE
     system; get_media_uploader silently returns the file:// uploader). A dropped channel then has no
     backend -> effective_provider returns None -> the publish layer SKIPS it (the existing fail-safe),
-    never a silent mis-route; the flag surfaces through validate() -> doctor, like a skipped row."""
+    never a silent mis-route; the flag surfaces through validate() -> doctor, like a skipped row.
+    A RETIRED backend (_RETIRED_BACKENDS) is KEPT verbatim: it is not malformed, it is a channel the
+    operator has not adopted to Zernio yet. resolve_backend routes it nowhere; retired_routes surfaces it."""
     bk = row.get("backends")
     if not isinstance(bk, dict):
         return                                   # a non-dict backends is a row-shape error -> Account(**row) surfaces it
     cleaned: dict = {}
     for plat, val in bk.items():
         norm = val.strip().lower() if isinstance(val, str) else val
-        if norm in _VALID_BACKENDS:
+        if norm in _VALID_BACKENDS or norm in _RETIRED_BACKENDS:
             cleaned[plat] = norm
         else:
             skipped.append(f"row {i}: backend {plat}={val!r} unknown "
@@ -58,7 +60,7 @@ def _normalize_row_backends(row: dict, i: int, skipped: list[str]) -> None:
 
 class Account(BaseModel):
     handle: str
-    account_id: str = ""                   # shared/legacy id (a Postiz integration id, or legacy numeric);
+    account_id: str = ""                   # shared/legacy id (a scheduler integration id, or legacy numeric);
                                            # the FALLBACK when a platform has no per-platform id below
     platforms: list[Platform] = Field(default_factory=list)
     status: AccountStatus = AccountStatus.planned
@@ -95,15 +97,14 @@ class Account(BaseModel):
     hook_angle: Optional[str] = None
     intensity: Optional[str] = None
     # Per-platform poster ids keyed by Platform.value (e.g. {"instagram": "ig_1", "tiktok": "tk_9"}).
-    # A handle's Instagram and TikTok are DIFFERENT Postiz integrations, so each (handle, platform) must
+    # A handle's Instagram and TikTok are DIFFERENT scheduler integrations, so each (handle, platform) must
     # resolve to its OWN id. ADDITIVE: empty on a legacy account, which then resolves via account_id —
     # no migration. A platform absent here falls back to account_id (so a partly-mapped account works).
     integrations: dict[str, str] = Field(default_factory=dict)
     # Per-platform poster BACKEND override keyed by Platform.value (e.g. {"tiktok": "zernio"}). ADDITIVE,
     # empty on every legacy account -> resolve_backend returns None -> the publish loop falls back to the
-    # GLOBAL FANOPS_POSTER (byte-identical to today). An override lets IG publish via Postiz while TikTok
-    # publishes via Zernio in the SAME run. integrations[platform] still holds the id; this names WHICH
-    # backend that id belongs to.
+    # GLOBAL FANOPS_POSTER (byte-identical to today). integrations[platform] still holds the id; this names
+    # WHICH backend that id belongs to. A retired backend loads verbatim and routes nowhere (resolve_backend).
     backends: dict[str, str] = Field(default_factory=dict)
     # Per-account Meta Graph IG Business user id (the audit's per-handle-creds gap): META_IG_USER_ID was a
     # SINGLE GLOBAL credential, so every Graph read (list_user_media / insights / hashtag reads) saw ONE
@@ -111,7 +112,7 @@ class Account(BaseModel):
     # account_id / integrations ids — the IG business id, not a token), so it lives here in accounts.json.
     # ADDITIVE: None on a legacy account -> meta_graph.resolve_meta_creds falls back to the GLOBAL
     # META_IG_USER_ID (byte-identical to a single-account setup). The per-account ACCESS TOKEN is a SECRET
-    # and does NOT live here — it rides a per-handle .env key (dual-written like POSTIZ_API_KEY). set_ig_user_id
+    # and does NOT live here — it rides a per-handle .env key (dual-written like ZERNIO_API_KEY). set_ig_user_id
     # is the strict WRITE boundary.
     ig_user_id: Optional[str] = None
 
@@ -200,11 +201,9 @@ class Accounts:
                 return chosen
         raise KeyError(handle)
 
-    def resolve_backend(self, handle: str, platform: Optional[Platform] = None) -> Optional[str]:
-        """The per-(handle, platform) poster BACKEND override, or None when unset (the publish loop then
-        uses the global FANOPS_POSTER — byte-identical to today). Unknown handle / no override -> None,
-        never raises: a missing override is the NORMAL case, not an error. Mirrors resolve_account_id's
-        per-platform lookup but with no fallback (the fallback is the GLOBAL backend, applied by the caller)."""
+    def _stored_backend(self, handle: str, platform: Optional[Platform]) -> Optional[str]:
+        """The `backends[platform]` value exactly as accounts.json stores it (a retired backend included).
+        Unknown handle / no override / platform None -> None."""
         try:
             handle = validate_account_handle(handle)
         except ValueError:
@@ -214,6 +213,15 @@ class Accounts:
                 return a.backends.get(platform.value) if platform else None
         return None
 
+    def resolve_backend(self, handle: str, platform: Optional[Platform] = None) -> Optional[str]:
+        """The per-(handle, platform) poster BACKEND override, or None when unset (the publish loop then
+        uses the global FANOPS_POSTER — byte-identical to today). Unknown handle / no override -> None,
+        never raises: a missing override is the NORMAL case, not an error. Mirrors resolve_account_id's
+        per-platform lookup but with no fallback (the fallback is the GLOBAL backend, applied by the caller).
+        A retired backend (_RETIRED_BACKENDS) resolves to None too: nothing publishes or reads through it."""
+        stored = self._stored_backend(handle, platform)
+        return None if stored in _RETIRED_BACKENDS else stored
+
     def effective_provider(self, handle: str, platform: Optional[Platform] = None) -> Optional[str]:
         """The provider that publishes THIS (handle, platform) channel — the publish source of truth (M3):
         the explicit per-channel provider in accounts.json (`backends`), else a BACK-COMPAT bridge to the
@@ -221,14 +229,18 @@ class Accounts:
         is no explicit provider AND no LIVE legacy global to bridge from -> the publish layer SKIPS the post
         (never silently global-defaults, never fails). The bridge fires ONLY while FANOPS_POSTER names a live
         backend; a NEW deployment (go_live writes FANOPS_LIVE, not FANOPS_POSTER) has none, so an explicit
-        provider is REQUIRED there. Retires with the legacy var."""
+        provider is REQUIRED there. Retires with the legacy var. A channel routed to a RETIRED backend is
+        None too and never bridges: its stored integration id belongs to that backend, so sending it to the
+        global would mis-target the post (retired_routes surfaces it; Go-Live Adopt re-routes it)."""
+        if self._stored_backend(handle, platform) in _RETIRED_BACKENDS:
+            return None
         explicit = self.resolve_backend(handle, platform)
         if explicit:
             return explicit
         g = self.cfg.poster_backend
         # H2: the legacy bridge is platform-AWARE — only fall back to the global when it actually SERVES
-        # this platform (a provider-less TikTok channel must not bridge to an IG-wired Postiz global). A
-        # platform-less (legacy handle-only) lookup keeps the old behavior — can't check, so bridge if live.
+        # this platform. A platform-less (legacy handle-only) lookup keeps the old behavior — can't check,
+        # so bridge if live.
         if g in _LIVE_BACKENDS and (platform is None or platform.value in _BACKEND_PLATFORMS.get(g, frozenset())):
             return self.cfg.poster_backend                       # legacy bridge: keep the running channels live
         return None
@@ -262,6 +274,15 @@ class Accounts:
         divergence RC-3b was."""
         prov = self.effective_provider(handle, platform)
         return prov if prov and self.cfg.backend_has_creds(prov) else None
+
+    def retired_routes(self) -> list[tuple[str, str]]:
+        """(handle, platform) of every channel whose accounts.json backend names a RETIRED backend, on any
+        account not itself retired (a retired account publishes nothing, so its route strands no post). Such
+        a channel loads, keeps its integration id, and routes nowhere until the operator adopts it to Zernio.
+        NOT a validate() problem: validate() blocks runs, and this must never stop the other channels.
+        Surfaced as a doctor WARN and on the Go-Live tab, each line from retired_route_note."""
+        return [(a.handle, plat) for a in self.accounts if a.status is not AccountStatus.retired
+                for plat, b in a.backends.items() if b in _RETIRED_BACKENDS]
 
     def live_ready_channels(self) -> list[tuple[str, str, str]]:
         """Active (handle, platform, provider) channels that would ACTUALLY publish once the system is live —
@@ -421,7 +442,7 @@ def _accounts_txn(cfg: Config):
 def write_integration(cfg: Config, handle: str, platform: str, integration_id: str | int) -> str:
     """Map ONE (handle, platform) channel to its own poster id: set integrations[platform] = id in
     accounts.json atomically — the per-platform Go-Live mapping that replaces hand-editing JSON, so a
-    handle's Instagram and TikTok point at their DIFFERENT Postiz integrations. Creates the integrations
+    handle's Instagram and TikTok point at their DIFFERENT scheduler integrations. Creates the integrations
     sub-dict if absent; preserves every sibling account, unknown field, and other platform's id. The id
     is coerced to str. Unknown handle -> KeyError (caller -> clean ActionResult); unknown platform ->
     ValueError (defense-in-depth at the boundary: never write a key that can't match a Platform.value)."""
@@ -446,9 +467,18 @@ def write_integration(cfg: Config, handle: str, platform: str, integration_id: s
     return handle
 
 
+RETIRED_ROUTE_FIX = "connect the account in Zernio, then Go-Live → Discover → Adopt"
+
+
+def retired_route_note(handle: str, platform: str) -> str:
+    """The ONE operator line for a channel accounts.json routes to a retired backend (Accounts.retired_routes):
+    the doctor WARN and the Go-Live tab both print it, so the two surfaces cannot word it differently."""
+    return f"{handle}/{platform} routes to Postiz, which is retired: {RETIRED_ROUTE_FIX}"
+
+
 def set_backend(cfg: Config, handle: str, platform: str, backend: str) -> str:
     """Set or CLEAR ONE (handle, platform) channel's poster BACKEND override in accounts.json atomically —
-    the per-account routing knob (e.g. route @tk's tiktok to "zernio" while the global stays "postiz").
+    the per-account routing knob (e.g. route @tk's tiktok to "zernio" while the global stays "dryrun").
     A blank or "default" backend CLEARS the override (-> falls back to the global FANOPS_POSTER). Validates
     at the control-file boundary: platform a known Platform.value (ValueError), backend a known poster
     backend (ValueError) — never write a key/value that won't reload. Scans ALL rows (dup-handle safety,

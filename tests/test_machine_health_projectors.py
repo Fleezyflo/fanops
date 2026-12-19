@@ -27,13 +27,13 @@ from fanops.health_types import HALF_LIVE_CHECK_LABEL, DepHealth, HealthReport, 
 def test_half_live_state_is_the_one_compute(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("FANOPS_LIVE", "1")
-    monkeypatch.setenv("FANOPS_POSTER", "postizz")
+    monkeypatch.setenv("FANOPS_POSTER", "zernoi")
     (tmp_path / "accounts.json").write_text(
         '{"accounts":[{"handle":"@ig","account_id":"1","platforms":["instagram"],"status":"active"}]}'
     )
     cfg = Config(root=tmp_path)
     hl = half_live_state(cfg)
-    assert hl.is_half_live is True and "postizz" in hl.hint
+    assert hl.is_half_live is True and "zernoi" in hl.hint
 
 
 def test_project_half_live_from_report_matches_check():
@@ -58,7 +58,7 @@ def test_project_golive_readiness_is_pure_of_report():
             _check("publish daemon alive + queue draining (heartbeat + past-due backlog)", False, "dead"),
         ],
         notes=["note-a"],
-        deps=[DepHealth("docker", True, "up")],
+        deps=[DepHealth("zernio", True, "up")],
     )
     ready = project_golive_readiness(rep)
     assert ready["checks"] is rep.checks
@@ -135,9 +135,9 @@ def test_project_daemon_slice_from_report():
 
 
 def test_project_deps_from_rows():
-    rows = [{"name": "postiz", "ok": False, "detail": "down", "severity": "fail"}]
+    rows = [{"name": "zernio", "ok": False, "detail": "down", "severity": "fail"}]
     deps = project_deps_from_rows(rows)
-    assert len(deps) == 1 and deps[0].name == "postiz" and deps[0].ok is False
+    assert len(deps) == 1 and deps[0].name == "zernio" and deps[0].ok is False
     assert deps[0].severity is Severity.FAIL
 
 
@@ -145,12 +145,12 @@ def test_project_prometheus_health_gauges():
     rep = HealthReport(
         checks=[],
         notes=[],
-        deps=[DepHealth("docker", True, "up"), DepHealth("postiz", False, "down")],
+        deps=[DepHealth("claude", True, "up"), DepHealth("zernio", False, "down")],
     )
     lines = project_prometheus_health(rep, heartbeat=(3.5, False, 600))
     body = "\n".join(lines)
-    assert 'fanops_dep_up{dep="docker"} 1' in body
-    assert 'fanops_dep_up{dep="postiz"} 0' in body
+    assert 'fanops_dep_up{dep="claude"} 1' in body
+    assert 'fanops_dep_up{dep="zernio"} 0' in body
     assert "fanops_daemon_heartbeat_age_seconds 3.5" in body
     assert "fanops_daemon_heartbeat_stale 0" in body
 
@@ -167,7 +167,7 @@ def test_build_system_strip_half_live_from_live_flag_without_route(tmp_path, mon
     """Strip half_live comes from half_live_state on real cfg (LIVE + nothing routes)."""
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("FANOPS_LIVE", "1")
-    monkeypatch.setenv("FANOPS_POSTER", "postizz")
+    monkeypatch.setenv("FANOPS_POSTER", "zernoi")
     cfg = Config(root=tmp_path)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(
@@ -176,15 +176,14 @@ def test_build_system_strip_half_live_from_live_flag_without_route(tmp_path, mon
     from fanops.studio import views
     strip = views.build_system_strip(cfg)
     assert strip["half_live"] is True
-    assert "postizz" in (strip.get("half_live_hint") or "")
+    assert "zernoi" in (strip.get("half_live_hint") or "")
 
 
-def test_observe_build_health_report_skips_live_postiz_and_daemon_status(tmp_path, monkeypatch):
+def test_observe_build_health_report_skips_live_probes_and_daemon_status(tmp_path, monkeypatch):
     """probe_policy=observe must not HTTP or launchctl — snapshot + local cfg only."""
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("FANOPS_LIVE", "1")
-    monkeypatch.setenv("POSTIZ_URL", "http://127.0.0.1:5000")
-    monkeypatch.setenv("POSTIZ_API_KEY", "pk")
+    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
     cfg = Config(root=tmp_path)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(
@@ -197,9 +196,8 @@ def test_observe_build_health_report_skips_live_postiz_and_daemon_status(tmp_pat
     cfg.deps_health_path.write_text(json.dumps({
         "checked_at": iso_z(datetime.now(timezone.utc)),
         "deps": [
-            {"name": "docker", "ok": True, "detail": "up", "status_code": None},
-            {"name": "postiz", "ok": False, "detail": "down", "status_code": 502},
-            {"name": "zernio", "ok": True, "detail": "skipped", "status_code": None},
+            {"name": "zernio", "ok": False, "detail": "HTTP 502", "status_code": None},
+            {"name": "claude", "ok": True, "detail": "on PATH", "status_code": None},
         ],
     }))
     http = []
@@ -226,7 +224,7 @@ def test_doctor_note_and_strip_render_the_same_sending_backend(tmp_path, monkeyp
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("FANOPS_POSTER", raising=False)
     monkeypatch.setenv("FANOPS_LIVE", "1")
-    monkeypatch.setenv("POSTIZ_URL", "http://127.0.0.1:5000"); monkeypatch.setenv("POSTIZ_API_KEY", "pk")
+    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
 
     def fake_get(*a, **k):
         raise AssertionError("observe/strip must not HTTP")
@@ -236,21 +234,20 @@ def test_doctor_note_and_strip_render_the_same_sending_backend(tmp_path, monkeyp
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(json.dumps({"accounts": [
         {"handle": "@ig", "account_id": "1", "platforms": ["instagram"], "status": "active",
-         "backends": {"instagram": "postiz"}, "integrations": {"instagram": "1"}}]}))
+         "backends": {"instagram": "zernio"}, "integrations": {"instagram": "1"}}]}))
     cfg.control.mkdir(parents=True, exist_ok=True)
     cfg.deps_health_path.write_text(json.dumps({
         "checked_at": iso_z(datetime.now(timezone.utc)),
-        "deps": [{"name": "docker", "ok": True, "detail": "up", "status_code": None},
-                 {"name": "postiz", "ok": False, "detail": "unreachable", "status_code": None},
-                 {"name": "zernio", "ok": True, "detail": "skipped (not configured)", "status_code": None}]}))
+        "deps": [{"name": "zernio", "ok": False, "detail": "unreachable", "status_code": None},
+                 {"name": "claude", "ok": True, "detail": "on PATH", "status_code": None}]}))
     assert cfg.poster_backend == "dryrun"
     note = build_health_report(cfg, probe_policy="observe").as_dict()["notes"][0]
-    assert note == "poster backend: postiz (unreachable) (LIVE)"
+    assert note == "poster backend: zernio (unreachable) (LIVE)"
     strip = views.build_system_strip(cfg)
-    assert strip["mode"] == "postiz (unreachable)"
+    assert strip["mode"] == "zernio (unreachable)"
     app = create_app(cfg); app.config.update(TESTING=True)
     with app.test_request_context():
         html = render_template("_system_strip.html", system_strip=strip)
-    assert "● LIVE" in html and "· postiz (unreachable)" in html
+    assert "● LIVE" in html and "· zernio (unreachable)" in html
     assert "dryrun" not in html.lower()
 

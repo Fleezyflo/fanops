@@ -38,6 +38,7 @@ def _queued(led, cfg, pid="p1", cid="clip_1", when="2999-01-01T00:00:00Z"):
     led.add_clip(Clip(id=cid, parent_id="mom_1", path=str(f), state=ClipState.queued))
     led.add_post(Post(id=pid, parent_id=cid, account="a", account_id="98432",
                       platform=Platform.instagram, caption="ship it", post_type="post",
+                      created_at="2026-06-01T00:00:00Z",          # Zernio refuses to POST without it
                       scheduled_time=when, state=PostState.queued))
     led.save()
 
@@ -80,7 +81,7 @@ def test_publish_post_unknown_is_noop(tmp_path, monkeypatch):
 def test_publish_post_non_queued_is_noop(tmp_path, monkeypatch):
     # LIVE: a non-queued post is a no-op at _publish_one's CLAIM step. (Must be live — on a dryrun
     # system the M2 boundary short-circuits before the claim; this pins the claim guard itself.)
-    monkeypatch.setenv("FANOPS_POSTER", "postiz"); monkeypatch.setenv("POSTIZ_API_KEY", "k"); monkeypatch.setenv("POSTIZ_URL", "https://x")
+    monkeypatch.setenv("FANOPS_POSTER", "zernio"); monkeypatch.setenv("ZERNIO_API_KEY", "k")
     cfg = Config(root=tmp_path); led = Ledger.load(cfg)
     _queued(led, cfg, pid="p1", cid="c1")
     with Ledger.transaction(cfg) as led:
@@ -100,39 +101,31 @@ class _R:
         return self._b
 
 
-def _wire_postiz(mocker, *, on_post=None):
-    def _get(url, **kw):
-        if "integrations" in str(url):
-            return _R(200, [{"id": "98432", "name": "a", "identifier": "instagram-standalone"},
-                            {"id": "98", "name": "a", "identifier": "instagram-standalone"}])
-        return _R(200, {"posts": []})
+def _wire_zernio(mocker, *, on_post=None):
     def _post(url, **kw):
         if on_post is not None:
             return on_post(url, **kw)
-        if "/upload" in str(url):
-            return _R(201, {"id": "img1", "path": "https://uploads.postiz.com/v.mp4"})
-        return _R(201, {"id": "postiz_1"})
-    mocker.patch("requests.get", side_effect=_get)
+        return _R(201, {"_id": "z_1"})
     mocker.patch("requests.post", side_effect=_post)
 
 
 def test_publish_post_propagates_fatal_auth(tmp_path, monkeypatch, mocker):
     # LIVE: a bad key must HALT (raise), not silently mark the post failed — same contract as publish_due.
-    from fanops.errors import PostizAuthError
-    monkeypatch.setenv("FANOPS_POSTER", "postiz"); monkeypatch.setenv("POSTIZ_API_KEY", "k"); monkeypatch.setenv("POSTIZ_URL", "https://x")
+    from fanops.errors import ZernioAuthError
+    monkeypatch.setenv("FANOPS_POSTER", "zernio"); monkeypatch.setenv("ZERNIO_API_KEY", "k")
     cfg = Config(root=tmp_path); led = Ledger.load(cfg)
     _queued(led, cfg, pid="p1", cid="c1")
     with Ledger.transaction(cfg) as lg:
-        lg.posts["p1"].media_urls = ["https://uploads.postiz.com/v.mp4"]
-    _wire_postiz(mocker, on_post=lambda url, **kw: _R(401, {}, text="unauthorized"))
-    with pytest.raises(PostizAuthError):
+        lg.posts["p1"].media_urls = ["https://media.zernio.com/m/v.mp4"]
+    _wire_zernio(mocker, on_post=lambda url, **kw: _R(401, {}, text="unauthorized"))
+    with pytest.raises(ZernioAuthError):
         publish_post(cfg, "p1")
 
 
 def test_empty_integration_id_is_skipped_not_posted(tmp_path, monkeypatch, mocker):
     # CULM-1: a live post whose channel resolves to an EMPTY integration id must NOT be POSTed
-    # (it would ship integration:{id:""} -> a silent dead post). It stays queued + breadcrumbs.
-    monkeypatch.setenv("FANOPS_POSTER", "postiz"); monkeypatch.setenv("POSTIZ_API_KEY", "k"); monkeypatch.setenv("POSTIZ_URL", "https://x")
+    # (it would ship an empty accountId -> a silent dead post). It stays queued + breadcrumbs.
+    monkeypatch.setenv("FANOPS_POSTER", "zernio"); monkeypatch.setenv("ZERNIO_API_KEY", "k")
     cfg = Config(root=tmp_path); led = Ledger.load(cfg)
     _queued(led, cfg, pid="p1", cid="c1", when="2000-01-02T00:00:00Z")
     with Ledger.transaction(cfg) as lg: lg.posts["p1"].account_id = ""           # never-mapped channel reached queued
@@ -166,7 +159,7 @@ def test_variant_render_uploaded_once_across_two_publishes(tmp_path, monkeypatch
     # CULM-2: a per-account render's file must be uploaded at most ONCE (cached on Render.media_url).
     # Leftover dryrun:// is not a permalink.
     from fanops.models import Render
-    monkeypatch.setenv("FANOPS_POSTER", "postiz"); monkeypatch.setenv("POSTIZ_API_KEY", "k"); monkeypatch.setenv("POSTIZ_URL", "https://x")
+    monkeypatch.setenv("FANOPS_POSTER", "zernio"); monkeypatch.setenv("ZERNIO_API_KEY", "k")
     cfg = Config(root=tmp_path); led = Ledger.load(cfg)
     rid = "render_x"; vf = cfg.clips / "v.mp4"; vf.parent.mkdir(parents=True, exist_ok=True); vf.write_bytes(b"V")
     led.add_render(Render(id=rid, clip_id="c1", account="a", surface_key="a|instagram", path=str(vf)))
@@ -174,6 +167,7 @@ def test_variant_render_uploaded_once_across_two_publishes(tmp_path, monkeypatch
     led.add_clip(Clip(id="c1", parent_id="mom_1", path=str(vf), state=ClipState.queued))
     led.add_post(Post(id="p1", parent_id="c1", account="a", account_id="98", platform=Platform.instagram,
                       caption="x", post_type="post", state=PostState.queued, scheduled_time="2000-01-01T00:00:00Z",
+                      created_at="2026-06-01T00:00:00Z",
                       render_id=rid, media_urls=[f"file://{vf}"], public_url="dryrun://p1"))
     led.save()
     class _R:
@@ -181,21 +175,17 @@ def test_variant_render_uploaded_once_across_two_publishes(tmp_path, monkeypatch
             self.status_code = code; self._b = {} if body is None else body; self.text = text
         def json(self): return self._b
     uploads = {"n": 0}
-    def _get(url, **kw):
-        if "integrations" in str(url):
-            return _R(200, [{"id": "98", "name": "a", "identifier": "instagram-standalone"}])
-        return _R(200, {"posts": []})
     def _post(url, **kw):
-        if "/upload" in str(url):
+        if "/media/presign" in str(url):
             uploads["n"] += 1
-            return _R(201, {"id": "img1", "path": "https://uploads.postiz.com/v.mp4"})
-        return _R(201, {"id": "postiz_1"})
-    mocker.patch("requests.get", side_effect=_get)
+            return _R(200, {"uploadUrl": "https://signed.example/u", "publicUrl": "https://media.zernio.com/m/v.mp4"})
+        return _R(201, {"_id": "z_1"})
     mocker.patch("requests.post", side_effect=_post)
+    mocker.patch("requests.put", return_value=_R(200, {}))
     out = publish_post(cfg, "p1")
     assert out != "published"
     assert Ledger.load(cfg).posts["p1"].state is not PostState.published
-    assert Ledger.load(cfg).renders[rid].media_url == "img1|https://uploads.postiz.com/v.mp4"
+    assert Ledger.load(cfg).renders[rid].media_url == "https://media.zernio.com/m/v.mp4"
     with Ledger.transaction(cfg) as lg:
         lg.posts["p1"] = lg.posts["p1"].model_copy(update={"state": PostState.queued, "submission_id": None})
         lg.posts["p1"].media_urls = [f"file://{vf}"]
@@ -211,7 +201,7 @@ def test_real_id_post_is_refused_at_the_claim_never_stranded(tmp_path, monkeypat
     # — the post stranded `submitting`, claimed-but-never-published. This test pins the outcome, not the
     # phrasing: the poster is NEVER called (no double-POST), and the post is left `queued` (not stranded,
     # not published). (Reposting CONTENT freely is `repost_post`, which mints a NEW id — a different path.)
-    monkeypatch.setenv("FANOPS_POSTER", "postiz"); monkeypatch.setenv("POSTIZ_API_KEY", "k"); monkeypatch.setenv("POSTIZ_URL", "https://x")
+    monkeypatch.setenv("FANOPS_POSTER", "zernio"); monkeypatch.setenv("ZERNIO_API_KEY", "k")
     cfg = Config(root=tmp_path); led = Ledger.load(cfg)
     _queued(led, cfg, pid="p1", cid="c1", when="2000-01-01T00:00:00Z")
     with Ledger.transaction(cfg) as lg: lg.posts["p1"].submission_id = "blotato_1"

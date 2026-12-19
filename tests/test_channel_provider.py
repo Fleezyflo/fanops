@@ -16,7 +16,7 @@ from fanops.post.run import publish_due, publish_post
 
 @pytest.fixture(autouse=True)
 def _isolate_env(monkeypatch):
-    for k in ("FANOPS_LIVE", "FANOPS_POSTER", "POSTIZ_API_KEY", "ZERNIO_API_KEY", "BLOTATO_API_KEY"):
+    for k in ("FANOPS_LIVE", "FANOPS_POSTER", "ZERNIO_API_KEY", "BLOTATO_API_KEY"):
         monkeypatch.delenv(k, raising=False)
     yield
 
@@ -42,17 +42,17 @@ def _queued(led, pid, handle, platform, acct_id="x"):
 
 # ---------------------------------------------------------------- effective_provider ----
 def test_effective_provider_explicit_wins(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_POSTER", "postiz")
+    monkeypatch.setenv("FANOPS_POSTER", "zernio")
     _accounts(tmp_path, [{"handle": "@tk", "account_id": "a", "platforms": ["tiktok"],
-                          "status": "active", "backends": {"tiktok": "zernio"}}])
-    assert Accounts.load(Config(root=tmp_path)).effective_provider("tk", Platform.tiktok) == "zernio"
+                          "status": "active", "backends": {"tiktok": "dryrun"}}])
+    assert Accounts.load(Config(root=tmp_path)).effective_provider("tk", Platform.tiktok) == "dryrun"
 
 
 def test_effective_provider_bridges_legacy_global_when_live(tmp_path, monkeypatch):
     # the LIVE deployment: a channel with no explicit provider keeps publishing via the legacy global.
-    monkeypatch.setenv("FANOPS_POSTER", "postiz")
+    monkeypatch.setenv("FANOPS_POSTER", "zernio")
     _accounts(tmp_path, [{"handle": "@ig", "account_id": "ig_1", "platforms": ["instagram"], "status": "active"}])
-    assert Accounts.load(Config(root=tmp_path)).effective_provider("ig", Platform.instagram) == "postiz"
+    assert Accounts.load(Config(root=tmp_path)).effective_provider("ig", Platform.instagram) == "zernio"
 
 
 def test_effective_provider_none_when_global_not_live(tmp_path, monkeypatch):
@@ -62,12 +62,12 @@ def test_effective_provider_none_when_global_not_live(tmp_path, monkeypatch):
 
 
 def test_effective_provider_no_bridge_for_platform_global_does_not_serve(tmp_path, monkeypatch):
-    # H2: the legacy FANOPS_POSTER bridge is platform-AWARE. postiz (this system's IG poster) must NOT
-    # bridge a provider-less TikTok channel -> None (else it publishes to the wrong provider/integration
-    # or burns the post). The TikTok channel must declare its own provider (e.g. zernio) instead.
-    monkeypatch.setenv("FANOPS_POSTER", "postiz")
-    _accounts(tmp_path, [{"handle": "@tk", "account_id": "a", "platforms": ["tiktok"], "status": "active"}])
-    assert Accounts.load(Config(root=tmp_path)).effective_provider("tk", Platform.tiktok) is None
+    # H2: the legacy FANOPS_POSTER bridge is platform-AWARE. zernio (IG, TikTok, YouTube) must NOT
+    # bridge a provider-less Facebook channel -> None (else it publishes to the wrong provider/integration
+    # or burns the post). That channel must declare its own provider instead.
+    monkeypatch.setenv("FANOPS_POSTER", "zernio")
+    _accounts(tmp_path, [{"handle": "@fb", "account_id": "a", "platforms": ["facebook"], "status": "active"}])
+    assert Accounts.load(Config(root=tmp_path)).effective_provider("fb", Platform.facebook) is None
 
 
 def test_effective_provider_bridge_serves_its_own_platform(tmp_path, monkeypatch):
@@ -80,11 +80,11 @@ def test_effective_provider_bridge_serves_its_own_platform(tmp_path, monkeypatch
 
 # ---- C1: is_live_backend keys off PER-CHANNEL readiness, not the retired global poster_backend ----
 def test_is_live_backend_true_when_a_channel_is_ready_without_global_poster(tmp_path, monkeypatch):
-    # go_live writes FANOPS_LIVE (NOT FANOPS_POSTER); a channel routed postiz w/ key is LIVE-READY, so the
+    # go_live writes FANOPS_LIVE (NOT FANOPS_POSTER); a channel routed zernio w/ key is LIVE-READY, so the
     # learn/reconcile gate must be TRUE even though the global poster_backend is dryrun (C1).
-    monkeypatch.setenv("FANOPS_LIVE", "1"); monkeypatch.setenv("POSTIZ_API_KEY", "sk")
+    monkeypatch.setenv("FANOPS_LIVE", "1"); monkeypatch.setenv("ZERNIO_API_KEY", "sk")
     _accounts(tmp_path, [{"handle": "@ig", "platforms": ["instagram"], "status": "active",
-                          "integrations": {"instagram": "ig_1"}, "backends": {"instagram": "postiz"}}])
+                          "integrations": {"instagram": "ig_1"}, "backends": {"instagram": "zernio"}}])
     assert Config(root=tmp_path).is_live_backend is True
 
 
@@ -97,7 +97,7 @@ def test_is_live_backend_false_when_live_but_no_ready_channel(tmp_path, monkeypa
 
 def test_is_live_backend_legacy_global_unchanged(tmp_path, monkeypatch):
     # byte-identical legacy path: a live global poster WITH its key is live, no accounts.json required.
-    monkeypatch.setenv("FANOPS_POSTER", "postiz"); monkeypatch.setenv("POSTIZ_API_KEY", "sk")
+    monkeypatch.setenv("FANOPS_POSTER", "zernio"); monkeypatch.setenv("ZERNIO_API_KEY", "sk")
     assert Config(root=tmp_path).is_live_backend is True
 
 
@@ -177,7 +177,6 @@ def test_metrics_routing_uses_effective_provider_skips_none(tmp_path, monkeypatc
                   caption="c", state=PostState.published, submission_id="s2", public_url="https://instagram.com/p/2")]
     track._default_list_posts(cfg, posts=posts)()
     assert seen and all("/analytics" in u for u in seen)
-    assert all("postiz" not in u for u in seen)
 
 
 def test_reconcile_routing_uses_effective_provider_skips_none(tmp_path, monkeypatch):

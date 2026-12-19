@@ -41,9 +41,9 @@ def _seed_published(cfg, *, pid, clip="clip_1", lift=None, account="a", hook=Non
 
 
 def _validate(cfg):
-    """Auto-cutover stamp: proves the live-metric field shape so learning_validated(cfg) is True."""
-    from fanops import cutover
-    cutover._save_state(cfg, {"metrics_confirmed": True})
+    """The auto-stamp: proves the live-metric field shape so learning_validated(cfg) is True."""
+    from fanops.track import _stamp_metrics_confirmed
+    _stamp_metrics_confirmed(cfg)
 
 
 def _dim_post(led, pid, *, dim, value, reach, state=PostState.analyzed):

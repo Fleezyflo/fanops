@@ -28,7 +28,6 @@
   ],
   "src/fanops/caption_compose.py": [
     "tests/test_caption.py",
-    "tests/test_postiz.py",
     "tests/test_zernio.py",
     "tests/test_dryrun.py",
     "tests/test_studio_views.py",
@@ -81,9 +80,6 @@
   ],
   "src/fanops/controlio.py": [
     "tests/test_controlio.py"
-  ],
-  "src/fanops/cutover_postiz.py": [
-    "tests/test_cutover.py"
   ],
   "src/fanops/daemon.py": [
     "tests/test_daemon_plist.py",
@@ -152,7 +148,7 @@
   ],
   "src/fanops/health_projectors.py": [
     "tests/test_machine_health_projectors.py",
-    "tests/test_postiz_trust_boundary.py"
+    "tests/test_live_route_trust_boundary.py"
   ],
   "src/fanops/health_types.py": [
     "tests/test_health_model.py",
@@ -213,17 +209,9 @@
     "tests/test_metrics.py",
     "tests/test_graph_insights.py"
   ],
-  "src/fanops/post/metrics/postiz_read.py": [
-    "tests/test_metrics.py",
-    "tests/test_postiz.py"
-  ],
   "src/fanops/post/metrics/zernio_read.py": [
     "tests/test_zernio_metrics.py",
     "tests/test_zernio.py"
-  ],
-  "src/fanops/post/postiz.py": [
-    "tests/test_postiz.py",
-    "tests/test_youtube_publish.py"
   ],
   "src/fanops/post/publish_archive.py": [
     "tests/test_post_run.py",

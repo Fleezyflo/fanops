@@ -15,7 +15,7 @@ from fanops.studio import views_golive
 
 # os.environ-leak guard: go_live/go_dryrun DIRECT-write FANOPS_LIVE; restore the baseline so a flip never
 # leaks into a later test (delenv of an already-absent key registers no restoration — pytest-os-environ-leak-guard).
-_KEYS = ("FANOPS_LIVE", "FANOPS_POSTER", "POSTIZ_URL", "POSTIZ_API_KEY", "ZERNIO_API_KEY", "BLOTATO_API_KEY")
+_KEYS = ("FANOPS_LIVE", "FANOPS_POSTER", "ZERNIO_API_KEY", "BLOTATO_API_KEY")
 _BASELINE = {k: os.environ.get(k) for k in _KEYS}
 
 
@@ -63,9 +63,9 @@ def test_ready_channels_excludes_channel_with_no_provider(tmp_path, monkeypatch)
 def test_ready_channels_bridges_legacy_global(tmp_path, monkeypatch):
     # the running deployment: a channel with no explicit provider is ready via the FANOPS_POSTER bridge.
     cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setenv("FANOPS_POSTER", "postiz"); monkeypatch.setenv("POSTIZ_API_KEY", "pk")
+    monkeypatch.setenv("FANOPS_POSTER", "zernio"); monkeypatch.setenv("ZERNIO_API_KEY", "zk")
     _seed(cfg, [{"handle": "@ig", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
-    assert Accounts.load(cfg).live_ready_channels() == [("ig", "instagram", "postiz")]
+    assert Accounts.load(cfg).live_ready_channels() == [("ig", "instagram", "zernio")]
 
 
 def test_ready_channels_excludes_inactive_accounts(tmp_path, monkeypatch):
@@ -109,10 +109,10 @@ def test_go_live_needs_confirm_even_when_ready(tmp_path, monkeypatch):
 
 
 def test_go_live_back_compat_bridge_lets_running_deployment_reflip(tmp_path, monkeypatch):
-    # the live Postiz deployment (FANOPS_POSTER=postiz still in .env) re-flips via the new switch: the IG
-    # channel bridges to postiz, postiz has creds -> ready -> go_live writes FANOPS_LIVE=1.
+    # a running legacy deployment (FANOPS_POSTER=zernio still in .env) re-flips via the new switch: the IG
+    # channel bridges to zernio, zernio has creds -> ready -> go_live writes FANOPS_LIVE=1.
     cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setenv("FANOPS_POSTER", "postiz"); monkeypatch.setenv("POSTIZ_API_KEY", "pk")
+    monkeypatch.setenv("FANOPS_POSTER", "zernio"); monkeypatch.setenv("ZERNIO_API_KEY", "zk")
     _seed(cfg, [{"handle": "@ig", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
     res = golive.go_live(cfg, confirmed=True)
     assert res.ok is True and os.environ["FANOPS_LIVE"] == "1"

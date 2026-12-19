@@ -1,4 +1,4 @@
-"""MOL-355: poll-timer siblings (postiz-reaper, media-sync) share M2-C readiness-alarm coverage."""
+"""MOL-355: poll-timer siblings (the daemon keeper) share M2-C readiness-alarm coverage."""
 from __future__ import annotations
 import plistlib, subprocess
 
@@ -90,45 +90,15 @@ def test_sibling_agents_status_covers_fleet(tmp_path, monkeypatch):
         assert r["poll_interval_s"] == expected[r["label"]]
 
 
-def test_render_postiz_reaper_plist_reaps_on_interval(tmp_path, monkeypatch):
-    from pathlib import Path
-    script = tmp_path / "postiz-ondemand.sh"
-    script.write_text("#!/usr/bin/env bash\n")
-    monkeypatch.setenv("FANOPS_POSTIZ_ONDEMAND", str(script))
-    monkeypatch.setenv("HOME", str(tmp_path))
-    cfg = Config(root=tmp_path)
-
-    pl = plistlib.loads(daemon_siblings.render_postiz_reaper_plist(cfg).encode())
-
-    assert pl["Label"] == "com.fanops.postiz-reaper"
-    assert any(s["label"] == pl["Label"] for s in daemon_siblings.SIBLING_POLL_AGENTS)
-    assert pl["ProgramArguments"] == ["bash", str(script), "reap"]
-    assert pl["StartInterval"] == daemon_siblings.SIBLING_POLL_INTERVAL_S
-    assert "KeepAlive" not in pl
-    assert pl["WorkingDirectory"] == str(cfg.root)
-    assert pl["StandardOutPath"] == str(cfg.reports / "postiz-reaper.out")
-    assert pl["StandardErrorPath"] == str(cfg.reports / "postiz-reaper.err")
-    assert pl["EnvironmentVariables"]["HOME"] == str(Path.home())
-    assert pl["EnvironmentVariables"]["PATH"]
-
-
-def test_poll_timer_rationale_documents_why_not_keepalive():
-    assert "poll-timer" in daemon_siblings.SIBLING_POLL_TIMERS_RATIONALE.lower()
-    assert "postiz-reaper" in daemon_siblings.SIBLING_POLL_TIMERS_RATIONALE
-    assert "media-sync" in daemon_siblings.SIBLING_POLL_TIMERS_RATIONALE
-    assert "cron-style" in daemon_siblings.SIBLING_POLL_TIMERS_RATIONALE
-    assert "300s" in daemon_siblings.SIBLING_POLL_TIMERS_RATIONALE
-
-
 def test_doctor_fails_on_unloaded_sibling_plist_alarm(tmp_path, monkeypatch):
-    label = "com.fanops.postiz-reaper"
+    label = daemon_siblings.KEEPER_LABEL
     _write_sibling_plist(tmp_path, monkeypatch, label)
     cfg = Config(root=tmp_path)
     monkeypatch.setattr(daemon.sys, "platform", "darwin")
     monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl(**{label: (1, ""), "list": (1, "")}))
 
     rep = doctor.doctor_report(cfg)
-    chk = next((c for c in rep["checks"] if "Postiz reaper" in c["label"]), None)
+    chk = next((c for c in rep["checks"] if "daemon keeper" in c["label"]), None)
 
     assert chk is not None and chk["ok"] is False
     assert "NOT loaded" in chk["hint"]
@@ -137,7 +107,7 @@ def test_doctor_fails_on_unloaded_sibling_plist_alarm(tmp_path, monkeypatch):
 def test_studio_daemon_health_surfaces_unloaded_sibling_alarm(tmp_path, monkeypatch):
     from fanops.studio.app import create_app
 
-    label = "com.fanops.media-sync"
+    label = daemon_siblings.KEEPER_LABEL
     _write_sibling_plist(tmp_path, monkeypatch, label)
     cfg = Config(root=tmp_path)
     monkeypatch.setattr(daemon.sys, "platform", "darwin")
@@ -147,6 +117,6 @@ def test_studio_daemon_health_surfaces_unloaded_sibling_alarm(tmp_path, monkeypa
     app = create_app(cfg)
     with app.test_client() as client:
         html = client.get("/home/daemon-health").data.decode()
-    assert "media-sync" in html
+    assert "daemon keeper" in html
     assert "NOT loaded" in html
     assert "poll-timer" in html

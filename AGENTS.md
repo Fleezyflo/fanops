@@ -1,6 +1,6 @@
 # FanOps — agent context
 
-An intelligent clip + cross-post engine for fan accounts: ingest long-form video → pick moments → cut per-account clips → caption → cross-post (Instagram via Postiz, TikTok via Zernio), driven from a local web cockpit.
+An intelligent clip + cross-post engine for fan accounts: ingest long-form video → pick moments → cut per-account clips → caption → cross-post (Instagram, TikTok and YouTube via Zernio), driven from a local web cockpit.
 
 Operator docs live in [README.md](README.md) — install, quickstart, the `fanops` command table, and the docs map. This file is the **execution protocol**: what an agent must obey while changing this repo. It does not restate the README.
 

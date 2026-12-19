@@ -7,8 +7,8 @@ post or break the reconcile handshake.
 ## One publish path, queued-only
 
 - `publish_due` (`run.py::publish_due`, daemon/CLI) and `publish_now` (`studio/actions_publish.py::publish_now`, Studio) both funnel into
-  `_publish_one` (`run.py::_publish_one`) — the SOLE caller of a real network POST (`PostizPoster.publish` /
-  `ZernioPoster.publish`), doing claim→`submitting`→network→finalize. Do not add a second network-POST caller;
+  `_publish_one` (`run.py::_publish_one`) — the SOLE caller of a real network POST (`ZernioPoster.publish`),
+  doing claim→`submitting`→network→finalize. Do not add a second network-POST caller;
   route new publish entry points through `_publish_one`.
 - A post is unpublishable unless `state is queued`, and only `Ledger.approve_post` promotes it there. No approval
   → no POST, even live. (Verdict HOLDS, C6.)
@@ -32,8 +32,6 @@ stored caption. Call sites (symbols, re-find):
 
 | Backend | Vendor field | Source |
 |---|---|---|
-| Postiz (every platform) | `content` / YouTube description | `posted_text_for` |
-| Postiz YouTube | `settings.tags` | the 3 tags in that content (`split_posted_caption`), shaped by `_youtube_tags` |
 | Zernio | `content` / YouTube description | `posted_text_for` |
 | Zernio YouTube | root `tags`; `platformSpecificData.title` | the 3 tags in that content (`split_posted_caption`); the moment's hook (`zernio.py::_youtube_title`) |
 | dryrun | preview `text` | `send_caption` text (YouTube also writes the tag labels; a held post also writes `held`) |
@@ -67,15 +65,11 @@ here in three phases:
   post `submitting`, healed by reconcile/`fanops resolve`).
 - **NETWORK (lock-free, `run.py::_publish_one`):** on a throwaway loaded ledger, `_ensure_media` then
   `poster.publish`. On `submitted`, gate the `submitted→published` promotion on `safe_public_url(public_url)`:
-  https permalink → `published`; leftover `dryrun://` / empty / non-https (the normal Postiz async-permalink
-  case) → `needs_reconcile`, **never** `failed`. A FATAL `AuthError` **re-raises** to halt the run —
+  https permalink → `published`; leftover `dryrun://` / empty / non-https (the normal case: Zernio usually
+  returns no permalink at create) → `needs_reconcile`, **never** `failed`. A FATAL `AuthError` **re-raises** to halt the run —
   never burn the queue. Empty integration id on a live backend un-claims `submitting→queued` (`run.py::_publish_one`).
 - **FINALIZE (tight txn, `run.py::_publish_one`):** merge only the network-determined post fields (+ clip/render media
   cache) into a **freshly loaded** ledger — never persist the stale in-memory snapshot (B4 lost-update).
-
-**Postiz permalink trap:** `_postiz_permalink` (`postiz.py::_postiz_permalink`) ALWAYS returns `None` by design, so a fresh
-Postiz publish CANNOT self-promote to `published` — it parks in `needs_reconcile` and `reconcile.py` back-fills
-the URL on the next pass. See also the traps section below.
 
 ## Zernio idempotency — five things that look wrong and are not (report 11)
 
@@ -106,23 +100,19 @@ tests `tests/test_zernio_idempotency.py`.
   interval. The header closes the *within-attempt* hole; the claim closes the *cross-pass* hole. Both required.
 
 `zernio_outcome.py`'s types are **private to the Zernio backend** — they must never cross the `Poster`
-protocol (`publish(led, post_id) -> Ledger`). `postiz.py` / `dryrun.py` do not import them, by design.
+protocol (`publish(led, post_id) -> Ledger`). `dryrun.py` does not import them, by design.
 
 ## Traps that look like bugs but are by design
 
-- **`_postiz_permalink` (`postiz.py::_postiz_permalink`) ALWAYS returns `None`** — Postiz returns no URL at publish time. So
-  `_publish_one` CANNOT promote `submitted→published` on its own for a fresh Postiz publish; it parks the post in
-  `needs_reconcile` (never `failed`), and `reconcile.py` backfills `public_url` later. This two-phase dependency
-  is intentional — do not "fix" `_postiz_permalink` to fabricate a URL, and do not downgrade a `needs_reconcile`
-  post to `failed`.
-- **`failed`/`queued` with a real sid is still mirrored (`_MIRROR_HELD`, MOL-991).** `_RECONCILABLE` stays
-  pending-only (QUEUE on a pending post is "not yet resolved"). A `failed` row whose Postiz id is now QUEUE
-  must return to `queued` with the sid kept (`skip_resubmit`). Dropping `failed` from observation is how Studio
-  kept showing errors after the vendor recovered. Resting `published` still must not be written `failed`.
-- **`_publish_throttle_last` (`run.py::_publish_throttle_last`) is a module-level dict** — the one piece of true global mutable state,
-  enforcing `postiz_publish_per_min`. In-process ONLY by design; it would need rework only if `fanops` ran as
-  multiple concurrent processes. `reset_publish_throttle` (`run.py::reset_publish_throttle`) is test-only.
-- **Postiz `Refresh channel needed` / `refresh_token` with an empty identifier on a channel that already PUBLISHED is addressing, not expired auth.** Wrong `settings.__type` (FanOps `instagram` vs connected `instagram-standalone`) or an unfetchable media host (`*.ts.net`) makes Postiz take a refresh path. Do not reconnect; fix the payload or host.
+- **A fresh publish usually has no permalink** — Zernio returns a URL at create only when the 2xx body carries
+  one (`zernio.py::ZernioPoster.publish`). So `_publish_one` usually CANNOT promote `submitted→published` on its
+  own; it parks the post in `needs_reconcile` (never `failed`), and `reconcile.py` backfills `public_url` (and the
+  platform's own post id) later. This two-phase dependency is intentional — do not fabricate a URL, and do not
+  downgrade a `needs_reconcile` post to `failed`.
+- **A TikTok `failed` post with a real submission id is still polled** (`reconcile.py::reconcile_posts`).
+  `_RECONCILABLE` stays pending-only. Zernio reporting it `scheduled` returns it to `queued` with the sid kept;
+  `published` promotes it. Dropping `failed` from observation is how Studio kept showing errors after the vendor
+  recovered. Resting `published` still must not be written `failed`.
 
 ## Dryrun/live gates + the false-dead-code source
 
@@ -130,7 +120,7 @@ protocol (`publish(led, post_id) -> Ledger`). `postiz.py` / `dryrun.py` do not i
   (`run.py::_post_provider`); `get_poster` (`post/__init__.py::get_poster`) RAISES rather than build a
   `DryRunPoster` when live (`post/__init__.py::get_poster`). These are NOT in `providers.py`.
 - **`providers.py` is a false dead-code source.** It resolves backends via lazy in-function import lambdas
-  (`providers.py::_postiz_poster`, `providers.py::_zernio_poster`, `providers.py::_dryrun_poster`, and the three uploaders `providers.py::_postiz_uploader`, `providers.py::_zernio_uploader`, `providers.py::_dryrun_uploader`). The
+  (`providers.py::_zernio_poster`, `providers.py::_dryrun_poster`, and the uploaders `providers.py::_zernio_uploader`, `providers.py::_dryrun_uploader`). The
   name-based call graph flags every one "zero callers" — all FALSE POSITIVES. Same for
   `post/compress.persist_post_shrink` (lazy-imported in `studio/actions_publish.py::publish_now`). Never declare a `post/` function
   dead without grepping for its lazy-import site. `DryRunPoster.publish` is effectively unreached post-M1 but is
@@ -138,9 +128,11 @@ protocol (`publish(led, post_id) -> Ledger`). `postiz.py` / `dryrun.py` do not i
 
 ## Credential lanes
 
-Publish, reconcile, track metrics and follower counts use **Postiz / Zernio only** (Zernio for every platform once a
-channel is adopted: `docs/design/zernio-switchover.md`). Meta Graph (`META_GRAPH_TOKEN`) is operator diagnostics
-only: `fanops verify-live` and `fanops map-media` — never reconcile, track, follower counts, or Go-Live.
+Publish, reconcile, track metrics and follower counts use **Zernio only** (`docs/design/zernio-switchover.md`). A
+channel whose accounts.json `backends` still names the retired `postiz` routes nowhere — nothing publishes, polls
+or measures its posts — until it is adopted to Zernio (`accounts.py::Accounts.retired_routes`). Meta Graph (`META_GRAPH_TOKEN`)
+is operator diagnostics only: `fanops verify-live` and `fanops map-media` — never reconcile, track, follower
+counts, or Go-Live.
 
 ## Failure posture
 

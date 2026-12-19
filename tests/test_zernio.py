@@ -2,7 +2,7 @@
 # (mocked requests). REST contract (operator-pasted docs): Authorization: Bearer <sk_…>, base
 # https://zernio.com/api/v1, POST /posts {content, publishNow, platforms:[{platform, accountId}]},
 # GET /accounts -> {accounts:[{_id, platform}]}. The create-post response id key + accounts shape are
-# INTEGRATION CHECKPOINTS (locked by SHAPE here, like the Postiz/Blotato posters); verified live by the
+# INTEGRATION CHECKPOINTS (locked by SHAPE here); verified live by the
 # operator at connect/publish. publishNow:true because FanOps already gated the schedule.
 import json
 from pathlib import Path
@@ -62,6 +62,12 @@ def test_is_live_backend_true_only_with_key(tmp_path, monkeypatch):
 
 def test_zernio_auth_error_is_fatal_autherror():
     assert issubclass(ZernioAuthError, AuthError)
+
+def test_preflight_blocks_zernio_without_creds(tmp_path, monkeypatch):
+    from fanops.cli import _check_preflight
+    monkeypatch.setenv("FANOPS_POSTER", "zernio")
+    monkeypatch.delenv("ZERNIO_API_KEY", raising=False)
+    assert _check_preflight(Config(root=tmp_path)) == 2
 
 
 # ---- payload shape (offline lock) ----
@@ -128,7 +134,7 @@ def test_zernio_content_is_posted_text_for(tmp_path, monkeypatch, mocker):
     assert led.posts["p1"].sent_content == want and led.posts["p1"].caption == "hello there #invented"
 
 
-# ---- publish state machine (mirrors Postiz safety) ----
+# ---- publish state machine ----
 def test_publish_submitted_on_2xx_with_id(tmp_path, monkeypatch, mocker):
     from fanops.caption_compose import posted_text_for
     cfg = _cfg(tmp_path, monkeypatch); led = _led(cfg, _post())

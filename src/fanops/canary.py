@@ -6,7 +6,7 @@ pre-mint; `cancel` retires an awaiting/queued canary Post before any possible ne
 `baseline`/`compare` capture and diff a read-only, NON-DISCLOSIVE multilayer ledger manifest.
 
 INVARIANTS (each has a test): this module NEVER calls advance / crosspost_clips / crosspost_to_account /
-publish_due / publish_post / reconcile_due / Zernio / Postiz / HTTP / an LLM / an agent gate. Every id is
+publish_due / publish_post / reconcile_due / Zernio / HTTP / an LLM / an agent gate. Every id is
 content-addressed (idempotent). Every filesystem path is realpath-contained to the run-owned directory.
 
 ONE VALIDATOR, ONE WINDOW RULE:

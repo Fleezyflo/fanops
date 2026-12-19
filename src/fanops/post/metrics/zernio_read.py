@@ -22,7 +22,7 @@ from fanops.text import safe_public_url
 
 # Zernio/TikTok analytics label (case-insensitive) -> lift_score key. Includes TikTok's own field names
 # (diggCount=likes, playCount=views, collectCount=saves, shareCount, commentCount). `impressions` is
-# DELIBERATELY unmapped (the documented {"impressions":"reach"} mistake that froze Postiz learning — for
+# DELIBERATELY unmapped (the documented {"impressions":"reach"} mistake that once froze learning — for
 # TikTok reach != impressions). Unknown labels are dropped (lift_score whitelists keys anyway).
 _ZERNIO_LABEL_MAP = {
     "likes": "likes", "like": "likes", "likecount": "likes", "like_count": "likes", "diggcount": "likes", "digg_count": "likes",
@@ -46,7 +46,7 @@ def _zernio_num(v) -> Optional[float]:
 
 
 def _map_zernio_analytics(body) -> dict:
-    # INTEGRATION CHECKPOINT: accept a FLAT metric dict, a LABELED array (Postiz-style), or ONE nesting
+    # INTEGRATION CHECKPOINT: accept a FLAT metric dict, a LABELED array, or ONE nesting
     # level under metrics/insights/analytics/stats/data. Map known aliases -> canonical lift keys; drop
     # unknown/uncoercible. Flat mapping wins so a real metric key isn't mistaken for a wrapper.
     if isinstance(body, dict):
@@ -93,10 +93,9 @@ def _zernio_platform_metric_payload(row: dict) -> object | None:
 
 
 def _zernio_raw_labels(body) -> list:
-    # inert diagnostic parity with PostizMetricsClient's _raw_labels: the raw key/label names PRESENT at the
-    # metric level (descend ONE wrapper only when the top dict carries no mapped key). Mirrors Postiz, which
-    # returns EVERY label in the array (mapped or not) — so this returns every key at the resolved level,
-    # never the partial mapped-only-vs-all asymmetry.
+    # inert diagnostic: the raw key/label names PRESENT at the metric level (descend ONE wrapper only when the
+    # top dict carries no mapped key). Every label at the resolved level (mapped or not) — never a partial
+    # mapped-only list — so the doctor's field-shape section (field_shape) sees what Zernio actually sent.
     if isinstance(body, dict):
         if not any(_ZERNIO_LABEL_MAP.get(str(k).strip().lower()) for k in body):
             for wrap in _ZERNIO_WRAPS:
@@ -113,7 +112,8 @@ class ZernioMetricsClient:
     list mode, `source=all`), not a request per post: the per-post reads timed out 300 times a day. Each row is
     matched to a FanOps post by Zernio's own post id (`latePostId`, the post's submission_id) or by the platform's
     post id (`platforms[].platformPostId`, Post.media_id). The second key covers posts Zernio did not publish
-    (external posts: the Instagram reels Postiz published), read once their account is connected in Zernio.
+    (external posts: Instagram reels published before the account moved to Zernio), read once their account is
+    connected in Zernio.
 
     Emits the {postSubmissionId: <the matched key>, metrics, _raw_labels} rows pull_metrics consumes. Only a
     `synced` platform row counts: a pending or unavailable row reads 0 for every metric (v1), and recording it would
@@ -602,7 +602,7 @@ def zernio_list_posts(cfg: Config, *, account_id: str, search: Optional[str] = N
 
 class ZernioStatusClient:
     """Reconcile READ for the Zernio backend. GET /posts/{id} -> a per-post status + TikTok permalink.
-    Unlike Postiz, Zernio HAS a real single-post lookup, so this is a bound single-post get_status (a bound
+    Zernio HAS a real single-post lookup, so this is a bound single-post get_status (a bound
     get_status, no date window). Emits the SAME {status, publicUrl} dict reconcile_posts consumes. 401 ->
     ZernioAuthError (halt); 5xx -> RuntimeError (per-post-isolated by reconcile_posts -> parked, never
     failed). An unrecognized state -> {"status":"scheduled"} (parked, never guessed failed)."""

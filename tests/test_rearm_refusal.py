@@ -15,7 +15,7 @@ from fanops.studio import actions_recover
 
 import pytest
 
-_RATE_LIMIT = "postiz 429 rate limited"
+_RATE_LIMIT = "429 rate limited"
 _OVERSIZE = "zernio upload 413 entity too large"
 _TRANSIENT = "publish failed: NameResolutionError zernio.com"
 

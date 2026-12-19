@@ -1,8 +1,8 @@
 """R3-followup RED — the UI status label must speak the per-channel truth, not the
 legacy FANOPS_POSTER global.
 
-PRD evidence (this session): with FANOPS_LIVE=1, per-channel routing for IG/postiz +
-TikTok/zernio (validated clean by R2), and the LEGACY FANOPS_POSTER=dryrun in .env
+PRD evidence (this session): with FANOPS_LIVE=1, explicit per-channel routing for IG +
+TikTok (validated clean by R2), and the LEGACY FANOPS_POSTER=dryrun in .env
 as the bridge fallback, the Studio status field `backend` read 'dryrun' — printing
 DRYRUN on every panel that gates on `backend != 'dryrun'`. The system was actually
 publishing live; the UI was lying.
@@ -18,15 +18,14 @@ from fanops.studio import views_run
 
 def _seed_live_per_channel(cfg, monkeypatch):
     """Reproduce the session's exact state: FANOPS_LIVE=1 + legacy FANOPS_POSTER=dryrun
-    bridge + a clean per-channel routing (IG/postiz + TikTok/zernio)."""
+    bridge + a clean per-channel routing (IG + TikTok, each routed to zernio)."""
     monkeypatch.setenv("FANOPS_LIVE", "1")
     monkeypatch.setenv("FANOPS_POSTER", "dryrun")      # the legacy bridge that lies
-    monkeypatch.setenv("POSTIZ_API_KEY", "pk")
     monkeypatch.setenv("ZERNIO_API_KEY", "zk")
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(json.dumps({"accounts": [
         {"handle": "@ig", "account_id": "1", "platforms": ["instagram"], "status": "active",
-         "integrations": {"instagram": "ig_1"}, "backends": {"instagram": "postiz"}},
+         "integrations": {"instagram": "ig_1"}, "backends": {"instagram": "zernio"}},
         {"handle": "@tk", "account_id": "2", "platforms": ["tiktok"], "status": "active",
          "integrations": {"tiktok": "tk_1"}, "backends": {"tiktok": "zernio"}},
     ]}))
@@ -43,7 +42,7 @@ def test_pipeline_status_backend_speaks_per_channel_truth_not_dryrun_global(tmp_
         f"pipeline_status['backend'] is LYING: shows {status['backend']!r} on a live "
         f"per-channel deployment. The legacy FANOPS_POSTER fallback bridged through.")
     # The label must name the per-channel providers actually publishing.
-    assert "postiz" in status["backend"] or "zernio" in status["backend"], (
+    assert "zernio" in status["backend"], (
         f"backend label does not name the real providers: {status['backend']!r}")
 
 

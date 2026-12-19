@@ -24,20 +24,18 @@ Learning stays **validation-frozen** behind `learning_validated(cfg)` (`src/fano
 reads `cutover.json metrics_confirmed`) until the live metric field-shape is PROVEN against `track._W`.
 `metrics_confirmed` is now stamped **automatically** — `track.pull_metrics` (`_auto_validate_metrics_shape`)
 sets it the first time a real, **non-degraded** analyzed metric lands from a LIVE backend (dryrun never proves
-it; a degraded row never stamps). There is **no operator step**: the gate opens on real data, not a manual
-`fanops cutover metrics` ritual (that probe still works as an optional early shortcut). It is a correctness
+it; a degraded row never stamps). There is **no operator step**: the gate opens on real data. It is a correctness
 gate (don't learn on an unproven / mis-keyed shape), not an operator gate. **No batch / casting flag unfreezes
 learning** — `FANOPS_ACCOUNT_CASTING` gates organization/casting only, never the learning actuators.
 
 ## Explicit ordering (prerequisites, then build — none of it in this program)
 
-1. **(prereq, automatic)** Land a LIVE Postiz metrics capture on a real instance → the first real, non-degraded
-   poll auto-confirms the `lift_score` field shape → `metrics_confirmed` (no manual step; the cutover probe is
-   an optional early shortcut).
+1. **(prereq, automatic)** Land a LIVE Zernio metrics capture on a real account → the first real, non-degraded
+   poll auto-confirms the `lift_score` field shape → `metrics_confirmed` (no manual step).
 2. **(prereq)** The learning actuators unfreeze (existing machinery; nothing new built).
 3. **(future build)** The per-batch rollup READER: group `Post.metrics[LIFT_SCORE]` by `Post.batch_id`; `None` →
    Ungrouped. Pure read, additive — generalizes `posted_batch_rollup`.
 4. **(future build, optional)** A per-account feedback view in Studio that closes the loop from results → the
    next batch's casting/hook choices.
 
-Until step 1 lands on a real instance, this is correctly OUT OF SCOPE.
+Until step 1 lands on a real account, this is correctly OUT OF SCOPE.

@@ -28,8 +28,7 @@ pytestmark = pytest.mark.integration
 def test_live_published_post_reaches_analyzed(tmp_path, monkeypatch, mocker):
     # LIVE backend so publish_due actually distributes (dryrun is held at the boundary). A stub poster
     # sets submitted + a real permalink; publish_due promotes it to published.
-    monkeypatch.setenv("FANOPS_POSTER", "postiz"); monkeypatch.setenv("POSTIZ_URL", "https://p.example.com")
-    monkeypatch.setenv("POSTIZ_API_KEY", "pk")
+    monkeypatch.setenv("FANOPS_POSTER", "zernio"); monkeypatch.setenv("ZERNIO_API_KEY", "zk")
     cfg = Config(root=tmp_path); led = Ledger.load(cfg)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(json.dumps({"accounts": [

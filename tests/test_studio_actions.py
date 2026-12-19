@@ -311,20 +311,19 @@ def test_publish_now_non_auth_error_yields_ok_false_not_raise(tmp_path, monkeypa
     from fanops.studio.actions_publish import publish_now
     import json
     monkeypatch.setenv("FANOPS_LIVE", "1")
-    monkeypatch.setenv("FANOPS_POSTER", "postiz")
-    monkeypatch.setenv("POSTIZ_API_KEY", "pk")
-    monkeypatch.setenv("POSTIZ_URL", "https://postiz.example.com")
+    monkeypatch.setenv("FANOPS_POSTER", "zernio")
+    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
     cfg = Config(root=tmp_path); _seed(cfg)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(json.dumps({"accounts": [
         {"handle": "a", "account_id": "1", "platforms": ["instagram"], "status": "active",
-         "integrations": {"instagram": "1"}, "backends": {"instagram": "postiz"}}]}))
+         "integrations": {"instagram": "1"}, "backends": {"instagram": "zernio"}}]}))
     led = Ledger.load(cfg)
     cpath = cfg.clips / "clip_1.mp4"; cfg.clips.mkdir(parents=True, exist_ok=True)
     cpath.write_bytes(b"V")
     led.clips["clip_1"] = led.clips["clip_1"].model_copy(update={"path": str(cpath)})
     led.posts["p_edit"] = led.posts["p_edit"].model_copy(
-        update={"media_urls": ["https://uploads.postiz.com/x.mp4"], "post_type": "post"})
+        update={"post_type": "post"})
     led.save()
     from tag_line_fakes import qualify_all
     qualify_all(cfg)                                 # U3: shippable, so the send itself raises (not the hold)
@@ -335,9 +334,9 @@ def test_publish_now_non_auth_error_yields_ok_false_not_raise(tmp_path, monkeypa
         def json(self):
             return self._b
 
-    mocker.patch("fanops.post.postiz.requests.get",
-                 return_value=_R(200, [{"id": "1", "identifier": "instagram-standalone", "name": "ig"}]))
-    mocker.patch("fanops.post.postiz.requests.post", side_effect=RuntimeError("media upload boom"))
+    mocker.patch("fanops.post.zernio.requests.get",
+                 return_value=_R(200, [{"_id": "1", "platform": "instagram", "username": "ig"}]))
+    mocker.patch("fanops.post.zernio.requests.post", side_effect=RuntimeError("media upload boom"))
     res = publish_now(cfg, "p_edit")
     assert res.ok is False                                    # surfaced cleanly, not a raise (500)
     assert Ledger.load(cfg).posts["p_edit"].state is not PostState.published
@@ -665,7 +664,7 @@ def test_recover_posts_retry_requeues_retryable(tmp_path):
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
     _live_lineage(led)
-    led.add_post(_fail_post("ok", "postiz 429", kind=ErrorKind.rate_limit))
+    led.add_post(_fail_post("ok", "zernio 429", kind=ErrorKind.rate_limit))
     led.posts["ok"].submission_id = "old_sub"
     big = _fail_post("big", "zernio 413", kind=ErrorKind.oversize); big.platform = Platform.tiktok; led.add_post(big)
     led.save()
@@ -684,7 +683,7 @@ def test_recover_posts_retry_dedupes_duplicate_ids(tmp_path):
     led = Ledger.load(cfg)
     _live_lineage(led)
     for pid in ("a", "b", "c"):
-        led.add_post(_fail_post(pid, "postiz 429", kind=ErrorKind.rate_limit))
+        led.add_post(_fail_post(pid, "zernio 429", kind=ErrorKind.rate_limit))
     led.save()
     dupes = ["a", "b", "c", "a", "b", "c"]
     res = recover_posts(cfg, dupes, action="retry", reason="studio_retry")
@@ -704,7 +703,7 @@ def test_recover_posts_retry_lands_a_schedule_when_timeless(tmp_path):
     from fanops.timeutil import parse_iso
     cfg = Config(root=tmp_path); led = Ledger.load(cfg)
     _live_lineage(led)
-    p = _fail_post("t", "postiz 429", kind=ErrorKind.rate_limit); p.scheduled_time = None; led.add_post(p)   # a TIMELESS failed post
+    p = _fail_post("t", "zernio 429", kind=ErrorKind.rate_limit); p.scheduled_time = None; led.add_post(p)   # a TIMELESS failed post
     led.save()
     res = recover_posts(cfg, ["t"], action="retry", reason="studio_retry")
     assert res.ok
@@ -733,7 +732,7 @@ def test_recover_posts_bad_payload_strips_post_media_urls(tmp_path):
     _live_lineage(led)
     stale_clip = "https://cdn.example.com/stale-clip.mp4"
     led.clips["clip_1"] = led.clips["clip_1"].model_copy(update={"media_url": stale_clip})
-    p = _fail_post("bad", "postiz 400 bad media url", kind=ErrorKind.bad_payload)
+    p = _fail_post("bad", "zernio 400 bad media url", kind=ErrorKind.bad_payload)
     p.media_urls = ["https://cdn.example.com/stale-post.mp4", "file:///local/clip.mp4"]
     led.add_post(p)
     led.save()
@@ -750,7 +749,7 @@ def test_recover_posts_review_clears_publish_fields(tmp_path):
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
     _live_lineage(led)
-    p = _fail_post("back", "postiz 429", kind=ErrorKind.rate_limit)
+    p = _fail_post("back", "zernio 429", kind=ErrorKind.rate_limit)
     p.public_url = "https://example.com/x"
     p.scheduled_time = _z(NOW + timedelta(hours=1))
     led.add_post(p)

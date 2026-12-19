@@ -8,13 +8,13 @@ from fanops.models import Source, Moment, Clip, Post, Platform, PostState, Sourc
 from fanops.variant_amplify import apply_variant_amplify
 from fanops.variant_learning import _hook_for_post
 from fanops.agentstep import request_path
-from fanops import cutover
+from fanops.track import _stamp_metrics_confirmed
 
 pytestmark = pytest.mark.integration
 
 
 def _validate(cfg):
-    cutover._save_state(cfg, {"metrics_confirmed": True})
+    _stamp_metrics_confirmed(cfg)
 
 
 def _win(pid, hook, lift, *, moment_id="m1", clip_id="c1"):

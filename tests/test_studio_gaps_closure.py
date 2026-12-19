@@ -51,12 +51,12 @@ def test_preview_media_returns_playable_path(tmp_path):
     assert path and Path(path).exists()
 
 def test_retry_rate_limited_failures(tmp_path):
-    # The operator's retry skips the daemon's Postiz-hour cool-off: a 429 taken this second re-queues at once.
+    # The operator's retry skips the daemon's one-hour rate-limit cool-off: a 429 taken this second re-queues at once.
     from datetime import datetime, timezone
     from fanops.timeutil import iso_z
     cfg = Config(root=tmp_path); _accounts(cfg); _seed_awaiting(cfg, hook=None)
     led = Ledger.load(cfg)
-    p = led.posts["p0"].model_copy(update={"state": PostState.failed, "error_reason": "postiz 429",
+    p = led.posts["p0"].model_copy(update={"state": PostState.failed, "error_reason": "zernio 429",
                                            "error_kind": ErrorKind.rate_limit,
                                            "submission_started_at": iso_z(datetime.now(timezone.utc))})
     led.posts["p0"] = p; led.save()
@@ -89,11 +89,11 @@ def test_retry_rate_limit_one_per_account_not_a_blast(tmp_path):
     for i, pid in enumerate(["p0", "p1"]):
         if pid not in led.posts:
             led.add_post(Post(id=pid, parent_id="c0", account="a", account_id="ig1", platform=Platform.instagram,
-                              caption="c", state=PostState.failed, error_reason="postiz 429",
+                              caption="c", state=PostState.failed, error_reason="zernio 429",
                               error_kind=ErrorKind.rate_limit))
         else:
             led.posts[pid] = led.posts[pid].model_copy(
-                update={"state": PostState.failed, "error_reason": "postiz 429",
+                update={"state": PostState.failed, "error_reason": "zernio 429",
                         "error_kind": ErrorKind.rate_limit})
     led.save()
     res = actions_recover.retry_rate_limited_failures(cfg)

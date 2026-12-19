@@ -31,8 +31,8 @@ def ledger_lock_is_free(cfg) -> bool:
         return False
 
 # Vars the repo .env can leak that change publish/auth behavior — neutralized per test so a live .env
-# never poisons a unit test. (POSTIZ_URL/POSTIZ_API_KEY ride along so a leaked URL can't 'configure'
-# a backend the test didn't ask for.)
+# never poisons a unit test. (ZERNIO_API_KEY/ZERNIO_API_URL ride along so a leaked key can't 'connect'
+# a backend the test didn't ask for, nor send its doctor probes to the live API.)
 # FANOPS_HOOK_JUDGE rides along: it DEFAULTS ON (v2), so a dev's repo .env carrying =off would
 # silently flip the critic OFF for every test that doesn't set it explicitly (the inverse of the
 # FANOPS_POSTER leak). Stripping it makes each test see the CODE default; opt-out tests set it via
@@ -52,8 +52,8 @@ def ledger_lock_is_free(cfg) -> bool:
 # registered flag is hermetic on the commit that registers it instead of on the commit where someone
 # notices. `_NON_FLAG_LEAKY` below is the remainder — vars that are not registered boolean flags
 # (credentials, tuning numbers, and the four read directly by config.py with no Settings field).
-_NON_FLAG_LEAKY = ("FANOPS_ROOT", "FANOPS_POSTER", "BLOTATO_API_KEY", "POSTIZ_API_KEY", "POSTIZ_URL", "FANOPS_MEDIA_PUBLIC_BASE",
-              "R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET", "FANOPS_HOOK_JUDGE",
+_NON_FLAG_LEAKY = ("FANOPS_ROOT", "FANOPS_POSTER", "BLOTATO_API_KEY", "ZERNIO_API_KEY", "ZERNIO_API_URL",
+              "FANOPS_HOOK_JUDGE",
               "FANOPS_LLM_MODEL",   # a repo .env model pin must not leak into the dispatch-default/AUTO tests
               "META_GRAPH_TOKEN", "META_IG_USER_ID", "FANOPS_CORPUS_TARGET", "FANOPS_HASHTAG_SCRAPE_TRY_CAP", "FANOPS_HASHTAG_SCRAPE_COTAG_ENQUEUE", "FANOPS_IG_SCRAPE_USER", "FANOPS_IG_SCRAPE_PASSWORD", "META_GRAPH_URL",
               "FANOPS_GC_KEEP_DAYS",   # content-lifecycle Phase 3: a repo .env value must not leak into the gc-window tests
@@ -65,9 +65,6 @@ _NON_FLAG_LEAKY = ("FANOPS_ROOT", "FANOPS_POSTER", "BLOTATO_API_KEY", "POSTIZ_AP
               "FANOPS_CREATIVE_VARIATION",
               # S03 source sharding: a repo .env value must not leak into tests that assume the code default.
               "FANOPS_SOURCE_SHARD_MIN",
-              # bringup: the `fanops up` on-demand-script path override — a repo .env value must not leak
-              # into the bring-up tests that assert the DEFAULT $HOME/postiz-selfhost path when unset.
-              "FANOPS_POSTIZ_ONDEMAND",
               # FANOPS_AUTO_ADOPT is now a registered BoolEnv (Settings) -> auto-scrubbed via BOOL_ENV_FIELDS
               # (DEFAULTS ON; a repo .env =0/=1 must not leak into test_run_loop.py's `run --loop`).
               # MOL-732: the operator tz decides which CALENDAR DAY (and hour) a stamp buckets into —
@@ -128,11 +125,10 @@ def _hermetic_home(tmp_path, monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _no_real_publish_sleep(monkeypatch):
-    """The publish throttle (post/run.py `_publish_throttle_wait`, ~60/postiz_publish_per_min s between posts)
-    and the publish retry-backoff call a REAL time.sleep. Any test that drives the live publish path without
-    stubbing it stalls the whole suite for many seconds (the 48%-stall footgun). Neutralize the WAIT globally
-    here — the throttle LOGIC still runs (per_min unchanged), only the wall-clock sleep is a no-op. A test
-    that wants to assert the wait duration re-patches run._sleep to capture it."""
+    """The publish retry-backoff (post/run.py `_sleep`) calls a REAL time.sleep. Any test that drives the live
+    publish path without stubbing it stalls the whole suite for many seconds (the 48%-stall footgun).
+    Neutralize the WAIT globally here — the retry LOGIC still runs, only the wall-clock sleep is a no-op. A
+    test that wants to assert the wait duration re-patches run._sleep to capture it."""
     monkeypatch.setattr("fanops.post.run._sleep", lambda *_a, **_k: None)
 
 
@@ -210,10 +206,10 @@ def _hermetic_llm(monkeypatch):
 
 # ── VCR: source external API shapes from the REAL call, never a guess ──────────────────────────────
 # pytest-recording/VCR.py records the verbatim request+response of every external HTTP call into a
-# cassette (tests/cassettes/), then replays it. The recorded body IS the contract — Meta/Postiz/Zernio's
+# cassette (tests/cassettes/), then replays it. The recorded body IS the contract — Meta/Zernio's
 # actual shape, not a hand-written classifier. First capture: `pytest --record-mode=once <test>` (hits the
 # live endpoint once). Thereafter tests replay the cassette offline. Secrets NEVER hit disk: the token
-# (access_token query param + Authorization header) and R2 creds are scrubbed to DUMMY before the cassette
+# (access_token query param + Authorization header) is scrubbed to DUMMY before the cassette
 # is written, so cassettes are safe to commit and version alongside the code they pin.
 @pytest.fixture(scope="module")
 def vcr_config():

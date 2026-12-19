@@ -119,7 +119,7 @@ Owned by real mechanisms (see `docs/ENFORCEMENT.md`) — do not restate:
 ### STD-ERR-01 — an operator-facing exception lives in `errors.py` and is caught by name in `cli.py` — **[OWNED]**
 - **Rule:** an exception the **operator** can act on lives in `errors.py`, subclasses `Exception`, and has a matching `except` arm in the `cli.py` dispatch with a deliberate exit code. An exception that is an **internal signal** between two collaborators may live in its module and subclass `RuntimeError` — but must then be caught by its collaborator, never leak to the CLI.
 - **Rationale:** this is the real, observed two-tier taxonomy; naming it stops a third pattern (an operator-facing error with no CLI arm → a raw traceback instead of an exit code).
-- **Evidence:** `errors.py` (11 classes: `ControlFileError`, `LockBusyError`, `AuthError`+`PostizAuthError`/`ZernioAuthError`, `ToolchainMissingError`, `CutoverError`, …), each with a `cli.py` catch arm and a fixed exit code (1 for lock/run-busy, 2 otherwise); internal tier: `llm.py` (5 `RuntimeError` subclasses caught in `responder.py`), `framing_outcomes.ResolverInvariantError`.
+- **Evidence:** `errors.py` (`ControlFileError`, `LockBusyError`, `AuthError`+`ZernioAuthError`, `ToolchainMissingError`, …), each with a `cli.py` catch arm and a fixed exit code (1 for lock/run-busy, 2 otherwise); internal tier: `llm.py` (5 `RuntimeError` subclasses caught in `responder.py`), `framing_outcomes.ResolverInvariantError`.
 
 ---
 

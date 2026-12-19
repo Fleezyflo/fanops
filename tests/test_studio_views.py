@@ -219,16 +219,16 @@ def test_lift_empty_no_analyzed_posts(tmp_path):
     assert "No results yet" in view.variant_empty_reason
     assert view.amplify_present is False   # cfg.variant_amplify default OFF -> section absent
 
-def test_lift_empty_state_names_postiz(tmp_path, monkeypatch):
-    # M2: a Postiz operator must not be told only to set a Blotato key — the empty-state names Postiz too.
-    monkeypatch.setenv("FANOPS_POSTER", "postiz")
+def test_lift_empty_state_names_zernio(tmp_path, monkeypatch):
+    # M2: the empty-state names the scheduler that brings analytics back (Zernio), not some other backend's key.
+    monkeypatch.setenv("FANOPS_POSTER", "zernio")
     cfg = Config(root=tmp_path)
     _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
     led = Ledger.load(cfg); _lineage(led)
     led.add_post(Post(id="p1", parent_id="clip_1", account="a", account_id="1",
                       platform=Platform.instagram, caption="x", state=PostState.queued, public_url="https://www.instagram.com/p/p1/"))
     reason = lift_rows(led, cfg, Accounts.load(cfg)).variant_empty_reason
-    assert "postiz" in reason.lower() and "POSTIZ_API_KEY" in reason   # no key value rendered, just the env var name
+    assert "zernio" in reason.lower() and "ZERNIO_API_KEY" in reason   # no key value rendered, just the env var name
 
 def _lift_post(led, pid, hook, lift, *, degraded=False):
     cid, mid = f"clip_{pid}", f"mom_{pid}"
@@ -456,10 +456,10 @@ def test_lift_compound_row_demotes_delta_vs_best_when_arrow_shows(tmp_path):
 def test_golive_status_reports_learning_validated(tmp_path):
     # M3: the Go-Live read-model exposes whether the loop is unfrozen (cutover.json metrics_confirmed).
     from fanops.studio.views_golive import golive_status
-    from fanops import cutover
+    from fanops.track import _stamp_metrics_confirmed
     cfg = Config(root=tmp_path)
     assert golive_status(cfg).learning_validated is False     # no cutover.json yet
-    cutover._save_state(cfg, {"metrics_confirmed": True})
+    _stamp_metrics_confirmed(cfg)
     assert golive_status(cfg).learning_validated is True
 
 
@@ -807,7 +807,7 @@ def test_home_status_failed_and_live_trackable(tmp_path):
     led.add_post(Post(id="pdry", parent_id="clip_1", account="a", account_id="1", platform=Platform.instagram,
                       caption="dry", state=PostState.queued, public_url="dryrun://pdry"))
     led.add_post(Post(id="pfail", parent_id="clip_1", account="a", account_id="1", platform=Platform.instagram,
-                      caption="fail", state=PostState.failed, error_reason="postiz 429"))
+                      caption="fail", state=PostState.failed, error_reason="zernio 429"))
     led.add_post(Post(id="pinfl", parent_id="clip_1", account="a", account_id="1", platform=Platform.instagram,
                       caption="wait", state=PostState.needs_reconcile, submission_id="cmqzabc"))
     led.save()
@@ -1056,9 +1056,9 @@ def _fail_post(pid, reason, *, kind=None):
 
 
 def test_classify_failure_buckets():
-    assert classify_failure(_fail_post("r1", "postiz 429 too many requests", kind=ErrorKind.rate_limit)) == "rate_limit"
+    assert classify_failure(_fail_post("r1", "zernio 429 too many requests", kind=ErrorKind.rate_limit)) == "rate_limit"
     assert classify_failure(_fail_post("r2", "zernio upload 413 entity too large", kind=ErrorKind.oversize)) == "oversize"
-    assert classify_failure(_fail_post("r3", "postiz 400 bad media url", kind=ErrorKind.bad_payload)) == "bad_payload"
+    assert classify_failure(_fail_post("r3", "zernio 400 bad media url", kind=ErrorKind.bad_payload)) == "bad_payload"
     assert classify_failure(_fail_post("r4", "reconcile poll error: connection refused", kind=ErrorKind.transient)) == "transient"
     assert classify_failure(_fail_post("r5", "publish failed: zernio.com Read timed out (read timeout=30)", kind=ErrorKind.transient)) == "transient"
     assert classify_failure(_fail_post("r6", "something weird")) == "unknown"
@@ -1067,9 +1067,9 @@ def test_classify_failure_buckets():
 def test_failure_rollup_counts_failed_posts(tmp_path):
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
-    led.add_post(_fail_post("f429", "postiz 429", kind=ErrorKind.rate_limit))
+    led.add_post(_fail_post("f429", "zernio 429", kind=ErrorKind.rate_limit))
     led.add_post(_fail_post("f413", "zernio 413", kind=ErrorKind.oversize))
-    led.add_post(_fail_post("f400", "postiz 400", kind=ErrorKind.bad_payload))
+    led.add_post(_fail_post("f400", "zernio 400", kind=ErrorKind.bad_payload))
     led.save()
     roll = failure_rollup(led)
     assert roll["total"] == 3
@@ -1081,7 +1081,7 @@ def test_failure_rollup_counts_failed_posts(tmp_path):
 def test_posted_library_stamps_failure_kind(tmp_path):
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
-    led.add_post(_fail_post("fx", "postiz 429", kind=ErrorKind.rate_limit))
+    led.add_post(_fail_post("fx", "zernio 429", kind=ErrorKind.rate_limit))
     from fanops.studio.views_posted import posted_library
     row = posted_library(led, cfg, delivery="failed")[0]
     assert row.failure_kind == "rate_limit"
@@ -1114,7 +1114,7 @@ def test_operator_error_submitted_awaiting_is_not_published_waiting():
     from fanops.studio.views_posted import operator_error
     parked = ("submitted_awaiting_permalink: backend accepted without a public URL — "
               "reconcile will back-fill")
-    assert operator_error(parked) == "Accepted — waiting for Postiz."
+    assert operator_error(parked) == "Accepted — waiting for its link."
     assert "Published" not in operator_error(parked)
     assert operator_error("published_no_url parked") == "Published — waiting for link."
 
@@ -1122,7 +1122,7 @@ def test_operator_error_submitted_awaiting_is_not_published_waiting():
 def test_posted_library_failure_kind_filter(tmp_path):
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
-    led.add_post(_fail_post("a", "postiz 429", kind=ErrorKind.rate_limit))
+    led.add_post(_fail_post("a", "zernio 429", kind=ErrorKind.rate_limit))
     led.add_post(_fail_post("b", "zernio 413", kind=ErrorKind.oversize))
     from fanops.studio.views_posted import posted_library
     assert len(posted_library(led, cfg, delivery="failed", failure_kind="rate_limit")) == 1
@@ -1136,7 +1136,7 @@ def test_delivery_audit_counts_buckets(tmp_path):
     led.add_post(Post(id="pl", parent_id="c1", account="a", account_id="1", platform=Platform.instagram,
                       caption="live", state=PS.published, public_url="https://instagram.com/x/"))
     led.add_post(Post(id="pf", parent_id="c1", account="a", account_id="1", platform=Platform.instagram,
-                      caption="fail", state=PS.failed, error_reason="postiz 429", error_kind=ErrorKind.rate_limit))
+                      caption="fail", state=PS.failed, error_reason="zernio 429", error_kind=ErrorKind.rate_limit))
     led.add_post(Post(id="pi", parent_id="c1", account="a", account_id="1", platform=Platform.instagram,
                       caption="wait", state=PS.needs_reconcile, submission_id="cmqzabc"))
     aud = delivery_audit(led)
@@ -1145,7 +1145,7 @@ def test_delivery_audit_counts_buckets(tmp_path):
 
 
 def test_auth_failures_are_labeled_and_never_retryable():
-    # The auth kind exists so a dead channel credential (Postiz refreshNeeded) stops masquerading as
+    # The auth kind exists so a dead channel credential (a channel needing a reconnect) stops masquerading as
     # a retryable "unknown": recover_posts consumes _RETRYABLE_FAILURES directly, so this pin is the
     # behavior "retry skips auth-dead posts instead of re-burning them until reconnect".
     from fanops.studio.views_posted import _FAILURE_KINDS, _RETRYABLE_FAILURES, failure_label

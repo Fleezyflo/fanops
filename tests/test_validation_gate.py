@@ -1,12 +1,17 @@
 # tests/test_validation_gate.py — Phase 2: the OFF-until-proven gate. learning_validated(cfg) is
-# True once cutover.json metrics_confirmed is set — manually OR auto-stamped on the first live
+# True once cutover.json metrics_confirmed is set — auto-stamped on the first live
 # shape-proven analyzed metric (track._auto_validate_metrics_shape).
+import json
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Post, PostState, Platform
 from fanops.validation_gate import learning_validated
 from fanops.track import pull_metrics, _shape_proves_learning
-from fanops import cutover
+
+
+def _write_state(cfg, state: dict) -> None:
+    cfg.cutover_path.parent.mkdir(parents=True, exist_ok=True)
+    cfg.cutover_path.write_text(json.dumps(state))
 
 
 def test_unvalidated_without_cutover_file(tmp_path):
@@ -14,12 +19,12 @@ def test_unvalidated_without_cutover_file(tmp_path):
 
 def test_validated_after_metrics_confirmed(tmp_path):
     cfg = Config(root=tmp_path)
-    cutover._save_state(cfg, {"metrics_confirmed": True})
+    _write_state(cfg, {"metrics_confirmed": True})
     assert learning_validated(cfg) is True
 
 def test_unvalidated_when_only_posted_not_metrics(tmp_path):
     cfg = Config(root=tmp_path)
-    cutover._save_state(cfg, {"submission_id": "s1"})    # posted, but metrics not yet confirmed
+    _write_state(cfg, {"submission_id": "s1"})           # a legacy stamp without metrics confirmed
     assert learning_validated(cfg) is False
 
 def test_unvalidated_on_corrupt_cutover(tmp_path):
@@ -29,7 +34,7 @@ def test_unvalidated_on_corrupt_cutover(tmp_path):
     assert learning_validated(cfg) is False
 
 
-def test_degraded_postiz_live_metrics_do_not_auto_validate_learning(tmp_path, monkeypatch):
+def test_degraded_live_metrics_do_not_auto_validate_learning(tmp_path, monkeypatch):
     # Missing saves + lift_degraded is an unproven shape. Live pull_metrics of that row must NOT
     # stamp metrics_confirmed (learning stays frozen until a full primary set lands).
     monkeypatch.setenv("FANOPS_LIVE", "1")
@@ -37,15 +42,15 @@ def test_degraded_postiz_live_metrics_do_not_auto_validate_learning(tmp_path, mo
     led.add_post(Post(id="p1", parent_id="c1", account="a", account_id="1", platform=Platform.instagram,
                       caption="x", state=PostState.published, submission_id="sub1", public_url="https://x"))
     assert learning_validated(cfg) is False
-    postiz = {"shares": 30, "reach": 50000, "likes": 200}   # no saves — degraded Postiz row
-    pull_metrics(led, cfg, list_posts=lambda w: [{"postSubmissionId": "sub1", "metrics": postiz}])
+    row = {"shares": 30, "reach": 50000, "likes": 200}      # no saves — a degraded row
+    pull_metrics(led, cfg, list_posts=lambda w: [{"postSubmissionId": "sub1", "metrics": row}])
     m = led.posts["p1"].metrics
     assert m.get("lift_degraded") is True
     assert _shape_proves_learning(m, platform=Platform.instagram) is False
     assert learning_validated(cfg) is False
 
-def test_shape_proves_learning_degraded_postiz_row_does_not_prove():
-    # Degraded Postiz row (missing saves, lift_degraded) does not prove — not with the default
+def test_shape_proves_learning_degraded_row_does_not_prove():
+    # A degraded row (missing saves, lift_degraded) does not prove — not with the default
     # gate, not with require_ig_retention, not as a platform-less row.
     m = {"lift_score": 1.0, "lift_degraded": True, "lift_missing_keys": ["retention", "saves"],
          "shares": 30, "reach": 50000, "likes": 200}
@@ -61,38 +66,38 @@ def test_shape_proves_learning_rejects_present_but_null_primary():
     assert _shape_proves_learning({"lift_score": 1.0, "saves": None, "shares": 12, "retention": 0.7,
                                    "reach": 1000}) is False
 
-def test_likes_only_postiz_cutover_does_not_unfreeze(tmp_path, monkeypatch):
-    # Likes-only is noise, not a proven shape. cutover_metrics of that row must not stamp
+def test_likes_only_live_metrics_do_not_unfreeze(tmp_path, monkeypatch):
+    # Likes-only is noise, not a proven shape. A live pull of that row must not stamp
     # metrics_confirmed (one freeze flag, still frozen).
-    monkeypatch.setenv("FANOPS_POSTER", "postiz"); monkeypatch.setenv("POSTIZ_URL", "https://x")
-    monkeypatch.setenv("POSTIZ_API_KEY", "pk"); monkeypatch.delenv("BLOTATO_API_KEY", raising=False)
-    cfg = Config(root=tmp_path)
+    monkeypatch.setenv("FANOPS_POSTER", "zernio"); monkeypatch.setenv("ZERNIO_API_KEY", "zk")
+    monkeypatch.delenv("BLOTATO_API_KEY", raising=False)
+    cfg = Config(root=tmp_path); led = Ledger.load(cfg)
+    led.add_post(Post(id="p1", parent_id="c1", account="a", account_id="1", platform=Platform.instagram,
+                      caption="x", state=PostState.published, submission_id="zp1", public_url="https://x"))
     likes_only = {"likes": 5}
     assert _shape_proves_learning({**likes_only, "lift_score": 1.0}) is False
-    rows = [{"postSubmissionId": "pz1", "metrics": likes_only, "_raw_labels": ["Likes"]}]
-    cutover.cutover_metrics(cfg, "pz1", list_posts=lambda w: rows)
+    rows = [{"postSubmissionId": "zp1", "metrics": likes_only, "_raw_labels": ["likes"]}]
+    pull_metrics(led, cfg, list_posts=lambda w: rows)
     assert learning_validated(cfg) is False
 
 
 # ---- Platform-aware learning proof (MOL-16/17/18, capability model) ----
 from fanops.track import _shape_proves_learning as _P, _missing_high_weight, _PLATFORM_METRICS, record_metrics
-from fanops.post.metrics.postiz_read import _POSTIZ_LABEL_MAP
 from fanops.post.metrics.zernio_read import _ZERNIO_LABEL_MAP
 
 def test_capability_map_lockstep_with_read_maps():
-    # MOL-16: capability follows the label maps — Postiz platforms share _POSTIZ_LABEL_MAP values;
-    # TikTok follows _ZERNIO_LABEL_MAP. No hand-added keys (Graph-era retention on IG is gone).
-    postiz_keys = frozenset(_POSTIZ_LABEL_MAP.values())
+    # MOL-16: capability follows the label map — every platform's metrics come from Zernio, so each shares
+    # _ZERNIO_LABEL_MAP's values. No hand-added keys (Graph-era retention on IG is gone).
     zernio_keys = frozenset(_ZERNIO_LABEL_MAP.values())
-    assert _PLATFORM_METRICS[Platform.instagram] == postiz_keys
-    assert _PLATFORM_METRICS[Platform.youtube] == postiz_keys
-    assert _PLATFORM_METRICS[Platform.facebook] == postiz_keys
-    assert _PLATFORM_METRICS[Platform.twitter] == postiz_keys
+    assert _PLATFORM_METRICS[Platform.instagram] == zernio_keys
+    assert _PLATFORM_METRICS[Platform.youtube] == zernio_keys
+    assert _PLATFORM_METRICS[Platform.facebook] == zernio_keys
+    assert _PLATFORM_METRICS[Platform.twitter] == zernio_keys
     assert _PLATFORM_METRICS[Platform.tiktok] == zernio_keys
-    assert "retention" not in postiz_keys
+    assert "retention" not in zernio_keys
 
-def test_ig_postiz_row_not_marked_retention_degraded(tmp_path):
-    # IG published metrics route through Postiz (no retention label) — reach+saves present -> no
+def test_ig_row_not_marked_retention_degraded(tmp_path):
+    # IG published metrics come from Zernio (no retention label) — reach+saves present -> no
     # lift_degraded for retention (same pattern as TikTok).
     cfg = Config(root=tmp_path); led = Ledger.load(cfg)
     led.add_post(Post(id="ig1", parent_id="c", account="i", account_id="1", platform=Platform.instagram,
@@ -134,7 +139,7 @@ def test_tiktok_missing_key_list_excludes_retention_but_keeps_saves(tmp_path):
     assert m["lift_missing_keys"] == ["saves"]                 # saves listed, retention NOT (platform can't emit it)
 
 def test_youtube_treated_like_tiktok_not_held_to_retention():
-    # MOL-16 corollary: youtube publishes via Postiz with retention unavailable — a "not TikTok" check
+    # MOL-16 corollary: youtube is measured via Zernio with retention unavailable — a "not TikTok" check
     # would wrongly require retention here. reach+saves proves; retention is never a youtube gap.
     assert _P({"lift_score": 1.0, "reach": 5000, "saves": 40}, platform=Platform.youtube) is True
     assert _missing_high_weight({"reach": 5000, "saves": 40, "shares": 12}, None, Platform.youtube) == []

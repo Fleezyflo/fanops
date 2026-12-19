@@ -273,7 +273,7 @@ def _due_bucket_health(cfg: Config, *, handle: Optional[str], batch: Optional[st
         if accounts.non_active_row(post.account) is not None:
             continue
         prov = _post_provider(cfg, accounts, post)
-        if prov not in ("postiz", "zernio") or prov in seen:
+        if prov != "zernio" or prov in seen:
             continue
         seen.add(prov)
         if err := _studio_publish_guard(cfg, post):
@@ -283,7 +283,7 @@ def _due_bucket_health(cfg: Config, *, handle: Optional[str], batch: Optional[st
 
 def publish_due_bucket(cfg: Config, *, handle: Optional[str] = None, batch: Optional[str] = None,
                        confirmed: bool = True, now: Optional[datetime] = None) -> ActionResult:
-    """Publish every DUE queued post in scope (Schedule 'Publish all due'). LIVE requires confirm + shows rate."""
+    """Publish every DUE queued post in scope (Schedule 'Publish all due'). LIVE requires confirm."""
     from fanops.errors import AuthError
     from fanops.post.run import publish_due
     from fanops.studio.actions_publish import _studio_publish_guard
@@ -295,9 +295,7 @@ def publish_due_bucket(cfg: Config, *, handle: Optional[str] = None, batch: Opti
     if (err := _studio_publish_guard(cfg)):
         return ActionResult(ok=False, error=err)
     if cfg.is_live and not confirmed:
-        tail = f", est. {plan.est_minutes} min" if plan.est_minutes and plan.postiz_due else ""
-        rate = f"~{plan.rate_per_min}/min Postiz cap" if plan.rate_per_min else "live backends"
-        return ActionResult(ok=False, error=(f"LIVE: Publish all due ships {plan.due} post(s) ({rate}{tail}) — "
+        return ActionResult(ok=False, error=(f"LIVE: Publish all due ships {plan.due} post(s) — "
                             "tick the confirm box, then click again."))
     if (err := _due_bucket_health(cfg, handle=handle, batch=batch, now=tick)):
         return ActionResult(ok=False, error=err)

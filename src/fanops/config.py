@@ -67,15 +67,19 @@ _STAGE = {
 }
 
 # The recognized poster backends. An unknown/typo'd FANOPS_POSTER resolves to dryrun (W4) — see
-# poster_backend. dryrun = posts nothing; postiz = self-hosted (retiring); zernio = hosted (IG, TikTok, YouTube).
-PosterBackend = Literal["dryrun", "postiz", "zernio"]
-_VALID_BACKENDS = frozenset({"dryrun", "postiz", "zernio"})
+# poster_backend. dryrun = posts nothing; zernio = hosted (IG, TikTok, YouTube).
+PosterBackend = Literal["dryrun", "zernio"]
+_VALID_BACKENDS = frozenset({"dryrun", "zernio"})
+# Backends FanOps no longer runs (docs/design/zernio-switchover.md). An accounts.json channel may still name
+# one: it loads, keeps its integration id, and routes nowhere (Accounts.resolve_backend -> None) until the
+# operator adopts it to Zernio. FANOPS_POSTER naming one is just an unknown value (W4).
+_RETIRED_BACKENDS = frozenset({"postiz"})
 # The tier aliases `claude --model` takes; Claude Code resolves each to its current model, so a retired
 # model id is never requested. FANOPS_LLM_MODEL is honoured only when it is one of these or a `claude-` id.
 _CLAUDE_MODEL_TIERS = frozenset({"opus", "sonnet", "haiku"})
 # Live (real-posting) backends: a per-account backend override pointing at one of these is a real
 # "go live for this account" and must be creds-gated + confirmed, like the global go_live (dryrun isn't).
-_LIVE_BACKENDS = frozenset({"postiz", "zernio"})
+_LIVE_BACKENDS = frozenset({"zernio"})
 
 # M2 per-account FRAMING values (Account.framing): the vertical crop bias for the account's render CUT.
 # "top" -> head-safe upper-third crop (reframe_filter top_bias=True), "center" -> default centred crop.
@@ -85,12 +89,10 @@ FRAMING_NAMES = frozenset({"top", "center"})
 
 # Which PLATFORMS each live backend serves in THIS deployment. Used ONLY to bound the legacy
 # FANOPS_POSTER bridge (accounts.effective_provider): a provider-less channel never falls back to a
-# global that doesn't post its platform (H2 — e.g. a TikTok channel must not bridge to the IG-wired
-# Postiz global, which would publish to the wrong provider/integration or burn the post). The explicit
-# per-channel `backends` override ALWAYS wins first, so this only narrows the back-compat fallback
-# (postiz served IG/YouTube; zernio serves all three — docs/design/zernio-switchover.md).
+# global that doesn't post its platform (H2 — it would publish to the wrong provider/integration or burn
+# the post). The explicit per-channel `backends` override ALWAYS wins first, so this only narrows the
+# back-compat fallback (zernio serves all three — docs/design/zernio-switchover.md).
 _BACKEND_PLATFORMS = {
-    "postiz": frozenset({"instagram", "youtube"}),
     "zernio": frozenset({"instagram", "tiktok", "youtube"}),
 }
 
@@ -256,7 +258,7 @@ class Config:
         self.hashtags_path = self.control / "hashtags.json"  # platform cache {tag: {graph_id, play_count?, like_count?, media_count?, measured_at, from}}; absent -> selection ships short
         self.ig_scrape_session_path = self.control / "ig_scrape_session.json"  # instagrapi session for hashtag Layer A; absent -> refresh aborts until scrape-login
         self.account_stats_path = self.control / "account_stats.json"  # U3: throttled IG follower snapshot per handle; absent -> empty
-        self.cutover_path = self.control / "cutover.json"   # live-cutover harness scratch state; NEVER the ledger
+        self.cutover_path = self.control / "cutover.json"   # learning-validation stamp (metrics_confirmed); NEVER the ledger
         self.insights_blocked_path = self.control / "insights_blocked.json"  # Leg 2: the LOUD fail-closed breadcrumb when Graph media-insights is refused for lack of the instagram_manage_insights scope; doctor + Home read it, a clean pull clears it
         self.timing_bias_path = self.control / "timing_bias.json"  # Leg 3 (timing): the reach-winning operator-local publish HOUR prior; absent -> no timing bias (byte-identical). apply_timing_bias writes it, surface_time's caller reads it (window-clamped)
         self.learn_doctor_path = self.control / "learn_doctor.json"   # F2 read-only learning field-shape verdict; M4 gates on it
@@ -326,8 +328,8 @@ class Config:
         """The per-channel publish-mode label (UI-LIE-FIX root). Single source of truth for every
         status display, hx-confirm gate, and friendly error: resolves the actual providers publishing
         across active accounts via Accounts.live_ready_channels (M3), so a live deployment with
-        per-channel routing (IG via postiz + TikTok via zernio + legacy FANOPS_POSTER=dryrun
-        bridge) returns 'postiz, zernio' — not 'dryrun'. Not-live -> 'dryrun'; live + no resolved
+        per-channel routing (every channel via zernio + legacy FANOPS_POSTER=dryrun bridge) returns
+        'zernio' — not 'dryrun'. Not-live -> 'dryrun'; live + no resolved
         channel yet -> 'live'. Accounts read failure -> 'unknown' (never confident 'live').
 
         This is the canonical replacement for `cfg.poster_backend` at any callsite that means
@@ -346,23 +348,20 @@ class Config:
 
     def auth_key_name_for(self, backend: str) -> str:
         """The .env var name for `backend`'s API key — used by the FATAL auth-failure path to tell
-        the operator exactly which key to check. UI-LIE-FIX: callers used to derive this with
-        `cfg.poster_backend == 'postiz'`, which lied on per-channel deployments and only knew about
-        one backend (postiz — zernio didn't exist in the branch). Centralized here so
+        the operator exactly which key to check. UI-LIE-FIX: callers used to derive this from
+        `cfg.poster_backend`, which lied on per-channel deployments. Centralized here so
         adding a backend doesn't require touching every error message."""
-        return {"postiz": "POSTIZ_API_KEY", "zernio": "ZERNIO_API_KEY",
+        return {"zernio": "ZERNIO_API_KEY",
                 }.get((backend or "").lower(), "FANOPS_POSTER")
 
     @staticmethod
     def auth_key_name_from_error(exc: Exception) -> str:
         """The STRUCTURAL truth: the auth-error class itself identifies the backend that failed.
-        PostizAuthError -> POSTIZ_API_KEY, ZernioAuthError -> ZERNIO_API_KEY, etc. This is
+        ZernioAuthError -> ZERNIO_API_KEY, etc. This is
         unambiguous — no per-channel routing lookup, no legacy global, just the exception's class.
         Used by the FATAL-auth handlers in actions.publish_now / run_advance / run_prepare so the
         key name is always right, no matter how the publish was routed."""
-        from fanops.errors import PostizAuthError, ZernioAuthError
-        if isinstance(exc, PostizAuthError):
-            return "POSTIZ_API_KEY"
+        from fanops.errors import ZernioAuthError
         if isinstance(exc, ZernioAuthError):
             return "ZERNIO_API_KEY"
         return "FANOPS_POSTER"
@@ -411,55 +410,8 @@ class Config:
         return bool(accounts.live_ready_channels())
 
     @property
-    def postiz_url(self) -> str | None:
-        # Backend URL ({MAIN_URL}/api self-hosted, https://api.postiz.com hosted). _base appends
-        # /api when the operator pastes MAIN_URL. The free, self-hosted poster backend
-        # (FANOPS_POSTER=postiz) posts to {postiz_url}/public/v1/... .
-        v = os.getenv("POSTIZ_URL")
-        return v.strip() if v and v.strip() else None
-
-    @property
-    def postiz_api_key(self) -> str | None:
-        # Postiz public API key (Settings > Developers > Public API), sent as the Authorization
-        # header. is_live_backend is True for a postiz backend WITH this key (M2): postiz both
-        # PUBLISHES and now feeds the learning loop via its post analytics (PostizMetricsClient).
-        from fanops.secret_provider import resolve_secret
-        v = os.getenv("POSTIZ_API_KEY")
-        env_val = v.strip() if v and v.strip() else None
-        return resolve_secret("POSTIZ_API_KEY", env_val)
-
-    @property
-    def media_public_base(self) -> str | None:
-        # Public HTTPS origin for mirrored clip media (FANOPS_MEDIA_PUBLIC_BASE). Postiz upload-from-url
-        # and Instagram pull-from-URL require a host the backend can reach — localhost / Studio URLs are
-        # SSRF-blocked. When set WITH R2_* creds, postiz_upload_media mirrors bytes to R2 first. Trailing
-        # slash stripped.
-        v = os.getenv("FANOPS_MEDIA_PUBLIC_BASE")
-        return v.strip().rstrip("/") if v and v.strip() else None
-
-    @property
-    def r2_account_id(self) -> str | None:
-        v = os.getenv("R2_ACCOUNT_ID")
-        return v.strip() if v and v.strip() else None
-
-    @property
-    def r2_access_key_id(self) -> str | None:
-        v = os.getenv("R2_ACCESS_KEY_ID")
-        return v.strip() if v and v.strip() else None
-
-    @property
-    def r2_secret_access_key(self) -> str | None:
-        v = os.getenv("R2_SECRET_ACCESS_KEY")
-        return v.strip() if v and v.strip() else None
-
-    @property
-    def r2_bucket(self) -> str | None:
-        v = os.getenv("R2_BUCKET")
-        return v.strip() if v and v.strip() else None
-
-    @property
     def zernio_url(self) -> str | None:
-        # Base URL of the Zernio API. Zernio is HOSTED (not self-hosted like Postiz), so this defaults
+        # Base URL of the Zernio API. Zernio is HOSTED, so this defaults
         # to the public endpoint; ZERNIO_API_URL overrides it (parity with the docs' env var, e.g. a
         # regional host or a test double). The poster trims a trailing slash.
         v = (os.getenv("ZERNIO_API_URL") or "").strip()
@@ -468,9 +420,7 @@ class Config:
     @property
     def zernio_api_key(self) -> str | None:
         # Zernio API key (Settings > API Keys; sk_ + 64 hex), sent as `Authorization: Bearer <key>`.
-        # WRITE-ONLY — never logged/echoed (mirrors postiz_api_key). is_live_backend is True for a zernio
-        # backend WITH this key. Distinct from the POSTIZ key — they coexist (per-account routing
-        # can run IG via Postiz AND TikTok via Zernio at once).
+        # WRITE-ONLY — never logged/echoed. is_live_backend is True for a zernio backend WITH this key.
         from fanops.secret_provider import resolve_secret
         v = os.getenv("ZERNIO_API_KEY")
         env_val = v.strip() if v and v.strip() else None
@@ -479,7 +429,7 @@ class Config:
     @property
     def meta_graph_token(self) -> str | None:
         # Meta Graph API access token (IG Business). WRITE-ONLY — never logged/echoed (mirrors
-        # postiz_api_key); meta_graph sends it as the access_token param. Used by IG insights /
+        # zernio_api_key); meta_graph sends it as the access_token param. Used by IG insights /
         # media verification — NOT by hashtag Layer A refresh anymore (that path is instagrapi;
         # Graph hashtag helpers stay in meta_graph for later).
         from fanops.secret_provider import resolve_secret
@@ -586,9 +536,9 @@ class Config:
         # THE "live backend + key" guard, one home (stage-6 audit): it was duplicated verbatim at
         # three call sites (reconcile + both learning passes); drift in any copy would silently
         # enable/disable a pass. Live = a real poster AND a key to talk to it with — backend-aware
-        # (M2): a postiz deployment is live on POSTIZ_API_KEY, a zernio deployment on
-        # ZERNIO_API_KEY; dryrun (or any unrecognized backend) is never live. NB: this gates the
-        # learn/reconcile passes; the speculative actuators stay frozen by learning_validated until cutover.
+        # (M2): a zernio deployment is live on ZERNIO_API_KEY; dryrun (or any unrecognized backend) is
+        # never live. NB: this gates the learn/reconcile passes; the speculative actuators stay frozen by
+        # learning_validated until the first real metric proves the shape.
         # M2: "live" now flows from the is_live switch (FANOPS_LIVE, or the legacy FANOPS_POSTER derivation)
         # AND a backend has its key. Byte-identical when a live GLOBAL poster is configured (legacy path).
         # C1: go_live writes FANOPS_LIVE but NOT FANOPS_POSTER, so poster_backend is dryrun while channels
@@ -611,9 +561,8 @@ class Config:
     def backend_has_creds(self, backend: str) -> bool:
         # Does THIS backend have the credential to post live? Per-account routing (Zernio slice 2) asks
         # this about a per-post backend that may differ from the global poster_backend, so the live check
-        # is one reusable home keyed by backend name (not just self.poster_backend). postiz->POSTIZ_API_KEY,
-        # zernio->ZERNIO_API_KEY; dryrun/unknown -> never live.
-        if backend == "postiz": return bool(self.postiz_api_key)
+        # is one reusable home keyed by backend name (not just self.poster_backend).
+        # zernio->ZERNIO_API_KEY; dryrun/unknown (a retired backend included) -> never live.
         if backend == "zernio": return bool(self.zernio_api_key)
         return False                                    # dryrun / anything unrecognized
 
@@ -881,7 +830,7 @@ class Config:
         # stays OFF (today's behavior — no variant-driven amplify). Amplify-only: never feeds retire.
         # VALIDATION-FROZEN (Phase 2): this flag = operator INTENT; even ON, apply_variant_amplify stays
         # INERT until `learning_validated` opens — AUTO-stamped by the first real non-degraded live metric
-        # (track._auto_validate_metrics_shape), or the optional early `fanops cutover metrics` probe.
+        # (track._auto_validate_metrics_shape).
         return env_bool(os.getenv("FANOPS_VARIANT_AMPLIFY"), default=False)
 
     @property
@@ -955,8 +904,7 @@ class Config:
         # unset/empty/other -> today's behavior, no transferred prior injected.
         # VALIDATION-FROZEN (Phase 2): transferring a "proven" style measured on an unconfirmed lift
         # propagates noise across surfaces — stays inert until `learning_validated` opens (AUTO-stamped by
-        # the first real non-degraded live metric via track._auto_validate_metrics_shape, or the optional
-        # early `fanops cutover metrics` probe).
+        # the first real non-degraded live metric via track._auto_validate_metrics_shape).
         return env_bool(os.getenv("FANOPS_VARIANT_TRANSFER"), default=False)
 
     @property
@@ -996,7 +944,7 @@ class Config:
         # adjust.amplify path), injecting the winning dim as moment-request guidance. AMPLIFY-ONLY,
         # never retires. This touches the amplify/cascade machinery (audit C1), so it is a KILL SWITCH:
         # DEFAULT OFF. VALIDATION-FROZEN (Phase 2): even ON, apply_p4_dim_bias stays INERT until
-        # `fanops cutover metrics` confirms the live metrics shape (validation_gate.learning_validated).
+        # the first real non-degraded live metric confirms the shape (validation_gate.learning_validated).
         return env_bool(os.getenv("FANOPS_P4_DIM_BIAS"), default=False)
 
     @property
@@ -1171,16 +1119,6 @@ class Config:
         return max(1, mb) * 1024 * 1024
 
     @property
-    def postiz_publish_per_min(self) -> int:
-        # Postiz rate-limits bursts (429). Cap publishes per integration per minute (DEFAULT 4).
-        # 0 disables the throttle (explicit opt-out).
-        try:
-            v = int(os.getenv("FANOPS_POSTIZ_PUBLISH_PER_MIN", "4"))
-        except ValueError:
-            return 4
-        return v if v >= 0 else 4
-
-    @property
     def concurrent_sources(self) -> bool:
         # Parallel per-source pipeline (map-parallel / reduce-serial): with this ON, the lock-free
         # pre-warm pass warms each source's slow subprocess artifacts (whisper / ffmpeg signals /
@@ -1211,18 +1149,6 @@ class Config:
         """The raw FANOPS_POSTER string for diagnostics (half-live hints, go-live scrape) — NOT the
         validated poster_backend (unknown values fall back to dryrun there)."""
         return (os.getenv("FANOPS_POSTER") or "").strip()
-
-    @property
-    def postiz_autostart(self) -> bool:
-        # Auto-start the local Postiz docker-compose stack before publish (postiz_lifecycle). DEFAULT ON;
-        # only explicit off-words disable.
-        return env_bool(os.getenv("FANOPS_POSTIZ_AUTOSTART"), default=True)
-
-    @property
-    def postiz_compose_dir(self) -> str | None:
-        # Where the Postiz docker-compose stack lives (postiz_lifecycle.ensure_up). Blank -> conventional path.
-        v = os.getenv("FANOPS_POSTIZ_COMPOSE_DIR")
-        return v.strip() if v and v.strip() else None
 
     @property
     def whisper_cache_root(self) -> Path:

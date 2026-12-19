@@ -51,7 +51,7 @@ def _is_transient_publish_error(exc: Exception) -> bool:
 
 def _is_fatal_auth_error(exc: Exception) -> bool:
     """Auth/config errors mean EVERY post will fail — halt the run instead of marking one post
-    failed and grinding through the rest. Matched by the TYPE AuthError (base of PostizAuthError +
+    failed and grinding through the rest. Matched by the TYPE AuthError (base of
     ZernioAuthError), NOT by a substring in the message (AUDIT H8): the old `"401" in msg or
     "API_KEY" in msg` both UNDER-fired (a reworded auth error slipped past and burned the
     whole queue — the F52 regression) and OVER-fired (a 5xx whose body contained "401" wrongly

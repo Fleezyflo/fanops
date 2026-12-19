@@ -466,18 +466,18 @@ class Post(BaseModel):
                                                 # source, without an explicit operator identity decision. None on old
                                                 # ledgers and on every non-duplicate path.
     public_url: Optional[str] = None
-    media_id: Optional[str] = None              # Leg 2 (Insight): the Instagram Graph media id of THIS live post,
-                                                # stamped at Postiz promotion from releaseId (IG). The identity the
-                                                # sole-source Graph insights read keys on. None until promoted / for
-                                                # non-IG posts (back-compat: old ledgers load fine).
-    post_type: Optional[str] = None             # Declared INPUT at mint; service vocabulary post|story (mirrors vendor
-                                                # post_type / _POSTIZ_POST_TYPES). None = undeclared / non-IG (TikTok:
-                                                # Zernio createPost has no post-type enum).
+    media_id: Optional[str] = None              # Leg 2 (Insight): the platform's own id of THIS live post (the
+                                                # Instagram media id, the YouTube video id), stamped at publish or
+                                                # reconcile promotion from the status body. The identity the Graph
+                                                # insights read and the Zernio stats sweep key on. None until
+                                                # promoted / for TikTok (back-compat: old ledgers load fine).
+    post_type: Optional[str] = None             # Declared INPUT at mint; service vocabulary post|story. None =
+                                                # undeclared / non-IG (TikTok: Zernio createPost has no post-type enum).
     error_reason: Optional[str] = None          # Display-only prose. NOTHING classifies from this field (MOL-781).
     error_kind: Optional[ErrorKind] = None      # MOL-781: typed failure kind; written with failed/error via set_post_state
     daemon_transient_retry: int = 0             # MOL-812: daemon re-queue cycles consumed for failed-transient (no submission_id).
                                                 # Cap is post/run._DAEMON_TRANSIENT_MAX — never copied into error_reason.
-    ig_confirm_failopen_count: int = 0          # consecutive IG confirm transport fail-opens at reconcile; escalate to Postiz-rest after cap.
+    ig_confirm_failopen_count: int = 0          # legacy IG-confirm fail-open counter; kept so old rows load. Promotion resets it.
     metrics: dict = Field(default_factory=dict)
     # P3 append-only metrics time-series: one sparse row per captured cadence offset, each a superset of
     # a `metrics` snapshot + {"offset","captured_at"} provenance. `metrics` above stays EXACTLY the LATEST
@@ -521,8 +521,10 @@ class Post(BaseModel):
                                         # only), so its stamp keeps pointing at its true attempt. None on old
                                         # ledgers and on every post that was never claimed.
     edited_at: Optional[str] = None  # ISO-8601 UTC; set on operator caption/hook edits
-    postiz_state: Optional[str] = None  # MOL-784: the per-post mirror of the backend row's RAW `state` string, kept
-                                    # VERBATIM in Postiz's own vocabulary as LAST OBSERVED — "PUBLISHED", "QUEUE",
+    postiz_state: Optional[str] = None  # MOL-784: PERSISTED ONLY. Nothing writes it since Postiz was retired
+                                    # (docs/design/zernio-switchover.md); kept so every ledger row loads and
+                                    # round-trips unchanged. It was the per-post mirror of the backend row's RAW
+                                    # `state` string, kept VERBATIM in Postiz's own vocabulary as LAST OBSERVED — "PUBLISHED", "QUEUE",
                                     # "ERROR", whatever the row carries — deliberately never re-mapped onto
                                     # PostState (a mirror that translates is a second, disagreeing source of
                                     # truth). Deliberately NOT parked in `error_reason`: that field is

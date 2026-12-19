@@ -21,7 +21,7 @@ from fanops.config import (
 
 _log = logging.getLogger("fanops.settings")
 
-PosterBackend = Literal["dryrun", "postiz", "zernio"]
+PosterBackend = Literal["dryrun", "zernio"]
 _STRIP_STR_FIELDS = (
     "FANOPS_POSTER", "FANOPS_LIVE", "FANOPS_LLM_MODEL", "FANOPS_ARTIST_NAME",
     "FANOPS_CLIP_PROFILE", "FANOPS_WHISPER_MODEL", "FANOPS_ASR_MODEL", "FANOPS_ASR_LANGUAGE",
@@ -145,13 +145,6 @@ class Settings(BaseSettings):
 
     FANOPS_POSTER: str = ""
     FANOPS_LIVE: LiveSwitch = ""
-    POSTIZ_URL: StudioOpt = None
-    POSTIZ_API_KEY: StudioOpt = None
-    FANOPS_MEDIA_PUBLIC_BASE: str | None = None
-    R2_ACCOUNT_ID: str | None = None
-    R2_ACCESS_KEY_ID: str | None = None
-    R2_SECRET_ACCESS_KEY: str | None = None
-    R2_BUCKET: str | None = None
     ZERNIO_API_URL: str = ""
     ZERNIO_API_KEY: StudioOpt = None
     META_GRAPH_TOKEN: Annotated[str | None, EnvVar(studio=True, dynamic=True)] = None
@@ -214,22 +207,16 @@ class Settings(BaseSettings):
     FANOPS_MAX_POSTS_PER_ACCOUNT_PER_DAY: int = 2
     FANOPS_PUBLISH_LEAD_MINUTES: int = 0
     FANOPS_ZERNIO_MAX_UPLOAD_MB: int = 4
-    FANOPS_POSTIZ_PUBLISH_PER_MIN: int = 4
     FANOPS_CONCURRENT_SOURCES: BoolEnv = ""
     FANOPS_CONCURRENT_WORKERS: int = 4
-    FANOPS_POSTIZ_AUTOSTART: BoolEnv = ""
-    FANOPS_POSTIZ_COMPOSE_DIR: str | None = None
     FANOPS_AUTO_ADOPT: BoolEnv = ""
     XDG_CACHE_HOME: str | None = None
     FANOPS_ROOT: BootstrapOpt = None
-    FANOPS_POSTIZ_ONDEMAND: BootstrapOpt = None
     FANOPS_STUDIO_GENERATION: ProcessOpt = None
 
-    @field_validator("POSTIZ_URL", "POSTIZ_API_KEY", "FANOPS_MEDIA_PUBLIC_BASE",
-                     "R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET",
-                     "ZERNIO_API_KEY", "META_GRAPH_TOKEN", "META_IG_USER_ID", "YOUTUBE_API_KEY",
-                     "FANOPS_IG_SCRAPE_USER", "FANOPS_IG_SCRAPE_PASSWORD", "FANOPS_POSTIZ_COMPOSE_DIR",
-                     "XDG_CACHE_HOME", "FANOPS_ROOT", "FANOPS_POSTIZ_ONDEMAND", "FANOPS_STUDIO_GENERATION",
+    @field_validator("ZERNIO_API_KEY", "META_GRAPH_TOKEN", "META_IG_USER_ID", "YOUTUBE_API_KEY",
+                     "FANOPS_IG_SCRAPE_USER", "FANOPS_IG_SCRAPE_PASSWORD",
+                     "XDG_CACHE_HOME", "FANOPS_ROOT", "FANOPS_STUDIO_GENERATION",
                      mode="before")
     @classmethod
     def _opt_str(cls, v): return _strip_opt(v)
@@ -296,10 +283,6 @@ class Settings(BaseSettings):
     @classmethod
     def _zernio_mb(cls, v): return _parse_int_failopen(v, 4)
 
-    @field_validator("FANOPS_POSTIZ_PUBLISH_PER_MIN", mode="before")
-    @classmethod
-    def _postiz_pm(cls, v): return _parse_int(v, 4)
-
     @field_validator("FANOPS_VARIANT_MIN_GAP", mode="before")
     @classmethod
     def _vmin_gap(cls, v): return _parse_float(v, 10.0)
@@ -347,10 +330,6 @@ class Settings(BaseSettings):
     @field_validator("FANOPS_UPLOAD_MAX_MB", "FANOPS_ZERNIO_MAX_UPLOAD_MB", mode="after")
     @classmethod
     def _mb_clamp(cls, v): return max(1, v)
-
-    @field_validator("FANOPS_POSTIZ_PUBLISH_PER_MIN", mode="after")
-    @classmethod
-    def _postiz_throttle(cls, v): return v if v >= 0 else 4
 
     @field_validator(*_STRIP_STR_FIELDS, mode="before")
     @classmethod
@@ -441,7 +420,7 @@ def _is_resolved_secret_key(key: str) -> bool:
             or key.startswith("FANOPS_IG_SCRAPE_PASSWORD_"))
 
 
-_BASE_SECRET_KEYS = frozenset({"POSTIZ_API_KEY", "ZERNIO_API_KEY", "META_GRAPH_TOKEN", "FANOPS_IG_SCRAPE_PASSWORD"})
+_BASE_SECRET_KEYS = frozenset({"ZERNIO_API_KEY", "META_GRAPH_TOKEN", "FANOPS_IG_SCRAPE_PASSWORD"})
 
 
 def _enriched_env(raw: dict[str, str]) -> dict[str, str]:

@@ -1,5 +1,5 @@
 # tests/test_studio_schedule_cockpit.py — checkpoint 3: the Schedule tab is the APPROVED-posts bucket
-# cockpit. It shows which Postiz integration each approved post will hit, and offers reschedule,
+# cockpit. It shows which scheduler integration each approved post will hit, and offers reschedule,
 # publish-now, send-back-to-review, and a routine re-spread of the whole bucket.
 import pytest
 pytest.importorskip("flask")
@@ -113,35 +113,13 @@ def test_due_publish_plan_ignores_planned_account(tmp_path):
     raw["accounts"][0]["status"] = "planned"
     cfg.accounts_path.write_text(json.dumps(raw))
     plan = views_schedule.due_publish_plan(cfg, now=_NOW)
-    assert plan.due == 0 and plan.postiz_due == 0
-
-
-def test_due_publish_plan_estimates_postiz_rate(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_LIVE", "1")
-    monkeypatch.setenv("FANOPS_POSTER", "postiz")
-    cfg = Config(root=tmp_path)
-    cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(json.dumps({"accounts": [
-        {"handle": "@a", "account_id": "ig1", "platforms": ["instagram"], "status": "active",
-         "integrations": {"instagram": "ig1"}, "provider": "postiz"}]}))
-    past = _z(_NOW - timedelta(hours=1))
-    _seed(cfg, pid="p0", when=past)
-    with Ledger.transaction(cfg) as led:
-        for i in range(1, 8):
-            led.add_post(Post(id=f"p{i}", parent_id="clip_1", account="a", account_id="ig_integ_1",
-                              platform=Platform.instagram, caption="fire", state=PostState.queued,
-                              scheduled_time=past, public_url="https://www.instagram.com/p/clip_1/"))
-    qualify_all(cfg, now=_NOW)                     # U3: a post held for tags is not due work; these send
-    plan = views_schedule.due_publish_plan(cfg, now=_NOW)
-    assert plan.due == 8 and plan.postiz_due == 8
-    assert plan.rate_per_min == cfg.postiz_publish_per_min
-    assert plan.est_minutes == 2  # 8 posts @ 4/min
+    assert plan.due == 0
 
 
 def test_publish_due_bucket_live_requires_confirm(tmp_path, monkeypatch):
     monkeypatch.setenv("FANOPS_LIVE", "1")
-    monkeypatch.setenv("FANOPS_POSTER", "postiz")
-    monkeypatch.setenv("POSTIZ_API_KEY", "sk_test")
+    monkeypatch.setenv("FANOPS_POSTER", "zernio")
+    monkeypatch.setenv("ZERNIO_API_KEY", "sk_test")
     cfg = Config(root=tmp_path)
     past = _z(_NOW - timedelta(hours=1))
     _seed(cfg, pid="p1", when=past)
@@ -160,18 +138,17 @@ class _Probe:
         return self._b
 
 
-def test_publish_due_bucket_blocks_when_postiz_unhealthy(tmp_path, monkeypatch, mocker):
+def test_publish_due_bucket_blocks_when_zernio_unhealthy(tmp_path, monkeypatch, mocker):
     monkeypatch.setenv("FANOPS_LIVE", "1")
-    monkeypatch.setenv("FANOPS_POSTER", "postiz")
-    monkeypatch.setenv("POSTIZ_API_KEY", "pk")
-    monkeypatch.setenv("POSTIZ_URL", "https://postiz.example.com")
+    monkeypatch.setenv("FANOPS_POSTER", "zernio")
+    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
     cfg = Config(root=tmp_path)
     past = _z(_NOW - timedelta(hours=1))
     _seed(cfg, pid="p1", when=past)
     qualify_all(cfg, now=_NOW)                     # U3: due work is a post that sends
-    mocker.patch("fanops.post.postiz.requests.get", return_value=_Probe(502, {}, text="Bad Gateway"))
+    mocker.patch("fanops.post.zernio.requests.get", return_value=_Probe(502, {}, text="Bad Gateway"))
     res = actions_schedule.publish_due_bucket(cfg, confirmed=True, now=_NOW)
-    assert res.ok is False and "POSTIZ_OPS" in (res.error or "")
+    assert res.ok is False and "zernio-switchover" in (res.error or "")
     assert Ledger.load(cfg).posts["p1"].state is PostState.queued
 
 
@@ -191,6 +168,6 @@ def test_schedule_shows_approve_not_ship_and_publish_due(tmp_path, monkeypatch):
     qualify_all(cfg)                               # U3: "Publish due" counts posts that send (real clock)
     html = _client(cfg).get("/schedule").data.decode()
     assert "schedule-guard" in html
-    monkeypatch.setenv("FANOPS_LIVE", "1"); monkeypatch.setenv("FANOPS_POSTER", "postiz"); monkeypatch.setenv("POSTIZ_API_KEY", "k")
+    monkeypatch.setenv("FANOPS_LIVE", "1"); monkeypatch.setenv("FANOPS_POSTER", "zernio"); monkeypatch.setenv("ZERNIO_API_KEY", "k")
     html_live = _client(cfg).get("/schedule").data.decode()
     assert "Publish due" in html_live

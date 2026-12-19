@@ -3,7 +3,6 @@ cockpit summaries, inflight watch, and calendar/bucket views. Pure (no HTTP/Flas
 from __future__ import annotations
 import calendar as _cal
 import logging
-import math
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -55,7 +54,7 @@ class ScheduleRow:
     state: str
     imminent: bool
     editable: bool
-    integration_id: str = ""        # the Postiz channel this post will hit (post.account_id) — surfaced so
+    integration_id: str = ""        # the scheduler channel this post will hit (post.account_id) — surfaced so
                                     # the operator sees WHICH integration each approved post publishes to.
     lane: str = ""                  # due | upcoming | inflight | recent — Schedule three-lane bucket
     delivery: str = ""              # classify_post_delivery — unified state-honesty label for badges
@@ -234,20 +233,16 @@ def _schedule_lane(p, now: datetime) -> str:
 @dataclass
 class DuePublishPlan:
     due: int = 0
-    postiz_due: int = 0
-    rate_per_min: int = 0
-    est_minutes: int = 0
 
 
 def due_publish_plan(cfg: Config, *, handle: Optional[str] = None, batch: Optional[str] = None,
                      now: Optional[datetime] = None) -> DuePublishPlan:
-    """How many queued posts are due NOW in scope, and a Postiz throttle ETA (Sprint 6 guard). A post
-    `send_hold` holds (the doctor's predicate) is not due work: publish_due will not send it."""
-    from fanops.post.run import _post_provider
+    """How many queued posts are due NOW in scope (Sprint 6 guard). A post `send_hold` holds (the doctor's
+    predicate) is not due work: publish_due will not send it."""
     now = now or datetime.now(timezone.utc)
     led = Ledger.load(cfg)
     accounts = Accounts.load(cfg)
-    due = postiz = 0
+    due = 0
     reads = None
     for p in led.posts.values():
         if p.state is not PostState.queued:
@@ -265,11 +260,7 @@ def due_publish_plan(cfg: Config, *, handle: Optional[str] = None, batch: Option
         if send_hold(cfg, led, p, reads=reads, now=now) is not None:
             continue
         due += 1
-        if _post_provider(cfg, accounts, p) == "postiz":
-            postiz += 1
-    rate = cfg.postiz_publish_per_min if cfg.is_live else 0
-    est = math.ceil(postiz / rate) if rate > 0 and postiz else (1 if due else 0)
-    return DuePublishPlan(due=due, postiz_due=postiz, rate_per_min=rate, est_minutes=est)
+    return DuePublishPlan(due=due)
 
 
 @dataclass

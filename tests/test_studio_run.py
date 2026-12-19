@@ -208,7 +208,7 @@ def test_run_advance_returns_summary(tmp_path):
 def test_run_advance_live_backend_requires_confirm(tmp_path, monkeypatch):
     # Track C: a pass on a LIVE backend publishes to real accounts — the Run button must require an
     # explicit confirm, never fire on a stray click.
-    monkeypatch.setenv("FANOPS_POSTER", "postiz"); monkeypatch.setenv("POSTIZ_API_KEY", "pk")
+    monkeypatch.setenv("FANOPS_POSTER", "zernio"); monkeypatch.setenv("ZERNIO_API_KEY", "zk")
     res = actions_run.run_advance(Config(root=tmp_path), confirmed=False)
     assert not res.ok and "confirm" in (res.error or "").lower()
 
@@ -227,7 +227,7 @@ def test_run_advance_blocks_on_invalid_accounts(tmp_path):
 
 def test_run_prepare_live_backend_requires_confirm(tmp_path, monkeypatch):
     # A prepare pass crossposts/publishes due posts on a live backend -> same confirm guard as advance.
-    monkeypatch.setenv("FANOPS_POSTER", "postiz"); monkeypatch.setenv("POSTIZ_API_KEY", "pk")
+    monkeypatch.setenv("FANOPS_POSTER", "zernio"); monkeypatch.setenv("ZERNIO_API_KEY", "zk")
     res = actions_run.run_prepare(Config(root=tmp_path), confirmed=False)
     assert not res.ok and "confirm" in (res.error or "").lower()
 

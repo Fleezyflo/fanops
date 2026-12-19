@@ -38,7 +38,7 @@ from fanops.hashtags import _norm, CAPTION_TAG_RE, HARVEST_CAP
 
 
 # Force AF_INET for Graph HTTP only — macOS often blackholes AAAA for graph.facebook.com (~20s then
-# IPv4 fallback). Scoped to this Session/adapter; do NOT patch process-wide (daemon also talks Postiz).
+# IPv4 fallback). Scoped to this Session/adapter; do NOT patch process-wide (daemon also talks Zernio).
 class _IPv4HTTPAdapter(HTTPAdapter):
     def send(self, request, stream=False, timeout=None, verify=True, cert=None, proxies=None):
         import urllib3.util.connection as uc
@@ -395,8 +395,8 @@ def resolve_ig_media(cfg: Config, media_id, *, handle: Optional[str] = None, get
 def confirm_post_live(cfg: Config, post, *, reported_username: Optional[str] = None, get=None) -> dict:
     """CLI-only seam (`fanops verify-live`): confirms a post against its platform API and returns
     {"confirmed": bool, "owner": Optional[str]}. Not used by reconcile, track, or publish paths.
-      IG     -> resolve_ig_media on the captured media_id (Post.media_id, stamped from the Postiz releaseId at
-                reconcile — the stable per-object input). Confirmed iff the object resolves; owner is the
+      IG     -> resolve_ig_media on the captured media_id (Post.media_id, stamped from the platform post id at
+                publish or reconcile — the stable per-object input). Confirmed iff the object resolves; owner is the
                 Graph-reported username. No media_id / a removed object -> {confirmed:False, owner:None}.
       TikTok -> the EXISTING oEmbed verifier (post.metrics.verify_tiktok_permalink) — unchanged, just routed
                 here. Confirmed iff the live oEmbed author == `reported_username` (the Zernio-reported username
@@ -456,9 +456,10 @@ def insights_metrics_for(product_type: str | None) -> list[str]:
     """Metrics for an authored Post's service `post_type` (post|story), derived via `_MEDIA_METRICS`.
     Raw Meta vocabulary (AD|FEED|STORY|REELS) is NOT accepted here — ledger rows carry service tokens
     only (MOL-775/785). Unknown/None -> [] so the caller skips, never guesses. Order follows the table."""
-    # Postiz submits media_type=REELS for a SINGLE .mp4 with post_type:'post' (instagram.provider.js:393-397);
-    # >1 media → VIDEO, image → FEED. The post→REELS map is valid only under the single-video invariant
-    # enforced pre-network at PostizPoster.publish (MOL-786). Never stored, never extended without a vendor citation.
+    # A SINGLE .mp4 with post_type:'post' publishes as a Reel (Zernio: one video is a Reel and shares to the
+    # feed — docs/design/zernio-switchover.md); >1 media → VIDEO, image → FEED. The post→REELS map is valid
+    # only while a post ships ONE video (one clip per post, MOL-786). Never stored, never extended without a
+    # vendor citation.
     if product_type == "post":
         pt = "REELS"
     elif product_type == "story":
@@ -493,7 +494,7 @@ def _is_scope_error(body) -> bool:
     10 / 200 / 803). It is DELIBERATELY NOT keyed on the word 'permission' in the message alone: Meta's
     `GraphMethodException` for a bad object id (code 100 / error_subcode 33) reads "...cannot be loaded due
     to missing permissions, or does not support this operation..." — a DATA error (wrong/non-IG id), not a
-    scope refusal. Substring-matching 'permission' there is what false-blocked IG insights when a Postiz id
+    scope refusal. Substring-matching 'permission' there is what false-blocked IG insights when a non-IG id
     reached the insights edge (see tests/test_meta_graph_contract.py + its recorded cassette). Contract is
     pinned to the REAL Graph error shapes, not a guess: a scope refusal is an OAuthException; a code-100 /
     GraphMethodException is transient (None), so the row re-resolves its real IG media id next pass."""
@@ -512,7 +513,7 @@ def _is_scope_error(body) -> bool:
 
 def media_insights(cfg: Config, media_id: str, product_type: str | None, *, get=None, creds: Optional[MetaCreds] = None):
     """Leg 2 read-half: THE complete performance of one live IG media from Graph media-insights — the SOLE
-    IG analytics source (no Postiz fallback). The requested metric list is DERIVED from `product_type` via
+    IG analytics source (no scheduler fallback). The requested metric list is DERIVED from `product_type` via
     `insights_metrics_for` (the one Meta table) — reels get avg-watch, feed cannot (Meta: REELS-only), and a
     deprecated metric is unrequestable. Returns a normalized dict {reach,views,saves,shares,likes,comments
     [,avg_watch_ms]} on success; None on a TRANSIENT failure (5xx / network / no creds / an UNRESOLVED

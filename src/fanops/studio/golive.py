@@ -1,8 +1,8 @@
 """Studio "Go Live" actions (review-first milestone 5, operator-gated half): turn FanOps from dryrun
-into real publishing via Postiz ENTIRELY in the browser — connect the Postiz URL + API key, map each
-account to its Postiz integration id, and flip dryrun<->live behind an explicit confirm — so a
+into real publishing via Zernio ENTIRELY in the browser — connect the Zernio API key, adopt each
+account's channels (Discover -> Adopt), and flip dryrun<->live behind an explicit confirm — so a
 non-technical operator never touches env vars, the CLI, or accounts.json. Kept OUT of the already-large
-actions.py; imported by app.py. Reuses the live poster (post.postiz), durable config writes
+actions.py; imported by app.py. Reuses the live poster (post.zernio), durable config writes
 (autopilot.set_env_var), readiness (doctor), and the atomic accounts writer — this module is only the
 operator-facing surface over them.
 
@@ -15,8 +15,8 @@ THREE load-bearing invariants:
      the publish provider is per-channel, M3), gated on ≥1 active channel having a provider whose creds
      are present + an explicit confirm — so a stray POST can never flip the system live. go_dryrun (the
      safe direction, writes FANOPS_LIVE=0) needs no confirm.
-  3. The POSTIZ_API_KEY is NEVER echoed, logged, or returned in an ActionResult — only a boolean
-     "set". set_postiz_config tests the key by calling Postiz; it never hands it back."""
+  3. The ZERNIO_API_KEY is NEVER echoed, logged, or returned in an ActionResult — only a boolean
+     "set". set_zernio_config tests the key by calling Zernio; it never hands it back."""
 from __future__ import annotations
 import os
 import re
@@ -25,7 +25,6 @@ from typing import NamedTuple, Optional, TYPE_CHECKING
 if TYPE_CHECKING:
     from datetime import datetime
 
-from fanops import cutover
 from fanops.config import Config, _LIVE_BACKENDS
 from fanops.accounts import (Accounts, write_integration, add_account as _accounts_add_account,
                              set_status as _accounts_set_status, remove_account as _accounts_remove_account,
@@ -35,9 +34,9 @@ from fanops.accounts import (Accounts, write_integration, add_account as _accoun
 from fanops.log import get_logger
 from fanops import secret_provider
 from fanops.autopilot import set_env_var, unset_env_var
-from fanops.errors import CutoverError, PostizAuthError, ToolchainMissingError, ZernioAuthError, reason
+from fanops.errors import ToolchainMissingError, ZernioAuthError, reason
 from fanops.models import Platform
-from fanops.post import postiz, zernio
+from fanops.post import zernio
 from fanops.settings import OPERATOR_FLAGS
 from fanops.studio.actions_common import ActionResult
 
@@ -94,62 +93,10 @@ def _dotenv_assignment(env_path: Path, key: str) -> Optional[str]:
     return None
 
 
-def set_postiz_config(cfg: Config, url: str, key: str = "") -> ActionResult:
-    """Connect Postiz: probe the candidate URL (and key, when non-blank), then durably set POSTIZ_URL
-    only after postiz_check_auth succeeds. A blank key leaves any existing key untouched. A failed
-    probe leaves the previous URL. The key is write-only — tested, never returned or logged (the
-    result exposes only a key_set bool). A non-http(s) URL is rejected with no write."""
-    url = (url or "").strip()
-    if not url.startswith(("http://", "https://")):
-        return ActionResult(ok=False, error=f"Postiz URL must start with http:// or https:// — got {url!r}")
-    key = (key or "").strip()
-    if "\n" in url or "\r" in url or "\n" in key or "\r" in key:
-        which = "POSTIZ_URL" if ("\n" in url or "\r" in url) else "POSTIZ_API_KEY"
-        return ActionResult(ok=False, error=f"could not write {which}: value contains a newline — rejected")
-    # postiz_check_auth reads postiz_url / postiz_api_key. Those Config properties read the
-    # already-persisted env and keyring, so the candidate rides a stand-in and is dual-written
-    # only after the probe succeeds.
-    Creds = NamedTuple("Creds", [("postiz_url", str), ("postiz_api_key", Optional[str])])
-    url = postiz._base(Creds(url, None))
-    try:
-        reachable = postiz.postiz_check_auth(Creds(url, key or cfg.postiz_api_key))
-    except PostizAuthError:
-        # Fixed message (no str(exc)) so a key embedded in the exception can never leak.
-        # Nothing was persisted — the probe ran against the candidate, not a prior dual-write.
-        return ActionResult(ok=False, error="Postiz auth failed — check POSTIZ_API_KEY (the test request was "
-                            "rejected).")
-    if not reachable:
-        return ActionResult(ok=False, error=f"Could not reach Postiz at {url} — "
-                            "check the URL points at your running Postiz instance.")
-    err = _dual_write(cfg, "POSTIZ_URL", url)
-    if err:
-        return ActionResult(ok=False, error=err)
-    if key:
-        err = _dual_write(cfg, "POSTIZ_API_KEY", key)    # write-only: stored, never echoed back
-        if err:
-            return ActionResult(ok=False, error=err)
-    return ActionResult(ok=True, detail={"url": url, "key_set": cfg.postiz_api_key is not None, "auth": "ok"})
-
-
-def refresh_integrations(cfg: Config) -> ActionResult:
-    """Fetch the operator's connected Postiz channels so the mapping UI can offer them as a picklist
-    (no hand-pasted integration ids). Auth failure -> FATAL + POSTIZ_API_KEY (named so the operator
-    knows what to fix); any other failure -> a clean one-line error, never a 500."""
-    try:
-        integrations = postiz.postiz_list_integrations(cfg)
-    except PostizAuthError:
-        # Fixed message (no str(exc)) — the key must never reach an ActionResult.error (ecc:python-review).
-        return ActionResult(ok=False, error="FATAL auth failure — check POSTIZ_API_KEY.")
-    except Exception as exc:
-        get_logger(cfg)("golive", "-", "list_integrations_failed", err=str(exc)[:160])
-        return ActionResult(ok=False, error=f"could not list Postiz integrations: {str(exc)[:160]}")
-    return ActionResult(ok=True, detail={"integrations": integrations})
-
-
-# ── Zernio (slice 4): a SECOND scheduler backend, key-only (hosted) — connect + per-account routing ────
+# ── Zernio (slice 4): the scheduler backend, key-only (hosted) — connect + per-account routing ────────
 def set_zernio_config(cfg: Config, key: str) -> ActionResult:
     """Connect Zernio: durably set ZERNIO_API_KEY, then test it against the live API. Zernio is HOSTED
-    (no URL to set, unlike Postiz). The key is write-only — tested, NEVER returned or logged (the result
+    (no URL to set). The key is write-only — tested, NEVER returned or logged (the result
     exposes no key). A blank key is rejected with NO write (there is nothing else to configure)."""
     key = (key or "").strip()
     if not key:
@@ -184,7 +131,7 @@ def refresh_zernio_accounts(cfg: Config) -> ActionResult:
 
 def set_account_backend(cfg: Config, handle: str, platform: str, backend: str, confirmed: bool = False) -> ActionResult:
     """Route ONE (handle, platform) channel to a poster BACKEND from the Go-Live tab. Setting it to a LIVE
-    backend (postiz/zernio/rest/mcp) is a per-account 'go live' — GATED, mirroring go_live: (1) that
+    backend (zernio) is a per-account 'go live' — GATED, mirroring go_live: (1) that
     backend's creds must be present, (2) an explicit confirm. A blank / 'default' backend CLEARS the
     override (back to the global FANOPS_POSTER) and needs neither. Unknown handle / platform / backend ->
     a clean one-line error, never a 500."""
@@ -195,7 +142,7 @@ def set_account_backend(cfg: Config, handle: str, platform: str, backend: str, c
     is_live = bk in _LIVE_BACKENDS
     if is_live:
         if not cfg.backend_has_creds(bk):                # name the right key per backend
-            need = {"zernio": "ZERNIO_API_KEY", "postiz": "POSTIZ_API_KEY"}.get(bk, "the backend's API key")
+            need = {"zernio": "ZERNIO_API_KEY"}.get(bk, "the backend's API key")
             return ActionResult(ok=False, error=f"not ready — connect {bk} first (set {need}).")
         if not confirmed:
             return ActionResult(ok=False, error=f"routing {handle}'s {platform} to {bk} publishes to the "
@@ -220,7 +167,7 @@ def set_account_backend(cfg: Config, handle: str, platform: str, backend: str, c
 
 def add_account(cfg: Config, handle: str, platforms: list, persona: str = "") -> ActionResult:
     """Onboard a NEW account ENTIRELY in the Go-Live tab (no accounts.json hand-edit): validate a
-    non-blank handle + at least one platform, then append it (status active, access postiz) so it shows
+    non-blank handle + at least one platform, then append it (status active) so it shows
     up in the channel-mapping list immediately. Duplicate handle / unknown platform / blank input -> a clean
     one-line error, never a 500. account_id stays empty — each channel is mapped per-platform next. (M3:
     tag_lean retired — link the account to a persona; its curated corpus is the hashtag differentiator.)"""
@@ -343,7 +290,7 @@ def set_variant_transfer(cfg: Config, on: bool) -> ActionResult:
 
 
 def map_account(cfg: Config, handle: str, platform: str, integration_id: str) -> ActionResult:
-    """Map ONE (handle, platform) channel to its Postiz integration id, persisted atomically to
+    """Map ONE (handle, platform) channel to its scheduler integration id, persisted atomically to
     accounts.json (the key non-technical win — replaces hand-editing JSON). A handle's Instagram and
     TikTok are different integrations, so the mapping is per-platform. Unknown handle / blank id ->
     clean error."""
@@ -355,7 +302,7 @@ def map_account(cfg: Config, handle: str, platform: str, integration_id: str) ->
     if not platform:
         return ActionResult(ok=False, error=f"no platform selected for {handle}")
     if not integration_id:
-        return ActionResult(ok=False, error=f"pick a Postiz integration for {handle} {platform} (none selected)")
+        return ActionResult(ok=False, error=f"enter an integration id for {handle} {platform} (none given)")
     try:
         write_integration(cfg, handle, platform, integration_id)
     except KeyError:
@@ -368,7 +315,7 @@ def map_account(cfg: Config, handle: str, platform: str, integration_id: str) ->
 
 # ── M4: discover → adopt — one-click onboarding from the connected providers ───────────────────────────
 # Instead of hand-typing handles and pasting ids, the operator clicks Discover: FanOps lists every channel
-# its connected providers (Postiz + Zernio) already hold, proposes a handle for each, and the operator ticks
+# its connected provider (Zernio) already holds, proposes a handle for each, and the operator ticks
 # the ones to adopt. Adopt creates the account, maps the channel's id, and (confirm+creds gated) routes it to
 # its provider. Matching is DETERMINISTIC (exact normalized handle or an existing integration id) — FanOps
 # never silently merges two accounts on a guess; an unmatched channel is proposed NEW with an editable handle.
@@ -418,16 +365,14 @@ def _match_channel(accts: Accounts, cid: str, platform: str, suggested: str) -> 
 
 
 def discover_channels(cfg: Config) -> ActionResult:
-    """List every channel the CONNECTED providers (Postiz + Zernio) already hold, each proposed for one-click
-    adoption (handle + provider + id + deterministic match). FAIL-SOFT PER PROVIDER: a provider with no key is
-    skipped with a note; a provider whose list call fails is noted but never aborts the other. Refused (ok=False)
-    only when NEITHER provider is connected (nothing to discover). The operator confirms every row in adopt —
+    """List every channel the CONNECTED provider (Zernio) already holds, each proposed for one-click
+    adoption (handle + provider + id + deterministic match). FAIL-SOFT: a list call that fails is noted, never
+    raised. Refused (ok=False) only when Zernio is not connected (nothing to discover). The operator confirms every row in adopt —
     discover never writes. Never 500s (a torn accounts.json degrades to no matches via load_accounts_safe)."""
     accts, _ = load_accounts_safe(cfg)                   # read-only; degrade rather than 500 on a torn registry
     channels: list[DiscoveredChannel] = []
     notes: list[str] = []
-    providers = ((cfg.postiz_api_key, "postiz", postiz.postiz_list_integrations, PostizAuthError, "POSTIZ_API_KEY"),
-                 (cfg.zernio_api_key, "zernio", zernio.zernio_list_accounts, ZernioAuthError, "ZERNIO_API_KEY"))
+    providers = ((cfg.zernio_api_key, "zernio", zernio.zernio_list_accounts, ZernioAuthError, "ZERNIO_API_KEY"),)
     connected = 0
     for key, name, lister, auth_exc, key_name in providers:
         if not key:
@@ -452,7 +397,7 @@ def discover_channels(cfg: Config) -> ActionResult:
             channels.append(DiscoveredChannel(provider=name, id=r.id, name=r.name, platform=r.platform,
                                               suggested_handle=suggested, match=match, already_mapped=mapped))
     if connected == 0:
-        return ActionResult(ok=False, error="connect Postiz or Zernio first to discover channels.")
+        return ActionResult(ok=False, error="connect Zernio first to discover channels.")
     return ActionResult(ok=True, detail={"channels": channels, "notes": notes})
 
 
@@ -585,7 +530,7 @@ def go_live(cfg: Config, confirmed: bool = False, *, now: "datetime | None" = No
     ready = accounts.live_ready_channels()
     if not ready:
         return ActionResult(ok=False, error="not ready — no active channel has a provider with creds. Connect "
-                            "a provider (Postiz/Zernio) and route at least one channel to it, then try again.")
+                            "Zernio and route at least one channel to it, then try again.")
     # M6: PAST-DUE BACKLOG GATE. The daemon's publish_due iterates only PostState.queued posts whose
     # scheduled_time <= now. If we flip live with even ONE such post, the very next daemon tick fires
     # it — and a backlog fires every one in immediate succession (the PRD risk 'machine-gun publish').
@@ -661,44 +606,3 @@ def go_dryrun(cfg: Config) -> ActionResult:
     if err:
         return ActionResult(ok=False, error=err)
     return ActionResult(ok=True, detail={"live": False, "mode": "dryrun"})
-
-
-def validate_learning(cfg: Config, *, integration_id: Optional[str] = None, confirmed: bool = False) -> ActionResult:
-    """Run the Postiz live-cutover (M3) from the browser to UNFREEZE the learning loop — posts ONE real
-    throwaway probe to the OPERATOR-SELECTED integration, reconciles its real analytics labels, and
-    writes metrics_confirmed (which learning_validated reads). Gated, in order: live-postiz + key →
-    integration_id must be one the operator mapped (never auto-pick a real channel) → explicit confirm.
-    NEVER 500s; the POSTIZ_API_KEY is never echoed (fixed-string auth errors). A missing metrics row is
-    surfaced as 'retry later' (Postiz analytics lag), not a failure."""
-    if not cfg.is_live:                                   # M3: live-vs-dryrun is the switch, not a backend pick
-        return ActionResult(ok=False, error="GO LIVE first — Validate runs the Postiz cutover (a real throwaway post).")
-    if not cfg.postiz_api_key:                            # Validate is Postiz-specific (lists/posts to a Postiz channel)
-        return ActionResult(ok=False, error="connect Postiz first — Validate probes a Postiz channel (set POSTIZ_API_KEY).")
-    integration_id = (integration_id or "").strip()
-    try:
-        known = {i.id for i in postiz.postiz_list_integrations(cfg)}
-    except PostizAuthError:
-        return ActionResult(ok=False, error="FATAL auth failure — check POSTIZ_API_KEY.")   # fixed string, never str(exc)
-    except Exception as exc:
-        get_logger(cfg)("golive", "-", "validate_list_integrations_failed", err=str(exc)[:160])
-        return ActionResult(ok=False, error=f"could not list Postiz integrations: {str(exc)[:160]}")
-    if not integration_id or integration_id not in known:
-        return ActionResult(ok=False, error="pick the throwaway channel to validate against (one of your mapped Postiz integrations).")
-    if not confirmed:
-        return ActionResult(ok=False, error="Validate posts ONE real throwaway post — tick the confirm box, then click again.")
-    try:
-        if not cutover.cutover_auth(cfg).get("ok"):                          # cutover_auth -> postiz_auth wraps postiz_check_auth, which returns False on a non-401 failure (unreachable/5xx) -> ok=False here
-            return ActionResult(ok=False, error="Postiz auth probe failed — check POSTIZ_URL and POSTIZ_API_KEY (instance reachable?).")
-        posted = cutover.cutover_post(cfg, integration_id, confirmed=True)   # the operator-SELECTED integration, never auto-picked
-        sid = posted["submission_id"]
-        metrics = cutover.cutover_metrics(cfg, sid)
-        lift = cutover.cutover_lift(cfg, sid)
-    except PostizAuthError:
-        return ActionResult(ok=False, error="Postiz auth failed during validation — check POSTIZ_API_KEY.")   # fixed string
-    except CutoverError as exc:
-        return ActionResult(ok=False, error=str(exc))                        # cutover messages carry no key (ids/fixed text)
-    except Exception as exc:
-        get_logger(cfg)("golive", "-", "validate_failed", err=str(exc)[:160])
-        return ActionResult(ok=False, error=f"validation failed: {str(exc)[:160]}")
-    return ActionResult(ok=True, detail={"validated": True, "reconciliation": metrics.get("reconciliation"),
-                                         "lift_score": lift.get("lift_score")})

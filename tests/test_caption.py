@@ -461,8 +461,8 @@ def test_request_captions_injects_transferred_prior_for_cold_surface(monkeypatch
     accts = _transfer_accounts(cfg, [("a", "hype"), ("b", "hype"), ("c", "hype")])
     _win_surface_for(led, "a", Platform.instagram, "STYLE")
     _win_surface_for(led, "b", Platform.instagram, "STYLE")   # 2 donors -> STYLE qualifies
-    from fanops import cutover
-    cutover._save_state(cfg, {"metrics_confirmed": True})      # transfer is VALIDATION-FROZEN — open the gate
+    from fanops.track import _stamp_metrics_confirmed
+    _stamp_metrics_confirmed(cfg)                              # transfer is VALIDATION-FROZEN — open the gate
     # request captions for the COLD recipient @c.
     led = request_captions(led, cfg, "clip_1", [("c", Platform.instagram)], accounts=accts)
     payload = json.loads(request_path(cfg, "captions", "clip_1").read_text())
@@ -498,8 +498,8 @@ def test_request_captions_own_winner_takes_precedence_over_transfer(monkeypatch,
     _win_surface_for(led, "a", Platform.instagram, "STYLE")
     _win_surface_for(led, "b", Platform.instagram, "STYLE")
     _win_surface_for(led, "c", Platform.instagram, "OWN")     # @c has its OWN winner
-    from fanops import cutover
-    cutover._save_state(cfg, {"metrics_confirmed": True})      # open the validation gate so transfer COULD fire —
+    from fanops.track import _stamp_metrics_confirmed
+    _stamp_metrics_confirmed(cfg)                              # open the validation gate so transfer COULD fire —
     led = request_captions(led, cfg, "clip_1", [("c", Platform.instagram)], accounts=accts)   # the OWN-WINS rule is what suppresses it
     payload = json.loads(request_path(cfg, "captions", "clip_1").read_text())
     assert payload["learned_hooks"] == ["OWN"]                 # own signal present

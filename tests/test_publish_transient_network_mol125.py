@@ -4,7 +4,6 @@ import requests as _rq
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import ErrorKind, Post, Clip, PostState, ClipState, Moment, MomentState, Platform
-from fanops.post.publish_requeue import _heal_obsolete_failed_for_daemon
 from fanops.post.run import _publish_one
 from fanops.post.publish_errors import _is_transient_publish_error
 from fanops.post.publish_requeue import _requeue_transient_failed_for_daemon, _requeue_rate_limited_for_daemon
@@ -169,52 +168,6 @@ def test_recover_posts_retries_transient_failed(tmp_path):
     assert Ledger.load(cfg).posts["dns"].state is PostState.queued
 
 
-def test_heal_obsolete_youtube_bad_payload_rearms(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_POSTER", "postiz")
-    monkeypatch.setenv("POSTIZ_URL", "http://localhost:4007")
-    monkeypatch.setenv("POSTIZ_API_KEY", "k")
-    cfg = Config(root=tmp_path)
-    with Ledger.transaction(cfg) as led:
-        led.add_moment(Moment(id="mom_1", parent_id="src_1", content_token="0-7", start=0, end=7,
-                              reason="r", state=MomentState.clipped))
-        led.add_clip(Clip(id="c1", parent_id="mom_1", path="/c1.mp4", state=ClipState.captioned))
-        led.add_post(Post(id="yt", parent_id="c1", account="a", account_id="yt",
-                          platform=Platform.youtube, caption="c", state=PostState.failed,
-                          post_type=None, media_urls=["https://x/m.mp4"],
-                          error_kind=ErrorKind.bad_payload,
-                          error_reason="publish failed: youtube post yt reached publish with undeclared post_type",
-                          scheduled_time="2026-08-31T07:00:00Z"))
-    assert _heal_obsolete_failed_for_daemon(cfg) == 1
-    p = Ledger.load(cfg).posts["yt"]
-    assert p.state is PostState.queued
-    assert p.error_kind is None and p.error_reason is None
-    assert p.submission_id is None
-    assert p.daemon_transient_retry == 1
-
-
-def test_heal_obsolete_skips_ig_undeclared_and_real_id(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_POSTER", "postiz")
-    monkeypatch.setenv("POSTIZ_URL", "http://localhost:4007")
-    monkeypatch.setenv("POSTIZ_API_KEY", "k")
-    cfg = Config(root=tmp_path)
-    with Ledger.transaction(cfg) as led:
-        led.add_post(Post(id="ig", parent_id="c1", account="a", account_id="ig",
-                          platform=Platform.instagram, caption="c", state=PostState.failed,
-                          post_type=None, media_urls=["https://x/m.mp4"],
-                          error_kind=ErrorKind.bad_payload,
-                          error_reason="undeclared post_type"))
-        led.add_post(Post(id="real", parent_id="c1", account="a", account_id="ig",
-                          platform=Platform.youtube, caption="c", state=PostState.failed,
-                          post_type=None, media_urls=["https://x/m.mp4"],
-                          error_kind=ErrorKind.bad_payload,
-                          submission_id="cmtgxb4az000fp87wu0i5layu",
-                          error_reason="old"))
-    assert _heal_obsolete_failed_for_daemon(cfg) == 0
-    led = Ledger.load(cfg)
-    assert led.posts["ig"].state is PostState.failed
-    assert led.posts["real"].state is PostState.failed
-
-
 def _rate_fail(cfg, pid, *, account_id="ig1", sub=None, retry=0):
     from fanops.models import Moment, MomentState, Source
     f = cfg.clips / f"{pid}.mp4"
@@ -230,15 +183,14 @@ def _rate_fail(cfg, pid, *, account_id="ig1", sub=None, retry=0):
             led.add_clip(Clip(id=pid, parent_id="mom_1", path=str(f), state=ClipState.captioned))
         led.add_post(Post(id=pid, parent_id=pid, account="a", account_id=account_id,
                           platform=Platform.instagram, caption="c", state=PostState.failed,
-                          error_kind=ErrorKind.rate_limit, error_reason="postiz 429 (body withheld)",
+                          error_kind=ErrorKind.rate_limit, error_reason="429 (body withheld)",
                           submission_id=sub, daemon_transient_retry=retry,
                           scheduled_time="2026-08-31T07:00:00Z"))
 
 
 def test_requeue_rate_limit_one_per_account_id(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_POSTER", "postiz")
-    monkeypatch.setenv("POSTIZ_API_KEY", "k")
-    monkeypatch.setenv("FANOPS_POSTIZ_PUBLISH_PER_MIN", "4")
+    monkeypatch.setenv("FANOPS_POSTER", "zernio")
+    monkeypatch.setenv("ZERNIO_API_KEY", "k")
     cfg = Config(root=tmp_path)
     _rate_fail(cfg, "r1", account_id="ig1")
     _rate_fail(cfg, "r2", account_id="ig1")
@@ -252,18 +204,19 @@ def test_requeue_rate_limit_one_per_account_id(tmp_path, monkeypatch):
 
 
 def test_requeue_rate_limit_skips_real_submission_id(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_POSTER", "postiz")
-    monkeypatch.setenv("POSTIZ_API_KEY", "k")
+    monkeypatch.setenv("FANOPS_POSTER", "zernio")
+    monkeypatch.setenv("ZERNIO_API_KEY", "k")
     cfg = Config(root=tmp_path)
     _rate_fail(cfg, "real", account_id="ig1", sub="cmtgxb3ma000ep87wxbmawjms")
     assert _requeue_rate_limited_for_daemon(cfg) == 0
     assert Ledger.load(cfg).posts["real"].state is PostState.failed
 
 
-def test_429_is_not_resent_in_its_pass_and_returns_after_the_postiz_hour(tmp_path, monkeypatch, mocker):
+def test_a_failed_429_is_not_resent_in_its_pass_and_returns_after_the_hour(tmp_path, monkeypatch, mocker):
     """One `fanops run` pass calls publish_due once per advance. Main re-queued a 429 on the next call and
-    sent it again on the call after. The daemon requeue now waits out the Postiz hour, counted from the
-    claim that took the 429 (submission_started_at); after it the post comes back with no operator action."""
+    sent it again on the call after. The daemon requeue now waits out an hour, counted from the claim that
+    took the 429 (submission_started_at); after it the post comes back due at once, with no operator action.
+    Zernio parks a 429 needs_reconcile, so the `failed` rate_limit row is seeded: the shape older rows carry."""
     from datetime import datetime, timedelta, timezone
     import fanops.post.publish_requeue as requeue
     import fanops.post.run as run
@@ -279,11 +232,9 @@ def test_429_is_not_resent_in_its_pass_and_returns_after_the_postiz_hour(tmp_pat
 
     monkeypatch.setattr(run, "datetime", _Clock)        # the claim stamp (submission_started_at)
     monkeypatch.setattr(requeue, "datetime", _Clock)    # the requeue's cool-off clock
-    monkeypatch.setenv("FANOPS_POSTER", "postiz")
-    monkeypatch.setenv("POSTIZ_URL", "https://p.example.com")
-    monkeypatch.setenv("POSTIZ_API_KEY", "pk")
+    monkeypatch.setenv("FANOPS_POSTER", "zernio")
+    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
     monkeypatch.setenv("FANOPS_LIVE", "1")
-    monkeypatch.setenv("FANOPS_POSTIZ_PUBLISH_PER_MIN", "4")
     cfg = Config(root=tmp_path)
     f = cfg.clips / "c1.mp4"
     f.parent.mkdir(parents=True, exist_ok=True)
@@ -294,46 +245,33 @@ def test_429_is_not_resent_in_its_pass_and_returns_after_the_postiz_hour(tmp_pat
                               reason="r", state=MomentState.clipped))
         led.add_clip(Clip(id="c1", parent_id="mom_1", path=str(f), state=ClipState.queued))
         led.add_post(Post(id="p1", parent_id="c1", account="a", account_id="ig1", platform=Platform.instagram,
-                          caption="c", post_type="post", state=PostState.queued,
+                          caption="c", post_type="post", state=PostState.failed, created_at=iso_z(t0),
+                          error_kind=ErrorKind.rate_limit, error_reason="429 (body withheld)",
+                          submission_started_at=iso_z(t0),     # the claim that took the 429
                           scheduled_time=iso_z(t0), media_urls=["https://h/v.mp4"]))
     from tag_line_fakes import qualify
     led = Ledger.load(cfg)
     qualify(cfg, led, led.posts["p1"], now=t0)        # U3: a complete tag line on this clock, else it is held unsent
     sent = []
 
-    def _post(url, **kw):                               # Postiz answers 429 until its hour has passed
+    def _post(url, **kw):                               # Zernio accepts the create once the post is sent again
         sent.append(clock["now"])
-        if clock["now"] - t0 < timedelta(hours=1):
-            return _R(429, {}, text="rate")
-        return _R(201, {"id": "postiz_2"})
-
-    def _get(url, **kw):
-        if "integrations" in str(url):
-            return _R(200, [{"id": "ig1", "name": "a", "identifier": "instagram-standalone"}])
-        return _R(200, {"posts": []})
+        return _R(201, {"_id": "z_2"})
 
     mocker.patch("requests.post", side_effect=_post)
-    mocker.patch("requests.get", side_effect=_get)
 
     def publish_at(minutes):
         clock["now"] = t0 + timedelta(minutes=minutes)
         run.publish_due(cfg, now=iso_z(clock["now"]))
         return Ledger.load(cfg).posts["p1"]
 
-    p = publish_at(0)
-    assert p.state is PostState.failed and p.error_kind is ErrorKind.rate_limit
-    assert p.submission_started_at == iso_z(t0)
-    sent_by_429 = len(sent)
     publish_at(1)                                       # main re-queued it here ...
     p = publish_at(2)                                   # ... and sent it again here, in the same pass
-    assert len(sent) == sent_by_429
+    assert sent == []
     assert p.state is PostState.failed and p.error_kind is ErrorKind.rate_limit
-    p = publish_at(61)                                  # the hour has passed: re-queued, due one throttle gap later
-    assert p.state is PostState.queued and p.error_kind is None and p.daemon_transient_retry == 1
-    assert len(sent) == sent_by_429
-    p = publish_at(62)
-    assert len(sent) == sent_by_429 + 1
-    assert p.state is PostState.needs_reconcile and p.submission_id == "postiz_2"
+    p = publish_at(61)                                  # the hour has passed: re-queued due now, sent this pass
+    assert len(sent) == 1
+    assert p.state is PostState.needs_reconcile and p.submission_id == "z_2" and p.daemon_transient_retry == 1
 
 
 # submission_id idempotency is owned by

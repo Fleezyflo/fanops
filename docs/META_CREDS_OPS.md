@@ -1,7 +1,7 @@
 # Meta Graph credentials — rotation & ops runbook
 
 FanOps uses the **Meta Graph API** for operator-only paths: imported-media insights (`fanops map-media`),
-live-link verification, and hashtag research. **Publishing and authored-post metrics go through Postiz/Zernio**
+live-link verification, and hashtag research. **Publishing and authored-post metrics go through Zernio**
 — a lapsed Graph token does not block the ship route.
 
 No doctor command introspects token expiry (`debug_token` was removed).
@@ -10,7 +10,7 @@ No doctor command introspects token expiry (`debug_token` was removed).
 
 | | What | Secret? | Where it lives |
 |---|---|---|---|
-| **IG user id** | the IG Business account id (`META_IG_USER_ID`, or per-account `ig_user_id`) | No (like a Postiz integration id) | `.env` (global) / `accounts.json` (per-account) |
+| **IG user id** | the IG Business account id (`META_IG_USER_ID`, or per-account `ig_user_id`) | No (like a Zernio account id) | `.env` (global) / `accounts.json` (per-account) |
 | **Access token** | the Graph token (`META_GRAPH_TOKEN`, or per-handle `META_GRAPH_TOKEN__<SLUG>`) | **Yes — write-only** | `.env` + `os.environ`, **never** echoed/logged/returned |
 
 `<SLUG>` = the handle uppercased with `@`/punctuation stripped (e.g. `@perca.late` → `META_GRAPH_TOKEN__PERCALATE`).

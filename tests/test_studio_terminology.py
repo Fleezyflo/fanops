@@ -35,7 +35,7 @@ def test_term_defs_covers_the_seven_terms():
 
 def test_term_def_returns_the_canonical_definition():
     assert views_common.term_def("moment") == "a worth-clipping window in the source video"
-    assert views_common.term_def("integration") == "the Postiz channel a handle+platform publishes through"
+    assert views_common.term_def("integration") == "the scheduler channel a handle+platform publishes through"
 
 
 def test_term_def_is_fail_soft_on_unknown_or_nonstring():

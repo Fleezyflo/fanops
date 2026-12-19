@@ -8,9 +8,8 @@ from fanops.timeutil import iso_z, schedule_utc
 from fanops.log import get_logger
 
 _DAEMON_TRANSIENT_MAX = 3    # MOL-125: daemon re-queue cycles for failed-but-transient (no submission_id)
-# A Postiz 429 means the create-post endpoint's per-hour API_LIMIT is spent (Postiz public API docs, "Rate
-# Limits"; self-host reference, API_LIMIT). One `fanops run` pass calls publish_due once per advance, so the
-# daemon waits out that hour from the claim that took the 429 — the pass that took it never sends it again.
+# A `failed` rate_limit row is a 429 whose create was refused. The daemon waits an hour from the claim that
+# took it before re-queueing, so the pass that took it never sends it again.
 _RATE_LIMIT_COOL_OFF = timedelta(hours=1)
 
 
@@ -57,7 +56,7 @@ def _cooling_off(p: Post, now: datetime, cool_off: timedelta | None) -> bool:
 
 
 def _requeue_rate_limited_for_daemon(cfg: Config, *, cool_off: timedelta | None = None) -> int:
-    """Re-queue failed 429 rows (no real id), at most one per account_id per pass, spaced by the Postiz throttle.
+    """Re-queue failed 429 rows (no real id), at most one per account_id per pass.
     The daemon prep passes `_RATE_LIMIT_COOL_OFF`; the operator's Studio retry passes none and re-queues at once."""
     requeued = 0
     now = datetime.now(timezone.utc)
@@ -80,8 +79,6 @@ def _requeue_rate_limited_for_daemon(cfg: Config, *, cool_off: timedelta | None 
             by_acct[aid] = p
     if not by_acct:
         return 0
-    per_min = cfg.postiz_publish_per_min
-    gap = timedelta(seconds=(60.0 / per_min) if per_min > 0 else 0)
     try:
         with Ledger.transaction(cfg) as lg:
             for p in by_acct.values():
@@ -100,7 +97,7 @@ def _requeue_rate_limited_for_daemon(cfg: Config, *, cool_off: timedelta | None 
                 if n > _DAEMON_TRANSIENT_MAX:
                     continue
                 cur.submission_id = None
-                cur.scheduled_time = iso_z(now + gap)
+                cur.scheduled_time = iso_z(now)
                 lg.set_post_state(cur.id, PostState.queued, error_kind=None, error_reason=None,
                                   daemon_transient_retry=n)
                 requeued += 1
@@ -110,50 +107,7 @@ def _requeue_rate_limited_for_daemon(cfg: Config, *, cool_off: timedelta | None 
     return requeued
 
 
-def _heal_obsolete_failed_for_daemon(cfg: Config) -> int:
-    """Re-arm failed rows the current publisher would now accept (I8). Dual of publisher_refuses."""
-    from fanops.post.postiz import publisher_refuses
-    healed = 0
-    led = Ledger.load(cfg)
-    candidates = [p for p in led.posts_in_state(PostState.failed)
-                  if not is_real_submission_id(p.submission_id)
-                  and getattr(p, "error_kind", None) is ErrorKind.bad_payload
-                  and int(getattr(p, "daemon_transient_retry", 0) or 0) < _DAEMON_TRANSIENT_MAX
-                  and publisher_refuses(p) is None]
-    if not candidates:
-        return 0
-    now = datetime.now(timezone.utc)
-    try:
-        with Ledger.transaction(cfg) as lg:
-            for p in candidates:
-                cur = lg.posts.get(p.id)
-                if cur is None or cur.state is not PostState.failed:
-                    continue
-                if is_real_submission_id(cur.submission_id):
-                    continue
-                if getattr(cur, "error_kind", None) is not ErrorKind.bad_payload:
-                    continue
-                if publisher_refuses(cur) is not None:
-                    continue
-                if not lg.can_promote(cur):
-                    continue
-                n = int(getattr(cur, "daemon_transient_retry", 0) or 0) + 1
-                if n > _DAEMON_TRANSIENT_MAX:
-                    continue
-                cur.submission_id = None
-                if not (cur.scheduled_time or "").strip():
-                    cur.scheduled_time = iso_z(now)
-                lg.set_post_state(cur.id, PostState.queued, error_kind=None, error_reason=None,
-                                  daemon_transient_retry=n)
-                healed += 1
-    except Exception as exc:
-        get_logger(cfg)("publish", "-", "heal_obsolete_failed", err=str(exc)[:120], healed=healed)
-        return healed
-    return healed
-
-
 def _requeue_failed_posts(cfg: Config) -> None:
     """Daemon prep before publish_due: bounded re-queue for transient and rate-limited failures."""
     _requeue_transient_failed_for_daemon(cfg)
-    _heal_obsolete_failed_for_daemon(cfg)
     _requeue_rate_limited_for_daemon(cfg, cool_off=_RATE_LIMIT_COOL_OFF)

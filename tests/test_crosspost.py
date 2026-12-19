@@ -137,7 +137,7 @@ def test_crosspost_stamps_created_at(tmp_path, mocker):
     assert p.created_at and parse_iso(p.created_at).tzinfo is not None
 
 def test_crosspost_one_handle_two_platforms_distinct_per_platform_ids(tmp_path, mocker):
-    # M1: a SINGLE multi-platform handle whose channels are different Postiz integrations -> each
+    # M1: a SINGLE multi-platform handle whose channels are different scheduler integrations -> each
     # platform's Post carries its OWN integration id, not one shared id (the mis-routing fix). No
     # crosspost.py change needed: surfaces() now sources the id per-platform.
     cfg = Config(root=tmp_path)

@@ -210,10 +210,10 @@ def _persist_timing_run_workspace(tmp_path, monkeypatch, *, flag_on: bool) -> Co
         monkeypatch.setenv("FANOPS_TIMING_BIAS", "1")
     else:
         monkeypatch.delenv("FANOPS_TIMING_BIAS", raising=False)
-    monkeypatch.setenv("FANOPS_POSTER", "postiz")
-    monkeypatch.setenv("POSTIZ_URL", "https://postiz.example.com")
-    monkeypatch.setenv("POSTIZ_API_KEY", "pk-test")
+    monkeypatch.setenv("FANOPS_POSTER", "zernio")
+    monkeypatch.setenv("ZERNIO_API_KEY", "zk-test")
     monkeypatch.delenv("BLOTATO_API_KEY", raising=False)
+    monkeypatch.setattr("fanops.post.zernio.zernio_account_followers", lambda cfg: {})   # the pass's follower read: offline
     cfg = Config(root=tmp_path)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(json.dumps(

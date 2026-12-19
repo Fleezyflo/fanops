@@ -10,55 +10,14 @@ from fanops.health_types import (
     DepHealth,
     Severity,
 )
-from fanops.postiz_lifecycle import _backend_is_postiz
 
 _log = logging.getLogger("fanops.health")
 
 _STAGE_HANG_CEILING_S = 3600
 
 
-def _docker_dep() -> DepHealth:
-    import shutil, subprocess
-    _DOCKER_INFO_TIMEOUT = 8
-    if not shutil.which("docker"):
-        return DepHealth("docker", False, "docker CLI not installed")
-    try:
-        r = subprocess.run(["docker", "info"], capture_output=True, timeout=_DOCKER_INFO_TIMEOUT)
-        return DepHealth("docker", r.returncode == 0, "daemon up" if r.returncode == 0 else "daemon down")
-    except Exception as exc:
-        _log.warning("_docker_dep: docker info failed (%s)", exc)
-        return DepHealth("docker", False, f"{type(exc).__name__}")
-
-
-def _postiz_probe(cfg: Config, *, probe=None):
-    """ONE Postiz reach probe — shared by dep-health and doctor checks (no duplicate heuristic)."""
-    from fanops.post.postiz import postiz_health_probe
-    probe = probe or postiz_health_probe
-    return probe(cfg)
-
-
-def postiz_dep_health(cfg: Config, *, probe=None) -> DepHealth:
-    """Map the unified Postiz probe to a DepHealth row (system_health / Studio strip)."""
-    if not cfg.backend_has_creds("postiz"):
-        return DepHealth("postiz", True, "skipped (not configured)")
-    if not _backend_is_postiz(cfg):
-        return DepHealth("postiz", True, "skipped (not routed live)")
-    if not (cfg.postiz_url or "").strip():
-        return DepHealth("postiz", False, "not configured")
-    try:
-        h = _postiz_probe(cfg, probe=probe)
-    except Exception as exc:
-        _log.warning("postiz_health_probe unavailable, falling back to host-alive: %s", type(exc).__name__)
-        return _http_reachable(cfg.postiz_url, "postiz")
-    if h.healthy:
-        return DepHealth("postiz", True, "reachable")
-    if h.status_code is not None:
-        return DepHealth("postiz", False, f"answers HTTP but API unhealthy ({h.status_code}) — publishes stalled")
-    return DepHealth("postiz", False, "unreachable")
-
-
 def _http_reachable(url: str | None, name: str, *, require_2xx: bool = False) -> DepHealth:
-    """Default is host-alive (the Postiz fallback): the host answered at all. require_2xx: only a 2xx is up."""
+    """Default is host-alive: the host answered at all. require_2xx: only a 2xx is up."""
     import requests
     url = (url or "").rstrip("/")
     if not url:
@@ -87,46 +46,10 @@ def llm_cli_dep_health(cfg: Config) -> DepHealth:
     return DepHealth(name, True, "on PATH")
 
 
-def dep_health_list(cfg: Config, *, postiz_probe=None) -> list[DepHealth]:
-    """Runtime dependency rows — docker via health._docker_health when available (test patch compat).
-
-    Docker is the local Postiz stack's engine. No live Postiz-routed channel → skip it (a
-    Zernio-only deployment must not FAIL doctor because Docker Desktop is stopped).
-    claude is always a row. A missing binary fails that row only — it does not refuse the process."""
-    from fanops import health as health_mod
-    from fanops.health import _postiz_compose_dir
-    if not _backend_is_postiz(cfg):
-        docker = DepHealth("docker", True, "skipped (not routed live)")
-    elif _postiz_compose_dir(cfg) is not None:
-        docker = health_mod._docker_health() if hasattr(health_mod, "_docker_health") else _docker_dep()
-    else:
-        docker = DepHealth("docker", True, "skipped (not configured)")
-    return [docker, postiz_dep_health(cfg, probe=postiz_probe), zernio_dep_health(cfg),
-            llm_cli_dep_health(cfg)]
-
-
-def postiz_doctor_check(cfg: Config, *, probe=None) -> dict | None:
-    """Doctor-shaped check from the SAME Postiz probe."""
-    if not cfg.backend_has_creds("postiz"):
-        return None
-    if not _backend_is_postiz(cfg):
-        return None
-    try:
-        h = _postiz_probe(cfg, probe=probe)
-        healthy = bool(getattr(h, "healthy", False))
-        hint = getattr(h, "hint", "") or ""
-    except Exception as e:
-        _log.warning("postiz_doctor_check: probe failed (%s)", type(e).__name__)
-        healthy = False
-        hint = f"Postiz probe error ({str(e)[:120]}); see docs/POSTIZ_OPS.md."
-    if not hint:
-        hint = "Postiz backend unreachable — its health-check is nginx-only and can lie; see docs/POSTIZ_OPS.md."
-    from fanops.doctor import _check
-    lbl = "Postiz backend reachable (real /integrations probe, not the nginx health-check)"
-    # Observe snapshot miss/stale/missing-row → UNKNOWN (required), never FAIL-as-if-probe-proved-down.
-    if (not healthy) and "snapshot" in hint.lower():
-        return _check(lbl, severity="unknown", hint=hint)
-    return _check(lbl, healthy, hint)
+def dep_health_list(cfg: Config) -> list[DepHealth]:
+    """Runtime dependency rows: the Zernio API and the claude CLI. claude is always a row. A missing
+    binary fails that row only — it does not refuse the process."""
+    return [zernio_dep_health(cfg), llm_cli_dep_health(cfg)]
 
 
 def daemon_liveness_check(cfg: Config) -> dict:
@@ -181,8 +104,8 @@ def heartbeat_stale(cfg: Config, *, interval: int | None = None) -> tuple[float 
 
 
 def build_field_shape(cfg: Config, *, led=None, list_posts=None) -> dict | None:
-    """Learning field-shape verdict — None when not applicable (no postiz key). Fail-open on fetch errors."""
-    if not cfg.backend_has_creds("postiz"):
+    """Learning field-shape verdict — None when not applicable (no zernio key). Fail-open on fetch errors."""
+    if not cfg.backend_has_creds("zernio"):
         return None
     from fanops.field_shape import field_shape_report
     from fanops.ledger import Ledger
@@ -192,28 +115,6 @@ def build_field_shape(cfg: Config, *, led=None, list_posts=None) -> dict | None:
     except Exception as exc:
         _log.warning("build_field_shape: field-shape report failed (%s)", exc)
         return None
-
-
-def snapshot_postiz_probe(cfg: Config):
-    """Observe-mode Postiz probe: deps_health.json only — never calls postiz_health_probe."""
-    from fanops.health import SnapshotFreshness, read_dep_snapshot
-    from fanops.post.postiz import PostizHealth
-    sr = read_dep_snapshot(cfg)
-    if sr.freshness is not SnapshotFreshness.FRESH or not isinstance(sr.data, dict):
-        return PostizHealth(False, None, f"Postiz health unknown (snapshot {sr.freshness.value})")
-    for d in sr.data.get("deps") or []:
-        if (d.get("name") or "") != "postiz":
-            continue
-        ok = bool(d.get("ok"))
-        code = d.get("status_code")
-        detail = d.get("detail") or ""
-        if ok:
-            return PostizHealth(True, 200 if code is None else code, "")
-        return PostizHealth(False, code, detail or "Postiz unhealthy (snapshot)")
-    # Configured-but-missing-from-snapshot → unknown, not silent skip-green
-    if cfg.backend_has_creds("postiz"):
-        return PostizHealth(False, None, "Postiz missing from dep snapshot")
-    return PostizHealth(True, None, "skipped (not configured)")
 
 
 def snapshot_daemon_status(cfg: Config, interval: int) -> dict:
@@ -232,7 +133,7 @@ def snapshot_daemon_status(cfg: Config, interval: int) -> dict:
 
 
 def deps_from_snapshot(cfg: Config) -> list[DepHealth]:
-    """Observe-mode deps: project deps_health.json — no live docker/postiz/zernio probes."""
+    """Observe-mode deps: project deps_health.json — no live zernio/claude probes."""
     from fanops.health import SnapshotFreshness, read_dep_snapshot
     sr = read_dep_snapshot(cfg)
     if sr.freshness is not SnapshotFreshness.FRESH or not isinstance(sr.data, dict):

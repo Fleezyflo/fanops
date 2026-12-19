@@ -4,7 +4,7 @@
   "env_writes": {
     "fanops.studio.golive": [
       {
-        "line": 67,
+        "line": 66,
         "var": "<dynamic>"
       }
     ]
@@ -17,11 +17,11 @@
     "fanops.accounts": [
       {
         "call": "Ledger.transaction",
-        "line": 584
+        "line": 614
       },
       {
         "call": "Ledger.transaction",
-        "line": 677
+        "line": 707
       }
     ],
     "fanops.canary": [
@@ -61,35 +61,35 @@
       },
       {
         "call": "Ledger.transaction",
-        "line": 453
+        "line": 451
       },
       {
         "call": "Ledger.transaction",
-        "line": 1136
+        "line": 1106
       },
       {
         "call": "Ledger.transaction",
-        "line": 1151
+        "line": 1121
       },
       {
         "call": "Ledger.transaction",
-        "line": 1188
+        "line": 1158
       },
       {
         "call": "Ledger.transaction",
-        "line": 1198
+        "line": 1168
       },
       {
         "call": "Ledger.transaction",
-        "line": 1225
+        "line": 1195
       },
       {
         "call": "Ledger.transaction",
-        "line": 1234
+        "line": 1204
       },
       {
         "call": "Ledger.transaction",
-        "line": 1245
+        "line": 1215
       }
     ],
     "fanops.cli_run": [
@@ -147,45 +147,41 @@
     "fanops.post.publish_requeue": [
       {
         "call": "Ledger.transaction",
-        "line": 30
+        "line": 29
       },
       {
         "call": "Ledger.transaction",
-        "line": 86
-      },
-      {
-        "call": "Ledger.transaction",
-        "line": 127
+        "line": 83
       }
     ],
     "fanops.post.run": [
       {
         "call": "Ledger.transaction",
-        "line": 190
+        "line": 147
       },
       {
         "call": "Ledger.transaction",
-        "line": 201
+        "line": 158
       },
       {
         "call": "Ledger.transaction",
-        "line": 232
+        "line": 189
       },
       {
         "call": "Ledger.transaction",
-        "line": 404
+        "line": 357
       },
       {
         "call": "Ledger.transaction",
-        "line": 448
+        "line": 401
       },
       {
         "call": "Ledger.transaction",
-        "line": 483
+        "line": 436
       },
       {
         "call": "Ledger.transaction",
-        "line": 526
+        "line": 479
       }
     ],
     "fanops.recaption": [
@@ -201,15 +197,15 @@
     "fanops.reconcile": [
       {
         "call": "Ledger.transaction",
-        "line": 769
+        "line": 729
       },
       {
         "call": "Ledger.transaction",
-        "line": 844
+        "line": 796
       },
       {
         "call": "Ledger.transaction",
-        "line": 911
+        "line": 820
       }
     ],
     "fanops.responder": [
@@ -317,7 +313,7 @@
       },
       {
         "call": "Ledger.transaction",
-        "line": 162
+        "line": 151
       }
     ],
     "fanops.studio.actions_recover": [
@@ -437,7 +433,7 @@
     "fanops.daemon": [
       {
         "call": "fcntl.flock",
-        "line": 440
+        "line": 435
       }
     ],
     "fanops.hashtag_refresh": [
@@ -543,7 +539,7 @@
     "fanops.cli": [
       {
         "call": "tempfile.mkdtemp",
-        "line": 1415
+        "line": 1385
       }
     ],
     "fanops.post.compress": [
@@ -563,17 +559,7 @@
     "fanops.health_probes": [
       {
         "call": "requests.get",
-        "line": 67
-      }
-    ],
-    "fanops.post.metrics.postiz_read": [
-      {
-        "call": "requests.get",
-        "line": 77
-      },
-      {
-        "call": "requests.get",
-        "line": 159
+        "line": 26
       }
     ],
     "fanops.post.metrics.zernio_read": [
@@ -584,28 +570,6 @@
       {
         "call": "requests.get",
         "line": 549
-      }
-    ],
-    "fanops.post.postiz": [
-      {
-        "call": "requests.put",
-        "line": 233
-      },
-      {
-        "call": "requests.post",
-        "line": 263
-      },
-      {
-        "call": "requests.post",
-        "line": 334
-      },
-      {
-        "call": "requests.get",
-        "line": 361
-      },
-      {
-        "call": "requests.post",
-        "line": 629
       }
     ],
     "fanops.post.zernio": [
@@ -638,7 +602,7 @@
     "fanops.cli": [
       {
         "call": "shutil.rmtree",
-        "line": 1447
+        "line": 1417
       }
     ],
     "fanops.post.compress": [
@@ -699,35 +663,31 @@
       },
       {
         "call": "subprocess.run",
-        "line": 300
+        "line": 299
       },
       {
         "call": "subprocess.run",
-        "line": 305
+        "line": 304
       },
       {
         "call": "subprocess.run",
-        "line": 937
+        "line": 922
       },
       {
         "call": "subprocess.run",
-        "line": 965
+        "line": 950
       },
       {
         "call": "subprocess.run",
-        "line": 970
+        "line": 955
       },
       {
         "call": "subprocess.run",
-        "line": 1004
+        "line": 1035
       },
       {
         "call": "subprocess.run",
-        "line": 1077
-      },
-      {
-        "call": "subprocess.run",
-        "line": 1093
+        "line": 1051
       }
     ],
     "fanops.discover": [
@@ -738,18 +698,6 @@
       {
         "call": "subprocess.run",
         "line": 74
-      }
-    ],
-    "fanops.health": [
-      {
-        "call": "subprocess.Popen",
-        "line": 43
-      }
-    ],
-    "fanops.health_probes": [
-      {
-        "call": "subprocess.run",
-        "line": 26
       }
     ],
     "fanops.ig_hashtag_scrape": [
@@ -816,22 +764,6 @@
         "line": 35
       }
     ],
-    "fanops.post.postiz_errors": [
-      {
-        "call": "subprocess.run",
-        "line": 71
-      }
-    ],
-    "fanops.postiz_lifecycle": [
-      {
-        "call": "subprocess.Popen",
-        "line": 82
-      },
-      {
-        "call": "subprocess.run",
-        "line": 127
-      }
-    ],
     "fanops.reframe": [
       {
         "call": "subprocess.run",
@@ -885,11 +817,11 @@
   },
   "totals": {
     "env_write_sites": 1,
-    "ledger_transaction_sites": 89,
+    "ledger_transaction_sites": 88,
     "lock_sites": 24,
     "mkdtemp_sites": 2,
-    "network_sites_literal_requests": 15,
+    "network_sites_literal_requests": 8,
     "rmtree_sites": 6,
-    "subprocess_sites": 42
+    "subprocess_sites": 36
   }
 }

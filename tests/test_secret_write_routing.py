@@ -17,58 +17,44 @@ def _mem_keyring(monkeypatch):
 
 def _clean(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
-    for k in ("POSTIZ_URL", "POSTIZ_API_KEY", "ZERNIO_API_KEY", "FANOPS_LIVE", "META_GRAPH_TOKEN",
+    for k in ("ZERNIO_API_KEY", "FANOPS_LIVE", "META_GRAPH_TOKEN",
               "META_GRAPH_TOKEN__STAN"):
         monkeypatch.delenv(k, raising=False)
     return Config(root=tmp_path)
 
 
 def test_is_secret_env_key_global_and_per_handle():
-    assert secret_provider.is_secret_env_key("POSTIZ_API_KEY")
     assert secret_provider.is_secret_env_key("ZERNIO_API_KEY")
     assert secret_provider.is_secret_env_key("META_GRAPH_TOKEN")
     assert secret_provider.is_secret_env_key("META_GRAPH_TOKEN__STAN")
     assert secret_provider.is_secret_env_key("FANOPS_IG_SCRAPE_PASSWORD")
     assert secret_provider.is_secret_env_key("FANOPS_IG_SCRAPE_PASSWORD_PERCA_LATE")
     assert not secret_provider.is_secret_env_key("FANOPS_IG_SCRAPE_USER")
-    assert not secret_provider.is_secret_env_key("POSTIZ_URL")
+    assert not secret_provider.is_secret_env_key("ZERNIO_API_URL")
     assert not secret_provider.is_secret_env_key("FANOPS_LIVE")
 
 
 def test_dual_write_secret_stores_keyring_not_env(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
-    (tmp_path / ".env").write_text("POSTIZ_URL=https://old.example\nPOSTIZ_API_KEY=legacy-plain\n")
-    err = golive._dual_write(cfg, "POSTIZ_API_KEY", "ring-secret")
+    (tmp_path / ".env").write_text("ZERNIO_API_URL=https://old.example\nZERNIO_API_KEY=legacy-plain\n")
+    monkeypatch.setenv("ZERNIO_API_KEY", "legacy-plain")      # registered, so the direct os.environ write is undone
+    err = golive._dual_write(cfg, "ZERNIO_API_KEY", "ring-secret")
     assert err is None
     env = (tmp_path / ".env").read_text()
-    assert "POSTIZ_URL=https://old.example" in env
-    assert "POSTIZ_API_KEY" not in env
+    assert "ZERNIO_API_URL=https://old.example" in env
+    assert "ZERNIO_API_KEY" not in env
     assert "ring-secret" not in env
-    assert MemKeyring.get_password("fanops", "POSTIZ_API_KEY") == "ring-secret"
-    assert os.environ["POSTIZ_API_KEY"] == "ring-secret"
+    assert MemKeyring.get_password("fanops", "ZERNIO_API_KEY") == "ring-secret"
+    assert os.environ["ZERNIO_API_KEY"] == "ring-secret"
 
 
 def test_dual_write_non_secret_still_writes_env(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
-    err = golive._dual_write(cfg, "POSTIZ_URL", "https://postiz.example.com")
+    err = golive._dual_write(cfg, "FANOPS_LIVE", "1")
     assert err is None
-    assert (tmp_path / ".env").read_text() == "POSTIZ_URL=https://postiz.example.com\n"
-    assert os.environ["POSTIZ_URL"] == "https://postiz.example.com"
-    assert MemKeyring.get_password("fanops", "POSTIZ_URL") is None
-
-
-def test_set_postiz_config_routes_api_key_to_keyring(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setattr(golive.postiz, "postiz_check_auth", lambda c: True)
-    res = golive.set_postiz_config(cfg, "https://postiz.example.com", "SECRETKEY")
-    assert res.ok is True
-    env = (tmp_path / ".env").read_text()
-    assert "POSTIZ_URL=https://postiz.example.com/api" in env
-    assert "POSTIZ_API_KEY" not in env
-    assert "SECRETKEY" not in env
-    assert MemKeyring.get_password("fanops", "POSTIZ_API_KEY") == "SECRETKEY"
-    assert os.environ["POSTIZ_API_KEY"] == "SECRETKEY"
-    assert "SECRETKEY" not in repr(res)
+    assert (tmp_path / ".env").read_text() == "FANOPS_LIVE=1\n"
+    assert os.environ["FANOPS_LIVE"] == "1"
+    assert MemKeyring.get_password("fanops", "FANOPS_LIVE") is None
 
 
 def test_set_zernio_config_routes_key_to_keyring(tmp_path, monkeypatch):
@@ -86,15 +72,16 @@ def test_set_zernio_config_routes_key_to_keyring(tmp_path, monkeypatch):
 
 def test_keyring_write_round_trip_via_config(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setattr(golive.postiz, "postiz_check_auth", lambda c: True)
-    golive.set_postiz_config(cfg, "https://postiz.example.com", "round-trip-key")
-    assert cfg.postiz_api_key == "round-trip-key"
+    monkeypatch.setenv("ZERNIO_API_KEY", "stale-env")        # registered, so the direct os.environ write is undone
+    monkeypatch.setattr(golive.zernio, "zernio_check_auth", lambda c: True)
+    golive.set_zernio_config(cfg, "round-trip-key")
+    assert cfg.zernio_api_key == "round-trip-key"
 
 
 def test_set_secret_rejects_newline(monkeypatch):
     install_mem_keyring(monkeypatch)
     with pytest.raises(ValueError, match="newline"):
-        secret_provider.set_secret("POSTIZ_API_KEY", "bad\nline")
+        secret_provider.set_secret("ZERNIO_API_KEY", "bad\nline")
 
 
 def test_dual_write_does_not_scrub_env_when_keyring_write_vanishes(tmp_path, monkeypatch):
@@ -115,13 +102,13 @@ def test_dual_write_does_not_scrub_env_when_keyring_write_vanishes(tmp_path, mon
     monkeypatch.setattr(golive, "secret_provider", sp, raising=False)
 
     cfg = _clean(monkeypatch, tmp_path)
-    (tmp_path / ".env").write_text("POSTIZ_API_KEY=legacy-still-here\n")
-    monkeypatch.setenv("POSTIZ_API_KEY", "legacy-still-here")
+    (tmp_path / ".env").write_text("ZERNIO_API_KEY=legacy-still-here\n")
+    monkeypatch.setenv("ZERNIO_API_KEY", "legacy-still-here")
 
-    err = golive._dual_write(cfg, "POSTIZ_API_KEY", "new-secret-that-wont-persist")
+    err = golive._dual_write(cfg, "ZERNIO_API_KEY", "new-secret-that-wont-persist")
 
     assert err is not None                                              # operator is told it failed
-    assert "POSTIZ_API_KEY=legacy-still-here" in (tmp_path / ".env").read_text()  # fallback preserved
-    assert os.environ["POSTIZ_API_KEY"] == "legacy-still-here"          # process env untouched
+    assert "ZERNIO_API_KEY=legacy-still-here" in (tmp_path / ".env").read_text()  # fallback preserved
+    assert os.environ["ZERNIO_API_KEY"] == "legacy-still-here"          # process env untouched
     # restore the real in-memory keyring for any later test in this module
     install_mem_keyring(monkeypatch)

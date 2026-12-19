@@ -12,7 +12,7 @@ import logging
 import shutil
 from datetime import datetime, timedelta, timezone
 from fanops.config import Config
-from fanops.accounts import Accounts
+from fanops.accounts import Accounts, retired_route_note
 from fanops.personas import Personas
 from fanops.validation_gate import learning_validated
 from fanops.errors import ControlFileError, fail_open
@@ -105,13 +105,13 @@ def _zernio_reach_check(cfg: Config, *, auth=None):
     auth = auth or zernio_check_auth
     lbl = "Zernio backend auth ok (authenticated /accounts read)"
     try:
-        return _check(lbl, bool(auth(cfg)), "Zernio unreachable — check ZERNIO_API_KEY / the Zernio API; see docs/POSTIZ_OPS.md.")
+        return _check(lbl, bool(auth(cfg)), "Zernio unreachable — check ZERNIO_API_KEY / the Zernio API; see docs/design/zernio-switchover.md.")
     except ZernioAuthError:
-        return _check(lbl, False, "Zernio rejected the API key (401) — check ZERNIO_API_KEY (Studio Go-Live); see docs/POSTIZ_OPS.md.")
+        return _check(lbl, False, "Zernio rejected the API key (401) — check ZERNIO_API_KEY (Studio Go-Live); see docs/design/zernio-switchover.md.")
     except Exception as e:
         if decide("operator", 0) is EscalationPosture.nonzero:
             logging.getLogger("fanops.doctor").debug("zernio reach probe failed: %s", e)
-            return _check(lbl, False, f"Zernio probe error ({str(e)[:120]}); see docs/POSTIZ_OPS.md.")
+            return _check(lbl, False, f"Zernio probe error ({str(e)[:120]}); see docs/design/zernio-switchover.md.")
         raise
 
 
@@ -332,10 +332,10 @@ def _doctor_notes(cfg: Config, deps: list[DepHealth]) -> list[str]:
     notes.append(f"poster backend: {sending_backend_label(cfg, deps)}"
                  + (" (dryrun — writes payloads, posts nothing)" if not cfg.is_live else " (LIVE)"))
     if lv:
-        notes.append("learning loop: validation-confirmed (lift fields reconciled by cutover) — amplify/bandit may be enabled")
+        notes.append("learning loop: validation-confirmed (a real live metric proved the lift fields) — amplify/bandit may be enabled")
     else:
         notes.append("learning loop: NOT validation-confirmed — variant-amplify stays inert even if enabled; "
-                     "run the Studio Validate learning step (Go-Live > 5 · Validate learning), or `fanops cutover`, to confirm lift fields")
+                     "it confirms itself on the first real, complete live metric")
     try:
         n = len(list(cfg.review.glob("*.jpg"))) if cfg.review.exists() else 0
     except OSError as e:
@@ -358,13 +358,6 @@ def _doctor_notes(cfg: Config, deps: list[DepHealth]) -> list[str]:
             notes.append(f"approval backlog: could not read ({type(e).__name__})")
         else:
             raise
-    # FANOPS_POSTIZ_ONDEMAND is a registered bootstrap key; missing-script note is bring-up, not a publish gate.
-    import os
-    from pathlib import Path
-    ond = (os.getenv("FANOPS_POSTIZ_ONDEMAND") or "").strip()
-    if ond and not Path(ond).expanduser().exists():
-        notes.append(f"FANOPS_POSTIZ_ONDEMAND points at {ond} which does not exist — `fanops up` bring-up "
-                     "cannot find the Postiz on-demand script (set it or install the script)")
     return notes
 
 
@@ -621,11 +614,11 @@ def _claude_login_check(cfg: Config, cli_bin: str) -> dict:
     return _check(f"{cli_bin} on PATH", hint=hint, severity="info")
 
 
-def _assemble_doctor_checks(cfg: Config, *, get=None, postiz_probe=None, zernio_auth=None,
+def _assemble_doctor_checks(cfg: Config, *, get=None, zernio_auth=None,
                             daemon_status=None, probe_policy: str = "live") -> list[dict]:
     """Setup gate checks only (deps/field-shape composed by health_model.build_health_report).
 
-    probe_policy='observe': skip live Meta token network; postiz/zernio/daemon use injectables
+    probe_policy='observe': skip live Meta token network; zernio/daemon use injectables
     (caller supplies snapshot readers). probe_policy='live' (default): real probes."""
     checks: list[dict] = []
     checks.append(_env_settings_check(cfg))
@@ -657,15 +650,23 @@ def _assemble_doctor_checks(cfg: Config, *, get=None, postiz_probe=None, zernio_
                          f"create {cfg.context_path} — it steers every clip/caption; without it the engine runs UNGROUNDED"))
     # 3. accounts.json valid + every active account has a numeric account_id (human step 2)
     try:
-        problems = Accounts.load(cfg).validate()
+        accts = Accounts.load(cfg)
+        problems = accts.validate()
+        retired = accts.retired_routes()
     except Exception as e:                                # malformed accounts.json -> a check failure, not a crash
         if decide("operator", 0) is EscalationPosture.nonzero:
             logging.getLogger("fanops.doctor").debug("accounts.json validate failed: %s", e)
             problems = [str(e)[:160]]
+            retired = []
         else:
             raise
     checks.append(_check("accounts.json valid (every active channel mapped to an id)", not problems,
                          "; ".join(problems) + " — add accounts + map each channel in the Studio Go-Live tab"))
+    # A channel still routed to a retired backend routes nowhere until adopted to Zernio. WARN, never FAIL:
+    # every other channel keeps publishing, and validate() (which blocks runs) deliberately does not see it.
+    for handle, platform in retired:
+        checks.append(_check(retired_route_note(handle, platform), severity="warn",
+                             hint="see docs/design/zernio-switchover.md"))
     # personas.json valid — same MOL-79 surface as accounts: per-row skips promote via validate(),
     # corrupt JSON / wrong top-level shape fail the check (never a silent pass).
     try:
@@ -678,24 +679,6 @@ def _assemble_doctor_checks(cfg: Config, *, get=None, postiz_probe=None, zernio_
             raise
     checks.append(_check("personas.json valid (malformed rows skipped loud)", not persona_problems,
                          "; ".join(persona_problems) + " — fix the row in personas.json"))
-    # ECC fix #14: read cutover state ONCE here and reuse in BOTH the postiz branch and the notes
-    # block below (it was read twice per doctor_report — two cutover.json reads on every call).
-    lv = learning_validated(cfg)
-    # 4. poster + key consistency (human step 3) — mirrors cli._check_preflight
-    if cfg.backend_has_creds("postiz"):
-        checks.append(_check("POSTIZ_URL + POSTIZ_API_KEY set (Postiz routed)",
-                             cfg.postiz_url is not None and cfg.postiz_api_key is not None,
-                             "set POSTIZ_URL (your self-hosted instance) + POSTIZ_API_KEY (Postiz "
-                             "Settings > Developers > Public API) — connect in Studio Go-Live"))
-        # Postiz-learning readiness (booleans only, never the key): the loop only acts once the key is set,
-        # every active channel is mapped, AND cutover confirmed the lift fields. Hint names the FIRST gap.
-        ready = cfg.postiz_api_key is not None and not problems and lv   # lv hoisted above (ECC fix #14)
-        if cfg.postiz_api_key is None: hint = "Connect Postiz (Go-Live > 1 · Connect Postiz)"
-        elif problems:                hint = "map every channel (Go-Live > 3 · Map each channel to Postiz)"
-        elif not lv:                  hint = "run the Studio Validate learning step (Go-Live > 5 · Validate learning)"
-        else:                         hint = ""
-        checks.append(_check("Postiz learning ready (key + channels mapped + cutover validated)", ready, hint))
-
     # D15: live-route COHERENCE via health_model.half_live_state — ONE compute for doctor + UI (MOL-965 WP2).
     from fanops.health_projectors import half_live_state
     from fanops.health_types import HALF_LIVE_CHECK_LABEL
@@ -714,17 +697,10 @@ def _assemble_doctor_checks(cfg: Config, *, get=None, postiz_probe=None, zernio_
     if htag is not None:
         checks.append(htag)
 
-    # T10: REAL backend reachability on the publish path (the operator-confirms-health step, as code). Postiz's
-    # docker health-check is nginx-only and LIES while the Node backend crash-loops (mastra_ai_spans) — the real
-    # probe (GET /integrations, postiz_health_probe) goes PAST nginx. Zernio auth can lapse the same way. Each
-    # check is applicable ONLY when that backend has creds (else it is N/A — never a false alarm on a single-
-    # backend deployment), FAILS CLOSED on a down/unauthorized/erroring probe, and NEVER echoes a key. The
-    # probes are injected so tests never hit the network; None -> the real client.
-    # Observe: caller must inject snapshot probes (build_health_report does); never default to live.
-    from fanops.health_probes import postiz_doctor_check
-    pcheck = postiz_doctor_check(cfg, probe=postiz_probe)
-    if pcheck is not None:
-        checks.append(pcheck)
+    # T10: REAL backend reachability on the publish path (the operator-confirms-health step, as code). Zernio
+    # auth can lapse while the host answers. The check is applicable ONLY when Zernio has creds (else it is N/A),
+    # FAILS CLOSED on a down/unauthorized/erroring probe, and NEVER echoes a key. The probe is injected so tests
+    # never hit the network; None -> the real client. Observe: never default to live.
     if probe_policy == "observe" and zernio_auth is None:
         zcheck = None  # no live Zernio on observe unless injectable supplied
     else:
@@ -818,7 +794,7 @@ def setup_state(cfg: Config) -> str:
     """Derive the operator's setup position from existing signals (never cached)."""
     if not _brief_ok(cfg) or _accounts_problems(cfg):
         return SetupState.NOT_CONFIGURED
-    if cfg.postiz_api_key is None:
+    if cfg.zernio_api_key is None:
         return SetupState.CONFIGURED
     try:
         ready = bool(Accounts.load(cfg).live_ready_channels())
@@ -838,7 +814,7 @@ def setup_state(cfg: Config) -> str:
 
 
 def setup_next_action(cfg: Config) -> str:
-    """Next operator action for the current setup_state — mirrors doctor Postiz-learning hints."""
+    """Next operator action for the current setup_state."""
     from fanops.pipeline_status import source_backlog
     from fanops.ledger import Ledger
     led = Ledger.load(cfg)
@@ -854,19 +830,19 @@ def setup_next_action(cfg: Config) -> str:
             return f"create {cfg.context_path} — it steers every clip/caption"
         return "; ".join(problems) + " — add accounts + map each channel in the Studio Go-Live tab"
     if state == SetupState.CONFIGURED:
-        return "Connect Postiz (Go-Live > 1 · Connect Postiz)"
+        return "Connect Zernio (Go-Live > 1 · Connect Zernio)"
     if state == SetupState.CONNECTED:
         if problems:
-            return "map every channel (Go-Live > 3 · Map each channel to Postiz)"
+            return "map every channel (Go-Live > 3 · Map channels)"
         if not learning_validated(cfg):
-            return "run the Studio Validate learning step (Go-Live > 5 · Validate learning)"
-        return "map every channel (Go-Live > 3 · Map each channel to Postiz)"
+            return "go live when ready (Go-Live > 5 · Go live) — learning confirms itself on the first real live metric"
+        return "map every channel (Go-Live > 3 · Map channels)"
     if state == SetupState.VALIDATED:
         return "go live when ready (Go-Live > flip to LIVE, or `fanops init --go-live`)"
     return "operating — run `fanops run` or open the Studio"
 
 
-def doctor_report(cfg: Config, *, get=None, postiz_probe=None, zernio_auth=None) -> dict:
+def doctor_report(cfg: Config, *, get=None, zernio_auth=None) -> dict:
     """Return {checks, notes, deps?, field_shape?} — thin view over health_model.build_health_report."""
     from fanops.health_model import build_health_report
-    return build_health_report(cfg, get=get, postiz_probe=postiz_probe, zernio_auth=zernio_auth).as_dict()
+    return build_health_report(cfg, get=get, zernio_auth=zernio_auth).as_dict()

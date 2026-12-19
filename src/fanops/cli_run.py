@@ -41,8 +41,8 @@ def learn_pass(cfg: Config, *, window: str = "30d") -> None:
     # lost-update window cmd_track closes (ECC-review fix #1): the metrics FETCH (up to ~30s network)
     # runs OUTSIDE the ledger lock; only classify/amplify/retire run inside a tight transaction.
     # Holding the flock across the network call serialized any concurrent advance/ingest behind it.
-    # Snapshot the published submission_ids FIRST (postiz/zernio read per-post analytics, so the client
-    # must know which ids to fetch).
+    # Snapshot the published submission_ids FIRST (the Zernio sweep matches rows to these posts' ids, so the
+    # client must know which ids to fetch).
     # Raises on a fetch/apply hiccup; the caller logs+swallows so the unattended run stays exit 0.
     led0 = Ledger.load(cfg)
     pollable_posts = [p for p in led0.posts.values()   # P3: published OR analyzed (re-pollable)
@@ -180,7 +180,7 @@ def cmd_run_pass(cfg: Config, base_time: str) -> _CmdRunPassOutcome:
     # P4(b) cross-account reach dim-bias: SYMMETRIC with variant_amplify — a SEPARATE, independently
     # gated learning pass so the unattended run applies a proven higher-reach creative dim, not only
     # the manual `fanops p4-bias` verb. Gated by its OWN kill switch (cfg.p4_dim_bias, default OFF) AND
-    # the live-backend+key guard; apply_p4_dim_bias is amplify-only AND stays INERT until cutover
+    # the live-backend+key guard; apply_p4_dim_bias is amplify-only AND stays INERT until learning
     # validation (validation_gate.learning_validated), so wiring it in is fail-SAFE. Own try/except —
     # a hiccup is swallowed (exit stays 0) and can't touch the blocks above.
     if cfg.p4_dim_bias and cfg.is_live_backend:

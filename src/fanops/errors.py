@@ -40,22 +40,15 @@ class StageBusyError(Exception):
 class AuthError(Exception):
     """Base class for a FATAL poster auth/credential failure (bad/missing key, HTTP 401). The
     publish loop halts the WHOLE queue by TYPE on this (every post fails on a bad key — grinding
-    through is pointless, FIX F52). Backend-specific subclasses (PostizAuthError, ZernioAuthError)
+    through is pointless, FIX F52). Backend-specific subclasses (ZernioAuthError)
     carry the right operator message; the halt + CLI-exit logic catch the base so a new backend's
     auth failure halts identically without touching every call site."""
-
-
-class PostizAuthError(AuthError):
-    """A Postiz authentication failure (bad/missing POSTIZ_API_KEY, HTTP 401) from the free
-    self-hosted poster backend. Same fatal semantics as the AuthError base (halt the queue by type),
-    different operator message (check POSTIZ_API_KEY). Body WITHHELD in the message to avoid leaking
-    the key into stdout/ledger/run.log."""
 
 
 class ZernioAuthError(AuthError):
     """A Zernio authentication failure (bad/missing ZERNIO_API_KEY, HTTP 401) from the hosted Zernio
     scheduler backend (publishes TikTok without the operator passing TikTok app review — Zernio owns the
-    app). Same fatal semantics as the others (halt the queue by TYPE), different operator message (check
+    app). Same fatal semantics as the AuthError base (halt the queue by TYPE), different operator message (check
     ZERNIO_API_KEY). Body WITHHELD so the Bearer key never lands in stdout/ledger/run.log."""
 
 
@@ -84,19 +77,11 @@ class DownloadError(Exception):
     returncode was an audit silent-failure finding). Message carries the stderr tail, truncated."""
 
 
-class CutoverError(Exception):
-    """An operator-facing refusal or failure in the live-cutover validation harness (cutover.py):
-    a missing key, a dryrun backend where the live path is required, a missing confirm flag, a
-    non-2xx POST, or a not-yet-available metrics row. One-line, cli.main-caught -> exit 2, like
-    ControlFileError. It is NOT a pipeline error (cutover never touches the ledger or the unit
-    chain) — it only ever means the operator's manual go-live probe needs a different input."""
-
-
 class MetaInsightsScopeError(Exception):
     """Leg 2 (Insight): the Meta Graph media-insights read was REFUSED for lack of the
     `instagram_manage_insights` token scope (a permission error, not a transport blip). Deliberately NOT an
     AuthError — a missing INSIGHTS scope must not halt the PUBLISH queue (publishing uses a different
-    Postiz/Zernio credential entirely). It fails the insights pass CLOSED + LOUD: pull_imported_insights
+    Zernio credential entirely). It fails the insights pass CLOSED + LOUD: pull_imported_insights
     catches this, sets the `insights_blocked` breadcrumb (Home strip + imported pull), and every row keeps its
     PRIOR snapshot — there is no silent degrade and never a wrong number written. Granting the one scope is
     the single unblock. Body WITHHELD from the message (the access_token can appear in a Graph error echo)."""
@@ -128,7 +113,7 @@ def reason(exc: Exception) -> str:
         return f"{len(errs)} validation error(s): {loc} — {head.get('msg', exc)}"
     # Domain errors often have redundant "Error: " prefixes or class names
     msg = str(exc)
-    for prefix in ("ToolchainMissingError: ", "CutoverError: ", "DownloadError: ", "AuthError: "):
+    for prefix in ("ToolchainMissingError: ", "DownloadError: ", "AuthError: "):
         if msg.startswith(prefix): msg = msg[len(prefix):]; break
     return msg
 

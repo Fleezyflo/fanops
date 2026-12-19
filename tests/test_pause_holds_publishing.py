@@ -22,13 +22,12 @@ _LIVE_URL = "https://www.instagram.com/reel/AAA/"
 
 
 def _live_root(tmp_path, monkeypatch):
-    """A live Postiz root with one approved post due now and three qualifying tags, every send seam recorded:
-    the poster, the media upload, the Postiz wake-up and the Studio health probe. Reconcile is recorded and
-    does nothing: it only polls posts already submitted, and this file is about the send."""
+    """A live Zernio root with one approved post due now and three qualifying tags, every send seam recorded:
+    the poster, the media upload and the Studio health probe. Reconcile is recorded and does nothing: it only
+    polls posts already submitted, and this file is about the send."""
     monkeypatch.setenv("FANOPS_LIVE", "1")
-    monkeypatch.setenv("FANOPS_POSTER", "postiz")
-    monkeypatch.setenv("POSTIZ_URL", "https://postiz.example.com")
-    monkeypatch.setenv("POSTIZ_API_KEY", "pk")
+    monkeypatch.setenv("FANOPS_POSTER", "zernio")
+    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
     cfg = Config(root=tmp_path)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(json.dumps({"accounts": [
@@ -44,7 +43,7 @@ def _live_root(tmp_path, monkeypatch):
                           platform=Platform.instagram, caption="ship it", media_urls=["https://h/v.mp4"],
                           scheduled_time=iso_z(datetime.now(timezone.utc)), state=PostState.queued))
     qualify_all(cfg)                                     # U3: real clock — advance and the Studio read it
-    seen = SimpleNamespace(sent=[], uploads=[], woke=[], probed=[], reconciled=[])
+    seen = SimpleNamespace(sent=[], uploads=[], probed=[], reconciled=[])
 
     class _Poster:
         def publish(self, led, post_id):
@@ -55,16 +54,14 @@ def _live_root(tmp_path, monkeypatch):
 
     monkeypatch.setattr(run, "get_poster", lambda cfg, backend=None: _Poster())
     monkeypatch.setattr(run, "_ensure_media", lambda led, cfg, post, backend, **kw: seen.uploads.append(post.id))
-    monkeypatch.setattr("fanops.postiz_lifecycle.ensure_up", lambda cfg: seen.woke.append(True))
-    monkeypatch.setattr("fanops.post.postiz.postiz_health_probe",
-                        lambda cfg: seen.probed.append(True) or SimpleNamespace(healthy=True, status_code=200))
+    monkeypatch.setattr("fanops.post.zernio.zernio_check_auth", lambda cfg: seen.probed.append(True) or True)
     monkeypatch.setattr(pipeline, "_reconcile_safe", lambda cfg, log: seen.reconciled.append(True))
     return cfg, seen
 
 
 def _nothing_sent(cfg, seen) -> None:
-    """No poster call, no media upload, no Postiz wake-up, and no claim (the claim flips queued to submitting)."""
-    assert seen.sent == [] and seen.uploads == [] and seen.woke == []
+    """No poster call, no media upload, and no claim (the claim flips queued to submitting)."""
+    assert seen.sent == [] and seen.uploads == []
     assert Ledger.load(cfg).posts["p1"].state is PostState.queued
 
 

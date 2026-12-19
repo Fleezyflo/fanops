@@ -150,7 +150,7 @@ def pipeline_status(cfg: Config) -> dict:
         # deployment with per-channel routing, cfg.poster_backend still reads 'dryrun' (the legacy
         # FANOPS_POSTER is the fallback bridge, not the per-channel source of truth) — surfacing it
         # printed 'dryrun' on a system that was actually publishing live, the UI lie that triggered this fix.
-        # _publish_mode_label resolves to the distinct providers actually publishing (e.g. 'postiz, zernio'),
+        # _publish_mode_label resolves to the distinct providers actually publishing (e.g. 'zernio'),
         # or 'dryrun' when cfg.is_live is False. ONE source for every status surface — no more divergence
         # between Home (which already used _publish_mode_label) and Make/Schedule/Publish (which used the
         # legacy global). hx-confirm gates that read `backend != 'dryrun'` still trigger when ANY channel

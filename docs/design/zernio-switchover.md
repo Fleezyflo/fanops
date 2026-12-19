@@ -55,9 +55,45 @@ ids. The self-hosted Postiz (Docker) is retired.
 
 ## What changes in code (unit `retire-postiz`)
 
-Postiz is removed: its client, stats reader, mirror, cutover harness, on-demand lifecycle and reaper, health probes,
-Go-Live panels, `POSTIZ_*` settings and docs. With no Postiz stats calls left, the log flood goes too. An accounts.json
-channel still naming `postiz` routes nowhere until it is adopted to Zernio.
+1. **Backends.** `config.py::_VALID_BACKENDS` is `dryrun` and `zernio`; `config.py::_LIVE_BACKENDS` is `zernio`;
+   `config.py::_RETIRED_BACKENDS` is `postiz`. `FANOPS_POSTER=postiz` is an unknown value: dryrun with a warning,
+   like any typo.
+2. **A channel still routed to Postiz** (in accounts.json `backends`):
+   - It loads and keeps its integration id (`accounts.py::_normalize_row_backends`).
+   - It resolves to no provider (`accounts.py::Accounts.resolve_backend`, `Accounts.effective_provider`), and
+     `FANOPS_POSTER` never bridges it. Its posts stay queued; stats and reconcile skip them
+     (`reconcile_mirror.py::_poll_backend_for_sid` no longer sends a channel with no provider to the global backend).
+   - It is not a `validate()` problem, which would block every run. Doctor warns, and the Go-Live channel shows the
+     same note (`accounts.py::retired_route_note`, `Accounts.retired_routes`).
+   - `accounts.py::set_backend` refuses `postiz`. Go-Live Adopt writes the Zernio id and `zernio`.
+3. **Deleted:**
+   - The modules: `post/postiz.py`, `post/postiz_errors.py`, `post/metrics/postiz_read.py`, `postiz_lifecycle.py`,
+     `cutover.py` and `cutover_postiz.py`.
+   - The CLI's `fanops cutover` verb and `fanops init`'s Postiz flags.
+   - The `POSTIZ_*`, `R2_*`, `FANOPS_MEDIA_PUBLIC_BASE` and `FANOPS_POSTIZ_*` settings.
+   - The Postiz plane of `fanops up` and the `com.fanops.postiz-reaper` agent.
+   - The Postiz and Docker health rows and doctor checks.
+   - Go-Live's Postiz connect, refresh and validate routes. Discover lists Zernio channels only.
+   - The digest's mirror-drift section.
+4. **Reconcile** (`reconcile.py::reconcile_due`, `reconcile_mirror.py::_reconcile_reads`). The bulk Postiz mirror is
+   gone. Zernio is polled per post for pending posts and for a TikTok `failed` post with a real id; nothing else is
+   observed. `reconcile.py::pending_lateness` no longer reads `postiz_state`.
+5. **Publish.**
+   - The Postiz throttle and R2 mirror are gone. Media uploads are Zernio's presign and PUT only.
+   - The 429 half of the publish circuit is gone: Zernio parks a 429 as `needs_reconcile`. The circuit now trips
+     only on an unreachable provider (`post/run.py::publish_due`).
+   - `post/publish_requeue.py::_requeue_rate_limited_for_daemon` stays for rate-limited rows already in the ledger.
+     It re-queues them for now.
+6. **Stats.**
+   - One lift-key set serves every platform (`track.py::_LIFT_KEYS`).
+   - Doctor's field-shape section reads `post/metrics/zernio_read.py::_ZERNIO_LABEL_MAP` through
+     `track.py::_default_list_posts`.
+7. **Learning validation.** The first real, complete live metric writes the `metrics_confirmed` stamp
+   (`track.py::_stamp_metrics_confirmed`) that `validation_gate.py::learning_validated` reads. No operator step.
+8. **Persisted data is kept.** Every model field stays, `Post.postiz_state` included: old rows still load.
+   `reconcile_mirror.py::_POSTIZ_CUID` keeps a leftover Postiz id from being sent to Zernio.
+
+With no Postiz stats calls left, the log flood goes too.
 
 ## What the operator does
 
@@ -71,11 +107,37 @@ channel still naming `postiz` routes nowhere until it is adopted to Zernio.
      without it, YouTube stats calls fail with 412.
 3. **Adopt them in Studio.** Go-Live, then Discover, then tick each channel and Confirm. This writes `integrations` and
    `backends: zernio` for each.
+4. **Clean up the host (one-time).**
+   - FanOps no longer installs or watches `com.fanops.postiz-reaper` or `com.fanops.media-sync`. If either plist
+     is on the host, boot it out and delete it:
+     ```bash
+     for lbl in com.fanops.postiz-reaper com.fanops.media-sync; do
+       launchctl bootout "gui/$(id -u)/$lbl" 2>/dev/null || true
+       rm -f "$HOME/Library/LaunchAgents/$lbl.plist"
+     done
+     ```
+   - Nothing reads the `POSTIZ_*`, `R2_*`, `FANOPS_MEDIA_PUBLIC_BASE` or `FANOPS_POSTIZ_*` lines in the live
+     `.env`. Removing them is optional.
+   - `FANOPS_POSTER=postiz` now reads as dryrun. A deployment that was live only through that line (no
+     `FANOPS_LIVE` line) is dryrun until the line is removed and Go-Live's Go live sets `FANOPS_LIVE=1` after the
+     channels are adopted. Setting `FANOPS_POSTER=zernio` instead makes it live at once.
 
 From then on:
 - The daemon publishes each queued post through Zernio when it is due and its three tags are measured.
 - Reconcile records the permalink and the platform's own post id.
 - The next stats sweep reads the post's metrics, including the reels Postiz published.
+
+## A channel still routed to the retired backend
+
+Until it is adopted, an accounts.json channel whose `backends` still names `postiz`:
+- loads, keeps its integration id, and publishes nothing: its posts stay queued and its stats are not read;
+- does not block the other channels (it is not a `validate()` problem);
+- shows on `fanops doctor` as a warning and on its Go-Live card as the note
+  "{handle}/{platform} routes to Postiz, which is retired: connect the account in Zernio, then Go-Live → Discover →
+  Adopt".
+
+Adopting it with the route confirm ticked rewrites it to `zernio` and its Zernio id. Without the confirm only the
+id changes, and the channel still publishes nothing.
 
 ## Not changed, and why
 

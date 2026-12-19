@@ -62,9 +62,9 @@ def apply_p4_dim_bias(led: Ledger, cfg: Config) -> Ledger:
         return led                                  # kill switch / default OFF -> inert
     if not learning_validated(cfg):
         # unfreezes AUTOMATICALLY on the first real non-degraded live metric (track auto-stamps
-        # metrics_confirmed) — NOT an operator step; `fanops cutover metrics` is only an optional early probe.
+        # metrics_confirmed) — NOT an operator step.
         get_logger(cfg)("p4_dim_bias", "-", "skipped_unvalidated",
-                        hint="auto-unfreezes on the first real non-degraded live metric (optional early: `fanops cutover metrics`)")
+                        hint="auto-unfreezes on the first real non-degraded live metric")
         return led
     try:
         candidates = dim_bias_candidates(led, cfg)

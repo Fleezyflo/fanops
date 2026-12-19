@@ -93,7 +93,7 @@ def _seed_queued_post(cfg: Config, post_id: str = "p1", *,
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(json.dumps({"accounts": [
         {"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active",
-         "integrations": {"instagram": "ig_1"}, "backends": {"instagram": "postiz"}}]}))
+         "integrations": {"instagram": "ig_1"}, "backends": {"instagram": "zernio"}}]}))
     led = Ledger.load(cfg)
     led.add_source(Source(id="s1", source_path="/x.mp4", duration=10.0))
     led.add_moment(Moment(id="m1", parent_id="s1", content_token="0-7", start=0, end=7,
@@ -114,7 +114,7 @@ def test_publish_now_writes_audit_entry(tmp_path, monkeypatch, mocker):
     """R3/D17: a successful publish_now MUST leave an audit breadcrumb naming the
     post id. The 5 ghost-publishes had no such trace."""
     monkeypatch.setenv("FANOPS_LIVE", "1")
-    monkeypatch.setenv("FANOPS_POSTER", "postiz")
+    monkeypatch.setenv("FANOPS_POSTER", "zernio")
     cfg = Config(root=tmp_path)
     _seed_queued_post(cfg, "p1")
     from tag_line_fakes import qualify_all
@@ -125,8 +125,7 @@ def test_publish_now_writes_audit_entry(tmp_path, monkeypatch, mocker):
         led.posts[pid].public_url = "https://www.instagram.com/p/audit/"
         led.save()
         return "published"
-    from fanops.post.postiz import PostizHealth
-    mocker.patch("fanops.post.postiz.postiz_health_probe", return_value=PostizHealth(True, 200, ""))   # T10: probe healthy -> reach the audit-writing success path
+    mocker.patch("fanops.post.zernio.zernio_check_auth", return_value=True)   # T10: probe healthy -> reach the audit-writing success path
     mocker.patch("fanops.post.run.publish_post", side_effect=_fake_publish)
     from fanops.studio.actions_publish import publish_now
     res = publish_now(cfg, "p1", confirmed=True)

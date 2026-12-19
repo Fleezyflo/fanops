@@ -31,7 +31,6 @@ def dispatch(args, cfg: Config) -> int:
     if args.cmd == "adjust":   return cli.cmd_adjust(cfg, args.winner_pct, args.retire_pct, args.lift_floor)
     if args.cmd == "amplify-variants": return cli.cmd_amplify_variants(cfg)
     if args.cmd == "p4-bias": return cli.cmd_p4_bias(cfg)
-    if args.cmd == "cutover":  return cli.cmd_cutover(cfg, args)
     if args.cmd == "wipe":     return cli.cmd_wipe(cfg, args)
     if args.cmd == "purge":    return cli.cmd_purge(cfg, args)
     if args.cmd == "restore":  return cli.cmd_restore(cfg, args)
@@ -40,7 +39,7 @@ def dispatch(args, cfg: Config) -> int:
         return cmd_paths_rebase(cfg, args)
     if args.cmd == "learn":
         if args.learn_cmd == "doctor":
-            from fanops.learn_doctor import cmd_learn_doctor   # lazy: keeps requests/postiz off the core path
+            from fanops.learn_doctor import cmd_learn_doctor   # lazy: keeps requests off the core path
             return cmd_learn_doctor(cfg)
         return 2
     if args.cmd == "hashtags":

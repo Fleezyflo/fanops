@@ -1,6 +1,6 @@
 """M4a — discover → adopt onboarding (backend). `discover_channels` lists every channel the CONNECTED
-providers (Postiz + Zernio) already hold, each proposed with a deterministic handle + match; fail-soft per
-provider. `adopt_channels` creates the account + maps the id (always) and routes it to its provider (confirm +
+provider (Zernio) already holds, each proposed with a deterministic handle + match; a failed list is noted,
+never raised. `adopt_channels` creates the account + maps the id (always) and routes it to its provider (confirm +
 creds gated). `accounts.ensure_channel` is the idempotent adopt-side writer (add account / append platform).
 Deterministic matching only (exact normalized handle or an existing id) — FanOps never merges on a guess."""
 import json
@@ -9,12 +9,11 @@ import pytest
 from fanops.config import Config
 from fanops.accounts import Accounts, ensure_channel
 from fanops.models import Platform
-from fanops.post.postiz import PostizIntegration
 from fanops.post.zernio import ZernioAccount
 from fanops.studio import golive
 
 
-_KEYS = ("FANOPS_LIVE", "FANOPS_POSTER", "POSTIZ_URL", "POSTIZ_API_KEY", "ZERNIO_API_KEY", "BLOTATO_API_KEY")
+_KEYS = ("FANOPS_LIVE", "FANOPS_POSTER", "ZERNIO_API_KEY", "BLOTATO_API_KEY")
 _BASELINE = {k: os.environ.get(k) for k in _KEYS}
 
 
@@ -92,30 +91,27 @@ def test_ensure_channel_does_not_clobber_existing_persona(tmp_path, monkeypatch)
 
 
 # ------------------------------------------------------------------ discover_channels ----
-def _both_connected(monkeypatch):
-    monkeypatch.setenv("POSTIZ_URL", "https://p.example.com"); monkeypatch.setenv("POSTIZ_API_KEY", "pk")
+def _connected(monkeypatch):
     monkeypatch.setenv("ZERNIO_API_KEY", "zk")
-    monkeypatch.setattr(golive.postiz, "postiz_list_integrations",
-                        lambda c: [PostizIntegration(id="ig_1", name="Mark Makmouly", platform="instagram")])
     monkeypatch.setattr(golive.zernio, "zernio_list_accounts",
-                        lambda c: [ZernioAccount(id="tk_9", name="perca.late", platform="tiktok")])
+                        lambda c: [ZernioAccount(id="ig_1", name="Mark Makmouly", platform="instagram"),
+                                   ZernioAccount(id="tk_9", name="perca.late", platform="tiktok")])
 
 
-def test_discover_merges_both_providers(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path); _seed(cfg, []); _both_connected(monkeypatch)
+def test_discover_lists_every_connected_channel(tmp_path, monkeypatch):
+    cfg = _clean(monkeypatch, tmp_path); _seed(cfg, []); _connected(monkeypatch)
     res = golive.discover_channels(cfg)
     assert res.ok is True
-    provs = {c.provider for c in res.detail["channels"]}
-    assert provs == {"postiz", "zernio"}
-    ig = next(c for c in res.detail["channels"] if c.provider == "postiz")
+    assert {(c.provider, c.platform) for c in res.detail["channels"]} == {("zernio", "instagram"), ("zernio", "tiktok")}
+    ig = next(c for c in res.detail["channels"] if c.platform == "instagram")
     assert ig.suggested_handle == "markmakmouly" and ig.match is None and ig.already_mapped is False
 
 
 def test_discover_matches_existing_handle_deterministically(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
     _seed(cfg, [{"handle": "@markmakmouly", "account_id": "", "platforms": ["instagram"], "status": "active"}])
-    _both_connected(monkeypatch)
-    ig = next(c for c in golive.discover_channels(cfg).detail["channels"] if c.provider == "postiz")
+    _connected(monkeypatch)
+    ig = next(c for c in golive.discover_channels(cfg).detail["channels"] if c.platform == "instagram")
     assert ig.match == "markmakmouly" and ig.already_mapped is False   # handle matches; this id not yet mapped
 
 
@@ -123,33 +119,19 @@ def test_discover_flags_already_mapped_id(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
     _seed(cfg, [{"handle": "@mark", "account_id": "", "platforms": ["instagram"], "status": "active",
                  "integrations": {"instagram": "ig_1"}}])
-    _both_connected(monkeypatch)
-    ig = next(c for c in golive.discover_channels(cfg).detail["channels"] if c.provider == "postiz")
+    _connected(monkeypatch)
+    ig = next(c for c in golive.discover_channels(cfg).detail["channels"] if c.platform == "instagram")
     assert ig.match == "mark" and ig.already_mapped is True            # id already on an account
-
-
-def test_discover_fail_soft_one_provider_unconnected(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path); _seed(cfg, [])
-    monkeypatch.setenv("ZERNIO_API_KEY", "zk")                  # only zernio connected
-    monkeypatch.setattr(golive.zernio, "zernio_list_accounts",
-                        lambda c: [ZernioAccount(id="tk_9", name="perca.late", platform="tiktok")])
-    res = golive.discover_channels(cfg)
-    assert res.ok is True
-    assert {c.provider for c in res.detail["channels"]} == {"zernio"}
-    assert any("postiz" in n and "not connected" in n for n in res.detail["notes"])
 
 
 def test_discover_fail_soft_provider_list_error(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path); _seed(cfg, [])
-    monkeypatch.setenv("POSTIZ_URL", "https://p"); monkeypatch.setenv("POSTIZ_API_KEY", "pk")
     monkeypatch.setenv("ZERNIO_API_KEY", "zk")
-    monkeypatch.setattr(golive.postiz, "postiz_list_integrations",
-                        lambda c: (_ for _ in ()).throw(RuntimeError("boom")))
     monkeypatch.setattr(golive.zernio, "zernio_list_accounts",
-                        lambda c: [ZernioAccount(id="tk_9", name="x", platform="tiktok")])
+                        lambda c: (_ for _ in ()).throw(RuntimeError("boom")))
     res = golive.discover_channels(cfg)
-    assert res.ok is True and {c.provider for c in res.detail["channels"]} == {"zernio"}   # postiz error didn't abort
-    assert any("postiz" in n.lower() for n in res.detail["notes"])
+    assert res.ok is True and res.detail["channels"] == []              # the list error is noted, never raised
+    assert any("zernio" in n.lower() and "boom" in n for n in res.detail["notes"])
 
 
 def test_discover_refused_when_no_provider_connected(tmp_path, monkeypatch):
@@ -160,8 +142,8 @@ def test_discover_refused_when_no_provider_connected(tmp_path, monkeypatch):
 
 # ------------------------------------------------------------------ adopt_channels ----
 def test_adopt_creates_and_maps_but_no_route_without_confirm(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path); _seed(cfg, []); monkeypatch.setenv("POSTIZ_API_KEY", "pk")
-    res = golive.adopt_channels(cfg, [{"provider": "postiz", "id": "ig_1", "platform": "instagram", "handle": "@new"}],
+    cfg = _clean(monkeypatch, tmp_path); _seed(cfg, []); monkeypatch.setenv("ZERNIO_API_KEY", "zk")
+    res = golive.adopt_channels(cfg, [{"provider": "zernio", "id": "ig_1", "platform": "instagram", "handle": "@new"}],
                                 confirmed=False)
     assert res.ok is True and res.detail["adopted"] == 1 and res.detail["routed"] == 0
     accts = Accounts.load(cfg)
@@ -189,10 +171,10 @@ def test_adopt_confirmed_without_creds_maps_but_does_not_route(tmp_path, monkeyp
 
 
 def test_adopt_per_row_isolated_bad_row_does_not_abort(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path); _seed(cfg, []); monkeypatch.setenv("POSTIZ_API_KEY", "pk")
+    cfg = _clean(monkeypatch, tmp_path); _seed(cfg, []); monkeypatch.setenv("ZERNIO_API_KEY", "zk")
     res = golive.adopt_channels(cfg, [
-        {"provider": "postiz", "id": "ig_1", "platform": "myspace", "handle": "@bad"},     # unknown platform
-        {"provider": "postiz", "id": "ig_2", "platform": "instagram", "handle": "@good"},
+        {"provider": "zernio", "id": "ig_1", "platform": "myspace", "handle": "@bad"},     # unknown platform
+        {"provider": "zernio", "id": "ig_2", "platform": "instagram", "handle": "@good"},
     ], confirmed=True)
     assert res.detail["adopted"] == 1                          # the good row still adopted
     handles = {a.handle for a in Accounts.load(cfg).accounts}
@@ -215,7 +197,7 @@ def test_adopt_existing_handle_new_platform(tmp_path, monkeypatch):
 
 def test_adopt_incomplete_selection_recorded_not_crashed(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path); _seed(cfg, [])
-    res = golive.adopt_channels(cfg, [{"provider": "postiz", "platform": "instagram", "handle": "@x"}],  # no id
+    res = golive.adopt_channels(cfg, [{"provider": "zernio", "platform": "instagram", "handle": "@x"}],  # no id
                                 confirmed=True)
     assert res.ok is True and res.detail["adopted"] == 0
     assert res.detail["rows"][0]["ok"] is False
@@ -249,8 +231,8 @@ def test_discover_skips_unknown_platform_channel(tmp_path, monkeypatch):
 
 # ------------------------------------------------------------------ M2: unrouted row reason ----
 def test_adopt_unrouted_row_records_reason_confirm(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path); _seed(cfg, []); monkeypatch.setenv("POSTIZ_API_KEY", "pk")
-    res = golive.adopt_channels(cfg, [{"provider": "postiz", "id": "ig_1", "platform": "instagram", "handle": "@n"}],
+    cfg = _clean(monkeypatch, tmp_path); _seed(cfg, []); monkeypatch.setenv("ZERNIO_API_KEY", "zk")
+    res = golive.adopt_channels(cfg, [{"provider": "zernio", "id": "ig_1", "platform": "instagram", "handle": "@n"}],
                                 confirmed=False)
     row = res.detail["rows"][0]
     assert row["routed"] is False and row.get("routing_skipped") == "confirm not ticked"
@@ -298,13 +280,13 @@ def test_go_live_refuses_bridge_only_channel(tmp_path, monkeypatch):
     # dryrun on a 'live' config. M1 used to surface this as a soft warning; R2 promotes it to
     # a hard go_live refusal (the structural fix: the bad path can no longer be constructed).
     cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setenv("FANOPS_POSTER", "postiz"); monkeypatch.setenv("POSTIZ_API_KEY", "pk")
+    monkeypatch.setenv("FANOPS_POSTER", "zernio"); monkeypatch.setenv("ZERNIO_API_KEY", "zk")
     _seed(cfg, [{"handle": "@ig", "platforms": ["instagram"], "status": "active",
                  "integrations": {"instagram": "ig_1"}}])        # no explicit backends -> drift
     res = golive.go_live(cfg, confirmed=True)
     assert res.ok is False, f"R2 must refuse the bridge-only drift state, got: {res}"
     assert "ig" in res.error and "instagram" in res.error and "backend" in res.error.lower()
-    # FANOPS_LIVE itself must NOT have been written (the legacy FANOPS_POSTER=postiz still derives
+    # FANOPS_LIVE itself must NOT have been written (the legacy FANOPS_POSTER=zernio still derives
     # is_live=True via back-compat, but that's pre-R2 ambient state, not a flip from this call).
     assert os.environ.get("FANOPS_LIVE") in (None, "", "0"), \
         f"FANOPS_LIVE was written on a drift-refused go_live: {os.environ.get('FANOPS_LIVE')!r}"

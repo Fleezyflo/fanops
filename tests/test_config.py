@@ -115,22 +115,33 @@ def test_poster_env_and_key_trimmed(monkeypatch, tmp_path):
     assert c.poster_backend == "zernio" and c.zernio_api_key == "abc123"
 
 def test_poster_backend_known_values_pass_through(monkeypatch, tmp_path):
-    for v in ("dryrun", "postiz", "zernio"):
+    for v in ("dryrun", "zernio"):
         monkeypatch.setenv("FANOPS_POSTER", v)
         assert Config(root=tmp_path).poster_backend == v
 
 def test_poster_backend_unknown_falls_back_to_dryrun(monkeypatch, tmp_path):
     # W4: a typo'd backend must resolve to dryrun — get_poster falls back to DryRunPoster for any
     # unrecognized value, so a typo would otherwise show a LIVE banner while posting NOTHING.
-    monkeypatch.setenv("FANOPS_POSTER", "positz")        # typo of "postiz"
+    monkeypatch.setenv("FANOPS_POSTER", "zernoi")        # typo of "zernio"
     c = Config(root=tmp_path)
-    monkeypatch.setenv("POSTIZ_API_KEY", "k")
+    monkeypatch.setenv("ZERNIO_API_KEY", "k")
     assert c.poster_backend == "dryrun"
     assert c.is_live_backend is False                    # so the banner shows dryrun, never a false LIVE
 
+def test_retired_poster_value_degrades_like_any_unknown(monkeypatch, tmp_path):
+    # FANOPS_POSTER=postiz names a retired backend: it is just an unknown value now (W4) — dryrun, never
+    # live, never a backend with creds, whatever POSTIZ_API_KEY the .env still carries.
+    monkeypatch.setenv("FANOPS_POSTER", "postiz")
+    monkeypatch.setenv("POSTIZ_API_KEY", "k")
+    monkeypatch.delenv("FANOPS_LIVE", raising=False)
+    c = Config(root=tmp_path)
+    assert c.poster_backend == "dryrun"
+    assert c.is_live is False and c.is_live_backend is False
+    assert c.backend_has_creds("postiz") is False
+
 def test_poster_backend_trims_whitespace(monkeypatch, tmp_path):
-    monkeypatch.setenv("FANOPS_POSTER", "  postiz\n")    # a .env value can carry surrounding ws
-    assert Config(root=tmp_path).poster_backend == "postiz"
+    monkeypatch.setenv("FANOPS_POSTER", "  zernio\n")    # a .env value can carry surrounding ws
+    assert Config(root=tmp_path).poster_backend == "zernio"
 
 def test_clip_profile_defaults_talk(monkeypatch, tmp_path):
     monkeypatch.delenv("FANOPS_CLIP_PROFILE", raising=False)
@@ -156,15 +167,6 @@ def test_is_live_backend_requires_backend_and_key(monkeypatch, tmp_path):
     assert Config(root=tmp_path).is_live_backend is False        # live backend but NO key
     monkeypatch.setenv("ZERNIO_API_KEY", "k")
     assert Config(root=tmp_path).is_live_backend is True
-
-def test_is_live_backend_postiz_uses_postiz_key(monkeypatch, tmp_path):
-    # M2: a Postiz deployment is live on POSTIZ_API_KEY. The redefinition that unfreezes the learning
-    # loop on Postiz. dryrun/zernio truth tables stay byte-identical (above).
-    monkeypatch.setenv("FANOPS_POSTER", "postiz")
-    monkeypatch.delenv("POSTIZ_API_KEY", raising=False)
-    assert Config(root=tmp_path).is_live_backend is False        # postiz but NO postiz key
-    monkeypatch.setenv("POSTIZ_API_KEY", "pk")
-    assert Config(root=tmp_path).is_live_backend is True         # postiz + postiz key → live
 
 def test_is_live_backend_logs_when_registry_unreadable(monkeypatch, tmp_path, caplog):
     # high: is_live + no global creds falls through to per-channel readiness; a TORN accounts.json
@@ -503,10 +505,13 @@ def test_settings_bad_numeric_names_field_in_validation_error(tmp_path, monkeypa
 
 def test_settings_poster_typo_raises_at_boundary(monkeypatch):
     from pydantic import ValidationError
-    monkeypatch.setenv("FANOPS_POSTER", "postizz")
+    monkeypatch.setenv("FANOPS_POSTER", "zernoi")
     with pytest.raises(ValidationError) as ei:
         _validate_settings()
     assert "FANOPS_POSTER" in str(ei.value)
+    monkeypatch.setenv("FANOPS_POSTER", "postiz")                 # a retired backend is unrecognized too
+    with pytest.raises(ValidationError):
+        _validate_settings()
 
 
 def test_settings_poster_empty_ok_at_boundary(monkeypatch):

@@ -45,26 +45,30 @@ At this point you have a full content pipeline with zero external dependencies. 
 
 ---
 
-## Path A — Postiz (free; publishes AND learns)
+## Path A — Zernio (hosted; publishes AND learns)
 
-The full path: Postiz publishes your clips **and** exposes the per-post analytics that drive the
-learning loop (lift-by-variant, amplify, reconcile). No paid SaaS.
+The full path: [Zernio](https://docs.zernio.com) publishes your clips to Instagram, TikTok and YouTube **and**
+reads the per-post analytics that drive the learning loop (lift-by-variant, amplify, reconcile). Zernio holds
+each platform's app review and OAuth tokens; FanOps holds only the Zernio API key and each account's Zernio
+id. Billing and cost: [`design/zernio-switchover.md`](design/zernio-switchover.md).
 
-1. **Stand up Postiz** (self-hosted Docker — the primary path) and get your Public API key + base URL:
-   follow [`POSTIZ_SETUP.md` → Self-hosted: Docker standup](POSTIZ_SETUP.md#self-hosted-docker-standup).
-2. **Connect Postiz in the Studio** — Go-Live tab → **"1 · Connect Postiz"**: paste your **Postiz URL**
-   + **API key** → **Save & test**. The key is stored write-only (never shown back).
-3. **Add + map accounts in the Studio** — **"2 · Add an account"** (handle + platforms), then
-   **"3 · Map each channel to Postiz"** (Refresh from Postiz → pick the integration per channel → Save).
-   Every channel maps to its own Postiz integration — a handle's Instagram and TikTok are different
-   integrations. **No JSON editing**: the mapping lives entirely in this tab.
+1. **Connect the accounts in Zernio** — follow
+   [`design/zernio-switchover.md` → What the operator does](design/zernio-switchover.md#what-the-operator-does)
+   (billing, then Connections → New connection for each account).
+2. **Connect Zernio in the Studio** — Go-Live tab → **"1 · Connect Zernio"**: paste your Zernio **API key**
+   → **Save & test**. The key is stored write-only (never shown back).
+3. **Adopt the channels** — **"3 · Map channels & tune accounts"** → **Discover channels (Zernio)** → tick
+   each channel, tick **⚠ also route adopted channels to their scheduler** → **Adopt selected**. This writes
+   each channel's Zernio account id (`integrations`) and `backends: zernio` into `accounts.json`, and adds
+   the account if it is new. Every channel has its own Zernio id — a handle's Instagram and TikTok are
+   different accounts. **No JSON editing**: the mapping lives entirely in this tab.
 4. **Go live** — Go-Live → tick the confirm box → **GO LIVE — publish for real**. The banner flips to
-   `● LIVE (postiz)`. Publish from the Run tab (**Prepare everything**, confirm checkbox) or `fanops run`.
-5. **The learning loop runs on Postiz** — real `analytics/post` metrics → `lift_score` → the **Lift**
+   `● LIVE (zernio)`. Publish from the Run tab (**Prepare everything**, confirm checkbox) or `fanops run`.
+5. **The learning loop runs on Zernio** — one Zernio analytics sweep per pass → `lift_score` → the **Lift**
    tab populates (after the platform reports, hours later).
-6. **Unfreeze speculative learning** — Go-Live → **"5 · Validate learning"** posts one operator-selected
-   throwaway probe, reconciles its real labels, and sets `metrics_confirmed`. Until then variant-amplify
-   stays inert by design (OFF-until-proven).
+6. **Learning validates itself** — the first real, complete live metric stamps `metrics_confirmed` in
+   `00_control/cutover.json`, and Go-Live **"6 · Learning validation"** shows ✓. Until then variant-amplify
+   stays inert by design (OFF-until-proven). There is no step to run.
 
 The full cold walkthrough is [`RUNBOOK.md`](RUNBOOK.md).
 
@@ -74,11 +78,19 @@ survives logout, restarts on crash). It is dryrun-safe — it only publishes onc
 The pieces by hand: `fanops daemon install --interval 10m` / `fanops daemon status` / `fanops daemon stop`.
 
 That launchd loop is **the** autonomous publish+reconcile trigger: each fire's `fanops run` publishes
-every `queued` post whose operator-set time is now due **and** heals parked posts — for Postiz too, now
-(P2): the reconciler reads each post's live `state` from `GET /public/v1/posts` (date-windowed to the
-post's own publish time) and promotes it to `published` or `failed`. Postiz exposes no permalink, so a
-reconciled Postiz post keeps a blank live URL until you set it via `fanops resolve <id> published --url`.
-Without the daemon installed, a due post fires only on a manual `fanops run` / Studio **Publish now**.
+every `queued` post whose operator-set time is now due **and** heals parked posts: the reconciler reads
+each pending post's status from Zernio and promotes it to `published` (recording its permalink and the
+platform's own post id) or `failed`. Without the daemon installed, a due post fires only on a manual
+`fanops run` / Studio **Publish now**.
+
+### A channel still routed to a retired backend
+
+A channel whose `backends` names a retired backend (`config.py::_RETIRED_BACKENDS`) loads and keeps its
+integration id, but routes nowhere: its posts stay `queued`, its metrics are skipped, and `FANOPS_POSTER`
+never bridges it. It does not block the other channels. `fanops doctor` warns and its Go-Live card names the
+fix (`accounts.py::retired_route_note`). Adopting the channel (Path A step 3, route confirm ticked) rewrites it
+to `zernio` and its Zernio id; `accounts.py::set_backend` refuses a retired backend. Details:
+[`design/zernio-switchover.md`](design/zernio-switchover.md#a-channel-still-routed-to-the-retired-backend).
 
 ## Path B — Manual (free, zero service)
 
@@ -100,9 +112,9 @@ Stays in `dryrun` (`FANOPS_POSTER=dryrun`) — nothing is ever transmitted autom
 
 **Run** (Upload video → Ingest inbox → Prepare everything) → **Gates** (answer moments, then captions,
 re-running a pass between — *only if you skipped `fanops autopilot`*) → **Review** (watch the cuts) →
-**Go Live** (Connect Postiz → Add account → Map channels → GO LIVE) → **Run** again to publish due (a
-confirm checkbox guards a live backend), or **Publish** to post by hand → **Go Live → Validate
-learning** (unfreeze the loop) → **Lift** (real per-variant lift, once the platform reports).
+**Go Live** (Connect Zernio → Discover → Adopt → GO LIVE) → **Run** again to publish due (a confirm
+checkbox guards a live backend), or **Publish** to post by hand → **Lift** (real per-variant lift, once
+the platform reports; learning validates itself on the first real metric).
 
 ## Rollback / safety
 
@@ -111,14 +123,15 @@ learning** (unfreeze the loop) → **Lift** (real per-variant lift, once the pla
 - `advance`/`run` refuse to start (exit 2) if the env would publish credentialless nothing (preflight).
 - **Back to dryrun anytime:** Go-Live → **Back to dryrun (stop publishing)** — the safe direction, no
   confirm needed.
-- The **Validate learning** probe (and the underlying `cutover`) posts one 2099-scheduled throwaway,
-  deletable before it could ever publish; its state lives in `00_control/cutover.json`, never the ledger.
+- Learning validation posts nothing: it reads the first real live metric and writes
+  `00_control/cutover.json`, never the ledger.
 - Every publish is crash-safe (submit intent persisted before the network call) and never blind-retries
   an ambiguous failure (no double-post).
 
 ### needs_reconcile
 
-Posts parked in `needs_reconcile` had an ambiguous publish outcome (network drop or 5xx after the body
-was sent). Postiz has no idempotency key (`postiz.py`). Run reconcile first (Studio **Schedule →
+Posts parked in `needs_reconcile` had an ambiguous publish outcome (a network drop, a 5xx, a 409
+duplicate, or a 429 past the retry budget, after the body was sent). Zernio's `x-request-id` dedupes only
+the retries of one attempt (`post/zernio.py::_request_id`). Run reconcile first (Studio **Schedule →
 Reconcile**, or let `fanops run` reconcile on its pass) and confirm live state before any manual
 re-queue or re-POST — otherwise you risk a double-post.

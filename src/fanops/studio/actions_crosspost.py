@@ -55,7 +55,7 @@ def repost_post(cfg: Config, post_id: str, *, skip_if_waiting: bool = False) -> 
             epoch = sum(1 for p in led.posts.values()                       # originals + prior reposts for this surface
                         if p.parent_id == src.parent_id and p.account == src.account and p.platform is src.platform)
             new_id = child_id("post", src.parent_id, f"{skey}#r{epoch}")
-            # DECLARE post_type (Postiz "post" for IG); never copy src — a legacy row may carry Meta vocab.
+            # DECLARE post_type ("post" for IG); never copy src — a legacy row may carry Meta vocab.
             # TikTok: None — Zernio OpenAPI createPost has no post-type enum.
             led.add_post(Post(id=new_id, parent_id=src.parent_id, state=PostState.awaiting_approval,
                               account=src.account, account_id=src.account_id, platform=src.platform,
@@ -284,7 +284,7 @@ def crosspost_to_account(cfg: Config, clip_id: str, target_account: str, platfor
             cap = clip.meta_captions.get(f"{surf.account}/{surf.platform.value}")
             caption = cap["caption"] if isinstance(cap, dict) and cap.get("caption") else ""
             hashtags = list(cap.get("hashtags", [])) if isinstance(cap, dict) else []
-            # DECLARE post_type (Postiz "post" for IG); never copy a source post's field.
+            # DECLARE post_type ("post" for IG); never copy a source post's field.
             # TikTok: None — Zernio OpenAPI createPost has no post-type enum.
             led.add_post(Post(id=pid, parent_id=target_clip.id, state=PostState.awaiting_approval,
                               account=surf.account, account_id=surf.account_id, platform=surf.platform,
