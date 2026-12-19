@@ -184,7 +184,7 @@ not a model effect.
 ```
 
 **Field semantics — the one thing to get right.** `tag_sources` records **where a tag was found**, not **who
-chose it** (`hashtags.py:405`, priority `content > corpus > region > graph-reach > discovery > genre-floor`).
+chose it** (`hashtags.py` `_tag_source`, since removed; priority `content > corpus > region > graph-reach > discovery > genre-floor`).
 A model pick that is also a corpus member labels `corpus`. **Authorship lives in `hashtags_raw` alone.**
 Therefore:
 
@@ -195,7 +195,7 @@ selector-inserted slots = hashtags − hashtags_raw
 
 Live baseline: `tag_sources` vocabulary is `{corpus: 1378, region: 10}` — exactly 4.0 tags/surface, and
 `content` **never appears**, because the caption path deliberately does not pass `content=`
-(`caption.py:328`; regression-locked by `tests/test_content_aware_hashtags.py` — "corpus-only"). Do not read
+(`caption.py::ingest_captions`; regression-locked by `tests/test_content_aware_hashtags.py` — "corpus-only"). Do not read
 `content: 0` as a defect and do not wire it; that is a settled decision.
 
 **Extraction query.**

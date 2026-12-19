@@ -7,8 +7,8 @@ actions, views) changes still require a Studio restart.
 
 ## Layer discipline (preserve it on every edit)
 
-- **`app.py`** — `create_app` factory (`:247`) + the Home route `index()` (`@app.get("/")`, `:360`). Home must
-  keep passing `zero_post_clips=views.zero_post_clips(cfg)` to `render_template` (`app.py:365`) — the template
+- **`app.py`** — `create_app` factory (`app.py::create_app`) + the Home route `index()` (`@app.get("/")`, `app_routes_home.py::register_home_routes`). Home must
+  keep passing `zero_post_clips=views.zero_post_clips(cfg)` to `render_template` (`app_routes_home.py::register_home_routes`) — the template
   block silently renders nothing if you drop it (that was the MOL-66 bug; the wiring is now present, don't
   regress it). Blueprints `app_routes_{golive,live,personas,review,run,schedule}.py` are one-per-tab; each route
   stays thin: parse form → call ONE `actions_*` (mutate) or `views_*` (read) fn → render.
@@ -18,9 +18,9 @@ actions, views) changes still require a Studio restart.
 - **`views*.py` are pure reads** — projections of `Ledger.load`, no ledger/control-file writes. The sanctioned
   live-GET exception is gone; `views_common.postiz_health_for_banner` is snapshot-only. `lineage_stats` and
   `account_median_deltas` (`views_posted.py`) return new annotated
-  lists via `dataclasses.replace` — MOL-70 parity, no in-place mutation. `suggest_time`/`clear_time` live in
-  `views_common.py`/`actions.py` and are re-exported by `views.py`/`actions.py` — the re-export is why grep for
-  the definition and the call site land in different files.
+  lists via `dataclasses.replace` — MOL-70 parity, no in-place mutation. `suggest_time` lives in
+  `views_common.py::suggest_time` and `clear_time` in `actions_schedule.py::clear_time`; import each from there —
+  no module re-exports a name it imports (`tests/test_no_reexports.py`).
 
 ## Approval lifecycle + tab semantics (this file owns them)
 
@@ -48,22 +48,22 @@ queued post FIRST un-approves back to Review, THEN clears — a post is never le
 - **`regenerate_caption` runs the model OUTSIDE the ledger transaction** and re-guards the post inside a short
   one before writing — a `claude -p` call can take ~180s and holding the flock that long deadlocks a concurrent
   run (exactly what the 60s pytest timeout catches). Keep slow calls out of the lock. (`edit_caption` applies
-  the SAME `caption.brand_risk_flag` screen its sibling does — MOL-86 closed that gap; do not "re-add" it.)
+  the SAME `caption_ingest.py::brand_risk_flag` screen its sibling does — MOL-86 closed that gap; do not "re-add" it.)
 - **Read helpers here swallow WITHOUT logging** (`preview_media.py`, `app.py:_account_arg`), breaking the
   fail-open-with-breadcrumb norm (MOL-67). When touching a read helper, log before degrading.
 
 ## Gate orders you must not reorder or shortcut
 
-- **Go-Live** (`golive.go_live`, `golive.py:581`): accounts-valid → ≥1 live-ready channel → past-due-backlog
+- **Go-Live** (`golive.go_live`, `golive.py::go_live`): accounts-valid → ≥1 live-ready channel → past-due-backlog
   check (counts only drainable posts: live lineage, active account, not held by `send_hold`) →
-  explicit `confirmed=True` → `_dual_write("FANOPS_LIVE", ...)` (`:632`, writes `.env` + `os.environ`).
-  It deliberately NEVER writes `FANOPS_POSTER` (the D12 comment, `:652`) — per-channel routing via
+  explicit `confirmed=True` → `_dual_write("FANOPS_LIVE", ...)` (`golive.py::_dual_write`, writes `.env` + `os.environ`).
+  It deliberately NEVER writes `FANOPS_POSTER` (the D12 comment in `golive.py::go_live`) — per-channel routing via
   `set_account_backend` is the publish truth; go_live only *unsets* a stale `FANOPS_POSTER=dryrun`. `go_dryrun`
   (safe direction) needs no confirm. Do not add a `FANOPS_POSTER` write to go_live.
-- **Wipe** (`actions_wipe.confirm_wipe` `:35` → `ledger_wipe.execute_wipe` `:192`): typed word
-  `CONFIRM_WORD = "REMOVE"` (`:21`) → mandatory pre-wipe snapshot → `snapshot_is_restorable` → `execute_wipe`
+- **Wipe** (`actions_wipe.py::confirm_wipe` → `ledger_wipe.py::execute_wipe`): typed word
+  `CONFIRM_WORD = "REMOVE"` (`actions_wipe.py::CONFIRM_WORD`) → mandatory pre-wipe snapshot → `snapshot_is_restorable` → `execute_wipe`
   (its OWN re-check of snapshot+confirm). MOL-71 closed: `confirm_wipe` requires a matching preview token
-  server-side (`actions_wipe.py` L47-57) — stale or missing token is refused before snapshot or removal.
+  server-side (`actions_wipe.py::confirm_wipe`) — stale or missing token is refused before snapshot or removal.
 
 ## Secrets & persona-tab boundaries
 

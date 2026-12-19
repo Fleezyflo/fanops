@@ -57,11 +57,11 @@
 
 | Location | What |
 |---|---|
-| `tests/integration/test_e2e_real.py:21-30` | `_skip_or_fail()` — only enforcement today |
-| `tests/integration/test_studio_real.py:16-17` | `@pytest.mark.skipif` bypasses `_skip_or_fail` |
-| `tests/integration/test_discover_real.py:9` | bare `pytest.skip` |
-| `tests/test_compose.py:78,100` | bare `pytest.skip` inside `@pytest.mark.integration` |
-| `tests/conftest.py:50-60` | `FANOPS_REQUIRE_STUDIO` collection-time abort pattern |
+| `tests/integration/test_e2e_real.py::_skip_or_fail` | `_skip_or_fail()` — only enforcement today |
+| `tests/integration/test_studio_real.py::test_review_serves_real_h264_aac_mp4` | `@pytest.mark.skipif` bypasses `_skip_or_fail` |
+| `tests/integration/test_discover_real.py::test_discover_real_thumbnails_then_intake_to_inbox` | bare `pytest.skip` |
+| `tests/test_compose.py::test_real_moviepy_prepend_intro_continuous_audio`, `tests/test_compose.py::test_real_moviepy_compose_produces_longer_clip` | bare `pytest.skip` inside `@pytest.mark.integration` |
+| `tests/conftest.py::pytest_configure` | `FANOPS_REQUIRE_STUDIO` collection-time abort pattern |
 | `.github/workflows/ci.yml:3-8` | comment falsely claims suite-wide skip→fail |
 | `.github/workflows/ci.yml:37-40` | unit sets `FANOPS_REQUIRE_STUDIO=1` |
 | `.github/workflows/ci.yml:75-79` | e2e sets `FANOPS_REQUIRE_E2E=1` but NOT `FANOPS_REQUIRE_STUDIO` |
@@ -164,7 +164,7 @@ OBJECTIVE: Implement global FANOPS_REQUIRE_E2E skip→fail for ALL @pytest.mark.
 REQUIREMENTS:
 - When FANOPS_REQUIRE_E2E=1 and test has "integration" marker and outcome is skip → pytest.fail with skip reason
 - MUST NOT affect non-integration skips (e.g. tests/test_ledger.py win32 skipif)
-- MUST NOT break FANOPS_REQUIRE_STUDIO behavior (tests/conftest.py:50-60)
+- MUST NOT break FANOPS_REQUIRE_STUDIO behavior (`tests/conftest.py::pytest_configure`)
 - Use pytest_runtest_makereport hook or equivalent standard pattern
 
 COMMANDS:

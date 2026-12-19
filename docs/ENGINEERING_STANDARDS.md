@@ -187,8 +187,8 @@ Owned by real mechanisms:
 - **A reference document carries a provenance header** (this file's header is the example).
 - **A number copied into prose is a defect** (`IMPL-007` scans docs/ for stale budget copies).
 
-### STD-DOC-01 — cite the **symbol**; a `file:line` is a hint — **[OWNED]**
-- **Rule:** documentation cites a **symbol name** (function/constant/test). A line number may accompany it as a *hint* and must never be the only identifier. Reading a doc: trust the symbol, re-`grep` the line.
+### STD-DOC-01 — cite the **symbol**, never a line number — **[OWNED]**
+- **Rule:** documentation cites `<file>.py::<symbol>` — the file that **defines** the symbol (function/class/constant/test) — and never a line number, in any form. Enforced by `tests/test_doc_anchors.py` over `docs/`, `AGENTS.md`, `README.md`, every `CLAUDE.md`, `.agents/`, `.cursor/`, `.claude/`, `.codex/`. A line number from elsewhere (a ticket, a log) is a starting point: trust the symbol, re-`grep` the line.
 - **Rationale:** anchors rot on the next edit — measured, not theoretical: INV-20 found **10 of 10** nested-`CLAUDE.md` anchors stale, and this audit measured drift up to **+129 lines**, several multiples of the ±30 tolerance `AGENTS.md` itself states. Symbols were **100% accurate** across the same sample; only the numbers rotted.
 - **Evidence:** INV-20 measured 10/10 nested-`CLAUDE.md` anchors stale while symbols were 100% accurate; `AGENTS.md` ("Anchors may have drifted ±30 lines — **trust the symbol, re-find the line**").
 

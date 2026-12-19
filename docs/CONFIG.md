@@ -13,9 +13,9 @@ hardcoded total rots; the `FANOPS_*` name-set here is instead enforced against t
 
 | Extra | When required | Absent / misconfigured behavior | Evidence |
 |-------|----------------|----------------------------------|----------|
-| [asr] | Transcribe (clip path) | Per-source `SourceState.error`; `ToolchainMissingError`; doctor fails faster-whisper | `transcribe.py:21`, `_fw_available`; `doctor.py:408-410` |
-| [framing] | `cfg.smart_framing` ON | `_framing_runtime_or_raise` fails loud; OFF → centered crop fail-open | `framing.py:6-8,90-131`; `pyproject.toml` `[framing]` |
-| [studio] | `fanops studio` server | `studio.app` imports Flask; `cmd_studio` → `create_app`; missing → `ImportError` | `pyproject.toml:21-22`; `cli.py:1268,1314` |
+| [asr] | Transcribe (clip path) | Per-source `SourceState.error`; `ToolchainMissingError`; doctor fails faster-whisper | `transcribe.py` module docstring, `transcribe.py::_fw_available`; `doctor.py::_assemble_doctor_checks` |
+| [framing] | `cfg.smart_framing` ON | `_framing_runtime_or_raise` fails loud; OFF → centered crop fail-open | `framing.py` module docstring, `framing.py::_framing_runtime_or_raise`; `pyproject.toml` `[framing]` |
+| [studio] | `fanops studio` server | `studio.app` imports Flask; `cmd_studio` → `create_app`; missing → `ImportError` | `pyproject.toml:21-22`; `cli.py::cmd_studio` |
 
 ## Bootstrap (process environment only)
 | Var | Default | Effect | Set |

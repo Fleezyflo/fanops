@@ -94,10 +94,10 @@ detector objects**, plus that no `_FramingRuntime` is retained in `vars(framing)
 NOT mathematically prove that no other code path could retain a runtime.
 
 **What code inspection adds** (the basis for the stronger claim):
-- `_FramingRuntime` has exactly **one** construction site — `framing.py:100`, `return _FramingRuntime(cv2, detector)`.
-- `_framing_runtime_or_raise` has exactly **two** callers: `clip.py:660` (binds the result to the local `rt` and
-  threads it as the internal `_rt=` kwarg) and `framing.py:107` (`require_cv2`, which builds and **discards**).
-- The four consumers only **read** `_rt.cv2` / `_rt.detector` (`framing.py:195`, `:464`, `:573`); none stores them.
+- `_FramingRuntime` has exactly **one** construction site — `framing.py::_framing_runtime_or_raise`, `return _FramingRuntime(cv2, detector)`.
+- `_framing_runtime_or_raise` has exactly **two** callers: `clip.py::_resolve_framing` (binds the result to the local `rt` and
+  threads it as the internal `_rt=` kwarg) and `framing.py::require_cv2` (`require_cv2`, which builds and **discards**).
+- The four consumers only **read** `_rt.cv2` / `_rt.detector` (`framing.py::detect_window`, `framing.py::speaker_track`, `framing.py::motion_saliency`); none stores them.
 - There is no `global`, no module-level cache, no `lru_cache`/`@cache`, and no assignment of a runtime or detector
   onto `Config`, `Source`, or any sidecar. (Sidecars persist detection **results** as JSON — never the detector.)
 

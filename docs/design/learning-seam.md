@@ -7,8 +7,8 @@ up; it is a plan, not code.
 
 ## The seam (no new write path)
 
-- `track.record_metrics` (`src/fanops/track.py:53`) is the **sole** writer of `Post.metrics[LIFT_SCORE]`
-  (`track.py:68`; `LIFT_SCORE = "lift_score"`, `models.py`). The `variant_*` / `adjust` actuators only **read**
+- `track.record_metrics` (`src/fanops/track.py::record_metrics`) is the **sole** writer of `Post.metrics[LIFT_SCORE]`
+  (`track.py::record_metrics`; `LIFT_SCORE = "lift_score"`, `models.py`). The `variant_*` / `adjust` actuators only **read**
   `Post.metrics`.
 - The future per-batch rollup **reader** groups those EXISTING per-post metrics by `Post.batch_id`
   (`models.py`) — **no schema change beyond the `batch_id` Face 1 already added, no new writer**. A
