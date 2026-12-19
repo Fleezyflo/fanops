@@ -22,7 +22,7 @@ def _dryrun_poster(cfg: Config): from fanops.post.dryrun import DryRunPoster; re
 def _zernio_uploader(cfg: Config): from fanops.post.zernio import zernio_upload_media; return zernio_upload_media
 def _dryrun_uploader(cfg: Config):
     from fanops.post.media import dryrun_media_url
-    return lambda c, p: dryrun_media_url(p)                 # file:// — no network
+    return lambda c, p, **_kw: dryrun_media_url(p)          # file:// — no network; **_kw absorbs the upload cap
 
 
 @dataclass(frozen=True)

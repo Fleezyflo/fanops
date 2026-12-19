@@ -102,10 +102,11 @@ def _ensure_media(led: Ledger, cfg: Config, post: Post, backend: str) -> None:
     runs in the LOCK-FREE network phase. `backend` is the POST's resolved backend (per-account routing),
     not the global — so a Zernio-routed variant uploads to Zernio whatever the global says."""
     from fanops.post.compress import apply_shrink_to_post, upload_cap_bytes
-    if upload_cap_bytes(cfg, post, backend) is not None:
+    cap = upload_cap_bytes(cfg, post, backend)           # TikTok's ceiling; Instagram and YouTube upload full size
+    if cap is not None:
         apply_shrink_to_post(cfg, led, post, backend=backend)
     if not post.media_urls:
-        post.media_urls = [ensure_clip_media(led, cfg, post.parent_id, backend)]
+        post.media_urls = [ensure_clip_media(led, cfg, post.parent_id, backend, cap=cap)]
     elif backend != "dryrun":
         # AUDIT (stage-6 HIGH): a variant post is BORN with media_urls=["file://<variant render>"]
         # (crosspost.py stamps the per-account hook-burned file). Pre-stamped media used to skip the
@@ -117,9 +118,9 @@ def _ensure_media(led: Ledger, cfg: Config, post: Post, backend: str) -> None:
         for u in post.media_urls:
             if u.startswith("file://") and post.render_id:
                 new.append(ensure_render_media(led, cfg, post.render_id, u.removeprefix("file://"),
-                                               backend))   # CULM-2: once per render
+                                               backend, cap=cap))   # CULM-2: once per render
             elif u.startswith("file://"):
-                new.append(get_media_uploader(cfg, backend)(cfg, Path(u.removeprefix("file://"))))
+                new.append(get_media_uploader(cfg, backend)(cfg, Path(u.removeprefix("file://")), cap=cap))
             elif backend == "zernio":
                 from fanops.post.media import _media_cache_hit
                 if _media_cache_hit(u, "zernio"):
@@ -130,7 +131,7 @@ def _ensure_media(led: Ledger, cfg: Config, post: Post, backend: str) -> None:
                     raise ValueError(
                         f"{post.platform.value} post {post.id} media URL is not cacheable for Zernio "
                         f"and no local file remains to re-upload")
-                new.append(get_media_uploader(cfg, backend)(cfg, path))
+                new.append(get_media_uploader(cfg, backend)(cfg, path, cap=cap))
             else:
                 new.append(u)
         post.media_urls = new

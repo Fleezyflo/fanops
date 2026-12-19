@@ -372,7 +372,7 @@ def _put_signed(upload_url: str, path: Path, ctype: str):
             raise _scrubbed_transport(exc, "signed-put") from None
 
 
-def zernio_upload_media(cfg: Config, path: Path) -> str:
+def zernio_upload_media(cfg: Config, path: Path, *, cap: int | None = None) -> str:
     """Upload a local file to Zernio via the OFFICIAL presigned flow and return the public URL to reference
     in mediaItems[] (OpenAPI 3.1.0 `Zernio API v1.0.4`, paths./v1/media/presign, retrieved 2026-07-16):
       1) POST {base}/media/presign {"filename","contentType","size"} -> {uploadUrl, publicUrl, key, expiresIn}
@@ -386,12 +386,16 @@ def zernio_upload_media(cfg: Config, path: Path) -> str:
     integration and is no longer operationally reliable (report 09 §6, §8.6).
 
     Presign is account-agnostic, unlike the per-account token mint it replaces. 401 -> typed ZernioAuthError;
-    other non-2xx -> RuntimeError carrying bounded, redacted evidence."""
+    other non-2xx -> RuntimeError carrying bounded, redacted evidence.
+
+    `cap` is the post's upload ceiling (`compress.upload_cap_bytes`): TikTok's 4 MB, found live on the legacy
+    upload route and kept for TikTok as its own fix (report 09 §4.5). None for Instagram and YouTube, which
+    upload the render as is: presign pre-validates up to 5 GB."""
     ctype = "video/mp4"                                  # a contentType enum member (presign schema)
-    cap = cfg.zernio_max_upload_bytes                    # UNCHANGED: the 4 MB legacy cap is its own fix (report 09 §4.5)
-    path = maybe_shrink_for_cap(cfg, path, cap, label="zernio")
+    if cap is not None:
+        path = maybe_shrink_for_cap(cfg, path, cap, label="zernio")
     size = path.stat().st_size                           # POST-shrink — pre-validation is only meaningful for the bytes we PUT
-    if size > cap:
+    if cap is not None and size > cap:
         raise RuntimeError(f"zernio oversize: {size} bytes > {cap} — re-render short")
     # Step 1 — presign. Bearer REQUIRED here (unlike the PUT). `size` is optional but documented for
     # pre-validation (max 5 GB), so a mismatch fails on this cheap call instead of after a multi-MB PUT.

@@ -52,6 +52,10 @@ ids. The self-hosted Postiz (Docker) is retired.
    Instagram-only Meta Graph snapshot.
 7. **Go-Live discovery** names a Zernio account by its `username` (`post/zernio.py::zernio_list_accounts`), so Adopt
    matches the accounts.json handle. v1 accounts have no `name` field; the display name was the fallback before.
+8. **Upload size** (unit `zernio-upload-cap`). Only TikTok keeps the 4 MB ceiling (`post/compress.py::upload_cap_bytes`,
+   `FANOPS_ZERNIO_MAX_UPLOAD_MB`), found live on Zernio's old upload route. Instagram and YouTube upload the render as
+   is: presign accepts up to 5 GB. The uploader applies whatever ceiling the post's publish passes it
+   (`post/zernio.py::zernio_upload_media`); before this, it shrank every upload to 4 MB.
 
 ## What changes in code (unit `retire-postiz`)
 
@@ -107,20 +111,14 @@ With no Postiz stats calls left, the log flood goes too.
      without it, YouTube stats calls fail with 412.
 3. **Adopt them in Studio.** Go-Live, then Discover, then tick each channel and Confirm. This writes `integrations` and
    `backends: zernio` for each.
-4. **Clean up the host (one-time).**
-   - FanOps no longer installs or watches `com.fanops.postiz-reaper` or `com.fanops.media-sync`. If either plist
-     is on the host, boot it out and delete it:
-     ```bash
-     for lbl in com.fanops.postiz-reaper com.fanops.media-sync; do
-       launchctl bootout "gui/$(id -u)/$lbl" 2>/dev/null || true
-       rm -f "$HOME/Library/LaunchAgents/$lbl.plist"
-     done
-     ```
-   - Nothing reads the `POSTIZ_*`, `R2_*`, `FANOPS_MEDIA_PUBLIC_BASE` or `FANOPS_POSTIZ_*` lines in the live
-     `.env`. Removing them is optional.
-   - `FANOPS_POSTER=postiz` now reads as dryrun. A deployment that was live only through that line (no
-     `FANOPS_LIVE` line) is dryrun until the line is removed and Go-Live's Go live sets `FANOPS_LIVE=1` after the
-     channels are adopted. Setting `FANOPS_POSTER=zernio` instead makes it live at once.
+Host clean-up, done 2026-12-20:
+- The Postiz reaper `com.molham.postiz-ondemand-reap` was installed outside the repo. Every 10 minutes it ran
+  `~/postiz-selfhost/postiz-ondemand.sh reap`. It was booted out and its plist moved to the Trash.
+- `com.fanops.postiz-reaper` and `com.fanops.media-sync` were never installed.
+- The live `.env` sets `FANOPS_LIVE=1` and no `FANOPS_POSTER`, so the deployment stays live.
+- Nothing reads the `.env`'s leftover `POSTIZ_*`, `R2_*`, `FANOPS_MEDIA_PUBLIC_BASE` and `FANOPS_POSTIZ_*` lines.
+- A deployment whose only live switch was `FANOPS_POSTER=postiz` would read as dryrun now. Go-Live's Go live writes
+  `FANOPS_LIVE=1`.
 
 From then on:
 - The daemon publishes each queued post through Zernio when it is due and its three tags are measured.
