@@ -289,14 +289,14 @@ def _queued_live_destination_check(cfg: Config) -> dict:
 
 
 def _deploy_code_check(cfg: Config, *, daemon_status=None) -> dict | None:
-    """Deploy gate — the pump's heartbeat `code` must match the code SHA on disk.
+    """Deploy gate — the code SHA the live pump process attested must match the code SHA on disk.
 
     FAIL when the daemon is loaded and either SHA is missing, or the running SHA
-    (_last_heartbeat_code) differs from the deployed SHA (_version_signal). N/A when the
-    daemon is not loaded. Mirrors daemon.ensure's adopt branch (keeper kickstart) as an
+    (daemon._pump_code for the status `pid`) differs from the deployed SHA (_version_signal). N/A
+    when the daemon is not loaded. Mirrors daemon.ensure's adopt branch (keeper kickstart) as an
     operator-visible doctor check (STD-VER-02)."""
     from fanops import daemon
-    lbl = "publish daemon running current code (heartbeat SHA matches disk)"
+    lbl = "publish daemon running current code (pump SHA matches disk)"
     interval = daemon.installed_interval(cfg) or _DAEMON_DEFAULT_INTERVAL_S
     reader = daemon_status or (lambda c, iv: daemon.status(c, interval=iv))
     st = None
@@ -307,7 +307,7 @@ def _deploy_code_check(cfg: Config, *, daemon_status=None) -> dict | None:
             pass
     if not st or not st.get("loaded"):
         return None                                              # N/A — pump not loaded
-    reason = daemon.stale_code_reason(daemon._last_heartbeat_code(cfg), daemon._version_signal(cfg)[0])
+    reason = daemon.stale_code_reason(daemon._pump_code(cfg, st.get("pid")), daemon._version_signal(cfg)[0])
     if reason:
         return _check(lbl, False, f"{reason} — release = merge → `git pull --ff-only` → `fanops up`; "
                                   f"verify this check is green")

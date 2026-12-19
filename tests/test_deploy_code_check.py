@@ -16,18 +16,18 @@ def _loaded(_cfg, _interval):
 def test_deploy_code_check_fails_when_running_sha_missing(tmp_path, monkeypatch):
     cfg = Config(root=tmp_path)
     disk = "bbb222cafef00ddeadbeef"
-    monkeypatch.setattr(daemon, "_last_heartbeat_code", lambda c: None)
+    monkeypatch.setattr(daemon, "_pump_code", lambda _c, _pid: None)
     monkeypatch.setattr(daemon, "_version_signal", lambda c: (disk, "git-head"))
     row = doctor._deploy_code_check(cfg, daemon_status=_loaded)
     assert row is not None and row["ok"] is False
-    assert "heartbeat SHA" in row["hint"] and "missing" in row["hint"]
+    assert "pump SHA" in row["hint"] and "missing" in row["hint"]
     assert disk not in row["hint"]
 
 
 def test_deploy_code_check_passes_when_shas_equal(tmp_path, monkeypatch):
     cfg = Config(root=tmp_path)
     sha = "abc123def4567890"
-    monkeypatch.setattr(daemon, "_last_heartbeat_code", lambda c: sha)
+    monkeypatch.setattr(daemon, "_pump_code", lambda _c, _pid: sha)
     monkeypatch.setattr(daemon, "_version_signal", lambda c: (sha, "git-head"))
     row = doctor._deploy_code_check(cfg, daemon_status=_loaded)
     assert row is not None and row["ok"] is True and row["hint"] == ""
@@ -70,9 +70,9 @@ def _ensure_env(monkeypatch, tmp_path, *, loaded: bool):
 
 
 def test_ensure_kickstarts_loaded_daemon_when_running_sha_missing(tmp_path, monkeypatch):
-    """Loaded pump, heartbeat SHA missing: miss is a mismatch, same rule as _deploy_code_check."""
+    """Loaded pump with no pump SHA: the miss is a mismatch, same rule as _deploy_code_check."""
     cfg, fake, uid = _ensure_env(monkeypatch, tmp_path, loaded=True)
-    monkeypatch.setattr(daemon, "_last_heartbeat_code", lambda c: None)
+    monkeypatch.setattr(daemon, "_pump_code", lambda _c, _pid: None)
     monkeypatch.setattr(daemon, "_version_signal", lambda c: ("bbb222cafef00d", "git-head"))
 
     res = daemon.ensure(cfg)
@@ -85,7 +85,7 @@ def test_ensure_kickstarts_loaded_daemon_when_running_sha_missing(tmp_path, monk
 def test_ensure_skips_kickstart_when_unloaded_and_sha_missing(tmp_path, monkeypatch):
     """Unloaded pump is N/A for the deploy gate. A missing SHA does not kickstart it."""
     cfg, fake, uid = _ensure_env(monkeypatch, tmp_path, loaded=False)
-    monkeypatch.setattr(daemon, "_last_heartbeat_code", lambda c: None)
+    monkeypatch.setattr(daemon, "_pump_code", lambda _c, _pid: None)
     monkeypatch.setattr(daemon, "_version_signal", lambda c: ("bbb222cafef00d", "git-head"))
 
     res = daemon.ensure(cfg)

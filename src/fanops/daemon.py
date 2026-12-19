@@ -264,27 +264,25 @@ from fanops.daemon_siblings import (  # noqa: E402
 
 
 def _adopt_settle_s(cfg: Config) -> int:
-    """How long a freshly-kickstarted pump must be left alone before a SHA mismatch may justify ANOTHER
+    """How long a freshly started pump is left alone before a missing or mismatched SHA may justify a
     kickstart: one full pass interval + one keeper tick.
 
-    The storm guard used KEEPER_POLL_INTERVAL_S (120s) — but the keeper FIRES every 120s, so a pump's age
-    is >= 120s at the very next fire and the guard let a kickstart through every cycle. Meanwhile the pump
-    only stamps its running SHA into the heartbeat when a PASS completes (default interval 600s), so it was
-    killed (SIGTERM) long before it could ever clear the mismatch: a permanent 120s restart loop in which no
-    pass ever finished. That never fired historically only because `age` was always None (BSD ps has no
-    `etimes`), so the guard skipped for the wrong reason and masked this. Fixing the ps keyword exposed it.
+    A pump attests its code at the top of every tick (`_pump_code`), seconds after it starts, so a pump on
+    disk code clears the drift long before this window ends. The window covers what that attestation
+    cannot: the seconds before the first tick, and a pump started from code older than the attestation,
+    which never attests and is adopted once it is past this window. `_fast_forward_checkout` waits it out
+    too, so disk never moves under a pump the keeper would not replace.
 
-    The guard must therefore wait on what it is ACTUALLY waiting for — the pump's next heartbeat — not on
-    the keeper's own cadence."""
+    It must exceed the keeper's own cadence (KEEPER_POLL_INTERVAL_S): at 120s, a pump that cannot attest
+    was SIGTERM'd on every fire, a permanent restart loop in which no pass ever finished."""
     return (installed_interval(cfg) or 600) + KEEPER_POLL_INTERVAL_S
 
 
 def _pump_pid_age_s() -> tuple[int | None, int | None]:
     """(pid, age_s) of the resident pump from launchd + `ps`, or (None, None) when the pump has no PID
     (not loaded / not running). age_s is None when a PID exists but its start-age is unreadable — the
-    caller MUST treat that as 'do not storm' (skip), never as 'settled'. Used only by the keeper's
-    code-drift storm guard: a freshly-kickstarted pump has a young PID, so its stale heartbeat (still the
-    OLD SHA until the fresh pass finishes) must not trigger a re-kickstart.
+    caller MUST treat that as 'do not storm' (skip), never as 'settled'. The keeper's code-drift branch
+    reads the code SHA this PID attested (`_pump_code`) and waits out a young PID before a kickstart.
 
     PORTABILITY (the bug this fixes): `etimes` (seconds) is a GNU/procps keyword and does NOT exist in BSD
     ps, so on macOS — the only platform this launchd path ever runs on — `ps -o etimes=` printed
@@ -552,17 +550,17 @@ def ensure(cfg: Config) -> dict:
             if action == "none":
                 action = "rewrite_plist"
     # Code-drift self-heal (keeper-adopts-pump): the pump's in-process os.execv adopter was deleted, so
-    # the EXTERNAL keeper adopts disk code. Kickstart the PUMP when the heartbeat SHA differs from the
-    # SHA on disk, or when the pump is already loaded and either SHA is missing. Studio is not that
-    # signal: it restarts only when its own /_fingerprint sha differs from disk. A dead pump cannot
-    # stamp a heartbeat, and that miss must not kickstart Studio on every keeper fire.
+    # the EXTERNAL keeper adopts disk code. Kickstart the PUMP when the SHA its live process attested
+    # (`_pump_code`) differs from the SHA on disk, or when the pump is already loaded and either SHA is
+    # missing. Studio is not that signal: it restarts only when its own /_fingerprint sha differs from
+    # disk. A dead pump cannot attest, and that miss must not kickstart Studio on every keeper fire.
     # A refused fast-forward raises DeployRefused and names the files. It is not wrapped in fail_open.
     # The merge itself runs with dev hooks off (deploy-ff-no-hooks) so post-merge does not regen
     # derived/ against the live tree.
     # cfg.auto_adopt (default ON): off-words disable; a typo keeps the default ON
     # instead of the old `!= "0"` read, where "false"/"off" (anything but the literal "0") stayed ON.
     # Nothing else advances the production checkout, so disk moves here first: a fast-forward makes the
-    # disk SHA differ from the heartbeat and the stale-code branch below adopts it in this same call.
+    # disk SHA differ from the pump's and the stale-code branch below adopts it in this same call.
     if cfg.auto_adopt:
         from fanops.errors import fail_open
         from fanops.daemon_studio import studio_fingerprint_changed
@@ -570,16 +568,15 @@ def ensure(cfg: Config) -> dict:
             _fast_forward_checkout(cfg)
         deployed = None
         with fail_open("ensure.kickstart_stale_code"):
-            running = _last_heartbeat_code(cfg)              # SHA the pump reports it is on
+            pid, age = _pump_pid_age_s()                     # the live pump process, if any
+            running = _pump_code(cfg, pid)                   # SHA THAT process attested; never a predecessor's
             deployed = _version_signal(cfg)[0]               # SHA on disk now
-            # A pump this call just bootstrapped already runs disk code and has not stamped a heartbeat.
+            # A pump this call just bootstrapped already runs disk code and has not attested yet.
             if was_loaded and stale_code_reason(running, deployed):
                 # STORM GUARD (replaces the deleted execv's baseline re-capture = one kickstart/deploy):
-                # the keeper is stateless across 120s fires, and the pump's stale heartbeat keeps the OLD
-                # SHA until its FIRST post-restart pass finishes (minutes-hours). Skip re-kickstarting while
-                # the pump PID is younger than one keeper interval — err toward skip-not-storm when age is
-                # unreadable. Exactly one kickstart per drift, then quiet until the fresh heartbeat clears it.
-                pid, age = _pump_pid_age_s()
+                # a kickstarted pump attests disk code at its first tick, which clears the drift. Until
+                # then it is young: skip while the PID is inside the settle window, and skip when its age
+                # is unreadable (skip, never storm). Exactly one kickstart per drift.
                 settle = _adopt_settle_s(cfg)
                 from fanops.pipeline_run import run_held
                 if pid is not None and (age is None or age < settle):
@@ -779,9 +776,9 @@ def _heartbeat_age_s(cfg: Config) -> float | None:
 
 
 def stale_code_reason(running: str | None, deployed: str | None) -> str | None:
-    """Why a loaded pump is not on disk code, or None when it is: the heartbeat SHA is missing, the
-    disk SHA is missing, or the two differ. doctor._deploy_code_check fails on it; ensure adopts on it."""
-    missing = [n for n, v in (("heartbeat SHA", running), ("disk SHA", deployed)) if v is None]
+    """Why a loaded pump is not on disk code, or None when it is: the pump SHA is missing, the disk
+    SHA is missing, or the two differ. doctor._deploy_code_check fails on it; ensure adopts on it."""
+    missing = [n for n, v in (("pump SHA", running), ("disk SHA", deployed)) if v is None]
     if missing:
         return f"missing {' and '.join(missing)} — a loaded pump is not on current code"
     if running != deployed:
@@ -789,26 +786,27 @@ def stale_code_reason(running: str | None, deployed: str | None) -> str | None:
     return None
 
 
-def _last_heartbeat_code(cfg: Config) -> str | None:
-    """The `code` (running-HEAD SHA) from the pump's most recent loop heartbeat in run.log, or None.
-    Fail-open to None on: no log, unreadable, no heartbeat line, or a pre-upgrade heartbeat with no
-    `code` field. Reads JSON heartbeats by stage=='heartbeat' + origin=='loop' (same convention as
-    _heartbeat_age_s). None is not current code: a loaded pump missing this SHA fails
-    doctor._deploy_code_check, and daemon.ensure adopts disk code through the same settle and
-    run_held guards as a SHA mismatch."""
+def _pump_code(cfg: Config, pid: int | None) -> str | None:
+    """The code SHA that pump process `pid` attested in run.log, or None when it has not attested.
+
+    The resident loop writes a `run`/`tick` record carrying its pid and `code` at the top of every tick,
+    before the pass, so a fresh pump is readable seconds after it starts, not after its first pass ends.
+    Only a record with this pid counts: a previous process's line — tick or heartbeat — never vouches
+    for the live pump. None when there is no pid, no run.log, or no record from that pid yet: the
+    seconds before the first tick, or a pump started from code older than the attestation. None is not
+    current code: a loaded pump missing this SHA fails doctor._deploy_code_check, and daemon.ensure
+    adopts disk code through the same settle and run_held guards as a SHA mismatch."""
     p = cfg.log_path
-    if not p.exists():
+    if pid is None or not p.exists():
         return None
     try:
         code = None
         for line in p.read_text().splitlines():
-            if not line.strip():
-                continue
             try:
                 rec = json.loads(line)
             except json.JSONDecodeError:
                 continue
-            if rec.get("stage") == "heartbeat" and rec.get("origin") == "loop":
+            if rec.get("stage") == "run" and rec.get("outcome") == "tick" and rec.get("pid") == str(pid):
                 code = rec.get("code")
         return code
     except OSError:

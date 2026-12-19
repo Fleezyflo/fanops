@@ -1067,6 +1067,7 @@ sync is not deferred to `_plane_daemon` alone.
 
 To roll back code: `git revert <sha>` (or checkout the previous commit), then `fanops up`, then
 verify with `fanops doctor` — the deploy check must be green (`publish daemon running current code`,
-D4). Optionally confirm the newest loop heartbeat `code` in `07_reports/run.log`
-(`stage=="heartbeat"`, `origin=="loop"`) matches `git rev-parse HEAD` on disk — not via
-`fanops daemon status`, which reports loaded/pid/heartbeat age only.
+D4). Optionally confirm that the newest tick record from the pump's pid in `07_reports/run.log`
+(`stage=="run"`, `outcome=="tick"`, `pid` from `fanops daemon status`) carries a `code` that matches
+`git rev-parse HEAD` on disk. The pump writes it at the top of every tick, so it is readable seconds
+after a restart; the loop heartbeat lands only when a whole pass completes.

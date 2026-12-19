@@ -391,10 +391,10 @@ def test_doctor_passes_when_faster_whisper_available(tmp_path, monkeypatch):
 
 
 def test_deploy_code_check_fails_on_sha_drift(tmp_path, monkeypatch):
-    """STD-VER-02: loaded pump reporting a stale heartbeat SHA must FAIL the deploy gate."""
+    """STD-VER-02: loaded pump reporting a stale pump SHA must FAIL the deploy gate."""
     from fanops import daemon
     cfg = Config(root=tmp_path)
-    monkeypatch.setattr(daemon, "_last_heartbeat_code", lambda c: "aaa111deadbeef")
+    monkeypatch.setattr(daemon, "_pump_code", lambda _c, _pid: "aaa111deadbeef")
     monkeypatch.setattr(daemon, "_version_signal", lambda c: ("bbb222cafef00d", "git-head"))
     row = doctor._deploy_code_check(cfg, daemon_status=_fresh_daemon_reader)
     assert row is not None and row["ok"] is False
@@ -406,23 +406,23 @@ def test_deploy_code_check_passes_when_shas_match(tmp_path, monkeypatch):
     from fanops import daemon
     cfg = Config(root=tmp_path)
     sha = "same_sha_on_disk_and_pump"
-    monkeypatch.setattr(daemon, "_last_heartbeat_code", lambda c: sha)
+    monkeypatch.setattr(daemon, "_pump_code", lambda _c, _pid: sha)
     monkeypatch.setattr(daemon, "_version_signal", lambda c: (sha, "git-head"))
     row = doctor._deploy_code_check(cfg, daemon_status=_fresh_daemon_reader)
     assert row is not None and row["ok"] is True
 
 
 def test_deploy_code_check_fails_when_either_sha_missing(tmp_path, monkeypatch):
-    """A loaded pump with a missing heartbeat SHA or a missing disk SHA fails the deploy gate."""
+    """A loaded pump with a missing pump SHA or a missing disk SHA fails the deploy gate."""
     from fanops import daemon
     cfg = Config(root=tmp_path)
-    monkeypatch.setattr(daemon, "_last_heartbeat_code", lambda c: None)
+    monkeypatch.setattr(daemon, "_pump_code", lambda _c, _pid: None)
     monkeypatch.setattr(daemon, "_version_signal", lambda c: ("bbb222cafef00d", "git-head"))
     row = doctor._deploy_code_check(cfg, daemon_status=_fresh_daemon_reader)
     assert row is not None and row["ok"] is False
-    assert "heartbeat SHA" in row["hint"]
+    assert "pump SHA" in row["hint"]
 
-    monkeypatch.setattr(daemon, "_last_heartbeat_code", lambda c: "aaa111deadbeef")
+    monkeypatch.setattr(daemon, "_pump_code", lambda _c, _pid: "aaa111deadbeef")
     monkeypatch.setattr(daemon, "_version_signal", lambda c: (None, "unavailable"))
     row = doctor._deploy_code_check(cfg, daemon_status=_fresh_daemon_reader)
     assert row is not None and row["ok"] is False

@@ -99,8 +99,8 @@ def cmd_run_pass(cfg: Config, base_time: str) -> _CmdRunPassOutcome:
     # T1.3: the operator brake, checked BEFORE the lease is taken — a paused pump must not even
     # contend for the run flock, so `fanops advance` by hand stays unblocked while paused. Returning a
     # DICT (not None) is load-bearing twice over: the --loop path still emits its heartbeat (a silent
-    # pause would freeze the recorded code SHA and the keeper would SIGTERM-kickstart every ~720s after
-    # any code change), and the one-shot path exits 0 because a pause is not a failure. `awaiting: {}`
+    # pause would age the completed-tick heartbeat that daemon.status, doctor and the Prometheus gauge
+    # read), and the one-shot path exits 0 because a pause is not a failure. `awaiting: {}`
     # keeps gates_blocked_note quiet — no open gates, so it returns None.
     if paused(cfg):
         get_logger(cfg)("run", "-", "paused")
@@ -255,13 +255,14 @@ _RUNNING_CODE_SHA: tuple[str | None] | None = None   # process-lifetime snapshot
 
 
 def running_code_sha(cfg: Config) -> str | None:
-    """The git-HEAD SHA this pump PROCESS was loaded from, snapshotted ONCE at the first heartbeat and
-    cached for the process's life. This is deliberately NOT re-read per tick: _version_signal reads the
-    checkout's CURRENT on-disk HEAD, so after an operator `git pull` it would report the NEW disk SHA
-    while this process still runs the OLD code in memory — which would make the keeper's drift check
-    (heartbeat `code` vs disk SHA) ALWAYS equal and adoption NEVER fire. A start-of-process snapshot is
-    the running-code truth the keeper needs: it stays the OLD SHA until a restart loads the new code and
-    a fresh process snapshots the new SHA (clearing the drift). Also spares a `git rev-parse` per tick."""
+    """The git-HEAD SHA this pump PROCESS was loaded from, snapshotted ONCE at the loop's first tick
+    attestation (before the first pass) and cached for the process's life. This is deliberately NOT
+    re-read per tick: _version_signal reads the checkout's CURRENT on-disk HEAD, so after an operator
+    `git pull` it would report the NEW disk SHA while this process still runs the OLD code in memory —
+    which would make the keeper's drift check (attested `code` vs disk SHA) ALWAYS equal and adoption
+    NEVER fire. A start-of-process snapshot is the running-code truth the keeper needs: it stays the OLD
+    SHA until a restart loads the new code and a fresh process snapshots the new SHA (clearing the
+    drift). Also spares a `git rev-parse` per tick."""
     global _RUNNING_CODE_SHA
     if _RUNNING_CODE_SHA is None:
         _RUNNING_CODE_SHA = (daemon._version_signal(cfg)[0],)

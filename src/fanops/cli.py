@@ -3,7 +3,7 @@ advance() lives in pipeline.py; track/adjust close the feedback loop (FIX F04); 
 the agent gates via the responder (FIX F02/F13); gc reclaims disk (FIX F83); run loops
 respond+advance until stable for unattended operation."""
 from __future__ import annotations
-import json, subprocess, sys, time
+import json, os, subprocess, sys, time
 from fanops.config import Config
 from dotenv import load_dotenv
 from fanops.errors import AuthError, ControlFileError, CutoverError, DownloadError, LockBusyError, RunBusyError, ToolchainMissingError, fail_open
@@ -1061,14 +1061,17 @@ def cmd_run(cfg: Config, args) -> int:
         # Code adoption is NOT done here anymore — the in-process baseline-capture + loop-top os.execv
         # was deleted (keeper-adopts-pump). A wedged pump, or a pump on broken detector code, could not
         # adopt when the check lived inside the thing that had to restart. The EXTERNAL keeper
-        # (com.fanops.keeper, StartInterval 120s, `fanops daemon ensure`) now compares this loop's
-        # per-tick heartbeat `code` SHA against the SHA on disk and kickstarts the pump on drift
-        # (daemon.ensure). Each tick still records its running-HEAD SHA via _heartbeat(code=...).
+        # (com.fanops.keeper, StartInterval 120s, `fanops daemon ensure`) now compares the code SHA this
+        # process attests at the top of every tick (the `run`/`tick` record daemon._pump_code reads)
+        # against the SHA on disk and kickstarts the pump on drift (daemon.ensure). The attestation
+        # precedes the pass and carries this pid, so a fresh pump reads as current seconds after it
+        # starts, never by the previous process's last heartbeat.
         while True:
             load_dotenv(cfg.root / ".env", override=True)   # operator disk truth each tick (B01 C1)
             cfg = Config(cfg.root)                          # side-effect-free; re-read after dotenv
             base_time = _fresh_run_base_time()
             try:
+                get_logger(cfg)("run", "-", "tick", pid=os.getpid(), code=_running_code_sha(cfg))
                 with fail_open("run.ensure_keeper_loaded"):
                     daemon.ensure_keeper_loaded(cfg)        # keeper cannot reload itself when unloaded
                 from fanops.health import refresh_runtime_snapshots

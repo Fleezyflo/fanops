@@ -1,10 +1,12 @@
 # tests/test_daemon_adopt_settle.py
-# The code-drift storm guard must wait on what it is actually waiting for: the pump's NEXT HEARTBEAT.
+# The code-drift storm guard must outlast the keeper's own cadence, or every fire re-kickstarts a pump that
+# has not yet reported its SHA.
 #
-# It waited on KEEPER_POLL_INTERVAL_S (120s) instead — but the keeper FIRES every 120s, so a pump's age is
-# always >= 120s at the next fire and a kickstart went through every single cycle. The pump only stamps its
-# running SHA into the heartbeat when a PASS completes (default 600s), so it was SIGTERM'd long before it
-# could clear the mismatch. Result: a permanent 120s restart loop in which no pass ever finished.
+# It waited on KEEPER_POLL_INTERVAL_S (120s) — but the keeper FIRES every 120s, so a pump's age is always
+# >= 120s at the next fire and a kickstart went through every single cycle. The pump then stamped its running
+# SHA only into the heartbeat, when a PASS completed (default 600s), so it was SIGTERM'd long before it could
+# clear the mismatch. Result: a permanent 120s restart loop in which no pass ever finished. (Since 2026-12-19
+# the pump attests its SHA at the top of every tick — daemon._pump_code — seconds after it starts.)
 #
 # This never fired historically only because `_pump_pid_age_s` always returned None (BSD ps has no `etimes`),
 # so the guard skipped for the wrong reason and masked the off-by-one. Fixing the ps keyword exposed it —
@@ -22,7 +24,8 @@ def test_settle_exceeds_the_keeper_poll_interval(tmp_path):
 
 
 def test_settle_covers_a_full_pass_plus_a_keeper_tick(tmp_path):
-    # The pump cannot report a new SHA until a pass completes, so the guard must outlast one.
+    # One pass interval + a keeper tick: a pump that never attests is adopted only after it, and disk never
+    # moves under a younger pump (_fast_forward_checkout waits the same window).
     cfg = Config(root=tmp_path)
     assert _adopt_settle_s(cfg) == 600 + KEEPER_POLL_INTERVAL_S      # no plist installed -> default interval
 

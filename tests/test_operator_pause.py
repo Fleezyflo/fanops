@@ -5,8 +5,8 @@
 # restart-surviving. `00_control/paused` is a control FILE: visible on disk, survives restarts, no
 # go-live coupling. These tests pin the three things that are easy to regress:
 #   1. the marker is honored BEFORE the run lease (so a paused pump never contends for the flock),
-#   2. a paused tick STILL heartbeats (a silent pause would freeze the recorded code SHA and the
-#      keeper would SIGTERM-kickstart the pump every ~720s after any code change), and
+#   2. a paused tick STILL heartbeats (a silent pause would age the completed-tick heartbeat that
+#      daemon.status, doctor and the Prometheus gauge read), and
 #   3. daemon.status() reports the pause honestly instead of "no successful pass in Ns".
 from __future__ import annotations
 import json
@@ -77,12 +77,13 @@ def test_paused_return_keeps_the_blocked_gates_note_quiet(tmp_path):
     assert cli._gates_blocked_note({"paused": True, "awaiting": {}}) is None
 
 
-# ── the anti-kickstart-storm invariant ───────────────────────────────────────────────────────
+# ── a paused tick still heartbeats ───────────────────────────────────────────────────────────
 
 def test_paused_tick_still_emits_a_loop_heartbeat(tmp_path, capsys):
     # WHY the paused return is a dict and not None: the --loop path only heartbeats on a non-None
-    # return. A silent pause would freeze the recorded `code` SHA forever, so after any code change
-    # daemon.ensure's drift branch would SIGTERM-kickstart the pump every ~720s for the whole pause.
+    # return, and a silent pause would age the completed-tick heartbeat that daemon.status, doctor and
+    # the Prometheus gauge read. (The keeper's running SHA is the tick record the loop writes before the
+    # pass, paused or not — tests/test_run_loop.py.)
     cfg = Config(root=tmp_path)
     cli._heartbeat(cfg, {"paused": True}, origin="loop")
 
@@ -91,7 +92,6 @@ def test_paused_tick_still_emits_a_loop_heartbeat(tmp_path, capsys):
     rec = _records(cfg, "heartbeat")[-1]
     assert rec["origin"] == "loop" and rec["code"]
     assert rec["paused"] == "True"                    # run.log values are strings (get_logger._san)
-    assert daemon._last_heartbeat_code(cfg) is not None   # the keeper can still read a running SHA
 
 
 def test_heartbeat_carries_paused_false_when_running(tmp_path, capsys):
