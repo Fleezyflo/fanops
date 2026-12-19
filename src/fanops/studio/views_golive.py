@@ -54,10 +54,8 @@ class GoLiveStatus:
     learning_validated: bool = False   # M3: cutover.json metrics_confirmed — the loop is unfrozen on this backend
     account_casting: bool = False      # per-account moment casting ON (FANOPS_ACCOUNT_CASTING) — distinct moment sets per account
     clip_profile: str = "talk"         # clip-length band (FANOPS_CLIP_PROFILE): talk 12-22s / song 18-35s
-    responder_mode: str = "llm"        # FANOPS_RESPONDER resolves to 'llm' (validate-or-refuse); gates answered by the LLM
-    llm_transport: str = "claude"      # claude is the only CLI
     llm_cli_binary: str = "claude"     # claude is the only CLI
-    daemon: Optional[dict] = None      # launchd pipeline-driver health (verdict/loaded/interval/responder), None off-darwin
+    daemon: Optional[dict] = None      # launchd pipeline-driver health (verdict/loaded/interval), None off-darwin
     paused: bool = False               # 00_control/paused — the operator brake on the unattended pump
     demoted: list = field(default_factory=list)   # Phase 3: planned/demoted accounts (promotable) — golive_accounts lists only active()
     # Phase 6: A/B learning-loop INTENT flags (default OFF). For the variant_* three, ON sets intent only —
@@ -311,8 +309,7 @@ def golive_status(cfg: Config) -> GoLiveStatus:
         learning_validated=learning_validated(cfg),    # M3: shows whether the loop is unfrozen (cutover done)
         account_casting=cfg.account_casting,           # per-account moment casting toggle state (persona diff)
         clip_profile=cfg.clip_profile,                 # clip-length band (talk/song)
-        responder_mode=cfg.responder_mode,             # always 'llm' now (validate-or-refuse); gates answered by the LLM
-        llm_transport=cfg.llm_transport, llm_cli_binary=cfg.llm_cli_binary,
+        llm_cli_binary=cfg.llm_cli_binary,
         daemon=_views.daemon_health(cfg),                     # launchd driver health for the Go-Live daemon control (None off-darwin)
         paused=_paused(cfg),                           # 00_control/paused — operator brake on the unattended pump
         demoted=golive_demoted_accounts(cfg),          # Phase 3: promotable planned accounts

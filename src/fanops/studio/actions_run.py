@@ -27,10 +27,7 @@ def kick_prepare(cfg: Config) -> bool:
     swallowed (logged), so the kick is an optimization, never a precondition for ingest — the launchd daemon
     remains the GUARANTEED driver. Debounced by the run lease: if a driver already owns the workspace, the
     kick is a no-op (the owner drives the next tick). Uses the daemon's own spawn helpers (the codebase-blessed
-    `fanops run` invocation). Returns True iff it spawned. DECOUPLED: the kick injects NO responder default —
-    the spawned `fanops run` resolves it via .env / Config.responder_mode (the single source of truth), the
-    same path the daemon uses. No hidden third default that silently spends LLM; an operator's explicit
-    FANOPS_RESPONDER still rides os.environ."""
+    `fanops run` invocation). Returns True iff it spawned."""
     from fanops.daemon import _fanops_bin, _daemon_path
     from fanops.log import get_logger
     from fanops.pipeline_run import run_held

@@ -14,7 +14,7 @@ from fanops.meta_graph import per_account_token_env_key
 from tests.keyring_fake import install_mem_keyring
 
 _ENV_KEYS = ("FANOPS_LIVE", "FANOPS_POSTER", "POSTIZ_URL", "POSTIZ_API_KEY", "ZERNIO_API_KEY",
-             "FANOPS_CREATIVE_VARIATION", "FANOPS_ACCOUNT_CASTING", "FANOPS_RESPONDER",
+             "FANOPS_CREATIVE_VARIATION", "FANOPS_ACCOUNT_CASTING",
              "META_GRAPH_TOKEN", "META_IG_USER_ID")
 _ENV_BASELINE = {k: os.environ.get(k) for k in _ENV_KEYS}
 

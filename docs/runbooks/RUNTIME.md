@@ -42,8 +42,6 @@ Environment variables (read at runtime from `.env`, see `src/fanops/config.py`):
 | `POSTIZ_URL` | URL | Base URL of your Postiz instance (required when any channel routes to `postiz`). |
 | `POSTIZ_API_KEY` | string | Postiz public API key (`x-api-key`). Required when any channel routes to `postiz`. |
 | `ZERNIO_API_KEY` | string | Zernio API key. Required when any channel routes to `zernio` (TikTok). |
-| `FANOPS_RESPONDER` | `llm` (only) | Gates are answered ONLY by the LLM responder (`claude -p` on the operator's Claude plan login — NO API key). Leave unset (resolves to `llm`) or set `llm`; **any other value is a hard refuse** (`doctor`/`advance`/`run` exit non-zero). `advance`/`run` also **hard-fail (exit 2) when `claude` is on PATH but not logged in on the Claude plan** (`claude auth status`). |
-| `FANOPS_LLM_TRANSPORT` | ignored | Vestigial, ignored; `claude` is the only CLI. Leftover values do not select another binary. All three gates (hooks, captions, moments), the tag nominator and the relevance judge are answered by `claude -p --safe-mode`, stream-json in and out: the prompt, and any frames as inline base64 image blocks, ride stdin. The child env **drops** every `ANTHROPIC_*` variable, so billing stays on the Claude plan, and every `CLAUDE*` one but `CLAUDE_CODE_OAUTH_TOKEN` and `CLAUDE_CONFIG_DIR`. |
 | `claude` (CLI, logged in) | — | Required. Claude Code is the only gate binary, on the operator's Claude plan: a `claude auth login` with their Claude account, or a `claude setup-token` token in `CLAUDE_CODE_OAUTH_TOKEN` — **no `ANTHROPIC_API_KEY`**. Never `--bare`: it reads only an API key, never that login. `claude` absent ⇒ a failing dependency row (LLM stages stop; publish and reconcile still run); logged out, or signed in a way that bills the Anthropic API or a cloud provider ⇒ `advance`/`run` exit 2. |
 | `FANOPS_ARTIST_NAME` | string (optional) | Artist **display name** used as the YouTube title fallback when a post has no explicit title (audit h). Default `"Moh Flow"` (unchanged). Distinct from the `@mohflow` caption mention (`tagging.ARTIST_HANDLE`). |
 | `FANOPS_BURN_SUBS` | `1`/`true`/… (default **ON**) \| `0`/`false`/`no`/`off` | **Legacy** transcript-caption toggle — **ignored at render since PR 994** (hook-only overlay). Render always burns the retention hook (`Moment.hook`) when present; transcript captions are never layered. Kept for settings/doctor registration parity only. See `docs/CONFIG.md`. |
@@ -89,7 +87,7 @@ autonomous run — it logs a warning and falls back to all defaults.
 doing any work, right after `_check_accounts`. It **refuses to run (exit 2, one-line message to
 stderr, no traceback)** for the env mismatches that would otherwise make the pipeline do
 credentialless *nothing* — the #1 cutover trap (LLM-CLI login, Postiz, Zernio). When `claude`
-(`cfg.llm_cli_binary`; leftover `FANOPS_LLM_TRANSPORT` values are ignored) is on PATH, preflight
+(`cfg.llm_cli_binary`) is on PATH, preflight
 requires its login probe, `claude auth status --json` (no tokens spent), to pass:
 
 - **`claude` is on PATH but not signed in on the Claude plan** — the probe fails, reports `loggedIn`
@@ -502,8 +500,7 @@ analyzed posts and acts on the tails (`src/fanops/adjust.py`):
 
 ## The autonomous LLM responder (F02 / F13; audit B1 / H2 / N1)
 
-The system answers its own gates autonomously with a model — no human in the loop. Set
-`FANOPS_RESPONDER=llm`. The responder (`src/fanops/responder.py::LlmResponder`) reads each
+The system answers its own gates autonomously with a model — no human in the loop. The responder (`src/fanops/responder.py::LlmResponder`) reads each
 pending request, calls the model, validates the output against the gate's schema, and writes
 the response file. **`get_responder(cfg)` returns a working responder out of the box** — `claude`
 is the only CLI; there is no stub to fill.
@@ -673,7 +670,7 @@ design goal is **honest surfacing** (a loud doctor check / logged breadcrumb), N
 | **Credentials soft-stall** (creds present but dead/logged-out → keeps running, ships/verifies nothing, no crash) | doctor checks *"`claude` on PATH"* (logged-in responder), Postiz/Zernio reach; at runtime the heartbeat's `published_in_run == 0` across N runs + the digest's **Pending agent gates** list. | Re-auth the named surface (`claude auth login`, fix the key) — grep `run.log` for repeated `Not logged in`. |
 | **Postiz nginx-green / Node crash-loop** (docker health-check passes while the Node backend crash-loops) | doctor check *"Postiz backend reachable (real /integrations probe, not the nginx health-check)"* (`postiz_doctor_check`, probes PAST nginx). | Restart / rebuild the Postiz stack; see `docs/POSTIZ_OPS.md`. |
 | **Daemon stale heartbeat** (pump dead/stopped → approved posts silently never send) | doctor check *"publish daemon alive + queue draining (heartbeat + past-due backlog)"* (`_daemon_liveness_check`; FAIL-CLOSED when the heartbeat is absent or older than 3× the tick, or queued posts are past-due). | Restart the pump (`fanops daemon install` / `fanops daemon status`). |
-| **Responder pending-forever** (gates never clear → pipeline alive but stuck) | the digest's **`## Pending agent gates (responder has not cleared)`** section (same gate re-named across runs) + the heartbeat zero-delta; doctor's *"FANOPS_RESPONDER valid"* + LLM-CLI-on-PATH checks catch the misconfig up front. | Fix the login, not the scheduler: `claude auth login`, correct `FANOPS_RESPONDER`, then re-run. |
+| **Responder pending-forever** (gates never clear → pipeline alive but stuck) | the digest's **`## Pending agent gates (responder has not cleared)`** section (same gate re-named across runs) + the heartbeat zero-delta; doctor's LLM-CLI-on-PATH check catches the misconfig up front. | Fix the login, not the scheduler: `claude auth login`, then re-run. |
 
 **Explicitly OUT OF SCOPE (do not build):** daemon self-heal of IG/Meta credentials, and any
 auto-remediation that ships or promotes content to clear a wedge. Wedges are surfaced for a
@@ -714,7 +711,6 @@ cp .env.example .env
 
 ```bash
 claude auth login                         # one-time: sign in with your Claude account on this host
-# FANOPS_RESPONDER defaults to llm — no need to set it; gates are always answered by the LLM
 claude auth status                        # smoke: authMethod claude.ai = your Claude plan (no tokens spent)
 ```
    NOTE: cron/launchd runs as your user and reads the same login, so a `claude auth login` done

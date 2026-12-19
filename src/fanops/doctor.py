@@ -633,16 +633,7 @@ def _assemble_doctor_checks(cfg: Config, *, get=None, postiz_probe=None, zernio_
                          "required. Transcribe refuses without it; there is no whisper CLI fallback"))
     checks.append(_check("yt-dlp on PATH (only for `fanops pull <url>`)", shutil.which("yt-dlp") is not None,
                          "pip install yt-dlp"))
-    # 2. gates are answered ONLY by the LLM, so the LLM CLI is ALWAYS required on PATH (mirrors preflight —
-    # no longer gated on FANOPS_RESPONDER=llm, since there is no other responder). A bad FANOPS_RESPONDER
-    # value is surfaced as its own failing check rather than a traceback.
-    try:
-        cfg.responder_mode                               # validate FANOPS_RESPONDER (empty/'llm' ok; anything else raises)
-        responder_err = None
-    except ValueError as e:
-        responder_err = str(e)
-    checks.append(_check("FANOPS_RESPONDER valid (llm-only)", responder_err is None,
-                         responder_err or "leave FANOPS_RESPONDER unset, or set it to 'llm' — it has no other valid value"))
+    # 2. gates are answered ONLY by the LLM, so the LLM CLI is ALWAYS required on PATH (mirrors preflight).
     cli_bin = cfg.llm_cli_binary
     if shutil.which(cli_bin) is None:
         checks.append(_check(f"{cli_bin} on PATH", False,

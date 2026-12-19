@@ -7,11 +7,11 @@ from tests.keyring_fake import install_mem_keyring
 
 def test_config_rows_from_settings_model_fields(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    (tmp_path / ".env").write_text("FANOPS_RESPONDER=llm\n")
+    (tmp_path / ".env").write_text("FANOPS_LLM_MODEL=opus\n")
     cfg = Config(root=tmp_path)
     rows = config_rows(cfg)
     names = {r["name"] for r in rows}
-    assert "FANOPS_RESPONDER" in names
+    assert "FANOPS_LLM_MODEL" in names
     assert "POSTIZ_API_KEY" in names
     assert len(rows) == len(Settings.model_fields)
 
@@ -40,12 +40,8 @@ def test_config_row_masks_ig_scrape_password(tmp_path, monkeypatch):
 def test_config_row_studio_settable_flag(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     cfg = Config(root=tmp_path)
-    resp = next(r for r in config_rows(cfg) if r["name"] == "FANOPS_RESPONDER")
     whisper = next(r for r in config_rows(cfg) if r["name"] == "FANOPS_WHISPER_MODEL")
-    transport = next(r for r in config_rows(cfg) if r["name"] == "FANOPS_LLM_TRANSPORT")
-    assert resp["studio"] is False
     assert whisper["studio"] is False
-    assert transport["studio"] is False
 
 
 def test_format_config_report_header(tmp_path, monkeypatch):
@@ -54,7 +50,7 @@ def test_format_config_report_header(tmp_path, monkeypatch):
     lines = out.splitlines()
     assert lines[0] == "fanops config"
     assert "STUDIO" in lines[1]
-    assert "DEPRECATED" in lines[1]
+    assert "DEPRECATED" not in lines[1]
 
 
 def test_config_row_shows_keychain_source_for_keyring_secret(tmp_path, monkeypatch):
@@ -99,14 +95,6 @@ def test_config_keychain_source_wins_over_stale_os_environ(tmp_path, monkeypatch
     cfg = Config(root=tmp_path)
     row = next(r for r in config_rows(cfg) if r["name"] == "POSTIZ_API_KEY")
     assert row["source"] == "keychain"
-
-
-def test_config_row_marks_responder_and_anthropic_deprecated_non_studio(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    rows = {r["name"]: r for r in config_rows(Config(root=tmp_path))}
-    for name in ("FANOPS_RESPONDER", "ANTHROPIC_API_KEY"):
-        assert rows[name]["studio"] is False
-        assert rows[name]["deprecated"] is True
 
 
 def test_config_row_infra_keys_non_studio_with_kind(tmp_path, monkeypatch):

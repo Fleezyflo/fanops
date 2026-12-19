@@ -11,8 +11,7 @@ import pytest
 from fanops.config import Config
 from fanops.studio import golive
 
-_KEYS = ("FANOPS_LIVE", "FANOPS_POSTER", "POSTIZ_URL", "POSTIZ_API_KEY", "ZERNIO_API_KEY",
-         "FANOPS_RESPONDER")
+_KEYS = ("FANOPS_LIVE", "FANOPS_POSTER", "POSTIZ_URL", "POSTIZ_API_KEY", "ZERNIO_API_KEY")
 _BASELINE = {k: os.environ.get(k) for k in _KEYS}
 
 

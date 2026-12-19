@@ -140,48 +140,7 @@ def test_clip_profile_env_trimmed(monkeypatch, tmp_path):
     monkeypatch.setenv("FANOPS_CLIP_PROFILE", "  song\n")   # a .env value can carry surrounding ws
     assert Config(root=tmp_path).clip_profile == "song"
 
-def test_responder_defaults_llm_when_unset(monkeypatch, tmp_path):
-    # Foundation honesty: empty/unset FANOPS_RESPONDER resolves to llm (docs/CONFIG.md). Presence of
-    # `claude` on PATH never auto-toggles — only this env resolution does. Whitespace-empty is unset.
-    monkeypatch.delenv("FANOPS_RESPONDER", raising=False)
-    assert Config(root=tmp_path).responder_mode == "llm"
-    monkeypatch.setenv("FANOPS_RESPONDER", "  ")
-    assert Config(root=tmp_path).responder_mode == "llm"
-
-def test_responder_manual_now_hard_refused(monkeypatch, tmp_path):
-    # The no-op manual responder was retired: FANOPS_RESPONDER=manual is a HARD REFUSE, not a mode.
-    monkeypatch.setenv("FANOPS_RESPONDER", "manual")
-    with pytest.raises(ValueError):
-        Config(root=tmp_path).responder_mode
-
-def test_responder_llm_explicit(monkeypatch, tmp_path):
-    monkeypatch.setenv("FANOPS_RESPONDER", "llm")
-    assert Config(root=tmp_path).responder_mode == "llm"
-
-def test_llm_transport_defaults_claude_when_unset(monkeypatch, tmp_path):
-    # Unset FANOPS_LLM_TRANSPORT resolves to claude (the only transport).
-    monkeypatch.delenv("FANOPS_LLM_TRANSPORT", raising=False)
-    cfg = Config(root=tmp_path)
-    assert cfg.llm_transport == "claude" and cfg.llm_cli_binary == "claude"
-
-def test_llm_transport_claude_is_quiet(monkeypatch, tmp_path, caplog):
-    monkeypatch.setenv("FANOPS_LLM_TRANSPORT", "claude")
-    with caplog.at_level(logging.WARNING):
-        cfg = Config(root=tmp_path)
-        assert cfg.llm_transport == "claude" and cfg.llm_cli_binary == "claude"
-    assert not any("FANOPS_LLM_TRANSPORT" in r.getMessage() for r in caplog.records)
-
-@pytest.mark.parametrize("leftover", ["grok", "cursor", "openai"])
-def test_llm_transport_leftover_warns_and_selects_nothing(monkeypatch, tmp_path, caplog, leftover):
-    # A leftover FANOPS_LLM_TRANSPORT (the live .env still holds cursor) cannot select another CLI.
-    monkeypatch.setenv("FANOPS_LLM_TRANSPORT", leftover)
-    with caplog.at_level(logging.WARNING):
-        cfg = Config(root=tmp_path)
-        assert cfg.llm_transport == "claude" and cfg.llm_cli_binary == "claude"
-    assert any("FANOPS_LLM_TRANSPORT" in r.getMessage() for r in caplog.records)
-
-def test_llm_model_for_ignores_a_leftover_transport(monkeypatch, tmp_path):
-    monkeypatch.setenv("FANOPS_LLM_TRANSPORT", "grok")
+def test_llm_model_for_defaults_to_each_calls_tier(monkeypatch, tmp_path):
     monkeypatch.delenv("FANOPS_LLM_MODEL", raising=False)
     c = Config(root=tmp_path)
     assert [c.llm_model_for(k) for k in ("moments", "moment_hooks", "captions")] == ["opus", "opus", "sonnet"]
@@ -206,14 +165,6 @@ def test_is_live_backend_postiz_uses_postiz_key(monkeypatch, tmp_path):
     assert Config(root=tmp_path).is_live_backend is False        # postiz but NO postiz key
     monkeypatch.setenv("POSTIZ_API_KEY", "pk")
     assert Config(root=tmp_path).is_live_backend is True         # postiz + postiz key → live
-
-def test_responder_mode_unknown_hard_refuses(monkeypatch, tmp_path):
-    # Typo policy is now FAIL LOUD, not warn->manual: there is no manual mode to fall back to, so an
-    # unknown FANOPS_RESPONDER (e.g. 'llmm') RAISES rather than silently disabling the answer path.
-    # Empty/unset alone still resolves to llm — only a NON-EMPTY bad value raises.
-    monkeypatch.setenv("FANOPS_RESPONDER", "llmm")               # typo of "llm"
-    with pytest.raises(ValueError):
-        Config(root=tmp_path).responder_mode
 
 def test_is_live_backend_logs_when_registry_unreadable(monkeypatch, tmp_path, caplog):
     # high: is_live + no global creds falls through to per-channel readiness; a TORN accounts.json
@@ -564,33 +515,6 @@ def test_settings_poster_empty_ok_at_boundary(monkeypatch):
     assert Settings().poster_backend() == "dryrun"
 
 
-def test_settings_responder_defaults_llm_when_unset(monkeypatch):
-    from fanops.settings import Settings
-    monkeypatch.delenv("FANOPS_RESPONDER", raising=False)
-    assert Settings().responder_mode() == "llm"
-    monkeypatch.setenv("FANOPS_RESPONDER", "")
-    assert Settings().responder_mode() == "llm"
-
-
-def test_settings_responder_typo_raises_at_boundary(monkeypatch):
-    from pydantic import ValidationError
-    monkeypatch.setenv("FANOPS_RESPONDER", "llmm")
-    with pytest.raises(ValidationError) as ei:
-        _validate_settings()
-    assert "FANOPS_RESPONDER" in str(ei.value)
-
-
-def test_settings_llm_transport_typo_raises_at_boundary(monkeypatch):
-    # D1: leftover FANOPS_LLM_TRANSPORT=openai/claude must not ValidationError at Settings.strict_validate.
-    from fanops.settings import Settings
-    monkeypatch.setenv("FANOPS_LLM_TRANSPORT", "openai")
-    Settings()
-    _validate_settings()
-    monkeypatch.setenv("FANOPS_LLM_TRANSPORT", "claude")
-    Settings()
-    _validate_settings()
-
-
 def test_settings_bool_typo_raises_at_boundary(monkeypatch):
     from pydantic import ValidationError
     monkeypatch.setenv("FANOPS_BURN_SUBS", "maybee")
@@ -719,19 +643,15 @@ def test_config_and_settings_share_one_boolean_vocabulary(monkeypatch, tmp_path)
 
 
 def test_config_and_settings_share_one_leaf_ownership():
-    """WP1: one _VALID_BACKENDS (Config + Settings + accounts), one responder helper,
-    scrape parsers already single. Identity — a re-declaration in settings would fail `is`."""
+    """WP1: one _VALID_BACKENDS (Config + Settings + accounts), scrape parsers already single. Identity — a re-declaration in settings would fail `is`."""
     from fanops import accounts as accounts_mod
     from fanops import settings as settings_mod
     from fanops.config import (
-        _VALID_BACKENDS, _VALID_RESPONDERS,
-        parse_scrape_cap, parse_scrape_delay, resolve_llm_transport, resolve_responder_mode,
+        _VALID_BACKENDS,
+        parse_scrape_cap, parse_scrape_delay,
     )
     assert settings_mod._VALID_BACKENDS is _VALID_BACKENDS
     assert accounts_mod._VALID_BACKENDS is _VALID_BACKENDS
-    assert settings_mod._VALID_RESPONDERS is _VALID_RESPONDERS
-    assert settings_mod.resolve_responder_mode is resolve_responder_mode
-    assert settings_mod.resolve_llm_transport is resolve_llm_transport
     assert settings_mod.parse_scrape_delay is parse_scrape_delay
     assert settings_mod.parse_scrape_cap is parse_scrape_cap
 
@@ -900,16 +820,3 @@ def test_config_scrape_knobs_runtime_fail_open(monkeypatch, tmp_path, caplog):
     assert c.hashtag_scrape_try_cap == _SCRAPE_TRY_CAP_DEFAULT
 
 
-def test_llm_transport_is_studio_settable():
-    # D4: FANOPS_LLM_TRANSPORT leaves STUDIO_SETTABLE (DeprecatedStr, same pattern as FANOPS_RESPONDER).
-    from fanops.settings import DEPRECATED, STUDIO_SETTABLE
-    assert "FANOPS_LLM_TRANSPORT" not in STUDIO_SETTABLE
-    assert "FANOPS_LLM_TRANSPORT" in DEPRECATED
-
-
-def test_responder_and_anthropic_are_deprecated_not_studio():
-    from fanops.settings import DEPRECATED, STUDIO_SETTABLE
-    assert "FANOPS_RESPONDER" in DEPRECATED
-    assert "ANTHROPIC_API_KEY" in DEPRECATED
-    assert "FANOPS_RESPONDER" not in STUDIO_SETTABLE
-    assert "ANTHROPIC_API_KEY" not in STUDIO_SETTABLE

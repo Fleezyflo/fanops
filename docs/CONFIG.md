@@ -6,7 +6,7 @@ each row with a verified `config.py` read-line). Read that for the read-site lin
 operator/dev overview. Each var is either **Studio-settable** (Go-Live tab via `golive._dual_write`, which
 writes both `.env` and `os.environ`) or **`.env`/shell-ONLY** (no UI). `Set` column: **S** = Studio-settable,
 **.env** = shell-only product knob, **shell** = bootstrap (not an operator `.env` row), **process** = daemon-written
-(never operator), **deprecated** = vestigial (not Studio-settable). Defaults are the CODE defaults. (Absolute var counts are intentionally omitted — a
+(never operator). Defaults are the CODE defaults. (Absolute var counts are intentionally omitted — a
 hardcoded total rots; the `FANOPS_*` name-set here is instead enforced against the code by `ARCH-003`.)
 
 ## Install extras and failure posture
@@ -47,13 +47,10 @@ Hand-editing `.env` while a long-lived process runs requires restart; Studio go-
 | `R2_BUCKET` | None | R2 bucket for mirrored clips | .env |
 | `FANOPS_ZERNIO_MAX_UPLOAD_MB` | 4 | Zernio TikTok upload preflight cap | .env |
 
-## LLM gates (the AI switch + models)
+## LLM gates (models)
 | Var | Default | Effect | Set |
 |---|---|---|---|
-| `FANOPS_RESPONDER` | `llm` | Vestigial validate-or-refuse — leave unset or set `llm`; any other value is a hard refuse (`doctor`/preflight). Not Studio-settable. | deprecated |
-| `FANOPS_LLM_TRANSPORT` | ignored | Vestigial, ignored; `claude` is the only CLI. Leftover values do not select another binary. | deprecated |
 | `FANOPS_LLM_MODEL` | each call's tier | Force ONE Claude model on every LLM call: a tier alias (`opus`, `sonnet`, `haiku`) or a `claude-` model id. Unset: each call passes its tier as `--model` (`opus` for the moment gates, the tag nominator and the relevance judge; `sonnet` for captions), which claude resolves to its current model. Any other value (a leftover `grok-` id, `auto`) is ignored with a warning | .env |
-| `ANTHROPIC_API_KEY` | None | Vestigial, unset. The responder rides the operator's Claude plan login and drops every `ANTHROPIC_*` variable from `claude`'s env, so it never bills the Anthropic API. | deprecated |
 
 ## Pipeline: ingest / transcribe / signals / framing
 | Var | Default | Effect | Set |

@@ -89,9 +89,8 @@ def unset_env_var(env_path: Path, key: str) -> None:
 
 def autopilot(cfg: Config, *, interval: int, install_daemon: bool = True) -> dict:
     """Make FanOps autonomous: optionally install the supervising daemon and return a readiness dict
-    {responder, backend, checks, notes, daemon, daemon_note}. Gates are always answered by the LLM, so
-    there is no AI switch to flip — `responder` is REPORTED (cfg.responder_mode, validate-or-refuse),
-    never written. Off-darwin (or with install_daemon=False) the daemon is skipped. Never publishes."""
+    {backend, checks, notes, daemon, daemon_note}. Gates are always answered by the LLM, so
+    there is no AI switch to flip. Off-darwin (or with install_daemon=False) the daemon is skipped. Never publishes."""
     from fanops.doctor import doctor_report
     report = doctor_report(cfg)
 
@@ -107,7 +106,6 @@ def autopilot(cfg: Config, *, interval: int, install_daemon: bool = True) -> dic
         daemon_note = "daemon install skipped (--no-daemon)"
 
     return {
-        "responder": cfg.responder_mode,                 # always 'llm' (validate-or-refuse); reported, never written
         # UI-LIE-FIX: per-channel truth (M3), not the legacy global. The autopilot summary is shown
         # to the operator; lying about the publish mode here was the same bug as the Studio status.
         "backend": cfg.effective_publish_mode(),

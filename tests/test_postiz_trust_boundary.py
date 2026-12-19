@@ -31,7 +31,7 @@ class _R:
 
 # os.environ-leak guard: go_live DIRECT-writes FANOPS_LIVE; restore the baseline so a flip never leaks
 # into a later test (delenv of an already-absent key registers no restoration — the documented gotcha).
-_KEYS = ("FANOPS_LIVE", "FANOPS_POSTER", "POSTIZ_URL", "POSTIZ_API_KEY", "ZERNIO_API_KEY", "FANOPS_RESPONDER")
+_KEYS = ("FANOPS_LIVE", "FANOPS_POSTER", "POSTIZ_URL", "POSTIZ_API_KEY", "ZERNIO_API_KEY")
 _BASELINE = {k: os.environ.get(k) for k in _KEYS}
 
 

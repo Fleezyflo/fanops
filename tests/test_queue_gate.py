@@ -119,7 +119,6 @@ def test_release_all_held(tmp_path, mocker):
 
 
 def test_prepare_releases_bound_held_footage(tmp_path, mocker, monkeypatch):
-    monkeypatch.setenv("FANOPS_RESPONDER", "llm")
     cfg = Config(root=tmp_path); _put_video(cfg, mocker, "a.mp4"); _put_video(cfg, mocker, "b.mp4")
     _seed_accounts(cfg, ["a", "b"])
     actions.catalogue_inbox(cfg)
@@ -167,7 +166,6 @@ def test_bind_queue_defaults_blank_name(tmp_path, mocker):
 
 
 def test_prepare_binds_then_releases(tmp_path, mocker, monkeypatch):
-    monkeypatch.setenv("FANOPS_RESPONDER", "llm")
     cfg = Config(root=tmp_path); _put_video(cfg, mocker, "a.mp4"); _put_video(cfg, mocker, "b.mp4")
     _seed_accounts(cfg, ["a", "b"])
     actions.catalogue_inbox(cfg)

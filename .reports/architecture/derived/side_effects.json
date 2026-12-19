@@ -65,31 +65,31 @@
       },
       {
         "call": "Ledger.transaction",
-        "line": 1140
+        "line": 1132
       },
       {
         "call": "Ledger.transaction",
-        "line": 1155
+        "line": 1147
       },
       {
         "call": "Ledger.transaction",
-        "line": 1192
+        "line": 1184
       },
       {
         "call": "Ledger.transaction",
-        "line": 1202
+        "line": 1194
       },
       {
         "call": "Ledger.transaction",
-        "line": 1229
+        "line": 1221
       },
       {
         "call": "Ledger.transaction",
-        "line": 1238
+        "line": 1230
       },
       {
         "call": "Ledger.transaction",
-        "line": 1249
+        "line": 1241
       }
     ],
     "fanops.cli_run": [
@@ -345,39 +345,39 @@
     "fanops.studio.actions_run": [
       {
         "call": "Ledger.transaction",
-        "line": 56
+        "line": 53
       },
       {
         "call": "Ledger.transaction",
-        "line": 83
+        "line": 80
       },
       {
         "call": "Ledger.transaction",
-        "line": 124
+        "line": 121
       },
       {
         "call": "Ledger.transaction",
-        "line": 144
+        "line": 141
       },
       {
         "call": "Ledger.transaction",
-        "line": 169
+        "line": 166
       },
       {
         "call": "Ledger.transaction",
-        "line": 205
+        "line": 202
       },
       {
         "call": "Ledger.transaction",
-        "line": 248
+        "line": 245
       },
       {
         "call": "Ledger.transaction",
-        "line": 504
+        "line": 501
       },
       {
         "call": "Ledger.transaction",
-        "line": 624
+        "line": 621
       }
     ],
     "fanops.studio.actions_schedule": [
@@ -437,7 +437,7 @@
     "fanops.daemon": [
       {
         "call": "fcntl.flock",
-        "line": 452
+        "line": 442
       }
     ],
     "fanops.hashtag_refresh": [
@@ -543,7 +543,7 @@
     "fanops.cli": [
       {
         "call": "tempfile.mkdtemp",
-        "line": 1419
+        "line": 1411
       }
     ],
     "fanops.post.compress": [
@@ -638,7 +638,7 @@
     "fanops.cli": [
       {
         "call": "shutil.rmtree",
-        "line": 1451
+        "line": 1443
       }
     ],
     "fanops.post.compress": [
@@ -695,39 +695,39 @@
     "fanops.daemon": [
       {
         "call": "subprocess.run",
-        "line": 212
+        "line": 205
       },
       {
         "call": "subprocess.run",
-        "line": 309
+        "line": 302
       },
       {
         "call": "subprocess.run",
-        "line": 314
+        "line": 307
       },
       {
         "call": "subprocess.run",
-        "line": 942
+        "line": 932
       },
       {
         "call": "subprocess.run",
-        "line": 969
+        "line": 959
       },
       {
         "call": "subprocess.run",
-        "line": 974
+        "line": 964
       },
       {
         "call": "subprocess.run",
-        "line": 1008
+        "line": 998
       },
       {
         "call": "subprocess.run",
-        "line": 1081
+        "line": 1071
       },
       {
         "call": "subprocess.run",
-        "line": 1097
+        "line": 1087
       }
     ],
     "fanops.discover": [
@@ -857,7 +857,7 @@
     "fanops.studio.actions_run": [
       {
         "call": "subprocess.Popen",
-        "line": 41
+        "line": 38
       }
     ],
     "fanops.visual_start": [

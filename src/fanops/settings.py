@@ -16,15 +16,14 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 # 143 ms); the ~50 modules that import config must not pay that for a four-word frozenset.
 from fanops.config import (
     bool_word, env_bool, parse_scrape_cap, parse_scrape_delay,
-    _VALID_BACKENDS, _VALID_RESPONDERS,
-    resolve_llm_transport, resolve_responder_mode,
+    _VALID_BACKENDS,
 )
 
 _log = logging.getLogger("fanops.settings")
 
 PosterBackend = Literal["dryrun", "postiz", "zernio"]
 _STRIP_STR_FIELDS = (
-    "FANOPS_POSTER", "FANOPS_LIVE", "FANOPS_RESPONDER", "FANOPS_LLM_TRANSPORT", "FANOPS_LLM_MODEL", "FANOPS_ARTIST_NAME",
+    "FANOPS_POSTER", "FANOPS_LIVE", "FANOPS_LLM_MODEL", "FANOPS_ARTIST_NAME",
     "FANOPS_CLIP_PROFILE", "FANOPS_WHISPER_MODEL", "FANOPS_ASR_MODEL", "FANOPS_ASR_LANGUAGE",
     "FANOPS_SUBTITLE_FONT", "ZERNIO_API_URL", "META_GRAPH_URL", "FANOPS_OPERATOR_TZ",
 )
@@ -71,7 +70,6 @@ class EnvVar:
     operator_flag: bool = False # `golive.set_flag` may dual-write it -> OPERATOR_FLAGS. Deliberately FALSE
                                 # for FANOPS_LIVE: go_live is its ONLY setter (confirm-gated, golive
                                 # invariant #2), so the generic toggle must never reach it.
-    deprecated: bool = False    # vestigial; not Studio-settable -> DEPRECATED
     kind: str = "env"           # env | bootstrap | process — bootstrap/process are not operator .env rows
     dynamic: bool = False       # parent of a slug-suffixed family (META_GRAPH_TOKEN__*, FANOPS_IG_SCRAPE_PASSWORD_*)
 
@@ -81,8 +79,6 @@ BoolFlag = Annotated[str, BeforeValidator(_validate_bool_word), EnvVar(bool_word
 LiveSwitch = Annotated[str, BeforeValidator(_validate_bool_word), EnvVar(bool_word=True, studio=True)]
 StudioStr = Annotated[str, EnvVar(studio=True)]
 StudioOpt = Annotated[str | None, EnvVar(studio=True)]
-DeprecatedStr = Annotated[str, EnvVar(deprecated=True)]
-DeprecatedOpt = Annotated[str | None, EnvVar(deprecated=True)]
 BootstrapOpt = Annotated[str | None, EnvVar(kind="bootstrap")]
 ProcessOpt = Annotated[str | None, EnvVar(kind="process")]
 
@@ -92,44 +88,12 @@ def _validate_poster(v: object) -> str:
     return str(v).strip()
 
 
-def _validate_responder(v: object) -> str:
-    if v is None: return ""
-    s = str(v).strip().lower()
-    if not s: return ""
-    if s not in _VALID_RESPONDERS:
-        raise ValueError(f"unrecognized FANOPS_RESPONDER={s!r}; the only valid value is 'llm' (or leave it unset)")
-    return s
-
-
-def _validate_llm_transport(v: object) -> str:
-    if v is None: return ""
-    s = str(v).strip().lower()
-    if not s: return ""
-    return s
-
-
 def _strict_validate_poster(v: object) -> str:
     if v is None: return ""
     s = str(v).strip()
     if not s: return ""
     if s not in _VALID_BACKENDS:
         raise ValueError(f"unrecognized FANOPS_POSTER={s!r}; valid: {', '.join(sorted(_VALID_BACKENDS))}")
-    return s
-
-
-def _strict_validate_responder(v: object) -> str:
-    if v is None: return ""
-    s = str(v).strip().lower()
-    if not s: return ""
-    if s not in _VALID_RESPONDERS:
-        raise ValueError(f"unrecognized FANOPS_RESPONDER={s!r}; the only valid value is 'llm' (or leave it unset)")
-    return s
-
-
-def _strict_validate_llm_transport(v: object) -> str:
-    if v is None: return ""
-    s = str(v).strip().lower()
-    if not s: return ""
     return s
 
 
@@ -174,12 +138,11 @@ def _parse_float(v: object, default: float) -> float:
 class Settings(BaseSettings):
     """Every FANOPS_* / credential env key with explicit type + default, and — via the `EnvVar` marker
     each field's annotation carries — THE single registration point for the var: `BOOL_ENV_FIELDS`,
-    `STUDIO_SETTABLE`, `OPERATOR_FLAGS` and `DEPRECATED` are derived from these declarations, never restated.
+    `STUDIO_SETTABLE` and `OPERATOR_FLAGS` are derived from these declarations, never restated.
     Config is the live getenv façade (re-read per access). Settings is doctor / `fanops config`
     strict evaluation of the same declarations. There is no construction handoff between them."""
     model_config = SettingsConfigDict(extra="ignore")
 
-    ANTHROPIC_API_KEY: DeprecatedOpt = None
     FANOPS_POSTER: str = ""
     FANOPS_LIVE: LiveSwitch = ""
     POSTIZ_URL: StudioOpt = None
@@ -205,8 +168,6 @@ class Settings(BaseSettings):
     FANOPS_IG_SCRAPE_USER: str | None = None
     FANOPS_IG_SCRAPE_PASSWORD: Annotated[str | None, EnvVar(dynamic=True)] = None
     FANOPS_REQUIRE_FULL_OBJECTIVE: BoolEnv = ""
-    FANOPS_RESPONDER: DeprecatedStr = ""
-    FANOPS_LLM_TRANSPORT: DeprecatedStr = ""
     FANOPS_LLM_MODEL: str = ""
     FANOPS_ARTIST_NAME: str = ""
     FANOPS_CLIP_PROFILE: StudioStr = ""
@@ -264,7 +225,7 @@ class Settings(BaseSettings):
     FANOPS_POSTIZ_ONDEMAND: BootstrapOpt = None
     FANOPS_STUDIO_GENERATION: ProcessOpt = None
 
-    @field_validator("ANTHROPIC_API_KEY", "POSTIZ_URL", "POSTIZ_API_KEY", "FANOPS_MEDIA_PUBLIC_BASE",
+    @field_validator("POSTIZ_URL", "POSTIZ_API_KEY", "FANOPS_MEDIA_PUBLIC_BASE",
                      "R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET",
                      "ZERNIO_API_KEY", "META_GRAPH_TOKEN", "META_IG_USER_ID", "YOUTUBE_API_KEY",
                      "FANOPS_IG_SCRAPE_USER", "FANOPS_IG_SCRAPE_PASSWORD", "FANOPS_POSTIZ_COMPOSE_DIR",
@@ -402,14 +363,6 @@ class Settings(BaseSettings):
     @classmethod
     def _poster(cls, v): return _validate_poster(v)
 
-    @field_validator("FANOPS_RESPONDER", mode="before")
-    @classmethod
-    def _responder(cls, v): return _validate_responder(v)
-
-    @field_validator("FANOPS_LLM_TRANSPORT", mode="before")
-    @classmethod
-    def _llm_transport(cls, v): return _validate_llm_transport(v)
-
     # The bool-word check that used to live here as `@field_validator(*_BOOL_ENV_FIELDS)` now rides on
     # the `BoolEnv`/`BoolFlag`/`LiveSwitch` annotations themselves, so declaring a field bool and
     # validating it bool are the same act — a name can no longer be in one and missing from the other.
@@ -422,15 +375,6 @@ class Settings(BaseSettings):
                          v, ", ".join(sorted(_VALID_BACKENDS)))
             return "dryrun"
         return v  # type: ignore[return-value]
-
-    def responder_mode(self) -> str:
-        # Same helper as Config.responder_mode. Field validators / strict_validate still refuse a
-        # typo at construction (doctor-strict); this method is the shared resolution rule.
-        return resolve_responder_mode(self.FANOPS_RESPONDER)
-
-    def llm_transport(self) -> str:
-        # Always claude via resolve_llm_transport (leftover FANOPS_LLM_TRANSPORT values are ignored).
-        return resolve_llm_transport(self.FANOPS_LLM_TRANSPORT)
 
     def opt_on(self, raw: str, *, default: bool) -> bool:
         # Delegates to the shared parser. The local copy this replaced read an UNRECOGNIZED word as
@@ -446,10 +390,6 @@ class Settings(BaseSettings):
         data = dict(enriched)
         if (v := data.get("FANOPS_POSTER")):
             data["FANOPS_POSTER"] = _strict_field("FANOPS_POSTER", _strict_validate_poster, v)
-        if (v := data.get("FANOPS_RESPONDER")):
-            data["FANOPS_RESPONDER"] = _strict_field("FANOPS_RESPONDER", _strict_validate_responder, v)
-        if (v := data.get("FANOPS_LLM_TRANSPORT")):
-            data["FANOPS_LLM_TRANSPORT"] = _strict_field("FANOPS_LLM_TRANSPORT", _strict_validate_llm_transport, v)
         if (v := data.get("FANOPS_HASHTAG_SCRAPE_DELAY")):
             data["FANOPS_HASHTAG_SCRAPE_DELAY"] = _strict_field("FANOPS_HASHTAG_SCRAPE_DELAY", _strict_validate_scrape_delay, v)
         for name in BOOL_ENV_FIELDS:
@@ -484,7 +424,6 @@ _REGISTRY = env_registry()
 BOOL_ENV_FIELDS = _project(lambda m: m.bool_word, _REGISTRY)      # settings: strict_validate's bool-word pass
 STUDIO_SETTABLE = frozenset(_project(lambda m: m.studio, _REGISTRY))       # config_introspect: the STUDIO column
 OPERATOR_FLAGS = frozenset(_project(lambda m: m.operator_flag, _REGISTRY)) # golive.set_flag: what it may dual-write
-DEPRECATED = frozenset(_project(lambda m: m.deprecated, _REGISTRY))       # config_introspect: the DEPRECATED column
 
 
 def _strict_field(name: str, fn, v: object) -> str:

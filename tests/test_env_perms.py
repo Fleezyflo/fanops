@@ -11,9 +11,9 @@ from fanops import autopilot
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX file mode bits")
 def test_set_env_var_floors_mode_to_owner_only(tmp_path):
     env = tmp_path / ".env"
-    env.write_text("FANOPS_RESPONDER=manual\n")
+    env.write_text("FANOPS_CLIP_PROFILE=talk\n")
     os.chmod(env, 0o644)                                   # simulate a loose pre-existing .env
-    autopilot.set_env_var(env, "FANOPS_RESPONDER", "llm")
+    autopilot.set_env_var(env, "FANOPS_CLIP_PROFILE", "song")
     assert os.stat(env).st_mode & 0o077 == 0                # no group/other access (0600)
 
 
@@ -46,5 +46,5 @@ def test_set_env_var_chmod_failure_still_persists(tmp_path, monkeypatch):
         return real_chmod(path, mode)
 
     monkeypatch.setattr(os, "chmod", flaky_chmod)
-    autopilot.set_env_var(env, "FANOPS_RESPONDER", "llm")
-    assert "FANOPS_RESPONDER=llm" in env.read_text()
+    autopilot.set_env_var(env, "FANOPS_CLIP_PROFILE", "song")
+    assert "FANOPS_CLIP_PROFILE=song" in env.read_text()
