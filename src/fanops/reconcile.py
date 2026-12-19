@@ -82,6 +82,9 @@ _SUBMITTING_HEAL_AFTER = timedelta(minutes=15)
 # MOL-117: after this many consecutive IG confirm transport fail-opens on a Postiz-published row with a
 # safe URL, reconcile escalates to Postiz-rest promotion (same as _GATE_REST) instead of retrying forever.
 IG_CONFIRM_FAILOPEN_ESCALATE_AFTER = 3
+# The platforms whose own post id (Postiz releaseId, Zernio platformPostId) lands in Post.media_id at promotion:
+# Instagram's media id and YouTube's video id. Zernio reads stats by that id for posts it did not publish.
+_MEDIA_ID_PLATFORMS = frozenset({Platform.instagram, Platform.youtube})
 
 
 def _ig_failopen_maybe_escalate(post, led: Ledger, captured_url, log) -> tuple:
@@ -225,7 +228,7 @@ def _promote_bound_publish(cfg: Config, led: Ledger, post, log, now: datetime, *
         return False
     upd = {"public_url": captured_url, "submission_id": new_sub, "reconcile_candidate_id": None,
            "ig_confirm_failopen_count": 0}
-    if post.platform is Platform.instagram and release_id:
+    if post.platform in _MEDIA_ID_PLATFORMS and release_id:
         upd["media_id"] = release_id
     if not (post.published_at or "").strip():
         upd["published_at"] = iso_z(now)
@@ -1079,8 +1082,8 @@ def reconcile_posts(led: Ledger, cfg: Config, *, get_status: Optional[GetStatus]
                    # resolved row keeps showing the operator an unverified pointer to some other post.
                    "reconcile_candidate_id": None,
                    "ig_confirm_failopen_count": 0}
-            if post.platform is Platform.instagram and _rid:
-                upd["media_id"] = _rid                    # MOL-112: IG object id from Postiz row — no feed match required
+            if post.platform in _MEDIA_ID_PLATFORMS and _rid:
+                upd["media_id"] = _rid                    # MOL-112: the platform's own post id, no feed match required
             if not (post.published_at or "").strip():
                 upd["published_at"] = iso_z(now)         # mirror _publish_one: reconcile-only promote must carry a ship stamp
             # Leg 3 (timing): bucket the ship stamp into operator-local (hour, weekday) — mirror _publish_one

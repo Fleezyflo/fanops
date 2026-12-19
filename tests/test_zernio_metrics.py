@@ -18,7 +18,6 @@ from fanops.post.metrics.zernio_read import (
     ZernioMetricsClient,
     ZernioStatusClient,
     _map_zernio_analytics,
-    _zernio_analytics_payload,
     _ZERNIO_STATE_MAP,
 )
 from fanops.track import _default_list_posts, pull_metrics
@@ -80,44 +79,84 @@ def test_map_analytics_non_container_is_empty():
 
 
 # ---------------------------------------------------------------- ZernioMetricsClient ----
-def test_metrics_client_fetches_per_post_rows(tmp_path, monkeypatch, mocker):
+def _sweep(*rows, page=1, pages=1):
+    """One page of GET /analytics in list mode (Zernio v1 AnalyticsListResponse)."""
+    return {"posts": list(rows), "pagination": {"page": page, "limit": 100, "pages": pages}}
+
+
+def _row(late=None, platform_id=None, analytics=None, sync="synced", **plat):
+    return {"latePostId": late, "platforms": [{"platform": "tiktok", "platformPostId": platform_id, "syncStatus": sync,
+                                               "analytics": analytics, **plat}]}
+
+
+def test_metrics_client_sweeps_the_list_once_not_per_post(tmp_path, monkeypatch, mocker):
+    """NEGATIVE CONTROL. One GET per post (postId=) timed out 300 times a day on Dec 19; the client now pages the
+    list once and matches each row to the posts asked for."""
     _zenv(monkeypatch); cfg = Config(root=tmp_path)
-    spy = mocker.patch("requests.get",
-                       return_value=_R(200, {"likes": 3, "saves": 30}))
-    rows = ZernioMetricsClient(cfg, submission_ids=["zid"]).list_posts("30d")
-    assert spy.call_args[0][0].endswith("/analytics") and spy.call_args[1]["params"]["postId"] == "zid"                # per-post analytics endpoint
+    spy = mocker.patch("requests.get", return_value=_R(200, _sweep(
+        _row("zid", analytics={"likes": 3, "saves": 30}), _row("other", analytics={"likes": 9}))))
+    rows = ZernioMetricsClient(cfg, keys=["zid"], since="2026-07-25").list_posts("30d")
+    assert spy.call_count == 1 and spy.call_args[0][0].endswith("/analytics")
+    assert spy.call_args[1]["params"] == {"source": "all", "limit": 100, "page": 1, "fromDate": "2026-07-25"}
     assert rows == [{"postSubmissionId": "zid", "metrics": {"likes": 3.0, "saves": 30.0}, "_raw_labels": ["likes", "saves"]}]
+
+
+def test_metrics_client_reads_a_post_zernio_did_not_publish_by_its_platform_id(tmp_path, monkeypatch, mocker):
+    """An Instagram reel Postiz published has no Zernio post id (latePostId null); its row matches the post's
+    media_id, the platform's own id."""
+    _zenv(monkeypatch); cfg = Config(root=tmp_path)
+    mocker.patch("requests.get", return_value=_R(200, _sweep(
+        _row(None, "18073328816754628", {"reach": 500, "saves": 9, "impressions": 900}))))
+    rows = ZernioMetricsClient(cfg, keys=["cmtj8awio0000p8i8t1np9728", "18073328816754628"]).list_posts()
+    assert [(r["postSubmissionId"], r["metrics"]) for r in rows] == [("18073328816754628", {"reach": 500.0, "saves": 9.0})]
+
+
+def test_metrics_client_pages_until_the_last_page(tmp_path, monkeypatch, mocker):
+    _zenv(monkeypatch); cfg = Config(root=tmp_path)
+    pages = {1: _sweep(_row("a", analytics={"likes": 1}), pages=3), 2: _sweep(pages=3),     # a short (empty) middle page
+             3: _sweep(_row("b", analytics={"likes": 2}), page=3, pages=3)}
+    spy = mocker.patch("requests.get", side_effect=lambda url, **kw: _R(200, pages[kw["params"]["page"]]))
+    rows = ZernioMetricsClient(cfg, keys=["a", "b"]).list_posts()
+    assert spy.call_count == 3 and [r["postSubmissionId"] for r in rows] == ["a", "b"]
+
+
+def test_metrics_client_never_records_an_unsynced_row(tmp_path, monkeypatch, mocker):
+    """A pending or unavailable row reads 0 for every metric (v1): recorded, it would zero the post."""
+    _zenv(monkeypatch); cfg = Config(root=tmp_path)
+    mocker.patch("requests.get", return_value=_R(200, _sweep(
+        _row("zid", analytics={"likes": 0, "views": 0}, sync="pending"),
+        _row("zid2", analytics={"likes": 0}, sync="unavailable"))))
+    assert ZernioMetricsClient(cfg, keys=["zid", "zid2"]).list_posts() == []
+
 
 def test_metrics_client_no_ids_no_network(tmp_path, monkeypatch, mocker):
     _zenv(monkeypatch); cfg = Config(root=tmp_path)
     spy = mocker.patch("requests.get")
-    assert ZernioMetricsClient(cfg, submission_ids=None).list_posts("30d") == []
+    assert ZernioMetricsClient(cfg, keys=None).list_posts("30d") == []
     spy.assert_not_called()                                            # None -> [] (no crash for cmd_track/cutover callers)
 
 def test_metrics_client_401_raises_autherror_halts(tmp_path, monkeypatch, mocker):
     _zenv(monkeypatch); cfg = Config(root=tmp_path)
     mocker.patch("requests.get", return_value=_R(401, {"error": "sk_leak?"}))
     with pytest.raises(ZernioAuthError) as ei:
-        ZernioMetricsClient(cfg, submission_ids=["zid"]).list_posts("30d")
+        ZernioMetricsClient(cfg, keys=["zid"]).list_posts("30d")
     assert "sk_test" not in str(ei.value) and "sk_leak" not in str(ei.value)   # body + key WITHHELD
 
-def test_metrics_client_per_post_failure_is_skipped_not_emitted_as_empty(tmp_path, monkeypatch, mocker):
-    # operability follow-up: a per-post 5xx/transport failure SKIPS that id (its prior metrics survive,
-    # re-polled next pass) — it no longer emits a metrics={} row that record_metrics would WHOLESALE-zero
-    # the post with. Still isolated: one bad id never aborts the pass or loses the others.
+def test_metrics_client_failed_page_keeps_the_rows_already_read(tmp_path, monkeypatch, mocker):
+    # A failure mid-sweep ends the sweep with the rows already read: an unread post simply has no row, so its
+    # prior snapshot survives (never a metrics={} row that record_metrics would WHOLESALE-zero), read again next pass.
     _zenv(monkeypatch); cfg = Config(root=tmp_path)
-    def by_id(url, **kw):
-        sid = (kw.get("params") or {}).get("postId", "")
-        return _R(503, "down") if sid == "bad" else _R(200, {"saves": 2})
-    mocker.patch("requests.get", side_effect=by_id)
-    rows = ZernioMetricsClient(cfg, submission_ids=["bad", "ok"]).list_posts("30d")
-    assert [r["postSubmissionId"] for r in rows] == ["ok"]             # bad SKIPPED, no empty row, no raise
-    assert rows[0]["metrics"] == {"saves": 2.0}                        # the healthy post still measured
+    def by_page(url, **kw):
+        return _R(503, "down") if kw["params"]["page"] == 2 else _R(200, _sweep(_row("ok", analytics={"saves": 2}), pages=2))
+    mocker.patch("requests.get", side_effect=by_page)
+    rows = ZernioMetricsClient(cfg, keys=["ok", "later"]).list_posts("30d")
+    assert rows == [{"postSubmissionId": "ok", "metrics": {"saves": 2.0}, "_raw_labels": ["saves"]}]
+    assert '"outcome":"sweep_failed"' in cfg.log_path.read_text()
 
 def test_metrics_client_missing_key_raises_at_construction(tmp_path, monkeypatch):
     monkeypatch.delenv("ZERNIO_API_KEY", raising=False); monkeypatch.setenv("FANOPS_POSTER", "zernio")
     with pytest.raises(ZernioAuthError):
-        ZernioMetricsClient(Config(root=tmp_path), submission_ids=["zid"])
+        ZernioMetricsClient(Config(root=tmp_path), keys=["zid"])
 
 
 # ---------------------------------------------------------------- ZernioStatusClient ----
@@ -190,57 +229,23 @@ def test_default_get_status_global_zernio_binds_zernio_client(tmp_path, monkeypa
 
 
 
-def test_metrics_client_uses_analytics_query_postid(tmp_path, monkeypatch, mocker):
-    # Live Zernio contract (docs.zernio.com 2026-06): GET /v1/analytics?postId= — NOT /analytics/posts/{id}.
+def test_metrics_client_flat_platform_row(tmp_path, monkeypatch, mocker):
+    # Live TikTok (2026-07): lift keys sat flat on the platform row, no analytics{} wrapper — and TikTok's own
+    # names (diggCount/playCount/shareCount). The platform row wins over the row's platform-agnostic zeros.
     _zenv(monkeypatch); cfg = Config(root=tmp_path)
-    spy = mocker.patch("requests.get",
-                       return_value=_R(200, {"analytics": {"likes": 5, "saves": 2}}))
-    rows = ZernioMetricsClient(cfg, submission_ids=["zid123"]).list_posts("30d")
-    assert rows[0]["metrics"] == {"likes": 5.0, "saves": 2.0}
-    url = spy.call_args[0][0]
-    assert url.endswith("/analytics")
-    assert spy.call_args[1]["params"]["postId"] == "zid123"
-    assert "/analytics/posts/" not in url
+    row = {"latePostId": "zid", "analytics": {"impressions": 0, "likes": 0, "views": 0},
+           "platforms": [{"platform": "tiktok", "syncStatus": "synced", "diggCount": 100, "playCount": 9000,
+                          "shareCount": 4}]}
+    mocker.patch("requests.get", return_value=_R(200, _sweep(row)))
+    rows = ZernioMetricsClient(cfg, keys=["zid"]).list_posts("30d")
+    assert rows[0]["metrics"] == {"likes": 100.0, "views": 9000.0, "shares": 4.0}
 
 
-def test_metrics_client_platform_analytics_shape(tmp_path, monkeypatch, mocker):
+def test_metrics_client_platform_metrics_key(tmp_path, monkeypatch, mocker):
     _zenv(monkeypatch); cfg = Config(root=tmp_path)
-    body = {"platformAnalytics": [{"platform": "tiktok", "analytics": {"likes": 9, "views": 1000, "saves": 3}}]}
-    mocker.patch("requests.get", return_value=_R(200, body))
-    rows = ZernioMetricsClient(cfg, submission_ids=["zid"]).list_posts("30d")
-    assert rows[0]["metrics"] == {"likes": 9.0, "views": 1000.0, "saves": 3.0}
-
-def test_zernio_analytics_payload_flat_platform_row():
-    # Live TikTok (2026-07): lift keys sit flat on platformAnalytics[] — no analytics{} wrapper.
-    body = {"platformAnalytics": [{"platform": "tiktok", "likes": 100, "views": 9000, "shares": 4,
-                                   "comments": 7, "status": "published"}]}
-    assert _map_zernio_analytics(_zernio_analytics_payload(body)) == {"likes": 100.0, "views": 9000.0,
-                                                                        "shares": 4.0, "comments": 7.0}
-
-def test_zernio_analytics_payload_platform_metrics_key():
-    body = {"platformAnalytics": [{"platform": "tiktok", "metrics": {"likes": 5, "views": 100}}]}
-    assert _map_zernio_analytics(_zernio_analytics_payload(body)) == {"likes": 5.0, "views": 100.0}
-
-def test_zernio_analytics_payload_prefers_platform_over_top_level_zeros():
-    # Top-level analytics{} can be platform-agnostic zeros while the TikTok row carries the real signal.
-    body = {"analytics": {"impressions": 0, "likes": 0, "views": 0},
-            "platformAnalytics": [{"platform": "tiktok", "diggCount": 100, "playCount": 9000, "shareCount": 4}]}
-    assert _map_zernio_analytics(_zernio_analytics_payload(body)) == {"likes": 100.0, "views": 9000.0, "shares": 4.0}
-
-def test_metrics_client_flat_platform_analytics_row(tmp_path, monkeypatch, mocker):
-    _zenv(monkeypatch); cfg = Config(root=tmp_path)
-    body = {"analytics": {"likes": 0, "views": 0},
-            "platformAnalytics": [{"platform": "tiktok", "likes": 42, "views": 8000, "shares": 3}]}
-    mocker.patch("requests.get", return_value=_R(200, body))
-    rows = ZernioMetricsClient(cfg, submission_ids=["zid"]).list_posts("30d")
-    assert rows == [{"postSubmissionId": "zid", "metrics": {"likes": 42.0, "views": 8000.0, "shares": 3.0},
-                     "_raw_labels": ["platform", "likes", "views", "shares"]}]
-
-
-def test_metrics_client_202_sync_pending_skipped(tmp_path, monkeypatch, mocker):
-    _zenv(monkeypatch); cfg = Config(root=tmp_path)
-    mocker.patch("requests.get", return_value=_R(202, {"message": "sync pending"}))
-    assert ZernioMetricsClient(cfg, submission_ids=["zid"]).list_posts("30d") == []
+    row = {"latePostId": "zid", "platforms": [{"platform": "tiktok", "metrics": {"likes": 5, "views": 100}}]}
+    mocker.patch("requests.get", return_value=_R(200, _sweep(row)))
+    assert ZernioMetricsClient(cfg, keys=["zid"]).list_posts()[0]["metrics"] == {"likes": 5.0, "views": 100.0}
 
 # ---------------------------------------------------------------- per-post (mixed) dispatch ----
 def _mixed_ledger(cfg):
@@ -261,7 +266,7 @@ def test_default_list_posts_mixed_routes_each_post_to_its_backend(tmp_path, monk
     monkeypatch.delenv("BLOTATO_API_KEY", raising=False)
     cfg = Config(root=tmp_path); led = _mixed_ledger(cfg)
     def by_url(url, **kw):
-        if "zernio" in url: return _R(200, {"saves": 40})                  # the TikTok post -> Zernio analytics
+        if "zernio" in url: return _R(200, _sweep(_row("zsid", analytics={"saves": 40})))   # the TikTok post -> Zernio
         if "postiz" in url or "analytics" in url:
             return _R(200, [
                 {"label": "Reach", "data": [{"total": "500", "date": "2026-06-12"}]},
@@ -281,7 +286,7 @@ def test_pull_metrics_mixed_backends_analyzes_both(tmp_path, monkeypatch, mocker
     monkeypatch.delenv("BLOTATO_API_KEY", raising=False)
     cfg = Config(root=tmp_path); led = _mixed_ledger(cfg)
     def by_url(url, **kw):
-        if "zernio" in url: return _R(200, {"saves": 50})
+        if "zernio" in url: return _R(200, _sweep(_row("zsid", analytics={"saves": 50})))
         if "postiz" in url or "analytics" in url:
             return _R(200, [{"label": "Saves", "data": [{"total": "20", "date": "2026-06-12"}]}])
         return _R(200, [])
@@ -326,7 +331,7 @@ def test_default_list_posts_corrupt_accounts_degrades_to_global(tmp_path, monkey
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text("{ this is not json")
     led = Ledger.load(cfg); led.add_post(_published("tt", "zsid"))
-    mocker.patch("requests.get", return_value=_R(200, {"saves": 1}))
+    mocker.patch("requests.get", return_value=_R(200, _sweep(_row("zsid", analytics={"saves": 1}))))
     rows = _default_list_posts(cfg, posts=list(led.posts.values()))("30d")   # global=zernio -> all routed to zernio
     assert rows == [{"postSubmissionId": "zsid", "metrics": {"saves": 1.0}, "_raw_labels": ["saves"]}]
 

@@ -161,31 +161,31 @@
     "fanops.post.run": [
       {
         "call": "Ledger.transaction",
-        "line": 188
+        "line": 190
       },
       {
         "call": "Ledger.transaction",
-        "line": 199
+        "line": 201
       },
       {
         "call": "Ledger.transaction",
-        "line": 230
+        "line": 232
       },
       {
         "call": "Ledger.transaction",
-        "line": 402
+        "line": 404
       },
       {
         "call": "Ledger.transaction",
-        "line": 446
+        "line": 448
       },
       {
         "call": "Ledger.transaction",
-        "line": 481
+        "line": 483
       },
       {
         "call": "Ledger.transaction",
-        "line": 524
+        "line": 526
       }
     ],
     "fanops.recaption": [
@@ -201,15 +201,15 @@
     "fanops.reconcile": [
       {
         "call": "Ledger.transaction",
-        "line": 766
+        "line": 769
       },
       {
         "call": "Ledger.transaction",
-        "line": 841
+        "line": 844
       },
       {
         "call": "Ledger.transaction",
-        "line": 908
+        "line": 911
       }
     ],
     "fanops.responder": [
@@ -579,11 +579,11 @@
     "fanops.post.metrics.zernio_read": [
       {
         "call": "requests.get",
-        "line": 144
+        "line": 137
       },
       {
         "call": "requests.get",
-        "line": 516
+        "line": 549
       }
     ],
     "fanops.post.postiz": [
@@ -611,19 +611,19 @@
     "fanops.post.zernio": [
       {
         "call": "requests.put",
-        "line": 352
+        "line": 370
       },
       {
         "call": "requests.post",
-        "line": 381
+        "line": 399
       },
       {
         "call": "requests.get",
-        "line": 412
+        "line": 427
       },
       {
         "call": "requests.post",
-        "line": 500
+        "line": 534
       }
     ]
   },

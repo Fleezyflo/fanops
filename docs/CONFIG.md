@@ -35,7 +35,7 @@ Hand-editing `.env` while a long-lived process runs requires restart; Studio go-
 | `FANOPS_POSTER` | `dryrun` | Legacy global poster backend; unknown→dryrun+warn. Studio can UNSET (clear) only | .env |
 | `POSTIZ_URL` | None | Postiz instance base URL | S |
 | `POSTIZ_API_KEY` | None | Postiz API key (write-only, never rendered) | S |
-| `ZERNIO_API_URL` | `https://zernio.com/api/v1` | Zernio (TikTok) API base | .env |
+| `ZERNIO_API_URL` | `https://zernio.com/api/v1` | Zernio API base (Instagram, TikTok, YouTube) | .env |
 | `ZERNIO_API_KEY` | None | Zernio API key (write-only) | S |
 | `FANOPS_POSTIZ_AUTOSTART` | `1` (on) | Auto-start the local Postiz stack (`postiz_lifecycle`) | .env |
 | `FANOPS_POSTIZ_COMPOSE_DIR` | (blank) | Postiz docker-compose dir for `health` | .env |

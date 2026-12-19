@@ -34,7 +34,8 @@ stored caption. Call sites (symbols, re-find):
 |---|---|---|
 | Postiz (every platform) | `content` / YouTube description | `posted_text_for` |
 | Postiz YouTube | `settings.tags` | the 3 tags in that content (`split_posted_caption`), shaped by `_youtube_tags` |
-| Zernio | `content` | `posted_text_for` |
+| Zernio | `content` / YouTube description | `posted_text_for` |
+| Zernio YouTube | root `tags`; `platformSpecificData.title` | the 3 tags in that content (`split_posted_caption`); the moment's hook (`zernio.py::_youtube_title`) |
 | dryrun | preview `text` | `send_caption` text (YouTube also writes the tag labels; a held post also writes `held`) |
 
 There is no fallback: an empty lock, a missing catalog, an unjudged clip or a stale measurement holds
@@ -137,8 +138,9 @@ protocol (`publish(led, post_id) -> Ledger`). `postiz.py` / `dryrun.py` do not i
 
 ## Credential lanes
 
-Publish, reconcile, and track metrics use **Postiz / Zernio / YouTube only**. Meta Graph (`META_GRAPH_TOKEN`) is
-operator diagnostics only: `fanops verify-live` and `fanops map-media` — never reconcile, track, or Go-Live.
+Publish, reconcile, track metrics and follower counts use **Postiz / Zernio only** (Zernio for every platform once a
+channel is adopted: `docs/design/zernio-switchover.md`). Meta Graph (`META_GRAPH_TOKEN`) is operator diagnostics
+only: `fanops verify-live` and `fanops map-media` — never reconcile, track, follower counts, or Go-Live.
 
 ## Failure posture
 
