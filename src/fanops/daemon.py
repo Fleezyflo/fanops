@@ -106,13 +106,6 @@ def _daemon_path() -> str:
             seen.add(p); out.append(p)
     return ":".join(out)
 
-def resolve_responder(cfg: Config) -> str:
-    """The responder a hands-off `fanops run` fire WILL use — always 'llm' now (the manual responder was
-    retired; gates are answered ONLY by the LLM). Returns `cfg.responder_mode`, which VALIDATES
-    FANOPS_RESPONDER (empty/unset OR 'llm' → 'llm'; anything else raises). The daemon plist is
-    responder-AGNOSTIC — SCHEDULING is decoupled from the answer path; this just reports the fire-time mode."""
-    return cfg.responder_mode
-
 def format_interval(secs: int) -> str:
     """Seconds -> CLI `--interval` token (bare seconds; `parse_interval` round-trips)."""
     return str(secs)
@@ -326,13 +319,11 @@ def install(cfg: Config, *, interval: int) -> dict:
     """Write the plist (direct `fanops run --loop` exec) and load via launchctl. Idempotent: bootout any
     prior copy first (ignore its rc), then bootstrap; fall back to `load -w` on older macOS.
 
-    SCHEDULING ONLY — the daemon NEVER writes FANOPS_RESPONDER. Gates are always answered by the LLM (the
-    manual responder was retired), so installing the driver has no AI-switch product choice to make; it just
-    schedules the unattended loop. Returns the resolved responder (always 'llm') for the status line."""
+    SCHEDULING ONLY — gates are always answered by the LLM, so installing the driver has no product choice
+    to make; it just schedules the unattended loop."""
     _require_darwin()
     cfg.reports.mkdir(parents=True, exist_ok=True)
     cfg.control.mkdir(parents=True, exist_ok=True)
-    resolved = resolve_responder(cfg)                     # always 'llm' (validates FANOPS_RESPONDER); persists nothing
     pp = plist_path()
     pp.parent.mkdir(parents=True, exist_ok=True)
     if pp.exists():
@@ -349,8 +340,7 @@ def install(cfg: Config, *, interval: int) -> dict:
     write_text_atomic(pp, render_plist(cfg, interval=interval))
     loaded = _load_plist(pp, LABEL)
     keeper = _install_keeper(cfg)
-    out = {"plist": str(pp), "interval": interval, "loaded": loaded,
-           "responder": resolved, **keeper}
+    out = {"plist": str(pp), "interval": interval, "loaded": loaded, **keeper}
     reaper = _install_postiz_reaper(cfg)
     if reaper:
         out.update(reaper)

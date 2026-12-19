@@ -70,11 +70,9 @@ _STAGE = {
 # poster_backend. dryrun = posts nothing; postiz = free self-hosted (IG/YouTube); zernio = hosted TikTok.
 PosterBackend = Literal["dryrun", "postiz", "zernio"]
 _VALID_BACKENDS = frozenset({"dryrun", "postiz", "zernio"})
-_VALID_LLM_TRANSPORTS = frozenset({"claude"})
 # The tier aliases `claude --model` takes; Claude Code resolves each to its current model, so a retired
 # model id is never requested. FANOPS_LLM_MODEL is honoured only when it is one of these or a `claude-` id.
 _CLAUDE_MODEL_TIERS = frozenset({"opus", "sonnet", "haiku"})
-_VALID_RESPONDERS = frozenset({"llm"})
 # Live (real-posting) backends: a per-account backend override pointing at one of these is a real
 # "go live for this account" and must be creds-gated + confirmed, like the global go_live (dryrun isn't).
 _LIVE_BACKENDS = frozenset({"postiz", "zernio"})
@@ -135,13 +133,6 @@ def _pick_timeout_aware_model(duration_seconds: float | None, *, chain: tuple[st
     except ValueError: idx = len(chain) - 1
     return chain[min(idx + max(0, timeout_attempts), len(chain) - 1)]
 
-def resolve_llm_transport(raw: str | None = None) -> str:
-    """Claude Code is the only LLM CLI. Leftover FANOPS_LLM_TRANSPORT values are ignored."""
-    v = (raw if raw is not None else os.getenv("FANOPS_LLM_TRANSPORT") or "").strip().lower()
-    if v and v != "claude":
-        _log.warning("ignoring FANOPS_LLM_TRANSPORT=%r (claude is the only transport)", v)
-    return "claude"
-
 def resolve_llm_model(model: str | None = None, kind: str | None = None) -> str:
     """The model a claude call passes as `--model`. A given `model` wins; else FANOPS_LLM_MODEL when it
     names a Claude model (a tier alias or a `claude-` id), any other leftover ignored with a warning;
@@ -192,19 +183,6 @@ def env_bool(raw: str | None, *, default: bool) -> bool:
     if parsed is None:
         raise ValueError(f"unrecognized bool value {raw!r}; valid: 1/0, true/false, yes/no, on/off")
     return parsed
-
-
-def resolve_responder_mode(raw: str | None) -> str:
-    """FANOPS_RESPONDER: empty/unset or a member of `_VALID_RESPONDERS` -> that mode ('llm' today);
-    anything else is a HARD REFUSE. Config.responder_mode and Settings.responder_mode both call this.
-    Doctor still refuses a typo at Settings field-validate / strict_validate; runtime refuses on
-    property read — same rule, two boundaries, neither silently falls back."""
-    v = (raw or "").strip().lower()
-    if not v:
-        return "llm"
-    if v in _VALID_RESPONDERS:
-        return v
-    raise ValueError(f"unrecognized FANOPS_RESPONDER={v!r}; the only valid value is 'llm' (or leave it unset)")
 
 
 # The hashtag Layer A scrape knobs are declared ONCE here so the RUNTIME read path
@@ -324,16 +302,6 @@ class Config:
             _log.warning("ignoring %s (expected a JSON object, using built-in defaults)", p.name)
             return {}
         return _sanitize_tuning(raw)                         # warn+drop invalid entries, keep good ones
-
-    @property
-    def anthropic_api_key(self) -> str | None:
-        # VESTIGIAL (2026-06-04): the autonomous responder uses the operator's EXISTING `claude`
-        # subscription via plain `claude -p` (NOT `--bare`), so it rides the OAuth/keychain login and
-        # does NOT need ANTHROPIC_API_KEY. The preflight (cli._check_preflight) therefore keys off
-        # `claude` being on PATH and logged in, NOT this var. Kept for backward compat. A set
-        # `ANTHROPIC_API_KEY` never reaches `claude`: llm._claude_env pops it from the child env.
-        v = os.getenv("ANTHROPIC_API_KEY")
-        return v.strip() if v and v.strip() else None
 
     @property
     def poster_backend(self) -> PosterBackend:
@@ -649,16 +617,6 @@ class Config:
         if backend == "postiz": return bool(self.postiz_api_key)
         if backend == "zernio": return bool(self.zernio_api_key)
         return False                                    # dryrun / anything unrecognized
-
-    @property
-    def responder_mode(self) -> str:
-        # Gates are answered ONLY by the LLM. FANOPS_RESPONDER is vestigial validate-or-REFUSE
-        # (empty/'llm' -> 'llm'; anything else HARD REFUSE). Shared helper — Settings cannot drift.
-        return resolve_responder_mode(os.getenv("FANOPS_RESPONDER"))
-
-    @property
-    def llm_transport(self) -> str:
-        return resolve_llm_transport()
 
     @property
     def llm_cli_binary(self) -> str:

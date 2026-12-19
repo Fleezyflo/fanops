@@ -38,8 +38,6 @@ def _expected_set(name: str) -> str:
     meta = env_registry().get(name)
     if meta is None:
         return ".env"
-    if meta.deprecated:
-        return "deprecated"
     if meta.kind == "bootstrap":
         return "shell"
     if meta.kind == "process":

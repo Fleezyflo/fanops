@@ -22,7 +22,7 @@ from tests.keyring_fake import install_mem_keyring
 # (os.environ[...]=...) would otherwise leak FANOPS_POSTER/POSTIZ_* into later tests — e.g. flipping
 # test_studio_run's dryrun assertions to postiz. Restore-to-baseline after every test fixes it at the source.
 _ENV_KEYS = ("FANOPS_LIVE", "FANOPS_POSTER", "POSTIZ_URL", "POSTIZ_API_KEY", "ZERNIO_API_KEY",
-             "FANOPS_CREATIVE_VARIATION", "FANOPS_ACCOUNT_CASTING", "FANOPS_RESPONDER")
+             "FANOPS_CREATIVE_VARIATION", "FANOPS_ACCOUNT_CASTING")
 _ENV_BASELINE = {k: os.environ.get(k) for k in _ENV_KEYS}
 
 @pytest.fixture(autouse=True)
@@ -371,19 +371,6 @@ def test_go_live_success_writes_fanops_live_dual_write(tmp_path, monkeypatch):
     assert "FANOPS_LIVE=1" in (tmp_path / ".env").read_text()               # durable
     assert "FANOPS_POSTER" not in (tmp_path / ".env").read_text()           # provider is per-channel, not global
     assert cfg.is_live is True
-
-
-def test_go_live_does_not_force_llm_responder(tmp_path, monkeypatch):
-    # ROOT decouple: going LIVE (publish switch) is orthogonal to enabling the AI responder. go_live must
-    # NOT silently write FANOPS_RESPONDER=llm — that conflated two switches and was a haphazard-claude source.
-    monkeypatch.delenv("FANOPS_RESPONDER", raising=False)
-    cfg = _clean(monkeypatch, tmp_path); monkeypatch.setenv("POSTIZ_API_KEY", "k")
-    _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active",
-                          "integrations": {"instagram": "ig_1"}, "backends": {"instagram": "postiz"}}])
-    res = golive.go_live(cfg, confirmed=True)
-    assert res.ok is True
-    assert "FANOPS_RESPONDER" not in (tmp_path / ".env").read_text()        # NOT written by go-live
-    assert os.environ.get("FANOPS_RESPONDER") in (None, "")                 # not force-set in-process
 
 
 # ---- go_dryrun: always allowed (safe direction), no confirm; writes FANOPS_LIVE=0 ----
@@ -950,12 +937,11 @@ def test_install_and_uninstall_daemon_action_darwin(tmp_path, monkeypatch):
     ru = golive.uninstall_daemon(cfg)
     assert ru.ok and ru.detail["stopped"] is True
 
-def test_golive_status_carries_responder_and_daemon(tmp_path, monkeypatch):
+def test_golive_status_carries_cli_and_daemon(tmp_path, monkeypatch):
     from fanops.studio import views
-    cfg = _clean(monkeypatch, tmp_path); monkeypatch.setenv("FANOPS_RESPONDER", "llm")
+    cfg = _clean(monkeypatch, tmp_path)
     st = views.golive_status(cfg)
-    assert st.responder_mode == "llm"
-    assert st.llm_transport == "claude" and st.llm_cli_binary == "claude"
+    assert st.llm_cli_binary == "claude"
     assert st.daemon is None or isinstance(st.daemon, dict)        # dict on darwin, None off-darwin — never raises
 
 def test_golive_has_no_transport_switch(tmp_path, monkeypatch):

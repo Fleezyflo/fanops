@@ -110,7 +110,7 @@
         "swallow": "baseline 5 — MUST NOT EXCEED."
       },
       "exists": true,
-      "function_count": 59,
+      "function_count": 58,
       "is_partitioned": false,
       "missing": false,
       "owners": [
@@ -290,7 +290,7 @@
         "swallow": "NOT IN BASELINE -> 0 allowed."
       },
       "exists": true,
-      "function_count": 54,
+      "function_count": 46,
       "is_partitioned": false,
       "missing": false,
       "owners": [

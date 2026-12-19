@@ -778,7 +778,7 @@ def cmd_daemon(cfg: Config, args) -> int:
             interval = daemon.parse_interval(args.interval)
             res = daemon.install(cfg, interval=interval)
             print(f"daemon installed -> {res['plist']}")
-            print(f"  fanops {daemon._fanops_bin()}  |  interval {interval}s  |  loaded {res['loaded']}  |  responder {res['responder']}")
+            print(f"  fanops {daemon._fanops_bin()}  |  interval {interval}s  |  loaded {res['loaded']}")
             print(f"  hands-off answers pending gates with the LLM CLI (~every {interval}s).")
             print("  next: fanops daemon status   |   stop: fanops daemon stop")
             return 0
@@ -860,7 +860,6 @@ def cmd_autopilot(cfg: Config, args) -> int:
         # non-darwin / launchctl absent / bad --interval / unwritable .env -> one clean line + exit 2
         print(f"autopilot: {e}", file=sys.stderr); return 2
     print("fanops autopilot — the per-clip work is now autonomous")
-    print(f"  responder -> {res['responder']} (gates answered by the LLM CLI; no hand-typing)")
     print(f"  backend   -> {res['backend']}" + ("  (dryrun: schedules posts, publishes NOTHING)" if res["backend"] == "dryrun" else ""))
     d = res["daemon"]
     if d:
@@ -982,17 +981,10 @@ def _check_preflight(cfg: Config) -> int:
 
       - `claude` on PATH but not signed in on the operator's Claude plan (`claude auth status`:
         a claude.ai login or a `claude setup-token` token): hard exit 2, before any gate is
-        called. Never an API key, an apiKeyHelper or a cloud provider.
-
-      - FANOPS_RESPONDER set to anything but 'llm' (or unset): HARD REFUSE — there is no manual mode to
-        fall back to, so a bad value must fail loudly rather than silently stop answering gates."""
+        called. Never an API key, an apiKeyHelper or a cloud provider."""
     import shutil
     from fanops.llm import claude_login_problem, claude_login_status
     problems = []
-    try:
-        cfg.responder_mode                               # validate FANOPS_RESPONDER (empty/'llm' ok; else raises)
-    except ValueError as e:
-        problems.append(str(e))
     cli_bin = cfg.llm_cli_binary
     # Missing binary is health_probes.llm_cli_dep_health (a failure row), not this refusal.
     if shutil.which(cli_bin) is not None and (login_problem := claude_login_problem(claude_login_status(),

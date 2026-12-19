@@ -267,7 +267,7 @@ def set_account_casting(cfg: Config, on: bool) -> ActionResult:
 def install_daemon(cfg: Config, interval: str = "10m") -> ActionResult:
     """Install + load the launchd pipeline driver (hands-off processing) from the Go-Live tab — no CLI. The
     daemon is SCHEDULING only; gates are always answered by the LLM, so installing it just schedules the
-    unattended loop (it never writes FANOPS_RESPONDER). Off-darwin / launchctl-absent / bad interval ->
+    unattended loop. Off-darwin / launchctl-absent / bad interval ->
     clean ActionResult (never a trace)."""
     from fanops import daemon
     try:
@@ -276,7 +276,7 @@ def install_daemon(cfg: Config, interval: str = "10m") -> ActionResult:
     except (RuntimeError, ToolchainMissingError, ValueError) as exc:
         return ActionResult(ok=False, error=f"daemon install failed: {reason(exc)}")
     return ActionResult(ok=res.get("loaded", False), detail={"daemon_installed": True, "interval": secs,
-                        "loaded": res.get("loaded", False), "responder": res.get("responder")})
+                        "loaded": res.get("loaded", False)})
 
 
 def uninstall_daemon(cfg: Config) -> ActionResult:
@@ -624,9 +624,8 @@ def go_live(cfg: Config, confirmed: bool = False, *, now: "datetime | None" = No
     err = _dual_write(cfg, "FANOPS_LIVE", "1")
     if err:
         return ActionResult(ok=False, error=err)
-    # ROOT decouple: going LIVE is the PUBLISH switch — orthogonal to the answer path. Gates are always
-    # answered by the LLM (the manual responder was retired), so a go-live neither turns the LLM "on" nor
-    # writes FANOPS_RESPONDER; publishing stays gated behind Review regardless.
+    # Going LIVE is the PUBLISH switch, orthogonal to the answer path: gates are always answered by the
+    # LLM, and publishing stays gated behind Review regardless.
     # M3c: scrape stale FANOPS_POSTER=dryrun — .env.example seeds it; pre-M3b go_dryrun wrote it;
     # M3b go_live never updated it. Studio dual-writes os.environ immediately; the resident daemon
     # loop reloads .env each tick (load_dotenv override=True). One-shot CLI/Studio restarts also

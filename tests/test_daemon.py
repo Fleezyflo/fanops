@@ -94,7 +94,6 @@ def test_install_writes_files_and_bootstraps(tmp_path, monkeypatch):
     uid = os.getuid()
     assert ["launchctl", "bootstrap", f"gui/{uid}", str(daemon.plist_path())] in fake.calls
     assert res["loaded"] is True
-    assert res["responder"] == "llm"
 
 
 def test_install_falls_back_to_load_when_bootstrap_never_confirms(tmp_path, monkeypatch):

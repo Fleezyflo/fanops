@@ -84,31 +84,15 @@ def test_doctor_flags_empty_brand_brief(tmp_path):
     assert bc is not None and bc["ok"] is False
 
 
-def test_doctor_always_checks_llm_cli(tmp_path, monkeypatch):
-    # Gates are answered ONLY by the LLM (the manual responder was retired), so the CLI check is ALWAYS
-    # surfaced — empty/unset OR the literal 'llm' both resolve to llm; there is no responder that skips it.
-    monkeypatch.delenv("FANOPS_RESPONDER", raising=False)
+def test_doctor_always_checks_llm_cli(tmp_path):
+    # Gates are answered ONLY by the LLM, so the CLI check is ALWAYS surfaced.
     rep = doctor.doctor_report(Config(root=tmp_path))
-    assert any("claude" in c["label"].lower() for c in rep["checks"])
-    monkeypatch.setenv("FANOPS_RESPONDER", "llm")
-    rep2 = doctor.doctor_report(Config(root=tmp_path))
-    assert any("claude" in c["label"].lower() for c in rep2["checks"])
-
-
-def test_doctor_flags_bad_responder_and_still_checks_cli(tmp_path, monkeypatch):
-    # An unknown FANOPS_RESPONDER is a HARD REFUSE surfaced as its OWN failing check (never a traceback);
-    # the CLI check is still emitted because it is unconditional now.
-    monkeypatch.setenv("FANOPS_RESPONDER", "manual")
-    rep = doctor.doctor_report(Config(root=tmp_path))
-    resp_checks = [c for c in rep["checks"] if "FANOPS_RESPONDER" in c["label"]]
-    assert resp_checks and all(not c["ok"] for c in resp_checks)
     assert any("claude" in c["label"].lower() for c in rep["checks"])
 
 
 def _login_row(tmp_path, monkeypatch, mocker, **reported) -> dict:
     """doctor's `claude on PATH` row, the real login probe reading a claude that reports `reported`."""
     from claude_fakes import auth_status
-    monkeypatch.setenv("FANOPS_RESPONDER", "llm")
     monkeypatch.setattr("fanops.llm.claude_login_status", _REAL_CLAUDE_LOGIN_STATUS)
     mocker.patch("fanops.llm.subprocess.run", side_effect=auth_status(**reported))
     rep = doctor.doctor_report(Config(root=tmp_path))
@@ -120,9 +104,7 @@ def _ends_in(days: int) -> str:
     return (datetime.now(timezone.utc) + timedelta(days=days)).isoformat().replace("+00:00", "Z")
 
 
-def test_doctor_checks_claude_whatever_the_leftover_transport(tmp_path, monkeypatch, mocker):
-    # The live .env still holds FANOPS_LLM_TRANSPORT=cursor: doctor checks claude all the same.
-    monkeypatch.setenv("FANOPS_LLM_TRANSPORT", "cursor")
+def test_doctor_claude_signed_in_is_a_pass(tmp_path, monkeypatch, mocker):
     path = _login_row(tmp_path, monkeypatch, mocker)
     assert path["ok"] is True and path["hint"] == "signed in with claude.ai"
     assert "NOT proof" not in path["hint"]
@@ -169,7 +151,6 @@ def test_doctor_passes_a_stored_login_a_month_out(tmp_path, monkeypatch, mocker)
 
 
 def test_doctor_claude_missing_hint_names_login(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_RESPONDER", "llm")
     import shutil
     _real = shutil.which
     monkeypatch.setattr("shutil.which", lambda b, *a, **k: None if b == "claude" else _real(b, *a, **k))
@@ -791,7 +772,6 @@ def _by_label(rep, needle):
 def test_cli_on_path_and_logged_in_is_pass(tmp_path, monkeypatch):
     """claude on PATH + signed in on the plan (claude_login_status) is a login-probe PASS — never the old
     'PATH is NOT proof of login' WARN. Autouse `_hermetic_llm` already stubs both."""
-    monkeypatch.setenv("FANOPS_RESPONDER", "llm")
     rep = doctor.doctor_report(Config(root=tmp_path))
     cli = next(c for c in rep["checks"] if c["label"] == "claude on PATH")
     assert cli["ok"] is True and cli.get("severity") != "warn"

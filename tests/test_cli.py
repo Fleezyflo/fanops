@@ -298,14 +298,13 @@ def test_advance_exits_cleanly_on_auth_error(tmp_path, monkeypatch, mocker, caps
 # Catches the #1 cutover trap BEFORE a run does silent nothing. A missing `claude` binary is a
 # failing dep row (health_probes.dep_health_list), not a process-wide exit 2: LLM stages stop
 # on ToolchainMissingError, publish and reconcile still run. `claude` on PATH but not logged in on
-# the operator's Claude plan, and a bad FANOPS_RESPONDER, still exit 2. Poster creds are unchanged.
+# the operator's Claude plan, still exits 2. Poster creds are unchanged.
 # Tests patch shutil.which to control `claude` presence deterministically. The login probe is forced
 # to report a problem on the missing-binary cases, so a login refusal cannot hide behind the autouse
 # stub (which reports logged in): a missing binary must never reach the probe.
 
 def test_preflight_missing_claude_is_not_a_process_refusal(tmp_path, monkeypatch, mocker, capsys):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("FANOPS_RESPONDER", "llm")
     monkeypatch.delenv("BLOTATO_API_KEY", raising=False)     # isolate the assertion to the llm case
     mocker.patch("shutil.which", return_value=None)          # the trap: llm responder, no `claude`
     mocker.patch("fanops.llm.claude_login_status", return_value=None)   # logged out: refuses if ever consulted
@@ -326,7 +325,6 @@ def test_missing_claude_advance_still_publishes_and_reconciles(tmp_path, monkeyp
     # Wiring proof: advance still calls preflight (after _check_accounts), and a missing binary
     # does not return there. Publish and reconcile — the stages after the LLM gates — still run.
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("FANOPS_RESPONDER", "llm")
     monkeypatch.delenv("BLOTATO_API_KEY", raising=False)
     import shutil
     real_which = shutil.which
@@ -350,40 +348,10 @@ def test_missing_claude_advance_still_publishes_and_reconciles(tmp_path, monkeyp
     assert "refusing to run" not in err and "Traceback" not in err
 
 
-def test_preflight_refuses_manual_responder(tmp_path, monkeypatch, capsys):
-    # The no-op manual responder was retired: FANOPS_RESPONDER=manual is a HARD REFUSE at preflight
-    # (exit 2 + one clean stderr line), NEVER a silent no-LLM run. There is no manual mode to fall back to.
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("FANOPS_RESPONDER", "manual")
-    monkeypatch.delenv("FANOPS_POSTER", raising=False)
-    monkeypatch.delenv("BLOTATO_API_KEY", raising=False)
-    from fanops.config import Config
-    from fanops.cli import _check_preflight
-    assert _check_preflight(Config(root=tmp_path)) == 2
-    err = capsys.readouterr().err
-    assert "FANOPS_RESPONDER" in err and "Traceback" not in err
-
-
-def test_preflight_missing_claude_default_responder_is_not_a_process_refusal(tmp_path, monkeypatch, mocker, capsys):
-    # Empty/unset FANOPS_RESPONDER → llm. A missing CLI still does not refuse the process.
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("FANOPS_RESPONDER", raising=False)
-    monkeypatch.delenv("BLOTATO_API_KEY", raising=False)
-    mocker.patch("shutil.which", return_value=None)
-    mocker.patch("fanops.llm.claude_login_status", return_value=None)
-    from fanops.config import Config
-    from fanops.cli import _check_preflight
-    rc = _check_preflight(Config(root=tmp_path))
-    assert rc == 0
-    err = capsys.readouterr().err
-    assert "refusing to run" not in err and "Traceback" not in err
-
-
 def test_preflight_passes_llm_when_claude_present_no_api_key(tmp_path, monkeypatch, mocker):
-    # Correctly-configured live cutover: FANOPS_RESPONDER=llm, `claude` ON PATH and logged in on the
+    # Correctly-configured live cutover: `claude` ON PATH and logged in on the
     # Claude plan, NO ANTHROPIC_API_KEY, postiz + its key. Must pass — the gate never wants an API key.
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("FANOPS_RESPONDER", "llm")
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     monkeypatch.setenv("FANOPS_POSTER", "postiz")
     monkeypatch.setenv("POSTIZ_URL", "https://p.example.com"); monkeypatch.setenv("POSTIZ_API_KEY", "pk")
@@ -391,18 +359,6 @@ def test_preflight_passes_llm_when_claude_present_no_api_key(tmp_path, monkeypat
     from fanops.config import Config
     from fanops.cli import _check_preflight
     assert _check_preflight(Config(root=tmp_path)) == 0
-
-
-def test_preflight_ignores_a_leftover_transport(tmp_path, monkeypatch, mocker, capsys):
-    # The live .env still holds FANOPS_LLM_TRANSPORT=cursor: it selects nothing, claude answers.
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("FANOPS_LLM_TRANSPORT", "cursor")
-    mocker.patch("shutil.which", side_effect=lambda b: "/usr/local/bin/claude" if b == "claude" else None)
-    from fanops.config import Config
-    from fanops.cli import _check_preflight
-    assert _check_preflight(Config(root=tmp_path)) == 0
-    err = capsys.readouterr().err
-    assert "refusing to run" not in err and "Traceback" not in err
 
 
 def test_preflight_not_logged_in_is_exit_2(tmp_path, monkeypatch, mocker, capsys):

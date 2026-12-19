@@ -481,7 +481,6 @@ def test_intro_tease_matcher_gate_requested(tmp_path, monkeypatch, mocker):
     from fanops.agentstep import pending
     monkeypatch.delenv("FANOPS_POSTER", raising=False)
     monkeypatch.setenv("FANOPS_HOOK_ROUTER", "1"); monkeypatch.setenv("FANOPS_INTRO_TEASE", "1")
-    monkeypatch.setenv("FANOPS_RESPONDER", "llm")
     cfg = Config(root=tmp_path); _accts_one(cfg); _ff(mocker); _seed_clean_nopeak_decided(cfg)
     advance(cfg, base_time="2099-01-01T00:00:00Z")
     led = Ledger.load(cfg)
@@ -494,7 +493,6 @@ def test_intro_tease_off_no_matcher_gate(tmp_path, monkeypatch, mocker):
     from fanops.agentstep import pending
     monkeypatch.delenv("FANOPS_POSTER", raising=False)
     monkeypatch.setenv("FANOPS_HOOK_ROUTER", "1"); monkeypatch.delenv("FANOPS_INTRO_TEASE", raising=False)
-    monkeypatch.setenv("FANOPS_RESPONDER", "llm")
     cfg = Config(root=tmp_path); _accts_one(cfg); _ff(mocker); _seed_clean_nopeak_decided(cfg)
     advance(cfg, base_time="2099-01-01T00:00:00Z")
     led = Ledger.load(cfg)

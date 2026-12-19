@@ -250,8 +250,5 @@ class LlmResponder:
             return sum(fut.result() for fut in as_completed(futs))
 
 def get_responder(cfg: Config):
-    # Gates are answered ONLY by the LLM — there is no other responder. Reading responder_mode here
-    # is the one hard-refuse chokepoint on the answer path: an unknown FANOPS_RESPONDER raises rather
-    # than silently degrading to a no-op (the manual responder was retired).
-    cfg.responder_mode                              # validate-or-refuse (empty/llm ok; anything else raises)
+    # Gates are answered ONLY by the LLM — there is no other responder.
     return LlmResponder(cfg)                        # the WORKING responder (claude -p default)

@@ -54,10 +54,7 @@ def ledger_lock_is_free(cfg) -> bool:
 # (credentials, tuning numbers, and the four read directly by config.py with no Settings field).
 _NON_FLAG_LEAKY = ("FANOPS_ROOT", "FANOPS_POSTER", "BLOTATO_API_KEY", "POSTIZ_API_KEY", "POSTIZ_URL", "FANOPS_MEDIA_PUBLIC_BASE",
               "R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET", "FANOPS_HOOK_JUDGE",
-              "FANOPS_RESPONDER",   # llm-only validate-or-refuse switch — must not leak across tests/CI
-              # LLM transport/model: the operator persists FANOPS_LLM_TRANSPORT=cursor (+ an optional
-              # FANOPS_LLM_MODEL) to the repo .env — must not leak into the dispatch-default/AUTO tests.
-              "FANOPS_LLM_TRANSPORT", "FANOPS_LLM_MODEL",
+              "FANOPS_LLM_MODEL",   # a repo .env model pin must not leak into the dispatch-default/AUTO tests
               "META_GRAPH_TOKEN", "META_IG_USER_ID", "FANOPS_CORPUS_TARGET", "FANOPS_HASHTAG_SCRAPE_TRY_CAP", "FANOPS_HASHTAG_SCRAPE_COTAG_ENQUEUE", "FANOPS_IG_SCRAPE_USER", "FANOPS_IG_SCRAPE_PASSWORD", "META_GRAPH_URL",
               "FANOPS_GC_KEEP_DAYS",   # content-lifecycle Phase 3: a repo .env value must not leak into the gc-window tests
               "YOUTUBE_API_KEY",   # tag_activity: a leaked key would point a unit test at the live YouTube API
@@ -165,10 +162,8 @@ def _hermetic_publish_env():
     # isolate reframe/fingerprint/hook wiring and must not write .ass files. Tests that exercise subs
     # opt back in explicitly (monkeypatch delenv/setenv burn_subs).
     os.environ["FANOPS_BURN_SUBS"] = "0"
-    # FANOPS_RESPONDER is scrubbed above (it is in _LEAKY_ENV), so it resolves to the production default
-    # 'llm'. Gates are answered ONLY by the LLM now (the no-op ManualResponder was retired) and 'manual'
-    # is a HARD REFUSE, so the suite can no longer pin it to dodge the preflight — the LLM is MOCKED
-    # instead by the _hermetic_llm fixture below (CLI present + default model raises a transient error).
+    # Gates are answered ONLY by the LLM, so the LLM is MOCKED by the _hermetic_llm fixture below
+    # (CLI present + default model raises a transient error).
     try:
         yield
     finally:
@@ -181,8 +176,7 @@ def _hermetic_publish_env():
 
 @pytest.fixture(autouse=True)
 def _hermetic_llm(monkeypatch):
-    """Gates are answered ONLY by the LLM now (the manual responder was retired), so the unit suite can no
-    longer pin FANOPS_RESPONDER=manual to dodge the preflight — that value is a HARD REFUSE. Instead the
+    """Gates are answered ONLY by the LLM, so the
     suite MOCKS the LLM two ways: (1) make the LLM CLI resolvable so doctor/preflight pass without a real
     install (no real binary is ever executed), and (2) make the responder's `claude -p` seam
     (fanops.responder.claude_json_meta) raise a TRANSIENT error so an incidental default answer_pending

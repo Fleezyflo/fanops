@@ -34,9 +34,8 @@ def test_pending_gate_count_reuses_real_predicate(tmp_path):
     assert pipeline.pending_gate_count(cfg) == 2
 
 
-def test_daemon_health_surfaces_ai_state_and_pending(tmp_path, monkeypatch):
+def test_daemon_health_surfaces_pending(tmp_path, monkeypatch):
     from fanops.studio import views
-    monkeypatch.setenv("FANOPS_RESPONDER", "llm")
     monkeypatch.setattr(daemon.subprocess, "run", lambda cmd, *a, **k: subprocess.CompletedProcess(
         cmd, 0, '\t"PID" = 4321;\n\t"LastExitStatus" = 0;\n', ""))
     cfg = Config(root=tmp_path)
@@ -44,5 +43,4 @@ def test_daemon_health_surfaces_ai_state_and_pending(tmp_path, monkeypatch):
         write_request(cfg, kind="moments", key=f"k{i}", payload={"source_id": f"s{i}"})
     dh = views.daemon_health(cfg)
     assert dh is not None
-    assert dh["responder"] == "llm"
     assert dh["pending_gates"] == 3

@@ -15,7 +15,6 @@ from fanops.intro_match import (request_intro_match, ingest_intro_match,
 
 
 def _cfg(tmp_path, monkeypatch, *, tease=True):
-    monkeypatch.setenv("FANOPS_RESPONDER", "llm")   # gates are always answered by the LLM (the only mode)
     if tease: monkeypatch.setenv("FANOPS_INTRO_TEASE", "1")
     else: monkeypatch.delenv("FANOPS_INTRO_TEASE", raising=False)
     return Config(root=tmp_path)
