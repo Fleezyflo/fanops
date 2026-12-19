@@ -224,11 +224,9 @@ def _day_room(cfg: Config, user: str | None = None, now: datetime | None = None)
     return max(0, _SCRAPE_DAY_BUDGET - max(used, 0))
 
 
-def _user_attempt_room(cfg: Config, user: str | None, *, already: int = 0,
-                       now: datetime | None = None) -> int:
+def _user_attempt_room(cfg: Config, *, already: int = 0) -> int:
     """try_cap minus tags already walked this pass. Wire spend is per XHR (delay_range)."""
-    del cfg, user, now
-    return max(0, Config().hashtag_scrape_try_cap - max(int(already), 0))
+    return max(0, cfg.hashtag_scrape_try_cap - max(int(already), 0))
 
 
 def _charge_scrape_user(cfg: Config, user: str | None, n: int, *, now=None,

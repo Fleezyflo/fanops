@@ -86,7 +86,7 @@ def _advance_lock_client(cfg, current, spare, already):
     cand = current
     while cand is not None:
         user = _lock_identity(cand)
-        if _user_attempt_room(cfg, user, already=already.get(user or "", 0)) > 0:
+        if _user_attempt_room(cfg, already=already.get(user or "", 0)) > 0:
             return cand
         cand = next(spare, None)
     return None

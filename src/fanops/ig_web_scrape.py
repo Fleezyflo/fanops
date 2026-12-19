@@ -191,7 +191,7 @@ def open_web_session(cfg: Config, user: str | None = None, *, fetch=None) -> IgW
         raise ScrapeUnavailable(f"scrape user {user!r} not in FANOPS_IG_SCRAPE_USER")
     if fetch is not None:
         return IgWebSession(user, fetch=fetch, cfg=cfg)
-    if not ensure_scrape_safari(cfg, user, navigate=False):
+    if not ensure_scrape_safari(cfg, user):
         raise ScrapeUnavailable("no scrape profile session — run fanops hashtags scrape-login")
     if not safari_logged_in(user):
         raise ScrapeUnavailable("no scrape profile session — run fanops hashtags scrape-login")

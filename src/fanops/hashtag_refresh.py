@@ -614,7 +614,7 @@ def _refresh_pass(cfg: Config, *, scrape_client=None, now=None, known_names=None
         else:
             peers = [u for u in listed if not scrape_user_blocked(cfg, u, now)]
         for u in peers:
-            cap = _user_attempt_room(cfg, u, now=now)
+            cap = _user_attempt_room(cfg)
             if not harvest:
                 cap = min(cap, 1)
             if cap <= 0:

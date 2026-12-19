@@ -154,25 +154,6 @@ def safari_profile_name(user: str) -> str:
     return _SAFARI_PROFILES.get(user or "", user or "")
 
 
-def scrape_chrome_launch_argv(cfg: Config, user: str) -> list[str] | None:
-    """Does not launch a browser. Kept so callers/tests can see Safari, not Chrome."""
-    del cfg
-    name = safari_profile_name(user)
-    if not name:
-        return None
-    return ["Safari", name]
-
-
-def launch_scrape_chrome(cfg: Config, user: str) -> bool:
-    """Open Instagram in THIS account's Safari profile window. Never Chrome."""
-    del cfg
-    try:
-        safari_open_instagram(user)
-    except RuntimeError:
-        return False
-    return True
-
-
 def stop_scrape_chrome(cfg: Config, user: str) -> None:
     """Kill leftover FanOps Google Chrome on THIS profile. Never the operator's Chrome."""
     import signal
@@ -300,19 +281,16 @@ def safari_eval(expr: str, user: str | None = None) -> str:
     return _safari_osascript(script, expr, prefix)
 
 
-def ensure_scrape_safari(cfg: Config, user: str | None = None, *, restart: bool = False,
-                         navigate: bool = True) -> bool:
+def ensure_scrape_safari(cfg: Config, user: str | None = None, *, restart: bool = False) -> bool:
     """THIS account's Safari Instagram tab. Kills leftover FanOps Chrome. Never Chrome.
 
     A live Instagram tab is used as-is. Missing profile windows are restored
     (`safari_open_instagram`) — that is the unattended seat, not scrape-login.
     Reloading a tab that already contains instagram.com is the session-kill
-    and is not done. `navigate` is kept for callers; False no longer skips
-    window restore (that was why the tick died until an agent drove login).
+    and is not done.
     Safari refusing `do JavaScript` raises ScrapeUnavailable(`_SAFARI_JS_OFF`) without polling.
     """
     import time
-    del navigate
     for u in scrape_users(cfg) or ((user,) if user else ()):
         stop_scrape_chrome(cfg, u)
     if not user:
@@ -353,7 +331,7 @@ def wait_for_scrape_profile_auth(cfg: Config, user: str, *, timeout_s: float = 3
         got = None
         with fail_open("ig_hashtag_scrape.safari_auth"):
             from fanops.ig_safari_shell import safari_profile_auth
-            got = safari_profile_auth(cfg, user)
+            got = safari_profile_auth(user)
         if got and got[0]:
             return got
         if clock() >= deadline:
