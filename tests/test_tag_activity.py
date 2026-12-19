@@ -314,14 +314,15 @@ def test_every_failure_leaves_the_tag_unmeasured_and_holds_the_platform(tmp_path
     assert out[plat]["stopped"] == why
     store = load_activity(cfg)
     assert "#torylanez" not in store.get(plat, {})                       # nothing written: never a zero
-    assert store["holds"][plat] == {"until": iso_z(T0 + timedelta(hours=12)), "reason": why, "since": iso_z(T0),
-                                    "streak": 1}
+    hold = timedelta(minutes=30) if why == "unreachable" else timedelta(hours=12)
+    assert store["holds"][plat] == {"until": iso_z(T0 + hold), "reason": why, "since": iso_z(T0), "streak": 1}
     assert recent_activity(plat, "#torylanez", store=store, measurements={}, now=T0) == Activity(None, why, None)
-    assert any(r["outcome"] == "unmeasured" and r.get("reason") == why and r["level"] == "error" for r in _logs(cfg))
+    assert any(r["outcome"] == "unmeasured" and r.get("reason") == why and r["level"] == "error"
+               and r.get("until") == iso_z(T0 + hold) for r in _logs(cfg))
     host = "tiktok.com" if plat == "tiktok" else "googleapis.com"
     before = len(sess.hosts(host))
-    measure_activity_if_due(cfg, session=sess, now=T0 + timedelta(hours=1))
-    assert len(sess.hosts(host)) == before                               # held: no request for 12 hours
+    measure_activity_if_due(cfg, session=sess, now=T0 + hold - timedelta(minutes=1))
+    assert len(sess.hosts(host)) == before                               # held: no request until the stop ends
     assert any(r["outcome"] == "held" and r.get("reason") == why for r in _logs(cfg))
 
 
@@ -460,6 +461,36 @@ def test_a_failure_after_the_retry_window_starts_a_new_streak(tmp_path):
         ta._hold(cfg, "tiktok", "blocked", at)
         assert load_activity(cfg)["holds"]["tiktok"] == {"until": iso_z(at + ta._HOLD), "reason": "blocked",
                                                         "since": iso_z(since or at), "streak": streak}
+
+
+def test_an_unreachable_platform_is_retried_soon_backing_off_to_the_full_hold(tmp_path):
+    """NEGATIVE CONTROL. One TikTok ReadTimeout held counting for the whole 12-hour `_HOLD` (Dec 19: 41 queued posts
+    held on the only channel still sending). No answer is the network's word, not the platform's: it is retried after
+    30 minutes, twice as long after each retry that fails too, never longer than `_HOLD`. A refusal still waits it."""
+    cfg = Config(root=tmp_path)
+    at, waits = T0, []
+    for _ in range(7):
+        until = ta._hold(cfg, "tiktok", "unreachable", at)
+        waits.append(until - at)
+        at = until                                                       # the retry, once the stop ran out
+    assert waits == [timedelta(minutes=m) for m in (30, 60, 120, 240, 480)] + [timedelta(hours=12)] * 2
+    assert load_activity(cfg)["holds"]["tiktok"]["streak"] == 7
+    assert ta._hold(cfg, "tiktok", "unreachable", at - timedelta(hours=1)) == at  # concurrent: the running stop's end
+    refused = Config(root=tmp_path / "refused")
+    assert ta._hold(refused, "tiktok", "blocked", T0) == T0 + timedelta(hours=12)
+
+
+def test_an_unreachable_stop_is_lasting_only_once_unanswered_for_a_whole_hold():
+    """Short retries put an unreachable stop at streak 2 within the hour, so the streak no longer says it will not
+    clear on its own: it is lasting (doctor FAIL, every Studio page) once the platform has not answered for `_HOLD`.
+    A refusal or limit is lasting on its failed retry, a changed shape at once."""
+    stop = {"until": T0, "reason": "unreachable", "since": T0 - timedelta(hours=2), "streak": 3}
+    assert ta.lasting(stop, T0) is False
+    assert ta.lasting({**stop, "since": T0 - timedelta(hours=12)}, T0) is True
+    assert ta.lasting({**stop, "reason": "blocked", "streak": 2}, T0) is True
+    assert ta.lasting({**stop, "reason": "blocked", "streak": 1}, T0) is False
+    assert ta.lasting({**stop, "reason": "shape", "streak": 1}, T0) is True
+    assert ta.lasting(None, T0) is False
 
 
 def test_a_hold_written_before_streaks_reads_as_streak_one():

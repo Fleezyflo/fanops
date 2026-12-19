@@ -24,7 +24,9 @@ expiring, so a healthy tag is counted again before it reads stale; a TikTok read
 is due again once it is `_BOOTSTRAP_GAP` old (`_is_due`). A tag TikTok refuses, or answers in a shape that is
 not data, is marked `failed` and waits `_BOOTSTRAP_GAP` while the pass goes on. A platform-wide failure, or
 a pass in which every tag tried failed, writes no reading, logs a typed reason, and holds that platform for
-`_HOLD`; the next successful count clears the hold."""
+`_hold_length`: a platform that did not answer (`unreachable`) is tried again after `_RETRY_HOLD`, twice as long
+after each retry that fails too, up to `_HOLD`; a refusal, a limit or a changed shape waits `_HOLD`. The next
+successful count clears the hold."""
 from __future__ import annotations
 import json
 import os
@@ -52,6 +54,7 @@ _RECOUNT_LEAD = timedelta(days=1)    # a fresh reading is counted again this lon
 _WINDOW_MAX = timedelta(days=14)     # TikTok: the widest observation pair still read as recent
 _BOOTSTRAP_GAP = timedelta(days=1)   # TikTok: a reading with no usable baseline, or a failed tag, is read again this soon
 _HOLD = timedelta(hours=12)          # a refusing platform is left alone this long (hashtag_refresh cadence)
+_RETRY_HOLD = timedelta(minutes=30)  # a platform that did not answer is tried again this soon (`_hold_length`)
 _PER_TICK = 4                        # due tags per platform per unattended tick (keeps a tick short)
 _TIKTOK_PACE_S = (1.0, 3.0)          # seconds between TikTok requests (the instagrapi default delay_range)
 _PLATFORMS = ("tiktok", "youtube")   # measured here; instagram is hashtag_refresh's
@@ -151,6 +154,24 @@ def counting_source(store, plat: str) -> dict:
     src = sources.get(plat) if isinstance(sources, dict) else None
     src = src if isinstance(src, dict) else {}
     return {"last_success_at": _ts(src.get("last_success_at")), "key_missing": src.get("key_missing") is True}
+
+
+def _hold_length(why: str, streak: int) -> timedelta:
+    """How long a stop lasts. `unreachable` is no answer at all or a 5xx, the network's word and not the platform's,
+    so it waits `_RETRY_HOLD`, doubling with each retry that fails too, up to `_HOLD`. A refusal, a limit or a changed
+    shape is the platform's own answer and waits the whole `_HOLD`."""
+    return min(_HOLD, _RETRY_HOLD * 2 ** (streak - 1)) if why == "unreachable" else _HOLD
+
+
+def lasting(stop: dict | None, now: datetime) -> bool:
+    """A stop that will not clear on its own soon, so the doctor fails it and every Studio page shows it: an answer
+    whose shape changed (a code fix), a refusal or limit whose retry failed too (streak 2 or more), or a platform that
+    has not answered for a whole `_HOLD`."""
+    if stop is None:
+        return False
+    if stop["reason"] == "unreachable":
+        return now - stop["since"] >= _HOLD
+    return stop["reason"] == "shape" or stop["streak"] >= 2
 
 
 def _active_hold(store, plat: str, now: datetime) -> str | None:
@@ -334,22 +355,25 @@ def _record_failure(cfg, plat: str, tag: str, reason: str, now: datetime) -> Non
             store[plat] = recs
 
 
-def _hold(cfg, plat: str, why: str, now: datetime) -> None:
-    """Stop the platform for `_HOLD`, as {until, reason, since, streak}. The streak counts retries that failed
-    again: it grows only when this pass is the retry after the previous hold ran out, within one more `_HOLD` plus
-    `_BOOTSTRAP_GAP` (tags that each failed on their own wait `_BOOTSTRAP_GAP`, so their retry lands that long after
-    the failure, past a window of one `_HOLD`), keeping `since`. A hold still running is a concurrent pass's and is
-    left alone; an older record that no success cleared starts a new streak. The next successful count deletes it
-    (`_record`)."""
+def _hold(cfg, plat: str, why: str, now: datetime) -> datetime:
+    """Stop the platform for `_hold_length`, as {until, reason, since, streak}, and return when the stop ends. The
+    streak counts retries that failed again: it grows only when this pass is the retry after the previous hold ran
+    out, within one more `_HOLD` plus `_BOOTSTRAP_GAP` (tags that each failed on their own wait `_BOOTSTRAP_GAP`, so
+    their retry lands that long after the failure, past a window of one `_HOLD`), keeping `since`. A hold still
+    running is a concurrent pass's and is left alone; an older record that no success cleared starts a new streak.
+    The next successful count deletes it (`_record`)."""
     with _edit(cfg) as store:
         prev = counting_stop(store, plat)
         if prev is not None and now < prev["until"]:
-            return
+            return prev["until"]
         retry = prev is not None and now < prev["until"] + _HOLD + _BOOTSTRAP_GAP
+        streak = prev["streak"] + 1 if retry else 1
+        until = now + _hold_length(why, streak)
         holds = dict(store.get("holds")) if isinstance(store.get("holds"), dict) else {}
-        holds[plat] = {"until": iso_z(now + _HOLD), "reason": why, "since": iso_z(prev["since"] if retry else now),
-                       "streak": prev["streak"] + 1 if retry else 1}
+        holds[plat] = {"until": iso_z(until), "reason": why, "since": iso_z(prev["since"] if retry else now),
+                       "streak": streak}
         store["holds"] = holds
+    return until
 
 
 def _set_source(store: dict, plat: str, **fields) -> None:
@@ -506,9 +530,9 @@ def _measure(cfg, plat: str, store: dict, tags: list[str], *, now, session, limi
         if len(failed) >= 2 and len(failed) == len(todo):
             raise Unmeasured(failed[-1], "every_tag_failed")
     except Unmeasured as stop:
-        _hold(cfg, plat, stop.reason, now)
+        until = _hold(cfg, plat, stop.reason, now)
         log("tag_activity", plat, "unmeasured", level="error", reason=stop.reason, detail=stop.detail,
-            due=len(due) - measured, until=iso_z(now + _HOLD))
+            due=len(due) - measured, until=iso_z(until))
         return {"measured": measured, "due": len(due), "stopped": stop.reason}
     return {"measured": measured, "due": len(due), "stopped": None}
 
@@ -535,19 +559,18 @@ def measure_activity_if_due(cfg, *, now=None, session=None, limit: int | None = 
 
 
 def counting_stopped_signal(cfg) -> list[dict]:
-    """The stops every Studio page must show, as [{platform, name, reason, since}]: one whose retry failed too
-    (streak 2 or more), or an answer that changed shape (a code fix, not a wait). Reads tag_activity.json only. A
-    torn store is logged and raises no alert (fail-open, as `meta_graph.insights_blocked_signal`); the measuring
-    pass and the doctor's counting rows report it."""
+    """The stops every Studio page must show, as [{platform, name, reason, since}]: the `lasting` ones. Reads
+    tag_activity.json only. A torn store is logged and raises no alert (fail-open, as
+    `meta_graph.insights_blocked_signal`); the measuring pass and the doctor's counting rows report it."""
     try:
         store = load_activity(cfg)
     except ControlFileError as e:
         get_logger(cfg)("tag_activity", "signal", "read_failed", err=str(e)[:120])
         return []
-    out = []
+    now, out = datetime.now(timezone.utc), []
     for plat in _PLATFORMS:
         stop = counting_stop(store, plat)
-        if stop is not None and (stop["streak"] >= 2 or stop["reason"] == "shape"):
+        if lasting(stop, now):
             out.append({"platform": plat, "name": NAMES[plat], "reason": stop["reason"], "since": iso_z(stop["since"])})
     return out
 
