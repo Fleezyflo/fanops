@@ -61,7 +61,8 @@ captured.
 - **`tests/test_no_reexports.py`** — one owner per symbol: no module in `src/fanops` re-exports a name it
   imports, so every import and every patch names the module that defines the symbol. Refuses a
   `noqa: F401` anywhere in `src/fanops`, a module-level alias of an imported name (`_x = imported_name`,
-  or `x = fanops_module.attr`), and an `__all__` that lists an imported name. Negative controls inject one
+  or `x = fanops_module.attr`), an `__all__` that lists an imported name, and a function that `del`s its
+  own parameter (a parameter kept for old call sites and ignored). Negative controls inject one
   re-export into a temp copy of `src/fanops`, and each shape into a fixture package, and assert the
   finder fires. Removal condition: permanent by policy.
 - **`tests/test_doc_anchors.py`** — STD-DOC-01: a doc cites `<file>.py::<symbol>`, never a line number. Scans the

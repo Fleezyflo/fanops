@@ -238,7 +238,7 @@ def test_lock_walk_uses_unfrozen_users(tmp_path, monkeypatch):
 
 
 def test_scrape_launch_never_names_google_chrome(tmp_path, monkeypatch):
-    from fanops.ig_hashtag_scrape import launch_scrape_chrome, safari_open_instagram, safari_profile_name
+    from fanops.ig_hashtag_scrape import safari_open_instagram, safari_profile_name
     osa = []
 
     def fake_co(cmd, *a, **k):
@@ -246,9 +246,7 @@ def test_scrape_launch_never_names_google_chrome(tmp_path, monkeypatch):
         return "2\n"
 
     monkeypatch.setattr("subprocess.check_output", fake_co)
-    cfg = Config(root=tmp_path)
     safari_open_instagram("perca.late")
-    assert launch_scrape_chrome(cfg, "perca.late") is True
     blob = "\n".join(osa)
     assert "Safari" in blob
     assert "Google Chrome" not in blob

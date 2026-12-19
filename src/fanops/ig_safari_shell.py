@@ -127,9 +127,8 @@ def safari_logged_in(user: str) -> bool:
     return (raw or "").strip() == "ok"
 
 
-def safari_profile_auth(cfg: Config, user: str) -> tuple[str, str] | None:
+def safari_profile_auth(user: str) -> tuple[str, str] | None:
     """Auth tuple for wait_for_scrape_profile_auth. Values are not cookies."""
-    del cfg
     if not safari_logged_in(user):
         return None
     return ("safari", user or "")
