@@ -41,8 +41,7 @@ Land authority is centralized to avoid two lanes merging at once (a drift race).
 orchestrator: `MOL-xxx CI green, ready to land`**. The orchestrator merges PRs one at a time in
 dependency order; when `origin/main` moves under you after a land, re-sync per **Drift** below. Do
 **not** run `gh pr merge` yourself — the serial landing order only exists if exactly one actor (the
-orchestrator) merges. The hook that once refused an unverified merge is DORMANT
-(`.orchestration/SPEC.md`), so this is a rule you keep, not one that will stop you.
+orchestrator) merges.
 
 ## Stay in your lane — mechanically enforced
 

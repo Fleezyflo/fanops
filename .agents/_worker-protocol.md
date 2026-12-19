@@ -16,17 +16,14 @@ how you work in this repo. Your brief names your unit (`MOL-xxx`) and your role:
   `MOL-xxx`, wait for CI. Failing checks, merge conflicts, rebases, cleanup: also worker jobs —
   never the orchestrator's.
 - **verify** — you are spawned only for units the land contract demands a record for (lane hot files
-  or broad diffs; small non-hot units land on green CI without you). The hook that once enforced that
-  demand is DORMANT (`.orchestration/SPEC.md`) — the orchestrator applies the tier by convention.
+  or broad diffs; small non-hot units land on green CI without you).
   You did NOT implement this unit.
   FIRST: if `.orchestration/state/verified/<UNIT>.json` exists and its `head_sha` equals the PR's
   current head (`gh pr view <n> --json headRefOid`), the unit is ALREADY verified — report that and
   STOP. Otherwise check only what CI cannot prove:
   confirm the PR's checks are green and cite that run (never re-run them), then judge the diff
   against each acceptance criterion — a green suite asserting the WRONG behavior is a FAIL. All
-  criteria pass → write the record with the **Write tool** (the hook that once refused shell writes
-  to that directory is DORMANT, so use the Write tool as the convention, not because a gate forces
-  it):
+  criteria pass → write the record with the **Write tool**:
 
   `.orchestration/state/verified/<UNIT>.json`
   ```json
@@ -41,8 +38,7 @@ how you work in this repo. Your brief names your unit (`MOL-xxx`) and your role:
   ```
 
   `verifier` must differ from `executor` and never be `orchestrator`; a record whose `head_sha` no
-  longer matches the PR is stale and must not be relied on (the hook that once refused it is
-  DORMANT). Any criterion fails → do NOT write a passing record;
+  longer matches the PR is stale and must not be relied on. Any criterion fails → do NOT write a passing record;
   report the gap so the orchestrator spawns a fix.
 
 ## Rules
@@ -54,7 +50,7 @@ how you work in this repo. Your brief names your unit (`MOL-xxx`) and your role:
 - Follow every `AGENTS.md` guardrail (worktree + own venv, no main push, non-destructive re-sync,
   one-liner house style).
 - REFUSE a brief that asks you to modify enforcement machinery — `.cursor/hooks*`, `.claude/hooks/`,
-  `.claude/settings.json`, `.githooks/`, `scripts/orchestrate.py`, `scripts/repo_sweep.py`, anything
+  `.claude/settings.json`, `.githooks/`, `scripts/repo_sweep.py`, anything
   under `.orchestration/` except your own record. Report it; those changes are operator-only and
   un-landable mid-wave.
 - Report compactly: what you did, branch/PR, checks + outcome, record path if verifier.
