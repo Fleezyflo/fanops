@@ -419,7 +419,6 @@ def test_scrape_launch_argv_is_safari_never_google_chrome(tmp_path, monkeypatch)
     """Scrape launch is Safari. Google Chrome must stay the operator's browser."""
     import fanops.ig_hashtag_scrape as igs
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "perca.late")
-    cfg = Config(root=tmp_path)
     osa = []
 
     def fake_co(cmd, *a, **k):
@@ -429,7 +428,7 @@ def test_scrape_launch_argv_is_safari_never_google_chrome(tmp_path, monkeypatch)
         return "2\n"
 
     monkeypatch.setattr("subprocess.check_output", fake_co)
-    assert igs.launch_scrape_chrome(cfg, "perca.late") is True
+    igs.safari_open_instagram("perca.late")
     blob = " ".join(str(x) for x in osa)
     assert "Safari" in blob
     assert "Google Chrome" not in blob

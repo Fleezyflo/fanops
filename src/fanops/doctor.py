@@ -63,13 +63,11 @@ def _env_settings_check(cfg: Config) -> dict:
         return _check(lbl, False, hint)
 
 
-def _hashtag_scrape_check(cfg: Config, *, open_client=None, probe_resolve=None) -> dict | None:
+def _hashtag_scrape_check(cfg: Config) -> dict | None:
     """Hashtag Layer A: session/envelope presence only — no live Instagram tag or API probe (HT3).
 
     Soft setup incompleteness (not configured / no session yet) is N/A — omit the check
-    (MOL-965: never ok=True pretend PASS). A file that is `{}` or unreadable is FAIL, not PASS.
-    `open_client` / `probe_resolve` are accepted for call-site compat but ignored; doctor must not hit Instagram."""
-    del open_client, probe_resolve
+    (MOL-965: never ok=True pretend PASS). A file that is `{}` or unreadable is FAIL, not PASS."""
     from fanops.ig_hashtag_scrape import any_scrape_session, scrape_configured, scrape_session_path, scrape_users
     lbl = "hashtag Layer A scrape session present"
     if not scrape_configured(cfg):
