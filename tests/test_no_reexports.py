@@ -1,11 +1,13 @@
 """One owner per symbol: no module in src/fanops re-exports a name it imports (docs/ENFORCEMENT.md).
 
 A re-export gives a symbol a second import path, and a monkeypatch on that path misses the owner.
-Three shapes are refused:
+Four shapes are refused:
   - a `noqa: F401` anywhere in src/fanops — an import kept alive only to be re-exported;
   - a module-level alias of an imported name: `_x = imported_name`, or `x = fanops_module.attr`;
-  - an `__all__` that lists a name the module imports instead of defining.
-Import the symbol from the module that defines it, and patch it there."""
+  - an `__all__` that lists a name the module imports instead of defining;
+  - a function that `del`s its own parameter — a parameter kept for old call sites and ignored.
+Import the symbol from the module that defines it, and patch it there; drop an ignored parameter from the
+signature and from its callers."""
 import ast
 import re
 import shutil
@@ -71,6 +73,14 @@ def violations(pkg_root: Path) -> list[str]:
                   and value.value.id in modules):
                 found.append(f"{rel}:{node.lineno}: {target} = {value.value.id}.{value.attr} aliases another "
                              "module's symbol")
+        for fn in ast.walk(tree):
+            if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            a = fn.args
+            params = {p.arg for p in (*a.posonlyargs, *a.args, *a.kwonlyargs, a.vararg, a.kwarg) if p is not None}
+            found += [f"{rel}:{stmt.lineno}: {fn.name}() deletes its parameter {t.id!r}: accepted only to be ignored"
+                      for stmt in fn.body if isinstance(stmt, ast.Delete)
+                      for t in stmt.targets if isinstance(t, ast.Name) and t.id in params]
     return found
 
 
@@ -98,8 +108,10 @@ def test_every_reexport_shape_is_caught(tmp_path):
     (pkg / "module_alias.py").write_text("from fanops import owner\nthing = owner.thing\n")
     (pkg / "sub" / "relative_alias.py").write_text("from .. import owner as _o\nthing = _o.thing\n")
     (pkg / "all_facade.py").write_text('from fanops.owner import thing\n__all__ = ["thing"]\n')
+    (pkg / "ignored_param.py").write_text("class C:\n    def f(self, cfg, *, navigate=True):\n"
+                                          "        del navigate\n        return cfg\n")
     (pkg / "clean.py").write_text('from fanops.owner import thing\n\n\ndef use():\n    return thing()\n\n\n'
-                                  '__all__ = ["use"]\n')
+                                  'def local():\n    x = thing()\n    del x\n\n\n__all__ = ["use"]\n')
     flagged = sorted(v.split(":")[0] for v in violations(pkg))
-    assert flagged == ["fanops/all_facade.py", "fanops/module_alias.py", "fanops/name_alias.py",
-                       "fanops/noqa_facade.py", "fanops/sub/relative_alias.py"]
+    assert flagged == ["fanops/all_facade.py", "fanops/ignored_param.py", "fanops/module_alias.py",
+                       "fanops/name_alias.py", "fanops/noqa_facade.py", "fanops/sub/relative_alias.py"]

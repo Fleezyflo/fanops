@@ -703,7 +703,6 @@ def test_doctor_hashtag_scrape_session_presence_ok_without_probe(tmp_path, monke
     from fanops import doctor
     from fanops.config import Config
     from fanops.ig_hashtag_scrape import ScrapeUnavailable
-    from instagrapi.exceptions import ChallengeRequired, LoginRequired
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u")
     monkeypatch.setenv("FANOPS_IG_SCRAPE_PASSWORD", "secret-password-must-not-leak")
     cfg = Config(root=tmp_path)
@@ -714,22 +713,16 @@ def test_doctor_hashtag_scrape_session_presence_ok_without_probe(tmp_path, monke
         "uuids": {"uuid": "u", "phone_id": "p"},
         "authorization_data": {"ds_user_id": "1"},
     }))
-    calls = {"open": 0, "probe": 0}
-    def boom(_cfg):
+    import fanops.ig_hashtag_scrape as igs
+    calls = {"open": 0}
+    def boom(*_a, **_k):
         calls["open"] += 1
         raise ScrapeUnavailable("scrape login failed: login_required")
-    def boom_probe(*_a, **_k):
-        calls["probe"] += 1
-        raise LoginRequired("login_required")
-    row = doctor._hashtag_scrape_check(cfg, open_client=boom, probe_resolve=boom_probe)
+    monkeypatch.setattr(igs, "open_client", boom)
+    row = doctor._hashtag_scrape_check(cfg)
     assert row["ok"] is True and row["hint"] == ""
-    assert calls == {"open": 0, "probe": 0}
+    assert calls == {"open": 0}
     assert "secret-password" not in row["hint"] and "secret-password" not in row["label"]
-    def locked(_cfg):
-        calls["open"] += 1
-        raise ChallengeRequired("challenge_required")
-    row2 = doctor._hashtag_scrape_check(cfg, open_client=locked)
-    assert row2["ok"] is True and calls["open"] == 0
 
 
 def test_doctor_hashtag_scrape_check_source_has_no_live_probe():

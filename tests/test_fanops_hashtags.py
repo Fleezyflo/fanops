@@ -2347,12 +2347,11 @@ def _web_fetch_for(tag: str, *, hid=None, media_count=50_000, like=10, play=100)
 
 
 def _boom_chrome_tick(monkeypatch):
-    """Tick remesure must not touch Chrome dumps / Chrome launch / Safari ensure."""
+    """Tick remesure must not touch Chrome dumps / Safari ensure."""
     import fanops.ig_hashtag_scrape as igs
 
     def boom(*_a, **_k):
         raise AssertionError("tick remesure must not use Chrome dumps / Safari ensure")
-    monkeypatch.setattr(igs, "launch_scrape_chrome", boom)
     monkeypatch.setattr(igs, "ensure_scrape_safari", boom)
 
 
