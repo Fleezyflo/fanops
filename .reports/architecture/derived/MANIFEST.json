@@ -3,7 +3,7 @@
   "artifacts": {
     "configuration.json": "aa347da7031d4670",
     "contract_surface.json": "c9a6f2ead9d1e8e1",
-    "dependencies.json": "40b0290985830de5",
+    "dependencies.json": "5b9aad6a106ca27b",
     "entities.json": "f30a3a7f6bf04fb3",
     "modules.json": "cb520dec07f7c66f",
     "ratchets.json": "18d50fc09001599d",
@@ -13,7 +13,7 @@
   },
   "confidence": "CERTAIN",
   "determinism_contract": "Regenerating with no source change MUST reproduce these digests byte-for-byte. Nothing here stamps a wall-clock time: a generated artifact that changes on every run trains reviewers to ignore its diff.",
-  "fingerprint": "484178140f9042a3",
+  "fingerprint": "fb70a190236a3a59",
   "generated_by": "tools/arch",
   "generator_version": "arch/1.0.0",
   "hand_edits": "FORBIDDEN — this file is regenerated. Edit the code, or the DECLARED artifact it derives from, and re-run the regeneration command.",

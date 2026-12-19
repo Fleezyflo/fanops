@@ -5,11 +5,11 @@
 
 - **No-auto-publish.** Every `Post` is born `PostState.awaiting_approval` at one of THREE mint sites — all enter
   the approval gate, none auto-publish:
-  (1) pipeline crosspost: `crosspost._mint_surface_post` (`crosspost.py:235`);
-  (2) Studio repost: `studio.actions.repost_post` (`actions.py:573`);
-  (3) Studio cross-account reuse: `studio.actions.crosspost_to_account` (`actions.py:700`; bulk
+  (1) pipeline crosspost: `crosspost._mint_surface_post` (`crosspost.py::_mint_surface_post`);
+  (2) Studio repost: `studio/actions_crosspost.py::repost_post`;
+  (3) Studio cross-account reuse: `studio/actions_crosspost.py::crosspost_to_account` (bulk
   `crosspost_all_to_account` loops here, does NOT mint itself). Do NOT add a fourth `Post(...)` construction
-  site and do NOT set a post's state to `queued` anywhere except `Ledger.approve_post` (`ledger.py:615`).
+  site and do NOT set a post's state to `queued` anywhere except `Ledger.approve_post` (`ledger.py::Ledger.approve_post`).
   Publish paths iterate `queued` only, so this is what makes an unapproved post structurally
   unpublishable even live.
 - **Cascade protection.** `ledger._delete_moment_cascade` must keep gating deletes on
@@ -19,14 +19,14 @@
   and an exhaustiveness test (`test_post_state_sets`); `Ledger` only re-exports it. A new `PostState` member
   must be classified there, never left to a set's unnamed complement.
 - **Dryrun/live has TWO independent gates** — keep both: `_post_provider` returns `"dryrun"` whenever
-  `not cfg.is_live` (`post/run.py:120`), AND `get_poster` raises rather than build a `DryRunPoster` when live
-  (`post/__init__.py:19`). `FANOPS_LIVE=1` may be set ONLY by `studio/golive.go_live`. Never add a code path
+  `not cfg.is_live` (`post/run.py::_post_provider`), AND `get_poster` raises rather than build a `DryRunPoster` when live
+  (`post/__init__.py::get_poster`). `FANOPS_LIVE=1` may be set ONLY by `studio/golive.go_live`. Never add a code path
   that flips it. (These gates are in run.py / post/__init__.py — NOT providers.py; providers.py only holds the
   lazy provider lambdas.)
 - **Bias actuators amplify-only, validation-frozen.** `p4_dim_bias`, `variant_amplify`, `timing_bias`
   may only call `adjust.amplify` (p4/variant) or write an isolated prior file (timing). They must NEVER
   retire, state-set, or publish, and every one is default-OFF + gated by
-  `validation_gate.learning_validated(cfg)` (`validation_gate.py:22`). (`casting_bias` was removed with the
+  `validation_gate.learning_validated(cfg)` (`validation_gate.py::learning_validated`). (`casting_bias` was removed with the
   P11 casting teardown.) Adding a new learning signal = same shape: off by default, frozen until validated,
   generation/schedule only.
 - **Never mass-reformat** (no `black`/`ruff format`; compact one-liner style is deliberate — pyproject comments).

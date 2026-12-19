@@ -2,7 +2,6 @@
 """Generated operator docs for persona levers + selection thresholds (MOL-162/MOL-163). Pure reads of the
 live registry/effect maps — the committed markdown is pinned by tests so behavior and docs cannot drift."""
 from __future__ import annotations
-import inspect
 from pathlib import Path
 from fanops.config import Config
 from fanops import persona_levers as pl
@@ -12,15 +11,9 @@ from fanops.persona_store import baked_personas
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
-def _mod_const_line(mod, name: str) -> str:
-    try:
-        _, line = inspect.getsourcelines(mod)
-        for i, row in enumerate(inspect.getsourcelines(mod)[0], start=line):
-            if row.strip().startswith(f"{name} "):
-                return f"{mod.__name__.replace('.', '/')}.py:{i}"
-    except OSError:
-        pass
-    return f"{mod.__name__.replace('.', '/')}.py"
+def _mod_const_anchor(mod, name: str) -> str:
+    """`fanops/<module>.py::<NAME>` — the symbol, never a line number (STD-DOC-01)."""
+    return f"{mod.__name__.replace('.', '/')}.py::{name}"
 
 
 def _content_focus_row(opt: dict) -> str:
@@ -126,19 +119,19 @@ def render_levers(cfg: Config) -> str:  # cfg reserved for future persona-aware 
 
 def render_thresholds(cfg: Config) -> str:
     hdr = ("# Lever thresholds — selection-layer mechanics\n\n"
-           "> generated; ENGINEER-owned mechanics — to change one, edit the named line + regenerate. "
+           "> generated; ENGINEER-owned mechanics — to change one, edit the named symbol + regenerate. "
            "Listed for operator review + approval.\n")
     table = ("\n| NAME | current value | what it controls | raising | lowering | edit |\n"
              "|------|---------------|------------------|---------|----------|------|")
     rows: list[str] = []
     rows.append(f"| `_MAX_OVERLAP_FRAC` | {moments._MAX_OVERLAP_FRAC} | two picks overlapping more than this fraction "
                 f"of the shorter span are deduped | fewer near-duplicate picks survive | more overlap allowed | "
-                f"`{_mod_const_line(moments, '_MAX_OVERLAP_FRAC')}` |")
+                f"`{_mod_const_anchor(moments, '_MAX_OVERLAP_FRAC')}` |")
     rows.append("| `filter_peaks_by_intensity` terciles | `lo_thr = scores[n//3]`, `hi_thr = scores[(2*n)//3]` | "
                 "what score counts as high/low energy for P4b peak filtering | stricter slice (fewer peaks kept) | "
                 "looser slice | `src/fanops/signals.py` → `filter_peaks_by_intensity` |")
     rows.append(f"| `_EOF_TOLERANCE_S` | {moments._EOF_TOLERANCE_S}s | pick may extend past probed EOF by this much | "
-                f"more EOF overrun tolerated | stricter EOF bound | `{_mod_const_line(moments, '_EOF_TOLERANCE_S')}` |")
+                f"more EOF overrun tolerated | stricter EOF bound | `{_mod_const_anchor(moments, '_EOF_TOLERANCE_S')}` |")
     return hdr + table + "\n" + "\n".join(rows) + "\n"
 
 

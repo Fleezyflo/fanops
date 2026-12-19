@@ -24,10 +24,10 @@ Same as PR-1 (see `.agents/ci-hardening/pr1-false-confidence.md`). Additionally:
 | Location | What |
 |---|---|
 | `pyproject.toml:72-75` | `slow` marker already registered |
-| `tests/test_account_first_e2e.py:10` | `pytestmark = pytest.mark.slow` |
-| `tests/test_hashtag_lifecycle_e2e.py:10` | `pytestmark = pytest.mark.slow` |
-| `tests/test_review_lanes_e2e.py:8` | `pytestmark = pytest.mark.slow` |
-| `tests/test_per_persona_e2e.py:6` | `pytestmark = pytest.mark.slow` |
+| `tests/test_account_first_e2e.py::pytestmark` | `pytestmark = pytest.mark.slow` |
+| `tests/test_hashtag_lifecycle_e2e.py` (since removed) | `pytestmark = pytest.mark.slow` |
+| `tests/test_review_lanes_e2e.py` (since removed) | `pytestmark = pytest.mark.slow` |
+| `tests/test_per_persona_e2e.py::pytestmark` | `pytestmark = pytest.mark.slow` |
 | `tests/test_e2e_transcript_assertion.py` | FAST unit guard — do NOT mark slow |
 | `.github/workflows/ci.yml:40` | unit still `-m "not integration"` + `--cov` theater |
 | `.github/workflows/ci.yml:75-79` | e2e runs integration only, no slow step |

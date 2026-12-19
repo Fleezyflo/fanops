@@ -517,7 +517,7 @@ relevance judge, `sonnet` for captions — unless `FANOPS_LLM_MODEL` names one C
 call. Chosen over an SDK to keep
 one toolchain (no second SDK dependency) and fit the codebase's shell-a-binary idiom (like
 ffmpeg/whisper). The prompt is built from a **committed template**
-(`src/fanops/prompts.py::moment_prompt` / `caption_prompt`) and paired with the gate's exact
+(`src/fanops/prompts.py::moment_pick_prompt` / `src/fanops/prompts.py::moment_hook_prompt` / `src/fanops/prompts_caption.py::caption_prompt`) and paired with the gate's exact
 pydantic JSON schema, so most "LLM returned malformed JSON" risk collapses into
 `structured_output`.
 

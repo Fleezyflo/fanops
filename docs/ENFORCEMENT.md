@@ -64,6 +64,13 @@ captured.
   or `x = fanops_module.attr`), and an `__all__` that lists an imported name. Negative controls inject one
   re-export into a temp copy of `src/fanops`, and each shape into a fixture package, and assert the
   finder fires. Removal condition: permanent by policy.
+- **`tests/test_doc_anchors.py`** — STD-DOC-01: a doc cites `<file>.py::<symbol>`, never a line number. Scans the
+  tracked markdown under `docs/` (not the gitignored `docs/superpowers/`), `AGENTS.md`, `README.md`, every
+  `CLAUDE.md`, `.agents/`, `.cursor/`, `.claude/`, `.codex/`. Refuses a `file.py:<n>` citation in each form the docs
+  used (plain, linked, a backticked `:<n>` continuation, `L<n>`), a backticked `src/…py` / `fanops/…py` path that
+  does not exist, and a `<file>.py::<symbol>` whose file does not define the symbol. Negative controls feed each
+  shape to the finder and assert it fires; a positive control asserts true anchors pass. Removal condition:
+  permanent by policy.
 
 ## Deployed-state probes — the plane no static check can reach
 `python -m tools.ci deployed [--require-live]`, in the `reconcile` job (weekly + `workflow_dispatch`).

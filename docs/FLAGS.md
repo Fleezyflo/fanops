@@ -26,7 +26,7 @@ unset, empty, or anything else → **ON**.
 > **deleted**. `Config.creative_variation` does not exist — `tests/test_config.py`
 > `test_no_creative_variation_property` asserts `not hasattr(...)`, and `tests/test_no_ghosts.py` lists
 > `creative_variation`/`FANOPS_CREATIVE_VARIATION` among the names that must **never** reappear. Its entry
-> here cited `config.py:455 (def creative_variation)` — a line that now defines an unrelated flag — and
+> here cited `config.py` `def creative_variation` — a definition that no longer exists — and
 > two firewall tests (`test_cv_off_mints_no_renders`, `test_off_firewall_mints_no_render`) that no longer
 > exist. **Setting `FANOPS_CREATIVE_VARIATION=0` does nothing; nothing reads it.** Today one owner-moment
 > hook burns onto the clip at crosspost. The per-account **cut** (length/framing) survives — it is
@@ -45,10 +45,10 @@ explicit on-words `1`/`true`/`yes`/`on`.
 
 | Flag | Env var (ON) | Default | Purpose |
 |---|---|---|---|
-| `hook_router` | `FANOPS_HOOK_ROUTER=1` | OFF | read-only Moment hook-strategy classifier (records an annotation, renders nothing) — [config.py:476](../src/fanops/config.py) |
+| `hook_router` | `FANOPS_HOOK_ROUTER=1` | OFF | read-only Moment hook-strategy classifier (records an annotation, renders nothing) — [`config.py::Config.hook_router`](../src/fanops/config.py) |
 | `variant_learning` | `FANOPS_VARIANT_LEARNING=1` | OFF | the A/B caption-bias learning loop (independent of `creative_variation`) — [config.py](../src/fanops/config.py) |
-| `impact_cut` | `FANOPS_IMPACT_CUT=1` | OFF | M4 structural-hooks: the impact-cut PRODUCER (suggest + render operator-approved plans into stitch_draft clips). Needs `hook_router` on; off → no plans, no stitch renders (non-regression) — [config.py:485](../src/fanops/config.py). Firewall: [test_impact_cut.py](../tests/test_impact_cut.py), [test_stitch_render.py](../tests/test_stitch_render.py) |
-| `intro_tease` | `FANOPS_INTRO_TEASE=1` | OFF | M6 structural-hooks: the intro-tease PRODUCER (LLM-vision matcher pairs a clean clip with an intro asset, compose-prepends a "wait for it" tease). Needs `hook_router` on (gates are always answered by the LLM); off → no matcher gate, no renders (non-regression) — [config.py:494](../src/fanops/config.py). Firewall: [test_router.py](../tests/test_router.py), [test_intro_match.py](../tests/test_intro_match.py) |
+| `impact_cut` | `FANOPS_IMPACT_CUT=1` | OFF | M4 structural-hooks: the impact-cut PRODUCER (suggest + render operator-approved plans into stitch_draft clips). Needs `hook_router` on; off → no plans, no stitch renders (non-regression) — [`config.py::Config.impact_cut`](../src/fanops/config.py). Firewall: [test_impact_cut.py](../tests/test_impact_cut.py), [test_stitch_render.py](../tests/test_stitch_render.py) |
+| `intro_tease` | `FANOPS_INTRO_TEASE=1` | OFF | M6 structural-hooks: the intro-tease PRODUCER (LLM-vision matcher pairs a clean clip with an intro asset, compose-prepends a "wait for it" tease). Needs `hook_router` on (gates are always answered by the LLM); off → no matcher gate, no renders (non-regression) — [`config.py::Config.intro_tease`](../src/fanops/config.py). Firewall: [test_router.py](../tests/test_router.py), [test_intro_match.py](../tests/test_intro_match.py) |
 
 ### Consequential actuators — default-OFF, and whether `learning_validated` ALSO freezes them
 

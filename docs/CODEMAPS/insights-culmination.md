@@ -23,7 +23,7 @@ philosophy for all structural dims).
 - `learning_validated` ([validation_gate.py](../../src/fanops/validation_gate.py)) is the freeze gate:
   nothing propagates until it unfreezes, which happens automatically on the first **live, non-degraded**
   Postiz-shaped row (`reach` + a primary engagement key `saves|shares`; retention NOT required —
-  `_shape_proves_learning`, track.py:38). Frozen in **dryrun**; opens on go-live + real data. Not an
+  `track.py::_shape_proves_learning`). Frozen in **dryrun**; opens on go-live + real data. Not an
   operator ritual.
 
 ## Per-dimension lattice
@@ -49,42 +49,42 @@ timing reach feedback. The casting reach prior (`casting_bias`) was removed with
 - `publish_hour` / `publish_dow` are stamped at the **true publish transition**, in the **operator-local**
   timezone (`cfg.operator_tz` via `timeutil.publish_buckets`; fails CLOSED to UTC on an unknown zone — a
   UTC-bucketed hour is noise for a single-region audience):
-  - primary publish path: [post/run.py](../../src/fanops/post/run.py):267
-  - late reconcile path: [reconcile.py](../../src/fanops/reconcile.py):374-375 (mirrors run.py after `published_at`)
+  - primary publish path: [`post/run.py::_publish_one`](../../src/fanops/post/run.py)
+  - late reconcile path: [`reconcile.py::reconcile_posts`](../../src/fanops/reconcile.py) (mirrors run.py after `published_at`)
 
 ### AGGREGATE — reach per value
 
-- `aggregate_by_dim(led, dim)` ([digest.py](../../src/fanops/digest.py):37) groups **analyzed** posts by one
+- `aggregate_by_dim(led, dim)` ([`digest.py::aggregate_by_dim`](../../src/fanops/digest.py)) groups **analyzed** posts by one
   stamped attribute (`getattr(p, dim, None)`, None-skipped) → per value `{n, reach_sum, reach_mean, …}`.
   Serves length, opening frame, and framing.
-- `timing_bias_winner(led, cfg)` ([timing_bias.py](../../src/fanops/timing_bias.py):31) ranks
+- `timing_bias_winner(led, cfg)` ([`timing_bias.py::timing_bias_winner`](../../src/fanops/timing_bias.py)) ranks
   `aggregate_by_dim(led, "publish_hour")` reach-desc / hour-asc, returns the leading hour when it clears the
   gap.
 
 ### The gate (shared by every structural actuator)
 
 `p4_unlocked(led, cfg, dim)` = `learning_validated(cfg)` **AND** `enough_attributed_signal(led, dim)`
-([validation_gate.py](../../src/fanops/validation_gate.py):42). Signal floor: ≥ `_MIN_ATTRIBUTED_N` (8)
+([`validation_gate.py::p4_unlocked`](../../src/fanops/validation_gate.py)). Signal floor: ≥ `_MIN_ATTRIBUTED_N` (8)
 attributed posts across ≥ `_MIN_VALUES` (2) distinct values — otherwise a UCB-style ranker explores forever on
 n≈1 cells. `dim_bias_candidates` and `timing_bias_winner` also require the reach leader to beat the runner-up
 by `cfg.p4_min_reach_gap` (a comparative winner).
 
 ### ACTUATOR — feeding the winner back
 
-- **`apply_p4_dim_bias(led, cfg)`** ([p4_dim_bias.py](../../src/fanops/p4_dim_bias.py):56) — for each dim in
-  `_P4_DIMS = ("first_frame_kind", "clip_profile", "top_bias")` (p4_dim_bias.py:27) whose reach winner clears
+- **`apply_p4_dim_bias(led, cfg)`** ([`p4_dim_bias.py::apply_p4_dim_bias`](../../src/fanops/p4_dim_bias.py)) — for each dim in
+  `_P4_DIMS = ("first_frame_kind", "clip_profile", "top_bias")` (`p4_dim_bias.py::_P4_DIMS`) whose reach winner clears
   the gate, amplifies a representative source via the existing `adjust.amplify` path, injecting the winning
   value as moment-request guidance (framing renders a natural bool hint: "top-anchored" / "centered"). Kill
-  switch `FANOPS_P4_DIM_BIAS`, default OFF. Wired at [cli.py](../../src/fanops/cli.py):983.
-- **`apply_timing_bias(led, cfg)`** ([timing_bias.py](../../src/fanops/timing_bias.py):79) — writes the
+  switch `FANOPS_P4_DIM_BIAS`, default OFF. Wired at [`cli_run.py::cmd_run_pass`](../../src/fanops/cli_run.py).
+- **`apply_timing_bias(led, cfg)`** ([`timing_bias.py::apply_timing_bias`](../../src/fanops/timing_bias.py)) — writes the
   reach-winning operator-local hour to a control-file prior (`cfg.timing_bias_path`) that `crosspost.surface_time`
   consumes (`hour_hint=`, `tz=`), window-clamped to `cfg.account_window(handle)`. A schedule-slot bias, never a
-  publish. Kill switch `FANOPS_TIMING_BIAS`, default OFF. Wired at cli.py:994.
+  publish. Kill switch `FANOPS_TIMING_BIAS`, default OFF. Wired at `cli_run.py::cmd_run_pass`.
 
 ## Invariants
 
 - **C1 firewall — every actuator is amplify/bias-only.** None retire, `_delete_moment_cascade`, or
-  `set_*_state`. Grounded in `p4_dim_bias.py:8-14` and mirrored by `timing_bias`.
+  `set_*_state`. Grounded in the `p4_dim_bias.py` module docstring and mirrored by `timing_bias`.
 - **Validation-frozen.** Even with its kill switch ON, each actuator is INERT until `learning_validated` — a
   correctness gate against learning on an unproven / mis-keyed metric shape, not an operator gate.
 - **Fail-safe.** Any actuator exception is logged once and leaves the ledger / brief byte-identical (the loop
@@ -94,9 +94,9 @@ by `cfg.p4_min_reach_gap` (a comparative winner).
 
 ## The autonomous driver
 
-`fanops run` (dispatched at [cli.py](../../src/fanops/cli.py):919) runs, after `advance`, `_learn_pass` →
+`fanops run` (dispatched at [`cli_dispatch.py::dispatch`](../../src/fanops/cli_dispatch.py)) runs, after `advance`, `_learn_pass` →
 `apply_variant_amplify` → `apply_p4_dim_bias` → `apply_timing_bias`, each in its own transaction, gated on
-`is_live_backend` + its kill switch (cli.py:966-994). `cmd_daemon` (cli.py:505) is the launchd packaging of
+`is_live_backend` + its kill switch (`cli_run.py::cmd_run_pass`). `cmd_daemon` (`cli.py::cmd_daemon`) is the launchd packaging of
 `fanops run`.
 
 ## Tests
