@@ -157,7 +157,7 @@ def _postiz_drift(led: Ledger) -> list[str]:
     # therefore no drift. Observability only, exactly as the field's contract demands — a bullet here
     # is "these disagree, go look", never a verdict about which one is right.
     try:
-        from fanops.reconcile import _MIRROR_PUBLISHED          # ONE vocabulary home (MOL-784 tokens)
+        from fanops.reconcile_mirror import _MIRROR_PUBLISHED          # ONE vocabulary home (MOL-784 tokens)
         drift = [f"- post `{p.id}` ({p.platform.value}): resting {p.state.value}, "
                  f"Postiz row now `{p.postiz_state}`"
                  for p in led.posts.values()

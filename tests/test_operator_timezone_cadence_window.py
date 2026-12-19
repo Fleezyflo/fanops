@@ -129,7 +129,7 @@ def test_reschedule_cadence_2_to_3_hours_jittered(tmp_path, monkeypatch):
     _seed_queued_posts(led, clip, n=n, base_iso=yesterday_iso)
     led.save()
 
-    from fanops.studio.actions import reschedule_bucket
+    from fanops.studio.actions_schedule import reschedule_bucket
     res = reschedule_bucket(cfg, now=FIXED_DT)
     assert res.ok is True and res.detail["rescheduled"] == n, (
         f"expected {n} respread, got {res.detail}")
@@ -156,7 +156,7 @@ def test_realistic_cadence_default_off_preserves_m4_floor(tmp_path, monkeypatch)
     n = 2
     _seed_queued_posts(led, clip, n=n, base_iso=yesterday_iso)
     led.save()
-    from fanops.studio.actions import reschedule_bucket
+    from fanops.studio.actions_schedule import reschedule_bucket
     res = reschedule_bucket(cfg, now=FIXED_DT)
     assert res.ok is True and res.detail["rescheduled"] == n
     reloaded = Ledger.load(cfg)

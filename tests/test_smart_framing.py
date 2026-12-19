@@ -12,10 +12,12 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Source, Moment, MomentState, Fmt
 from fanops import framing
-from fanops.clip import (reframe_filter, _render_fingerprint, render_account_cut,
-                         _segments_filter_complex, ffmpeg_segments_cmd, ffmpeg_supercut_cmd,
-                         render_reframed, _ch0_for)
+from fanops.clip import render_account_cut
+from fanops.clip_ffmpeg import ffmpeg_segments_cmd, ffmpeg_supercut_cmd, render_reframed
+from fanops.reframe_vf import reframe_filter, _segments_filter_complex, _ch0_for
+from fanops.render_fingerprint import _render_fingerprint
 import fanops.clip as clipmod
+from fanops import reframe_vf
 from fanops.errors import ToolchainMissingError
 from fanops.framing_outcomes import FramingEventType as _FE, FramingOutcome as _FO
 
@@ -91,7 +93,7 @@ def test_legacy_2tuple_focus_is_unchanged_no_zoom():
 
 def test_4tuple_focus_zooms_to_target_face_fraction():
     # face fh=0.30 (within the zoom cap at the 0.42 target) -> crop height SHRINKS so the face fills the target.
-    from fanops.clip import _FACE_FRAC_TALK
+    from fanops.reframe_vf import _FACE_FRAC_TALK
     vf = reframe_filter("9:16", 1920, 1080, focus=(0.5, 0.45, 0.30, 0.40), content_type=framing.CT_SINGLE)
     w, h, x, y = _crop_dims(vf)
     assert h < 1080                                              # zoomed in (crop height below full height)
@@ -103,7 +105,7 @@ def test_zoom_bounded_by_max_so_tiny_face_never_blurs():
     # an extreme tiny face is FAR -> held WIDE (clamped by _ZOOM_MAX_FAR), never an unbounded upscale-blur punch-in.
     vf = reframe_filter("9:16", 1920, 1080, focus=(0.5, 0.45, 0.02, 0.40), content_type=framing.CT_SINGLE)
     _w, h, _x, _y = _crop_dims(vf)
-    assert h == round(1080 / clipmod._ZOOM_MAX_FAR)            # clamped to the far/wide cap, not 0.02-driven
+    assert h == round(1080 / reframe_vf._ZOOM_MAX_FAR)            # clamped to the far/wide cap, not 0.02-driven
 
 def test_music_uses_wider_zoom_than_talk():
     # music keeps more stage/body context -> a wider crop (taller ch) than talk for the same face.
@@ -113,7 +115,7 @@ def test_music_uses_wider_zoom_than_talk():
 
 def test_eyeline_places_eyes_in_upper_portion():
     # eye-line ey -> crop top so the eyes sit at ~EYELINE_FRAC of the frame (not centered).
-    from fanops.clip import _EYELINE_FRAC
+    from fanops.reframe_vf import _EYELINE_FRAC
     vf = reframe_filter("9:16", 1920, 1080, focus=(0.5, 0.5, 0.16, 0.30), content_type=framing.CT_SINGLE)
     _w, h, _x, y = _crop_dims(vf)
     assert y == max(0, round(0.30 * 1080 - _EYELINE_FRAC * h))  # eyes anchored, not face-centered
@@ -124,7 +126,7 @@ def test_already_9x16_passthrough_when_face_well_sized():
 
 def test_already_9x16_gentle_zoom_when_face_tiny():
     # a vertical where the face is TINY -> a bounded gentle zoom-in (still 9:16), never worse than passthrough.
-    from fanops.clip import _GENTLE_ZOOM_MAX
+    from fanops.reframe_vf import _GENTLE_ZOOM_MAX
     vf = reframe_filter("9:16", 1080, 1920, focus=(0.5, 0.45, 0.05, 0.40), content_type=framing.CT_SINGLE)
     assert "crop=" in vf                                        # gentle crop applied
     _w, h, _x, _y = _crop_dims(vf)
@@ -232,7 +234,7 @@ def test_track_sidecar_stale_version_invalidated(tmp_path):
 
 # ---------------------------------------------------------------- active-speaker track (time-varying crop) ----
 def test_step_expr_is_a_hard_cut_not_a_pan():
-    from fanops.clip import _step_expr
+    from fanops.reframe_vf import _step_expr
     assert _step_expr([], [400]) == "400"                                   # single value -> constant
     expr = _step_expr([5.0], [118, 1232])
     assert expr == "if(lt(t\\,5.0)\\,118\\,1232)"                          # INSTANT cut at the switch time
@@ -371,7 +373,7 @@ def test_far_face_held_wide_not_punched_into_mic():
     far = _crop_dims(reframe_filter("9:16", 1920, 1080, focus=(0.5, 0.45, 0.14, 0.40), content_type=framing.CT_SINGLE))
     near = _crop_dims(reframe_filter("9:16", 1920, 1080, focus=(0.5, 0.45, 0.30, 0.40), content_type=framing.CT_SINGLE))
     # far crop height is clamped by the FAR cap (a wide shot): ch >= ch0 / _ZOOM_MAX_FAR
-    assert far[1] >= round(1080 / clipmod._ZOOM_MAX_FAR) - 1
+    assert far[1] >= round(1080 / reframe_vf._ZOOM_MAX_FAR) - 1
     assert far[1] > near[1]                                  # the far subject's crop is WIDER (less zoom) than the near punch-in
 
 def test_segment_chain_far_speaker_held_wide():
@@ -583,7 +585,7 @@ def test_render_account_cut_refuses_on_constructor_failure(tmp_path, monkeypatch
         render_account_cut(led, cfg, "mom_1", aspect=Fmt.r9x16, profile="talk", hook="", out_path=str(cfg.clips / "acct.mp4"))
 
 def test_supercut_span_entries_refuses_on_missing_prereq(tmp_path, monkeypatch):
-    from fanops.clip import _supercut_span_entries
+    from fanops.clip_ffmpeg import _supercut_span_entries
     cfg = Config(root=tmp_path); src = _talk_src()
     _break_yunet_create(monkeypatch, result=None)
     with pytest.raises(ToolchainMissingError):
@@ -803,8 +805,8 @@ def test_e1b_safe_area_keeps_face_box_inside_with_margin():
     # before: the origin was clamped only to source bounds, so an off-centre cheek reached the frame edge).
     sw, sh, tw, th = 1920, 1080, 1080, 1920
     fx, fy, fh, ey, fw = 0.66, 0.46, 0.30, 0.42, 0.18
-    cw, ch, x, y = clipmod._crop_box(fx, fy, fh, ey, sw, sh, tw, th, sh, clipmod._FACE_FRAC_TALK, clipmod._ZOOM_MAX, fw)
-    mw, mv = clipmod._SAFE_MARGIN_FRAC * sw, clipmod._SAFE_MARGIN_FRAC * sh
+    cw, ch, x, y = reframe_vf._crop_box(fx, fy, fh, ey, sw, sh, tw, th, sh, reframe_vf._FACE_FRAC_TALK, reframe_vf._ZOOM_MAX, fw)
+    mw, mv = reframe_vf._SAFE_MARGIN_FRAC * sw, reframe_vf._SAFE_MARGIN_FRAC * sh
     fl, fr, ft, fb = (fx - fw / 2) * sw, (fx + fw / 2) * sw, (fy - fh / 2) * sh, (fy + fh / 2) * sh
     assert x + mw <= fl + 1 and fr <= x + cw - mw + 1          # L/R face edges inside with the horizontal margin
     assert y + mv <= ft + 1 and fb <= y + ch - mv + 1          # head-top / chin inside with the vertical margin
@@ -814,9 +816,9 @@ def test_e1b_zoom_backoff_widens_never_cuts():
     # fraction zoom), never a face-cutting crop; still bounded by the source baseline.
     sw, sh, tw, th = 1920, 1080, 1080, 1920
     fx, fy, fh, ey, fw = 0.5, 0.46, 0.24, 0.42, 0.30          # a wide face (fw=0.30)
-    target_ch = clipmod._zoom_h(sh, sh, fh, clipmod._FACE_FRAC_TALK,
-                                zoom_max=clipmod._adaptive_zoom_max(fh, clipmod._ZOOM_MAX))
-    cw, ch, x, y = clipmod._crop_box(fx, fy, fh, ey, sw, sh, tw, th, sh, clipmod._FACE_FRAC_TALK, clipmod._ZOOM_MAX, fw)
+    target_ch = reframe_vf._zoom_h(sh, sh, fh, reframe_vf._FACE_FRAC_TALK,
+                                zoom_max=reframe_vf._adaptive_zoom_max(fh, reframe_vf._ZOOM_MAX))
+    cw, ch, x, y = reframe_vf._crop_box(fx, fy, fh, ey, sw, sh, tw, th, sh, reframe_vf._FACE_FRAC_TALK, reframe_vf._ZOOM_MAX, fw)
     assert ch > target_ch                                      # backed off (widened) to fit the wide face
     assert ch <= sh and cw <= sw                              # never beyond the source
     fl, fr = (fx - fw / 2) * sw, (fx + fw / 2) * sw
@@ -827,10 +829,10 @@ def test_e1b_headroom_clamp_protects_the_head():
     # UP by the safe-area clamp (fails-before: headroom was a fixed eyeline fraction, so a tall head clipped).
     sw, sh, cw, ch = 1920, 1080, 380, 675
     fx, fy, fh, ey, fw = 0.5, 0.5, 0.22, 0.611, 0.08
-    mv = clipmod._SAFE_MARGIN_FRAC * sh
+    mv = reframe_vf._SAFE_MARGIN_FRAC * sh
     head_top = (fy - fh / 2) * sh
-    _, y_safe = clipmod._safe_origin(sw, sh, cw, ch, fx, fy, fh, ey, fw, clipmod._EYELINE_FRAC)
-    _, y_naive = clipmod._place(sw, sh, cw, ch, fx, ey, clipmod._EYELINE_FRAC)
+    _, y_safe = reframe_vf._safe_origin(sw, sh, cw, ch, fx, fy, fh, ey, fw, reframe_vf._EYELINE_FRAC)
+    _, y_naive = reframe_vf._place(sw, sh, cw, ch, fx, ey, reframe_vf._EYELINE_FRAC)
     assert y_safe <= head_top - mv + 1                        # headroom preserved
     assert y_safe < y_naive                                   # the clamp actively moved the crop up off the head
 
@@ -911,7 +913,7 @@ def test_segments_concat_real_ffmpeg_holds_fps_duration_audiosync_no_gap_and_sub
     video (sync); NO join leaves a >1-frame PTS gap; and a burned .ass subtitle authored ENTIRELY AFTER the
     final join displays at its authored timestamps. On the pre-fix command (no cfr) the concat leaves 2-frame
     gaps -> avg_frame_rate sags (~29.83) and max frame delta ~2/fps; this pins the post-fix invariants."""
-    from fanops.clip import render_reframed
+    from fanops.clip_ffmpeg import render_reframed
     from fanops.reframe_apply import _FPS_TOL, _DUR_TOL_S
     fps, dur = 30, 6.0
     # SOLID-BLACK source: the ONLY luminance in the output is the burned white subtitle -> a clean, decodable

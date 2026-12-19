@@ -488,7 +488,7 @@
     {
       "decorator": "app.get",
       "handler": "index",
-      "line": 14,
+      "line": 17,
       "methods": [
         "GET"
       ],
@@ -499,7 +499,7 @@
     {
       "decorator": "app.get",
       "handler": "fingerprint",
-      "line": 228,
+      "line": 236,
       "methods": [
         "GET"
       ],
@@ -510,7 +510,7 @@
     {
       "decorator": "app.get",
       "handler": "candidates",
-      "line": 287,
+      "line": 295,
       "methods": [
         "GET"
       ],
@@ -521,7 +521,7 @@
     {
       "decorator": "app.post",
       "handler": "do_approve_candidate",
-      "line": 292,
+      "line": 300,
       "methods": [
         "POST"
       ],
@@ -532,7 +532,7 @@
     {
       "decorator": "app.post",
       "handler": "do_caption",
-      "line": 276,
+      "line": 283,
       "methods": [
         "POST"
       ],
@@ -543,7 +543,7 @@
     {
       "decorator": "app.post",
       "handler": "do_cast_add",
-      "line": 220,
+      "line": 227,
       "methods": [
         "POST"
       ],
@@ -554,7 +554,7 @@
     {
       "decorator": "app.post",
       "handler": "do_cast_remove",
-      "line": 227,
+      "line": 234,
       "methods": [
         "POST"
       ],
@@ -565,7 +565,7 @@
     {
       "decorator": "app.post",
       "handler": "do_clear",
-      "line": 271,
+      "line": 278,
       "methods": [
         "POST"
       ],
@@ -598,7 +598,7 @@
     {
       "decorator": "app.get",
       "handler": "gates",
-      "line": 332,
+      "line": 340,
       "methods": [
         "GET"
       ],
@@ -609,7 +609,7 @@
     {
       "decorator": "app.post",
       "handler": "do_answer_gate",
-      "line": 338,
+      "line": 346,
       "methods": [
         "POST"
       ],
@@ -620,7 +620,7 @@
     {
       "decorator": "app.post",
       "handler": "do_dismiss_gate",
-      "line": 350,
+      "line": 358,
       "methods": [
         "POST"
       ],
@@ -631,7 +631,7 @@
     {
       "decorator": "app.get",
       "handler": "golive_view",
-      "line": 14,
+      "line": 15,
       "methods": [
         "GET"
       ],
@@ -642,7 +642,7 @@
     {
       "decorator": "app.post",
       "handler": "do_golive_account_add",
-      "line": 30,
+      "line": 31,
       "methods": [
         "POST"
       ],
@@ -653,7 +653,7 @@
     {
       "decorator": "app.post",
       "handler": "do_golive_account_backend",
-      "line": 97,
+      "line": 98,
       "methods": [
         "POST"
       ],
@@ -664,7 +664,7 @@
     {
       "decorator": "app.post",
       "handler": "do_golive_account_demote",
-      "line": 120,
+      "line": 121,
       "methods": [
         "POST"
       ],
@@ -675,7 +675,7 @@
     {
       "decorator": "app.post",
       "handler": "do_golive_account_persona",
-      "line": 105,
+      "line": 106,
       "methods": [
         "POST"
       ],
@@ -686,7 +686,7 @@
     {
       "decorator": "app.post",
       "handler": "do_golive_account_promote",
-      "line": 110,
+      "line": 111,
       "methods": [
         "POST"
       ],
@@ -697,7 +697,7 @@
     {
       "decorator": "app.post",
       "handler": "do_golive_account_remove",
-      "line": 115,
+      "line": 116,
       "methods": [
         "POST"
       ],
@@ -708,7 +708,7 @@
     {
       "decorator": "app.get",
       "handler": "golive_accounts_page",
-      "line": 179,
+      "line": 181,
       "methods": [
         "GET"
       ],
@@ -719,7 +719,7 @@
     {
       "decorator": "app.post",
       "handler": "do_golive_adopt",
-      "line": 136,
+      "line": 137,
       "methods": [
         "POST"
       ],
@@ -730,7 +730,7 @@
     {
       "decorator": "app.post",
       "handler": "do_golive_amplify",
-      "line": 62,
+      "line": 63,
       "methods": [
         "POST"
       ],
@@ -741,7 +741,7 @@
     {
       "decorator": "app.post",
       "handler": "do_golive_casting",
-      "line": 38,
+      "line": 39,
       "methods": [
         "POST"
       ],
@@ -752,7 +752,7 @@
     {
       "decorator": "app.post",
       "handler": "do_golive_config",
-      "line": 26,
+      "line": 27,
       "methods": [
         "POST"
       ],
@@ -763,7 +763,7 @@
     {
       "decorator": "app.get",
       "handler": "golive_connect",
-      "line": 174,
+      "line": 176,
       "methods": [
         "GET"
       ],
@@ -774,7 +774,7 @@
     {
       "decorator": "app.post",
       "handler": "do_golive_daemon_install",
-      "line": 45,
+      "line": 46,
       "methods": [
         "POST"
       ],
@@ -785,7 +785,7 @@
     {
       "decorator": "app.post",
       "handler": "do_golive_daemon_uninstall",
-      "line": 51,
+      "line": 52,
       "methods": [
         "POST"
       ],
@@ -796,7 +796,7 @@
     {
       "decorator": "app.post",
       "handler": "do_golive_discover",
-      "line": 129,
+      "line": 130,
       "methods": [
         "POST"
       ],
@@ -807,7 +807,7 @@
     {
       "decorator": "app.post",
       "handler": "do_golive_dryrun",
-      "line": 218,
+      "line": 220,
       "methods": [
         "POST"
       ],
@@ -818,7 +818,7 @@
     {
       "decorator": "app.get",
       "handler": "do_golive_health",
-      "line": 147,
+      "line": 148,
       "methods": [
         "GET"
       ],
@@ -829,7 +829,7 @@
     {
       "decorator": "app.post",
       "handler": "do_golive_learn_amplify",
-      "line": 67,
+      "line": 68,
       "methods": [
         "POST"
       ],
@@ -840,7 +840,7 @@
     {
       "decorator": "app.post",
       "handler": "do_golive_learn_retire",
-      "line": 72,
+      "line": 73,
       "methods": [
         "POST"
       ],
@@ -851,7 +851,7 @@
     {
       "decorator": "app.post",
       "handler": "do_golive_learning",
-      "line": 56,
+      "line": 57,
       "methods": [
         "POST"
       ],
@@ -862,7 +862,7 @@
     {
       "decorator": "app.get",
       "handler": "golive_live_page",
-      "line": 184,
+      "line": 186,
       "methods": [
         "GET"
       ],
@@ -873,7 +873,7 @@
     {
       "decorator": "app.post",
       "handler": "do_golive_live",
-      "line": 211,
+      "line": 213,
       "methods": [
         "POST"
       ],
@@ -884,7 +884,7 @@
     {
       "decorator": "app.post",
       "handler": "do_golive_map",
-      "line": 189,
+      "line": 191,
       "methods": [
         "POST"
       ],
@@ -895,7 +895,7 @@
     {
       "decorator": "app.post",
       "handler": "do_golive_pause",
-      "line": 77,
+      "line": 78,
       "methods": [
         "POST"
       ],
@@ -906,7 +906,7 @@
     {
       "decorator": "app.post",
       "handler": "do_golive_refresh",
-      "line": 125,
+      "line": 126,
       "methods": [
         "POST"
       ],
@@ -917,7 +917,7 @@
     {
       "decorator": "app.post",
       "handler": "do_golive_transfer",
-      "line": 87,
+      "line": 88,
       "methods": [
         "POST"
       ],
@@ -928,7 +928,7 @@
     {
       "decorator": "app.post",
       "handler": "do_golive_ucb",
-      "line": 82,
+      "line": 83,
       "methods": [
         "POST"
       ],
@@ -939,7 +939,7 @@
     {
       "decorator": "app.post",
       "handler": "do_golive_validate",
-      "line": 222,
+      "line": 224,
       "methods": [
         "POST"
       ],
@@ -950,7 +950,7 @@
     {
       "decorator": "app.post",
       "handler": "do_golive_zernio_config",
-      "line": 92,
+      "line": 93,
       "methods": [
         "POST"
       ],
@@ -972,7 +972,7 @@
     {
       "decorator": "app.get",
       "handler": "healthz",
-      "line": 222,
+      "line": 230,
       "methods": [
         "GET"
       ],
@@ -983,7 +983,7 @@
     {
       "decorator": "app.get",
       "handler": "home_daemon_health",
-      "line": 44,
+      "line": 47,
       "methods": [
         "GET"
       ],
@@ -994,7 +994,7 @@
     {
       "decorator": "app.get",
       "handler": "home_gallery",
-      "line": 23,
+      "line": 26,
       "methods": [
         "GET"
       ],
@@ -1005,7 +1005,7 @@
     {
       "decorator": "app.post",
       "handler": "do_home_pull_metrics",
-      "line": 28,
+      "line": 31,
       "methods": [
         "POST"
       ],
@@ -1016,7 +1016,7 @@
     {
       "decorator": "app.post",
       "handler": "do_home_reconcile",
-      "line": 32,
+      "line": 35,
       "methods": [
         "POST"
       ],
@@ -1027,7 +1027,7 @@
     {
       "decorator": "app.post",
       "handler": "do_home_retry_oversize",
-      "line": 40,
+      "line": 43,
       "methods": [
         "POST"
       ],
@@ -1038,7 +1038,7 @@
     {
       "decorator": "app.post",
       "handler": "do_home_retry_rate_limit",
-      "line": 36,
+      "line": 39,
       "methods": [
         "POST"
       ],
@@ -1071,7 +1071,7 @@
     {
       "decorator": "app.get",
       "handler": "library",
-      "line": 141,
+      "line": 145,
       "methods": [
         "GET"
       ],
@@ -1082,7 +1082,7 @@
     {
       "decorator": "app.get",
       "handler": "library_source",
-      "line": 151,
+      "line": 155,
       "methods": [
         "GET"
       ],
@@ -1093,7 +1093,7 @@
     {
       "decorator": "app.get",
       "handler": "library_source_live",
-      "line": 160,
+      "line": 164,
       "methods": [
         "GET"
       ],
@@ -1104,7 +1104,7 @@
     {
       "decorator": "app.post",
       "handler": "do_library_promote",
-      "line": 192,
+      "line": 196,
       "methods": [
         "POST"
       ],
@@ -1115,7 +1115,7 @@
     {
       "decorator": "app.post",
       "handler": "do_library_resume",
-      "line": 181,
+      "line": 185,
       "methods": [
         "POST"
       ],
@@ -1126,7 +1126,7 @@
     {
       "decorator": "app.post",
       "handler": "do_library_retire",
-      "line": 188,
+      "line": 192,
       "methods": [
         "POST"
       ],
@@ -1137,7 +1137,7 @@
     {
       "decorator": "app.post",
       "handler": "do_thirdparty_upload",
-      "line": 169,
+      "line": 173,
       "methods": [
         "POST"
       ],
@@ -1148,7 +1148,7 @@
     {
       "decorator": "app.get",
       "handler": "lift",
-      "line": 111,
+      "line": 120,
       "methods": [
         "GET"
       ],
@@ -1214,7 +1214,7 @@
     {
       "decorator": "app.get",
       "handler": "metrics",
-      "line": 242,
+      "line": 250,
       "methods": [
         "GET"
       ],
@@ -1324,7 +1324,7 @@
     {
       "decorator": "app.get",
       "handler": "posted",
-      "line": 163,
+      "line": 172,
       "methods": [
         "GET"
       ],
@@ -1335,7 +1335,7 @@
     {
       "decorator": "app.post",
       "handler": "do_approve_posts",
-      "line": 168,
+      "line": 175,
       "methods": [
         "POST"
       ],
@@ -1346,7 +1346,7 @@
     {
       "decorator": "app.post",
       "handler": "do_approve_account",
-      "line": 203,
+      "line": 210,
       "methods": [
         "POST"
       ],
@@ -1357,7 +1357,7 @@
     {
       "decorator": "app.post",
       "handler": "do_approve_as_is",
-      "line": 191,
+      "line": 198,
       "methods": [
         "POST"
       ],
@@ -1368,7 +1368,7 @@
     {
       "decorator": "app.post",
       "handler": "do_approve_batch",
-      "line": 195,
+      "line": 202,
       "methods": [
         "POST"
       ],
@@ -1379,7 +1379,7 @@
     {
       "decorator": "app.post",
       "handler": "do_approve_channel",
-      "line": 211,
+      "line": 218,
       "methods": [
         "POST"
       ],
@@ -1390,7 +1390,7 @@
     {
       "decorator": "app.post",
       "handler": "do_approve_clip",
-      "line": 199,
+      "line": 206,
       "methods": [
         "POST"
       ],
@@ -1401,7 +1401,7 @@
     {
       "decorator": "app.post",
       "handler": "do_approve_moment",
-      "line": 207,
+      "line": 214,
       "methods": [
         "POST"
       ],
@@ -1412,7 +1412,7 @@
     {
       "decorator": "app.post",
       "handler": "do_approve_with_edits",
-      "line": 181,
+      "line": 188,
       "methods": [
         "POST"
       ],
@@ -1423,7 +1423,7 @@
     {
       "decorator": "app.post",
       "handler": "do_approve_with_hook",
-      "line": 187,
+      "line": 194,
       "methods": [
         "POST"
       ],
@@ -1434,7 +1434,7 @@
     {
       "decorator": "app.post",
       "handler": "do_crosspost_all",
-      "line": 198,
+      "line": 207,
       "methods": [
         "POST"
       ],
@@ -1445,7 +1445,7 @@
     {
       "decorator": "app.post",
       "handler": "do_crosspost_to_account",
-      "line": 192,
+      "line": 201,
       "methods": [
         "POST"
       ],
@@ -1456,7 +1456,7 @@
     {
       "decorator": "app.post",
       "handler": "do_recover_posts",
-      "line": 186,
+      "line": 195,
       "methods": [
         "POST"
       ],
@@ -1467,7 +1467,7 @@
     {
       "decorator": "app.post",
       "handler": "do_reject_posts",
-      "line": 173,
+      "line": 180,
       "methods": [
         "POST"
       ],
@@ -1478,7 +1478,7 @@
     {
       "decorator": "app.post",
       "handler": "do_repost_others",
-      "line": 172,
+      "line": 181,
       "methods": [
         "POST"
       ],
@@ -1489,7 +1489,7 @@
     {
       "decorator": "app.post",
       "handler": "do_repost_post",
-      "line": 167,
+      "line": 176,
       "methods": [
         "POST"
       ],
@@ -1500,7 +1500,7 @@
     {
       "decorator": "app.post",
       "handler": "do_resolve_post",
-      "line": 179,
+      "line": 188,
       "methods": [
         "POST"
       ],
@@ -1511,7 +1511,7 @@
     {
       "decorator": "app.post",
       "handler": "do_unapprove_post",
-      "line": 177,
+      "line": 184,
       "methods": [
         "POST"
       ],
@@ -1522,7 +1522,7 @@
     {
       "decorator": "app.get",
       "handler": "publish_panel",
-      "line": 299,
+      "line": 307,
       "methods": [
         "GET"
       ],
@@ -1533,7 +1533,7 @@
     {
       "decorator": "app.post",
       "handler": "do_publish_now",
-      "line": 318,
+      "line": 326,
       "methods": [
         "POST"
       ],
@@ -1544,7 +1544,7 @@
     {
       "decorator": "app.post",
       "handler": "do_mark_posted",
-      "line": 313,
+      "line": 321,
       "methods": [
         "POST"
       ],
@@ -1555,7 +1555,7 @@
     {
       "decorator": "app.post",
       "handler": "do_reburn_hook",
-      "line": 331,
+      "line": 338,
       "methods": [
         "POST"
       ],
@@ -1566,7 +1566,7 @@
     {
       "decorator": "app.get",
       "handler": "reconcile_strip_partial",
-      "line": 326,
+      "line": 334,
       "methods": [
         "GET"
       ],
@@ -1577,7 +1577,7 @@
     {
       "decorator": "app.post",
       "handler": "do_regenerate_hook",
-      "line": 341,
+      "line": 348,
       "methods": [
         "POST"
       ],
@@ -1588,7 +1588,7 @@
     {
       "decorator": "app.post",
       "handler": "do_regenerate",
-      "line": 321,
+      "line": 328,
       "methods": [
         "POST"
       ],
@@ -1599,7 +1599,7 @@
     {
       "decorator": "app.post",
       "handler": "do_reschedule_surface",
-      "line": 266,
+      "line": 273,
       "methods": [
         "POST"
       ],
@@ -1610,7 +1610,7 @@
     {
       "decorator": "app.post",
       "handler": "do_reschedule",
-      "line": 261,
+      "line": 268,
       "methods": [
         "POST"
       ],
@@ -1621,7 +1621,7 @@
     {
       "decorator": "app.post",
       "handler": "do_restore_persona_hook",
-      "line": 326,
+      "line": 333,
       "methods": [
         "POST"
       ],
@@ -1632,7 +1632,7 @@
     {
       "decorator": "app.get",
       "handler": "review",
-      "line": 107,
+      "line": 114,
       "methods": [
         "GET"
       ],
@@ -1654,7 +1654,7 @@
     {
       "decorator": "app.get",
       "handler": "review_feed_slice",
-      "line": 116,
+      "line": 123,
       "methods": [
         "GET"
       ],
@@ -1665,7 +1665,7 @@
     {
       "decorator": "app.get",
       "handler": "review_live",
-      "line": 146,
+      "line": 153,
       "methods": [
         "GET"
       ],
@@ -1676,7 +1676,7 @@
     {
       "decorator": "app.get",
       "handler": "review_panel_refresh",
-      "line": 164,
+      "line": 171,
       "methods": [
         "GET"
       ],
@@ -1687,7 +1687,7 @@
     {
       "decorator": "app.get",
       "handler": "run_panel",
-      "line": 22,
+      "line": 26,
       "methods": [
         "GET"
       ],
@@ -1698,7 +1698,7 @@
     {
       "decorator": "app.post",
       "handler": "do_run_advance",
-      "line": 98,
+      "line": 102,
       "methods": [
         "POST"
       ],
@@ -1709,7 +1709,7 @@
     {
       "decorator": "app.post",
       "handler": "do_bind_queue",
-      "line": 118,
+      "line": 122,
       "methods": [
         "POST"
       ],
@@ -1720,7 +1720,7 @@
     {
       "decorator": "app.post",
       "handler": "do_run_ingest",
-      "line": 41,
+      "line": 45,
       "methods": [
         "POST"
       ],
@@ -1731,7 +1731,7 @@
     {
       "decorator": "app.post",
       "handler": "do_run_prepare",
-      "line": 108,
+      "line": 112,
       "methods": [
         "POST"
       ],
@@ -1742,7 +1742,7 @@
     {
       "decorator": "app.post",
       "handler": "do_run_pull",
-      "line": 47,
+      "line": 51,
       "methods": [
         "POST"
       ],
@@ -1753,7 +1753,7 @@
     {
       "decorator": "app.post",
       "handler": "do_pull_metrics",
-      "line": 104,
+      "line": 108,
       "methods": [
         "POST"
       ],
@@ -1764,7 +1764,7 @@
     {
       "decorator": "app.post",
       "handler": "do_release_all",
-      "line": 130,
+      "line": 134,
       "methods": [
         "POST"
       ],
@@ -1775,7 +1775,7 @@
     {
       "decorator": "app.post",
       "handler": "do_release_batch",
-      "line": 125,
+      "line": 129,
       "methods": [
         "POST"
       ],
@@ -1786,7 +1786,7 @@
     {
       "decorator": "app.post",
       "handler": "do_release_reopens",
-      "line": 134,
+      "line": 138,
       "methods": [
         "POST"
       ],
@@ -1797,7 +1797,7 @@
     {
       "decorator": "app.post",
       "handler": "do_run_resume",
-      "line": 89,
+      "line": 93,
       "methods": [
         "POST"
       ],
@@ -1808,7 +1808,7 @@
     {
       "decorator": "app.get",
       "handler": "run_status",
-      "line": 29,
+      "line": 33,
       "methods": [
         "GET"
       ],
@@ -1819,7 +1819,7 @@
     {
       "decorator": "app.post",
       "handler": "do_run_upload",
-      "line": 51,
+      "line": 55,
       "methods": [
         "POST"
       ],
@@ -1830,7 +1830,7 @@
     {
       "decorator": "app.put",
       "handler": "do_run_upload_chunk",
-      "line": 70,
+      "line": 74,
       "methods": [
         "PUT"
       ],
@@ -1841,7 +1841,7 @@
     {
       "decorator": "app.post",
       "handler": "do_run_upload_finalize",
-      "line": 82,
+      "line": 86,
       "methods": [
         "POST"
       ],
@@ -1852,7 +1852,7 @@
     {
       "decorator": "app.post",
       "handler": "do_run_upload_init",
-      "line": 62,
+      "line": 66,
       "methods": [
         "POST"
       ],
@@ -1863,7 +1863,7 @@
     {
       "decorator": "app.get",
       "handler": "schedule",
-      "line": 41,
+      "line": 50,
       "methods": [
         "GET"
       ],
@@ -1874,7 +1874,7 @@
     {
       "decorator": "app.post",
       "handler": "do_schedule_accept_suggested",
-      "line": 92,
+      "line": 101,
       "methods": [
         "POST"
       ],
@@ -1885,7 +1885,7 @@
     {
       "decorator": "app.post",
       "handler": "do_schedule_clear",
-      "line": 68,
+      "line": 77,
       "methods": [
         "POST"
       ],
@@ -1896,7 +1896,7 @@
     {
       "decorator": "app.post",
       "handler": "do_schedule_move",
-      "line": 62,
+      "line": 71,
       "methods": [
         "POST"
       ],
@@ -1907,7 +1907,7 @@
     {
       "decorator": "app.post",
       "handler": "do_schedule_publish_due",
-      "line": 106,
+      "line": 115,
       "methods": [
         "POST"
       ],
@@ -1918,7 +1918,7 @@
     {
       "decorator": "app.post",
       "handler": "do_schedule_publish",
-      "line": 74,
+      "line": 83,
       "methods": [
         "POST"
       ],
@@ -1929,7 +1929,7 @@
     {
       "decorator": "app.post",
       "handler": "do_schedule_randomize",
-      "line": 96,
+      "line": 105,
       "methods": [
         "POST"
       ],
@@ -1940,7 +1940,7 @@
     {
       "decorator": "app.post",
       "handler": "do_schedule_reconcile",
-      "line": 82,
+      "line": 91,
       "methods": [
         "POST"
       ],
@@ -1951,7 +1951,7 @@
     {
       "decorator": "app.post",
       "handler": "do_reschedule_bucket",
-      "line": 52,
+      "line": 61,
       "methods": [
         "POST"
       ],
@@ -1962,7 +1962,7 @@
     {
       "decorator": "app.post",
       "handler": "do_schedule_shift",
-      "line": 45,
+      "line": 54,
       "methods": [
         "POST"
       ],
@@ -1973,7 +1973,7 @@
     {
       "decorator": "app.post",
       "handler": "do_schedule_unapprove",
-      "line": 57,
+      "line": 66,
       "methods": [
         "POST"
       ],
@@ -1984,7 +1984,7 @@
     {
       "decorator": "app.post",
       "handler": "do_clear_segments",
-      "line": 251,
+      "line": 258,
       "methods": [
         "POST"
       ],
@@ -1995,7 +1995,7 @@
     {
       "decorator": "app.post",
       "handler": "do_set_segments",
-      "line": 234,
+      "line": 241,
       "methods": [
         "POST"
       ],
@@ -2006,7 +2006,7 @@
     {
       "decorator": "app.post",
       "handler": "do_snooze",
-      "line": 351,
+      "line": 358,
       "methods": [
         "POST"
       ],
@@ -2028,7 +2028,7 @@
     {
       "decorator": "app.get",
       "handler": "stitches",
-      "line": 264,
+      "line": 272,
       "methods": [
         "GET"
       ],
@@ -2039,7 +2039,7 @@
     {
       "decorator": "app.post",
       "handler": "do_approve_stitches",
-      "line": 274,
+      "line": 282,
       "methods": [
         "POST"
       ],
@@ -2050,7 +2050,7 @@
     {
       "decorator": "app.post",
       "handler": "do_dismiss_stitches",
-      "line": 278,
+      "line": 286,
       "methods": [
         "POST"
       ],
@@ -2061,7 +2061,7 @@
     {
       "decorator": "app.post",
       "handler": "do_release_stitches",
-      "line": 282,
+      "line": 290,
       "methods": [
         "POST"
       ],
@@ -2094,7 +2094,7 @@
     {
       "decorator": "app.post",
       "handler": "do_unhold",
-      "line": 356,
+      "line": 363,
       "methods": [
         "POST"
       ],

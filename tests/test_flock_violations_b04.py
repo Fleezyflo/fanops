@@ -20,8 +20,8 @@ def test_h10_transcribe_cold_cache_never_shells_in_lock(tmp_path, mocker, monkey
     led = Ledger.load(cfg)
     led.add_source(Source(id="src_1", source_path=str(vid), state=SourceState.catalogued))
     led.save()
-    spy = mocker.patch("fanops.transcribe.subprocess.run")
-    from fanops.transcribe import transcribe_source
+    spy = mocker.patch("subprocess.run")
+    from fanops.transcribe_engine import transcribe_source
     with Ledger.transaction(cfg) as led:
         try:
             led = transcribe_source(led, cfg, "src_1", in_lock=True)

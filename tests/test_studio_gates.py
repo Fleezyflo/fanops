@@ -3,7 +3,8 @@
 from fanops.config import Config
 from fanops.agentstep import write_request, pending, read_response
 from fanops.models import MomentDecision, MomentHookDecision, CaptionSet
-from fanops.studio import views, actions
+from fanops.studio import actions
+from fanops.studio import views_run
 
 
 def _moments_req(cfg, key="s1"):
@@ -29,12 +30,12 @@ def _captions_req(cfg, key="c1"):
 # ---- views.gate_rows (lock-free read of the pending request files) -------------------------------
 def test_gate_rows_lists_pending_moments_with_context(tmp_path):
     cfg = Config(root=tmp_path); _moments_req(cfg)
-    m = [r for r in views.gate_rows(cfg) if r["kind"] == "moments"][0]
+    m = [r for r in views_run.gate_rows(cfg) if r["kind"] == "moments"][0]
     assert m["key"] == "s1" and m["duration"] == 10.0 and m["transcript"] and m["language"] == "en"
 
 def test_gate_rows_lists_pending_captions_with_surfaces(tmp_path):
     cfg = Config(root=tmp_path); _captions_req(cfg)
-    c = [r for r in views.gate_rows(cfg) if r["kind"] == "captions"][0]
+    c = [r for r in views_run.gate_rows(cfg) if r["kind"] == "captions"][0]
     assert c["key"] == "c1" and c["surfaces"][0]["surface"] == "a|instagram"
 
 def test_gate_rows_surfaces_corrupt_request_as_dismissible(tmp_path):
@@ -43,13 +44,13 @@ def test_gate_rows_surfaces_corrupt_request_as_dismissible(tmp_path):
     from fanops.agentstep import request_path
     cfg = Config(root=tmp_path); _moments_req(cfg)              # one valid pending moments gate
     request_path(cfg, "moments", "s1").write_text("{ not json")  # corrupt it on disk
-    rows = views.gate_rows(cfg)
+    rows = views_run.gate_rows(cfg)
     hit = [r for r in rows if r.get("key") == "s1"]
     assert len(hit) == 1 and hit[0].get("corrupt") is True
     assert "transcript" not in hit[0]                            # no empty answer form payload
 
 def test_gate_rows_empty_when_nothing_pending(tmp_path):
-    assert views.gate_rows(Config(root=tmp_path)) == []
+    assert views_run.gate_rows(Config(root=tmp_path)) == []
 
 
 # ---- actions.answer_gate (validated write through the contract) ----------------------------------
@@ -109,7 +110,7 @@ def test_gates_answer_caption_route_writes(tmp_path):
 # ---- M1b: the frame-seeing hook gate (pass 2) is answerable from Studio too --------------------------
 def test_gate_rows_lists_pending_moment_hooks_with_window(tmp_path):
     cfg = Config(root=tmp_path); _moment_hooks_req(cfg)
-    g = [r for r in views.gate_rows(cfg) if r["kind"] == "moment_hooks"][0]
+    g = [r for r in views_run.gate_rows(cfg) if r["kind"] == "moment_hooks"][0]
     assert g["start"] == 1.0 and g["end"] == 9.0 and g["reason"] == "the bar lands"
 
 def test_answer_moment_hooks_writes_valid_decision_and_clears_gate(tmp_path):

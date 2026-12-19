@@ -153,7 +153,7 @@ def test_system_strip_postiz_down_logs_on_health_error(tmp_path, monkeypatch):
 
 # ── 10. studio/views_posted.lineage_stats — a row that raises must fail closed, not return input ──
 def test_lineage_stats_fails_closed_on_row_error():
-    from fanops.studio import views_results
+    from fanops.studio import views_posted
 
     class _BadRow:
         clip_id = "c1"
@@ -162,7 +162,7 @@ def test_lineage_stats_fails_closed_on_row_error():
             raise RuntimeError("lift boom")
 
     with pytest.raises(RuntimeError, match="lift boom"):
-        views_results.lineage_stats([_BadRow(), _BadRow()])
+        views_posted.lineage_stats([_BadRow(), _BadRow()])
 
 
 def test_system_strip_postiz_down_shows_unknown_when_routed_and_helper_raises(tmp_path, monkeypatch):

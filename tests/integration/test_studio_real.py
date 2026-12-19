@@ -5,7 +5,7 @@ import pytest
 pytest.importorskip("flask")  # studio app needs the optional [studio] extra (Flask)
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.clip import ffmpeg_clip_cmd
+from fanops.clip_ffmpeg import ffmpeg_clip_cmd
 from fanops.models import Source, Moment, Clip, Post, Platform, PostState, ClipState, MomentState, Fmt
 
 pytestmark = pytest.mark.integration

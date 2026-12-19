@@ -20,7 +20,7 @@ HOOK_UNBURNED = "hook_unburned"   # the media hold's leading token (Post.error_r
 
 def _source_lock_record(cfg: Config, src) -> dict | None:
     """Sidecar row for this source, or None. Missing / corrupt sidecar → None."""
-    from fanops.source_tags import load_source_tag_locks
+    from fanops.source_tags_sidecar import load_source_tag_locks
     if src is None:
         return None
     sid = str(getattr(src, "id", "") or "")

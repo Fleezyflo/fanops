@@ -387,8 +387,8 @@ def test_go_dryrun_flips_back(tmp_path, monkeypatch):
 # doctor readiness. Lock-free; key exposed as a BOOL only; malformed accounts.json must not 500. ----
 def test_golive_status_default_dryrun(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
-    from fanops.studio import views
-    st = views.golive_status(cfg)
+    from fanops.studio import views_golive
+    st = views_golive.golive_status(cfg)
     assert st.mode == "dryrun" and st.is_live is False
     assert st.key_set is False and st.postiz_url is None
 
@@ -401,8 +401,8 @@ def test_golive_status_reflects_config_and_per_platform_channels(tmp_path, monke
          "integrations": {"instagram": "ig_1", "tiktok": "tk_9"}},
         {"handle": "@soon", "account_id": "", "platforms": ["instagram"], "status": "planned"},
     ])
-    from fanops.studio import views
-    st = views.golive_status(cfg)
+    from fanops.studio import views_golive as views_golive_mod
+    st = views_golive_mod.golive_status(cfg)
     assert st.mode == "postiz" and st.is_live is True
     assert st.postiz_url == "https://p.example.com" and st.key_set is True
     assert [a.handle for a in st.accounts] == ["a"]          # active only; @soon (planned) excluded
@@ -413,16 +413,16 @@ def test_golive_status_channel_falls_back_to_shared_account_id(tmp_path, monkeyp
     # a legacy account (shared account_id, no integrations) shows that id as each channel's effective id.
     cfg = _clean(monkeypatch, tmp_path)
     _seed_accounts(cfg, [{"handle": "@a", "account_id": "shared", "platforms": ["instagram", "tiktok"], "status": "active"}])
-    from fanops.studio import views
-    st = views.golive_status(cfg)
+    from fanops.studio import views_golive as views_golive_mod
+    st = views_golive_mod.golive_status(cfg)
     assert all(c.integration_id == "shared" for c in st.accounts[0].channels)
 
 def test_golive_status_tolerates_malformed_accounts(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text("{ not json")
-    from fanops.studio import views
-    st = views.golive_status(cfg)                              # must not raise
+    from fanops.studio import views_golive as views_golive_mod
+    st = views_golive_mod.golive_status(cfg)                              # must not raise
     assert st.accounts == [] and st.mode == "dryrun"
     failing = " ".join(f"{c.get('label', '')} {c.get('hint', '')}" for c in (st.checks or []) if not c.get("ok"))
     assert "accounts.json" in failing
@@ -434,8 +434,8 @@ def test_golive_status_tolerates_doctor_failure(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
     import fanops.health_model as hm
     monkeypatch.setattr(hm, "build_health_report", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("doctor broke")))
-    from fanops.studio import views
-    st = views.golive_status(cfg)                              # must not raise
+    from fanops.studio import views_golive as views_golive_mod
+    st = views_golive_mod.golive_status(cfg)                              # must not raise
     assert st.checks == [] and st.mode == "dryrun"
     assert st.half_live is True                                # never fail-open to calm LIVE (MOL-965 WP2-fix)
     assert "not confirmed LIVE" in st.half_live_hint
@@ -443,16 +443,16 @@ def test_golive_status_tolerates_doctor_failure(tmp_path, monkeypatch):
 def test_golive_status_never_exposes_key(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
     monkeypatch.setenv("POSTIZ_API_KEY", "TOPSECRET")
-    from fanops.studio import views
-    st = views.golive_status(cfg)
+    from fanops.studio import views_golive as views_golive_mod
+    st = views_golive_mod.golive_status(cfg)
     assert "TOPSECRET" not in repr(st) and st.key_set is True
 
 def test_golive_status_typo_backend_is_not_false_live(tmp_path, monkeypatch):
     # W4 / PRD metric: a typo'd FANOPS_POSTER resolves to dryrun, so the banner can't falsely show LIVE.
     cfg = _clean(monkeypatch, tmp_path)
     monkeypatch.setenv("FANOPS_POSTER", "positz")        # typo of "postiz"
-    from fanops.studio import views
-    st = views.golive_status(cfg)
+    from fanops.studio import views_golive as views_golive_mod
+    st = views_golive_mod.golive_status(cfg)
     assert st.is_live is False and st.mode == "dryrun"
 
 
@@ -756,19 +756,19 @@ def test_set_account_casting_dual_writes_both_directions(tmp_path, monkeypatch):
     assert cfg.account_casting is False                                       # flipped back off
 
 def test_golive_status_reflects_account_casting(tmp_path, monkeypatch):
-    from fanops.studio import views
+    from fanops.studio import views_golive as views_golive_mod
     cfg = _clean(monkeypatch, tmp_path)
-    assert views.golive_status(cfg).account_casting is True                   # default ON (per-account selection)
+    assert views_golive_mod.golive_status(cfg).account_casting is True                   # default ON (per-account selection)
     golive.set_account_casting(cfg, False)
-    assert views.golive_status(cfg).account_casting is False                  # mirrors the flag after a toggle
+    assert views_golive_mod.golive_status(cfg).account_casting is False                  # mirrors the flag after a toggle
 
 
 # ---- Phase 2: casting (clip length is the picked window; no Go-Live band control) ----
 
 def test_golive_status_carries_casting_levers(tmp_path, monkeypatch):
-    from fanops.studio import views
+    from fanops.studio import views_golive as views_golive_mod
     cfg = _clean(monkeypatch, tmp_path)
-    s = views.golive_status(cfg)
+    s = views_golive_mod.golive_status(cfg)
     assert s.account_casting is True
 
 def test_post_golive_clip_profile_route_gone(tmp_path, monkeypatch):
@@ -820,23 +820,23 @@ def test_set_persona_unknown_handle_clean_error(tmp_path, monkeypatch):
     assert r.ok is False and "no such account" in r.error.lower()
 
 def test_golive_demoted_includes_warming(tmp_path, monkeypatch):
-    from fanops.studio import views
+    from fanops.studio import views_golive as views_golive_mod
     cfg = _clean(monkeypatch, tmp_path)
     _seed_accounts(cfg, [{"handle": "@w", "account_id": "1", "platforms": ["instagram"], "status": "warming"}])
-    s = views.golive_status(cfg)
+    s = views_golive_mod.golive_status(cfg)
     assert all(x.handle != "w" for x in s.accounts)
     assert any(x.handle == "w" for x in s.demoted)
 
 
 def test_promote_account_planned_to_active_and_demoted_in_status(tmp_path, monkeypatch):
-    from fanops.studio import views
+    from fanops.studio import views_golive as views_golive_mod
     cfg = _clean(monkeypatch, tmp_path)
     _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "planned"}])
-    s = views.golive_status(cfg)
+    s = views_golive_mod.golive_status(cfg)
     assert all(x.handle != "a" for x in s.accounts)                          # demoted -> not active
     assert any(x.handle == "a" for x in s.demoted)                           # ...but listed as demoted
     assert golive.promote_account(cfg, "a").ok is True
-    s = views.golive_status(cfg)
+    s = views_golive_mod.golive_status(cfg)
     assert any(x.handle == "a" for x in s.accounts)                          # promoted -> active again
 
 def test_golive_panel_renders_persona_editor_and_promote(tmp_path, monkeypatch):
@@ -898,10 +898,10 @@ def test_golive_demoted_account_also_shows_persona_link(tmp_path, monkeypatch):
     assert "no-persona" in html                              # the bare account is flagged unlinked
 
 def test_golive_accounts_read_model_carries_persona_id(tmp_path, monkeypatch):
-    from fanops.studio import views
+    from fanops.studio import views_golive as views_golive_mod
     cfg = _clean(monkeypatch, tmp_path)
     _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active", "persona_id": "curator"}])
-    accts = views.golive_status(cfg).accounts
+    accts = views_golive_mod.golive_status(cfg).accounts
     assert accts[0].persona_id == "curator"              # additive default-None field populated from Account.persona_id
 
 def test_golive_off_renders_casting_toggle_control(tmp_path, monkeypatch):
@@ -938,9 +938,9 @@ def test_install_and_uninstall_daemon_action_darwin(tmp_path, monkeypatch):
     assert ru.ok and ru.detail["stopped"] is True
 
 def test_golive_status_carries_cli_and_daemon(tmp_path, monkeypatch):
-    from fanops.studio import views
+    from fanops.studio import views_golive as views_golive_mod
     cfg = _clean(monkeypatch, tmp_path)
-    st = views.golive_status(cfg)
+    st = views_golive_mod.golive_status(cfg)
     assert st.llm_cli_binary == "claude"
     assert st.daemon is None or isinstance(st.daemon, dict)        # dict on darwin, None off-darwin — never raises
 

@@ -42,7 +42,7 @@ def _seed_on_disk(cfg: Config) -> None:
         for i, (hook, lift) in enumerate(rows):
             _add_analyzed(led, f"{acct}{i}", acct, hook, lift)
     led.save()
-    from fanops.source_tags import source_tag_locks_path
+    from fanops.source_tags_sidecar import source_tag_locks_path
     p = source_tag_locks_path(cfg)
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(json.dumps({

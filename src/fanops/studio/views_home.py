@@ -18,7 +18,7 @@ from fanops.timeutil import parse_iso
 from fanops.studio.views_common import lineage_maps
 
 if TYPE_CHECKING:
-    from fanops.studio.views import GoLiveAccount
+    from fanops.studio.views_golive import GoLiveAccount
 
 
 @dataclass
@@ -44,7 +44,7 @@ class HomeBatch:                       # Face 2 fu: one batch row for the Home e
 
 
 def _post_live_today(p, now: datetime) -> bool:
-    from fanops.studio.views_results import _classify_channel
+    from fanops.studio.views_posted import _classify_channel
     if _classify_channel(p.public_url) != "live":
         return False
     t = p.published_at or p.scheduled_time
@@ -120,7 +120,7 @@ def metrics_stale_hint(cfg: Config) -> bool:
     if not cfg.is_live:
         return False
     with fail_open("studio.views_home.metrics_stale_hint"):
-        from fanops.studio.views_results import _classify_channel
+        from fanops.studio.views_posted import _classify_channel
         led = Ledger.load(cfg)
         live = [p for p in led.posts.values()
                 if p.state in (PostState.published, PostState.analyzed)
@@ -200,7 +200,8 @@ def home_status(cfg: Config) -> HomeStatus:
     headline counts + per-account post counts, all from ONE Ledger.load. A torn ledger raises
     ControlFileError (the Home route maps that to HTTP 200; this helper does not re-swallow)."""
     from fanops.studio import views as _views
-    accounts = _views.golive_accounts(cfg)                   # once-bound, already fail-open (no build_health_report on /)
+    from fanops.studio import views_golive
+    accounts = views_golive.golive_accounts(cfg)                   # once-bound, already fail-open (no build_health_report on /)
     mode = _views._publish_mode_label(cfg)                    # provider-aware (M3); 'dryrun' when not live
     try:
         from collections import Counter
@@ -211,12 +212,12 @@ def home_status(cfg: Config) -> HomeStatus:
         live_today = sum(1 for p in led.posts.values()
                          if p.state in (PostState.published, PostState.analyzed)
                          and _post_live_today(p, datetime.now(timezone.utc)))
-        from fanops.studio.views_results import _classify_channel
+        from fanops.studio.views_posted import _classify_channel
         live_trackable = sum(1 for p in led.posts.values()
                              if p.state in (PostState.published, PostState.analyzed)
                              and _classify_channel(getattr(p, "public_url", None)) == "live")
         failed = st[PostState.failed]
-        from fanops.studio.views_results import failure_rollup
+        from fanops.studio.views_posted import failure_rollup
         fb = failure_rollup(led)["buckets"]
         counts = {"sources": sum(1 for s in led.sources.values() if s.origin_kind == "native"),
                   "batches": len(getattr(led, "batches", {})),
@@ -286,8 +287,8 @@ _HOME_CAL_COLORS = ("#4a9e8e", "#c85a7a", "#5888dd", "#e6a23c", "#6c8ebf", "#d74
 
 def home_accounts_panel(cfg: Config) -> list[dict]:
     """Compact account tiles for Home: handle, platforms, persona, followers, posted total, awaiting badge."""
-    from fanops.studio import views as _views
-    accounts = _views.golive_accounts(cfg)
+    from fanops.studio import views_golive as views_golive_mod
+    accounts = views_golive_mod.golive_accounts(cfg)
     wc = account_work_counts(cfg)
     stats = load_account_stats(cfg)
     personas = None

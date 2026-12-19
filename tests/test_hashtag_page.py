@@ -10,6 +10,8 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Source
 from fanops import personas as core
+from fanops import persona_directives
+from fanops import persona_store
 from fanops import hashtags as hashtags_mod
 from fanops.hashtags import METRIC_FIELD, SIZE_FIELD, TREND_FIELD
 from fanops.studio import views_hashtags
@@ -46,7 +48,7 @@ def test_ban_routes_and_studio_module_are_gone(tmp_path):
 
 def test_page_get_is_network_inert(tmp_path, monkeypatch):
     cfg = Config(root=tmp_path)
-    core.add_persona(cfg, name="Blogger", niche=["hiphop"])               # so section 1 has a row
+    persona_store.add_persona(cfg, name="Blogger", niche=["hiphop"])               # so section 1 has a row
     # Any Graph call would go through requests.get — make it a hard failure if the GET touches the network.
     import requests
     def _boom(*a, **k):
@@ -113,7 +115,7 @@ def test_lock_rows_ready_missing_and_in_progress(tmp_path):
     led.add_source(Source(id="src_wait", source_path=str(tmp_path / "c.mp4"), title="wait vid"))
     led.add_source(Source(id="src_gone", source_path=str(tmp_path / "d.mp4"), title="gone vid"))
     led.save()
-    from fanops.source_tags import source_tag_locks_path
+    from fanops.source_tags_sidecar import source_tag_locks_path
     p = source_tag_locks_path(cfg)
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(json.dumps({
@@ -142,7 +144,7 @@ def test_lock_row_shows_all_twelve(tmp_path):
     led.add_source(Source(id="src_full", source_path=str(tmp_path / "a.mp4"), title="full lock"))
     led.save()
     lock = [f"#t{i:02d}" for i in range(12)]
-    from fanops.source_tags import source_tag_locks_path
+    from fanops.source_tags_sidecar import source_tag_locks_path
     p = source_tag_locks_path(cfg)
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(json.dumps({
@@ -159,7 +161,7 @@ def test_lock_row_shows_all_twelve(tmp_path):
 def test_persona_facts_lead_tags_are_empty(tmp_path):
     """Caption hashtags are each post's tag_line three — persona_facts must not present corpus leads as the menu."""
     cfg = Config(root=tmp_path)
-    pid = core.add_persona(cfg, name="Hip", voice="va", niche=["hiphop"], id="pa")
+    pid = persona_store.add_persona(cfg, name="Hip", voice="va", niche=["hiphop"], id="pa")
     now = datetime.now(timezone.utc).isoformat()
     cfg.hashtags_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.hashtags_path.write_text(json.dumps({
@@ -169,7 +171,7 @@ def test_persona_facts_lead_tags_are_empty(tmp_path):
         "#globalwinner": {"graph_id": "3", METRIC_FIELD: 9999.0, "measured_at": now},
     }))
     per = core.Personas.load(cfg).get(pid)
-    facts = core.persona_facts(cfg, per)
+    facts = persona_directives.persona_facts(cfg, per)
     assert facts["lead_tags"] == []
     html = _client(cfg).get("/personas").data.decode()
     assert "Lead:" not in html

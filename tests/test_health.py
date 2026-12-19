@@ -7,7 +7,7 @@ import subprocess
 import types
 from pathlib import Path
 from fanops.config import Config
-from fanops import health
+from fanops import health, health_probes
 
 
 def _docker_on_path(tmp_path, monkeypatch, *, rc=0):
@@ -95,7 +95,7 @@ def test_docker_health_missing_cli(tmp_path, monkeypatch):
     assert health._docker_health().ok is False
 
 
-# MOL-61 — postiz_health now speaks the deeper API-health probe (postiz_health_probe,
+# MOL-61 — postiz_dep_health speaks the deeper API-health probe (postiz_health_probe,
 # GET /integrations), so a nginx-only-alive-but-Node-crash-looping 502 is caught as DEGRADED
 # (not-ok) instead of the old "any HTTP answer == reachable" blind spot. We mock the shared
 # probe by mocking the requests.get inside fanops.post.postiz (its network layer).
@@ -113,14 +113,14 @@ def _mock_probe(monkeypatch, *, status=None, refused=False):
 def test_postiz_health_ok_when_backend_healthy(tmp_path, monkeypatch):
     cfg = _cfg(tmp_path, monkeypatch, POSTIZ_URL="http://localhost:4007/api")
     _mock_probe(monkeypatch, status=200)                 # backend answers 200 on /integrations
-    h = health.postiz_health(cfg)
+    h = health_probes.postiz_dep_health(cfg)
     assert h.ok is True and h.detail == "reachable"
 
 
 def test_postiz_health_degraded_on_502(tmp_path, monkeypatch):
     cfg = _cfg(tmp_path, monkeypatch, POSTIZ_URL="http://localhost:4007/api")
     _mock_probe(monkeypatch, status=502)                 # nginx alive, Node backend 502s
-    h = health.postiz_health(cfg)
+    h = health_probes.postiz_dep_health(cfg)
     assert h.ok is False                                 # DEGRADED -> not-ok so dep-alert fires
     assert "502" in h.detail and "stalled" in h.detail.lower()
 
@@ -128,14 +128,14 @@ def test_postiz_health_degraded_on_502(tmp_path, monkeypatch):
 def test_postiz_health_degraded_on_401(tmp_path, monkeypatch):
     cfg = _cfg(tmp_path, monkeypatch, POSTIZ_URL="http://localhost:4007/api")
     _mock_probe(monkeypatch, status=401)                 # backend answers but rejects the key
-    h = health.postiz_health(cfg)
+    h = health_probes.postiz_dep_health(cfg)
     assert h.ok is False and "401" in h.detail           # HTTP answer, API unhealthy -> degraded
 
 
 def test_postiz_health_unreachable_on_refused(tmp_path, monkeypatch):
     cfg = _cfg(tmp_path, monkeypatch, POSTIZ_URL="http://localhost:4007/api")
     _mock_probe(monkeypatch, refused=True)               # connection refused / network down
-    h = health.postiz_health(cfg)
+    h = health_probes.postiz_dep_health(cfg)
     assert h.ok is False and h.detail == "unreachable"   # no HTTP answer -> unreachable (existing path)
 
 
@@ -161,7 +161,7 @@ def test_postiz_and_docker_skipped_when_creds_but_not_routed(tmp_path, monkeypat
 
 def test_postiz_health_not_configured(tmp_path, monkeypatch):
     cfg = _cfg(tmp_path, monkeypatch)                    # no POSTIZ_URL / key
-    h = health.postiz_health(cfg)
+    h = health_probes.postiz_dep_health(cfg)
     assert h.ok is True and h.detail == "skipped (not configured)"
 
 

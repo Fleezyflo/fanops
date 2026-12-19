@@ -15,7 +15,8 @@ from enum import Enum
 from pathlib import Path
 
 from fanops.config import Config
-from fanops.health_model import DepHealth, dep_health_list, postiz_dep_health
+from fanops.health_probes import dep_health_list
+from fanops.health_types import DepHealth
 
 _log = logging.getLogger("fanops.health")
 
@@ -56,12 +57,8 @@ def system_health(cfg: Config) -> list[DepHealth]:
     """Thin view: runtime dependency rows from the unified health model."""
     return dep_health_list(cfg)
 
-def postiz_health(cfg: Config) -> DepHealth:
-    """Thin alias — same unified probe as doctor (health_model.postiz_dep_health)."""
-    return postiz_dep_health(cfg)
-
 def zernio_health(cfg: Config) -> DepHealth:
-    from fanops.health_model import zernio_dep_health
+    from fanops.health_probes import zernio_dep_health
     return zernio_dep_health(cfg)
 
 def _postiz_compose_dir(cfg: Config) -> Path | None:
@@ -78,7 +75,7 @@ def refresh_runtime_snapshots(cfg: Config) -> None:
 
 def refresh_dep_snapshot(cfg: Config) -> list:
     """Exactly one Postiz network call when configured (dep_health_list postiz_probe= seam)."""
-    from fanops.health_model import dep_health_list
+    from fanops.health_probes import dep_health_list
     from fanops.post.postiz import postiz_health_probe
     from fanops.controlio import write_json_atomic
     from fanops.timeutil import iso_z
@@ -99,12 +96,13 @@ def refresh_dep_snapshot(cfg: Config) -> list:
 
 def refresh_daemon_strip_snapshot(cfg: Config) -> dict:
     from fanops import daemon
+    from fanops import daemon_siblings
     from fanops.controlio import write_json_atomic
     from fanops.timeutil import iso_z
     from datetime import datetime, timezone
     interval = daemon.installed_interval(cfg) or 600
     rep = daemon.status(cfg, interval=interval)
-    siblings = daemon.sibling_agents_status()
+    siblings = daemon_siblings.sibling_agents_status()
     blob = {**rep, "siblings": siblings, "interval": interval,
             "checked_at": iso_z(datetime.now(timezone.utc))}
     write_json_atomic(cfg.daemon_strip_path, blob)

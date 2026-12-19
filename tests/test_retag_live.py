@@ -9,7 +9,7 @@ from fanops.ig_safari_shell import FeedbackRequired
 from fanops.ig_web_scrape import media_pk_from_url
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Fmt, Moment, Platform, Post, PostState, Source
-from fanops.studio import actions
+from fanops.studio import actions_crosspost
 from tag_line_fakes import TAGS, line, qualify
 
 _CODES = {"p1": "BAAAAAAAAAA", "p2": "CAAAAAAAAAA"}
@@ -55,13 +55,13 @@ def test_retags_each_instagram_post_in_place_and_a_rerun_skips_it(tmp_path):
     cfg = Config(root=tmp_path)
     _seed(cfg)
     s = _Session()
-    r = actions.retag_live_posts(cfg, "a0", open_session=lambda c, user: s)
+    r = actions_crosspost.retag_live_posts(cfg, "a0", open_session=lambda c, user: s)
     assert r.ok and r.detail["edited"] == ["p1", "p2"] and r.detail["stopped"] is None
     assert s.edits == [(media_pk_from_url(f"https://www.instagram.com/reel/{c}/"), line()) for c in _CODES.values()]
     led = Ledger.load(cfg)
     assert [led.posts[p].sent_content for p in _CODES] == [line(), line()]
     assert all(led.posts[p].state is PostState.published for p in _CODES)
-    again = actions.retag_live_posts(cfg, "a0", open_session=lambda c, user: s)
+    again = actions_crosspost.retag_live_posts(cfg, "a0", open_session=lambda c, user: s)
     assert again.ok and again.detail["already_retagged"] == 2 and again.detail["edited"] == [] and len(s.edits) == 2
 
 
@@ -69,7 +69,7 @@ def test_a_held_post_is_never_touched(tmp_path):
     cfg = Config(root=tmp_path)
     _seed(cfg, tags=TAGS[:2])                                             # two qualifying tags: held
     s = _Session()
-    r = actions.retag_live_posts(cfg, "a0", open_session=lambda c, user: s)
+    r = actions_crosspost.retag_live_posts(cfg, "a0", open_session=lambda c, user: s)
     assert r.ok and r.detail["to_retag"] == 0 and r.detail["edited"] == [] and s.edits == []
     assert sum(r.detail["held"].values()) == 2 and all(k.startswith("tags_incomplete: 2/3") for k in r.detail["held"])
     assert all(p.sent_content is None for p in Ledger.load(cfg).posts.values())
@@ -87,19 +87,19 @@ def test_a_live_clip_without_its_hook_is_still_retagged(tmp_path):
     led = Ledger.load(cfg)
     assert send_hold(cfg, led, led.posts["p1"]).startswith("hook_unburned")
     s = _Session()
-    r = actions.retag_live_posts(cfg, "a0", open_session=lambda c, user: s)
+    r = actions_crosspost.retag_live_posts(cfg, "a0", open_session=lambda c, user: s)
     assert r.ok and r.detail["edited"] == ["p1", "p2"] and r.detail["held"] == {}
 
 
 def test_the_first_session_error_stops_the_run(tmp_path):
     cfg = Config(root=tmp_path)
     _seed(cfg)
-    r = actions.retag_live_posts(cfg, "a0", open_session=lambda c, user: _Session(fail_at=1))
+    r = actions_crosspost.retag_live_posts(cfg, "a0", open_session=lambda c, user: _Session(fail_at=1))
     assert r.ok and r.detail["edited"] == ["p1"] and r.detail["stopped"]["post_id"] == "p2"
     assert r.detail["stopped"]["error"].startswith("FeedbackRequired")
     led = Ledger.load(cfg)
     assert led.posts["p1"].sent_content == line() and led.posts["p2"].sent_content is None
-    stuck = actions.retag_live_posts(cfg, "a0", open_session=lambda c, user: _Session(fail_at=0))
+    stuck = actions_crosspost.retag_live_posts(cfg, "a0", open_session=lambda c, user: _Session(fail_at=0))
     assert not stuck.ok and "stopped before any edit" in stuck.error
 
 
@@ -110,16 +110,16 @@ def test_dry_run_and_limit_edit_nothing(tmp_path):
     def no_session(c, user):
         raise AssertionError("a dry run opens no session")
 
-    r = actions.retag_live_posts(cfg, "a0", dry_run=True, limit=1, open_session=no_session)
+    r = actions_crosspost.retag_live_posts(cfg, "a0", dry_run=True, limit=1, open_session=no_session)
     assert r.ok and r.detail["to_retag"] == 2 and r.detail["would_retag"] == [{"post_id": "p1", "tags": list(TAGS)}]
     assert all(p.sent_content is None for p in Ledger.load(cfg).posts.values())
-    assert not actions.retag_live_posts(cfg, "a0", limit=0).ok
+    assert not actions_crosspost.retag_live_posts(cfg, "a0", limit=0).ok
 
 
 def test_tiktok_decides_only(tmp_path):
     cfg = Config(root=tmp_path)
     _seed(cfg, Platform.tiktok)
-    dry = actions.retag_live_posts(cfg, "a0", dry_run=True)
+    dry = actions_crosspost.retag_live_posts(cfg, "a0", dry_run=True)
     assert dry.ok and [w["tags"] for w in dry.detail["would_retag"]] == [list(TAGS), list(TAGS)]
-    live = actions.retag_live_posts(cfg, "a0", open_session=lambda c, user: _Session())
+    live = actions_crosspost.retag_live_posts(cfg, "a0", open_session=lambda c, user: _Session())
     assert not live.ok and "no in-place caption edit on tiktok" in live.error

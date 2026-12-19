@@ -13,7 +13,6 @@ Never dump_settings. Never 9222/9223. Never system Chrome.
 from __future__ import annotations
 
 import re
-import time  # noqa: F401 — tests monkeypatch time.sleep via ig_web_scrape facade
 from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import quote, urlencode
@@ -21,26 +20,7 @@ from urllib.parse import quote, urlencode
 from fanops.config import Config
 from fanops.hashtags import _norm
 from fanops.ig_hashtag_scrape import ScrapeUnavailable, scrape_users
-from fanops.ig_safari_shell import (
-    ChallengeRequired,
-    FeedbackRequired,
-    LoginRequired,
-    PleaseWaitFewMinutes,
-    RateLimitError,
-    SentryBlock,
-    WebThrottled,
-    _LAST_REQUEST_MONO,  # noqa: F401 — tests patch/clear via ig_web_scrape
-    pace_live_safari,
-    safari_fetch,
-    safari_logged_in,
-    safari_profile_auth,
-    safari_xhr,
-)
-
-# Back-compat aliases — existing callers and tests use the underscore names.
-_safari_xhr = safari_xhr
-_safari_fetch = safari_fetch
-_pace_live_safari = pace_live_safari
+from fanops.ig_safari_shell import safari_fetch, safari_logged_in
 
 _CODE_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
 _POST_LINK = re.compile(r"instagram\.com/(?:reels?|p|tv)/([A-Za-z0-9_-]+)")
@@ -125,7 +105,7 @@ class IgWebSession:
         if self._fetch is not None:
             payload = self._fetch(method, url, body)
         else:
-            payload = _safari_fetch(
+            payload = safari_fetch(
                 method, url, body, user=self._fanops_scrape_user, cfg=self._cfg,
             )
         if not isinstance(payload, dict):
@@ -220,21 +200,8 @@ def open_web_session(cfg: Config, user: str | None = None, *, fetch=None) -> IgW
 
 def _lock_web_users(cfg: Config, now) -> list[str]:
     """LRU scrape users with day-budget room. Lock peer selection: no instagrapi envelope json required."""
-    from fanops.fanops_hashtags import _healthy_scrape_users
+    from fanops.hashtag_scrape_policy import _healthy_scrape_users
     return _healthy_scrape_users(cfg, now, require_budget_room=True, require_session=False)
 
 
-__all__ = [
-    "ChallengeRequired",
-    "FeedbackRequired",
-    "IgWebSession",
-    "LoginRequired",
-    "PleaseWaitFewMinutes",
-    "RateLimitError",
-    "SentryBlock",
-    "WebThrottled",
-    "_LAST_REQUEST_MONO",
-    "open_web_session",
-    "safari_logged_in",
-    "safari_profile_auth",
-]
+__all__ = ['IgWebSession', 'open_web_session']

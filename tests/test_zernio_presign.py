@@ -29,7 +29,8 @@ from fanops.errors import ZernioAuthError
 from fanops.ledger import Ledger
 from fanops.models import Post, Clip, PostState, ClipState, Platform
 from fanops.post import get_media_uploader
-from fanops.post.run import _publish_one, _is_transient_publish_error
+from fanops.post.run import _publish_one
+from fanops.post.publish_errors import _is_transient_publish_error
 from fanops.post.zernio import zernio_upload_media, build_zernio_payload, _evidence
 
 _ACC = "acc_tiktok_1"
@@ -132,7 +133,7 @@ def _leak_probe(tmp_path, monkeypatch, mocker, caplog, exc_cls):
     cfg = _live_cfg(tmp_path, monkeypatch); _accounts(tmp_path); f = _queued(cfg)
     _mock_presign(mocker); _mock_put(mocker, exc=_transport_exc(exc_cls))
     with pytest.raises(_rq.exceptions.RequestException) as ei:
-        zernio_upload_media(cfg, f, account_id="z1")
+        zernio_upload_media(cfg, f)
     raised = ei.value
     with caplog.at_level(logging.DEBUG):
         _publish_one(cfg, "p1", "zernio")
@@ -148,7 +149,7 @@ def test_presign_then_put_returns_public_url(tmp_path, monkeypatch, mocker):
     # 1 — the whole contract in one pass: presign once, PUT to the url IT returned, return ITS publicUrl.
     cfg = _cfg(tmp_path, monkeypatch); f = _mp4(tmp_path)
     p = _mock_presign(mocker); u = _mock_put(mocker)
-    assert zernio_upload_media(cfg, f, account_id=_ACC) == _PUBLIC_URL
+    assert zernio_upload_media(cfg, f) == _PUBLIC_URL
     assert p.call_count == 1
     assert u.call_count == 1
     assert u.call_args_list[0].args[0] == _UPLOAD_URL     # PUT goes where presign said, not to a hardcoded path
@@ -159,7 +160,7 @@ def test_presign_url_is_base_plus_media_presign(tmp_path, monkeypatch, mocker):
     # shorthand must NOT be appended literally (report 09 §3.2).
     cfg = _cfg(tmp_path, monkeypatch); f = _mp4(tmp_path)
     p = _mock_presign(mocker); _mock_put(mocker)
-    zernio_upload_media(cfg, f, account_id=_ACC)
+    zernio_upload_media(cfg, f)
     assert p.call_args_list[0].args[0] == "https://zernio.com/api/v1/media/presign"
 
 
@@ -167,7 +168,7 @@ def test_public_url_flows_into_media_items(tmp_path, monkeypatch, mocker):
     # 3 — the returned publicUrl is what the post payload references.
     cfg = _cfg(tmp_path, monkeypatch); f = _mp4(tmp_path)
     _mock_presign(mocker); _mock_put(mocker)
-    url = zernio_upload_media(cfg, f, account_id=_ACC)
+    url = zernio_upload_media(cfg, f)
     payload = build_zernio_payload(account_id=_ACC, platform="tiktok", content="fire",
                                    media_urls=[url], scheduled_time=None)
     assert payload["mediaItems"] == [{"type": "video", "url": _PUBLIC_URL}]
@@ -178,7 +179,7 @@ def test_account_id_not_sent_to_presign(tmp_path, monkeypatch, mocker):
     # presign field, and sending an undocumented key invites a 400.
     cfg = _cfg(tmp_path, monkeypatch); f = _mp4(tmp_path)
     p = _mock_presign(mocker); _mock_put(mocker)
-    zernio_upload_media(cfg, f, account_id=_ACC)
+    zernio_upload_media(cfg, f)
     assert "accountId" not in p.call_args_list[0].kwargs["json"]
 
 
@@ -194,7 +195,7 @@ def test_size_sent_and_is_post_shrink_bytes(tmp_path, monkeypatch, mocker):
         return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
     mocker.patch("fanops.post.compress.subprocess.run", side_effect=_ffmpeg)
     p = _mock_presign(mocker); _mock_put(mocker)
-    zernio_upload_media(cfg, big, account_id=_ACC)
+    zernio_upload_media(cfg, big)
     sent = p.call_args_list[0].kwargs["json"]
     assert isinstance(sent["size"], int)
     assert sent["size"] == 900
@@ -207,7 +208,7 @@ def test_content_type_is_enum_member(tmp_path, monkeypatch, mocker):
     # 6 — contentType is a presign enum; video/mp4 is a member.
     cfg = _cfg(tmp_path, monkeypatch); f = _mp4(tmp_path)
     p = _mock_presign(mocker); _mock_put(mocker)
-    zernio_upload_media(cfg, f, account_id=_ACC)
+    zernio_upload_media(cfg, f)
     assert p.call_args_list[0].kwargs["json"]["contentType"] == "video/mp4"
 
 
@@ -218,7 +219,7 @@ def test_put_carries_no_authorization_header(tmp_path, monkeypatch, mocker):
     # the operator's Zernio credential to third-party storage.
     cfg = _cfg(tmp_path, monkeypatch); f = _mp4(tmp_path)
     _mock_presign(mocker); u = _mock_put(mocker)
-    zernio_upload_media(cfg, f, account_id=_ACC)
+    zernio_upload_media(cfg, f)
     hdrs = u.call_args_list[0].kwargs["headers"]
     assert not any(k.lower() == "authorization" for k in hdrs)
     assert "sk_test" not in json.dumps(hdrs)
@@ -228,7 +229,7 @@ def test_put_content_type_matches_presign(tmp_path, monkeypatch, mocker):
     # 8 — a signature is computed over the declared Content-Type; a mismatch fails the signature.
     cfg = _cfg(tmp_path, monkeypatch); f = _mp4(tmp_path)
     p = _mock_presign(mocker); u = _mock_put(mocker)
-    zernio_upload_media(cfg, f, account_id=_ACC)
+    zernio_upload_media(cfg, f)
     assert u.call_args_list[0].kwargs["headers"]["Content-Type"] == p.call_args_list[0].kwargs["json"]["contentType"]
 
 
@@ -237,7 +238,7 @@ def test_put_body_is_raw_bytes_not_multipart(tmp_path, monkeypatch, mocker):
     # if it were the video.
     cfg = _cfg(tmp_path, monkeypatch); f = _mp4(tmp_path)
     _mock_presign(mocker); u = _mock_put(mocker)
-    zernio_upload_media(cfg, f, account_id=_ACC)
+    zernio_upload_media(cfg, f)
     kw = u.call_args_list[0].kwargs
     assert "files" not in kw
     assert hasattr(kw["data"], "read")                   # a file object streamed as the body
@@ -248,7 +249,7 @@ def test_put_method_is_put_not_post(tmp_path, monkeypatch, mocker):
     # dead contract POSTed to /media/upload. Nothing may POST to any /media/upload* path again.
     cfg = _cfg(tmp_path, monkeypatch); f = _mp4(tmp_path)
     p = _mock_presign(mocker); u = _mock_put(mocker)
-    zernio_upload_media(cfg, f, account_id=_ACC)
+    zernio_upload_media(cfg, f)
     assert u.call_count == 1
     assert not any("/media/upload" in url for url in _urls(p))
     assert not any("/media/upload-token" in url for url in _urls(p))
@@ -263,7 +264,7 @@ def test_signed_url_signature_never_in_response_error(tmp_path, monkeypatch, moc
     _mock_presign(mocker)
     _mock_put(mocker, _R(403, {}, text=f"<Error><Message>signature mismatch for {_UPLOAD_URL}</Message></Error>"))
     with pytest.raises(RuntimeError) as ei:
-        zernio_upload_media(cfg, f, account_id=_ACC)
+        zernio_upload_media(cfg, f)
     msg = str(ei.value)
     assert _SIG not in msg and _TOK not in msg
     assert "<redacted>" in msg
@@ -287,7 +288,7 @@ def test_api_key_never_in_error_evidence(tmp_path, monkeypatch, mocker):
     cfg = _cfg(tmp_path, monkeypatch); f = _mp4(tmp_path)
     _mock_presign(mocker, _R(500, {}, text="upstream rejected Authorization: Bearer sk_test"))
     with pytest.raises(RuntimeError) as ei:
-        zernio_upload_media(cfg, f, account_id=_ACC)
+        zernio_upload_media(cfg, f)
     assert "sk_test" not in str(ei.value)
     assert "***" in str(ei.value)
 
@@ -334,7 +335,7 @@ def test_put_transport_error_message_is_class_and_stage_only(tmp_path, monkeypat
     cfg = _cfg(tmp_path, monkeypatch); f = _mp4(tmp_path)
     _mock_presign(mocker); _mock_put(mocker, exc=_transport_exc(_rq.exceptions.ConnectTimeout))
     with pytest.raises(_rq.exceptions.RequestException) as ei:
-        zernio_upload_media(cfg, f, account_id=_ACC)
+        zernio_upload_media(cfg, f)
     raised = ei.value
     assert str(raised) == "Zernio signed upload transport failed (ConnectTimeout)"
     assert raised.request is None and raised.response is None
@@ -358,7 +359,7 @@ def test_put_connection_error_remains_transient(tmp_path, monkeypatch, mocker):
     cfg = _cfg(tmp_path, monkeypatch); f = _mp4(tmp_path)
     _mock_presign(mocker); _mock_put(mocker, exc=_transport_exc(_rq.exceptions.ConnectionError))
     with pytest.raises(_rq.exceptions.RequestException) as ei:
-        zernio_upload_media(cfg, f, account_id=_ACC)
+        zernio_upload_media(cfg, f)
     assert isinstance(ei.value, _rq.exceptions.ConnectionError)
     assert _is_transient_publish_error(ei.value) is True
 
@@ -382,7 +383,7 @@ def test_405_on_presign_surfaces_allow_header(tmp_path, monkeypatch, mocker):
     cfg = _cfg(tmp_path, monkeypatch); f = _mp4(tmp_path)
     _mock_presign(mocker, _R(405, {}, text="Method Not Allowed", headers={"Allow": "POST"}))
     with pytest.raises(RuntimeError) as ei:
-        zernio_upload_media(cfg, f, account_id=_ACC)
+        zernio_upload_media(cfg, f)
     assert "Allow=" in str(ei.value) and "405" in str(ei.value)
 
 
@@ -406,7 +407,7 @@ def test_401_on_presign_is_typed_auth_error_body_withheld(tmp_path, monkeypatch,
     _mock_presign(mocker, _R(401, {}, text="unauthorized SENTINEL-BODY"))
     put = _mock_put(mocker)
     with pytest.raises(ZernioAuthError) as ei:
-        zernio_upload_media(cfg, f, account_id=_ACC)
+        zernio_upload_media(cfg, f)
     assert "SENTINEL-BODY" not in str(ei.value)
     put.assert_not_called()
 
@@ -417,7 +418,7 @@ def test_401_on_put_is_not_an_auth_error(tmp_path, monkeypatch, mocker):
     cfg = _cfg(tmp_path, monkeypatch); f = _mp4(tmp_path)
     _mock_presign(mocker); _mock_put(mocker, _R(401, {}, text="expired signature"))
     with pytest.raises(RuntimeError) as ei:
-        zernio_upload_media(cfg, f, account_id=_ACC)
+        zernio_upload_media(cfg, f)
     assert not isinstance(ei.value, ZernioAuthError)
     assert "401" in str(ei.value)
 
@@ -429,7 +430,7 @@ def test_413_on_put_fails_cleanly_with_evidence(tmp_path, monkeypatch, mocker):
     cfg = _cfg(tmp_path, monkeypatch); f = _mp4(tmp_path)
     _mock_presign(mocker); _mock_put(mocker, _R(413, {}, text="Payload Too Large"))
     with pytest.raises(RuntimeError) as ei:
-        zernio_upload_media(cfg, f, account_id=_ACC)
+        zernio_upload_media(cfg, f)
     assert "413" in str(ei.value) and "Payload Too Large" in str(ei.value)
 
 
@@ -439,7 +440,7 @@ def test_429_on_presign_surfaces_and_never_succeeds(tmp_path, monkeypatch, mocke
     _mock_presign(mocker, _R(429, {}, text="rate limited"))
     put = _mock_put(mocker)
     with pytest.raises(RuntimeError) as ei:
-        zernio_upload_media(cfg, f, account_id=_ACC)
+        zernio_upload_media(cfg, f)
     assert "429" in str(ei.value)
     put.assert_not_called()
 
@@ -482,7 +483,7 @@ def test_presign_2xx_but_no_upload_url(tmp_path, monkeypatch, mocker):
     _mock_presign(mocker, _R(200, {"publicUrl": _PUBLIC_URL}))
     put = _mock_put(mocker)
     with pytest.raises(RuntimeError, match="uploadUrl"):
-        zernio_upload_media(cfg, f, account_id=_ACC)
+        zernio_upload_media(cfg, f)
     put.assert_not_called()
 
 
@@ -492,7 +493,7 @@ def test_presign_2xx_but_no_public_url(tmp_path, monkeypatch, mocker):
     _mock_presign(mocker, _R(200, {"uploadUrl": _UPLOAD_URL}))
     put = _mock_put(mocker)
     with pytest.raises(RuntimeError, match="publicUrl"):
-        zernio_upload_media(cfg, f, account_id=_ACC)
+        zernio_upload_media(cfg, f)
     put.assert_not_called()
 
 
@@ -502,7 +503,7 @@ def test_presign_2xx_non_json(tmp_path, monkeypatch, mocker):
     _mock_presign(mocker, _R(200, ValueError("Expecting value: line 1 column 1"), text="<html>hi</html>"))
     _mock_put(mocker)
     with pytest.raises(RuntimeError, match="presign 2xx"):
-        zernio_upload_media(cfg, f, account_id=_ACC)
+        zernio_upload_media(cfg, f)
 
 
 def test_presign_2xx_empty_body(tmp_path, monkeypatch, mocker):
@@ -511,7 +512,7 @@ def test_presign_2xx_empty_body(tmp_path, monkeypatch, mocker):
     _mock_presign(mocker, _R(200, {}))
     _mock_put(mocker)
     with pytest.raises(RuntimeError, match="presign 2xx"):
-        zernio_upload_media(cfg, f, account_id=_ACC)
+        zernio_upload_media(cfg, f)
 
 
 def test_put_2xx_body_ignored(tmp_path, monkeypatch, mocker):
@@ -519,7 +520,7 @@ def test_put_2xx_body_ignored(tmp_path, monkeypatch, mocker):
     # the legacy contract did) is exactly the coupling that broke.
     cfg = _cfg(tmp_path, monkeypatch); f = _mp4(tmp_path)
     _mock_presign(mocker); _mock_put(mocker, _R(200, ValueError("no json"), text=""))
-    assert zernio_upload_media(cfg, f, account_id=_ACC) == _PUBLIC_URL
+    assert zernio_upload_media(cfg, f) == _PUBLIC_URL
 
 
 # ---------------------------------------------------------------- §9.7 Transport — presign side (35-37)
@@ -532,7 +533,7 @@ def test_presign_transport_error_is_bounded_and_redacted(tmp_path, monkeypatch, 
                                          "exceeded with url: /api/v1/media/presign (key sk_test) " + "Z" * 5000)
     _mock_presign(mocker, exc=exc)
     with pytest.raises(_rq.exceptions.RequestException) as ei:
-        zernio_upload_media(cfg, f, account_id=_ACC)
+        zernio_upload_media(cfg, f)
     msg = str(ei.value)
     assert "sk_test" not in msg
     assert "media/presign" in msg                        # the presign url MAY appear — it is not a secret
@@ -544,7 +545,7 @@ def test_presign_transport_error_preserves_class(tmp_path, monkeypatch, mocker):
     cfg = _cfg(tmp_path, monkeypatch); f = _mp4(tmp_path)
     _mock_presign(mocker, exc=_rq.exceptions.ConnectionError("dropped"))
     with pytest.raises(_rq.exceptions.RequestException) as ei:
-        zernio_upload_media(cfg, f, account_id=_ACC)
+        zernio_upload_media(cfg, f)
     assert isinstance(ei.value, _rq.exceptions.ConnectionError)
     assert _is_transient_publish_error(ei.value) is True
 
@@ -652,6 +653,6 @@ def test_zernio_upload_rejects_oversize_before_network(tmp_path, monkeypatch, mo
     post = mocker.patch("fanops.post.zernio.requests.post")
     put = mocker.patch("fanops.post.zernio.requests.put")
     with pytest.raises(RuntimeError, match="oversize"):
-        zernio_upload_media(cfg, f, account_id=_ACC)
+        zernio_upload_media(cfg, f)
     post.assert_not_called()
     put.assert_not_called()

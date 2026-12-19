@@ -14,6 +14,7 @@ from flask import request
 
 from fanops.config import Config
 from fanops.studio import views
+from fanops.studio import views_review
 from fanops.timeutil import local_input_to_utc_z
 
 
@@ -136,7 +137,7 @@ def _state_arg():
     # Phase 4: the per-state filter from ?state=. VALIDATED against the legal set (views._STATE_TO_BUCKET) —
     # an unknown word maps to None (the unfiltered view), so a hand-typed URL never 500s. Blank/absent -> None.
     v = (request.args.get("state") or "").strip().lower()
-    return v if v in views._STATE_TO_BUCKET else None
+    return v if v in views_review._STATE_TO_BUCKET else None
 
 
 def _focus_arg() -> bool:

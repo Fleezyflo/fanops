@@ -6,7 +6,7 @@ from fanops.ledger import Ledger
 from fanops.pipeline import advance
 from fanops.agentstep import request_path, response_path, latest_request_id, gate_keys_for
 from fanops.models import MomentDecision, MomentHookDecision, CaptionSet, PostState
-from fanops.transcribe import real_transcript_signal
+from fanops.speech_trust import real_transcript_signal
 
 pytestmark = [pytest.mark.integration, pytest.mark.asr]
 

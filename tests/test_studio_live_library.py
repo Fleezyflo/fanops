@@ -8,7 +8,7 @@ pytest.importorskip("flask")
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import ImportedMedia, Post, Platform, PostState, Clip, ClipState, LIFT_SCORE
-from fanops.studio import views
+from fanops.studio import views_live
 
 
 def _client(cfg):
@@ -29,7 +29,7 @@ def test_live_library_lists_imported_media(tmp_path):
         ImportedMedia(media_id="M1", permalink="https://ig/reel/A/", product_type="REELS",
                       account="ig-777", metrics={"reach": 1200, LIFT_SCORE: 0.4}),
         ImportedMedia(media_id="M2", permalink="https://ig/p/B/", product_type="FEED", account="ig-777")])
-    rows = views.live_library(Ledger.load(cfg), cfg)
+    rows = views_live.live_library(Ledger.load(cfg), cfg)
     ids = {r.media_id for r in rows}
     assert ids == {"M1", "M2"}
     m1 = [r for r in rows if r.media_id == "M1"][0]
@@ -40,7 +40,7 @@ def test_live_library_lists_imported_media(tmp_path):
 def test_live_library_metrics_absent_render_none(tmp_path):
     cfg = Config(root=tmp_path)
     _seed_imported(cfg, [ImportedMedia(media_id="M2", permalink="https://ig/p/B/", product_type="FEED")])
-    rows = views.live_library(Ledger.load(cfg), cfg)
+    rows = views_live.live_library(Ledger.load(cfg), cfg)
     m2 = rows[0]
     assert m2.reach is None and m2.lift_score is None       # a not-yet-insighted row: metrics absent -> None -> "—"
 
@@ -55,7 +55,7 @@ def test_live_library_excludes_authored_posts(tmp_path):
                           platform=Platform.instagram, caption="mine", state=PostState.published,
                           public_url="https://ig/reel/mine/"))
         led.add_imported_media(ImportedMedia(media_id="M1", permalink="https://ig/reel/A/", product_type="REELS"))
-    rows = views.live_library(Ledger.load(cfg), cfg)
+    rows = views_live.live_library(Ledger.load(cfg), cfg)
     assert {r.media_id for r in rows} == {"M1"}             # the authored post p1 is not here
 
 
@@ -64,14 +64,14 @@ def test_live_library_scope_label_is_credentialed_handle(tmp_path, monkeypatch):
     monkeypatch.setenv("META_IG_USER_ID", "ig-credentialed-99")
     cfg = Config(root=tmp_path)
     _seed_imported(cfg, [ImportedMedia(media_id="M1", permalink="https://ig/reel/A/", product_type="REELS")])
-    label = views.live_library_scope(cfg)
+    label = views_live.live_library_scope(cfg)
     assert "ig-credentialed-99" in label
 
 
 def test_live_library_scope_label_no_creds(tmp_path, monkeypatch):
     monkeypatch.delenv("META_IG_USER_ID", raising=False)
     cfg = Config(root=tmp_path)
-    assert views.live_library_scope(cfg) == (
+    assert views_live.live_library_scope(cfg) == (
         "No Instagram account is connected — connect one on the Go Live tab to mirror its live media.")
 
 

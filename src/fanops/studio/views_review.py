@@ -14,7 +14,7 @@ from fanops.config import Config
 from fanops.accounts import Accounts
 from fanops.ledger import Ledger
 from fanops.models import PostState, MomentState, display_origin  # MOL-808: permanent field display beside MomentOrigin
-from fanops.personas import casting_directive
+from fanops.persona_directives import casting_directive
 from fanops.bands import band_for
 from fanops.timeutil import parse_iso
 from fanops.post.media import resolve_media_path
@@ -406,7 +406,7 @@ def _surface(post, *, persona, now: datetime, cfg: Config, led: Ledger, acct=Non
             if post.state in (PostState.awaiting_approval, PostState.queued) else None)
     ready, ready_reason = (None, None)
     if editable:
-        from fanops.studio.views_results import publish_readiness
+        from fanops.studio.views_schedule import publish_readiness
         ready, ready_reason = publish_readiness(led, post, cfg)
     _mom_hook = _operator_hook(_mom)
     _preview_media = _clip_preview_url(cfg, led, _clip) if (awaiting and _clip is not None) else None

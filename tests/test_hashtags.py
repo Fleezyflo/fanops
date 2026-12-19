@@ -61,7 +61,7 @@ def test_ingest_scopes_vet_store_per_surface(tmp_path):
                                CaptionSet, CaptionItem)
     from fanops.agentstep import response_path, request_path, latest_request_id
     from fanops.caption import request_captions, ingest_captions
-    from fanops.source_tags import source_tag_locks_path
+    from fanops.source_tags_sidecar import source_tag_locks_path
 
     cfg = Config(root=tmp_path); led = Ledger.load(cfg)
     led.add_source(Source(id="src_1", source_path="/s.mp4", language="en"))
@@ -120,7 +120,7 @@ def test_ingest_absent_hashtag_store_is_short_not_global(tmp_path):
     led.add_moment(Moment(id="mom_1", parent_id="src_1", content_token="0-7", start=0, end=7,
                           reason="r", transcript_excerpt="they slept on me", state=MomentState.decided))
     led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c.mp4", state=ClipState.rendered))
-    from fanops.source_tags import source_tag_locks_path
+    from fanops.source_tags_sidecar import source_tag_locks_path
     lock_p = source_tag_locks_path(cfg)
     lock_p.parent.mkdir(parents=True, exist_ok=True)
     lock_p.write_text(json.dumps({

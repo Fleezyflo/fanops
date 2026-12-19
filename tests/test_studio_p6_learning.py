@@ -13,7 +13,8 @@ pytest.importorskip("flask")
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Source
-from fanops.studio import golive, views
+from fanops.studio import golive
+from fanops.studio import views_golive
 
 _FLAGS = ("FANOPS_VARIANT_LEARNING", "FANOPS_VARIANT_AMPLIFY", "FANOPS_VARIANT_UCB", "FANOPS_VARIANT_TRANSFER")
 _BASELINE = {k: os.environ.get(k) for k in _FLAGS}
@@ -54,11 +55,11 @@ def test_learning_toggle_dual_writes_both_directions(tmp_path, monkeypatch, sett
 
 def test_golive_status_reflects_learning_flags(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
-    s0 = views.golive_status(cfg)
+    s0 = views_golive.golive_status(cfg)
     assert (s0.variant_learning, s0.variant_amplify, s0.variant_ucb, s0.variant_transfer) == (False, False, False, False)
     golive.set_variant_learning(cfg, True); golive.set_variant_amplify(cfg, True)
     golive.set_variant_ucb(cfg, True); golive.set_variant_transfer(cfg, True)
-    s1 = views.golive_status(cfg)
+    s1 = views_golive.golive_status(cfg)
     assert (s1.variant_learning, s1.variant_amplify, s1.variant_ucb, s1.variant_transfer) == (True, True, True, True)
 
 

@@ -69,7 +69,7 @@ def test_learn_doctor_emits_structured_report(tmp_path, monkeypatch):
 
 
 def test_hashtags_refresh_aborted_logs_structured(tmp_path, monkeypatch):
-    from fanops.fanops_hashtags import cmd_hashtags_refresh
+    from fanops.hashtag_refresh import cmd_hashtags_refresh
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u")
     cfg = Config(root=tmp_path)
     assert cmd_hashtags_refresh(cfg) == 2

@@ -14,7 +14,7 @@ from fanops.ledger import Ledger
 from fanops.models import (Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source,
                            SourceState)
 from fanops.moments import ingest_moments, request_moments
-from fanops.studio import actions
+from fanops.studio import actions_run
 
 
 def _source(led, sid="src_1"):
@@ -124,7 +124,7 @@ def test_release_of_an_unparked_source_releases_nothing(tmp_path, monkeypatch):
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
         sid = _source(led)
-    res = actions.release_reopens(cfg, source_ids=[sid, "src_missing"])
+    res = actions_run.release_reopens(cfg, source_ids=[sid, "src_missing"])
     assert res.ok and res.detail["released"] == 0
     assert not request_path(cfg, "moments", sid).exists()
     assert Ledger.load(cfg).sources[sid].state is SourceState.moments_decided

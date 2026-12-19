@@ -78,7 +78,7 @@ def postiz_metrics(cfg: Config, submission_id: str, *, list_posts=None) -> dict:
     A missing row reads as 'retry later' (Postiz analytics lag), not a hard failure."""
     from fanops.cutover import reconcile_fields, _save_state
     from fanops.models import LIFT_SCORE
-    from fanops.post.metrics import PostizMetricsClient, _POSTIZ_LABEL_MAP
+    from fanops.post.metrics.postiz_read import PostizMetricsClient, _POSTIZ_LABEL_MAP
     from fanops.track import _shape_proves_learning, lift_score
     fetch = list_posts or PostizMetricsClient(cfg, submission_ids=[submission_id]).list_posts
     row = next((r for r in fetch("30d") if r.get("postSubmissionId") == submission_id), None)

@@ -26,7 +26,7 @@ from fanops.variant_learning import ucb_rank
 # (the amplify/delete path stays blind to it; the isolation tests enforce it). Bound at module scope
 # so request_captions' fail-open path is unit-patchable (tests monkeypatch fanops.caption.transferred_hooks).
 from fanops.variant_transfer import transferred_hooks
-from fanops.personas import caption_directive
+from fanops.persona_directives import caption_directive
 from fanops.hashtags import ship_from_lock, _dedupe_norm
 from fanops.control import load_guidance
 from fanops.caption_compose import (_hashtag_metrics_for, _lock_fingerprint, _source_lock_completed,
@@ -148,8 +148,8 @@ def request_captions(led: Ledger, cfg: Config, clip_id: str,
     src = led.sources.get(moment.parent_id)
     # Same window the hook gate already builds: fitted cut, in-window peaks, live excerpt, window stills.
     # The caption sentence stays the model's sentence — moment.hook is not copied and no caption hook field.
-    from fanops.clip import fit_window
-    from fanops.transcribe import excerpt_for_window
+    from fanops.window_math import fit_window
+    from fanops.speech_trust import excerpt_for_window
     from fanops.moments import _peak_in_segments, _peak_in_window, _window_frames
     dur = src.duration or 0.0
     hi = dur if dur > 0 else float("inf")

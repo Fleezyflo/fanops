@@ -18,6 +18,7 @@ from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.studio import golive
 from fanops.studio import views
+from fanops.studio import views_golive
 from fanops.studio import views_common
 from fanops.post.postiz import postiz_health_probe, postiz_check_auth
 
@@ -327,7 +328,7 @@ def test_golive_status_half_live_matches_system_strip(tmp_path, monkeypatch):
     monkeypatch.setenv("FANOPS_LIVE", "1"); monkeypatch.setenv("FANOPS_POSTER", "postizz")
     _seed(cfg, [{"handle": "@ig", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
     strip = views.build_system_strip(cfg)
-    status = views.golive_status(cfg)
+    status = views_golive.golive_status(cfg)
     assert status.half_live is True and strip["half_live"] is True
     assert status.half_live_hint == strip["half_live_hint"]
 
@@ -367,7 +368,7 @@ def test_postiz_banner_docker_timeout_not_mastra(tmp_path, monkeypatch):
 @pytest.mark.parametrize("transport_error", ["connection", "timeout"])
 def test_postiz_metrics_transport_error_returns_later_ids(tmp_path, monkeypatch, mocker, transport_error):
     import requests as _rq
-    from fanops.post.metrics import PostizMetricsClient
+    from fanops.post.metrics.postiz_read import PostizMetricsClient
     cfg = _clean(monkeypatch, tmp_path)
     monkeypatch.setenv("POSTIZ_URL", "https://postiz.example.com")
     monkeypatch.setenv("POSTIZ_API_KEY", "pk")

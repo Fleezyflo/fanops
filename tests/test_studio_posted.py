@@ -6,7 +6,9 @@ pytest.importorskip("flask")
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Post, Platform, PostState, Clip, ClipState, LIFT_SCORE
-from fanops.studio import actions, views
+from fanops.studio import actions_approve
+from fanops.studio import actions_crosspost
+from fanops.studio import views_posted
 
 
 def _client(cfg):
@@ -29,7 +31,7 @@ def test_posted_library_lists_published_with_url_and_lift(tmp_path):
     with Ledger.transaction(cfg) as led:
         led.add_post(Post(id="p_await", parent_id="clip_1", account="a", account_id="ig_1",
                           platform=Platform.instagram, caption="x", state=PostState.awaiting_approval, public_url="https://www.instagram.com/p/p_await/"))
-    rows = views.posted_library(Ledger.load(cfg), cfg)
+    rows = views_posted.posted_library(Ledger.load(cfg), cfg)
     ids = {r.post_id for r in rows}
     assert "p1" in ids and "p_await" not in ids
     r = [x for x in rows if x.post_id == "p1"][0]
@@ -43,7 +45,7 @@ def test_posted_library_newest_first(tmp_path):
         led.add_post(Post(id="new", parent_id="clip_1", account="a", account_id="ig_1",
                           platform=Platform.instagram, caption="y", state=PostState.published,
                           scheduled_time="2026-06-01T00:00:00Z", public_url="https://www.instagram.com/p/new/"))
-    rows = views.posted_library(Ledger.load(cfg), cfg)
+    rows = views_posted.posted_library(Ledger.load(cfg), cfg)
     assert [r.post_id for r in rows][:2] == ["new", "old"]
 
 
@@ -55,7 +57,7 @@ def test_posted_library_excludes_dryrun_url(tmp_path):
         Post(id="p_dry", parent_id="clip_1", account="a", account_id="ig_1",
              platform=Platform.instagram, caption="y", state=PostState.published,
              scheduled_time="2026-06-01T00:00:00Z", public_url="dryrun://p_dry")
-    ids = {r.post_id for r in views.posted_library(Ledger.load(cfg), cfg)}
+    ids = {r.post_id for r in views_posted.posted_library(Ledger.load(cfg), cfg)}
     assert "p_live" in ids and "p_dry" not in ids
     html = _client(cfg).get("/posted").data.decode()
     assert "https://insta/reel/x" in html and "/posts/repost/p_dry" not in html
@@ -66,7 +68,7 @@ def test_repost_stamps_created_at(tmp_path):
     # content-lifecycle Phase 2: a repost is a fresh birth -> carries a wall-clock AWARE created_at.
     from fanops.timeutil import parse_iso
     cfg = Config(root=tmp_path); _seed_published(cfg, pid="p1")
-    new_id = actions.repost_post(cfg, "p1").detail["post_id"]
+    new_id = actions_crosspost.repost_post(cfg, "p1").detail["post_id"]
     np = Ledger.load(cfg).posts[new_id]
     assert np.created_at and parse_iso(np.created_at).tzinfo is not None
 
@@ -77,14 +79,14 @@ def test_repost_does_not_inherit_the_submission_stamp(tmp_path):
     cfg = Config(root=tmp_path); _seed_published(cfg, pid="p1")
     with Ledger.transaction(cfg) as led:
         led.posts["p1"].submission_started_at = "2026-06-01T00:00:00Z"     # the original DID ship
-    new_id = actions.repost_post(cfg, "p1").detail["post_id"]
+    new_id = actions_crosspost.repost_post(cfg, "p1").detail["post_id"]
     led = Ledger.load(cfg)
     assert led.posts[new_id].submission_started_at is None
     assert led.posts["p1"].submission_started_at == "2026-06-01T00:00:00Z"  # original untouched
 
 def test_repost_creates_fresh_awaiting_post_distinct_id(tmp_path):
     cfg = Config(root=tmp_path); _seed_published(cfg, pid="p1")
-    r = actions.repost_post(cfg, "p1")
+    r = actions_crosspost.repost_post(cfg, "p1")
     assert r.ok
     new_id = r.detail["post_id"]
     led = Ledger.load(cfg)
@@ -97,8 +99,8 @@ def test_repost_creates_fresh_awaiting_post_distinct_id(tmp_path):
 
 def test_repost_twice_makes_two_distinct_posts(tmp_path):
     cfg = Config(root=tmp_path); _seed_published(cfg, pid="p1")
-    a = actions.repost_post(cfg, "p1").detail["post_id"]
-    b = actions.repost_post(cfg, "p1").detail["post_id"]
+    a = actions_crosspost.repost_post(cfg, "p1").detail["post_id"]
+    b = actions_crosspost.repost_post(cfg, "p1").detail["post_id"]
     assert a != b and a != "p1" and b != "p1"
 
 
@@ -106,9 +108,9 @@ def test_repost_after_reject_stays_distinct(tmp_path):
     # the real path: operator rejects the first repost draft, then requests another. The epoch counter
     # has no state filter, so a rejected repost still counts -> ids stay unique and monotonic.
     cfg = Config(root=tmp_path); _seed_published(cfg, pid="p1")
-    a = actions.repost_post(cfg, "p1").detail["post_id"]
-    actions.reject_posts(cfg, [a])
-    b = actions.repost_post(cfg, "p1").detail["post_id"]
+    a = actions_crosspost.repost_post(cfg, "p1").detail["post_id"]
+    actions_approve.reject_posts(cfg, [a])
+    b = actions_crosspost.repost_post(cfg, "p1").detail["post_id"]
     assert a != b and b != "p1"
     led = Ledger.load(cfg)
     assert led.posts[a].state is PostState.rejected and led.posts[b].state is PostState.awaiting_approval
@@ -122,7 +124,7 @@ def test_repost_carries_variation_axis(tmp_path):
         led.add_post(Post(id="p1", parent_id="clip_1", account="a", account_id="ig_1",
                           platform=Platform.instagram, caption="c", state=PostState.published,
                           scheduled_time="2026-06-01T00:00:00Z", variation_axis="caption_angle", public_url="https://www.instagram.com/p/p1/"))
-    new_id = actions.repost_post(cfg, "p1").detail["post_id"]
+    new_id = actions_crosspost.repost_post(cfg, "p1").detail["post_id"]
     assert Ledger.load(cfg).posts[new_id].variation_axis == "caption_angle"
 
 
@@ -135,13 +137,13 @@ def test_repost_carries_batch_id(tmp_path):
         led.add_post(Post(id="p1", parent_id="clip_1", account="a", account_id="ig_1",
                           platform=Platform.instagram, caption="c", state=PostState.published,
                           scheduled_time="2026-06-01T00:00:00Z", batch_id="batch_x", public_url="https://www.instagram.com/p/p1/"))
-    new_id = actions.repost_post(cfg, "p1").detail["post_id"]
+    new_id = actions_crosspost.repost_post(cfg, "p1").detail["post_id"]
     assert Ledger.load(cfg).posts[new_id].batch_id == "batch_x"
 
 
 def test_repost_unknown_post_errors(tmp_path):
     cfg = Config(root=tmp_path)
-    r = actions.repost_post(cfg, "nope")
+    r = actions_crosspost.repost_post(cfg, "nope")
     assert not r.ok and "no such post" in r.error
 
 

@@ -20,45 +20,45 @@ _DOC_ARRAY = [{"label": "Likes", "data": [{"total": "3", "date": "2026-06-10"}, 
               {"label": "Reach", "data": [{"total": "100", "date": "2026-06-12"}]}]
 
 def test_postiz_list_posts_maps_documented_array(tmp_path, monkeypatch, mocker):
-    from fanops.post.metrics import PostizMetricsClient
+    from fanops.post.metrics.postiz_read import PostizMetricsClient
     cfg = _pcfg(tmp_path, monkeypatch)
-    mocker.patch("fanops.post.metrics.requests.get", return_value=_R(200, _DOC_ARRAY))
+    mocker.patch("requests.get", return_value=_R(200, _DOC_ARRAY))
     rows = PostizMetricsClient(cfg, submission_ids=["sid1"]).list_posts("30d")
     assert rows == [{"postSubmissionId": "sid1", "metrics": {"likes": 5.0, "reach": 100.0},
                      "_raw_labels": ["Likes", "Reach"]}]   # latest total wins, str→num, Reach→reach
 
 def test_postiz_list_posts_none_ids_makes_no_network_call(tmp_path, monkeypatch, mocker):
-    from fanops.post.metrics import PostizMetricsClient
+    from fanops.post.metrics.postiz_read import PostizMetricsClient
     cfg = _pcfg(tmp_path, monkeypatch)
-    spy = mocker.patch("fanops.post.metrics.requests.get")
+    spy = mocker.patch("requests.get")
     assert PostizMetricsClient(cfg, submission_ids=None).list_posts("30d") == []
     spy.assert_not_called()
 
 def test_postiz_unknown_label_dropped_from_metrics_but_kept_in_raw_labels(tmp_path, monkeypatch, mocker):
-    from fanops.post.metrics import PostizMetricsClient
+    from fanops.post.metrics.postiz_read import PostizMetricsClient
     cfg = _pcfg(tmp_path, monkeypatch)
     arr = [{"label": "Retention", "data": [{"total": "9", "date": "2026-06-12"}]},   # hypothetical unmapped label
            {"label": "Shares", "data": [{"total": "4", "date": "2026-06-12"}]}]
-    mocker.patch("fanops.post.metrics.requests.get", return_value=_R(200, arr))
+    mocker.patch("requests.get", return_value=_R(200, arr))
     row = PostizMetricsClient(cfg, submission_ids=["s"]).list_posts()[0]
     assert row["metrics"] == {"shares": 4.0} and row["_raw_labels"] == ["Retention", "Shares"]
 
 def test_postiz_empty_data_series_omits_key(tmp_path, monkeypatch, mocker):
-    from fanops.post.metrics import PostizMetricsClient
+    from fanops.post.metrics.postiz_read import PostizMetricsClient
     cfg = _pcfg(tmp_path, monkeypatch)
-    mocker.patch("fanops.post.metrics.requests.get",
+    mocker.patch("requests.get",
                  return_value=_R(200, [{"label": "Likes", "data": []}]))
     assert PostizMetricsClient(cfg, submission_ids=["s"]).list_posts()[0]["metrics"] == {}
 
 def test_postiz_list_posts_skips_a_failed_fetch_not_an_empty_row(tmp_path, monkeypatch, mocker):
     # operability follow-up: a per-post analytics fetch failure SKIPS that id (its prior metrics survive,
     # re-polled next pass), NOT a metrics={} row that record_metrics would wholesale-zero the post with.
-    from fanops.post.metrics import PostizMetricsClient
+    from fanops.post.metrics.postiz_read import PostizMetricsClient
     cfg = _pcfg(tmp_path, monkeypatch)
     def _flaky(url, **kw):
         if "s_bad" in url: raise RuntimeError("transient 503")
         return _R(200, _DOC_ARRAY)
-    mocker.patch("fanops.post.metrics.requests.get", side_effect=_flaky)
+    mocker.patch("requests.get", side_effect=_flaky)
     rows = PostizMetricsClient(cfg, submission_ids=["s_ok", "s_bad"]).list_posts()
     assert [r["postSubmissionId"] for r in rows] == ["s_ok"]           # s_bad SKIPPED, no empty row emitted
 
@@ -66,25 +66,25 @@ def test_postiz_analytics_date_param_is_unix_ms_not_day_count(tmp_path, monkeypa
     # BUG (Context7-confirmed): /public/v1/analytics/post/{id} `date` is a Unix-MS TIMESTAMP, NOT a day
     # count. The old code sent date=_window_days(window) (7/30), which queries ~1970 -> empty metrics ->
     # a live Postiz post never feeds the learning loop. The `date` must be a real ms-epoch timestamp.
-    from fanops.post.metrics import PostizMetricsClient
+    from fanops.post.metrics.postiz_read import PostizMetricsClient
     cfg = _pcfg(tmp_path, monkeypatch)
-    g = mocker.patch("fanops.post.metrics.requests.get", return_value=_R(200, _DOC_ARRAY))
+    g = mocker.patch("requests.get", return_value=_R(200, _DOC_ARRAY))
     PostizMetricsClient(cfg, submission_ids=["sid1"]).list_posts("30d")
     sent = g.call_args.kwargs.get("params", {}).get("date")
     assert isinstance(sent, int) and sent > 1_500_000_000_000   # a real ms-epoch timestamp (post-2017), never 7/30
 
 def test_postiz_non_list_response_emits_no_match_row(tmp_path, monkeypatch, mocker):
-    from fanops.post.metrics import PostizMetricsClient
+    from fanops.post.metrics.postiz_read import PostizMetricsClient
     cfg = _pcfg(tmp_path, monkeypatch)
-    mocker.patch("fanops.post.metrics.requests.get", return_value=_R(200, {"unexpected": "object"}))
+    mocker.patch("requests.get", return_value=_R(200, {"unexpected": "object"}))
     rows = PostizMetricsClient(cfg, submission_ids=["s"]).list_posts()
     assert all(r.get("postSubmissionId") != "s" for r in rows)
 
 def test_postiz_401_is_typed_auth_with_redacted_body(tmp_path, monkeypatch, mocker):
     from fanops.errors import PostizAuthError
-    from fanops.post.metrics import PostizMetricsClient
+    from fanops.post.metrics.postiz_read import PostizMetricsClient
     cfg = _pcfg(tmp_path, monkeypatch)
-    mocker.patch("fanops.post.metrics.requests.get",
+    mocker.patch("requests.get",
                  return_value=_R(401, {"e": "denied for key SENTINEL-KEY-ECHO"}))
     with pytest.raises(PostizAuthError) as ei:
         PostizMetricsClient(cfg, submission_ids=["s"]).list_posts()
@@ -95,9 +95,9 @@ def test_postiz_fetch_one_non_2xx_raises_runtimeerror(tmp_path, monkeypatch, moc
     # _fetch_one still raises a RuntimeError on a 5xx (the per-post contract is unchanged at that
     # level). FIX 6 moved the ISOLATION up into list_posts (see below), so the loop catches this
     # per id rather than letting one 5xx abort the whole pass.
-    from fanops.post.metrics import PostizMetricsClient
+    from fanops.post.metrics.postiz_read import PostizMetricsClient
     cfg = _pcfg(tmp_path, monkeypatch)
-    mocker.patch("fanops.post.metrics.requests.get", return_value=_R(503, "down"))
+    mocker.patch("requests.get", return_value=_R(503, "down"))
     with pytest.raises(RuntimeError, match="503"):
         PostizMetricsClient(cfg, submission_ids=["s"])._fetch_one("s", 7)
 
@@ -105,9 +105,9 @@ def test_postiz_list_posts_isolates_a_single_5xx(tmp_path, monkeypatch, mocker):
     # FIX 6 + operability follow-up: a single post's 5xx must NOT abort the pass — list_posts logs+SKIPS it
     # (no row, so record_metrics can't wholesale-zero the post's real metrics) rather than raising. With only
     # the failing id that's an empty list; the co-batched-survivor case is test_postiz_list_posts_skips_a_failed_fetch.
-    from fanops.post.metrics import PostizMetricsClient
+    from fanops.post.metrics.postiz_read import PostizMetricsClient
     cfg = _pcfg(tmp_path, monkeypatch)
-    mocker.patch("fanops.post.metrics.requests.get", return_value=_R(503, "down"))
+    mocker.patch("requests.get", return_value=_R(503, "down"))
     rows = PostizMetricsClient(cfg, submission_ids=["s"]).list_posts()
     assert rows == []                              # the failed id is SKIPPED, not emitted as an empty row; no raise
 
@@ -116,7 +116,7 @@ def test_postiz_map_analytics_maps_live_labels():
     # The 6 labels the live Postiz analytics endpoint actually emits (verified 2026-06-21): Views/Reach/
     # Saves/Likes/Comments/Shares. The OLD map keyed `impressions` (never present) and dropped saves+reach
     # — which silently froze the learning loop (reach gates learn_doctor; saves is the top lift weight).
-    from fanops.post.metrics import _map_analytics
+    from fanops.post.metrics.postiz_read import _map_analytics
     arr = [{"label": "Likes", "data": [{"total": "1", "date": "d"}]},
            {"label": "Shares", "data": [{"total": "2", "date": "d"}]},
            {"label": "Comments", "data": [{"total": "3", "date": "d"}]},
@@ -132,12 +132,12 @@ def test_postiz_list_posts_one_failing_sid_does_not_lose_the_others(tmp_path, mo
     # FIX 6: the `for sid: self._fetch_one(...)` loop had no per-post isolation, so a single post's
     # 5xx analytics aborted the WHOLE pass and lost every other post's metrics. One failing sid must
     # be logged + skipped; the others' rows must still be collected.
-    from fanops.post.metrics import PostizMetricsClient
+    from fanops.post.metrics.postiz_read import PostizMetricsClient
     cfg = _pcfg(tmp_path, monkeypatch)
     good = [{"label": "Likes", "data": [{"total": "7", "date": "2026-06-12"}]}]
     def fake_get(url, **kw):
         return _R(500, {"e": "down"}) if "BAD" in url else _R(200, good)
-    mocker.patch("fanops.post.metrics.requests.get", side_effect=fake_get)
+    mocker.patch("requests.get", side_effect=fake_get)
     rows = PostizMetricsClient(cfg, submission_ids=["BAD", "OK1", "OK2"]).list_posts("30d")
     by_sid = {r["postSubmissionId"]: r for r in rows}
     assert by_sid["OK1"]["metrics"] == {"likes": 7.0}         # survivors collected
@@ -160,9 +160,9 @@ _ROWS = [{"id": "p1", "state": "PUBLISHED", "releaseURL": "https://www.instagram
 def test_postiz_list_all_sends_the_mandatory_date_only_window_and_no_caller_knob(tmp_path, monkeypatch, mocker):
     # The window is the API's MANDATORY shape, not a curation knob: list_all takes no window argument
     # and sends a maximal date-only ISO pair, because a narrow window manufactures a false "absent".
-    from fanops.post.metrics import PostizStatusClient
+    from fanops.post.metrics.postiz_read import PostizStatusClient
     cfg = _pcfg(tmp_path, monkeypatch)
-    g = mocker.patch("fanops.post.metrics.requests.get", return_value=_R(200, {"posts": _ROWS}))
+    g = mocker.patch("requests.get", return_value=_R(200, {"posts": _ROWS}))
     PostizStatusClient(cfg).list_all()
     params = g.call_args.kwargs.get("params", {})
     assert len(params["startDate"]) == 10 and len(params["endDate"]) == 10      # date-only ISO, the accepted form
@@ -173,9 +173,9 @@ def test_postiz_list_all_sends_the_mandatory_date_only_window_and_no_caller_knob
 def test_postiz_list_all_indexes_rows_and_carries_raw_state_alongside_mapped_status(tmp_path, monkeypatch, mocker):
     # Each value carries BOTH vocabularies: the mapped backend-agnostic `status` AND
     # the raw Postiz `state` token (the mirror persists the raw token), plus the untouched row in `raw`.
-    from fanops.post.metrics import PostizStatusClient
+    from fanops.post.metrics.postiz_read import PostizStatusClient
     cfg = _pcfg(tmp_path, monkeypatch)
-    mocker.patch("fanops.post.metrics.requests.get", return_value=_R(200, {"posts": _ROWS}))
+    mocker.patch("requests.get", return_value=_R(200, {"posts": _ROWS}))
     out = PostizStatusClient(cfg).list_all()
     assert set(out) == {"p1", "p2", "p3"}                                       # indexed by row id
     assert (out["p1"]["status"], out["p1"]["state"]) == ("published", "PUBLISHED")
@@ -187,56 +187,56 @@ def test_postiz_list_all_indexes_rows_and_carries_raw_state_alongside_mapped_sta
 
 def test_postiz_list_all_parses_a_bare_list_body(tmp_path, monkeypatch, mocker):
     # Both observed shapes parse: {"posts":[…]} (the live shape) and a bare list.
-    from fanops.post.metrics import PostizStatusClient
+    from fanops.post.metrics.postiz_read import PostizStatusClient
     cfg = _pcfg(tmp_path, monkeypatch)
-    mocker.patch("fanops.post.metrics.requests.get", return_value=_R(200, _ROWS))
+    mocker.patch("requests.get", return_value=_R(200, _ROWS))
     assert set(PostizStatusClient(cfg).list_all()) == {"p1", "p2", "p3"}
 
 def test_postiz_list_all_401_is_typed_auth_with_body_withheld(tmp_path, monkeypatch, mocker):
     from fanops.errors import PostizAuthError
-    from fanops.post.metrics import PostizStatusClient
+    from fanops.post.metrics.postiz_read import PostizStatusClient
     cfg = _pcfg(tmp_path, monkeypatch)
-    mocker.patch("fanops.post.metrics.requests.get", return_value=_R(401, {"e": "denied for key SENTINEL-KEY-ECHO"}))
+    mocker.patch("requests.get", return_value=_R(401, {"e": "denied for key SENTINEL-KEY-ECHO"}))
     with pytest.raises(PostizAuthError) as ei:
         PostizStatusClient(cfg).list_all()
     assert "SENTINEL-KEY-ECHO" not in str(ei.value) and "401" in str(ei.value)
     assert cfg.postiz_api_key not in str(ei.value)              # the KEY VALUE itself must never appear
 
 def test_postiz_list_all_5xx_raises_runtimeerror(tmp_path, monkeypatch, mocker):
-    from fanops.post.metrics import PostizStatusClient
+    from fanops.post.metrics.postiz_read import PostizStatusClient
     cfg = _pcfg(tmp_path, monkeypatch)
-    mocker.patch("fanops.post.metrics.requests.get", return_value=_R(503, "down"))
+    mocker.patch("requests.get", return_value=_R(503, "down"))
     with pytest.raises(RuntimeError, match="503"):
         PostizStatusClient(cfg).list_all()
 
 def test_postiz_list_all_hits_exactly_one_endpoint(tmp_path, monkeypatch, mocker):
     # The anti-second-channel pin: the mirror's sole reader issues exactly ONE GET to /public/v1/posts.
-    from fanops.post.metrics import PostizStatusClient
+    from fanops.post.metrics.postiz_read import PostizStatusClient
     cfg = _pcfg(tmp_path, monkeypatch)
-    g = mocker.patch("fanops.post.metrics.requests.get", return_value=_R(200, {"posts": _ROWS}))
+    g = mocker.patch("requests.get", return_value=_R(200, {"posts": _ROWS}))
     assert PostizStatusClient(cfg).list_all()["p1"]["status"] == "published"
     assert g.call_count == 1
     assert g.call_args.args[0] == "https://postiz.example.com/api/public/v1/posts"
 
 def test_postiz_fetch_posts_first_row_wins_on_a_duplicate_id(tmp_path, monkeypatch, mocker):
     # setdefault keeps the FIRST match; the id-keyed index must not silently flip that to last-wins.
-    from fanops.post.metrics import PostizStatusClient
+    from fanops.post.metrics.postiz_read import PostizStatusClient
     cfg = _pcfg(tmp_path, monkeypatch)
     dupes = [{"id": "p1", "state": "PUBLISHED", "releaseURL": "first"}, {"id": "p1", "state": "ERROR"}]
-    mocker.patch("fanops.post.metrics.requests.get", return_value=_R(200, {"posts": dupes}))
+    mocker.patch("requests.get", return_value=_R(200, {"posts": dupes}))
     row = PostizStatusClient(cfg).list_all()["p1"]
     assert row["status"] == "published" and row["releaseURL"] == "first"
 
 def test_postiz_fetch_posts_skips_non_dict_and_idless_rows(tmp_path, monkeypatch, mocker):
     # A malformed row must not abort the whole window (and must not become a None-keyed entry).
-    from fanops.post.metrics import PostizStatusClient
+    from fanops.post.metrics.postiz_read import PostizStatusClient
     cfg = _pcfg(tmp_path, monkeypatch)
     body = {"posts": ["junk", None, {"state": "PUBLISHED"}, {"id": 7, "state": "PUBLISHED"}, {"id": "p1", "state": "PUBLISHED"}]}
-    mocker.patch("fanops.post.metrics.requests.get", return_value=_R(200, body))
+    mocker.patch("requests.get", return_value=_R(200, body))
     assert set(PostizStatusClient(cfg).list_all()) == {"p1"}
 
 def test_poster_fail_reason_prefers_human_text_over_stack():
-    from fanops.post.metrics import poster_fail_reason
+    from fanops.post.metrics.common import poster_fail_reason
     assert poster_fail_reason("API access blocked.") == "API access blocked."
     blob = {"cause": {"failure": {"message": "bad_body", "stackTrace": "ApplicationFailure:\n    at x"}}}
     assert poster_fail_reason(blob) == "bad_body"
@@ -260,12 +260,12 @@ def test_local_postiz_errors_honors_injected_lookup(tmp_path, monkeypatch):
 
 
 def test_list_all_fills_stripped_error_from_row_lookup(tmp_path, monkeypatch, mocker):
-    from fanops.post.metrics import PostizStatusClient
+    from fanops.post.metrics.postiz_read import PostizStatusClient
     monkeypatch.setenv("FANOPS_POSTER", "postiz")
     monkeypatch.setenv("POSTIZ_URL", "http://localhost:4007")
     monkeypatch.setenv("POSTIZ_API_KEY", "pk")
     cfg = Config(root=tmp_path)
-    mocker.patch("fanops.post.metrics.requests.get",
+    mocker.patch("requests.get",
                  return_value=_R(200, {"posts": [{"id": "p1", "state": "ERROR"}]}))
     mocker.patch("fanops.postiz_lifecycle.local_postiz_errors",
                  return_value={"p1": "Refresh channel needed"})
@@ -276,9 +276,9 @@ def test_list_all_fills_stripped_error_from_row_lookup(tmp_path, monkeypatch, mo
 
 
 def test_list_all_does_not_overwrite_public_error_field(tmp_path, monkeypatch, mocker):
-    from fanops.post.metrics import PostizStatusClient
+    from fanops.post.metrics.postiz_read import PostizStatusClient
     cfg = _pcfg(tmp_path, monkeypatch)
-    mocker.patch("fanops.post.metrics.requests.get", return_value=_R(200, {"posts": [
+    mocker.patch("requests.get", return_value=_R(200, {"posts": [
         {"id": "p1", "state": "ERROR", "error": "API access blocked."}]}))
     mocker.patch("fanops.postiz_lifecycle.local_postiz_errors",
                  return_value={"p1": "should not win"})
@@ -287,22 +287,22 @@ def test_list_all_does_not_overwrite_public_error_field(tmp_path, monkeypatch, m
 
 
 def test_list_all_json_post_error_uses_poster_fail_reason(tmp_path, monkeypatch, mocker):
-    from fanops.post.metrics import PostizStatusClient
+    from fanops.post.metrics.postiz_read import PostizStatusClient
     monkeypatch.setenv("FANOPS_POSTER", "postiz")
     monkeypatch.setenv("POSTIZ_URL", "http://localhost:4007")
     monkeypatch.setenv("POSTIZ_API_KEY", "pk")
     cfg = Config(root=tmp_path)
     raw = '{"cause":{"failure":{"message":"getaddrinfo ENOTFOUND example.invalid","stackTrace":"Error:\\n    at x"}}}'
-    mocker.patch("fanops.post.metrics.requests.get",
+    mocker.patch("requests.get",
                  return_value=_R(200, {"posts": [{"id": "p1", "state": "ERROR"}]}))
     mocker.patch("fanops.postiz_lifecycle.local_postiz_errors", return_value={"p1": raw})
     row = PostizStatusClient(cfg).list_all()["p1"]
     assert row["errorMessage"] == "getaddrinfo ENOTFOUND example.invalid"
 
 def test_postiz_error_row_keeps_error_field(tmp_path, monkeypatch, mocker):
-    from fanops.post.metrics import PostizStatusClient
+    from fanops.post.metrics.postiz_read import PostizStatusClient
     cfg = _pcfg(tmp_path, monkeypatch)
-    mocker.patch("fanops.post.metrics.requests.get", return_value=_R(200, {"posts": [
+    mocker.patch("requests.get", return_value=_R(200, {"posts": [
         {"id": "p1", "state": "ERROR", "error": "API access blocked."}]}))
     row = PostizStatusClient(cfg).list_all()["p1"]
     assert row["status"] == "failed" and row["error"] == "API access blocked."

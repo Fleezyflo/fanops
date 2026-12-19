@@ -237,7 +237,7 @@ def _pass_lease(cfg: Config):
 
 def _sidecar_tick_names(cfg: Config) -> list[str]:
     """Union of sidecar pile ∪ lock names, first-seen order. Missing/corrupt sidecar → []."""
-    from fanops.source_tags import load_source_tag_locks
+    from fanops.source_tags_sidecar import load_source_tag_locks
     table = load_source_tag_locks(cfg)
     out: list[str] = []
     seen: set[str] = set()
@@ -322,7 +322,7 @@ def _refresh_pass(cfg: Config, *, scrape_client=None, now=None, known_names=None
     """Run one measurement pass and rewrite the cache. Returns a summary dict.
 
     `known_names` is the HV1-PR4 tick remesure path: measure exactly those names, no
-    persona_terms / cotag harvest / Layer B. Default None is the manual Layer A pass.
+    niche_terms / cotag harvest / Layer B. Default None is the manual Layer A pass.
     `tick` (the run loop's remesure only): a pass that reached names, hit no platform stop and
     recorded none still stamps `last_complete_pass`, so the same names are tried once per cadence.
 
@@ -382,7 +382,7 @@ def _refresh_pass(cfg: Config, *, scrape_client=None, now=None, known_names=None
                            "inject scrape_client or run fanops hashtags scrape-login"),
                 "backend": "instagrapi"}
     if harvest:
-        from fanops.persona_research import persona_terms
+        from fanops.persona_research import niche_terms
         try:
             personas = _posting_personas(cfg)
         except ControlFileError as e:                      # corrupt personas.json: ABORT, cache UNTOUCHED
@@ -412,7 +412,7 @@ def _refresh_pass(cfg: Config, *, scrape_client=None, now=None, known_names=None
     anchors: list[str] = []
     if harvest:
         for per in personas:
-            for term in persona_terms(per, cfg):
+            for term in niche_terms(per):
                 a = _norm("#" + term)
                 if a and a not in anchors:
                     anchors.append(a)
@@ -733,7 +733,7 @@ def refresh_store_if_due(cfg: Config, *, max_age_s: int = _REFRESH_CADENCE_S, sc
     """The constant-update hook the run loop calls each tick: remesure the names `_tick_visit` picks —
     the Instagram names unsent posts can ship, most-demanded first and before they go stale, then the
     other sidecar pile∪lock names — at most once per `max_age_s` (default 12h), gated on
-    `last_complete_pass` inside the cache — NOT file mtime. Queue is NEVER `persona_terms` (HV1-PR4).
+    `last_complete_pass` inside the cache — NOT file mtime. Queue is NEVER `niche_terms` (HV1-PR4).
     Empty sidecar is a clean no-op (`refreshed: False`), not `discovery_skip_no_niche`. Exact-name
     quota ≤30 unique / 7 days.
 

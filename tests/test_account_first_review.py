@@ -14,8 +14,13 @@ from fanops.ledger import Ledger
 from fanops.accounts import Accounts
 from fanops.models import (Source, Moment, Clip, Post, Batch, Render, HookSource, Platform, PostState,
                            ClipState, MomentState, Fmt)
-from fanops.studio.views import (SurfacePost, review_buckets, review_progress,
-                                 account_pivot_rows, source_universe)
+from fanops.studio.views_review import (
+    SurfacePost,
+    review_buckets,
+    review_progress,
+    account_pivot_rows,
+    source_universe,
+)
 
 NOW = datetime(2026, 6, 6, 12, 0, tzinfo=timezone.utc)
 def _z(dt): return dt.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
@@ -180,7 +185,7 @@ def test_surface_no_render_is_fail_open(tmp_path):
 
 # ============================ Task 8 — scoped bulk approve (account × batch × source) ============================
 def test_approve_account_scoped_by_source(tmp_path):
-    from fanops.studio.actions import approve_account
+    from fanops.studio.actions_approve import approve_account
     cfg = Config(root=tmp_path); _seed_accounts(cfg); led = Ledger.load(cfg)
     led.add_batch(Batch(id="b1", name="Launch", target_accounts=["a"]))
     _lineage(led, cid="clip_a", mid="m_a", sid="s_1")
@@ -197,7 +202,7 @@ def test_approve_account_scoped_by_source(tmp_path):
     assert led.posts["p_b1"].state is PostState.awaiting_approval   # other account untouched
 
 def test_approve_account_scoped_source_idempotent(tmp_path):
-    from fanops.studio.actions import approve_account
+    from fanops.studio.actions_approve import approve_account
     cfg = Config(root=tmp_path); _seed_accounts(cfg); led = Ledger.load(cfg)
     _lineage(led, cid="clip_a", mid="m_a", sid="s_1")
     _await(led, "p_a1", "clip_a", "a")
@@ -206,7 +211,7 @@ def test_approve_account_scoped_source_idempotent(tmp_path):
     assert approve_account(cfg, "a", source="s_1").detail["approved"] == 0   # re-run = 0 newly approved
 
 def test_approve_account_dangling_lineage_not_over_approved(tmp_path):
-    from fanops.studio.actions import approve_account
+    from fanops.studio.actions_approve import approve_account
     cfg = Config(root=tmp_path); _seed_accounts(cfg); led = Ledger.load(cfg)
     # a post whose clip has NO moment/source lineage must NOT match a source-scoped approve
     led.add_post(Post(id="p_orphan", parent_id="clip_gone", account="a", account_id="1",

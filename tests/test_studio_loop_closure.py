@@ -7,6 +7,8 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Source, Moment, Clip, Post, Platform, PostState, ClipState, MomentState, Fmt
 from fanops.studio import actions
+from fanops.studio import actions_publish
+from fanops.studio import actions_recover
 
 _NOW = datetime(2026, 6, 15, 12, 0, tzinfo=timezone.utc)
 _PAST = "2020-06-06T12:00:00Z"
@@ -36,13 +38,13 @@ def _client(cfg):
 
 def test_resolve_post_mark_failed(tmp_path):
     cfg = Config(root=tmp_path); _accounts(cfg); _seed_inflight(cfg)
-    res = actions.resolve_post(cfg, "p1", "failed")
+    res = actions_recover.resolve_post(cfg, "p1", "failed")
     assert res.ok and Ledger.load(cfg).posts["p1"].state is PostState.failed
 
 def test_resolve_post_mark_published_requires_url(tmp_path):
     cfg = Config(root=tmp_path); _accounts(cfg); _seed_inflight(cfg)
-    assert not actions.resolve_post(cfg, "p1", "published").ok
-    res = actions.resolve_post(cfg, "p1", "published", url="https://www.instagram.com/p/abc/")
+    assert not actions_recover.resolve_post(cfg, "p1", "published").ok
+    res = actions_recover.resolve_post(cfg, "p1", "published", url="https://www.instagram.com/p/abc/")
     assert res.ok and Ledger.load(cfg).posts["p1"].state is PostState.published
 
 def test_resolve_post_published_clears_error_reason(tmp_path):
@@ -51,7 +53,7 @@ def test_resolve_post_published_clears_error_reason(tmp_path):
     led.posts["p1"] = led.posts["p1"].model_copy(
         update={"error_reason": "publish_missing_url: no media_urls"})
     led.save()
-    res = actions.resolve_post(cfg, "p1", "published", url="https://www.instagram.com/p/abc/")
+    res = actions_recover.resolve_post(cfg, "p1", "published", url="https://www.instagram.com/p/abc/")
     assert res.ok
     p = Ledger.load(cfg).posts["p1"]
     assert p.state is PostState.published and p.error_reason is None
@@ -63,7 +65,7 @@ def test_resolve_post_with_submission_id_enables_metrics(tmp_path):
     led.posts["p1"] = led.posts["p1"].model_copy(
         update={"submission_id": "fanops_t", "reconcile_candidate_id": "cand-x"})
     led.save()
-    res = actions.resolve_post(cfg, "p1", "published",
+    res = actions_recover.resolve_post(cfg, "p1", "published",
                                url="https://www.instagram.com/p/abc/",
                                submission_id="zernio-real-99")
     assert res.ok
@@ -89,7 +91,7 @@ def test_resolve_post_rejects_non_terminal_states(tmp_path):
     cfg = Config(root=tmp_path); _accounts(cfg)
     for st in (PostState.queued, PostState.awaiting_approval, PostState.submitting):
         _seed_queued(cfg, pid="p1", state=PostState.queued)
-        res = actions.resolve_post(cfg, "p1", st.value)
+        res = actions_recover.resolve_post(cfg, "p1", st.value)
         assert res.ok is False and "resolve only supports" in (res.error or "")
         assert Ledger.load(cfg).posts["p1"].state is PostState.queued
 
@@ -131,7 +133,7 @@ def test_bulk_send_to_review_skips_needs_reconcile(tmp_path):
     led.add_post(Post(id="p1", parent_id="c0", account="a", account_id="ig1", platform=Platform.instagram,
                       caption="c", state=PostState.needs_reconcile, scheduled_time=_PAST, submission_id="x"))
     led.save()
-    res = actions.bulk_send_to_review(cfg, ["p1"], reason="test")
+    res = actions_recover.bulk_send_to_review(cfg, ["p1"], reason="test")
     assert res.ok and res.detail["skipped"] == 1 and res.detail["moved"] == 0
     assert Ledger.load(cfg).posts["p1"].state is PostState.needs_reconcile
 
@@ -151,7 +153,7 @@ def test_bulk_send_to_review_clears_error_reason_latch(tmp_path):
                       caption="c", state=PostState.failed, error_reason="429 rate limited",
                       submission_id="sub_x", batch_id="batch_y"))
     led.save()
-    res = actions.bulk_send_to_review(cfg, ["p1"], reason="revert")
+    res = actions_recover.bulk_send_to_review(cfg, ["p1"], reason="revert")
     assert res.ok and res.detail["moved"] == 1
     p = Ledger.load(cfg).posts["p1"]
     assert p.state is PostState.awaiting_approval
@@ -172,9 +174,9 @@ def test_studio_publish_guard_blocks_unmapped_channel(tmp_path, monkeypatch):
     led.add_post(Post(id="p1", parent_id="c0", account="a", account_id="ig1", platform=Platform.instagram,
                       caption="c", state=PostState.queued, scheduled_time=_PAST))
     led.save()
-    err = actions._studio_publish_guard(cfg, Ledger.load(cfg).posts["p1"])
+    err = actions_publish._studio_publish_guard(cfg, Ledger.load(cfg).posts["p1"])
     assert err and "not mapped" in err.lower()
-    res = actions.publish_now(cfg, "p1")
+    res = actions_publish.publish_now(cfg, "p1")
     assert not res.ok and "not mapped" in res.error.lower()
 
 def test_daemon_health_shows_ok_when_alive(tmp_path):

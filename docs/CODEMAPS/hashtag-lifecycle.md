@@ -168,7 +168,7 @@ Public imports stay on `fanops_hashtags` (thin facade); implementation:
 | send decision + vendor text (`send_decision`, `posted_text_for`) | `src/fanops/caption_compose.py` |
 | caption-time picks (`ship_from_lock`) + lock menu helpers | `src/fanops/hashtags.py` |
 | caption ingest / compose | `src/fanops/caption.py` |
-| per-source lock producer | `src/fanops/source_tags.py` |
+| per-source lock producer | `src/fanops/source_tags_scrape.py` |
 | Safari session + tag API (`open_web_session`, `IgWebSession`) | `src/fanops/ig_web_scrape.py` |
 | in-tab XHR, pacing, tick slot, stop exceptions | `src/fanops/ig_safari_shell.py` |
 | remesure orchestration + CLI refresh/scrape-login | `src/fanops/hashtag_refresh.py` |

@@ -14,7 +14,7 @@ pytest.importorskip("flask")
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Post, Platform, PostState, Clip, ClipState, LIFT_SCORE, Source, Moment
-from fanops.studio import views
+from fanops.studio import views_posted
 
 
 def _client(cfg):
@@ -24,7 +24,7 @@ def _client(cfg):
 
 def _row(post_id, clip_id, lift, **over):
     """A bare PostedRow with the fields lineage_stats/metric_peaks read (no ledger needed for unit tests)."""
-    return views.PostedRow(post_id=post_id, clip_id=clip_id, account=over.get("account", "a"),
+    return views_posted.PostedRow(post_id=post_id, clip_id=clip_id, account=over.get("account", "a"),
                            platform="instagram", caption="x", public_url=None, scheduled_time=None,
                            lift_score=lift, saves=over.get("saves"), shares=over.get("shares"),
                            retention=over.get("retention"), reach=over.get("reach"),
@@ -54,7 +54,7 @@ def _seed_published(cfg, *, pid, clip="clip_1", lift=None, account="a", hook=Non
 
 # ── lineage_stats: rank siblings by lift within a clip ─────────────────────────────────────────────
 def test_lineage_ranks_siblings_by_lift():
-    rows = views.lineage_stats([_row("a", "clip_1", 0.9), _row("b", "clip_1", 0.5)])
+    rows = views_posted.lineage_stats([_row("a", "clip_1", 0.9), _row("b", "clip_1", 0.5)])
     win = next(r for r in rows if r.post_id == "a"); lose = next(r for r in rows if r.post_id == "b")
     assert win.sibling_count == 2 and lose.sibling_count == 2
     assert win.rank == 1 and lose.rank == 2
@@ -63,20 +63,20 @@ def test_lineage_ranks_siblings_by_lift():
 
 
 def test_winner_is_rank_one_delta_zero():
-    rows = views.lineage_stats([_row("a", "c", 0.3), _row("b", "c", 0.7), _row("d", "c", 0.1)])
+    rows = views_posted.lineage_stats([_row("a", "c", 0.3), _row("b", "c", 0.7), _row("d", "c", 0.1)])
     best = next(r for r in rows if r.post_id == "b")
     assert best.rank == 1 and best.delta_vs_best == 0.0 and best.sibling_count == 3
 
 
 def test_singleton_clip_has_no_winner_badge():
-    rows = views.lineage_stats([_row("solo", "clip_solo", 0.5)])
+    rows = views_posted.lineage_stats([_row("solo", "clip_solo", 0.5)])
     r = rows[0]
     assert r.sibling_count == 1                       # one post -> a lineage of one
     assert not (r.rank == 1 and r.sibling_count > 1)  # the star condition is FALSE -> no badge in the panel
 
 
 def test_competition_ranking_ties_both_rank_one():
-    rows = views.lineage_stats([_row("a", "c", 0.8), _row("b", "c", 0.8), _row("d", "c", 0.4)])
+    rows = views_posted.lineage_stats([_row("a", "c", 0.8), _row("b", "c", 0.8), _row("d", "c", 0.4)])
     a = next(r for r in rows if r.post_id == "a"); b = next(r for r in rows if r.post_id == "b")
     d = next(r for r in rows if r.post_id == "d")
     assert a.rank == 1 and b.rank == 1 and a.delta_vs_best == 0.0 and b.delta_vs_best == 0.0
@@ -85,7 +85,7 @@ def test_competition_ranking_ties_both_rank_one():
 
 def test_lineage_fail_open_on_none_lift():
     # an unmeasured sibling (lift None) still counts toward the lineage size but can't be RANKED
-    rows = views.lineage_stats([_row("measured", "c", 0.6), _row("blank", "c", None)])
+    rows = views_posted.lineage_stats([_row("measured", "c", 0.6), _row("blank", "c", None)])
     m = next(r for r in rows if r.post_id == "measured"); b = next(r for r in rows if r.post_id == "blank")
     assert m.sibling_count == 2 and b.sibling_count == 2
     assert m.rank == 1 and m.delta_vs_best == 0.0
@@ -93,20 +93,20 @@ def test_lineage_fail_open_on_none_lift():
 
 
 def test_lineage_ignores_falsy_clip_id():
-    rows = views.lineage_stats([_row("a", "", 0.9), _row("b", None, 0.5)])
+    rows = views_posted.lineage_stats([_row("a", "", 0.9), _row("b", None, 0.5)])
     assert all(r.sibling_count is None and r.rank is None for r in rows)  # untouched — no join key
 
 
 def test_lineage_ranks_within_the_passed_set():
     # ranks within whatever filtered list is handed in (the route passes the account/batch-filtered rows)
-    filtered = views.lineage_stats([_row("a", "c", 0.4), _row("b", "c", 0.9)])   # 'b' would NOT be top if a stronger sibling existed elsewhere
+    filtered = views_posted.lineage_stats([_row("a", "c", 0.4), _row("b", "c", 0.9)])   # 'b' would NOT be top if a stronger sibling existed elsewhere
     assert next(r for r in filtered if r.post_id == "b").rank == 1
 
 
 def test_lineage_returns_new_rows_originals_untouched():
     # MOL-70: lineage_stats must NOT mutate the caller-owned rows — it returns a NEW annotated list.
     originals = [_row("a", "clip_1", 0.9), _row("b", "clip_1", 0.5)]
-    out = views.lineage_stats(originals)
+    out = views_posted.lineage_stats(originals)
     assert all(r.sibling_count is None and r.rank is None and r.delta_vs_best is None for r in originals)
     assert [r.post_id for r in out] == ["a", "b"]        # same order, same length as the input
     win, lose = out
@@ -118,7 +118,7 @@ def test_lineage_returns_new_rows_originals_untouched():
 # ── flag-independence (the honest OFF firewall) ────────────────────────────────────────────────────
 def test_lineage_is_creative_variation_independent(monkeypatch):
     def annotate():
-        rows = views.lineage_stats([_row("a", "c", 0.9), _row("b", "c", 0.5)])
+        rows = views_posted.lineage_stats([_row("a", "c", 0.9), _row("b", "c", 0.5)])
         return [(r.post_id, r.sibling_count, r.rank, r.delta_vs_best) for r in rows]
     monkeypatch.setenv("FANOPS_CREATIVE_VARIATION", "1"); on = annotate()
     monkeypatch.setenv("FANOPS_CREATIVE_VARIATION", "0"); off = annotate()
@@ -129,22 +129,22 @@ def test_lineage_is_creative_variation_independent(monkeypatch):
 def test_metric_peaks_takes_column_max():
     rows = [_row("a", "c", 0.5, saves=10, shares=2, reach=None),
             _row("b", "c", 0.5, saves=40, shares=None, reach=100)]
-    peaks = views.metric_peaks(rows)
+    peaks = views_posted.metric_peaks(rows)
     assert peaks["saves"] == 40 and peaks["shares"] == 2 and peaks["reach"] == 100
     assert peaks["retention"] is None                    # absent on every row -> None (renders no bar)
 
 
 def test_bar_pct_proportional_and_clamped():
-    assert views.bar_pct(20, 40) == 50
-    assert views.bar_pct(40, 40) == 100
-    assert views.bar_pct(80, 40) == 100                  # clamped to 100
+    assert views_posted.bar_pct(20, 40) == 50
+    assert views_posted.bar_pct(40, 40) == 100
+    assert views_posted.bar_pct(80, 40) == 100                  # clamped to 100
 
 
 def test_bar_pct_fail_safe():
-    assert views.bar_pct(None, 40) == 0
-    assert views.bar_pct(10, None) == 0
-    assert views.bar_pct(10, 0) == 0                     # no divide-by-zero
-    assert views.bar_pct("x", 40) == 0                   # non-numeric -> 0, never raises
+    assert views_posted.bar_pct(None, 40) == 0
+    assert views_posted.bar_pct(10, None) == 0
+    assert views_posted.bar_pct(10, 0) == 0                     # no divide-by-zero
+    assert views_posted.bar_pct("x", 40) == 0                   # non-numeric -> 0, never raises
 
 
 # ── routes render the winner star, lineage chip, delta and micro-bars ──────────────────────────────
@@ -174,9 +174,9 @@ def test_lift_route_carries_clip_id_and_bars(tmp_path):
     _seed_published(cfg, pid="v2", clip="clip_1", lift=0.30, hook="H2", state=PostState.analyzed,
                     metrics_extra={"saves": 10})
     led = Ledger.load(cfg)
-    view = views.lift_rows(led, cfg)
+    view = views_posted.lift_rows(led, cfg)
     assert all(getattr(r, "clip_id", None) == "clip_1" for r in view.variant_rows)  # LiftRow now carries it
-    annotated = views.lineage_stats(view.variant_rows)
+    annotated = views_posted.lineage_stats(view.variant_rows)
     assert any(r.rank == 1 and r.sibling_count == 2 for r in annotated)
     html = _client(cfg).get("/posted").data.decode()   # U10: the Lift lens is folded onto /posted
     assert "★" in html and 'class="bar metric-bar"' in html

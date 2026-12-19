@@ -165,7 +165,7 @@ def test_publish_instagram_still_stub(tmp_path, monkeypatch, mocker):
 
 def test_youtube_ships_the_tag_line_first_and_in_settings_tags(tmp_path, monkeypatch, mocker):
     import json
-    from fanops.source_tags import source_tag_locks_path
+    from fanops.source_tags_sidecar import source_tag_locks_path
     monkeypatch.setenv("POSTIZ_URL", "http://localhost:4007/api"); monkeypatch.setenv("POSTIZ_API_KEY", "k")
     cfg = Config(root=tmp_path); led = Ledger.load(cfg)
     _yt_lineage(led, hook="they slept on me")

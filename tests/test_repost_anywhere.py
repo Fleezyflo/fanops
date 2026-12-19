@@ -10,7 +10,7 @@ pytest.importorskip("flask")
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Post, Platform, PostState, Clip, ClipState, Moment, Source, Fmt
-from fanops.studio import actions
+from fanops.studio import actions_crosspost
 
 
 def _client(cfg):
@@ -49,7 +49,7 @@ def test_repost_to_other_accounts_mints_on_each_target(tmp_path):
     cfg = Config(root=tmp_path)
     _accounts(cfg, {"a0": ["instagram"], "a1": ["instagram"], "a2": ["instagram"]})
     _seed_published(cfg, pid="p0", clip="clip_0", account="a0")
-    r = actions.repost_to_other_accounts(cfg, "p0", target_accounts=["a1", "a2"])
+    r = actions_crosspost.repost_to_other_accounts(cfg, "p0", target_accounts=["a1", "a2"])
     assert r.ok and r.detail["outcome"] == "repost_anywhere"
     by_surface = {ln["surface"]: ln for ln in r.detail["lines"]}
     assert by_surface["a1/instagram"]["status"] == "minted"
@@ -66,7 +66,7 @@ def test_repost_to_other_accounts_born_awaiting_no_schedule(tmp_path):
     cfg = Config(root=tmp_path)
     _accounts(cfg, {"a0": ["instagram"], "a1": ["instagram"]})
     _seed_published(cfg, pid="p0", clip="clip_0", account="a0")
-    actions.repost_to_other_accounts(cfg, "p0", target_accounts=["a1"])
+    actions_crosspost.repost_to_other_accounts(cfg, "p0", target_accounts=["a1"])
     np = [p for p in Ledger.load(cfg).posts.values() if p.account == "a1"][0]
     assert np.state is PostState.awaiting_approval and np.scheduled_time is None
 
@@ -76,9 +76,9 @@ def test_repost_to_other_accounts_idempotent_reclick(tmp_path):
     cfg = Config(root=tmp_path)
     _accounts(cfg, {"a0": ["instagram"], "a1": ["instagram"], "a2": ["instagram"]})
     _seed_published(cfg, pid="p0", clip="clip_0", account="a0")
-    actions.repost_to_other_accounts(cfg, "p0", target_accounts=["a1", "a2"])
+    actions_crosspost.repost_to_other_accounts(cfg, "p0", target_accounts=["a1", "a2"])
     before = len(Ledger.load(cfg).posts)
-    r = actions.repost_to_other_accounts(cfg, "p0", target_accounts=["a1", "a2"])
+    r = actions_crosspost.repost_to_other_accounts(cfg, "p0", target_accounts=["a1", "a2"])
     assert r.ok
     assert all(ln["status"] == "already_exists" for ln in r.detail["lines"])
     assert len(Ledger.load(cfg).posts) == before               # nothing new minted
@@ -89,7 +89,7 @@ def test_repost_all_others_skips_self(tmp_path):
     cfg = Config(root=tmp_path)
     _accounts(cfg, {"a0": ["instagram"], "a1": ["instagram"], "a2": ["instagram"]})
     _seed_published(cfg, pid="p0", clip="clip_0", account="a0")
-    r = actions.repost_to_other_accounts(cfg, "p0", all_others=True)
+    r = actions_crosspost.repost_to_other_accounts(cfg, "p0", all_others=True)
     assert r.ok
     minted = {ln["surface"] for ln in r.detail["lines"] if ln["status"] == "minted"}
     assert minted == {"a1/instagram", "a2/instagram"}
@@ -103,7 +103,7 @@ def test_repost_partial_success_ineligible_target_skipped(tmp_path):
     cfg = Config(root=tmp_path)
     _accounts(cfg, {"a0": ["instagram"], "a1": ["instagram"], "a2": ["tiktok"]})
     _seed_published(cfg, pid="p0", clip="clip_0", account="a0", platform=Platform.instagram)
-    r = actions.repost_to_other_accounts(cfg, "p0", target_accounts=["a1", "a2"])
+    r = actions_crosspost.repost_to_other_accounts(cfg, "p0", target_accounts=["a1", "a2"])
     assert r.ok                                                 # partial success is still ok=True
     by_surface = {ln["surface"]: ln for ln in r.detail["lines"]}
     assert by_surface["a1/instagram"]["status"] == "minted"
@@ -118,7 +118,7 @@ def test_repost_all_skipped_is_not_ok(tmp_path):
     cfg = Config(root=tmp_path)
     _accounts(cfg, {"a0": ["instagram"], "a2": ["tiktok"]})
     _seed_published(cfg, pid="p0", clip="clip_0", account="a0", platform=Platform.instagram)
-    r = actions.repost_to_other_accounts(cfg, "p0", target_accounts=["a2"])
+    r = actions_crosspost.repost_to_other_accounts(cfg, "p0", target_accounts=["a2"])
     assert not r.ok
     assert not any(p.state is PostState.awaiting_approval for p in Ledger.load(cfg).posts.values())
 
@@ -128,7 +128,7 @@ def test_repost_to_other_accounts_dedups_and_ignores_source(tmp_path):
     cfg = Config(root=tmp_path)
     _accounts(cfg, {"a0": ["instagram"], "a1": ["instagram"]})
     _seed_published(cfg, pid="p0", clip="clip_0", account="a0")
-    r = actions.repost_to_other_accounts(cfg, "p0", target_accounts=["a1", "a1", "a0"])
+    r = actions_crosspost.repost_to_other_accounts(cfg, "p0", target_accounts=["a1", "a1", "a0"])
     assert r.ok
     assert [ln["surface"] for ln in r.detail["lines"]] == ["a1/instagram"]   # one line, source dropped
 
@@ -138,14 +138,14 @@ def test_repost_to_other_accounts_carries_batch_id(tmp_path):
     cfg = Config(root=tmp_path)
     _accounts(cfg, {"a0": ["instagram"], "a1": ["instagram"]})
     _seed_published(cfg, pid="p0", clip="clip_0", account="a0", batch_id="bx")
-    r = actions.repost_to_other_accounts(cfg, "p0", target_accounts=["a1"])
+    r = actions_crosspost.repost_to_other_accounts(cfg, "p0", target_accounts=["a1"])
     assert r.detail["batch_id"] == "bx"
 
 
 def test_repost_to_other_accounts_unknown_post_errors(tmp_path):
     cfg = Config(root=tmp_path)
     _accounts(cfg, {"a0": ["instagram"], "a1": ["instagram"]})
-    r = actions.repost_to_other_accounts(cfg, "nope", target_accounts=["a1"])
+    r = actions_crosspost.repost_to_other_accounts(cfg, "nope", target_accounts=["a1"])
     assert not r.ok and "no such post" in r.error
 
 
@@ -154,7 +154,7 @@ def test_repost_to_other_accounts_no_targets_errors(tmp_path):
     cfg = Config(root=tmp_path)
     _accounts(cfg, {"a0": ["instagram"], "a1": ["instagram"]})
     _seed_published(cfg, pid="p0", clip="clip_0", account="a0")
-    r = actions.repost_to_other_accounts(cfg, "p0", target_accounts=[])
+    r = actions_crosspost.repost_to_other_accounts(cfg, "p0", target_accounts=[])
     assert not r.ok
 
 
@@ -163,7 +163,7 @@ def test_repost_post_detail_exposes_batch_id(tmp_path):
     cfg = Config(root=tmp_path)
     _accounts(cfg, {"a0": ["instagram"]})
     _seed_published(cfg, pid="p0", clip="clip_0", account="a0", batch_id="bx")
-    r = actions.repost_post(cfg, "p0")
+    r = actions_crosspost.repost_post(cfg, "p0")
     assert r.ok and r.detail["batch_id"] == "bx"               # exposed for the Review link (was already on the Post)
 
 

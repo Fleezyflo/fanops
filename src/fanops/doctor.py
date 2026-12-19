@@ -27,7 +27,7 @@ def _check(label: str, ok: bool = True, hint: str = "", *, severity: str | None 
     Severity is imported call-time so doctor→health_model stays lazy (layer DAG / ARCH-007).
     Callers may pass a severity string ("warn"/"fail"/…) or a Severity enum member.
     """
-    from fanops.health_model import Severity
+    from fanops.health_types import Severity
     if severity is None:
         sev = Severity.OK if ok else Severity.FAIL
     elif isinstance(severity, Severity):
@@ -79,12 +79,6 @@ def _hashtag_scrape_check(cfg: Config, *, open_client=None, probe_resolve=None) 
     if any(scrape_session_path(cfg, u).exists() for u in scrape_users(cfg)):
         return _check(lbl, False, "scrape session file is empty or unreadable — run fanops hashtags scrape-login")
     return None  # N/A — credentials without session is setup incompleteness
-
-
-def _postiz_reach_check(cfg: Config, *, probe=None):
-    """Deprecated internal — use health_model.postiz_doctor_check (ONE probe). Kept as thin alias for tests."""
-    from fanops.health_model import postiz_doctor_check
-    return postiz_doctor_check(cfg, probe=probe)
 
 
 def _zernio_reach_check(cfg: Config, *, auth=None):
@@ -218,7 +212,7 @@ def _daemon_liveness_check(cfg: Config, *, status_reader=None) -> dict:
         else:
             raise
     # (a) heartbeat staleness / absence — mid-pass stage overrides stale heartbeat (shared with daemon.status)
-    from fanops.health_model import daemon_progress, _STAGE_HANG_CEILING_S
+    from fanops.health_probes import daemon_progress, _STAGE_HANG_CEILING_S
     alive_mid, progress_line, snap = daemon_progress(cfg)
     stale = age is None or age > _DAEMON_STALE_TICKS * interval
     if alive_mid:
@@ -691,7 +685,8 @@ def _assemble_doctor_checks(cfg: Config, *, get=None, postiz_probe=None, zernio_
         checks.append(_check("Postiz learning ready (key + channels mapped + cutover validated)", ready, hint))
 
     # D15: live-route COHERENCE via health_model.half_live_state — ONE compute for doctor + UI (MOL-965 WP2).
-    from fanops.health_model import HALF_LIVE_CHECK_LABEL, half_live_state
+    from fanops.health_projectors import half_live_state
+    from fanops.health_types import HALF_LIVE_CHECK_LABEL
     hl = half_live_state(cfg)
     if cfg.is_live:
         # Always emit the check from half_live_state — same hint strip/Go-Live project.
@@ -714,7 +709,8 @@ def _assemble_doctor_checks(cfg: Config, *, get=None, postiz_probe=None, zernio_
     # backend deployment), FAILS CLOSED on a down/unauthorized/erroring probe, and NEVER echoes a key. The
     # probes are injected so tests never hit the network; None -> the real client.
     # Observe: caller must inject snapshot probes (build_health_report does); never default to live.
-    pcheck = _postiz_reach_check(cfg, probe=postiz_probe)
+    from fanops.health_probes import postiz_doctor_check
+    pcheck = postiz_doctor_check(cfg, probe=postiz_probe)
     if pcheck is not None:
         checks.append(pcheck)
     if probe_policy == "observe" and zernio_auth is None:
@@ -763,13 +759,13 @@ def _studio_resident_check() -> dict | None:
 
 def _sibling_launchd_checks() -> list[dict]:
     """M2-D: poll-timer siblings share M2-C's plist-on-disk + not-loaded alarm. N/A when not installed."""
-    from fanops import daemon
+    from fanops import daemon_siblings
     checks: list[dict] = []
-    for sib in daemon.sibling_agents_status():
+    for sib in daemon_siblings.sibling_agents_status():
         if not sib.get("installed"):
             continue
         lbl = (f"launchd sibling {sib['short']} loaded "
-               f"(StartInterval {daemon.SIBLING_POLL_INTERVAL_S}s poll-timer)")
+               f"(StartInterval {daemon_siblings.SIBLING_POLL_INTERVAL_S}s poll-timer)")
         if sib.get("alarm"):
             checks.append(_check(lbl, False,
                                  f"{sib['verdict']} — reload ~/Library/LaunchAgents/{sib['label']}.plist "

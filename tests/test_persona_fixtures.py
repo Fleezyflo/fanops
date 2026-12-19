@@ -3,6 +3,7 @@ import json
 from fanops.config import Config
 from fanops.accounts import Accounts, link_persona
 from fanops import personas as P
+from fanops import persona_store
 
 
 def ensure_archetype_personas(cfg: Config) -> Accounts:
@@ -25,9 +26,9 @@ def ensure_archetype_personas(cfg: Config) -> Accounts:
              ["#drama", "#popculture"]),
         )
         for name, voice, scope, policy, angle, corpus in specs:
-            pid = P.add_persona(cfg, name=name, voice=voice, selection_scope=scope,
+            pid = persona_store.add_persona(cfg, name=name, voice=voice, selection_scope=scope,
                                 cut_policy=policy, hook_angle=angle, niche=["hiphop"])
-            P.apply_auto_corpus(cfg, pid, tags=corpus, meta={})
+            persona_store.apply_auto_corpus(cfg, pid, tags=corpus, meta={})
     pids = {p.name: p.id for p in P.Personas.load(cfg).personas}
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     if not cfg.accounts_path.exists():

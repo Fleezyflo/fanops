@@ -15,7 +15,7 @@ from fanops.accounts import Accounts
 from fanops.models import (Source, Moment, Clip, Post, Platform, PostState, ClipState, MomentState, Fmt,
                            ErrorKind)
 from fanops.studio.views_common import GRID_PAGE_SIZE
-from fanops.studio.views_results import failure_rollup
+from fanops.studio.views_posted import failure_rollup
 from fanops.studio.views_review import review_buckets
 
 NOW = datetime(2026, 6, 6, 12, 0, tzinfo=timezone.utc)
@@ -222,7 +222,7 @@ def test_failure_rollup_kwargless_call_is_unchanged(tmp_path):
 
 def test_failure_rollup_scope_matches_the_posted_library_it_sits_beside(tmp_path):
     # The whole point: the chip total and the row count under it answer the same question.
-    from fanops.studio.views_results import posted_library
+    from fanops.studio.views_posted import posted_library
     cfg = Config(root=tmp_path); _seed_failures(cfg)
     led = Ledger.load(cfg)
     rows = posted_library(led, cfg, account="a", batch="bx", delivery="failed")

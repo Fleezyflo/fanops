@@ -43,7 +43,7 @@ def test_reconcile_due_routes_zernio_when_global_dryrun(tmp_path, monkeypatch, m
         if "oembed" in u: return _R(200, {"author_unique_id": "tt", "author_url": "https://www.tiktok.com/@tt"})
         return _R(200, {"post": {"platforms": [{"platform": "tiktok", "status": "published",
                                                 "platformPostUrl": url, "accountId": {"_id": "z1", "username": "tt"}}]}})
-    mocker.patch("fanops.post.metrics.requests.get", side_effect=_get)
+    mocker.patch("requests.get", side_effect=_get)
     reconcile_due(cfg)
     led2 = Ledger.load(cfg)
     assert led2.posts["tt"].state is PostState.published
@@ -72,7 +72,7 @@ def test_reconcile_post_without_provider_parks_not_blotato(tmp_path, monkeypatch
 
 def test_reconcile_inflight_live_dryrun_global_zernio(tmp_path, monkeypatch, mocker):
     """Studio Check-for-links uses reconcile_due — must work live + global dryrun + per-channel zernio."""
-    from fanops.studio import actions
+    from fanops.studio import actions_publish
     monkeypatch.setenv("FANOPS_LIVE", "1")
     monkeypatch.setenv("FANOPS_POSTER", "dryrun")
     monkeypatch.setenv("ZERNIO_API_KEY", "sk_test")
@@ -92,7 +92,7 @@ def test_reconcile_inflight_live_dryrun_global_zernio(tmp_path, monkeypatch, moc
         if "oembed" in u: return _R(200, {"author_unique_id": "tt", "author_url": "https://www.tiktok.com/@tt"})
         return _R(200, {"post": {"platforms": [{"platform": "tiktok", "status": "published",
                                                 "platformPostUrl": url, "accountId": {"_id": "z1", "username": "tt"}}]}})
-    mocker.patch("fanops.post.metrics.requests.get", side_effect=_get)
-    res = actions.reconcile_inflight(cfg)
+    mocker.patch("requests.get", side_effect=_get)
+    res = actions_publish.reconcile_inflight(cfg)
     assert res.ok
     assert Ledger.load(cfg).posts["tt"].public_url == url

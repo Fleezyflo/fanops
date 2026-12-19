@@ -1,19 +1,19 @@
 {
   "$schema": "fanops-arch/derived/MANIFEST",
   "artifacts": {
-    "configuration.json": "0d3c3b968698d727",
-    "contract_surface.json": "ab591782783f1810",
-    "dependencies.json": "d10d924432b92e81",
-    "entities.json": "0ad559a3a88540d0",
-    "modules.json": "d5cede28116beb1a",
+    "configuration.json": "aa347da7031d4670",
+    "contract_surface.json": "c9a6f2ead9d1e8e1",
+    "dependencies.json": "40b0290985830de5",
+    "entities.json": "f30a3a7f6bf04fb3",
+    "modules.json": "cb520dec07f7c66f",
     "ratchets.json": "18d50fc09001599d",
-    "side_effects.json": "09a9a755e7a1a937",
-    "surfaces.json": "857bf88ca6e7a66e",
-    "unsupported.json": "7ba5f791d4373731"
+    "side_effects.json": "342a396a495722d8",
+    "surfaces.json": "d2a933d9541cdc98",
+    "unsupported.json": "77bf424ffbee7dd1"
   },
   "confidence": "CERTAIN",
   "determinism_contract": "Regenerating with no source change MUST reproduce these digests byte-for-byte. Nothing here stamps a wall-clock time: a generated artifact that changes on every run trains reviewers to ignore its diff.",
-  "fingerprint": "1f1fcb99ab6f84d0",
+  "fingerprint": "484178140f9042a3",
   "generated_by": "tools/arch",
   "generator_version": "arch/1.0.0",
   "hand_edits": "FORBIDDEN — this file is regenerated. Edit the code, or the DECLARED artifact it derives from, and re-run the regeneration command.",

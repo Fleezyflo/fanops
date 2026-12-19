@@ -16,7 +16,7 @@ from fanops.ledger import Ledger
 from fanops.models import (SourceState, MomentState, ClipState, PostState, Fmt, PLATFORM_ASPECT, on_screen_hook)
 from fanops.accounts import Accounts
 from fanops.ingest import stage_inbox_candidates, ingest_staged, _archive_staged
-from fanops.transcribe import transcribe_source, adopt_transcript_keep_state
+from fanops.transcribe_engine import transcribe_source, adopt_transcript_keep_state
 from fanops.signals import detect_signals
 from fanops.moments import request_moments, ingest_moments, request_moment_hooks, ingest_moment_hooks, source_needs_hook_pass
 from fanops.hookscore import log_hook_quality
@@ -40,7 +40,8 @@ from fanops.timeutil import _aware_utc
 from fanops import overlay, produce
 from fanops.pipeline_run import note_stage
 from fanops.reframe_apply import MigrationLockHeld
-from fanops.source_tags import lock_ready_sources, shortlist_source_tags
+from fanops.source_tags_shortlist import shortlist_source_tags
+from fanops.source_tags_walk import lock_ready_sources
 
 def _aspects_for(accts: Accounts) -> set[Fmt]:
     return {PLATFORM_ASPECT.get(s.platform, Fmt.r9x16) for s in accts.surfaces()} or {Fmt.r9x16}
@@ -71,7 +72,7 @@ _FORCE_RESUMABLE = (SourceState.moments_decided, SourceState.retired, SourceStat
                     SourceState.catalogued)
 def _force_reset_to_catalogued(led: Ledger, cfg: Config, source_id: str, s) -> None:
     from fanops.agentstep import discard_gates_for
-    from fanops.transcribe import purge_source_artifacts
+    from fanops.transcribe_engine import purge_source_artifacts
     clip_ids = [c.id for c in led.clips.values()
                 if (mom := led.moments.get(c.parent_id)) and mom.parent_id == source_id]
     # MOL-814: preserve_vocals is stamped by transcribe at the failure site — never reconstructed

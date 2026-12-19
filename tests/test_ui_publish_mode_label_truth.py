@@ -13,7 +13,7 @@ it) MUST read the per-channel truth via `_publish_mode_label`, not the raw
 from __future__ import annotations
 import json
 from fanops.config import Config
-from fanops.studio import views
+from fanops.studio import views_run
 
 
 def _seed_live_per_channel(cfg, monkeypatch):
@@ -38,7 +38,7 @@ def test_pipeline_status_backend_speaks_per_channel_truth_not_dryrun_global(tmp_
     legacy FANOPS_POSTER global is still 'dryrun'."""
     cfg = Config(root=tmp_path)
     _seed_live_per_channel(cfg, monkeypatch)
-    status = views.pipeline_status(cfg)
+    status = views_run.pipeline_status(cfg)
     assert status["backend"] != "dryrun", (
         f"pipeline_status['backend'] is LYING: shows {status['backend']!r} on a live "
         f"per-channel deployment. The legacy FANOPS_POSTER fallback bridged through.")
@@ -55,6 +55,6 @@ def test_pipeline_status_backend_says_dryrun_when_not_live(tmp_path, monkeypatch
     cfg = Config(root=tmp_path)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(json.dumps({"accounts": []}))
-    status = views.pipeline_status(cfg)
+    status = views_run.pipeline_status(cfg)
     assert status["backend"] == "dryrun", (
         f"not-live system MUST say 'dryrun', got {status['backend']!r}")

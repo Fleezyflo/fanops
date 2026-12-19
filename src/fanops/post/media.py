@@ -67,8 +67,8 @@ def _media_cache_hit(url: str, backend: str) -> bool:
     return url.startswith("http")
 
 def _uploader_kwargs(backend: str, account_id: str | None) -> dict:
-    """Only postiz/zernio uploaders require account_id — never pass it to the dryrun uploader."""
-    if backend in ("postiz", "zernio") and (account_id or "").strip():
+    """Only the postiz uploader takes account_id; zernio's presign is account-agnostic and dryrun has none."""
+    if backend == "postiz" and (account_id or "").strip():
         return {"account_id": account_id}
     return {}
 

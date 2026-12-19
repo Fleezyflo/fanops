@@ -195,6 +195,7 @@ def _produce_transcript(led: Ledger, cfg: Config, source_id: str, src, out_dir: 
     only contract change is that callers no longer pass lock_held= and the timeout is the single
     length-scaled cap — both deliberate consequences of M1's architecture collapse."""
     import fanops.transcribe as facade
+    from fanops import vocals
     # Vocal isolation (the music-transcription fix): strip the beat with Demucs so Whisper reads the
     # LYRICS, not the instrumental. Isolation ON + demucs/move failure -> SourceState.error (never
     # decode the mix). Isolation OFF leaves `audio` as the source path. The isolated mp3 is moved
@@ -211,7 +212,7 @@ def _produce_transcript(led: Ledger, cfg: Config, source_id: str, src, out_dir: 
             from fanops.pipeline_run import note_stage
             note_stage(cfg, "transcribe:demucs", source_id)
             try:
-                voc = facade.isolate_vocals(src.source_path, str(out_dir / "vocals"))
+                voc = vocals.isolate_vocals(src.source_path, str(out_dir / "vocals"))
             except ToolchainMissingError as e:
                 led.set_source_state(source_id, SourceState.error,
                                      error_reason=f"vocals isolation failed: {e}")
@@ -241,7 +242,7 @@ def _produce_transcript(led: Ledger, cfg: Config, source_id: str, src, out_dir: 
     timeout_s = _whisper_timeout(src.duration)
     t0 = time.monotonic()
     try:
-        r = facade.subprocess.run(cmd, check=False, capture_output=True, text=True, timeout=timeout_s)
+        r = subprocess.run(cmd, check=False, capture_output=True, text=True, timeout=timeout_s)
     except (FileNotFoundError, OSError) as e:
         # whisper ABSENT from PATH (or unspawnable): subprocess.run raises before the process
         # starts, which check=False does not cover (it only suppresses a nonzero RETURNCODE).

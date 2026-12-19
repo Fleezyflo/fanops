@@ -126,7 +126,7 @@ def test_discover_dedupes_already_seen_content(tmp_path):
     from fanops.config import Config
     from fanops.ledger import Ledger
     from fanops.models import Source, SourceState
-    from fanops.ingest import sha256_of
+    from fanops.media_probe import sha256_of
     src_dir = tmp_path / "bank"; src_dir.mkdir()
     f = src_dir / "dup.mp4"; _put(f, b"SAME")
     cfg = Config(root=tmp_path)
@@ -139,7 +139,7 @@ def test_discover_dedupes_already_seen_content(tmp_path):
 
 def test_intake_copies_only_approved_originals_to_inbox(tmp_path, mocker):
     from fanops.config import Config
-    from fanops.ingest import sha256_of
+    from fanops.media_probe import sha256_of
     src_dir = tmp_path / "bank"; src_dir.mkdir()
     keep = src_dir / "keep.mp4"; _put(keep, b"KEEP")
     drop = src_dir / "drop.mp4"; _put(drop, b"DROP")
@@ -158,7 +158,7 @@ def test_intake_copies_only_approved_originals_to_inbox(tmp_path, mocker):
 
 def test_intake_is_idempotent_and_reports_missing(tmp_path, mocker):
     from fanops.config import Config
-    from fanops.ingest import sha256_of
+    from fanops.media_probe import sha256_of
     src_dir = tmp_path / "bank"; src_dir.mkdir()
     f = src_dir / "x.mp4"; _put(f, b"X")
     cfg = Config(root=tmp_path)
@@ -200,7 +200,7 @@ def test_discover_corrupt_manifest_raises_typed_control_error(tmp_path):
 
 def test_intake_copy_stages_via_part_then_atomic_replace(tmp_path, mocker):
     from fanops.config import Config
-    from fanops.ingest import sha256_of
+    from fanops.media_probe import sha256_of
     src_dir = tmp_path / "bank"; src_dir.mkdir()
     f = src_dir / "keep.mp4"; _put(f, b"KEEP")
     cfg = Config(root=tmp_path)

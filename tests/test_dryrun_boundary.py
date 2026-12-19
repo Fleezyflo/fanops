@@ -20,8 +20,9 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Post, PostState, Platform, Clip, ClipState, Moment, MomentState, SourceState
 from fanops.post.run import publish_due
-from fanops.studio import actions, views
-from fanops.studio.actions import approve_posts
+from fanops.studio import actions
+from fanops.studio import views_golive
+from fanops.studio.actions_approve import approve_posts
 
 
 def _cfg(tmp_path, monkeypatch):
@@ -135,7 +136,7 @@ def test_ship_route_steps_2_6_dryrun_smoke(tmp_path, monkeypatch, mocker):
     assert brief["ok"] and accounts["ok"]
 
     # §0 step 3 · Go Live intake — channel readiness matrix green (dryrun; no go_live flip).
-    st = views.golive_status(cfg)
+    st = views_golive.golive_status(cfg)
     assert st.next_blocker == "" and all(c.ready for c in st.channels)
 
     # §0 step 4 · Upload + ingest inbox.

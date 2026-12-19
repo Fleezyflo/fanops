@@ -92,7 +92,8 @@ class _CmdRunPassOutcome:
 def cmd_run_pass(cfg: Config, base_time: str) -> _CmdRunPassOutcome:
     """One respond+advance converge-then-learn pass. status=None with halt_stderr = halted."""
     from fanops import cli
-    from fanops.fanops_hashtags import reset_safari_tick_slot
+    from fanops import timing_bias
+    from fanops.ig_safari_shell import reset_safari_tick_slot
     from fanops.pipeline_run import paused, run_lease
     reset_safari_tick_slot()
     # T1.3: the operator brake, checked BEFORE the lease is taken — a paused pump must not even
@@ -197,7 +198,7 @@ def cmd_run_pass(cfg: Config, base_time: str) -> _CmdRunPassOutcome:
     if cfg.timing_bias and cfg.is_live_backend:
         try:
             with Ledger.transaction(cfg) as led:
-                led = cli.apply_timing_bias(led, cfg)
+                led = timing_bias.apply_timing_bias(led, cfg)
         except Exception:
             with fail_open("cli._run_once timing_bias degrade:"):
                 raise
@@ -209,7 +210,7 @@ def cmd_run_pass(cfg: Config, base_time: str) -> _CmdRunPassOutcome:
     # raises. Non-fresh skips log (MOL-525): a missing scrape session must not look identical to a
     # correctly-throttled tick.
     try:
-        from fanops.fanops_hashtags import refresh_store_if_due
+        from fanops.hashtag_refresh import refresh_store_if_due
         r = refresh_store_if_due(cfg)
         if r.get("aborted"):     # no_scrape / freeze / busy: report the abort LOUDLY, never a false
                                  # store_refreshed (a skipped remesure is not a refresh)

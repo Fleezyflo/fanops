@@ -50,7 +50,7 @@ echo "Option A — Studio Posted tab: filter Failed, select both posts, click Re
 echo "Option B — Python recover_posts (retryable bucket: funnel 503 -> unknown):"
 $PY - <<PY
 from fanops.config import Config
-from fanops.studio.actions import recover_posts
+from fanops.studio.actions_recover import recover_posts
 cfg = Config()
 ids = ["post_43de48824815", "post_d32e79446f80"]
 res = recover_posts(cfg, ids, action="retry", reason="${REASON}")
@@ -82,7 +82,7 @@ for pid in "${POST_IDS[@]}"; do
   echo "--- publish_now $pid (Studio Schedule tab Publish now is equivalent) ---"
   $PY -c "
 from fanops.config import Config
-from fanops.studio.actions import publish_now
+from fanops.studio.actions_publish import publish_now
 print(publish_now(Config(), '${pid}', confirmed=True))
 "
 done

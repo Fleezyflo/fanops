@@ -17,7 +17,7 @@ from fanops import config_introspect
 from fanops.settings import (BOOL_ENV_FIELDS, BoolEnv, BoolFlag, EnvVar, OPERATOR_FLAGS,
                              STUDIO_SETTABLE, Settings, env_registry)
 from fanops.studio import golive
-from fanops.studio.actions import ActionResult
+from fanops.studio.actions_common import ActionResult
 
 PLANTED = "FANOPS_PLANTED_FLAG"
 

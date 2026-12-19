@@ -12,9 +12,10 @@ from fanops.caption import request_captions
 from fanops.config import Config
 from fanops.errors import ControlFileError
 from fanops.ig_hashtag_scrape import ScrapeUnavailable, search_hashtags_scrape
-from fanops.source_tags import (SOURCE_TAG_LOCKS_NAME, ensure_source_lock, load_source_tag_locks,
-                                lock_ready_sources, source_tag_locks_path)
-from fanops.studio.actions import regenerate_caption
+from fanops.source_tags_scrape import ensure_source_lock
+from fanops.source_tags_sidecar import SOURCE_TAG_LOCKS_NAME, load_source_tag_locks, source_tag_locks_path
+from fanops.source_tags_walk import lock_ready_sources
+from fanops.studio.actions_edit import regenerate_caption
 from hashtag_scrape_fakes import _FakeClient, _Media
 
 
@@ -128,7 +129,7 @@ def test_shortlist_names_candidates_from_title_and_transcript(mocker, tmp_path):
         return R()
 
     mocker.patch("fanops.llm.subprocess.run", side_effect=fake_run)
-    from fanops.source_tags import shortlist_source_tags
+    from fanops.source_tags_shortlist import shortlist_source_tags
     src = _src(title="Narrated breakdown of a trial", language="en")
     out = shortlist_source_tags(src, "the jury heard Tory Lanez testify", cfg=_cfg(tmp_path))
     assert out == ["#torylanez", "#megantheestallion"] + [f"#t{i}" for i in range(10)]
@@ -255,7 +256,7 @@ def test_shortlist_names_feed_exact_search(tmp_path, mocker):
         stderr = ""
 
     mocker.patch("fanops.llm.subprocess.run", return_value=R())
-    from fanops.source_tags import shortlist_source_tags
+    from fanops.source_tags_shortlist import shortlist_source_tags
     cfg = _cfg(tmp_path)
     client = _SearchClient(
         {"rickross": [_Hit("rickross")]},
@@ -538,8 +539,8 @@ def test_shortlist_reply_without_names_is_not_an_answer(tmp_path, mocker):
         stderr = ""
 
     mocker.patch("fanops.llm.subprocess.run", return_value=R())
-    from fanops.llm import LlmSchemaError
-    from fanops.source_tags import shortlist_source_tags
+    from fanops.llm_errors import LlmSchemaError
+    from fanops.source_tags_shortlist import shortlist_source_tags
     cfg = _cfg(tmp_path)
     with pytest.raises(LlmSchemaError):
         shortlist_source_tags(_src(), "the jury heard Tory Lanez testify", cfg=cfg)
@@ -644,8 +645,9 @@ def test_caption_menu_is_not_80_pile():
     assert "ship_from_lock" in regen
     assert "vet_hashtags_traced" not in inspect.getsource(ingest_captions)
     assert "vet_hashtags_traced" not in regen
-    import fanops.source_tags as st
-    st_src = inspect.getsource(st)
+    import fanops.source_tags_scrape as sts, fanops.source_tags_shortlist as stl
+    import fanops.source_tags_sidecar as stc, fanops.source_tags_walk as stw
+    st_src = "".join(inspect.getsource(m) for m in (sts, stl, stc, stw))
     assert "content_tag_candidates" not in st_src
     assert "_aligned_pool" not in st_src
     assert "_per_account_hashtag_stores" not in st_src
@@ -897,16 +899,16 @@ def test_ensure_source_lock_all_dead_keeps_only_the_catalog(tmp_path, monkeypatc
 
 def _freeze_accounts(cfg, accounts: dict) -> None:
     from fanops.controlio import write_json_atomic
-    from fanops.fanops_hashtags import _cooldown_path
+    from fanops.hashtag_scrape_policy import _cooldown_path
     write_json_atomic(_cooldown_path(cfg), {"accounts": accounts})
 
 
 def test_lock_walk_skips_loginrequired_freeze(tmp_path, monkeypatch):
     """Lock walk uses healthy peers only — a LoginRequired freeze is not retried."""
     from datetime import datetime, timezone
-    from fanops.fanops_hashtags import _healthy_scrape_users
+    from fanops.hashtag_scrape_policy import _healthy_scrape_users
     from fanops.ig_hashtag_scrape import scrape_session_path
-    from fanops.source_tags import _iter_lock_clients
+    from fanops.source_tags_walk import _iter_lock_clients
 
     cfg = _cfg(tmp_path)
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "mark,cisum,perca.late,wolf,ghost")
@@ -940,9 +942,9 @@ def test_lock_walk_skips_loginrequired_freeze(tmp_path, monkeypatch):
 def test_lock_walk_unfrozen_peer_not_loginrequired_freeze(tmp_path, monkeypatch):
     """One unfrozen session is walked; a LoginRequired-frozen peer is not."""
     from datetime import datetime, timezone
-    from fanops.fanops_hashtags import _healthy_scrape_users
+    from fanops.hashtag_scrape_policy import _healthy_scrape_users
     from fanops.ig_hashtag_scrape import scrape_session_path
-    from fanops.source_tags import _iter_lock_clients
+    from fanops.source_tags_walk import _iter_lock_clients
 
     cfg = _cfg(tmp_path)
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "mark,cisum")
@@ -972,8 +974,8 @@ def test_lock_walk_platform_error_freezes_and_rotates(tmp_path, monkeypatch):
     """Envelope probe ChallengeRequired must freeze that user and keep walking the peer."""
     from datetime import datetime, timezone, timedelta
     from instagrapi.exceptions import ChallengeRequired
-    from fanops.fanops_hashtags import _cooldown_path, _AUTH_DEATH_DELAY_S
-    from fanops.source_tags import _iter_lock_clients
+    from fanops.hashtag_scrape_policy import _cooldown_path, _AUTH_DEATH_DELAY_S
+    from fanops.source_tags_walk import _iter_lock_clients
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u1,u2")
     cfg = _cfg(tmp_path)
     t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
@@ -1074,7 +1076,7 @@ def test_no_seat_names_tory_lanez_then_a_seat_verifies_it(tmp_path, monkeypatch,
     LLM call."""
     from fanops.ledger import Ledger
     from fanops.models import Source, SourceState
-    from fanops.source_tags import shortlist_source_tags
+    from fanops.source_tags_shortlist import shortlist_source_tags
     from fanops.tag_activity import candidate_tags
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "mark")
     cfg = _cfg(tmp_path)
@@ -1252,10 +1254,10 @@ def test_lock_default_opener_is_open_client(tmp_path, monkeypatch):
     import inspect
     from types import SimpleNamespace
     import fanops.ig_web_scrape as igw
-    import fanops.source_tags as st
+    from fanops import source_tags_walk
     from fanops.ig_safari_shell import reset_safari_tick_slot
-    from fanops.source_tags import _iter_lock_clients
-    src = inspect.getsource(st._iter_lock_clients)
+    from fanops.source_tags_walk import _iter_lock_clients
+    src = inspect.getsource(source_tags_walk._iter_lock_clients)
     assert "open_client_fn or open_web_session" in src
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "mark")
     cfg = _cfg(tmp_path)
@@ -1286,7 +1288,7 @@ def test_lock_default_opener_is_open_client(tmp_path, monkeypatch):
 
 def test_lock_walk_marks_safari_tick_slot(tmp_path, monkeypatch):
     """HT5: opening Safari for lock walk claims the one-per-tick slot."""
-    from fanops.fanops_hashtags import reset_safari_tick_slot, safari_tick_slot_claimed
+    from fanops.ig_safari_shell import reset_safari_tick_slot, safari_tick_slot_claimed
     from fanops.ledger import Ledger
     from fanops.models import Source, SourceState
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "mark")
@@ -1320,7 +1322,7 @@ def _lock_ready_ledger(tmp_path, monkeypatch):
 
 def test_lock_ready_search_fail_resumes_across_ticks(tmp_path, monkeypatch):
     """First-name search_fail through lock_ready_sources keeps the pile until play_count lands."""
-    from fanops.fanops_hashtags import reset_safari_tick_slot
+    from fanops.ig_safari_shell import reset_safari_tick_slot
     cfg = _lock_ready_ledger(tmp_path, monkeypatch)
     calls = {"n": 0}
 
@@ -1390,7 +1392,7 @@ def test_lock_ready_search_fail_resumes_across_ticks(tmp_path, monkeypatch):
 
 def test_lock_ready_measure_fail_resumes_across_ticks(tmp_path, monkeypatch):
     """measure_fail through lock_ready_sources stores play_count on the next tick, then stamps."""
-    from fanops.fanops_hashtags import reset_safari_tick_slot
+    from fanops.ig_safari_shell import reset_safari_tick_slot
     cfg = _lock_ready_ledger(tmp_path, monkeypatch)
     calls = {"n": 0}
 
@@ -1563,7 +1565,7 @@ def test_advance_research_fn_names_the_transcript_subject(tmp_path, monkeypatch,
     import fanops.pipeline as pipeline
     from fanops.ledger import Ledger
     from fanops.models import Source, SourceState
-    from fanops.source_tags import shortlist_source_tags
+    from fanops.source_tags_shortlist import shortlist_source_tags
     monkeypatch.delenv("FANOPS_POSTER", raising=False)
     monkeypatch.setattr(pipeline, "shortlist_source_tags", shortlist_source_tags)  # conftest stubs it
     passed = {}
@@ -1787,8 +1789,7 @@ def test_graph_quota_after_scrape_still_stamps(tmp_path):
 
 def test_graph_search_quota_status_ignores_graph_cache_mute(tmp_path):
     from datetime import datetime, timezone
-    from fanops.source_tags import (GRAPH_TAG_CACHE_NAME, graph_search_quota_status,
-                                    graph_tag_cache_path)
+    from fanops.source_tags_sidecar import GRAPH_TAG_CACHE_NAME, graph_search_quota_status, graph_tag_cache_path
     cfg = _cfg(tmp_path)
     p = graph_tag_cache_path(cfg)
     p.parent.mkdir(parents=True, exist_ok=True)
@@ -1800,7 +1801,7 @@ def test_graph_search_quota_status_ignores_graph_cache_mute(tmp_path):
 
 def test_graph_cache_write_strips_quota_exhausted_at(tmp_path):
     from datetime import datetime, timezone
-    from fanops.source_tags import (_note_graph_id, graph_tag_cache_path, load_graph_tag_cache)
+    from fanops.source_tags_sidecar import _note_graph_id, graph_tag_cache_path, load_graph_tag_cache
     cfg = _cfg(tmp_path)
     p = graph_tag_cache_path(cfg)
     p.parent.mkdir(parents=True, exist_ok=True)
@@ -1814,7 +1815,7 @@ def test_graph_cache_write_strips_quota_exhausted_at(tmp_path):
 
 def test_graph_quota_exhausted_does_not_write_mute(tmp_path):
     from fanops.meta_graph import GraphQuotaExhausted
-    from fanops.source_tags import load_graph_tag_cache
+    from fanops.source_tags_sidecar import load_graph_tag_cache
     cfg = _cfg(tmp_path)
     names = ["a", "b"]
     client = _SearchClient({n: [_Hit(n)] for n in names},
@@ -2040,7 +2041,7 @@ def test_request_captions_opens_without_researched_at(tmp_path):
 
 
 def _cooldown_used(cfg, user):
-    from fanops.fanops_hashtags import _cooldown_path
+    from fanops.hashtag_scrape_policy import _cooldown_path
     p = _cooldown_path(cfg)
     if not p.exists():
         return 0
@@ -2084,7 +2085,7 @@ def test_unattended_lock_walks_budget_tags(tmp_path, monkeypatch):
     assert rec.get("verified") == ["#t0", "#t1", "#t2", "#t3"]
     assert rec.get("remaining") == [f"#t{i}" for i in range(4, 9)]
     assert seen == ["u"]
-    from fanops.fanops_hashtags import reset_safari_tick_slot
+    from fanops.ig_safari_shell import reset_safari_tick_slot
     reset_safari_tick_slot()  # second unattended tick
     ensure_source_lock(cfg, _src(), research_fn=lambda *_a: names, open_client_fn=opener,
                        **_ok_graph())
@@ -2130,7 +2131,7 @@ def test_unattended_exact_miss_pass_persists_and_advances(tmp_path, monkeypatch)
     assert rec.get("exact_miss") == ["#missa", "#missb"]
     assert rec.get("remaining") == ["#hitc", "#hitd"]
     assert not rec.get("researched_at")
-    from fanops.fanops_hashtags import reset_safari_tick_slot
+    from fanops.ig_safari_shell import reset_safari_tick_slot
     reset_safari_tick_slot()
     ensure_source_lock(cfg, _src(), research_fn=research, open_client_fn=opener, **_ok_graph())
     assert research_calls["n"] == 1
@@ -2232,7 +2233,7 @@ def _seed_source_with_tags(cfg, sid, tags, *, title="a session"):
 def test_hydrate_used_measured_writes_hydrated_at_not_researched_at(tmp_path):
     from fanops.caption_compose import posted_text_for, _source_lock_completed
     from fanops.ledger import Ledger
-    from fanops.source_tags import hydrate_locks_from_known
+    from fanops.source_tags_shortlist import hydrate_locks_from_known
     cfg = _cfg(tmp_path)
     _write_meas(cfg, {"#hiphop": 90.0, "#lyrics": 50.0, "#rap": 999.0})
     led = _seed_source_with_tags(cfg, "src_1", ["#lyrics", "#hiphop", "#storeonly"])
@@ -2261,7 +2262,7 @@ def test_hydrate_used_measured_writes_hydrated_at_not_researched_at(tmp_path):
 
 
 def test_hydrate_store_tag_not_on_source_stays_out(tmp_path):
-    from fanops.source_tags import hydrate_locks_from_known
+    from fanops.source_tags_shortlist import hydrate_locks_from_known
     cfg = _cfg(tmp_path)
     _write_meas(cfg, {"#hiphop": 90.0, "#rap": 999.0})
     led = _seed_source_with_tags(cfg, "src_1", ["#hiphop"])
@@ -2271,7 +2272,7 @@ def test_hydrate_store_tag_not_on_source_stays_out(tmp_path):
 
 
 def test_hydrate_merges_used_into_completed_lock(tmp_path):
-    from fanops.source_tags import hydrate_locks_from_known
+    from fanops.source_tags_shortlist import hydrate_locks_from_known
     cfg = _cfg(tmp_path)
     _write_meas(cfg, {"#hiphop": 90.0})
     led = _seed_source_with_tags(cfg, "src_1", ["#hiphop"])
@@ -2290,7 +2291,7 @@ def test_hydrate_merges_used_into_completed_lock(tmp_path):
 
 
 def test_known_lock_caps_at_twelve(tmp_path):
-    from fanops.source_tags import known_lock
+    from fanops.source_tags_shortlist import known_lock
     used = [f"#u{i}" for i in range(20)]
     measurements = {t: {"play_count": float(i + 1)} for i, t in enumerate(used)}
     lock = known_lock([], measurements, used, n=12)
@@ -2325,7 +2326,7 @@ def test_pile_cache_hit_stamps_without_safari(tmp_path):
 
 
 def test_lock_ready_does_not_mass_stamp_via_hydrate(tmp_path):
-    from fanops.source_tags import hydrate_locks_from_known
+    from fanops.source_tags_shortlist import hydrate_locks_from_known
     cfg = _cfg(tmp_path)
     _write_meas(cfg, {"#hiphop": 90.0, "#lyrics": 50.0})
     _seed_source_with_tags(cfg, "src_a", ["#hiphop"])
@@ -2485,7 +2486,7 @@ def test_ensure_source_lock_does_not_clobber_a_stamp_during_scrape(tmp_path):
 
 
 def test_unfinished_scrape_does_not_clobber_a_stamp_during_the_walk(tmp_path, monkeypatch):
-    from fanops.fanops_hashtags import reset_safari_tick_slot
+    from fanops.ig_safari_shell import reset_safari_tick_slot
     cfg = _cfg(tmp_path)
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u")
     names = [f"t{i}" for i in range(5)]
@@ -2531,7 +2532,7 @@ def test_a_rate_limited_nomination_records_nothing_against_the_source(tmp_path):
     """The LLM's rate or quota is not this video's failure: no research_fail, no row, and no seat used (False), so
     the walk goes on. Fails on 00b2777c, which logged research_fail for every nominator exception (three per
     canary tick)."""
-    from fanops.llm import LlmRateLimitError
+    from fanops.llm_errors import LlmRateLimitError
     cfg = _cfg(tmp_path)
 
     def refused(_s, _e):
@@ -2544,9 +2545,10 @@ def test_a_rate_limited_nomination_records_nothing_against_the_source(tmp_path):
 def test_a_tripped_breaker_holds_the_nomination_without_spawning_claude(tmp_path, mocker):
     """The walk's real nominator waits on the root's breaker: no claude, no row, no research_fail, no Safari seat."""
     from fanops.ledger import Ledger
-    from fanops.llm import LlmRateLimitError, claude_json
+    from fanops.llm import claude_json
+    from fanops.llm_errors import LlmRateLimitError
     from fanops.models import Source, SourceState
-    from fanops.source_tags import shortlist_source_tags
+    from fanops.source_tags_shortlist import shortlist_source_tags
     from claude_fakes import claude
     cfg = _cfg(tmp_path)
     led = Ledger.load(cfg)
@@ -2593,7 +2595,7 @@ def test_a_failed_naming_waits_and_the_next_source_is_named(tmp_path):
     RETRY_AFTER has passed. Fails on 3ad9adb2: the newest source was nominated, failed and ended the walk on
     every tick (canary u5b: three research_fail on one source, no nominator event for the other two)."""
     from datetime import timedelta
-    from fanops.llm import LlmSchemaError
+    from fanops.llm_errors import LlmSchemaError
     from fanops.source_tags_sidecar import RETRY_AFTER
     cfg = _cfg(tmp_path)
     _two_sources(cfg, tmp_path)
@@ -2625,8 +2627,9 @@ def test_a_held_naming_stamps_nothing_and_the_seat_goes_to_the_next_source(tmp_p
     """Negative control: a nomination the rate-limit breaker held is the LLM's, not this video's, so nothing is
     stamped. It used no seat, so the walk goes on and the next source's Safari scrape (the walk's non-LLM
     work) runs that tick. Fails on 3ad9adb2: the held nomination ended the walk on every tick of the outage."""
-    from fanops.llm import LlmRateLimitError, claude_json
-    from fanops.source_tags import shortlist_source_tags
+    from fanops.llm import claude_json
+    from fanops.llm_errors import LlmRateLimitError
+    from fanops.source_tags_shortlist import shortlist_source_tags
     from claude_fakes import claude
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "mark")
     cfg = _cfg(tmp_path)
@@ -2661,7 +2664,7 @@ def test_a_landed_naming_clears_the_failed_stamp(tmp_path):
     without `catalog_failed_at`."""
     from datetime import timedelta
     from fanops.ledger import Ledger
-    from fanops.llm import LlmSchemaError
+    from fanops.llm_errors import LlmSchemaError
     from fanops.models import Source, SourceState
     from fanops.source_tags_sidecar import RETRY_AFTER
     cfg = _cfg(tmp_path)

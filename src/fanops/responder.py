@@ -17,11 +17,19 @@ from fanops.agentstep import pending, request_path, write_response, latest_reque
 from fanops.escalation import (
     EscalationPosture, decide, record_attempt, clear_attempts as esc_clear_attempts,
 )
-from fanops.escalation import ATTEMPT_CEILING as _GATE_DETERMINISTIC_MAX  # noqa: F401 — re-exported for tests
 from fanops.gate_keys import gate_source_id as _gate_source_id
 from fanops.errors import ToolchainMissingError, fail_open
-from fanops.llm import (claude_json_meta, LlmTimeoutError, LlmRateLimitError, LlmContextLimitError,
-                        LlmSchemaError, LlmToolchainError, LlmFramesUnreadError, LlmCallHeldError, LlmAuthError)
+from fanops.llm import claude_json_meta
+from fanops.llm_errors import (
+    LlmTimeoutError,
+    LlmRateLimitError,
+    LlmContextLimitError,
+    LlmSchemaError,
+    LlmToolchainError,
+    LlmFramesUnreadError,
+    LlmCallHeldError,
+    LlmAuthError,
+)
 from fanops.prompts import moment_pick_prompt, moment_hook_prompt, caption_prompt
 from fanops.control import guidance_sha
 from fanops.log import get_logger

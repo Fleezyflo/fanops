@@ -5,9 +5,17 @@
 # real precedence (override wins, selection_scope=open is a no-op) surfaced. preview_compose() runs it on TRANSIENT
 # unsaved form values — never persists. Parity is the contract: what the operator SEES == what the engine RUNS.
 from fanops.config import Config
-from fanops.personas import (Persona, lever_catalog, compose_breakdown, produces_summary, casting_directive,
-                             hook_directive, caption_directive, add_persona, Personas,
-                             _FOCUS_CLAUSE)   # MOL-523: _SCOPE_CLAUSE/_ANGLE_CLAUSE dropped with the vocabularies
+from fanops.personas import Persona, Personas
+from fanops.persona_directives import (
+    lever_catalog,
+    compose_breakdown,
+    produces_summary,
+    casting_directive,
+    hook_directive,
+    caption_directive,
+    _FOCUS_CLAUSE,
+)
+from fanops.persona_store import add_persona   # MOL-523: _SCOPE_CLAUSE/_ANGLE_CLAUSE dropped with the vocabularies
 
 
 # ---- lever_catalog: every option carries its ENGINE-TRUE effect (no hand-written prose) ----
@@ -153,7 +161,7 @@ def test_preview_compose_merges_saved_corpus_for_an_existing_id(tmp_path):
     cfg = Config(root=tmp_path)
     add_persona(cfg, name="Curator", voice="v", niche=["hiphop"])
     Personas.load(cfg)
-    from fanops.personas import apply_auto_corpus
+    from fanops.persona_store import apply_auto_corpus
     apply_auto_corpus(cfg, "curator", tags=["#myscene"], meta={})
     r = sp.preview_compose(cfg, _Form({"id": "curator", "cut_policy": ["punchlines"]}))
     assert r.ok and r.detail["tags"]["lead"] == []

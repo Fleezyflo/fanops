@@ -187,7 +187,7 @@ def test_reconcile_routing_uses_effective_provider_skips_none(tmp_path, monkeypa
                          {"handle": "@ig", "platforms": ["instagram"], "status": "active",
                           "integrations": {"instagram": "i1"}}])   # no provider -> skipped
     cfg = Config(root=tmp_path)
-    from fanops.reconcile import _reconcilable_routing
+    from fanops.reconcile_mirror import _reconcilable_routing
     with Ledger.transaction(cfg) as led:
         _submitted(led, "p1", "tk", Platform.tiktok, "s1", acct_id="z1")
         _submitted(led, "p2", "ig", Platform.instagram, "s2", acct_id="i1")

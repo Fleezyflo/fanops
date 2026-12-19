@@ -10,7 +10,7 @@ pytest.importorskip("flask")
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import (Source, Moment, Clip, Post, Platform, PostState, ClipState, MomentState, Fmt)
-from fanops.studio import views
+from fanops.studio import views_schedule
 
 NOW = datetime(2026, 6, 6, 12, 0, tzinfo=timezone.utc)
 def _z(dt): return dt.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
@@ -44,7 +44,7 @@ def test_schedule_row_carries_caption(tmp_path):
         _lineage(led)
         led.add_post(Post(id="q1", parent_id="clip_1", account="a", account_id="1", platform=Platform.instagram,
                           caption="ship this one 🔥", state=PostState.queued, scheduled_time=_z(NOW + timedelta(hours=9))))
-    rows = views.schedule_rows(Ledger.load(cfg), cfg, now=NOW)
+    rows = views_schedule.schedule_rows(Ledger.load(cfg), cfg, now=NOW)
     r = [x for x in rows if x.post_id == "q1"][0]
     assert r.caption == "ship this one 🔥"
 

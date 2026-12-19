@@ -10,7 +10,7 @@ import pytest
 from fanops.config import Config
 from fanops.accounts import Accounts
 from fanops.studio import golive
-from fanops.studio import views
+from fanops.studio import views_golive
 
 
 # os.environ-leak guard: go_live/go_dryrun DIRECT-write FANOPS_LIVE; restore the baseline so a flip never
@@ -135,10 +135,10 @@ def test_status_mode_shows_provider_when_live_via_fanops_live(tmp_path, monkeypa
     monkeypatch.setenv("FANOPS_LIVE", "1"); monkeypatch.setenv("ZERNIO_API_KEY", "sk")
     _seed(cfg, [{"handle": "@tk", "account_id": "a", "platforms": ["tiktok"], "status": "active",
                  "backends": {"tiktok": "zernio"}}])
-    st = views.golive_status(cfg)
+    st = views_golive.golive_status(cfg)
     assert st.is_live is True and st.mode == "zernio"          # never the contradictory "LIVE (dryrun)"
 
 
 def test_status_mode_dryrun_when_not_live(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
-    assert views.golive_status(cfg).mode == "dryrun"
+    assert views_golive.golive_status(cfg).mode == "dryrun"

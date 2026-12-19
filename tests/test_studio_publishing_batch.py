@@ -10,12 +10,14 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import (Source, Moment, Clip, Post, Platform, PostState, ClipState, MomentState, Fmt,
                            Batch, LIFT_SCORE)
-from fanops.studio import views
+from fanops.studio import views_common
+from fanops.studio import views_posted
+from fanops.studio import views_schedule
 from fanops.studio.app import create_app
 
 FAR = "2099-06-01T00:00:00Z"
 NOW = datetime(2026, 6, 22, 12, 0, tzinfo=timezone.utc)
-GPS = views.GRID_PAGE_SIZE
+GPS = views_common.GRID_PAGE_SIZE
 
 def _accounts(cfg, handles=("a0",)):
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
@@ -52,36 +54,36 @@ def test_schedule_rows_batch_filter_and_label(tmp_path):
     led.add_post(Post(id="p_u", parent_id="clip_0", account="a0", account_id="0",
                       platform=Platform.instagram, caption="c", state=PostState.queued, scheduled_time=FAR, public_url="https://www.instagram.com/p/p_u/")); led.save()
     led = Ledger.load(cfg)
-    assert len(views.schedule_rows(led, cfg, now=NOW)) == 3              # all rows unfiltered
-    bx = views.schedule_rows(led, cfg, now=NOW, batch="bx")
+    assert len(views_schedule.schedule_rows(led, cfg, now=NOW)) == 3              # all rows unfiltered
+    bx = views_schedule.schedule_rows(led, cfg, now=NOW, batch="bx")
     assert len(bx) == 2 and all(r.batch_id == "bx" and r.batch_title == "Drop" for r in bx)
 
 def test_schedule_row_dangling_batch_title_none(tmp_path):
     cfg = Config(root=tmp_path); _accounts(cfg)
     _seed(cfg, 1, batch_id="ghost")                                      # batch_id stamped, NO add_batch
-    r = views.schedule_rows(Ledger.load(cfg), cfg, now=NOW)[0]
+    r = views_schedule.schedule_rows(Ledger.load(cfg), cfg, now=NOW)[0]
     assert r.batch_id == "ghost" and r.batch_title is None               # dangling -> no title, no crash
 
 def test_posted_library_batch_filter_and_label(tmp_path):
     cfg = Config(root=tmp_path); _accounts(cfg)
     _seed(cfg, 2, state=PostState.published, batch_id="bx", batch_name="Drop")
-    rows = views.posted_library(Ledger.load(cfg), cfg, batch="bx")
+    rows = views_posted.posted_library(Ledger.load(cfg), cfg, batch="bx")
     assert len(rows) == 2 and all(r.batch_title == "Drop" for r in rows)
 
 def test_posted_batch_rollup_mean_over_lifted_only(tmp_path):
     cfg = Config(root=tmp_path); _accounts(cfg)
     _seed(cfg, 3, state=PostState.published, batch_id="bx", batch_name="Drop", lifts=[0.4, 0.6, None])
-    roll = views.posted_batch_rollup(views.posted_library(Ledger.load(cfg), cfg, batch="bx"))
+    roll = views_posted.posted_batch_rollup(views_posted.posted_library(Ledger.load(cfg), cfg, batch="bx"))
     assert roll["posted"] == 3 and roll["with_lift"] == 2 and abs(roll["mean_lift"] - 0.5) < 1e-9
 
 def test_posted_batch_rollup_no_lift_is_none(tmp_path):
     cfg = Config(root=tmp_path); _accounts(cfg)
     _seed(cfg, 2, state=PostState.published, batch_id="bx", batch_name="Drop", lifts=[None, None])
-    roll = views.posted_batch_rollup(views.posted_library(Ledger.load(cfg), cfg, batch="bx"))
+    roll = views_posted.posted_batch_rollup(views_posted.posted_library(Ledger.load(cfg), cfg, batch="bx"))
     assert roll["posted"] == 2 and roll["mean_lift"] is None              # never fabricate a lift
 
 def test_posted_batch_rollup_empty_is_none(tmp_path):
-    assert views.posted_batch_rollup([]) is None
+    assert views_posted.posted_batch_rollup([]) is None
 
 
 # ---- route-level: U7 calendar (offset pagination dropped) ----
@@ -120,9 +122,9 @@ def test_posted_library_and_rollup_exclude_dryrun_url(tmp_path):
         Post(id="p_dry", parent_id="clip_0", account="a0", account_id="0",
              platform=Platform.instagram, caption="c", state=PostState.published,
              scheduled_time=FAR, batch_id="bx", public_url="dryrun://p_dry")
-    rows = views.posted_library(Ledger.load(cfg), cfg, batch="bx")
+    rows = views_posted.posted_library(Ledger.load(cfg), cfg, batch="bx")
     assert {r.post_id for r in rows} == {"p0"}
-    roll = views.posted_batch_rollup(rows)
+    roll = views_posted.posted_batch_rollup(rows)
     assert roll["posted"] == 1
     html = _client(cfg).get("/posted?batch=bx").data.decode()
     assert "/posts/repost/p0" in html and "/posts/repost/p_dry" not in html

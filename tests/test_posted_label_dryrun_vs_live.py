@@ -20,7 +20,7 @@ from fanops.ledger import Ledger
 from fanops.models import (Source, Moment, Clip, Post, PostState, ClipState, MomentState, Fmt,
                            Platform)
 from fanops.timeutil import iso_z
-from fanops.studio.views_results import posted_library
+from fanops.studio.views_posted import posted_library
 
 FIXED_DT = datetime(2026, 6, 29, 12, 0, 0, tzinfo=timezone.utc)
 FIXED_ISO = iso_z(FIXED_DT)

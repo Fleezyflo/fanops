@@ -7,7 +7,7 @@ from pathlib import Path
 from fanops.config import Config
 from fanops import persona_levers as pl
 from fanops import moments
-from fanops.personas import baked_personas
+from fanops.persona_store import baked_personas
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -107,7 +107,7 @@ def render_levers(cfg: Config) -> str:  # cfg reserved for future persona-aware 
             parts.append(f"\n## {key} (stage: {lv['stage']})\n\n"
                          f"**Does:** {lv['does']}\n\n"
                          "Declared territory (`Persona.niche`) is identity, not the caption menu. "
-                         "`persona_research.persona_terms` returns niche only. Posted tags are "
+                         "`persona_research.niche_terms` returns niche only. Posted tags are "
                          "`tag_line` (exactly 3 catalog names the clip names, active on the post's platform).\n")
             continue
         parts.append(f"\n## {key} (stage: {lv['stage']})\n\n**Does:** {lv['does']}\n{table_hdr}")

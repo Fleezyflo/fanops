@@ -58,15 +58,6 @@ def _scratch_ledger(paths: ReframePaths) -> Ledger:
     return Ledger.load(paths.scratch_cfg)
 
 
-UNTOUCHED = ac.UNTOUCHED
-BACKED_UP = ac.BACKED_UP
-COMMITTED = ac.COMMITTED
-TORN = ac.TORN
-RESTORED = ac.RESTORED
-AMBIGUOUS = ac.AMBIGUOUS
-inspect_clip = ac.inspect_clip
-backup_clip = ac.backup_clip
-rollback_clip = ac.rollback_clip
 
 
 def _is_http(url) -> bool:
@@ -300,13 +291,13 @@ def apply_clip(paths: ReframePaths, dirs: RunDirs, led, row: dict, *, run_id: st
     cid = row["clip_id"]
     rec: dict = {"run_id": run_id, "clip_id": cid, "fp_old": row["fp_old"], "fp_new": row["fp_new"],
                  "payload_delta": row.get("payload_delta") or ["ass"]}
-    state = inspect_clip(dirs, row)
-    if state == COMMITTED:
+    state = ac.inspect_clip(dirs, row)
+    if state == ac.COMMITTED:
         return {**rec, "phase": "skip", "status": "already_committed"}
-    if state == AMBIGUOUS:
+    if state == ac.AMBIGUOUS:
         return {**rec, "phase": "stop", "status": "AMBIGUOUS",
                 "error": "disk state matches no known phase — explicit repair required"}
-    if state == TORN:
+    if state == ac.TORN:
         ass_new = row.get("ass_new") or (row.get("payload_new") or {}).get("ass") or ""
         if ass_new:
             overlay.write_ass(ass_new, row["ass_path"])
@@ -327,7 +318,7 @@ def apply_clip(paths: ReframePaths, dirs: RunDirs, led, row: dict, *, run_id: st
         return {**rec, "phase": "refuse", "status": "STACK_PAIR_REFUSED",
                 "error": "refusing stack-pair — render_reframed fail-open would center"}
 
-    backups = backup_clip(dirs, row)
+    backups = ac.backup_clip(dirs, row)
     rec["backup"] = backups
 
     ass_new = row.get("ass_new") or (row.get("payload_new") or {}).get("ass") or ""

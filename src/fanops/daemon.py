@@ -636,7 +636,7 @@ def status(cfg: Config, *, interval: int = 600) -> dict:
     SECOND, ORTHOGONAL verdict — `pass_verdict` / `last_success_age_s` (RC-6): is the pump COMPLETING
     passes? — which NEVER alters the liveness verdict above (a process can be `alive` on fresh activity
     yet be completing no passes)."""
-    from fanops.health_model import heartbeat_stale, daemon_progress
+    from fanops.health_probes import heartbeat_stale, daemon_progress
     installed = plist_path().exists()
     r = _launchctl("list", LABEL)
     loaded = r.returncode == 0
@@ -720,33 +720,14 @@ def stop(cfg: Config, *, remove: bool = False) -> dict:
     return out
 
 
-# Sibling/keeper poll-timers — extracted to daemon_siblings; re-exported for stable imports.
-from fanops.daemon_siblings import (  # noqa: E402, F401
-    SIBLING_POLL_AGENTS,
-    SIBLING_POLL_INTERVAL_S,
-    SIBLING_POLL_TIMERS_RATIONALE,
-    render_keeper_plist,
-    render_postiz_reaper_plist,
-    sibling_agent_status,
-    sibling_agents_status,
-    sibling_plist_path,
-)
-
-# Studio launchd resident — extracted to daemon_studio; re-exported for stable imports.
-from fanops.daemon_studio import (  # noqa: E402, F401
+# Studio launchd resident (extracted to daemon_studio): imported after daemon's own definitions, which it reads.
+from fanops.daemon_studio import (  # noqa: E402
     STUDIO_DEFAULT_HOST,
     STUDIO_DEFAULT_PORT,
     STUDIO_LABEL,
     _STUDIO_LAUNCH_CMD,
     _STUDIO_PORT_STEP,
     _STUDIO_PORT_TRIES,
-    _studio_fingerprint_matches,
-    _studio_get_fingerprint,
-    _studio_port_answers,
-    _studio_port_answers_within,
-    install_studio,
-    render_studio_plist,
-    stop_studio,
     studio_agent_status,
     studio_plist_path,
 )
@@ -1247,8 +1228,8 @@ def _redeploy_studio(cfg: Config, *, wait: bool = False) -> bool:
         return False
     
     if not wait:
-        import fanops.daemon as _daemon
-        return _daemon._studio_port_answers()
+        from fanops import daemon_studio
+        return daemon_studio._studio_port_answers()
         
     # Freshness verification: SHA on disk must match serving code.
     # PID replacement: serving PID must differ from old_pid.
@@ -1264,8 +1245,8 @@ def _redeploy_studio(cfg: Config, *, wait: bool = False) -> bool:
         _log.debug("daemon._redeploy_studio.plist_generation fail-open: %s: %s",
                    type(exc).__name__, str(exc)[:200], exc_info=True)
     
-    import fanops.daemon as _daemon
-    return _daemon._studio_port_answers_within(expect_sha=sha, expect_gen=expect_gen, old_pid=old_pid)
+    from fanops import daemon_studio
+    return daemon_studio._studio_port_answers_within(expect_sha=sha, expect_gen=expect_gen, old_pid=old_pid)
 
 
 def _kickstart_studio_if_present(cfg: Config) -> None:
@@ -1285,14 +1266,14 @@ def _plane_studio(cfg: Config) -> dict:
     ONCE there: nothing was restarted) and print the exact launch command
     (in .claude/launch.json). Either way Studio never blocks `up`'s READY (report-only gate posture
     unchanged) — the difference is `fanops up` now cycles Studio instead of just printing a command."""
-    import fanops.daemon as _daemon
+    from fanops import daemon_studio as daemon_studio_mod
     if studio_plist_path().exists():
         if _redeploy_studio(cfg, wait=True):
             return {"plane": "studio", "ok": True, "report_only": True,
                     "detail": f"cycled onto current code; answering at http://{STUDIO_DEFAULT_HOST}:{STUDIO_DEFAULT_PORT}"}
         return {"plane": "studio", "ok": False, "report_only": True,
                 "detail": f"restarted but not answering on {STUDIO_DEFAULT_HOST}:{STUDIO_DEFAULT_PORT} after {int(_STUDIO_PORT_TRIES * _STUDIO_PORT_STEP)}s — check 07_reports/studio.err"}
-    if _daemon._studio_port_answers():
+    if daemon_studio_mod._studio_port_answers():
         return {"plane": "studio", "ok": True, "report_only": True,
                 "detail": f"answering at http://{STUDIO_DEFAULT_HOST}:{STUDIO_DEFAULT_PORT}"}
     return {"plane": "studio", "ok": False, "report_only": True,

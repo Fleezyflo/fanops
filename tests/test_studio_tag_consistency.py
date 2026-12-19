@@ -55,7 +55,7 @@ def _seed(cfg, posts, *, accounts=None):
 
 def _lock(cfg, lock, *, measurements=None):
     """A completed lock-era source lock; `qualify` later adds the catalog to the same row."""
-    from fanops.source_tags import source_tag_locks_path
+    from fanops.source_tags_sidecar import source_tag_locks_path
     row = {"pile": list(lock), "lock": list(lock), "researched_at": "2026-08-17T00:00:00Z"}
     if measurements is not None:
         row["measurements"] = measurements
@@ -162,7 +162,7 @@ def test_caption_boxes_say_tags_are_chosen_automatically(cfg):
 
 
 def test_publish_queue_names_why_a_queued_post_is_held(cfg):
-    from fanops.studio.views import publish_queue
+    from fanops.studio.views_run import publish_queue
     led = _seed(cfg, [("p_held", "c1", Platform.instagram, PostState.queued, PAST),
                       ("p_ok", "c2", Platform.instagram, PostState.queued, PAST)])
     qualify(cfg, led, led.posts["p_ok"])
@@ -187,7 +187,7 @@ def test_dryrun_preview_records_why_a_post_is_held(cfg):
 
 def test_due_publish_plan_counts_only_posts_that_send(cfg):
     """Schedule's "Publish due (N)", its confirm text and the Postiz-stall banner all read this count."""
-    from fanops.studio.views import due_publish_plan
+    from fanops.studio.views_schedule import due_publish_plan
     led = _seed(cfg, [("p_ok", "c1", Platform.instagram, PostState.queued, PAST),
                       ("p_held", "c2", Platform.instagram, PostState.queued, PAST)])
     qualify(cfg, led, led.posts["p_ok"])
@@ -223,7 +223,7 @@ def test_views_read_the_tag_files_once_per_view(cfg, monkeypatch):
     """One read of the tag files per view, shared by every post's decision on it, not one per post."""
     import fanops.tag_line as tl
     from fanops.accounts import Accounts
-    from fanops.studio.views import publish_queue
+    from fanops.studio.views_run import publish_queue
     from fanops.studio.views_review import review_buckets
     from fanops.studio.views_schedule import tag_exposure
     posts = [(f"p{i}", f"c{i}", Platform.instagram, PostState.awaiting_approval, FUTURE) for i in range(3)]
@@ -245,7 +245,7 @@ def test_views_read_the_tag_files_once_per_view(cfg, monkeypatch):
 
 def test_home_counts_carry_no_due_count(cfg):
     """Home's `due_soon` counted every due queued post, held or not, and no template showed it."""
-    from fanops.studio.views import home_status
+    from fanops.studio.views_home import home_status
     _seed(cfg, [("p1", "c1", Platform.instagram, PostState.queued, PAST)])
     assert "due_soon" not in home_status(cfg).counts
 

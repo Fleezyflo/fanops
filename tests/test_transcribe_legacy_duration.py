@@ -5,7 +5,7 @@ from pathlib import Path
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Source, SourceState
-from fanops.transcribe import transcribe_source
+from fanops.transcribe_engine import transcribe_source
 
 
 def test_whisper_model_for_scales_with_duration(monkeypatch):
@@ -47,7 +47,7 @@ def test_transcribe_source_never_falls_back_to_whisper_cli(tmp_path, mocker):
             json.dumps({"language": "en", "segments": []}))
         class R: returncode = 0; stderr = ""; stdout = ""
         return R()
-    mocker.patch("fanops.transcribe.subprocess.run", side_effect=fake_run)
+    mocker.patch("subprocess.run", side_effect=fake_run)
     transcribe_source(led, cfg, "short")
     assert captured["cmd"][0] != "whisper"
     assert captured["cmd"][2] == "fanops._fwrun"

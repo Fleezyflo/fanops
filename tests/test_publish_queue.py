@@ -4,7 +4,8 @@ from datetime import datetime, timezone
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Post, Platform, PostState, Clip, ClipState
-from fanops.studio import views, actions
+from fanops.studio import actions_publish
+from fanops.studio import views_run
 
 _NOW = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
@@ -21,16 +22,16 @@ def _seed(cfg, when="2020-01-01T00:00:00Z", state=PostState.queued, *, submissio
 # ---- views.publish_queue ----
 def test_lists_due_queued_post(tmp_path):
     cfg = Config(root=tmp_path); _seed(cfg)
-    r = views.publish_queue(cfg, now=_NOW)[0]
+    r = views_run.publish_queue(cfg, now=_NOW)[0]
     assert r["post_id"] == "p1" and r["caption"] == "fire caption" and r["platform"] == "instagram" and r["due"] is True
 
 def test_flags_not_due(tmp_path):
     cfg = Config(root=tmp_path); _seed(cfg, when="2099-01-01T00:00:00Z")
-    assert views.publish_queue(cfg, now=_NOW)[0]["due"] is False
+    assert views_run.publish_queue(cfg, now=_NOW)[0]["due"] is False
 
 def test_excludes_terminal_published(tmp_path):
     cfg = Config(root=tmp_path); _seed(cfg, state=PostState.published)
-    assert views.publish_queue(cfg, now=_NOW) == []
+    assert views_run.publish_queue(cfg, now=_NOW) == []
 
 def test_lists_manually_resolvable_states(tmp_path):
     # ecc holistic audit GAP 1: the Publish tab must surface every state mark_published accepts
@@ -41,28 +42,28 @@ def test_lists_manually_resolvable_states(tmp_path):
                           platform=Platform.instagram, caption="x", state=st,
                           scheduled_time="2020-01-01T00:00:00Z", public_url="https://www.instagram.com/p/c1/"))
     led.save()
-    assert {r["post_id"] for r in views.publish_queue(cfg, now=_NOW)} == {
+    assert {r["post_id"] for r in views_run.publish_queue(cfg, now=_NOW)} == {
         "p_queued", "p_failed", "p_error", "p_needs_reconcile"}
 
 def test_queue_row_carries_state(tmp_path):
     cfg = Config(root=tmp_path); _seed(cfg, state=PostState.failed)
-    assert views.publish_queue(cfg, now=_NOW)[0]["state"] == "failed"
+    assert views_run.publish_queue(cfg, now=_NOW)[0]["state"] == "failed"
 
 
 # ---- actions.mark_published ----
 def test_mark_published_sets_state_and_url(tmp_path):
     cfg = Config(root=tmp_path); _seed(cfg)
-    res = actions.mark_published(cfg, "p1", url="https://insta/p/abc")
+    res = actions_publish.mark_published(cfg, "p1", url="https://insta/p/abc")
     assert res.ok
     p = Ledger.load(cfg).posts["p1"]
     assert p.state is PostState.published and p.public_url == "https://insta/p/abc"
 
 def test_mark_published_unknown_errors(tmp_path):
-    assert not actions.mark_published(Config(root=tmp_path), "nope").ok
+    assert not actions_publish.mark_published(Config(root=tmp_path), "nope").ok
 
 def test_mark_published_rejects_already_published(tmp_path):
     cfg = Config(root=tmp_path); _seed(cfg, state=PostState.published)
-    res = actions.mark_published(cfg, "p1")
+    res = actions_publish.mark_published(cfg, "p1")
     assert not res.ok and "publish" in (res.error or "").lower()
 
 def test_mark_published_accepts_error_state(tmp_path):
@@ -70,7 +71,7 @@ def test_mark_published_accepts_error_state(tmp_path):
     # R1/D9: mark_published now REQUIRES a non-empty url (operator says "I posted by hand" -> they MUST
     # paste the permalink); passing a real https url here is the canonical happy path.
     cfg = Config(root=tmp_path); _seed(cfg, state=PostState.error)
-    assert actions.mark_published(cfg, "p1", url="https://www.instagram.com/p/abc/").ok
+    assert actions_publish.mark_published(cfg, "p1", url="https://www.instagram.com/p/abc/").ok
     p = Ledger.load(cfg).posts["p1"]
     assert p.state is PostState.published
     assert p.public_url == "https://www.instagram.com/p/abc/"
@@ -83,7 +84,7 @@ def test_mark_published_clears_error_reason(tmp_path):
     led.posts["p1"] = led.posts["p1"].model_copy(
         update={"error_reason": "publish_missing_url: no media_urls"})
     led.save()
-    assert actions.mark_published(cfg, "p1", url="https://www.instagram.com/p/abc/").ok
+    assert actions_publish.mark_published(cfg, "p1", url="https://www.instagram.com/p/abc/").ok
     p = Ledger.load(cfg).posts["p1"]
     assert p.state is PostState.published and p.error_reason is None
 
@@ -144,7 +145,7 @@ def test_unscheduled_post_sorts_last(tmp_path):
     led.add_post(Post(id="none", parent_id="c", account="a", account_id="1", platform=Platform.instagram,
                       caption="n", state=PostState.queued, scheduled_time=None, public_url="https://www.instagram.com/p/none/"))
     led.save()
-    ids = [r["post_id"] for r in views.publish_queue(cfg, now=_NOW)]
+    ids = [r["post_id"] for r in views_run.publish_queue(cfg, now=_NOW)]
     assert ids.index("future") < ids.index("none")
 
 

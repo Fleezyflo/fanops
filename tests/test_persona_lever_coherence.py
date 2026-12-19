@@ -15,8 +15,15 @@
 # — mutating it changes compiled output, and (c) DISTINCT — its output channel has exactly one owner. FAIL-
 # CLOSED. Runtime stays fail-open (a malformed field degrades to default, never raises), asserted below.
 from fanops.config import Config
-from fanops.personas import (Persona, compose_breakdown, resolved_cut_spec, casting_directive,
-                             hook_directive, caption_directive, derive_cut_spec)
+from fanops.personas import Persona
+from fanops.persona_directives import (
+    compose_breakdown,
+    resolved_cut_spec,
+    casting_directive,
+    hook_directive,
+    caption_directive,
+    derive_cut_spec,
+)
 from fanops.signals import filter_peaks_by_intensity
 import fanops.persona_levers as pl
 

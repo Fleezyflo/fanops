@@ -8,7 +8,7 @@ from fanops.agentstep import response_path, request_path, latest_request_id
 from fanops.caption import request_captions, ingest_captions
 from fanops.caption_compose import compose_posted_caption, posted_text_for
 from fanops.caption_ingest import brand_risk_flag, is_tags_only_caption
-from fanops.source_tags import source_tag_locks_path
+from fanops.source_tags_sidecar import source_tag_locks_path
 from tag_line_fakes import line, qualify
 
 def _ensure_completed_lock(cfg, sid="src_1", lock=()):
@@ -908,7 +908,7 @@ def test_refresh_reopens_captioned_empty_when_lock_completes(tmp_path):
     from fanops.accounts import Accounts
     from fanops.log import get_logger
     from fanops.pipeline import _stage_refresh_caption_requests
-    from fanops.source_tags import source_tag_locks_path
+    from fanops.source_tags_sidecar import source_tag_locks_path
     cfg = Config(root=tmp_path)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(json.dumps({

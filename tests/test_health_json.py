@@ -44,7 +44,7 @@ def test_doctor_json_emits_healthy_flag(tmp_path, monkeypatch, capsys):
 
 
 def test_report_is_healthy_fails_on_bad_check():
-    from fanops.health_model import HealthReport, DepHealth, report_is_healthy
+    from fanops.health_types import HealthReport, DepHealth, report_is_healthy
     rep = HealthReport(checks=[{"label": "x", "ok": False, "hint": "fix"}], notes=[],
                        deps=[DepHealth("docker", True, "up")])
     assert report_is_healthy(rep) is False

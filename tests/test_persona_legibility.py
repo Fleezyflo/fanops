@@ -8,7 +8,7 @@ import json
 import pytest
 pytest.importorskip("flask")
 from fanops.config import Config
-from fanops import personas as core
+from fanops import persona_store
 
 
 def _client(cfg):
@@ -25,7 +25,7 @@ def test_card_renders_three_zones_in_order(tmp_path):
     # The card answers, top to bottom: what this is / what you can change / what the system derives. Assert the
     # three eyebrow headings render in that sequence for the persona's card.
     cfg = Config(root=tmp_path)
-    core.add_persona(cfg, name="Curator", voice="champions craft", niche=["hiphop"])
+    persona_store.add_persona(cfg, name="Curator", voice="champions craft", niche=["hiphop"])
     html = _panel(cfg)
     i1 = html.find("What this is")
     i2 = html.find("What you can change")
@@ -37,7 +37,7 @@ def test_zone2_editable_inventory_matches_registry(tmp_path):
     # Zone 2 shows the five Studio knobs: name, voice, cut_policy, intensity, hook_angle, niche.
     from fanops.persona_levers import LEVER_REGISTRY
     cfg = Config(root=tmp_path)
-    core.add_persona(cfg, name="Curator", voice="champions craft", niche=["hiphop"])
+    persona_store.add_persona(cfg, name="Curator", voice="champions craft", niche=["hiphop"])
     html = _panel(cfg)
     zone2 = html.split("What you can change", 1)[1].split("Derived — updates itself", 1)[0]
     assert 'name="name"' in zone2 and 'name="voice"' in zone2
@@ -55,7 +55,7 @@ def test_zone2_editable_inventory_matches_registry(tmp_path):
 def test_blank_clears_hint_renders(tmp_path):
     # Zone 2 documents authoritative save for the visible knobs only (hidden legacy fields are preserved).
     cfg = Config(root=tmp_path)
-    core.add_persona(cfg, name="Curator", voice="champions craft", niche=["hiphop"])
+    persona_store.add_persona(cfg, name="Curator", voice="champions craft", niche=["hiphop"])
     html = _panel(cfg)
     zone2 = html.split("What you can change", 1)[1].split("Derived — updates itself", 1)[0]
     assert "Blank intensity or hook angle clears on save." in zone2
@@ -64,8 +64,8 @@ def test_blank_clears_hint_renders(tmp_path):
 def test_personas_page_does_not_render_corpus_as_caption_menu(tmp_path):
     from fanops.hashtags import SIZE_FIELD
     cfg = Config(root=tmp_path)
-    pid = core.add_persona(cfg, name="P1", voice="v1", niche=["hiphop"])
-    core.apply_auto_corpus(cfg, pid, tags=["#derivedtag", "#barenometa"], meta={
+    pid = persona_store.add_persona(cfg, name="P1", voice="v1", niche=["hiphop"])
+    persona_store.apply_auto_corpus(cfg, pid, tags=["#derivedtag", "#barenometa"], meta={
         "#derivedtag": {SIZE_FIELD: 1500.0, "measured_at": "2026-07-01T00:00:00+00:00", "from": "#hiphop"}})
     html = _panel(cfg)
     assert 'class="persona-corpus"' not in html
@@ -78,9 +78,9 @@ def test_edit_one_lever_round_trip(tmp_path):
     # Editing ONE visible knob (hook_angle) via the inline zone-2 form must leave every OTHER on-disk field
     # byte-identical — including hidden legacy fields the form no longer shows.
     cfg = Config(root=tmp_path)
-    pid = core.add_persona(cfg, name="Keep", voice="the voice", niche=["hiphop"],
+    pid = persona_store.add_persona(cfg, name="Keep", voice="the voice", niche=["hiphop"],
                            selection_scope="subject_locked", cut_policy=["punchlines"], hook_angle="curiosity")
-    core.apply_auto_corpus(cfg, pid, tags=["#keeper"], meta={})
+    persona_store.apply_auto_corpus(cfg, pid, tags=["#keeper"], meta={})
     before = json.loads(cfg.personas_path.read_text())["personas"][0]
     r = _client(cfg).post("/personas/edit", data={
         "id": pid, "name": "Keep", "voice": "the voice", "niche": "hiphop",
@@ -95,7 +95,7 @@ def test_edit_one_lever_round_trip(tmp_path):
 def test_edit_zone_offers_the_niche_lever_not_a_curation_lane(tmp_path):
     # The niche knob lives in zone 2; Save seeds posts it through /personas/niche (set_niche).
     cfg = Config(root=tmp_path)
-    core.add_persona(cfg, name="Curator", voice="champions craft", niche=["hiphop"])
+    persona_store.add_persona(cfg, name="Curator", voice="champions craft", niche=["hiphop"])
     html = _panel(cfg)
     zone2 = html.split("What you can change", 1)[1].split("Derived — updates itself", 1)[0]
     zone3 = html.split("Derived — updates itself", 1)[1].split("</article>", 1)[0]

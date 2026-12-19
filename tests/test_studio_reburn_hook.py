@@ -3,7 +3,7 @@ import json
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import (Source, Moment, Clip, Post, Platform, PostState, ClipState, MomentState, Fmt)
-from fanops.studio.actions import reburn_hook
+from fanops.studio.actions_edit import reburn_hook
 
 FUTURE = "2099-01-01T00:00:00Z"
 
@@ -73,7 +73,7 @@ def test_reburn_route_swaps_edit_field(tmp_path, monkeypatch):
 
 
 def test_card_and_compact_include_hook_textarea(tmp_path):
-    from fanops.source_tags import source_tag_locks_path
+    from fanops.source_tags_sidecar import source_tag_locks_path
     from fanops.studio.app import create_app
     cfg = Config(root=tmp_path)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)

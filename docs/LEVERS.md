@@ -64,7 +64,7 @@ Then run `fanops lever docs` to regenerate this file.
 
 **Does:** declared subject territory — not the caption menu; posted tags are the clip's catalog names; voice/levers stay on captions+hooks, not discovery
 
-Declared territory (`Persona.niche`) is identity, not the caption menu. `persona_research.persona_terms` returns niche only. Posted tags are `tag_line` (exactly 3 catalog names the clip names, active on the post's platform).
+Declared territory (`Persona.niche`) is identity, not the caption menu. `persona_research.niche_terms` returns niche only. Posted tags are `tag_line` (exactly 3 catalog names the clip names, active on the post's platform).
 
 
 ## ARCHETYPE CROSSWALK

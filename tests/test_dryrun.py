@@ -46,7 +46,7 @@ def test_dryrun_stamps_no_synthetic_submission_id(tmp_path):
 def test_dryrun_preview_text_is_posted_text_for(tmp_path):
     from fanops.caption_compose import posted_text_for
     from fanops.models import Clip, ClipState, Moment, MomentState, Source
-    from fanops.source_tags import source_tag_locks_path
+    from fanops.source_tags_sidecar import source_tag_locks_path
     cfg = Config(root=tmp_path); led = Ledger.load(cfg)
     led.add_source(Source(id="src_1", source_path="/s.mp4"))
     led.add_moment(Moment(id="mom_1", parent_id="src_1", content_token="0-7", start=0, end=7,

@@ -104,8 +104,6 @@ def resolve_meta_creds(cfg: Config, *, handle: Optional[str] = None) -> MetaCred
     return MetaCreds(ig_user_id=ig, token=tok)
 
 
-_TAG_RE = CAPTION_TAG_RE            # shared with ig_hashtag_scrape (hashtags.CAPTION_TAG_RE)
-_HARVEST_CAP = HARVEST_CAP
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
@@ -336,11 +334,11 @@ def measure_and_harvest(cfg: Config, hid: str, *, get=None) -> tuple[Optional[fl
                 v = m.get(fk)
                 if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0:
                     metric = float(v); break
-        for raw in _TAG_RE.findall(m.get("caption") or ""):
+        for raw in CAPTION_TAG_RE.findall(m.get("caption") or ""):
             t = _norm(raw)
             if not t:
                 continue
-            if t not in cotags and len(cotags) >= _HARVEST_CAP:
+            if t not in cotags and len(cotags) >= HARVEST_CAP:
                 continue                                  # cap DISTINCT co-tags (untrusted-UGC guard)
             cotags[t] = cotags.get(t, 0) + 1
     return metric, cotags
@@ -430,7 +428,7 @@ def confirm_post_live(cfg: Config, post, *, reported_username: Optional[str] = N
             return {"confirmed": True, "owner": res.get("username")}
         return {"confirmed": False, "owner": None}
     if post.platform is Platform.tiktok:
-        from fanops.post.metrics import verify_tiktok_permalink
+        from fanops.post.metrics.zernio_read import verify_tiktok_permalink
         ok = bool(verify_tiktok_permalink(cfg, post.public_url, reported_username, get=get))
         return {"confirmed": ok, "owner": (reported_username if ok else None)}
     return {"confirmed": False, "owner": None}                   # no per-object liveness notion on other surfaces

@@ -7,7 +7,9 @@ from datetime import datetime, timedelta, timezone
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Post, Platform, PostState, Source
-from fanops.studio import actions
+from fanops.studio import actions_approve
+from fanops.studio import actions_publish
+from fanops.studio import actions_schedule
 
 _NOW = datetime(2026, 1, 1, tzinfo=timezone.utc)
 _FUTURE = "2099-01-01T00:00:00Z"
@@ -33,7 +35,7 @@ def _seed(cfg, pid, state=PostState.awaiting_approval, when=_FUTURE):
 
 def test_approve_posts_only_selected(tmp_path):
     cfg = Config(root=tmp_path); _seed(cfg, "p1"); _seed(cfg, "p2")
-    r = actions.approve_posts(cfg, ["p1"], now=_NOW)
+    r = actions_approve.approve_posts(cfg, ["p1"], now=_NOW)
     assert r.ok and r.detail["approved"] == 1
     led = Ledger.load(cfg)
     assert led.posts["p1"].state is PostState.queued
@@ -42,7 +44,7 @@ def test_approve_posts_only_selected(tmp_path):
 
 def test_approve_posts_empty_ids_is_ok_noop(tmp_path):
     cfg = Config(root=tmp_path)
-    r = actions.approve_posts(cfg, [], now=_NOW)
+    r = actions_approve.approve_posts(cfg, [], now=_NOW)
     assert r.ok and r.detail["approved"] == 0
 
 
@@ -54,11 +56,11 @@ def test_approve_posts_repeat_does_not_respread(tmp_path):
         led.add_post(Post(id="q1", parent_id="c1", account="a", account_id="1",
                           platform=Platform.instagram, caption="queued", state=PostState.queued,
                           scheduled_time="2099-06-01T00:00:00Z", public_url="dryrun://q1"))
-    r1 = actions.approve_posts(cfg, ["p1"], now=_NOW)
+    r1 = actions_approve.approve_posts(cfg, ["p1"], now=_NOW)
     assert r1.ok and r1.detail["approved"] == 1
     led = Ledger.load(cfg)
     p_time, q_time = led.posts["p1"].scheduled_time, led.posts["q1"].scheduled_time
-    r2 = actions.approve_posts(cfg, ["p1"], now=_NOW + timedelta(hours=3))
+    r2 = actions_approve.approve_posts(cfg, ["p1"], now=_NOW + timedelta(hours=3))
     assert r2.ok and r2.detail["approved"] == 0
     led = Ledger.load(cfg)
     assert led.posts["p1"].state is PostState.queued
@@ -68,7 +70,7 @@ def test_approve_posts_repeat_does_not_respread(tmp_path):
 
 def test_reject_posts_marks_rejected(tmp_path):
     cfg = Config(root=tmp_path); _seed(cfg, "p1")
-    r = actions.reject_posts(cfg, ["p1"])
+    r = actions_approve.reject_posts(cfg, ["p1"])
     assert r.ok and Ledger.load(cfg).posts["p1"].state is PostState.rejected
 
 
@@ -78,32 +80,33 @@ def test_reject_posts_reports_only_what_it_discarded(tmp_path):
     cfg = Config(root=tmp_path)
     _seed(cfg, "p1", state=PostState.awaiting_approval)
     _seed(cfg, "p2", state=PostState.queued)
-    r = actions.reject_posts(cfg, ["p1", "p2", "nope"])
+    r = actions_approve.reject_posts(cfg, ["p1", "p2", "nope"])
     assert r.ok and r.detail["rejected"] == 1
     led = Ledger.load(cfg)
     assert led.posts["p1"].state is PostState.rejected
     assert led.posts["p2"].state is PostState.queued
-    r2 = actions.reject_posts(cfg, ["p2", "nope"])
+    r2 = actions_approve.reject_posts(cfg, ["p2", "nope"])
     assert r2.ok and r2.detail["rejected"] == 0
 
 
 def test_unapprove_post_sends_back_to_review(tmp_path):
     cfg = Config(root=tmp_path); _seed(cfg, "p1", state=PostState.queued)
-    r = actions.unapprove_post(cfg, "p1")
+    r = actions_approve.unapprove_post(cfg, "p1")
     assert r.ok and Ledger.load(cfg).posts["p1"].state is PostState.awaiting_approval
 
 
 def test_publish_now_rejects_awaiting_approval(tmp_path):
     # The gate at the publish boundary: an unapproved post cannot be force-published from the UI.
     cfg = Config(root=tmp_path); _seed(cfg, "p1")
-    r = actions.publish_now(cfg, "p1", confirmed=True)
+    r = actions_publish.publish_now(cfg, "p1", confirmed=True)
     assert not r.ok and "queued" in r.error
 
 
 # ---- checkpoint 2: Review approval UI (views + routes) ----
 import json
 from fanops.accounts import Accounts
-from fanops.studio import views
+from fanops.studio import views_common
+from fanops.studio import views_review
 
 
 def _client(cfg):
@@ -130,7 +133,7 @@ def test_review_bucket_holds_awaiting_not_queued(tmp_path):
     with Ledger.transaction(cfg) as led:
         led.add_post(Post(id="p_appr", parent_id="clip_1", account="a", account_id="1",
                           platform=Platform.instagram, caption="approved", state=PostState.queued, scheduled_time=_FUTURE, public_url="https://www.instagram.com/p/p_appr/"))
-    cards = views.review_buckets(Ledger.load(cfg), Accounts.load(cfg), cfg, now=_NOW)
+    cards = views_review.review_buckets(Ledger.load(cfg), Accounts.load(cfg), cfg, now=_NOW)
     editable = [c for c in cards if c.bucket == "editable"]
     pids = {s.post_id for c in editable for s in c.surfaces}
     assert "p_await" in pids and "p_appr" not in pids
@@ -140,7 +143,7 @@ def test_awaiting_surface_is_editable_never_imminent(tmp_path):
     # an awaiting post with a PAST stagger-time must still be editable and NOT flagged "shipping now"
     # (it is gated — it cannot ship until approved).
     cfg = Config(root=tmp_path); _seed_review(cfg, when="2020-01-01T00:00:00Z")
-    card = [c for c in views.review_buckets(Ledger.load(cfg), Accounts.load(cfg), cfg, now=_NOW) if c.bucket == "editable"][0]
+    card = [c for c in views_review.review_buckets(Ledger.load(cfg), Accounts.load(cfg), cfg, now=_NOW) if c.bucket == "editable"][0]
     s = card.surfaces[0]
     assert s.editable is True and s.imminent is False
 
@@ -190,7 +193,7 @@ def test_review_day_header_re_emits_across_pagination_boundary(tmp_path):
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(json.dumps({"accounts": [
         {"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}]}))
-    n_a = views.GRID_PAGE_SIZE + 4                      # day A: 24 cards fill page 1, 4 spill to page 2 (it spans)
+    n_a = views_common.GRID_PAGE_SIZE + 4                      # day A: 24 cards fill page 1, 4 spill to page 2 (it spans)
     with Ledger.transaction(cfg) as led:                # each day's posts are MINTED that day (the bucket key)
         for day, sid, n in (("2026-06-10T08:00:00Z", "A", n_a), ("2026-06-03T08:00:00Z", "B", 4)):
             led.add_source(Source(id=f"src_{sid}", source_path=f"/v/{sid}.mp4", language="en", created_at=day))
@@ -202,7 +205,7 @@ def test_review_day_header_re_emits_across_pagination_boundary(tmp_path):
                 led.add_post(Post(id=f"p_{sid}_{i}", parent_id=cid, account="a", account_id="1", created_at=day,
                                   platform=Platform.instagram, caption="x", state=PostState.awaiting_approval, scheduled_time=_FUTURE, public_url="https://www.instagram.com/p/1/"))
     p1 = _client(cfg).get("/review?view=list").data
-    p2 = _client(cfg).get(f"/review?view=list&offset={views.GRID_PAGE_SIZE}").data
+    p2 = _client(cfg).get(f"/review?view=list&offset={views_common.GRID_PAGE_SIZE}").data
     assert b'class="day-head">2026-06-10' in p1          # day A (newest) heads page 1
     assert b'class="day-head">2026-06-10' in p2          # day A SPANS the boundary -> its header RE-EMITS on page 2
     assert b'class="day-head">2026-06-03' in p2          # day B begins on page 2, below day A's spill
@@ -232,7 +235,7 @@ def test_post_unapprove_route_sends_back_to_review(tmp_path):
 def test_awaiting_post_is_editable_before_approval(tmp_path):
     # the operator edits/reschedules BEFORE approving — the editable guard must accept awaiting_approval.
     cfg = Config(root=tmp_path); _seed_review(cfg, pid="p1", when=_FUTURE)
-    r = actions.reschedule_post(cfg, "p1", "2099-06-06T12:00:00Z", now=_NOW)
+    r = actions_schedule.reschedule_post(cfg, "p1", "2099-06-06T12:00:00Z", now=_NOW)
     assert r.ok and Ledger.load(cfg).posts["p1"].scheduled_time == "2099-06-06T12:00:00Z"
 
 
@@ -246,7 +249,7 @@ def test_snooze_moves_awaiting_post(tmp_path):
     # Review shows awaiting posts, and the Snooze button fires per clip — it must actually move them
     # (not a silent 0-count no-op now that the editable bucket is awaiting_approval).
     cfg = Config(root=tmp_path); _seed_review(cfg, pid="p1", when=_FUTURE)
-    r = actions.snooze_clip(cfg, "clip_1", now=_NOW)
+    r = actions_schedule.snooze_clip(cfg, "clip_1", now=_NOW)
     assert r.ok and r.detail["count"] == 1
     assert Ledger.load(cfg).posts["p1"].scheduled_time != _FUTURE
 
@@ -266,7 +269,7 @@ def test_approve_posts_untimed_gets_suggestion_not_now(tmp_path):
     with Ledger.transaction(cfg) as led:                        # a sibling with a still-future operator time
         led.add_post(Post(id="p_future", parent_id="clip_1", account="a", account_id="1",
                           platform=Platform.instagram, caption="x", state=PostState.awaiting_approval, scheduled_time=far, public_url="https://www.instagram.com/p/p_future/"))
-    r = actions.approve_posts(cfg, ["p_untimed", "p_future"], now=now)
+    r = actions_approve.approve_posts(cfg, ["p_untimed", "p_future"], now=now)
     assert r.ok
     led = Ledger.load(cfg)
     pu = led.posts["p_untimed"]; pf = led.posts["p_future"]
@@ -284,7 +287,7 @@ def test_approve_with_hook_untimed_gets_suggestion_not_now(tmp_path, monkeypatch
     from fanops.timeutil import iso_z, parse_iso
     cfg = Config(root=tmp_path); now = _approval_now(); now_iso = iso_z(now)
     _seed_review(cfg, pid="p_untimed", when=None)               # clip has NO hook_removed -> clean approve path
-    r = actions.approve_with_hook(cfg, "clip_1", now=now)
+    r = actions_approve.approve_with_hook(cfg, "clip_1", now=now)
     assert r.ok
     pu = Ledger.load(cfg).posts["p_untimed"]
     assert pu.state is PostState.queued and parse_iso(pu.scheduled_time) > now and pu.scheduled_time != now_iso
@@ -309,7 +312,7 @@ def test_approve_with_hook_multi_surface_spreads_times(tmp_path, monkeypatch):
             led.add_post(Post(id=pid, parent_id="clip_1", account=acct, account_id=aid,
                               platform=Platform.instagram, caption="x", state=PostState.awaiting_approval,
                               scheduled_time=stale, public_url=f"https://www.instagram.com/p/{pid}/"))
-    r = actions.approve_with_hook(cfg, "clip_1", now=now)
+    r = actions_approve.approve_with_hook(cfg, "clip_1", now=now)
     assert r.ok and r.detail["approved"] == 3
     led = Ledger.load(cfg)
     times = [led.posts[pid].scheduled_time for pid in ("p_a0", "p_a1", "p_b0")]
@@ -325,7 +328,7 @@ def test_approve_as_is_untimed_gets_suggestion_not_now(tmp_path):
     from fanops.timeutil import iso_z, parse_iso
     cfg = Config(root=tmp_path); now = _approval_now(); now_iso = iso_z(now)
     _seed_review(cfg, pid="p_untimed", when=None)
-    r = actions.approve_as_is(cfg, "clip_1", now=now)
+    r = actions_approve.approve_as_is(cfg, "clip_1", now=now)
     assert r.ok
     pu = Ledger.load(cfg).posts["p_untimed"]
     assert pu.state is PostState.queued and parse_iso(pu.scheduled_time) > now and pu.scheduled_time != now_iso
@@ -356,7 +359,7 @@ def test_approve_clip_approves_all_surfaces_of_one_moment(tmp_path):
         _awaiting(led, "p_a", clip="clip_1", acct="a", aid="1")
         _awaiting(led, "p_b", clip="clip_1", acct="b", aid="2")
         _awaiting(led, "p_other", clip="clip_2", acct="a", aid="1")
-    r = actions.approve_clip(cfg, "clip_1", now=_NOW)
+    r = actions_approve.approve_clip(cfg, "clip_1", now=_NOW)
     assert r.ok and r.detail["approved"] == 2 and r.detail["clip_id"] == "clip_1"   # detail carries the scope
     led = Ledger.load(cfg)
     assert led.posts["p_a"].state is PostState.queued and led.posts["p_b"].state is PostState.queued
@@ -364,7 +367,7 @@ def test_approve_clip_approves_all_surfaces_of_one_moment(tmp_path):
 
 def test_approve_clip_noop_when_no_awaiting(tmp_path):
     cfg = Config(root=tmp_path); _seed_two_accounts(cfg)
-    r = actions.approve_clip(cfg, "clip_nope", now=_NOW)
+    r = actions_approve.approve_clip(cfg, "clip_nope", now=_NOW)
     assert r.ok and r.detail["approved"] == 0
 
 def test_approve_account_approves_one_account_across_clips(tmp_path):
@@ -373,7 +376,7 @@ def test_approve_account_approves_one_account_across_clips(tmp_path):
         _awaiting(led, "p_a1", clip="clip_1", acct="a", aid="1")
         _awaiting(led, "p_a2", clip="clip_2", acct="a", aid="1")
         _awaiting(led, "p_b1", clip="clip_1", acct="b", aid="2")
-    r = actions.approve_account(cfg, "a", now=_NOW)
+    r = actions_approve.approve_account(cfg, "a", now=_NOW)
     assert r.ok and r.detail["approved"] == 2
     led = Ledger.load(cfg)
     assert led.posts["p_a1"].state is PostState.queued and led.posts["p_a2"].state is PostState.queued
@@ -384,7 +387,7 @@ def test_approve_account_scoped_to_batch(tmp_path):
     with Ledger.transaction(cfg) as led:
         _awaiting(led, "p_b1", clip="clip_1", acct="a", aid="1", batch="B1")
         _awaiting(led, "p_b2", clip="clip_2", acct="a", aid="1", batch="B2")
-    r = actions.approve_account(cfg, "a", batch="B1", now=_NOW)
+    r = actions_approve.approve_account(cfg, "a", batch="B1", now=_NOW)
     assert r.ok and r.detail["approved"] == 1
     led = Ledger.load(cfg)
     assert led.posts["p_b1"].state is PostState.queued
@@ -392,7 +395,7 @@ def test_approve_account_scoped_to_batch(tmp_path):
 
 def test_approve_account_blank_handle_is_noop(tmp_path):
     cfg = Config(root=tmp_path); _seed_two_accounts(cfg)
-    r = actions.approve_account(cfg, "", now=_NOW)
+    r = actions_approve.approve_account(cfg, "", now=_NOW)
     assert r.ok and r.detail["approved"] == 0                          # no target -> clean no-op, never a 500
 
 def test_approve_account_untimed_gets_suggestion_not_now(tmp_path):
@@ -400,7 +403,7 @@ def test_approve_account_untimed_gets_suggestion_not_now(tmp_path):
     cfg = Config(root=tmp_path); now = _approval_now(); now_iso = iso_z(now); _seed_two_accounts(cfg); _seed_review_lineage(cfg)
     with Ledger.transaction(cfg) as led:
         _awaiting(led, "p_u", acct="a", aid="1", when=None)
-    r = actions.approve_account(cfg, "a", now=now)
+    r = actions_approve.approve_account(cfg, "a", now=now)
     assert r.ok
     pu = Ledger.load(cfg).posts["p_u"]
     assert pu.state is PostState.queued and parse_iso(pu.scheduled_time) > now and pu.scheduled_time != now_iso
@@ -529,9 +532,9 @@ def test_approve_posts_large_batch_requires_confirm(tmp_path):
         for i, pid in enumerate(ids):
             led.add_post(Post(id=pid, parent_id="c1", account="a", account_id="x",
                               platform=Platform.instagram, caption="c", state=PostState.awaiting_approval))
-    res = actions.approve_posts(cfg, ids, confirmed=False)
+    res = actions_approve.approve_posts(cfg, ids, confirmed=False)
     assert not res.ok and "approved" in (res.error or "").lower()
-    res2 = actions.approve_posts(cfg, ids, confirmed=True)
+    res2 = actions_approve.approve_posts(cfg, ids, confirmed=True)
     assert res2.ok and res2.detail["approved"] == len(ids)
 
 
@@ -559,7 +562,7 @@ def test_approve_counts_the_post_the_platform_cap_dropped(tmp_path):
     with Ledger.transaction(cfg) as led:
         _awaiting(led, "p_fits", clip="clip_fits", acct="a", aid="1")
         _awaiting(led, "p_long", clip="clip_long", acct="a", aid="1")
-    r = actions.approve_posts(cfg, ["p_fits", "p_long"], now=_NOW)
+    r = actions_approve.approve_posts(cfg, ["p_fits", "p_long"], now=_NOW)
     assert r.ok and r.detail["approved"] == 1 and r.detail["cut_over_cap"] == 1
     led = Ledger.load(cfg)
     assert led.posts["p_fits"].state is PostState.queued
@@ -570,7 +573,7 @@ def test_approve_reports_zero_dropped_when_nothing_is_over_cap(tmp_path):
     cfg = Config(root=tmp_path); _seed_two_accounts(cfg); _seed_cap_lineage(cfg)
     with Ledger.transaction(cfg) as led:
         _awaiting(led, "p_fits", clip="clip_fits", acct="a", aid="1")
-    r = actions.approve_posts(cfg, ["p_fits"], now=_NOW)
+    r = actions_approve.approve_posts(cfg, ["p_fits"], now=_NOW)
     assert r.ok and r.detail["approved"] == 1 and r.detail["cut_over_cap"] == 0
 
 def test_approve_route_tells_the_operator_the_cap_dropped_one(tmp_path):
@@ -676,8 +679,8 @@ def test_approve_route_stays_quiet_when_nothing_was_skipped(tmp_path):
 # /posts/approve refused it, /posts/approve-with-hook queued it. Both routes now go through
 # `_over_cap_refusal`, the sole owner. These tests run the SAME fixture through both — a single-route test
 # is exactly what let the two drift apart. The cap's value, policy and trigger stay untouched (MOL-797).
-def _via_bulk(cfg, clip):        return actions.approve_posts(cfg, ["p_cap"], now=_NOW)
-def _via_hook(cfg, clip):        return actions.approve_with_hook(cfg, clip, now=_NOW)
+def _via_bulk(cfg, clip):        return actions_approve.approve_posts(cfg, ["p_cap"], now=_NOW)
+def _via_hook(cfg, clip):        return actions_approve.approve_with_hook(cfg, clip, now=_NOW)
 _ROUTES = pytest.mark.parametrize("route", [_via_bulk, _via_hook], ids=["bulk", "with_hook"])
 
 @_ROUTES

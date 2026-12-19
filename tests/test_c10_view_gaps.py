@@ -34,11 +34,11 @@ def test_posted_show_more_keeps_filters_and_stops_on_last_page(tmp_path, monkeyp
     from fanops.models import (
         Clip, ClipState, ErrorKind, Moment, MomentState, Platform, Post, PostState, Source,
     )
-    from fanops.studio import views
+    from fanops.studio import views_common
     from fanops.studio.app import create_app
 
-    real = views.paginate
-    monkeypatch.setattr(views, "paginate", lambda rows, offset, page_size=24: real(rows, offset, page_size=2))
+    real = views_common.paginate
+    monkeypatch.setattr(views_common, "paginate", lambda rows, offset, page_size=24: real(rows, offset, page_size=2))
     cfg = Config(root=tmp_path)
 
     def _fn(led):

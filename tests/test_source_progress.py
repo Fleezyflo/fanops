@@ -6,7 +6,7 @@ from fanops.ledger import Ledger
 from fanops.models import (
     Source, SourceState, Moment, Clip, Post, Platform, PostState, ClipState, MomentState, Fmt,
 )
-from fanops.studio.actions import edit_caption, regenerate_caption
+from fanops.studio.actions_edit import edit_caption, regenerate_caption
 from fanops.studio.views_library import SourceProgress, source_progress, _APPROVED_STATES
 from fanops.timeutil import iso_z
 

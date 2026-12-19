@@ -1,6 +1,6 @@
 """MOL-960: fanops.escalation sole ceiling + decide postures."""
 from fanops.escalation import (
-    ATTEMPT_CEILING, EscalationPosture, decide, record_attempt, clear_attempts, _GATE_DETERMINISTIC_MAX,
+    ATTEMPT_CEILING, EscalationPosture, decide, record_attempt, clear_attempts,
 )
 from fanops.config import Config
 from fanops.agentstep import _attempts_path
@@ -8,7 +8,6 @@ from fanops.agentstep import _attempts_path
 
 def test_attempt_ceiling_is_three_sole_home():
     assert ATTEMPT_CEILING == 3
-    assert _GATE_DETERMINISTIC_MAX is ATTEMPT_CEILING
 
 
 def test_decide_deterministic_refuses_until_ceiling():

@@ -1,6 +1,6 @@
 """Host-level poll-timer siblings and the daemon keeper — plist render/install/status.
 
-Extracted from daemon.py (SA-C8-7); re-exported via fanops.daemon for stable imports."""
+Extracted from daemon.py (SA-C8-7)."""
 from __future__ import annotations
 import logging
 import plistlib

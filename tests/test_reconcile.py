@@ -302,7 +302,7 @@ def test_reconcile_does_not_poll_a_client_token_post(tmp_path, monkeypatch):
     # A leftover Postiz cuid on a Zernio TikTok channel is the same miss:
     # GET /posts/cm… 400s Invalid post ID format — do not poll it.
     from fanops.accounts import add_account, set_backend
-    from fanops.reconcile import _reconcile_reads
+    from fanops.reconcile_mirror import _reconcile_reads
     cfg = Config(root=tmp_path); led = Ledger.load(cfg)
     _post(led, "pt", PostState.needs_reconcile, sub="fanops_deadbeefcafe")
     polled = []
@@ -337,7 +337,7 @@ def test_reconcile_due_zernio_leftover_cuid_escalates_submitting_without_get(tmp
     def _get(url, **kw):
         seen.append(url)
         raise AssertionError(f"must not GET leftover cuid: {url}")
-    mocker.patch("fanops.post.metrics.requests.get", side_effect=_get)
+    mocker.patch("requests.get", side_effect=_get)
     cfg = Config(root=tmp_path)
     add_account(cfg, "@tt", [Platform.tiktok], status="active")
     set_backend(cfg, "@tt", "tiktok", "zernio")
@@ -520,13 +520,13 @@ def test_status_client_unknown_backend_fails_closed(tmp_path):
     # An unknown backend must never silently construct a status poller. Message names only the
     # backends `_status_client_for` can serve (zernio). A stale FANOPS_POSTER=rest already degrades
     # to dryrun at cfg (W4), so this raise is reachable only via a direct unknown backend.
-    from fanops.reconcile import _status_client_for
+    from fanops.reconcile_mirror import _status_client_for
     with pytest.raises(ValueError, match=r"expected zernio"):
         _status_client_for(Config(root=tmp_path), "rest", None)
 
 def test_status_client_postiz_is_not_a_poller(tmp_path):
     # MOL-820: Postiz is mirror-only; the per-post arm is gone.
-    from fanops.reconcile import _status_client_for
+    from fanops.reconcile_mirror import _status_client_for
     with pytest.raises(ValueError, match=r"expected zernio"):
         _status_client_for(Config(root=tmp_path), "postiz", None)
 
@@ -624,7 +624,7 @@ def test_unpollable_age_close_stays_out_of_studio_rearm(tmp_path):
     # clears submission_id. needs_reconcile is the park; the real-id submitting rung stays.
     from datetime import datetime, timezone, timedelta
     from fanops.studio.actions_recover import recover_posts
-    from fanops.studio.views_results import _RETRYABLE_FAILURES
+    from fanops.studio.views_posted import _RETRYABLE_FAILURES
     from fanops import reconcile as rec_mod
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
@@ -1029,7 +1029,7 @@ def _serve_window(mocker, rows, *, code=200, boom=None, seen=None):
         if boom is not None:
             raise boom
         return _R(code, {"posts": rows} if code == 200 else {"error": "nope"})
-    mocker.patch("fanops.post.metrics.requests.get", side_effect=fake_get)
+    mocker.patch("requests.get", side_effect=fake_get)
 
 
 def _seed(cfg, pid, state, sub, *, url=None, hours_ago=1, account="a", platform=Platform.instagram,
@@ -1446,7 +1446,7 @@ def test_a_client_token_post_is_never_mirrored_but_still_escalates(tmp_path, mon
 def test_reconcile_reads_puts_zernio_fanops_token_on_token_only_never_polled(tmp_path, monkeypatch):
     # I4: GET /posts/fanops_* 400s. A Zernio-backed birth token is token_only; a real id is still polled.
     from fanops.accounts import add_account, set_backend
-    from fanops.reconcile import _reconcile_reads
+    from fanops.reconcile_mirror import _reconcile_reads
     monkeypatch.setenv("FANOPS_POSTER", "zernio")
     monkeypatch.setenv("ZERNIO_API_KEY", "sk")
     cfg = Config(root=tmp_path)
@@ -1639,7 +1639,7 @@ def test_reconcile_due_tiktok_failed_fanops_parks_not_reminted(tmp_path, monkeyp
 
 
 def test_reconcile_reads_zernio_queued_real_sid_not_polled(tmp_path, monkeypatch):
-    from fanops.reconcile import _reconcile_reads
+    from fanops.reconcile_mirror import _reconcile_reads
     cfg = _zernio_due_cfg(tmp_path, monkeypatch)
     led = Ledger.load(cfg)
     led.add_post(Post(id="tt_q", parent_id="c", account="tt", account_id="1",

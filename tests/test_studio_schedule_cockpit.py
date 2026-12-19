@@ -8,7 +8,8 @@ from datetime import datetime, timezone, timedelta
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Post, Platform, PostState, Clip, ClipState, Source, Moment, MomentState, Fmt
-from fanops.studio import actions, views
+from fanops.studio import actions_schedule
+from fanops.studio import views_schedule
 from tag_line_fakes import qualify_all
 
 _NOW = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -38,7 +39,7 @@ def _seed(cfg, *, pid="p1", state=PostState.queued, account_id="ig_integ_1", whe
 # ---- ScheduleRow carries the integration id ----
 def test_schedule_row_exposes_integration_id(tmp_path):
     cfg = Config(root=tmp_path); _seed(cfg, account_id="ig_integ_1")
-    rows = views.schedule_rows(Ledger.load(cfg), cfg, now=_NOW)
+    rows = views_schedule.schedule_rows(Ledger.load(cfg), cfg, now=_NOW)
     r = [x for x in rows if x.post_id == "p1"][0]
     assert r.integration_id == "ig_integ_1"
 
@@ -51,7 +52,7 @@ def test_reschedule_bucket_respreads_queued_skips_imminent(tmp_path):
         led.add_post(Post(id="imm", parent_id="clip_1", account="a", account_id="ig_integ_1",
                           platform=Platform.instagram, caption="x", state=PostState.queued,
                           scheduled_time=_z(_NOW + timedelta(seconds=30))))   # imminent
-    r = actions.reschedule_bucket(cfg, now=_NOW)
+    r = actions_schedule.reschedule_bucket(cfg, now=_NOW)
     assert r.ok and r.detail["rescheduled"] == 1                              # only the far one
     led = Ledger.load(cfg)
     assert led.posts["far"].scheduled_time != _z(_NOW + timedelta(hours=9))   # moved
@@ -59,7 +60,7 @@ def test_reschedule_bucket_respreads_queued_skips_imminent(tmp_path):
 
 def test_reschedule_bucket_ignores_awaiting_and_published(tmp_path):
     cfg = Config(root=tmp_path); _seed(cfg, pid="await", state=PostState.awaiting_approval)
-    r = actions.reschedule_bucket(cfg, now=_NOW)
+    r = actions_schedule.reschedule_bucket(cfg, now=_NOW)
     assert r.ok and r.detail["rescheduled"] == 0
 
 
@@ -111,7 +112,7 @@ def test_due_publish_plan_ignores_planned_account(tmp_path):
     raw = json.loads(cfg.accounts_path.read_text())
     raw["accounts"][0]["status"] = "planned"
     cfg.accounts_path.write_text(json.dumps(raw))
-    plan = views.due_publish_plan(cfg, now=_NOW)
+    plan = views_schedule.due_publish_plan(cfg, now=_NOW)
     assert plan.due == 0 and plan.postiz_due == 0
 
 
@@ -131,7 +132,7 @@ def test_due_publish_plan_estimates_postiz_rate(tmp_path, monkeypatch):
                               platform=Platform.instagram, caption="fire", state=PostState.queued,
                               scheduled_time=past, public_url="https://www.instagram.com/p/clip_1/"))
     qualify_all(cfg, now=_NOW)                     # U3: a post held for tags is not due work; these send
-    plan = views.due_publish_plan(cfg, now=_NOW)
+    plan = views_schedule.due_publish_plan(cfg, now=_NOW)
     assert plan.due == 8 and plan.postiz_due == 8
     assert plan.rate_per_min == cfg.postiz_publish_per_min
     assert plan.est_minutes == 2  # 8 posts @ 4/min
@@ -145,7 +146,7 @@ def test_publish_due_bucket_live_requires_confirm(tmp_path, monkeypatch):
     past = _z(_NOW - timedelta(hours=1))
     _seed(cfg, pid="p1", when=past)
     qualify_all(cfg)                               # U3: due work is a post that sends (real clock: no now)
-    res = actions.publish_due_bucket(cfg, confirmed=False)
+    res = actions_schedule.publish_due_bucket(cfg, confirmed=False)
     assert not res.ok and "tick" in (res.error or "").lower()
 
 
@@ -169,7 +170,7 @@ def test_publish_due_bucket_blocks_when_postiz_unhealthy(tmp_path, monkeypatch, 
     _seed(cfg, pid="p1", when=past)
     qualify_all(cfg, now=_NOW)                     # U3: due work is a post that sends
     mocker.patch("fanops.post.postiz.requests.get", return_value=_Probe(502, {}, text="Bad Gateway"))
-    res = actions.publish_due_bucket(cfg, confirmed=True, now=_NOW)
+    res = actions_schedule.publish_due_bucket(cfg, confirmed=True, now=_NOW)
     assert res.ok is False and "POSTIZ_OPS" in (res.error or "")
     assert Ledger.load(cfg).posts["p1"].state is PostState.queued
 

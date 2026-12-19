@@ -6,14 +6,18 @@ create_app calls it. The 413 errorhandler re-renders the Run panel at HTTP 200 s
 from __future__ import annotations
 from flask import jsonify, render_template, request
 from werkzeug.exceptions import RequestEntityTooLarge
-from fanops.studio import actions, views
+from fanops.studio import actions
+from fanops.studio import actions_run
+from fanops.studio import views_home
+from fanops.studio import views_library
+from fanops.studio import views_run
 from fanops.studio.views_live import live_library_page_context
 
 
 def register_run_routes(app, cfg):
 
     def _run_handoff(result=None):
-        h = views.review_handoff(cfg)
+        h = views_home.review_handoff(cfg)
         bid = ((result or {}).detail or {}).get("batch_id") if result and result.ok else None
         if bid:
             h = {**h, "batch": bid}
@@ -22,30 +26,30 @@ def register_run_routes(app, cfg):
     def run_panel():
         # The pipeline DRIVER: ingest/pull/advance from the browser so the operator never needs the
         # terminal. Read-only status; the actions below go through the same lock-safe paths as the CLI.
-        return render_template("run.html", status=views.pipeline_status(cfg),
+        return render_template("run.html", status=views_run.pipeline_status(cfg),
                                review_handoff=_run_handoff(), tab="run")
 
     @app.get("/run/status")
     def run_status():
         # The Make tab's self-polling status counts — so a background run's progress shows live without
         # the operator clicking anything (swaps only #run-status, never the upload/add-link forms).
-        return render_template("_run_status.html", status=views.pipeline_status(cfg))
+        return render_template("_run_status.html", status=views_run.pipeline_status(cfg))
 
     def _run_panel(result):
         # Re-render the panel partial with FRESH status after an action (htmx swaps #run-panel), so the
         # counts update in place — drop files, click ingest, watch sources tick up, no page reload.
-        return render_template("_run_panel.html", status=views.pipeline_status(cfg), result=result,
+        return render_template("_run_panel.html", status=views_run.pipeline_status(cfg), result=result,
                                    review_handoff=_run_handoff(result), tab="run")
 
     @app.post("/run/ingest")
     def do_run_ingest():
-        return _run_panel(actions.run_ingest(cfg, batch_name=request.form.get("batch_name", ""),
+        return _run_panel(actions_run.run_ingest(cfg, batch_name=request.form.get("batch_name", ""),
                                              target_accounts=request.form.getlist("target_accounts"),
                                              burn_subs=None))
 
     @app.post("/run/pull")
     def do_run_pull():
-        return _run_panel(actions.run_pull(cfg, request.form.get("url", "")))
+        return _run_panel(actions_run.run_pull(cfg, request.form.get("url", "")))
 
     @app.post("/run/upload")
     def do_run_upload():
@@ -53,7 +57,7 @@ def register_run_routes(app, cfg):
         # — the browser replacement for a Finder drag + Ingest. save_uploads owns validation + atomic
         # os.replace; save_uploads_and_ingest chains the ingest pass; the panel re-renders with fresh
         # counts (htmx outerHTML). The manual "Ingest inbox" button stays for a re-ingest / failed retry.
-        return _run_panel(actions.save_uploads_and_ingest(cfg, request.files.getlist("files"),
+        return _run_panel(actions_run.save_uploads_and_ingest(cfg, request.files.getlist("files"),
                                                            batch_name=request.form.get("batch_name", ""),
                                                            target_accounts=request.form.getlist("target_accounts"),
                                                            burn_subs=None))
@@ -61,7 +65,7 @@ def register_run_routes(app, cfg):
     @app.post("/run/upload/init")
     def do_run_upload_init():
         body = request.get_json(silent=True) or {}
-        res = actions.upload_init(cfg, body.get("filename", ""), int(body.get("size") or 0), body.get("sha256", ""))
+        res = actions_run.upload_init(cfg, body.get("filename", ""), int(body.get("size") or 0), body.get("sha256", ""))
         if not res.ok:
             return jsonify({"ok": False, "error": res.error}), 400
         return jsonify({"ok": True, **(res.detail or {})})
@@ -71,7 +75,7 @@ def register_run_routes(app, cfg):
         upload_id = request.args.get("upload_id", "")
         try: offset = int(request.args.get("offset") or -1)
         except ValueError: offset = -1
-        res = actions.upload_chunk(cfg, upload_id, offset, request.get_data())
+        res = actions_run.upload_chunk(cfg, upload_id, offset, request.get_data())
         if not res.ok and res.detail and "received" in res.detail:
             return jsonify(res.detail), 409
         if not res.ok:
@@ -80,7 +84,7 @@ def register_run_routes(app, cfg):
 
     @app.post("/run/upload/finalize")
     def do_run_upload_finalize():
-        return _run_panel(actions.upload_finalize(cfg, request.form.get("upload_id", ""),
+        return _run_panel(actions_run.upload_finalize(cfg, request.form.get("upload_id", ""),
                                                    batch_name=request.form.get("batch_name", ""),
                                                    target_accounts=request.form.getlist("target_accounts"),
                                                    burn_subs=None))
@@ -97,7 +101,7 @@ def register_run_routes(app, cfg):
     @app.post("/run/advance")
     def do_run_advance():
         # confirm derived from the checkbox the template shows ONLY on a live backend (Track C guard).
-        return _run_panel(actions.run_advance(cfg, request.form.get("base_time") or None,
+        return _run_panel(actions_run.run_advance(cfg, request.form.get("base_time") or None,
                                               confirmed=bool(request.form.get("confirm"))))
 
     @app.post("/run/pull-metrics")
@@ -108,7 +112,7 @@ def register_run_routes(app, cfg):
     def do_run_prepare():
         # Auto-prepare: answer the gates (via the responder) + advance until stable, so the operator
         # never hand-writes a caption. Same live-publish confirm checkbox as advance.
-        return _run_panel(actions.run_prepare(cfg, request.form.get("base_time") or None,
+        return _run_panel(actions_run.run_prepare(cfg, request.form.get("base_time") or None,
                                               confirmed=bool(request.form.get("confirm")),
                                               source_ids=request.form.getlist("source_ids"),
                                               batch_name=request.form.get("batch_name", ""),
@@ -116,25 +120,25 @@ def register_run_routes(app, cfg):
 
     @app.post("/run/bind-queue")
     def do_bind_queue():
-        return _run_panel(actions.bind_queue(cfg, source_ids=request.form.getlist("source_ids"),
+        return _run_panel(actions_run.bind_queue(cfg, source_ids=request.form.getlist("source_ids"),
                                              batch_name=request.form.get("batch_name", ""),
                                              target_accounts=request.form.getlist("target_accounts"),
                                              burn_subs=None))
 
     @app.post("/run/release-batch")
     def do_release_batch():
-        return _run_panel(actions.release_batch(cfg, request.form.get("batch_id", ""),
+        return _run_panel(actions_run.release_batch(cfg, request.form.get("batch_id", ""),
                                                 confirmed=bool(request.form.get("confirm"))))
 
     @app.post("/run/release-all")
     def do_release_all():
-        return _run_panel(actions.release_all_held(cfg, confirmed=bool(request.form.get("confirm"))))
+        return _run_panel(actions_run.release_all_held(cfg, confirmed=bool(request.form.get("confirm"))))
 
     @app.post("/run/release-reopens")
     def do_release_reopens():
         # T2.3: admit a machine-parked moment re-open. Same confirm checkbox as the queue releases —
         # releasing starts clip production either way.
-        return _run_panel(actions.release_reopens(cfg, source_ids=request.form.getlist("source_ids"),
+        return _run_panel(actions_run.release_reopens(cfg, source_ids=request.form.getlist("source_ids"),
                                                   confirmed=bool(request.form.get("confirm"))))
 
     @app.get("/library")
@@ -145,13 +149,13 @@ def register_run_routes(app, cfg):
         # the byte-identical asset catalog.
         if request.args.get("view") == "live":
             return render_template("library.html", **live_library_page_context(cfg))
-        return render_template("library.html", catalog=views.library_catalog(cfg), tab="library")
+        return render_template("library.html", catalog=views_library.library_catalog(cfg), tab="library")
 
     @app.get("/library/<source_id>")
     def library_source(source_id):
         from flask import abort
         from fanops.studio.app_request import _offset_arg
-        detail = views.source_pipeline_map(cfg, source_id, offset=_offset_arg())
+        detail = views_library.source_pipeline_map(cfg, source_id, offset=_offset_arg())
         if detail is None:
             abort(404)
         return render_template("library_source.html", detail=detail, tab="library")
@@ -160,7 +164,7 @@ def register_run_routes(app, cfg):
     def library_source_live(source_id):
         from flask import abort
         from fanops.studio.app_request import _offset_arg
-        detail = views.source_pipeline_map(cfg, source_id, offset=_offset_arg())
+        detail = views_library.source_pipeline_map(cfg, source_id, offset=_offset_arg())
         if detail is None:
             abort(404)
         return render_template("_library_source_live.html", detail=detail, tab="library")
@@ -169,13 +173,13 @@ def register_run_routes(app, cfg):
     def do_thirdparty_upload():
         # Validate + land third-party assets (peer staging dir), then catalogue them INERT — only if the
         # save succeeded (a fully-rejected upload surfaces the save error, never a misleading "0 added").
-        res = actions.save_thirdparty_uploads(cfg, request.files.getlist("files"))
+        res = actions_run.save_thirdparty_uploads(cfg, request.files.getlist("files"))
         if res.ok:
-            res = actions.run_ingest_thirdparty(cfg)
-        return render_template("_library_panel.html", catalog=views.library_catalog(cfg), result=res, tab="library")
+            res = actions_run.run_ingest_thirdparty(cfg)
+        return render_template("_library_panel.html", catalog=views_library.library_catalog(cfg), result=res, tab="library")
 
     def _library_panel(result=None):
-        return render_template("_library_panel.html", catalog=views.library_catalog(cfg), result=result, tab="library")
+        return render_template("_library_panel.html", catalog=views_library.library_catalog(cfg), result=result, tab="library")
 
     @app.post("/library/resume")
     def do_library_resume():

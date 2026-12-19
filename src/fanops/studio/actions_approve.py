@@ -12,7 +12,7 @@ from fanops.audit import write_audit
 from fanops.log import get_logger
 from fanops.errors import fail_open
 from fanops.timeutil import iso_z
-from fanops.studio.views import suggest_time
+from fanops.studio.views_common import suggest_time
 from fanops.studio.views_common import suggest_times_for_batch
 from fanops.studio.actions_common import ActionResult, _now, _inherit_captions, _normalize_ids
 
@@ -34,7 +34,7 @@ def _clip_over_cap(cfg: Config, led: Ledger, clip, platform) -> Optional[tuple[f
     cap = PLATFORM_MAX_SECONDS.get(platform)
     if cap is None:
         return None
-    from fanops.clip import realized_clip_seconds
+    from fanops.window_math import realized_clip_seconds
     m = led.moments.get(clip.parent_id)
     dur = realized_clip_seconds(clip, m)
     if dur is None or dur <= 0 or dur <= cap:
@@ -339,10 +339,10 @@ def approve_with_edits(cfg: Config, post_id: str, *, caption: str, hook: Optiona
     current send carries and compares that to `send_caption`: only a changed sentence is an
     edit. An absent hook is left alone — Re-burn owns the on-screen line.
     """
-    from fanops.studio import actions as _actions
+    from fanops.studio import actions_common
     from fanops.studio.actions_edit import (edit_caption, reburn_hook, _guard_editable_post,
                                             text_for_caption_edit)
-    now = _actions._now(now)
+    now = actions_common._now(now)
     led = Ledger.load(cfg)
     p, err = _guard_editable_post(led, post_id, now)
     if err:

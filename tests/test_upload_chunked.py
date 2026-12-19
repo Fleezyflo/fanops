@@ -1,7 +1,7 @@
 # tests/test_upload_chunked.py — S02: sequential resumable chunked browser upload for Studio Run-tab ingestion.
 import hashlib, io, json
 from fanops.config import Config
-from fanops.studio import actions
+from fanops.studio import actions_run
 
 
 def _sha(b: bytes) -> str:
@@ -49,7 +49,7 @@ import pytest
 ])
 def test_upload_init_rejects_hostile_names(tmp_path, raw, reason):
     cfg = Config(root=tmp_path)
-    res = actions.upload_init(cfg, raw, 100, _sha(b"x"))
+    res = actions_run.upload_init(cfg, raw, 100, _sha(b"x"))
     assert not res.ok and reason in (res.error or "")
 
 
@@ -57,7 +57,7 @@ def test_upload_init_rejects_aggregate_over_cap(tmp_path, monkeypatch):
     monkeypatch.setenv("FANOPS_UPLOAD_MAX_MB", "1")
     cfg = Config(root=tmp_path)
     data = b"X" * (2 * 1024 * 1024)
-    res = actions.upload_init(cfg, "big.mp4", len(data), _sha(data))
+    res = actions_run.upload_init(cfg, "big.mp4", len(data), _sha(data))
     assert not res.ok and "too large" in (res.error or "").lower()
 
 
@@ -65,10 +65,10 @@ def test_upload_chunk_offset_mismatch_409(tmp_path, monkeypatch):
     monkeypatch.setenv("FANOPS_UPLOAD_MAX_MB", "1")
     cfg = Config(root=tmp_path)
     data = b"A" * 512
-    init = actions.upload_init(cfg, "clip.mp4", len(data), _sha(data))
+    init = actions_run.upload_init(cfg, "clip.mp4", len(data), _sha(data))
     assert init.ok
     uid = init.detail["upload_id"]
-    bad = actions.upload_chunk(cfg, uid, 999, b"X")
+    bad = actions_run.upload_chunk(cfg, uid, 999, b"X")
     assert not bad.ok and bad.detail["received"] == 0 and "offset" in bad.detail["error"].lower()
     c = _client(cfg)
     r = c.put(f"/run/upload/chunk?upload_id={uid}&offset=999", data=b"X")
@@ -82,17 +82,17 @@ def test_upload_chunk_append_and_finalize(tmp_path, monkeypatch, mocker):
     _stub_ffprobe(mocker)
     cfg = Config(root=tmp_path)
     data = b"V" * (512 * 1024)   # 512 KB — within 1 MB cap
-    init = actions.upload_init(cfg, "big.mp4", len(data), _sha(data))
+    init = actions_run.upload_init(cfg, "big.mp4", len(data), _sha(data))
     assert init.ok and init.detail["offset"] == 0
     uid = init.detail["upload_id"]
     chunk = 1024 * 1024
     off = 0
     while off < len(data):
         part = data[off:off + chunk]
-        res = actions.upload_chunk(cfg, uid, off, part)
+        res = actions_run.upload_chunk(cfg, uid, off, part)
         assert res.ok and res.detail["received"] == off + len(part)
         off += len(part)
-    fin = actions.upload_finalize(cfg, uid, trigger_ingest=False)
+    fin = actions_run.upload_finalize(cfg, uid, trigger_ingest=False)
     assert fin.ok and (cfg.inbox / "big.mp4").read_bytes() == data
     assert not list(cfg.inbox.glob("*.uploadpart")) and not list(cfg.inbox.glob("*.uploadmeta.json"))
 
@@ -102,13 +102,13 @@ def test_upload_finalize_rejects_sha_mismatch(tmp_path, monkeypatch, mocker):
     _stub_ffprobe(mocker)
     cfg = Config(root=tmp_path)
     data = b"B" * 2048
-    init = actions.upload_init(cfg, "clip.mp4", len(data), _sha(data))
+    init = actions_run.upload_init(cfg, "clip.mp4", len(data), _sha(data))
     uid = init.detail["upload_id"]
-    actions.upload_chunk(cfg, uid, 0, data)
+    actions_run.upload_chunk(cfg, uid, 0, data)
     # corrupt meta sha to force mismatch at finalize
     meta = next(cfg.inbox.glob("*.uploadmeta.json"))
     m = json.loads(meta.read_text()); m["sha256"] = "0" * 64; meta.write_text(json.dumps(m))
-    res = actions.upload_finalize(cfg, uid, trigger_ingest=False)
+    res = actions_run.upload_finalize(cfg, uid, trigger_ingest=False)
     assert not res.ok and "sha" in (res.error or "").lower()
     assert not (cfg.inbox / "clip.mp4").exists()
 
@@ -117,10 +117,10 @@ def test_upload_finalize_probes_before_promote(tmp_path, mocker):
     _stub_ffprobe(mocker, mode="audio")
     cfg = Config(root=tmp_path)
     data = b"C" * 128
-    init = actions.upload_init(cfg, "audio.mp4", len(data), _sha(data))
+    init = actions_run.upload_init(cfg, "audio.mp4", len(data), _sha(data))
     uid = init.detail["upload_id"]
-    actions.upload_chunk(cfg, uid, 0, data)
-    res = actions.upload_finalize(cfg, uid, trigger_ingest=False)
+    actions_run.upload_chunk(cfg, uid, 0, data)
+    res = actions_run.upload_finalize(cfg, uid, trigger_ingest=False)
     assert not res.ok and "video" in (res.error or "").lower()
     assert not (cfg.inbox / "audio.mp4").exists()
     assert not list(cfg.inbox.glob("*.uploadpart"))
@@ -130,10 +130,10 @@ def test_upload_finalize_keeps_bytes_when_probe_unavailable(tmp_path, mocker):
     _stub_ffprobe(mocker, mode="timeout")
     cfg = Config(root=tmp_path)
     data = b"KEEPME" * 16
-    init = actions.upload_init(cfg, "clip.mp4", len(data), _sha(data))
+    init = actions_run.upload_init(cfg, "clip.mp4", len(data), _sha(data))
     uid = init.detail["upload_id"]
-    actions.upload_chunk(cfg, uid, 0, data)
-    res = actions.upload_finalize(cfg, uid, trigger_ingest=False)
+    actions_run.upload_chunk(cfg, uid, 0, data)
+    res = actions_run.upload_finalize(cfg, uid, trigger_ingest=False)
     assert not res.ok and "probe unavailable" in (res.error or "").lower()
     assert (cfg.inbox / "clip.mp4.uploadpart").read_bytes() == data
     assert not (cfg.inbox / "clip.mp4").exists()
@@ -146,14 +146,14 @@ def test_upload_resume_after_partial(tmp_path, monkeypatch, mocker):
     cfg = Config(root=tmp_path)
     data = b"D" * (512 * 1024)   # 512 KB — within 1 MB cap; resume after partial still exercised
     digest = _sha(data)
-    init1 = actions.upload_init(cfg, "resume.mp4", len(data), digest)
+    init1 = actions_run.upload_init(cfg, "resume.mp4", len(data), digest)
     uid1 = init1.detail["upload_id"]
     half = 256 * 1024
-    actions.upload_chunk(cfg, uid1, 0, data[:half])
-    init2 = actions.upload_init(cfg, "resume.mp4", len(data), digest)
+    actions_run.upload_chunk(cfg, uid1, 0, data[:half])
+    init2 = actions_run.upload_init(cfg, "resume.mp4", len(data), digest)
     assert init2.ok and init2.detail["upload_id"] == uid1 and init2.detail["offset"] == half
-    actions.upload_chunk(cfg, uid1, half, data[half:])
-    fin = actions.upload_finalize(cfg, uid1, trigger_ingest=False)
+    actions_run.upload_chunk(cfg, uid1, half, data[half:])
+    fin = actions_run.upload_finalize(cfg, uid1, trigger_ingest=False)
     assert fin.ok and (cfg.inbox / "resume.mp4").read_bytes() == data
 
 

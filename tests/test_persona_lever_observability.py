@@ -4,7 +4,8 @@
 # the manifest, and the live output cannot disagree. The no-drift assertion is the standing instrument: mutate
 # a lever and the manifest moves with it; a hand-maintained copy would red.
 from fanops.config import Config
-from fanops.personas import Persona, compose_breakdown, manifest, derive_cut_spec
+from fanops.personas import Persona
+from fanops.persona_directives import compose_breakdown, manifest, derive_cut_spec
 import fanops.persona_levers as pl
 
 
@@ -96,7 +97,7 @@ def test_health_flags_no_incoherent_lever(tmp_path):
 # ---- the drawer surfaces the provenance + health (smoke) ----
 def test_drawer_renders_cut_and_caption_provenance(tmp_path):
     from fanops.studio.app import create_app
-    from fanops.personas import add_persona
+    from fanops.persona_store import add_persona
     cfg = Config(root=tmp_path)
     add_persona(cfg, name="P", voice="a devoted fan", cut_policy=["storytelling", "emotional"], niche=["hiphop"])
     app = create_app(cfg); app.config.update(TESTING=True)
@@ -107,7 +108,7 @@ def test_drawer_renders_cut_and_caption_provenance(tmp_path):
 
 def test_drawer_renders_lever_health_panel(tmp_path):
     from fanops.studio.app import create_app
-    from fanops.personas import add_persona
+    from fanops.persona_store import add_persona
     cfg = Config(root=tmp_path)
     pid = add_persona(cfg, name="P", voice="a devoted fan", cut_policy=["storytelling"], hook_angle="curiosity", niche=["hiphop"])
     app = create_app(cfg); app.config.update(TESTING=True)

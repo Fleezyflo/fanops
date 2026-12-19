@@ -64,7 +64,7 @@ def test_advance_same_tick_publish_then_reconcile_url(tmp_path, monkeypatch, moc
             return _R(200, {"status": "published", "publicUrl": url, "releaseId": "17841456789012345"})
         return _R(200, {"posts": []})
     mocker.patch("fanops.post.zernio.requests.post", side_effect=_post)
-    mocker.patch("fanops.post.metrics.requests.get", side_effect=_get)
+    mocker.patch("requests.get", side_effect=_get)
     from tag_line_fakes import qualify_all
     qualify_all(cfg)                                 # U3: the post carries a complete tag line, so it ships
     advance(cfg, base_time="2026-06-02T18:00:00Z")

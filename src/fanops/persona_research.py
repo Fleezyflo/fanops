@@ -24,10 +24,3 @@ def niche_terms(per) -> list[str]:
     return out
 
 
-def persona_terms(per, cfg=None) -> list[str]:
-    """Declared `niche` bodies. Caption hashtags are the source lock, not these terms.
-
-    `cfg` is retained for call-site compatibility and is deliberately unread.
-    Voice / content_focus / hook_angle / intensity stay on the persona for caption+hook directives —
-    they are NOT Instagram search roots (MOL-637)."""
-    return niche_terms(per)

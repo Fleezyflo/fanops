@@ -12,7 +12,7 @@ from fanops.ledger import Ledger
 from fanops.accounts import Account, Accounts
 from fanops.models import (Source, Moment, Clip, Post, Render, Platform, PostState, ClipState,
                            MomentState, RenderState, Fmt, Batch)
-from fanops.studio import views
+from fanops.studio import views_review
 
 NOW = datetime(2026, 6, 24, 12, 0, tzinfo=timezone.utc)
 
@@ -26,30 +26,30 @@ def _client(cfg):
 def test_empty_cell_reason_off_target_wins():
     acct = Account(handle="a", account_id="1", platforms=[Platform.instagram])
     # off-target AND uncast AND on-platform -> off-target is the highest-precedence reason
-    r = views._empty_cell_reason("a", "instagram", targets=["b"], affinities=["b"], acct=acct)
+    r = views_review._empty_cell_reason("a", "instagram", targets=["b"], affinities=["b"], acct=acct)
     assert r == "off-target"
 
 
 def test_empty_cell_reason_budget_when_in_target_but_uncast():
     acct = Account(handle="a", account_id="1", platforms=[Platform.instagram])
-    r = views._empty_cell_reason("a", "instagram", targets=["a", "b"], affinities=["b"], acct=acct)
+    r = views_review._empty_cell_reason("a", "instagram", targets=["a", "b"], affinities=["b"], acct=acct)
     assert r == "budget"                                   # in the batch target, but the cast didn't pick it
 
 
 def test_empty_cell_reason_no_platform_when_in_scope_and_cast():
     acct = Account(handle="a", account_id="1", platforms=[Platform.instagram])
-    r = views._empty_cell_reason("a", "tiktok", targets=["a"], affinities=["a"], acct=acct)
+    r = views_review._empty_cell_reason("a", "tiktok", targets=["a"], affinities=["a"], acct=acct)
     assert r == "no tiktok"                                # in target + cast, but the account has no TikTok
 
 
 def test_empty_cell_reason_none_when_in_scope_on_platform_cast():
     acct = Account(handle="a", account_id="1", platforms=[Platform.instagram])
-    assert views._empty_cell_reason("a", "instagram", targets=[], affinities=[], acct=acct) is None
-    assert views._empty_cell_reason("a", "instagram", targets=["a"], affinities=["a"], acct=acct) is None
+    assert views_review._empty_cell_reason("a", "instagram", targets=[], affinities=[], acct=acct) is None
+    assert views_review._empty_cell_reason("a", "instagram", targets=["a"], affinities=["a"], acct=acct) is None
 
 
 def test_empty_cell_reason_never_raises_on_odd_acct():
-    assert views._empty_cell_reason("a", "instagram", targets=[], affinities=[], acct=None) is None
+    assert views_review._empty_cell_reason("a", "instagram", targets=[], affinities=[], acct=None) is None
 
 
 # ── the card names the excluded accounts (not just a count) ─────────────────────────────────────────
@@ -72,7 +72,7 @@ def _seed_batch_excluded(cfg):
 def test_card_carries_excluded_names(tmp_path):
     cfg = Config(root=tmp_path); _seed_batch_excluded(cfg)
     led = Ledger.load(cfg); accounts = Accounts.load(cfg)
-    cards = views.review_buckets(led, accounts, cfg, now=NOW)
+    cards = views_review.review_buckets(led, accounts, cfg, now=NOW)
     card = next(c for c in cards if c.bucket == "editable")
     assert card.batch_excluded_names == ["b", "c"]        # NAMED + sorted, not a bare count
     assert card.batch_excluded == 2                         # the legacy count is preserved

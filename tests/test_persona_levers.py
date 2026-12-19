@@ -6,8 +6,9 @@
 import json
 from fanops.config import Config
 from fanops.accounts import Accounts, Account
-from fanops.personas import (Persona, compose_persona_instruction, add_persona, update_persona, Personas,
-                             resolved_cut_spec, CONTENT_FOCUS, SELECTION_SCOPE_LEVELS, HOOK_ANGLES)
+from fanops.personas import Persona, Personas, CONTENT_FOCUS, SELECTION_SCOPE_LEVELS, HOOK_ANGLES
+from fanops.persona_directives import compose_persona_instruction, resolved_cut_spec
+from fanops.persona_store import add_persona, update_persona
 import pytest
 
 
@@ -123,12 +124,12 @@ def test_unlinked_account_levers_stay_empty(tmp_path):
 
 # ---- directive firewall: the composed casting instruction; only-voice == byte-identical ----
 def test_casting_directive_only_voice_is_byte_identical(tmp_path):
-    from fanops.personas import casting_directive
+    from fanops.persona_directives import casting_directive
     # firewall: no levers -> the casting directive == raw voice (the string the picker brief reads).
     assert str(casting_directive(Account(handle="a", persona="bold fan"))) == "bold fan"
 
 def test_casting_directive_carries_lever_direction(tmp_path):
-    from fanops.personas import casting_directive
+    from fanops.persona_directives import casting_directive
     persona_str = str(casting_directive(Persona(id="p", voice="bold fan", cut_policy=["punchlines", "hype"])))
     assert "punchline" in persona_str and "hype moments" in persona_str  # substantive, not adjectives
 
@@ -182,7 +183,7 @@ def test_compose_empty_brief_is_byte_identical():
 
 # ---- transparency — facts derived from the REAL resolvers (length band + lead tags) ----
 def test_persona_facts_resolve_from_real_resolvers(tmp_path):
-    from fanops.personas import persona_facts
+    from fanops.persona_directives import persona_facts
     cfg = Config(root=tmp_path)
     f = persona_facts(cfg, Persona(id="p", cut_policy=["punchlines", "emotional"],
                                    hashtag_corpus=["#myscene"]))
@@ -191,7 +192,7 @@ def test_persona_facts_resolve_from_real_resolvers(tmp_path):
     assert f["lead_tags"] == []                  # caption tags are the source lock, not persona compile
 
 def test_persona_facts_default_length_when_unset(tmp_path):
-    from fanops.personas import persona_facts
+    from fanops.persona_directives import persona_facts
     cfg = Config(root=tmp_path)
     f = persona_facts(cfg, Persona(id="p", voice="v"))
     assert f["length_band"] == "" and f["framing"] is None
@@ -219,7 +220,7 @@ def test_personas_panel_renders_transparency_facts(tmp_path):
 # can OVERRIDE the compiled text per dimension; clip_count is a per-persona clip ceiling. THE
 # FIREWALL holds: no levers + no override -> the bare voice, byte-identical to today.
 # ======================================================================================
-from fanops.personas import casting_directive, hook_directive, caption_directive
+from fanops.persona_directives import casting_directive, hook_directive, caption_directive
 
 def test_casting_directive_is_substantive_not_adjective():
     punch = str(casting_directive(Persona(id="p", cut_policy=["punchlines"])))
@@ -320,7 +321,7 @@ def test_legacy_energy_key_ignored_scope_unset(tmp_path):
     assert p.selection_scope is None                         # honest unset — no energy→open inference
     assert not hasattr(p, "energy") or getattr(p, "energy", None) is None
     assert resolved_cut_spec(p) == (None, "top")
-    from fanops.personas import casting_directive, compose_breakdown
+    from fanops.persona_directives import casting_directive, compose_breakdown
     assert "introspective" not in str(casting_directive(p))          # old energy=low clause gone; framing from focus
     d = compose_breakdown(cfg, p)
     assert d["cut"]["framing"] == "top" and d["cut"]["band"] == ""

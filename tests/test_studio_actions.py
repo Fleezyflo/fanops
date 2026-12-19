@@ -6,7 +6,10 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import (Source, Moment, Clip, Post, Platform, PostState, ClipState, MomentState, Fmt,
                            ErrorKind)
-from fanops.studio.actions import reschedule_post, edit_caption, snooze_clip, release_held_clip, ActionResult
+from fanops.studio.actions import release_held_clip
+from fanops.studio.actions_common import ActionResult
+from fanops.studio.actions_edit import edit_caption
+from fanops.studio.actions_schedule import reschedule_post, snooze_clip
 
 
 # ---- M4.1: ActionResult is frozen (no accidental post-construction mutation) + ergonomic factories ----
@@ -169,7 +172,7 @@ def _seed_awaiting(cfg):
     return led
 
 def test_clear_time_sets_none_on_awaiting_post(tmp_path):
-    from fanops.studio.actions import clear_time
+    from fanops.studio.actions_schedule import clear_time
     cfg = Config(root=tmp_path); _seed_awaiting(cfg)
     res = clear_time(cfg, "p_aw", now=NOW)
     assert res.ok is True
@@ -177,7 +180,7 @@ def test_clear_time_sets_none_on_awaiting_post(tmp_path):
     assert p.scheduled_time is None and p.state is PostState.awaiting_approval   # awaiting: just clear
 
 def test_clear_time_on_queued_unapproves_and_clears(tmp_path):
-    from fanops.studio.actions import clear_time
+    from fanops.studio.actions_schedule import clear_time
     cfg = Config(root=tmp_path); _seed(cfg)            # p_edit is queued, future
     res = clear_time(cfg, "p_edit", now=NOW)
     assert res.ok is True
@@ -185,7 +188,7 @@ def test_clear_time_on_queued_unapproves_and_clears(tmp_path):
     assert p.state is PostState.awaiting_approval and p.scheduled_time is None   # back to review AND timeless
 
 def test_clear_time_rejects_imminent_queued(tmp_path):
-    from fanops.studio.actions import clear_time
+    from fanops.studio.actions_schedule import clear_time
     cfg = Config(root=tmp_path); led = _seed(cfg)
     led.posts["p_edit"].scheduled_time = _z(NOW + timedelta(minutes=1)); led.save()   # imminent
     res = clear_time(cfg, "p_edit", now=NOW)
@@ -193,7 +196,7 @@ def test_clear_time_rejects_imminent_queued(tmp_path):
     assert Ledger.load(cfg).posts["p_edit"].state is PostState.queued    # untouched — still about to ship
 
 def test_clear_time_unknown_post(tmp_path):
-    from fanops.studio.actions import clear_time
+    from fanops.studio.actions_schedule import clear_time
     cfg = Config(root=tmp_path)
     res = clear_time(cfg, "ghost", now=NOW)
     assert res.ok is False and "no such post" in res.error.lower()
@@ -201,7 +204,7 @@ def test_clear_time_unknown_post(tmp_path):
 def test_clear_time_never_leaves_queued_with_none(tmp_path):
     # INVARIANT: after any successful clear_time, no post is simultaneously queued AND timeless
     # (that combination = silent publish-now in publish_due).
-    from fanops.studio.actions import clear_time
+    from fanops.studio.actions_schedule import clear_time
     cfg = Config(root=tmp_path); _seed(cfg)
     assert clear_time(cfg, "p_edit", now=NOW).ok
     for p in Ledger.load(cfg).posts.values():
@@ -240,7 +243,7 @@ def test_edit_caption_clean_still_persists(tmp_path):
 def test_snooze_pushes_all_clip_posts_far_out(tmp_path):
     # MOL-870: same-account multi-platform must get DISTINCT times (not one shared z) with gaps ≥
     # cadence floor (30m default). Second editable post shares account "a" so the batch spread applies.
-    from fanops.studio.actions import SNOOZE_DAYS
+    from fanops.studio.actions_schedule import SNOOZE_DAYS
     from fanops.timeutil import parse_iso
     cfg = Config(root=tmp_path); led = _seed(cfg)
     led.add_post(Post(id="p2", parent_id="clip_1", account="a", account_id="1",
@@ -305,7 +308,7 @@ def test_release_held_clip_preserves_existing_posts(tmp_path):
 
 # ---- FIX 2: publish_now must not let a NON-auth exception from publish_post escape as a Flask 500 ----
 def test_publish_now_non_auth_error_yields_ok_false_not_raise(tmp_path, monkeypatch, mocker):
-    from fanops.studio.actions import publish_now
+    from fanops.studio.actions_publish import publish_now
     import json
     monkeypatch.setenv("FANOPS_LIVE", "1")
     monkeypatch.setenv("FANOPS_POSTER", "postiz")
@@ -360,7 +363,7 @@ def _seed_xacct(cfg, *, accounts=None, ig_caption=True, window=(0.0, 7.0), aspec
             led.add_clip(clip)
 
 def test_crosspost_to_account_mints_awaiting(tmp_path):
-    from fanops.studio.actions import crosspost_to_account
+    from fanops.studio.actions_crosspost import crosspost_to_account
     cfg = Config(root=tmp_path); _seed_xacct(cfg)
     r = crosspost_to_account(cfg, "clip_0", "b", "instagram", now=NOW)
     assert r.ok and r.detail["already_exists"] is False
@@ -375,7 +378,8 @@ def test_crosspost_to_account_inherits_clip_batch_lineage(tmp_path):
     # it groups + approves with its batched siblings. Born batch_id=None it showed in the ?batch= drill-in (the
     # Review card derives bid from a batched sibling) but approve_account(batch=Y) silently SKIPPED it. The
     # batch targets @a (NOT @b) — reuse fans freely; the post still belongs to the clip's source-batch lineage.
-    from fanops.studio.actions import crosspost_to_account, approve_account
+    from fanops.studio.actions_approve import approve_account
+    from fanops.studio.actions_crosspost import crosspost_to_account
     from fanops.models import Batch
     import json
     cfg = Config(root=tmp_path)
@@ -401,7 +405,7 @@ def test_crosspost_to_account_inherits_clip_batch_lineage(tmp_path):
 def test_approve_moment_approves_all_channels_and_clips_of_one_moment(tmp_path):
     # Matrix 'approve row': one moment may span multiple clips (aspects) and multiple (handle×platform) channels.
     # approve_moment promotes EVERY awaiting post under that moment — and ONLY that moment — to queued.
-    from fanops.studio.actions import approve_moment
+    from fanops.studio.actions_approve import approve_moment
     import json
     cfg = Config(root=tmp_path)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
@@ -429,7 +433,7 @@ def test_approve_moment_approves_all_channels_and_clips_of_one_moment(tmp_path):
 def test_approve_account_platform_scopes_to_one_channel(tmp_path):
     # Matrix 'approve column': a column is a (handle × platform) CHANNEL. approve_account(platform=...) must
     # clear ONLY that channel — @b's IG posts — and leave @b's TikTok column awaiting (else one click clears two columns).
-    from fanops.studio.actions import approve_account
+    from fanops.studio.actions_approve import approve_account
     import json
     cfg = Config(root=tmp_path)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
@@ -449,7 +453,7 @@ def test_approve_account_platform_scopes_to_one_channel(tmp_path):
 
 def test_approve_account_no_platform_is_byte_identical(tmp_path):
     # platform=None (the default) keeps the legacy whole-account behavior — both channels approve.
-    from fanops.studio.actions import approve_account
+    from fanops.studio.actions_approve import approve_account
     import json
     cfg = Config(root=tmp_path)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
@@ -466,7 +470,7 @@ def test_approve_account_no_platform_is_byte_identical(tmp_path):
 
 def test_approve_moment_unknown_is_clean_noop(tmp_path):
     # An unknown/dangling moment id matches no clip → no post → idempotent no-op, never a 500.
-    from fanops.studio.actions import approve_moment
+    from fanops.studio.actions_approve import approve_moment
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
         led.add_source(Source(id="src1", source_path="/s.mp4"))
@@ -474,7 +478,7 @@ def test_approve_moment_unknown_is_clean_noop(tmp_path):
     assert res.ok and res.detail["approved"] == 0
 
 def test_crosspost_to_account_no_collision_and_already_exists(tmp_path):
-    from fanops.studio.actions import crosspost_to_account
+    from fanops.studio.actions_crosspost import crosspost_to_account
     cfg = Config(root=tmp_path)
     _seed_xacct(cfg, accounts=[
         {"handle": "@b", "account_id": "ig_b", "platforms": ["instagram"], "status": "active"},
@@ -489,7 +493,7 @@ def test_crosspost_to_account_no_collision_and_already_exists(tmp_path):
 
 def test_crosspost_to_account_repost_freely(tmp_path):
     # a clip already posted to @a can ALSO post to @b — no "already posted to N accounts" guard, no supersede.
-    from fanops.studio.actions import crosspost_to_account
+    from fanops.studio.actions_crosspost import crosspost_to_account
     import json
     cfg = Config(root=tmp_path)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
@@ -511,7 +515,7 @@ def test_crosspost_to_account_repost_freely(tmp_path):
 
 def test_crosspost_to_account_caption_fallback(tmp_path):
     # no per-surface caption -> EMPTY caption + empty hashtags (operator edits in Review), NOT a skip.
-    from fanops.studio.actions import crosspost_to_account
+    from fanops.studio.actions_crosspost import crosspost_to_account
     cfg = Config(root=tmp_path); _seed_xacct(cfg, ig_caption=False)
     r = crosspost_to_account(cfg, "clip_0", "b", "instagram", now=NOW)
     assert r.ok and r.detail["already_exists"] is False
@@ -520,7 +524,7 @@ def test_crosspost_to_account_caption_fallback(tmp_path):
 
 def test_crosspost_to_account_rejects_over_cap(tmp_path):
     # a clip whose moment window exceeds the platform cap (IG 90s) -> clean ok=False, no post minted.
-    from fanops.studio.actions import crosspost_to_account
+    from fanops.studio.actions_crosspost import crosspost_to_account
     cfg = Config(root=tmp_path); _seed_xacct(cfg, window=(0.0, 120.0))   # 120s > IG 90s
     r = crosspost_to_account(cfg, "clip_0", "b", "instagram", now=NOW)
     assert not r.ok and "exceeds" in (r.error or "")
@@ -530,7 +534,7 @@ def test_crosspost_to_account_aspect_correct(tmp_path):
     # cross-post to a 16:9 surface (twitter) when both a 9:16 and a 16:9 render exist -> the minted post
     # binds the 16:9 clip + aspect (via _clip_for_aspect), NOT the 9:16 input. No render needed (16:9
     # reusable). (youtube is now 9:16 Shorts; twitter is the surviving 16:9 surface for this case.)
-    from fanops.studio.actions import crosspost_to_account
+    from fanops.studio.actions_crosspost import crosspost_to_account
     cfg = Config(root=tmp_path)
     _seed_xacct(cfg, accounts=[{"handle": "@b", "account_id": "tw_b", "platforms": ["twitter"], "status": "active"}],
                 ig_caption=False, window=(0.0, 30.0), aspects=(Fmt.r9x16, Fmt.r16x9))
@@ -540,7 +544,7 @@ def test_crosspost_to_account_aspect_correct(tmp_path):
     assert p.aspect is Fmt.r16x9 and p.parent_id == "clip_1"    # bound the 16:9 render, not the 9:16 input
 
 def test_crosspost_to_account_rejects_unknown_surface_platform_and_held(tmp_path):
-    from fanops.studio.actions import crosspost_to_account
+    from fanops.studio.actions_crosspost import crosspost_to_account
     cfg = Config(root=tmp_path); _seed_xacct(cfg)
     # unknown platform string
     assert not crosspost_to_account(cfg, "clip_0", "b", "myspace", now=NOW).ok
@@ -556,7 +560,7 @@ def test_crosspost_to_account_rejects_unknown_surface_platform_and_held(tmp_path
 
 def test_crosspost_all_to_account_bulk(tmp_path):
     # three clips posted to A -> three minted on B; a re-run reports already_exists; empty source -> failure.
-    from fanops.studio.actions import crosspost_all_to_account
+    from fanops.studio.actions_crosspost import crosspost_all_to_account
     import json
     cfg = Config(root=tmp_path)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
@@ -585,7 +589,7 @@ def test_crosspost_refuses_when_render_file_missing(tmp_path):
     # #10: a reused clip whose .mp4 was gc-swept (retired/analyzed sweep) still passes the STATE check,
     # so without a guard a post is minted on a missing file and fails only later AT PUBLISH. Refuse at mint.
     import os
-    from fanops.studio.actions import crosspost_to_account
+    from fanops.studio.actions_crosspost import crosspost_to_account
     cfg = Config(root=tmp_path); _seed_xacct(cfg)
     os.remove(Ledger.load(cfg).clips["clip_0"].path)            # simulate the gc sweep (#10 trigger)
     r = crosspost_to_account(cfg, "clip_0", "b", "instagram", now=NOW)
@@ -596,7 +600,7 @@ def test_crosspost_refuses_when_render_file_missing(tmp_path):
 def test_crosspost_all_skips_missing_render_files(tmp_path):
     # #10 bulk: a missing render counts as a clean skip, never a mint. minted==0, skipped>0, ok False.
     import json
-    from fanops.studio.actions import crosspost_all_to_account
+    from fanops.studio.actions_crosspost import crosspost_all_to_account
     cfg = Config(root=tmp_path)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(json.dumps({"accounts": [
@@ -616,7 +620,7 @@ def test_crosspost_common_path_never_renders(tmp_path, monkeypatch):
     # #6: when a present same-aspect render exists, crosspost must NOT invoke ffmpeg at all (neither in the
     # warm nor under the lock). Capture subprocess.run at the OS edge — ffmpeg must not appear.
     import subprocess
-    from fanops.studio.actions import crosspost_to_account
+    from fanops.studio.actions_crosspost import crosspost_to_account
     cfg = Config(root=tmp_path); _seed_xacct(cfg)              # clip_0 9:16 file present; IG wants 9:16 -> reuse
     bins = []
     real = subprocess.run
@@ -657,7 +661,7 @@ def _live_lineage(led):
 
 
 def test_recover_posts_retry_requeues_retryable(tmp_path):
-    from fanops.studio.actions import recover_posts
+    from fanops.studio.actions_recover import recover_posts
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
     _live_lineage(led)
@@ -675,7 +679,7 @@ def test_recover_posts_retry_requeues_retryable(tmp_path):
 
 
 def test_recover_posts_retry_dedupes_duplicate_ids(tmp_path):
-    from fanops.studio.actions import recover_posts
+    from fanops.studio.actions_recover import recover_posts
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
     _live_lineage(led)
@@ -696,7 +700,7 @@ def test_recover_posts_retry_lands_a_schedule_when_timeless(tmp_path):
     # whose scheduled_time was cleared/corrupt lands in queued but TIMELESS -> _due_or_fail parks it forever
     # (silent, invisible in the UI). The recovery must land a strictly-future time so it publishes on the lead
     # cycle instead of never.
-    from fanops.studio.actions import recover_posts
+    from fanops.studio.actions_recover import recover_posts
     from fanops.timeutil import parse_iso
     cfg = Config(root=tmp_path); led = Ledger.load(cfg)
     _live_lineage(led)
@@ -711,7 +715,7 @@ def test_recover_posts_retry_lands_a_schedule_when_timeless(tmp_path):
 
 
 def test_recover_posts_discard_terminal(tmp_path):
-    from fanops.studio.actions import recover_posts
+    from fanops.studio.actions_recover import recover_posts
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
     _live_lineage(led)
@@ -723,7 +727,7 @@ def test_recover_posts_discard_terminal(tmp_path):
 
 
 def test_recover_posts_bad_payload_strips_post_media_urls(tmp_path):
-    from fanops.studio.actions import recover_posts
+    from fanops.studio.actions_recover import recover_posts
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
     _live_lineage(led)
@@ -742,7 +746,7 @@ def test_recover_posts_bad_payload_strips_post_media_urls(tmp_path):
 
 
 def test_recover_posts_review_clears_publish_fields(tmp_path):
-    from fanops.studio.actions import recover_posts
+    from fanops.studio.actions_recover import recover_posts
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
     _live_lineage(led)
@@ -759,7 +763,7 @@ def test_recover_posts_review_clears_publish_fields(tmp_path):
 
 
 def test_retry_oversize_failures_requeues_when_shrink_ok(tmp_path, monkeypatch):
-    from fanops.studio.actions import retry_oversize_failures
+    from fanops.studio.actions_recover import retry_oversize_failures
     from fanops.accounts import add_account, set_backend
     monkeypatch.setenv("FANOPS_ZERNIO_MAX_UPLOAD_MB", "4")
     cfg = Config(root=tmp_path)
@@ -780,7 +784,7 @@ def test_retry_oversize_failures_requeues_when_shrink_ok(tmp_path, monkeypatch):
 
 
 def test_retry_oversize_skips_when_shrink_fails(tmp_path, monkeypatch):
-    from fanops.studio.actions import retry_oversize_failures
+    from fanops.studio.actions_recover import retry_oversize_failures
     from fanops.accounts import add_account, set_backend
     monkeypatch.setenv("FANOPS_ZERNIO_MAX_UPLOAD_MB", "4")
     cfg = Config(root=tmp_path)
@@ -825,7 +829,7 @@ def _times(cfg): return {k: v.scheduled_time for k, v in Ledger.load(cfg).posts.
 @pytest.mark.parametrize("bad", ["nan", "inf", "-inf", "1e400", "1e18", "banana", "", "  ",
                                  float("nan"), float("inf"), float("-inf"), 1e18, None])
 def test_shift_account_schedule_rejects_unrepresentable_hours(tmp_path, bad):
-    from fanops.studio.actions import shift_account_schedule
+    from fanops.studio.actions_schedule import shift_account_schedule
     cfg = Config(root=tmp_path); _seed_shift(cfg)
     before = _times(cfg)
     res = shift_account_schedule(cfg, "a", bad, now=NOW)
@@ -834,12 +838,12 @@ def test_shift_account_schedule_rejects_unrepresentable_hours(tmp_path, bad):
 
 def test_shift_account_schedule_rejects_before_the_handle_noop(tmp_path):
     # bad hours loses to nothing: even the empty-handle no-op branch must not report OK on garbage.
-    from fanops.studio.actions import shift_account_schedule
+    from fanops.studio.actions_schedule import shift_account_schedule
     res = shift_account_schedule(Config(root=tmp_path), "", "nan", now=NOW)
     assert res.ok is False and res.error.startswith("bad shift")
 
 def test_shift_account_schedule_positive_preserves_spacing_and_scope(tmp_path):
-    from fanops.studio.actions import shift_account_schedule
+    from fanops.studio.actions_schedule import shift_account_schedule
     cfg = Config(root=tmp_path); _seed_shift(cfg)
     res = shift_account_schedule(cfg, "a", "5", now=NOW)          # raw form string, +5h
     assert res.ok is True and res.detail == {"shifted": 2, "handle": "a", "hours": 5.0}
@@ -850,7 +854,7 @@ def test_shift_account_schedule_positive_preserves_spacing_and_scope(tmp_path):
     assert out["p_b1"] == _z(NOW + timedelta(hours=4))            # other account untouched (account scope)
 
 def test_shift_account_schedule_negative_preserves_spacing_and_scope(tmp_path):
-    from fanops.studio.actions import shift_account_schedule
+    from fanops.studio.actions_schedule import shift_account_schedule
     cfg = Config(root=tmp_path); _seed_shift(cfg)
     res = shift_account_schedule(cfg, "a", -2.5, now=NOW)
     assert res.ok is True and res.detail == {"shifted": 2, "handle": "a", "hours": -2.5}
@@ -862,7 +866,7 @@ def test_shift_account_schedule_negative_preserves_spacing_and_scope(tmp_path):
 def test_shift_account_schedule_bound_is_the_timedelta_range_not_a_constant(tmp_path):
     # The representable edge is the CONSTRUCTOR's, not `timedelta.max.total_seconds()/3600` — that exact
     # value still raises, so a derived-constant bound would have re-admitted the 500 at the boundary.
-    from fanops.studio.actions import shift_account_schedule
+    from fanops.studio.actions_schedule import shift_account_schedule
     edge = timedelta.max.total_seconds() / 3600
     with pytest.raises(OverflowError):
         timedelta(hours=edge)

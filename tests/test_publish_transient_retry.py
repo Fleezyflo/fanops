@@ -5,7 +5,8 @@ import requests as _rq
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Post, Clip, PostState, ClipState, Platform
-from fanops.post.run import _publish_one, _is_transient_publish_error
+from fanops.post.run import _publish_one
+from fanops.post.publish_errors import _is_transient_publish_error
 
 
 def _live_zernio(monkeypatch):

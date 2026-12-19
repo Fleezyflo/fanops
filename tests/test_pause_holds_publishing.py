@@ -118,20 +118,20 @@ def test_studio_run_steps_but_sends_nothing_while_paused(tmp_path, monkeypatch):
 
 
 def test_studio_publish_all_due_refuses_while_paused(tmp_path, monkeypatch):
-    from fanops.studio import actions
+    from fanops.studio import actions_schedule
     cfg, seen = _live_root(tmp_path, monkeypatch)
     set_paused(cfg, True)
-    res = actions.publish_due_bucket(cfg, confirmed=True)
+    res = actions_schedule.publish_due_bucket(cfg, confirmed=True)
     assert res.ok is False and str(_paused_path(cfg)) in res.error
     _nothing_sent(cfg, seen)
     assert seen.probed == []                             # refused before the live health probe
 
 
 def test_studio_publish_now_refuses_with_the_pause_reason(tmp_path, monkeypatch):
-    from fanops.studio import actions
+    from fanops.studio import actions_publish
     cfg, seen = _live_root(tmp_path, monkeypatch)
     set_paused(cfg, True)
-    res = actions.publish_now(cfg, "p1", confirmed=True)
+    res = actions_publish.publish_now(cfg, "p1", confirmed=True)
     assert res.ok is False and "paused" in res.error and str(_paused_path(cfg)) in res.error
     _nothing_sent(cfg, seen)
     assert seen.probed == []                             # refused before the probe, the media shrink and the claim

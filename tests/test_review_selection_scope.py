@@ -11,7 +11,6 @@ from fanops.config import Config
 from fanops.accounts import Accounts
 from fanops.ledger import Ledger
 from fanops.models import (Source, Moment, Clip, Post, Platform, PostState, ClipState, MomentState)
-from fanops.studio import views
 import fanops.studio.views_review as views_review
 
 NOW = datetime(2026, 6, 24, 12, 0, tzinfo=timezone.utc)
@@ -86,14 +85,14 @@ def test_affinity_index_scoped_to_source(tmp_path):
 def test_review_matrix_index_built_once(tmp_path, monkeypatch):
     cfg = Config(root=tmp_path); _seed(cfg, moments=6, unrelated_sources=3, unrelated_moments_each=2)
     led = Ledger.load(cfg); accts = Accounts.load(cfg); calls = _counting_index(monkeypatch)
-    views.review_matrix(led, accts, cfg, source_id="src1", now=NOW)
+    views_review.review_matrix(led, accts, cfg, source_id="src1", now=NOW)
     assert calls[0] == 1   # 6 moments must NOT drive 6 index builds — one scoped index for the whole grid
 
 
 def test_review_matrix_cast_handles_unchanged(tmp_path):
     cfg = Config(root=tmp_path); _seed(cfg, moments=3, unrelated_sources=4, unrelated_moments_each=3)
     led = Ledger.load(cfg); accts = Accounts.load(cfg)
-    mv = views.review_matrix(led, accts, cfg, source_id="src1", now=NOW)
+    mv = views_review.review_matrix(led, accts, cfg, source_id="src1", now=NOW)
     by_mid = {r.moment_id: r for r in mv.rows}
     from fanops.studio.views_review import _display_handles, _handle_display_map
     _by_norm = _handle_display_map({a.handle: a for a in accts.accounts})
@@ -107,14 +106,14 @@ def test_review_matrix_cast_handles_unchanged(tmp_path):
 def test_account_lanes_index_built_once(tmp_path, monkeypatch):
     cfg = Config(root=tmp_path); _seed(cfg, moments=5, unrelated_sources=3, unrelated_moments_each=2)
     led = Ledger.load(cfg); accts = Accounts.load(cfg); calls = _counting_index(monkeypatch)
-    views.account_lanes(led, accts, cfg, source_id="src1", now=NOW)
+    views_review.account_lanes(led, accts, cfg, source_id="src1", now=NOW)
     assert calls[0] == 1   # one scoped index for every lane, never one per (account × moment)
 
 
 def test_account_lanes_cast_state_unchanged(tmp_path):
     cfg = Config(root=tmp_path); _seed(cfg, moments=3, unrelated_sources=4, unrelated_moments_each=3)
     led = Ledger.load(cfg); accts = Accounts.load(cfg)
-    lv = views.account_lanes(led, accts, cfg, source_id="src1", now=NOW)
+    lv = views_review.account_lanes(led, accts, cfg, source_id="src1", now=NOW)
     lanes = {ln.account: ln for ln in lv.lanes}
     a_cast = {r.moment_id for r in lanes["a"].rows if r.is_cast}
     b_cast = {r.moment_id for r in lanes["b"].rows if r.is_cast}

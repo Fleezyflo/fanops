@@ -296,7 +296,7 @@ def gate_rows(cfg: Config) -> list[dict]:
     Same enumeration `fanops respond` uses, surfaced for the browser."""
     from fanops.agentstep import pending, request_path
     from fanops.pipeline_status import _gate_is_corrupt
-    from fanops.transcribe import _trust_tier
+    from fanops.speech_trust import _trust_tier
     rows: list[dict] = []
     for kind in ("moments", "moment_hooks", "captions"):
         for key in pending(cfg, kind=kind):

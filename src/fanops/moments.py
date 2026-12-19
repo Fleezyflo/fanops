@@ -15,12 +15,12 @@ from fanops.ids import child_id
 from fanops.agentstep import write_request, read_response, latest_request_id, discard_gates_for, discard_gate, clear_attempts, gate_keys_for
 from fanops.hookcheck import is_weak_hook
 from fanops.keyframes import extract_keyframes
-from fanops.clip import fit_window
+from fanops.window_math import fit_window
 from fanops.log import get_logger
 from fanops.timeutil import iso_z
 from fanops.control import load_guidance
 from fanops.moment_hook_learning import proven_hook_styles
-from fanops.personas import hook_author_slot
+from fanops.persona_directives import hook_author_slot
 from fanops.accounts import AccountStatus
 
 _log = logging.getLogger("fanops.moments")
@@ -132,7 +132,7 @@ _CUE_PREC = 3  # same as fanops.prompts._CUE_PREC — printed cue timestamps
 
 def _cue_edge_sets(src) -> tuple[set[float], set[float]]:
     from fanops.prompts import _bounded_cue_span
-    from fanops.transcribe import trusted_segments
+    from fanops.speech_trust import trusted_segments
     starts: set[float] = set()
     ends: set[float] = set()
     lang = getattr(src, "language", None)
@@ -193,7 +193,7 @@ def validate_pick(pick: MomentPick, *, duration: float, src=None, cfg=None) -> s
     if not (pick.reason or "").strip():
         return "blank reason"   # MOM-6: a rationale-less pick rides the casting fit signal + hook brief blind
     if src is not None and cfg is not None and (pick.transcript_excerpt or "").strip():
-        from fanops.transcribe import window_has_trusted_speech
+        from fanops.speech_trust import window_has_trusted_speech
         if not window_has_trusted_speech(src, pick.start, pick.end):
             get_logger(cfg)("moments", getattr(src, "id", "-"), "pick_speech_mismatch", warn=True)
             return "no trusted speech"
@@ -236,7 +236,7 @@ def _bounded_transcript(transcript: list, peaks: list, *, corpus=None, src_lang=
     `t` until the char budget is spent; preserves chronological order. Empty/under-budget -> (transcript, 0).
     When corpus is non-empty, corpus-matching segments rank ahead of equidistant non-matches (bonus, not filter).
     Full-trust segments only — untrusted ASR is dropped before budgeting."""
-    from fanops.transcribe import trusted_segments
+    from fanops.speech_trust import trusted_segments
     raw = transcript or []
     segs = trusted_segments(raw, src_lang=src_lang)
     dropped_untrusted = len(raw) - len(segs)
@@ -434,7 +434,7 @@ def _reconcile_valid_picks(led: Ledger, cfg: Config, source_id: str, deduped: li
         get_logger(cfg)("source", source_id, "owner_picks", **owner_n)
     src = led.sources[source_id]
     log = get_logger(cfg)
-    from fanops.transcribe import excerpt_for_window
+    from fanops.speech_trust import excerpt_for_window
     for pick in deduped:
         token = _token(pick)
         owner = (pick.personas or [None])[0]
@@ -553,7 +553,7 @@ def ingest_moments(led: Ledger, cfg: Config, source_id: str) -> Ledger:
 
 def _hook_persona_entry(a):
     """Per-account hook gate payload — voice string + optional structured directive fields (MOL-173)."""
-    from fanops.personas import hook_directive
+    from fanops.persona_directives import hook_directive
     hd = hook_directive(a)
     entry = {"handle": a.handle, "persona": hook_author_slot(a)}
     if hd.demos: entry["demos"] = hd.demos
@@ -599,7 +599,8 @@ def source_needs_asr_retry(led: Ledger, cfg: Config, source_id: str) -> bool:
         return False
     if not (src.source_path and os.path.exists(src.source_path)):
         return False
-    from fanops.transcribe import asr_retry_marker, window_has_trusted_speech
+    from fanops.speech_trust import window_has_trusted_speech
+    from fanops.transcribe_engine import asr_retry_marker
     stem = Path(src.source_path).stem
     out = cfg.agent_io / "transcripts"
     if (out / f"{stem}.mp3").exists() or asr_retry_marker(cfg, src.source_path).exists():
@@ -684,7 +685,7 @@ def request_moment_hooks(led: Ledger, cfg: Config, source_id: str, accounts=None
     # flag is off / accounts is None / on any scorer error (fail-open).
     styles = proven_hook_styles(led, cfg, accounts)
     guidance = load_guidance(cfg)
-    from fanops.transcribe import excerpt_for_window
+    from fanops.speech_trust import excerpt_for_window
     retry = source_needs_asr_retry(led, cfg, source_id)
     for m in list(led.moments.values()):
         if m.parent_id != source_id or m.state is not MomentState.picked:

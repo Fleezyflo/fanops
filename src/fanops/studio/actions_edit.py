@@ -11,7 +11,7 @@ from fanops.ledger import Ledger
 from fanops.models import CaptionSet, ClipState, Platform, Post, PostState
 from fanops.log import get_logger
 from fanops.timeutil import iso_z
-from fanops.studio.views import _imminent
+from fanops.studio.views_common import _imminent
 from fanops.studio.actions_common import ActionResult, _inherit_captions
 
 def _guard_editable_post(led: Ledger, post_id: str, now: datetime) -> tuple[Optional[Post], Optional[str]]:
@@ -111,8 +111,8 @@ def _write_seed_caption(led: Ledger, post, *, caption: str, tags: list[str], cli
 def edit_caption(cfg: Config, post_id: str, caption: str, *, now: Optional[datetime] = None) -> ActionResult:
     from fanops.caption_ingest import brand_risk_flag       # function-local: the ONE off-brand guardrail captions use (no module cycle)
     from fanops.recaption import _seed_clip_id
-    from fanops.studio import actions as _actions
-    now = _actions._now(now)
+    from fanops.studio import actions_common
+    now = actions_common._now(now)
     preview = Ledger.load(cfg)
     p0, err0 = _guard_editable_post(preview, post_id, now)
     if err0:
@@ -159,8 +159,8 @@ def regenerate_caption(cfg: Config, post_id: str, guidance: str = "", *,
     from fanops.caption_compose import (_hashtag_metrics_for, _source_lock_measurements,
                                         _source_lock_tags)
     from fanops.caption_ingest import brand_risk_flag
-    from fanops.studio import actions as _actions
-    now = _actions._now(now)
+    from fanops.studio import actions_common as actions_common_mod
+    now = actions_common_mod._now(now)
     led = Ledger.load(cfg)                              # lock-free read: reject early, build context
     p, err = _guard_editable_post(led, post_id, now)
     if err:
@@ -177,7 +177,7 @@ def regenerate_caption(cfg: Config, post_id: str, guidance: str = "", *,
     # Parity with the batch payload (caption.request_captions): regen menu = the source lock.
     # Empty lock → empty store. Never the 80-pile / persona corpus / ASR content tags.
     from fanops.accounts import Accounts
-    from fanops.personas import caption_directive
+    from fanops.persona_directives import caption_directive
     accts = Accounts.load(cfg)
     acct = next((a for a in accts.accounts if a.handle == p.account), None)
     persona = caption_directive(acct) if acct is not None else None
@@ -231,7 +231,7 @@ def regenerate_caption(cfg: Config, post_id: str, guidance: str = "", *,
     with Ledger.transaction(cfg) as led2:               # re-guard + write INSIDE a short transaction
         # fresh now: the model call may have taken ~180s, during which the post could have become
         # imminent/due — re-check against real wall-clock (fail-safe), not the stale entry-time now.
-        p2, err2 = _guard_editable_post(led2, post_id, _actions._now(None))
+        p2, err2 = _guard_editable_post(led2, post_id, actions_common_mod._now(None))
         if err2:
             return ActionResult(ok=False, error=err2)
         clip_id = _seed_clip_id(led2, p2)
@@ -254,8 +254,8 @@ def reburn_hook(cfg: Config, post_id: str, hook: str, *, now: Optional[datetime]
                 transcript_excerpt: Optional[str] = None) -> ActionResult:
     """P9: re-burn the owner-moment hook — updates m.hook and re-renders the shared clip (no per-post variant)."""
     from fanops.clip import render_moment
-    from fanops.studio import actions as _actions
-    now = _actions._now(now)
+    from fanops.studio import actions_common as actions_common_mod
+    now = actions_common_mod._now(now)
     led = Ledger.load(cfg)
     p, err = _guard_editable_post(led, post_id, now)
     if err:
@@ -280,7 +280,7 @@ def reburn_hook(cfg: Config, post_id: str, hook: str, *, now: Optional[datetime]
     hook_burned = not rc.hook_burn_failed
     try:
         with Ledger.transaction(cfg) as led2:
-            p2, err2 = _guard_editable_post(led2, post_id, _actions._now(None))
+            p2, err2 = _guard_editable_post(led2, post_id, actions_common_mod._now(None))
             if err2:
                 return ActionResult(ok=False, error=err2)
             m2 = led2.moments.get(mom_id)
@@ -318,7 +318,7 @@ def regenerate_hook(cfg: Config, post_id: str, guidance: str = "", *,
     """
     from fanops.accounts import Accounts
     from fanops.caption_ingest import _lang_base, brand_risk_flag
-    from fanops.clip import fit_window
+    from fanops.window_math import fit_window
     from fanops.hookcheck import is_weak_hook
     from fanops.models import MomentHookDecision, MomentHookRequest
     from fanops.moment_hook_learning import proven_hook_styles
@@ -326,9 +326,9 @@ def regenerate_hook(cfg: Config, post_id: str, guidance: str = "", *,
                                 _peak_in_window, _window_frames)
     from fanops.prompts import moment_hook_prompt
     from fanops.responder import screen_model_text
-    from fanops.transcribe import excerpt_for_window
-    from fanops.studio import actions as _actions
-    now = _actions._now(now)
+    from fanops.speech_trust import excerpt_for_window
+    from fanops.studio import actions_common as actions_common_mod
+    now = actions_common_mod._now(now)
     led = Ledger.load(cfg)
     p, err = _guard_editable_post(led, post_id, now)
     if err:
@@ -377,7 +377,8 @@ def regenerate_hook(cfg: Config, post_id: str, guidance: str = "", *,
     frames = payload.get("frames") or None
     try:
         if model is None:
-            from fanops.llm import LlmFramesUnreadError, claude_json_meta
+            from fanops.llm import claude_json_meta
+            from fanops.llm_errors import LlmFramesUnreadError
             try:
                 out, _answered, frames_unread = claude_json_meta(
                     prompt, schema, cfg=cfg, images=frames, model=cfg.llm_model_for("moment_hooks"),
@@ -426,7 +427,7 @@ def regenerate_hook(cfg: Config, post_id: str, guidance: str = "", *,
         return _hook_regen_reject("language does not match the source")
     # The model call can outlast the 5-minute edit window. reburn_hook writes the mp4
     # before its in-lock guard, and that pre-check would see this function's entry clock.
-    fresh = _actions._now(None)
+    fresh = actions_common_mod._now(None)
     _fresh_post, err_fresh = _guard_editable_post(gate, post_id, fresh)
     if err_fresh:
         return ActionResult(ok=False, error=err_fresh)

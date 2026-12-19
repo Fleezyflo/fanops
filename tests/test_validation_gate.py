@@ -76,7 +76,8 @@ def test_likes_only_postiz_cutover_does_not_unfreeze(tmp_path, monkeypatch):
 
 # ---- Platform-aware learning proof (MOL-16/17/18, capability model) ----
 from fanops.track import _shape_proves_learning as _P, _missing_high_weight, _PLATFORM_METRICS, record_metrics
-from fanops.post.metrics import _POSTIZ_LABEL_MAP, _ZERNIO_LABEL_MAP
+from fanops.post.metrics.postiz_read import _POSTIZ_LABEL_MAP
+from fanops.post.metrics.zernio_read import _ZERNIO_LABEL_MAP
 
 def test_capability_map_lockstep_with_read_maps():
     # MOL-16: capability follows the label maps — Postiz platforms share _POSTIZ_LABEL_MAP values;

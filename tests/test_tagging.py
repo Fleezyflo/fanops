@@ -1,7 +1,8 @@
 from datetime import datetime, timezone, timedelta
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.tagging import should_tag, decide_tag, ARTIST_HANDLE, _parse
+from fanops.tagging import should_tag, decide_tag, ARTIST_HANDLE
+from fanops.timeutil import parse_iso as _parse
 
 def test_should_tag_minority_and_deterministic():
     # SHA1("c|a")[:8] % 1000 / 1000 = 0.486 → False; SHA1("clip1|a") = 0.111 → True

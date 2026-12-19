@@ -12,6 +12,7 @@ from fanops.models import (Source, Moment, Clip, Post, Platform, PostState, Clip
                            SourceState, ImportedMedia)
 from fanops.agentstep import write_request
 from fanops.studio import views
+from fanops.studio import views_live
 
 
 def _seed(cfg):
@@ -173,12 +174,13 @@ def test_missing_strip_metrics_spine_not_calm_zero(tmp_path):
     # MOL-963 R2a: missing metrics → spine blocked_gates is None (not int 0) via inject path.
     cfg = Config(root=tmp_path); _seed(cfg)
     from fanops.studio import views
+    from fanops.studio import views_home
     from fanops.studio.app import create_app
     app = create_app(cfg); app.config.update(TESTING=True)
     with app.test_request_context("/"):
         # Trigger both injectors the way a real request does.
         strip = views.build_system_strip(cfg)
-        spine = views.build_spine(counts={"sources": 1, "awaiting": 0, "scheduled": 0, "posted": 0,
+        spine = views_home.build_spine(counts={"sources": 1, "awaiting": 0, "scheduled": 0, "posted": 0,
                                           "failed": 0, "live_trackable": 0},
                                   has_accounts=True, here="make",
                                   blocked_gates=strip.get("blocked_gates"),
@@ -226,7 +228,7 @@ def test_library_live_lens_matches_live_library_read_model(tmp_path):
         led.add_imported_media(ImportedMedia(media_id="M1", permalink="https://ig/reel/A/", product_type="REELS",
                                              account="ig-777", metrics={"reach": 1200}))
         led.add_imported_media(ImportedMedia(media_id="M2", permalink="https://ig/p/B/", product_type="FEED"))
-    want = {r.media_id for r in views.live_library(Ledger.load(cfg), cfg)}
+    want = {r.media_id for r in views_live.live_library(Ledger.load(cfg), cfg)}
     html = _client(cfg).get("/library?view=live").data.decode()
     # the folded lens renders the same live media set (permalinks are the visible identity)
     assert "https://ig/reel/A/" in html and "https://ig/p/B/" in html

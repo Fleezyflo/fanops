@@ -6,7 +6,7 @@ Account.persona_id; the linked persona's voice HYDRATES the account in memory at
 
 This module is the FOUNDATION — the Persona record + the Personas read-store + the lever vocabularies +
 the id slug. The directive/compose engine and the writers live in sibling modules
-(persona_directives / persona_store / persona_research); every name they own is RE-EXPORTED below."""
+(persona_directives / persona_store / persona_research)."""
 from __future__ import annotations
 import json
 import logging
@@ -115,18 +115,3 @@ def _slug(s: str) -> str:
     s = (s or "").strip().lower().lstrip("@")
     return re.sub(r"[^a-z0-9]+", "-", s).strip("-")
 
-
-# Re-export the sibling modules' public surface so `from fanops.personas import X` keeps resolving for every
-# existing consumer (the facade contract). These imports sit AFTER the foundation above — the siblings import
-# the foundation back from this partially-initialized module, which already holds those names, so there is no
-# cycle. Caption hashtags are the source lock; `hashtag_corpus` is leftover unused state.
-from fanops.persona_directives import (   # noqa: E402,F401  (facade re-export; after foundation by design)
-    derive_cut_spec, resolved_cut_spec, casting_directive, hook_directive, hook_author_slot, caption_directive,
-    compose_persona_instruction, lever_catalog, compose_breakdown, produces_summary, persona_facts, manifest,
-    _FOCUS_CLAUSE, _FOCUS_PROFILE, _FRAMING_MAP)
-from fanops.persona_store import (   # noqa: E402,F401
-    add_persona, update_persona, apply_auto_corpus,
-    delete_persona, migrate_from_accounts, link_personas_by_voice,
-    baked_personas, ensure_baked_personas)
-from fanops.persona_research import persona_terms   # noqa: E402,F401
-from fanops.persona_levers import LEVER_REGISTRY, build_catalog as _registry_build_catalog   # noqa: E402,F401  (facade re-export of the M1 registry)

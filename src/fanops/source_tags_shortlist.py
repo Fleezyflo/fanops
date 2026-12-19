@@ -70,7 +70,8 @@ def shortlist_source_tags(source, excerpt, *, cfg) -> list[str]:
     A reply with no names list raises LlmSchemaError: it is not an answer, so nothing is recorded.
     `cfg` is the root whose rate-limit breaker the call waits on (the walk's research_fn binds it).
     """
-    from fanops.llm import LlmSchemaError, claude_json_meta
+    from fanops.llm import claude_json_meta
+    from fanops.llm_errors import LlmSchemaError
     raw_title = getattr(source, "title", None)
     title = raw_title.strip() if isinstance(raw_title, str) and raw_title.strip() else ""
     title_line = f"title: {title}\n" if title else ""

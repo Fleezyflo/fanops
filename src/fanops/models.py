@@ -152,7 +152,7 @@ class RenderState(str, Enum):
     # Per-account Render lifecycle. CULM-9 (decided 2026-06: RESERVE, not wire): a Render is BORN `rendered`
     # and NO driver advances it today — nothing moves it to queued/published/analyzed, and no GC retires it
     # (the Post carries the publish/analyze arc; the Render is just the artifact pointer). The members are
-    # KEPT (not dropped) because views_results._SHIPPABLE_RENDER reads the enum by name (queued/published/
+    # KEPT (not dropped) because views_schedule._SHIPPABLE_RENDER reads the enum by name (queued/published/
     # analyzed count as shippable; only `retired` would gate) — so the reader's guard is currently a no-op
     # (a render is always `rendered`), an HONEST reserved-for-future-lifecycle surface, NOT an active arc.
     # Wiring an advancer + a retire-GC is a deferred lifecycle decision (YAGNI — don't build a speculative

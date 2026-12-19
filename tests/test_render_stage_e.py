@@ -27,29 +27,29 @@ def _base(cfg, *, hook=None):
 
 # ---- E1: the read-models surface the per-account hook ----
 def test_schedule_row_carries_variant_hook(tmp_path):
-    from fanops.studio import views
+    from fanops.studio import views_schedule
     cfg = Config(root=tmp_path); led = _base(cfg, hook="watch his face")
     led.add_post(Post(id="p1", parent_id="clip_1", account="a", account_id="1", platform=Platform.instagram,
                       caption="c", state=PostState.queued, scheduled_time=FUTURE,
                       render_id="render_x", public_url="https://www.instagram.com/p/p1/"))
     led.save()
-    rows = views.schedule_rows(Ledger.load(cfg), cfg, now=NOW)
+    rows = views_schedule.schedule_rows(Ledger.load(cfg), cfg, now=NOW)
     assert rows and rows[0].variant_hook == "watch his face"
 
 def test_posted_row_carries_variant_hook(tmp_path):
-    from fanops.studio import views
+    from fanops.studio import views_posted
     cfg = Config(root=tmp_path); led = _base(cfg, hook="the smile gives it away")
     led.add_post(Post(id="p1", parent_id="clip_1", account="a", account_id="1", platform=Platform.instagram,
                       caption="c", state=PostState.published, scheduled_time="2026-06-01T00:00:00Z",
                       public_url="https://www.instagram.com/p/x/"))
     led.save()
-    rows = views.posted_library(Ledger.load(cfg), cfg)
+    rows = views_posted.posted_library(Ledger.load(cfg), cfg)
     assert rows and rows[0].variant_hook == "the smile gives it away"
 
 
 # ---- E2: the durable archive records the render identity ----
 def test_archive_records_render_identity(tmp_path):
-    from fanops.post.run import _archive_published
+    from fanops.post.publish_archive import _archive_published
     cfg = Config(root=tmp_path)
     led = _base(cfg, hook="he wrote this for one person"); led.save()
     p = Post(id="p_pub", parent_id="clip_1", account="a", account_id="1", platform=Platform.instagram,

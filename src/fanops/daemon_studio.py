@@ -1,6 +1,6 @@
 """Studio launchd KeepAlive resident — plist render/install/stop and port/fingerprint probes.
 
-Extracted from daemon.py (SA-C8-6); re-exported via fanops.daemon for stable imports."""
+Extracted from daemon.py (SA-C8-6)."""
 from __future__ import annotations
 import http.client
 import json
@@ -132,7 +132,7 @@ def install_studio(cfg: Config, *, host: str = STUDIO_DEFAULT_HOST, port: int = 
     # `studio_loaded` means what it says: launchd accepted the job. `verdict` is None to say so, rather
     # than reporting an unproven True.
     if wait:
-        loaded = daemon._studio_port_answers_within(host, port, expect_gen=generation, old_pid=old_pid)
+        loaded = _studio_port_answers_within(host, port, expect_gen=generation, old_pid=old_pid)
 
     return {
         "studio_loaded": loaded,
@@ -191,10 +191,10 @@ def _studio_port_answers_within(host: str = STUDIO_DEFAULT_HOST, port: int = STU
     asked = expect_sha is not None or expect_gen is not None or old_pid is not None
     attempts = max(1, tries)
     for i in range(attempts):
-        if daemon._studio_port_answers(host, port):
+        if _studio_port_answers(host, port):
             if not asked:
                 return True
-            fp = daemon._studio_get_fingerprint(host, port)
+            fp = _studio_get_fingerprint(host, port)
             if fp is not None and (
                 (expect_sha is None or fp.get("sha") == expect_sha)
                 and (expect_gen is None or fp.get("generation") == expect_gen)

@@ -40,7 +40,7 @@ def test_reconcile_stamps_published_at_on_promote(tmp_path, monkeypatch, mocker)
     class _OE:
         def __init__(s, c, b): s.status_code = c; s._b = b; s.text = str(b)
         def json(s): return s._b
-    mocker.patch("fanops.post.metrics.requests.get",
+    mocker.patch("requests.get",
                  return_value=_OE(200, {"author_unique_id": "tt", "author_url": "https://www.tiktok.com/@tt"}))
     cfg = Config(root=tmp_path)
     _seed(cfg, "p1", state=PostState.needs_reconcile, published_at=None, public_url="")

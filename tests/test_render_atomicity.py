@@ -6,7 +6,8 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Source, Moment, MomentState, ClipState, Fmt
 from fanops.ids import child_id
-from fanops.clip import render_moment, render_reframed, render_supercut_reframed
+from fanops.clip import render_moment
+from fanops.clip_ffmpeg import render_reframed, render_supercut_reframed
 
 
 def _muxer_strict_ffmpeg(cmd, **kw):

@@ -151,7 +151,8 @@ def infer_resume_stage(cfg: Config, led: Ledger, source_id: str) -> str | None:
 
 def adopt_warm_artifacts(led: Ledger, cfg: Config, source_id: str) -> Ledger:
     """Adopt warm transcript JSON when ledger is stale (catalogued/error, empty transcript)."""
-    from fanops.transcribe import _adopt_cached_transcript, _cache_is_quality_complete, _finalize_segments
+    from fanops.speech_trust import _cache_is_quality_complete, _finalize_segments
+    from fanops.transcribe_engine import _adopt_cached_transcript
     s = led.sources.get(source_id)
     if s is None or bool(s.transcript):
         return led

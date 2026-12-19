@@ -38,7 +38,7 @@ _MIRROR_ABSENT = "absent"
 # considers the row DONE. Compared case-folded because the mirror deliberately never normalises what it
 # stores. It lives HERE, beside the sentinel, because it is the SAME vocabulary and a second literal in a
 # second module is the copied-number defect class — `pending_lateness` below and the digest's mirror-drift
-# section (digest._postiz_drift) both read it from reconcile_mirror (re-exported by reconcile).
+# section (digest._postiz_drift) both read it from reconcile_mirror.
 _MIRROR_PUBLISHED = "PUBLISHED"
 # INVARIANT (report 11 §5, I-7) — `Post.reconcile_candidate_id` is NEVER a poll key here, and this set is
 # exactly why. A candidate is an UNPROVEN pointer a backend handed back on a duplicate signal (a Zernio 409's
@@ -64,7 +64,7 @@ def _status_client_for(cfg: Config, backend: str, led: Optional[Ledger]) -> GetS
     # (a stale FANOPS_POSTER already degrades to dryrun at cfg, W4). Lazy imports keep deps off the
     # core path. `led` is unused (signature kept so call sites stay uniform with the mixed dispatcher).
     if backend == "zernio":
-        from fanops.post.metrics import ZernioStatusClient
+        from fanops.post.metrics.zernio_read import ZernioStatusClient
         return ZernioStatusClient(cfg).get_status
     raise ValueError(f"unknown backend {backend!r}: no status client (expected zernio)")
 
@@ -108,7 +108,7 @@ def _mirror_info(row: Optional[dict]) -> dict:
         if isinstance(rid, str) and rid.strip():
             out["releaseId"] = rid.strip()                 # IG Graph media id -> persisted on Post.media_id
     elif row["status"] == "failed":
-        from fanops.post.metrics import poster_fail_reason
+        from fanops.post.metrics.common import poster_fail_reason
         raw_row = row.get("raw") if isinstance(row.get("raw"), dict) else {}
         msg = poster_fail_reason(row.get("errorMessage"), row.get("error"),
                                  raw_row.get("errorMessage"), raw_row.get("error"))

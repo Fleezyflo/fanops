@@ -1,21 +1,12 @@
 # src/fanops/learn_doctor.py
-"""F2 — read-only learning-loop field-shape doctor CLI. Delegates field-shape logic to field_shape;
-this module wires the `fanops learn doctor` command and re-exports field_shape_report for tests."""
+"""F2 — read-only learning-loop field-shape doctor CLI. The field-shape logic lives in field_shape;
+this module wires the `fanops learn doctor` command."""
 from __future__ import annotations
 
 from fanops.config import Config
-from fanops.field_shape import _field_shape_report_core
+from fanops.field_shape import field_shape_report
 from fanops.log import get_logger
 from fanops.ledger import Ledger
-
-# Backward-compatible re-export — health_model and other callers may import from learn_doctor.
-__all__ = ["field_shape_report", "cmd_learn_doctor", "_field_shape_report_core"]
-
-
-def field_shape_report(led: Ledger, cfg: Config, *, window: str = "30d", list_posts=None) -> dict:
-    """Pure read: pull sampled posts' live analytics and judge the `reach` field shape."""
-    return _field_shape_report_core(led, cfg, window=window, list_posts=list_posts)
-
 
 def cmd_learn_doctor(cfg: Config, *, list_posts=None) -> int:
     """`fanops learn doctor` — print the field-shape verdict. Read-only. Missing Postiz creds

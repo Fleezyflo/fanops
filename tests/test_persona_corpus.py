@@ -9,10 +9,12 @@ from fanops.models import (Clip, Moment, Source, MomentState, ClipState, Platfor
                            CaptionSet, CaptionItem)
 from fanops.accounts import Accounts, Account
 from fanops import personas as core
+from fanops import persona_directives
+from fanops import persona_store
 from fanops.prompts import caption_prompt
 from fanops.agentstep import response_path, request_path, latest_request_id
 from fanops.caption import request_captions, ingest_captions
-from fanops.source_tags import source_tag_locks_path
+from fanops.source_tags_sidecar import source_tag_locks_path
 
 STORE = ["#hiphop", "#rap"]        # the measurement cache as an ordered menu
 
@@ -25,7 +27,7 @@ def test_persona_facts_failopen_on_weird_corpus(tmp_path):
     cfg = Config(root=tmp_path)
     p = core.Persona(id="p", voice="v", cut_policy=["storytelling"],
                      hashtag_corpus=["#detroitrap", "not-a-real-tag"])
-    facts = core.persona_facts(cfg, p)
+    facts = persona_directives.persona_facts(cfg, p)
     assert facts["framing"] == "top" and facts["lead_tags"] == []
 
 
@@ -33,8 +35,8 @@ def test_persona_facts_failopen_on_weird_corpus(tmp_path):
 
 def test_account_hydrates_hashtag_corpus_from_persona(tmp_path):
     cfg = Config(root=tmp_path)
-    pid = core.add_persona(cfg, name="P1", voice="v1", niche=["hiphop"])
-    core.apply_auto_corpus(cfg, pid, tags=["#detroitrap"], meta={})
+    pid = persona_store.add_persona(cfg, name="P1", voice="v1", niche=["hiphop"])
+    persona_store.apply_auto_corpus(cfg, pid, tags=["#detroitrap"], meta={})
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(json.dumps({"accounts": [
         {"handle": "@a", "platforms": ["instagram"], "status": "active", "persona_id": pid}]}))
@@ -160,8 +162,8 @@ def test_request_captions_carries_per_surface_aligned_store(tmp_path):
     cfg = Config(root=tmp_path); led = Ledger.load(cfg); _clip(led, cfg=cfg)
     lock = ["#lockone", "#locktwo"]
     _write_lock(cfg, "src_1", lock)
-    pid_a = core.add_persona(cfg, name="Hip", voice="va", niche=["hiphop"], id="pa")
-    pid_b = core.add_persona(cfg, name="Pod", voice="vb", niche=["podcast"], id="pb")
+    pid_a = persona_store.add_persona(cfg, name="Hip", voice="va", niche=["hiphop"], id="pa")
+    pid_b = persona_store.add_persona(cfg, name="Pod", voice="vb", niche=["podcast"], id="pb")
     _write_meas(cfg, {
         "#hiphop": (100, None),
         "#detroitrap": (900, "#hiphop"),
@@ -260,7 +262,7 @@ def test_ingest_stores_agent_picks_intersect_lock(tmp_path):
 def test_persona_facts_lead_tags_are_not_the_caption_menu(tmp_path):
     """persona_facts must not present corpus / aligned-pool tags as caption leads."""
     cfg = Config(root=tmp_path)
-    pid = core.add_persona(cfg, name="Hip", voice="va", niche=["hiphop"], id="pa")
+    pid = persona_store.add_persona(cfg, name="Hip", voice="va", niche=["hiphop"], id="pa")
     _write_meas(cfg, {
         "#hiphop": (100, None),
         "#detroitrap": (900, "#hiphop"),
@@ -269,7 +271,7 @@ def test_persona_facts_lead_tags_are_not_the_caption_menu(tmp_path):
         "#globalwinner": (9999, None),
     })
     per = core.Personas.load(cfg).get(pid)
-    assert core.persona_facts(cfg, per)["lead_tags"] == []
+    assert persona_directives.persona_facts(cfg, per)["lead_tags"] == []
 
 
 # --- HV1-PR3: caption menu is the source lock ---------------------------------------------------

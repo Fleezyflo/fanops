@@ -7,7 +7,9 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import (Source, Moment, Clip, Post, Platform, PostState, ClipState, MomentState, Fmt,
                            ErrorKind)
-from fanops.studio import views, actions
+from fanops.studio import actions
+from fanops.studio import actions_recover
+from fanops.studio import views_home
 from fanops.studio.preview_media import preview_media_path
 
 def _accounts(cfg):
@@ -34,7 +36,7 @@ def _client(cfg):
 
 def test_review_nav_params_includes_focus(tmp_path):
     cfg = Config(root=tmp_path); _accounts(cfg); _seed_awaiting(cfg)
-    p = views.review_nav_params(cfg, "a")
+    p = views_home.review_nav_params(cfg, "a")
     assert p["view"] == "account" and p["focus"] == 1 and p["account"] == "a"
 
 def test_focus_uses_media_preview_url(tmp_path):
@@ -58,7 +60,7 @@ def test_retry_rate_limited_failures(tmp_path):
                                            "error_kind": ErrorKind.rate_limit,
                                            "submission_started_at": iso_z(datetime.now(timezone.utc))})
     led.posts["p0"] = p; led.save()
-    res = actions.retry_rate_limited_failures(cfg)
+    res = actions_recover.retry_rate_limited_failures(cfg)
     assert res.ok and res.detail["retried"] == 1
     assert Ledger.load(cfg).posts["p0"].state is PostState.queued
 
@@ -94,7 +96,7 @@ def test_retry_rate_limit_one_per_account_not_a_blast(tmp_path):
                 update={"state": PostState.failed, "error_reason": "postiz 429",
                         "error_kind": ErrorKind.rate_limit})
     led.save()
-    res = actions.retry_rate_limited_failures(cfg)
+    res = actions_recover.retry_rate_limited_failures(cfg)
     assert res.ok and res.detail["retried"] == 1
     after = Ledger.load(cfg).posts
     queued = [pid for pid in ("p0", "p1") if after[pid].state is PostState.queued]
@@ -110,7 +112,7 @@ def test_zero_post_clips_surfaces_orphans(tmp_path):
     (cdir / "orph.mp4").write_bytes(b"V")
     led.add_clip(Clip(id="orph", parent_id="m1", path=str(cdir / "orph.mp4"), aspect=Fmt.r9x16, state=ClipState.queued))
     led.save()
-    assert len(views.zero_post_clips(cfg)) == 1
+    assert len(views_home.zero_post_clips(cfg)) == 1
 
 def test_home_renders_zero_post_clip_warning(tmp_path):
     # home.html's {% if zero_post_clips %} block must actually receive the projection —
@@ -134,5 +136,5 @@ def test_account_work_counts_includes_review_batch(tmp_path):
     led.save()
     with Ledger.transaction(cfg) as led:
         for p in led.posts.values(): p.batch_id = "b1"
-    wc = views.account_work_counts(cfg)
+    wc = views_home.account_work_counts(cfg)
     assert wc["a"].get("review_batch") == "b1"

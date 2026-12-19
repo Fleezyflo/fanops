@@ -14,7 +14,8 @@ from fanops.accounts import Accounts
 from fanops.models import (Post, PostState, ClipState, MomentState, Fmt, HookSource, Platform,
                            PLATFORM_ASPECT, PLATFORM_MAX_SECONDS)
 from fanops.ids import child_id, surface_key, _hash
-from fanops.clip import render_moment, render_account_cut, realized_clip_seconds
+from fanops.clip import render_moment, render_account_cut
+from fanops.window_math import realized_clip_seconds
 from fanops.tagging import decide_tag, ARTIST_HANDLE
 from fanops.timeutil import parse_iso as _parse, iso_z, _operator_zone
 from fanops.casting import affinity_admits   # P8: crosspost gate = affinity check only (no casting defer/repair)

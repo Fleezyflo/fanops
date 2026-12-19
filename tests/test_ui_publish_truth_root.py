@@ -78,8 +78,8 @@ def test_studio_pipeline_status_speaks_per_channel_truth(tmp_path, monkeypatch):
     """Pre-existing R3-followup pin: pipeline_status.backend reads per-channel."""
     cfg = Config(root=tmp_path)
     _seed_live_per_channel(cfg, monkeypatch)
-    from fanops.studio import views
-    assert views.pipeline_status(cfg)["backend"] != "dryrun"
+    from fanops.studio import views_run
+    assert views_run.pipeline_status(cfg)["backend"] != "dryrun"
 
 
 # ---- Class B: friendly errors ----
@@ -89,7 +89,7 @@ def test_publish_now_live_refusal_names_per_channel_mode(tmp_path, monkeypatch):
     'LIVE backend (dryrun)' — the operator can't agree to a confirm they can't read."""
     cfg = Config(root=tmp_path)
     _seed_live_per_channel(cfg, monkeypatch)
-    from fanops.studio.actions import publish_now
+    from fanops.studio.actions_publish import publish_now
     res = publish_now(cfg, "nope", confirmed=False)
     assert not res.ok
     # Either it refused for live-without-confirm (good) or no-such-post (also fine);

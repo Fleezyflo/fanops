@@ -348,7 +348,7 @@ def test_detect_signals_producer_path_still_runs_ffmpeg(tmp_path, mocker):
 def test_signals_defer_bumps_attempts_and_ceiling_errors(tmp_path, mocker, monkeypatch):
     import json
     from fanops.agentstep import _attempts_path
-    from fanops.responder import _GATE_DETERMINISTIC_MAX
+    from fanops.escalation import ATTEMPT_CEILING as _GATE_DETERMINISTIC_MAX
     cfg = Config(root=tmp_path); led = Ledger.load(cfg)
     led.add_source(Source(id="src_1", source_path=str(cfg.sources / "src_1.mp4"),
                           state=SourceState.transcribed, duration=60.0, meta={"transcribed": True}))
@@ -381,7 +381,7 @@ def test_signals_adopt_clears_defer_attempts(tmp_path, mocker):
 
 
 def test_signals_defer_ceiling_blocks_auto_resume(tmp_path, mocker, monkeypatch):
-    from fanops.responder import _GATE_DETERMINISTIC_MAX
+    from fanops.escalation import ATTEMPT_CEILING as _GATE_DETERMINISTIC_MAX
     from fanops.pipeline import reconcile_source_progress
     from fanops.log import get_logger
     cfg = Config(root=tmp_path); led = Ledger.load(cfg)

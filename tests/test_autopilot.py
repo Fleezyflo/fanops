@@ -264,7 +264,7 @@ def test_main_autopilot_returns_0_when_healthy(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     from fanops import autopilot
     from fanops.doctor import _check
-    from fanops.health_model import DepHealth
+    from fanops.health_types import DepHealth
     monkeypatch.setattr(
         autopilot,
         "autopilot",

@@ -20,7 +20,7 @@ from fanops.ledger import Ledger
 from fanops.models import (Source, Moment, Clip, Post, PostState, ClipState, MomentState, Fmt,
                            Platform)
 from fanops.timeutil import iso_z, parse_iso
-from fanops.studio.actions import reschedule_bucket
+from fanops.studio.actions_schedule import reschedule_bucket
 
 FIXED_DT = datetime(2026, 6, 29, 12, 0, 0, tzinfo=timezone.utc)
 FIXED_ISO = iso_z(FIXED_DT)
@@ -114,7 +114,7 @@ def test_reschedule_account_scopes_to_one_handle(tmp_path, monkeypatch):
                       scheduled_iso=yesterday)
     led.save()
 
-    from fanops.studio.actions import reschedule_account
+    from fanops.studio.actions_schedule import reschedule_account
     res = reschedule_account(cfg, "a", now=FIXED_DT)
     assert res.ok is True
     assert res.detail["rescheduled"] == 1, (

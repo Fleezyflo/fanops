@@ -111,7 +111,7 @@ def test_tiktok_real_id_but_no_url_quarantines(tmp_path, monkeypatch, mocker):
     class _OE:
         def __init__(s, c, b): s.status_code = c; s._b = b; s.text = str(b)
         def json(s): return s._b
-    mocker.patch("fanops.post.metrics.requests.get",
+    mocker.patch("requests.get",
                  return_value=_OE(200, {"platformAnalytics": [{"platform": "tiktok", "playCount": 9000}]}))  # no url
     led = reconcile_posts(led, cfg, get_status=lambda sid: {"status": "published", "publicUrl": None})
     p = led.posts["tt"]
@@ -127,7 +127,7 @@ def test_tiktok_real_id_and_url_rests_when_oembed_verifies(tmp_path, mocker):
     class _OE:
         def __init__(s, c, b): s.status_code = c; s._b = b; s.text = str(b)
         def json(s): return s._b
-    mocker.patch("fanops.post.metrics.requests.get",
+    mocker.patch("requests.get",
                  return_value=_OE(200, {"author_unique_id": "tt", "author_url": "https://www.tiktok.com/@tt"}))
     led = reconcile_posts(led, cfg, get_status=lambda sid: {
         "status": "published", "publicUrl": "https://www.tiktok.com/@tt/video/7", "tiktokUsername": "tt"})

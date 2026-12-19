@@ -30,7 +30,7 @@ def _nearest(value: float, candidates: list[float], max_shift: float) -> float |
 
 
 def _trusted_transcript(src) -> list[dict]:
-    from fanops.transcribe import trusted_segments
+    from fanops.speech_trust import trusted_segments
     return trusted_segments(src.transcript or [], src_lang=getattr(src, "language", None))
 
 

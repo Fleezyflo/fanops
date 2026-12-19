@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import (Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source)
-from fanops.studio.actions import regenerate_hook
+from fanops.studio.actions_edit import regenerate_hook
 
 NOW = datetime(2026, 6, 6, 12, 0, tzinfo=timezone.utc)
 FUTURE = "2099-01-01T00:00:00Z"
@@ -142,7 +142,7 @@ def test_regenerate_hook_frames_unread_does_not_persist(tmp_path, monkeypatch):
 
 
 def test_regenerate_hook_frames_unread_error_does_not_persist(tmp_path, monkeypatch):
-    from fanops.llm import LlmFramesUnreadError
+    from fanops.llm_errors import LlmFramesUnreadError
     cfg = Config(root=tmp_path); _seed(cfg)
     monkeypatch.setattr("fanops.moments._window_frames", lambda *a, **k: ["/tmp/frame.jpg"])
 
@@ -228,7 +228,7 @@ def test_regenerate_hook_refuses_before_render_when_queued_post_becomes_imminent
     def fake_now(n=None):
         return n if n is not None else clock["t"]
 
-    monkeypatch.setattr("fanops.studio.actions._now", fake_now)
+    monkeypatch.setattr("fanops.studio.actions_common._now", fake_now)
 
     def boom(*_a, **_k):
         raise AssertionError("render_moment ran after the post became imminent")
@@ -309,7 +309,8 @@ def test_regenerate_hook_waits_on_a_tripped_breaker(tmp_path, monkeypatch, mocke
     """Regenerate goes through the gates' door: under a tripped rate-limit breaker it spawns no claude, says why,
     and keeps the hook. Fails on 00b2777c: the click reached the LLM whatever its quota."""
     import pytest
-    from fanops.llm import LlmRateLimitError, claude_json
+    from fanops.llm import claude_json
+    from fanops.llm_errors import LlmRateLimitError
     from claude_fakes import claude
     cfg = Config(root=tmp_path); _seed(cfg)
     monkeypatch.setattr("fanops.moments._window_frames", lambda *a, **k: [])

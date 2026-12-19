@@ -16,7 +16,7 @@ from fanops.errors import StageBusyError, ToolchainMissingError
 from fanops.framing_outcomes import (HARD_FAILURE_EVENTS, NEGATIVE_RESULT_EVENTS, FramingEventType as _FE,
                                      FramingOutcome as _FO, FramingStrategy as _FS, FramingTrace,
                                      ResolverInvariantError, StrategyAttempt, StrategyState, record as _rec)
-from fanops.transcribe import window_has_trusted_speech as _window_has_speech
+from fanops.speech_trust import window_has_trusted_speech as _window_has_speech
 
 _log = logging.getLogger("fanops.framing")
 _SIDECAR_V = 6               # track-sidecar schema (v6: + per-observation face WIDTH for the horizontal safe-area; v5: min-shot-duration merge)

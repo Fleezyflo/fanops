@@ -9,7 +9,7 @@ from datetime import datetime, timezone, timedelta
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Post, Platform, PostState, Clip, ClipState, Source, Moment, MomentState, Fmt
-from fanops.studio import actions
+from fanops.studio import actions_schedule
 from fanops.timeutil import iso_z
 
 _NOW = datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
@@ -62,7 +62,7 @@ def test_reschedule_bucket_result_is_strictly_future(tmp_path):
     _seed_one(cfg, pid="late_1", when=_z(_NOW - timedelta(hours=2)))            # past-due
     _seed_one(cfg, pid="late_2", when=_z(_NOW - timedelta(minutes=10)))         # past-due
     _seed_one(cfg, pid="far",    when=_z(_NOW + timedelta(hours=9)))            # already future
-    r = actions.reschedule_bucket(cfg, now=_NOW)
+    r = actions_schedule.reschedule_bucket(cfg, now=_NOW)
     assert r.ok, f"reschedule failed: {r.error}"
     led = Ledger.load(cfg)
     for p in led.posts.values():
@@ -81,7 +81,7 @@ def test_reschedule_bucket_replaces_unparseable_time(tmp_path):
     _seed_one(cfg, pid="bad", when=_z(_NOW + timedelta(hours=4)))
     with Ledger.transaction(cfg) as led:
         led.posts["bad"].scheduled_time = "garbage"                              # smuggled past Pydantic
-    actions.reschedule_bucket(cfg, now=_NOW)
+    actions_schedule.reschedule_bucket(cfg, now=_NOW)
     led = Ledger.load(cfg)
     bad = led.posts["bad"]
     assert bad.scheduled_time != "garbage", "an unparseable time must not survive a respread"

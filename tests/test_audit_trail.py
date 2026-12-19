@@ -128,7 +128,7 @@ def test_publish_now_writes_audit_entry(tmp_path, monkeypatch, mocker):
     from fanops.post.postiz import PostizHealth
     mocker.patch("fanops.post.postiz.postiz_health_probe", return_value=PostizHealth(True, 200, ""))   # T10: probe healthy -> reach the audit-writing success path
     mocker.patch("fanops.post.run.publish_post", side_effect=_fake_publish)
-    from fanops.studio.actions import publish_now
+    from fanops.studio.actions_publish import publish_now
     res = publish_now(cfg, "p1", confirmed=True)
     assert res.ok, f"publish_now failed: {res}"
     audit_path = cfg.control / "studio_audit.log"
@@ -147,7 +147,7 @@ def test_mark_published_writes_audit_entry(tmp_path):
     led = Ledger.load(cfg)
     led.posts["p1"] = led.posts["p1"].model_copy(update={"submission_id": "zernio-real-99"})
     led.save()
-    from fanops.studio.actions import mark_published
+    from fanops.studio.actions_publish import mark_published
     res = mark_published(cfg, "p1", url="https://www.instagram.com/p/abc/")
     assert res.ok
     entries = [json.loads(line) for line in
@@ -231,7 +231,7 @@ def test_reschedule_bucket_writes_audit_entry(tmp_path, monkeypatch):
     _seed_queued_post(cfg, "p1", scheduled_iso=iso_z(_NOW.replace(year=2020)))
     _seed_queued_post(cfg, "p2", scheduled_iso=iso_z(_NOW.replace(year=2020)),
                      public_url="https://www.instagram.com/p/p2/")
-    from fanops.studio.actions import reschedule_bucket
+    from fanops.studio.actions_schedule import reschedule_bucket
     res = reschedule_bucket(cfg, now=_NOW)
     assert res.ok and res.detail["rescheduled"] == 2
     entries = [json.loads(line) for line in
@@ -247,7 +247,7 @@ def test_failed_action_does_not_write_audit_entry(tmp_path):
     is the success trail, failures already log via get_logger. Otherwise a stuck
     operator clicking repeatedly fills the audit with non-events."""
     cfg = Config(root=tmp_path)
-    from fanops.studio.actions import mark_published
+    from fanops.studio.actions_publish import mark_published
     res = mark_published(cfg, "nope", url="https://x/y")    # unknown post
     assert not res.ok
     audit_path = cfg.control / "studio_audit.log"
@@ -268,7 +268,7 @@ def test_bulk_send_to_review_moves_posts(tmp_path):
     _seed_queued_post(cfg, "p1", state=PostState.published,
                      public_url="https://www.instagram.com/p/old/")
     _seed_queued_post(cfg, "p2", state=PostState.queued, public_url="https://www.instagram.com/p/p2/")
-    from fanops.studio.actions import bulk_send_to_review
+    from fanops.studio.actions_recover import bulk_send_to_review
     res = bulk_send_to_review(cfg, ["p1", "p2"], reason="bad_batch_revert")
     assert res.ok, f"bulk_send_to_review failed: {res}"
     assert res.detail["moved"] == 1 and res.detail["skipped"] == 1
@@ -286,7 +286,7 @@ def test_bulk_send_to_review_rejects_unknown_id(tmp_path):
     NOT silently dropped. Otherwise an operator typo passes for success."""
     cfg = Config(root=tmp_path)
     _seed_queued_post(cfg, "p1")
-    from fanops.studio.actions import bulk_send_to_review
+    from fanops.studio.actions_recover import bulk_send_to_review
     res = bulk_send_to_review(cfg, ["p1", "nope"], reason="test")
     # The action is best-effort per id: it moves what it can, but the unknown id
     # is named in the result so the operator sees the typo.
@@ -301,7 +301,7 @@ def test_bulk_send_to_review_writes_audit_entry(tmp_path):
     cfg = Config(root=tmp_path)
     _seed_queued_post(cfg, "p1", state=PostState.queued, public_url="https://www.instagram.com/p/p1/")
     _seed_queued_post(cfg, "p2", state=PostState.queued, public_url="https://www.instagram.com/p/p2/")
-    from fanops.studio.actions import bulk_send_to_review
+    from fanops.studio.actions_recover import bulk_send_to_review
     bulk_send_to_review(cfg, ["p1", "p2"], reason="bad_batch_revert")
     entries = [json.loads(line) for line in
                (cfg.control / "studio_audit.log").read_text().splitlines()]
@@ -343,7 +343,7 @@ def test_cli_bulk_send_to_review(tmp_path, monkeypatch, capsys):
 
 
 # ---------- Task 5: Posted-tub batch grouping/filter (D18) ----------
-# NOTE: posted_library already accepts `batch=` (views_results.py:230) — what's
+# NOTE: posted_library already accepts `batch=` (views_posted.posted_library) — what's
 # missing is the chip rendering in the template and a Studio route that wires the
 # query param. These tests pin both the library function (already there) AND the
 # template chip (the surface).
@@ -360,7 +360,7 @@ def test_posted_library_filters_by_batch(tmp_path):
     led.posts["p1"].batch_id = "batch_A"; led.posts["p2"].batch_id = "batch_B"
     led.save()
 
-    from fanops.studio.views_results import posted_library
+    from fanops.studio.views_posted import posted_library
     rows_a = posted_library(led, cfg, batch="batch_A")
     rows_b = posted_library(led, cfg, batch="batch_B")
     assert [r.post_id for r in rows_a] == ["p1"], (

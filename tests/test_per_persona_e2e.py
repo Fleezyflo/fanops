@@ -13,7 +13,7 @@ from tests.test_persona_fixtures import ensure_archetype_personas
 from fanops.moments import (request_moments, ingest_moments, request_moment_hooks, ingest_moment_hooks,
                             _hook_gate_key)
 from fanops.crosspost import crosspost_clips
-from fanops.studio.actions import approve_posts
+from fanops.studio.actions_approve import approve_posts
 from fanops.agentstep import response_path, latest_request_id
 from fanops.responder import screen_model_text
 from fanops.models import MomentDecision, MomentHookDecision

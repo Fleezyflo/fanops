@@ -15,6 +15,7 @@ import pytest
 
 from fanops import clip as clipmod
 from fanops import reframe_apply as ra
+from fanops import apply_common
 from fanops.config import Config
 from fanops.reframe import ReframePaths
 from tests.fixtures.ffmpeg_stderr import STDERR, assert_tail, logged
@@ -40,8 +41,8 @@ def _row(cfg, src, *, cid="clip_a", fp_old="fpold", fp_new="fpnew"):
     return {
         "clip_id": cid, "moment_id": "m1", "source_id": "s1", "aspect": "9:16",
         "media_path": str(mp4), "sidecar_path": str(side), "ass_path": str(ass),
-        "preimage": {"media_sha256": ra.sha256_file(mp4), "sidecar_sha256": ra.sha256_file(side),
-                     "ass_sha256": "x", "ass_file_sha256": ra.sha256_file(ass),
+        "preimage": {"media_sha256": apply_common.sha256_file(mp4), "sidecar_sha256": apply_common.sha256_file(side),
+                     "ass_sha256": "x", "ass_file_sha256": apply_common.sha256_file(ass),
                      "source_sha256_path": str(src), "clip_state": "rendered", "moment_state": "clipped",
                      "clip_media_url": None},
         "fp_old": fp_old, "fp_new": fp_new,
@@ -142,34 +143,34 @@ def test_render_account_cut_guard_is_OUTSIDE_its_fail_open_handler(tmp_path):
 def test_preimage_mismatch_media_changed_BLOCKS(tmp_path):
     cfg, paths, src = _corpus(tmp_path); row = _row(cfg, src); d = _dirs(cfg)
     Path(row["media_path"]).write_bytes(b"SOMEONE-ELSE-TOUCHED-IT")
-    with pytest.raises(ra.PlanStale, match="media sha"):
+    with pytest.raises(apply_common.PlanStale, match="media sha"):
         ra._assert_preimage(paths, d, _FakeLed(), row)
 
 
 def test_preimage_ass_changed_BLOCKS(tmp_path):
     cfg, paths, src = _corpus(tmp_path); row = _row(cfg, src); d = _dirs(cfg)
     Path(row["ass_path"]).write_text("DIFFERENT TEXT")
-    with pytest.raises(ra.PlanStale, match=r"\.ass changed"):
+    with pytest.raises(apply_common.PlanStale, match=r"\.ass changed"):
         ra._assert_preimage(paths, d, _FakeLed(), row)
 
 
 def test_remote_asset_appearing_after_planning_BLOCKS(tmp_path):
     cfg, paths, src = _corpus(tmp_path); row = _row(cfg, src); d = _dirs(cfg)
-    with pytest.raises(ra.PlanStale, match="REMOTE"):
+    with pytest.raises(apply_common.PlanStale, match="REMOTE"):
         ra._assert_preimage(paths, d, _FakeLed(media_url="https://cdn/x.mp4"), row)
 
 
 def test_post_becoming_publishable_after_planning_BLOCKS(tmp_path):
     cfg, paths, src = _corpus(tmp_path); row = _row(cfg, src); d = _dirs(cfg)
-    with pytest.raises(ra.PlanStale, match="remote/publishable"):
+    with pytest.raises(apply_common.PlanStale, match="remote/publishable"):
         ra._assert_preimage(paths, d, _FakeLed(remote=True), row)
 
 
 def test_stored_fp_not_fp_old_BLOCKS(tmp_path):
     cfg, paths, src = _corpus(tmp_path); row = _row(cfg, src); d = _dirs(cfg)
     Path(row["sidecar_path"]).write_text(json.dumps({"fp": "somethingelse"}))
-    row["preimage"]["sidecar_sha256"] = ra.sha256_file(row["sidecar_path"])
-    with pytest.raises(ra.PlanStale, match="not fp_old"):
+    row["preimage"]["sidecar_sha256"] = apply_common.sha256_file(row["sidecar_path"])
+    with pytest.raises(apply_common.PlanStale, match="not fp_old"):
         ra._assert_preimage(paths, d, _FakeLed(), row)
 
 
@@ -177,22 +178,22 @@ def test_stored_fp_not_fp_old_BLOCKS(tmp_path):
 
 def test_backup_is_byte_exact_and_verified(tmp_path):
     cfg, _p, src = _corpus(tmp_path); row = _row(cfg, src); d = _dirs(cfg)
-    ra.backup_clip(d, row)
+    apply_common.backup_clip(d, row)
     assert (d.backups / "clip_a.mp4").read_bytes() == b"OLD-PIXELS"
-    assert ra.sha256_file(d.backups / "clip_a.mp4") == row["preimage"]["media_sha256"]
+    assert apply_common.sha256_file(d.backups / "clip_a.mp4") == row["preimage"]["media_sha256"]
 
 
 def test_backup_is_NEVER_overwritten_a_corrupt_one_is_a_hard_error(tmp_path):
     cfg, _p, src = _corpus(tmp_path); row = _row(cfg, src); d = _dirs(cfg)
     (d.backups / "clip_a.mp4").write_bytes(b"NOT-THE-ORIGINAL")
-    with pytest.raises(ra.PlanStale, match="refusing to overwrite"):
-        ra.backup_clip(d, row)
+    with pytest.raises(apply_common.PlanStale, match="refusing to overwrite"):
+        apply_common.backup_clip(d, row)
 
 
 def test_backup_reuse_is_idempotent(tmp_path):
     cfg, _p, src = _corpus(tmp_path); row = _row(cfg, src); d = _dirs(cfg)
-    ra.backup_clip(d, row)
-    ra.backup_clip(d, row)          # second call must accept the valid existing backup
+    apply_common.backup_clip(d, row)
+    apply_common.backup_clip(d, row)          # second call must accept the valid existing backup
     assert (d.backups / "clip_a.mp4").read_bytes() == b"OLD-PIXELS"
 
 
@@ -236,10 +237,10 @@ def test_failed_validation_leaves_PRODUCTION_UNTOUCHED(tmp_path, monkeypatch):
     _stub_render(monkeypatch)
     monkeypatch.setattr(ra, "ffprobe_json", lambda *_a, **_k: {"format": {"duration": "99.0"},
                                                                "streams": _good_probe()["streams"]})
-    before = ra.sha256_file(row["media_path"])
+    before = apply_common.sha256_file(row["media_path"])
     out = ra.apply_clip(paths, d, _FakeLed(), row, run_id="rf_v")
     assert out["status"] == "VALIDATION_FAILED"
-    assert ra.sha256_file(row["media_path"]) == before          # production byte-identical
+    assert apply_common.sha256_file(row["media_path"]) == before          # production byte-identical
     assert Path(row["media_path"]).read_bytes() == b"OLD-PIXELS"
     assert json.loads(Path(row["sidecar_path"]).read_text())["fp"] == "fpold"
 
@@ -273,7 +274,7 @@ def test_commit_produces_a_COHERENT_mp4_and_sidecar(tmp_path, monkeypatch):
     assert out["status"] == "MIGRATED"
     assert Path(row["media_path"]).read_bytes() == b"NEW-PIXELS"
     assert json.loads(Path(row["sidecar_path"]).read_text())["fp"] == "fpnew"
-    assert ra.inspect_clip(d, row) == ra.COMMITTED
+    assert apply_common.inspect_clip(d, row) == apply_common.COMMITTED
     assert not (d.staging / "clip_a.mp4").exists()               # staging consumed by os.replace
 
 
@@ -281,14 +282,14 @@ def test_commit_produces_a_COHERENT_mp4_and_sidecar(tmp_path, monkeypatch):
 
 def test_torn_state_is_DETECTED_and_healed_not_guessed(tmp_path, monkeypatch):
     cfg, paths, src = _corpus(tmp_path); row = _row(cfg, src); d = _dirs(cfg)
-    ra.backup_clip(d, row)
+    apply_common.backup_clip(d, row)
     Path(row["media_path"]).write_bytes(b"NEW-PIXELS")           # simulate: crashed after os.replace(mp4)
-    assert ra.inspect_clip(d, row) == ra.TORN
+    assert apply_common.inspect_clip(d, row) == apply_common.TORN
     _stub_render(monkeypatch)
     out = ra.apply_clip(paths, d, _FakeLed(), row, run_id="rf_t")
     assert out["status"] == "healed_sidecar"
     assert json.loads(Path(row["sidecar_path"]).read_text())["fp"] == "fpnew"
-    assert ra.inspect_clip(d, row) == ra.COMMITTED
+    assert apply_common.inspect_clip(d, row) == apply_common.COMMITTED
 
 
 def test_torn_heal_write_is_ATOMIC_a_crash_leaves_the_sidecar_valid_and_still_healable(tmp_path, monkeypatch):
@@ -298,15 +299,15 @@ def test_torn_heal_write_is_ATOMIC_a_crash_leaves_the_sidecar_valid_and_still_he
     manual-repair AMBIGUOUS. Mutation-proof: revert the heal to a bare write_text and it never calls os.replace,
     so pytest.raises(OSError) fails. (ra.os.replace is the shared os module, so the patch reaches controlio.)"""
     cfg, paths, src = _corpus(tmp_path); row = _row(cfg, src); d = _dirs(cfg)
-    ra.backup_clip(d, row)
+    apply_common.backup_clip(d, row)
     Path(row["media_path"]).write_bytes(b"NEW-PIXELS")           # simulate: crashed after os.replace(mp4) -> TORN
-    assert ra.inspect_clip(d, row) == ra.TORN
+    assert apply_common.inspect_clip(d, row) == apply_common.TORN
     def _boom(*_a, **_k): raise OSError("crash at the atomic rename")
     monkeypatch.setattr(ra.os, "replace", _boom)
     with pytest.raises(OSError):
         ra.apply_clip(paths, d, _FakeLed(), row, run_id="rf_th")
-    assert ra._stored_fp(Path(row["sidecar_path"])) == "fpold"   # final sidecar VALID (stale), not torn
-    assert ra.inspect_clip(d, row) == ra.TORN                    # still auto-healable on the next resume
+    assert apply_common.stored_fp(Path(row["sidecar_path"])) == "fpold"   # final sidecar VALID (stale), not torn
+    assert apply_common.inspect_clip(d, row) == apply_common.TORN                    # still auto-healable on the next resume
     sp = Path(row["sidecar_path"])
     assert not list(sp.parent.glob(sp.name + ".*.tmp"))          # controlio's mkstemp temp cleaned on the failed rename
 
@@ -324,7 +325,7 @@ def test_write_sidecar_atomic_delegates_to_controlio_and_leaves_no_orphan_temp(t
     monkeypatch.setattr(ra, "write_json_atomic", lambda p, raw: (calls.append((Path(p), raw)) or real(p, raw)))
     ra._write_sidecar_atomic(str(side), "fpnew")
     assert calls == [(side, {"fp": "fpnew"})]                    # delegated to the shared boundary, not hand-rolled
-    assert ra._stored_fp(side) == "fpnew"
+    assert apply_common.stored_fp(side) == "fpnew"
     assert not list(side.parent.glob(side.name + ".*.tmp"))      # mkstemp temp consumed by os.replace — no orphan
 
 
@@ -332,7 +333,7 @@ def test_ambiguous_state_STOPS_never_guesses(tmp_path, monkeypatch):
     cfg, paths, src = _corpus(tmp_path); row = _row(cfg, src); d = _dirs(cfg)
     Path(row["media_path"]).write_bytes(b"WHO-KNOWS")            # not preimage, not staged, sidecar unknown
     Path(row["sidecar_path"]).write_text(json.dumps({"fp": "mystery"}))
-    assert ra.inspect_clip(d, row) == ra.AMBIGUOUS
+    assert apply_common.inspect_clip(d, row) == apply_common.AMBIGUOUS
     _stub_render(monkeypatch)
     out = ra.apply_clip(paths, d, _FakeLed(), row, run_id="rf_a")
     assert out["status"] == "AMBIGUOUS"
@@ -377,12 +378,12 @@ def test_fingerprint_divergence_REFUSES_before_rendering(tmp_path, monkeypatch):
 def test_per_clip_rollback_restores_exact_hashes(tmp_path, monkeypatch):
     cfg, paths, src = _corpus(tmp_path); row = _row(cfg, src); d = _dirs(cfg)
     _stub_render(monkeypatch)
-    before_mp4, before_side = ra.sha256_file(row["media_path"]), ra.sha256_file(row["sidecar_path"])
+    before_mp4, before_side = apply_common.sha256_file(row["media_path"]), apply_common.sha256_file(row["sidecar_path"])
     assert ra.apply_clip(paths, d, _FakeLed(), row, run_id="rf_rb")["status"] == "MIGRATED"
-    r = ra.rollback_clip(d, row)
+    r = apply_common.rollback_clip(d, row)
     assert r["status"] == "ROLLED_BACK"
-    assert ra.sha256_file(row["media_path"]) == before_mp4
-    assert ra.sha256_file(row["sidecar_path"]) == before_side
+    assert apply_common.sha256_file(row["media_path"]) == before_mp4
+    assert apply_common.sha256_file(row["sidecar_path"]) == before_side
     assert Path(row["media_path"]).read_bytes() == b"OLD-PIXELS"
 
 
@@ -390,8 +391,8 @@ def test_rollback_is_idempotent(tmp_path, monkeypatch):
     cfg, paths, src = _corpus(tmp_path); row = _row(cfg, src); d = _dirs(cfg)
     _stub_render(monkeypatch)
     ra.apply_clip(paths, d, _FakeLed(), row, run_id="rf_i")
-    assert ra.rollback_clip(d, row)["status"] == "ROLLED_BACK"
-    assert ra.rollback_clip(d, row)["status"] == "ROLLBACK_NOOP"     # twice is safe
+    assert apply_common.rollback_clip(d, row)["status"] == "ROLLED_BACK"
+    assert apply_common.rollback_clip(d, row)["status"] == "ROLLBACK_NOOP"     # twice is safe
 
 
 def test_rollback_REFUSES_a_corrupt_backup(tmp_path, monkeypatch):
@@ -399,7 +400,7 @@ def test_rollback_REFUSES_a_corrupt_backup(tmp_path, monkeypatch):
     _stub_render(monkeypatch)
     ra.apply_clip(paths, d, _FakeLed(), row, run_id="rf_cb")
     (d.backups / "clip_a.mp4").write_bytes(b"CORRUPTED-BACKUP")
-    assert ra.rollback_clip(d, row)["status"] == "ROLLBACK_BACKUP_CORRUPT"
+    assert apply_common.rollback_clip(d, row)["status"] == "ROLLBACK_BACKUP_CORRUPT"
     assert Path(row["media_path"]).read_bytes() == b"NEW-PIXELS"     # NOT restored from a bad backup
 
 

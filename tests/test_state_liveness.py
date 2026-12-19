@@ -43,7 +43,7 @@ EXITS: dict[type[Enum], dict[Enum, list[ExitRef]]] = {
             ("fanops.studio.actions_run", "release_all_held", "pending -> catalogued (all held)"),
         ],
         SourceState.catalogued: [
-            ("fanops.transcribe", "transcribe_source", "catalogued -> transcribed"),
+            ("fanops.transcribe_engine", "transcribe_source", "catalogued -> transcribed"),
             ("fanops.pipeline", "resume_source", "error/moments_empty rewind"),
             ("fanops.pipeline", "reconcile_source_progress", "artifact auto-resume at advance entry"),
             ("fanops.artifacts", "adopt_warm_artifacts", "warm artifact adoption"),
@@ -58,7 +58,7 @@ EXITS: dict[type[Enum], dict[Enum, list[ExitRef]]] = {
         SourceState.signalled: [
             ("fanops.moments", "request_moments", "signalled -> moments_requested"),
             ("fanops.responder", "LlmResponder.answer_pending", "agent gate answer loop"),
-            ("fanops.responder", "_GATE_DETERMINISTIC_MAX", "3x deterministic -> SourceState.error"),
+            ("fanops.escalation", "ATTEMPT_CEILING", "3x deterministic -> SourceState.error"),
             ("fanops.prompts", "moment_pick_prompt", "pick briefing on signalled"),
         ],
         SourceState.moments_requested: [
@@ -117,15 +117,15 @@ EXITS: dict[type[Enum], dict[Enum, list[ExitRef]]] = {
     PostState: {
         PostState.failed: [
             ("fanops.reconcile", "reconcile_posts", "poll + rest failed posts"),
-            ("fanops.studio.actions", "recover_posts", "Studio manual recovery"),
+            ("fanops.studio.actions_recover", "recover_posts", "Studio manual recovery"),
         ],
         PostState.error: [
             ("fanops.reconcile", "reconcile_posts", "poll + rest errored posts"),
-            ("fanops.studio.actions", "recover_posts", "Studio manual recovery"),
+            ("fanops.studio.actions_recover", "recover_posts", "Studio manual recovery"),
         ],
         PostState.needs_reconcile: [
             ("fanops.reconcile", "reconcile_posts", "ambiguous publish poll"),
-            ("fanops.studio.actions", "recover_posts", "Studio manual recovery"),
+            ("fanops.studio.actions_recover", "recover_posts", "Studio manual recovery"),
             ("fanops.cli", "cmd_resolve", "CLI manual terminal override"),
         ],
         PostState.awaiting_approval: [

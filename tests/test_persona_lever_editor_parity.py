@@ -5,7 +5,8 @@
 # (not registry-derived in M1)" rests on: if a future field is declared editable but the save route drops it,
 # this reds; if a field is added to the model with no editor wire and no quarantine, the coverage assertion reds.
 from fanops.config import Config
-from fanops.personas import Persona, Personas, add_persona, update_persona
+from fanops.personas import Persona, Personas
+from fanops.persona_store import add_persona, update_persona
 import fanops.persona_levers as pl
 
 # the guard's quarantine is now EMPTY (M3 resolved all six incoherent fields end-to-end). Every model field is
@@ -15,7 +16,7 @@ _QUARANTINE = set()
 
 def test_every_editable_field_persists_through_the_save_route(tmp_path):
     # behavioral proof, field by field: set it via the real writer, reload from disk, assert it stuck.
-    # `hashtag_corpus` is DERIVED (exempt). `niche` owns the hashtags channel — persona_terms returns it
+    # `hashtag_corpus` is DERIVED (exempt). `niche` owns the hashtags channel — niche_terms returns it
     # (B-6), saved by the /personas/niche route.
     cfg = Config(root=tmp_path)
     # MOL-523: content_focus/selection_scope/hook_angle are FREE TEXT; cut_policy carries the tokens.

@@ -8,7 +8,6 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-import fanops.studio.actions as actions
 import fanops.studio.actions_recover as actions_recover
 
 _ACTIONS = Path(actions_recover.__file__).resolve()
@@ -23,7 +22,7 @@ def _funcs():
 def test_four_public_rearm_entry_points_survive():
     for name in ("retry_rate_limited_failures", "retry_oversize_failures",
                  "retry_transient_failures", "recover_posts"):
-        assert hasattr(actions, name) and callable(getattr(actions, name))
+        assert hasattr(actions_recover, name) and callable(getattr(actions_recover, name))
 
 
 def test_one_rearm_body_owner():

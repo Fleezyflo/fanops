@@ -10,9 +10,12 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import MomentPick
 from fanops.moments import validate_pick, _persona_entry, _pick_personas, request_moment_hooks
-from fanops.personas import Persona, add_persona, compose_breakdown, produces_summary
+from fanops.personas import Persona
+from fanops.persona_directives import compose_breakdown, produces_summary
+from fanops.persona_store import add_persona
 from fanops.prompts import moment_pick_prompt
-from fanops.clip import render_moment, fit_window
+from fanops.clip import render_moment
+from fanops.window_math import fit_window
 from tests.test_moments import _src
 
 
@@ -80,7 +83,7 @@ def test_fit_window_sites_eof_clamp_only(tmp_path, mocker, site):
         mocker.patch("fanops.moments.extract_keyframes", return_value=[])
         mocker.patch("fanops.moments.latest_request_id", return_value=None)
         mocker.patch("fanops.moments.write_request")
-        mocker.patch("fanops.transcribe.window_has_trusted_speech", return_value=True)
+        mocker.patch("fanops.speech_trust.window_has_trusted_speech", return_value=True)
         led.moments["mom_1"] = led.moments["mom_1"].model_copy(update={"start": 14.0, "end": 22.0})
         request_moment_hooks(led, cfg, "src_1")
         kw = spy_m.call_args.kwargs

@@ -8,7 +8,7 @@ from fanops.agentstep import request_path
 from fanops.caption import request_captions
 from fanops.moments import (_drop_overlaps, _token, _content_token, _window_frames, request_moment_hooks)
 from fanops.prompts import moment_pick_prompt
-from fanops.studio import actions
+from fanops.studio import actions_segments
 from tests.fixtures.speech_segments import talk_seg
 from tests.test_moments import _ingest_picks, _src, request_moments
 
@@ -99,23 +99,23 @@ def _seed_moment(cfg):
 
 def test_operator_set_segments_validates(tmp_path):
     cfg = Config(root=tmp_path); _seed_moment(cfg)
-    res = actions.set_segments(cfg, "s", "m0", [(10, 15), (18, 20)])
+    res = actions_segments.set_segments(cfg, "s", "m0", [(10, 15), (18, 20)])
     assert res.ok
     m = Ledger.load(cfg).moments["m0"]
     assert m.segments == [(10, 15), (18, 20)] and m.start == 10 and m.end == 20
 
 def test_operator_clear_segments_reverts(tmp_path):
     cfg = Config(root=tmp_path); _seed_moment(cfg)
-    actions.set_segments(cfg, "s", "m0", [(10, 15), (18, 20)])
-    res = actions.clear_segments(cfg, "s", "m0")
+    actions_segments.set_segments(cfg, "s", "m0", [(10, 15), (18, 20)])
+    res = actions_segments.clear_segments(cfg, "s", "m0")
     assert res.ok
     m = Ledger.load(cfg).moments["m0"]
     assert m.segments == [] and m.content_token == "10.00-20.00"
 
 def test_operator_set_segments_rejects_foreign_moment(tmp_path):
     cfg = Config(root=tmp_path); _seed_moment(cfg)
-    assert actions.set_segments(cfg, "other", "m0", [(10, 15)]).ok is False
-    assert actions.set_segments(cfg, "s", "nope", [(10, 15)]).ok is False
+    assert actions_segments.set_segments(cfg, "other", "m0", [(10, 15)]).ok is False
+    assert actions_segments.set_segments(cfg, "s", "nope", [(10, 15)]).ok is False
 
 def test_hook_and_caption_excerpt_omits_supercut_gap(tmp_path):
     """Hook and caption read speech inside the rendered spans, not the envelope gap."""

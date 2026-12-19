@@ -162,7 +162,7 @@ def test_postiz_instagram_content_is_posted_text_for(tmp_path, monkeypatch, mock
     import json
     from fanops.caption_compose import posted_text_for
     from fanops.models import Clip, ClipState, Moment, MomentState, Source
-    from fanops.source_tags import source_tag_locks_path
+    from fanops.source_tags_sidecar import source_tag_locks_path
     cfg = _cfg(tmp_path, monkeypatch)
     led = Ledger.load(cfg)
     led.add_source(Source(id="src_1", source_path="/s.mp4"))
@@ -483,7 +483,7 @@ def test_publish_undeclared_product_type_raises_before_any_network(tmp_path, mon
     # MOL-822: the transitional `or "post"` guess is gone. An undeclared row is refused pre-network so
     # Postiz never receives a product nobody declared. `_post()` defaults to declared; this fixture is the
     # legacy stand-in (product_type None) that used to slip through as a Reel.
-    from fanops.studio.views_results import classify_failure
+    from fanops.studio.views_posted import classify_failure
     cfg = _cfg(tmp_path, monkeypatch); post = _post(); post.post_type = None
     led = _led(cfg, post); cap = _capture(mocker)
     with pytest.raises(ValueError) as e:

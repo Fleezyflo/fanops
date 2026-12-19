@@ -140,7 +140,7 @@ def _no_real_publish_sleep(monkeypatch):
 @pytest.fixture(autouse=True)
 def _hermetic_safari_tick_slot():
     """HT5: module-global tick slot must not leak across parallel tests."""
-    from fanops.fanops_hashtags import reset_safari_tick_slot
+    from fanops.ig_safari_shell import reset_safari_tick_slot
     reset_safari_tick_slot()
     yield
     reset_safari_tick_slot()

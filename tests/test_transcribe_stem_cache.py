@@ -5,7 +5,7 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Source, SourceState
 from fanops.pipeline import resume_source
-from fanops.transcribe import transcribe_source, purge_source_artifacts
+from fanops.transcribe_engine import transcribe_source, purge_source_artifacts
 
 
 def _catalogued(cfg, *, sid="src_1", path=None, sha256="abc123"):
@@ -33,7 +33,7 @@ def test_whisper_retry_reuses_cached_stem_skips_demucs(tmp_path, mocker, monkeyp
             class R: returncode = 0; stderr = ""; stdout = ""
             return R()
         raise subprocess.TimeoutExpired(cmd, 1)
-    mocker.patch("fanops.transcribe.subprocess.run", side_effect=fake_run)
+    mocker.patch("subprocess.run", side_effect=fake_run)
     with Ledger.transaction(cfg) as led:
         led = transcribe_source(led, cfg, "src_1")
     assert led.sources["src_1"].state is SourceState.error

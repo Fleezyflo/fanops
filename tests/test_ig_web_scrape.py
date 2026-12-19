@@ -19,7 +19,7 @@ from fanops.ig_safari_shell import (
     safari_xhr,
 )
 from fanops.ig_web_scrape import IgWebSession, _collect_medias, _looks_like_media, open_web_session
-from fanops.source_tags import _iter_lock_clients
+from fanops.source_tags_walk import _iter_lock_clients
 
 
 def test_web_search_exact_name():
@@ -301,9 +301,9 @@ def test_igweb_json_paces_safari_xhr(tmp_path, monkeypatch):
     """instagrapi delay_range: first XHR has no wait; the next waits [lo,hi] since the last.
     Injected _fetch does not sleep."""
     import time as _time
-    import fanops.ig_web_scrape as iws
+    from fanops import ig_safari_shell
     monkeypatch.setenv("FANOPS_HASHTAG_SCRAPE_DELAY", "2,2")
-    iws._LAST_REQUEST_MONO.clear()
+    ig_safari_shell._LAST_REQUEST_MONO.clear()
     _osascript_out(monkeypatch, _ok_xhr_text())
     cfg = Config(root=tmp_path)
     live = IgWebSession("u", safari=True, cfg=cfg)
@@ -316,7 +316,7 @@ def test_igweb_json_paces_safari_xhr(tmp_path, monkeypatch):
     injected._json("GET", "https://www.instagram.com/api/v1/tags/music/info/")
     assert _time.monotonic() - t1 < 0.5
     monkeypatch.setenv("FANOPS_HASHTAG_SCRAPE_DELAY", "0")
-    iws._LAST_REQUEST_MONO.clear()
+    ig_safari_shell._LAST_REQUEST_MONO.clear()
     t2 = _time.monotonic()
     live._json("GET", "https://www.instagram.com/api/v1/tags/music/info/")
     assert _time.monotonic() - t2 < 0.5
@@ -324,11 +324,11 @@ def test_igweb_json_paces_safari_xhr(tmp_path, monkeypatch):
 
 def test_igweb_json_charges_each_live_xhr(tmp_path, monkeypatch):
     """instagrapi counts every request. Live _json +1 used; injected _fetch does not."""
-    import fanops.ig_web_scrape as iws
-    from fanops.fanops_hashtags import _cooldown_path
+    from fanops import ig_safari_shell as ig_safari_shell_mod
+    from fanops.hashtag_scrape_policy import _cooldown_path
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u")
     monkeypatch.setenv("FANOPS_HASHTAG_SCRAPE_DELAY", "0")
-    iws._LAST_REQUEST_MONO.clear()
+    ig_safari_shell_mod._LAST_REQUEST_MONO.clear()
     _osascript_out(monkeypatch, _ok_xhr_text())
     cfg = Config(root=tmp_path)
     live = IgWebSession("u", safari=True, cfg=cfg)
@@ -345,7 +345,7 @@ def test_igweb_json_charges_each_live_xhr(tmp_path, monkeypatch):
 
 def test_safari_fetch_skips_network_when_frozen(tmp_path, monkeypatch):
     """Pinned now — not Aug-19+7d wall clock (expires mid-CI on 2026-08-26)."""
-    from fanops.fanops_hashtags import _persist_cooldown
+    from fanops.hashtag_scrape_policy import _persist_cooldown
     from datetime import datetime, timezone
     cfg = Config(root=tmp_path)
     monkeypatch.setenv("FANOPS_HASHTAG_SCRAPE_DELAY", "0")
@@ -368,11 +368,11 @@ def test_safari_fetch_skips_network_when_frozen(tmp_path, monkeypatch):
 
 
 def _assert_fetch_freezes(tmp_path, monkeypatch, xhr_raw, exc_cls, reason):
-    import fanops.ig_web_scrape as iws
-    from fanops.fanops_hashtags import _account_rec, _is_frozen, _load_cooldown_blob
+    from fanops import ig_safari_shell as ig_safari_shell_mod
+    from fanops.hashtag_scrape_policy import _account_rec, _is_frozen, _load_cooldown_blob
     from datetime import datetime, timezone
     monkeypatch.setenv("FANOPS_HASHTAG_SCRAPE_DELAY", "0")
-    iws._LAST_REQUEST_MONO.clear()
+    ig_safari_shell_mod._LAST_REQUEST_MONO.clear()
     _osascript_out(monkeypatch, xhr_raw)
     cfg = Config(root=tmp_path)
     try:
@@ -387,11 +387,11 @@ def _assert_fetch_freezes(tmp_path, monkeypatch, xhr_raw, exc_cls, reason):
 
 
 def test_safari_fetch_429_freezes(tmp_path, monkeypatch):
-    import fanops.ig_web_scrape as iws
-    from fanops.fanops_hashtags import _account_rec, _is_frozen, _load_cooldown_blob
+    from fanops import ig_safari_shell as ig_safari_shell_mod
+    from fanops.hashtag_scrape_policy import _account_rec, _is_frozen, _load_cooldown_blob
     from datetime import datetime, timezone
     monkeypatch.setenv("FANOPS_HASHTAG_SCRAPE_DELAY", "0")
-    iws._LAST_REQUEST_MONO.clear()
+    ig_safari_shell_mod._LAST_REQUEST_MONO.clear()
     _osascript_out(monkeypatch, json.dumps({
         "status": 429, "url": "https://www.instagram.com/api/v1/tags/music/info/", "text": "{}",
     }))
@@ -434,11 +434,11 @@ def test_safari_fetch_200_login_required_body_freezes(tmp_path, monkeypatch):
 
 def test_safari_fetch_200_missing_tag_does_not_freeze(tmp_path, monkeypatch):
     """status=fail for a missing hashtag is not an account freeze."""
-    import fanops.ig_web_scrape as iws
-    from fanops.fanops_hashtags import _account_rec, _is_frozen, _load_cooldown_blob
+    from fanops import ig_safari_shell as ig_safari_shell_mod
+    from fanops.hashtag_scrape_policy import _account_rec, _is_frozen, _load_cooldown_blob
     from datetime import datetime, timezone
     monkeypatch.setenv("FANOPS_HASHTAG_SCRAPE_DELAY", "0")
-    iws._LAST_REQUEST_MONO.clear()
+    ig_safari_shell_mod._LAST_REQUEST_MONO.clear()
     _osascript_out(monkeypatch, _xhr_json(200, {
         "status": "fail", "message": "Invalid hashtag",
     }))
@@ -491,8 +491,7 @@ def test_safari_fetch_400_unclassified_freezes(tmp_path, monkeypatch):
 
 def test_safari_fetch_skips_when_day_budget_exhausted(tmp_path, monkeypatch):
     """HT3: scrape_user_blocked must gate day budget — no XHR when used >= day budget."""
-    from fanops.fanops_hashtags import (_SCRAPE_DAY_BUDGET, _cooldown_path, _utc_day,
-                                       scrape_user_blocked)
+    from fanops.hashtag_scrape_policy import _SCRAPE_DAY_BUDGET, _cooldown_path, _utc_day, scrape_user_blocked
     from fanops.controlio import write_json_atomic
     from datetime import datetime, timezone
     cfg = Config(root=tmp_path)

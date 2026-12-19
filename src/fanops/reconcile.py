@@ -64,27 +64,9 @@ from fanops.reconcile_mirror import (
     _default_get_status,
     _mirror_info,
     _mirror_update,
-    _poll_backend_for_sid,
-    _reconcilable_routing,
     _reconcile_reads,
-    _status_client_for,
 )
 from datetime import datetime, timezone, timedelta
-
-# Re-export liveness + mirror helpers for tests that import from fanops.reconcile (no test churn).
-__all__ = [
-    "_capture_publish_fields",
-    "_enrich_poll_liveness",
-    "_tiktok_url_confirmed",
-    "_default_get_status",
-    "_mirror_info",
-    "_mirror_update",
-    "_poll_backend_for_sid",
-    "_reconcilable_routing",
-    "_reconcile_reads",
-    "_status_client_for",
-    "_MIRROR_PUBLISHED",
-]
 
 # XC-1: a `submitting` post still un-resolvable this long past its schedule is a crash-stranded CLAIM
 # (post/run.py marks submitting + persists BEFORE the network; a mid-network crash leaves it here, and
@@ -175,8 +157,12 @@ def _verified_candidate_publish(cfg: Config, post, candidate_id: str, body: dict
     """Published on this integration. The URL is the body's permalink; liveness runs on that URL."""
     if post.platform is not Platform.tiktok:
         return False, None
-    from fanops.post.metrics.zernio_read import (_ZERNIO_STATE_MAP, _extract_zernio_permalink,
-                                                  _extract_zernio_state, zernio_reported_tiktok_username)
+    from fanops.post.metrics.zernio_read import (
+        _ZERNIO_STATE_MAP,
+        _extract_zernio_state,
+        zernio_reported_tiktok_username,
+    )
+    from fanops.post.zernio import _extract_zernio_permalink
     status = _ZERNIO_STATE_MAP.get(_extract_zernio_state(body).strip().lower(), "")
     if status != "published":
         return False, None
@@ -266,7 +252,7 @@ def _try_auto_bind_verified_candidate(cfg: Config, led: Ledger, post, poll, log,
     if post.platform is not Platform.tiktok:
         return False
     try:
-        from fanops.post.metrics import ZernioStatusClient
+        from fanops.post.metrics.zernio_read import ZernioStatusClient
         body = ZernioStatusClient(cfg).fetch_body(cand)
     except Exception as exc:
         get_logger(cfg)("reconcile", post.id, "auto_bind_fetch_failed", err=str(exc)[:120])
@@ -468,7 +454,7 @@ def _try_vendor_lookup_bind(cfg: Config, led: Ledger, post, log, now: datetime,
         return False
     sid = next(iter(ids))
     try:
-        from fanops.post.metrics import ZernioStatusClient
+        from fanops.post.metrics.zernio_read import ZernioStatusClient
         body = ZernioStatusClient(cfg).fetch_body(sid)
     except Exception as exc:
         get_logger(cfg)("reconcile", post.id, "vendor_lookup_fetch_failed", err=str(exc)[:120])
@@ -547,7 +533,7 @@ def _enrich_poll_liveness(cfg: Config, post, info: dict) -> None:
     captured_url, reported_username, new_sub, _rid = _capture_publish_fields(info, post)
     if not (captured_url or "").strip() and post.platform is _Plat.tiktok:
         try:
-            from fanops.post.metrics import zernio_analytics_url_and_username
+            from fanops.post.metrics.zernio_read import zernio_analytics_url_and_username
             _u, _un = zernio_analytics_url_and_username(cfg, post.submission_id, post.account_id)
             captured_url = _u or captured_url
             reported_username = reported_username or _un
@@ -796,7 +782,7 @@ def _reject_exhausted_husks(led: Ledger, cfg: Config, log) -> None:
     """Drop failed rows that will never remint: retry cap exhausted AND (a sibling of the same clip
     already holds a real vendor id, OR the account is no longer active). Does not remint."""
     from fanops.accounts import AccountStatus, load_accounts_safe
-    from fanops.post.run import _DAEMON_TRANSIENT_MAX
+    from fanops.post.publish_requeue import _DAEMON_TRANSIENT_MAX
     accts, err = load_accounts_safe(cfg)
     by_handle = {} if err else {(a.handle or "").lstrip("@").lower(): a for a in accts.accounts}
     shipped: set[tuple] = set()
@@ -872,7 +858,7 @@ def reconcile_due(cfg: Config) -> dict[str, int]:
     if mirrored:
         window = None
         try:
-            from fanops.post.metrics import PostizStatusClient
+            from fanops.post.metrics.postiz_read import PostizStatusClient
             window = PostizStatusClient(cfg).list_all()   # ONE call, widest window, no lock held
         except AuthError:
             raise                                        # bad key: every read fails -> halt, don't grind
@@ -1064,7 +1050,7 @@ def reconcile_posts(led: Ledger, cfg: Config, *, get_status: Optional[GetStatus]
                     from fanops.models import Platform as _Plat
                     if post.platform is _Plat.tiktok:
                         try:
-                            from fanops.post.metrics import zernio_analytics_url_and_username
+                            from fanops.post.metrics.zernio_read import zernio_analytics_url_and_username
                             _u, _un = zernio_analytics_url_and_username(cfg, post.submission_id, post.account_id)
                             captured_url = _u or captured_url
                             reported_username = reported_username or _un
@@ -1109,7 +1095,7 @@ def reconcile_posts(led: Ledger, cfg: Config, *, get_status: Optional[GetStatus]
             if new_sub is None:                           # published but still no real id -> attribution can't bind
                 log("reconcile", post.id, "published_no_real_id")   # first-class: a logged outcome, not silence
             try:                                          # CULM-Q3: archive includes reconcile-recovered posts
-                from fanops.post.run import _archive_published   # lazy: reconcile must not import the publish stage eagerly
+                from fanops.post.publish_archive import _archive_published   # lazy: reconcile must not import the publish stage eagerly
                 _archive_published(cfg, led.posts[post.id])
             except Exception as exc:
                 get_logger(cfg)("reconcile", post.id, "archive_error", err=str(exc)[:120])   # fail-open: never block a recovered publish

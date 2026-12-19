@@ -156,8 +156,8 @@ def bulk_send_to_review(cfg: Config, post_ids: list[str], *, reason: str) -> Act
 
 def retry_rate_limited_failures(cfg: Config, *, reason: str = "studio_retry_rate_limit", stagger_min: int = 2) -> ActionResult:
     """Pace 429 retries through the same one-per-integration daemon helper. stagger_min is ignored."""
-    from fanops.post.run import _requeue_rate_limited_for_daemon
-    from fanops.studio.views_results import classify_failure
+    from fanops.post.publish_requeue import _requeue_rate_limited_for_daemon
+    from fanops.studio.views_posted import classify_failure
     led = Ledger.load(cfg)
     skipped_retired = [pid for pid, p in led.posts.items()
                        if p.state in (PostState.failed, PostState.error)
@@ -180,7 +180,7 @@ def retry_rate_limited_failures(cfg: Config, *, reason: str = "studio_retry_rate
 
 def retry_oversize_failures(cfg: Config, *, reason: str = "studio_retry_oversize", stagger_min: int = 2) -> ActionResult:
     """Re-shrink and re-queue failed oversize (413) posts for daemon publish."""
-    from fanops.studio.views_results import classify_failure
+    from fanops.studio.views_posted import classify_failure
     ids = [pid for pid, p in Ledger.load(cfg).posts.items()
            if p.state in (PostState.failed, PostState.error) and classify_failure(p) == "oversize"]
     if not ids:
@@ -245,7 +245,7 @@ def retry_transient_failures(cfg: Config, *, reason: str = "studio_retry_transie
 def recover_posts(cfg: Config, post_ids: list[str], *, action: str, reason: str = "") -> ActionResult:
     """S1 recovery cockpit: retry (failed→queued, retryable buckets only), review (→awaiting_approval),
     or discard (failed→rejected). Atomic per batch; unknown ids reported; oversize retried after auto-shrink."""
-    from fanops.studio.views_results import classify_failure, _RETRYABLE_FAILURES
+    from fanops.studio.views_posted import classify_failure, _RETRYABLE_FAILURES
     ids = list(dict.fromkeys(str(i) for i in (post_ids or []) if i))
     if not ids:
         return ActionResult(ok=True, detail={"retried": 0, "discarded": 0, "reviewed": 0, "skipped": 0, "unknown": []})

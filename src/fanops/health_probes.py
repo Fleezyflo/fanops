@@ -106,7 +106,7 @@ def dep_health_list(cfg: Config, *, postiz_probe=None) -> list[DepHealth]:
 
 
 def postiz_doctor_check(cfg: Config, *, probe=None) -> dict | None:
-    """Doctor-shaped check from the SAME Postiz probe (replaces doctor._postiz_reach_check duplicate)."""
+    """Doctor-shaped check from the SAME Postiz probe."""
     if not cfg.backend_has_creds("postiz"):
         return None
     if not _backend_is_postiz(cfg):
@@ -130,7 +130,7 @@ def postiz_doctor_check(cfg: Config, *, probe=None) -> dict | None:
 
 
 def daemon_liveness_check(cfg: Config) -> dict:
-    """Publish-pump liveness — doctor owns the implementation; health_model re-exports for views."""
+    """Publish-pump liveness — doctor owns the implementation."""
     from fanops.doctor import _daemon_liveness_check
     return _daemon_liveness_check(cfg)
 
@@ -184,11 +184,11 @@ def build_field_shape(cfg: Config, *, led=None, list_posts=None) -> dict | None:
     """Learning field-shape verdict — None when not applicable (no postiz key). Fail-open on fetch errors."""
     if not cfg.backend_has_creds("postiz"):
         return None
-    from fanops.field_shape import _field_shape_report_core
+    from fanops.field_shape import field_shape_report
     from fanops.ledger import Ledger
     led = led or Ledger.load(cfg)
     try:
-        return _field_shape_report_core(led, cfg, list_posts=list_posts)
+        return field_shape_report(led, cfg, list_posts=list_posts)
     except Exception as exc:
         _log.warning("build_field_shape: field-shape report failed (%s)", exc)
         return None

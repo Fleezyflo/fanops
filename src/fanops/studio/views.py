@@ -12,19 +12,7 @@ from fanops.errors import ControlFileError, fail_open
 from fanops.ledger import Ledger
 from fanops.health_probes import deps_from_snapshot
 from fanops.health_projectors import sending_backend_label
-# Facade re-exports: the names consumers reach via `fanops.studio.views` / `views.X` (templates / app.py /
-# tests). Dead re-exports (no facade consumer AND no internal use here) were trimmed — every trimmed symbol
-# still lives in its home submodule (views_common/_review/_results); this is just the public views surface.
-# F401-silenced because each name is re-exported, not referenced within this file.
 from fanops.studio import views_common   # module alias for build_system_strip's health/banner delegates (D13b)
-from fanops.studio.views_common import (IMMINENT_THRESHOLD_MINUTES, GRID_PAGE_SIZE, paginate, TERM_DEFS, term_def, accounts_in, _imminent, suggest_time, lineage_maps, clip_source_of, source_universe_for_clips, account_color_hue)  # noqa: F401
-from fanops.studio.views_review import (SurfacePost, ReviewCard, ProvChip, provenance_chips, _surface, source_choices, _empty_cell_reason, review_matrix, account_lanes, _STATE_TO_BUCKET, review_buckets, review_counts, review_progress, source_universe, account_pivot_rows, review_feed_rows, review_awaiting_by_account_led, review_scope_bucket_counts, group_review_by_source, surface_for_post, group_review_by_batch, awaiting_moment_count, review_awaiting_by_account)  # noqa: F401
-from fanops.studio.views_results import (ScheduleRow, ScheduleLanes, LiftRow, publish_readiness, explain_suggested_time, schedule_rows, schedule_lanes, due_publish_plan, DuePublishPlan, schedule_cockpit, ScheduleCockpit, inflight_watch, InflightWatchRow, ScheduleChip, DayCell, CalendarMonth, schedule_calendar_month, schedule_bucket_split, PostedRow, posted_library, posted_archive_rows, posted_batch_rollup, lineage_stats, account_median_deltas, metric_peaks, bar_pct, group_posted_by_day, lift_rows, whats_working_panel, DimInsightRow, classify_post_delivery, failure_rollup, operator_error, failure_label, tag_exposure)  # noqa: F401
-from fanops.studio.views_live import (LiveMediaRow, live_library, live_library_scope)  # noqa: F401  # MOL-27: the "viewed there, not authored here" Live library read-model (imported_media only, disjoint from Posted)
-from fanops.studio.views_library import (STAGES, library_catalog, source_pipeline_map, source_progress)  # noqa: F401
-from fanops.studio.views_home import (HomeStatus, HomeBatch, SpineStage, WorkflowSpine, home_status, home_batches, home_accounts_panel, home_source_gallery, home_week_calendar, account_work_counts, review_handoff, review_nav_params, zero_post_clips, metrics_stale_hint, build_spine, load_account_stats)  # noqa: F401
-from fanops.studio.views_golive import (GoLiveChannel, ChannelReadiness, GoLiveAccount, GoLiveStatus, AccountOnboardingCard, golive_accounts, golive_demoted_accounts, golive_status, channel_readiness, onboarding_account_cards, _blocker_priority)  # noqa: F401
-from fanops.studio.views_run import (pipeline_status, errored_sources, run_next_step, asset_catalog, pending_stitches, pending_stitch_drafts, review_candidates, publish_queue, gate_rows)  # noqa: F401
 
 
 def led_for_request(cfg: Config) -> Ledger:
@@ -88,7 +76,7 @@ def _account_provenance(cfg: Config, persona, handles: list) -> list:
     try:
         from fanops.accounts import Account
         from fanops.models import validate_account_handle
-        from fanops.personas import resolved_cut_spec
+        from fanops.persona_directives import resolved_cut_spec
         raw = json.loads(cfg.accounts_path.read_text(encoding="utf-8"))
         rows = {}
         for r in raw.get("accounts", []):
@@ -196,8 +184,15 @@ def personas_page(cfg: Config, *, led: Optional[Ledger] = None) -> "PersonasPage
     Corrupt personas.json / unreadable control files raise ControlFileError (route layer maps to 200).
     `led` is accepted for call-compat; the surface reads no ledger."""
     try:
-        from fanops.personas import (Personas, compose_persona_instruction, persona_facts,   # lazy: personas imports accounts (in migrate) -> avoid a load cycle
-                                     hook_directive, caption_directive, resolved_cut_spec, manifest)
+        from fanops.personas import Personas
+        from fanops.persona_directives import (
+            compose_persona_instruction,
+            persona_facts,
+            hook_directive,
+            caption_directive,
+            resolved_cut_spec,
+            manifest,
+        )
         reg = Personas.load(cfg)
         accts = Accounts.load(cfg).accounts
     except ControlFileError:
@@ -221,7 +216,7 @@ def personas_page(cfg: Config, *, led: Optional[Ledger] = None) -> "PersonasPage
     means = {t: tag_size(r) for t, r in cache.items() if tag_size(r) is not None}
     def _ranked(corpus):
         return sorted((_norm(t) for t in corpus), key=lambda n: rank.get(n, 10 ** 6))
-    from fanops.personas import lever_catalog
+    from fanops.persona_directives import lever_catalog
     _cat = lever_catalog()
     _fx = {lv["key"]: {o["value"]: o["effect"] for o in lv["options"]} for lv in _cat}
     cards: list = []
@@ -320,7 +315,7 @@ def build_system_strip(cfg: Config) -> dict:
         get_logger(cfg)("system_strip", "-", "counting_stopped_error", err=str(exc)[:160])
         counting_stopped = []
     try:
-        from fanops.health_model import half_live_state
+        from fanops.health_projectors import half_live_state
         hl = half_live_state(cfg)
         half_live, half_live_hint = hl.is_half_live, (hl.hint or "")
     except Exception as exc:
@@ -380,6 +375,7 @@ def daemon_health(cfg: Config) -> Optional[dict]:
     rather than a fault; gates are always answered by the LLM, so there is no AI on/off to disclose."""
     try:
         from fanops import daemon
+        from fanops import daemon_siblings
         from fanops import pipeline
         interval = daemon.installed_interval(cfg) or 600
         rep = daemon.status(cfg, interval=interval)
@@ -390,7 +386,7 @@ def daemon_health(cfg: Config) -> Optional[dict]:
             logging.getLogger("fanops.studio.views").debug(
                 "studio.views.daemon_health.pending_gates fail-open: %s: %s",
                 type(exc).__name__, str(exc)[:200], exc_info=True)
-        siblings = daemon.sibling_agents_status()
+        siblings = daemon_siblings.sibling_agents_status()
         from fanops.pipeline_run import run_status_line
         out = {**rep, "interval": interval,
                "pending_gates": pending_gates, "siblings": siblings}
@@ -407,7 +403,8 @@ def daemon_health(cfg: Config) -> Optional[dict]:
 def daemon_health_strip(cfg: Config) -> Optional[dict]:
     """Home daemon partial — snapshot facts + live heartbeat/activity via project_daemon_strip."""
     from fanops.health import SnapshotFreshness, read_daemon_strip_snapshot
-    from fanops.health_model import heartbeat_stale, project_daemon_strip, daemon_progress
+    from fanops.health_probes import heartbeat_stale, daemon_progress
+    from fanops.health_projectors import project_daemon_strip
     from fanops import pipeline
     from fanops.pipeline_run import run_status_line
     sr = read_daemon_strip_snapshot(cfg)

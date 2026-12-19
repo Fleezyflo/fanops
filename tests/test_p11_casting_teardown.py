@@ -69,7 +69,7 @@ def test_casting_module_consumer_functions_removed():
 
 # ---- Step 0: the import that deleting casting.py would have broken stays wired to personas ----
 def test_moments_import_casting_directive_from_personas():
-    from fanops.personas import casting_directive   # noqa: F401 — the sibling-parity redirect target
+    from fanops.persona_directives import casting_directive   # noqa: F401 — the sibling-parity redirect target
     src = (_SRC / "moments.py").read_text()
     assert "from fanops.casting import" not in src   # never re-import through the (torn-down) casting module
     assert "discard_gate(cfg, \"moment_casting\"" not in src   # the dead gate discard is gone

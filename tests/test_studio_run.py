@@ -8,7 +8,8 @@ import pytest
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Source, SourceState
-from fanops.studio import views, actions
+from fanops.studio import actions_run
+from fanops.studio import views_run
 
 
 @pytest.fixture(autouse=True)
@@ -50,7 +51,7 @@ def _src_in_inbox(cfg, monkeypatch, name="a.mp4", payload=None):
 # ---- actions.run_ingest ----
 def test_run_ingest_catalogues_inbox(tmp_path, monkeypatch):
     cfg = Config(root=tmp_path); _src_in_inbox(cfg, monkeypatch)
-    res = actions.run_ingest(cfg)
+    res = actions_run.run_ingest(cfg)
     assert res.ok and res.detail["sources"] == 1
     assert len(Ledger.load(cfg).sources) == 1
 
@@ -63,7 +64,7 @@ def test_run_ingest_surfaces_skipped_count_on_copy_failure(tmp_path, monkeypatch
     def boom(*a, **k):
         raise OSError(28, "No space left on device")
     monkeypatch.setattr("shutil.copy2", boom)
-    res = actions.run_ingest(cfg)
+    res = actions_run.run_ingest(cfg)
     assert res.ok                                            # a per-file skip is NOT a pass failure
     assert res.detail.get("skipped") == 1                   # the copy-failed file is surfaced, not silent
     assert res.detail["added"] == 0                         # nothing was catalogued
@@ -72,7 +73,7 @@ def test_run_ingest_with_batch_name_mints_batch_and_stamps_source(tmp_path, monk
     # A non-blank batch_name mints a named, account-targeted Batch in the SAME transaction; the catalogued
     # source carries its id and the detail reports the batch.
     cfg = Config(root=tmp_path); _src_in_inbox(cfg, monkeypatch)
-    res = actions.run_ingest(cfg, batch_name="  Launch week  ", target_accounts=["a", "a", ""])
+    res = actions_run.run_ingest(cfg, batch_name="  Launch week  ", target_accounts=["a", "a", ""])
     assert res.ok and res.detail["sources"] == 1
     led = Ledger.load(cfg)
     assert len(led.batches) == 1
@@ -87,7 +88,7 @@ def test_run_ingest_blank_batch_name_falls_back_to_drop_batch(tmp_path, monkeypa
     # auto drop-batch and stamps it onto the new Source — so the Studio Review "Ungrouped" group can
     # never be constructed from this path. Detailed contract in tests/test_ingest_auto_batch.py.
     cfg = Config(root=tmp_path); _src_in_inbox(cfg, monkeypatch)
-    res = actions.run_ingest(cfg, batch_name="   ")
+    res = actions_run.run_ingest(cfg, batch_name="   ")
     assert res.ok and "batch" not in res.detail              # no operator-named batch surfaced
     led = Ledger.load(cfg)
     src = next(iter(led.sources.values()))
@@ -102,7 +103,7 @@ def test_run_ingest_zero_target_bubbles_warning(tmp_path, monkeypatch):
     # Face 1-fu (T4): a batch targeting a handle that is NOT active still mints (advisory, not fatal) but
     # surfaces detail["warnings"] — so the operator isn't left with a silent zero-post run downstream.
     cfg = Config(root=tmp_path); _src_in_inbox(cfg, monkeypatch); _seed_accounts(cfg, ["a"])
-    res = actions.run_ingest(cfg, batch_name="Ghost run", target_accounts=["ghost"])
+    res = actions_run.run_ingest(cfg, batch_name="Ghost run", target_accounts=["ghost"])
     assert res.ok and res.detail.get("warnings") and "ghost" in res.detail["warnings"][0]
     b = next(iter(Ledger.load(cfg).batches.values()))
     assert "ghost" in (b.error_reason or "")            # the advisory is persisted on the batch too
@@ -110,14 +111,14 @@ def test_run_ingest_zero_target_bubbles_warning(tmp_path, monkeypatch):
 def test_run_ingest_on_target_no_warnings_key(tmp_path, monkeypatch):
     # A batch targeting an ACTIVE handle carries no warning (no false positive).
     cfg = Config(root=tmp_path); _src_in_inbox(cfg, monkeypatch); _seed_accounts(cfg, ["a", "b"])
-    res = actions.run_ingest(cfg, batch_name="Real", target_accounts=["a"])
+    res = actions_run.run_ingest(cfg, batch_name="Real", target_accounts=["a"])
     assert res.ok and "warnings" not in res.detail
 
 def test_run_ingest_single_account_mints_named_batch(tmp_path, monkeypatch):
     # B1: with exactly ONE active account, a named batch with NO target is the []-ALL sentinel — never
     # flagged as zero-target (regression guard for T1's [] path on the production run_ingest path).
     cfg = Config(root=tmp_path); _src_in_inbox(cfg, monkeypatch); _seed_accounts(cfg, ["solo"])
-    res = actions.run_ingest(cfg, batch_name="Solo")
+    res = actions_run.run_ingest(cfg, batch_name="Solo")
     assert res.ok and res.detail["batch"] == "Solo" and "warnings" not in res.detail
     b = next(iter(Ledger.load(cfg).batches.values()))
     assert b.target_accounts == [] and b.error_reason is None
@@ -129,7 +130,7 @@ def test_run_ingest_wraps_toolchain_error(tmp_path, monkeypatch):
     def absent(cmd, **kw):
         raise FileNotFoundError(2, "no", cmd[0] if cmd else "ffprobe")
     monkeypatch.setattr(subprocess, "run", absent)
-    res = actions.run_ingest(cfg)
+    res = actions_run.run_ingest(cfg)
     assert not res.ok and "ffprobe" in (res.error or "")
 
 
@@ -154,7 +155,7 @@ def test_run_pull_ingests_only_staged_download_not_inbox_residue(tmp_path, monke
     cfg = Config(root=tmp_path)
     cfg.inbox.mkdir(parents=True, exist_ok=True); (cfg.inbox / "manual.mp4").write_bytes(b"MANUAL")
     _fake_ytdlp(cfg, monkeypatch)
-    res = actions.run_pull(cfg, "https://example.com/v")
+    res = actions_run.run_pull(cfg, "https://example.com/v")
     assert res.ok
     led = Ledger.load(cfg)
     assert len(led.sources) == 1                                    # ONLY the pulled file
@@ -165,26 +166,26 @@ def test_run_pull_ingests_only_staged_download_not_inbox_residue(tmp_path, monke
 # ---- WS-I1 Task 4 (ING-2): report the this-pass delta, not the cumulative total ----
 def test_run_ingest_reports_added_delta_not_cumulative(tmp_path, monkeypatch):
     cfg = Config(root=tmp_path); _src_in_inbox(cfg, monkeypatch, name="a.mp4", payload=b"AAAA")
-    r1 = actions.run_ingest(cfg)
+    r1 = actions_run.run_ingest(cfg)
     assert r1.detail["added"] == 1 and r1.detail["sources"] == 1
     _src_in_inbox(cfg, monkeypatch, name="b.mp4", payload=b"BBBB")
-    r2 = actions.run_ingest(cfg)
+    r2 = actions_run.run_ingest(cfg)
     assert r2.detail["added"] == 1 and r2.detail["sources"] == 2
-    r3 = actions.run_ingest(cfg)                                     # inbox now drained → nothing new
+    r3 = actions_run.run_ingest(cfg)                                     # inbox now drained → nothing new
     assert r3.detail["added"] == 0 and r3.detail["sources"] == 2    # honest "Added 0", not 2
 
 
 # ---- WS-I1 Task 5 (ING-3/5): no orphan batch; deterministic id; native PII count ----
 def test_run_ingest_empty_inbox_mints_no_batch(tmp_path):
     cfg = Config(root=tmp_path); cfg.inbox.mkdir(parents=True, exist_ok=True)   # exists but empty
-    res = actions.run_ingest(cfg, batch_name="Ghost batch", target_accounts=["a"])
+    res = actions_run.run_ingest(cfg, batch_name="Ghost batch", target_accounts=["a"])
     assert res.ok and res.detail["added"] == 0
     assert "batch" not in res.detail and res.detail.get("batch_skipped")        # no orphan; operator told why
     assert len(Ledger.load(cfg).batches) == 0
 
 def test_run_ingest_real_drop_mints_one_batch_with_matching_id(tmp_path, monkeypatch):
     cfg = Config(root=tmp_path); _src_in_inbox(cfg, monkeypatch)
-    res = actions.run_ingest(cfg, batch_name="Real batch")
+    res = actions_run.run_ingest(cfg, batch_name="Real batch")
     assert res.ok and res.detail["added"] == 1 and res.detail["batch"] == "Real batch"
     led = Ledger.load(cfg); assert len(led.batches) == 1
     b = next(iter(led.batches.values()))
@@ -194,40 +195,40 @@ def test_run_ingest_surfaces_native_pii_count(tmp_path, monkeypatch):
     cfg = Config(root=tmp_path); cfg.inbox.mkdir(parents=True, exist_ok=True)
     (cfg.inbox / "passport scan.mp4").write_bytes(b"S"); (cfg.inbox / "perf.mp4").write_bytes(b"V")
     _stub_ffprobe(monkeypatch)
-    res = actions.run_ingest(cfg)
+    res = actions_run.run_ingest(cfg)
     assert res.detail["added"] == 1 and res.detail["excluded"] == 1
 
 
 # ---- actions.run_advance ----
 def test_run_advance_returns_summary(tmp_path):
     cfg = Config(root=tmp_path)
-    res = actions.run_advance(cfg)
+    res = actions_run.run_advance(cfg)
     assert res.ok and "sources" in res.detail and "awaiting" in res.detail
 
 def test_run_advance_live_backend_requires_confirm(tmp_path, monkeypatch):
     # Track C: a pass on a LIVE backend publishes to real accounts — the Run button must require an
     # explicit confirm, never fire on a stray click.
     monkeypatch.setenv("FANOPS_POSTER", "postiz"); monkeypatch.setenv("POSTIZ_API_KEY", "pk")
-    res = actions.run_advance(Config(root=tmp_path), confirmed=False)
+    res = actions_run.run_advance(Config(root=tmp_path), confirmed=False)
     assert not res.ok and "confirm" in (res.error or "").lower()
 
 def test_run_advance_dryrun_needs_no_confirm(tmp_path, monkeypatch):
     # dryrun publishes nothing, so no confirm gate — the offline flow stays one click.
     monkeypatch.delenv("FANOPS_POSTER", raising=False)
-    assert actions.run_advance(Config(root=tmp_path), confirmed=False).ok
+    assert actions_run.run_advance(Config(root=tmp_path), confirmed=False).ok
 
 def test_run_advance_blocks_on_invalid_accounts(tmp_path):
     cfg = Config(root=tmp_path); cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(json.dumps({"accounts":
         [{"handle": "@x", "account_id": "", "platforms": ["instagram"], "status": "active"}]}))
-    res = actions.run_advance(cfg)
+    res = actions_run.run_advance(cfg)
     assert not res.ok and "account" in (res.error or "").lower()
 
 
 def test_run_prepare_live_backend_requires_confirm(tmp_path, monkeypatch):
     # A prepare pass crossposts/publishes due posts on a live backend -> same confirm guard as advance.
     monkeypatch.setenv("FANOPS_POSTER", "postiz"); monkeypatch.setenv("POSTIZ_API_KEY", "pk")
-    res = actions.run_prepare(Config(root=tmp_path), confirmed=False)
+    res = actions_run.run_prepare(Config(root=tmp_path), confirmed=False)
     assert not res.ok and "confirm" in (res.error or "").lower()
 
 def test_run_prepare_route(tmp_path):
@@ -268,14 +269,14 @@ def test_run_panel_pending_is_one_make_button(tmp_path, monkeypatch):
 
 
 def test_run_next_step_pending_unbound_is_make_clips():
-    n = views.run_next_step(_st(queue_gate=True, pending_unbound_count=2, native_total=2))
+    n = views_run.run_next_step(_st(queue_gate=True, pending_unbound_count=2, native_total=2))
     assert n["key"] == "queue" and "Make clips" in n["label"]
     assert "Add to queue" not in n["hint"]
 
 
 # ---- actions.run_pull ----
 def test_run_pull_rejects_non_http_url(tmp_path):
-    res = actions.run_pull(Config(root=tmp_path), "not-a-url")
+    res = actions_run.run_pull(Config(root=tmp_path), "not-a-url")
     assert not res.ok and "http" in (res.error or "").lower()
 
 
@@ -285,7 +286,7 @@ def test_run_pull_does_not_mislabel_a_pre_existing_drop_as_url(tmp_path, monkeyp
     cfg = Config(root=tmp_path)
     (cfg.inbox).mkdir(parents=True, exist_ok=True); (cfg.inbox / "drop.mp4").write_bytes(b"DROPPED")
     _fake_ytdlp(cfg, monkeypatch)
-    res = actions.run_pull(cfg, "https://example.com/v")
+    res = actions_run.run_pull(cfg, "https://example.com/v")
     assert res.ok
     led = Ledger.load(cfg)
     assert {s.source_origin for s in led.sources.values()} == {"url"}   # only the staged pull is catalogued
@@ -297,7 +298,7 @@ def test_pipeline_status_counts(tmp_path):
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
         led.add_source(Source(id="s1", source_path="x.mp4", state=SourceState.catalogued))
-    st = views.pipeline_status(cfg)
+    st = views_run.pipeline_status(cfg)
     assert st["sources"] == 1 and "pending_moments" in st and st["backend"] == "dryrun"
 
 
@@ -314,7 +315,7 @@ def test_pipeline_status_awaiting_counts_moments_not_posts(tmp_path):
         for i in range(3):                       # 3 awaiting SURFACE posts on ONE clip/moment
             led.add_post(Post(id=f"p{i}", parent_id="c1", account=f"@a{i}", account_id=str(i),
                               platform=Platform.instagram, caption="x", state=PostState.awaiting_approval, public_url="https://www.instagram.com/p/c1/"))
-    assert views.pipeline_status(cfg)["awaiting"] == 1      # ONE moment, not three posts
+    assert views_run.pipeline_status(cfg)["awaiting"] == 1      # ONE moment, not three posts
 
 
 # ---- Flask wiring ----
@@ -371,59 +372,59 @@ def _st(**over):
 
 
 def test_run_next_step_add_when_no_footage():
-    n = views.run_next_step(_st())
+    n = views_run.run_next_step(_st())
     assert n["key"] == "add" and isinstance(n["label"], str) and isinstance(n["hint"], str)
 
 
 def test_run_next_step_counts_third_party_as_footage():
-    assert views.run_next_step(_st(third_party=1))["key"] == "prepare"   # a link source is footage too -> past 'add'
+    assert views_run.run_next_step(_st(third_party=1))["key"] == "prepare"   # a link source is footage too -> past 'add'
 
 
 def test_run_next_step_prepare_when_footage_no_output():
-    assert views.run_next_step(_st(sources=2))["key"] == "prepare"
+    assert views_run.run_next_step(_st(sources=2))["key"] == "prepare"
 
 
 def test_run_next_step_recover_before_gate():
-    n = views.run_next_step(_st(sources=1, sources_recoverable=1, pending_moments=2))
+    n = views_run.run_next_step(_st(sources=1, sources_recoverable=1, pending_moments=2))
     assert n["key"] == "recover"
 
 def test_run_next_step_recover_before_prepare():
-    assert views.run_next_step(_st(sources=2, sources_recoverable=1))["key"] == "recover"
+    assert views_run.run_next_step(_st(sources=2, sources_recoverable=1))["key"] == "recover"
 
 def test_run_next_step_recover_before_review():
-    assert views.run_next_step(_st(sources=2, sources_recoverable=1, awaiting=4))["key"] == "recover"
+    assert views_run.run_next_step(_st(sources=2, sources_recoverable=1, awaiting=4))["key"] == "recover"
 
 def test_run_next_step_gate_when_decisions_pending():
-    n = views.run_next_step(_st(sources=2, pending_moments=3))
+    n = views_run.run_next_step(_st(sources=2, pending_moments=3))
     assert n["key"] == "gate" and "3" in n["label"]
     assert "prepare" in n["hint"].lower()       # the gate->clip explanation: answer the gates, then Prepare again
 
 
 def test_run_next_step_gate_counts_all_three_pending_kinds():
-    assert views.run_next_step(_st(sources=1, pending_captions=1))["key"] == "gate"
-    assert views.run_next_step(_st(sources=1, pending_moment_hooks=1))["key"] == "gate"
+    assert views_run.run_next_step(_st(sources=1, pending_captions=1))["key"] == "gate"
+    assert views_run.run_next_step(_st(sources=1, pending_moment_hooks=1))["key"] == "gate"
 
 
 def test_run_next_step_gate_precedes_review():
     # gates block mid-pipeline clips; answering them comes BEFORE reviewing finished posts (ladder order)
-    n = views.run_next_step(_st(sources=2, awaiting=4, pending_captions=1))
+    n = views_run.run_next_step(_st(sources=2, awaiting=4, pending_captions=1))
     assert n["key"] == "gate" and "4 clip(s) are also waiting" in n["hint"]   # gate hint also flags review work
 
 
 def test_run_next_step_review_counts_only_actionable_awaiting():
-    n = views.run_next_step(_st(sources=2, awaiting=4))
+    n = views_run.run_next_step(_st(sources=2, awaiting=4))
     assert n["key"] == "review" and "4" in n["label"]
 
 
 def test_run_next_step_prepare_when_all_posts_shipped():
     # audit MEDIUM: posts exist but ALL are published (awaiting==0) -> the next move is 'run a pass', NOT a false
     # "N post(s) ready" (the old len(posts) count made 'review' fire forever after the first post was ever minted).
-    n = views.run_next_step(_st(sources=2, posts=50, published=50, awaiting=0))
+    n = views_run.run_next_step(_st(sources=2, posts=50, published=50, awaiting=0))
     assert n["key"] == "prepare"
 
 
 def test_run_next_step_fail_open_on_empty_dict():
-    n = views.run_next_step({})                  # missing keys -> safe 'add' default, never raises
+    n = views_run.run_next_step({})                  # missing keys -> safe 'add' default, never raises
     assert n["key"] == "add" and isinstance(n["label"], str)
 
 

@@ -21,6 +21,8 @@ import json
 import pytest
 from fanops.config import Config
 from fanops import framing, clip
+from fanops import clip_ffmpeg
+from fanops import reframe_vf
 from fanops.framing_outcomes import FramingOutcome as _FO, FramingStrategy as _FS, StrategyState
 from tests.fixtures.speech_segments import talk_seg
 
@@ -135,17 +137,17 @@ def _pair_focus():
     return tuple(float(v) for v in c.left) + tuple(float(v) for v in c.right)
 
 def test_stack_graph_retains_both_hosts():
-    fc = clip._stack_filter_complex(_pair_focus(), 1920, 1080, "9:16")
+    fc = reframe_vf._stack_filter_complex(_pair_focus(), 1920, 1080, "9:16")
     assert fc.count("crop=") == 2                            # ONE crop per host -> neither dropped (AC-A1/A2)
     assert fc.count("scale=1080:960") == 2                   # each host fills its own half of the 1080x1920 frame
     assert "vstack=inputs=2[vout]" in fc
 
 def test_stack_graph_burns_subtitles_on_the_stacked_frame():
-    fc = clip._stack_filter_complex(_pair_focus(), 1920, 1080, "9:16", sub_token="subtitles=x.ass")
+    fc = reframe_vf._stack_filter_complex(_pair_focus(), 1920, 1080, "9:16", sub_token="subtitles=x.ass")
     assert "[sptop][spbot]vstack=inputs=2[vc]" in fc and fc.endswith("[vc]subtitles=x.ass[vout]")
 
 def test_stack_cmd_maps_video_and_optional_audio():
-    cmd = clip.ffmpeg_stack_cmd("s.mp4", "d.mp4", 1.0, 6.0, "9:16", _pair_focus(), src_w=1920, src_h=1080)
+    cmd = clip_ffmpeg.ffmpeg_stack_cmd("s.mp4", "d.mp4", 1.0, 6.0, "9:16", _pair_focus(), src_w=1920, src_h=1080)
     assert "-filter_complex" in cmd and cmd[cmd.index("-map") + 1] == "[vout]"
     assert "0:a?" in cmd                                     # audio optional -> a video-only source never fails the map
     assert "5.000" in cmd                                    # -to is a DURATION (ce-cs), the fast-seek contract
@@ -170,7 +172,7 @@ def test_reframe_filter_guard_centres_a_stray_pair():
     # silently emitting the blind-centre vf is the hole (THEATRE-FIX-F, expected RED while it centres).
     centred = "crop=ih*1080/1920:ih,scale=1080:1920,setsar=1"
     try:
-        vf = clip.reframe_filter("9:16", 1920, 1080, focus=_pair_focus(),
+        vf = reframe_vf.reframe_filter("9:16", 1920, 1080, focus=_pair_focus(),
                                  content_type=framing.RENDER_STACK_PAIR)
     except Exception:
         return

@@ -82,7 +82,6 @@ class MigrationLockHeld(RuntimeError):
     clip, or overwrite a reframed clip with a centred one. Loud is the only safe behaviour."""
 
 
-PlanStale = ac.PlanStale
 
 
 class LedgerMutated(RuntimeError):
@@ -203,18 +202,6 @@ class MigrationLock:
 
 # ---- hashing / probing ------------------------------------------------------------------------------
 
-sha256_file = ac.sha256_file
-stored_fp = ac.stored_fp
-_stored_fp = ac.stored_fp
-backup_clip = ac.backup_clip
-inspect_clip = ac.inspect_clip
-rollback_clip = ac.rollback_clip
-UNTOUCHED = ac.UNTOUCHED
-BACKED_UP = ac.BACKED_UP
-COMMITTED = ac.COMMITTED
-TORN = ac.TORN
-RESTORED = ac.RESTORED
-AMBIGUOUS = ac.AMBIGUOUS
 
 
 def ffprobe_json(path: str) -> dict | None:
@@ -347,7 +334,7 @@ def build_plan(manifest: dict, paths: ReframePaths, *, source_id: str | None = N
     """Derive the mutation plan from a REVIEWED full-corpus dry-run manifest. Refuses a partial manifest —
     a corpus-wide mutation may not rest on a corpus-wide claim the dry-run itself declined to make."""
     if manifest.get("partial"):
-        raise PlanStale("refusing to plan from a PARTIAL dry-run manifest — run the full corpus first")
+        raise ac.PlanStale("refusing to plan from a PARTIAL dry-run manifest — run the full corpus first")
     scratch_cfg = paths.scratch_cfg
     snapshot_ledger(paths)
     led = Ledger.load(scratch_cfg)
@@ -370,15 +357,15 @@ def build_plan(manifest: dict, paths: ReframePaths, *, source_id: str | None = N
         # The delta the dry-run proved. Re-asserted here so a plan can never widen it.
         delta = sorted(r.get("payload_delta") or [])
         if not set(delta) <= APPROVED_FRAMING_KEYS:
-            raise PlanStale(f"{c.id}: manifest delta {delta} is outside {sorted(APPROVED_FRAMING_KEYS)}")
+            raise ac.PlanStale(f"{c.id}: manifest delta {delta} is outside {sorted(APPROVED_FRAMING_KEYS)}")
         facts = media_facts(str(mp4))
         tw, th = clipmod._TARGETS.get(c.aspect.value, (None, None)) if hasattr(clipmod, "_TARGETS") else (None, None)
         rows.append({
             "clip_id": c.id, "moment_id": c.parent_id, "source_id": m.parent_id, "aspect": c.aspect.value,
             "media_path": str(mp4), "sidecar_path": str(side), "ass_path": str(ass),
-            "preimage": {"media_sha256": sha256_file(mp4), "sidecar_sha256": sha256_file(side),
+            "preimage": {"media_sha256": ac.sha256_file(mp4), "sidecar_sha256": ac.sha256_file(side),
                          "ass_sha256": (hashlib.sha256((ri["ass_text"] or "").encode("utf-8")).hexdigest()),
-                         "ass_file_sha256": sha256_file(ass) if ass.exists() else None,
+                         "ass_file_sha256": ac.sha256_file(ass) if ass.exists() else None,
                          "source_sha256_path": ri["src_path"],
                          "clip_state": getattr(c.state, "value", str(c.state)),
                          "moment_state": getattr(m.state, "value", str(m.state)),
@@ -482,7 +469,7 @@ def ledger_fingerprint(paths: ReframePaths, clip_ids=None) -> dict:
     for kind in ("renders", "stitch_plans", "batches"):
         for k, v in sorted(getattr(led, kind, {}).items()):
             out[kind][k] = _canon(v)
-    out["_ledger_file_sha256"] = sha256_file(paths.production_cfg.ledger_path)
+    out["_ledger_file_sha256"] = ac.sha256_file(paths.production_cfg.ledger_path)
     return out
 
 
@@ -519,34 +506,34 @@ def _assert_preimage(paths: ReframePaths, dirs: RunDirs, led: Ledger, row: dict)
     cid = row["clip_id"]
     pre = row["preimage"]
     mp4, side, ass = Path(row["media_path"]), Path(row["sidecar_path"]), Path(row["ass_path"])
-    got = sha256_file(mp4)
+    got = ac.sha256_file(mp4)
     if got != pre["media_sha256"]:
-        raise PlanStale(f"{cid}: media sha {got} != planned preimage {pre['media_sha256']}")
-    if sha256_file(side) != pre["sidecar_sha256"]:
-        raise PlanStale(f"{cid}: render sidecar changed since planning")
-    if _stored_fp(side) != row["fp_old"]:
-        raise PlanStale(f"{cid}: stored fingerprint is not fp_old — this clip is no longer the one we planned")
+        raise ac.PlanStale(f"{cid}: media sha {got} != planned preimage {pre['media_sha256']}")
+    if ac.sha256_file(side) != pre["sidecar_sha256"]:
+        raise ac.PlanStale(f"{cid}: render sidecar changed since planning")
+    if ac.stored_fp(side) != row["fp_old"]:
+        raise ac.PlanStale(f"{cid}: stored fingerprint is not fp_old — this clip is no longer the one we planned")
     if row["render"]["has_ass"]:
         if not ass.exists():
-            raise PlanStale(f"{cid}: planned .ass is gone")
-        if sha256_file(ass) != pre["ass_file_sha256"]:
-            raise PlanStale(f"{cid}: .ass changed since planning — the burned text is a fingerprint input")
+            raise ac.PlanStale(f"{cid}: planned .ass is gone")
+        if ac.sha256_file(ass) != pre["ass_file_sha256"]:
+            raise ac.PlanStale(f"{cid}: .ass changed since planning — the burned text is a fingerprint input")
     elif ass.exists() and pre["ass_file_sha256"] is None:
-        raise PlanStale(f"{cid}: an .ass appeared since planning")
+        raise ac.PlanStale(f"{cid}: an .ass appeared since planning")
     if not Path(row["render"]["src_path"]).exists():
-        raise PlanStale(f"{cid}: source media is gone")
+        raise ac.PlanStale(f"{cid}: source media is gone")
     c = led.clips.get(cid)
     m = led.moments.get(row["moment_id"]) if c is not None else None
     if c is None or m is None:
-        raise PlanStale(f"{cid}: clip or moment vanished from the ledger")
+        raise ac.PlanStale(f"{cid}: clip or moment vanished from the ledger")
     if getattr(c, "media_url", None):
-        raise PlanStale(f"{cid}: a REMOTE asset appeared (clip.media_url) — the bytes are already published")
+        raise ac.PlanStale(f"{cid}: a REMOTE asset appeared (clip.media_url) — the bytes are already published")
     if getattr(c.state, "value", str(c.state)) != pre["clip_state"]:
-        raise PlanStale(f"{cid}: clip state moved {pre['clip_state']} -> {getattr(c.state, 'value', c.state)}")
+        raise ac.PlanStale(f"{cid}: clip state moved {pre['clip_state']} -> {getattr(c.state, 'value', c.state)}")
     if getattr(m.state, "value", str(m.state)) != pre["moment_state"]:
-        raise PlanStale(f"{cid}: moment state moved since planning")
+        raise ac.PlanStale(f"{cid}: moment state moved since planning")
     if led.post_is_remote_or_publishable_any(cid):
-        raise PlanStale(f"{cid}: a post over this clip is now remote/publishable — refusing to swap its bytes")
+        raise ac.PlanStale(f"{cid}: a post over this clip is now remote/publishable — refusing to swap its bytes")
 
 
 def apply_clip(paths: ReframePaths, dirs: RunDirs, led: Ledger, row: dict, *, run_id: str,
@@ -557,21 +544,21 @@ def apply_clip(paths: ReframePaths, dirs: RunDirs, led: Ledger, row: dict, *, ru
     cid = row["clip_id"]
     rec: dict = {"run_id": run_id, "clip_id": cid, "fp_old": row["fp_old"], "fp_new": row["fp_new"],
                  "payload_delta": row["payload_delta"]}
-    state = inspect_clip(dirs, row)
-    if state == COMMITTED:
+    state = ac.inspect_clip(dirs, row)
+    if state == ac.COMMITTED:
         return {**rec, "phase": "skip", "status": "already_committed"}
-    if state == AMBIGUOUS:
+    if state == ac.AMBIGUOUS:
         return {**rec, "phase": "stop", "status": "AMBIGUOUS",
                 "error": "disk state matches no known phase — explicit repair required"}
-    if state == TORN:
+    if state == ac.TORN:
         # New pixels, stale fingerprint. HEAL it: the staged render already won, only the sidecar is
         # missing. We do not re-render (that would waste the proven output); we finish the commit.
         _write_sidecar_atomic(row["sidecar_path"], row["fp_new"])   # atomic: a crash mid-heal never tears the sidecar
         return {**rec, "phase": "heal", "status": "healed_sidecar",
-                "final": {"media_sha256": sha256_file(row["media_path"]), "fp": _stored_fp(Path(row["sidecar_path"]))}}
+                "final": {"media_sha256": ac.sha256_file(row["media_path"]), "fp": ac.stored_fp(Path(row["sidecar_path"]))}}
 
     _assert_preimage(paths, dirs, led, row)                       # raises PlanStale -> PREIMAGE_MISMATCH
-    backups = backup_clip(dirs, row)
+    backups = ac.backup_clip(dirs, row)
     rec["backup"] = backups
 
     r = row["render"]
@@ -619,7 +606,7 @@ def apply_clip(paths: ReframePaths, dirs: RunDirs, led: Ledger, row: dict, *, ru
         staged.unlink(missing_ok=True)
         return {**rec, "phase": "validate", "status": "VALIDATION_FAILED", "error": ["staged output does not decode"]}
 
-    staged_sha = sha256_file(staged)
+    staged_sha = ac.sha256_file(staged)
     if staged_sha == row["preimage"]["media_sha256"]:
         # The reframe produced BYTE-IDENTICAL pixels. Keep the original, keep its sidecar, throw the staged
         # file away. Not an error -- just a clip whose new framing happens to render the same bytes.
@@ -630,8 +617,8 @@ def apply_clip(paths: ReframePaths, dirs: RunDirs, led: Ledger, row: dict, *, ru
     os.replace(str(staged), row["media_path"])
     _write_sidecar_atomic(row["sidecar_path"], row["fp_new"])   # same tmp->fsync->replace as before (now shared)
 
-    final_mp4 = sha256_file(row["media_path"])
-    final_fp = _stored_fp(Path(row["sidecar_path"]))
+    final_mp4 = ac.sha256_file(row["media_path"])
+    final_fp = ac.stored_fp(Path(row["sidecar_path"]))
     if final_mp4 != staged_sha or final_fp != row["fp_new"]:
         return {**rec, "phase": "commit", "status": "COMMIT_INCOHERENT",
                 "error": f"post-commit media={final_mp4} fp={final_fp}"}
@@ -721,7 +708,7 @@ def apply_run(paths: ReframePaths, *, manifest: dict, run_id: str, source_id: st
         for i, row in enumerate(rows, 1):
             try:
                 out = apply_clip(paths, dirs, led, row, run_id=run_id, prod_cfg=prod)
-            except PlanStale as exc:
+            except ac.PlanStale as exc:
                 out = {"run_id": run_id, "clip_id": row["clip_id"], "phase": "preimage",
                        "status": "PREIMAGE_MISMATCH", "error": str(exc)[:300]}
             except Exception as exc:                        # one clip must never abort the corpus...
@@ -801,7 +788,7 @@ def rollback_run(paths: ReframePaths, run_id: str, *, clip_id: str | None = None
     try:
         out = []
         for row in rows:
-            res = rollback_clip(dirs, row)
+            res = ac.rollback_clip(dirs, row)
             journal_append(dirs, {"phase": "rollback", **res})
             out.append(res)
         totals: dict = {}
@@ -822,7 +809,7 @@ def run_status(paths: ReframePaths, run_id: str) -> dict:
     plan = json.loads(dirs.plan.read_text())
     states: dict = {}
     for row in plan["clips"]:
-        st = inspect_clip(dirs, row)
+        st = ac.inspect_clip(dirs, row)
         states[st] = states.get(st, 0) + 1
     h = migration_holder(prod)
     return {"run_id": run_id, "planned": plan["planned"], "disk_states": states,
@@ -841,14 +828,14 @@ def cleanup_run(paths: ReframePaths, run_id: str) -> dict:
         return st
     if not st["terminal"]:
         return {"run_id": run_id, "refused": "the migration lock is still held by this run"}
-    if st["disk_states"].get(AMBIGUOUS):
-        return {"run_id": run_id, "refused": f"{st['disk_states'][AMBIGUOUS]} clip(s) are AMBIGUOUS — repair first"}
-    if st["disk_states"].get(TORN):
-        return {"run_id": run_id, "refused": f"{st['disk_states'][TORN]} clip(s) are TORN — resume first"}
+    if st["disk_states"].get(ac.AMBIGUOUS):
+        return {"run_id": run_id, "refused": f"{st['disk_states'][ac.AMBIGUOUS]} clip(s) are AMBIGUOUS — repair first"}
+    if st["disk_states"].get(ac.TORN):
+        return {"run_id": run_id, "refused": f"{st['disk_states'][ac.TORN]} clip(s) are TORN — resume first"}
     plan = json.loads(dirs.plan.read_text())
     for row in plan["clips"]:
         bk = dirs.backups / f"{row['clip_id']}.mp4"
-        if bk.exists() and sha256_file(bk) != row["preimage"]["media_sha256"]:
+        if bk.exists() and ac.sha256_file(bk) != row["preimage"]["media_sha256"]:
             return {"run_id": run_id, "refused": f"backup for {row['clip_id']} no longer verifies"}
     n = sum(1 for _ in dirs.backups.iterdir()) if dirs.backups.exists() else 0
     shutil.rmtree(dirs.backups)
