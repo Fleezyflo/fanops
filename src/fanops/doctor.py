@@ -64,16 +64,30 @@ def _env_settings_check(cfg: Config) -> dict:
 
 
 def _hashtag_scrape_check(cfg: Config) -> dict | None:
-    """Hashtag Layer A: session/envelope presence only — no live Instagram tag or API probe (HT3).
+    """Hashtag Layer A: a session on disk that Instagram has not refused — judged without calling Instagram (HT3).
+    The tick records a session Instagram refused as a login hold on that account (`open_client`), cleared only by
+    `fanops hashtags scrape-login`: FAIL when every saved session is held, WARN when some are.
 
     Soft setup incompleteness (not configured / no session yet) is N/A — omit the check
     (MOL-965: never ok=True pretend PASS). A file that is `{}` or unreadable is FAIL, not PASS."""
-    from fanops.ig_hashtag_scrape import any_scrape_session, scrape_configured, scrape_session_path, scrape_users
+    from fanops.errors import ControlFileError
+    from fanops.hashtag_scrape_policy import _account_rec, _is_auth_hold, _load_cooldown_blob
+    from fanops.ig_hashtag_scrape import _session_is_envelope, scrape_configured, scrape_session_path, scrape_users
     lbl = "hashtag Layer A scrape session present"
     if not scrape_configured(cfg):
         return None  # N/A — setup incomplete, not a green PASS
-    if any_scrape_session(cfg):
-        return _check(lbl, True, "")
+    saved = [u for u in scrape_users(cfg) if _session_is_envelope(scrape_session_path(cfg, u))]
+    if saved:
+        try:
+            blob = _load_cooldown_blob(cfg)
+        except ControlFileError as e:
+            return _check(lbl, False, f"cannot tell whether Instagram refused the session: {e}")
+        dead = [u for u in saved if _is_auth_hold(_account_rec(blob, u))]
+        if not dead:
+            return _check(lbl, True, "")
+        return _check(lbl, severity="fail" if len(dead) == len(saved) else "warn",
+                      hint=f"Instagram refused the saved session for {', '.join(dead)} — run fanops hashtags "
+                           "scrape-login")
     if any(scrape_session_path(cfg, u).exists() for u in scrape_users(cfg)):
         return _check(lbl, False, "scrape session file is empty or unreadable — run fanops hashtags scrape-login")
     return None  # N/A — credentials without session is setup incompleteness

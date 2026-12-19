@@ -383,6 +383,39 @@ def test_open_client_unattended_dead_profile_sid_leaves_envelope(tmp_path, monke
 
 
 
+def test_unattended_refused_session_is_held_until_scrape_login(tmp_path, monkeypatch):
+    """NEGATIVE CONTROL. A saved session Instagram refuses (LoginRequired) was logged and forgotten: every tick
+    probed it again and nothing told the doctor. The refusal is now a login hold on that account (`auth_death`),
+    so the next unattended pass skips it without a request, and only scrape-login clears it."""
+    from fanops.hashtag_scrape_policy import _AUTH_DEATH_REASON, _clear_cooldown, _is_auth_hold, _load_cooldown_blob
+    from fanops.ig_hashtag_scrape import ScrapeUnavailable, open_client, scrape_session_path
+    from instagrapi.exceptions import LoginRequired as _LR
+    monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u")
+    monkeypatch.delenv("FANOPS_IG_SCRAPE_PASSWORD", raising=False)
+    cfg = Config(root=tmp_path)
+    sess = scrape_session_path(cfg, "u")
+    sess.parent.mkdir(parents=True, exist_ok=True)
+    sess.write_text('{"uuids": {"uuid": "u"}}')
+    probes = []
+
+    class _Dead:
+        def load_settings(self, _p): pass
+        def search_hashtags(self, _q):
+            probes.append(_q)
+            raise _LR("login_required")
+    for _ in range(2):
+        try:
+            open_client(cfg, client_factory=_Dead)
+            raise AssertionError("expected ScrapeUnavailable")
+        except ScrapeUnavailable:
+            pass
+    assert len(probes) == 1                                             # the second pass did not ask Instagram
+    rec = _load_cooldown_blob(cfg)["accounts"]["u"]
+    assert rec["reason"] == _AUTH_DEATH_REASON and _is_auth_hold(rec)
+    _clear_cooldown(cfg, user="u")                                      # what a successful scrape-login does
+    assert not _is_auth_hold(_load_cooldown_blob(cfg).get("accounts", {}).get("u", {}))
+
+
 def test_scrape_login_promote_writes_envelope_from_session_file(tmp_path, monkeypatch):
     """scrape-login promote writes envelope from on-disk session probe (no cookie inject)."""
     import stat
