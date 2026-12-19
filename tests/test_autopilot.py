@@ -50,15 +50,15 @@ def test_set_unset_env_var_sequential_preserves_other_lines(tmp_path):
     # flock around read-modify-replace must not change the atomic line-preserving contract.
     env = tmp_path / ".env"
     env.write_text("POSTIZ_API_KEY=s3cret\nFANOPS_WHISPER_MODEL=turbo\n# keep me\n")
-    autopilot.set_env_var(env, "FANOPS_CLIP_PROFILE", "song")
+    autopilot.set_env_var(env, "FANOPS_LLM_MODEL", "opus")
     autopilot.set_env_var(env, "FANOPS_CLIP_PROFILE", "tight")
-    autopilot.unset_env_var(env, "FANOPS_CLIP_PROFILE")
+    autopilot.unset_env_var(env, "FANOPS_LLM_MODEL")
     body = env.read_text()
     assert "POSTIZ_API_KEY=s3cret" in body
     assert "FANOPS_WHISPER_MODEL=turbo" in body
     assert "# keep me" in body
     assert "FANOPS_CLIP_PROFILE=tight" in body
-    assert "FANOPS_CLIP_PROFILE" not in body
+    assert "FANOPS_LLM_MODEL" not in body
     assert not (tmp_path / ".env.tmp").exists()
 
 
