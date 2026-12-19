@@ -1044,6 +1044,20 @@ def test_tag_counting_fails_only_while_a_queued_post_is_held_for_its_tags(tmp_pa
     assert _counting_row(waiting)["severity"] == "warn"
 
 
+def test_tag_counting_unreachable_fails_only_once_unanswered_for_a_whole_hold(tmp_path):
+    """NEGATIVE CONTROL. Unreachable stops now retry within the hour, so streak 3 can be an hour old: a WARN that says
+    when FanOps tries again. Unanswered for a whole `_HOLD` while a queued post waits on its tags, it is a FAIL."""
+    for since, sev in ((1, "warn"), (13, "fail")):
+        cfg = Config(root=tmp_path / str(since))
+        _counting(cfg, store={"holds": {"tiktok": {"until": _at(minutes=-20), "reason": "unreachable",
+                                                    "since": _at(hours=since), "streak": 3}},
+                              "sources": {"tiktok": {"last_success_at": _at(hours=since)}}})
+        row = _counting_row(cfg)
+        assert row["severity"] == sev, since
+        assert ("TikTok could not be reached. FanOps tries again after 30 minutes, twice as long after each retry "
+                "that fails, up to 12 hours.") in row["hint"]
+
+
 def test_tag_counting_fails_on_a_cause_that_will_not_clear_on_its_own(tmp_path):
     shape = Config(root=tmp_path / "shape")
     _counting(shape, store=_stop(reason="shape", sources={"tiktok": {"last_success_at": _at(hours=1)}}))

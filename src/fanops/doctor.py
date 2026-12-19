@@ -360,14 +360,16 @@ _COUNT_FAIL_AFTER = timedelta(hours=12)    # ... this long, while a queued post 
 
 def _count_remedy(plat: str, reason: str) -> str:
     """The operator's next step for a recorded counting stop, per the reasons `tag_activity` stops on."""
-    from fanops.tag_activity import _HOLD, MAX_AGE, NAMES
+    from fanops.tag_activity import _HOLD, _RETRY_HOLD, MAX_AGE, NAMES
     name, hours = NAMES[plat], int(_HOLD.total_seconds() // 3600)
     if plat == "tiktok" and reason in ("blocked", "refused"):
         return (f"TikTok is refusing FanOps's counts. Nothing to do now: FanOps retries every {hours} hours, and "
                 f"earlier counts stay valid for {MAX_AGE.days} days.")
     if reason == "refused":
         return "YouTube refused the key. Check YOUTUBE_API_KEY, and that the YouTube Data API v3 is enabled for it."
-    return {"unreachable": f"{name} could not be reached. FanOps retries in {hours} hours.",
+    return {"unreachable": (f"{name} could not be reached. FanOps tries again after "
+                            f"{int(_RETRY_HOLD.total_seconds() // 60)} minutes, twice as long after each retry that "
+                            f"fails, up to {hours} hours."),
             "shape": f"{name}'s answer changed shape. FanOps needs a code update to read it.",
             "quota_exhausted": "YouTube's daily API quota is used up. It resets at midnight Pacific time.",
             "rate_limited": f"YouTube is limiting requests. FanOps retries in {hours} hours.",
@@ -379,15 +381,14 @@ def _tag_counting_checks(cfg: Config, now: datetime) -> list[dict]:
     alone: the names unsent posts need (`tag_line.demand`), each fresh / waiting / due / zero, the last successful
     count (its `sources` stamp; for a store written before that stamp, its newest reading), and the recorded stop.
     No row when nothing needs a name. FAIL only while a queued post on that platform is
-    held for its tags (`send_hold`) and the cause will not clear on its own: a stop whose retry failed too (streak 2
-    or more), a changed answer shape, a missing YouTube key, or due names with no successful count for
-    `_COUNT_FAIL_AFTER`. WARN: any recorded stop or missing key, or due names with no success for `_COUNT_WARN_AFTER`.
+    held for its tags (`send_hold`) and the cause will not clear on its own: a `tag_activity.lasting` stop, a missing
+    YouTube key, or due names with no successful count for `_COUNT_FAIL_AFTER`. WARN: any recorded stop or missing key, or due names with no success for `_COUNT_WARN_AFTER`.
     A pause is INFO: counting stops with the pipeline by design."""
     from fanops.caption_compose import send_hold
     from fanops.ledger import Ledger
     from fanops.models import PostState
     from fanops.pipeline_run import paused
-    from fanops.tag_activity import NAMES, _ts, count_summary, counting_source, counting_stop
+    from fanops.tag_activity import NAMES, _ts, count_summary, counting_source, counting_stop, lasting
     from fanops.tag_line import TAGS_INCOMPLETE, demand, load_reads
     from fanops.timeutil import iso_z
     led, reads, is_paused = Ledger.load(cfg), load_reads(cfg), paused(cfg)
@@ -409,11 +410,10 @@ def _tag_counting_checks(cfg: Config, now: datetime) -> list[dict]:
         held = sum(1 for p in led.posts_in_state(PostState.queued)
                    if str(getattr(p.platform, "value", p.platform)) == plat
                    and (send_hold(cfg, led, p, reads=reads, now=now) or "").startswith(TAGS_INCOMPLETE))
-        lasting = (stop is not None and (stop["streak"] >= 2 or stop["reason"] == "shape")
-                   or src["key_missing"] or stalled_fail)
+        stuck = lasting(stop, now) or src["key_missing"] or stalled_fail
         if is_paused:
             sev = "info"
-        elif held and lasting:
+        elif held and stuck:
             sev = "fail"
         elif stop is not None or src["key_missing"] or stalled_warn:
             sev = "warn"
