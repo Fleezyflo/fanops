@@ -653,7 +653,7 @@ def test_zernio_upload_rejects_oversize_before_network(tmp_path, monkeypatch, mo
     post = mocker.patch("fanops.post.zernio.requests.post")
     put = mocker.patch("fanops.post.zernio.requests.put")
     with pytest.raises(RuntimeError, match="oversize"):
-        zernio_upload_media(cfg, f)
+        zernio_upload_media(cfg, f, cap=cfg.zernio_max_upload_bytes)   # TikTok's ceiling, as _ensure_media passes it
     post.assert_not_called()
     put.assert_not_called()
 
