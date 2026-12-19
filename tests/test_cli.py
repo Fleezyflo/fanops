@@ -245,7 +245,9 @@ def test_reconcile_command_promotes_published(tmp_path, monkeypatch, capsys, moc
     monkeypatch.setenv("FANOPS_POSTER", "zernio")
     monkeypatch.setenv("ZERNIO_API_KEY", "k")
     cfg = Config(root=tmp_path); led = Ledger.load(cfg)
-    led.add_post(Post(id="p", parent_id="c", account="a", account_id="1", platform=Platform.twitter,
+    # Instagram: a platform the global zernio serves, so the channel has a provider to poll (a platform it
+    # does not serve resolves to none and is skipped, like publish).
+    led.add_post(Post(id="p", parent_id="c", account="a", account_id="1", platform=Platform.instagram,
                       caption="x", state=PostState.needs_reconcile, submission_id="sub_x", public_url="https://www.instagram.com/p/p/"))
     led.save()
     # cmd_reconcile now delegates to reconcile.reconcile_due, which binds the poller via
