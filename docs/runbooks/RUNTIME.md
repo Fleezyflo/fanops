@@ -41,7 +41,7 @@ Environment variables (read at runtime from `.env`, see `src/fanops/config.py`):
 | `FANOPS_LIVE` | `0` (default) \| `1` | Global live/dryrun switch. Set **only** via Studio Go-Live (`golive.go_live`). When unset/`0`, every publish path halts at the dryrun boundary even if a channel is routed live. |
 | `POSTIZ_URL` | URL | Base URL of your Postiz instance (required when any channel routes to `postiz`). |
 | `POSTIZ_API_KEY` | string | Postiz public API key (`x-api-key`). Required when any channel routes to `postiz`. |
-| `ZERNIO_API_KEY` | string | Zernio API key. Required when any channel routes to `zernio` (TikTok). |
+| `ZERNIO_API_KEY` | string | Zernio API key. Required when any channel routes to `zernio` (Instagram, TikTok, YouTube). |
 | `claude` (CLI, logged in) | — | Required. Claude Code is the only gate binary, on the operator's Claude plan: a `claude auth login` with their Claude account, or a `claude setup-token` token in `CLAUDE_CODE_OAUTH_TOKEN` — **no `ANTHROPIC_API_KEY`**. Never `--bare`: it reads only an API key, never that login. `claude` absent ⇒ a failing dependency row (LLM stages stop; publish and reconcile still run); logged out, or signed in a way that bills the Anthropic API or a cloud provider ⇒ `advance`/`run` exit 2. |
 | `FANOPS_ARTIST_NAME` | string (optional) | Artist **display name** used as the YouTube title fallback when a post has no explicit title (audit h). Default `"Moh Flow"` (unchanged). Distinct from the `@mohflow` caption mention (`tagging.ARTIST_HANDLE`). |
 | `FANOPS_BURN_SUBS` | `1`/`true`/… (default **ON**) \| `0`/`false`/`no`/`off` | **Legacy** transcript-caption toggle — **ignored at render since PR 994** (hook-only overlay). Render always burns the retention hook (`Moment.hook`) when present; transcript captions are never layered. Kept for settings/doctor registration parity only. See `docs/CONFIG.md`. |
@@ -98,7 +98,7 @@ requires its login probe, `claude auth status --json` (no tokens spent), to pass
   binary is not this refusal: it is a failing dependency row — LLM stages stop, publish and reconcile
   still run.
 - **`FANOPS_POSTER=postiz` but `POSTIZ_URL` / `POSTIZ_API_KEY` unset** — publishing would fail auth.
-- **Any channel routed to `zernio` but `ZERNIO_API_KEY` unset** — TikTok publish would fail auth.
+- **Any channel routed to `zernio` but `ZERNIO_API_KEY` unset** — publishing would fail auth.
 
 The **default `dryrun` + `manual` config (no keys) trips neither and passes cleanly (exit 0)**,
 so the offline pipeline is unaffected. This is a *safety* feature: a misconfigured live cutover
@@ -603,17 +603,20 @@ claude path is used only when no model is injected.
 
 ## Publish backends (Postiz / Zernio)
 
-Live publishing uses **Postiz** (self-hosted, Instagram) and/or **Zernio** (hosted TikTok). The
-Blotato `rest`/`mcp` backends were removed — valid `FANOPS_POSTER` values are `dryrun | postiz | zernio`.
+Live publishing uses **Zernio** (hosted: Instagram Reels, TikTok, YouTube Shorts); the self-hosted **Postiz** is
+retiring (`docs/design/zernio-switchover.md`). The Blotato `rest`/`mcp` backends were removed — valid `FANOPS_POSTER`
+values are `dryrun | postiz | zernio`.
 
 **Per-channel routing in `accounts.json` is the source of truth** (set in Studio Go-Live). The global
 `FANOPS_POSTER` env var is a legacy bridge only.
 
 - **Postiz** — `POSTIZ_URL` + `POSTIZ_API_KEY`; each `(handle × platform)` maps to a Postiz
   `integration_id`. See `docs/POSTIZ_SETUP.md` and `docs/RUNBOOK.md`.
-- **Zernio** — `ZERNIO_API_KEY`; TikTok channels route to the Zernio backend per account.
-- **IG metrics** — Postiz analytics (same backend as publish); TikTok via Zernio. Meta Graph is not on the
-  `fanops track` path (#1196).
+- **Zernio** — `ZERNIO_API_KEY`; each channel connected in Zernio and adopted in Go-Live routes to the Zernio
+  backend.
+- **Metrics** — one Zernio analytics sweep per pass reads every Zernio-routed post, matched by Zernio's post id or
+  the platform's own post id (`Post.media_id`), so reels another backend published are read too. Follower counts
+  come from Zernio's connected accounts. Meta Graph is not on the `fanops track` path (#1196).
 
 Setup walkthrough: `docs/GOLIVE.md` (choose a path) and `docs/RUNBOOK.md` (linear first run).
 

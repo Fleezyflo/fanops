@@ -44,9 +44,11 @@ _PUBLISH_TRANSIENT_MAX = 3   # MOL-115: bounded retry for pre-send / upload tran
 # post. Without this field, finalize drops the stamp and the committed ledger never records what was sent.
 # publish_hour / publish_dow are stamped on that same throwaway post at the submitted->published
 # promotion. Omit them and a permalink-on-create publish stays unranked by timing_bias.
+# media_id: the platform's own post id a Zernio create body carries (Instagram/YouTube); dropped here, a
+# permalink-on-create publish would never record it, since reconcile never polls a post already published.
 _NET_POST_FIELDS = ("state", "submission_id", "error_reason", "error_kind", "daemon_transient_retry",
                     "public_url", "media_urls", "published_at", "account_id", "reconcile_candidate_id",
-                    "sent_content", "publish_hour", "publish_dow")
+                    "sent_content", "publish_hour", "publish_dow", "media_id")
 
 # Sprint 2: per-(backend, integration) publish throttle — in-process only (daemon is single-process).
 _publish_throttle_last: dict[tuple[str, str], float] = {}

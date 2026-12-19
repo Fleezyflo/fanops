@@ -67,7 +67,7 @@ _STAGE = {
 }
 
 # The recognized poster backends. An unknown/typo'd FANOPS_POSTER resolves to dryrun (W4) — see
-# poster_backend. dryrun = posts nothing; postiz = free self-hosted (IG/YouTube); zernio = hosted TikTok.
+# poster_backend. dryrun = posts nothing; postiz = self-hosted (retiring); zernio = hosted (IG, TikTok, YouTube).
 PosterBackend = Literal["dryrun", "postiz", "zernio"]
 _VALID_BACKENDS = frozenset({"dryrun", "postiz", "zernio"})
 # The tier aliases `claude --model` takes; Claude Code resolves each to its current model, so a retired
@@ -88,10 +88,10 @@ FRAMING_NAMES = frozenset({"top", "center"})
 # global that doesn't post its platform (H2 — e.g. a TikTok channel must not bridge to the IG-wired
 # Postiz global, which would publish to the wrong provider/integration or burn the post). The explicit
 # per-channel `backends` override ALWAYS wins first, so this only narrows the back-compat fallback
-# (postiz serves IG/YouTube, zernio serves TikTok).
+# (postiz served IG/YouTube; zernio serves all three — docs/design/zernio-switchover.md).
 _BACKEND_PLATFORMS = {
     "postiz": frozenset({"instagram", "youtube"}),
-    "zernio": frozenset({"tiktok"}),
+    "zernio": frozenset({"instagram", "tiktok", "youtube"}),
 }
 
 # Per-gate model tier (llm_model_for): M1b splits the moment gate. `moments` (pass 1) chooses the

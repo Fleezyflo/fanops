@@ -270,13 +270,25 @@ def _zernio_media_url(u: str) -> str:
             return rest
     return u
 
+def _youtube_title(cfg: Config, led: Ledger, post) -> str:
+    """A YouTube video's title: its moment's on-screen hook, else the artist name, cut to Zernio's 100 characters."""
+    clip = led.clips.get(post.parent_id)
+    moment = led.moments.get(clip.parent_id) if clip is not None else None
+    hook = ((moment.hook if moment is not None else None) or "").strip()
+    return (hook if len(hook) >= 2 else cfg.artist_name)[:100]
+
+
 def build_zernio_payload(*, account_id: str, platform: str, content: str,
-                         media_urls: list[str], scheduled_time: str | None) -> dict:
+                         media_urls: list[str], scheduled_time: str | None,
+                         title: str | None = None, tags: list[str] | None = None) -> dict:
     # publishNow:true — FanOps owns the schedule (publish_due fired this post because it's due), so we do
     # NOT pass scheduledFor/timezone (kept in the signature for parity / future use). platforms[] targets
     # ONE Zernio account (a FanOps Post is one surface). mediaItems[] is the CURRENT documented media key
     # (OpenAPI v1.0.4), never the legacy `media`; it carries the presign publicUrl from zernio_upload_media.
-    # TikTok surfaces also need platformSpecificData.tiktokSettings (privacy + consent flags).
+    # TikTok surfaces also need platformSpecificData.tiktokSettings (privacy + consent flags). Instagram needs
+    # nothing: one video publishes as a Reel, shared to the feed by default, with its tags inside `content`.
+    # YouTube takes its title, visibility and audience in platformSpecificData (content is the description,
+    # tags first) and its tags in the root `tags` (docs.zernio.com/platforms/youtube/posts, Dec 2026).
     # IDEMPOTENCY: the x-request-id is a HEADER, deliberately not built here — this function returns the
     # BODY, and the id is derived from the record's identity (post.id/created_at/platform/account_id), not
     # from the content. Two posts with byte-identical bodies are different creates; one record retried
@@ -287,12 +299,18 @@ def build_zernio_payload(*, account_id: str, platform: str, content: str,
     # idempotency window cannot span the 600s daemon interval, so it does NOT replace that invariant.
     # See test_needs_reconcile_post_is_never_republished (tests/test_channel_provider.py).
     plat = {"platform": platform, "accountId": account_id}
+    payload: dict = {"content": content, "publishNow": True, "platforms": [plat]}
     if platform == "tiktok":
         plat["platformSpecificData"] = {"tiktokSettings": _tiktok_settings()}
-    payload: dict = {"content": content, "publishNow": True, "platforms": [plat]}
+    elif platform == "youtube":
+        plat["platformSpecificData"] = {"title": (title or "").strip()[:100] or "New clip", "visibility": "public",
+                                        "madeForKids": False}
+        labels = list(dict.fromkeys(t.lstrip("#").strip() for t in (tags or []) if t and t.lstrip("#").strip()))
+        if labels:
+            payload["tags"] = labels
     media = [_zernio_media_url(u) for u in (media_urls or []) if u]
     if not media:
-        raise ValueError("zernio tiktok post has no media — refusing to POST")
+        raise ValueError(f"zernio {platform} post has no media — refusing to POST")
     payload["mediaItems"] = [{"type": "video", "url": u} for u in media]
     return payload
 
@@ -402,12 +420,9 @@ def zernio_upload_media(cfg: Config, path: Path) -> str:
     return public_url
 
 
-def zernio_list_accounts(cfg: Config) -> list[ZernioAccount]:
-    """List the accounts connected to the operator's Zernio workspace (GET /accounts) so the Go-Live tab
-    can map each FanOps channel to a Zernio account _id WITHOUT hand-editing accounts.json. Returns
-    [ZernioAccount(id, name, platform)]. 401 -> typed ZernioAuthError (halt); other non-2xx -> RuntimeError.
-    Response SHAPE is an INTEGRATION CHECKPOINT: accept a bare list OR {"accounts":[...]}, pull _id +
-    platform + a display name per item, SKIP a malformed entry (no usable id / not a dict) rather than raise."""
+def _zernio_account_items(cfg: Config) -> list[dict]:
+    """GET /accounts -> the connected account objects (a bare list or {"accounts":[...]}), dicts only.
+    401 -> typed ZernioAuthError (halt); other non-2xx -> RuntimeError."""
     headers = {"Authorization": f"Bearer {_key(cfg)}"}
     resp = requests.get(f"{_base(cfg)}/accounts", headers=headers, timeout=30)
     if resp.status_code == 401:
@@ -416,18 +431,34 @@ def zernio_list_accounts(cfg: Config) -> list[ZernioAccount]:
         raise RuntimeError(f"Zernio accounts failed ({resp.status_code}): {redact(resp.text, cfg.zernio_api_key)}")
     body = resp.json()
     items = body.get("accounts") if isinstance(body, dict) else body
-    if not isinstance(items, list):
-        return []
+    return [it for it in items if isinstance(it, dict)] if isinstance(items, list) else []
+
+
+def zernio_list_accounts(cfg: Config) -> list[ZernioAccount]:
+    """List the accounts connected to the operator's Zernio workspace (GET /accounts) so the Go-Live tab
+    can map each FanOps channel to a Zernio account _id WITHOUT hand-editing accounts.json. Returns
+    [ZernioAccount(id, name, platform)]: the name is the account's `username` (its handle, which Go-Live matches
+    against accounts.json), else its `displayName` (v1 SocialAccount has no `name`). SKIPS an entry with no
+    usable id rather than raise."""
     out: list[ZernioAccount] = []
-    for it in items:
-        if not isinstance(it, dict):
-            continue
+    for it in _zernio_account_items(cfg):
         aid = it.get("_id") or it.get("id")
         if not (isinstance(aid, str) and aid):
             continue
         platform = it.get("platform") or ""
-        name = it.get("name") or it.get("displayName") or platform or aid
+        name = it.get("username") or it.get("displayName") or it.get("name") or platform or aid
         out.append(ZernioAccount(id=aid, name=str(name), platform=str(platform)))
+    return out
+
+
+def zernio_account_followers(cfg: Config) -> dict[str, int]:
+    """Follower counts by Zernio account id: GET /accounts `followersCount`, which Zernio refreshes daily and sends
+    only with analytics access (docs.zernio.com/products/analytics, Dec 2026). An account without one is absent."""
+    out: dict[str, int] = {}
+    for it in _zernio_account_items(cfg):
+        aid, n = it.get("_id") or it.get("id"), it.get("followersCount")
+        if isinstance(aid, str) and aid and isinstance(n, (int, float)) and not isinstance(n, bool):
+            out[aid] = int(n)
     return out
 
 
@@ -486,11 +517,14 @@ class ZernioPoster:
         if bad is not None:
             return bad                                   # ZERO network calls (I-10) — never fabricate an id
         rid = _request_id(post)
-        from fanops.caption_compose import posted_text_for
+        from fanops.caption_compose import posted_text_for, split_posted_caption
         content = posted_text_for(self.cfg, led, post)
+        youtube = post.platform.value == "youtube"
         payload = build_zernio_payload(account_id=post.account_id, platform=post.platform.value,
                                        content=content,
-                                       media_urls=post.media_urls, scheduled_time=post.scheduled_time)
+                                       media_urls=post.media_urls, scheduled_time=post.scheduled_time,
+                                       title=_youtube_title(self.cfg, led, post) if youtube else None,
+                                       tags=split_posted_caption(content)[1] if youtube else None)
         post.sent_content = content
         headers = dict(self.headers); headers["x-request-id"] = rid
         started = time.monotonic()
@@ -623,6 +657,9 @@ class ZernioPoster:
             if self._create_2xx_body is not None:
                 post.public_url = (safe_public_url(_extract_zernio_permalink(self._create_2xx_body))
                                    or safe_public_url(post.public_url))
+                if post.platform.value in ("instagram", "youtube") and not post.media_id:
+                    from fanops.post.metrics.zernio_read import _zernio_platform_post_id
+                    post.media_id = _zernio_platform_post_id(self._create_2xx_body)   # the platform's own id
             self._create_2xx_body = None
             if isinstance(result, IdempotentReplay):
                 # The ONLY behavioral difference from Created: an audit trail. A replay means a send DID

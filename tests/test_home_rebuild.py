@@ -106,21 +106,27 @@ def test_home_week_calendar_operator_tz_bucket(tmp_path, monkeypatch):
 
 
 def test_refresh_account_stats_throttle(tmp_path, monkeypatch):
+    """Follower counts come from Zernio for every connected channel (one GET /accounts), matched to a handle by
+    its channels' integration ids; a handle Zernio does not hold is left alone. At most once per max_age_s."""
     from fanops.fanops_account_stats import refresh_account_stats_if_due
-    cfg = Config(root=tmp_path); _accounts(cfg)
-    monkeypatch.setenv("META_GRAPH_TOKEN", "tok")
-    monkeypatch.setenv("META_IG_USER_ID", "12345")
+    cfg = Config(root=tmp_path)
+    _accounts(cfg, [{"handle": "a", "platforms": ["instagram"], "status": "active", "integrations": {"instagram": "ig1"}},
+                    {"handle": "b", "platforms": ["youtube"], "status": "active", "integrations": {"youtube": "yt9"}}])
+    monkeypatch.setenv("ZERNIO_API_KEY", "sk_test")
     calls = []
     class _Resp:
         status_code = 200
-        def json(self): return {"followers_count": 100}
-    def _get(url, params=None, timeout=None):
+        def json(self): return {"accounts": [{"_id": "ig1", "platform": "instagram", "followersCount": 100},
+                                             {"_id": "other", "platform": "tiktok", "followersCount": 7}]}
+    def _get(url, **_kw):
         calls.append(url)
         return _Resp()
-    assert refresh_account_stats_if_due(cfg, get=_get)["refreshed"] is True
-    assert len(calls) == 1
-    assert json.loads(cfg.account_stats_path.read_text())["a"]["followers"] == 100
-    assert refresh_account_stats_if_due(cfg, max_age_s=43200, get=_get)["refreshed"] is False
+    monkeypatch.setattr("requests.get", _get)
+    assert refresh_account_stats_if_due(cfg)["refreshed"] is True
+    assert len(calls) == 1 and calls[0].endswith("/accounts")
+    stats = json.loads(cfg.account_stats_path.read_text())
+    assert stats["a"]["followers"] == 100 and "b" not in stats
+    assert refresh_account_stats_if_due(cfg, max_age_s=43200)["refreshed"] is False
     assert len(calls) == 1
 
 

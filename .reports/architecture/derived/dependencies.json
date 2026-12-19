@@ -730,10 +730,11 @@
         "fanops.accounts",
         "fanops.config",
         "fanops.controlio",
-        "fanops.log",
-        "fanops.meta_graph"
+        "fanops.log"
       ],
-      "lazy": [],
+      "lazy": [
+        "fanops.post.zernio"
+      ],
       "optional": [],
       "typing": []
     },
@@ -3148,7 +3149,7 @@
     "fanops.llm_json": 1,
     "fanops.log": 64,
     "fanops.media_probe": 6,
-    "fanops.meta_graph": 2,
+    "fanops.meta_graph": 1,
     "fanops.metrics_schedule": 1,
     "fanops.models": 69,
     "fanops.moment_hook_learning": 1,
@@ -3308,7 +3309,7 @@
     "fanops.doctor": 8,
     "fanops.errors": 0,
     "fanops.escalation": 2,
-    "fanops.fanops_account_stats": 5,
+    "fanops.fanops_account_stats": 4,
     "fanops.fanops_hashtags": 2,
     "fanops.field_shape": 4,
     "fanops.frames": 0,
@@ -3467,7 +3468,7 @@
   "generated_by": "tools/arch",
   "generator_version": "arch/1.0.0",
   "hand_edits": "FORBIDDEN — this file is regenerated. Edit the code, or the DECLARED artifact it derives from, and re-run the regeneration command.",
-  "lazy_downward_count": 341,
+  "lazy_downward_count": 342,
   "lazy_lateral": [
     {
       "from": "fanops.accounts",
@@ -3628,6 +3629,14 @@
       "same_scc": false,
       "to": "fanops.transcribe",
       "to_level": 4
+    },
+    {
+      "from": "fanops.fanops_account_stats",
+      "from_level": 3,
+      "jump": 0,
+      "same_scc": false,
+      "to": "fanops.post.zernio",
+      "to_level": 3
     },
     {
       "from": "fanops.fanops_hashtags",
@@ -4404,14 +4413,6 @@
       "from_level": 4,
       "jump": 2,
       "same_scc": false,
-      "to": "fanops.fanops_account_stats",
-      "to_level": 6
-    },
-    {
-      "from": "fanops.cli_run",
-      "from_level": 4,
-      "jump": 2,
-      "same_scc": false,
       "to": "fanops.ig_safari_shell",
       "to_level": 6
     },
@@ -5042,7 +5043,7 @@
     "fanops.doctor": 4,
     "fanops.errors": 0,
     "fanops.escalation": 3,
-    "fanops.fanops_account_stats": 6,
+    "fanops.fanops_account_stats": 3,
     "fanops.fanops_hashtags": 2,
     "fanops.field_shape": 4,
     "fanops.frames": 0,
@@ -5309,6 +5310,7 @@
       "fanops.canary_baseline",
       "fanops.clip_ffmpeg",
       "fanops.escalation",
+      "fanops.fanops_account_stats",
       "fanops.health",
       "fanops.health_model",
       "fanops.ingest",
@@ -5389,7 +5391,6 @@
       "fanops.timing_bias"
     ],
     "6": [
-      "fanops.fanops_account_stats",
       "fanops.ig_safari_shell",
       "fanops.lever_docs",
       "fanops.p4_dim_bias",
@@ -5440,10 +5441,10 @@
     "G2_largest_scc_size": 30,
     "G2_module_sccs_total": 126,
     "G2_non_trivial_sccs": 8,
-    "compile_edges_G1": 872,
-    "lazy_edges": 532,
-    "lazy_edges_lateral": 62,
-    "lazy_edges_strictly_upward": 129,
+    "compile_edges_G1": 871,
+    "lazy_edges": 533,
+    "lazy_edges_lateral": 63,
+    "lazy_edges_strictly_upward": 128,
     "lazy_edges_to_equal_or_higher_level": 191,
     "modules": 196,
     "optional_edges": 0,

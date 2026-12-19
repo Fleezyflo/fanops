@@ -4,7 +4,7 @@ ignored, never KeyError). pull_metrics binds the metrics reader per-account thro
 (postiz/zernio per-post analytics), stays injectable for tests; rows match
 published/analyzed posts by submission_id."""
 from __future__ import annotations
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Callable, Optional
 from fanops.config import Config
 from fanops.ledger import Ledger
@@ -245,8 +245,10 @@ def pull_imported_insights(led: Ledger, cfg: Config, *, get=None,
     return led
 
 
-def _metrics_client_for(cfg: Config, backend: str, submission_ids: Optional[list[str]]) -> ListPosts:
-    # One backend's metrics fetcher. postiz/zernio read PER-POST analytics (need the published ids).
+def _metrics_client_for(cfg: Config, backend: str, submission_ids: Optional[list[str]], *,
+                        since: Optional[str] = None) -> ListPosts:
+    # One backend's metrics fetcher. postiz reads per post; zernio sweeps its analytics once and matches each row
+    # to these ids (Zernio post ids and platform post ids), from `since` (the oldest post's day).
     # An unknown backend FAILS CLOSED + legibly (mirrors #251-#263): a stale FANOPS_POSTER already
     # degrades to dryrun at cfg (W4), so an unrecognized backend reaching here is a real routing bug,
     # not a silent fallback. Lazy imports keep requests/postiz/zernio off the dryrun/core path.
@@ -255,7 +257,7 @@ def _metrics_client_for(cfg: Config, backend: str, submission_ids: Optional[list
         return PostizMetricsClient(cfg, submission_ids=submission_ids).list_posts
     if backend == "zernio":
         from fanops.post.metrics.zernio_read import ZernioMetricsClient
-        return ZernioMetricsClient(cfg, submission_ids=submission_ids).list_posts
+        return ZernioMetricsClient(cfg, keys=submission_ids, since=since).list_posts
     raise ValueError(f"unknown backend {backend!r}: no metrics client (expected postiz/zernio)")
 
 def _default_list_posts(cfg: Config, *, submission_ids: Optional[list[str]] = None,
@@ -273,12 +275,21 @@ def _default_list_posts(cfg: Config, *, submission_ids: Optional[list[str]] = No
     if err: get_logger(cfg)("backend_route", "accounts", "load_failed_global_fallback", err=err)
     # IG metrics route through Postiz like other backends; retention unavailable via Postiz (accepted tradeoff).
     groups: dict[str, list[str]] = {}
+    oldest: Optional[str] = None
     for p in posts:
         if not p.submission_id: continue
         backend = accounts.effective_provider(p.account, p.platform)   # H1: per-channel provider, NOT the global fallback
         if backend is None: continue                                   # no provider -> don't dryrun-default a live post's metrics
-        groups.setdefault(backend, []).append(p.submission_id)
-    fetchers = [_metrics_client_for(cfg, b, ids) for b, ids in groups.items()]
+        keys = groups.setdefault(backend, [])
+        keys.append(p.submission_id)
+        if backend == "zernio":
+            # Zernio reads a post it did not publish by the platform's own id (an Instagram reel Postiz published).
+            if p.media_id: keys.append(p.media_id)
+            day = (p.published_at or "")[:10]
+            if day and (oldest is None or day < oldest): oldest = day
+    floor = (datetime.now(timezone.utc) - timedelta(days=365)).date().isoformat()   # Zernio's range is <= 366 days
+    since = max(oldest, floor) if oldest else None
+    fetchers = [_metrics_client_for(cfg, b, ids, since=since) for b, ids in groups.items()]
     def fetch(window: str = "30d") -> list[dict]:
         rows: list[dict] = []
         for f in fetchers:
@@ -311,6 +322,7 @@ def pull_metrics(led: Ledger, cfg: Config, *, list_posts: Optional[ListPosts] = 
             log("track", p.id, "skip_unreal_submission_id", sub=p.submission_id)   # CULM-3: fanops_ token -> can't attribute
             continue
         by_sub[p.submission_id] = p
+        if p.media_id: by_sub.setdefault(p.media_id, p)            # a Zernio row may match by the platform's own id
     for row in fetch(window):
         post = by_sub.get(row.get("postSubmissionId"))
         if post is not None:

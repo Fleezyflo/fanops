@@ -284,13 +284,16 @@ def test_default_list_posts_tiktok_still_routes_to_zernio(tmp_path, monkeypatch,
     cfg = Config(root=tmp_path)
     tk = Post(id="tk1", parent_id="c", account="a", account_id="1", platform=Platform.tiktok,
               caption="x", state=PostState.published, submission_id="s_tk", public_url="https://www.instagram.com/p/c/")
-    spy = mocker.patch("requests.get", return_value=_R(200, {"reach": 5}))
+    sweep = {"posts": [{"latePostId": "s_tk", "platforms": [{"platform": "tiktok", "syncStatus": "synced",
+                                                               "analytics": {"reach": 5}}]}],
+             "pagination": {"page": 1, "pages": 1}}
+    spy = mocker.patch("requests.get", return_value=_R(200, sweep))
     rows = list(_default_list_posts(cfg, posts=[tk])("30d"))
     assert len(rows) == 1 and rows[0]["postSubmissionId"] == "s_tk"
     assert rows[0]["metrics"]["reach"] == 5
     url = spy.call_args[0][0]
     assert url.rstrip("/").endswith("/analytics")
-    assert spy.call_args.kwargs.get("params", {}).get("postId") == "s_tk"
+    assert "postId" not in spy.call_args.kwargs.get("params", {})        # one list sweep, never a read per post
     assert "analytics/post/" not in url
     assert "graph.facebook" not in url
 
