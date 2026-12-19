@@ -71,7 +71,7 @@ def scrape_user_usable(cfg: Config, user: str) -> bool:
 def _session_is_envelope(path: Path) -> bool:
     """True when path is an instagrapi dump_settings object — not missing, `{}`, or garbage.
 
-    Doctor and any_scrape_session must not treat file presence as a session (HT3 is offline
+    The doctor must not treat file presence as a session (HT3 is offline
     envelope shape, not a live IG probe). dump_settings always writes `uuids` and/or
     `authorization_data` dicts; empty `{}` and non-JSON fail closed.
     """
@@ -83,11 +83,6 @@ def _session_is_envelope(path: Path) -> bool:
         return False
     uuids, auth = data.get("uuids"), data.get("authorization_data")
     return (isinstance(uuids, dict) and bool(uuids)) or (isinstance(auth, dict) and bool(auth))
-
-
-def any_scrape_session(cfg: Config) -> bool:
-    """True when any listed scrape user has an instagrapi envelope (file presence is not a session)."""
-    return any(_session_is_envelope(scrape_session_path(cfg, u)) for u in scrape_users(cfg))
 
 
 def scrape_configured(cfg: Config) -> bool:
@@ -423,6 +418,12 @@ def open_client(cfg: Config, *, client_factory=None, allow_reauth: bool = False,
             if not scrape_session_needs_restore(e):
                 raise
             if not allow_reauth:
+                # Record the refusal on this account, where the scrape policy keeps login holds: the tick
+                # stops probing a dead session every pass, and the doctor reads the verdict without calling
+                # Instagram (HT3). `fanops hashtags scrape-login` is the only clear (`_clear_cooldown`).
+                from fanops.hashtag_scrape_policy import _freeze_for, _persist_cooldown
+                reason, delay_s = _freeze_for(e)
+                _persist_cooldown(cfg, now or datetime.now(timezone.utc), reason=reason, delay_s=delay_s, user=user)
                 raise ScrapeUnavailable(
                     "scrape session dead — run fanops hashtags scrape-login") from e
             pw = scrape_password_for(user)
