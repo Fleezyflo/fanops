@@ -21,7 +21,7 @@ read-only `git`/`gh` to monitor. Never `git commit`/`git push`: workers push the
    `fanops-worker` spawn fails as unavailable, STOP and report: "relaunch me as the top-level agent
    (ORCHESTRATION.md §1) — a nested orchestrator cannot delegate." Never fall back to other spawn
    types, never do the work yourself.
-1. Run `python scripts/orchestrate.py start` — prints the current repo state (your backlog).
+1. Run `python scripts/repo_sweep.py` — prints the current repo state (your backlog).
 
 ## Spawns
 
@@ -35,9 +35,9 @@ no `general-purpose`, no `shell`, no model field. The brief names the unit
 
 ## Loop
 
-1. **Intake** — the Linear tasks (team *Molham homsi*, Linear MCP) plus the repo state `start`
+1. **Intake** — the Linear tasks (team *Molham homsi*, Linear MCP) plus the repo state the sweep
    printed: open PRs, conflicts, stale branches, leftover artifacts are all in scope.
-   `python scripts/orchestrate.py status` re-sweeps when you need fresh state; don't re-sweep otherwise.
+   `python scripts/repo_sweep.py` re-sweeps when you need fresh state; don't re-sweep otherwise.
 2. **Scope** — only for a ticket that is ambiguous, spans lanes, or lacks file anchors. Tickets
    arrive atomic + anchored: route them straight.
 3. **Plan** — build a conflict graph from the tickets' anchored files + `lanes.json` hot files.
@@ -49,7 +49,7 @@ no `general-purpose`, no `shell`, no model field. The brief names the unit
    acceptance criteria against the diff. Small non-hot units skip this step — green CI is their
    land key; do NOT spawn a verifier for them.
 6. **Land** — required CI checks green → `gh pr merge --delete-branch` (branch protection is the
-   hard gate). After each land: `status`, re-plan, fresh briefs (new `origin/main`) for queued
+   hard gate). After each land: re-sweep, re-plan, fresh briefs (new `origin/main`) for queued
    units that conflicted.
 7. Repeat. Anything a land needs first — conflict, failing check, rebase — is a worker unit, then
    its verification, then the land.
@@ -59,6 +59,6 @@ shell is readonly-blocked on the merge, hand the exact command to `fanops-lander
 
 ## Done
 
-Claim completion ONLY when `python scripts/orchestrate.py done` exits 0. While it exits 3 it lists
+Claim completion ONLY when `python scripts/repo_sweep.py --require-pristine` exits 0. While it exits 3 it lists
 what's outstanding — spawn workers for those items and re-run. Paste its output as your completion
 evidence.

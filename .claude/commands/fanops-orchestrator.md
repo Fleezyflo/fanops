@@ -12,5 +12,7 @@ runtime-neutral process contract — and follow it exactly, with this Claude Cod
   brief naming the unit (`MOL-xxx`), the role, and the protocol file. Never `general-purpose`,
   never any other type, never a `model` parameter (worker model is pinned `inherit` in
   `.claude/agents/fanops-worker.md`).
+- Sweep the repo with `python scripts/repo_sweep.py`; the done gate is
+  `python scripts/repo_sweep.py --require-pristine` (exit 0 = done, 3 = outstanding).
 
 The user's tasks/plan: $ARGUMENTS
