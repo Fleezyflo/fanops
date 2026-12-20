@@ -36,13 +36,13 @@ def test_reconcile_due_routes_zernio_when_global_dryrun(tmp_path, monkeypatch, m
                       public_url="dryrun://tt"))
     led.save()
     # The TikTok url must oEmbed-verify to the ZERNIO-REPORTED tiktok username to rest. The live Zernio status
-    # body carries that username on post.platforms[].accountId (_id == post.account_id "z1"); get_status surfaces
+    # body carries that username on the leg, platforms[].username (accountId == post.account_id "z1"); get_status surfaces
     # it and the oEmbed author ("tt") must equal it. The mock answers the status poll (url + username) + oEmbed.
     url = "https://www.tiktok.com/@tt/video/1"
     def _get(u, **kw):
         if "oembed" in u: return _R(200, {"author_unique_id": "tt", "author_url": "https://www.tiktok.com/@tt"})
-        return _R(200, {"post": {"platforms": [{"platform": "tiktok", "status": "published",
-                                                "platformPostUrl": url, "accountId": {"_id": "z1", "username": "tt"}}]}})
+        return _R(200, {"id": "zsid", "status": "published", "platforms": [{"platform": "tiktok", "status": "published",
+                                                "platformPostUrl": url, "accountId": "z1", "username": "tt"}]})
     mocker.patch("requests.get", side_effect=_get)
     reconcile_due(cfg)
     led2 = Ledger.load(cfg)
@@ -90,8 +90,8 @@ def test_reconcile_inflight_live_dryrun_global_zernio(tmp_path, monkeypatch, moc
     url = "https://www.tiktok.com/@tt/video/9"
     def _get(u, **kw):
         if "oembed" in u: return _R(200, {"author_unique_id": "tt", "author_url": "https://www.tiktok.com/@tt"})
-        return _R(200, {"post": {"platforms": [{"platform": "tiktok", "status": "published",
-                                                "platformPostUrl": url, "accountId": {"_id": "z1", "username": "tt"}}]}})
+        return _R(200, {"id": "zsid", "status": "published", "platforms": [{"platform": "tiktok", "status": "published",
+                                                "platformPostUrl": url, "accountId": "z1", "username": "tt"}]})
     mocker.patch("requests.get", side_effect=_get)
     res = actions_publish.reconcile_inflight(cfg)
     assert res.ok

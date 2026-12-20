@@ -45,9 +45,9 @@ class _R:
 def _wire_vendor(mocker):
     """Vendor HTTP only. Real get_poster / _ensure_media run. leftover dryrun:// is not a permalink."""
     def _post(url, **kw):
-        if "/media/presign" in str(url):
-            return _R(200, {"uploadUrl": "https://signed.example/u", "publicUrl": "https://media.zernio.com/x.mp4"})
-        return _R(201, {"_id": "z_1"})
+        if "/media/uploads" in str(url):                 # the slot, then its /complete
+            return _R(200, {"id": "up_1", "uploadUrl": "https://signed.example/u", "url": "https://media.zernio.com/x.mp4"})
+        return _R(202, {"id": "z_1", "status": "publishing"})
     mocker.patch("requests.post", side_effect=_post)
     mocker.patch("requests.put", return_value=_R(200, {}))
 

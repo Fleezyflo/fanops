@@ -230,7 +230,7 @@
         "swallow": "*** NOT IN BASELINE -> 0 allowed. ***"
       },
       "exists": true,
-      "function_count": 34,
+      "function_count": 35,
       "is_partitioned": false,
       "missing": false,
       "owners": [

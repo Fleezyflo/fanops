@@ -42,7 +42,7 @@ def _seed_queued(cfg, pid="p1", cid="c1", *, sched="2020-01-01T00:00:00Z", sub=N
                               state=MomentState.clipped))
         led.add_clip(Clip(id=cid, parent_id="mom_1", path=str(f), state=ClipState.queued))
         # created_at: required to publish on the Zernio path (report 11 §8.4) — the per-incarnation
-        # discriminator in the x-request-id. It makes the fixture match what production actually mints
+        # discriminator in the Idempotency-Key. It makes the fixture match what production actually mints
         # (every mint site stamps it).
         led.add_post(Post(id=pid, parent_id=cid, account="a", account_id="1", platform=Platform.instagram,
                           caption="c", scheduled_time=sched, state=PostState.queued,
@@ -56,7 +56,7 @@ def _zernio_http(mocker):
     log = {"posts": 0}
     def _post(url, **kw):
         log["posts"] += 1
-        return _R(201, {"_id": "z_1"})
+        return _R(202, {"id": "z_1", "status": "publishing"})
     mocker.patch("requests.post", side_effect=_post)
     return log
 
@@ -94,7 +94,7 @@ def test_zernio_connect_timeout_retries_then_succeeds(tmp_path, monkeypatch, moc
         calls["n"] += 1
         if calls["n"] < _MAX_RETRIES:
             raise _rq.exceptions.ConnectTimeout("timed out")
-        return _R(201, {"_id": "z_ok"})
+        return _R(202, {"id": "z_ok", "status": "publishing"})
     mocker.patch("fanops.post.zernio.requests.post", side_effect=post_side)
     ZernioPoster(cfg).publish(led, "p1")
     assert led.posts["p1"].state is PostState.submitted
@@ -189,9 +189,11 @@ def test_media_cache_zernio_rejects_legacy_composite_and_localhost(tmp_path, mon
                       media_url="img1|https://cdn.example.test/v.mp4"))
     presigns = {"n": 0}
     def _post(url, **kw):
-        if "/media/presign" in str(url):
+        if str(url).endswith("/media/uploads"):
             presigns["n"] += 1
-            return _R(200, {"uploadUrl": "https://signed.example/u", "publicUrl": "https://media.zernio.test/v.mp4"})
+            return _R(200, {"id": "up_1", "uploadUrl": "https://signed.example/u", "url": "https://media.zernio.test/v.mp4"})
+        if str(url).endswith("/media/uploads/up_1/complete"):
+            return _R(200, {"id": "up_1", "url": "https://media.zernio.test/v.mp4", "status": "completed"})
         raise AssertionError(url)
     mocker.patch("fanops.post.zernio.requests.post", side_effect=_post)
     mocker.patch("fanops.post.zernio.requests.put", return_value=_R(200, {}))

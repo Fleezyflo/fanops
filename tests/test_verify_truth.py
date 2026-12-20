@@ -103,7 +103,7 @@ def test_tiktok_fake_token_quarantines(tmp_path):
 def test_tiktok_real_id_but_no_url_quarantines(tmp_path, monkeypatch, mocker):
     # Zernio returns {status:published, publicUrl:None} — claims published, gives NO url. A TikTok post with
     # a real submission_id but no captured url is NOT confirmed (no live-verifiable permalink) -> parked. The
-    # T8 analytics fallback runs (real key set) but the /analytics body carries no url either -> stays parked.
+    # T8 analytics fallback runs (real key set) but the /metrics/posts row carries no url either -> stays parked.
     # requests.get is mocked so the fallback + any verify are network-free and deterministic.
     monkeypatch.setenv("FANOPS_POSTER", "zernio"); monkeypatch.setenv("ZERNIO_API_KEY", "sk_test")
     cfg = Config(root=tmp_path); led = Ledger.load(cfg)
@@ -112,7 +112,8 @@ def test_tiktok_real_id_but_no_url_quarantines(tmp_path, monkeypatch, mocker):
         def __init__(s, c, b): s.status_code = c; s._b = b; s.text = str(b)
         def json(s): return s._b
     mocker.patch("requests.get",
-                 return_value=_OE(200, {"platformAnalytics": [{"platform": "tiktok", "playCount": 9000}]}))  # no url
+                 return_value=_OE(200, {"data": [{"postId": "zreal_1", "platform": "tiktok",
+                                                  "metrics": {"views": 9000}}]}))  # no url
     led = reconcile_posts(led, cfg, get_status=lambda sid: {"status": "published", "publicUrl": None})
     p = led.posts["tt"]
     assert p.state is PostState.needs_reconcile          # no url anywhere -> parked, not rested

@@ -278,7 +278,7 @@ def test_publish_one_parks_post_without_url_in_needs_reconcile(tmp_path, monkeyp
             self.status_code = code; self._b = {} if body is None else body; self.text = text
         def json(self):
             return self._b
-    mocker.patch("requests.post", return_value=_R(201, {"_id": "z_1"}))  # id, no permalink
+    mocker.patch("requests.post", return_value=_R(202, {"id": "z_1", "status": "publishing"}))  # id, no permalink
 
     _publish_one(cfg, "post_g", backend="zernio")
     # The post MUST NOT end in published — it has no permalink

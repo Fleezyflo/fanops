@@ -115,8 +115,9 @@ def test_refresh_account_stats_throttle(tmp_path, monkeypatch):
     calls = []
     class _Resp:
         status_code = 200
-        def json(self): return {"accounts": [{"_id": "ig1", "platform": "instagram", "followersCount": 100},
-                                             {"_id": "other", "platform": "tiktok", "followersCount": 7}]}
+        def json(self): return {"data": [{"id": "ig1", "platform": "instagram", "followersCount": 100},
+                                         {"id": "other", "platform": "tiktok", "followersCount": 7}],
+                                "pagination": {"nextCursor": None, "hasMore": False}}
     def _get(url, **_kw):
         calls.append(url)
         return _Resp()

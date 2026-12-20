@@ -105,7 +105,7 @@ def _wire_zernio(mocker, *, on_post=None):
     def _post(url, **kw):
         if on_post is not None:
             return on_post(url, **kw)
-        return _R(201, {"_id": "z_1"})
+        return _R(202, {"id": "z_1", "status": "publishing"})
     mocker.patch("requests.post", side_effect=_post)
 
 
@@ -176,10 +176,12 @@ def test_variant_render_uploaded_once_across_two_publishes(tmp_path, monkeypatch
         def json(self): return self._b
     uploads = {"n": 0}
     def _post(url, **kw):
-        if "/media/presign" in str(url):
+        if str(url).endswith("/media/uploads"):
             uploads["n"] += 1
-            return _R(200, {"uploadUrl": "https://signed.example/u", "publicUrl": "https://media.zernio.com/m/v.mp4"})
-        return _R(201, {"_id": "z_1"})
+            return _R(200, {"id": "up_1", "uploadUrl": "https://signed.example/u", "url": "https://media.zernio.com/m/v.mp4"})
+        if str(url).endswith("/complete"):
+            return _R(200, {"id": "up_1", "url": "https://media.zernio.com/m/v.mp4", "status": "completed"})
+        return _R(202, {"id": "z_1", "status": "publishing"})
     mocker.patch("requests.post", side_effect=_post)
     mocker.patch("requests.put", return_value=_R(200, {}))
     out = publish_post(cfg, "p1")

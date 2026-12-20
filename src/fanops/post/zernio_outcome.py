@@ -14,22 +14,15 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True, slots=True)
 class Created:
-    """Zernio created a NEW post. post_id is a real backend id."""
-    post_id: str
-
-
-@dataclass(frozen=True, slots=True)
-class IdempotentReplay:
-    """Zernio recognised our x-request-id and returned the ORIGINAL post (HTTP 200 + `existingPost`) — the
-    SAME logical submission as Created. Publication semantics are identical, so it maps to the identical
-    ledger state; it is a distinct type only so the replay is auditable in the log."""
+    """Zernio accepted the post: a new one, or the same key and body answered again with the first post (a v2
+    replay carries no marker, and both are the same logical submission). post_id is a real backend id."""
     post_id: str
 
 
 @dataclass(frozen=True, slots=True)
 class ReconciliationRequired:
     """Disposition UNKNOWN: never success, never terminal. candidate_post_id is an UNPROVEN pointer from a
-    duplicate/ambiguity signal (a 409's details.existingPostId) — EVIDENCE ONLY, never an identity. Zernio
+    duplicate/ambiguity signal (a 409's error.details.existingPostId) — EVIDENCE ONLY, never an identity. Zernio
     is a hosted SCHEDULER, so a 409 proves only that Zernio holds a matching record: not social-platform
     publication, not ownership by THIS FanOps record, not completion (report 11 §3)."""
     reason: str
@@ -46,4 +39,4 @@ class TerminalFailure:
     evidence: str
 
 
-ZernioCreateResult = Created | IdempotentReplay | ReconciliationRequired | TerminalFailure
+ZernioCreateResult = Created | ReconciliationRequired | TerminalFailure

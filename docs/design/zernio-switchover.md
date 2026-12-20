@@ -27,13 +27,13 @@ ids. The self-hosted Postiz (Docker) is retired.
 
 1. **Routing.** `config.py::_BACKEND_PLATFORMS` lists Zernio as serving all three platforms. A channel routes by its
    accounts.json `backends` and `integrations`, set from Studio's Go-Live tab (Discover, then Adopt with confirm).
-2. **Payload** (`post/zernio.py::build_zernio_payload`). Zernio API v1 field names:
-   - **Instagram:** no platform data. One video publishes as a Reel and shares to the feed by default; the three tags
-     are in `content`.
-   - **YouTube:** `platformSpecificData` carries `title`, `visibility: public` and `madeForKids: false`. The root
-     `tags` carries the three tags. `content` is the description, tags first. The title is the moment's hook, else
-     the artist name, cut to 100 characters (`post/zernio.py::_youtube_title`).
-   - **TikTok:** unchanged (`tiktokSettings`).
+2. **Payload** (`post/zernio.py::build_zernio_payload`), in Zernio API v2's `platformOptions` (see "Zernio API v2"):
+   - **Instagram:** no platform options. One video publishes as a Reel and shares to the feed by default; the three
+     tags are in `content`.
+   - **YouTube:** `title`, `visibility: public`, `madeForKids: false` and the three tags (`tags`). `content` is the
+     description, tags first. The title is the moment's hook, else the artist name, cut to 100 characters
+     (`post/zernio.py::_youtube_title`).
+   - **TikTok:** privacy and the consent flags (`post/zernio.py::_tiktok_options`).
 3. **The platform's own post id.** Zernio's `platformPostId` becomes `Post.media_id` for Instagram and YouTube, at
    publish when the create body carries it (`post/run.py::_NET_POST_FIELDS` keeps it through finalize) and at
    reconcile promotion (`reconcile.py::_MEDIA_ID_PLATFORMS`).
@@ -144,13 +144,36 @@ id changes, and the channel still publishes nothing.
 - **Tag-activity measurement** (Instagram scrape, the TikTok challenge read, YouTube search) is not a Zernio
   capability. Zernio's Instagram hashtag search needs Facebook Login, allows 30 tags per 7 days per account, and
   returns no volume.
-- **Zernio API v1 stays the contract.** v2 opened on 2026-12-07. v1's posts, media, analytics and accounts operations
-  are not deprecated, get fixes until 2027-03-07, and keep working after. Moving to v2 is its own unit, due before
-  2027-03-07, because it changes every Zernio request: `Idempotency-Key` is required, `platformOptions` replaces
-  `platformSpecificData`, and publish-now becomes a job.
-- **Idempotency.** Zernio now honours `x-request-id` for 24 hours (it was 5 minutes) and returns a replay in `post`
-  (it was `existingPost`). `post/zernio.py::_parse_create_body` reads that body as `Created`, and the post lands in
-  the same `submitted` state an `IdempotentReplay` would put it in.
+
+## Zernio API v2 (unit `zernio-v2`, 2026-12-20)
+
+Zernio opened v2 on 2026-12-07. v1 gets fixes until 2027-03-07 and keeps working after, with no sunset date. Every
+FanOps call moved to v2 (`config.py::Config.zernio_url` defaults to `https://api.zernio.com/v2`). Sources: the v2
+OpenAPI (2.20261219.172856), the v1→v2 migration guide and the v2 reference pages. The read shapes were also checked
+live with read-only calls on 2026-12-20; the publish shapes follow the spec, and the first live publish confirms them.
+
+| Call | v1 | v2 |
+|---|---|---|
+| Media upload | `POST /media/presign` → PUT | `POST /media/uploads` (with an `Idempotency-Key`) → PUT → `POST /media/uploads/{id}/complete`; `url` replaces `publicUrl` (`post/zernio.py::zernio_upload_media`) |
+| Create | `POST /posts` + `x-request-id`; 201 / 207 / 200 replay | `POST /posts` + `Idempotency-Key`; 202 for a post due now, outcome read later from its legs; no 207 (`post/zernio.py::ZernioPoster`) |
+| Options | `platformSpecificData` (TikTok `tiktokSettings`, snake_case) | `platforms[].platformOptions`, flat camelCase; YouTube tags in `platformOptions.tags` (root `tags` are Zernio labels) |
+| Errors | per-route bodies | one envelope, `error.{code, details, retryable}`; the duplicate's `existingPostId` is under `error.details` |
+| Post status | `GET /posts/{id}` → `{post}` | `GET /posts/{id}` → the Post; a leg's `username` and `error.message` (`post/metrics/zernio_read.py::ZernioStatusClient`) |
+| Post list | page numbers, `dateFrom` dates | cursor (`nextCursor`, `hasMore`), `fromDate`/`toDate` date-times (`post/metrics/zernio_read.py::zernio_list_posts`) |
+| Stats | `GET /analytics` (one row per post) | `GET /metrics/posts?syncStatus=synced` (one row per publication; `postId` replaces `latePostId`) |
+| Accounts | `{accounts:[{_id}]}`, unpaged | `{data:[{id}]}`, cursor-paged (`post/zernio.py::zernio_list_accounts`) |
+| Health | GET the base | the bare v2 base answers 404, so an authenticated `GET /accounts?limit=1` (`health_probes.py::zernio_dep_health`) |
+
+**Idempotency on v2.** The key is unchanged (`post/zernio.py::_request_id`, the same permanent namespace and formula),
+now sent as `Idempotency-Key`, which Zernio keeps 24 h:
+- The same key and body answers the first answer again: the same post id, the same `submitted`.
+- The same key with a different body answers 422 `idempotency_key_reused`. A post may exist under the key, so the post
+  parks `needs_reconcile`; it is never re-sent.
+- A key still in flight answers 409 `idempotency_conflict`. It is retried inside the deadline, like a 429.
+- `duplicate_content` and every other 409 park, as before. A 401 `invalid_credentials` halts the run (a bad key); a
+  401 `reconnect_required` fails only that post, as `auth`.
+- v1 and v2 keys are separate at Zernio. A post claimed on v1 is never re-sent (a `submitting` or `needs_reconcile`
+  post is structurally never re-POSTed), so no post crosses the switch.
 
 ## Verification
 

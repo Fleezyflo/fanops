@@ -16,25 +16,23 @@ _log = logging.getLogger("fanops.health")
 _STAGE_HANG_CEILING_S = 3600
 
 
-def _http_reachable(url: str | None, name: str, *, require_2xx: bool = False) -> DepHealth:
-    """Default is host-alive: the host answered at all. require_2xx: only a 2xx is up."""
-    import requests
-    url = (url or "").rstrip("/")
-    if not url:
-        return DepHealth(name, False, "not configured")
-    try:
-        resp = requests.get(url, timeout=3)
-    except requests.exceptions.RequestException:
-        return DepHealth(name, False, "unreachable")
-    if require_2xx and not 200 <= resp.status_code < 300:
-        return DepHealth(name, False, f"HTTP {resp.status_code}")
-    return DepHealth(name, True, "reachable")
-
-
 def zernio_dep_health(cfg: Config) -> DepHealth:
+    """Zernio is up when an authenticated read answers 2xx. v2 has nothing at its bare base (a GET answers 404
+    `endpoint_not_found`), so the probe is the cheapest read: one account (GET /accounts?limit=1)."""
+    import requests
     if not cfg.backend_has_creds("zernio"):
         return DepHealth("zernio", True, "skipped (not configured)")
-    return _http_reachable(cfg.zernio_url, "zernio", require_2xx=True)
+    base = (cfg.zernio_url or "").rstrip("/")
+    try:
+        resp = requests.get(f"{base}/accounts", params={"limit": 1}, timeout=3,
+                            headers={"Authorization": f"Bearer {cfg.zernio_api_key}"})
+    except requests.exceptions.RequestException:
+        return DepHealth("zernio", False, "unreachable")
+    if resp.status_code == 401:
+        return DepHealth("zernio", False, "HTTP 401 — check ZERNIO_API_KEY")
+    if not 200 <= resp.status_code < 300:
+        return DepHealth("zernio", False, f"HTTP {resp.status_code}")
+    return DepHealth("zernio", True, "reachable")
 
 
 def llm_cli_dep_health(cfg: Config) -> DepHealth:

@@ -67,8 +67,9 @@ def test_discover_route_lists_connected_channels(tmp_path, monkeypatch):
     def _get(url, **_k):
         u = str(url)
         if "accounts" in u:
-            return _R({"accounts": [{"_id": "z_1", "name": "llllllll", "platform": "tiktok"},
-                                    {"_id": "ig_1", "name": "Mark", "platform": "instagram"}]})
+            return _R({"data": [{"id": "z_1", "username": "llllllll", "platform": "tiktok"},
+                                {"id": "ig_1", "username": "Mark", "platform": "instagram"}],
+                       "pagination": {"nextCursor": None, "hasMore": False}})
         raise AssertionError(f"unexpected GET {url}")
     monkeypatch.setattr(golive.zernio.requests, "get", _get)
     r = _client(cfg).post("/golive/discover")

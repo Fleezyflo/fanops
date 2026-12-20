@@ -38,9 +38,9 @@ def _wire(mocker):
 
     def _post(url, **kw):
         sent.append(kw.get("json") or {})
-        return _R(201, {"_id": "z_1"})
+        return _R(202, {"id": "z_1", "status": "publishing"})
 
-    mocker.patch("requests.get", return_value=_R(200, {"accounts": []}))   # the Studio guard's auth probe
+    mocker.patch("requests.get", return_value=_R(200, {"data": [], "pagination": {"nextCursor": None, "hasMore": False}}))  # the Studio guard's auth probe
     mocker.patch("requests.post", side_effect=_post)
     return sent
 
@@ -140,7 +140,7 @@ def test_youtube_puts_the_three_tags_first_and_in_tags(tmp_path, monkeypatch, mo
     assert len(sent) == 1
     body = sent[0]
     assert body["content"] == " ".join(TAGS) + "\n" + SENTENCE
-    assert body["tags"] == [t[1:] for t in TAGS]
+    assert body["platforms"][0]["platformOptions"]["tags"] == [t[1:] for t in TAGS] and "tags" not in body
 
 
 # ---- the hold: in place, visible, released on its own ----

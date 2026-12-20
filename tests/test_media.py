@@ -15,7 +15,7 @@ def test_dryrun_url(tmp_path):
     assert dryrun_media_url(f).startswith("file://") and "v.mp4" in dryrun_media_url(f)
 
 def test_ensure_clip_media_uploads_once(tmp_path, monkeypatch, mocker):
-    # FIX F44: two calls off one clip -> ONE Zernio presign + ONE signed PUT; the URL is cached on the clip
+    # FIX F44: two calls off one clip -> ONE Zernio upload (slot + signed PUT + complete); the URL is cached on the clip
     # and survives Ledger.save/load. Mock only the HTTP edge (requests.post / requests.put), not get_media_uploader.
     monkeypatch.setenv("FANOPS_POSTER", "zernio"); monkeypatch.setenv("ZERNIO_API_KEY", "sk_test")
     cfg = Config(root=tmp_path); led = Ledger.load(cfg)
@@ -25,7 +25,7 @@ def test_ensure_clip_media_uploads_once(tmp_path, monkeypatch, mocker):
     posts, puts = [], []
     def _post(url, **kw):
         posts.append(url)
-        return _R(200, {"uploadUrl": "https://signed.example/u", "publicUrl": public})
+        return _R(200, {"id": "up_1", "uploadUrl": "https://signed.example/u", "url": public})
     def _put(url, **kw):
         puts.append(url); return _R(200, {})
     mocker.patch("requests.post", side_effect=_post)
@@ -34,7 +34,7 @@ def test_ensure_clip_media_uploads_once(tmp_path, monkeypatch, mocker):
     led.save()
     u2 = ensure_clip_media(Ledger.load(cfg), cfg, "clip_1")
     assert u1 == u2 == public
-    assert len(posts) == 1 and posts[0].endswith("/media/presign")
+    assert len(posts) == 2 and posts[0].endswith("/media/uploads") and posts[1].endswith("/media/uploads/up_1/complete")
     assert puts == ["https://signed.example/u"]
     assert Ledger.load(cfg).clips["clip_1"].media_url == u1
 
@@ -79,8 +79,8 @@ def test_ensure_clip_media_does_not_persist_zernio_temp(tmp_path, monkeypatch, m
     cfg, led = _zernio_clip(tmp_path, monkeypatch)
     temp = "https://storage.zernio.com/temp/1752_abc_v.mp4?X-Amz-Algorithm=AWS4-HMAC-SHA256"
     def _zpost(url, **kw):
-        if "/media/presign" in str(url):
-            return _R(200, {"uploadUrl": "https://signed.example/u", "publicUrl": temp})
+        if "/media/uploads" in str(url):                 # the slot, then its /complete
+            return _R(200, {"id": "up_1", "uploadUrl": "https://signed.example/u", "url": temp})
         raise AssertionError(url)
     mocker.patch("requests.post", side_effect=_zpost)
     mocker.patch("requests.put", return_value=_R(200, {}))
@@ -93,8 +93,8 @@ def test_ensure_clip_media_does_not_persist_zernio_signed_url(tmp_path, monkeypa
     cfg, led = _zernio_clip(tmp_path, monkeypatch)
     signed = "https://media.zernio.com/m/1752_abc_v.mp4?X-Amz-Signature=abc"
     def _zpost(url, **kw):
-        if "/media/presign" in str(url):
-            return _R(200, {"uploadUrl": "https://signed.example/u", "publicUrl": signed})
+        if "/media/uploads" in str(url):                 # the slot, then its /complete
+            return _R(200, {"id": "up_1", "uploadUrl": "https://signed.example/u", "url": signed})
         raise AssertionError(url)
     mocker.patch("requests.post", side_effect=_zpost)
     mocker.patch("requests.put", return_value=_R(200, {}))

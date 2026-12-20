@@ -78,14 +78,14 @@ def test_map_analytics_non_container_is_empty():
 
 
 # ---------------------------------------------------------------- ZernioMetricsClient ----
-def _sweep(*rows, page=1, pages=1):
-    """One page of GET /analytics in list mode (Zernio v1 AnalyticsListResponse)."""
-    return {"posts": list(rows), "pagination": {"page": page, "limit": 100, "pages": pages}}
+def _sweep(*rows, cursor=None):
+    """One page of GET /metrics/posts (Zernio API v2 `getPostMetrics`): one row per publication, cursor-paged."""
+    return {"data": list(rows), "pagination": {"nextCursor": cursor, "hasMore": cursor is not None}, "meta": {}}
 
 
-def _row(late=None, platform_id=None, analytics=None, sync="synced", **plat):
-    return {"latePostId": late, "platforms": [{"platform": "tiktok", "platformPostId": platform_id, "syncStatus": sync,
-                                               "analytics": analytics, **plat}]}
+def _row(post_id=None, platform_id=None, metrics=None, sync="synced", platform="tiktok", account="z1"):
+    return {"postId": post_id, "platformPostId": platform_id, "platform": platform, "accountId": account,
+            "syncStatus": sync, "metrics": metrics}
 
 
 def test_metrics_client_sweeps_the_list_once_not_per_post(tmp_path, monkeypatch, mocker):
@@ -93,38 +93,39 @@ def test_metrics_client_sweeps_the_list_once_not_per_post(tmp_path, monkeypatch,
     list once and matches each row to the posts asked for."""
     _zenv(monkeypatch); cfg = Config(root=tmp_path)
     spy = mocker.patch("requests.get", return_value=_R(200, _sweep(
-        _row("zid", analytics={"likes": 3, "saves": 30}), _row("other", analytics={"likes": 9}))))
+        _row("zid", metrics={"likes": 3, "saves": 30}), _row("other", metrics={"likes": 9}))))
     rows = ZernioMetricsClient(cfg, keys=["zid"], since="2026-07-25").list_posts("30d")
-    assert spy.call_count == 1 and spy.call_args[0][0].endswith("/analytics")
-    assert spy.call_args[1]["params"] == {"source": "all", "limit": 100, "page": 1, "fromDate": "2026-07-25"}
+    assert spy.call_count == 1 and spy.call_args[0][0].endswith("/metrics/posts")
+    assert spy.call_args[1]["params"] == {"syncStatus": "synced", "limit": 100, "fromDate": "2026-07-25"}
     assert rows == [{"postSubmissionId": "zid", "metrics": {"likes": 3.0, "saves": 30.0}, "_raw_labels": ["likes", "saves"]}]
 
 
 def test_metrics_client_reads_a_post_zernio_did_not_publish_by_its_platform_id(tmp_path, monkeypatch, mocker):
-    """An Instagram reel published before Zernio has no Zernio post id (latePostId null); its row matches the
-    post's media_id, the platform's own id."""
+    """An Instagram reel published before Zernio has no Zernio post id (postId null); its row matches the
+    post's media_id, the platform's own id. A null metric (v2 sends `impressions: null`) is no reading."""
     _zenv(monkeypatch); cfg = Config(root=tmp_path)
     mocker.patch("requests.get", return_value=_R(200, _sweep(
-        _row(None, "18073328816754628", {"reach": 500, "saves": 9, "impressions": 900}))))
+        _row(None, "18073328816754628", {"reach": 500, "saves": 9, "impressions": None}, platform="instagram"))))
     rows = ZernioMetricsClient(cfg, keys=["cmtj8awio0000p8i8t1np9728", "18073328816754628"]).list_posts()
     assert [(r["postSubmissionId"], r["metrics"]) for r in rows] == [("18073328816754628", {"reach": 500.0, "saves": 9.0})]
 
 
 def test_metrics_client_pages_until_the_last_page(tmp_path, monkeypatch, mocker):
     _zenv(monkeypatch); cfg = Config(root=tmp_path)
-    pages = {1: _sweep(_row("a", analytics={"likes": 1}), pages=3), 2: _sweep(pages=3),     # a short (empty) middle page
-             3: _sweep(_row("b", analytics={"likes": 2}), page=3, pages=3)}
-    spy = mocker.patch("requests.get", side_effect=lambda url, **kw: _R(200, pages[kw["params"]["page"]]))
+    pages = {None: _sweep(_row("a", metrics={"likes": 1}), cursor="c2"), "c2": _sweep(cursor="c3"),  # a short (empty) middle page
+             "c3": _sweep(_row("b", metrics={"likes": 2}))}
+    spy = mocker.patch("requests.get", side_effect=lambda url, **kw: _R(200, pages[kw["params"].get("cursor")]))
     rows = ZernioMetricsClient(cfg, keys=["a", "b"]).list_posts()
     assert spy.call_count == 3 and [r["postSubmissionId"] for r in rows] == ["a", "b"]
+    assert [c[1]["params"].get("cursor") for c in spy.call_args_list] == [None, "c2", "c3"]
 
 
 def test_metrics_client_never_records_an_unsynced_row(tmp_path, monkeypatch, mocker):
-    """A pending or unavailable row reads 0 for every metric (v1): recorded, it would zero the post."""
+    """A pending or unavailable row reads 0 for every metric: recorded, it would zero the post."""
     _zenv(monkeypatch); cfg = Config(root=tmp_path)
     mocker.patch("requests.get", return_value=_R(200, _sweep(
-        _row("zid", analytics={"likes": 0, "views": 0}, sync="pending"),
-        _row("zid2", analytics={"likes": 0}, sync="unavailable"))))
+        _row("zid", metrics={"likes": 0, "views": 0}, sync="pending"),
+        _row("zid2", metrics={"likes": 0}, sync="unavailable"))))
     assert ZernioMetricsClient(cfg, keys=["zid", "zid2"]).list_posts() == []
 
 
@@ -146,7 +147,7 @@ def test_metrics_client_failed_page_keeps_the_rows_already_read(tmp_path, monkey
     # prior snapshot survives (never a metrics={} row that record_metrics would WHOLESALE-zero), read again next pass.
     _zenv(monkeypatch); cfg = Config(root=tmp_path)
     def by_page(url, **kw):
-        return _R(503, "down") if kw["params"]["page"] == 2 else _R(200, _sweep(_row("ok", analytics={"saves": 2}), pages=2))
+        return _R(503, "down") if kw["params"].get("cursor") == "c2" else _R(200, _sweep(_row("ok", metrics={"saves": 2}), cursor="c2"))
     mocker.patch("requests.get", side_effect=by_page)
     rows = ZernioMetricsClient(cfg, keys=["ok", "later"]).list_posts("30d")
     assert rows == [{"postSubmissionId": "ok", "metrics": {"saves": 2.0}, "_raw_labels": ["saves"]}]
@@ -175,7 +176,7 @@ def test_status_failed(tmp_path, monkeypatch, mocker):
 def test_status_failed_reads_platform_error_message(tmp_path, monkeypatch, mocker):
     _zenv(monkeypatch); cfg = Config(root=tmp_path)
     msg = "TikTok direct posting is at capacity right now."
-    body = {"post": {"platforms": [{"status": "failed", "errorMessage": msg}]}}
+    body = {"id": "zid", "status": "failed", "platforms": [{"platform": "tiktok", "status": "failed", "error": {"message": msg}}]}
     mocker.patch("requests.get", return_value=_R(200, body))
     assert ZernioStatusClient(cfg).get_status("zid")["errorMessage"] == msg
 
@@ -193,12 +194,18 @@ def test_status_permalink_from_nested_and_aliases(tmp_path, monkeypatch, mocker)
     assert ZernioStatusClient(cfg).get_status("zid") == {"status": "published", "publicUrl": "https://www.tiktok.com/@x/video/1"}
 
 def test_status_permalink_from_platforms_array(tmp_path, monkeypatch, mocker):
-    # Live Zernio shape (2026-06-30): status + platformPostUrl under post.platforms[0].
+    # Live v2 shape (2026-12-20): GET /posts/{id} answers the Post at the root; status + platformPostUrl per leg.
     _zenv(monkeypatch); cfg = Config(root=tmp_path)
     url = "https://www.tiktok.com/@hrmnyco/video/7656936928327027969"
-    body = {"post": {"platforms": [{"status": "published", "platformPostUrl": url}]}}
+    vid = "7656936928327027969"
+    body = {"id": "zid", "status": "published", "platforms": [{"platform": "tiktok", "status": "published",
+                                                                "platformPostId": vid, "platformPostUrl": url,
+                                                                "accountId": "acc_1", "username": "hrmnyco",
+                                                                "error": None}]}
     mocker.patch("requests.get", return_value=_R(200, body))
-    assert ZernioStatusClient(cfg).get_status("zid") == {"status": "published", "publicUrl": url}
+    assert ZernioStatusClient(cfg).get_status("zid") == {
+        "status": "published", "publicUrl": url, "releaseId": vid, "tiktokUsername": "hrmnyco",
+        "tiktokAccounts": [{"accountId": "acc_1", "username": "hrmnyco", "platformPostId": vid, "publishedAt": None}]}
 
 def test_status_401_raises_autherror(tmp_path, monkeypatch, mocker):
     _zenv(monkeypatch); cfg = Config(root=tmp_path)
@@ -228,23 +235,14 @@ def test_default_get_status_global_zernio_binds_zernio_client(tmp_path, monkeypa
 
 
 
-def test_metrics_client_flat_platform_row(tmp_path, monkeypatch, mocker):
-    # Live TikTok (2026-07): lift keys sat flat on the platform row, no analytics{} wrapper — and TikTok's own
-    # names (diggCount/playCount/shareCount). The platform row wins over the row's platform-agnostic zeros.
+def test_metrics_client_a_null_metric_is_no_reading(tmp_path, monkeypatch, mocker):
+    # Live v2 TikTok rows (2026-12-20) send `reposts` and `impressions` as null. A null is no reading: dropped
+    # before mapping, so a null `reposts` can never stand in for (or zero) the real `shares`.
     _zenv(monkeypatch); cfg = Config(root=tmp_path)
-    row = {"latePostId": "zid", "analytics": {"impressions": 0, "likes": 0, "views": 0},
-           "platforms": [{"platform": "tiktok", "syncStatus": "synced", "diggCount": 100, "playCount": 9000,
-                          "shareCount": 4}]}
+    row = _row("zid", metrics={"likes": 100, "views": 9000, "shares": 4, "reposts": None, "impressions": None})
     mocker.patch("requests.get", return_value=_R(200, _sweep(row)))
     rows = ZernioMetricsClient(cfg, keys=["zid"]).list_posts("30d")
     assert rows[0]["metrics"] == {"likes": 100.0, "views": 9000.0, "shares": 4.0}
-
-
-def test_metrics_client_platform_metrics_key(tmp_path, monkeypatch, mocker):
-    _zenv(monkeypatch); cfg = Config(root=tmp_path)
-    row = {"latePostId": "zid", "platforms": [{"platform": "tiktok", "metrics": {"likes": 5, "views": 100}}]}
-    mocker.patch("requests.get", return_value=_R(200, _sweep(row)))
-    assert ZernioMetricsClient(cfg, keys=["zid"]).list_posts()[0]["metrics"] == {"likes": 5.0, "views": 100.0}
 
 # ---------------------------------------------------------------- per-post (mixed) dispatch ----
 def _mixed_ledger(cfg):
@@ -263,7 +261,7 @@ def test_default_list_posts_mixed_routes_each_post_to_its_backend(tmp_path, monk
     _zenv(monkeypatch)
     cfg = Config(root=tmp_path); led = _mixed_ledger(cfg)
     spy = mocker.patch("requests.get", return_value=_R(200, _sweep(
-        _row("zsid", analytics={"saves": 40}), _row("psid", analytics={"reach": 500, "saves": 9}, platform="instagram"))))
+        _row("zsid", metrics={"saves": 40}), _row("psid", metrics={"reach": 500, "saves": 9}, platform="instagram"))))
     rows = _default_list_posts(cfg, posts=list(led.posts.values()))("30d")
     by_sub = {r["postSubmissionId"]: r["metrics"] for r in rows}
     assert by_sub["zsid"] == {"saves": 40.0}                               # explicit route measured via Zernio
@@ -275,7 +273,7 @@ def test_pull_metrics_mixed_backends_analyzes_both(tmp_path, monkeypatch, mocker
     _zenv(monkeypatch)
     cfg = Config(root=tmp_path); led = _mixed_ledger(cfg)
     mocker.patch("requests.get", return_value=_R(200, _sweep(
-        _row("zsid", analytics={"saves": 50}), _row("psid", analytics={"saves": 20}, platform="instagram"))))
+        _row("zsid", metrics={"saves": 50}), _row("psid", metrics={"saves": 20}, platform="instagram"))))
     led = pull_metrics(led, cfg)
     assert led.posts["tt"].state is PostState.analyzed and led.posts["tt"].metrics["saves"] == 50.0
     assert led.posts["ig"].state is PostState.analyzed and led.posts["ig"].metrics["saves"] == 20.0
@@ -291,9 +289,10 @@ def test_default_get_status_routes_a_zernio_sid_to_the_per_post_poll(tmp_path, m
     tt_url = "https://www.tiktok.com/@tt/video/7"
     def by_url(url, **kw):
         if "oembed" in url: return _R(200, {"author_unique_id": "tt", "author_url": "https://www.tiktok.com/@tt"})
-        if "zernio" in url: return _R(200, {"post": {"platforms": [{"platform": "tiktok", "status": "published",
-                                                                    "platformPostUrl": tt_url,
-                                                                    "accountId": {"_id": "z1", "username": "tt"}}]}})
+        if "zernio" in url: return _R(200, {"id": "zsid", "status": "published",
+                                            "platforms": [{"platform": "tiktok", "status": "published",
+                                                           "platformPostUrl": tt_url, "accountId": "z1",
+                                                           "username": "tt"}]})
         raise AssertionError(f"unexpected GET from the per-post poller: {url}")
     mocker.patch("requests.get", side_effect=by_url)
     led = reconcile_posts(led, cfg)                  # TT via _default_get_status
@@ -307,7 +306,7 @@ def test_default_list_posts_corrupt_accounts_degrades_to_global(tmp_path, monkey
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text("{ this is not json")
     led = Ledger.load(cfg); led.add_post(_published("tt", "zsid"))
-    mocker.patch("requests.get", return_value=_R(200, _sweep(_row("zsid", analytics={"saves": 1}))))
+    mocker.patch("requests.get", return_value=_R(200, _sweep(_row("zsid", metrics={"saves": 1}))))
     rows = _default_list_posts(cfg, posts=list(led.posts.values()))("30d")   # global=zernio -> all routed to zernio
     assert rows == [{"postSubmissionId": "zsid", "metrics": {"saves": 1.0}, "_raw_labels": ["saves"]}]
 
@@ -505,9 +504,11 @@ _NO_AUTHOR = {
     "type": "video", "version": "1.0", "width": "340"}
 
 
-def _analytics_row(account="acc1", vid=_VID, username="backlikeineveeft"):
-    return {"platformAnalytics": [{"platform": "tiktok", "platformPostId": vid,
-                                   "accountId": {"_id": account, "username": username}}]}
+def _analytics_row(account="acc1", vid=_VID):
+    """GET /metrics/posts?postId= (v2): the publication's row. It carries the account and the video, no username."""
+    return {"data": [{"postId": "zreal_1", "platform": "tiktok", "platformPostId": vid, "accountId": account,
+                      "syncStatus": "synced", "metrics": {"views": 10}}],
+            "pagination": {"nextCursor": None, "hasMore": False}}
 
 
 def test_verdict_bad_url_no_username_transport_and_status(tmp_path):
@@ -582,8 +583,7 @@ def test_verdict_analytics_row_proves_when_oembed_has_no_author(tmp_path):
     assert tiktok_permalink_verdict(
         cfg, url, "backlikeineveeft", get=get, account_id="other", analytics_body=_analytics_row()) == "oembed_no_author"
     assert verify_tiktok_permalink(cfg, url, "backlikeineveeft", get=get) is False
-    share = {"platformAnalytics": [{"platform": "tiktok", "shareUrl": url,
-                                    "accountId": {"_id": "acc1", "username": "backlikeineveeft"}}]}
+    share = {"data": [{"platform": "tiktok", "platformPostUrl": url, "accountId": "acc1"}]}
     assert tiktok_permalink_verdict(
         cfg, url, "backlikeineveeft", get=get, account_id="acc1", analytics_body=share) == ""
 
@@ -593,9 +593,9 @@ def test_verdict_status_body_is_not_authorship(tmp_path):
     # does not prove authorship even when accountId and platformPostId match.
     cfg = Config(root=tmp_path)
     url = f"https://www.tiktok.com/@backlikeineveeft/video/{_VID}"
-    status_body = {"post": {"platforms": [{
+    status_body = {"id": "zreal_1", "status": "published", "platforms": [{
         "platform": "tiktok", "status": "published", "platformPostId": _VID, "platformPostUrl": url,
-        "accountId": {"_id": "acc1", "username": "backlikeineveeft"}}]}}
+        "accountId": "acc1", "username": "backlikeineveeft"}]}
     reason = tiktok_permalink_verdict(
         cfg, url, "backlikeineveeft", get=lambda u, **kw: _OE(200, _NO_AUTHOR),
         account_id="acc1", analytics_body=status_body)
@@ -609,7 +609,7 @@ def test_verdict_fetches_analytics_by_submission_id(tmp_path, monkeypatch):
     def get(u, **kw):
         if "oembed" in u:
             return _OE(200, _NO_AUTHOR)
-        assert u.endswith("/analytics") and (kw.get("params") or {}).get("postId") == sid
+        assert u.endswith("/metrics/posts") and (kw.get("params") or {}).get("postId") == sid
         return _OE(200, _analytics_row())
     assert tiktok_permalink_verdict(
         cfg, url, "backlikeineveeft", get=get, account_id="acc1", submission_id=sid) == ""
@@ -736,15 +736,16 @@ def test_reconcile_tiktok_stays_parked_when_oembed_author_mismatch(tmp_path, mon
     assert (p.error_reason or "").startswith(_UNVERIFIED_PREFIX)
 
 
-# ---- CONDITIONAL capture fallback: Zernio /analytics body carries a permalink the status endpoint lacked --
+# ---- CONDITIONAL capture fallback: Zernio /metrics/posts body carries a permalink the status endpoint lacked --
 def test_zernio_permalink_from_analytics_extracts_url(tmp_path, monkeypatch, mocker):
-    # If ZernioStatusClient returns no url, the /analytics?postId= body may still carry one (a field the
-    # metrics mapper drops). zernio_permalink_from_analytics fetches it and extracts the permalink.
+    # If ZernioStatusClient returns no url, the /metrics/posts?postId= row may still carry one (`platformPostUrl`,
+    # a field the metrics mapper drops). zernio_permalink_from_analytics fetches it and extracts the permalink.
     _zenv(monkeypatch); cfg = Config(root=tmp_path)
     url = "https://www.tiktok.com/@mark/video/7656936928327027969"
     def get(u, **kw):
-        assert u.endswith("/analytics") and (kw.get("params") or {}).get("postId") == "zid"
-        return _OE(200, {"platformAnalytics": [{"platform": "tiktok", "shareUrl": url, "playCount": 9000}]})
+        assert u.endswith("/metrics/posts") and (kw.get("params") or {}).get("postId") == "zid"
+        return _OE(200, {"data": [{"postId": "zid", "platform": "tiktok", "platformPostUrl": url,
+                                   "metrics": {"views": 9000}}]})
     assert zernio_permalink_from_analytics(cfg, "zid", get=get) == url
 
 
@@ -752,7 +753,7 @@ def test_zernio_permalink_from_analytics_none_when_absent(tmp_path, monkeypatch)
     # No url-shaped field anywhere in the analytics body -> None (the fallback yields nothing; the post stays
     # parked and surfaced, never silently stuck).
     _zenv(monkeypatch); cfg = Config(root=tmp_path)
-    def get(u, **kw): return _OE(200, {"platformAnalytics": [{"platform": "tiktok", "playCount": 9000}]})
+    def get(u, **kw): return _OE(200, {"data": [{"postId": "zid", "platform": "tiktok", "metrics": {"views": 9000}}]})
     assert zernio_permalink_from_analytics(cfg, "zid", get=get) is None
 
 
@@ -767,36 +768,37 @@ def test_zernio_permalink_from_analytics_fails_soft(tmp_path, monkeypatch):
 
 
 def test_tiktok_analytics_fallback_unparks_after_oembed_verify(tmp_path, monkeypatch, mocker):
-    # CONDITIONAL end-to-end: Zernio status is published but gives NO url; the /analytics body carries BOTH the
-    # permalink AND the reported tiktok username (accountId on the platform row); the url is oEmbed-verified
-    # against that reported username THEN accepted -> the post UN-PARKS to published. One /analytics fetch yields
-    # both. account_id "z1" (from _tt_post) keys the accountId._id match; oEmbed author "mark" == reported "mark".
+    # CONDITIONAL end-to-end: Zernio status is published but gives NO url; the /metrics/posts row carries the
+    # permalink, and the status leg the reported tiktok username (v2 metric rows carry none); the url is
+    # oEmbed-verified against that reported username THEN accepted -> the post UN-PARKS to published. account_id
+    # "z1" (from _tt_post) keys the tiktokAccounts match; oEmbed author "mark" == reported "mark".
     _zenv(monkeypatch); cfg = Config(root=tmp_path); led = Ledger.load(cfg)
     _tt_post(led, "tt", "zreal_1", account="mark")
     url = "https://www.tiktok.com/@mark/video/7656936928327027969"
     def by_url(u, **kw):
-        if u.endswith("/analytics"):
-            return _OE(200, {"platformAnalytics": [{"platform": "tiktok", "shareUrl": url,
-                                                    "accountId": {"_id": "z1", "username": "mark"}}]})   # url + username
+        if u.endswith("/metrics/posts"):
+            return _OE(200, {"data": [{"postId": "zreal_1", "platform": "tiktok", "platformPostUrl": url,
+                                       "accountId": "z1"}]})                                     # the url
         if "oembed" in u:
             return _OE(200, {"author_unique_id": "mark", "author_url": "https://www.tiktok.com/@mark"})
         raise AssertionError(f"unexpected GET {u}")
     mocker.patch("requests.get", side_effect=by_url)
     # status endpoint (the get_status seam) reports published-with-no-url — the R1 park would fire, but the
     # analytics fallback back-fills a verified url + username so the post reaches a REAL terminal state.
-    led = reconcile_posts(led, cfg, get_status=lambda sid: {"status": "published", "publicUrl": None})
+    led = reconcile_posts(led, cfg, get_status=lambda sid: {"status": "published", "publicUrl": None,
+                                                            "tiktokAccounts": [{"accountId": "z1", "username": "mark"}]})
     p = led.posts["tt"]
     assert p.state is PostState.published and p.public_url == url   # analytics-backfilled + oEmbed-verified -> rests
 
 
 def test_tiktok_analytics_fallback_still_parks_when_unverifiable(tmp_path, monkeypatch, mocker):
-    # If neither the status endpoint nor the /analytics body yields a verifiable url, the post STAYS parked
+    # If neither the status endpoint nor the /metrics/posts body yields a verifiable url, the post STAYS parked
     # (needs_reconcile) AND carries a clear surfaced reason — never silently stuck forever.
     _zenv(monkeypatch); cfg = Config(root=tmp_path); led = Ledger.load(cfg)
     _tt_post(led, "tt", "zreal_1", account="mark")
     def by_url(u, **kw):
-        if u.endswith("/analytics"):
-            return _OE(200, {"platformAnalytics": [{"platform": "tiktok", "playCount": 9000}]})   # no url
+        if u.endswith("/metrics/posts"):
+            return _OE(200, {"data": [{"postId": "zreal_1", "platform": "tiktok", "metrics": {"views": 9000}}]})  # no url
         raise AssertionError(f"unexpected GET {u}")                # oEmbed never reached (no url to verify)
     mocker.patch("requests.get", side_effect=by_url)
     led = reconcile_posts(led, cfg, get_status=lambda sid: {"status": "published", "publicUrl": None})
@@ -848,18 +850,18 @@ def test_tiktok_url_confirmed_proven_iff_verdict_empty(tmp_path, monkeypatch):
     assert calls and all("oembed" in u for u in calls) and "oembed_no_author" not in _park_reasons(cfg)
 
     calls.clear()
-    status_body = {"post": {"platforms": [{
+    status_body = {"id": "zreal_1", "status": "published", "platforms": [{
         "platform": "tiktok", "status": "published", "platformPostId": _VID, "platformPostUrl": url,
-        "accountId": {"_id": "z1", "username": "backlikeineveeft"}}]}}
+        "accountId": "z1", "username": "backlikeineveeft"}]}
 
     def no_author_get(u, **kw):
         calls.append(u)
         if "oembed" in u:
             return _OE(200, _NO_AUTHOR)
-        assert u.endswith("/analytics") and (kw.get("params") or {}).get("postId") == "zreal_1"
+        assert u.endswith("/metrics/posts") and (kw.get("params") or {}).get("postId") == "zreal_1"
         return _OE(200, status_body)                             # status shape is not an analytics proof
     assert _tiktok_url_confirmed(cfg, post, url, "zreal_1", "backlikeineveeft", get=no_author_get) is False
-    assert any(u.endswith("/analytics") for u in calls)
+    assert any(u.endswith("/metrics/posts") for u in calls)
     assert "oembed_no_author" in _park_reasons(cfg)
 
     calls.clear()
@@ -868,15 +870,15 @@ def test_tiktok_url_confirmed_proven_iff_verdict_empty(tmp_path, monkeypatch):
         calls.append(u)
         if "oembed" in u:
             return _OE(200, _NO_AUTHOR)
-        assert u.endswith("/analytics") and (kw.get("params") or {}).get("postId") == "zreal_1"
-        return _OE(200, _analytics_row(account="z1", username="backlikeineveeft"))
+        assert u.endswith("/metrics/posts") and (kw.get("params") or {}).get("postId") == "zreal_1"
+        return _OE(200, _analytics_row(account="z1"))
     assert _tiktok_url_confirmed(cfg, post, url, "zreal_1", "backlikeineveeft", get=proven_get) is True
-    assert any(u.endswith("/analytics") for u in calls)
+    assert any(u.endswith("/metrics/posts") for u in calls)
 
 
 def test_reconcile_parks_missing_author_and_rests_when_analytics_proves(tmp_path, monkeypatch, mocker):
     # Inline reconcile_posts: tiktokAccounts supplies the username. No oEmbed author parks with the
-    # reason logged. The same shape rests published only when GET /analytics?postId= proves the video.
+    # reason logged. The same shape rests published only when GET /metrics/posts?postId= proves the video.
     _zenv(monkeypatch); cfg = Config(root=tmp_path); led = Ledger.load(cfg)
     _tt_post(led, "tt", "zreal_1", account="mark")
     url = f"https://www.tiktok.com/@backlikeineveeft/video/{_VID}"
@@ -889,13 +891,13 @@ def test_reconcile_parks_missing_author_and_rests_when_analytics_proves(tmp_path
         calls.append(u)
         if "oembed" in u:
             return _OE(200, _NO_AUTHOR)
-        return _OE(200, {"post": {"platforms": [{"platform": "tiktok", "platformPostId": _VID}]}})
+        return _OE(200, {"id": "zreal_1", "platforms": [{"platform": "tiktok", "platformPostId": _VID}]})  # status-shaped
     mocker.patch("requests.get", side_effect=parked_get)
     led = reconcile_posts(led, cfg, get_status=lambda sid: status)
     p = led.posts["tt"]
     assert p.state is PostState.needs_reconcile
     assert "oembed_no_author" in _park_reasons(cfg)
-    assert any(str(u).endswith("/analytics") for u in calls)
+    assert any(str(u).endswith("/metrics/posts") for u in calls)
 
     calls.clear()
     led2 = Ledger.load(cfg)
@@ -906,9 +908,9 @@ def test_reconcile_parks_missing_author_and_rests_when_analytics_proves(tmp_path
         if "oembed" in u:
             return _OE(200, _NO_AUTHOR)
         assert (kw.get("params") or {}).get("postId") == "zreal_1"
-        return _OE(200, _analytics_row(account="z1", username="backlikeineveeft"))
+        return _OE(200, _analytics_row(account="z1"))
     mocker.patch("requests.get", side_effect=proven_get)
     led2 = reconcile_posts(led2, cfg, get_status=lambda sid: status)
     assert led2.posts["tt"].state is PostState.published
     assert led2.posts["tt"].public_url == url
-    assert any(str(u).endswith("/analytics") for u in calls)
+    assert any(str(u).endswith("/metrics/posts") for u in calls)

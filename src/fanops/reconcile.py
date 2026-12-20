@@ -305,7 +305,7 @@ _VENDOR_LOOKUP_PAGE_SIZE = 50
 
 
 def _vendor_lookup_date_window(post) -> tuple[Optional[str], Optional[str]]:
-    """scheduled_time ± 1 day, else created_at ± 1 day — ISO dates for Zernio dateFrom/dateTo."""
+    """scheduled_time ± 1 day, else created_at ± 1 day — ISO dates for Zernio's list fromDate/toDate."""
     raw = (post.scheduled_time or "").strip() or (getattr(post, "created_at", None) or "").strip()
     if not raw:
         return None, None
@@ -357,10 +357,11 @@ def _vendor_lookup_candidate_ids(cfg: Config, led: Ledger, post, *, url_hint: Op
     ids: set[str] = set()
     url = safe_public_url(url_hint) or safe_public_url(post.public_url)
     if url:
-        for page in range(1, _VENDOR_LOOKUP_MAX_PAGES + 1):
+        cursor = None
+        for _page in range(_VENDOR_LOOKUP_MAX_PAGES):
             try:
                 rows, pag = zernio_list_posts(cfg, account_id=account_id, date_from=date_from,
-                                              date_to=date_to, status="published", page=page,
+                                              date_to=date_to, status="published", cursor=cursor,
                                               limit=_VENDOR_LOOKUP_PAGE_SIZE)
             except Exception as exc:
                 get_logger(cfg)("reconcile", post.id, "vendor_lookup_list_error", err=str(exc)[:120])
@@ -372,17 +373,18 @@ def _vendor_lookup_candidate_ids(cfg: Config, led: Ledger, post, *, url_hint: Op
                         ids.add(rid)
             if len(ids) > 1:
                 return ids
-            total_pages = int(pag.get("totalPages") or pag.get("total_pages") or 1)
-            if page >= total_pages or page >= _VENDOR_LOOKUP_MAX_PAGES:
+            cursor = pag.get("nextCursor") if pag.get("hasMore") else None
+            if not cursor:
                 break
     posted = (caption_shown(cfg, led, post) or "").strip()
     search = posted[:80].strip()
     if search:
-        for page in range(1, _VENDOR_LOOKUP_MAX_PAGES + 1):
+        cursor = None
+        for _page in range(_VENDOR_LOOKUP_MAX_PAGES):
             try:
                 rows, pag = zernio_list_posts(cfg, account_id=account_id, search=search,
                                               date_from=date_from, date_to=date_to,
-                                              status="published", page=page,
+                                              status="published", cursor=cursor,
                                               limit=_VENDOR_LOOKUP_PAGE_SIZE)
             except Exception as exc:
                 get_logger(cfg)("reconcile", post.id, "vendor_lookup_list_error", err=str(exc)[:120])
@@ -393,8 +395,8 @@ def _vendor_lookup_candidate_ids(cfg: Config, led: Ledger, post, *, url_hint: Op
                     ids.add(rid)
             if len(ids) > 1:
                 return ids
-            total_pages = int(pag.get("totalPages") or pag.get("total_pages") or 1)
-            if page >= total_pages or page >= _VENDOR_LOOKUP_MAX_PAGES:
+            cursor = pag.get("nextCursor") if pag.get("hasMore") else None
+            if not cursor:
                 break
     return ids
 
