@@ -602,13 +602,13 @@ def test_partial_progress_then_login_required_still_arms_a_cooldown(tmp_path, mo
 
 
 
-def test_layer_a_fetch_does_not_call_graph_hashtag_apis():
-    """Layer A `_fetch` stays on instagrapi scrape — never ig_hashtag_search / Graph top_media."""
+def test_graph_measures_the_remeasure_only_and_safari_keeps_the_rest():
+    """Meta Graph Hashtag Search is the remeasure's first source, never the Layer A harvest; the Safari scrape
+    path stays for what Graph does not reach."""
     import inspect
     from fanops import hashtag_refresh as hashtag_refresh_mod
     src = inspect.getsource(hashtag_refresh_mod._refresh_pass)
-    assert "ig_hashtag_search" not in src
-    assert "meta_graph" not in src
+    assert "graph = not harvest and _graph_ready(cfg)" in src
     assert "resolve_hashtag_scrape" in src
     assert "measure_and_harvest_scrape" in src
 
