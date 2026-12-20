@@ -93,7 +93,7 @@ def _advance_lock_client(cfg, current, spare, already):
 
 
 def _charge_lock_tag(cfg, cli, already) -> None:
-    """Count this tag against try_cap. Wire spend is charged per live XHR in IgWebSession._json."""
+    """Count this tag against try_cap. Wire spend is charged per keyword search in `safari_keyword`."""
     key = _lock_identity(cli) or ""
     already[key] = already.get(key, 0) + 1
 

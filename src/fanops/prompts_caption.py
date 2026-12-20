@@ -33,9 +33,9 @@ def caption_prompt(payload: dict) -> str:
         if transferred else ""
     )
     # HV1-PR3: each surface's `hashtag_store` is the source lock menu (same list every surface
-    # of that source), ordered by play_rank_key. Absent/empty menu -> honest empty list.
+    # of that source), ordered by like_rank_key. Absent/empty menu -> honest empty list.
     # When hashtag_metrics is present, annotate each menu tag with the lock-row numbers that
-    # ordered it. The choose-key is play_count; the tie is current_top_reel_play_max_7d.
+    # ordered it. The choose-key is current_top_reel_like_max_7d; the tie is like_count.
     metrics = payload.get("hashtag_metrics") if isinstance(payload.get("hashtag_metrics"), dict) else {}
 
     def _menu_entry(tag: str) -> str | dict:
@@ -65,14 +65,14 @@ def caption_prompt(payload: dict) -> str:
     pick_rule = (
         "Pick at most 4 measured tags a stranger would search to find this window, "
         "from that surface's `hashtag_store` only. "
-        "The choose-key is `play_count` (higher first). "
-        "The tie is `current_top_reel_play_max_7d` (higher first), the same order as play_rank_key. "
+        "The choose-key is `current_top_reel_like_max_7d` (higher first). "
+        "The tie is `like_count` (higher first), the same order as like_rank_key. "
         "Menu position is not a reason. "
         f"{pick_body} Do NOT invent tags outside the menu. "
         "Windows that differ do not return one shared tag tuple when the lock has other "
-        "positive-play tags that fit one window. "
-        "`play_count` then `current_top_reel_play_max_7d` ranks the tags that fit this window, "
-        "the same order as `play_rank_key`. It does not assign the highest `play_count` tags "
+        "positive-like tags that fit one window. "
+        "`current_top_reel_like_max_7d` then `like_count` ranks the tags that fit this window, "
+        "the same order as `like_rank_key`. It does not assign the highest `current_top_reel_like_max_7d` tags "
         "to every window. "
     )
     if has_frames:
@@ -92,11 +92,11 @@ def caption_prompt(payload: dict) -> str:
         f"WHY IT WAS PICKED: {_inline(payload.get('reason', ''))}\n"
     )
     metrics_block = (
-        "  - The choose-key is `play_count` (higher first). "
-        "The tie is `current_top_reel_play_max_7d` (higher first), the same order as play_rank_key. "
+        "  - The choose-key is `current_top_reel_like_max_7d` (higher first). "
+        "The tie is `like_count` (higher first), the same order as like_rank_key. "
         "Menu position is not a reason. "
-        "`play_count` then `current_top_reel_play_max_7d` ranks the tags that fit this window, "
-        "the same order as `play_rank_key`. It does not assign the highest `play_count` tags "
+        "`current_top_reel_like_max_7d` then `like_count` ranks the tags that fit this window, "
+        "the same order as `like_rank_key`. It does not assign the highest `current_top_reel_like_max_7d` tags "
         "to every window. "
         "`media_count` is how many posts carry the tag — a post count on the row. "
         "These are different units — do not add or average them. "

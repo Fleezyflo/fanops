@@ -8,7 +8,7 @@ import re
 from typing import NamedTuple
 from fanops.caption_ingest import is_tags_only_caption
 from fanops.config import Config
-from fanops.hashtags import (RECORD_NUM_FIELDS, artist_tag_norms, play_rank_key, ship_from_lock,
+from fanops.hashtags import (RECORD_NUM_FIELDS, artist_tag_norms, like_rank_key, ship_from_lock,
                              _dedupe_norm, _num, CAPTION_TAG_RE)
 from fanops.ledger import Ledger
 from fanops.models import ClipState, PostState, _LIVE_POST_STATES, on_screen_hook
@@ -49,10 +49,10 @@ def _source_lock_measurements(cfg: Config, src) -> dict:
 
 
 def _source_lock_tags(cfg: Config, src) -> list[str]:
-    """Caption menu: lock names minus artist norms, ordered by `play_rank_key`.
+    """Caption menu: lock names minus artist norms, ordered by `like_rank_key`.
 
     Reads the sidecar row from `_source_lock_record`. A missing measurement
-    record is the zero key `play_rank_key` already returns. Missing sidecar /
+    record is the zero key `like_rank_key` already returns. Missing sidecar /
     empty lock → []. Never the 80-pile.
     """
     rec = _source_lock_record(cfg, src)
@@ -64,7 +64,7 @@ def _source_lock_tags(cfg: Config, src) -> list[str]:
     meas = rec.get("measurements") if isinstance(rec.get("measurements"), dict) else {}
     banned = artist_tag_norms(getattr(cfg, "artist_name", None))
     names = [t for t in _dedupe_norm(t for t in raw if isinstance(t, str)) if t not in banned]
-    names.sort(key=lambda t: play_rank_key(t, meas.get(t)))
+    names.sort(key=lambda t: like_rank_key(t, meas.get(t)))
     return names
 
 

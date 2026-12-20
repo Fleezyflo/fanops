@@ -733,9 +733,9 @@ def _locked_row(tags: list[str]) -> dict:
 
 
 def _play_line(tags) -> str:
-    """Unmeasured lock row: play_rank_key is the zero key, so the line is tag order."""
-    from fanops.hashtags import play_rank_key
-    return " ".join(sorted(tags, key=lambda t: play_rank_key(t, None)))
+    """Unmeasured lock row: like_rank_key is the zero key, so the line is tag order."""
+    from fanops.hashtags import like_rank_key
+    return " ".join(sorted(tags, key=lambda t: like_rank_key(t, None)))
 
 
 def test_posted_text_stale_tag_line_uses_clip_meta(tmp_path):

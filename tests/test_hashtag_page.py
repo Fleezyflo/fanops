@@ -13,7 +13,7 @@ from fanops import personas as core
 from fanops import persona_directives
 from fanops import persona_store
 from fanops import hashtags as hashtags_mod
-from fanops.hashtags import METRIC_FIELD, SIZE_FIELD, TREND_FIELD
+from fanops.hashtags import LOCK_FIELD, METRIC_FIELD, SIZE_FIELD, TREND_FIELD
 from fanops.studio import views_hashtags
 
 
@@ -89,14 +89,15 @@ def test_absent_cache_is_empty_not_a_frozen_floor(tmp_path):
     assert status.state == "empty" and status.tags == []
 
 
-def test_ok_cache_ranks_chips_by_play(tmp_path):
+def test_ok_cache_ranks_chips_by_reel_likes(tmp_path):
     cfg = Config(root=tmp_path)
     at = "2026-07-20T00:00:00+00:00"
-    # media_count DESC would be #folder then #hot; play_rank_key must put #hot first.
+    # media_count DESC would be #folder then #hot, and so would plays; like_rank_key must put #hot first.
     cfg.hashtags_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.hashtags_path.write_text(json.dumps({
-        "#folder": {"graph_id": "id-folder", SIZE_FIELD: 900.0, METRIC_FIELD: 10.0, "measured_at": at},
-        "#hot": {"graph_id": "id-hot", SIZE_FIELD: 10.0, METRIC_FIELD: 900.0, "measured_at": at},
+        "#folder": {"graph_id": "id-folder", SIZE_FIELD: 900.0, METRIC_FIELD: 900.0, LOCK_FIELD: 10.0,
+                    "measured_at": at},
+        "#hot": {"graph_id": "id-hot", SIZE_FIELD: 10.0, METRIC_FIELD: 10.0, LOCK_FIELD: 900.0, "measured_at": at},
     }))
     status = views_hashtags._store_status(cfg)
     assert status.state == "ok"

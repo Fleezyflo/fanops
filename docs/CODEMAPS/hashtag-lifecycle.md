@@ -21,16 +21,17 @@ mega slot, no store ∪ corpus, no 80-pile, no `vet_hashtags` on the posted line
 The source lock below is the Instagram measurement shortlist (and the caption
 prompt's `hashtag_store`); it is not the posted line.
 
-Lock membership is positive `play_count`, order is `play_rank_key`, cap 12
+Lock membership is a positive `current_top_reel_like_max_7d` (the 7-day top Reel
+like max, the number Instagram's posted line ranks by), order is `like_rank_key`, cap 12
 (`hashtags.lock_from_pile`). The caption menu is that lock minus the artist-name
-tag (`artist_tag_norms`), still in `play_rank_key` order. The choose-key is
-`play_count`; the tie is `current_top_reel_play_max_7d`. `play_count` then
-`current_top_reel_play_max_7d` ranks the tags that fit this window, the same order
-as `play_rank_key`. It does not assign the highest `play_count` tags to every window.
+tag (`artist_tag_norms`), still in `like_rank_key` order. The choose-key is
+`current_top_reel_like_max_7d`; the tie is `like_count`. `current_top_reel_like_max_7d`
+then `like_count` ranks the tags that fit this window, the same order as `like_rank_key`.
+It does not assign the highest `current_top_reel_like_max_7d` tags to every window.
 `media_count` is a post
 count on the row. `lock_from_shortlist` does not stamp the stored lock.
 
-Studio `/hashtags` shows source locks (full cap-12 list) and a play-ranked
+Studio `/hashtags` shows source locks (full cap-12 list) and a like-ranked
 measurement cache. It does not show persona corpora as a caption menu.
 `fanops hashtags discover` reports source locks.
 
@@ -46,13 +47,13 @@ nomination per tick, newest source first. A nomination that fails for the video'
 own reason stamps `catalog_failed_at` on its row, and the walk names other sources
 until `source_tags_sidecar.retry_due`; a rate-limited one stamps nothing. Neither
 ends the walk: it used no seat. Safari
-scrape (`ig_web_scrape`) admits those names
+scrape (`ig_web_scrape`: Instagram's keyword search, `ig_safari_shell.safari_keyword`) admits those names
 (`researched_at` + `lock`). Graph may cache/confirm a `graph_metric`; Graph
 never vetoes membership, never reorders the lock, and never withholds
 `researched_at`. Empty `lock: []` means scrape finished with zero admits.
 
 Caption surfaces read that lock, minus the artist-name tag and ordered by
-`play_rank_key`, as `hashtag_store` (same list every surface of that source).
+`like_rank_key`, as `hashtag_store` (same list every surface of that source).
 The numbers on the row are that lock row's measurements. Never the persona
 store ∪ corpus.
 
@@ -91,6 +92,12 @@ store ∪ corpus.
 - Lock produce and remesure share the Safari plane: `ig_web_scrape.open_web_session` seats each account's own
   logged-in Safari profile (`ig_hashtag_scrape.ensure_scrape_safari` reopens a closed profile window from
   Safari's File menu; a tab already on instagram.com is never reloaded).
+- The Safari measure is Instagram's keyword search (`ig_safari_shell.safari_keyword`): Instagram retired every
+  REST tag endpoint (404 HTML). One search per tag per session; at least one item resolves the tag, none is
+  unresolved (not an error). The 7-day top Reel like max is the highest `like_count` of a `clips` item dated
+  inside 7 days, hidden likes skipped — the same field and rule as Graph. It serves no play count, no tag id and
+  no volume: a new record's `graph_id` is the tag's own name, which `_graph_slice` never sends to Graph. A
+  `for (;;);` error body, a missing result and no answer within ~10 s ride the throttle ladder.
 
 Manual `fanops hashtags refresh` is the same sidecar remesure
 (`hashtag_refresh.cmd_hashtags_refresh` → `_remesure_sidecar`). Operator session
@@ -168,10 +175,10 @@ Public imports stay on `fanops_hashtags` (thin facade); implementation:
 | Module | Responsibility |
 |---|---|
 | `hashtag_scrape_policy.py` | Cooldown ladder (30m→6h), UTC day budget (~40 req/day/account), auth-death freeze, `scrape_user_blocked`, peer LRU (`_healthy_scrape_users`) |
-| `ig_safari_shell.py` | In-tab Safari XHR (`safari_xhr` / `safari_fetch`), `pace_since_last`, per-tick slot (`mark_safari_tick_slot`), platform stop exceptions, `safari_logged_in` |
+| `ig_safari_shell.py` | Instagram keyword search (`safari_keyword`: a recorder hook on Instagram's own `PolarisKeywordSearchExplorePageRelayQuery`, `pushState` + `popstate` to `/explore/search/keyword/?q=#tag`, answer polled ~10 s; no doc_id, token or header built), in-tab XHR (`safari_xhr` / `safari_fetch`, caption edit only), one gate (`_gate`), `pace_since_last`, per-tick slot (`mark_safari_tick_slot`), platform stop exceptions, `safari_logged_in` |
 | `hashtag_refresh.py` | `refresh_store` / `refresh_store_if_due`, `_remesure_sidecar`, `_refresh_pass`, `cmd_hashtags_refresh`, `cmd_hashtags_scrape_login`, pass lease + sidecar quota |
 | `fanops_hashtags.py` | Re-exports above + `cmd_hashtags_discover` only |
-| `ig_web_scrape.py` | `IgWebSession`, `open_web_session` — lock scrape + remesure API duck-type |
+| `ig_web_scrape.py` | `IgWebSession`, `open_web_session` — lock scrape + remesure API duck-type over one keyword search per tag (resolved = at least one item; no tag id, no volume) |
 | `ig_hashtag_scrape.py` | AppleScript Safari profile window/tab seat (`ensure_scrape_safari`), measure/harvest readers |
 
 ## Files
@@ -213,5 +220,5 @@ Public imports stay on `fanops_hashtags` (thin facade); implementation:
 `test_tag_line.py` (the posted line, holds, relevance, renominate),
 `test_caption.py` (compose + caption-time `ship_from_lock`), `test_hashtags.py` (helpers + legacy
 `vet_hashtags`), `test_skill_drift.py` (skill honesty),
-`test_fanops_hashtags.py` (tick remesure), `test_ig_web_scrape.py` (Safari XHR),
+`test_fanops_hashtags.py` (tick remesure), `test_ig_web_scrape.py` (Safari keyword search + XHR),
 `test_hashtag_attribution_severance.py` (severance invariant).

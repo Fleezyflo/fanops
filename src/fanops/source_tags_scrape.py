@@ -8,8 +8,8 @@ admits. Caption waits on researched_at.
 
 `shortlist_source_tags` names candidates from THIS video's title and transcript
 (people, event, topic, genre). The artist-name tag never enters the pile. Search
-verifies the exact name (no siblings on the pile). Lock is positive play_count
-admits in `play_rank_key` order, cap 12. A researched row without `catalog_at`
+verifies the exact name (no siblings on the pile). Lock is positive 7-day Reel like max
+admits in `like_rank_key` order, cap 12. A researched row without `catalog_at`
 predates that pass and is researched again. Optional
 `hydrate_locks_from_known` may write `hydrated_at` + lock from already-used
 tags (zero network) but must never write `researched_at` or open the caption

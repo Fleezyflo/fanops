@@ -15,8 +15,8 @@ _LOCK_N = 12
 _SEARCH_QUOTA = 30
 _SEARCH_WINDOW_DAYS = 7
 RETRY_AFTER = timedelta(hours=12)    # a source whose naming or judging call failed waits this long (`retry_due`)
-_METER_KEYS = ("play_count", "like_count", "media_count",
-               "current_top_reel_play_max_7d", "top_reel_sample_n", "graph_metric")
+_METER_KEYS = ("play_count", "like_count", "media_count", "current_top_reel_play_max_7d",
+               "top_reel_sample_n", "current_top_reel_like_max_7d", "graph_metric")
 
 
 def source_tag_locks_path(cfg):
@@ -309,7 +309,7 @@ def _union_lock_meters(table: dict, measurements: dict) -> None:
 
 def _stamp_source(cfg, table, sid, pile, lock, measurements=None, *, catalog, catalog_at) -> None:
     prior = table.get(sid) if isinstance(table.get(sid), dict) else {}
-    # Positive play_count, play_rank_key, cap _LOCK_N. A miss has no play_count, so it stays out.
+    # A recent Reel that shows likes, like_rank_key, cap _LOCK_N. A miss has no like max, so it stays out.
     if catalog and isinstance(measurements, dict):
         lock = lock_from_pile(catalog, measurements, _LOCK_N)
     row = {

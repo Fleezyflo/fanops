@@ -1,10 +1,12 @@
 """Lock scrape fetches inside Safari, never Google Chrome."""
 import json
 import subprocess
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 from fanops.config import Config
-from fanops.ig_hashtag_scrape import ScrapeUnavailable, measure_and_harvest_scrape, search_hashtags_scrape
+from fanops.ig_hashtag_scrape import (ScrapeUnavailable, measure_and_harvest_scrape, resolve_hashtag_scrape,
+                                     search_hashtags_scrape)
 from fanops.ig_safari_shell import (
     ChallengeRequired,
     EndpointGone,
@@ -20,73 +22,8 @@ from fanops.ig_safari_shell import (
     safari_logged_in,
     safari_xhr,
 )
-from fanops.ig_web_scrape import IgWebSession, _collect_medias, _looks_like_media, open_web_session
+from fanops.ig_web_scrape import IgWebSession, open_web_session
 from fanops.source_tags_walk import _iter_lock_clients
-
-
-def test_web_search_exact_name():
-    def fetch(method, url, body=None):
-        assert method == "GET"
-        assert "/tags/music/info/" in url
-        return {"name": "music", "id": "9", "media_count": 3, "status": "ok"}
-    sess = IgWebSession("u", fetch=fetch)
-    hits = search_hashtags_scrape(sess, "music")
-    assert [h["name"] for h in hits] == ["music"]
-
-
-def test_web_search_invented_name_is_empty():
-    sess = IgWebSession("u", fetch=lambda *_a, **_k: {
-        "name": "nope", "id": "9", "media_count": 99, "status": "ok"})
-    assert search_hashtags_scrape(sess, "music") == []
-
-
-def test_web_measure_reads_play_and_like():
-    payload = {
-        "sections": [{
-            "layout_content": {
-                "medias": [{
-                    "media": {
-                        "pk": "1",
-                        "like_count": 10,
-                        "play_count": 100,
-                        "product_type": "clips",
-                        "taken_at": 1_700_000_000,
-                        "caption": {"text": "#music #live"},
-                    }
-                }]
-            }
-        }]
-    }
-    sess = IgWebSession("u", fetch=lambda *_a, **_k: payload)
-    metrics, cotags = measure_and_harvest_scrape(sess, "#music")
-    assert metrics is not None
-    assert metrics["like_count"] == 10
-    assert metrics["play_count"] == 100
-    assert "#music" in cotags or "#live" in cotags
-
-
-def test_collect_medias_and_looks_like_media():
-    blob = {
-        "sections": [{
-            "layout_content": {
-                "medias": [{
-                    "media": {
-                        "pk": "1",
-                        "like_count": 10,
-                        "play_count": 100,
-                        "taken_at": 1_700_000_000,
-                    }
-                }]
-            }
-        }]
-    }
-    found = _collect_medias(blob)
-    assert len(found) == 1
-    assert found[0].like_count == 10
-    assert found[0].play_count == 100
-    assert _looks_like_media({"pk": "1", "like_count": 1}) is True
-    assert _looks_like_media({"pk": "1"}) is False
-    assert _collect_medias({"status": "ok"}) == []
 
 
 def test_body_stop_named_signals_and_missing_tag():
@@ -347,25 +284,6 @@ def test_scrape_launch_never_names_google_chrome(tmp_path, monkeypatch):
     assert safari_profile_name("cisumwolfhom") == "Personal"
     assert safari_profile_name("markmakmouly") == "mark"
     assert safari_profile_name("perca.late") == "perca"
-
-
-def test_web_hashtag_info_returns_id_and_media_count():
-    def fetch(method, url, body=None):
-        assert method == "GET"
-        assert "/tags/music/info/" in url
-        return {"name": "music", "id": "9", "media_count": 3, "status": "ok"}
-    sess = IgWebSession("u", fetch=fetch)
-    info = sess.hashtag_info("music")
-    assert info.id == "9"
-    assert info.media_count == 3
-
-
-def test_resolve_hashtag_scrape_uses_web_hashtag_info():
-    from fanops.ig_hashtag_scrape import resolve_hashtag_scrape
-    sess = IgWebSession("u", fetch=lambda *_a, **_k: {
-        "name": "music", "id": "9", "media_count": 3, "status": "ok"})
-    hid, mc = resolve_hashtag_scrape(sess, "#music")
-    assert hid == "9" and mc == 3.0
 
 
 def test_open_web_session_passes_user_keyword(tmp_path, monkeypatch):
@@ -651,3 +569,195 @@ def test_safari_fetch_skips_when_day_budget_exhausted(tmp_path, monkeypatch):
     except ScrapeUnavailable as e:
         assert "budget" in str(e).lower() or "frozen" in str(e).lower()
     assert hit == []
+
+
+# --- Instagram keyword search (Unit: ig-activity-keyword-source) ---------------------------------------------
+# Every REST tag endpoint answers 404 HTML (Dec 20). The measure is Instagram's own keyword-search page: a
+# recorder hook keeps the answer to its PolarisKeywordSearchExplorePageRelayQuery, read back from the tab.
+
+KW_NOW = datetime(2026, 12, 20, 17, 40, tzinfo=timezone.utc)
+
+
+def _item(product_type, likes, age, *, hidden=False):
+    """One anonymised XDTMediaDict item, `age` before KW_NOW."""
+    return {"pk": "1", "code": "x", "taken_at": int((KW_NOW - age).timestamp()), "product_type": product_type,
+            "like_count": likes, "comment_count": 3, "view_count": None,
+            "like_and_view_counts_disabled": hidden, "caption": {"text": "#hiphop #rap"}}
+
+
+def _serp(items, *, status=200, url="https://www.instagram.com/api/graphql"):
+    """The recorder's {status, url, text} for one answered keyword query: one media-grid unit holding `items`."""
+    body = {"data": {"xdt_fbsearch__top_serp_graphql": {
+        "edges": [{"node": {"__typename": "XDTTopSerpMediaGridUnit", "items": items}}],
+        "page_info": {"has_next_page": False, "end_cursor": None}}}}
+    return {"status": status, "url": url, "text": json.dumps(body)}
+
+
+class _KeywordTab:
+    """Stands in for `ig_hashtag_scrape.safari_eval` on an account's Instagram tab. The open script installs the
+    recorder and routes Instagram's app to the keyword page; a read returns the recorded answer for its query
+    (`answers[query]`, a dict or a raw string), and nothing for the first `empty_reads` reads."""
+    def __init__(self, answers=None, *, empty_reads=0):
+        self.answers = dict(answers or {})
+        self.empty_reads = empty_reads
+        self.opened: list[str] = []
+        self.scripts: list[str] = []
+        self.reads = 0
+
+    def __call__(self, expr, user=None):
+        self.scripts.append(expr)
+        if "history.pushState" in expr:
+            self.opened.append(json.loads(expr.split("delete window.__fkw[", 1)[1].split("];", 1)[0]))
+            return "ok"
+        query = json.loads(expr.split("window.__fkw[", 1)[1].split("];", 1)[0])
+        self.reads += 1
+        if self.reads <= self.empty_reads or self.answers.get(query) is None:
+            return ""
+        a = self.answers[query]
+        return a if isinstance(a, str) else json.dumps(a)
+
+
+def _kw_session(tmp_path, monkeypatch, tab):
+    import fanops.ig_hashtag_scrape as igs
+    from fanops import ig_safari_shell
+    monkeypatch.setenv("FANOPS_HASHTAG_SCRAPE_DELAY", "0")
+    monkeypatch.setattr(ig_safari_shell, "_KEYWORD_POLL_S", 0)
+    ig_safari_shell._LAST_REQUEST_MONO.clear()
+    monkeypatch.setattr(igs, "safari_eval", tab)
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    cfg = Config(root=tmp_path)
+    return cfg, IgWebSession("u", safari=True, cfg=cfg)
+
+
+def _account(cfg):
+    from fanops.hashtag_scrape_policy import _account_rec, _load_cooldown_blob
+    return _account_rec(_load_cooldown_blob(cfg), "u")
+
+
+def test_keyword_measure_is_the_7_day_reel_like_max(tmp_path, monkeypatch):
+    """NEGATIVE CONTROL. The posted-line number is the highest like_count of a `clips` item dated inside 7 days.
+    A max over every item reads 9000 (a 10-day-old Reel); feed and carousel items would read 7000; the
+    hidden-likes Reel would read 99999. Hidden likes leave the like median too, and there is no play count."""
+    items = [_item("clips", 300, timedelta(days=2)), _item("clips", 99999, timedelta(hours=1), hidden=True),
+             _item("clips", 9000, timedelta(days=10)), _item("feed", 5000, timedelta(hours=1)),
+             _item("carousel_container", 7000, timedelta(hours=1)), _item("clips", 120, timedelta(days=6))]
+    _cfg, sess = _kw_session(tmp_path, monkeypatch, _KeywordTab({"#hiphop": _serp(items)}))
+    metrics, cotags = measure_and_harvest_scrape(sess, "#hiphop", now=KW_NOW)
+    assert metrics["current_top_reel_like_max_7d"] == 300.0
+    assert metrics["like_count"] == 5000.0                         # median of 120, 300, 5000, 7000, 9000
+    assert "play_count" not in metrics and "current_top_reel_play_max_7d" not in metrics
+    assert cotags["#rap"] == 6                                     # every item's caption, hidden likes too
+    old_only = [_item("clips", 9000, timedelta(days=8)), _item("feed", 40, timedelta(hours=1))]
+    _cfg, sess = _kw_session(tmp_path, monkeypatch, _KeywordTab({"#mohflow": _serp(old_only)}))
+    metrics, _ = measure_and_harvest_scrape(sess, "#mohflow", now=KW_NOW)
+    assert "current_top_reel_like_max_7d" not in metrics and metrics["like_count"] > 0
+
+
+def test_keyword_search_lets_instagram_send_the_query_once_per_tag(tmp_path, monkeypatch):
+    """NEGATIVE CONTROL. FanOps never builds the request: a hand-built one is refused (error 1357054) because it
+    needs Instagram's rotating form fields and headers. The open script installs the recorder once
+    (`if(!window.__fkw)`) and routes Instagram's own app with pushState + popstate. Resolve and measure of one tag
+    share ONE search and ONE charge; a second tag is a second search."""
+    tab = _KeywordTab({"#hiphop": _serp([_item("clips", 10, timedelta(hours=1))]),
+                       "#rap": _serp([_item("clips", 4, timedelta(hours=1))])})
+    cfg, sess = _kw_session(tmp_path, monkeypatch, tab)
+    assert resolve_hashtag_scrape(sess, "#hiphop") == ("#hiphop", None)
+    assert [h["name"] for h in search_hashtags_scrape(sess, "hiphop")] == ["hiphop"]
+    assert len(sess.hashtag_medias_top("hiphop", amount=27)) == 1
+    assert tab.opened == ["#hiphop"] and _account(cfg)["used"] == 1
+    sess.hashtag_info("rap")
+    assert tab.opened == ["#hiphop", "#rap"] and _account(cfg)["used"] == 2
+    opener = next(s for s in tab.scripts if "history.pushState" in s)
+    for needle in ("if(!window.__fkw)", "fb_api_req_friendly_name=PolarisKeywordSearchExplorePageRelayQuery",
+                   "/explore/search/keyword/?q=", "new PopStateEvent('popstate'"):
+        assert needle in opener
+    blob = "".join(tab.scripts)
+    for built in ("doc_id", "fb_dtsg", "X-FB-", "X-ASBD-ID", "new XMLHttpRequest", "setRequestHeader"):
+        assert built not in blob
+
+
+def test_keyword_search_without_items_is_unresolved_not_an_error(tmp_path, monkeypatch):
+    """NEGATIVE CONTROL. No item: the tag is unresolved, the account is charged and not frozen. A tag with one
+    item resolves, its hit id being its own name (the search serves no tag id)."""
+    from fanops.hashtag_scrape_policy import _is_frozen
+    tab = _KeywordTab({"#nothing": _serp([]), "#hiphop": _serp([_item("feed", 2, timedelta(hours=1))])})
+    cfg, sess = _kw_session(tmp_path, monkeypatch, tab)
+    assert resolve_hashtag_scrape(sess, "#nothing") == (None, None)
+    assert search_hashtags_scrape(sess, "nothing") == []
+    assert sess.hashtag_medias_top("nothing") == []
+    assert sess.hashtag_info("hiphop").id == "#hiphop"
+    rec = _account(cfg)
+    assert rec["used"] == 2 and not _is_frozen(rec, datetime.now(timezone.utc))
+
+
+def _assert_keyword_stop(tmp_path, monkeypatch, answer, exc_cls, reason, *, text=None):
+    from fanops.hashtag_scrape_policy import _is_frozen
+    cfg, sess = _kw_session(tmp_path, monkeypatch, _KeywordTab({"#hiphop": answer}))
+    try:
+        sess.hashtag_info("hiphop")
+        raise AssertionError(f"expected {exc_cls.__name__}")
+    except exc_cls as e:
+        if text is not None:
+            assert text in str(e)
+        exc = e
+    rec = _account(cfg)
+    assert _is_frozen(rec, datetime.now(timezone.utc)) and rec["reason"] == reason and rec["used"] == 1
+    return exc
+
+
+def test_keyword_error_body_is_a_throttle_with_its_code(tmp_path, monkeypatch):
+    """NEGATIVE CONTROL. Facebook's `for (;;);{"error":1357054,...}` body rides the throttle ladder with the code
+    in the message; it is never a login, so it never becomes an indefinite auth hold."""
+    from fanops.hashtag_scrape_policy import _is_auth_hold
+    body = 'for (;;);{"__ar":1,"error":1357054,"errorSummary":"Sorry, something went wrong"}'
+    exc = _assert_keyword_stop(tmp_path, monkeypatch, {"status": 200, "url": "https://www.instagram.com/api/graphql",
+                                                      "text": body}, WebThrottled, "WebThrottled", text="1357054")
+    assert not isinstance(exc, LoginRequired)
+    assert not _is_auth_hold(_account(Config(root=tmp_path)))
+
+
+def test_keyword_login_and_checkpoint_are_instagrams_own_signals(tmp_path, monkeypatch):
+    """A login is the answer's responseURL on /accounts/login or JSON require_login; a checkpoint is /challenge/.
+    NEGATIVE CONTROL: a page that merely says "login" or "checkpoint" is a throttle, never an auth hold."""
+    login = {"status": 200, "url": "https://www.instagram.com/accounts/login/?next=%2Fexplore%2F",
+             "text": "<!DOCTYPE html><html></html>"}
+    _assert_keyword_stop(tmp_path / "a", monkeypatch, login, LoginRequired, "auth_death")
+    body = {"status": 200, "url": "https://www.instagram.com/api/graphql",
+            "text": json.dumps({"message": "login_required", "require_login": True, "status": "fail"})}
+    _assert_keyword_stop(tmp_path / "b", monkeypatch, body, LoginRequired, "auth_death")
+    challenge = {"status": 200, "url": "https://www.instagram.com/challenge/?next=%2F", "text": "<html></html>"}
+    _assert_keyword_stop(tmp_path / "c", monkeypatch, challenge, ChallengeRequired, "auth_death")
+    words = {"status": 200, "url": "https://www.instagram.com/api/graphql",
+             "text": "<html><script>login checkpoint</script></html>"}
+    exc = _assert_keyword_stop(tmp_path / "d", monkeypatch, words, WebThrottled, "WebThrottled")
+    assert not isinstance(exc, (LoginRequired, ChallengeRequired))
+
+
+def test_keyword_no_answer_in_time_is_a_throttle(tmp_path, monkeypatch):
+    """No answer within the wait is `WebThrottled("keyword no response")` on the ladder. NEGATIVE CONTROL: an
+    answer that lands on the third read is measured, not a throttle."""
+    from fanops import ig_safari_shell
+    monkeypatch.setattr(ig_safari_shell, "_KEYWORD_WAIT_S", 0)
+    _assert_keyword_stop(tmp_path / "a", monkeypatch, None, WebThrottled, "WebThrottled", text="keyword no response")
+    monkeypatch.setattr(ig_safari_shell, "_KEYWORD_WAIT_S", 10.0)
+    tab = _KeywordTab({"#hiphop": _serp([_item("clips", 5, timedelta(hours=1))])}, empty_reads=2)
+    _cfg, sess = _kw_session(tmp_path / "b", monkeypatch, tab)
+    assert sess.hashtag_info("hiphop").id == "#hiphop" and tab.reads == 3
+
+
+def test_keyword_search_sends_nothing_for_a_frozen_account(tmp_path, monkeypatch):
+    """The keyword search goes through the same gate as every Instagram web request: a frozen account opens
+    nothing in its tab. NEGATIVE CONTROL: the same account unfrozen searches."""
+    from fanops.hashtag_scrape_policy import _persist_cooldown
+    tab = _KeywordTab({"#hiphop": _serp([_item("clips", 5, timedelta(hours=1))])})
+    cfg, sess = _kw_session(tmp_path / "a", monkeypatch, tab)
+    _persist_cooldown(cfg, datetime(2099, 1, 1, tzinfo=timezone.utc), reason="operator_hold",
+                      delay_s=7 * 24 * 3600, user="u")
+    try:
+        sess.hashtag_info("hiphop")
+        raise AssertionError("expected ScrapeUnavailable")
+    except ScrapeUnavailable:
+        pass
+    assert tab.scripts == []
+    _cfg, sess = _kw_session(tmp_path / "b", monkeypatch, tab)
+    assert sess.hashtag_info("hiphop").id == "#hiphop" and tab.opened == ["#hiphop"]

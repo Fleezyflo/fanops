@@ -1772,26 +1772,6 @@ def test_caption_request_has_no_content_tags_key():
     assert '"content_tags"' not in regen
 
 
-def _web_fetch_for(tag: str, *, hid=None, media_count=50_000, like=10, play=100):
-    """Safari XHR stub: GET tags/info + POST tags/sections for one remesure visit."""
-    name = tag.lstrip("#")
-    hid = hid or f"id-{name}"
-
-    def fetch(method, url, body=None):
-        q = name
-        if "/tags/" in url:
-            q = url.split("/tags/", 1)[1].split("/", 1)[0] or name
-        if "/info/" in url:
-            return {"name": q, "id": hid if q == name else f"id-{q}",
-                    "media_count": media_count, "status": "ok"}
-        return {"sections": [{"layout_content": {"medias": [{"media": {
-            "pk": "1", "like_count": like, "play_count": play,
-            "product_type": "clips", "taken_at": 1_783_000_000,
-            "caption": {"text": f"#{q}"},
-        }}]}}]}
-    return fetch
-
-
 def _boom_chrome_tick(monkeypatch):
     """Tick remesure must not touch Chrome dumps / Safari ensure."""
     import fanops.ig_hashtag_scrape as igs
@@ -1970,23 +1950,47 @@ def test_tick_remesure_source_has_no_dump_login_or_chrome():
     assert "Google Chrome" not in src
 
 
-def test_tick_remesure_igwebsession_fetch_writes_measurement_fields(tmp_path, monkeypatch):
-    """Remesure _fetch on IgWebSession persists the load_measurements contract."""
-    from datetime import datetime, timezone
+def test_tick_remesure_keyword_search_writes_measurement_fields(tmp_path, monkeypatch):
+    """Remesure over IgWebSession's keyword search persists the load_measurements contract: the 7-day Reel like
+    max (the field `tag_activity._instagram` reads), the like median, no plays and no volume (the search serves
+    neither). NEGATIVE CONTROL: a record's numeric id survives the remesure; a new record's id is its own name."""
+    from datetime import datetime, timedelta, timezone
+    import fanops.ig_hashtag_scrape as igs
+    from fanops import ig_safari_shell
     from fanops.hashtag_refresh import refresh_store_if_due
     from fanops.hashtags import RECORD_NUM_FIELDS, RECORD_STR_FIELDS, load_measurements
     from fanops.ig_web_scrape import IgWebSession
+    monkeypatch.setenv("FANOPS_HASHTAG_SCRAPE_DELAY", "0")
+    ig_safari_shell._LAST_REQUEST_MONO.clear()
     cfg = Config(root=tmp_path)
-    _write_sidecar(cfg, ["#alpha"])
+    _write_sidecar(cfg, ["#alpha", "#beta"])
     t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
-    sess = IgWebSession("u", fetch=_web_fetch_for("alpha", hid="1784", media_count=12_345))
+    cfg.hashtags_path.parent.mkdir(parents=True, exist_ok=True)
+    cfg.hashtags_path.write_text(json.dumps({"#beta": {"graph_id": "1784", "like_count": 3.0, "media_count": 99.0,
+                                                       "measured_at": (t0 - timedelta(days=30)).isoformat()}}))
+
+    def answer(likes):
+        item = {"pk": "1", "taken_at": int((t0 - timedelta(days=1)).timestamp()), "product_type": "clips",
+                "like_count": likes, "like_and_view_counts_disabled": False, "caption": {"text": ""}}
+        body = {"data": {"xdt_fbsearch__top_serp_graphql": {"edges": [{"node": {"items": [item]}}]}}}
+        return json.dumps({"status": 200, "url": "https://www.instagram.com/api/graphql", "text": json.dumps(body)})
+
+    def tab(expr, user=None):
+        if "history.pushState" in expr:
+            return "ok"
+        return answer(70) if '"#alpha"' in expr else answer(40)
+    monkeypatch.setattr(igs, "safari_eval", tab)
+    sess = IgWebSession("u", safari=True, cfg=cfg)
     out = refresh_store_if_due(cfg, max_age_s=1, scrape_client=sess, now=t0)
     assert out["refreshed"] is True
-    rec = load_measurements(cfg)["#alpha"]
-    assert rec["graph_id"] == "1784"
-    assert rec["media_count"] == 12_345.0
-    assert rec.get("media_count_at")
-    assert rec["play_count"] == 100.0
+    m = load_measurements(cfg)
+    rec = m["#alpha"]
+    assert rec["graph_id"] == "#alpha"
+    assert rec["current_top_reel_like_max_7d"] == 70.0 and rec["like_count"] == 70.0
+    assert rec["current_top_reel_like_max_7d_at"] == t0.isoformat()
+    assert "play_count" not in rec and "media_count" not in rec
+    assert m["#beta"]["graph_id"] == "1784" and m["#beta"]["current_top_reel_like_max_7d"] == 40.0
+    assert m["#beta"]["media_count"] == 99.0                              # the old volume, carried
     extra = set(rec) - {"graph_id", "measured_at", "from"}
     assert extra <= set(RECORD_NUM_FIELDS) | set(RECORD_STR_FIELDS)
 

@@ -6,7 +6,7 @@ the browser that holds it.
 
 Google Chrome is the operator's daily / DevTools browser. Lock scrape must
 never launch it (a custom --user-data-dir instance hijacks the Dock icon).
-Search + measure run as a synchronous XHR inside Safari's Instagram tab.
+Search + measure run as Instagram's own keyword search inside Safari's Instagram tab.
 
 Never dump_settings. Never 9222/9223. Never system Chrome.
 """
@@ -14,13 +14,12 @@ from __future__ import annotations
 
 import re
 from datetime import datetime, timezone
-from typing import Any
-from urllib.parse import quote, urlencode
+from urllib.parse import urlencode
 
 from fanops.config import Config
 from fanops.hashtags import _norm
 from fanops.ig_hashtag_scrape import ScrapeUnavailable, scrape_users
-from fanops.ig_safari_shell import safari_fetch, safari_logged_in
+from fanops.ig_safari_shell import safari_fetch, safari_keyword, safari_logged_in
 
 _CODE_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
 _POST_LINK = re.compile(r"instagram\.com/(?:reels?|p|tv)/([A-Za-z0-9_-]+)")
@@ -39,7 +38,10 @@ def media_pk_from_url(url: str | None) -> str | None:
 
 
 class IgWebSession:
-    """Duck-types instagrapi search_hashtags / hashtag_info / hashtag_medias_top."""
+    """Duck-types instagrapi search_hashtags / hashtag_info / hashtag_medias_top over Instagram's keyword search
+    (`safari_keyword`). Instagram retired every REST tag endpoint (404 HTML, Dec 20). The keyword search serves no
+    tag id and no volume: a tag resolves when the search returns at least one item, and its hit id is the tag's
+    own name. No item is unresolved, not an error."""
 
     def __init__(self, user: str, *, fetch=None, safari: bool = False, cfg=None):
         if not user or (fetch is None and not safari):
@@ -48,49 +50,34 @@ class IgWebSession:
         self._fetch = fetch
         self._safari = safari
         self._cfg = cfg
+        self._searched: dict[str, list[_Media]] = {}
 
-    def _tag_info(self, q: str) -> dict:
-        """GET /api/v1/tags/{q}/info/ — lock search and remesure hashtag_info share this."""
-        return self._json("GET", f"https://www.instagram.com/api/v1/tags/{quote(q)}/info/")
+    def _keyword(self, tag: str) -> list[_Media]:
+        """One keyword search per tag per session: resolve and measure of one tag share it, one charge."""
+        if tag not in self._searched:
+            items = safari_keyword("#" + tag, user=self._fanops_scrape_user, cfg=self._cfg)
+            self._searched[tag] = [_Media(raw) for raw in items]
+        return self._searched[tag]
 
     def search_hashtags(self, query: str):
-        """Exact-name resolve. Typeahead is siblings — lock verify must not accept those."""
-        q = (query or "").strip().lstrip("#")
-        if not q:
+        """Exact-name resolve: the hit is the query's own name, only when its keyword search found items."""
+        tag = _norm(query or "").lstrip("#")
+        if not tag or not self._keyword(tag):
             return []
-        data = self._tag_info(q)
-        name = data.get("name")
-        if not isinstance(name, str) or not name.strip():
-            return []
-        if _norm(name) != _norm(q):
-            return []
-        hid = data.get("id")
-        media_count = data.get("media_count")
-        if hid in (None, "") and not (isinstance(media_count, (int, float)) and media_count > 0):
-            return []
-        return [_Hit(name=name, hid=hid, media_count=media_count)]
+        return [_Hit(name=tag, hid="#" + tag)]
 
     def hashtag_info(self, name: str):
-        """Duck-type instagrapi hashtag_info so resolve_hashtag_scrape runs on Safari."""
-        q = (name or "").strip().lstrip("#")
-        if not q:
-            return _Hit(name="", hid=None, media_count=None)
-        data = self._tag_info(q)
-        raw = data.get("name")
-        nm = raw.strip() if isinstance(raw, str) and raw.strip() else q
-        return _Hit(name=nm, hid=data.get("id"), media_count=data.get("media_count"))
+        """Duck-type instagrapi hashtag_info so resolve_hashtag_scrape runs on Safari. No items -> id None."""
+        tag = _norm(name or "").lstrip("#")
+        if not tag:
+            return _Hit(name="", hid=None)
+        return _Hit(name=tag, hid=("#" + tag) if self._keyword(tag) else None)
 
     def hashtag_medias_top(self, name: str, amount: int = 9):
-        tag = _norm(name).lstrip("#")
+        tag = _norm(name or "").lstrip("#")
         if not tag:
             return []
-        url = f"https://www.instagram.com/api/v1/tags/{quote(tag)}/sections/"
-        data = self._json(
-            "POST",
-            url,
-            body="include_persistent=0&max_id=&page=0&surface=grid&tab=top",
-        )
-        return _collect_medias(data)[: max(int(amount), 0)]
+        return self._keyword(tag)[: max(int(amount), 0)]
 
     def edit_caption(self, media_pk: str, caption: str) -> None:
         """POST /api/v1/media/{pk}/edit_media/: replace a published post's caption in place, through the
@@ -121,12 +108,11 @@ class _Hit:
 
 
 class _Media:
+    """One keyword-search item (Instagram's XDTMediaDict). It carries no play count. Hidden likes
+    (`like_and_view_counts_disabled`) read as no `like_count`, never as the number shown."""
     def __init__(self, raw: dict):
-        self.like_count = raw.get("like_count")
-        play = raw.get("play_count")
-        if play is None:
-            play = raw.get("view_count")
-        self.play_count = play
+        hidden = raw.get("like_and_view_counts_disabled") is True
+        self.like_count = None if hidden else raw.get("like_count")
         self.product_type = raw.get("product_type")
         cap = raw.get("caption")
         if isinstance(cap, dict):
@@ -140,37 +126,6 @@ class _Media:
             self.taken_at = datetime.fromtimestamp(taken, tz=timezone.utc)
         else:
             self.taken_at = None
-
-
-def _collect_medias(blob: Any) -> list[_Media]:
-    found: list[_Media] = []
-    seen: set[str] = set()
-
-    def walk(node: Any) -> None:
-        if isinstance(node, dict):
-            media = node.get("media") if isinstance(node.get("media"), dict) else None
-            cand = media or node
-            if _looks_like_media(cand):
-                key = str(cand.get("pk") or cand.get("id") or id(cand))
-                if key not in seen:
-                    seen.add(key)
-                    found.append(_Media(cand))
-            for v in node.values():
-                walk(v)
-        elif isinstance(node, list):
-            for v in node:
-                walk(v)
-
-    walk(blob)
-    return found
-
-
-def _looks_like_media(d: dict) -> bool:
-    if not isinstance(d, dict):
-        return False
-    if d.get("like_count") is None and d.get("play_count") is None and d.get("view_count") is None:
-        return False
-    return "pk" in d or "id" in d or "code" in d or "taken_at" in d
 
 
 def open_web_session(cfg: Config, user: str | None = None, *, fetch=None) -> IgWebSession:
