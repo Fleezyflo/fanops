@@ -335,7 +335,8 @@ def test_publish_now_non_auth_error_yields_ok_false_not_raise(tmp_path, monkeypa
             return self._b
 
     mocker.patch("fanops.post.zernio.requests.get",
-                 return_value=_R(200, [{"_id": "1", "platform": "instagram", "username": "ig"}]))
+                 return_value=_R(200, {"data": [{"id": "1", "platform": "instagram", "username": "ig"}],
+                                       "pagination": {"nextCursor": None, "hasMore": False}}))
     mocker.patch("fanops.post.zernio.requests.post", side_effect=RuntimeError("media upload boom"))
     res = publish_now(cfg, "p_edit")
     assert res.ok is False                                    # surfaced cleanly, not a raise (500)

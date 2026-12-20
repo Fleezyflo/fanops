@@ -45,12 +45,13 @@ def _queued(led, cfg, pid="p1", cid="clip_1", when="2026-06-02T18:00:00Z", accou
 # dryrun-boundary (fix/dryrun-boundary-m1): publish_due now SKIPS a dryrun post (system NOT live) — it stays
 # `queued`, never `published` (dryrun must never enter the distribution rail / mint a phantom-published row).
 # Tests that exercise a general PUBLISH MECHANISM (published_at stamp, 06_published archive, only-due,
-# idempotency) drive the real Zernio poster over a `requests` double. A 201 WITH a permalink is the honest
-# way to reach published. A 201 WITHOUT a permalink leaves leftover dryrun:// on the row — that must NOT
-# become published (expected-red pin). Zernio refuses to POST a post with no created_at (its x-request-id
+# idempotency) drive the real Zernio poster over a `requests` double. A 202 WITH a permalink is the honest
+# way to reach published. A 202 WITHOUT a permalink leaves leftover dryrun:// on the row — that must NOT
+# become published (expected-red pin). Zernio refuses to POST a post with no created_at (its Idempotency-Key
 # needs one), so every post here that reaches the create carries _BIRTH, as every production mint does.
 _LIVE_PERMALINK = "https://www.instagram.com/reel/AAA/"
 _ZERNIO_MEDIA = "https://media.zernio.com/m/v.mp4"
+_UPLOAD_SLOT = {"id": "up_1", "uploadUrl": "https://signed.example/u", "url": _ZERNIO_MEDIA, "expiresIn": 3600}
 
 
 def _live(monkeypatch):
@@ -84,27 +85,30 @@ class _R:
 
 
 def _wire_vendor(mocker, *, on_post=None, on_upload=None, permalink=None):
-    """Vendor-edge HTTP double on the `requests` library — not a fanops.* patch. An upload is the Zernio
-    presign POST (then a signed PUT); every other POST is the create.
+    """Vendor-edge HTTP double on the `requests` library — not a fanops.* patch. An upload is the Zernio v2
+    POST /media/uploads (then a signed PUT, then POST /media/uploads/{id}/complete); every other POST is the create.
 
-    permalink=None: 201 with id only (leftover dryrun:// is not a permalink — expected-red).
-    permalink=https: honest live POST; _publish_one may promote submitted→published."""
+    permalink=None: 202 with id only (leftover dryrun:// is not a permalink — expected-red).
+    permalink=https: honest live POST — the Post's leg carries platformPostUrl; _publish_one may promote
+    submitted→published."""
     log = {"post_urls": [], "uploads": 0, "jsons": []}
     def _post(url, **kw):
         u = str(url)
         log["post_urls"].append(u)
-        if u.endswith("/media/presign"):
+        if u.endswith("/media/uploads"):
             log["uploads"] += 1
             if on_upload is not None:
                 return on_upload(url, **kw)
-            return _R(200, {"uploadUrl": "https://signed.example/u", "publicUrl": _ZERNIO_MEDIA})
+            return _R(200, _UPLOAD_SLOT)
+        if u.endswith("/complete"):
+            return _R(200, {"id": "up_1", "url": _ZERNIO_MEDIA, "status": "completed"})
         log["jsons"].append(kw.get("json"))
         if on_post is not None:
             return on_post(url, **kw)
-        body = {"_id": "z_1"}
+        body = {"id": "z_1", "status": "publishing"}
         if permalink:
-            body["permalink"] = permalink
-        return _R(201, body)
+            body["platforms"] = [{"platform": "instagram", "status": "published", "platformPostUrl": permalink}]
+        return _R(202, body)
     mocker.patch("requests.post", side_effect=_post)
     mocker.patch("requests.put", return_value=_R(200, {}))
     return log
@@ -386,7 +390,7 @@ def test_publish_needs_reconcile_does_not_halt_loop(tmp_path, monkeypatch, mocke
         n["posts"] += 1
         if n["posts"] == 1:
             return _R(503, {}, text="boom")
-        return _R(201, {"_id": "z_ok"})
+        return _R(202, {"id": "z_ok", "status": "publishing"})
     _wire_vendor(mocker, on_post=on_post)
     publish_due(cfg, now="2026-06-02T18:00:00Z")
     led2 = Ledger.load(cfg)
@@ -432,7 +436,7 @@ def test_publish_non_auth_error_with_401_in_text_does_not_halt(tmp_path, monkeyp
     def on_post(url, **kw):
         if "pbad" in str(kw.get("json") or {}):
             raise RuntimeError("zernio 503: upstream request 401abc timed out")
-        return _R(201, {"_id": "s_ok"})
+        return _R(202, {"id": "s_ok", "status": "publishing"})
     _wire_vendor(mocker, on_post=on_post)
     publish_due(cfg, now="2026-06-02T18:00:00Z")
     led = Ledger.load(cfg)
@@ -513,7 +517,7 @@ def test_publish_uploads_variant_file_media_on_live_backend(tmp_path, monkeypatc
     uploaded = []
     def on_upload(url, **kw):
         uploaded.append((kw.get("json") or {}).get("filename"))
-        return _R(200, {"uploadUrl": "https://signed.example/u", "publicUrl": _ZERNIO_MEDIA})
+        return _R(200, _UPLOAD_SLOT)
     _wire_vendor(mocker, on_upload=on_upload)
     publish_due(cfg, now="2026-06-02T18:00:00Z")
     led = Ledger.load(cfg)
@@ -851,9 +855,9 @@ def test_ensure_media_reuploads_zernio_temp_https(tmp_path, monkeypatch, mocker)
     led.save()
     monkeypatch.setenv("ZERNIO_API_KEY", "sk_test")
     def _zpost(url, **kw):
-        if "/media/presign" in str(url):
-            return _R(200, {"uploadUrl": "https://signed.example/u",
-                            "publicUrl": "https://media.zernio.com/m/fresh.mp4"})
+        if "/media/uploads" in str(url):                 # the slot, then its /complete
+            return _R(200, {"id": "up_1", "uploadUrl": "https://signed.example/u",
+                            "url": "https://media.zernio.com/m/fresh.mp4"})
         raise AssertionError(url)
     mocker.patch("requests.post", side_effect=_zpost)
     mocker.patch("requests.put", return_value=_R(200, {}))

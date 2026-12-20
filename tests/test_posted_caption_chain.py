@@ -105,7 +105,7 @@ def _vendor_text(cfg, led, post, monkeypatch, mocker):
 
     def _post(url, **kw):
         sent.append((url, kw.get("json") or {}))
-        return _R(201, {"_id": "ok"})
+        return _R(202, {"id": "ok", "status": "publishing"})
 
     mocker.patch("fanops.post.zernio.requests.post", side_effect=_post)
     ZernioPoster(cfg)._create(led.posts[post.id], led)
@@ -320,7 +320,7 @@ def _zernio_leg(monkeypatch, mocker):
 
     def _post(url, **kw):
         sent["json"] = kw.get("json") or {}
-        return _R(201, {"_id": "z_1"})
+        return _R(202, {"id": "z_1", "status": "publishing"})
 
     post_mock = mocker.patch("fanops.post.zernio.requests.post", side_effect=_post)
     return sent, post_mock
@@ -361,7 +361,7 @@ def test_youtube_review_matches_payload_and_preview(tmp_path, monkeypatch, mocke
         account_id="yt_intg", platform="youtube", content=surface.approve_caption,
         media_urls=post.media_urls, scheduled_time=None, title="hook", tags=list(TAGS))
     assert payload["content"] == want
-    assert payload["tags"] == labels == surface.hashtags
+    assert payload["platforms"][0]["platformOptions"]["tags"] == labels == surface.hashtags and "tags" not in payload
     before = (post.state, post.submission_id, post.public_url)
     write_preview(cfg, post, led)
     side = json.loads((cfg.scheduled / f"{post.id}.json").read_text())
@@ -373,13 +373,13 @@ def test_youtube_review_matches_payload_and_preview(tmp_path, monkeypatch, mocke
 
     def _post(url, **kw):
         sent["body"] = kw.get("json") or {}
-        return _R(201, {"_id": "ok"})
+        return _R(202, {"id": "ok", "status": "publishing"})
 
     mocker.patch("fanops.post.zernio.requests.post", side_effect=_post)
     ZernioPoster(cfg).publish(led, post.id)
     wire = sent["body"]
     assert wire["content"] == want
-    assert wire["tags"] == labels
+    assert wire["platforms"][0]["platformOptions"]["tags"] == labels and "tags" not in wire
 
 
 def test_ig_schedule_queue_and_dryrun_match_posted_text(tmp_path):

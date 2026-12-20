@@ -142,7 +142,7 @@ def _zernio_cfg(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr("fanops.secret_provider.get_secret", lambda *_a, **_k: None)
     monkeypatch.setenv("ZERNIO_API_KEY", "sk_test")
-    monkeypatch.setenv("ZERNIO_API_URL", "http://zernio.test/v1")
+    monkeypatch.setenv("ZERNIO_API_URL", "http://zernio.test/v2")
     return Config(root=tmp_path)
 
 
@@ -151,13 +151,14 @@ def test_zernio_dep_health_status(tmp_path, monkeypatch):
     import requests
     cfg = _zernio_cfg(tmp_path, monkeypatch)
 
-    def fake_get(url, timeout=3, *, code):
-        assert url == "http://zernio.test/v1" and timeout == 3
+    def fake_get(url, params, timeout, *, code):
+        assert url == "http://zernio.test/v2/accounts" and params == {"limit": 1} and timeout == 3
         return type("R", (), {"status_code": code})()
 
-    for code, ok, detail in ((200, True, "reachable"), (401, False, "HTTP 401"), (500, False, "HTTP 500"),
-                             (503, False, "HTTP 503")):
-        monkeypatch.setattr(requests, "get", lambda url, timeout=3, code=code: fake_get(url, timeout, code=code))
+    for code, ok, detail in ((200, True, "reachable"), (401, False, "HTTP 401 — check ZERNIO_API_KEY"),
+                             (404, False, "HTTP 404"), (500, False, "HTTP 500"), (503, False, "HTTP 503")):
+        monkeypatch.setattr(requests, "get", lambda url, params=None, timeout=None, headers=None, code=code:
+                            fake_get(url, params, timeout, code=code))
         h = zernio_dep_health(cfg)
         assert h.name == "zernio" and h.ok is ok and h.detail == detail
 

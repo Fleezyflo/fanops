@@ -141,7 +141,7 @@ def test_publish_due_routes_per_account(tmp_path, monkeypatch, mocker):
                           media_urls=["https://x/tk.mp4"], scheduled_time=iso_z(datetime.now(timezone.utc)), public_url="dryrun://ptk"))
     backends = []
     def _post(url, **kw):
-        backends.append("zernio" if "zernio.com" in str(url) else str(url)); return _R(201, {"_id": "z_1"})
+        backends.append("zernio" if "zernio.com" in str(url) else str(url)); return _R(202, {"id": "z_1", "status": "publishing"})
     mocker.patch("requests.post", side_effect=_post)
     from fanops.post.run import publish_due
     from tag_line_fakes import qualify_all
@@ -169,7 +169,7 @@ def test_publish_due_no_overrides_uses_global(tmp_path, monkeypatch, mocker):
         u = str(url)
         if "/posts" in u:
             backends.append("zernio" if "zernio.com" in u else u)
-        return _R(201, {"_id": "z_1"})
+        return _R(202, {"id": "z_1", "status": "publishing"})
     mocker.patch("requests.post", side_effect=_post)
     from fanops.post.run import publish_due
     from tag_line_fakes import qualify_all

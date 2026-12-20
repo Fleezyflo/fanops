@@ -57,12 +57,14 @@ def test_advance_same_tick_publish_then_reconcile_url(tmp_path, monkeypatch, moc
     sid = "zernio_sid_1"
 
     def _post(u, **kw):
-        return _R(201, {"_id": sid})
+        return _R(202, {"id": sid, "status": "publishing"})
     def _get(u, **kw):
         s = str(u)
         if f"posts/{sid}" in s or s.rstrip("/").endswith(sid):
-            return _R(200, {"status": "published", "publicUrl": url, "releaseId": "17841456789012345"})
-        return _R(200, {"posts": []})
+            return _R(200, {"id": sid, "status": "published",            # v2 GET /posts/{id}: the Post at the root
+                            "platforms": [{"platform": "instagram", "status": "published", "platformPostUrl": url,
+                                           "platformPostId": "17841456789012345"}]})
+        return _R(200, {"data": [], "pagination": {"nextCursor": None, "hasMore": False}})
     mocker.patch("fanops.post.zernio.requests.post", side_effect=_post)
     mocker.patch("requests.get", side_effect=_get)
     from tag_line_fakes import qualify_all

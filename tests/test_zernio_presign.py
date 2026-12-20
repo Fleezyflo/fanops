@@ -1,4 +1,4 @@
-# tests/test_zernio_presign.py — Wave 1A: the OFFICIAL Zernio media upload (presign + signed PUT).
+# tests/test_zernio_presign.py — Wave 1A: the OFFICIAL Zernio media upload (upload slot + signed PUT + complete).
 #
 # REPLACES tests/test_zernio_media.py, which pinned the reverse-engineered two-step /media/upload-token
 # + POST /media/upload contract ("DISCOVERED LIVE 2026-06-29") — an END-USER-FLOW endpoint Zernio never
@@ -6,11 +6,14 @@
 # tests were regression guards FOR the broken path, so they die with it; the two that outlived the
 # contract they were written against (uploader dispatch, oversize preflight) are carried over below.
 #
-# Contract (OpenAPI 3.1.0 `Zernio API v1.0.4`, paths./v1/media/presign, retrieved 2026-07-16):
-#   1) POST {base}/media/presign {"filename","contentType","size"} -> {uploadUrl, publicUrl, key, expiresIn}
+# Contract: Zernio API v2 `createMediaUpload` + `completeMediaUpload` (OpenAPI 2.20261219.172856). It replaced v1's
+# /media/presign, which these tests were first written against (OpenAPI `Zernio API v1.0.4`, 2026-07-16):
+#   1) POST {base}/media/uploads {"filename","contentType","size"} + Idempotency-Key -> {id, uploadUrl, url, expiresIn}
 #   2) PUT <uploadUrl> raw bytes, matching Content-Type, and NO Authorization header (the url is signed)
-#   3) publicUrl (from step 1) goes into mediaItems[] — the PUT body is never parsed for it
-# Full reconciliation: docs/reconciliation/09_ZERNIO_OFFICIAL_CONTRACT_RECONCILIATION.md
+#   3) POST {base}/media/uploads/{id}/complete; then `url` (from step 1) goes into mediaItems[] — the PUT body is
+#      never parsed for it. "Presign" below names step 1, the upload slot.
+# Full reconciliation: docs/reconciliation/09_ZERNIO_OFFICIAL_CONTRACT_RECONCILIATION.md, and the v2 move in
+# docs/design/zernio-switchover.md ("Zernio API v2").
 #
 # All offline (mocked requests) — no live Zernio call. Numbers map 1:1 to report 09 §9. FOUR §9 rows are
 # PRE-EXISTING coverage and are deliberately NOT duplicated here (the report named three of them wrongly):
@@ -71,15 +74,20 @@ def _mp4(tmp_path, name="v.mp4"):
     f = tmp_path / name; f.write_bytes(b"VIDEO"); return f
 
 
+_UPLOAD_ID = "up_1752abc"
+
+
 def _presign_ok(**over):
-    b = {"uploadUrl": _UPLOAD_URL, "publicUrl": _PUBLIC_URL, "key": "temp/1752_abc_v.mp4", "expiresIn": 900}
+    """The upload slot (step 1). The completion (step 3) is a POST too, so a mock returning this for every POST
+    answers it 200 as well — its body is not read."""
+    b = {"id": _UPLOAD_ID, "uploadUrl": _UPLOAD_URL, "url": _PUBLIC_URL, "expiresIn": 900}
     b.update(over)
     return _R(200, b)
 
 
 def _mock_presign(mocker, resp=None, exc=None):
-    """Patch requests.post — the symbol BOTH /media/presign and /posts go through, so a test can prove
-    /posts was never reached by inspecting the recorded urls."""
+    """Patch requests.post — the symbol /media/uploads, its /complete and /posts all go through, so a test can
+    prove /posts was never reached by inspecting the recorded urls."""
     kw = {"side_effect": exc} if exc is not None else {"return_value": resp if resp is not None else _presign_ok()}
     return mocker.patch("fanops.post.zernio.requests.post", **kw)
 
@@ -118,7 +126,7 @@ def _queued(cfg, pid="p1", cid="c1", *, public_url="dryrun://p1"):
     with Ledger.transaction(cfg) as led:
         led.add_clip(Clip(id=cid, parent_id="mom_1", path=str(f), state=ClipState.queued))
         # created_at: required to publish (report 11 §8.4) — the per-incarnation discriminator in the
-        # x-request-id. Only the tests that get PAST the upload reach that refusal (the rest stub presign to
+        # Idempotency-Key. Only the tests that get PAST the upload reach that refusal (the rest stub presign to
         # fail first), but the fixture must match what production mints: every mint site stamps it.
         led.add_post(Post(id=pid, parent_id=cid, account="tk", account_id="z1", platform=Platform.tiktok,
                           caption="c", scheduled_time="2020-01-01T00:00:00Z", state=PostState.queued,
@@ -146,22 +154,34 @@ def _leak_probe(tmp_path, monkeypatch, mocker, caplog, exc_cls):
 # ---------------------------------------------------------------- §9.1 Success path (1-6)
 
 def test_presign_then_put_returns_public_url(tmp_path, monkeypatch, mocker):
-    # 1 — the whole contract in one pass: presign once, PUT to the url IT returned, return ITS publicUrl.
+    # 1 — the whole contract in one pass: one upload slot, PUT to the url IT returned, complete it, return ITS url.
     cfg = _cfg(tmp_path, monkeypatch); f = _mp4(tmp_path)
     p = _mock_presign(mocker); u = _mock_put(mocker)
     assert zernio_upload_media(cfg, f) == _PUBLIC_URL
-    assert p.call_count == 1
+    assert p.call_count == 2                              # the slot, then its completion
     assert u.call_count == 1
     assert u.call_args_list[0].args[0] == _UPLOAD_URL     # PUT goes where presign said, not to a hardcoded path
 
 
-def test_presign_url_is_base_plus_media_presign(tmp_path, monkeypatch, mocker):
-    # 2 — pins the doubled-v1 trap: the base ALREADY ends in /v1, so the docs' "/v1/media/presign"
-    # shorthand must NOT be appended literally (report 09 §3.2).
+def test_presign_url_is_base_plus_media_uploads(tmp_path, monkeypatch, mocker):
+    # 2 — pins the doubled-version trap: the base ALREADY ends in /v2, so the docs' "/v2/media/uploads"
+    # shorthand must NOT be appended literally (report 09 §3.2). The completion names the slot's own id.
     cfg = _cfg(tmp_path, monkeypatch); f = _mp4(tmp_path)
     p = _mock_presign(mocker); _mock_put(mocker)
     zernio_upload_media(cfg, f)
-    assert p.call_args_list[0].args[0] == "https://zernio.com/api/v1/media/presign"
+    assert _urls(p) == ["https://api.zernio.com/v2/media/uploads",
+                        f"https://api.zernio.com/v2/media/uploads/{_UPLOAD_ID}/complete"]
+
+
+def test_each_upload_slot_carries_a_fresh_idempotency_key(tmp_path, monkeypatch, mocker):
+    # 2b — v2 answers 422 to a key reused with another file, and an unused slot costs nothing: so every upload
+    # mints its own key, and the key is never the post's permanent create key.
+    cfg = _cfg(tmp_path, monkeypatch); f = _mp4(tmp_path)
+    p = _mock_presign(mocker); _mock_put(mocker)
+    zernio_upload_media(cfg, f)
+    zernio_upload_media(cfg, f)
+    keys = [c.kwargs["headers"].get("Idempotency-Key") for c in p.call_args_list if c.args[0].endswith("/media/uploads")]
+    assert len(keys) == 2 and all(keys) and keys[0] != keys[1]
 
 
 def test_public_url_flows_into_media_items(tmp_path, monkeypatch, mocker):
@@ -246,13 +266,15 @@ def test_put_body_is_raw_bytes_not_multipart(tmp_path, monkeypatch, mocker):
 
 def test_put_method_is_put_not_post(tmp_path, monkeypatch, mocker):
     # 10 — THE 405 REGRESSION, pinned directly. A 405 is a routing verdict on (method, path) alone; the
-    # dead contract POSTed to /media/upload. Nothing may POST to any /media/upload* path again.
+    # dead contract POSTed the bytes to /media/upload. The bytes go by PUT, and the only POSTs are v2's slot and
+    # its completion — never /media/upload, /media/upload-token or v1's /media/presign.
     cfg = _cfg(tmp_path, monkeypatch); f = _mp4(tmp_path)
     p = _mock_presign(mocker); u = _mock_put(mocker)
     zernio_upload_media(cfg, f)
     assert u.call_count == 1
-    assert not any("/media/upload" in url for url in _urls(p))
-    assert not any("/media/upload-token" in url for url in _urls(p))
+    posted = _urls(p)
+    assert all(url.split("/v2", 1)[1] in ("/media/uploads", f"/media/uploads/{_UPLOAD_ID}/complete") for url in posted)
+    assert not any(url.endswith(("/media/upload", "/media/upload-token", "/media/presign")) for url in posted)
 
 
 # ---------------------------------------------------------------- §9.3 Signed-url redaction — RESPONSE (11-14)
@@ -490,9 +512,19 @@ def test_presign_2xx_but_no_upload_url(tmp_path, monkeypatch, mocker):
 def test_presign_2xx_but_no_public_url(tmp_path, monkeypatch, mocker):
     # 31 — uploading with nothing to reference afterwards would burn the bytes for nothing.
     cfg = _cfg(tmp_path, monkeypatch); f = _mp4(tmp_path)
-    _mock_presign(mocker, _R(200, {"uploadUrl": _UPLOAD_URL}))
+    _mock_presign(mocker, _R(200, {"id": _UPLOAD_ID, "uploadUrl": _UPLOAD_URL}))
     put = _mock_put(mocker)
-    with pytest.raises(RuntimeError, match="publicUrl"):
+    with pytest.raises(RuntimeError, match="no id/uploadUrl/url"):
+        zernio_upload_media(cfg, f)
+    put.assert_not_called()
+
+
+def test_presign_2xx_but_no_upload_id(tmp_path, monkeypatch, mocker):
+    # 31b — without the slot's id the upload can never be completed: fail before the PUT spends the bytes.
+    cfg = _cfg(tmp_path, monkeypatch); f = _mp4(tmp_path)
+    _mock_presign(mocker, _R(200, {"uploadUrl": _UPLOAD_URL, "url": _PUBLIC_URL}))
+    put = _mock_put(mocker)
+    with pytest.raises(RuntimeError, match="no id/uploadUrl/url"):
         zernio_upload_media(cfg, f)
     put.assert_not_called()
 
@@ -502,7 +534,7 @@ def test_presign_2xx_non_json(tmp_path, monkeypatch, mocker):
     cfg = _cfg(tmp_path, monkeypatch); f = _mp4(tmp_path)
     _mock_presign(mocker, _R(200, ValueError("Expecting value: line 1 column 1"), text="<html>hi</html>"))
     _mock_put(mocker)
-    with pytest.raises(RuntimeError, match="presign 2xx"):
+    with pytest.raises(RuntimeError, match="media upload 2xx"):
         zernio_upload_media(cfg, f)
 
 
@@ -511,7 +543,7 @@ def test_presign_2xx_empty_body(tmp_path, monkeypatch, mocker):
     cfg = _cfg(tmp_path, monkeypatch); f = _mp4(tmp_path)
     _mock_presign(mocker, _R(200, {}))
     _mock_put(mocker)
-    with pytest.raises(RuntimeError, match="presign 2xx"):
+    with pytest.raises(RuntimeError, match="media upload 2xx"):
         zernio_upload_media(cfg, f)
 
 
@@ -530,13 +562,13 @@ def test_presign_transport_error_is_bounded_and_redacted(tmp_path, monkeypatch, 
     # API key must still never appear.
     cfg = _cfg(tmp_path, monkeypatch); f = _mp4(tmp_path)
     exc = _rq.exceptions.ConnectionError("HTTPSConnectionPool(host='zernio.com', port=443): Max retries "
-                                         "exceeded with url: /api/v1/media/presign (key sk_test) " + "Z" * 5000)
+                                         "exceeded with url: /v2/media/uploads (key sk_test) " + "Z" * 5000)
     _mock_presign(mocker, exc=exc)
     with pytest.raises(_rq.exceptions.RequestException) as ei:
         zernio_upload_media(cfg, f)
     msg = str(ei.value)
     assert "sk_test" not in msg
-    assert "media/presign" in msg                        # the presign url MAY appear — it is not a secret
+    assert "media/uploads" in msg                        # the slot url MAY appear — it is not a secret
     assert len(msg) < 300                                # detail capped at 200 + the fixed prefix
 
 
@@ -572,17 +604,17 @@ def test_media_items_not_legacy_media_key(tmp_path, monkeypatch):
 
 
 def test_tiktok_payload_shape_unchanged():
-    """Pins the shape FanOps sends today. The official Platform Settings guide documents this nested form
-    verbatim; the OpenAPI models `platformSpecificData` directly as `TikTokPlatformData`; the two current
-    official sources CONFLICT (report 09 §5.4). 21 production publishes prove it is ACCEPTED; which values
-    the platform APPLIES is unverified. This test makes any change deliberate and visible — it does NOT
-    assert the shape is correct, incorrect, or inert."""
+    """Pins the shape FanOps sends today: v2 `TikTokPlatformOptions`, flat camelCase under platformOptions (v2
+    answers 400 to v1's nested `platformSpecificData.tiktokSettings` snake_case form, which 21 production
+    publishes proved v1 ACCEPTED). Which values the platform APPLIES is unverified (report 09 §5.4). This test makes
+    any change deliberate and visible — it does NOT assert the values are applied."""
     # 39
     p = build_zernio_payload(account_id=_ACC, platform="tiktok", content="c",
                              media_urls=[_PUBLIC_URL], scheduled_time=None)
-    assert p["platforms"][0]["platformSpecificData"] == {
-        "tiktokSettings": {"privacy_level": "PUBLIC_TO_EVERYONE", "allow_comment": True, "allow_duet": True,
-                           "allow_stitch": True, "content_preview_confirmed": True, "express_consent_given": True}}
+    assert "platformSpecificData" not in p["platforms"][0]
+    assert p["platforms"][0]["platformOptions"] == {
+        "privacyLevel": "PUBLIC_TO_EVERYONE", "allowComment": True, "allowDuet": True, "allowStitch": True,
+        "contentPreviewConfirmed": True, "expressConsentGiven": True}
 
 
 def test_platforms_shape():
@@ -627,8 +659,10 @@ def test_success_transitions_queued_to_submitted_only(tmp_path, monkeypatch, moc
     # the R1/D2 gate parks it for reconcile; it must never self-promote to published.
     cfg = _live_cfg(tmp_path, monkeypatch); _accounts(tmp_path); _queued(cfg, public_url=None)
     _mock_put(mocker)
-    # requests.post is the symbol BOTH legs use: call 1 is presign, call 2 is the real /posts create.
-    mocker.patch("fanops.post.zernio.requests.post", side_effect=[_presign_ok(), _R(201, {"_id": "z_post_1"})])
+    # requests.post is the symbol every leg uses: the upload slot, its completion, then the real /posts create
+    # (v2 answers a due post 202 with the Post itself).
+    mocker.patch("fanops.post.zernio.requests.post",
+                 side_effect=[_presign_ok(), _presign_ok(), _R(202, {"id": "z_post_1", "status": "publishing"})])
     _publish_one(cfg, "p1", "zernio")
     p = Ledger.load(cfg).posts["p1"]
     assert p.state is not PostState.published

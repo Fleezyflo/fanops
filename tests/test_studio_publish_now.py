@@ -82,7 +82,8 @@ def test_publish_now_surfaces_fatal_auth(tmp_path, monkeypatch, mocker):
     _zernio_ready(cfg, monkeypatch)
     _seed(cfg)
     mocker.patch("fanops.post.zernio.requests.get",
-                 return_value=_R(200, [{"_id": "1", "platform": "instagram", "username": "ig"}]))
+                 return_value=_R(200, {"data": [{"id": "1", "platform": "instagram", "username": "ig"}],
+                                       "pagination": {"nextCursor": None, "hasMore": False}}))
     mocker.patch("fanops.post.zernio.requests.post", return_value=_R(401, {}, text="unauthorized"))
     res = actions_publish.publish_now(cfg, "p1", confirmed=True)
     assert res.ok is False and "FATAL" in res.error and "ZERNIO_API_KEY" in res.error

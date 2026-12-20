@@ -172,7 +172,9 @@ def test_closed_loop_single_owner_lift_round_trip(tmp_path, monkeypatch, mocker)
     def _http(url, **kw):
         u = str(url)
         if u.endswith("/posts") and kw.get("json") is not None:
-            return _R(201, {"_id": "sub_trust", "permalink": "https://www.instagram.com/reel/TRUST/"})
+            return _R(201, {"id": "sub_trust", "status": "published", "platforms": [
+                {"platform": "instagram", "status": "published",
+                 "platformPostUrl": "https://www.instagram.com/reel/TRUST/"}]})
         raise AssertionError(f"unexpected HTTP {u}")
     mocker.patch("fanops.post.zernio.requests.post", side_effect=_http)
     from tag_line_fakes import qualify_all

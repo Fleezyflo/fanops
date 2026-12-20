@@ -103,7 +103,7 @@ def test_cmd_track_network_runs_outside_the_lock(tmp_path, monkeypatch):
     monkeypatch.setattr("requests.get", fake_get)
     assert main(["track"]) == 0
     assert seen.get("lock_free") is True
-    assert "analytics" in (seen.get("url") or "")
+    assert (seen.get("url") or "").endswith("/metrics/posts")
 
 
 def test_learn_pass_fetch_runs_outside_the_lock(tmp_path, monkeypatch):

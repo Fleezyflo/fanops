@@ -238,10 +238,9 @@ def _zernio_env(monkeypatch):
     monkeypatch.delenv("BLOTATO_API_KEY", raising=False)
 
 def _sweep(sid, analytics, platform="youtube"):
-    # One page of Zernio's GET /analytics list (AnalyticsListResponse): the row matched by latePostId.
-    return {"posts": [{"latePostId": sid, "platforms": [{"platform": platform, "syncStatus": "synced",
-                                                         "analytics": analytics}]}],
-            "pagination": {"page": 1, "pages": 1}}
+    # One page of Zernio's GET /metrics/posts (v2 getPostMetrics): one row per publication, matched by postId.
+    return {"data": [{"postId": sid, "platform": platform, "syncStatus": "synced", "metrics": analytics}],
+            "pagination": {"nextCursor": None, "hasMore": False}, "meta": {}}
 
 def _published(pid, sid):
     # What these verify (id threading, lift compute) is reader-generic; YouTube is one Zernio-read platform.
@@ -254,7 +253,7 @@ def test_default_list_posts_zernio_backend_sweeps_for_ids(tmp_path, monkeypatch,
     spy = mocker.patch("requests.get", return_value=_R(200, _sweep("sid1", {"shares": 4})))
     rows = list(_default_list_posts(cfg, submission_ids=["sid1"])("30d"))
     assert rows == [{"postSubmissionId": "sid1", "metrics": {"shares": 4.0}, "_raw_labels": ["shares"]}]
-    assert spy.call_args[0][0].rstrip("/").endswith("/analytics")        # one list sweep, never a read per post
+    assert spy.call_args[0][0].rstrip("/").endswith("/metrics/posts")        # one list sweep, never a read per post
 
 def test_default_list_posts_zernio_no_ids_yields_empty(tmp_path, monkeypatch, mocker):
     from fanops.track import _default_list_posts
@@ -275,7 +274,7 @@ def test_default_list_posts_routes_ig_to_zernio(tmp_path, monkeypatch, mocker):
     assert len(rows) == 1 and rows[0]["postSubmissionId"] == "s_ig"
     assert rows[0]["metrics"]["reach"] == 1000.0
     url = spy.call_args[0][0]
-    assert url.rstrip("/").endswith("/analytics")
+    assert url.rstrip("/").endswith("/metrics/posts")
     assert "graph.facebook" not in url
 
 def test_default_list_posts_skips_a_retired_route(tmp_path, monkeypatch, mocker):
@@ -301,17 +300,15 @@ def test_default_list_posts_tiktok_still_routes_to_zernio(tmp_path, monkeypatch,
     cfg = Config(root=tmp_path)
     tk = Post(id="tk1", parent_id="c", account="a", account_id="1", platform=Platform.tiktok,
               caption="x", state=PostState.published, submission_id="s_tk", public_url="https://www.instagram.com/p/c/")
-    sweep = {"posts": [{"latePostId": "s_tk", "platforms": [{"platform": "tiktok", "syncStatus": "synced",
-                                                               "analytics": {"reach": 5}}]}],
-             "pagination": {"page": 1, "pages": 1}}
+    sweep = _sweep("s_tk", {"reach": 5}, "tiktok")
     spy = mocker.patch("requests.get", return_value=_R(200, sweep))
     rows = list(_default_list_posts(cfg, posts=[tk])("30d"))
     assert len(rows) == 1 and rows[0]["postSubmissionId"] == "s_tk"
     assert rows[0]["metrics"]["reach"] == 5
     url = spy.call_args[0][0]
-    assert url.rstrip("/").endswith("/analytics")
+    assert url.rstrip("/").endswith("/metrics/posts")
     assert "postId" not in spy.call_args.kwargs.get("params", {})        # one list sweep, never a read per post
-    assert "analytics/post/" not in url
+    assert "/metrics/posts/" not in url
     assert "graph.facebook" not in url
 
 def test_metrics_client_unknown_backend_fails_closed(tmp_path):

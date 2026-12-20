@@ -1,9 +1,10 @@
 # tests/test_zernio.py — Slice 1: the Zernio poster backend (FANOPS_POSTER=zernio). All offline
-# (mocked requests). REST contract (operator-pasted docs): Authorization: Bearer <sk_…>, base
-# https://zernio.com/api/v1, POST /posts {content, publishNow, platforms:[{platform, accountId}]},
-# GET /accounts -> {accounts:[{_id, platform}]}. The create-post response id key + accounts shape are
-# INTEGRATION CHECKPOINTS (locked by SHAPE here); verified live by the
-# operator at connect/publish. publishNow:true because FanOps already gated the schedule.
+# (mocked requests). REST contract, Zernio API v2 (OpenAPI 2.20261219.172856): Authorization: Bearer <sk_…>, base
+# https://api.zernio.com/v2, POST /posts {content, publishNow, platforms:[{platform, accountId, platformOptions}]}
+# -> the Post itself (201 not yet due, 202 due now) with its root `id`; GET /accounts -> {data:[{id, platform,
+# username}], pagination:{nextCursor, hasMore}}. The create-post response id key + accounts shape are
+# INTEGRATION CHECKPOINTS (locked by SHAPE here); the accounts shape was read live 2026-12-20.
+# publishNow:true because FanOps already gated the schedule.
 import json
 from pathlib import Path
 import pytest
@@ -31,7 +32,7 @@ def _cfg(tmp_path, monkeypatch):
 
 def _post(pid="p1", acct_id="acc_abc"):
     # created_at is REQUIRED to publish (report 11 §8.4): it is the per-incarnation discriminator in the
-    # x-request-id, and a post without one is refused BEFORE the network rather than sent with a fabricated
+    # Idempotency-Key, and a post without one is refused BEFORE the network rather than sent with a fabricated
     # key. Every production mint site stamps it (crosspost / repost / crosspost_to_account) and the live
     # ledger has 0 posts without one, so a fixture lacking it was never a shape production could produce.
     return Post(id=pid, parent_id="c1", account="tk", account_id=acct_id, platform=Platform.tiktok,
@@ -49,9 +50,9 @@ def test_poster_backend_accepts_zernio(tmp_path, monkeypatch):
 
 def test_zernio_url_defaults_and_overrides(tmp_path, monkeypatch):
     monkeypatch.delenv("ZERNIO_API_URL", raising=False)
-    assert Config(root=tmp_path).zernio_url == "https://zernio.com/api/v1"
-    monkeypatch.setenv("ZERNIO_API_URL", "https://eu.zernio.com/api/v1/")
-    assert Config(root=tmp_path).zernio_url == "https://eu.zernio.com/api/v1/"
+    assert Config(root=tmp_path).zernio_url == "https://api.zernio.com/v2"
+    monkeypatch.setenv("ZERNIO_API_URL", "https://eu.zernio.com/v2/")
+    assert Config(root=tmp_path).zernio_url == "https://eu.zernio.com/v2/"
 
 def test_is_live_backend_true_only_with_key(tmp_path, monkeypatch):
     monkeypatch.setenv("FANOPS_POSTER", "zernio")
@@ -78,7 +79,7 @@ def test_payload_shape():
     plat = p["platforms"][0]
     assert plat["platform"] == "tiktok" and plat["accountId"] == "acc_abc"
     assert p["mediaItems"] == [{"type": "video", "url": "https://media.zernio.com/x.mp4"}]
-    assert plat["platformSpecificData"]["tiktokSettings"]["content_preview_confirmed"] is True
+    assert plat["platformOptions"]["contentPreviewConfirmed"] is True and "platformSpecificData" not in plat
 
 
 def test_recorded_http_body_matches_fixture():
@@ -128,7 +129,7 @@ def test_zernio_content_is_posted_text_for(tmp_path, monkeypatch, mocker):
     assert want == "hello there\n" + line()
     cap = {}
     mocker.patch("fanops.post.zernio.requests.post",
-                 side_effect=lambda *a, **kw: cap.update(json=kw.get("json")) or _R(201, {"_id": "z_1"}))
+                 side_effect=lambda *a, **kw: cap.update(json=kw.get("json")) or _R(202, {"id": "z_1"}))
     ZernioPoster(cfg).publish(led, "p1")
     assert cap["json"]["content"] == want
     assert led.posts["p1"].sent_content == want and led.posts["p1"].caption == "hello there #invented"
@@ -141,7 +142,7 @@ def test_publish_submitted_on_2xx_with_id(tmp_path, monkeypatch, mocker):
     cap = {}
     def _p(url, **kw):
         cap["json"] = kw.get("json")
-        return _R(201, {"_id": "z_1"})
+        return _R(202, {"id": "z_1", "status": "publishing"})
     mocker.patch("requests.post", side_effect=_p)
     led = ZernioPoster(cfg).publish(led, "p1")
     want = posted_text_for(cfg, led, led.posts["p1"])
@@ -149,10 +150,12 @@ def test_publish_submitted_on_2xx_with_id(tmp_path, monkeypatch, mocker):
     assert cap["json"]["content"] == want
     assert led.posts["p1"].state is PostState.submitted and led.posts["p1"].submission_id == "z_1"
 
-def test_publish_accepts_nested_post_id(tmp_path, monkeypatch, mocker):
+def test_publish_reads_a_201_post_like_a_202(tmp_path, monkeypatch, mocker):
+    # v2 answers 201 when the post is not yet due and 202 when it is: both are the Post, both carry its root id.
     cfg = _cfg(tmp_path, monkeypatch); led = _led(cfg, _post())
-    mocker.patch("fanops.post.zernio.requests.post", return_value=_R(200, {"post": {"_id": "z_9"}}))
-    assert ZernioPoster(cfg).publish(led, "p1").posts["p1"].submission_id == "z_9"
+    mocker.patch("fanops.post.zernio.requests.post", return_value=_R(201, {"id": "z_9", "status": "scheduled"}))
+    out = ZernioPoster(cfg).publish(led, "p1").posts["p1"]
+    assert out.state is PostState.submitted and out.submission_id == "z_9"
 
 def test_publish_401_is_typed_auth_redacted(tmp_path, monkeypatch, mocker):
     cfg = _cfg(tmp_path, monkeypatch); led = _led(cfg, _post())
@@ -179,18 +182,30 @@ def test_publish_2xx_no_id_parks_needs_reconcile(tmp_path, monkeypatch, mocker):
     mocker.patch("fanops.post.zernio.requests.post", return_value=_R(200, {"ok": True}))
     assert ZernioPoster(cfg).publish(led, "p1").posts["p1"].state is PostState.needs_reconcile
 
+
+def test_publish_v1_id_shapes_are_not_a_v2_post_id(tmp_path, monkeypatch, mocker):
+    # NEGATIVE CONTROL: v1's `_id` and `{post:{_id}}` are not the v2 Post. Reading them as an id would record a
+    # submission_id v2 never issued; unreadable, the create parks, never fails (it may be live).
+    cfg = _cfg(tmp_path, monkeypatch)
+    for pid, body in (("pa", {"_id": "z_1"}), ("pb", {"post": {"_id": "z_9"}})):
+        mocker.patch("fanops.post.zernio.requests.post", return_value=_R(202, body))
+        out = ZernioPoster(cfg).publish(_led(cfg, _post(pid=pid)), pid).posts[pid]
+        assert out.state is PostState.needs_reconcile and out.submission_id is None
+
 def test_publish_other_4xx_fails(tmp_path, monkeypatch, mocker):
     cfg = _cfg(tmp_path, monkeypatch); led = _led(cfg, _post())
     mocker.patch("fanops.post.zernio.requests.post", return_value=_R(422, {}, text="bad"))
     assert ZernioPoster(cfg).publish(led, "p1").posts["p1"].state is PostState.failed
 
 def test_publish_207_parks_while_422_still_fails(tmp_path, monkeypatch, mocker):
+    # v2 has no 207 (v1's partial-success answer): a 2xx without the Post's id is Zernio accepting something we
+    # cannot name, so it parks for reconcile — never `failed`, which would re-queue a post that may be live.
     cfg = _cfg(tmp_path, monkeypatch)
     mocker.patch("fanops.post.zernio.requests.post", return_value=_R(207, {"partial": "SENTINEL"}, text="partial"))
     led = _led(cfg, _post(pid="p207"))
     out = ZernioPoster(cfg).publish(led, "p207").posts["p207"]
     assert out.state is PostState.needs_reconcile
-    assert "http_207" in (out.error_reason or "")
+    assert "success_no_id" in (out.error_reason or "")
     assert "SENTINEL" not in (out.error_reason or "")
     mocker.patch("fanops.post.zernio.requests.post", return_value=_R(422, {}, text="bad"))
     led2 = _led(cfg, _post(pid="p422"))
@@ -204,7 +219,7 @@ def test_publish_network_error_parks_needs_reconcile(tmp_path, monkeypatch, mock
 
 def test_publish_429_then_success(tmp_path, monkeypatch, mocker):
     cfg = _cfg(tmp_path, monkeypatch); led = _led(cfg, _post())
-    mocker.patch("fanops.post.zernio.requests.post", side_effect=[_R(429, {}, text="rate"), _R(201, {"_id": "z_2"})])
+    mocker.patch("fanops.post.zernio.requests.post", side_effect=[_R(429, {}, text="rate"), _R(202, {"id": "z_2"})])
     led = ZernioPoster(cfg).publish(led, "p1")
     assert led.posts["p1"].state is PostState.submitted and led.posts["p1"].submission_id == "z_2"
 
@@ -216,18 +231,23 @@ def test_missing_key_raises_typed_auth(tmp_path, monkeypatch):
         ZernioPoster(Config(root=tmp_path))
 
 
-# ---- list accounts (Go-Live picklist): GET /accounts -> {accounts:[{_id, platform}]} ----
+# ---- list accounts (Go-Live picklist): GET /accounts -> {data:[{id, platform, username}], pagination} ----
+_LAST_PAGE = {"nextCursor": None, "hasMore": False}
+
+
 def test_list_accounts_parses_id_platform(tmp_path, monkeypatch, mocker):
     cfg = _cfg(tmp_path, monkeypatch)
     mocker.patch("fanops.post.zernio.requests.get",
-                 return_value=_R(200, {"accounts": [{"_id": "acc_abc", "platform": "tiktok", "name": "fan1"}]}))
+                 return_value=_R(200, {"data": [{"id": "acc_abc", "platform": "tiktok", "username": "fan1"}],
+                                       "pagination": _LAST_PAGE}))
     out = zernio_list_accounts(cfg)
     assert out == [ZernioAccount("acc_abc", "fan1", "tiktok")]
 
-def test_list_accounts_accepts_bare_list_and_skips_malformed(tmp_path, monkeypatch, mocker):
+def test_list_accounts_skips_malformed_items(tmp_path, monkeypatch, mocker):
     cfg = _cfg(tmp_path, monkeypatch)
     mocker.patch("fanops.post.zernio.requests.get",
-                 return_value=_R(200, [{"name": "no id"}, "garbage", {"_id": "ok", "platform": "tiktok"}]))
+                 return_value=_R(200, {"data": [{"displayName": "no id"}, "garbage", {"_id": "v1 key"},
+                                                {"id": "ok", "platform": "tiktok"}], "pagination": _LAST_PAGE}))
     assert zernio_list_accounts(cfg) == [ZernioAccount("ok", "tiktok", "tiktok")]
 
 def test_list_accounts_401_typed_redacted(tmp_path, monkeypatch, mocker):
@@ -241,7 +261,7 @@ def test_list_accounts_401_typed_redacted(tmp_path, monkeypatch, mocker):
 # ---- cheap auth probe (Go-Live "Save & test") ----
 def test_check_auth_true_on_2xx(tmp_path, monkeypatch, mocker):
     cfg = _cfg(tmp_path, monkeypatch)
-    mocker.patch("fanops.post.zernio.requests.get", return_value=_R(200, {"accounts": []}))
+    mocker.patch("fanops.post.zernio.requests.get", return_value=_R(200, {"data": [], "pagination": _LAST_PAGE}))
     assert zernio_check_auth(cfg) is True
 
 def test_check_auth_raises_on_401(tmp_path, monkeypatch, mocker):

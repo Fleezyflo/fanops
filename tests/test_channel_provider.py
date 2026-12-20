@@ -176,7 +176,7 @@ def test_metrics_routing_uses_effective_provider_skips_none(tmp_path, monkeypatc
              Post(id="p2", parent_id="c", account="ig", account_id="i1", platform=Platform.instagram,
                   caption="c", state=PostState.published, submission_id="s2", public_url="https://instagram.com/p/2")]
     track._default_list_posts(cfg, posts=posts)()
-    assert seen and all("/analytics" in u for u in seen)
+    assert seen and all(u.endswith("/metrics/posts") for u in seen)
 
 
 def test_reconcile_routing_uses_effective_provider_skips_none(tmp_path, monkeypatch):

@@ -50,9 +50,9 @@ def _wire(mocker):
 
     def _post(url, **kw):
         sent.append(kw.get("json") or {})
-        return _R(201, {"_id": "z_1"})
+        return _R(202, {"id": "z_1", "status": "publishing"})
 
-    mocker.patch("requests.get", return_value=_R(200, {"accounts": []}))   # the Studio guard's auth probe
+    mocker.patch("requests.get", return_value=_R(200, {"data": [], "pagination": {"nextCursor": None, "hasMore": False}}))  # the Studio guard's auth probe
     mocker.patch("requests.post", side_effect=_post)
     return sent
 

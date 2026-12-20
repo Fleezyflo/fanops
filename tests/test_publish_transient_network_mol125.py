@@ -74,17 +74,19 @@ def test_transient_pre_send_not_failed_on_first_failure(tmp_path, monkeypatch, m
     n = {"presign": 0}
     def _post(url, **kw):
         u = str(url)
-        if "/media/presign" in u:
+        if u.endswith("/media/uploads"):
             n["presign"] += 1
             if n["presign"] == 1:
-                raise _rq.exceptions.ReadTimeout("zernio.com Read timed out (read timeout=30)")
-            return _R(200, {"uploadUrl": "https://signed.example/u", "publicUrl": "https://media.zernio.com/x.mp4"})
-        if "/posts" in u:
-            return _R(201, {"_id": "z_1"})
+                raise _rq.exceptions.ReadTimeout("api.zernio.com Read timed out (read timeout=30)")
+            return _R(200, {"id": "up_1", "uploadUrl": "https://signed.example/u", "url": "https://media.zernio.com/x.mp4"})
+        if u.endswith("/media/uploads/up_1/complete"):
+            return _R(200, {"id": "up_1", "url": "https://media.zernio.com/x.mp4", "status": "completed"})
+        if u.endswith("/posts"):
+            return _R(202, {"id": "z_1", "status": "publishing"})
         raise AssertionError(u)
     mocker.patch("requests.post", side_effect=_post)
     mocker.patch("requests.put", return_value=_R(200, {}))
-    mocker.patch("requests.get", return_value=_R(200, {"accounts": []}))
+    mocker.patch("requests.get", return_value=_R(200, {"data": [], "pagination": {"nextCursor": None, "hasMore": False}}))
     _publish_one(cfg, "p1", "zernio")
     p = Ledger.load(cfg).posts["p1"]
     assert n["presign"] == 2
@@ -256,7 +258,7 @@ def test_a_failed_429_is_not_resent_in_its_pass_and_returns_after_the_hour(tmp_p
 
     def _post(url, **kw):                               # Zernio accepts the create once the post is sent again
         sent.append(clock["now"])
-        return _R(201, {"_id": "z_2"})
+        return _R(202, {"id": "z_2", "status": "publishing"})
 
     mocker.patch("requests.post", side_effect=_post)
 

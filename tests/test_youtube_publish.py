@@ -1,7 +1,8 @@
 # tests/test_youtube_publish.py — YouTube Shorts via Zernio.
 # Three contracts: (1) youtube renders 9:16 Shorts geometry (not 16:9 long-form); (2) the Zernio
-# YouTube post carries platformSpecificData — title (the per-account hook, fallback artist_name) + the
-# `visibility` — and the three tags in the root `tags`, with NO post_type; (3) a non-youtube post carries
+# YouTube post carries platforms[].platformOptions — title (the per-account hook, fallback artist_name), the
+# `visibility` and the three tags (v2 reads root `tags` as Zernio's own labels), with NO post_type; (3) a
+# non-youtube post carries
 # none of it (the firewall). The post `content` (caption) becomes the YouTube DESCRIPTION; the title is the
 # burned hook. The payload builder's own shape is tests/test_zernio_switchover.py's.
 import fanops.config as cfgmod
@@ -14,7 +15,7 @@ from tag_line_fakes import TAGS, line, qualify
 
 def _yt_post(**kw):
     # Zernio's YouTube payload has no post_type; mint leaves None. Explicit post_type="post" here is still
-    # valid (the builder ignores it). created_at: Zernio refuses to POST without it (its x-request-id).
+    # valid (the builder ignores it). created_at: Zernio refuses to POST without it (its Idempotency-Key).
     base = dict(id="p1", parent_id="clip_1", account="a", account_id="yt_intg",
                 platform=Platform.youtube, caption="full description here", created_at="2026-06-01T00:00:00Z",
                 post_type="post", media_urls=["https://media.zernio.com/m/m.mp4"])
@@ -32,7 +33,7 @@ class _R:
 def _mock_post_ok(mocker):
     cap = {}
     def fake_post(url, headers=None, json=None, timeout=None, **kw):
-        cap["json"] = json; return _R(201, {"_id": "sub1"})
+        cap["json"] = json; return _R(202, {"id": "sub1", "status": "publishing"})
     mocker.patch("requests.post", side_effect=fake_post)
     return cap
 
@@ -63,12 +64,12 @@ def test_publish_youtube_title_from_moment_hook(tmp_path, monkeypatch, mocker):
     qualify(cfg, led, led.posts["p1"])
     cap = _mock_post_ok(mocker)
     ZernioPoster(cfg).publish(led, "p1")
-    s = cap["json"]["platforms"][0]["platformSpecificData"]
+    s = cap["json"]["platforms"][0]["platformOptions"]
     assert cap["json"]["platforms"][0]["platform"] == "youtube"
     assert s["title"] == "they slept on me" and s["visibility"] == "public"
     content = cap["json"]["content"]
     assert content == line() + "\nfull description here"   # U3: the three first, then the caption -> description
-    assert cap["json"]["tags"] == [t[1:] for t in TAGS]
+    assert s["tags"] == [t[1:] for t in TAGS] and "tags" not in cap["json"]
 
 def test_publish_youtube_title_falls_back_to_artist(tmp_path, monkeypatch, mocker):
     monkeypatch.setenv("ZERNIO_API_KEY", "k")
@@ -78,7 +79,7 @@ def test_publish_youtube_title_falls_back_to_artist(tmp_path, monkeypatch, mocke
     led.add_post(_yt_post())                      # no hook -> floor
     cap = _mock_post_ok(mocker)
     ZernioPoster(cfg).publish(led, "p1")
-    assert cap["json"]["platforms"][0]["platformSpecificData"]["title"] == "Moh Flow"
+    assert cap["json"]["platforms"][0]["platformOptions"]["title"] == "Moh Flow"
 
 
 def test_youtube_undeclared_post_type_still_publishes(tmp_path, monkeypatch, mocker):
@@ -91,7 +92,7 @@ def test_youtube_undeclared_post_type_still_publishes(tmp_path, monkeypatch, moc
     assert cap.get("json"), "undeclared YouTube must still POST"
     plat = cap["json"]["platforms"][0]
     assert plat["platform"] == "youtube"
-    assert "post_type" not in plat["platformSpecificData"]
+    assert "post_type" not in plat["platformOptions"]
 
 def test_publish_instagram_still_stub(tmp_path, monkeypatch, mocker):
     monkeypatch.setenv("ZERNIO_API_KEY", "k")
@@ -123,5 +124,5 @@ def test_youtube_ships_the_tag_line_first_and_in_tags(tmp_path, monkeypatch, moc
     body = cap["json"]
     assert body["content"] == line() + "\nfull description here"   # the three first, never the lock's
     assert "#wave" not in body["content"]
-    assert body["tags"] == [t[1:] for t in TAGS]
+    assert body["platforms"][0]["platformOptions"]["tags"] == [t[1:] for t in TAGS] and "tags" not in body
     assert led.posts["p1"].caption == "full description here"
