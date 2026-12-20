@@ -218,3 +218,28 @@ def test_doctor_graph_row_warns_without_credentials_and_is_na_without_any_instag
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u")
     row = doctor._instagram_graph_check(Config(root=tmp_path))
     assert row["severity"] == "warn" and "META_GRAPH_TOKEN and META_IG_USER_ID unset" in row["hint"]
+
+
+def test_graph_never_sends_a_keyword_records_name_as_a_node_id(tmp_path, monkeypatch):
+    """NEGATIVE CONTROL (Unit: ig-activity-keyword-source). The Safari keyword search serves no tag id, so a record
+    it wrote carries the tag's own name as `graph_id`. Sent to Graph as a node id, `#alpha/top_media` is refused
+    and the name never measures; Graph resolves it with one search instead. A real node id is still reused."""
+    _creds(monkeypatch)
+    cfg = Config(root=tmp_path)
+    _sidecar(cfg, ["#alpha", "#beta"])
+    old = (T0 - timedelta(days=10)).isoformat()
+    cfg.hashtags_path.parent.mkdir(parents=True, exist_ok=True)
+    cfg.hashtags_path.write_text(json.dumps({
+        "#alpha": {"graph_id": "#alpha", "measured_at": old, "like_count": 5.0},
+        "#beta": {"graph_id": "h_beta", "measured_at": old, "like_count": 5.0}}))
+    calls = _graph(monkeypatch, search=lambda q: (200, {"data": [{"id": f"h_{q}"}]}), top={
+        "h_alpha": [{"media_product_type": "REELS", "like_count": 300, "timestamp": _ts(T0 - timedelta(days=1))}],
+        "h_beta": [{"media_product_type": "REELS", "like_count": 40, "timestamp": _ts(T0 - timedelta(days=1))}]})
+    assert refresh_store_if_due(cfg, now=T0)["refreshed"] is True
+    paths = [p for p, _ in calls]
+    assert not any(p.startswith("#") for p in paths)
+    assert [params["q"] for p, params in calls if p == "ig_hashtag_search"] == ["alpha"]
+    assert "h_alpha/top_media" in paths and "h_beta/top_media" in paths
+    m = load_measurements(cfg)
+    assert m["#alpha"]["graph_id"] == "h_alpha" and m["#alpha"]["current_top_reel_like_max_7d"] == 300.0
+    assert m["#beta"]["current_top_reel_like_max_7d"] == 40.0
