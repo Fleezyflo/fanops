@@ -3,6 +3,7 @@
   "approved_breaking_changes": [
     "module fanops.hashtag_migrate was REMOVED — every KB claim about it is now about nothing",
     "environment variable FANOPS_HASHTAG_TRENDS is no longer read — a deployment setting it now has NO EFFECT, silently",
+    "environment variable FANOPS_IG_SCRAPE_PASSWORD is no longer read — a deployment setting it now has NO EFFECT, silently",
     "route REMOVED: POST /personas/corpus/add",
     "route REMOVED: POST /personas/corpus/remove",
     "route REMOVED: POST /personas/recommend",

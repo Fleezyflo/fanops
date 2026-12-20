@@ -4,29 +4,29 @@ from fanops.cli import main
 from tests.conftest import _REAL_CLAUDE_LOGIN_STATUS   # bound at collection, before the autouse stub
 
 def test_hashtags_cli_help_is_safari_sidecar(capsys):
-    """Current hashtags help is instagrapi envelope — no Chrome/Safari harvest."""
+    """Hashtags help names each account's Safari profile — never instagrapi, a password, or Chrome."""
     with pytest.raises(SystemExit) as e:
         main(["hashtags", "--help"])
     assert e.value.code == 0
     out = capsys.readouterr().out
-    assert "instagrapi" in out.lower()
+    assert "safari" in out.lower()
+    assert "instagrapi" not in out.lower() and "envelope" not in out.lower()
     assert "chrome" not in out.lower()
-    assert "safari" not in out.lower()
     assert "harvest" not in out.lower()
     with pytest.raises(SystemExit) as e:
         main(["hashtags", "refresh", "--help"])
     assert e.value.code == 0
     refresh = capsys.readouterr().out
-    assert "instagrapi" in refresh.lower()
+    assert "Safari" in refresh
+    assert "instagrapi" not in refresh.lower()
     assert "harvest" not in refresh.lower()
-    assert "Safari" not in refresh
     with pytest.raises(SystemExit) as e:
         main(["hashtags", "scrape-login", "--help"])
     assert e.value.code == 0
     login = capsys.readouterr().out
+    assert "Safari" in login
     assert "Chrome" not in login
-    assert "instagrapi" in login.lower()
-    assert "Safari" not in login
+    assert "instagrapi" not in login.lower() and "password" not in login.lower()
     with pytest.raises(SystemExit) as e:
         main(["hashtags", "discover", "--help"])
     assert e.value.code == 0
@@ -1053,7 +1053,6 @@ def test_main_hashtags_refresh_writes_the_cache_failopen(tmp_path, monkeypatch, 
     # Without scrape session Layer A aborts loudly (exit 2) and leaves the cache untouched.
     from fanops.config import Config
     monkeypatch.delenv("FANOPS_IG_SCRAPE_USER", raising=False)
-    monkeypatch.delenv("FANOPS_IG_SCRAPE_PASSWORD", raising=False)
     monkeypatch.chdir(tmp_path)
     assert main(["hashtags", "refresh"]) == 2
     log = Config(root=tmp_path).log_path.read_text().lower()

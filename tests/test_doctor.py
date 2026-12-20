@@ -601,126 +601,60 @@ def _fake_launchctl_daemon(**spec):
     return run
 
 
-# --- Hashtag Layer A scrape session (instagrapi) ---
-def test_doctor_hashtag_scrape_session_check(tmp_path, monkeypatch):
-    """MOL-965: soft setup incompleteness is N/A (omitted) — never ok=True pretend PASS."""
-    from fanops import doctor
-    from fanops.config import Config
+# --- Hashtag Layer A Safari seat ---
+def test_doctor_hashtag_scrape_check_is_na_without_a_scrape_user(tmp_path, monkeypatch):
+    """MOL-965: FANOPS_IG_SCRAPE_USER unset is N/A (omitted) — never ok=True pretend PASS. Listed and not held
+    is a PASS: the seat is the account's Safari profile, which leaves no file to look for."""
     monkeypatch.delenv("FANOPS_IG_SCRAPE_USER", raising=False)
-    monkeypatch.delenv("FANOPS_IG_SCRAPE_PASSWORD", raising=False)
     cfg = Config(root=tmp_path)
     rep = doctor.doctor_report(cfg)
     assert not any("hashtag Layer A scrape" in c["label"] for c in rep["checks"])
     assert doctor._hashtag_scrape_check(cfg) is None
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u")
-    monkeypatch.setenv("FANOPS_IG_SCRAPE_PASSWORD", "p")
-    # Credentials alone (no session file) still N/A — setup-in-progress, not a green PASS.
-    rep2 = doctor.doctor_report(Config(root=tmp_path))
-    assert not any("hashtag Layer A scrape" in c["label"] for c in rep2["checks"])
-    assert doctor._hashtag_scrape_check(Config(root=tmp_path)) is None
-
-
-
-def test_doctor_hashtag_scrape_soft_ok_when_any_session_among_users(tmp_path, monkeypatch):
-    """Empty/garbage session among listed users must not be ok=True (presence of `{}` is not a PASS)."""
-    from fanops import doctor
-    from fanops.config import Config
-    from fanops.ig_hashtag_scrape import _session_is_envelope, scrape_session_path
-    monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "a,b")
-    monkeypatch.delenv("FANOPS_IG_SCRAPE_PASSWORD", raising=False)
-    cfg = Config(root=tmp_path)
-    sess = scrape_session_path(cfg, "b")
-    sess.parent.mkdir(parents=True, exist_ok=True)
-    sess.write_text("{}")
-    assert _session_is_envelope(sess) is False
-    row = doctor._hashtag_scrape_check(cfg)
-    assert row is None or row.get("ok") is not True
-
-
-def test_doctor_hashtag_scrape_garbage_session_is_not_ok(tmp_path, monkeypatch):
-    """Garbage session file must not be a green PASS; password must not leak into the row."""
-    from fanops import doctor
-    from fanops.config import Config
-    from fanops.ig_hashtag_scrape import _session_is_envelope, scrape_session_path
-    monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u")
-    monkeypatch.setenv("FANOPS_IG_SCRAPE_PASSWORD", "secret-password-must-not-leak")
-    cfg = Config(root=tmp_path)
-    sess = scrape_session_path(cfg, "u")
-    sess.parent.mkdir(parents=True, exist_ok=True)
-    sess.write_text("not-json{{{")
-    assert _session_is_envelope(sess) is False
-    row = doctor._hashtag_scrape_check(cfg)
-    assert row is None or row.get("ok") is not True
-    blob = "" if row is None else f"{row.get('hint','')}{row.get('label','')}"
-    assert "secret-password" not in blob
-
-
-def test_doctor_hashtag_scrape_session_presence_ok_without_probe(tmp_path, monkeypatch):
-    """HT3: dump_settings envelope → PASS; open_client / tag probe never called (even if they would fail)."""
-    from fanops import doctor
-    from fanops.config import Config
-    from fanops.ig_hashtag_scrape import ScrapeUnavailable
-    monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u")
-    monkeypatch.setenv("FANOPS_IG_SCRAPE_PASSWORD", "secret-password-must-not-leak")
-    cfg = Config(root=tmp_path)
-    from fanops.ig_hashtag_scrape import scrape_session_path
-    _sess = scrape_session_path(cfg, "u")
-    _sess.parent.mkdir(parents=True, exist_ok=True)
-    _sess.write_text(json.dumps({
-        "uuids": {"uuid": "u", "phone_id": "p"},
-        "authorization_data": {"ds_user_id": "1"},
-    }))
-    import fanops.ig_hashtag_scrape as igs
-    calls = {"open": 0}
-    def boom(*_a, **_k):
-        calls["open"] += 1
-        raise ScrapeUnavailable("scrape login failed: login_required")
-    monkeypatch.setattr(igs, "open_client", boom)
-    row = doctor._hashtag_scrape_check(cfg)
+    row = doctor._hashtag_scrape_check(Config(root=tmp_path))
     assert row["ok"] is True and row["hint"] == ""
-    assert calls == {"open": 0}
-    assert "secret-password" not in row["hint"] and "secret-password" not in row["label"]
 
 
-def test_doctor_hashtag_scrape_check_fails_a_session_instagram_refused(tmp_path, monkeypatch):
-    """NEGATIVE CONTROL. Dec 19: doctor PASSed "scrape session present" while every tick logged LoginRequired for
-    the saved sessions, because it checked only that the file existed. The tick now records the refusal as a login
-    hold on the account (`open_client`); the doctor FAILs when every saved session is held, WARNs when some are,
-    and still calls nothing (HT3)."""
+def test_doctor_hashtag_scrape_check_fails_when_every_safari_seat_is_refused(tmp_path, monkeypatch):
+    """NEGATIVE CONTROL. Dec 19: doctor PASSed "scrape session present" while every tick logged LoginRequired,
+    because it judged an instagrapi envelope file. The tick records Instagram's refusal as an auth hold on the
+    account; the doctor judges EVERY scrape user by that hold — with no envelope file anywhere — FAILs when all
+    are held, WARNs when some are, names the Safari window as the fix, and calls nothing (HT3)."""
     from datetime import datetime, timezone
-    from fanops import doctor
-    from fanops.config import Config
     from fanops.hashtag_scrape_policy import _AUTH_DEATH_DELAY_S, _AUTH_DEATH_REASON, _persist_cooldown
-    from fanops.ig_hashtag_scrape import scrape_session_path
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "a,b")
-    monkeypatch.delenv("FANOPS_IG_SCRAPE_PASSWORD", raising=False)
     cfg = Config(root=tmp_path)
-    for u in ("a", "b"):
-        sess = scrape_session_path(cfg, u)
-        sess.parent.mkdir(parents=True, exist_ok=True)
-        sess.write_text(json.dumps({"uuids": {"uuid": u}, "authorization_data": {"ds_user_id": "1"}}))
     assert doctor._hashtag_scrape_check(cfg)["severity"] == "ok"
     now = datetime.now(timezone.utc)
     _persist_cooldown(cfg, now, reason=_AUTH_DEATH_REASON, delay_s=_AUTH_DEATH_DELAY_S, user="a")
     row = doctor._hashtag_scrape_check(cfg)
     assert row["severity"] == "warn"
-    assert row["hint"] == "Instagram refused the saved session for a — run fanops hashtags scrape-login"
+    assert row["hint"] == ("Instagram refused a in Safari — log in to Instagram in that account's Safari profile "
+                           "window, then run fanops hashtags scrape-login")
     _persist_cooldown(cfg, now, reason=_AUTH_DEATH_REASON, delay_s=_AUTH_DEATH_DELAY_S, user="b")
     row = doctor._hashtag_scrape_check(cfg)
     assert row["severity"] == "fail" and row["ok"] is False
-    assert "Instagram refused the saved session for a, b" in row["hint"]
+    assert row["hint"].startswith("Instagram refused a, b in Safari")
+    assert not list(cfg.control.glob("ig_scrape_session*.json"))
+
+
+def test_doctor_hashtag_scrape_check_fails_an_unreadable_cooldown_file(tmp_path, monkeypatch):
+    from fanops.hashtag_scrape_policy import _cooldown_path
+    monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u")
+    cfg = Config(root=tmp_path)
+    _cooldown_path(cfg).parent.mkdir(parents=True, exist_ok=True)
+    _cooldown_path(cfg).write_text("not-json{{{")
+    row = doctor._hashtag_scrape_check(cfg)
+    assert row["ok"] is False and "cannot tell whether Instagram refused" in row["hint"]
 
 
 def test_doctor_hashtag_scrape_check_source_has_no_live_probe():
-    """HT3 acceptance: doctor hashtag check must not call tag API / open_client."""
+    """HT3 acceptance: the doctor hashtag check reads the cooldown file only — never Safari, never the tag API."""
     import inspect
-    from fanops import doctor
     src = inspect.getsource(doctor._hashtag_scrape_check)
-    assert "resolve_hashtag_scrape" not in src
-    assert "open_client as" not in src
-    assert "opener(" not in src
-    assert "probe(" not in src
-    assert "_session_is_envelope" in src
+    for banned in ("resolve_hashtag_scrape", "open_web_session", "ensure_scrape_safari", "safari_", "probe("):
+        assert banned not in src
+    assert "_is_auth_hold" in src
 
 
 def test_doctor_ast_never_references_persist_or_freeze():

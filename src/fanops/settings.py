@@ -71,7 +71,7 @@ class EnvVar:
                                 # for FANOPS_LIVE: go_live is its ONLY setter (confirm-gated, golive
                                 # invariant #2), so the generic toggle must never reach it.
     kind: str = "env"           # env | bootstrap | process — bootstrap/process are not operator .env rows
-    dynamic: bool = False       # parent of a slug-suffixed family (META_GRAPH_TOKEN__*, FANOPS_IG_SCRAPE_PASSWORD_*)
+    dynamic: bool = False       # parent of a slug-suffixed family (META_GRAPH_TOKEN__*)
 
 
 BoolEnv = Annotated[str, BeforeValidator(_validate_bool_word), EnvVar(bool_word=True)]
@@ -159,7 +159,6 @@ class Settings(BaseSettings):
     FANOPS_HASHTAG_SCRAPE_DELAY: str = ""
     # Comma-separated usernames OK (MOL-857); _opt_str strips edges, keeps commas.
     FANOPS_IG_SCRAPE_USER: str | None = None
-    FANOPS_IG_SCRAPE_PASSWORD: Annotated[str | None, EnvVar(dynamic=True)] = None
     FANOPS_REQUIRE_FULL_OBJECTIVE: BoolEnv = ""
     FANOPS_LLM_MODEL: str = ""
     FANOPS_ARTIST_NAME: str = ""
@@ -215,7 +214,7 @@ class Settings(BaseSettings):
     FANOPS_STUDIO_GENERATION: ProcessOpt = None
 
     @field_validator("ZERNIO_API_KEY", "META_GRAPH_TOKEN", "META_IG_USER_ID", "YOUTUBE_API_KEY",
-                     "FANOPS_IG_SCRAPE_USER", "FANOPS_IG_SCRAPE_PASSWORD",
+                     "FANOPS_IG_SCRAPE_USER",
                      "XDG_CACHE_HOME", "FANOPS_ROOT", "FANOPS_STUDIO_GENERATION",
                      mode="before")
     @classmethod
@@ -416,11 +415,10 @@ def _strict_field(name: str, fn, v: object) -> str:
 
 
 def _is_resolved_secret_key(key: str) -> bool:
-    return (key in _BASE_SECRET_KEYS or key.startswith("META_GRAPH_TOKEN__")
-            or key.startswith("FANOPS_IG_SCRAPE_PASSWORD_"))
+    return key in _BASE_SECRET_KEYS or key.startswith("META_GRAPH_TOKEN__")
 
 
-_BASE_SECRET_KEYS = frozenset({"ZERNIO_API_KEY", "META_GRAPH_TOKEN", "FANOPS_IG_SCRAPE_PASSWORD"})
+_BASE_SECRET_KEYS = frozenset({"ZERNIO_API_KEY", "META_GRAPH_TOKEN"})
 
 
 def _enriched_env(raw: dict[str, str]) -> dict[str, str]:

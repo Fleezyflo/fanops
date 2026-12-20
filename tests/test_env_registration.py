@@ -195,5 +195,4 @@ def test_infra_keys_are_registered_bootstrap_or_process():
 def test_secret_dynamic_families_are_marked_on_the_parent():
     reg = env_registry()
     assert reg["META_GRAPH_TOKEN"].dynamic and reg["META_GRAPH_TOKEN"].studio
-    assert reg["FANOPS_IG_SCRAPE_PASSWORD"].dynamic
-    assert not reg["FANOPS_IG_SCRAPE_PASSWORD"].studio
+    assert "FANOPS_IG_SCRAPE_PASSWORD" not in reg

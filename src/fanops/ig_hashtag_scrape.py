@@ -1,29 +1,20 @@
-"""Hashtag Layer A network via instagrapi (Graph hashtag path deferred)."""
+"""Instagram hashtag scrape: each account's own logged-in Safari profile window (AppleScript seat) and the
+measure / harvest readers over the client that `ig_web_scrape.IgWebSession` duck-types."""
 from __future__ import annotations
-import json
 import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 from fanops.config import Config
 from fanops.hashtags import CAPTION_TAG_RE, HARVEST_CAP, TOP_SAMPLE_N, _norm, _num
-from fanops.log import get_logger
 
 _REEL_TREND_DAYS = 7            # a Reel older than this is history, not "currently trending"
 _REEL_PRODUCT_TYPE = "clips"    # Instagram's own product_type for a Reel
 
 
-def _scrape_delay_range():
-    """instagrapi delay_range via Config.hashtag_scrape_delay (sole getenv door; runtime fail-open)."""
-    return Config().hashtag_scrape_delay
-
-
 class ScrapeUnavailable(Exception):
-    """OUR scrape state — unset user, no session, extra missing, user not listed, all frozen.
+    """OUR scrape state — unset user, no Safari seat, user not listed, all frozen.
     Must stay importable without [igscrape]. Platform errors are never wrapped into this."""
-
-
-_LEGACY_SESSION_USER = "perca.late"  # sole owner of control/ig_scrape_session.json (MOL-857)
 
 
 def scrape_users(cfg: Config) -> list[str]:
@@ -32,62 +23,6 @@ def scrape_users(cfg: Config) -> list[str]:
     if not raw:
         return []
     return [p.strip() for p in raw.split(",") if p.strip()]
-
-
-def scrape_session_path(cfg: Config, user: str):
-    """Per-user session under cfg.control. Legacy ig_scrape_session.json maps to perca.late only."""
-    named = cfg.control / f"ig_scrape_session_{user}.json"
-    if user != _LEGACY_SESSION_USER:
-        return named
-    return named if named.exists() else (cfg.control / "ig_scrape_session.json")
-
-
-def _scrape_password_env_key(user: str) -> str:
-    """Sanitize username → FANOPS_IG_SCRAPE_PASSWORD_<KEY> (uppercase; non-alnum → _)."""
-    key = "".join(c if c.isalnum() else "_" for c in user.upper())
-    return f"FANOPS_IG_SCRAPE_PASSWORD_{key}"
-
-
-def scrape_password_for(user: str) -> str | None:
-    """Per-user password env, then shared FANOPS_IG_SCRAPE_PASSWORD. Never logged.
-
-    Per-user lookup uses `os.environ` membership + subscript (not `os.getenv(computed)`): the arch
-    extractor treats a non-literal getenv key as UNKNOWN_IMPACT (MOL-857). Same secret resolution.
-    """
-    from fanops.secret_provider import resolve_secret
-    specific_key = _scrape_password_env_key(user)
-    raw = os.environ[specific_key] if specific_key in os.environ else None
-    specific = resolve_secret(specific_key, raw.strip() if raw and raw.strip() else None)
-    if specific:
-        return specific
-    return Config().ig_scrape_password
-
-
-def scrape_user_usable(cfg: Config, user: str) -> bool:
-    """True when this user has a session file or a resolvable password."""
-    return scrape_session_path(cfg, user).exists() or bool(scrape_password_for(user))
-
-
-def _session_is_envelope(path: Path) -> bool:
-    """True when path is an instagrapi dump_settings object — not missing, `{}`, or garbage.
-
-    The doctor must not treat file presence as a session (HT3 is offline
-    envelope shape, not a live IG probe). dump_settings always writes `uuids` and/or
-    `authorization_data` dicts; empty `{}` and non-JSON fail closed.
-    """
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-        return False
-    if not isinstance(data, dict):
-        return False
-    uuids, auth = data.get("uuids"), data.get("authorization_data")
-    return (isinstance(uuids, dict) and bool(uuids)) or (isinstance(auth, dict) and bool(auth))
-
-
-def scrape_configured(cfg: Config) -> bool:
-    """True when ANY listed scrape user has a session file OR a password (MOL-857)."""
-    return any(scrape_user_usable(cfg, u) for u in scrape_users(cfg))
 
 
 _SESSION_DEAD_NAMES = frozenset({
@@ -99,36 +34,12 @@ _SESSION_DEAD_NAMES = frozenset({
 
 
 def scrape_session_dead(exc: BaseException) -> bool:
-    """True when this exception (or any base) means the loaded dump is rejected.
+    """True when this exception (or any base) means Instagram refused the session or stopped the burst.
 
     Match the MRO so ChallengeRedirection / RecaptchaChallengeForm / etc. rotate
-    instead of fail-opening to []. Never used as a password-login trigger for
-    Challenge* — only LoginRequired restores.
+    instead of fail-opening to [].
     """
     return bool({c.__name__ for c in type(exc).__mro__} & _SESSION_DEAD_NAMES)
-
-
-def scrape_session_needs_restore(exc: BaseException) -> bool:
-    """Operator password restore is only for a rejected dump, not throttle/network."""
-    return bool({c.__name__ for c in type(exc).__mro__} & {"LoginRequired", "ClientLoginRequired"})
-
-
-def _probe_scrape_session(client, *, allow_account_info: bool = True) -> None:
-    """Work-shaped probe. search_hashtags is the lock-producer call.
-
-    Fall back to account_info only when the client has no search surface (operator-path
-    unit fakes). Unattended passes allow_account_info=False — never account_info.
-    Never call login() here.
-    """
-    search = getattr(client, "search_hashtags", None)
-    if callable(search):
-        search("music")
-        return
-    if not allow_account_info:
-        return
-    info = getattr(client, "account_info", None)
-    if callable(info):
-        info()
 
 
 def scrape_chrome_profile_dir(cfg: Config, user: str) -> Path:
@@ -193,6 +104,8 @@ def _safari_osascript(script: str, *args: str) -> str:
             raise ScrapeUnavailable(_SAFARI_JS_OFF) from exc
         err = (exc.stderr or str(exc))[:160]
         raise RuntimeError(err) from exc
+    except (OSError, subprocess.TimeoutExpired) as exc:          # osascript missing or hung: a refusal too
+        raise RuntimeError(str(exc)[:160]) from exc
     return (out or "").strip()
 
 
@@ -231,19 +144,52 @@ def _safari_set_instagram_if_missing(user: str) -> None:
     _safari_osascript(script, prefix)
 
 
-def safari_open_instagram(user: str) -> None:
-    """Attach to THIS account's existing Safari Instagram tab (scrape-login).
+def safari_open_profile_window(user: str) -> None:
+    """Open THIS account's Safari profile window when none is open: Safari > File > New Window >
+    "New {profile} Window" through System Events. An open window is left as it is. Never sets a URL."""
+    script = (
+        "on run argv\n"
+        "  set prefix to item 1 of argv\n"
+        "  tell application \"Safari\"\n"
+        "    repeat with w in windows\n"
+        + _safari_window_matches_script()
+        + "        return \"have\"\n"
+        "      end if\n"
+        "    end repeat\n"
+        "    activate\n"
+        "  end tell\n"
+        "  tell application \"System Events\"\n"
+        "    tell process \"Safari\"\n"
+        "      click menu item (\"New \" & prefix & \" Window\") of menu 1 of "
+        "menu item \"New Window\" of menu 1 of menu bar item \"File\" of menu bar 1\n"
+        "    end tell\n"
+        "  end tell\n"
+        "  delay 1\n"
+        "  return \"opened\"\n"
+        "end run\n"
+    )
+    _safari_osascript(script, safari_profile_name(user))
 
-    A live instagram.com tab is left alone — reloading it is a session-kill.
-    Does not File-menu restore closed profile windows. Only an already-open
-    window with no Instagram tab gets a URL set.
-    """
+
+def safari_open_instagram(user: str) -> None:
+    """Seat THIS account's Safari profile on Instagram, unattended.
+
+    A live instagram.com tab is left alone — setting its URL or reloading it is a session-kill.
+    A closed profile window is reopened from Safari's File menu (`safari_open_profile_window`);
+    only a profile window with no instagram.com tab gets the URL set. When osascript or System
+    Events refuses (no Accessibility / Automation permission, Safari missing), raises
+    ScrapeUnavailable carrying osascript's own error text."""
     try:
         if safari_eval("1+1", user) in {"2", "2.0"}:
             return
     except RuntimeError:
         pass
-    _safari_set_instagram_if_missing(user)
+    try:
+        safari_open_profile_window(user)
+        _safari_set_instagram_if_missing(user)
+    except RuntimeError as exc:
+        raise ScrapeUnavailable(
+            f'safari could not open Instagram in the "{safari_profile_name(user)}" profile window: {exc}') from exc
 
 
 def safari_eval(expr: str, user: str | None = None) -> str:
@@ -279,11 +225,11 @@ def safari_eval(expr: str, user: str | None = None) -> str:
 def ensure_scrape_safari(cfg: Config, user: str | None = None, *, restart: bool = False) -> bool:
     """THIS account's Safari Instagram tab. Kills leftover FanOps Chrome. Never Chrome.
 
-    A live Instagram tab is used as-is. Missing profile windows are restored
-    (`safari_open_instagram`) — that is the unattended seat, not scrape-login.
-    Reloading a tab that already contains instagram.com is the session-kill
-    and is not done.
-    Safari refusing `do JavaScript` raises ScrapeUnavailable(`_SAFARI_JS_OFF`) without polling.
+    A live Instagram tab is used as-is. A closed profile window is reopened (`safari_open_instagram`):
+    the unattended seat. Reloading a tab that already contains instagram.com is the session-kill
+    and is not done. Safari refusing `do JavaScript` raises ScrapeUnavailable(`_SAFARI_JS_OFF`)
+    without polling; osascript / System Events refusing the window open raises ScrapeUnavailable
+    with osascript's own text.
     """
     import time
     for u in scrape_users(cfg) or ((user,) if user else ()):
@@ -296,10 +242,7 @@ def ensure_scrape_safari(cfg: Config, user: str | None = None, *, restart: bool 
                 return True
         except RuntimeError:
             pass
-    try:
-        safari_open_instagram(user)
-    except RuntimeError:
-        return False
+    safari_open_instagram(user)
     deadline = time.monotonic() + 20
     while time.monotonic() < deadline:
         try:
@@ -312,136 +255,6 @@ def ensure_scrape_safari(cfg: Config, user: str | None = None, *, restart: bool 
         return safari_eval("1+1", user) in {"2", "2.0"}
     except RuntimeError:
         return False
-
-
-def wait_for_scrape_profile_auth(cfg: Config, user: str, *, timeout_s: float = 300,
-                                 sleep=None, clock=None) -> tuple[str, str] | None:
-    """Poll Safari's Instagram tab until a logged-in probe succeeds."""
-    import time
-    from fanops.errors import fail_open
-    sleep = time.sleep if sleep is None else sleep
-    clock = time.monotonic if clock is None else clock
-    deadline = clock() + max(float(timeout_s), 0)
-    while True:
-        got = None
-        with fail_open("ig_hashtag_scrape.safari_auth"):
-            from fanops.ig_safari_shell import safari_profile_auth
-            got = safari_profile_auth(user)
-        if got and got[0]:
-            return got
-        if clock() >= deadline:
-            return None
-        sleep(min(1.0, max(deadline - clock(), 0)))
-
-
-def _clear_auth_keep_device(client) -> None:
-    """Drop session auth/cookies so login() does not see a user_id and relogin=True.
-
-    Keep uuids, device_settings, user_agent, mid — set_settings({}) resets those to
-    library defaults and is the more suspicious fingerprint.
-    """
-    if hasattr(client, "authorization_data"):
-        client.authorization_data = {}
-    for sess_name in ("private", "public"):
-        sess_obj = getattr(client, sess_name, None)
-        cookies = getattr(sess_obj, "cookies", None)
-        if cookies is not None and hasattr(cookies, "clear"):
-            cookies.clear()
-        headers = getattr(sess_obj, "headers", None)
-        if isinstance(headers, dict):
-            headers.pop("Authorization", None)
-    if hasattr(client, "last_login"):
-        client.last_login = None
-
-
-def _promote_envelope(client, dump_sess: Path) -> None:
-    """Write-once device envelope. scrape-login is the only caller."""
-    dump_sess.parent.mkdir(parents=True, exist_ok=True)
-    client.dump_settings(str(dump_sess))
-    try: os.chmod(dump_sess, 0o600)
-    except OSError: pass
-
-
-def open_client(cfg: Config, *, client_factory=None, allow_reauth: bool = False, user: str | None = None,
-                now: datetime | None = None):
-    """Open an authenticated instagrapi Client, PACED. Lazy-imports; never echoes secrets.
-
-    `allow_reauth` defaults False (daemon / lock_ready_sources / Layer A): load_settings →
-    search_hashtags probe (never account_info, never login). Live envelope → return client,
-    no dump. LoginRequired → raise ScrapeUnavailable so callers rotate; on-disk dump left
-    untouched. Throttle/network propagate without overwrite.
-
-    Only `fanops hashtags scrape-login` passes `allow_reauth=True`: existing envelope → probe;
-    LoginRequired → `_clear_auth_keep_device` + `login(..., relogin=True)` via `scrape_password_for`
-    (UUIDs kept). No session file → cold-start password login.
-    Success → `_promote_envelope` writes the per-user dump.
-
-    Multi-account (MOL-857/858): when `user` is omitted, pick via `_pick_healthy_scrape_user`.
-    scrape-login passes an explicit `user` per account.
-
-    `delay_range` is set before any network call (MOL-698)."""
-    users = scrape_users(cfg)
-    if not users:
-        raise ScrapeUnavailable("FANOPS_IG_SCRAPE_USER unset")
-    if user is None:
-        # Lazy import: fanops_hashtags imports open_client inside functions — no cycle at import time.
-        from fanops.hashtag_scrape_policy import _pick_healthy_scrape_user
-        now = now or datetime.now(timezone.utc)
-        chosen = _pick_healthy_scrape_user(cfg, now, allow_reauth=allow_reauth,
-                                          require_budget_room=False)
-        if chosen is None:
-            if scrape_configured(cfg) and not allow_reauth:
-                # Distinguish "all frozen" from "no session" when any session exists on disk.
-                if any(scrape_session_path(cfg, u).exists() for u in users):
-                    raise ScrapeUnavailable("all scrape accounts frozen")
-                raise ScrapeUnavailable("no scrape session — run fanops hashtags scrape-login")
-            raise ScrapeUnavailable("no scrape session or password for any FANOPS_IG_SCRAPE_USER")
-        user = chosen
-    elif user not in users:
-        raise ScrapeUnavailable(f"scrape user {user!r} not in FANOPS_IG_SCRAPE_USER")
-    try:
-        if client_factory is None:
-            from instagrapi import Client  # lazy: [igscrape] extra
-            client_factory = Client
-    except ImportError as e:
-        raise ScrapeUnavailable("instagrapi not installed — pip install -e '.[igscrape]'") from e
-    client = client_factory()
-    client.delay_range = _scrape_delay_range()
-    sess = scrape_session_path(cfg, user)
-    dump_sess = cfg.control / f"ig_scrape_session_{user}.json"
-    if sess.exists():
-        client.load_settings(str(sess))
-        try:
-            _probe_scrape_session(client, allow_account_info=allow_reauth)
-        except Exception as e:                          # noqa: BLE001 — probe surface is opaque
-            get_logger(cfg)("hashtags", user, "scrape_reauth", err=type(e).__name__, via="envelope")
-            if not scrape_session_needs_restore(e):
-                raise
-            if not allow_reauth:
-                # Record the refusal on this account, where the scrape policy keeps login holds: the tick
-                # stops probing a dead session every pass, and the doctor reads the verdict without calling
-                # Instagram (HT3). `fanops hashtags scrape-login` is the only clear (`_clear_cooldown`).
-                from fanops.hashtag_scrape_policy import _freeze_for, _persist_cooldown
-                reason, delay_s = _freeze_for(e)
-                _persist_cooldown(cfg, now or datetime.now(timezone.utc), reason=reason, delay_s=delay_s, user=user)
-                raise ScrapeUnavailable(
-                    "scrape session dead — run fanops hashtags scrape-login") from e
-            pw = scrape_password_for(user)
-            if not pw:
-                raise ScrapeUnavailable("no scrape password configured") from e
-            _clear_auth_keep_device(client)
-            client.login(user, pw, relogin=True)
-    else:
-        if not allow_reauth:
-            raise ScrapeUnavailable("no scrape session — run fanops hashtags scrape-login")
-        pw = scrape_password_for(user)
-        if not pw:
-            raise ScrapeUnavailable("no scrape password configured")
-        client.login(user, pw)
-    if allow_reauth:
-        _promote_envelope(client, dump_sess)
-    setattr(client, "_fanops_scrape_user", user)
-    return client
 
 
 # `session_client` — a Client cloned from the dumped session, no login — lived here until MOL-698.

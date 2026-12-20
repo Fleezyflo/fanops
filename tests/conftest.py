@@ -55,7 +55,7 @@ def ledger_lock_is_free(cfg) -> bool:
 _NON_FLAG_LEAKY = ("FANOPS_ROOT", "FANOPS_POSTER", "BLOTATO_API_KEY", "ZERNIO_API_KEY", "ZERNIO_API_URL",
               "FANOPS_HOOK_JUDGE",
               "FANOPS_LLM_MODEL",   # a repo .env model pin must not leak into the dispatch-default/AUTO tests
-              "META_GRAPH_TOKEN", "META_IG_USER_ID", "FANOPS_CORPUS_TARGET", "FANOPS_HASHTAG_SCRAPE_TRY_CAP", "FANOPS_HASHTAG_SCRAPE_COTAG_ENQUEUE", "FANOPS_IG_SCRAPE_USER", "FANOPS_IG_SCRAPE_PASSWORD", "META_GRAPH_URL",
+              "META_GRAPH_TOKEN", "META_IG_USER_ID", "FANOPS_CORPUS_TARGET", "FANOPS_HASHTAG_SCRAPE_TRY_CAP", "FANOPS_HASHTAG_SCRAPE_COTAG_ENQUEUE", "FANOPS_IG_SCRAPE_USER", "META_GRAPH_URL",
               "FANOPS_GC_KEEP_DAYS",   # content-lifecycle Phase 3: a repo .env value must not leak into the gc-window tests
               "YOUTUBE_API_KEY",   # tag_activity: a leaked key would point a unit test at the live YouTube API
               "FANOPS_CONCURRENT_SOURCES", "FANOPS_CONCURRENT_WORKERS",

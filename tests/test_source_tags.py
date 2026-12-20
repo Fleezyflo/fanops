@@ -822,7 +822,6 @@ def test_ensure_source_lock_login_required_stops_the_tick(tmp_path, monkeypatch)
     """LoginRequired freezes that user and ends the walk. Same-tick rotate onto the
     next account is the burst instagrapi says to stop. The catalog was saved before the walk."""
     from instagrapi.exceptions import LoginRequired
-    from fanops.ig_hashtag_scrape import scrape_session_path
 
     cfg = _cfg(tmp_path)
 
@@ -837,10 +836,6 @@ def test_ensure_source_lock_login_required_stops_the_tick(tmp_path, monkeypatch)
         return _Dead()
 
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "a,b")
-    for u in ("a", "b"):
-        p = scrape_session_path(cfg, u)
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text("{}")
     ensure_source_lock(cfg, _src(), research_fn=lambda *_a: ["music"], open_client_fn=opener,
                        **_ok_graph())
     _only_catalog(cfg, ["#music"])
@@ -849,7 +844,7 @@ def test_ensure_source_lock_login_required_stops_the_tick(tmp_path, monkeypatch)
 
 def test_ensure_source_lock_scrape_unavailable_stops_the_tick(tmp_path, monkeypatch):
     """Safari dying mid-walk used to fail-open search to [] and keep XHRing."""
-    from fanops.ig_hashtag_scrape import ScrapeUnavailable, scrape_session_path
+    from fanops.ig_hashtag_scrape import ScrapeUnavailable
 
     cfg = _cfg(tmp_path)
 
@@ -864,10 +859,6 @@ def test_ensure_source_lock_scrape_unavailable_stops_the_tick(tmp_path, monkeypa
         return _Dead()
 
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "a,b")
-    for u in ("a", "b"):
-        p = scrape_session_path(cfg, u)
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text("{}")
     ensure_source_lock(cfg, _src(), research_fn=lambda *_a: ["music"], open_client_fn=opener,
                        **_ok_graph())
     _only_catalog(cfg, ["#music"])
@@ -876,14 +867,9 @@ def test_ensure_source_lock_scrape_unavailable_stops_the_tick(tmp_path, monkeypa
 
 def test_ensure_source_lock_all_dead_keeps_only_the_catalog(tmp_path, monkeypatch):
     from instagrapi.exceptions import LoginRequired
-    from fanops.ig_hashtag_scrape import scrape_session_path
 
     cfg = _cfg(tmp_path)
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "a,b")
-    for u in ("a", "b"):
-        p = scrape_session_path(cfg, u)
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text("{}")
 
     class _Dead:
         def search_hashtags(self, query):
@@ -907,17 +893,12 @@ def test_lock_walk_skips_loginrequired_freeze(tmp_path, monkeypatch):
     """Lock walk uses healthy peers only — a LoginRequired freeze is not retried."""
     from datetime import datetime, timezone
     from fanops.hashtag_scrape_policy import _healthy_scrape_users
-    from fanops.ig_hashtag_scrape import scrape_session_path
     from fanops.source_tags_walk import _iter_lock_clients
 
     cfg = _cfg(tmp_path)
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "mark,cisum,perca.late,wolf,ghost")
     now = datetime(2026, 8, 18, 14, 0, tzinfo=timezone.utc)
     until = "2099-01-01T00:00:00+00:00"
-    for u in ("mark", "cisum", "perca.late", "wolf"):
-        p = scrape_session_path(cfg, u)
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text("{}")
     _freeze_accounts(cfg, {
         "mark": {"until": until, "streak": 1, "reason": "LoginRequired"},
         "cisum": {"until": until, "streak": 2, "reason": "throttle"},
@@ -943,16 +924,11 @@ def test_lock_walk_unfrozen_peer_not_loginrequired_freeze(tmp_path, monkeypatch)
     """One unfrozen session is walked; a LoginRequired-frozen peer is not."""
     from datetime import datetime, timezone
     from fanops.hashtag_scrape_policy import _healthy_scrape_users
-    from fanops.ig_hashtag_scrape import scrape_session_path
     from fanops.source_tags_walk import _iter_lock_clients
 
     cfg = _cfg(tmp_path)
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "mark,cisum")
     now = datetime(2026, 8, 18, 14, 0, tzinfo=timezone.utc)
-    for u in ("mark", "cisum"):
-        p = scrape_session_path(cfg, u)
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text("{}")
     _freeze_accounts(cfg, {
         "mark": {"until": "2099-01-01T00:00:00+00:00", "streak": 1,
                  "reason": "LoginRequired"},
@@ -971,7 +947,7 @@ def test_lock_walk_unfrozen_peer_not_loginrequired_freeze(tmp_path, monkeypatch)
 
 
 def test_lock_walk_platform_error_freezes_and_rotates(tmp_path, monkeypatch):
-    """Envelope probe ChallengeRequired must freeze that user and keep walking the peer."""
+    """An opener ChallengeRequired must freeze that user and keep walking the peer."""
     from datetime import datetime, timezone, timedelta
     from instagrapi.exceptions import ChallengeRequired
     from fanops.hashtag_scrape_policy import _cooldown_path, _AUTH_DEATH_DELAY_S

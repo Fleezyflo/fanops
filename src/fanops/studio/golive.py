@@ -45,7 +45,7 @@ _PLATFORM_VALUES = frozenset(p.value for p in Platform)   # the platforms FanOps
 
 def _dual_write(cfg: Config, key: str, value: str) -> Optional[str]:
     """Persist KEY=value durably AND set os.environ[KEY] (this process). Non-secret keys land in .env
-    (atomic set_env_var); the three operator secrets land in the OS keyring ONLY (MOL-360) — never
+    (atomic set_env_var); the operator secrets land in the OS keyring ONLY (MOL-360) — never
     plaintext .env. Returns None on success, or an error string if the durable write failed — the
     caller surfaces it as a clean ActionResult so the Go-Live tab never 500s. On failure os.environ
     is left UNTOUCHED (never reflect a change that won't persist)."""

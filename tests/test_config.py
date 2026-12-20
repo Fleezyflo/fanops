@@ -717,19 +717,18 @@ def test_parse_scrape_cap_contract():
         parse_scrape_cap("lots", default=25, floor=1)
 
 
-def test_scrape_delay_bad_raises_at_settings_validate_but_runtime_fails_open(monkeypatch, caplog):
+def test_scrape_delay_bad_raises_at_settings_validate_but_runtime_fails_open(monkeypatch, caplog, tmp_path):
     """The two boundaries in one test: doctor's strict path RAISES on a malformed delay, while the Layer A
     runtime reader catches it, breadcrumbs, and keeps the default pacing (a fat-fingered env must never
     silently remove the pacing that the 2026-07-29 account lock proved is load-bearing)."""
     from pydantic import ValidationError
     from fanops.config import _SCRAPE_DELAY_DEFAULT
-    from fanops.ig_hashtag_scrape import _scrape_delay_range
     monkeypatch.setenv("FANOPS_HASHTAG_SCRAPE_DELAY", "5,2")          # inverted range
     with pytest.raises(ValidationError) as ei:
         _validate_settings()
     assert "FANOPS_HASHTAG_SCRAPE_DELAY" in str(ei.value)
     with caplog.at_level(logging.WARNING):
-        assert _scrape_delay_range() == list(_SCRAPE_DELAY_DEFAULT)   # runtime fails OPEN to the default
+        assert Config(root=tmp_path).hashtag_scrape_delay == list(_SCRAPE_DELAY_DEFAULT)   # runtime fails OPEN
     assert any("FANOPS_HASHTAG_SCRAPE_DELAY" in r.getMessage() for r in caplog.records)
 
 
@@ -768,20 +767,15 @@ def test_auto_adopt_is_registered_boolenv(monkeypatch, tmp_path):
 
 
 def test_layer_a_daemon_llm_product_flags_go_through_config():
-    """WP2: Layer A / daemon / llm must not getenv product knobs that Config now owns.
-    Dynamic FANOPS_IG_SCRAPE_PASSWORD_<SLUG> stays on os.environ membership (arch extractor)."""
+    """WP2: Layer A / daemon / llm must not getenv product knobs that Config now owns."""
     import inspect
     from fanops import hashtag_refresh as hashtag_refresh_mod
-    from fanops import ig_hashtag_scrape as igs
+    from fanops import ig_safari_shell
     from fanops.daemon import ensure
     from fanops.llm import claude_json_meta
-    delay_src = inspect.getsource(igs._scrape_delay_range)
+    delay_src = inspect.getsource(ig_safari_shell.pace_since_last)
     assert "hashtag_scrape_delay" in delay_src
     assert "os.getenv" not in delay_src
-    pw_src = inspect.getsource(igs.scrape_password_for)
-    assert "ig_scrape_password" in pw_src
-    assert 'os.getenv("FANOPS_IG_SCRAPE_PASSWORD")' not in pw_src
-    assert "os.environ" in pw_src                              # SLUG keys stay dynamic
     for fn, prop in (
         (hashtag_refresh_mod._scrape_try_cap, "hashtag_scrape_try_cap"),
         (hashtag_refresh_mod._scrape_cotag_enqueue_cap, "hashtag_scrape_cotag_enqueue"),
