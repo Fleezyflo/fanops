@@ -73,19 +73,22 @@ store ∪ corpus.
 - Cadence gated on `last_complete_pass` (default 12h), exact-name quota ≤30 /
   7 days. A tick pass that reaches names, hits no platform stop and records none
   stamps `last_complete_pass` too (one try per cadence, not per tick).
-- One tick slot mutex per tick (`ig_safari_shell`; names `lock` OR `remesure` — network opens via `open_client`).
+- One tick slot mutex per tick (`ig_safari_shell`; names `lock` OR `remesure` — network opens via
+  `ig_web_scrape.open_web_session`, the account's own Safari profile).
   `hashtag_refresh.reserve_seat_for_demand` runs at tick start (`cli_run.cmd_run_pass`, before `advance`):
   when a demanded name Instagram has already answered is due, it reserves the slot (`demand`), the lock walk
   yields that tick, and the remesure measures those names only. Otherwise the lock walk goes first.
 - Cooldown / UTC day budget / peer LRU: `hashtag_scrape_policy` (`.hashtag_scrape_cooldown.json`).
-- Lock produce and remesure share `ig_hashtag_scrape.open_client` instagrapi envelope plane; scrape-login bootstraps
-  envelope via `open_client(allow_reauth=True)`.
+- Lock produce and remesure share the Safari plane: `ig_web_scrape.open_web_session` seats each account's own
+  logged-in Safari profile (`ig_hashtag_scrape.ensure_scrape_safari` reopens a closed profile window from
+  Safari's File menu; a tab already on instagram.com is never reloaded).
 
 Manual `fanops hashtags refresh` is the same sidecar remesure
 (`hashtag_refresh.cmd_hashtags_refresh` → `_remesure_sidecar`). Operator session
-recovery: `hashtag_refresh.cmd_hashtags_scrape_login` (instagrapi password login; clears
-auth-death freeze per user). Live `hashtag_refresh.refresh_store()` without an injected client aborts
-`safari_only` — Layer A instagrapi harvest requires an authenticated client.
+recovery: log in to Instagram in the account's Safari profile window, then
+`hashtag_refresh.cmd_hashtags_scrape_login` (the Safari seat check: clears the auth-death hold of each account
+whose Safari tab is logged in; no password, no Instagram API request). Live `hashtag_refresh.refresh_store()`
+without an injected client aborts `safari_only` — Layer A instagrapi harvest requires an injected client.
 
 ## Tick — per-platform recent activity (`tag_activity`)
 
@@ -154,11 +157,11 @@ Public imports stay on `fanops_hashtags` (thin facade); implementation:
 | Module | Responsibility |
 |---|---|
 | `hashtag_scrape_policy.py` | Cooldown ladder (30m→6h), UTC day budget (~40 req/day/account), auth-death freeze, `scrape_user_blocked`, peer LRU (`_healthy_scrape_users`) |
-| `ig_safari_shell.py` | In-tab Safari XHR (`safari_xhr` / `safari_fetch`), `pace_since_last`, per-tick slot (`mark_safari_tick_slot`), platform stop exceptions, `safari_profile_auth` |
+| `ig_safari_shell.py` | In-tab Safari XHR (`safari_xhr` / `safari_fetch`), `pace_since_last`, per-tick slot (`mark_safari_tick_slot`), platform stop exceptions, `safari_logged_in` |
 | `hashtag_refresh.py` | `refresh_store` / `refresh_store_if_due`, `_remesure_sidecar`, `_refresh_pass`, `cmd_hashtags_refresh`, `cmd_hashtags_scrape_login`, pass lease + sidecar quota |
 | `fanops_hashtags.py` | Re-exports above + `cmd_hashtags_discover` only |
 | `ig_web_scrape.py` | `IgWebSession`, `open_web_session` — lock scrape + remesure API duck-type |
-| `ig_hashtag_scrape.py` | AppleScript Safari window/tab, scrape session envelope, `scrape-login` Chrome/Safari bootstrap |
+| `ig_hashtag_scrape.py` | AppleScript Safari profile window/tab seat (`ensure_scrape_safari`), measure/harvest readers |
 
 ## Files
 
@@ -177,7 +180,7 @@ Public imports stay on `fanops_hashtags` (thin facade); implementation:
 | per-platform recent activity (TikTok, YouTube; reads Instagram's) | `src/fanops/tag_activity.py` |
 | run-loop tick wiring | `src/fanops/cli.py` (`_cmd_run_pass`) |
 | Layer B observatory derivation | `src/fanops/persona_research.py` |
-| scrape session envelope + Safari window bootstrap | `src/fanops/ig_hashtag_scrape.py` |
+| Safari profile window seat + measure/harvest readers | `src/fanops/ig_hashtag_scrape.py` |
 | Graph hashtag helpers (rank/cache; never lock veto) | `src/fanops/meta_graph.py` |
 
 ## Config

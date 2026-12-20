@@ -184,17 +184,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_learn = sub.add_parser("learn", help="learning-loop diagnostics (read-only)")
     learn_sub = p_learn.add_subparsers(dest="learn_cmd", required=True)
     learn_sub.add_parser("doctor", help="read-only: does live Zernio analytics carry the reach signal lift_score needs?")
-    p_hash = sub.add_parser("hashtags", help="source-lock measurement cache (instagrapi envelope)")
+    p_hash = sub.add_parser("hashtags", help="source-lock measurement cache (each account's Safari profile)")
     hash_sub = p_hash.add_subparsers(dest="hashtags_cmd", required=True)
     hash_sub.add_parser(
         "refresh",
-        help="remesure sidecar pile and lock names now via instagrapi envelope",
-        description="remesure sidecar pile and lock names now via instagrapi envelope",
+        help="remesure sidecar pile and lock names now through each account's Safari profile",
+        description="remesure sidecar pile and lock names now through each account's Safari profile",
     )
     hash_sub.add_parser(
         "scrape-login",
-        help="instagrapi password login and promote the device envelope",
-        description="instagrapi password login and promote the device envelope",
+        help="check each account's Safari Instagram login and clear its auth hold",
+        description="check each account's Safari Instagram login and clear its auth hold",
     )
     hash_sub.add_parser(
         "discover",

@@ -2,8 +2,8 @@
 
 Composes existing guards (Accounts.validate, cutover-safety preflight, toolchain presence) into ONE
 operator view: PASS/FAIL per item with the exact next action, plus informational notes. Does not
-create platform accounts or obtain poster API keys. Scrape check (`_hashtag_scrape_check`) is envelope presence only (HT3) — no live
-Instagram probe; empty `{}` / garbage is not a session. It does not call `_persist_cooldown` /
+create platform accounts or obtain poster API keys. Scrape check (`_hashtag_scrape_check`) reads each scrape account's
+auth hold from the cooldown file (HT3) — no live Instagram probe. It does not call `_persist_cooldown` /
 `_freeze_for` (Layer A owns freeze). Sidecar assay writes live in `learn_doctor` (`assay.dangerous`),
 not in this module.
 """
@@ -64,33 +64,29 @@ def _env_settings_check(cfg: Config) -> dict:
 
 
 def _hashtag_scrape_check(cfg: Config) -> dict | None:
-    """Hashtag Layer A: a session on disk that Instagram has not refused — judged without calling Instagram (HT3).
-    The tick records a session Instagram refused as a login hold on that account (`open_client`), cleared only by
-    `fanops hashtags scrape-login`: FAIL when every saved session is held, WARN when some are.
+    """Hashtag Layer A: every scrape account's Safari seat that Instagram has not refused — judged from the
+    cooldown file, without calling Instagram (HT3). The tick records a refusal as an auth hold on that account,
+    cleared only by `fanops hashtags scrape-login`: FAIL when every scrape account is held, WARN when some are.
 
-    Soft setup incompleteness (not configured / no session yet) is N/A — omit the check
-    (MOL-965: never ok=True pretend PASS). A file that is `{}` or unreadable is FAIL, not PASS."""
+    FANOPS_IG_SCRAPE_USER unset is N/A — omit the check (MOL-965: never ok=True pretend PASS). An unreadable
+    cooldown file is FAIL."""
     from fanops.errors import ControlFileError
     from fanops.hashtag_scrape_policy import _account_rec, _is_auth_hold, _load_cooldown_blob
-    from fanops.ig_hashtag_scrape import _session_is_envelope, scrape_configured, scrape_session_path, scrape_users
+    from fanops.ig_hashtag_scrape import scrape_users
     lbl = "hashtag Layer A scrape session present"
-    if not scrape_configured(cfg):
+    users = scrape_users(cfg)
+    if not users:
         return None  # N/A — setup incomplete, not a green PASS
-    saved = [u for u in scrape_users(cfg) if _session_is_envelope(scrape_session_path(cfg, u))]
-    if saved:
-        try:
-            blob = _load_cooldown_blob(cfg)
-        except ControlFileError as e:
-            return _check(lbl, False, f"cannot tell whether Instagram refused the session: {e}")
-        dead = [u for u in saved if _is_auth_hold(_account_rec(blob, u))]
-        if not dead:
-            return _check(lbl, True, "")
-        return _check(lbl, severity="fail" if len(dead) == len(saved) else "warn",
-                      hint=f"Instagram refused the saved session for {', '.join(dead)} — run fanops hashtags "
-                           "scrape-login")
-    if any(scrape_session_path(cfg, u).exists() for u in scrape_users(cfg)):
-        return _check(lbl, False, "scrape session file is empty or unreadable — run fanops hashtags scrape-login")
-    return None  # N/A — credentials without session is setup incompleteness
+    try:
+        blob = _load_cooldown_blob(cfg)
+    except ControlFileError as e:
+        return _check(lbl, False, f"cannot tell whether Instagram refused the session: {e}")
+    dead = [u for u in users if _is_auth_hold(_account_rec(blob, u))]
+    if not dead:
+        return _check(lbl, True, "")
+    return _check(lbl, severity="fail" if len(dead) == len(users) else "warn",
+                  hint=f"Instagram refused {', '.join(dead)} in Safari — log in to Instagram in that account's "
+                       "Safari profile window, then run fanops hashtags scrape-login")
 
 
 def _zernio_reach_check(cfg: Config, *, auth=None):
@@ -692,7 +688,7 @@ def _assemble_doctor_checks(cfg: Config, *, get=None, zernio_auth=None,
                 "the switch. Route a channel to a provider with creds (Studio Go-Live tab), or "
                 "`fanops` back to dryrun. Every publish stays stuck in `queued` until then.")))
 
-    # Hashtag Layer A scrape session (instagrapi) — omit when setup incomplete (N/A, not green PASS).
+    # Hashtag Layer A Safari seat — omit when FANOPS_IG_SCRAPE_USER is unset (N/A, not green PASS).
     htag = _hashtag_scrape_check(cfg)
     if htag is not None:
         checks.append(htag)

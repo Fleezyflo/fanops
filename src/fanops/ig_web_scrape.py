@@ -174,18 +174,22 @@ def _looks_like_media(d: dict) -> bool:
 
 
 def open_web_session(cfg: Config, user: str | None = None, *, fetch=None) -> IgWebSession:
-    """Open a web scrape session. Restores a missing Safari profile window. Never Chrome."""
+    """Open a web scrape session on THIS account's logged-in Safari profile. Reopens a closed profile window
+    (`ensure_scrape_safari`). A Safari / System Events refusal keeps its own text. Never Chrome."""
     from fanops.ig_hashtag_scrape import ensure_scrape_safari
     users = scrape_users(cfg)
     if not users:
         raise ScrapeUnavailable("FANOPS_IG_SCRAPE_USER unset")
     if user is None:
         now = datetime.now(timezone.utc)
+        last: ScrapeUnavailable | None = None
         for cand in _lock_web_users(cfg, now):
             try:
                 return open_web_session(cfg, cand, fetch=fetch)
-            except ScrapeUnavailable:
-                continue
+            except ScrapeUnavailable as e:
+                last = e
+        if last is not None:
+            raise last
         raise ScrapeUnavailable("no scrape profile session — run fanops hashtags scrape-login")
     if user not in users:
         raise ScrapeUnavailable(f"scrape user {user!r} not in FANOPS_IG_SCRAPE_USER")
@@ -199,9 +203,9 @@ def open_web_session(cfg: Config, user: str | None = None, *, fetch=None) -> IgW
 
 
 def _lock_web_users(cfg: Config, now) -> list[str]:
-    """LRU scrape users with day-budget room. Lock peer selection: no instagrapi envelope json required."""
+    """LRU scrape users that are not held and have day-budget room."""
     from fanops.hashtag_scrape_policy import _healthy_scrape_users
-    return _healthy_scrape_users(cfg, now, require_budget_room=True, require_session=False)
+    return _healthy_scrape_users(cfg, now, require_budget_room=True)
 
 
 __all__ = ['IgWebSession', 'open_web_session']

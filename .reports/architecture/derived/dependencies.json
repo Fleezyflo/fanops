@@ -75,11 +75,6 @@
       "fanops.reframe_apply"
     ],
     [
-      "fanops.hashtag_scrape_policy",
-      "fanops.ig_hashtag_scrape",
-      "fanops.ig_safari_shell"
-    ],
-    [
       "fanops.prompts",
       "fanops.prompts_caption"
     ],
@@ -771,6 +766,8 @@
         "fanops.accounts",
         "fanops.errors",
         "fanops.ig_hashtag_scrape",
+        "fanops.ig_safari_shell",
+        "fanops.ig_web_scrape",
         "fanops.ledger",
         "fanops.persona_research",
         "fanops.personas",
@@ -903,15 +900,9 @@
     "fanops.ig_hashtag_scrape": {
       "compile": [
         "fanops.config",
-        "fanops.hashtags",
-        "fanops.log"
+        "fanops.hashtags"
       ],
-      "lazy": [
-        "fanops.errors",
-        "fanops.hashtag_scrape_policy",
-        "fanops.ig_safari_shell",
-        "fanops.secret_provider"
-      ],
+      "lazy": [],
       "optional": [],
       "typing": []
     },
@@ -3030,7 +3021,7 @@
     "fanops.llm": 1,
     "fanops.llm_errors": 4,
     "fanops.llm_json": 1,
-    "fanops.log": 63,
+    "fanops.log": 62,
     "fanops.media_probe": 6,
     "fanops.meta_graph": 1,
     "fanops.metrics_schedule": 1,
@@ -3204,7 +3195,7 @@
     "fanops.hookcheck": 0,
     "fanops.hookscore": 2,
     "fanops.ids": 0,
-    "fanops.ig_hashtag_scrape": 3,
+    "fanops.ig_hashtag_scrape": 2,
     "fanops.ig_safari_shell": 2,
     "fanops.ig_web_scrape": 4,
     "fanops.impact_cut": 1,
@@ -3341,7 +3332,7 @@
   "generated_by": "tools/arch",
   "generator_version": "arch/1.0.0",
   "hand_edits": "FORBIDDEN — this file is regenerated. Edit the code, or the DECLARED artifact it derives from, and re-run the regeneration command.",
-  "lazy_downward_count": 324,
+  "lazy_downward_count": 322,
   "lazy_lateral": [
     {
       "from": "fanops.accounts",
@@ -3518,6 +3509,14 @@
       "same_scc": false,
       "to": "fanops.stage_lock",
       "to_level": 1
+    },
+    {
+      "from": "fanops.hashtag_refresh",
+      "from_level": 7,
+      "jump": 0,
+      "same_scc": false,
+      "to": "fanops.ig_web_scrape",
+      "to_level": 7
     },
     {
       "from": "fanops.hashtag_refresh",
@@ -4482,14 +4481,6 @@
       "to_level": 3
     },
     {
-      "from": "fanops.ig_hashtag_scrape",
-      "from_level": 5,
-      "jump": 1,
-      "same_scc": false,
-      "to": "fanops.ig_safari_shell",
-      "to_level": 6
-    },
-    {
       "from": "fanops.ledger",
       "from_level": 2,
       "jump": 1,
@@ -5148,12 +5139,12 @@
     "G1_sccs_total": 190,
     "G1c_levels": 13,
     "G2_largest_scc_size": 27,
-    "G2_module_sccs_total": 131,
-    "G2_non_trivial_sccs": 10,
-    "compile_edges_G1": 847,
-    "lazy_edges": 496,
-    "lazy_edges_lateral": 52,
-    "lazy_edges_strictly_upward": 120,
+    "G2_module_sccs_total": 133,
+    "G2_non_trivial_sccs": 9,
+    "compile_edges_G1": 846,
+    "lazy_edges": 494,
+    "lazy_edges_lateral": 53,
+    "lazy_edges_strictly_upward": 119,
     "lazy_edges_to_equal_or_higher_level": 172,
     "modules": 190,
     "optional_edges": 0,

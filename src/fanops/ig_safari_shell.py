@@ -46,7 +46,7 @@ class SentryBlock(WebThrottled):
 
 
 class ChallengeRequired(Exception):
-    """Named for scrape_session_dead. Checkpoint in JSON. Not LoginRequired — no password restore."""
+    """Named for scrape_session_dead. Checkpoint in JSON."""
 
 
 def reset_safari_tick_slot() -> None:
@@ -125,13 +125,6 @@ def safari_logged_in(user: str) -> bool:
     except (ScrapeUnavailable, RuntimeError, OSError, TimeoutError):
         return False
     return (raw or "").strip() == "ok"
-
-
-def safari_profile_auth(user: str) -> tuple[str, str] | None:
-    """Auth tuple for wait_for_scrape_profile_auth. Values are not cookies."""
-    if not safari_logged_in(user):
-        return None
-    return ("safari", user or "")
 
 
 def _body_stop(payload: dict) -> BaseException | None:

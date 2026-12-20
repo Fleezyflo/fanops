@@ -3,7 +3,8 @@
 
 Live tick: `refresh_store_if_due` remeasures the Instagram names unsent posts can ship
 (`tag_line.demand`), most-demanded first and before they go stale, then the other sidecar pile ∪ lock
-names, via instagrapi envelope (`open_client`). `reserve_seat_for_demand` gives a due demanded name the
+names, through each scrape account's own logged-in Safari profile (`ig_web_scrape.open_web_session`).
+`reserve_seat_for_demand` gives a due demanded name the
 tick's Safari slot ahead of the lock walk. Operator `cmd_hashtags_refresh` runs the same remesure path.
 Layer A discovery harvest lives in `refresh_store` / `_refresh_pass` when `known_names` is None."""
 from __future__ import annotations
@@ -349,8 +350,8 @@ def _refresh_pass(cfg: Config, *, scrape_client=None, now=None, known_names=None
     peers keep the pass. Injected `scrape_client` keeps the single-client path. `_pick_healthy_scrape_user`
     (LRU head) remains for cooldown gates.
 
-    All runtime network opens via `open_client(cfg, user=u)` — disk envelope, never allow_reauth.
-    Default harvest without injected client aborts `safari_only`; operator refresh remesures sidecar.
+    All runtime network opens via `ig_web_scrape.open_web_session(cfg, user=u)` — the account's own Safari
+    profile. Default harvest without injected client aborts `safari_only`; operator refresh remesures sidecar.
 
     Layer B runs ONCE, when the pass ENDS (complete or early-stopped) and only when `measured>0`
     (MOL-694). A mid-pass flush is measurement durability alone — deriving on each one recomputed every
@@ -378,8 +379,7 @@ def _refresh_pass(cfg: Config, *, scrape_client=None, now=None, known_names=None
     harvest = known_names is None
     if harvest and scrape_client is None:
         return {"written": False, "aborted": "safari_only",
-                "reason": ("Layer A instagrapi harvest requires an authenticated client — "
-                           "inject scrape_client or run fanops hashtags scrape-login"),
+                "reason": "Layer A instagrapi harvest requires an injected scrape_client",
                 "backend": "instagrapi"}
     if harvest:
         from fanops.persona_research import niche_terms
@@ -395,9 +395,7 @@ def _refresh_pass(cfg: Config, *, scrape_client=None, now=None, known_names=None
     if not injected:
         listed = scrape_users(cfg)
         if listed and _pick_healthy_scrape_user(cfg, now) is None:
-            # Only short-circuit when a freeze/budget actually blocks every peer. A listed user
-            # with password but no session file is NOT "frozen" — opener must still classify
-            # platform errors / no_scrape (MOL-858 + MOL-699 tests).
+            # Only short-circuit when a freeze/budget actually blocks every peer (MOL-858).
             cool = _read_active_cooldown(cfg, now)
             if cool is not None:
                 return {"written": False, "aborted": "cooldown",
@@ -575,11 +573,11 @@ def _refresh_pass(cfg: Config, *, scrape_client=None, now=None, known_names=None
         return cd
 
     def _open_pass_client(user=None):
-        from fanops.ig_hashtag_scrape import open_client
-        return open_client(cfg) if user is None else open_client(cfg, user=user)
+        from fanops.ig_web_scrape import open_web_session
+        return open_web_session(cfg) if user is None else open_web_session(cfg, user=user)
 
     def _open_single_fallback() -> tuple[str, str] | None:
-        """Open one client when no session-ready walk list (inject-like / password-only classify)."""
+        """Open one client when the walk list is empty, so the abort names why."""
         nonlocal client, scrape_user, cooldown
         scrape_user = None
         try:
@@ -607,10 +605,9 @@ def _refresh_pass(cfg: Config, *, scrape_client=None, now=None, known_names=None
             log("hashtags", "-", "pass_try_cap", tried=tried, queue_left=len(queue) - i, cap=try_cap)
     else:
         walk: list[tuple[str, int]] = []
-        # Harvest needs instagrapi envelope on disk. Tick remesure walks FANOPS_IG_SCRAPE_USER
-        # and opens each peer via open_client (envelope json required).
+        # Tick remesure walks FANOPS_IG_SCRAPE_USER and opens each peer's Safari profile (open_web_session).
         if harvest:
-            peers = _healthy_scrape_users(cfg, now, allow_reauth=False)
+            peers = _healthy_scrape_users(cfg, now)
         else:
             peers = [u for u in listed if not scrape_user_blocked(cfg, u, now)]
         for u in peers:
@@ -741,9 +738,8 @@ def refresh_store_if_due(cfg: Config, *, max_age_s: int = _REFRESH_CADENCE_S, sc
     `reserve_seat_for_demand` reserved it at tick start; a reserved tick measures only the demanded
     names Instagram has already answered.
 
-    Configured = FANOPS_IG_SCRAPE_USER listed. Password / Chrome dumps / envelope json do not
-    count. Envelope authority is the opener (`open_client`), not this gate — probing on every
-    on every tick would hit Instagram when the cache is still fresh. A torn cooldown file
+    Configured = FANOPS_IG_SCRAPE_USER listed. Safari authority is the opener (`open_web_session`), not
+    this gate — probing Safari on every tick would hit Instagram when the cache is still fresh. A torn cooldown file
     refuses the tick (`refreshed: False`, no scrape) and logs `scrape_outage` at error with the
     file, the cause and `_COOLDOWN_UNREADABLE_REMEDY`; it is the first read, so nothing can hide
     it. Any other error -> a reason, NEVER raises.
@@ -835,7 +831,7 @@ def reserve_seat_for_demand(cfg: Config, *, now=None) -> bool:
 
 
 def cmd_hashtags_refresh(cfg: Config) -> int:
-    """`fanops hashtags refresh` — instagrapi remesure of the names the tick would pick now
+    """`fanops hashtags refresh` — Safari remesure of the names the tick would pick now
     (`_tick_visit`: Instagram demand first, then sidecar pile∪lock names). No persona harvest.
 
     Without FANOPS_IG_SCRAPE_USER or with no sidecar names / quota exhausted, aborts loudly (exit 2)."""
@@ -862,8 +858,8 @@ def cmd_hashtags_refresh(cfg: Config) -> int:
     if not r.get("written"):
         get_logger(cfg)("hashtags", "-", "refresh_aborted", level="error",
                         aborted=r.get("aborted", "unknown"), reason=r.get("reason", ""),
-                        detail=("00_control/hashtags.json left untouched; "
-                                "fanops hashtags scrape-login for instagrapi envelope"))
+                        detail=("00_control/hashtags.json left untouched; log in to Instagram in each "
+                                "account's Safari profile window, then run fanops hashtags scrape-login"))
         return 2
     unresolved = r.get("unresolved") or []
     codes = sorted({u.get("code") for u in unresolved if u.get("code") is not None})
@@ -879,17 +875,15 @@ def cmd_hashtags_refresh(cfg: Config) -> int:
 
 
 def cmd_hashtags_scrape_login(cfg: Config) -> int:
-    """`fanops hashtags scrape-login` — instagrapi envelope bootstrap. No Safari window.
+    """`fanops hashtags scrape-login` — the Safari seat check, run after the operator logs in.
 
-    Operator hatch: ignores an active cooldown and CLEARS it on success (MOL-699).
-    Sole `allow_reauth=True` call site. Loop every FANOPS_IG_SCRAPE_USER: cold-start
-    password login or LoginRequired restore via `_clear_auth_keep_device`, then promote
-    envelope. Unattended lock + remesure load the envelope via `open_client`
-    (no allow_reauth). Never opens a browser.
-
-    Multi-account (MOL-857/858): clears THAT user's freeze on success — peers keep
-    their own cooldown."""
-    from fanops.ig_hashtag_scrape import open_client, scrape_session_path, scrape_users
+    For every FANOPS_IG_SCRAPE_USER: seat the account's Safari profile on Instagram (`ensure_scrape_safari`
+    reopens a closed profile window) and read whether the tab is a login wall (`safari_logged_in` reads
+    the tab's location and DOM — no Instagram API request). Logged in → clear THAT user's cooldown,
+    auth hold included (MOL-858: peers keep their own). No instagrapi, no password. Exit 0 when at least
+    one user cleared, else 2."""
+    from fanops.ig_hashtag_scrape import ScrapeUnavailable, ensure_scrape_safari, safari_profile_name, scrape_users
+    from fanops.ig_safari_shell import safari_logged_in
     users = scrape_users(cfg)
     if not users:
         get_logger(cfg)("hashtags", "-", "scrape_login_failed", level="error",
@@ -898,13 +892,16 @@ def cmd_hashtags_scrape_login(cfg: Config) -> int:
     ok_n = 0
     for user in users:
         try:
-            open_client(cfg, allow_reauth=True, user=user)
-        except Exception as e:                                  # noqa: BLE001 — envelope hatch
+            ensure_scrape_safari(cfg, user)
+        except ScrapeUnavailable as e:
             get_logger(cfg)("hashtags", "-", "scrape_login_failed", level="error",
-                            user=user[:40], reason=str(e)[:160])
+                            user=user[:40], reason=str(e)[:200])
+            continue
+        if not safari_logged_in(user):
+            get_logger(cfg)("hashtags", "-", "scrape_login_failed", level="error", user=user[:40],
+                            reason=f'log in to Instagram in Safari\'s "{safari_profile_name(user)}" window')
             continue
         _clear_cooldown(cfg, user=user)                    # MOL-858: clear THIS user only
         ok_n += 1
-        get_logger(cfg)("hashtags", "-", "scrape_login_ok", user=user[:40],
-                        session=str(scrape_session_path(cfg, user)), cooldown="cleared")
+        get_logger(cfg)("hashtags", "-", "scrape_login_ok", user=user[:40], cooldown="cleared")
     return 0 if ok_n else 2

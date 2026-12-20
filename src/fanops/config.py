@@ -256,7 +256,6 @@ class Config:
         self.context_path = self.control / "context.md"
         self.tuning_path = self.control / "tuning.json"
         self.hashtags_path = self.control / "hashtags.json"  # platform cache {tag: {graph_id, play_count?, like_count?, media_count?, measured_at, from}}; absent -> selection ships short
-        self.ig_scrape_session_path = self.control / "ig_scrape_session.json"  # instagrapi session for hashtag Layer A; absent -> refresh aborts until scrape-login
         self.account_stats_path = self.control / "account_stats.json"  # U3: throttled IG follower snapshot per handle; absent -> empty
         self.cutover_path = self.control / "cutover.json"   # learning-validation stamp (metrics_confirmed); NEVER the ledger
         self.insights_blocked_path = self.control / "insights_blocked.json"  # Leg 2: the LOUD fail-closed breadcrumb when Graph media-insights is refused for lack of the instagram_manage_insights scope; doctor + Home read it, a clean pull clears it
@@ -430,8 +429,8 @@ class Config:
     def meta_graph_token(self) -> str | None:
         # Meta Graph API access token (IG Business). WRITE-ONLY — never logged/echoed (mirrors
         # zernio_api_key); meta_graph sends it as the access_token param. Used by IG insights /
-        # media verification — NOT by hashtag Layer A refresh anymore (that path is instagrapi;
-        # Graph hashtag helpers stay in meta_graph for later).
+        # media verification — NOT by hashtag Layer A refresh anymore (that path is each account's Safari
+        # profile; Graph hashtag helpers stay in meta_graph for later).
         from fanops.secret_provider import resolve_secret
         v = os.getenv("META_GRAPH_TOKEN")
         env_val = v.strip() if v and v.strip() else None
@@ -446,17 +445,9 @@ class Config:
 
     @property
     def ig_scrape_user(self) -> str | None:
-        # Instagram login used by hashtag Layer A (instagrapi). Not a secret itself; the password is.
+        # Instagram accounts hashtag Layer A measures through, each in its own Safari profile. Not a secret.
         v = os.getenv("FANOPS_IG_SCRAPE_USER")
         return v.strip() if v and v.strip() else None
-
-    @property
-    def ig_scrape_password(self) -> str | None:
-        # Instagram password for hashtag Layer A scrape-login. WRITE-ONLY — never logged/echoed.
-        from fanops.secret_provider import resolve_secret
-        v = os.getenv("FANOPS_IG_SCRAPE_PASSWORD")
-        env_val = v.strip() if v and v.strip() else None
-        return resolve_secret("FANOPS_IG_SCRAPE_PASSWORD", env_val)
 
     @property
     def hashtag_scrape_delay(self) -> list[float] | None:

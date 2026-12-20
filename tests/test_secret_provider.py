@@ -192,11 +192,9 @@ def test_broken_backend_quiet_never_warns(monkeypatch, caplog):
     assert not [r for r in caplog.records if "keyring read unavailable" in r.getMessage()]
 
 
-def test_ig_scrape_password_in_secret_key_sets():
-    assert "FANOPS_IG_SCRAPE_PASSWORD" in secret_provider._SECRET_KEYS
-    assert "FANOPS_IG_SCRAPE_PASSWORD" in _BASE_SECRET_KEYS
-    assert secret_provider.is_secret_env_key("FANOPS_IG_SCRAPE_PASSWORD")
-    assert _is_resolved_secret_key("FANOPS_IG_SCRAPE_PASSWORD")
-    assert secret_provider.is_secret_env_key("FANOPS_IG_SCRAPE_PASSWORD_PERCA_LATE")
-    assert _is_resolved_secret_key("FANOPS_IG_SCRAPE_PASSWORD_PERCA_LATE")
+def test_ig_scrape_password_is_not_a_secret_key():
+    """FanOps reads no Instagram scrape password: measurement is each account's Safari profile."""
+    assert "FANOPS_IG_SCRAPE_PASSWORD" not in secret_provider._SECRET_KEYS
+    assert "FANOPS_IG_SCRAPE_PASSWORD" not in _BASE_SECRET_KEYS
+    assert not _is_resolved_secret_key("FANOPS_IG_SCRAPE_PASSWORD_PERCA_LATE")
     assert not secret_provider.is_secret_env_key("FANOPS_IG_SCRAPE_USER")

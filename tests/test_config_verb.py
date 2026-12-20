@@ -1,6 +1,6 @@
 """MOL-294: fanops config introspection verb."""
 from fanops.config import Config
-from fanops.config_introspect import _display_value, config_rows, format_config_report
+from fanops.config_introspect import config_rows, format_config_report
 from fanops.settings import Settings
 from tests.keyring_fake import install_mem_keyring
 
@@ -24,17 +24,6 @@ def test_config_row_shows_env_source_and_masks_secret(tmp_path, monkeypatch):
     assert row["source"] == "os.environ"
     assert row["effective"] == "(set)"
     assert row["studio"] is True
-
-
-def test_config_row_masks_ig_scrape_password(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("FANOPS_IG_SCRAPE_PASSWORD", "scrape-secret-value")
-    cfg = Config(root=tmp_path)
-    row = next(r for r in config_rows(cfg) if r["name"] == "FANOPS_IG_SCRAPE_PASSWORD")
-    assert row["source"] == "os.environ"
-    assert row["effective"] == "(set)"
-    assert row["studio"] is False
-    assert "scrape-secret-value" not in format_config_report(cfg)
 
 
 def test_config_row_studio_settable_flag(tmp_path, monkeypatch):
@@ -103,22 +92,18 @@ def test_config_row_infra_keys_non_studio_with_kind(tmp_path, monkeypatch):
     assert rows["FANOPS_ROOT"]["kind"] == "bootstrap" and rows["FANOPS_ROOT"]["studio"] is False
     assert rows["FANOPS_STUDIO_GENERATION"]["kind"] == "process" and rows["FANOPS_STUDIO_GENERATION"]["studio"] is False
     assert rows["META_GRAPH_TOKEN"]["dynamic"] is True
-    assert rows["FANOPS_IG_SCRAPE_PASSWORD"]["dynamic"] is True
 
 
-def test_format_config_report_masks_ig_scrape_password(tmp_path, monkeypatch):
+def test_format_config_report_never_shows_a_leftover_ig_scrape_password(tmp_path, monkeypatch):
+    """Instagram measurement is each account's Safari profile; FanOps reads no scrape password. A
+    FANOPS_IG_SCRAPE_PASSWORD still in an operator's .env is not a Settings row and never reaches the report."""
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr("fanops.secret_provider.get_secret", lambda *_a, **_k: None)
-    monkeypatch.setattr("fanops.config_introspect.get_secret", lambda *_a, **_k: None)
     marker = "marker-ig-scrape-absent-from-report"
     monkeypatch.setenv("FANOPS_IG_SCRAPE_PASSWORD", marker)
+    monkeypatch.setenv("FANOPS_IG_SCRAPE_PASSWORD_PERCA_LATE", marker)
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "visible-scrape-user")
     cfg = Config(root=tmp_path)
-    row = next(r for r in config_rows(cfg) if r["name"] == "FANOPS_IG_SCRAPE_PASSWORD")
-    assert row["effective"] == "(set)"
-    assert marker not in row["effective"]
-    assert marker not in row["default"]
+    assert not [r for r in config_rows(cfg) if r["name"].startswith("FANOPS_IG_SCRAPE_PASSWORD")]
     report = format_config_report(cfg)
     assert marker not in report
     assert "visible-scrape-user" in report
-    assert _display_value("FANOPS_IG_SCRAPE_PASSWORD_PERCA_LATE", marker) == "(set)"

@@ -156,16 +156,13 @@ def scrape_user_blocked(cfg: Config, user: str, now: datetime | None = None) -> 
     return _block_view_for_rec(_account_rec(_load_cooldown_blob(cfg), user), now) is not None
 
 
-def _healthy_scrape_users(cfg: Config, now: datetime, *, allow_reauth: bool = False,
-                          require_budget_room: bool = True,
-                          require_session: bool = True) -> list[str]:
+def _healthy_scrape_users(cfg: Config, now: datetime, *, require_budget_room: bool = True) -> list[str]:
     """Healthy scrape peers, LRU-oldest accounts[user].updated_at first; env order tiebreak.
 
-    Lock picker: `require_budget_room=True, require_session=False` (peer LRU; no envelope gate).
-    Harvest remesure keeps `require_session=True` (instagrapi envelope on disk).
+    Health is the cooldown record alone: the seat is the account's Safari profile, which leaves nothing on disk.
     `require_budget_room=False` skips only a live freeze / auth hold — not day budget.
     """
-    from fanops.ig_hashtag_scrape import scrape_session_path, scrape_user_usable, scrape_users
+    from fanops.ig_hashtag_scrape import scrape_users
     users = scrape_users(cfg)
     blob = _load_cooldown_blob(cfg)
     if _scrub_expired_accounts(blob, now):
@@ -182,14 +179,7 @@ def _healthy_scrape_users(cfg: Config, now: datetime, *, allow_reauth: bool = Fa
                 continue
         elif _is_frozen(rec, now):
             continue
-        if require_session:
-            if allow_reauth:
-                if scrape_user_usable(cfg, user):
-                    eligible.append(user)
-            elif scrape_session_path(cfg, user).exists():
-                eligible.append(user)
-        else:
-            eligible.append(user)
+        eligible.append(user)
 
     def _lru_key(user: str) -> tuple[str, int]:
         at = _account_rec(blob, user).get("updated_at")
@@ -199,13 +189,9 @@ def _healthy_scrape_users(cfg: Config, now: datetime, *, allow_reauth: bool = Fa
     return sorted(eligible, key=_lru_key)
 
 
-def _pick_healthy_scrape_user(cfg: Config, now: datetime, *, allow_reauth: bool = False,
-                              require_budget_room: bool = True,
-                              require_session: bool = True) -> str | None:
+def _pick_healthy_scrape_user(cfg: Config, now: datetime) -> str | None:
     """LRU-oldest healthy scrape peer, or None."""
-    peers = _healthy_scrape_users(cfg, now, allow_reauth=allow_reauth,
-                                  require_budget_room=require_budget_room,
-                                  require_session=require_session)
+    peers = _healthy_scrape_users(cfg, now)
     return peers[0] if peers else None
 
 
@@ -256,28 +242,22 @@ def _read_active_cooldown(cfg: Config, now: datetime) -> dict | None:
     from fanops.ig_hashtag_scrape import scrape_users
     users = scrape_users(cfg)
     if users:
-        # Healthy = under freeze/budget AND openable unattended (session on disk). A password-only
-        # peer without a freeze must not clear the gate while every session-bearing peer is dead.
+        # Healthy = not frozen, not auth-held, day budget left.
         if _pick_healthy_scrape_user(cfg, now) is not None:
             return None
-        # No under-budget peer. An unfrozen session at the day cap is budget, not the first
+        # No under-budget peer. An unfrozen peer at the day cap is budget, not the first
         # frozen peer's LoginRequired — that label idled the fleet while perca.late still answered.
-        from fanops.ig_hashtag_scrape import scrape_session_path
         budget_view = None
         frozen_view = None
-        unfrozen_sess = False
         for user in users:
             rec = _account_rec(raw, user)
             view = _block_view_for_rec(rec, now)
-            if scrape_session_path(cfg, user).exists() and not _is_frozen(rec, now):
-                unfrozen_sess = True
+            if not _is_frozen(rec, now):
                 if view is not None and budget_view is None:
                     budget_view = view
-            elif view is not None and frozen_view is None and _is_frozen(rec, now):
+            elif view is not None and frozen_view is None:
                 frozen_view = view
-        if unfrozen_sess:
-            return budget_view
-        return frozen_view
+        return budget_view or frozen_view
     return _block_view_for_rec(raw, now)
 
 
@@ -397,10 +377,13 @@ def _clear_cooldown(cfg: Config, *, now: datetime | None = None, used_delta: int
 
 
 _OUTAGE_REMEDY = {  # class-name keys post-909; login_required/throttle = legacy blob aliases
-    "auth_death": "run fanops hashtags scrape-login after fixing login/challenge in the app",
+    "auth_death": ("Instagram refused the account in Safari — log in to Instagram in that account's Safari "
+                   "profile window, then run fanops hashtags scrape-login"),
     "operator_hold": "operator hold — run fanops hashtags scrape-login when ready to resume",
-    "LoginRequired": "run fanops hashtags scrape-login (FanOps Chrome profile, not system Chrome)",
-    "login_required": "run fanops hashtags scrape-login (FanOps Chrome profile, not system Chrome)",
+    "LoginRequired": ("log in to Instagram in that account's Safari profile window, then run fanops hashtags "
+                      "scrape-login"),
+    "login_required": ("log in to Instagram in that account's Safari profile window, then run fanops hashtags "
+                       "scrape-login"),
     "checkpoint": "verify in the Instagram app, then run fanops hashtags scrape-login",
     "RateLimitError": "Instagram is rate-limiting; the ladder clears it, no operator action does",
     "PleaseWaitFewMinutes": "Instagram is rate-limiting; the ladder clears it, no operator action does",

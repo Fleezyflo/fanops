@@ -151,11 +151,96 @@ def test_safari_xhr_sends_www_claim(monkeypatch):
     assert "X-IG-WWW-Claim" in expr
 
 
-def test_file_menu_profile_window_helpers_are_gone():
-    """Unattended does not File-menu restore Safari windows (#1182)."""
+class _FakeSafari:
+    """Stands in for `ig_hashtag_scrape._safari_osascript`: Safari's profile windows as {prefix: [tab urls]}.
+    It runs the script's own logic: `do JavaScript` needs an instagram.com tab, the File-menu script opens a
+    window only when none matches, and `set URL` is honoured on a window that already has an instagram.com
+    tab only if the script carries no instagram.com guard ahead of it — so a script that drops the guard
+    shows up as a URL set on a live tab."""
+    def __init__(self, windows=None, *, eval_fails=False, refuse_system_events=None):
+        self.windows = {k: list(v) for k, v in (windows or {}).items()}
+        self.eval_fails = eval_fails
+        self.refuse_system_events = refuse_system_events
+        self.events: list[tuple[str, str]] = []
+
+    def __call__(self, script, *args):
+        if "do JavaScript" in script:
+            prefix = args[1]
+            if self.eval_fails or not any("instagram.com" in u for u in self.windows.get(prefix, [])):
+                raise RuntimeError("no instagram tab")
+            return "2"
+        prefix = args[0]
+        if "System Events" in script:
+            if prefix in self.windows:
+                return "have"
+            if self.refuse_system_events:
+                raise RuntimeError(self.refuse_system_events)
+            self.events.append(("file_menu", prefix))
+            self.windows[prefix] = ["favorites://"]
+            return "opened"
+        if "set URL" in script:
+            if prefix not in self.windows:
+                return "none"
+            guarded = 'contains "instagram.com"' in script.split("set URL")[0]
+            if guarded and any("instagram.com" in u for u in self.windows[prefix]):
+                return "have"
+            self.events.append(("set_url", prefix))
+            self.windows[prefix][0] = "https://www.instagram.com/"
+            return "set"
+        raise AssertionError(f"unexpected script: {script[:80]}")
+
+
+def test_safari_open_instagram_reopens_a_closed_profile_window_from_the_file_menu(monkeypatch):
+    """A closed profile window reopens unattended (Safari > File > New Window > New {profile} Window), then
+    gets Instagram because it has no instagram.com tab. Sep 8 deleted this restore; the tick then refused
+    with "no scrape profile session" whenever a profile window was closed."""
     import fanops.ig_hashtag_scrape as igs
-    assert not hasattr(igs, "safari_open_profile_window")
-    assert not hasattr(igs, "safari_profile_window_open")
+    safari = _FakeSafari({"Personal": ["https://www.instagram.com/"]})
+    monkeypatch.setattr(igs, "_safari_osascript", safari)
+    igs.safari_open_instagram("markmakmouly")
+    assert safari.events == [("file_menu", "mark"), ("set_url", "mark")]
+    assert safari.windows["Personal"] == ["https://www.instagram.com/"]
+
+
+def test_safari_open_instagram_never_sets_a_url_on_a_live_instagram_tab(monkeypatch):
+    """The profile window is open on instagram.com but `do JavaScript` did not answer (tab still loading).
+    Setting its URL is the session-kill 68fddad5 forbids: nothing is sent to that tab, and no window opens."""
+    import fanops.ig_hashtag_scrape as igs
+    safari = _FakeSafari({"mark": ["https://www.instagram.com/"]}, eval_fails=True)
+    monkeypatch.setattr(igs, "_safari_osascript", safari)
+    igs.safari_open_instagram("markmakmouly")
+    assert safari.events == []
+
+
+def test_safari_open_instagram_names_osascripts_refusal(monkeypatch):
+    """System Events refusing the File-menu click (no Accessibility permission) is a ScrapeUnavailable that
+    carries osascript's own text, so run.log says why — never folded into "no scrape profile session"."""
+    import fanops.ig_hashtag_scrape as igs
+    refusal = "execution error: System Events got an error: osascript is not allowed assistive access. (-1719)"
+    safari = _FakeSafari({}, refuse_system_events=refusal)
+    monkeypatch.setattr(igs, "_safari_osascript", safari)
+    try:
+        igs.safari_open_instagram("perca.late")
+        raise AssertionError("expected ScrapeUnavailable")
+    except ScrapeUnavailable as e:
+        msg = str(e)
+    assert refusal in msg and '"perca"' in msg
+    assert "no scrape profile session" not in msg
+
+
+def test_open_web_session_keeps_osascripts_refusal(tmp_path, monkeypatch):
+    """The opener passes the refusal text through, for a named user and for the rotation over every user."""
+    import fanops.ig_hashtag_scrape as igs
+    monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u")
+    refusal = "Not authorized to send Apple events to System Events. (-1743)"
+    monkeypatch.setattr(igs, "_safari_osascript", _FakeSafari({}, refuse_system_events=refusal))
+    monkeypatch.setattr(igs, "stop_scrape_chrome", lambda *_a, **_k: None)
+    for call in (lambda: open_web_session(Config(root=tmp_path), "u"), lambda: open_web_session(Config(root=tmp_path))):
+        try:
+            call()
+            raise AssertionError("expected ScrapeUnavailable")
+        except ScrapeUnavailable as e:
+            assert refusal in str(e)
 
 
 def test_safari_open_instagram_does_not_reload_live_tab(monkeypatch):

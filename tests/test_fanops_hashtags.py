@@ -163,7 +163,6 @@ def test_measurements_accrue_across_passes(tmp_path, monkeypatch):
 def test_refresh_store_no_scrape_aborts_loudly(tmp_path, monkeypatch):
     # Default harvest without injected client refuses instagrapi (no authenticated client).
     monkeypatch.delenv("FANOPS_IG_SCRAPE_USER", raising=False)
-    monkeypatch.delenv("FANOPS_IG_SCRAPE_PASSWORD", raising=False)
     cfg = Config(root=tmp_path); _persona(cfg)
     out = refresh_store(cfg)
     assert out["written"] is False and out["aborted"] == "safari_only"
@@ -187,35 +186,6 @@ def test_refresh_store_checkpoint_is_its_own_abort(tmp_path, monkeypatch):
     assert out["written"] is False and out["aborted"] == "auth_death"
     assert out["reason"] == "auth_death"
     assert not cfg.hashtags_path.exists()
-
-
-def test_open_client_unattended_skips_account_info_probe(tmp_path, monkeypatch):
-    """Unattended never calls account_info() or login(); search-probes; never dumps."""
-    from fanops.ig_hashtag_scrape import open_client, scrape_session_path
-    monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u")
-    monkeypatch.setenv("FANOPS_IG_SCRAPE_PASSWORD", "secret-must-not-leak")
-    cfg = Config(root=tmp_path)
-    _sess = scrape_session_path(cfg, "u")
-    _sess.parent.mkdir(parents=True, exist_ok=True)
-    original = "{}"
-    _sess.write_text(original)
-    calls: list[str] = []
-    class _Rec:
-        def load_settings(self, _p): calls.append("load_settings")
-        def search_hashtags(self, _q):
-            calls.append("search_hashtags")
-            return []
-        def account_info(self):
-            calls.append("account_info")
-            raise AssertionError("unattended must not probe account_info")
-        def login(self, *_a, **_k):
-            calls.append("login")
-            raise AssertionError("default path must not call login()")
-        def dump_settings(self, _p): calls.append("dump_settings")
-    c = open_client(cfg, client_factory=_Rec)
-    assert c is not None
-    assert calls == ["load_settings", "search_hashtags"]
-    assert _sess.read_text() == original
 
 
 def test_cmd_hashtags_discover_reports_locks_and_writes_nothing(tmp_path, monkeypatch):
@@ -266,7 +236,6 @@ def test_refresh_store_if_due_throttles_and_fail_open(tmp_path, monkeypatch):
     from fanops.hashtag_refresh import refresh_store_if_due
     from fanops.ig_safari_shell import reset_safari_tick_slot
     monkeypatch.delenv("FANOPS_IG_SCRAPE_USER", raising=False)
-    monkeypatch.delenv("FANOPS_IG_SCRAPE_PASSWORD", raising=False)
     cfg = Config(root=tmp_path)
     assert refresh_store_if_due(cfg)["refreshed"] is False
     assert refresh_store_if_due(cfg)["reason"] == "no scrape session"
@@ -369,10 +338,10 @@ def test_checkpoint_freezes_layer_a_and_stops_reopening_scrape(tmp_path, monkeyp
     """HT3: Challenge* arms indefinite auth_death — never the 30m→6h ladder; ticks skip forever
     until scrape-login clears (not a 12h auto-resume)."""
     from datetime import datetime, timezone, timedelta
-    import fanops.ig_hashtag_scrape as igs
+    import fanops.ig_web_scrape as iws
     from fanops.hashtag_refresh import refresh_store_if_due
     from fanops.hashtag_scrape_policy import _cooldown_path, _AUTH_DEATH_DELAY_S
-    monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u"); monkeypatch.setenv("FANOPS_IG_SCRAPE_PASSWORD", "p")
+    monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u")
     cfg = Config(root=tmp_path); _persona(cfg)
     _write_sidecar(cfg, ["#hiphop"])
     t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
@@ -381,7 +350,7 @@ def test_checkpoint_freezes_layer_a_and_stops_reopening_scrape(tmp_path, monkeyp
     def locked(_cfg, user=None, **_k):
         opens["n"] += 1
         raise ChallengeRequired("challenge_required")
-    monkeypatch.setattr(igs, "open_client", locked)
+    monkeypatch.setattr(iws, "open_web_session", locked)
     out = refresh_store_if_due(cfg, max_age_s=1, now=t0)
     assert out["refreshed"] is False and out["aborted"] == "auth_death"
     assert opens["n"] == 1
@@ -436,7 +405,7 @@ def test_expired_loginrequired_is_stripped_from_cooldown(tmp_path, monkeypatch):
         "perca.late": {"until": "2026-08-18T22:45:10+00:00", "reason": "LoginRequired",
                        "streak": 2, "day": "2026-08-18", "used": 0},
     }})
-    peers = _healthy_scrape_users(cfg, now, require_budget_room=False, require_session=False)
+    peers = _healthy_scrape_users(cfg, now, require_budget_room=False)
     assert peers == []
     assert scrape_user_blocked(cfg, "perca.late", now) is True
     rec = json.loads(_cooldown_path(cfg).read_text())["accounts"]["perca.late"]
@@ -449,7 +418,7 @@ def test_expired_session_at_fetch_arms_the_login_cooldown(tmp_path, monkeypatch)
     from fanops.hashtag_refresh import refresh_store_if_due
     from fanops.hashtag_scrape_policy import _cooldown_path, _AUTH_DEATH_DELAY_S, _AUTH_DEATH_REASON
     from instagrapi.exceptions import LoginRequired
-    monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u"); monkeypatch.setenv("FANOPS_IG_SCRAPE_PASSWORD", "p")
+    monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u")
     cfg = Config(root=tmp_path); _persona(cfg)
     _write_sidecar(cfg, ["#hiphop"])
     t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
@@ -633,424 +602,6 @@ def test_partial_progress_then_login_required_still_arms_a_cooldown(tmp_path, mo
 
 
 
-def test_scrape_login_loops_comma_users(tmp_path, monkeypatch):
-    """MOL-857: scrape-login walks every FANOPS_IG_SCRAPE_USER with allow_reauth=True."""
-    import fanops.ig_hashtag_scrape as igs
-    from fanops.hashtag_refresh import cmd_hashtags_scrape_login
-    monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "a,b")
-    monkeypatch.setenv("FANOPS_IG_SCRAPE_PASSWORD", "p")
-    cfg = Config(root=tmp_path)
-    seen = []
-    def fake_open(_cfg, *, allow_reauth=False, user=None, **_k):
-        assert allow_reauth is True
-        seen.append(user)
-        return object()
-    monkeypatch.setattr(igs, "open_client", fake_open)
-    assert cmd_hashtags_scrape_login(cfg) == 0
-    assert seen == ["a", "b"]
-
-
-def test_scrape_login_ignores_and_clears_an_active_freeze(tmp_path, monkeypatch):
-    """The operator escape hatch: scrape-login is an explicit human act AFTER an unlock, so it must run
-    with a freeze armed and clear it on success — otherwise a fixed account stays frozen for 12h."""
-    import fanops.ig_hashtag_scrape as igs
-    from fanops.hashtag_refresh import cmd_hashtags_scrape_login
-    from fanops.hashtag_scrape_policy import _cooldown_path, _persist_cooldown, _CHECKPOINT_DELAY_S
-    monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u"); monkeypatch.setenv("FANOPS_IG_SCRAPE_PASSWORD", "p")
-    cfg = Config(root=tmp_path)
-    _persist_cooldown(cfg, datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc),
-                      reason="checkpoint", delay_s=_CHECKPOINT_DELAY_S)
-    assert _cooldown_path(cfg).exists()
-    monkeypatch.setattr(igs, "open_client", lambda _c, **_k: object())
-    assert cmd_hashtags_scrape_login(cfg) == 0              # NOT blocked by the freeze
-    # Streak/until/reason cleared; day/used/accounts may remain (MOL-854 day budget).
-    if _cooldown_path(cfg).exists():
-        left = json.loads(_cooldown_path(cfg).read_text())
-        assert "until" not in left and "streak" not in left and "reason" not in left
-    else:
-        left = {}
-
-
-def test_instagrapi_floor_validates_saved_sessions(tmp_path):
-    """Gate removal is only safe while instagrapi validates restored sessions (2.18.12+)."""
-    import importlib.metadata as md
-    ver = tuple(int(p) for p in md.version("instagrapi").split(".")[:3])
-    assert ver >= (2, 18, 12)
-
-
-def test_open_client_stale_session_opens_without_probe_or_login(tmp_path, monkeypatch):
-    """Unattended dead dump + no profile sid → ScrapeUnavailable; on-disk dump unchanged."""
-    import fanops.ig_hashtag_scrape as igs
-    from fanops.ig_hashtag_scrape import ScrapeUnavailable, open_client, scrape_session_path
-    from instagrapi.exceptions import LoginRequired as _LR
-    monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u")
-    monkeypatch.setenv("FANOPS_IG_SCRAPE_PASSWORD", "p")
-    def _boom(_u):
-        raise AssertionError("unattended must not read scrape password")
-    monkeypatch.setattr(igs, "scrape_password_for", _boom)
-    cfg = Config(root=tmp_path)
-    sess = scrape_session_path(cfg, "u")
-    sess.parent.mkdir(parents=True, exist_ok=True)
-    original = '{"keep": "dead-dump"}'
-    sess.write_text(original)
-    seen = {"login": 0, "account_info": 0, "dump": 0}
-
-    class _Stale:
-        def load_settings(self, _p): pass
-        def search_hashtags(self, _q):
-            raise _LR("login_required")
-        def account_info(self): seen["account_info"] += 1
-        def login(self, *_a, **_k): seen["login"] += 1
-        def dump_settings(self, p):
-            seen["dump"] += 1
-            from pathlib import Path
-            Path(p).write_text('{"overwritten": true}')
-    try:
-        open_client(cfg, client_factory=_Stale)
-        raise AssertionError("expected ScrapeUnavailable")
-    except ScrapeUnavailable as e:
-        assert "scrape session" in str(e)
-    assert seen == {"login": 0, "account_info": 0, "dump": 0}
-    assert sess.read_text() == original
-
-
-def test_open_client_default_path_never_reads_password(tmp_path, monkeypatch):
-    """Default path must not touch scrape password — even with a session file on disk."""
-    import fanops.ig_hashtag_scrape as igs
-    from fanops.ig_hashtag_scrape import open_client, scrape_session_path
-    monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u")
-    cfg = Config(root=tmp_path)
-    _sess = scrape_session_path(cfg, "u")
-    _sess.parent.mkdir(parents=True, exist_ok=True)
-    _sess.write_text("{}")
-    class _Ok:
-        def load_settings(self, _p): pass
-        def search_hashtags(self, _q): return []
-        def account_info(self): raise AssertionError("unattended must not probe")
-        def login(self, *_a, **_k): raise AssertionError("login must not run")
-        def dump_settings(self, _p): pass
-    def _boom(_user):
-        raise AssertionError("default path must not read scrape password")
-    monkeypatch.setattr(igs, "scrape_password_for", _boom)
-    open_client(cfg, client_factory=_Ok)
-
-
-def test_open_client_allow_reauth_promotes_when_envelope_live(tmp_path, monkeypatch):
-    """scrape-login with live envelope probes + promotes; never password-login."""
-    from fanops.ig_hashtag_scrape import open_client, scrape_session_path
-    monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u")
-    cfg = Config(root=tmp_path)
-    sess = scrape_session_path(cfg, "u")
-    sess.parent.mkdir(parents=True, exist_ok=True)
-    sess.write_text('{"keep": true}')
-    seen = {"login": 0, "dump": 0}
-
-    class _Stale:
-        def load_settings(self, _p): pass
-        def search_hashtags(self, _q):
-            return []
-        def login(self, *_a, **_k):
-            seen["login"] += 1
-        def dump_settings(self, _p):
-            seen["dump"] += 1
-    open_client(cfg, client_factory=_Stale, allow_reauth=True, user="u")
-    assert seen == {"login": 0, "dump": 1}
-
-
-def test_open_client_allow_reauth_promotes_envelope_without_login(tmp_path, monkeypatch):
-    """scrape-login: envelope probe + promote; never password-login; no cookie inject."""
-    from pathlib import Path
-    from fanops.ig_hashtag_scrape import open_client, scrape_session_path
-    monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u")
-    cfg = Config(root=tmp_path)
-    sess = scrape_session_path(cfg, "u")
-    sess.parent.mkdir(parents=True, exist_ok=True)
-    sess.write_text("{}")
-    seen = {"search": 0, "login": 0, "dump": 0}
-
-    class _Live:
-        def load_settings(self, _p): pass
-        def search_hashtags(self, _q):
-            seen["search"] += 1
-            return []
-        def login(self, *_a, **_k):
-            seen["login"] += 1
-        def dump_settings(self, p):
-            seen["dump"] += 1
-            Path(p).write_text('{"promoted": true}')
-    c = open_client(cfg, client_factory=_Live, allow_reauth=True, user="u")
-    assert c is not None
-    assert seen["search"] == 1
-    assert seen["login"] == 0
-    assert seen["dump"] == 1
-
-
-
-def test_open_client_unattended_envelope_probe_no_dump(tmp_path, monkeypatch):
-    """Unattended envelope → one search probe, no login, no dump."""
-    import fanops.ig_hashtag_scrape as igs
-    from fanops.ig_hashtag_scrape import open_client, scrape_session_path
-    monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u")
-    def _boom(_u):
-        raise AssertionError("unattended must not read scrape password")
-    monkeypatch.setattr(igs, "scrape_password_for", _boom)
-    cfg = Config(root=tmp_path)
-    sess = scrape_session_path(cfg, "u")
-    sess.parent.mkdir(parents=True, exist_ok=True)
-    original = '{"keep": "dead"}'
-    sess.write_text(original)
-    seen = {"search": 0, "login": 0, "dump": 0}
-
-    class _Live:
-        def load_settings(self, _p): pass
-        def search_hashtags(self, _q):
-            seen["search"] += 1
-            return []
-        def login(self, *_a, **_k):
-            seen["login"] += 1
-        def dump_settings(self, p):
-            seen["dump"] += 1
-            from pathlib import Path
-            Path(p).write_text('{"healed": true}')
-    c = open_client(cfg, client_factory=_Live, user="u")
-    assert c is not None
-    assert seen == {"search": 1, "login": 0, "dump": 0}
-    assert sess.read_text() == original
-
-
-
-def test_open_client_unattended_loginrequired_without_chrome_leaves_dump(tmp_path, monkeypatch):
-    """Unattended + no profile sid → no dump write, raises, dump file unchanged."""
-    import fanops.ig_hashtag_scrape as igs
-    from fanops.ig_hashtag_scrape import ScrapeUnavailable, open_client, scrape_session_path
-    from instagrapi.exceptions import ClientLoginRequired as _CLR
-    monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u")
-    monkeypatch.setenv("FANOPS_IG_SCRAPE_PASSWORD", "p")
-    def _boom(_u):
-        raise AssertionError("unattended must not read scrape password")
-    monkeypatch.setattr(igs, "scrape_password_for", _boom)
-    cfg = Config(root=tmp_path)
-    sess = scrape_session_path(cfg, "u")
-    sess.parent.mkdir(parents=True, exist_ok=True)
-    original = '{"keep": true}'
-    sess.write_text(original)
-    seen = {"dump": 0, "login": 0, "account_info": 0}
-
-    class _Dead:
-        def load_settings(self, _p): pass
-        def search_hashtags(self, _q):
-            raise _CLR("login_required")
-        def account_info(self):
-            seen["account_info"] += 1
-        def login(self, *_a, **_k):
-            seen["login"] += 1
-        def dump_settings(self, p):
-            seen["dump"] += 1
-            from pathlib import Path
-            Path(p).write_text('{"overwritten": true}')
-    try:
-        open_client(cfg, client_factory=_Dead)
-        raise AssertionError("expected ScrapeUnavailable")
-    except ScrapeUnavailable as e:
-        assert "scrape session" in str(e)
-    assert seen == {"dump": 0, "login": 0, "account_info": 0}
-    assert sess.read_text() == original
-
-
-def test_open_client_unattended_live_dump_search_probes_then_dumps(tmp_path, monkeypatch):
-    """Unattended live envelope + profile sid → search probe once, no dump, no login."""
-    import fanops.ig_hashtag_scrape as igs
-    from fanops.ig_hashtag_scrape import open_client, scrape_session_path
-    monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u")
-    monkeypatch.setenv("FANOPS_IG_SCRAPE_PASSWORD", "p")
-    def _boom(_u):
-        raise AssertionError("unattended must not read scrape password")
-    monkeypatch.setattr(igs, "scrape_password_for", _boom)
-    cfg = Config(root=tmp_path)
-    sess = scrape_session_path(cfg, "u")
-    sess.parent.mkdir(parents=True, exist_ok=True)
-    sess.write_text("{}")
-    seen = {"search": 0, "login": 0, "account_info": 0, "dump": 0}
-
-    class _Live:
-        def load_settings(self, _p): pass
-        def search_hashtags(self, _q):
-            seen["search"] += 1
-            return []
-        def account_info(self):
-            seen["account_info"] += 1
-        def login(self, *_a, **_k):
-            seen["login"] += 1
-        def dump_settings(self, _p):
-            seen["dump"] += 1
-    c = open_client(cfg, client_factory=_Live)
-    assert c is not None
-    assert seen == {"search": 1, "login": 0, "account_info": 0, "dump": 0}
-
-
-def test_open_client_probe_throttle_does_not_login(tmp_path, monkeypatch):
-    """PleaseWait / rate-limit on a live dump must not become a password login."""
-    from fanops.ig_hashtag_scrape import open_client, scrape_session_path
-    monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u")
-    monkeypatch.setenv("FANOPS_IG_SCRAPE_PASSWORD", "p")
-    cfg = Config(root=tmp_path)
-    sess = scrape_session_path(cfg, "u")
-    sess.parent.mkdir(parents=True, exist_ok=True)
-    sess.write_text("{}")
-
-    class PleaseWaitFewMinutes(Exception):
-        pass
-
-    class _Live:
-        def load_settings(self, _p): pass
-        def search_hashtags(self, _q):
-            raise PleaseWaitFewMinutes("wait")
-        def login(self, *_a, **_k):
-            raise AssertionError("throttle must not login")
-        def dump_settings(self, _p):
-            raise AssertionError("throttle must not dump")
-    try:
-        open_client(cfg, client_factory=_Live, allow_reauth=True, user="u")
-    except PleaseWaitFewMinutes:
-        return
-    raise AssertionError("throttle must propagate")
-
-
-def test_open_client_unattended_throttle_does_not_overwrite_dump(tmp_path, monkeypatch):
-    """Unattended PleaseWait / rate-limit must not login, dump, or read the password."""
-    import fanops.ig_hashtag_scrape as igs
-    from fanops.ig_hashtag_scrape import open_client, scrape_session_path
-    monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u")
-    monkeypatch.setenv("FANOPS_IG_SCRAPE_PASSWORD", "p")
-    def _boom(_u):
-        raise AssertionError("unattended must not read scrape password")
-    monkeypatch.setattr(igs, "scrape_password_for", _boom)
-    cfg = Config(root=tmp_path)
-    sess = scrape_session_path(cfg, "u")
-    sess.parent.mkdir(parents=True, exist_ok=True)
-    original = '{"keep": "live"}'
-    sess.write_text(original)
-
-    class PleaseWaitFewMinutes(Exception):
-        pass
-
-    class _Live:
-        def load_settings(self, _p): pass
-        def search_hashtags(self, _q):
-            raise PleaseWaitFewMinutes("wait")
-        def account_info(self):
-            raise AssertionError("unattended must not probe account_info")
-        def login(self, *_a, **_k):
-            raise AssertionError("throttle must not login")
-        def dump_settings(self, p):
-            from pathlib import Path
-            Path(p).write_text('{"overwritten": true}')
-            raise AssertionError("throttle must not dump")
-    try:
-        open_client(cfg, client_factory=_Live)
-    except PleaseWaitFewMinutes:
-        assert sess.read_text() == original
-        return
-    raise AssertionError("throttle must propagate")
-
-
-def test_open_client_failed_login_does_not_dump(tmp_path, monkeypatch):
-    """BadPassword on restore must not overwrite the on-disk envelope."""
-    from instagrapi.exceptions import BadPassword, LoginRequired
-    from fanops.ig_hashtag_scrape import open_client, scrape_session_path
-    monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u")
-    monkeypatch.setenv("FANOPS_IG_SCRAPE_PASSWORD", "p")
-    cfg = Config(root=tmp_path)
-    sess = scrape_session_path(cfg, "u")
-    sess.parent.mkdir(parents=True, exist_ok=True)
-    original = '{"keep": true}'
-    sess.write_text(original)
-    seen = {"login": 0}
-
-    class _Fail:
-        def load_settings(self, _p): pass
-        def search_hashtags(self, _q):
-            raise LoginRequired("login_required")
-        def login(self, *_a, **_k):
-            seen["login"] += 1
-            raise BadPassword("bad password")
-        def dump_settings(self, _p):
-            raise AssertionError("must not dump after failed login")
-    with pytest.raises(BadPassword):
-        open_client(cfg, client_factory=_Fail, allow_reauth=True, user="u")
-    assert seen["login"] == 1
-    assert sess.read_text() == original
-
-
-def test_open_client_valid_session_skips_login_on_both_paths(tmp_path, monkeypatch):
-    """Session on disk → search probe then return; login() and account_info() never called."""
-    from fanops.ig_hashtag_scrape import open_client, scrape_session_path
-    monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u")
-    monkeypatch.setenv("FANOPS_IG_SCRAPE_PASSWORD", "p")
-    cfg = Config(root=tmp_path)
-    _sess = scrape_session_path(cfg, "u")
-    _sess.parent.mkdir(parents=True, exist_ok=True)
-    _sess.write_text("{}")
-    for allow in (False, True):
-        seen = {"login": 0, "account_info": 0, "search": 0}
-        class _Ok:
-            def load_settings(self, _p): pass
-            def search_hashtags(self, _q):
-                seen["search"] += 1
-                return []
-            def account_info(self):
-                seen["account_info"] += 1
-                return {"pk": 1}
-            def login(self, *_a, **_k): seen["login"] += 1
-            def dump_settings(self, _p): pass
-        open_client(cfg, client_factory=_Ok, allow_reauth=allow)
-        assert seen["login"] == 0, allow
-        assert seen["account_info"] == 0, allow
-        assert seen["search"] == 1, allow
-
-
-def test_open_client_missing_session_refuses_on_default_path(tmp_path, monkeypatch):
-    """Cold start is operator-only — unattended tick must not password-login with no session file."""
-    from fanops.ig_hashtag_scrape import ScrapeUnavailable, open_client
-    monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u")
-    monkeypatch.setenv("FANOPS_IG_SCRAPE_PASSWORD", "p")
-    cfg = Config(root=tmp_path)
-    from fanops.ig_hashtag_scrape import scrape_session_path as _ssp
-    assert not _ssp(cfg, "u").exists()
-    seen = {"login": 0}
-    class _Cold:
-        def load_settings(self, _p): pass
-        def account_info(self): raise AssertionError("no session to probe")
-        def login(self, *_a, **_k): seen["login"] += 1
-        def dump_settings(self, _p): pass
-    try:
-        open_client(cfg, client_factory=_Cold)
-        raise AssertionError("expected ScrapeUnavailable")
-    except ScrapeUnavailable as e:
-        assert "no scrape session" in str(e)
-    assert seen["login"] == 0
-
-
-def test_open_client_callers_keep_reauth_default(tmp_path):
-    """Doctor offline; unattended remesure uses open_client without allow_reauth; scrape-login alone reauths."""
-    import inspect
-    import fanops.doctor as doctor
-    from fanops import hashtag_refresh as hashtag_refresh_mod
-    src_doc = inspect.getsource(doctor._hashtag_scrape_check)
-    src_ref = inspect.getsource(hashtag_refresh_mod._refresh_pass)
-    src_login = inspect.getsource(hashtag_refresh_mod.cmd_hashtags_scrape_login)
-    assert "resolve_hashtag_scrape" not in src_doc
-    assert "from fanops.ig_hashtag_scrape import open_client" not in src_doc
-    assert "open_client" in src_ref
-    assert "open_web_session" not in src_ref
-    assert "allow_reauth=True" not in src_ref
-    assert "allow_reauth=True" in src_login
-    assert "ensure_scrape_chrome" not in src_login
-    assert "ensure_scrape_safari" not in src_login
-    assert "wait_for_scrape_profile_auth" not in src_login
-
-
-
 def test_layer_a_fetch_does_not_call_graph_hashtag_apis():
     """Layer A `_fetch` stays on instagrapi scrape — never ig_hashtag_search / Graph top_media."""
     import inspect
@@ -1083,29 +634,76 @@ def test_clear_cooldown_keeps_per_account_updated_at(tmp_path):
     assert rec2.get("updated_at") == t1.isoformat()
 
 
+def test_scrape_login_clears_only_the_safari_logged_in_users_auth_hold(tmp_path, monkeypatch):
+    """NEGATIVE CONTROL. scrape-login was an instagrapi password login, which Instagram refuses for these accounts
+    ("Your version of Instagram is out of date"), so the auth holds the tick records could never clear. It is now
+    the Safari seat check: per scrape user it seats the Safari profile and reads the tab's login wall. A logged-in
+    user's auth_death clears; a login-wall user keeps its hold and is told which Safari window to log in to; a
+    Safari refusal keeps its own text. instagrapi is never imported."""
+    import sys
+    import fanops.ig_hashtag_scrape as igs
+    import fanops.ig_safari_shell as shell
+    from fanops.hashtag_refresh import cmd_hashtags_scrape_login
+    from fanops.hashtag_scrape_policy import (_AUTH_DEATH_DELAY_S, _AUTH_DEATH_REASON, _is_auth_hold,
+                                              _load_cooldown_blob, _persist_cooldown)
+    monkeypatch.setitem(sys.modules, "instagrapi", None)
+    users = ["markmakmouly", "cisumwolfhom", "perca.late"]
+    monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", ",".join(users))
+    cfg = Config(root=tmp_path)
+    t0 = datetime(2026, 12, 19, 12, 0, tzinfo=timezone.utc)
+    for u in users:
+        _persist_cooldown(cfg, t0, reason=_AUTH_DEATH_REASON, delay_s=_AUTH_DEATH_DELAY_S, user=u)
+    refusal = 'safari could not open Instagram in the "perca" profile window: Not authorized to send Apple events (-1743)'
+    seated = []
+
+    def ensure(_cfg, user=None, **_k):
+        seated.append(user)
+        if user == "perca.late":
+            raise igs.ScrapeUnavailable(refusal)
+        return True
+    monkeypatch.setattr(igs, "ensure_scrape_safari", ensure)
+    monkeypatch.setattr(shell, "safari_logged_in", lambda user: user == "markmakmouly")
+    assert cmd_hashtags_scrape_login(cfg) == 0
+    assert seated == users
+    accounts = _load_cooldown_blob(cfg)["accounts"]
+    assert not _is_auth_hold(accounts["markmakmouly"])
+    assert _is_auth_hold(accounts["cisumwolfhom"]) and _is_auth_hold(accounts["perca.late"])
+    assert [r["user"] for r in _log_recs(cfg, "scrape_login_ok")] == ["markmakmouly"]
+    assert {r["user"]: r["reason"] for r in _log_recs(cfg, "scrape_login_failed")} == {
+        "cisumwolfhom": 'log in to Instagram in Safari\'s "Personal" window', "perca.late": refusal}
+
+
+def test_scrape_login_exits_2_when_no_safari_seat_is_logged_in(tmp_path, monkeypatch):
+    import fanops.ig_hashtag_scrape as igs
+    import fanops.ig_safari_shell as shell
+    from fanops.hashtag_refresh import cmd_hashtags_scrape_login
+    from fanops.hashtag_scrape_policy import _AUTH_DEATH_DELAY_S, _AUTH_DEATH_REASON, _is_auth_hold, _load_cooldown_blob, _persist_cooldown
+    monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "a,b")
+    cfg = Config(root=tmp_path)
+    _persist_cooldown(cfg, datetime(2026, 12, 19, tzinfo=timezone.utc), reason=_AUTH_DEATH_REASON,
+                      delay_s=_AUTH_DEATH_DELAY_S, user="a")
+    monkeypatch.setattr(igs, "ensure_scrape_safari", lambda *_a, **_k: False)
+    monkeypatch.setattr(shell, "safari_logged_in", lambda _u: False)
+    assert cmd_hashtags_scrape_login(cfg) == 2
+    assert _is_auth_hold(_load_cooldown_blob(cfg)["accounts"]["a"])
+    monkeypatch.delenv("FANOPS_IG_SCRAPE_USER")
+    assert cmd_hashtags_scrape_login(cfg) == 2
+
+
 def test_healthy_scrape_users_lru_oldest_updated_at_first(tmp_path, monkeypatch):
-    """LRU policy: missing updated_at first; then oldest; open_client(user=None) uses that head."""
+    """LRU policy: missing updated_at first; then oldest; open_web_session(user=None) uses that head."""
     from datetime import datetime, timezone
     from fanops.hashtag_scrape_policy import _clear_cooldown, _healthy_scrape_users, _persist_cooldown
-    from fanops.ig_hashtag_scrape import open_client, scrape_session_path
+    from fanops.ig_web_scrape import open_web_session
     cfg = Config(root=tmp_path)
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "a,b,c")
     t0 = datetime(2026, 8, 11, 12, 0, tzinfo=timezone.utc)
-    for u in ("a", "b", "c"):
-        p = scrape_session_path(cfg, u)
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text("{}")
     _persist_cooldown(cfg, t0, reason="throttle", user="a", used_delta=1)
     _clear_cooldown(cfg, now=t0, used_delta=0, user="a")
     _persist_cooldown(cfg, t0, reason="throttle", user="b", used_delta=1)
     _clear_cooldown(cfg, now=t0.replace(minute=30), used_delta=0, user="b")
     assert _healthy_scrape_users(cfg, t0) == ["c", "a", "b"]
-    class _C:
-        def __init__(self):
-            self.delay_range = None
-        def load_settings(self, _p): pass
-        def dump_settings(self, _p): pass
-    assert open_client(cfg, client_factory=_C, now=t0)._fanops_scrape_user == "c"
+    assert open_web_session(cfg, fetch=lambda *_a: {})._fanops_scrape_user == "c"
 
 
 def test_healthy_scrape_users_default_skips_loginrequired_freeze(tmp_path, monkeypatch):
@@ -1113,14 +711,9 @@ def test_healthy_scrape_users_default_skips_loginrequired_freeze(tmp_path, monke
     from datetime import datetime, timezone
     from fanops.controlio import write_json_atomic
     from fanops.hashtag_scrape_policy import _cooldown_path, _healthy_scrape_users
-    from fanops.ig_hashtag_scrape import scrape_session_path
     cfg = Config(root=tmp_path)
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "mark,cisum")
     t0 = datetime(2026, 8, 18, 14, 0, tzinfo=timezone.utc)
-    for u in ("mark", "cisum"):
-        p = scrape_session_path(cfg, u)
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text("{}")
     write_json_atomic(_cooldown_path(cfg), {
         "accounts": {
             "mark": {"until": "2099-01-01T00:00:00+00:00", "streak": 1,
@@ -1201,14 +794,9 @@ def test_zero_progress_pass_preserves_hashtags_bytes(tmp_path, monkeypatch):
 def test_empty_due_queue_with_sessions_advances_complete_stamp(tmp_path, monkeypatch):
     """Empty due queue must not fake no_scrape when session peers exist; advance last_complete_pass."""
     from datetime import datetime, timezone, timedelta
-    from fanops.ig_hashtag_scrape import scrape_session_path
     cfg = Config(root=tmp_path); _persona(cfg)
     now = datetime(2026, 8, 11, 12, 0, tzinfo=timezone.utc)
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "markmakmouly,cisumwolfhom,perca.late")
-    for u in ("markmakmouly", "cisumwolfhom", "perca.late"):
-        p = scrape_session_path(cfg, u)
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text("{}")
     measured_at = (now - timedelta(days=1)).isoformat()
     old_stamp = (now - timedelta(hours=13)).isoformat()
     cfg.hashtags_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1547,7 +1135,6 @@ def test_run_tick_logs_non_fresh_hashtag_skip(tmp_path, monkeypatch):
     """D-2 / MOL-525 (3): no-scrape / error skips must log; `fresh` stays quiet."""
     from fanops.cli import _cmd_run_pass
     monkeypatch.delenv("FANOPS_IG_SCRAPE_USER", raising=False)
-    monkeypatch.delenv("FANOPS_IG_SCRAPE_PASSWORD", raising=False)
     monkeypatch.chdir(tmp_path)
     cfg = Config(root=tmp_path)
     _cmd_run_pass(cfg, "2026-07-02T00:00:00Z")
@@ -1633,47 +1220,6 @@ def test_layer_a_emits_one_client_no_session_clones(tmp_path, monkeypatch):
     assert hashtag_refresh_mod._scrape_parallel() == 1
 
 
-def test_scrape_delay_range_paces_requests(monkeypatch):
-    """MOL-698: requests fired back-to-back at ~2.4 req/s from one account. instagrapi's own
-    delay_range is the pacing knob; it was never set. Default (1,3)s jitter, env-overridable,
-    fail-safe to the default on garbage (a bad env var must never break Layer A)."""
-    from fanops.ig_hashtag_scrape import _scrape_delay_range
-    monkeypatch.delenv("FANOPS_HASHTAG_SCRAPE_DELAY", raising=False)
-    assert _scrape_delay_range() == [1.0, 3.0]
-    monkeypatch.setenv("FANOPS_HASHTAG_SCRAPE_DELAY", "2,5")
-    assert _scrape_delay_range() == [2.0, 5.0]
-    monkeypatch.setenv("FANOPS_HASHTAG_SCRAPE_DELAY", "0")
-    assert _scrape_delay_range() is None                    # explicit opt-out (fakes / tests)
-    for junk in ("abc", "", "5,2", "-1,3", "1,2,3"):        # inverted / negative / arity are junk too
-        monkeypatch.setenv("FANOPS_HASHTAG_SCRAPE_DELAY", junk)
-        assert _scrape_delay_range() == [1.0, 3.0], junk
-
-
-def test_open_client_sets_delay_range_on_the_client(tmp_path, monkeypatch):
-    """The pacing must land ON the client instagrapi actually uses — set before any network call."""
-    from fanops.ig_hashtag_scrape import open_client, scrape_session_path
-    monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u")
-    monkeypatch.setenv("FANOPS_IG_SCRAPE_PASSWORD", "p")
-    monkeypatch.delenv("FANOPS_HASHTAG_SCRAPE_DELAY", raising=False)
-    cfg = Config(root=tmp_path)
-    _sess = scrape_session_path(cfg, "u")
-    _sess.parent.mkdir(parents=True, exist_ok=True)
-    _sess.write_text("{}")
-    seen = {}
-    class _Fake:
-        def load_settings(self, _p): pass
-        def account_info(self): seen["delay_at_probe"] = self.delay_range
-        def login(self, *_a, **_k): raise AssertionError("valid session must not login")
-        def dump_settings(self, _p): pass
-    # Unattended: delay is set before any call; this fake has no search so no probe runs.
-    c = open_client(cfg, client_factory=_Fake)
-    assert c.delay_range == [1.0, 3.0]
-    assert "delay_at_probe" not in seen
-    # Operator path: probe still sees delay_range already set (MOL-698).
-    open_client(cfg, client_factory=_Fake, allow_reauth=True)
-    assert seen["delay_at_probe"] == [1.0, 3.0]
-
-
 def test_refresh_store_early_aborts_on_login_required(tmp_path, monkeypatch):
     """MOL-696: LoginRequired must stop the pass — not burn try_cap spinning refusals."""
     from instagrapi.exceptions import LoginRequired
@@ -1689,75 +1235,28 @@ def test_refresh_store_early_aborts_on_login_required(tmp_path, monkeypatch):
     assert len(client.info_calls) == 1
 
 
-def test_per_account_freeze_rotates_via_open_client(tmp_path, monkeypatch):
-    """MOL-858: open_client skips a frozen peer and opens the next session-bearing account."""
+def test_per_account_freeze_rotates_via_open_web_session(tmp_path, monkeypatch):
+    """MOL-858: open_web_session skips a frozen peer and opens the next account."""
     from datetime import datetime, timezone
-    from fanops.ig_hashtag_scrape import open_client, scrape_session_path
+    from fanops.ig_web_scrape import open_web_session
     from fanops.hashtag_scrape_policy import _persist_cooldown, _read_active_cooldown
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "dead,live")
     cfg = Config(root=tmp_path)
     t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
-    for u in ("dead", "live"):
-        sess = scrape_session_path(cfg, u)
-        sess.parent.mkdir(parents=True, exist_ok=True)
-        sess.write_text("{}")
     _persist_cooldown(cfg, t0, reason="login_required", user="dead")
-    seen = []
-    class _Ok:
-        def load_settings(self, p): seen.append(p)
-        def account_info(self): pass
-        def login(self, *_a, **_k): raise AssertionError("must not login")
-        def dump_settings(self, _p): pass
-    c = open_client(cfg, client_factory=_Ok, now=t0)
-    assert str(scrape_session_path(cfg, "live")) in seen[0]
+    c = open_web_session(cfg, fetch=lambda *_a: {})
     assert getattr(c, "_fanops_scrape_user", None) == "live"
     assert _read_active_cooldown(cfg, t0) is None   # live peer keeps the tick open
-
-
-def test_open_client_uses_budget_exhausted_unfrozen_session(tmp_path, monkeypatch):
-    """Day budget is not 'no client'. A live session with used>=cap still opens for lock production."""
-    from datetime import datetime, timezone
-    from fanops.ig_hashtag_scrape import open_client, scrape_session_path
-    from fanops.hashtag_scrape_policy import _SCRAPE_DAY_BUDGET, _cooldown_path
-    from fanops.controlio import write_json_atomic
-    monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "dead,spent")
-    cfg = Config(root=tmp_path)
-    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
-    for u in ("dead", "spent"):
-        sess = scrape_session_path(cfg, u)
-        sess.parent.mkdir(parents=True, exist_ok=True)
-        sess.write_text("{}")
-    write_json_atomic(_cooldown_path(cfg), {
-        "accounts": {
-            "dead": {"until": "2026-07-01T18:00:00+00:00", "streak": 4,
-                     "reason": "LoginRequired", "day": "2026-07-01", "used": 3},
-            "spent": {"day": "2026-07-01", "used": _SCRAPE_DAY_BUDGET,
-                      "updated_at": "2026-07-01T03:49:33+00:00"},
-        }})
-    seen = []
-    class _Ok:
-        def load_settings(self, p): seen.append(p)
-        def account_info(self): pass
-        def login(self, *_a, **_k): raise AssertionError("must not login")
-        def dump_settings(self, _p): pass
-    c = open_client(cfg, client_factory=_Ok, now=t0)
-    assert getattr(c, "_fanops_scrape_user", None) == "spent"
-    assert str(scrape_session_path(cfg, "spent")) in seen[0]
 
 
 def test_read_active_cooldown_used_peer_is_healthy(tmp_path, monkeypatch):
     """HT3: frozen peer + day-budget-exhausted peer → global cooldown (budget), not open."""
     from datetime import datetime, timezone
-    from fanops.ig_hashtag_scrape import scrape_session_path
     from fanops.hashtag_scrape_policy import _SCRAPE_DAY_BUDGET, _cooldown_path, _read_active_cooldown
     from fanops.controlio import write_json_atomic
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "dead,spent")
     cfg = Config(root=tmp_path); _persona(cfg)
     t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
-    for u in ("dead", "spent"):
-        sess = scrape_session_path(cfg, u)
-        sess.parent.mkdir(parents=True, exist_ok=True)
-        sess.write_text("{}")
     write_json_atomic(_cooldown_path(cfg), {
         "accounts": {
             "dead": {"until": "2026-07-01T18:00:00+00:00", "streak": 4,
@@ -1770,25 +1269,21 @@ def test_read_active_cooldown_used_peer_is_healthy(tmp_path, monkeypatch):
 
 
 def test_refresh_store_opens_when_used_is_high(tmp_path, monkeypatch):
-    """HT3: day budget exhausted → remesure skips (cooldown/budget), does not open_client."""
-    import fanops.ig_hashtag_scrape as igs
-    from fanops.ig_hashtag_scrape import scrape_session_path
+    """HT3: day budget exhausted → remesure skips (cooldown/budget), does not open Safari."""
+    import fanops.ig_web_scrape as iws
     from fanops.hashtag_refresh import _remesure_sidecar
     from fanops.hashtag_scrape_policy import _SCRAPE_DAY_BUDGET, _cooldown_path
     from fanops.controlio import write_json_atomic
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "spent")
     cfg = Config(root=tmp_path)
     t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
-    sess = scrape_session_path(cfg, "spent")
-    sess.parent.mkdir(parents=True, exist_ok=True)
-    sess.write_text("{}")
     write_json_atomic(_cooldown_path(cfg), {
         "accounts": {"spent": {"day": "2026-07-01", "used": _SCRAPE_DAY_BUDGET}}})
     seen = []
     def fake(*_a, **_k):
         seen.append(1)
-        raise AssertionError("budget exhausted must not open_client")
-    monkeypatch.setattr(igs, "open_client", fake)
+        raise AssertionError("budget exhausted must not open Safari")
+    monkeypatch.setattr(iws, "open_web_session", fake)
     out = _remesure_sidecar(cfg, names=["#alpha"], now=t0)
     assert seen == []
     assert out.get("aborted") == "cooldown"
@@ -1798,7 +1293,6 @@ def test_refresh_store_opens_when_used_is_high(tmp_path, monkeypatch):
 def test_all_peers_frozen_skips_refresh(tmp_path, monkeypatch):
     """MOL-858: skip with cooldown only when every scrape peer is frozen/budgeted."""
     from datetime import datetime, timezone, timedelta
-    from fanops.ig_hashtag_scrape import scrape_session_path
     from fanops.hashtag_refresh import refresh_store_if_due
     from fanops.hashtag_scrape_policy import _cooldown_path
     from fanops.controlio import write_json_atomic
@@ -1808,10 +1302,6 @@ def test_all_peers_frozen_skips_refresh(tmp_path, monkeypatch):
     cfg.hashtags_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.hashtags_path.write_text(json.dumps({
         "last_complete_pass": (t0 - timedelta(hours=13)).isoformat()}))
-    for u in ("a", "b"):
-        sess = scrape_session_path(cfg, u)
-        sess.parent.mkdir(parents=True, exist_ok=True)
-        sess.write_text("{}")
     write_json_atomic(_cooldown_path(cfg), {
         "accounts": {
             "a": {"until": (t0 + timedelta(hours=1)).isoformat(), "streak": 1,
@@ -1826,33 +1316,9 @@ def test_all_peers_frozen_skips_refresh(tmp_path, monkeypatch):
     assert nxt.info_calls == [] and nxt.media_calls == []
 
 
-def test_scrape_login_clears_only_that_user_freeze(tmp_path, monkeypatch):
-    """MOL-858: scrape-login success clears THAT user's freeze; peer freeze remains."""
-    import fanops.ig_hashtag_scrape as igs
-    from fanops.hashtag_refresh import cmd_hashtags_scrape_login
-    from fanops.hashtag_scrape_policy import _cooldown_path, _persist_cooldown
-    monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "a,b")
-    monkeypatch.setenv("FANOPS_IG_SCRAPE_PASSWORD", "p")
-    cfg = Config(root=tmp_path)
-    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
-    _persist_cooldown(cfg, t0, reason="checkpoint", delay_s=12 * 3600, user="a")
-    _persist_cooldown(cfg, t0, reason="throttle", user="b")
-    def fake_open(_cfg, *, allow_reauth=False, user=None, **_k):
-        assert allow_reauth is True
-        if user != "a":
-            raise igs.ScrapeUnavailable("no scrape session — run fanops hashtags scrape-login")
-        return object()
-    monkeypatch.setattr(igs, "open_client", fake_open)
-    assert cmd_hashtags_scrape_login(cfg) == 0
-    blob = json.loads(_cooldown_path(cfg).read_text())
-    assert "until" not in blob.get("accounts", {}).get("a", {})
-    assert "until" in blob["accounts"]["b"] and blob["accounts"]["b"]["reason"] == "throttle"
-
-
 def test_per_account_throttle_persists_under_accounts_user(tmp_path, monkeypatch):
     """MOL-858: in-pass throttle arms accounts[user] (not a global top-level until) when user is known."""
     from datetime import datetime, timezone, timedelta
-    from fanops.ig_hashtag_scrape import scrape_session_path
     from instagrapi.exceptions import RateLimitError
     from fanops.hashtag_refresh import refresh_store
     from fanops.hashtag_scrape_policy import _cooldown_path, _COOLDOWN_DELAYS_S
@@ -1860,9 +1326,6 @@ def test_per_account_throttle_persists_under_accounts_user(tmp_path, monkeypatch
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u1")
     cfg = Config(root=tmp_path); _persona(cfg)
     t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
-    sess = scrape_session_path(cfg, "u1")
-    sess.parent.mkdir(parents=True, exist_ok=True)
-    sess.write_text("{}")
     # Prior streak=2 with expired until so u1 is still pickable (not actively frozen).
     from fanops.controlio import write_json_atomic
     write_json_atomic(_cooldown_path(cfg), {"accounts": {"u1": {
@@ -1896,19 +1359,14 @@ def test_per_account_throttle_persists_under_accounts_user(tmp_path, monkeypatch
 
 
 def test_refresh_pass_two_ready_users_both_charged(tmp_path, monkeypatch):
-    """MOL-900: remesure walk opens ≥2 envelope peers on the same sidecar queue."""
-    import fanops.ig_hashtag_scrape as igs
-    from fanops.ig_hashtag_scrape import scrape_session_path
+    """MOL-900: remesure walk opens ≥2 Safari peers on the same sidecar queue."""
+    import fanops.ig_web_scrape as iws
     from fanops.hashtag_refresh import _remesure_sidecar
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u1,u2")
     monkeypatch.setenv("FANOPS_HASHTAG_SCRAPE_TRY_CAP", "2")
     cfg = Config(root=tmp_path)
     niches = [f"seed{i}" for i in range(6)]
     names = [f"#{n}" for n in niches]
-    for u in ("u1", "u2"):
-        sess = scrape_session_path(cfg, u)
-        sess.parent.mkdir(parents=True, exist_ok=True)
-        sess.write_text("{}")
     opened: list[str] = []
     metrics = {f"#{n}": float(10 + i) for i, n in enumerate(niches)}
 
@@ -1919,7 +1377,7 @@ def test_refresh_pass_two_ready_users_both_charged(tmp_path, monkeypatch):
         c._fanops_scrape_user = user
         return c
 
-    monkeypatch.setattr(igs, "open_client", fake_open)
+    monkeypatch.setattr(iws, "open_web_session", fake_open)
     t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
     out = _remesure_sidecar(cfg, names=names, now=t0)
     assert out.get("written") is True and out["measured"] >= 2
@@ -1929,8 +1387,7 @@ def test_refresh_pass_two_ready_users_both_charged(tmp_path, monkeypatch):
 
 def test_refresh_pass_head_throttle_peer_continues(tmp_path, monkeypatch):
     """MOL-900: head in-loop throttle freezes head; peer continues same queue cursor."""
-    import fanops.ig_hashtag_scrape as igs
-    from fanops.ig_hashtag_scrape import scrape_session_path
+    import fanops.ig_web_scrape as iws
     from instagrapi.exceptions import RateLimitError
     from fanops.hashtag_refresh import _remesure_sidecar
     from fanops.hashtag_scrape_policy import _cooldown_path
@@ -1940,10 +1397,6 @@ def test_refresh_pass_head_throttle_peer_continues(tmp_path, monkeypatch):
     cfg = Config(root=tmp_path)
     niches = [f"seed{i}" for i in range(4)]
     names = [f"#{n}" for n in niches]
-    for u in ("u1", "u2"):
-        sess = scrape_session_path(cfg, u)
-        sess.parent.mkdir(parents=True, exist_ok=True)
-        sess.write_text("{}")
 
     class _HeadThenPeer:
         def __init__(self, user):
@@ -1963,7 +1416,7 @@ def test_refresh_pass_head_throttle_peer_continues(tmp_path, monkeypatch):
         c._fanops_scrape_user = user
         return c
 
-    monkeypatch.setattr(igs, "open_client", fake_open)
+    monkeypatch.setattr(iws, "open_web_session", fake_open)
     t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
     out = _remesure_sidecar(cfg, names=names, now=t0)
     assert out["measured"] >= 1
@@ -1975,7 +1428,6 @@ def test_refresh_pass_head_throttle_peer_continues(tmp_path, monkeypatch):
 
 def test_refresh_pass_injected_client_no_roster_walk(tmp_path, monkeypatch):
     """MOL-900: scrape_client= stays single-client; does not open FANOPS_IG_SCRAPE_USER peers."""
-    import fanops.ig_hashtag_scrape as igs
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u1,u2")
     cfg = Config(root=tmp_path); _persona(cfg)
     opens = []
@@ -1985,27 +1437,21 @@ def test_refresh_pass_injected_client_no_roster_walk(tmp_path, monkeypatch):
         opens.append(1)
         raise AssertionError("network opener must not run when scrape_client injected")
 
-    monkeypatch.setattr(igs, "open_client", boom_open)
     monkeypatch.setattr(iws, "open_web_session", boom_open)
     out = refresh_store(cfg, scrape_client=_FakeClient({"#hiphop": 10}))
     assert out["written"] is True and opens == []
 
-def test_platform_error_from_open_client_in_multi_account_walk_arms_cooldown(tmp_path, monkeypatch):
-    """MOL-913 escape path: bare Exception from open_client in the multi-account walk arms cooldown
+def test_platform_error_from_the_opener_in_multi_account_walk_arms_cooldown(tmp_path, monkeypatch):
+    """MOL-913 escape path: bare Exception from open_web_session in the multi-account walk arms cooldown
     via `_freeze_for` (B7). Without except Exception, platform errors skip freeze entirely."""
     from datetime import datetime, timezone, timedelta
-    import fanops.ig_hashtag_scrape as igs
-    from fanops.ig_hashtag_scrape import scrape_session_path
+    import fanops.ig_web_scrape as iws
     from fanops.hashtag_refresh import _remesure_sidecar
     from fanops.hashtag_scrape_policy import _cooldown_path, _AUTH_DEATH_DELAY_S
     from instagrapi.exceptions import ChallengeRequired
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u1,u2")
     cfg = Config(root=tmp_path); _persona(cfg)
     t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
-    for u in ("u1", "u2"):
-        sess = scrape_session_path(cfg, u)
-        sess.parent.mkdir(parents=True, exist_ok=True)
-        sess.write_text("{}")
     opens = []
 
     def fake_open(cfg, user=None, **_k):
@@ -2016,7 +1462,7 @@ def test_platform_error_from_open_client_in_multi_account_walk_arms_cooldown(tmp
         c._fanops_scrape_user = user
         return c
 
-    monkeypatch.setattr(igs, "open_client", fake_open)
+    monkeypatch.setattr(iws, "open_web_session", fake_open)
     out = _remesure_sidecar(cfg, names=["#hiphop"], now=t0)
     assert "u1" in opens and "u2" in opens, "walk must continue to peer after platform stop"
     assert out.get("written") is True and out.get("measured", 0) >= 1
@@ -2357,16 +1803,13 @@ def _boom_chrome_tick(monkeypatch):
 
 
 def test_ht4_cmd_hashtags_refresh_uses_safari_remesure(tmp_path, monkeypatch):
-    """Manual refresh must open_client (disk envelope), never open_web_session / cookie inject."""
-    import fanops.ig_hashtag_scrape as igs
+    """Manual refresh measures through open_web_session — the account's own Safari profile, never instagrapi."""
     import fanops.ig_web_scrape as iws
     from fanops.hashtag_refresh import cmd_hashtags_refresh
     from fanops.hashtags import load_measurements
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u")
     cfg = Config(root=tmp_path)
     _write_sidecar(cfg, ["#alpha"])
-    monkeypatch.setattr(iws, "open_web_session", lambda *_a, **_k: (_ for _ in ()).throw(
-        AssertionError("cmd_hashtags_refresh must not call open_web_session")))
     opened = []
 
     def fake_open(_cfg, user=None, **_k):
@@ -2375,7 +1818,7 @@ def test_ht4_cmd_hashtags_refresh_uses_safari_remesure(tmp_path, monkeypatch):
         c._fanops_scrape_user = user or "u"
         return c
 
-    monkeypatch.setattr(igs, "open_client", fake_open)
+    monkeypatch.setattr(iws, "open_web_session", fake_open)
     assert cmd_hashtags_refresh(cfg) == 0
     assert opened == ["u"]
     assert "#alpha" in load_measurements(cfg)
@@ -2392,35 +1835,39 @@ def test_ht4_refresh_store_harvest_without_client_refuses_instagrapi(tmp_path, m
     assert "Safari" not in out["reason"]
 
 
-def test_tick_remesure_safari_no_envelope_not_no_scrape(tmp_path, monkeypatch):
-    """No envelope file → remesure aborts no_scrape (scrape-login hatch); does not write."""
-    from datetime import datetime, timezone
-    from fanops.hashtag_refresh import refresh_store_if_due
-    monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u")
-    monkeypatch.setenv("FANOPS_IG_SCRAPE_PASSWORD", "p")  # must not steer the opener
-    cfg = Config(root=tmp_path)
-    _write_sidecar(cfg, ["#alpha"])
-    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
-    _boom_chrome_tick(monkeypatch)
-    out = refresh_store_if_due(cfg, max_age_s=1, now=t0)
-    assert out.get("aborted") == "no_scrape"
-    assert out.get("refreshed") is False
-    assert "scrape-login" in (out.get("reason") or "")
-    assert not cfg.hashtags_path.exists()
-
-
-def test_tick_remesure_dumps_and_envelope_still_use_safari(tmp_path, monkeypatch):
-    """Envelope present uses open_client; Chrome dumps / ensure_scrape_safari / launch must not run."""
+def test_tick_remesure_without_a_safari_seat_aborts_no_scrape_with_the_reason(tmp_path, monkeypatch):
+    """Safari refusing the seat (closed window, System Events without permission) aborts the remesure as
+    no_scrape — our state, no freeze — carrying the refusal's own text; nothing is written."""
     from datetime import datetime, timezone
     import fanops.ig_hashtag_scrape as igs
     from fanops.hashtag_refresh import refresh_store_if_due
-    from fanops.ig_hashtag_scrape import scrape_chrome_profile_dir, scrape_session_path
+    from fanops.hashtag_scrape_policy import _cooldown_path
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u")
     cfg = Config(root=tmp_path)
     _write_sidecar(cfg, ["#alpha"])
-    sess = scrape_session_path(cfg, "u")
-    sess.parent.mkdir(parents=True, exist_ok=True)
-    sess.write_text("{}")
+    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
+    refusal = 'safari could not open Instagram in the "u" profile window: not allowed assistive access. (-1719)'
+
+    def refuse(*_a, **_k):
+        raise igs.ScrapeUnavailable(refusal)
+    monkeypatch.setattr(igs, "ensure_scrape_safari", refuse)
+    out = refresh_store_if_due(cfg, max_age_s=1, now=t0)
+    assert out.get("aborted") == "no_scrape"
+    assert out.get("refreshed") is False
+    assert out.get("reason") == refusal
+    assert not cfg.hashtags_path.exists()
+    assert not _cooldown_path(cfg).exists()
+
+
+def test_tick_remesure_dumps_and_envelope_still_use_safari(tmp_path, monkeypatch):
+    """Chrome dumps on disk change nothing: the remesure opens the Safari seat (open_web_session) only."""
+    from datetime import datetime, timezone
+    import fanops.ig_web_scrape as iws
+    from fanops.hashtag_refresh import refresh_store_if_due
+    from fanops.ig_hashtag_scrape import scrape_chrome_profile_dir
+    monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u")
+    cfg = Config(root=tmp_path)
+    _write_sidecar(cfg, ["#alpha"])
     chrome = scrape_chrome_profile_dir(cfg, "u")
     chrome.mkdir(parents=True, exist_ok=True)
     (chrome / "Cookies").write_text("not-a-real-dump")
@@ -2434,23 +1881,19 @@ def test_tick_remesure_dumps_and_envelope_still_use_safari(tmp_path, monkeypatch
         c._fanops_scrape_user = user or "u"
         return c
 
-    monkeypatch.setattr(igs, "open_client", fake_open)
+    monkeypatch.setattr(iws, "open_web_session", fake_open)
     out = refresh_store_if_due(cfg, max_age_s=1, now=t0)
     assert out["refreshed"] is True and out.get("aborted") != "no_scrape"
     assert opened == ["u"]
 
 
-def test_refresh_store_if_due_password_does_not_count_as_configured(tmp_path, monkeypatch):
-    """Password / dumps without FANOPS_IG_SCRAPE_USER is not configured."""
+def test_refresh_store_if_due_dumps_do_not_count_as_configured(tmp_path, monkeypatch):
+    """Chrome dumps without FANOPS_IG_SCRAPE_USER is not configured."""
     from fanops.hashtag_refresh import refresh_store_if_due
-    from fanops.ig_hashtag_scrape import scrape_chrome_profile_dir, scrape_session_path
+    from fanops.ig_hashtag_scrape import scrape_chrome_profile_dir
     monkeypatch.delenv("FANOPS_IG_SCRAPE_USER", raising=False)
-    monkeypatch.setenv("FANOPS_IG_SCRAPE_PASSWORD", "p")
     cfg = Config(root=tmp_path)
     _write_sidecar(cfg, ["#alpha"])
-    sess = scrape_session_path(cfg, "u")
-    sess.parent.mkdir(parents=True, exist_ok=True)
-    sess.write_text("{}")
     scrape_chrome_profile_dir(cfg, "u").mkdir(parents=True, exist_ok=True)
     out = refresh_store_if_due(cfg, max_age_s=1)
     assert out["refreshed"] is False and out["reason"] == "no scrape session"
@@ -2461,19 +1904,16 @@ def test_tick_remesure_used_does_not_block_lock_walk(tmp_path, monkeypatch):
     """HT3: used≥day budget blocks remesure cooldown and the lock picker."""
     from datetime import datetime, timezone
     from types import SimpleNamespace
-    import fanops.ig_hashtag_scrape as igs
+    import fanops.ig_web_scrape as iws
     from fanops.controlio import write_json_atomic
     from fanops.hashtag_refresh import refresh_store_if_due
     from fanops.hashtag_scrape_policy import _SCRAPE_DAY_BUDGET, _cooldown_path, scrape_user_blocked
-    from fanops.ig_hashtag_scrape import ScrapeUnavailable, scrape_session_path
+    from fanops.ig_hashtag_scrape import ScrapeUnavailable
     from fanops.source_tags_walk import _iter_lock_clients
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u")
     cfg = Config(root=tmp_path)
     _write_sidecar(cfg, ["#alpha"])
     t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
-    sess = scrape_session_path(cfg, "u")
-    sess.parent.mkdir(parents=True, exist_ok=True)
-    sess.write_text("{}")
     write_json_atomic(_cooldown_path(cfg), {
         "accounts": {"u": {"day": "2026-07-01", "used": _SCRAPE_DAY_BUDGET}}})
     assert scrape_user_blocked(cfg, "u", t0) is True
@@ -2483,7 +1923,7 @@ def test_tick_remesure_used_does_not_block_lock_walk(tmp_path, monkeypatch):
         opens.append(("client", user))
         raise ScrapeUnavailable("no scrape session — run fanops hashtags scrape-login")
 
-    monkeypatch.setattr(igs, "open_client", fake_open)
+    monkeypatch.setattr(iws, "open_web_session", fake_open)
     _boom_chrome_tick(monkeypatch)
     skip = refresh_store_if_due(cfg, max_age_s=1, now=t0)
     assert skip.get("reason") == "cooldown"
@@ -2518,12 +1958,13 @@ def test_lock_then_remesure_still_runs(tmp_path, monkeypatch):
 
 
 def test_tick_remesure_source_has_no_dump_login_or_chrome():
-    """Tick path source uses open_client; must not dump_settings, login(), or name Google Chrome."""
+    """Tick path source opens the Safari seat (open_web_session); never the instagrapi envelope, dump_settings,
+    login(), or Google Chrome."""
     import inspect
     from fanops import hashtag_refresh as hashtag_refresh_mod
     src = inspect.getsource(hashtag_refresh_mod._refresh_pass) + inspect.getsource(hashtag_refresh_mod.refresh_store_if_due)
-    assert "open_client" in src
-    assert "open_web_session" not in src
+    assert "open_web_session" in src
+    assert "open_client" not in src
     assert "dump_settings" not in src
     assert "login(" not in src
     assert "Google Chrome" not in src
@@ -2582,10 +2023,14 @@ def test_carried_reel_max_is_not_recent(tmp_path):
 
 
 def test_tick_remesure_opens_web_session_per_listed_user(tmp_path, monkeypatch):
-    """Tick remesure calls open_client(cfg, user=u) for listed users."""
+    """Tick remesure calls open_web_session(cfg, user=u) for listed users — the module attribute it resolves —
+    and never touches instagrapi: with instagrapi unimportable the pass still measures."""
+    import sys
     from datetime import datetime, timezone
-    import fanops.ig_hashtag_scrape as igs
+    import fanops.ig_web_scrape as iws
     from fanops.hashtag_refresh import refresh_store_if_due
+    monkeypatch.setitem(sys.modules, "instagrapi", None)
+    monkeypatch.setitem(sys.modules, "instagrapi.exceptions", None)
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "markmakmouly,cisumwolfhom")
     cfg = Config(root=tmp_path)
     _write_sidecar(cfg, ["#alpha"])
@@ -2599,7 +2044,7 @@ def test_tick_remesure_opens_web_session_per_listed_user(tmp_path, monkeypatch):
         c._fanops_scrape_user = user or "markmakmouly"
         return c
 
-    monkeypatch.setattr(igs, "open_client", fake_open)
+    monkeypatch.setattr(iws, "open_web_session", fake_open)
     out = refresh_store_if_due(cfg, max_age_s=1, now=t0)
     assert out["refreshed"] is True
     assert seen == ["markmakmouly"]
@@ -2652,8 +2097,8 @@ def test_ht3_scrape_user_blocked_day_budget(tmp_path, monkeypatch):
         "accounts": {"spent": {"day": "2026-07-01", "used": _SCRAPE_DAY_BUDGET}}})
     assert _day_room(cfg, "spent", t0) == 0
     assert scrape_user_blocked(cfg, "spent", t0) is True
-    assert _healthy_scrape_users(cfg, t0, require_budget_room=True, require_session=False) == []
-    assert _healthy_scrape_users(cfg, t0, require_budget_room=False, require_session=False) == ["spent"]
+    assert _healthy_scrape_users(cfg, t0, require_budget_room=True) == []
+    assert _healthy_scrape_users(cfg, t0, require_budget_room=False) == ["spent"]
 
 
 # ---- U3c: the Instagram tags unsent posts can ship stay measured inside 7 days (Unit: ig-tag-freshness) ----
@@ -2822,7 +2267,7 @@ def test_an_early_re_measure_never_re_dates_a_carried_reel(tmp_path):
 def test_the_refresh_verb_measures_demanded_tags_first(tmp_path, monkeypatch):
     """NEGATIVE CONTROL. `fanops hashtags refresh` picks what the tick picks: the tags unsent posts can ship
     before the never-measured pile names that sort ahead of them."""
-    import fanops.ig_hashtag_scrape as igs
+    import fanops.ig_web_scrape as iws
     from fanops.hashtag_refresh import cmd_hashtags_refresh
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u")
     cfg = Config(root=tmp_path)
@@ -2837,7 +2282,7 @@ def test_the_refresh_verb_measures_demanded_tags_first(tmp_path, monkeypatch):
         clients.append(c)
         return c
 
-    monkeypatch.setattr(igs, "open_client", fake_open)
+    monkeypatch.setattr(iws, "open_web_session", fake_open)
     assert cmd_hashtags_refresh(cfg) == 0
     assert [c.media_calls for c in clients] == [["zz1"]]
 
@@ -2847,8 +2292,8 @@ def _tick(cfg, monkeypatch, tmp_path):
     edge replaced. Returns (users the walk's Safari opener opened, clients the remesure's opener opened)."""
     from types import SimpleNamespace
     import fanops.cli as cli
-    import fanops.ig_hashtag_scrape as igs
     import fanops.ig_web_scrape as iws
+    from fanops.ig_safari_shell import safari_tick_slot_claimed
     from fanops.ledger import Ledger
     from fanops.models import Source, SourceState
     from fanops.source_tags_walk import lock_ready_sources
@@ -2875,8 +2320,10 @@ def _tick(cfg, monkeypatch, tmp_path):
         lock_ready_sources(c, research_fn=lambda *_a: ["music"], **_ok_graph())
         return {"awaiting": {}}
 
-    monkeypatch.setattr(iws, "open_web_session", walk_open)
-    monkeypatch.setattr(igs, "open_client", remesure_open)
+    def safari_open(_cfg, user=None, **_k):                  # one opener; the tick slot says who is asking
+        return (remesure_open if safari_tick_slot_claimed() == "remesure" else walk_open)(_cfg, user=user)
+
+    monkeypatch.setattr(iws, "open_web_session", safari_open)
     monkeypatch.setattr(cli, "advance", advance)
     monkeypatch.setattr(cli, "get_responder", lambda _c: SimpleNamespace(answer_pending=lambda _c: None))
     monkeypatch.setattr("fanops.tag_activity.measure_activity_if_due", lambda _c: {})
