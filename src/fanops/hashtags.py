@@ -2,7 +2,7 @@
 """Hashtag helpers — caption-time picks + measurement cache.
 
 Caption-time picks: `ship_from_lock` — picks ∩ source lock, artist norms dropped, cap 4,
-then `play_rank_key`, written onto the minted row. No AR floor, no mega slot, no store ∪
+then `like_rank_key`, written onto the minted row. No AR floor, no mega slot, no store ∪
 corpus, no backfill. The POSTED line is not this: it is `tag_line.tag_line` (exactly 3).
 """
 from __future__ import annotations
@@ -16,6 +16,7 @@ RANK_FIELDS = ("play_count", "like_count")
 METRIC_FIELD = "play_count"        # which median `_metric` prefers, for provenance/UI honesty only
 SIZE_FIELD = "media_count"                          # within-band rank: Instagram's own tag volume
 TREND_FIELD = "current_top_reel_play_max_7d"        # secondary rank: current Reels popularity
+LOCK_FIELD = "current_top_reel_like_max_7d"         # the source lock's admit + rank (`like_rank_key`)
 # Volume bands for `size_rank_key` (MOL-977). Compare via `tag_size` so 2147483647.0 matches.
 MEGA_MEDIA_FLOOR = 2_000_000
 MID_MEDIA_FLOOR = 10_000
@@ -174,12 +175,19 @@ def size_rank_key(tag: str, rec) -> tuple:
     return (_BAND_RANK[size_band(rec)], -size, -(tag_trend(rec) or 0.0), tag)
 
 
-def play_rank_key(tag, rec) -> tuple:
-    """Lock order: play_count DESC, then 7-day reel max DESC, then tag. Plays only — not `_metric`/likes/size."""
+def like_rank_key(tag, rec) -> tuple:
+    """Lock order: the 7-day top Reel like max DESC (the number Instagram's posted line ranks by,
+    `tag_activity._instagram`), then the Top-sample `like_count` median DESC, then tag. Not plays, not size."""
     rec = rec if isinstance(rec, dict) else {}
-    plays = _num(rec.get("play_count")) or 0.0
-    trend = _num(rec.get("current_top_reel_play_max_7d")) or 0.0
-    return (-plays, -trend, _norm(tag) if isinstance(tag, str) else "")
+    reel = _num(rec.get(LOCK_FIELD)) or 0.0
+    likes = _num(rec.get("like_count")) or 0.0
+    return (-reel, -likes, _norm(tag) if isinstance(tag, str) else "")
+
+
+def _lock_admits(rec) -> bool:
+    """A lock name has a recent Reel that shows likes: a positive `current_top_reel_like_max_7d`."""
+    v = _num(rec.get(LOCK_FIELD)) if isinstance(rec, dict) else None
+    return v is not None and v > 0
 
 
 def _scrape_number(rec) -> float | None:
@@ -194,31 +202,19 @@ def _scrape_number(rec) -> float | None:
 
 
 def lock_from_pile(names, measurements, n=12) -> list[str]:
-    """Top-n names with a positive play_count, ordered by play_rank_key. Unmeasured stay off the lock."""
+    """Top-n names `_lock_admits`, ordered by like_rank_key. Unmeasured stay off the lock."""
     recs = measurements if isinstance(measurements, dict) else {}
-    kept: list[str] = []
-    for name in _dedupe_norm(names):
-        rec = recs.get(name)
-        if not isinstance(rec, dict):
-            continue
-        plays = _num(rec.get("play_count"))
-        if plays is None or plays <= 0:
-            continue
-        kept.append(name)
-    kept.sort(key=lambda t: play_rank_key(t, recs.get(t)))
+    kept = [name for name in _dedupe_norm(names) if _lock_admits(recs.get(name))]
+    kept.sort(key=lambda t: like_rank_key(t, recs.get(t)))
     return kept[:n]
 
 
 def lock_from_shortlist(names, measurements, n=12) -> list[str]:
-    """Positive play_count admits, caller order, cap n. Does not re-sort."""
+    """`_lock_admits` names, caller order, cap n. Does not re-sort."""
     recs = measurements if isinstance(measurements, dict) else {}
     out: list[str] = []
     for name in _dedupe_norm(names):
-        rec = recs.get(name)
-        if not isinstance(rec, dict):
-            continue
-        plays = _num(rec.get("play_count"))
-        if plays is None or plays <= 0:
+        if not _lock_admits(recs.get(name)):
             continue
         out.append(name)
         if len(out) >= n:
@@ -228,10 +224,10 @@ def lock_from_shortlist(names, measurements, n=12) -> list[str]:
 
 def ship_from_lock(picks, lock, n=4, *, artist_name: str | None = None,
                    measurements=None) -> list[str]:
-    """Caption-time picks: picks ∩ lock, cap n, drop artist norms, then `play_rank_key`.
+    """Caption-time picks: picks ∩ lock, cap n, drop artist norms, then `like_rank_key`.
 
     The cap walks the picks. Artist norms (`artist_tag_norms`) are dropped from
-    that capped list. Survivors are ordered by `play_rank_key` on `measurements`
+    that capped list. Survivors are ordered by `like_rank_key` on `measurements`
     (the lock row). A missing record is the zero key. Empty lock → [].
     No floors, no backfill.
     """
@@ -245,7 +241,7 @@ def ship_from_lock(picks, lock, n=4, *, artist_name: str | None = None,
     banned = artist_tag_norms(artist_name)
     out = [t for t in out if t not in banned]
     recs = measurements if isinstance(measurements, dict) else {}
-    out.sort(key=lambda t: play_rank_key(t, recs.get(t)))
+    out.sort(key=lambda t: like_rank_key(t, recs.get(t)))
     return out
 
 

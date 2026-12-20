@@ -1,5 +1,5 @@
 """Hashtags page read-model (pure; ZERO network): the source locks and the Instagram measurement cache
-(play_rank_key order). Neither is the posted line — every post ships `tag_line`'s three.
+(like_rank_key order). Neither is the posted line — every post ships `tag_line`'s three.
 Every projection is a local file + ledger read."""
 from __future__ import annotations
 from dataclasses import dataclass, field
@@ -9,7 +9,7 @@ from typing import Optional
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.log import get_logger
-from fanops.hashtags import (SIZE_FIELD, TREND_FIELD, load_measurements, play_rank_key,
+from fanops.hashtags import (SIZE_FIELD, TREND_FIELD, load_measurements, like_rank_key,
                              tag_size, tag_trend)
 
 # TWO different Instagram fields, shown separately and never merged into one "score" (MOL-692): SIZE is
@@ -32,13 +32,13 @@ class LockRow:
 
 @dataclass
 class StoreStatus:
-    """Measurement cache: state, freshness, and play-ranked chips (same key as lock order)."""
+    """Measurement cache: state, freshness, and like-ranked chips (same key as lock order)."""
     state: str                         # "empty" (no cache yet) | "unreadable" (parse error) | "ok"
     size_label: str = SIZE_LABEL
     trend_label: str = TREND_LABEL
     age: Optional[str] = None
     oldest: Optional[str] = None
-    tags: list = field(default_factory=list)   # [{tag, size, trend}] play_rank_key order
+    tags: list = field(default_factory=list)   # [{tag, size, trend}] like_rank_key order
 
 
 @dataclass
@@ -71,7 +71,7 @@ def _store_status(cfg: Config) -> StoreStatus:
     except OSError:
         age = None
     stamps = [r.get("measured_at") for r in m.values() if isinstance(r.get("measured_at"), str)]
-    order = sorted(m, key=lambda t: play_rank_key(t, m[t]))
+    order = sorted(m, key=lambda t: like_rank_key(t, m[t]))
     rows = [{"tag": t, "size": tag_size(m[t]), "trend": tag_trend(m[t])} for t in order]
     return StoreStatus(state="ok", age=age, oldest=(min(stamps) if stamps else None), tags=rows)
 

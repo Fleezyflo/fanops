@@ -16,7 +16,7 @@ from fanops.source_tags_scrape import ensure_source_lock
 from fanops.source_tags_sidecar import SOURCE_TAG_LOCKS_NAME, load_source_tag_locks, source_tag_locks_path
 from fanops.source_tags_walk import lock_ready_sources
 from fanops.studio.actions_edit import regenerate_caption
-from hashtag_scrape_fakes import _FakeClient, _Media
+from hashtag_scrape_fakes import _FakeClient, _Media, _reel
 
 
 class _Hit:
@@ -80,7 +80,7 @@ def test_produce_lock_caps_twelve_by_play_rank(tmp_path):
     cfg = _cfg(tmp_path)
     names = [f"t{i}" for i in range(16)]
     search = {n: [_Hit(n)] for n in names}
-    media = {f"#{n}": [_Media(1, "", play_count=i + 1)] for i, n in enumerate(names)}
+    media = {f"#{n}": [_reel(i + 1)] for i, n in enumerate(names)}
     client = _SearchClient(search, media_by_tag=media)
     ensure_source_lock(cfg, _src(), client=client,
                        research_fn=lambda _s, _e: names, **_ok_graph())
@@ -98,8 +98,8 @@ def test_produce_lock_follows_play_rank(tmp_path):
     client = _SearchClient(
         {"low": [_Hit("low")], "high": [_Hit("high")]},
         media_by_tag={
-            "#low": [_Media(1, "", play_count=1)],
-            "#high": [_Media(1, "", play_count=9000)],
+            "#low": [_reel(1)],
+            "#high": [_reel(9000)],
         },
     )
     ensure_source_lock(cfg, _src(), client=client,
@@ -151,8 +151,8 @@ def test_slogan_leftover_without_catalog_is_rejudged(tmp_path):
             "pile": ["#whichwayamifacing", "#dontlookweirdbro"],
             "verified": ["#whichwayamifacing", "#dontlookweirdbro"],
             "measurements": {
-                "#whichwayamifacing": {"play_count": 8.0},
-                "#dontlookweirdbro": {"play_count": 8.0},
+                "#whichwayamifacing": {"like_count": 8.0, "current_top_reel_like_max_7d": 8.0},
+                "#dontlookweirdbro": {"like_count": 8.0, "current_top_reel_like_max_7d": 8.0},
             },
             "remaining": ["#whichwayamifacing", "#dontlookweirdbro"],
             "lock": [],
@@ -167,8 +167,8 @@ def test_slogan_leftover_without_catalog_is_rejudged(tmp_path):
     client = _SearchClient(
         {"rickross": [_Hit("rickross")], "hiphop": [_Hit("hiphop")]},
         media_by_tag={
-            "#rickross": [_Media(1, "", play_count=8)],
-            "#hiphop": [_Media(1, "", play_count=8)],
+            "#rickross": [_reel(8)],
+            "#hiphop": [_reel(8)],
         },
     )
     ensure_source_lock(cfg, _src(), client=client, research_fn=research, **_ok_graph())
@@ -193,7 +193,7 @@ def test_unfinished_with_catalog_does_not_reshortlist(tmp_path):
             "lock": [],
             "catalog": ["#rickross", "#hiphop"],
             "catalog_at": "2026-08-19T13:15:49.118016Z",
-            "measurements": {"#rickross": {"play_count": 8.0}},
+            "measurements": {"#rickross": {"like_count": 8.0, "current_top_reel_like_max_7d": 8.0}},
         }
     }))
     calls = {"n": 0}
@@ -204,7 +204,7 @@ def test_unfinished_with_catalog_does_not_reshortlist(tmp_path):
 
     client = _SearchClient(
         {"hiphop": [_Hit("hiphop")], "rickross": [_Hit("rickross")]},
-        media_by_tag={"#hiphop": [_Media(1, "", play_count=8)]},
+        media_by_tag={"#hiphop": [_reel(8)]},
     )
     ensure_source_lock(cfg, _src(), client=client, research_fn=research, **_ok_graph())
     assert calls["n"] == 0
@@ -235,7 +235,7 @@ def test_researched_without_catalog_rejudges(tmp_path):
 
     client = _SearchClient(
         {"rickross": [_Hit("rickross")]},
-        media_by_tag={"#rickross": [_Media(1, "", play_count=8)]},
+        media_by_tag={"#rickross": [_reel(8)]},
     )
     ensure_source_lock(cfg, _src(), client=client, research_fn=research, **_ok_graph())
     rec = load_source_tag_locks(cfg)["src_1"]
@@ -260,7 +260,7 @@ def test_shortlist_names_feed_exact_search(tmp_path, mocker):
     cfg = _cfg(tmp_path)
     client = _SearchClient(
         {"rickross": [_Hit("rickross")]},
-        media_by_tag={"#rickross": [_Media(1, "", play_count=8)]},
+        media_by_tag={"#rickross": [_reel(8)]},
     )
     ensure_source_lock(cfg, _src(title="Rick Ross"), client=client,
                        research_fn=partial(shortlist_source_tags, cfg=cfg), **_ok_graph())
@@ -294,7 +294,7 @@ def test_lock_ready_reresearches_researched_row_without_catalog(tmp_path):
         }
     }))
     client = _SearchClient({"rickross": [_Hit("rickross")]},
-                           media_by_tag={"#rickross": [_Media(1, "", play_count=8)]})
+                           media_by_tag={"#rickross": [_reel(8)]})
     lock_ready_sources(cfg, client=client, research_fn=lambda *_a: ["rickross"], **_ok_graph())
     rec = load_source_tag_locks(cfg)["src_1"]
     assert rec["lock"] == ["#rickross"]
@@ -308,7 +308,7 @@ def test_research_never_admits_the_artist_name_tag(tmp_path, monkeypatch):
     cfg = _cfg(tmp_path)
     names = ("mohflow", "mohflowmusic", "torylanez")
     client = _SearchClient({n: [_Hit(n)] for n in names},
-                           media_by_tag={f"#{n}": [_Media(1, "", play_count=9)] for n in names})
+                           media_by_tag={f"#{n}": [_reel(9)] for n in names})
     ensure_source_lock(cfg, _src(), client=client,
                        research_fn=lambda *_a: ["#MohFlow", "mohflowmusic", "torylanez"],
                        **_ok_graph())
@@ -325,8 +325,8 @@ def test_nominated_name_without_exact_hit_or_plays_never_locks(tmp_path):
     client = _SearchClient(
         {"torylanezcase": [_Hit("torylanez")], "torylanez": [_Hit("torylanez")],
          "torylaneztrial": [_Hit("torylaneztrial")]},
-        media_by_tag={"#torylanez": [_Media(1, "", play_count=50)],
-                      "#torylaneztrial": [_Media(1, "", play_count=0)]},
+        media_by_tag={"#torylanez": [_reel(50)],
+                      "#torylaneztrial": [_Media(1, "")]},
     )
     ensure_source_lock(cfg, _src(), client=client,
                        research_fn=lambda *_a: ["#torylanezcase", "#torylanez", "#torylaneztrial"],
@@ -359,10 +359,10 @@ def test_like_only_and_graph_only_out_of_lock(tmp_path):
         {"plays": [_Hit("plays")], "likes": [_Hit("likes")], "graphonly": [_Hit("graphonly")],
          "both": [_Hit("both")]},
         media_by_tag={
-            "#plays": [_Media(1, "", play_count=9)],
+            "#plays": [_reel(9)],
             "#likes": [_Media(40, "")],
             "#graphonly": [],
-            "#both": [_Media(1, "", play_count=3)],
+            "#both": [_reel(3)],
         },
     )
     ensure_source_lock(cfg, _src(), client=client,
@@ -376,7 +376,7 @@ def test_like_only_and_graph_only_out_of_lock(tmp_path):
 def test_second_call_is_noop_when_researched_at_present(tmp_path):
     cfg = _cfg(tmp_path)
     client = _SearchClient({"music": [_Hit("music", id="1")]},
-                           media_by_tag={"#music": [_Media(1, "", play_count=8)]})
+                           media_by_tag={"#music": [_reel(8)]})
     calls = {"n": 0}
 
     def research(_s, _e):
@@ -413,7 +413,7 @@ def test_researched_catalog_still_searches_unmeasured_names(tmp_path):
             "researched_at": "2026-09-05T21:53:58.349106Z",
             "catalog": list(catalog),
             "catalog_at": "2026-09-05T21:53:58.349106Z",
-            "measurements": {t: {"play_count": 10.0} for t in wallpaper},
+            "measurements": {t: {"like_count": 10.0, "current_top_reel_like_max_7d": 10.0} for t in wallpaper},
         }
     }, ensure_ascii=False))
     search = {}
@@ -426,7 +426,7 @@ def test_researched_catalog_still_searches_unmeasured_names(tmp_path):
             search[query] = []
         else:
             search[query] = [_Hit(query)]
-            media[name] = [_Media(1, "", play_count=8)]
+            media[name] = [_reel(8)]
     client = _SearchClient(search, media_by_tag=media)
     calls = {"n": 0}
 
@@ -449,7 +449,7 @@ def test_researched_catalog_still_searches_unmeasured_names(tmp_path):
     assert rec.get("exact_miss") == [miss]
     assert rec["researched_at"]
     for name in admitted:
-        assert rec["measurements"][name]["play_count"] > 0
+        assert rec["measurements"][name]["current_top_reel_like_max_7d"] > 0
     assert miss not in rec["measurements"]
     client.search_calls.clear()
     ensure_source_lock(cfg, _src(), client=client, research_fn=research, **_ok_graph())
@@ -497,7 +497,7 @@ def test_no_graph_still_stamps_researched_at(tmp_path):
         return ["music"]
 
     client = _SearchClient({"music": [_Hit("music")]},
-                           media_by_tag={"#music": [_Media(1, "", play_count=8)]})
+                           media_by_tag={"#music": [_reel(8)]})
     ensure_source_lock(cfg, _src(), client=client, research_fn=research)
     assert seen["research"] == 1
     rec = load_source_tag_locks(cfg)["src_1"]
@@ -574,8 +574,8 @@ def test_nomination_and_stamp_in_one_call_keep_the_nominated_catalog(tmp_path):
     client = _Watch(
         {"torylanez": [_Hit("torylanez")], "megantheestallion": [_Hit("megantheestallion")],
          "nohit": []},
-        media_by_tag={"#torylanez": [_Media(1, "", play_count=50)],
-                      "#megantheestallion": [_Media(1, "", play_count=40)]})
+        media_by_tag={"#torylanez": [_reel(50)],
+                      "#megantheestallion": [_reel(40)]})
 
     def research(_s, _e):
         calls.append(1)
@@ -698,8 +698,8 @@ def test_search_runtime_error_leaves_name_for_later_play_count(tmp_path):
             super().__init__(
                 {"plays": [_Hit("plays")], "later": [_Hit("later")]},
                 media_by_tag={
-                    "#plays": [_Media(1, "", play_count=1)],
-                    "#later": [_Media(1, "", play_count=90)],
+                    "#plays": [_reel(1)],
+                    "#later": [_reel(90)],
                 },
             )
             self._broke = False
@@ -731,8 +731,8 @@ def test_search_runtime_error_leaves_name_for_later_play_count(tmp_path):
     rec2 = load_source_tag_locks(cfg)["src_1"]
     assert calls["n"] == 1
     assert rec2["lock"] == ["#later", "#plays"]
-    assert rec2["measurements"]["#plays"]["play_count"] == 1.0
-    assert rec2["measurements"]["#later"]["play_count"] == 90.0
+    assert rec2["measurements"]["#plays"]["current_top_reel_like_max_7d"] == 1.0
+    assert rec2["measurements"]["#later"]["current_top_reel_like_max_7d"] == 90.0
     assert rec2.get("researched_at")
     assert not cfg.hashtags_path.exists()
 
@@ -751,7 +751,7 @@ def test_measure_runtime_error_keeps_name_pending(tmp_path):
         def __init__(self):
             super().__init__(
                 {"plays": [_Hit("plays")]},
-                media_by_tag={"#plays": [_Media(1, "", play_count=9)]},
+                media_by_tag={"#plays": [_reel(9)]},
             )
             self._broke = False
 
@@ -778,7 +778,7 @@ def test_measure_runtime_error_keeps_name_pending(tmp_path):
     rec2 = load_source_tag_locks(cfg)["src_1"]
     assert calls["n"] == 1
     assert rec2["lock"] == ["#plays"]
-    assert rec2["measurements"]["#plays"]["play_count"] == 9.0
+    assert rec2["measurements"]["#plays"]["current_top_reel_like_max_7d"] == 9.0
     assert rec2.get("researched_at")
 
 
@@ -996,7 +996,7 @@ def test_lock_ready_sources_no_whisper_errors_no_stamp(tmp_path):
     led.save()
     _write_whisper(cfg, "b")
     lock_ready_sources(cfg, client=_SearchClient({"music": [_Hit("music")]},
-                                                 media_by_tag={"#music": [_Media(1, "", play_count=8)]}),
+                                                 media_by_tag={"#music": [_reel(8)]}),
                        research_fn=lambda *_a: ["music"], **_ok_graph())
     table = load_source_tag_locks(cfg)
     assert "src_1" not in table
@@ -1082,8 +1082,8 @@ def test_no_seat_names_tory_lanez_then_a_seat_verifies_it(tmp_path, monkeypatch,
     assert candidate_tags(cfg) == named
     client = _SearchClient(
         {"torylanez": [_Hit("torylanez")], "megantheestallion": [_Hit("megantheestallion")]},
-        media_by_tag={"#torylanez": [_Media(1, "", play_count=50)],
-                      "#megantheestallion": [_Media(1, "", play_count=40)]})
+        media_by_tag={"#torylanez": [_reel(50)],
+                      "#megantheestallion": [_reel(40)]})
     lock_ready_sources(cfg, client=client, research_fn=partial(shortlist_source_tags, cfg=cfg), **_ok_graph())
     rec = load_source_tag_locks(cfg)["src_1"]
     assert len(prompts) == 1
@@ -1125,7 +1125,7 @@ def test_no_seat_nomination_keeps_a_researched_slogan_row_in_the_walk(tmp_path, 
     assert rec["researched_at"] == "2026-08-19T00:00:00Z"
     assert rec["lock"] == ["#whichwayamifacing"]
     client = _SearchClient({"rickross": [_Hit("rickross")]},
-                           media_by_tag={"#rickross": [_Media(1, "", play_count=8)]})
+                           media_by_tag={"#rickross": [_reel(8)]})
     lock_ready_sources(cfg, client=client, research_fn=research, **_ok_graph())
     rec = load_source_tag_locks(cfg)["src_1"]
     assert calls == [1]
@@ -1276,7 +1276,7 @@ def test_lock_walk_marks_safari_tick_slot(tmp_path, monkeypatch):
     _write_whisper(cfg, "a")
     reset_safari_tick_slot()
     client = _SearchClient({"music": [_Hit("music")]},
-                           media_by_tag={"#music": [_Media(1, "", play_count=8)]})
+                           media_by_tag={"#music": [_reel(8)]})
     lock_ready_sources(cfg, open_client_fn=lambda c, user=None, **k: client,
                        research_fn=lambda *_a: ["music"], **_ok_graph())
     assert safari_tick_slot_claimed() == "lock"
@@ -1313,8 +1313,8 @@ def test_lock_ready_search_fail_resumes_across_ticks(tmp_path, monkeypatch):
             super().__init__(
                 {"plays": [_Hit("plays")], "later": [_Hit("later")]},
                 media_by_tag={
-                    "#plays": [_Media(1, "", play_count=1)],
-                    "#later": [_Media(1, "", play_count=90)],
+                    "#plays": [_reel(1)],
+                    "#later": [_reel(90)],
                 },
             )
             self._broke = False
@@ -1351,7 +1351,7 @@ def test_lock_ready_search_fail_resumes_across_ticks(tmp_path, monkeypatch):
                        research_fn=research, **_ok_graph())
     rec2 = load_source_tag_locks(cfg)["src_1"]
     assert calls["n"] == 1
-    assert rec2["measurements"]["#plays"]["play_count"] == 1.0
+    assert rec2["measurements"]["#plays"]["current_top_reel_like_max_7d"] == 1.0
     assert "researched_at" not in rec2
     assert rec2.get("remaining") == ["#later"]
 
@@ -1360,8 +1360,8 @@ def test_lock_ready_search_fail_resumes_across_ticks(tmp_path, monkeypatch):
                        research_fn=research, **_ok_graph())
     rec3 = load_source_tag_locks(cfg)["src_1"]
     assert calls["n"] == 1
-    assert rec3["measurements"]["#plays"]["play_count"] == 1.0
-    assert rec3["measurements"]["#later"]["play_count"] == 90.0
+    assert rec3["measurements"]["#plays"]["current_top_reel_like_max_7d"] == 1.0
+    assert rec3["measurements"]["#later"]["current_top_reel_like_max_7d"] == 90.0
     assert rec3.get("researched_at")
     assert rec3["lock"] == ["#later", "#plays"]
 
@@ -1382,7 +1382,7 @@ def test_lock_ready_measure_fail_resumes_across_ticks(tmp_path, monkeypatch):
         def __init__(self):
             super().__init__(
                 {"plays": [_Hit("plays")]},
-                media_by_tag={"#plays": [_Media(1, "", play_count=9)]},
+                media_by_tag={"#plays": [_reel(9)]},
             )
             self._broke = False
 
@@ -1406,7 +1406,7 @@ def test_lock_ready_measure_fail_resumes_across_ticks(tmp_path, monkeypatch):
     assert rec.get("catalog") == ["#plays"]
     assert rec.get("catalog_at")
     assert "researched_at" not in rec
-    assert "play_count" not in (rec.get("measurements") or {}).get("#plays", {})
+    assert "current_top_reel_like_max_7d" not in (rec.get("measurements") or {}).get("#plays", {})
     assert calls["n"] == 1
     logged = [json.loads(line) for line in cfg.log_path.read_text().splitlines() if line.strip()]
     assert [r for r in logged if r.get("outcome") == "measure_fail"]
@@ -1416,7 +1416,7 @@ def test_lock_ready_measure_fail_resumes_across_ticks(tmp_path, monkeypatch):
                        research_fn=research, **_ok_graph())
     rec2 = load_source_tag_locks(cfg)["src_1"]
     assert calls["n"] == 1
-    assert rec2["measurements"]["#plays"]["play_count"] == 9.0
+    assert rec2["measurements"]["#plays"]["current_top_reel_like_max_7d"] == 9.0
     assert rec2["lock"] == ["#plays"]
     assert rec2.get("researched_at")
 
@@ -1436,7 +1436,7 @@ def test_lock_ready_sources_at_most_one(tmp_path):
     _write_whisper(cfg, "a")
     _write_whisper(cfg, "b")
     client = _SearchClient({"music": [_Hit("music")]},
-                           media_by_tag={"#music": [_Media(1, "", play_count=8)]})
+                           media_by_tag={"#music": [_reel(8)]})
     lock_ready_sources(cfg, client=client, research_fn=lambda *_a: ["music"], **_ok_graph())
     table = load_source_tag_locks(cfg)
     assert set(table) == {"src_2"}
@@ -1469,7 +1469,7 @@ def test_empty_nomination_does_not_starve_an_older_source(tmp_path):
         return [] if source.id == "src_new" else ["music"]
 
     client = _SearchClient({"music": [_Hit("music")]},
-                           media_by_tag={"#music": [_Media(1, "", play_count=8)]})
+                           media_by_tag={"#music": [_reel(8)]})
     lock_ready_sources(cfg, client=client, research_fn=research, **_ok_graph())
     lock_ready_sources(cfg, client=client, research_fn=research, **_ok_graph())
     table = load_source_tag_locks(cfg)
@@ -1499,7 +1499,7 @@ def test_lock_ready_sources_newest_created_at_first(tmp_path):
     _write_whisper(cfg, "old")
     _write_whisper(cfg, "new")
     client = _SearchClient({"music": [_Hit("music")]},
-                           media_by_tag={"#music": [_Media(1, "", play_count=8)]})
+                           media_by_tag={"#music": [_reel(8)]})
     lock_ready_sources(cfg, client=client, research_fn=lambda *_a: ["music"], **_ok_graph())
     table = load_source_tag_locks(cfg)
     assert set(table) == {"src_new"}
@@ -1518,7 +1518,7 @@ def test_lock_ready_sources_skips_pending_without_error_loop(tmp_path):
     led.save()
     _write_whisper(cfg, "a")
     client = _SearchClient({"music": [_Hit("music")]},
-                           media_by_tag={"#music": [_Media(1, "", play_count=8)]})
+                           media_by_tag={"#music": [_reel(8)]})
     lock_ready_sources(cfg, client=client, research_fn=lambda *_a: ["music"], **_ok_graph())
     table = load_source_tag_locks(cfg)
     assert "src_p" not in table and "src_1" in table
@@ -1561,8 +1561,8 @@ def test_advance_research_fn_names_the_transcript_subject(tmp_path, monkeypatch,
     _write_whisper(cfg, "a", text="The jury heard Tory Lanez fired at Megan Thee Stallion.")
     client = _SearchClient(
         {"torylanez": [_Hit("torylanez")], "megantheestallion": [_Hit("megantheestallion")]},
-        media_by_tag={"#torylanez": [_Media(1, "", play_count=50)],
-                      "#megantheestallion": [_Media(1, "", play_count=40)]})
+        media_by_tag={"#torylanez": [_reel(50)],
+                      "#megantheestallion": [_reel(40)]})
     lock_ready_sources(cfg, client=client, research_fn=passed["research_fn"], **_ok_graph())
     rec = load_source_tag_locks(cfg)["src_1"]
     assert rec["catalog"] == ["#torylanez", "#megantheestallion"]
@@ -1573,7 +1573,7 @@ def test_graph_refused_still_stamps(tmp_path):
     from fanops.meta_graph import GraphRefused
     cfg = _cfg(tmp_path)
     client = _SearchClient({"music": [_Hit("music")]},
-                           media_by_tag={"#music": [_Media(1, "", play_count=8)]})
+                           media_by_tag={"#music": [_reel(8)]})
 
     def resolve(_cfg, tag):
         raise GraphRefused("ig_hashtag_search", message="app not approved")
@@ -1605,7 +1605,7 @@ def test_three_verified_names_six_graph_http(tmp_path):
     cfg = _cfg(tmp_path)
     names = ["a", "b", "c"]
     client = _SearchClient({n: [_Hit(n)] for n in names},
-                           media_by_tag={f"#{n}": [_Media(1, "", play_count=8)] for n in names})
+                           media_by_tag={f"#{n}": [_reel(8)] for n in names})
     resolves, measures, graph = _count_graph()
     ensure_source_lock(cfg, _src(), client=client, research_fn=lambda *_a: names, **graph)
     assert len(resolves) == 3 and len(measures) == 3
@@ -1619,7 +1619,7 @@ def test_stop_graph_at_twelve_play_rank_lock(tmp_path):
     names = [f"t{i}" for i in range(16)]
     client = _SearchClient(
         {n: [_Hit(n)] for n in names},
-        media_by_tag={f"#{n}": [_Media(1, "", play_count=i + 1)] for i, n in enumerate(names)},
+        media_by_tag={f"#{n}": [_reel(i + 1)] for i, n in enumerate(names)},
     )
     resolves, measures, graph = _count_graph()
     ensure_source_lock(cfg, _src(), client=client, research_fn=lambda *_a: names, **graph)
@@ -1636,7 +1636,7 @@ def _norm_tag(tag):
 def test_second_source_overlapping_tags_zero_extra_search(tmp_path):
     cfg = _cfg(tmp_path)
     names = ["a", "b", "c"]
-    media = {f"#{n}": [_Media(1, "", play_count=8)] for n in names}
+    media = {f"#{n}": [_reel(8)] for n in names}
     client = _SearchClient({n: [_Hit(n)] for n in names}, media_by_tag=media)
     resolves, measures, graph = _count_graph()
     ensure_source_lock(cfg, _src(sid="src_1"), client=client, research_fn=lambda *_a: names, **graph)
@@ -1655,7 +1655,7 @@ def test_code_18_mid_pile_keeps_in_progress_no_rellm(tmp_path):
     cfg = _cfg(tmp_path)
     names = ["a", "b", "c"]
     client = _SearchClient({n: [_Hit(n)] for n in names},
-                           media_by_tag={f"#{n}": [_Media(1, "", play_count=8)] for n in names})
+                           media_by_tag={f"#{n}": [_reel(8)] for n in names})
     calls = {"n": 0}
     seen = []
 
@@ -1705,7 +1705,7 @@ def test_lock_ready_after_quota_on_a_tries_b(tmp_path):
     names_a = ["a1", "a2", "a3"]
     names_b = ["a1", "a2"]
     client = _SearchClient({n: [_Hit(n)] for n in names_a},
-                           media_by_tag={f"#{n}": [_Media(1, "", play_count=8)] for n in names_a})
+                           media_by_tag={f"#{n}": [_reel(8)] for n in names_a})
     attempted = []
 
     def research(source, _e):
@@ -1737,7 +1737,7 @@ def test_lock_ready_after_quota_on_a_tries_b(tmp_path):
 def test_scrape_only_writes_researched_at_and_lock(tmp_path):
     cfg = _cfg(tmp_path)
     client = _SearchClient({"music": [_Hit("music")]},
-                           media_by_tag={"#music": [_Media(1, "", play_count=8)]})
+                           media_by_tag={"#music": [_reel(8)]})
     ensure_source_lock(cfg, _src(), client=client, research_fn=lambda *_a: ["music"])
     rec = load_source_tag_locks(cfg)["src_1"]
     assert rec["researched_at"]
@@ -1750,7 +1750,7 @@ def test_graph_quota_after_scrape_still_stamps(tmp_path):
     cfg = _cfg(tmp_path)
     names = ["a", "b"]
     client = _SearchClient({n: [_Hit(n)] for n in names},
-                           media_by_tag={f"#{n}": [_Media(1, "", play_count=8)] for n in names})
+                           media_by_tag={f"#{n}": [_reel(8)] for n in names})
 
     def resolve(_c, tag):
         raise GraphQuotaExhausted("ig_hashtag_search", code=18, subcode=2207034,
@@ -1795,7 +1795,7 @@ def test_graph_quota_exhausted_does_not_write_mute(tmp_path):
     cfg = _cfg(tmp_path)
     names = ["a", "b"]
     client = _SearchClient({n: [_Hit(n)] for n in names},
-                           media_by_tag={f"#{n}": [_Media(1, "", play_count=8)] for n in names})
+                           media_by_tag={f"#{n}": [_reel(8)] for n in names})
 
     def resolve(_c, tag):
         raise GraphQuotaExhausted("ig_hashtag_search", code=18, subcode=2207034,
@@ -1815,7 +1815,7 @@ def _leftover_quota_sidecar(cfg, sid="src_1", names=("#a", "#b"), measured=None)
         sid: {
             "pile": names,
             "verified": names,
-            "measurements": {n: {"play_count": 10.0} for n in measured},
+            "measurements": {n: {"like_count": 10.0, "current_top_reel_like_max_7d": 10.0} for n in measured},
             "remaining": names,
             "lock": [],
             "quota_exhausted_at": "2026-08-19T13:15:49.118016Z",
@@ -1898,7 +1898,7 @@ def test_lock_ready_stamps_leftover_quota_row_before_next_source(tmp_path):
         raise AssertionError("Graph must not skip leftover A")
 
     lock_ready_sources(cfg, client=_SearchClient({"music": [_Hit("music")]},
-                                                 media_by_tag={"#music": [_Media(1, "", play_count=8)]}),
+                                                 media_by_tag={"#music": [_reel(8)]}),
                        research_fn=research, resolve_fn=resolve,
                        measure_fn=lambda *_a: (10.0, {}))
     table = load_source_tag_locks(cfg)
@@ -1930,14 +1930,14 @@ def test_lock_ready_skips_unfinished_leftover_to_stamp_complete(tmp_path, monkey
         "src_a": {
             "pile": ["#t0", "#t1", "#t2"],
             "verified": ["#t0"],
-            "measurements": {"#t0": {"play_count": 8.0}},
+            "measurements": {"#t0": {"like_count": 8.0, "current_top_reel_like_max_7d": 8.0}},
             "remaining": ["#t1", "#t2"],
             "lock": [],
         },
         "src_b": {
             "pile": ["#b"],
             "verified": ["#b"],
-            "measurements": {"#b": {"play_count": 10.0}},
+            "measurements": {"#b": {"like_count": 10.0, "current_top_reel_like_max_7d": 10.0}},
             "remaining": ["#b"],
             "lock": [],
             "quota_exhausted_at": "2026-08-19T13:15:49.118016Z",
@@ -1978,7 +1978,7 @@ def test_graph_refused_does_not_wipe_scrape_admits(tmp_path):
     client = _SearchClient(
         {"plays": [_Hit("plays")], "likes": [_Hit("likes")]},
         media_by_tag={
-            "#plays": [_Media(1, "", play_count=9)],
+            "#plays": [_reel(9)],
             "#likes": [_Media(40, "")],
         },
     )
@@ -2031,7 +2031,7 @@ def test_injected_client_still_finishes_the_pile(tmp_path, monkeypatch):
     cfg = _cfg(tmp_path)
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u")
     client = _SearchClient({"music": [_Hit("music")]},
-                           media_by_tag={"#music": [_Media(1, "", play_count=8)]})
+                           media_by_tag={"#music": [_reel(8)]})
     client._fanops_scrape_user = "u"
     ensure_source_lock(cfg, _src(), client=client, research_fn=lambda *_a: ["music"],
                        **_ok_graph())
@@ -2050,7 +2050,7 @@ def test_unattended_lock_walks_budget_tags(tmp_path, monkeypatch):
     def opener(_cfg, user=None):
         seen.append(user)
         cli = _SearchClient({n: [_Hit(n)] for n in names},
-                            media_by_tag={f"#{n}": [_Media(1, "", play_count=8)] for n in names})
+                            media_by_tag={f"#{n}": [_reel(8)] for n in names})
         cli._fanops_scrape_user = user
         return cli
 
@@ -2093,8 +2093,8 @@ def test_unattended_exact_miss_pass_persists_and_advances(tmp_path, monkeypatch)
     def opener(_cfg, user=None):
         cli = _SearchClient(
             {"missa": [], "missb": [], "hitc": [_Hit("hitc")], "hitd": [_Hit("hitd")]},
-            media_by_tag={"#hitc": [_Media(1, "", play_count=8)],
-                          "#hitd": [_Media(1, "", play_count=9)]},
+            media_by_tag={"#hitc": [_reel(8)],
+                          "#hitd": [_reel(9)]},
         )
         cli._fanops_scrape_user = user
         clients.append(cli)
@@ -2128,7 +2128,7 @@ def test_lock_tags_per_pass_env_override(tmp_path, monkeypatch):
     def opener(_cfg, user=None):
         seen.append(user)
         cli = _SearchClient({n: [_Hit(n)] for n in names},
-                            media_by_tag={f"#{n}": [_Media(1, "", play_count=8)] for n in names})
+                            media_by_tag={f"#{n}": [_reel(8)] for n in names})
         cli._fanops_scrape_user = user
         return cli
 
@@ -2151,7 +2151,7 @@ def test_all_peers_at_cap_skips_stamp(tmp_path, monkeypatch):
     def opener(_cfg, user=None):
         seen.append(user)
         cli = _SearchClient({n: [_Hit(n)] for n in names},
-                            media_by_tag={f"#{n}": [_Media(1, "", play_count=8)] for n in names})
+                            media_by_tag={f"#{n}": [_reel(8)] for n in names})
         cli._fanops_scrape_user = user
         return cli
 
@@ -2182,7 +2182,7 @@ def _write_meas(cfg, tags):
     cfg.hashtags_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.hashtags_path.write_text(json.dumps({
         t: {"graph_id": f"g-{t}", "measured_at": "2026-08-01T00:00:00Z",
-            "play_count": play, "like_count": 2.0}
+            "like_count": 2.0, "current_top_reel_like_max_7d": play}
         for t, play in tags.items()
     }))
 
@@ -2269,7 +2269,7 @@ def test_hydrate_merges_used_into_completed_lock(tmp_path):
 def test_known_lock_caps_at_twelve(tmp_path):
     from fanops.source_tags_shortlist import known_lock
     used = [f"#u{i}" for i in range(20)]
-    measurements = {t: {"play_count": float(i + 1)} for i, t in enumerate(used)}
+    measurements = {t: {"like_count": float(i + 1), "current_top_reel_like_max_7d": float(i + 1)} for i, t in enumerate(used)}
     lock = known_lock([], measurements, used, n=12)
     assert len(lock) == 12
     assert lock[0] == "#u19"
@@ -2332,7 +2332,7 @@ def test_pool_shortlist_then_scrape_completes(tmp_path):
     shortlist = ["alpha", "beta", "gamma"]
     client = _SearchClient(
         {n: [_Hit(n)] for n in shortlist},
-        media_by_tag={f"#{n}": [_Media(1, "", play_count=i + 1)] for i, n in enumerate(shortlist)},
+        media_by_tag={f"#{n}": [_reel(i + 1)] for i, n in enumerate(shortlist)},
     )
     ensure_source_lock(cfg, _src(), client=client,
                        research_fn=lambda _s, _e: shortlist, **_ok_graph())
@@ -2445,7 +2445,7 @@ def test_stamp_source_merges_into_latest_sidecar(tmp_path):
 def test_ensure_source_lock_does_not_clobber_a_stamp_during_scrape(tmp_path):
     cfg = _cfg(tmp_path)
     client = _SearchClient({"music": [_Hit("music")]},
-                           media_by_tag={"#music": [_Media(1, "", play_count=8)]})
+                           media_by_tag={"#music": [_reel(8)]})
 
     class _Plant(_SearchClient):
         def search_hashtags(self, query):
@@ -2470,7 +2470,7 @@ def test_unfinished_scrape_does_not_clobber_a_stamp_during_the_walk(tmp_path, mo
     def opener(_cfg, user=None):
         _plant_other(cfg)
         cli = _SearchClient({n: [_Hit(n)] for n in names},
-                            media_by_tag={f"#{n}": [_Media(1, "", play_count=8)] for n in names})
+                            media_by_tag={f"#{n}": [_reel(8)] for n in names})
         cli._fanops_scrape_user = user
         return cli
 
@@ -2490,7 +2490,7 @@ def test_stamp_refuses_when_scrape_leaves_the_sidecar_corrupt(tmp_path):
     cfg = _cfg(tmp_path)
     p = source_tag_locks_path(cfg)
     client = _SearchClient({"music": [_Hit("music")]},
-                           media_by_tag={"#music": [_Media(1, "", play_count=8)]})
+                           media_by_tag={"#music": [_reel(8)]})
 
     class _Tear(_SearchClient):
         def search_hashtags(self, query):
@@ -2620,7 +2620,7 @@ def test_a_held_naming_stamps_nothing_and_the_seat_goes_to_the_next_source(tmp_p
     with pytest.raises(LlmRateLimitError):
         claude_json("q", {"type": "object"}, cfg=cfg)               # one refusal trips the root's breaker
     before, opened = len(spawns), []
-    client = _SearchClient({"music": [_Hit("music")]}, media_by_tag={"#music": [_Media(1, "", play_count=8)]})
+    client = _SearchClient({"music": [_Hit("music")]}, media_by_tag={"#music": [_reel(8)]})
 
     def opener(_cfg, user=None, **_k):
         opened.append(user)

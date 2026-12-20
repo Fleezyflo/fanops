@@ -486,9 +486,9 @@ def _refresh_pass(cfg: Config, *, scrape_client=None, now=None, known_names=None
     def _fetch(tag: str):
         """Resolve+measure one tag. Returns (status, tag, hid|None, media_count|None, metrics|None, cotags|exc).
 
-        MOL-856: a due visit always spends BOTH hashtag_info (volume) and medias_top (visibility).
-        Fresh tags stay off the queue (MOL-855); there is no path that remesures Top while skipping
-        volume, and no volume-only remesure split."""
+        MOL-856: a due visit always spends BOTH hashtag_info (volume) and medias_top (visibility). On Safari both
+        read ONE keyword search (`IgWebSession`), which serves no volume. Fresh tags stay off the queue (MOL-855);
+        there is no path that remesures Top while skipping volume, and no volume-only remesure split."""
         try:
             hid, media_count = resolve_hashtag_scrape(client, tag)
             if not hid:
@@ -540,7 +540,7 @@ def _refresh_pass(cfg: Config, *, scrape_client=None, now=None, known_names=None
                         attribution[tag][co] = attribution[tag].get(co, 0) + n
             if isinstance(metrics, dict) and _metric(metrics) is not None:
                 prev = cache.get(tag) or {}
-                rec = {"graph_id": hid, "measured_at": stamp}
+                rec = {"graph_id": prev.get("graph_id") or hid, "measured_at": stamp}   # keyword search has no id
                 for fk in RECORD_NUM_FIELDS:
                     if fk == "media_count":
                         continue
@@ -598,7 +598,8 @@ def _refresh_pass(cfg: Config, *, scrape_client=None, now=None, known_names=None
                 prev = cache.get(tag) or {}
                 tried += 1
                 try:
-                    hid = (_cache_lookup(cfg, tag) or {}).get("id") or prev.get("graph_id")
+                    gid = prev.get("graph_id")                   # a keyword-search record's id is its own name
+                    hid = (_cache_lookup(cfg, tag) or {}).get("id") or (gid if gid != tag else None)
                     if not hid:
                         hid = resolve_hashtag(cfg, tag)
                         _note_graph_id(cfg, tag, hid)            # the shared 30-per-7-days search tally

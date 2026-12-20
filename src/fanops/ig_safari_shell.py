@@ -207,17 +207,23 @@ def safari_xhr(method: str, url: str, body: str | None = None, user: str | None 
         raise ScrapeUnavailable("safari scrape not ready — run fanops hashtags scrape-login") from exc
 
 
-def safari_fetch(method: str, url: str, body: str | None = None, user: str | None = None,
-                 cfg: Config | None = None) -> dict:
-    """THE Instagram web request. Delay, count, freeze, then XHR. No bypass."""
-    from fanops.hashtag_scrape_policy import _charge_scrape_user, _day_room, scrape_user_blocked
-    now = datetime.now(timezone.utc)
+def _gate(cfg: Config | None, user: str | None, now: datetime) -> None:
+    """Every Instagram web request (`safari_fetch`, `safari_keyword`) passes this before it is sent."""
+    from fanops.hashtag_scrape_policy import _day_room, scrape_user_blocked
     if cfg is not None and user:
         # scrape_user_blocked includes day-budget exhaustion (HT3); _day_room is belt-and-suspenders.
         if scrape_user_blocked(cfg, user, now):
             raise ScrapeUnavailable("scrape account frozen or day budget exhausted")
         if _day_room(cfg, user, now) <= 0:
             raise ScrapeUnavailable("scrape day budget exhausted")
+
+
+def safari_fetch(method: str, url: str, body: str | None = None, user: str | None = None,
+                 cfg: Config | None = None) -> dict:
+    """THE Instagram web request. Delay, count, freeze, then XHR. No bypass."""
+    from fanops.hashtag_scrape_policy import _charge_scrape_user
+    now = datetime.now(timezone.utc)
+    _gate(cfg, user, now)
     pace_since_last(cfg, user)
     raw = safari_xhr(method, url, body, user=user)
     _LAST_REQUEST_MONO[user or ""] = time.monotonic()
@@ -272,3 +278,113 @@ def safari_fetch(method: str, url: str, body: str | None = None, user: str | Non
     if payload is None:
         raise WebThrottled("web non-json")
     return payload
+
+
+# Instagram's keyword-search page asks its own GraphQL query; FanOps never builds that request (a hand-built one is
+# refused, error 1357054: it needs Instagram's rotating form fields and headers). The hook only records the answer.
+_KEYWORD_QUERY = "PolarisKeywordSearchExplorePageRelayQuery"
+_KEYWORD_WAIT_S = 10.0          # live: the answer lands in about 3 s
+_KEYWORD_POLL_S = 0.5
+_FB_GUARD = "for (;;);"         # Facebook's JSON-hijack prefix on an error body
+
+
+def _keyword_open_js(query: str) -> str:
+    """Install the recorder once per page (`window.__fkw`, keyed by the query's `variables.query`), drop any old
+    answer for `query`, then route Instagram's own app to the keyword page so it sends the query."""
+    q = json.dumps(query)
+    return (
+        "(function(){"
+        "if(!window.__fkw){window.__fkw={};var send=XMLHttpRequest.prototype.send;"
+        "XMLHttpRequest.prototype.send=function(b){try{var t=b==null?'':String(b);"
+        "if(t.indexOf('fb_api_req_friendly_name=" + _KEYWORD_QUERY + "')>=0){"
+        "var k=JSON.parse(new URLSearchParams(t).get('variables')||'{}').query,x=this;"
+        "x.addEventListener('loadend',function(){"
+        "window.__fkw[k]={status:x.status,url:x.responseURL||'',text:x.responseText||''};});}"
+        "}catch(e){}return send.apply(this,arguments);};}"
+        "delete window.__fkw[" + q + "];"
+        "history.pushState({},'','/explore/search/keyword/?q='+encodeURIComponent(" + q + "));"
+        "dispatchEvent(new PopStateEvent('popstate',{state:{}}));"
+        "return 'ok';})()"
+    )
+
+
+def _keyword_read_js(query: str) -> str:
+    return ("(function(){var r=window.__fkw&&window.__fkw[" + json.dumps(query) + "];"
+            "return r?JSON.stringify(r):'';})()")
+
+
+def _keyword_answer(raw: str) -> tuple[BaseException | None, list[dict]]:
+    """(stop, items) for one recorded answer. Login and checkpoint are Instagram's redirects or JSON
+    `require_login` (`_body_stop`); a `for (;;);` error body, a non-JSON body, an HTTP error, a missing result and
+    no answer at all ride the throttle ladder. Items are `data.xdt_fbsearch__top_serp_graphql.edges[].node.items[]`."""
+    if not raw:
+        return WebThrottled("keyword no response"), []
+    try:
+        wrapped = json.loads(raw)
+    except json.JSONDecodeError:
+        wrapped = None
+    if not isinstance(wrapped, dict):
+        return WebThrottled("web wrapper"), []
+    status = wrapped.get("status")
+    loc = str(wrapped.get("url") or "")
+    text = str(wrapped.get("text") or "")
+    if "/accounts/login" in loc:
+        return LoginRequired(f"keyword {status or 'login'}"), []
+    if "/challenge/" in loc:
+        return ChallengeRequired(f"keyword {status or 'challenge'}"), []
+    if text.startswith(_FB_GUARD):
+        try:
+            err = json.loads(text[len(_FB_GUARD):]).get("error")
+        except (json.JSONDecodeError, AttributeError):
+            err = None
+        return WebThrottled(f"keyword error {err}"), []
+    try:
+        payload = json.loads(text)
+    except json.JSONDecodeError:
+        return _text_stop(text), []
+    if not isinstance(payload, dict):
+        return WebThrottled("web non-json"), []
+    stop = _body_stop(payload)
+    if stop is not None:
+        return stop, []
+    if isinstance(status, int) and status >= 400:
+        return WebThrottled(f"web {status}"), []
+    data = payload.get("data")
+    serp = data.get("xdt_fbsearch__top_serp_graphql") if isinstance(data, dict) else None
+    if not isinstance(serp, dict):
+        return WebThrottled("keyword no result"), []
+    items: list[dict] = []
+    for edge in serp.get("edges") or []:
+        node = edge.get("node") if isinstance(edge, dict) else None
+        for item in (node.get("items") if isinstance(node, dict) else None) or []:
+            if isinstance(item, dict):
+                items.append(item)
+    return None, items
+
+
+def safari_keyword(query: str, user: str | None = None, cfg: Config | None = None) -> list[dict]:
+    """THE Instagram keyword search ('#tag'), in THIS account's tab: Instagram's own client sends the query and
+    the recorder keeps its answer, read back for up to `_KEYWORD_WAIT_S`. Returns the result items; [] when the
+    search found none. Same gate, pace, one charge per query, and stop classes as `safari_fetch`. No bypass."""
+    from fanops.hashtag_scrape_policy import _charge_scrape_user
+    from fanops.ig_hashtag_scrape import safari_eval
+    now = datetime.now(timezone.utc)
+    _gate(cfg, user, now)
+    pace_since_last(cfg, user)
+    try:
+        safari_eval(_keyword_open_js(query), user)
+        _LAST_REQUEST_MONO[user or ""] = time.monotonic()
+        deadline = time.monotonic() + _KEYWORD_WAIT_S
+        raw = safari_eval(_keyword_read_js(query), user)
+        while not raw and time.monotonic() < deadline:
+            time.sleep(_KEYWORD_POLL_S)
+            raw = safari_eval(_keyword_read_js(query), user)
+    except (OSError, TimeoutError, RuntimeError) as exc:
+        raise ScrapeUnavailable("safari scrape not ready — run fanops hashtags scrape-login") from exc
+    stop_exc, items = _keyword_answer(raw)
+    if cfg is not None and user:
+        freeze = stop_exc if stop_exc is not None and scrape_session_dead(stop_exc) else None
+        _charge_scrape_user(cfg, user, 1, now=now, stop_exc=freeze)
+    if stop_exc is not None:
+        raise stop_exc
+    return items

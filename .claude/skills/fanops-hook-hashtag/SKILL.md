@@ -64,7 +64,7 @@ RECENT_DAYS=7
    each clip names (`judge_relevance_if_due`, cached in `clip_tag_relevance.json` against
    `catalog_at`); a name off the catalog is dropped. Activity:
    `tag_activity.recent_activity(post.platform, tag).value > 0` (Instagram: the 7-day top
-   Reel like max, from Meta Graph Hashtag Search; TikTok: net new videos per day; YouTube: Shorts published in 7 days). Rank by
+   Reel like max, from Meta Graph Hashtag Search, then Instagram's keyword search in each account's Safari window; TikTok: net new videos per day; YouTube: Shorts published in 7 days). Rank by
    that value, highest first; the first 3 ship. Units differ per platform, so one line only
    compares one platform's numbers. `fanops hashtags renominate <source_id>` re-opens one
    source's catalog. No AR floor, no mega slot, no `VETTED` pool, no semantic ban-list on
@@ -111,7 +111,7 @@ field. Do not recaption the queue from `moment.hook`.
 - no `VETTED` / `_MEGA` pool, no semantic ban-list
 - no mega / relevance / discovery-slot recipe
 
-The source lock (`lock_from_pile`: positive `play_count`, `play_rank_key`, cap 12) is
+The source lock (`lock_from_pile`: positive `current_top_reel_like_max_7d`, `like_rank_key`, cap 12) is
 the Instagram measurement shortlist the caption prompt still sees as `hashtag_store`,
 and `ship_from_lock` still writes caption-time picks ∩ lock onto the minted row.
 Neither is the posted line. `media_count` / `size_band` / `size_rank_key` may order
@@ -159,7 +159,8 @@ Authority: `docs/CODEMAPS/hashtag-lifecycle.md`. Summary:
 - [prompts.py](../../../src/fanops/prompts.py) `caption_prompt` — per-surface
   `hashtag_store` is the source lock.
 - [persona_research.py](../../../src/fanops/persona_research.py) — niche terms only; not the posted line.
-- [ig_web_scrape.py](../../../src/fanops/ig_web_scrape.py) — Safari XHR for lock + remesure.
+- [ig_web_scrape.py](../../../src/fanops/ig_web_scrape.py) — Instagram keyword search in each account's Safari
+  window (`safari_keyword`) for lock + remesure.
 - [ig_hashtag_scrape.py](../../../src/fanops/ig_hashtag_scrape.py) — Layer A network helpers
   (manual refresh / harvest).
 

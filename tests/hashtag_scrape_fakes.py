@@ -1,5 +1,6 @@
 # Shared instagrapi fakes for hashtag Layer A tests (no network).
 from __future__ import annotations
+from datetime import datetime, timedelta, timezone
 try:
     from instagrapi.exceptions import ClientNotFoundError, RateLimitError
 except ImportError:  # base install: collection still works; tests needing these skip via importorskip
@@ -15,6 +16,12 @@ class _Media:
         self.like_count = like_count; self.caption_text = caption_text
         self.play_count = play_count
         self.product_type = product_type; self.taken_at = taken_at
+
+
+def _reel(likes, caption_text=""):
+    """A Reel posted an hour ago that shows `likes`: the keyword search's lock evidence (`like_rank_key`)."""
+    return _Media(likes, caption_text, product_type="clips",
+                  taken_at=datetime.now(timezone.utc) - timedelta(hours=1))
 
 
 class _Hashtag:

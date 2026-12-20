@@ -16,7 +16,7 @@ from fanops.caption import ingest_captions, request_captions
 from fanops.caption_compose import posted_text_for
 from fanops.config import Config
 from fanops.crosspost import crosspost_clips
-from fanops.hashtags import play_rank_key
+from fanops.hashtags import like_rank_key
 from fanops.ig_hashtag_scrape import ScrapeUnavailable
 from fanops.ledger import Ledger
 from fanops.models import (CaptionItem, CaptionSet, Clip, ClipState, Moment, MomentState,
@@ -28,7 +28,7 @@ from fanops.source_tags_walk import lock_ready_sources
 from fanops.source_tags_sidecar import source_tag_locks_path
 from fanops.studio.views_review import _surface
 from fanops.tagging import should_tag
-from hashtag_scrape_fakes import _FakeClient, _Media
+from hashtag_scrape_fakes import _FakeClient, _Media, _reel
 from tag_line_fakes import TAGS, line, qualify
 
 NOW = datetime(2026, 8, 17, tzinfo=timezone.utc)
@@ -123,7 +123,7 @@ def test_lock_to_vendor_is_one_sentence_and_those_tags(tmp_path, mocker, monkeyp
     client = _Client(
         {n: [_Hit(n)] for n in names if n != miss},
         media_by_tag={
-            f"#{n}": [_Media(1, "", play_count=(0 if n == zero else i + 1))]
+            f"#{n}": [_Media(1, "") if n == zero else _reel(i + 1)]
             for i, n in enumerate(names)
         },
     )
@@ -134,10 +134,10 @@ def test_lock_to_vendor_is_one_sentence_and_those_tags(tmp_path, mocker, monkeyp
 
     mocker.patch("fanops.llm.claude_json_meta", _claude)
     lock_ready_sources(cfg, client=client, research_fn=partial(shortlist_source_tags, cfg=cfg))
-    from fanops.hashtags import lock_from_pile, play_rank_key
+    from fanops.hashtags import lock_from_pile, like_rank_key
     rec = load_source_tag_locks(cfg)[sid]
     meas = {
-        f"#{n}": {"play_count": (0 if n == zero else i + 1)}
+        f"#{n}": {"current_top_reel_like_max_7d": (0 if n == zero else i + 1)}
         for i, n in enumerate(names[:12]) if n != miss
     }
     admitted = lock_from_pile([f"#{n}" for n in names[:12]], meas)
@@ -153,7 +153,7 @@ def test_lock_to_vendor_is_one_sentence_and_those_tags(tmp_path, mocker, monkeyp
 
     picks = [admitted[0], "#offlock", admitted[2], admitted[1], admitted[3], admitted[4]]
     capped = [admitted[0], admitted[2], admitted[1], admitted[3]]
-    shipped = sorted(capped, key=lambda t: play_rank_key(t, meas.get(t)))
+    shipped = sorted(capped, key=lambda t: like_rank_key(t, meas.get(t)))
     rid = latest_request_id(cfg, "captions", clip_id)
     response_path(cfg, "captions", clip_id).write_text(CaptionSet(request_id=rid, items=[
         CaptionItem(surface="a/instagram", caption=SENTENCE, language="en", hashtags=picks),
@@ -190,7 +190,7 @@ def test_finished_empty_lock_forecasts_the_bare_sentence_and_holds(tmp_path, moc
     _accounts(cfg)
     led, sid, clip_id = _lineage(cfg, clip_id=_untagged_clip_id())
     client = _Client({"quiet": [_Hit("quiet")]},
-                     media_by_tag={"#quiet": [_Media(1, "", play_count=0)]})
+                     media_by_tag={"#quiet": [_Media(1, "")]})
     mocker.patch("fanops.llm.claude_json_meta",
                  lambda prompt, schema, **_k: ({"names": ["quiet"]}, "m", False))
     lock_ready_sources(cfg, client=client, research_fn=partial(shortlist_source_tags, cfg=cfg))
@@ -246,7 +246,7 @@ def test_longer_aspect_tag_list_does_not_replace_seed_sentence(tmp_path):
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
     seed_tags = ["#keep", "#also"]
-    ranked = sorted(seed_tags, key=lambda t: play_rank_key(t, None))
+    ranked = sorted(seed_tags, key=lambda t: like_rank_key(t, None))
     longer = seed_tags + ["#extra", "#more"]
     lock = longer
     p = source_tag_locks_path(cfg)

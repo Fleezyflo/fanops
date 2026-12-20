@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 
 from fanops.hashtags import (_dedupe_norm, _norm, _scrape_number, load_measurements,
-                             lock_from_pile, play_rank_key)
+                             lock_from_pile, like_rank_key)
 from fanops.source_tags_sidecar import (_LOCK_N, _hydrate_stamp, _researched,
                                         _union_lock_meters, load_source_tag_locks)
 
@@ -131,7 +131,7 @@ def used_tags_for_source(led, sid: str) -> list[str]:
 
 
 def known_lock(names, measurements, used, n=12, keep=None) -> list[str]:
-    """This-source used tags (measured first, play then 7d reel), then keep, then play-ranked pile.
+    """This-source used tags (measured first, 7d reel likes then likes), then keep, then like-ranked pile.
 
     Unmeasured used tags still belong — they already shipped on this video. Cap at n (12).
     The global store does not belong.
@@ -141,7 +141,7 @@ def known_lock(names, measurements, used, n=12, keep=None) -> list[str]:
     recs = measurements if isinstance(measurements, dict) else {}
     used_n = _dedupe_norm(used)
     used_n.sort(key=lambda t: (0 if _scrape_number(recs.get(t)) is not None else 1,
-                               play_rank_key(t, recs.get(t))))
+                               like_rank_key(t, recs.get(t))))
     for t in used_n:
         if t not in seen:
             seen.add(t)
