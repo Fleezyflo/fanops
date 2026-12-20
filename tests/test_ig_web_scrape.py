@@ -113,12 +113,13 @@ def test_body_stop_named_signals_and_missing_tag():
 
 def test_text_stop_html_is_never_a_login():
     """NEGATIVE CONTROL. Every HTML body read as a login (`<html` / `<!doctype`), so Instagram's 404 page for a
-    retired endpoint froze logged-in accounts indefinitely. Non-JSON text is a throttle; only the challenge /
-    feedback / wait words keep their own class."""
+    retired endpoint froze logged-in accounts indefinitely. Non-JSON text is a throttle, a page that merely says
+    "checkpoint" or "challenge_required" included; only the feedback / wait words keep their own class."""
     html = "<!DOCTYPE html><html><form><input name=\"username\"></form></html>"
     assert isinstance(_text_stop(html), WebThrottled) and not isinstance(_text_stop(html), LoginRequired)
     assert isinstance(_text_stop("not-json"), WebThrottled)
-    assert isinstance(_text_stop("<html>challenge_required</html>"), ChallengeRequired)
+    for page in ("<html>challenge_required</html>", "<html><script>checkpoint</script></html>"):
+        assert isinstance(_text_stop(page), WebThrottled) and not isinstance(_text_stop(page), ChallengeRequired)
     assert isinstance(_text_stop("<html>feedback_required</html>"), FeedbackRequired)
     assert isinstance(_text_stop("<html>Please wait a few minutes</html>"), PleaseWaitFewMinutes)
 
@@ -591,6 +592,21 @@ def test_safari_fetch_login_redirect_is_login_required(tmp_path, monkeypatch):
     raw = json.dumps({"status": 200, "url": "https://www.instagram.com/accounts/login/?next=%2Fapi%2Fv1%2F",
                       "text": "<!DOCTYPE html><html></html>"})
     _assert_fetch_freezes(tmp_path, monkeypatch, raw, LoginRequired, "auth_death")
+
+
+def test_safari_fetch_challenge_redirect_is_challenge_required(tmp_path, monkeypatch):
+    """A checkpoint is Instagram's redirect to /challenge/, not the word on a page."""
+    raw = json.dumps({"status": 200, "url": "https://www.instagram.com/challenge/?next=%2Fapi%2Fv1%2F",
+                      "text": "<!DOCTYPE html><html></html>"})
+    _assert_fetch_freezes(tmp_path, monkeypatch, raw, ChallengeRequired, "auth_death")
+
+
+def test_safari_fetch_200_page_saying_checkpoint_is_a_throttle(tmp_path, monkeypatch):
+    """NEGATIVE CONTROL. Instagram's pages carry "checkpoint" in inline script; a word match froze logged-in
+    accounts as auth_death."""
+    _assert_fetch_freezes(tmp_path, monkeypatch,
+                          _xhr_json(200, None, text="<html><script>checkpoint challenge_required</script></html>"),
+                          WebThrottled, "WebThrottled")
 
 
 def test_safari_fetch_403_without_a_login_signal_is_a_throttle(tmp_path, monkeypatch):

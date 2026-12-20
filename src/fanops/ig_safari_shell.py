@@ -168,10 +168,9 @@ def _body_stop(payload: dict) -> BaseException | None:
 
 def _text_stop(text: str) -> BaseException:
     """Tag XHR that is not JSON is a wall (empty / garbage / an HTML page), not a missing tag. It is never a
-    login: Instagram says logged out only by redirecting to /accounts/login or in JSON (`_body_stop`)."""
+    login and never a checkpoint: Instagram says those only by redirecting to /accounts/login or /challenge/, or in
+    JSON (`_body_stop`). Its pages carry those words in inline script, so a word match froze logged-in accounts."""
     blob = (text or "").lower()
-    if "checkpoint" in blob or "challenge_required" in blob:
-        return ChallengeRequired("web html checkpoint")
     if "feedback_required" in blob:
         return FeedbackRequired("web html feedback")
     if "please wait" in blob or "few minutes" in blob or "rate_limit" in blob:
@@ -249,6 +248,8 @@ def safari_fetch(method: str, url: str, body: str | None = None, user: str | Non
         payload = None
     if "/accounts/login" in loc:
         stop_exc = LoginRequired(f"web {status or 'login'}")
+    elif "/challenge/" in loc:
+        stop_exc = ChallengeRequired(f"web {status or 'challenge'}")
     elif status == 404 and payload is None:
         stop_exc = EndpointGone(f"web 404 {urlsplit(url).path}")
     elif status == 429:
