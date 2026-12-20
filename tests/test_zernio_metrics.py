@@ -197,10 +197,15 @@ def test_status_permalink_from_platforms_array(tmp_path, monkeypatch, mocker):
     # Live v2 shape (2026-12-20): GET /posts/{id} answers the Post at the root; status + platformPostUrl per leg.
     _zenv(monkeypatch); cfg = Config(root=tmp_path)
     url = "https://www.tiktok.com/@hrmnyco/video/7656936928327027969"
+    vid = "7656936928327027969"
     body = {"id": "zid", "status": "published", "platforms": [{"platform": "tiktok", "status": "published",
-                                                                "platformPostUrl": url}]}
+                                                                "platformPostId": vid, "platformPostUrl": url,
+                                                                "accountId": "acc_1", "username": "hrmnyco",
+                                                                "error": None}]}
     mocker.patch("requests.get", return_value=_R(200, body))
-    assert ZernioStatusClient(cfg).get_status("zid") == {"status": "published", "publicUrl": url}
+    assert ZernioStatusClient(cfg).get_status("zid") == {
+        "status": "published", "publicUrl": url, "releaseId": vid, "tiktokUsername": "hrmnyco",
+        "tiktokAccounts": [{"accountId": "acc_1", "username": "hrmnyco", "platformPostId": vid, "publishedAt": None}]}
 
 def test_status_401_raises_autherror(tmp_path, monkeypatch, mocker):
     _zenv(monkeypatch); cfg = Config(root=tmp_path)
