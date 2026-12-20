@@ -78,7 +78,16 @@ store ∪ corpus.
   `hashtag_refresh.reserve_seat_for_demand` runs at tick start (`cli_run.cmd_run_pass`, before `advance`):
   when a demanded name Instagram has already answered is due, it reserves the slot (`demand`), the lock walk
   yields that tick, and the remesure measures those names only. Otherwise the lock walk goes first.
-- Cooldown / UTC day budget / peer LRU: `hashtag_scrape_policy` (`.hashtag_scrape_cooldown.json`).
+- Meta Graph first: with `META_GRAPH_TOKEN` and `META_IG_USER_ID` set, `hashtag_refresh._refresh_pass`
+  measures each name through Hashtag Search (`_graph_slice`): the cached node id or one
+  `meta_graph.resolve_hashtag`, then one `{hid}/top_media` (`meta_graph.top_reel_likes`). Meta's quota
+  (30 unique hashtags / 7 days, code 18 / 2207034) or a refused token (code 190: `scrape_outage
+  reason=graph_token_expired`, and `fanops doctor` FAILs) hands the rest to Safari; a Graph throttle or outage
+  ends the pass with what was measured. A Safari freeze does not stop Graph.
+- Cooldown / UTC day budget / peer LRU: `hashtag_scrape_policy` (`.hashtag_scrape_cooldown.json`). Only
+  Instagram's own login signals are a logout (a redirect to `/accounts/login`, JSON `require_login` /
+  `login_required` / `logout_reason`); an HTTP 404 page is `endpoint_gone` on the ladder, any other HTML is
+  `WebThrottled`.
 - Lock produce and remesure share the Safari plane: `ig_web_scrape.open_web_session` seats each account's own
   logged-in Safari profile (`ig_hashtag_scrape.ensure_scrape_safari` reopens a closed profile window from
   Safari's File menu; a tab already on instagram.com is never reloaded).
@@ -102,8 +111,10 @@ raises). Manual: `fanops hashtags activity` (`cmd_hashtags_activity`, every due 
   usable baseline is due again once it is a day old (`_is_due`).
 - Read: `recent_activity(platform, tag, ...)` → `Activity(value, reason,
   measured_at)`. `value=None` is unmeasured with a typed reason — never zero.
-  - instagram: `current_top_reel_play_max_7d`, only while its own
-    `current_top_reel_play_max_7d_at` is under 7 days old (`hashtags.json`).
+  - instagram: `current_top_reel_like_max_7d` — the most-liked Reel Meta dates inside
+    7 days among a tag's top media — only while its own `current_top_reel_like_max_7d_at`
+    is under 7 days old (`hashtags.json`). Likes, not plays: Meta serves no plays on a
+    hashtag's top media. The play fields stay in the record as history.
   - youtube: `search.list` `pageInfo.totalResults` (short videos, published in
     the last 7 days, `q=#tag`); key in the `x-goog-api-key` header only.
   - tiktok: net new videos per day between two observations of the anonymous

@@ -1,6 +1,6 @@
 # src/fanops/meta_graph.py
-"""A thin, READ-ONLY Meta Graph client. Used by metrics/insights paths; hashtag Layer A refresh is
-instagrapi (`ig_hashtag_scrape`) — Graph hashtag helpers below are deferred. Never on the publish path.
+"""A thin, READ-ONLY Meta Graph client. Used by metrics/insights paths and by the Instagram hashtag remeasure
+(`hashtag_refresh`: `resolve_hashtag` + `top_reel_likes`, Meta's Hashtag Search). Never on the publish path.
 Design rules:
 
   Hashtag LOOKUPS never swallow Meta's answer. Throttle codes (4/17/32/613) raise `GraphThrottled`
@@ -27,12 +27,13 @@ import random
 import re
 import socket
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from statistics import median
 from typing import NamedTuple, Optional
 import requests
 from requests.adapters import HTTPAdapter
 from fanops.config import Config
-from fanops.errors import MetaInsightsScopeError
+from fanops.errors import MetaInsightsScopeError, redact
 from fanops.log import get_logger
 from fanops.hashtags import _norm, CAPTION_TAG_RE, HARVEST_CAP
 
@@ -235,8 +236,9 @@ def _hashtag_get(cfg: Config, path: str, params: dict, *, get=None):
         try:
             resp = get(f"{cfg.meta_graph_url}/{path}",
                        params={**params, "access_token": cfg.meta_graph_token}, timeout=20)
-        except requests.exceptions.RequestException as exc:
-            raise GraphUnreachable(path, reason=f"{type(exc).__name__}: {exc}") from exc
+        except requests.exceptions.RequestException as exc:      # its text carries the URL, access_token included
+            raise GraphUnreachable(path, reason=redact(f"{type(exc).__name__}: {exc}",
+                                                       cfg.meta_graph_token)) from None
         if getattr(resp, "status_code", None) == 200:
             try:
                 body = resp.json()
@@ -324,6 +326,73 @@ def measure_and_harvest(cfg: Config, hid: str, *, get=None) -> tuple[Optional[fl
                 continue                                  # cap DISTINCT co-tags (untrusted-UGC guard)
             cotags[t] = cotags.get(t, 0) + 1
     return metric, cotags
+
+_TOP_MEDIA_FIELDS = "caption,like_count,comments_count,media_product_type,timestamp"
+_REEL_DAYS = 7                  # a Reel older than this is history, not current activity
+
+
+def _graph_time(raw) -> Optional[datetime]:
+    """Meta's `timestamp` ("2026-12-18T10:00:00+0000") as an aware datetime, or None."""
+    try:
+        return datetime.strptime(raw, "%Y-%m-%dT%H:%M:%S%z") if isinstance(raw, str) else None
+    except ValueError:
+        return None
+
+
+def top_reel_likes(cfg: Config, hid: str, *, now: datetime, get=None) -> tuple[Optional[float], Optional[float]]:
+    """ONE `{hid}/top_media` fetch -> (median `like_count` over the items that show one, the highest `like_count`
+    among items Meta types `REELS` and dates inside 7 days of `now`). Every number is Meta's own. An item with
+    likes hidden carries no `like_count` and is skipped, never read as 0. No item showing likes -> (None, None);
+    no recent Reel showing likes -> (median, None). Raises what `_hashtag_get` raises."""
+    body = _hashtag_get(cfg, f"{hid}/top_media",
+                        {"user_id": cfg.meta_ig_user_id, "fields": _TOP_MEDIA_FIELDS}, get=get)
+    data = body.get("data") if isinstance(body, dict) else None
+    cutoff = now - timedelta(days=_REEL_DAYS)
+    likes: list[float] = []
+    reels: list[float] = []
+    for m in data if isinstance(data, list) else []:
+        v = m.get("like_count") if isinstance(m, dict) else None
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or v < 0:
+            continue
+        likes.append(float(v))
+        at = _graph_time(m.get("timestamp"))
+        if m.get("media_product_type") == "REELS" and at is not None and at >= cutoff:
+            reels.append(float(v))
+    return (float(median(likes)) if likes else None), (max(reels) if reels else None)
+
+
+# Meta's code-190 refusal of META_GRAPH_TOKEN (expired / invalid) on the hashtag remeasure. The tick writes it,
+# `fanops doctor` reads it, and the next Graph answer clears it — a self-healing breadcrumb, like insights_blocked.
+_TOKEN_REFUSED_NAME = "graph_token_refused.json"
+
+
+def graph_token_refused(cfg: Config) -> Optional[dict]:
+    """{"at", "message"} of Meta's last code-190 refusal on the hashtag remeasure, or None. The message is
+    Meta's own text with the token scrubbed. An unreadable file reads None."""
+    try:
+        d = json.loads((cfg.control / _TOKEN_REFUSED_NAME).read_text())
+    except (OSError, ValueError):
+        return None
+    return d if isinstance(d, dict) else None
+
+
+def note_graph_token_refused(cfg: Config, message: str) -> None:
+    """Persist the code-190 breadcrumb. `message` is scrubbed of the token before it is written."""
+    try:
+        cfg.control.mkdir(parents=True, exist_ok=True)
+        (cfg.control / _TOKEN_REFUSED_NAME).write_text(json.dumps({
+            "at": _now().isoformat(), "message": redact(message, cfg.meta_graph_token, limit=160)}))
+    except OSError as e:
+        get_logger(cfg)("hashtags", "-", "graph_token_note_failed", err=str(e)[:120])
+
+
+def clear_graph_token_refused(cfg: Config) -> None:
+    """Meta answered with the token: drop the breadcrumb (absent is already clear)."""
+    try:
+        (cfg.control / _TOKEN_REFUSED_NAME).unlink(missing_ok=True)
+    except OSError as e:
+        get_logger(cfg)("hashtags", "-", "graph_token_clear_failed", err=str(e)[:120])
+
 
 _MEDIA_FIELDS = "id,permalink,media_product_type,timestamp,caption"   # caption added (ledger-rebuild): the inverse projection mirrors a live-only media's caption (display-only); resolve ignores the extra field
 _MEDIA_PAGE_CAP = 50            # defensive: >50 pages of the IG user's OWN media is a pathological/mocked paging loop

@@ -62,7 +62,7 @@ def measure(cfg, platform, tag, value, *, now=None) -> None:
     if plat == "instagram":
         store, save = _edit(cfg.hashtags_path)
         store[tag] = {"graph_id": f"g_{tag[1:]}", "measured_at": at,
-                      "current_top_reel_play_max_7d": value, "current_top_reel_play_max_7d_at": at}
+                      "current_top_reel_like_max_7d": value, "current_top_reel_like_max_7d_at": at}
     else:
         store, save = _edit(cfg.control / "tag_activity.json")
         recs = store.setdefault(plat, {})

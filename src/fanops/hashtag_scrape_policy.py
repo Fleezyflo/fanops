@@ -391,6 +391,8 @@ _OUTAGE_REMEDY = {  # class-name keys post-909; login_required/throttle = legacy
     "WebThrottled": "Instagram is rate-limiting; the ladder clears it, no operator action does",
     "SentryBlock": "Instagram blocked this IP/session; the ladder clears it, inspect in the app",
     "throttle": "Instagram is rate-limiting; the ladder clears it, no operator action does",
+    "endpoint_gone": ("Instagram retired this web endpoint (HTTP 404 page) — the account is still logged in; "
+                      "the ladder retries it, logging in again changes nothing"),
     "budget": "local UTC day scrape budget exhausted; waits for next UTC day"}
 
 
@@ -398,12 +400,15 @@ def _freeze_for(exc: BaseException) -> tuple[str, int | None]:
     """Map a platform stop onto (cooldown reason, optional flat delay_s).
 
     Auth death (LoginRequired / Challenge* cousins) → indefinite `auth_death` until scrape-login —
-    never the 30m→6h ladder. Everything else labels with its class name and rides the ladder.
+    never the 30m→6h ladder. A retired endpoint (EndpointGone, HTTP 404 page) is `endpoint_gone` on the
+    ladder: the account is still logged in. Everything else labels with its class name and rides the ladder.
     """
     name = type(exc).__name__
     mro = {c.__name__ for c in type(exc).__mro__}
     if mro & _AUTH_DEATH_NAMES or "Challenge" in name:
         return (_AUTH_DEATH_REASON, _AUTH_DEATH_DELAY_S)
+    if "EndpointGone" in mro:
+        return ("endpoint_gone", None)
     return (name, None)
 
 

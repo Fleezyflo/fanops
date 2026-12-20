@@ -5,9 +5,11 @@
 platform?" with the platform's own number, or `value=None` plus a typed reason. None is UNMEASURED,
 never zero activity: 0.0 appears only where the platform itself stated a zero.
 
-  instagram  hashtags.json (Layer A remesure, `hashtag_refresh`): the max plays among Top-sample Reels
-             Instagram dated inside 7 days, counted only while `current_top_reel_play_max_7d_at` is under
-             7 days old. A Reel-less sample proves nothing (MOL-691), so Instagram never yields 0.0.
+  instagram  hashtags.json (Layer A remesure, `hashtag_refresh`, Meta Graph Hashtag Search `top_media` first):
+             the max likes among Top-sample Reels dated inside 7 days (`current_top_reel_like_max_7d`),
+             counted only while `current_top_reel_like_max_7d_at` is under 7 days old. Likes, not plays:
+             Meta serves no plays on a hashtag's top media. A Reel-less sample proves nothing (MOL-691), so
+             Instagram never yields 0.0.
   youtube    YouTube Data API v3 `search.list` (type=video, videoDuration=short, publishedAfter=now-7d,
              q="#tag"): `pageInfo.totalResults`, which Google documents as an approximation capped at
              1,000,000. The key rides the `x-goog-api-key` header only, never a URL.
@@ -60,7 +62,7 @@ _TIKTOK_PACE_S = (1.0, 3.0)          # seconds between TikTok requests (the inst
 _PLATFORMS = ("tiktok", "youtube")   # measured here; instagram is hashtag_refresh's
 NAMES = {"tiktok": "TikTok", "youtube": "YouTube"}   # display names of the platforms measured here
 # The unit of each platform's `recent_activity` value (the readers below), for display beside the number.
-UNITS = {"instagram": "top-Reel plays (7d)", "tiktok": "new videos/day", "youtube": "short videos (7d, approx.)"}
+UNITS = {"instagram": "top-Reel likes (7d)", "tiktok": "new videos/day", "youtube": "short videos (7d, approx.)"}
 _TIMEOUT_S = 20
 _TIKTOK = "https://www.tiktok.com"
 _YOUTUBE_SEARCH = "https://www.googleapis.com/youtube/v3/search"
@@ -185,8 +187,8 @@ def _instagram(rec, now: datetime) -> Activity:
     at = rec.get("measured_at") if isinstance(rec.get("measured_at"), str) else None
     if not _fresh(at, now):
         return Activity(None, "stale", at)
-    v = _num(rec.get("current_top_reel_play_max_7d"))
-    v_at = rec.get("current_top_reel_play_max_7d_at")
+    v = _num(rec.get("current_top_reel_like_max_7d"))
+    v_at = rec.get("current_top_reel_like_max_7d_at")
     if v is not None and v > 0:
         if not isinstance(v_at, str) or not v_at:
             return Activity(None, "undated", at)

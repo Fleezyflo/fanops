@@ -2003,7 +2003,7 @@ def test_carried_reel_max_is_not_recent(tmp_path):
     cfg = Config(root=tmp_path)
     _write_sidecar(cfg, ["#torylanez"])
     t0 = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
-    reel = _Media(10, "", play_count=900, product_type="clips", taken_at=t0 - timedelta(days=1))
+    reel = _Media(700, "", play_count=900, product_type="clips", taken_at=t0 - timedelta(days=1))
     assert refresh_store_if_due(cfg, scrape_client=_FakeClient(media_by_tag={"#torylanez": [reel]}), now=t0)["refreshed"]
     first = load_measurements(cfg)
     assert first["#torylanez"]["current_top_reel_play_max_7d_at"] == t0.isoformat()
@@ -2016,8 +2016,11 @@ def test_carried_reel_max_is_not_recent(tmp_path):
     assert rec["current_top_reel_play_max_7d"] == 900.0                  # MOL-691 still carries the max ...
     assert rec["current_top_reel_play_max_7d_at"] == t0.isoformat()      # ... with the time it was measured
     from fanops.tag_activity import Activity, recent_activity
+    assert first["#torylanez"]["current_top_reel_like_max_7d_at"] == t0.isoformat()
+    assert rec["current_top_reel_like_max_7d"] == 700.0                  # the like max carries the same way
+    assert rec["current_top_reel_like_max_7d_at"] == t0.isoformat()
     assert recent_activity("instagram", "#torylanez", store={}, measurements=first, now=t0 + timedelta(days=1)) == \
-        Activity(900.0, None, t0.isoformat())
+        Activity(700.0, None, t0.isoformat())                           # likes: Instagram's posted-line unit
     assert recent_activity("instagram", "#torylanez", store={}, measurements=load_measurements(cfg), now=t1) == \
         Activity(None, "no_recent_reel", t1.isoformat())
 
@@ -2129,15 +2132,16 @@ def _measured(cfg, at_by_tag, *, reel=500.0):
     blob = json.loads(p.read_text()) if p.exists() else {}
     for tag, at in at_by_tag.items():
         blob[tag] = {"graph_id": "g_" + tag[1:], "measured_at": at.isoformat(), "play_count": 500.0,
-                     "current_top_reel_play_max_7d": reel, "current_top_reel_play_max_7d_at": at.isoformat()}
+                     "current_top_reel_play_max_7d": reel, "current_top_reel_play_max_7d_at": at.isoformat(),
+                     "current_top_reel_like_max_7d": reel, "current_top_reel_like_max_7d_at": at.isoformat()}
     p.write_text(json.dumps(blob))
 
 
 def _reel(now):
-    """A Top row that is a Reel from the day before `now`."""
+    """A Top row that is a Reel from the day before `now`: 700 likes, 900 plays."""
     from datetime import timedelta
     from hashtag_scrape_fakes import _Media
-    return _Media(10, "", play_count=900, product_type="clips", taken_at=now - timedelta(days=1))
+    return _Media(700, "", play_count=900, product_type="clips", taken_at=now - timedelta(days=1))
 
 
 def test_a_demanded_tag_is_measured_again_before_it_goes_stale(tmp_path):
@@ -2155,7 +2159,7 @@ def test_a_demanded_tag_is_measured_again_before_it_goes_stale(tmp_path):
     assert out["refreshed"] is True and client.media_calls == ["alpha"]
     later = _T0 + timedelta(days=2)                                     # 8 days after the earlier measurement
     m = load_measurements(cfg)
-    assert recent_activity("instagram", "#alpha", store={}, measurements=m, now=later).value == 900.0
+    assert recent_activity("instagram", "#alpha", store={}, measurements=m, now=later).value == 700.0
 
 
 def test_demanded_tags_come_before_never_measured_pile_names(tmp_path, monkeypatch):

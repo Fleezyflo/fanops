@@ -29,7 +29,7 @@ _SESSION_DEAD_NAMES = frozenset({
     "LoginRequired", "ClientLoginRequired", "ClientUnauthorizedError",
     "ChallengeError", "ChallengeRequired", "CaptchaChallengeRequired",
     "WebThrottled", "ClientThrottledError", "PleaseWaitFewMinutes",
-    "FeedbackRequired", "RateLimitError", "SentryBlock",
+    "FeedbackRequired", "RateLimitError", "SentryBlock", "EndpointGone",
 })
 
 
@@ -313,6 +313,8 @@ def measure_and_harvest_scrape(client, tag: str, *, now=None) -> tuple[Optional[
                                      and dates inside the last 7 days (MOL-691)
       top_reel_sample_n            = how many such rows carried a usable play_count — the honest
                                      denominator of that maximum, so a 1-Reel max is not read as a trend
+      current_top_reel_like_max_7d = MAX like_count among those same recent Reels — Instagram's posted-line
+                                     activity (`tag_activity._instagram`), the unit Meta Graph also serves
 
     A tag with neither likes nor plays anywhere in the top grid is UNMEASURED (None, cotags)."""
     name = _norm(tag).lstrip("#")
@@ -323,12 +325,14 @@ def measure_and_harvest_scrape(client, tag: str, *, now=None) -> tuple[Optional[
     if not medias:
         return None, {}
     likes: list[float] = []; plays: list[float] = []
-    reel_plays: list[float] = []
+    reel_plays: list[float] = []; reel_likes: list[float] = []
     cotags: dict[str, int] = {}
     for m in medias:
         lv = _num(getattr(m, "like_count", None))
         if lv is not None:
             likes.append(lv)
+            if lv > 0 and _is_recent_reel(m, cutoff):
+                reel_likes.append(lv)
         pv = _num(getattr(m, "play_count", None))
         if pv is not None:
             plays.append(pv)
@@ -353,6 +357,8 @@ def measure_and_harvest_scrape(client, tag: str, *, now=None) -> tuple[Optional[
     if reel_plays:
         metrics["current_top_reel_play_max_7d"] = float(max(reel_plays))
         metrics["top_reel_sample_n"] = float(len(reel_plays))
+    if reel_likes:
+        metrics["current_top_reel_like_max_7d"] = float(max(reel_likes))
     return metrics, cotags
 
 

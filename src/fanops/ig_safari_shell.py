@@ -9,6 +9,7 @@ import json
 import random
 import time
 from datetime import datetime, timezone
+from urllib.parse import urlsplit
 
 from fanops.config import Config
 from fanops.ig_hashtag_scrape import ScrapeUnavailable, scrape_session_dead
@@ -47,6 +48,10 @@ class SentryBlock(WebThrottled):
 
 class ChallengeRequired(Exception):
     """Named for scrape_session_dead. Checkpoint in JSON."""
+
+
+class EndpointGone(Exception):
+    """Named for scrape_session_dead. HTTP 404 with an HTML page: Instagram retired the endpoint. Not a logout."""
 
 
 def reset_safari_tick_slot() -> None:
@@ -144,8 +149,8 @@ def _body_stop(payload: dict) -> BaseException | None:
         str(payload.get("checkpoint_url") or ""),
         str(challenge.get("url") or ""),
     )).lower()
-    if (payload.get("require_login") is True or payload.get("logout_reason") is not None
-            or "login_required" in blob or "logged out" in blob):
+    if (payload.get("require_login") is True or payload.get("login_required") is True
+            or payload.get("logout_reason") is not None or "login_required" in blob):
         return LoginRequired("web login_required")
     if (payload.get("two_factor_info") or "checkpoint" in blob or "challenge_required" in blob
             or payload.get("checkpoint_url") or challenge.get("url")):
@@ -162,12 +167,9 @@ def _body_stop(payload: dict) -> BaseException | None:
 
 
 def _text_stop(text: str) -> BaseException:
-    """Tag XHR that is not JSON is a wall (login HTML / empty / garbage), not a missing tag."""
+    """Tag XHR that is not JSON is a wall (empty / garbage / an HTML page), not a missing tag. It is never a
+    login: Instagram says logged out only by redirecting to /accounts/login or in JSON (`_body_stop`)."""
     blob = (text or "").lower()
-    if ("accounts/login" in blob or "login_required" in blob or "logged out" in blob
-            or 'name="username"' in blob or 'name="password"' in blob
-            or "<html" in blob or "<!doctype" in blob):
-        return LoginRequired("web html login")
     if "checkpoint" in blob or "challenge_required" in blob:
         return ChallengeRequired("web html checkpoint")
     if "feedback_required" in blob:
@@ -245,8 +247,10 @@ def safari_fetch(method: str, url: str, body: str | None = None, user: str | Non
             payload = parsed
     except json.JSONDecodeError:
         payload = None
-    if "accounts/login" in loc or status in (401, 403):
+    if "/accounts/login" in loc:
         stop_exc = LoginRequired(f"web {status or 'login'}")
+    elif status == 404 and payload is None:
+        stop_exc = EndpointGone(f"web 404 {urlsplit(url).path}")
     elif status == 429:
         stop_exc = WebThrottled("web 429")
     elif payload is not None:

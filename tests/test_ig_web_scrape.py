@@ -6,6 +6,8 @@ from types import SimpleNamespace
 from fanops.config import Config
 from fanops.ig_hashtag_scrape import ScrapeUnavailable, measure_and_harvest_scrape, search_hashtags_scrape
 from fanops.ig_safari_shell import (
+    ChallengeRequired,
+    EndpointGone,
     FeedbackRequired,
     LoginRequired,
     PleaseWaitFewMinutes,
@@ -109,10 +111,16 @@ def test_body_stop_named_signals_and_missing_tag():
     assert _body_stop({"status": "fail", "message": "Invalid hashtag"}) is None
 
 
-def test_text_stop_html_login_and_garbage():
+def test_text_stop_html_is_never_a_login():
+    """NEGATIVE CONTROL. Every HTML body read as a login (`<html` / `<!doctype`), so Instagram's 404 page for a
+    retired endpoint froze logged-in accounts indefinitely. Non-JSON text is a throttle; only the challenge /
+    feedback / wait words keep their own class."""
     html = "<!DOCTYPE html><html><form><input name=\"username\"></form></html>"
-    assert isinstance(_text_stop(html), LoginRequired)
+    assert isinstance(_text_stop(html), WebThrottled) and not isinstance(_text_stop(html), LoginRequired)
     assert isinstance(_text_stop("not-json"), WebThrottled)
+    assert isinstance(_text_stop("<html>challenge_required</html>"), ChallengeRequired)
+    assert isinstance(_text_stop("<html>feedback_required</html>"), FeedbackRequired)
+    assert isinstance(_text_stop("<html>Please wait a few minutes</html>"), PleaseWaitFewMinutes)
 
 
 def _osascript_out(monkeypatch, result, seen=None):
@@ -553,11 +561,42 @@ def test_safari_fetch_200_logged_out_title_freezes(tmp_path, monkeypatch):
     }), LoginRequired, "auth_death")
 
 
-def test_safari_fetch_200_html_login_freezes(tmp_path, monkeypatch):
-    """Session death as HTML, not JSON — RuntimeError used to fail-open the lock walk."""
+def test_safari_fetch_200_html_page_is_a_throttle_not_a_login(tmp_path, monkeypatch):
+    """NEGATIVE CONTROL. A 200 HTML page that is not a login redirect still stops the burst (RuntimeError used to
+    fail-open the lock walk), but on the throttle ladder: it used to be LoginRequired, an indefinite auth hold."""
+    from fanops.hashtag_scrape_policy import _account_rec, _is_auth_hold, _load_cooldown_blob
     html = "<!DOCTYPE html><html><form><input name=\"username\"></form></html>"
     _assert_fetch_freezes(tmp_path, monkeypatch, _xhr_json(200, None, text=html),
-                         LoginRequired, "auth_death")
+                         WebThrottled, "WebThrottled")
+    assert not _is_auth_hold(_account_rec(_load_cooldown_blob(Config(root=tmp_path)), "u"))
+
+
+def test_safari_fetch_404_html_is_endpoint_gone_not_a_logout(tmp_path, monkeypatch):
+    """NEGATIVE CONTROL. Dec 20: Instagram retired /api/v1/tags/{t}/info/ and its siblings; each answers 404
+    text/html. That page read as LoginRequired froze all three logged-in accounts indefinitely (auth_death). A
+    404 page is EndpointGone: `endpoint_gone` on the ladder (30 min first), never an auth hold."""
+    from datetime import datetime, timedelta, timezone
+    from fanops.hashtag_scrape_policy import _OUTAGE_REMEDY, _account_rec, _is_auth_hold, _load_cooldown_blob
+    html = "<!DOCTYPE html><html><head><title>Page not found</title></head><body></body></html>"
+    _assert_fetch_freezes(tmp_path, monkeypatch, _xhr_json(404, None, text=html), EndpointGone, "endpoint_gone")
+    rec = _account_rec(_load_cooldown_blob(Config(root=tmp_path)), "u")
+    assert not _is_auth_hold(rec)
+    assert datetime.fromisoformat(rec["until"]) - datetime.now(timezone.utc) <= timedelta(minutes=31)
+    assert "retired" in _OUTAGE_REMEDY["endpoint_gone"]
+
+
+def test_safari_fetch_login_redirect_is_login_required(tmp_path, monkeypatch):
+    """Instagram's own logout signal still holds: an XHR whose responseURL lands on /accounts/login is an auth
+    hold, whatever the body is."""
+    raw = json.dumps({"status": 200, "url": "https://www.instagram.com/accounts/login/?next=%2Fapi%2Fv1%2F",
+                      "text": "<!DOCTYPE html><html></html>"})
+    _assert_fetch_freezes(tmp_path, monkeypatch, raw, LoginRequired, "auth_death")
+
+
+def test_safari_fetch_403_without_a_login_signal_is_a_throttle(tmp_path, monkeypatch):
+    """401/403 is a login only with Instagram's login body; a bare 403 rides the ladder."""
+    _assert_fetch_freezes(tmp_path, monkeypatch, _xhr_json(403, {"status": "fail", "message": "forbidden"}),
+                         WebThrottled, "WebThrottled")
 
 
 def test_safari_fetch_200_non_json_freezes(tmp_path, monkeypatch):
