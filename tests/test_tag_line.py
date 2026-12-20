@@ -334,7 +334,7 @@ def test_instagram_holds_name_a_missing_reel_or_date(tmp_path):
     from fanops.tag_line import tag_line
     fresh = _ago(hours=1)
     for case, rec, cause in (("noreel", {"measured_at": fresh, "play_count": 40.0}, "no recent reels"),
-                             ("undated", {"measured_at": fresh, "current_top_reel_play_max_7d": 5.0}, "counts undated")):
+                             ("undated", {"measured_at": fresh, "current_top_reel_like_max_7d": 5.0}, "counts undated")):
         cfg = Config(root=tmp_path / case)
         led, post = _post(cfg)
         name_tags(cfg, led, post, TAGS)

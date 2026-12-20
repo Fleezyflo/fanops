@@ -3,7 +3,9 @@
 
 Live tick: `refresh_store_if_due` remeasures the Instagram names unsent posts can ship
 (`tag_line.demand`), most-demanded first and before they go stale, then the other sidecar pile ∪ lock
-names, through each scrape account's own logged-in Safari profile (`ig_web_scrape.open_web_session`).
+names. With META_GRAPH_TOKEN and META_IG_USER_ID set, each name is measured through Meta Graph Hashtag Search
+first (`_graph_slice`); what Graph does not reach goes through each scrape account's own logged-in Safari
+profile (`ig_web_scrape.open_web_session`).
 `reserve_seat_for_demand` gives a due demanded name the
 tick's Safari slot ahead of the lock walk. Operator `cmd_hashtags_refresh` runs the same remesure path.
 Layer A discovery harvest lives in `refresh_store` / `_refresh_pass` when `known_names` is None."""
@@ -53,6 +55,26 @@ _COOLDOWN_UNREADABLE_REMEDY = ("repair 00_control/" + _COOLDOWN_NAME + " to a JS
 # local governor (~40 request-units/day). Due-tiered queue (MOL-855) means the cap need not clear every
 # cached tag each pass — only unmeasured anchors + aged volume + ≥30d remesure + co-tag headroom.
 # FANOPS_HASHTAG_SCRAPE_PARALLEL read retained via cfg; fetch sequential (MOL-855/912).
+
+def _graph_ready(cfg: Config) -> bool:
+    """Meta Graph Hashtag Search is the first Instagram source whenever its credentials are set."""
+    return bool(cfg.meta_graph_token and cfg.meta_ig_user_id)
+
+
+def _stamp_or_carry(rec: dict, prev: dict, field: str, stamp: str, *, with_: tuple = ()) -> None:
+    """A 7-day Reel max this sample measured is dated `stamp`. A Reel-less sample carries the previous max (and
+    the `with_` fields) with the time it was measured (MOL-691), so the max goes stale 7 days after its Reel."""
+    if field in rec:
+        rec[field + "_at"] = stamp
+        return
+    for fk in (field, *with_):
+        fv = _num(prev.get(fk))
+        if fv is not None:
+            rec[fk] = fv
+    at = prev.get(field + "_at")
+    if field in rec and isinstance(at, str) and at:
+        rec[field + "_at"] = at
+
 
 def _scrape_parallel() -> int:
     return Config().hashtag_scrape_parallel
@@ -350,7 +372,9 @@ def _refresh_pass(cfg: Config, *, scrape_client=None, now=None, known_names=None
     peers keep the pass. Injected `scrape_client` keeps the single-client path. `_pick_healthy_scrape_user`
     (LRU head) remains for cooldown gates.
 
-    All runtime network opens via `ig_web_scrape.open_web_session(cfg, user=u)` — the account's own Safari
+    Remesure (`known_names`) with Meta Graph credentials set measures through Graph first (`_graph_slice`);
+    Graph's quota or a refused token hands the rest to Safari, a Graph throttle or outage ends the pass.
+    All Safari opens go via `ig_web_scrape.open_web_session(cfg, user=u)` — the account's own Safari
     profile. Default harvest without injected client aborts `safari_only`; operator refresh remesures sidecar.
 
     Layer B runs ONCE, when the pass ENDS (complete or early-stopped) and only when `measured>0`
@@ -391,17 +415,21 @@ def _refresh_pass(cfg: Config, *, scrape_client=None, now=None, known_names=None
         personas = []
 
     injected = scrape_client is not None
-    listed: list[str] = []
-    if not injected:
-        listed = scrape_users(cfg)
-        if listed and _pick_healthy_scrape_user(cfg, now) is None:
-            # Only short-circuit when a freeze/budget actually blocks every peer (MOL-858).
-            cool = _read_active_cooldown(cfg, now)
-            if cool is not None:
-                return {"written": False, "aborted": "cooldown",
-                        "reason": cool.get("reason") or "cooldown",
-                        "backend": "scrape", "cooldown_until": cool.get("until"),
-                        "cooldown_streak": cool.get("streak")}
+    graph = not harvest and _graph_ready(cfg)
+    listed: list[str] = [] if injected else scrape_users(cfg)
+
+    def _cooldown_abort() -> dict | None:
+        # Only short-circuit when a freeze/budget actually blocks every Safari peer (MOL-858).
+        if injected or not listed or _pick_healthy_scrape_user(cfg, now) is not None:
+            return None
+        cool = _read_active_cooldown(cfg, now)
+        if cool is None:
+            return None
+        return {"written": False, "aborted": "cooldown", "reason": cool.get("reason") or "cooldown",
+                "backend": "scrape", "cooldown_until": cool.get("until"), "cooldown_streak": cool.get("streak")}
+
+    if not graph and (cool_out := _cooldown_abort()) is not None:   # Graph needs no Safari seat
+        return cool_out
 
     prev_complete = _read_complete_pass(cfg)
     cache: dict[str, dict] = dict(load_measurements(cfg))
@@ -519,16 +547,8 @@ def _refresh_pass(cfg: Config, *, scrape_client=None, now=None, known_names=None
                     fv = _num(metrics.get(fk))
                     if fv is not None:
                         rec[fk] = fv
-                if "current_top_reel_play_max_7d" in rec:
-                    rec["current_top_reel_play_max_7d_at"] = stamp
-                else:
-                    for fk in ("current_top_reel_play_max_7d", "top_reel_sample_n"):
-                        fv = _num(prev.get(fk))
-                        if fv is not None:
-                            rec[fk] = fv
-                    at = prev.get("current_top_reel_play_max_7d_at")
-                    if "current_top_reel_play_max_7d" in rec and isinstance(at, str) and at:
-                        rec["current_top_reel_play_max_7d_at"] = at   # carried value keeps its own time
+                _stamp_or_carry(rec, prev, "current_top_reel_play_max_7d", stamp, with_=("top_reel_sample_n",))
+                _stamp_or_carry(rec, prev, "current_top_reel_like_max_7d", stamp)
                 vol = _num(media_count)
                 if vol is not None:
                     rec["media_count"] = vol; rec["media_count_at"] = stamp
@@ -557,6 +577,76 @@ def _refresh_pass(cfg: Config, *, scrape_client=None, now=None, known_names=None
                         rank_field=next((k for k in ("play_count", "like_count") if k in rec), None),
                         media_count=rec.get("media_count"))
         return user_tried, None
+
+    def _graph_slice() -> str | None:
+        """Measure the queue from the cursor through Meta Graph Hashtag Search: the cached node id (Graph's own
+        cache, else this record's `graph_id`) or one `ig_hashtag_search`, then ONE `{hid}/top_media`. The record
+        keeps every field Graph does not serve (plays, volume) as it was, and takes Meta's `like_count` median and
+        the 7-day Reel like max (`top_reel_likes`). Returns None when the queue is done; "handoff" when Meta's
+        30-hashtags-per-7-days quota or a refused token stops Graph and the Safari seat takes the rest; or the
+        reason word (`graph_throttled` / `graph_unreachable`) that ends the pass with what was measured."""
+        nonlocal i, tried, measured
+        from fanops.errors import redact
+        from fanops.meta_graph import (GraphQuotaExhausted, GraphRefused, GraphThrottled, GraphUnreachable,
+                                       clear_graph_token_refused, note_graph_token_refused, resolve_hashtag,
+                                       top_reel_likes)
+        from fanops.source_tags_sidecar import _cache_lookup, _note_graph_id
+        answered = False
+        try:
+            while i < len(queue):
+                tag = queue[i]
+                prev = cache.get(tag) or {}
+                tried += 1
+                try:
+                    hid = (_cache_lookup(cfg, tag) or {}).get("id") or prev.get("graph_id")
+                    if not hid:
+                        hid = resolve_hashtag(cfg, tag)
+                        _note_graph_id(cfg, tag, hid)            # the shared 30-per-7-days search tally
+                    like_n, like_max = top_reel_likes(cfg, hid, now=now) if hid else (None, None)
+                except GraphQuotaExhausted:
+                    log("hashtags", tag, "graph_quota", level="warning", reason="graph_quota_exhausted",
+                        queue_left=len(queue) - i,
+                        detail="Meta Hashtag Search allows 30 unique hashtags per 7 days; Safari takes the rest")
+                    return "handoff"
+                except GraphRefused as e:
+                    msg = redact(e.message, cfg.meta_graph_token, limit=160)
+                    if e.code == 190:                            # token expired or invalid: every call refuses
+                        answered = False
+                        note_graph_token_refused(cfg, msg)
+                        log("hashtags", "-", "scrape_outage", level="error", reason="graph_token_expired",
+                            subcode=e.subcode, message=msg,
+                            detail="META_GRAPH_TOKEN expired — paste a new long-lived token into ~/FanOps/.env")
+                        return "handoff"
+                    answered = True
+                    i += 1                                       # Meta refused THIS tag: its answer, next tag
+                    unresolved.append({"tag": tag, "reason": "refused", "code": e.code, "message": msg})
+                    log("hashtags", tag, "unresolved", level="warning", reason="graph_refused", code=e.code,
+                        subcode=e.subcode, message=msg)
+                    continue
+                except (GraphThrottled, GraphUnreachable) as e:
+                    word = "graph_throttled" if isinstance(e, GraphThrottled) else "graph_unreachable"
+                    log("hashtags", tag, "graph_stop", level="warning", reason=word,
+                        err=redact(str(e), cfg.meta_graph_token, limit=160), queue_left=len(queue) - i)
+                    return word
+                answered = True
+                i += 1
+                if not hid:
+                    unresolved.append({"tag": tag, "reason": "no_match"})
+                    continue
+                ids[tag] = hid
+                if _metric({"like_count": like_n}) is None:      # no item showed likes: unmeasured, as Safari
+                    continue
+                rec = {**prev, "graph_id": hid, "measured_at": stamp, "like_count": like_n}
+                if like_max is not None:
+                    rec["current_top_reel_like_max_7d"] = like_max
+                _stamp_or_carry(rec, prev, "current_top_reel_like_max_7d", stamp)
+                cache[tag] = rec; measured += 1
+                log("hashtags", tag, "measured", source="graph", tried=tried, measured=measured,
+                    queue_left=len(queue) - i, like_count=like_n, reel_like_max_7d=like_max)
+            return None
+        finally:
+            if answered:
+                clear_graph_token_refused(cfg)
 
     def _charge_user(user: str | None, user_tried: int, stop_exc: BaseException | None) -> dict | None:
         nonlocal platform_stop, stop_reason_word
@@ -594,7 +684,15 @@ def _refresh_pass(cfg: Config, *, scrape_client=None, now=None, known_names=None
             return (reason, str(e))
         return None
 
-    if injected:
+    graph_end = _graph_slice() if graph else "handoff"
+    cool_out = _cooldown_abort() if graph and graph_end == "handoff" and i < len(queue) else None
+    if cool_out is not None and measured == 0:
+        return cool_out
+    if graph_end not in (None, "handoff"):                      # Graph throttled / unreachable: end the pass
+        platform_stop = True; stop_reason_word = graph_end; throttled = True
+    elif i >= len(queue) or cool_out is not None:              # Graph finished, or no Safari peer for the rest
+        throttled = i < len(queue)
+    elif injected:
         client = scrape_client
         scrape_user = getattr(scrape_client, "_fanops_scrape_user", None)
         user_tried, stop_exc = _measure_slice(try_cap)
@@ -619,7 +717,9 @@ def _refresh_pass(cfg: Config, *, scrape_client=None, now=None, known_names=None
             walk.append((u, cap))
         if not walk:
             err = _open_single_fallback()
-            if err is not None:
+            if err is not None and measured:                   # Graph measured: keep it, the rest waits
+                throttled = True
+            elif err is not None:
                 kind, detail = err
                 out = {"written": False, "aborted": kind, "reason": detail, "backend": "scrape"}
                 if kind != "no_scrape":
@@ -627,12 +727,13 @@ def _refresh_pass(cfg: Config, *, scrape_client=None, now=None, known_names=None
                     rec = _account_rec(raw, scrape_user) if scrape_user else raw
                     out["cooldown_until"] = rec.get("until"); out["cooldown_streak"] = rec.get("streak")
                 return out
-            user_tried, stop_exc = _measure_slice(try_cap)
-            cooldown = _charge_user(scrape_user, user_tried, stop_exc)
-            throttled = (i < len(queue)) or (stop_exc is not None)
-            if stop_exc is None and user_tried >= try_cap and i < len(queue):
-                throttled = True
-                log("hashtags", "-", "pass_try_cap", tried=tried, queue_left=len(queue) - i, cap=try_cap)
+            else:
+                user_tried, stop_exc = _measure_slice(try_cap)
+                cooldown = _charge_user(scrape_user, user_tried, stop_exc)
+                throttled = (i < len(queue)) or (stop_exc is not None)
+                if stop_exc is None and user_tried >= try_cap and i < len(queue):
+                    throttled = True
+                    log("hashtags", "-", "pass_try_cap", tried=tried, queue_left=len(queue) - i, cap=try_cap)
         else:
             opened_any = False
             last_open_abort: tuple[str, str] | None = None
@@ -658,7 +759,7 @@ def _refresh_pass(cfg: Config, *, scrape_client=None, now=None, known_names=None
                 cd = _charge_user(u, user_tried, stop_exc)
                 if cd is not None:
                     cooldown = cd
-            if not opened_any:
+            if not opened_any and not measured:                # Graph measured: keep it, the rest waits
                 if last_open_abort:
                     kind, detail = last_open_abort
                     out = {"written": False, "aborted": kind, "reason": detail, "backend": "scrape"}
@@ -738,7 +839,8 @@ def refresh_store_if_due(cfg: Config, *, max_age_s: int = _REFRESH_CADENCE_S, sc
     `reserve_seat_for_demand` reserved it at tick start; a reserved tick measures only the demanded
     names Instagram has already answered.
 
-    Configured = FANOPS_IG_SCRAPE_USER listed. Safari authority is the opener (`open_web_session`), not
+    Configured = FANOPS_IG_SCRAPE_USER listed, or Meta Graph credentials set (`_graph_ready`: Graph measures
+    first, and a Safari freeze then skips nothing). Safari authority is the opener (`open_web_session`), not
     this gate — probing Safari on every tick would hit Instagram when the cache is still fresh. A torn cooldown file
     refuses the tick (`refreshed: False`, no scrape) and logs `scrape_outage` at error with the
     file, the cause and `_COOLDOWN_UNREADABLE_REMEDY`; it is the first read, so nothing can hide
@@ -750,7 +852,8 @@ def refresh_store_if_due(cfg: Config, *, max_age_s: int = _REFRESH_CADENCE_S, sc
     `refresh_store` — this tick does not call that path."""
     from fanops.errors import ControlFileError
     from fanops.ig_hashtag_scrape import scrape_users
-    if scrape_client is None and not scrape_users(cfg):
+    graph = _graph_ready(cfg)
+    if scrape_client is None and not scrape_users(cfg) and not graph:
         return {"refreshed": False, "reason": "no scrape session"}
     try:
         now_dt = now or datetime.now(timezone.utc)
@@ -761,7 +864,7 @@ def refresh_store_if_due(cfg: Config, *, max_age_s: int = _REFRESH_CADENCE_S, sc
                             detail=f"Layer A measurement stalled — {e}; {_COOLDOWN_UNREADABLE_REMEDY}")
             return {"refreshed": False, "reason": "cooldown", "level": "error",
                     "cooldown_reason": "cooldown_unreadable"}
-        if cool is not None:
+        if cool is not None and not graph:                     # a Safari freeze does not stop Meta Graph
             reason = cool.get("reason") or "throttle"
             stalled = _complete_pass_age_s(cfg, now_dt)
             level = _outage_level(cool.get("streak"), stalled, max_age_s)
@@ -831,15 +934,18 @@ def reserve_seat_for_demand(cfg: Config, *, now=None) -> bool:
 
 
 def cmd_hashtags_refresh(cfg: Config) -> int:
-    """`fanops hashtags refresh` — Safari remesure of the names the tick would pick now
-    (`_tick_visit`: Instagram demand first, then sidecar pile∪lock names). No persona harvest.
+    """`fanops hashtags refresh` — remesure of the names the tick would pick now (`_tick_visit`: Instagram
+    demand first, then sidecar pile∪lock names): Meta Graph first when its credentials are set, then Safari.
+    No persona harvest.
 
-    Without FANOPS_IG_SCRAPE_USER or with no sidecar names / quota exhausted, aborts loudly (exit 2)."""
+    Without FANOPS_IG_SCRAPE_USER or Graph credentials, or with no sidecar names / quota exhausted, aborts
+    loudly (exit 2)."""
     from fanops.ig_hashtag_scrape import scrape_users
-    if not scrape_users(cfg):
+    if not scrape_users(cfg) and not _graph_ready(cfg):
         get_logger(cfg)("hashtags", "-", "refresh_aborted", level="error",
-                        aborted="no_scrape", reason="FANOPS_IG_SCRAPE_USER unset",
-                        detail=("set FANOPS_IG_SCRAPE_USER and run fanops hashtags scrape-login"))
+                        aborted="no_scrape", reason="FANOPS_IG_SCRAPE_USER unset and no Meta Graph credentials",
+                        detail=("set META_GRAPH_TOKEN and META_IG_USER_ID, or FANOPS_IG_SCRAPE_USER and run "
+                                "fanops hashtags scrape-login"))
         return 2
     names = _sidecar_tick_names(cfg)
     if not names:

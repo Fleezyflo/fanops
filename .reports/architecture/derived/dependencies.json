@@ -653,6 +653,7 @@
         "fanops.ig_hashtag_scrape",
         "fanops.ledger",
         "fanops.llm",
+        "fanops.meta_graph",
         "fanops.models",
         "fanops.pipeline_run",
         "fanops.pipeline_status",
@@ -769,6 +770,7 @@
         "fanops.ig_safari_shell",
         "fanops.ig_web_scrape",
         "fanops.ledger",
+        "fanops.meta_graph",
         "fanops.persona_research",
         "fanops.personas",
         "fanops.source_tags_sidecar",
@@ -3332,7 +3334,7 @@
   "generated_by": "tools/arch",
   "generator_version": "arch/1.0.0",
   "hand_edits": "FORBIDDEN — this file is regenerated. Edit the code, or the DECLARED artifact it derives from, and re-run the regeneration command.",
-  "lazy_downward_count": 322,
+  "lazy_downward_count": 323,
   "lazy_lateral": [
     {
       "from": "fanops.accounts",
@@ -4465,6 +4467,14 @@
       "to_level": 5
     },
     {
+      "from": "fanops.doctor",
+      "from_level": 4,
+      "jump": 1,
+      "same_scc": false,
+      "to": "fanops.meta_graph",
+      "to_level": 5
+    },
+    {
       "from": "fanops.health_model",
       "from_level": 3,
       "jump": 1,
@@ -5142,10 +5152,10 @@
     "G2_module_sccs_total": 133,
     "G2_non_trivial_sccs": 9,
     "compile_edges_G1": 846,
-    "lazy_edges": 494,
+    "lazy_edges": 496,
     "lazy_edges_lateral": 53,
-    "lazy_edges_strictly_upward": 119,
-    "lazy_edges_to_equal_or_higher_level": 172,
+    "lazy_edges_strictly_upward": 120,
+    "lazy_edges_to_equal_or_higher_level": 173,
     "modules": 190,
     "optional_edges": 0,
     "typing_only_edges": 9

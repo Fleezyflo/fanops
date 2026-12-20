@@ -114,9 +114,9 @@ Speech-trust filtering is **invariant always-on** — there is no env switch for
 | `FANOPS_HASHTAG_SCRAPE_COTAG_ENQUEUE` | 40 | Max NEW co-tags enqueued to measure per Layer A scrape pass | .env |
 | `FANOPS_HASHTAG_SCRAPE_PARALLEL` | 1 | Tags per Layer A wave. Layer A is single-client and serialized (`client_lock`) since MOL-698 — the session-clone fan-out that made this concurrent on the wire earned an account lock, and instagrapi is not thread-safe. Raising it groups tags into a wave; it does NOT emit concurrent requests | .env |
 | `FANOPS_HASHTAG_SCRAPE_DELAY` | `1,3` | instagrapi `delay_range`: random sleep **after each request** (`Client.delay_range = [1, 3]`). Same pair on live Safari `_json`. `"lo,hi"` seconds. `0` disables. Malformed keeps `1,3`. Live `_json` also +1 `accounts[user].used` per XHR (not per tag) | .env |
-| `META_GRAPH_TOKEN` | None | Meta Graph token for IG insights / media verification (write-only). Not used by hashtag Layer A refresh (deferred Graph hashtag path) | S |
+| `META_GRAPH_TOKEN` | None | Meta Graph token for IG insights / media verification and Instagram tag activity (the hashtag remesure measures through Hashtag Search first; write-only). Expired → `fanops doctor` FAILs | S |
 | `META_GRAPH_TOKEN__<SLUG>` | falls back to global | Per-handle Graph token (dynamic key, write-only) | S |
-| `META_IG_USER_ID` | None | IG Business account id (insights / deferred Graph hashtag helpers; set into accounts.json) | .env |
+| `META_IG_USER_ID` | None | IG Business account id (insights; the `user_id` Hashtag Search requires for the Instagram tag remesure; set into accounts.json) | .env |
 | `META_GRAPH_URL` | `https://graph.facebook.com/v21.0` | Graph base (overridable) | .env |
 | `YOUTUBE_API_KEY` | None | YouTube Data API v3 key for per-tag recent activity (`tag_activity`: one `search.list` call per due tag; the project's own `search.list` quota is the only limit). Sent only as the `x-goog-api-key` header (write-only; never logged). Absent -> YouTube tags stay unmeasured (`key_missing`) | .env |
 

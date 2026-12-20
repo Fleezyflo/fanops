@@ -79,7 +79,7 @@ def test_review_chips_show_the_number_each_tag_was_ranked_by_in_its_platform_uni
     """Each chip carries the post's own platform's recent-activity number (300/200/100 here), labelled with
     exactly what that platform's reader measures, in that platform's column — not the lock row's lock-era
     play counts (10 and 1 here)."""
-    units = {"instagram": "top-Reel plays (7d)",              # current_top_reel_play_max_7d
+    units = {"instagram": "top-Reel likes (7d)",              # current_top_reel_like_max_7d
              "tiktok": "new videos/day",                      # net new videos per day between the last two readings
              "youtube": "short videos (7d, approx.)"}         # search.list totalResults, videoDuration=short
     plats = (Platform.instagram, Platform.tiktok, Platform.youtube)

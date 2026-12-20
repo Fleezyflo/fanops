@@ -45,6 +45,7 @@ continue.
 
 - **Caption edits on published reels** (`fanops retag-live`) use the account's own web session — Zernio
   cannot edit a published Instagram caption.
-- **Hashtag measurement** (Layer A) is a Safari scrape (`FANOPS_IG_SCRAPE_USER`), not Zernio and not Graph.
-- **`META_GRAPH_TOKEN`** is for operator-only Graph reads (`fanops map-media`, `fanops verify-live`) — not
-  publishing. See [`META_CREDS_OPS.md`](META_CREDS_OPS.md).
+- **Hashtag measurement** (Layer A) is Meta Graph Hashtag Search first (`META_GRAPH_TOKEN` + `META_IG_USER_ID`),
+  then a Safari scrape (`FANOPS_IG_SCRAPE_USER`) — never Zernio.
+- **`META_GRAPH_TOKEN`** is for read-only Graph reads (Instagram tag activity, `fanops map-media`,
+  `fanops verify-live`) — not publishing. See [`META_CREDS_OPS.md`](META_CREDS_OPS.md).

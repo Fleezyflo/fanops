@@ -24,10 +24,11 @@ INT32_MEDIA_COUNT = 2_147_483_647
 # `load_measurements` and then rewrites hashtags.json WHOLE, so a field absent from these tuples is
 # written in pass N and silently stripped in pass N+1. New evidence MUST land here first.
 RECORD_NUM_FIELDS = ("play_count", "like_count", "media_count",
-                     "current_top_reel_play_max_7d", "top_reel_sample_n")
-# `current_top_reel_play_max_7d_at` is when THAT max was measured: a Reel-less remesure carries the old
-# max forward (MOL-691), so the record's `measured_at` cannot date it.
-RECORD_STR_FIELDS = ("media_count_at", "current_top_reel_play_max_7d_at")
+                     "current_top_reel_play_max_7d", "top_reel_sample_n", "current_top_reel_like_max_7d")
+# `current_top_reel_*_max_7d_at` is when THAT max was measured: a Reel-less remesure carries the old
+# max forward (MOL-691), so the record's `measured_at` cannot date it. The like max is Instagram's posted-line
+# activity (`tag_activity._instagram`); the play max is kept for history and the menu tie-break.
+RECORD_STR_FIELDS = ("media_count_at", "current_top_reel_play_max_7d_at", "current_top_reel_like_max_7d_at")
 
 CAPTION_TAG_RE = re.compile(r"#[0-9A-Za-z_؀-ۿ]+")   # a hashtag in a caption: Latin + Arabic-block letters
 HARVEST_CAP = 5000                 # upper bound on distinct co-tags per harvest — untrusted-UGC guard
@@ -126,9 +127,11 @@ def tag_trend(rec) -> float | None:
 
 def has_evidence(rec) -> bool:
     """THE admission predicate for the cache: Instagram gave us at least one positive number for this tag —
-    scale, current Reels popularity, or the legacy Top-grid medians. Legacy invented `reach` sums carry
-    none of the three and read UNMEASURED."""
-    return tag_size(rec) is not None or tag_trend(rec) is not None or _metric(rec) is not None
+    scale, current Reels popularity (the 7-day play or like max), or the legacy Top-grid medians. Legacy
+    invented `reach` sums carry none of them and read UNMEASURED."""
+    likes = _num(rec.get("current_top_reel_like_max_7d")) if isinstance(rec, dict) else None
+    return (tag_size(rec) is not None or tag_trend(rec) is not None or (likes or 0) > 0
+            or _metric(rec) is not None)
 
 
 def size_band(rec) -> str:

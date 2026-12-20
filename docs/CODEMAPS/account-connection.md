@@ -18,9 +18,9 @@ clip --crosspost--> Post(account_id = accounts.json integrations[platform])
 
 - The only live backend is **Zernio** (`config.py::_LIVE_BACKENDS`); valid backends are `dryrun` and `zernio`
   (`config.py::_VALID_BACKENDS`). FanOps sends `ZERNIO_API_KEY` and the channel's Zernio account id.
-- `meta_graph.py` (`META_GRAPH_TOKEN`) is **operator-only** (`fanops map-media`, `fanops verify-live`) —
-  no publish path, not referenced in `post/` or `crosspost.py`. A Meta token that can publish does NOT
-  make FanOps publish. Hashtag Layer A is Safari scrape, not Graph.
+- `meta_graph.py` (`META_GRAPH_TOKEN`) is **read-only** (Instagram tag activity remesure, `fanops map-media`,
+  `fanops verify-live`) — no publish path, not referenced in `post/` or `crosspost.py`. A Meta token that can
+  publish does NOT make FanOps publish. Hashtag Layer A measures through Graph Hashtag Search first, then Safari.
 
 ## "Connected" = TWO states (publishing needs both)
 

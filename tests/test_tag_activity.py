@@ -102,9 +102,9 @@ def _logs(cfg):
 # ── Instagram (the carried-max negative control lives in test_fanops_hashtags.py) ─────────────────────────
 def test_instagram_unmeasured_reasons_are_typed():
     fresh, old = iso_z(T0 - timedelta(days=1)), iso_z(T0 - timedelta(days=8))
-    ms = {"#stale": {"graph_id": "1", "measured_at": old, "current_top_reel_play_max_7d": 5.0,
-                     "current_top_reel_play_max_7d_at": old},
-          "#undated": {"graph_id": "2", "measured_at": fresh, "current_top_reel_play_max_7d": 5.0},
+    ms = {"#stale": {"graph_id": "1", "measured_at": old, "current_top_reel_like_max_7d": 5.0,
+                     "current_top_reel_like_max_7d_at": old},
+          "#undated": {"graph_id": "2", "measured_at": fresh, "current_top_reel_like_max_7d": 5.0},
           "#noreel": {"graph_id": "3", "measured_at": fresh, "play_count": 40.0}}
     def read(t):
         return recent_activity("instagram", t, store={}, measurements=ms, now=T0)
@@ -112,6 +112,22 @@ def test_instagram_unmeasured_reasons_are_typed():
     assert read("#stale").reason == "stale"
     assert read("#undated").reason == "undated"
     assert read("#noreel").reason == "no_recent_reel"                    # Instagram never yields 0.0
+
+
+def test_instagram_activity_is_the_reel_like_max_not_the_play_max():
+    """NEGATIVE CONTROL. Instagram's posted-line activity is the 7-day top-Reel LIKE max, the number Meta Graph
+    serves. A record carrying only the old play max (history) reads no_recent_reel; read as plays it was 900."""
+    fresh = iso_z(T0 - timedelta(days=1))
+    ms = {"#plays": {"graph_id": "1", "measured_at": fresh, "like_count": 50.0,
+                     "current_top_reel_play_max_7d": 900.0, "current_top_reel_play_max_7d_at": fresh},
+          "#likes": {"graph_id": "2", "measured_at": fresh, "like_count": 50.0,
+                     "current_top_reel_play_max_7d": 900.0, "current_top_reel_play_max_7d_at": fresh,
+                     "current_top_reel_like_max_7d": 300.0, "current_top_reel_like_max_7d_at": fresh}}
+    def read(t):
+        return recent_activity("instagram", t, store={}, measurements=ms, now=T0)
+    assert read("#plays") == Activity(None, "no_recent_reel", fresh)
+    assert read("#likes") == Activity(300.0, None, fresh)
+    assert ta.UNITS["instagram"] == "top-Reel likes (7d)"
 
 
 # ── TikTok ────────────────────────────────────────────────────────────────────────────────────────────────
