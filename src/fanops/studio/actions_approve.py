@@ -21,7 +21,7 @@ def _apply_schedule_for_account(led: Ledger, cfg: Config, handle: str, *, now: d
     """Re-spread every queued post on one account (post-approve respread + accept-suggested). Returns moved count."""
     posts = [p for p in led.posts.values() if p.state is PostState.queued and p.account == handle]
     moved = 0
-    for pid, t in suggest_times_for_batch(cfg, posts, now=now).items():
+    for pid, t in suggest_times_for_batch(cfg, posts, now=now, led=led).items():
         p = led.posts[pid]
         if p.scheduled_time != t:
             p.scheduled_time = t
@@ -72,7 +72,7 @@ def _approve_ids_with_render(cfg: Config, *, resolve_ids: Callable[[Ledger], Seq
             accounts = Accounts.load(cfg)
             ids_in_batch = list(resolve_ids(led))
             batch_posts = [led.posts[i] for i in ids_in_batch if i in led.posts]
-            sched = suggest_times_for_batch(cfg, batch_posts, now=now)
+            sched = suggest_times_for_batch(cfg, batch_posts, now=now, led=led)
             for pid in ids_in_batch:
                 post = led.posts.get(pid)
                 if post is None:
@@ -255,7 +255,7 @@ def approve_with_hook(cfg: Config, clip_id: str, *, now: Optional[datetime] = No
                     update={"meta_captions": _inherit_captions(orig.meta_captions)})
                 led.set_clip_state(clip_id, orig.state)
             batch_posts = [led.posts[pid] for pid in admitted if pid in led.posts]
-            sched = suggest_times_for_batch(cfg, batch_posts, now=now)
+            sched = suggest_times_for_batch(cfg, batch_posts, now=now, led=led)
             approved_ids: list[str] = []
             for pid in admitted:
                 sugg = sched.get(pid)

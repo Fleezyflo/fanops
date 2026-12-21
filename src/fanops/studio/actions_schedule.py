@@ -88,7 +88,7 @@ def snooze_clip(cfg: Config, clip_id: str, *, now: Optional[datetime] = None) ->
         posts = [p for p in led.posts.values()
                  if p.parent_id == clip_id and p.state in (PostState.queued, PostState.awaiting_approval)
                  and not _imminent(p.scheduled_time, now)]
-        sched = suggest_times_for_batch(cfg, posts, now=horizon)
+        sched = suggest_times_for_batch(cfg, posts, now=horizon, led=led)
         for p in posts:
             p.scheduled_time = sched[p.id]
     z = min(sched.values()) if sched else iso_z(horizon)   # UI banner (_result.html) still wants one time
@@ -131,7 +131,7 @@ def reschedule_bucket(cfg: Config, *, now: Optional[datetime] = None, handle: Op
                    and not _seconds_away(p.scheduled_time, now)
                    and (handle is None or p.account == handle)]
             due.sort(key=lambda p: (p.scheduled_time or "", p.account, p.platform.value, p.id))  # stable order in
-            sched = suggest_times_for_batch(cfg, due, now=now)
+            sched = suggest_times_for_batch(cfg, due, now=now, led=led)
             for p in due:
                 p.scheduled_time = sched[p.id]
     except Exception as exc:

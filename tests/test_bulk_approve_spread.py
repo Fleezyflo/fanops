@@ -170,7 +170,7 @@ def test_bulk_approve_collide_path_unconstructable(tmp_path, monkeypatch):
     ids = _born_posts(led, clip, n_per_account=8, stale_iso=stale)
     led.save()
     posts = [Ledger.load(cfg).posts[pid] for pid in ids]
-    sched = suggest_times_for_batch(cfg, posts, now=FIXED_DT)
+    sched = suggest_times_for_batch(cfg, posts, now=FIXED_DT, led=Ledger.load(cfg))
     assert len(sched) == len(ids)
     assert len(set(sched.values())) == len(ids), (
         f"spread engine produced duplicates: {sched}")
@@ -200,7 +200,7 @@ def test_batch_spread_default_caps_two_per_local_day(tmp_path, monkeypatch):
     assert cfg.max_posts_per_account_per_day == 2
     from fanops.studio.views_common import suggest_times_for_batch
     posts = _bare_posts("a", 106)
-    sched = suggest_times_for_batch(cfg, posts, now=FIXED_DT)
+    sched = suggest_times_for_batch(cfg, posts, now=FIXED_DT, led=Ledger.load(cfg))
     assert len(sched) == 106, "every post must get a slot"
     per_day = _per_day([parse_iso(t).date() for t in sched.values()])
     assert max(per_day) <= 2, f"default daily cap broken: per_day={per_day}"
@@ -214,7 +214,7 @@ def test_batch_spread_keeps_gap_distinctness_and_account_isolation(tmp_path, mon
     cfg = Config(root=tmp_path); _seed_accounts(cfg)
     from fanops.studio.views_common import suggest_times_for_batch
     posts = _bare_posts("a", 12) + _bare_posts("b", 12, account_id="ib")
-    sched = suggest_times_for_batch(cfg, posts, now=FIXED_DT)
+    sched = suggest_times_for_batch(cfg, posts, now=FIXED_DT, led=Ledger.load(cfg))
     assert len(set(sched.values())) == len(sched), f"duplicate slot minute: {sched}"
     for handle in ("a", "b"):
         dts = sorted(parse_iso(sched[p.id]) for p in posts if p.account == handle)
@@ -234,7 +234,7 @@ def test_batch_spread_cap_zero_may_exceed_three_on_one_operator_local_day(tmp_pa
     assert cfg.max_posts_per_account_per_day == 0
     from fanops.studio.views_common import suggest_times_for_batch
     posts = _bare_posts("a", 12)
-    sched = suggest_times_for_batch(cfg, posts, now=FIXED_DT)       # 12:00Z == 16:00 local
+    sched = suggest_times_for_batch(cfg, posts, now=FIXED_DT, led=Ledger.load(cfg))       # 12:00Z == 16:00 local
     zone = ZoneInfo("Asia/Dubai")
     local_days = [parse_iso(t).astimezone(zone).date() for t in sched.values()]
     assert max(_per_day(local_days)) > 3, (
@@ -255,7 +255,7 @@ def test_second_batch_may_land_same_operator_local_day(tmp_path, monkeypatch):
     incoming = [Post(id=f"a_new_{k}", parent_id="clip_1", account="a", account_id="ia",
                      platform=Platform.instagram, caption="c", state=PostState.awaiting_approval,
                      media_urls=["file:///clip_1_9x16.mp4"], public_url="https://www.instagram.com/p/sweep/") for k in range(4)]
-    sched = suggest_times_for_batch(cfg, incoming, now=FIXED_DT)
+    sched = suggest_times_for_batch(cfg, incoming, now=FIXED_DT, led=Ledger.load(cfg))
     days = {parse_iso(t).date() for t in sched.values()}
     assert FIXED_DT.date() in days, (
         f"incoming batch was forced off today: {sorted(sched.values())}")
@@ -278,7 +278,7 @@ def test_window_overflow_does_not_stack_at_open(tmp_path, monkeypatch):
     from fanops.studio.views_common import suggest_times_for_batch
     n = 20
     posts = _bare_posts("a", n)
-    sched = suggest_times_for_batch(cfg, posts, now=FIXED_DT)
+    sched = suggest_times_for_batch(cfg, posts, now=FIXED_DT, led=Ledger.load(cfg))
     assert len(sched) == n and len(set(sched.values())) == n, (
         f"duplicate ISO after window overflow: {sorted(sched.values())}")
     zone = ZoneInfo("Asia/Dubai")
@@ -322,7 +322,7 @@ def test_multi_account_overflow_opens_are_not_lockstep(tmp_path, monkeypatch):
              + _bare_posts("b", 5, account_id="ib")
              + _bare_posts("c", 5, account_id="ic")
              + _bare_posts("d", 5, account_id="id"))
-    sched = suggest_times_for_batch(cfg, posts, now=FIXED_DT)
+    sched = suggest_times_for_batch(cfg, posts, now=FIXED_DT, led=Ledger.load(cfg))
     assert len(set(sched.values())) == len(sched), f"batch not pairwise-distinct: {sorted(sched.values())}"
     zone = ZoneInfo("America/New_York")
     opens = {}
@@ -347,7 +347,7 @@ def test_same_day_consecutive_gaps_at_most_six_hours(tmp_path, monkeypatch):
     from zoneinfo import ZoneInfo
     from fanops.studio.views_common import suggest_times_for_batch, _MAX_GAP_MIN
     posts = _bare_posts("a", 2)
-    sched = suggest_times_for_batch(cfg, posts, now=FIXED_DT)
+    sched = suggest_times_for_batch(cfg, posts, now=FIXED_DT, led=Ledger.load(cfg))
     zone = ZoneInfo("America/New_York")
     dts = sorted(parse_iso(sched[p.id]).astimezone(zone) for p in posts)
     assert len(dts) == 2

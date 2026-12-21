@@ -688,7 +688,7 @@ def _remint_birth_tokens(led: Ledger, cfg: Config, ids: list[str], now: datetime
     if not posts:
         return
     from fanops.studio.views_common import suggest_times_for_batch
-    sched = suggest_times_for_batch(cfg, posts, now=now)
+    sched = suggest_times_for_batch(cfg, posts, now=now, led=led)
     for cur in posts:
         stamp = sched.get(cur.id)
         if not stamp:
