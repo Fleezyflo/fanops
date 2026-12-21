@@ -488,6 +488,27 @@ def test_daemon_backlog_ignores_retired_lineage_past_due(tmp_path):
     assert c["ok"] is True
 
 
+def test_daemon_backlog_ignores_past_due_on_a_channel_with_no_provider(tmp_path, monkeypatch):
+    """NEGATIVE CONTROL. publish_due never sends a post whose channel has no provider (it logs `no_provider` and
+    leaves it queued), yet the backlog counted it as drainable. On Dec 21 all 100 'drainable past-due' posts
+    were Instagram posts of three active accounts routed to the retired Postiz, and the doctor FAILed the pump
+    for them. They are named apart; a post the pump can send is still the backlog."""
+    from datetime import datetime, timezone, timedelta
+    monkeypatch.setenv("FANOPS_LIVE", "1"); monkeypatch.setenv("FANOPS_POSTER", "zernio")
+    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
+    PAST = (datetime.now(timezone.utc) - timedelta(hours=6)).isoformat()
+    cfg = Config(root=tmp_path)
+    postiz = {**_acct_row("@ig", "active", account_id="9"), "backends": {"instagram": "postiz"}}
+    _write_accounts_for_daemon(cfg, [postiz])
+    _seed_queued_post(cfg, when=PAST, account="ig", pid="p_ig", cid="c_ig")
+    assert doctor._daemon_liveness_check(cfg, status_reader=_fresh_daemon_reader)["ok"] is True
+    _write_accounts_for_daemon(cfg, [postiz, _acct_row("@live", "active")])
+    _seed_queued_post(cfg, when=PAST, account="live", pid="p_live", cid="c_live")
+    c = doctor._daemon_liveness_check(cfg, status_reader=_fresh_daemon_reader)
+    assert c["ok"] is False
+    assert "1 drainable past-due" in c["hint"] and "1 on channels with no provider" in c["hint"]
+
+
 def test_daemon_backlog_hint_includes_queue_breakdown(tmp_path):
     """When drainable backlog exists, hint names parked, lineage, and total queued counts."""
     from datetime import datetime, timezone, timedelta
@@ -924,12 +945,12 @@ def test_tag_counting_has_no_row_when_no_unsent_post_needs_a_name(tmp_path):
 
 def test_tag_counting_is_info_while_the_needed_names_are_fresh(tmp_path):
     cfg = Config(root=tmp_path)
-    rec = {"measured_at": _at(hours=1), "videos": 1100.0, "prev": {"measured_at": _at(hours=25), "videos": 1000.0}}
+    rec = {"measured_at": _at(hours=1), "videos": 1100.0, "views": 5000.0}
     _counting(cfg, store={"tiktok": {t: rec for t in ("#a", "#b", "#c")},
                           "sources": {"tiktok": {"last_success_at": _at(hours=1)}}})
     row = _counting_row(cfg)
     assert row["severity"] == "info" and row["ok"] is True
-    assert "3 fresh, 0 waiting, 0 due, 0 zero of the 3 names unsent posts need" in row["hint"]
+    assert "3 fresh, 0 due, 0 zero of the 3 names unsent posts need" in row["hint"]
     assert "oldest needed count expires" in row["hint"]
 
 
@@ -988,7 +1009,7 @@ def test_tag_counting_reads_a_store_from_before_the_last_success_stamp(tmp_path)
     "never succeeded", a working counter was a FAIL ("hasn't succeeded since it began") as soon as one needed name was
     due and its post held. The newest reading is that platform's last successful count."""
     cfg = Config(root=tmp_path)
-    rec = {"measured_at": _at(hours=1), "videos": 1100.0, "prev": {"measured_at": _at(hours=25), "videos": 1000.0}}
+    rec = {"measured_at": _at(hours=1), "videos": 1100.0, "views": 5000.0}
     _counting(cfg, store={"tiktok": {"#a": rec, "#b": rec}})                # "#c" never counted
     row = _counting_row(cfg)
     assert row["severity"] != "fail" and "since it began" not in row["hint"]

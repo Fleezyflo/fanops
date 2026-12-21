@@ -40,7 +40,6 @@ _CAUSES = (                          # an unmeasured name's reason -> the hold's
     ("count_failed", "some names could not be counted"),
     ("stale", "counts expired"),
     ("never_measured", "not counted yet"),
-    ("no_baseline", "waiting for a second count"),
     ("no_recent_reel", "no recent reels"),
     ("undated", "counts undated"),
 )
