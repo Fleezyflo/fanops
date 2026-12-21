@@ -97,6 +97,12 @@ TikTok, before it on YouTube (YouTube shows the first tags above the title). You
 `settings.tags` are the same 3. The claim stamps the text on `Post.sent_content`, and
 the vendor sends exactly that (`posted_text_for`).
 
+A post minted with a tags-only caption takes its sentence from its clip's surface entry
+(`_posted_sentence`). The entry's hashtag picks and the source lock never decide that
+sentence, and the tick never rewrites an existing entry: `_stage_refresh_caption_requests`
+asks only for surfaces with no entry. The sentence Review shows at approval is the one
+that ships.
+
 On-screen hook stays the moment gate (`m.hook`). Do not add a caption-item `hook`
 field. Do not recaption the queue from `moment.hook`.
 

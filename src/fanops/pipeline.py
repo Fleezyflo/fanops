@@ -26,7 +26,7 @@ from fanops.stitch_render import (mine_suggestions, render_approved_stitches,
 from fanops.intro_match import request_intro_match, ingest_intro_match
 from fanops.clip import _source_on_disk, render_aspects_for, render_moment
 from fanops.caption import request_captions, ingest_captions, caption_request_stale
-from fanops.caption_compose import _source_lock_completed, _source_lock_tags, _tags_off_lock, hook_hold
+from fanops.caption_compose import hook_hold
 from fanops.controlio import write_json_atomic
 from fanops.ids import child_id
 from fanops.crosspost import crosspost_clips, owner_caption_surfaces
@@ -380,9 +380,13 @@ def _stage_structural_hooks(led: Ledger, cfg: Config, log) -> Ledger:
 
 
 def _stage_refresh_caption_requests(led: Ledger, cfg: Config, accts: Accounts, log) -> Ledger:
-    """Re-open caption gates whose on-disk request is missing/stale OR whose clip is missing captions
-    for casting-admitted surfaces (a TikTok-only ingest that already advanced to queued/captioned).
-    Runs BEFORE ingest so incomplete caption coverage never silently blocks IG crosspost."""
+    """Open the caption gate for the casting-admitted surfaces a clip has no caption entry for (a rendered
+    clip, or IG surfaces added after a TikTok-only ingest already advanced to queued/captioned), and
+    re-open such a request whose on-disk copy is missing or stale. It asks ONLY for those surfaces: an
+    existing entry holds the sentence Review showed for its surface's posts and the sentence they ship
+    (`caption_compose._posted_sentence`), so a refresh never rewrites it. Hashtag picks are not a reason
+    to ask: the posted tags are `tag_line`'s alone. Runs BEFORE ingest so incomplete caption coverage
+    never silently blocks IG crosspost."""
     for c in list(led.clips.values()):
         if c.state not in (ClipState.rendered, ClipState.captions_requested, ClipState.captioned, ClipState.queued):
             continue
@@ -391,33 +395,15 @@ def _stage_refresh_caption_requests(led: Ledger, cfg: Config, accts: Accounts, l
             continue
         if hook_hold(led, c) is not None:
             continue                                   # rendered without its hook: never captioned
-        want = owner_caption_surfaces(cfg, m, accts)
-        need = {f"{a}/{p.value}" for a, p in want}
         have = set(c.meta_captions or {})
-        if not need:
+        ask = [(a, p) for a, p in owner_caption_surfaces(cfg, m, accts) if f"{a}/{p.value}" not in have]
+        if not ask:
             continue
-        if c.state is ClipState.captions_requested and not caption_request_stale(cfg, c.id, want):
+        if c.state is ClipState.captions_requested and not caption_request_stale(cfg, c.id, ask):
             continue
-        src = led.sources.get(m.parent_id)
-        off_lock = _source_lock_completed(cfg, src) and any(
-            _tags_off_lock(cfg, src, (c.meta_captions or {}).get(s, {}).get("hashtags") or [])
-            for s in need if isinstance((c.meta_captions or {}).get(s), dict)
-        )
-        lock_now = _source_lock_tags(cfg, src) if _source_lock_completed(cfg, src) else []
-        stored_empty = True
-        for s in need:
-            rec = (c.meta_captions or {}).get(s)
-            tags = rec.get("hashtags") if isinstance(rec, dict) else None
-            if tags:
-                stored_empty = False
-                break
-        if c.state in (ClipState.captioned, ClipState.queued) and need <= have and not off_lock:
-            if not (lock_now and stored_empty):
-                continue
-        # else fall through to request_captions
         try:
-            led = request_captions(led, cfg, c.id, want, accounts=accts)
-            log("captions", c.id, "request_refreshed", surfaces=len(want), missing=len(need - have))
+            led = request_captions(led, cfg, c.id, ask, accounts=accts)
+            log("captions", c.id, "request_refreshed", surfaces=len(ask), missing=len(ask))
         except Exception as e:
             get_logger(cfg)("captions", c.id, "refresh_failed", err=str(e)[:120])
     return led

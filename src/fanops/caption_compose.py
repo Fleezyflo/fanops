@@ -8,7 +8,7 @@ import re
 from typing import NamedTuple
 from fanops.caption_ingest import is_tags_only_caption
 from fanops.config import Config
-from fanops.hashtags import (RECORD_NUM_FIELDS, artist_tag_norms, like_rank_key, ship_from_lock,
+from fanops.hashtags import (RECORD_NUM_FIELDS, artist_tag_norms, like_rank_key,
                              _dedupe_norm, _num, CAPTION_TAG_RE)
 from fanops.ledger import Ledger
 from fanops.models import ClipState, PostState, _LIVE_POST_STATES, on_screen_hook
@@ -70,13 +70,6 @@ def _source_lock_tags(cfg: Config, src) -> list[str]:
 
 def _lock_fingerprint(lock: list[str]) -> str:
     return hashlib.sha256(json.dumps(lock, sort_keys=False).encode()).hexdigest()[:16]
-
-
-def _tags_off_lock(cfg: Config, src, tags: list) -> bool:
-    if not _source_lock_completed(cfg, src):
-        return False
-    allowed = set(_source_lock_tags(cfg, src))
-    return any(t not in allowed for t in _dedupe_norm(tags or []))
 
 
 def _hash_stripped(text: str) -> str:
@@ -228,20 +221,22 @@ def _bound_entry(led: Ledger, post, clip, lock) -> dict | None:
 
 
 def _posted_sentence(cfg: Config, led: Ledger, post) -> tuple[str, dict | None]:
-    """The sentence a post ships, and the surface entry it binds.
+    """The sentence a post ships, and the surface entry it binds (`_bound_entry`).
 
-    The stored `Post.caption`. When that caption is only a hashtag line and the clip's surface entry
-    has a real sentence whose picks hit the source lock, the entry is the clip-fit caption minted for
-    this surface and its sentence replaces the stale line. Hashes are stripped later, by compose.
+    The stored `Post.caption`. When that caption is only a hashtag line (a post minted before captions
+    carried a sentence), the clip's surface entry supplies the sentence instead. Neither the entry's
+    hashtag picks nor the source lock decide it: the posted tags are `tag_line`'s alone, and the tick
+    never rewrites an existing entry (`pipeline._stage_refresh_caption_requests` asks only for surfaces
+    with no entry), so the sentence Review shows at approval is the sentence the post ships.
+    Hashes are stripped later, by compose.
     """
     sentence, clip, _src, lock = _lineage_bits(cfg, led, post)
-    entry = _bound_entry(led, post, clip, lock)
-    if entry is not None:
-        meta_sentence = (entry.get("caption") or "").strip()
-        if (meta_sentence and not is_tags_only_caption(meta_sentence) and is_tags_only_caption(sentence)
-                and ship_from_lock(entry.get("hashtags") or [], lock, artist_name=cfg.artist_name)):
+    if is_tags_only_caption(sentence) and clip is not None and led is not None:
+        found = _surface_entry(led, post, clip)
+        meta_sentence = (found.get("caption") or "").strip() if isinstance(found, dict) else ""
+        if meta_sentence and not is_tags_only_caption(meta_sentence):
             sentence = meta_sentence
-    return sentence, entry
+    return sentence, _bound_entry(led, post, clip, lock)
 
 
 def hook_hold(led: Ledger, clip) -> str | None:
