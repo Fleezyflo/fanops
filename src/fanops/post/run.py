@@ -48,7 +48,7 @@ _PUBLISH_TRANSIENT_MAX = 3   # MOL-115: bounded retry for pre-send / upload tran
 # permalink-on-create publish would never record it, since reconcile never polls a post already published.
 _NET_POST_FIELDS = ("state", "submission_id", "error_reason", "error_kind", "daemon_transient_retry",
                     "public_url", "media_urls", "published_at", "account_id", "reconcile_candidate_id",
-                    "sent_content", "publish_hour", "publish_dow", "media_id")
+                    "sent_content", "publish_hour", "publish_dow", "media_id", "send_generation")
 
 # Indirection so the transient-retry WAIT is stubbable (mirrors llm.py's `_sleep`). Production points at the
 # real time.sleep; the test suite neutralizes it globally (tests/conftest.py autouse) so no test ever burns

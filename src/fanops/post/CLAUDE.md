@@ -86,8 +86,9 @@ tests `tests/test_zernio_idempotency.py`.
   new incarnation the old one's identity and Zernio replays the dead post instead of creating the new one.
   `_ZERNIO_REQ_NS` and `_REQ_NAME_V` are **permanent**: changing either makes a retry derive a different key
   than the send it retries, silently re-opening the double-post hole for every in-flight post. The one
-  addition is `send_generation`, appended only once > 0: reconcile's `failed` write bumps it because a
-  vendor-confirmed failed create burns its key, so the next send is a new create under a new key.
+  addition is `send_generation`, appended only once > 0: a vendor-confirmed failed create (reconcile's
+  `failed` write) and a 422 `idempotency_key_reused` (publish's key_burnt verdict) each burn the key and bump it,
+  so the next send is a new create under a new key.
 - **A 409 is NEVER `failed`.** It is duplicate-content, and `failed` is **re-queueable** — filing it there is a
   licence to post it again. Zernio is a hosted *scheduler*, so a 409 proves only that Zernio holds a matching
   record: not platform publication, not ownership by this post, not completion. It parks `needs_reconcile`.
@@ -100,7 +101,8 @@ tests `tests/test_zernio_idempotency.py`.
   `ErrorKind` at the write site (MOL-781) — never substring-scanned from the reason string. Bodies ride
   only `ReconciliationRequired` reasons, which are never auto-requeued.
 - **Idempotency does NOT replace the queued-only claim.** Zernio keeps an `Idempotency-Key` 24 h, and the same
-  key with a DIFFERENT body answers 422 `idempotency_key_reused`, which parks `needs_reconcile`. The header closes the
+  key with a DIFFERENT body answers 422 `idempotency_key_reused`: the key is burnt, so the post fails transient at
+  its next `send_generation` and its next send is a new create under a new key. The header closes the
   *within-attempt* hole; the claim closes the *cross-pass* hole. Both required.
 
 `zernio_outcome.py`'s types are **private to the Zernio backend** — they must never cross the `Poster`

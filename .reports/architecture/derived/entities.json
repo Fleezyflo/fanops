@@ -235,7 +235,7 @@
         "name": "Fmt"
       },
       {
-        "line": 590,
+        "line": 591,
         "members": [
           "none",
           "per_account",
@@ -244,7 +244,7 @@
         "name": "HookSource"
       },
       {
-        "line": 652,
+        "line": 653,
         "members": [
           "approved",
           "dismissed",
@@ -255,7 +255,7 @@
         "name": "StitchState"
       },
       {
-        "line": 681,
+        "line": 682,
         "members": [
           "closed",
           "error",
@@ -445,7 +445,7 @@
           "state",
           "surface_key"
         ],
-        "line": 596,
+        "line": 597,
         "name": "Render"
       },
       {
@@ -462,7 +462,7 @@
           "state",
           "strategy_key"
         ],
-        "line": 656,
+        "line": 657,
         "name": "StitchPlan"
       },
       {
@@ -475,7 +475,7 @@
           "state",
           "target_accounts"
         ],
-        "line": 684,
+        "line": 685,
         "name": "Batch"
       },
       {
@@ -491,7 +491,7 @@
           "product_type",
           "timestamp"
         ],
-        "line": 702,
+        "line": 703,
         "name": "ImportedMedia"
       },
       {
@@ -508,7 +508,7 @@
           "transcript",
           "transcript_total"
         ],
-        "line": 730,
+        "line": 731,
         "name": "MomentRequest"
       },
       {
@@ -521,7 +521,7 @@
           "start",
           "transcript_excerpt"
         ],
-        "line": 748,
+        "line": 749,
         "name": "MomentPick"
       },
       {
@@ -531,7 +531,7 @@
           "source_id",
           "source_title"
         ],
-        "line": 789,
+        "line": 790,
         "name": "MomentDecision"
       },
       {
@@ -552,7 +552,7 @@
           "token",
           "transcript_excerpt"
         ],
-        "line": 800,
+        "line": 801,
         "name": "MomentHookRequest"
       },
       {
@@ -561,7 +561,7 @@
           "hook_frames_unread",
           "request_id"
         ],
-        "line": 817,
+        "line": 818,
         "name": "MomentHookDecision"
       },
       {
@@ -573,7 +573,7 @@
           "surfaces",
           "transcript_excerpt"
         ],
-        "line": 846,
+        "line": 847,
         "name": "CaptionRequest"
       },
       {
@@ -583,7 +583,7 @@
           "language",
           "surface"
         ],
-        "line": 854,
+        "line": 855,
         "name": "CaptionItem"
       },
       {
@@ -591,7 +591,7 @@
           "items",
           "request_id"
         ],
-        "line": 865,
+        "line": 866,
         "name": "CaptionSet"
       },
       {
@@ -602,7 +602,7 @@
           "rationale",
           "tease_text"
         ],
-        "line": 874,
+        "line": 875,
         "name": "IntroMatchItem"
       },
       {
@@ -610,7 +610,7 @@
           "items",
           "request_id"
         ],
-        "line": 881,
+        "line": 882,
         "name": "IntroMatchDecision"
       }
     ],

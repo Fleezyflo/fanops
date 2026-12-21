@@ -100,13 +100,14 @@ def test_a_key_still_in_flight_is_retried_and_its_replay_is_the_same_post(tmp_pa
     assert post.state is PostState.submitted and post.submission_id == "z_1"
 
 
-def test_a_key_reused_with_another_body_parks_never_fails(tmp_path, monkeypatch, mocker):
-    """NEGATIVE CONTROL. A 422 idempotency_key_reused means this post's key reached Zernio before with a different
-    body: a post may exist under it. `failed` is re-queueable — a second post."""
+def test_a_key_reused_with_another_body_is_burnt_never_parked(tmp_path, monkeypatch, mocker):
+    """A 422 idempotency_key_reused means this post's key reached Zernio before with a different body, and this
+    request created nothing: the key is burnt. Parked, the post was never sent again (21 Dec 2026). It fails
+    transient at its next send generation, so its next send is a new create under a new key."""
     cfg = _cfg(tmp_path, monkeypatch); led = _led(cfg)
     _post_once(mocker, _R(422, _err("idempotency_key_reused")))
     post = ZernioPoster(cfg).publish(led, "p1").posts["p1"]
-    assert post.state is PostState.needs_reconcile and "idempotency_key_reused" in post.error_reason
+    assert post.state is PostState.failed and post.error_kind is ErrorKind.transient and post.send_generation == 1
 
 
 def test_another_422_is_a_terminal_failure(tmp_path, monkeypatch, mocker):
