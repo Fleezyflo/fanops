@@ -564,11 +564,13 @@ def publish_due(cfg: Config, *, now: str | None = None, account: str | None = No
     for reason in held.values():
         holds[_hold_kind(reason)] += 1
     tripped: set[str] = set()                          # providers found unreachable this pass
+    unprovided: dict[tuple[str, str], int] = {}        # (account, platform) -> due posts with no provider
     for post in due:
         provider = _post_provider(cfg, accounts, post)
         if provider is None:                           # live but the channel has no provider -> skip, leave queued
             no_provider += 1
-            log("publish", post.id, "no_provider", account=post.account, platform=post.platform.value)
+            channel = (post.account, post.platform.value)
+            unprovided[channel] = unprovided.get(channel, 0) + 1
             _note_queued_skip(cfg, post, "publish skipped: live, but this channel has no provider")
             continue
         if provider == "dryrun":                       # dryrun-boundary (Finding #1): NOT live -> no real backend to
@@ -594,6 +596,8 @@ def publish_due(cfg: Config, *, now: str | None = None, account: str | None = No
         skipped_not_active += tally.get("skipped_not_active", 0)           # F6-I: non-active row, left queued
         for kind in holds:
             holds[kind] += tally.get(kind, 0)                              # U3: held at the claim
+    for (handle, plat), n in unprovided.items():       # one line per channel per pass, as skip_account_not_active
+        log("publish", handle, "no_provider", account=handle, platform=plat, n=n)
     return {"due": len(due), "published": published, "no_provider": no_provider,
             "no_integration_id": no_integration_id, "not_distributed": not_distributed,
             "skipped_existing_id": skipped_existing_id, "not_live_ready": not_live_ready,
