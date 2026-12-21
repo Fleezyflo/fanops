@@ -808,3 +808,74 @@ def test_extract_409_candidate_shapes():
 
 def test_max_retries_is_bounded():
     assert 1 < _MAX_RETRIES <= 6
+
+
+# ============================ A VENDOR-FAILED CREATE BURNS ITS KEY ============================
+# post_14b4798f1a83, 2026-12-21: sent 14:25Z, TikTok failed it 14:37Z ("potential spam content"), reconcile marked it
+# failed/transient and the daemon re-queued it. The re-send (~15:29Z) derived the SAME key while the claim had
+# recomposed its content, so Zernio answered 422 idempotency_key_reused and it parked needs_reconcile for good.
+
+def _vendor_failed(sid):
+    return {"status": "failed", "errorMessage": "potential spam content"}
+
+def test_vf_a_generation_zero_key_is_the_key_every_in_flight_post_already_derives():
+    # PERMANENT: a key that changes under an in-flight post re-opens the double-post hole, so a post no vendor has
+    # failed keeps the five-element name byte for byte.
+    p = _post()
+    assert p.send_generation == 0
+    assert _request_id(p) == str(uuid.uuid5(_ZERNIO_REQ_NS, json.dumps(
+        ["1", p.id, p.created_at, p.platform.value, p.account_id], ensure_ascii=False, separators=(",", ":"))))
+
+@pytest.mark.parametrize("platform", [Platform.tiktok, Platform.instagram])
+def test_vf_a_vendor_failed_create_burns_its_key(tmp_path, monkeypatch, platform):
+    cfg = _cfg(tmp_path, monkeypatch)
+    from fanops import reconcile as rec_mod
+    p = _post(platform=platform).model_copy(update={"state": PostState.needs_reconcile})
+    p.submission_id = "z_mine"
+    before = _request_id(p)
+    after = rec_mod.reconcile_posts(_led(cfg, p), cfg, get_status=_vendor_failed).posts[p.id]
+    assert after.state is PostState.failed
+    assert after.send_generation == 1
+    assert after.created_at == p.created_at              # the same incarnation: a new create, not a remint
+    assert _request_id(after) != before
+
+def test_vf_a_held_candidate_row_keeps_its_generation(tmp_path, monkeypatch):
+    # The candidate hold parks needs_reconcile, which is never re-sent: only the `failed` write moves the generation.
+    cfg = _cfg(tmp_path, monkeypatch)
+    from fanops import reconcile as rec_mod
+    p = _post().model_copy(update={"state": PostState.needs_reconcile, "send_generation": 1})
+    p.submission_id = "z_mine"; p.reconcile_candidate_id = "z_other"
+    after = rec_mod.reconcile_posts(_led(cfg, p), cfg, get_status=_vendor_failed).posts[p.id]
+    assert after.state is PostState.needs_reconcile
+    assert after.send_generation == 1
+
+def test_vf_the_daemon_requeue_stops_after_three_vendor_failed_creates(tmp_path, monkeypatch):
+    # A re-send now reaches the platform again, so the automatic retries are bounded; the operator owns the rest.
+    cfg = _cfg(tmp_path, monkeypatch)
+    failed = _post().model_copy(update={"state": PostState.failed, "error_kind": ErrorKind.transient,
+                                        "error_reason": "reconciled: poster reports failed (potential spam content)"})
+    led = Ledger.load(cfg)
+    led.add_post(failed.model_copy(update={"id": "p_again", "send_generation": 1}))
+    led.add_post(failed.model_copy(update={"id": "p_spent", "send_generation": 3}))
+    led.save()
+    assert publish_requeue._requeue_transient_failed_for_daemon(cfg) == 1
+    after = Ledger.load(cfg).posts
+    assert after["p_again"].state is PostState.queued
+    assert after["p_spent"].state is PostState.failed and is_transient_failure(after["p_spent"])
+
+def test_vf_the_resend_after_a_vendor_failure_is_a_new_create(tmp_path, monkeypatch):
+    # The incident end to end: create, vendor `failed`, daemon re-queue, re-send. The claim, the requeue and the
+    # finalize must all carry the generation, or the re-send replays the dead create's key.
+    cfg = _cfg(tmp_path, monkeypatch)
+    from fanops import reconcile as rec_mod
+    p = _post().model_copy(update={"state": PostState.queued, "public_url": None})   # no permalink at create: parks
+    _led(cfg, p).save()
+    rec = _Rec(_R(202, {"id": "z_first"}), _R(202, {"id": "z_second"}))
+    monkeypatch.setattr(zernio.requests, "post", rec)
+    run_mod._publish_one(cfg, p.id, "zernio", account_id="acc_abc")
+    rec_mod.reconcile_posts(Ledger.load(cfg), cfg, get_status=_vendor_failed).save()
+    assert publish_requeue._requeue_transient_failed_for_daemon(cfg) == 1
+    run_mod._publish_one(cfg, p.id, "zernio", account_id="acc_abc")
+    after = Ledger.load(cfg).posts[p.id]
+    assert after.send_generation == 1 and after.submission_id == "z_second"
+    assert rec.rids == [_request_id(p), _request_id(after)] and rec.rids[0] != rec.rids[1]

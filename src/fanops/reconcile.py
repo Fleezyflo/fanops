@@ -991,11 +991,15 @@ def reconcile_posts(led: Ledger, cfg: Config, *, get_status: Optional[GetStatus]
                 continue
             reason = (
                 f"reconciled: poster reports failed ({info.get('errorMessage', 'no detail')})")
+            # The vendor confirmed THIS create failed, which burns its Idempotency-Key: the next send is a new create
+            # under a new key (zernio._request_name), never the dead key, which answers 422 to the recomposed body.
+            gen = post.send_generation + 1
             if post.platform is Platform.tiktok:
-                led.posts[post.id] = post.model_copy(update={"submission_id": None})
+                led.posts[post.id] = post.model_copy(update={"submission_id": None, "send_generation": gen})
                 led.set_post_state(post.id, PostState.failed,
                     error_kind=ErrorKind.transient, error_reason=reason)
             else:
+                led.posts[post.id] = post.model_copy(update={"send_generation": gen})
                 led.set_post_state(post.id, PostState.failed,
                     error_kind=info.get("errorKind") or ErrorKind.unknown, error_reason=reason)
             log("reconcile", post.id, "failed", err=reason[:120])

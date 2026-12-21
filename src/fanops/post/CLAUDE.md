@@ -85,7 +85,9 @@ tests `tests/test_zernio_idempotency.py`.
   `account_id` at publish — so one `post.id` denotes SEVERAL create operations. Dropping `created_at` hands a
   new incarnation the old one's identity and Zernio replays the dead post instead of creating the new one.
   `_ZERNIO_REQ_NS` and `_REQ_NAME_V` are **permanent**: changing either makes a retry derive a different key
-  than the send it retries, silently re-opening the double-post hole for every in-flight post.
+  than the send it retries, silently re-opening the double-post hole for every in-flight post. The one
+  addition is `send_generation`, appended only once > 0: reconcile's `failed` write bumps it because a
+  vendor-confirmed failed create burns its key, so the next send is a new create under a new key.
 - **A 409 is NEVER `failed`.** It is duplicate-content, and `failed` is **re-queueable** — filing it there is a
   licence to post it again. Zernio is a hosted *scheduler*, so a 409 proves only that Zernio holds a matching
   record: not platform publication, not ownership by this post, not completion. It parks `needs_reconcile`.
