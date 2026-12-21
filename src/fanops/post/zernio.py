@@ -684,6 +684,9 @@ class ZernioPoster:
             # Mirror the candidate into error_reason too: models.py is extra="ignore" (deliberate, pinned
             # forward-compat), so an OLDER binary loading this ledger drops the new key entirely — the
             # mirror is then the only surviving copy. (error_reason set via set_post_state above.)
+            # error_reason is not the operator's log: every park also writes one run.log line naming its kind.
+            get_logger(self.cfg)("publish", post_id, "parked_needs_reconcile", reason=result.reason,
+                                 account=post.account, platform=post.platform.value)
         else:                                            # TerminalFailure — the ONLY re-queueable verdict
             led.set_post_state(post_id, PostState.failed, error_kind=_error_kind_for_terminal(result),
                                error_reason=f"zernio {result.reason}: {result.evidence}"[:400])

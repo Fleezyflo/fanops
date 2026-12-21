@@ -879,3 +879,18 @@ def test_vf_the_resend_after_a_vendor_failure_is_a_new_create(tmp_path, monkeypa
     after = Ledger.load(cfg).posts[p.id]
     assert after.send_generation == 1 and after.submission_id == "z_second"
     assert rec.rids == [_request_id(p), _request_id(after)] and rec.rids[0] != rec.rids[1]
+
+
+# ============================ EVERY PARK IS LOGGED ============================
+
+def test_a_park_writes_one_run_log_line_naming_its_kind(tmp_path, monkeypatch):
+    # The 7 needs_reconcile parks of 2026-12-21 left no run.log line: their kind lived only in error_reason.
+    cfg = _cfg(tmp_path, monkeypatch)
+    p = _post().model_copy(update={"state": PostState.queued})
+    _led(cfg, p).save()
+    monkeypatch.setattr(zernio.requests, "post", _Rec(_R(422, {"error": {"code": "idempotency_key_reused"}})))
+    assert run_mod._publish_one(cfg, p.id, "zernio", account_id="acc_abc") == PostState.needs_reconcile.value
+    recs = [json.loads(ln) for ln in cfg.log_path.read_text().splitlines() if ln.strip()]
+    assert [(r["stage"], r["unit_id"], r["reason"], r["account"], r["platform"])
+            for r in recs if r["outcome"] == "parked_needs_reconcile"] == \
+           [("publish", p.id, "idempotency_key_reused", "tk", "tiktok")]
