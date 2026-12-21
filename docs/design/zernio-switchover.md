@@ -167,8 +167,8 @@ live with read-only calls on 2026-12-20; the publish shapes follow the spec, and
 **Idempotency on v2.** The key is unchanged (`post/zernio.py::_request_id`, the same permanent namespace and formula),
 now sent as `Idempotency-Key`, which Zernio keeps 24 h:
 - The same key and body answers the first answer again: the same post id, the same `submitted`.
-- The same key with a different body answers 422 `idempotency_key_reused`. A post may exist under the key, so the post
-  parks `needs_reconcile`; it is never re-sent.
+- The same key with a different body answers 422 `idempotency_key_reused`, and creates nothing. The key is burnt: the
+  post fails transient at its next `send_generation`, so its next send is a new create under a new key.
 - A key still in flight answers 409 `idempotency_conflict`. It is retried inside the deadline, like a 429.
 - `duplicate_content` and every other 409 park, as before. A 401 `invalid_credentials` halts the run (a bad key); a
   401 `reconnect_required` fails only that post, as `auth`.

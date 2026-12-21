@@ -15,13 +15,18 @@ _RATE_LIMIT_COOL_OFF = timedelta(hours=1)
 
 def _requeue_transient_failed_for_daemon(cfg: Config) -> int:
     """MOL-125: before publish_due, re-queue failed transient posts (no real submission_id) for another
-    daemon attempt. No retry cap — never-sent vendor-down is not a terminal failed budget."""
+    daemon attempt. Two writes make these rows. A create that never reached Zernio (`connect_timeout`) used no
+    key, so its re-send is the same create, with no retry cap: never-sent vendor-down is not a terminal failed
+    budget. A create whose key is burnt (the vendor confirmed it failed, or Zernio answered 422
+    idempotency_key_reused) bumped Post.send_generation, so its re-send is a new create under a new key that
+    reaches the platform again: a row with _DAEMON_TRANSIENT_MAX burnt keys stays `failed` for the operator."""
     from fanops.studio.views_common import is_transient_failure
     requeued = 0
     led = Ledger.load(cfg)
     candidates = [p for p in led.posts_in_state(PostState.failed)
                   if not is_real_submission_id(p.submission_id)
-                  and is_transient_failure(p)]
+                  and is_transient_failure(p)
+                  and p.send_generation < _DAEMON_TRANSIENT_MAX]
     if not candidates:
         return 0
     now = datetime.now(timezone.utc)
@@ -34,6 +39,8 @@ def _requeue_transient_failed_for_daemon(cfg: Config) -> int:
                 if is_real_submission_id(cur.submission_id):
                     continue
                 if not is_transient_failure(cur):
+                    continue
+                if cur.send_generation >= _DAEMON_TRANSIENT_MAX:
                     continue
                 cur.submission_id = None
                 if not (cur.scheduled_time or "").strip():
