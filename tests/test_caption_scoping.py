@@ -339,24 +339,53 @@ def _refresh_fixture(tmp_path, *, clip_state, meta_captions):
     return cfg, logs
 
 
-def test_refresh_reopens_queued_clip_with_off_lock_meta_captions(tmp_path):
-    from fanops.agentstep import latest_request_id
+def test_refresh_never_reopens_a_clip_for_off_lock_picks(tmp_path):
+    """Dec 21 (finding A): picks off the lock re-requested the whole clip, and each answer rewrote the
+    sentence its approved posts would ship. The picks never ship (`tag_line` owns the posted tags), so
+    they are no reason to ask."""
+    for state in (ClipState.queued, ClipState.captioned):
+        root = tmp_path / state.value
+        root.mkdir()
+        cfg, logs = _refresh_fixture(root, clip_state=state,
+                                     meta_captions={"a/instagram": {"caption": "cap", "hashtags": ["#offlock"]},
+                                                    "a/youtube": {"caption": "cap", "hashtags": ["#alpha"]}})
+        assert latest_request_id(cfg, "captions", "clip_1") is None
+        assert Ledger.load(cfg).clips["clip_1"].state is state
+        assert not logs
+
+
+def test_refresh_never_reopens_a_clip_whose_entries_hold_no_picks(tmp_path):
+    """The other pick trigger: a finished lock and entries with no stored picks re-asked every surface."""
     cfg, logs = _refresh_fixture(tmp_path, clip_state=ClipState.queued,
-                                 meta_captions={"a/instagram": {"caption": "cap", "hashtags": ["#offlock"]},
-                                                "a/youtube": {"caption": "cap", "hashtags": ["#alpha"]}})
-    assert latest_request_id(cfg, "captions", "clip_1")
-    assert Ledger.load(cfg).clips["clip_1"].state is ClipState.captions_requested
-    assert logs
+                                 meta_captions={"a/instagram": {"caption": "cap", "hashtags": []},
+                                                "a/youtube": {"caption": "cap", "hashtags": []}})
+    assert latest_request_id(cfg, "captions", "clip_1") is None
+    assert not logs
 
 
-def test_refresh_reopens_captioned_clip_with_off_lock_meta_captions(tmp_path):
-    from fanops.agentstep import latest_request_id
-    cfg, logs = _refresh_fixture(tmp_path, clip_state=ClipState.captioned,
-                                 meta_captions={"a/instagram": {"caption": "cap", "hashtags": ["#offlock"]},
-                                                "a/youtube": {"caption": "cap", "hashtags": ["#alpha"]}})
-    assert latest_request_id(cfg, "captions", "clip_1")
-    assert Ledger.load(cfg).clips["clip_1"].state is ClipState.captions_requested
-    assert logs
+def test_refresh_asks_only_for_the_surface_with_no_entry_and_keeps_the_others(tmp_path):
+    """A surface added after captioning (an account activated) is asked for alone. The existing entry
+    is the sentence its posts were approved with, so the answer leaves it as it was; and a current
+    partial request is not re-issued on the next tick."""
+    from fanops.pipeline import _stage_refresh_caption_requests
+    cfg, logs = _refresh_fixture(tmp_path, clip_state=ClipState.queued,
+                                 meta_captions={"a/instagram": {"caption": "Approved sentence.",
+                                                                "hashtags": ["#alpha"]}})
+    payload = json.loads(request_path(cfg, "captions", "clip_1").read_text())
+    assert [s["surface"] for s in payload["surfaces"]] == ["a/youtube"] and logs
+    rid = latest_request_id(cfg, "captions", "clip_1")
+    again = []
+    with Ledger.transaction(cfg) as led:
+        _stage_refresh_caption_requests(led, cfg, Accounts.load(cfg), lambda *a, **k: again.append(a))
+    assert not again and latest_request_id(cfg, "captions", "clip_1") == rid
+    response_path(cfg, "captions", "clip_1").write_text(CaptionSet(request_id=rid, items=[
+        CaptionItem(surface="a/youtube", caption="A new surface sentence.", language="en", hashtags=["#alpha"]),
+    ]).model_dump_json())
+    with Ledger.transaction(cfg) as led:
+        ingest_captions(led, cfg, "clip_1")
+    mc = Ledger.load(cfg).clips["clip_1"].meta_captions
+    assert mc["a/instagram"]["caption"] == "Approved sentence."
+    assert mc["a/youtube"]["caption"] == "A new surface sentence."
 
 
 def test_refresh_skips_queued_clip_with_on_lock_meta_captions(tmp_path):

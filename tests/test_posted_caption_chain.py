@@ -290,6 +290,25 @@ def test_longer_aspect_tag_list_does_not_replace_seed_sentence(tmp_path):
         assert wrong not in surface.caption and wrong not in surface.approve_caption
 
 
+def test_a_tags_only_post_ships_its_entry_sentence_whatever_the_picks_and_lock(tmp_path):
+    """Dec 21 (finding A): a tags-only post took its surface entry's sentence only while the entry's
+    picks hit the source lock, so a lock re-measure could swap what ships after the operator approved
+    what Review showed. The picks never ship, so neither they nor the lock decide the sentence."""
+    from fanops.caption_compose import _posted_sentence
+    cfg = Config(root=tmp_path)
+    led, sid, clip_id = _lineage(cfg, clip_state=ClipState.queued)
+    led.clips[clip_id].meta_captions = {"a/instagram": {"caption": SENTENCE, "hashtags": ["#offlock"]}}
+    post = Post(id="p_tagsonly", parent_id=clip_id, account="a", account_id="1",
+                platform=Platform.instagram, caption="#offlock #quiet", hashtags=["#offlock", "#quiet"],
+                state=PostState.queued)
+    led.add_post(post)
+    for lock in (["#keep"], ["#offlock"], []):
+        _lock(cfg, sid, lock)
+        assert _posted_sentence(cfg, led, post)[0] == SENTENCE, lock
+    source_tag_locks_path(cfg).unlink()                          # no lock row for the source at all
+    assert _posted_sentence(cfg, led, post)[0] == SENTENCE
+
+
 def _ig_offlock(cfg, *, pid, state, public_url=None, hook=None, seed=False):
     """IG post whose stored hashtags still include an off-lock tag. Lock is `#keep` only."""
     led, sid, clip_id = _lineage(cfg)
