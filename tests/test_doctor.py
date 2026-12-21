@@ -1053,6 +1053,27 @@ def test_tag_counting_reads_a_store_from_before_the_last_success_stamp(tmp_path)
     assert "1 due" in row["hint"] and "1 queued post(s) held for their tags" in row["hint"]
 
 
+def test_tag_counting_is_not_a_stall_while_a_failed_name_waits_its_retry(tmp_path):
+    """NEGATIVE CONTROL. 21 Dec 2026: one needed name failed its count, and the measuring pass rightly waits
+    `_FAILED_WAIT` before trying it again (`_is_due`), so it had nothing to count. The doctor counted that name as
+    due and warned "Counting hasn't succeeded since 09:56Z" all day. A name waiting out its failure is not a stall:
+    it is named, with its next try."""
+    from datetime import datetime, timezone
+    from fanops.tag_activity import _FAILED_WAIT
+    from fanops.timeutil import iso_z, parse_iso
+    cfg = Config(root=tmp_path)
+    rec = {"measured_at": _at(hours=4), "videos": 1100.0, "views": 5000.0}
+    failed_at = _at(hours=1)
+    _counting(cfg, store={"tiktok": {"#a": rec, "#b": rec, "#c": {"failed": {"reason": "shape", "at": failed_at}}},
+                          "sources": {"tiktok": {"last_success_at": _at(hours=4)}}})
+    row = _counting_row(cfg)
+    assert row["severity"] == "info", row["hint"]
+    assert "hasn't succeeded" not in row["hint"]
+    assert "2 fresh, 0 due, 0 zero of the 3 names unsent posts need" in row["hint"]
+    assert f"1 whose last count failed, next try after {iso_z(parse_iso(failed_at) + _FAILED_WAIT)}" in row["hint"]
+    assert parse_iso(failed_at) + _FAILED_WAIT > datetime.now(timezone.utc)
+
+
 def test_tag_counting_stall_without_a_stop_warns_then_fails(tmp_path):
     """Counting judged on its outcome: due names and no successful count is a stall whatever stopped it (an
     unexpected error, a dead tick), with or without a stop record."""

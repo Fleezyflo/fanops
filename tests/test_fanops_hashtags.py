@@ -1268,6 +1268,26 @@ def test_read_active_cooldown_used_peer_is_healthy(tmp_path, monkeypatch):
     assert cool is not None and cool.get("reason") == "budget"
 
 
+def test_a_spent_day_budget_names_when_scraping_comes_back(tmp_path, monkeypatch):
+    """The doctor printed `scrape frozen (budget) until ?` on 21 Dec 2026: the budget view carried no `until`. The
+    budget is a UTC day's (`_day_used`), so it comes back at the next UTC midnight, and the view says so."""
+    from datetime import datetime, timezone
+    from fanops.hashtag_scrape_policy import _SCRAPE_DAY_BUDGET, _cooldown_path, _read_active_cooldown
+    from fanops.controlio import write_json_atomic
+    monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "dead,spent")
+    cfg = Config(root=tmp_path); _persona(cfg)
+    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
+    write_json_atomic(_cooldown_path(cfg), {
+        "accounts": {
+            "dead": {"until": "2026-07-01T18:00:00+00:00", "streak": 4,
+                     "reason": "LoginRequired", "day": "2026-07-01", "used": 3},
+            "spent": {"day": "2026-07-01", "used": _SCRAPE_DAY_BUDGET,
+                      "updated_at": "2026-07-01T03:49:33+00:00"},
+        }})
+    cool = _read_active_cooldown(cfg, t0)
+    assert cool["reason"] == "budget" and cool["until"] == "2026-07-02T00:00:00+00:00"
+
+
 def test_refresh_store_opens_when_used_is_high(tmp_path, monkeypatch):
     """HT3: day budget exhausted → remesure skips (cooldown/budget), does not open Safari."""
     import fanops.ig_web_scrape as iws

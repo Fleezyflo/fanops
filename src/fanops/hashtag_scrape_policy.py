@@ -89,7 +89,9 @@ def _block_view_for_rec(rec: dict, now: datetime) -> dict | None:
             return dict(rec)
     used = _day_used(rec, now)
     if used >= _SCRAPE_DAY_BUDGET:
-        view = {"reason": "budget", "day": _utc_day(now), "used": used}
+        reset = datetime.combine(now.astimezone(timezone.utc).date() + timedelta(days=1), datetime.min.time(),
+                                 tzinfo=timezone.utc)
+        view = {"reason": "budget", "day": _utc_day(now), "used": used, "until": reset.isoformat()}
         if isinstance(rec.get("streak"), (int, float)):
             view["streak"] = int(rec["streak"])
         return view
