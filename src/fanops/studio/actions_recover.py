@@ -1,6 +1,5 @@
 """Studio recovery mutations (no Flask): retry, resolve, bulk revert."""
 from __future__ import annotations
-from datetime import timedelta
 from typing import Optional
 
 from fanops.config import Config
@@ -8,7 +7,6 @@ from fanops.ledger import Ledger
 from fanops.models import ErrorKind, PostState, _REVIEW_REVERT_BLOCKED
 from fanops.audit import write_audit
 from fanops.log import get_logger
-from fanops.timeutil import iso_z
 from fanops.studio.actions_common import ActionResult, _now
 
 
@@ -26,9 +24,10 @@ def _refuse_retired(cfg: Config, led: Ledger, p) -> bool:
 
 def _rearm_to_queued(led: Ledger, pid: str) -> None:
     """Sole owner of the failed→queued re-arm write (MOL-817). Clears submission_id + error_reason and
-    routes state through Ledger.set_post_state. Callers stamp scheduled_time / media_urls on led.posts[pid]
-    first when their verb requires it; _refuse_retired stays outside so oversize shrink runs only after
-    an admitted (can_promote) re-arm — never on suppressed lineage (MOL-818 / Branch A)."""
+    routes state through Ledger.set_post_state. Callers stamp media_urls on led.posts[pid] first when their
+    verb requires it, and slot every re-armed row with `_slot_rearmed` in the same transaction;
+    _refuse_retired stays outside so oversize shrink runs only after an admitted (can_promote) re-arm —
+    never on suppressed lineage (MOL-818 / Branch A)."""
     led.posts[pid].submission_id = None
     led.set_post_state(pid, PostState.queued, error_reason=None, error_kind=None)
 
@@ -154,8 +153,8 @@ def bulk_send_to_review(cfg: Config, post_ids: list[str], *, reason: str) -> Act
                                           "post_ids": moved})
 
 
-def retry_rate_limited_failures(cfg: Config, *, reason: str = "studio_retry_rate_limit", stagger_min: int = 2) -> ActionResult:
-    """Pace 429 retries through the same one-per-integration daemon helper. stagger_min is ignored."""
+def retry_rate_limited_failures(cfg: Config, *, reason: str = "studio_retry_rate_limit") -> ActionResult:
+    """Pace 429 retries through the same one-per-integration daemon helper, which slots each by the cadence owner."""
     from fanops.post.publish_requeue import _requeue_rate_limited_for_daemon
     from fanops.studio.views_posted import classify_failure
     led = Ledger.load(cfg)
@@ -178,8 +177,9 @@ def retry_rate_limited_failures(cfg: Config, *, reason: str = "studio_retry_rate
                                           "post_ids": retried, "outcome": "retried_rate_limit"})
 
 
-def retry_oversize_failures(cfg: Config, *, reason: str = "studio_retry_oversize", stagger_min: int = 2) -> ActionResult:
-    """Re-shrink and re-queue failed oversize (413) posts for daemon publish."""
+def retry_oversize_failures(cfg: Config, *, reason: str = "studio_retry_oversize") -> ActionResult:
+    """Re-shrink and re-queue failed oversize (413) posts for daemon publish, each on the cadence owner's slot."""
+    from fanops.post.publish_requeue import _slot_rearmed
     from fanops.studio.views_posted import classify_failure
     ids = [pid for pid, p in Ledger.load(cfg).posts.items()
            if p.state in (PostState.failed, PostState.error) and classify_failure(p) == "oversize"]
@@ -189,7 +189,7 @@ def retry_oversize_failures(cfg: Config, *, reason: str = "studio_retry_oversize
     now = _now(None)
     try:
         with Ledger.transaction(cfg) as led:
-            for i, pid in enumerate(ids):
+            for pid in ids:
                 p = led.posts.get(pid)
                 if p is None or p.state not in (PostState.failed, PostState.error):
                     continue
@@ -197,9 +197,9 @@ def retry_oversize_failures(cfg: Config, *, reason: str = "studio_retry_oversize
                     skipped_retired.append(pid); continue
                 if not _shrink_oversize_for_retry(cfg, led, p):
                     skipped.append(pid); continue
-                p.scheduled_time = iso_z(now + timedelta(minutes=stagger_min * i))
                 _rearm_to_queued(led, pid)
                 retried.append(pid)
+            _slot_rearmed(cfg, led, retried, now=now)
     except Exception as exc:
         get_logger(cfg)("recover", "-", "retry_oversize_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"retry_oversize failed: {str(exc)[:160]}")
@@ -207,11 +207,12 @@ def retry_oversize_failures(cfg: Config, *, reason: str = "studio_retry_oversize
         write_audit(cfg, "recover_posts", retried, reason=reason, recover_action="retry", retried=len(retried))
     return ActionResult(ok=True, detail={"retried": len(retried), "skipped": len(skipped),
                                           "skipped_retired": len(skipped_retired), "post_ids": retried,
-                                          "outcome": "retried_oversize", "stagger_min": stagger_min})
+                                          "outcome": "retried_oversize"})
 
 
-def retry_transient_failures(cfg: Config, *, reason: str = "studio_retry_transient", stagger_min: int = 2) -> ActionResult:
-    """Queue all failed posts stamped ErrorKind.transient for daemon retry."""
+def retry_transient_failures(cfg: Config, *, reason: str = "studio_retry_transient") -> ActionResult:
+    """Queue all failed posts stamped ErrorKind.transient for daemon retry, each on the cadence owner's slot."""
+    from fanops.post.publish_requeue import _slot_rearmed
     from fanops.studio.views_common import is_transient_failure
     ids = [pid for pid, p in Ledger.load(cfg).posts.items()
            if p.state in (PostState.failed, PostState.error) and is_transient_failure(p)]
@@ -221,7 +222,7 @@ def retry_transient_failures(cfg: Config, *, reason: str = "studio_retry_transie
     now = _now(None)
     try:
         with Ledger.transaction(cfg) as led:
-            for i, pid in enumerate(ids):
+            for pid in ids:
                 p = led.posts.get(pid)
                 if p is None or p.state not in (PostState.failed, PostState.error):
                     continue
@@ -229,22 +230,22 @@ def retry_transient_failures(cfg: Config, *, reason: str = "studio_retry_transie
                     continue
                 if _refuse_retired(cfg, led, p):
                     skipped_retired.append(pid); continue
-                p.scheduled_time = iso_z(now + timedelta(minutes=stagger_min * i))
                 _rearm_to_queued(led, pid)
                 retried.append(pid)
+            _slot_rearmed(cfg, led, retried, now=now)
     except Exception as exc:
         get_logger(cfg)("recover", "-", "retry_transient_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"retry_transient failed: {str(exc)[:160]}")
     if retried:
         write_audit(cfg, "recover_posts", retried, reason=reason, recover_action="retry", retried=len(retried))
     return ActionResult(ok=True, detail={"retried": len(retried), "skipped_retired": len(skipped_retired),
-                                          "post_ids": retried, "outcome": "retried_transient",
-                                          "stagger_min": stagger_min})
+                                          "post_ids": retried, "outcome": "retried_transient"})
 
 
 def recover_posts(cfg: Config, post_ids: list[str], *, action: str, reason: str = "") -> ActionResult:
     """S1 recovery cockpit: retry (failed→queued, retryable buckets only), review (→awaiting_approval),
     or discard (failed→rejected). Atomic per batch; unknown ids reported; oversize retried after auto-shrink."""
+    from fanops.post.publish_requeue import _slot_rearmed
     from fanops.studio.views_posted import classify_failure, _RETRYABLE_FAILURES
     ids = list(dict.fromkeys(str(i) for i in (post_ids or []) if i))
     if not ids:
@@ -272,8 +273,6 @@ def recover_posts(cfg: Config, post_ids: list[str], *, action: str, reason: str 
                             skipped.append(pid); continue
                     if classify_failure(p) == "bad_payload":
                         _reset_media_for_retry(led, p)
-                    if not (p.scheduled_time or "").strip():   # timeless-queued: a recovered post with no schedule (cleared/corrupt) parks FOREVER in _due_or_fail (silent). Land a time so the daemon publishes it, never never.
-                        p.scheduled_time = iso_z(_now(None) + timedelta(minutes=cfg.publish_lead_minutes))
                     _rearm_to_queued(led, pid)
                     retried.append(pid)
                 elif action == "discard":
@@ -281,6 +280,7 @@ def recover_posts(cfg: Config, post_ids: list[str], *, action: str, reason: str 
                     discarded.append(pid)
                 else:
                     return ActionResult(ok=False, error=f"unknown recover action: {action}")
+            _slot_rearmed(cfg, led, retried, now=_now(None))
     except Exception as exc:
         get_logger(cfg)("recover", "-", "recover_posts_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"recover_posts failed: {str(exc)[:160]}")

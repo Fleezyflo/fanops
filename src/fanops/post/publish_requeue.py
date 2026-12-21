@@ -1,16 +1,29 @@
-"""Daemon prep: re-queue failed transient and rate-limited posts before publish_due."""
+"""Daemon prep: re-queue failed transient and rate-limited posts before publish_due. A re-armed row takes its slot
+from the cadence owner (`_slot_rearmed`) in the re-arm's own transaction, so it keeps the account's gap and daily cap
+and is never due on the tick that re-armed it."""
 from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import ErrorKind, Post, PostState, is_real_submission_id
-from fanops.timeutil import iso_z, schedule_utc
+from fanops.timeutil import schedule_utc
 from fanops.log import get_logger
 
 _DAEMON_TRANSIENT_MAX = 3    # MOL-125: daemon re-queue cycles for failed-but-transient (no submission_id)
 # A `failed` rate_limit row is a 429 whose create was refused. The daemon waits an hour from the claim that
 # took it before re-queueing, so the pass that took it never sends it again.
 _RATE_LIMIT_COOL_OFF = timedelta(hours=1)
+
+
+def _slot_rearmed(cfg: Config, led: Ledger, pids: list[str], *, now: datetime) -> dict[str, str]:
+    """Write each re-armed row's slot from the cadence owner, in the caller's transaction: `suggest_times_for_batch`
+    holds the gap and the daily cap against the account's claims and its other queued slots. A re-arm that wrote its
+    own time (now, the old time, now plus a stagger) sent outside both: the 21 Dec 2026 burst by a side door."""
+    from fanops.studio.views_common import suggest_times_for_batch
+    sched = suggest_times_for_batch(cfg, [led.posts[pid] for pid in pids], now=now, led=led)
+    for pid, stamp in sched.items():
+        led.posts[pid].scheduled_time = stamp
+    return sched
 
 
 def _requeue_transient_failed_for_daemon(cfg: Config) -> int:
@@ -21,7 +34,6 @@ def _requeue_transient_failed_for_daemon(cfg: Config) -> int:
     idempotency_key_reused) bumped Post.send_generation, so its re-send is a new create under a new key that
     reaches the platform again: a row with _DAEMON_TRANSIENT_MAX burnt keys stays `failed` for the operator."""
     from fanops.studio.views_common import is_transient_failure
-    requeued = 0
     led = Ledger.load(cfg)
     candidates = [p for p in led.posts_in_state(PostState.failed)
                   if not is_real_submission_id(p.submission_id)
@@ -30,6 +42,7 @@ def _requeue_transient_failed_for_daemon(cfg: Config) -> int:
     if not candidates:
         return 0
     now = datetime.now(timezone.utc)
+    rearmed: list[str] = []
     try:
         with Ledger.transaction(cfg) as lg:
             for p in candidates:
@@ -43,14 +56,16 @@ def _requeue_transient_failed_for_daemon(cfg: Config) -> int:
                 if cur.send_generation >= _DAEMON_TRANSIENT_MAX:
                     continue
                 cur.submission_id = None
-                if not (cur.scheduled_time or "").strip():
-                    cur.scheduled_time = iso_z(now)
                 lg.set_post_state(cur.id, PostState.queued, error_kind=None, error_reason=None)
-                requeued += 1
+                rearmed.append(cur.id)
+            sched = _slot_rearmed(cfg, lg, rearmed, now=now)
     except Exception as exc:                             # a re-queue txn hiccup must not sink the publish pass (fail-open)
-        get_logger(cfg)("publish", "-", "requeue_transient_failed", err=str(exc)[:120], requeued=requeued)
-        return requeued
-    return requeued
+        get_logger(cfg)("publish", "-", "requeue_transient_failed", err=str(exc)[:120], requeued=len(rearmed))
+        return len(rearmed)
+    log = get_logger(cfg)
+    for pid, stamp in sched.items():
+        log("publish", pid, "requeued", kind="transient", scheduled_time=stamp)
+    return len(rearmed)
 
 
 def _cooling_off(p: Post, now: datetime, cool_off: timedelta | None) -> bool:
@@ -63,9 +78,8 @@ def _cooling_off(p: Post, now: datetime, cool_off: timedelta | None) -> bool:
 
 
 def _requeue_rate_limited_for_daemon(cfg: Config, *, cool_off: timedelta | None = None) -> int:
-    """Re-queue failed 429 rows (no real id), at most one per account_id per pass.
+    """Re-queue failed 429 rows (no real id), at most one per account_id per pass, each on the cadence owner's slot.
     The daemon prep passes `_RATE_LIMIT_COOL_OFF`; the operator's Studio retry passes none and re-queues at once."""
-    requeued = 0
     now = datetime.now(timezone.utc)
     led = Ledger.load(cfg)
     by_acct: dict[str, Post] = {}
@@ -86,6 +100,7 @@ def _requeue_rate_limited_for_daemon(cfg: Config, *, cool_off: timedelta | None 
             by_acct[aid] = p
     if not by_acct:
         return 0
+    rearmed: list[str] = []
     try:
         with Ledger.transaction(cfg) as lg:
             for p in by_acct.values():
@@ -104,14 +119,17 @@ def _requeue_rate_limited_for_daemon(cfg: Config, *, cool_off: timedelta | None 
                 if n > _DAEMON_TRANSIENT_MAX:
                     continue
                 cur.submission_id = None
-                cur.scheduled_time = iso_z(now)
                 lg.set_post_state(cur.id, PostState.queued, error_kind=None, error_reason=None,
                                   daemon_transient_retry=n)
-                requeued += 1
+                rearmed.append(cur.id)
+            sched = _slot_rearmed(cfg, lg, rearmed, now=now)
     except Exception as exc:
-        get_logger(cfg)("publish", "-", "requeue_rate_limited_failed", err=str(exc)[:120], requeued=requeued)
-        return requeued
-    return requeued
+        get_logger(cfg)("publish", "-", "requeue_rate_limited_failed", err=str(exc)[:120], requeued=len(rearmed))
+        return len(rearmed)
+    log = get_logger(cfg)
+    for pid, stamp in sched.items():
+        log("publish", pid, "requeued", kind="rate_limit", scheduled_time=stamp)
+    return len(rearmed)
 
 
 def _requeue_failed_posts(cfg: Config) -> None:
