@@ -465,14 +465,15 @@ def test_queued_destination_ok_when_active_or_empty(tmp_path):
 
 def test_source_files_check_names_each_missing_file_and_what_waits_on_it(tmp_path):
     """A source whose working copy is gone renders nothing and its hookless clips never re-render, and no
-    surface said so (Dec 21: 7 live sources had no file). WARN names each one by the file that was dropped,
-    else by its length and size, with what waits on it. A retired source and a file on disk are not named."""
+    surface said so (Dec 21: 7 live sources had no file). WARN names each one by its length and size (ingest
+    keeps no file name), with what waits on it. A retired source and a file on disk are not named."""
     from fanops.ledger import Ledger
     from fanops.models import Source, Moment, Clip, ClipState, MomentState, SourceState
     cfg = Config(root=tmp_path)
     here = tmp_path / "here.mp4"; here.write_bytes(b"V")
     led = Ledger.load(cfg)
-    led.add_source(Source(id="s_gone", source_path=str(tmp_path / "gone.mp4"), meta={"inbox_name": "show.mp4"}))
+    led.add_source(Source(id="s_gone", source_path=str(tmp_path / "gone.mp4"), duration=600.0,
+                          meta={"bytes": 2_500_000_000}))
     led.add_source(Source(id="s_old", source_path=str(tmp_path / "old.mp4"), duration=1500.0,
                           meta={"bytes": 323188161}))
     led.add_source(Source(id="s_here", source_path=str(here)))
@@ -484,7 +485,7 @@ def test_source_files_check_names_each_missing_file_and_what_waits_on_it(tmp_pat
     led.save()
     c = doctor._source_files_check(cfg)
     assert c["label"] == "every source file is on disk" and c["severity"] == "warn" and c["ok"] is True
-    assert c["hint"] == ("s_gone (show.mp4): 2 moments to render, 1 clip to re-render with its hook; "
+    assert c["hint"] == ("s_gone (10 min, 2.50 GB): 2 moments to render, 1 clip to re-render with its hook; "
                          "s_old (25 min, 0.32 GB): nothing waits on it now"
                          " — drop each original file into the inbox again to put it back")
 

@@ -418,7 +418,6 @@ def test_a_redrop_puts_a_missing_source_file_back(tmp_path, mocker):
     with Ledger.transaction(cfg) as led:
         ingest_drops(led, cfg)
     src = next(iter(Ledger.load(cfg).sources.values()))
-    assert src.meta["inbox_name"] == "show.MP4"
     Path(src.source_path).unlink()
     _put(cfg.inbox / "copy of show.mp4", b"SAME")
     with Ledger.transaction(cfg) as led:

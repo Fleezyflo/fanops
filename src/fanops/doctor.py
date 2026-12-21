@@ -337,7 +337,7 @@ def _source_files_check(cfg: Config) -> dict:
 
     A source whose file is gone renders nothing: its decided moments wait (`render_skipped source_missing`)
     and its clips that lack their hook are never re-rendered, so the posts `hook_unburned` holds stay held.
-    WARN, one part per missing source, naming the dropped file (or its length and size) and what waits on it.
+    WARN, one part per missing source, by its length and size (ingest keeps no file name), and what waits on it.
     Dropping the same file into the inbox again puts it back (`ingest.stage_inbox_candidates`). Retired
     sources are not counted. Does not write the ledger. Ledger read uses the observability decide posture."""
     label = "every source file is on disk"
@@ -366,7 +366,7 @@ def _source_files_check(cfg: Config) -> dict:
         return _check(label, True, "")
     parts: list[str] = []
     for sid, s in sorted(gone.items()):
-        name = s.meta.get("inbox_name") or f"{round((s.duration or 0) / 60)} min, {int(s.meta.get('bytes') or 0) / 1e9:.2f} GB"
+        name = f"{round((s.duration or 0) / 60)} min, {int(s.meta.get('bytes') or 0) / 1e9:.2f} GB"
         blocked = [f"{n} {noun}{'s' if n != 1 else ''} {why}" for n, noun, why in (
             (waiting[sid], "moment", "to render"), (hookless[sid], "clip", "to re-render with its hook")) if n]
         parts.append(f"{sid} ({name}): {', '.join(blocked) or 'nothing waits on it now'}")

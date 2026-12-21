@@ -167,7 +167,7 @@ def _mint_candidate(led: Ledger, cfg: Config, c: StagedCandidate, *, now_iso: st
                           source_origin=c.origin, origin_kind=c.origin_kind, sha256=c.digest,
                           width=c.width, height=c.height, duration=c.duration, created_at=now_iso,
                           degraded_reason=c.degraded_reason, batch_id=eff_batch,
-                          meta={"bytes": c.bytes, "inbox_name": c.inbox_path.name}))
+                          meta={"bytes": c.bytes}))
     return True
 
 
@@ -234,10 +234,12 @@ def stage_inbox_candidates(cfg: Config, *, origin: str = "drop",
         sid = make_id("src", digest)
         snap = Ledger.load(cfg)
         if snap.already_seen(sha256=digest):
-            # The same bytes as a known source. When that source's working copy is gone from sources/, this drop
+            # The same bytes as a known source. When a live source's working copy is gone from sources/, this drop
             # IS the file every render reads: put it back at the path the ledger names before archiving the drop.
+            # A retired source renders nothing, so its re-drop stays the retired-dedup dead end.
             prior = next(s for s in snap.sources.values() if s.sha256 == digest)
-            if prior.source_path and not Path(prior.source_path).is_file():
+            if (prior.state is not SourceState.retired and prior.source_path
+                    and not Path(prior.source_path).is_file()):
                 if not _copy_in(cfg, f, Path(prior.source_path)):
                     counts.skipped += 1; continue
                 get_logger(cfg)("ingest", prior.id, "source_restored", path=prior.source_path)
