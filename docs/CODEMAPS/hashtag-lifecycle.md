@@ -124,8 +124,8 @@ raises). Manual: `fanops hashtags activity` (`cmd_hashtags_activity`, every due 
     hashtag's top media. The play fields stay in the record as history.
   - youtube: `search.list` `pageInfo.totalResults` (short videos, published in
     the last 7 days, `q=#tag`); key in the `x-goog-api-key` header only.
-  - tiktok: net new videos per day between two observations of the anonymous
-    challenge-detail `statsV2.videoCount` (undocumented endpoint).
+  - tiktok: the tag's views, `statsV2.viewCount`, from one anonymous challenge-detail
+    call with the tag's name (undocumented endpoint).
 - Any platform-wide failure writes nothing, logs `unmeasured` with a typed
   reason, and holds that platform 12 h. No local quota meter.
 

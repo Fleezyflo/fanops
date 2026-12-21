@@ -145,63 +145,40 @@ def test_tiktok_unknown_tag_is_a_measured_absence(tmp_path):
         Activity(0.0, None, iso_z(T0))
 
 
-def test_absent_reading_is_never_a_baseline(tmp_path):
-    """NEGATIVE CONTROL. A 10205 answer is a stated absence, never a baseline. Rotated into `prev` as 0 videos,
-    a transient or false 10205 made the next real reading report the tag's whole lifetime count (16072948) as
-    recent activity — the top of any ranking."""
-    cfg = Config(root=tmp_path)
-    _sidecar(cfg, {"src_1": _catalog(["#hiphop"])})
-    t8, t16 = T0 + timedelta(days=8), T0 + timedelta(days=16)
-    measure_activity_if_due(cfg, session=_Session(tiktok=lambda n: _TT_ABSENT), now=T0)
-    measure_activity_if_due(cfg, session=_Session(tiktok=lambda n: _tt_ok(videos="16072948")), now=t8)
-    assert recent_activity("tiktok", "#hiphop", store=load_activity(cfg), measurements={}, now=t8) == \
-        Activity(None, "no_baseline", iso_z(t8))
-    measure_activity_if_due(cfg, session=_Session(tiktok=lambda n: _tt_ok(videos="16073000")), now=t16)
-    assert recent_activity("tiktok", "#hiphop", store=load_activity(cfg), measurements={}, now=t16) == \
-        Activity(6.5, None, iso_z(t16))                                   # 52 new videos in 8 days
-
-
-def test_tiktok_activity_is_net_new_videos_per_day_between_two_observations():
+def test_tiktok_activity_is_the_tags_views_from_one_reading():
+    """The tag's views TikTok answers to one call are the value while the reading is under 7 days old."""
     def at(d):
         return iso_z(T0 - timedelta(days=d))
     store = {"tiktok": {
-        "#one": {"measured_at": at(1), "videos": 100.0, "views": 1.0},
-        "#grew": {"measured_at": at(1), "videos": 170.0, "views": 9.0,
-                  "prev": {"measured_at": at(8), "videos": 100.0, "views": 1.0}},
-        "#wide": {"measured_at": at(1), "videos": 130.0, "views": 9.0,
-                  "prev": {"measured_at": at(16), "videos": 100.0, "views": 1.0}},
-        "#shrank": {"measured_at": at(1), "videos": 90.0, "views": 9.0,
-                    "prev": {"measured_at": at(8), "videos": 100.0, "views": 1.0}},
-        "#old": {"measured_at": at(8), "videos": 130.0, "views": 9.0,
-                 "prev": {"measured_at": at(15), "videos": 100.0, "views": 1.0}}}}
+        "#one": {"measured_at": at(1), "videos": 100.0, "views": 9000.0},
+        "#empty": {"measured_at": at(1), "videos": 0.0, "views": 0.0},
+        "#shapeless": {"measured_at": at(1), "videos": 100.0},
+        "#old": {"measured_at": at(8), "videos": 130.0, "views": 9.0}}}
     def read(t):
         return recent_activity("tiktok", t, store=store, measurements={}, now=T0)
-    assert read("#one").reason == "no_baseline"
-    assert read("#grew") == Activity(10.0, None, at(1))                  # 70 new videos in 7 days
-    assert read("#wide").reason == "no_baseline"                         # pair more than 14 days apart
-    assert read("#shrank") == Activity(0.0, None, at(1))                 # no net growth is TikTok's own count
+    assert read("#one") == Activity(9000.0, None, at(1))
+    assert read("#empty") == Activity(0.0, None, at(1))                  # TikTok's own zero
+    assert read("#shapeless").reason == "shape"
     assert read("#old").reason == "stale"
 
 
-def test_tiktok_remeasure_inside_a_day_keeps_the_baseline(tmp_path):
-    """`_record` re-checks with `_is_due`: a reading with no baseline is taken again at a day, one with a
-    baseline at 7 days."""
+def test_a_tiktok_reading_is_taken_again_only_from_day_six(tmp_path):
+    """`_record` re-checks with `_is_due`: one reading stands until its recount from day 6."""
     cfg = Config(root=tmp_path)
     assert ta._record(cfg, "tiktok", "#t", {"videos": 100.0, "views": 1.0}, T0) is True
-    assert ta._record(cfg, "tiktok", "#t", {"videos": 101.0, "views": 2.0}, T0 + timedelta(hours=1)) is False
+    for later in (timedelta(hours=1), timedelta(days=1), timedelta(days=6) - timedelta(minutes=1)):
+        assert ta._record(cfg, "tiktok", "#t", {"videos": 101.0, "views": 2.0}, T0 + later) is False
     assert load_activity(cfg)["tiktok"]["#t"] == {"measured_at": iso_z(T0), "videos": 100.0, "views": 1.0}
-    day1 = T0 + timedelta(days=1)
-    assert ta._record(cfg, "tiktok", "#t", {"videos": 140.0, "views": 9.0}, day1) is True
-    rec = load_activity(cfg)["tiktok"]["#t"]
-    assert rec["prev"] == {"measured_at": iso_z(T0), "videos": 100.0, "views": 1.0}
-    assert recent_activity("tiktok", "#t", store=load_activity(cfg), measurements={}, now=day1).value == 40.0
-    assert ta._record(cfg, "tiktok", "#t", {"videos": 150.0, "views": 9.0}, day1 + timedelta(days=2)) is False
+    assert ta._record(cfg, "tiktok", "#t", {"videos": 140.0, "views": 9.0}, T0 + timedelta(days=6)) is True
+    assert load_activity(cfg)["tiktok"]["#t"] == {"measured_at": iso_z(T0 + timedelta(days=6)), "videos": 140.0,
+                                                  "views": 9.0}
 
 
-def test_a_first_tiktok_reading_is_read_again_a_day_later_and_its_post_ships(tmp_path):
-    """NEGATIVE CONTROL. A TikTok tag's first reading has no baseline, and nothing read it again until it was 7
-    days old: every post of a new video, and every TikTok post once the daemon resumed, held at least a week. A
-    reading with no usable baseline is due again at a day old, and the pair reads as new videos per day."""
+def test_one_tiktok_reading_ships_the_post(tmp_path):
+    """NEGATIVE CONTROL. A tag's first reading had no value until a second count a day later read the change in
+    TikTok's lifetime video count, which TikTok leaves frozen for small tags: every post of a new video held a
+    day, and posts on small tags held for "no new videos" while their tag pages showed new videos. One call
+    answers the tag's views, and the post ships on that reading."""
     from fanops.caption_compose import send_hold
     from fanops.ledger import Ledger
     from fanops.models import Clip, Moment, Platform, Post, Source
@@ -209,13 +186,11 @@ def test_a_first_tiktok_reading_is_read_again_a_day_later_and_its_post_ships(tmp
     cfg = Config(root=tmp_path)
     tags = ["#one", "#two", "#three"]
     _sidecar(cfg, {"src_1": _catalog(tags)})
-    for t in tags:
-        assert ta._record(cfg, "tiktok", t, {"videos": 1000.0, "views": 1.0}, T0 - timedelta(hours=25)) is True
-    sess = _Session(tiktok=lambda n: _tt_ok(videos="1050"))
+    sess = _Session(tiktok=lambda n: _tt_ok(videos="2526", views="38374278"))
     assert measure_activity_if_due(cfg, session=sess, now=T0)["tiktok"] == {"measured": 3, "due": 3, "stopped": None}
     store = load_activity(cfg)
-    for t in tags:                                                      # 50 new videos in 25 hours
-        assert recent_activity("tiktok", t, store=store, measurements={}, now=T0).value == pytest.approx(48.0)
+    for t in tags:
+        assert recent_activity("tiktok", t, store=store, measurements={}, now=T0).value == 38374278.0
     led = Ledger.load(cfg)
     led.add_source(Source(id="src_1", source_path="/s.mp4"))
     led.add_moment(Moment(id="m_1", parent_id="src_1", start=0, end=7, reason="r"))
@@ -226,17 +201,15 @@ def test_a_first_tiktok_reading_is_read_again_a_day_later_and_its_post_ships(tmp
 
 
 _NOT_DUE = {                                                             # (age of the reading, the reading)
-    "no_baseline_23h": (timedelta(hours=23), {"videos": 100.0, "views": 1.0}),
-    "baseline_2d": (timedelta(days=2), {"videos": 120.0, "views": 9.0,
-                                        "prev": {"measured_at": iso_z(T0 - timedelta(days=3)), "videos": 100.0}}),
+    "read_1h": (timedelta(hours=1), {"videos": 100.0, "views": 1.0}),
+    "read_2d": (timedelta(days=2), {"videos": 120.0, "views": 9.0}),
     "absent_2d": (timedelta(days=2), {"videos": 0.0, "views": 0.0, "absent": True}),
 }
 
 
 @pytest.mark.parametrize("age,rec", list(_NOT_DUE.values()), ids=list(_NOT_DUE))
 def test_a_tiktok_reading_that_is_not_due_is_not_read(tmp_path, age, rec):
-    """A reading with no usable baseline waits a day. One with a baseline, or a stated absence, keeps the 7-day
-    cadence: at most one extra read per new tag, never a daily re-read."""
+    """A reading, or a stated absence, keeps the 7-day cadence: never a re-read before day 6."""
     cfg = Config(root=tmp_path)
     _sidecar(cfg, {"src_1": _catalog(["#t"])})
     ta.activity_path(cfg).write_text(json.dumps({"tiktok": {"#t": {"measured_at": iso_z(T0 - age), **rec}}}))
@@ -406,15 +379,14 @@ def test_a_failed_count_reads_count_failed_once_no_fresh_reading_is_left():
     store = {"tiktok": {
         "#never": {"failed": failed},
         "#expired": {"measured_at": at(8), "videos": 100.0, "views": 1.0, "failed": failed},
-        "#fresh": {"measured_at": at(2), "videos": 120.0, "views": 9.0, "failed": failed,
-                   "prev": {"measured_at": at(3), "videos": 100.0}},
+        "#fresh": {"measured_at": at(2), "videos": 120.0, "views": 9.0, "failed": failed},
         "#old": {"measured_at": at(8), "videos": 100.0, "views": 1.0}}}
 
     def read(t):
         return recent_activity("tiktok", t, store=store, measurements={}, now=T0)
     assert read("#never") == Activity(None, "count_failed", None)
     assert read("#expired") == Activity(None, "count_failed", at(8))
-    assert read("#fresh") == Activity(20.0, None, at(2))                  # a fresh reading still counts
+    assert read("#fresh") == Activity(9.0, None, at(2))                  # a fresh reading still counts
     assert read("#old").reason == "stale"
 
 
@@ -451,7 +423,7 @@ def test_the_streak_grows_only_on_a_retry_after_the_hold(tmp_path):
 
 
 def test_tags_refused_again_after_their_wait_escalate_the_stop(tmp_path):
-    """NEGATIVE CONTROL. When every due tag failed on its own, each waits `_BOOTSTRAP_GAP`, so the next try lands a day
+    """NEGATIVE CONTROL. When every due tag failed on its own, each waits `_FAILED_WAIT`, so the next try lands a day
     after the failure, outside a retry window of one `_HOLD`: the streak never reached 2 and the strip alert never
     fired. The window takes that wait in."""
     cfg = Config(root=tmp_path)
@@ -468,9 +440,9 @@ def test_tags_refused_again_after_their_wait_escalate_the_stop(tmp_path):
 
 
 def test_a_failure_after_the_retry_window_starts_a_new_streak(tmp_path):
-    """A stop no success cleared that fails again later than one more `_HOLD` plus `_BOOTSTRAP_GAP` after it ran out is
+    """A stop no success cleared that fails again later than one more `_HOLD` plus `_FAILED_WAIT` after it ran out is
     a new stop: one blip weeks later is not a platform failing for weeks. A minute inside that window, it is the retry."""
-    edge = T0 + ta._HOLD + ta._HOLD + ta._BOOTSTRAP_GAP                      # until + _HOLD + _BOOTSTRAP_GAP
+    edge = T0 + ta._HOLD + ta._HOLD + ta._FAILED_WAIT                      # until + _HOLD + _FAILED_WAIT
     for at, since, streak in ((edge - timedelta(minutes=1), T0, 2), (edge + timedelta(minutes=1), None, 1)):
         cfg = Config(root=tmp_path / str(streak))
         ta._hold(cfg, "tiktok", "blocked", T0)
@@ -587,7 +559,7 @@ def test_a_tiktok_block_shows_on_every_surface_and_one_success_clears_them(tmp_p
                        "since": iso_z(now - timedelta(hours=25))}]
     assert measure_activity_if_due(cfg, session=_Session(), now=now - timedelta(minutes=30))["tiktok"]["measured"] == 3
     chip, row, alerts = surfaces()
-    assert chip == "tags_incomplete: 0/3 (active on tiktok; 3 name this clip; waiting for a second count)"
+    assert chip is None                                                  # one count each: the post ships
     assert row["severity"] == "info" and alerts == []
 
 

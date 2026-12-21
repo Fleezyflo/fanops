@@ -458,10 +458,7 @@ def _tag_counting_checks(cfg: Config, now: datetime) -> list[dict]:
         elif stalled_warn:
             parts.append(f"Counting hasn't succeeded since {iso_z(last_ok) if last_ok else 'it began'}; "
                          f"see the tag_activity lines in run.log.")
-        parts.append(f"{n['fresh']} fresh, {n['waiting']} waiting, {n['due']} due, {n['zero']} zero of the "
-                     f"{len(needed)} names unsent posts need")
-        if n["second_count_at"] is not None:
-            parts.append(f"first second count due {iso_z(n['second_count_at'])}")
+        parts.append(f"{n['fresh']} fresh, {n['due']} due, {n['zero']} zero of the {len(needed)} names unsent posts need")
         if n["expires_at"] is not None:
             parts.append(f"oldest needed count expires {iso_z(n['expires_at'])}")
         if held:
