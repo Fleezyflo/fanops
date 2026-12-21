@@ -213,14 +213,16 @@ def _daemon_liveness_check(cfg: Config, *, status_reader=None) -> dict:
         with fail_open("doctor.daemon heartbeat age read degrade:", log=logging.getLogger("fanops.doctor").debug):
             pass
     # (b) past-due backlog — fail-open ledger read; parity filters match publish_due (can_promote + active
-    # account + `send_hold`: a held post waits on purpose, it is not a stuck drain)
+    # account + `send_hold`: a held post waits on purpose, it is not a stuck drain + a channel with no
+    # provider: publish_due skips it with `no_provider`, so the pump can never drain it)
     now = datetime.now(timezone.utc)
     backlog_n = 0; oldest_h = 0.0; backlog_unknown = False
-    parked = 0; lineage = 0; held = 0; total_queued = 0
+    parked = 0; lineage = 0; held = 0; unprovided = 0; total_queued = 0
     try:
         from fanops.caption_compose import send_hold
         from fanops.ledger import Ledger
         from fanops.models import PostState
+        from fanops.post.run import _post_provider
         from fanops.tag_line import load_reads
         from fanops.timeutil import is_due_or_past, parse_iso
         led = Ledger.load(cfg)
@@ -247,6 +249,9 @@ def _daemon_liveness_check(cfg: Config, *, status_reader=None) -> dict:
                 reads = load_reads(cfg)
             if send_hold(cfg, led, p, reads=reads, now=now) is not None:
                 held += 1
+                continue
+            if _post_provider(cfg, accounts, p) is None:
+                unprovided += 1
                 continue
             backlog_n += 1; oldest_h = max(oldest_h, due_age / 3600.0)
     except Exception as e:
@@ -283,7 +288,8 @@ def _daemon_liveness_check(cfg: Config, *, status_reader=None) -> dict:
                          f"pump looks dead/stopped; approved posts won't send. Restart it (`fanops daemon status`)")
     if backlog_n:
         parts.append(f"{backlog_n} drainable past-due (up to {oldest_h:.1f}h); {parked} parked on non-active "
-                     f"accounts; {lineage} retired lineage; {held} held; {total_queued} total queued")
+                     f"accounts; {lineage} retired lineage; {held} held; {unprovided} on channels with no "
+                     f"provider; {total_queued} total queued")
     if backlog_unknown:
         parts.append("could not read the ledger to assess past-due backlog (fail-closed)")
     return _check(lbl, False, "; ".join(parts))
