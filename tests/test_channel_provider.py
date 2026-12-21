@@ -118,6 +118,28 @@ def test_publish_due_skips_live_channel_with_no_provider(tmp_path, monkeypatch):
     assert Ledger.load(cfg).posts["p1"].state is PostState.queued
 
 
+def test_a_channel_with_no_provider_logs_one_line_per_pass_not_one_per_post(tmp_path, monkeypatch):
+    """NEGATIVE CONTROL. `no_provider` was logged once per due post per pass: perca.late's 77 queued Instagram
+    posts wrote 11,200 lines a day to run.log (Dec 21). One line per channel per pass, with the count, as
+    `skip_account_not_active` does; every post still carries its own queued-skip reason."""
+    monkeypatch.setenv("FANOPS_LIVE", "1")
+    cfg = Config(root=tmp_path)
+    _accounts(tmp_path, [{"handle": "@ig", "account_id": "ig_1", "platforms": ["instagram"], "status": "active"}])
+    with Ledger.transaction(cfg) as led:
+        _queued(led, "p1", "ig", Platform.instagram)
+        for pid in ("p2", "p3"):
+            led.add_post(Post(id=pid, parent_id="c", account="ig", account_id="x", platform=Platform.instagram,
+                              caption="c", state=PostState.queued, media_urls=["https://x/v.mp4"],
+                              scheduled_time="2000-01-01T00:00:00Z", public_url="dryrun://c"))
+    assert publish_due(cfg)["no_provider"] == 3
+    recs = [json.loads(line) for line in cfg.log_path.read_text().splitlines() if '"no_provider"' in line]
+    assert [(r["unit_id"], r["account"], r["platform"], r["n"]) for r in recs] == [("ig", "ig", "instagram", "3")]
+    for pid in ("p1", "p2", "p3"):
+        post = Ledger.load(cfg).posts[pid]
+        assert post.state is PostState.queued
+        assert post.error_reason == "publish skipped: live, but this channel has no provider"
+
+
 def test_publish_due_dryrun_posts_nothing_even_with_explicit_provider(tmp_path, monkeypatch):
     monkeypatch.setenv("FANOPS_LIVE", "0")
     monkeypatch.setenv("ZERNIO_API_KEY", "sk")
