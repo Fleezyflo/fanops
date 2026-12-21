@@ -11,8 +11,8 @@ from typing import Optional
 
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import ClipState
-from fanops.timeutil import parse_iso
+from fanops.models import ClipState, PostState
+from fanops.timeutil import parse_iso, schedule_utc
 
 _log = logging.getLogger("fanops.studio.views_common")
 
@@ -136,9 +136,35 @@ def _cadence_for(cfg: Config) -> "tuple[int, int]":
     return (_BULK_APPROVE_MIN_GAP_MIN, _BULK_APPROVE_JITTER_MAX_MIN)
 
 
-def suggest_times_for_batch(cfg: Config, posts, *, now: datetime) -> dict[str, str]:
+def _account_timeline(led: Ledger, handle: str, *, batch: set[str], now: datetime) -> list[datetime]:
+    """Every instant the account is already busy, as the slotter must see it: each post's most recent
+    claim (`submission_started_at`, else `published_at` for a post published by hand), and the slot of
+    every queued post outside the batch that is still ahead of `now`. A claim older than a day before
+    `now` cannot share an operator-local day or a gap with a slot at or after `now`, so it is left out."""
+    floor = now - timedelta(days=1)
+    busy: list[datetime] = []
+    for p in led.posts.values():
+        if p.account != handle:
+            continue
+        sent = schedule_utc(p.submission_started_at or p.published_at)
+        if sent is not None and sent >= floor:
+            busy.append(sent)
+        if p.state is PostState.queued and p.id not in batch:
+            planned = schedule_utc(p.scheduled_time)
+            if planned is not None and planned > now:
+                busy.append(planned)
+    return busy
+
+
+def suggest_times_for_batch(cfg: Config, posts, *, now: datetime, led: Ledger) -> dict[str, str]:
     """M4 — ONE batch-aware spread for N posts. Returns {post_id: ISO-Z}, strictly-future,
     pairwise-distinct across the whole batch, and obeying a per-account minimum gap.
+
+    The gap and the daily cap hold against the account's whole timeline in `led`, not only the
+    batch: every claim the account sent (`_account_timeline`) and every queued slot outside the batch
+    still ahead. Callers hand in partial batches (one tick's past-grace rows, one approved batch, one
+    clip's snooze); a walk blind to the rest laid each tick's rows on the same open hour, 14 posts
+    per TikTok account in a day against a cap of 2 (21 Dec 2026).
 
     Why not call `suggest_time` per post: that produces an identical iso_z(now+1s) for every post
     whose `surface_time(...index=0)` falls <= now, AND for posts on the same (account, platform,
@@ -162,7 +188,8 @@ def suggest_times_for_batch(cfg: Config, posts, *, now: datetime) -> dict[str, s
     gap on a 24h-open window lays ~8–12 posts/account/day and platforms flag the accounts.
 
     Pure (no I/O beyond cfg.account_window which is a JSON read at the seam). Pinned by
-    tests/test_bulk_approve_spread.py + tests/test_operator_timezone_cadence_window.py."""
+    tests/test_bulk_approve_spread.py + tests/test_operator_timezone_cadence_window.py +
+    tests/test_publish_catch_up.py."""
     import hashlib, random
     from fanops.timeutil import iso_z, _operator_zone
     step, jitter_max = _cadence_for(cfg)
@@ -191,34 +218,36 @@ def suggest_times_for_batch(cfg: Config, posts, *, now: datetime) -> dict[str, s
         # would re-open the floor as a probabilistic property guarded by tests rather than an
         # invariant. The cumulative form makes the bad path unconstructable.
         cursor_min = anchor_offset + cfg.publish_lead_minutes
-        slots_on_day = 0
-        day_key = None
+        busy = _account_timeline(led, handle, batch={p.id for p in posts}, now=now)
+        per_day: dict = {}
+        for b in busy:
+            day = b.astimezone(zone).date()
+            per_day[day] = per_day.get(day, 0) + 1
         for p in sorted(by_account[handle], key=lambda q: q.id):
             t = now + timedelta(minutes=cursor_min)
             if t <= now:                   # belt-and-braces (lead_minutes < 0 hand-edit)
                 t = now + timedelta(seconds=1)
             t = _roll_into_window(t, window, cfg)    # M7: roll forward to the next open hour if outside
-            if cap > 0:
-                local_day = t.astimezone(zone).date()
-                if day_key is None:
-                    day_key = local_day
-                    slots_on_day = 0
-                if slots_on_day >= cap:
-                    t = _start_of_next_local_day(t, zone, window, cfg, minute=anchor_offset)
-                    day_key = t.astimezone(zone).date()
-                    slots_on_day = 0
-                    cursor_min = max(cursor_min, int((t - now).total_seconds() // 60))
-                    t = now + timedelta(minutes=cursor_min)
-                    if t <= now:
-                        t = now + timedelta(seconds=1)
-                    t = _roll_into_window(t, window, cfg)
-                slots_on_day += 1
+            while True:                    # every move is forward, and the timeline is finite
+                if cap > 0 and per_day.get(t.astimezone(zone).date(), 0) >= cap:
+                    t = _roll_into_window(
+                        _start_of_next_local_day(t, zone, window, cfg, minute=anchor_offset), window, cfg)
+                    continue
+                clash = [b for b in busy if abs((t - b).total_seconds()) < step * 60]
+                if clash:                  # past the taken slot by the same 2-3h band the walk keeps
+                    t = _roll_into_window(
+                        max(clash) + timedelta(minutes=step + rng.randint(0, jitter_max - 1)), window, cfg)
+                    continue
+                if iso_z(t) in used:
+                    t = t + timedelta(minutes=1)
+                    continue
+                break
             stamp = iso_z(t)
-            while stamp in used:
-                t = t + timedelta(minutes=1)
-                stamp = iso_z(t)
             used.add(stamp)
             out[p.id] = stamp
+            busy.append(t)
+            day = t.astimezone(zone).date()
+            per_day[day] = per_day.get(day, 0) + 1
             # Window roll can snap `t` far ahead of cursor_min (e.g. before open → 09:00
             # open). Without syncing, the next N candidates stay pre-open and all collapse onto
             # the same local open minute — Re-spread's overflow-day 09:00 pile.
