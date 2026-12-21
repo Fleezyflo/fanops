@@ -4,7 +4,8 @@ FanOps uses the **Meta Graph API** for operator-only paths: imported-media insig
 live-link verification, and hashtag research. **Publishing and authored-post metrics go through Zernio**
 — a lapsed Graph token does not block the ship route.
 
-No doctor command introspects token expiry (`debug_token` was removed).
+`fanops doctor` asks Meta about the current `META_GRAPH_TOKEN` (one `GET /me`, no Hashtag Search quota) and FAILs
+when Meta refuses it; nothing about a refusal is stored, so a newly pasted token passes at once.
 
 ## The two credential kinds
 
@@ -16,7 +17,15 @@ No doctor command introspects token expiry (`debug_token` was removed).
 `<SLUG>` = the handle uppercased with `@`/punctuation stripped (e.g. `@perca.late` → `META_GRAPH_TOKEN__PERCALATE`).
 A handle with no per-handle token falls back to the global.
 
-## Mint a long-lived token
+## Mint a never-expiring token (the live setup)
+
+A user token belongs to a person's login and dies at ~60 days. A **system user** belongs to the business, so its
+token lives until it is revoked. Live since 2026-12-21: business portfolio *mark makmouly* owns the FanOps Publisher
+app and has system user `fanops-graph` (FanOps Publisher, the Fan Ops Page and the @markmakmouly IG account
+assigned). Business settings → System users → `fanops-graph` → **Generate token** → FanOps Publisher → expiry
+**Never** → `instagram_basic` + `instagram_manage_insights`. Meta's Access Token Debugger shows Expires: Never.
+
+## Mint a long-lived user token (fallback)
 
 Meta short-lived tokens last ~1 hour; long-lived ones last ~60 days and must be re-minted before they lapse.
 
