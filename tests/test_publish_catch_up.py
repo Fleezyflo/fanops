@@ -82,9 +82,9 @@ def test_within_grace_publishes_and_past_grace_is_respread(tmp_path, monkeypatch
     seen = []
     real = vc.suggest_times_for_batch
 
-    def _spy(cfg, posts, *, now):
+    def _spy(cfg, posts, *, now, led):
         seen.append([p.id for p in posts])
-        return real(cfg, posts, now=now)
+        return real(cfg, posts, now=now, led=led)
 
     monkeypatch.setattr(vc, "suggest_times_for_batch", _spy)
     summary = publish_due(cfg, now=NOW_Z)
@@ -135,3 +135,86 @@ def test_dryrun_past_grace_still_previews(tmp_path, monkeypatch):
     assert post.state is PostState.queued
     assert post.scheduled_time == old
     assert (cfg.scheduled / "dry.json").exists()
+
+
+def _cadence(monkeypatch):
+    monkeypatch.setenv("FANOPS_REALISTIC_CADENCE", "1")   # the live band: 120-minute floor plus up to 60 of jitter
+
+
+def _assert_cadence(times, *, gap_min=120, cap=2):
+    times = sorted(times)
+    gaps = [(b - a).total_seconds() / 60 for a, b in zip(times, times[1:])]
+    assert all(g >= gap_min for g in gaps), [iso_z(t) for t in times]
+    by_day: dict = {}
+    for t in times:
+        by_day[t.date()] = by_day.get(t.date(), 0) + 1
+    assert max(by_day.values()) <= cap, [iso_z(t) for t in times]
+
+
+def test_one_row_per_tick_still_keeps_the_gap_and_the_daily_cap(tmp_path, monkeypatch):
+    """21 Dec 2026: each tick re-slotted the one to three rows that had just gone past grace, and each
+    call walked from `now` blind to the slots earlier ticks had laid. Every tick's rows landed on the
+    same open hour: 14 sends per TikTok account in a day against a cap of 2."""
+    _live(monkeypatch)
+    _cadence(monkeypatch)
+    _tick(monkeypatch, 600)
+    import fanops.post.run as run
+
+    def _no_send(*_a, **_k):
+        raise AssertionError("past-grace rows must not be sent")
+
+    monkeypatch.setattr(run, "get_poster", _no_send)
+    cfg = Config(root=tmp_path)
+    old = iso_z(NOW - timedelta(days=4))
+    for i in range(6):
+        _seed(cfg, f"p{i}", old)                     # one row goes past grace per tick
+        assert publish_due(cfg, now=NOW_Z)["respread"] == 1
+    led = Ledger.load(cfg)
+    times = [parse_iso(led.posts[f"p{i}"].scheduled_time) for i in range(6)]
+    assert all(t > NOW for t in times)
+    _assert_cadence(times)
+
+
+def _sent(cfg, pid, at, *, account="a"):
+    _seed(cfg, pid, iso_z(at), account=account)
+    with Ledger.transaction(cfg) as led:
+        led.posts[pid] = led.posts[pid].model_copy(update={
+            "state": PostState.published, "submission_id": f"s_{pid}", "public_url": _LIVE_URL,
+            "submission_started_at": iso_z(at), "published_at": iso_z(at)})
+
+
+def test_respread_counts_the_sends_the_account_already_made_today(tmp_path, monkeypatch):
+    _live(monkeypatch)
+    _cadence(monkeypatch)
+    _tick(monkeypatch, 600)
+    _stub_poster(monkeypatch)
+    cfg = Config(root=tmp_path)
+    _sent(cfg, "s1", NOW - timedelta(hours=5))
+    _sent(cfg, "s2", NOW - timedelta(minutes=30))          # "a" has used today's two
+    old = iso_z(NOW - timedelta(days=4))
+    _seed(cfg, "a_late", old)
+    _seed(cfg, "b_late", old, account="b")                  # "b" sent nothing today
+    assert publish_due(cfg, now=NOW_Z)["respread"] == 2
+    led = Ledger.load(cfg)
+    a_slot = parse_iso(led.posts["a_late"].scheduled_time)
+    b_slot = parse_iso(led.posts["b_late"].scheduled_time)
+    assert a_slot.date() > NOW.date()
+    assert b_slot.date() == NOW.date()
+
+
+def test_respread_lands_clear_of_the_send_this_tick_made(tmp_path, monkeypatch):
+    """The re-slot runs after the tick's sends, so it sees their claims. The claim is stamped from the
+    wall clock, so this test runs on it too."""
+    _live(monkeypatch)
+    _cadence(monkeypatch)
+    _tick(monkeypatch, 600)
+    _stub_poster(monkeypatch)
+    cfg = Config(root=tmp_path)
+    now = datetime.now(timezone.utc)
+    _seed(cfg, "due", iso_z(now - timedelta(minutes=1)))
+    _seed(cfg, "late", iso_z(now - timedelta(days=4)))
+    summary = publish_due(cfg, now=iso_z(now))
+    assert summary["published"] == 1 and summary["respread"] == 1
+    led = Ledger.load(cfg)
+    claimed = parse_iso(led.posts["due"].submission_started_at)
+    assert parse_iso(led.posts["late"].scheduled_time) >= claimed + timedelta(minutes=120)

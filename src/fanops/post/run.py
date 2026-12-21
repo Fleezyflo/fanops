@@ -427,14 +427,16 @@ def _past_publish_grace(post: Post, cutoff: datetime, grace_s: int) -> bool:
 def _reslot_past_grace(cfg: Config, posts: list[Post], *, now: datetime) -> None:
     """Move past-grace queued rows onto the approve/reschedule cadence. Not sent on this tick.
 
-    `suggest_times_for_batch` is the slotting owner Reschedule and re-spread already call.
+    `suggest_times_for_batch` is the slotting owner Reschedule and re-spread already call. It reads the
+    ledger inside this transaction, and publish_due calls this after its sends, so every new slot keeps
+    the gap and the daily cap from each claim the account made, this tick's included.
     """
     from fanops.studio.views_common import suggest_times_for_batch
     if not posts:
         return
-    sched = suggest_times_for_batch(cfg, posts, now=now)
     logged: list[tuple[str, str, str]] = []
     with Ledger.transaction(cfg) as led:
+        sched = suggest_times_for_batch(cfg, posts, now=now, led=led)
         for pid, stamp in sched.items():
             p = led.posts.get(pid)
             if p is None or p.state is not PostState.queued:
@@ -548,10 +550,10 @@ def publish_due(cfg: Config, *, now: str | None = None, account: str | None = No
     # Past the doctor's grace (two ticks): re-slot through the existing cadence owner and do not send
     # them on this tick. A pump that was down must not dump the backlog in one pass. Dryrun and
     # no-provider rows are not sends. Retired lineage and non-active handles were already removed.
+    # The re-slot runs after this tick's sends, so the cadence owner sees their claims.
     grace_s = _catch_up_grace_s(cfg)
     stale = [p for p in due if _past_publish_grace(p, cutoff, grace_s)
              and _post_provider(cfg, accounts, p) not in (None, "dryrun")]
-    _reslot_past_grace(cfg, stale, now=cutoff)
     if stale:
         stale_ids = {p.id for p in stale}
         due = [p for p in due if p.id not in stale_ids]
@@ -598,6 +600,7 @@ def publish_due(cfg: Config, *, now: str | None = None, account: str | None = No
             holds[kind] += tally.get(kind, 0)                              # U3: held at the claim
     for (handle, plat), n in unprovided.items():       # one line per channel per pass, as skip_account_not_active
         log("publish", handle, "no_provider", account=handle, platform=plat, n=n)
+    _reslot_past_grace(cfg, stale, now=cutoff)
     return {"due": len(due), "published": published, "no_provider": no_provider,
             "no_integration_id": no_integration_id, "not_distributed": not_distributed,
             "skipped_existing_id": skipped_existing_id, "not_live_ready": not_live_ready,
