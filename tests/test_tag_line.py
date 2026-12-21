@@ -252,22 +252,20 @@ def test_tag_line_ranks_by_the_platform_number_and_drops_the_artist_name(tmp_pat
     assert line == (["#c", "#a", "#b"], None)                              # 9, then the 7s by name; 0 is not active
 
 
-def test_tiktok_ranks_by_new_videos_per_day_whatever_the_reading_gap(tmp_path):
-    """NEGATIVE CONTROL. TikTok's number was the net new videos between two readings however far apart they
-    were, so a tag read a week apart outranked a busier one read a day apart: +70 in 7 days (10 a day) beat
-    +20 in a day (20 a day)."""
+def test_tiktok_ranks_by_the_tags_views_never_its_video_count(tmp_path):
+    """TikTok's number is the tag's views from one reading; the lifetime video count never ranks."""
     from fanops.tag_line import tag_line
     cfg = Config(root=tmp_path)
     led, post = _post(cfg, platform=Platform.tiktok)
-    name_tags(cfg, led, post, ["#week", "#day20", "#day15", "#day12"])
-    at = NOW - timedelta(hours=1)
+    name_tags(cfg, led, post, ["#manyvideos", "#v300", "#v200", "#v100"])
+    at = iso_z(NOW - timedelta(hours=1))
 
-    def pair(days, grew):
-        return {"measured_at": iso_z(at), "videos": 1000.0 + grew,
-                "prev": {"measured_at": iso_z(at - timedelta(days=days)), "videos": 1000.0}}
+    def read(videos, views):
+        return {"measured_at": at, "videos": videos, "views": views}
     (cfg.control / "tag_activity.json").write_text(json.dumps({"tiktok": {
-        "#week": pair(7, 70), "#day20": pair(1, 20), "#day15": pair(1, 15), "#day12": pair(1, 12)}}))
-    assert tag_line(cfg, led, post, now=NOW).tags == ["#day20", "#day15", "#day12"]
+        "#manyvideos": read(9e6, 50.0), "#v300": read(10.0, 300.0), "#v200": read(10.0, 200.0),
+        "#v100": read(10.0, 100.0)}}))
+    assert tag_line(cfg, led, post, now=NOW).tags == ["#v300", "#v200", "#v100"]
 
 
 def test_tag_line_holds_until_the_clip_is_judged_for_this_catalog(tmp_path):
@@ -296,8 +294,7 @@ def _ago(**kw) -> str:
     return iso_z(NOW - timedelta(**kw))
 
 
-_ZERO = {"measured_at": _ago(hours=1), "videos": 1000.0, "prev": {"measured_at": _ago(hours=25), "videos": 1000.0}}
-_FIRST = {"measured_at": _ago(hours=1), "videos": 1000.0}                    # a first reading: no baseline yet
+_ZERO = {"measured_at": _ago(hours=1), "videos": 0.0, "views": 0.0}        # TikTok's own zero
 _STALE = {"measured_at": _ago(days=8), "videos": 1000.0}
 _FAILED = {"failed": {"reason": "shape", "at": _ago(hours=1)}}
 _STOP = {"until": _ago(hours=1), "reason": "blocked", "since": _ago(hours=25), "streak": 2}   # ran out, not cleared
@@ -307,10 +304,8 @@ _CAUSE_CASES = {                                                            # pl
                                "sources": {"youtube": {"key_missing": True}}}, "youtube counting stopped: quota_exhausted"),
     "key": ("youtube", {"sources": {"youtube": {"key_missing": True}}}, "youtube key missing"),
     "count_failed": ("tiktok", {"tiktok": {TAGS[0]: _FAILED, TAGS[1]: _STALE}}, "some names could not be counted"),
-    "stale": ("tiktok", {"tiktok": {TAGS[0]: _STALE, TAGS[1]: _FIRST}}, "counts expired"),
-    "never": ("tiktok", {"tiktok": {TAGS[0]: _FIRST, TAGS[1]: _ZERO}}, "not counted yet"),
-    "no_baseline": ("tiktok", {"tiktok": {t: _FIRST for t in TAGS[:2]} | {TAGS[2]: _ZERO}},
-                    "waiting for a second count"),
+    "stale": ("tiktok", {"tiktok": {TAGS[0]: _STALE, TAGS[1]: _ZERO}}, "counts expired"),
+    "never": ("tiktok", {"tiktok": {TAGS[0]: _ZERO, TAGS[1]: _ZERO}}, "not counted yet"),
     "zero": ("tiktok", {"tiktok": {t: _ZERO for t in TAGS}}, "no new videos"),
     "stop_but_counted": ("tiktok", {"holds": {"tiktok": _STOP}, "tiktok": {t: _ZERO for t in TAGS}}, "no new videos"),
 }
@@ -318,7 +313,7 @@ _CAUSE_CASES = {                                                            # pl
 
 def test_each_hold_cause_and_the_order_they_are_named_in(tmp_path):
     """A held line names why its names show no number: a platform's stop or YouTube's missing key while a name is
-    unmeasured, then the names' own reasons (failed, expired, never counted, waiting for a second count), and last a
+    unmeasured, then the names' own reasons (failed, expired, never counted), and last a
     counted zero. A stop is named until a count clears it, not only while it runs."""
     from fanops.tag_line import tag_line
     for case, (plat, store, cause) in _CAUSE_CASES.items():
@@ -353,9 +348,9 @@ def test_a_held_posts_text_stays_the_same_until_its_cause_changes(tmp_path):
     led, post = _post(cfg, platform=Platform.tiktok)
     name_tags(cfg, led, post, TAGS)
     act = cfg.control / "tag_activity.json"
-    act.write_text(json.dumps({"tiktok": {TAGS[0]: _FIRST}}))
+    act.write_text(json.dumps({"tiktok": {TAGS[0]: _ZERO}}))
     first = tag_line(cfg, led, post, now=NOW).reason
-    act.write_text(json.dumps({"tiktok": {TAGS[0]: _FIRST, TAGS[1]: dict(_FIRST, measured_at=iso_z(NOW))}}))
+    act.write_text(json.dumps({"tiktok": {TAGS[0]: _ZERO, TAGS[1]: dict(_ZERO, measured_at=iso_z(NOW))}}))
     assert tag_line(cfg, led, post, now=NOW + timedelta(minutes=40)).reason == first
     assert first == "tags_incomplete: 0/3 (active on tiktok; 3 name this clip; not counted yet)"
     act.write_text(json.dumps({"holds": {"tiktok": dict(_STOP, until=_ago(hours=-1))}}))

@@ -13,18 +13,17 @@ never zero activity: 0.0 appears only where the platform itself stated a zero.
   youtube    YouTube Data API v3 `search.list` (type=video, videoDuration=short, publishedAfter=now-7d,
              q="#tag"): `pageInfo.totalResults`, which Google documents as an approximation capped at
              1,000,000. The key rides the `x-goog-api-key` header only, never a URL.
-  tiktok     No official per-hashtag source exists. The anonymous challenge-detail request TikTok's public
-             tag page makes returns LIFETIME totals (`statsV2`, exact digit strings; the legacy `stats` block
-             zeroes videoCount). Recent activity = net new videos per day between our last two observations,
-             the later under 7 days old and the pair at most 14 days apart. 0.0 when TikTok says the tag does
-             not exist (statusCode 10205). Undocumented endpoint; TikTok's terms forbid automated collection.
+  tiktok     One call per tag: the anonymous challenge-detail request TikTok's public tag page makes, with the
+             tag's name. TikTok answers the tag's views (`statsV2.viewCount`, an exact digit string; the legacy
+             `stats` block zeroes videoCount), and that number is the value, counted while the reading is under
+             7 days old. 0.0 when TikTok says the tag does not exist (statusCode 10205). Undocumented endpoint;
+             TikTok's terms forbid automated collection.
 
 TikTok and YouTube observations live in 00_control/tag_activity.json, keyed platform -> tag, beside `holds`
 (each platform's stop) and `sources` (each platform's last successful count; whether the measuring process
 found a YouTube key). A tag is due with no record or once its reading is within `_RECOUNT_LEAD` of
-expiring, so a healthy tag is counted again before it reads stale; a TikTok reading with no usable baseline
-is due again once it is `_BOOTSTRAP_GAP` old (`_is_due`). A tag TikTok refuses, or answers in a shape that is
-not data, is marked `failed` and waits `_BOOTSTRAP_GAP` while the pass goes on. A platform-wide failure, or
+expiring, so a healthy tag is counted again before it reads stale (`_is_due`). A tag TikTok refuses, or answers
+in a shape that is not data, is marked `failed` and waits `_FAILED_WAIT` while the pass goes on. A platform-wide failure, or
 a pass in which every tag tried failed, writes no reading, logs a typed reason, and holds that platform for
 `_hold_length`: a platform that did not answer (`unreachable`) is tried again after `_RETRY_HOLD`, twice as long
 after each retry that fails too, up to `_HOLD`; a refusal, a limit or a changed shape waits `_HOLD`. The next
@@ -53,8 +52,7 @@ from fanops.timeutil import iso_z, parse_iso
 ACTIVITY_NAME = "tag_activity.json"
 MAX_AGE = timedelta(days=7)          # "recent", and the re-measure cadence (operator ruling 2026-12-16)
 _RECOUNT_LEAD = timedelta(days=1)    # a fresh reading is counted again this long before it expires
-_WINDOW_MAX = timedelta(days=14)     # TikTok: the widest observation pair still read as recent
-_BOOTSTRAP_GAP = timedelta(days=1)   # TikTok: a reading with no usable baseline, or a failed tag, is read again this soon
+_FAILED_WAIT = timedelta(days=1)     # a tag whose own count failed is tried again this soon
 _HOLD = timedelta(hours=12)          # a refusing platform is left alone this long (hashtag_refresh cadence)
 _RETRY_HOLD = timedelta(minutes=30)  # a platform that did not answer is tried again this soon (`_hold_length`)
 _PER_TICK = 4                        # due tags per platform per unattended tick (keeps a tick short)
@@ -62,7 +60,7 @@ _TIKTOK_PACE_S = (1.0, 3.0)          # seconds between TikTok requests (the inst
 _PLATFORMS = ("tiktok", "youtube")   # measured here; instagram is hashtag_refresh's
 NAMES = {"tiktok": "TikTok", "youtube": "YouTube"}   # display names of the platforms measured here
 # The unit of each platform's `recent_activity` value (the readers below), for display beside the number.
-UNITS = {"instagram": "top-Reel likes (7d)", "tiktok": "new videos/day", "youtube": "short videos (7d, approx.)"}
+UNITS = {"instagram": "top-Reel likes (7d)", "tiktok": "tag views", "youtube": "short videos (7d, approx.)"}
 _TIMEOUT_S = 20
 _TIKTOK = "https://www.tiktok.com"
 _YOUTUBE_SEARCH = "https://www.googleapis.com/youtube/v3/search"
@@ -215,13 +213,8 @@ def _tiktok(rec, now: datetime) -> Activity:
         return Activity(None, "count_failed" if isinstance(rec.get("failed"), dict) else "stale", at)
     if rec.get("absent") is True:
         return Activity(0.0, None, at)                   # TikTok said: no such hashtag
-    prev = rec.get("prev") if isinstance(rec.get("prev"), dict) else {}
-    t1, t2 = _ts(prev.get("measured_at")), _ts(at)
-    v1, v2 = _count(prev.get("videos")), _count(rec.get("videos"))
-    if t1 is None or t2 is None or v1 is None or v2 is None or not timedelta(0) < t2 - t1 <= _WINDOW_MAX:
-        return Activity(None, "no_baseline", at)
-    days = (t2 - t1) / timedelta(days=1)                 # a rate, so pairs of any gap compare
-    return Activity(max(v2 - v1, 0.0) / days, None, at)  # net new videos per day; deletions can offset posts
+    v = _count(rec.get("views"))
+    return Activity(v, None, at) if v is not None else Activity(None, "shape", at)
 
 
 def recent_activity(platform, tag, *, store: dict, measurements: dict, now: datetime) -> Activity:
@@ -262,37 +255,29 @@ def candidate_tags(cfg) -> list[str]:
 def _is_due(plat: str, rec, now: datetime) -> bool:
     """THE re-measure predicate: `_due` selects with it; `_record` and `_record_failure` re-check with it under
     the lock. Due with no record, or once its reading is within `_RECOUNT_LEAD` of expiring, so a healthy tag is
-    counted again while its reading still counts and never reads stale. A TikTok reading `_tiktok` finds no usable
-    baseline for (no reading before it, an absent one before it, or a pair outside the window) is due again once it
-    is a day old, so a tag's first value can come a day after its first reading instead of a week. A tag whose
-    last count failed waits a day (`failed.at`), so one bad tag is never retried first on every pass."""
+    counted again while its reading still counts and never reads stale. A tag whose last count failed waits
+    `_FAILED_WAIT` (`failed.at`), so one bad tag is never retried first on every pass."""
     if not isinstance(rec, dict):
         return True
     failed = _ts(rec["failed"].get("at")) if isinstance(rec.get("failed"), dict) else None
-    if failed is not None and now - failed < _BOOTSTRAP_GAP:
+    if failed is not None and now - failed < _FAILED_WAIT:
         return False
     at = _ts(rec.get("measured_at"))
-    if at is None or now - at >= MAX_AGE - _RECOUNT_LEAD:
-        return True
-    return plat == "tiktok" and _tiktok(rec, now).reason == "no_baseline" and now - at >= _BOOTSTRAP_GAP
+    return at is None or now - at >= MAX_AGE - _RECOUNT_LEAD
 
 
 def count_summary(plat: str, names, *, store: dict, now: datetime) -> dict:
     """Where the counts of `names` on `plat` stand, each tag on its own reading (the platform's stop set aside):
-    fresh (a positive number), zero (the platform's own zero), waiting (a first reading whose second count is not
-    due yet), due (never counted, expired, failed, or a second count now due); `second_count_at`, the earliest
-    second count of a waiting tag; `expires_at`, when the oldest fresh reading among them expires."""
+    fresh (a positive number), zero (the platform's own zero), due (never counted, expired or failed);
+    `expires_at`, when the oldest fresh reading among them expires."""
     recs = store.get(plat) if isinstance(store, dict) and isinstance(store.get(plat), dict) else {}
-    out = {"fresh": 0, "zero": 0, "waiting": 0, "due": 0, "second_count_at": None, "expires_at": None}
+    out = {"fresh": 0, "zero": 0, "due": 0, "expires_at": None}
     for t in names:
         rec = recs.get(norm_tag(t))
         read = recent_activity(plat, t, store={plat: recs}, measurements={}, now=now)
         at = _ts(rec.get("measured_at")) if isinstance(rec, dict) else None
         if read.value is not None:
             out["fresh" if read.value > 0 else "zero"] += 1
-        elif read.reason == "no_baseline" and not _is_due(plat, rec, now):
-            out["waiting"] += 1
-            out["second_count_at"] = min(x for x in (out["second_count_at"], at + _BOOTSTRAP_GAP) if x is not None)
         else:
             out["due"] += 1
         if at is not None and now - at < MAX_AGE:
@@ -322,10 +307,7 @@ def _edit(cfg):
 
 def _record(cfg, plat: str, tag: str, obs: dict, now: datetime) -> bool:
     """Persist one observation. Re-checks dueness under the lock with `_is_due`, the predicate that selected
-    the tag, so an overlapping pass can never rotate a TikTok baseline into a seconds-old one (a pair seconds
-    apart reads as zero growth or a spike). An absent (10205) reading is a stated absence, never a baseline:
-    as 0 videos, a false 10205 would turn the next real reading's lifetime count into "recent activity".
-    A written reading is the platform's latest success: the same transaction stamps `sources[plat]` with
+    the tag, so an overlapping pass never counts a tag twice. A written reading is the platform's latest success: the same transaction stamps `sources[plat]` with
     `last_success_at` and deletes `holds[plat]`, so the first success clears a stop with no race. True when
     written."""
     with _edit(cfg) as store:
@@ -333,11 +315,7 @@ def _record(cfg, plat: str, tag: str, obs: dict, now: datetime) -> bool:
         prev = recs.get(tag)
         if not _is_due(plat, prev, now):
             return False
-        rec = {"measured_at": iso_z(now), **obs}
-        if (plat == "tiktok" and isinstance(prev, dict) and prev.get("absent") is not True
-                and _ts(prev.get("measured_at")) and _count(prev.get("videos")) is not None):
-            rec["prev"] = {k: prev[k] for k in ("measured_at", "videos", "views") if k in prev}
-        recs[tag] = rec
+        recs[tag] = {"measured_at": iso_z(now), **obs}
         store[plat] = recs
         _set_source(store, plat, last_success_at=iso_z(now))
         if isinstance(store.get("holds"), dict) and plat in store["holds"]:
@@ -347,7 +325,7 @@ def _record(cfg, plat: str, tag: str, obs: dict, now: datetime) -> bool:
 
 def _record_failure(cfg, plat: str, tag: str, reason: str, now: datetime) -> None:
     """Mark one tag's failed count, `failed: {reason, at}`, keeping any reading it has: the tag waits
-    `_BOOTSTRAP_GAP` (`_is_due`) and reads `count_failed` once no fresh reading is left (`_tiktok`). Re-checks
+    `_FAILED_WAIT` (`_is_due`) and reads `count_failed` once no fresh reading is left (`_tiktok`). Re-checks
     dueness under the lock, as `_record` does: a concurrent pass may have counted it already."""
     with _edit(cfg) as store:
         recs = dict(store.get(plat)) if isinstance(store.get(plat), dict) else {}
@@ -360,7 +338,7 @@ def _record_failure(cfg, plat: str, tag: str, reason: str, now: datetime) -> Non
 def _hold(cfg, plat: str, why: str, now: datetime) -> datetime:
     """Stop the platform for `_hold_length`, as {until, reason, since, streak}, and return when the stop ends. The
     streak counts retries that failed again: it grows only when this pass is the retry after the previous hold ran
-    out, within one more `_HOLD` plus `_BOOTSTRAP_GAP` (tags that each failed on their own wait `_BOOTSTRAP_GAP`, so
+    out, within one more `_HOLD` plus `_FAILED_WAIT` (tags that each failed on their own wait `_FAILED_WAIT`, so
     their retry lands that long after the failure, past a window of one `_HOLD`), keeping `since`. A hold still
     running is a concurrent pass's and is left alone; an older record that no success cleared starts a new streak.
     The next successful count deletes it (`_record`)."""
@@ -368,7 +346,7 @@ def _hold(cfg, plat: str, why: str, now: datetime) -> datetime:
         prev = counting_stop(store, plat)
         if prev is not None and now < prev["until"]:
             return prev["until"]
-        retry = prev is not None and now < prev["until"] + _HOLD + _BOOTSTRAP_GAP
+        retry = prev is not None and now < prev["until"] + _HOLD + _FAILED_WAIT
         streak = prev["streak"] + 1 if retry else 1
         until = now + _hold_length(why, streak)
         holds = dict(store.get("holds")) if isinstance(store.get("holds"), dict) else {}

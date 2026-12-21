@@ -80,7 +80,7 @@ def test_review_chips_show_the_number_each_tag_was_ranked_by_in_its_platform_uni
     exactly what that platform's reader measures, in that platform's column — not the lock row's lock-era
     play counts (10 and 1 here)."""
     units = {"instagram": "top-Reel likes (7d)",              # current_top_reel_like_max_7d
-             "tiktok": "new videos/day",                      # net new videos per day between the last two readings
+             "tiktok": "tag views",                           # statsV2.viewCount from one tag-detail call
              "youtube": "short videos (7d, approx.)"}         # search.list totalResults, videoDuration=short
     plats = (Platform.instagram, Platform.tiktok, Platform.youtube)
     led = _seed(cfg, [(f"p_{p.value}", "c1", p, PostState.awaiting_approval, FUTURE) for p in plats])
@@ -106,7 +106,7 @@ def test_a_chip_number_is_readable_and_a_positive_one_never_reads_zero(value, te
     videos in 7 days read "4.2857142857". One decimal place at 1 or more, two significant digits under 1, so a
     tag counted active never reads "0"."""
     from fanops.studio.views_review import TagMetric
-    assert TagMetric("#t", value, "new videos/day").value_text == text
+    assert TagMetric("#t", value, "tag views").value_text == text
 
 
 def test_every_measured_platform_has_a_unit():
