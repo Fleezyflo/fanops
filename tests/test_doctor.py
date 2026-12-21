@@ -463,6 +463,42 @@ def test_queued_destination_ok_when_active_or_empty(tmp_path):
     assert active["severity"] == "ok" and active["ok"] is True and active["hint"] == ""
 
 
+def test_source_files_check_names_each_missing_file_and_what_waits_on_it(tmp_path):
+    """A source whose working copy is gone renders nothing and its hookless clips never re-render, and no
+    surface said so (Dec 21: 7 live sources had no file). WARN names each one by the file that was dropped,
+    else by its length and size, with what waits on it. A retired source and a file on disk are not named."""
+    from fanops.ledger import Ledger
+    from fanops.models import Source, Moment, Clip, ClipState, MomentState, SourceState
+    cfg = Config(root=tmp_path)
+    here = tmp_path / "here.mp4"; here.write_bytes(b"V")
+    led = Ledger.load(cfg)
+    led.add_source(Source(id="s_gone", source_path=str(tmp_path / "gone.mp4"), meta={"inbox_name": "show.mp4"}))
+    led.add_source(Source(id="s_old", source_path=str(tmp_path / "old.mp4"), duration=1500.0,
+                          meta={"bytes": 323188161}))
+    led.add_source(Source(id="s_here", source_path=str(here)))
+    led.add_source(Source(id="s_retired", source_path=str(tmp_path / "r.mp4"), state=SourceState.retired))
+    for mid, sid, st in (("m1", "s_gone", MomentState.decided), ("m2", "s_gone", MomentState.decided),
+                         ("m3", "s_gone", MomentState.clipped), ("m4", "s_here", MomentState.decided)):
+        led.add_moment(Moment(id=mid, parent_id=sid, start=0, end=7, reason="r", state=st))
+    led.add_clip(Clip(id="c3", parent_id="m3", path="/c.mp4", state=ClipState.queued, hook_burn_failed=True))
+    led.save()
+    c = doctor._source_files_check(cfg)
+    assert c["label"] == "every source file is on disk" and c["severity"] == "warn" and c["ok"] is True
+    assert c["hint"] == ("s_gone (show.mp4): 2 moments to render, 1 clip to re-render with its hook; "
+                         "s_old (25 min, 0.32 GB): nothing waits on it now"
+                         " — drop each original file into the inbox again to put it back")
+
+
+def test_source_files_check_is_ok_when_every_file_is_on_disk(tmp_path):
+    from fanops.ledger import Ledger
+    from fanops.models import Source
+    cfg = Config(root=tmp_path)
+    assert doctor._source_files_check(cfg) == doctor._check("every source file is on disk", True, "")
+    here = tmp_path / "here.mp4"; here.write_bytes(b"V")
+    led = Ledger.load(cfg); led.add_source(Source(id="s_here", source_path=str(here))); led.save()
+    assert doctor._source_files_check(cfg)["severity"] == "ok"
+
+
 def test_daemon_backlog_ignores_retired_account_past_due(tmp_path):
     """Past-due queued posts on non-active accounts must not inflate drainable backlog (publish_due parity)."""
     from datetime import datetime, timezone, timedelta

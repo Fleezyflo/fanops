@@ -125,7 +125,7 @@
         "swallow": "baseline 8 — MUST NOT EXCEED."
       },
       "exists": true,
-      "function_count": 23,
+      "function_count": 24,
       "is_partitioned": false,
       "missing": false,
       "owners": [

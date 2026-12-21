@@ -408,6 +408,43 @@ def test_clean_probe_sets_no_degraded_reason(tmp_path, mocker):
     led, _ = ingest_drops(Ledger.load(cfg), cfg)
     assert next(iter(led.sources.values())).degraded_reason is None
 
+def test_a_redrop_puts_a_missing_source_file_back(tmp_path, mocker):
+    """NEGATIVE CONTROL. A known source whose working copy was gone from sources/ never came back: the re-drop
+    matched it by sha256, was archived as a duplicate, and nothing copied it (Dec 21: 9 live sources had no file;
+    15 moments could not render and 11 hookless clips could not re-render). The same bytes dropped again, under
+    any name, now put the file back at the path the ledger names. No second source is minted."""
+    _stub_ffprobe(mocker, 1080, 1920, 5.0)
+    cfg = Config(root=tmp_path); _put(cfg.inbox / "show.MP4", b"SAME")
+    with Ledger.transaction(cfg) as led:
+        ingest_drops(led, cfg)
+    src = next(iter(Ledger.load(cfg).sources.values()))
+    assert src.meta["inbox_name"] == "show.MP4"
+    Path(src.source_path).unlink()
+    _put(cfg.inbox / "copy of show.mp4", b"SAME")
+    with Ledger.transaction(cfg) as led:
+        _, counts = ingest_drops(led, cfg)
+    assert Path(src.source_path).read_bytes() == b"SAME"
+    assert list(Ledger.load(cfg).sources) == [src.id] and counts.deduped == 1
+    assert not (cfg.inbox / "copy of show.mp4").exists()
+    recs = [json.loads(line) for line in cfg.log_path.read_text().splitlines() if '"source_restored"' in line]
+    assert [(r["unit_id"], r["path"]) for r in recs] == [(src.id, src.source_path)]
+
+def test_a_restore_that_cannot_copy_leaves_the_drop_in_the_inbox(tmp_path, mocker):
+    # The drop may be the only copy left: a failed restore never archives it, so the next scan tries again.
+    _stub_ffprobe(mocker, 1080, 1920, 5.0)
+    cfg = Config(root=tmp_path); _put(cfg.inbox / "a.mp4", b"SAME")
+    with Ledger.transaction(cfg) as led:
+        ingest_drops(led, cfg)
+    src = next(iter(Ledger.load(cfg).sources.values()))
+    Path(src.source_path).unlink()
+    _put(cfg.inbox / "b.mp4", b"SAME")
+    mocker.patch("fanops.ingest.shutil.copy2", side_effect=OSError("disk full"))
+    with Ledger.transaction(cfg) as led:
+        _, counts = ingest_drops(led, cfg)
+    assert counts.skipped == 1 and (cfg.inbox / "b.mp4").exists() and not Path(src.source_path).exists()
+    log = cfg.log_path.read_text()
+    assert "copy_failed" in log and "source_restored" not in log
+
 def test_native_ingest_skips_still_photos(tmp_path):
     # L06: native inbox stills (jpg/png/heic) must NOT be catalogued — skip + archive.
     cfg = Config(root=tmp_path); _put(cfg.inbox / "snap.jpg", b"JPG")

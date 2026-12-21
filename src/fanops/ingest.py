@@ -116,21 +116,28 @@ def _reprobe_degraded(led: Ledger, cfg: Config) -> None:
 # not hang forever on a dead CDN.
 _YTDLP_TIMEOUT = 600.0
 
+def _copy_in(cfg: Config, f: Path, dest: Path) -> bool:
+    """Atomic copy of an inbox file to a source's working-copy path (same-dir tmp + os.replace). False, logged,
+    on failure: the file stays in the inbox and the next scan tries again."""
+    tmp = dest.with_name(dest.name + ".tmp")
+    try:
+        shutil.copy2(f, tmp); os.replace(tmp, dest)
+    except OSError as e:
+        if tmp.exists():
+            try: tmp.unlink()
+            except OSError as ue: get_logger(cfg)("ingest", f.name, "tmp_cleanup_failed", why=str(ue)[:120])
+        get_logger(cfg)("ingest", f.name, "copy_failed", why=str(e)[:120]); return False
+    return True
+
+
 def _stage_candidate(cfg: Config, f: Path, *, origin: str, origin_kind: Literal["native", "third_party"],
                      batch_id: str | None) -> StagedCandidate | None:
     """Lock-free half of catalogue: sha256 + atomic copy to sources/ + ffprobe. Returns None on copy failure."""
     digest = sha256_of(f)
     sid = make_id("src", digest)
     dest = cfg.sources / f"{sid}{f.suffix.lower()}"
-    if not dest.exists():
-        tmp = dest.with_name(dest.name + ".tmp")
-        try:
-            shutil.copy2(f, tmp); os.replace(tmp, dest)
-        except OSError as e:
-            if tmp.exists():
-                try: tmp.unlink()
-                except OSError as ue: get_logger(cfg)("ingest", f.name, "tmp_cleanup_failed", why=str(ue)[:120])
-            get_logger(cfg)("ingest", f.name, "copy_failed", why=str(e)[:120]); return None
+    if not dest.exists() and not _copy_in(cfg, f, dest):
+        return None
     w, h, dur = probe_dimensions(dest)
     degraded = "probe_failed" if (w == 0 or h == 0) else None
     return StagedCandidate(inbox_path=f, digest=digest, sid=sid, dest=dest, width=w, height=h,
@@ -160,7 +167,7 @@ def _mint_candidate(led: Ledger, cfg: Config, c: StagedCandidate, *, now_iso: st
                           source_origin=c.origin, origin_kind=c.origin_kind, sha256=c.digest,
                           width=c.width, height=c.height, duration=c.duration, created_at=now_iso,
                           degraded_reason=c.degraded_reason, batch_id=eff_batch,
-                          meta={"bytes": c.bytes}))
+                          meta={"bytes": c.bytes, "inbox_name": c.inbox_path.name}))
     return True
 
 
@@ -227,6 +234,13 @@ def stage_inbox_candidates(cfg: Config, *, origin: str = "drop",
         sid = make_id("src", digest)
         snap = Ledger.load(cfg)
         if snap.already_seen(sha256=digest):
+            # The same bytes as a known source. When that source's working copy is gone from sources/, this drop
+            # IS the file every render reads: put it back at the path the ledger names before archiving the drop.
+            prior = next(s for s in snap.sources.values() if s.sha256 == digest)
+            if prior.source_path and not Path(prior.source_path).is_file():
+                if not _copy_in(cfg, f, Path(prior.source_path)):
+                    counts.skipped += 1; continue
+                get_logger(cfg)("ingest", prior.id, "source_restored", path=prior.source_path)
             candidates.append(StagedCandidate(inbox_path=f, digest=digest, sid=sid,
                                               dest=cfg.sources / f"{sid}{f.suffix.lower()}",
                                               width=0, height=0, duration=None, degraded_reason=None,
