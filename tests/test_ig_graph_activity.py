@@ -128,15 +128,14 @@ def test_graph_remesure_with_no_recent_reel_reads_no_recent_reel(tmp_path, monke
         Activity(None, "no_recent_reel", T0.isoformat())
 
 
-def test_graph_token_expired_logs_fails_the_doctor_and_never_shows_the_token(tmp_path, monkeypatch):
-    """NEGATIVE CONTROL. Code 190 (the live token "Session has expired on 20-Aug-26") stops Graph for the pass,
-    logs scrape_outage reason=graph_token_expired at error with Meta's message, and the doctor FAILs with the
-    paste-a-token remedy. Meta can echo the token in its message: it appears in no log line, no doctor row and
-    no file. The next pass Meta answers clears the FAIL by itself."""
+def test_graph_token_expired_logs_and_never_shows_the_token(tmp_path, monkeypatch):
+    """NEGATIVE CONTROL. Code 190 (the live token "Session has expired on 20-Aug-26") stops Graph for the pass and
+    logs scrape_outage reason=graph_token_expired at error with Meta's message. Meta can echo the token in its
+    message: it appears in no log line and no file. Nothing about the refusal is stored, so the next pass with a
+    token Meta accepts measures again."""
     _creds(monkeypatch)
     cfg = Config(root=tmp_path)
     _sidecar(cfg, ["#alpha"])
-    assert doctor._instagram_graph_check(cfg)["severity"] == "ok"
     refusal = {"error": {"code": 190, "error_subcode": 463, "type": "OAuthException",
                          "message": f"Error validating access token {TOKEN}: Session has expired on 20-Aug-26."}}
     _graph(monkeypatch, search=lambda q: (400, refusal))
@@ -145,16 +144,43 @@ def test_graph_token_expired_logs_fails_the_doctor_and_never_shows_the_token(tmp
     outage = [r for r in _logs(cfg, "scrape_outage") if r.get("reason") == "graph_token_expired"]
     assert len(outage) == 1 and outage[0]["level"] == "error"
     assert "Session has expired on 20-Aug-26" in outage[0]["message"]
-    row = doctor._instagram_graph_check(cfg)
-    assert row["severity"] == "fail" and row["ok"] is False
-    assert row["hint"].startswith(EXPIRED) and "Session has expired" in row["hint"]
-    for text in (cfg.log_path.read_text(), json.dumps(row), *(p.read_text() for p in cfg.control.glob("*.json"))):
+    assert not (cfg.control / "graph_token_refused.json").exists()
+    for text in (cfg.log_path.read_text(), *(p.read_text() for p in cfg.control.glob("*.json"))):
         assert TOKEN not in text
     reset_safari_tick_slot()                                              # the operator pastes a new token
     _graph(monkeypatch, search=lambda q: (200, {"data": [{"id": "h_alpha"}]}), top={"h_alpha": [
         {"media_product_type": "REELS", "like_count": 40, "timestamp": _ts(T0)}]})
     assert refresh_store_if_due(cfg, now=T0 + timedelta(minutes=10))["refreshed"] is True
-    assert doctor._instagram_graph_check(cfg)["severity"] == "ok"
+
+
+def test_the_doctor_asks_meta_about_the_current_token(tmp_path, monkeypatch):
+    """NEGATIVE CONTROL. The doctor row is Meta's answer about the CURRENT token, asked now with one GET /me (no
+    hashtag quota), never a stored verdict: a refusal FAILs with Meta's words and never the token; the moment
+    Meta accepts the token the row passes; an unreachable Meta WARNs; observe mode asks nothing."""
+    _creds(monkeypatch)
+    cfg = Config(root=tmp_path)
+    asked = []
+    refusal = {"error": {"code": 190, "error_subcode": 463, "type": "OAuthException",
+                         "message": f"Error validating access token {TOKEN}: Session has expired on 20-Aug-26."}}
+
+    def refuse(url, params=None, timeout=None):
+        asked.append((url.rsplit("/", 1)[-1], params.get("access_token") == TOKEN))
+        return _Resp(400, refusal)
+
+    def accept(url, params=None, timeout=None):
+        return _Resp(200, {"id": "1"})
+
+    def unreachable(url, params=None, timeout=None):
+        raise requests.exceptions.ConnectionError(f"Max retries exceeded with url: {url}?access_token={TOKEN}")
+    row = doctor._instagram_graph_check(cfg, get=refuse)
+    assert asked == [("me", True)]
+    assert row["severity"] == "fail" and row["hint"].startswith(EXPIRED) and "Session has expired" in row["hint"]
+    assert TOKEN not in json.dumps(row)
+    assert doctor._instagram_graph_check(cfg, get=accept)["severity"] == "ok"
+    row = doctor._instagram_graph_check(cfg, get=unreachable)
+    assert row["severity"] == "warn" and TOKEN not in json.dumps(row)
+    assert doctor._instagram_graph_check(cfg, get=refuse, probe_policy="observe") is None
+    assert len(asked) == 1
 
 
 def test_graph_transport_error_text_never_carries_the_token(tmp_path, monkeypatch):
@@ -243,3 +269,4 @@ def test_graph_never_sends_a_keyword_records_name_as_a_node_id(tmp_path, monkeyp
     m = load_measurements(cfg)
     assert m["#alpha"]["graph_id"] == "h_alpha" and m["#alpha"]["current_top_reel_like_max_7d"] == 300.0
     assert m["#beta"]["current_top_reel_like_max_7d"] == 40.0
+

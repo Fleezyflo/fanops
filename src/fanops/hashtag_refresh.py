@@ -588,66 +588,56 @@ def _refresh_pass(cfg: Config, *, scrape_client=None, now=None, known_names=None
         nonlocal i, tried, measured
         from fanops.errors import redact
         from fanops.meta_graph import (GraphQuotaExhausted, GraphRefused, GraphThrottled, GraphUnreachable,
-                                       clear_graph_token_refused, note_graph_token_refused, resolve_hashtag,
-                                       top_reel_likes)
+                                       resolve_hashtag, top_reel_likes)
         from fanops.source_tags_sidecar import _cache_lookup, _note_graph_id
-        answered = False
-        try:
-            while i < len(queue):
-                tag = queue[i]
-                prev = cache.get(tag) or {}
-                tried += 1
-                try:
-                    gid = prev.get("graph_id")                   # a keyword-search record's id is its own name
-                    hid = (_cache_lookup(cfg, tag) or {}).get("id") or (gid if gid != tag else None)
-                    if not hid:
-                        hid = resolve_hashtag(cfg, tag)
-                        _note_graph_id(cfg, tag, hid)            # the shared 30-per-7-days search tally
-                    like_n, like_max = top_reel_likes(cfg, hid, now=now) if hid else (None, None)
-                except GraphQuotaExhausted:
-                    log("hashtags", tag, "graph_quota", level="warning", reason="graph_quota_exhausted",
-                        queue_left=len(queue) - i,
-                        detail="Meta Hashtag Search allows 30 unique hashtags per 7 days; Safari takes the rest")
-                    return "handoff"
-                except GraphRefused as e:
-                    msg = redact(e.message, cfg.meta_graph_token, limit=160)
-                    if e.code == 190:                            # token expired or invalid: every call refuses
-                        answered = False
-                        note_graph_token_refused(cfg, msg)
-                        log("hashtags", "-", "scrape_outage", level="error", reason="graph_token_expired",
-                            subcode=e.subcode, message=msg,
-                            detail="META_GRAPH_TOKEN expired — paste a new long-lived token into ~/FanOps/.env")
-                        return "handoff"
-                    answered = True
-                    i += 1                                       # Meta refused THIS tag: its answer, next tag
-                    unresolved.append({"tag": tag, "reason": "refused", "code": e.code, "message": msg})
-                    log("hashtags", tag, "unresolved", level="warning", reason="graph_refused", code=e.code,
-                        subcode=e.subcode, message=msg)
-                    continue
-                except (GraphThrottled, GraphUnreachable) as e:
-                    word = "graph_throttled" if isinstance(e, GraphThrottled) else "graph_unreachable"
-                    log("hashtags", tag, "graph_stop", level="warning", reason=word,
-                        err=redact(str(e), cfg.meta_graph_token, limit=160), queue_left=len(queue) - i)
-                    return word
-                answered = True
-                i += 1
+        while i < len(queue):
+            tag = queue[i]
+            prev = cache.get(tag) or {}
+            tried += 1
+            try:
+                gid = prev.get("graph_id")                   # a keyword-search record's id is its own name
+                hid = (_cache_lookup(cfg, tag) or {}).get("id") or (gid if gid != tag else None)
                 if not hid:
-                    unresolved.append({"tag": tag, "reason": "no_match"})
-                    continue
-                ids[tag] = hid
-                if _metric({"like_count": like_n}) is None:      # no item showed likes: unmeasured, as Safari
-                    continue
-                rec = {**prev, "graph_id": hid, "measured_at": stamp, "like_count": like_n}
-                if like_max is not None:
-                    rec["current_top_reel_like_max_7d"] = like_max
-                _stamp_or_carry(rec, prev, "current_top_reel_like_max_7d", stamp)
-                cache[tag] = rec; measured += 1
-                log("hashtags", tag, "measured", source="graph", tried=tried, measured=measured,
-                    queue_left=len(queue) - i, like_count=like_n, reel_like_max_7d=like_max)
-            return None
-        finally:
-            if answered:
-                clear_graph_token_refused(cfg)
+                    hid = resolve_hashtag(cfg, tag)
+                    _note_graph_id(cfg, tag, hid)            # the shared 30-per-7-days search tally
+                like_n, like_max = top_reel_likes(cfg, hid, now=now) if hid else (None, None)
+            except GraphQuotaExhausted:
+                log("hashtags", tag, "graph_quota", level="warning", reason="graph_quota_exhausted",
+                    queue_left=len(queue) - i,
+                    detail="Meta Hashtag Search allows 30 unique hashtags per 7 days; Safari takes the rest")
+                return "handoff"
+            except GraphRefused as e:
+                msg = redact(e.message, cfg.meta_graph_token, limit=160)
+                if e.code == 190:                            # token expired or invalid: every call refuses
+                    log("hashtags", "-", "scrape_outage", level="error", reason="graph_token_expired",
+                        subcode=e.subcode, message=msg,
+                        detail="META_GRAPH_TOKEN expired — paste a new long-lived token into ~/FanOps/.env")
+                    return "handoff"
+                i += 1                                       # Meta refused THIS tag: its answer, next tag
+                unresolved.append({"tag": tag, "reason": "refused", "code": e.code, "message": msg})
+                log("hashtags", tag, "unresolved", level="warning", reason="graph_refused", code=e.code,
+                    subcode=e.subcode, message=msg)
+                continue
+            except (GraphThrottled, GraphUnreachable) as e:
+                word = "graph_throttled" if isinstance(e, GraphThrottled) else "graph_unreachable"
+                log("hashtags", tag, "graph_stop", level="warning", reason=word,
+                    err=redact(str(e), cfg.meta_graph_token, limit=160), queue_left=len(queue) - i)
+                return word
+            i += 1
+            if not hid:
+                unresolved.append({"tag": tag, "reason": "no_match"})
+                continue
+            ids[tag] = hid
+            if _metric({"like_count": like_n}) is None:      # no item showed likes: unmeasured, as Safari
+                continue
+            rec = {**prev, "graph_id": hid, "measured_at": stamp, "like_count": like_n}
+            if like_max is not None:
+                rec["current_top_reel_like_max_7d"] = like_max
+            _stamp_or_carry(rec, prev, "current_top_reel_like_max_7d", stamp)
+            cache[tag] = rec; measured += 1
+            log("hashtags", tag, "measured", source="graph", tried=tried, measured=measured,
+                queue_left=len(queue) - i, like_count=like_n, reel_like_max_7d=like_max)
+        return None
 
     def _charge_user(user: str | None, user_tried: int, stop_exc: BaseException | None) -> dict | None:
         nonlocal platform_stop, stop_reason_word

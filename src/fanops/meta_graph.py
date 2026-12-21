@@ -361,37 +361,11 @@ def top_reel_likes(cfg: Config, hid: str, *, now: datetime, get=None) -> tuple[O
     return (float(median(likes)) if likes else None), (max(reels) if reels else None)
 
 
-# Meta's code-190 refusal of META_GRAPH_TOKEN (expired / invalid) on the hashtag remeasure. The tick writes it,
-# `fanops doctor` reads it, and the next Graph answer clears it — a self-healing breadcrumb, like insights_blocked.
-_TOKEN_REFUSED_NAME = "graph_token_refused.json"
-
-
-def graph_token_refused(cfg: Config) -> Optional[dict]:
-    """{"at", "message"} of Meta's last code-190 refusal on the hashtag remeasure, or None. The message is
-    Meta's own text with the token scrubbed. An unreadable file reads None."""
-    try:
-        d = json.loads((cfg.control / _TOKEN_REFUSED_NAME).read_text())
-    except (OSError, ValueError):
-        return None
-    return d if isinstance(d, dict) else None
-
-
-def note_graph_token_refused(cfg: Config, message: str) -> None:
-    """Persist the code-190 breadcrumb. `message` is scrubbed of the token before it is written."""
-    try:
-        cfg.control.mkdir(parents=True, exist_ok=True)
-        (cfg.control / _TOKEN_REFUSED_NAME).write_text(json.dumps({
-            "at": _now().isoformat(), "message": redact(message, cfg.meta_graph_token, limit=160)}))
-    except OSError as e:
-        get_logger(cfg)("hashtags", "-", "graph_token_note_failed", err=str(e)[:120])
-
-
-def clear_graph_token_refused(cfg: Config) -> None:
-    """Meta answered with the token: drop the breadcrumb (absent is already clear)."""
-    try:
-        (cfg.control / _TOKEN_REFUSED_NAME).unlink(missing_ok=True)
-    except OSError as e:
-        get_logger(cfg)("hashtags", "-", "graph_token_clear_failed", err=str(e)[:120])
+def check_graph_token(cfg: Config, *, get=None) -> None:
+    """Meta's own word on the CURRENT META_GRAPH_TOKEN: one GET /me, read when asked and never stored (a stored
+    verdict outlives the token it judged). Returns when Meta answers; raises GraphRefused (code 190: expired or
+    revoked), GraphUnreachable or GraphThrottled, as the hashtag reads do. Spends no Hashtag Search quota."""
+    _hashtag_get(cfg, "me", {"fields": "id"}, get=get)
 
 
 _MEDIA_FIELDS = "id,permalink,media_product_type,timestamp,caption"   # caption added (ledger-rebuild): the inverse projection mirrors a live-only media's caption (display-only); resolve ignores the extra field

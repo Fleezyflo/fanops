@@ -92,13 +92,15 @@ def _hashtag_scrape_check(cfg: Config) -> dict | None:
 _GRAPH_TOKEN_EXPIRED = "META_GRAPH_TOKEN expired — paste a new long-lived token into ~/FanOps/.env"
 
 
-def _instagram_graph_check(cfg: Config) -> dict | None:
-    """Instagram tag activity's Meta Graph source, judged from what the tick recorded, without calling Meta. FAIL when
-    Meta refused the token (code 190) on the last Graph call — the next pass Meta answers clears it; WARN when the
-    token or META_IG_USER_ID is unset. N/A (omitted) when Instagram tags are measured by nothing (no Graph
-    credential, no scrape account). Never echoes the token."""
+def _instagram_graph_check(cfg: Config, *, get=None, probe_policy: str = "live") -> dict | None:
+    """Instagram tag activity's Meta Graph source: Meta's own word on the CURRENT token (one GET /me, no hashtag
+    quota), asked now and never read from a stored verdict. FAIL when Meta refuses the token (code 190: expired
+    or revoked) or refuses the read; WARN when Meta cannot be reached, or the token or META_IG_USER_ID is unset.
+    N/A (omitted) when Instagram tags are measured by nothing (no Graph credential, no scrape account), and on
+    probe_policy='observe', which makes no network call. Never echoes the token."""
+    from fanops.errors import redact
     from fanops.ig_hashtag_scrape import scrape_users
-    from fanops.meta_graph import graph_token_refused
+    from fanops.meta_graph import GraphRefused, GraphThrottled, GraphUnreachable, check_graph_token
     lbl = "Instagram tag activity source (Meta Graph Hashtag Search)"
     token, user_id = cfg.meta_graph_token, cfg.meta_ig_user_id
     if not (token or user_id or scrape_users(cfg)):
@@ -108,12 +110,20 @@ def _instagram_graph_check(cfg: Config) -> dict | None:
         return _check(lbl, severity="warn",
                       hint=f"{missing} unset — Instagram tags are measured only through Safari, whose endpoints "
                            "Instagram retired; paste a long-lived token into ~/FanOps/.env")
-    refused = graph_token_refused(cfg)
-    if refused is not None:
-        return _check(lbl, False, f"{_GRAPH_TOKEN_EXPIRED} (Meta, {refused.get('at')}: {refused.get('message')}; a "
-                                  "META_GRAPH_TOKEN in the OS keychain outranks .env)")
+    if probe_policy == "observe":
+        return None
+    try:
+        check_graph_token(cfg, get=get)
+    except GraphRefused as e:
+        msg = redact(e.message, token, limit=160)
+        if e.code == 190:
+            return _check(lbl, False, f"{_GRAPH_TOKEN_EXPIRED} (Meta: {msg}; a META_GRAPH_TOKEN in the OS keychain "
+                                      "outranks .env)")
+        return _check(lbl, False, f"Meta refused the token's read (code {e.code}: {msg})")
+    except (GraphUnreachable, GraphThrottled) as e:
+        return _check(lbl, severity="warn", hint=f"could not reach Meta to check META_GRAPH_TOKEN "
+                                                 f"({redact(str(e), token, limit=120)})")
     return _check(lbl, True, "")
-
 
 def _zernio_reach_check(cfg: Config, *, auth=None):
     """T10: the 'Zernio backend auth ok' check dict, or None when the deployment has no Zernio key (N/A). Does
@@ -715,7 +725,7 @@ def _assemble_doctor_checks(cfg: Config, *, get=None, zernio_auth=None,
     htag = _hashtag_scrape_check(cfg)
     if htag is not None:
         checks.append(htag)
-    gtag = _instagram_graph_check(cfg)
+    gtag = _instagram_graph_check(cfg, get=get, probe_policy=probe_policy)
     if gtag is not None:
         checks.append(gtag)
 
