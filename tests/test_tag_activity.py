@@ -135,6 +135,19 @@ def test_tiktok_reads_statsv2_never_the_zeroed_legacy_stats():
     assert ta._tiktok_observe(_Session(), "#hiphop") == {"videos": 16072948.0, "views": 230666496005.0}
 
 
+def test_tiktok_tag_with_no_videos_is_measured_at_its_views(tmp_path):
+    """#smollettcase, 21 Dec 2026: TikTok answered statsV2 {videoCount "0", viewCount "24"}, and its legacy `stats`
+    block said the same, while #hiphop in the same session read in full. The parser took "no videos, some views" for
+    a zeroed counter, failed the tag every day and held the posts that needed it. The value is the tag's views."""
+    cfg = Config(root=tmp_path)
+    _sidecar(cfg, {"src_1": _catalog(["#smollettcase"])})
+    measure_activity_if_due(cfg, session=_Session(tiktok=lambda n: _tt_ok(videos="0", views="24")), now=T0)
+    store = load_activity(cfg)
+    assert "failed" not in store["tiktok"]["#smollettcase"]
+    assert recent_activity("tiktok", "#smollettcase", store=store, measurements={}, now=T0) == \
+        Activity(24.0, None, iso_z(T0))
+
+
 def test_tiktok_unknown_tag_is_a_measured_absence(tmp_path):
     cfg = Config(root=tmp_path)
     _sidecar(cfg, {"src_1": _catalog(["#qzxvkplmwtrhjn"])})
@@ -319,11 +332,10 @@ def test_every_failure_leaves_the_tag_unmeasured_and_holds_the_platform(tmp_path
 _TAG_FAILS = [                                                           # one tag's own failure
     ("refused", lambda: _Resp(200, {"statusCode": 10101})),
     ("shape", lambda: _Resp(200, {"statusCode": 0, "challengeInfo": {}})),
-    ("shape", lambda: _tt_ok(videos="0", views="5")),                    # the zeroed-counter pattern
 ]
 
 
-@pytest.mark.parametrize("why,bad", _TAG_FAILS, ids=["refused", "shape_empty", "shape_zeroed"])
+@pytest.mark.parametrize("why,bad", _TAG_FAILS, ids=["refused", "shape_empty"])
 def test_one_tags_failure_is_recorded_on_it_and_the_pass_goes_on(tmp_path, why, bad):
     """NEGATIVE CONTROL. One tag TikTok refused, or answered in a shape that is not data, held the whole platform for
     12 hours, and `_due` tried that never-counted tag first again on every retry: TikTok counting stopped for good.

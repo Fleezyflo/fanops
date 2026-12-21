@@ -517,6 +517,9 @@ def _tag_counting_checks(cfg: Config, now: datetime) -> list[dict]:
             parts.append(f"Counting hasn't succeeded since {iso_z(last_ok) if last_ok else 'it began'}; "
                          f"see the tag_activity lines in run.log.")
         parts.append(f"{n['fresh']} fresh, {n['due']} due, {n['zero']} zero of the {len(needed)} names unsent posts need")
+        if n["failed"]:
+            parts.append(f"{n['failed']} whose last count failed"
+                         + (f", next try after {iso_z(n['retry_at'])}" if n["retry_at"] is not None else ""))
         if n["expires_at"] is not None:
             parts.append(f"oldest needed count expires {iso_z(n['expires_at'])}")
         if held:

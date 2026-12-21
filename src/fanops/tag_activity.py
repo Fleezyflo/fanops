@@ -268,18 +268,26 @@ def _is_due(plat: str, rec, now: datetime) -> bool:
 
 def count_summary(plat: str, names, *, store: dict, now: datetime) -> dict:
     """Where the counts of `names` on `plat` stand, each tag on its own reading (the platform's stop set aside):
-    fresh (a positive number), zero (the platform's own zero), due (never counted, expired or failed);
-    `expires_at`, when the oldest fresh reading among them expires."""
+    fresh (a positive number), zero (the platform's own zero), due (the measuring pass counts it now, by `_is_due`:
+    never counted, or expired), failed (its last count failed and the pass waits `_FAILED_WAIT` before trying it
+    again); `expires_at`, when the oldest fresh reading among them expires; `retry_at`, the first failed name's
+    next try."""
     recs = store.get(plat) if isinstance(store, dict) and isinstance(store.get(plat), dict) else {}
-    out = {"fresh": 0, "zero": 0, "due": 0, "expires_at": None}
+    out = {"fresh": 0, "zero": 0, "due": 0, "failed": 0, "expires_at": None, "retry_at": None}
     for t in names:
         rec = recs.get(norm_tag(t))
         read = recent_activity(plat, t, store={plat: recs}, measurements={}, now=now)
         at = _ts(rec.get("measured_at")) if isinstance(rec, dict) else None
         if read.value is not None:
             out["fresh" if read.value > 0 else "zero"] += 1
-        else:
+        elif _is_due(plat, rec, now):
             out["due"] += 1
+        else:
+            out["failed"] += 1
+            failed = rec.get("failed") if isinstance(rec, dict) else None
+            failed_at = _ts(failed.get("at")) if isinstance(failed, dict) else None
+            if failed_at is not None:
+                out["retry_at"] = min(x for x in (out["retry_at"], failed_at + _FAILED_WAIT) if x is not None)
         if at is not None and now - at < MAX_AGE:
             out["expires_at"] = min(x for x in (out["expires_at"], at + MAX_AGE) if x is not None)
     return out
@@ -421,8 +429,8 @@ def _tiktok_observe(session, tag: str) -> dict:
     s2 = info.get("statsV2") if isinstance(info, dict) else None
     videos = _count(s2.get("videoCount")) if isinstance(s2, dict) else None
     views = _count(s2.get("viewCount")) if isinstance(s2, dict) else None
-    if videos is None or views is None or (videos == 0 and views > 0):
-        raise TagUnmeasured("shape", "statsV2")                     # the zeroed-counter pattern is not data
+    if videos is None or views is None:                             # "0 videos, 24 views" is an answer: the value
+        raise TagUnmeasured("shape", "statsV2")                     # is the views (#smollettcase, 21 Dec 2026)
     return {"videos": videos, "views": views}
 
 
