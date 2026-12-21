@@ -243,3 +243,19 @@ def test_graph_never_sends_a_keyword_records_name_as_a_node_id(tmp_path, monkeyp
     m = load_measurements(cfg)
     assert m["#alpha"]["graph_id"] == "h_alpha" and m["#alpha"]["current_top_reel_like_max_7d"] == 300.0
     assert m["#beta"]["current_top_reel_like_max_7d"] == 40.0
+
+
+def test_a_refusal_belongs_to_the_token_meta_refused(tmp_path, monkeypatch):
+    """NEGATIVE CONTROL. The code-190 record names the token Meta refused (a fingerprint, never the token). The
+    same token keeps the doctor FAIL; a newly pasted token clears it at once, before any Graph call — a refusal
+    of one token says nothing about another."""
+    _creds(monkeypatch)
+    cfg = Config(root=tmp_path)
+    mg.note_graph_token_refused(cfg, "Error validating access token: Session has expired on 20-Aug-26.")
+    assert doctor._instagram_graph_check(cfg)["severity"] == "fail"
+    assert TOKEN not in (cfg.control / "graph_token_refused.json").read_text()
+    monkeypatch.setenv("META_GRAPH_TOKEN", "-".join(("fake", "graph", "rotated", "9876543210")))
+    assert mg.graph_token_refused(cfg) is None
+    assert doctor._instagram_graph_check(cfg)["severity"] == "ok"
+    monkeypatch.setenv("META_GRAPH_TOKEN", TOKEN)
+    assert doctor._instagram_graph_check(cfg)["severity"] == "fail"

@@ -22,6 +22,7 @@ Design rules:
   "(#100) Tried accessing nonexisting field" — so post volume is genuinely unavailable, and the earlier
   likes+comments SUM was a number we invented rather than one the platform published."""
 from __future__ import annotations
+import hashlib
 import json
 import random
 import re
@@ -363,25 +364,35 @@ def top_reel_likes(cfg: Config, hid: str, *, now: datetime, get=None) -> tuple[O
 
 # Meta's code-190 refusal of META_GRAPH_TOKEN (expired / invalid) on the hashtag remeasure. The tick writes it,
 # `fanops doctor` reads it, and the next Graph answer clears it — a self-healing breadcrumb, like insights_blocked.
+# It names the token Meta refused by fingerprint, so a newly pasted token is not judged by the old one's refusal.
 _TOKEN_REFUSED_NAME = "graph_token_refused.json"
 
 
+def _token_print(token: Optional[str]) -> Optional[str]:
+    """A short sha256 of the token: tells two tokens apart, reveals nothing of either."""
+    return hashlib.sha256(token.encode()).hexdigest()[:16] if token else None
+
+
 def graph_token_refused(cfg: Config) -> Optional[dict]:
-    """{"at", "message"} of Meta's last code-190 refusal on the hashtag remeasure, or None. The message is
-    Meta's own text with the token scrubbed. An unreadable file reads None."""
+    """{"at", "message", "token"} of Meta's last code-190 refusal of the CURRENT token, or None. The message is
+    Meta's own text with the token scrubbed. An unreadable file, or a refusal of another token, reads None."""
     try:
         d = json.loads((cfg.control / _TOKEN_REFUSED_NAME).read_text())
     except (OSError, ValueError):
         return None
-    return d if isinstance(d, dict) else None
+    if not isinstance(d, dict) or d.get("token") != _token_print(cfg.meta_graph_token):
+        return None
+    return d
 
 
 def note_graph_token_refused(cfg: Config, message: str) -> None:
-    """Persist the code-190 breadcrumb. `message` is scrubbed of the token before it is written."""
+    """Persist the code-190 breadcrumb for the current token. `message` is scrubbed of the token before it is
+    written; the token itself is kept only as its fingerprint."""
     try:
         cfg.control.mkdir(parents=True, exist_ok=True)
         (cfg.control / _TOKEN_REFUSED_NAME).write_text(json.dumps({
-            "at": _now().isoformat(), "message": redact(message, cfg.meta_graph_token, limit=160)}))
+            "at": _now().isoformat(), "message": redact(message, cfg.meta_graph_token, limit=160),
+            "token": _token_print(cfg.meta_graph_token)}))
     except OSError as e:
         get_logger(cfg)("hashtags", "-", "graph_token_note_failed", err=str(e)[:120])
 
