@@ -217,13 +217,14 @@ def test_requeue_rate_limit_skips_real_submission_id(tmp_path, monkeypatch):
 def test_a_failed_429_is_not_resent_in_its_pass_and_returns_after_the_hour(tmp_path, monkeypatch, mocker):
     """One `fanops run` pass calls publish_due once per advance. Main re-queued a 429 on the next call and
     sent it again on the call after. The daemon requeue now waits out an hour, counted from the claim that
-    took the 429 (submission_started_at); after it the post comes back due at once, with no operator action.
-    Zernio parks a 429 needs_reconcile, so the `failed` rate_limit row is seeded: the shape older rows carry."""
+    took the 429 (submission_started_at); after it the post comes back on the cadence owner's next slot and
+    is sent there, with no operator action. Zernio parks a 429 needs_reconcile, so the `failed` rate_limit
+    row is seeded: the shape older rows carry."""
     from datetime import datetime, timedelta, timezone
     import fanops.post.publish_requeue as requeue
     import fanops.post.run as run
     from fanops.models import Source
-    from fanops.timeutil import iso_z
+    from fanops.timeutil import iso_z, parse_iso
     t0 = datetime(2026, 11, 10, 12, 0, tzinfo=timezone.utc)
     clock = {"now": t0}
 
@@ -271,7 +272,11 @@ def test_a_failed_429_is_not_resent_in_its_pass_and_returns_after_the_hour(tmp_p
     p = publish_at(2)                                   # ... and sent it again here, in the same pass
     assert sent == []
     assert p.state is PostState.failed and p.error_kind is ErrorKind.rate_limit
-    p = publish_at(61)                                  # the hour has passed: re-queued due now, sent this pass
+    p = publish_at(61)                                  # the hour has passed: re-queued on the cadence owner's slot
+    assert sent == [] and p.state is PostState.queued and p.daemon_transient_retry == 1
+    slot = parse_iso(p.scheduled_time)
+    assert slot > clock["now"]
+    p = publish_at(int((slot - t0).total_seconds() // 60) + 1)   # sent at that slot
     assert len(sent) == 1
     assert p.state is PostState.needs_reconcile and p.submission_id == "z_2" and p.daemon_transient_retry == 1
 

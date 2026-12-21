@@ -2,8 +2,11 @@
 
 The window is backlog_grace_s (two daemon ticks). The slotting owner is
 suggest_times_for_batch — the same function Approve's re-spread and Schedule's
-Reschedule call. A just-due post still publishes. Dryrun is not a send.
+Reschedule call. A just-due post still publishes. Dryrun is not a send. Every
+automatic re-arm (the daemon re-queues, the Studio retries) takes its slot from
+the same owner.
 """
+import json
 from datetime import datetime, timedelta, timezone
 
 from fanops.config import Config
@@ -218,3 +221,76 @@ def test_respread_lands_clear_of_the_send_this_tick_made(tmp_path, monkeypatch):
     led = Ledger.load(cfg)
     claimed = parse_iso(led.posts["due"].submission_started_at)
     assert parse_iso(led.posts["late"].scheduled_time) >= claimed + timedelta(minutes=120)
+
+
+def _failed(cfg, pid, kind, *, claimed, when=None):
+    from fanops.models import ErrorKind
+    _seed(cfg, pid, when or iso_z(claimed))
+    with Ledger.transaction(cfg) as led:
+        led.posts[pid] = led.posts[pid].model_copy(update={
+            "state": PostState.failed, "error_kind": ErrorKind[kind], "error_reason": f"zernio {kind}",
+            "submission_started_at": iso_z(claimed)})
+
+
+def _clear_of_claims(led, slot, *, gap_min=120):
+    claims = [parse_iso(p.submission_started_at) for p in led.posts.values() if p.submission_started_at]
+    return all(abs((slot - c).total_seconds()) >= gap_min * 60 for c in claims)
+
+
+def test_a_daemon_requeue_takes_its_slot_from_the_cadence_owner(tmp_path, monkeypatch):
+    """21 Dec 2026: the 429 re-queue wrote `now` and the transient re-queue kept the row's old time, so a re-armed
+    row was sent on the tick that re-armed it, outside the gap and the daily cap: the burst by a side door."""
+    import fanops.post.publish_requeue as requeue
+
+    class _Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return NOW
+
+    _live(monkeypatch)
+    _cadence(monkeypatch)
+    monkeypatch.setattr(requeue, "datetime", _Clock)
+    cfg = Config(root=tmp_path)
+    _sent(cfg, "s1", NOW - timedelta(hours=5))
+    _sent(cfg, "s2", NOW - timedelta(minutes=30))          # "a" has used today's two
+    _failed(cfg, "r429", "rate_limit", claimed=NOW - timedelta(hours=3))   # past the 429's hour of cool-off
+    _failed(cfg, "rtr", "transient", claimed=NOW - timedelta(hours=3))
+    requeue._requeue_failed_posts(cfg)
+    led = Ledger.load(cfg)
+    slots = {pid: parse_iso(led.posts[pid].scheduled_time) for pid in ("r429", "rtr")}
+    for pid, slot in slots.items():
+        assert led.posts[pid].state is PostState.queued
+        assert slot > NOW and slot.date() > NOW.date()        # not due now, and not on the full day
+        assert _clear_of_claims(led, slot)
+    _assert_cadence(list(slots.values()))
+    recs = [json.loads(ln) for ln in cfg.log_path.read_text().splitlines() if ln.strip()]
+    assert sorted((r["unit_id"], r["kind"], r["scheduled_time"]) for r in recs if r["outcome"] == "requeued") == \
+        [("r429", "rate_limit", led.posts["r429"].scheduled_time), ("rtr", "transient", led.posts["rtr"].scheduled_time)]
+
+
+def test_a_studio_retry_takes_its_slot_from_the_cadence_owner_inside_the_window(tmp_path, monkeypatch):
+    """Sep 8: a Studio retry kept a row's old time, 09:08Z (04:08 on the operator's clock), outside the account's
+    09-23 window, where it still sat on 21 Dec. The retry takes the cadence owner's slot, inside the window."""
+    import fanops.studio.actions_recover as actions_recover
+    from zoneinfo import ZoneInfo
+    _live(monkeypatch)
+    _cadence(monkeypatch)
+    monkeypatch.setenv("FANOPS_OPERATOR_TZ", "America/New_York")
+    monkeypatch.setattr(actions_recover, "_now", lambda _now: NOW)
+    cfg = Config(root=tmp_path)
+    cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
+    cfg.accounts_path.write_text(json.dumps({"accounts": [
+        {"handle": "@a", "account_id": "98432", "platforms": ["instagram"], "status": "active",
+         "daily_window": [9, 23]}]}))
+    _sent(cfg, "s1", NOW - timedelta(hours=5))
+    _sent(cfg, "s2", NOW - timedelta(minutes=30))          # "a" has used today's two
+    _failed(cfg, "old", "transient", claimed=NOW - timedelta(hours=3), when="2026-06-02T09:08:00Z")
+    res = actions_recover.recover_posts(cfg, ["old"], action="retry", reason="test")
+    assert res.ok and res.detail["retried"] == 1
+    led = Ledger.load(cfg)
+    zone = ZoneInfo("America/New_York")
+    slot = parse_iso(led.posts["old"].scheduled_time)
+    assert led.posts["old"].state is PostState.queued
+    assert slot > NOW and slot.astimezone(zone).date() > NOW.astimezone(zone).date()
+    assert 9 <= slot.astimezone(zone).hour < 23
+    assert _clear_of_claims(led, slot)
