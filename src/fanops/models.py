@@ -477,6 +477,11 @@ class Post(BaseModel):
     error_kind: Optional[ErrorKind] = None      # MOL-781: typed failure kind; written with failed/error via set_post_state
     daemon_transient_retry: int = 0             # MOL-812: daemon re-queue cycles consumed for failed-transient (no submission_id).
                                                 # Cap is post/run._DAEMON_TRANSIENT_MAX — never copied into error_reason.
+    send_generation: int = 0                    # creates of this incarnation whose Idempotency-Key is burnt: the
+                                                # vendor confirmed it failed (reconcile's `failed` write) or Zernio
+                                                # answered 422 idempotency_key_reused (publish's key_burnt verdict,
+                                                # carried by _NET_POST_FIELDS). The next send is a new create under a
+                                                # new key (zernio._request_name). 0 on old ledgers: keys unchanged.
     ig_confirm_failopen_count: int = 0          # legacy IG-confirm fail-open counter; kept so old rows load. Promotion resets it.
     metrics: dict = Field(default_factory=dict)
     # P3 append-only metrics time-series: one sparse row per captured cadence offset, each a superset of

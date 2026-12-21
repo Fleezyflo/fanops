@@ -23,7 +23,9 @@ Consequence (the honest boundary): AUDIT H1 (Phase D) stamps EVERY crossposted p
 idempotency token (submission_id="fanops_..."), which is not a real backend id, so such a post is never
 a Zernio GET key, but it IS still visited, so the (state, age) escalation can move a crash-stranded
 `submitting` claim into `needs_reconcile`. A post with genuinely NO submission_id at all (older data) is
-SKIPPED for human reconcile (the digest surfaces it). A real backend id from an ambiguous-5xx body
+SKIPPED for human reconcile (the digest surfaces it), except one park that is not ambiguous: a 422
+`idempotency_key_reused` created nothing and burnt its key, so `_rearm_burnt_keys` moves it to its next send
+generation, failed/transient, as reconcile's own `failed` write does. A real backend id from an ambiguous-5xx body
 overwrites the token, making that post cleanly auto-reconcilable. We never guess a post's fate — a wrong
 guess either drops a live post (untrackable) or re-queues a live one (double-publish), the exact
 C1/cascade hazards.
@@ -114,6 +116,25 @@ def _reopen_misclassified_failures(led: Ledger, log) -> None:
               or "unpollable fanops_*" in reason or "unpollable birth token" in reason):
             led.set_post_state(post.id, PostState.needs_reconcile)
             log("reconcile", post.id, "healed: failed->needs_reconcile", prior=reason[:80])
+
+
+_BURNT_KEY_PARK = "zernio idempotency_key_reused:"     # the 422 park's reason before it was publish's key_burnt verdict
+
+
+def _rearm_burnt_keys(led: Ledger, log) -> None:
+    """Re-arm the rows parked on a 422 `idempotency_key_reused` before that answer became publish's key_burnt verdict.
+    The 422 created nothing and burnt the key, the same fact as a vendor-confirmed failure, but a park is never
+    re-sent and has no submission id to poll, so nothing ever moved it. Bump the generation and mark it
+    failed/transient, as reconcile's `failed` write does: the daemon re-queue sends it as a new create under a new
+    key, bounded by its _DAEMON_TRANSIENT_MAX cap."""
+    for post in list(led.posts.values()):
+        if (post.state is PostState.needs_reconcile and not is_real_submission_id(post.submission_id)
+                and (post.error_reason or "").startswith(_BURNT_KEY_PARK)):
+            gen = post.send_generation + 1
+            led.posts[post.id] = post.model_copy(update={"send_generation": gen})
+            led.set_post_state(post.id, PostState.failed, error_kind=ErrorKind.transient,
+                               error_reason="reconciled: idempotency key burnt (422 idempotency_key_reused)")
+            log("reconcile", post.id, "rearmed_burnt_key", send_generation=gen)
 
 
 def _verified_candidate_publish(cfg: Config, post, candidate_id: str, body: dict) -> tuple[bool, Optional[str]]:
@@ -785,8 +806,8 @@ def reconcile_due(cfg: Config) -> dict[str, int]:
     where the rest of the per-post logic lives.
 
     Fetch = polled (network). Visit = token_only + local apply (no network): the apply answers a token_only
-    post with no observation, so only the (state, age) escalation can move it. Age ladder and husk reject
-    run even when fetch is empty. Unpollable is not invisible.
+    post with no observation, so only the (state, age) escalation can move it. Age ladder, husk reject and
+    the burnt-key re-arm run even when fetch is empty. Unpollable is not invisible.
 
     Empty fetch -> local-only transaction (husk reject). Caller gates on backend/key. Returns the
     resolved counts."""
@@ -797,9 +818,10 @@ def reconcile_due(cfg: Config) -> dict[str, int]:
     if not (token_only or polled):
         with Ledger.transaction(cfg) as led:
             _reject_exhausted_husks(led, cfg, log)
-        return {"needs_reconcile": len(snapshot.posts_in_state(PostState.needs_reconcile)),
-                "published": len(snapshot.posts_in_state(PostState.published)),
-                "healed_submitting": healed}
+            _rearm_burnt_keys(led, log)
+            return {"needs_reconcile": len(led.posts_in_state(PostState.needs_reconcile)),
+                    "published": len(led.posts_in_state(PostState.published)),
+                    "healed_submitting": healed}
     polled_as: dict[str, str] = {p.id: p.submission_id for p in token_only}   # post_id -> sid at read time (stale guard)
     results: dict[str, object] = {}                      # sid -> info dict OR captured Exception
     if polled:
@@ -837,6 +859,7 @@ def reconcile_posts(led: Ledger, cfg: Config, *, get_status: Optional[GetStatus]
     log = get_logger(cfg)
     _reject_exhausted_husks(led, cfg, log)
     _auto_heal_unbound_submissions(cfg, led, poll, log, now)
+    _rearm_burnt_keys(led, log)
     remint_ids: list[str] = []
     for post in [p for p in led.posts.values()
                  if p.state in _RECONCILABLE
@@ -991,11 +1014,15 @@ def reconcile_posts(led: Ledger, cfg: Config, *, get_status: Optional[GetStatus]
                 continue
             reason = (
                 f"reconciled: poster reports failed ({info.get('errorMessage', 'no detail')})")
+            # The vendor confirmed THIS create failed, which burns its Idempotency-Key: the next send is a new create
+            # under a new key (zernio._request_name), never the dead key, which answers 422 to the recomposed body.
+            gen = post.send_generation + 1
             if post.platform is Platform.tiktok:
-                led.posts[post.id] = post.model_copy(update={"submission_id": None})
+                led.posts[post.id] = post.model_copy(update={"submission_id": None, "send_generation": gen})
                 led.set_post_state(post.id, PostState.failed,
                     error_kind=ErrorKind.transient, error_reason=reason)
             else:
+                led.posts[post.id] = post.model_copy(update={"send_generation": gen})
                 led.set_post_state(post.id, PostState.failed,
                     error_kind=info.get("errorKind") or ErrorKind.unknown, error_reason=reason)
             log("reconcile", post.id, "failed", err=reason[:120])

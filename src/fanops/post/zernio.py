@@ -17,14 +17,21 @@ accounts.json integrations[platform] carries the Zernio account id.
 IDEMPOTENCY (report 11; v2 since 2026-12-20):
   · Every POST /posts carries `Idempotency-Key` = _request_id(post): uuid5(_ZERNIO_REQ_NS, _request_name(post)) where
     the name is the CANONICAL JSON array `json.dumps([ver, post.id, created_at, platform, account_id],
-    ensure_ascii=False, separators=(",", ":"))` — NOT a delimiter join, which would ALIAS (["a|b","c"] and
-    ["a","b|c"] flatten identically). STABLE per record INCARNATION x platform x RESOLVED Zernio account, so every
-    retry of one attempt reuses it. NOT post.id alone: crosspost POPS a failed/rejected record and REMINTS it under
-    the IDENTICAL post.id with a fresh created_at, and run.py refreshes account_id at publish (report 11 §8).
+    ensure_ascii=False, separators=(",", ":"))`, plus `send_generation` once it is > 0 — NOT a delimiter join, which
+    would ALIAS (["a|b","c"] and ["a","b|c"] flatten identically). STABLE per record INCARNATION x platform x RESOLVED
+    Zernio account x send generation, so every retry of one create reuses it. NOT post.id alone: crosspost POPS a
+    failed/rejected record and REMINTS it under the IDENTICAL post.id with a fresh created_at, and run.py refreshes
+    account_id at publish (report 11 §8).
   · Zernio keeps a key 24 h. The same key and body answers the first answer again -> the same post id -> the same
-    `submitted` as a first create. The same key with a DIFFERENT body answers 422 `idempotency_key_reused`: a post
-    may exist under the key, so it parks needs_reconcile. A key still in flight answers 409 `idempotency_conflict`:
-    retried inside the deadline, like a 429.
+    `submitted` as a first create. A key still in flight answers 409 `idempotency_conflict`: retried inside the
+    deadline, like a 429.
+  · A BURNT key moves the post to its next Post.send_generation, so the next send is a NEW create under a NEW key.
+    Two facts burn a key: the vendor CONFIRMS its create failed (reconcile's `failed` write bumps it), or Zernio
+    answers 422 `idempotency_key_reused` (the key was sent before with a DIFFERENT body, such as the claim's
+    recomposed content, and this request created nothing): a transient TerminalFailure, and publish bumps it in
+    the same write. Fan accounts repost freely, so a post that may exist under the old key holds nothing back.
+    A row parked on that 422 before it was a verdict is re-armed by reconcile (`_rearm_burnt_keys`). Generation 0
+    appends nothing: no in-flight post's key changes.
   · Retries are bounded by _RETRY_DEADLINE_S on time.monotonic(): past it we never send again — we classify by
     whether anything may have landed.
   · A 409 `duplicate_content` (Zernio's 24 h content check) -> ReconciliationRequired + reconcile_candidate_id
@@ -67,7 +74,7 @@ def _error_kind_for_terminal(result: TerminalFailure) -> ErrorKind:
             return ErrorKind.unknown
     if r == "missing_request_identity":
         return ErrorKind.bad_payload
-    if r == "connect_timeout":
+    if r in ("connect_timeout", "idempotency_key_reused"):
         return ErrorKind.transient
     if r == "reconnect_required":
         return ErrorKind.auth
@@ -109,14 +116,15 @@ def _key(cfg: Config) -> str:
 
 def _request_id(post) -> str:
     """The Idempotency-Key for ONE create attempt: stable per (record incarnation x platform x RESOLVED Zernio
-    account), so every retry of that attempt reuses it and Zernio replays rather than creating a second post.
+    account x send generation), so every retry of that attempt reuses it and Zernio replays rather than creating a
+    second post.
 
     uuid5(ns, post.id) ALONE is INSUFFICIENT and was a false claim in report 11 Rev 2 (§0 D6): crosspost
     POPS a `failed`/`rejected` record and REMINTS it under the IDENTICAL post.id with a fresh created_at
     (crosspost.py `led.posts.pop(pid)` -> `add_post(Post(id=pid, ..., created_at=now))`), so one post.id
     denotes SEVERAL distinct create operations — a post.id-only name would hand a NEW incarnation the OLD
     incarnation's request identity, and Zernio would replay the old post instead of creating the new one.
-    Hence the four-part name:
+    Hence the four-part name, and a fifth part once a create has failed:
       · post.id       — the logical surface (content-addressed clip x account x platform)
       · created_at    — the per-INCARNATION discriminator: written at BIRTH only, never mutated on an
                         existing record, and NOT in _NET_POST_FIELDS (so finalize cannot overwrite it).
@@ -127,6 +135,10 @@ def _request_id(post) -> str:
                         post.id carries the HANDLE, not the Zernio integration id, and run.py refreshes
                         account_id at publish (a Go-Live remap) BEFORE poster.publish — the same field
                         build_zernio_payload reads, so the id and the payload's accountId cannot disagree.
+      · send_generation — the per-CREATE discriminator, appended only once > 0. A key is burnt when the vendor
+                        CONFIRMS its create failed (reconcile's `failed` write bumps it) or when Zernio answers
+                        422 idempotency_key_reused to it (publish's key_burnt verdict bumps it), so the next
+                        send is a new create under a new key.
 
     The caller MUST have passed _require_request_identity(post) first: this function never invents a
     missing component."""
@@ -146,9 +158,16 @@ def _request_name(post) -> str:
     the same name (a `"` or `|` inside a value is escaped/quoted, never confused with structure).
     `separators=(",", ":")` pins the bytes (no whitespace drift); `ensure_ascii=False` keeps Unicode literal,
     which `uuid.uuid5` then encodes as UTF-8 — deterministic either way, but fixed so it cannot drift.
-    A list (not a dict) so ORDER is the schema and no key-sorting question exists."""
-    return json.dumps([_REQ_NAME_V, post.id, post.created_at, post.platform.value, post.account_id],
-                      ensure_ascii=False, separators=(",", ":"))
+    A list (not a dict) so ORDER is the schema and no key-sorting question exists.
+
+    `send_generation` is appended ONLY when > 0 (a vendor-confirmed failed create burned the key before it). A
+    generation-0 name is the five-element array byte for byte, so every key derived before the field existed —
+    every in-flight post's — is unchanged, which is why `_REQ_NAME_V` stays "1"; and a six-element array never
+    equals a five-element one."""
+    name = [_REQ_NAME_V, post.id, post.created_at, post.platform.value, post.account_id]
+    if post.send_generation > 0:
+        name.append(post.send_generation)
+    return json.dumps(name, ensure_ascii=False, separators=(",", ":"))
 
 
 def _require_request_identity(post) -> TerminalFailure | None:
@@ -583,11 +602,11 @@ class ZernioPoster:
             if resp.status_code == 422:
                 body, _read = self._error_body(resp, post.id, "422")
                 if _error_of(body).get("code") == "idempotency_key_reused":
-                    # This post's key was sent before, inside Zernio's 24 h, with a different body: a post may
-                    # exist under it. Parked, it is never sent again; `failed` would re-queue it.
-                    return ReconciliationRequired("idempotency_key_reused",
-                                                  "422: this post's Idempotency-Key was used with a different body "
-                                                  "within 24 h — a post may exist; reconcile by hand")
+                    # The key was sent before with a different body, and this request created nothing: the key is
+                    # burnt. `publish` moves the post to its next send generation, so its next send is a new create.
+                    return TerminalFailure("idempotency_key_reused",
+                                           "(422) this post's Idempotency-Key was burnt by an earlier create; "
+                                           "the next send is a new create")
                 return TerminalFailure("http_422", "(422) body withheld")
             if resp.status_code == 409:
                 # R-3: a 409 is DUPLICATE-CONTENT and is NOT `failed`. Zernio is a hosted SCHEDULER, so this
@@ -643,7 +662,8 @@ class ZernioPoster:
     def publish(self, led: Ledger, post_id: str) -> Ledger:
         """Poster protocol — signature UNCHANGED and shared with dryrun (invariant I-11). The SOLE
         site mapping a Zernio create result onto the ledger, so each rule ("a 409 is never failed", "a
-        candidate is never a submission_id") has exactly one owner to review."""
+        candidate is never a submission_id", "a burnt key moves the send generation") has exactly one owner
+        to review."""
         post = led.posts[post_id]
         result = self._create(post, led)                 # ZernioAuthError propagates: halts the run (run.py H8)
         if isinstance(result, Created):
@@ -668,7 +688,15 @@ class ZernioPoster:
             # Mirror the candidate into error_reason too: models.py is extra="ignore" (deliberate, pinned
             # forward-compat), so an OLDER binary loading this ledger drops the new key entirely — the
             # mirror is then the only surviving copy. (error_reason set via set_post_state above.)
+            # error_reason is not the operator's log: every park also writes one run.log line naming its kind.
+            get_logger(self.cfg)("publish", post_id, "parked_needs_reconcile", reason=result.reason,
+                                 account=post.account, platform=post.platform.value)
         else:                                            # TerminalFailure — the ONLY re-queueable verdict
             led.set_post_state(post_id, PostState.failed, error_kind=_error_kind_for_terminal(result),
                                error_reason=f"zernio {result.reason}: {result.evidence}"[:400])
+            if result.reason == "idempotency_key_reused":   # a burnt key: the next send is a new create
+                post = led.posts[post_id]
+                post.send_generation += 1
+                get_logger(self.cfg)("publish", post_id, "key_burnt", account=post.account,
+                                     platform=post.platform.value, send_generation=post.send_generation)
         return led
