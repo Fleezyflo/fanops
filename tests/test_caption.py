@@ -835,15 +835,20 @@ def test_posted_text_empty_intersection_drops_stored_tag_line(tmp_path):
 
 
 def test_posted_text_empty_lock_never_ships_the_stored_tag_line(tmp_path):
+    """An empty lock never ships the stored hashes (#1378). The clip's surface sentence replaces the
+    tags-only stored line whatever the lock holds: neither the lock nor the entry's picks decide the
+    sentence (finding A, Dec 21). With no tag active the post is held."""
+    from fanops.caption_compose import send_decision
     cfg = Config(root=tmp_path); led = Ledger.load(cfg); _clip(led, cfg)
     led.clips["clip_1"].meta_captions = {
-        "a/instagram": {"caption": "A real sentence the empty lock must not swap in.",
-                        "hashtags": ["#kelseyharris"]},
+        "a/instagram": {"caption": "A real sentence from the clip.", "hashtags": ["#kelseyharris"]},
     }
     led.add_post(Post(id="p1", parent_id="clip_1", account="a", account_id="1",
                       platform=Platform.instagram, caption="#beatmaking #songwriting",
                       hashtags=["#beatmaking", "#songwriting"]))
-    assert posted_text_for(cfg, led, led.posts["p1"]) == ""          # held: nothing of the stored line survives
+    text = posted_text_for(cfg, led, led.posts["p1"])
+    assert text == "A real sentence from the clip."                  # nothing of the stored line survives
+    assert send_decision(cfg, led, led.posts["p1"]).reason.startswith("tags_incomplete")
 
 
 def test_posted_text_keeps_a_real_post_sentence_and_never_its_stale_tags(tmp_path):
@@ -903,8 +908,10 @@ def test_request_captions_no_sidecar_opens_empty_menu(tmp_path):
     assert "hashtag_store" not in payload["surfaces"][0]
 
 
-def test_refresh_reopens_captioned_empty_when_lock_completes(tmp_path):
-    """D3: captioned with [] hashtags + later researched_at lock must request_captions again."""
+def test_refresh_never_reopens_a_captioned_clip_when_its_lock_completes(tmp_path):
+    """D3 (Sep 15) re-asked a clip captioned before its lock existed, so its picks could come from the
+    lock. Picks never ship since #1378, and the re-ask rewrote the sentence approved posts ship
+    (finding A, Dec 21): a completed lock is no reason to ask again."""
     from fanops.accounts import Accounts
     from fanops.log import get_logger
     from fanops.pipeline import _stage_refresh_caption_requests
@@ -930,8 +937,8 @@ def test_refresh_reopens_captioned_empty_when_lock_completes(tmp_path):
         "src_1": {"pile": ["#x"], "lock": ["#x"], "researched_at": "2026-08-18T00:00:00Z"},
     }))
     led = _stage_refresh_caption_requests(led, cfg, Accounts.load(cfg), get_logger(cfg))
-    assert led.clips["clip_1"].state is ClipState.captions_requested
-    assert request_path(cfg, "captions", "clip_1").exists()
+    assert led.clips["clip_1"].state is ClipState.captioned
+    assert not request_path(cfg, "captions", "clip_1").exists()
 
 
 def test_request_captions_empty_completed_lock_opens(tmp_path):
