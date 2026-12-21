@@ -338,6 +338,48 @@ def _queued_live_destination_check(cfg: Config) -> dict:
     return _check(label, severity="warn", hint="; ".join(parts))
 
 
+def _source_files_check(cfg: Config) -> dict:
+    """Every source the ledger keeps has its working copy (`Source.source_path`) on disk.
+
+    A source whose file is gone renders nothing: its decided moments wait (`render_skipped source_missing`)
+    and its clips that lack their hook are never re-rendered, so the posts `hook_unburned` holds stay held.
+    WARN, one part per missing source, by its length and size (ingest keeps no file name), and what waits on it.
+    Dropping the same file into the inbox again puts it back (`ingest.stage_inbox_candidates`). Retired
+    sources are not counted. Does not write the ledger. Ledger read uses the observability decide posture."""
+    label = "every source file is on disk"
+    try:
+        from fanops.clip import _source_on_disk
+        from fanops.ledger import Ledger
+        from fanops.models import ClipState, MomentState, SourceState
+        led = Ledger.load(cfg)
+        gone = {s.id: s for s in led.sources.values() if s.state is not SourceState.retired and not _source_on_disk(s)}
+        waiting = {sid: 0 for sid in gone}
+        hookless = {sid: 0 for sid in gone}
+        for m in led.moments.values():
+            if m.parent_id in gone and m.state is MomentState.decided:
+                waiting[m.parent_id] += 1
+        for c in led.clips.values():
+            m = led.moments.get(c.parent_id)
+            if (m is not None and m.parent_id in gone and m.state is MomentState.clipped and c.hook_burn_failed
+                    and c.state not in (ClipState.retired, ClipState.error)):
+                hookless[m.parent_id] += 1
+    except Exception as e:
+        if decide("observability", 0) is EscalationPosture.degrade:
+            logging.getLogger("fanops.doctor").debug("source file read failed: %s", e)
+            return _check(label, False, "could not read the ledger to check source files (fail-closed)")
+        raise
+    if not gone:
+        return _check(label, True, "")
+    parts: list[str] = []
+    for sid, s in sorted(gone.items()):
+        name = f"{round((s.duration or 0) / 60)} min, {int(s.meta.get('bytes') or 0) / 1e9:.2f} GB"
+        blocked = [f"{n} {noun}{'s' if n != 1 else ''} {why}" for n, noun, why in (
+            (waiting[sid], "moment", "to render"), (hookless[sid], "clip", "to re-render with its hook")) if n]
+        parts.append(f"{sid} ({name}): {', '.join(blocked) or 'nothing waits on it now'}")
+    return _check(label, severity="warn",
+                  hint="; ".join(parts) + " — drop each original file into the inbox again to put it back")
+
+
 def _deploy_code_check(cfg: Config, *, daemon_status=None) -> dict | None:
     """Deploy gate — the code SHA the live pump process attested must match the code SHA on disk.
 
@@ -757,6 +799,7 @@ def _assemble_doctor_checks(cfg: Config, *, get=None, zernio_auth=None,
     dchk = _daemon_liveness_check(cfg, status_reader=daemon_status)
     checks.append(dchk)
     checks.append(_queued_live_destination_check(cfg))
+    checks.append(_source_files_check(cfg))
     dep = _deploy_code_check(cfg, daemon_status=daemon_status)
     if dep is not None:
         checks.append(dep)

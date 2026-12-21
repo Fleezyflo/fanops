@@ -641,6 +641,7 @@
       "lazy": [
         "fanops",
         "fanops.caption_compose",
+        "fanops.clip",
         "fanops.daemon",
         "fanops.daemon_siblings",
         "fanops.errors",
@@ -3470,6 +3471,14 @@
       "from_level": 4,
       "jump": 0,
       "same_scc": false,
+      "to": "fanops.clip",
+      "to_level": 4
+    },
+    {
+      "from": "fanops.doctor",
+      "from_level": 4,
+      "jump": 0,
+      "same_scc": false,
       "to": "fanops.transcribe",
       "to_level": 4
     },
@@ -5161,10 +5170,10 @@
     "G2_module_sccs_total": 133,
     "G2_non_trivial_sccs": 9,
     "compile_edges_G1": 846,
-    "lazy_edges": 497,
-    "lazy_edges_lateral": 53,
+    "lazy_edges": 498,
+    "lazy_edges_lateral": 54,
     "lazy_edges_strictly_upward": 121,
-    "lazy_edges_to_equal_or_higher_level": 174,
+    "lazy_edges_to_equal_or_higher_level": 175,
     "modules": 190,
     "optional_edges": 0,
     "typing_only_edges": 9
