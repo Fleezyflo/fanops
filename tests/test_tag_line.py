@@ -295,7 +295,6 @@ def _ago(**kw) -> str:
 
 
 _ZERO = {"measured_at": _ago(hours=1), "videos": 0.0, "views": 0.0}        # TikTok's own zero
-_READ = {"measured_at": _ago(hours=1), "videos": 1000.0, "views": 5000.0}  # an active reading
 _STALE = {"measured_at": _ago(days=8), "videos": 1000.0}
 _FAILED = {"failed": {"reason": "shape", "at": _ago(hours=1)}}
 _STOP = {"until": _ago(hours=1), "reason": "blocked", "since": _ago(hours=25), "streak": 2}   # ran out, not cleared
@@ -305,8 +304,8 @@ _CAUSE_CASES = {                                                            # pl
                                "sources": {"youtube": {"key_missing": True}}}, "youtube counting stopped: quota_exhausted"),
     "key": ("youtube", {"sources": {"youtube": {"key_missing": True}}}, "youtube key missing"),
     "count_failed": ("tiktok", {"tiktok": {TAGS[0]: _FAILED, TAGS[1]: _STALE}}, "some names could not be counted"),
-    "stale": ("tiktok", {"tiktok": {TAGS[0]: _STALE, TAGS[1]: _READ}}, "counts expired"),
-    "never": ("tiktok", {"tiktok": {TAGS[0]: _READ, TAGS[1]: _ZERO}}, "not counted yet"),
+    "stale": ("tiktok", {"tiktok": {TAGS[0]: _STALE, TAGS[1]: _ZERO}}, "counts expired"),
+    "never": ("tiktok", {"tiktok": {TAGS[0]: _ZERO, TAGS[1]: _ZERO}}, "not counted yet"),
     "zero": ("tiktok", {"tiktok": {t: _ZERO for t in TAGS}}, "no new videos"),
     "stop_but_counted": ("tiktok", {"holds": {"tiktok": _STOP}, "tiktok": {t: _ZERO for t in TAGS}}, "no new videos"),
 }

@@ -367,7 +367,7 @@ def test_a_failed_tag_waits_a_day_before_it_is_tried_again(tmp_path):
     assert measure_activity_if_due(cfg, session=later, now=T0 + timedelta(hours=23))["tiktok"]["due"] == 0
     assert later.hosts("/api/challenge/detail/") == []
     out = measure_activity_if_due(cfg, session=later, now=T0 + timedelta(days=1))
-    assert out["tiktok"] == {"measured": 2, "due": 2, "stopped": None}
+    assert out["tiktok"] == {"measured": 1, "due": 1, "stopped": None}  # #good's reading stands until day 6
     assert "failed" not in load_activity(cfg)["tiktok"]["#bad"]           # a count landed: the mark is gone
 
 
