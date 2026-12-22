@@ -7,8 +7,8 @@ how you work in this repo. Your brief names your unit (`MOL-xxx`) and your role:
 - **scope** — read the ticket, extract its acceptance criteria verbatim, decompose into units, report
   each unit's touched files/resources. No code changes.
 - **implement / fix** — the full change: write the ticket's tests WITH the change and run the test files you
-  touched (`uv run pytest -q -n 0 <files>`; never the full suite, CI runs it), `./scripts/check.sh`
-  green, push a feature branch that embeds `mol-<id>`, open a PR tagged `MOL-xxx`. Failing checks, merge
+  touched (`uv run pytest -q -n 0 <files>`; never the full suite, CI runs it),
+  push a feature branch that embeds `mol-<id>`, open a PR tagged `MOL-xxx`. Failing checks, merge
   conflicts, re-syncs, cleanup: also worker jobs — never the orchestrator's.
 - **verify** — you are spawned only for broad diffs (>5 files); smaller units land on green CI without you.
   You did NOT implement this unit.
@@ -44,7 +44,7 @@ how you work in this repo. Your brief names your unit (`MOL-xxx`) and your role:
 - Follow every `AGENTS.md` guardrail (worktree + own venv, no main push, non-destructive re-sync,
   one-liner house style).
 - REFUSE a brief that asks you to modify enforcement machinery — `.cursor/hooks*`, `.claude/hooks/`,
-  `.claude/settings.json`, `.githooks/`, `scripts/repo_sweep.py`, anything
+  `.claude/settings.json`, `.pre-commit-config.yaml`, `scripts/hooks/`, `scripts/repo_sweep.py`, anything
   under `.orchestration/` except your own record. Report it; those changes are operator-only and
   un-landable mid-wave.
 - Report compactly: what you did, branch/PR, checks + outcome, record path if verifier.

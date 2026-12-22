@@ -151,11 +151,6 @@ Hard rules, mechanically held (see `docs/ENFORCEMENT.md` and `tests/CLAUDE.md`):
 - **Every guard test has a negative control** that fires on an injected defect.
 - **Test-first**; a lock must break to fix the defect, never pin it.
 
-### STD-TEST-01 — one test file per source module, by convention or by declared override — **[OWNED]**
-- **Rule:** a changed `src/` module must map to a test file — by naming convention (`studio/actions_*`→`test_studio_*`/`test_actions_*`, `post/*`→`test_post_*`, …) or by an entry in `check_scope.py::_OVERRIDES`. An unmapped changed module fails the scoped check unless `FANOPS_CHECK_ALLOW_NO_TESTS=1`.
-- **Rationale:** the cheapest possible "did you test it" signal, run locally in seconds before CI.
-- **Evidence:** `scripts/check_scope.py` (`_OVERRIDES` + `_convention_candidates` + `orphan_src_modules`); `scripts/check.sh` (fails closed on an orphan).
-
 ### STD-TEST-02 — the test environment is hermetic by construction — **[OWNED]**
 - **Rule:** a test never reads the operator's live `.env`. The autouse `_hermetic_publish_env` fixture strips the `_LEAKY_ENV` allowlist before every test. **A registered `FANOPS_*` bool is in that allowlist by DERIVATION — `_LEAKY_ENV` projects `settings.BOOL_ENV_FIELDS`, so annotating the `Settings` field `BoolEnv`/`BoolFlag` is what makes it hermetic. A credential, a tuning number, or a var with no `Settings` field is still hand-added, to `_NON_FLAG_LEAKY`.** A test that *wants* a non-default value sets it via `monkeypatch` (`delenv(..., raising=False)` for a possibly-absent key).
 - **Rationale:** `load_dotenv` does not override an already-set var, so a leaked value silently makes a test assert against the operator's config instead of the code default — a green test proving nothing.
@@ -201,7 +196,7 @@ Owned by real mechanisms:
 
 ## 12 · CI expectations — **[REFERENCE]**
 
-Your PR is gated by one required check, `unit (fast, no toolchain)`. Everything else reports, or runs on a schedule.
+Your PR is gated by three required checks: `unit`, `render smoke` and `studio smoke`. Everything else reports, or runs on a schedule.
 [`docs/ENFORCEMENT.md`](ENFORCEMENT.md) lists what blocks a merge and what merely runs.
 
 ---
@@ -262,7 +257,7 @@ Owned by the runtime (`ledger.py` migrations + `tests/test_ledger_sqlite_store.p
 
 ## 18 · Security — **[REFERENCE]**
 
-Owned by real mechanisms (`tests/test_secret_provider.py`, `tests/test_secret_write_routing.py`, `scripts/scan-secrets.sh`):
+Owned by real mechanisms (`tests/test_secret_provider.py`, `tests/test_secret_write_routing.py`, gitleaks with `.gitleaks.toml`):
 - **Secrets are keyring-first; reads fail open, writes fail closed** (round-trip verified). *An unverified write would let a caller scrub the plaintext fallback believing it stored.*
 - **No secret enters a PR diff** — the scan in the required `unit` job has **no bypass**.
 - **API keys are write-only** — never rendered back to any surface.
@@ -317,7 +312,6 @@ Owned by real mechanisms (`tests/test_secret_provider.py`, `tests/test_secret_wr
 
 | ID | Residual | Why accepted | Containment | Owner |
 |---|---|---|---|---|
-| `STD-RESIDUAL-1` | `check_scope.py::_OVERRIDES` is never checked for exhaustiveness against the whole tree | it only needs to be right for **changed** files, which is what `check.sh` scopes; a whole-tree audit would gate on a hand-maintained table | the orphan check fails closed on a changed unmapped module | operator |
 | `STD-RESIDUAL-2` | the `slow` marker has no generative criterion (a closed set of named files) | a runtime threshold would be arbitrary; the set is small and reviewed | 4 named files; lane routing is explicit | operator |
 
 ---

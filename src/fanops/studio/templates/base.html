@@ -9,6 +9,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>FanOps Studio — {% block title %}{% endblock %}</title>
+  <link rel="icon" href="data:,">{# no icon: without this line browsers ask for /favicon.ico and log its 404 #}
   <link rel="stylesheet" href="{{ url_for('static', filename='studio.css') }}">
   <script src="{{ url_for('static', filename='htmx.min.js') }}" defer></script>
   <script src="{{ url_for('static', filename='drawer.js') }}" defer></script>

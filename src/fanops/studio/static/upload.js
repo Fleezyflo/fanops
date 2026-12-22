@@ -1,5 +1,5 @@
 /* S02: chunked resumable upload for files larger than data-upload-max-bytes on #run-upload-form. */
-(function () {
+(() => {
   var CHUNK = 64 * 1024 * 1024;   // 64 MB — well under typical FANOPS_UPLOAD_MAX_MB per-chunk ceiling
   var LS_KEY = "fanops.upload.resume";
 
@@ -8,7 +8,7 @@
   function bar() { return document.getElementById("upload-progress-bar"); }
   function label() { return document.getElementById("upload-progress-label"); }
 
-  function maxBytes(f) {
+  function maxBytes() {
     var el = form();
     if (!el) return Infinity;
     var n = parseInt(el.getAttribute("data-upload-max-bytes") || "0", 10);
@@ -17,21 +17,16 @@
 
   function needsChunked(files) {
     var cap = maxBytes();
-    for (var i = 0; i < files.length; i++) { if (files[i].size > cap) return true; }
+    for (let i = 0; i < files.length; i++) { if (files[i].size > cap) return true; }
     return false;
   }
 
   function bufSha256(buf) {
-    return crypto.subtle.digest("SHA-256", buf).then(function (d) {
-      return Array.from(new Uint8Array(d)).map(function (b) { return b.toString(16).padStart(2, "0"); }).join("");
-    });
+    return crypto.subtle.digest("SHA-256", buf).then((d) => Array.from(new Uint8Array(d)).map((b) => b.toString(16).padStart(2, "0")).join(""));
   }
 
-  function readResume() {
-    try { return JSON.parse(localStorage.getItem(LS_KEY) || "null"); } catch (e) { return null; }
-  }
   function writeResume(v) {
-    try { if (v) localStorage.setItem(LS_KEY, JSON.stringify(v)); else localStorage.removeItem(LS_KEY); } catch (e) {}
+    try { if (v) localStorage.setItem(LS_KEY, JSON.stringify(v)); else localStorage.removeItem(LS_KEY); } catch {}
   }
 
   function setProgress(pct, text) {
@@ -49,51 +44,47 @@
 
   function postFinalize(fd) {
     return fetch("/run/upload/finalize", { method: "POST", body: fd })
-      .then(function (r) { return r.text(); });
+      .then((r) => r.text());
   }
 
   function uploadOne(file, extra) {
-    return file.arrayBuffer().then(function (ab) {
+    return file.arrayBuffer().then((ab) => {
       var data = new Uint8Array(ab);
-      return bufSha256(ab).then(function (sha) {
-        return fetch("/run/upload/init", {
+      return bufSha256(ab).then((sha) => fetch("/run/upload/init", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ filename: file.name, size: file.size, sha256: sha })
-        }).then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || "init failed"); return j; }); })
-          .then(function (init) {
+        }).then((r) => r.json().then((j) => { if (!r.ok) throw new Error(j.error || "init failed"); return j; }))
+          .then((init) => {
             var uid = init.upload_id, off = init.offset || 0;
             writeResume({ upload_id: uid, filename: file.name, size: file.size, sha256: sha, offset: off });
             function sendChunk() {
               if (off >= data.length) return Promise.resolve();
               var end = Math.min(off + CHUNK, data.length);
               var slice = data.subarray(off, end);
-              return fetch("/run/upload/chunk?upload_id=" + encodeURIComponent(uid) + "&offset=" + off, {
+              return fetch(`/run/upload/chunk?upload_id=${encodeURIComponent(uid)}&offset=${off}`, {
                 method: "PUT",
                 headers: { "Content-Type": "application/octet-stream" },
                 body: slice
-              }).then(function (r) {
-                return r.json().then(function (j) {
+              }).then((r) => r.json().then((j) => {
                   if (r.status === 409) { off = j.received || 0; writeResume({ upload_id: uid, filename: file.name, size: file.size, sha256: sha, offset: off }); return sendChunk(); }
                   if (!r.ok) throw new Error(j.error || "chunk failed");
                   off = j.received != null ? j.received : end;
                   writeResume({ upload_id: uid, filename: file.name, size: file.size, sha256: sha, offset: off });
-                  setProgress(Math.round((off / data.length) * 100), "Uploading " + file.name + "… " + off + " / " + data.length);
+                  setProgress(Math.round((off / data.length) * 100), `Uploading ${file.name}… ${off} / ${data.length}`);
                   return sendChunk();
-                });
-              });
+                }));
             }
-            return sendChunk().then(function () {
+            return sendChunk().then(() => {
               var fd = new FormData();
               fd.append("upload_id", uid);
               if (extra) {
                 if (extra.batch_name) fd.append("batch_name", extra.batch_name);
-                (extra.target_accounts || []).forEach(function (h) { fd.append("target_accounts", h); });
+                (extra.target_accounts || []).forEach((h) => { fd.append("target_accounts", h); });
               }
               return postFinalize(fd);
             });
-          });
-      });
+          }));
     });
   }
 
@@ -101,30 +92,30 @@
     f.preventDefault();
     var el = form(); if (!el) return;
     var extra = {
-      batch_name: (el.querySelector('[name="batch_name"]') || {}).value || "",
-      target_accounts: Array.prototype.map.call(el.querySelectorAll('[name="target_accounts"]:checked'), function (c) { return c.value; })
+      batch_name: el.querySelector('[name="batch_name"]')?.value || "",
+      target_accounts: Array.prototype.map.call(el.querySelectorAll('[name="target_accounts"]:checked'), (c) => c.value)
     };
     setProgress(0, "Preparing…");
     var chain = Promise.resolve();
-    Array.prototype.forEach.call(files, function (file) {
-      chain = chain.then(function () { return uploadOne(file, extra); });
+    Array.prototype.forEach.call(files, (file) => {
+      chain = chain.then(() => uploadOne(file, extra));
     });
-    chain.then(function (html) {
+    chain.then((html) => {
       writeResume(null);
       clearProgress();
       var panel = document.getElementById("run-panel");
       if (panel && html) { panel.outerHTML = html; document.body.dispatchEvent(new CustomEvent("htmx:afterSwap", { detail: { target: panel } })); }
-    }).catch(function (err) {
+    }).catch((err) => {
       clearProgress();
-      alert(err && err.message ? err.message : "Upload failed");
+      alert(err?.message ? err.message : "Upload failed");
     });
   }
 
-  document.addEventListener("submit", function (e) {
+  document.addEventListener("submit", (e) => {
     var f = form();
     if (!f || e.target !== f) return;
     var inp = f.querySelector('input[type="file"]');
-    if (!inp || !inp.files || !inp.files.length) return;
+    if (!inp?.files?.length) return;
     if (!needsChunked(inp.files)) return;   // small files — legacy htmx multipart path
     runChunkedUpload(e, inp.files);
   });

@@ -13,7 +13,6 @@ Tracked copy of `.superpowers/sdd/wp7-operator-checklist.md` (that path is gitig
 ## Pre-flight
 
 - [ ] `FANOPS_ROOT` points at the live operator tree (not a throwaway tmp clone).
-- [ ] `./scripts/setup-hooks.sh` already run in this worktree (if landing from a dev branch).
 - [ ] `fanops doctor` exit `0` on that root (baseline health before hashtag-specific checks).
 
 ---

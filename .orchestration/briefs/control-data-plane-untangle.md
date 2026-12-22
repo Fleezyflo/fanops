@@ -197,7 +197,7 @@ Update C8 / RUNTIME / studio CLAUDE ownership tables; supersede stale “doctor 
 
 ### WP6 — Gate
 
-`./scripts/check.sh`; PR lists CPDP IDs closed.
+The commit hooks and the touched test files; PR lists CPDP IDs closed.
 
 ---
 

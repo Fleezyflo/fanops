@@ -68,7 +68,7 @@ def _iter_lock_clients(cfg, *, client, open_client_fn, now=None, sid="-"):
             continue
         if cli is not None:
             if not getattr(cli, "_fanops_scrape_user", None):
-                setattr(cli, "_fanops_scrape_user", user)
+                cli._fanops_scrape_user = user
             if not marked:
                 mark_safari_tick_slot("lock")
                 marked = True

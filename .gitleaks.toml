@@ -1,0 +1,22 @@
+# gitleaks' default rules, plus this project's own credentials: the defaults miss them, or catch them only when a long
+# random value happens to contain none of the generic rule's 1,446 stop words.
+[extend]
+useDefault = true
+
+[[rules]]
+id = "claude-code-oauth-token"
+description = "Claude Code token (CLAUDE_CODE_OAUTH_TOKEN)"
+regex = '''\bsk-ant-oat\d\d-[\w-]{80,}'''
+keywords = ["sk-ant-oat"]
+
+[[rules]]
+id = "meta-graph-token"
+description = "Meta Graph token (META_GRAPH_TOKEN)"
+regex = '''\bEAA[A-Za-z0-9]{100,}'''
+keywords = ["eaa"]
+
+[[rules]]
+id = "sk-key"
+description = "Zernio (sk_) or OpenAI-style (sk-) key"
+regex = '''\bsk[-_][A-Za-z0-9]{20,}'''
+keywords = ["sk-", "sk_"]

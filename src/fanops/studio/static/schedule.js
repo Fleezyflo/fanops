@@ -1,13 +1,13 @@
 /* U7 Schedule — dialog scheduling + calendar drag (same /schedule/move/<post_id> route).
    Listeners stay on document: htmx replaces #schedule-body (outerHTML) and drops
    listeners that were bound to that node. */
-(function () {
+(() => {
   function panel() { return document.getElementById('schedule-body'); }
   function byId(id) { return document.getElementById(id); }
 
   function movePost(postId, localDt) {
     if (!postId || !localDt) return;
-    const url = '/schedule/move/' + encodeURIComponent(postId) + window.location.search;
+    const url = `/schedule/move/${encodeURIComponent(postId)}${window.location.search}`;
     if (typeof htmx !== 'undefined') {
       htmx.ajax('POST', url, {target: '#schedule-body', swap: 'outerHTML', values: {new_time: localDt}});
     } else {
@@ -33,7 +33,7 @@
     dialog.showModal();
   }
 
-  document.addEventListener('click', function (e) {
+  document.addEventListener('click', (e) => {
     const body = panel();
     if (!body || !e.target || typeof e.target.closest !== 'function' || !body.contains(e.target)) return;
     if (e.target.closest('#schedule-dialog-cancel')) {
@@ -56,18 +56,18 @@
     }
   });
 
-  document.addEventListener('submit', function (e) {
+  document.addEventListener('submit', (e) => {
     const form = byId('schedule-dialog-form');
     if (!form || e.target !== form) return;
     e.preventDefault();
-    const dt = byId('schedule-dialog-date').value + 'T' + byId('schedule-dialog-time').value;
+    const dt = `${byId('schedule-dialog-date').value}T${byId('schedule-dialog-time').value}`;
     movePost(byId('schedule-dialog-post').value, dt);
     const dialog = byId('schedule-dialog');
     if (dialog) dialog.close();
   });
 
   let dragChip = null;
-  document.addEventListener('dragstart', function (e) {
+  document.addEventListener('dragstart', (e) => {
     const body = panel();
     if (!body || !e.target || typeof e.target.closest !== 'function' || !body.contains(e.target)) return;
     const chip = e.target.closest('.schedule-cal-chip--drag');
@@ -76,7 +76,7 @@
     e.dataTransfer.setData('text/plain', chip.dataset.postId || '');
     e.dataTransfer.effectAllowed = 'move';
   });
-  document.addEventListener('dragover', function (e) {
+  document.addEventListener('dragover', (e) => {
     const body = panel();
     if (!body || !dragChip || !e.target || typeof e.target.closest !== 'function') return;
     const day = e.target.closest('.schedule-cal-day[data-date]:not([data-past])');
@@ -84,15 +84,15 @@
     e.preventDefault();
     e.dataTransfer.dropEffect = 'move';
   });
-  document.addEventListener('drop', function (e) {
+  document.addEventListener('drop', (e) => {
     const body = panel();
     if (!body || !dragChip || !e.target || typeof e.target.closest !== 'function') return;
     const day = e.target.closest('.schedule-cal-day[data-date]:not([data-past])');
     if (!day || !body.contains(day)) return;
     e.preventDefault();
     const hm = dragChip.dataset.timeHm || '12:00';
-    movePost(dragChip.dataset.postId, day.dataset.date + 'T' + hm);
+    movePost(dragChip.dataset.postId, `${day.dataset.date}T${hm}`);
     dragChip = null;
   });
-  document.addEventListener('dragend', function () { dragChip = null; });
+  document.addEventListener('dragend', () => { dragChip = null; });
 })();

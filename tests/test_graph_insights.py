@@ -149,11 +149,9 @@ def test_media_insights_permission_error_raises_scope_error(tmp_path, monkeypatc
 def test_media_insights_scope_error_withholds_token(tmp_path, monkeypatch):
     cfg = _cfg(tmp_path, monkeypatch)
     perm = {"error": {"code": 200, "type": "OAuthException", "message": "Permissions error"}}
-    try:
+    with pytest.raises(MetaInsightsScopeError) as e:
         meta_graph.media_insights(cfg, "M1", "REELS", get=_get(_Resp(403, perm)))
-        assert False, "expected MetaInsightsScopeError"
-    except MetaInsightsScopeError as e:
-        assert _TOKEN not in str(e)                              # the access_token never leaks into the message
+    assert _TOKEN not in str(e.value)                            # the access_token never leaks into the message
 
 
 def test_media_insights_transient_5xx_returns_none(tmp_path, monkeypatch):

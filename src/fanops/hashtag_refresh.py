@@ -528,7 +528,7 @@ def _refresh_pass(cfg: Config, *, scrape_client=None, now=None, known_names=None
             ids[tag] = hid
             cotags = payload if isinstance(payload, dict) else {}
             if harvest and tag in anchor_set:
-                for co, n in cotags.items():
+                for co in cotags:
                     if co in anchor_set or co in cache:
                         continue
                     if co not in queued and cotag_enqueued < cotag_cap:

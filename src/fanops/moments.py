@@ -73,7 +73,7 @@ def _window_frames(cfg: Config, src, start: float, end: float,
     out_dir = cfg.agent_io / "keyframes" / src.id
     if segments:
         frames: list[str] = []
-        for (s, e), c in zip(segments, _frame_counts_for_spans(_HOOK_FRAME_COUNT, segments)):
+        for (s, e), c in zip(segments, _frame_counts_for_spans(_HOOK_FRAME_COUNT, segments), strict=True):
             if c > 0:
                 frames.extend(extract_keyframes(src.source_path, s, e, count=c, out_dir=out_dir))
     else:

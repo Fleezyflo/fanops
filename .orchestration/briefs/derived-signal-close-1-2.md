@@ -108,7 +108,7 @@ Do **not** touch `health.py` unless forced (prefer leave `_SNAPSHOT_TTL_S` as-is
 2. Close **R1a → R1b** (gate age escape hatches) + tests.
 3. Close **R2c → R2a → R2d → R2e** (worst UI lie first: daemon opt-in → spine calm-zero → Postiz hide → Go-Live empty).
 4. R2b verify + lock with one regression.
-5. `./scripts/check.sh` and the touched test files.
+5. The commit hooks and the touched test files.
 6. One DIFF MINIMALIST pass (CUT outside allowlist). One HONESTY HUNTER on R1/R2 only. Stop.
 
 ---

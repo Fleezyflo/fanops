@@ -203,7 +203,7 @@ def suggest_times_for_batch(cfg: Config, posts, *, now: datetime, led: Ledger) -
     date_str = now.date().isoformat()
     out: dict[str, str] = {}
     used: set[str] = set()
-    for ai, handle in enumerate(accounts_sorted):
+    for handle in accounts_sorted:
         rng = random.Random(int(hashlib.sha1(f"{handle}|{date_str}".encode(), usedforsecurity=False).hexdigest()[:8], 16))
         # Per-account anchor offset: a small minute offset (< STEP) keyed on the account so two
         # accounts don't both open at minute 0. Bounded so the first slot stays near `now`.

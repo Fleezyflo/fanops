@@ -13,6 +13,7 @@
 import inspect
 import json
 import uuid
+from dataclasses import FrozenInstanceError
 from pathlib import Path
 import pytest
 import requests
@@ -793,9 +794,9 @@ def test_created_and_replay_take_the_identical_ledger_state(tmp_path, monkeypatc
     assert a.reconcile_candidate_id is b.reconcile_candidate_id is None
 
 def test_outcome_types_are_immutable_values():
-    for t in (Created("a"), ReconciliationRequired("r", "e"), TerminalFailure("r", "e")):
-        with pytest.raises(Exception):
-            t.reason = "mutated"                          # frozen: a result is evidence, not a scratchpad
+    for t, field in ((Created("a"), "post_id"), (ReconciliationRequired("r", "e"), "reason"), (TerminalFailure("r", "e"), "reason")):
+        with pytest.raises(FrozenInstanceError):
+            setattr(t, field, "mutated")                  # frozen: a result is evidence, not a scratchpad
 
 def test_reconciliation_required_defaults_to_no_candidate():
     assert ReconciliationRequired("r", "e").candidate_post_id is None

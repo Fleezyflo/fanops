@@ -81,7 +81,7 @@ def test_jitter_max_strictly_less_than_step_min_is_asserted_at_import():
     inverted = re.sub(r"_JITTER_MAX = 30\b", "_JITTER_MAX = 50", m.group(1), count=1)
     assert "_JITTER_MAX = 50" in inverted                # substitution applied
     with pytest.raises(AssertionError):
-        exec(compile(inverted, "<mol69-probe>", "exec"), {})
+        exec(compile(inverted, "<mol69-probe>", "exec"), {})   # noqa: S102 — runs a fragment of crosspost.py itself
 
 
 def test_surface_time_differs_per_clip_no_minute_collision():

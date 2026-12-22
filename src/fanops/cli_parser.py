@@ -28,7 +28,7 @@ def _parse_segments(s: str) -> list:
         try:
             a_f, b_f = float(a), float(b)
         except ValueError:
-            raise argparse.ArgumentTypeError(f"segment {part!r} has non-numeric bounds")
+            raise argparse.ArgumentTypeError(f"segment {part!r} has non-numeric bounds") from None
         if not (_math.isfinite(a_f) and _math.isfinite(b_f)):
             raise argparse.ArgumentTypeError(f"segment {part!r} bounds must be finite (no nan/inf)")
         out.append((a_f, b_f))

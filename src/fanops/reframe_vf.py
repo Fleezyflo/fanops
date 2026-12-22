@@ -101,7 +101,7 @@ def _step_expr(bounds: list[float], vals: list[int]) -> str:
     if len(vals) <= 1:
         return str(vals[0]) if vals else "0"
     expr = str(vals[-1])
-    for b, v in zip(reversed(bounds), reversed(vals[:-1])):
+    for b, v in zip(reversed(bounds), reversed(vals[:-1]), strict=True):
         expr = f"if(lt(t\\,{round(b, 2)})\\,{v}\\,{expr})"
     return expr
 

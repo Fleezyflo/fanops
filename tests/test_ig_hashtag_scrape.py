@@ -1,5 +1,6 @@
 # Unit: ig_hashtag_scrape resolve / measure / harvest / Safari seat (no network).
 from pathlib import Path
+import pytest
 from fanops.config import Config
 from fanops.ig_hashtag_scrape import measure_and_harvest_scrape, resolve_hashtag_scrape, search_hashtags_scrape
 from hashtag_scrape_fakes import _FakeClient, _Media
@@ -69,10 +70,8 @@ def test_resolve_passes_platform_throttle_through(tmp_path):
     c = _FakeClient({})
     def boom(name): raise PleaseWaitFewMinutes("please_wait")
     c.hashtag_info = boom
-    try:
-        resolve_hashtag_scrape(c, "#a"); assert False
-    except PleaseWaitFewMinutes as e:
-        assert "please_wait" in str(e)
+    with pytest.raises(PleaseWaitFewMinutes, match="please_wait"):
+        resolve_hashtag_scrape(c, "#a")
 
 
 def test_resolve_passes_platform_refuse_through(tmp_path):
@@ -81,10 +80,8 @@ def test_resolve_passes_platform_refuse_through(tmp_path):
     c = _FakeClient({})
     def boom(name): raise ClientNotFoundError("not found")
     c.hashtag_info = boom
-    try:
-        resolve_hashtag_scrape(c, "#a"); assert False
-    except ClientNotFoundError as e:
-        assert "not found" in str(e)
+    with pytest.raises(ClientNotFoundError, match="not found"):
+        resolve_hashtag_scrape(c, "#a")
 
 
 def test_measure_median_like_and_harvest(tmp_path):

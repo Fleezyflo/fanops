@@ -4,17 +4,29 @@ A rule is listed here only if a mechanism enforces it. A new rule ships with its
 
 ## Merge gate
 
-`main` has one required status check, **`unit (fast, no toolchain)`** (`.github/workflows/ci.yml`), and requires the
-branch to be up to date. Nothing else blocks a merge. Its steps:
+`main` has three required status checks, all in `.github/workflows/ci.yml`, and requires the branch to be up to date.
+Nothing else blocks a merge.
+
+**`unit (fast, no toolchain)`**, by step:
 
 | Step | Refuses |
 |---|---|
-| `scripts/scan-secrets.sh diff-base` | a secret in the lines the PR adds; no bypass |
+| `gitleaks git` over the PR's commits (`.gitleaks.toml`) | a secret in any commit of the PR |
 | `uv lock --check` | a `pyproject.toml` dependency change without its updated `uv.lock` |
 | `uv sync --frozen` | an artifact whose hash is not in `uv.lock` |
-| `ruff check .` | `E` and `F` findings |
-| `pytest -m "not integration and not slow"` | a failing test, or one that runs past the 60 s timeout |
+| `pre-commit run --all-files` | a finding from ruff, import-linter, shellcheck, actionlint or biome |
+| `basedpyright -p .` | a type error that `.basedpyright/baseline.json` does not list |
+| `pip-audit` on the exported `uv.lock` | a known vulnerability in any extra; the step names the exceptions |
+| `pytest -m "not integration and not slow and not smoke"` | a failing test, or one that runs past the 60 s timeout |
 | `tests/test_ci_require_e2e.py` with `FANOPS_REQUIRE_E2E=1` | a skipped integration test passing as green |
+
+**`render smoke (ffmpeg)`** burns hooks into a clip with real ffmpeg and serves a rendered clip from the Studio.
+
+**`studio smoke (playwright)`** loads `/`, `/review` and `/schedule` in Chromium. A page error, a console error or a
+non-2xx response fails it.
+
+The import-linter contract in `pyproject.toml` lets only the CLI and `daemon_studio` import `fanops.studio`, and lists the
+imports that break it today. A new one fails, and so does a listed one that no longer exists.
 
 ## Guard tests — source rules the unit suite enforces
 
@@ -22,7 +34,6 @@ branch to be up to date. Nothing else blocks a merge. Its steps:
 |---|---|
 | `tests/test_swallow_ratchet.py` | no new silent `except Exception` |
 | `tests/test_escalation_spine_ratchet.py` | on the unattended progress spine, a broad `except` decides, re-raises, or wraps real work in `fail_open` |
-| `tests/test_internal_prints_routed.py` | the internal modules it lists log through `get_logger`, never `print()` |
 | `tests/test_ledger_models_forward_compat.py` | no model in `models.py` sets `extra="forbid"` |
 | `tests/test_post_state_sets.py` | every `PostState` member is classified in every state set |
 | `tests/test_post_state_census_ratchet.py` | no `Counter` over post states outside `ledger.py` |
@@ -36,11 +47,12 @@ branch to be up to date. Nothing else blocks a merge. Its steps:
 
 ## Local hooks
 
-Wired once per clone by `./scripts/setup-hooks.sh`.
+Installed once per clone with `pre-commit install` ([AGENTS.md](../AGENTS.md), Verification).
 
-- `.githooks/pre-commit` — secret scan on the staged diff, ruff on staged `.py`, and `scripts/check.sh` when `src/` or
-  `tests/` Python is staged.
-- `.githooks/pre-push` — refuses a push to `main`.
+- On commit, `.pre-commit-config.yaml` runs ruff, import-linter, shellcheck, actionlint, biome and gitleaks on the staged
+  files.
+- On push, `scripts/hooks/no-main-push.sh` refuses a push to `main`. pre-commit hands a hook one ref per push, so a push of
+  several refs at once can slip past it; GitHub refuses a force-push to `main` and its deletion.
 - `.claude/hooks/hookify-run.py` — in Claude Code, evaluates the machine-local `.claude/hookify.*.local.md` rules on
   every tool call. `permissions.deny` in `.claude/settings.json` refuses the commands it lists.
 
@@ -49,7 +61,7 @@ Wired once per clone by `./scripts/setup-hooks.sh`.
 - `ci.yml` `base-install` — a clean install with no extras imports fanops and refuses a smart-framing render loudly.
 - `ci-e2e.yml` — nightly at 04:00 UTC: the real ffmpeg/whisper/espeak suite, the `slow` cross-face proofs, and the launchd
   tests on macOS. A render or publish regression can merge green and be caught here.
-- `nightly.yml` — pip-audit, and the `[asr]` toolchain smoke.
+- `nightly.yml` — the `[asr]` toolchain smoke.
 
 ## Runtime product gates — enforced in `src/fanops`
 

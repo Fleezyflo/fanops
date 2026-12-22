@@ -6,7 +6,7 @@ from fanops.config import Config
 from fanops import doctor
 from tests.conftest import _REAL_CLAUDE_LOGIN_STATUS   # bound at collection, before the autouse stub
 
-_KEY = "sk-zernio-LEAK-CANARY-1234567890"          # a recognizable sentinel: must never reach the report
+_KEY = "sk-zernio-LEAK-CANARY-1234567890"          # a recognizable sentinel: must never reach the report  (gitleaks:allow)
 
 def _zernio_cfg(tmp_path, *, mapped=True):
     """One ACTIVE account, fully mapped to Zernio or with an unmapped instagram channel. Writes via cfg paths

@@ -529,7 +529,7 @@ def test_approve_posts_large_batch_requires_confirm(tmp_path):
     ids = [f"p{i}" for i in range(BULK_APPROVE_CONFIRM_AT + 1)]
     with Ledger.transaction(cfg) as led:
         _c1_lineage(led)
-        for i, pid in enumerate(ids):
+        for pid in ids:
             led.add_post(Post(id=pid, parent_id="c1", account="a", account_id="x",
                               platform=Platform.instagram, caption="c", state=PostState.awaiting_approval))
     res = actions_approve.approve_posts(cfg, ids, confirmed=False)

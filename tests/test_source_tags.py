@@ -789,11 +789,8 @@ def test_search_hashtags_scrape_reraises_login_required():
         def search_hashtags(self, query):
             raise LoginRequired("login_required")
 
-    try:
+    with pytest.raises(LoginRequired):                         # it must not fail open to []
         search_hashtags_scrape(_Dead(), "music")
-    except LoginRequired:
-        return
-    assert False, "LoginRequired must not fail-open to []"
 
 
 def test_search_hashtags_scrape_reraises_challenge_subclass():
@@ -811,11 +808,8 @@ def test_search_hashtags_scrape_reraises_challenge_subclass():
         def search_hashtags(self, query):
             raise ChallengeRedirection("redir")
 
-    try:
+    with pytest.raises(ChallengeRedirection):                  # it must not fail open to []
         search_hashtags_scrape(_Dead(), "music")
-    except ChallengeRedirection:
-        return
-    assert False, "Challenge subclass must not fail-open to []"
 
 
 def test_ensure_source_lock_login_required_stops_the_tick(tmp_path, monkeypatch):

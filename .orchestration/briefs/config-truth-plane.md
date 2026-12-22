@@ -161,7 +161,7 @@ Census: Settings fields ∪ Config getenv ∪ raw getenv outside Config. Classif
 
 ### WP5 — Gate
 
-- `./scripts/check.sh`
+- The commit hooks and the touched test files
 - Keep dual-policy tests green; add tests that bypasses are gone (Layer A / daemon go through `cfg`)
 
 ---

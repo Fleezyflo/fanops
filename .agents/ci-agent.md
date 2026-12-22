@@ -9,5 +9,5 @@ tickets.
 
 ## DONE means (per ticket)
 
-Change matches the ticket's Acceptance block; `./scripts/check.sh` and the touched tests green; PR opened to `main`;
+Change matches the ticket's Acceptance block; the touched tests green; PR opened to `main`;
 reported `MOL-xxx PR #<n>, ready to land`.

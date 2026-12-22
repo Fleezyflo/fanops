@@ -6,9 +6,9 @@ Operator docs live in [README.md](README.md) — install, quickstart, the `fanop
 
 ## Guardrails
 
-**Guardrail #1 — never push to `main`, never force-push to `main`.** Enforced by `.githooks/pre-push`. Work lands through a PR.
+**Guardrail #1 — never push to `main`, never force-push to `main`.** Enforced by the pre-push hook `scripts/hooks/no-main-push.sh`. Work lands through a PR.
 
-**One ticket, one worktree, its own venv.** `git worktree add`, then `uv sync --frozen --python 3.12 --extra dev --extra framing --extra igscrape --extra studio`, then `./scripts/setup-hooks.sh` (wires `core.hooksPath=.githooks`). Worktrees do not share a venv or an index. Never write in `.worktrees/live-origin-main`: production runs from it.
+**One ticket, one worktree, its own venv.** `git worktree add`, then `uv sync --frozen --python 3.12 --extra dev --extra framing --extra igscrape --extra studio`. Worktrees do not share a venv or an index; they do share the git hooks, installed once per clone (see Verification). Never write in `.worktrees/live-origin-main`: production runs from it.
 
 **Drift is normal — re-sync, never reset.** Commit → `git fetch origin` → `git merge origin/main` → resolve keeping both sides → re-check → push. Never `git reset --hard`, never `git checkout -B … origin/main`, never abandon a worktree mid-ticket, never force-push. Unreconcilable conflict → stop and report.
 
@@ -20,8 +20,24 @@ Operator docs live in [README.md](README.md) — install, quickstart, the `fanop
 
 | Situation | Command |
 |-----------|---------|
-| Before every commit | `./scripts/check.sh` — scoped lint + test-mapping, seconds |
+| Every commit | The hooks in `.pre-commit-config.yaml` run on the staged files: ruff, import-linter, shellcheck, actionlint, biome, gitleaks |
 | Before every push | `uv run pytest -q -n 0 <the test files your change touches>` |
+| When you change types in `src/` | `uv run basedpyright -p .` — a new error fails CI |
+
+Install the hooks once per clone, from the main checkout with its venv active:
+
+```bash
+git config --unset core.hooksPath          # only an older clone has it set
+pre-commit install --hook-type pre-commit --hook-type pre-push
+```
+
+`pre-commit install` refuses while the machine's global git config sets `core.hooksPath`. Then install around it and point
+this clone at its own hooks:
+
+```bash
+GIT_CONFIG_GLOBAL=/dev/null pre-commit install --hook-type pre-commit --hook-type pre-push
+git config core.hooksPath "$(git rev-parse --path-format=absolute --git-common-dir)/hooks"
+```
 
 Never run the full suite locally; CI runs it on the PR. The real-tooling E2E suite runs on the 04:00 UTC schedule (`ci-e2e.yml`); do not dispatch workflows to verify a ticket.
 
@@ -33,7 +49,7 @@ Push the branch, open the PR, then run this once from its worktree:
 gh pr merge <n> --auto --squash --match-head-commit "$(git rev-parse HEAD)"
 ```
 
-GitHub merges the PR when the required check goes green. If `main` moves first, merge `origin/main` into the branch, push, and run the same command again with the new head. No poll loops. Never `--admin`.
+GitHub merges the PR when the required checks go green. If `main` moves first, merge `origin/main` into the branch, push, and run the same command again with the new head. No poll loops. Never `--admin`.
 
 A merge is a deploy: the keeper fast-forwards production to `main` within minutes.
 
@@ -43,11 +59,11 @@ A merge is a deploy: the keeper fast-forwards production to `main` within minute
 |------|----------|
 | `src/` | The `fanops` package — all product code |
 | `tests/` | Test suite (executed in CI) |
-| `scripts/` | Local checks, CI helpers, operator utilities, hooks setup |
+| `scripts/` | The push guard, CI helpers, operator utilities |
 | `docs/` | Operator and reference docs; `ENFORCEMENT.md` is the enforcement index |
 | `.agents/` | Agent briefs and their shared rules |
 | `.claude/`, `.cursor/` | Per-platform harness: skills, hooks, settings |
-| `.githooks/` | Policy hooks (wired by `core.hooksPath`) |
+| `.pre-commit-config.yaml` | The git hooks; CI runs them on every file |
 | `.github/` | CI workflows |
 | `uv.lock` | The one dependency lock. Change a dependency in `pyproject.toml`, run `uv lock`, commit both |
 

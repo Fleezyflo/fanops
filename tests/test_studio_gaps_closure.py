@@ -86,7 +86,7 @@ def test_restore_persona_hook_render_fail_leaves_stripped(tmp_path):
 def test_retry_rate_limit_one_per_account_not_a_blast(tmp_path):
     cfg = Config(root=tmp_path); _accounts(cfg); _seed_awaiting(cfg, hook=None)
     led = Ledger.load(cfg)
-    for i, pid in enumerate(["p0", "p1"]):
+    for pid in ("p0", "p1"):
         if pid not in led.posts:
             led.add_post(Post(id=pid, parent_id="c0", account="a", account_id="ig1", platform=Platform.instagram,
                               caption="c", state=PostState.failed, error_reason="zernio 429",

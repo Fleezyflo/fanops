@@ -13,14 +13,13 @@
 ```bash
 python3.12 -m venv .venv && source .venv/bin/activate
 pip install -e '.[dev,studio,asr,framing]'
-./scripts/setup-hooks.sh            # repo policy hooks (idempotent)
 ```
 
 ## v0.1 quickstart
 
 Prototype acceptance path — full checklist in **[docs/design/v0.1-ship-route.md](docs/design/v0.1-ship-route.md)**. Extended operator script: **[docs/RUNBOOK.md](docs/RUNBOOK.md)**.
 
-1. **Install** — `python3.12 -m venv .venv && source .venv/bin/activate` then `pip install -e '.[dev,studio,asr,framing]'` and `./scripts/setup-hooks.sh`
+1. **Install** — `python3.12 -m venv .venv && source .venv/bin/activate` then `pip install -e '.[dev,studio,asr,framing]'`
 2. **Doctor** — `fanops doctor` exits 0 (green)
 3. **Studio + Go Live intake (S04)** — `fanops studio --install` → http://127.0.0.1:8787; Go-Live tab: connect Zernio (API key, **Save & test**), then **Discover** → **Adopt** each channel connected in Zernio; channel readiness matrix shows all active channels ready
 4. **Upload (S02)** — Run tab: Upload video → Ingest inbox (chunked resumable upload)
@@ -74,16 +73,31 @@ that lands the change.
 
 ```bash
 uv sync --frozen --python 3.12 --extra dev --extra framing --extra igscrape --extra studio
-./scripts/check.sh                              # before every commit: scoped lint + test mapping
 uv run pytest -q -n 0 tests/test_<x>.py         # before every push: the test files you touched
+uv run basedpyright -p .                        # types: a new error fails CI
 gh pr merge <n> --auto --squash --match-head-commit "$(git rev-parse HEAD)"   # land: GitHub merges on green
 ```
+
+Install the git hooks once per clone, with the venv active. They lint what you stage, scan it for secrets, and refuse a
+push to `main`:
+
+```bash
+git config --unset core.hooksPath          # only an older clone has it set
+pre-commit install --hook-type pre-commit --hook-type pre-push
+```
+
+If the second line refuses because your global git config sets `core.hooksPath`, use the two lines under Verification in
+[AGENTS.md](AGENTS.md).
 
 The repo pins one uv version (`[tool.uv] required-version`); `uv self update <version>` installs it. After changing a
 dependency in `pyproject.toml`, run `uv lock` and commit both files.
 
-Never run the full suite locally; CI runs it on the pull request. The `unit` job is the required check, and the
-real-tooling `e2e` job runs nightly. See [AGENTS.md](AGENTS.md), [docs/ENFORCEMENT.md](docs/ENFORCEMENT.md) and
+If `uv sync` or the hooks' first run stops on `CERTIFICATE_VERIFY_FAILED`, your Python has no CA bundle, as python.org's
+macOS build ships it. Set `SSL_CERT_FILE=/etc/ssl/cert.pem` for that command, or run `Install Certificates.command` from
+`/Applications/Python 3.12/` once.
+
+Never run the full suite locally; CI runs it on the pull request. The `unit`, `render smoke` and `studio smoke` jobs are
+required, and the real-tooling `e2e` job runs nightly. See [AGENTS.md](AGENTS.md), [docs/ENFORCEMENT.md](docs/ENFORCEMENT.md) and
 [tests/CLAUDE.md](tests/CLAUDE.md).
 
 ## License

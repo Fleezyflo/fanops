@@ -18,6 +18,7 @@ M7: cfg.account_window(handle) returns (open_hour, close_hour) | None — None =
 from __future__ import annotations
 import json
 from datetime import datetime, timezone, timedelta
+from itertools import pairwise
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import (Source, Moment, Clip, Post, PostState, ClipState, MomentState, Fmt,
@@ -135,11 +136,11 @@ def test_reschedule_cadence_2_to_3_hours_jittered(tmp_path, monkeypatch):
         f"expected {n} respread, got {res.detail}")
     reloaded = Ledger.load(cfg)
     dts = sorted(parse_iso(reloaded.posts[f"p_{k}"].scheduled_time) for k in range(n))
-    gaps_min = [(b - a).total_seconds() / 60.0 for a, b in zip(dts, dts[1:])]
+    gaps_min = [(b - a).total_seconds() / 60.0 for a, b in pairwise(dts)]
     assert all(g >= 120.0 for g in gaps_min), (
         f"realistic cadence gap floor 2h violated: gaps_min={gaps_min}")
     # Same-day pairs only: overnight after the daily cap rolls is larger by design.
-    same_day = [g for a, b, g in zip(dts, dts[1:], gaps_min) if a.date() == b.date()]
+    same_day = [g for (a, b), g in zip(pairwise(dts), gaps_min, strict=True) if a.date() == b.date()]
     assert all(g <= 180.0 + 15.0 for g in same_day), (
         f"realistic cadence ceiling 3h+jitter violated: gaps_min={gaps_min}")
 
@@ -161,7 +162,7 @@ def test_realistic_cadence_default_off_preserves_m4_floor(tmp_path, monkeypatch)
     assert res.ok is True and res.detail["rescheduled"] == n
     reloaded = Ledger.load(cfg)
     dts = sorted(parse_iso(reloaded.posts[f"p_{k}"].scheduled_time) for k in range(n))
-    gaps_min = [(b - a).total_seconds() / 60.0 for a, b in zip(dts, dts[1:])]
+    gaps_min = [(b - a).total_seconds() / 60.0 for a, b in pairwise(dts)]
     assert all(g >= 30.0 for g in gaps_min), f"M4 30-min floor violated: gaps_min={gaps_min}"
 
 

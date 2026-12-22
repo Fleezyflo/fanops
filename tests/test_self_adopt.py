@@ -439,7 +439,6 @@ def test_deploy_ff_no_hooks(tmp_path, monkeypatch):
     merges = [c for c in calls if c[:1] == ["git"] and "merge" in c]
     assert merges == [["git", "-C", merges[0][2], *_MERGE]]
     assert "core.hooksPath=/dev/null" in merges[0]
-    assert not any(arg.endswith(".githooks") for c in calls for arg in c)
     assert _kickstart_argv(uid) in calls
 
 

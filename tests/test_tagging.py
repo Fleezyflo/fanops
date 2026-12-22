@@ -1,4 +1,5 @@
 from datetime import datetime, timezone, timedelta
+from itertools import pairwise
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.tagging import should_tag, decide_tag, ARTIST_HANDLE
@@ -30,7 +31,7 @@ def test_decide_tag_multi_post_serializes_across_accounts(tmp_path):
         if decide_tag(led, account=f"@acct{i}", when=when, force=True, min_gap_minutes=120):
             accepted.append(i)
     # with a 120-min gap and 40-min spacing, only ~every 3rd post may tag
-    for a, b in zip(accepted, accepted[1:]):
+    for a, b in pairwise(accepted):
         assert (b - a) * 40 >= 120
 
 def test_same_account_retag_does_not_erase_window_for_others(tmp_path):

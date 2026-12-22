@@ -8,6 +8,7 @@ the same owner.
 """
 import json
 from datetime import datetime, timedelta, timezone
+from itertools import pairwise
 
 from fanops.config import Config
 from fanops.doctor import backlog_grace_s
@@ -146,7 +147,7 @@ def _cadence(monkeypatch):
 
 def _assert_cadence(times, *, gap_min=120, cap=2):
     times = sorted(times)
-    gaps = [(b - a).total_seconds() / 60 for a, b in zip(times, times[1:])]
+    gaps = [(b - a).total_seconds() / 60 for a, b in pairwise(times)]
     assert all(g >= gap_min for g in gaps), [iso_z(t) for t in times]
     by_day: dict = {}
     for t in times:
