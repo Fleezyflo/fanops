@@ -20,6 +20,7 @@ def _write_accounts(cfg, rows):
 
 # --- registry CRUD -----------------------------------------------------------------------------
 
+
 def test_add_and_load_persona(tmp_path):
     cfg = Config(root=tmp_path)
     pid = persona_store.add_persona(cfg, name="Music Blogger", voice="champions craft", niche=["hiphop"])
@@ -58,26 +59,38 @@ def test_update_unknown_persona_raises(tmp_path):
 
 # --- niche (A-10): declared terms, per-entry validated at BOTH writers ---------------------------
 
+
 def test_load_ignores_leftover_intake_keys(tmp_path):
     # MOL-529: live personas.json may still carry an intake dict; load must not fail and must not
     # rehydrate it onto the model (Persona.intake is deleted; niche owns the hashtags channel).
     cfg = Config(root=tmp_path)
     cfg.personas_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.personas_path.write_text(json.dumps({
-        "personas": [{"id": "a", "name": "A", "voice": "v", "niche": ["hiphop"],
-                      "intake": {"genre": "hiphop", "language": "ar"}}],
-    }))
+    cfg.personas_path.write_text(
+        json.dumps(
+            {
+                "personas": [
+                    {
+                        "id": "a",
+                        "name": "A",
+                        "voice": "v",
+                        "niche": ["hiphop"],
+                        "intake": {"genre": "hiphop", "language": "ar"},
+                    }
+                ],
+            }
+        )
+    )
     p = P.Personas.load(cfg).get("a")
     assert p is not None and p.niche == ["hiphop"]
     assert "intake" not in P.Persona.model_fields
     raw = json.loads(cfg.personas_path.read_text())
-    assert "intake" in raw["personas"][0]          # leftover on disk untouched
+    assert "intake" in raw["personas"][0]  # leftover on disk untouched
 
 
 def test_persona_round_trips_a_niche_normalized(tmp_path):
     cfg = Config(root=tmp_path)
     pid = persona_store.add_persona(cfg, name="Nicher", niche=["hiphop", " #ArabicRap ", "hiphop"])
-    assert P.Personas.load(cfg).get(pid).niche == ["hiphop", "arabicrap"]   # stripped, de-hashed, lowered, deduped
+    assert P.Personas.load(cfg).get(pid).niche == ["hiphop", "arabicrap"]  # stripped, de-hashed, lowered, deduped
     persona_store.update_persona(cfg, pid, niche=["syria"])
     assert P.Personas.load(cfg).get(pid).niche == ["syria"]
 
@@ -103,7 +116,7 @@ def test_add_persona_refuses_a_defective_niche_entry(tmp_path):
     cfg = Config(root=tmp_path)
     with pytest.raises(ValueError, match="keysmash"):
         persona_store.add_persona(cfg, name="Bad", niche=["fypppppppppp"])
-    assert P.Personas.load(cfg).get("bad") is None   # refused BEFORE the lock — nothing was written
+    assert P.Personas.load(cfg).get("bad") is None  # refused BEFORE the lock — nothing was written
 
 
 def test_update_persona_refuses_a_defective_niche_entry(tmp_path):
@@ -111,7 +124,7 @@ def test_update_persona_refuses_a_defective_niche_entry(tmp_path):
     pid = persona_store.add_persona(cfg, name="Good", niche=["hiphop"])
     with pytest.raises(ValueError, match="keysmash"):
         persona_store.update_persona(cfg, pid, niche=["fypppppppppp"])
-    assert P.Personas.load(cfg).get(pid).niche == ["hiphop"]   # the refusal left the stored value intact
+    assert P.Personas.load(cfg).get(pid).niche == ["hiphop"]  # the refusal left the stored value intact
 
 
 def test_apply_auto_corpus_normalizes_dedupes_and_REPLACES(tmp_path):
@@ -122,7 +135,7 @@ def test_apply_auto_corpus_normalizes_dedupes_and_REPLACES(tmp_path):
     persona_store.apply_auto_corpus(cfg, pid, tags=["DetroitRap", "#detroitrap", 7, "", "#flintbars"], meta={})
     assert P.Personas.load(cfg).get(pid).hashtag_corpus == ["#detroitrap", "#flintbars"]
     persona_store.apply_auto_corpus(cfg, pid, tags=["#newone"], meta={})
-    assert P.Personas.load(cfg).get(pid).hashtag_corpus == ["#newone"]   # REPLACED, not merged
+    assert P.Personas.load(cfg).get(pid).hashtag_corpus == ["#newone"]  # REPLACED, not merged
 
 
 def test_apply_auto_corpus_unknown_persona_raises(tmp_path):
@@ -139,6 +152,7 @@ def test_delete_persona(tmp_path):
 
 
 # --- account link + load-time hydration --------------------------------------------------------
+
 
 def test_link_persona_sets_account_field(tmp_path):
     cfg = Config(root=tmp_path)
@@ -159,25 +173,46 @@ def test_link_unknown_account_raises(tmp_path):
 def test_load_hydrates_linked_account_from_persona(tmp_path):
     cfg = Config(root=tmp_path)
     pid = persona_store.add_persona(cfg, name="P1", voice="curator voice", niche=["hiphop"])
-    _write_accounts(cfg, [{"handle": "@a", "platforms": ["instagram"], "status": "active",
-                           "persona": "stale inline", "persona_id": pid}])
+    _write_accounts(
+        cfg,
+        [
+            {
+                "handle": "@a",
+                "platforms": ["instagram"],
+                "status": "active",
+                "persona": "stale inline",
+                "persona_id": pid,
+            }
+        ],
+    )
     a = Accounts.load(cfg).accounts[0]
-    assert a.persona == "curator voice"    # the linked persona overrides the stale inline string
+    assert a.persona == "curator voice"  # the linked persona overrides the stale inline string
 
 
 def test_load_failopen_when_personas_absent(tmp_path):
     cfg = Config(root=tmp_path)
-    _write_accounts(cfg, [{"handle": "@a", "platforms": ["instagram"], "status": "active",
-                           "persona": "inline voice", "persona_id": "ghost"}])
-    a = Accounts.load(cfg).accounts[0]    # no personas.json + dangling id -> inline stands, no crash
+    _write_accounts(
+        cfg,
+        [
+            {
+                "handle": "@a",
+                "platforms": ["instagram"],
+                "status": "active",
+                "persona": "inline voice",
+                "persona_id": "ghost",
+            }
+        ],
+    )
+    a = Accounts.load(cfg).accounts[0]  # no personas.json + dangling id -> inline stands, no crash
     assert a.persona == "inline voice"
 
 
 def test_load_unlinked_account_is_byte_identical(tmp_path):
     cfg = Config(root=tmp_path)
-    persona_store.add_persona(cfg, name="Other", voice="other voice", niche=["hiphop"])   # a persona exists but this account isn't linked
-    _write_accounts(cfg, [{"handle": "@a", "platforms": ["instagram"], "status": "active",
-                           "persona": "my own voice"}])
+    persona_store.add_persona(
+        cfg, name="Other", voice="other voice", niche=["hiphop"]
+    )  # a persona exists but this account isn't linked
+    _write_accounts(cfg, [{"handle": "@a", "platforms": ["instagram"], "status": "active", "persona": "my own voice"}])
     a = Accounts.load(cfg).accounts[0]
     assert a.persona == "my own voice" and a.persona_id is None
 
@@ -190,34 +225,37 @@ def test_unlinking_a_persona_leaves_no_stale_hydrated_state(tmp_path):
     # contract so a future hydrated-save path can't silently strand a stale hydrated value on unlink.
     cfg = Config(root=tmp_path)
     pid = persona_store.add_persona(cfg, name="P1", voice="curator voice", niche=["hiphop"])
-    _write_accounts(cfg, [{"handle": "@a", "platforms": ["instagram"], "status": "active",
-                           "persona": "my own inline voice"}])
+    _write_accounts(
+        cfg, [{"handle": "@a", "platforms": ["instagram"], "status": "active", "persona": "my own inline voice"}]
+    )
     link_persona(cfg, "@a", pid)
     linked = Accounts.load(cfg).accounts[0]
-    assert linked.persona == "curator voice"   # hydrated in memory
-    link_persona(cfg, "@a", "")                       # clear the link (blank -> persona_id None)
+    assert linked.persona == "curator voice"  # hydrated in memory
+    link_persona(cfg, "@a", "")  # clear the link (blank -> persona_id None)
     raw = json.loads(cfg.accounts_path.read_text())["accounts"][0]
-    assert raw.get("persona_id") is None and raw.get("persona") == "my own inline voice"   # no hydrated value persisted
+    assert raw.get("persona_id") is None and raw.get("persona") == "my own inline voice"  # no hydrated value persisted
     after = Accounts.load(cfg).accounts[0]
-    assert after.persona == "my own inline voice"   # inline restored
+    assert after.persona == "my own inline voice"  # inline restored
     assert after.persona_id is None
 
 
 # --- migration ---------------------------------------------------------------------------------
 
+
 def test_migrate_from_accounts_creates_and_links(tmp_path):
     cfg = Config(root=tmp_path)
-    _write_accounts(cfg, [
-        {"handle": "@mark", "platforms": ["instagram"], "status": "active",
-         "persona": "music blogger curator"},
-        {"handle": "@perca", "platforms": ["instagram"], "status": "active",
-         "persona": "underground zine"},
-    ])
+    _write_accounts(
+        cfg,
+        [
+            {"handle": "@mark", "platforms": ["instagram"], "status": "active", "persona": "music blogger curator"},
+            {"handle": "@perca", "platforms": ["instagram"], "status": "active", "persona": "underground zine"},
+        ],
+    )
     persona_store.migrate_from_accounts(cfg)
     assert len(P.Personas.load(cfg).all()) == 2
     accts = Accounts.load(cfg)
     for a in accts.accounts:
-        assert a.persona_id                       # every account with an inline persona is now linked
+        assert a.persona_id  # every account with an inline persona is now linked
     # voice carried over via the link hydration
     by_handle = {a.handle: a for a in accts.accounts}
     assert by_handle["mark"].persona == "music blogger curator"
@@ -234,13 +272,23 @@ def test_migrate_preserves_inline_cut_spec(tmp_path):
     # cut spec stands. This pins that no-data-loss contract (a future unconditional clip_profile hydrate
     # would silently drop an operator's inline length on migrate).
     cfg = Config(root=tmp_path)
-    _write_accounts(cfg, [{"handle": "@a", "platforms": ["instagram"], "status": "active",
-                           "persona": "hypewoman energy", "framing": "top"}])
-    set_clip_profile(cfg, "@a", "long")               # operator hand-set an inline cut spec
+    _write_accounts(
+        cfg,
+        [
+            {
+                "handle": "@a",
+                "platforms": ["instagram"],
+                "status": "active",
+                "persona": "hypewoman energy",
+                "framing": "top",
+            }
+        ],
+    )
+    set_clip_profile(cfg, "@a", "long")  # operator hand-set an inline cut spec
     persona_store.migrate_from_accounts(cfg)
-    a = Accounts.load(cfg).accounts[0]                 # reloaded + hydrated (now linked)
-    assert a.persona_id and a.persona == "hypewoman energy"   # voice carried
-    assert a.clip_profile == "long" and a.framing == "top"   # inline cut spec NOT lost through migrate+hydrate
+    a = Accounts.load(cfg).accounts[0]  # reloaded + hydrated (now linked)
+    assert a.persona_id and a.persona == "hypewoman energy"  # voice carried
+    assert a.clip_profile == "long" and a.framing == "top"  # inline cut spec NOT lost through migrate+hydrate
 
 
 def test_migrate_skips_accounts_without_persona(tmp_path):
@@ -253,8 +301,7 @@ def test_migrate_skips_accounts_without_persona(tmp_path):
 def test_migrate_skips_unsluggable_handle(tmp_path):
     # A handle that slugs to "" must NOT be linked to an empty persona_id (a false "link to nothing").
     cfg = Config(root=tmp_path)
-    _write_accounts(cfg, [{"handle": "@@@", "platforms": ["instagram"], "status": "active",
-                           "persona": "some voice"}])
+    _write_accounts(cfg, [{"handle": "@@@", "platforms": ["instagram"], "status": "active", "persona": "some voice"}])
     out = persona_store.migrate_from_accounts(cfg)
     assert out["created"] == [] and out["linked"] == []
     assert P.Personas.load(cfg).all() == []
@@ -272,6 +319,7 @@ def test_apply_auto_corpus_truncates_at_the_cap(tmp_path):
     # _CORPUS_CAP bounds a DERIVED list, so the surplus is truncated, not refused: a derivation must never
     # raise into the unattended run.
     from fanops.persona_store import _CORPUS_CAP
+
     cfg = Config(root=tmp_path)
     pid = persona_store.add_persona(cfg, name="Full", niche=["hiphop"])
     persona_store.apply_auto_corpus(cfg, pid, tags=[f"#tag{i}" for i in range(_CORPUS_CAP + 10)], meta={})
@@ -280,6 +328,7 @@ def test_apply_auto_corpus_truncates_at_the_cap(tmp_path):
 
 
 # --- MOL-175: baked archetype personas (seed data) ---------------------------------------------
+
 
 def test_baked_personas_load():
     baked = persona_store.baked_personas()
@@ -293,10 +342,10 @@ def test_baked_personas_load():
         # evidence, so a hand-written starter list would be exactly the unmeasured seeding this removed.
         assert p.hashtag_corpus == []
     for i, a in enumerate(baked):
-        for b in baked[i + 1:]:
-            assert (a.voice != b.voice or list(a.cut_policy) != list(b.cut_policy)
-                    or a.hook_angle != b.hook_angle), (
-                f"{a.id} and {b.id} share voice, cut_policy, and hook_angle")
+        for b in baked[i + 1 :]:
+            assert a.voice != b.voice or list(a.cut_policy) != list(b.cut_policy) or a.hook_angle != b.hook_angle, (
+                f"{a.id} and {b.id} share voice, cut_policy, and hook_angle"
+            )
 
 
 def test_each_baked_persona_coherent(tmp_path):
@@ -310,6 +359,7 @@ def test_each_baked_persona_coherent(tmp_path):
 def test_credibility_first_pick_includes_scope_not_band(tmp_path):
     from fanops.accounts import Accounts
     from fanops.moments import _pick_personas
+
     cfg = Config(root=tmp_path)
     persona_store.ensure_baked_personas(cfg)
     _write_accounts(cfg, [{"handle": "@trust", "account_id": "1", "platforms": ["instagram"], "status": "active"}])

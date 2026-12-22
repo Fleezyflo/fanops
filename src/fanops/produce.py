@@ -17,6 +17,7 @@ ThreadPoolExecutor exactly as `_prewarm_concurrent` did — the parallelism stor
 unchanged.
 
 `run_all(cfg, aspects, log)` is the single entry point `pipeline.advance()` calls."""
+
 from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
@@ -39,6 +40,7 @@ class SourceResult:
     reason. A producer NEVER mutates a shared ledger / saves / opens a transaction; it
     runs the slow chain side-effect-only and returns one of these. Mirrors the prior
     `pipeline.SourceResult` byte-for-byte so any test importing it still works."""
+
     source_id: str
     error_reason: str | None = None
 
@@ -53,6 +55,7 @@ def _enabled_strategies(cfg: Config) -> set[str]:
 def _prewarm_hook_keyframes(cfg: Config, led: Ledger, source_id: str, *, log) -> None:
     """Out-of-lock: warm hook-window keyframes for picks_decided sources before moment_hooks."""
     from fanops.moments import _window_frames
+
     s = led.sources.get(source_id)
     if s is None or s.state is not SourceState.picks_decided:
         return
@@ -91,16 +94,19 @@ def _produce_one(cfg: Config, source_id: str, aspects: set[Fmt], *, log) -> Sour
     and stamped on the returned SourceResult; the next pass's reducer fingerprint-skips warm
     artifacts and re-tries the missing pieces."""
     from fanops.pipeline_run import note_stage
+
     note_stage(cfg, "produce", source_id)
     err: str | None = None
     try:
         led = Ledger.load(cfg)
     except Exception as e:
-        log("produce", source_id, "error", err=str(e)[:120])   # #9: a ledger-load failure HALTS this source's production -> error, not warn (alerting keys on error)
+        log(
+            "produce", source_id, "error", err=str(e)[:120]
+        )  # #9: a ledger-load failure HALTS this source's production -> error, not warn (alerting keys on error)
         return SourceResult(source_id, str(e)[:120])
     s = led.sources.get(source_id)
     if s is None or s.origin_kind == "third_party":
-        return SourceResult(source_id, None)             # gone / inert — nothing to produce
+        return SourceResult(source_id, None)  # gone / inert — nothing to produce
     resume_at: str | None = None
     if s.state in (SourceState.error, SourceState.moments_empty):
         resume_at = infer_resume_stage(cfg, led, source_id)
@@ -122,6 +128,7 @@ def _produce_one(cfg: Config, source_id: str, aspects: set[Fmt], *, log) -> Sour
         else:
             from fanops.moments import source_needs_asr_retry
             from fanops.transcribe_engine import asr_retry_marker
+
             if source_needs_asr_retry(led, cfg, source_id):
                 log("produce", source_id, "asr_retry_for_hooks")
                 led = transcribe_source(led, cfg, source_id, force=True)
@@ -134,10 +141,10 @@ def _produce_one(cfg: Config, source_id: str, aspects: set[Fmt], *, log) -> Sour
     except Exception as e:
         get_logger(cfg)("produce", source_id, "warn", err=str(e)[:120])
         err = f"{type(e).__name__}: {e}"
-    on_disk = _source_on_disk(s)                         # a missing source file renders nothing; the render stage logs it
+    on_disk = _source_on_disk(s)  # a missing source file renders nothing; the render stage logs it
     for m in list(led.moments.values()):
         if m.parent_id != source_id:
-            continue                                     # only THIS source's moments (disjoint paths)
+            continue  # only THIS source's moments (disjoint paths)
         if m.state is MomentState.decided and on_disk:
             try:
                 led, _ = render_aspects_for(led, cfg, m.id, aspects=aspects)
@@ -150,18 +157,27 @@ def _produce_one(cfg: Config, source_id: str, aspects: set[Fmt], *, log) -> Sour
     return SourceResult(source_id, err)
 
 
-_PRODUCE_STATES = frozenset({
-    SourceState.catalogued, SourceState.transcribed, SourceState.signalled,
-    SourceState.moments_requested, SourceState.picks_decided,
-    SourceState.error, SourceState.moments_empty,
-})
+_PRODUCE_STATES = frozenset(
+    {
+        SourceState.catalogued,
+        SourceState.transcribed,
+        SourceState.signalled,
+        SourceState.moments_requested,
+        SourceState.picks_decided,
+        SourceState.error,
+        SourceState.moments_empty,
+    }
+)
 
 
 def produce_source_ids(led: Ledger) -> list[str]:
     """Native sources the producer may warm: still in a work-remaining state, newest first.
     `moments_decided` inventory is skipped — fingerprint-skipping 1500 clipped moments is not work."""
-    rows = [(s.created_at or "", s.id) for s in led.sources.values()
-            if s.origin_kind != "third_party" and s.state in _PRODUCE_STATES]
+    rows = [
+        (s.created_at or "", s.id)
+        for s in led.sources.values()
+        if s.origin_kind != "third_party" and s.state in _PRODUCE_STATES
+    ]
     rows.sort(reverse=True)
     return [sid for _, sid in rows]
 
@@ -183,7 +199,9 @@ def run_all(cfg: Config, aspects: set[Fmt], log) -> list[SourceResult]:
     try:
         led = Ledger.load(cfg)
     except Exception as e:
-        log("produce", "-", "error", err=str(e)[:120])   # #9: a ledger-load failure HALTS the whole producer pass -> error, not warn (the SECOND load site; both must bump or the fix half-fixes)
+        log(
+            "produce", "-", "error", err=str(e)[:120]
+        )  # #9: a ledger-load failure HALTS the whole producer pass -> error, not warn (the SECOND load site; both must bump or the fix half-fixes)
         return []
     ids = produce_source_ids(led)
     if ids:
@@ -192,10 +210,9 @@ def run_all(cfg: Config, aspects: set[Fmt], log) -> list[SourceResult]:
                 futs = [ex.submit(_produce_one, cfg, sid, aspects, log=log) for sid in ids]
                 for fut in as_completed(futs):
                     try:
-                        results.append(fut.result())     # each producer already fail-opens
+                        results.append(fut.result())  # each producer already fail-opens
                     except Exception as e:
-                        get_logger(cfg)("produce", "-", "warn",
-                            err=f"worker crash: {type(e).__name__}: {str(e)[:120]}")
+                        get_logger(cfg)("produce", "-", "warn", err=f"worker crash: {type(e).__name__}: {str(e)[:120]}")
         else:
             for sid in ids:
                 results.append(_produce_one(cfg, sid, aspects, log=log))

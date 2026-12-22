@@ -65,26 +65,33 @@ def test_asr_smoke_caches_hf_hub_and_prewarms_pinned_model():
     assert hf is not None, "asr-smoke has no actions/cache step covering ~/.cache/huggingface"
     demucs = next((s for s in caches if ".cache/torch" in str((s.get("with") or {}).get("path") or "")), None)
     assert demucs is not None and hf.get("uses") == demucs.get("uses"), (
-        "HF hub cache must use the same pinned actions/cache as the Demucs cache")
+        "HF hub cache must use the same pinned actions/cache as the Demucs cache"
+    )
     spec = hf.get("with") or {}
     key = str(spec.get("key") or "")
     assert f"-{model}-" in f"-{key}-", f"cache key {key!r} is not tied to pinned model {model!r}"
     assert "hashFiles('pyproject.toml')" in key or 'hashFiles("pyproject.toml")' in key, (
-        f"cache key {key!r} is not tied to pyproject.toml")
+        f"cache key {key!r} is not tied to pyproject.toml"
+    )
     prefixes = [ln.strip() for ln in str(spec.get("restore-keys") or "").splitlines() if ln.strip()]
     assert any(key.startswith(p) for p in prefixes), (
-        f"restore-keys {prefixes!r} are not prefixes of key {key!r} — actions/cache will not restore")
+        f"restore-keys {prefixes!r} are not prefixes of key {key!r} — actions/cache will not restore"
+    )
     assert steps.index(hf) < smoke_i, "HF hub cache must restore before ASR smoke"
 
-    prewarms = [(i, s) for i, s in enumerate(steps)
-                if "WhisperModel" in (s.get("run") or "") and "certifi_ssl_env" in (s.get("run") or "")]
+    prewarms = [
+        (i, s)
+        for i, s in enumerate(steps)
+        if "WhisperModel" in (s.get("run") or "") and "certifi_ssl_env" in (s.get("run") or "")
+    ]
     assert len(prewarms) == 1, "asr-smoke needs exactly one faster-whisper prewarm step"
     pre_i, pre = prewarms[0]
     assert steps.index(hf) < pre_i < smoke_i, "prewarm must run after the hub cache restore and before ASR smoke"
     run = " ".join((pre.get("run") or "").split())
     assert "fanops.config" in run and run.find("certifi_ssl_env") < run.find("WhisperModel")
     assert re.search(rf"WhisperModel\(\s*['\"]{re.escape(model)}['\"]", run), (
-        f"prewarm must load pinned model {model!r} via WhisperModel")
+        f"prewarm must load pinned model {model!r} via WhisperModel"
+    )
     assert re.search(r"device\s*=\s*['\"]cpu['\"]", run)
     assert re.search(r"compute_type\s*=\s*['\"]int8['\"]", run)
 

@@ -5,6 +5,7 @@ Caption-time picks: `ship_from_lock` — picks ∩ source lock, artist norms dro
 then `like_rank_key`, written onto the minted row. No AR floor, no mega slot, no store ∪
 corpus, no backfill. The POSTED line is not this: it is `tag_line.tag_line` (exactly 3).
 """
+
 from __future__ import annotations
 import json, re
 
@@ -13,10 +14,10 @@ from fanops.tagging import ARTIST_HANDLE
 # The legacy Top-grid MEDIAN fields. Still stored, still enough to admit a row that predates volume
 # collection, but NO LONGER the cross-tag rank — see `size_rank_key` (MOL-692).
 RANK_FIELDS = ("play_count", "like_count")
-METRIC_FIELD = "play_count"        # which median `_metric` prefers, for provenance/UI honesty only
-SIZE_FIELD = "media_count"                          # within-band rank: Instagram's own tag volume
-TREND_FIELD = "current_top_reel_play_max_7d"        # secondary rank: current Reels popularity
-LOCK_FIELD = "current_top_reel_like_max_7d"         # the source lock's admit + rank (`like_rank_key`)
+METRIC_FIELD = "play_count"  # which median `_metric` prefers, for provenance/UI honesty only
+SIZE_FIELD = "media_count"  # within-band rank: Instagram's own tag volume
+TREND_FIELD = "current_top_reel_play_max_7d"  # secondary rank: current Reels popularity
+LOCK_FIELD = "current_top_reel_like_max_7d"  # the source lock's admit + rank (`like_rank_key`)
 # Volume bands for `size_rank_key` (MOL-977). Compare via `tag_size` so 2147483647.0 matches.
 MEGA_MEDIA_FLOOR = 2_000_000
 MID_MEDIA_FLOOR = 10_000
@@ -24,24 +25,32 @@ INT32_MEDIA_COUNT = 2_147_483_647
 # THE record shape Layer A persists (MOL-691). `refresh_store` seeds its working cache from
 # `load_measurements` and then rewrites hashtags.json WHOLE, so a field absent from these tuples is
 # written in pass N and silently stripped in pass N+1. New evidence MUST land here first.
-RECORD_NUM_FIELDS = ("play_count", "like_count", "media_count",
-                     "current_top_reel_play_max_7d", "top_reel_sample_n", "current_top_reel_like_max_7d")
+RECORD_NUM_FIELDS = (
+    "play_count",
+    "like_count",
+    "media_count",
+    "current_top_reel_play_max_7d",
+    "top_reel_sample_n",
+    "current_top_reel_like_max_7d",
+)
 # `current_top_reel_*_max_7d_at` is when THAT max was measured: a Reel-less remesure carries the old
 # max forward (MOL-691), so the record's `measured_at` cannot date it. The like max is Instagram's posted-line
 # activity (`tag_activity._instagram`); the play max is kept for history and the menu tie-break.
 RECORD_STR_FIELDS = ("media_count_at", "current_top_reel_play_max_7d_at", "current_top_reel_like_max_7d_at")
 
-CAPTION_TAG_RE = re.compile(r"#[0-9A-Za-z_؀-ۿ]+")   # a hashtag in a caption: Latin + Arabic-block letters
-HARVEST_CAP = 5000                 # upper bound on distinct co-tags per harvest — untrusted-UGC guard
+CAPTION_TAG_RE = re.compile(r"#[0-9A-Za-z_؀-ۿ]+")  # a hashtag in a caption: Latin + Arabic-block letters
+HARVEST_CAP = 5000  # upper bound on distinct co-tags per harvest — untrusted-UGC guard
 # Rows ONE Layer A Top fetch pulls. 9 was Instagram's default grid page, not a measurement floor: far too
 # thin to take a maximum over (MOL-691). 27 is instagrapi's own default for its v1/recent/reels reads —
 # same endpoint, one more page, ~3x the sample. Lives here (not in ig_hashtag_scrape) because Layer B's
 # `density()` denominator MUST be this same number, and Layer B does no network.
 TOP_SAMPLE_N = 27
 
+
 def norm_tag(tag: str) -> str:
     """Canonicalise one tag: strip, lowercase, exactly one leading '#', no inner spaces. '' -> ''."""
-    if not tag: return ""
+    if not tag:
+        return ""
     t = tag.strip().lower().lstrip("#").strip()
     return f"#{t}" if t else ""
 
@@ -70,10 +79,13 @@ _norm = norm_tag  # scrape stack + in-module callers; prefer norm_tag at new cal
 
 def _dedupe_norm(seq) -> list[str]:
     """Normalize + dedupe a tag sequence (corpus / content / cache), preserving first-seen order."""
-    out: list[str] = []; seen: set[str] = set()
-    for t in (seq or []):
+    out: list[str] = []
+    seen: set[str] = set()
+    for t in seq or []:
         n = _norm(t) if isinstance(t, str) else ""
-        if n and n not in seen: seen.add(n); out.append(n)
+        if n and n not in seen:
+            seen.add(n)
+            out.append(n)
     return out
 
 
@@ -88,7 +100,8 @@ def _num(v) -> float | None:
 def _metric(rec) -> float | None:
     """Visibility sort key: first present RANK_FIELDS value (play_count, then like_count).
     Legacy invented `reach` sums carry neither and read UNMEASURED."""
-    if not isinstance(rec, dict): return None
+    if not isinstance(rec, dict):
+        return None
     for k in RANK_FIELDS:
         v = rec.get(k)
         if isinstance(v, bool) or not isinstance(v, (int, float)) or v < 0:
@@ -100,7 +113,8 @@ def _metric(rec) -> float | None:
 
 def _rank_field(rec) -> str | None:
     """Which platform field `_metric` used — for UI honesty. None when unmeasured."""
-    if not isinstance(rec, dict): return None
+    if not isinstance(rec, dict):
+        return None
     for k in RANK_FIELDS:
         v = rec.get(k)
         if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0:
@@ -112,7 +126,8 @@ def tag_size(rec) -> float | None:
     """SCALE: Instagram's own `media_count` — lifetime posts carrying the tag. Within-band rank
     after `size_band` (MOL-977). None when volume was never served; a volumeless tag is not "small",
     it is unmeasured on this axis."""
-    if not isinstance(rec, dict): return None
+    if not isinstance(rec, dict):
+        return None
     v = _num(rec.get("media_count"))
     return v if (v or 0) > 0 else None
 
@@ -121,7 +136,8 @@ def tag_trend(rec) -> float | None:
     """CURRENT REELS POPULARITY: max plays among Top rows Instagram dated inside 7 days. A strictly
     SECONDARY tie-break — it refines the size order WITHIN a band and cannot promote a smaller tag
     over a larger one in the same band. Different unit from `tag_size`; the two are never summed or blended."""
-    if not isinstance(rec, dict): return None
+    if not isinstance(rec, dict):
+        return None
     v = _num(rec.get("current_top_reel_play_max_7d"))
     return v if (v or 0) > 0 else None
 
@@ -131,8 +147,7 @@ def has_evidence(rec) -> bool:
     scale, current Reels popularity (the 7-day play or like max), or the legacy Top-grid medians. Legacy
     invented `reach` sums carry none of them and read UNMEASURED."""
     likes = _num(rec.get("current_top_reel_like_max_7d")) if isinstance(rec, dict) else None
-    return (tag_size(rec) is not None or tag_trend(rec) is not None or (likes or 0) > 0
-            or _metric(rec) is not None)
+    return tag_size(rec) is not None or tag_trend(rec) is not None or (likes or 0) > 0 or _metric(rec) is not None
 
 
 def size_band(rec) -> str:
@@ -222,8 +237,7 @@ def lock_from_shortlist(names, measurements, n=12) -> list[str]:
     return out
 
 
-def ship_from_lock(picks, lock, n=4, *, artist_name: str | None = None,
-                   measurements=None) -> list[str]:
+def ship_from_lock(picks, lock, n=4, *, artist_name: str | None = None, measurements=None) -> list[str]:
     """Caption-time picks: picks ∩ lock, cap n, drop artist norms, then `like_rank_key`.
 
     The cap walks the picks. Artist norms (`artist_tag_norms`) are dropped from
@@ -253,21 +267,23 @@ def load_measurements(cfg) -> dict[str, dict]:
     is dropped. Absent file -> {} (no cache yet). Corrupt JSON or a non-object top-level raise
     ControlFileError — missing and torn are not the same silent {}."""
     from fanops.errors import ControlFileError, reason as _reason
+
     p = cfg.hashtags_path
-    if not p.exists(): return {}
+    if not p.exists():
+        return {}
     try:
         raw = json.loads(p.read_text())
     except (OSError, json.JSONDecodeError, ValueError, TypeError) as e:
         raise ControlFileError(f"{p.name} invalid: {_reason(e)}") from e
     if not isinstance(raw, dict):
-        raise ControlFileError(
-            f"{p.name} invalid: top-level must be an object, got {type(raw).__name__}")
+        raise ControlFileError(f"{p.name} invalid: top-level must be an object, got {type(raw).__name__}")
     out: dict[str, dict] = {}
     for k, v in raw.items():
         tag = _norm(k) if isinstance(k, str) else ""
         if not tag or not isinstance(v, dict):
             continue
-        gid = v.get("graph_id"); at = v.get("measured_at")
+        gid = v.get("graph_id")
+        at = v.get("measured_at")
         if not isinstance(gid, str) or not gid or not isinstance(at, str):
             continue
         rec: dict = {"graph_id": gid, "measured_at": at}
@@ -286,10 +302,14 @@ def load_measurements(cfg) -> dict[str, dict]:
             frm: dict[str, int] = {}
             for sk, sv in src.items():
                 n = _norm(sk) if isinstance(sk, str) else ""
-                if not n: continue
-                try: frm[n] = int(sv)
-                except (TypeError, ValueError): continue
-            if frm: rec["from"] = frm
+                if not n:
+                    continue
+                try:
+                    frm[n] = int(sv)
+                except (TypeError, ValueError):
+                    continue
+            if frm:
+                rec["from"] = frm
         out[tag] = rec
     return out
 
@@ -300,9 +320,9 @@ def ranked_tags(measurements: dict[str, dict]) -> list[str]:
 
 
 # --- hashtag hygiene (structural gates for derived corpus tags) -----------------------------------
-_RUN = re.compile(r"(.)\1{3,}")            # 4+ of the same char in a row: keysmash, never a real tag
-_SHAPE = re.compile(r"^#[a-z0-9_]+$")      # post-norm_tag shape; anything else is malformed
-_MAX_LEN = 30                              # 30 chars after '#'; longer is a sentence or a keysmash
+_RUN = re.compile(r"(.)\1{3,}")  # 4+ of the same char in a row: keysmash, never a real tag
+_SHAPE = re.compile(r"^#[a-z0-9_]+$")  # post-norm_tag shape; anything else is malformed
+_MAX_LEN = 30  # 30 chars after '#'; longer is a sentence or a keysmash
 _MIN_LEN = 2
 
 

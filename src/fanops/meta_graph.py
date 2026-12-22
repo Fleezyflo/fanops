@@ -21,6 +21,7 @@ Design rules:
   live 2026-07-26: the IG Hashtag node serves only `id` and `name` — `media_count` answers
   "(#100) Tried accessing nonexisting field" — so post volume is genuinely unavailable, and the earlier
   likes+comments SUM was a number we invented rather than one the platform published."""
+
 from __future__ import annotations
 import json
 import random
@@ -43,6 +44,7 @@ from fanops.hashtags import _norm, CAPTION_TAG_RE, HARVEST_CAP
 class _IPv4HTTPAdapter(HTTPAdapter):
     def send(self, request, stream=False, timeout=None, verify=True, cert=None, proxies=None):
         import urllib3.util.connection as uc
+
         orig = uc.allowed_gai_family
         try:
             uc.allowed_gai_family = lambda: socket.AF_INET
@@ -50,14 +52,20 @@ class _IPv4HTTPAdapter(HTTPAdapter):
         finally:
             uc.allowed_gai_family = orig
 
+
 _IPV4_SESSION: Optional[requests.Session] = None
+
 
 def _ipv4_session() -> requests.Session:
     global _IPV4_SESSION
     if _IPV4_SESSION is None:
-        s = requests.Session(); a = _IPv4HTTPAdapter()
-        s.mount("https://", a); s.mount("http://", a); _IPV4_SESSION = s
+        s = requests.Session()
+        a = _IPv4HTTPAdapter()
+        s.mount("https://", a)
+        s.mount("http://", a)
+        _IPV4_SESSION = s
     return _IPV4_SESSION
+
 
 def _default_get(url, **kw):
     """Default Graph transport: Session whose adapter resolves AF_INET only (IPv6 blackhole tax)."""
@@ -72,8 +80,9 @@ def _default_get(url, **kw):
 # resolve_meta_creds is THE single source of truth: given a handle, resolve ITS creds, falling back per-field
 # to the global env creds so a single-account setup (no per-account config) stays BYTE-IDENTICAL to today.
 class MetaCreds(NamedTuple):
-    ig_user_id: Optional[str]       # the IG Business user id (per-account ig_user_id, else global META_IG_USER_ID)
-    token: Optional[str]            # the Graph access token (per-handle .env key, else global META_GRAPH_TOKEN) — SECRET
+    ig_user_id: Optional[str]  # the IG Business user id (per-account ig_user_id, else global META_IG_USER_ID)
+    token: Optional[str]  # the Graph access token (per-handle .env key, else global META_GRAPH_TOKEN) — SECRET
+
 
 def _env_slug(handle: str) -> str:
     """A handle -> the UPPERCASE alphanumeric suffix of its per-handle token env key
@@ -81,11 +90,13 @@ def _env_slug(handle: str) -> str:
     var name must be [A-Z0-9_]); a handle that normalizes to empty yields '' (no per-handle key -> global)."""
     return re.sub(r"[^A-Z0-9]", "", (handle or "").upper())
 
+
 def per_account_token_env_key(handle: str) -> Optional[str]:
     """The .env key holding THIS handle's Graph access token, or None when the handle has no env-safe slug
     (falls back to the global token). The dual-write surface and the resolver agree on this ONE derivation."""
     slug = _env_slug(handle)
     return f"META_GRAPH_TOKEN__{slug}" if slug else None
+
 
 def resolve_meta_creds(cfg: Config, *, handle: Optional[str] = None) -> MetaCreds:
     """Resolve the Meta creds for `handle`: its per-account ig_user_id (accounts.json) + its per-handle token
@@ -94,20 +105,21 @@ def resolve_meta_creds(cfg: Config, *, handle: Optional[str] = None) -> MetaCred
     discovery) returns the global creds exactly as today. NEVER raises: a corrupt accounts.json degrades to
     the global creds (mirrors load_accounts_safe), so a read path can't be crashed by config. The token is a
     SECRET — this returns it for use as the access_token param; the caller must never log/echo it."""
-    ig = cfg.meta_ig_user_id                                     # global fallback (per-field)
+    ig = cfg.meta_ig_user_id  # global fallback (per-field)
     tok = cfg.meta_token_for(handle)
     if handle:
-        from fanops.accounts import load_accounts_safe          # lazy: accounts imports config, not meta_graph
-        accts, _err = load_accounts_safe(cfg)                    # never raises -> global fallback on a torn file
+        from fanops.accounts import load_accounts_safe  # lazy: accounts imports config, not meta_graph
+
+        accts, _err = load_accounts_safe(cfg)  # never raises -> global fallback on a torn file
         acc = next((a for a in accts.accounts if a.handle == handle), None)
         if acc is not None and (acc.ig_user_id or "").strip():
-            ig = acc.ig_user_id.strip()                          # per-account IG Business id wins
+            ig = acc.ig_user_id.strip()  # per-account IG Business id wins
     return MetaCreds(ig_user_id=ig, token=tok)
-
 
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
+
 
 def _graph_get(cfg: Config, path: str, params: dict, *, get=None, token: Optional[str] = None):
     """Read-only Graph GET -> parsed JSON dict, or None on ANY failure (fail-soft enhancement). The
@@ -116,8 +128,11 @@ def _graph_get(cfg: Config, path: str, params: dict, *, get=None, token: Optiona
     Default transport is IPv4-only (_default_get) — macOS IPv6 blackhole to graph.facebook.com."""
     get = get or _default_get
     try:
-        resp = get(f"{cfg.meta_graph_url}/{path}",
-                   params={**params, "access_token": token if token is not None else cfg.meta_graph_token}, timeout=20)
+        resp = get(
+            f"{cfg.meta_graph_url}/{path}",
+            params={**params, "access_token": token if token is not None else cfg.meta_graph_token},
+            timeout=20,
+        )
     except requests.exceptions.RequestException:
         return None
     if getattr(resp, "status_code", None) != 200:
@@ -128,6 +143,7 @@ def _graph_get(cfg: Config, path: str, params: dict, *, get=None, token: Optiona
         return None
     return body if isinstance(body, dict) else None
 
+
 class GraphThrottled(Exception):
     """Meta answered with a THROTTLE code and kept answering with one after the backoff ladder. The
     caller ends its pass and keeps the evidence it already accrued. Distinct from quota exhaustion."""
@@ -136,43 +152,48 @@ class GraphThrottled(Exception):
 class GraphQuotaExhausted(Exception):
     """Meta Hashtag Search unique-ID quota: code 18 / subcode 2207034. Durable — not a throttle.
     Do not retry this tick; cache the IDs already spent and resume remaining names later."""
+
     def __init__(self, path: str, *, code=None, subcode=None, type=None, message: str = ""):
         self.path = path
         self.code = code if isinstance(code, int) and not isinstance(code, bool) else None
         self.subcode = subcode if isinstance(subcode, int) and not isinstance(subcode, bool) else None
         self.type = type if isinstance(type, str) else None
         self.message = (message or "")[:160]
-        super().__init__(f"Meta hashtag quota {path}: code={self.code} subcode={self.subcode} "
-                         f"type={self.type} msg={self.message}")
+        super().__init__(
+            f"Meta hashtag quota {path}: code={self.code} subcode={self.subcode} type={self.type} msg={self.message}"
+        )
 
 
 class GraphRefused(Exception):
     """Meta answered with a non-throttle, non-quota error object. Carries Meta's own fields so a
     caller can tell 'refused' from 'no such hashtag' — never collapse either into a bare None."""
+
     def __init__(self, path: str, *, code=None, subcode=None, type=None, message: str = ""):
         self.path = path
         self.code = code if isinstance(code, int) and not isinstance(code, bool) else None
         self.subcode = subcode if isinstance(subcode, int) and not isinstance(subcode, bool) else None
         self.type = type if isinstance(type, str) else None
-        self.message = (message or "")[:160]                  # never carry a long body / token echo
-        super().__init__(f"Meta refused {path}: code={self.code} subcode={self.subcode} "
-                         f"type={self.type} msg={self.message}")
+        self.message = (message or "")[:160]  # never carry a long body / token echo
+        super().__init__(
+            f"Meta refused {path}: code={self.code} subcode={self.subcode} type={self.type} msg={self.message}"
+        )
 
 
 class GraphUnreachable(Exception):
     """The request never reached Meta (transport / non-JSON). Carries a short reason; never the token."""
+
     def __init__(self, path: str, *, reason: str = ""):
         self.path = path
         self.reason = (reason or "")[:160]
         super().__init__(f"Meta unreachable {path}: {self.reason}")
 
 
-_THROTTLE_CODES = frozenset({4, 17, 32, 613})   # Meta's own rate-limit codes: app / user / page / custom
-_QUOTA_CODE = 18                                # Hashtag Search unique-ID quota (with _QUOTA_SUBCODE)
+_THROTTLE_CODES = frozenset({4, 17, 32, 613})  # Meta's own rate-limit codes: app / user / page / custom
+_QUOTA_CODE = 18  # Hashtag Search unique-ID quota (with _QUOTA_SUBCODE)
 _QUOTA_SUBCODE = 2207034
-_MAX_RL_RETRIES = 3                             # total attempts = retries + 1 (mirrors llm.py's ladder)
-_RL_BASE_DELAY = 2.0                            # seconds; doubled per attempt + jittered
-_sleep = time.sleep                             # indirection so tests can stub the backoff wait
+_MAX_RL_RETRIES = 3  # total attempts = retries + 1 (mirrors llm.py's ladder)
+_RL_BASE_DELAY = 2.0  # seconds; doubled per attempt + jittered
+_sleep = time.sleep  # indirection so tests can stub the backoff wait
 
 
 def _error_code(body) -> Optional[int]:
@@ -205,9 +226,13 @@ def _refused_from_body(path: str, body) -> GraphRefused:
         return GraphRefused(path)
     msg = err.get("message")
     typ = err.get("type")
-    return GraphRefused(path, code=err.get("code"), subcode=err.get("error_subcode"),
-                        type=typ if isinstance(typ, str) else None,
-                        message=msg if isinstance(msg, str) else "")
+    return GraphRefused(
+        path,
+        code=err.get("code"),
+        subcode=err.get("error_subcode"),
+        type=typ if isinstance(typ, str) else None,
+        message=msg if isinstance(msg, str) else "",
+    )
 
 
 def _quota_from_body(path: str, body) -> GraphQuotaExhausted:
@@ -217,9 +242,13 @@ def _quota_from_body(path: str, body) -> GraphQuotaExhausted:
         return GraphQuotaExhausted(path, code=_QUOTA_CODE, subcode=_QUOTA_SUBCODE)
     msg = err.get("message")
     typ = err.get("type")
-    return GraphQuotaExhausted(path, code=err.get("code"), subcode=err.get("error_subcode"),
-                               type=typ if isinstance(typ, str) else None,
-                               message=msg if isinstance(msg, str) else "")
+    return GraphQuotaExhausted(
+        path,
+        code=err.get("code"),
+        subcode=err.get("error_subcode"),
+        type=typ if isinstance(typ, str) else None,
+        message=msg if isinstance(msg, str) else "",
+    )
 
 
 def _hashtag_get(cfg: Config, path: str, params: dict, *, get=None):
@@ -234,11 +263,11 @@ def _hashtag_get(cfg: Config, path: str, params: dict, *, get=None):
     delay = _RL_BASE_DELAY
     for attempt in range(_MAX_RL_RETRIES + 1):
         try:
-            resp = get(f"{cfg.meta_graph_url}/{path}",
-                       params={**params, "access_token": cfg.meta_graph_token}, timeout=20)
-        except requests.exceptions.RequestException as exc:      # its text carries the URL, access_token included
-            raise GraphUnreachable(path, reason=redact(f"{type(exc).__name__}: {exc}",
-                                                       cfg.meta_graph_token)) from None
+            resp = get(
+                f"{cfg.meta_graph_url}/{path}", params={**params, "access_token": cfg.meta_graph_token}, timeout=20
+            )
+        except requests.exceptions.RequestException as exc:  # its text carries the URL, access_token included
+            raise GraphUnreachable(path, reason=redact(f"{type(exc).__name__}: {exc}", cfg.meta_graph_token)) from None
         if getattr(resp, "status_code", None) == 200:
             try:
                 body = resp.json()
@@ -252,11 +281,11 @@ def _hashtag_get(cfg: Config, path: str, params: dict, *, get=None):
         except (ValueError, AttributeError):
             body = None
         if _is_hashtag_quota(body):
-            raise _quota_from_body(path, body)               # durable quota — never the retry ladder
+            raise _quota_from_body(path, body)  # durable quota — never the retry ladder
         if _error_code(body) not in _THROTTLE_CODES:
-            raise _refused_from_body(path, body)             # Meta's own words — never swallow to None
+            raise _refused_from_body(path, body)  # Meta's own words — never swallow to None
         if attempt < _MAX_RL_RETRIES:
-            _sleep(delay + random.uniform(0, delay))     # jitter so retries don't land in lockstep
+            _sleep(delay + random.uniform(0, delay))  # jitter so retries don't land in lockstep
             delay *= 2
     raise GraphThrottled(f"Meta throttled {path} after {_MAX_RL_RETRIES} retries")
 
@@ -303,8 +332,9 @@ def measure_and_harvest(cfg: Config, hid: str, *, get=None) -> tuple[Optional[fl
     Raises GraphThrottled / GraphQuotaExhausted / GraphRefused / GraphUnreachable. A 200 with empty `data` is unmeasured
     `(None, {})` — that is Meta answering, not Meta failing."""
     # Ask for both visibility fields; prefer play_count then like_count (same compass as scrape Layer A).
-    body = _hashtag_get(cfg, f"{hid}/top_media",
-                        {"user_id": cfg.meta_ig_user_id, "fields": "caption,play_count,like_count"}, get=get)
+    body = _hashtag_get(
+        cfg, f"{hid}/top_media", {"user_id": cfg.meta_ig_user_id, "fields": "caption,play_count,like_count"}, get=get
+    )
     data = body.get("data") if isinstance(body, dict) else None
     if not isinstance(data, list):
         return None, {}
@@ -317,18 +347,20 @@ def measure_and_harvest(cfg: Config, hid: str, *, get=None) -> tuple[Optional[fl
             for fk in ("play_count", "like_count"):
                 v = m.get(fk)
                 if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0:
-                    metric = float(v); break
+                    metric = float(v)
+                    break
         for raw in CAPTION_TAG_RE.findall(m.get("caption") or ""):
             t = _norm(raw)
             if not t:
                 continue
             if t not in cotags and len(cotags) >= HARVEST_CAP:
-                continue                                  # cap DISTINCT co-tags (untrusted-UGC guard)
+                continue  # cap DISTINCT co-tags (untrusted-UGC guard)
             cotags[t] = cotags.get(t, 0) + 1
     return metric, cotags
 
+
 _TOP_MEDIA_FIELDS = "caption,like_count,comments_count,media_product_type,timestamp"
-_REEL_DAYS = 7                  # a Reel older than this is history, not current activity
+_REEL_DAYS = 7  # a Reel older than this is history, not current activity
 
 
 def _graph_time(raw) -> Optional[datetime]:
@@ -344,8 +376,7 @@ def top_reel_likes(cfg: Config, hid: str, *, now: datetime, get=None) -> tuple[O
     among items Meta types `REELS` and dates inside 7 days of `now`). Every number is Meta's own. An item with
     likes hidden carries no `like_count` and is skipped, never read as 0. No item showing likes -> (None, None);
     no recent Reel showing likes -> (median, None). Raises what `_hashtag_get` raises."""
-    body = _hashtag_get(cfg, f"{hid}/top_media",
-                        {"user_id": cfg.meta_ig_user_id, "fields": _TOP_MEDIA_FIELDS}, get=get)
+    body = _hashtag_get(cfg, f"{hid}/top_media", {"user_id": cfg.meta_ig_user_id, "fields": _TOP_MEDIA_FIELDS}, get=get)
     data = body.get("data") if isinstance(body, dict) else None
     cutoff = now - timedelta(days=_REEL_DAYS)
     likes: list[float] = []
@@ -368,8 +399,9 @@ def check_graph_token(cfg: Config, *, get=None) -> None:
     _hashtag_get(cfg, "me", {"fields": "id"}, get=get)
 
 
-_MEDIA_FIELDS = "id,permalink,media_product_type,timestamp,caption"   # caption added (ledger-rebuild): the inverse projection mirrors a live-only media's caption (display-only); resolve ignores the extra field
-_MEDIA_PAGE_CAP = 50            # defensive: >50 pages of the IG user's OWN media is a pathological/mocked paging loop
+_MEDIA_FIELDS = "id,permalink,media_product_type,timestamp,caption"  # caption added (ledger-rebuild): the inverse projection mirrors a live-only media's caption (display-only); resolve ignores the extra field
+_MEDIA_PAGE_CAP = 50  # defensive: >50 pages of the IG user's OWN media is a pathological/mocked paging loop
+
 
 def list_user_media(cfg: Config, *, get=None, creds: Optional[MetaCreds] = None):
     """Leg 2 identify-half: the live list of THIS IG user's media (id + permalink + product_type + timestamp),
@@ -385,7 +417,7 @@ def list_user_media(cfg: Config, *, get=None, creds: Optional[MetaCreds] = None)
     separate insights edge — see media_insights) and is NOT required here."""
     creds = creds or resolve_meta_creds(cfg)
     if not (creds.token and creds.ig_user_id):
-        return []                                                # no creds -> nothing to enumerate (fail-open)
+        return []  # no creds -> nothing to enumerate (fail-open)
     out: list[dict] = []
     params = {"fields": _MEDIA_FIELDS, "limit": 100}
     path = f"{creds.ig_user_id}/media"
@@ -393,7 +425,7 @@ def list_user_media(cfg: Config, *, get=None, creds: Optional[MetaCreds] = None)
         body = _graph_get(cfg, path, params, get=get, token=creds.token)
         data = body.get("data") if isinstance(body, dict) else None
         if not isinstance(data, list):
-            break                                                # transport/shape failure -> stop, return what we have ([] first pass)
+            break  # transport/shape failure -> stop, return what we have ([] first pass)
         out.extend(m for m in data if isinstance(m, dict) and m.get("id"))
         nxt = (body.get("paging") or {}).get("next") if isinstance(body.get("paging"), dict) else None
         if not nxt:
@@ -403,14 +435,16 @@ def list_user_media(cfg: Config, *, get=None, creds: Optional[MetaCreds] = None)
         path, params = _next_path(cfg, nxt), {}
     return out
 
+
 def _next_path(cfg: Config, next_url: str) -> str:
     """The Graph `paging.next` is an absolute URL; _graph_get prepends `{meta_graph_url}/`. Strip that base
     (and any leading slash) so the verbatim cursor URL is GET as-is, not concatenated onto the base twice."""
     base = cfg.meta_graph_url.rstrip("/") + "/"
-    return next_url[len(base):] if next_url.startswith(base) else next_url.lstrip("/")
+    return next_url[len(base) :] if next_url.startswith(base) else next_url.lstrip("/")
 
 
-_IG_OBJECT_FIELDS = "id,permalink,media_type,timestamp,username"   # MOL-113: the per-object liveness projection
+_IG_OBJECT_FIELDS = "id,permalink,media_type,timestamp,username"  # MOL-113: the per-object liveness projection
+
 
 def resolve_ig_media(cfg: Config, media_id, *, handle: Optional[str] = None, get=None) -> Optional[dict]:
     """MOL-113 — ask the Graph about ONE specific IG object: GET /{media_id}?fields=id,permalink,media_type,
@@ -422,17 +456,21 @@ def resolve_ig_media(cfg: Config, media_id, *, handle: Optional[str] = None, get
     fail-soft + resolve_meta_creds threading exactly (the token rides access_token, never logged/echoed).
     `handle` scopes the read to that account's ig_user_id+token (the object belongs to one account); None
     resolves the GLOBAL creds. This is the confirming primitive MOL-117's gate consumes."""
-    mid = (str(media_id).strip() if media_id is not None else "")
+    mid = str(media_id).strip() if media_id is not None else ""
     if not mid:
-        return None                                              # no id -> nothing to resolve (no HTTP)
+        return None  # no id -> nothing to resolve (no HTTP)
     creds = resolve_meta_creds(cfg, handle=handle)
     if not creds.token:
-        return None                                              # no token -> can't ask the platform (fail-closed, no HTTP)
+        return None  # no token -> can't ask the platform (fail-closed, no HTTP)
     body = _graph_get(cfg, mid, {"fields": _IG_OBJECT_FIELDS}, get=get, token=creds.token)
     if not isinstance(body, dict) or not body.get("id"):
-        return None                                              # non-200 / transport / error-shaped 200 -> unconfirmed
-    return {"exists": True, "permalink": body.get("permalink"),
-            "media_type": body.get("media_type"), "username": body.get("username")}
+        return None  # non-200 / transport / error-shaped 200 -> unconfirmed
+    return {
+        "exists": True,
+        "permalink": body.get("permalink"),
+        "media_type": body.get("media_type"),
+        "username": body.get("username"),
+    }
 
 
 def confirm_post_live(cfg: Config, post, *, reported_username: Optional[str] = None, get=None) -> dict:
@@ -447,6 +485,7 @@ def confirm_post_live(cfg: Config, post, *, reported_username: Optional[str] = N
     FAIL-CLOSED: any surface with no confirmable signal returns {confirmed:False, owner:None}. Read-only —
     no ledger write, no publish. The injectable `get` keeps every call mockable (no live network in tests)."""
     from fanops.models import Platform
+
     if post.platform is Platform.instagram:
         res = resolve_ig_media(cfg, post.media_id, handle=post.account, get=get)
         if res:
@@ -454,9 +493,10 @@ def confirm_post_live(cfg: Config, post, *, reported_username: Optional[str] = N
         return {"confirmed": False, "owner": None}
     if post.platform is Platform.tiktok:
         from fanops.post.metrics.zernio_read import verify_tiktok_permalink
+
         ok = bool(verify_tiktok_permalink(cfg, post.public_url, reported_username, get=get))
         return {"confirmed": ok, "owner": (reported_username if ok else None)}
-    return {"confirmed": False, "owner": None}                   # no per-object liveness notion on other surfaces
+    return {"confirmed": False, "owner": None}  # no per-object liveness notion on other surfaces
 
 
 def enumerate_scoped_media(cfg: Config, handles, *, get=None) -> list[tuple]:
@@ -466,11 +506,12 @@ def enumerate_scoped_media(cfg: Config, handles, *, get=None) -> list[tuple]:
     handle (list_user_media returns [] on a per-handle creds/transport failure) so one dark handle never
     blocks the others. A handle with no resolvable creds simply contributes nothing."""
     out: list[tuple] = []
-    for h in (handles or [None]):
+    for h in handles or [None]:
         creds = resolve_meta_creds(cfg, handle=h)
         for m in list_user_media(cfg, get=get, creds=creds):
             out.append((h, m))
     return out
+
 
 # Leg 2 (Insight): the SINGLE Meta-derived source of which insights metric is valid for which media type.
 # Transcribed ONCE from Meta's official ig-media/insights reference (each metric -> the product types Meta
@@ -492,8 +533,9 @@ _MEDIA_METRICS: dict[str, frozenset[str]] = {
     "comments": frozenset({"FEED", "REELS"}),
     "saved": frozenset({"FEED", "REELS"}),
     "shares": frozenset({"FEED", "REELS", "STORY"}),
-    "ig_reels_avg_watch_time": frozenset({"REELS"}),             # REELS-only (asking it on FEED 400s)
+    "ig_reels_avg_watch_time": frozenset({"REELS"}),  # REELS-only (asking it on FEED 400s)
 }
+
 
 def insights_metrics_for(product_type: str | None) -> list[str]:
     """Metrics for an authored Post's service `post_type` (post|story), derived via `_MEDIA_METRICS`.
@@ -520,16 +562,24 @@ def _metrics_for_graph_product_type(media_product_type: str | None) -> list[str]
         return []
     return [m for m, types in _MEDIA_METRICS.items() if pt in types]
 
+
 # Graph metric name -> our lift/row key. `saved` is our `saves`; ig_reels_avg_watch_time lands as raw
 # `avg_watch_ms` (retention as a [0,1] fraction is derived downstream from the clip
 # duration — kept out of here so this stays duration-free). Deprecated names (plays/impressions) are NOT
 # mapped: once the request stops sending them (see _MEDIA_METRICS), Meta never returns them.
 _GRAPH_INSIGHTS_MAP = {
-    "reach": "reach", "views": "views",
-    "saved": "saves", "saves": "saves", "shares": "shares",
-    "likes": "likes", "like_count": "likes", "comments": "comments", "comments_count": "comments",
+    "reach": "reach",
+    "views": "views",
+    "saved": "saves",
+    "saves": "saves",
+    "shares": "shares",
+    "likes": "likes",
+    "like_count": "likes",
+    "comments": "comments",
+    "comments_count": "comments",
     "ig_reels_avg_watch_time": "avg_watch_ms",
 }
+
 
 def _is_scope_error(body) -> bool:
     """True iff a Graph error body is a PERMISSION/scope refusal (missing instagram_manage_insights) vs a
@@ -554,7 +604,10 @@ def _is_scope_error(body) -> bool:
     # Fallback: an explicit permission-worded OAuth-typed error (message text alone is insufficient).
     return err.get("type") == "OAuthException" and "permission" in str(err.get("message", "")).lower()
 
-def media_insights(cfg: Config, media_id: str, product_type: str | None, *, get=None, creds: Optional[MetaCreds] = None):
+
+def media_insights(
+    cfg: Config, media_id: str, product_type: str | None, *, get=None, creds: Optional[MetaCreds] = None
+):
     """Leg 2 read-half: THE complete performance of one live IG media from Graph media-insights — the SOLE
     IG analytics source (no scheduler fallback). The requested metric list is DERIVED from `product_type` via
     `insights_metrics_for` (the one Meta table) — reels get avg-watch, feed cannot (Meta: REELS-only), and a
@@ -567,11 +620,11 @@ def media_insights(cfg: Config, media_id: str, product_type: str | None, *, get=
     GLOBAL token (byte-identical). media_id is per-media so only the token varies by account here."""
     creds = creds or resolve_meta_creds(cfg)
     if not (creds.token and creds.ig_user_id):
-        return None                                              # no creds -> transient-shaped (keep prior snapshot)
+        return None  # no creds -> transient-shaped (keep prior snapshot)
     # Authored Posts use service tokens (insights_metrics_for); ImportedMedia still carries Graph
     # media_product_type and resolves through the Meta-key helper.
     metrics = insights_metrics_for(product_type) or _metrics_for_graph_product_type(product_type)
-    if not metrics:                                              # unresolved/unknown product_type -> empty set:
+    if not metrics:  # unresolved/unknown product_type -> empty set:
         # honor the docstring above — SKIP an unresolved one, never build a request with an empty `metric=`.
         # Meta 400s an empty metric list as an OAuthException, which the scope classifier would misread as a
         # permission refusal and false-block. Refuse PRE-FLIGHT (no HTTP): transient-shaped so the row re-
@@ -580,17 +633,23 @@ def media_insights(cfg: Config, media_id: str, product_type: str | None, *, get=
         return None
     get = get or _default_get
     try:
-        resp = get(f"{cfg.meta_graph_url}/{media_id}/insights",
-                   params={"metric": ",".join(metrics), "access_token": creds.token}, timeout=20)
+        resp = get(
+            f"{cfg.meta_graph_url}/{media_id}/insights",
+            params={"metric": ",".join(metrics), "access_token": creds.token},
+            timeout=20,
+        )
     except requests.exceptions.RequestException:
-        return None                                              # transport blip -> transient
+        return None  # transport blip -> transient
     if getattr(resp, "status_code", None) != 200:
-        try: body = resp.json()
-        except (ValueError, AttributeError): body = None
+        try:
+            body = resp.json()
+        except (ValueError, AttributeError):
+            body = None
         if _is_scope_error(body):
-            raise MetaInsightsScopeError(                        # LOUD: the insights scope is missing (body WITHHELD)
-                "Meta Graph media-insights refused: grant the instagram_manage_insights token scope")
-        return None                                              # non-permission non-200 -> transient
+            raise MetaInsightsScopeError(  # LOUD: the insights scope is missing (body WITHHELD)
+                "Meta Graph media-insights refused: grant the instagram_manage_insights token scope"
+            )
+        return None  # non-permission non-200 -> transient
     try:
         data = resp.json().get("data")
     except (ValueError, AttributeError):
@@ -599,14 +658,17 @@ def media_insights(cfg: Config, media_id: str, product_type: str | None, *, get=
         return None
     out: dict = {}
     for item in data:
-        if not isinstance(item, dict): continue
+        if not isinstance(item, dict):
+            continue
         key = _GRAPH_INSIGHTS_MAP.get(item.get("name"))
-        if key is None: continue                                 # unknown metric name -> dropped (mirrors _map_analytics)
+        if key is None:
+            continue  # unknown metric name -> dropped (mirrors _map_analytics)
         vals = item.get("values")
         v = vals[0].get("value") if isinstance(vals, list) and vals and isinstance(vals[0], dict) else None
         if isinstance(v, (int, float)) and not isinstance(v, bool):
             out[key] = v
     return out
+
 
 # The one-external-gate breadcrumb (Leg 2): a scope refusal during a pull persists here so a SEPARATE
 # doctor/Home read surfaces it (the block happens on a daemon tick; the operator looks later). Written
@@ -622,7 +684,9 @@ def insights_blocked_signal(cfg: Config) -> bool:
         d = json.loads(p.read_text())
         return bool(d.get("blocked")) if isinstance(d, dict) else False
     except (OSError, json.JSONDecodeError, ValueError, TypeError) as e:
-        get_logger(cfg)("graph_insights", "signal", "read_failed", err=str(e)[:120]); return False
+        get_logger(cfg)("graph_insights", "signal", "read_failed", err=str(e)[:120])
+        return False
+
 
 def _set_insights_blocked(cfg: Config) -> None:
     """Persist the LOUD scope-blocked breadcrumb (idempotent). A write error is LOGGED (not silent): the
@@ -633,6 +697,7 @@ def _set_insights_blocked(cfg: Config) -> None:
         cfg.insights_blocked_path.write_text(json.dumps({"blocked": True}))
     except OSError as e:
         get_logger(cfg)("graph_insights", "signal", "write_failed", err=str(e)[:120])
+
 
 def _clear_insights_blocked(cfg: Config) -> None:
     """Clear the breadcrumb once insights flow again (scope granted) — self-healing + idempotent (absent file

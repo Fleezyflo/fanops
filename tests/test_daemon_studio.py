@@ -1,4 +1,5 @@
 """com.fanops.studio — KeepAlive launchd resident for the localhost Studio cockpit."""
+
 from __future__ import annotations
 import os, plistlib, subprocess
 
@@ -11,6 +12,7 @@ from fanops import daemon_studio as daemon_studio_mod
 
 def _fake_launchctl(**spec):
     calls: list[list[str]] = []
+
     def run(cmd, *a, **k):
         calls.append(list(cmd))
         verb = cmd[1] if len(cmd) > 1 else ""
@@ -20,6 +22,7 @@ def _fake_launchctl(**spec):
         else:
             rc, out = spec.get(verb, (0, ""))
         return subprocess.CompletedProcess(cmd, rc, stdout=out, stderr="")
+
     run.calls = calls
     return run
 
@@ -72,8 +75,8 @@ def test_install_studio_writes_the_rendered_plist_verbatim(tmp_path, monkeypatch
     # proves what this test is for: the atomic writer landed EXACTLY what render produced.
     pp = daemon.studio_plist_path()
     assert pp.read_text() == daemon_studio_mod.render_studio_plist(cfg, generation=res["generation"])
-    assert plistlib.loads(pp.read_bytes())["Label"] == daemon.STUDIO_LABEL   # a real, parseable plist
-    assert list(pp.parent.glob("*.tmp")) == []                               # no temp residue on the happy path
+    assert plistlib.loads(pp.read_bytes())["Label"] == daemon.STUDIO_LABEL  # a real, parseable plist
+    assert list(pp.parent.glob("*.tmp")) == []  # no temp residue on the happy path
 
 
 def test_install_studio_replace_failure_keeps_prior_plist_and_skips_load(tmp_path, monkeypatch):
@@ -81,6 +84,7 @@ def test_install_studio_replace_failure_keeps_prior_plist_and_skips_load(tmp_pat
     # (the direct write_text truncated it in place), drop the temp, and never reach the launchctl load step —
     # loading a half-written plist is exactly what the atomic swap exists to prevent.
     from fanops import controlio
+
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setattr(daemon.sys, "platform", "darwin")
     fake = _fake_launchctl(bootout=(1, ""), bootstrap=(0, ""))
@@ -88,21 +92,24 @@ def test_install_studio_replace_failure_keeps_prior_plist_and_skips_load(tmp_pat
     cfg = Config(root=tmp_path)
     pp = daemon.studio_plist_path()
     pp.parent.mkdir(parents=True, exist_ok=True)
-    pp.write_text(daemon_studio_mod.render_studio_plist(cfg, port=9999))     # a prior, DIFFERENT install
+    pp.write_text(daemon_studio_mod.render_studio_plist(cfg, port=9999))  # a prior, DIFFERENT install
     prior = pp.read_bytes()
     real_replace = controlio.os.replace
+
     def boom(src, dst, *a, **k):
-        if daemon.STUDIO_LABEL in str(dst): raise OSError("simulated interruption")
+        if daemon.STUDIO_LABEL in str(dst):
+            raise OSError("simulated interruption")
         return real_replace(src, dst, *a, **k)
+
     monkeypatch.setattr(controlio.os, "replace", boom)
 
     with pytest.raises(OSError, match="simulated interruption"):
         daemon_studio_mod.install_studio(cfg)
     monkeypatch.undo()
 
-    assert pp.read_bytes() == prior                                           # prior plist survives byte-for-byte
-    assert list(pp.parent.glob("*.tmp")) == []                                # temp cleaned up
-    assert fake.calls == []                                                   # _load_plist (bootout/bootstrap) never ran
+    assert pp.read_bytes() == prior  # prior plist survives byte-for-byte
+    assert list(pp.parent.glob("*.tmp")) == []  # temp cleaned up
+    assert fake.calls == []  # _load_plist (bootout/bootstrap) never ran
 
 
 def test_stop_studio_remove_unlinks_plist(tmp_path, monkeypatch):
@@ -149,8 +156,9 @@ def test_studio_poll_expected_generation_answers_on_third_try(monkeypatch):
 
 def test_studio_fingerprint_changed_only_when_the_resident_sha_differs(tmp_path, monkeypatch):
     from fanops import daemon_studio
+
     monkeypatch.setenv("HOME", str(tmp_path))
-    assert daemon_studio.studio_fingerprint_changed("abc") is False          # no plist: not a change
+    assert daemon_studio.studio_fingerprint_changed("abc") is False  # no plist: not a change
 
     plist = tmp_path / "Library" / "LaunchAgents" / f"{daemon.STUDIO_LABEL}.plist"
     plist.parent.mkdir(parents=True)
@@ -160,7 +168,7 @@ def test_studio_fingerprint_changed_only_when_the_resident_sha_differs(tmp_path,
     monkeypatch.setattr(daemon_studio, "_studio_get_fingerprint", lambda *a, **k: {"sha": "def", "pid": 9})
     assert daemon_studio.studio_fingerprint_changed("abc") is True
     monkeypatch.setattr(daemon_studio, "_studio_get_fingerprint", lambda *a, **k: None)
-    assert daemon_studio.studio_fingerprint_changed("abc") is False          # unread is not a change
+    assert daemon_studio.studio_fingerprint_changed("abc") is False  # unread is not a change
     assert daemon_studio.studio_fingerprint_changed(None) is False
 
 

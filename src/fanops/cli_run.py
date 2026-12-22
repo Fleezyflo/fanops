@@ -3,6 +3,7 @@
 Public callers and tests should continue to import run-loop symbols from ``fanops.cli``; this module is
 the implementation home for the unattended ``fanops run`` pump.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -30,13 +31,16 @@ def gates_blocked_note(s) -> str | None:
     open_gates = {k: v for k, v in aw.items() if v}
     if open_gates:
         detail = " ".join(f"{k}={v}" for k, v in open_gates.items())
-        return (f"gates STILL BLOCKED after the run loop: {detail} — the responder is not clearing "
-                f"them (claude not signed in? rate limit? repeated validation failures? run `fanops doctor`)")
+        return (
+            f"gates STILL BLOCKED after the run loop: {detail} — the responder is not clearing "
+            f"them (claude not signed in? rate limit? repeated validation failures? run `fanops doctor`)"
+        )
     return None
 
 
 def learn_pass(cfg: Config, *, window: str = "30d") -> None:
     from fanops import cli
+
     # E1 post-loop learning pass, extracted from cmd_run for testability AND to close the same
     # lost-update window cmd_track closes (ECC-review fix #1): the metrics FETCH (up to ~30s network)
     # runs OUTSIDE the ledger lock; only classify/amplify/retire run inside a tight transaction.
@@ -45,12 +49,17 @@ def learn_pass(cfg: Config, *, window: str = "30d") -> None:
     # client must know which ids to fetch).
     # Raises on a fetch/apply hiccup; the caller logs+swallows so the unattended run stays exit 0.
     led0 = Ledger.load(cfg)
-    pollable_posts = [p for p in led0.posts.values()   # P3: published OR analyzed (re-pollable)
-                      if p.submission_id and p.state in (PostState.published, PostState.analyzed)]
-    rows = list(cli._default_list_posts(cfg, posts=pollable_posts)(window))   # network, NO lock held (per-post backend routing)
+    pollable_posts = [
+        p
+        for p in led0.posts.values()  # P3: published OR analyzed (re-pollable)
+        if p.submission_id and p.state in (PostState.published, PostState.analyzed)
+    ]
+    rows = list(
+        cli._default_list_posts(cfg, posts=pollable_posts)(window)
+    )  # network, NO lock held (per-post backend routing)
     with Ledger.transaction(cfg) as led:
         led = cli.pull_metrics(led, cfg, list_posts=lambda _w: rows, window=window)
-        r = cli.classify_outcomes(led, per_surface=cfg.adjust_per_surface)   # P4(a): per-surface WINNERS when on
+        r = cli.classify_outcomes(led, per_surface=cfg.adjust_per_surface)  # P4(a): per-surface WINNERS when on
         # BOTH learn-pass actuators carry an operator-INTENT flag, default OFF, and both leave a
         # breadcrumb whichever way they go. AMPLIFY MINTS NEW WORK — a winner re-opens a moment
         # request on its source, producing new moments -> clips -> posts. RETIRE DESTROYS — a loser's
@@ -95,6 +104,7 @@ def cmd_run_pass(cfg: Config, base_time: str) -> _CmdRunPassOutcome:
     from fanops import timing_bias
     from fanops.ig_safari_shell import reset_safari_tick_slot
     from fanops.pipeline_run import paused, run_lease
+
     reset_safari_tick_slot()
     # T1.3: the operator brake, checked BEFORE the lease is taken — a paused pump must not even
     # contend for the run flock, so `fanops advance` by hand stays unblocked while paused. Returning a
@@ -111,6 +121,7 @@ def cmd_run_pass(cfg: Config, base_time: str) -> _CmdRunPassOutcome:
     # the lock walk goes first.
     try:
         from fanops.hashtag_refresh import reserve_seat_for_demand
+
         reserve_seat_for_demand(cfg)
     except Exception:
         with fail_open("cli._run_once demand seat degrade:"):
@@ -146,7 +157,9 @@ def cmd_run_pass(cfg: Config, base_time: str) -> _CmdRunPassOutcome:
     # to exit 1 (intentional pause keeps awaiting={} so exit stays 0).
     gates_stderr = gates_blocked_note(s)
     if gates_stderr:
-        get_logger(cfg)("run", "-", "gates_blocked", **s["awaiting"])   # WS2: log EVERY gate kind, not just moments/captions
+        get_logger(cfg)(
+            "run", "-", "gates_blocked", **s["awaiting"]
+        )  # WS2: log EVERY gate kind, not just moments/captions
     learn_skip_stderr = None
     # E1: post-loop learning pass — close the feedback loop ONCE per `run` after respond+advance
     # converges. Gated by the identical reconcile guard (pipeline.py:106): live backend + key
@@ -211,10 +224,13 @@ def cmd_run_pass(cfg: Config, base_time: str) -> _CmdRunPassOutcome:
     # correctly-throttled tick.
     try:
         from fanops.hashtag_refresh import refresh_store_if_due
+
         r = refresh_store_if_due(cfg)
-        if r.get("aborted"):     # no_scrape / freeze / busy: report the abort LOUDLY, never a false
-                                 # store_refreshed (a skipped remesure is not a refresh)
-            get_logger(cfg)("hashtags", "-", "store_refresh_aborted", aborted=r.get("aborted"), reason=r.get("reason", ""))
+        if r.get("aborted"):  # no_scrape / freeze / busy: report the abort LOUDLY, never a false
+            # store_refreshed (a skipped remesure is not a refresh)
+            get_logger(cfg)(
+                "hashtags", "-", "store_refresh_aborted", aborted=r.get("aborted"), reason=r.get("reason", "")
+            )
         elif r.get("refreshed"):
             get_logger(cfg)("hashtags", "-", "store_refreshed", measured=r.get("measured", 0), total=r.get("total", 0))
         elif r.get("reason") and r.get("reason") != "fresh":
@@ -227,6 +243,7 @@ def cmd_run_pass(cfg: Config, base_time: str) -> _CmdRunPassOutcome:
     # Own try/except; measure_activity_if_due never raises and logs every typed unmeasured reason itself.
     try:
         from fanops.tag_activity import measure_activity_if_due
+
         measure_activity_if_due(cfg)
     except Exception:
         with fail_open("cli._run_once tag_activity degrade:"):
@@ -235,6 +252,7 @@ def cmd_run_pass(cfg: Config, base_time: str) -> _CmdRunPassOutcome:
     # judge_relevance_if_due never raises and logs its own failure.
     try:
         from fanops.tag_line import judge_relevance_if_due
+
         judge_relevance_if_due(cfg)
     except Exception:
         with fail_open("cli._run_once tag_relevance degrade:"):
@@ -242,6 +260,7 @@ def cmd_run_pass(cfg: Config, base_time: str) -> _CmdRunPassOutcome:
     # U3: throttled IG follower snapshot — own try/except; refresh_account_stats_if_due never raises.
     try:
         from fanops.fanops_account_stats import refresh_account_stats_if_due
+
         r = refresh_account_stats_if_due(cfg)
         if r.get("refreshed"):
             get_logger(cfg)("account_stats", "-", "refreshed", updated=r.get("updated", 0), total=r.get("total", 0))
@@ -251,7 +270,7 @@ def cmd_run_pass(cfg: Config, base_time: str) -> _CmdRunPassOutcome:
     return _CmdRunPassOutcome(status=s, gates_stderr=gates_stderr, learn_skip_stderr=learn_skip_stderr)
 
 
-_RUNNING_CODE_SHA: tuple[str | None] | None = None   # process-lifetime snapshot; see running_code_sha
+_RUNNING_CODE_SHA: tuple[str | None] | None = None  # process-lifetime snapshot; see running_code_sha
 
 
 def running_code_sha(cfg: Config) -> str | None:
@@ -272,6 +291,7 @@ def running_code_sha(cfg: Config) -> str | None:
 def heartbeat_dict(cfg: Config, s: dict) -> dict:
     """Build the heartbeat JSON payload (stdout print stays in cli.py for the print-count ratchet)."""
     from fanops import cli
+
     return {
         "heartbeat": datetime.now(timezone.utc).isoformat(),
         "fanops_version": fanops.__version__,
@@ -280,7 +300,7 @@ def heartbeat_dict(cfg: Config, s: dict) -> dict:
         # line — a key present only when true makes its absence ambiguous between "not paused" and "old code".
         "paused": bool(s.get("paused", False)),
         "last_published_age_hours": s.get("last_published_age_hours"),
-        "code": cli._running_code_sha(cfg),   # patch surface: tests stub fanops.cli._running_code_sha
+        "code": cli._running_code_sha(cfg),  # patch surface: tests stub fanops.cli._running_code_sha
     }
 
 

@@ -20,12 +20,17 @@ def zernio_dep_health(cfg: Config) -> DepHealth:
     """Zernio is up when an authenticated read answers 2xx. v2 has nothing at its bare base (a GET answers 404
     `endpoint_not_found`), so the probe is the cheapest read: one account (GET /accounts?limit=1)."""
     import requests
+
     if not cfg.backend_has_creds("zernio"):
         return DepHealth("zernio", True, "skipped (not configured)")
     base = (cfg.zernio_url or "").rstrip("/")
     try:
-        resp = requests.get(f"{base}/accounts", params={"limit": 1}, timeout=3,
-                            headers={"Authorization": f"Bearer {cfg.zernio_api_key}"})
+        resp = requests.get(
+            f"{base}/accounts",
+            params={"limit": 1},
+            timeout=3,
+            headers={"Authorization": f"Bearer {cfg.zernio_api_key}"},
+        )
     except requests.exceptions.RequestException:
         return DepHealth("zernio", False, "unreachable")
     if resp.status_code == 401:
@@ -38,6 +43,7 @@ def zernio_dep_health(cfg: Config) -> DepHealth:
 def llm_cli_dep_health(cfg: Config) -> DepHealth:
     """The claude binary. Missing is a failure row: LLM stages stop, publish and reconcile do not."""
     import shutil
+
     name = cfg.llm_cli_binary
     if shutil.which(name) is None:
         return DepHealth(name, False, f"{name} CLI not on PATH")
@@ -53,6 +59,7 @@ def dep_health_list(cfg: Config) -> list[DepHealth]:
 def daemon_liveness_check(cfg: Config) -> dict:
     """Publish-pump liveness — doctor owns the implementation."""
     from fanops.doctor import _daemon_liveness_check
+
     return _daemon_liveness_check(cfg)
 
 
@@ -70,16 +77,22 @@ def daemon_progress(cfg: Config) -> tuple[bool, str | None, dict | None]:
     working pass). Returns the (alive_mid, line, snap) triple both callers destructure."""
     from fanops.errors import fail_open
     from fanops import daemon
-    snap = None; act = None
+
+    snap = None
+    act = None
     with fail_open("daemon_progress"):
         from fanops.pipeline_run import run_stage_snapshot
+
         snap = run_stage_snapshot(cfg)
         act = daemon._newest_activity_ts(cfg)
     silent_s = (datetime.now(timezone.utc) - act).total_seconds() if act else None
     # ALIVE: the log is fresh (still emitting) — working, however long the current stage runs.
     if silent_s is not None and silent_s < _STAGE_HANG_CEILING_S:
-        line = (f"mid-pass: {snap['stage']} ({snap['unit']}) {int(snap['stage_age'])}s" if snap
-                else f"active: last log {int(silent_s)}s ago")
+        line = (
+            f"mid-pass: {snap['stage']} ({snap['unit']}) {int(snap['stage_age'])}s"
+            if snap
+            else f"active: last log {int(silent_s)}s ago"
+        )
         return True, line, snap
     # WEDGED: a stage is held AND the log has gone SILENT past the ceiling.
     if snap and silent_s is not None and silent_s >= _STAGE_HANG_CEILING_S:
@@ -91,6 +104,7 @@ def heartbeat_stale(cfg: Config, *, interval: int | None = None) -> tuple[float 
     """Shared daemon heartbeat staleness (doctor + daemon.status — one threshold). Returns (age_s, stale, interval_s)."""
     from fanops import daemon
     from fanops.doctor import _DAEMON_DEFAULT_INTERVAL_S, _DAEMON_STALE_TICKS
+
     iv = interval if interval is not None else (daemon.installed_interval(cfg) or _DAEMON_DEFAULT_INTERVAL_S)
     try:
         age = daemon._heartbeat_age_s(cfg)
@@ -107,6 +121,7 @@ def build_field_shape(cfg: Config, *, led=None, list_posts=None) -> dict | None:
         return None
     from fanops.field_shape import field_shape_report
     from fanops.ledger import Ledger
+
     led = led or Ledger.load(cfg)
     try:
         return field_shape_report(led, cfg, list_posts=list_posts)
@@ -118,12 +133,18 @@ def build_field_shape(cfg: Config, *, led=None, list_posts=None) -> dict | None:
 def snapshot_daemon_status(cfg: Config, interval: int) -> dict:
     """Observe-mode launchd status: daemon strip snapshot only — never daemon.status()."""
     from fanops.health import SnapshotFreshness, read_daemon_strip_snapshot
+
     sr = read_daemon_strip_snapshot(cfg)
     if sr.freshness is not SnapshotFreshness.FRESH or not isinstance(sr.data, dict):
         # snapshot_freshness marker → doctor emits Severity.UNKNOWN (not "no heartbeat" FAIL).
-        return {"installed": False, "loaded": False, "verdict": f"snapshot {sr.freshness.value}",
-                "snapshot_freshness": sr.freshness.value,
-                "heartbeat_age_s": None, "interval": interval}
+        return {
+            "installed": False,
+            "loaded": False,
+            "verdict": f"snapshot {sr.freshness.value}",
+            "snapshot_freshness": sr.freshness.value,
+            "heartbeat_age_s": None,
+            "interval": interval,
+        }
     out = dict(sr.data)
     out.setdefault("interval", interval)
     out["snapshot_freshness"] = SnapshotFreshness.FRESH.value
@@ -133,10 +154,10 @@ def snapshot_daemon_status(cfg: Config, interval: int) -> dict:
 def deps_from_snapshot(cfg: Config) -> list[DepHealth]:
     """Observe-mode deps: project deps_health.json — no live zernio/claude probes."""
     from fanops.health import SnapshotFreshness, read_dep_snapshot
+
     sr = read_dep_snapshot(cfg)
     if sr.freshness is not SnapshotFreshness.FRESH or not isinstance(sr.data, dict):
-        return [DepHealth("deps", False, f"deps unknown (snapshot {sr.freshness.value})",
-                          severity=Severity.UNKNOWN)]
+        return [DepHealth("deps", False, f"deps unknown (snapshot {sr.freshness.value})", severity=Severity.UNKNOWN)]
     return project_deps_from_rows(sr.data.get("deps") or [])
 
 
@@ -144,10 +165,12 @@ def strip_metrics_freshness_check(cfg: Config) -> dict:
     """Required strip-metrics signal: non-FRESH → UNKNOWN (never calm zeros via healthy report)."""
     from fanops.doctor import _check
     from fanops.health import SnapshotFreshness, read_strip_metrics
+
     sr = read_strip_metrics(cfg)
     if sr.freshness is SnapshotFreshness.FRESH and isinstance(sr.data, dict):
         return _check(STRIP_METRICS_CHECK_LABEL, True)
     return _check(
-        STRIP_METRICS_CHECK_LABEL, severity="unknown",
+        STRIP_METRICS_CHECK_LABEL,
+        severity="unknown",
         hint=f"strip metrics snapshot {sr.freshness.value}",
     )

@@ -11,6 +11,7 @@ concurrent `intake` runs (or discover racing intake) on the SAME root could lost
 This is by-design: the review→intake step is inherently one operator moving files in Finder, not a
 daemon path. Each write is still crash-safe (tmp + os.replace below), so a single operator never sees
 a torn file; the only thing not guarded is two simultaneous operators, which this stage does not have."""
+
 from __future__ import annotations
 import json, logging, os, shutil, subprocess
 from pathlib import Path
@@ -20,6 +21,7 @@ from fanops.errors import ControlFileError, ToolchainMissingError
 from fanops.ledger import Ledger
 from fanops.ingest import scan_local
 from fanops.media_probe import probe_dimensions, sha256_of
+
 
 def _load_json(path: Path, default):
     """Guarded control-file read: the 00_review JSONs are operator-adjacent files. A truncated or
@@ -31,6 +33,7 @@ def _load_json(path: Path, default):
         return json.loads(path.read_text())
     except (json.JSONDecodeError, OSError) as e:
         raise ControlFileError(f"{path.name} invalid: {type(e).__name__}: {str(e)[:120]}") from e
+
 
 def candidate_meta(path: Path) -> dict:
     """Cheap metadata for one candidate: bytes + mtime always (from os.stat); width/height/duration
@@ -51,18 +54,31 @@ def candidate_meta(path: Path) -> dict:
         logging.getLogger("fanops.discover").debug("probe failed for %s: %s", path, e)
     return {"bytes": st.st_size, "mtime": st.st_mtime, "width": w, "height": h, "duration": dur}
 
+
 # Tight bound for the one-frame thumbnail: discovery is CHEAP by design (module docstring), so
 # one corrupt candidate may cost at most a minute, not the render-grade 600s — a scan over a big
 # folder must never stall on a single hung file. Fail-open like the absent branch.
 _THUMB_TIMEOUT = 60.0
+
 
 def make_thumbnail(path: Path, out_jpg: Path, *, at_seconds: float = 1.0) -> bool:
     """One cheap thumbnail frame (320px wide). Fail-open: returns False (no raise, no file) if
     ffmpeg is absent, hung past _THUMB_TIMEOUT, or errors — the candidate is still listed from
     metadata, just without a thumb."""
     out_jpg.parent.mkdir(parents=True, exist_ok=True)
-    cmd = ["ffmpeg", "-y", "-ss", str(at_seconds), "-i", str(path),
-           "-frames:v", "1", "-vf", "scale=320:-1", str(out_jpg)]
+    cmd = [
+        "ffmpeg",
+        "-y",
+        "-ss",
+        str(at_seconds),
+        "-i",
+        str(path),
+        "-frames:v",
+        "1",
+        "-vf",
+        "scale=320:-1",
+        str(out_jpg),
+    ]
     try:
         r = subprocess.run(cmd, check=False, capture_output=True, text=True, timeout=_THUMB_TIMEOUT)
     except (FileNotFoundError, OSError, subprocess.TimeoutExpired):
@@ -77,6 +93,7 @@ def make_thumbnail(path: Path, out_jpg: Path, *, at_seconds: float = 1.0) -> boo
         return r0.returncode == 0 and out_jpg.exists()
     return True
 
+
 def discover(cfg: Config, roots: list[Path]) -> dict:
     """Scan roots for media candidates, write a thumbnail + manifest entry per NEW candidate into
     cfg.review. Skips content whose sha256 is already a ledger Source (no churn on re-scan) and
@@ -88,8 +105,9 @@ def discover(cfg: Config, roots: list[Path]) -> dict:
     mpath = cfg.review / "manifest.json"
     manifest = _load_json(mpath, {})
     found = new = skipped = 0
-    for s in scan_local(roots):                  # media-ext + is_excluded already applied
-        p = Path(s); found += 1
+    for s in scan_local(roots):  # media-ext + is_excluded already applied
+        p = Path(s)
+        found += 1
         digest = sha256_of(p)
         eid = digest[:16]
         if led.already_seen(sha256=digest) or eid in manifest:
@@ -97,11 +115,12 @@ def discover(cfg: Config, roots: list[Path]) -> dict:
             continue
         meta = candidate_meta(p)
         thumb = cfg.review / f"{eid}.jpg"
-        make_thumbnail(p, thumb)                 # fail-open: entry still listed if no thumb
+        make_thumbnail(p, thumb)  # fail-open: entry still listed if no thumb
         manifest[eid] = {"source_path": str(p), "sha256": digest, **meta}
         new += 1
     write_json_atomic(mpath, manifest)
     return {"found": found, "new": new, "skipped": skipped}
+
 
 def intake(cfg: Config) -> dict:
     """Sweep cfg.review/approved/ : for each approved entry (a thumbnail moved there by the
@@ -122,17 +141,19 @@ def intake(cfg: Config) -> dict:
         eid = entry.stem
         approved += 1
         if eid in done:
-            continue                              # idempotent: already intaken
+            continue  # idempotent: already intaken
         info = manifest.get(eid)
-        sp = info.get("source_path") if info else None    # key-less entry (hand-edit/drift) -> missing, not KeyError
+        sp = info.get("source_path") if info else None  # key-less entry (hand-edit/drift) -> missing, not KeyError
         src = Path(sp) if sp else None
         if src is None or not src.exists() or src.is_symlink():
             missing += 1
-            continue                              # stale/unknown/symlinked entry — report, don't copy a link target out of bounds (ECC fix #9)
+            continue  # stale/unknown/symlinked entry — report, don't copy a link target out of bounds (ECC fix #9)
         dest = cfg.inbox / src.name
         if not dest.exists():
             part = dest.with_name(dest.name + ".part")
-            shutil.copy2(src, part); os.replace(part, dest)
-        done.add(eid); intaken += 1
+            shutil.copy2(src, part)
+            os.replace(part, dest)
+        done.add(eid)
+        intaken += 1
     write_json_atomic(donep, sorted(done))
     return {"approved": approved, "intaken": intaken, "missing": missing}

@@ -1,4 +1,5 @@
 """Studio schedule-tab mutations (no Flask)."""
+
 from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Optional
@@ -19,16 +20,16 @@ SNOOZE_DAYS = 365
 def _normalize_z(new_time: str) -> str:
     """Parse an ISO time, COERCE naive -> UTC (iso_z would otherwise treat naive as LOCAL time),
     and re-emit the canonical ...Z aware form. Raises ValueError on unparseable input."""
-    dt = parse_iso(new_time)                       # raises ValueError on garbage
+    dt = parse_iso(new_time)  # raises ValueError on garbage
     if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)       # explicit UTC coercion (never local-tz guess)
+        dt = dt.replace(tzinfo=timezone.utc)  # explicit UTC coercion (never local-tz guess)
     return iso_z(dt)
 
 
 def reschedule_post(cfg: Config, post_id: str, new_time: str, *, now: Optional[datetime] = None) -> ActionResult:
     now = _now(now)
     try:
-        z = _normalize_z(new_time)                 # OUTSIDE the lock: reject bad input early
+        z = _normalize_z(new_time)  # OUTSIDE the lock: reject bad input early
     except (ValueError, TypeError) as exc:
         return ActionResult(ok=False, error=f"bad time {new_time!r}: {str(exc)[:120]}")
     if parse_iso(z) <= now:
@@ -54,7 +55,7 @@ def clear_time(cfg: Config, post_id: str, *, now: Optional[datetime] = None) -> 
         if err:
             return ActionResult(ok=False, error=err)
         if p.state is PostState.queued:
-            led.unapprove_post(post_id)        # queued -> awaiting FIRST (model_copy), so it's never queued+None
+            led.unapprove_post(post_id)  # queued -> awaiting FIRST (model_copy), so it's never queued+None
         led.posts[post_id].scheduled_time = None
     return ActionResult(ok=True, detail={"post_id": post_id})
 
@@ -62,6 +63,7 @@ def clear_time(cfg: Config, post_id: str, *, now: Optional[datetime] = None) -> 
 def accept_suggested_account(cfg: Config, handle: str, *, now: Optional[datetime] = None) -> ActionResult:
     """Apply batch spread suggestions to every queued post on one account."""
     from fanops.studio.actions_approve import _apply_schedule_for_account
+
     now = _now(now)
     try:
         with Ledger.transaction(cfg) as led:
@@ -78,6 +80,7 @@ def snooze_clip(cfg: Config, clip_id: str, *, now: Optional[datetime] = None) ->
     now+SNOOZE_DAYS) so same-account multi-platform posts don't lockstep. Inline imminence + state
     check — does not use _guard_editable_post/_normalize_z (many posts of a clip, not one)."""
     from fanops.studio.views_common import suggest_times_for_batch
+
     now = _now(now)
     horizon = now + timedelta(days=SNOOZE_DAYS)
     with Ledger.transaction(cfg) as led:
@@ -85,13 +88,17 @@ def snooze_clip(cfg: Config, clip_id: str, *, now: Optional[datetime] = None) ->
             return ActionResult(ok=False, error=f"no such clip: {clip_id}")
         # bump both approved (queued) and pre-approval (awaiting_approval) posts — Review shows the
         # latter, so a Review-card snooze must actually move something (not a silent 0-count no-op).
-        posts = [p for p in led.posts.values()
-                 if p.parent_id == clip_id and p.state in (PostState.queued, PostState.awaiting_approval)
-                 and not _imminent(p.scheduled_time, now)]
+        posts = [
+            p
+            for p in led.posts.values()
+            if p.parent_id == clip_id
+            and p.state in (PostState.queued, PostState.awaiting_approval)
+            and not _imminent(p.scheduled_time, now)
+        ]
         sched = suggest_times_for_batch(cfg, posts, now=horizon, led=led)
         for p in posts:
             p.scheduled_time = sched[p.id]
-    z = min(sched.values()) if sched else iso_z(horizon)   # UI banner (_result.html) still wants one time
+    z = min(sched.values()) if sched else iso_z(horizon)  # UI banner (_result.html) still wants one time
     return ActionResult(ok=True, detail={"clip_id": clip_id, "count": len(posts), "scheduled_time": z})
 
 
@@ -102,11 +109,11 @@ def _seconds_away(scheduled_time: Optional[str], now: datetime, *, window_s: int
     as imminent). Distinct from `_imminent` (5 min, used for the EDIT-DISABLED UI guard — a
     different concern; editing a 4-min-out post races the publisher, but RESPREADING it doesn't)."""
     if not scheduled_time:
-        return False                                # missing time -> respread, never protect
+        return False  # missing time -> respread, never protect
     try:
         dt = parse_iso(scheduled_time)
     except (ValueError, TypeError):
-        return False                                # unparseable -> respread, never protect
+        return False  # unparseable -> respread, never protect
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
     return now <= dt <= now + timedelta(seconds=window_s)
@@ -122,14 +129,18 @@ def reschedule_bucket(cfg: Config, *, now: Optional[datetime] = None, handle: Op
     Schedule-tab 'reschedule all' control. An optional `handle` scopes the respread to ONE account
     (the per-account M3 control); None = the whole bucket."""
     from fanops.studio.views_common import suggest_times_for_batch
+
     now = _now(now)
     due: list = []
     try:
         with Ledger.transaction(cfg) as led:
-            due = [p for p in led.posts.values()
-                   if p.state is PostState.queued
-                   and not _seconds_away(p.scheduled_time, now)
-                   and (handle is None or p.account == handle)]
+            due = [
+                p
+                for p in led.posts.values()
+                if p.state is PostState.queued
+                and not _seconds_away(p.scheduled_time, now)
+                and (handle is None or p.account == handle)
+            ]
             due.sort(key=lambda p: (p.scheduled_time or "", p.account, p.platform.value, p.id))  # stable order in
             sched = suggest_times_for_batch(cfg, due, now=now, led=led)
             for p in due:
@@ -139,12 +150,20 @@ def reschedule_bucket(cfg: Config, *, now: Optional[datetime] = None, handle: Op
         return ActionResult(ok=False, error=f"reschedule failed: {str(exc)[:160]}")
     # R3/D17: audit which posts moved + the handle scope (None = whole bucket).
     if due:
-        write_audit(cfg, "reschedule_bucket", [p.id for p in due],
-                    reason="studio_reschedule_bucket", handle=handle, rescheduled=len(due))
+        write_audit(
+            cfg,
+            "reschedule_bucket",
+            [p.id for p in due],
+            reason="studio_reschedule_bucket",
+            handle=handle,
+            rescheduled=len(due),
+        )
     return ActionResult(ok=True, detail={"rescheduled": len(due), "handle": handle})
 
 
-def shift_account_schedule(cfg: Config, handle: str, hours: float | str, *, now: Optional[datetime] = None) -> ActionResult:
+def shift_account_schedule(
+    cfg: Config, handle: str, hours: float | str, *, now: Optional[datetime] = None
+) -> ActionResult:
     """Nudge every queued post for one account by a fixed offset — preserves relative spacing.
     MOL-726: `hours` arrives raw off the Schedule form, so parse AND range-check it here — before the
     lock, mirroring reschedule_post's `_normalize_z`. `timedelta`'s own constructor IS the
@@ -152,7 +171,8 @@ def shift_account_schedule(cfg: Config, handle: str, hours: float | str, *, now:
     derived from `timedelta.max.total_seconds()/3600` would be WRONG at the edge — that exact value
     still raises. Previously this ran outside the try below, so bad input 500'd the route."""
     try:
-        hours = float(hours); delta = timedelta(hours=hours)
+        hours = float(hours)
+        delta = timedelta(hours=hours)
     except (TypeError, ValueError, OverflowError) as exc:
         return ActionResult(ok=False, error=f"bad shift {hours!r} hours: {str(exc)[:120]}")
     handle = (handle or "").strip()
@@ -189,13 +209,21 @@ def reschedule_account(cfg: Config, handle: str, *, now: Optional[datetime] = No
     return reschedule_bucket(cfg, now=now, handle=handle)
 
 
-def randomize_account_schedule(cfg: Config, handle: str, *, days: int = 7, source_id: Optional[str] = None,
-                               seed: Optional[int] = None, now: Optional[datetime] = None) -> ActionResult:
+def randomize_account_schedule(
+    cfg: Config,
+    handle: str,
+    *,
+    days: int = 7,
+    source_id: Optional[str] = None,
+    seed: Optional[int] = None,
+    now: Optional[datetime] = None,
+) -> ActionResult:
     """U7: scatter one account's queued posts across the next `days` operator-local days with 30-min min-gap
     and account-window clamp. Optional source_id scopes to one clip source. Seeded RNG for tests."""
     import random
     from fanops.studio.views_common import _roll_into_window, clip_source_of
     from fanops.timeutil import _operator_zone
+
     handle = (handle or "").strip()
     if not handle:
         return ActionResult(ok=True, detail={"rescheduled": 0, "handle": None})
@@ -207,9 +235,11 @@ def randomize_account_schedule(cfg: Config, handle: str, *, days: int = 7, sourc
     moved = 0
     try:
         with Ledger.transaction(cfg) as led:
-            posts = [p for p in led.posts.values()
-                     if p.state is PostState.queued and p.account == handle
-                     and not _seconds_away(p.scheduled_time, now)]
+            posts = [
+                p
+                for p in led.posts.values()
+                if p.state is PostState.queued and p.account == handle and not _seconds_away(p.scheduled_time, now)
+            ]
             if source_id is not None:
                 posts = [p for p in posts if clip_source_of(led, p.parent_id) == source_id]
             posts.sort(key=lambda p: p.id)
@@ -218,7 +248,9 @@ def randomize_account_schedule(cfg: Config, handle: str, *, days: int = 7, sourc
                 placed = False
                 for _ in range(300):
                     day_off = rng.randint(0, max(0, days - 1))
-                    local_base = now.astimezone(zone).replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=day_off)
+                    local_base = now.astimezone(zone).replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(
+                        days=day_off
+                    )
                     open_h = 0 if window is None else window[0]
                     close_h = 24 if window is None else window[1]
                     span = max(1, close_h - open_h) if close_h > open_h else 1
@@ -251,13 +283,13 @@ def randomize_account_schedule(cfg: Config, handle: str, *, days: int = 7, sourc
     return ActionResult(ok=True, detail={"rescheduled": moved, "handle": handle, "source_id": source_id})
 
 
-def _due_bucket_health(cfg: Config, *, handle: Optional[str], batch: Optional[str],
-                       now: datetime) -> Optional[str]:
+def _due_bucket_health(cfg: Config, *, handle: Optional[str], batch: Optional[str], now: datetime) -> Optional[str]:
     """Probe each live backend this bucket would submit to. publish_now passes its post into
     `_studio_publish_guard`; this bucket used to call the guard with no post, so the probe never ran."""
     from fanops.accounts import Accounts
     from fanops.post.run import _post_provider
     from fanops.studio.actions_publish import _studio_publish_guard
+
     led = Ledger.load(cfg)
     accounts = Accounts.load(cfg)
     seen: set[str] = set()
@@ -281,23 +313,32 @@ def _due_bucket_health(cfg: Config, *, handle: Optional[str], batch: Optional[st
     return None
 
 
-def publish_due_bucket(cfg: Config, *, handle: Optional[str] = None, batch: Optional[str] = None,
-                       confirmed: bool = True, now: Optional[datetime] = None) -> ActionResult:
+def publish_due_bucket(
+    cfg: Config,
+    *,
+    handle: Optional[str] = None,
+    batch: Optional[str] = None,
+    confirmed: bool = True,
+    now: Optional[datetime] = None,
+) -> ActionResult:
     """Publish every DUE queued post in scope (Schedule 'Publish all due'). LIVE requires confirm."""
     from fanops.errors import AuthError
     from fanops.post.run import publish_due
     from fanops.studio.actions_publish import _studio_publish_guard
     from fanops.studio.views_schedule import due_publish_plan
+
     tick = _now(now)
     plan = due_publish_plan(cfg, handle=handle, batch=batch, now=tick)
     if plan.due == 0:
         return ActionResult(ok=True, detail={"due": 0, "published": 0, "plan": plan.__dict__})
-    if (err := _studio_publish_guard(cfg)):
+    if err := _studio_publish_guard(cfg):
         return ActionResult(ok=False, error=err)
     if cfg.is_live and not confirmed:
-        return ActionResult(ok=False, error=(f"LIVE: Publish all due ships {plan.due} post(s) — "
-                            "tick the confirm box, then click again."))
-    if (err := _due_bucket_health(cfg, handle=handle, batch=batch, now=tick)):
+        return ActionResult(
+            ok=False,
+            error=(f"LIVE: Publish all due ships {plan.due} post(s) — tick the confirm box, then click again."),
+        )
+    if err := _due_bucket_health(cfg, handle=handle, batch=batch, now=tick):
         return ActionResult(ok=False, error=err)
     try:
         summary = publish_due(cfg, now=iso_z(tick), account=handle, batch_id=batch)
@@ -307,5 +348,7 @@ def publish_due_bucket(cfg: Config, *, handle: Optional[str] = None, batch: Opti
     except Exception as exc:
         get_logger(cfg)("publish", handle or "-", "publish_due_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"publish due failed: {str(exc)[:160]}")
-    write_audit(cfg, "publish_due_bucket", [], reason="studio_publish_due_bucket", handle=handle, batch=batch, **summary)
+    write_audit(
+        cfg, "publish_due_bucket", [], reason="studio_publish_due_bucket", handle=handle, batch=batch, **summary
+    )
     return ActionResult(ok=True, detail={**summary, "plan": plan.__dict__})

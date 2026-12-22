@@ -1,4 +1,5 @@
 """MOL-299: machine-readable health (--json + /healthz). Empty root is not a PASS."""
+
 import json
 from fanops.cli import main
 from fanops.config import Config
@@ -23,6 +24,7 @@ def test_health_dryrun_makes_no_http_requests(tmp_path, monkeypatch):
 
     monkeypatch.setattr("requests.get", fake_get)
     from fanops.cli import cmd_health
+
     cmd_health(Config(root=tmp_path), None)
     assert seen == []
 
@@ -45,14 +47,17 @@ def test_doctor_json_emits_healthy_flag(tmp_path, monkeypatch, capsys):
 
 def test_report_is_healthy_fails_on_bad_check():
     from fanops.health_types import HealthReport, DepHealth, report_is_healthy
-    rep = HealthReport(checks=[{"label": "x", "ok": False, "hint": "fix"}], notes=[],
-                       deps=[DepHealth("docker", True, "up")])
+
+    rep = HealthReport(
+        checks=[{"label": "x", "ok": False, "hint": "fix"}], notes=[], deps=[DepHealth("docker", True, "up")]
+    )
     assert report_is_healthy(rep) is False
 
 
 def test_healthz_route_returns_json(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     from fanops.studio.app import create_app
+
     app = create_app(Config(root=tmp_path))
     r = app.test_client().get("/healthz")
     assert r.status_code == 200

@@ -7,30 +7,80 @@ from fanops.errors import LockBusyError
 from fanops.ledger import Ledger, SCHEMA_VERSION, _file_lock
 from fanops.ledger_sqlite import SqliteLedgerStore
 from fanops.models import (
-    Batch, Clip, ClipState, Fmt, ImportedMedia, Moment, MomentState, Platform, Post, PostState,
-    Render, RenderState, Source, SourceState, StitchPlan, StitchState,
+    Batch,
+    Clip,
+    ClipState,
+    Fmt,
+    ImportedMedia,
+    Moment,
+    MomentState,
+    Platform,
+    Post,
+    PostState,
+    Render,
+    RenderState,
+    Source,
+    SourceState,
+    StitchPlan,
+    StitchState,
 )
 
 _DOC_KEYS = (
-    "schema_version", "sources", "moments", "clips", "posts", "tag_log", "variant_streaks",
-    "stitch_plans", "batches", "renders", "imported_media",
+    "schema_version",
+    "sources",
+    "moments",
+    "clips",
+    "posts",
+    "tag_log",
+    "variant_streaks",
+    "stitch_plans",
+    "batches",
+    "renders",
+    "imported_media",
 )
 
 
 def _populated_ledger(cfg: Config) -> Ledger:
     led = Ledger.load(cfg)
     led.add_source(Source(id="src1", source_path="/inbox/a.mp4", width=1920, height=1080, state=SourceState.catalogued))
-    led.add_moment(Moment(id="mom1", parent_id="src1", content_token="1-5", start=1.0, end=5.0, reason="peak",
-                          state=MomentState.decided))
+    led.add_moment(
+        Moment(
+            id="mom1",
+            parent_id="src1",
+            content_token="1-5",
+            start=1.0,
+            end=5.0,
+            reason="peak",
+            state=MomentState.decided,
+        )
+    )
     led.add_clip(Clip(id="clip1", parent_id="mom1", path="/clips/c.mp4", aspect=Fmt.r9x16, state=ClipState.rendered))
-    led.add_post(Post(id="post1", parent_id="clip1", account="acct", account_id="z1", platform=Platform.instagram,
-                      caption="cap", state=PostState.awaiting_approval))
+    led.add_post(
+        Post(
+            id="post1",
+            parent_id="clip1",
+            account="acct",
+            account_id="z1",
+            platform=Platform.instagram,
+            caption="cap",
+            state=PostState.awaiting_approval,
+        )
+    )
     led.tag_log["acct|clip1"] = "2026-06-01T12:00:00Z"
     led.variant_streaks["acct|instagram"] = {"hook": "h", "fingerprint": "fp", "streak": 2}
     led.add_stitch_plan(StitchPlan(id="st1", clip_id="clip1", strategy_key="impact_cut", state=StitchState.suggested))
     led.add_batch(Batch(id="bat1", name="Launch", target_accounts=["acct"]))
-    led.add_render(Render(id="r1", clip_id="clip1", account="acct", surface_key="acct/instagram",
-                          hook_text="hook", path="/renders/r.mp4", state=RenderState.rendered))
+    led.add_render(
+        Render(
+            id="r1",
+            clip_id="clip1",
+            account="acct",
+            surface_key="acct/instagram",
+            hook_text="hook",
+            path="/renders/r.mp4",
+            state=RenderState.rendered,
+        )
+    )
     led.add_imported_media(ImportedMedia(media_id="ig1", permalink="https://ig/reel/A/", product_type="REELS"))
     return led
 
@@ -61,9 +111,19 @@ def test_full_doc_round_trip_all_ten_maps(tmp_path):
 def test_pragma_journal_mode_is_wal(tmp_path):
     cfg = Config(root=tmp_path)
     store = SqliteLedgerStore(cfg)
-    doc = {"schema_version": SCHEMA_VERSION, "sources": {}, "moments": {}, "clips": {}, "posts": {},
-           "tag_log": {}, "variant_streaks": {}, "stitch_plans": {}, "batches": {},
-           "renders": {}, "imported_media": {}}
+    doc = {
+        "schema_version": SCHEMA_VERSION,
+        "sources": {},
+        "moments": {},
+        "clips": {},
+        "posts": {},
+        "tag_log": {},
+        "variant_streaks": {},
+        "stitch_plans": {},
+        "batches": {},
+        "renders": {},
+        "imported_media": {},
+    }
     with store.lock():
         store.write_raw(doc)
     conn = sqlite3.connect(store.db_path)
@@ -93,9 +153,11 @@ def test_concurrent_reader_sees_committed_while_writer_holds_txn(tmp_path):
         store.write_raw(doc_v1)
     gate = threading.Event()
     seen: dict = {}
+
     def reader():
         gate.wait(timeout=5)
         seen["doc"] = store.read_raw()
+
     with store.lock():
         store.write_raw(doc_v2)
         t = threading.Thread(target=reader)
@@ -124,7 +186,7 @@ def test_killed_mid_write_recovers_prior_commit(tmp_path):
     try:
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA synchronous=FULL")
-        conn.execute("PRAGMA wal_autocheckpoint=0")             # the commit stays in the WAL, out of the db file
+        conn.execute("PRAGMA wal_autocheckpoint=0")  # the commit stays in the WAL, out of the db file
         conn.execute("BEGIN IMMEDIATE")
         conn.execute("DELETE FROM ledger_meta")
         conn.execute("DELETE FROM ledger_rows")
@@ -134,9 +196,13 @@ def test_killed_mid_write_recovers_prior_commit(tmp_path):
     finally:
         conn.close()
     # the crash image is what the next process finds on disk: the db file as it stood at the kill, plus the WAL
-    store.db_path.write_bytes(db_at_kill); shm.unlink(missing_ok=True); wal.write_bytes(whole_wal)
+    store.db_path.write_bytes(db_at_kill)
+    shm.unlink(missing_ok=True)
+    wal.write_bytes(whole_wal)
     assert store.read_raw()["schema_version"] == 99, "tear did not happen: the WAL never carried the mutation"
-    store.db_path.write_bytes(db_at_kill); shm.unlink(missing_ok=True); wal.write_bytes(whole_wal[:-64] + b"\xff" * 24)
+    store.db_path.write_bytes(db_at_kill)
+    shm.unlink(missing_ok=True)
+    wal.write_bytes(whole_wal[:-64] + b"\xff" * 24)
     led = Ledger.load(cfg)
     assert store.read_raw() == doc_a
     assert "src1" in led.sources
@@ -166,7 +232,7 @@ def test_restore_clears_wal_sidecars(tmp_path):
         store.snapshot(snap)
     wal = store.db_path.with_name(store.db_path.name + "-wal")
     shm = store.db_path.with_name(store.db_path.name + "-shm")
-    wal.write_bytes(b"\x00" * 512)                             # simulate stale sidecars on target path
+    wal.write_bytes(b"\x00" * 512)  # simulate stale sidecars on target path
     shm.write_bytes(b"\x00" * 32)
     store.restore(snap)
     assert not wal.exists() and not shm.exists()
@@ -186,17 +252,23 @@ def test_restore_snapshot_serializes_with_transaction(tmp_path):
     with store.lock():
         store.write_raw(doc)
         store.snapshot(snap)
-    txn_inside = threading.Event(); txn_release = threading.Event()
+    txn_inside = threading.Event()
+    txn_release = threading.Event()
+
     def writer():
         with Ledger.transaction(cfg) as led:
-            txn_inside.set(); txn_release.wait(5)
+            txn_inside.set()
+            txn_release.wait(5)
             led.add_source(Source(id="srcX", source_path="/race.mp4", state=SourceState.catalogued))
-    tw = threading.Thread(target=writer); tw.start()
+
+    tw = threading.Thread(target=writer)
+    tw.start()
     assert txn_inside.wait(5)
-    with pytest.raises(LockBusyError):                          # contends on the SAME lock the txn holds
-        Ledger.restore_snapshot(cfg, snap, timeout=0.3)         # bounded -> fails fast, never the 60s deadlock guard
-    txn_release.set(); tw.join(5)
-    assert "srcX" in Ledger.load(cfg).sources                   # the committed txn SURVIVED (RC-5: not destroyed)
+    with pytest.raises(LockBusyError):  # contends on the SAME lock the txn holds
+        Ledger.restore_snapshot(cfg, snap, timeout=0.3)  # bounded -> fails fast, never the 60s deadlock guard
+    txn_release.set()
+    tw.join(5)
+    assert "srcX" in Ledger.load(cfg).sources  # the committed txn SURVIVED (RC-5: not destroyed)
 
 
 def test_restore_snapshot_writes_in_place_uncontended(tmp_path):
@@ -205,13 +277,14 @@ def test_restore_snapshot_writes_in_place_uncontended(tmp_path):
     store = SqliteLedgerStore(cfg)
     with store.lock():
         store.write_raw(_populated_ledger(cfg)._to_doc())
-        snap = cfg.control / "ledger.snapshot.ip.sqlite"; store.snapshot(snap)
-    with Ledger.transaction(cfg) as led:                        # mutate the live db AFTER the snapshot
+        snap = cfg.control / "ledger.snapshot.ip.sqlite"
+        store.snapshot(snap)
+    with Ledger.transaction(cfg) as led:  # mutate the live db AFTER the snapshot
         led.add_source(Source(id="later", source_path="/x.mp4", state=SourceState.catalogued))
     assert "later" in store.read_raw()["sources"]
     Ledger.restore_snapshot(cfg, snap)
     restored = store.read_raw()["sources"]
-    assert "later" not in restored and "src1" in restored       # reverted to the snapshot's rows
+    assert "later" not in restored and "src1" in restored  # reverted to the snapshot's rows
 
 
 def test_restore_snapshot_fallback_serializes_with_lock(tmp_path):
@@ -224,16 +297,22 @@ def test_restore_snapshot_fallback_serializes_with_lock(tmp_path):
     with store.lock():
         store.write_raw(doc)
         store.snapshot(snap)
-    cfg.ledger_path.write_bytes(b"this is not a sqlite database")   # force os.replace fallback
-    lock_inside = threading.Event(); lock_release = threading.Event()
+    cfg.ledger_path.write_bytes(b"this is not a sqlite database")  # force os.replace fallback
+    lock_inside = threading.Event()
+    lock_release = threading.Event()
+
     def writer():
         with _file_lock(cfg.lock_path):
-            lock_inside.set(); lock_release.wait(5)
-    tw = threading.Thread(target=writer); tw.start()
+            lock_inside.set()
+            lock_release.wait(5)
+
+    tw = threading.Thread(target=writer)
+    tw.start()
     assert lock_inside.wait(5)
     with pytest.raises(LockBusyError):
         Ledger.restore_snapshot(cfg, snap, timeout=0.3)
-    lock_release.set(); tw.join(5)
+    lock_release.set()
+    tw.join(5)
 
 
 def test_restore_snapshot_falls_back_on_corrupt_live_db(tmp_path):
@@ -243,10 +322,11 @@ def test_restore_snapshot_falls_back_on_corrupt_live_db(tmp_path):
     store = SqliteLedgerStore(cfg)
     with store.lock():
         store.write_raw(_populated_ledger(cfg)._to_doc())
-        snap = cfg.control / "ledger.snapshot.corrupt.sqlite"; store.snapshot(snap)
-    cfg.ledger_path.write_bytes(b"this is not a sqlite database")   # corrupt the LIVE db
-    Ledger.restore_snapshot(cfg, snap)                          # store.read_raw() -> None -> os.replace fallback
-    assert set(store.read_raw()["sources"]) == {"src1"}         # recovered from the snapshot
+        snap = cfg.control / "ledger.snapshot.corrupt.sqlite"
+        store.snapshot(snap)
+    cfg.ledger_path.write_bytes(b"this is not a sqlite database")  # corrupt the LIVE db
+    Ledger.restore_snapshot(cfg, snap)  # store.read_raw() -> None -> os.replace fallback
+    assert set(store.read_raw()["sources"]) == {"src1"}  # recovered from the snapshot
 
 
 def test_read_raw_from_reads_arbitrary_db_and_rejects_non_ledger(tmp_path):
@@ -255,8 +335,10 @@ def test_read_raw_from_reads_arbitrary_db_and_rejects_non_ledger(tmp_path):
     store = SqliteLedgerStore(cfg)
     with store.lock():
         store.write_raw(_populated_ledger(cfg)._to_doc())
-        snap = cfg.control / "ledger.snap.read.sqlite"; store.snapshot(snap)
-    assert set(store.read_raw_from(snap)["sources"]) == {"src1"}          # an arbitrary ledger db
-    assert store.read_raw_from(cfg.control / "nope.sqlite") is None       # missing -> None
-    junk = cfg.control / "junk.sqlite"; junk.write_bytes(b"xxxx")
-    assert store.read_raw_from(junk) is None                              # not a ledger db -> None
+        snap = cfg.control / "ledger.snap.read.sqlite"
+        store.snapshot(snap)
+    assert set(store.read_raw_from(snap)["sources"]) == {"src1"}  # an arbitrary ledger db
+    assert store.read_raw_from(cfg.control / "nope.sqlite") is None  # missing -> None
+    junk = cfg.control / "junk.sqlite"
+    junk.write_bytes(b"xxxx")
+    assert store.read_raw_from(junk) is None  # not a ledger db -> None

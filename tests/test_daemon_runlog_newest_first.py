@@ -4,6 +4,7 @@ and stop at their first match, so they no longer load an append-only, never-rota
 answers. Those reads are kept below verbatim as the oracle and compared for every block size: records split
 across block boundaries, blank and TSV lines, CRLF, U+2028 inside a record (`str.splitlines` breaks it),
 multi-byte text, a falsy `ts`, and a file with no trailing newline."""
+
 from __future__ import annotations
 
 import json
@@ -24,6 +25,7 @@ class _FixedNow(datetime):
 
 
 # ── the forward whole-file reads these readers replaced (the oracle) ─────────────────────────────
+
 
 def _fwd_heartbeat_age_s(p):
     if not p.exists():
@@ -100,24 +102,25 @@ def _fwd_pump_code(p, pid):
 
 # ── fixtures: the shapes get_logger writes, plus the legacy TSV heartbeat ────────────────────────
 
+
 def _rec(**kw) -> str:
     return json.dumps({"level": "info", "unit_id": "-", **kw}, separators=(",", ":"), ensure_ascii=False)
 
 
 _LINES = [
-    "2026-07-01T00:00:00+00:00\theartbeat\tok",                                  # legacy TSV loop heartbeat
+    "2026-07-01T00:00:00+00:00\theartbeat\tok",  # legacy TSV loop heartbeat
     _rec(ts="2026-12-19T09:00:00+00:00", stage="heartbeat", outcome="ok", origin="loop", code="aaa"),
     _rec(ts="2026-12-19T09:00:01+00:00", stage="run", outcome="tick", pid="4321", code="aaa"),
     "",
     "   ",
     "x\ty\tz",
     _rec(ts="2026-12-19T09:30:00+00:00", stage="heartbeat", outcome="ok", origin="loop", code="bbb"),
-    _rec(ts="2026-12-19T10:00:00+00:00", stage="heartbeat", outcome="ok", code="manual"),    # MANUAL
+    _rec(ts="2026-12-19T10:00:00+00:00", stage="heartbeat", outcome="ok", code="manual"),  # MANUAL
     _rec(ts="2026-12-19T10:09:40+00:00", stage="run", outcome="tick", pid="93104", code="322a81b4"),
     _rec(ts="2026-12-19T10:09:41+00:00", stage="run", outcome="tick", pid="4321", code="ccc"),
-    _rec(ts="2026-12-19T10:10:00+00:00", stage="llm", outcome="ok", note="a b"),    # splitlines breaks it
+    _rec(ts="2026-12-19T10:10:00+00:00", stage="llm", outcome="ok", note="a b"),  # splitlines breaks it
     _rec(ts="2026-12-19T10:11:00+00:00", stage="llm", outcome="ok", note="é" * 40),
-    _rec(ts="", stage="llm", outcome="ok"),                                       # falsy ts is not activity
+    _rec(ts="", stage="llm", outcome="ok"),  # falsy ts is not activity
 ]
 _NO_MATCH = ["", "x\ty\tz", _rec(ts="2026-12-19T10:00:00+00:00", stage="heartbeat", outcome="ok")]
 _VARIANTS = {
@@ -150,7 +153,7 @@ def test_the_fixture_exercises_every_branch(tmp_path):
     # Guards the parity test against a fixture that silently matches nothing.
     p = tmp_path / "run.log"
     p.write_bytes(_VARIANTS["lf"].encode())
-    assert _fwd_heartbeat_age_s(p) == 9000.0                       # the 09:30 loop heartbeat, not MANUAL 10:00
+    assert _fwd_heartbeat_age_s(p) == 9000.0  # the 09:30 loop heartbeat, not MANUAL 10:00
     assert _fwd_newest_activity_ts(p) == datetime(2026, 12, 19, 10, 11, tzinfo=timezone.utc)
     assert (_fwd_pump_code(p, 4321), _fwd_pump_code(p, 93104), _fwd_pump_code(p, 5555)) == ("ccc", "322a81b4", None)
     p.write_bytes(_VARIANTS["tsv_heartbeat_is_newest"].encode())
@@ -164,10 +167,15 @@ def test_a_match_in_the_tail_never_reads_the_head(tmp_path, monkeypatch):
     cfg = Config(root=tmp_path)
     cfg.reports.mkdir(parents=True, exist_ok=True)
     head = b"\xff\xfe torn\n" + b"x" * (3 * daemon._LOG_TAIL_BLOCK) + b"\n"
-    tail = "\n".join([
-        _rec(ts="2026-12-19T11:00:00+00:00", stage="heartbeat", outcome="ok", origin="loop", code="c0ffee"),
-        _rec(ts="2026-12-19T11:00:05+00:00", stage="run", outcome="tick", pid="4321", code="c0ffee"),
-    ]).encode() + b"\n"
+    tail = (
+        "\n".join(
+            [
+                _rec(ts="2026-12-19T11:00:00+00:00", stage="heartbeat", outcome="ok", origin="loop", code="c0ffee"),
+                _rec(ts="2026-12-19T11:00:05+00:00", stage="run", outcome="tick", pid="4321", code="c0ffee"),
+            ]
+        ).encode()
+        + b"\n"
+    )
     cfg.log_path.write_bytes(head + tail)
     monkeypatch.setattr(daemon, "datetime", _FixedNow)
 
@@ -175,12 +183,12 @@ def test_a_match_in_the_tail_never_reads_the_head(tmp_path, monkeypatch):
     assert daemon._heartbeat_age_s(cfg) == 3600.0
     assert daemon._newest_activity_ts(cfg) == datetime(2026, 12, 19, 11, 0, 5, tzinfo=timezone.utc)
     with pytest.raises(UnicodeDecodeError):
-        daemon._pump_code(cfg, 5555)                              # no match: it reads back to the head
+        daemon._pump_code(cfg, 5555)  # no match: it reads back to the head
 
 
 def test_an_unreadable_log_still_fails_open(tmp_path):
     cfg = Config(root=tmp_path)
-    cfg.log_path.mkdir(parents=True)                              # a directory where run.log should be
+    cfg.log_path.mkdir(parents=True)  # a directory where run.log should be
     assert daemon._heartbeat_age_s(cfg) is None
     assert daemon._newest_activity_ts(cfg) is None
     assert daemon._pump_code(cfg, 4321) is None

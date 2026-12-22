@@ -5,6 +5,7 @@ The manifest at ``04_agent_io/manifests/{source_id}.json`` records which pipelin
 completed and where their artifacts live. It is ADVISORY — existing sidecar adopt paths in
 transcribe/signals/framing/clip remain authoritative; the manifest answers "what stages
 completed for source X?" and powers auto-resume heuristics."""
+
 from __future__ import annotations
 import json
 from datetime import datetime, timezone
@@ -18,8 +19,13 @@ from fanops.speech_trust import _cache_is_quality_complete, _finalize_segments
 
 _MANIFEST_V = 1
 _STAGE_ORDER = ("transcribe", "signals", "framing", "keyframes", "clip")
-_RESUME_AT = {"transcribe": "transcribed", "signals": "signalled", "framing": "signalled",
-              "keyframes": "signalled", "clip": "signalled"}
+_RESUME_AT = {
+    "transcribe": "transcribed",
+    "signals": "signalled",
+    "framing": "signalled",
+    "keyframes": "signalled",
+    "clip": "signalled",
+}
 
 
 def manifest_path(cfg: Config, source_id: str) -> Path:
@@ -39,8 +45,16 @@ def _load_manifest(cfg: Config, source_id: str) -> dict:
         return {"v": _MANIFEST_V, "source_id": source_id, "sha256": None, "stages": {}}
 
 
-def stamp_stage(cfg: Config, source_id: str, stage: str, *, artifact: str, schema: int,
-                sha256: str | None = None, extra: dict | None = None) -> None:
+def stamp_stage(
+    cfg: Config,
+    source_id: str,
+    stage: str,
+    *,
+    artifact: str,
+    schema: int,
+    sha256: str | None = None,
+    extra: dict | None = None,
+) -> None:
     """Record a completed stage in the advisory manifest (atomic tmp + os.replace). `extra` merges
     stage-specific provenance into the record (e.g. transcribe's engine/model/wall_s); the reserved
     keys (at/artifact/schema) always win."""
@@ -78,8 +92,12 @@ def manifest_stage_times(cfg: Config, source_id: str) -> dict[str, str]:
 def disk_stage_flags(cfg: Config, source_id: str, source_path: str) -> dict[str, bool]:
     """On-disk artifact presence for transcribe/signals/framing/keyframes (authoritative over manifest)."""
     done = set(_disk_stages(cfg, source_id, source_path))
-    return {"transcribe": "transcribe" in done, "signals": "signals" in done,
-            "framing": "framing" in done, "keyframes": "keyframes" in done}
+    return {
+        "transcribe": "transcribe" in done,
+        "signals": "signals" in done,
+        "framing": "framing" in done,
+        "keyframes": "keyframes" in done,
+    }
 
 
 def _signals_sidecar(cfg: Config, source_id: str) -> Path:
@@ -111,6 +129,7 @@ def _valid_signals_sidecar(path: Path) -> bool:
         return False
     try:
         from fanops.signals import _SIDECAR_V
+
         d = json.loads(path.read_text())
         return d.get("v") == _SIDECAR_V and isinstance(d.get("peaks"), list)
     except (OSError, json.JSONDecodeError, ImportError):
@@ -153,6 +172,7 @@ def adopt_warm_artifacts(led: Ledger, cfg: Config, source_id: str) -> Ledger:
     """Adopt warm transcript JSON when ledger is stale (catalogued/error, empty transcript)."""
     from fanops.speech_trust import _cache_is_quality_complete, _finalize_segments
     from fanops.transcribe_engine import _adopt_cached_transcript
+
     s = led.sources.get(source_id)
     if s is None or bool(s.transcript):
         return led
@@ -178,8 +198,10 @@ def adopt_warm_artifacts(led: Ledger, cfg: Config, source_id: str) -> Ledger:
 
 def artifact_summary(cfg: Config, source_id: str) -> str | None:
     """Compact manifest summary for status rows, e.g. ``transcribe+signals``."""
-    stages = sorted(_load_manifest(cfg, source_id).get("stages", {}).keys(),
-                    key=lambda k: _STAGE_ORDER.index(k) if k in _STAGE_ORDER else 99)
+    stages = sorted(
+        _load_manifest(cfg, source_id).get("stages", {}).keys(),
+        key=lambda k: _STAGE_ORDER.index(k) if k in _STAGE_ORDER else 99,
+    )
     return "+".join(stages) if stages else None
 
 

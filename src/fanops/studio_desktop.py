@@ -3,6 +3,7 @@
 Does not start Flask — the server is `fanops studio --install`. This module only opens a window
 onto an already-serving URL.
 """
+
 from __future__ import annotations
 import sys
 
@@ -13,8 +14,7 @@ def open_studio_window(url: str) -> int:
         import webview
     except ImportError:
         print(
-            "REFUSED: pywebview is not installed. "
-            "Install the desktop extra: pip install -e '.[desktop]'",
+            "REFUSED: pywebview is not installed. Install the desktop extra: pip install -e '.[desktop]'",
             file=sys.stderr,
         )
         return 2

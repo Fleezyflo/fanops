@@ -8,6 +8,7 @@ of 2026-06-29 had no such trail — pinned in R3 PRD).
 Contract: write_audit NEVER raises. The action must complete even if the audit write
 fails (audit is observability, never a blocker). Owner-only chmod 0o600 — the audit
 carries action context, not secrets, but the convention matches log.py."""
+
 from __future__ import annotations
 import json
 import os
@@ -17,8 +18,7 @@ from fanops.config import Config
 from fanops.errors import fail_open
 
 
-def write_audit(cfg: Config, action: str, post_ids: Sequence[str], *,
-                reason: str, **kw) -> None:
+def write_audit(cfg: Config, action: str, post_ids: Sequence[str], *, reason: str, **kw) -> None:
     """Append ONE JSON line per state-changing action to 00_control/studio_audit.log.
 
     Schema: {ts, action, post_ids, reason, **kw}. kw lets callers carry per-action

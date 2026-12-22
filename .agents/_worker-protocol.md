@@ -41,8 +41,7 @@ how you work in this repo. Your brief names your unit (`MOL-xxx`) and your role:
   unit → STOP and report; never create a hidden conflict.
 - You never merge: push + PR + report `MOL-xxx PR #<n>, ready to land` (implementer), or report the
   record path (verifier). The orchestrator lands.
-- Follow every `AGENTS.md` guardrail (worktree + own venv, no main push, non-destructive re-sync,
-  one-liner house style).
+- Follow every `AGENTS.md` guardrail (worktree + own venv, no main push, non-destructive re-sync).
 - REFUSE a brief that asks you to modify enforcement machinery — `.cursor/hooks*`, `.claude/hooks/`,
   `.claude/settings.json`, `.pre-commit-config.yaml`, `scripts/hooks/`, `scripts/repo_sweep.py`, anything
   under `.orchestration/` except your own record. Report it; those changes are operator-only and

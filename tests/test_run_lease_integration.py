@@ -1,5 +1,6 @@
 # tests/test_run_lease_integration.py
 """Acceptance: concurrent drivers refuse cleanly; inner advance never re-acquires."""
+
 import fcntl
 import os
 
@@ -26,13 +27,15 @@ def test_concurrent_run_gets_run_busy_error(tmp_path, monkeypatch, capsys):
 def _write_run_accounts(cfg):
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(
-        '{"accounts": [{"handle": "@x", "account_id": "1", "platforms": ["instagram"], "status": "active"}]}')
+        '{"accounts": [{"handle": "@x", "account_id": "1", "platforms": ["instagram"], "status": "active"}]}'
+    )
 
 
 def test_run_prepare_completes_while_holding_lease(tmp_path, monkeypatch):
     """Idle ledger: real respond→advance under the lease; no deadlock, no fanops.pipeline.advance patch."""
     monkeypatch.chdir(tmp_path)
     from fanops.studio import actions_run
+
     cfg = Config(root=tmp_path)
     _write_run_accounts(cfg)
     res = actions_run.run_prepare(cfg)
@@ -44,6 +47,7 @@ def test_run_prepare_keeps_looping_while_moment_hooks_pending(tmp_path, monkeypa
     """D1: moments=0 captions=0 hooks>0 must NOT converge."""
     monkeypatch.chdir(tmp_path)
     from fanops.studio import actions_run
+
     cfg = Config(root=tmp_path)
     _write_run_accounts(cfg)
     n = {"advance": 0}
@@ -68,6 +72,7 @@ def test_run_prepare_keeps_looping_while_moment_hooks_pending(tmp_path, monkeypa
 def test_run_prepare_competing_flock_is_busy(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     from fanops.studio import actions_run
+
     cfg = Config(root=tmp_path)
     _write_run_accounts(cfg)
     lp = cfg.control / ".run.lock"
@@ -89,12 +94,18 @@ def test_run_prepare_errors_are_not_ok(tmp_path, monkeypatch):
     from fanops.ledger import Ledger
     from fanops.models import Source, SourceState
     from fanops.studio import actions_run
+
     cfg = Config(root=tmp_path)
     _write_run_accounts(cfg)
     led = Ledger.load(cfg)
-    led.add_source(Source(id="src_1", source_path=str(tmp_path / "a.mp4"),
-                          state=SourceState.error,
-                          error_reason="toolchain missing: ffmpeg"))
+    led.add_source(
+        Source(
+            id="src_1",
+            source_path=str(tmp_path / "a.mp4"),
+            state=SourceState.error,
+            error_reason="toolchain missing: ffmpeg",
+        )
+    )
     led.save()
     res = actions_run.run_prepare(cfg)
     assert (res.detail or {}).get("errors", 0) > 0

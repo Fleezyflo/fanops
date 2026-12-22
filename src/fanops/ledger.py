@@ -8,6 +8,7 @@ Writes are ATOMIC (BEGIN IMMEDIATE txn + full replace of ledger_meta/ledger_rows
 model cannot corrupt or lose updates. Legacy ledger.json is READ-ONLY break-glass (M1-C bridge import only;
 a pre-flip JSON snapshot is the operator rollback artifact — fanops never writes ledger.json after M1-F).
 Provides reconcile (upsert+cascade) and retire."""
+
 from __future__ import annotations
 import contextlib, fcntl, os, re, secrets, shutil, time
 from datetime import datetime, timezone
@@ -17,21 +18,36 @@ from typing import Protocol, runtime_checkable
 from fanops.config import Config
 from fanops.log import get_logger
 from fanops.errors import ControlFileError, LockBusyError, reason as _reason
-from fanops.models import (Source, Moment, Clip, Post, Render, validate_account_handle,
-                           StitchPlan, StitchState, Batch, BatchState, ImportedMedia,
-                           SourceState, MomentState, ClipState, PostState,
-                           # MOL-802: the post-side state sets are DEFINED beside PostState. Aliased on
-                           # import so the class attributes below can re-export them under their own
-                           # names without shadowing, and without minting a `fanops` package edge.
-                           _LIVE_POST_STATES as _MODELS_LIVE_POST_STATES,
-                           _PROTECTED_POST_STATES as _MODELS_PROTECTED_POST_STATES,
-                           _POST_TERMINAL_REQUIRES_URL)
+from fanops.models import (
+    Source,
+    Moment,
+    Clip,
+    Post,
+    Render,
+    validate_account_handle,
+    StitchPlan,
+    StitchState,
+    Batch,
+    BatchState,
+    ImportedMedia,
+    SourceState,
+    MomentState,
+    ClipState,
+    PostState,
+    # MOL-802: the post-side state sets are DEFINED beside PostState. Aliased on
+    # import so the class attributes below can re-export them under their own
+    # names without shadowing, and without minting a `fanops` package edge.
+    _LIVE_POST_STATES as _MODELS_LIVE_POST_STATES,
+    _PROTECTED_POST_STATES as _MODELS_PROTECTED_POST_STATES,
+    _POST_TERMINAL_REQUIRES_URL,
+)
 from fanops.ids import child_id
 from fanops.text import safe_public_url
 
 
 _UNSET = object()  # MOL-779: omit optional kwargs from set_*_state model_copy update
 _DEFAULT_LOCK_TIMEOUT = 30.0
+
 
 # On-disk ledger shape version. BUMP when a model field changes shape (rename/retype/required) and
 # add a _MIGRATIONS[N] step transforming v(N-1) raw -> vN BEFORE unit construction. A pre-versioning
@@ -45,27 +61,35 @@ def _migrate_v3_created_at(raw: dict) -> dict:
     (any OSError/parse/type error -> the stamp). Idempotent: an existing created_at is kept. Does NOT touch
     published_at (a pre-existing published row has no true publish time; the grouper falls back to
     scheduled_time)."""
-    from fanops.timeutil import iso_z, parse_iso       # local: cycle-safe (timeutil imports only stdlib)
+    from fanops.timeutil import iso_z, parse_iso  # local: cycle-safe (timeutil imports only stdlib)
+
     stamp = iso_z(datetime.now(timezone.utc))
     out = dict(raw)
     srcs = dict(out.get("sources", {}))
     for sid, s in list(srcs.items()):
-        if not isinstance(s, dict) or s.get("created_at"): continue
-        ts = stamp; sp = s.get("source_path")
+        if not isinstance(s, dict) or s.get("created_at"):
+            continue
+        ts = stamp
+        sp = s.get("source_path")
         if sp and isinstance(sp, str):
-            try: ts = iso_z(datetime.fromtimestamp(os.path.getmtime(sp), tz=timezone.utc))
-            except (OSError, ValueError, OverflowError, TypeError): ts = stamp
+            try:
+                ts = iso_z(datetime.fromtimestamp(os.path.getmtime(sp), tz=timezone.utc))
+            except (OSError, ValueError, OverflowError, TypeError):
+                ts = stamp
         srcs[sid] = {**s, "created_at": ts}
     out["sources"] = srcs
     posts = dict(out.get("posts", {}))
     for pid, p in list(posts.items()):
-        if not isinstance(p, dict) or p.get("created_at"): continue
-        ts = stamp; st = p.get("scheduled_time")
+        if not isinstance(p, dict) or p.get("created_at"):
+            continue
+        ts = stamp
+        st = p.get("scheduled_time")
         if st and isinstance(st, str):
             try:
                 dt = parse_iso(st)
-                ts = iso_z(dt) if dt.tzinfo is not None else stamp   # naive on-disk time -> stamp, never a local guess
-            except (ValueError, TypeError, AttributeError): ts = stamp
+                ts = iso_z(dt) if dt.tzinfo is not None else stamp  # naive on-disk time -> stamp, never a local guess
+            except (ValueError, TypeError, AttributeError):
+                ts = stamp
         posts[pid] = {**p, "created_at": ts}
     out["posts"] = posts
     return out
@@ -80,12 +104,14 @@ def _migrate_v4_metrics_series(raw: dict) -> dict:
     we never fabricate a point from nothing). 'legacy' is deliberately NOT a CADENCE_OFFSETS member, so
     it never blocks a real future poll (due_offset only consults cadence offsets) and stays
     distinguishable downstream. Does NOT touch Post.metrics (the LATEST snapshot) — purely additive."""
-    from fanops.timeutil import iso_z                   # local: cycle-safe (timeutil imports only stdlib)
+    from fanops.timeutil import iso_z  # local: cycle-safe (timeutil imports only stdlib)
+
     stamp = iso_z(datetime.now(timezone.utc))
     out = dict(raw)
     posts = dict(out.get("posts", {}))
     for pid, p in list(posts.items()):
-        if not isinstance(p, dict) or p.get("metrics_series"): continue   # torn row / already migrated
+        if not isinstance(p, dict) or p.get("metrics_series"):
+            continue  # torn row / already migrated
         metrics = p.get("metrics")
         if isinstance(metrics, dict) and metrics:
             posts[pid] = {**p, "metrics_series": [{**metrics, "offset": "legacy", "captured_at": stamp}]}
@@ -104,9 +130,11 @@ def _account_selection_id(source_id: str, account: str) -> str:
 def _pick_account_selection(rows: list[dict]) -> dict:
     """Choose the surviving row for a duplicate (source_id, account) group — prefer chosen methods over
     fan_all_default, then more moment_ids, then newer created_at."""
+
     def _key(s: dict):
         method = s.get("method") or "fan_all_default"
         return (_ACCTSEL_METHOD_RANK.get(method, 0), len(s.get("moment_ids") or []), s.get("created_at") or "")
+
     return max(rows, key=_key)
 
 
@@ -134,16 +162,19 @@ def _dedupe_account_selections(raw: dict) -> dict:
     """Collapse @-alias duplicates to one canonical row per (source_id, account). Idempotent."""
     out = dict(raw)
     selections = dict(out.get("account_selections") or {})
-    if not selections: return out
+    if not selections:
+        return out
     groups: dict[tuple[str, str], list[tuple[str, dict]]] = {}
     for sid, s in selections.items():
-        if not isinstance(s, dict): continue
+        if not isinstance(s, dict):
+            continue
         src_id = s.get("source_id")
         try:
             acct = validate_account_handle(s.get("account") or "")
         except ValueError:
             continue
-        if not src_id or not acct: continue
+        if not src_id or not acct:
+            continue
         norm = dict(s)
         norm["account"] = acct
         norm["id"] = _account_selection_id(src_id, acct)
@@ -156,20 +187,24 @@ def _dedupe_account_selections(raw: dict) -> dict:
     return out
 
 
-
 def _migrate_v8_account_selections(raw: dict) -> dict:
     """v8->v9 (RF1): lift the legacy, non-durable Moment.affinities into durable AccountSelection rows."""
     out = dict(raw)
-    selections = dict(out.get("account_selections") or {})       # idempotent: keep any already-migrated rows
+    selections = dict(out.get("account_selections") or {})  # idempotent: keep any already-migrated rows
     facts = out.get("selection_facts") or {}
-    llm_pairs = {(f["source_id"], f["account"]) for f in facts.values()
-                 if isinstance(f, dict) and f.get("method") == "llm" and f.get("source_id") and f.get("account")}
+    llm_pairs = {
+        (f["source_id"], f["account"])
+        for f in facts.values()
+        if isinstance(f, dict) and f.get("method") == "llm" and f.get("source_id") and f.get("account")
+    }
     groups: dict = {}
     for mid, m in (out.get("moments") or {}).items():
-        if not isinstance(m, dict): continue                     # torn row -> skip, never raise
+        if not isinstance(m, dict):
+            continue  # torn row -> skip, never raise
         affs = m.get("affinities") or []
         sid = m.get("parent_id")
-        if not affs or not sid: continue                         # empty affinities / no parent -> no record
+        if not affs or not sid:
+            continue  # empty affinities / no parent -> no record
         for handle in affs:
             groups.setdefault((sid, handle), []).append(mid)
     for (sid, handle), mids in groups.items():
@@ -178,11 +213,18 @@ def _migrate_v8_account_selections(raw: dict) -> dict:
         except ValueError:
             continue
         asid = _account_selection_id(sid, acct)
-        if asid in selections: continue                          # idempotent: never overwrite an existing row
+        if asid in selections:
+            continue  # idempotent: never overwrite an existing row
         method = "llm" if (sid, handle) in llm_pairs else "migrated"
-        selections[asid] = {"id": asid, "source_id": sid, "account": acct,
-                            "moment_ids": sorted(mids), "method": method,
-                            "batch_id": None, "created_at": None}
+        selections[asid] = {
+            "id": asid,
+            "source_id": sid,
+            "account": acct,
+            "moment_ids": sorted(mids),
+            "method": method,
+            "batch_id": None,
+            "created_at": None,
+        }
     out["account_selections"] = selections
     return _dedupe_account_selections(out)
 
@@ -193,7 +235,6 @@ def _migrate_v10_drop_selections(raw: dict) -> dict:
     out.pop("account_selections", None)
     out.pop("selection_facts", None)
     return out
-
 
 
 def _migrate_v12_rename_post_type(raw: dict) -> dict:
@@ -247,18 +288,20 @@ SCHEMA_VERSION = 12
 # v11 -> v12 (MOL-824): rename Post on-disk key product_type → post_type (persistence migration; without it
 # extra='ignore' silently drops the declaration). ImportedMedia.product_type is untouched.
 # Additive + idempotent + never-raising. The ledger is NEVER wiped — every migration is copy-on-write.
-_MIGRATIONS = {1: lambda raw: raw,
-               2: lambda raw: {**raw, "stitch_plans": raw.get("stitch_plans", {})},
-               3: _migrate_v3_created_at,
-               4: _migrate_v4_metrics_series,
-               5: lambda raw: {**raw, "batches": raw.get("batches", {})},
-               6: lambda raw: {**raw, "renders": raw.get("renders", {})},
-               7: lambda raw: {**raw, "selection_facts": raw.get("selection_facts", {})},
-               8: lambda raw: raw,
-               9: _migrate_v8_account_selections,
-               10: lambda raw: {**raw, "imported_media": raw.get("imported_media", {})},
-               11: _migrate_v10_drop_selections,
-               12: _migrate_v12_rename_post_type}
+_MIGRATIONS = {
+    1: lambda raw: raw,
+    2: lambda raw: {**raw, "stitch_plans": raw.get("stitch_plans", {})},
+    3: _migrate_v3_created_at,
+    4: _migrate_v4_metrics_series,
+    5: lambda raw: {**raw, "batches": raw.get("batches", {})},
+    6: lambda raw: {**raw, "renders": raw.get("renders", {})},
+    7: lambda raw: {**raw, "selection_facts": raw.get("selection_facts", {})},
+    8: lambda raw: raw,
+    9: _migrate_v8_account_selections,
+    10: lambda raw: {**raw, "imported_media": raw.get("imported_media", {})},
+    11: _migrate_v10_drop_selections,
+    12: _migrate_v12_rename_post_type,
+}
 
 # M1: an ingested source file is named "{sid}{ext}" where sid = make_id("src", sha) = "src_" + sha1[:12]
 # (lowercase hex). rebuild_catalog uses this shape to tell a genuinely-orphaned source file from junk
@@ -270,10 +313,13 @@ class _NewerSchema(ControlFileError):
     """A ledger written by a NEWER fanops than this code understands. A ControlFileError subtype so
     cli.main exits 2 cleanly, but raised as its own type inside load() so the generic 'invalid'
     rewrap doesn't reword it — the operator must see 'upgrade fanops', not 'invalid: ...'."""
+
     def __init__(self, on_disk: int):
-        super().__init__(f"ledger.sqlite is schema v{on_disk} but this fanops understands only "
-                         f"v{SCHEMA_VERSION} — upgrade fanops (refusing to load a newer ledger and "
-                         f"silently drop its fields on save)")
+        super().__init__(
+            f"ledger.sqlite is schema v{on_disk} but this fanops understands only "
+            f"v{SCHEMA_VERSION} — upgrade fanops (refusing to load a newer ledger and "
+            f"silently drop its fields on save)"
+        )
 
 
 def _migrate(raw: dict, from_version: int) -> dict:
@@ -284,8 +330,7 @@ def _migrate(raw: dict, from_version: int) -> dict:
     while v < SCHEMA_VERSION:
         step = _MIGRATIONS.get(v + 1)
         if step is None:
-            raise ControlFileError(
-                f"ledger schema v{from_version}: no migration path to v{v + 1} — upgrade fanops")
+            raise ControlFileError(f"ledger schema v{from_version}: no migration path to v{v + 1} — upgrade fanops")
         raw = step(raw)
         v += 1
     return raw
@@ -313,10 +358,11 @@ def _file_lock(lock_path: Path, timeout: float | None = None):
             try:
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 break
-            except BlockingIOError as err:                   # held by another LIVE process
+            except BlockingIOError as err:  # held by another LIVE process
                 if time.monotonic() - start > timeout:
                     raise LockBusyError(
-                        f"ledger lock busy > {timeout}s (another fanops process is writing): {lock_path}") from err
+                        f"ledger lock busy > {timeout}s (another fanops process is writing): {lock_path}"
+                    ) from err
                 time.sleep(0.1)
         try:
             yield
@@ -331,15 +377,21 @@ def _fallback_iso(suggested_iso: str | None, now_iso: str) -> str:
     (back-compat). A supplied suggestion that parses STRICTLY future -> use it. A supplied-but-degenerate
     suggestion (<= now, e.g. surface_time's seed%50==0 && jitter==0) -> now_iso + 1s, so the system-chosen
     fallback NEVER equals/precedes now and re-opens the publish-now hole. Unparseable -> now_iso."""
-    if suggested_iso is None: return now_iso
+    if suggested_iso is None:
+        return now_iso
     from datetime import timezone, timedelta
     from fanops.timeutil import parse_iso, iso_z
+
     try:
-        n = parse_iso(now_iso); s = parse_iso(suggested_iso)
-        if n.tzinfo is None: n = n.replace(tzinfo=timezone.utc)
-        if s.tzinfo is None: s = s.replace(tzinfo=timezone.utc)
+        n = parse_iso(now_iso)
+        s = parse_iso(suggested_iso)
+        if n.tzinfo is None:
+            n = n.replace(tzinfo=timezone.utc)
+        if s.tzinfo is None:
+            s = s.replace(tzinfo=timezone.utc)
         return suggested_iso if s > n else iso_z(n + timedelta(seconds=1))
-    except (ValueError, TypeError): return now_iso
+    except (ValueError, TypeError):
+        return now_iso
 
 
 def _snapshot_dest(cfg: Config, now: datetime) -> Path:
@@ -348,7 +400,7 @@ def _snapshot_dest(cfg: Config, now: datetime) -> Path:
     snapshots taken within the same wall-clock second can never target the same path — the collision class
     that could silently clobber the sole pre-wipe rollback point is eliminated by construction."""
     stamp = now.strftime("%Y%m%dT%H%M%SZ")
-    token = secrets.token_hex(4)                    # 8 hex chars: unique per call, keeps the name short
+    token = secrets.token_hex(4)  # 8 hex chars: unique per call, keeps the name short
     return cfg.control / f"ledger.snapshot.{stamp}.{token}.sqlite"
 
 
@@ -396,6 +448,7 @@ def _snapshot_restore_control_files(cfg: Config, sqlite_src: Path) -> None:
 @runtime_checkable
 class LedgerStore(Protocol):
     """Persistence primitives behind the Ledger facade (MOL-346)."""
+
     def read_raw(self) -> dict | None: ...
     def write_raw(self, doc: dict) -> None: ...
     @contextmanager
@@ -409,9 +462,11 @@ def _resolve_store(cfg: Config) -> LedgerStore:
     bridge import (idempotent). Production never writes ledger.json — a pre-flip JSON file/snapshot is
     break-glass only."""
     from fanops.ledger_sqlite import SqliteLedgerStore
+
     store = SqliteLedgerStore(cfg)
     if not store.db_path.exists() and cfg.legacy_ledger_json_path.exists():
         from fanops.ledger_bridge import import_json_to_sqlite
+
         try:
             import_json_to_sqlite(cfg)
         except ControlFileError:
@@ -419,7 +474,6 @@ def _resolve_store(cfg: Config) -> LedgerStore:
         except Exception as e:
             raise ControlFileError(f"{cfg.ledger_path.name} invalid: {_reason(e)}") from e
     return store
-
 
 
 class Ledger:
@@ -430,27 +484,27 @@ class Ledger:
         self.moments: dict[str, Moment] = {}
         self.clips: dict[str, Clip] = {}
         self.posts: dict[str, Post] = {}
-        self.tag_log: dict[str, str] = {}     # "account|clip_id" -> ISO time of an artist tag (H3:
-                                              # keyed per-tag, not per-account, so a re-tag can't
-                                              # overwrite a time the cross-account de-cluster window
-                                              # still needs)
-        self.variant_streaks: dict[str, dict] = {}   # "account|platform" -> {hook, fingerprint, streak}
-                                              # (variant-amplify v3: sustained-win streak per surface;
-                                              # deterministic, idempotent on unchanged evidence; inert
-                                              # when FANOPS_VARIANT_AMPLIFY off)
-        self.stitch_plans: dict[str, StitchPlan] = {}   # M3: structural-hook plans (suggested->approved->
-                                              # in_use / dismissed / error); additive top-level map, the
-                                              # operator-approval spine. Empty until a format (M4+) emits one.
-        self.batches: dict[str, Batch] = {}   # Account-First Studio: named, account-targeted ingest groups
-                                              # (5th id->unit map; additive). Empty until a named ingest mints one.
+        self.tag_log: dict[str, str] = {}  # "account|clip_id" -> ISO time of an artist tag (H3:
+        # keyed per-tag, not per-account, so a re-tag can't
+        # overwrite a time the cross-account de-cluster window
+        # still needs)
+        self.variant_streaks: dict[str, dict] = {}  # "account|platform" -> {hook, fingerprint, streak}
+        # (variant-amplify v3: sustained-win streak per surface;
+        # deterministic, idempotent on unchanged evidence; inert
+        # when FANOPS_VARIANT_AMPLIFY off)
+        self.stitch_plans: dict[str, StitchPlan] = {}  # M3: structural-hook plans (suggested->approved->
+        # in_use / dismissed / error); additive top-level map, the
+        # operator-approval spine. Empty until a format (M4+) emits one.
+        self.batches: dict[str, Batch] = {}  # Account-First Studio: named, account-targeted ingest groups
+        # (5th id->unit map; additive). Empty until a named ingest mints one.
         self.renders: dict[str, Render] = {}  # per-account Render foundation: the per-account shippable artifacts
-                                              # (6th id->unit map; additive). Empty until crosspost mints one.
-                                              # Content-addressed by (clip_id, hook_text).
-        self.imported_media: dict[str, ImportedMedia] = {}   # ledger-rebuild: live IG posts PROBED from the platform
-                                              # with NO clip lineage (9th id->unit map; additive). Keyed by the Graph
-                                              # media_id (the natural key). Empty until the projection imports one (M2);
-                                              # old ledgers load with {} (pre-v10) — the OFF/baseline shape is byte-identical.
-        self._deferred_unlinks: list[str] = []             # M22: cascade clip paths unlinked only after commit
+        # (6th id->unit map; additive). Empty until crosspost mints one.
+        # Content-addressed by (clip_id, hook_text).
+        self.imported_media: dict[str, ImportedMedia] = {}  # ledger-rebuild: live IG posts PROBED from the platform
+        # with NO clip lineage (9th id->unit map; additive). Keyed by the Graph
+        # media_id (the natural key). Empty until the projection imports one (M2);
+        # old ledgers load with {} (pre-v10) — the OFF/baseline shape is byte-identical.
+        self._deferred_unlinks: list[str] = []  # M22: cascade clip paths unlinked only after commit
 
     @classmethod
     def load(cls, cfg: Config, *, store: LedgerStore | None = None) -> "Ledger":
@@ -464,7 +518,7 @@ class Ledger:
             raise ControlFileError(f"{cfg.ledger_path.name} invalid: {_reason(e)}") from e
         if raw is not None:
             try:
-                on_disk = raw.get("schema_version", 0)     # absent key => pre-versioning ledger (v0)
+                on_disk = raw.get("schema_version", 0)  # absent key => pre-versioning ledger (v0)
                 if on_disk > SCHEMA_VERSION:
                     # A ledger written by a NEWER fanops. Loading then saving would silently DROP its
                     # future fields (pydantic extra="ignore"), corrupting a forward-version state store
@@ -490,7 +544,7 @@ class Ledger:
                 led.renders = {k: Render(**v) for k, v in raw.get("renders", {}).items()}
                 led.imported_media = {k: ImportedMedia(**v) for k, v in raw.get("imported_media", {}).items()}
             except ControlFileError:
-                raise                                  # _NewerSchema / _migrate gap: pass through, unreworded
+                raise  # _NewerSchema / _migrate gap: pass through, unreworded
             except Exception as e:
                 # Malformed JSON or schema-violating field (hand-edit typo). Surface a clear
                 # one-line reason instead of a raw JSONDecodeError/ValidationError traceback.
@@ -521,7 +575,7 @@ class Ledger:
 
     def _to_doc(self) -> dict:
         return {
-            "schema_version": SCHEMA_VERSION,          # stamp the on-disk shape (Phase 4a)
+            "schema_version": SCHEMA_VERSION,  # stamp the on-disk shape (Phase 4a)
             "sources": {k: v.model_dump() for k, v in self.sources.items()},
             "moments": {k: v.model_dump() for k, v in self.moments.items()},
             "clips": {k: v.model_dump() for k, v in self.clips.items()},
@@ -558,10 +612,12 @@ class Ledger:
     def _drain_deferred_unlinks(self) -> None:
         for path in self._deferred_unlinks:
             if path and os.path.exists(path):
-                try: os.remove(path)
+                try:
+                    os.remove(path)
                 except OSError as exc:
-                    get_logger(self.cfg)("ledger", "-", "cascade_unlink_failed", level="warning",
-                                         path=path, err=str(exc)[:160])
+                    get_logger(self.cfg)(
+                        "ledger", "-", "cascade_unlink_failed", level="warning", path=path, err=str(exc)[:160]
+                    )
         self._deferred_unlinks.clear()
 
     # ---- ledger-rebuild M4 (MOL-32): pre-wipe snapshot + rollback ---------------------------------
@@ -575,8 +631,8 @@ class Ledger:
         now = now or datetime.now(timezone.utc)
         store = _resolve_store(cfg)
         if store.read_raw() is None:
-            cls.load(cfg, store=store).save()                       # materialize an empty (but valid) ledger to snapshot
-        dest = _snapshot_dest(cfg, now)                # MOL-75: structurally-unique dest (timestamp + token)
+            cls.load(cfg, store=store).save()  # materialize an empty (but valid) ledger to snapshot
+        dest = _snapshot_dest(cfg, now)  # MOL-75: structurally-unique dest (timestamp + token)
         with store.lock():
             store.snapshot(dest)
         _snapshot_copy_control_files(cfg, dest)
@@ -593,25 +649,46 @@ class Ledger:
         in-place write cannot recover. Also restores accounts.json / personas.json sidecars when present."""
         store = _resolve_store(cfg)
         src = Path(snapshot_path)
-        doc = store.read_raw_from(src)                          # the snapshot's rows (None if missing / not a ledger db)
-        live_readable = store.read_raw_from(store.db_path) is not None   # probe (None-not-raise): corrupt/absent live db -> file replace
+        doc = store.read_raw_from(src)  # the snapshot's rows (None if missing / not a ledger db)
+        live_readable = (
+            store.read_raw_from(store.db_path) is not None
+        )  # probe (None-not-raise): corrupt/absent live db -> file replace
         if doc is not None and live_readable:
-            with store.lock(timeout=timeout):                  # serialize with Ledger.transaction (RC-5)
+            with store.lock(timeout=timeout):  # serialize with Ledger.transaction (RC-5)
                 store.write_raw(doc)
         else:
-            with _file_lock(cfg.lock_path, timeout=timeout):   # INV-07: fcntl domain shared — writers nest _file_lock inside store.lock()
+            with _file_lock(
+                cfg.lock_path, timeout=timeout
+            ):  # INV-07: fcntl domain shared — writers nest _file_lock inside store.lock()
                 store.restore(src)
         _snapshot_restore_control_files(cfg, src)
 
     # ---- idempotent adds (by id) ----
-    def add_source(self, s: Source) -> None: self.sources.setdefault(s.id, s)
-    def add_moment(self, m: Moment) -> None: self.moments.setdefault(m.id, m)
-    def add_clip(self, c: Clip) -> None: self.clips.setdefault(c.id, c)
-    def add_post(self, p: Post) -> None: self.posts.setdefault(p.id, p)
-    def add_render(self, r: Render) -> None: self.renders.setdefault(r.id, r)   # first-write-wins (content-addressed dedup)
-    def get_render(self, rid: str): return self.renders.get(rid)
-    def add_imported_media(self, im: ImportedMedia) -> None: self.imported_media[im.media_id] = im   # ledger-rebuild: UPSERT by media_id — a live re-pull carries fresher metrics that WIN (latest snapshot; NOT render's first-write dedup)
-    def get_imported_media(self, media_id: str): return self.imported_media.get(media_id)
+    def add_source(self, s: Source) -> None:
+        self.sources.setdefault(s.id, s)
+
+    def add_moment(self, m: Moment) -> None:
+        self.moments.setdefault(m.id, m)
+
+    def add_clip(self, c: Clip) -> None:
+        self.clips.setdefault(c.id, c)
+
+    def add_post(self, p: Post) -> None:
+        self.posts.setdefault(p.id, p)
+
+    def add_render(self, r: Render) -> None:
+        self.renders.setdefault(r.id, r)  # first-write-wins (content-addressed dedup)
+
+    def get_render(self, rid: str):
+        return self.renders.get(rid)
+
+    def add_imported_media(self, im: ImportedMedia) -> None:
+        self.imported_media[im.media_id] = (
+            im  # ledger-rebuild: UPSERT by media_id — a live re-pull carries fresher metrics that WIN (latest snapshot; NOT render's first-write dedup)
+        )
+
+    def get_imported_media(self, media_id: str):
+        return self.imported_media.get(media_id)
 
     # ---- typed state setters (FIX F65 — no cross-unit scan) ----
     # ECC fix #10: immutable update (model_copy + dict reassignment) instead of in-place `.state =`.
@@ -623,42 +700,58 @@ class Ledger:
     # MOL-812: daemon_transient_retry= is the int counter that used to live in an error_reason prefix.
     def set_source_state(self, uid: str, st: SourceState, *, error_reason=_UNSET) -> None:
         upd: dict = {"state": st}
-        if error_reason is not _UNSET: upd["error_reason"] = error_reason
+        if error_reason is not _UNSET:
+            upd["error_reason"] = error_reason
         self.sources[uid] = self.sources[uid].model_copy(update=upd)
+
     def set_moment_state(self, uid: str, st: MomentState, *, error_reason=_UNSET) -> None:
         upd: dict = {"state": st}
-        if error_reason is not _UNSET: upd["error_reason"] = error_reason
+        if error_reason is not _UNSET:
+            upd["error_reason"] = error_reason
         self.moments[uid] = self.moments[uid].model_copy(update=upd)
+
     def set_clip_state(self, uid: str, st: ClipState, *, error_reason=_UNSET) -> None:
         upd: dict = {"state": st}
-        if error_reason is not _UNSET: upd["error_reason"] = error_reason
+        if error_reason is not _UNSET:
+            upd["error_reason"] = error_reason
         self.clips[uid] = self.clips[uid].model_copy(update=upd)
-    def set_post_state(self, uid: str, st: PostState, *, error_reason=_UNSET, error_kind=_UNSET,
-                       daemon_transient_retry=_UNSET) -> None:
+
+    def set_post_state(
+        self, uid: str, st: PostState, *, error_reason=_UNSET, error_kind=_UNSET, daemon_transient_retry=_UNSET
+    ) -> None:
         upd: dict = {"state": st}
         if st in (PostState.published, PostState.analyzed):
-            upd["error_reason"] = None                  # terminal success: failure latches must not survive (MOL-781)
+            upd["error_reason"] = None  # terminal success: failure latches must not survive (MOL-781)
             upd["error_kind"] = None
         else:
-            if error_reason is not _UNSET: upd["error_reason"] = error_reason
-            if error_kind is not _UNSET: upd["error_kind"] = error_kind
-        if daemon_transient_retry is not _UNSET: upd["daemon_transient_retry"] = daemon_transient_retry
+            if error_reason is not _UNSET:
+                upd["error_reason"] = error_reason
+            if error_kind is not _UNSET:
+                upd["error_kind"] = error_kind
+        if daemon_transient_retry is not _UNSET:
+            upd["daemon_transient_retry"] = daemon_transient_retry
         self.posts[uid] = self.posts[uid].model_copy(update=upd)
+
     def set_batch_state(self, uid: str, st: BatchState, *, error_reason=_UNSET) -> None:
         upd: dict = {"state": st}
-        if error_reason is not _UNSET: upd["error_reason"] = error_reason
+        if error_reason is not _UNSET:
+            upd["error_reason"] = error_reason
         self.batches[uid] = self.batches[uid].model_copy(update=upd)
+
     def set_stitch_state(self, uid: str, st: StitchState, *, error_reason=_UNSET) -> None:
         upd: dict = {"state": st}
-        if error_reason is not _UNSET: upd["error_reason"] = error_reason
+        if error_reason is not _UNSET:
+            upd["error_reason"] = error_reason
         self.stitch_plans[uid] = self.stitch_plans[uid].model_copy(update=upd)
 
     # ---- post-approval gate (caller holds the transaction; in-lock guard => contended/wrong-state is a clean no-op) ----
     def approve_post(self, uid: str, *, now_iso: str, suggested_iso: str | None = None) -> None:
         from datetime import timezone
         from fanops.timeutil import parse_iso
+
         p = self.posts.get(uid)
-        if p is None or p.state is not PostState.awaiting_approval: return   # only an unapproved post promotes
+        if p is None or p.state is not PostState.awaiting_approval:
+            return  # only an unapproved post promotes
         # bump a stale (<=now / missing / unparseable) stagger-time to now so approval never machine-guns a backlog
         # onto a live backend; a still-future schedule is the operator's intent and is preserved. now_iso is INJECTED
         # (no clock in the ledger) so the transition is deterministic in tests. A tz-naive on-disk time (hand-edit)
@@ -667,44 +760,63 @@ class Ledger:
         if p.scheduled_time:
             try:
                 sched = parse_iso(p.scheduled_time)
-                if sched.tzinfo is None: sched = sched.replace(tzinfo=timezone.utc)
+                if sched.tzinfo is None:
+                    sched = sched.replace(tzinfo=timezone.utc)
                 keep = sched > parse_iso(now_iso)
-            except (ValueError, TypeError): keep = False                    # truly malformed -> treat as stale, bump to now
-        self.posts[uid] = p.model_copy(update={"state": PostState.queued, "scheduled_time": p.scheduled_time if keep else _fallback_iso(suggested_iso, now_iso)})
+            except (ValueError, TypeError):
+                keep = False  # truly malformed -> treat as stale, bump to now
+        self.posts[uid] = p.model_copy(
+            update={
+                "state": PostState.queued,
+                "scheduled_time": p.scheduled_time if keep else _fallback_iso(suggested_iso, now_iso),
+            }
+        )
+
     def reject_post(self, uid: str) -> None:
         p = self.posts.get(uid)
-        if p is not None and p.state is PostState.awaiting_approval:        # only discard an unapproved post
+        if p is not None and p.state is PostState.awaiting_approval:  # only discard an unapproved post
             self.posts[uid] = p.model_copy(update={"state": PostState.rejected})
+
     def unapprove_post(self, uid: str) -> None:
         p = self.posts.get(uid)
-        if p is not None and p.state is PostState.queued:                   # send an approved-but-unsent post back to review
+        if p is not None and p.state is PostState.queued:  # send an approved-but-unsent post back to review
             self.posts[uid] = p.model_copy(update={"state": PostState.awaiting_approval})
+
     def unapprove_queued_for_account(self, handle: str) -> int:
         n = 0
         for p in self.posts.values():
             if p.state is PostState.queued and p.account == handle:
-                self.unapprove_post(p.id); n += 1
+                self.unapprove_post(p.id)
+                n += 1
         return n
 
     # ---- queries ----
     def already_seen(self, *, sha256: str | None = None) -> bool:
         return any(s.sha256 == sha256 for s in self.sources.values()) if sha256 else False
+
     def sources_in_state(self, st: SourceState) -> list[Source]:
         return [s for s in self.sources.values() if s.state is st]
+
     def clips_in_state(self, st: ClipState) -> list[Clip]:
         return [c for c in self.clips.values() if c.state is st]
+
     def posts_in_state(self, st: PostState) -> list[Post]:
         return [p for p in self.posts.values() if p.state is st]
+
     def moments_of(self, source_id: str) -> list[Moment]:
         return [m for m in self.moments.values() if m.parent_id == source_id]
+
     def clips_of(self, moment_id: str) -> list[Clip]:
         return [c for c in self.clips.values() if c.parent_id == moment_id]
+
     def posts_of(self, clip_id: str) -> list[Post]:
         return [p for p in self.posts.values() if p.parent_id == clip_id]
+
     # M4 'account index': account-keyed accessors — the per-account direct-lookup API (a scan today; the ledger
     # is small enough that an indexed cache would be speculative, so these stay simple scans with a clean name).
     def posts_of_account(self, handle: str) -> list[Post]:
         return [p for p in self.posts.values() if p.account == handle]
+
     # NB: a per-account `renders_of_account` was removed (audit) — it had ZERO production callers and
     # under-reported a render shared via cross-account REUSE (a reused render keeps its origin `account`,
     # so a naive `r.account == handle` scan misses it). Re-add a CORRECT (surface-keyed) version if a
@@ -715,14 +827,16 @@ class Ledger:
         `state is awaiting_approval` tally answers a DIFFERENT question (a state census, not a worklist) and
         counts posts stranded under a retired moment. Pure, lock-free."""
         return [p for p in self.posts.values() if p.state is PostState.awaiting_approval and self.can_promote(p)]
+
     def attention_counts(self) -> dict[str, int]:
         """The operator worklist sized two ways over that ONE predicate: `posts` = actionable posts, `moments`
         = distinct non-held parent CLIPS. A clip fans out to many per-account surface posts, so counting posts
         overstates the worklist (the 'Home 57 vs Review 17' bug) — the worklist is clips. `held`/`prepared` are
         review-CARD buckets, not ledger facts: `views_review.review_counts(cards)` owns those. Pure, lock-free."""
         posts = self.review_posts()
-        clips = {p.parent_id: self.clips[p.parent_id] for p in posts}   # can_promote fails CLOSED, so each parent exists
+        clips = {p.parent_id: self.clips[p.parent_id] for p in posts}  # can_promote fails CLOSED, so each parent exists
         return {"posts": len(posts), "moments": sum(1 for c in clips.values() if not c.held)}
+
     def state_histogram(self, *, account: str | None = None) -> dict[PostState, int]:
         """Raw per-`PostState` census over `self.posts` — zeros filled for every enum member. Optional `account`
         filters to that handle. A state census, not a worklist (`review_posts` / `attention_counts` answer that).
@@ -736,12 +850,13 @@ class Ledger:
 
     # ---- reconcile (FIX F08/F32): upsert keep-set, cascade-delete the rest for this source ----
     def reconcile_moments(self, source_id: str, keep: dict[str, Moment]) -> None:
-        from fanops.router import CLEAN_AWAITING       # local import: router has no ledger dep (avoid a cycle)
+        from fanops.router import CLEAN_AWAITING  # local import: router has no ledger dep (avoid a cycle)
+
         existing = {m.id for m in self.moments_of(source_id)}
         for mid in existing - set(keep):
-            mom = self.moments.get(mid)                # M2: a clean clip reserved for a not-yet-built strategy
+            mom = self.moments.get(mid)  # M2: a clean clip reserved for a not-yet-built strategy
             if mom is not None and (mom.hook_strategy or "").startswith(CLEAN_AWAITING):
-                continue                               # is GC-preserved (its future strategy must still find it)
+                continue  # is GC-preserved (its future strategy must still find it)
             self._delete_moment_cascade(mid)
         for mid, m in keep.items():
             prior = self.moments.get(mid)
@@ -793,8 +908,11 @@ class Ledger:
         acquired a hosted asset — BETWEEN planning and apply means those bytes are already spoken for, and
         replacing them would change what a scheduled or published post points at. Any one such post vetoes
         the clip, which is then SKIPPED (never migrated), not silently reframed."""
-        return any(self.post_is_remote_or_publishable(p)
-                   for p in self.posts.values() if getattr(p, "parent_id", None) == clip_id)
+        return any(
+            self.post_is_remote_or_publishable(p)
+            for p in self.posts.values()
+            if getattr(p, "parent_id", None) == clip_id
+        )
 
     def _delete_moment_cascade(self, moment_id: str) -> None:
         survived = False
@@ -802,11 +920,11 @@ class Ledger:
             clip_live = c.state in self._LIVE_CLIP_STATES
             for p in self.posts_of(c.id):
                 if clip_live or p.state in self._PROTECTED_POST_STATES:
-                    survived = True                      # preserve live + operator/stitch-worklist posts
+                    survived = True  # preserve live + operator/stitch-worklist posts
                 else:
                     self.posts.pop(p.id, None)
             if clip_live:
-                survived = True                          # preserve the live clip + its file
+                survived = True  # preserve the live clip + its file
             else:
                 # only drop the clip if no live / worklist post hangs off it (else the post is orphaned)
                 if not any(p.state in self._PROTECTED_POST_STATES for p in self.posts_of(c.id)):
@@ -821,7 +939,9 @@ class Ledger:
         if survived:
             # keep the moment but suppress it from future rendering/crossposting
             if moment_id in self.moments:
-                self.moments[moment_id] = self.moments[moment_id].model_copy(update={"state": MomentState.retired})  # ECC fix #10
+                self.moments[moment_id] = self.moments[moment_id].model_copy(
+                    update={"state": MomentState.retired}
+                )  # ECC fix #10
             # NOTHING is carried DOWN: every descendant's disposition is DERIVED from this flip at read time
             # by `Ledger.is_suppressed`, so a preserved post keeps the state that is its reason for existing.
         else:
@@ -830,12 +950,14 @@ class Ledger:
     def preview_retire_cascade(self, source_id: str) -> dict:
         """Read-only tally of what retire_source will destroy vs suppress — powers an honest Studio confirm."""
         from fanops.router import CLEAN_AWAITING
+
         delete_moments = delete_clips = retire_moments = 0
         for mid in {m.id for m in self.moments_of(source_id)}:
             mom = self.moments.get(mid)
             if mom is not None and (mom.hook_strategy or "").startswith(CLEAN_AWAITING):
                 continue
-            survived = False; clips_deleted = 0
+            survived = False
+            clips_deleted = 0
             for c in self.clips_of(mid):
                 clip_live = c.state in self._LIVE_CLIP_STATES
                 for p in self.posts_of(c.id):
@@ -850,16 +972,19 @@ class Ledger:
             if survived:
                 retire_moments += 1
             else:
-                delete_moments += 1; delete_clips += clips_deleted
+                delete_moments += 1
+                delete_clips += clips_deleted
         return {"delete_moments": delete_moments, "delete_clips": delete_clips, "retire_moments": retire_moments}
 
     # ---- retire (FIX F55 — now observable) ----
     def retire_clip(self, clip_id: str) -> None:
         if clip_id in self.clips:
             self.clips[clip_id] = self.clips[clip_id].model_copy(update={"state": ClipState.retired})  # ECC fix #10
+
     def is_retired_clip(self, clip_id: str) -> bool:
         c = self.clips.get(clip_id)
         return bool(c and c.state is ClipState.retired)
+
     def is_retired_moment(self, moment_id: str) -> bool:
         m = self.moments.get(moment_id)
         return bool(m and m.state is MomentState.retired)
@@ -886,7 +1011,10 @@ class Ledger:
         """
         self.reconcile_moments(source_id, {})
         if source_id in self.sources:
-            self.sources[source_id] = self.sources[source_id].model_copy(update={"state": SourceState.retired})  # ECC fix #10
+            self.sources[source_id] = self.sources[source_id].model_copy(
+                update={"state": SourceState.retired}
+            )  # ECC fix #10
+
     def is_retired_source(self, source_id: str) -> bool:
         s = self.sources.get(source_id)
         return bool(s and s.state is SourceState.retired)
@@ -899,13 +1027,16 @@ class Ledger:
         `retired` suppresses; `rejected`/`failed` are workflow states this predicate does not read. The walk
         STOPS at the moment: source retirement already cascades to moments via retire_source. Derived on every
         read, NEVER stored — no caller writes a label from this answer."""
-        if isinstance(entity, Moment): return entity.state is MomentState.retired
+        if isinstance(entity, Moment):
+            return entity.state is MomentState.retired
         if isinstance(entity, Clip):
-            if entity.state is ClipState.retired: return True
+            if entity.state is ClipState.retired:
+                return True
             m = self.moments.get(entity.parent_id)
             return True if m is None else self.is_suppressed(m)
         if isinstance(entity, Post):
-            if entity.state is PostState.retired: return True
+            if entity.state is PostState.retired:
+                return True
             c = self.clips.get(entity.parent_id)
             return True if c is None else self.is_suppressed(c)
         raise TypeError(f"is_suppressed: unsupported entity {type(entity).__name__}")
@@ -928,33 +1059,44 @@ class Ledger:
         # WIPE-SAFETY INVARIANT (content-lifecycle Phase 1): ADDS orphans only — NEVER retires a missing-file
         # source (retire_source is the explicit operator path). A future "warn on missing file" must LOG, never
         # retire. Locked by test_rebuild_idempotent_and_keeps_missing_file_sources.
-        from fanops.media_probe import MEDIA_EXT            # local import: breaks ledger↔ingest cycle
-        from fanops.timeutil import iso_z              # local: keep the timeutil dep cycle-safe
+        from fanops.media_probe import MEDIA_EXT  # local import: breaks ledger↔ingest cycle
+        from fanops.timeutil import iso_z  # local: keep the timeutil dep cycle-safe
+
         if not cfg.sources.exists():
             return
         for f in sorted(cfg.sources.iterdir()):
             if not f.is_file() or f.suffix.lower() not in MEDIA_EXT or not _SID_RE.match(f.stem):
-                continue                               # junk / non-source-named file -> ignore
-            if f.stem not in self.sources:             # orphan on disk -> surface as discovered (inert)
-                self.sources[f.stem] = Source(id=f.stem, state=SourceState.discovered, source_path=str(f),
-                                              created_at=iso_z(datetime.fromtimestamp(f.stat().st_mtime, tz=timezone.utc)))
+                continue  # junk / non-source-named file -> ignore
+            if f.stem not in self.sources:  # orphan on disk -> surface as discovered (inert)
+                self.sources[f.stem] = Source(
+                    id=f.stem,
+                    state=SourceState.discovered,
+                    source_path=str(f),
+                    created_at=iso_z(datetime.fromtimestamp(f.stat().st_mtime, tz=timezone.utc)),
+                )
 
     # ---- M3 (structural-hooks): stitch_plan ops (operator-approval spine; caller holds the transaction) ----
     def add_stitch_plan(self, plan: StitchPlan) -> None:
-        self.stitch_plans.setdefault(plan.id, plan)    # idempotent by content-addressed id (dedup re-emit)
+        self.stitch_plans.setdefault(plan.id, plan)  # idempotent by content-addressed id (dedup re-emit)
+
     def approve_stitch_plan(self, plan_id: str) -> None:
-        p = self.stitch_plans.get(plan_id)             # in-lock re-check: ONLY a suggested plan approves, so a
-        if p is not None and p.state is StitchState.suggested:   # second/contended approval is a clean no-op
-            self.stitch_plans[plan_id] = p.model_copy(update={"state": StitchState.approved})  # ECC fix #10 (never a second render in M4)
+        p = self.stitch_plans.get(plan_id)  # in-lock re-check: ONLY a suggested plan approves, so a
+        if p is not None and p.state is StitchState.suggested:  # second/contended approval is a clean no-op
+            self.stitch_plans[plan_id] = p.model_copy(
+                update={"state": StitchState.approved}
+            )  # ECC fix #10 (never a second render in M4)
+
     def dismiss_stitch_plan(self, plan_id: str) -> None:
-        p = self.stitch_plans.get(plan_id)             # suggested|approved -> dismissed (terminal); an in_use
-        if p is not None and p.state in (StitchState.suggested, StitchState.approved):   # plan is forward-only
+        p = self.stitch_plans.get(plan_id)  # suggested|approved -> dismissed (terminal); an in_use
+        if p is not None and p.state in (StitchState.suggested, StitchState.approved):  # plan is forward-only
             self.stitch_plans[plan_id] = p.model_copy(update={"state": StitchState.dismissed})  # ECC fix #10
 
     # ---- Account-First Studio: batch ops (named, account-targeted ingest groups; caller holds the transaction) ----
     def add_batch(self, b: Batch) -> None:
-        self.batches.setdefault(b.id, b)               # idempotent by content-addressed id (re-submit dedup)
+        self.batches.setdefault(b.id, b)  # idempotent by content-addressed id (re-submit dedup)
+
     def get_batch(self, bid: str) -> Batch | None:
         return self.batches.get(bid)
+
     def batches_for_account(self, handle: str) -> list[Batch]:
         return [b for b in self.batches.values() if not b.target_accounts or handle in b.target_accounts]

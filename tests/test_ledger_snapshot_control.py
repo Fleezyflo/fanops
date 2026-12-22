@@ -1,4 +1,5 @@
 """MOL-469: snapshot bundle includes accounts.json + personas.json when present."""
+
 from __future__ import annotations
 
 from fanops.config import Config

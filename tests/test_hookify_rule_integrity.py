@@ -22,6 +22,7 @@ untracked since ef845cac), so they do NOT exist on a CI runner. The checks are c
 files being present: they are real assertions on an operator machine and deselect where there is
 nothing to assert on. `-rs` shows the skip reason rather than a false green.
 """
+
 import re
 import sys
 from pathlib import Path
@@ -57,19 +58,47 @@ BENIGN_PAYLOADS = [
     ("bash-git-status", "Bash", {"command": "git status"}),
     ("bash-ruff", "Bash", {"command": "ruff check ."}),
     ("write-src-py", "Write", {"file_path": f"{REPO}/src/fanops/example.py", "content": _BENIGN_PY}),
-    ("edit-src-py", "Edit", {"file_path": f"{REPO}/src/fanops/example.py",
-                             "old_string": "a + b", "new_string": "a - b"}),
-    ("write-test-py", "Write", {"file_path": f"{REPO}/tests/test_example.py",
-                                "content": "def test_add():\n    assert add(2, 3) == 5\n"}),
-    ("write-plan", "Write", {"file_path": f"{REPO}/.claude/plans/m10.plan.md",
-                             "content": "## M10\nThe ledger becomes append-only; a wipe is unrepresentable.\n"}),
-    ("write-doc", "Write", {"file_path": f"{REPO}/docs/ENFORCEMENT.md",
-                            "content": "# Enforcement index\n- tests/test_swallow_ratchet.py\n"}),
+    (
+        "edit-src-py",
+        "Edit",
+        {"file_path": f"{REPO}/src/fanops/example.py", "old_string": "a + b", "new_string": "a - b"},
+    ),
+    (
+        "write-test-py",
+        "Write",
+        {"file_path": f"{REPO}/tests/test_example.py", "content": "def test_add():\n    assert add(2, 3) == 5\n"},
+    ),
+    (
+        "write-plan",
+        "Write",
+        {
+            "file_path": f"{REPO}/.claude/plans/m10.plan.md",
+            "content": "## M10\nThe ledger becomes append-only; a wipe is unrepresentable.\n",
+        },
+    ),
+    (
+        "write-doc",
+        "Write",
+        {
+            "file_path": f"{REPO}/docs/ENFORCEMENT.md",
+            "content": "# Enforcement index\n- tests/test_swallow_ratchet.py\n",
+        },
+    ),
     ("write-json", "Write", {"file_path": f"{REPO}/docs/example.json", "content": '{"a": 1}'}),
-    ("edit-rule-enable", "Edit", {"file_path": f"{REPO}/.claude/hookify.block-reformat.local.md",
-                                  "old_string": "enabled: true", "new_string": "enabled: true"}),
-    ("multiedit-src-py", "MultiEdit", {"file_path": f"{REPO}/src/fanops/example.py",
-                                       "edits": [{"old_string": "a + b", "new_string": "a * b"}]}),
+    (
+        "edit-rule-enable",
+        "Edit",
+        {
+            "file_path": f"{REPO}/.claude/hookify.block-reformat.local.md",
+            "old_string": "enabled: true",
+            "new_string": "enabled: true",
+        },
+    ),
+    (
+        "multiedit-src-py",
+        "MultiEdit",
+        {"file_path": f"{REPO}/src/fanops/example.py", "edits": [{"old_string": "a + b", "new_string": "a * b"}]},
+    ),
 ]
 
 
@@ -79,6 +108,7 @@ def _vendor():
         sys.path.insert(0, str(VENDOR))
     import config_loader
     import rule_engine
+
     return config_loader, rule_engine
 
 
@@ -89,7 +119,7 @@ def _rule_for(path):
 
 
 def _expected_name(path):
-    return path.name[len("hookify."):-len(".local.md")]
+    return path.name[len("hookify.") : -len(".local.md")]
 
 
 def _rule_defects(path, rule):
@@ -107,9 +137,11 @@ def _rule_defects(path, rule):
     _, _, after_open = raw.partition("---")
     frontmatter, _, body = after_open.partition("---")
     if not (frontmatter.endswith("\n") and (body == "" or body.startswith("\n"))):
-        defects.append(f"{path.name}: frontmatter is cut by a stray `---` mid-line, not by the closing "
-                       f"delimiter (loader sees it ending at ...{frontmatter[-40:]!r}). "
-                       "Use an em-dash, not three hyphens.")
+        defects.append(
+            f"{path.name}: frontmatter is cut by a stray `---` mid-line, not by the closing "
+            f"delimiter (loader sees it ending at ...{frontmatter[-40:]!r}). "
+            "Use an em-dash, not three hyphens."
+        )
 
     if rule is None:
         return defects + [f"{path.name}: produced NO rule (frontmatter unparseable)"]
@@ -117,13 +149,16 @@ def _rule_defects(path, rule):
     declared_conditions = len(_DECLARED_CONDITION.findall(raw))
     declared_patterns = len(_DECLARED_PATTERN.findall(raw))
     if len(rule.conditions) != declared_conditions:
-        defects.append(f"{path.name}: file declares {declared_conditions} conditions but the loader "
-                       f"produced {len(rule.conditions)} — a dropped condition makes the rule "
-                       "MORE permissive to write and far broader to match")
+        defects.append(
+            f"{path.name}: file declares {declared_conditions} conditions but the loader "
+            f"produced {len(rule.conditions)} — a dropped condition makes the rule "
+            "MORE permissive to write and far broader to match"
+        )
     live_patterns = sum(1 for c in rule.conditions if c.pattern)
     if live_patterns != declared_patterns:
-        defects.append(f"{path.name}: file declares {declared_patterns} patterns but only "
-                       f"{live_patterns} survived parsing")
+        defects.append(
+            f"{path.name}: file declares {declared_patterns} patterns but only {live_patterns} survived parsing"
+        )
 
     if rule.name != _expected_name(path):
         defects.append(f"{path.name}: name={rule.name!r} != filename stem {_expected_name(path)!r}")
@@ -140,8 +175,10 @@ def _rule_defects(path, rule):
         if not cond.operator:
             defects.append(f"{where} lost `operator:`")
         if not cond.pattern:
-            defects.append(f"{where} (field={cond.field!r}) has an EMPTY pattern — "
-                           "re.compile('') matches everything, so this rule denies every tool call")
+            defects.append(
+                f"{where} (field={cond.field!r}) has an EMPTY pattern — "
+                "re.compile('') matches everything, so this rule denies every tool call"
+            )
             continue
         if cond.operator == "regex_match":
             try:
@@ -176,8 +213,13 @@ def test_no_rule_fires_on_a_routine_operation(monkeypatch, label, tool_name, too
     """
     config_loader, rule_engine = _vendor()
     monkeypatch.chdir(REPO)
-    data = {"session_id": "integrity", "hook_event_name": "PreToolUse", "cwd": str(REPO),
-            "tool_name": tool_name, "tool_input": tool_input}
+    data = {
+        "session_id": "integrity",
+        "hook_event_name": "PreToolUse",
+        "cwd": str(REPO),
+        "tool_name": tool_name,
+        "tool_input": tool_input,
+    }
     engine = rule_engine.RuleEngine()
     fired = [r.name for r in config_loader.load_rules(event=None) if engine._rule_matches(r, data)]
     assert not fired, f"{label} is a routine operation but fired: {fired}"

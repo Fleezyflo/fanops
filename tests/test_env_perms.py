@@ -12,9 +12,9 @@ from fanops import autopilot
 def test_set_env_var_floors_mode_to_owner_only(tmp_path):
     env = tmp_path / ".env"
     env.write_text("FANOPS_CLIP_PROFILE=talk\n")
-    os.chmod(env, 0o644)                                   # simulate a loose pre-existing .env
+    os.chmod(env, 0o644)  # simulate a loose pre-existing .env
     autopilot.set_env_var(env, "FANOPS_CLIP_PROFILE", "song")
-    assert os.stat(env).st_mode & 0o077 == 0                # no group/other access (0600)
+    assert os.stat(env).st_mode & 0o077 == 0  # no group/other access (0600)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX file mode bits")

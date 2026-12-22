@@ -33,10 +33,16 @@ from tests.fixtures.speech_segments import talk_seg
 
 
 class _Src:
-    id = "src_t"; source_path = "/none/x.mp4"; width = 1920; height = 1080
+    id = "src_t"
+    source_path = "/none/x.mp4"
+    width = 1920
+    height = 1080
     duration = 60.0
     transcript = [talk_seg("so tell me about your new record", start=0.0, end=8.0)]
-    language = "en"; meta = {}; sha256 = "d"; signal_peaks = []
+    language = "en"
+    meta = {}
+    sha256 = "d"
+    signal_peaks = []
 
 
 @pytest.fixture
@@ -50,18 +56,20 @@ def _seed(cfg, stats, *, start=0.0, end=10.0, track=None):
     key = f"{round(start, 2)}-{round(end, 2)}"
     root = cfg.agent_io / "framing"
     root.mkdir(parents=True, exist_ok=True)
-    (root / "src_t.detect.json").write_text(json.dumps(
-        {"v": framing._DETECT_V, "windows": {key: stats}}))
-    (root / "src_t.track.json").write_text(json.dumps(
-        {"v": framing._SIDECAR_V, "windows": {key: [] if track is None else track}}))
-    (root / "src_t.saliency.json").write_text(json.dumps(
-        {"v": framing._SIDECAR_V, "windows": {key: []}}))
+    (root / "src_t.detect.json").write_text(json.dumps({"v": framing._DETECT_V, "windows": {key: stats}}))
+    (root / "src_t.track.json").write_text(
+        json.dumps({"v": framing._SIDECAR_V, "windows": {key: [] if track is None else track}})
+    )
+    (root / "src_t.saliency.json").write_text(json.dumps({"v": framing._SIDECAR_V, "windows": {key: []}}))
 
 
 def _face(cx, *, cy=0.45, fh=0.276, fw=0.166, score=0.93):
     return [round(cx, 4), round(cy, 4), round(fh, 4), round(cy, 4), score, round(fw, 4)]
 
-def _stats(frames): return {"fps": 4.0, "frames": frames}
+
+def _stats(frames):
+    return {"fps": 4.0, "frames": frames}
+
 
 def _resolve(cfg, stats):
     _seed(cfg, stats)
@@ -71,16 +79,21 @@ def _resolve(cfg, stats):
 # Distributions from raw-detections.json. D1-B: dom_cx med 0.352, dom_fh med 0.276, median face-count 1;
 # D1-A: face-count 2, symmetric, co-present; D2: face-count 4 (presenter + a 3-tile column).
 _HOST_CX = 0.352
-_D1B = _stats([[_face(_HOST_CX)] for _ in range(38)] +
-              [[_face(_HOST_CX), _face(0.74, fh=0.20, fw=0.12, score=0.88)] for _ in range(22)])
+_D1B = _stats(
+    [[_face(_HOST_CX)] for _ in range(38)]
+    + [[_face(_HOST_CX), _face(0.74, fh=0.20, fw=0.12, score=0.88)] for _ in range(22)]
+)
 _D1A = _stats([[_face(0.25, fh=0.19, fw=0.13), _face(0.75, fh=0.19, fw=0.13)] for _ in range(44)])
-_D2_TILES = [_face(0.85, cy=0.2, fh=0.24, fw=0.14, score=0.9), _face(0.85, cy=0.5, fh=0.24, fw=0.14, score=0.9),
-             _face(0.85, cy=0.8, fh=0.24, fw=0.14, score=0.9)]
+_D2_TILES = [
+    _face(0.85, cy=0.2, fh=0.24, fw=0.14, score=0.9),
+    _face(0.85, cy=0.5, fh=0.24, fw=0.14, score=0.9),
+    _face(0.85, cy=0.8, fh=0.24, fw=0.14, score=0.9),
+]
 _D2 = _stats([[_face(0.30, cy=0.5, fh=0.42, fw=0.24, score=0.95)] + _D2_TILES for _ in range(57)])
 
 _SW, _SH = 1920, 1080
-_CENTRE_X0 = round((_SW - _SH * 1080 / 1920) / 2)      # 656 px — where the blind 9:16 centre crop starts
-_FACE_L = _HOST_CX * _SW - (0.166 * _SW) / 2           # the host's face-box left edge, in source px
+_CENTRE_X0 = round((_SW - _SH * 1080 / 1920) / 2)  # 656 px — where the blind 9:16 centre crop starts
+_FACE_L = _HOST_CX * _SW - (0.166 * _SW) / 2  # the host's face-box left edge, in source px
 _FACE_R = _HOST_CX * _SW + (0.166 * _SW) / 2
 
 
@@ -91,45 +104,58 @@ def _crop_box(vf):
 
 # ---- the invariant ---------------------------------------------------------------------------------
 
+
 def test_d1b_dominant_host_resolves_to_a_subject_lock(cfg):
     r = _resolve(cfg, _D1B)
     assert r.final_outcome is _FO.SUBJECT_LOCKED
     assert r.final_strategy is _FS.SUBJECT_LOCK
     assert r.content_type == framing.RENDER_SUBJECT_LOCK
 
+
 def test_d1b_focus_anchors_on_the_dominant_host_not_the_centre(cfg):
     r = _resolve(cfg, _D1B)
     assert r.focus is not None and len(r.focus) == 5
     assert all(isinstance(v, float) for v in r.focus)
-    assert abs(r.focus[0] - _HOST_CX) < 0.02          # ON the host, NOT 0.5
+    assert abs(r.focus[0] - _HOST_CX) < 0.02  # ON the host, NOT 0.5
     assert abs(r.focus[0] - 0.5) > 0.1
+
 
 def test_the_blind_centre_crop_cuts_the_hosts_face_this_is_the_defect():
     """FAILING-BEFORE: today's output for this window. The centre crop starts at x=656 while the host's face
     box starts at x=516 — 140px of his face is outside the frame. This is what S3 corrects."""
     before = reframe_vf.reframe_filter("9:16", _SW, _SH, focus=None, track=None, content_type=None)
-    assert before.startswith("crop=ih*1080/1920:ih,")        # the symbolic blind centre
-    assert _CENTRE_X0 > _FACE_L                              # the crop's left edge is INSIDE the face box
+    assert before.startswith("crop=ih*1080/1920:ih,")  # the symbolic blind centre
+    assert _CENTRE_X0 > _FACE_L  # the crop's left edge is INSIDE the face box
+
 
 def test_subject_lock_contains_the_full_face_box_with_the_host_materially_framed(cfg):
     """AC-B1: the dominant host's full face is inside the crop and not edge-pinned."""
     r = _resolve(cfg, _D1B)
-    cw, ch, x, y = _crop_box(reframe_vf.reframe_filter("9:16", _SW, _SH, focus=r.focus, track=None,
-                                                 content_type=r.content_type))
-    assert x <= _FACE_L and (x + cw) >= _FACE_R              # the whole face box is inside
-    assert abs((x + cw / 2) - _HOST_CX * _SW) < 0.12 * _SW   # and materially centred, not pinned to an edge
+    cw, ch, x, y = _crop_box(
+        reframe_vf.reframe_filter("9:16", _SW, _SH, focus=r.focus, track=None, content_type=r.content_type)
+    )
+    assert x <= _FACE_L and (x + cw) >= _FACE_R  # the whole face box is inside
+    assert abs((x + cw / 2) - _HOST_CX * _SW) < 0.12 * _SW  # and materially centred, not pinned to an edge
+
 
 def test_subject_lock_zoom_is_gentle_never_a_punch_in(cfg):
     """AC-B2 / spec F6 / ADR-0103 minimal zoom: the D1-B defect is POSITIONAL, so the crop MOVES onto the host
     rather than magnifying him. The uncapped _ZOOM_MAX path would reach 1.52x here (face at _FACE_FRAC_TALK);
     the lock is capped at _GENTLE_ZOOM_MAX, which is strictly wider."""
     r = _resolve(cfg, _D1B)
-    _, ch, _, _ = _crop_box(reframe_vf.reframe_filter("9:16", _SW, _SH, focus=r.focus, track=None,
-                                                content_type=r.content_type))
+    _, ch, _, _ = _crop_box(
+        reframe_vf.reframe_filter("9:16", _SW, _SH, focus=r.focus, track=None, content_type=r.content_type)
+    )
     assert _SH / ch <= reframe_vf._GENTLE_ZOOM_MAX + 0.01
-    ungated = reframe_vf._zoom_h(_SH, _SH, r.focus[2], reframe_vf._target_frac(None),
-                           zoom_max=reframe_vf._adaptive_zoom_max(r.focus[2], reframe_vf._ZOOM_MAX))
-    assert ch > ungated                                      # strictly WIDER than the emphasis zoom: shows more
+    ungated = reframe_vf._zoom_h(
+        _SH,
+        _SH,
+        r.focus[2],
+        reframe_vf._target_frac(None),
+        zoom_max=reframe_vf._adaptive_zoom_max(r.focus[2], reframe_vf._ZOOM_MAX),
+    )
+    assert ch > ungated  # strictly WIDER than the emphasis zoom: shows more
+
 
 def test_subject_lock_is_a_fixed_anchor_never_a_track(cfg):
     """Active-speaker FOLLOWING is Track B. One anchor for the window means an intermittent second face — the
@@ -137,11 +163,12 @@ def test_subject_lock_is_a_fixed_anchor_never_a_track(cfg):
     r = _resolve(cfg, _D1B)
     assert r.track is None
     vf = reframe_vf.reframe_filter("9:16", _SW, _SH, focus=r.focus, track=None, content_type=r.content_type)
-    assert "if(" not in vf and "lt(" not in vf     # _step_expr's hard-cut t-expression is absent -> a constant crop
-    cw, ch, x, y = _crop_box(vf)                   # ... and the box parses as four plain ints
+    assert "if(" not in vf and "lt(" not in vf  # _step_expr's hard-cut t-expression is absent -> a constant crop
+    cw, ch, x, y = _crop_box(vf)  # ... and the box parses as four plain ints
 
 
 # ---- the guard: the other two defect classes must NOT be captured ----------------------------------
+
 
 def test_d2_pip_grid_is_not_captured_by_the_subject_lock(cfg):
     """The enduring S3 invariant: D2 must never take D1-B's subject-lock. Framing its presenter presenter-only
@@ -149,20 +176,22 @@ def test_d2_pip_grid_is_not_captured_by_the_subject_lock(cfg):
     _LOCK_MAX_FACES gate was the only thing keeping it out; S4 then routed it to CENTERED_PIP_LAYOUT. Stated as
     the durable negative — never subject-locked, render untouched — so it holds under either owner."""
     r = _resolve(cfg, _D2)
-    assert r.final_outcome is not _FO.SUBJECT_LOCKED           # never S3's outcome...
-    assert r.final_strategy is not _FS.SUBJECT_LOCK            # ...and never S3's route
+    assert r.final_outcome is not _FO.SUBJECT_LOCKED  # never S3's outcome...
+    assert r.final_strategy is not _FS.SUBJECT_LOCK  # ...and never S3's route
     # NB: S5 composes the D2 presenter with the SAME RENDER_SUBJECT_LOCK hint — deliberately. That token is a
     # RENDER instruction ("mild re-anchor on one subject, gentle zoom"), not a route label; both slices want
     # exactly that composition. The route is carried by outcome/strategy, which is what this test pins.
+
 
 def test_d2_is_kept_out_of_the_subject_lock_by_the_face_count_gate():
     """Pins WHY the guard exists. When S3 shipped, the primitive classified D2 as FB_DOMINANT too, so a naive
     `kind == FB_DOMINANT` wiring would have captured all 36 D2 clips — the _LOCK_MAX_FACES gate was the only
     thing keeping them out. S4 then gave the PIP layout its own FB_PIP kind, so D2 is now excluded TWICE over.
     The face-count gate is asserted directly (not via the kind) so it keeps failing if it is ever removed."""
-    assert framing._face_count(_D2) > framing._LOCK_MAX_FACES      # the gate itself — the durable guard
+    assert framing._face_count(_D2) > framing._LOCK_MAX_FACES  # the gate itself — the durable guard
     assert framing._face_count(_D1B) <= framing._LOCK_MAX_FACES
-    assert framing.subject_aware_fallback(_D2).kind != framing.FB_DOMINANT   # S4: its own layout kind
+    assert framing.subject_aware_fallback(_D2).kind != framing.FB_DOMINANT  # S4: its own layout kind
+
 
 def test_d1a_wide_two_shot_still_stacks(cfg):
     """S2 regression: D1-A resolves BEFORE the FB_DOMINANT branch and is unaffected."""
@@ -172,6 +201,7 @@ def test_d1a_wide_two_shot_still_stacks(cfg):
 
 
 # ---- blast radius: every pre-existing path is byte-identical ---------------------------------------
+
 
 def test_ordinary_focus_path_keeps_the_full_zoom_max():
     """zoom_base defaults to _ZOOM_MAX, so a CT_SINGLE/CT_MUSIC focus render is unchanged by S3.
@@ -184,20 +214,23 @@ def test_ordinary_focus_path_keeps_the_full_zoom_max():
     assert reframe_vf.reframe_filter("9:16", _SW, _SH, focus=f, track=None, content_type=framing.CT_MULTI) == talk
     assert reframe_vf.reframe_filter("9:16", _SW, _SH, focus=f, track=None, content_type=framing.CT_MUSIC) == music
 
+
 def test_far_face_clamp_never_loosens_a_gentler_base():
     """_adaptive_zoom_max's far cap only ever TIGHTENS. Without the min() a far subject under the gentle base
     would zoom 1.25x — MORE than a near one at 1.15x."""
-    assert reframe_vf._adaptive_zoom_max(0.10, reframe_vf._ZOOM_MAX) == reframe_vf._ZOOM_MAX_FAR      # unchanged
-    assert reframe_vf._adaptive_zoom_max(0.30, reframe_vf._ZOOM_MAX) == reframe_vf._ZOOM_MAX          # unchanged
+    assert reframe_vf._adaptive_zoom_max(0.10, reframe_vf._ZOOM_MAX) == reframe_vf._ZOOM_MAX_FAR  # unchanged
+    assert reframe_vf._adaptive_zoom_max(0.30, reframe_vf._ZOOM_MAX) == reframe_vf._ZOOM_MAX  # unchanged
     assert reframe_vf._adaptive_zoom_max(0.10, reframe_vf._GENTLE_ZOOM_MAX) == reframe_vf._GENTLE_ZOOM_MAX
     assert reframe_vf._adaptive_zoom_max(None, reframe_vf._GENTLE_ZOOM_MAX) == reframe_vf._GENTLE_ZOOM_MAX
 
 
 # ---- fingerprint / re-render population ------------------------------------------------------------
 
+
 def _fp(**kw):
     base = dict(src_path="x.mp4", cs=0.0, ce=10.0, aspect_value="9:16", src_w=1920, src_h=1080, ass_text="")
     return clip._render_fingerprint(**{**base, **kw})
+
 
 def test_only_the_locked_clips_re_render(cfg):
     """Exactly the D1-B population goes stale: its payload gains a `focus` (was None) + `ct`. A clip that stays
@@ -206,6 +239,7 @@ def test_only_the_locked_clips_re_render(cfg):
     centre = _fp(focus=None, track=None, content_type=None)
     assert _fp(focus=r.focus, track=None, content_type=r.content_type) != centre
     assert _fp(focus=None, track=None, content_type=None) == centre
+
 
 def test_geom_version_is_not_bumped():
     """A _REFRAME_GEOM_V bump would invalidate EVERY zoomed clip in the corpus. S3 affects one defect

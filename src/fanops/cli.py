@@ -2,11 +2,20 @@
 advance() lives in pipeline.py; track/adjust close the feedback loop (FIX F04); respond drains
 the agent gates via the responder (FIX F02/F13); gc reclaims disk (FIX F83); run loops
 respond+advance until stable for unattended operation."""
+
 from __future__ import annotations
 import json, os, subprocess, sys, time
 from fanops.config import Config
 from dotenv import load_dotenv
-from fanops.errors import AuthError, ControlFileError, DownloadError, LockBusyError, RunBusyError, ToolchainMissingError, fail_open
+from fanops.errors import (
+    AuthError,
+    ControlFileError,
+    DownloadError,
+    LockBusyError,
+    RunBusyError,
+    ToolchainMissingError,
+    fail_open,
+)
 from fanops.escalation import EscalationPosture, decide  # cmd_run loop spine only
 from fanops import cli_run
 from fanops.ledger import Ledger
@@ -27,53 +36,58 @@ from fanops import autopilot, daemon
 from fanops.log import get_logger
 from fanops.cli_parser import build_parser
 
+
 def cmd_status(cfg: Config) -> int:
     led = Ledger.load(cfg)
-    from fanops.models import SourceState        # local read (mirrors cmd_reconcile's local import)
+    from fanops.models import SourceState  # local read (mirrors cmd_reconcile's local import)
     from fanops.doctor import setup_state, setup_next_action
     from fanops.pipeline_status import status_control_lines, visible_source_ids, source_wait_line, source_backlog
     from fanops.pipeline_run import paused
+
     run_line, wait_line = status_control_lines(cfg, led)
     bl = source_backlog(led, cfg)
-    print(f"sources={len(led.sources)} moments={len(led.moments)} clips={len(led.clips)} "
-          f"posts={len(led.posts)} "
-          f"backlog_actionable={bl.actionable} backlog_blocked={bl.blocked_on_gates} "
-          f"backlog_recoverable={bl.recoverable} backlog_inventory={bl.inventory} "
-          # V2 M1/F8: sources the model produced ZERO picks for — actionable (retry-source), never silent.
-          f"moments_empty={len(led.sources_in_state(SourceState.moments_empty))} "
-          # Audit: a source parked SourceState.error (e.g. a TRANSIENT whisper model-download/network failure)
-          # is NOT auto-retried by design (the pipeline picks up only `catalogued` — auto-retry would loop on a
-          # genuinely-broken source). Surface the count so the operator SEES it and runs `retry-source <id>`
-          # (the existing operator-gated recovery, which flips error -> catalogued + forces a re-transcribe).
-          f"sources_error={len(led.sources_in_state(SourceState.error))} "
-          # post-approval gate: posts waiting on the operator's review (headless operators see them here,
-          # not only in the Studio). rejected = operator-discarded. `awaiting_approval=` reads the OWNED
-          # worklist (`Ledger.review_posts` = awaiting_approval AND a live lineage, T2.4/MOL-759) — the
-          # same set `attention_counts()["posts"]` and the Studio Review size. `awaiting_raw=` is the
-          # raw PostState census beside it (`state_histogram`); they differ by posts stranded under a
-          # retired moment (live ledger: 761 raw vs 493 actionable, #827). Both named so neither hides.
-          f"awaiting_approval={len(led.review_posts())} "
-          f"awaiting_raw={led.state_histogram()[PostState.awaiting_approval]} "
-          f"published={len(led.posts_in_state(PostState.published))} "
-          f"rejected={len(led.posts_in_state(PostState.rejected))} "
-          f"failed={len(led.posts_in_state(PostState.failed))} "
-          # AUDIT C1: parked-for-reconcile posts (may be live) are actionable — surface here
-          # so the operator sees them without opening the digest.
-          f"needs_reconcile={len(led.posts_in_state(PostState.needs_reconcile))} "
-          # T2.3: machine-origin moment re-opens the queue gate parked, waiting on an operator release
-          # (Studio Make tab). Headless operators would otherwise never learn the work exists — the
-          # park writes no request file and flips no state, so every other count here stays flat.
-          f"reopens_parked={sum(1 for s in led.sources.values() if s.meta.get('pending_reopen'))} "
-          # UI-LIE-FIX: per-channel truth (M3), not the legacy global. `fanops status` is an
-          # operator-facing line; lying here was the same bug as the Studio status banner.
-          f"backend={cfg.effective_publish_mode()} "
-          # T1.3: the operator brake, on the headline. A paused pump that looks identical to a healthy
-          # idle one is how an operator loses an afternoon; read the ONE predicate, never the file.
-          f"paused={str(paused(cfg)).lower()} "
-          # WS2 (audit xc-3): one awaiting_<kind>= per GATE_KINDS (the single source) so a stuck gate
-          # is visible on `fanops status`; the surface can never omit a gate kind (it derives from GATE_KINDS).
-          + " ".join(f"awaiting_{k}={len(pending(cfg, kind=k))}" for k in GATE_KINDS)
-          + f" {run_line}" + (f" {wait_line}" if wait_line else ""))
+    print(
+        f"sources={len(led.sources)} moments={len(led.moments)} clips={len(led.clips)} "
+        f"posts={len(led.posts)} "
+        f"backlog_actionable={bl.actionable} backlog_blocked={bl.blocked_on_gates} "
+        f"backlog_recoverable={bl.recoverable} backlog_inventory={bl.inventory} "
+        # V2 M1/F8: sources the model produced ZERO picks for — actionable (retry-source), never silent.
+        f"moments_empty={len(led.sources_in_state(SourceState.moments_empty))} "
+        # Audit: a source parked SourceState.error (e.g. a TRANSIENT whisper model-download/network failure)
+        # is NOT auto-retried by design (the pipeline picks up only `catalogued` — auto-retry would loop on a
+        # genuinely-broken source). Surface the count so the operator SEES it and runs `retry-source <id>`
+        # (the existing operator-gated recovery, which flips error -> catalogued + forces a re-transcribe).
+        f"sources_error={len(led.sources_in_state(SourceState.error))} "
+        # post-approval gate: posts waiting on the operator's review (headless operators see them here,
+        # not only in the Studio). rejected = operator-discarded. `awaiting_approval=` reads the OWNED
+        # worklist (`Ledger.review_posts` = awaiting_approval AND a live lineage, T2.4/MOL-759) — the
+        # same set `attention_counts()["posts"]` and the Studio Review size. `awaiting_raw=` is the
+        # raw PostState census beside it (`state_histogram`); they differ by posts stranded under a
+        # retired moment (live ledger: 761 raw vs 493 actionable, #827). Both named so neither hides.
+        f"awaiting_approval={len(led.review_posts())} "
+        f"awaiting_raw={led.state_histogram()[PostState.awaiting_approval]} "
+        f"published={len(led.posts_in_state(PostState.published))} "
+        f"rejected={len(led.posts_in_state(PostState.rejected))} "
+        f"failed={len(led.posts_in_state(PostState.failed))} "
+        # AUDIT C1: parked-for-reconcile posts (may be live) are actionable — surface here
+        # so the operator sees them without opening the digest.
+        f"needs_reconcile={len(led.posts_in_state(PostState.needs_reconcile))} "
+        # T2.3: machine-origin moment re-opens the queue gate parked, waiting on an operator release
+        # (Studio Make tab). Headless operators would otherwise never learn the work exists — the
+        # park writes no request file and flips no state, so every other count here stays flat.
+        f"reopens_parked={sum(1 for s in led.sources.values() if s.meta.get('pending_reopen'))} "
+        # UI-LIE-FIX: per-channel truth (M3), not the legacy global. `fanops status` is an
+        # operator-facing line; lying here was the same bug as the Studio status banner.
+        f"backend={cfg.effective_publish_mode()} "
+        # T1.3: the operator brake, on the headline. A paused pump that looks identical to a healthy
+        # idle one is how an operator loses an afternoon; read the ONE predicate, never the file.
+        f"paused={str(paused(cfg)).lower()} "
+        # WS2 (audit xc-3): one awaiting_<kind>= per GATE_KINDS (the single source) so a stuck gate
+        # is visible on `fanops status`; the surface can never omit a gate kind (it derives from GATE_KINDS).
+        + " ".join(f"awaiting_{k}={len(pending(cfg, kind=k))}" for k in GATE_KINDS)
+        + f" {run_line}"
+        + (f" {wait_line}" if wait_line else "")
+    )
     print(f"setup={setup_state(cfg)} next={setup_next_action(cfg)}")
     for sid in visible_source_ids(led, cfg):
         s = led.sources[sid]
@@ -82,25 +96,32 @@ def cmd_status(cfg: Config) -> int:
         print(f"  {sid} state={s.state.value}{extra}")
     return 0
 
+
 def cmd_pause(cfg: Config, *, on: bool) -> int:
     """Operator brake: the unattended pump stands down and nothing publishes by any path. The marker survives
     restarts; other operator verbs still run (`fanops advance` steps the pipeline but sends nothing)."""
     from fanops.pipeline_run import set_paused, _paused_path
+
     set_paused(cfg, on)
     # The confirmation goes to run.log and stderr, not stdout.
     get_logger(cfg)("pause", "-", "paused" if on else "resumed", marker=str(_paused_path(cfg)))
     return 0
 
+
 def cmd_recover_audit(cfg: Config) -> int:
     """Read-only delivery bucket table (Sprint 3) — no ledger mutations."""
     from fanops.studio.views_posted import delivery_audit
+
     aud = delivery_audit(Ledger.load(cfg))
-    print(f"live_trackable={aud['live_trackable']} inflight={aud['inflight']} "
-          f"queued={aud['queued']} failed={aud['failed']}")
+    print(
+        f"live_trackable={aud['live_trackable']} inflight={aud['inflight']} "
+        f"queued={aud['queued']} failed={aud['failed']}"
+    )
     for kind, n in aud["buckets"].items():
         if n:
             print(f"  {kind}: {n}")
     return 0
+
 
 def cmd_track(cfg: Config, window: str) -> int:
     # Phase-B-followup: close the lost-update window for `track` too (B4 was scoped to advance).
@@ -114,26 +135,32 @@ def cmd_track(cfg: Config, window: str) -> int:
     # accumulates later cadence offsets through the year; due_offset returns None once it's complete).
     # Slice-5: pass the POST OBJECTS so the fetch routes each to its own backend in ONE pass; a no-override
     # deployment is byte-identical to the old id-list path.
-    pollable_posts = [p for p in led0.posts.values()
-                      if p.submission_id and p.state in (PostState.published, PostState.analyzed)]
+    pollable_posts = [
+        p for p in led0.posts.values() if p.submission_id and p.state in (PostState.published, PostState.analyzed)
+    ]
     try:
-        rows = list(_default_list_posts(cfg, posts=pollable_posts)(window))   # network, NO lock held
-    except (RuntimeError, AuthError) as e:               # a missing/rejected key raises AuthError, not RuntimeError -> skip cleanly (mirror cmd_reconcile)
-        print(f"track skipped: {e}"); return 0
+        rows = list(_default_list_posts(cfg, posts=pollable_posts)(window))  # network, NO lock held
+    except (
+        RuntimeError,
+        AuthError,
+    ) as e:  # a missing/rejected key raises AuthError, not RuntimeError -> skip cleanly (mirror cmd_reconcile)
+        print(f"track skipped: {e}")
+        return 0
     with Ledger.transaction(cfg) as led:
         # apply the pre-fetched rows: pull_metrics matches them to still-pollable posts in THIS
         # (re-loaded) ledger, so a post that changed between fetch and apply is simply not matched.
-        before = {pid: len(p.metrics_series) for pid, p in led.posts.items()}   # P3: series rows BEFORE
+        before = {pid: len(p.metrics_series) for pid, p in led.posts.items()}  # P3: series rows BEFORE
         led = pull_metrics(led, cfg, list_posts=lambda _w: rows, window=window)
         analyzed = len(led.posts_in_state(PostState.analyzed))
-        added = deg = 0                                                          # P3: this-pass tally
+        added = deg = 0  # P3: this-pass tally
         for pid, p in led.posts.items():
-            new_rows = p.metrics_series[before.get(pid, 0):]                     # the rows appended THIS pass
+            new_rows = p.metrics_series[before.get(pid, 0) :]  # the rows appended THIS pass
             added += len(new_rows)
             deg += sum(1 for r in new_rows if r.get("lift_degraded"))
-    write_digest(Ledger.load(cfg), cfg)              # digest read OUTSIDE the lock
+    write_digest(Ledger.load(cfg), cfg)  # digest read OUTSIDE the lock
     print(f"tracked; analyzed={analyzed} series_rows+={added} degraded={deg}")
     return 0
+
 
 def cmd_reconcile(cfg: Config, *, report_terminals: bool = False) -> int:
     # AUDIT H4 + M1: resolve posts stranded in submitting/needs_reconcile against the backend. reconcile_due
@@ -146,6 +173,7 @@ def cmd_reconcile(cfg: Config, *, report_terminals: bool = False) -> int:
         # Report-only: preview which posts the (state, age) rule WOULD escalate, WITHOUT writing or reading
         # the backend. The report goes to run.log, not stdout.
         from fanops.reconcile import report_terminals as _report
+
         rows = _report(Ledger.load(cfg))
         log = get_logger(cfg)
         for r in rows:
@@ -159,7 +187,8 @@ def cmd_reconcile(cfg: Config, *, report_terminals: bool = False) -> int:
     try:
         r = reconcile_due(cfg)
     except (RuntimeError, AuthError) as e:
-        print(f"reconcile skipped: {e}"); return 0
+        print(f"reconcile skipped: {e}")
+        return 0
     write_digest(Ledger.load(cfg), cfg)
     print(f"reconciled; needs_reconcile={r['needs_reconcile']} published={r['published']}")
     return 0
@@ -168,10 +197,12 @@ def cmd_reconcile(cfg: Config, *, report_terminals: bool = False) -> int:
 def _norm_permalink(url) -> str | None:
     """Canonical key for matching a stored public_url to a Graph media permalink."""
     from fanops.text import safe_public_url
+
     ok = safe_public_url(url)
     if ok is None:
         return None
     from urllib.parse import urlparse
+
     u = urlparse(ok)
     host = u.netloc.lower()
     if host.startswith("www."):
@@ -187,6 +218,7 @@ def _project_imported_media(led: Ledger, cfg: Config, *, get=None) -> Ledger:
     from fanops.models import ImportedMedia
     from fanops.timeutil import iso_z
     from datetime import datetime, timezone
+
     log = get_logger(cfg)
     scoped = meta_graph.enumerate_scoped_media(cfg, [None], get=get)
     if not scoped:
@@ -206,17 +238,20 @@ def _project_imported_media(led: Ledger, cfg: Config, *, get=None) -> Ledger:
         if _norm_permalink(m.get("permalink")) in authored:
             continue
         prior = led.imported_media.get(mid)
-        led.add_imported_media(ImportedMedia(
-            media_id=mid,
-            permalink=m.get("permalink"),
-            product_type=m.get("media_product_type"),
-            timestamp=m.get("timestamp"),
-            caption=m.get("caption"),
-            account=handle,
-            metrics=(prior.metrics if prior else {}),
-            metrics_series=(prior.metrics_series if prior else []),
-            error_reason=(prior.error_reason if prior else None),
-            imported_at=(prior.imported_at if prior and prior.imported_at else now_z)))
+        led.add_imported_media(
+            ImportedMedia(
+                media_id=mid,
+                permalink=m.get("permalink"),
+                product_type=m.get("media_product_type"),
+                timestamp=m.get("timestamp"),
+                caption=m.get("caption"),
+                account=handle,
+                metrics=(prior.metrics if prior else {}),
+                metrics_series=(prior.metrics_series if prior else []),
+                error_reason=(prior.error_reason if prior else None),
+                imported_at=(prior.imported_at if prior and prior.imported_at else now_z),
+            )
+        )
         imported += 1
     log("reconcile", "-", "imported_media_projected", imported=imported, live=len(scoped), handles=1)
     return led
@@ -227,18 +262,24 @@ def cmd_map_media(cfg: Config) -> int:
     # READ-ONLY w.r.t. Instagram (GET /{ig_user}/media). Authored-post media_id/post_type arrive at
     # publish time — this verb does not feed-match authored rows. Fail-open (no creds -> imports nobody).
     from fanops.track import pull_imported_insights
+
     led0 = Ledger.load(cfg)
     recorded: list = []
+
     def recording_get(url, **kw):
         import requests
+
         r = requests.get(url, **kw)
         recorded.append(r)
         return r
+
     idx = [0]
+
     def replay_get(url, **kw):
         r = recorded[idx[0]] if idx[0] < len(recorded) else None
         idx[0] += 1
         return r
+
     _project_imported_media(led0, cfg, get=recording_get)
     pull_imported_insights(led0, cfg, get=recording_get)
     with Ledger.transaction(cfg) as led:
@@ -246,11 +287,15 @@ def cmd_map_media(cfg: Config) -> int:
         _project_imported_media(led, cfg, get=replay_get)
         pull_imported_insights(led, cfg, get=replay_get)
         mapped = sum(1 for p in led.posts.values() if p.media_id)
-        ig = sum(1 for p in led.posts.values()
-                 if p.platform.value == "instagram" and p.state.value in ("published", "analyzed"))
+        ig = sum(
+            1
+            for p in led.posts.values()
+            if p.platform.value == "instagram" and p.state.value in ("published", "analyzed")
+        )
         imported = len(led.imported_media)
     print(f"media mapped; ig_live={ig} with_media_id={mapped} imported_live_only={imported}")
     return 0
+
 
 def cmd_verify_live(cfg: Config) -> int:
     # MOL-113: READ-ONLY liveness report. For each published/analyzed post, ask the platform's own API about
@@ -260,39 +305,47 @@ def cmd_verify_live(cfg: Config) -> int:
     # crashes. 0/N confirmed with nonempty targets is a nonzero exit (not a vacuous pass).
     from fanops.meta_graph import confirm_post_live
     from fanops.models import PostState
+
     led = Ledger.load(cfg)
     targets = [p for p in led.posts.values() if p.state in (PostState.published, PostState.analyzed)]
     confirmed = 0
     for p in targets:
-        res = {"confirmed": False, "owner": None}                          # §2.6 read-path default
+        res = {"confirmed": False, "owner": None}  # §2.6 read-path default
         try:
-            res = confirm_post_live(cfg, p, reported_username=p.account)   # best-effort username for the TikTok gate
+            res = confirm_post_live(cfg, p, reported_username=p.account)  # best-effort username for the TikTok gate
         except Exception:
-            with fail_open("cli.verify_live confirm degrade:"):            # sole-body named degrade
+            with fail_open("cli.verify_live confirm degrade:"):  # sole-body named degrade
                 raise
-        if res.get("confirmed"): confirmed += 1
-        print(f"{p.id}\t{p.platform.value}\t{'LIVE' if res.get('confirmed') else 'unconfirmed'}\towner={res.get('owner')}")
+        if res.get("confirmed"):
+            confirmed += 1
+        print(
+            f"{p.id}\t{p.platform.value}\t{'LIVE' if res.get('confirmed') else 'unconfirmed'}\towner={res.get('owner')}"
+        )
     print(f"verify-live: {confirmed}/{len(targets)} confirmed live (read-only; ledger untouched)")
     return 1 if targets and confirmed == 0 else 0
+
 
 def cmd_adjust(cfg: Config, winner_pct: float, retire_pct: float, lift_floor: float) -> int:
     # Phase-B-followup: wrap the whole classify->amplify->retire under one transaction (B4). No
     # network here — classify_outcomes/amplify/retire only read+mutate the ledger and write agent
     # request files (fast, local) — so holding the lock across them is correct and cheap.
     with Ledger.transaction(cfg) as led:
-        r = classify_outcomes(led, winner_pct=winner_pct, retire_pct=retire_pct, lift_floor=lift_floor,
-                              per_surface=cfg.adjust_per_surface)   # P4(a): per-surface WINNERS when on
+        r = classify_outcomes(
+            led, winner_pct=winner_pct, retire_pct=retire_pct, lift_floor=lift_floor, per_surface=cfg.adjust_per_surface
+        )  # P4(a): per-surface WINNERS when on
         led = amplify(led, cfg, r["winners"])
         led = retire(led, r["losers"])
     write_digest(Ledger.load(cfg), cfg)
     print(f"adjusted; winners={len(r['winners'])} losers={len(r['losers'])}")
     return 0
 
+
 def cmd_amplify_variants(cfg: Config) -> int:
     # Variant-gated amplification (v3): one transaction wrapping apply_variant_amplify (no network —
     # like cmd_adjust). Inert unless FANOPS_VARIANT_AMPLIFY is on (the function self-guards), so this
     # verb is always safe to run/inspect. Amplify-only: apply_variant_amplify never retires/deletes.
     from fanops.models import SourceState
+
     with Ledger.transaction(cfg) as led:
         before = len(led.sources_in_state(SourceState.moments_requested))
         led = apply_variant_amplify(led, cfg)
@@ -301,11 +354,13 @@ def cmd_amplify_variants(cfg: Config) -> int:
     print(f"variant-amplify: {max(0, after - before)} source(s) amplified")
     return 0
 
+
 def cmd_p4_bias(cfg: Config) -> int:
     # P4(b) cross-account reach dim-bias: one transaction wrapping apply_p4_dim_bias (no network — like
     # cmd_amplify_variants). Inert unless FANOPS_P4_DIM_BIAS is on AND learning is validated (the function
     # self-guards), so this verb is always safe to run/inspect. Amplify-only: never retires/deletes.
     from fanops.models import SourceState
+
     with Ledger.transaction(cfg) as led:
         before = len(led.sources_in_state(SourceState.moments_requested))
         led = apply_p4_dim_bias(led, cfg)
@@ -314,23 +369,30 @@ def cmd_p4_bias(cfg: Config) -> int:
     print(f"p4-bias: {max(0, after - before)} source(s) amplified")
     return 0
 
+
 def cmd_publish_queue(cfg: Config) -> int:
     # Track B: the manual / no-service free path. Print the queued posts to post BY HAND (clip id +
     # caption + surface), then the operator marks each done with `fanops resolve <id> published`.
-    from fanops.studio.views_run import publish_queue       # Flask-free read-model (studio.__init__ is too)
+    from fanops.studio.views_run import publish_queue  # Flask-free read-model (studio.__init__ is too)
+
     rows = publish_queue(cfg)
     if not rows:
-        print("publish queue empty (no queued posts)"); return 0
+        print("publish queue empty (no queued posts)")
+        return 0
     for r in rows:
-        print(f"[{'DUE' if r['due'] else 'future'}] {r['post_id']}  {r['account']}/{r['platform']}  @ {r['scheduled_time']}")
+        print(
+            f"[{'DUE' if r['due'] else 'future'}] {r['post_id']}  {r['account']}/{r['platform']}  @ {r['scheduled_time']}"
+        )
         print(f"    clip {r['clip_id']}  |  {r['caption']}")
     print(f"-- {len(rows)} post(s). Post each clip by hand, then: fanops resolve <post_id> published --url <live-url>")
     return 0
+
 
 def cmd_health(cfg: Config, args=None) -> int:
     """MOL-299: dependency health from the unified model — human text or --json."""
     from fanops.health_model import build_health_report
     from fanops.health_types import report_is_healthy, check_severity, Severity, overall_severity
+
     rep = build_health_report(cfg)
     if args is not None and getattr(args, "json", False):
         print(json.dumps(rep.to_json_dict(), indent=2))
@@ -350,9 +412,11 @@ def cmd_health(cfg: Config, args=None) -> int:
             print(f"  - {n}")
     return 0 if report_is_healthy(rep) else 1
 
+
 def cmd_config(cfg: Config) -> int:
     """MOL-294: introspect every Settings var (type, default, effective value, source, Studio-settable)."""
     from fanops.config_introspect import config_has_validation_errors, format_config_report
+
     print(format_config_report(cfg))
     return 1 if config_has_validation_errors(cfg) else 0
 
@@ -366,14 +430,21 @@ def cmd_doctor(cfg: Config, args=None) -> int:
         return _cmd_doctor_fix_routing(cfg)
     from fanops.health_model import build_health_report
     from fanops.health_types import report_is_healthy
+
     rep = build_health_report(cfg)
     if args is not None and getattr(args, "json", False):
         print(json.dumps(rep.to_json_dict(), indent=2))
         return 0 if report_is_healthy(rep) else 1
     print("fanops doctor")
     from fanops.health_types import check_severity, Severity
-    _MARK = {Severity.OK: "PASS", Severity.INFO: "INFO", Severity.WARN: "WARN",
-             Severity.FAIL: "FAIL", Severity.UNKNOWN: "FAIL"}
+
+    _MARK = {
+        Severity.OK: "PASS",
+        Severity.INFO: "INFO",
+        Severity.WARN: "WARN",
+        Severity.FAIL: "FAIL",
+        Severity.UNKNOWN: "FAIL",
+    }
     for c in rep.checks:
         # Severity is the public contract (MOL-965) — render from check_severity, not ok+warn soft-lie.
         sev = check_severity(c)
@@ -396,10 +467,11 @@ def _cmd_doctor_fix_routing(cfg: Config) -> int:
     decision (which backend owns this id?), the operator picks. Drift = integrations[p] XOR backends[p].
     Proposes `zernio` (it serves every platform). Exit 0 (read-only, never the failure exit)."""
     from fanops.accounts import load_accounts_safe
+
     accts, err = load_accounts_safe(cfg)
     if err:
         print(f"accounts.json unreadable: {err}", file=sys.stderr)
-        return 0                                    # read-only surveyor never fails the exit
+        return 0  # read-only surveyor never fails the exit
     print("fanops doctor --fix-routing (R2: routing-drift survey, read-only)")
     drift_count = 0
     for a in accts.accounts:
@@ -407,14 +479,16 @@ def _cmd_doctor_fix_routing(cfg: Config) -> int:
             has_integ = bool(a.integrations.get(p.value))
             has_backend = bool(a.backends.get(p.value))
             if has_integ == has_backend:
-                continue                            # both set (clean) or both unset (legacy) — fine
+                continue  # both set (clean) or both unset (legacy) — fine
             drift_count += 1
             if has_integ and not has_backend:
                 proposal = "zernio"
                 integ_id = a.integrations.get(p.value)
                 print(f"  DRIFT: {a.handle}/{p.value}: integrations={integ_id!r}, backends=<UNSET>")
-                print(f"     fix: Studio Go-Live tab → map {a.handle}/{p.value} to backend {proposal} "
-                      f"(integration id {integ_id})")
+                print(
+                    f"     fix: Studio Go-Live tab → map {a.handle}/{p.value} to backend {proposal} "
+                    f"(integration id {integ_id})"
+                )
                 print("     reason: legacy FANOPS_POSTER bridge would silently route to dryrun on a live config")
             else:
                 bk = a.backends.get(p.value)
@@ -426,6 +500,7 @@ def _cmd_doctor_fix_routing(cfg: Config) -> int:
     else:
         print(f"  total drift channels: {drift_count}. NONE was modified — paste the proposed fix to apply.")
     return 0
+
 
 def cmd_resolve(cfg: Config, args) -> int:
     """AUDIT H1: the documented human-reconcile escape hatch. When `reconcile` can't auto-resolve a
@@ -444,27 +519,32 @@ def cmd_resolve(cfg: Config, args) -> int:
     published_at + publish buckets, clear reconcile_candidate_id, archive — so manual recovery is
     metrics-trackable. Without --submission-id, auto-bind a verified reconcile_candidate_id first."""
     from fanops.models import PostState, _POST_TERMINAL_REQUIRES_URL, is_real_submission_id
+
     url = (getattr(args, "url", None) or "").strip() or None
     sid = (getattr(args, "submission_id", None) or "").strip() or None
     with Ledger.transaction(cfg) as led:
         if args.post_id not in led.posts:
-            print(f"no such post: {args.post_id}", file=sys.stderr); return 2
+            print(f"no such post: {args.post_id}", file=sys.stderr)
+            return 2
         requires_url = args.status in {s.value for s in _POST_TERMINAL_REQUIRES_URL}
         if requires_url and not url:
-            print(f"--url is REQUIRED when resolving to {args.status!r} (R1/D10): the post is moving "
-                  f"to a terminal-success state and needs a permalink. If you don't have one, resolve "
-                  f"to 'failed' instead.", file=sys.stderr)
+            print(
+                f"--url is REQUIRED when resolving to {args.status!r} (R1/D10): the post is moving "
+                f"to a terminal-success state and needs a permalink. If you don't have one, resolve "
+                f"to 'failed' instead.",
+                file=sys.stderr,
+            )
             return 2
         try:
             st = PostState(args.status)
         except ValueError:
             st = PostState.published if args.status == "published" else PostState.failed
         if st is PostState.published and url and sid and not is_real_submission_id(sid):
-            print("--submission-id must be a real backend id, not a fanops_ birth token",
-                  file=sys.stderr)
+            print("--submission-id must be a real backend id, not a fanops_ birth token", file=sys.stderr)
             return 2
         if st is PostState.published and url:
             from fanops.reconcile import apply_published_resolve
+
             ok, err = apply_published_resolve(cfg, led, args.post_id, url=url, submission_id=sid)
             if not ok:
                 print(err, file=sys.stderr)
@@ -479,20 +559,31 @@ def cmd_resolve(cfg: Config, args) -> int:
                 led.set_post_state(args.post_id, st, error_kind=ErrorKind.unknown)
             else:
                 led.set_post_state(args.post_id, st)
-    print(f"resolved {args.post_id} -> {args.status}"); return 0
+    print(f"resolved {args.post_id} -> {args.status}")
+    return 0
 
 
 def cmd_canary(cfg: Config, args) -> int:
     """Isolated canary tooling — never touches advance/crosspost/publish/reconcile/Zernio/HTTP."""
     from fanops import canary
     from fanops import canary_baseline
+
     sub = args.canary_cmd
     if sub == "prepare":
-        segs = args.segments or None            # already parsed + validated by argparse (type=_parse_segments)
-        res = canary.prepare_canary_lineage(cfg, media_path=args.media, handle=args.handle,
-                                            run_label=args.run_label, start=args.start, end=args.end,
-                                            segments=segs, caption=args.caption, hashtags=args.hashtag or [],
-                                            hook=args.hook, plan_only=args.plan_only)
+        segs = args.segments or None  # already parsed + validated by argparse (type=_parse_segments)
+        res = canary.prepare_canary_lineage(
+            cfg,
+            media_path=args.media,
+            handle=args.handle,
+            run_label=args.run_label,
+            start=args.start,
+            end=args.end,
+            segments=segs,
+            caption=args.caption,
+            hashtags=args.hashtag or [],
+            hook=args.hook,
+            plan_only=args.plan_only,
+        )
     elif sub == "discard":
         res = canary.discard_canary(cfg, args.run_id)
     elif sub == "cancel":
@@ -502,12 +593,14 @@ def cmd_canary(cfg: Config, args) -> int:
     elif sub == "compare":
         res = canary_baseline.compare_canary_baseline(cfg, baseline=args.baseline)
     else:
-        print(f"unknown canary subcommand: {sub!r}", file=sys.stderr); return 2
+        print(f"unknown canary subcommand: {sub!r}", file=sys.stderr)
+        return 2
     if not res.ok:
-        print(f"canary {sub}: {res.error}", file=sys.stderr); return 2
+        print(f"canary {sub}: {res.error}", file=sys.stderr)
+        return 2
     print(json.dumps(res.detail or {}, indent=1, default=str))
     if sub == "compare" and (res.detail or {}).get("mismatch"):
-        return 1                                       # non-zero exit on baseline mismatch
+        return 1  # non-zero exit on baseline mismatch
     return 0
 
 
@@ -517,6 +610,7 @@ def cmd_audit(cfg: Config, args) -> int:
     sub = getattr(args, "audit_cmd", None) or "tail"
     if sub == "tail":
         from fanops.audit import read_audit_tail
+
         n = getattr(args, "n", 20) or 20
         lines = read_audit_tail(cfg, n=n)
         if not lines:
@@ -525,16 +619,19 @@ def cmd_audit(cfg: Config, args) -> int:
         for line in lines:
             print(line)
         return 0
-    print(f"unknown audit subcommand: {sub!r}", file=sys.stderr); return 2
+    print(f"unknown audit subcommand: {sub!r}", file=sys.stderr)
+    return 2
 
 
 def cmd_bulk_send_to_review(cfg: Config, args) -> int:
     """(R3/D7) `fanops bulk-send-to-review p1 p2 ... --reason=…` — revert N posts to
     awaiting_approval and clear publish telemetry. Atomic; audited."""
     from fanops.studio.actions_recover import bulk_send_to_review
+
     res = bulk_send_to_review(cfg, list(args.post_ids), reason=args.reason)
     if not res.ok:
-        print(res.error, file=sys.stderr); return 2
+        print(res.error, file=sys.stderr)
+        return 2
     d = res.detail or {}
     print(f"moved {d.get('moved', 0)} -> awaiting_approval")
     unknown = d.get("unknown") or []
@@ -547,20 +644,26 @@ def cmd_repost(cfg: Config, args) -> int:
     """`fanops repost <account> [--platform P] [--limit N] [--dry-run]` — 'Post again' an account's live posts in
     bulk, best lift first. Each re-post waits in Review (awaiting_approval); prints the result as JSON."""
     from fanops.studio.actions_crosspost import repost_live_posts
+
     res = repost_live_posts(cfg, args.account, platform=args.platform, limit=args.limit, dry_run=args.dry_run)
     if not res.ok:
-        print(res.error, file=sys.stderr); return 2
-    print(json.dumps(res.detail, indent=2)); return 0
+        print(res.error, file=sys.stderr)
+        return 2
+    print(json.dumps(res.detail, indent=2))
+    return 0
 
 
 def cmd_retag_live(cfg: Config, args) -> int:
     """`fanops retag-live <account> [--limit N] [--dry-run]` — the right 3 tags on an account's live posts in
     place; prints the result as JSON (a refusal or a stop before any edit goes to stderr, exit 2)."""
     from fanops.studio.actions_crosspost import retag_live_posts
+
     res = retag_live_posts(cfg, args.account, limit=args.limit, dry_run=args.dry_run)
     if not res.ok:
-        print(res.error, file=sys.stderr); return 2
-    print(json.dumps(res.detail, indent=2, ensure_ascii=False)); return 0
+        print(res.error, file=sys.stderr)
+        return 2
+    print(json.dumps(res.detail, indent=2, ensure_ascii=False))
+    return 0
 
 
 # dryrun-boundary M3: cmd_revert_phantom_published + cmd_doctor_fix_ghosts are DELETED. Both existed
@@ -574,27 +677,38 @@ def cmd_wipe(cfg: Config, args) -> int:
     # (an explicit confirm, like go_live's). Routes through ledger_wipe directly — NOT actions_wipe (Studio
     # semantics stay scoped: keep_history=True only). Lazy-import keeps the hot CLI path light.
     from fanops import ledger_wipe
+
     include_shipped = args.include_shipped_history
     scoped_confirm = args.i_understand_this_clears_unshipped_content
     total_confirm = args.i_understand_this_erases_shipped_history
     if include_shipped or total_confirm:
         if not (include_shipped and total_confirm):
-            print("total wipe requires --include-shipped-history AND --i-understand-this-erases-shipped-history",
-                  file=sys.stderr); return 2
-        keep_history = False; execute = True
+            print(
+                "total wipe requires --include-shipped-history AND --i-understand-this-erases-shipped-history",
+                file=sys.stderr,
+            )
+            return 2
+        keep_history = False
+        execute = True
     elif scoped_confirm:
-        keep_history = True; execute = True
+        keep_history = True
+        execute = True
     else:
-        keep_history = True; execute = False
+        keep_history = True
+        execute = False
     led = Ledger.load(cfg)
     if not execute:
-        print(json.dumps(ledger_wipe.wipe_preview(led, keep_history=keep_history), indent=2)); return 0
+        print(json.dumps(ledger_wipe.wipe_preview(led, keep_history=keep_history), indent=2))
+        return 0
     try:
         snap = Ledger.snapshot(cfg)
         result = ledger_wipe.execute_wipe(cfg, confirmed=True, snapshot_path=snap, keep_history=keep_history)
-        print(json.dumps(result, indent=2)); return 0
+        print(json.dumps(result, indent=2))
+        return 0
     except (ledger_wipe.WipeNotConfirmed, ledger_wipe.SnapshotRequired) as e:
-        print(str(e), file=sys.stderr); return 2
+        print(str(e), file=sys.stderr)
+        return 2
+
 
 def cmd_purge(cfg: Config, args) -> int:
     # MOL-758: scoped, audited, irreversible deletion. Plan-only by default (writes
@@ -604,12 +718,14 @@ def cmd_purge(cfg: Config, args) -> int:
     from fanops import ledger_wipe
     from fanops.audit import write_audit
     from fanops.models import MomentOrigin
+
     log = get_logger(cfg)
     days = frozenset(args.day or [])
     try:
         origins = frozenset(MomentOrigin(o) for o in (args.origin or []))
     except ValueError as e:
-        log("purge", "-", "bad_origin", err=str(e)[:160]); return 2
+        log("purge", "-", "bad_origin", err=str(e)[:160])
+        return 2
     scope = ledger_wipe.PurgeScope(days=days, origins=origins)
     force_live = frozenset(args.force_live or [])
     execute = bool(args.i_understand_this_permanently_deletes_rows_and_media)
@@ -617,9 +733,11 @@ def cmd_purge(cfg: Config, args) -> int:
     try:
         preview = ledger_wipe.purge_preview(led, scope, force_live=force_live)
     except ledger_wipe.PurgeScopeIncomplete as e:
-        log("purge", "-", "incomplete_scope", err=str(e)[:160]); return 2
+        log("purge", "-", "incomplete_scope", err=str(e)[:160])
+        return 2
     except ledger_wipe.PurgeFacetDisagreement as e:
-        log("purge", "-", "facet_disagreement", err=str(e)[:160]); return 2
+        log("purge", "-", "facet_disagreement", err=str(e)[:160])
+        return 2
     if not execute:
         cfg.control.mkdir(parents=True, exist_ok=True)
         ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
@@ -630,17 +748,31 @@ def cmd_purge(cfg: Config, args) -> int:
     try:
         snap = Ledger.snapshot(cfg)
         result = ledger_wipe.execute_purge(
-            cfg, scope, confirmed=True, snapshot_path=snap, force_live=force_live, token=preview["token"])
-    except (ledger_wipe.WipeNotConfirmed, ledger_wipe.SnapshotRequired, ledger_wipe.StalePurgePreview,
-            ledger_wipe.PurgeScopeIncomplete, ledger_wipe.PurgeFacetDisagreement) as e:
-        log("purge", "-", "refused", err=str(e)[:160]); return 2
-    write_audit(cfg, "purge", result.get("post_ids", []), reason="scoped_purge",
-                scope=preview.get("scope"), snapshot=result.get("snapshot"),
-                manifest=result.get("manifest"),
-                refused_live=result.get("refused_live_post_ids", []),
-                media_deleted=result.get("media_deleted", 0))
+            cfg, scope, confirmed=True, snapshot_path=snap, force_live=force_live, token=preview["token"]
+        )
+    except (
+        ledger_wipe.WipeNotConfirmed,
+        ledger_wipe.SnapshotRequired,
+        ledger_wipe.StalePurgePreview,
+        ledger_wipe.PurgeScopeIncomplete,
+        ledger_wipe.PurgeFacetDisagreement,
+    ) as e:
+        log("purge", "-", "refused", err=str(e)[:160])
+        return 2
+    write_audit(
+        cfg,
+        "purge",
+        result.get("post_ids", []),
+        reason="scoped_purge",
+        scope=preview.get("scope"),
+        snapshot=result.get("snapshot"),
+        manifest=result.get("manifest"),
+        refused_live=result.get("refused_live_post_ids", []),
+        media_deleted=result.get("media_deleted", 0),
+    )
     log("purge", "-", "done", **result["removed"])
     return 0
+
 
 def cmd_restore(cfg: Config, args) -> int:
     # Wave 3 / S01c: the operator half of the wipe's reversibility promise. `fanops wipe` prints its
@@ -654,6 +786,7 @@ def cmd_restore(cfg: Config, args) -> int:
     get_logger(cfg)("restore", str(args.snapshot_path), "restored")
     return 0
 
+
 def cmd_compose(cfg: Config, args) -> int:
     # Produced-clip compositing (operator verb; runs OUTSIDE any ledger lock — a long MoviePy render
     # must never sit inside advance()'s flock). Composes ONE rendered clip into <clip>_composed.mp4:
@@ -662,32 +795,47 @@ def cmd_compose(cfg: Config, args) -> int:
     import os
     from pathlib import Path
     from fanops.compose import compose_clip, TemplateSpec
+
     led = Ledger.load(cfg)
     clip = led.clips.get(args.clip_id)
     if clip is None or not clip.path:
-        print(f"no such clip (or unrendered): {args.clip_id}"); return 2
+        print(f"no such clip (or unrendered): {args.clip_id}")
+        return 2
     if not os.path.exists(clip.path):
-        print(f"clip file missing on disk: {clip.path}"); return 2
+        print(f"clip file missing on disk: {clip.path}")
+        return 2
     mom = led.moments.get(clip.parent_id)
     title = args.title
-    if title is None and mom is not None:                    # default title = the clip's on-screen hook ONLY
-        title = mom.hook                                     # RF5: no verbatim-transcript fallback; a hookless clip -> None -> the "nothing to compose" early-out below
-    intro = cfg.artist_name if args.intro is None else args.intro   # default branded intro; '' disables
+    if title is None and mom is not None:  # default title = the clip's on-screen hook ONLY
+        title = (
+            mom.hook
+        )  # RF5: no verbatim-transcript fallback; a hookless clip -> None -> the "nothing to compose" early-out below
+    intro = cfg.artist_name if args.intro is None else args.intro  # default branded intro; '' disables
     spec = TemplateSpec(title=title or None, intro_text=(intro or None), outro_text=(args.outro or None))
     if spec.is_empty():
-        print("nothing to compose (no title/intro/outro) — pass --title/--intro/--outro"); return 0
+        print("nothing to compose (no title/intro/outro) — pass --title/--intro/--outro")
+        return 0
     out = str(Path(clip.path).with_name(Path(clip.path).stem + "_composed.mp4"))
-    log = get_logger(cfg); notes: list[str] = []
-    ok = compose_clip(clip.path, out, spec,
-                      log=lambda m: notes.append(m) or log("compose", args.clip_id, "info", err=m))
-    result = {"clip_id": args.clip_id, "composed": ok, "out": out,
-              "title": title, "intro": intro or None, "outro": args.outro or None}
-    if not ok and notes:                                # surface WHY it fell back (e.g. MoviePy absent)
+    log = get_logger(cfg)
+    notes: list[str] = []
+    ok = compose_clip(
+        clip.path, out, spec, log=lambda m: notes.append(m) or log("compose", args.clip_id, "info", err=m)
+    )
+    result = {
+        "clip_id": args.clip_id,
+        "composed": ok,
+        "out": out,
+        "title": title,
+        "intro": intro or None,
+        "outro": args.outro or None,
+    }
+    if not ok and notes:  # surface WHY it fell back (e.g. MoviePy absent)
         result["reason"] = notes[-1]
     print(json.dumps(result, indent=2, ensure_ascii=False))
     # Exit nonzero when we fell back to the base clip (composed=false): a scripted `compose && upload`
     # must be able to tell a real produced render from the fail-open copy. The file still exists at out.
     return 0 if ok else 1
+
 
 def cmd_gc(cfg: Config, keep_days: int) -> int:
     # FIX F83: reclaim disk — drop the .mp4 files of retired/analyzed clips older than keep_days
@@ -706,18 +854,26 @@ def cmd_gc(cfg: Config, keep_days: int) -> int:
     # can_promote → not is_suppressed BEFORE apply_shrink_to_post (MOL-754). Studio /media* routes stay
     # state-agnostic and 404 when the file is gone; that is acceptable after this sweep.
     if keep_days < 1:
-        print(f"gc: refusing --keep-days {keep_days} (min 1) — would delete reusable render files", file=sys.stderr); return 2
+        print(f"gc: refusing --keep-days {keep_days} (min 1) — would delete reusable render files", file=sys.stderr)
+        return 2
     import os, time
+
     led = Ledger.load(cfg)
     removed = 0
     cutoff = time.time() - keep_days * 86400
-    pinned = {p.parent_id for p in led.posts.values() if p.state in Ledger._LIVE_POST_STATES}   # live-on-platform (or may-be) owns the file; failed/error deliberately excluded (MOL-818)
+    pinned = {
+        p.parent_id for p in led.posts.values() if p.state in Ledger._LIVE_POST_STATES
+    }  # live-on-platform (or may-be) owns the file; failed/error deliberately excluded (MOL-818)
     for c in led.clips.values():
-        if ((led.is_suppressed(c) and c.id not in pinned)
-                or c.state is ClipState.analyzed) and c.path and os.path.exists(c.path):
+        if (
+            ((led.is_suppressed(c) and c.id not in pinned) or c.state is ClipState.analyzed)
+            and c.path
+            and os.path.exists(c.path)
+        ):
             try:
                 if os.path.getmtime(c.path) < cutoff:
-                    os.remove(c.path); removed += 1
+                    os.remove(c.path)
+                    removed += 1
             except OSError as exc:
                 # Surface a failed removal (perms / read-only mount / disk issue) instead of hiding
                 # it — a silent pass could mask a disk filling up. gc still completes (other clips).
@@ -733,7 +889,8 @@ def cmd_gc(cfg: Config, keep_days: int) -> int:
             continue
         try:
             if os.path.getmtime(r.path) < cutoff:
-                os.remove(r.path); removed += 1
+                os.remove(r.path)
+                removed += 1
         except OSError as exc:
             print(f"gc: could not remove {r.path}: {exc}", file=sys.stderr)
     # content-lifecycle Phase 3: fold the 05_scheduled/ dryrun-payload cleanup into gc. These would-send JSON
@@ -744,11 +901,13 @@ def cmd_gc(cfg: Config, keep_days: int) -> int:
         for f in cfg.scheduled.glob("*.json"):
             try:
                 if os.path.getmtime(str(f)) < cutoff:
-                    f.unlink(); sched_removed += 1
+                    f.unlink()
+                    sched_removed += 1
             except OSError as exc:
                 print(f"gc: could not remove {f}: {exc}", file=sys.stderr)
     print(f"gc removed {removed} clip files + {sched_removed} scheduled payloads older than {keep_days}d")
     return 0
+
 
 def cmd_daemon(cfg: Config, args) -> int:
     # Durable-unattended-run verb family (launchd packaging of `fanops run`). Thin: parse the interval,
@@ -768,8 +927,10 @@ def cmd_daemon(cfg: Config, args) -> int:
             rep = daemon.status(cfg, interval=daemon.installed_interval(cfg) or 600)
             age = rep["heartbeat_age_s"]
             print(f"fanops daemon ({daemon.LABEL})")
-            print(f"  loaded {rep['loaded']}  |  pid {rep['pid']}  |  last_exit {rep['last_exit']}"
-                  f"  |  heartbeat {'none' if age is None else f'{int(age)}s ago'}")
+            print(
+                f"  loaded {rep['loaded']}  |  pid {rep['pid']}  |  last_exit {rep['last_exit']}"
+                f"  |  heartbeat {'none' if age is None else f'{int(age)}s ago'}"
+            )
             dr = rep.get("daemon_root") or "(none installed)"
             match = "" if (not rep.get("daemon_root") or rep["daemon_root"] == rep["root"]) else "  ⚠ DIFFERS"
             print(f"  this cmd root {rep['root']}  |  daemon root {dr}{match}")
@@ -778,9 +939,11 @@ def cmd_daemon(cfg: Config, args) -> int:
         if act == "stop":
             res = daemon.stop(cfg, remove=args.remove)
             removed = "  + plist removed (+ legacy wrapper cleaned)" if res.get("removed") else ""
-            if not res["stopped"]:                       # W10: reflect a real failure, don't claim success
-                print(f"daemon may still be loaded (label {res['label']}) — run `fanops daemon status`" + removed,
-                      file=sys.stderr)
+            if not res["stopped"]:  # W10: reflect a real failure, don't claim success
+                print(
+                    f"daemon may still be loaded (label {res['label']}) — run `fanops daemon status`" + removed,
+                    file=sys.stderr,
+                )
                 return 1
             print(f"daemon stopped (label {res['label']})" + removed)
             return 0
@@ -789,14 +952,17 @@ def cmd_daemon(cfg: Config, args) -> int:
             return 0
         if act == "ensure":
             res = daemon.ensure(cfg)
-            print(f"daemon ensure -> {res['label']} loaded={res['loaded']} action={res['action']}"
-                  + (f"; {res['deps']}" if res["deps"] else ""))
+            print(
+                f"daemon ensure -> {res['label']} loaded={res['loaded']} action={res['action']}"
+                + (f"; {res['deps']}" if res["deps"] else "")
+            )
             return 0
         return 2
     except (RuntimeError, ToolchainMissingError, ValueError) as e:
         # non-darwin (RuntimeError), launchctl absent (ToolchainMissingError), bad --interval (ValueError)
         print(f"daemon: {e}", file=sys.stderr)
         return 2
+
 
 def cmd_up(cfg: Config, args) -> int:
     """`fanops up` — one-step self-healing bring-up (brief docs/design/briefs/16-one-step-bring-up.md).
@@ -808,7 +974,8 @@ def cmd_up(cfg: Config, args) -> int:
     try:
         res = daemon.up(cfg, kickstart=not getattr(args, "no_restart", False))
     except (RuntimeError, ToolchainMissingError, ValueError, OSError) as e:
-        print(f"up: {e}", file=sys.stderr); return 2
+        print(f"up: {e}", file=sys.stderr)
+        return 2
     print("fanops up — bring every plane up on current code")
     for line in daemon.format_up_report(res):
         print(line)
@@ -818,6 +985,7 @@ def cmd_up(cfg: Config, args) -> int:
 def cmd_init(cfg: Config, args) -> int:
     """MOL-303: thin setup walk — doctor checklist + golive setters, idempotent/resumable."""
     from fanops.init_flow import run_init
+
     res = run_init(cfg, go_live=getattr(args, "go_live", False))
     print(f"fanops init — setup={res['state']} next={res['next']}")
     for s in res["steps"]:
@@ -838,22 +1006,31 @@ def cmd_autopilot(cfg: Config, args) -> int:
         res = autopilot.autopilot(cfg, interval=interval, install_daemon=not args.no_daemon)
     except (RuntimeError, ToolchainMissingError, ValueError, OSError) as e:
         # non-darwin / launchctl absent / bad --interval / unwritable .env -> one clean line + exit 2
-        print(f"autopilot: {e}", file=sys.stderr); return 2
+        print(f"autopilot: {e}", file=sys.stderr)
+        return 2
     print("fanops autopilot — the per-clip work is now autonomous")
-    print(f"  backend   -> {res['backend']}" + ("  (dryrun: schedules posts, publishes NOTHING)" if res["backend"] == "dryrun" else ""))
+    print(
+        f"  backend   -> {res['backend']}"
+        + ("  (dryrun: schedules posts, publishes NOTHING)" if res["backend"] == "dryrun" else "")
+    )
     d = res["daemon"]
     if d:
-        print(f"  daemon    -> loaded ({d['interval']}s cadence, survives logout, restarts on crash)   check: fanops daemon status")
+        print(
+            f"  daemon    -> loaded ({d['interval']}s cadence, survives logout, restarts on crash)   check: fanops daemon status"
+        )
     else:
         print(f"  daemon    -> not installed ({res['daemon_note']})")
     from fanops.health_types import HealthReport, DepHealth, report_is_healthy, check_severity, Severity
+
     deps_raw = res.get("deps") or []
-    deps = [d if isinstance(d, DepHealth) else DepHealth(d["name"], d["ok"], d.get("detail") or "",
-                                                         severity=d.get("severity"))
-            for d in deps_raw]
+    deps = [
+        d
+        if isinstance(d, DepHealth)
+        else DepHealth(d["name"], d["ok"], d.get("detail") or "", severity=d.get("severity"))
+        for d in deps_raw
+    ]
     rep = HealthReport(checks=res["checks"], notes=res.get("notes") or [], deps=deps)
-    unhealthy = [c for c in res["checks"]
-                 if check_severity(c) in (Severity.FAIL, Severity.UNKNOWN)]
+    unhealthy = [c for c in res["checks"] if check_severity(c) in (Severity.FAIL, Severity.UNKNOWN)]
     if unhealthy:
         print("  still needs a human:")
         for c in unhealthy:
@@ -862,7 +1039,9 @@ def cmd_autopilot(cfg: Config, args) -> int:
         print("  readiness -> unhealthy (dependency / severity)")
     else:
         print("  readiness -> all checks pass")
-    print("  go-live (separate, when you want posts to ship): connect Zernio in Studio Go-Live OR `fanops publish-queue` by hand")
+    print(
+        "  go-live (separate, when you want posts to ship): connect Zernio in Studio Go-Live OR `fanops publish-queue` by hand"
+    )
     return 0 if report_is_healthy(rep) else 1
 
 
@@ -870,19 +1049,24 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv if argv is not None else sys.argv[1:])
     cfg = Config()
-    load_dotenv(cfg.root / ".env", override=True)   # .env is operator truth — beat stale shell env (Studio restart)
-    from fanops import daemon as _daemon             # local: avoid widening cli's module-top import surface
+    load_dotenv(cfg.root / ".env", override=True)  # .env is operator truth — beat stale shell env (Studio restart)
+    from fanops import daemon as _daemon  # local: avoid widening cli's module-top import surface
+
     _pinned = _daemon.root_divergence(cfg)
-    if _pinned is not None:                          # cwd fallback ≠ daemon WorkingDirectory (FANOPS_ROOT shell-only by design)
-        print(f"ERROR: FanOps is operating on {cfg.root} (root fell back to cwd) but the installed daemon "
-              f"is pinned to {_pinned} -- export FANOPS_ROOT={_pinned} or cd there so this command reads "
-              f"the same ledger.", file=sys.stderr)
+    if _pinned is not None:  # cwd fallback ≠ daemon WorkingDirectory (FANOPS_ROOT shell-only by design)
+        print(
+            f"ERROR: FanOps is operating on {cfg.root} (root fell back to cwd) but the installed daemon "
+            f"is pinned to {_pinned} -- export FANOPS_ROOT={_pinned} or cd there so this command reads "
+            f"the same ledger.",
+            file=sys.stderr,
+        )
         # Fail-closed for every verb except daemon status (the one surface that prints both roots).
         if not (args.cmd == "daemon" and getattr(args, "dae_cmd", None) == "status"):
             return 2
 
     try:
         from fanops.cli_dispatch import dispatch
+
         return dispatch(args, cfg)
     except ControlFileError as e:
         # A control file (ledger.json/accounts.json) is malformed — almost always a hand-edit
@@ -926,8 +1110,7 @@ def main(argv: list[str] | None = None) -> int:
         # (ffmpeg/ffprobe/whisper) handles its own timeout into a per-unit error state. One
         # operator-actionable line + exit 2, never a raw traceback.
         tool = e.cmd[0] if isinstance(e.cmd, (list, tuple)) and e.cmd else str(e.cmd)
-        print(f"{tool} timed out after {e.timeout:.0f}s — check the network/file and re-run",
-              file=sys.stderr)
+        print(f"{tool} timed out after {e.timeout:.0f}s — check the network/file and re-run", file=sys.stderr)
         return 2
 
 
@@ -958,20 +1141,22 @@ def _check_preflight(cfg: Config) -> int:
         called. Never an API key, an apiKeyHelper or a cloud provider."""
     import shutil
     from fanops.llm import claude_login_problem, claude_login_status
+
     problems = []
     cli_bin = cfg.llm_cli_binary
     # Missing binary is health_probes.llm_cli_dep_health (a failure row), not this refusal.
-    if shutil.which(cli_bin) is not None and (login_problem := claude_login_problem(claude_login_status(),
-                                                                                    cfg.root / ".env")):
+    if shutil.which(cli_bin) is not None and (
+        login_problem := claude_login_problem(claude_login_status(), cfg.root / ".env")
+    ):
         problems.append(login_problem)
     _raw_poster = (cfg.poster_backend_raw or "").strip().lower()
     if _raw_poster == "zernio" and cfg.zernio_api_key is None:
         problems.append(
             "Global poster set to zernio but ZERNIO_API_KEY not set — connect Zernio in Studio Go-Live. "
-            "Publishing would fail.")
+            "Publishing would fail."
+        )
     if problems:
-        print("preflight: refusing to run — this config would silently produce no output:",
-              file=sys.stderr)
+        print("preflight: refusing to run — this config would silently produce no output:", file=sys.stderr)
         for p in problems:
             print(f"  - {p}", file=sys.stderr)
         return 2
@@ -981,11 +1166,14 @@ def _check_preflight(cfg: Config) -> int:
 def _gates_blocked_note(s) -> str | None:
     return cli_run.gates_blocked_note(s)
 
+
 def _learn_pass(cfg: Config, *, window: str = "30d") -> None:
     return cli_run.learn_pass(cfg, window=window)
 
+
 def _fresh_run_base_time() -> str:
     return cli_run.fresh_run_base_time()
+
 
 def _cmd_run_pass(cfg: Config, base_time: str) -> dict | None:
     """One respond+advance converge-then-learn pass. None = halted (run-halted line already on stderr).
@@ -1001,8 +1189,10 @@ def _cmd_run_pass(cfg: Config, base_time: str) -> dict | None:
         raise outcome.reraise
     return outcome.status
 
+
 def _running_code_sha(cfg: Config) -> str | None:
     return cli_run.running_code_sha(cfg)
+
 
 def _heartbeat(cfg: Config, s: dict, *, origin: str | None = None) -> None:
     """B5/E2: emit a heartbeat line every run/advance so an external monitor diffing consecutive
@@ -1016,9 +1206,12 @@ def _heartbeat(cfg: Config, s: dict, *, origin: str | None = None) -> None:
     print(json.dumps(hb), flush=True)
     cli_run.heartbeat_log(cfg, hb, origin=origin)
 
+
 def cmd_run(cfg: Config, args) -> int:
-    if (rc := _check_accounts(cfg)):  return rc
-    if (rc := _check_preflight(cfg)):  return rc
+    if rc := _check_accounts(cfg):
+        return rc
+    if rc := _check_preflight(cfg):
+        return rc
     if args.loop:
         try:
             interval = daemon.parse_interval(args.interval)
@@ -1034,20 +1227,22 @@ def cmd_run(cfg: Config, args) -> int:
         # precedes the pass and carries this pid, so a fresh pump reads as current seconds after it
         # starts, never by the previous process's last heartbeat.
         while True:
-            load_dotenv(cfg.root / ".env", override=True)   # operator disk truth each tick (B01 C1)
-            cfg = Config(cfg.root)                          # side-effect-free; re-read after dotenv
+            load_dotenv(cfg.root / ".env", override=True)  # operator disk truth each tick (B01 C1)
+            cfg = Config(cfg.root)  # side-effect-free; re-read after dotenv
             base_time = _fresh_run_base_time()
             try:
                 get_logger(cfg)("run", "-", "tick", pid=os.getpid(), code=_running_code_sha(cfg))
                 with fail_open("run.ensure_keeper_loaded"):
-                    daemon.ensure_keeper_loaded(cfg)        # keeper cannot reload itself when unloaded
+                    daemon.ensure_keeper_loaded(cfg)  # keeper cannot reload itself when unloaded
                 from fanops.health import refresh_runtime_snapshots
+
                 refresh_runtime_snapshots(cfg)
                 if (s := _cmd_run_pass(cfg, base_time)) is not None:
-                    _heartbeat(cfg, s, origin="loop"); print(s)
+                    _heartbeat(cfg, s, origin="loop")
+                    print(s)
                     refresh_runtime_snapshots(cfg)
             except RunBusyError as e:
-                print(str(e), file=sys.stderr)   # skip this tick; next --interval retries
+                print(str(e), file=sys.stderr)  # skip this tick; next --interval retries
             except Exception as e:
                 # Outer tick fault (heartbeat/snapshots): REFUSE → next interval; not fail_open theatre.
                 get_logger(cfg)("run", "-", "halted", err=f"{type(e).__name__}: {e}"[:160])
@@ -1061,12 +1256,15 @@ def cmd_run(cfg: Config, args) -> int:
         if (s := _cmd_run_pass(cfg, args.base_time)) is None:
             return 1
     except RunBusyError as e:
-        print(str(e), file=sys.stderr); return 1
+        print(str(e), file=sys.stderr)
+        return 1
     # E2: emit one heartbeat for the WHOLE run from the final advance summary (so
     # published_in_run/last_published_age_hours reflect this run incl. the learning pass effect).
-    _heartbeat(cfg, s); print(s)
+    _heartbeat(cfg, s)
+    print(s)
     # MOL-960: stuck gates after converge → NONZERO; pause / clean converge → 0.
     return 1 if _gates_blocked_note(s) else 0
+
 
 def _studio_port_busy(host: str, port: int) -> bool:
     # Liveness probe for the studio launch guard: something must be ACCEPTING on the port. Never test
@@ -1075,6 +1273,7 @@ def _studio_port_busy(host: str, port: int) -> bool:
     # KeepAlive={SuccessfulExit:false} never restarted it (2026-07-10 bricked-resident incident).
     # A refused/failed connect is the probe's expected negative, not an error to log.
     import socket
+
     try:
         with socket.create_connection((host or "127.0.0.1", port), timeout=1.0):
             return True
@@ -1086,6 +1285,7 @@ def _studio_ipv6_foreign_listener(port: int) -> bool:
     """True when ::1:port accepts but is not FanOps /_fingerprint (e.g. Cursor MCP → 'Not found.')."""
     import socket
     from fanops import daemon_studio
+
     try:
         with socket.create_connection(("::1", port), timeout=1.0):
             pass
@@ -1094,26 +1294,30 @@ def _studio_ipv6_foreign_listener(port: int) -> bool:
     return daemon_studio._studio_get_fingerprint("::1", port) is None
 
 
-
 def cmd_ingest(cfg: Config) -> int:
     # Phase-B-followup: catalogue under a transaction (B4). M05: sha256+copy+ffprobe run lock-free
     # (stage_inbox_candidates); only Source mint runs in-lock; archive AFTER commit.
     from fanops.ingest import stage_inbox_candidates, ingest_staged, _archive_staged
+
     staged = stage_inbox_candidates(cfg)
     with Ledger.transaction(cfg) as led:
         led, counts = ingest_staged(led, cfg, staged)
         total = len(led.sources)
     _archive_staged(cfg, staged)
     write_digest(Ledger.load(cfg), cfg)
-    print(f"ingested -> {counts.added} new ({total} total; {counts.deduped} dup, "
-          f"{counts.excluded} excluded, {counts.skipped} skipped)"); return 0   # ING-2: this-pass delta, not cumulative
+    print(
+        f"ingested -> {counts.added} new ({total} total; {counts.deduped} dup, "
+        f"{counts.excluded} excluded, {counts.skipped} skipped)"
+    )
+    return 0  # ING-2: this-pass delta, not cumulative
 
 
 def cmd_pull(cfg: Config, args) -> int:
     # Phase-B-followup: the yt-dlp DOWNLOAD (network, slow) runs OUTSIDE the lock; only the
     # ingest of what landed runs inside the transaction.
     from fanops.ingest import _pull_stage, stage_inbox_candidates, ingest_staged, _archive_staged
-    produced = download_url(cfg, args.url)       # network, NO lock held; returns the files it produced (in .pull stage)
+
+    produced = download_url(cfg, args.url)  # network, NO lock held; returns the files it produced (in .pull stage)
     staged = stage_inbox_candidates(cfg, origin="url", inbox=_pull_stage(cfg), origin_paths=produced)
     with Ledger.transaction(cfg) as led:
         # per-file origin (audit c0-f1 / ING-6): the pull catalogues ONLY its isolated .pull stage, so a
@@ -1122,27 +1326,36 @@ def cmd_pull(cfg: Config, args) -> int:
         total = len(led.sources)
     _archive_staged(cfg, staged)
     write_digest(Ledger.load(cfg), cfg)
-    print(f"pulled -> {counts.added} new ({total} total)"); return 0
+    print(f"pulled -> {counts.added} new ({total} total)")
+    return 0
 
 
 def cmd_respond(cfg: Config) -> int:
     from fanops.pipeline_run import run_lease
+
     with run_lease(cfg):
         n = get_responder(cfg).answer_pending(cfg)
-    print(f"responder answered {n} request(s)"); return 0
+    print(f"responder answered {n} request(s)")
+    return 0
 
 
 def cmd_digest(cfg: Config) -> int:
-    write_digest(Ledger.load(cfg), cfg); print(f"wrote {cfg.digest_path}"); return 0
+    write_digest(Ledger.load(cfg), cfg)
+    print(f"wrote {cfg.digest_path}")
+    return 0
 
 
 def cmd_advance(cfg: Config, args) -> int:
-    if (rc := _check_accounts(cfg)):  return rc
-    if (rc := _check_preflight(cfg)):  return rc
+    if rc := _check_accounts(cfg):
+        return rc
+    if rc := _check_preflight(cfg):
+        return rc
     from fanops.pipeline_run import run_lease
+
     with run_lease(cfg):
         s = advance(cfg, base_time=args.base_time)
-    _heartbeat(cfg, s); print(s)
+    _heartbeat(cfg, s)
+    print(s)
     return 1 if _gates_blocked_note(s) else 0
 
 
@@ -1152,23 +1365,35 @@ def cmd_unhold(cfg: Config, args) -> int:
     # operator who has reviewed it forces it back into the caption gate from here. Tight
     # transaction, local-only mutation (no network), like resolve.
     from fanops.models import ClipState
+
     with Ledger.transaction(cfg) as led:
         if args.clip_id not in led.clips:
-            print(f"no such clip: {args.clip_id}", file=sys.stderr); return 2
-        c = led.clips[args.clip_id]; c.held = False; c.held_reason = None
+            print(f"no such clip: {args.clip_id}", file=sys.stderr)
+            return 2
+        c = led.clips[args.clip_id]
+        c.held = False
+        c.held_reason = None
         led.set_clip_state(args.clip_id, ClipState.captions_requested)  # re-enter the caption gate
-    print(f"unheld {args.clip_id}"); return 0
+    print(f"unheld {args.clip_id}")
+    return 0
 
 
 def cmd_retry_source(cfg: Config, args) -> int:
     from fanops.pipeline import resume_source
+
     with Ledger.transaction(cfg) as led:
         if args.source_id not in led.sources:
-            print(f"no such source: {args.source_id}", file=sys.stderr); return 2
+            print(f"no such source: {args.source_id}", file=sys.stderr)
+            return 2
         if not resume_source(led, args.source_id, from_stage=args.from_stage, force=args.force, cfg=cfg):
             st = led.sources[args.source_id].state.value
-            print(f"retry-source {args.source_id}: not recoverable (state={st}; use --force --from-stage catalogued for terminal sources)", file=sys.stderr); return 2
-    print(f"retry-source {args.source_id}"); return 0
+            print(
+                f"retry-source {args.source_id}: not recoverable (state={st}; use --force --from-stage catalogued for terminal sources)",
+                file=sys.stderr,
+            )
+            return 2
+    print(f"retry-source {args.source_id}")
+    return 0
 
 
 def cmd_retire_source(cfg: Config, args) -> int:
@@ -1176,64 +1401,81 @@ def cmd_retire_source(cfg: Config, args) -> int:
     # before cascade. Ledger.retire_source itself is unchanged (Studio depends on it).
     from fanops.audit import write_audit
     from fanops import ledger_wipe
+
     led_ro = Ledger.load(cfg)
     if args.source_id not in led_ro.sources:
-        print(f"no such source: {args.source_id}", file=sys.stderr); return 2
+        print(f"no such source: {args.source_id}", file=sys.stderr)
+        return 2
     preview = led_ro.preview_retire_cascade(args.source_id)
     if not args.i_understand_this_deletes_unshipped_media:
         line = json.dumps({"source_id": args.source_id, **preview}, indent=2)
     else:
         snap = Ledger.snapshot(cfg)
         if not ledger_wipe.snapshot_is_restorable(snap, cfg):
-            get_logger(cfg)("retire-source", args.source_id, "refused_snapshot_unrestorable",
-                            snapshot=str(snap))
+            get_logger(cfg)("retire-source", args.source_id, "refused_snapshot_unrestorable", snapshot=str(snap))
             return 2
         with Ledger.transaction(cfg) as led:
             led.retire_source(args.source_id)
         write_audit(cfg, "retire_source", [args.source_id], reason="cli_retire")
         line = f"retire-source {args.source_id}"
-    print(line); return 0
+    print(line)
+    return 0
 
 
 def cmd_promote_source(cfg: Config, args) -> int:
     from fanops.pipeline import promote_source
+
     with Ledger.transaction(cfg) as led:
         if args.source_id not in led.sources:
-            print(f"no such source: {args.source_id}", file=sys.stderr); return 2
+            print(f"no such source: {args.source_id}", file=sys.stderr)
+            return 2
         if not promote_source(led, args.source_id):
             st = led.sources[args.source_id].state.value
-            print(f"promote-source {args.source_id}: not promotable (state={st}; only discovered)", file=sys.stderr); return 2
-    print(f"promote-source {args.source_id}"); return 0
+            print(f"promote-source {args.source_id}: not promotable (state={st}; only discovered)", file=sys.stderr)
+            return 2
+    print(f"promote-source {args.source_id}")
+    return 0
 
 
 def cmd_retry_metrics(cfg: Config, args) -> int:
     from fanops.models import PostState
+
     with Ledger.transaction(cfg) as led:
         if args.post_id not in led.posts:
-            print(f"no such post: {args.post_id}", file=sys.stderr); return 2
+            print(f"no such post: {args.post_id}", file=sys.stderr)
+            return 2
         p = led.posts[args.post_id]
-        if p.state is PostState.published:    # leave it published so the next track pass re-pulls
-            print(f"retry-metrics {args.post_id}: will re-pull on next track"); return 0
-        print(f"retry-metrics {args.post_id}: not published (state={p.state.value})", file=sys.stderr); return 2
+        if p.state is PostState.published:  # leave it published so the next track pass re-pulls
+            print(f"retry-metrics {args.post_id}: will re-pull on next track")
+            return 0
+        print(f"retry-metrics {args.post_id}: not published (state={p.state.value})", file=sys.stderr)
+        return 2
 
 
 def cmd_discover(cfg: Config, args) -> int:
     from pathlib import Path as _P
     from fanops.discover import discover as _discover
+
     root = _P(args.folder)
     if not root.exists() or not root.is_dir():
-        print(f"no such folder: {args.folder}", file=sys.stderr); return 2
+        print(f"no such folder: {args.folder}", file=sys.stderr)
+        return 2
     s = _discover(cfg, [root])
-    print(f"discovered {s['found']} candidate(s): {s['new']} new in 00_review/, {s['skipped']} already seen. "
-          f"Review them in Finder, move keepers into 00_review/approved/, then `fanops intake`.")
+    print(
+        f"discovered {s['found']} candidate(s): {s['new']} new in 00_review/, {s['skipped']} already seen. "
+        f"Review them in Finder, move keepers into 00_review/approved/, then `fanops intake`."
+    )
     return 0
 
 
 def cmd_intake(cfg: Config) -> int:
     from fanops.discover import intake as _intake
+
     s = _intake(cfg)
-    print(f"intake: {s['intaken']} approved original(s) copied into 01_inbox/ "
-          f"({s['approved']} approved, {s['missing']} missing). Run `fanops advance`/`run` to pipeline them.")
+    print(
+        f"intake: {s['intaken']} approved original(s) copied into 01_inbox/ "
+        f"({s['approved']} approved, {s['missing']} missing). Run `fanops advance`/`run` to pipeline them."
+    )
     return 0
 
 
@@ -1242,8 +1484,10 @@ def cmd_studio(cfg: Config, args) -> int:
     # module top — keeps `import fanops.cli` (hence every other verb) working on a core,
     # no-[studio] install. Mirrors the discover/intake lazy-import idiom (cli.py:325,334).
     from fanops.daemon_studio import _studio_bind_host_refused, install_studio, stop_studio
-    if (refused := _studio_bind_host_refused(args.host)):
-        print(refused, file=sys.stderr); return 2
+
+    if refused := _studio_bind_host_refused(args.host):
+        print(refused, file=sys.stderr)
+        return 2
     if args.install:
         res = install_studio(cfg, host=args.host, port=args.port, wait=True)
         print(f"Studio service installed -> {res['studio_plist']}")
@@ -1263,6 +1507,7 @@ def cmd_studio(cfg: Config, args) -> int:
             )
             return 2
         from fanops.studio_desktop import open_studio_window
+
         return open_studio_window(url)
     if not args.managed and not args.dev_reload:
         print(
@@ -1285,9 +1530,10 @@ def cmd_studio(cfg: Config, args) -> int:
         return 2
     from fanops.studio.app import create_app
     from fanops.health import system_health
+
     app = create_app(cfg)
     print(f"FanOps Studio on http://{args.host}:{args.port}  (Ctrl-C to stop)")
-    for d in system_health(cfg):                       # the live dependency verdict at launch — visible, not buried
+    for d in system_health(cfg):  # the live dependency verdict at launch — visible, not buried
         print(f"  [{'ok  ' if d.ok else 'DOWN'}] {d.name}: {d.detail}")
     # debug EXPLICITLY off (stage-5 audit): a stray FLASK_DEBUG=1 in the operator's env would
     # otherwise enable the Werkzeug interactive debugger — arbitrary code exec on the cockpit.
@@ -1305,16 +1551,18 @@ def cmd_studio(cfg: Config, args) -> int:
     return 0
 
 
-
 def _reframe_mutation(paths, args) -> int:
     """The MUTATION verbs. Split out so cmd_reframe's read-only path stays exactly what it was."""
     import json as _json, time as _time
     from fanops import reframe_apply as ra
+
     if args.status:
-        print(_json.dumps(ra.run_status(paths, args.status), indent=2, sort_keys=True, default=str)); return 0
+        print(_json.dumps(ra.run_status(paths, args.status), indent=2, sort_keys=True, default=str))
+        return 0
     if args.rollback:
         r = ra.rollback_run(paths, args.rollback, clip_id=args.clip)
-        print(_json.dumps({k: v for k, v in r.items() if k != "clips"}, indent=2, sort_keys=True)); return 0
+        print(_json.dumps({k: v for k, v in r.items() if k != "clips"}, indent=2, sort_keys=True))
+        return 0
     if args.cleanup:
         r = ra.cleanup_run(paths, args.cleanup)
         print(_json.dumps(r, indent=2, sort_keys=True))
@@ -1325,14 +1573,24 @@ def _reframe_mutation(paths, args) -> int:
     man = None
     if not args.resume:
         if not args.manifest:
-            print("--apply needs --manifest <reviewed full-corpus dry-run manifest>", file=sys.stderr); return 2
+            print("--apply needs --manifest <reviewed full-corpus dry-run manifest>", file=sys.stderr)
+            return 2
         man = _json.loads(open(args.manifest, encoding="utf-8").read())
         if man.get("partial"):
-            print("REFUSED: that manifest is PARTIAL. A corpus mutation may not rest on a corpus-wide claim "
-                  "the dry-run itself declined to make.", file=sys.stderr)
+            print(
+                "REFUSED: that manifest is PARTIAL. A corpus mutation may not rest on a corpus-wide claim "
+                "the dry-run itself declined to make.",
+                file=sys.stderr,
+            )
             return 2
-    out = ra.apply_run(paths, manifest=man or {"clips": []}, run_id=run_id, source_id=args.source,
-                       limit=args.limit, dry_plan_only=bool(args.plan_only))
+    out = ra.apply_run(
+        paths,
+        manifest=man or {"clips": []},
+        run_id=run_id,
+        source_id=args.source,
+        limit=args.limit,
+        dry_plan_only=bool(args.plan_only),
+    )
     print(_json.dumps({k: v for k, v in out.items() if k != "clips"}, indent=2, sort_keys=True, default=str))
     if out.get("clean") is False:
         print("*** THE MIGRATION IS NOT CLEAN — see ledger_changed / undeclared_writes ***", file=sys.stderr)
@@ -1345,6 +1603,7 @@ def cmd_overlay_reburn(cfg: Config, args) -> int:
     unlink). `fanops reframe --status` will not understand or_ run dirs."""
     from fanops import overlay_reburn as ob
     from fanops.reframe_apply import MigrationLockHeld
+
     try:
         if args.apply:
             cmd_pause(cfg, on=True)
@@ -1372,17 +1631,27 @@ def cmd_reframe(cfg: Config, args) -> int:
     import tempfile
     from pathlib import Path
     from fanops.reframe import ReframePaths, run_dry_run
-    verbs = [bool(args.dry_run), bool(args.apply), bool(args.status), bool(args.resume),
-             bool(args.rollback), bool(args.cleanup)]
+
+    verbs = [
+        bool(args.dry_run),
+        bool(args.apply),
+        bool(args.status),
+        bool(args.resume),
+        bool(args.rollback),
+        bool(args.cleanup),
+    ]
     if sum(verbs) != 1:
-        print("fanops reframe needs EXACTLY ONE of: --dry-run | --apply | --status | --resume | --rollback | "
-              "--cleanup. Mutation is never implied.", file=sys.stderr)
+        print(
+            "fanops reframe needs EXACTLY ONE of: --dry-run | --apply | --status | --resume | --rollback | "
+            "--cleanup. Mutation is never implied.",
+            file=sys.stderr,
+        )
         return 2
     scratch = Path(args.scratch) if args.scratch else Path(tempfile.mkdtemp(prefix="fanops_reframe_"))
-    owned = not args.scratch                                    # RC-10: WE minted it -> WE remove it (operator --scratch is theirs)
+    owned = not args.scratch  # RC-10: WE minted it -> WE remove it (operator --scratch is theirs)
     paths = ReframePaths.build(cfg.root, scratch)
     if not args.dry_run:
-        return _reframe_mutation(paths, args)                   # mutation verbs OWN their scratch (backups/resume/--cleanup)
+        return _reframe_mutation(paths, args)  # mutation verbs OWN their scratch (backups/resume/--cleanup)
     try:
         man = run_dry_run(paths, limit=args.limit, argv=sys.argv[1:])
         if args.json:
@@ -1405,13 +1674,14 @@ def cmd_reframe(cfg: Config, args) -> int:
             print("  go/no-go: SUPPRESSED (a partial run cannot support a corpus-wide claim)")
         else:
             b = s["go_no_go"]["blockers"]
-            print(f"  go/no-go: {b and 'BLOCKED: ' + '; '.join(b) or 'no blockers'} ({s['go_no_go']['eligible']} eligible"
-                  f" — STRUCTURAL only; a visual pass is still required before any reframe)")
+            print(
+                f"  go/no-go: {b and 'BLOCKED: ' + '; '.join(b) or 'no blockers'} ({s['go_no_go']['eligible']} eligible"
+                f" — STRUCTURAL only; a visual pass is still required before any reframe)"
+            )
         return 0
     finally:
         if owned:
-            shutil.rmtree(scratch, ignore_errors=True)          # RC-10: the auto dry-run scratch NEVER leaks to /tmp
-
+            shutil.rmtree(scratch, ignore_errors=True)  # RC-10: the auto dry-run scratch NEVER leaks to /tmp
 
 
 if __name__ == "__main__":

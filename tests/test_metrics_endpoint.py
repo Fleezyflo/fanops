@@ -1,4 +1,5 @@
 """MOL-357: Prometheus-style GET /metrics on the Studio app."""
+
 import json
 import pytest
 
@@ -11,6 +12,7 @@ from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, P
 
 def _client(cfg):
     from fanops.studio.app import create_app
+
     app = create_app(cfg)
     app.config.update(TESTING=True)
     return app.test_client()
@@ -18,20 +20,63 @@ def _client(cfg):
 
 def _seed_posts(cfg):
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(json.dumps({"accounts": [
-        {"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active", "persona": "hype"}]}))
+    cfg.accounts_path.write_text(
+        json.dumps(
+            {
+                "accounts": [
+                    {
+                        "handle": "@a",
+                        "account_id": "1",
+                        "platforms": ["instagram"],
+                        "status": "active",
+                        "persona": "hype",
+                    }
+                ]
+            }
+        )
+    )
     led = Ledger.load(cfg)
     led.add_source(Source(id="src_1", source_path="/s.mp4", language="en"))
-    led.add_moment(Moment(id="mom_1", parent_id="src_1", content_token="0-7", start=0, end=7,
-                          reason="r", state=MomentState.clipped))
+    led.add_moment(
+        Moment(
+            id="mom_1", parent_id="src_1", content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped
+        )
+    )
     led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/x.mp4", aspect=Fmt.r9x16, state=ClipState.queued))
-    led.add_post(Post(id="p_review", parent_id="clip_1", account="a", account_id="1",
-                      platform=Platform.instagram, caption="R", state=PostState.awaiting_approval))
-    led.add_post(Post(id="p_queued", parent_id="clip_1", account="a", account_id="1",
-                      platform=Platform.instagram, caption="Q", state=PostState.queued))
-    led.add_post(Post(id="p_shipped", parent_id="clip_1", account="a", account_id="1",
-                      platform=Platform.instagram, caption="P", state=PostState.published,
-                      public_url="https://example.com/p"))
+    led.add_post(
+        Post(
+            id="p_review",
+            parent_id="clip_1",
+            account="a",
+            account_id="1",
+            platform=Platform.instagram,
+            caption="R",
+            state=PostState.awaiting_approval,
+        )
+    )
+    led.add_post(
+        Post(
+            id="p_queued",
+            parent_id="clip_1",
+            account="a",
+            account_id="1",
+            platform=Platform.instagram,
+            caption="Q",
+            state=PostState.queued,
+        )
+    )
+    led.add_post(
+        Post(
+            id="p_shipped",
+            parent_id="clip_1",
+            account="a",
+            account_id="1",
+            platform=Platform.instagram,
+            caption="P",
+            state=PostState.published,
+            public_url="https://example.com/p",
+        )
+    )
     led.save()
 
 

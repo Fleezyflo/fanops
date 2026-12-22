@@ -17,20 +17,28 @@ THREE load-bearing invariants:
      safe direction, writes FANOPS_LIVE=0) needs no confirm.
   3. The ZERNIO_API_KEY is NEVER echoed, logged, or returned in an ActionResult — only a boolean
      "set". set_zernio_config tests the key by calling Zernio; it never hands it back."""
+
 from __future__ import annotations
 import os
 import re
 from pathlib import Path
 from typing import NamedTuple, Optional, TYPE_CHECKING
+
 if TYPE_CHECKING:
     from datetime import datetime
 
 from fanops.config import Config, _LIVE_BACKENDS
-from fanops.accounts import (Accounts, write_integration, add_account as _accounts_add_account,
-                             set_status as _accounts_set_status, remove_account as _accounts_remove_account,
-                             set_persona as _accounts_set_persona,
-                             set_backend as _accounts_set_backend, ensure_channel as _accounts_ensure_channel,
-                             load_accounts_safe)
+from fanops.accounts import (
+    Accounts,
+    write_integration,
+    add_account as _accounts_add_account,
+    set_status as _accounts_set_status,
+    remove_account as _accounts_remove_account,
+    set_persona as _accounts_set_persona,
+    set_backend as _accounts_set_backend,
+    ensure_channel as _accounts_ensure_channel,
+    load_accounts_safe,
+)
 from fanops.log import get_logger
 from fanops import secret_provider
 from fanops.autopilot import set_env_var, unset_env_var
@@ -40,7 +48,7 @@ from fanops.post import zernio
 from fanops.settings import OPERATOR_FLAGS
 from fanops.studio.actions_common import ActionResult
 
-_PLATFORM_VALUES = frozenset(p.value for p in Platform)   # the platforms FanOps can route (M3)
+_PLATFORM_VALUES = frozenset(p.value for p in Platform)  # the platforms FanOps can route (M3)
 
 
 def _dual_write(cfg: Config, key: str, value: str) -> Optional[str]:
@@ -55,7 +63,7 @@ def _dual_write(cfg: Config, key: str, value: str) -> Optional[str]:
         except (OSError, ValueError) as exc:
             return str(exc)[:160]
         try:
-            unset_env_var(cfg.root / ".env", key)          # scrub any legacy plaintext secret
+            unset_env_var(cfg.root / ".env", key)  # scrub any legacy plaintext secret
         except OSError as exc:
             return f"could not scrub legacy {key} from .env: {str(exc)[:140]}"
     else:
@@ -87,7 +95,7 @@ def _dotenv_assignment(env_path: Path, key: str) -> Optional[str]:
         stripped = ln.lstrip()
         raw_key = ln.split("=", 1)[0].strip()
         had_export = raw_key.startswith("export ")
-        bare_key = raw_key[len("export "):].strip() if had_export else raw_key
+        bare_key = raw_key[len("export ") :].strip() if had_export else raw_key
         if stripped and not stripped.startswith("#") and bare_key == key:
             return ln.split("=", 1)[1].strip() if "=" in ln else ""
     return None
@@ -101,7 +109,7 @@ def set_zernio_config(cfg: Config, key: str) -> ActionResult:
     key = (key or "").strip()
     if not key:
         return ActionResult(ok=False, error="enter your Zernio API key (Settings > API Keys).")
-    err = _dual_write(cfg, "ZERNIO_API_KEY", key)        # write-only: stored, never echoed back
+    err = _dual_write(cfg, "ZERNIO_API_KEY", key)  # write-only: stored, never echoed back
     if err:
         return ActionResult(ok=False, error=err)
     try:
@@ -109,8 +117,11 @@ def set_zernio_config(cfg: Config, key: str) -> ActionResult:
     except ZernioAuthError:
         # Fixed message (no str(exc)) so the key can never leak through the exception text. The key WAS
         # dual-written, so tell the operator it's saved (re-enter to correct), still no echo.
-        return ActionResult(ok=False, error="Zernio auth failed — check your ZERNIO_API_KEY (the test "
-                            "request was rejected; key saved — re-enter to correct).")
+        return ActionResult(
+            ok=False,
+            error="Zernio auth failed — check your ZERNIO_API_KEY (the test "
+            "request was rejected; key saved — re-enter to correct).",
+        )
     if not reachable:
         return ActionResult(ok=False, error="Saved ZERNIO_API_KEY but could not reach Zernio — try again.")
     return ActionResult(ok=True, detail={"key_set": cfg.zernio_api_key is not None, "auth": "ok"})
@@ -141,23 +152,29 @@ def set_account_backend(cfg: Config, handle: str, platform: str, backend: str, c
     bk = (backend or "").strip().lower()
     is_live = bk in _LIVE_BACKENDS
     if is_live:
-        if not cfg.backend_has_creds(bk):                # name the right key per backend
+        if not cfg.backend_has_creds(bk):  # name the right key per backend
             need = {"zernio": "ZERNIO_API_KEY"}.get(bk, "the backend's API key")
             return ActionResult(ok=False, error=f"not ready — connect {bk} first (set {need}).")
         if not confirmed:
-            return ActionResult(ok=False, error=f"routing {handle}'s {platform} to {bk} publishes to the "
-                                "REAL account — tick the confirm box, then click again.")
+            return ActionResult(
+                ok=False,
+                error=f"routing {handle}'s {platform} to {bk} publishes to the "
+                "REAL account — tick the confirm box, then click again.",
+            )
         # H3: a LIVE route must target a real per-platform integration id — without one the publish is
         # mis-targeted or burnt. The shared legacy account_id is NOT a valid per-channel provider id.
         acct = next((a for a in Accounts.load(cfg).accounts if a.handle == handle), None)
         if not (acct and acct.integrations.get(platform)):
-            return ActionResult(ok=False, error=f"{handle} has no {platform} integration id — map the "
-                                f"{platform} channel (Discover → Adopt) first, then route it to {bk}.")
+            return ActionResult(
+                ok=False,
+                error=f"{handle} has no {platform} integration id — map the "
+                f"{platform} channel (Discover → Adopt) first, then route it to {bk}.",
+            )
     try:
         _accounts_set_backend(cfg, handle, platform, bk)
     except KeyError:
         return ActionResult(ok=False, error=f"no such account: {handle}")
-    except ValueError as exc:                            # unknown platform / backend
+    except ValueError as exc:  # unknown platform / backend
         return ActionResult(ok=False, error=str(exc))
     except Exception as exc:
         get_logger(cfg)("golive", handle, "route_failed", err=str(exc)[:160])
@@ -179,7 +196,7 @@ def add_account(cfg: Config, handle: str, platforms: list, persona: str = "") ->
         return ActionResult(ok=False, error=f"pick at least one platform for {handle}")
     try:
         handle = _accounts_add_account(cfg, handle, platforms, persona=(persona or "").strip())
-    except ValueError as exc:                            # duplicate handle / unknown platform / blank
+    except ValueError as exc:  # duplicate handle / unknown platform / blank
         return ActionResult(ok=False, error=str(exc))
     except Exception as exc:
         get_logger(cfg)("golive", handle, "add_account_failed", err=str(exc)[:160])
@@ -217,24 +234,30 @@ def install_daemon(cfg: Config, interval: str = "10m") -> ActionResult:
     unattended loop. Off-darwin / launchctl-absent / bad interval ->
     clean ActionResult (never a trace)."""
     from fanops import daemon
+
     try:
         secs = daemon.parse_interval(interval)
         res = daemon.install(cfg, interval=secs)
     except (RuntimeError, ToolchainMissingError, ValueError) as exc:
         return ActionResult(ok=False, error=f"daemon install failed: {reason(exc)}")
-    return ActionResult(ok=res.get("loaded", False), detail={"daemon_installed": True, "interval": secs,
-                        "loaded": res.get("loaded", False)})
+    return ActionResult(
+        ok=res.get("loaded", False),
+        detail={"daemon_installed": True, "interval": secs, "loaded": res.get("loaded", False)},
+    )
 
 
 def uninstall_daemon(cfg: Config) -> ActionResult:
     """Unload + remove the launchd pipeline driver from the Go-Live tab — no CLI. Off-darwin / launchctl-absent
     -> clean ActionResult. Confirms the real outcome (daemon.stop reports stopped only if the label is gone)."""
     from fanops import daemon
+
     try:
         res = daemon.stop(cfg, remove=True)
     except (RuntimeError, ToolchainMissingError) as exc:
         return ActionResult(ok=False, error=f"daemon uninstall failed: {reason(exc)}")
-    return ActionResult(ok=res.get("stopped", False), detail={"daemon_removed": True, "stopped": res.get("stopped", False)})
+    return ActionResult(
+        ok=res.get("stopped", False), detail={"daemon_removed": True, "stopped": res.get("stopped", False)}
+    )
 
 
 # ── Advanced learning levers (Phase 6) ──────────────────────────────────────────────────────────────
@@ -270,6 +293,7 @@ def set_pipeline_paused(cfg: Config, on: bool) -> ActionResult:
     """Operator brake for the unattended pump — writes/removes 00_control/paused. NOT an env var: it is a
     control FILE, so it survives restarts and carries no go-live coupling."""
     from fanops.pipeline_run import set_paused, paused
+
     try:
         set_paused(cfg, on)
     except OSError as exc:
@@ -320,11 +344,13 @@ def map_account(cfg: Config, handle: str, platform: str, integration_id: str) ->
 # its provider. Matching is DETERMINISTIC (exact normalized handle or an existing integration id) — FanOps
 # never silently merges two accounts on a guess; an unmatched channel is proposed NEW with an editable handle.
 
+
 class DiscoveredChannel(NamedTuple):
     """One channel a connected provider already holds, proposed for adoption. `suggested_handle` is the
     deterministic normalized handle (editable by the operator); `match` is an existing account handle when
     this channel maps to one (by that exact handle OR by an already-mapped id), else None (a NEW account);
     `already_mapped` is True when an existing account already carries THIS provider id for THIS platform."""
+
     provider: str
     id: str
     name: str
@@ -340,6 +366,7 @@ def _norm_handle(name: str) -> str:
     A name that normalizes to empty (all punctuation/emoji) falls back to 'channel' — never blank —
     and the operator edits it before adopting."""
     from fanops.models import validate_account_handle
+
     body = re.sub(r"[^a-z0-9]", "", (name or "").lower())
     h = body or "channel"
     try:
@@ -355,9 +382,9 @@ def _match_channel(accts: Accounts, cid: str, platform: str, suggested: str) -> 
     normalized handle -> that handle, already_mapped=False), else (None, False) -> a NEW account. No fuzzy
     matching: FanOps never merges two accounts on a guess."""
     for a in accts.accounts:
-        if a.integrations.get(platform) == cid:        # H6: platform-aware id match ONLY — the bare shared
-            return a.handle, True                       # account_id (platform-agnostic) matched cross-platform,
-                                                        # hiding a genuinely-new different-platform channel from adopt
+        if a.integrations.get(platform) == cid:  # H6: platform-aware id match ONLY — the bare shared
+            return a.handle, True  # account_id (platform-agnostic) matched cross-platform,
+            # hiding a genuinely-new different-platform channel from adopt
     for a in accts.accounts:
         if _norm_handle(a.handle) == suggested:
             return a.handle, False
@@ -369,7 +396,7 @@ def discover_channels(cfg: Config) -> ActionResult:
     adoption (handle + provider + id + deterministic match). FAIL-SOFT: a list call that fails is noted, never
     raised. Refused (ok=False) only when Zernio is not connected (nothing to discover). The operator confirms every row in adopt —
     discover never writes. Never 500s (a torn accounts.json degrades to no matches via load_accounts_safe)."""
-    accts, _ = load_accounts_safe(cfg)                   # read-only; degrade rather than 500 on a torn registry
+    accts, _ = load_accounts_safe(cfg)  # read-only; degrade rather than 500 on a torn registry
     channels: list[DiscoveredChannel] = []
     notes: list[str] = []
     providers = ((cfg.zernio_api_key, "zernio", zernio.zernio_list_accounts, ZernioAuthError, "ZERNIO_API_KEY"),)
@@ -382,20 +409,29 @@ def discover_channels(cfg: Config) -> ActionResult:
         try:
             remote = lister(cfg)
         except auth_exc:
-            notes.append(f"{name}: auth failed — check {key_name}")   # fixed text; the key is never echoed
+            notes.append(f"{name}: auth failed — check {key_name}")  # fixed text; the key is never echoed
             continue
         except Exception as exc:
             get_logger(cfg)("golive", name, "discover_list_failed", err=str(exc)[:120])
             notes.append(f"{name}: could not list channels ({str(exc)[:120]})")
             continue
         for r in remote:
-            if r.platform not in _PLATFORM_VALUES:               # M3: a platform FanOps can't model isn't
+            if r.platform not in _PLATFORM_VALUES:  # M3: a platform FanOps can't model isn't
                 notes.append(f"{name}: skipped {r.name} — unsupported platform {r.platform!r}")
-                continue                                          # routable -> classify into notes, never adoptable
+                continue  # routable -> classify into notes, never adoptable
             suggested = _norm_handle(r.name)
             match, mapped = _match_channel(accts, r.id, r.platform, suggested)
-            channels.append(DiscoveredChannel(provider=name, id=r.id, name=r.name, platform=r.platform,
-                                              suggested_handle=suggested, match=match, already_mapped=mapped))
+            channels.append(
+                DiscoveredChannel(
+                    provider=name,
+                    id=r.id,
+                    name=r.name,
+                    platform=r.platform,
+                    suggested_handle=suggested,
+                    match=match,
+                    already_mapped=mapped,
+                )
+            )
     if connected == 0:
         return ActionResult(ok=False, error="connect Zernio first to discover channels.")
     return ActionResult(ok=True, detail={"channels": channels, "notes": notes})
@@ -412,7 +448,7 @@ def adopt_channels(cfg: Config, selections: list, confirmed: bool = False) -> Ac
     Each selection is a dict: {provider, id, platform, handle, persona?}. (M3: tag_lean retired.)"""
     adopted = routed = 0
     rows: list[dict] = []
-    for sel in (selections or []):
+    for sel in selections or []:
         handle = (sel.get("handle") or "").strip()
         platform = (sel.get("platform") or "").strip()
         provider = (sel.get("provider") or "").strip().lower()
@@ -426,14 +462,21 @@ def adopt_channels(cfg: Config, selections: list, confirmed: bool = False) -> Ac
             adopted += 1
             row = {"handle": handle, "platform": platform, "provider": provider, "ok": True, "routed": False}
             if provider in _LIVE_BACKENDS and confirmed and cfg.backend_has_creds(provider):
-                _accounts_set_backend(cfg, handle, platform, provider)   # route this channel to its provider (live-capable)
-                row["routed"] = True; routed += 1
-            else:                                                        # M2: name WHY a mapped channel didn't route
-                row["routing_skipped"] = ("not live-capable" if provider not in _LIVE_BACKENDS
-                                          else "confirm not ticked" if not confirmed
-                                          else f"{provider} not connected")
+                _accounts_set_backend(
+                    cfg, handle, platform, provider
+                )  # route this channel to its provider (live-capable)
+                row["routed"] = True
+                routed += 1
+            else:  # M2: name WHY a mapped channel didn't route
+                row["routing_skipped"] = (
+                    "not live-capable"
+                    if provider not in _LIVE_BACKENDS
+                    else "confirm not ticked"
+                    if not confirmed
+                    else f"{provider} not connected"
+                )
             rows.append(row)
-        except (ValueError, KeyError) as exc:                # unknown platform/handle/lean — clean per-row error
+        except (ValueError, KeyError) as exc:  # unknown platform/handle/lean — clean per-row error
             rows.append({"handle": handle, "platform": platform, "ok": False, "error": str(exc)})
         except Exception as exc:
             get_logger(cfg)("golive", handle, "adopt_row_failed", err=str(exc)[:160])
@@ -521,7 +564,7 @@ def go_live(cfg: Config, confirmed: bool = False, *, now: "datetime | None" = No
     deterministically; mirrors actions._now / approve_posts."""
     try:
         accounts = Accounts.load(cfg)
-        problems = accounts.validate()                   # malformed/empty-id accounts -> clean error, not 500
+        problems = accounts.validate()  # malformed/empty-id accounts -> clean error, not 500
     except Exception as exc:
         get_logger(cfg)("go_live", "-", "accounts_load_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"accounts.json: {str(exc)[:160]}")
@@ -529,8 +572,11 @@ def go_live(cfg: Config, confirmed: bool = False, *, now: "datetime | None" = No
         return ActionResult(ok=False, error="not ready — accounts.json: " + "; ".join(problems))
     ready = accounts.live_ready_channels()
     if not ready:
-        return ActionResult(ok=False, error="not ready — no active channel has a provider with creds. Connect "
-                            "Zernio and route at least one channel to it, then try again.")
+        return ActionResult(
+            ok=False,
+            error="not ready — no active channel has a provider with creds. Connect "
+            "Zernio and route at least one channel to it, then try again.",
+        )
     # M6: PAST-DUE BACKLOG GATE. The daemon's publish_due iterates only PostState.queued posts whose
     # scheduled_time <= now. If we flip live with even ONE such post, the very next daemon tick fires
     # it — and a backlog fires every one in immediate succession (the PRD risk 'machine-gun publish').
@@ -542,6 +588,7 @@ def go_live(cfg: Config, confirmed: bool = False, *, now: "datetime | None" = No
     from fanops.caption_compose import send_hold
     from fanops.tag_line import load_reads
     from fanops.timeutil import is_due_or_past
+
     _now = now if now is not None else _dt.now(_tz.utc)
     try:
         _led = _Ledger.load(cfg)
@@ -549,23 +596,36 @@ def go_live(cfg: Config, confirmed: bool = False, *, now: "datetime | None" = No
         # A torn ledger is the doctor's problem, not the live gate's — but it MUST be visible (R2
         # root: never silent fail-open). Log and refuse so the operator sees both signals.
         get_logger(cfg)("go_live", "-", "past_due_gate_load_failed", err=str(_exc)[:160])
-        return ActionResult(ok=False, error=f"not ready — ledger unreadable: {str(_exc)[:160]}. Run `fanops doctor` first.")
+        return ActionResult(
+            ok=False, error=f"not ready — ledger unreadable: {str(_exc)[:160]}. Run `fanops doctor` first."
+        )
+
     def _drainable_past_due(_p) -> bool:
-        return (_p.state is _PS.queued and is_due_or_past(_p.scheduled_time, _now)
-                and _led.can_promote(_p) and accounts.non_active_row(_p.account) is None)
+        return (
+            _p.state is _PS.queued
+            and is_due_or_past(_p.scheduled_time, _now)
+            and _led.can_promote(_p)
+            and accounts.non_active_row(_p.account) is None
+        )
+
     # U3: a post `send_hold` holds is not drainable — the doctor's predicate, judged after lineage and the
     # active account. A torn tag file raises ControlFileError, so the flip does not happen.
     _due = [_p for _p in _led.posts.values() if _drainable_past_due(_p)]
     _reads = load_reads(cfg) if _due else None
     _past_due = sum(1 for _p in _due if send_hold(cfg, _led, _p, reads=_reads, now=_now) is None)
     if _past_due:
-        return ActionResult(ok=False, error=(
-            f"not ready — {_past_due} queued post(s) are past-due. Respread the bucket first "
-            f"(Schedule → Reschedule all) so the live daemon doesn't machine-gun the backlog, "
-            f"then try again."))
+        return ActionResult(
+            ok=False,
+            error=(
+                f"not ready — {_past_due} queued post(s) are past-due. Respread the bucket first "
+                f"(Schedule → Reschedule all) so the live daemon doesn't machine-gun the backlog, "
+                f"then try again."
+            ),
+        )
     if not confirmed:
-        return ActionResult(ok=False, error="GO LIVE publishes to REAL accounts — tick the confirm box, "
-                            "then click again.")
+        return ActionResult(
+            ok=False, error="GO LIVE publishes to REAL accounts — tick the confirm box, then click again."
+        )
     err = _dual_write(cfg, "FANOPS_LIVE", "1")
     if err:
         return ActionResult(ok=False, error=err)
@@ -579,7 +639,7 @@ def go_live(cfg: Config, confirmed: bool = False, *, now: "datetime | None" = No
     _poster_disk = (_dotenv_assignment(cfg.root / ".env", "FANOPS_POSTER") or "").strip().lower()
     _poster_live = cfg.poster_backend_raw.lower()
     if _poster_disk == "dryrun" or _poster_live == "dryrun":
-        if (err := _dual_unset(cfg, "FANOPS_POSTER")):
+        if err := _dual_unset(cfg, "FANOPS_POSTER"):
             return ActionResult(ok=False, error=err)
     # M1: a live-ready channel that resolves ONLY via the legacy FANOPS_POSTER bridge (no explicit
     # `backends`) goes dark the instant FANOPS_POSTER is unset — name them so the operator can pin the
@@ -590,11 +650,15 @@ def go_live(cfg: Config, confirmed: bool = False, *, now: "datetime | None" = No
     # The operator who reads .env sees FANOPS_POSTER=dryrun (or absent) after a successful flip and panics
     # that the flip reverted. Say so on the success surface: FANOPS_POSTER is a legacy bridge, not the
     # switch. (The docstring already explains it; the OPERATOR doesn't read docstrings — the UI does.)
-    detail["routing_source"] = ("your channels publish via per-channel accounts.json routing — FANOPS_POSTER "
-                                "is a legacy bridge only, NOT the live switch, so it's intentionally left as-is.")
+    detail["routing_source"] = (
+        "your channels publish via per-channel accounts.json routing — FANOPS_POSTER "
+        "is a legacy bridge only, NOT the live switch, so it's intentionally left as-is."
+    )
     if bridge_only:
-        detail["bridge_only_warning"] = ("publishes only via the legacy FANOPS_POSTER bridge (goes dark if "
-                                         "it's unset) — pin a provider for: " + ", ".join(bridge_only))
+        detail["bridge_only_warning"] = (
+            "publishes only via the legacy FANOPS_POSTER bridge (goes dark if "
+            "it's unset) — pin a provider for: " + ", ".join(bridge_only)
+        )
     return ActionResult(ok=True, detail=detail)
 
 

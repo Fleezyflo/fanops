@@ -1,4 +1,5 @@
 """Shared comparative reach ranking for P4 bias actuators (p4_dim_bias, timing_bias). Pure read — no I/O."""
+
 from __future__ import annotations
 
 

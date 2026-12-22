@@ -1,14 +1,17 @@
 """Poster interface + factory. Backends: dryrun (default), zernio (hosted Instagram/TikTok/YouTube).
 get_media_uploader dispatches the file->hosted-URL step per backend so publish_due uploads to the right
 place (Zernio upload vs dryrun file://)."""
+
 from __future__ import annotations
 from pathlib import Path
 from typing import Protocol, Callable
 from fanops.config import Config
 from fanops.ledger import Ledger
 
+
 class Poster(Protocol):
     def publish(self, led: Ledger, post_id: str) -> Ledger: ...
+
 
 def get_poster(cfg: Config, backend: str | None = None) -> "Poster":
     # ROOT FIX: a LIVE system asking for the dryrun poster is the bug that wrote 7 fake-published rows.
@@ -20,13 +23,17 @@ def get_poster(cfg: Config, backend: str | None = None) -> "Poster":
         raise RuntimeError(
             f"get_poster: refused to construct DryRunPoster on a LIVE system "
             f"(cfg.is_live=True, backend={resolved!r}). A per-channel provider must resolve to "
-            f"zernio/etc., NOT dryrun. Fix the account's backends mapping in accounts.json.")
+            f"zernio/etc., NOT dryrun. Fix the account's backends mapping in accounts.json."
+        )
     from fanops.post.providers import get_provider
+
     provider = get_provider(cfg, resolved)
     if provider is not None:
         return provider.make_poster(cfg)
     from fanops.post.dryrun import DryRunPoster
+
     return DryRunPoster(cfg)
+
 
 def get_media_uploader(cfg: Config, backend: str | None = None) -> Callable[[Config, Path], str]:
     """Return the (cfg, Path) -> hosted-URL function for `backend` (defaults to the global
@@ -35,6 +42,7 @@ def get_media_uploader(cfg: Config, backend: str | None = None) -> Callable[[Con
     get_poster's live+dryrun refusal (no silent file:// on a live publish path)."""
     resolved = backend or cfg.poster_backend
     from fanops.post.providers import get_provider
+
     provider = get_provider(cfg, resolved)
     if provider is not None:
         return provider.make_uploader(cfg)
@@ -44,6 +52,8 @@ def get_media_uploader(cfg: Config, backend: str | None = None) -> Callable[[Con
         raise RuntimeError(
             f"get_media_uploader: refused to construct dryrun file:// uploader on a LIVE system "
             f"(cfg.is_live=True, backend={resolved!r}). A per-channel provider must resolve to "
-            f"zernio/etc., NOT an unknown backend. Fix the account's backends mapping in accounts.json.")
+            f"zernio/etc., NOT an unknown backend. Fix the account's backends mapping in accounts.json."
+        )
     from fanops.post.providers import _dryrun_uploader
+
     return _dryrun_uploader(cfg)

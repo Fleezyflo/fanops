@@ -2,6 +2,7 @@
 
 register_media_routes(app, cfg) registers them under their ORIGINAL endpoint names
 (url_for byte-identical); create_app calls it."""
+
 from __future__ import annotations
 
 import os
@@ -17,7 +18,7 @@ from fanops.studio.preview_media import media_path_for_post
 def register_media_routes(app, cfg):
     @app.get("/review-thumb/<eid>")
     def review_thumb(eid):
-        if "/" in eid or "\\" in eid or ".." in eid:     # bare stem only — no traversal
+        if "/" in eid or "\\" in eid or ".." in eid:  # bare stem only — no traversal
             abort(404)
         path = _bounded(cfg, cfg.review / f"{eid}.jpg")  # must resolve inside cfg.base
         if not path or not os.path.exists(path):
@@ -43,6 +44,7 @@ def register_media_routes(app, cfg):
     @app.get("/clips/<clip_id>")
     def clip_media(clip_id):
         from fanops.post.media import resolve_media_path
+
         clip = Ledger.load(cfg).clips.get(clip_id)
         raw = clip.path if clip else None
         resolved = resolve_media_path(cfg, raw, "clip") if raw else None
@@ -57,6 +59,7 @@ def register_media_routes(app, cfg):
             abort(404)
         src = Ledger.load(cfg).sources.get(source_id)
         from fanops.post.media import resolve_media_path
+
         raw = src.source_path if src else None
         resolved = resolve_media_path(cfg, raw, "source") if raw else None
         path = _bounded(cfg, str(resolved) if resolved else None)
@@ -83,14 +86,17 @@ def register_media_routes(app, cfg):
     @app.get("/thumb/source/<source_id>")
     def thumb_source(source_id):
         from fanops.studio.thumb_media import resolve_source_thumb
+
         return resolve_source_thumb(cfg, source_id)
 
     @app.get("/thumb/clip/<clip_id>")
     def thumb_clip(clip_id):
         from fanops.studio.thumb_media import resolve_clip_thumb
+
         return resolve_clip_thumb(cfg, clip_id)
 
     @app.get("/clip-thumb/<clip_id>")
     def clip_thumb(clip_id):
         from fanops.studio.thumb_media import resolve_clip_thumb
+
         return resolve_clip_thumb(cfg, clip_id)

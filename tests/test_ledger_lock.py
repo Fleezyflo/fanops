@@ -1,5 +1,6 @@
 # tests/test_ledger_lock.py
 """H6 / M1-F — ledger concurrency under SqliteLedgerStore (sole backend)."""
+
 import multiprocessing
 import sqlite3
 import threading
@@ -35,7 +36,7 @@ def test_uncommitted_txn_does_not_wedge_save(tmp_path):
             with store.lock(timeout=0.5):
                 pass
     finally:
-        conn.close()                                            # the writer dies: no COMMIT
+        conn.close()  # the writer dies: no COMMIT
     led.add_source(Source(id="s1", source_path="/x.mp4"))
     t0 = time.monotonic()
     led.save()
@@ -50,10 +51,12 @@ def test_live_writer_excludes_second_acquirer_with_typed_error(tmp_path):
     waiter_store = _store(cfg)
     inside = threading.Event()
     release = threading.Event()
+
     def holder():
         with holder_store.lock(timeout=30):
             inside.set()
             release.wait(5)
+
     t = threading.Thread(target=holder)
     t.start()
     try:
@@ -91,6 +94,7 @@ def test_lock_released_after_commit_lets_next_acquirer_in(tmp_path):
 
 def test_cli_exits_cleanly_when_lock_busy(tmp_path, monkeypatch, capsys):
     from fanops import cli
+
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr("fanops.cli.Config", lambda: Config(root=tmp_path))
     monkeypatch.setattr("fanops.ledger_sqlite._DEFAULT_LOCK_TIMEOUT", 0.3, raising=False)
@@ -99,10 +103,12 @@ def test_cli_exits_cleanly_when_lock_busy(tmp_path, monkeypatch, capsys):
     holder_store = _store(cfg)
     inside = threading.Event()
     release = threading.Event()
+
     def holder():
         with holder_store.lock(timeout=30):
             inside.set()
             release.wait(10)
+
     t = threading.Thread(target=holder, daemon=True)
     t.start()
     try:

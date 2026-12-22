@@ -1,4 +1,5 @@
 """MOL-965 WP3: snapshot TTL/UNKNOWN folds into HealthReport — never green zeros / hidden banners."""
+
 from __future__ import annotations
 
 import json
@@ -42,12 +43,16 @@ def test_strip_metrics_freshness_check_missing_is_unknown(tmp_path, monkeypatch)
 
 def test_strip_metrics_freshness_check_stale_is_unknown(tmp_path, monkeypatch):
     cfg = _cfg(tmp_path, monkeypatch)
-    cfg.strip_metrics_path.write_text(json.dumps({
-        "checked_at": "2020-01-01T00:00:00Z",
-        "blocked_gates": 0,
-        "recoverable_sources": 0,
-        "errored_first_id": None,
-    }))
+    cfg.strip_metrics_path.write_text(
+        json.dumps(
+            {
+                "checked_at": "2020-01-01T00:00:00Z",
+                "blocked_gates": 0,
+                "recoverable_sources": 0,
+                "errored_first_id": None,
+            }
+        )
+    )
     c = strip_metrics_freshness_check(cfg)
     assert check_severity(c) is Severity.UNKNOWN
     assert "stale" in (c.get("hint") or "")
@@ -109,8 +114,7 @@ def test_observe_missing_snapshots_report_unhealthy_not_green(tmp_path, monkeypa
     assert any(d.severity is Severity.UNKNOWN for d in rep.deps)
     # strip metrics check present as UNKNOWN
     assert any(
-        c.get("label") == STRIP_METRICS_CHECK_LABEL and check_severity(c) is Severity.UNKNOWN
-        for c in rep.checks
+        c.get("label") == STRIP_METRICS_CHECK_LABEL and check_severity(c) is Severity.UNKNOWN for c in rep.checks
     )
 
 
@@ -118,34 +122,47 @@ def test_observe_fresh_strip_metrics_clears_unknown_flag(tmp_path, monkeypatch):
     cfg = _cfg(tmp_path, monkeypatch)
     (tmp_path / "accounts.json").write_text('{"accounts":[]}')
     now = iso_z(datetime.now(timezone.utc))
-    cfg.strip_metrics_path.write_text(json.dumps({
-        "checked_at": now,
-        "blocked_gates": 2,
-        "recoverable_sources": 0,
-        "errored_first_id": None,
-    }))
-    cfg.deps_health_path.write_text(json.dumps({
-        "checked_at": now,
-        "deps": [{"name": "docker", "ok": True, "detail": "up"}],
-    }))
-    cfg.daemon_strip_path.write_text(json.dumps({
-        "checked_at": now,
-        "installed": False, "loaded": False, "verdict": "not installed",
-        "heartbeat_age_s": None, "interval": 600,
-    }))
+    cfg.strip_metrics_path.write_text(
+        json.dumps(
+            {
+                "checked_at": now,
+                "blocked_gates": 2,
+                "recoverable_sources": 0,
+                "errored_first_id": None,
+            }
+        )
+    )
+    cfg.deps_health_path.write_text(
+        json.dumps(
+            {
+                "checked_at": now,
+                "deps": [{"name": "docker", "ok": True, "detail": "up"}],
+            }
+        )
+    )
+    cfg.daemon_strip_path.write_text(
+        json.dumps(
+            {
+                "checked_at": now,
+                "installed": False,
+                "loaded": False,
+                "verdict": "not installed",
+                "heartbeat_age_s": None,
+                "interval": 600,
+            }
+        )
+    )
     rep = build_health_report(cfg, probe_policy="observe")
     strip = project_strip_health(rep)
     assert strip["strip_metrics_unknown"] is False
-    assert any(
-        c.get("label") == STRIP_METRICS_CHECK_LABEL and check_severity(c) is Severity.OK
-        for c in rep.checks
-    )
+    assert any(c.get("label") == STRIP_METRICS_CHECK_LABEL and check_severity(c) is Severity.OK for c in rep.checks)
 
 
 def test_build_system_strip_constructor_freshness_authoritative(tmp_path, monkeypatch):
     """Soft steer: HealthReport freshness wins — missing metrics → unknown, not calm blocked=0."""
     cfg = _cfg(tmp_path, monkeypatch)
     from fanops.studio import views
+
     strip = views.build_system_strip(cfg)
     assert strip["strip_metrics_unknown"] is True
     assert strip["blocked_gates"] is None

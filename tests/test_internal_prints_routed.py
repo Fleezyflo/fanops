@@ -15,13 +15,24 @@ def test_learn_doctor_emits_structured_report(tmp_path, monkeypatch):
     from fanops.learn_doctor import cmd_learn_doctor
     from fanops.ledger import Ledger
     from fanops.models import Post, PostState, Platform
+
     monkeypatch.setenv("FANOPS_POSTER", "zernio")
     monkeypatch.setenv("ZERNIO_API_KEY", "sk-test")
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
-    led.add_post(Post(id="p1", parent_id="c", account="a", account_id="1",
-                      platform=Platform.instagram, caption="x", state=PostState.published,
-                      submission_id="s_A", public_url="https://www.instagram.com/p/p1/"))
+    led.add_post(
+        Post(
+            id="p1",
+            parent_id="c",
+            account="a",
+            account_id="1",
+            platform=Platform.instagram,
+            caption="x",
+            state=PostState.published,
+            submission_id="s_A",
+            public_url="https://www.instagram.com/p/p1/",
+        )
+    )
     led.save()
     rows = [{"postSubmissionId": "s_A", "metrics": {"reach": 42}, "_raw_labels": ["Reach"]}]
     assert cmd_learn_doctor(cfg, list_posts=lambda w: rows) == 0
@@ -31,6 +42,7 @@ def test_learn_doctor_emits_structured_report(tmp_path, monkeypatch):
 
 def test_hashtags_refresh_aborted_logs_structured(tmp_path, monkeypatch):
     from fanops.hashtag_refresh import cmd_hashtags_refresh
+
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u")
     cfg = Config(root=tmp_path)
     assert cmd_hashtags_refresh(cfg) == 2
@@ -41,6 +53,7 @@ def test_hashtags_refresh_aborted_logs_structured(tmp_path, monkeypatch):
 def test_ledger_cascade_unlink_failure_logs(tmp_path, monkeypatch):
     from fanops.ledger import Ledger
     from fanops.models import Source, Moment, Clip, Post, PostState, ClipState, Platform
+
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
     led.add_source(Source(id="s", source_path="/x"))
@@ -48,11 +61,20 @@ def test_ledger_cascade_unlink_failure_logs(tmp_path, monkeypatch):
     f = tmp_path / "bad.mp4"
     f.write_bytes(b"x")
     led.add_clip(Clip(id="c", parent_id="m", path=str(f), state=ClipState.rendered))
-    led.add_post(Post(id="p", parent_id="c", account="a", account_id="1",
-                      platform=Platform.instagram, caption="x", state=PostState.rejected,
-                      public_url="https://www.instagram.com/p/p/"))
+    led.add_post(
+        Post(
+            id="p",
+            parent_id="c",
+            account="a",
+            account_id="1",
+            platform=Platform.instagram,
+            caption="x",
+            state=PostState.rejected,
+            public_url="https://www.instagram.com/p/p/",
+        )
+    )
     monkeypatch.setattr("os.remove", lambda p: (_ for _ in ()).throw(OSError("perm denied")))
     led.reconcile_moments("s", {})
-    led.save()                                                  # M22: unlink + logging happen at post-commit drain
+    led.save()  # M22: unlink + logging happen at post-commit drain
     recs = _log_records(cfg)
     assert any(r["stage"] == "ledger" and r["outcome"] == "cascade_unlink_failed" for r in recs)

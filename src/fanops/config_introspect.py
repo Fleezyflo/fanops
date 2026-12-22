@@ -22,29 +22,37 @@ def _is_secret(name: str) -> bool:
 
 
 def _dotenv_keys(path: Path) -> set[str]:
-    if not path.exists(): return set()
+    if not path.exists():
+        return set()
     keys: set[str] = set()
     try:
         for ln in path.read_text().splitlines():
             stripped = ln.lstrip()
-            if not stripped or stripped.startswith("#") or "=" not in ln: continue
+            if not stripped or stripped.startswith("#") or "=" not in ln:
+                continue
             raw_key = ln.split("=", 1)[0].strip()
-            if raw_key.startswith("export "): raw_key = raw_key[len("export "):].strip()
-            if raw_key: keys.add(raw_key)
+            if raw_key.startswith("export "):
+                raw_key = raw_key[len("export ") :].strip()
+            if raw_key:
+                keys.add(raw_key)
     except OSError:
         pass
     return keys
 
 
 def _source_layer(name: str, cfg: Config, *, dotenv_keys: set[str]) -> str:
-    if is_secret_env_key(name) and get_secret(name) is not None: return "keychain"
-    if name in os.environ: return "os.environ"
-    if name in dotenv_keys: return ".env"
+    if is_secret_env_key(name) and get_secret(name) is not None:
+        return "keychain"
+    if name in os.environ:
+        return "os.environ"
+    if name in dotenv_keys:
+        return ".env"
     return "default"
 
 
 def _display_value(name: str, value: Any) -> str:
-    if value is None: return "(none)"
+    if value is None:
+        return "(none)"
     if _is_secret(name) and str(value).strip():
         return "(set)"
     s = str(value)
@@ -53,7 +61,8 @@ def _display_value(name: str, value: Any) -> str:
 
 def _field_type_name(field) -> str:
     ann = getattr(field, "annotation", None)
-    if ann is None: return "unknown"
+    if ann is None:
+        return "unknown"
     if getattr(ann, "__origin__", None) is not None:
         args = getattr(ann, "__args__", ())
         if args:
@@ -67,9 +76,19 @@ def _validation_error_rows(exc: ValidationError) -> list[dict]:
     for err in exc.errors():
         loc = err.get("loc", ())
         name = str(loc[0]) if loc else "?"
-        rows.append({"name": name, "type": "error", "default": "", "effective": err.get("msg", ""),
-                     "source": "validation", "studio": False, "kind": "env",
-                     "dynamic": False, "validation_error": True})
+        rows.append(
+            {
+                "name": name,
+                "type": "error",
+                "default": "",
+                "effective": err.get("msg", ""),
+                "source": "validation",
+                "studio": False,
+                "kind": "env",
+                "dynamic": False,
+                "validation_error": True,
+            }
+        )
     return rows
 
 
@@ -86,16 +105,18 @@ def config_rows(cfg: Config) -> list[dict]:
         default = field.get_default(call_default_factory=True)
         effective = getattr(s, name)
         meta = next((m for m in field.metadata if isinstance(m, EnvVar)), None)
-        rows.append({
-            "name": name,
-            "type": _field_type_name(field),
-            "default": _display_value(name, default),
-            "effective": _display_value(name, effective),
-            "source": _source_layer(name, cfg, dotenv_keys=dotenv_keys),
-            "studio": name in STUDIO_SETTABLE,
-            "kind": meta.kind if meta else "env",
-            "dynamic": bool(meta and meta.dynamic),
-        })
+        rows.append(
+            {
+                "name": name,
+                "type": _field_type_name(field),
+                "default": _display_value(name, default),
+                "effective": _display_value(name, effective),
+                "source": _source_layer(name, cfg, dotenv_keys=dotenv_keys),
+                "studio": name in STUDIO_SETTABLE,
+                "kind": meta.kind if meta else "env",
+                "dynamic": bool(meta and meta.dynamic),
+            }
+        )
     return rows
 
 
@@ -108,5 +129,7 @@ def format_config_report(cfg: Config) -> str:
     lines = ["fanops config", f"{'NAME':<36} {'TYPE':<12} {'DEFAULT':<14} {'EFFECTIVE':<14} {'SOURCE':<12} STUDIO"]
     for r in rows:
         studio = "yes" if r["studio"] else "no"
-        lines.append(f"{r['name']:<36} {r['type']:<12} {r['default']:<14} {r['effective']:<14} {r['source']:<12} {studio}")
+        lines.append(
+            f"{r['name']:<36} {r['type']:<12} {r['default']:<14} {r['effective']:<14} {r['source']:<12} {studio}"
+        )
     return "\n".join(lines)

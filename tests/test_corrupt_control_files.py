@@ -1,5 +1,6 @@
 # tests/test_corrupt_control_files.py
 """Hand-edit typos in ledger.sqlite / accounts.json must produce clear ControlFileError messages."""
+
 import json
 import pytest
 from fanops.config import Config
@@ -49,10 +50,17 @@ def test_ledger_load_schema_violation_raises_control_file_error(tmp_path):
 
 def test_accounts_load_schema_violation_skips_row_and_surfaces_in_validate(tmp_path):
     cfg = Config(root=tmp_path)
-    _write(cfg.accounts_path, json.dumps({"accounts": [
-        {"handle": "@bad", "platforms": "instagram"},
-        {"handle": "@ok", "account_id": "1", "platforms": ["instagram"], "status": "active"},
-    ]}))
+    _write(
+        cfg.accounts_path,
+        json.dumps(
+            {
+                "accounts": [
+                    {"handle": "@bad", "platforms": "instagram"},
+                    {"handle": "@ok", "account_id": "1", "platforms": ["instagram"], "status": "active"},
+                ]
+            }
+        ),
+    )
     accts = Accounts.load(cfg)
     assert [a.handle for a in accts.accounts] == ["ok"]
     problems = accts.validate()
@@ -80,10 +88,17 @@ def test_personas_load_corrupt_json_raises_control_file_error(tmp_path):
 def test_personas_load_schema_violation_skips_row_and_surfaces_in_validate(tmp_path):
     # Accounts.load parity: one bad row skips; siblings load; validate names the skip.
     cfg = Config(root=tmp_path)
-    _write(cfg.personas_path, json.dumps({"personas": [
-        {"name": "no-id", "voice": "x", "niche": ["hiphop"]},
-        {"id": "ok", "name": "Ok", "voice": "v", "niche": ["hiphop"]},
-    ]}))
+    _write(
+        cfg.personas_path,
+        json.dumps(
+            {
+                "personas": [
+                    {"name": "no-id", "voice": "x", "niche": ["hiphop"]},
+                    {"id": "ok", "name": "Ok", "voice": "v", "niche": ["hiphop"]},
+                ]
+            }
+        ),
+    )
     reg = Personas.load(cfg)
     assert [p.id for p in reg.personas] == ["ok"]
     problems = reg.validate()
@@ -107,7 +122,9 @@ def test_ledger_load_valid_still_works(tmp_path):
 
 def test_accounts_load_valid_still_works(tmp_path):
     cfg = Config(root=tmp_path)
-    _write(cfg.accounts_path, json.dumps(
-        {"accounts": [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}]}))
+    _write(
+        cfg.accounts_path,
+        json.dumps({"accounts": [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}]}),
+    )
     accts = Accounts.load(cfg)
     assert [a.handle for a in accts.accounts] == ["a"]

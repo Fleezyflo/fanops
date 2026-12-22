@@ -2,6 +2,7 @@
 live compose preview) plus the persona<->account link and corpus research/recommend actions.
 register_personas_routes(app, cfg) registers them under their ORIGINAL endpoint names (url_for byte-identical);
 create_app calls it. Constants come from app (loaded before create_app runs, so cycle-free)."""
+
 from __future__ import annotations
 from flask import render_template, request
 from fanops.studio import personas as studio_personas, views
@@ -13,13 +14,27 @@ def register_personas_routes(app, cfg):
     def personas_view():
         # First-class personas (voice/corpus/niche/levers) — list, add via intake, edit, connect to
         # accounts. nav_account is injected globally but the page is account-agnostic (it lists ALL).
-        return render_template("personas.html", page=views.personas_page(cfg),
-                               levers=_LEVERS, effects=_LEVER_EFFECTS, lever_ref=_LEVER_REF, result=None, tab="personas")
+        return render_template(
+            "personas.html",
+            page=views.personas_page(cfg),
+            levers=_LEVERS,
+            effects=_LEVER_EFFECTS,
+            lever_ref=_LEVER_REF,
+            result=None,
+            tab="personas",
+        )
 
     def _personas_panel(result=None):
         # Re-render the panel with FRESH personas_page after an action (htmx swaps #personas-panel).
-        return render_template("_personas_panel.html", page=views.personas_page(cfg),
-                               levers=_LEVERS, effects=_LEVER_EFFECTS, lever_ref=_LEVER_REF, result=result, tab="personas")
+        return render_template(
+            "_personas_panel.html",
+            page=views.personas_page(cfg),
+            levers=_LEVERS,
+            effects=_LEVER_EFFECTS,
+            lever_ref=_LEVER_REF,
+            result=result,
+            tab="personas",
+        )
 
     @app.get("/personas/drawer/<pid>")
     def do_personas_drawer(pid):
@@ -28,8 +43,9 @@ def register_personas_routes(app, cfg):
         # /personas/edit + /personas/delete (re-render #personas-panel). Fail-open: an unknown id renders a
         # clean "not found" dialog (p=None), never a 404/500 (htmx would swap an error page into the mount).
         card = next((c for c in views.personas_page(cfg).personas if c.id == pid), None)
-        return render_template("_persona_drawer.html", p=card,
-                               levers=_LEVERS, effects=_LEVER_EFFECTS, lever_ref=_LEVER_REF)
+        return render_template(
+            "_persona_drawer.html", p=card, levers=_LEVERS, effects=_LEVER_EFFECTS, lever_ref=_LEVER_REF
+        )
 
     @app.post("/personas/compose")
     def do_personas_compose():
@@ -40,22 +56,35 @@ def register_personas_routes(app, cfg):
 
     @app.post("/personas/add")
     def do_personas_add():
-        return _personas_panel(studio_personas.create_persona(
-            cfg, request.form.get("name", ""), request.form.get("voice", ""),
-            cut_policy=request.form.getlist("cut_policy"),
-            hook_angle=request.form.get("hook_angle", ""), intensity=request.form.get("intensity", ""),
-            niche=request.form.get("niche", "")))
+        return _personas_panel(
+            studio_personas.create_persona(
+                cfg,
+                request.form.get("name", ""),
+                request.form.get("voice", ""),
+                cut_policy=request.form.getlist("cut_policy"),
+                hook_angle=request.form.get("hook_angle", ""),
+                intensity=request.form.get("intensity", ""),
+                niche=request.form.get("niche", ""),
+            )
+        )
 
     @app.post("/personas/edit")
     def do_personas_edit():
         niche_kw = {}
         if "niche" in request.form:
             niche_kw["niche"] = request.form.get("niche", "")
-        return _personas_panel(studio_personas.edit_persona(
-            cfg, request.form.get("id", ""), request.form.get("name", ""), request.form.get("voice", ""),
-            cut_policy=request.form.getlist("cut_policy"),
-            hook_angle=request.form.get("hook_angle", ""), intensity=request.form.get("intensity", ""),
-            **niche_kw))
+        return _personas_panel(
+            studio_personas.edit_persona(
+                cfg,
+                request.form.get("id", ""),
+                request.form.get("name", ""),
+                request.form.get("voice", ""),
+                cut_policy=request.form.getlist("cut_policy"),
+                hook_angle=request.form.get("hook_angle", ""),
+                intensity=request.form.get("intensity", ""),
+                **niche_kw,
+            )
+        )
 
     @app.post("/personas/delete")
     def do_personas_delete():
@@ -66,12 +95,16 @@ def register_personas_routes(app, cfg):
         # The corpus has no add/remove/research controls: it is DERIVED from platform measurements, so the
         # operator's lever is the declared niche. This saves the niche term(s) the next measurement pass roots
         # its searches in.
-        return _personas_panel(studio_personas.set_niche(cfg, request.form.get("id", ""), request.form.get("niche", "")))
+        return _personas_panel(
+            studio_personas.set_niche(cfg, request.form.get("id", ""), request.form.get("niche", ""))
+        )
 
     @app.post("/personas/connect")
     def do_personas_connect():
         # Connect/disconnect ONE account to a persona (blank persona_id disconnects). Re-render the panel.
-        return _personas_panel(studio_personas.connect_account(cfg, request.form.get("handle", ""), request.form.get("persona_id", "")))
+        return _personas_panel(
+            studio_personas.connect_account(cfg, request.form.get("handle", ""), request.form.get("persona_id", ""))
+        )
 
     @app.post("/personas/migrate")
     def do_personas_migrate():

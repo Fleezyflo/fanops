@@ -3,8 +3,7 @@
 # Arabic source + Arabic hook → hook kept.
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import (MomentPick, MomentHookDecision, Source, MomentDecision, MomentState,
-                           SourceState)
+from fanops.models import MomentPick, MomentHookDecision, Source, MomentDecision, MomentState, SourceState
 from fanops.moments import ingest_moment_hooks, request_moment_hooks, ingest_moments, request_moments
 from fanops.agentstep import response_path, latest_request_id
 from fanops.responder import screen_model_text
@@ -17,9 +16,17 @@ def _seed_led(cfg, language: str):
         segs = [{**GOOD_AR, "start": 10.0, "end": 28.0, "text": "الجزء اللي هتعيده"}]
     else:
         segs = [talk_seg("they slept on me here", start=10.0, end=28.0)]
-    led.add_source(Source(id="src_ar", source_path=str(cfg.sources / "src_ar.mp4"),
-                          state=SourceState.signalled, language=language, duration=60.0,
-                          transcript=segs, meta={"transcribed": True}))
+    led.add_source(
+        Source(
+            id="src_ar",
+            source_path=str(cfg.sources / "src_ar.mp4"),
+            state=SourceState.signalled,
+            language=language,
+            duration=60.0,
+            transcript=segs,
+            meta={"transcribed": True},
+        )
+    )
     return led
 
 
@@ -29,7 +36,8 @@ def _pick_and_request_hook(cfg, led):
     rid = latest_request_id(cfg, "moments", "src_ar")
     pick = MomentPick(start=10, end=28, reason="replay this part")
     response_path(cfg, "moments", "src_ar").write_text(
-        MomentDecision(source_id="src_ar", request_id=rid, picks=[pick]).model_dump_json())
+        MomentDecision(source_id="src_ar", request_id=rid, picks=[pick]).model_dump_json()
+    )
     led = ingest_moments(led, cfg, "src_ar")
     led = request_moment_hooks(led, cfg, "src_ar")
     return led
@@ -44,34 +52,40 @@ def _submit_hook(cfg, hook_text: str | None):
 
 # --- _hook_lang_base unit tests ---------------------------------------------------------------
 
+
 def test_hook_lang_base_arabic():
     from fanops.moments import _hook_lang_base
-    assert _hook_lang_base("الجزء اللي هتعيده") == 'ar'
+
+    assert _hook_lang_base("الجزء اللي هتعيده") == "ar"
 
 
 def test_hook_lang_base_english():
     from fanops.moments import _hook_lang_base
-    assert _hook_lang_base("the part you will replay") == 'en'
+
+    assert _hook_lang_base("the part you will replay") == "en"
 
 
 def test_hook_lang_base_empty():
     from fanops.moments import _hook_lang_base
+
     assert _hook_lang_base("") is None
 
 
 def test_hook_lang_base_emoji_only():
     from fanops.moments import _hook_lang_base
+
     assert _hook_lang_base("🔥🎵") is None
 
 
 # --- language gate integration tests ----------------------------------------------------------
+
 
 def test_arabic_source_english_hook_removed(tmp_path):
     """Arabic source + English-language hook → clip ships CLEAN: hook=None, hook_removed preserved."""
     cfg = Config(root=tmp_path)
     led = _seed_led(cfg, language="ar")
     led = _pick_and_request_hook(cfg, led)
-    _submit_hook(cfg, hook_text="the part you will replay")    # English hook on Arabic source
+    _submit_hook(cfg, hook_text="the part you will replay")  # English hook on Arabic source
     led = ingest_moment_hooks(led, cfg, "src_ar")
     m = led.moments_of("src_ar")[0]
     assert m.state is MomentState.decided
@@ -85,7 +99,7 @@ def test_arabic_source_arabic_hook_kept(tmp_path):
     led = _seed_led(cfg, language="ar")
     led = _pick_and_request_hook(cfg, led)
     arabic_hook = "الجزء اللي هتعيده"
-    _submit_hook(cfg, hook_text=arabic_hook)    # Arabic hook on Arabic source
+    _submit_hook(cfg, hook_text=arabic_hook)  # Arabic hook on Arabic source
     led = ingest_moment_hooks(led, cfg, "src_ar")
     m = led.moments_of("src_ar")[0]
     assert m.state is MomentState.decided
@@ -148,11 +162,21 @@ def test_source_no_language_hook_kept(tmp_path):
 
 # --- Path C prompt does NOT mandate ENGLISH ---------------------------------------------------
 
+
 def test_path_c_no_english_mandate():
     """Arabic sources must not be told to write an ENGLISH hook."""
     from fanops.prompts import moment_hook_prompt
-    payload = {"start": 10.0, "end": 28.0, "reason": "r", "transcript_excerpt": "",
-               "language": "ar", "guidance": "", "frames": [], "signal_peaks": [],
-               "personas": [{"handle": "test", "persona": "craft angle"}]}
+
+    payload = {
+        "start": 10.0,
+        "end": 28.0,
+        "reason": "r",
+        "transcript_excerpt": "",
+        "language": "ar",
+        "guidance": "",
+        "frames": [],
+        "signal_peaks": [],
+        "personas": [{"handle": "test", "persona": "craft angle"}],
+    }
     out = moment_hook_prompt(payload)
     assert "ENGLISH hook" not in out, "must not mandate ENGLISH for Arabic sources"

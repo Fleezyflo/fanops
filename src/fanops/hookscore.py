@@ -9,12 +9,14 @@ The narration shape the operator's failures share: a third-person pronoun subjec
 with NO second-person/viewer address and no question — it recounts the clip to no one. A viewer marker
 (you/your/pov/imagine/?) or an imperative-to-the-viewer opener (wait/watch/listen/...) means the line
 addresses the scroller, so it is NOT narration regardless of any third-person pronoun elsewhere."""
+
 from __future__ import annotations
 import re
 from typing import TYPE_CHECKING
 from fanops.log import get_logger
 from fanops.models import MomentState
-if TYPE_CHECKING:                                     # annotations only (PEP 563) — no runtime import, no cycle
+
+if TYPE_CHECKING:  # annotations only (PEP 563) — no runtime import, no cycle
     from fanops.ledger import Ledger
     from fanops.config import Config
 
@@ -24,6 +26,7 @@ _VIEWER = re.compile(r"\b(you|your|youre|u|ur|pov|imagine)\b|'(re|ll)\b|\?", re.
 _IMPERATIVE_OPEN = re.compile(r"^\s*(wait|watch|listen|stop|don'?t|play|tell me|name|find)\b", re.IGNORECASE)
 # a third-person pronoun subject/object — the narration tell
 _THIRD_PERSON = re.compile(r"\b(he|him|his|she|her|hers|they|them|their|theirs)\b", re.IGNORECASE)
+
 
 def narration_signature(text: str | None) -> bool:
     """True if `text` reads as third-person scene-narration (a recap with no viewer address). Now genuinely
@@ -39,11 +42,12 @@ def narration_signature(text: str | None) -> bool:
     use ASCII ', which the _VIEWER contraction branch matches. A smart apostrophe (U+2019) in raw
     unsanitised text would miss that branch (still caught by the bare 'you'/'your' tokens)."""
     if not text or not text.strip():
-        return False                                  # nothing to flag
+        return False  # nothing to flag
     low = text.strip().lower()
     if _VIEWER.search(low) or _IMPERATIVE_OPEN.search(low):
-        return False                                  # addresses the viewer -> not narration
-    return bool(_THIRD_PERSON.search(low))            # third-person subject + no viewer address -> recap
+        return False  # addresses the viewer -> not narration
+    return bool(_THIRD_PERSON.search(low))  # third-person subject + no viewer address -> recap
+
 
 def hook_quality(led: Ledger) -> dict:
     """Read-only hook scoreboard (Task 9) over the decided moments — no LLM, no network, no ledger
@@ -55,8 +59,13 @@ def hook_quality(led: Ledger) -> dict:
     with_hook = [m for m in decided if m.hook]
     narrated = [m for m in with_hook if narration_signature(m.hook)]
     pov = 1.0 - (len(narrated) / len(with_hook)) if with_hook else 0.0
-    return {"decided": len(decided), "with_hook": len(with_hook),
-            "null": len(decided) - len(with_hook), "viewer_pov_rate": pov}
+    return {
+        "decided": len(decided),
+        "with_hook": len(with_hook),
+        "null": len(decided) - len(with_hook),
+        "viewer_pov_rate": pov,
+    }
+
 
 def log_hook_quality(led: Ledger, cfg: Config) -> dict:
     """Emit ONE digest line of hook_quality(led) via the standard logger and return the dict. Read-only

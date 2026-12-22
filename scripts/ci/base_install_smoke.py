@@ -17,6 +17,7 @@ decision (Follow-up F3) and must not be entrenched here.
 
 Exit 0 = all pass; exit 1 = a smoke assertion failed (prints which). stdlib only.
 """
+
 from __future__ import annotations
 import sys
 import tempfile
@@ -32,6 +33,7 @@ def main() -> None:
     # 1. cv2 must be ABSENT (proves this really is a no-[framing] install, not a false pass)
     try:
         import cv2  # noqa: F401
+
         _fail("cv2 IS importable — this is not a clean base install; run without the [framing] extra")
     except ImportError:
         pass  # expected
@@ -52,6 +54,7 @@ def main() -> None:
     import contextlib
     import io as _io
     from fanops.cli import main as _cli_main
+
     _buf = _io.StringIO()
     try:
         with contextlib.redirect_stdout(_buf), contextlib.redirect_stderr(_buf):

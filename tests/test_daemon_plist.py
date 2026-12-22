@@ -1,4 +1,5 @@
 """MOL-353: KeepAlive plist shape + resident --loop direct exec (replaces StartInterval one-shot)."""
+
 from __future__ import annotations
 import os, plistlib
 
@@ -40,10 +41,14 @@ def test_installed_interval_falls_back_to_plist_env(tmp_path, monkeypatch):
     cfg = Config(root=tmp_path)
     pp = daemon.plist_path()
     pp.parent.mkdir(parents=True, exist_ok=True)
-    pp.write_bytes(plistlib.dumps({
-        "Label": daemon.LABEL,
-        "EnvironmentVariables": {"FANOPS_DAEMON_INTERVAL": "120"},
-    }))
+    pp.write_bytes(
+        plistlib.dumps(
+            {
+                "Label": daemon.LABEL,
+                "EnvironmentVariables": {"FANOPS_DAEMON_INTERVAL": "120"},
+            }
+        )
+    )
     assert daemon.installed_interval(cfg) == 120
 
 
@@ -74,9 +79,11 @@ def test_daemon_path_prefers_stable_local_bin_over_which_pin(tmp_path, monkeypat
     # symlink) tracks the operator's CURRENT claude and its existence check is PATH-independent, so
     # it must come BEFORE any which()-derived parent.
     monkeypatch.setenv("HOME", str(tmp_path))
-    stable = tmp_path / ".local" / "bin"; stable.mkdir(parents=True)
+    stable = tmp_path / ".local" / "bin"
+    stable.mkdir(parents=True)
     (stable / "claude").write_text("#!/bin/sh\n")
-    stale = tmp_path / "nvm" / "v18" / "bin"; stale.mkdir(parents=True)
+    stale = tmp_path / "nvm" / "v18" / "bin"
+    stale.mkdir(parents=True)
     (stale / "claude").write_text("#!/bin/sh\n")
     monkeypatch.setattr(daemon.shutil, "which", lambda b: str(stale / b) if b == "claude" else None)
     parts = daemon._daemon_path().split(":")
@@ -93,7 +100,8 @@ def test_daemon_path_without_stable_claude_is_unchanged(tmp_path, monkeypatch):
 
 def test_daemon_path_includes_claude_which_parent(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
-    claude_dir = tmp_path / "custom" / "bin"; claude_dir.mkdir(parents=True)
+    claude_dir = tmp_path / "custom" / "bin"
+    claude_dir.mkdir(parents=True)
     (claude_dir / "claude").write_text("#!/bin/sh\n")
     monkeypatch.setattr(daemon.shutil, "which", lambda b: str(claude_dir / "claude") if b == "claude" else None)
     assert str(claude_dir) in daemon._daemon_path().split(":")
@@ -101,7 +109,8 @@ def test_daemon_path_includes_claude_which_parent(tmp_path, monkeypatch):
 
 def test_daemon_path_includes_stable_local_bin_when_claude_exists(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
-    stable = tmp_path / ".local" / "bin"; stable.mkdir(parents=True)
+    stable = tmp_path / ".local" / "bin"
+    stable.mkdir(parents=True)
     (stable / "claude").write_text("#!/bin/sh\n")
     monkeypatch.setattr(daemon.shutil, "which", lambda b: None)
     assert str(stable) in daemon._daemon_path().split(":")
@@ -126,12 +135,15 @@ def test_install_bootstraps_idempotently(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setattr(daemon.sys, "platform", "darwin")
     calls: list[list[str]] = []
+
     def run(cmd, *a, **k):
         calls.append(list(cmd))
         verb = cmd[1] if len(cmd) > 1 else ""
         rc = 1 if verb == "bootout" else 0
         import subprocess
+
         return subprocess.CompletedProcess(cmd, rc, stdout="", stderr="")
+
     monkeypatch.setattr(daemon.subprocess, "run", run)
     cfg = Config(root=tmp_path)
 

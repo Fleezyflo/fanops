@@ -16,8 +16,16 @@ import pytest
 
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import (Clip, ClipState, Moment, MomentState, Source, SourceState,
-                           _NO_SOURCE_WORK_CLIP, _WORK_REMAINING_CLIP)
+from fanops.models import (
+    Clip,
+    ClipState,
+    Moment,
+    MomentState,
+    Source,
+    SourceState,
+    _NO_SOURCE_WORK_CLIP,
+    _WORK_REMAINING_CLIP,
+)
 from fanops.agentstep import write_request
 from fanops.pipeline_status import source_backlog, visible_source_ids
 
@@ -28,11 +36,11 @@ def _seed(cfg, *clip_states, moment_state=MomentState.decided):
     """A moments_decided source -> one moment -> one clip per state. Returns the Config unchanged."""
     with Ledger.transaction(cfg) as led:
         led.add_source(Source(id=SID, source_path="/x.mp4", state=SourceState.moments_decided))
-        led.add_moment(Moment(id="m1", parent_id=SID, state=moment_state,
-                              content_token="tok", start=0.0, end=5.0, reason="pick"))
+        led.add_moment(
+            Moment(id="m1", parent_id=SID, state=moment_state, content_token="tok", start=0.0, end=5.0, reason="pick")
+        )
         for i, st in enumerate(clip_states):
-            led.add_clip(Clip(id=f"clip_{i}", parent_id="m1", state=st,
-                              path=f"/x/clip_{i}.mp4", duration=5.0))
+            led.add_clip(Clip(id=f"clip_{i}", parent_id="m1", state=st, path=f"/x/clip_{i}.mp4", duration=5.0))
     return cfg
 
 
@@ -44,13 +52,15 @@ def _bucket(cfg):
 
 # --- the exhaustiveness guard the amendment demands -------------------------------------------------
 
+
 def test_every_clip_state_is_explicitly_classified():
     """Adding a ClipState member without classifying it FAILS here. The set this replaced rotted into the
     T2.9 defect precisely because nothing forced it to stay complete when `queued` semantics settled."""
     unclassified = set(ClipState) - (_WORK_REMAINING_CLIP | _NO_SOURCE_WORK_CLIP)
     assert unclassified == set(), (
         f"ClipState member(s) {sorted(s.value for s in unclassified)} are classified by neither "
-        "_WORK_REMAINING_CLIP nor _NO_SOURCE_WORK_CLIP — classify them beside the enum in models.py")
+        "_WORK_REMAINING_CLIP nor _NO_SOURCE_WORK_CLIP — classify them beside the enum in models.py"
+    )
 
 
 def test_the_two_classifications_are_disjoint():
@@ -59,8 +69,9 @@ def test_the_two_classifications_are_disjoint():
 
 def test_work_set_is_exactly_the_four_decided_members():
     """The membership decision itself, pinned: `queued`/`held` are deliberately NOT work on the source."""
-    assert _WORK_REMAINING_CLIP == frozenset((ClipState.rendered, ClipState.captions_requested,
-                                              ClipState.captioned, ClipState.stitch_draft))
+    assert _WORK_REMAINING_CLIP == frozenset(
+        (ClipState.rendered, ClipState.captions_requested, ClipState.captioned, ClipState.stitch_draft)
+    )
     assert ClipState.queued not in _WORK_REMAINING_CLIP
     assert ClipState.held not in _WORK_REMAINING_CLIP
 
@@ -68,11 +79,13 @@ def test_work_set_is_exactly_the_four_decided_members():
 def test_the_replaced_terminal_set_is_gone():
     """_TERMINAL_CLIP is deleted in this change — its sole consumer was the replaced helper."""
     import fanops.pipeline_status as ps
+
     assert not hasattr(ps, "_TERMINAL_CLIP")
     assert not hasattr(ps, "_source_has_non_terminal_clip")
 
 
 # --- the bucket behaviour ---------------------------------------------------------------------------
+
 
 def test_all_queued_clips_demote_to_inventory(tmp_path):
     """(a) THE LIVE CASE — all 7 sources sat here: moments_decided, every clip queued, no pending gate."""
@@ -115,8 +128,9 @@ def test_orphan_clip_is_not_work(tmp_path):
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
         led.add_source(Source(id=SID, source_path="/x.mp4", state=SourceState.moments_decided))
-        led.add_clip(Clip(id="clip_orphan", parent_id="m_missing", state=ClipState.captioned,
-                          path="/x/o.mp4", duration=5.0))
+        led.add_clip(
+            Clip(id="clip_orphan", parent_id="m_missing", state=ClipState.captioned, path="/x/o.mp4", duration=5.0)
+        )
     assert _bucket(cfg) == "inventory"
 
 
@@ -132,12 +146,30 @@ def test_another_sources_open_clip_does_not_rescue_this_one(tmp_path):
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
         led.add_source(Source(id=SID, source_path="/x.mp4", state=SourceState.moments_decided))
-        led.add_moment(Moment(id="m1", parent_id=SID, state=MomentState.decided,
-                              content_token="tok", start=0.0, end=5.0, reason="pick"))
+        led.add_moment(
+            Moment(
+                id="m1",
+                parent_id=SID,
+                state=MomentState.decided,
+                content_token="tok",
+                start=0.0,
+                end=5.0,
+                reason="pick",
+            )
+        )
         led.add_clip(Clip(id="clip_0", parent_id="m1", state=ClipState.queued, path="/x/0.mp4", duration=5.0))
         led.add_source(Source(id="src_2", source_path="/y.mp4", state=SourceState.moments_decided))
-        led.add_moment(Moment(id="m2", parent_id="src_2", state=MomentState.decided,
-                              content_token="tok2", start=0.0, end=5.0, reason="pick"))
+        led.add_moment(
+            Moment(
+                id="m2",
+                parent_id="src_2",
+                state=MomentState.decided,
+                content_token="tok2",
+                start=0.0,
+                end=5.0,
+                reason="pick",
+            )
+        )
         led.add_clip(Clip(id="clip_1", parent_id="m2", state=ClipState.captioned, path="/y/1.mp4", duration=5.0))
     bl = source_backlog(Ledger.load(cfg), cfg)
     by_id = {r.id: r.bucket for r in bl.rows}
@@ -146,10 +178,11 @@ def test_another_sources_open_clip_does_not_rescue_this_one(tmp_path):
 
 # --- the two consumers must never disagree ----------------------------------------------------------
 
-@pytest.mark.parametrize("clip_state,expected_visible", [(ClipState.queued, False),
-                                                         (ClipState.captioned, True),
-                                                         (ClipState.stitch_draft, True),
-                                                         (ClipState.held, False)])
+
+@pytest.mark.parametrize(
+    "clip_state,expected_visible",
+    [(ClipState.queued, False), (ClipState.captioned, True), (ClipState.stitch_draft, True), (ClipState.held, False)],
+)
 def test_listing_and_census_agree_on_the_same_fixture(tmp_path, clip_state, expected_visible):
     """(g) `visible_source_ids` and `_source_bucket` share ONE helper deliberately — they ask the same
     sub-question, and splitting them would mint exactly the disagreement pair this track removes."""

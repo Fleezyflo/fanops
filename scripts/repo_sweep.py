@@ -9,6 +9,7 @@ It changes NOTHING (no fetch, no delete); it only reports. `--json` for machine 
 The `gh`/`git` calls are thin wrappers; the classification logic is pure and unit-tested
 (`tests/test_repo_sweep.py`).
 """
+
 import argparse, json, subprocess, sys, time
 from pathlib import Path
 
@@ -20,19 +21,26 @@ _CONFLICT_MARKERS = ("<<<<<<< ", "=======", ">>>>>>> ")
 def classify_pr(mergeable: str, merge_state: str) -> str:
     """Collapse GitHub's mergeable + mergeStateStatus into an action label."""
     ms = (merge_state or "").upper()
-    if (mergeable or "").upper() == "CONFLICTING" or ms == "DIRTY": return "conflict"
-    if ms == "BEHIND": return "behind"
-    if ms == "BLOCKED": return "blocked"
-    if ms == "UNSTABLE": return "unstable"
-    if ms == "CLEAN" or (mergeable or "").upper() == "MERGEABLE": return "clean"
+    if (mergeable or "").upper() == "CONFLICTING" or ms == "DIRTY":
+        return "conflict"
+    if ms == "BEHIND":
+        return "behind"
+    if ms == "BLOCKED":
+        return "blocked"
+    if ms == "UNSTABLE":
+        return "unstable"
+    if ms == "CLEAN" or (mergeable or "").upper() == "MERGEABLE":
+        return "clean"
     return "unknown"
 
 
 def is_artifact(path: str) -> bool:
     """True for leftover build/merge junk that should not linger in a pristine repo."""
     name = path.rsplit("/", 1)[-1]
-    if name in _ARTIFACT_NAMES: return True
-    if name.startswith(".env.") and name.endswith(".bak"): return True
+    if name in _ARTIFACT_NAMES:
+        return True
+    if name.startswith(".env.") and name.endswith(".bak"):
+        return True
     return any(name.endswith(sfx) for sfx in _ARTIFACT_SUFFIXES)
 
 
@@ -48,8 +56,10 @@ def stale_branches(refs, now_epoch: float, days: int = 30) -> list:
     out = []
     for name, ts in refs:
         base = name.rsplit("/", 1)[-1]
-        if base in ("main", "HEAD", "master"): continue
-        if ts < cutoff: out.append(name)
+        if base in ("main", "HEAD", "master"):
+            continue
+        if ts < cutoff:
+            out.append(name)
     return out
 
 
@@ -60,20 +70,42 @@ def artifact_paths(paths) -> list:
 
 # ---- thin I/O wrappers ------------------------------------------------------
 
+
 def _gh_open_prs(repo):
-    out = subprocess.run(["gh", "pr", "list", "--repo", repo, "--state", "open",
-                          "--json", "number,title,headRefName,mergeable,mergeStateStatus,isDraft", "--limit", "100"],
-                         capture_output=True, text=True, timeout=60)
+    out = subprocess.run(
+        [
+            "gh",
+            "pr",
+            "list",
+            "--repo",
+            repo,
+            "--state",
+            "open",
+            "--json",
+            "number,title,headRefName,mergeable,mergeStateStatus,isDraft",
+            "--limit",
+            "100",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
     return json.loads(out.stdout) if out.returncode == 0 and out.stdout.strip() else []
 
 
 def _remote_branch_ages(repo_root):
-    out = subprocess.run(["git", "for-each-ref", "--format=%(refname:short) %(committerdate:unix)",
-                          "refs/remotes/origin"], capture_output=True, text=True, cwd=repo_root, timeout=30)
+    out = subprocess.run(
+        ["git", "for-each-ref", "--format=%(refname:short) %(committerdate:unix)", "refs/remotes/origin"],
+        capture_output=True,
+        text=True,
+        cwd=repo_root,
+        timeout=30,
+    )
     refs = []
     for ln in out.stdout.splitlines():
         parts = ln.split()
-        if len(parts) == 2 and parts[1].isdigit(): refs.append((parts[0], int(parts[1])))
+        if len(parts) == 2 and parts[1].isdigit():
+            refs.append((parts[0], int(parts[1])))
     return refs
 
 
@@ -93,14 +125,15 @@ def _origin_head_branches(repo_root) -> set:
     """Head branch short names present on origin (from local remote-tracking refs)."""
     heads = set()
     for name, _ in _remote_branch_ages(repo_root):
-        if name.startswith("origin/"): heads.add(name[len("origin/"):])
+        if name.startswith("origin/"):
+            heads.add(name[len("origin/") :])
     return heads
 
 
 def _split_active_orphan_prs(prs, remote_heads) -> tuple:
     """PRs whose head branch is gone from origin are orphans — not actionable."""
     active, orphans = [], []
-    for p in (prs or []):
+    for p in prs or []:
         (orphans if p.get("headRefName") not in remote_heads else active).append(p)
     return active, orphans
 
@@ -114,11 +147,20 @@ def sweep(repo, repo_root, days=30):
     prs = _gh_open_prs(repo)
     remote_heads = _origin_head_branches(repo_root)
     active_prs, orphan_prs = _split_active_orphan_prs(prs, remote_heads)
-    pr_report = [{"number": p["number"], "title": p["title"], "branch": p["headRefName"],
-                  "state": classify_pr(p.get("mergeable"), p.get("mergeStateStatus")),
-                  "draft": p.get("isDraft")} for p in active_prs]
-    orphan_report = [{"number": p["number"], "title": p["title"], "branch": p["headRefName"],
-                    "draft": p.get("isDraft")} for p in orphan_prs]
+    pr_report = [
+        {
+            "number": p["number"],
+            "title": p["title"],
+            "branch": p["headRefName"],
+            "state": classify_pr(p.get("mergeable"), p.get("mergeStateStatus")),
+            "draft": p.get("isDraft"),
+        }
+        for p in active_prs
+    ]
+    orphan_report = [
+        {"number": p["number"], "title": p["title"], "branch": p["headRefName"], "draft": p.get("isDraft")}
+        for p in orphan_prs
+    ]
     refs = _remote_branch_ages(repo_root)
     return {
         "open_prs": pr_report,
@@ -151,11 +193,16 @@ def outstanding(rep) -> list:
     """Human-readable reasons the repo is not DONE (empty list == done)."""
     out = []
     landable = _landable_open_prs(rep["open_prs"])
-    if landable: out.append(f"{len(landable)} open PR(s) not yet landed")
-    if rep["conflicts"]: out.append(f"{len(rep['conflicts'])} conflicting PR(s)")
-    if rep["unresolved_conflicts"]: out.append(f"{len(rep['unresolved_conflicts'])} unresolved merge conflict(s)")
-    if rep["stale_branches"]: out.append(f"{len(rep['stale_branches'])} stale branch(es)")
-    if rep["artifacts"]: out.append(f"{len(rep['artifacts'])} leftover artifact(s)")
+    if landable:
+        out.append(f"{len(landable)} open PR(s) not yet landed")
+    if rep["conflicts"]:
+        out.append(f"{len(rep['conflicts'])} conflicting PR(s)")
+    if rep["unresolved_conflicts"]:
+        out.append(f"{len(rep['unresolved_conflicts'])} unresolved merge conflict(s)")
+    if rep["stale_branches"]:
+        out.append(f"{len(rep['stale_branches'])} stale branch(es)")
+    if rep["artifacts"]:
+        out.append(f"{len(rep['artifacts'])} leftover artifact(s)")
     return out
 
 
@@ -165,9 +212,12 @@ def main(argv=None) -> int:
     ap.add_argument("--root", default=".")
     ap.add_argument("--stale-days", type=int, default=30)
     ap.add_argument("--json", action="store_true")
-    ap.add_argument("--require-pristine", action="store_true",
-                    help="DONE-gate: exit 0 only if every task is landed AND the repo is pristine; "
-                         "else exit 3. Fail-safe: if the sweep can't run, exit 3 (never falsely 'done').")
+    ap.add_argument(
+        "--require-pristine",
+        action="store_true",
+        help="DONE-gate: exit 0 only if every task is landed AND the repo is pristine; "
+        "else exit 3. Fail-safe: if the sweep can't run, exit 3 (never falsely 'done').",
+    )
     args = ap.parse_args(argv)
     try:
         rep = sweep(args.repo, Path(args.root), args.stale_days)
@@ -181,10 +231,12 @@ def main(argv=None) -> int:
     print(f"[repo-sweep] {args.repo}")
     landable = _landable_open_prs(rep["open_prs"])
     drafts = [p for p in rep["open_prs"] if p.get("draft")]
-    print(f"  open PRs: {len(landable)} landable, {len(drafts)} draft"
-          f"  (conflict: {len(rep['conflicts'])}, behind: {len(rep['behind'])})")
+    print(
+        f"  open PRs: {len(landable)} landable, {len(drafts)} draft"
+        f"  (conflict: {len(rep['conflicts'])}, behind: {len(rep['behind'])})"
+    )
     for p in rep["open_prs"]:
-        tag = ' draft (not blocking done)' if p.get("draft") else ''
+        tag = " draft (not blocking done)" if p.get("draft") else ""
         print(f"    #{p['number']} [{p['state']}]{tag}  {p['branch']}  — {p['title']}")
     orphans = rep.get("orphan_prs") or []
     if orphans:
@@ -192,11 +244,14 @@ def main(argv=None) -> int:
         for p in orphans:
             print(f"    #{p['number']}{' draft' if p.get('draft') else ''}  {p['branch']}  — {p['title']}")
     print(f"  stale branches (>{args.stale_days}d): {len(rep['stale_branches'])}")
-    for b in rep["stale_branches"]: print(f"    {b}")
+    for b in rep["stale_branches"]:
+        print(f"    {b}")
     print(f"  unresolved merge conflicts: {len(rep['unresolved_conflicts'])}")
-    for c in rep["unresolved_conflicts"]: print(f"    {c}")
+    for c in rep["unresolved_conflicts"]:
+        print(f"    {c}")
     print(f"  leftover artifacts: {len(rep['artifacts'])}")
-    for a in rep["artifacts"]: print(f"    {a}")
+    for a in rep["artifacts"]:
+        print(f"    {a}")
     print(f"  => repo pristine: {'YES' if _pristine(rep) else 'NO — drive the above to resolution via sub-agents'}")
     return _require_pristine_exit(rep) if args.require_pristine else 0
 
@@ -206,8 +261,11 @@ def _require_pristine_exit(rep) -> int:
     if is_done(rep):
         print("[repo-sweep] DONE — every task landed and the repo is pristine. Completion is permitted.")
         return 0
-    print("[repo-sweep] NOT DONE — completion is NOT permitted; drive these to resolution via sub-agents: "
-          + "; ".join(outstanding(rep)), file=sys.stderr)
+    print(
+        "[repo-sweep] NOT DONE — completion is NOT permitted; drive these to resolution via sub-agents: "
+        + "; ".join(outstanding(rep)),
+        file=sys.stderr,
+    )
     return 3
 
 

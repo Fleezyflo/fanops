@@ -3,6 +3,7 @@
 CONTENT sha256 (FIX F35). Probe width/height/duration at ingest for safe reframe (FIX F68).
 Exclude PII/legal/financial by name — necessary but NOT sufficient (FIX F46): a private file
 misnamed slips through; a human still reviews held/odd clips before posting."""
+
 from __future__ import annotations
 import dataclasses, os, shutil, subprocess
 from dataclasses import dataclass
@@ -16,31 +17,38 @@ from fanops.models import Source, SourceState
 from fanops.ids import make_id
 from fanops.timeutil import iso_z
 from fanops.errors import ToolchainMissingError, DownloadError
-from fanops.media_probe import (MEDIA_EXT, is_excluded, sha256_of, probe_dimensions,
-                                 has_video_stream)
+from fanops.media_probe import MEDIA_EXT, is_excluded, sha256_of, probe_dimensions, has_video_stream
 from fanops.ingest_shard import shard_points, shard_file, _stem_is_shard_part
 
-_STILL_EXT = {".jpg", ".jpeg", ".png", ".heic"}   # native ingest staging only — stills skipped before catalogue
+_STILL_EXT = {".jpg", ".jpeg", ".png", ".heic"}  # native ingest staging only — stills skipped before catalogue
 
-_ARCHIVE_NAME = ".ingested"   # per-inbox archive subdir: a DISPOSED drop moves here so steady-state inbox is empty (ING-1)
-_PARTIAL_EXT = {".uploadpart", ".part"}   # leaked stream temps (Studio upload / yt-dlp) — sweep on ingest start (ING-10)
-_PULL_STAGE = ".pull"   # per-pull download staging (peer of .ingested under the inbox): isolates a pull's yt-dlp
-                        # output from any manual drop, so ingest_drops(inbox=stage) catalogues ONLY the pull (ING-6/12)
+_ARCHIVE_NAME = (
+    ".ingested"  # per-inbox archive subdir: a DISPOSED drop moves here so steady-state inbox is empty (ING-1)
+)
+_PARTIAL_EXT = {".uploadpart", ".part"}  # leaked stream temps (Studio upload / yt-dlp) — sweep on ingest start (ING-10)
+_PULL_STAGE = ".pull"  # per-pull download staging (peer of .ingested under the inbox): isolates a pull's yt-dlp
+# output from any manual drop, so ingest_drops(inbox=stage) catalogues ONLY the pull (ING-6/12)
+
 
 @dataclass
 class IngestCounts:
     """This-pass tally (ING-2/ING-5): the delta the operator actually sees, never the cumulative library size."""
-    added: int = 0          # newly catalogued THIS pass (the delta)
-    deduped: int = 0        # archived because already known (a re-drop)
-    excluded: int = 0       # PII/legal name-filtered
-    skipped: int = 0        # audio-only / copy-failed / unverifiable
-    retired_dedup: list = None   # source ids whose sha256 matched a RETIRED row (re-upload dead-end)
+
+    added: int = 0  # newly catalogued THIS pass (the delta)
+    deduped: int = 0  # archived because already known (a re-drop)
+    excluded: int = 0  # PII/legal name-filtered
+    skipped: int = 0  # audio-only / copy-failed / unverifiable
+    retired_dedup: list = None  # source ids whose sha256 matched a RETIRED row (re-upload dead-end)
+
     def __post_init__(self):
-        if self.retired_dedup is None: self.retired_dedup = []
+        if self.retired_dedup is None:
+            self.retired_dedup = []
+
 
 @dataclass
 class StagedCandidate:
     """Lock-free ingest staging: hash + copy + probe done; mint under the flock is cheap."""
+
     inbox_path: Path
     digest: str
     sid: str
@@ -53,21 +61,28 @@ class StagedCandidate:
     origin_kind: Literal["native", "third_party"]
     batch_id: str | None
     bytes: int
-    dedup_only: bool = False   # True when bytes already known — archive inbox, no new Source row
+    dedup_only: bool = False  # True when bytes already known — archive inbox, no new Source row
+
 
 @dataclass
 class StagedInbox:
     """Output of stage_inbox_candidates: candidates to mint + inbox files to archive after commit."""
+
     inbox: Path
     candidates: list[StagedCandidate]
-    archive_paths: list[Path]   # excluded/skipped/dedup/disposed — archived ONLY after txn commit
+    archive_paths: list[Path]  # excluded/skipped/dedup/disposed — archived ONLY after txn commit
     counts: IngestCounts
+
 
 def _archive_dir(inbox: Path) -> Path:
     return inbox / _ARCHIVE_NAME
 
+
 def _pull_stage(cfg: Config) -> Path:
-    d = cfg.inbox / _PULL_STAGE; d.mkdir(parents=True, exist_ok=True); return d
+    d = cfg.inbox / _PULL_STAGE
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
 
 def _archive_inbox_file(inbox: Path, f: Path, cfg: Config) -> None:
     """Move a DISPOSED inbox file (catalogued, dedup-matched, excluded, or audio-only-skipped) out of the scan
@@ -75,14 +90,16 @@ def _archive_inbox_file(inbox: Path, f: Path, cfg: Config) -> None:
     collision in the archive (a re-drop of an old name) is disambiguated by an mtime-ns suffix so a second drop
     never clobbers the first archived copy. Fail-open: an archive that can't move (perms/cross-device) leaves the
     file in place + a breadcrumb — worst case is today's behavior (re-hash next pass), never a lost original."""
-    adir = _archive_dir(inbox); adir.mkdir(parents=True, exist_ok=True)
+    adir = _archive_dir(inbox)
+    adir.mkdir(parents=True, exist_ok=True)
     dest = adir / f.name
     if dest.exists():
-        dest = adir / f"{f.stem}.{int(f.stat().st_mtime_ns)}{f.suffix}"   # never clobber an earlier archived original
+        dest = adir / f"{f.stem}.{int(f.stat().st_mtime_ns)}{f.suffix}"  # never clobber an earlier archived original
     try:
         os.replace(f, dest)
     except OSError as e:
-        get_logger(cfg)("ingest", f.name, "archive_failed", why=str(e)[:120])   # left in inbox; re-tried next pass
+        get_logger(cfg)("ingest", f.name, "archive_failed", why=str(e)[:120])  # left in inbox; re-tried next pass
+
 
 def _sweep_partials(inbox: Path, cfg: Config) -> None:
     """Delete leaked *.uploadpart / *.part / *.uploadmeta.json temps (a crashed Studio upload / killed yt-dlp)
@@ -90,12 +107,14 @@ def _sweep_partials(inbox: Path, cfg: Config) -> None:
     clear them each pass. A temp that won't unlink (perms/race) is a labeled breadcrumb, never a swallowed
     error or a pass abort."""
     for f in inbox.glob("*"):
-        if not f.is_file() or f.is_symlink(): continue
+        if not f.is_file() or f.is_symlink():
+            continue
         if f.suffix.lower() in _PARTIAL_EXT or f.name.endswith(".uploadmeta.json"):
             try:
                 f.unlink()
             except OSError as e:
                 get_logger(cfg)("ingest", f.name, "sweep_failed", why=str(e)[:120])
+
 
 def _reprobe_degraded(led: Ledger, cfg: Config) -> None:
     """Re-probe sources catalogued with degraded_reason='probe_failed' (a transient ffprobe timeout / stuck
@@ -103,35 +122,45 @@ def _reprobe_degraded(led: Ledger, cfg: Config) -> None:
     frozen forever (ING-7). Cheap + bounded: only the degraded rows, only if their file still exists; a probe
     that now succeeds fills real dimensions + clears the flag, a still-failing probe leaves it for a later pass."""
     for sid, s in list(led.sources.items()):
-        if s.degraded_reason != "probe_failed": continue
+        if s.degraded_reason != "probe_failed":
+            continue
         p = Path(s.source_path)
-        if not p.exists(): continue
+        if not p.exists():
+            continue
         w, h, dur = probe_dimensions(p)
-        if w and h:                                                 # the probe recovered
-            led.sources[sid] = s.model_copy(update={
-                "width": w, "height": h, "duration": dur or None, "degraded_reason": None})
+        if w and h:  # the probe recovered
+            led.sources[sid] = s.model_copy(
+                update={"width": w, "height": h, "duration": dur or None, "degraded_reason": None}
+            )
             get_logger(cfg)("ingest", sid, "reprobe_ok", width=w, height=h)
+
 
 # yt-dlp is a full network download (NO lock held — see download_url) but `fanops pull` still must
 # not hang forever on a dead CDN.
 _YTDLP_TIMEOUT = 600.0
+
 
 def _copy_in(cfg: Config, f: Path, dest: Path) -> bool:
     """Atomic copy of an inbox file to a source's working-copy path (same-dir tmp + os.replace). False, logged,
     on failure: the file stays in the inbox and the next scan tries again."""
     tmp = dest.with_name(dest.name + ".tmp")
     try:
-        shutil.copy2(f, tmp); os.replace(tmp, dest)
+        shutil.copy2(f, tmp)
+        os.replace(tmp, dest)
     except OSError as e:
         if tmp.exists():
-            try: tmp.unlink()
-            except OSError as ue: get_logger(cfg)("ingest", f.name, "tmp_cleanup_failed", why=str(ue)[:120])
-        get_logger(cfg)("ingest", f.name, "copy_failed", why=str(e)[:120]); return False
+            try:
+                tmp.unlink()
+            except OSError as ue:
+                get_logger(cfg)("ingest", f.name, "tmp_cleanup_failed", why=str(ue)[:120])
+        get_logger(cfg)("ingest", f.name, "copy_failed", why=str(e)[:120])
+        return False
     return True
 
 
-def _stage_candidate(cfg: Config, f: Path, *, origin: str, origin_kind: Literal["native", "third_party"],
-                     batch_id: str | None) -> StagedCandidate | None:
+def _stage_candidate(
+    cfg: Config, f: Path, *, origin: str, origin_kind: Literal["native", "third_party"], batch_id: str | None
+) -> StagedCandidate | None:
     """Lock-free half of catalogue: sha256 + atomic copy to sources/ + ffprobe. Returns None on copy failure."""
     digest = sha256_of(f)
     sid = make_id("src", digest)
@@ -140,13 +169,25 @@ def _stage_candidate(cfg: Config, f: Path, *, origin: str, origin_kind: Literal[
         return None
     w, h, dur = probe_dimensions(dest)
     degraded = "probe_failed" if (w == 0 or h == 0) else None
-    return StagedCandidate(inbox_path=f, digest=digest, sid=sid, dest=dest, width=w, height=h,
-                           duration=dur or None, degraded_reason=degraded, origin=origin,
-                           origin_kind=origin_kind, batch_id=batch_id, bytes=f.stat().st_size)
+    return StagedCandidate(
+        inbox_path=f,
+        digest=digest,
+        sid=sid,
+        dest=dest,
+        width=w,
+        height=h,
+        duration=dur or None,
+        degraded_reason=degraded,
+        origin=origin,
+        origin_kind=origin_kind,
+        batch_id=batch_id,
+        bytes=f.stat().st_size,
+    )
 
 
-def _mint_candidate(led: Ledger, cfg: Config, c: StagedCandidate, *, now_iso: str,
-                    counts: IngestCounts | None = None) -> bool:
+def _mint_candidate(
+    led: Ledger, cfg: Config, c: StagedCandidate, *, now_iso: str, counts: IngestCounts | None = None
+) -> bool:
     """In-lock half of catalogue: dedup check + Source row mint. Returns True if disposed (archive-safe)."""
     if c.dedup_only or led.already_seen(sha256=c.digest):
         prior = next((s for s in led.sources.values() if s.sha256 == c.digest), None)
@@ -163,11 +204,23 @@ def _mint_candidate(led: Ledger, cfg: Config, c: StagedCandidate, *, now_iso: st
         return True
     birth = SourceState.pending if cfg.queue_gate else SourceState.catalogued
     eff_batch = c.batch_id if (c.batch_id or not cfg.queue_gate) else None
-    led.add_source(Source(id=c.sid, state=birth, source_path=str(c.dest),
-                          source_origin=c.origin, origin_kind=c.origin_kind, sha256=c.digest,
-                          width=c.width, height=c.height, duration=c.duration, created_at=now_iso,
-                          degraded_reason=c.degraded_reason, batch_id=eff_batch,
-                          meta={"bytes": c.bytes}))
+    led.add_source(
+        Source(
+            id=c.sid,
+            state=birth,
+            source_path=str(c.dest),
+            source_origin=c.origin,
+            origin_kind=c.origin_kind,
+            sha256=c.digest,
+            width=c.width,
+            height=c.height,
+            duration=c.duration,
+            created_at=now_iso,
+            degraded_reason=c.degraded_reason,
+            batch_id=eff_batch,
+            meta={"bytes": c.bytes},
+        )
+    )
     return True
 
 
@@ -177,15 +230,21 @@ def _archive_staged(cfg: Config, staged: StagedInbox) -> None:
         _archive_inbox_file(staged.inbox, f, cfg)
 
 
-def stage_inbox_candidates(cfg: Config, *, origin: str = "drop",
-                           origin_kind: Literal["native", "third_party"] = "native",
-                           inbox: Path | None = None, batch_id: str | None = None,
-                           origin_paths: set[Path] | None = None) -> StagedInbox:
+def stage_inbox_candidates(
+    cfg: Config,
+    *,
+    origin: str = "drop",
+    origin_kind: Literal["native", "third_party"] = "native",
+    inbox: Path | None = None,
+    batch_id: str | None = None,
+    origin_paths: set[Path] | None = None,
+) -> StagedInbox:
     """Lock-free ingest staging: scan inbox, hash+copy+probe each candidate — NO ledger flock held.
     Skips this box's `.ingested` archive and a child `.pull` URL stage. The pull scanner passes
     `inbox=.pull` and is the only catalogue of that tree."""
     cfg.sources.mkdir(parents=True, exist_ok=True)
-    box = (inbox or cfg.inbox); box.mkdir(parents=True, exist_ok=True)
+    box = inbox or cfg.inbox
+    box.mkdir(parents=True, exist_ok=True)
     _sweep_partials(box, cfg)
     counts = IngestCounts()
     archive = _archive_dir(box).resolve()
@@ -201,31 +260,44 @@ def stage_inbox_candidates(cfg: Config, *, origin: str = "drop",
         if archive in resolved.parents or pull_stage in resolved.parents:
             continue
         if is_excluded(f.name):
-            counts.excluded += 1; get_logger(cfg)("ingest", f.name, "pii_excluded")
-            archive_paths.append(f); continue
+            counts.excluded += 1
+            get_logger(cfg)("ingest", f.name, "pii_excluded")
+            archive_paths.append(f)
+            continue
         if origin_kind == "native" and f.suffix.lower() in _STILL_EXT:
-            counts.skipped += 1; get_logger(cfg)("ingest", f.name, "skipped", why="native_still")
-            archive_paths.append(f); continue
+            counts.skipped += 1
+            get_logger(cfg)("ingest", f.name, "skipped", why="native_still")
+            archive_paths.append(f)
+            continue
         probe = has_video_stream(f)
         if probe is None:
-            counts.skipped += 1; get_logger(cfg)("ingest", f.name, "skipped", why="probe_unavailable")
+            counts.skipped += 1
+            get_logger(cfg)("ingest", f.name, "skipped", why="probe_unavailable")
             continue
         if not probe:
-            counts.skipped += 1; get_logger(cfg)("ingest", f.name, "skipped", why="no_video_stream")
-            archive_paths.append(f); continue
+            counts.skipped += 1
+            get_logger(cfg)("ingest", f.name, "skipped", why="no_video_stream")
+            archive_paths.append(f)
+            continue
         file_origin = origin if (origin_paths is None or f.resolve() in origin_paths) else "drop"
         degraded_override: str | None = None
         shard_min_s = cfg.source_shard_min * 60
         _pw, _ph, dur = probe_dimensions(f)
-        if (cfg.source_shard_min > 0 and origin_kind == "native" and not _stem_is_shard_part(f.stem)
-                and dur and dur > shard_min_s):
+        if (
+            cfg.source_shard_min > 0
+            and origin_kind == "native"
+            and not _stem_is_shard_part(f.stem)
+            and dur
+            and dur > shard_min_s
+        ):
             points = shard_points(f, dur)
             parts = shard_file(cfg, f, points)
             if parts:
                 for part in parts:
                     c = _stage_candidate(cfg, part, origin=file_origin, origin_kind=origin_kind, batch_id=batch_id)
                     if c is None:
-                        counts.skipped += 1; continue
+                        counts.skipped += 1
+                        continue
                     candidates.append(c)
                 archive_paths.append(f)
                 continue
@@ -238,21 +310,34 @@ def stage_inbox_candidates(cfg: Config, *, origin: str = "drop",
             # IS the file every render reads: put it back at the path the ledger names before archiving the drop.
             # A retired source renders nothing, so its re-drop stays the retired-dedup dead end.
             prior = next(s for s in snap.sources.values() if s.sha256 == digest)
-            if (prior.state is not SourceState.retired and prior.source_path
-                    and not Path(prior.source_path).is_file()):
+            if prior.state is not SourceState.retired and prior.source_path and not Path(prior.source_path).is_file():
                 if not _copy_in(cfg, f, Path(prior.source_path)):
-                    counts.skipped += 1; continue
+                    counts.skipped += 1
+                    continue
                 get_logger(cfg)("ingest", prior.id, "source_restored", path=prior.source_path)
-            candidates.append(StagedCandidate(inbox_path=f, digest=digest, sid=sid,
-                                              dest=cfg.sources / f"{sid}{f.suffix.lower()}",
-                                              width=0, height=0, duration=None, degraded_reason=None,
-                                              origin=file_origin, origin_kind=origin_kind,
-                                              batch_id=batch_id, bytes=f.stat().st_size, dedup_only=True))
+            candidates.append(
+                StagedCandidate(
+                    inbox_path=f,
+                    digest=digest,
+                    sid=sid,
+                    dest=cfg.sources / f"{sid}{f.suffix.lower()}",
+                    width=0,
+                    height=0,
+                    duration=None,
+                    degraded_reason=None,
+                    origin=file_origin,
+                    origin_kind=origin_kind,
+                    batch_id=batch_id,
+                    bytes=f.stat().st_size,
+                    dedup_only=True,
+                )
+            )
             archive_paths.append(f)
             continue
         c = _stage_candidate(cfg, f, origin=file_origin, origin_kind=origin_kind, batch_id=batch_id)
         if c is None:
-            counts.skipped += 1; continue
+            counts.skipped += 1
+            continue
         if degraded_override and c.degraded_reason is None:
             c = dataclasses.replace(c, degraded_reason=degraded_override)
         candidates.append(c)
@@ -260,7 +345,9 @@ def stage_inbox_candidates(cfg: Config, *, origin: str = "drop",
     return StagedInbox(inbox=box, candidates=candidates, archive_paths=archive_paths, counts=counts)
 
 
-def ingest_staged(led: Ledger, cfg: Config, staged: StagedInbox, *, batch_id: str | None = None) -> tuple[Ledger, IngestCounts]:
+def ingest_staged(
+    led: Ledger, cfg: Config, staged: StagedInbox, *, batch_id: str | None = None
+) -> tuple[Ledger, IngestCounts]:
     """In-lock half of ingest: mint pre-staged candidates (hash/copy/probe already done lock-free)."""
     _reprobe_degraded(led, cfg)
     now_iso = iso_z(datetime.now(timezone.utc))
@@ -271,12 +358,28 @@ def ingest_staged(led: Ledger, cfg: Config, staged: StagedInbox, *, batch_id: st
         if eff is None and not c.dedup_only and not cfg.queue_gate:
             if _auto_batch_id is None:
                 from fanops.batches import resolve_or_mint_drop_batch
+
                 _auto_batch_id = resolve_or_mint_drop_batch(led).id
             eff = _auto_batch_id
-        mint_c = c if eff == c.batch_id else StagedCandidate(
-            inbox_path=c.inbox_path, digest=c.digest, sid=c.sid, dest=c.dest, width=c.width, height=c.height,
-            duration=c.duration, degraded_reason=c.degraded_reason, origin=c.origin, origin_kind=c.origin_kind,
-            batch_id=eff, bytes=c.bytes, dedup_only=c.dedup_only)
+        mint_c = (
+            c
+            if eff == c.batch_id
+            else StagedCandidate(
+                inbox_path=c.inbox_path,
+                digest=c.digest,
+                sid=c.sid,
+                dest=c.dest,
+                width=c.width,
+                height=c.height,
+                duration=c.duration,
+                degraded_reason=c.degraded_reason,
+                origin=c.origin,
+                origin_kind=c.origin_kind,
+                batch_id=eff,
+                bytes=c.bytes,
+                dedup_only=c.dedup_only,
+            )
+        )
         n_before = len(led.sources)
         _mint_candidate(led, cfg, mint_c, now_iso=now_iso, counts=counts)
         if mint_c.dedup_only or len(led.sources) <= n_before:
@@ -285,30 +388,42 @@ def ingest_staged(led: Ledger, cfg: Config, staged: StagedInbox, *, batch_id: st
             counts.added += 1
     return led, counts
 
+
 def _inbox_media(inbox: Path) -> set[Path]:
     """Resolved paths of the media files currently in `inbox` — the snapshot domain for per-file origin
     correlation (audit c0-f1). Mirrors ingest_drops' own symlink/MEDIA_EXT filter so a before/after delta
     is apples-to-apples; deliberately skips the has_video_stream probe (a subprocess) — the delta only needs
     to identify which paths are NEW, and a non-video new file is dropped at ingest anyway."""
-    if not inbox.exists(): return set()
-    return {f.resolve() for f in inbox.rglob("*")
-            if not f.is_symlink() and f.is_file() and f.suffix.lower() in MEDIA_EXT}
+    if not inbox.exists():
+        return set()
+    return {
+        f.resolve() for f in inbox.rglob("*") if not f.is_symlink() and f.is_file() and f.suffix.lower() in MEDIA_EXT
+    }
 
-def ingest_drops(led: Ledger, cfg: Config, *, origin: str = "drop",
-                 origin_kind: Literal["native", "third_party"] = "native",
-                 inbox: Path | None = None, batch_id: str | None = None,
-                 origin_paths: set[Path] | None = None,
-                 staged: StagedInbox | None = None) -> tuple[Ledger, IngestCounts]:
+
+def ingest_drops(
+    led: Ledger,
+    cfg: Config,
+    *,
+    origin: str = "drop",
+    origin_kind: Literal["native", "third_party"] = "native",
+    inbox: Path | None = None,
+    batch_id: str | None = None,
+    origin_paths: set[Path] | None = None,
+    staged: StagedInbox | None = None,
+) -> tuple[Ledger, IngestCounts]:
     """Mint staged inbox candidates. When `staged` is omitted (tests/convenience), stages lock-free,
     mints, and archives in one call. Production hot paths pass pre-staged rows and archive after commit."""
     owned = staged is None
     if owned:
-        staged = stage_inbox_candidates(cfg, origin=origin, origin_kind=origin_kind, inbox=inbox,
-                                        batch_id=batch_id, origin_paths=origin_paths)
+        staged = stage_inbox_candidates(
+            cfg, origin=origin, origin_kind=origin_kind, inbox=inbox, batch_id=batch_id, origin_paths=origin_paths
+        )
     led, counts = ingest_staged(led, cfg, staged, batch_id=batch_id)
     if owned:
         _archive_staged(cfg, staged)
     return led, counts
+
 
 def download_url(cfg: Config, url: str) -> set[Path]:
     """Network-only half of a URL pull: shell yt-dlp to drop the media into the inbox. Holds NO
@@ -330,12 +445,17 @@ def download_url(cfg: Config, url: str) -> set[Path]:
     stage = _pull_stage(cfg)
     before = _inbox_media(stage)
     try:
-        r = subprocess.run(["yt-dlp", "-o", str(stage / "%(title).80s.%(ext)s"),
-                            "--no-playlist", "--merge-output-format", "mp4", url],
-                           check=False, capture_output=True, text=True, timeout=_YTDLP_TIMEOUT)
+        r = subprocess.run(
+            ["yt-dlp", "-o", str(stage / "%(title).80s.%(ext)s"), "--no-playlist", "--merge-output-format", "mp4", url],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=_YTDLP_TIMEOUT,
+        )
     except (FileNotFoundError, OSError) as e:
         raise ToolchainMissingError(
-            f"yt-dlp not found on PATH — install yt-dlp to pull from a URL ({type(e).__name__})") from e
+            f"yt-dlp not found on PATH — install yt-dlp to pull from a URL ({type(e).__name__})"
+        ) from e
     if r.returncode != 0:
         # yt-dlp RAN but failed (dead/geoblocked URL, format gone). check=False only covers the
         # binary-absent case above; without this the rc+stderr were discarded and `pull` silently
@@ -344,7 +464,7 @@ def download_url(cfg: Config, url: str) -> set[Path]:
         tail = (r.stderr or r.stdout or "").strip().splitlines()
         why = tail[-1][:200] if tail else f"exit {r.returncode}"
         raise DownloadError(f"yt-dlp failed (exit {r.returncode}): {why}")
-    produced = _inbox_media(stage) - before          # the media files THIS pull produced, in its isolated stage
+    produced = _inbox_media(stage) - before  # the media files THIS pull produced, in its isolated stage
     if not produced:
         # rc 0 with an empty stage delta is not success: yt-dlp wrote nothing ingestable.
         # Returning set() lets cmd_pull print "pulled -> 0 sources" as if it succeeded.
@@ -356,7 +476,7 @@ def scan_local(roots: list[Path]) -> list[str]:
     out: list[str] = []
     for root in roots:
         for f in Path(root).rglob("*"):
-            if f.is_symlink():     # ECC fix #9: don't surface links that escape the scanned root
+            if f.is_symlink():  # ECC fix #9: don't surface links that escape the scanned root
                 continue
             if f.is_file() and f.suffix.lower() in MEDIA_EXT and not is_excluded(f.name):
                 out.append(str(f))

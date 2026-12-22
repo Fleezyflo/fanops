@@ -10,12 +10,16 @@ from tests._require_e2e import skip_or_fail
 
 
 def _put(p: Path, b: bytes = b"VID") -> Path:
-    p.parent.mkdir(parents=True, exist_ok=True); p.write_bytes(b); return p
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(b)
+    return p
 
 
 class _Proc:
     def __init__(self, rc=0, stdout="", stderr=""):
-        self.returncode = rc; self.stdout = stdout; self.stderr = stderr
+        self.returncode = rc
+        self.stdout = stdout
+        self.stderr = stderr
 
 
 def _ffprobe(duration: float, width: int = 1920, height: int = 1080):
@@ -24,6 +28,7 @@ def _ffprobe(duration: float, width: int = 1920, height: int = 1080):
         if "codec_type" in joined:
             return _Proc(stdout="video\n")
         return _Proc(stdout=f"{width}\n{height}\n{duration}\n")
+
     return handle
 
 
@@ -38,11 +43,13 @@ def _ffmpeg_shard(*, fail_copy: bool = False, silence_stderr: str = ""):
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_bytes(b"PART-" + out.name.encode())
         return _Proc()
+
     return handle
 
 
 def _patch_os(mocker, *, ffprobe, ffmpeg=None, record=None):
     """One subprocess.run stub — ingest/media_probe/ingest_shard share the stdlib module."""
+
     def run(cmd, **kw):
         if record is not None:
             record.append(cmd)
@@ -54,6 +61,7 @@ def _patch_os(mocker, *, ffprobe, ffmpeg=None, record=None):
                 raise AssertionError(f"ffmpeg must not run: {cmd}")
             return ffmpeg(cmd, **kw)
         raise AssertionError(f"unexpected binary {cmd[0]}")
+
     return mocker.patch("subprocess.run", side_effect=run)
 
 
@@ -85,15 +93,13 @@ def test_shard_points_snaps_to_silence(mocker):
 [silencedetect @ 0x] silence_start: 1480.0
 [silencedetect @ 0x] silence_end: 1520.0 | silence_duration: 40.0
 """
-    mocker.patch("subprocess.run",
-                 return_value=subprocess.CompletedProcess([], 0, stdout="", stderr=stderr))
+    mocker.patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0, stdout="", stderr=stderr))
     points = shard_points(Path("/fake/long.mp4"), 3000.0, target_s=1500.0)
     assert points == [1500.0]
 
 
 def test_shard_points_hard_cut_when_silent_free(mocker):
-    mocker.patch("subprocess.run",
-                 return_value=subprocess.CompletedProcess([], 0, stdout="", stderr=""))
+    mocker.patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0, stdout="", stderr=""))
     points = shard_points(Path("/fake/long.mp4"), 3000.0, target_s=1500.0)
     assert points == [1500.0]
 
@@ -166,10 +172,30 @@ def test_shard_integration_lavfi_split(tmp_path, monkeypatch):
     src = cfg.inbox / "live.mp4"
     cfg.inbox.mkdir(parents=True, exist_ok=True)
     r = subprocess.run(
-        ["ffmpeg", "-y", "-f", "lavfi", "-i", "testsrc=size=320x240:rate=30:duration=90",
-         "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo", "-t", "90",
-         "-pix_fmt", "yuv420p", "-c:v", "libx264", "-c:a", "aac", str(src)],
-        capture_output=True, text=True)
+        [
+            "ffmpeg",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=size=320x240:rate=30:duration=90",
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=r=44100:cl=stereo",
+            "-t",
+            "90",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:v",
+            "libx264",
+            "-c:a",
+            "aac",
+            str(src),
+        ],
+        capture_output=True,
+        text=True,
+    )
     if r.returncode != 0:
         skip_or_fail(f"ffmpeg unavailable: {r.stderr[:200]}")
     staged = stage_inbox_candidates(cfg, origin="upload", batch_id="batch_int")
@@ -184,5 +210,4 @@ def test_shard_integration_lavfi_split(tmp_path, monkeypatch):
     batches = {s.batch_id for s in led.sources.values()}
     assert batches == {"batch_int"}
     assert not src.exists()
-    assert (cfg.inbox / ".ingested" / "live.mp4").exists() or any(
-        (cfg.inbox / ".ingested").glob("live*.mp4"))
+    assert (cfg.inbox / ".ingested" / "live.mp4").exists() or any((cfg.inbox / ".ingested").glob("live*.mp4"))

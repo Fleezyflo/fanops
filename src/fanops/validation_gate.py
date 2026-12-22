@@ -7,6 +7,7 @@ analyzed metric pulled from a LIVE backend proves the field shape against track.
 mis-keyed metric shape), not an operator gate — it opens on real data, never on a manual ritual. Until
 then the consequential actuator stays inert even with its kill switch ON ('OFF until proven', structural).
 Pure read, no side effects; takes cfg, imports no actuator."""
+
 from __future__ import annotations
 import json
 from fanops.config import Config
@@ -25,15 +26,15 @@ def learning_validated(cfg: Config) -> bool:
     try:
         return bool(json.loads(p.read_text()).get("metrics_confirmed"))
     except (OSError, json.JSONDecodeError, ValueError, AttributeError):
-        return False                                # corrupt scratch file -> treat as unvalidated
+        return False  # corrupt scratch file -> treat as unvalidated
 
 
-def enough_attributed_signal(led, dim: str, *, min_n: int = _MIN_ATTRIBUTED_N,
-                             min_values: int = _MIN_VALUES) -> bool:
+def enough_attributed_signal(led, dim: str, *, min_n: int = _MIN_ATTRIBUTED_N, min_values: int = _MIN_VALUES) -> bool:
     """SIGNAL half of the P4 gate: True iff aggregate_by_dim shows at least `min_n` attributed posts in
     each of at least `min_values` distinct values of `dim`. Lazy-imports digest so validation_gate stays
     a pure read that pulls in no actuator (and no import cycle)."""
     from fanops.digest import aggregate_by_dim
+
     agg = aggregate_by_dim(led, dim)
     return sum(1 for row in agg.values() if row.get("n", 0) >= min_n) >= min_values
 
@@ -44,6 +45,7 @@ def dim_collecting_progress(led, dim: str, *, min_n: int = _MIN_ATTRIBUTED_N) ->
     `dim` (the bucket closest to the per-value threshold), 0 when nothing is attributed yet. Reuses the
     SAME aggregate_by_dim the signal gate reads — one aggregation path, no re-derivation."""
     from fanops.digest import aggregate_by_dim
+
     best = max((row["n"] for row in aggregate_by_dim(led, dim).values()), default=0)
     return best, min_n
 

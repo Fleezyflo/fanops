@@ -19,6 +19,7 @@ Deliberately NOT flagged (must stay green):
 
 No comment-allowlist. No per-file baseline. Assert zero outside the owner.
 """
+
 from __future__ import annotations
 
 import ast
@@ -87,9 +88,7 @@ def _count_hand_rolled_post_state_censuses(tree: ast.AST) -> int:
 
 
 def _count(path: Path) -> int:
-    return _count_hand_rolled_post_state_censuses(
-        ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-    )
+    return _count_hand_rolled_post_state_censuses(ast.parse(path.read_text(encoding="utf-8"), filename=str(path)))
 
 
 def _scan() -> dict[str, int]:

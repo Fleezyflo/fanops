@@ -1,4 +1,5 @@
 """MOL-303: fanops init thin orchestrator."""
+
 from fanops.config import Config
 from fanops.init_flow import run_init, write_context_template
 

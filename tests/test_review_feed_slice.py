@@ -20,31 +20,64 @@ def _z(dt):
 
 def _accounts(cfg, handles=("a",)):
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(json.dumps({"accounts": [
-        {"handle": h, "account_id": "1", "platforms": ["instagram"], "status": "active",
-         "integrations": {"instagram": "ig1"}} for h in handles]}))
+    cfg.accounts_path.write_text(
+        json.dumps(
+            {
+                "accounts": [
+                    {
+                        "handle": h,
+                        "account_id": "1",
+                        "platforms": ["instagram"],
+                        "status": "active",
+                        "integrations": {"instagram": "ig1"},
+                    }
+                    for h in handles
+                ]
+            }
+        )
+    )
 
 
 def _client(cfg):
     from fanops.studio.app import create_app
+
     app = create_app(cfg)
     app.config.update(TESTING=True)
     return app.test_client()
 
 
 def _lineage(led, *, sid, mid, cid, path, batch_id=None):
-    led.add_source(Source(id=sid, source_path=f"/v/{sid}.mp4", language="en",
-                          created_at=_z(NOW - timedelta(days=1))))
-    led.add_moment(Moment(id=mid, parent_id=sid, content_token="0-7", start=0, end=7,
-                          reason="pick", state=MomentState.clipped, hook="HOOK"))
+    led.add_source(Source(id=sid, source_path=f"/v/{sid}.mp4", language="en", created_at=_z(NOW - timedelta(days=1))))
+    led.add_moment(
+        Moment(
+            id=mid,
+            parent_id=sid,
+            content_token="0-7",
+            start=0,
+            end=7,
+            reason="pick",
+            state=MomentState.clipped,
+            hook="HOOK",
+        )
+    )
     led.add_clip(Clip(id=cid, parent_id=mid, path=path, aspect=Fmt.r9x16, state=ClipState.captioned))
 
 
 def _await_post(led, pid, cid, account, *, batch_id=None, created_at=None):
-    led.add_post(Post(id=pid, parent_id=cid, account=account, account_id="1", platform=Platform.instagram,
-                      caption="cap", state=PostState.awaiting_approval,
-                      scheduled_time=_z(NOW + timedelta(hours=3)),
-                      created_at=created_at or _z(NOW), batch_id=batch_id))
+    led.add_post(
+        Post(
+            id=pid,
+            parent_id=cid,
+            account=account,
+            account_id="1",
+            platform=Platform.instagram,
+            caption="cap",
+            state=PostState.awaiting_approval,
+            scheduled_time=_z(NOW + timedelta(hours=3)),
+            created_at=created_at or _z(NOW),
+            batch_id=batch_id,
+        )
+    )
 
 
 def _seed_many_awaiting(cfg, n=30, *, handle="a", batch_id=None, sid="src_1"):
@@ -53,16 +86,26 @@ def _seed_many_awaiting(cfg, n=30, *, handle="a", batch_id=None, sid="src_1"):
     base = cfg.clips / "base.mp4"
     base.write_bytes(b"\x00\x00\x00\x18ftypmp42CLIP")
     with Ledger.transaction(cfg) as led:
-        led.add_source(Source(id=sid, source_path=f"/v/{sid}.mp4", language="en",
-                              created_at=_z(NOW - timedelta(days=1))))
+        led.add_source(
+            Source(id=sid, source_path=f"/v/{sid}.mp4", language="en", created_at=_z(NOW - timedelta(days=1)))
+        )
         for i in range(n):
             mid = f"mom_{i}"
             cid = f"clip_{i}"
-            led.add_moment(Moment(id=mid, parent_id=sid, content_token=f"{i}-{i+5}", start=i, end=i + 5,
-                                  reason="r", state=MomentState.clipped, hook=f"H{i}"))
+            led.add_moment(
+                Moment(
+                    id=mid,
+                    parent_id=sid,
+                    content_token=f"{i}-{i + 5}",
+                    start=i,
+                    end=i + 5,
+                    reason="r",
+                    state=MomentState.clipped,
+                    hook=f"H{i}",
+                )
+            )
             led.add_clip(Clip(id=cid, parent_id=mid, path=str(base), aspect=Fmt.r9x16, state=ClipState.captioned))
-            _await_post(led, f"p_{i}", cid, handle, batch_id=batch_id,
-                        created_at=_z(NOW - timedelta(minutes=n - i)))
+            _await_post(led, f"p_{i}", cid, handle, batch_id=batch_id, created_at=_z(NOW - timedelta(minutes=n - i)))
 
 
 def test_feed_slice_builds_only_page_surfaces(tmp_path):
@@ -86,8 +129,18 @@ def test_feed_sentinel_preserves_batch_source_state_filters(tmp_path):
         for i in range(15):
             cid = f"bx_{i}"
             mid = f"mx_{i}"
-            led.add_moment(Moment(id=mid, parent_id="src_a", content_token=f"{i}-{i+5}", start=i, end=i + 5,
-                                  reason="r", state=MomentState.clipped, hook="H"))
+            led.add_moment(
+                Moment(
+                    id=mid,
+                    parent_id="src_a",
+                    content_token=f"{i}-{i + 5}",
+                    start=i,
+                    end=i + 5,
+                    reason="r",
+                    state=MomentState.clipped,
+                    hook="H",
+                )
+            )
             led.add_clip(Clip(id=cid, parent_id=mid, path=str(base), aspect=Fmt.r9x16, state=ClipState.captioned))
             _await_post(led, f"p_bx_{i}", cid, "a", batch_id="bx")
         _await_post(led, "p_other", "cb", "a", batch_id="by")
@@ -109,8 +162,7 @@ def test_feed_slice_pagination_respects_batch_filter(tmp_path):
             mid = f"m_{i}"
             cid = f"c_{i}"
             _lineage(led, sid="src_1", mid=mid, cid=cid, path=str(base))
-            _await_post(led, f"p_{i}", cid, "a", batch_id="bx",
-                        created_at=_z(NOW - timedelta(minutes=20 - i)))
+            _await_post(led, f"p_{i}", cid, "a", batch_id="bx", created_at=_z(NOW - timedelta(minutes=20 - i)))
         _lineage(led, sid="src_2", mid="m_out", cid="c_out", path=str(base))
         _await_post(led, "p_out", "c_out", "a", batch_id="by")
     c = _client(cfg)

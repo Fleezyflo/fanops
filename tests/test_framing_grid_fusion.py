@@ -38,6 +38,7 @@ class _Frame:
 
 class _FaceCV2:
     """Enough of cv2 for detect_window to turn YuNet rows into normalized faces."""
+
     IMREAD_GRAYSCALE = 0
 
     def imread(self, _path, _flag=None):
@@ -85,9 +86,15 @@ def _fuse(cfg, src, rt):
     framing.speaker_track(cfg, src, start=_START, end=_END, src_w=1920, src_h=1080, _rt=rt)
     framing.motion_saliency(cfg, src, start=_START, end=_END, _rt=rt)
     bare = keyframes.extract_frames_grid(
-        src.source_path, _START, _END, fps=9.0,
-        out_dir=str(cfg.agent_io / "bare_grid"), width=framing._KF_WIDTH,
-        source_id=src.id, cfg=cfg)
+        src.source_path,
+        _START,
+        _END,
+        fps=9.0,
+        out_dir=str(cfg.agent_io / "bare_grid"),
+        width=framing._KF_WIDTH,
+        source_id=src.id,
+        cfg=cfg,
+    )
     return stats, bare
 
 
@@ -95,7 +102,8 @@ def _assert_one_grid(captured, seen, cfg, src):
     want = (9.0, framing._KF_WIDTH, src.id, cfg)
     assert seen == [want, want, want, want], seen
     assert len(captured) == 1, (
-        f"expected ONE grid extract for detect + track + saliency + bare 9fps, got {len(captured)}")
+        f"expected ONE grid extract for detect + track + saliency + bare 9fps, got {len(captured)}"
+    )
     assert _vf(captured[0]) == f"fps=9.0,scale={framing._KF_WIDTH}:-2"
 
 
@@ -176,8 +184,7 @@ def test_ct_multi_resolve_extracts_one_grid(tmp_path, mocker, monkeypatch):
     assert seen, "extract_frames_grid was not called"
     assert all(row[0] == framing._FRAMING_GRID_FPS == 9.0 for row in seen), seen
     assert all(row[1] == framing._KF_WIDTH and row[2] == src.id and row[3] is cfg for row in seen), seen
-    assert len(captured) == 1, (
-        f"CT_MULTI owed one ffmpeg for detect + track, got {len(captured)}")
+    assert len(captured) == 1, f"CT_MULTI owed one ffmpeg for detect + track, got {len(captured)}"
     assert "fps=9.0" in _vf(captured[0])
     assert "fps=4" not in _vf(captured[0])
 
@@ -186,9 +193,23 @@ def _real_multi_src(tmp_path: Path) -> Source:
     """A decodable clip long enough for the 10s–14s window. Faces come from the stubbed detector."""
     video = tmp_path / "multi.mp4"
     subprocess.run(
-        ["ffmpeg", "-y", "-f", "lavfi", "-i", "color=c=black:s=640x360:d=20:r=30",
-         "-c:v", "libx264", "-pix_fmt", "yuv420p", str(video)],
-        check=True, capture_output=True, text=True, timeout=60,
+        [
+            "ffmpeg",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=black:s=640x360:d=20:r=30",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            str(video),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=60,
     )
     return Source(id="src_grid_real", source_path=str(video), width=640, height=360, duration=20.0)
 

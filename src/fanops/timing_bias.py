@@ -17,6 +17,7 @@ one region. window-clamp: the biased hour must land inside the account's allowed
 
 C1-safe: this module NEVER retires / cascades / touches track — it reads reach and writes ONE prior file.
 Deterministic: reach_mean desc + hour asc, so a re-run on the same ledger is idempotent."""
+
 from __future__ import annotations
 import json
 from fanops.config import Config
@@ -36,7 +37,7 @@ def timing_bias_winner(led, cfg) -> "dict | None":
     — the no-op path. No I/O, no mutation."""
     if not p4_unlocked(led, cfg, _DIM):
         return None
-    agg = aggregate_by_dim(led, _DIM)                    # {"18": {n, reach_sum, reach_mean, ...}, ...}
+    agg = aggregate_by_dim(led, _DIM)  # {"18": {n, reach_sum, reach_mean, ...}, ...}
     leader = comparative_reach_leader(agg, cfg.p4_min_reach_gap)
     if leader is None:
         return None
@@ -44,7 +45,7 @@ def timing_bias_winner(led, cfg) -> "dict | None":
     try:
         return {"publish_hour": int(leader_hour), "reach_mean": leader_row["reach_mean"]}
     except (ValueError, TypeError):
-        return None                                      # a non-int hour bucket -> unrankable, no-op
+        return None  # a non-int hour bucket -> unrankable, no-op
 
 
 def _in_window(hour: int, window) -> bool:
@@ -54,10 +55,10 @@ def _in_window(hour: int, window) -> bool:
         return True
     lo, hi = window
     if lo == hi:
-        return True                                      # degenerate/24h -> open
+        return True  # degenerate/24h -> open
     if lo < hi:
         return lo <= hour < hi
-    return hour >= lo or hour < hi                        # wrap-around (spans midnight)
+    return hour >= lo or hour < hi  # wrap-around (spans midnight)
 
 
 def timing_bias_hour_for(led, cfg, handle: str) -> "int | None":
@@ -66,7 +67,7 @@ def timing_bias_hour_for(led, cfg, handle: str) -> "int | None":
     here), the hour is a reach winner, and it lands inside cfg.account_window(handle). Fail-safe:
     no winner -> None. Read-only."""
     if not cfg.timing_bias:
-        return None                                      # kill switch / default OFF -> no schedule bias
+        return None  # kill switch / default OFF -> no schedule bias
     win = timing_bias_winner(led, cfg)
     if win is None:
         return None
@@ -75,7 +76,7 @@ def timing_bias_hour_for(led, cfg, handle: str) -> "int | None":
         window = cfg.account_window(handle)
     except Exception as exc:
         get_logger(cfg)("timing_bias", handle, "account_window_failed", err=str(exc)[:120])
-        window = None                                    # unknown window -> treat as 24h open (fail-open)
+        window = None  # unknown window -> treat as 24h open (fail-open)
     return hour if _in_window(hour, window) else None
 
 
@@ -87,16 +88,18 @@ def apply_timing_bias(led: Ledger, cfg: Config) -> Ledger:
     prior file is CLEARED (a stale winner must not linger once the signal fades) — but a clear that itself
     errors is swallowed. Returns led unchanged (the prior lives in a control file, not the ledger)."""
     if not cfg.timing_bias:
-        return led                                       # kill switch / default OFF -> inert
+        return led  # kill switch / default OFF -> inert
     from fanops.validation_gate import learning_validated
+
     if not learning_validated(cfg):
-        get_logger(cfg)("timing_bias", "-", "skipped_unvalidated",
-                        hint="auto-unfreezes on the first real non-degraded live metric")
+        get_logger(cfg)(
+            "timing_bias", "-", "skipped_unvalidated", hint="auto-unfreezes on the first real non-degraded live metric"
+        )
         return led
     try:
         win = timing_bias_winner(led, cfg)
     except Exception as e:
-        get_logger(cfg)("timing_bias", "-", "error", err=f"winner: {str(e)[:110]}")   # fail-SAFE
+        get_logger(cfg)("timing_bias", "-", "error", err=f"winner: {str(e)[:110]}")  # fail-SAFE
         return led
     try:
         if win is None:
@@ -106,8 +109,9 @@ def apply_timing_bias(led: Ledger, cfg: Config) -> Ledger:
                 cfg.timing_bias_path.unlink()
             return led
         cfg.timing_bias_path.parent.mkdir(parents=True, exist_ok=True)
-        cfg.timing_bias_path.write_text(json.dumps({"publish_hour": win["publish_hour"],
-                                                    "reach_mean": win["reach_mean"]}, sort_keys=True))
+        cfg.timing_bias_path.write_text(
+            json.dumps({"publish_hour": win["publish_hour"], "reach_mean": win["reach_mean"]}, sort_keys=True)
+        )
     except OSError as e:
-        get_logger(cfg)("timing_bias", "-", "error", err=f"persist: {str(e)[:110]}")   # fail-SAFE
+        get_logger(cfg)("timing_bias", "-", "error", err=f"persist: {str(e)[:110]}")  # fail-SAFE
     return led

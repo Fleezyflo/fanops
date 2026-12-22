@@ -9,6 +9,7 @@ most needs the chain when an unattended cron hits genuine contention.
 DIAGNOSTIC-ONLY (S5): these tests exercise the SAME live-holder contention path the existing lock
 tests use (tests/test_ledger_lock.py, tests/test_stage_lock.py) with the same timeout=0.5 — they
 assert ONLY the added cause chain, never a change to the lock's timeout/retry/backoff."""
+
 import fcntl
 import os
 import sqlite3
@@ -49,8 +50,9 @@ def test_ledger_lock_busy_preserves_contention_cause(tmp_path):
     finally:
         release.set()
         t.join(5)
-    assert isinstance(ei.value.__cause__, (BlockingIOError, sqlite3.OperationalError)), \
+    assert isinstance(ei.value.__cause__, (BlockingIOError, sqlite3.OperationalError)), (
         "LockBusyError dropped the contention cause (B904 raise-from missing)"
+    )
 
 
 def test_stage_lock_busy_preserves_blockingioerror_cause(tmp_path):
@@ -68,5 +70,6 @@ def test_stage_lock_busy_preserves_blockingioerror_cause(tmp_path):
     finally:
         fcntl.flock(holder_fd, fcntl.LOCK_UN)
         os.close(holder_fd)
-    assert isinstance(ei.value.__cause__, BlockingIOError), \
+    assert isinstance(ei.value.__cause__, BlockingIOError), (
         "StageBusyError dropped the BlockingIOError cause (B904 raise-from missing)"
+    )

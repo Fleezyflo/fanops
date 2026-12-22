@@ -1,4 +1,5 @@
 """MOL-355: poll-timer siblings (the daemon keeper) share M2-C readiness-alarm coverage."""
+
 from __future__ import annotations
 import plistlib, subprocess
 
@@ -20,6 +21,7 @@ def _fake_launchctl(**spec):
         else:
             rc, out = spec.get(verb, (0, ""))
         return subprocess.CompletedProcess(cmd, rc, stdout=out, stderr="")
+
     return run
 
 
@@ -113,6 +115,7 @@ def test_studio_daemon_health_surfaces_unloaded_sibling_alarm(tmp_path, monkeypa
     monkeypatch.setattr(daemon.sys, "platform", "darwin")
     monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl(**{label: (1, ""), "list": (1, "")}))
     from fanops.health import refresh_daemon_strip_snapshot
+
     refresh_daemon_strip_snapshot(cfg)
     app = create_app(cfg)
     with app.test_client() as client:

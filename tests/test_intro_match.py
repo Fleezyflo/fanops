@@ -10,26 +10,44 @@ from fanops.ledger import Ledger
 from fanops.models import Source, Moment, SourceState, MomentState
 from fanops.agentstep import pending, latest_request_id, response_path
 from fanops.router import awaiting
-from fanops.intro_match import (request_intro_match, ingest_intro_match,
-                                MATCHER_VERSION, _candidates)
+from fanops.intro_match import request_intro_match, ingest_intro_match, MATCHER_VERSION, _candidates
 
 
 def _cfg(tmp_path, monkeypatch, *, tease=True):
-    if tease: monkeypatch.setenv("FANOPS_INTRO_TEASE", "1")
-    else: monkeypatch.delenv("FANOPS_INTRO_TEASE", raising=False)
+    if tease:
+        monkeypatch.setenv("FANOPS_INTRO_TEASE", "1")
+    else:
+        monkeypatch.delenv("FANOPS_INTRO_TEASE", raising=False)
     return Config(root=tmp_path)
+
 
 def _seed(cfg, *, reserve=True, candidates=2):
     led = Ledger.load(cfg)
-    led.add_source(Source(id="s1", source_path=str(cfg.sources / "s1.mp4"),
-                          state=SourceState.moments_decided))
-    led.add_moment(Moment(id="m1", parent_id="s1", state=MomentState.decided, start=0.0, end=18.0,
-                          reason="he walks on stage", transcript_excerpt="watch this", hook=None,
-                          hook_strategy=awaiting("intro_tease") if reserve else "clean_final"))
+    led.add_source(Source(id="s1", source_path=str(cfg.sources / "s1.mp4"), state=SourceState.moments_decided))
+    led.add_moment(
+        Moment(
+            id="m1",
+            parent_id="s1",
+            state=MomentState.decided,
+            start=0.0,
+            end=18.0,
+            reason="he walks on stage",
+            transcript_excerpt="watch this",
+            hook=None,
+            hook_strategy=awaiting("intro_tease") if reserve else "clean_final",
+        )
+    )
     for i in range(candidates):
-        led.add_source(Source(id=f"i{i+1}", source_path=str(cfg.sources / f"i{i+1}.mp4"),
-                              state=SourceState.catalogued, origin_kind="third_party"))
+        led.add_source(
+            Source(
+                id=f"i{i + 1}",
+                source_path=str(cfg.sources / f"i{i + 1}.mp4"),
+                state=SourceState.catalogued,
+                origin_kind="third_party",
+            )
+        )
     return led
+
 
 def _answer(cfg, *, items):
     # simulate the llm responder: write each pending gate's response echoing its request_id
@@ -39,76 +57,115 @@ def _answer(cfg, *, items):
 
 
 def test_candidates_are_third_party_usable_only(tmp_path, monkeypatch):
-    cfg = _cfg(tmp_path, monkeypatch); led = _seed(cfg)
-    led.add_source(Source(id="nat", source_path="x", origin_kind="native"))           # native -> excluded
-    led.add_source(Source(id="ret", source_path="y", origin_kind="third_party",
-                          state=SourceState.retired))                                 # retired -> excluded
+    cfg = _cfg(tmp_path, monkeypatch)
+    led = _seed(cfg)
+    led.add_source(Source(id="nat", source_path="x", origin_kind="native"))  # native -> excluded
+    led.add_source(
+        Source(id="ret", source_path="y", origin_kind="third_party", state=SourceState.retired)
+    )  # retired -> excluded
     assert [s.id for s in _candidates(led)] == ["i1", "i2"]
 
+
 def test_request_writes_one_gate_with_clip_and_candidates(tmp_path, monkeypatch):
-    cfg = _cfg(tmp_path, monkeypatch); led = _seed(cfg)
+    cfg = _cfg(tmp_path, monkeypatch)
+    led = _seed(cfg)
     request_intro_match(led, cfg)
     keys = pending(cfg, kind="intro_match")
-    assert len(keys) == 1                                                             # one gate for m1
+    assert len(keys) == 1  # one gate for m1
     from fanops.agentstep import request_path
+
     payload = json.loads(request_path(cfg, "intro_match", keys[0]).read_text())
     assert payload["clip"]["moment_id"] == "m1" and payload["matcher_version"] == MATCHER_VERSION
     assert {c["asset_id"] for c in payload["candidates"]} == {"i1", "i2"}
 
+
 def test_no_gate_when_intro_tease_off(tmp_path, monkeypatch):
-    cfg = _cfg(tmp_path, monkeypatch, tease=False); led = _seed(cfg)
+    cfg = _cfg(tmp_path, monkeypatch, tease=False)
+    led = _seed(cfg)
     request_intro_match(led, cfg)
     assert pending(cfg, kind="intro_match") == []
 
+
 def test_no_gate_when_no_candidates(tmp_path, monkeypatch):
-    cfg = _cfg(tmp_path, monkeypatch); led = _seed(cfg, candidates=0)
+    cfg = _cfg(tmp_path, monkeypatch)
+    led = _seed(cfg, candidates=0)
     request_intro_match(led, cfg)
-    assert pending(cfg, kind="intro_match") == []                                     # benign: nothing to pair
+    assert pending(cfg, kind="intro_match") == []  # benign: nothing to pair
+
 
 def test_request_is_idempotent(tmp_path, monkeypatch):
-    cfg = _cfg(tmp_path, monkeypatch); led = _seed(cfg)
+    cfg = _cfg(tmp_path, monkeypatch)
+    led = _seed(cfg)
     request_intro_match(led, cfg)
     key = pending(cfg, kind="intro_match")[0]
     rid1 = latest_request_id(cfg, "intro_match", key)
-    request_intro_match(led, cfg)                                                     # second pass
-    assert latest_request_id(cfg, "intro_match", key) == rid1                         # not re-minted
+    request_intro_match(led, cfg)  # second pass
+    assert latest_request_id(cfg, "intro_match", key) == rid1  # not re-minted
+
 
 def test_ingest_writes_ranked_pairings_to_moment(tmp_path, monkeypatch):
-    cfg = _cfg(tmp_path, monkeypatch); led = _seed(cfg)
+    cfg = _cfg(tmp_path, monkeypatch)
+    led = _seed(cfg)
     request_intro_match(led, cfg)
-    _answer(cfg, items=[
-        {"moment_id": "m1", "asset_id": "i1", "fit_score": 0.6, "rationale": "ok", "tease_text": "wait for it"},
-        {"moment_id": "m1", "asset_id": "i2", "fit_score": 0.95, "rationale": "best", "tease_text": "3 incoming"}])
+    _answer(
+        cfg,
+        items=[
+            {"moment_id": "m1", "asset_id": "i1", "fit_score": 0.6, "rationale": "ok", "tease_text": "wait for it"},
+            {"moment_id": "m1", "asset_id": "i2", "fit_score": 0.95, "rationale": "best", "tease_text": "3 incoming"},
+        ],
+    )
     ingest_intro_match(led, cfg)
     matches = led.moments["m1"].intro_matches
-    assert [m["asset_id"] for m in matches] == ["i2", "i1"]                            # best fit first
+    assert [m["asset_id"] for m in matches] == ["i2", "i1"]  # best fit first
     assert matches[0]["tease_text"] == "3 incoming" and matches[0]["fit_score"] == 0.95
 
+
 def test_ingest_noop_until_response(tmp_path, monkeypatch):
-    cfg = _cfg(tmp_path, monkeypatch); led = _seed(cfg)
+    cfg = _cfg(tmp_path, monkeypatch)
+    led = _seed(cfg)
     request_intro_match(led, cfg)
-    ingest_intro_match(led, cfg)                                                      # no response yet
+    ingest_intro_match(led, cfg)  # no response yet
     assert led.moments["m1"].intro_matches is None
     log = cfg.log_path.read_text() if cfg.log_path.exists() else ""
-    assert "corrupt_response" not in log                                             # pending-empty is not matcher death
+    assert "corrupt_response" not in log  # pending-empty is not matcher death
+
 
 def test_ingest_filters_unknown_asset_and_textless_pairings(tmp_path, monkeypatch):
-    cfg = _cfg(tmp_path, monkeypatch); led = _seed(cfg)
+    cfg = _cfg(tmp_path, monkeypatch)
+    led = _seed(cfg)
     request_intro_match(led, cfg)
-    _answer(cfg, items=[
-        {"moment_id": "m1", "asset_id": "GHOST", "fit_score": 0.99, "rationale": "x", "tease_text": "hi"},  # not a candidate
-        {"moment_id": "m1", "asset_id": "i1", "fit_score": 0.5, "rationale": "x", "tease_text": ""},          # no tease text
-        {"moment_id": "m1", "asset_id": "i2", "fit_score": 0.4, "rationale": "ok", "tease_text": "wait"}])
+    _answer(
+        cfg,
+        items=[
+            {
+                "moment_id": "m1",
+                "asset_id": "GHOST",
+                "fit_score": 0.99,
+                "rationale": "x",
+                "tease_text": "hi",
+            },  # not a candidate
+            {
+                "moment_id": "m1",
+                "asset_id": "i1",
+                "fit_score": 0.5,
+                "rationale": "x",
+                "tease_text": "",
+            },  # no tease text
+            {"moment_id": "m1", "asset_id": "i2", "fit_score": 0.4, "rationale": "ok", "tease_text": "wait"},
+        ],
+    )
     ingest_intro_match(led, cfg)
-    assert [m["asset_id"] for m in led.moments["m1"].intro_matches] == ["i2"]          # only the real, renderable pairing
+    assert [m["asset_id"] for m in led.moments["m1"].intro_matches] == ["i2"]  # only the real, renderable pairing
+
 
 def test_ingest_failclosed_on_corrupt_response(tmp_path, monkeypatch):
-    cfg = _cfg(tmp_path, monkeypatch); led = _seed(cfg)
+    cfg = _cfg(tmp_path, monkeypatch)
+    led = _seed(cfg)
     request_intro_match(led, cfg)
     for key in pending(cfg, kind="intro_match"):
         response_path(cfg, "intro_match", key).write_text("{not json")
     ingest_intro_match(led, cfg)
-    assert led.moments["m1"].intro_matches is None                                    # corrupt never applied
+    assert led.moments["m1"].intro_matches is None  # corrupt never applied
     log = cfg.log_path.read_text() if cfg.log_path.exists() else ""
-    assert "corrupt_response" in log                                                  # required breadcrumb; unmatched-without-log is silent matcher death
-    assert pending(cfg, kind="intro_match")                                           # fail-closed: gate still pending, not landed as success
+    assert "corrupt_response" in log  # required breadcrumb; unmatched-without-log is silent matcher death
+    assert pending(cfg, kind="intro_match")  # fail-closed: gate still pending, not landed as success

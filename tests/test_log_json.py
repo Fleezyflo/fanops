@@ -1,4 +1,5 @@
 """MOL-356: JSON run.log stream + level on get_logger (heartbeat contract preserved)."""
+
 from __future__ import annotations
 import json
 import os
@@ -19,7 +20,7 @@ def test_logger_emits_parseable_json_with_level(tmp_path):
     get_logger(cfg)("transcribe", "src_1", "ok", extra="turbo")
     rec = _read_record(cfg)
     assert rec["stage"] == "transcribe" and rec["unit_id"] == "src_1" and rec["outcome"] == "ok"
-    assert rec["level"] == "info"                                 # default when callers omit level
+    assert rec["level"] == "info"  # default when callers omit level
     assert rec["extra"] == "turbo"
     assert "T" in rec["ts"]
 
@@ -39,9 +40,11 @@ def test_logger_uses_o_append(tmp_path, monkeypatch):
     cfg = Config(root=tmp_path)
     opened: list[int] = []
     real_open = os.open
+
     def track_open(path, flags, *a, **k):
         opened.append(flags)
         return real_open(path, flags, *a, **k)
+
     monkeypatch.setattr(os, "open", track_open)
     get_logger(cfg)("ping", "-", "ok")
     assert any(f & os.O_APPEND for f in opened)

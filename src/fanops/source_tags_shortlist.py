@@ -1,13 +1,12 @@
 # src/fanops/source_tags_shortlist.py
 """LLM shortlist, transcript prose, and hydrate-from-known lock repair."""
+
 from __future__ import annotations
 import json
 from pathlib import Path
 
-from fanops.hashtags import (_dedupe_norm, _norm, _scrape_number, load_measurements,
-                             lock_from_pile, like_rank_key)
-from fanops.source_tags_sidecar import (_LOCK_N, _hydrate_stamp, _researched,
-                                        _union_lock_meters, load_source_tag_locks)
+from fanops.hashtags import _dedupe_norm, _norm, _scrape_number, load_measurements, lock_from_pile, like_rank_key
+from fanops.source_tags_sidecar import _LOCK_N, _hydrate_stamp, _researched, _union_lock_meters, load_source_tag_locks
 
 _RESEARCH_CAP = 12
 _CATALOG_CAP = 30
@@ -72,6 +71,7 @@ def shortlist_source_tags(source, excerpt, *, cfg) -> list[str]:
     """
     from fanops.llm import claude_json_meta
     from fanops.llm_errors import LlmSchemaError
+
     raw_title = getattr(source, "title", None)
     title = raw_title.strip() if isinstance(raw_title, str) and raw_title.strip() else ""
     title_line = f"title: {title}\n" if title else ""
@@ -140,8 +140,7 @@ def known_lock(names, measurements, used, n=12, keep=None) -> list[str]:
     out: list[str] = []
     recs = measurements if isinstance(measurements, dict) else {}
     used_n = _dedupe_norm(used)
-    used_n.sort(key=lambda t: (0 if _scrape_number(recs.get(t)) is not None else 1,
-                               like_rank_key(t, recs.get(t))))
+    used_n.sort(key=lambda t: (0 if _scrape_number(recs.get(t)) is not None else 1, like_rank_key(t, recs.get(t))))
     for t in used_n:
         if t not in seen:
             seen.add(t)

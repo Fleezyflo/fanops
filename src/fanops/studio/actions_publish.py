@@ -1,4 +1,5 @@
 """Studio publish mutations (no Flask): ship, reconcile, preflight, mark-by-hand."""
+
 from __future__ import annotations
 from typing import Optional
 
@@ -13,8 +14,14 @@ from fanops.studio.actions_common import ActionResult
 # Non-terminal states an operator may mark "posted by hand". `error` is included (ecc:python-review):
 # it is semantically a recoverable failure like `failed` (digest.py treats them alike), so the UI
 # must not strand an error-state post. Excludes the terminal published/analyzed/retired.
-_POSTABLE = {PostState.queued, PostState.needs_reconcile, PostState.submitting,
-             PostState.submitted, PostState.failed, PostState.error}
+_POSTABLE = {
+    PostState.queued,
+    PostState.needs_reconcile,
+    PostState.submitting,
+    PostState.submitted,
+    PostState.failed,
+    PostState.error,
+}
 
 
 def mark_published(cfg: Config, post_id: str, url: Optional[str] = None) -> ActionResult:
@@ -34,19 +41,29 @@ def mark_published(cfg: Config, post_id: str, url: Optional[str] = None) -> Acti
     platform or the post stays unpublished — the same refusal `reconcile.apply_published_resolve`
     applies to TikTok."""
     if not (url or "").strip():
-        return ActionResult(ok=False, error=(
-            "mark_published requires a non-empty url — you said you posted by hand, paste the "
-            "permalink so the Posted tub has something to render (R1/D9)."))
+        return ActionResult(
+            ok=False,
+            error=(
+                "mark_published requires a non-empty url — you said you posted by hand, paste the "
+                "permalink so the Posted tub has something to render (R1/D9)."
+            ),
+        )
     with Ledger.transaction(cfg) as led:
         if post_id not in led.posts:
             return ActionResult(ok=False, error=f"no such post: {post_id}")
         p = led.posts[post_id]
         if p.state not in _POSTABLE:
-            return ActionResult(ok=False, error=f"post {post_id} is {p.state.value} — only an unpublished post can be marked posted")
+            return ActionResult(
+                ok=False, error=f"post {post_id} is {p.state.value} — only an unpublished post can be marked posted"
+            )
         if not is_real_submission_id(p.submission_id):
-            return ActionResult(ok=False, error=(
-                "cannot mark published without a trackable backend id — submission_id must be a real "
-                "backend id, not a fanops_ birth token"))
+            return ActionResult(
+                ok=False,
+                error=(
+                    "cannot mark published without a trackable backend id — submission_id must be a real "
+                    "backend id, not a fanops_ birth token"
+                ),
+            )
         # R1: set the URL BEFORE the state flip so the @model_validator sees a consistent shape on
         # the next ledger save (Pydantic re-validates the modified instance on serialization).
         p.public_url = url.strip()
@@ -64,6 +81,7 @@ def _studio_publish_guard(cfg: Config, post=None) -> Optional[str]:
     post in needs_reconcile. FAIL CLOSED: an unhealthy probe / failed auth blocks. The probe never echoes a key.
     The operator pause refuses first, naming its marker: a paused click probes, shrinks and sends nothing."""
     from fanops.pipeline_run import paused, _paused_path
+
     if paused(cfg):
         return f"Publishing is paused ({_paused_path(cfg)}) — resume to send."
     if not cfg.is_live:
@@ -71,28 +89,40 @@ def _studio_publish_guard(cfg: Config, post=None) -> Optional[str]:
     if post is not None:
         from fanops.accounts import Accounts
         from fanops.post.run import _post_provider
+
         accts = Accounts.load(cfg)
         prov = _post_provider(cfg, accts, post)
         if prov == "dryrun":
-            return (f"{post.account} on {post.platform.value} routes to dryrun — map the channel in Go Live → Accounts.")
+            return f"{post.account} on {post.platform.value} routes to dryrun — map the channel in Go Live → Accounts."
         if prov is None:
-            return (f"{post.account} on {post.platform.value} is not mapped — connect the channel in Go Live.")
+            return f"{post.account} on {post.platform.value} is not mapped — connect the channel in Go Live."
         if prov == "zernio":
-            from fanops.post import zernio as _zernio            # module ref so a test monkeypatch on the symbol applies
+            from fanops.post import zernio as _zernio  # module ref so a test monkeypatch on the symbol applies
             from fanops.errors import ZernioAuthError
+
             try:
                 if not _zernio.zernio_check_auth(cfg):
-                    return ("Zernio unreachable — publishing now would submit then park. Check ZERNIO_API_KEY / the "
-                            "Zernio API; see docs/design/zernio-switchover.md.")
+                    return (
+                        "Zernio unreachable — publishing now would submit then park. Check ZERNIO_API_KEY / the "
+                        "Zernio API; see docs/design/zernio-switchover.md."
+                    )
             except ZernioAuthError:
-                return ("Zernio rejected the API key (401) — check ZERNIO_API_KEY in the Studio Go-Live tab; "
-                        "see docs/design/zernio-switchover.md.")
+                return (
+                    "Zernio rejected the API key (401) — check ZERNIO_API_KEY in the Studio Go-Live tab; "
+                    "see docs/design/zernio-switchover.md."
+                )
     return None
 
 
 def preflight_publish_media(cfg: Config, post, led=None) -> str | None:
     """Return an error string when local media exceeds backend caps (fail BEFORE network). Shrinks when possible."""
-    from fanops.post.compress import apply_shrink_to_post, media_path_for_post, publish_backend_for_post, upload_cap_bytes
+    from fanops.post.compress import (
+        apply_shrink_to_post,
+        media_path_for_post,
+        publish_backend_for_post,
+        upload_cap_bytes,
+    )
+
     led = led if led is not None else Ledger.load(cfg)
     backend = publish_backend_for_post(cfg, post)
     cap = upload_cap_bytes(cfg, post, backend)
@@ -110,6 +140,7 @@ def reconcile_inflight(cfg: Config) -> ActionResult:
     if not cfg.is_live:
         return ActionResult(ok=False, error="Publishing is off — turn on Go Live before checking for links.")
     from fanops.reconcile import reconcile_due
+
     try:
         summary = reconcile_due(cfg)
     except Exception as exc:
@@ -127,10 +158,14 @@ def publish_now(cfg: Config, post_id: str, *, confirmed: bool = True) -> ActionR
     (other scheduled posts are untouched). Distinct from mark_published (Track B: 'I posted by hand')
     — this actually drives the poster."""
     from fanops.post.run import publish_post
+
     if cfg.is_live and not confirmed:
         # UI-LIE-FIX: per-channel truth, not the legacy global.
-        return ActionResult(ok=False, error=f"LIVE backend ({cfg.effective_publish_mode()}): this "
-                            "PUBLISHES the post to a real account — tick the confirm box, then click again.")
+        return ActionResult(
+            ok=False,
+            error=f"LIVE backend ({cfg.effective_publish_mode()}): this "
+            "PUBLISHES the post to a real account — tick the confirm box, then click again.",
+        )
     # Short lock-free guard read for a friendly message; publish_post's own CLAIM transaction is the
     # authoritative queued-only gate (a state change in the gap is re-validated there -> a clean no-op).
     led = Ledger.load(cfg)
@@ -140,21 +175,22 @@ def publish_now(cfg: Config, post_id: str, *, confirmed: bool = True) -> ActionR
     st = post.state
     if st is not PostState.queued:
         return ActionResult(ok=False, error=f"post {post_id} is {st.value} — only a queued post can be published")
-    if (err := _studio_publish_guard(cfg, post)):
+    if err := _studio_publish_guard(cfg, post):
         return ActionResult(ok=False, error=err)
     # U3: the same decision the claim makes — a post `send_hold` holds is not sent.
     from fanops.caption_compose import send_hold
+
     if (held := send_hold(cfg, led, post)) is not None:
         return ActionResult(ok=False, error=f"post {post_id} is held — {held}")
-    if (pf := preflight_publish_media(cfg, post, led=led)):
+    if pf := preflight_publish_media(cfg, post, led=led):
         with fail_open("studio.actions.publish_now"):
             with Ledger.transaction(cfg) as led:
                 p = led.posts.get(post_id)
                 if p is not None:
-                    led.set_post_state(post_id, PostState.failed, error_kind=ErrorKind.bad_payload,
-                                       error_reason=pf)
+                    led.set_post_state(post_id, PostState.failed, error_kind=ErrorKind.bad_payload, error_reason=pf)
         return ActionResult(ok=False, error=pf)
     from fanops.post.compress import persist_post_shrink
+
     persist_post_shrink(cfg, led, post_id)
     try:
         # network runs OUTSIDE the ledger lock (per-post claim->network->finalize) — the Studio no longer
@@ -181,14 +217,25 @@ def publish_now(cfg: Config, post_id: str, *, confirmed: bool = True) -> ActionR
         # nothing writes a dryrun:// url any more, and a dryrun provider is boundary-skipped before it can
         # reach _publish_one on a live system. The row can't be constructed, so there's nothing to catch.
         from fanops.studio.views_posted import classify_post_delivery
+
         delivery = classify_post_delivery(pub) if pub else "dryrun"
-        outcome = {"live": "live_shipped", "inflight": "inflight_submitted", "dryrun": "dryrun_local"}.get(delivery, "live_shipped")
-        write_audit(cfg, "publish_now", [post_id], reason="studio_publish_now",
-                    backend=cfg.effective_publish_mode())
-        return ActionResult(ok=True, detail={"post_id": post_id, "state": state, "outcome": outcome,
-                                             "submission_id": getattr(pub, "submission_id", None),
-                                             "public_url": getattr(pub, "public_url", None),
-                                             "backend": cfg.effective_publish_mode()})
+        outcome = {"live": "live_shipped", "inflight": "inflight_submitted", "dryrun": "dryrun_local"}.get(
+            delivery, "live_shipped"
+        )
+        write_audit(cfg, "publish_now", [post_id], reason="studio_publish_now", backend=cfg.effective_publish_mode())
+        return ActionResult(
+            ok=True,
+            detail={
+                "post_id": post_id,
+                "state": state,
+                "outcome": outcome,
+                "submission_id": getattr(pub, "submission_id", None),
+                "public_url": getattr(pub, "public_url", None),
+                "backend": cfg.effective_publish_mode(),
+            },
+        )
     if state is None:
-        return ActionResult(ok=False, error="post was not claimable (it may be publishing already) — refresh and try again")
+        return ActionResult(
+            ok=False, error="post was not claimable (it may be publishing already) — refresh and try again"
+        )
     return ActionResult(ok=False, error=f"publish did not complete (post is {state}) — see the run log")

@@ -79,16 +79,11 @@ fanops = ["data/*.onnx", "data/baked_personas.json"]
 
 [tool.ruff]
 line-length = 120
+[tool.ruff.format]
 [tool.ruff.lint]
 # E/F: syntax and undefined names. B: likely bugs. T20: a stray print. S: exec, eval, unsafe YAML, shells, SQL strings.
-# No formatter, I, UP or BLE: the compact style is deliberate, and the swallow and escalation ratchet tests own broad excepts.
 select = ["E", "F", "B", "T20", "S102", "S307", "S506", "S602", "S604", "S605", "S608"]
-# These four E-rules flag a DELIBERATE house style, not defects, so silencing them keeps the
-# check green without a sweeping diff (the rest of E + all of F stay enforced):
-#   E701/E702 — compact one-liners (`if x: y`, `a; b`) used throughout for terse guards/imports.
-#   E401      — grouped imports (`import re, subprocess`) — same compact convention.
-#   E501      — a few dense AUDIT-provenance comment lines run long on purpose; wrapping them
-#               would fragment load-bearing rationale. line-length=120 still documents intent.
+# The formatter owns layout.
 ignore = ["E701", "E702", "E401", "E501"]
 [tool.ruff.lint.per-file-ignores]
 # E402: tests seed the environment or call pytest.importorskip() before importing the module under test.

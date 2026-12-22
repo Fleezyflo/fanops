@@ -10,6 +10,7 @@ SELECTION_SCOPE_LEVELS / HOOK_ANGLES) derive EMPTY — re-adding one reds
 test_free_text_levers_expose_no_option_vocabulary. PURE LEAF — stdlib only at module load; `bands` is imported
 LAZILY inside build_catalog exactly as lever_catalog() did. NEVER imports personas/accounts/config (one-way:
 this <- those)."""
+
 from __future__ import annotations
 from collections import OrderedDict
 
@@ -22,18 +23,32 @@ INTENSITY_TIERS = ["high", "medium", "low"]
 # Each content_focus option: value + casting CLAUSE + cut LENGTH tier + FRAMING.
 # Intensity is a FIRST-CLASS persona field (MOL-520 / E-1) — no longer fused onto these tokens.
 _CONTENT_FOCUS_OPTIONS = [
-    {"value": "punchlines", "framing": "center",
-     "clause": "moments that land a verbal punchline — a bar with a clear setup and payoff, a quotable, rewatchable line"},
-    {"value": "emotional", "framing": "top",
-     "clause": "moments carrying real emotion — vulnerability, longing, devotion, a confession the viewer feels"},
-    {"value": "hype", "framing": "center",
-     "clause": "the highest-energy hype moments — the hardest delivery, the beat drop, the room going up"},
-    {"value": "storytelling", "framing": "top",
-     "clause": "moments that tell a story or reveal something — an origin, a turn, a payoff"},
-    {"value": "visual", "framing": "center",
-     "clause": "visually arresting moments — a strong scene, motion, or setting, not audio alone"},
-    {"value": "bold-statement", "framing": "center",
-     "clause": "a bold or contrarian statement that stops the scroll"},
+    {
+        "value": "punchlines",
+        "framing": "center",
+        "clause": "moments that land a verbal punchline — a bar with a clear setup and payoff, a quotable, rewatchable line",
+    },
+    {
+        "value": "emotional",
+        "framing": "top",
+        "clause": "moments carrying real emotion — vulnerability, longing, devotion, a confession the viewer feels",
+    },
+    {
+        "value": "hype",
+        "framing": "center",
+        "clause": "the highest-energy hype moments — the hardest delivery, the beat drop, the room going up",
+    },
+    {
+        "value": "storytelling",
+        "framing": "top",
+        "clause": "moments that tell a story or reveal something — an origin, a turn, a payoff",
+    },
+    {
+        "value": "visual",
+        "framing": "center",
+        "clause": "visually arresting moments — a strong scene, motion, or setting, not audio alone",
+    },
+    {"value": "bold-statement", "framing": "center", "clause": "a bold or contrarian statement that stops the scroll"},
 ]
 # Closed ordered scale for filter_peaks_by_intensity (P4b) — not a taste taxonomy.
 _INTENSITY_OPTIONS = [
@@ -44,24 +59,55 @@ _INTENSITY_OPTIONS = [
 # MOL-170 highest-intensity-first framing order (was option.intensity); kept until E-3 removes framing_map.
 _FRAMING_PRIORITY = ("punchlines", "hype", "bold-statement", "visual", "emotional", "storytelling")
 LEVER_REGISTRY = [
-    {"key": "content_focus", "label": "Editorial focus", "kind": "text", "stage": "casting",
-     "does": "free-text editorial focus for moment selection (formerly the multi-select tokens)",
-     "options": []},
-    {"key": "cut_policy", "label": "Cut policy", "kind": "multi", "stage": "cut",
-     "does": "deterministic cut FRAMING derived from moment kinds (length is the picked window)",
-     "options": _CONTENT_FOCUS_OPTIONS},
-    {"key": "intensity", "label": "Peak intensity", "kind": "select", "stage": "pick",
-     "does": "which tercile of signal peaks survive the P4b filter (high/medium/low); unset = no filter",
-     "options": _INTENSITY_OPTIONS},
-    {"key": "selection_scope", "label": "Selection scope", "kind": "text", "stage": "casting",
-     "does": "the selection CONSTRAINT posture (free text; formerly open vs subject-locked vs briefed vs credibility-first vs controversy-seeking)",
-     "options": []},
-    {"key": "hook_angle", "label": "Hook angle", "kind": "text", "stage": "hook",
-     "does": "the strategy of the burned on-screen hook (free text; formerly curiosity vs challenge vs emotional vs result-first vs fomo)",
-     "options": []},
-    {"key": "niche", "label": "Territory seeds", "kind": "tags", "stage": "caption",
-     "does": "declared subject territory — not the caption menu; posted tags are the clip's catalog names; "
-             "voice/levers stay on captions+hooks, not discovery", "options": []},
+    {
+        "key": "content_focus",
+        "label": "Editorial focus",
+        "kind": "text",
+        "stage": "casting",
+        "does": "free-text editorial focus for moment selection (formerly the multi-select tokens)",
+        "options": [],
+    },
+    {
+        "key": "cut_policy",
+        "label": "Cut policy",
+        "kind": "multi",
+        "stage": "cut",
+        "does": "deterministic cut FRAMING derived from moment kinds (length is the picked window)",
+        "options": _CONTENT_FOCUS_OPTIONS,
+    },
+    {
+        "key": "intensity",
+        "label": "Peak intensity",
+        "kind": "select",
+        "stage": "pick",
+        "does": "which tercile of signal peaks survive the P4b filter (high/medium/low); unset = no filter",
+        "options": _INTENSITY_OPTIONS,
+    },
+    {
+        "key": "selection_scope",
+        "label": "Selection scope",
+        "kind": "text",
+        "stage": "casting",
+        "does": "the selection CONSTRAINT posture (free text; formerly open vs subject-locked vs briefed vs credibility-first vs controversy-seeking)",
+        "options": [],
+    },
+    {
+        "key": "hook_angle",
+        "label": "Hook angle",
+        "kind": "text",
+        "stage": "hook",
+        "does": "the strategy of the burned on-screen hook (free text; formerly curiosity vs challenge vs emotional vs result-first vs fomo)",
+        "options": [],
+    },
+    {
+        "key": "niche",
+        "label": "Territory seeds",
+        "kind": "tags",
+        "stage": "caption",
+        "does": "declared subject territory — not the caption menu; posted tags are the clip's catalog names; "
+        "voice/levers stay on captions+hooks, not discovery",
+        "options": [],
+    },
 ]
 
 
@@ -178,6 +224,14 @@ def build_catalog() -> list[dict]:
             opts = []
         else:
             opts = [{"value": o["value"], "effect": o["clause"]} for o in lv["options"]]
-        out.append({"key": lv["key"], "label": lv["label"], "kind": lv["kind"], "stage": lv["stage"],
-                    "does": lv["does"], "options": opts})
+        out.append(
+            {
+                "key": lv["key"],
+                "label": lv["label"],
+                "kind": lv["kind"],
+                "stage": lv["stage"],
+                "does": lv["does"],
+                "options": opts,
+            }
+        )
     return out

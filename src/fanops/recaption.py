@@ -20,6 +20,7 @@ posts untouched — a hold is the pipeline speaking, not a verb failure.
 Resumable: 00_control/.recaption_progress.json journals done clips + each in-flight clip's prior
 state; a re-run skips done clips and finishes in-flight ones. Ledger.snapshot(cfg) runs once before
 the first write. The approval lifecycle is untouched: post STATES never change here."""
+
 from __future__ import annotations
 import json
 from datetime import datetime, timezone
@@ -47,9 +48,12 @@ def _load_journal(cfg: Config) -> dict:
         return {"done": [], "prior": {}, "notes": {}}
     try:
         j = json.loads(p.read_text())
-        return {"done": list(j.get("done") or []), "prior": dict(j.get("prior") or {}),
-                "notes": dict(j.get("notes") or {})}
-    except (ValueError, TypeError) as e:                 # torn/corrupt journal: start fresh, loudly (never crash the run)
+        return {
+            "done": list(j.get("done") or []),
+            "prior": dict(j.get("prior") or {}),
+            "notes": dict(j.get("notes") or {}),
+        }
+    except (ValueError, TypeError) as e:  # torn/corrupt journal: start fresh, loudly (never crash the run)
         get_logger(cfg)("recaption", "-", "journal_unreadable", err=str(e)[:120])
         return {"done": [], "prior": {}, "notes": {}}
 
@@ -71,8 +75,7 @@ def _seed_clip_id(led: Ledger, post) -> str | None:
     return (bound or clip).id
 
 
-def _targets(led: Ledger, account: str | None = None,
-             states: tuple | None = None) -> list[tuple[str, list[str]]]:
+def _targets(led: Ledger, account: str | None = None, states: tuple | None = None) -> list[tuple[str, list[str]]]:
     """[(seed_clip_id, [post_id, ...])] in schedule order (earliest linked post first); posts within
     a clip likewise schedule-ordered. Targets = awaiting_approval + queued only, unless `states`
     narrows that set. `account` is an exact handle filter applied BEFORE grouping; None keeps every handle."""
@@ -83,7 +86,10 @@ def _targets(led: Ledger, account: str | None = None,
             cid = _seed_clip_id(led, p)
             if cid is not None:
                 groups.setdefault(cid, []).append(p)
-    def _pkey(p): return p.scheduled_time or p.created_at or "~"
+
+    def _pkey(p):
+        return p.scheduled_time or p.created_at or "~"
+
     out = [(cid, [p.id for p in sorted(ps, key=_pkey)]) for cid, ps in groups.items()]
     out.sort(key=lambda t: _pkey(min((led.posts[i] for i in t[1]), key=_pkey)))
     return out
@@ -94,21 +100,24 @@ def _sync_posts(led: Ledger, cfg: Config, clip, post_ids: list[str], now: dateti
     Same key contract as crosspost (`account/platform`, legacy `@`-prefixed fallback). Queued posts
     inside the imminent window are SKIPPED (shipping — same fail-safe as the Studio edit guard).
     Returns (synced, skipped_imminent). Post states are never touched."""
-    from fanops.studio.views_common import _imminent            # Flask-free read-model (cli.cmd_publish_queue precedent)
+    from fanops.studio.views_common import _imminent  # Flask-free read-model (cli.cmd_publish_queue precedent)
+
     synced = skipped = 0
     for pid in post_ids:
         p = led.posts.get(pid)
         if p is None or p.state not in _TARGET_STATES:
-            continue                                     # state moved (published/rejected) since enumeration -> untouched
+            continue  # state moved (published/rejected) since enumeration -> untouched
         if p.state is PostState.queued and _imminent(p.scheduled_time, now):
             skipped += 1
             get_logger(cfg)("recaption", clip.id, "skipped_imminent", post=pid, at=p.scheduled_time)
             continue
-        entry = clip.meta_captions.get(f"{p.account}/{p.platform.value}") \
-            or clip.meta_captions.get(f"@{p.account}/{p.platform.value}")
+        entry = clip.meta_captions.get(f"{p.account}/{p.platform.value}") or clip.meta_captions.get(
+            f"@{p.account}/{p.platform.value}"
+        )
         if not entry:
-            get_logger(cfg)("recaption", clip.id, "no_caption_for_surface", post=pid,
-                            surface=f"{p.account}/{p.platform.value}")
+            get_logger(cfg)(
+                "recaption", clip.id, "no_caption_for_surface", post=pid, surface=f"{p.account}/{p.platform.value}"
+            )
             continue
         p.caption = entry["caption"]
         p.hashtags = list(entry.get("hashtags") or [])
@@ -117,9 +126,16 @@ def _sync_posts(led: Ledger, cfg: Config, clip, post_ids: list[str], now: dateti
     return synced, skipped
 
 
-def run_recaption(cfg: Config, *, apply: bool = False, responder=None, now: datetime | None = None,
-                  limit: int | None = None, account: str | None = None,
-                  states: tuple | None = None) -> dict:
+def run_recaption(
+    cfg: Config,
+    *,
+    apply: bool = False,
+    responder=None,
+    now: datetime | None = None,
+    limit: int | None = None,
+    account: str | None = None,
+    states: tuple | None = None,
+) -> dict:
     """Drive the original caption pipeline over the backlog. Dry-run (default) is a pure read.
 
     Apply is THREE phases (not one-clip-at-a-time LLM):
@@ -137,12 +153,26 @@ def run_recaption(cfg: Config, *, apply: bool = False, responder=None, now: date
     led = Ledger.load(cfg)
     targets = _targets(led, account=account, states=states)
     listed = targets if apply or limit is None else targets[:limit]
-    summary = {"clips": len(listed), "posts": sum(len(ps) for _, ps in listed),
-               "done": 0, "synced": 0, "skipped_imminent": 0, "held": 0, "pending": 0, "rows": []}
+    summary = {
+        "clips": len(listed),
+        "posts": sum(len(ps) for _, ps in listed),
+        "done": 0,
+        "synced": 0,
+        "skipped_imminent": 0,
+        "held": 0,
+        "pending": 0,
+        "rows": [],
+    }
     for cid, pids in listed:
         c = led.clips.get(cid)
-        summary["rows"].append({"clip": cid, "state": c.state.value if c else "?", "posts": len(pids),
-                                "earliest": min((led.posts[i].scheduled_time or led.posts[i].created_at or "") for i in pids)})
+        summary["rows"].append(
+            {
+                "clip": cid,
+                "state": c.state.value if c else "?",
+                "posts": len(pids),
+                "earliest": min((led.posts[i].scheduled_time or led.posts[i].created_at or "") for i in pids),
+            }
+        )
     if not apply:
         return summary
     journal = _load_journal(cfg)
@@ -151,7 +181,7 @@ def run_recaption(cfg: Config, *, apply: bool = False, responder=None, now: date
         pending_clips = pending_clips[:limit]
     if not pending_clips:
         return summary
-    snap = Ledger.snapshot(cfg)                          # the existing backup mechanism — once, before any write
+    snap = Ledger.snapshot(cfg)  # the existing backup mechanism — once, before any write
     summary["snapshot"] = str(snap)
     accts = Accounts.load(cfg)
     resp = responder if responder is not None else get_responder(cfg)
@@ -163,17 +193,21 @@ def run_recaption(cfg: Config, *, apply: bool = False, responder=None, now: date
         with Ledger.transaction(cfg) as led2:
             clip = led2.clips.get(cid)
             if clip is None:
-                journal["notes"][cid] = "missing_clip"; journal["done"].append(cid); _save_journal(cfg, journal)
+                journal["notes"][cid] = "missing_clip"
+                journal["done"].append(cid)
+                _save_journal(cfg, journal)
                 continue
             if clip.state is ClipState.held:
                 journal["notes"][cid] = f"skipped_held:{clip.held_reason or ''}"[:160]
-                _save_journal(cfg, journal)              # NOT done: operator unhold + rerun picks it up
+                _save_journal(cfg, journal)  # NOT done: operator unhold + rerun picks it up
                 continue
-            if clip.state is not ClipState.captions_requested:       # crash-resume: an in-flight request stands
+            if clip.state is not ClipState.captions_requested:  # crash-resume: an in-flight request stands
                 m = led2.moments.get(clip.parent_id)
                 want = owner_caption_surfaces(cfg, m, accts) if m is not None else []
                 if not want:
-                    journal["notes"][cid] = "no_owner_surfaces"; journal["done"].append(cid); _save_journal(cfg, journal)
+                    journal["notes"][cid] = "no_owner_surfaces"
+                    journal["done"].append(cid)
+                    _save_journal(cfg, journal)
                     continue
                 journal["prior"][cid] = clip.state.value
                 _save_journal(cfg, journal)
@@ -192,25 +226,35 @@ def run_recaption(cfg: Config, *, apply: bool = False, responder=None, now: date
             led3 = ingest_captions(led3, cfg, cid)
             clip3 = led3.clips.get(cid)
             if clip3 is None:
-                journal["notes"][cid] = "missing_clip"; journal["done"].append(cid); _save_journal(cfg, journal)
+                journal["notes"][cid] = "missing_clip"
+                journal["done"].append(cid)
+                _save_journal(cfg, journal)
                 continue
-            if clip3.state is ClipState.captions_requested:          # no/stale response: retry on the next run
+            if clip3.state is ClipState.captions_requested:  # no/stale response: retry on the next run
                 summary["pending"] += 1
                 journal["notes"][cid] = "response_pending"
                 _save_journal(cfg, journal)
                 continue
-            if clip3.state is ClipState.held:                        # the pipeline held it — posts stay untouched
+            if clip3.state is ClipState.held:  # the pipeline held it — posts stay untouched
                 summary["held"] += 1
                 journal["notes"][cid] = f"held:{clip3.held_reason or ''}"[:160]
-                journal["done"].append(cid); journal["prior"].pop(cid, None)
+                journal["done"].append(cid)
+                journal["prior"].pop(cid, None)
                 _save_journal(cfg, journal)
                 get_logger(cfg)("recaption", cid, "held_by_pipeline", reason=(clip3.held_reason or "")[:120])
                 continue
             synced, skipped = _sync_posts(led3, cfg, clip3, pids, now)
-            prior = journal["prior"].pop(cid, None) or "queued"      # unknown prior (posts exist) -> queued, never captioned:
-            led3.set_clip_state(cid, ClipState(prior))               # a `captioned` leftover lets crosspost re-mint rejected surfaces
-            summary["synced"] += synced; summary["skipped_imminent"] += skipped; summary["done"] += 1
-            journal["done"].append(cid); journal["notes"].pop(cid, None)
+            prior = (
+                journal["prior"].pop(cid, None) or "queued"
+            )  # unknown prior (posts exist) -> queued, never captioned:
+            led3.set_clip_state(
+                cid, ClipState(prior)
+            )  # a `captioned` leftover lets crosspost re-mint rejected surfaces
+            summary["synced"] += synced
+            summary["skipped_imminent"] += skipped
+            summary["done"] += 1
+            journal["done"].append(cid)
+            journal["notes"].pop(cid, None)
             _save_journal(cfg, journal)
             get_logger(cfg)("recaption", cid, "recaptioned", posts=synced, skipped_imminent=skipped)
     return summary
@@ -220,17 +264,21 @@ def cmd_posts_recaption(cfg: Config, args) -> int:
     """`fanops posts recaption [--apply] [--limit N] [--account HANDLE]` — default is the read-only dry-run listing."""
     apply = bool(getattr(args, "apply", False))
     if apply and getattr(args, "dry_run", False):
-        print("--apply and --dry-run are mutually exclusive"); return 2
+        print("--apply and --dry-run are mutually exclusive")
+        return 2
     limit = getattr(args, "limit", None)
     if limit is not None and limit <= 0:
-        print("--limit must be a positive integer"); return 2
+        print("--limit must be a positive integer")
+        return 2
     s = run_recaption(cfg, apply=apply, limit=limit, account=getattr(args, "account", None))
     for r in s["rows"]:
         print(f"[{r['state']:>10}] clip {r['clip']}  posts={r['posts']}  earliest={r['earliest']}")
     if not apply:
         print(f"-- dry-run: {s['clips']} clip(s), {s['posts']} post(s) would re-caption. Run with --apply.")
         return 0
-    print(f"-- recaptioned {s['done']}/{s['clips']} clip(s): {s['synced']} post(s) synced, "
-          f"{s['skipped_imminent']} imminent skipped, {s['held']} held, {s['pending']} pending "
-          f"(snapshot: {s.get('snapshot', '-')}; journal: {_journal_path(cfg)})")
-    return 0 if not s.get("pending") else 3              # 3 = partial (pending responses) -> rerun resumes
+    print(
+        f"-- recaptioned {s['done']}/{s['clips']} clip(s): {s['synced']} post(s) synced, "
+        f"{s['skipped_imminent']} imminent skipped, {s['held']} held, {s['pending']} pending "
+        f"(snapshot: {s.get('snapshot', '-')}; journal: {_journal_path(cfg)})"
+    )
+    return 0 if not s.get("pending") else 3  # 3 = partial (pending responses) -> rerun resumes

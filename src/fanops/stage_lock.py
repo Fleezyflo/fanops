@@ -18,6 +18,7 @@ pins the ledger sibling and is the canonical reference for the shape.
 Lockfile path: <agent_io>/.locks/<stage>/<key>.lock — one path per (stage, source) so producers for
 different sources never serialize against each other (concurrent_workers parallelism survives), and
 the GC sweep (M4) has one well-known prefix to walk for orphan cleanup."""
+
 from __future__ import annotations
 import fcntl, os, time
 from contextlib import contextmanager
@@ -59,11 +60,12 @@ def stage_lock(cfg: Config, *, stage: str, key: str, timeout: float | None = Non
             try:
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 break
-            except BlockingIOError as err:                # held by another LIVE producer
+            except BlockingIOError as err:  # held by another LIVE producer
                 if time.monotonic() - start > timeout:
                     raise StageBusyError(
                         f"stage lock busy > {timeout}s ({stage}/{key}): another fanops producer is "
-                        f"running this stage on this source — {lock_path}") from err
+                        f"running this stage on this source — {lock_path}"
+                    ) from err
                 time.sleep(0.1)
         try:
             yield

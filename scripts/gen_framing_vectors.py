@@ -37,6 +37,7 @@ generator's own COMMITTED sha256 matches its file on disk; and `--update` author
 
 CI validates the provenance and the checksum and NEVER regenerates.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -54,15 +55,21 @@ _DEFAULT_OUT = _REPO / "tests" / "fixtures" / "framing_routing_vectors.json"
 
 # The framing seams the resolver calls. Stubbing exactly these makes every scenario deterministic with
 # no cv2, no ffmpeg and no media — and makes the CALL SEQUENCE itself observable.
-_SEAMS = ("_framing_runtime_or_raise", "detect_window", "classify_window",
-          "speaker_track", "subject_focus", "motion_saliency")
+_SEAMS = (
+    "_framing_runtime_or_raise",
+    "detect_window",
+    "classify_window",
+    "speaker_track",
+    "subject_focus",
+    "motion_saliency",
+)
 
 CT_MULTI, CT_SINGLE = "multi-speaker-talk", "single-speaker-talk"
 CT_MUSIC, CT_SILENT, CT_NOPEOPLE = "music", "silent", "no-people"
 
 _STATS = {"fps": 4.0, "frames": [[[0.5, 0.5, 0.3, 0.42, 0.9]]]}
-_FOCUS = [0.61, 0.44, 0.30, 0.38]                       # a 4-tuple: subject lock (zooms)
-_SAL = [0.61, 0.44]                                     # a 2-tuple: motion saliency (pans, never zooms)
+_FOCUS = [0.61, 0.44, 0.30, 0.38]  # a 4-tuple: subject lock (zooms)
+_SAL = [0.61, 0.44]  # a 2-tuple: motion saliency (pans, never zooms)
 _TRACK = [[0.0, 5.0, 0.30, 0.50, 0.28, 0.40], [5.0, 10.0, 0.70, 0.50, 0.28, 0.40]]
 
 
@@ -74,14 +81,23 @@ def _raise(exc_type):
     return {"kind": "raise", "exc_type": exc_type}
 
 
-def _sc(sid, *, ct, detect=_STATS, track=None, focus=None, sal=None, smart=True,
-        runtime=None, overrides=None):
-    stubs = {"_framing_runtime_or_raise": runtime or _ret("<rt>"),
-             "detect_window": _ret(detect), "classify_window": _ret(ct),
-             "speaker_track": _ret(track), "subject_focus": _ret(focus), "motion_saliency": _ret(sal)}
+def _sc(sid, *, ct, detect=_STATS, track=None, focus=None, sal=None, smart=True, runtime=None, overrides=None):
+    stubs = {
+        "_framing_runtime_or_raise": runtime or _ret("<rt>"),
+        "detect_window": _ret(detect),
+        "classify_window": _ret(ct),
+        "speaker_track": _ret(track),
+        "subject_focus": _ret(focus),
+        "motion_saliency": _ret(sal),
+    }
     stubs.update(overrides or {})
-    return {"id": sid, "smart_framing": smart, "window": [1.0, 11.0],
-            "src": {"id": "src_fixture", "width": 1920, "height": 1080}, "stubs": stubs}
+    return {
+        "id": sid,
+        "smart_framing": smart,
+        "window": [1.0, 11.0],
+        "src": {"id": "src_fixture", "width": 1920, "height": 1080},
+        "stubs": stubs,
+    }
 
 
 # The matrix. Every branch of the legacy routing, plus every way an exception escapes it.
@@ -97,12 +113,12 @@ SCENARIOS = [
     _sc("ct_single_no_focus", ct=CT_SINGLE, focus=None, sal=_SAL),
     # CT_MUSIC / CT_SILENT: subject_focus, then saliency.
     _sc("ct_music_focus", ct=CT_MUSIC, focus=_FOCUS),
-    _sc("ct_music_saliency", ct=CT_MUSIC, focus=None, sal=_SAL),        # <- the D9 vector: ct MUST stay None
+    _sc("ct_music_saliency", ct=CT_MUSIC, focus=None, sal=_SAL),  # <- the D9 vector: ct MUST stay None
     _sc("ct_music_centered", ct=CT_MUSIC, focus=None, sal=None),
     _sc("ct_silent_focus", ct=CT_SILENT, focus=_FOCUS),
-    _sc("ct_silent_saliency", ct=CT_SILENT, focus=None, sal=_SAL),      # <- the D9 vector again
+    _sc("ct_silent_saliency", ct=CT_SILENT, focus=None, sal=_SAL),  # <- the D9 vector again
     # CT_NOPEOPLE: saliency only — subject_focus is NOT applicable.
-    _sc("ct_nopeople_saliency", ct=CT_NOPEOPLE, sal=_SAL),              # <- the D9 vector again
+    _sc("ct_nopeople_saliency", ct=CT_NOPEOPLE, sal=_SAL),  # <- the D9 vector again
     _sc("ct_nopeople_centered", ct=CT_NOPEOPLE, sal=None),
     # DETECTION FAILED (stats=None). classify_window MANUFACTURES no-people from it. The legacy resolver
     # still runs saliency and can still return a focus. The new resolver must return the SAME TUPLE (only
@@ -119,8 +135,12 @@ SCENARIOS = [
     _sc("motion_saliency_raises", ct=CT_NOPEOPLE, overrides={"motion_saliency": _raise("RuntimeError")}),
 ]
 
-_EXC = {"ToolchainMissingError": "fanops.errors", "StageBusyError": "fanops.errors",
-        "RuntimeError": "builtins", "OSError": "builtins"}
+_EXC = {
+    "ToolchainMissingError": "fanops.errors",
+    "StageBusyError": "fanops.errors",
+    "RuntimeError": "builtins",
+    "OSError": "builtins",
+}
 
 
 def _exc_for(name: str) -> BaseException:
@@ -150,7 +170,7 @@ def run_scenario(scenario: dict, *, resolve, framing_mod, cfg_cls) -> dict:
 
     def _mk(name, spec):
         def _stub(*args, **kw):
-            rec = {k: _jsonable(v) for k, v in kw.items() if k != "_trace"}   # `_trace` is the new channel itself
+            rec = {k: _jsonable(v) for k, v in kw.items() if k != "_trace"}  # `_trace` is the new channel itself
             calls.append({"fn": name, "args": rec})
             if spec["kind"] == "raise":
                 raise _exc_for(spec["exc_type"])
@@ -160,10 +180,12 @@ def run_scenario(scenario: dict, *, resolve, framing_mod, cfg_cls) -> dict:
             if name in ("subject_focus", "motion_saliency") and v is not None:
                 return tuple(v)
             return v
+
         return _stub
 
     class _Src:
         pass
+
     src = _Src()
     for k, v in scenario["src"].items():
         setattr(src, k, v)
@@ -177,7 +199,7 @@ def run_scenario(scenario: dict, *, resolve, framing_mod, cfg_cls) -> dict:
         try:
             out = resolve(cfg_cls(root=Path(os.environ["FANOPS_FIXTURE_ROOT"])), src, cs, ce)
             result = {"kind": "return", "value": _jsonable(list(out))}
-        except BaseException as exc:                    # noqa: BLE001 — the ESCAPE is the observation
+        except BaseException as exc:  # noqa: BLE001 — the ESCAPE is the observation
             result = {"kind": "raise", "exc_type": type(exc).__name__}
     finally:
         for name, fn in saved.items():
@@ -190,16 +212,15 @@ def _emit_child() -> int:
     import tempfile
     from fanops import clip, framing
     from fanops.config import Config
+
     os.environ["FANOPS_FIXTURE_ROOT"] = tempfile.mkdtemp(prefix="fixt_")
-    out = [run_scenario(s, resolve=clip._resolve_framing, framing_mod=framing, cfg_cls=Config)
-           for s in SCENARIOS]
+    out = [run_scenario(s, resolve=clip._resolve_framing, framing_mod=framing, cfg_cls=Config) for s in SCENARIOS]
     sys.stdout.write(json.dumps(out))
     return 0
 
 
 def _git(*args, cwd: Path) -> str:
-    return subprocess.run(["git", *args], cwd=str(cwd), check=True, capture_output=True,
-                          text=True).stdout.strip()
+    return subprocess.run(["git", *args], cwd=str(cwd), check=True, capture_output=True, text=True).stdout.strip()
 
 
 def _git_bytes(*args, cwd: Path) -> bytes:
@@ -215,7 +236,7 @@ def fixture_checksum(doc: dict) -> str:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--emit-vectors", action="store_true", help=argparse.SUPPRESS)   # internal: the child
+    ap.add_argument("--emit-vectors", action="store_true", help=argparse.SUPPRESS)  # internal: the child
     ap.add_argument("--legacy-checkout", type=Path)
     ap.add_argument("--legacy-sha")
     ap.add_argument("--out", type=Path, default=_DEFAULT_OUT)
@@ -229,15 +250,17 @@ def main() -> int:
 
     me = Path(__file__).resolve()
     disk = hashlib.sha256(me.read_bytes()).hexdigest()
-    try:                                              # the generator must itself be COMMITTED and unmodified
+    try:  # the generator must itself be COMMITTED and unmodified
         committed = _git_bytes("cat-file", "blob", f"HEAD:scripts/{me.name}", cwd=_REPO)
         if hashlib.sha256(committed).hexdigest() != disk:
-            print("REFUSED: the generator on disk differs from its committed blob. Commit it first —\n"
-                  "         a fixture generated by an uncommitted generator has no provenance.", file=sys.stderr)
+            print(
+                "REFUSED: the generator on disk differs from its committed blob. Commit it first —\n"
+                "         a fixture generated by an uncommitted generator has no provenance.",
+                file=sys.stderr,
+            )
             return 2
     except subprocess.CalledProcessError:
-        print(f"REFUSED: scripts/{me.name} is not committed. Commit the generator BEFORE the fixture.",
-              file=sys.stderr)
+        print(f"REFUSED: scripts/{me.name} is not committed. Commit the generator BEFORE the fixture.", file=sys.stderr)
         return 2
 
     lc = a.legacy_checkout.resolve()
@@ -250,25 +273,30 @@ def main() -> int:
         return 2
     legacy_clip = lc / "src" / "fanops" / "clip.py"
     if "def _resolve_framing" not in legacy_clip.read_text():
-        print(f"REFUSED: {LEGACY_QUALNAME} does not exist in {lc} — this would characterize the WRONG code.",
-              file=sys.stderr)
+        print(
+            f"REFUSED: {LEGACY_QUALNAME} does not exist in {lc} — this would characterize the WRONG code.",
+            file=sys.stderr,
+        )
         return 2
     if a.out.exists() and not a.update:
         print(f"REFUSED: {a.out} exists. Pass --update to authorize the overwrite.", file=sys.stderr)
         return 2
 
     env = dict(os.environ, PYTHONPATH=str(lc / "src"))
-    child = subprocess.run([sys.executable, str(me), "--emit-vectors"], cwd=str(lc), env=env,
-                           check=True, capture_output=True, text=True)
+    child = subprocess.run(
+        [sys.executable, str(me), "--emit-vectors"], cwd=str(lc), env=env, check=True, capture_output=True, text=True
+    )
     observed = json.loads(child.stdout)
 
     doc = {
         "vector_schema_version": VECTOR_SCHEMA_VERSION,
         "layer": 1,
-        "what_this_is": ("OBSERVED legacy behaviour ONLY: invoked functions, their order, their arguments, "
-                         "the stub outcomes, the returned 3-tuple, and the exceptions that actually escaped. "
-                         "No attempt states, no applicability, no failure/negative events, no degraded lists, "
-                         "no event chains — those are inventions of the new design and live in Layer 2."),
+        "what_this_is": (
+            "OBSERVED legacy behaviour ONLY: invoked functions, their order, their arguments, "
+            "the stub outcomes, the returned 3-tuple, and the exceptions that actually escaped. "
+            "No attempt states, no applicability, no failure/negative events, no degraded lists, "
+            "no event chains — those are inventions of the new design and live in Layer 2."
+        ),
         "excluded_argument": "_trace (the new instrumentation channel; comparing it would be circular)",
         "legacy_source_commit_sha": head,
         "legacy_function_qualname": LEGACY_QUALNAME,

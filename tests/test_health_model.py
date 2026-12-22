@@ -1,4 +1,5 @@
 """MOL-298: unified health model — one owner, thin views."""
+
 from fanops.config import Config
 from fanops.health_model import build_health_report
 from fanops.health_probes import dep_health_list, zernio_dep_health
@@ -9,6 +10,7 @@ from fanops import health
 def test_health_report_composes_checks_deps_and_field_shape(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     from fanops.health_types import DepHealth
+
     monkeypatch.setenv("ZERNIO_API_KEY", "k")
     monkeypatch.setenv("FANOPS_POSTER", "zernio")
     (tmp_path / ".env").write_text("ZERNIO_API_KEY=k\nFANOPS_POSTER=zernio\n")
@@ -31,6 +33,7 @@ def test_system_health_matches_dep_health_list(tmp_path, monkeypatch):
 
 def test_doctor_report_includes_deps_key(tmp_path, monkeypatch):
     from fanops.doctor import doctor_report
+
     monkeypatch.chdir(tmp_path)
     rep = doctor_report(Config(root=tmp_path))
     assert "checks" in rep and "notes" in rep
@@ -39,6 +42,7 @@ def test_doctor_report_includes_deps_key(tmp_path, monkeypatch):
 
 def test_daemon_progress_absent_when_no_lease(tmp_path):
     from fanops.health_probes import daemon_progress
+
     cfg = Config(root=tmp_path)
     alive, line, snap = daemon_progress(cfg)
     assert alive is False and line is None and snap is None
@@ -48,6 +52,7 @@ def _write_log_line(cfg, *, stage="stage", ts=None):
     """Append one run.log line at `ts` (any stage) — the activity signal daemon_progress now reads."""
     import json
     from datetime import datetime, timezone
+
     cfg.reports.mkdir(parents=True, exist_ok=True)
     ts = ts or datetime.now(timezone.utc).isoformat()
     rec = {"ts": ts, "level": "info", "stage": stage, "unit_id": "-", "outcome": "ok"}
@@ -60,8 +65,9 @@ def test_daemon_progress_alive_when_fresh_stage(tmp_path):
     import fcntl, os
     from fanops.health_probes import daemon_progress, _STAGE_HANG_CEILING_S
     from fanops.pipeline_run import note_stage, _lock_path
+
     cfg = Config(root=tmp_path)
-    _write_log_line(cfg, stage="llm")                       # fresh run.log line == the pump is emitting
+    _write_log_line(cfg, stage="llm")  # fresh run.log line == the pump is emitting
     lp = _lock_path(cfg)
     lp.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(str(lp), os.O_CREAT | os.O_RDWR)
@@ -73,7 +79,8 @@ def test_daemon_progress_alive_when_fresh_stage(tmp_path):
         assert line is not None and "mid-pass: transcribe" in line and "src-1" in line
         assert _STAGE_HANG_CEILING_S == 3600
     finally:
-        fcntl.flock(fd, fcntl.LOCK_UN); os.close(fd)
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
 
 
 def test_daemon_progress_alive_when_stage_old_but_log_fresh(tmp_path):
@@ -83,22 +90,27 @@ def test_daemon_progress_alive_when_stage_old_but_log_fresh(tmp_path):
     from datetime import datetime, timezone, timedelta
     from fanops.health_probes import daemon_progress, _STAGE_HANG_CEILING_S
     from fanops.pipeline_run import _lock_path
+
     cfg = Config(root=tmp_path)
-    _write_log_line(cfg, stage="llm")                       # fresh activity NOW
+    _write_log_line(cfg, stage="llm")  # fresh activity NOW
     old = (datetime.now(timezone.utc) - timedelta(seconds=_STAGE_HANG_CEILING_S + 600)).strftime("%Y-%m-%dT%H:%M:%SZ")
     lp = _lock_path(cfg)
     lp.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(str(lp), os.O_CREAT | os.O_RDWR)
     fcntl.flock(fd, fcntl.LOCK_EX)
-    os.ftruncate(fd, 0); os.lseek(fd, 0, os.SEEK_SET)
-    os.write(fd, json.dumps({"pid": 1, "started": old, "stage": "transcribe", "unit": "src-1",
-                             "stage_started": old}).encode())   # stage_age > ceiling
+    os.ftruncate(fd, 0)
+    os.lseek(fd, 0, os.SEEK_SET)
+    os.write(
+        fd,
+        json.dumps({"pid": 1, "started": old, "stage": "transcribe", "unit": "src-1", "stage_started": old}).encode(),
+    )  # stage_age > ceiling
     try:
         alive, line, snap = daemon_progress(cfg)
-        assert alive is True and snap is not None               # long-but-logging != wedged
+        assert alive is True and snap is not None  # long-but-logging != wedged
         assert line is not None and "mid-pass: transcribe" in line
     finally:
-        fcntl.flock(fd, fcntl.LOCK_UN); os.close(fd)
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
 
 
 def test_daemon_progress_wedged_when_stage_held_and_log_silent(tmp_path):
@@ -107,28 +119,36 @@ def test_daemon_progress_wedged_when_stage_held_and_log_silent(tmp_path):
     from datetime import datetime, timezone, timedelta
     from fanops.health_probes import daemon_progress, _STAGE_HANG_CEILING_S
     from fanops.pipeline_run import _lock_path
+
     cfg = Config(root=tmp_path)
-    old = (datetime.now(timezone.utc) - timedelta(seconds=_STAGE_HANG_CEILING_S + 120))
-    _write_log_line(cfg, stage="transcribe", ts=old.isoformat())   # newest log line is SILENT > ceiling
+    old = datetime.now(timezone.utc) - timedelta(seconds=_STAGE_HANG_CEILING_S + 120)
+    _write_log_line(cfg, stage="transcribe", ts=old.isoformat())  # newest log line is SILENT > ceiling
     old_s = old.strftime("%Y-%m-%dT%H:%M:%SZ")
     lp = _lock_path(cfg)
     lp.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(str(lp), os.O_CREAT | os.O_RDWR)
     fcntl.flock(fd, fcntl.LOCK_EX)
-    os.ftruncate(fd, 0); os.lseek(fd, 0, os.SEEK_SET)
-    os.write(fd, json.dumps({"pid": 1, "started": old_s, "stage": "transcribe", "unit": "src-1",
-                             "stage_started": old_s}).encode())
+    os.ftruncate(fd, 0)
+    os.lseek(fd, 0, os.SEEK_SET)
+    os.write(
+        fd,
+        json.dumps(
+            {"pid": 1, "started": old_s, "stage": "transcribe", "unit": "src-1", "stage_started": old_s}
+        ).encode(),
+    )
     try:
         alive, line, snap = daemon_progress(cfg)
         assert alive is False and snap is not None
         assert line is not None and "transcribe" in line and "SILENT" in line
     finally:
-        fcntl.flock(fd, fcntl.LOCK_UN); os.close(fd)
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
 
 
 def test_heartbeat_stale_shape_unchanged(tmp_path, monkeypatch):
     from fanops.health_probes import heartbeat_stale
     from fanops import daemon
+
     cfg = Config(root=tmp_path)
     monkeypatch.setattr(daemon, "_heartbeat_age_s", lambda c: 42.5)
     age, stale, iv = heartbeat_stale(cfg, interval=600)
@@ -149,16 +169,25 @@ def _zernio_cfg(tmp_path, monkeypatch):
 def test_zernio_dep_health_status(tmp_path, monkeypatch):
     """2xx is up (HTTP 200 included). 401 and 5xx are down. A connection error stays unreachable."""
     import requests
+
     cfg = _zernio_cfg(tmp_path, monkeypatch)
 
     def fake_get(url, params, timeout, *, code):
         assert url == "http://zernio.test/v2/accounts" and params == {"limit": 1} and timeout == 3
         return type("R", (), {"status_code": code})()
 
-    for code, ok, detail in ((200, True, "reachable"), (401, False, "HTTP 401 — check ZERNIO_API_KEY"),
-                             (404, False, "HTTP 404"), (500, False, "HTTP 500"), (503, False, "HTTP 503")):
-        monkeypatch.setattr(requests, "get", lambda url, params=None, timeout=None, headers=None, code=code:
-                            fake_get(url, params, timeout, code=code))
+    for code, ok, detail in (
+        (200, True, "reachable"),
+        (401, False, "HTTP 401 — check ZERNIO_API_KEY"),
+        (404, False, "HTTP 404"),
+        (500, False, "HTTP 500"),
+        (503, False, "HTTP 503"),
+    ):
+        monkeypatch.setattr(
+            requests,
+            "get",
+            lambda url, params=None, timeout=None, headers=None, code=code: fake_get(url, params, timeout, code=code),
+        )
         h = zernio_dep_health(cfg)
         assert h.name == "zernio" and h.ok is ok and h.detail == detail
 

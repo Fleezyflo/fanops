@@ -1,4 +1,5 @@
 """Caption ingest helpers: brand-risk, request parsing, meta_caption entry shape."""
+
 from __future__ import annotations
 import json
 import re
@@ -12,12 +13,19 @@ _TAG_RE = re.compile(r"#\S+")
 # DEFAULT English off-brand / begging / main-brand-linkage anti-patterns. Operator-overridable
 # via 00_control/tuning.json -> "offbrand_en" (audit b); when that key is present it REPLACES this
 # list. These stay the in-code fallback used whenever no override is supplied.
-_OFFBRAND_EN = [r"\bsorry\b", r"\bpls\b", r"\bplease stream\b", r"🥺", r"\bbeg(ging)?\b",
-                r"\bofficial (drop|release)\b", r"\bfrom the label\b", r"\blink in bio\b"]
+_OFFBRAND_EN = [
+    r"\bsorry\b",
+    r"\bpls\b",
+    r"\bplease stream\b",
+    r"🥺",
+    r"\bbeg(ging)?\b",
+    r"\bofficial (drop|release)\b",
+    r"\bfrom the label\b",
+    r"\blink in bio\b",
+]
 # DEFAULT Arabic equivalents (FIX F33): please / please listen / link in bio / begging / sorry.
 # Operator-overridable via tuning.json -> "offbrand_ar".
-_OFFBRAND_AR = [r"من فضلك", r"رجاء", r"أرجوكم?", r"اسمعوا", r"لينك في البايو", r"الرابط في البايو",
-                r"آسف", r"بليز"]
+_OFFBRAND_AR = [r"من فضلك", r"رجاء", r"أرجوكم?", r"اسمعوا", r"لينك في البايو", r"الرابط في البايو", r"آسف", r"بليز"]
 # Precompiled DEFAULT matcher (compiled once at import — the no-override hot path stays fast).
 _RE = re.compile("|".join(_OFFBRAND_EN + _OFFBRAND_AR), re.IGNORECASE)
 
@@ -32,16 +40,16 @@ def _risk_re(cfg: Config | None) -> "re.Pattern[str]":
         return _RE
     t = cfg.tuning()
     if "offbrand_en" not in t and "offbrand_ar" not in t:
-        return _RE                                          # no override -> default fast path
+        return _RE  # no override -> default fast path
     en = t["offbrand_en"] if "offbrand_en" in t else _OFFBRAND_EN
     ar = t["offbrand_ar"] if "offbrand_ar" in t else _OFFBRAND_AR
-    pats = [p for p in list(en) + list(ar) if p]            # drop empties so "" can't match-all
+    pats = [p for p in list(en) + list(ar) if p]  # drop empties so "" can't match-all
     if not pats:
-        return re.compile(r"(?!)")                          # an operator who cleared both lists -> never flags
+        return re.compile(r"(?!)")  # an operator who cleared both lists -> never flags
     try:
         return re.compile("|".join(pats), re.IGNORECASE)
     except re.error:
-        return _RE                                          # malformed override regex -> safe default
+        return _RE  # malformed override regex -> safe default
 
 
 def brand_risk_flag(caption: str, cfg: Config | None = None) -> str | None:
@@ -97,7 +105,7 @@ def _request_surfaces(cfg: Config, clip_id: str) -> tuple[set, dict, dict, dict,
     surfaces = req.get("surfaces", [])
     requested = {s["surface"] for s in surfaces}
     surface_corpus = {s["surface"]: s.get("corpus") for s in surfaces}
-    surface_platform = {s["surface"]: s.get("platform") for s in surfaces}   # AGENT-6: the REQUESTED platform (truth)
+    surface_platform = {s["surface"]: s.get("platform") for s in surfaces}  # AGENT-6: the REQUESTED platform (truth)
     surface_store = {s["surface"]: s.get("hashtag_store") for s in surfaces}  # source lock (HV1-PR3)
     raw = req.get("content_tags")
     content_tags = [t for t in raw if isinstance(t, str)] if isinstance(raw, list) else None
@@ -117,7 +125,9 @@ def _platform_for_surface(surface: str, surface_platform: dict) -> Platform:
         raise ValueError(f"caption request has invalid platform {p!r} for {surface!r}") from None
 
 
-def _caption_entry(tags: list, hashtags_raw: list, *, caption: str, fallback: bool = False, tag_sources: dict | None = None) -> dict:
+def _caption_entry(
+    tags: list, hashtags_raw: list, *, caption: str, fallback: bool = False, tag_sources: dict | None = None
+) -> dict:
     """One surface's stored meta_captions entry. `caption` is the stripped model sentence, never the
     joined tag line. `hashtags` is the vetted <=4 list; hashtags_raw keeps the model's RAW picks
     verbatim (Studio shows picked-vs-vetted; display-only). hook/axis/rationale stay None (AGENT-7;
@@ -126,8 +136,15 @@ def _caption_entry(tags: list, hashtags_raw: list, *, caption: str, fallback: bo
     `fallback` is not a license to manufacture caption = join(tags).
     `tag_sources` is per-tag provenance ({tag: source}). Ingest writes `"lock"` for each
     shipped tag — membership is the source lock. Review renders it. Absent -> {}."""
-    entry = {"caption": (caption or "").strip(), "hashtags": tags, "hashtags_raw": hashtags_raw,
-             "hook": None, "axis": None, "rationale": None, "tag_sources": tag_sources or {}}
+    entry = {
+        "caption": (caption or "").strip(),
+        "hashtags": tags,
+        "hashtags_raw": hashtags_raw,
+        "hook": None,
+        "axis": None,
+        "rationale": None,
+        "tag_sources": tag_sources or {},
+    }
     if fallback:
         entry["fallback"] = True
     return entry

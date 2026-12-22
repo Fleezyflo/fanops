@@ -3,6 +3,7 @@ v1 dumped the whole queue at once). Crash-safe: mark a post 'submitting' and SAV
 network call, so a crash mid-submit cannot lose the fact and cause a duplicate live post on
 resume (FIX F11). Media is ensured ONCE PER CLIP (FIX F44). Failed submit -> PostState.failed
 (retryable), never analyzed (FIX F22). Held/retired clips never reach here (crosspost skips)."""
+
 from __future__ import annotations
 import random
 import time
@@ -20,14 +21,22 @@ from fanops.post.publish_archive import _archive_published
 from fanops.post.publish_dryrun import _handle_dryrun_boundary
 from fanops.post.publish_errors import _is_fatal_auth_error, _is_transient_publish_error
 from fanops.post.publish_requeue import _requeue_failed_posts
-from fanops.timeutil import parse_iso as _parse, iso_z, publish_buckets as _publish_buckets, is_scheduled_due, schedule_utc
+from fanops.timeutil import (
+    parse_iso as _parse,
+    iso_z,
+    publish_buckets as _publish_buckets,
+    is_scheduled_due,
+    schedule_utc,
+)
 from fanops.log import get_logger
 from fanops.text import safe_public_url
+
 
 def _now(now: str | None) -> datetime:
     return _parse(now) if now else datetime.now(timezone.utc)
 
-_PUBLISH_TRANSIENT_MAX = 3   # MOL-115: bounded retry for pre-send / upload transients; never a hot loop
+
+_PUBLISH_TRANSIENT_MAX = 3  # MOL-115: bounded retry for pre-send / upload transients; never a hot loop
 
 # Network-determined fields merged back at finalize: the union a poster.publish mutates
 # ({state, submission_id, error_reason, public_url}) + the two run.py sets here (media_urls upload
@@ -46,9 +55,23 @@ _PUBLISH_TRANSIENT_MAX = 3   # MOL-115: bounded retry for pre-send / upload tran
 # promotion. Omit them and a permalink-on-create publish stays unranked by timing_bias.
 # media_id: the platform's own post id a Zernio create body carries (Instagram/YouTube); dropped here, a
 # permalink-on-create publish would never record it, since reconcile never polls a post already published.
-_NET_POST_FIELDS = ("state", "submission_id", "error_reason", "error_kind", "daemon_transient_retry",
-                    "public_url", "media_urls", "published_at", "account_id", "reconcile_candidate_id",
-                    "sent_content", "publish_hour", "publish_dow", "media_id", "send_generation")
+_NET_POST_FIELDS = (
+    "state",
+    "submission_id",
+    "error_reason",
+    "error_kind",
+    "daemon_transient_retry",
+    "public_url",
+    "media_urls",
+    "published_at",
+    "account_id",
+    "reconcile_candidate_id",
+    "sent_content",
+    "publish_hour",
+    "publish_dow",
+    "media_id",
+    "send_generation",
+)
 
 # Indirection so the transient-retry WAIT is stubbable (mirrors llm.py's `_sleep`). Production points at the
 # real time.sleep; the test suite neutralizes it globally (tests/conftest.py autouse) so no test ever burns
@@ -68,7 +91,6 @@ def _post_provider(cfg: Config, accounts: Accounts, post: Post) -> str | None:
     return accounts.effective_provider(post.account, post.platform)
 
 
-
 def _resolve_publish_account_id(accounts: Accounts, post: Post, *, cfg: Config | None = None) -> str | None:
     """The CURRENT poster/integration id for this post's channel, re-resolved at publish time so a Go-Live
     integration REMAP since crosspost reaches the post (account_id is otherwise frozen onto the post at
@@ -78,8 +100,15 @@ def _resolve_publish_account_id(accounts: Accounts, post: Post, *, cfg: Config |
     try:
         return accounts.resolve_account_id(post.account, post.platform)
     except Exception as e:
-        if cfg is not None:                              # #10: breadcrumb when the frozen-id fallback fires (safe value None unchanged)
-            get_logger(cfg)("publish", getattr(post, "id", "-"), "account_id_fallback", account=post.account, platform=post.platform.value, err=str(e)[:120])
+        if cfg is not None:  # #10: breadcrumb when the frozen-id fallback fires (safe value None unchanged)
+            get_logger(cfg)(
+                "publish",
+                getattr(post, "id", "-"),
+                "account_id_fallback",
+                account=post.account,
+                platform=post.platform.value,
+                err=str(e)[:120],
+            )
         return None
 
 
@@ -102,7 +131,8 @@ def _ensure_media(led: Ledger, cfg: Config, post: Post, backend: str) -> None:
     runs in the LOCK-FREE network phase. `backend` is the POST's resolved backend (per-account routing),
     not the global — so a Zernio-routed variant uploads to Zernio whatever the global says."""
     from fanops.post.compress import apply_shrink_to_post, upload_cap_bytes
-    cap = upload_cap_bytes(cfg, post, backend)           # TikTok's ceiling; Instagram and YouTube upload full size
+
+    cap = upload_cap_bytes(cfg, post, backend)  # TikTok's ceiling; Instagram and YouTube upload full size
     if cap is not None:
         apply_shrink_to_post(cfg, led, post, backend=backend)
     if not post.media_urls:
@@ -114,15 +144,18 @@ def _ensure_media(led: Ledger, cfg: Config, post: Post, backend: str) -> None:
         # died. Upload the variant FILE itself, NOT ensure_clip_media (the clip cache holds the
         # parent's BASE render — using it would drop the burned hook). dryrun keeps file:// (offline).
         from fanops.post.media import ensure_render_media
+
         new = []
         for u in post.media_urls:
             if u.startswith("file://") and post.render_id:
-                new.append(ensure_render_media(led, cfg, post.render_id, u.removeprefix("file://"),
-                                               backend, cap=cap))   # CULM-2: once per render
+                new.append(
+                    ensure_render_media(led, cfg, post.render_id, u.removeprefix("file://"), backend, cap=cap)
+                )  # CULM-2: once per render
             elif u.startswith("file://"):
                 new.append(get_media_uploader(cfg, backend)(cfg, Path(u.removeprefix("file://")), cap=cap))
             elif backend == "zernio":
                 from fanops.post.media import _media_cache_hit
+
                 if _media_cache_hit(u, "zernio"):
                     new.append(u)
                     continue
@@ -130,7 +163,8 @@ def _ensure_media(led: Ledger, cfg: Config, post: Post, backend: str) -> None:
                 if path is None or not path.is_file():
                     raise ValueError(
                         f"{post.platform.value} post {post.id} media URL is not cacheable for Zernio "
-                        f"and no local file remains to re-upload")
+                        f"and no local file remains to re-upload"
+                    )
                 new.append(get_media_uploader(cfg, backend)(cfg, path, cap=cap))
             else:
                 new.append(u)
@@ -162,9 +196,16 @@ def _note_queued_skip(cfg: Config, post: Post, reason: str) -> None:
             led.set_post_state(post.id, PostState.queued, error_reason=reason)
 
 
-def _publish_one(cfg: Config, post_id: str, backend: str, *, accounts: "Accounts | None" = None,
-                 account_id: str | None = None,
-                 _tally: dict | None = None, due_cutoff: datetime | None = None) -> str | None:
+def _publish_one(
+    cfg: Config,
+    post_id: str,
+    backend: str,
+    *,
+    accounts: "Accounts | None" = None,
+    account_id: str | None = None,
+    _tally: dict | None = None,
+    due_cutoff: datetime | None = None,
+) -> str | None:
     """Publish ONE post via claim -> network -> finalize, with the network OUTSIDE the ledger flock.
 
     CLAIM (tight txn): re-read under lock; publish ONLY if still 'queued' (the double-post guard — a
@@ -190,8 +231,8 @@ def _publish_one(cfg: Config, post_id: str, backend: str, *, accounts: "Accounts
     with Ledger.transaction(cfg) as led:
         post = led.posts.get(post_id)
         if post is None or post.state is not PostState.queued:
-            return None                                # lost the race / not eligible — no-op (F11)
-        if due_cutoff is not None and not is_scheduled_due(post, due_cutoff):   # M08: re-check dueness under lock
+            return None  # lost the race / not eligible — no-op (F11)
+        if due_cutoff is not None and not is_scheduled_due(post, due_cutoff):  # M08: re-check dueness under lock
             return None
         # publish_due drops these before the claim. publish_post / Publish now pass accounts and
         # do not, so the claim itself must refuse a row Ledger.can_promote rejects. Leave it queued.
@@ -204,11 +245,17 @@ def _publish_one(cfg: Config, post_id: str, backend: str, *, accounts: "Accounts
         # does NOT apply this guard (empty-registry / unknown-handle parity). accounts is None skips
         # the check (internal test callers that exercise the network path).
         if accounts is not None and (row := accounts.non_active_row(post.account)) is not None:
-            get_logger(cfg)("publish", post_id, "skip_account_not_active",
-                            account=post.account, platform=post.platform.value, status=row.status.value)
+            get_logger(cfg)(
+                "publish",
+                post_id,
+                "skip_account_not_active",
+                account=post.account,
+                platform=post.platform.value,
+                status=row.status.value,
+            )
             if _tally is not None:
                 _tally["skipped_not_active"] = _tally.get("skipped_not_active", 0) + 1
-            return None                                # leave it `queued` — planned/warming/retired do not ship
+            return None  # leave it `queued` — planned/warming/retired do not ship
         # RC-3b (S07): the producer and the SOLE consumer of `submitting` must agree on backend capability.
         # A post may enter `submitting` ONLY on a channel `channel_provider_if_ready` ADMITS — the exact
         # per-channel predicate `is_live_backend`/`live_ready_channels` gate reconcile (the sole resolver of
@@ -219,12 +266,17 @@ def _publish_one(cfg: Config, post_id: str, backend: str, *, accounts: "Accounts
         # (`accounts is None` only for the direct-internal test callers that exercise the network path; the
         # two production producers — publish_due, publish_post — always pass it.)
         if accounts is not None and accounts.channel_provider_if_ready(post.account, post.platform) is None:
-            get_logger(cfg)("publish", post_id, "skip_not_live_ready", account=post.account, platform=post.platform.value)
-            led.set_post_state(post_id, PostState.queued, error_reason=(
-                f"publish skipped: {backend} channel not live-ready (provider credentials missing)"))
+            get_logger(cfg)(
+                "publish", post_id, "skip_not_live_ready", account=post.account, platform=post.platform.value
+            )
+            led.set_post_state(
+                post_id,
+                PostState.queued,
+                error_reason=(f"publish skipped: {backend} channel not live-ready (provider credentials missing)"),
+            )
             if _tally is not None:
                 _tally["not_live_ready"] = _tally.get("not_live_ready", 0) + 1
-            return None                                # leave it `queued` — reconcile is not available for this channel
+            return None  # leave it `queued` — reconcile is not available for this channel
         # RC-1 (S03): refuse the claim HERE for a post that ALREADY carries a real submission_id — it has
         # been POSTed, and re-POSTing the SAME post id is the double-POST we forbid (MOL-115). Declining
         # INSIDE the claim is a clean no-op: the post stays `queued` and visible. The bug this fixes was
@@ -234,12 +286,16 @@ def _publish_one(cfg: Config, post_id: str, backend: str, *, accounts: "Accounts
         # skipped count, WITHOUT a republish action.)
         if is_real_submission_id(post.submission_id):
             get_logger(cfg)("publish", post_id, "skip_resubmit_existing_id", sub=post.submission_id)
-            led.set_post_state(post_id, PostState.queued, error_reason=(
-                f"publish skipped: already submitted as {post.submission_id} — never re-sent; "
-                "reconcile resolves it"))
+            led.set_post_state(
+                post_id,
+                PostState.queued,
+                error_reason=(
+                    f"publish skipped: already submitted as {post.submission_id} — never re-sent; reconcile resolves it"
+                ),
+            )
             if _tally is not None:
                 _tally["skip_resubmit_existing_id"] = _tally.get("skip_resubmit_existing_id", 0) + 1
-            return None                                # leave it `queued` — never claimed, never stranded
+            return None  # leave it `queued` — never claimed, never stranded
         # U3: the send is decided HERE, with fresh reads, and carried on the post — the network phase sends
         # exactly `sent_content`, so the wire cannot drift from the decision. A post `send_hold` holds (its clip
         # lacks the hook it was meant to burn, or fewer than three tags name the clip and are active on its
@@ -247,16 +303,18 @@ def _publish_one(cfg: Config, post_id: str, backend: str, *, accounts: "Accounts
         # accounts is None only for the direct test callers (same carve-out as above).
         if accounts is not None:
             from fanops.caption_compose import send_decision
+
             decision = send_decision(cfg, led, post, now=due_cutoff)
             if decision.reason is not None:
                 kind = _hold_kind(decision.reason)
-                get_logger(cfg)("publish", post_id, kind, account=post.account,
-                                platform=post.platform.value, reason=decision.reason)
+                get_logger(cfg)(
+                    "publish", post_id, kind, account=post.account, platform=post.platform.value, reason=decision.reason
+                )
                 if post.error_reason != decision.reason:
                     led.set_post_state(post_id, PostState.queued, error_reason=decision.reason)
                 if _tally is not None:
                     _tally[kind] = _tally.get(kind, 0) + 1
-                return None                            # held, not claimed — re-decided next tick
+                return None  # held, not claimed — re-decided next tick
             post.sent_content = decision.text
         # MOL-709: anchor the outbound ATTEMPT to a durable day, in the SAME txn as the claim, so a daily
         # volume ceiling can count in-flight posts (state alone carries no day). Re-stamped every claim —
@@ -270,10 +328,10 @@ def _publish_one(cfg: Config, post_id: str, backend: str, *, accounts: "Accounts
     led = Ledger.load(cfg)
     post = led.posts.get(post_id)
     if post is None or post.state is not PostState.submitting:
-        return None                                    # vanished/changed under us — leave it be
-    if account_id and account_id != post.account_id:   # #1: a Go-Live integration REMAP since crosspost
+        return None  # vanished/changed under us — leave it be
+    if account_id and account_id != post.account_id:  # #1: a Go-Live integration REMAP since crosspost
         get_logger(cfg)("publish", post_id, "account_id_refreshed", was=post.account_id, new=account_id)
-        post.account_id = account_id                    # send the CURRENT integration id, not the frozen one
+        post.account_id = account_id  # send the CURRENT integration id, not the frozen one
     if _missing_integration_id(backend, None, post):
         # CULM-1: defensive post-claim — id cleared under us or publish_post skipped the pre-claim tally.
         _unclaim_no_integration(cfg, post_id, post, unclaim=True)
@@ -291,7 +349,7 @@ def _publish_one(cfg: Config, post_id: str, backend: str, *, accounts: "Accounts
         if _tally is not None:
             _tally["skip_resubmit_existing_id"] = _tally.get("skip_resubmit_existing_id", 0) + 1
         return None
-    poster = get_poster(cfg, backend)              # per-account backend (slice 2), default = global
+    poster = get_poster(cfg, backend)  # per-account backend (slice 2), default = global
     delay = 0.5
     for attempt in range(_PUBLISH_TRANSIENT_MAX):
         try:
@@ -305,7 +363,9 @@ def _publish_one(cfg: Config, post_id: str, backend: str, *, accounts: "Accounts
                 permalink = safe_public_url(post.public_url)
                 if permalink:
                     post.public_url = permalink
-                    post.published_at = iso_z(datetime.now(timezone.utc))   # TRUE publish time (Posted-archive day-anchor)
+                    post.published_at = iso_z(
+                        datetime.now(timezone.utc)
+                    )  # TRUE publish time (Posted-archive day-anchor)
                     # Leg 3 (timing): bucket the true publish time into operator-local (hour, weekday) so
                     # timing_bias can rank reach-by-hour without every reader re-doing tz math. Single tz
                     # home (timeutil.publish_buckets); fail-safe (None,None) leaves the dim unranked.
@@ -315,68 +375,84 @@ def _publish_one(cfg: Config, post_id: str, backend: str, *, accounts: "Accounts
                 else:
                     if post.public_url:
                         post.public_url = None
-                    led.set_post_state(post_id, PostState.needs_reconcile, error_reason=(
-                        "submitted_awaiting_permalink: backend accepted without a public URL — "
-                        "reconcile will back-fill on next pass (R1/D2 gate)"))
+                    led.set_post_state(
+                        post_id,
+                        PostState.needs_reconcile,
+                        error_reason=(
+                            "submitted_awaiting_permalink: backend accepted without a public URL — "
+                            "reconcile will back-fill on next pass (R1/D2 gate)"
+                        ),
+                    )
                     post = led.posts[post_id]
-                    get_logger(cfg)("publish", post_id, "publish_missing_url",
-                                    backend=backend, submission_id=post.submission_id)
-            break                                        # poster decided (submitted/needs_reconcile/failed) or promoted
+                    get_logger(cfg)(
+                        "publish", post_id, "publish_missing_url", backend=backend, submission_id=post.submission_id
+                    )
+            break  # poster decided (submitted/needs_reconcile/failed) or promoted
         except Exception as exc:
             if _is_fatal_auth_error(exc):
-                raise                                  # bad key/401: halt, don't burn the queue (H8)
+                raise  # bad key/401: halt, don't burn the queue (H8)
             if _is_transient_publish_error(exc) and attempt < _PUBLISH_TRANSIENT_MAX - 1:
-                _sleep(delay + random.uniform(0, delay * 0.5)); delay = min(delay * 2, 8.0)
+                _sleep(delay + random.uniform(0, delay * 0.5))
+                delay = min(delay * 2, 8.0)
                 continue
-            if post.state is not PostState.needs_reconcile:   # C1/#17: don't downgrade an ambiguous-live park
+            if post.state is not PostState.needs_reconcile:  # C1/#17: don't downgrade an ambiguous-live park
                 if _is_transient_publish_error(exc):
                     red = redact(str(exc), cfg.zernio_api_key)
                     if is_real_submission_id(post.submission_id):
-                        led.set_post_state(post_id, PostState.needs_reconcile,
-                                           error_reason="publish transient error (retries exhausted): " + red)
+                        led.set_post_state(
+                            post_id,
+                            PostState.needs_reconcile,
+                            error_reason="publish transient error (retries exhausted): " + red,
+                        )
                         post = led.posts[post_id]
                     else:
-                        led.set_post_state(post_id, PostState.queued, error_kind=None,
-                                           error_reason="publish deferred: " + red)
+                        led.set_post_state(
+                            post_id, PostState.queued, error_kind=None, error_reason="publish deferred: " + red
+                        )
                         post = led.posts[post_id]
                         if _tally is not None and isinstance(exc, (requests.ConnectionError, requests.Timeout)):
                             _tally["vendor_unreachable"] = 1
                 else:
                     kind = ErrorKind.bad_payload if isinstance(exc, ValueError) else ErrorKind.unknown
-                    led.set_post_state(post_id, PostState.failed, error_kind=kind, error_reason=(
-                        "publish failed: " + redact(str(exc), cfg.zernio_api_key)))  # scrub any leaked key
+                    led.set_post_state(
+                        post_id,
+                        PostState.failed,
+                        error_kind=kind,
+                        error_reason=("publish failed: " + redact(str(exc), cfg.zernio_api_key)),
+                    )  # scrub any leaked key
                     post = led.posts[post_id]
             break
     net = {f: getattr(post, f) for f in _NET_POST_FIELDS}
     clip = led.clips.get(post.parent_id)
-    clip_media = clip.media_url if clip is not None else None   # carry the F44 upload cache forward
+    clip_media = clip.media_url if clip is not None else None  # carry the F44 upload cache forward
     render = led.get_render(post.render_id) if post.render_id else None
-    render_media = render.media_url if render is not None else None   # CULM-2: persist the once-per-render upload
-    render_path = render.path if render is not None else None         # shrink may update render.path pre-upload
+    render_media = render.media_url if render is not None else None  # CULM-2: persist the once-per-render upload
+    render_path = render.path if render is not None else None  # shrink may update render.path pre-upload
     final_state = net["state"]
     # ---- FINALIZE ----
     with Ledger.transaction(cfg) as led:
         p = led.posts.get(post_id)
         if p is None:
-            return final_state.value if final_state else None   # gone (shouldn't happen) — nothing to merge
+            return final_state.value if final_state else None  # gone (shouldn't happen) — nothing to merge
         # Only while this attempt still owns the row: a writer that moved it out of `submitting` mid-network
         # (a mark_published / apply_published_resolve / reconcile _promote_bound_publish promotion and its
         # public_url, or a heal_stranded_submitting park) must not be overwritten by the stale network snapshot.
         if p.state is PostState.submitting:
             # MOL-819: Post.state is Field(frozen=True) — merge via model_copy, never setattr(state).
-            upd = {f: v for f, v in net.items()
-                   if not (f == "account_id" and v == getattr(p, f))}  # XC-5: don't rewrite an unchanged id
+            upd = {
+                f: v for f, v in net.items() if not (f == "account_id" and v == getattr(p, f))
+            }  # XC-5: don't rewrite an unchanged id
             if upd:
                 led.posts[post_id] = p.model_copy(update=upd)
                 p = led.posts[post_id]
         c = led.clips.get(p.parent_id)
         if c is not None and clip_media and _media_cache_hit(clip_media, backend):
             if not c.media_url or not _media_cache_hit(c.media_url, backend):
-                c.media_url = clip_media                   # persist/replace once-per-clip upload (FIX F44)
+                c.media_url = clip_media  # persist/replace once-per-clip upload (FIX F44)
         r = led.get_render(p.render_id) if p.render_id else None
         if r is not None and render_media and _media_cache_hit(render_media, backend):
             if not r.media_url or not _media_cache_hit(r.media_url, backend):
-                r.media_url = render_media                 # CULM-2: persist/replace once-per-render upload
+                r.media_url = render_media  # CULM-2: persist/replace once-per-render upload
         if p.render_id and render_path:
             r2 = led.get_render(p.render_id)
             if r2 is not None and r2.path != render_path:
@@ -396,14 +472,20 @@ def _due_or_fail(cfg: Config, post: Post, cutoff: datetime) -> bool:
         # CULM-4: a queued post with NO scheduled_time is NOT due — it parks (breadcrumb, stays queued), so a
         # timeless queued post can no longer auto-publish (no-auto-publish defense-in-depth; clear_time
         # un-approves first, but enforce it in code not by convention). publish_post (manual) is unaffected.
-        get_logger(cfg)("publish", post.id, "timeless_queued_parked", account=post.account, platform=post.platform.value)
+        get_logger(cfg)(
+            "publish", post.id, "timeless_queued_parked", account=post.account, platform=post.platform.value
+        )
         return False
     if schedule_utc(post.scheduled_time) is None:
         with Ledger.transaction(cfg) as led:
             p = led.posts.get(post.id)
             if p is not None and p.state is PostState.queued:
-                led.set_post_state(post.id, PostState.failed, error_kind=ErrorKind.unknown,
-                                   error_reason=f"bad schedule time {post.scheduled_time!r}: unparseable")
+                led.set_post_state(
+                    post.id,
+                    PostState.failed,
+                    error_kind=ErrorKind.unknown,
+                    error_reason=f"bad schedule time {post.scheduled_time!r}: unparseable",
+                )
         return False
     return is_scheduled_due(post, cutoff)
 
@@ -411,6 +493,7 @@ def _due_or_fail(cfg: Config, post: Post, cutoff: datetime) -> bool:
 def _catch_up_grace_s(cfg: Config) -> int:
     """Doctor backlog window (`backlog_grace_s`): two daemon ticks. Lazy import keeps the layer edge deferred."""
     from fanops.doctor import backlog_grace_s, daemon_tick_s
+
     return backlog_grace_s(daemon_tick_s(cfg))
 
 
@@ -432,6 +515,7 @@ def _reslot_past_grace(cfg: Config, posts: list[Post], *, now: datetime) -> None
     the gap and the daily cap from each claim the account made, this tick's included.
     """
     from fanops.studio.views_common import suggest_times_for_batch
+
     if not posts:
         return
     logged: list[tuple[str, str, str]] = []
@@ -454,8 +538,7 @@ def _hold_kind(reason: str) -> str:
     return reason.split(":", 1)[0]
 
 
-def _hold_due_sends(cfg: Config, led: Ledger, accounts: Accounts, due: list[Post], *,
-                    now: datetime) -> dict[str, str]:
+def _hold_due_sends(cfg: Config, led: Ledger, accounts: Accounts, due: list[Post], *, now: datetime) -> dict[str, str]:
     """The due sends the claim would hold, {post id: reason} (`send_hold`: the clip lacks the hook it was
     meant to burn, or fewer than three tags name the clip and are active on its platform). Judged before the
     re-slot, so a held post keeps its slot and is not respread. The reason lands as error_reason (state stays
@@ -464,11 +547,15 @@ def _hold_due_sends(cfg: Config, led: Ledger, accounts: Accounts, due: list[Post
     guard and keeps that reason."""
     from fanops.caption_compose import send_hold
     from fanops.tag_line import load_reads
-    sends = [p for p in due
-             if (backend := _post_provider(cfg, accounts, p)) not in (None, "dryrun")
-             and not _missing_integration_id(backend, _resolve_publish_account_id(accounts, p), p)
-             and accounts.channel_provider_if_ready(p.account, p.platform) is not None
-             and not is_real_submission_id(p.submission_id)]
+
+    sends = [
+        p
+        for p in due
+        if (backend := _post_provider(cfg, accounts, p)) not in (None, "dryrun")
+        and not _missing_integration_id(backend, _resolve_publish_account_id(accounts, p), p)
+        and accounts.channel_provider_if_ready(p.account, p.platform) is not None
+        and not is_real_submission_id(p.submission_id)
+    ]
     if not sends:
         return {}
     reads = load_reads(cfg)
@@ -486,12 +573,15 @@ def _hold_due_sends(cfg: Config, led: Ledger, accounts: Accounts, due: list[Post
                     cur.set_post_state(p.id, PostState.queued, error_reason=held[p.id])
         log = get_logger(cfg)
         for p in changed:
-            log("publish", p.id, _hold_kind(held[p.id]), account=p.account, platform=p.platform.value,
-                reason=held[p.id])
+            log(
+                "publish", p.id, _hold_kind(held[p.id]), account=p.account, platform=p.platform.value, reason=held[p.id]
+            )
     return held
 
 
-def publish_due(cfg: Config, *, now: str | None = None, account: str | None = None, batch_id: str | None = None) -> dict:
+def publish_due(
+    cfg: Config, *, now: str | None = None, account: str | None = None, batch_id: str | None = None
+) -> dict:
     """Publish every DUE queued post, each via _publish_one (network OUTSIDE the ledger lock). Only
     'queued' is considered: a 'submitting' post stranded by a crash is NOT re-driven here (reconcile's
     job — auto-resubmitting could double-post a live post, FIX F11). A FATAL AuthError propagates
@@ -501,13 +591,14 @@ def publish_due(cfg: Config, *, now: str | None = None, account: str | None = No
     `publish paused` line and {"paused": True}. Every caller inherits the hold: `advance` from the CLI
     and Studio Run, and the Studio's Publish all due."""
     from fanops.pipeline_run import paused, _paused_path
+
     if paused(cfg):
         get_logger(cfg)("publish", "-", "paused", marker=str(_paused_path(cfg)))
         return {"paused": True}
     cutoff = _now(now)
-    accounts = Accounts.load(cfg)                      # one load; per-post provider resolved off it (M3)
-    _requeue_failed_posts(cfg)                         # MOL-125: bounded daemon retry for transient (+ legacy 429) failed
-    led = Ledger.load(cfg)                             # lock-free snapshot of the due queue
+    accounts = Accounts.load(cfg)  # one load; per-post provider resolved off it (M3)
+    _requeue_failed_posts(cfg)  # MOL-125: bounded daemon retry for transient (+ legacy 429) failed
+    led = Ledger.load(cfg)  # lock-free snapshot of the due queue
     due = [post for post in led.posts_in_state(PostState.queued) if _due_or_fail(cfg, post, cutoff)]
     if account:
         due = [p for p in due if p.account == account]
@@ -538,8 +629,7 @@ def publish_due(cfg: Config, *, now: str | None = None, account: str | None = No
         prev = by_acct.get(p.account)
         by_acct[p.account] = (row, (prev[1] if prev else 0) + 1)
     for handle, (row, n) in by_acct.items():
-        get_logger(cfg)("publish", handle, "skip_account_not_active",
-                        account=handle, status=row.status.value, n=n)
+        get_logger(cfg)("publish", handle, "skip_account_not_active", account=handle, status=row.status.value, n=n)
     due = [p for p in due if p.id not in parked_not_active]
     # U3: a post ships only when `send_hold` lets it: its clip carries the hook it was meant to burn, and
     # exactly three tags name its clip and are active on its platform. Held here, BEFORE the re-slot: a held
@@ -552,8 +642,11 @@ def publish_due(cfg: Config, *, now: str | None = None, account: str | None = No
     # no-provider rows are not sends. Retired lineage and non-active handles were already removed.
     # The re-slot runs after this tick's sends, so the cadence owner sees their claims.
     grace_s = _catch_up_grace_s(cfg)
-    stale = [p for p in due if _past_publish_grace(p, cutoff, grace_s)
-             and _post_provider(cfg, accounts, p) not in (None, "dryrun")]
+    stale = [
+        p
+        for p in due
+        if _past_publish_grace(p, cutoff, grace_s) and _post_provider(cfg, accounts, p) not in (None, "dryrun")
+    ]
     if stale:
         stale_ids = {p.id for p in stale}
         due = [p for p in due if p.id not in stale_ids]
@@ -562,50 +655,62 @@ def publish_due(cfg: Config, *, now: str | None = None, account: str | None = No
     skipped_not_active = len(parked_not_active)
     from fanops.caption_compose import HOOK_UNBURNED
     from fanops.tag_line import TAGS_INCOMPLETE
-    holds = {HOOK_UNBURNED: 0, TAGS_INCOMPLETE: 0}                     # one count per hold kind
+
+    holds = {HOOK_UNBURNED: 0, TAGS_INCOMPLETE: 0}  # one count per hold kind
     for reason in held.values():
         holds[_hold_kind(reason)] += 1
-    tripped: set[str] = set()                          # providers found unreachable this pass
-    unprovided: dict[tuple[str, str], int] = {}        # (account, platform) -> due posts with no provider
+    tripped: set[str] = set()  # providers found unreachable this pass
+    unprovided: dict[tuple[str, str], int] = {}  # (account, platform) -> due posts with no provider
     for post in due:
         provider = _post_provider(cfg, accounts, post)
-        if provider is None:                           # live but the channel has no provider -> skip, leave queued
+        if provider is None:  # live but the channel has no provider -> skip, leave queued
             no_provider += 1
             channel = (post.account, post.platform.value)
             unprovided[channel] = unprovided.get(channel, 0) + 1
             _note_queued_skip(cfg, post, "publish skipped: live, but this channel has no provider")
             continue
-        if provider == "dryrun":                       # dryrun-boundary (Finding #1): NOT live -> no real backend to
-            not_distributed += 1                       # distribute to — preview sidecar only, post stays `queued`
+        if provider == "dryrun":  # dryrun-boundary (Finding #1): NOT live -> no real backend to
+            not_distributed += 1  # distribute to — preview sidecar only, post stays `queued`
             _handle_dryrun_boundary(cfg, post)
             _note_queued_skip(cfg, post, "publish skipped: dryrun (not live) — preview written, nothing sent")
             continue
-        acct_id = _resolve_publish_account_id(accounts, post, cfg=cfg)   # #10: cfg breadcrumbs a frozen-id fallback
+        acct_id = _resolve_publish_account_id(accounts, post, cfg=cfg)  # #10: cfg breadcrumbs a frozen-id fallback
         if provider in tripped:
-            log("publish", post.id, "skip_unreachable_circuit",
-                account=post.account, platform=post.platform.value)
-            _note_queued_skip(cfg, post, f"publish skipped: {provider} unreachable earlier this pass — retried next pass")
+            log("publish", post.id, "skip_unreachable_circuit", account=post.account, platform=post.platform.value)
+            _note_queued_skip(
+                cfg, post, f"publish skipped: {provider} unreachable earlier this pass — retried next pass"
+            )
             continue
         tally: dict = {}
-        if _publish_one(cfg, post.id, provider, accounts=accounts, account_id=acct_id,
-                        _tally=tally, due_cutoff=cutoff) == PostState.published.value:
+        if (
+            _publish_one(cfg, post.id, provider, accounts=accounts, account_id=acct_id, _tally=tally, due_cutoff=cutoff)
+            == PostState.published.value
+        ):
             published += 1
         if tally.get("vendor_unreachable"):
             tripped.add(provider)
         no_integration_id += tally.get("no_integration_id", 0)
-        skipped_existing_id += tally.get("skip_resubmit_existing_id", 0)   # RC-1/S03: refused-at-claim, left queued
-        not_live_ready += tally.get("not_live_ready", 0)                   # RC-3b/S07: cred-less channel, left queued
-        skipped_not_active += tally.get("skipped_not_active", 0)           # F6-I: non-active row, left queued
+        skipped_existing_id += tally.get("skip_resubmit_existing_id", 0)  # RC-1/S03: refused-at-claim, left queued
+        not_live_ready += tally.get("not_live_ready", 0)  # RC-3b/S07: cred-less channel, left queued
+        skipped_not_active += tally.get("skipped_not_active", 0)  # F6-I: non-active row, left queued
         for kind in holds:
-            holds[kind] += tally.get(kind, 0)                              # U3: held at the claim
-    for (handle, plat), n in unprovided.items():       # one line per channel per pass, as skip_account_not_active
+            holds[kind] += tally.get(kind, 0)  # U3: held at the claim
+    for (handle, plat), n in unprovided.items():  # one line per channel per pass, as skip_account_not_active
         log("publish", handle, "no_provider", account=handle, platform=plat, n=n)
     _reslot_past_grace(cfg, stale, now=cutoff)
-    return {"due": len(due), "published": published, "no_provider": no_provider,
-            "no_integration_id": no_integration_id, "not_distributed": not_distributed,
-            "skipped_existing_id": skipped_existing_id, "not_live_ready": not_live_ready,
-            "skipped_retired_lineage": len(stranded), "skipped_not_active": skipped_not_active,
-            "respread": len(stale), **holds}
+    return {
+        "due": len(due),
+        "published": published,
+        "no_provider": no_provider,
+        "no_integration_id": no_integration_id,
+        "not_distributed": not_distributed,
+        "skipped_existing_id": skipped_existing_id,
+        "not_live_ready": not_live_ready,
+        "skipped_retired_lineage": len(stranded),
+        "skipped_not_active": skipped_not_active,
+        "respread": len(stale),
+        **holds,
+    }
 
 
 def publish_post(cfg: Config, post_id: str) -> str | None:
@@ -616,19 +721,25 @@ def publish_post(cfg: Config, post_id: str) -> str | None:
     None when nothing was claimable. While the operator pause is on nothing is claimable: it logs
     `publish paused` with the marker path and returns None before any claim, upload or network call."""
     from fanops.pipeline_run import paused, _paused_path
+
     if paused(cfg):
         get_logger(cfg)("publish", post_id, "paused", marker=str(_paused_path(cfg)))
         return None
-    post = Ledger.load(cfg).posts.get(post_id)         # resolve the per-channel provider for this one post
+    post = Ledger.load(cfg).posts.get(post_id)  # resolve the per-channel provider for this one post
     if post is None:
-        return None                                    # no such post -> nothing to claim
-    accounts = Accounts.load(cfg)                      # resolve the per-channel provider + current integration id
+        return None  # no such post -> nothing to claim
+    accounts = Accounts.load(cfg)  # resolve the per-channel provider + current integration id
     provider = _post_provider(cfg, accounts, post)
-    if provider is None:                               # live but the channel has no provider -> can't publish
+    if provider is None:  # live but the channel has no provider -> can't publish
         get_logger(cfg)("publish", post_id, "no_provider", account=post.account, platform=post.platform.value)
         return None
-    if provider == "dryrun":                           # dryrun-boundary (M2): NOT live -> preview only, stay `queued`
+    if provider == "dryrun":  # dryrun-boundary (M2): NOT live -> preview only, stay `queued`
         _handle_dryrun_boundary(cfg, post, post_id=post_id)
         return PostState.queued.value
-    return _publish_one(cfg, post_id, provider, accounts=accounts,   # RC-3b/S07: share the readiness gate
-                        account_id=_resolve_publish_account_id(accounts, post, cfg=cfg))   # #10: cfg breadcrumbs a frozen-id fallback
+    return _publish_one(
+        cfg,
+        post_id,
+        provider,
+        accounts=accounts,  # RC-3b/S07: share the readiness gate
+        account_id=_resolve_publish_account_id(accounts, post, cfg=cfg),
+    )  # #10: cfg breadcrumbs a frozen-id fallback

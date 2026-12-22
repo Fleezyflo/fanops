@@ -1,5 +1,6 @@
 # src/fanops/source_tags_sidecar.py
 """Sidecar I/O for source tag locks and Graph tag cache."""
+
 from __future__ import annotations
 import json
 from datetime import datetime, timedelta, timezone
@@ -14,9 +15,16 @@ GRAPH_TAG_CACHE_NAME = "graph_hashtag_cache.json"
 _LOCK_N = 12
 _SEARCH_QUOTA = 30
 _SEARCH_WINDOW_DAYS = 7
-RETRY_AFTER = timedelta(hours=12)    # a source whose naming or judging call failed waits this long (`retry_due`)
-_METER_KEYS = ("play_count", "like_count", "media_count", "current_top_reel_play_max_7d",
-               "top_reel_sample_n", "current_top_reel_like_max_7d", "graph_metric")
+RETRY_AFTER = timedelta(hours=12)  # a source whose naming or judging call failed waits this long (`retry_due`)
+_METER_KEYS = (
+    "play_count",
+    "like_count",
+    "media_count",
+    "current_top_reel_play_max_7d",
+    "top_reel_sample_n",
+    "current_top_reel_like_max_7d",
+    "graph_metric",
+)
 
 
 def source_tag_locks_path(cfg):
@@ -46,8 +54,7 @@ def load_source_tag_locks(cfg) -> dict:
     except (OSError, json.JSONDecodeError, ValueError, TypeError) as exc:
         raise ControlFileError(f"{p.name} invalid: {reason(exc)}") from exc
     if not isinstance(raw, dict):
-        raise ControlFileError(
-            f"{p.name} invalid: top-level must be an object, got {type(raw).__name__}")
+        raise ControlFileError(f"{p.name} invalid: top-level must be an object, got {type(raw).__name__}")
     return raw
 
 
@@ -260,8 +267,7 @@ def _restore_meters(measurements: dict, snap) -> None:
         measurements[n] = merged
 
 
-def _write_in_progress(cfg, table, sid, *, pile, verified, measurements, remaining,
-                       catalog, catalog_at) -> None:
+def _write_in_progress(cfg, table, sid, *, pile, verified, measurements, remaining, catalog, catalog_at) -> None:
     prior = table.get(sid) if isinstance(table.get(sid), dict) else {}
     lock = prior.get("lock")
     row = {

@@ -19,7 +19,7 @@ from fanops.tag_activity import Activity, recent_activity
 from hashtag_scrape_fakes import _FakeClient
 
 T0 = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)
-TOKEN = "-".join(("fake", "graph", "sentinel", "0123456789"))   # stands in for META_GRAPH_TOKEN; not a credential
+TOKEN = "-".join(("fake", "graph", "sentinel", "0123456789"))  # stands in for META_GRAPH_TOKEN; not a credential
 FIELDS = "caption,like_count,comments_count,media_product_type,timestamp"
 EXPIRED = "META_GRAPH_TOKEN expired — paste a new long-lived token into ~/FanOps/.env"
 
@@ -51,6 +51,7 @@ def _graph(monkeypatch, *, top=None, search=None):
             return _Resp(*search(params["q"]))
         hid = path.split("/")[0]
         return _Resp(200, {"data": (top or {}).get(hid, [])})
+
     monkeypatch.setattr(mg, "_default_get", get)
     return calls
 
@@ -63,8 +64,9 @@ def _creds(monkeypatch):
 def _sidecar(cfg, names):
     p = cfg.control / "source_tag_locks.json"
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps({"src_1": {"pile": list(names), "lock": list(names),
-                                       "researched_at": "2026-12-01T00:00:00Z"}}))
+    p.write_text(
+        json.dumps({"src_1": {"pile": list(names), "lock": list(names), "researched_at": "2026-12-01T00:00:00Z"}})
+    )
 
 
 def _logs(cfg, outcome):
@@ -83,19 +85,34 @@ def test_graph_remesure_writes_the_most_liked_recent_reel(tmp_path, monkeypatch)
     _sidecar(cfg, ["#alpha", "#beta"])
     old = (T0 - timedelta(days=10)).isoformat()
     cfg.hashtags_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.hashtags_path.write_text(json.dumps({"#alpha": {
-        "graph_id": "h_alpha", "measured_at": old, "play_count": 40.0, "media_count": 12345.0,
-        "current_top_reel_play_max_7d": 900.0, "current_top_reel_play_max_7d_at": old}}))
-    calls = _graph(monkeypatch, search=lambda q: (200, {"data": [{"id": f"h_{q}"}]}), top={
-        "h_alpha": [
-            {"media_product_type": "REELS", "like_count": 300, "timestamp": _ts(T0 - timedelta(days=1))},
-            {"media_product_type": "REELS", "timestamp": _ts(T0 - timedelta(hours=2))},      # likes hidden
-            {"media_product_type": "REELS", "like_count": 9000, "timestamp": _ts(T0 - timedelta(days=10))},
-            {"media_product_type": "FEED", "like_count": 5000, "timestamp": _ts(T0 - timedelta(hours=1))},
-            {"media_product_type": "REELS", "like_count": 120, "timestamp": _ts(T0 - timedelta(days=6))},
-        ],
-        "h_beta": [{"media_product_type": "REELS", "timestamp": _ts(T0)}],                  # nothing shows likes
-    })
+    cfg.hashtags_path.write_text(
+        json.dumps(
+            {
+                "#alpha": {
+                    "graph_id": "h_alpha",
+                    "measured_at": old,
+                    "play_count": 40.0,
+                    "media_count": 12345.0,
+                    "current_top_reel_play_max_7d": 900.0,
+                    "current_top_reel_play_max_7d_at": old,
+                }
+            }
+        )
+    )
+    calls = _graph(
+        monkeypatch,
+        search=lambda q: (200, {"data": [{"id": f"h_{q}"}]}),
+        top={
+            "h_alpha": [
+                {"media_product_type": "REELS", "like_count": 300, "timestamp": _ts(T0 - timedelta(days=1))},
+                {"media_product_type": "REELS", "timestamp": _ts(T0 - timedelta(hours=2))},  # likes hidden
+                {"media_product_type": "REELS", "like_count": 9000, "timestamp": _ts(T0 - timedelta(days=10))},
+                {"media_product_type": "FEED", "like_count": 5000, "timestamp": _ts(T0 - timedelta(hours=1))},
+                {"media_product_type": "REELS", "like_count": 120, "timestamp": _ts(T0 - timedelta(days=6))},
+            ],
+            "h_beta": [{"media_product_type": "REELS", "timestamp": _ts(T0)}],  # nothing shows likes
+        },
+    )
     out = refresh_store_if_due(cfg, now=T0)
     assert out["refreshed"] is True and out["measured"] == 1
     assert [p for p, _ in calls] == ["ig_hashtag_search", "h_beta/top_media", "h_alpha/top_media"]
@@ -104,13 +121,14 @@ def test_graph_remesure_writes_the_most_liked_recent_reel(tmp_path, monkeypatch)
     rec = m["#alpha"]
     assert rec["current_top_reel_like_max_7d"] == 300.0
     assert rec["current_top_reel_like_max_7d_at"] == T0.isoformat()
-    assert rec["like_count"] == 2650.0                                    # median of 120, 300, 5000, 9000
+    assert rec["like_count"] == 2650.0  # median of 120, 300, 5000, 9000
     assert (rec["play_count"], rec["current_top_reel_play_max_7d"], rec["media_count"]) == (40.0, 900.0, 12345.0)
     assert rec["current_top_reel_play_max_7d_at"] == old
     assert rec["measured_at"] == T0.isoformat()
-    assert "#beta" not in m                                               # unmeasured, never a zero
-    assert recent_activity("instagram", "#alpha", store={}, measurements=m, now=T0) == \
-        Activity(300.0, None, T0.isoformat())
+    assert "#beta" not in m  # unmeasured, never a zero
+    assert recent_activity("instagram", "#alpha", store={}, measurements=m, now=T0) == Activity(
+        300.0, None, T0.isoformat()
+    )
 
 
 def test_graph_remesure_with_no_recent_reel_reads_no_recent_reel(tmp_path, monkeypatch):
@@ -118,14 +136,22 @@ def test_graph_remesure_with_no_recent_reel_reads_no_recent_reel(tmp_path, monke
     _creds(monkeypatch)
     cfg = Config(root=tmp_path)
     _sidecar(cfg, ["#alpha"])
-    _graph(monkeypatch, search=lambda q: (200, {"data": [{"id": "h_alpha"}]}), top={"h_alpha": [
-        {"media_product_type": "FEED", "like_count": 80, "timestamp": _ts(T0)},
-        {"media_product_type": "REELS", "like_count": 70, "timestamp": _ts(T0 - timedelta(days=8))}]})
+    _graph(
+        monkeypatch,
+        search=lambda q: (200, {"data": [{"id": "h_alpha"}]}),
+        top={
+            "h_alpha": [
+                {"media_product_type": "FEED", "like_count": 80, "timestamp": _ts(T0)},
+                {"media_product_type": "REELS", "like_count": 70, "timestamp": _ts(T0 - timedelta(days=8))},
+            ]
+        },
+    )
     assert refresh_store_if_due(cfg, now=T0)["refreshed"] is True
     m = load_measurements(cfg)
     assert "current_top_reel_like_max_7d" not in m["#alpha"]
-    assert recent_activity("instagram", "#alpha", store={}, measurements=m, now=T0) == \
-        Activity(None, "no_recent_reel", T0.isoformat())
+    assert recent_activity("instagram", "#alpha", store={}, measurements=m, now=T0) == Activity(
+        None, "no_recent_reel", T0.isoformat()
+    )
 
 
 def test_graph_token_expired_logs_and_never_shows_the_token(tmp_path, monkeypatch):
@@ -136,8 +162,14 @@ def test_graph_token_expired_logs_and_never_shows_the_token(tmp_path, monkeypatc
     _creds(monkeypatch)
     cfg = Config(root=tmp_path)
     _sidecar(cfg, ["#alpha"])
-    refusal = {"error": {"code": 190, "error_subcode": 463, "type": "OAuthException",
-                         "message": f"Error validating access token {TOKEN}: Session has expired on 20-Aug-26."}}
+    refusal = {
+        "error": {
+            "code": 190,
+            "error_subcode": 463,
+            "type": "OAuthException",
+            "message": f"Error validating access token {TOKEN}: Session has expired on 20-Aug-26.",
+        }
+    }
     _graph(monkeypatch, search=lambda q: (400, refusal))
     out = refresh_store_if_due(cfg, now=T0)
     assert out["refreshed"] is False
@@ -147,9 +179,12 @@ def test_graph_token_expired_logs_and_never_shows_the_token(tmp_path, monkeypatc
     assert not (cfg.control / "graph_token_refused.json").exists()
     for text in (cfg.log_path.read_text(), *(p.read_text() for p in cfg.control.glob("*.json"))):
         assert TOKEN not in text
-    reset_safari_tick_slot()                                              # the operator pastes a new token
-    _graph(monkeypatch, search=lambda q: (200, {"data": [{"id": "h_alpha"}]}), top={"h_alpha": [
-        {"media_product_type": "REELS", "like_count": 40, "timestamp": _ts(T0)}]})
+    reset_safari_tick_slot()  # the operator pastes a new token
+    _graph(
+        monkeypatch,
+        search=lambda q: (200, {"data": [{"id": "h_alpha"}]}),
+        top={"h_alpha": [{"media_product_type": "REELS", "like_count": 40, "timestamp": _ts(T0)}]},
+    )
     assert refresh_store_if_due(cfg, now=T0 + timedelta(minutes=10))["refreshed"] is True
 
 
@@ -160,8 +195,14 @@ def test_the_doctor_asks_meta_about_the_current_token(tmp_path, monkeypatch):
     _creds(monkeypatch)
     cfg = Config(root=tmp_path)
     asked = []
-    refusal = {"error": {"code": 190, "error_subcode": 463, "type": "OAuthException",
-                         "message": f"Error validating access token {TOKEN}: Session has expired on 20-Aug-26."}}
+    refusal = {
+        "error": {
+            "code": 190,
+            "error_subcode": 463,
+            "type": "OAuthException",
+            "message": f"Error validating access token {TOKEN}: Session has expired on 20-Aug-26.",
+        }
+    }
 
     def refuse(url, params=None, timeout=None):
         asked.append((url.rsplit("/", 1)[-1], params.get("access_token") == TOKEN))
@@ -172,6 +213,7 @@ def test_the_doctor_asks_meta_about_the_current_token(tmp_path, monkeypatch):
 
     def unreachable(url, params=None, timeout=None):
         raise requests.exceptions.ConnectionError(f"Max retries exceeded with url: {url}?access_token={TOKEN}")
+
     row = doctor._instagram_graph_check(cfg, get=refuse)
     assert asked == [("me", True)]
     assert row["severity"] == "fail" and row["hint"].startswith(EXPIRED) and "Session has expired" in row["hint"]
@@ -190,6 +232,7 @@ def test_graph_transport_error_text_never_carries_the_token(tmp_path, monkeypatc
 
     def get(url, params=None, timeout=None):
         raise requests.exceptions.ConnectionError(f"Max retries exceeded with url: {url}?access_token={TOKEN}")
+
     try:
         mg.resolve_hashtag(cfg, "#alpha", get=get)
         raise AssertionError("expected GraphUnreachable")
@@ -205,8 +248,11 @@ def test_graph_quota_hands_the_remaining_names_to_the_safari_opener(tmp_path, mo
     cfg = Config(root=tmp_path)
     _sidecar(cfg, ["#alpha", "#beta"])
     quota = {"error": {"code": 18, "error_subcode": 2207034, "message": "quota"}}
-    _graph(monkeypatch, search=lambda q: (200, {"data": [{"id": "h_alpha"}]}) if q == "alpha" else (400, quota),
-           top={"h_alpha": [{"media_product_type": "REELS", "like_count": 50, "timestamp": _ts(T0)}]})
+    _graph(
+        monkeypatch,
+        search=lambda q: (200, {"data": [{"id": "h_alpha"}]}) if q == "alpha" else (400, quota),
+        top={"h_alpha": [{"media_product_type": "REELS", "like_count": 50, "timestamp": _ts(T0)}]},
+    )
     opened, clients = [], []
 
     def fake_open(_cfg, user=None, **_k):
@@ -215,6 +261,7 @@ def test_graph_quota_hands_the_remaining_names_to_the_safari_opener(tmp_path, mo
         c._fanops_scrape_user = user
         clients.append(c)
         return c
+
     monkeypatch.setattr(iws, "open_web_session", fake_open)
     out = refresh_store_if_due(cfg, now=T0)
     assert out["refreshed"] is True and out["measured"] == 2
@@ -227,13 +274,17 @@ def test_graph_quota_hands_the_remaining_names_to_the_safari_opener(tmp_path, mo
 def test_graph_runs_while_every_safari_seat_is_frozen(tmp_path, monkeypatch):
     """A Safari freeze (here endpoint_gone on the only account) is not a reason to skip Meta Graph."""
     from fanops.hashtag_scrape_policy import _persist_cooldown
+
     _creds(monkeypatch)
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u")
     cfg = Config(root=tmp_path)
     _sidecar(cfg, ["#alpha"])
     _persist_cooldown(cfg, T0, reason="endpoint_gone", user="u")
-    _graph(monkeypatch, search=lambda q: (200, {"data": [{"id": "h_alpha"}]}), top={"h_alpha": [
-        {"media_product_type": "REELS", "like_count": 40, "timestamp": _ts(T0)}]})
+    _graph(
+        monkeypatch,
+        search=lambda q: (200, {"data": [{"id": "h_alpha"}]}),
+        top={"h_alpha": [{"media_product_type": "REELS", "like_count": 40, "timestamp": _ts(T0)}]},
+    )
     assert refresh_store_if_due(cfg, now=T0)["refreshed"] is True
     assert load_measurements(cfg)["#alpha"]["current_top_reel_like_max_7d"] == 40.0
 
@@ -255,12 +306,22 @@ def test_graph_never_sends_a_keyword_records_name_as_a_node_id(tmp_path, monkeyp
     _sidecar(cfg, ["#alpha", "#beta"])
     old = (T0 - timedelta(days=10)).isoformat()
     cfg.hashtags_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.hashtags_path.write_text(json.dumps({
-        "#alpha": {"graph_id": "#alpha", "measured_at": old, "like_count": 5.0},
-        "#beta": {"graph_id": "h_beta", "measured_at": old, "like_count": 5.0}}))
-    calls = _graph(monkeypatch, search=lambda q: (200, {"data": [{"id": f"h_{q}"}]}), top={
-        "h_alpha": [{"media_product_type": "REELS", "like_count": 300, "timestamp": _ts(T0 - timedelta(days=1))}],
-        "h_beta": [{"media_product_type": "REELS", "like_count": 40, "timestamp": _ts(T0 - timedelta(days=1))}]})
+    cfg.hashtags_path.write_text(
+        json.dumps(
+            {
+                "#alpha": {"graph_id": "#alpha", "measured_at": old, "like_count": 5.0},
+                "#beta": {"graph_id": "h_beta", "measured_at": old, "like_count": 5.0},
+            }
+        )
+    )
+    calls = _graph(
+        monkeypatch,
+        search=lambda q: (200, {"data": [{"id": f"h_{q}"}]}),
+        top={
+            "h_alpha": [{"media_product_type": "REELS", "like_count": 300, "timestamp": _ts(T0 - timedelta(days=1))}],
+            "h_beta": [{"media_product_type": "REELS", "like_count": 40, "timestamp": _ts(T0 - timedelta(days=1))}],
+        },
+    )
     assert refresh_store_if_due(cfg, now=T0)["refreshed"] is True
     paths = [p for p, _ in calls]
     assert not any(p.startswith("#") for p in paths)
@@ -269,4 +330,3 @@ def test_graph_never_sends_a_keyword_records_name_as_a_node_id(tmp_path, monkeyp
     m = load_measurements(cfg)
     assert m["#alpha"]["graph_id"] == "h_alpha" and m["#alpha"]["current_top_reel_like_max_7d"] == 300.0
     assert m["#beta"]["current_top_reel_like_max_7d"] == 40.0
-

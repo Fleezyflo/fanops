@@ -2,6 +2,7 @@
 
 register_home_routes(app, cfg) registers them under their ORIGINAL endpoint names
 (url_for byte-identical); create_app calls it."""
+
 from __future__ import annotations
 
 from flask import render_template, request
@@ -16,11 +17,15 @@ def register_home_routes(app, cfg):
     @app.get("/")
     def index():
         # U3: three operator panels (accounts, sources gallery, week-ahead calendar) + slim health line.
-        return render_template("home.html", status=views_home.home_status(cfg),
-                               accounts_panel=views_home.home_accounts_panel(cfg),
-                               gallery=views_home.home_source_gallery(cfg, page=1),
-                               calendar=views_home.home_week_calendar(cfg),
-                               zero_post_clips=views_home.zero_post_clips(cfg), tab="home")
+        return render_template(
+            "home.html",
+            status=views_home.home_status(cfg),
+            accounts_panel=views_home.home_accounts_panel(cfg),
+            gallery=views_home.home_source_gallery(cfg, page=1),
+            calendar=views_home.home_week_calendar(cfg),
+            zero_post_clips=views_home.zero_post_clips(cfg),
+            tab="home",
+        )
 
     @app.get("/home/gallery")
     def home_gallery():
@@ -37,7 +42,9 @@ def register_home_routes(app, cfg):
 
     @app.post("/home/retry-rate-limit")
     def do_home_retry_rate_limit():
-        return render_template("_publish_outcome.html", result=actions_recover.retry_rate_limited_failures(cfg), cfg=cfg)
+        return render_template(
+            "_publish_outcome.html", result=actions_recover.retry_rate_limited_failures(cfg), cfg=cfg
+        )
 
     @app.post("/home/retry-oversize")
     def do_home_retry_oversize():

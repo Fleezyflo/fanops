@@ -20,17 +20,44 @@ def test_schema_version_is_12():
 
 def test_migration_v10_to_v11_drops_selections(tmp_path):
     cfg = Config(root=tmp_path)
-    raw = {"schema_version": 10,
-           "sources": {"src_1": {"id": "src_1", "source_path": "/s.mp4", "state": "catalogued"}},
-           "moments": {"m1": {"id": "m1", "parent_id": "src_1", "content_token": "m1", "start": 0, "end": 7,
-                                "reason": "r", "state": "decided", "affinities": ["a"]}},
-           "clips": {}, "posts": {"p1": {"id": "p1", "parent_id": "c1", "account": "a", "account_id": "1",
-                                         "platform": "instagram", "caption": "x", "state": "queued"}},
-           "tag_log": {}, "variant_streaks": {}, "stitch_plans": {}, "batches": {}, "renders": {},
-           "imported_media": {},
-           "selection_facts": {"sf1": {"id": "sf1", "moment_id": "m1", "account": "a", "method": "llm"}},
-           "account_selections": {"as1": {"id": "as1", "source_id": "src_1", "account": "a",
-                                          "moment_ids": ["m1"], "method": "llm"}}}
+    raw = {
+        "schema_version": 10,
+        "sources": {"src_1": {"id": "src_1", "source_path": "/s.mp4", "state": "catalogued"}},
+        "moments": {
+            "m1": {
+                "id": "m1",
+                "parent_id": "src_1",
+                "content_token": "m1",
+                "start": 0,
+                "end": 7,
+                "reason": "r",
+                "state": "decided",
+                "affinities": ["a"],
+            }
+        },
+        "clips": {},
+        "posts": {
+            "p1": {
+                "id": "p1",
+                "parent_id": "c1",
+                "account": "a",
+                "account_id": "1",
+                "platform": "instagram",
+                "caption": "x",
+                "state": "queued",
+            }
+        },
+        "tag_log": {},
+        "variant_streaks": {},
+        "stitch_plans": {},
+        "batches": {},
+        "renders": {},
+        "imported_media": {},
+        "selection_facts": {"sf1": {"id": "sf1", "moment_id": "m1", "account": "a", "method": "llm"}},
+        "account_selections": {
+            "as1": {"id": "as1", "source_id": "src_1", "account": "a", "moment_ids": ["m1"], "method": "llm"}
+        },
+    }
     _write(cfg, raw)
     led = Ledger.load(cfg)
     assert not hasattr(led, "selection_facts")
@@ -46,12 +73,30 @@ def test_migration_v10_to_v11_drops_selections(tmp_path):
 
 def test_v8_ledger_upgrades_through_v11(tmp_path):
     cfg = Config(root=tmp_path)
-    raw = {"schema_version": 8,
-           "sources": {"src_1": {"id": "src_1", "source_path": "/s.mp4", "state": "catalogued"}},
-           "moments": {"m1": {"id": "m1", "parent_id": "src_1", "content_token": "m1", "start": 0, "end": 7,
-                                "reason": "r", "state": "decided", "affinities": ["a"]}},
-           "clips": {}, "posts": {}, "tag_log": {}, "variant_streaks": {}, "stitch_plans": {}, "batches": {},
-           "renders": {}, "selection_facts": {}}
+    raw = {
+        "schema_version": 8,
+        "sources": {"src_1": {"id": "src_1", "source_path": "/s.mp4", "state": "catalogued"}},
+        "moments": {
+            "m1": {
+                "id": "m1",
+                "parent_id": "src_1",
+                "content_token": "m1",
+                "start": 0,
+                "end": 7,
+                "reason": "r",
+                "state": "decided",
+                "affinities": ["a"],
+            }
+        },
+        "clips": {},
+        "posts": {},
+        "tag_log": {},
+        "variant_streaks": {},
+        "stitch_plans": {},
+        "batches": {},
+        "renders": {},
+        "selection_facts": {},
+    }
     _write(cfg, raw)
     led = Ledger.load(cfg)
     assert led.moments["m1"].affinities == ["a"]
@@ -65,6 +110,7 @@ def test_v8_ledger_upgrades_through_v11(tmp_path):
 
 def test_account_selection_symbols_gone():
     import fanops.models as m
+
     for gone in ("AccountSelection", "SelectionFact", "SelectionMethod", "account_selection_id"):
         assert gone not in dir(m), f"{gone} should be removed from fanops.models"
 
@@ -72,16 +118,37 @@ def test_account_selection_symbols_gone():
 def test_posts_of_account(tmp_path):
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
-        led.add_post(Post(id="p_a", parent_id="c1", account="a", account_id="1", platform=Platform.instagram,
-                          caption="x", state=PostState.awaiting_approval, public_url="https://www.instagram.com/p/p_a/"))
-        led.add_post(Post(id="p_b", parent_id="c1", account="b", account_id="2", platform=Platform.instagram,
-                          caption="x", state=PostState.awaiting_approval, public_url="https://www.instagram.com/p/p_b/"))
+        led.add_post(
+            Post(
+                id="p_a",
+                parent_id="c1",
+                account="a",
+                account_id="1",
+                platform=Platform.instagram,
+                caption="x",
+                state=PostState.awaiting_approval,
+                public_url="https://www.instagram.com/p/p_a/",
+            )
+        )
+        led.add_post(
+            Post(
+                id="p_b",
+                parent_id="c1",
+                account="b",
+                account_id="2",
+                platform=Platform.instagram,
+                caption="x",
+                state=PostState.awaiting_approval,
+                public_url="https://www.instagram.com/p/p_b/",
+            )
+        )
     led = Ledger.load(cfg)
     assert {p.id for p in led.posts_of_account("a")} == {"p_a"}
 
 
 def test_migrate_v10_drop_selections_idempotent():
     from fanops.ledger import _migrate_v10_drop_selections
+
     raw = {"account_selections": {"x": {}}, "selection_facts": {"y": {}}, "moments": {"m": {}}}
     out = _migrate_v10_drop_selections(dict(raw))
     assert "account_selections" not in out and "selection_facts" not in out and "moments" in out

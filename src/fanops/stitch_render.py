@@ -9,6 +9,7 @@ into operator-approved, rendered structural hooks.
 
 Both are gated by the caller on `cfg.impact_cut` (default OFF). mining only mutates the ledger, so it
 runs inside the advance transaction; the heavy render in render_approved_stitches runs LOCK-FREE."""
+
 from __future__ import annotations
 import contextlib, json
 from fanops.config import Config
@@ -22,13 +23,13 @@ from fanops.log import get_logger
 # A bare clip in any of these states is not a valid impact-cut base: error/retired are broken/gone, and a
 # stitch_draft is itself a stitch (never stitch a stitch).
 _NON_BASE_STATES = (ClipState.error, ClipState.retired, ClipState.stitch_draft)
-_IMPACT_AWAITING = awaiting("impact_cut")        # "clean_awaiting_strategy:impact_cut"
-_IMPACT_STITCHED = stitched("impact_cut")        # "stitch:impact_cut"
+_IMPACT_AWAITING = awaiting("impact_cut")  # "clean_awaiting_strategy:impact_cut"
+_IMPACT_STITCHED = stitched("impact_cut")  # "stitch:impact_cut"
 # M6 intro-tease: the second strategy. _INTRO_AWAITING moments carry the matcher's pairings on
 # Moment.intro_matches; the producer pairs the TOP one. INTRO_TEASE_SECONDS is the "wait for it" tease
 # length the prepend shows the intro for (the matcher picks the asset + text, not the duration in MVP).
 INTRO_STRATEGY = "intro_tease"
-_INTRO_AWAITING = awaiting("intro_tease")        # "clean_awaiting_strategy:intro_tease"
+_INTRO_AWAITING = awaiting("intro_tease")  # "clean_awaiting_strategy:intro_tease"
 INTRO_TEASE_SECONDS = 2.0
 # M6 retry-cap: an intro_tease plan whose lock-free prewarm keeps failing (a flaky matcher pair / unrenderable
 # intro asset) is PARKED after this many failed in-lock commit passes — bounded, not retried forever. The
@@ -83,15 +84,17 @@ def _impact_cut_candidates(led: Ledger, cfg: Config, log) -> list[tuple]:
             if c.parent_id != m.id or c.state in _NON_BASE_STATES:
                 continue
             base_fp = _read_fingerprint(cfg, c.id)
-            if base_fp is None:                          # MOL-80: unreadable fp (sidecar raced/absent) -> SKIP
+            if base_fp is None:  # MOL-80: unreadable fp (sidecar raced/absent) -> SKIP
                 # this pass rather than mint a None pin. The content-addressed id excludes the fp, so a plan
                 # minted once with a None pin would never re-mint with the real fp (setdefault no-op) and would
                 # permanently skip the _precheck drift guard. Skip-and-retry closes that window to one pass.
-                log("impact_cut", c.id, "info", skip="base fp unreadable — retry next pass"); continue
+                log("impact_cut", c.id, "info", skip="base fp unreadable — retry next pass")
+                continue
             try:
                 plan = make_stitch_plan(c, m, src, base_fp=base_fp)
-            except Exception as e:                       # fail-open per candidate — the pass still completes
-                get_logger(cfg)("impact_cut", c.id, "warn", err=str(e)[:120]); continue
+            except Exception as e:  # fail-open per candidate — the pass still completes
+                get_logger(cfg)("impact_cut", c.id, "warn", err=str(e)[:120])
+                continue
             if plan is not None:
                 out.append((plan, m.id))
     return out
@@ -110,29 +113,40 @@ def _intro_tease_candidates(led: Ledger, cfg: Config, log) -> list[tuple]:
         if (m.hook_strategy or "") != _INTRO_AWAITING:
             continue
         matches = m.intro_matches or []
-        if not matches:                                  # matcher not answered (or no usable pairing) -> benign skip
+        if not matches:  # matcher not answered (or no usable pairing) -> benign skip
             continue
         # MVP decision (audit c7-f2): pair ONLY the top (best-fit) match — rank-2..N are NOT held as a
         # fallback. If the top pairing later dismisses (base superseded) or parks (compose unrenderable), a
         # subsequent mine pass re-pairs from the then-current matches; there is deliberately no automatic
         # rank-2 promotion in the producer. A rank-2-on-dismiss fallback is a deferred fast-follow, not a bug.
-        top = matches[0]                                 # ingest sorted best-fit first
+        top = matches[0]  # ingest sorted best-fit first
         for c in list(led.clips.values()):
             if c.parent_id != m.id or c.state in _NON_BASE_STATES:
                 continue
             base_fp = _read_fingerprint(cfg, c.id)
-            if base_fp is None:                          # MOL-80: same skip-and-retry as impact_cut — never
-                log("intro_tease", c.id, "info", skip="base fp unreadable — retry next pass"); continue  # a None pin
+            if base_fp is None:  # MOL-80: same skip-and-retry as impact_cut — never
+                log("intro_tease", c.id, "info", skip="base fp unreadable — retry next pass")
+                continue  # a None pin
             try:
-                params = {"intro_asset_id": top["asset_id"], "tease_text": top["tease_text"],
-                          "intro_seconds": INTRO_TEASE_SECONDS}
-                plan = StitchPlan(id=stitch_plan_id(c.id, [top["asset_id"]], INTRO_STRATEGY, params),
-                                  clip_id=c.id, strategy_key=INTRO_STRATEGY, asset_ids=[top["asset_id"]],
-                                  plan_params=params, state=StitchState.suggested,
-                                  base_fingerprint=base_fp,
-                                  rank_score=round(float(top["fit_score"]), 4), rationale=top.get("rationale"))
-            except Exception as e:                       # fail-open per candidate — the pass still completes
-                get_logger(cfg)("intro_tease", c.id, "warn", err=str(e)[:120]); continue
+                params = {
+                    "intro_asset_id": top["asset_id"],
+                    "tease_text": top["tease_text"],
+                    "intro_seconds": INTRO_TEASE_SECONDS,
+                }
+                plan = StitchPlan(
+                    id=stitch_plan_id(c.id, [top["asset_id"]], INTRO_STRATEGY, params),
+                    clip_id=c.id,
+                    strategy_key=INTRO_STRATEGY,
+                    asset_ids=[top["asset_id"]],
+                    plan_params=params,
+                    state=StitchState.suggested,
+                    base_fingerprint=base_fp,
+                    rank_score=round(float(top["fit_score"]), 4),
+                    rationale=top.get("rationale"),
+                )
+            except Exception as e:  # fail-open per candidate — the pass still completes
+                get_logger(cfg)("intro_tease", c.id, "warn", err=str(e)[:120])
+                continue
             out.append((plan, m.id))
     return out
 
@@ -158,9 +172,9 @@ def mine_suggestions(led: Ledger, cfg: Config, log=None, strategies=None) -> Led
     if _enabled(strategies, INTRO_STRATEGY):
         candidates += _intro_tease_candidates(led, cfg, log)
     fresh = [(p, mid) for (p, mid) in candidates if p.id not in led.stitch_plans]
-    fresh.sort(key=lambda pm: (-(pm[0].rank_score or 0.0), pm[0].id))   # best fit first, deterministic tie-break
+    fresh.sort(key=lambda pm: (-(pm[0].rank_score or 0.0), pm[0].id))  # best fit first, deterministic tie-break
     for plan, _mid in fresh[:MAX_SUGGESTIONS_PER_PASS]:
-        led.add_stitch_plan(plan)                        # idempotent: setdefault by content-addressed id
+        led.add_stitch_plan(plan)  # idempotent: setdefault by content-addressed id
     # re-route a moment only when EVERY one of its candidate plans now exists (emitted now or earlier/dismissed),
     # so a capped-out candidate keeps the moment reserved for next pass instead of being silently dropped
     by_moment: dict[str, list[str]] = {}
@@ -168,8 +182,8 @@ def mine_suggestions(led: Ledger, cfg: Config, log=None, strategies=None) -> Led
         by_moment.setdefault(mid, []).append(plan.id)
     for mid, plan_ids in by_moment.items():
         if all(pid in led.stitch_plans for pid in plan_ids):
-            cur = led.moments[mid].hook_strategy or ""        # derive the stitched key from this moment's reservation
-            if cur.startswith(CLEAN_AWAITING + ":"):          # clean_awaiting_strategy:<key> -> stitch:<key>
+            cur = led.moments[mid].hook_strategy or ""  # derive the stitched key from this moment's reservation
+            if cur.startswith(CLEAN_AWAITING + ":"):  # clean_awaiting_strategy:<key> -> stitch:<key>
                 led.moments[mid].hook_strategy = stitched(cur.split(":", 1)[1])
     return led
 
@@ -179,12 +193,14 @@ def _stitch_clip_id(plan_id: str, aspect_value: str) -> str:
     the bare clip's child_id("clip", moment, aspect) (a stitch is a new clip, never an in-place swap)."""
     return child_id("stitch", plan_id, aspect_value)
 
+
 def _cut_in_range(params: dict, src) -> bool:
     """A plan's cut window is renderable iff 0 <= cut_start < cut_end and (when the source duration is
     known) cut_end does not run past the end of the source. Guards a malformed plan (or a base that got
     shorter since approval) -> the caller errors it 'cut out of range' instead of producing a bad clip."""
     try:
-        cs = float(params.get("cut_start")); ce = float(params.get("cut_end"))
+        cs = float(params.get("cut_start"))
+        ce = float(params.get("cut_end"))
     except (TypeError, ValueError):
         return False
     if cs < 0 or ce <= cs:
@@ -192,18 +208,21 @@ def _cut_in_range(params: dict, src) -> bool:
     dur = getattr(src, "duration", None)
     return not (dur and ce > float(dur))
 
+
 def _approved_plans(led: Ledger, strategies=None):
     """Approved-but-unrendered plans (render_approved dispatches by strategy_key), filtered to the per-format
     enabled set when given — so a disabled format's approved plans are FROZEN (the forward-only kill-switch)."""
-    return [p for p in led.stitch_plans.values()
-            if p.state is StitchState.approved and _enabled(strategies, p.strategy_key)]
+    return [
+        p for p in led.stitch_plans.values() if p.state is StitchState.approved and _enabled(strategies, p.strategy_key)
+    ]
 
 
 def approved_disabled_count(led: Ledger, *, enabled) -> int:
     """How many approved plans belong to a DISABLED format (strategy not in `enabled`). The pipeline logs this
     so a per-format kill-switch never silently freezes plans — they render when the format is re-enabled."""
-    return sum(1 for p in led.stitch_plans.values()
-               if p.state is StitchState.approved and p.strategy_key not in enabled)
+    return sum(
+        1 for p in led.stitch_plans.values() if p.state is StitchState.approved and p.strategy_key not in enabled
+    )
 
 
 def _intro_render_target(led: Ledger, cfg: Config, p: StitchPlan):
@@ -222,9 +241,11 @@ def _intro_compose_fp(led: Ledger, base: Clip, intro, params: dict) -> str:
     """The compose fingerprint pinning a prewarmed intro composite (base + intro + params + base source dims),
     so the lock-free prewarm and the in-lock commit agree on when to adopt — mirrors clip._render_fingerprint."""
     from fanops.compose import _compose_fingerprint
+
     mom = led.moments.get(base.parent_id)
     src = led.sources.get(mom.parent_id) if mom else None
-    w = (src.width if src else 0) or 0; h = (src.height if src else 0) or 0
+    w = (src.width if src else 0) or 0
+    h = (src.height if src else 0) or 0
     return _compose_fingerprint(base.path, intro.source_path, params, w, h)
 
 
@@ -233,7 +254,8 @@ def prewarm_approved_stitches(led: Ledger, cfg: Config, log, strategies=None) ->
     the warm output with no heavy render under the lock. Dispatches by strategy_key (impact_cut -> ffmpeg
     cut-window; intro_tease -> MoviePy compose-prepend) and skips disabled formats. Mutations to this
     throwaway `led` are discarded; only the on-disk artifacts persist. Fail-open per plan."""
-    from fanops.clip import render_moment                # local import: clip imports are heavy; avoid at module load
+    from fanops.clip import render_moment  # local import: clip imports are heavy; avoid at module load
+
     for p in _approved_plans(led, strategies):
         if p.strategy_key == INTRO_STRATEGY:
             _prewarm_intro(led, cfg, p, log)
@@ -247,9 +269,16 @@ def _prewarm_impact(led: Ledger, cfg: Config, p: StitchPlan, render_moment, log)
         return
     try:
         cw = (p.plan_params["cut_start"], p.plan_params["cut_end"])
-        render_moment(led, cfg, base.parent_id, aspect=base.aspect, cut_window=cw,
-                      clip_id=_stitch_clip_id(p.id, base.aspect.value), born_state=ClipState.stitch_draft)
-    except Exception as e:                                # fail-open: the commit pass renders it in-lock instead
+        render_moment(
+            led,
+            cfg,
+            base.parent_id,
+            aspect=base.aspect,
+            cut_window=cw,
+            clip_id=_stitch_clip_id(p.id, base.aspect.value),
+            born_state=ClipState.stitch_draft,
+        )
+    except Exception as e:  # fail-open: the commit pass renders it in-lock instead
         get_logger(cfg)("impact_cut", p.id, "warn", err=str(e)[:120])
 
 
@@ -259,29 +288,37 @@ def _prewarm_intro(led: Ledger, cfg: Config, p: StitchPlan, log) -> None:
     fallback; an un-prewarmed plan simply waits for the next pass). Fail-open: prepend_intro already degrades
     to a base copy on any MoviePy failure, in which case no fp is stamped and the commit keeps waiting."""
     from fanops.compose import prepend_intro
+
     target = _intro_render_target(led, cfg, p)
     if target is None:
-        return                                            # base/intro gone -> commit errors/waits
+        return  # base/intro gone -> commit errors/waits
     base, intro, cid, out_path = target
     if base.state in _NON_BASE_STATES:
         return
     fp = _intro_compose_fp(led, base, intro, p.plan_params)
     if out_path.exists() and out_path.stat().st_size > 0 and _read_fingerprint(cfg, cid) == fp:
-        _clear_intro_fail(cfg, cid); return               # already warm
+        _clear_intro_fail(cfg, cid)
+        return  # already warm
     fail_marker = cfg.clips / f"{cid}.introfail.json"
     try:
-        ok = prepend_intro(base.path, intro.source_path, str(out_path),
-                           tease_text=p.plan_params.get("tease_text", ""),
-                           intro_seconds=float(p.plan_params.get("intro_seconds", INTRO_TEASE_SECONDS)),
-                           log=lambda m: log("intro_tease", p.id, "warn", err=m))
-        if ok:                                            # stamp the skip fingerprint ONLY on a real composite
+        ok = prepend_intro(
+            base.path,
+            intro.source_path,
+            str(out_path),
+            tease_text=p.plan_params.get("tease_text", ""),
+            intro_seconds=float(p.plan_params.get("intro_seconds", INTRO_TEASE_SECONDS)),
+            log=lambda m: log("intro_tease", p.id, "warn", err=m),
+        )
+        if ok:  # stamp the skip fingerprint ONLY on a real composite
             (cfg.clips / f"{cid}.render.json").write_text(json.dumps({"fp": fp}))
-            _clear_intro_fail(cfg, cid)                   # success clears any prior genuine-failure marker
-        else:                                             # ATTEMPTED + produced no composite -> a GENUINE failure
-            fail_marker.write_text(json.dumps({"fp": fp}))   # (audit c7-f3: lets the commit burn the cap, not a transient miss)
-    except Exception as e:                                # belt-and-braces: prepend_intro itself fails open, so rare
+            _clear_intro_fail(cfg, cid)  # success clears any prior genuine-failure marker
+        else:  # ATTEMPTED + produced no composite -> a GENUINE failure
+            fail_marker.write_text(
+                json.dumps({"fp": fp})
+            )  # (audit c7-f3: lets the commit burn the cap, not a transient miss)
+    except Exception as e:  # belt-and-braces: prepend_intro itself fails open, so rare
         with contextlib.suppress(OSError):
-            fail_marker.write_text(json.dumps({"fp": fp}))   # an attempt that raised is still a genuine compose failure
+            fail_marker.write_text(json.dumps({"fp": fp}))  # an attempt that raised is still a genuine compose failure
         get_logger(cfg)("intro_tease", p.id, "warn", err=str(e)[:120])
 
 
@@ -295,10 +332,11 @@ def render_approved_stitches(led: Ledger, cfg: Config, strategies=None) -> Ledge
     prewarmed compose composite). A successful commit sets the plan `in_use` and leaves the bare base post to
     ship too; a failed render errors the plan (the bare clip already shipped upstream)."""
     from fanops.clip import render_moment
+
     for p in _approved_plans(led, strategies):
         base = _precheck(led, cfg, p)
         if base is None:
-            continue                                      # precheck set the terminal state + reason
+            continue  # precheck set the terminal state + reason
         if p.strategy_key == INTRO_STRATEGY:
             _commit_intro(led, cfg, p, base)
         else:
@@ -313,27 +351,39 @@ def _precheck(led: Ledger, cfg: Config, p: StitchPlan):
     artist-profile one-version-per-moment feed), so an already-published base does NOT block its stitch."""
     base = led.clips.get(p.clip_id)
     if base is None:
-        led.set_stitch_state(p.id, StitchState.error, error_reason="base clip missing"); return None
+        led.set_stitch_state(p.id, StitchState.error, error_reason="base clip missing")
+        return None
     if p.base_fingerprint is not None and _read_fingerprint(cfg, p.clip_id) != p.base_fingerprint:
         # stale-plan guard (correctness, NOT feed policy): the base clip was re-rendered since the cut was
         # planned, so the pinned window may no longer be valid -> drop this plan, a fresh one re-mines.
-        led.set_stitch_state(p.id, StitchState.dismissed, error_reason="base re-rendered since planned"); return None
+        led.set_stitch_state(p.id, StitchState.dismissed, error_reason="base re-rendered since planned")
+        return None
     return base
 
 
 def _commit_impact(led: Ledger, cfg: Config, p: StitchPlan, base: Clip, render_moment) -> None:
-    mom = led.moments.get(base.parent_id)                # base.parent_id is the moment id
-    if mom is None:                                      # base orphaned from its moment -> fail VISIBLE, never
-        led.set_stitch_state(p.id, StitchState.error, error_reason="moment missing"); return  # a KeyError that wedges the loop
+    mom = led.moments.get(base.parent_id)  # base.parent_id is the moment id
+    if mom is None:  # base orphaned from its moment -> fail VISIBLE, never
+        led.set_stitch_state(p.id, StitchState.error, error_reason="moment missing")
+        return  # a KeyError that wedges the loop
     src = led.sources.get(mom.parent_id)
     if not _cut_in_range(p.plan_params, src):
-        led.set_stitch_state(p.id, StitchState.error, error_reason="cut out of range"); return
+        led.set_stitch_state(p.id, StitchState.error, error_reason="cut out of range")
+        return
     cw = (p.plan_params["cut_start"], p.plan_params["cut_end"])
-    _led, clip = render_moment(led, cfg, base.parent_id, aspect=base.aspect, cut_window=cw,
-                               clip_id=_stitch_clip_id(p.id, base.aspect.value), born_state=ClipState.stitch_draft)
+    _led, clip = render_moment(
+        led,
+        cfg,
+        base.parent_id,
+        aspect=base.aspect,
+        cut_window=cw,
+        clip_id=_stitch_clip_id(p.id, base.aspect.value),
+        born_state=ClipState.stitch_draft,
+    )
     if clip.state is ClipState.error:
-        led.set_stitch_state(p.id, StitchState.error, error_reason=clip.error_reason or "stitch render failed"); return
-    led.set_stitch_state(p.id, StitchState.in_use)      # additive: the bare base post is left to ship too
+        led.set_stitch_state(p.id, StitchState.error, error_reason=clip.error_reason or "stitch render failed")
+        return
+    led.set_stitch_state(p.id, StitchState.in_use)  # additive: the bare base post is left to ship too
 
 
 def _commit_intro(led: Ledger, cfg: Config, p: StitchPlan, base: Clip) -> None:
@@ -341,14 +391,16 @@ def _commit_intro(led: Ledger, cfg: Config, p: StitchPlan, base: Clip) -> None:
     `approved` and waits for the next lock-free prewarm; a missing intro asset errors the plan."""
     target = _intro_render_target(led, cfg, p)
     if target is None:
-        led.set_stitch_state(p.id, StitchState.error, error_reason="intro asset missing"); return
+        led.set_stitch_state(p.id, StitchState.error, error_reason="intro asset missing")
+        return
     _base, intro, cid, out_path = target
     fp = _intro_compose_fp(led, base, intro, p.plan_params)
     if out_path.exists() and out_path.stat().st_size > 0 and _read_fingerprint(cfg, cid) == fp:
-        led.clips[cid] = Clip(id=cid, parent_id=base.parent_id, state=ClipState.stitch_draft,
-                              path=str(out_path), aspect=base.aspect)
+        led.clips[cid] = Clip(
+            id=cid, parent_id=base.parent_id, state=ClipState.stitch_draft, path=str(out_path), aspect=base.aspect
+        )
         led.set_stitch_state(p.id, StitchState.in_use)  # additive: the bare base post is left to ship too
-        _clear_intro_fail(cfg, cid)                       # warm: any earlier failure marker is moot
+        _clear_intro_fail(cfg, cid)  # warm: any earlier failure marker is moot
         return
     # not warm — distinguish (audit c7-f3) a GENUINE compose failure (the lock-free prewarm ATTEMPTED
     # prepend_intro for THIS fp and produced no composite -> introfail marker) from a TRANSIENT/structural
@@ -356,10 +408,16 @@ def _commit_intro(led: Ledger, cfg: Config, p: StitchPlan, base: Clip) -> None:
     # no marker). Only a genuine failure burns the bounded retry cap and parks; a transient miss WAITS, so a
     # renderable pair is never parked as "unrenderable" just because the prewarm hadn't caught up.
     if _intro_fail_fp(cfg, cid) == fp:
-        get_logger(cfg)("intro_tease", p.id, "warn", err=f"compose failed (attempt {p.render_attempts + 1}/{MAX_INTRO_RENDER_ATTEMPTS})")
+        get_logger(cfg)(
+            "intro_tease",
+            p.id,
+            "warn",
+            err=f"compose failed (attempt {p.render_attempts + 1}/{MAX_INTRO_RENDER_ATTEMPTS})",
+        )
         p.render_attempts += 1
         if p.render_attempts >= MAX_INTRO_RENDER_ATTEMPTS:
-            led.set_stitch_state(p.id, StitchState.error,
-                                 error_reason=f"intro compose failed after {p.render_attempts} attempts")
+            led.set_stitch_state(
+                p.id, StitchState.error, error_reason=f"intro compose failed after {p.render_attempts} attempts"
+            )
     else:
         get_logger(cfg)("intro_tease", p.id, "warn", err="prewarm not ready — waiting (no attempt burned)")

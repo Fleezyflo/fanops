@@ -4,6 +4,7 @@ Truncation is allowed only when that process's fd for the path is O_APPEND. stud
 the Studio resident's fd 2, not the pump's. The suite never opens the live logs and never
 calls launchctl.
 """
+
 from __future__ import annotations
 import fcntl
 import os
@@ -124,18 +125,17 @@ def test_crash_loop_tail_survives_rotation_and_the_next_write_starts_the_file(tm
     cfg = _cfg(tmp_path)
     err = cfg.reports / "daemon.err"
     refusal = b"preflight: refusing to run\n  - `claude` is not on PATH\n"
-    writer = os.open(err, os.O_WRONLY | os.O_CREAT | os.O_APPEND)   # how launchd holds StandardErrorPath
+    writer = os.open(err, os.O_WRONLY | os.O_CREAT | os.O_APPEND)  # how launchd holds StandardErrorPath
     try:
         os.write(writer, b"older output\n" * 64 + refusal)
         before = err.read_bytes()
-        rotated = daemon.rotate_launchd_logs(cfg, pid=4, minimum_bytes=len(before),
-                                             fd_is_append=lambda *a: True)
+        rotated = daemon.rotate_launchd_logs(cfg, pid=4, minimum_bytes=len(before), fd_is_append=lambda *a: True)
         assert rotated == ["daemon.err"]
         archived = (cfg.reports / "daemon.err.1").read_bytes()
         assert archived == before
         assert archived.endswith(refusal)
-        os.write(writer, refusal)                                   # the next crash, same descriptor
-        assert err.read_bytes() == refusal                          # offset 0: no hole before it
+        os.write(writer, refusal)  # the next crash, same descriptor
+        assert err.read_bytes() == refusal  # offset 0: no hole before it
     finally:
         os.close(writer)
 
@@ -204,8 +204,7 @@ def test_studio_err_does_not_rotate_on_the_pump_pid(tmp_path):
         seen.append(pid)
         return pid == 4 and fd == 2
 
-    assert daemon.rotate_launchd_logs(cfg, pid=4, studio_pid=None, minimum_bytes=1,
-                                      fd_is_append=probe) == []
+    assert daemon.rotate_launchd_logs(cfg, pid=4, studio_pid=None, minimum_bytes=1, fd_is_append=probe) == []
     assert seen == []
     assert err.read_bytes() == b"keep-studio"
     assert not (cfg.reports / "studio.err.1").exists()
@@ -233,14 +232,16 @@ def test_second_rotator_leaves_studio_err_to_the_flock_holder(tmp_path):
     held = os.open(err, os.O_RDONLY)
     try:
         fcntl.flock(held, fcntl.LOCK_EX)
-        assert daemon.rotate_launchd_logs(cfg, pid=4, studio_pid=77, minimum_bytes=1,
-                                          fd_is_append=lambda *a: True) == []
+        assert (
+            daemon.rotate_launchd_logs(cfg, pid=4, studio_pid=77, minimum_bytes=1, fd_is_append=lambda *a: True) == []
+        )
         assert err.read_bytes() == b"keep-studio"
         assert not (cfg.reports / "studio.err.1").exists()
     finally:
         os.close(held)
-    assert daemon.rotate_launchd_logs(cfg, pid=4, studio_pid=77, minimum_bytes=1,
-                                      fd_is_append=lambda *a: True) == ["studio.err"]
+    assert daemon.rotate_launchd_logs(cfg, pid=4, studio_pid=77, minimum_bytes=1, fd_is_append=lambda *a: True) == [
+        "studio.err"
+    ]
     assert (cfg.reports / "studio.err.1").read_bytes() == b"keep-studio"
     assert err.read_bytes() == b""
 
@@ -255,8 +256,8 @@ def test_ensure_continues_when_rotate_fails(tmp_path, monkeypatch):
         raise OSError("full")
 
     monkeypatch.setattr(daemon, "rotate_launchd_logs", boom)
-    monkeypatch.setattr(daemon, "_pump_code", lambda _c, _pid: "same")     # pump is on disk code:
-    monkeypatch.setattr(daemon, "_version_signal", lambda _c: ("same", "git-head"))   # nothing to adopt
+    monkeypatch.setattr(daemon, "_pump_code", lambda _c, _pid: "same")  # pump is on disk code:
+    monkeypatch.setattr(daemon, "_version_signal", lambda _c: ("same", "git-head"))  # nothing to adopt
     uid = os.getuid()
     main_print = f"gui/{uid}/{daemon.LABEL}"
     monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl(**{main_print: (0, "")}))

@@ -4,7 +4,8 @@
 # on first paint, before review.js runs) — the JS re-enables on the first tick.
 import re
 import pytest
-pytest.importorskip("flask")   # Studio is the optional [studio] extra
+
+pytest.importorskip("flask")  # Studio is the optional [studio] extra
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import StitchPlan, Clip, ClipState, Fmt
@@ -12,12 +13,15 @@ from fanops.models import StitchPlan, Clip, ClipState, Fmt
 
 def _client(cfg):
     from fanops.studio.app import create_app
-    app = create_app(cfg); app.config.update(TESTING=True); return app.test_client()
+
+    app = create_app(cfg)
+    app.config.update(TESTING=True)
+    return app.test_client()
 
 
 def _btn(html, label):
     # the <button ...>label</button> whose text is `label` — return its opening tag for attribute checks
-    m = re.search(r'<button\b([^>]*)>\s*' + re.escape(label), html)
+    m = re.search(r"<button\b([^>]*)>\s*" + re.escape(label), html)
     assert m, f"button labelled {label!r} not found in html"
     return m.group(1)
 
@@ -44,8 +48,9 @@ def test_stitches_nonempty_suggestions_enable_approve(tmp_path):
 def test_stitches_nonempty_drafts_enable_release(tmp_path):
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
-        led.clips["stitch_x"] = Clip(id="stitch_x", parent_id="m1", path="/x/stitch_x.mp4",
-                                     aspect=Fmt.r9x16, state=ClipState.stitch_draft)
+        led.clips["stitch_x"] = Clip(
+            id="stitch_x", parent_id="m1", path="/x/stitch_x.mp4", aspect=Fmt.r9x16, state=ClipState.stitch_draft
+        )
     h = _client(cfg).get("/stitches").data.decode()
     assert "disabled" not in _btn(h, "Release selected"), "Release must NOT be disabled when drafts exist"
     assert "disabled" in _btn(h, "Approve selected"), "Approve stays disabled when no suggestions exist"

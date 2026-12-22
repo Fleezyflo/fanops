@@ -6,10 +6,11 @@ on the hookify plugin being installed/enabled (that was the one unverifiable lin
 PreToolUse; mirrors the plugin's event mapping (Bash->bash, Edit/Write/MultiEdit->file, else
 None=all). Fails OPEN on any error so a runner bug never blocks a tool call.
 """
+
 import sys, os, json
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(HERE, 'hookify_vendor'))
+sys.path.insert(0, os.path.join(HERE, "hookify_vendor"))
 
 try:
     from config_loader import load_rules
@@ -26,11 +27,11 @@ def main():
         sys.exit(0)
     if data.get("cursor_version"):
         sys.exit(0)  # Cursor sessions are guarded by ~/.cursor/contract
-    tool = data.get('tool_name', '')
-    if tool == 'Bash':
-        event = 'bash'
-    elif tool in ('Edit', 'Write', 'MultiEdit'):
-        event = 'file'
+    tool = data.get("tool_name", "")
+    if tool == "Bash":
+        event = "bash"
+    elif tool in ("Edit", "Write", "MultiEdit"):
+        event = "file"
     else:
         event = None  # load all; tool_matcher rules (e.g. AskUserQuestion) still apply
     try:
@@ -44,5 +45,5 @@ def main():
     sys.exit(0)
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()

@@ -7,6 +7,7 @@ import fanops.daemon_studio as studio_mod
 from fanops.config import Config
 from fanops import daemon
 
+
 # MOL-830: this test drives launchd. `daemon._require_darwin` raises unconditionally off macOS, so
 # on the ubuntu e2e runner it did not fail -- it COULD NOT PASS, and it reddened `real-tooling E2E
 # (must run, not skip)` on every nightly. A permanent red is worse than the skip that job exists to

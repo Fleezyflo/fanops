@@ -42,6 +42,7 @@ IDEMPOTENCY (report 11; v2 since 2026-12-20):
   · The **queued-only claim check** + never downgrading **needs_reconcile** still carry CROSS-PASS safety and are
     not replaced: the key closes the WITHIN-attempt hole; the claim invariant closes the CROSS-pass hole. Both are
     required."""
+
 from __future__ import annotations
 import json
 import logging
@@ -80,6 +81,7 @@ def _error_kind_for_terminal(result: TerminalFailure) -> ErrorKind:
         return ErrorKind.auth
     return ErrorKind.unknown
 
+
 _log = logging.getLogger("fanops.post.zernio")
 _MAX_RETRIES = 4
 # Zernio keeps an Idempotency-Key 24 h from first use (v2 createPost).
@@ -92,13 +94,14 @@ _CREATE_TIMEOUT = (30, 300)  # connect, read — read matches media PUT
 # (a retry would derive a DIFFERENT key than the send it is retrying, so Zernio would create a second post
 # instead of replaying the first). Chosen once, 2026-07-17. Never regenerate, never "clean up".
 _ZERNIO_REQ_NS = uuid.UUID("09105245-a8e0-4d28-ba02-c85ebab84cb3")
-_REQ_NAME_V = "1"                       # formula version — bump ONLY with a migration story for in-flight posts
-_ACCOUNT_PAGES = 10                     # GET /accounts pages of 100: a bound, never reached by a real workspace
+_REQ_NAME_V = "1"  # formula version — bump ONLY with a migration story for in-flight posts
+_ACCOUNT_PAGES = 10  # GET /accounts pages of 100: a bound, never reached by a real workspace
 
 
 class ZernioAccount(NamedTuple):
     """One connected Zernio account from GET /accounts. `id` (the doc's `_id`) is what accounts.json's
     per-platform integrations[platform] carries for a zernio surface. A typed row, not a bare dict."""
+
     id: str
     name: str
     platform: str
@@ -106,6 +109,7 @@ class ZernioAccount(NamedTuple):
 
 def _base(cfg: Config) -> str:
     return (cfg.zernio_url or "https://api.zernio.com/v2").rstrip("/")
+
 
 def _key(cfg: Config) -> str:
     k = cfg.zernio_api_key
@@ -181,11 +185,19 @@ def _require_request_identity(post) -> TerminalFailure | None:
     makes every attempt unique and silently disables idempotency altogether. Failing loudly is the only
     correct behavior — the reason is precise, the operator sees it in Review, and the write stamps
     ErrorKind.bad_payload so the daemon never re-queues it as a blip (MOL-781)."""
-    missing = [n for n, v in (("created_at", post.created_at), ("account_id", post.account_id),
-                              ("platform", getattr(post.platform, "value", None))) if not (v or "").strip()]
+    missing = [
+        n
+        for n, v in (
+            ("created_at", post.created_at),
+            ("account_id", post.account_id),
+            ("platform", getattr(post.platform, "value", None)),
+        )
+        if not (v or "").strip()
+    ]
     if missing:
-        return TerminalFailure("missing_request_identity",
-                               f"cannot derive Idempotency-Key: {','.join(missing)} absent — refusing to POST")
+        return TerminalFailure(
+            "missing_request_identity", f"cannot derive Idempotency-Key: {','.join(missing)} absent — refusing to POST"
+        )
     return None
 
 
@@ -239,8 +251,14 @@ def _tiktok_options() -> dict:
     # v2 TikTokPlatformOptions: flat and camelCase only — a `tiktokSettings` wrapper, `platformSpecificData` or a
     # snake_case name answers 400. Privacy and the two consent flags the TikTok fields guide marks required
     # (docs.zernio.com/platforms/tiktok/fields); the v1 nested snake_case form these replace was production-accepted.
-    return {"privacyLevel": "PUBLIC_TO_EVERYONE", "allowComment": True, "allowDuet": True, "allowStitch": True,
-            "contentPreviewConfirmed": True, "expressConsentGiven": True}
+    return {
+        "privacyLevel": "PUBLIC_TO_EVERYONE",
+        "allowComment": True,
+        "allowDuet": True,
+        "allowStitch": True,
+        "contentPreviewConfirmed": True,
+        "expressConsentGiven": True,
+    }
 
 
 def _zernio_media_url(u: str) -> str:
@@ -251,6 +269,7 @@ def _zernio_media_url(u: str) -> str:
             return rest
     return u
 
+
 def _youtube_title(cfg: Config, led: Ledger, post) -> str:
     """A YouTube video's title: its moment's on-screen hook, else the artist name, cut to Zernio's 100 characters."""
     clip = led.clips.get(post.parent_id)
@@ -259,9 +278,16 @@ def _youtube_title(cfg: Config, led: Ledger, post) -> str:
     return (hook if len(hook) >= 2 else cfg.artist_name)[:100]
 
 
-def build_zernio_payload(*, account_id: str, platform: str, content: str,
-                         media_urls: list[str], scheduled_time: str | None,
-                         title: str | None = None, tags: list[str] | None = None) -> dict:
+def build_zernio_payload(
+    *,
+    account_id: str,
+    platform: str,
+    content: str,
+    media_urls: list[str],
+    scheduled_time: str | None,
+    title: str | None = None,
+    tags: list[str] | None = None,
+) -> dict:
     # publishNow:true — FanOps owns the schedule (publish_due fired this post because it's due), so we do
     # NOT pass scheduledFor/timezone (kept in the signature for parity / future use). platforms[] targets
     # ONE Zernio account (a FanOps Post is one surface). mediaItems[] carries the `url` zernio_upload_media returns.
@@ -294,8 +320,9 @@ def build_zernio_payload(*, account_id: str, platform: str, content: str,
     return payload
 
 
-_SIGNED_Q = re.compile(r"([?&](?:X-Amz-Signature|X-Amz-Credential|X-Amz-Security-Token|Signature|sig)=)[^&\s\"']+",
-                       re.I)
+_SIGNED_Q = re.compile(
+    r"([?&](?:X-Amz-Signature|X-Amz-Credential|X-Amz-Security-Token|Signature|sig)=)[^&\s\"']+", re.I
+)
 
 
 def _scrub_signed(s: str) -> str:
@@ -330,13 +357,13 @@ def _scrubbed_transport(exc: Exception, stage: str, cfg: Config | None = None) -
     exotic non-transport error can land there."""
     name = type(exc).__name__
     if stage == "signed-put":
-        msg = f"Zernio signed upload transport failed ({name})"      # class + stage ONLY: no str/repr, no host, no url
+        msg = f"Zernio signed upload transport failed ({name})"  # class + stage ONLY: no str/repr, no host, no url
     else:
         detail = redact(_scrub_signed(str(exc)), cfg.zernio_api_key if cfg else "", limit=200)
         msg = f"Zernio {stage} transport failed ({name}): {detail}"  # the presign url is not a credential
     try:
         return type(exc)(msg)
-    except Exception as build_exc:                       # exotic exc class won't take a bare message -> safe RequestException
+    except Exception as build_exc:  # exotic exc class won't take a bare message -> safe RequestException
         _log.warning("_scrubbed_transport: could not rebuild %s (%s); degrading to RequestException", name, build_exc)
         return requests.exceptions.RequestException(msg)
 
@@ -374,24 +401,31 @@ def zernio_upload_media(cfg: Config, path: Path, *, cap: int | None = None) -> s
     `cap` is the post's upload ceiling (`compress.upload_cap_bytes`): TikTok's 4 MB, found live on the legacy
     upload route and kept for TikTok as its own fix (report 09 §4.5). None for Instagram and YouTube, which
     upload the render as is: an upload may be up to 5 GB."""
-    ctype = "video/mp4"                                  # a contentType enum member
+    ctype = "video/mp4"  # a contentType enum member
     if cap is not None:
         path = maybe_shrink_for_cap(cfg, path, cap, label="zernio")
-    size = path.stat().st_size                           # POST-shrink — pre-validation is only meaningful for the bytes we PUT
+    size = path.stat().st_size  # POST-shrink — pre-validation is only meaningful for the bytes we PUT
     if cap is not None and size > cap:
         raise RuntimeError(f"zernio oversize: {size} bytes > {cap} — re-render short")
     # Step 1 — the upload slot. Bearer REQUIRED here (unlike the PUT). `size` pre-validates, so a mismatch fails on
     # this cheap call instead of after a multi-MB PUT.
-    r = _media_post(cfg, f"{_base(cfg)}/media/uploads", "media upload",
-                    headers={"Content-Type": "application/json", "Idempotency-Key": str(uuid.uuid4())},
-                    json={"filename": path.name, "contentType": ctype, "size": size})
+    r = _media_post(
+        cfg,
+        f"{_base(cfg)}/media/uploads",
+        "media upload",
+        headers={"Content-Type": "application/json", "Idempotency-Key": str(uuid.uuid4())},
+        json={"filename": path.name, "contentType": ctype, "size": size},
+    )
     if r.status_code == 401:
         raise ZernioAuthError("Zernio 401 on media upload — check ZERNIO_API_KEY (response body withheld)")
     if r.status_code >= 300:
         raise RuntimeError(f"Zernio media upload failed ({r.status_code}): {_evidence(cfg, r)}")
     try:
-        body = r.json(); upload_id = body.get("id"); upload_url = body.get("uploadUrl"); public_url = body.get("url")
-    except Exception as exc:                             # unparseable 2xx body -> fail loud below (no url)
+        body = r.json()
+        upload_id = body.get("id")
+        upload_url = body.get("uploadUrl")
+        public_url = body.get("url")
+    except Exception as exc:  # unparseable 2xx body -> fail loud below (no url)
         get_logger(cfg)("publish", "-", "zernio_upload_unparseable", err=str(exc)[:120])
         upload_id = upload_url = public_url = None
     if not upload_id or not upload_url or not public_url:
@@ -473,27 +507,51 @@ def zernio_check_auth(cfg: Config) -> bool:
     except ZernioAuthError:
         raise
     except Exception as exc:
-        _log.warning("Zernio auth probe failed (treating as unreachable): %s: %s",
-                     type(exc).__name__, str(exc)[:140])
+        _log.warning("Zernio auth probe failed (treating as unreachable): %s: %s", type(exc).__name__, str(exc)[:140])
         return False
 
 
 def _extract_zernio_permalink(body) -> Optional[str]:
     # metrics imports this module for _zbase/_zkey; permalink needs _zernio_platform_rows from metrics.
     from fanops.post.metrics.zernio_read import _zernio_platform_rows
+
     for p in _zernio_platform_rows(body):
-        for k in ("platformPostUrl", "permalink", "postUrl", "publicUrl", "url", "link", "shareUrl", "share_url", "releaseURL"):
+        for k in (
+            "platformPostUrl",
+            "permalink",
+            "postUrl",
+            "publicUrl",
+            "url",
+            "link",
+            "shareUrl",
+            "share_url",
+            "releaseURL",
+        ):
             v = p.get(k)
-            if isinstance(v, str) and v.startswith("http"): return v
-    if not isinstance(body, dict): return None
-    for k in ("permalink", "postUrl", "publicUrl", "url", "link", "shareUrl", "share_url", "releaseURL", "platformPostUrl"):
+            if isinstance(v, str) and v.startswith("http"):
+                return v
+    if not isinstance(body, dict):
+        return None
+    for k in (
+        "permalink",
+        "postUrl",
+        "publicUrl",
+        "url",
+        "link",
+        "shareUrl",
+        "share_url",
+        "releaseURL",
+        "platformPostUrl",
+    ):
         v = body.get(k)
-        if isinstance(v, str) and v: return v
+        if isinstance(v, str) and v:
+            return v
     for wrap in ("post", "data", "result"):
         nested = body.get(wrap)
         if isinstance(nested, dict):
             u = _extract_zernio_permalink(nested)
-            if u: return u
+            if u:
+                return u
     return None
 
 
@@ -510,8 +568,13 @@ class ZernioPoster:
         try:
             return resp.json(), True
         except Exception as exc:
-            get_logger(self.cfg)("publish", post_id, f"zernio_{site}_body_unparsed", site=f"zernio.{site}.parse",
-                                err=f"{type(exc).__name__}: {redact(str(exc), self.cfg.zernio_api_key, limit=120)}")
+            get_logger(self.cfg)(
+                "publish",
+                post_id,
+                f"zernio_{site}_body_unparsed",
+                site=f"zernio.{site}.parse",
+                err=f"{type(exc).__name__}: {redact(str(exc), self.cfg.zernio_api_key, limit=120)}",
+            )
             return None, False
 
     def _create(self, post, led: Ledger) -> ZernioCreateResult:
@@ -525,18 +588,24 @@ class ZernioPoster:
         re-queueable and re-queueing a landed post is the double-post this exists to prevent."""
         bad = _require_request_identity(post)
         if bad is not None:
-            return bad                                   # ZERO network calls (I-10) — never fabricate an id
+            return bad  # ZERO network calls (I-10) — never fabricate an id
         rid = _request_id(post)
         from fanops.caption_compose import posted_text_for, split_posted_caption
+
         content = posted_text_for(self.cfg, led, post)
         youtube = post.platform.value == "youtube"
-        payload = build_zernio_payload(account_id=post.account_id, platform=post.platform.value,
-                                       content=content,
-                                       media_urls=post.media_urls, scheduled_time=post.scheduled_time,
-                                       title=_youtube_title(self.cfg, led, post) if youtube else None,
-                                       tags=split_posted_caption(content)[1] if youtube else None)
+        payload = build_zernio_payload(
+            account_id=post.account_id,
+            platform=post.platform.value,
+            content=content,
+            media_urls=post.media_urls,
+            scheduled_time=post.scheduled_time,
+            title=_youtube_title(self.cfg, led, post) if youtube else None,
+            tags=split_posted_caption(content)[1] if youtube else None,
+        )
         post.sent_content = content
-        headers = dict(self.headers); headers["Idempotency-Key"] = rid
+        headers = dict(self.headers)
+        headers["Idempotency-Key"] = rid
         started = time.monotonic()
         delay, sent_any = 1.0, False
         for attempt in range(_MAX_RETRIES):
@@ -551,12 +620,16 @@ class ZernioPoster:
                     # reached Zernio, park instead.
                     wait = delay + random.uniform(0, delay)
                     if attempt < _MAX_RETRIES - 1 and _fits_deadline(started, wait):
-                        time.sleep(wait); delay *= 2; continue
+                        time.sleep(wait)
+                        delay *= 2
+                        continue
                     if not sent_any:
                         raise
-                    return ReconciliationRequired("connect_timeout_after_send",
-                                                  f"an earlier attempt reached Zernio and this one could not re-check "
-                                                  f"within {_RETRY_DEADLINE_S:.0f}s — may be live")
+                    return ReconciliationRequired(
+                        "connect_timeout_after_send",
+                        f"an earlier attempt reached Zernio and this one could not re-check "
+                        f"within {_RETRY_DEADLINE_S:.0f}s — may be live",
+                    )
                 if isinstance(exc, requests.exceptions.ReadTimeout):
                     # The request left this host (same Idempotency-Key). Retry is a REPLAY, not a second
                     # create, as long as it lands inside the key's 24 h. Immediate park was
@@ -564,16 +637,22 @@ class ZernioPoster:
                     sent_any = True
                     wait = delay + random.uniform(0, delay)
                     if attempt < _MAX_RETRIES - 1 and _fits_deadline(started, wait):
-                        time.sleep(wait); delay *= 2; continue
-                    return ReconciliationRequired("network_error_may_be_live",
-                                                  f"{type(exc).__name__}: {redact(str(exc), self.cfg.zernio_api_key, limit=160)}")
+                        time.sleep(wait)
+                        delay *= 2
+                        continue
+                    return ReconciliationRequired(
+                        "network_error_may_be_live",
+                        f"{type(exc).__name__}: {redact(str(exc), self.cfg.zernio_api_key, limit=160)}",
+                    )
                 # Other transport (connection reset after send): the body may have landed. Park; do
                 # NOT re-POST. A retry here is not proven to be the same in-window replay.
                 sent_any = True
-                return ReconciliationRequired("network_error_may_be_live",
-                                              f"{type(exc).__name__}: {redact(str(exc), self.cfg.zernio_api_key, limit=160)}")
-            sent_any = True                              # a RESPONSE proves the request reached Zernio
-            if 200 <= resp.status_code < 300:               # 201 not yet due, 202 due now (publishing is a job)
+                return ReconciliationRequired(
+                    "network_error_may_be_live",
+                    f"{type(exc).__name__}: {redact(str(exc), self.cfg.zernio_api_key, limit=160)}",
+                )
+            sent_any = True  # a RESPONSE proves the request reached Zernio
+            if 200 <= resp.status_code < 300:  # 201 not yet due, 202 due now (publishing is a job)
                 parsed: ZernioCreateResult | None = None
                 body = None
                 self._create_2xx_body = None
@@ -581,9 +660,13 @@ class ZernioPoster:
                     body = resp.json()
                     parsed = _parse_create_body(body)
                 except Exception as exc:
-                    get_logger(self.cfg)("publish", post.id, "zernio_2xx_body_unparsed",
-                                        site="zernio.create.parse",
-                                        err=f"{type(exc).__name__}: {redact(str(exc), self.cfg.zernio_api_key, limit=120)}")
+                    get_logger(self.cfg)(
+                        "publish",
+                        post.id,
+                        "zernio_2xx_body_unparsed",
+                        site="zernio.create.parse",
+                        err=f"{type(exc).__name__}: {redact(str(exc), self.cfg.zernio_api_key, limit=120)}",
+                    )
                     parsed = None
                 if isinstance(parsed, Created):
                     self._create_2xx_body = body
@@ -591,7 +674,9 @@ class ZernioPoster:
                 if parsed is not None:
                     return parsed
                 # Non-JSON / unreadable 2xx: Zernio accepted SOMETHING we cannot identify. NEVER terminal.
-                return ReconciliationRequired("success_unreadable_body", "2xx but the body did not parse — body withheld")
+                return ReconciliationRequired(
+                    "success_unreadable_body", "2xx but the body did not parse — body withheld"
+                )
             if resp.status_code == 401:
                 code = _error_of(self._error_body(resp, post.id, "401")[0]).get("code")
                 if code in (None, "", "invalid_credentials"):
@@ -604,9 +689,11 @@ class ZernioPoster:
                 if _error_of(body).get("code") == "idempotency_key_reused":
                     # The key was sent before with a different body, and this request created nothing: the key is
                     # burnt. `publish` moves the post to its next send generation, so its next send is a new create.
-                    return TerminalFailure("idempotency_key_reused",
-                                           "(422) this post's Idempotency-Key was burnt by an earlier create; "
-                                           "the next send is a new create")
+                    return TerminalFailure(
+                        "idempotency_key_reused",
+                        "(422) this post's Idempotency-Key was burnt by an earlier create; "
+                        "the next send is a new create",
+                    )
                 return TerminalFailure("http_422", "(422) body withheld")
             if resp.status_code == 409:
                 # R-3: a 409 is DUPLICATE-CONTENT and is NOT `failed`. Zernio is a hosted SCHEDULER, so this
@@ -627,19 +714,28 @@ class ZernioPoster:
                     if wait is None:
                         wait = delay + random.uniform(0, delay)
                     if attempt < _MAX_RETRIES - 1 and _fits_deadline(started, wait):
-                        time.sleep(wait); delay *= 2; continue
-                    return ReconciliationRequired("idempotency_conflict",
-                                                  f"409 and the retry budget ({_RETRY_DEADLINE_S:.0f}s) is spent — an "
-                                                  "earlier send with this key is still in flight; may be live")
+                        time.sleep(wait)
+                        delay *= 2
+                        continue
+                    return ReconciliationRequired(
+                        "idempotency_conflict",
+                        f"409 and the retry budget ({_RETRY_DEADLINE_S:.0f}s) is spent — an "
+                        "earlier send with this key is still in flight; may be live",
+                    )
                 if read and code not in (None, "duplicate_content"):
                     return ReconciliationRequired("conflict_409", f"Zernio 409 {code} — reconcile by hand")
                 cand = _extract_409_candidate(body) if read else None
                 unread = "" if read else " (409 body unreadable — a candidate may exist but could not be read)"
-                return ReconciliationRequired("duplicate_content_409",
-                                              "Zernio reports duplicate content in its 24h window — identity UNPROVEN, "
-                                              f"reconcile by hand{unread}", candidate_post_id=cand)
+                return ReconciliationRequired(
+                    "duplicate_content_409",
+                    "Zernio reports duplicate content in its 24h window — identity UNPROVEN, "
+                    f"reconcile by hand{unread}",
+                    candidate_post_id=cand,
+                )
             if 500 <= resp.status_code < 600:
-                return ReconciliationRequired("http_5xx", f"zernio {resp.status_code}, may be live (reconcile by hand) — body withheld")
+                return ReconciliationRequired(
+                    "http_5xx", f"zernio {resp.status_code}, may be live (reconcile by hand) — body withheld"
+                )
             if resp.status_code == 429:
                 # The request REACHED Zernio, so the create may already have landed — this is exactly the
                 # R-1 branch that used to re-POST bare. Retry only if the wait still lands the next SEND
@@ -648,10 +744,14 @@ class ZernioPoster:
                 if wait is None:
                     wait = delay + random.uniform(0, delay)
                 if attempt < _MAX_RETRIES - 1 and _fits_deadline(started, wait):
-                    time.sleep(wait); delay *= 2; continue
-                return ReconciliationRequired("rate_limited_may_be_live",
-                                              f"429 and the retry budget ({_RETRY_DEADLINE_S:.0f}s) is spent — the create "
-                                              f"may already have landed; body withheld")
+                    time.sleep(wait)
+                    delay *= 2
+                    continue
+                return ReconciliationRequired(
+                    "rate_limited_may_be_live",
+                    f"429 and the retry budget ({_RETRY_DEADLINE_S:.0f}s) is spent — the create "
+                    f"may already have landed; body withheld",
+                )
             # Other 4xx: a verdict re-sending cannot change. The body stays WITHHELD — display prose must
             # never carry a status dump that could confuse operators; classification is ErrorKind at write.
             return TerminalFailure(f"http_{resp.status_code}", f"({resp.status_code}) body withheld")
@@ -665,7 +765,7 @@ class ZernioPoster:
         candidate is never a submission_id", "a burnt key moves the send generation") has exactly one owner
         to review."""
         post = led.posts[post_id]
-        result = self._create(post, led)                 # ZernioAuthError propagates: halts the run (run.py H8)
+        result = self._create(post, led)  # ZernioAuthError propagates: halts the run (run.py H8)
         if isinstance(result, Created):
             # `submitted` + a real id. A first create and a replay of the same key are the SAME logical submission.
             # Zernio usually returns no permalink at create; when the 2xx body carries one, persist it.
@@ -673,30 +773,51 @@ class ZernioPoster:
             post = led.posts[post_id]
             post.submission_id = result.post_id
             if self._create_2xx_body is not None:
-                post.public_url = (safe_public_url(_extract_zernio_permalink(self._create_2xx_body))
-                                   or safe_public_url(post.public_url))
+                post.public_url = safe_public_url(_extract_zernio_permalink(self._create_2xx_body)) or safe_public_url(
+                    post.public_url
+                )
                 if post.platform.value in ("instagram", "youtube") and not post.media_id:
                     from fanops.post.metrics.zernio_read import _zernio_platform_post_id
-                    post.media_id = _zernio_platform_post_id(self._create_2xx_body)   # the platform's own id
+
+                    post.media_id = _zernio_platform_post_id(self._create_2xx_body)  # the platform's own id
             self._create_2xx_body = None
         elif isinstance(result, ReconciliationRequired):
             cand = f" candidate={result.candidate_post_id}" if result.candidate_post_id else ""
-            led.set_post_state(post_id, PostState.needs_reconcile,
-                               error_reason=f"zernio {result.reason}:{cand} {result.evidence}"[:400])
+            led.set_post_state(
+                post_id,
+                PostState.needs_reconcile,
+                error_reason=f"zernio {result.reason}:{cand} {result.evidence}"[:400],
+            )
             post = led.posts[post_id]
-            post.reconcile_candidate_id = result.candidate_post_id   # NEVER submission_id (report 11 §5)
+            post.reconcile_candidate_id = result.candidate_post_id  # NEVER submission_id (report 11 §5)
             # Mirror the candidate into error_reason too: models.py is extra="ignore" (deliberate, pinned
             # forward-compat), so an OLDER binary loading this ledger drops the new key entirely — the
             # mirror is then the only surviving copy. (error_reason set via set_post_state above.)
             # error_reason is not the operator's log: every park also writes one run.log line naming its kind.
-            get_logger(self.cfg)("publish", post_id, "parked_needs_reconcile", reason=result.reason,
-                                 account=post.account, platform=post.platform.value)
-        else:                                            # TerminalFailure — the ONLY re-queueable verdict
-            led.set_post_state(post_id, PostState.failed, error_kind=_error_kind_for_terminal(result),
-                               error_reason=f"zernio {result.reason}: {result.evidence}"[:400])
-            if result.reason == "idempotency_key_reused":   # a burnt key: the next send is a new create
+            get_logger(self.cfg)(
+                "publish",
+                post_id,
+                "parked_needs_reconcile",
+                reason=result.reason,
+                account=post.account,
+                platform=post.platform.value,
+            )
+        else:  # TerminalFailure — the ONLY re-queueable verdict
+            led.set_post_state(
+                post_id,
+                PostState.failed,
+                error_kind=_error_kind_for_terminal(result),
+                error_reason=f"zernio {result.reason}: {result.evidence}"[:400],
+            )
+            if result.reason == "idempotency_key_reused":  # a burnt key: the next send is a new create
                 post = led.posts[post_id]
                 post.send_generation += 1
-                get_logger(self.cfg)("publish", post_id, "key_burnt", account=post.account,
-                                     platform=post.platform.value, send_generation=post.send_generation)
+                get_logger(self.cfg)(
+                    "publish",
+                    post_id,
+                    "key_burnt",
+                    account=post.account,
+                    platform=post.platform.value,
+                    send_generation=post.send_generation,
+                )
         return led

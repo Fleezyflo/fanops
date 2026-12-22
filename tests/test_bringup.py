@@ -9,6 +9,7 @@ git-advisory-never-mutates invariant, the
 daemon freshness restart, the honest verdict, idempotent re-run, and the non-darwin typed skip.
 
 os.environ / HOME are sandboxed per test via monkeypatch (clean teardown; no leak — tests/CLAUDE.md)."""
+
 from __future__ import annotations
 import os, subprocess
 from datetime import datetime, timedelta, timezone
@@ -22,17 +23,20 @@ def _stub_answering_fingerprint(monkeypatch, cfg):
     """A raw accept is not a fresh resident. The wait poll asks for the running sha."""
     sha, _src = daemon._version_signal(cfg)
     monkeypatch.setattr(
-        daemon_studio, "_studio_get_fingerprint",
+        daemon_studio,
+        "_studio_get_fingerprint",
         lambda *a, **k: {"sha": sha, "pid": 4242, "generation": "brought-up"},
     )
 
 
 # ── mock helpers (mirror tests/test_daemon_keeper.py::_fake_launchctl) ────────────────────────
 
+
 def _fake_launchctl(**spec):
     """Fake launchctl: per-verb (rc, stdout); `print gui/<uid>/<label>` keyed by the domain string.
     Records every argv so a test can assert kickstart fired / a mutating verb did NOT."""
     calls: list[list[str]] = []
+
     def run(cmd, *a, **k):
         calls.append(list(cmd))
         verb = cmd[1] if len(cmd) > 1 else ""
@@ -41,6 +45,7 @@ def _fake_launchctl(**spec):
         else:
             rc, out = spec.get(verb, (0, ""))
         return subprocess.CompletedProcess(cmd, rc, stdout=out, stderr="")
+
     run.calls = calls
     return run
 
@@ -48,30 +53,39 @@ def _fake_launchctl(**spec):
 def _write_heartbeat(cfg: Config, *, ts: datetime, version: str = "0.3.0") -> None:
     """Append one JSON loop-heartbeat line to cfg.log_path (what daemon freshness reads)."""
     import json
+
     cfg.reports.mkdir(parents=True, exist_ok=True)
-    rec = {"stage": "heartbeat", "origin": "loop", "ts": ts.isoformat(),
-           "heartbeat": ts.isoformat(), "fanops_version": version}
+    rec = {
+        "stage": "heartbeat",
+        "origin": "loop",
+        "ts": ts.isoformat(),
+        "heartbeat": ts.isoformat(),
+        "fanops_version": version,
+    }
     with cfg.log_path.open("a") as fh:
         fh.write(json.dumps(rec) + "\n")
 
 
 # ── git plane: ADVISORY, non-mutating ─────────────────────────────────────────────────────────
 
+
 def test_git_plane_reports_behind_without_failing_and_never_mutates(tmp_path, monkeypatch):
     # The real argv is `git -C <root> <subcommand> …` — match the subcommand anywhere in argv, not
     # a fixed slot, so the assertion tracks the actual command shape.
     calls: list[list[str]] = []
+
     def fake_git(cmd, *a, **k):
         calls.append(list(cmd))
-        if "rev-list" in cmd:                        # left-right count: ahead \t behind
+        if "rev-list" in cmd:  # left-right count: ahead \t behind
             return subprocess.CompletedProcess(cmd, 0, stdout="0\t7\n", stderr="")
-        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")   # fetch (+ any other)
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")  # fetch (+ any other)
+
     monkeypatch.setattr(daemon.subprocess, "run", fake_git)
     cfg = Config(root=tmp_path)
 
     plane = daemon._plane_git(cfg)
 
-    assert plane["ok"] is True                       # advisory -> never fails the run
+    assert plane["ok"] is True  # advisory -> never fails the run
     assert plane["behind"] == 7
     assert "7" in plane["detail"]
     # the non-goal that MATTERS: bring-up must NEVER mutate the tree — no mutating verb in ANY argv
@@ -82,13 +96,15 @@ def test_git_plane_reports_behind_without_failing_and_never_mutates(tmp_path, mo
 def test_git_plane_fetch_failure_is_still_advisory(tmp_path, monkeypatch):
     def fake_git(cmd, *a, **k):
         return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="network down")
+
     monkeypatch.setattr(daemon.subprocess, "run", fake_git)
     cfg = Config(root=tmp_path)
     plane = daemon._plane_git(cfg)
-    assert plane["ok"] is True                       # a fetch failure never blocks bring-up
+    assert plane["ok"] is True  # a fetch failure never blocks bring-up
 
 
 # ── the composer: three planes, no scheduler stack to shell ───────────────────────────────────
+
 
 def test_up_composes_git_daemon_studio_and_reaches_ready(tmp_path, monkeypatch):
     """A live Zernio deployment brings up three planes in order — git, daemon, studio — and shells no
@@ -118,6 +134,7 @@ def test_up_composes_git_daemon_studio_and_reaches_ready(tmp_path, monkeypatch):
 
 # ── daemon plane: freshness restart when already running ──────────────────────────────────────
 
+
 def test_daemon_plane_kickstarts_running_daemon_and_confirms_fresh_heartbeat(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setattr(daemon.sys, "platform", "darwin")
@@ -127,7 +144,7 @@ def test_daemon_plane_kickstarts_running_daemon_and_confirms_fresh_heartbeat(tmp
     cfg = Config(root=tmp_path)
     daemon.plist_path().parent.mkdir(parents=True, exist_ok=True)
     daemon.plist_path().write_text(daemon.render_plist(cfg, interval=600))
-    fake = _fake_launchctl(**{main_print: (0, '\t"PID" = 4321;\n')})   # already loaded + running
+    fake = _fake_launchctl(**{main_print: (0, '\t"PID" = 4321;\n')})  # already loaded + running
     monkeypatch.setattr(daemon.subprocess, "run", fake)
     _write_heartbeat(cfg, ts=datetime.now(timezone.utc) + timedelta(hours=1))
 
@@ -135,8 +152,9 @@ def test_daemon_plane_kickstarts_running_daemon_and_confirms_fresh_heartbeat(tmp
 
     assert plane["ok"] is True
     assert plane["restarted"] is True
-    assert any(c[1] == "kickstart" and c[-1] == main_print for c in fake.calls), \
+    assert any(c[1] == "kickstart" and c[-1] == main_print for c in fake.calls), (
         f"expected kickstart -k on the running daemon, calls={fake.calls}"
+    )
 
 
 def test_daemon_plane_kickstart_waits_past_throttle_interval(tmp_path, monkeypatch):
@@ -175,8 +193,9 @@ def test_daemon_plane_kickstart_waits_past_throttle_interval(tmp_path, monkeypat
     assert plane["ok"] is True, plane
     assert plane["restarted"] is True
     assert seen_kickstart_timeout, "kickstart never invoked"
-    assert seen_kickstart_timeout[0] >= daemon._MIN_INTERVAL, \
+    assert seen_kickstart_timeout[0] >= daemon._MIN_INTERVAL, (
         f"kickstart timeout {seen_kickstart_timeout[0]} must cover ThrottleInterval={daemon._MIN_INTERVAL}"
+    )
 
 
 def test_daemon_plane_kickstart_real_failure_still_not_ready(tmp_path, monkeypatch):
@@ -208,6 +227,7 @@ def test_daemon_plane_ensures_then_loads_when_not_running(tmp_path, monkeypatch)
     cfg = Config(root=tmp_path)
     daemon.plist_path().parent.mkdir(parents=True, exist_ok=True)
     daemon.plist_path().write_text(daemon.render_plist(cfg, interval=600))
+
     # print says NOT loaded until a bootstrap happens; ensure() bootstraps it
     def run(cmd, *a, **k):
         if len(cmd) > 1 and cmd[1] == "print" and cmd[2] == main_print:
@@ -215,6 +235,7 @@ def test_daemon_plane_ensures_then_loads_when_not_running(tmp_path, monkeypatch)
             return subprocess.CompletedProcess(cmd, 0 if loaded else 1, stdout="", stderr="")
         run.calls.append(list(cmd))
         return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
     run.calls = []
     monkeypatch.setattr(daemon.subprocess, "run", run)
     monkeypatch.setattr(daemon, "_heartbeat_fresh_since", lambda cfg, since, **k: True)
@@ -251,13 +272,14 @@ def test_daemon_plane_off_darwin_typed_skip_no_exception(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setattr(daemon.sys, "platform", "linux")
     cfg = Config(root=tmp_path)
-    plane = daemon._plane_daemon(cfg, kickstart=True)   # must NOT raise
+    plane = daemon._plane_daemon(cfg, kickstart=True)  # must NOT raise
     assert plane["ok"] is False
     assert plane["skipped"] is True
     assert "macOS" in plane["detail"] or "launchd" in plane["detail"]
 
 
 # ── studio plane: report-only ─────────────────────────────────────────────────────────────────
+
 
 def test_studio_plane_reports_up_when_port_answers(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
@@ -289,8 +311,7 @@ def test_studio_plane_kickstarts_when_plist_present(tmp_path, monkeypatch):
     plane = daemon._plane_studio(cfg)
     assert plane["ok"] is True and plane["report_only"] is True
     assert "cycled onto current code" in plane["detail"]
-    assert any(c[:3] == ["launchctl", "kickstart", "-k"] and c[-1].endswith(daemon.STUDIO_LABEL)
-               for c in fake.calls)
+    assert any(c[:3] == ["launchctl", "kickstart", "-k"] and c[-1].endswith(daemon.STUDIO_LABEL) for c in fake.calls)
 
 
 def test_studio_plane_waits_for_port_to_come_back_after_kickstart(tmp_path, monkeypatch):
@@ -331,6 +352,7 @@ def test_keeper_studio_redeploy_probes_once_and_never_polls(tmp_path, monkeypatc
 
 # ── heartbeat freshness helper ────────────────────────────────────────────────────────────────
 
+
 def test_heartbeat_fresh_since_true_when_newer(tmp_path):
     cfg = Config(root=tmp_path)
     since = datetime.now(timezone.utc)
@@ -341,7 +363,7 @@ def test_heartbeat_fresh_since_true_when_newer(tmp_path):
 def test_heartbeat_fresh_since_false_when_only_stale(tmp_path):
     cfg = Config(root=tmp_path)
     since = datetime.now(timezone.utc)
-    _write_heartbeat(cfg, ts=since - timedelta(seconds=30))   # older than the restart instant
+    _write_heartbeat(cfg, ts=since - timedelta(seconds=30))  # older than the restart instant
     assert daemon._heartbeat_fresh_since(cfg, since, tries=2, step=0.0) is False
 
 
@@ -350,18 +372,24 @@ def test_heartbeat_fresh_since_true_on_any_new_line_not_only_loop_heartbeat(tmp_
     # daemon proves healthy on its FIRST stage line — not only after a whole pass finishes (a loop
     # heartbeat lands only then). A non-heartbeat line newer than the restart instant is enough.
     import json
+
     cfg = Config(root=tmp_path)
     cfg.reports.mkdir(parents=True, exist_ok=True)
     since = datetime.now(timezone.utc)
-    rec = {"ts": (since + timedelta(seconds=3)).isoformat(), "level": "info",
-           "stage": "transcribe", "unit_id": "src-1", "outcome": "ok"}   # a NON-heartbeat stage line
+    rec = {
+        "ts": (since + timedelta(seconds=3)).isoformat(),
+        "level": "info",
+        "stage": "transcribe",
+        "unit_id": "src-1",
+        "outcome": "ok",
+    }  # a NON-heartbeat stage line
     cfg.log_path.write_text(json.dumps(rec) + "\n")
     assert daemon._heartbeat_fresh_since(cfg, since, tries=2, step=0.0) is True
 
 
-def _stub_planes(monkeypatch, *, git=True, daemon_ok=True, studio=True,
-                 order_sink=None):
+def _stub_planes(monkeypatch, *, git=True, daemon_ok=True, studio=True, order_sink=None):
     """Replace each plane helper with a stub that records call order and returns a fixed verdict."""
+
     def mk(name, ok, extra=None):
         def _p(cfg, *a, **k):
             if order_sink is not None:
@@ -370,7 +398,9 @@ def _stub_planes(monkeypatch, *, git=True, daemon_ok=True, studio=True,
             if extra:
                 d.update(extra)
             return d
+
         return _p
+
     monkeypatch.setattr(daemon, "_plane_git", mk("git", git, {"behind": 0}))
     monkeypatch.setattr(daemon, "_plane_daemon", mk("daemon", daemon_ok, {"restarted": False}))
     monkeypatch.setattr(daemon, "_plane_studio", mk("studio", studio, {"report_only": True}))
@@ -384,7 +414,8 @@ def test_no_publish_side_effect_in_bringup(tmp_path, monkeypatch):
     cfg = Config(root=tmp_path)
     res = daemon.up(cfg, kickstart=True)
     assert res["ready"] is True
-    assert os.getenv("FANOPS_LIVE") in (None, "")          # never set by bring-up
+    assert os.getenv("FANOPS_LIVE") in (None, "")  # never set by bring-up
+
 
 def test_daemon_plane_no_dep_drift_leaves_detail_unchanged(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
@@ -420,7 +451,7 @@ def test_daemon_plane_dep_drift_syncs_before_kickstart(tmp_path, monkeypatch):
     monkeypatch.setattr(daemon, "_heartbeat_fresh_since", lambda cfg, since, **k: True)
     monkeypatch.setattr(daemon, "_pump_code", lambda _c, _pid: "same")
     monkeypatch.setattr(daemon, "_version_signal", lambda cfg: ("same", "git-head"))
-    notes = iter([(True, "deps synced"), (True, "")])       # ensure syncs; the plane's own check is then fresh
+    notes = iter([(True, "deps synced"), (True, "")])  # ensure syncs; the plane's own check is then fresh
     monkeypatch.setattr(daemon, "_sync_locked_deps", lambda: next(notes))
 
     plane = daemon._plane_daemon(cfg, kickstart=True)
@@ -441,12 +472,10 @@ def test_daemon_plane_dep_sync_failure_skips_kickstart(tmp_path, monkeypatch):
     daemon.plist_path().write_text(daemon.render_plist(cfg, interval=600))
     fake = _fake_launchctl(**{main_print: (0, '\t"PID" = 4321;\n')})
     monkeypatch.setattr(daemon.subprocess, "run", fake)
-    monkeypatch.setattr(daemon, "_sync_locked_deps",
-                        lambda: (False, "deps sync failed: boom"))
+    monkeypatch.setattr(daemon, "_sync_locked_deps", lambda: (False, "deps sync failed: boom"))
 
     plane = daemon._plane_daemon(cfg, kickstart=True)
 
     assert plane["ok"] is False and plane["restarted"] is False
     assert "deps sync failed" in plane["detail"]
     assert not any(c[1] == "kickstart" for c in fake.calls)
-

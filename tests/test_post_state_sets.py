@@ -25,8 +25,15 @@ import pytest
 
 from fanops import models
 from fanops.ledger import Ledger
-from fanops.models import (PostState, _LIVE_POST_STATES, _NOT_LIVE_POST_STATES, _PROTECTED_POST_STATES,
-                           _REVIEW_REVERT_ALLOWED, _REVIEW_REVERT_BLOCKED, _UNPROTECTED_POST_STATES)
+from fanops.models import (
+    PostState,
+    _LIVE_POST_STATES,
+    _NOT_LIVE_POST_STATES,
+    _PROTECTED_POST_STATES,
+    _REVIEW_REVERT_ALLOWED,
+    _REVIEW_REVERT_BLOCKED,
+    _UNPROTECTED_POST_STATES,
+)
 
 
 def _unclassified(members, *sets):
@@ -46,13 +53,15 @@ PAIRS = [
 
 # --- exhaustiveness: the guard the state-set zoo lacked ----------------------------------------------
 
+
 @pytest.mark.parametrize("name,positive,complement", PAIRS)
 def test_every_post_state_is_explicitly_classified(name, positive, complement):
     """Adding a PostState member without classifying it FAILS here, for every one of the three questions."""
     unclassified = _unclassified(set(PostState), positive, complement)
     assert unclassified == set(), (
         f"PostState member(s) {sorted(s.value for s in unclassified)} are classified by neither side of the "
-        f"{name!r} pair — classify them beside PostState in models.py, do not let the complement default")
+        f"{name!r} pair — classify them beside PostState in models.py, do not let the complement default"
+    )
 
 
 @pytest.mark.parametrize("name,positive,complement", PAIRS)
@@ -64,6 +73,7 @@ def test_each_pair_is_disjoint(name, positive, complement):
 class _HypotheticalPostState(str, Enum):
     """Tomorrow's PostState member, stood in for without editing the live enum. Its value must not collide
     with a real one, or the control would be classified by accident and prove nothing."""
+
     shadowbanned = "shadowbanned"
 
 
@@ -85,20 +95,33 @@ def test_a_new_post_state_member_would_fail_the_guard(name, positive, complement
 
 # --- the move preserved the sets exactly (this was a relocation, not a redefinition) ------------------
 
+
 def test_live_post_states_membership_type_and_order_are_unchanged():
     """A TUPLE in this ORDER, not a frozenset: `post_is_remote_or_publishable` concatenates it, the protected
     superset is built by concatenating it, and test_ledger_cascade_protect asserts tuple equality."""
-    assert _LIVE_POST_STATES == (PostState.published, PostState.analyzed, PostState.submitted,
-                                 PostState.submitting, PostState.needs_reconcile)
+    assert _LIVE_POST_STATES == (
+        PostState.published,
+        PostState.analyzed,
+        PostState.submitted,
+        PostState.submitting,
+        PostState.needs_reconcile,
+    )
     assert isinstance(_LIVE_POST_STATES, tuple)
-    assert PostState.awaiting_approval not in _LIVE_POST_STATES   # never shipped — not "live"
-    assert PostState.queued not in _LIVE_POST_STATES              # approved, still not shipped
+    assert PostState.awaiting_approval not in _LIVE_POST_STATES  # never shipped — not "live"
+    assert PostState.queued not in _LIVE_POST_STATES  # approved, still not shipped
 
 
 def test_protected_post_states_membership_type_and_order_are_unchanged():
-    assert _PROTECTED_POST_STATES == (PostState.published, PostState.analyzed, PostState.submitted,
-                                      PostState.submitting, PostState.needs_reconcile,
-                                      PostState.awaiting_approval, PostState.queued, PostState.retired)
+    assert _PROTECTED_POST_STATES == (
+        PostState.published,
+        PostState.analyzed,
+        PostState.submitted,
+        PostState.submitting,
+        PostState.needs_reconcile,
+        PostState.awaiting_approval,
+        PostState.queued,
+        PostState.retired,
+    )
     assert isinstance(_PROTECTED_POST_STATES, tuple)
 
 
@@ -109,12 +132,13 @@ def test_protected_is_a_strict_superset_of_live():
 
 
 def test_review_revert_blocked_membership_is_unchanged():
-    assert _REVIEW_REVERT_BLOCKED == frozenset({PostState.published, PostState.analyzed,
-                                                PostState.needs_reconcile, PostState.submitting,
-                                                PostState.submitted})
+    assert _REVIEW_REVERT_BLOCKED == frozenset(
+        {PostState.published, PostState.analyzed, PostState.needs_reconcile, PostState.submitting, PostState.submitted}
+    )
 
 
 # --- the readers resolve to the DEFINITION, not to a copy ---------------------------------------------
+
 
 def test_the_ledger_class_attributes_re_export_the_definitions():
     """`is`, not `==`: a copy could drift member-by-member and every equality assertion would still pass

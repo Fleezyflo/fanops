@@ -11,6 +11,7 @@ answer, or a corrupt answer leaves the moment unmatched (-> no intro_tease plan)
 clip are unaffected — a poisoned matcher pair must never wedge the loop. The gate key is EPHEMERAL (moment +
 candidate set + MATCHER_VERSION), SEPARATE from the durable content-addressed stitch_plan id, so changing
 the candidate pool or bumping the matcher reseeds the gate."""
+
 from __future__ import annotations
 import os
 from fanops.config import Config
@@ -23,8 +24,8 @@ from fanops.keyframes import extract_keyframes
 from fanops.control import load_guidance
 from fanops.compose import _IMAGE_EXTS
 
-MATCHER_VERSION = "v1"                            # bump to re-run every pairing when the matcher logic changes
-_INTRO_AWAITING = awaiting("intro_tease")         # "clean_awaiting_strategy:intro_tease"
+MATCHER_VERSION = "v1"  # bump to re-run every pairing when the matcher logic changes
+_INTRO_AWAITING = awaiting("intro_tease")  # "clean_awaiting_strategy:intro_tease"
 # a candidate intro asset is unusable in these states: retired/error are gone/broken; discovered is an
 # unconfirmed rebuild orphan (M1) — inert until promoted, so never offered to the matcher.
 _UNUSABLE_SOURCE_STATES = (SourceState.retired, SourceState.error, SourceState.discovered)
@@ -33,21 +34,28 @@ _UNUSABLE_SOURCE_STATES = (SourceState.retired, SourceState.error, SourceState.d
 def _candidates(led: Ledger) -> list[Source]:
     """The intro-asset pool: THIRD-PARTY sources (operator-handed outside footage, M1) in a usable state,
     sorted by id so the gate key + payload are stable across request->ingest within a pass."""
-    return sorted([s for s in led.sources.values()
-                   if s.origin_kind == "third_party" and s.state not in _UNUSABLE_SOURCE_STATES],
-                  key=lambda s: s.id)
+    return sorted(
+        [s for s in led.sources.values() if s.origin_kind == "third_party" and s.state not in _UNUSABLE_SOURCE_STATES],
+        key=lambda s: s.id,
+    )
 
 
 _TERMINAL_MOMENT_STATES = (MomentState.retired, MomentState.error)
+
 
 def _reserved(led: Ledger) -> list[Moment]:
     """Moments the router reserved for intro_tease — what this matcher owns. NOT filtered to `decided`: the
     bare-render loop advances a reserved moment to `clipped` BEFORE this matcher runs, and the reservation
     (hook_strategy) persists across that — so matching on the reservation (minus terminal states) is correct,
     mirroring the producer. Sorted by id for stable gate keys across request->ingest within a pass."""
-    return sorted([m for m in led.moments.values()
-                   if (m.hook_strategy or "") == _INTRO_AWAITING and m.state not in _TERMINAL_MOMENT_STATES],
-                  key=lambda m: m.id)
+    return sorted(
+        [
+            m
+            for m in led.moments.values()
+            if (m.hook_strategy or "") == _INTRO_AWAITING and m.state not in _TERMINAL_MOMENT_STATES
+        ],
+        key=lambda m: m.id,
+    )
 
 
 def _gate_key(m: Moment, cands: list[Source]) -> str:
@@ -65,8 +73,7 @@ def _frames(led: Ledger, cfg: Config, m: Moment) -> list[str]:
     src = led.sources.get(m.parent_id)
     if not (src and src.source_path and os.path.exists(src.source_path)):
         return []
-    return extract_keyframes(src.source_path, m.start, m.end, count=3,
-                             out_dir=cfg.agent_io / "keyframes" / m.id)
+    return extract_keyframes(src.source_path, m.start, m.end, count=3, out_dir=cfg.agent_io / "keyframes" / m.id)
 
 
 def _thumb(cfg: Config, s: Source) -> str | None:
@@ -93,18 +100,32 @@ def request_intro_match(led: Ledger, cfg: Config) -> Ledger:
     reserved = _reserved(led)
     if not cands or not reserved:
         return led
-    cand_payload = [{"asset_id": s.id, "origin_kind": s.origin_kind,
-                     "label": os.path.basename(s.source_path or ""), "thumbnail": _thumb(cfg, s)}
-                    for s in cands]
+    cand_payload = [
+        {
+            "asset_id": s.id,
+            "origin_kind": s.origin_kind,
+            "label": os.path.basename(s.source_path or ""),
+            "thumbnail": _thumb(cfg, s),
+        }
+        for s in cands
+    ]
     for m in reserved:
         key = _gate_key(m, cands)
         if latest_request_id(cfg, "intro_match", key) is not None:
             continue
-        payload = {"guidance": load_guidance(cfg), "matcher_version": MATCHER_VERSION,
-                   "clip": {"moment_id": m.id, "router_reason": m.hook_strategy, "hook": m.hook,
-                            "transcript_excerpt": m.transcript_excerpt, "reason": m.reason,
-                            "frames": _frames(led, cfg, m)},
-                   "candidates": cand_payload}
+        payload = {
+            "guidance": load_guidance(cfg),
+            "matcher_version": MATCHER_VERSION,
+            "clip": {
+                "moment_id": m.id,
+                "router_reason": m.hook_strategy,
+                "hook": m.hook,
+                "transcript_excerpt": m.transcript_excerpt,
+                "reason": m.reason,
+                "frames": _frames(led, cfg, m),
+            },
+            "candidates": cand_payload,
+        }
         write_request(cfg, kind="intro_match", key=key, payload=payload)
     return led
 
@@ -124,11 +145,17 @@ def ingest_intro_match(led: Ledger, cfg: Config) -> Ledger:
         dec = read_response(cfg, "intro_match", _gate_key(m, cands), IntroMatchDecision)
         if dec is None:
             continue
-        pairings = [{"asset_id": it.asset_id, "fit_score": float(it.fit_score),
-                     "rationale": it.rationale, "tease_text": it.tease_text}
-                    for it in dec.items
-                    if it.moment_id == m.id and it.asset_id in valid_ids and it.tease_text]
-        pairings.sort(key=lambda p: (-p["fit_score"], p["asset_id"]))   # best fit first, deterministic tie-break
+        pairings = [
+            {
+                "asset_id": it.asset_id,
+                "fit_score": float(it.fit_score),
+                "rationale": it.rationale,
+                "tease_text": it.tease_text,
+            }
+            for it in dec.items
+            if it.moment_id == m.id and it.asset_id in valid_ids and it.tease_text
+        ]
+        pairings.sort(key=lambda p: (-p["fit_score"], p["asset_id"]))  # best fit first, deterministic tie-break
         if pairings:
             led.moments[m.id].intro_matches = pairings
     return led

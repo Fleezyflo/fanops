@@ -16,7 +16,10 @@ def affinity_admits(cfg, moment, account) -> bool:
       - affinities != []   -> admit iff `account` is an owner (single-owner: exactly the owner(s))
     There is NO silent fan-to-all for an ATTRIBUTED moment: an account absent from a non-empty affinities set is
     DENIED. (Operator override may deliberately co-own a moment — affinities is then a >1 owner set.)"""
-    if not cfg.account_casting: return True
-    if moment is None: return False
-    if not moment.affinities: return True
+    if not cfg.account_casting:
+        return True
+    if moment is None:
+        return False
+    if not moment.affinities:
+        return True
     return account in moment.affinities

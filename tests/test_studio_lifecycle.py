@@ -42,6 +42,7 @@ def _stub_launchctl(monkeypatch, *, pid=5678, list_rc=0):
 
 def _stub_port(monkeypatch, *, up=True):
     if up:
+
         class _Sock:
             def __enter__(self):
                 return self
@@ -51,6 +52,7 @@ def _stub_port(monkeypatch, *, up=True):
 
         monkeypatch.setattr(socket, "create_connection", lambda *a, **k: _Sock())
     else:
+
         def _down(*a, **k):
             raise OSError("connection refused")
 
@@ -149,6 +151,7 @@ def test_install_studio_verifies_pid_and_generation(cfg, monkeypatch):
 def test_studio_app_fingerprint_payload(cfg):
     # MOL-728: GET /_fingerprint returns the resident's real pid/generation/sha
     from fanops.studio.app import create_app
+
     app = create_app(cfg)
     client = app.test_client()
     resp = client.get("/_fingerprint")

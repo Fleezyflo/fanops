@@ -22,4 +22,4 @@ def test_system_strip_reports_insights_blocked(tmp_path, monkeypatch):
 def test_system_strip_clean_when_not_blocked(tmp_path, monkeypatch):
     cfg = _cfg(tmp_path, monkeypatch)
     strip = views.build_system_strip(cfg)
-    assert strip["insights_blocked"] is False        # no breadcrumb -> no false alarm
+    assert strip["insights_blocked"] is False  # no breadcrumb -> no false alarm

@@ -1,4 +1,5 @@
 """MOL-965 WP2: strip / Go-Live / daemon / metrics project from one HealthReport."""
+
 from __future__ import annotations
 
 import json
@@ -90,8 +91,12 @@ def test_project_daemon_strip_fresh_heartbeat_is_alive():
 def test_project_daemon_strip_live_activity_wins_stale_heartbeat():
     snap = {"loaded": True, "installed": True, "interval": 600, "verdict": "stale-seed"}
     mid = project_daemon_strip(
-        snap, age=9999.0, stale=True, pending_gates=None,
-        run_line="run=1600 stage=transcribe", alive_mid=True,
+        snap,
+        age=9999.0,
+        stale=True,
+        pending_gates=None,
+        run_line="run=1600 stage=transcribe",
+        alive_mid=True,
     )
     assert mid["verdict"] == "alive"
     assert mid["run_line"] == "run=1600 stage=transcribe"
@@ -113,12 +118,20 @@ def test_project_daemon_strip_stale_without_activity():
 
 
 def test_project_daemon_strip_keeps_exec_fail_verdict():
-    snap = {"loaded": True, "installed": True, "interval": 600,
-            "verdict": "loaded but interpreter not executable: /missing/fanops"}
+    snap = {
+        "loaded": True,
+        "installed": True,
+        "interval": 600,
+        "verdict": "loaded but interpreter not executable: /missing/fanops",
+    }
     none = project_daemon_strip(snap, age=None, stale=True, run_line=None, alive_mid=False)
     assert "interpreter not executable" in none["verdict"]
     mid = project_daemon_strip(
-        snap, age=None, stale=True, run_line="run=1 stage=x", alive_mid=True,
+        snap,
+        age=None,
+        stale=True,
+        run_line="run=1 stage=x",
+        alive_mid=True,
     )
     assert "interpreter not executable" in mid["verdict"]
     assert mid["verdict"] != "alive"
@@ -159,6 +172,7 @@ def test_golive_status_unhealthy_on_empty_root(tmp_path, monkeypatch):
     """Go-Live readiness uses the real constructor — empty root is not doctor-clean."""
     monkeypatch.chdir(tmp_path)
     from fanops.studio import views_golive
+
     st = views_golive.golive_status(Config(root=tmp_path))
     assert st.checks and any(not c.get("ok", True) for c in st.checks)
 
@@ -174,6 +188,7 @@ def test_build_system_strip_half_live_from_live_flag_without_route(tmp_path, mon
         '{"accounts":[{"handle":"@ig","account_id":"1","platforms":["instagram"],"status":"active"}]}'
     )
     from fanops.studio import views
+
     strip = views.build_system_strip(cfg)
     assert strip["half_live"] is True
     assert "zernoi" in (strip.get("half_live_hint") or "")
@@ -193,13 +208,18 @@ def test_observe_build_health_report_skips_live_probes_and_daemon_status(tmp_pat
     from datetime import datetime, timezone
     import json
     from fanops.timeutil import iso_z
-    cfg.deps_health_path.write_text(json.dumps({
-        "checked_at": iso_z(datetime.now(timezone.utc)),
-        "deps": [
-            {"name": "zernio", "ok": False, "detail": "HTTP 502", "status_code": None},
-            {"name": "claude", "ok": True, "detail": "on PATH", "status_code": None},
-        ],
-    }))
+
+    cfg.deps_health_path.write_text(
+        json.dumps(
+            {
+                "checked_at": iso_z(datetime.now(timezone.utc)),
+                "deps": [
+                    {"name": "zernio", "ok": False, "detail": "HTTP 502", "status_code": None},
+                    {"name": "claude", "ok": True, "detail": "on PATH", "status_code": None},
+                ],
+            }
+        )
+    )
     http = []
 
     def fake_get(*a, **k):
@@ -209,6 +229,7 @@ def test_observe_build_health_report_skips_live_probes_and_daemon_status(tmp_pat
     monkeypatch.setattr("requests.get", fake_get)
     from fanops.health_model import build_health_report
     from fanops.health_projectors import project_strip_health
+
     rep = build_health_report(cfg, probe_policy="observe")
     strip = project_strip_health(rep)
     assert http == []
@@ -219,8 +240,9 @@ def test_doctor_note_and_strip_render_the_same_sending_backend(tmp_path, monkeyp
     """Live with FANOPS_POSTER unset: the doctor dict note and the Studio system strip both name the
     routed backend and its DepHealth detail from the same deps_health.json rows — never 'dryrun'."""
     pytest.importorskip("flask")
-    from flask import render_template                 # studio extra: imported only after importorskip
+    from flask import render_template  # studio extra: imported only after importorskip
     from fanops.studio.app import create_app
+
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("FANOPS_POSTER", raising=False)
     monkeypatch.setenv("FANOPS_LIVE", "1")
@@ -232,22 +254,42 @@ def test_doctor_note_and_strip_render_the_same_sending_backend(tmp_path, monkeyp
     monkeypatch.setattr("requests.get", fake_get)
     cfg = Config(root=tmp_path)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(json.dumps({"accounts": [
-        {"handle": "@ig", "account_id": "1", "platforms": ["instagram"], "status": "active",
-         "backends": {"instagram": "zernio"}, "integrations": {"instagram": "1"}}]}))
+    cfg.accounts_path.write_text(
+        json.dumps(
+            {
+                "accounts": [
+                    {
+                        "handle": "@ig",
+                        "account_id": "1",
+                        "platforms": ["instagram"],
+                        "status": "active",
+                        "backends": {"instagram": "zernio"},
+                        "integrations": {"instagram": "1"},
+                    }
+                ]
+            }
+        )
+    )
     cfg.control.mkdir(parents=True, exist_ok=True)
-    cfg.deps_health_path.write_text(json.dumps({
-        "checked_at": iso_z(datetime.now(timezone.utc)),
-        "deps": [{"name": "zernio", "ok": False, "detail": "unreachable", "status_code": None},
-                 {"name": "claude", "ok": True, "detail": "on PATH", "status_code": None}]}))
+    cfg.deps_health_path.write_text(
+        json.dumps(
+            {
+                "checked_at": iso_z(datetime.now(timezone.utc)),
+                "deps": [
+                    {"name": "zernio", "ok": False, "detail": "unreachable", "status_code": None},
+                    {"name": "claude", "ok": True, "detail": "on PATH", "status_code": None},
+                ],
+            }
+        )
+    )
     assert cfg.poster_backend == "dryrun"
     note = build_health_report(cfg, probe_policy="observe").as_dict()["notes"][0]
     assert note == "poster backend: zernio (unreachable) (LIVE)"
     strip = views.build_system_strip(cfg)
     assert strip["mode"] == "zernio (unreachable)"
-    app = create_app(cfg); app.config.update(TESTING=True)
+    app = create_app(cfg)
+    app.config.update(TESTING=True)
     with app.test_request_context():
         html = render_template("_system_strip.html", system_strip=strip)
     assert "● LIVE" in html and "· zernio (unreachable)" in html
     assert "dryrun" not in html.lower()
-

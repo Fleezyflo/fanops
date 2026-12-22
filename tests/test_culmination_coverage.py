@@ -6,13 +6,25 @@ import json
 from fanops.config import Config
 from fanops.digest import aggregate_by_dim
 from fanops.ledger import Ledger
-from fanops.models import (Post, Platform, PostState)
+from fanops.models import Post, Platform, PostState
 from tests.fixtures.variant_lineage import validate_learning as _validate, seed_lineage as _seed_lineage
 
 
 def _post(led, pid, *, reach=0.0, state=PostState.analyzed, **kw):
-    led.add_post(Post(id=pid, parent_id="c1", account="a", account_id="1", platform=Platform.instagram,
-                      caption="x", state=state, metrics={"reach": reach}, public_url="https://www.instagram.com/p/c1/", **kw))
+    led.add_post(
+        Post(
+            id=pid,
+            parent_id="c1",
+            account="a",
+            account_id="1",
+            platform=Platform.instagram,
+            caption="x",
+            state=state,
+            metrics={"reach": reach},
+            public_url="https://www.instagram.com/p/c1/",
+            **kw,
+        )
+    )
 
 
 # ======================================================================================
@@ -47,7 +59,7 @@ def test_aggregate_by_dim_groups_top_bias_and_publish_hour(tmp_path):
 def test_old_posts_without_dims_are_skipped(tmp_path):
     # Back-compat: a row minted before Leg 3 carries None for the new dims -> aggregate_by_dim skips it.
     led = Ledger.load(Config(root=tmp_path))
-    _post(led, "old", reach=999.0)                       # no top_bias / publish_hour
+    _post(led, "old", reach=999.0)  # no top_bias / publish_hour
     assert aggregate_by_dim(led, "top_bias") == {}
     assert aggregate_by_dim(led, "publish_hour") == {}
 
@@ -68,12 +80,15 @@ def test_crosspost_stamps_per_account_top_bias_seam(tmp_path):
 def test_framing_is_a_p4_dim(tmp_path):
     # RED: top_bias is not in _P4_DIMS yet.
     from fanops.p4_dim_bias import _P4_DIMS
+
     assert "top_bias" in _P4_DIMS
 
 
 def test_framing_winner_becomes_a_dim_bias_candidate(tmp_path):
     from fanops.p4_dim_bias import dim_bias_candidates
-    cfg = Config(root=tmp_path); led = Ledger.load(cfg)
+
+    cfg = Config(root=tmp_path)
+    led = Ledger.load(cfg)
     for i in range(8):
         _post(led, f"top{i}", reach=1000.0, top_bias=True)
     for i in range(8):
@@ -82,7 +97,7 @@ def test_framing_winner_becomes_a_dim_bias_candidate(tmp_path):
     _validate(cfg)
     cands = [c for c in dim_bias_candidates(led, cfg) if c["dim"] == "top_bias"]
     assert len(cands) == 1
-    assert cands[0]["winning_value"] == "True"            # top framing leads on reach
+    assert cands[0]["winning_value"] == "True"  # top framing leads on reach
 
 
 # ======================================================================================
@@ -102,7 +117,10 @@ def _timing_led(cfg, *, hot_hour=18, cold_hour=3, hot_reach=1000.0, cold_reach=1
 
 def test_timing_winner_is_the_high_reach_hour(tmp_path):
     from fanops.timing_bias import timing_bias_winner
-    cfg = Config(root=tmp_path); led = _timing_led(cfg); _validate(cfg)
+
+    cfg = Config(root=tmp_path)
+    led = _timing_led(cfg)
+    _validate(cfg)
     win = timing_bias_winner(led, cfg)
     assert win is not None and win["publish_hour"] == 18
 
@@ -110,23 +128,30 @@ def test_timing_winner_is_the_high_reach_hour(tmp_path):
 def test_timing_no_variance_no_winner(tmp_path):
     # All published at ONE hour -> no runner-up -> no winner -> the actuator is a no-op (stated crux #5).
     from fanops.timing_bias import timing_bias_winner
-    cfg = Config(root=tmp_path); led = Ledger.load(cfg)
+
+    cfg = Config(root=tmp_path)
+    led = Ledger.load(cfg)
     for i in range(8):
         _post(led, f"h{i}", reach=1000.0, publish_hour=18, publish_dow=2)
-    _seed_lineage(led); _validate(cfg)
+    _seed_lineage(led)
+    _validate(cfg)
     assert timing_bias_winner(led, cfg) is None
 
 
 def test_timing_frozen_no_winner(tmp_path):
     from fanops.timing_bias import timing_bias_winner
-    cfg = Config(root=tmp_path); led = _timing_led(cfg)   # NOT validated
+
+    cfg = Config(root=tmp_path)
+    led = _timing_led(cfg)  # NOT validated
     assert timing_bias_winner(led, cfg) is None
 
 
 def test_timing_exact_reach_tie_no_winner(tmp_path, monkeypatch):
     monkeypatch.setenv("FANOPS_P4_MIN_REACH_GAP", "0")
     from fanops.timing_bias import timing_bias_winner
-    cfg = Config(root=tmp_path); led = _timing_led(cfg, hot_reach=1000.0, cold_reach=1000.0)
+
+    cfg = Config(root=tmp_path)
+    led = _timing_led(cfg, hot_reach=1000.0, cold_reach=1000.0)
     _validate(cfg)
     assert timing_bias_winner(led, cfg) is None
 
@@ -134,7 +159,9 @@ def test_timing_exact_reach_tie_no_winner(tmp_path, monkeypatch):
 def test_timing_reach_gap_exactly_at_threshold_emits_winner(tmp_path, monkeypatch):
     monkeypatch.setenv("FANOPS_P4_MIN_REACH_GAP", "10000")
     from fanops.timing_bias import timing_bias_winner
-    cfg = Config(root=tmp_path); led = _timing_led(cfg, hot_reach=10000.0, cold_reach=0.0)
+
+    cfg = Config(root=tmp_path)
+    led = _timing_led(cfg, hot_reach=10000.0, cold_reach=0.0)
     _validate(cfg)
     win = timing_bias_winner(led, cfg)
     assert win is not None and win["publish_hour"] == 18
@@ -143,7 +170,10 @@ def test_timing_reach_gap_exactly_at_threshold_emits_winner(tmp_path, monkeypatc
 def test_timing_apply_is_noop_when_kill_switch_off(tmp_path):
     # Default OFF: apply_timing_bias leaves the ledger byte-identical.
     from fanops.timing_bias import apply_timing_bias
-    cfg = Config(root=tmp_path); led = _timing_led(cfg); _validate(cfg)
+
+    cfg = Config(root=tmp_path)
+    led = _timing_led(cfg)
+    _validate(cfg)
     before = _frozen(led)
     apply_timing_bias(led, cfg)
     assert _frozen(led) == before
@@ -153,38 +183,62 @@ def test_timing_window_clamp_skips_out_of_window_hour(tmp_path):
     # The winning hour must land in the account's posting window; else the bias is skipped (crux Task 3
     # window-clamp) so timing never proposes a slot the cadence layer later rejects.
     from fanops.timing_bias import timing_bias_hour_for
+
     cfg = Config(root=tmp_path)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(json.dumps({
-        "accounts": [{"handle": "@a", "account_id": "1", "platforms": ["instagram"],
-                      "status": "active", "daily_window": [9, 23]}]}))
-    led = _timing_led(cfg, hot_hour=3, cold_hour=18); _validate(cfg)   # winner = 03:00, window 09–23
-    assert timing_bias_hour_for(led, cfg, "a") is None    # 03:00 outside 09–23 -> no bias
+    cfg.accounts_path.write_text(
+        json.dumps(
+            {
+                "accounts": [
+                    {
+                        "handle": "@a",
+                        "account_id": "1",
+                        "platforms": ["instagram"],
+                        "status": "active",
+                        "daily_window": [9, 23],
+                    }
+                ]
+            }
+        )
+    )
+    led = _timing_led(cfg, hot_hour=3, cold_hour=18)
+    _validate(cfg)  # winner = 03:00, window 09–23
+    assert timing_bias_hour_for(led, cfg, "a") is None  # 03:00 outside 09–23 -> no bias
 
 
 def test_timing_hour_for_is_none_when_kill_switch_off(tmp_path, monkeypatch):
     # Default OFF: a validated in-window winner must not reach the schedule. crosspost applies
     # timing_bias_hour_for and does not read FANOPS_TIMING_BIAS itself.
     from fanops.timing_bias import timing_bias_hour_for
+
     monkeypatch.delenv("FANOPS_TIMING_BIAS", raising=False)
-    cfg = Config(root=tmp_path); led = _timing_led(cfg); _validate(cfg)   # winner = 18:00, window open
+    cfg = Config(root=tmp_path)
+    led = _timing_led(cfg)
+    _validate(cfg)  # winner = 18:00, window open
     assert timing_bias_hour_for(led, cfg, "a") is None
 
 
 def test_timing_hour_for_returns_winner_when_kill_switch_on(tmp_path, monkeypatch):
     from fanops.timing_bias import timing_bias_hour_for
+
     monkeypatch.setenv("FANOPS_TIMING_BIAS", "1")
-    cfg = Config(root=tmp_path); led = _timing_led(cfg); _validate(cfg)
+    cfg = Config(root=tmp_path)
+    led = _timing_led(cfg)
+    _validate(cfg)
     assert timing_bias_hour_for(led, cfg, "a") == 18
 
 
 def _frozen(led):
-    return json.dumps({
-        "sources": {k: v.model_dump() for k, v in led.sources.items()},
-        "moments": {k: v.model_dump() for k, v in led.moments.items()},
-        "clips": {k: v.model_dump() for k, v in led.clips.items()},
-        "posts": {k: v.model_dump() for k, v in led.posts.items()},
-    }, sort_keys=True, default=str)
+    return json.dumps(
+        {
+            "sources": {k: v.model_dump() for k, v in led.sources.items()},
+            "moments": {k: v.model_dump() for k, v in led.moments.items()},
+            "clips": {k: v.model_dump() for k, v in led.clips.items()},
+            "posts": {k: v.model_dump() for k, v in led.posts.items()},
+        },
+        sort_keys=True,
+        default=str,
+    )
 
 
 def test_surface_time_leans_the_hinted_hour(tmp_path):
@@ -192,11 +246,12 @@ def test_surface_time_leans_the_hinted_hour(tmp_path):
     # hint (the deterministic minute jitter is preserved). None hint -> byte-identical to today.
     from fanops.crosspost import surface_time
     from fanops.timeutil import parse_iso
+
     base = parse_iso("2026-06-02T00:00:00Z")
     plain = surface_time(base, "a", "instagram", "2026-06-02", 0, clip_id="c1")
     hinted = surface_time(base, "a", "instagram", "2026-06-02", 0, clip_id="c1", hour_hint=18)
-    assert parse_iso(plain).hour != 18 or plain == hinted     # (sanity; plain is unconstrained)
-    assert parse_iso(hinted).hour == 18                        # the hint lands the hour
+    assert parse_iso(plain).hour != 18 or plain == hinted  # (sanity; plain is unconstrained)
+    assert parse_iso(hinted).hour == 18  # the hint lands the hour
     # None hint is byte-identical to the no-arg call (fail-safe default).
     assert surface_time(base, "a", "instagram", "2026-06-02", 0, clip_id="c1", hour_hint=None) == plain
 
@@ -213,11 +268,14 @@ def _persist_timing_run_workspace(tmp_path, monkeypatch, *, flag_on: bool) -> Co
     monkeypatch.setenv("FANOPS_POSTER", "zernio")
     monkeypatch.setenv("ZERNIO_API_KEY", "zk-test")
     monkeypatch.delenv("BLOTATO_API_KEY", raising=False)
-    monkeypatch.setattr("fanops.post.zernio.zernio_account_followers", lambda cfg: {})   # the pass's follower read: offline
+    monkeypatch.setattr(
+        "fanops.post.zernio.zernio_account_followers", lambda cfg: {}
+    )  # the pass's follower read: offline
     cfg = Config(root=tmp_path)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(json.dumps(
-        {"accounts": [{"handle": "@x", "account_id": "1", "platforms": ["instagram"], "status": "active"}]}))
+    cfg.accounts_path.write_text(
+        json.dumps({"accounts": [{"handle": "@x", "account_id": "1", "platforms": ["instagram"], "status": "active"}]})
+    )
     led = Ledger.load(cfg)
     for i in range(8):
         _post(led, f"h{i}", reach=1000.0, publish_hour=18, publish_dow=2)
@@ -233,6 +291,7 @@ def test_run_fires_timing_bias_when_flag_on_and_live(tmp_path, monkeypatch):
     # write-path: the reach-winning hour is persisted to timing_bias.json.
     cfg = _persist_timing_run_workspace(tmp_path, monkeypatch, flag_on=True)
     from fanops.cli import main
+
     assert main(["run", "--base-time", "2026-06-02T18:00:00Z"]) == 0
     prior = json.loads(cfg.timing_bias_path.read_text())
     assert prior["publish_hour"] == 18
@@ -241,6 +300,7 @@ def test_run_fires_timing_bias_when_flag_on_and_live(tmp_path, monkeypatch):
 def test_run_skips_timing_bias_when_flag_off(tmp_path, monkeypatch):
     cfg = _persist_timing_run_workspace(tmp_path, monkeypatch, flag_on=False)
     from fanops.cli import main
+
     assert main(["run", "--base-time", "2026-06-02T18:00:00Z"]) == 0
     assert not cfg.timing_bias_path.exists()
 
@@ -252,51 +312,62 @@ def test_run_skips_timing_bias_when_flag_off(tmp_path, monkeypatch):
 # ======================================================================================
 def test_digest_culmination_shows_active_framing_bias(tmp_path, monkeypatch):
     from fanops.digest import render_digest
-    monkeypatch.setenv("FANOPS_P4_DIM_BIAS", "1")            # framing bias ON -> its winner is ACTIVE
-    cfg = Config(root=tmp_path); led = Ledger.load(cfg)
+
+    monkeypatch.setenv("FANOPS_P4_DIM_BIAS", "1")  # framing bias ON -> its winner is ACTIVE
+    cfg = Config(root=tmp_path)
+    led = Ledger.load(cfg)
     for i in range(8):
         _post(led, f"top{i}", reach=1000.0, top_bias=True)
     for i in range(8):
         _post(led, f"ctr{i}", reach=100.0, top_bias=False)
-    _seed_lineage(led); _validate(cfg)
+    _seed_lineage(led)
+    _validate(cfg)
     out = render_digest(led, cfg)
-    assert "Culmination" in out                              # the new legibility section exists
+    assert "Culmination" in out  # the new legibility section exists
     assert "framing" in out.lower()
-    assert "ACTIVE" in out                                   # the framing winner is actively biasing
+    assert "ACTIVE" in out  # the framing winner is actively biasing
 
 
 def test_digest_culmination_shows_timing_bias_off(tmp_path, monkeypatch):
     # A gated timing winner exists but the kill switch is OFF -> the digest says a winner was found but
     # the bias is not applied (never claims ACTIVE when no bias is running).
     from fanops.digest import render_digest
+
     monkeypatch.delenv("FANOPS_TIMING_BIAS", raising=False)  # timing bias OFF
     monkeypatch.delenv("FANOPS_P4_DIM_BIAS", raising=False)
-    cfg = Config(root=tmp_path); led = _timing_led(cfg); _validate(cfg)
+    cfg = Config(root=tmp_path)
+    led = _timing_led(cfg)
+    _validate(cfg)
     out = render_digest(led, cfg)
     assert "Culmination" in out
-    assert "timing" in out.lower() and "18" in out          # the winning hour is named
-    assert "bias OFF" in out.lower() or "OFF" in out         # honest: a winner but not biasing
+    assert "timing" in out.lower() and "18" in out  # the winning hour is named
+    assert "bias OFF" in out.lower() or "OFF" in out  # honest: a winner but not biasing
 
 
 def test_digest_culmination_gathering_data_when_no_winner(tmp_path):
     # Frozen (not validated) -> no dim has a trusted winner -> the section reads "gathering data",
     # never a false ACTIVE claim.
     from fanops.digest import render_digest
-    cfg = Config(root=tmp_path); led = _timing_led(cfg)     # NOT validated
+
+    cfg = Config(root=tmp_path)
+    led = _timing_led(cfg)  # NOT validated
     out = render_digest(led, cfg)
     if "Culmination" in out:
-        assert "ACTIVE" not in out                           # no active bias claimed when none applies
+        assert "ACTIVE" not in out  # no active bias claimed when none applies
         assert "gathering data" in out.lower()
 
 
 def test_reach_by_dim_includes_framing(tmp_path):
     # The existing P3 reach-by-dim observability now also ranks top_bias (framing).
     from fanops.digest import render_digest
-    cfg = Config(root=tmp_path); led = Ledger.load(cfg)
+
+    cfg = Config(root=tmp_path)
+    led = Ledger.load(cfg)
     for i in range(8):
         _post(led, f"top{i}", reach=1000.0, top_bias=True)
     for i in range(8):
         _post(led, f"ctr{i}", reach=100.0, top_bias=False)
-    _seed_lineage(led); _validate(cfg)
+    _seed_lineage(led)
+    _validate(cfg)
     out = render_digest(led, cfg)
-    assert "top_bias" in out                                 # framing joins the reach-by-dim rollup
+    assert "top_bias" in out  # framing joins the reach-by-dim rollup

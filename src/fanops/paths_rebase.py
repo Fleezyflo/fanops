@@ -1,4 +1,5 @@
 """One-shot ledger + manifest media-path rebase after FANOPS_ROOT move."""
+
 from __future__ import annotations
 import json
 from pathlib import Path
@@ -50,7 +51,7 @@ def _scan_ledger(cfg: Config, led: Ledger) -> dict[str, int]:
             counts["renders"] += 1
     for p in led.posts.values():
         kind = "render" if p.render_id else "clip"
-        for u in (p.media_urls or []):
+        for u in p.media_urls or []:
             if _rebase_media_url(cfg, u, kind):
                 counts["posts"] += 1
                 break
@@ -136,6 +137,7 @@ def _apply_manifests(cfg: Config) -> int:
                 n += 1
         if dirty:
             from fanops.controlio import write_json_atomic
+
             write_json_atomic(mp, d)
     return n
 

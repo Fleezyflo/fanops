@@ -1,10 +1,17 @@
 """Oversize shrink helpers — cap gate, path resolution, ledger persist (no live ffmpeg required)."""
+
 from pathlib import Path
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Post, PostState, Platform, Render, RenderState
-from fanops.post.compress import (media_path_for_post, upload_cap_bytes, apply_shrink_to_post,
-                                  persist_post_shrink, publish_backend_for_post, maybe_shrink_for_cap)
+from fanops.post.compress import (
+    media_path_for_post,
+    upload_cap_bytes,
+    apply_shrink_to_post,
+    persist_post_shrink,
+    publish_backend_for_post,
+    maybe_shrink_for_cap,
+)
 from fanops.accounts import add_account, set_backend
 
 
@@ -27,10 +34,29 @@ def test_media_path_for_post_prefers_render(tmp_path):
     thin = tmp_path / "thin.mp4"
     fat.write_bytes(b"x" * 100)
     thin.write_bytes(b"y")
-    led.add_render(Render(id="r1", clip_id="c", account="a", surface_key="a/tiktok",
-                          hook_text="h", path=str(thin), state=RenderState.rendered))
-    led.add_post(Post(id="p", parent_id="c", account="a", account_id="1", platform=Platform.tiktok,
-                      caption="x", render_id="r1", media_urls=[f"file://{fat}"]))
+    led.add_render(
+        Render(
+            id="r1",
+            clip_id="c",
+            account="a",
+            surface_key="a/tiktok",
+            hook_text="h",
+            path=str(thin),
+            state=RenderState.rendered,
+        )
+    )
+    led.add_post(
+        Post(
+            id="p",
+            parent_id="c",
+            account="a",
+            account_id="1",
+            platform=Platform.tiktok,
+            caption="x",
+            render_id="r1",
+            media_urls=[f"file://{fat}"],
+        )
+    )
     assert media_path_for_post(cfg, led, led.posts["p"]) == thin
 
 
@@ -41,11 +67,23 @@ def test_apply_shrink_persists_media_urls(tmp_path, monkeypatch, mocker):
     led = Ledger.load(cfg)
     src = tmp_path / "big.mp4"
     src.write_bytes(b"Z" * 8_000_000)
-    led.add_post(Post(id="p", parent_id="c", account="tt", account_id="z1", platform=Platform.tiktok,
-                      caption="x", state=PostState.queued, media_urls=[f"file://{src}"]))
+    led.add_post(
+        Post(
+            id="p",
+            parent_id="c",
+            account="tt",
+            account_id="z1",
+            platform=Platform.tiktok,
+            caption="x",
+            state=PostState.queued,
+            media_urls=[f"file://{src}"],
+        )
+    )
+
     def _ffmpeg(cmd, **kw):
         Path(cmd[-1]).write_bytes(b"s" * 100)
         return mocker.Mock(returncode=0)
+
     mocker.patch("fanops.post.compress.subprocess.run", side_effect=_ffmpeg)
     monkeypatch.setenv("FANOPS_ZERNIO_MAX_UPLOAD_MB", "4")
     post = led.posts["p"]
@@ -60,10 +98,29 @@ def test_noop_shrink_persist_leaves_https_urls(tmp_path):
     led = Ledger.load(cfg)
     src = tmp_path / "a.mp4"
     src.write_bytes(b"1")
-    led.add_render(Render(id="r1", clip_id="c", account="a", surface_key="a/tiktok",
-                          hook_text="h", path=str(src), state=RenderState.rendered))
-    led.add_post(Post(id="p", parent_id="c", account="a", account_id="1", platform=Platform.tiktok,
-                      caption="x", render_id="r1", media_urls=[f"file://{src}"]))
+    led.add_render(
+        Render(
+            id="r1",
+            clip_id="c",
+            account="a",
+            surface_key="a/tiktok",
+            hook_text="h",
+            path=str(src),
+            state=RenderState.rendered,
+        )
+    )
+    led.add_post(
+        Post(
+            id="p",
+            parent_id="c",
+            account="a",
+            account_id="1",
+            platform=Platform.tiktok,
+            caption="x",
+            render_id="r1",
+            media_urls=[f"file://{src}"],
+        )
+    )
     led.save()
     with Ledger.transaction(cfg) as led:
         p = led.posts["p"]
@@ -82,10 +139,29 @@ def test_real_shrink_persist_writes_shrunk_render_and_file_urls(tmp_path):
     shrunk = tmp_path / "b.mp4"
     src.write_bytes(b"1")
     shrunk.write_bytes(b"2")
-    led.add_render(Render(id="r1", clip_id="c", account="a", surface_key="a/tiktok",
-                          hook_text="h", path=str(src), state=RenderState.rendered))
-    led.add_post(Post(id="p", parent_id="c", account="a", account_id="1", platform=Platform.tiktok,
-                      caption="x", render_id="r1", media_urls=[f"file://{src}"]))
+    led.add_render(
+        Render(
+            id="r1",
+            clip_id="c",
+            account="a",
+            surface_key="a/tiktok",
+            hook_text="h",
+            path=str(src),
+            state=RenderState.rendered,
+        )
+    )
+    led.add_post(
+        Post(
+            id="p",
+            parent_id="c",
+            account="a",
+            account_id="1",
+            platform=Platform.tiktok,
+            caption="x",
+            render_id="r1",
+            media_urls=[f"file://{src}"],
+        )
+    )
     led.save()
     snap = Ledger.load(cfg)
     snap.renders["r1"] = snap.renders["r1"].model_copy(update={"path": str(shrunk)})
@@ -103,10 +179,29 @@ def test_persist_post_shrink_writes_ledger(tmp_path):
     dst = tmp_path / "b.mp4"
     src.write_bytes(b"1")
     dst.write_bytes(b"2")
-    led.add_render(Render(id="r1", clip_id="c", account="a", surface_key="a/tiktok",
-                          hook_text="h", path=str(src), state=RenderState.rendered))
-    led.add_post(Post(id="p", parent_id="c", account="a", account_id="1", platform=Platform.tiktok,
-                      caption="x", render_id="r1", media_urls=[f"file://{dst}"]))
+    led.add_render(
+        Render(
+            id="r1",
+            clip_id="c",
+            account="a",
+            surface_key="a/tiktok",
+            hook_text="h",
+            path=str(src),
+            state=RenderState.rendered,
+        )
+    )
+    led.add_post(
+        Post(
+            id="p",
+            parent_id="c",
+            account="a",
+            account_id="1",
+            platform=Platform.tiktok,
+            caption="x",
+            render_id="r1",
+            media_urls=[f"file://{dst}"],
+        )
+    )
     led.save()
     snap = Ledger.load(cfg)
     snap.renders["r1"] = snap.renders["r1"].model_copy(update={"path": str(dst)})
@@ -130,6 +225,7 @@ def test_publish_backend_for_post_uses_channel_override(tmp_path, monkeypatch):
 # The helper mkdtemp'd a `fanops-shrink-*` dir under 04_agent_io on every over-cap attempt and NEVER
 # removed it. These mock ffmpeg (no live encoder) and assert the scratch is gone on every exit path.
 
+
 def _shrink_dirs(cfg):
     root = cfg.base / "04_agent_io"
     return sorted(root.glob("fanops-shrink-*")) if root.exists() else []
@@ -139,17 +235,19 @@ def test_shrink_failure_removes_scratch_dir(tmp_path, mocker):
     # FAILS BEFORE / PASSES AFTER: ffmpeg can't get under cap -> fail-open to the original path AND the
     # per-call scratch dir is removed (it used to leak forever).
     cfg = Config(root=tmp_path)
-    src = tmp_path / "big.mp4"; src.write_bytes(b"X" * 5000)
+    src = tmp_path / "big.mp4"
+    src.write_bytes(b"X" * 5000)
     mocker.patch("fanops.post.compress.subprocess.run", return_value=mocker.Mock(returncode=1))
     out = maybe_shrink_for_cap(cfg, src, cap=1000, label="t")
-    assert out == src                                            # fail-open contract preserved
-    assert _shrink_dirs(cfg) == []                              # RC-10: no leaked scratch dir
+    assert out == src  # fail-open contract preserved
+    assert _shrink_dirs(cfg) == []  # RC-10: no leaked scratch dir
 
 
 def test_shrink_exception_removes_scratch_dir(tmp_path, mocker):
     # fail-open on a raised encoder AND the scratch is still removed (finally, not a happy-path cleanup).
     cfg = Config(root=tmp_path)
-    src = tmp_path / "big.mp4"; src.write_bytes(b"X" * 5000)
+    src = tmp_path / "big.mp4"
+    src.write_bytes(b"X" * 5000)
     mocker.patch("fanops.post.compress.subprocess.run", side_effect=OSError("boom"))
     out = maybe_shrink_for_cap(cfg, src, cap=1000, label="t")
     assert out == src
@@ -160,27 +258,33 @@ def test_shrink_success_promotes_winner_and_removes_scratch(tmp_path, mocker):
     # On success the returned file lives OUTSIDE any per-call scratch (a deterministic 04_agent_io path)
     # and no fanops-shrink-* dir remains.
     cfg = Config(root=tmp_path)
-    src = tmp_path / "big.mp4"; src.write_bytes(b"X" * 5000)
+    src = tmp_path / "big.mp4"
+    src.write_bytes(b"X" * 5000)
+
     def _ffmpeg(cmd, **kw):
-        Path(cmd[-1]).write_bytes(b"s" * 100)                   # the encoder writes a small file under cap
+        Path(cmd[-1]).write_bytes(b"s" * 100)  # the encoder writes a small file under cap
         return mocker.Mock(returncode=0)
+
     mocker.patch("fanops.post.compress.subprocess.run", side_effect=_ffmpeg)
     out = maybe_shrink_for_cap(cfg, src, cap=1000, label="t")
-    assert out.exists() and out.stat().st_size <= 1000          # a real shrunk file, under cap
-    assert "fanops-shrink-" not in str(out)                     # promoted OUT of the per-call scratch
-    assert out.parent == (cfg.base / "04_agent_io")             # deterministic home
-    assert _shrink_dirs(cfg) == []                              # RC-10: scratch removed
+    assert out.exists() and out.stat().st_size <= 1000  # a real shrunk file, under cap
+    assert "fanops-shrink-" not in str(out)  # promoted OUT of the per-call scratch
+    assert out.parent == (cfg.base / "04_agent_io")  # deterministic home
+    assert _shrink_dirs(cfg) == []  # RC-10: scratch removed
 
 
 def test_shrink_success_deterministic_no_proliferation(tmp_path, mocker):
     # Re-shrinking the SAME source returns the SAME path (overwrite) — the leak cannot re-accumulate.
     cfg = Config(root=tmp_path)
-    src = tmp_path / "big.mp4"; src.write_bytes(b"X" * 5000)
+    src = tmp_path / "big.mp4"
+    src.write_bytes(b"X" * 5000)
+
     def _ffmpeg(cmd, **kw):
         Path(cmd[-1]).write_bytes(b"s" * 100)
         return mocker.Mock(returncode=0)
+
     mocker.patch("fanops.post.compress.subprocess.run", side_effect=_ffmpeg)
     a = maybe_shrink_for_cap(cfg, src, cap=1000, label="t")
     b = maybe_shrink_for_cap(cfg, src, cap=1000, label="t")
-    assert a == b                                               # deterministic dest — no new dir on retry
+    assert a == b  # deterministic dest — no new dir on retry
     assert _shrink_dirs(cfg) == []

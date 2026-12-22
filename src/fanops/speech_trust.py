@@ -4,6 +4,7 @@
 Each segment gets a stamped trust_tier (full / degraded / rejected). Production gates (subs burn,
 moment pick, hook excerpt, framing classify) consume only full-tier segments via trusted_segments /
 window_has_trusted_speech / excerpt_for_window. No subprocess or ASR engine imports."""
+
 from __future__ import annotations
 
 _SEGMENT_QUALITY_KEYS = ("avg_logprob", "no_speech_prob", "compression_ratio")
@@ -15,9 +16,9 @@ _SEGMENT_REQUIRED_QUALITY_KEYS = ("avg_logprob", "compression_ratio")
 _AVG_LOGPROB_MIN = -1.0
 _COMPRESSION_RATIO_MAX = 2.4
 
-_SCRIPT_LATIN_ON_AR = 0.70          # Latin-majority segment on an ar source -> junk transliteration
-_SCRIPT_CJK_ON_EN_AR = 0.30         # CJK-majority segment on en/ar source -> junk hallucination
-_SPEECH_MIN_WORDS = 2               # mirrors framing._window_has_speech bar
+_SCRIPT_LATIN_ON_AR = 0.70  # Latin-majority segment on an ar source -> junk transliteration
+_SCRIPT_CJK_ON_EN_AR = 0.30  # CJK-majority segment on en/ar source -> junk hallucination
+_SPEECH_MIN_WORDS = 2  # mirrors framing._window_has_speech bar
 
 
 def _segment_metadata_pass(seg: dict) -> bool:
@@ -26,8 +27,10 @@ def _segment_metadata_pass(seg: dict) -> bool:
     if not all(k in seg for k in _SEGMENT_REQUIRED_QUALITY_KEYS):
         return False
     try:
-        if float(seg["avg_logprob"]) < _AVG_LOGPROB_MIN: return False
-        if float(seg["compression_ratio"]) > _COMPRESSION_RATIO_MAX: return False
+        if float(seg["avg_logprob"]) < _AVG_LOGPROB_MIN:
+            return False
+        if float(seg["compression_ratio"]) > _COMPRESSION_RATIO_MAX:
+            return False
     except (TypeError, ValueError):
         return False
     return True
@@ -43,8 +46,10 @@ def _segment(s: dict) -> dict:
         seg["words"] = [{"word": w["word"], "start": w.get("start"), "end": w.get("end")} for w in words]
     for k in _SEGMENT_QUALITY_KEYS:
         if k in s:
-            try: seg[k] = float(s[k])
-            except (TypeError, ValueError): pass
+            try:
+                seg[k] = float(s[k])
+            except (TypeError, ValueError):
+                pass
     return seg
 
 
@@ -60,14 +65,16 @@ def _cache_is_quality_complete(data: dict) -> bool:
     """True when every non-empty cached segment carries required ASR quality keys."""
     for s in data.get("segments") or []:
         text = (s.get("text") or "").strip()
-        if not text: continue
+        if not text:
+            continue
         if not all(k in s for k in _SEGMENT_REQUIRED_QUALITY_KEYS):
             return False
     return True
 
 
 def _lang_base(tag: str | None) -> str | None:
-    if not tag: return None
+    if not tag:
+        return None
     base = tag.strip().lower().replace("_", "-").split("-", 1)[0]
     return base or None
 
@@ -76,12 +83,16 @@ def _script_counts(text: str) -> tuple[int, int, int]:
     """Return (alpha, latin, cjk) char counts for script-coherence checks."""
     alpha = latin = cjk = 0
     for c in text or "":
-        if not c.isalpha(): continue
+        if not c.isalpha():
+            continue
         alpha += 1
         o = ord(c)
-        if '\u0600' <= c <= '\u06ff': pass                          # Arabic — not latin
-        elif o < 128 or (0x00C0 <= o <= 0x024F): latin += 1         # Basic Latin + Latin-1 supplement
-        elif 0x4E00 <= o <= 0x9FFF or 0x3040 <= o <= 0x30FF: cjk += 1
+        if "\u0600" <= c <= "\u06ff":
+            pass  # Arabic — not latin
+        elif o < 128 or (0x00C0 <= o <= 0x024F):
+            latin += 1  # Basic Latin + Latin-1 supplement
+        elif 0x4E00 <= o <= 0x9FFF or 0x3040 <= o <= 0x30FF:
+            cjk += 1
     return alpha, latin, cjk
 
 
@@ -89,9 +100,12 @@ def _segment_script_coherent(text: str, *, src_lang: str | None) -> bool:
     """L2: reject obvious script flaps (Arabic-as-Latin junk, CJK on en/ar sources). Fail-open when unknown."""
     base = _lang_base(src_lang)
     alpha, latin, cjk = _script_counts(text)
-    if not alpha: return False
-    if base == "ar" and latin / alpha > _SCRIPT_LATIN_ON_AR: return False
-    if base in ("en", "ar") and cjk / alpha > _SCRIPT_CJK_ON_EN_AR: return False
+    if not alpha:
+        return False
+    if base == "ar" and latin / alpha > _SCRIPT_LATIN_ON_AR:
+        return False
+    if base in ("en", "ar") and cjk / alpha > _SCRIPT_CJK_ON_EN_AR:
+        return False
     return True
 
 
@@ -140,16 +154,19 @@ def window_has_trusted_speech(src, start: float, end: float) -> bool:
     for seg in trusted_segments(getattr(src, "transcript", None) or [], src_lang=lang):
         try:
             s, e = seg.get("start"), seg.get("end")
-            if not isinstance(s, (int, float)) or not isinstance(e, (int, float)): continue
-            if e <= start or s >= end: continue
+            if not isinstance(s, (int, float)) or not isinstance(e, (int, float)):
+                continue
+            if e <= start or s >= end:
+                continue
             words += sum(1 for tok in (seg.get("text") or "").split() if any(c.isalpha() for c in tok))
         except (AttributeError, TypeError):
             continue
     return words >= _SPEECH_MIN_WORDS
 
 
-def excerpt_for_window(src, start: float, end: float, *, max_chars: int = 240,
-                       spans: list[tuple[float, float]] | None = None) -> str:
+def excerpt_for_window(
+    src, start: float, end: float, *, max_chars: int = 240, spans: list[tuple[float, float]] | None = None
+) -> str:
     """Join full-trust segment text overlapping [start,end); truncate to max_chars.
 
     Two or more `spans` are a rendered supercut: keep text that overlaps those
@@ -162,14 +179,16 @@ def excerpt_for_window(src, start: float, end: float, *, max_chars: int = 240,
     for seg in trusted_segments(getattr(src, "transcript", None) or [], src_lang=lang):
         try:
             s, e = seg.get("start"), seg.get("end")
-            if not isinstance(s, (int, float)) or not isinstance(e, (int, float)): continue
+            if not isinstance(s, (int, float)) or not isinstance(e, (int, float)):
+                continue
             if rendered is not None:
                 if not any(e > a and s < b for a, b in rendered):
                     continue
             elif e <= start or s >= end:
                 continue
             text = (seg.get("text") or "").strip()
-            if text: parts.append(text)
+            if text:
+                parts.append(text)
         except (AttributeError, TypeError):
             continue
     joined = " ".join(parts)
@@ -195,6 +214,7 @@ def real_transcript_signal(transcript: list[dict]) -> bool:
     this helper stays vocoder-agnostic.
     """
     import re
+
     has_real_segment = any(
         isinstance(seg.get("start"), (int, float))
         and isinstance(seg.get("end"), (int, float))
@@ -204,5 +224,5 @@ def real_transcript_signal(transcript: list[dict]) -> bool:
     if not has_real_segment:
         return False
     joined = " ".join(str(seg.get("text", "")) for seg in transcript)
-    words = re.findall(r"[^\W\d_]+", joined)             # alphabetic tokens (Unicode-aware: EN+AR)
+    words = re.findall(r"[^\W\d_]+", joined)  # alphabetic tokens (Unicode-aware: EN+AR)
     return len(words) >= 4

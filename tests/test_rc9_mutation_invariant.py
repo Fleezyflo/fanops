@@ -17,6 +17,7 @@ mutation and would break the many fixtures that build terminal-state posts via t
 test_compress, test_cli, ...) — disproportionate to a hazard with no production path. RC-9 was sequenced last
 for exactly this reason; the mutation door remains the documented, accepted-latent residual.
 """
+
 import pytest
 from pydantic import ValidationError
 from fanops.config import Config
@@ -25,13 +26,29 @@ from fanops.ledger import Ledger, SCHEMA_VERSION
 from fanops.ledger_sqlite import SqliteLedgerStore
 from fanops.models import Post, PostState, Platform
 
-_EMPTY_MAPS = {"sources": {}, "moments": {}, "clips": {}, "tag_log": {}, "variant_streaks": {},
-               "stitch_plans": {}, "batches": {}, "renders": {}, "imported_media": {}}
+_EMPTY_MAPS = {
+    "sources": {},
+    "moments": {},
+    "clips": {},
+    "tag_log": {},
+    "variant_streaks": {},
+    "stitch_plans": {},
+    "batches": {},
+    "renders": {},
+    "imported_media": {},
+}
 
 
 def _post(**over) -> dict:
-    return {"id": "p", "parent_id": "c", "account": "a", "account_id": "1",
-            "platform": Platform.instagram, "caption": "c", **over}
+    return {
+        "id": "p",
+        "parent_id": "c",
+        "account": "a",
+        "account_id": "1",
+        "platform": Platform.instagram,
+        "caption": "c",
+        **over,
+    }
 
 
 @pytest.mark.parametrize("state", [PostState.published, PostState.analyzed])
@@ -39,15 +56,16 @@ def test_ctor_refuses_terminal_positive_without_url(state):
     # R1 at CONSTRUCTION: a terminal-positive state demands a real permalink; empty is refused.
     with pytest.raises(ValidationError):
         Post(**_post(state=state, public_url=""))
-    assert Post(**_post(state=state, public_url="https://ig/reel/A/")).state is state   # a url -> fine
+    assert Post(**_post(state=state, public_url="https://ig/reel/A/")).state is state  # a url -> fine
 
 
 def test_load_rejects_a_persisted_ghost_row(tmp_path):
     # The BACKSTOP: even if a mutation bypass wrote a ghost row to disk, the ledger reconstructs every Post
     # at load (Post(**v)), so the row is REJECTED (ControlFileError) — never silently trusted as published.
     cfg = Config(root=tmp_path)
-    ghost = Post(**_post(state=PostState.needs_reconcile)).model_dump()   # a valid row on disk...
-    ghost["state"] = PostState.published.value; ghost["public_url"] = ""  # ...poisoned past the ctor (bypass)
+    ghost = Post(**_post(state=PostState.needs_reconcile)).model_dump()  # a valid row on disk...
+    ghost["state"] = PostState.published.value
+    ghost["public_url"] = ""  # ...poisoned past the ctor (bypass)
     store = SqliteLedgerStore(cfg)
     with store.lock():
         store.write_raw({"schema_version": SCHEMA_VERSION, "posts": {"ghost": ghost}, **_EMPTY_MAPS})

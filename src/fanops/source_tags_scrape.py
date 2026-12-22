@@ -19,27 +19,56 @@ hashtags.json.
 Graph node id + graph_metric cache by tag name lives in a dedicated sidecar
 (graph_hashtag_cache.json). Never mix with scrape `graph_id` in hashtags.json.
 """
+
 from __future__ import annotations
 from datetime import datetime, timezone
 
 from fanops.controlio import write_json_atomic
-from fanops.hashtags import (_dedupe_norm, _norm, _num, _scrape_number, artist_tag_norms,
-                             load_measurements, lock_from_pile)
-from fanops.ig_hashtag_scrape import (ScrapeUnavailable, measure_and_harvest_scrape,
-                                     scrape_session_dead, search_hashtags_scrape)
+from fanops.hashtags import (
+    _dedupe_norm,
+    _norm,
+    _num,
+    _scrape_number,
+    artist_tag_norms,
+    load_measurements,
+    lock_from_pile,
+)
+from fanops.ig_hashtag_scrape import (
+    ScrapeUnavailable,
+    measure_and_harvest_scrape,
+    scrape_session_dead,
+    search_hashtags_scrape,
+)
 from fanops.llm_errors import LlmRateLimitError
 from fanops.log import get_logger
-from fanops.meta_graph import (GraphQuotaExhausted, GraphRefused, GraphThrottled,
-                               GraphUnreachable, measure_and_harvest, resolve_hashtag)
-from fanops.source_tags_sidecar import (_LOCK_N, _has_catalog, _in_progress, _researched,
-                                        _restore_meters, _stamp_source, _union_lock_meters,
-                                        _write_in_progress, _cache_lookup, _cached_metric,
-                                        _note_graph_id, _note_graph_metric,
-                                        graph_search_quota_status, load_source_tag_locks,
-                                        note_catalog_failed, source_tag_locks_path)
+from fanops.meta_graph import (
+    GraphQuotaExhausted,
+    GraphRefused,
+    GraphThrottled,
+    GraphUnreachable,
+    measure_and_harvest,
+    resolve_hashtag,
+)
+from fanops.source_tags_sidecar import (
+    _LOCK_N,
+    _has_catalog,
+    _in_progress,
+    _researched,
+    _restore_meters,
+    _stamp_source,
+    _union_lock_meters,
+    _write_in_progress,
+    _cache_lookup,
+    _cached_metric,
+    _note_graph_id,
+    _note_graph_metric,
+    graph_search_quota_status,
+    load_source_tag_locks,
+    note_catalog_failed,
+    source_tag_locks_path,
+)
 from fanops.source_tags_shortlist import _CATALOG_CAP, _RESEARCH_CAP, _prose
-from fanops.source_tags_walk import (_advance_lock_client, _charge_lock_tag,
-                                     _iter_lock_clients, _remember_dead_dump)
+from fanops.source_tags_walk import _advance_lock_client, _charge_lock_tag, _iter_lock_clients, _remember_dead_dump
 from fanops.timeutil import iso_z
 
 
@@ -127,8 +156,9 @@ def _measure_graph_tag(cfg, tag, hid, measurements, *, measure_fn) -> None:
     _note_graph_metric(cfg, tag, gmetric)
 
 
-def _graph_attach_then_stamp(cfg, table, sid, pile, verified, measurements, *,
-                             catalog, catalog_at, resolve_fn, measure_fn, log) -> None:
+def _graph_attach_then_stamp(
+    cfg, table, sid, pile, verified, measurements, *, catalog, catalog_at, resolve_fn, measure_fn, log
+) -> None:
     """Graph may attach graph_metric; Graph death still stamps. Graph does not reorder."""
     if _graph_ready(cfg, resolve_fn):
         for tag in verified:
@@ -150,8 +180,7 @@ def _graph_attach_then_stamp(cfg, table, sid, pile, verified, measurements, *,
                     continue
                 spent, limit, exhausted = graph_search_quota_status(cfg)
                 if exhausted:
-                    log("source_tags", sid, "quota_exhausted", level="error", err="ration",
-                        spent=spent, limit=limit)
+                    log("source_tags", sid, "quota_exhausted", level="error", err="ration", spent=spent, limit=limit)
                     break
                 hid = resolve_fn(cfg, tag) if resolve_fn is not None else resolve_hashtag(cfg, tag)
                 _note_graph_id(cfg, tag, hid)
@@ -159,18 +188,34 @@ def _graph_attach_then_stamp(cfg, table, sid, pile, verified, measurements, *,
                     _measure_graph_tag(cfg, tag, hid, measurements, measure_fn=measure_fn)
             except GraphQuotaExhausted as exc:
                 spent, limit, _exhausted = graph_search_quota_status(cfg)
-                log("source_tags", sid, "quota_exhausted", level="error", err=_graph_message(exc),
-                    spent=spent, limit=limit)
+                log(
+                    "source_tags",
+                    sid,
+                    "quota_exhausted",
+                    level="error",
+                    err=_graph_message(exc),
+                    spent=spent,
+                    limit=limit,
+                )
                 break
             except (GraphThrottled, GraphRefused, GraphUnreachable) as exc:
                 log("source_tags", sid, "no_graph", level="error", err=_graph_message(exc))
                 break
-    _stamp_source(cfg, table, sid, pile, lock_from_pile(pile, measurements, _LOCK_N),
-                  measurements, catalog=catalog, catalog_at=catalog_at)
+    _stamp_source(
+        cfg,
+        table,
+        sid,
+        pile,
+        lock_from_pile(pile, measurements, _LOCK_N),
+        measurements,
+        catalog=catalog,
+        catalog_at=catalog_at,
+    )
 
 
-def ensure_source_lock(cfg, source, *, excerpt=None, client=None, research_fn=None,
-                       open_client_fn=None, resolve_fn=None, measure_fn=None) -> bool:
+def ensure_source_lock(
+    cfg, source, *, excerpt=None, client=None, research_fn=None, open_client_fn=None, resolve_fn=None, measure_fn=None
+) -> bool:
     """LLM names, Safari scrape completes lock. Graph may attach; death still stamps.
 
     Naming needs no seat: a row without a catalog is nominated before Safari opens, and the
@@ -241,31 +286,38 @@ def ensure_source_lock(cfg, source, *, excerpt=None, client=None, research_fn=No
                     search_needed = True
     # researched_at is not a reason to return while a catalog name is still pending.
     # A researched row without catalog_at predates the clip nominator: it researches again.
-    if (_researched(table, sid) and _has_catalog(prior) and not _in_progress(prior)
-            and (not catalog or not pending)):
+    if _researched(table, sid) and _has_catalog(prior) and not _in_progress(prior) and (not catalog or not pending):
         return False
     scrape_complete = bool(llm_names) and (
-        (not pending)
-        or _scrape_already_done(False if not pending else search_needed, pending,
-                                llm_names, measurements)
+        (not pending) or _scrape_already_done(False if not pending else search_needed, pending, llm_names, measurements)
     )
     if scrape_complete and _has_catalog(prior):
-        _stamp_source(cfg, table, sid, llm_names,
-                      lock_from_pile(llm_names, measurements, _LOCK_N), measurements,
-                      catalog=catalog, catalog_at=catalog_at)
+        _stamp_source(
+            cfg,
+            table,
+            sid,
+            llm_names,
+            lock_from_pile(llm_names, measurements, _LOCK_N),
+            measurements,
+            catalog=catalog,
+            catalog_at=catalog_at,
+        )
         return False
     if not _has_catalog(prior) and research_fn is not None:
         try:
             raw_names = research_fn(source, _prose(source, excerpt))
-        except LlmRateLimitError:          # the LLM's rate, quota or login, not this video's: no research_fail (the breaker logged it)
+        except (
+            LlmRateLimitError
+        ):  # the LLM's rate, quota or login, not this video's: no research_fail (the breaker logged it)
             return False
         except Exception as exc:
             log("source_tags", sid, "research_fail", level="error", err=type(exc).__name__)
             note_catalog_failed(cfg, sid, datetime.now(timezone.utc))
             return False
         banned = artist_tag_norms(getattr(cfg, "artist_name", None))
-        llm_names = [n for n in _dedupe_norm(raw_names if isinstance(raw_names, list) else [])
-                     if n not in banned][:_RESEARCH_CAP]
+        llm_names = [n for n in _dedupe_norm(raw_names if isinstance(raw_names, list) else []) if n not in banned][
+            :_RESEARCH_CAP
+        ]
         catalog = list(llm_names)
         catalog_at = iso_z(datetime.now(timezone.utc))
         if not llm_names:
@@ -273,9 +325,17 @@ def ensure_source_lock(cfg, source, *, excerpt=None, client=None, research_fn=No
         verified = []
         pending = list(llm_names)
         search_needed = True
-        _write_in_progress(cfg, table, sid, pile=llm_names, verified=verified,
-                           measurements=measurements, remaining=pending,
-                           catalog=catalog, catalog_at=catalog_at)
+        _write_in_progress(
+            cfg,
+            table,
+            sid,
+            pile=llm_names,
+            verified=verified,
+            measurements=measurements,
+            remaining=pending,
+            catalog=catalog,
+            catalog_at=catalog_at,
+        )
         # The rest of this call reads the row just written, never the pre-nomination copy.
         prior = table[sid]
         misses = []
@@ -315,9 +375,14 @@ def ensure_source_lock(cfg, source, *, excerpt=None, client=None, research_fn=No
                 hits = search_hashtags_scrape(current, raw)
             except Exception as exc:
                 if scrape_session_dead(exc) or isinstance(exc, ScrapeUnavailable):
-                    log("source_tags", sid, "stop_dead", err=type(exc).__name__,
+                    log(
+                        "source_tags",
+                        sid,
+                        "stop_dead",
+                        err=type(exc).__name__,
                         reason=str(exc) if isinstance(exc, ScrapeUnavailable) else type(exc).__name__,
-                        user=str(getattr(current, "_fanops_scrape_user", "") or "")[:40])
+                        user=str(getattr(current, "_fanops_scrape_user", "") or "")[:40],
+                    )
                     _remember_dead_dump(cfg, current, exc)
                     break
                 log("source_tags", sid, "search_fail", tag=tag, err=type(exc).__name__)
@@ -335,9 +400,15 @@ def ensure_source_lock(cfg, source, *, excerpt=None, client=None, research_fn=No
                 metrics, _cotags = measure_and_harvest_scrape(current, tag)
             except Exception as exc:
                 if scrape_session_dead(exc) or isinstance(exc, ScrapeUnavailable):
-                    log("source_tags", sid, "stop_dead", tag=tag, err=type(exc).__name__,
+                    log(
+                        "source_tags",
+                        sid,
+                        "stop_dead",
+                        tag=tag,
+                        err=type(exc).__name__,
                         reason=str(exc) if isinstance(exc, ScrapeUnavailable) else type(exc).__name__,
-                        user=str(getattr(current, "_fanops_scrape_user", "") or "")[:40])
+                        user=str(getattr(current, "_fanops_scrape_user", "") or "")[:40],
+                    )
                     _remember_dead_dump(cfg, current, exc)
                     break
                 log("source_tags", sid, "measure_fail", tag=tag, err=type(exc).__name__)
@@ -354,9 +425,17 @@ def ensure_source_lock(cfg, source, *, excerpt=None, client=None, research_fn=No
         # Those misses still have to land, or the next tick re-researches and
         # searches the same names (the rest of the catalog never starts).
         if verified or retryable_fail or misses:
-            _write_in_progress(cfg, table, sid, pile=llm_names, verified=verified,
-                               measurements=measurements, remaining=pending,
-                               catalog=catalog, catalog_at=catalog_at)
+            _write_in_progress(
+                cfg,
+                table,
+                sid,
+                pile=llm_names,
+                verified=verified,
+                measurements=measurements,
+                remaining=pending,
+                catalog=catalog,
+                catalog_at=catalog_at,
+            )
             if misses and isinstance(table.get(sid), dict):
                 table[sid]["exact_miss"] = list(misses)
                 write_json_atomic(source_tag_locks_path(cfg), table)
@@ -367,7 +446,17 @@ def ensure_source_lock(cfg, source, *, excerpt=None, client=None, research_fn=No
             row = {}
             table[sid] = row
         row["exact_miss"] = list(misses)
-    _graph_attach_then_stamp(cfg, table, sid, llm_names, verified, measurements,
-                             catalog=catalog, catalog_at=catalog_at,
-                             resolve_fn=resolve_fn, measure_fn=measure_fn, log=log)
+    _graph_attach_then_stamp(
+        cfg,
+        table,
+        sid,
+        llm_names,
+        verified,
+        measurements,
+        catalog=catalog,
+        catalog_at=catalog_at,
+        resolve_fn=resolve_fn,
+        measure_fn=measure_fn,
+        log=log,
+    )
     return True

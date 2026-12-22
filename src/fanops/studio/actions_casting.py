@@ -42,7 +42,9 @@ def cast_remove(cfg, source_id: str, account: str, moment_id: str) -> ActionResu
         with Ledger.transaction(cfg) as led:
             m = led.moments.get(moment_id)
             if m is None or m.parent_id != source_id:
-                return ActionResult.success({"source": source_id, "account": account, "moment": moment_id, "noop": True})
+                return ActionResult.success(
+                    {"source": source_id, "account": account, "moment": moment_id, "noop": True}
+                )
             led.moments[moment_id].affinities = sorted(set(m.affinities or []) - {account})
     except Exception as exc:
         get_logger(cfg)("cast", moment_id, "cast_remove_failed", account=account, err=str(exc)[:120])

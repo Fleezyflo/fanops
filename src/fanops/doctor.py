@@ -7,6 +7,7 @@ auth hold from the cooldown file (HT3) — no live Instagram probe. It does not 
 `_freeze_for` (Layer A owns freeze). Sidecar assay writes live in `learn_doctor` (`assay.dangerous`),
 not in this module.
 """
+
 from __future__ import annotations
 import logging
 import shutil
@@ -28,6 +29,7 @@ def _check(label: str, ok: bool = True, hint: str = "", *, severity: str | None 
     Callers may pass a severity string ("warn"/"fail"/…) or a Severity enum member.
     """
     from fanops.health_types import Severity
+
     if severity is None:
         sev = Severity.OK if ok else Severity.FAIL
     elif isinstance(severity, Severity):
@@ -45,6 +47,7 @@ def _env_settings_check(cfg: Config) -> dict:
     from dotenv import load_dotenv
     from pydantic import ValidationError
     from fanops.settings import Settings
+
     load_dotenv(cfg.root / ".env", override=True)
     lbl = ".env / FANOPS_* vars valid (strict Settings)"
     try:
@@ -73,6 +76,7 @@ def _hashtag_scrape_check(cfg: Config) -> dict | None:
     from fanops.errors import ControlFileError
     from fanops.hashtag_scrape_policy import _account_rec, _is_auth_hold, _load_cooldown_blob
     from fanops.ig_hashtag_scrape import scrape_users
+
     lbl = "hashtag Layer A scrape session present"
     users = scrape_users(cfg)
     if not users:
@@ -84,9 +88,12 @@ def _hashtag_scrape_check(cfg: Config) -> dict | None:
     dead = [u for u in users if _is_auth_hold(_account_rec(blob, u))]
     if not dead:
         return _check(lbl, True, "")
-    return _check(lbl, severity="fail" if len(dead) == len(users) else "warn",
-                  hint=f"Instagram refused {', '.join(dead)} in Safari — log in to Instagram in that account's "
-                       "Safari profile window, then run fanops hashtags scrape-login")
+    return _check(
+        lbl,
+        severity="fail" if len(dead) == len(users) else "warn",
+        hint=f"Instagram refused {', '.join(dead)} in Safari — log in to Instagram in that account's "
+        "Safari profile window, then run fanops hashtags scrape-login",
+    )
 
 
 _GRAPH_TOKEN_EXPIRED = "META_GRAPH_TOKEN expired — paste a new long-lived token into ~/FanOps/.env"
@@ -101,15 +108,19 @@ def _instagram_graph_check(cfg: Config, *, get=None, probe_policy: str = "live")
     from fanops.errors import redact
     from fanops.ig_hashtag_scrape import scrape_users
     from fanops.meta_graph import GraphRefused, GraphThrottled, GraphUnreachable, check_graph_token
+
     lbl = "Instagram tag activity source (Meta Graph Hashtag Search)"
     token, user_id = cfg.meta_graph_token, cfg.meta_ig_user_id
     if not (token or user_id or scrape_users(cfg)):
         return None
     if not (token and user_id):
         missing = " and ".join(k for k, v in (("META_GRAPH_TOKEN", token), ("META_IG_USER_ID", user_id)) if not v)
-        return _check(lbl, severity="warn",
-                      hint=f"{missing} unset — Instagram tags are measured only through Safari, whose endpoints "
-                           "Instagram retired; paste a long-lived token into ~/FanOps/.env")
+        return _check(
+            lbl,
+            severity="warn",
+            hint=f"{missing} unset — Instagram tags are measured only through Safari, whose endpoints "
+            "Instagram retired; paste a long-lived token into ~/FanOps/.env",
+        )
     if probe_policy == "observe":
         return None
     try:
@@ -117,13 +128,18 @@ def _instagram_graph_check(cfg: Config, *, get=None, probe_policy: str = "live")
     except GraphRefused as e:
         msg = redact(e.message, token, limit=160)
         if e.code == 190:
-            return _check(lbl, False, f"{_GRAPH_TOKEN_EXPIRED} (Meta: {msg}; a META_GRAPH_TOKEN in the OS keychain "
-                                      "outranks .env)")
+            return _check(
+                lbl, False, f"{_GRAPH_TOKEN_EXPIRED} (Meta: {msg}; a META_GRAPH_TOKEN in the OS keychain outranks .env)"
+            )
         return _check(lbl, False, f"Meta refused the token's read (code {e.code}: {msg})")
     except (GraphUnreachable, GraphThrottled) as e:
-        return _check(lbl, severity="warn", hint=f"could not reach Meta to check META_GRAPH_TOKEN "
-                                                 f"({redact(str(e), token, limit=120)})")
+        return _check(
+            lbl,
+            severity="warn",
+            hint=f"could not reach Meta to check META_GRAPH_TOKEN ({redact(str(e), token, limit=120)})",
+        )
     return _check(lbl, True, "")
+
 
 def _zernio_reach_check(cfg: Config, *, auth=None):
     """T10: the 'Zernio backend auth ok' check dict, or None when the deployment has no Zernio key (N/A). Does
@@ -131,15 +147,24 @@ def _zernio_reach_check(cfg: Config, *, auth=None):
     any unreachable (False) FAILS CLOSED. Never echoes the key. `auth` is injected for tests; None -> the real
     zernio_check_auth (which lives in post/zernio.py, outside the reconcile-owned metrics.py)."""
     if not cfg.backend_has_creds("zernio"):
-        return None                                          # no Zernio key -> the check is N/A
+        return None  # no Zernio key -> the check is N/A
     from fanops.post.zernio import zernio_check_auth
     from fanops.errors import ZernioAuthError
+
     auth = auth or zernio_check_auth
     lbl = "Zernio backend auth ok (authenticated /accounts read)"
     try:
-        return _check(lbl, bool(auth(cfg)), "Zernio unreachable — check ZERNIO_API_KEY / the Zernio API; see docs/design/zernio-switchover.md.")
+        return _check(
+            lbl,
+            bool(auth(cfg)),
+            "Zernio unreachable — check ZERNIO_API_KEY / the Zernio API; see docs/design/zernio-switchover.md.",
+        )
     except ZernioAuthError:
-        return _check(lbl, False, "Zernio rejected the API key (401) — check ZERNIO_API_KEY (Studio Go-Live); see docs/design/zernio-switchover.md.")
+        return _check(
+            lbl,
+            False,
+            "Zernio rejected the API key (401) — check ZERNIO_API_KEY (Studio Go-Live); see docs/design/zernio-switchover.md.",
+        )
     except Exception as e:
         if decide("operator", 0) is EscalationPosture.nonzero:
             logging.getLogger("fanops.doctor").debug("zernio reach probe failed: %s", e)
@@ -147,14 +172,15 @@ def _zernio_reach_check(cfg: Config, *, auth=None):
         raise
 
 
-_DAEMON_STALE_TICKS = 3                                    # heartbeat older than this many install intervals == dead pump (mirrors daemon.status)
-_DAEMON_DEFAULT_INTERVAL_S = 600                           # fallback tick interval when the daemon isn't installed / interval unknown
-_GATE_STALE_TICKS = 3                                      # a pending agent-gate older than this many ticks is WARN-worthy (responder may be stuck)
+_DAEMON_STALE_TICKS = 3  # heartbeat older than this many install intervals == dead pump (mirrors daemon.status)
+_DAEMON_DEFAULT_INTERVAL_S = 600  # fallback tick interval when the daemon isn't installed / interval unknown
+_GATE_STALE_TICKS = 3  # a pending agent-gate older than this many ticks is WARN-worthy (responder may be stuck)
 
 
 def daemon_tick_s(cfg: Config) -> int:
     """Installed launchd tick, else `_DAEMON_DEFAULT_INTERVAL_S`. One fallback for the backlog window."""
     from fanops import daemon
+
     return daemon.installed_interval(cfg) or _DAEMON_DEFAULT_INTERVAL_S
 
 
@@ -181,6 +207,7 @@ def _daemon_liveness_check(cfg: Config, *, status_reader=None) -> dict:
     passes a snapshot reader so CP Home never re-probes launchctl (MOL-965 WP2-fix2)."""
     from datetime import datetime, timezone
     from fanops import daemon
+
     interval = daemon_tick_s(cfg)
     lbl = "publish daemon alive + queue draining (heartbeat + past-due backlog)"
     st = {"installed": False, "loaded": False, "verdict": "unknown", "heartbeat_age_s": None}
@@ -193,18 +220,18 @@ def _daemon_liveness_check(cfg: Config, *, status_reader=None) -> dict:
     # Observe snapshot miss/stale → UNKNOWN (required), not "no heartbeat" FAIL lie (MOL-965 WP3).
     snap_fr = st.get("snapshot_freshness")
     if snap_fr and snap_fr != "fresh":
-        return _check(lbl, severity="unknown",
-                      hint=f"daemon status unknown (snapshot {snap_fr})")
+        return _check(lbl, severity="unknown", hint=f"daemon status unknown (snapshot {snap_fr})")
     verd = st.get("verdict") or ""
     if isinstance(verd, str) and verd.startswith("snapshot "):
-        return _check(lbl, severity="unknown",
-                      hint=f"daemon status unknown ({verd})")
+        return _check(lbl, severity="unknown", hint=f"daemon status unknown ({verd})")
     if st.get("installed") and not st.get("loaded"):
         return _check(lbl, False, f"{st['verdict']} — reload with `fanops daemon install` then `fanops daemon status`")
     if st.get("exec_fail"):
         target = st["exec_fail"].get("target", "fanops")
-        return _check(lbl, False, f"daemon cannot exec fanops ({target}) — fix the venv/symlink, then `fanops daemon install`")
-    age = None                                            # a read hiccup -> treat as no signal (fail-closed)
+        return _check(
+            lbl, False, f"daemon cannot exec fanops ({target}) — fix the venv/symlink, then `fanops daemon install`"
+        )
+    age = None  # a read hiccup -> treat as no signal (fail-closed)
     try:
         age = st.get("heartbeat_age_s")
         if age is None:
@@ -216,8 +243,14 @@ def _daemon_liveness_check(cfg: Config, *, status_reader=None) -> dict:
     # account + `send_hold`: a held post waits on purpose, it is not a stuck drain + a channel with no
     # provider: publish_due skips it with `no_provider`, so the pump can never drain it)
     now = datetime.now(timezone.utc)
-    backlog_n = 0; oldest_h = 0.0; backlog_unknown = False
-    parked = 0; lineage = 0; held = 0; unprovided = 0; total_queued = 0
+    backlog_n = 0
+    oldest_h = 0.0
+    backlog_unknown = False
+    parked = 0
+    lineage = 0
+    held = 0
+    unprovided = 0
+    total_queued = 0
     try:
         from fanops.caption_compose import send_hold
         from fanops.ledger import Ledger
@@ -225,6 +258,7 @@ def _daemon_liveness_check(cfg: Config, *, status_reader=None) -> dict:
         from fanops.post.run import _post_provider
         from fanops.tag_line import load_reads
         from fanops.timeutil import is_due_or_past, parse_iso
+
         led = Ledger.load(cfg)
         accounts = Accounts.load(cfg)
         grace = backlog_grace_s(interval)
@@ -236,7 +270,7 @@ def _daemon_liveness_check(cfg: Config, *, status_reader=None) -> dict:
             try:
                 due_age = (now - parse_iso(p.scheduled_time)).total_seconds()
             except (ValueError, TypeError):
-                due_age = grace + 1                       # unparseable due time counts as stale-past (mirrors is_due_or_past)
+                due_age = grace + 1  # unparseable due time counts as stale-past (mirrors is_due_or_past)
             if due_age <= grace:
                 continue
             if not led.can_promote(p):
@@ -253,7 +287,8 @@ def _daemon_liveness_check(cfg: Config, *, status_reader=None) -> dict:
             if _post_provider(cfg, accounts, p) is None:
                 unprovided += 1
                 continue
-            backlog_n += 1; oldest_h = max(oldest_h, due_age / 3600.0)
+            backlog_n += 1
+            oldest_h = max(oldest_h, due_age / 3600.0)
     except Exception as e:
         if decide("observability", 0) is EscalationPosture.degrade:
             logging.getLogger("fanops.doctor").debug("daemon backlog read failed: %s", e)
@@ -262,6 +297,7 @@ def _daemon_liveness_check(cfg: Config, *, status_reader=None) -> dict:
             raise
     # (a) heartbeat staleness / absence — mid-pass stage overrides stale heartbeat (shared with daemon.status)
     from fanops.health_probes import daemon_progress, _STAGE_HANG_CEILING_S
+
     alive_mid, progress_line, snap = daemon_progress(cfg)
     stale = age is None or age > _DAEMON_STALE_TICKS * interval
     if alive_mid:
@@ -271,25 +307,35 @@ def _daemon_liveness_check(cfg: Config, *, status_reader=None) -> dict:
         return _check(lbl, True, "")
     parts = []
     if age is None:
-        parts.append("no daemon heartbeat in run.log — the pump has never completed a tick (or run.log is "
-                     "missing). Install/start it: `fanops daemon install` then check `fanops daemon status`")
+        parts.append(
+            "no daemon heartbeat in run.log — the pump has never completed a tick (or run.log is "
+            "missing). Install/start it: `fanops daemon install` then check `fanops daemon status`"
+        )
     elif stale:
         if progress_line is not None and not alive_mid:
             if snap:
-                act = daemon._newest_activity_ts(cfg)         # log-SILENCE, not stage_age — the wedged signal
+                act = daemon._newest_activity_ts(cfg)  # log-SILENCE, not stage_age — the wedged signal
                 silent = int((now - act).total_seconds()) if act else 0
-                parts.append(f"daemon mid-pass stage stuck — {snap['stage']} log SILENT {silent}s "
-                             f"(>{_STAGE_HANG_CEILING_S}s ceiling); the pump may be wedged")
+                parts.append(
+                    f"daemon mid-pass stage stuck — {snap['stage']} log SILENT {silent}s "
+                    f"(>{_STAGE_HANG_CEILING_S}s ceiling); the pump may be wedged"
+                )
             else:
-                parts.append(f"daemon heartbeat is {int(age)}s old (> {_DAEMON_STALE_TICKS}x the {interval}s tick) — the "
-                             f"pump looks dead/stopped; approved posts won't send. Restart it (`fanops daemon status`)")
+                parts.append(
+                    f"daemon heartbeat is {int(age)}s old (> {_DAEMON_STALE_TICKS}x the {interval}s tick) — the "
+                    f"pump looks dead/stopped; approved posts won't send. Restart it (`fanops daemon status`)"
+                )
         else:
-            parts.append(f"daemon heartbeat is {int(age)}s old (> {_DAEMON_STALE_TICKS}x the {interval}s tick) — the "
-                         f"pump looks dead/stopped; approved posts won't send. Restart it (`fanops daemon status`)")
+            parts.append(
+                f"daemon heartbeat is {int(age)}s old (> {_DAEMON_STALE_TICKS}x the {interval}s tick) — the "
+                f"pump looks dead/stopped; approved posts won't send. Restart it (`fanops daemon status`)"
+            )
     if backlog_n:
-        parts.append(f"{backlog_n} drainable past-due (up to {oldest_h:.1f}h); {parked} parked on non-active "
-                     f"accounts; {lineage} retired lineage; {held} held; {unprovided} on channels with no "
-                     f"provider; {total_queued} total queued")
+        parts.append(
+            f"{backlog_n} drainable past-due (up to {oldest_h:.1f}h); {parked} parked on non-active "
+            f"accounts; {lineage} retired lineage; {held} held; {unprovided} on channels with no "
+            f"provider; {total_queued} total queued"
+        )
     if backlog_unknown:
         parts.append("could not read the ledger to assess past-due backlog (fail-closed)")
     return _check(lbl, False, "; ".join(parts))
@@ -306,6 +352,7 @@ def _queued_live_destination_check(cfg: Config) -> dict:
         from fanops.ledger import Ledger
         from fanops.models import PostState
         from fanops.timeutil import parse_iso
+
         led = Ledger.load(cfg)
         accounts = Accounts.load(cfg)
         by_handle: dict[str, list[str]] = {}
@@ -351,6 +398,7 @@ def _source_files_check(cfg: Config) -> dict:
         from fanops.clip import _source_on_disk
         from fanops.ledger import Ledger
         from fanops.models import ClipState, MomentState, SourceState
+
         led = Ledger.load(cfg)
         gone = {s.id: s for s in led.sources.values() if s.state is not SourceState.retired and not _source_on_disk(s)}
         waiting = {sid: 0 for sid in gone}
@@ -360,8 +408,13 @@ def _source_files_check(cfg: Config) -> dict:
                 waiting[m.parent_id] += 1
         for c in led.clips.values():
             m = led.moments.get(c.parent_id)
-            if (m is not None and m.parent_id in gone and m.state is MomentState.clipped and c.hook_burn_failed
-                    and c.state not in (ClipState.retired, ClipState.error)):
+            if (
+                m is not None
+                and m.parent_id in gone
+                and m.state is MomentState.clipped
+                and c.hook_burn_failed
+                and c.state not in (ClipState.retired, ClipState.error)
+            ):
                 hookless[m.parent_id] += 1
     except Exception as e:
         if decide("observability", 0) is EscalationPosture.degrade:
@@ -373,11 +426,18 @@ def _source_files_check(cfg: Config) -> dict:
     parts: list[str] = []
     for sid, s in sorted(gone.items()):
         name = f"{round((s.duration or 0) / 60)} min, {int(s.meta.get('bytes') or 0) / 1e9:.2f} GB"
-        blocked = [f"{n} {noun}{'s' if n != 1 else ''} {why}" for n, noun, why in (
-            (waiting[sid], "moment", "to render"), (hookless[sid], "clip", "to re-render with its hook")) if n]
+        blocked = [
+            f"{n} {noun}{'s' if n != 1 else ''} {why}"
+            for n, noun, why in (
+                (waiting[sid], "moment", "to render"),
+                (hookless[sid], "clip", "to re-render with its hook"),
+            )
+            if n
+        ]
         parts.append(f"{sid} ({name}): {', '.join(blocked) or 'nothing waits on it now'}")
-    return _check(label, severity="warn",
-                  hint="; ".join(parts) + " — drop each original file into the inbox again to put it back")
+    return _check(
+        label, severity="warn", hint="; ".join(parts) + " — drop each original file into the inbox again to put it back"
+    )
 
 
 def _deploy_code_check(cfg: Config, *, daemon_status=None) -> dict | None:
@@ -388,6 +448,7 @@ def _deploy_code_check(cfg: Config, *, daemon_status=None) -> dict | None:
     when the daemon is not loaded. Mirrors daemon.ensure's adopt branch (keeper kickstart) as an
     operator-visible doctor check (STD-VER-02)."""
     from fanops import daemon
+
     lbl = "publish daemon running current code (pump SHA matches disk)"
     interval = daemon.installed_interval(cfg) or _DAEMON_DEFAULT_INTERVAL_S
     reader = daemon_status or (lambda c, iv: daemon.status(c, interval=iv))
@@ -398,41 +459,52 @@ def _deploy_code_check(cfg: Config, *, daemon_status=None) -> dict | None:
         with fail_open("doctor.deploy status read degrade:", log=logging.getLogger("fanops.doctor").debug):
             pass
     if not st or not st.get("loaded"):
-        return None                                              # N/A — pump not loaded
+        return None  # N/A — pump not loaded
     reason = daemon.stale_code_reason(daemon._pump_code(cfg, st.get("pid")), daemon._version_signal(cfg)[0])
     if reason:
-        return _check(lbl, False, f"{reason} — release = merge → `git pull --ff-only` → `fanops up`; "
-                                  f"verify this check is green")
+        return _check(
+            lbl, False, f"{reason} — release = merge → `git pull --ff-only` → `fanops up`; verify this check is green"
+        )
     return _check(lbl, True, "")
 
 
 def _doctor_notes(cfg: Config, deps: list[DepHealth]) -> list[str]:
     lv = learning_validated(cfg)
     notes: list[str] = []
-    notes.append(f"poster backend: {sending_backend_label(cfg, deps)}"
-                 + (" (dryrun — writes payloads, posts nothing)" if not cfg.is_live else " (LIVE)"))
+    notes.append(
+        f"poster backend: {sending_backend_label(cfg, deps)}"
+        + (" (dryrun — writes payloads, posts nothing)" if not cfg.is_live else " (LIVE)")
+    )
     if lv:
-        notes.append("learning loop: validation-confirmed (a real live metric proved the lift fields) — amplify/bandit may be enabled")
+        notes.append(
+            "learning loop: validation-confirmed (a real live metric proved the lift fields) — amplify/bandit may be enabled"
+        )
     else:
-        notes.append("learning loop: NOT validation-confirmed — variant-amplify stays inert even if enabled; "
-                     "it confirms itself on the first real, complete live metric")
+        notes.append(
+            "learning loop: NOT validation-confirmed — variant-amplify stays inert even if enabled; "
+            "it confirms itself on the first real, complete live metric"
+        )
     try:
         n = len(list(cfg.review.glob("*.jpg"))) if cfg.review.exists() else 0
     except OSError as e:
         logging.getLogger("fanops.doctor").debug("review glob failed: %s", e)
         n = 0
     if n:
-        notes.append(f"review queue: {n} candidate(s) in 00_review/ awaiting Finder approval — "
-                     "move keepers to 00_review/approved/ then `fanops intake`")
+        notes.append(
+            f"review queue: {n} candidate(s) in 00_review/ awaiting Finder approval — "
+            "move keepers to 00_review/approved/ then `fanops intake`"
+        )
     # Approval backlog is INFO only — nothing auto-publishes, so a queue awaiting the operator is the
     # EXPECTED steady state, never a warning (the human Review gate is deliberately kept, not automated).
     try:
         from fanops.ledger import Ledger
         from fanops.models import PostState
+
         aw = Ledger.load(cfg).state_histogram().get(PostState.awaiting_approval, 0)
         if aw:
-            notes.append(f"approval backlog: {aw} post(s) awaiting your approval in Review "
-                         "(expected — nothing auto-publishes)")
+            notes.append(
+                f"approval backlog: {aw} post(s) awaiting your approval in Review (expected — nothing auto-publishes)"
+            )
     except Exception as e:
         if decide("observability", 0) is EscalationPosture.degrade:
             notes.append(f"approval backlog: could not read ({type(e).__name__})")
@@ -441,26 +513,32 @@ def _doctor_notes(cfg: Config, deps: list[DepHealth]) -> list[str]:
     return notes
 
 
-_COUNT_WARN_AFTER = timedelta(hours=2)     # due names with no successful count this long: WARN
-_COUNT_FAIL_AFTER = timedelta(hours=12)    # ... this long, while a queued post is held for its tags: FAIL
+_COUNT_WARN_AFTER = timedelta(hours=2)  # due names with no successful count this long: WARN
+_COUNT_FAIL_AFTER = timedelta(hours=12)  # ... this long, while a queued post is held for its tags: FAIL
 
 
 def _count_remedy(plat: str, reason: str) -> str:
     """The operator's next step for a recorded counting stop, per the reasons `tag_activity` stops on."""
     from fanops.tag_activity import _HOLD, _RETRY_HOLD, MAX_AGE, NAMES
+
     name, hours = NAMES[plat], int(_HOLD.total_seconds() // 3600)
     if plat == "tiktok" and reason in ("blocked", "refused"):
-        return (f"TikTok is refusing FanOps's counts. Nothing to do now: FanOps retries every {hours} hours, and "
-                f"earlier counts stay valid for {MAX_AGE.days} days.")
+        return (
+            f"TikTok is refusing FanOps's counts. Nothing to do now: FanOps retries every {hours} hours, and "
+            f"earlier counts stay valid for {MAX_AGE.days} days."
+        )
     if reason == "refused":
         return "YouTube refused the key. Check YOUTUBE_API_KEY, and that the YouTube Data API v3 is enabled for it."
-    return {"unreachable": (f"{name} could not be reached. FanOps tries again after "
-                            f"{int(_RETRY_HOLD.total_seconds() // 60)} minutes, twice as long after each retry that "
-                            f"fails, up to {hours} hours."),
-            "shape": f"{name}'s answer changed shape. FanOps needs a code update to read it.",
-            "quota_exhausted": "YouTube's daily API quota is used up. It resets at midnight Pacific time.",
-            "rate_limited": f"YouTube is limiting requests. FanOps retries in {hours} hours.",
-            }.get(reason, "See the tag_activity lines in run.log.")
+    return {
+        "unreachable": (
+            f"{name} could not be reached. FanOps tries again after "
+            f"{int(_RETRY_HOLD.total_seconds() // 60)} minutes, twice as long after each retry that "
+            f"fails, up to {hours} hours."
+        ),
+        "shape": f"{name}'s answer changed shape. FanOps needs a code update to read it.",
+        "quota_exhausted": "YouTube's daily API quota is used up. It resets at midnight Pacific time.",
+        "rate_limited": f"YouTube is limiting requests. FanOps retries in {hours} hours.",
+    }.get(reason, "See the tag_activity lines in run.log.")
 
 
 def _tag_counting_checks(cfg: Config, now: datetime) -> list[dict]:
@@ -478,6 +556,7 @@ def _tag_counting_checks(cfg: Config, now: datetime) -> list[dict]:
     from fanops.tag_activity import NAMES, _ts, count_summary, counting_source, counting_stop, lasting
     from fanops.tag_line import TAGS_INCOMPLETE, demand, load_reads
     from fanops.timeutil import iso_z
+
     led, reads, is_paused = Ledger.load(cfg), load_reads(cfg), paused(cfg)
     rows = []
     for plat, name in NAMES.items():
@@ -487,16 +566,21 @@ def _tag_counting_checks(cfg: Config, now: datetime) -> list[dict]:
         n = count_summary(plat, needed, store=reads.store, now=now)
         stop, src = counting_stop(reads.store, plat), counting_source(reads.store, plat)
         last_ok = src["last_success_at"]
-        if last_ok is None:                      # a store from before the `sources` stamp: its newest reading
+        if last_ok is None:  # a store from before the `sources` stamp: its newest reading
             recs = reads.store.get(plat) if isinstance(reads.store.get(plat), dict) else {}
-            last_ok = max((t for t in (_ts(r.get("measured_at")) for r in recs.values() if isinstance(r, dict))
-                           if t is not None), default=None)
-        quiet = None if last_ok is None else now - last_ok             # since the last successful count
+            last_ok = max(
+                (t for t in (_ts(r.get("measured_at")) for r in recs.values() if isinstance(r, dict)) if t is not None),
+                default=None,
+            )
+        quiet = None if last_ok is None else now - last_ok  # since the last successful count
         stalled_warn = n["due"] > 0 and (quiet is None or quiet > _COUNT_WARN_AFTER)
         stalled_fail = n["due"] > 0 and (quiet is None or quiet > _COUNT_FAIL_AFTER)
-        held = sum(1 for p in led.posts_in_state(PostState.queued)
-                   if str(getattr(p.platform, "value", p.platform)) == plat
-                   and (send_hold(cfg, led, p, reads=reads, now=now) or "").startswith(TAGS_INCOMPLETE))
+        held = sum(
+            1
+            for p in led.posts_in_state(PostState.queued)
+            if str(getattr(p.platform, "value", p.platform)) == plat
+            and (send_hold(cfg, led, p, reads=reads, now=now) or "").startswith(TAGS_INCOMPLETE)
+        )
         stuck = lasting(stop, now) or src["key_missing"] or stalled_fail
         if is_paused:
             sev = "info"
@@ -508,18 +592,26 @@ def _tag_counting_checks(cfg: Config, now: datetime) -> list[dict]:
             sev = "info"
         parts = ["counting is paused with the pipeline"] if is_paused else []
         if stop is not None:
-            parts.append(f"{name} counting stopped ({stop['reason']}) since {iso_z(stop['since'])}, "
-                         f"{stop['streak']} in a row; next try after {iso_z(stop['until'])} — "
-                         f"{_count_remedy(plat, stop['reason'])}")
+            parts.append(
+                f"{name} counting stopped ({stop['reason']}) since {iso_z(stop['since'])}, "
+                f"{stop['streak']} in a row; next try after {iso_z(stop['until'])} — "
+                f"{_count_remedy(plat, stop['reason'])}"
+            )
         elif src["key_missing"]:
             parts.append(f"no YOUTUBE_API_KEY — Add YOUTUBE_API_KEY to {cfg.root / '.env'}.")
         elif stalled_warn:
-            parts.append(f"Counting hasn't succeeded since {iso_z(last_ok) if last_ok else 'it began'}; "
-                         f"see the tag_activity lines in run.log.")
-        parts.append(f"{n['fresh']} fresh, {n['due']} due, {n['zero']} zero of the {len(needed)} names unsent posts need")
+            parts.append(
+                f"Counting hasn't succeeded since {iso_z(last_ok) if last_ok else 'it began'}; "
+                f"see the tag_activity lines in run.log."
+            )
+        parts.append(
+            f"{n['fresh']} fresh, {n['due']} due, {n['zero']} zero of the {len(needed)} names unsent posts need"
+        )
         if n["failed"]:
-            parts.append(f"{n['failed']} whose last count failed"
-                         + (f", next try after {iso_z(n['retry_at'])}" if n["retry_at"] is not None else ""))
+            parts.append(
+                f"{n['failed']} whose last count failed"
+                + (f", next try after {iso_z(n['retry_at'])}" if n["retry_at"] is not None else "")
+            )
         if n["expires_at"] is not None:
             parts.append(f"oldest needed count expires {iso_z(n['expires_at'])}")
         if held:
@@ -536,6 +628,7 @@ def _operational_sensor_checks(cfg: Config) -> list[dict]:
     failures → Severity.UNKNOWN (required → unhealthy). TikTok / YouTube tag counting: `_tag_counting_checks`.
     No mutation. Severity is set at construction via _check — not a post-hoc ok+warn soft-lie."""
     from datetime import datetime, timezone
+
     out: list[dict] = []
 
     # 1. pending agent-gates — unknown age (missing opened_at) is NOT clean silence: FAIL (required unknown).
@@ -543,33 +636,43 @@ def _operational_sensor_checks(cfg: Config) -> list[dict]:
     #    pending gate is normal transient work the responder is clearing, so it is not surfaced.
     try:
         from fanops import pipeline_status, daemon
+
         gates = pipeline_status._pending_gates(cfg)  # (opened_at_epoch|None, kind, key); unknown age first
         if gates:
             oldest_opened = gates[0][0]
             interval = daemon.installed_interval(cfg) or _DAEMON_DEFAULT_INTERVAL_S
             if oldest_opened is None:
                 n_unknown = sum(1 for g in gates if g[0] is None)
-                out.append(_check(
-                    "no stale agent gates (responder answering)",
-                    severity="unknown",
-                    hint=f"gate age unknown — {n_unknown} pending agent gate(s) missing readable "
-                         f"opened_at; cannot prove freshness (not clean silence)"))
+                out.append(
+                    _check(
+                        "no stale agent gates (responder answering)",
+                        severity="unknown",
+                        hint=f"gate age unknown — {n_unknown} pending agent gate(s) missing readable "
+                        f"opened_at; cannot prove freshness (not clean silence)",
+                    )
+                )
             else:
                 age_s = max(0.0, datetime.now(timezone.utc).timestamp() - oldest_opened)
                 if age_s > _GATE_STALE_TICKS * interval:
-                    out.append(_check(
-                        "no stale agent gates (responder answering)",
-                        severity="fail",
-                        hint=f"{len(gates)} pending agent gate(s); oldest ~{int(age_s // 60)}m old "
-                             f"(> {_GATE_STALE_TICKS}x the {interval}s tick) — the LLM responder may be "
-                             f"stuck; check `fanops status` and that the daemon gates loop is running"))
+                    out.append(
+                        _check(
+                            "no stale agent gates (responder answering)",
+                            severity="fail",
+                            hint=f"{len(gates)} pending agent gate(s); oldest ~{int(age_s // 60)}m old "
+                            f"(> {_GATE_STALE_TICKS}x the {interval}s tick) — the LLM responder may be "
+                            f"stuck; check `fanops status` and that the daemon gates loop is running",
+                        )
+                    )
     except Exception as e:
         if decide("operator", 0) is EscalationPosture.nonzero:
-            out.append(_check(
-                "pending-gate sensor readable",
-                severity="unknown",
-                hint=f"pending-gate sensor failed ({type(e).__name__}: {str(e)[:120]}) — "
-                     f"doctor cannot prove agent gates are clear"))
+            out.append(
+                _check(
+                    "pending-gate sensor readable",
+                    severity="unknown",
+                    hint=f"pending-gate sensor failed ({type(e).__name__}: {str(e)[:120]}) — "
+                    f"doctor cannot prove agent gates are clear",
+                )
+            )
         else:
             raise
 
@@ -577,34 +680,47 @@ def _operational_sensor_checks(cfg: Config) -> list[dict]:
     try:
         from fanops.ledger import Ledger
         from fanops.pipeline_status import source_backlog
+
         led = Ledger.load(cfg)
         bl = source_backlog(led, cfg)
         if bl.blocked_on_gates:
-            out.append(_check(
-                "no sources awaiting gate answers",
-                severity="fail",
-                hint=f"{bl.blocked_on_gates} source(s) awaiting gate answer(s) — answer in "
-                     f"Studio Gates or run `fanops status`"))
+            out.append(
+                _check(
+                    "no sources awaiting gate answers",
+                    severity="fail",
+                    hint=f"{bl.blocked_on_gates} source(s) awaiting gate answer(s) — answer in "
+                    f"Studio Gates or run `fanops status`",
+                )
+            )
         if bl.recoverable:
-            out.append(_check(
-                "no degraded/errored sources",
-                severity="fail",
-                hint=f"{bl.recoverable} source(s) in error/moments-empty — Resume/Reset in "
-                     f"Studio Make or run `fanops status`"))
+            out.append(
+                _check(
+                    "no degraded/errored sources",
+                    severity="fail",
+                    hint=f"{bl.recoverable} source(s) in error/moments-empty — Resume/Reset in "
+                    f"Studio Make or run `fanops status`",
+                )
+            )
         parked = sum(1 for src in led.sources.values() if src.meta.get("pending_reopen"))
         if parked:
-            out.append(_check(
-                "no parked machine re-opens",
-                severity="fail",
-                hint=f"{parked} source(s) hold a parked amplify re-open (FANOPS_QUEUE_GATE) — "
-                     f"release them in Studio Make"))
+            out.append(
+                _check(
+                    "no parked machine re-opens",
+                    severity="fail",
+                    hint=f"{parked} source(s) hold a parked amplify re-open (FANOPS_QUEUE_GATE) — "
+                    f"release them in Studio Make",
+                )
+            )
     except Exception as e:
         if decide("operator", 0) is EscalationPosture.nonzero:
-            out.append(_check(
-                "source backlog sensor readable",
-                severity="unknown",
-                hint=f"backlog sensor failed ({type(e).__name__}: {str(e)[:120]}) — "
-                     f"doctor cannot prove sources are unblocked"))
+            out.append(
+                _check(
+                    "source backlog sensor readable",
+                    severity="unknown",
+                    hint=f"backlog sensor failed ({type(e).__name__}: {str(e)[:120]}) — "
+                    f"doctor cannot prove sources are unblocked",
+                )
+            )
         else:
             raise
 
@@ -614,28 +730,39 @@ def _operational_sensor_checks(cfg: Config) -> list[dict]:
     #    Any other sensor error is Severity.FAIL (a debug fail_open must not swallow it).
     try:
         from fanops.hashtag_scrape_policy import _OUTAGE_REMEDY, _read_active_cooldown
+
         cool = _read_active_cooldown(cfg, datetime.now(timezone.utc))
         if cool:
             reason = cool.get("reason") or "cooldown"
             remedy = _OUTAGE_REMEDY.get(reason, "wait for the cooldown to clear")
             until = cool.get("until") or "?"
-            out.append(_check(
-                "hashtag Layer A not in cooldown",
-                severity="warn",
-                hint=f"scrape frozen ({reason}) until {until} — {remedy}"))
+            out.append(
+                _check(
+                    "hashtag Layer A not in cooldown",
+                    severity="warn",
+                    hint=f"scrape frozen ({reason}) until {until} — {remedy}",
+                )
+            )
     except ControlFileError as e:
         from fanops.hashtag_refresh import _COOLDOWN_UNREADABLE_REMEDY
-        out.append(_check(
-            "hashtag Layer A not in cooldown",
-            severity="fail",
-            hint=f"scrape stopped: {e} — {_COOLDOWN_UNREADABLE_REMEDY}"))
+
+        out.append(
+            _check(
+                "hashtag Layer A not in cooldown",
+                severity="fail",
+                hint=f"scrape stopped: {e} — {_COOLDOWN_UNREADABLE_REMEDY}",
+            )
+        )
     except Exception as e:
         if decide("operator", 0) is EscalationPosture.nonzero:
-            out.append(_check(
-                "hashtag scrape cooldown sensor readable",
-                severity="fail",
-                hint=f"scrape-cooldown sensor failed ({type(e).__name__}: {str(e)[:120]}) — "
-                     f"doctor cannot prove Layer A cooldown state"))
+            out.append(
+                _check(
+                    "hashtag scrape cooldown sensor readable",
+                    severity="fail",
+                    hint=f"scrape-cooldown sensor failed ({type(e).__name__}: {str(e)[:120]}) — "
+                    f"doctor cannot prove Layer A cooldown state",
+                )
+            )
         else:
             raise
 
@@ -643,15 +770,22 @@ def _operational_sensor_checks(cfg: Config) -> list[dict]:
     #    nominator, the relevance judge, Studio Regenerate) waits without spawning the CLI until it runs out, then
     #    one call probes. Severity.WARN: it clears itself; the stale-gate sensor above owns the blocking verdict.
     from fanops.llm import breaker_hold
+
     held = breaker_hold(cfg)
     if held:
-        why = ("claude is not signed in on your Claude plan (run `claude auth login`)" if held.get("login")
-               else "the LLM refused for rate or quota")
-        out.append(_check(
-            "LLM calls not held by the breaker",
-            severity="warn",
-            hint=f"{why}; LLM calls wait until {held.get('until')}, then one call probes — "
-                 f"{held.get('reason') or 'rate limit'}"[:300]))
+        why = (
+            "claude is not signed in on your Claude plan (run `claude auth login`)"
+            if held.get("login")
+            else "the LLM refused for rate or quota"
+        )
+        out.append(
+            _check(
+                "LLM calls not held by the breaker",
+                severity="warn",
+                hint=f"{why}; LLM calls wait until {held.get('until')}, then one call probes — "
+                f"{held.get('reason') or 'rate limit'}"[:300],
+            )
+        )
 
     # 7. TikTok / YouTube tag counting, judged on its outcome: are the names unsent posts need counted, and is
     #    counting making progress. No row when no unsent post needs a name.
@@ -659,11 +793,14 @@ def _operational_sensor_checks(cfg: Config) -> list[dict]:
         out.extend(_tag_counting_checks(cfg, datetime.now(timezone.utc)))
     except Exception as e:
         if decide("operator", 0) is EscalationPosture.nonzero:
-            out.append(_check(
-                "tag counting sensor readable",
-                severity="unknown",
-                hint=f"tag counting sensor failed ({type(e).__name__}: {str(e)[:120]}) — doctor cannot prove "
-                     f"the names waiting posts need are being counted"))
+            out.append(
+                _check(
+                    "tag counting sensor readable",
+                    severity="unknown",
+                    hint=f"tag counting sensor failed ({type(e).__name__}: {str(e)[:120]}) — doctor cannot prove "
+                    f"the names waiting posts need are being counted",
+                )
+            )
         else:
             raise
 
@@ -679,23 +816,28 @@ def _claude_login_check(cfg: Config, cli_bin: str) -> dict:
     within 7 days of it, since the unattended daemon stops calling the LLM when the login ends. Never the email, org
     or ids."""
     from fanops.llm import claude_login_problem, claude_login_status
+
     env_file = cfg.root / ".env"
     status = claude_login_status()
-    if (problem := claude_login_problem(status, env_file)):
+    if problem := claude_login_problem(status, env_file):
         return _check(f"{cli_bin} on PATH", False, problem)
     hint = f"signed in with {status.get('authMethod')}"
     ends = status.get("loginExpiresAt")
     if ends is not None:
         hint += f"; this login ends by {ends.date().isoformat()}"
         if ends - datetime.now(timezone.utc) <= _LOGIN_ENDING_SOON:
-            return _check(f"{cli_bin} on PATH", severity="warn",
-                          hint=f"{hint}. The daemon stops calling the LLM when it ends; `claude setup-token` + "
-                               f"CLAUDE_CODE_OAUTH_TOKEN in {env_file} keeps unattended runs signed in")
+            return _check(
+                f"{cli_bin} on PATH",
+                severity="warn",
+                hint=f"{hint}. The daemon stops calling the LLM when it ends; `claude setup-token` + "
+                f"CLAUDE_CODE_OAUTH_TOKEN in {env_file} keeps unattended runs signed in",
+            )
     return _check(f"{cli_bin} on PATH", hint=hint, severity="info")
 
 
-def _assemble_doctor_checks(cfg: Config, *, get=None, zernio_auth=None,
-                            daemon_status=None, probe_policy: str = "live") -> list[dict]:
+def _assemble_doctor_checks(
+    cfg: Config, *, get=None, zernio_auth=None, daemon_status=None, probe_policy: str = "live"
+) -> list[dict]:
     """Setup gate checks only (deps/field-shape composed by health_model.build_health_report).
 
     probe_policy='observe': skip live Meta token network; zernio/daemon use injectables
@@ -704,19 +846,34 @@ def _assemble_doctor_checks(cfg: Config, *, get=None, zernio_auth=None,
     checks.append(_env_settings_check(cfg))
     # 1. media toolchain (host-dependent — informational pass/fail, the operator installs what's red)
     for tool in ("ffmpeg", "ffprobe"):
-        checks.append(_check(f"{tool} on PATH", shutil.which(tool) is not None,
-                             f"install {tool} (brew install ffmpeg)"))
+        checks.append(
+            _check(f"{tool} on PATH", shutil.which(tool) is not None, f"install {tool} (brew install ffmpeg)")
+        )
     from fanops import transcribe
-    checks.append(_check("faster-whisper importable ([asr] extra)", transcribe._fw_available(),
-                         "python3.12 -m venv .venv && .venv/bin/pip install -e '.[asr]' — "
-                         "required. Transcribe refuses without it; there is no whisper CLI fallback"))
-    checks.append(_check("yt-dlp on PATH (only for `fanops pull <url>`)", shutil.which("yt-dlp") is not None,
-                         "pip install yt-dlp"))
+
+    checks.append(
+        _check(
+            "faster-whisper importable ([asr] extra)",
+            transcribe._fw_available(),
+            "python3.12 -m venv .venv && .venv/bin/pip install -e '.[asr]' — "
+            "required. Transcribe refuses without it; there is no whisper CLI fallback",
+        )
+    )
+    checks.append(
+        _check(
+            "yt-dlp on PATH (only for `fanops pull <url>`)", shutil.which("yt-dlp") is not None, "pip install yt-dlp"
+        )
+    )
     # 2. gates are answered ONLY by the LLM, so the LLM CLI is ALWAYS required on PATH (mirrors preflight).
     cli_bin = cfg.llm_cli_binary
     if shutil.which(cli_bin) is None:
-        checks.append(_check(f"{cli_bin} on PATH", False,
-                             "install Claude Code + run `claude auth login` with your Claude account (no API key)"))
+        checks.append(
+            _check(
+                f"{cli_bin} on PATH",
+                False,
+                "install Claude Code + run `claude auth login` with your Claude account (no API key)",
+            )
+        )
     else:
         checks.append(_claude_login_check(cfg, cli_bin))
     # 2b. brand brief present + non-empty. context.md is injected verbatim into every moment +
@@ -726,27 +883,38 @@ def _assemble_doctor_checks(cfg: Config, *, get=None, zernio_auth=None,
         brief_ok = bool(cfg.context_path.read_text().strip()) if cfg.context_path.exists() else False
     except OSError:
         brief_ok = False
-    checks.append(_check("brand brief present (context.md)", brief_ok,
-                         f"create {cfg.context_path} — it steers every clip/caption; without it the engine runs UNGROUNDED"))
+    checks.append(
+        _check(
+            "brand brief present (context.md)",
+            brief_ok,
+            f"create {cfg.context_path} — it steers every clip/caption; without it the engine runs UNGROUNDED",
+        )
+    )
     # 3. accounts.json valid + every active account has a numeric account_id (human step 2)
     try:
         accts = Accounts.load(cfg)
         problems = accts.validate()
         retired = accts.retired_routes()
-    except Exception as e:                                # malformed accounts.json -> a check failure, not a crash
+    except Exception as e:  # malformed accounts.json -> a check failure, not a crash
         if decide("operator", 0) is EscalationPosture.nonzero:
             logging.getLogger("fanops.doctor").debug("accounts.json validate failed: %s", e)
             problems = [str(e)[:160]]
             retired = []
         else:
             raise
-    checks.append(_check("accounts.json valid (every active channel mapped to an id)", not problems,
-                         "; ".join(problems) + " — add accounts + map each channel in the Studio Go-Live tab"))
+    checks.append(
+        _check(
+            "accounts.json valid (every active channel mapped to an id)",
+            not problems,
+            "; ".join(problems) + " — add accounts + map each channel in the Studio Go-Live tab",
+        )
+    )
     # A channel still routed to a retired backend routes nowhere until adopted to Zernio. WARN, never FAIL:
     # every other channel keeps publishing, and validate() (which blocks runs) deliberately does not see it.
     for handle, platform in retired:
-        checks.append(_check(retired_route_note(handle, platform), severity="warn",
-                             hint="see docs/design/zernio-switchover.md"))
+        checks.append(
+            _check(retired_route_note(handle, platform), severity="warn", hint="see docs/design/zernio-switchover.md")
+        )
     # personas.json valid — same MOL-79 surface as accounts: per-row skips promote via validate(),
     # corrupt JSON / wrong top-level shape fail the check (never a silent pass).
     try:
@@ -757,20 +925,32 @@ def _assemble_doctor_checks(cfg: Config, *, get=None, zernio_auth=None,
             persona_problems = [str(e)[:160]]
         else:
             raise
-    checks.append(_check("personas.json valid (malformed rows skipped loud)", not persona_problems,
-                         "; ".join(persona_problems) + " — fix the row in personas.json"))
+    checks.append(
+        _check(
+            "personas.json valid (malformed rows skipped loud)",
+            not persona_problems,
+            "; ".join(persona_problems) + " — fix the row in personas.json",
+        )
+    )
     # D15: live-route COHERENCE via health_model.half_live_state — ONE compute for doctor + UI (MOL-965 WP2).
     from fanops.health_projectors import half_live_state
     from fanops.health_types import HALF_LIVE_CHECK_LABEL
+
     hl = half_live_state(cfg)
     if cfg.is_live:
         # Always emit the check from half_live_state — same hint strip/Go-Live project.
-        checks.append(_check(
-            HALF_LIVE_CHECK_LABEL, not hl.is_half_live,
-            hl.hint or (
-                "LIVE flag set but nothing routes live — FANOPS_POSTER is a legacy bridge, not "
-                "the switch. Route a channel to a provider with creds (Studio Go-Live tab), or "
-                "`fanops` back to dryrun. Every publish stays stuck in `queued` until then.")))
+        checks.append(
+            _check(
+                HALF_LIVE_CHECK_LABEL,
+                not hl.is_half_live,
+                hl.hint
+                or (
+                    "LIVE flag set but nothing routes live — FANOPS_POSTER is a legacy bridge, not "
+                    "the switch. Route a channel to a provider with creds (Studio Go-Live tab), or "
+                    "`fanops` back to dryrun. Every publish stays stuck in `queued` until then."
+                ),
+            )
+        )
 
     # Hashtag Layer A Safari seat — omit when FANOPS_IG_SCRAPE_USER is unset (N/A, not green PASS).
     htag = _hashtag_scrape_check(cfg)
@@ -820,6 +1000,7 @@ def _assemble_doctor_checks(cfg: Config, *, get=None, zernio_auth=None,
 def _studio_resident_check() -> dict | None:
     """KeepAlive Studio resident: plist-on-disk + not-loaded alarm. Omitted when never installed."""
     from fanops import daemon
+
     st = daemon.studio_agent_status()
     if not st.get("installed"):
         return None
@@ -832,24 +1013,32 @@ def _studio_resident_check() -> dict | None:
 def _sibling_launchd_checks() -> list[dict]:
     """M2-D: poll-timer siblings share M2-C's plist-on-disk + not-loaded alarm. N/A when not installed."""
     from fanops import daemon_siblings
+
     checks: list[dict] = []
     for sib in daemon_siblings.sibling_agents_status():
         if not sib.get("installed"):
             continue
-        lbl = (f"launchd sibling {sib['short']} loaded "
-               f"(StartInterval {daemon_siblings.SIBLING_POLL_INTERVAL_S}s poll-timer)")
+        lbl = (
+            f"launchd sibling {sib['short']} loaded "
+            f"(StartInterval {daemon_siblings.SIBLING_POLL_INTERVAL_S}s poll-timer)"
+        )
         if sib.get("alarm"):
-            checks.append(_check(lbl, False,
-                                 f"{sib['verdict']} — reload ~/Library/LaunchAgents/{sib['label']}.plist "
-                                 f"then `launchctl bootstrap gui/$UID` that plist"))
+            checks.append(
+                _check(
+                    lbl,
+                    False,
+                    f"{sib['verdict']} — reload ~/Library/LaunchAgents/{sib['label']}.plist "
+                    f"then `launchctl bootstrap gui/$UID` that plist",
+                )
+            )
         else:
             checks.append(_check(lbl, True, ""))
     return checks
 
 
-
 class SetupState:
     """MOL-302: derived setup position — never persisted, recomputed on every read."""
+
     NOT_CONFIGURED = "NOT_CONFIGURED"
     CONFIGURED = "CONFIGURED"
     CONNECTED = "CONNECTED"
@@ -901,10 +1090,13 @@ def setup_next_action(cfg: Config) -> str:
     """Next operator action for the current setup_state."""
     from fanops.pipeline_status import source_backlog
     from fanops.ledger import Ledger
+
     led = Ledger.load(cfg)
     bl = source_backlog(led, cfg)
     if bl.blocked_on_gates:
-        return f"{bl.blocked_on_gates} source(s) awaiting gate answer(s) — answer in Studio Gates or run `fanops status`"
+        return (
+            f"{bl.blocked_on_gates} source(s) awaiting gate answer(s) — answer in Studio Gates or run `fanops status`"
+        )
     if bl.recoverable:
         return f"{bl.recoverable} source(s) need attention — run `fanops status` then Resume/Reset in Studio Make"
     state = setup_state(cfg)
@@ -929,4 +1121,5 @@ def setup_next_action(cfg: Config) -> str:
 def doctor_report(cfg: Config, *, get=None, zernio_auth=None) -> dict:
     """Return {checks, notes, deps?, field_shape?} — thin view over health_model.build_health_report."""
     from fanops.health_model import build_health_report
+
     return build_health_report(cfg, get=get, zernio_auth=zernio_auth).as_dict()

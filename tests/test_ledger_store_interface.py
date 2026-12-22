@@ -18,9 +18,19 @@ def test_ledger_defaults_to_sqlite_store(tmp_path):
 def test_sqlite_store_round_trips_raw_doc(tmp_path):
     cfg = Config(root=tmp_path)
     store = SqliteLedgerStore(cfg)
-    doc = {"schema_version": 11, "sources": {}, "moments": {}, "clips": {}, "posts": {},
-           "tag_log": {}, "variant_streaks": {}, "stitch_plans": {}, "batches": {},
-           "renders": {}, "imported_media": {}}
+    doc = {
+        "schema_version": 11,
+        "sources": {},
+        "moments": {},
+        "clips": {},
+        "posts": {},
+        "tag_log": {},
+        "variant_streaks": {},
+        "stitch_plans": {},
+        "batches": {},
+        "renders": {},
+        "imported_media": {},
+    }
     with store.lock():
         store.write_raw(doc)
     assert store.read_raw() == doc

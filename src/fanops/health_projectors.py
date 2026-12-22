@@ -35,6 +35,7 @@ def _prom_gauge(name: str, value: int | float, labels: dict | None = None) -> st
 
 class HalfLiveState(NamedTuple):
     """FANOPS_LIVE=1 but nothing routes live (or compute failed → not solid LIVE)."""
+
     is_half_live: bool
     hint: str
     compute_error: str | None = None
@@ -51,18 +52,20 @@ def half_live_state(cfg: Config) -> HalfLiveState:
         if cfg.live_route_exists:
             return HalfLiveState(False, "", None)
         raw = cfg.poster_backend_raw or "(unset)"
-        hint = (f"LIVE flag is set but nothing routes live — FANOPS_POSTER={raw} is ignored "
-                "(it's a legacy bridge, not the switch). Check .env / the Go-Live tab: route a "
-                "channel to a provider with creds, or flip back to dryrun.")
+        hint = (
+            f"LIVE flag is set but nothing routes live — FANOPS_POSTER={raw} is ignored "
+            "(it's a legacy bridge, not the switch). Check .env / the Go-Live tab: route a "
+            "channel to a provider with creds, or flip back to dryrun."
+        )
         return HalfLiveState(True, hint, None)
     except Exception as exc:
         from fanops.escalation import EscalationPosture, decide
+
         err = str(exc)[:160]
         if decide("operator", 0) is EscalationPosture.nonzero:
             return HalfLiveState(
                 True,
-                f"could not compute live-route coherence ({err}) — not confirmed LIVE; "
-                f"not treating as solid LIVE",
+                f"could not compute live-route coherence ({err}) — not confirmed LIVE; not treating as solid LIVE",
                 err,
             )
         raise
@@ -110,8 +113,7 @@ def project_strip_health(report: HealthReport) -> dict:
     """Pure: Home-strip health badges from HealthReport (incl. strip-metrics freshness)."""
     half, hint = project_half_live(report)
     strip_unknown = any(
-        c.get("label") == STRIP_METRICS_CHECK_LABEL and check_severity(c) is Severity.UNKNOWN
-        for c in report.checks
+        c.get("label") == STRIP_METRICS_CHECK_LABEL and check_severity(c) is Severity.UNKNOWN for c in report.checks
     )
     return {
         "half_live": half,
@@ -168,12 +170,14 @@ def project_deps_from_rows(rows: list) -> list[DepHealth]:
             continue
         if not isinstance(d, dict):
             continue
-        out.append(DepHealth(
-            name=d.get("name") or "",
-            ok=bool(d.get("ok")),
-            detail=d.get("detail") or "",
-            severity=d.get("severity"),
-        ))
+        out.append(
+            DepHealth(
+                name=d.get("name") or "",
+                ok=bool(d.get("ok")),
+                detail=d.get("detail") or "",
+                severity=d.get("severity"),
+            )
+        )
     return out
 
 
@@ -186,8 +190,7 @@ def sending_backend_label(cfg: Config, deps: list[DepHealth]) -> str:
         return mode
     bad = {d.name: d.detail for d in deps if not d.ok}
     unknown = bad.get("deps")
-    return ", ".join(f"{p} ({bad[p]})" if p in bad else f"{p} ({unknown})" if unknown else p
-                     for p in mode.split(", "))
+    return ", ".join(f"{p} ({bad[p]})" if p in bad else f"{p} ({unknown})" if unknown else p for p in mode.split(", "))
 
 
 def project_prometheus_health(

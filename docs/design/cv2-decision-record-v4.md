@@ -74,7 +74,7 @@ real runtime builds and the stubbed DETECTION functions drive the routing.
 `clip._resolve_framing` evaluates the toggle FIRST:
 ```python
 if not cfg.smart_framing:
-    return None, None, None          # centered; no runtime, no cv2
+    return None, None, None  # centered; no runtime, no cv2
 rt = framing._framing_runtime_or_raise(cfg)
 ```
 `test_resolve_off_never_constructs_runtime` stubs BOTH `_framing_runtime_or_raise` and `_cv2` to raise

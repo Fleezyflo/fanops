@@ -6,6 +6,7 @@ user, rate_limit_event, then result; the result carried `structured_output` and 
 that answered (`claude-sonnet-5-5` for `--model sonnet`); the rate_limit_event read status "allowed",
 rateLimitType "seven_day", overageStatus "rejected", isUsingOverage false. A refused call's event carries status
 "rejected", and the binary words that refusal "Usage limit reached"."""
+
 from __future__ import annotations
 import json
 import subprocess
@@ -14,23 +15,49 @@ import subprocess
 # It exits 0 when logged in, 1 when not (https://code.claude.com/docs/en/cli-reference).
 AUTH_STATUS = {"loggedIn": True, "authMethod": "claude.ai", "apiProvider": "firstParty", "subscriptionType": "max"}
 
-INIT ={"type": "system", "subtype": "init", "tools": ["StructuredOutput"], "mcp_servers": [],
-        "apiKeySource": "none", "model": "claude-sonnet-5-5"}
+INIT = {
+    "type": "system",
+    "subtype": "init",
+    "tools": ["StructuredOutput"],
+    "mcp_servers": [],
+    "apiKeySource": "none",
+    "model": "claude-sonnet-5-5",
+}
 
 
 def rate_limit_event(status: str = "allowed", *, overage: bool = False) -> dict:
     """claude's rate_limit_event as measured, with the plan's `status` and whether overage is in use."""
-    return {"type": "rate_limit_event", "rate_limit_info": {
-        "status": status, "resetsAt": 1766400000, "rateLimitType": "seven_day", "overageStatus": "rejected",
-        "overageDisabledReason": "org_level_disabled", "isUsingOverage": overage}}
+    return {
+        "type": "rate_limit_event",
+        "rate_limit_info": {
+            "status": status,
+            "resetsAt": 1766400000,
+            "rateLimitType": "seven_day",
+            "overageStatus": "rejected",
+            "overageDisabledReason": "org_level_disabled",
+            "isUsingOverage": overage,
+        },
+    }
 
 
-def result_line(obj: dict | None = None, *, model: str = "claude-sonnet-5-5", text: str | None = None,
-                is_error: bool = False, api_error_status: int | None = None) -> dict:
+def result_line(
+    obj: dict | None = None,
+    *,
+    model: str = "claude-sonnet-5-5",
+    text: str | None = None,
+    is_error: bool = False,
+    api_error_status: int | None = None,
+) -> dict:
     """The stream's last line. An answer carries `obj` as structured_output and the answering model as
     modelUsage's first key; a failure carries is_error, its text as `result`, and maybe an api_error_status."""
-    line = {"type": "result", "subtype": "success", "is_error": is_error, "num_turns": 2,
-            "result": text if text is not None else json.dumps(obj), "modelUsage": {model: {"inputTokens": 3214}}}
+    line = {
+        "type": "result",
+        "subtype": "success",
+        "is_error": is_error,
+        "num_turns": 2,
+        "result": text if text is not None else json.dumps(obj),
+        "modelUsage": {model: {"inputTokens": 3214}},
+    }
     if obj is not None:
         line["structured_output"] = obj
     if api_error_status is not None:
@@ -45,16 +72,24 @@ def stream(*events: dict) -> str:
 
 def answer(obj: dict, *, model: str = "claude-sonnet-5-5", limit: dict | None = None) -> str:
     """A whole answered call's stdout, its rate_limit_event `limit` (allowed when not given)."""
-    return stream(INIT, {"type": "assistant", "message": {"role": "assistant", "content": []}},
-                  limit or rate_limit_event(), result_line(obj, model=model))
+    return stream(
+        INIT,
+        {"type": "assistant", "message": {"role": "assistant", "content": []}},
+        limit or rate_limit_event(),
+        result_line(obj, model=model),
+    )
 
 
 QUOTA_TEXT = "Usage limit reached"
 # The plan refused the call: a rejected rate_limit_event, then a failed result. claude exits 1.
 QUOTA_REFUSAL = stream(INIT, rate_limit_event("rejected"), result_line(text=QUOTA_TEXT, is_error=True))
 # A per-minute refusal: the API's 429 on the result line, no plan window rejected.
-RPM_REFUSAL = stream(INIT, result_line(text="API Error: 429 rate_limit_error: too many requests per minute",
-                                       is_error=True, api_error_status=429))
+RPM_REFUSAL = stream(
+    INIT,
+    result_line(
+        text="API Error: 429 rate_limit_error: too many requests per minute", is_error=True, api_error_status=429
+    ),
+)
 # A logged-out claude (https://code.claude.com/docs/en/errors words it so). claude exits 1.
 LOGIN_REFUSAL = stream(INIT, result_line(text="Not logged in · Please run /login", is_error=True))
 
@@ -62,11 +97,13 @@ LOGIN_REFUSAL = stream(INIT, result_line(text="Not logged in · Please run /logi
 def claude(spawns: list, state: dict, reply: dict | None = None, refusal: str = QUOTA_REFUSAL):
     """A `subprocess.run` for fanops.llm: refuses with `refusal` (quota unless given) while state["refuse"],
     else answers `reply`. Every claude argv it is handed lands in `spawns`."""
+
     def run(cmd, **_kw):
         spawns.append(cmd)
         if state["refuse"]:
             return type("R", (), {"returncode": 1, "stdout": refusal, "stderr": ""})()
         return type("R", (), {"returncode": 0, "stdout": answer(reply or {"x": 1}), "stderr": ""})()
+
     return run
 
 
@@ -79,18 +116,22 @@ def auth_status(**status):
     def run(cmd, *a, **kw):
         if list(cmd[:3]) == ["claude", "auth", "status"]:
             reported = {**AUTH_STATUS, **status}
-            return type("R", (), {"returncode": 0 if reported["loggedIn"] else 1, "stdout": json.dumps(reported),
-                                  "stderr": ""})()
+            return type(
+                "R", (), {"returncode": 0 if reported["loggedIn"] else 1, "stdout": json.dumps(reported), "stderr": ""}
+            )()
         return real(cmd, *a, **kw)
+
     return run
 
 
 def garbage(spawns: list):
     """A `subprocess.run` for fanops.llm whose claude exits 0 with output that is not stream-json, so every call is
     an LlmSchemaError: a failure of the gate's own, not a rate limit. Every claude argv lands in `spawns`."""
+
     def run(cmd, **_kw):
         spawns.append(cmd)
         return type("R", (), {"returncode": 0, "stdout": "not json at all", "stderr": ""})()
+
     return run
 
 

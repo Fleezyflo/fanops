@@ -10,6 +10,7 @@ reach-attribution consumes. Tri-state, so 0 posts is never a vacuous PASS:
   NO-DATA — no shipped posts, or none with usable analytics yet
 Genuinely read-only: pulls analytics, never writes the ledger / a control sidecar /
 flips a flag / calls record_metrics."""
+
 from __future__ import annotations
 
 from fanops.config import Config
@@ -25,8 +26,7 @@ _GATING_KEY = "reach"
 def _sampled_posts(led: Ledger) -> list:
     # Shipped posts carry a submission id; sample both published AND analyzed (a post stays shippable
     # evidence after a learn pass advances it to analyzed) so the doctor still has data to inspect.
-    return [p for p in led.posts.values()
-            if p.submission_id and p.state in (PostState.published, PostState.analyzed)]
+    return [p for p in led.posts.values() if p.submission_id and p.state in (PostState.published, PostState.analyzed)]
 
 
 def _default_fetch(led: Ledger, cfg: Config):
@@ -34,6 +34,7 @@ def _default_fetch(led: Ledger, cfg: Config):
     # client, so the doctor samples exactly what the learning loop reads. Lazy import keeps requests off the
     # dryrun/core path.
     from fanops.track import _default_list_posts
+
     return _default_list_posts(cfg, posts=_sampled_posts(led))
 
 
@@ -46,7 +47,7 @@ def field_shape_report(led: Ledger, cfg: Config, *, window: str = "30d", list_po
     labels_seen = sorted({lbl for r in rows for lbl in (r.get("_raw_labels") or [])})
     metric_keys = {k for r in rows for k in (r.get("metrics") or {})}
     mapped_lift_keys = _mapped_lift_keys()
-    unmapped_weight_keys = sorted(k for k in _W if k not in mapped_lift_keys)   # retention
+    unmapped_weight_keys = sorted(k for k in _W if k not in mapped_lift_keys)  # retention
     reach_present = _GATING_KEY in metric_keys
     if posts_sampled == 0 or not (labels_seen or metric_keys):
         verdict, detail = "NO-DATA", "no shipped posts with usable analytics yet — nothing to judge."
@@ -54,13 +55,21 @@ def field_shape_report(led: Ledger, cfg: Config, *, window: str = "30d", list_po
         verdict, detail = "PASS", "the `reach` signal reconciles (the reach label is present)."
     else:
         verdict, detail = "FAIL", "`reach` absent from sampled analytics (the reach label did not reconcile)."
-    return {"posts_sampled": posts_sampled, "labels_seen": labels_seen,
-            "weight_keys": sorted(_W), "gating_key": _GATING_KEY, "reach_present": reach_present,
-            "unmapped_weight_keys": unmapped_weight_keys, "verdict": verdict, "detail": detail}
+    return {
+        "posts_sampled": posts_sampled,
+        "labels_seen": labels_seen,
+        "weight_keys": sorted(_W),
+        "gating_key": _GATING_KEY,
+        "reach_present": reach_present,
+        "unmapped_weight_keys": unmapped_weight_keys,
+        "verdict": verdict,
+        "detail": detail,
+    }
 
 
 def _mapped_lift_keys() -> set:
     # The lift keys the live Zernio backend can actually deliver (the label map's targets). Imported
     # lazily so the metrics module (requests) stays off the core path.
     from fanops.post.metrics.zernio_read import _ZERNIO_LABEL_MAP
+
     return set(_ZERNIO_LABEL_MAP.values())

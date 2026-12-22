@@ -15,22 +15,28 @@ def _gate_off(monkeypatch):
 
 class _Proc:
     def __init__(self, rc=0, stdout="", stderr=""):
-        self.returncode = rc; self.stdout = stdout; self.stderr = stderr
+        self.returncode = rc
+        self.stdout = stdout
+        self.stderr = stderr
 
 
 def _put_video(p, mocker, body=b"V"):
     """Land a fake video file + stub ffprobe at the OS edge so ingest catalogues it."""
-    p.parent.mkdir(parents=True, exist_ok=True); p.write_bytes(body)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(body)
+
     def run(cmd, **kw):
         joined = " ".join(str(c) for c in cmd)
         if "codec_type" in joined:
             return _Proc(stdout="video\n")
         return _Proc(stdout="1920\n1080\n12.0\n")
+
     mocker.patch("fanops.media_probe.subprocess.run", side_effect=run)
 
 
 def test_unbatched_ingest_mints_drop_batch_and_stamps_source(tmp_path, mocker):
-    cfg = Config(root=tmp_path); _put_video(cfg.inbox / "a.mp4", mocker, b"A")
+    cfg = Config(root=tmp_path)
+    _put_video(cfg.inbox / "a.mp4", mocker, b"A")
     led, counts = ingest_drops(Ledger.load(cfg), cfg)
     assert counts.added == 1
     src = next(iter(led.sources.values()))
@@ -41,7 +47,8 @@ def test_unbatched_ingest_mints_drop_batch_and_stamps_source(tmp_path, mocker):
 
 
 def test_unbatched_ingest_same_day_reuses_drop_batch(tmp_path, mocker):
-    cfg = Config(root=tmp_path); _put_video(cfg.inbox / "a.mp4", mocker, b"A")
+    cfg = Config(root=tmp_path)
+    _put_video(cfg.inbox / "a.mp4", mocker, b"A")
     led, _ = ingest_drops(Ledger.load(cfg), cfg)
     _put_video(cfg.inbox / "b.mp4", mocker, b"B")
     led, _ = ingest_drops(led, cfg)
@@ -52,18 +59,20 @@ def test_unbatched_ingest_same_day_reuses_drop_batch(tmp_path, mocker):
 
 
 def test_caller_supplied_batch_is_honoured(tmp_path, mocker):
-    cfg = Config(root=tmp_path); _put_video(cfg.inbox / "a.mp4", mocker, b"A")
+    cfg = Config(root=tmp_path)
+    _put_video(cfg.inbox / "a.mp4", mocker, b"A")
     led = Ledger.load(cfg)
     from fanops.batches import create_batch
-    b = create_batch(led, name="Launch week", target_accounts=["markmakmouly"],
-                     now_iso="2026-06-28T00:00:00.000001Z")
+
+    b = create_batch(led, name="Launch week", target_accounts=["markmakmouly"], now_iso="2026-06-28T00:00:00.000001Z")
     led, _ = ingest_drops(led, cfg, batch_id=b.id)
     src = next(iter(led.sources.values()))
     assert src.batch_id == b.id
 
 
 def test_drop_batch_date_is_resolver_clock_not_fixed(tmp_path, mocker):
-    cfg = Config(root=tmp_path); _put_video(cfg.inbox / "a.mp4", mocker, b"A")
+    cfg = Config(root=tmp_path)
+    _put_video(cfg.inbox / "a.mp4", mocker, b"A")
     led, _ = ingest_drops(Ledger.load(cfg), cfg)
     src = next(iter(led.sources.values()))
     b = led.get_batch(src.batch_id)
@@ -72,6 +81,7 @@ def test_drop_batch_date_is_resolver_clock_not_fixed(tmp_path, mocker):
 
 
 def test_empty_inbox_does_not_mint_a_batch(tmp_path):
-    cfg = Config(root=tmp_path); cfg.inbox.mkdir(parents=True, exist_ok=True)
+    cfg = Config(root=tmp_path)
+    cfg.inbox.mkdir(parents=True, exist_ok=True)
     led, counts = ingest_drops(Ledger.load(cfg), cfg)
     assert counts.added == 0 and len(led.batches) == 0

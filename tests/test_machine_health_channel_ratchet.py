@@ -11,6 +11,7 @@ Gates (product brief Enforcement):
 
 /healthz and fanops up are NOT machine-health owners — listed only so the contract stays honest.
 """
+
 from __future__ import annotations
 
 import ast
@@ -27,49 +28,57 @@ _CONSTRUCTOR_CALL_NAMES = frozenset({"build_health_report", "doctor_report"})
 #    build_health_report / doctor_report must appear here. New cmd_foo → CI fail.
 #    Do NOT "fix" by only widening _ALLOWED_HEALTH_CONSTRUCTOR_FILES.
 # ---------------------------------------------------------------------------
-_ALLOWED_HEALTH_CONSTRUCTOR_CALLERS = frozenset({
-    ("src/fanops/cli.py", "cmd_doctor"),                     # PRIMARY
-    ("src/fanops/cli.py", "cmd_health"),                     # alias — same report + exit
-    ("src/fanops/doctor.py", "doctor_report"),               # thin as_dict wrapper
-    ("src/fanops/health_model.py", "render_prometheus_metrics"),
-    ("src/fanops/init_flow.py", "run_init"),
-    ("src/fanops/autopilot.py", "autopilot"),                # via doctor_report
-    ("src/fanops/studio/views_golive.py", "golive_status"),
-})
+_ALLOWED_HEALTH_CONSTRUCTOR_CALLERS = frozenset(
+    {
+        ("src/fanops/cli.py", "cmd_doctor"),  # PRIMARY
+        ("src/fanops/cli.py", "cmd_health"),  # alias — same report + exit
+        ("src/fanops/doctor.py", "doctor_report"),  # thin as_dict wrapper
+        ("src/fanops/health_model.py", "render_prometheus_metrics"),
+        ("src/fanops/init_flow.py", "run_init"),
+        ("src/fanops/autopilot.py", "autopilot"),  # via doctor_report
+        ("src/fanops/studio/views_golive.py", "golive_status"),
+    }
+)
 
 # Secondary net: files that may contain the callers above (shrink when files vanish).
 # Never widen this as a Band-Aid for an unlisted FunctionDef — list the caller instead.
-_ALLOWED_HEALTH_CONSTRUCTOR_FILES = frozenset({
-    "src/fanops/health_model.py",   # render_prometheus_metrics
-    "src/fanops/doctor.py",         # doctor_report → build_health_report only
-    "src/fanops/cli.py",            # cmd_doctor / cmd_health
-    "src/fanops/init_flow.py",      # run_init
-    "src/fanops/autopilot.py",      # autopilot via doctor_report
-    "src/fanops/studio/views_golive.py",   # golive projectors
-})
+_ALLOWED_HEALTH_CONSTRUCTOR_FILES = frozenset(
+    {
+        "src/fanops/health_model.py",  # render_prometheus_metrics
+        "src/fanops/doctor.py",  # doctor_report → build_health_report only
+        "src/fanops/cli.py",  # cmd_doctor / cmd_health
+        "src/fanops/init_flow.py",  # run_init
+        "src/fanops/autopilot.py",  # autopilot via doctor_report
+        "src/fanops/studio/views_golive.py",  # golive projectors
+    }
+)
 
 # Operator-facing surfaces (symbol inventory — may include non-callers / indirect exits).
-_ALLOWED_OPERATOR_HEALTH_SURFACES = frozenset({
-    ("src/fanops/cli.py", "cmd_doctor"),          # PRIMARY
-    ("src/fanops/cli.py", "cmd_health"),          # alias / deps focus — same exit
-    ("src/fanops/cli.py", "cmd_autopilot"),       # exit tracks report_is_healthy
-    ("src/fanops/cli.py", "cmd_init"),            # readiness via init_flow
-    ("src/fanops/init_flow.py", "run_init"),
-    ("src/fanops/autopilot.py", "autopilot"),
-    ("src/fanops/studio/views.py", "build_system_strip"),
-    ("src/fanops/studio/views_golive.py", "golive_status"),
-    ("src/fanops/studio/views.py", "daemon_health"),
-    ("src/fanops/studio/views.py", "daemon_health_strip"),
-    ("src/fanops/studio/app.py", "metrics"),      # Prometheus projection
-    ("src/fanops/health_model.py", "render_prometheus_metrics"),
-})
+_ALLOWED_OPERATOR_HEALTH_SURFACES = frozenset(
+    {
+        ("src/fanops/cli.py", "cmd_doctor"),  # PRIMARY
+        ("src/fanops/cli.py", "cmd_health"),  # alias / deps focus — same exit
+        ("src/fanops/cli.py", "cmd_autopilot"),  # exit tracks report_is_healthy
+        ("src/fanops/cli.py", "cmd_init"),  # readiness via init_flow
+        ("src/fanops/init_flow.py", "run_init"),
+        ("src/fanops/autopilot.py", "autopilot"),
+        ("src/fanops/studio/views.py", "build_system_strip"),
+        ("src/fanops/studio/views_golive.py", "golive_status"),
+        ("src/fanops/studio/views.py", "daemon_health"),
+        ("src/fanops/studio/views.py", "daemon_health_strip"),
+        ("src/fanops/studio/app.py", "metrics"),  # Prometheus projection
+        ("src/fanops/health_model.py", "render_prometheus_metrics"),
+    }
+)
 
 # Explicit non-owners (must NOT call build_health_report / doctor_report).
-_NON_MACHINE_HEALTH_SURFACES = frozenset({
-    ("src/fanops/studio/app.py", "healthz"),      # process liveness only
-    ("src/fanops/cli.py", "cmd_up"),              # bring-up plane
-    ("src/fanops/cli.py", "cmd_status"),          # backlog counters — not a third healthy
-})
+_NON_MACHINE_HEALTH_SURFACES = frozenset(
+    {
+        ("src/fanops/studio/app.py", "healthz"),  # process liveness only
+        ("src/fanops/cli.py", "cmd_up"),  # bring-up plane
+        ("src/fanops/cli.py", "cmd_status"),  # backlog counters — not a third healthy
+    }
+)
 
 # Soft-lie ok+warn dict baseline — shrink-only. Empty after WP1 (_check emits severity).
 _SOFT_LIE_OK_WARN_BASELINE: dict[str, int] = {}
@@ -215,18 +224,13 @@ def _surface_symbols_exist() -> list[str]:
     missing: list[str] = []
     by_file: dict[str, set[str]] = {}
     for rel, sym in (
-        _ALLOWED_OPERATOR_HEALTH_SURFACES
-        | _NON_MACHINE_HEALTH_SURFACES
-        | _ALLOWED_HEALTH_CONSTRUCTOR_CALLERS
+        _ALLOWED_OPERATOR_HEALTH_SURFACES | _NON_MACHINE_HEALTH_SURFACES | _ALLOWED_HEALTH_CONSTRUCTOR_CALLERS
     ):
         by_file.setdefault(rel, set()).add(sym)
     for rel, syms in by_file.items():
         path = _ROOT / rel
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        defined = {
-            n.name for n in ast.walk(tree)
-            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
-        }
+        defined = {n.name for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
         for sym in sorted(syms):
             if sym not in defined:
                 missing.append(f"{rel}:{sym}")
@@ -245,8 +249,7 @@ def test_health_constructor_callers_are_closed_world():
     vanished = sorted(_ALLOWED_HEALTH_CONSTRUCTOR_CALLERS - actual)
     assert vanished == [], (
         "allowlisted constructor caller(s) no longer Call build_health_report/doctor_report — "
-        "shrink _ALLOWED_HEALTH_CONSTRUCTOR_CALLERS: "
-        + ", ".join(f"{p}:{s}" for p, s in vanished)
+        "shrink _ALLOWED_HEALTH_CONSTRUCTOR_CALLERS: " + ", ".join(f"{p}:{s}" for p, s in vanished)
     )
 
 
@@ -269,13 +272,9 @@ def test_health_constructor_call_sites_stay_on_allowlist():
 def test_non_machine_health_surfaces_do_not_call_constructor():
     """cmd_status / cmd_up / healthz must not Call build_health_report / doctor_report."""
     offenders = [
-        f"{rel}:{sym}"
-        for rel, sym in sorted(_NON_MACHINE_HEALTH_SURFACES)
-        if _named_fn_calls_constructor(rel, sym)
+        f"{rel}:{sym}" for rel, sym in sorted(_NON_MACHINE_HEALTH_SURFACES) if _named_fn_calls_constructor(rel, sym)
     ]
-    assert offenders == [], (
-        "non-machine-health surface(s) must not call the constructor: " + ", ".join(offenders)
-    )
+    assert offenders == [], "non-machine-health surface(s) must not call the constructor: " + ", ".join(offenders)
 
 
 def test_soft_lie_ok_warn_dict_count_does_not_grow():
@@ -289,9 +288,8 @@ def test_soft_lie_ok_warn_dict_count_does_not_grow():
 
 def test_doctor_health_model_check_dicts_require_severity():
     offenders = _check_dicts_missing_severity()
-    assert offenders == [], (
-        "check-shaped dict (label+ok) without severity: "
-        + ", ".join(f"{p}:{n}" for p, n in offenders)
+    assert offenders == [], "check-shaped dict (label+ok) without severity: " + ", ".join(
+        f"{p}:{n}" for p, n in offenders
     )
 
 
@@ -309,9 +307,7 @@ def test_build_health_report_and_doctor_report_have_single_owners():
         f"build_health_report forks forbidden: {builds}"
     )
     docs = _function_def_owners("doctor_report")
-    assert len(docs) == 1 and docs[0][0] == "src/fanops/doctor.py", (
-        f"doctor_report forks forbidden: {docs}"
-    )
+    assert len(docs) == 1 and docs[0][0] == "src/fanops/doctor.py", f"doctor_report forks forbidden: {docs}"
     assert _doctor_report_is_thin_wrapper(), (
         "doctor_report must thin-wrap build_health_report (no _assemble_doctor_checks fork)"
     )
@@ -330,14 +326,10 @@ def test_operator_health_surface_registry_symbols_exist():
 
 def test_closed_world_caller_gate_detects_unlisted_cmd_foo():
     """Negative control: unlisted FunctionDef calling build_health_report must trip the finder."""
-    tree = ast.parse(
-        "def cmd_foo(cfg):\n"
-        "    return build_health_report(cfg)\n"
-        "def cmd_status(cfg):\n"
-        "    return 0\n"
-    )
+    tree = ast.parse("def cmd_foo(cfg):\n    return build_health_report(cfg)\ndef cmd_status(cfg):\n    return 0\n")
     found = {
-        n.name for n in ast.walk(tree)
+        n.name
+        for n in ast.walk(tree)
         if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and _fn_body_calls_constructor(n)
     }
     assert found == {"cmd_foo"}
@@ -357,7 +349,8 @@ def test_soft_lie_shape_is_rejected_by_detector():
     # severity present → not a soft-lie under this gate
     tree2 = ast.parse('c = {"label": "x", "ok": True, "warn": True, "severity": "warn"}')
     n2 = sum(
-        1 for node in ast.walk(tree2)
+        1
+        for node in ast.walk(tree2)
         if isinstance(node, ast.Dict)
         and "ok" in _dict_str_keys(node)
         and "warn" in _dict_str_keys(node)

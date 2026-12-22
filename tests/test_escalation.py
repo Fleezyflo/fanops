@@ -1,6 +1,11 @@
 """MOL-960: fanops.escalation sole ceiling + decide postures."""
+
 from fanops.escalation import (
-    ATTEMPT_CEILING, EscalationPosture, decide, record_attempt, clear_attempts,
+    ATTEMPT_CEILING,
+    EscalationPosture,
+    decide,
+    record_attempt,
+    clear_attempts,
 )
 from fanops.config import Config
 from fanops.agentstep import _attempts_path

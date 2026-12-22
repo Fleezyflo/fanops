@@ -7,6 +7,7 @@ FANOPS_REQUIRE_E2E=1, so any skip here becomes a failure — proving the heavy t
 the vocal-isolation entry point is wired, which was never verified in CI before.
 asr-smoke caches ~/.cache/huggingface and pre-fetches faster-whisper tiny before the smoke step.
 """
+
 import sys
 
 import pytest
@@ -16,14 +17,15 @@ pytestmark = [pytest.mark.integration, pytest.mark.asr]
 
 def test_asr_libraries_import():
     # the real gap: torch-based demucs + faster-whisper resolving/installing at all in CI
-    import demucs           # noqa: F401
-    import faster_whisper   # noqa: F401
+    import demucs  # noqa: F401
+    import faster_whisper  # noqa: F401
 
 
 def test_demucs_module_command_shape():
     # isolate_vocals shells `python -m demucs` via the same interpreter as fanops — not PATH
-    import demucs           # noqa: F401
+    import demucs  # noqa: F401
     from fanops import vocals
+
     cmd = vocals.demucs_cmd("in.wav", "out_dir")
     assert cmd[:3] == [sys.executable, "-m", "demucs"]
     assert "--two-stems=vocals" in cmd and "in.wav" in cmd and "out_dir" in cmd

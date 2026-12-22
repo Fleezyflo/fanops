@@ -1,4 +1,5 @@
 """MOL-468: pre-Python exec failure — status probes plist ProgramArguments[0], not the live interpreter."""
+
 from __future__ import annotations
 import os
 import plistlib
@@ -14,6 +15,7 @@ def _fake_launchctl(**spec):
         verb = cmd[1] if len(cmd) > 1 else ""
         rc, out = spec.get(verb, (0, ""))
         return subprocess.CompletedProcess(cmd, rc, stdout=out, stderr="")
+
     return run
 
 
@@ -24,12 +26,18 @@ def test_status_surfaces_non_executable_plist_binary(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     pp = daemon.plist_path()
     pp.parent.mkdir(parents=True, exist_ok=True)
-    pp.write_bytes(plistlib.dumps({
-        "Label": daemon.LABEL,
-        "ProgramArguments": [stale, "run", "--loop", "--interval", "600"],
-        "EnvironmentVariables": {"FANOPS_DAEMON_INTERVAL": "600"},
-    }))
-    monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl(list=(0, '\t"PID" = -1;\n\t"LastExitStatus" = 127;\n')))
+    pp.write_bytes(
+        plistlib.dumps(
+            {
+                "Label": daemon.LABEL,
+                "ProgramArguments": [stale, "run", "--loop", "--interval", "600"],
+                "EnvironmentVariables": {"FANOPS_DAEMON_INTERVAL": "600"},
+            }
+        )
+    )
+    monkeypatch.setattr(
+        daemon.subprocess, "run", _fake_launchctl(list=(0, '\t"PID" = -1;\n\t"LastExitStatus" = 127;\n'))
+    )
     real_access = os.access
     monkeypatch.setattr(daemon.os, "access", lambda path, mode: False if path == stale else real_access(path, mode))
 
@@ -43,6 +51,7 @@ def test_status_surfaces_non_executable_plist_binary(tmp_path, monkeypatch):
 
 def test_status_alive_unchanged_when_plist_binary_executable(tmp_path, monkeypatch):
     import json as _json
+
     cfg = Config(root=tmp_path)
     cfg.reports.mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("HOME", str(tmp_path))
@@ -52,14 +61,27 @@ def test_status_alive_unchanged_when_plist_binary_executable(tmp_path, monkeypat
     fb.chmod(0o755)
     pp = daemon.plist_path()
     pp.parent.mkdir(parents=True, exist_ok=True)
-    pp.write_bytes(plistlib.dumps({
-        "Label": daemon.LABEL,
-        "ProgramArguments": [str(fb), "run", "--loop", "--interval", "600"],
-        "EnvironmentVariables": {"FANOPS_DAEMON_INTERVAL": "600"},
-    }))
+    pp.write_bytes(
+        plistlib.dumps(
+            {
+                "Label": daemon.LABEL,
+                "ProgramArguments": [str(fb), "run", "--loop", "--interval", "600"],
+                "EnvironmentVariables": {"FANOPS_DAEMON_INTERVAL": "600"},
+            }
+        )
+    )
     now = datetime.now(timezone.utc).isoformat()
-    rec = {"ts": now, "level": "info", "stage": "heartbeat", "unit_id": "-", "outcome": "ok", "origin": "loop",
-           "heartbeat": now, "fanops_version": "0.3.0", "published_in_run": "0"}
+    rec = {
+        "ts": now,
+        "level": "info",
+        "stage": "heartbeat",
+        "unit_id": "-",
+        "outcome": "ok",
+        "origin": "loop",
+        "heartbeat": now,
+        "fanops_version": "0.3.0",
+        "published_in_run": "0",
+    }
     cfg.log_path.write_text(_json.dumps(rec, separators=(",", ":")) + "\n")
     monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl(list=(0, '\t"PID" = 1;\n')))
 
@@ -76,11 +98,15 @@ def test_doctor_daemon_check_names_exec_fail_target(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     pp = daemon.plist_path()
     pp.parent.mkdir(parents=True, exist_ok=True)
-    pp.write_bytes(plistlib.dumps({
-        "Label": daemon.LABEL,
-        "ProgramArguments": [target, "run", "--loop", "--interval", "600"],
-        "EnvironmentVariables": {"FANOPS_DAEMON_INTERVAL": "600"},
-    }))
+    pp.write_bytes(
+        plistlib.dumps(
+            {
+                "Label": daemon.LABEL,
+                "ProgramArguments": [target, "run", "--loop", "--interval", "600"],
+                "EnvironmentVariables": {"FANOPS_DAEMON_INTERVAL": "600"},
+            }
+        )
+    )
     monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl(list=(0, '\t"LastExitStatus" = 127;\n')))
     monkeypatch.setattr(daemon.os, "access", lambda _path, _mode: False)
 
@@ -103,13 +129,18 @@ def test_studio_daemon_health_surfaces_exec_fail(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     pp = daemon.plist_path()
     pp.parent.mkdir(parents=True, exist_ok=True)
-    pp.write_bytes(plistlib.dumps({
-        "Label": daemon.LABEL,
-        "ProgramArguments": [str(target), "run", "--loop", "--interval", "600"],
-        "EnvironmentVariables": {"FANOPS_DAEMON_INTERVAL": "600"},
-    }))
+    pp.write_bytes(
+        plistlib.dumps(
+            {
+                "Label": daemon.LABEL,
+                "ProgramArguments": [str(target), "run", "--loop", "--interval", "600"],
+                "EnvironmentVariables": {"FANOPS_DAEMON_INTERVAL": "600"},
+            }
+        )
+    )
     monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl(list=(0, '\t"PID" = -1;\n')))
     from fanops.health import refresh_daemon_strip_snapshot
+
     refresh_daemon_strip_snapshot(cfg)
     app = create_app(cfg)
     with app.test_client() as client:

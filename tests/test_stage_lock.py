@@ -11,6 +11,7 @@ transcribe_source on the same source. The cache file didn't exist yet (whisper s
 ledger sentinel was on the throwaway prewarm ledger (never saved), and two whisper subprocesses
 started on the same audio. With the lock, the second producer blocks on the lock, finds the JSON on
 disk inside the lock, and short-circuits — bad path unconstructable."""
+
 import fcntl
 import os
 import time
@@ -28,7 +29,7 @@ def test_orphaned_lockfile_does_not_wedge_acquire(tmp_path):
     cfg = Config(root=tmp_path)
     lp = _lock_path_for(cfg, stage="transcribe", key="src_aaaaaaaaaaaa")
     lp.parent.mkdir(parents=True, exist_ok=True)
-    lp.write_text("")                                    # orphan sentinel; nobody holds an flock on it
+    lp.write_text("")  # orphan sentinel; nobody holds an flock on it
     t0 = time.monotonic()
     with stage_lock(cfg, stage="transcribe", key="src_aaaaaaaaaaaa"):
         pass
@@ -62,7 +63,7 @@ def test_lock_released_after_block_lets_next_acquirer_in(tmp_path):
     lp.parent.mkdir(parents=True, exist_ok=True)
     holder_fd = os.open(str(lp), os.O_CREAT | os.O_RDWR)
     fcntl.flock(holder_fd, fcntl.LOCK_EX)
-    fcntl.flock(holder_fd, fcntl.LOCK_UN)                # released
+    fcntl.flock(holder_fd, fcntl.LOCK_UN)  # released
     os.close(holder_fd)
     acquired = False
     with stage_lock(cfg, stage="transcribe", key="src_cccccccccccc", timeout=0.5):

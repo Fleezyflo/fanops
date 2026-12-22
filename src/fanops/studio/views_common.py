@@ -2,6 +2,7 @@
 account-universe extraction, the time helpers (imminence + the deterministic per-post suggestion) and the
 batch-title lookup that several surfaces reuse. Imports ONLY fanops.* — never a sibling views_* module — so
 every surface module AND the views.py facade can depend on it without an import cycle."""
+
 from __future__ import annotations
 import logging
 from dataclasses import dataclass
@@ -16,12 +17,12 @@ from fanops.timeutil import parse_iso, schedule_utc
 
 _log = logging.getLogger("fanops.studio.views_common")
 
-IMMINENT_THRESHOLD_MINUTES = 5     # spec §4: a post within this of now (or past) is edit-disabled
-RECENT_WINDOW_HOURS = 24           # spec §6: "what just shipped" read-only context window
-GRID_PAGE_SIZE = 24                # max cards rendered per surface page — rendering all 164 <video> at
-                                   # once is a real perf + usability problem (the black-box-wall report);
-                                   # the total stays VISIBLE with a show-more link, never silent truncation
-REVIEW_FEED_SLICE = 12             # U6: initial per-account Review feed page — lazy-load reveals the rest
+IMMINENT_THRESHOLD_MINUTES = 5  # spec §4: a post within this of now (or past) is edit-disabled
+RECENT_WINDOW_HOURS = 24  # spec §6: "what just shipped" read-only context window
+GRID_PAGE_SIZE = 24  # max cards rendered per surface page — rendering all 164 <video> at
+# once is a real perf + usability problem (the black-box-wall report);
+# the total stays VISIBLE with a show-more link, never silent truncation
+REVIEW_FEED_SLICE = 12  # U6: initial per-account Review feed page — lazy-load reveals the rest
 
 
 @dataclass
@@ -29,6 +30,7 @@ class GridPage:
     """A paginated slice of a card/row list for the Review/Publish grids. `items` is the visible page;
     `total` is the full count (shown so nothing is silently truncated); `next_offset` is the offset for
     the show-more link, or None when this is the last page."""
+
     items: list
     total: int
     offset: int
@@ -40,9 +42,11 @@ def paginate(rows: list, offset: int, *, page_size: int = GRID_PAGE_SIZE) -> "Gr
     the page reaches the end. Pure — no I/O, trivially testable."""
     total = len(rows)
     off = max(0, min(offset, total))
-    page = rows[off:off + page_size]
+    page = rows[off : off + page_size]
     nxt = off + page_size if off + page_size < total else None
     return GridPage(items=page, total=total, offset=off, next_offset=nxt)
+
+
 # A clip is "prepared" (produced, awaiting crosspost) when it has NO posts yet and isn't held — these
 # post-less clips used to vanish from Review entirely (the 57-clips-0-posts bug). Only actionable
 # in-flight states qualify; retired/error/terminal clips are not surfaced as prepare-able.
@@ -77,8 +81,7 @@ def accounts_in(rows) -> list[str]:
     return sorted({(r["account"] if isinstance(r, dict) else r.account) for r in rows})
 
 
-def _imminent(scheduled_time: Optional[str], now: datetime,
-              threshold_min: int = IMMINENT_THRESHOLD_MINUTES) -> bool:
+def _imminent(scheduled_time: Optional[str], now: datetime, threshold_min: int = IMMINENT_THRESHOLD_MINUTES) -> bool:
     """True (edit-disabled) when the time is missing, unparseable, naive, already due, or within
     `threshold_min` of `now`. Fail-safe: any doubt -> imminent (read-only), never editable. `now`
     must be timezone-aware UTC."""
@@ -109,8 +112,16 @@ def suggest_time(cfg: Config, post, *, now: datetime) -> str:
     `suggest_times_for_batch` below — it owns the per-account spread invariant by construction."""
     from fanops.crosspost import surface_time
     from fanops.timeutil import iso_z
-    raw = surface_time(now, post.account, post.platform.value, now.date().isoformat(), 0,
-                       clip_id=post.parent_id or "", lead_minutes=cfg.publish_lead_minutes)
+
+    raw = surface_time(
+        now,
+        post.account,
+        post.platform.value,
+        now.date().isoformat(),
+        0,
+        clip_id=post.parent_id or "",
+        lead_minutes=cfg.publish_lead_minutes,
+    )
     if parse_iso(raw) <= now:
         return iso_z(now + timedelta(seconds=1))
     return raw
@@ -122,12 +133,14 @@ def suggest_time(cfg: Config, post, *, now: datetime) -> str:
 # M2 (PRD: 'leaning jittered 2-3h for a human feel') widens the DEFAULT band when
 # cfg.realistic_cadence is ON; the M4 30-min floor stays as the SAFE LOWER BOUND when it's OFF.
 _BULK_APPROVE_MIN_GAP_MIN = 30
-_BULK_APPROVE_JITTER_MAX_MIN = 7   # < _STEP so the per-account schedule stays strictly monotonic
-_REALISTIC_MIN_GAP_MIN = 120       # M2: 2h floor on the human-cadence band
-_REALISTIC_JITTER_MAX_MIN = 60     # M2: up to +1h jitter -> the band reaches ~3h (2-3h band)
+_BULK_APPROVE_JITTER_MAX_MIN = 7  # < _STEP so the per-account schedule stays strictly monotonic
+_REALISTIC_MIN_GAP_MIN = 120  # M2: 2h floor on the human-cadence band
+_REALISTIC_JITTER_MAX_MIN = 60  # M2: up to +1h jitter -> the band reaches ~3h (2-3h band)
 # Operator product invariant: consecutive same-account slots must not drift more than 9h apart
 # on the walk (step+jitter is clamped). Overnight after a full day still rolls to the next open.
 _MAX_GAP_MIN = 540
+
+
 def _cadence_for(cfg: Config) -> "tuple[int, int]":
     """M2: resolve (STEP, JITTER_MAX) from cfg. Realistic ON -> 2-3h band; default -> M4 30-min
     floor. Pure read. Honors the operator's FANOPS_REALISTIC_CADENCE product call."""
@@ -192,6 +205,7 @@ def suggest_times_for_batch(cfg: Config, posts, *, now: datetime, led: Ledger) -
     tests/test_publish_catch_up.py."""
     import hashlib, random
     from fanops.timeutil import iso_z, _operator_zone
+
     step, jitter_max = _cadence_for(cfg)
     cap = int(getattr(cfg, "max_posts_per_account_per_day", 2) or 0)
     zone = _operator_zone(cfg) or timezone.utc
@@ -204,7 +218,9 @@ def suggest_times_for_batch(cfg: Config, posts, *, now: datetime, led: Ledger) -
     out: dict[str, str] = {}
     used: set[str] = set()
     for handle in accounts_sorted:
-        rng = random.Random(int(hashlib.sha1(f"{handle}|{date_str}".encode(), usedforsecurity=False).hexdigest()[:8], 16))
+        rng = random.Random(
+            int(hashlib.sha1(f"{handle}|{date_str}".encode(), usedforsecurity=False).hexdigest()[:8], 16)
+        )
         # Per-account anchor offset: a small minute offset (< STEP) keyed on the account so two
         # accounts don't both open at minute 0. Bounded so the first slot stays near `now`.
         anchor_offset = rng.randint(0, step - 1)
@@ -225,18 +241,20 @@ def suggest_times_for_batch(cfg: Config, posts, *, now: datetime, led: Ledger) -
             per_day[day] = per_day.get(day, 0) + 1
         for p in sorted(by_account[handle], key=lambda q: q.id):
             t = now + timedelta(minutes=cursor_min)
-            if t <= now:                   # belt-and-braces (lead_minutes < 0 hand-edit)
+            if t <= now:  # belt-and-braces (lead_minutes < 0 hand-edit)
                 t = now + timedelta(seconds=1)
-            t = _roll_into_window(t, window, cfg)    # M7: roll forward to the next open hour if outside
-            while True:                    # every move is forward, and the timeline is finite
+            t = _roll_into_window(t, window, cfg)  # M7: roll forward to the next open hour if outside
+            while True:  # every move is forward, and the timeline is finite
                 if cap > 0 and per_day.get(t.astimezone(zone).date(), 0) >= cap:
                     t = _roll_into_window(
-                        _start_of_next_local_day(t, zone, window, cfg, minute=anchor_offset), window, cfg)
+                        _start_of_next_local_day(t, zone, window, cfg, minute=anchor_offset), window, cfg
+                    )
                     continue
                 clash = [b for b in busy if abs((t - b).total_seconds()) < step * 60]
-                if clash:                  # past the taken slot by the same 2-3h band the walk keeps
+                if clash:  # past the taken slot by the same 2-3h band the walk keeps
                     t = _roll_into_window(
-                        max(clash) + timedelta(minutes=step + rng.randint(0, jitter_max - 1)), window, cfg)
+                        max(clash) + timedelta(minutes=step + rng.randint(0, jitter_max - 1)), window, cfg
+                    )
                     continue
                 if iso_z(t) in used:
                     t = t + timedelta(minutes=1)
@@ -262,8 +280,7 @@ def _start_of_next_local_day(t: datetime, zone, window, cfg, *, minute: int = 0)
     """First legal slot on the next operator-local day (window open, or local midnight if 24h).
     `minute` keeps the per-account anchor so two handles do not lockstep at :00."""
     local = t.astimezone(zone)
-    nxt = (local + timedelta(days=1)).replace(
-        hour=0, minute=int(minute) % 60, second=0, microsecond=0)
+    nxt = (local + timedelta(days=1)).replace(hour=0, minute=int(minute) % 60, second=0, microsecond=0)
     if window is not None:
         nxt = nxt.replace(hour=int(window[0]) % 24)
     return nxt.astimezone(t.tzinfo or timezone.utc)
@@ -275,15 +292,16 @@ def _roll_into_window(t: datetime, window, cfg) -> datetime:
     if window is None:
         return t
     from fanops.timeutil import _operator_zone
+
     zone = _operator_zone(cfg)
     if zone is None:
-        return t                                 # back-compat: no operator tz -> skip the rollover
+        return t  # back-compat: no operator tz -> skip the rollover
     open_h, close_h = window
     # Read the operator-local hour at t.
     while True:
         local = t.astimezone(zone)
         h = local.hour
-        if open_h <= close_h:                    # window does NOT cross midnight
+        if open_h <= close_h:  # window does NOT cross midnight
             if open_h <= h < close_h:
                 return t
             # outside the band -> jump to today's open if it's still ahead, else tomorrow's open.
@@ -294,7 +312,7 @@ def _roll_into_window(t: datetime, window, cfg) -> datetime:
             if h >= close_h:
                 local_open = local_open + timedelta(days=1)
             t = local_open.astimezone(t.tzinfo)
-        else:                                    # window crosses midnight (e.g. 22 -> 4)
+        else:  # window crosses midnight (e.g. 22 -> 4)
             if h >= open_h or h < close_h:
                 return t
             local_open = local.replace(hour=open_h, microsecond=0)
@@ -313,9 +331,11 @@ def _batch_title(led: Ledger, bid: Optional[str]) -> Optional[str]:
 # MOL-781: transient classification reads Post.error_kind — never substring-scans error_reason.
 # MOL-812: daemon retry count is Post.daemon_transient_retry (int field), not an error_reason prefix.
 
+
 def is_transient_failure(post) -> bool:
     """True when the failure site stamped ErrorKind.transient (Studio recovery + daemon re-queue)."""
     from fanops.models import ErrorKind
+
     kind = getattr(post, "error_kind", None)
     return kind is ErrorKind.transient
 
@@ -337,6 +357,7 @@ def lineage_maps(led: Ledger) -> tuple[dict, dict, dict]:
 def account_color_hue(handle: str) -> int:
     """U7: deterministic HSL hue 0–359 from account handle (SHA1). Pure."""
     import hashlib
+
     h = hashlib.sha1((handle or "").encode(), usedforsecurity=False).hexdigest()
     return int(h[:8], 16) % 360
 

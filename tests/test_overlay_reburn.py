@@ -4,6 +4,7 @@
 CI has no ffmpeg: hermetic subprocess.run stubs (clip/reframe_apply share stdlib subprocess).
 No fanops.* SUT patches (framing._resolve, render_reframed, ffmpeg_has_textfilter, cmd_pause).
 """
+
 from __future__ import annotations
 
 import json
@@ -29,18 +30,29 @@ from fanops.render_fingerprint import fingerprint_of_payload
 from tests.fixtures.ffmpeg_stderr import STDERR, assert_tail, logged
 
 _OLD_ASS = "OLD-ASS-TEXT"
-_PROBE = json.dumps({
-    "format": {"duration": "4.0"},
-    "streams": [
-        {"codec_type": "video", "width": 1080, "height": 1920, "avg_frame_rate": "30/1",
-         "codec_name": "h264"},
-        {"codec_type": "audio", "codec_name": "aac", "channels": 2, "sample_rate": "48000"},
-    ],
-})
+_PROBE = json.dumps(
+    {
+        "format": {"duration": "4.0"},
+        "streams": [
+            {"codec_type": "video", "width": 1080, "height": 1920, "avg_frame_rate": "30/1", "codec_name": "h264"},
+            {"codec_type": "audio", "codec_name": "aac", "channels": 2, "sample_rate": "48000"},
+        ],
+    }
+)
 
 
-def _corpus(tmp_path, monkeypatch, *, hook="wait for the last line", segments=None,
-            clip_id=None, media_url=None, posts=None, extra_posts=(), stamp_fp=True):
+def _corpus(
+    tmp_path,
+    monkeypatch,
+    *,
+    hook="wait for the last line",
+    segments=None,
+    clip_id=None,
+    media_url=None,
+    posts=None,
+    extra_posts=(),
+    stamp_fp=True,
+):
     monkeypatch.setenv("FANOPS_SMART_FRAMING", "0")
     monkeypatch.setenv("FANOPS_VISUAL_START", "0")
     monkeypatch.setenv("FANOPS_BURN_SUBS", "0")
@@ -53,15 +65,43 @@ def _corpus(tmp_path, monkeypatch, *, hook="wait for the last line", segments=No
     media.write_bytes(b"\x00" * 64)
     led = Ledger.load(cfg)
     led.add_source(Source(id="src_1", source_path=str(media), width=1920, height=1080, duration=120.0))
-    led.add_moment(Moment(id="mom_1", parent_id="src_1", content_token="t", start=10.0, end=28.0,
-                          reason="r", state=MomentState.clipped, hook=hook, framing=None,
-                          segments=segments or []))
+    led.add_moment(
+        Moment(
+            id="mom_1",
+            parent_id="src_1",
+            content_token="t",
+            start=10.0,
+            end=28.0,
+            reason="r",
+            state=MomentState.clipped,
+            hook=hook,
+            framing=None,
+            segments=segments or [],
+        )
+    )
     cid = clip_id or child_id("clip", "mom_1", Fmt.r9x16.value)
-    led.add_clip(Clip(id=cid, parent_id="mom_1", state=ClipState.rendered,
-                      path=str(cfg.clips / f"{cid}.mp4"), aspect=Fmt.r9x16, media_url=media_url))
+    led.add_clip(
+        Clip(
+            id=cid,
+            parent_id="mom_1",
+            state=ClipState.rendered,
+            path=str(cfg.clips / f"{cid}.mp4"),
+            aspect=Fmt.r9x16,
+            media_url=media_url,
+        )
+    )
     if posts is None:
-        posts = [Post(id="p_await", parent_id=cid, account="a", account_id="1",
-                      platform=Platform.instagram, caption="c", state=PostState.awaiting_approval)]
+        posts = [
+            Post(
+                id="p_await",
+                parent_id=cid,
+                account="a",
+                account_id="1",
+                platform=Platform.instagram,
+                caption="c",
+                state=PostState.awaiting_approval,
+            )
+        ]
     for p in list(posts) + list(extra_posts):
         led.add_post(p)
     led.save()
@@ -80,8 +120,18 @@ def _stamp(cfg, led, cid, *, ass=_OLD_ASS):
     cs, ce = window_math.snap_window(cs, ce, window_math._trusted_transcript(src), duration=src.duration)
     tb = clipmod._moment_top_bias(m, cfg)
     p = render_fingerprint._render_fingerprint_payload(
-        src.source_path, cs, ce, Fmt.r9x16.value, 1920, 1080, ass,
-        top_bias=tb, focus=None, track=None, content_type=None)
+        src.source_path,
+        cs,
+        ce,
+        Fmt.r9x16.value,
+        1920,
+        1080,
+        ass,
+        top_bias=tb,
+        focus=None,
+        track=None,
+        content_type=None,
+    )
     (cfg.clips / f"{cid}.render.json").write_text(json.dumps({"fp": fingerprint_of_payload(p)}))
     return p
 
@@ -100,27 +150,33 @@ def _hermetic_apply(mocker, *, out_bytes=b"NEW-PIXELS"):
     def run(cmd, **kw):
         captured.append(list(cmd))
         if cmd and cmd[0] == "ffprobe":
+
             class R:
                 returncode = 0
                 stdout = _PROBE
                 stderr = ""
+
             return R()
         if cmd and cmd[0] == "ffmpeg":
             if "-filters" in cmd:
+
                 class R:
                     returncode = 0
                     stdout = "Filters:\n subtitles\n drawtext\n"
                     stderr = ""
+
                 return R()
             dest = cmd[-1]
             if dest != "-" and not str(dest).startswith("-"):
                 p = Path(dest)
                 p.parent.mkdir(parents=True, exist_ok=True)
                 p.write_bytes(out_bytes)
+
             class R:
                 returncode = 0
                 stdout = ""
                 stderr = ""
+
             return R()
         raise AssertionError(f"unexpected cmd {cmd!r}")
 
@@ -150,8 +206,17 @@ def _class_row_for_apply(payload_old, ass_new):
 def test_queued_sibling_skip(tmp_path, monkeypatch):
     paths, cid, _cfg = _corpus(tmp_path, monkeypatch)
     led = Ledger.load(paths.production_cfg)
-    led.add_post(Post(id="p_q", parent_id=cid, account="b", account_id="2",
-                      platform=Platform.instagram, caption="c", state=PostState.queued))
+    led.add_post(
+        Post(
+            id="p_q",
+            parent_id=cid,
+            account="b",
+            account_id="2",
+            platform=Platform.instagram,
+            caption="c",
+            state=PostState.queued,
+        )
+    )
     led.save()
     row = _classify(paths, cid)
     assert row["classification"] == "live_or_queued_sibling"
@@ -160,9 +225,18 @@ def test_queued_sibling_skip(tmp_path, monkeypatch):
 def test_published_plus_awaiting_skip(tmp_path, monkeypatch):
     paths, cid, _cfg = _corpus(tmp_path, monkeypatch)
     led = Ledger.load(paths.production_cfg)
-    led.add_post(Post(id="p_pub", parent_id=cid, account="b", account_id="2",
-                      platform=Platform.instagram, caption="c", state=PostState.published,
-                      public_url="https://instagram.com/p/x"))
+    led.add_post(
+        Post(
+            id="p_pub",
+            parent_id=cid,
+            account="b",
+            account_id="2",
+            platform=Platform.instagram,
+            caption="c",
+            state=PostState.published,
+            public_url="https://instagram.com/p/x",
+        )
+    )
     led.save()
     row = _classify(paths, cid)
     assert row["classification"] == "live_or_queued_sibling"
@@ -221,8 +295,7 @@ def test_stack_fail_open_not_committed(tmp_path, monkeypatch, mocker):
     dirs = ob.RunDirs.build(cfg, "or_test")
     dirs.mkdirs()
     row = ob._plan_row(paths, led.clips[cid], class_row)
-    row["payload_old"] = {**payload_old, "ct": framing.RENDER_STACK_PAIR,
-                          "focus": [0.2, 0.4, 0.3, 0.38]}
+    row["payload_old"] = {**payload_old, "ct": framing.RENDER_STACK_PAIR, "focus": [0.2, 0.4, 0.3, 0.38]}
     out = ob.apply_clip(paths, dirs, _FakeLed(cid), row, run_id="or_test")
     assert out["status"] == "STACK_PAIR_REFUSED"
     assert Path(row["media_path"]).read_bytes() == b"OLD-PIXELS"
@@ -240,8 +313,7 @@ def test_ct_stack_pair_never_fed_to_ffmpeg(tmp_path, monkeypatch, mocker):
     dirs = ob.RunDirs.build(cfg, "or_ff")
     dirs.mkdirs()
     row = ob._plan_row(paths, led.clips[cid], class_row)
-    row["payload_old"] = {**payload_old, "ct": framing.RENDER_STACK_PAIR,
-                          "focus": [0.2, 0.4, 0.3, 0.38]}
+    row["payload_old"] = {**payload_old, "ct": framing.RENDER_STACK_PAIR, "focus": [0.2, 0.4, 0.3, 0.38]}
     ob.apply_clip(paths, dirs, _FakeLed(cid), row, run_id="or_ff")
     joined = [" ".join(map(str, c)) for c in captured if c and c[0] == "ffmpeg" and "-i" in c]
     assert not any("stack-pair" in j for j in joined)
@@ -254,8 +326,14 @@ def test_backup_rollback_restores_ass(tmp_path, monkeypatch, mocker):
     led = Ledger.load(paths.scratch_cfg)
     _hermetic_apply(mocker)
     payload_old = _stamp(cfg, led, cid)
-    ass_new = overlay.build_ass([], hook="wait for the last line", clip_start=payload_old["cs"],
-                                clip_end=payload_old["ce"], width=1080, height=1920)
+    ass_new = overlay.build_ass(
+        [],
+        hook="wait for the last line",
+        clip_start=payload_old["cs"],
+        clip_end=payload_old["ce"],
+        width=1080,
+        height=1920,
+    )
     assert ass_new and ass_new != _OLD_ASS
     class_row = _class_row_for_apply(payload_old, ass_new)
     dirs = ob.RunDirs.build(cfg, "or_rb")
@@ -279,16 +357,25 @@ def test_a_failed_render_logs_its_stderr_tail(tmp_path, monkeypatch, mocker):
     led = Ledger.load(paths.scratch_cfg)
     _hermetic_apply(mocker)
     payload_old = _stamp(cfg, led, cid)
-    ass_new = overlay.build_ass([], hook="wait for the last line", clip_start=payload_old["cs"],
-                                clip_end=payload_old["ce"], width=1080, height=1920)
+    ass_new = overlay.build_ass(
+        [],
+        hook="wait for the last line",
+        clip_start=payload_old["cs"],
+        clip_end=payload_old["ce"],
+        width=1080,
+        height=1920,
+    )
     dirs = ob.RunDirs.build(cfg, "or_fail")
     dirs.mkdirs()
     row = ob._plan_row(paths, led.clips[cid], _class_row_for_apply(payload_old, ass_new))
 
-    def run(cmd, **kw):                                   # the render cannot open its input; the probes answer
+    def run(cmd, **kw):  # the render cannot open its input; the probes answer
         if cmd[0] == "ffmpeg" and "-i" in cmd:
             return subprocess.CompletedProcess(cmd, 254, "", STDERR)
-        return subprocess.CompletedProcess(cmd, 0, _PROBE if cmd[0] == "ffprobe" else "Filters:\n subtitles\n drawtext\n", "")
+        return subprocess.CompletedProcess(
+            cmd, 0, _PROBE if cmd[0] == "ffprobe" else "Filters:\n subtitles\n drawtext\n", ""
+        )
+
     mocker.patch("fanops.clip.subprocess.run", side_effect=run)
     out = ob.apply_clip(paths, dirs, _FakeLed(cid), row, run_id="or_fail", prod_cfg=cfg)
     assert (out["status"], out["error"]) == ("RENDER_FAILED", "rc=254")
@@ -305,6 +392,7 @@ def test_overlay_keys_is_ass_only():
 
 def test_cli_dry_run_and_apply_pauses(tmp_path, monkeypatch):
     from fanops.cli import cmd_overlay_reburn, main
+
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("FANOPS_ROOT", str(tmp_path))
     assert main(["overlay-reburn"]) == 0

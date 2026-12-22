@@ -20,6 +20,7 @@ breaker, 00_control/llm_breaker.json. Until it runs out, every call raises LlmCa
 claude; then one call probes. `claude_json_meta` is the only door, so every gate, the tag nominator, the relevance
 judge and Studio Regenerate wait on the same breaker, across processes and ticks.
 """
+
 from __future__ import annotations
 import base64, errno, json, logging, os, random, subprocess, tempfile, time
 from datetime import datetime, timedelta, timezone
@@ -42,7 +43,7 @@ from fanops.log import get_logger
 from fanops.timeutil import iso_z, parse_iso
 
 logger = logging.getLogger("fanops.llm")
-_sleep = time.sleep                                  # indirection so tests can stub the backoff wait
+_sleep = time.sleep  # indirection so tests can stub the backoff wait
 
 
 def _missing_required_keys(obj, schema) -> list[str]:
@@ -62,9 +63,9 @@ def _salvage_json(raw: str, schema: dict) -> dict | None:
         return None
     missing = _missing_required_keys(salvaged, schema)
     if missing:
-        raise LlmSchemaError(
-            f"salvaged object missing schema required keys: {', '.join(missing)}")
+        raise LlmSchemaError(f"salvaged object missing schema required keys: {', '.join(missing)}")
     return salvaged
+
 
 # A quota refusal: the plan's usage limit, which resets in hours, so no in-call retry can outlast it and it
 # raises on the first refusal. claude streams a rate_limit_event whose status is "rejected" for it, and words
@@ -75,10 +76,20 @@ _QUOTA_MARKERS = ("usage limit", "limit reached", "hit your")
 _RATE_LIMIT_MARKERS = ("rate limit", "too many requests", "429", "503", "529", "overloaded")
 # A login failure: claude's wording for a missing, ended, revoked or rejected login
 # (https://code.claude.com/docs/en/errors), besides an expired or revoked OAuth token and a 401.
-_LOGIN_MARKERS = ("not logged in", "run /login", "failed to authenticate", "login expired", "authentication required",
-                  "session token", "please login again", "invalid api key", "invalid authentication credentials",
-                  "authentication_error", "api error: 401")
-_PLAN_LOGINS = frozenset({"claude.ai", "oauth_token"})   # `claude auth login`, and a `claude setup-token` token
+_LOGIN_MARKERS = (
+    "not logged in",
+    "run /login",
+    "failed to authenticate",
+    "login expired",
+    "authentication required",
+    "session token",
+    "please login again",
+    "invalid api key",
+    "invalid authentication credentials",
+    "authentication_error",
+    "api error: 401",
+)
+_PLAN_LOGINS = frozenset({"claude.ai", "oauth_token"})  # `claude auth login`, and a `claude setup-token` token
 _BILLS = {"api_key": "the Anthropic API", "api_key_helper": "the Anthropic API", "third_party": "a cloud provider"}
 # The only CLAUDE* variables a call keeps (https://code.claude.com/docs/en/env-vars): the plan token
 # `claude setup-token` makes, and the configuration directory that holds the operator's login.
@@ -87,8 +98,9 @@ _KEPT_CLAUDE_ENV = frozenset({"CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CONFIG_DIR"})
 # HTTP statuses claude -p surfaces (in the result line's api_error_status) when the request is
 # rejected pre-processing and is therefore SAFE to retry. A 429 is the common one (usage spike).
 _RATELIMIT_STATUSES = {429, 503, 529}
-_MAX_RL_RETRIES = 4                                  # total attempts = retries + 1
-_RL_BASE_DELAY = 2.0                                 # seconds; doubled per attempt + jittered
+_MAX_RL_RETRIES = 4  # total attempts = retries + 1
+_RL_BASE_DELAY = 2.0  # seconds; doubled per attempt + jittered
+
 
 def _claude_strict_schema(schema: dict) -> dict:
     """Rewrite a pydantic JSON schema for Claude Code `--json-schema` strict mode.
@@ -100,6 +112,7 @@ def _claude_strict_schema(schema: dict) -> dict:
     `minItems`/`maxItems` + a homogeneous `items` schema so shape intent survives without the keyword.
     Deep-copies; caller's dict is untouched."""
     import copy
+
     out = copy.deepcopy(schema) if isinstance(schema, dict) else schema
     if not isinstance(out, dict):
         return out
@@ -131,8 +144,13 @@ def _prompt_side_schema(schema: dict, base: str) -> str:
     """Prompt-side schema constraint — the transport-agnostic fallback when the CLI can't take the
     schema as a flag (cursor-agent always; claude CLIs predating --json-schema). The envelope then
     has no structured_output, so the caller's `result`-parse path does the extraction."""
-    return ("Respond with ONLY a single JSON object conforming to this schema — no prose, no markdown:\n"
-            + json.dumps(schema) + "\n\n" + base)
+    return (
+        "Respond with ONLY a single JSON object conforming to this schema — no prose, no markdown:\n"
+        + json.dumps(schema)
+        + "\n\n"
+        + base
+    )
+
 
 def _json_schema_flag_rejected(returncode: int, body: str) -> bool:
     """True iff this failure is specifically the claude CLI not KNOWING --json-schema (an outdated
@@ -142,8 +160,8 @@ def _json_schema_flag_rejected(returncode: int, body: str) -> bool:
     return returncode != 0 and "--json-schema" in (body or "") and _is_toolchain_error(body)
 
 
-_BREAKER_NAME = "llm_breaker.json"           # 00_control/: the LLM refused for rate, quota or login; calls wait until `until`
-_BREAKER_COOLDOWN = timedelta(minutes=15)     # one probe per window
+_BREAKER_NAME = "llm_breaker.json"  # 00_control/: the LLM refused for rate, quota or login; calls wait until `until`
+_BREAKER_COOLDOWN = timedelta(minutes=15)  # one probe per window
 
 
 def breaker_path(cfg) -> Path:
@@ -205,7 +223,12 @@ def _breaker_trip(cfg, now: datetime, reason: str, *, login: bool = False) -> No
     Logs a trip from closed or from a refused probe, never a refusal that lands while the breaker already holds."""
     p = breaker_path(cfg)
     until = now + _BREAKER_COOLDOWN
-    rec = {"until": iso_z(until), "reason": reason[:300], "tripped_at": iso_z(now), **({"login": True} if login else {})}
+    rec = {
+        "until": iso_z(until),
+        "reason": reason[:300],
+        "tripped_at": iso_z(now),
+        **({"login": True} if login else {}),
+    }
     with control_file_txn(p.with_name(_BREAKER_NAME + ".lock"), mkdir_parent=True):
         prev = _breaker_record(p) if p.exists() else None
         write_json_atomic(p, rec)
@@ -244,12 +267,17 @@ def claude_json_meta(prompt, schema, *, cfg, timeout=300.0, images=None, model=N
     _breaker_clear(cfg)
     return out
 
+
 def _claude_env() -> dict:
     """This process's env minus every ANTHROPIC_* variable (each can move billing off the operator's Claude plan,
     to the API or a proxy) and every CLAUDE* variable but `_KEPT_CLAUDE_ENV`, so an enclosing Claude Code session's
     wiring (CLAUDECODE, CLAUDE_CODE_*, CLAUDE_EFFORT, CLAUDE_AGENT_SDK_*) never reaches the call."""
-    return {k: v for k, v in os.environ.items()
-            if not k.startswith("ANTHROPIC_") and (not k.startswith("CLAUDE") or k in _KEPT_CLAUDE_ENV)}
+    return {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith("ANTHROPIC_") and (not k.startswith("CLAUDE") or k in _KEPT_CLAUDE_ENV)
+    }
+
 
 def claude_login_status() -> dict | None:
     """The operator's claude login as `claude auth status --json` reports it (no tokens spent;
@@ -257,8 +285,14 @@ def claude_login_status() -> dict | None:
     and loginExpiresAt — a stored login's latest expected end, as an aware datetime, or None. Never the email, org
     or ids. None when claude says it is not logged in (exit 1) or the probe fails. Never raises."""
     try:
-        r = subprocess.run(["claude", "auth", "status", "--json"], timeout=15, env=_claude_env(),
-                           capture_output=True, text=True, errors="replace")
+        r = subprocess.run(
+            ["claude", "auth", "status", "--json"],
+            timeout=15,
+            env=_claude_env(),
+            capture_output=True,
+            text=True,
+            errors="replace",
+        )
         status = json.loads(r.stdout) if r.returncode == 0 else None
     except (OSError, subprocess.TimeoutExpired, ValueError):
         return None
@@ -274,6 +308,7 @@ def claude_login_status() -> dict | None:
         ends = ends.replace(tzinfo=timezone.utc)
     return {"loggedIn": status.get("loggedIn"), "authMethod": status.get("authMethod"), "loginExpiresAt": ends}
 
+
 def claude_login_problem(status: dict | None, env_file) -> str | None:
     """Why claude cannot answer on the operator's Claude plan, else None. A `claude auth login` (claude.ai) and a
     `claude setup-token` token (oauth_token) are the plan; an API key or apiKeyHelper bills the Anthropic API and a
@@ -282,19 +317,28 @@ def claude_login_problem(status: dict | None, env_file) -> str | None:
     with it."""
     method = (status or {}).get("authMethod")
     if not status or status.get("loggedIn") is not True or method in (None, "none"):
-        return (f"claude is not logged in. Run `claude auth login`; for unattended runs, `claude setup-token` and "
-                f"set CLAUDE_CODE_OAUTH_TOKEN in {env_file}.")
+        return (
+            f"claude is not logged in. Run `claude auth login`; for unattended runs, `claude setup-token` and "
+            f"set CLAUDE_CODE_OAUTH_TOKEN in {env_file}."
+        )
     if method in _PLAN_LOGINS:
         return None
     bills = _BILLS.get(method)
-    return (f"claude is signed in with {method}" + (f", which bills {bills}" if bills else "")
-            + ", not your Claude plan. Run `claude auth login` with your Claude account.")
+    return (
+        f"claude is signed in with {method}"
+        + (f", which bills {bills}" if bills else "")
+        + ", not your Claude plan. Run `claude auth login` with your Claude account."
+    )
+
 
 def _build_claude_cmd(schema: dict | None, model: str) -> list[str]:
     """Every call's argv, text or vision. No `--bare`: it reads only an API key, never the operator's login."""
-    return (["claude", "-p", "--safe-mode", "--input-format", "stream-json", "--output-format", "stream-json",
-             "--verbose"] + (["--json-schema", json.dumps(schema)] if schema is not None else [])
-            + ["--tools", "", "--no-session-persistence", "--model", model])
+    return (
+        ["claude", "-p", "--safe-mode", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]
+        + (["--json-schema", json.dumps(schema)] if schema is not None else [])
+        + ["--tools", "", "--no-session-persistence", "--model", model]
+    )
+
 
 def _user_message(text: str, images: list[str] | None) -> str:
     """The one stream-json user message stdin carries: each frame as a base64 image block, then the prompt."""
@@ -305,10 +349,15 @@ def _user_message(text: str, images: list[str] | None) -> str:
         except OSError as e:
             raise LlmToolchainError(f"claude vision frame unreadable {path}: {e}") from e
         mime = "image/jpeg" if path.lower().endswith((".jpg", ".jpeg")) else "image/png"
-        content.append({"type": "image", "source": {"type": "base64", "media_type": mime,
-                                                    "data": base64.b64encode(raw).decode("ascii")}})
+        content.append(
+            {
+                "type": "image",
+                "source": {"type": "base64", "media_type": mime, "data": base64.b64encode(raw).decode("ascii")},
+            }
+        )
     content.append({"type": "text", "text": text})
     return json.dumps({"type": "user", "message": {"role": "user", "content": content}}) + "\n"
+
 
 def _stream(stdout) -> tuple[list[dict], str]:
     """claude's stream-json stdout split into its events and whatever else it printed. A timeout's
@@ -327,6 +376,7 @@ def _stream(stdout) -> tuple[list[dict], str]:
             other.append(line)
     return events, "\n".join(other)
 
+
 def _quota_refusal(events: list[dict]) -> str | None:
     """Why the plan refused this call for quota, from its rate_limit_events, else None: the usage limit
     (status "rejected"), or overage in use (paid extra usage)."""
@@ -340,17 +390,29 @@ def _quota_refusal(events: list[dict]) -> str | None:
             return "overage in use (paid extra usage)"
     return None
 
+
 def _login_refused(said: str, status) -> bool:
     """True when a failed call (`said` lowercased, the result line's api_error_status) says claude is not signed
     in: its login wording, an expired or revoked OAuth token, or a 401."""
-    return (status == 401 or any(m in said for m in _LOGIN_MARKERS)
-            or ("oauth token" in said and ("expired" in said or "revoked" in said)))
+    return (
+        status == 401
+        or any(m in said for m in _LOGIN_MARKERS)
+        or ("oauth token" in said and ("expired" in said or "revoked" in said))
+    )
 
-def _claude_json_meta(prompt: str, schema: dict, *, timeout: float = 300.0,
-                      images: list[str] | None = None, model: str | None = None,
-                      read_root: str | None = None) -> tuple[dict, str, bool]:
+
+def _claude_json_meta(
+    prompt: str,
+    schema: dict,
+    *,
+    timeout: float = 300.0,
+    images: list[str] | None = None,
+    model: str | None = None,
+    read_root: str | None = None,
+) -> tuple[dict, str, bool]:
     """Call `claude -p` with a JSON schema; return (object, the model that answered, frames_unread=False)."""
     from fanops.config import resolve_llm_model
+
     pin = resolve_llm_model(model)
     with tempfile.TemporaryDirectory(prefix="fanops-claude-") as tmpdir:
 
@@ -360,22 +422,32 @@ def _claude_json_meta(prompt: str, schema: dict, *, timeout: float = 300.0,
             the result line's text, stdout that is not an event, and stderr; event lines are left out, since
             their ids, durations and token counts can spell a status code."""
             cmd = _build_claude_cmd(schema if schema_flag else None, pin)
-            if sum(len(a) + 1 for a in cmd) > 900_000:        # the prompt rides stdin: only the schema grows argv
+            if sum(len(a) + 1 for a in cmd) > 900_000:  # the prompt rides stdin: only the schema grows argv
                 raise LlmContextLimitError("claude argv exceeded ARG_MAX")
             message = _user_message(prompt if schema_flag else _prompt_side_schema(schema, prompt), images)
             delay = _RL_BASE_DELAY
             for attempt in range(_MAX_RL_RETRIES + 1):
                 try:
-                    r = subprocess.run(cmd, input=message, check=False, capture_output=True, text=True,
-                                       timeout=timeout, cwd=tmpdir, env=_claude_env())
+                    r = subprocess.run(
+                        cmd,
+                        input=message,
+                        check=False,
+                        capture_output=True,
+                        text=True,
+                        timeout=timeout,
+                        cwd=tmpdir,
+                        env=_claude_env(),
+                    )
                 except FileNotFoundError as e:
                     raise ToolchainMissingError(
-                        f"claude not found on PATH — install Claude Code ({type(e).__name__})") from e
+                        f"claude not found on PATH — install Claude Code ({type(e).__name__})"
+                    ) from e
                 except OSError as e:
                     if e.errno == errno.E2BIG:
                         raise LlmContextLimitError("claude argv exceeded ARG_MAX") from e
                     raise ToolchainMissingError(
-                        f"claude not found on PATH — install Claude Code ({type(e).__name__})") from e
+                        f"claude not found on PATH — install Claude Code ({type(e).__name__})"
+                    ) from e
                 except subprocess.TimeoutExpired as e:
                     # claude can sit out a usage limit until it resets: that call is out of quota, not slow,
                     # so it must not count as a timeout, which is a gate attempt.
@@ -399,23 +471,32 @@ def _claude_json_meta(prompt: str, schema: dict, *, timeout: float = 300.0,
                     why = "usage limit"
                 if why:
                     raise LlmRateLimitError(f"claude out of quota: {why}" + (f": {said.strip()[:160]}" if said else ""))
-                rl = status if status in _RATELIMIT_STATUSES else (
-                    429 if r.returncode != 0 and any(m in low for m in _RATE_LIMIT_MARKERS) else None)
+                rl = (
+                    status
+                    if status in _RATELIMIT_STATUSES
+                    else (429 if r.returncode != 0 and any(m in low for m in _RATE_LIMIT_MARKERS) else None)
+                )
                 if rl is None:
                     return r, result, said
                 if attempt >= _MAX_RL_RETRIES:
-                    raise LlmRateLimitError(f"claude rate-limited (status={rl}) after {_MAX_RL_RETRIES} retries: "
-                                            f"{(said or '').strip()[:160]}")
-                logger.warning("claude rate-limited (status=%s) — backing off %.1fs "
-                               "(attempt %d/%d)", rl, delay, attempt + 1, _MAX_RL_RETRIES)
+                    raise LlmRateLimitError(
+                        f"claude rate-limited (status={rl}) after {_MAX_RL_RETRIES} retries: "
+                        f"{(said or '').strip()[:160]}"
+                    )
+                logger.warning(
+                    "claude rate-limited (status=%s) — backing off %.1fs (attempt %d/%d)",
+                    rl,
+                    delay,
+                    attempt + 1,
+                    _MAX_RL_RETRIES,
+                )
                 _sleep(delay + random.uniform(0, delay))
                 delay *= 2
             return r, result, said
 
         r, result, said = _attempt(True)
         if _json_schema_flag_rejected(r.returncode, r.stderr or r.stdout):
-            logger.warning("claude CLI rejected --json-schema (outdated install?) — retrying with "
-                           "prompt-side schema")
+            logger.warning("claude CLI rejected --json-schema (outdated install?) — retrying with prompt-side schema")
             r, result, said = _attempt(False)
     if r.returncode == 0 and result is None:
         raise LlmSchemaError(f"claude output could not parse as stream-json (no result line): {(r.stdout or '')[:300]}")
@@ -446,11 +527,20 @@ def _claude_json_meta(prompt: str, schema: dict, *, timeout: float = 300.0,
             return salvaged, answered, False
     raise LlmSchemaError(f"claude result had no structured_output or JSON result: {result}")
 
-def claude_json(prompt: str, schema: dict, *, cfg, timeout: float = 300.0,
-                images: list[str] | None = None, model: str | None = None,
-                read_root: str | None = None) -> dict:
+
+def claude_json(
+    prompt: str,
+    schema: dict,
+    *,
+    cfg,
+    timeout: float = 300.0,
+    images: list[str] | None = None,
+    model: str | None = None,
+    read_root: str | None = None,
+) -> dict:
     """Bare-dict contract preserved for every caller that doesn't need provenance — including
     studio/actions_edit.py, which binds `model = partial(claude_json, cfg=cfg)` and calls it expecting a
     dict (audit C2: a tuple-return there would TypeError). The model-aware path is claude_json_meta."""
-    return claude_json_meta(prompt, schema, cfg=cfg, timeout=timeout, images=images, model=model,
-                            read_root=read_root)[0]
+    return claude_json_meta(prompt, schema, cfg=cfg, timeout=timeout, images=images, model=model, read_root=read_root)[
+        0
+    ]

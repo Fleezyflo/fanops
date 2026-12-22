@@ -1,5 +1,6 @@
 """FANOPS_RESPONDER, FANOPS_LLM_TRANSPORT and ANTHROPIC_API_KEY are deleted: nothing reads them, so a
 leftover value in the environment is accepted, names no doctor row, and refuses nothing."""
+
 import pytest
 
 from fanops import doctor

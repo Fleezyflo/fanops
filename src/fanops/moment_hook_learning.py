@@ -16,6 +16,7 @@ calls). It is nonetheless listed in BOTH allowed-sets (test_variant_learning.py)
 request-side invocation site — the same treatment caption.py gets. moments.py/pipeline.py call THIS wrapper,
 never the scorers, so they stay out of the danger sets. Safety here is by construction: a pure read that
 returns [] on any doubt, never reaching adjust/ledger's amplify/retire/cascade path."""
+
 from __future__ import annotations
 from fanops.log import get_logger
 from fanops.variant_learning import best_hooks, ucb_rank
@@ -34,16 +35,16 @@ def proven_hook_styles(led, cfg, accounts) -> list[str]:
     if not cfg.variant_learning or not cfg.moment_hook_learning or accounts is None:
         return []
     try:
-        scorer = ucb_rank if cfg.variant_ucb else best_hooks   # match caption.py:145 (v3 bandit vs v2 greedy)
+        scorer = ucb_rank if cfg.variant_ucb else best_hooks  # match caption.py:145 (v3 bandit vs v2 greedy)
         seen: set[str] = set()
         out: list[str] = []
         for a in accounts.active():
             for plat in a.platforms:
                 for h in scorer(led, cfg, a.handle, plat):
-                    if h not in seen and not narration_signature(h):   # drop a third-person winner (poisoned prime)
+                    if h not in seen and not narration_signature(h):  # drop a third-person winner (poisoned prime)
                         seen.add(h)
                         out.append(h)
         return out
     except Exception:
-        get_logger(cfg)("moment_hook_learning", "-", "error")   # fail-OPEN, not silent
+        get_logger(cfg)("moment_hook_learning", "-", "error")  # fail-OPEN, not silent
         return []

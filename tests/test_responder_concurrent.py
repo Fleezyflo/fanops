@@ -5,6 +5,7 @@ count as flag-OFF, the per-key rid_before/rid_after stale-drop guard survives co
 a unique path + local-variable guard), and WORKERS=1 degenerates to the sequential path. NO timing
 assertions — tests inject `model=` so no real claude -p subprocess runs (the 60s pytest timeout is a
 deadlock detector, unrelated to the 300s subprocess cap)."""
+
 import json
 
 from fanops.config import Config
@@ -15,15 +16,26 @@ from fanops.models import MomentDecision
 
 def _seed(cfg, keys):
     for k in keys:
-        write_request(cfg, kind="moments", key=k,
-                      payload={"source_id": k, "duration": 10.0, "transcript": [], "signal_peaks": [],
-                               "language": "en", "guidance": ""})
+        write_request(
+            cfg,
+            kind="moments",
+            key=k,
+            payload={
+                "source_id": k,
+                "duration": 10.0,
+                "transcript": [],
+                "signal_peaks": [],
+                "language": "en",
+                "guidance": "",
+            },
+        )
 
 
 def _good_model(kind, payload):
-    return {"source_id": payload["source_id"],
-            "picks": [{"start": 14.0, "end": 18.0, "reason": "punchline",
-                       "transcript_excerpt": "they slept on me"}]}
+    return {
+        "source_id": payload["source_id"],
+        "picks": [{"start": 14.0, "end": 18.0, "reason": "punchline", "transcript_excerpt": "they slept on me"}],
+    }
 
 
 def _responses(cfg, keys):
@@ -33,7 +45,9 @@ def _responses(cfg, keys):
     for k in keys:
         rp = response_path(cfg, "moments", k)
         if rp.exists():
-            d = json.loads(rp.read_text()); d.pop("request_id", None); out[k] = d
+            d = json.loads(rp.read_text())
+            d.pop("request_id", None)
+            out[k] = d
     return out
 
 
@@ -41,19 +55,38 @@ def test_kinds_filter_skips_other_gates(tmp_path, monkeypatch):
     # Recaption scopes answer_pending to captions — moments pending must stay unanswered.
     monkeypatch.delenv("FANOPS_CONCURRENT_SOURCES", raising=False)
     cfg = Config(root=tmp_path)
-    write_request(cfg, kind="moments", key="m1",
-                  payload={"source_id": "m1", "duration": 10.0, "transcript": [], "signal_peaks": [],
-                           "language": "en", "guidance": ""})
-    write_request(cfg, kind="captions", key="c1",
-                  payload={"clip_id": "c1", "surfaces": [{"surface": "a/instagram", "platform": "instagram"}],
-                           "language": "en", "guidance": ""})
+    write_request(
+        cfg,
+        kind="moments",
+        key="m1",
+        payload={
+            "source_id": "m1",
+            "duration": 10.0,
+            "transcript": [],
+            "signal_peaks": [],
+            "language": "en",
+            "guidance": "",
+        },
+    )
+    write_request(
+        cfg,
+        kind="captions",
+        key="c1",
+        payload={
+            "clip_id": "c1",
+            "surfaces": [{"surface": "a/instagram", "platform": "instagram"}],
+            "language": "en",
+            "guidance": "",
+        },
+    )
     seen = []
+
     def model(kind, payload):
         seen.append(kind)
         if kind == "captions":
             return {"items": [{"surface": "a/instagram", "caption": "x", "language": "en", "hashtags": []}]}
-        return {"source_id": payload["source_id"],
-                "picks": [{"start": 1.0, "end": 4.0, "reason": "x"}]}
+        return {"source_id": payload["source_id"], "picks": [{"start": 1.0, "end": 4.0, "reason": "x"}]}
+
     n = LlmResponder(cfg, model=model).answer_pending(cfg, kinds=("captions",), parallel=True)
     assert n == 1 and seen == ["captions"]
     assert not response_path(cfg, "moments", "m1").exists()
@@ -66,11 +99,13 @@ def test_flag_on_same_response_files_and_count(tmp_path, monkeypatch):
     keys = ["s0", "s1", "s2", "s3"]
 
     monkeypatch.delenv("FANOPS_CONCURRENT_SOURCES", raising=False)
-    off = Config(root=tmp_path / "off"); _seed(off, keys)
+    off = Config(root=tmp_path / "off")
+    _seed(off, keys)
     n_off = LlmResponder(off, model=_good_model).answer_pending(off)
 
     monkeypatch.setenv("FANOPS_CONCURRENT_SOURCES", "1")
-    on = Config(root=tmp_path / "on"); _seed(on, keys)
+    on = Config(root=tmp_path / "on")
+    _seed(on, keys)
     n_on = LlmResponder(on, model=_good_model).answer_pending(on)
 
     assert n_on == n_off == 4
@@ -82,11 +117,14 @@ def test_workers_one_equals_sequential_responder(tmp_path, monkeypatch):
     keys = ["s0", "s1", "s2"]
 
     monkeypatch.delenv("FANOPS_CONCURRENT_SOURCES", raising=False)
-    off = Config(root=tmp_path / "off"); _seed(off, keys)
+    off = Config(root=tmp_path / "off")
+    _seed(off, keys)
     n_off = LlmResponder(off, model=_good_model).answer_pending(off)
 
-    monkeypatch.setenv("FANOPS_CONCURRENT_SOURCES", "1"); monkeypatch.setenv("FANOPS_CONCURRENT_WORKERS", "1")
-    on = Config(root=tmp_path / "on"); _seed(on, keys)
+    monkeypatch.setenv("FANOPS_CONCURRENT_SOURCES", "1")
+    monkeypatch.setenv("FANOPS_CONCURRENT_WORKERS", "1")
+    on = Config(root=tmp_path / "on")
+    _seed(on, keys)
     n_on = LlmResponder(on, model=_good_model).answer_pending(on)
 
     assert n_on == n_off == 3
@@ -106,14 +144,24 @@ def test_stale_answer_dropped_under_concurrency(tmp_path, monkeypatch):
     def model(kind, payload):
         if payload["source_id"] == "stale":
             # simulate an overlapping `fanops run` re-seeding THIS gate mid-call (new rid + payload)
-            write_request(cfg, kind="moments", key="stale",
-                          payload={"source_id": "stale", "duration": 99.0, "transcript": [],
-                                   "signal_peaks": [], "language": "en", "guidance": "RESEEDED"})
+            write_request(
+                cfg,
+                kind="moments",
+                key="stale",
+                payload={
+                    "source_id": "stale",
+                    "duration": 99.0,
+                    "transcript": [],
+                    "signal_peaks": [],
+                    "language": "en",
+                    "guidance": "RESEEDED",
+                },
+            )
         return _good_model(kind, payload)
 
     n = LlmResponder(cfg, model=model).answer_pending(cfg)
-    assert latest_request_id(cfg, "moments", "stale") != r_stale_before     # the gate WAS re-seeded
-    assert read_response(cfg, "moments", "stale", MomentDecision) is None    # stale answer dropped
+    assert latest_request_id(cfg, "moments", "stale") != r_stale_before  # the gate WAS re-seeded
+    assert read_response(cfg, "moments", "stale", MomentDecision) is None  # stale answer dropped
     # the two clean gates answered; the stale one did not -> answered == 2
     assert n == 2
     assert read_response(cfg, "moments", "good0", MomentDecision) is not None

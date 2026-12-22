@@ -12,10 +12,20 @@ from fanops.cli import cmd_status
 def _moments_decided_with_caption_gate(cfg, *, sid="src_1", clip_id="clip_1"):
     with Ledger.transaction(cfg) as led:
         led.add_source(Source(id=sid, source_path="/x.mp4", state=SourceState.moments_decided))
-        led.add_moment(Moment(id="m1", parent_id=sid, state=MomentState.decided,
-                              content_token="tok", start=0.0, end=5.0, reason="pick"))
-        led.add_clip(Clip(id=clip_id, parent_id="m1", state=ClipState.captions_requested,
-                          path="/x/clip.mp4", duration=5.0))
+        led.add_moment(
+            Moment(
+                id="m1",
+                parent_id=sid,
+                state=MomentState.decided,
+                content_token="tok",
+                start=0.0,
+                end=5.0,
+                reason="pick",
+            )
+        )
+        led.add_clip(
+            Clip(id=clip_id, parent_id="m1", state=ClipState.captions_requested, path="/x/clip.mp4", duration=5.0)
+        )
     write_request(cfg, kind="captions", key=clip_id, payload={"clip_id": clip_id})
 
 
@@ -35,6 +45,7 @@ def test_top_wait_matches_pending_count(tmp_path):
     _moments_decided_with_caption_gate(cfg)
     led = Ledger.load(cfg)
     from fanops.agentstep import pending
+
     assert len(pending(cfg, kind="captions")) == 1
     assert top_wait_line(cfg, led) is not None
     assert "captions:clip_1" in top_wait_line(cfg, led)
@@ -57,6 +68,7 @@ def test_corrupt_gate_quarantines_source_on_heal(tmp_path):
     req.write_text("{not json")
     with Ledger.transaction(cfg) as led:
         from fanops.pipeline_status import heal_corrupt_gates
+
         assert heal_corrupt_gates(led, cfg) == 1
     s = Ledger.load(cfg).sources["src_1"]
     assert s.state is SourceState.error and "corrupt gate" in (s.error_reason or "")
@@ -110,6 +122,7 @@ def test_source_backlog_error_is_recoverable(tmp_path):
 def test_source_backlog_shows_artifact_summary(tmp_path):
     cfg = Config(root=tmp_path)
     from fanops.artifacts import stamp_stage
+
     with Ledger.transaction(cfg) as led:
         led.add_source(Source(id="src_e", source_path="/e.mp4", state=SourceState.error, error_reason="boom"))
     stamp_stage(cfg, "src_e", "transcribe", artifact="transcripts/e.json", schema=1)
@@ -124,6 +137,7 @@ def test_gate_opened_at_survives_write_request_rewrites(tmp_path):
     import json, os, time
     from fanops.agentstep import request_path, write_request
     from fanops.pipeline_status import _pending_gates
+
     cfg = Config(root=tmp_path)
     write_request(cfg, kind="moments", key="s1", payload={"source_id": "s1"})
     req = request_path(cfg, kind="moments", key="s1")
@@ -139,6 +153,7 @@ def test_gate_opened_at_survives_write_request_rewrites(tmp_path):
     assert gates and gates[0][1:] == ("moments", "s1")
     # Age epoch matches stamp, not inflated mtime.
     from fanops.timeutil import parse_iso
+
     assert abs(gates[0][0] - parse_iso(first).timestamp()) < 1.0
 
 
@@ -147,6 +162,7 @@ def test_pending_gates_missing_opened_at_is_unknown_not_zero(tmp_path):
     import json
     from fanops.agentstep import request_path, _ensure_dir
     from fanops.pipeline_status import _pending_gates, _gate_opened_epoch
+
     cfg = Config(root=tmp_path)
     _ensure_dir(cfg)
     req = request_path(cfg, kind="moments", key="legacy")
@@ -162,6 +178,7 @@ def test_write_request_corrupt_prior_does_not_remint_now(tmp_path):
     from fanops.agentstep import request_path, write_request, _ANCIENT_OPENED_AT
     from fanops.pipeline_status import _gate_opened_epoch
     from fanops.timeutil import parse_iso
+
     cfg = Config(root=tmp_path)
     req = request_path(cfg, kind="moments", key="torn")
     req.parent.mkdir(parents=True, exist_ok=True)
@@ -174,6 +191,7 @@ def test_write_request_corrupt_prior_does_not_remint_now(tmp_path):
     assert epoch is not None and abs(epoch - parse_iso(_ANCIENT_OPENED_AT).timestamp()) < 1.0
     # Age must be old — never a fresh "now" remint after the corrupt prior.
     import time
+
     assert time.time() - epoch > 86400 * 365  # older than a year
 
 
@@ -181,6 +199,7 @@ def test_write_request_missing_stamp_on_prior_writes_ancient(tmp_path):
     """R1a companion: prior exists with readable JSON but no opened_at → ancient, not now."""
     import json
     from fanops.agentstep import request_path, write_request, _ANCIENT_OPENED_AT, _ensure_dir
+
     cfg = Config(root=tmp_path)
     _ensure_dir(cfg)
     req = request_path(cfg, kind="moments", key="legacy")

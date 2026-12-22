@@ -1,5 +1,6 @@
 """Drift guard: the fanops-hook-hashtag SKILL.md is DOCUMENTATION; the source of truth is the code
 (tag_line for the posted line; prompts._hook_spec engagement brief for hooks)."""
+
 import re
 from pathlib import Path
 from fanops.hashtags import (
@@ -31,8 +32,12 @@ _SHIP = {
 
 # Old Part 2 4-slot recipe — any of these in Part 2 means the skill is teaching deleted composition.
 _STALE_PART2 = (
-    "#fyp", "#foryou", "#viral",
-    "one mega genre", "one relevance tag", "platform-discovery",
+    "#fyp",
+    "#foryou",
+    "#viral",
+    "one mega genre",
+    "one relevance tag",
+    "platform-discovery",
 )
 
 
@@ -80,9 +85,9 @@ def _composition_constants() -> dict[str, int]:
 def test_skill_hook_patterns_match_code():
     spec = _hook_spec().lower()
     documented = {ln.strip().lower() for ln in _guard_block("patterns").splitlines() if ln.strip()}
-    assert documented == set(_PATTERNS)            # doc lists exactly the canonical patterns
+    assert documented == set(_PATTERNS)  # doc lists exactly the canonical patterns
     for p in _PATTERNS:
-        assert p in spec                           # ...and every one actually appears in the code spec
+        assert p in spec  # ...and every one actually appears in the code spec
 
 
 def test_skill_composition_constants_match_code():
@@ -103,8 +108,8 @@ def test_skill_part2_is_tag_line_not_lock_intersection():
     assert "exactly 3" in part2
     assert "tags_incomplete" in part2 and "held" in part2
     assert "artist-name" in part2
-    assert "no** fallback" in part2                  # stored hashtags / caption hashes never ship
-    assert "sent_content" in part2                   # the claim's decision is what the vendor sends
+    assert "no** fallback" in part2  # stored hashtags / caption hashes never ship
+    assert "sent_content" in part2  # the claim's decision is what the vendor sends
     assert "80-pile" in part2 or "_per_account_hashtag_stores" in part2
     assert "store ∪ corpus" in part2 or "store u corpus" in part2  # named as NOT the posted line
     assert re.search(r"\bno\b.*\bar region floor\b", part2)

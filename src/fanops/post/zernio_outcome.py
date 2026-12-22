@@ -8,6 +8,7 @@ Why a type instead of each HTTP branch mutating post.state inline: it separates 
 each live at exactly ONE mapping site — ZernioPoster.publish — reviewable in one place. The pre-fix code
 let every branch set state itself, which is how a 409 fell through to `failed` (report 11 R-3): the rule
 had no owner."""
+
 from __future__ import annotations
 from dataclasses import dataclass
 
@@ -16,6 +17,7 @@ from dataclasses import dataclass
 class Created:
     """Zernio accepted the post: a new one, or the same key and body answered again with the first post (a v2
     replay carries no marker, and both are the same logical submission). post_id is a real backend id."""
+
     post_id: str
 
 
@@ -25,6 +27,7 @@ class ReconciliationRequired:
     duplicate/ambiguity signal (a 409's error.details.existingPostId) — EVIDENCE ONLY, never an identity. Zernio
     is a hosted SCHEDULER, so a 409 proves only that Zernio holds a matching record: not social-platform
     publication, not ownership by THIS FanOps record, not completion (report 11 §3)."""
+
     reason: str
     evidence: str
     candidate_post_id: str | None = None
@@ -35,6 +38,7 @@ class TerminalFailure:
     """Provably not accepted — nothing reached Zernio, or Zernio rejected it with a verdict re-sending
     cannot change. The only result safe to mark `failed`, which is RE-QUEUEABLE (so a wrong terminal here
     is a double-post, which is why every may-have-landed boundary returns ReconciliationRequired)."""
+
     reason: str
     evidence: str
 

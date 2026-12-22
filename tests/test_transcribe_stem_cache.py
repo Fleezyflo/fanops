@@ -23,6 +23,7 @@ def test_whisper_retry_reuses_cached_stem_skips_demucs(tmp_path, mocker, monkeyp
     path = str(cfg.sources / "src_1.mp4")
     _catalogued(cfg, path=path, sha256="deadbeef")
     demucs_n = {"n": 0}
+
     def fake_run(cmd, **kw):
         if isinstance(cmd, (list, tuple)) and len(cmd) >= 3 and cmd[1] == "-m" and cmd[2] == "demucs":
             demucs_n["n"] += 1
@@ -30,19 +31,25 @@ def test_whisper_retry_reuses_cached_stem_skips_demucs(tmp_path, mocker, monkeyp
             d = out / "htdemucs" / Path(cmd[-1]).stem
             d.mkdir(parents=True, exist_ok=True)
             (d / "vocals.mp3").write_bytes(b"VOCALS")
-            class R: returncode = 0; stderr = ""; stdout = ""
+
+            class R:
+                returncode = 0
+                stderr = ""
+                stdout = ""
+
             return R()
         raise subprocess.TimeoutExpired(cmd, 1)
+
     mocker.patch("subprocess.run", side_effect=fake_run)
     with Ledger.transaction(cfg) as led:
         led = transcribe_source(led, cfg, "src_1")
     assert led.sources["src_1"].state is SourceState.error
     assert led.sources["src_1"].meta.get("preserve_vocals_on_retry") is True  # MOL-814: stamped at timeout site
-    assert demucs_n["n"] == 1                                      # first pass ran demucs
-    assert (cfg.agent_io / "transcripts" / "src_1.mp3").exists()   # isolate moved stem before whisper died
+    assert demucs_n["n"] == 1  # first pass ran demucs
+    assert (cfg.agent_io / "transcripts" / "src_1.mp3").exists()  # isolate moved stem before whisper died
     with Ledger.transaction(cfg) as led:
         led = transcribe_source(led, cfg, "src_1")
-    assert demucs_n["n"] == 1                                       # retry reused stem — no demucs
+    assert demucs_n["n"] == 1  # retry reused stem — no demucs
     assert led.sources["src_1"].meta.get("vocals_isolated") is True
 
 
@@ -61,11 +68,13 @@ def test_force_reset_whisper_timeout_preserves_stem(tmp_path):
     cache = out / "clip.json"
     cache.write_text(json.dumps({"segments": [], "language": "en"}))
     with Ledger.transaction(cfg) as led:
-        led.sources["s1"] = led.sources["s1"].model_copy(update={
-            "state": SourceState.error,
-            "error_reason": "display only — not consulted for stem policy",
-            "meta": {"transcribed": False, "preserve_vocals_on_retry": True},
-        })
+        led.sources["s1"] = led.sources["s1"].model_copy(
+            update={
+                "state": SourceState.error,
+                "error_reason": "display only — not consulted for stem policy",
+                "meta": {"transcribed": False, "preserve_vocals_on_retry": True},
+            }
+        )
         assert resume_source(led, "s1", from_stage="catalogued", force=True, cfg=cfg) is True
     assert not cache.exists()
     assert stem_mp3.exists()
@@ -86,11 +95,13 @@ def test_force_reset_prose_alone_does_not_preserve_stem(tmp_path):
     demucs_dir.mkdir(parents=True, exist_ok=True)
     (demucs_dir / "vocals.mp3").write_bytes(b"vocals")
     with Ledger.transaction(cfg) as led:
-        led.sources["s1"] = led.sources["s1"].model_copy(update={
-            "state": SourceState.error,
-            "error_reason": "whisper timed out after 2700s",
-            "meta": {"transcribed": False},
-        })
+        led.sources["s1"] = led.sources["s1"].model_copy(
+            update={
+                "state": SourceState.error,
+                "error_reason": "whisper timed out after 2700s",
+                "meta": {"transcribed": False},
+            }
+        )
         assert resume_source(led, "s1", from_stage="catalogued", force=True, cfg=cfg) is True
     assert not stem_mp3.exists()
     assert not demucs_dir.exists()
@@ -108,11 +119,13 @@ def test_force_reset_generic_error_still_purges_stem(tmp_path):
     demucs_dir.mkdir(parents=True, exist_ok=True)
     (demucs_dir / "vocals.mp3").write_bytes(b"vocals")
     with Ledger.transaction(cfg) as led:
-        led.sources["s1"] = led.sources["s1"].model_copy(update={
-            "state": SourceState.error,
-            "error_reason": "toolchain missing: whisper (FileNotFoundError)",
-            "meta": {"preserve_vocals_on_retry": False},
-        })
+        led.sources["s1"] = led.sources["s1"].model_copy(
+            update={
+                "state": SourceState.error,
+                "error_reason": "toolchain missing: whisper (FileNotFoundError)",
+                "meta": {"preserve_vocals_on_retry": False},
+            }
+        )
         assert resume_source(led, "s1", from_stage="catalogued", force=True, cfg=cfg) is True
     assert not stem_mp3.exists()
     assert not demucs_dir.exists()

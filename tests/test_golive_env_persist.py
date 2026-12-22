@@ -4,6 +4,7 @@ line that load_dotenv(override=True) re-injects on process startup (cli.main).
 Regression: M3b go_live writes FANOPS_LIVE=1 only; .env.example seeds FANOPS_POSTER=dryrun; the
 pre-M3b go_dryrun wrote FANOPS_POSTER=dryrun. Operators see LIVE=1 + POSTER=dryrun and think the
 flip reverted."""
+
 from __future__ import annotations
 import json
 import os
@@ -32,9 +33,22 @@ def _clean(monkeypatch, tmp_path):
 
 def _seed_live_ready(cfg: Config):
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(json.dumps({"accounts": [
-        {"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active",
-         "integrations": {"instagram": "ig_1"}, "backends": {"instagram": "zernio"}}]}))
+    cfg.accounts_path.write_text(
+        json.dumps(
+            {
+                "accounts": [
+                    {
+                        "handle": "@a",
+                        "account_id": "1",
+                        "platforms": ["instagram"],
+                        "status": "active",
+                        "integrations": {"instagram": "ig_1"},
+                        "backends": {"instagram": "zernio"},
+                    }
+                ]
+            }
+        )
+    )
 
 
 def test_go_live_clears_stale_fanops_poster_dryrun(tmp_path, monkeypatch):
@@ -64,7 +78,7 @@ def test_go_live_persists_fanops_live_across_config_reload(tmp_path, monkeypatch
 
 def test_set_zernio_config_after_go_live_does_not_clobber_fanops_live(tmp_path, monkeypatch):
     """Other Go-Live dual-writes must preserve FANOPS_LIVE=1 (advance/studio reload safety)."""
-    install_mem_keyring(monkeypatch)                     # the Zernio key is a keyring write; never the real keychain
+    install_mem_keyring(monkeypatch)  # the Zernio key is a keyring write; never the real keychain
     cfg = _clean(monkeypatch, tmp_path)
     monkeypatch.setenv("ZERNIO_API_KEY", "k")
     _seed_live_ready(cfg)
@@ -80,7 +94,8 @@ def test_go_dryrun_does_not_write_fanops_poster_dryrun(tmp_path, monkeypatch):
     """go_dryrun must only flip FANOPS_LIVE=0 — never re-seed FANOPS_POSTER=dryrun (pre-M3b bug)."""
     cfg = _clean(monkeypatch, tmp_path)
     (tmp_path / ".env").write_text("FANOPS_LIVE=1\nFANOPS_POSTER=zernio\nZERNIO_API_KEY=k\n")
-    monkeypatch.setenv("FANOPS_LIVE", "1"); monkeypatch.setenv("FANOPS_POSTER", "zernio")
+    monkeypatch.setenv("FANOPS_LIVE", "1")
+    monkeypatch.setenv("FANOPS_POSTER", "zernio")
     assert golive.go_dryrun(cfg).ok is True
     body = (tmp_path / ".env").read_text()
     assert "FANOPS_LIVE=0" in body

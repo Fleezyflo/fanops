@@ -1,4 +1,5 @@
 """Adding a pipeline state? Classify it TERMINAL or add an EXITS entry here — this is the liveness contract."""
+
 from __future__ import annotations
 
 import importlib
@@ -14,24 +15,30 @@ from fanops.models import ClipState, MomentState, PostState, RenderState, Source
 ExitRef = tuple[str, str, str]  # (module, symbol, note)
 
 TERMINAL: dict[type[Enum], frozenset[Enum]] = {
-    SourceState: frozenset((
-        SourceState.retired,
-        SourceState.discovered,
-        SourceState.moments_decided,
-    )),
+    SourceState: frozenset(
+        (
+            SourceState.retired,
+            SourceState.discovered,
+            SourceState.moments_decided,
+        )
+    ),
     MomentState: frozenset((MomentState.retired, MomentState.error)),
-    ClipState: frozenset((
-        ClipState.published,
-        ClipState.analyzed,
-        ClipState.retired,
-        ClipState.error,
-    )),
-    PostState: frozenset((
-        PostState.published,
-        PostState.analyzed,
-        PostState.rejected,
-        PostState.retired,
-    )),
+    ClipState: frozenset(
+        (
+            ClipState.published,
+            ClipState.analyzed,
+            ClipState.retired,
+            ClipState.error,
+        )
+    ),
+    PostState: frozenset(
+        (
+            PostState.published,
+            PostState.analyzed,
+            PostState.rejected,
+            PostState.retired,
+        )
+    ),
     # Reserved artifact pointer (CULM-9): no advancer exists, so every member is terminal until one is wired.
     RenderState: frozenset(RenderState),
 }
@@ -207,6 +214,7 @@ def test_global_unwedgers_wired() -> None:
     for mod, sym, _note in GLOBAL_UNWEDGERS:
         _resolve(mod, sym)
     from fanops.pipeline import advance
+
     assert "heal_corrupt_gates" in inspect.getsource(advance)
 
 

@@ -1,4 +1,5 @@
 """Publish error classification — transient vs fatal auth."""
+
 from __future__ import annotations
 import re
 import requests
@@ -12,9 +13,18 @@ def _is_never_sent_transport(exc: Exception) -> bool:
         return True
     if isinstance(exc, requests.exceptions.ConnectionError):
         msg = str(exc).lower()
-        return any(s in msg for s in (
-            "connection refused", "failed to establish", "nameresolution",
-            "name resolution", "errno 61", "errno 111", "newconnectionerror"))
+        return any(
+            s in msg
+            for s in (
+                "connection refused",
+                "failed to establish",
+                "nameresolution",
+                "name resolution",
+                "errno 61",
+                "errno 111",
+                "newconnectionerror",
+            )
+        )
     return False
 
 
@@ -24,12 +34,19 @@ def _is_transient_publish_error(exc: Exception) -> bool:
     if isinstance(exc, AuthError):
         return False
     if isinstance(exc, requests.exceptions.RequestException):
-        return isinstance(exc, (requests.exceptions.ConnectionError, requests.exceptions.ConnectTimeout,
-                                requests.exceptions.Timeout, requests.exceptions.ReadTimeout))
+        return isinstance(
+            exc,
+            (
+                requests.exceptions.ConnectionError,
+                requests.exceptions.ConnectTimeout,
+                requests.exceptions.Timeout,
+                requests.exceptions.ReadTimeout,
+            ),
+        )
     if isinstance(exc, RuntimeError):
         msg = str(exc)
         lower = msg.lower()
-        m = re.search(r'\((\d{3})\)', msg)
+        m = re.search(r"\((\d{3})\)", msg)
         if m:
             code = int(m.group(1))
             if code == 401:
@@ -40,9 +57,19 @@ def _is_transient_publish_error(exc: Exception) -> bool:
                 return True
         if "upstream request 401" in lower and "timed out" in lower:
             return False
-        if any(x in lower for x in ("nameresolution", "name resolution", "failed to resolve",
-                                    "read timed out", "max retries exceeded", "connection refused",
-                                    "connection reset", "connection aborted")):
+        if any(
+            x in lower
+            for x in (
+                "nameresolution",
+                "name resolution",
+                "failed to resolve",
+                "read timed out",
+                "max retries exceeded",
+                "connection refused",
+                "connection reset",
+                "connection aborted",
+            )
+        ):
             return True
         if "timed out" in lower or "timeout" in lower:
             return True

@@ -22,17 +22,25 @@ def resolve_or_mint_drop_batch(led) -> Batch:
     today's byte-identical fan-to-all default for an unbatched ingest — the operator's named batches
     (Studio "Add video") still override via an explicit batch_id passed to ingest_drops."""
     now = _resolver_now_utc()
-    day = now.date()                                  # YYYY-MM-DD anchor — one batch per UTC day
+    day = now.date()  # YYYY-MM-DD anchor — one batch per UTC day
     anchor_iso = iso_z(datetime(day.year, day.month, day.day, tzinfo=timezone.utc))
     name = f"drop-{day.isoformat()}"
-    bid = batch_id(name, anchor_iso)                  # same day -> same id -> add_batch is idempotent (setdefault)
+    bid = batch_id(name, anchor_iso)  # same day -> same id -> add_batch is idempotent (setdefault)
     existing = led.get_batch(bid)
-    if existing is not None: return existing
+    if existing is not None:
+        return existing
     return create_batch(led, name=name, target_accounts=[], now_iso=anchor_iso)
 
 
-def create_batch(led, *, name: str, target_accounts, now_iso: str, active_handles: set[str] | None = None,
-                 burn_subs: bool | None = None) -> Batch:
+def create_batch(
+    led,
+    *,
+    name: str,
+    target_accounts,
+    now_iso: str,
+    active_handles: set[str] | None = None,
+    burn_subs: bool | None = None,
+) -> Batch:
     """Validate + normalize at the boundary, mint a content-addressed id, idempotent-add to `led`.
     `name` is required non-blank (stripped → canonical, so the id is stable; ValueError otherwise).
     `target_accounts` is normalized to a stripped, blank-dropped, deduped HANDLE list preserving
@@ -42,18 +50,29 @@ def create_batch(led, *, name: str, target_accounts, now_iso: str, active_handle
     the operator may re-activate the handle later), NOT a raised error. None (default) => no validation =>
     byte-identical to today. The [] ALL-sentinel is NEVER flagged (guard `and tgt`)."""
     name = (name or "").strip()
-    if not name: raise ValueError("batch name must be non-blank")
+    if not name:
+        raise ValueError("batch name must be non-blank")
     seen, tgt = set(), []
     for h in target_accounts or []:
         try:
             h = validate_account_handle(h)
         except ValueError:
             h = (h or "").strip()
-        if h and h not in seen: seen.add(h); tgt.append(h)
+        if h and h not in seen:
+            seen.add(h)
+            tgt.append(h)
     err = None
     if active_handles is not None and tgt and not (set(tgt) & active_handles):
-        err = "targets no active account: " + ", ".join(sorted(tgt))   # advisory, mirrors ingest.py origin/batch_conflict
-    b = Batch(id=batch_id(name, now_iso), name=name, target_accounts=tgt, created_at=now_iso, error_reason=err,
-              burn_subs=burn_subs)
+        err = "targets no active account: " + ", ".join(
+            sorted(tgt)
+        )  # advisory, mirrors ingest.py origin/batch_conflict
+    b = Batch(
+        id=batch_id(name, now_iso),
+        name=name,
+        target_accounts=tgt,
+        created_at=now_iso,
+        error_reason=err,
+        burn_subs=burn_subs,
+    )
     led.add_batch(b)
     return b

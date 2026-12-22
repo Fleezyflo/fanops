@@ -39,12 +39,15 @@ def test_post_comment_has_no_meta_vocab():
 
 
 def test_migrate_v12_renames_product_type_key():
-    raw = {"posts": {
-        "p1": {"id": "p1", "product_type": "post", "caption": "x"},
-        "p2": {"id": "p2", "post_type": "story", "product_type": "REELS"},
-        "p3": {"id": "p3", "caption": "no key"},
-        "torn": "not-a-dict",
-    }, "imported_media": {"M1": {"media_id": "M1", "product_type": "REELS"}}}
+    raw = {
+        "posts": {
+            "p1": {"id": "p1", "product_type": "post", "caption": "x"},
+            "p2": {"id": "p2", "post_type": "story", "product_type": "REELS"},
+            "p3": {"id": "p3", "caption": "no key"},
+            "torn": "not-a-dict",
+        },
+        "imported_media": {"M1": {"media_id": "M1", "product_type": "REELS"}},
+    }
     out = _migrate_v12_rename_post_type(raw)
     assert out["posts"]["p1"]["post_type"] == "post" and "product_type" not in out["posts"]["p1"]
     assert out["posts"]["p2"]["post_type"] == "story" and "product_type" not in out["posts"]["p2"]
@@ -56,13 +59,30 @@ def test_migrate_v12_renames_product_type_key():
 
 def test_v11_ledger_preserves_declaration_on_load(tmp_path):
     cfg = Config(root=tmp_path)
-    raw = {"schema_version": 11,
-           "sources": {}, "moments": {}, "clips": {},
-           "posts": {"p1": {"id": "p1", "parent_id": "c1", "account": "a", "account_id": "1",
-                            "platform": "instagram", "caption": "x", "state": "queued",
-                            "product_type": "post"}},
-           "tag_log": {}, "variant_streaks": {}, "stitch_plans": {}, "batches": {}, "renders": {},
-           "imported_media": {"M1": {"media_id": "M1", "product_type": "REELS"}}}
+    raw = {
+        "schema_version": 11,
+        "sources": {},
+        "moments": {},
+        "clips": {},
+        "posts": {
+            "p1": {
+                "id": "p1",
+                "parent_id": "c1",
+                "account": "a",
+                "account_id": "1",
+                "platform": "instagram",
+                "caption": "x",
+                "state": "queued",
+                "product_type": "post",
+            }
+        },
+        "tag_log": {},
+        "variant_streaks": {},
+        "stitch_plans": {},
+        "batches": {},
+        "renders": {},
+        "imported_media": {"M1": {"media_id": "M1", "product_type": "REELS"}},
+    }
     _write_legacy_json(cfg, raw)
     led = Ledger.load(cfg)
     assert led.posts["p1"].post_type == "post"

@@ -24,6 +24,7 @@ distinct payload whose sha256 equals the stored one IS the reconstruction. Zero 
 UNRECONSTRUCTABLE (we could not reproduce it; the cause is UNKNOWN and we do not name one). Two or more
 -> RECONSTRUCTION_AMBIGUOUS, and we abort that clip rather than pick.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -47,8 +48,14 @@ from fanops.render_fingerprint import (
     fingerprint_payload_bytes,
 )
 from fanops.config import Config
-from fanops.framing_outcomes import (LEGITIMATE_CENTER_OUTCOMES, RESOLVED_OUTCOMES, UNRESOLVED_OUTCOMES,
-                                     FramingOutcome as _FO, FramingStrategy as _FS, UnknownFramingOutcome)
+from fanops.framing_outcomes import (
+    LEGITIMATE_CENTER_OUTCOMES,
+    RESOLVED_OUTCOMES,
+    UNRESOLVED_OUTCOMES,
+    FramingOutcome as _FO,
+    FramingStrategy as _FS,
+    UnknownFramingOutcome,
+)
 from fanops.ids import child_id
 from fanops.ledger import Ledger
 from fanops.log import get_logger
@@ -72,19 +79,20 @@ class ReframeClass(str, Enum):
     REMOTE_ASSET_PRESENT = "remote_asset_present"
     MISSING_INPUT = "missing_input"
     # The classification proper.
-    ELIGIBLE = "eligible"                          # STRUCTURALLY reframable (proven-centred, framing-key-only delta) — NOT a visual verdict
+    ELIGIBLE = "eligible"  # STRUCTURALLY reframable (proven-centred, framing-key-only delta) — NOT a visual verdict
     ALREADY_REFRAMED = "already_reframed"
-    LEGITIMATE_CENTER = "legitimate_center"        # centred because the room really was empty
-    FRAMING_UNRESOLVED = "framing_unresolved"      # we do not know why it is centred -> never reframe blind
-    UNRECONSTRUCTABLE = "unreconstructable"        # could not reproduce fp_stored. Cause UNKNOWN — not "drift".
+    LEGITIMATE_CENTER = "legitimate_center"  # centred because the room really was empty
+    FRAMING_UNRESOLVED = "framing_unresolved"  # we do not know why it is centred -> never reframe blind
+    UNRECONSTRUCTABLE = "unreconstructable"  # could not reproduce fp_stored. Cause UNKNOWN — not "drift".
     RECONSTRUCTION_AMBIGUOUS = "reconstruction_ambiguous"
-    DRIFT = "drift"                                # a reframe would also change a NON-framing input
-    ERROR = "error"                                # this clip blew up; the scan continues
+    DRIFT = "drift"  # a reframe would also change a NON-framing input
+    ERROR = "error"  # this clip blew up; the scan continues
 
 
 @dataclass(frozen=True)
 class ReframePaths:
     """The single frozen path context. NO helper ever receives a bare production Config."""
+
     production_root: Path
     scratch_root: Path
 
@@ -131,7 +139,7 @@ class ReframePaths:
         try:
             d = json.loads((self.production_clips / f"vstart_{key}.json").read_text())
             if d.get("v") != visual_start._VSTART_V:
-                return None                                    # stale schema: the decision could have changed
+                return None  # stale schema: the decision could have changed
             return float(d["start"]), str(d["kind"])
         except (OSError, json.JSONDecodeError, KeyError, ValueError, TypeError):
             return None
@@ -171,17 +179,18 @@ def snapshot_ledger(paths: ReframePaths) -> Path:
 
 # ---- Reconstruction ---------------------------------------------------------------------------------
 
+
 @dataclass(frozen=True)
 class Candidate:
     payload: dict
-    labels: tuple            # a SET of provenance labels: several can collapse onto ONE payload
+    labels: tuple  # a SET of provenance labels: several can collapse onto ONE payload
 
 
 @dataclass(frozen=True)
 class Reconstruction:
     proved: bool
     payload: dict | None
-    labels: tuple            # the WHOLE label set of the winning payload — never one fabricated label
+    labels: tuple  # the WHOLE label set of the winning payload — never one fabricated label
     tried: int
     matches: int
 
@@ -210,7 +219,7 @@ def _top_bias_candidates(m, cfg: Config) -> list:
         return [(True, "top_bias:moment=top")]
     if m.framing == "center":
         return [(False, "top_bias:moment=center")]
-    return [(True, "top_bias:cfg=on"), (False, "top_bias:cfg=off")]      # historical cfg.aware_reframe unknown
+    return [(True, "top_bias:cfg=on"), (False, "top_bias:cfg=off")]  # historical cfg.aware_reframe unknown
 
 
 def reconstruct(paths: ReframePaths, cfg: Config, led: Ledger, c, fp_stored: str) -> Reconstruction:
@@ -237,17 +246,26 @@ def reconstruct(paths: ReframePaths, cfg: Config, led: Ledger, c, fp_stored: str
         for ass, alab in ass_cands:
             for tb, tlab in _top_bias_candidates(m, cfg):
                 payload = _render_fingerprint_payload(
-                    src.source_path, win[0], win[1], c.aspect.value, src.width or 0, src.height or 0,
-                    ass, top_bias=tb, focus=None, track=None, content_type=None)
-                key = fingerprint_payload_bytes(payload)      # dedup on the EXACT bytes we hash
+                    src.source_path,
+                    win[0],
+                    win[1],
+                    c.aspect.value,
+                    src.width or 0,
+                    src.height or 0,
+                    ass,
+                    top_bias=tb,
+                    focus=None,
+                    track=None,
+                    content_type=None,
+                )
+                key = fingerprint_payload_bytes(payload)  # dedup on the EXACT bytes we hash
                 if key in by_bytes:
                     prev = by_bytes[key]
                     by_bytes[key] = Candidate(prev.payload, prev.labels + (f"{wlab}|{alab}|{tlab}",))
                 else:
                     by_bytes[key] = Candidate(payload, (f"{wlab}|{alab}|{tlab}",))
 
-    hits = [cand for blob, cand in by_bytes.items()
-            if hashlib.sha256(blob).hexdigest() == fp_stored]
+    hits = [cand for blob, cand in by_bytes.items() if hashlib.sha256(blob).hexdigest() == fp_stored]
     if len(hits) == 1:
         return Reconstruction(True, hits[0].payload, hits[0].labels, len(by_bytes), 1)
     return Reconstruction(False, None, (), len(by_bytes), len(hits))
@@ -285,13 +303,23 @@ def current_payload(paths: ReframePaths, cfg: Config, led: Ledger, c):
     cs, ce = clipmod.fit_window(m.start, m.end, dur, lo=0.0, hi=hi)
     # no snap, no pick_visual_start, no _slide_start
 
-    ass_text, _hbf = clipmod._build_ass_text(led, cfg, c.parent_id, c.id, c.aspect,
-                                             clip_start=cs, clip_end=ce)   # PURE — no write
-    res = framing._resolve(cfg, src, cs, ce, capture_failures=True)        # the dry-run seam
+    ass_text, _hbf = clipmod._build_ass_text(
+        led, cfg, c.parent_id, c.id, c.aspect, clip_start=cs, clip_end=ce
+    )  # PURE — no write
+    res = framing._resolve(cfg, src, cs, ce, capture_failures=True)  # the dry-run seam
     payload = _render_fingerprint_payload(
-        src.source_path, cs, ce, c.aspect.value, src.width or 0, src.height or 0, ass_text or "",
-        top_bias=clipmod._moment_top_bias(m, cfg), focus=res.focus, track=res.track,
-        content_type=res.content_type)
+        src.source_path,
+        cs,
+        ce,
+        c.aspect.value,
+        src.width or 0,
+        src.height or 0,
+        ass_text or "",
+        top_bias=clipmod._moment_top_bias(m, cfg),
+        focus=res.focus,
+        track=res.track,
+        content_type=res.content_type,
+    )
     return payload, res
 
 
@@ -317,8 +345,11 @@ def classify_clip(paths: ReframePaths, cfg: Config, led: Ledger, c) -> dict:
     if m.segments:
         return {**row, "classification": ReframeClass.SUPERCUT_EXCLUDED.value, "reason": "moment has segments"}
     if not _is_bare_clip(c):
-        return {**row, "classification": ReframeClass.STITCH_EXCLUDED.value,
-                "reason": "clip id is not its content address (M4 stitch): the cut window is unrecoverable"}
+        return {
+            **row,
+            "classification": ReframeClass.STITCH_EXCLUDED.value,
+            "reason": "clip id is not its content address (M4 stitch): the cut window is unrecoverable",
+        }
     if _clip_has_remote_media(c):
         return {**row, "classification": ReframeClass.REMOTE_ASSET_PRESENT.value, "reason": "clip.media_url set"}
     if src is None or not src.source_path:
@@ -333,25 +364,41 @@ def classify_clip(paths: ReframePaths, cfg: Config, led: Ledger, c) -> dict:
     payload_new, res = current_payload(paths, cfg, led, c)
     fp_new = fingerprint_of_payload(payload_new)
 
-    row.update({"fp_stored": fp_stored, "fp_new": fp_new,
-                "reconstruction_proved": rec.proved, "candidate_payloads_tried": rec.tried,
-                "winning_provenance_labels": list(rec.labels), "framing": res.to_json()})
+    row.update(
+        {
+            "fp_stored": fp_stored,
+            "fp_new": fp_new,
+            "reconstruction_proved": rec.proved,
+            "candidate_payloads_tried": rec.tried,
+            "winning_provenance_labels": list(rec.labels),
+            "framing": res.to_json(),
+        }
+    )
 
     outcome = res.final_outcome
     if outcome not in RESOLVED_OUTCOMES | LEGITIMATE_CENTER_OUTCOMES | UNRESOLVED_OUTCOMES:
-        raise UnknownFramingOutcome(str(outcome))              # reject, never silently map
+        raise UnknownFramingOutcome(str(outcome))  # reject, never silently map
 
     if outcome in UNRESOLVED_OUTCOMES:
         # We do not know WHY this clip is centred. Reframing it blind is exactly the mistake this tool
         # exists to prevent. Report the root cause and move on.
-        return {**row, "classification": ReframeClass.FRAMING_UNRESOLVED.value,
-                "reason": f"framing unresolved: {res.root_cause.value if res.root_cause else 'unknown'}"}
+        return {
+            **row,
+            "classification": ReframeClass.FRAMING_UNRESOLVED.value,
+            "reason": f"framing unresolved: {res.root_cause.value if res.root_cause else 'unknown'}",
+        }
     if rec.matches >= 2:
-        return {**row, "classification": ReframeClass.RECONSTRUCTION_AMBIGUOUS.value,
-                "reason": f"{rec.matches} distinct payloads hash to fp_stored — refusing to pick one"}
+        return {
+            **row,
+            "classification": ReframeClass.RECONSTRUCTION_AMBIGUOUS.value,
+            "reason": f"{rec.matches} distinct payloads hash to fp_stored — refusing to pick one",
+        }
     if not rec.proved:
-        return {**row, "classification": ReframeClass.UNRECONSTRUCTABLE.value,
-                "reason": f"no candidate of {rec.tried} reproduces fp_stored; cause unknown"}
+        return {
+            **row,
+            "classification": ReframeClass.UNRECONSTRUCTABLE.value,
+            "reason": f"no candidate of {rec.tried} reproduces fp_stored; cause unknown",
+        }
 
     payload_old = rec.payload
     fp_old = fingerprint_of_payload(payload_old)
@@ -363,24 +410,37 @@ def classify_clip(paths: ReframePaths, cfg: Config, led: Ledger, c) -> dict:
         # Nothing would change. That is only a LEGITIMATE centre if the resolver AFFIRMATIVELY says the
         # room was empty — a centered strategy ALONE is not evidence of anything.
         if res.final_strategy is _FS.CENTERED and outcome is _FO.CENTERED_NO_SUBJECT:
-            return {**row, "classification": ReframeClass.LEGITIMATE_CENTER.value,
-                    "reason": "centred, and the detector ran to completion and found no subject"}
-        return {**row, "classification": ReframeClass.FRAMING_UNRESOLVED.value,
-                "reason": "unchanged fingerprint, but the centre is not affirmatively evidenced"}
+            return {
+                **row,
+                "classification": ReframeClass.LEGITIMATE_CENTER.value,
+                "reason": "centred, and the detector ran to completion and found no subject",
+            }
+        return {
+            **row,
+            "classification": ReframeClass.FRAMING_UNRESOLVED.value,
+            "reason": "unchanged fingerprint, but the centre is not affirmatively evidenced",
+        }
     if fp_stored == fp_new:
         return {**row, "classification": ReframeClass.ALREADY_REFRAMED.value, "reason": "stored == new"}
 
     dk = _delta_keys(payload_old, payload_new)
-    row["payload_delta"] = dk                                  # old -> new. NEVER vs stored: stored has no payload.
+    row["payload_delta"] = dk  # old -> new. NEVER vs stored: stored has no payload.
     row["delta_keys_ok"] = set(dk) <= APPROVED_FRAMING_KEYS
     if not row["delta_keys_ok"]:
-        return {**row, "classification": ReframeClass.DRIFT.value,
-                "reason": f"a re-render would also change {sorted(set(dk) - APPROVED_FRAMING_KEYS)}"}
-    return {**row, "classification": ReframeClass.ELIGIBLE.value,
-            "reason": f"proven-centred; a reframe changes only {dk}"}
+        return {
+            **row,
+            "classification": ReframeClass.DRIFT.value,
+            "reason": f"a re-render would also change {sorted(set(dk) - APPROVED_FRAMING_KEYS)}",
+        }
+    return {
+        **row,
+        "classification": ReframeClass.ELIGIBLE.value,
+        "reason": f"proven-centred; a reframe changes only {dk}",
+    }
 
 
 # ---- Protected-root verification --------------------------------------------------------------------
+
 
 def scan_tree(root: Path, *, exclude_prefixes=()) -> dict:
     """Existence, type, size, mode, mtime_ns, inode, content hash, symlink target (NEVER followed out of
@@ -422,7 +482,7 @@ def _snapshot_diff_ok(d: dict, prod_cfg: Config) -> bool:
     for k in d["added"] + d["removed"] + d["changed"]:
         if k in (ledger + "-wal", ledger + "-shm"):
             continue
-        if k == control:                      # its mtime moves when SQLite creates a child in it
+        if k == control:  # its mtime moves when SQLite creates a child in it
             continue
         return False
     return True
@@ -430,12 +490,13 @@ def _snapshot_diff_ok(d: dict, prod_cfg: Config) -> bool:
 
 # ---- The driver -------------------------------------------------------------------------------------
 
+
 def run_dry_run(paths: ReframePaths, *, limit: int | None = None, argv=None, now_ts: float | None = None) -> dict:
     """Classify the corpus. Returns the manifest. WRITES NOTHING OUTSIDE `paths.scratch_root`.
 
     The analysis-phase diff MUST come back empty. If it does not, the run has failed at the one thing it
     promised, and the manifest says so rather than burying it in a summary."""
-    cfg = paths.scratch_cfg                                    # get_logger MKDIRS cfg.reports -> must be scratch
+    cfg = paths.scratch_cfg  # get_logger MKDIRS cfg.reports -> must be scratch
     t0 = time.monotonic()
 
     # TWO diffs, and the distinction is honest rather than convenient.
@@ -468,14 +529,20 @@ def run_dry_run(paths: ReframePaths, *, limit: int | None = None, argv=None, now
         try:
             rows.append(classify_clip(paths, cfg, led, c))
         except ProductionWriteError:
-            raise                                             # NEVER swallowed: the one unforgivable failure
+            raise  # NEVER swallowed: the one unforgivable failure
         except UnknownFramingOutcome:
-            raise                                             # a new outcome must be classified, not defaulted
-        except Exception as exc:                              # one bad clip must not abort the corpus scan
-            get_logger(cfg)("reframe", c.id, "classify_failed",
-                            reason=f"{type(exc).__name__}: {str(exc)[:180]}")
-            rows.append({"clip_id": c.id, "moment_id": c.parent_id, "aspect": c.aspect.value,
-                         "classification": ReframeClass.ERROR.value, "reason": type(exc).__name__})
+            raise  # a new outcome must be classified, not defaulted
+        except Exception as exc:  # one bad clip must not abort the corpus scan
+            get_logger(cfg)("reframe", c.id, "classify_failed", reason=f"{type(exc).__name__}: {str(exc)[:180]}")
+            rows.append(
+                {
+                    "clip_id": c.id,
+                    "moment_id": c.parent_id,
+                    "aspect": c.aspect.value,
+                    "classification": ReframeClass.ERROR.value,
+                    "reason": type(exc).__name__,
+                }
+            )
     t_classify = time.monotonic() - t1
 
     after = scan_tree(paths.production_root)
@@ -492,7 +559,7 @@ def run_dry_run(paths: ReframePaths, *, limit: int | None = None, argv=None, now
         if f.get("degraded_strategies"):
             degraded += 1
         if r["classification"] == ReframeClass.FRAMING_UNRESOLVED.value:
-            k = (f.get("root_cause") or "unknown")
+            k = f.get("root_cause") or "unknown"
             unresolved_by_cause[k] = unresolved_by_cause.get(k, 0) + 1
 
     return {
@@ -534,26 +601,30 @@ def _go_no_go(totals: dict, clean: bool) -> dict:
             blockers.append(f"{totals[k.value]} × {k.value}")
     # An empty `blockers` means "reframing this corpus cannot corrupt non-framing state" — a STRUCTURAL
     # clearance, NOT "the reframes look good". Visual review is a separate gate this scan never performs.
-    return {"eligible": totals.get(ReframeClass.ELIGIBLE.value, 0), "blockers": blockers,
-            "visual_review": "REQUIRED — eligibility is structural, not a visual-quality verdict"}
+    return {
+        "eligible": totals.get(ReframeClass.ELIGIBLE.value, 0),
+        "blockers": blockers,
+        "visual_review": "REQUIRED — eligibility is structural, not a visual-quality verdict",
+    }
 
 
 def attribution(cfg: Config) -> dict:
     """Everything that could change a fingerprint or a detection, stamped. A VERSION is never a substitute
     for a SHA — __init__.py says 0.3.0 while pyproject says 0.4.0, so the stamp has already drifted once."""
     import subprocess
+
     repo = Path(__file__).resolve().parents[2]
 
     def _git(*a):
         try:
-            return subprocess.run(["git", *a], cwd=repo, capture_output=True, text=True,
-                                  check=True).stdout.strip()
+            return subprocess.run(["git", *a], cwd=repo, capture_output=True, text=True, check=True).stdout.strip()
         except (OSError, subprocess.CalledProcessError):
             return None
 
-    cv2_v = getattr(framing._cv2(), "__version__", None)       # reuse the lazy import that already fails open
+    cv2_v = getattr(framing._cv2(), "__version__", None)  # reuse the lazy import that already fails open
     try:
         import numpy
+
         numpy_v = numpy.__version__
     except ImportError:
         numpy_v = None
@@ -564,13 +635,21 @@ def attribution(cfg: Config) -> dict:
         "git_branch": _git("rev-parse", "--abbrev-ref", "HEAD"),
         "git_dirty": bool(_git("status", "--porcelain")),
         # COMPUTED, never hardcoded: a pinned commit rots the moment the payload changes again.
-        "fingerprint_last_changed_commit": (_git("log", "-1", "--format=%h", "-L",
-                                                 "619,645:src/fanops/clip.py") or "").splitlines()[:1],
-        "cv2_version": cv2_v, "numpy_version": numpy_v,
-        "yunet_model_path": model.name, "yunet_model_sha256": model_sha,
-        "reframe_geom_v": _REFRAME_GEOM_V, "vstart_cache_v": visual_start._VSTART_V,
-        "detect_cache_v": framing._DETECT_V, "sidecar_v": framing._SIDECAR_V,
+        "fingerprint_last_changed_commit": (
+            _git("log", "-1", "--format=%h", "-L", "619,645:src/fanops/clip.py") or ""
+        ).splitlines()[:1],
+        "cv2_version": cv2_v,
+        "numpy_version": numpy_v,
+        "yunet_model_path": model.name,
+        "yunet_model_sha256": model_sha,
+        "reframe_geom_v": _REFRAME_GEOM_V,
+        "vstart_cache_v": visual_start._VSTART_V,
+        "detect_cache_v": framing._DETECT_V,
+        "sidecar_v": framing._SIDECAR_V,
         # These enter the payload: a flipped flag drifts EVERY clip.
-        "smart_framing": cfg.smart_framing, "aware_reframe": cfg.aware_reframe,
-        "visual_start": cfg.visual_start, "burn_subs": cfg.burn_subs, "clip_profile": cfg.clip_profile,
+        "smart_framing": cfg.smart_framing,
+        "aware_reframe": cfg.aware_reframe,
+        "visual_start": cfg.visual_start,
+        "burn_subs": cfg.burn_subs,
+        "clip_profile": cfg.clip_profile,
     }

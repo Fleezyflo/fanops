@@ -4,6 +4,7 @@ present, plus an explicit confirm. `go_dryrun` writes FANOPS_LIVE=0 (safe, no co
 provider is per-channel (M3a); the global switch is now provider-agnostic. `Accounts.live_ready_channels`
 is the shared readiness primitive (also feeds the status banner's mode label). A NEW deployment requires
 an explicit per-channel provider; the running FANOPS_POSTER deployment keeps working via the bridge."""
+
 import json
 import os
 import pytest
@@ -40,22 +41,43 @@ def _seed(cfg, accounts):
 
 # ------------------------------------------------------------------ live_ready_channels ----
 def test_ready_channels_explicit_provider_with_creds(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path); monkeypatch.setenv("ZERNIO_API_KEY", "sk")
-    _seed(cfg, [{"handle": "@tk", "account_id": "a", "platforms": ["tiktok"], "status": "active",
-                 "backends": {"tiktok": "zernio"}}])
+    cfg = _clean(monkeypatch, tmp_path)
+    monkeypatch.setenv("ZERNIO_API_KEY", "sk")
+    _seed(
+        cfg,
+        [
+            {
+                "handle": "@tk",
+                "account_id": "a",
+                "platforms": ["tiktok"],
+                "status": "active",
+                "backends": {"tiktok": "zernio"},
+            }
+        ],
+    )
     ready = Accounts.load(cfg).live_ready_channels()
     assert ready == [("tk", "tiktok", "zernio")]
 
 
 def test_ready_channels_excludes_provider_without_creds(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path)                       # NO ZERNIO_API_KEY
-    _seed(cfg, [{"handle": "@tk", "account_id": "a", "platforms": ["tiktok"], "status": "active",
-                 "backends": {"tiktok": "zernio"}}])
-    assert Accounts.load(cfg).live_ready_channels() == []     # provider declared but key absent -> not ready
+    cfg = _clean(monkeypatch, tmp_path)  # NO ZERNIO_API_KEY
+    _seed(
+        cfg,
+        [
+            {
+                "handle": "@tk",
+                "account_id": "a",
+                "platforms": ["tiktok"],
+                "status": "active",
+                "backends": {"tiktok": "zernio"},
+            }
+        ],
+    )
+    assert Accounts.load(cfg).live_ready_channels() == []  # provider declared but key absent -> not ready
 
 
 def test_ready_channels_excludes_channel_with_no_provider(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path)                       # no explicit provider, no legacy global -> None
+    cfg = _clean(monkeypatch, tmp_path)  # no explicit provider, no legacy global -> None
     _seed(cfg, [{"handle": "@ig", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
     assert Accounts.load(cfg).live_ready_channels() == []
 
@@ -63,63 +85,101 @@ def test_ready_channels_excludes_channel_with_no_provider(tmp_path, monkeypatch)
 def test_ready_channels_bridges_legacy_global(tmp_path, monkeypatch):
     # the running deployment: a channel with no explicit provider is ready via the FANOPS_POSTER bridge.
     cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setenv("FANOPS_POSTER", "zernio"); monkeypatch.setenv("ZERNIO_API_KEY", "zk")
+    monkeypatch.setenv("FANOPS_POSTER", "zernio")
+    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
     _seed(cfg, [{"handle": "@ig", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
     assert Accounts.load(cfg).live_ready_channels() == [("ig", "instagram", "zernio")]
 
 
 def test_ready_channels_excludes_inactive_accounts(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path); monkeypatch.setenv("ZERNIO_API_KEY", "sk")
-    _seed(cfg, [{"handle": "@tk", "account_id": "a", "platforms": ["tiktok"], "status": "planned",
-                 "backends": {"tiktok": "zernio"}}])
-    assert Accounts.load(cfg).live_ready_channels() == []     # planned/warming/retired never count
+    cfg = _clean(monkeypatch, tmp_path)
+    monkeypatch.setenv("ZERNIO_API_KEY", "sk")
+    _seed(
+        cfg,
+        [
+            {
+                "handle": "@tk",
+                "account_id": "a",
+                "platforms": ["tiktok"],
+                "status": "planned",
+                "backends": {"tiktok": "zernio"},
+            }
+        ],
+    )
+    assert Accounts.load(cfg).live_ready_channels() == []  # planned/warming/retired never count
 
 
 # ------------------------------------------------------------------ go_live / go_dryrun ----
 def test_go_live_writes_fanops_live_not_poster(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path); monkeypatch.setenv("ZERNIO_API_KEY", "sk")
+    cfg = _clean(monkeypatch, tmp_path)
+    monkeypatch.setenv("ZERNIO_API_KEY", "sk")
     # R2: validate() requires integrations[p] AND backends[p] paired (no drift) — pair them.
-    _seed(cfg, [{"handle": "@tk", "account_id": "a", "platforms": ["tiktok"], "status": "active",
-                 "integrations": {"tiktok": "tk_1"}, "backends": {"tiktok": "zernio"}}])
+    _seed(
+        cfg,
+        [
+            {
+                "handle": "@tk",
+                "account_id": "a",
+                "platforms": ["tiktok"],
+                "status": "active",
+                "integrations": {"tiktok": "tk_1"},
+                "backends": {"tiktok": "zernio"},
+            }
+        ],
+    )
     res = golive.go_live(cfg, confirmed=True)
     assert res.ok is True and res.detail["live"] is True
-    assert os.environ["FANOPS_LIVE"] == "1"                                 # in-process
-    assert "FANOPS_LIVE=1" in (tmp_path / ".env").read_text()               # durable
-    assert "FANOPS_POSTER" not in (tmp_path / ".env").read_text()           # no longer the global backend setter
+    assert os.environ["FANOPS_LIVE"] == "1"  # in-process
+    assert "FANOPS_LIVE=1" in (tmp_path / ".env").read_text()  # durable
+    assert "FANOPS_POSTER" not in (tmp_path / ".env").read_text()  # no longer the global backend setter
     assert cfg.is_live is True
 
 
 def test_go_live_blocked_when_no_channel_has_a_provider(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path)                       # active channel but no provider, no creds
+    cfg = _clean(monkeypatch, tmp_path)  # active channel but no provider, no creds
     _seed(cfg, [{"handle": "@ig", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
     res = golive.go_live(cfg, confirmed=True)
     assert res.ok is False and "provider" in res.error.lower()
-    assert cfg.is_live is False                               # NOT flipped
+    assert cfg.is_live is False  # NOT flipped
     assert not (tmp_path / ".env").exists() or "FANOPS_LIVE=1" not in (tmp_path / ".env").read_text()
 
 
 def test_go_live_needs_confirm_even_when_ready(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path); monkeypatch.setenv("ZERNIO_API_KEY", "sk")
+    cfg = _clean(monkeypatch, tmp_path)
+    monkeypatch.setenv("ZERNIO_API_KEY", "sk")
     # R2: validate() requires integrations[p] AND backends[p] paired (no drift) — pair them.
-    _seed(cfg, [{"handle": "@tk", "account_id": "a", "platforms": ["tiktok"], "status": "active",
-                 "integrations": {"tiktok": "tk_1"}, "backends": {"tiktok": "zernio"}}])
+    _seed(
+        cfg,
+        [
+            {
+                "handle": "@tk",
+                "account_id": "a",
+                "platforms": ["tiktok"],
+                "status": "active",
+                "integrations": {"tiktok": "tk_1"},
+                "backends": {"tiktok": "zernio"},
+            }
+        ],
+    )
     res = golive.go_live(cfg, confirmed=False)
     assert res.ok is False and "confirm" in res.error.lower()
-    assert cfg.is_live is False                               # ready, but withheld without the human gate
+    assert cfg.is_live is False  # ready, but withheld without the human gate
 
 
 def test_go_live_back_compat_bridge_lets_running_deployment_reflip(tmp_path, monkeypatch):
     # a running legacy deployment (FANOPS_POSTER=zernio still in .env) re-flips via the new switch: the IG
     # channel bridges to zernio, zernio has creds -> ready -> go_live writes FANOPS_LIVE=1.
     cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setenv("FANOPS_POSTER", "zernio"); monkeypatch.setenv("ZERNIO_API_KEY", "zk")
+    monkeypatch.setenv("FANOPS_POSTER", "zernio")
+    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
     _seed(cfg, [{"handle": "@ig", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
     res = golive.go_live(cfg, confirmed=True)
     assert res.ok is True and os.environ["FANOPS_LIVE"] == "1"
 
 
 def test_go_dryrun_writes_fanops_live_zero(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path); monkeypatch.setenv("FANOPS_LIVE", "1")
+    cfg = _clean(monkeypatch, tmp_path)
+    monkeypatch.setenv("FANOPS_LIVE", "1")
     res = golive.go_dryrun(cfg)
     assert res.ok is True and res.detail["live"] is False
     assert os.environ["FANOPS_LIVE"] == "0"
@@ -132,11 +192,22 @@ def test_status_mode_shows_provider_when_live_via_fanops_live(tmp_path, monkeypa
     # the new deployment: live via FANOPS_LIVE + an explicit zernio channel. The banner must NOT say
     # "dryrun" (the global poster_backend is unset) — it shows the provider actually publishing.
     cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setenv("FANOPS_LIVE", "1"); monkeypatch.setenv("ZERNIO_API_KEY", "sk")
-    _seed(cfg, [{"handle": "@tk", "account_id": "a", "platforms": ["tiktok"], "status": "active",
-                 "backends": {"tiktok": "zernio"}}])
+    monkeypatch.setenv("FANOPS_LIVE", "1")
+    monkeypatch.setenv("ZERNIO_API_KEY", "sk")
+    _seed(
+        cfg,
+        [
+            {
+                "handle": "@tk",
+                "account_id": "a",
+                "platforms": ["tiktok"],
+                "status": "active",
+                "backends": {"tiktok": "zernio"},
+            }
+        ],
+    )
     st = views_golive.golive_status(cfg)
-    assert st.is_live is True and st.mode == "zernio"          # never the contradictory "LIVE (dryrun)"
+    assert st.is_live is True and st.mode == "zernio"  # never the contradictory "LIVE (dryrun)"
 
 
 def test_status_mode_dryrun_when_not_live(tmp_path, monkeypatch):

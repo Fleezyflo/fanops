@@ -4,6 +4,7 @@ byte-identical). The structured per-characteristic levers compile into the SUBST
 instruction (casting/hook/caption) the real pipeline prompts read; the same constants drive the
 operator-facing lever catalog, the live compose breakdown, and the persona_facts transparency read.
 Everything here is PURE + duck-typed (serves a Persona OR a hydrated Account)."""
+
 from __future__ import annotations
 from fanops.config import Config
 from fanops import persona_levers as _levers
@@ -18,15 +19,23 @@ from fanops import persona_levers as _levers
 _FOCUS_CLAUSE = _levers.clause_map("cut_policy")
 
 
-
 class Directive:
     """MOL-171: structured directive VIEW over existing levers with a string-preserving façade.
     Every pipeline consumer that treated the directive as a str keeps working via __str__."""
+
     __slots__ = ("select_rule", "scope_lens", "mechanism_lean", "register", "demos", "ban_additions", "_rendered")
 
-    def __init__(self, *, select_rule: str = "", scope_lens: str = "", mechanism_lean: str = "",
-                 register: str = "", demos: list | None = None, ban_additions: list | None = None,
-                 _rendered: str = ""):
+    def __init__(
+        self,
+        *,
+        select_rule: str = "",
+        scope_lens: str = "",
+        mechanism_lean: str = "",
+        register: str = "",
+        demos: list | None = None,
+        ban_additions: list | None = None,
+        _rendered: str = "",
+    ):
         self.select_rule = select_rule
         self.scope_lens = scope_lens
         self.mechanism_lean = mechanism_lean
@@ -35,9 +44,14 @@ class Directive:
         self.ban_additions = list(ban_additions or [])
         self._rendered = _rendered
 
-    def __str__(self) -> str: return self._rendered
-    def __bool__(self) -> bool: return bool(self._rendered)
-    def __repr__(self) -> str: return f"Directive({self._rendered!r})"
+    def __str__(self) -> str:
+        return self._rendered
+
+    def __bool__(self) -> bool:
+        return bool(self._rendered)
+
+    def __repr__(self) -> str:
+        return f"Directive({self._rendered!r})"
 
 
 # P2: DERIVE framing from cut_policy. Length is the picker's window. _FRAMING_MAP is highest-intensity-first.
@@ -78,7 +92,8 @@ def _base_voice(p) -> str:
 
 def _join(voice: str, body: str) -> str:
     """voice + compiled directive body. Either empty -> the other (the firewall: no body -> bare voice)."""
-    if voice and body: return f"{voice} {body}"
+    if voice and body:
+        return f"{voice} {body}"
     return voice or body
 
 
@@ -92,10 +107,10 @@ def casting_directive(p) -> Directive:
     editorial = (getattr(p, "content_focus", None) or "").strip()
     foc_clauses = [_FOCUS_CLAUSE[c] for c in (getattr(p, "cut_policy", None) or []) if c in _FOCUS_CLAUSE]
     select_rule = ("; ".join(foc_clauses) + ".") if foc_clauses else ""
-    
+
     parts = [x for x in (editorial, select_rule) if x]
     full_select = ("Clip for this account: " + " ".join(parts).strip()) if parts else ""
-    
+
     # MOL-521: selection_scope is now free text.
     scope_lens = (getattr(p, "selection_scope", None) or "").strip()
     body_parts = [x for x in (full_select, scope_lens) if x]
@@ -121,9 +136,11 @@ def hook_author_slot(p) -> str:
     """Voice that moment_hook_prompt fences as data. hook_angle stays on hook_directive for Studio.
     Falls back: voice -> tag_lean hint -> handle floor."""
     voice = _base_voice(p)
-    if voice: return voice
+    if voice:
+        return voice
     lean = (getattr(p, "tag_lean", None) or "").strip()
-    if lean: return f"Independent fan account — {lean} lean. Write a short, scroll-stopping on-screen hook in that voice."
+    if lean:
+        return f"Independent fan account — {lean} lean. Write a short, scroll-stopping on-screen hook in that voice."
     handle = (getattr(p, "handle", None) or "").strip()
     return f"Independent fan account ({handle or 'unknown'}). Write a short, distinct on-screen hook."
 
@@ -160,26 +177,34 @@ def _casting_fragments(p) -> list[dict]:
     SAME clause maps casting_directive() uses (the authoritative TEXT still comes from the compiler)."""
     frags: list[dict] = []
     voice = _base_voice(p)
-    if voice: frags.append({"source": "voice", "text": voice})
+    if voice:
+        frags.append({"source": "voice", "text": voice})
     # MOL-523: content_focus is now free text.
     ed = (getattr(p, "content_focus", None) or "").strip()
-    if ed: frags.append({"source": "content_focus", "text": ed})
+    if ed:
+        frags.append({"source": "content_focus", "text": ed})
     # MOL-523: cut_policy tokens still compile to clauses for back-compat.
     foc = [c for c in (getattr(p, "cut_policy", None) or []) if c in _FOCUS_CLAUSE]
-    if foc: frags.append({"source": "cut_policy", "text": "Clip for this account: " + "; ".join(_FOCUS_CLAUSE[c] for c in foc) + "."})
+    if foc:
+        frags.append(
+            {"source": "cut_policy", "text": "Clip for this account: " + "; ".join(_FOCUS_CLAUSE[c] for c in foc) + "."}
+        )
     # MOL-521: selection_scope is now free text.
     sc = (getattr(p, "selection_scope", None) or "").strip()
-    if sc: frags.append({"source": "selection_scope", "text": sc})
+    if sc:
+        frags.append({"source": "selection_scope", "text": sc})
     return frags
 
 
 def _hook_fragments(p) -> list[dict]:
     frags: list[dict] = []
     voice = _base_voice(p)
-    if voice: frags.append({"source": "voice", "text": voice})
+    if voice:
+        frags.append({"source": "voice", "text": voice})
     # MOL-521: hook_angle is now free text.
     a = (getattr(p, "hook_angle", None) or "").strip()
-    if a: frags.append({"source": "hook_angle", "text": "For the on-screen hook, " + a + "."})
+    if a:
+        frags.append({"source": "hook_angle", "text": "For the on-screen hook, " + a + "."})
     return frags
 
 
@@ -208,25 +233,28 @@ def compose_breakdown(cfg: Config, p) -> dict:
     Duck-typed (Persona/Account). (M3e: the freeform directive OVERRIDES were retired — no `override`/`shadowed`
     surface remains; every dimension is the structured-lever compile.) (M3d: a persona never pins the cut — the
     `persona` cut source is reachable only via an Account carrier pin.)"""
-    casting = {"text": str(casting_directive(p)), "override": False,
-               "fragments": _casting_fragments(p), "shadowed": []}
-    hook = {"text": str(hook_directive(p)), "override": False,
-            "fragments": _hook_fragments(p), "shadowed": [],
-            "angle": (getattr(p, "hook_angle", None) or None)}    # S7: the EFFECTIVE structured angle
+    casting = {"text": str(casting_directive(p)), "override": False, "fragments": _casting_fragments(p), "shadowed": []}
+    hook = {
+        "text": str(hook_directive(p)),
+        "override": False,
+        "fragments": _hook_fragments(p),
+        "shadowed": [],
+        "angle": (getattr(p, "hook_angle", None) or None),
+    }  # S7: the EFFECTIVE structured angle
     caption = {"text": caption_directive(p), "override": False, "fragments": _caption_fragments(p)}
     _, res_fr = resolved_cut_spec(p)
-    cut = {"band": "", "framing": res_fr,
-           "source": "derived" if res_fr else "global",
-           "fragments": _cut_fragments(p)}
+    cut = {"band": "", "framing": res_fr, "source": "derived" if res_fr else "global", "fragments": _cut_fragments(p)}
     facts = persona_facts(cfg, p)
-    tags = {"lead": facts["lead_tags"],
-            "terms": facts["terms"],
-            "corpus": list(getattr(p, "hashtag_corpus", None) or [])}
+    tags = {
+        "lead": facts["lead_tags"],
+        "terms": facts["terms"],
+        "corpus": list(getattr(p, "hashtag_corpus", None) or []),
+    }
     noops: list[str] = []
     if not (getattr(p, "selection_scope", None) or "").strip():
         noops.append("selection_scope is empty — no effect on selection")
     bd = {"casting": casting, "hook": hook, "caption": caption, "cut": cut, "tags": tags, "noops": noops}
-    bd["produces"] = produces_summary(bd)                 # S7: the operator-facing OUTPUT lead, from this same detail
+    bd["produces"] = produces_summary(bd)  # S7: the operator-facing OUTPUT lead, from this same detail
     return bd
 
 
@@ -238,6 +266,7 @@ def manifest(cfg: Config, p) -> list[dict]:
     health == 'ok' for a coherent lever (editable ∧ each owned channel single-owner); post-M3 every lever is
     'ok'. Pure read; duck-typed (Persona/Account)."""
     from fanops import persona_levers as levers
+
     bd = compose_breakdown(cfg, p)
     labels = {lv["key"]: lv["label"] for lv in lever_catalog()}
 
@@ -261,16 +290,26 @@ def manifest(cfg: Config, p) -> list[dict]:
     def _health(key):
         if key not in levers.editable_fields():
             return "incoherent"
-        for ch in levers.channels_of(key):              # distinctness: each owned channel has exactly THIS owner
+        for ch in levers.channels_of(key):  # distinctness: each owned channel has exactly THIS owner
             if levers.owner_of(ch) != key:
                 return "incoherent"
         return "ok"
 
     out: list[dict] = []
-    for key in levers.PERSONA_EDITABLE_CHANNELS:        # declaration order: voice, content_focus, selection_scope, hook_angle, niche
-        out.append({"key": key, "label": labels.get(key, key.replace("_", " ").title()),
-                    "channels": list(levers.channels_of(key)), "value": getattr(p, key, None),
-                    "produces": _produces(key), "source": key, "health": _health(key)})
+    for key in (
+        levers.PERSONA_EDITABLE_CHANNELS
+    ):  # declaration order: voice, content_focus, selection_scope, hook_angle, niche
+        out.append(
+            {
+                "key": key,
+                "label": labels.get(key, key.replace("_", " ").title()),
+                "channels": list(levers.channels_of(key)),
+                "value": getattr(p, key, None),
+                "produces": _produces(key),
+                "source": key,
+                "health": _health(key),
+            }
+        )
     return out
 
 
@@ -291,6 +330,6 @@ def persona_facts(cfg: Config, p) -> dict:
     """Transparency read: cut framing + niche terms. Caption hashtags are the source lock
     (`ship_from_lock`), not a persona compile output — `lead_tags` is always []. Length is the pick."""
     from fanops.persona_research import niche_terms
+
     _, fr = resolved_cut_spec(p)
-    return {"length_band": "", "framing": fr, "lead_tags": [],
-            "terms": niche_terms(p)}
+    return {"length_band": "", "framing": fr, "lead_tags": [], "terms": niche_terms(p)}

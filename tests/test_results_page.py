@@ -6,6 +6,7 @@
 # panel per dim (frozen / collecting / ranked); the tag-exposure <details> stays and NO hashtag is
 # performance-ranked anywhere.
 import pytest
+
 pytest.importorskip("flask")
 from fanops.config import Config
 from fanops.digest import aggregate_by_dim
@@ -16,41 +17,79 @@ from fanops.studio import views_posted
 
 def _client(cfg):
     from fanops.studio.app import create_app
-    app = create_app(cfg); app.config.update(TESTING=True); return app.test_client()
+
+    app = create_app(cfg)
+    app.config.update(TESTING=True)
+    return app.test_client()
 
 
-def _seed_published(cfg, *, pid, clip="clip_1", lift=None, account="a", hook=None, state=PostState.published,
-                    metrics_extra=None, when="2026-06-01T00:00:00Z"):
+def _seed_published(
+    cfg,
+    *,
+    pid,
+    clip="clip_1",
+    lift=None,
+    account="a",
+    hook=None,
+    state=PostState.published,
+    metrics_extra=None,
+    when="2026-06-01T00:00:00Z",
+):
     with Ledger.transaction(cfg) as led:
         if clip not in led.clips:
             mid = f"m_{clip}"
             if not led.moments.get(mid):
                 led.add_source(Source(id="src_p", source_path="/s.mp4"))
-                led.add_moment(Moment(id=mid, parent_id="src_p", content_token="0-7", start=0, end=7, reason="r", hook=hook))
+                led.add_moment(
+                    Moment(id=mid, parent_id="src_p", content_token="0-7", start=0, end=7, reason="r", hook=hook)
+                )
             led.add_clip(Clip(id=clip, parent_id=mid, path=f"/c/{clip}.mp4", state=ClipState.published))
         elif hook is not None:
-            c = led.clips[clip]; mom = led.moments.get(c.parent_id)
+            c = led.clips[clip]
+            mom = led.moments.get(c.parent_id)
             if mom is not None and not (mom.hook or "").strip():
                 led.moments[c.parent_id] = mom.model_copy(update={"hook": hook})
         metrics = {} if lift is None else {LIFT_SCORE: lift}
         metrics.update(metrics_extra or {})
-        led.add_post(Post(id=pid, parent_id=clip, account=account, account_id="ig_1",
-                          platform=Platform.instagram, caption="fire", state=state,
-                          scheduled_time=when, public_url=f"https://insta/{pid}",
-                          metrics=metrics))
+        led.add_post(
+            Post(
+                id=pid,
+                parent_id=clip,
+                account=account,
+                account_id="ig_1",
+                platform=Platform.instagram,
+                caption="fire",
+                state=state,
+                scheduled_time=when,
+                public_url=f"https://insta/{pid}",
+                metrics=metrics,
+            )
+        )
 
 
 def _validate(cfg):
     """The auto-stamp: proves the live-metric field shape so learning_validated(cfg) is True."""
     from fanops.track import _stamp_metrics_confirmed
+
     _stamp_metrics_confirmed(cfg)
 
 
 def _dim_post(led, pid, *, dim, value, reach, state=PostState.analyzed):
     """An analyzed post with ONE stamped creative dim + a reach metric — the shape aggregate_by_dim reads."""
-    led.add_post(Post(id=pid, parent_id="c_dim", account="a", account_id="1", platform=Platform.instagram,
-                      caption="x", state=state, metrics={"reach": reach}, public_url="https://www.instagram.com/p/%s/" % pid,
-                      **{dim: value}))
+    led.add_post(
+        Post(
+            id=pid,
+            parent_id="c_dim",
+            account="a",
+            account_id="1",
+            platform=Platform.instagram,
+            caption="x",
+            state=state,
+            metrics={"reach": reach},
+            public_url="https://www.instagram.com/p/%s/" % pid,
+            **{dim: value},
+        )
+    )
 
 
 # ── one merged Results page carries library + lift lens + what's-working + a legend ─────────────────
@@ -58,11 +97,11 @@ def test_posted_renders_library_lift_insights_legend(tmp_path):
     cfg = Config(root=tmp_path)
     _seed_published(cfg, pid="p1", clip="clip_1", lift=0.5, hook="H", state=PostState.analyzed)
     html = _client(cfg).get("/posted").data.decode()
-    assert "posted-scan-list" in html                    # the shipped library markers (unchanged)
-    assert "posted-mode-banner" in html                  # the dryrun/live mode banner is preserved
-    assert "Lift by variant" in html                     # the folded-in Lift lens heading
-    assert "What's working" in html                      # the gate-honest insights panel
-    assert "<details" in html                             # the collapsible metrics legend element
+    assert "posted-scan-list" in html  # the shipped library markers (unchanged)
+    assert "posted-mode-banner" in html  # the dryrun/live mode banner is preserved
+    assert "Lift by variant" in html  # the folded-in Lift lens heading
+    assert "What's working" in html  # the gate-honest insights panel
+    assert "<details" in html  # the collapsible metrics legend element
 
 
 # ── /lift 301-redirects to /posted, preserving the account query verbatim ───────────────────────────
@@ -82,19 +121,23 @@ def test_lift_redirects_to_posted_preserving_account(tmp_path):
 def test_whats_working_collecting_state(tmp_path):
     # learning is VALIDATED (plumbing proven) but a dim has <8 attributed posts per bucket -> the panel
     # must say "collecting" and show the honest "N of 8" progress copy for the best-filled bucket.
-    cfg = Config(root=tmp_path); led = Ledger.load(cfg); _validate(cfg)
-    for i in range(3):                                    # 3 (< 8) analyzed posts on one clip_profile value
+    cfg = Config(root=tmp_path)
+    led = Ledger.load(cfg)
+    _validate(cfg)
+    for i in range(3):  # 3 (< 8) analyzed posts on one clip_profile value
         _dim_post(led, f"cp{i}", dim="clip_profile", value="short", reach=100.0 + i)
     panel = views_posted.whats_working_panel(led, cfg)
     length = next(r for r in panel if r.dim == "clip_profile")
     assert length.state == "collecting"
-    assert length.values == []                            # nothing ranked while collecting
-    assert "3 of 8" in (length.progress or "")           # honest numerator from aggregate_by_dim
+    assert length.values == []  # nothing ranked while collecting
+    assert "3 of 8" in (length.progress or "")  # honest numerator from aggregate_by_dim
 
 
 # ── What's-working: ranked order is EXACTLY the aggregate_by_dim reach sort (single source) ──────────
 def test_whats_working_ranked_matches_aggregate_by_dim(tmp_path):
-    cfg = Config(root=tmp_path); led = Ledger.load(cfg); _validate(cfg)
+    cfg = Config(root=tmp_path)
+    led = Ledger.load(cfg)
+    _validate(cfg)
     # >=8 posts backing each of >=2 distinct clip_profile values, distinct mean reach -> p4_unlocked True.
     for i in range(8):
         _dim_post(led, f"sh{i}", dim="clip_profile", value="short", reach=1000.0)
@@ -105,7 +148,7 @@ def test_whats_working_ranked_matches_aggregate_by_dim(tmp_path):
     assert length.state == "ranked"
     expected = sorted(aggregate_by_dim(led, "clip_profile").items(), key=lambda kv: -kv[1]["reach_mean"])
     assert [v for v, _row in length.values] == [v for v, _row in expected]
-    assert length.values[0][0] == "short"                # the high-reach value leads the ranking
+    assert length.values[0][0] == "short"  # the high-reach value leads the ranking
 
 
 # ── no hashtag is performance-ranked anywhere; the tag-exposure block still renders ─────────────────
@@ -115,12 +158,23 @@ def test_no_hashtag_performance_on_page(tmp_path):
         led.add_source(Source(id="src_p", source_path="/s.mp4"))
         led.add_moment(Moment(id="m_c", parent_id="src_p", content_token="0-7", start=0, end=7, reason="r", hook="H"))
         led.add_clip(Clip(id="clip_1", parent_id="m_c", path="/c/clip_1.mp4", state=ClipState.published))
-        led.add_post(Post(id="p1", parent_id="clip_1", account="a", account_id="ig_1",
-                          platform=Platform.instagram, caption="fire", state=PostState.analyzed,
-                          scheduled_time="2026-06-01T00:00:00Z", public_url="https://insta/p1",
-                          hashtags=["#fyp", "#viral"], metrics={LIFT_SCORE: 0.4, "reach": 500.0}))
+        led.add_post(
+            Post(
+                id="p1",
+                parent_id="clip_1",
+                account="a",
+                account_id="ig_1",
+                platform=Platform.instagram,
+                caption="fire",
+                state=PostState.analyzed,
+                scheduled_time="2026-06-01T00:00:00Z",
+                public_url="https://insta/p1",
+                hashtags=["#fyp", "#viral"],
+                metrics={LIFT_SCORE: 0.4, "reach": 500.0},
+            )
+        )
     html = _client(cfg).get("/posted").data.decode()
-    assert "tag-exposure" in html                         # the exposure <details> block is still present
+    assert "tag-exposure" in html  # the exposure <details> block is still present
     low = html.lower()
     # the page never ranks a hashtag BY performance (no reach/lift-per-tag ranking UI).
     assert "hashtag reach" not in low and "reach by tag" not in low and "tag reach" not in low
@@ -129,7 +183,9 @@ def test_no_hashtag_performance_on_page(tmp_path):
 
 # ── single aggregation path: ranked values are aggregate_by_dim's reach order (no local re-rank) ──
 def test_no_duplicate_reach_aggregation(tmp_path):
-    cfg = Config(root=tmp_path); led = Ledger.load(cfg); _validate(cfg)
+    cfg = Config(root=tmp_path)
+    led = Ledger.load(cfg)
+    _validate(cfg)
     for i in range(8):
         _dim_post(led, f"sh{i}", dim="clip_profile", value="short", reach=1000.0)
     for i in range(8):

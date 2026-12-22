@@ -17,7 +17,7 @@ from fanops.errors import LockBusyError
 from fanops.ledger import Ledger
 from fanops.settings import BOOL_ENV_FIELDS
 
-_REAL_CLAUDE_LOGIN_STATUS = _fanops_llm.claude_login_status     # original probe; autouse stubs the module attr
+_REAL_CLAUDE_LOGIN_STATUS = _fanops_llm.claude_login_status  # original probe; autouse stubs the module attr
 
 
 def ledger_lock_is_free(cfg) -> bool:
@@ -29,6 +29,7 @@ def ledger_lock_is_free(cfg) -> bool:
         return True
     except LockBusyError:
         return False
+
 
 # Vars the repo .env can leak that change publish/auth behavior — neutralized per test so a live .env
 # never poisons a unit test. (ZERNIO_API_KEY/ZERNIO_API_URL ride along so a leaked key can't 'connect'
@@ -52,26 +53,39 @@ def ledger_lock_is_free(cfg) -> bool:
 # registered flag is hermetic on the commit that registers it instead of on the commit where someone
 # notices. `_NON_FLAG_LEAKY` below is the remainder — vars that are not registered boolean flags
 # (credentials, tuning numbers, and the four read directly by config.py with no Settings field).
-_NON_FLAG_LEAKY = ("FANOPS_ROOT", "FANOPS_POSTER", "BLOTATO_API_KEY", "ZERNIO_API_KEY", "ZERNIO_API_URL",
-              "FANOPS_HOOK_JUDGE",
-              "FANOPS_LLM_MODEL",   # a repo .env model pin must not leak into the dispatch-default/AUTO tests
-              "META_GRAPH_TOKEN", "META_IG_USER_ID", "FANOPS_CORPUS_TARGET", "FANOPS_HASHTAG_SCRAPE_TRY_CAP", "FANOPS_HASHTAG_SCRAPE_COTAG_ENQUEUE", "FANOPS_IG_SCRAPE_USER", "META_GRAPH_URL",
-              "FANOPS_GC_KEEP_DAYS",   # content-lifecycle Phase 3: a repo .env value must not leak into the gc-window tests
-              "YOUTUBE_API_KEY",   # tag_activity: a leaked key would point a unit test at the live YouTube API
-              "FANOPS_CONCURRENT_SOURCES", "FANOPS_CONCURRENT_WORKERS",
-              # FANOPS_CREATIVE_VARIATION is a persona/learning flag with NO Settings field (config.py reads
-              # it directly), so BOOL_ENV_FIELDS cannot carry it — once the operator persists =1 to the repo
-              # .env (the supported "system default") it must not leak into tests that assume the code default.
-              "FANOPS_CREATIVE_VARIATION",
-              # S03 source sharding: a repo .env value must not leak into tests that assume the code default.
-              "FANOPS_SOURCE_SHARD_MIN",
-              # FANOPS_AUTO_ADOPT is now a registered BoolEnv (Settings) -> auto-scrubbed via BOOL_ENV_FIELDS
-              # (DEFAULTS ON; a repo .env =0/=1 must not leak into test_run_loop.py's `run --loop`).
-              # MOL-732: the operator tz decides which CALENDAR DAY (and hour) a stamp buckets into —
-              # timeutil.operator_local_day / publish_buckets. The operator's live .env DOES set it,
-              # set it explicitly via monkeypatch (test_operator_timezone_cadence_window, test_studio_views,
-              # test_bulk_approve_spread, test_studio_actions, test_home_rebuild) and are unaffected.
-              "FANOPS_OPERATOR_TZ")
+_NON_FLAG_LEAKY = (
+    "FANOPS_ROOT",
+    "FANOPS_POSTER",
+    "BLOTATO_API_KEY",
+    "ZERNIO_API_KEY",
+    "ZERNIO_API_URL",
+    "FANOPS_HOOK_JUDGE",
+    "FANOPS_LLM_MODEL",  # a repo .env model pin must not leak into the dispatch-default/AUTO tests
+    "META_GRAPH_TOKEN",
+    "META_IG_USER_ID",
+    "FANOPS_CORPUS_TARGET",
+    "FANOPS_HASHTAG_SCRAPE_TRY_CAP",
+    "FANOPS_HASHTAG_SCRAPE_COTAG_ENQUEUE",
+    "FANOPS_IG_SCRAPE_USER",
+    "META_GRAPH_URL",
+    "FANOPS_GC_KEEP_DAYS",  # content-lifecycle Phase 3: a repo .env value must not leak into the gc-window tests
+    "YOUTUBE_API_KEY",  # tag_activity: a leaked key would point a unit test at the live YouTube API
+    "FANOPS_CONCURRENT_SOURCES",
+    "FANOPS_CONCURRENT_WORKERS",
+    # FANOPS_CREATIVE_VARIATION is a persona/learning flag with NO Settings field (config.py reads
+    # it directly), so BOOL_ENV_FIELDS cannot carry it — once the operator persists =1 to the repo
+    # .env (the supported "system default") it must not leak into tests that assume the code default.
+    "FANOPS_CREATIVE_VARIATION",
+    # S03 source sharding: a repo .env value must not leak into tests that assume the code default.
+    "FANOPS_SOURCE_SHARD_MIN",
+    # FANOPS_AUTO_ADOPT is now a registered BoolEnv (Settings) -> auto-scrubbed via BOOL_ENV_FIELDS
+    # (DEFAULTS ON; a repo .env =0/=1 must not leak into test_run_loop.py's `run --loop`).
+    # MOL-732: the operator tz decides which CALENDAR DAY (and hour) a stamp buckets into —
+    # timeutil.operator_local_day / publish_buckets. The operator's live .env DOES set it,
+    # set it explicitly via monkeypatch (test_operator_timezone_cadence_window, test_studio_views,
+    # test_bulk_approve_spread, test_studio_actions, test_home_rebuild) and are unaffected.
+    "FANOPS_OPERATOR_TZ",
+)
 _LEAKY_ENV = tuple(dict.fromkeys(BOOL_ENV_FIELDS + _NON_FLAG_LEAKY))
 
 
@@ -94,12 +108,15 @@ def pytest_configure(config):
         try:
             import flask  # noqa: F401
         except ImportError:
-            pytest.exit("FANOPS_REQUIRE_STUDIO=1 but flask is absent — run: pip install -e '.[dev,studio]'", returncode=1)
+            pytest.exit(
+                "FANOPS_REQUIRE_STUDIO=1 but flask is absent — run: pip install -e '.[dev,studio]'", returncode=1
+            )
 
 
 @pytest.hookimpl(hookwrapper=True)
 def pytest_runtest_makereport(item, call):
     from tests._require_e2e import require_e2e, integration_skip_failure_longrepr, skip_reason_from_report
+
     outcome = yield
     rep = outcome.get_result()
     if not require_e2e():
@@ -132,11 +149,11 @@ def _no_real_publish_sleep(monkeypatch):
     monkeypatch.setattr("fanops.post.run._sleep", lambda *_a, **_k: None)
 
 
-
 @pytest.fixture(autouse=True)
 def _hermetic_safari_tick_slot():
     """HT5: module-global tick slot must not leak across parallel tests."""
     from fanops.ig_safari_shell import reset_safari_tick_slot
+
     reset_safari_tick_slot()
     yield
     reset_safari_tick_slot()
@@ -189,16 +206,24 @@ def _hermetic_llm(monkeypatch):
     transient error; a test that needs the real nominator in `advance` sets it back. (4) the run loop's
     clip-relevance judge (fanops.tag_line._judge) raises the same way; a test injects `judge_fn`."""
     import shutil
+
     _real_which = shutil.which
+
     def _which(name, *a, **k):
         if name in ("claude", "cursor-agent"):
-            return f"/usr/bin/{name}"                     # pretend the LLM CLI is installed — never actually run
+            return f"/usr/bin/{name}"  # pretend the LLM CLI is installed — never actually run
         return _real_which(name, *a, **k)
+
     monkeypatch.setattr("shutil.which", _which)
-    monkeypatch.setattr(_fanops_llm, "claude_login_status",
-                        lambda: {"loggedIn": True, "authMethod": "claude.ai", "loginExpiresAt": None})
+    monkeypatch.setattr(
+        _fanops_llm,
+        "claude_login_status",
+        lambda: {"loggedIn": True, "authMethod": "claude.ai", "loginExpiresAt": None},
+    )
+
     def _no_llm(*_a, **_k):
         raise RuntimeError("hermetic unit suite: no live LLM (inject a model, or patch claude_json_meta)")
+
     monkeypatch.setattr("fanops.responder.claude_json_meta", _no_llm)
     monkeypatch.setattr("fanops.pipeline.shortlist_source_tags", _no_llm)
     monkeypatch.setattr("fanops.tag_line._judge", _no_llm)

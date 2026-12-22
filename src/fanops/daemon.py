@@ -13,6 +13,7 @@ macOS-only by intent (operator is on darwin). install/stop raise a clean Runtime
 rather than silently no-op'ing; a systemd --user sibling is the natural follow-up (the platform
 guard marks the seam). Every `launchctl` call mirrors ingest._run_ffprobe (timeout + typed
 ToolchainMissingError on absence). Backend stays dryrun by default — this never publishes."""
+
 from __future__ import annotations
 import contextlib, ctypes, fcntl, json, logging, os, plistlib, re, shutil, subprocess, sys, time, tomllib
 from collections.abc import Callable
@@ -26,16 +27,18 @@ _log = logging.getLogger(__name__)
 LABEL = "com.fanops.run"
 _LAUNCHCTL_TIMEOUT = 30.0
 _VERDICT_UNLOADED_ALARM = "installed but NOT loaded — should be running"
-_MIN_INTERVAL = 60                                    # launchd ThrottleInterval floor — sub-minute is meaningless
+_MIN_INTERVAL = 60  # launchd ThrottleInterval floor — sub-minute is meaningless
 # kickstart -k SIGTERMs then waits for relaunch; launchd may hold "spawn scheduled" for the full
 # ThrottleInterval. A 30s wrapper returns rc 124 mid-throttle → false NOT-READY (MOL-697).
-_KICKSTART_TIMEOUT = float(_MIN_INTERVAL + 30)        # ThrottleInterval + slack
+_KICKSTART_TIMEOUT = float(_MIN_INTERVAL + 30)  # ThrottleInterval + slack
 
 
 # ── pure path + render helpers (no side effects) ─────────────────────────────────────────────
 
+
 def plist_path() -> Path:
     return Path.home() / "Library/LaunchAgents" / f"{LABEL}.plist"
+
 
 def installed_root() -> Path | None:
     """The root the installed main-daemon plist is pinned to (its WorkingDirectory), or None when no
@@ -45,10 +48,11 @@ def installed_root() -> Path | None:
         return None
     try:
         wd = plistlib.loads(p.read_bytes()).get("WorkingDirectory")
-    except Exception as exc:                             # unreadable/corrupt plist -> no divergence claim (fail-open)
+    except Exception as exc:  # unreadable/corrupt plist -> no divergence claim (fail-open)
         _log.warning("installed_root: could not read %s (%s); skipping divergence check", p, exc)
         return None
     return Path(wd).resolve() if wd else None
+
 
 def root_divergence(cfg: Config) -> Path | None:
     """The installed daemon's pinned root when it DIFFERS from cfg.root AND cfg fell back to cwd
@@ -56,23 +60,27 @@ def root_divergence(cfg: Config) -> Path | None:
     operator did not ask for that. None (no warning) when aligned, when FANOPS_ROOT/arg was explicit,
     or when no daemon is installed. FANOPS_ROOT is shell-only BY DESIGN (docs/CONFIG.md), so an
     unexported shell silently roots at cwd — this is the ONE surface that catches the split."""
-    if getattr(cfg, "root_source", None) != "cwd":       # deliberate FANOPS_ROOT/arg -> never nag
+    if getattr(cfg, "root_source", None) != "cwd":  # deliberate FANOPS_ROOT/arg -> never nag
         return None
     pinned = installed_root()
     if pinned is None or pinned == cfg.root.resolve():
         return None
     return pinned
 
+
 def _fanops_bin() -> str:
     # The `fanops` next to the running interpreter — so the daemon uses the SAME venv that installed it,
     # never a different one earlier on PATH.
     return str(Path(sys.executable).parent / "fanops")
 
+
 _FFMPEG_FULL_BIN = Path("/opt/homebrew/opt/ffmpeg-full/bin")
+
 
 def _ffmpeg_full_dir() -> str | None:
     """Homebrew ffmpeg-full (libass / subtitles). None when the keg is absent — CI, Linux."""
     return str(_FFMPEG_FULL_BIN) if (_FFMPEG_FULL_BIN / "ffmpeg").exists() else None
+
 
 def _daemon_path() -> str:
     """Full PATH to bake into the plist (launchd gives a bare one). Order: venv bin, ~/.local/bin
@@ -100,15 +108,19 @@ def _daemon_path() -> str:
         tail.append(full)
     tail += ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]
     parts += tail
-    seen: set[str] = set(); out: list[str] = []
+    seen: set[str] = set()
+    out: list[str] = []
     for p in parts:
         if p and p not in seen:
-            seen.add(p); out.append(p)
+            seen.add(p)
+            out.append(p)
     return ":".join(out)
+
 
 def format_interval(secs: int) -> str:
     """Seconds -> CLI `--interval` token (bare seconds; `parse_interval` round-trips)."""
     return str(secs)
+
 
 def _installed_program(cfg: Config) -> str | None:
     """Read ProgramArguments[0] from the on-disk main plist (fail-open)."""
@@ -120,18 +132,21 @@ def _installed_program(cfg: Config) -> str | None:
         args = pl.get("ProgramArguments") or []
         if isinstance(args, list) and args and isinstance(args[0], str):
             return args[0]
-    except Exception as exc:                             # unreadable/corrupt plist -> no program claim (fail-open)
+    except Exception as exc:  # unreadable/corrupt plist -> no program claim (fail-open)
         _log.warning("_installed_program: could not read %s (%s)", p, exc)
     return None
 
+
 def _plist_spec(cfg: Config, interval: int) -> dict:
     return plistlib.loads(render_plist(cfg, interval=interval).encode())
+
 
 def _cleanup_legacy_artifacts(cfg: Config) -> None:
     """Best-effort removal of pre-direct-exec wrapper + exec-fail marker (keeper migration path)."""
     with contextlib.suppress(OSError):
         (cfg.control / "fanops-run.sh").unlink(missing_ok=True)
         (cfg.control / "daemon-exec-fail.json").unlink(missing_ok=True)
+
 
 def render_plist(cfg: Config, *, interval: int) -> str:
     """The LaunchAgent plist. WorkingDirectory=cfg.root (gotcha 1); EnvironmentVariables carries the
@@ -156,6 +171,7 @@ def render_plist(cfg: Config, *, interval: int) -> str:
     }
     return plistlib.dumps(pl).decode()
 
+
 def parse_interval(raw: str) -> int:
     """'10m'->600, '90s'->90, '2h'->7200, bare '600'->600. Rejects < 60s with a clean ValueError
     (the ThrottleInterval floor) rather than a silent clamp, so a typo'd cadence fails loudly."""
@@ -171,6 +187,7 @@ def parse_interval(raw: str) -> int:
         raise ValueError(f"interval must be >= {_MIN_INTERVAL}s (launchd ThrottleInterval floor), got {raw!r}")
     return secs
 
+
 def installed_interval(cfg: Config) -> int | None:
     """Read the installed tick cadence so `status` judges staleness against the REAL interval, not a
     default. Under KeepAlive there is no plist StartInterval — read FANOPS_DAEMON_INTERVAL from the
@@ -182,7 +199,7 @@ def installed_interval(cfg: Config) -> int | None:
         return None
     try:
         pl = plistlib.loads(p.read_bytes())
-    except Exception as exc:                             # corrupt on-disk plist must never crash `daemon status`
+    except Exception as exc:  # corrupt on-disk plist must never crash `daemon status`
         _log.warning("installed_interval: could not read %s (%s)", p, exc)
         return None
     env = pl.get("EnvironmentVariables") or {}
@@ -193,11 +210,12 @@ def installed_interval(cfg: Config) -> int | None:
                 return parse_interval(str(raw))
             except ValueError:
                 pass
-    val = pl.get("StartInterval")                                          # legacy pre-M2-B installs
+    val = pl.get("StartInterval")  # legacy pre-M2-B installs
     return val if isinstance(val, int) else None
 
 
 # ── launchctl wrapper (mirror of ingest._run_ffprobe) ────────────────────────────────────────
+
 
 def _launchctl(*args: str, timeout: float | None = None) -> subprocess.CompletedProcess:
     wait = _LAUNCHCTL_TIMEOUT if timeout is None else float(timeout)
@@ -206,16 +224,21 @@ def _launchctl(*args: str, timeout: float | None = None) -> subprocess.Completed
     except (FileNotFoundError, OSError) as e:
         raise ToolchainMissingError("launchctl not found on PATH — `fanops daemon` is macOS-only (launchd)") from e
     except subprocess.TimeoutExpired:
-        return subprocess.CompletedProcess(["launchctl", *args], returncode=124, stdout="", stderr="launchctl timed out")
+        return subprocess.CompletedProcess(
+            ["launchctl", *args], returncode=124, stdout="", stderr="launchctl timed out"
+        )
+
 
 def _grep_int(text: str, key: str) -> int | None:
     # launchctl list <label> prints a plist-style dump: `"PID" = 4321;`. Pull the int, None if absent.
     m = re.search(rf'"{key}"\s*=\s*(-?\d+)', text)
     return int(m.group(1)) if m else None
 
+
 def _require_darwin() -> None:
     if sys.platform != "darwin":
         raise RuntimeError("fanops daemon is macOS-only (launchd); no systemd --user port yet")
+
 
 def _parse_etime(s: str) -> int | None:
     """BSD `ps -o etime=` elapsed time -> seconds. Formats: `MM:SS`, `HH:MM:SS`, `DD-HH:MM:SS`.
@@ -226,13 +249,17 @@ def _parse_etime(s: str) -> int | None:
     days = 0
     if "-" in s:
         d, _, s = s.partition("-")
-        try: days = int(d)
-        except ValueError: return None
+        try:
+            days = int(d)
+        except ValueError:
+            return None
     parts = s.split(":")
     if not (2 <= len(parts) <= 3):
         return None
-    try: nums = [int(p) for p in parts]
-    except ValueError: return None
+    try:
+        nums = [int(p) for p in parts]
+    except ValueError:
+        return None
     h, m, sec = ([0] + nums) if len(nums) == 2 else nums
     return days * 86400 + h * 3600 + m * 60 + sec
 
@@ -240,10 +267,11 @@ def _parse_etime(s: str) -> int | None:
 def _confirm_loaded(label: str) -> bool:
     return _launchctl("print", f"gui/{os.getuid()}/{label}").returncode == 0
 
+
 def _load_plist(plist: Path, label: str) -> bool:
     """Idempotent load with proof: bootout, bootstrap (retry until print confirms), load -w fallback."""
     uid = os.getuid()
-    _launchctl("bootout", f"gui/{uid}/{label}")          # idempotent; rc ignored
+    _launchctl("bootout", f"gui/{uid}/{label}")  # idempotent; rc ignored
     for _ in range(3):
         _launchctl("bootstrap", f"gui/{uid}", str(plist))
         if _confirm_loaded(label):
@@ -296,21 +324,20 @@ def _pump_pid_age_s() -> tuple[int | None, int | None]:
         return None, None
     age = None
     try:
-        ps = subprocess.run(["ps", "-o", "etime=", "-p", str(pid)],
-                            capture_output=True, text=True, timeout=10)
+        ps = subprocess.run(["ps", "-o", "etime=", "-p", str(pid)], capture_output=True, text=True, timeout=10)
         if ps.returncode == 0:
             age = _parse_etime(ps.stdout)
-        if age is None:                                   # GNU/procps fallback (etimes = seconds)
-            ps = subprocess.run(["ps", "-o", "etimes=", "-p", str(pid)],
-                                capture_output=True, text=True, timeout=10)
+        if age is None:  # GNU/procps fallback (etimes = seconds)
+            ps = subprocess.run(["ps", "-o", "etimes=", "-p", str(pid)], capture_output=True, text=True, timeout=10)
             if ps.returncode == 0 and ps.stdout.strip():
                 age = int(ps.stdout.strip())
     except (OSError, subprocess.TimeoutExpired, ValueError):
-        age = None                                        # unreadable -> caller skips (never storm)
+        age = None  # unreadable -> caller skips (never storm)
     return pid, age
 
 
 # ── side-effecting verbs ─────────────────────────────────────────────────────────────────────
+
 
 def install(cfg: Config, *, interval: int) -> dict:
     """Write the plist (direct `fanops run --loop` exec) and load via launchctl. Idempotent: bootout any
@@ -330,14 +357,18 @@ def install(cfg: Config, *, interval: int) -> dict:
             existing = {}
         wd = existing.get("WorkingDirectory")
         if wd and Path(wd).resolve() != cfg.root.resolve():
-            raise ValueError(f"existing daemon plist WorkingDirectory {wd!r} != {cfg.root!r} — "
-                             f"refusing cross-checkout overwrite (stop --remove first)")
+            raise ValueError(
+                f"existing daemon plist WorkingDirectory {wd!r} != {cfg.root!r} — "
+                f"refusing cross-checkout overwrite (stop --remove first)"
+            )
     _cleanup_legacy_artifacts(cfg)
     from fanops.controlio import write_text_atomic
+
     write_text_atomic(pp, render_plist(cfg, interval=interval))
     loaded = _load_plist(pp, LABEL)
     keeper = _install_keeper(cfg)
     return {"plist": str(pp), "interval": interval, "loaded": loaded, **keeper}
+
 
 # launchd opens StandardOutPath / StandardErrorPath once and does not rotate them. Those fds are
 # O_APPEND, so the keeper can copytruncate without a kickstart: the next write goes to EOF.
@@ -365,31 +396,48 @@ def _same_file_append(flags: int, ino: int, dev: int, path: Path) -> bool:
 
 def _darwin_fd_stat(pid: int, fd: int) -> tuple[int, int, int] | None:
     """(open flags, inode, device) for one fd, or None when proc_pidfdinfo won't say."""
+
     class _ProcFileinfo(ctypes.Structure):
         _fields_ = [
-            ("fi_openflags", ctypes.c_uint32), ("fi_status", ctypes.c_uint32),
-            ("fi_offset", ctypes.c_int64), ("fi_type", ctypes.c_int32),
+            ("fi_openflags", ctypes.c_uint32),
+            ("fi_status", ctypes.c_uint32),
+            ("fi_offset", ctypes.c_int64),
+            ("fi_type", ctypes.c_int32),
             ("fi_guardflags", ctypes.c_uint32),
         ]
 
     class _VinfoStat(ctypes.Structure):
         _fields_ = [
-            ("vst_dev", ctypes.c_uint32), ("vst_mode", ctypes.c_uint16), ("vst_nlink", ctypes.c_uint16),
-            ("vst_ino", ctypes.c_uint64), ("vst_uid", ctypes.c_uint32), ("vst_gid", ctypes.c_uint32),
-            ("vst_atime", ctypes.c_int64), ("vst_atimensec", ctypes.c_int64),
-            ("vst_mtime", ctypes.c_int64), ("vst_mtimensec", ctypes.c_int64),
-            ("vst_ctime", ctypes.c_int64), ("vst_ctimensec", ctypes.c_int64),
-            ("vst_birthtime", ctypes.c_int64), ("vst_birthtimensec", ctypes.c_int64),
-            ("vst_size", ctypes.c_int64), ("vst_blocks", ctypes.c_int64),
-            ("vst_blksize", ctypes.c_int32), ("vst_flags", ctypes.c_uint32),
-            ("vst_gen", ctypes.c_uint32), ("vst_rdev", ctypes.c_uint32),
+            ("vst_dev", ctypes.c_uint32),
+            ("vst_mode", ctypes.c_uint16),
+            ("vst_nlink", ctypes.c_uint16),
+            ("vst_ino", ctypes.c_uint64),
+            ("vst_uid", ctypes.c_uint32),
+            ("vst_gid", ctypes.c_uint32),
+            ("vst_atime", ctypes.c_int64),
+            ("vst_atimensec", ctypes.c_int64),
+            ("vst_mtime", ctypes.c_int64),
+            ("vst_mtimensec", ctypes.c_int64),
+            ("vst_ctime", ctypes.c_int64),
+            ("vst_ctimensec", ctypes.c_int64),
+            ("vst_birthtime", ctypes.c_int64),
+            ("vst_birthtimensec", ctypes.c_int64),
+            ("vst_size", ctypes.c_int64),
+            ("vst_blocks", ctypes.c_int64),
+            ("vst_blksize", ctypes.c_int32),
+            ("vst_flags", ctypes.c_uint32),
+            ("vst_gen", ctypes.c_uint32),
+            ("vst_rdev", ctypes.c_uint32),
             ("vst_qspare", ctypes.c_int64 * 2),
         ]
 
     class _VnodeInfo(ctypes.Structure):
         _fields_ = [
-            ("vi_stat", _VinfoStat), ("vi_type", ctypes.c_int), ("vi_pad", ctypes.c_int),
-            ("vi_fsid_0", ctypes.c_int32), ("vi_fsid_1", ctypes.c_int32),
+            ("vi_stat", _VinfoStat),
+            ("vi_type", ctypes.c_int),
+            ("vi_pad", ctypes.c_int),
+            ("vi_fsid_0", ctypes.c_int32),
+            ("vi_fsid_1", ctypes.c_int32),
         ]
 
     class _VnodeFdinfo(ctypes.Structure):
@@ -397,8 +445,7 @@ def _darwin_fd_stat(pid: int, fd: int) -> tuple[int, int, int] | None:
 
     try:
         libc = ctypes.CDLL("/usr/lib/libSystem.B.dylib", use_errno=True)
-        libc.proc_pidfdinfo.argtypes = [
-            ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_int]
+        libc.proc_pidfdinfo.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_int]
         libc.proc_pidfdinfo.restype = ctypes.c_int
         buf = ctypes.create_string_buffer(ctypes.sizeof(_VnodeFdinfo))
         n = libc.proc_pidfdinfo(pid, fd, 1, buf, ctypes.sizeof(_VnodeFdinfo))
@@ -430,7 +477,7 @@ def _copytruncate(path: Path, size: int) -> bool:
     inode = path.stat().st_ino
     tmp = path.with_name(path.name + ".1.tmp")
     dest = path.with_name(path.name + ".1")
-    with open(path, "rb") as held:                        # closing it drops the flock
+    with open(path, "rb") as held:  # closing it drops the flock
         try:
             fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
@@ -454,14 +501,19 @@ def _copytruncate(path: Path, size: int) -> bool:
 def _studio_resident_pid() -> int | None:
     """Live com.fanops.studio pid, or None. studio.err is that process's fd 2, not the pump's."""
     from fanops.daemon_studio import studio_agent_status
+
     pid = studio_agent_status().get("pid")
     return pid if isinstance(pid, int) and pid > 0 else None
 
 
-def rotate_launchd_logs(cfg: Config, *, pid: int | None = None,
-                        studio_pid: int | None | object = _STUDIO_PID_UNSET,
-                        minimum_bytes: int | None = None,
-                        fd_is_append: Callable[[int, int, Path], bool] | None = None) -> list[str]:
+def rotate_launchd_logs(
+    cfg: Config,
+    *,
+    pid: int | None = None,
+    studio_pid: int | None | object = _STUDIO_PID_UNSET,
+    minimum_bytes: int | None = None,
+    fd_is_append: Callable[[int, int, Path], bool] | None = None,
+) -> list[str]:
     """Copytruncate daemon.out, daemon.err, and studio.err once each exceeds the cap. Does not kickstart.
 
     stdout is fd 1 and stderr is fd 2 — the descriptors launchd installs for StandardOutPath and
@@ -499,12 +551,16 @@ def rotate_launchd_logs(cfg: Config, *, pid: int | None = None,
                 studio_known = True
             use_pid = studio_live
         if use_pid is None or not probe(use_pid, fd, path):
-            _log.warning("rotate_launchd_logs: %s is %s bytes but O_APPEND on fd %s is not proven "
-                         "(pid=%s) — leaving it", name, size, fd, use_pid)
+            _log.warning(
+                "rotate_launchd_logs: %s is %s bytes but O_APPEND on fd %s is not proven (pid=%s) — leaving it",
+                name,
+                size,
+                fd,
+                use_pid,
+            )
             continue
         if _copytruncate(path, size):
-            _log.warning("rotate_launchd_logs: %s reached %s bytes — copied to %s.1 and truncated",
-                         name, size, name)
+            _log.warning("rotate_launchd_logs: %s reached %s bytes — copied to %s.1 and truncated", name, size, name)
             rotated.append(name)
     return rotated
 
@@ -518,8 +574,7 @@ def ensure(cfg: Config) -> dict:
     try:
         rotate_launchd_logs(cfg)
     except Exception as exc:
-        _log.warning("ensure.rotate_launchd_logs: %s: %s",
-                     type(exc).__name__, str(exc)[:200], exc_info=True)
+        _log.warning("ensure.rotate_launchd_logs: %s: %s", type(exc).__name__, str(exc)[:200], exc_info=True)
     action = "none"
     if _confirm_loaded(LABEL):
         loaded = True
@@ -538,13 +593,14 @@ def ensure(cfg: Config) -> dict:
             cfg.reports.mkdir(parents=True, exist_ok=True)
             pp.parent.mkdir(parents=True, exist_ok=True)
             from fanops.controlio import write_text_atomic
+
             write_text_atomic(pp, render_plist(cfg, interval=iv))
             if loaded:
                 _load_plist(pp, LABEL)
             _cleanup_legacy_artifacts(cfg)
             if action == "none":
                 action = "rewrite_plist"
-    deps = ""                                             # `deps synced` when this call changed site-packages
+    deps = ""  # `deps synced` when this call changed site-packages
     # Code-drift self-heal (keeper-adopts-pump): the pump's in-process os.execv adopter was deleted, so
     # the EXTERNAL keeper adopts disk code. Kickstart the PUMP when the SHA its live process attested
     # (`_pump_code`) differs from the SHA on disk, or when the pump is already loaded and either SHA is
@@ -559,13 +615,14 @@ def ensure(cfg: Config) -> dict:
     if cfg.auto_adopt:
         from fanops.errors import fail_open
         from fanops.daemon_studio import studio_fingerprint_changed
+
         if was_loaded:
             _fast_forward_checkout(cfg)
         deployed = None
         with fail_open("ensure.kickstart_stale_code"):
-            pid, age = _pump_pid_age_s()                     # the live pump process, if any
-            running = _pump_code(cfg, pid)                   # SHA THAT process attested; never a predecessor's
-            deployed = _version_signal(cfg)[0]               # SHA on disk now
+            pid, age = _pump_pid_age_s()  # the live pump process, if any
+            running = _pump_code(cfg, pid)  # SHA THAT process attested; never a predecessor's
+            deployed = _version_signal(cfg)[0]  # SHA on disk now
             # A pump this call just bootstrapped already runs disk code and has not attested yet.
             if was_loaded:
                 # STORM GUARD (replaces the deleted execv's baseline re-capture = one kickstart/deploy):
@@ -575,35 +632,52 @@ def ensure(cfg: Config) -> dict:
                 stale = stale_code_reason(running, deployed)
                 settle = _adopt_settle_s(cfg)
                 from fanops.pipeline_run import run_held
+
                 if pid is not None and (age is None or age < settle):
                     if stale:
-                        _log.warning("ensure.kickstart_stale_code: pump pid=%s age=%ss < %ss settle (or unreadable) "
-                                     "— skipping to avoid a restart storm (running=%s deployed=%s)",
-                                     pid, age, settle, running, deployed)
+                        _log.warning(
+                            "ensure.kickstart_stale_code: pump pid=%s age=%ss < %ss settle (or unreadable) "
+                            "— skipping to avoid a restart storm (running=%s deployed=%s)",
+                            pid,
+                            age,
+                            settle,
+                            running,
+                            deployed,
+                        )
                 elif run_held(cfg):
                     # A live pass holds the run flock for the whole transcribe/produce — SIGTERM here
                     # restarts whisper from zero and the operator sees a "stuck" stage that was not stuck.
                     if stale:
-                        _log.warning("ensure.kickstart_stale_code: run flock held — skipping mid-pass SIGTERM "
-                                     "(running=%s deployed=%s)", running, deployed)
+                        _log.warning(
+                            "ensure.kickstart_stale_code: run flock held — skipping mid-pass SIGTERM "
+                            "(running=%s deployed=%s)",
+                            running,
+                            deployed,
+                        )
                 else:
                     # Every quiet pass, not only on a stale SHA: the process that fast-forwards still runs the
                     # previous commit's sync rule, so the pass after it applies the deployed one.
                     sync_ok, deps = _sync_locked_deps()
                     if not sync_ok:
-                        _log.warning("ensure.kickstart_stale_code: %s — skipping kickstart onto half-synced venv "
-                                     "(running=%s deployed=%s)", deps or "deps sync failed", running, deployed)
+                        _log.warning(
+                            "ensure.kickstart_stale_code: %s — skipping kickstart onto half-synced venv "
+                            "(running=%s deployed=%s)",
+                            deps or "deps sync failed",
+                            running,
+                            deployed,
+                        )
                         deps = ""
                     elif stale or deps:
-                        _launchctl("kickstart", "-k", f"gui/{os.getuid()}/{LABEL}",
-                                   timeout=_KICKSTART_TIMEOUT)   # cycle the PUMP onto new code / packages
+                        _launchctl(
+                            "kickstart", "-k", f"gui/{os.getuid()}/{LABEL}", timeout=_KICKSTART_TIMEOUT
+                        )  # cycle the PUMP onto new code / packages
                         if action == "none":
                             action = "kickstart_stale_code" if stale else "kickstart_deps"
         if deps or studio_fingerprint_changed(deployed):
             _kickstart_studio_if_present(cfg)
             if action == "none":
                 action = "kickstart_studio"
-    ensure_keeper_loaded(cfg)                             # keeper cannot heal itself when it is unloaded
+    ensure_keeper_loaded(cfg)  # keeper cannot heal itself when it is unloaded
     return {"label": LABEL, "loaded": loaded, "action": action, "deps": deps}
 
 
@@ -635,6 +709,7 @@ def status(cfg: Config, *, interval: int = 600) -> dict:
     passes? — which NEVER alters the liveness verdict above (a process can be `alive` on fresh activity
     yet be completing no passes)."""
     from fanops.health_probes import heartbeat_stale, daemon_progress
+
     installed = plist_path().exists()
     r = _launchctl("list", LABEL)
     loaded = r.returncode == 0
@@ -649,6 +724,7 @@ def status(cfg: Config, *, interval: int = 600) -> dict:
     # no new threshold and does NOT touch the alive/stale liveness decision.
     last_success_age_s = age
     from fanops.pipeline_run import paused as _paused
+
     # T1.3: a paused pump completes no passes BY DESIGN. Reporting that as "no successful pass in Ns"
     # is a lie the operator would page on, so the brake answers FIRST. The liveness `verdict` chain below
     # is untouched — a paused pump still logs run/paused every tick, so daemon_progress reads `alive`.
@@ -671,26 +747,37 @@ def status(cfg: Config, *, interval: int = 600) -> dict:
     elif exec_fail:
         verdict = f"loaded but interpreter not executable: {exec_fail['target']}"
     elif crash:
-        verdict = crash                                      # PID + last exit; daemon_progress does not override
+        verdict = crash  # PID + last exit; daemon_progress does not override
     elif not stale:
-        verdict = "alive"                                    # fresh loop heartbeat (regression path)
+        verdict = "alive"  # fresh loop heartbeat (regression path)
     else:
         alive_mid, progress_line, snap = daemon_progress(cfg)
         run_line = progress_line
-        if alive_mid:                                        # fresh activity governs — never 'stale'/'not running'
+        if alive_mid:  # fresh activity governs — never 'stale'/'not running'
             verdict = "alive"
-        elif snap and progress_line is not None:             # stage held AND log silent past ceiling
-            act = _newest_activity_ts(cfg)                   # report the SILENCE (not stage_age) — matches the word
+        elif snap and progress_line is not None:  # stage held AND log silent past ceiling
+            act = _newest_activity_ts(cfg)  # report the SILENCE (not stage_age) — matches the word
             silent = int((datetime.now(timezone.utc) - act).total_seconds()) if act else 0
             verdict = f"loaded but stage stuck ({snap['stage']} SILENT {silent}s)"
         elif age is None:
             verdict = "loaded but no heartbeat yet"
         else:
             verdict = f"loaded but stale (last heartbeat {int(age)}s ago)"
-    return {"installed": installed, "loaded": loaded, "pid": pid, "last_exit": last_exit,
-            "heartbeat_age_s": age, "last_success_age_s": last_success_age_s, "verdict": verdict,
-            "pass_verdict": pass_verdict, "exec_fail": exec_fail, "run_line": run_line,
-            "root": str(cfg.root), "daemon_root": str(installed_root() or "")}
+    return {
+        "installed": installed,
+        "loaded": loaded,
+        "pid": pid,
+        "last_exit": last_exit,
+        "heartbeat_age_s": age,
+        "last_success_age_s": last_success_age_s,
+        "verdict": verdict,
+        "pass_verdict": pass_verdict,
+        "exec_fail": exec_fail,
+        "run_line": run_line,
+        "root": str(cfg.root),
+        "daemon_root": str(installed_root() or ""),
+    }
+
 
 def stop(cfg: Config, *, remove: bool = False) -> dict:
     """Unload the agent, then CONFIRM the real outcome (W10) instead of hardcoding success: the agent is
@@ -707,12 +794,14 @@ def stop(cfg: Config, *, remove: bool = False) -> dict:
     keeper_stopped = _launchctl("list", KEEPER_LABEL).returncode != 0
     r = _launchctl("bootout", f"gui/{uid}/{LABEL}")
     if r.returncode != 0:
-        _launchctl("unload", "-w", str(plist_path()))    # fallback for older macOS (already-stopped is fine)
+        _launchctl("unload", "-w", str(plist_path()))  # fallback for older macOS (already-stopped is fine)
     stopped = _launchctl("list", LABEL).returncode != 0  # source of truth: not loaded -> stopped
     out = {"label": LABEL, "plist": str(plist_path()), "stopped": stopped, "keeper_stopped": keeper_stopped}
     if remove:
-        with contextlib.suppress(OSError): plist_path().unlink(missing_ok=True)
-        with contextlib.suppress(OSError): keeper_plist_path().unlink(missing_ok=True)
+        with contextlib.suppress(OSError):
+            plist_path().unlink(missing_ok=True)
+        with contextlib.suppress(OSError):
+            keeper_plist_path().unlink(missing_ok=True)
         _cleanup_legacy_artifacts(cfg)
         out["removed"] = True
     return out
@@ -730,6 +819,7 @@ from fanops.daemon_studio import (  # noqa: E402
     studio_plist_path,
 )
 
+
 def tail_logs(cfg: Config, n: int = 40) -> str:
     p = cfg.log_path
     if not p.exists():
@@ -737,13 +827,14 @@ def tail_logs(cfg: Config, n: int = 40) -> str:
     # ECC fix #15: bounded memory — a long-running daemon's run.log can grow large; read the last n
     # lines via a deque instead of loading the whole file into memory to slice it.
     from collections import deque
+
     with p.open() as fh:
         return "\n".join(deque(fh, maxlen=n)).rstrip("\n")
 
 
 # ── internals ────────────────────────────────────────────────────────────────────────────────
 
-_LOG_TAIL_BLOCK = 1 << 16                             # bytes per backwards read of run.log
+_LOG_TAIL_BLOCK = 1 << 16  # bytes per backwards read of run.log
 
 
 def _log_lines_newest_first(p: Path):
@@ -761,7 +852,7 @@ def _log_lines_newest_first(p: Path):
             pos -= step
             fh.seek(pos)
             lines = (fh.read(step) + tail).split(b"\n")
-            tail = lines[0]                               # may begin in the block before this one
+            tail = lines[0]  # may begin in the block before this one
             for raw in reversed(lines[1:]):
                 yield from reversed(raw.decode("utf-8").splitlines())
         yield from reversed(tail.decode("utf-8").splitlines())
@@ -847,7 +938,7 @@ def _pump_code(cfg: Config, pid: int | None) -> str | None:
 # never flips FANOPS_LIVE. The git plane never mutates the tree; the daemon plane's `ensure` may
 # fast-forward it (`_fast_forward_checkout`).
 
-_KICKSTART_HEARTBEAT_TRIES = 60 # confirm one fresh loop heartbeat after a restart (~2 min at 2s)
+_KICKSTART_HEARTBEAT_TRIES = 60  # confirm one fresh loop heartbeat after a restart (~2 min at 2s)
 _KICKSTART_HEARTBEAT_STEP = 2.0
 
 
@@ -875,9 +966,9 @@ def _newest_activity_ts(cfg: Config) -> datetime | None:
             try:
                 rec = json.loads(line)
             except json.JSONDecodeError:
-                continue                                      # any-line TSV is not liveness
+                continue  # any-line TSV is not liveness
             if rec.get("stage") == "heartbeat" and rec.get("origin") != "loop":
-                continue                                      # MANUAL-ONLY heartbeat is not liveness
+                continue  # MANUAL-ONLY heartbeat is not liveness
             ts = rec.get("ts")
             if ts:
                 last_ts = ts
@@ -893,9 +984,9 @@ def _newest_activity_ts(cfg: Config) -> datetime | None:
     return ts.replace(tzinfo=timezone.utc) if ts.tzinfo is None else ts
 
 
-def _heartbeat_fresh_since(cfg: Config, since: datetime, *,
-                           tries: int = _KICKSTART_HEARTBEAT_TRIES,
-                           step: float = _KICKSTART_HEARTBEAT_STEP) -> bool:
+def _heartbeat_fresh_since(
+    cfg: Config, since: datetime, *, tries: int = _KICKSTART_HEARTBEAT_TRIES, step: float = _KICKSTART_HEARTBEAT_STEP
+) -> bool:
     """Poll run.log until owned activity newer than `since` (the restart instant) appears. The
     load-bearing freshness proof: a restarted daemon writes SOME JSON run.log line within its first
     stage (not only a loop heartbeat, which won't land until the first whole pass FINISHES — hours
@@ -922,12 +1013,14 @@ def _version_signal(cfg: Config) -> tuple[str | None, str]:
     a git error, a missing git binary or a hung rev-parse degrades to the version fallback."""
     from fanops.errors import fail_open
     import fanops, pathlib
+
     code_root = pathlib.Path(fanops.__file__).resolve().parent
     try:
-        with fail_open("version_signal.git"):                 # logs the failure, then re-raises
-            r = subprocess.run(["git", "-C", str(code_root), "rev-parse", "HEAD"],
-                               capture_output=True, text=True, timeout=15)
-    except (OSError, subprocess.SubprocessError):             # no git binary, or it hung: degrade, as documented
+        with fail_open("version_signal.git"):  # logs the failure, then re-raises
+            r = subprocess.run(
+                ["git", "-C", str(code_root), "rev-parse", "HEAD"], capture_output=True, text=True, timeout=15
+            )
+    except (OSError, subprocess.SubprocessError):  # no git binary, or it hung: degrade, as documented
         r = None
     head = r.stdout.strip() if r is not None and r.returncode == 0 else ""
     if head:
@@ -941,6 +1034,7 @@ def _version_signal(cfg: Config) -> tuple[str | None, str]:
 
 # ── the three planes (each returns a small verdict dict; tests drive them in isolation) ─────────
 
+
 def _plane_git(cfg: Config) -> dict:
     """ADVISORY git freshness: `git fetch`, then report how far the CODE checkout's `main` trails
     `origin/main`. Runs against the tree holding the running `fanops` package (NOT cfg.root — the DATA
@@ -950,23 +1044,39 @@ def _plane_git(cfg: Config) -> dict:
     surfaced, never fatal. The one tree mutation is the keeper's ff-only `_fast_forward_checkout`, whose
     docstring answers §6."""
     import fanops, pathlib
+
     code_root = pathlib.Path(fanops.__file__).resolve().parent
     behind = ahead = None
     try:
-        fetched = subprocess.run(["git", "-C", str(code_root), "fetch", "origin"],
-                                 capture_output=True, text=True, timeout=60)
+        fetched = subprocess.run(
+            ["git", "-C", str(code_root), "fetch", "origin"], capture_output=True, text=True, timeout=60
+        )
         if fetched.returncode != 0:
-            return {"plane": "git", "ok": True, "behind": None, "ahead": None,
-                    "detail": f"advisory: git fetch failed ({_tail(fetched.stderr, 2) or 'non-zero'}) — skipped freshness check"}
-        rev = subprocess.run(["git", "-C", str(code_root), "rev-list", "--left-right", "--count", "main...origin/main"],
-                             capture_output=True, text=True, timeout=30)
+            return {
+                "plane": "git",
+                "ok": True,
+                "behind": None,
+                "ahead": None,
+                "detail": f"advisory: git fetch failed ({_tail(fetched.stderr, 2) or 'non-zero'}) — skipped freshness check",
+            }
+        rev = subprocess.run(
+            ["git", "-C", str(code_root), "rev-list", "--left-right", "--count", "main...origin/main"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
         if rev.returncode == 0 and rev.stdout.strip():
             parts = rev.stdout.split()
             if len(parts) == 2:
                 ahead, behind = int(parts[0]), int(parts[1])
     except (OSError, subprocess.TimeoutExpired, ValueError) as e:
-        return {"plane": "git", "ok": True, "behind": None, "ahead": None,
-                "detail": f"advisory: freshness check skipped ({type(e).__name__})"}
+        return {
+            "plane": "git",
+            "ok": True,
+            "behind": None,
+            "ahead": None,
+            "detail": f"advisory: freshness check skipped ({type(e).__name__})",
+        }
     if behind is None:
         detail = "advisory: could not compare main to origin/main (skipped)"
     elif behind == 0:
@@ -983,6 +1093,7 @@ _DEPLOY_EXTRAS = ("deploy", "studio", "framing", "igscrape", "asr")
 def _code_checkout_root() -> Path | None:
     """Repo root that holds the running `fanops` package (editable checkout), or None."""
     import fanops
+
     here = Path(fanops.__file__).resolve().parent
     for cand in (here, *here.parents):
         if (cand / "uv.lock").is_file():
@@ -992,6 +1103,7 @@ def _code_checkout_root() -> Path | None:
 
 def _has_uv(pin: str) -> bool:
     import importlib.metadata as md
+
     try:
         return md.version("uv") == pin
     except md.PackageNotFoundError:
@@ -1008,11 +1120,17 @@ def _sync_locked_deps() -> tuple[bool, str]:
     none; `uv sync` leaves pip in a venv that `python -m venv` made, so the next version bump can do the same."""
     root = _code_checkout_root()
     if root is None:
-        return True, ""                                 # no lock beside the package — nothing to sync
+        return True, ""  # no lock beside the package — nothing to sync
 
     def run(*argv: str) -> subprocess.CompletedProcess:
-        return subprocess.run([sys.executable, "-m", *argv], cwd=str(root), capture_output=True, text=True,
-                              timeout=600, env={**os.environ, "UV_PROJECT_ENVIRONMENT": sys.prefix})
+        return subprocess.run(
+            [sys.executable, "-m", *argv],
+            cwd=str(root),
+            capture_output=True,
+            text=True,
+            timeout=600,
+            env={**os.environ, "UV_PROJECT_ENVIRONMENT": sys.prefix},
+        )
 
     project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
     pin = project["tool"]["uv"]["required-version"].removeprefix("==")
@@ -1081,6 +1199,7 @@ def _fast_forward_checkout(cfg: Config) -> str:
     is a gitignored path: git overwrites an ignored file when an incoming commit tracks that path, so
     the data workspace stays safe only while main tracks nothing under it."""
     from fanops.pipeline_run import run_held
+
     root = _code_checkout_root()
     if root is None:
         return "no_checkout"
@@ -1089,8 +1208,11 @@ def _fast_forward_checkout(cfg: Config) -> str:
         return "settling"
     fetched = _git_code(root, "fetch", "origin")
     if fetched is None or fetched.returncode != 0:
-        _log.warning("ensure.fast_forward: git fetch failed in %s — tree untouched (%s)",
-                     root, _tail(fetched.stderr if fetched else "", 2) or "git unavailable")
+        _log.warning(
+            "ensure.fast_forward: git fetch failed in %s — tree untouched (%s)",
+            root,
+            _tail(fetched.stderr if fetched else "", 2) or "git unavailable",
+        )
         return "fetch_failed"
     revs = _git_code(root, "rev-parse", "HEAD", "origin/main", timeout=15)
     shas = (revs.stdout or "").split() if revs is not None and revs.returncode == 0 else []
@@ -1102,8 +1224,9 @@ def _fast_forward_checkout(cfg: Config) -> str:
         return "current"
     anc = _git_code(root, "merge-base", "--is-ancestor", "HEAD", "origin/main", timeout=15)
     if anc is None or anc.returncode != 0:
-        _log.warning("ensure.fast_forward: HEAD %s is not an ancestor of origin/main %s — tree untouched",
-                     head[:12], target[:12])
+        _log.warning(
+            "ensure.fast_forward: HEAD %s is not an ancestor of origin/main %s — tree untouched", head[:12], target[:12]
+        )
         return "diverged"
     if run_held(cfg):
         _log.warning("ensure.fast_forward: run flock held — deferring %s -> %s", head[:12], target[:12])
@@ -1113,8 +1236,7 @@ def _fast_forward_checkout(cfg: Config) -> str:
         err = merged.stderr if merged is not None else ""
         files = _files_merge_would_overwrite(err or "")
         detail = ", ".join(files) if files else (_tail(err or "", 4) or "git missing or timed out")
-        raise DeployRefused(
-            f"ensure.fast_forward: deploy refused {head[:12]} -> {target[:12]}: {detail}")
+        raise DeployRefused(f"ensure.fast_forward: deploy refused {head[:12]} -> {target[:12]}: {detail}")
     _log.warning("ensure.fast_forward: %s -> %s", head[:12], target[:12])
     return "fast_forward"
 
@@ -1133,28 +1255,48 @@ def _plane_daemon(cfg: Config, *, kickstart: bool = True) -> dict:
     (never the tree / 00_control). A failed sync returns ok=False and skips kickstart."""
     try:
         was_running = _confirm_loaded(LABEL)
-        ens = ensure(cfg)                          # aliveness: load if absent / rewrite a stale plist
+        ens = ensure(cfg)  # aliveness: load if absent / rewrite a stale plist
     except DeployRefused as e:
         return {"plane": "daemon", "ok": False, "skipped": False, "restarted": False, "detail": str(e)}
     except (RuntimeError, ToolchainMissingError) as e:
         return {"plane": "daemon", "ok": False, "skipped": True, "restarted": False, "detail": str(e)}
     if not ens.get("loaded"):
-        return {"plane": "daemon", "ok": False, "skipped": False, "restarted": False,
-                "detail": "daemon plist present but launchctl could not load it — run `fanops daemon status`"}
+        return {
+            "plane": "daemon",
+            "ok": False,
+            "skipped": False,
+            "restarted": False,
+            "detail": "daemon plist present but launchctl could not load it — run `fanops daemon status`",
+        }
     sync_ok, sync_note = _sync_locked_deps()
     if not sync_ok:
-        return {"plane": "daemon", "ok": False, "skipped": False, "restarted": False,
-                "detail": sync_note or "deps sync failed"}
-    sync_note = sync_note or ens.get("deps", "")          # ensure syncs a settled pump's venv, so this check is fresh
+        return {
+            "plane": "daemon",
+            "ok": False,
+            "skipped": False,
+            "restarted": False,
+            "detail": sync_note or "deps sync failed",
+        }
+    sync_note = sync_note or ens.get("deps", "")  # ensure syncs a settled pump's venv, so this check is fresh
     if was_running and kickstart:
         since = datetime.now(timezone.utc)
         kr = _launchctl("kickstart", "-k", f"gui/{os.getuid()}/{LABEL}", timeout=_KICKSTART_TIMEOUT)
         if kr.returncode != 0:
-            return {"plane": "daemon", "ok": False, "skipped": False, "restarted": False,
-                    "detail": f"kickstart failed (rc {kr.returncode}: {_tail(kr.stderr, 2) or 'no output'})"}
+            return {
+                "plane": "daemon",
+                "ok": False,
+                "skipped": False,
+                "restarted": False,
+                "detail": f"kickstart failed (rc {kr.returncode}: {_tail(kr.stderr, 2) or 'no output'})",
+            }
         if not _heartbeat_fresh_since(cfg, since):
-            return {"plane": "daemon", "ok": False, "skipped": False, "restarted": True,
-                    "detail": "restarted but no fresh heartbeat within the wait window — check 07_reports/daemon.err"}
+            return {
+                "plane": "daemon",
+                "ok": False,
+                "skipped": False,
+                "restarted": True,
+                "detail": "restarted but no fresh heartbeat within the wait window — check 07_reports/daemon.err",
+            }
         detail = "restarted onto current code; fresh heartbeat confirmed"
         if sync_note:
             detail = f"{detail}; {sync_note}"
@@ -1183,37 +1325,44 @@ def _redeploy_studio(cfg: Config, *, wait: bool = False) -> bool:
     plist (if any)."""
     if not studio_plist_path().exists():
         return False
-    
+
     # Capture old PID to verify replacement
     old_st = studio_agent_status()
     old_pid = old_st.get("pid")
-    
+
     try:
         kr = _launchctl("kickstart", "-k", f"gui/{os.getuid()}/{STUDIO_LABEL}", timeout=_KICKSTART_TIMEOUT)
     except (RuntimeError, ToolchainMissingError):
         return False
     if kr.returncode != 0:
         return False
-    
+
     if not wait:
         from fanops import daemon_studio
+
         return daemon_studio._studio_port_answers()
-        
+
     # Freshness verification: SHA on disk must match serving code.
     # PID replacement: serving PID must differ from old_pid.
     # Generation: if the plist has one, it must match.
     sha, _src = _version_signal(cfg)
     expect_gen = None
     try:
-        import plistlib                                          # no plist / unreadable -> skip generation
+        import plistlib  # no plist / unreadable -> skip generation
+
         pl = plistlib.loads(studio_plist_path().read_bytes())
         env = pl.get("EnvironmentVariables") or {}
         expect_gen = env.get("FANOPS_STUDIO_GENERATION")
     except Exception as exc:
-        _log.debug("daemon._redeploy_studio.plist_generation fail-open: %s: %s",
-                   type(exc).__name__, str(exc)[:200], exc_info=True)
-    
+        _log.debug(
+            "daemon._redeploy_studio.plist_generation fail-open: %s: %s",
+            type(exc).__name__,
+            str(exc)[:200],
+            exc_info=True,
+        )
+
     from fanops import daemon_studio
+
     return daemon_studio._studio_port_answers_within(expect_sha=sha, expect_gen=expect_gen, old_pid=old_pid)
 
 
@@ -1222,6 +1371,7 @@ def _kickstart_studio_if_present(cfg: Config) -> None:
     No-op when the plist is absent. A redeploy hiccup is logged and re-raised by fail_open — it does
     not pretend the resident moved."""
     from fanops.errors import fail_open
+
     with fail_open("kickstart_studio_if_present"):
         _redeploy_studio(cfg)
 
@@ -1235,17 +1385,34 @@ def _plane_studio(cfg: Config) -> dict:
     (in .claude/launch.json). Either way Studio never blocks `up`'s READY (report-only gate posture
     unchanged) — the difference is `fanops up` now cycles Studio instead of just printing a command."""
     from fanops import daemon_studio as daemon_studio_mod
+
     if studio_plist_path().exists():
         if _redeploy_studio(cfg, wait=True):
-            return {"plane": "studio", "ok": True, "report_only": True,
-                    "detail": f"cycled onto current code; answering at http://{STUDIO_DEFAULT_HOST}:{STUDIO_DEFAULT_PORT}"}
-        return {"plane": "studio", "ok": False, "report_only": True,
-                "detail": f"restarted but not answering on {STUDIO_DEFAULT_HOST}:{STUDIO_DEFAULT_PORT} after {int(_STUDIO_PORT_TRIES * _STUDIO_PORT_STEP)}s — check 07_reports/studio.err"}
+            return {
+                "plane": "studio",
+                "ok": True,
+                "report_only": True,
+                "detail": f"cycled onto current code; answering at http://{STUDIO_DEFAULT_HOST}:{STUDIO_DEFAULT_PORT}",
+            }
+        return {
+            "plane": "studio",
+            "ok": False,
+            "report_only": True,
+            "detail": f"restarted but not answering on {STUDIO_DEFAULT_HOST}:{STUDIO_DEFAULT_PORT} after {int(_STUDIO_PORT_TRIES * _STUDIO_PORT_STEP)}s — check 07_reports/studio.err",
+        }
     if daemon_studio_mod._studio_port_answers():
-        return {"plane": "studio", "ok": True, "report_only": True,
-                "detail": f"answering at http://{STUDIO_DEFAULT_HOST}:{STUDIO_DEFAULT_PORT}"}
-    return {"plane": "studio", "ok": False, "report_only": True,
-            "detail": f"not serving — start it with: {_STUDIO_LAUNCH_CMD}"}
+        return {
+            "plane": "studio",
+            "ok": True,
+            "report_only": True,
+            "detail": f"answering at http://{STUDIO_DEFAULT_HOST}:{STUDIO_DEFAULT_PORT}",
+        }
+    return {
+        "plane": "studio",
+        "ok": False,
+        "report_only": True,
+        "detail": f"not serving — start it with: {_STUDIO_LAUNCH_CMD}",
+    }
 
 
 def up(cfg: Config, *, kickstart: bool = True) -> dict:
@@ -1254,16 +1421,17 @@ def up(cfg: Config, *, kickstart: bool = True) -> dict:
     at a FAILING daemon gate: its diagnostic stops the sequence (honesty principle — never READY on an
     unproven plane). git behind-main and a down Studio are surfaced but never block READY."""
     git = _plane_git(cfg)
-    result = {"git": git, "daemon": None, "studio": None,
-              "ready": False, "first_fail": None, "verdict": ""}
+    result = {"git": git, "daemon": None, "studio": None, "ready": False, "first_fail": None, "verdict": ""}
 
-    daemon_p = _plane_daemon(cfg, kickstart=kickstart); result["daemon"] = daemon_p
+    daemon_p = _plane_daemon(cfg, kickstart=kickstart)
+    result["daemon"] = daemon_p
     if not daemon_p["ok"]:
         result["first_fail"] = "daemon"
         result["verdict"] = _render_verdict(result)
         return result
 
-    studio = _plane_studio(cfg); result["studio"] = studio    # report-only: never a gate
+    studio = _plane_studio(cfg)
+    result["studio"] = studio  # report-only: never a gate
     result["ready"] = True
     result["verdict"] = _render_verdict(result)
     return result
@@ -1281,10 +1449,12 @@ def _render_verdict(result: dict) -> str:
 def format_up_report(result: dict) -> list[str]:
     """The 3-line plane status + the verdict, for the CLI to print. A plane not reached (short-circuit)
     prints as pending."""
+
     def line(name: str) -> str:
         p = result.get(name)
         if p is None:
             return f"  [ -- ] {name}: (not reached)"
         mark = "skip" if p.get("skipped") else ("ok  " if p["ok"] else "DOWN")
         return f"  [{mark}] {name}: {p.get('detail', '')}"
+
     return [line("git"), line("daemon"), line("studio"), result["verdict"]]

@@ -1,4 +1,5 @@
 """Duration is the picked window — no owner band, no ingest floor."""
+
 from __future__ import annotations
 import inspect
 import json
@@ -27,8 +28,19 @@ def _write_accounts(cfg, accounts):
 def test_hydrate_does_not_stamp_length_from_cut_policy(tmp_path):
     cfg = Config(root=tmp_path)
     pid = add_persona(cfg, name="Emo", voice="v", cut_policy=["emotional"], niche=["hiphop"])
-    _write_accounts(cfg, [{"handle": "a", "account_id": "1", "platforms": ["instagram"],
-                           "status": "active", "persona_id": pid, "clip_profile": "talk"}])
+    _write_accounts(
+        cfg,
+        [
+            {
+                "handle": "a",
+                "account_id": "1",
+                "platforms": ["instagram"],
+                "status": "active",
+                "persona_id": pid,
+                "clip_profile": "talk",
+            }
+        ],
+    )
     src = inspect.getsource(_hydrate_from_personas)
     assert "acc.clip_profile" not in src
     accts = Accounts.load(cfg)
@@ -54,14 +66,25 @@ def test_fit_window_sites_eof_clamp_only(tmp_path, mocker, site):
     _src(led, cfg, dur=60.0)
     (cfg.sources / "src_1.mp4").parent.mkdir(parents=True, exist_ok=True)
     (cfg.sources / "src_1.mp4").write_bytes(b"\x00")
-    led.add_moment(__import__("fanops.models", fromlist=["Moment"]).Moment(
-        id="mom_1", parent_id="src_1", content_token="14.00-18.00",
-        start=14.0, end=18.0, reason="r", state=__import__("fanops.models", fromlist=["MomentState"]).MomentState.picked))
+    led.add_moment(
+        __import__("fanops.models", fromlist=["Moment"]).Moment(
+            id="mom_1",
+            parent_id="src_1",
+            content_token="14.00-18.00",
+            start=14.0,
+            end=18.0,
+            reason="r",
+            state=__import__("fanops.models", fromlist=["MomentState"]).MomentState.picked,
+        )
+    )
     spy = mocker.patch("fanops.clip.fit_window", wraps=fit_window)
     if site == "render_moment":
-        mocker.patch("fanops.clip.subprocess.run", return_value=type("R", (), {"returncode": 0, "stderr": "", "stdout": ""})())
+        mocker.patch(
+            "fanops.clip.subprocess.run", return_value=type("R", (), {"returncode": 0, "stderr": "", "stdout": ""})()
+        )
         mocker.patch("fanops.clip.render_reframed", return_value=type("R", (), {"returncode": 0})())
         from fanops.models import Fmt, MomentState
+
         led.moments["mom_1"] = led.moments["mom_1"].model_copy(update={"state": MomentState.decided})
         try:
             render_moment(led, cfg, "mom_1", aspect=Fmt.r9x16)
@@ -73,9 +96,11 @@ def test_fit_window_sites_eof_clamp_only(tmp_path, mocker, site):
     elif site == "render_account_cut":
         from fanops.clip import render_account_cut
         from fanops.models import Fmt
+
         mocker.patch("fanops.clip.render_reframed", return_value=type("R", (), {"returncode": 0})())
-        render_account_cut(led, cfg, "mom_1", aspect=Fmt.r9x16, profile="talk",
-                           hook="H", out_path=str(tmp_path / "out.mp4"))
+        render_account_cut(
+            led, cfg, "mom_1", aspect=Fmt.r9x16, profile="talk", hook="H", out_path=str(tmp_path / "out.mp4")
+        )
         kw = spy.call_args.kwargs
         assert kw.get("lo") == 0.0 and kw.get("hi") == 60.0
     else:
@@ -91,18 +116,49 @@ def test_fit_window_sites_eof_clamp_only(tmp_path, mocker, site):
 
 
 def test_moment_pick_prompt_has_no_seconds_target():
-    p = moment_pick_prompt({"duration": 90.0, "transcript": [], "signal_peaks": [],
-                            "language": "en", "guidance": "", "clip_profile": "song"})
+    p = moment_pick_prompt(
+        {
+            "duration": 90.0,
+            "transcript": [],
+            "signal_peaks": [],
+            "language": "en",
+            "guidance": "",
+            "clip_profile": "song",
+        }
+    )
     low = p.lower()
-    for forbidden in ("12-22", "18-35", "8-15", "16-26", "28-45", "target ", "band=",
-                      "short source", "whole source", "6 seconds", "no fixed duration",
-                      "8s", "30s", "stingy", "up to", "align with a transcript line"):
+    for forbidden in (
+        "12-22",
+        "18-35",
+        "8-15",
+        "16-26",
+        "28-45",
+        "target ",
+        "band=",
+        "short source",
+        "whole source",
+        "6 seconds",
+        "no fixed duration",
+        "8s",
+        "30s",
+        "stingy",
+        "up to",
+        "align with a transcript line",
+    ):
         assert forbidden not in low
     assert "verse" in low and "chorus" in low and "exchange" in low and "consecutive" in low
     # Empty transcript: forbidden-string loop above. One-segment payload must surface CUES,
     # not the old vertical-clips prior.
-    p2 = moment_pick_prompt({"duration": 90.0, "transcript": [{"start": 1.0, "end": 3.0, "text": "x"}],
-                             "signal_peaks": [], "language": "en", "guidance": "", "clip_profile": "song"})
+    p2 = moment_pick_prompt(
+        {
+            "duration": 90.0,
+            "transcript": [{"start": 1.0, "end": 3.0, "text": "x"}],
+            "signal_peaks": [],
+            "language": "en",
+            "guidance": "",
+            "clip_profile": "song",
+        }
+    )
     low2 = p2.lower()
     assert "vertical clips" not in low2
     assert "cues" in low2
@@ -111,15 +167,25 @@ def test_moment_pick_prompt_has_no_seconds_target():
 def test_moment_pick_prompt_keeps_lens_omits_band(tmp_path):
     cfg = Config(root=tmp_path)
     accts = Accounts.load(cfg)
-    accts.accounts = [Account(handle="trust", account_id="1", platforms=["instagram"], status="active",
-                              persona="underground fan voice", content_focus="bars only",
-                              cut_policy=["emotional"], selection_scope="credibility_first",
-                              hook_angle="curiosity")]
+    accts.accounts = [
+        Account(
+            handle="trust",
+            account_id="1",
+            platforms=["instagram"],
+            status="active",
+            persona="underground fan voice",
+            content_focus="bars only",
+            cut_policy=["emotional"],
+            selection_scope="credibility_first",
+            hook_angle="curiosity",
+        )
+    ]
     entry = _persona_entry(cfg, accts.accounts[0])
     assert "band" not in entry
     assert entry["directive"]
-    p = moment_pick_prompt({"duration": 60.0, "transcript": [], "signal_peaks": [], "language": "en",
-                            "guidance": "", "personas": [entry]})
+    p = moment_pick_prompt(
+        {"duration": 60.0, "transcript": [], "signal_peaks": [], "language": "en", "guidance": "", "personas": [entry]}
+    )
     assert "select_rule=" in p
     assert "band=" not in p
     assert "16-26" not in p
@@ -129,13 +195,15 @@ def test_moment_pick_prompt_keeps_lens_omits_band(tmp_path):
 def test_pick_personas_opens_gates_without_directive(tmp_path):
     cfg = Config(root=tmp_path)
     accts = Accounts.load(cfg)
-    accts.accounts = [Account(handle="a", account_id="1", platforms=["instagram"], status="active",
-                              persona="voice only")]
+    accts.accounts = [
+        Account(handle="a", account_id="1", platforms=["instagram"], status="active", persona="voice only")
+    ]
     assert len(_pick_personas(cfg, accts)) == 1
 
 
 def test_target_pick_count_is_ceiling_only():
     import fanops.prompts as pmod
+
     assert not hasattr(pmod, "_target_pick_count")
     assert not hasattr(pmod, "_MAX_TARGET_PICKS")
     assert "_target_pick_count" not in inspect.getsource(moment_pick_prompt)
@@ -150,8 +218,9 @@ def test_validate_pick_admits_short_complete_window():
 
 def test_compose_and_produces_summary_no_length_tokens(tmp_path):
     cfg = Config(root=tmp_path)
-    p = Persona(id="p", voice="v", cut_policy=["emotional", "storytelling"], hook_angle="curiosity",
-                hashtag_corpus=["#tag"])
+    p = Persona(
+        id="p", voice="v", cut_policy=["emotional", "storytelling"], hook_angle="curiosity", hashtag_corpus=["#tag"]
+    )
     d = compose_breakdown(cfg, p)
     blob = json.dumps(d) + " ".join(produces_summary(d))
     for token in ("8-15", "16-26", "12-22", "28-45"):
@@ -163,6 +232,7 @@ def test_no_new_model_fields():
     from fanops.models import Moment
     from fanops.accounts import Account
     from fanops.personas import Persona
+
     for forbidden in ("pick_lens", "recipe", "open", "shape", "hook_burn"):
         assert forbidden not in Persona.model_fields
         assert forbidden not in Account.model_fields

@@ -13,14 +13,24 @@
 import pytest
 from fanops.hashtags import is_curatable, norm_tag, tag_defect
 
-_FYP = "#fypppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp"   # 73 p's — was live + shipping
+_FYP = "#fypppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp"  # 73 p's — was live + shipping
 
 
-@pytest.mark.parametrize("tag,why", [
-    (_FYP, "keysmash"), ("#aaaa", "keysmash"), ("#123", "digits"), ("#a", "too short"),
-    ("#" + "x" * 40, "too long"), ("", "empty"), ("#", "empty"), ("   ", "empty"),
-    ("#has space", "charset"), ("#عربي", "charset"),
-])
+@pytest.mark.parametrize(
+    "tag,why",
+    [
+        (_FYP, "keysmash"),
+        ("#aaaa", "keysmash"),
+        ("#123", "digits"),
+        ("#a", "too short"),
+        ("#" + "x" * 40, "too long"),
+        ("", "empty"),
+        ("#", "empty"),
+        ("   ", "empty"),
+        ("#has space", "charset"),
+        ("#عربي", "charset"),
+    ],
+)
 def test_structural_junk_is_refused_with_a_reason(tag, why):
     d = tag_defect(tag)
     assert d, f"{tag} ({why}) must be refused"
@@ -28,14 +38,29 @@ def test_structural_junk_is_refused_with_a_reason(tag, why):
     assert is_curatable(tag) is False
 
 
-@pytest.mark.parametrize("tag", ["#bars", "#lyrics", "#undergroundhiphop", "#hiphopmusic", "#arabicmusic",
-                                 "#rap", "#freestyle", "#rapper", "#podcast", "#storytime", "#rapmusic"])
+@pytest.mark.parametrize(
+    "tag",
+    [
+        "#bars",
+        "#lyrics",
+        "#undergroundhiphop",
+        "#hiphopmusic",
+        "#arabicmusic",
+        "#rap",
+        "#freestyle",
+        "#rapper",
+        "#podcast",
+        "#storytime",
+        "#rapmusic",
+    ],
+)
 def test_catalogue_valid_tags_are_curatable(tag):
     assert tag_defect(tag) is None, f"{tag} is real + catalogue-valid and must survive the gate"
 
 
-@pytest.mark.parametrize("tag", ["#love", "#instagood", "#explore", "#trending", "#art", "#spotify",
-                                 "#fyp", "#reels", "#viral"])
+@pytest.mark.parametrize(
+    "tag", ["#love", "#instagood", "#explore", "#trending", "#art", "#spotify", "#fyp", "#reels", "#viral"]
+)
 def test_broad_tags_are_curatable_because_the_platform_judges_worth(tag):
     # REFUTES the old editorial denylists: these were refused as "generic engagement" / "discovery-owned",
     # i.e. on a taste claim. A tag's worth is now its measured like_count, so the structural gate lets
@@ -46,7 +71,7 @@ def test_broad_tags_are_curatable_because_the_platform_judges_worth(tag):
 def test_hygiene_normalizes_before_judging():
     # the gate must not be bypassable by casing/whitespace
     assert tag_defect(" #AAAA ") and tag_defect("123")
-    assert tag_defect(" #Love ") is None                 # ...and normalization does not invent a defect
+    assert tag_defect(" #Love ") is None  # ...and normalization does not invent a defect
 
 
 def test_keysmash_beats_length_in_the_reason_string():
@@ -59,9 +84,17 @@ def test_structurally_junk_tag_is_not_curatable():
     assert not is_curatable(_FYP)
 
 
-@pytest.mark.parametrize("raw,want", [
-    ("", ""), ("   ", ""), ("#", ""), ("#Love", "#love"), (" #bars ", "#bars"),
-    ("bars", "#bars"), ("##bars", "#bars"),
-])
+@pytest.mark.parametrize(
+    "raw,want",
+    [
+        ("", ""),
+        ("   ", ""),
+        ("#", ""),
+        ("#Love", "#love"),
+        (" #bars ", "#bars"),
+        ("bars", "#bars"),
+        ("##bars", "#bars"),
+    ],
+)
 def test_norm_tag_canonicalizes(raw, want):
     assert norm_tag(raw) == want

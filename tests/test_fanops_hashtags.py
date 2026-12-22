@@ -17,16 +17,19 @@ def _persona(cfg, *, pid="curator"):
     (#hiphop) and the harvest attribution is unambiguous. Linked to an ACTIVE account, because
     _posting_personas narrows discovery to the personas that actually post."""
     from fanops import persona_store
+
     persona_store.add_persona(cfg, name="Hiphop", voice="any register", niche=["hiphop"], id=pid)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(json.dumps({"accounts": [
-        {"handle": "a", "platforms": ["instagram"], "status": "active", "persona_id": pid}]}))
+    cfg.accounts_path.write_text(
+        json.dumps({"accounts": [{"handle": "a", "platforms": ["instagram"], "status": "active", "persona_id": pid}]})
+    )
     return pid
 
 
 def _write_sidecar(cfg, names, *, sid="src_1", lock=None):
     """Persist a source_tag_locks.json row. `names` is the pile; lock defaults to names."""
     from fanops.source_tags_sidecar import source_tag_locks_path
+
     pile = list(names)
     p = source_tag_locks_path(cfg)
     p.parent.mkdir(parents=True, exist_ok=True)
@@ -38,8 +41,11 @@ def _write_sidecar(cfg, names, *, sid="src_1", lock=None):
                 table = raw
         except (OSError, ValueError):
             table = {}
-    table[sid] = {"pile": pile, "lock": list(lock if lock is not None else pile),
-                  "researched_at": "2026-08-17T00:00:00Z"}
+    table[sid] = {
+        "pile": pile,
+        "lock": list(lock if lock is not None else pile),
+        "researched_at": "2026-08-17T00:00:00Z",
+    }
     p.write_text(json.dumps(table))
 
 
@@ -48,13 +54,17 @@ def test_refresh_store_atomic_write_preserves_prior_on_crash(tmp_path, monkeypat
     # The prior file must be established by a REAL measure: empty-due alone only advances the
     # complete stamp; the atomic-crash proof needs a measured tag record on disk to preserve.
     from fanops import controlio
-    cfg = Config(root=tmp_path); _persona(cfg)
-    client = _FakeClient({"#hiphop": 10})                   # no media_count -> volume-due next pass
-    refresh_store(cfg, scrape_client=client)                # establish a valid cache file
+
+    cfg = Config(root=tmp_path)
+    _persona(cfg)
+    client = _FakeClient({"#hiphop": 10})  # no media_count -> volume-due next pass
+    refresh_store(cfg, scrape_client=client)  # establish a valid cache file
     good = cfg.hashtags_path.read_text()
     real_replace = controlio.os.replace
+
     def boom(src, dst):
         raise OSError("simulated crash during replace")
+
     monkeypatch.setattr(controlio.os, "replace", boom)
     with pytest.raises(OSError):
         refresh_store(cfg, scrape_client=client)
@@ -69,22 +79,24 @@ def test_refresh_store_midpass_flush_survives_later_crash(tmp_path, monkeypatch)
     from pathlib import Path
     from fanops import controlio
     from fanops import persona_store as persona_store_mod
+
     cfg = Config(root=tmp_path)
-    niches = [f"seed{i}" for i in range(6)]                 # 6 anchors → flush at measured=5, then final
+    niches = [f"seed{i}" for i in range(6)]  # 6 anchors → flush at measured=5, then final
     persona_store_mod.add_persona(cfg, name="Mid", voice="x", niche=niches, id="mid")
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(json.dumps({"accounts": [
-        {"handle": "a", "platforms": ["instagram"], "status": "active", "persona_id": "mid"}]}))
+    cfg.accounts_path.write_text(
+        json.dumps({"accounts": [{"handle": "a", "platforms": ["instagram"], "status": "active", "persona_id": "mid"}]})
+    )
     metrics = {f"#{n}": float(10 + i) for i, n in enumerate(niches)}
     n_hash = {"n": 0}
     real_replace = controlio.os.replace
 
     def boom_after_first_hashtags_flush(src, dst):
         if Path(dst).name != "hashtags.json":
-            return real_replace(src, dst)                   # any sibling control write must land
+            return real_replace(src, dst)  # any sibling control write must land
         n_hash["n"] += 1
         if n_hash["n"] == 1:
-            return real_replace(src, dst)                   # mid-pass flush lands
+            return real_replace(src, dst)  # mid-pass flush lands
         raise OSError("crash on later hashtags write")
 
     monkeypatch.setattr(controlio.os, "replace", boom_after_first_hashtags_flush)
@@ -92,24 +104,32 @@ def test_refresh_store_midpass_flush_survives_later_crash(tmp_path, monkeypatch)
         refresh_store(cfg, scrape_client=_FakeClient(metrics))
     monkeypatch.setattr(controlio.os, "replace", real_replace)
     raw = json.loads(cfg.hashtags_path.read_text())
-    assert "last_complete_pass" not in raw                  # partial flush must not buy 12h silence
+    assert "last_complete_pass" not in raw  # partial flush must not buy 12h silence
     tags = [k for k in raw if k.startswith("#")]
-    assert len(tags) == 5                                   # accrued through the mid-pass flush
+    assert len(tags) == 5  # accrued through the mid-pass flush
     # MOL-694: the flush is MEASUREMENT crash-safety only — Layer B no longer rides it, so a pass that
     # dies before its end-of-pass derive leaves the corpus alone. The evidence is durable and the
     # fingerprinted safety net (refresh_corpora_if_due) re-derives from it on the next tick.
     from fanops.personas import Personas
+
     assert list(Personas.load(cfg).get("mid").hashtag_corpus or []) == []
 
 
 def test_refresh_store_does_not_write_persona_corpus(tmp_path, monkeypatch):
     """Measurement writes hashtags.json only. Persona.hashtag_corpus stays empty."""
-    cfg = Config(root=tmp_path); pid = _persona(cfg)
+    cfg = Config(root=tmp_path)
+    pid = _persona(cfg)
     from fanops.personas import Personas
+
     assert list(Personas.load(cfg).get(pid).hashtag_corpus or []) == []
-    refresh_store(cfg, scrape_client=_FakeClient(
-        {"#hiphop": 500, "#alpha": 100}, cooccur="#alpha",
-        media_count_by_tag={"#hiphop": 4_000_000, "#alpha": 50_000}))
+    refresh_store(
+        cfg,
+        scrape_client=_FakeClient(
+            {"#hiphop": 500, "#alpha": 100},
+            cooccur="#alpha",
+            media_count_by_tag={"#hiphop": 4_000_000, "#alpha": 50_000},
+        ),
+    )
     corp = list(Personas.load(cfg).get(pid).hashtag_corpus or [])
     assert corp == []
 
@@ -120,8 +140,9 @@ def test_refresh_store_takes_no_ledger_and_no_doctor_gate(tmp_path, monkeypatch)
     assert "led" not in inspect.signature(refresh_store).parameters
     assert "get" not in inspect.signature(refresh_store).parameters
     assert "scrape_client" in inspect.signature(refresh_store).parameters
-    cfg = Config(root=tmp_path); _persona(cfg)
-    assert not (cfg.control / "learn_doctor.json").exists()     # no doctor verdict anywhere
+    cfg = Config(root=tmp_path)
+    _persona(cfg)
+    assert not (cfg.control / "learn_doctor.json").exists()  # no doctor verdict anywhere
     out = refresh_store(cfg, scrape_client=_FakeClient({"#hiphop": 10}))
     assert out["written"] is True and cfg.hashtags_path.exists()  # still writes — no gate
     assert out.get("backend") == "scrape"
@@ -131,29 +152,40 @@ def test_written_file_is_the_flat_record_shape_ranked_by_the_metric(tmp_path, mo
     # The cache is a flat record map written in the SAME order the selection menu uses (`ranked_tags` —
     # size-first since MOL-692), so a reader that just iterates the file already has the menu.
     # `last_complete_pass` is a sibling stamp, not a tag record (MOL-525).
-    cfg = Config(root=tmp_path); _persona(cfg)
-    refresh_store(cfg, scrape_client=_FakeClient(
-        {"#hiphop": 500, "#beta": 900, "#alpha": 100}, cooccur="#alpha #beta",
-        media_count_by_tag={"#hiphop": 5_000, "#beta": 900_000, "#alpha": 200}))
+    cfg = Config(root=tmp_path)
+    _persona(cfg)
+    refresh_store(
+        cfg,
+        scrape_client=_FakeClient(
+            {"#hiphop": 500, "#beta": 900, "#alpha": 100},
+            cooccur="#alpha #beta",
+            media_count_by_tag={"#hiphop": 5_000, "#beta": 900_000, "#alpha": 200},
+        ),
+    )
     blob = json.loads(cfg.hashtags_path.read_text())
     tags = {k: v for k, v in blob.items() if isinstance(v, dict)}
-    assert list(tags) == ranked_tags(tags)                       # menu order on disk
-    assert list(tags) == ["#beta", "#hiphop", "#alpha"]           # media_count desc, NOT median desc
+    assert list(tags) == ranked_tags(tags)  # menu order on disk
+    assert list(tags) == ["#beta", "#hiphop", "#alpha"]  # media_count desc, NOT median desc
     assert blob["#beta"]["graph_id"] == "id-beta" and blob["#beta"]["measured_at"]
-    assert blob["#beta"]["from"] == {"#hiphop": 2}  # two Top medias in fake (MOL-665)          # inbound: niche on beta Top (not outbound)
+    assert blob["#beta"]["from"] == {
+        "#hiphop": 2
+    }  # two Top medias in fake (MOL-665)          # inbound: niche on beta Top (not outbound)
     assert isinstance(blob.get("last_complete_pass"), str) and blob["last_complete_pass"]
-    assert "reach" not in json.dumps(blob)                  # no invented metric key survives
+    assert "reach" not in json.dumps(blob)  # no invented metric key survives
 
 
 def test_measurements_accrue_across_passes(tmp_path, monkeypatch):
     # A later pass that discovers a DIFFERENT slice must ADD to the evidence, not replace it.
     # Age past the 30d remesure floor so the anchor remesures and harvests the new co-tag (MOL-855).
     from datetime import datetime, timezone, timedelta
-    cfg = Config(root=tmp_path); _persona(cfg)
+
+    cfg = Config(root=tmp_path)
+    _persona(cfg)
     t0 = datetime(2026, 7, 1, tzinfo=timezone.utc)
     refresh_store(cfg, scrape_client=_FakeClient({"#hiphop": 500, "#alpha": 100}, cooccur="#alpha"), now=t0)
-    refresh_store(cfg, scrape_client=_FakeClient({"#hiphop": 500, "#beta": 900}, cooccur="#beta"),
-                  now=t0 + timedelta(days=31))
+    refresh_store(
+        cfg, scrape_client=_FakeClient({"#hiphop": 500, "#beta": 900}, cooccur="#beta"), now=t0 + timedelta(days=31)
+    )
     m = load_measurements(cfg)
     assert "#alpha" in m and "#beta" in m
     assert _metric(m["#alpha"]) == 100 and m["#alpha"]["like_count"] == 100
@@ -163,7 +195,8 @@ def test_measurements_accrue_across_passes(tmp_path, monkeypatch):
 def test_refresh_store_no_scrape_aborts_loudly(tmp_path, monkeypatch):
     # Default harvest without injected client refuses instagrapi (no authenticated client).
     monkeypatch.delenv("FANOPS_IG_SCRAPE_USER", raising=False)
-    cfg = Config(root=tmp_path); _persona(cfg)
+    cfg = Config(root=tmp_path)
+    _persona(cfg)
     out = refresh_store(cfg)
     assert out["written"] is False and out["aborted"] == "safari_only"
     assert "instagrapi" in out["reason"]
@@ -174,11 +207,14 @@ def test_refresh_store_no_scrape_aborts_loudly(tmp_path, monkeypatch):
 def test_refresh_store_checkpoint_is_its_own_abort(tmp_path, monkeypatch):
     """HT3 auth_death on Challenge* — injected harvest pass, Safari runtime in production."""
     from instagrapi.exceptions import ChallengeRequired
+
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u")
-    cfg = Config(root=tmp_path); _persona(cfg)
+    cfg = Config(root=tmp_path)
+    _persona(cfg)
 
     class _Dead:
         _fanops_scrape_user = "u"
+
         def hashtag_info(self, _n):
             raise ChallengeRequired("challenge_required")
 
@@ -193,14 +229,19 @@ def test_cmd_hashtags_discover_reports_locks_and_writes_nothing(tmp_path, monkey
     from fanops.ledger import Ledger
     from fanops.models import Source
     from fanops.source_tags_sidecar import source_tag_locks_path
+
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
     led.add_source(Source(id="src_1", source_path=str(tmp_path / "a.mp4"), title="vid"))
     led.save()
     source_tag_locks_path(cfg).parent.mkdir(parents=True, exist_ok=True)
-    source_tag_locks_path(cfg).write_text(json.dumps({
-        "src_1": {"pile": ["#alpha"], "lock": ["#alpha", "#beta"], "researched_at": "2026-08-19T00:00:00Z"},
-    }))
+    source_tag_locks_path(cfg).write_text(
+        json.dumps(
+            {
+                "src_1": {"pile": ["#alpha"], "lock": ["#alpha", "#beta"], "researched_at": "2026-08-19T00:00:00Z"},
+            }
+        )
+    )
     cfg.hashtags_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.hashtags_path.write_text("{}")
     before = cfg.hashtags_path.read_text()
@@ -213,9 +254,12 @@ def test_cmd_hashtags_discover_reports_locks_and_writes_nothing(tmp_path, monkey
 
 def test_cmd_hashtags_discover_ledger_load_failure_exits_1(tmp_path, monkeypatch):
     from fanops.fanops_hashtags import cmd_hashtags_discover
+
     cfg = Config(root=tmp_path)
+
     def boom(_cfg):
         raise OSError("unreadable ledger")
+
     monkeypatch.setattr("fanops.ledger.Ledger.load", boom)
     rc = cmd_hashtags_discover(cfg)
     assert rc == 1
@@ -224,6 +268,7 @@ def test_cmd_hashtags_discover_ledger_load_failure_exits_1(tmp_path, monkeypatch
 
 def test_cmd_hashtags_discover_no_sources(tmp_path):
     from fanops.fanops_hashtags import cmd_hashtags_discover
+
     cfg = Config(root=tmp_path)
     rc = cmd_hashtags_discover(cfg)
     recs = [json.loads(line) for line in cfg.log_path.read_text().splitlines()]
@@ -235,6 +280,7 @@ def test_refresh_store_if_due_throttles_and_fail_open(tmp_path, monkeypatch):
     from datetime import datetime, timezone, timedelta
     from fanops.hashtag_refresh import refresh_store_if_due
     from fanops.ig_safari_shell import reset_safari_tick_slot
+
     monkeypatch.delenv("FANOPS_IG_SCRAPE_USER", raising=False)
     cfg = Config(root=tmp_path)
     assert refresh_store_if_due(cfg)["refreshed"] is False
@@ -264,22 +310,24 @@ def test_throttled_pass_does_not_advance_complete_stamp(tmp_path, monkeypatch):
     from datetime import datetime, timezone, timedelta
     from fanops.hashtag_refresh import refresh_store_if_due
     from fanops.hashtag_scrape_policy import _cooldown_path
-    cfg = Config(root=tmp_path); _persona(cfg)
+
+    cfg = Config(root=tmp_path)
+    _persona(cfg)
     t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
     # First: measure successfully so we have a complete stamp + cache to preserve across a later throttle.
     refresh_store(cfg, scrape_client=_FakeClient({"#hiphop": 50}), now=t0)
     stamp = json.loads(cfg.hashtags_path.read_text())["last_complete_pass"]
-    t_th = t0 + timedelta(days=31)                         # remesure-due so the pass actually opens medias_top
+    t_th = t0 + timedelta(days=31)  # remesure-due so the pass actually opens medias_top
     out1 = refresh_store(cfg, scrape_client=_FakeClient({"#hiphop": 50}, throttle_after=0), now=t_th)
     assert out1["throttled"] is True
     assert json.loads(cfg.hashtags_path.read_text())["last_complete_pass"] == stamp
     assert _cooldown_path(cfg).exists()
-    skip_cool = refresh_store_if_due(cfg, max_age_s=1, scrape_client=_FakeClient({"#hiphop": 50}),
-                                     now=t_th + timedelta(minutes=5))
+    skip_cool = refresh_store_if_due(
+        cfg, max_age_s=1, scrape_client=_FakeClient({"#hiphop": 50}), now=t_th + timedelta(minutes=5)
+    )
     assert skip_cool["refreshed"] is False and skip_cool["reason"] == "cooldown"
     # After complete stamp is still fresh relative to a long max_age, reason stays cooldown (checked first).
-    skip = refresh_store_if_due(cfg, max_age_s=43200, scrape_client=_FakeClient({}),
-                                now=t_th + timedelta(minutes=1))
+    skip = refresh_store_if_due(cfg, max_age_s=43200, scrape_client=_FakeClient({}), now=t_th + timedelta(minutes=1))
     assert skip["refreshed"] is False and skip["reason"] == "cooldown"
 
 
@@ -288,7 +336,9 @@ def test_scrape_throttle_cooldown_backoff_and_success_reset(tmp_path, monkeypatc
     from datetime import datetime, timezone, timedelta
     from fanops.hashtag_refresh import refresh_store_if_due
     from fanops.hashtag_scrape_policy import _cooldown_path, _COOLDOWN_DELAYS_S
-    cfg = Config(root=tmp_path); _persona(cfg)
+
+    cfg = Config(root=tmp_path)
+    _persona(cfg)
     t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
     # Empty cache + immediate throttle → measured=0 no-progress (no hashtags.json write) but cooldown lands.
     out0 = refresh_store(cfg, scrape_client=_FakeClient({"#hiphop": 50}, throttle_after=0), now=t0)
@@ -298,8 +348,7 @@ def test_scrape_throttle_cooldown_backoff_and_success_reset(tmp_path, monkeypatc
     assert cd["streak"] == 1 and cd["reason"] == "RateLimitError"
     assert cd["until"] == (t0 + timedelta(seconds=_COOLDOWN_DELAYS_S[0])).isoformat()
     client = _FakeClient({"#hiphop": 50}, throttle_after=0)
-    blocked = refresh_store_if_due(cfg, max_age_s=1, scrape_client=client,
-                                   now=t0 + timedelta(minutes=29))
+    blocked = refresh_store_if_due(cfg, max_age_s=1, scrape_client=client, now=t0 + timedelta(minutes=29))
     assert blocked["refreshed"] is False and blocked["reason"] == "cooldown" and client.media_calls == []
     # Expire streak-1; throttle again → streak 2 / 1h
     t1 = t0 + timedelta(minutes=31)
@@ -310,18 +359,24 @@ def test_scrape_throttle_cooldown_backoff_and_success_reset(tmp_path, monkeypatc
     t2 = t1 + timedelta(hours=1, minutes=1)
     refresh_store(cfg, scrape_client=_FakeClient({"#hiphop": 50}, throttle_after=0), now=t2)
     assert json.loads(_cooldown_path(cfg).read_text())["streak"] == 3
-    assert json.loads(_cooldown_path(cfg).read_text())["until"] == (
-        t2 + timedelta(seconds=_COOLDOWN_DELAYS_S[2])).isoformat()
+    assert (
+        json.loads(_cooldown_path(cfg).read_text())["until"]
+        == (t2 + timedelta(seconds=_COOLDOWN_DELAYS_S[2])).isoformat()
+    )
     t3 = t2 + timedelta(hours=2, minutes=1)
     refresh_store(cfg, scrape_client=_FakeClient({"#hiphop": 50}, throttle_after=0), now=t3)
     assert json.loads(_cooldown_path(cfg).read_text())["streak"] == 4
-    assert json.loads(_cooldown_path(cfg).read_text())["until"] == (
-        t3 + timedelta(seconds=_COOLDOWN_DELAYS_S[3])).isoformat()
+    assert (
+        json.loads(_cooldown_path(cfg).read_text())["until"]
+        == (t3 + timedelta(seconds=_COOLDOWN_DELAYS_S[3])).isoformat()
+    )
     t4 = t3 + timedelta(hours=6, minutes=1)
     refresh_store(cfg, scrape_client=_FakeClient({"#hiphop": 50}, throttle_after=0), now=t4)
-    assert json.loads(_cooldown_path(cfg).read_text())["streak"] == 5          # still capped at 6h delay
-    assert json.loads(_cooldown_path(cfg).read_text())["until"] == (
-        t4 + timedelta(seconds=_COOLDOWN_DELAYS_S[3])).isoformat()
+    assert json.loads(_cooldown_path(cfg).read_text())["streak"] == 5  # still capped at 6h delay
+    assert (
+        json.loads(_cooldown_path(cfg).read_text())["until"]
+        == (t4 + timedelta(seconds=_COOLDOWN_DELAYS_S[3])).isoformat()
+    )
     # Success with measured>0 clears the file
     t_ok = t4 + timedelta(hours=6, minutes=1)
     ok = refresh_store(cfg, scrape_client=_FakeClient({"#hiphop": 50}), now=t_ok)
@@ -341,15 +396,19 @@ def test_checkpoint_freezes_layer_a_and_stops_reopening_scrape(tmp_path, monkeyp
     import fanops.ig_web_scrape as iws
     from fanops.hashtag_refresh import refresh_store_if_due
     from fanops.hashtag_scrape_policy import _cooldown_path, _AUTH_DEATH_DELAY_S
+
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u")
-    cfg = Config(root=tmp_path); _persona(cfg)
+    cfg = Config(root=tmp_path)
+    _persona(cfg)
     _write_sidecar(cfg, ["#hiphop"])
     t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
     opens = {"n": 0}
     from instagrapi.exceptions import ChallengeRequired
+
     def locked(_cfg, user=None, **_k):
         opens["n"] += 1
         raise ChallengeRequired("challenge_required")
+
     monkeypatch.setattr(iws, "open_web_session", locked)
     out = refresh_store_if_due(cfg, max_age_s=1, now=t0)
     assert out["refreshed"] is False and out["aborted"] == "auth_death"
@@ -373,7 +432,9 @@ def test_login_required_arms_the_laddered_cooldown(tmp_path, monkeypatch):
     from instagrapi.exceptions import LoginRequired
     from fanops.hashtag_refresh import refresh_store_if_due
     from fanops.hashtag_scrape_policy import _cooldown_path, _AUTH_DEATH_DELAY_S, _AUTH_DEATH_REASON
-    cfg = Config(root=tmp_path); _persona(cfg)
+
+    cfg = Config(root=tmp_path)
+    _persona(cfg)
     t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
     out = refresh_store(cfg, scrape_client=_FakeClient({}, refuse=LoginRequired("login_required")), now=t0)
     assert out["aborted"] == _AUTH_DEATH_REASON and out["written"] is False
@@ -382,9 +443,9 @@ def test_login_required_arms_the_laddered_cooldown(tmp_path, monkeypatch):
     assert cd["until"] == (t0 + timedelta(seconds=_AUTH_DEATH_DELAY_S)).isoformat()
     # Past every ladder rung — still held; must NOT re-hit and deepen like the old ladder.
     t1 = t0 + timedelta(hours=7)
-    skip = refresh_store_if_due(cfg, max_age_s=1,
-                                scrape_client=_FakeClient({}, refuse=LoginRequired("login_required")),
-                                now=t1)
+    skip = refresh_store_if_due(
+        cfg, max_age_s=1, scrape_client=_FakeClient({}, refuse=LoginRequired("login_required")), now=t1
+    )
     assert skip["refreshed"] is False and skip["reason"] == "cooldown"
     assert skip["cooldown_reason"] == _AUTH_DEATH_REASON
     cd2 = json.loads(_cooldown_path(cfg).read_text())
@@ -401,10 +462,20 @@ def test_expired_loginrequired_is_stripped_from_cooldown(tmp_path, monkeypatch):
     cfg = Config(root=tmp_path)
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "perca.late")
     now = datetime(2026, 8, 19, 18, 0, tzinfo=timezone.utc)
-    write_json_atomic(_cooldown_path(cfg), {"accounts": {
-        "perca.late": {"until": "2026-08-18T22:45:10+00:00", "reason": "LoginRequired",
-                       "streak": 2, "day": "2026-08-18", "used": 0},
-    }})
+    write_json_atomic(
+        _cooldown_path(cfg),
+        {
+            "accounts": {
+                "perca.late": {
+                    "until": "2026-08-18T22:45:10+00:00",
+                    "reason": "LoginRequired",
+                    "streak": 2,
+                    "day": "2026-08-18",
+                    "used": 0,
+                },
+            }
+        },
+    )
     peers = _healthy_scrape_users(cfg, now, require_budget_room=False)
     assert peers == []
     assert scrape_user_blocked(cfg, "perca.late", now) is True
@@ -418,16 +489,20 @@ def test_expired_session_at_fetch_arms_the_login_cooldown(tmp_path, monkeypatch)
     from fanops.hashtag_refresh import refresh_store_if_due
     from fanops.hashtag_scrape_policy import _cooldown_path, _AUTH_DEATH_DELAY_S, _AUTH_DEATH_REASON
     from instagrapi.exceptions import LoginRequired
+
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u")
-    cfg = Config(root=tmp_path); _persona(cfg)
+    cfg = Config(root=tmp_path)
+    _persona(cfg)
     _write_sidecar(cfg, ["#hiphop"])
     t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
     clients: list[_FakeClient] = []
+
     def make_client():
         c = _FakeClient({}, refuse=LoginRequired("login_required"))
         c._fanops_scrape_user = "u"
         clients.append(c)
         return c
+
     out = refresh_store_if_due(cfg, max_age_s=1, now=t0, scrape_client=make_client())
     assert out["refreshed"] is False and out["aborted"] == _AUTH_DEATH_REASON
     cd = json.loads(_cooldown_path(cfg).read_text())
@@ -437,8 +512,7 @@ def test_expired_session_at_fetch_arms_the_login_cooldown(tmp_path, monkeypatch)
     assert out["cooldown_until"] == rec["until"] and out["cooldown_streak"] == 1
     assert len(clients[0].info_calls) == 1
     for delta in (timedelta(minutes=29), timedelta(hours=7), timedelta(days=8)):
-        skip = refresh_store_if_due(cfg, max_age_s=1, now=t0 + delta,
-                                    scrape_client=make_client())
+        skip = refresh_store_if_due(cfg, max_age_s=1, now=t0 + delta, scrape_client=make_client())
         assert skip["refreshed"] is False and skip["reason"] == "cooldown"
         assert skip["cooldown_reason"] == _AUTH_DEATH_REASON
     assert sum(len(c.info_calls) for c in clients) == 1, "must not re-hit after auth_death"
@@ -460,15 +534,16 @@ def test_outage_level_rises_with_the_streak_and_the_stall():
     """MOL-794: how loud a freeze is must be a FUNCTION of how long it has held, never a constant."""
     from fanops.hashtag_refresh import _REFRESH_CADENCE_S
     from fanops.hashtag_scrape_policy import _outage_level, _COOLDOWN_DELAYS_S
+
     c = _REFRESH_CADENCE_S
-    assert _outage_level(1, 0.0, c) == "info"                       # one skipped tick is routine backoff
+    assert _outage_level(1, 0.0, c) == "info"  # one skipped tick is routine backoff
     assert _outage_level(1, c - 1, c) == "info"
-    assert _outage_level(2, 0.0, c) == "warning"                    # it RE-armed: no longer one bad tick
-    assert _outage_level(1, c, c) == "warning"                      # outlived its own refresh cadence
+    assert _outage_level(2, 0.0, c) == "warning"  # it RE-armed: no longer one bad tick
+    assert _outage_level(1, c, c) == "warning"  # outlived its own refresh cadence
     assert _outage_level(len(_COOLDOWN_DELAYS_S), 0.0, c) == "error"  # ladder capped: retries stopped decaying
-    assert _outage_level(1, 2 * c, c) == "error"                    # two whole cadences with no complete pass
-    assert _outage_level(20, 132.7 * 3600, c) == "error"            # the live 2026-08-07 shape
-    assert _outage_level(None, None, c) == "info"                   # nothing known -> no false alarm
+    assert _outage_level(1, 2 * c, c) == "error"  # two whole cadences with no complete pass
+    assert _outage_level(20, 132.7 * 3600, c) == "error"  # the live 2026-08-07 shape
+    assert _outage_level(None, None, c) == "info"  # nothing known -> no false alarm
 
 
 def test_sustained_cooldown_skip_escalates_instead_of_fading(tmp_path):
@@ -479,24 +554,32 @@ def test_sustained_cooldown_skip_escalates_instead_of_fading(tmp_path):
     from datetime import datetime, timezone, timedelta
     from fanops.hashtag_refresh import refresh_store_if_due
     from fanops.hashtag_scrape_policy import _cooldown_path
-    cfg = Config(root=tmp_path); _persona(cfg)
+
+    cfg = Config(root=tmp_path)
+    _persona(cfg)
     t0 = datetime(2026, 8, 7, 10, 23, tzinfo=timezone.utc)
     _cooldown_path(cfg).parent.mkdir(parents=True, exist_ok=True)
-    _cooldown_path(cfg).write_text(json.dumps({                     # the live blob, verbatim in shape
-        "streak": 20, "until": (t0 + timedelta(hours=4)).isoformat(),
-        "updated_at": (t0 - timedelta(hours=2)).isoformat(), "reason": "login_required"}))
+    _cooldown_path(cfg).write_text(
+        json.dumps(
+            {  # the live blob, verbatim in shape
+                "streak": 20,
+                "until": (t0 + timedelta(hours=4)).isoformat(),
+                "updated_at": (t0 - timedelta(hours=2)).isoformat(),
+                "reason": "login_required",
+            }
+        )
+    )
     cfg.hashtags_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.hashtags_path.write_text(json.dumps({
-        "last_complete_pass": (t0 - timedelta(hours=132.7)).isoformat()}))
+    cfg.hashtags_path.write_text(json.dumps({"last_complete_pass": (t0 - timedelta(hours=132.7)).isoformat()}))
     client = _FakeClient({"#hiphop": 50})
     out = refresh_store_if_due(cfg, scrape_client=client, now=t0)
     assert out["refreshed"] is False and out["reason"] == "cooldown" and out["level"] == "error"
-    assert client.media_calls == []                                 # still no request against the account
+    assert client.media_calls == []  # still no request against the account
     rec = _log_recs(cfg, "scrape_outage")
     assert len(rec) == 1 and rec[0]["level"] == "error"
     assert rec[0]["reason"] == "login_required" and rec[0]["streak"] == "20"
     assert float(rec[0]["stalled_h"]) == pytest.approx(132.7, abs=0.1)
-    assert "scrape-login" in rec[0]["detail"]                       # the stored remedy, not a new one
+    assert "scrape-login" in rec[0]["detail"]  # the stored remedy, not a new one
 
 
 def test_a_first_cooldown_skip_stays_quiet(tmp_path):
@@ -505,15 +588,23 @@ def test_a_first_cooldown_skip_stays_quiet(tmp_path):
     from datetime import datetime, timezone, timedelta
     from fanops.hashtag_refresh import refresh_store_if_due
     from fanops.hashtag_scrape_policy import _cooldown_path
-    cfg = Config(root=tmp_path); _persona(cfg)
+
+    cfg = Config(root=tmp_path)
+    _persona(cfg)
     t0 = datetime(2026, 8, 7, 10, 23, tzinfo=timezone.utc)
     _cooldown_path(cfg).parent.mkdir(parents=True, exist_ok=True)
-    _cooldown_path(cfg).write_text(json.dumps({
-        "streak": 1, "until": (t0 + timedelta(minutes=20)).isoformat(),
-        "updated_at": (t0 - timedelta(minutes=10)).isoformat(), "reason": "throttle"}))
+    _cooldown_path(cfg).write_text(
+        json.dumps(
+            {
+                "streak": 1,
+                "until": (t0 + timedelta(minutes=20)).isoformat(),
+                "updated_at": (t0 - timedelta(minutes=10)).isoformat(),
+                "reason": "throttle",
+            }
+        )
+    )
     cfg.hashtags_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.hashtags_path.write_text(json.dumps({
-        "last_complete_pass": (t0 - timedelta(hours=1)).isoformat()}))
+    cfg.hashtags_path.write_text(json.dumps({"last_complete_pass": (t0 - timedelta(hours=1)).isoformat()}))
     out = refresh_store_if_due(cfg, scrape_client=_FakeClient({"#hiphop": 50}), now=t0)
     assert out["refreshed"] is False and out["reason"] == "cooldown" and out["level"] == "info"
     assert _log_recs(cfg, "scrape_outage") == []
@@ -525,23 +616,34 @@ def test_rearming_during_a_long_stall_logs_louder_than_info(tmp_path):
     fresh pass stays `info`; the same arm behind a five-day stall is an error."""
     from datetime import datetime, timezone, timedelta
     from instagrapi.exceptions import LoginRequired
-    cfg = Config(root=tmp_path); _persona(cfg)
+
+    cfg = Config(root=tmp_path)
+    _persona(cfg)
     t0 = datetime(2026, 8, 7, 10, 23, tzinfo=timezone.utc)
     cfg.hashtags_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.hashtags_path.write_text(json.dumps({
-        "#hiphop": {"graph_id": "id-hiphop", METRIC_FIELD: 50.0,
-                    "measured_at": (t0 - timedelta(hours=1)).isoformat()},
-        "last_complete_pass": (t0 - timedelta(hours=1)).isoformat()}))
+    cfg.hashtags_path.write_text(
+        json.dumps(
+            {
+                "#hiphop": {
+                    "graph_id": "id-hiphop",
+                    METRIC_FIELD: 50.0,
+                    "measured_at": (t0 - timedelta(hours=1)).isoformat(),
+                },
+                "last_complete_pass": (t0 - timedelta(hours=1)).isoformat(),
+            }
+        )
+    )
     refresh_store(cfg, scrape_client=_FakeClient({}, refuse=LoginRequired("login_required")), now=t0)
     arms = _log_recs(cfg, "scrape_cooldown")
-    assert arms and arms[-1]["streak"] == "1" and arms[-1]["level"] == "info"   # routine first arm
+    assert arms and arms[-1]["streak"] == "1" and arms[-1]["level"] == "info"  # routine first arm
     blob = json.loads(cfg.hashtags_path.read_text())
     blob["last_complete_pass"] = (t0 - timedelta(days=5)).isoformat()
     cfg.hashtags_path.write_text(json.dumps(blob))
-    refresh_store(cfg, scrape_client=_FakeClient({}, refuse=LoginRequired("login_required")),
-                  now=t0 + timedelta(hours=1))
+    refresh_store(
+        cfg, scrape_client=_FakeClient({}, refuse=LoginRequired("login_required")), now=t0 + timedelta(hours=1)
+    )
     arms = _log_recs(cfg, "scrape_cooldown")
-    assert arms[-1]["streak"] == "2" and arms[-1]["level"] == "error"           # same event, now an outage
+    assert arms[-1]["streak"] == "2" and arms[-1]["level"] == "error"  # same event, now an outage
 
 
 def test_partial_progress_then_throttle_still_arms_a_cooldown(tmp_path, monkeypatch):
@@ -551,27 +653,30 @@ def test_partial_progress_then_throttle_still_arms_a_cooldown(tmp_path, monkeypa
     from datetime import datetime, timezone, timedelta
     from fanops.hashtag_refresh import refresh_store_if_due
     from fanops.hashtag_scrape_policy import _cooldown_path, _persist_cooldown, _COOLDOWN_DELAYS_S
-    cfg = Config(root=tmp_path); _persona(cfg)
+
+    cfg = Config(root=tmp_path)
+    _persona(cfg)
     t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
     _persist_cooldown(cfg, t0 - timedelta(hours=3), reason="throttle")
-    _persist_cooldown(cfg, t0 - timedelta(hours=2), reason="throttle")      # prior streak = 2
+    _persist_cooldown(cfg, t0 - timedelta(hours=2), reason="throttle")  # prior streak = 2
     # #hiphop measures, harvests #alpha, and the co-tag's medias_top throttles: measured=1 + throttle.
-    out = refresh_store(cfg, scrape_client=_FakeClient({"#hiphop": 50, "#alpha": 100}, cooccur="#alpha",
-                                                       throttle_after=1), now=t0)
+    out = refresh_store(
+        cfg, scrape_client=_FakeClient({"#hiphop": 50, "#alpha": 100}, cooccur="#alpha", throttle_after=1), now=t0
+    )
     assert out["measured"] == 1 and out["throttled"] is True and out["written"] is True
     raw = json.loads(cfg.hashtags_path.read_text())
-    assert "#hiphop" in raw                                # partial evidence is still durable
-    assert "last_complete_pass" not in raw                 # an early stop never buys the 12h silence
+    assert "#hiphop" in raw  # partial evidence is still durable
+    assert "last_complete_pass" not in raw  # an early stop never buys the 12h silence
     cd = json.loads(_cooldown_path(cfg).read_text())
     assert cd["reason"] == "RateLimitError"
-    assert cd["streak"] == 3                               # prior 2 NOT cleared — bump to 3 (no sawtooth)
-    assert cd["until"] == (t0 + timedelta(seconds=_COOLDOWN_DELAYS_S[2])).isoformat()   # 2h rung
+    assert cd["streak"] == 3  # prior 2 NOT cleared — bump to 3 (no sawtooth)
+    assert cd["until"] == (t0 + timedelta(seconds=_COOLDOWN_DELAYS_S[2])).isoformat()  # 2h rung
     assert cd["day"] == "2026-07-01" and cd["used"] >= 1 and isinstance(cd.get("accounts"), dict)
     assert out["cooldown_until"] == cd["until"]
     nxt = _FakeClient({"#hiphop": 50})
     skip = refresh_store_if_due(cfg, max_age_s=1, scrape_client=nxt, now=t0 + timedelta(minutes=29))
     assert skip["refreshed"] is False and skip["reason"] == "cooldown"
-    assert nxt.info_calls == [] and nxt.media_calls == []   # not one request against a throttling account
+    assert nxt.info_calls == [] and nxt.media_calls == []  # not one request against a throttling account
 
 
 def test_partial_progress_then_login_required_still_arms_a_cooldown(tmp_path, monkeypatch):
@@ -582,15 +687,16 @@ def test_partial_progress_then_login_required_still_arms_a_cooldown(tmp_path, mo
 
     class _DeadAfterFirst(_FakeClient):
         """First tag lands; the session dies on the next medias_top."""
+
         def hashtag_medias_top(self, name, amount=9):
             if self.media_calls:
                 raise LoginRequired("login_required")
             return super().hashtag_medias_top(name, amount=amount)
 
-    cfg = Config(root=tmp_path); _persona(cfg)
+    cfg = Config(root=tmp_path)
+    _persona(cfg)
     t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
-    out = refresh_store(cfg, scrape_client=_DeadAfterFirst({"#hiphop": 50, "#alpha": 100},
-                                                           cooccur="#alpha"), now=t0)
+    out = refresh_store(cfg, scrape_client=_DeadAfterFirst({"#hiphop": 50, "#alpha": 100}, cooccur="#alpha"), now=t0)
     assert out["measured"] == 1 and out["written"] is True
     assert out["throttled"] is True
     raw = json.loads(cfg.hashtags_path.read_text())
@@ -601,12 +707,12 @@ def test_partial_progress_then_login_required_still_arms_a_cooldown(tmp_path, mo
     assert cd["day"] == "2026-07-01" and cd["used"] >= 1
 
 
-
 def test_graph_measures_the_remeasure_only_and_safari_keeps_the_rest():
     """Meta Graph Hashtag Search is the remeasure's first source, never the Layer A harvest; the Safari scrape
     path stays for what Graph does not reach."""
     import inspect
     from fanops import hashtag_refresh as hashtag_refresh_mod
+
     src = inspect.getsource(hashtag_refresh_mod._refresh_pass)
     assert "graph = not harvest and _graph_ready(cfg)" in src
     assert "resolve_hashtag_scrape" in src
@@ -617,6 +723,7 @@ def test_clear_cooldown_keeps_per_account_updated_at(tmp_path):
     """Per-user clear must not wipe accounts[user].updated_at that _persist_cooldown wrote."""
     from datetime import datetime, timezone, timedelta
     from fanops.hashtag_scrape_policy import _clear_cooldown, _cooldown_path, _persist_cooldown
+
     cfg = Config(root=tmp_path)
     t0 = datetime(2026, 8, 11, 12, 0, tzinfo=timezone.utc)
     _persist_cooldown(cfg, t0, reason="checkpoint", delay_s=12 * 3600, user="mark", used_delta=1)
@@ -644,8 +751,14 @@ def test_scrape_login_clears_only_the_safari_logged_in_users_auth_hold(tmp_path,
     import fanops.ig_hashtag_scrape as igs
     import fanops.ig_safari_shell as shell
     from fanops.hashtag_refresh import cmd_hashtags_scrape_login
-    from fanops.hashtag_scrape_policy import (_AUTH_DEATH_DELAY_S, _AUTH_DEATH_REASON, _is_auth_hold,
-                                              _load_cooldown_blob, _persist_cooldown)
+    from fanops.hashtag_scrape_policy import (
+        _AUTH_DEATH_DELAY_S,
+        _AUTH_DEATH_REASON,
+        _is_auth_hold,
+        _load_cooldown_blob,
+        _persist_cooldown,
+    )
+
     monkeypatch.setitem(sys.modules, "instagrapi", None)
     users = ["markmakmouly", "cisumwolfhom", "perca.late"]
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", ",".join(users))
@@ -653,7 +766,9 @@ def test_scrape_login_clears_only_the_safari_logged_in_users_auth_hold(tmp_path,
     t0 = datetime(2026, 12, 19, 12, 0, tzinfo=timezone.utc)
     for u in users:
         _persist_cooldown(cfg, t0, reason=_AUTH_DEATH_REASON, delay_s=_AUTH_DEATH_DELAY_S, user=u)
-    refusal = 'safari could not open Instagram in the "perca" profile window: Not authorized to send Apple events (-1743)'
+    refusal = (
+        'safari could not open Instagram in the "perca" profile window: Not authorized to send Apple events (-1743)'
+    )
     seated = []
 
     def ensure(_cfg, user=None, **_k):
@@ -661,6 +776,7 @@ def test_scrape_login_clears_only_the_safari_logged_in_users_auth_hold(tmp_path,
         if user == "perca.late":
             raise igs.ScrapeUnavailable(refusal)
         return True
+
     monkeypatch.setattr(igs, "ensure_scrape_safari", ensure)
     monkeypatch.setattr(shell, "safari_logged_in", lambda user: user == "markmakmouly")
     assert cmd_hashtags_scrape_login(cfg) == 0
@@ -670,18 +786,32 @@ def test_scrape_login_clears_only_the_safari_logged_in_users_auth_hold(tmp_path,
     assert _is_auth_hold(accounts["cisumwolfhom"]) and _is_auth_hold(accounts["perca.late"])
     assert [r["user"] for r in _log_recs(cfg, "scrape_login_ok")] == ["markmakmouly"]
     assert {r["user"]: r["reason"] for r in _log_recs(cfg, "scrape_login_failed")} == {
-        "cisumwolfhom": 'log in to Instagram in Safari\'s "Personal" window', "perca.late": refusal}
+        "cisumwolfhom": 'log in to Instagram in Safari\'s "Personal" window',
+        "perca.late": refusal,
+    }
 
 
 def test_scrape_login_exits_2_when_no_safari_seat_is_logged_in(tmp_path, monkeypatch):
     import fanops.ig_hashtag_scrape as igs
     import fanops.ig_safari_shell as shell
     from fanops.hashtag_refresh import cmd_hashtags_scrape_login
-    from fanops.hashtag_scrape_policy import _AUTH_DEATH_DELAY_S, _AUTH_DEATH_REASON, _is_auth_hold, _load_cooldown_blob, _persist_cooldown
+    from fanops.hashtag_scrape_policy import (
+        _AUTH_DEATH_DELAY_S,
+        _AUTH_DEATH_REASON,
+        _is_auth_hold,
+        _load_cooldown_blob,
+        _persist_cooldown,
+    )
+
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "a,b")
     cfg = Config(root=tmp_path)
-    _persist_cooldown(cfg, datetime(2026, 12, 19, tzinfo=timezone.utc), reason=_AUTH_DEATH_REASON,
-                      delay_s=_AUTH_DEATH_DELAY_S, user="a")
+    _persist_cooldown(
+        cfg,
+        datetime(2026, 12, 19, tzinfo=timezone.utc),
+        reason=_AUTH_DEATH_REASON,
+        delay_s=_AUTH_DEATH_DELAY_S,
+        user="a",
+    )
     monkeypatch.setattr(igs, "ensure_scrape_safari", lambda *_a, **_k: False)
     monkeypatch.setattr(shell, "safari_logged_in", lambda _u: False)
     assert cmd_hashtags_scrape_login(cfg) == 2
@@ -695,6 +825,7 @@ def test_healthy_scrape_users_lru_oldest_updated_at_first(tmp_path, monkeypatch)
     from datetime import datetime, timezone
     from fanops.hashtag_scrape_policy import _clear_cooldown, _healthy_scrape_users, _persist_cooldown
     from fanops.ig_web_scrape import open_web_session
+
     cfg = Config(root=tmp_path)
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "a,b,c")
     t0 = datetime(2026, 8, 11, 12, 0, tzinfo=timezone.utc)
@@ -711,16 +842,19 @@ def test_healthy_scrape_users_default_skips_loginrequired_freeze(tmp_path, monke
     from datetime import datetime, timezone
     from fanops.controlio import write_json_atomic
     from fanops.hashtag_scrape_policy import _cooldown_path, _healthy_scrape_users
+
     cfg = Config(root=tmp_path)
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "mark,cisum")
     t0 = datetime(2026, 8, 18, 14, 0, tzinfo=timezone.utc)
-    write_json_atomic(_cooldown_path(cfg), {
-        "accounts": {
-            "mark": {"until": "2099-01-01T00:00:00+00:00", "streak": 1,
-                     "reason": "LoginRequired"},
-            "cisum": {"until": "2099-01-01T00:00:00+00:00", "streak": 1,
-                      "reason": "throttle"},
-        }})
+    write_json_atomic(
+        _cooldown_path(cfg),
+        {
+            "accounts": {
+                "mark": {"until": "2099-01-01T00:00:00+00:00", "streak": 1, "reason": "LoginRequired"},
+                "cisum": {"until": "2099-01-01T00:00:00+00:00", "streak": 1, "reason": "throttle"},
+            }
+        },
+    )
     assert _healthy_scrape_users(cfg, t0) == []
     assert _healthy_scrape_users(cfg, t0, require_budget_room=True) == []
     assert _healthy_scrape_users(cfg, t0, require_budget_room=False) == []
@@ -730,7 +864,9 @@ def test_corrupt_cooldown_refuses_the_tick_and_keeps_the_file(tmp_path):
     from datetime import datetime, timezone
     from fanops.hashtag_refresh import refresh_store_if_due
     from fanops.hashtag_scrape_policy import _cooldown_path
-    cfg = Config(root=tmp_path); _persona(cfg)
+
+    cfg = Config(root=tmp_path)
+    _persona(cfg)
     _write_sidecar(cfg, ["#hiphop"])
     t0 = datetime(2026, 7, 1, tzinfo=timezone.utc)
     _cooldown_path(cfg).parent.mkdir(parents=True, exist_ok=True)
@@ -750,6 +886,7 @@ def test_corrupt_cooldown_is_an_error_scrape_outage_with_a_remedy_that_clears_it
     from datetime import datetime, timezone
     from fanops.hashtag_refresh import refresh_store_if_due
     from fanops.hashtag_scrape_policy import _cooldown_path
+
     cfg = Config(root=tmp_path)
     _write_sidecar(cfg, ["#hiphop"])
     t0 = datetime(2026, 7, 1, tzinfo=timezone.utc)
@@ -757,17 +894,16 @@ def test_corrupt_cooldown_is_an_error_scrape_outage_with_a_remedy_that_clears_it
     _cooldown_path(cfg).write_text("{not-json")
     client = _FakeClient({"#hiphop": 10})
     out = refresh_store_if_due(cfg, max_age_s=1, scrape_client=client, now=t0)
-    assert out == {"refreshed": False, "reason": "cooldown", "level": "error",
-                   "cooldown_reason": "cooldown_unreadable"}
+    assert out == {"refreshed": False, "reason": "cooldown", "level": "error", "cooldown_reason": "cooldown_unreadable"}
     assert client.info_calls == [] and client.media_calls == []
     assert _log_recs(cfg, "refresh_error") == []
     rec = _log_recs(cfg, "scrape_outage")
     assert len(rec) == 1 and rec[0]["level"] == "error" and rec[0]["reason"] == "cooldown_unreadable"
     detail = rec[0]["detail"]
-    assert ".hashtag_scrape_cooldown.json invalid: Expecting property name" in detail   # the file and the cause
+    assert ".hashtag_scrape_cooldown.json invalid: Expecting property name" in detail  # the file and the cause
     assert "delete it" in detail and "auth hold" in detail and "UTC-day request count" in detail
     assert "scrape-login does not clear it" in detail
-    _cooldown_path(cfg).unlink()                                  # the remedy
+    _cooldown_path(cfg).unlink()  # the remedy
     out = refresh_store_if_due(cfg, max_age_s=1, scrape_client=client, now=t0)
     assert out["refreshed"] is True and "#hiphop" in load_measurements(cfg)
     assert len(_log_recs(cfg, "scrape_outage")) == 1
@@ -776,15 +912,18 @@ def test_corrupt_cooldown_is_an_error_scrape_outage_with_a_remedy_that_clears_it
 def test_zero_progress_pass_preserves_hashtags_bytes(tmp_path, monkeypatch):
     """MOL-695: measured==0 with no tag mutation → byte/mtime-identical hashtags.json."""
     from datetime import datetime, timezone, timedelta
-    cfg = Config(root=tmp_path); _persona(cfg)
+
+    cfg = Config(root=tmp_path)
+    _persona(cfg)
     t0 = datetime(2026, 7, 1, tzinfo=timezone.utc)
     refresh_store(cfg, scrape_client=_FakeClient({"#hiphop": 50}), now=t0)
     before = cfg.hashtags_path.read_bytes()
     mtime = cfg.hashtags_path.stat().st_mtime_ns
     stamp = json.loads(before)["last_complete_pass"]
     # Age past complete gate but refuse the only due work → measured=0, cache unchanged.
-    out = refresh_store(cfg, scrape_client=_FakeClient({}, refuse_tags={"#hiphop", "hiphop"}),
-                        now=t0 + timedelta(hours=25))
+    out = refresh_store(
+        cfg, scrape_client=_FakeClient({}, refuse_tags={"#hiphop", "hiphop"}), now=t0 + timedelta(hours=25)
+    )
     assert out["measured"] == 0 and out["written"] is False and out.get("reason") == "zero measured"
     assert cfg.hashtags_path.read_bytes() == before
     assert cfg.hashtags_path.stat().st_mtime_ns == mtime
@@ -794,18 +933,29 @@ def test_zero_progress_pass_preserves_hashtags_bytes(tmp_path, monkeypatch):
 def test_empty_due_queue_with_sessions_advances_complete_stamp(tmp_path, monkeypatch):
     """Empty due queue must not fake no_scrape when session peers exist; advance last_complete_pass."""
     from datetime import datetime, timezone, timedelta
-    cfg = Config(root=tmp_path); _persona(cfg)
+
+    cfg = Config(root=tmp_path)
+    _persona(cfg)
     now = datetime(2026, 8, 11, 12, 0, tzinfo=timezone.utc)
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "markmakmouly,cisumwolfhom,perca.late")
     measured_at = (now - timedelta(days=1)).isoformat()
     old_stamp = (now - timedelta(hours=13)).isoformat()
     cfg.hashtags_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.hashtags_path.write_text(json.dumps({
-        "last_complete_pass": old_stamp,
-        "#hiphop": {"graph_id": "1", "play_count": 100.0, "like_count": 10.0,
-                    "media_count": 50_000.0, "media_count_at": measured_at,
-                    "measured_at": measured_at},
-    }))
+    cfg.hashtags_path.write_text(
+        json.dumps(
+            {
+                "last_complete_pass": old_stamp,
+                "#hiphop": {
+                    "graph_id": "1",
+                    "play_count": 100.0,
+                    "like_count": 10.0,
+                    "media_count": 50_000.0,
+                    "media_count_at": measured_at,
+                    "measured_at": measured_at,
+                },
+            }
+        )
+    )
     out = refresh_store(cfg, scrape_client=_FakeClient({}), now=now)
     blob = json.loads(cfg.hashtags_path.read_text())
     assert out.get("written") is True and out.get("tried") == 0
@@ -819,16 +969,32 @@ def test_zero_progress_still_writes_when_tag_records_mutate(tmp_path, monkeypatc
     The zero-progress skip compares the write projection against the map ON DISK — comparing it against
     another projection would hide eviction, since the projection is what evicts."""
     from datetime import datetime, timezone
-    cfg = Config(root=tmp_path); _persona(cfg)
+
+    cfg = Config(root=tmp_path)
+    _persona(cfg)
     now = datetime(2026, 7, 28, tzinfo=timezone.utc)
     cfg.hashtags_path.parent.mkdir(parents=True, exist_ok=True)
     # Orphan non-anchor with dead `from` — _records_for_write evicts it even with no new measures.
-    cfg.hashtags_path.write_text(json.dumps({
-        "#hiphop": {"graph_id": "id-hiphop", "like_count": 10.0, "media_count": 100.0,
-                    "media_count_at": now.isoformat(), "measured_at": now.isoformat()},
-        "#orphan": {"graph_id": "id-orphan", "like_count": 9.0,
-                    "measured_at": now.isoformat(), "from": {"#punchlines": 4}},
-        "last_complete_pass": now.isoformat()}))
+    cfg.hashtags_path.write_text(
+        json.dumps(
+            {
+                "#hiphop": {
+                    "graph_id": "id-hiphop",
+                    "like_count": 10.0,
+                    "media_count": 100.0,
+                    "media_count_at": now.isoformat(),
+                    "measured_at": now.isoformat(),
+                },
+                "#orphan": {
+                    "graph_id": "id-orphan",
+                    "like_count": 9.0,
+                    "measured_at": now.isoformat(),
+                    "from": {"#punchlines": 4},
+                },
+                "last_complete_pass": now.isoformat(),
+            }
+        )
+    )
     before = cfg.hashtags_path.read_text()
     out = refresh_store(cfg, scrape_client=_FakeClient({}, refuse_tags={"#hiphop", "hiphop"}), now=now)
     assert out["measured"] == 0 and out["written"] is True
@@ -840,30 +1006,36 @@ def _many_anchor_persona(cfg, n, *, pid="many"):
     """A posting persona with `n` distinct niche terms → n unmeasured anchors → n measures in one pass.
     Every co-tag a fake caption carries is itself an anchor, so nothing is discovered off-queue."""
     from fanops import persona_store as persona_store_mod
+
     niches = [f"seed{i:02d}" for i in range(n)]
     persona_store_mod.add_persona(cfg, name="Many", voice="x", niche=niches, id=pid)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(json.dumps({"accounts": [
-        {"handle": "a", "platforms": ["instagram"], "status": "active", "persona_id": pid}]}))
+    cfg.accounts_path.write_text(
+        json.dumps({"accounts": [{"handle": "a", "platforms": ["instagram"], "status": "active", "persona_id": pid}]})
+    )
     return {f"#{n_}": float(10 + i) for i, n_ in enumerate(niches)}
 
 
 def test_midpass_flush_does_not_write_persona_corpus(tmp_path, monkeypatch):
     """A 20-measure pass flushes 4 times for crash safety; corpus stays empty."""
     import fanops.hashtag_refresh as hr
+
     cfg = Config(root=tmp_path)
     metrics = _many_anchor_persona(cfg, 20)
     writes = {"n": 0}
     real_write = hr.write_json_atomic
+
     def counted_write(path, *a, **k):
         if getattr(path, "name", "") == "hashtags.json":
             writes["n"] += 1
         return real_write(path, *a, **k)
+
     monkeypatch.setattr(hr, "write_json_atomic", counted_write)
     out = refresh_store(cfg, scrape_client=_FakeClient(metrics))
     assert out["written"] is True and out["measured"] == 20
-    assert writes["n"] == 5                                  # KEEP: flushes at 5/10/15/20 + the final write
+    assert writes["n"] == 5  # KEEP: flushes at 5/10/15/20 + the final write
     from fanops.personas import Personas
+
     assert list(Personas.load(cfg).get("many").hashtag_corpus or []) == []
 
 
@@ -875,6 +1047,7 @@ def test_throttled_pass_with_progress_still_writes(tmp_path, monkeypatch):
     assert out["throttled"] is True and out["measured"] == 6  # crossed one mid-pass flush, then stopped
     assert out["written"] is True
     from fanops.personas import Personas
+
     assert list(Personas.load(cfg).get("many").hashtag_corpus or []) == []
 
 
@@ -886,25 +1059,43 @@ def test_try_cap_stop_with_progress_still_writes(tmp_path, monkeypatch):
     out = refresh_store(cfg, scrape_client=_FakeClient(metrics))
     assert out["throttled"] is True and out["tried"] == 7 and out["measured"] == 7
     from fanops.personas import Personas
+
     assert list(Personas.load(cfg).get("many").hashtag_corpus or []) == []
 
 
 def test_eviction_only_write_does_not_touch_persona_corpus(tmp_path, monkeypatch):
     """measured==0 pass that writes only because an orphan was evicted leaves corpus empty."""
     from datetime import datetime, timezone
-    cfg = Config(root=tmp_path); pid = _persona(cfg)
+
+    cfg = Config(root=tmp_path)
+    pid = _persona(cfg)
     now = datetime(2026, 7, 28, tzinfo=timezone.utc)
     cfg.hashtags_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.hashtags_path.write_text(json.dumps({
-        "#hiphop": {"graph_id": "id-hiphop", "like_count": 10.0, "media_count": 100.0,
-                    "media_count_at": now.isoformat(), "measured_at": now.isoformat()},
-        "#orphan": {"graph_id": "id-orphan", "like_count": 9.0,
-                    "measured_at": now.isoformat(), "from": {"#punchlines": 4}},
-        "last_complete_pass": now.isoformat()}))
+    cfg.hashtags_path.write_text(
+        json.dumps(
+            {
+                "#hiphop": {
+                    "graph_id": "id-hiphop",
+                    "like_count": 10.0,
+                    "media_count": 100.0,
+                    "media_count_at": now.isoformat(),
+                    "measured_at": now.isoformat(),
+                },
+                "#orphan": {
+                    "graph_id": "id-orphan",
+                    "like_count": 9.0,
+                    "measured_at": now.isoformat(),
+                    "from": {"#punchlines": 4},
+                },
+                "last_complete_pass": now.isoformat(),
+            }
+        )
+    )
     out = refresh_store(cfg, scrape_client=_FakeClient({}, refuse_tags={"#hiphop", "hiphop"}), now=now)
     assert out["measured"] == 0 and out["written"] is True
     assert "#orphan" not in load_measurements(cfg)
     from fanops.personas import Personas
+
     assert list(Personas.load(cfg).get(pid).hashtag_corpus or []) == []
 
 
@@ -912,34 +1103,63 @@ def test_refresh_pass_priority_queue_due_tiers(tmp_path, monkeypatch):
     """MOL-855: unmeasured anchor → missing volume → ≥30d remesure (oldest first); <30d skipped."""
     from datetime import datetime, timezone, timedelta
     from fanops import persona_store as persona_store_mod
+
     now = datetime(2026, 7, 29, 12, 0, tzinfo=timezone.utc)
     cfg = Config(root=tmp_path)
     persona_store_mod.add_persona(cfg, name="A", voice="x", niche=["newroot"], id="a")
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(json.dumps({"accounts": [
-        {"handle": "a", "platforms": ["instagram"], "status": "active", "persona_id": "a"}]}))
+    cfg.accounts_path.write_text(
+        json.dumps({"accounts": [{"handle": "a", "platforms": ["instagram"], "status": "active", "persona_id": "a"}]})
+    )
     cfg.hashtags_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.hashtags_path.write_text(json.dumps({
-        "#missingvol": {"graph_id": "id-missingvol", "like_count": 11.0,
-                        "measured_at": (now - timedelta(hours=2)).isoformat(),
-                        "from": {"#newroot": 2}},
-        "#oldermeasure": {"graph_id": "id-oldermeasure", "like_count": 22.0, "media_count": 500.0,
-                          "media_count_at": (now - timedelta(days=2)).isoformat(),
-                          "measured_at": (now - timedelta(days=40)).isoformat(),
-                          "from": {"#newroot": 2}},
-        "#newermeasure": {"graph_id": "id-newermeasure", "like_count": 33.0, "media_count": 600.0,
-                          "media_count_at": (now - timedelta(days=2)).isoformat(),
-                          "measured_at": (now - timedelta(days=31)).isoformat(),
-                          "from": {"#newroot": 2}},
-        "#freshnoise": {"graph_id": "id-freshnoise", "like_count": 44.0, "media_count": 700.0,
-                        "media_count_at": (now - timedelta(hours=1)).isoformat(),
-                        "measured_at": (now - timedelta(days=8)).isoformat(),
-                        "from": {"#newroot": 2}},
-        "last_complete_pass": (now - timedelta(days=2)).isoformat()}))
+    cfg.hashtags_path.write_text(
+        json.dumps(
+            {
+                "#missingvol": {
+                    "graph_id": "id-missingvol",
+                    "like_count": 11.0,
+                    "measured_at": (now - timedelta(hours=2)).isoformat(),
+                    "from": {"#newroot": 2},
+                },
+                "#oldermeasure": {
+                    "graph_id": "id-oldermeasure",
+                    "like_count": 22.0,
+                    "media_count": 500.0,
+                    "media_count_at": (now - timedelta(days=2)).isoformat(),
+                    "measured_at": (now - timedelta(days=40)).isoformat(),
+                    "from": {"#newroot": 2},
+                },
+                "#newermeasure": {
+                    "graph_id": "id-newermeasure",
+                    "like_count": 33.0,
+                    "media_count": 600.0,
+                    "media_count_at": (now - timedelta(days=2)).isoformat(),
+                    "measured_at": (now - timedelta(days=31)).isoformat(),
+                    "from": {"#newroot": 2},
+                },
+                "#freshnoise": {
+                    "graph_id": "id-freshnoise",
+                    "like_count": 44.0,
+                    "media_count": 700.0,
+                    "media_count_at": (now - timedelta(hours=1)).isoformat(),
+                    "measured_at": (now - timedelta(days=8)).isoformat(),
+                    "from": {"#newroot": 2},
+                },
+                "last_complete_pass": (now - timedelta(days=2)).isoformat(),
+            }
+        )
+    )
     metrics = {"#newroot": 1, "#missingvol": 11, "#oldermeasure": 22, "#newermeasure": 33, "#freshnoise": 44}
-    client = _FakeClient(metrics, media_count_by_tag={"#missingvol": 1000, "#newroot": 50,
-                                                      "#oldermeasure": 500, "#newermeasure": 600,
-                                                      "#freshnoise": 700})
+    client = _FakeClient(
+        metrics,
+        media_count_by_tag={
+            "#missingvol": 1000,
+            "#newroot": 50,
+            "#oldermeasure": 500,
+            "#newermeasure": 600,
+            "#freshnoise": 700,
+        },
+    )
     out = refresh_store(cfg, scrape_client=client, now=now)
     assert out["written"] is True
     assert "freshnoise" not in client.media_calls, "sub-30d measured tag must stay off the remesure queue"
@@ -954,18 +1174,29 @@ def test_due_remesure_always_calls_hashtag_info_and_medias_top(tmp_path, monkeyp
     """MOL-856: remesure with a still-fresh media_count_at still spends hashtag_info + medias_top."""
     from datetime import datetime, timezone, timedelta
     from fanops import persona_store as persona_store_mod
+
     now = datetime(2026, 7, 29, 12, 0, tzinfo=timezone.utc)
     cfg = Config(root=tmp_path)
     persona_store_mod.add_persona(cfg, name="A", voice="x", niche=["hiphop"], id="a")
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(json.dumps({"accounts": [
-        {"handle": "a", "platforms": ["instagram"], "status": "active", "persona_id": "a"}]}))
+    cfg.accounts_path.write_text(
+        json.dumps({"accounts": [{"handle": "a", "platforms": ["instagram"], "status": "active", "persona_id": "a"}]})
+    )
     cfg.hashtags_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.hashtags_path.write_text(json.dumps({
-        "#hiphop": {"graph_id": "id-hiphop", "like_count": 10.0, "media_count": 100.0,
+    cfg.hashtags_path.write_text(
+        json.dumps(
+            {
+                "#hiphop": {
+                    "graph_id": "id-hiphop",
+                    "like_count": 10.0,
+                    "media_count": 100.0,
                     "media_count_at": (now - timedelta(days=2)).isoformat(),
-                    "measured_at": (now - timedelta(days=40)).isoformat()},
-        "last_complete_pass": (now - timedelta(days=2)).isoformat()}))
+                    "measured_at": (now - timedelta(days=40)).isoformat(),
+                },
+                "last_complete_pass": (now - timedelta(days=2)).isoformat(),
+            }
+        )
+    )
     client = _FakeClient({"#hiphop": 55}, media_count_by_tag={"#hiphop": 999})
     out = refresh_store(cfg, scrape_client=client, now=now)
     assert out["written"] is True and out["measured"] == 1
@@ -981,23 +1212,38 @@ def test_stalest_remeasure_reaches_known_before_fresh_anchor(tmp_path, monkeypat
     Under throttle, a missing-volume known tag must run before remesuring a fresh anchor."""
     from fanops import persona_store as persona_store_mod
     from datetime import datetime, timezone, timedelta
+
     now = datetime(2026, 7, 2, 0, 0, tzinfo=timezone.utc)
     cfg = Config(root=tmp_path)
     persona_store_mod.add_persona(cfg, name="A", voice="x", niche=["freshanchor"], id="a")
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(json.dumps({"accounts": [
-        {"handle": "a", "platforms": ["instagram"], "status": "active", "persona_id": "a"}]}))
+    cfg.accounts_path.write_text(
+        json.dumps({"accounts": [{"handle": "a", "platforms": ["instagram"], "status": "active", "persona_id": "a"}]})
+    )
     cfg.hashtags_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.hashtags_path.write_text(json.dumps({
-        "#freshanchor": {"graph_id": "id-freshanchor", METRIC_FIELD: 10.0, "media_count": 100.0,
-                         "media_count_at": (now - timedelta(hours=1)).isoformat(),
-                         "measured_at": (now - timedelta(hours=1)).isoformat()},
-        "#staletail": {"graph_id": "id-staletail", METRIC_FIELD: 20.0,
-                       "measured_at": (now - timedelta(days=8)).isoformat(),
-                       "from": {"#freshanchor": 1}},
-        "last_complete_pass": (now - timedelta(days=2)).isoformat()}))
-    client = _FakeClient({"#freshanchor": 11, "#staletail": 21}, throttle_after=0,
-                         media_count_by_tag={"#staletail": 50})
+    cfg.hashtags_path.write_text(
+        json.dumps(
+            {
+                "#freshanchor": {
+                    "graph_id": "id-freshanchor",
+                    METRIC_FIELD: 10.0,
+                    "media_count": 100.0,
+                    "media_count_at": (now - timedelta(hours=1)).isoformat(),
+                    "measured_at": (now - timedelta(hours=1)).isoformat(),
+                },
+                "#staletail": {
+                    "graph_id": "id-staletail",
+                    METRIC_FIELD: 20.0,
+                    "measured_at": (now - timedelta(days=8)).isoformat(),
+                    "from": {"#freshanchor": 1},
+                },
+                "last_complete_pass": (now - timedelta(days=2)).isoformat(),
+            }
+        )
+    )
+    client = _FakeClient(
+        {"#freshanchor": 11, "#staletail": 21}, throttle_after=0, media_count_by_tag={"#staletail": 50}
+    )
     out = refresh_store(cfg, scrape_client=client, now=now)
     assert out["throttled"] is True
     assert client.media_calls[0] == "staletail", "volume-due known must beat a fresh measured anchor"
@@ -1006,13 +1252,15 @@ def test_stalest_remeasure_reaches_known_before_fresh_anchor(tmp_path, monkeypat
 def test_refresh_store_try_cap_ends_pass_without_complete_stamp(tmp_path, monkeypatch):
     """Scrape pass budget: stop after _SCRAPE_TRY_CAP tries, write evidence, do NOT stamp complete."""
     monkeypatch.setenv("FANOPS_HASHTAG_SCRAPE_TRY_CAP", "2")
-    monkeypatch.setenv("FANOPS_HASHTAG_SCRAPE_COTAG_ENQUEUE", "0")   # no co-tag expansion in this proof
+    monkeypatch.setenv("FANOPS_HASHTAG_SCRAPE_COTAG_ENQUEUE", "0")  # no co-tag expansion in this proof
     cfg = Config(root=tmp_path)
     from fanops import persona_store as persona_store_mod
+
     persona_store_mod.add_persona(cfg, name="A", voice="x", niche=["alpha", "beta", "gamma"], id="a")
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(json.dumps({"accounts": [
-        {"handle": "a", "platforms": ["instagram"], "status": "active", "persona_id": "a"}]}))
+    cfg.accounts_path.write_text(
+        json.dumps({"accounts": [{"handle": "a", "platforms": ["instagram"], "status": "active", "persona_id": "a"}]})
+    )
     client = _FakeClient({"#alpha": 10, "#beta": 20, "#gamma": 30})
     out = refresh_store(cfg, scrape_client=client)
     assert out["throttled"] is True and out["tried"] == 2 and out["measured"] == 2
@@ -1025,7 +1273,9 @@ def test_refresh_store_refuses_a_second_concurrent_pass(tmp_path, monkeypatch):
     other's tags. A pass already holding the lease makes the second a clean abort — no network, cache
     byte-identical — and the lease releases so the next pass runs normally."""
     from fanops.hashtag_refresh import _pass_lease
-    cfg = Config(root=tmp_path); _persona(cfg)
+
+    cfg = Config(root=tmp_path)
+    _persona(cfg)
     refresh_store(cfg, scrape_client=_FakeClient({"#hiphop": 100}))
     before = cfg.hashtags_path.read_text()
     client = _FakeClient({"#hiphop": 999})
@@ -1033,7 +1283,7 @@ def test_refresh_store_refuses_a_second_concurrent_pass(tmp_path, monkeypatch):
         assert held is True
         out = refresh_store(cfg, scrape_client=client)
     assert out["written"] is False and out["aborted"] == "busy"
-    assert client.media_calls == []                          # not one fetch spent on a doomed pass
+    assert client.media_calls == []  # not one fetch spent on a doomed pass
     assert cfg.hashtags_path.read_text() == before
     assert refresh_store(cfg, scrape_client=client)["written"] is True
 
@@ -1046,6 +1296,7 @@ def test_scrape_try_cap_default_clears_a_full_cache_remeasure(tmp_path):
     from fanops import hashtag_refresh as hashtag_refresh_mod
     from fanops import hashtag_scrape_policy
     from fanops.settings import Settings
+
     assert config._SCRAPE_TRY_CAP_DEFAULT == 25
     assert hashtag_scrape_policy._SCRAPE_DAY_BUDGET == 40
     assert Settings.model_fields["FANOPS_HASHTAG_SCRAPE_TRY_CAP"].default == 25
@@ -1058,7 +1309,6 @@ def test_scrape_try_cap_default_clears_a_full_cache_remeasure(tmp_path):
     assert not hasattr(fh, "_CORPUS_MAX_AGE_HOURS")
 
 
-
 def test_used_counter_does_not_skip_refresh(tmp_path, monkeypatch):
     """HT3: day-budget exhausted → refresh skips as cooldown/budget (honest block, not telemetry)."""
     from datetime import datetime, timezone, timedelta
@@ -1066,17 +1316,23 @@ def test_used_counter_does_not_skip_refresh(tmp_path, monkeypatch):
     from fanops.hashtag_refresh import refresh_store_if_due
     from fanops.hashtag_scrape_policy import _cooldown_path
     from fanops.controlio import write_json_atomic
-    cfg = Config(root=tmp_path); _persona(cfg)
+
+    cfg = Config(root=tmp_path)
+    _persona(cfg)
     t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
     cfg.hashtags_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.hashtags_path.write_text(json.dumps({
-        "last_complete_pass": (t0 - timedelta(hours=13)).isoformat(),
-        "#hiphop": {"graph_id": "1", "play_count": 10.0,
-                    "measured_at": (t0 - timedelta(hours=13)).isoformat()},
-    }))
+    cfg.hashtags_path.write_text(
+        json.dumps(
+            {
+                "last_complete_pass": (t0 - timedelta(hours=13)).isoformat(),
+                "#hiphop": {"graph_id": "1", "play_count": 10.0, "measured_at": (t0 - timedelta(hours=13)).isoformat()},
+            }
+        )
+    )
     cfg.control.mkdir(parents=True, exist_ok=True)
-    write_json_atomic(_cooldown_path(cfg),
-                      {"day": "2026-07-01", "used": hashtag_scrape_policy_mod._SCRAPE_DAY_BUDGET, "accounts": {}})
+    write_json_atomic(
+        _cooldown_path(cfg), {"day": "2026-07-01", "used": hashtag_scrape_policy_mod._SCRAPE_DAY_BUDGET, "accounts": {}}
+    )
     nxt = _FakeClient({"#hiphop": 50})
     out = refresh_store_if_due(cfg, max_age_s=1, scrape_client=nxt, now=t0)
     assert out.get("reason") == "cooldown"
@@ -1084,12 +1340,12 @@ def test_used_counter_does_not_skip_refresh(tmp_path, monkeypatch):
     assert nxt.info_calls == [] and nxt.media_calls == []
 
 
-
 def test_refresh_store_cotag_enqueue_cap(tmp_path, monkeypatch):
     """One anchor can harvest dozens of co-tags; only _SCRAPE_COTAG_ENQUEUE_CAP are measured this pass."""
     monkeypatch.setenv("FANOPS_HASHTAG_SCRAPE_TRY_CAP", "50")
     monkeypatch.setenv("FANOPS_HASHTAG_SCRAPE_COTAG_ENQUEUE", "2")
-    cfg = Config(root=tmp_path); _persona(cfg)
+    cfg = Config(root=tmp_path)
+    _persona(cfg)
     # 5 co-tags in caption — only 2 may join the queue
     co = "#c1 #c2 #c3 #c4 #c5"
     metrics = {"#hiphop": 100, "#c1": 1, "#c2": 2, "#c3": 3, "#c4": 4, "#c5": 5}
@@ -1105,15 +1361,20 @@ def test_refresh_store_cotag_enqueue_cap(tmp_path, monkeypatch):
 def test_refresh_store_cotags_measure_before_remeasure(tmp_path, monkeypatch):
     """Harvested co-tags must run BEFORE stale remesure — append put them behind the whole cache and
     starved craft/burner expansion under try_cap."""
-    monkeypatch.setenv("FANOPS_HASHTAG_SCRAPE_TRY_CAP", "2")            # hiphop + cotag only; remesure must not steal
+    monkeypatch.setenv("FANOPS_HASHTAG_SCRAPE_TRY_CAP", "2")  # hiphop + cotag only; remesure must not steal
     monkeypatch.setenv("FANOPS_HASHTAG_SCRAPE_COTAG_ENQUEUE", "5")
-    cfg = Config(root=tmp_path); _persona(cfg)
+    cfg = Config(root=tmp_path)
+    _persona(cfg)
     # Pre-seed a STALE non-anchor so remesure would eat the try_cap if cotags append at the end.
     cfg.hashtags_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.hashtags_path.write_text(json.dumps({
-        "#oldnoise": {"graph_id": "id-oldnoise", METRIC_FIELD: 9.0,
-                      "measured_at": "2020-01-01T00:00:00+00:00"},
-        "last_complete_pass": "2020-01-01T00:00:00+00:00"}))
+    cfg.hashtags_path.write_text(
+        json.dumps(
+            {
+                "#oldnoise": {"graph_id": "id-oldnoise", METRIC_FIELD: 9.0, "measured_at": "2020-01-01T00:00:00+00:00"},
+                "last_complete_pass": "2020-01-01T00:00:00+00:00",
+            }
+        )
+    )
     client = _FakeClient(
         {"#hiphop": 100, "#freshco": 50, "#oldnoise": 9},
         cooccur="#freshco",
@@ -1128,12 +1389,14 @@ def test_refresh_store_cotags_measure_before_remeasure(tmp_path, monkeypatch):
 
 def datetime_for_pass():
     from datetime import datetime, timezone
+
     return datetime(2026, 7, 2, 0, 0, tzinfo=timezone.utc)
 
 
 def test_run_tick_logs_non_fresh_hashtag_skip(tmp_path, monkeypatch):
     """D-2 / MOL-525 (3): no-scrape / error skips must log; `fresh` stays quiet."""
     from fanops.cli import _cmd_run_pass
+
     monkeypatch.delenv("FANOPS_IG_SCRAPE_USER", raising=False)
     monkeypatch.chdir(tmp_path)
     cfg = Config(root=tmp_path)
@@ -1151,8 +1414,10 @@ def _write_corrupt_personas(cfg):
 def test_refresh_store_aborts_and_preserves_cache_on_corrupt_personas(tmp_path, monkeypatch):
     cfg = Config(root=tmp_path)
     cfg.hashtags_path.parent.mkdir(parents=True, exist_ok=True)
-    accrued = json.dumps({"#measured": {"graph_id": "id-measured", METRIC_FIELD: 5000.0,
-                                        "measured_at": "2026-07-20T00:00:00+00:00"}}, indent=2)
+    accrued = json.dumps(
+        {"#measured": {"graph_id": "id-measured", METRIC_FIELD: 5000.0, "measured_at": "2026-07-20T00:00:00+00:00"}},
+        indent=2,
+    )
     cfg.hashtags_path.write_text(accrued)
     _write_corrupt_personas(cfg)
     out = refresh_store(cfg, scrape_client=_FakeClient({"#beta": 900}, cooccur="#beta"))
@@ -1178,17 +1443,20 @@ def test_refresh_store_if_due_corrupt_personas_does_not_abort(tmp_path, monkeypa
     """
     from fanops.hashtag_refresh import refresh_store_if_due
     from fanops.ig_safari_shell import reset_safari_tick_slot
+
     cfg = Config(root=tmp_path)
     _write_sidecar(cfg, ["#beta"])
     cfg.hashtags_path.parent.mkdir(parents=True, exist_ok=True)
-    accrued = json.dumps({"#measured": {"graph_id": "id-measured", METRIC_FIELD: 1.0,
-                                        "measured_at": "2026-07-20T00:00:00+00:00"}}, indent=2)
+    accrued = json.dumps(
+        {"#measured": {"graph_id": "id-measured", METRIC_FIELD: 1.0, "measured_at": "2026-07-20T00:00:00+00:00"}},
+        indent=2,
+    )
     cfg.hashtags_path.write_text(accrued)
     _write_corrupt_personas(cfg)
     reset_safari_tick_slot()
     r = refresh_store_if_due(
-        cfg, max_age_s=10, scrape_client=_FakeClient({"#beta": 900}),
-        now=datetime(2026, 7, 21, tzinfo=timezone.utc))
+        cfg, max_age_s=10, scrape_client=_FakeClient({"#beta": 900}), now=datetime(2026, 7, 21, tzinfo=timezone.utc)
+    )
     assert r.get("aborted") != "corrupt_personas"
     assert r["refreshed"] is True
     assert "#beta" in load_measurements(cfg)
@@ -1197,6 +1465,7 @@ def test_refresh_store_if_due_corrupt_personas_does_not_abort(tmp_path, monkeypa
 
 def test_cmd_hashtags_refresh_no_sidecar_exits_2(tmp_path, monkeypatch):
     from fanops.hashtag_refresh import cmd_hashtags_refresh
+
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u")
     cfg = Config(root=tmp_path)
     rc = cmd_hashtags_refresh(cfg)
@@ -1210,12 +1479,13 @@ def test_layer_a_emits_one_client_no_session_clones(tmp_path, monkeypatch):
     """MOL-698/MOL-855: no session clones; _refresh_pass is sequential (no ThreadPool / Lock / waves)."""
     from fanops import hashtag_refresh as hashtag_refresh_mod
     import fanops.ig_hashtag_scrape as igs
+
     assert not hasattr(igs, "session_client"), "session-clone fan-out must stay deleted"
     src = inspect.getsource(hashtag_refresh_mod._refresh_pass)
     assert "session_client" not in src
     assert "ThreadPoolExecutor" not in src
     assert "threading" not in src
-    assert "\"parallel\"" not in inspect.getsource(hashtag_refresh_mod._refresh_pass)  # summary key gone (MOL-912)
+    assert '"parallel"' not in inspect.getsource(hashtag_refresh_mod._refresh_pass)  # summary key gone (MOL-912)
     monkeypatch.delenv("FANOPS_HASHTAG_SCRAPE_PARALLEL", raising=False)
     assert hashtag_refresh_mod._scrape_parallel() == 1
 
@@ -1223,8 +1493,10 @@ def test_layer_a_emits_one_client_no_session_clones(tmp_path, monkeypatch):
 def test_refresh_store_early_aborts_on_login_required(tmp_path, monkeypatch):
     """MOL-696: LoginRequired must stop the pass — not burn try_cap spinning refusals."""
     from instagrapi.exceptions import LoginRequired
+
     monkeypatch.setenv("FANOPS_HASHTAG_SCRAPE_TRY_CAP", "40")
-    cfg = Config(root=tmp_path); _persona(cfg)
+    cfg = Config(root=tmp_path)
+    _persona(cfg)
     client = _FakeClient({}, refuse=LoginRequired("login_required"))
     out = refresh_store(cfg, scrape_client=client)
     assert out.get("aborted") == "auth_death"
@@ -1240,13 +1512,14 @@ def test_per_account_freeze_rotates_via_open_web_session(tmp_path, monkeypatch):
     from datetime import datetime, timezone
     from fanops.ig_web_scrape import open_web_session
     from fanops.hashtag_scrape_policy import _persist_cooldown, _read_active_cooldown
+
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "dead,live")
     cfg = Config(root=tmp_path)
     t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
     _persist_cooldown(cfg, t0, reason="login_required", user="dead")
     c = open_web_session(cfg, fetch=lambda *_a: {})
     assert getattr(c, "_fanops_scrape_user", None) == "live"
-    assert _read_active_cooldown(cfg, t0) is None   # live peer keeps the tick open
+    assert _read_active_cooldown(cfg, t0) is None  # live peer keeps the tick open
 
 
 def test_read_active_cooldown_used_peer_is_healthy(tmp_path, monkeypatch):
@@ -1254,16 +1527,26 @@ def test_read_active_cooldown_used_peer_is_healthy(tmp_path, monkeypatch):
     from datetime import datetime, timezone
     from fanops.hashtag_scrape_policy import _SCRAPE_DAY_BUDGET, _cooldown_path, _read_active_cooldown
     from fanops.controlio import write_json_atomic
+
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "dead,spent")
-    cfg = Config(root=tmp_path); _persona(cfg)
+    cfg = Config(root=tmp_path)
+    _persona(cfg)
     t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
-    write_json_atomic(_cooldown_path(cfg), {
-        "accounts": {
-            "dead": {"until": "2026-07-01T18:00:00+00:00", "streak": 4,
-                     "reason": "LoginRequired", "day": "2026-07-01", "used": 3},
-            "spent": {"day": "2026-07-01", "used": _SCRAPE_DAY_BUDGET,
-                      "updated_at": "2026-07-01T03:49:33+00:00"},
-        }})
+    write_json_atomic(
+        _cooldown_path(cfg),
+        {
+            "accounts": {
+                "dead": {
+                    "until": "2026-07-01T18:00:00+00:00",
+                    "streak": 4,
+                    "reason": "LoginRequired",
+                    "day": "2026-07-01",
+                    "used": 3,
+                },
+                "spent": {"day": "2026-07-01", "used": _SCRAPE_DAY_BUDGET, "updated_at": "2026-07-01T03:49:33+00:00"},
+            }
+        },
+    )
     cool = _read_active_cooldown(cfg, t0)
     assert cool is not None and cool.get("reason") == "budget"
 
@@ -1274,16 +1557,26 @@ def test_a_spent_day_budget_names_when_scraping_comes_back(tmp_path, monkeypatch
     from datetime import datetime, timezone
     from fanops.hashtag_scrape_policy import _SCRAPE_DAY_BUDGET, _cooldown_path, _read_active_cooldown
     from fanops.controlio import write_json_atomic
+
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "dead,spent")
-    cfg = Config(root=tmp_path); _persona(cfg)
+    cfg = Config(root=tmp_path)
+    _persona(cfg)
     t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
-    write_json_atomic(_cooldown_path(cfg), {
-        "accounts": {
-            "dead": {"until": "2026-07-01T18:00:00+00:00", "streak": 4,
-                     "reason": "LoginRequired", "day": "2026-07-01", "used": 3},
-            "spent": {"day": "2026-07-01", "used": _SCRAPE_DAY_BUDGET,
-                      "updated_at": "2026-07-01T03:49:33+00:00"},
-        }})
+    write_json_atomic(
+        _cooldown_path(cfg),
+        {
+            "accounts": {
+                "dead": {
+                    "until": "2026-07-01T18:00:00+00:00",
+                    "streak": 4,
+                    "reason": "LoginRequired",
+                    "day": "2026-07-01",
+                    "used": 3,
+                },
+                "spent": {"day": "2026-07-01", "used": _SCRAPE_DAY_BUDGET, "updated_at": "2026-07-01T03:49:33+00:00"},
+            }
+        },
+    )
     cool = _read_active_cooldown(cfg, t0)
     assert cool["reason"] == "budget" and cool["until"] == "2026-07-02T00:00:00+00:00"
 
@@ -1294,15 +1587,17 @@ def test_refresh_store_opens_when_used_is_high(tmp_path, monkeypatch):
     from fanops.hashtag_refresh import _remesure_sidecar
     from fanops.hashtag_scrape_policy import _SCRAPE_DAY_BUDGET, _cooldown_path
     from fanops.controlio import write_json_atomic
+
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "spent")
     cfg = Config(root=tmp_path)
     t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
-    write_json_atomic(_cooldown_path(cfg), {
-        "accounts": {"spent": {"day": "2026-07-01", "used": _SCRAPE_DAY_BUDGET}}})
+    write_json_atomic(_cooldown_path(cfg), {"accounts": {"spent": {"day": "2026-07-01", "used": _SCRAPE_DAY_BUDGET}}})
     seen = []
+
     def fake(*_a, **_k):
         seen.append(1)
         raise AssertionError("budget exhausted must not open Safari")
+
     monkeypatch.setattr(iws, "open_web_session", fake)
     out = _remesure_sidecar(cfg, names=["#alpha"], now=t0)
     assert seen == []
@@ -1316,19 +1611,34 @@ def test_all_peers_frozen_skips_refresh(tmp_path, monkeypatch):
     from fanops.hashtag_refresh import refresh_store_if_due
     from fanops.hashtag_scrape_policy import _cooldown_path
     from fanops.controlio import write_json_atomic
+
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "a,b")
-    cfg = Config(root=tmp_path); _persona(cfg)
+    cfg = Config(root=tmp_path)
+    _persona(cfg)
     t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
     cfg.hashtags_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.hashtags_path.write_text(json.dumps({
-        "last_complete_pass": (t0 - timedelta(hours=13)).isoformat()}))
-    write_json_atomic(_cooldown_path(cfg), {
-        "accounts": {
-            "a": {"until": (t0 + timedelta(hours=1)).isoformat(), "streak": 1,
-                  "reason": "throttle", "day": "2026-07-01", "used": 1},
-            "b": {"until": (t0 + timedelta(hours=1)).isoformat(), "streak": 1,
-                  "reason": "LoginRequired", "day": "2026-07-01", "used": 0},
-        }})
+    cfg.hashtags_path.write_text(json.dumps({"last_complete_pass": (t0 - timedelta(hours=13)).isoformat()}))
+    write_json_atomic(
+        _cooldown_path(cfg),
+        {
+            "accounts": {
+                "a": {
+                    "until": (t0 + timedelta(hours=1)).isoformat(),
+                    "streak": 1,
+                    "reason": "throttle",
+                    "day": "2026-07-01",
+                    "used": 1,
+                },
+                "b": {
+                    "until": (t0 + timedelta(hours=1)).isoformat(),
+                    "streak": 1,
+                    "reason": "LoginRequired",
+                    "day": "2026-07-01",
+                    "used": 0,
+                },
+            }
+        },
+    )
     nxt = _FakeClient({"#hiphop": 50})
     skip = refresh_store_if_due(cfg, max_age_s=1, scrape_client=nxt, now=t0)
     assert skip["refreshed"] is False and skip["reason"] == "cooldown"
@@ -1343,35 +1653,64 @@ def test_per_account_throttle_persists_under_accounts_user(tmp_path, monkeypatch
     from fanops.hashtag_refresh import refresh_store
     from fanops.hashtag_scrape_policy import _cooldown_path, _COOLDOWN_DELAYS_S
     from hashtag_scrape_fakes import _Media
+
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u1")
-    cfg = Config(root=tmp_path); _persona(cfg)
+    cfg = Config(root=tmp_path)
+    _persona(cfg)
     t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
     # Prior streak=2 with expired until so u1 is still pickable (not actively frozen).
     from fanops.controlio import write_json_atomic
-    write_json_atomic(_cooldown_path(cfg), {"accounts": {"u1": {
-        "streak": 2, "until": (t0 - timedelta(hours=1)).isoformat(),
-        "reason": "throttle", "day": "2026-07-01", "used": 0}}})
+
+    write_json_atomic(
+        _cooldown_path(cfg),
+        {
+            "accounts": {
+                "u1": {
+                    "streak": 2,
+                    "until": (t0 - timedelta(hours=1)).isoformat(),
+                    "reason": "throttle",
+                    "day": "2026-07-01",
+                    "used": 0,
+                }
+            }
+        },
+    )
+
     class _Partial:
         def __init__(self):
             self.media_calls = []
-        def load_settings(self, _p): pass
-        def account_info(self): pass
-        def login(self, *_a, **_k): raise AssertionError("no login")
-        def dump_settings(self, _p): pass
+
+        def load_settings(self, _p):
+            pass
+
+        def account_info(self):
+            pass
+
+        def login(self, *_a, **_k):
+            raise AssertionError("no login")
+
+        def dump_settings(self, _p):
+            pass
+
         def hashtag_info(self, name):
-            class _Info: id = f"id-{name}"; media_count = 10
+            class _Info:
+                id = f"id-{name}"
+                media_count = 10
+
             return _Info()
+
         def hashtag_medias_top(self, name, amount=9):
             self.media_calls.append(name)
             if len(self.media_calls) == 1:
                 return [_Media(play_count=50, caption_text="#alpha")]
             raise RateLimitError(**{"message": "", "error_type": "rate_limit_error", "status": "fail"})
+
     c = _Partial()
     c._fanops_scrape_user = "u1"
     out = refresh_store(cfg, scrape_client=c, now=t0)
     assert out["measured"] == 1 and out["throttled"] is True and out["written"] is True
     cd = json.loads(_cooldown_path(cfg).read_text())
-    assert "until" not in cd                                  # no global top-level freeze
+    assert "until" not in cd  # no global top-level freeze
     rec = cd["accounts"]["u1"]
     assert rec["reason"] == "RateLimitError" and rec["streak"] == 3  # no sawtooth clear
     assert rec["until"] == (t0 + timedelta(seconds=_COOLDOWN_DELAYS_S[2])).isoformat()
@@ -1382,6 +1721,7 @@ def test_refresh_pass_two_ready_users_both_charged(tmp_path, monkeypatch):
     """MOL-900: remesure walk opens ≥2 Safari peers on the same sidecar queue."""
     import fanops.ig_web_scrape as iws
     from fanops.hashtag_refresh import _remesure_sidecar
+
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u1,u2")
     monkeypatch.setenv("FANOPS_HASHTAG_SCRAPE_TRY_CAP", "2")
     cfg = Config(root=tmp_path)
@@ -1412,6 +1752,7 @@ def test_refresh_pass_head_throttle_peer_continues(tmp_path, monkeypatch):
     from fanops.hashtag_refresh import _remesure_sidecar
     from fanops.hashtag_scrape_policy import _cooldown_path
     from hashtag_scrape_fakes import _Media
+
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u1,u2")
     monkeypatch.setenv("FANOPS_HASHTAG_SCRAPE_TRY_CAP", "10")
     cfg = Config(root=tmp_path)
@@ -1422,9 +1763,14 @@ def test_refresh_pass_head_throttle_peer_continues(tmp_path, monkeypatch):
         def __init__(self, user):
             self.user = user
             self.n = 0
+
         def hashtag_info(self, name):
-            class _Info: id = f"id-{name}"; media_count = 10
+            class _Info:
+                id = f"id-{name}"
+                media_count = 10
+
             return _Info()
+
         def hashtag_medias_top(self, name, amount=9):
             self.n += 1
             if self.user == "u1":
@@ -1449,10 +1795,12 @@ def test_refresh_pass_head_throttle_peer_continues(tmp_path, monkeypatch):
 def test_refresh_pass_injected_client_no_roster_walk(tmp_path, monkeypatch):
     """MOL-900: scrape_client= stays single-client; does not open FANOPS_IG_SCRAPE_USER peers."""
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u1,u2")
-    cfg = Config(root=tmp_path); _persona(cfg)
+    cfg = Config(root=tmp_path)
+    _persona(cfg)
     opens = []
 
     import fanops.ig_web_scrape as iws
+
     def boom_open(*_a, **_k):
         opens.append(1)
         raise AssertionError("network opener must not run when scrape_client injected")
@@ -1460,6 +1808,7 @@ def test_refresh_pass_injected_client_no_roster_walk(tmp_path, monkeypatch):
     monkeypatch.setattr(iws, "open_web_session", boom_open)
     out = refresh_store(cfg, scrape_client=_FakeClient({"#hiphop": 10}))
     assert out["written"] is True and opens == []
+
 
 def test_platform_error_from_the_opener_in_multi_account_walk_arms_cooldown(tmp_path, monkeypatch):
     """MOL-913 escape path: bare Exception from open_web_session in the multi-account walk arms cooldown
@@ -1469,8 +1818,10 @@ def test_platform_error_from_the_opener_in_multi_account_walk_arms_cooldown(tmp_
     from fanops.hashtag_refresh import _remesure_sidecar
     from fanops.hashtag_scrape_policy import _cooldown_path, _AUTH_DEATH_DELAY_S
     from instagrapi.exceptions import ChallengeRequired
+
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u1,u2")
-    cfg = Config(root=tmp_path); _persona(cfg)
+    cfg = Config(root=tmp_path)
+    _persona(cfg)
     t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
     opens = []
 
@@ -1496,6 +1847,7 @@ def test_run_once_does_not_expand_vocab():
     """HV1-PR4: the run loop (_cmd_run_pass, historically _run_once) must not restock vocab."""
     import inspect
     from fanops.cli import _cmd_run_pass
+
     src = inspect.getsource(_cmd_run_pass)
     assert "expand_vocab_if_due" not in src
     assert "hashtag_vocab" not in src
@@ -1508,7 +1860,9 @@ def test_refresh_store_if_due_skips_when_lock_claimed_safari_slot(tmp_path):
     from datetime import datetime, timezone
     from fanops.hashtag_refresh import refresh_store_if_due
     from fanops.ig_safari_shell import mark_safari_tick_slot
-    cfg = Config(root=tmp_path); _persona(cfg)
+
+    cfg = Config(root=tmp_path)
+    _persona(cfg)
     _write_sidecar(cfg, ["#alpha"])
     t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
     mark_safari_tick_slot("lock")
@@ -1531,16 +1885,15 @@ def test_tick_lock_then_remesure_one_safari_consumer(tmp_path, monkeypatch):
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "mark")
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
-    led.add_source(Source(id="src_1", source_path=str(tmp_path / "a.mp4"),
-                          state=SourceState.catalogued))
+    led.add_source(Source(id="src_1", source_path=str(tmp_path / "a.mp4"), state=SourceState.catalogued))
     led.save()
     _write_whisper(cfg, "a")
     _write_sidecar(cfg, ["#side"], sid="src_side")
     reset_safari_tick_slot()
-    scrape = _SearchClient({"music": [_Hit("music")]},
-                             media_by_tag={"#music": [_Media(1, "", play_count=8)]})
-    lock_ready_sources(cfg, open_client_fn=lambda c, user=None, **k: scrape,
-                       research_fn=lambda *_a: ["music"], **_ok_graph())
+    scrape = _SearchClient({"music": [_Hit("music")]}, media_by_tag={"#music": [_Media(1, "", play_count=8)]})
+    lock_ready_sources(
+        cfg, open_client_fn=lambda c, user=None, **k: scrape, research_fn=lambda *_a: ["music"], **_ok_graph()
+    )
     assert safari_tick_slot_claimed() == "lock"
     t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
     rem = _FakeClient({"#side": 10, "#alpha": 9})
@@ -1558,10 +1911,11 @@ def test_a_pending_native_lock_does_not_block_the_remesure(tmp_path):
     from fanops.ig_safari_shell import reset_safari_tick_slot, safari_tick_slot_claimed
     from fanops.ledger import Ledger
     from fanops.models import Source, SourceState
-    cfg = Config(root=tmp_path); _persona(cfg)
+
+    cfg = Config(root=tmp_path)
+    _persona(cfg)
     led = Ledger.load(cfg)
-    led.add_source(Source(id="src_pending", source_path=str(tmp_path / "a.mp4"),
-                          state=SourceState.catalogued))
+    led.add_source(Source(id="src_pending", source_path=str(tmp_path / "a.mp4"), state=SourceState.catalogued))
     led.save()
     _write_sidecar(cfg, ["#alpha"], sid="src_done")
     reset_safari_tick_slot()
@@ -1582,10 +1936,11 @@ def test_pending_locks_cannot_hide_an_unreadable_cooldown(tmp_path):
     from fanops.ig_safari_shell import reset_safari_tick_slot
     from fanops.ledger import Ledger
     from fanops.models import Source, SourceState
-    cfg = Config(root=tmp_path); _persona(cfg)
+
+    cfg = Config(root=tmp_path)
+    _persona(cfg)
     led = Ledger.load(cfg)
-    led.add_source(Source(id="src_pending", source_path=str(tmp_path / "a.mp4"),
-                          state=SourceState.catalogued))
+    led.add_source(Source(id="src_pending", source_path=str(tmp_path / "a.mp4"), state=SourceState.catalogued))
     led.save()
     _write_sidecar(cfg, ["#alpha"], sid="src_done")
     _cooldown_path(cfg).parent.mkdir(parents=True, exist_ok=True)
@@ -1594,8 +1949,7 @@ def test_pending_locks_cannot_hide_an_unreadable_cooldown(tmp_path):
     t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
     client = _FakeClient({"#alpha": 10})
     out = refresh_store_if_due(cfg, scrape_client=client, now=t0, max_age_s=10)
-    assert out == {"refreshed": False, "reason": "cooldown", "level": "error",
-                   "cooldown_reason": "cooldown_unreadable"}
+    assert out == {"refreshed": False, "reason": "cooldown", "level": "error", "cooldown_reason": "cooldown_unreadable"}
     assert client.media_calls == [] and client.info_calls == []
     assert _cooldown_path(cfg).read_text() == "{not-json"
     rec = _log_recs(cfg, "scrape_outage")
@@ -1611,17 +1965,25 @@ def test_pending_locks_cannot_hide_an_active_cooldown(tmp_path):
     from fanops.ig_safari_shell import reset_safari_tick_slot
     from fanops.ledger import Ledger
     from fanops.models import Source, SourceState
-    cfg = Config(root=tmp_path); _persona(cfg)
+
+    cfg = Config(root=tmp_path)
+    _persona(cfg)
     led = Ledger.load(cfg)
-    led.add_source(Source(id="src_pending", source_path=str(tmp_path / "a.mp4"),
-                          state=SourceState.catalogued))
+    led.add_source(Source(id="src_pending", source_path=str(tmp_path / "a.mp4"), state=SourceState.catalogued))
     led.save()
     _write_sidecar(cfg, ["#alpha"], sid="src_done")
     t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
     _cooldown_path(cfg).parent.mkdir(parents=True, exist_ok=True)
-    _cooldown_path(cfg).write_text(json.dumps({
-        "streak": 1, "until": (t0 + timedelta(minutes=20)).isoformat(),
-        "updated_at": (t0 - timedelta(minutes=10)).isoformat(), "reason": "throttle"}))
+    _cooldown_path(cfg).write_text(
+        json.dumps(
+            {
+                "streak": 1,
+                "until": (t0 + timedelta(minutes=20)).isoformat(),
+                "updated_at": (t0 - timedelta(minutes=10)).isoformat(),
+                "reason": "throttle",
+            }
+        )
+    )
     reset_safari_tick_slot()
     client = _FakeClient({"#alpha": 10})
     out = refresh_store_if_due(cfg, scrape_client=client, now=t0, max_age_s=10)
@@ -1637,10 +1999,11 @@ def test_refresh_store_if_due_runs_when_all_locks_complete(tmp_path):
     from fanops.ig_safari_shell import reset_safari_tick_slot
     from fanops.ledger import Ledger
     from fanops.models import Source, SourceState
-    cfg = Config(root=tmp_path); _persona(cfg)
+
+    cfg = Config(root=tmp_path)
+    _persona(cfg)
     led = Ledger.load(cfg)
-    led.add_source(Source(id="src_1", source_path=str(tmp_path / "a.mp4"),
-                          state=SourceState.catalogued))
+    led.add_source(Source(id="src_1", source_path=str(tmp_path / "a.mp4"), state=SourceState.catalogued))
     led.save()
     _write_sidecar(cfg, ["#alpha"], sid="src_1")
     reset_safari_tick_slot()
@@ -1666,21 +2029,31 @@ def test_lock_tick_still_runs_when_remesure_deferred(tmp_path, monkeypatch):
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "mark")
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
-    led.add_source(Source(id="src_old", source_path=str(tmp_path / "old.mp4"),
-                          state=SourceState.catalogued,
-                          created_at="2026-08-01T00:00:00Z"))
-    led.add_source(Source(id="src_new", source_path=str(tmp_path / "new.mp4"),
-                          state=SourceState.catalogued,
-                          created_at="2026-09-01T00:00:00Z"))
+    led.add_source(
+        Source(
+            id="src_old",
+            source_path=str(tmp_path / "old.mp4"),
+            state=SourceState.catalogued,
+            created_at="2026-08-01T00:00:00Z",
+        )
+    )
+    led.add_source(
+        Source(
+            id="src_new",
+            source_path=str(tmp_path / "new.mp4"),
+            state=SourceState.catalogued,
+            created_at="2026-09-01T00:00:00Z",
+        )
+    )
     led.save()
     _write_whisper(cfg, "old")
     _write_whisper(cfg, "new")
     _write_sidecar(cfg, ["#side"], sid="src_side")
     reset_safari_tick_slot()
-    scrape = _SearchClient({"music": [_Hit("music")]},
-                           media_by_tag={"#music": [_Media(1, "", play_count=8)]})
-    lock_ready_sources(cfg, open_client_fn=lambda c, user=None, **k: scrape,
-                       research_fn=lambda *_a: ["music"], **_ok_graph())
+    scrape = _SearchClient({"music": [_Hit("music")]}, media_by_tag={"#music": [_Media(1, "", play_count=8)]})
+    lock_ready_sources(
+        cfg, open_client_fn=lambda c, user=None, **k: scrape, research_fn=lambda *_a: ["music"], **_ok_graph()
+    )
     table = load_source_tag_locks(cfg)
     assert table["src_new"]["researched_at"]
     assert not table.get("src_old", {}).get("researched_at")
@@ -1696,7 +2069,9 @@ def test_refresh_store_if_due_empty_sidecar_is_clean_noop(tmp_path, monkeypatch)
     """Empty sidecar → refreshed False, not discovery_skip_no_niche, no scrape."""
     from datetime import datetime, timezone
     from fanops.hashtag_refresh import refresh_store_if_due
-    cfg = Config(root=tmp_path); _persona(cfg)
+
+    cfg = Config(root=tmp_path)
+    _persona(cfg)
     t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
     client = _FakeClient({"#hiphop": 10, "#alpha": 9})
     out = refresh_store_if_due(cfg, scrape_client=client, now=t0)
@@ -1710,7 +2085,9 @@ def test_refresh_store_if_due_queue_is_sidecar_not_niche_terms(tmp_path, monkeyp
     """Tick visits pile∪lock union only — persona niche is not the queue."""
     from datetime import datetime, timezone
     from fanops.hashtag_refresh import refresh_store_if_due
-    cfg = Config(root=tmp_path); _persona(cfg)
+
+    cfg = Config(root=tmp_path)
+    _persona(cfg)
     _write_sidecar(cfg, ["#alpha"], sid="s1", lock=["#beta"])
     _write_sidecar(cfg, ["#beta", "#gamma"], sid="s2")
     t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
@@ -1730,7 +2107,9 @@ def test_refresh_store_if_due_does_not_harvest_cotags_or_call_layer_a(tmp_path, 
     from fanops import hashtag_refresh
     import fanops.persona_research as pr
     from fanops.hashtag_refresh import refresh_store_if_due
-    cfg = Config(root=tmp_path); _persona(cfg)
+
+    cfg = Config(root=tmp_path)
+    _persona(cfg)
     _write_sidecar(cfg, ["#alpha"])
     t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
 
@@ -1753,6 +2132,7 @@ def test_refresh_store_if_due_caps_30_unique_names_per_7_days(tmp_path, monkeypa
     from datetime import datetime, timezone, timedelta
     from fanops.hashtag_refresh import refresh_store_if_due
     from fanops.ig_safari_shell import reset_safari_tick_slot
+
     monkeypatch.setenv("FANOPS_HASHTAG_SCRAPE_TRY_CAP", "40")  # pass cap is 25; quota is 30
     cfg = Config(root=tmp_path)
     names = [f"#t{i:02d}" for i in range(35)]
@@ -1773,8 +2153,7 @@ def test_refresh_store_if_due_caps_30_unique_names_per_7_days(tmp_path, monkeypa
     assert nxt.media_calls == []
     later = _FakeClient(metrics)
     reset_safari_tick_slot()  # new tick after quota window rolls
-    aged = refresh_store_if_due(cfg, max_age_s=10, scrape_client=later,
-                                now=t0 + timedelta(days=8))
+    aged = refresh_store_if_due(cfg, max_age_s=10, scrape_client=later, now=t0 + timedelta(days=8))
     assert aged["refreshed"] is True
     assert len(later.media_calls) == 30
 
@@ -1784,6 +2163,7 @@ def test_caption_request_has_no_content_tags_key():
     import inspect
     from fanops.caption import request_captions
     from fanops.studio.actions_edit import regenerate_caption
+
     req = inspect.getsource(request_captions)
     assert "content_tag_candidates" not in req
     assert "content_tags" not in req
@@ -1798,8 +2178,8 @@ def _boom_chrome_tick(monkeypatch):
 
     def boom(*_a, **_k):
         raise AssertionError("tick remesure must not use Chrome dumps / Safari ensure")
-    monkeypatch.setattr(igs, "ensure_scrape_safari", boom)
 
+    monkeypatch.setattr(igs, "ensure_scrape_safari", boom)
 
 
 def test_ht4_cmd_hashtags_refresh_uses_safari_remesure(tmp_path, monkeypatch):
@@ -1807,6 +2187,7 @@ def test_ht4_cmd_hashtags_refresh_uses_safari_remesure(tmp_path, monkeypatch):
     import fanops.ig_web_scrape as iws
     from fanops.hashtag_refresh import cmd_hashtags_refresh
     from fanops.hashtags import load_measurements
+
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u")
     cfg = Config(root=tmp_path)
     _write_sidecar(cfg, ["#alpha"])
@@ -1842,6 +2223,7 @@ def test_tick_remesure_without_a_safari_seat_aborts_no_scrape_with_the_reason(tm
     import fanops.ig_hashtag_scrape as igs
     from fanops.hashtag_refresh import refresh_store_if_due
     from fanops.hashtag_scrape_policy import _cooldown_path
+
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u")
     cfg = Config(root=tmp_path)
     _write_sidecar(cfg, ["#alpha"])
@@ -1850,6 +2232,7 @@ def test_tick_remesure_without_a_safari_seat_aborts_no_scrape_with_the_reason(tm
 
     def refuse(*_a, **_k):
         raise igs.ScrapeUnavailable(refusal)
+
     monkeypatch.setattr(igs, "ensure_scrape_safari", refuse)
     out = refresh_store_if_due(cfg, max_age_s=1, now=t0)
     assert out.get("aborted") == "no_scrape"
@@ -1865,6 +2248,7 @@ def test_tick_remesure_dumps_and_envelope_still_use_safari(tmp_path, monkeypatch
     import fanops.ig_web_scrape as iws
     from fanops.hashtag_refresh import refresh_store_if_due
     from fanops.ig_hashtag_scrape import scrape_chrome_profile_dir
+
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u")
     cfg = Config(root=tmp_path)
     _write_sidecar(cfg, ["#alpha"])
@@ -1891,6 +2275,7 @@ def test_refresh_store_if_due_dumps_do_not_count_as_configured(tmp_path, monkeyp
     """Chrome dumps without FANOPS_IG_SCRAPE_USER is not configured."""
     from fanops.hashtag_refresh import refresh_store_if_due
     from fanops.ig_hashtag_scrape import scrape_chrome_profile_dir
+
     monkeypatch.delenv("FANOPS_IG_SCRAPE_USER", raising=False)
     cfg = Config(root=tmp_path)
     _write_sidecar(cfg, ["#alpha"])
@@ -1910,12 +2295,12 @@ def test_tick_remesure_used_does_not_block_lock_walk(tmp_path, monkeypatch):
     from fanops.hashtag_scrape_policy import _SCRAPE_DAY_BUDGET, _cooldown_path, scrape_user_blocked
     from fanops.ig_hashtag_scrape import ScrapeUnavailable
     from fanops.source_tags_walk import _iter_lock_clients
+
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u")
     cfg = Config(root=tmp_path)
     _write_sidecar(cfg, ["#alpha"])
     t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
-    write_json_atomic(_cooldown_path(cfg), {
-        "accounts": {"u": {"day": "2026-07-01", "used": _SCRAPE_DAY_BUDGET}}})
+    write_json_atomic(_cooldown_path(cfg), {"accounts": {"u": {"day": "2026-07-01", "used": _SCRAPE_DAY_BUDGET}}})
     assert scrape_user_blocked(cfg, "u", t0) is True
     opens = []
 
@@ -1946,12 +2331,12 @@ def test_lock_then_remesure_still_runs(tmp_path, monkeypatch):
     from fanops.hashtag_refresh import refresh_store_if_due
     from fanops.source_tags_walk import _iter_lock_clients
     from test_source_tags import _Hit, _SearchClient, _Media
+
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u")
     cfg = Config(root=tmp_path)
     _write_sidecar(cfg, ["#alpha"])
     t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
-    client = _SearchClient({"music": [_Hit("music")]},
-                           media_by_tag={"#music": [_Media(1, "", play_count=8)]})
+    client = _SearchClient({"music": [_Hit("music")]}, media_by_tag={"#music": [_Media(1, "", play_count=8)]})
     list(_iter_lock_clients(cfg, client=None, open_client_fn=lambda c, user=None, **k: client, now=t0))
     out = refresh_store_if_due(cfg, max_age_s=1, now=t0, scrape_client=_FakeClient({"#alpha": 10}))
     assert out["refreshed"] is False and out["reason"] == "safari_tick_slot"
@@ -1962,7 +2347,10 @@ def test_tick_remesure_source_has_no_dump_login_or_chrome():
     login(), or Google Chrome."""
     import inspect
     from fanops import hashtag_refresh as hashtag_refresh_mod
-    src = inspect.getsource(hashtag_refresh_mod._refresh_pass) + inspect.getsource(hashtag_refresh_mod.refresh_store_if_due)
+
+    src = inspect.getsource(hashtag_refresh_mod._refresh_pass) + inspect.getsource(
+        hashtag_refresh_mod.refresh_store_if_due
+    )
     assert "open_web_session" in src
     assert "open_client" not in src
     assert "dump_settings" not in src
@@ -1980,18 +2368,35 @@ def test_tick_remesure_keyword_search_writes_measurement_fields(tmp_path, monkey
     from fanops.hashtag_refresh import refresh_store_if_due
     from fanops.hashtags import RECORD_NUM_FIELDS, RECORD_STR_FIELDS, load_measurements
     from fanops.ig_web_scrape import IgWebSession
+
     monkeypatch.setenv("FANOPS_HASHTAG_SCRAPE_DELAY", "0")
     ig_safari_shell._LAST_REQUEST_MONO.clear()
     cfg = Config(root=tmp_path)
     _write_sidecar(cfg, ["#alpha", "#beta"])
     t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
     cfg.hashtags_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.hashtags_path.write_text(json.dumps({"#beta": {"graph_id": "1784", "like_count": 3.0, "media_count": 99.0,
-                                                       "measured_at": (t0 - timedelta(days=30)).isoformat()}}))
+    cfg.hashtags_path.write_text(
+        json.dumps(
+            {
+                "#beta": {
+                    "graph_id": "1784",
+                    "like_count": 3.0,
+                    "media_count": 99.0,
+                    "measured_at": (t0 - timedelta(days=30)).isoformat(),
+                }
+            }
+        )
+    )
 
     def answer(likes):
-        item = {"pk": "1", "taken_at": int((t0 - timedelta(days=1)).timestamp()), "product_type": "clips",
-                "like_count": likes, "like_and_view_counts_disabled": False, "caption": {"text": ""}}
+        item = {
+            "pk": "1",
+            "taken_at": int((t0 - timedelta(days=1)).timestamp()),
+            "product_type": "clips",
+            "like_count": likes,
+            "like_and_view_counts_disabled": False,
+            "caption": {"text": ""},
+        }
         body = {"data": {"xdt_fbsearch__top_serp_graphql": {"edges": [{"node": {"items": [item]}}]}}}
         return json.dumps({"status": 200, "url": "https://www.instagram.com/api/graphql", "text": json.dumps(body)})
 
@@ -1999,6 +2404,7 @@ def test_tick_remesure_keyword_search_writes_measurement_fields(tmp_path, monkey
         if "history.pushState" in expr:
             return "ok"
         return answer(70) if '"#alpha"' in expr else answer(40)
+
     monkeypatch.setattr(igs, "safari_eval", tab)
     sess = IgWebSession("u", safari=True, cfg=cfg)
     out = refresh_store_if_due(cfg, max_age_s=1, scrape_client=sess, now=t0)
@@ -2010,7 +2416,7 @@ def test_tick_remesure_keyword_search_writes_measurement_fields(tmp_path, monkey
     assert rec["current_top_reel_like_max_7d_at"] == t0.isoformat()
     assert "play_count" not in rec and "media_count" not in rec
     assert m["#beta"]["graph_id"] == "1784" and m["#beta"]["current_top_reel_like_max_7d"] == 40.0
-    assert m["#beta"]["media_count"] == 99.0                              # the old volume, carried
+    assert m["#beta"]["media_count"] == 99.0  # the old volume, carried
     extra = set(rec) - {"graph_id", "measured_at", "from"}
     assert extra <= set(RECORD_NUM_FIELDS) | set(RECORD_STR_FIELDS)
 
@@ -2024,29 +2430,37 @@ def test_carried_reel_max_is_not_recent(tmp_path):
     from fanops.ig_safari_shell import reset_safari_tick_slot
     from fanops.hashtags import load_measurements
     from hashtag_scrape_fakes import _Media
+
     cfg = Config(root=tmp_path)
     _write_sidecar(cfg, ["#torylanez"])
     t0 = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
     reel = _Media(700, "", play_count=900, product_type="clips", taken_at=t0 - timedelta(days=1))
-    assert refresh_store_if_due(cfg, scrape_client=_FakeClient(media_by_tag={"#torylanez": [reel]}), now=t0)["refreshed"]
+    assert refresh_store_if_due(cfg, scrape_client=_FakeClient(media_by_tag={"#torylanez": [reel]}), now=t0)[
+        "refreshed"
+    ]
     first = load_measurements(cfg)
     assert first["#torylanez"]["current_top_reel_play_max_7d_at"] == t0.isoformat()
     t1 = t0 + timedelta(days=8)
-    reset_safari_tick_slot()                                            # a new tick
-    photo = _Media(10, "", play_count=50)                               # the new sample holds no recent Reel
-    assert refresh_store_if_due(cfg, scrape_client=_FakeClient(media_by_tag={"#torylanez": [photo]}), now=t1)["refreshed"]
+    reset_safari_tick_slot()  # a new tick
+    photo = _Media(10, "", play_count=50)  # the new sample holds no recent Reel
+    assert refresh_store_if_due(cfg, scrape_client=_FakeClient(media_by_tag={"#torylanez": [photo]}), now=t1)[
+        "refreshed"
+    ]
     rec = load_measurements(cfg)["#torylanez"]
     assert rec["measured_at"] == t1.isoformat()
-    assert rec["current_top_reel_play_max_7d"] == 900.0                  # MOL-691 still carries the max ...
-    assert rec["current_top_reel_play_max_7d_at"] == t0.isoformat()      # ... with the time it was measured
+    assert rec["current_top_reel_play_max_7d"] == 900.0  # MOL-691 still carries the max ...
+    assert rec["current_top_reel_play_max_7d_at"] == t0.isoformat()  # ... with the time it was measured
     from fanops.tag_activity import Activity, recent_activity
+
     assert first["#torylanez"]["current_top_reel_like_max_7d_at"] == t0.isoformat()
-    assert rec["current_top_reel_like_max_7d"] == 700.0                  # the like max carries the same way
+    assert rec["current_top_reel_like_max_7d"] == 700.0  # the like max carries the same way
     assert rec["current_top_reel_like_max_7d_at"] == t0.isoformat()
-    assert recent_activity("instagram", "#torylanez", store={}, measurements=first, now=t0 + timedelta(days=1)) == \
-        Activity(700.0, None, t0.isoformat())                           # likes: Instagram's posted-line unit
-    assert recent_activity("instagram", "#torylanez", store={}, measurements=load_measurements(cfg), now=t1) == \
-        Activity(None, "no_recent_reel", t1.isoformat())
+    assert recent_activity(
+        "instagram", "#torylanez", store={}, measurements=first, now=t0 + timedelta(days=1)
+    ) == Activity(700.0, None, t0.isoformat())  # likes: Instagram's posted-line unit
+    assert recent_activity(
+        "instagram", "#torylanez", store={}, measurements=load_measurements(cfg), now=t1
+    ) == Activity(None, "no_recent_reel", t1.isoformat())
 
 
 def test_tick_remesure_opens_web_session_per_listed_user(tmp_path, monkeypatch):
@@ -2056,6 +2470,7 @@ def test_tick_remesure_opens_web_session_per_listed_user(tmp_path, monkeypatch):
     from datetime import datetime, timezone
     import fanops.ig_web_scrape as iws
     from fanops.hashtag_refresh import refresh_store_if_due
+
     monkeypatch.setitem(sys.modules, "instagrapi", None)
     monkeypatch.setitem(sys.modules, "instagrapi.exceptions", None)
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "markmakmouly,cisumwolfhom")
@@ -2077,7 +2492,6 @@ def test_tick_remesure_opens_web_session_per_listed_user(tmp_path, monkeypatch):
     assert seen == ["markmakmouly"]
 
 
-
 def test_ht3_auth_death_never_ladder(tmp_path, monkeypatch):
     """HT3 acceptance: LoginRequired / ChallengeRequired → auth_death, not 30m ladder."""
     from datetime import datetime, timezone, timedelta
@@ -2091,6 +2505,7 @@ def test_ht3_auth_death_never_ladder(tmp_path, monkeypatch):
         _persist_cooldown,
         scrape_user_blocked,
     )
+
     reason, delay = _freeze_for(LoginRequired("login_required"))
     assert reason == _AUTH_DEATH_REASON and delay == _AUTH_DEATH_DELAY_S
     assert delay > _COOLDOWN_DELAYS_S[-1]
@@ -2117,11 +2532,11 @@ def test_ht3_scrape_user_blocked_day_budget(tmp_path, monkeypatch):
         _healthy_scrape_users,
         scrape_user_blocked,
     )
+
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "spent")
     cfg = Config(root=tmp_path)
     t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
-    write_json_atomic(_cooldown_path(cfg), {
-        "accounts": {"spent": {"day": "2026-07-01", "used": _SCRAPE_DAY_BUDGET}}})
+    write_json_atomic(_cooldown_path(cfg), {"accounts": {"spent": {"day": "2026-07-01", "used": _SCRAPE_DAY_BUDGET}}})
     assert _day_room(cfg, "spent", t0) == 0
     assert scrape_user_blocked(cfg, "spent", t0) is True
     assert _healthy_scrape_users(cfg, t0, require_budget_room=True) == []
@@ -2139,13 +2554,18 @@ def _demanded(cfg, posts, *, sid="src_1", answered=()):
     the lock walk's stored meter."""
     from tag_line_fakes import name_tags
     from test_tag_line import _post
+
     for pid, tags in posts.items():
         led, post = _post(cfg, pid=pid, sid=sid)
         name_tags(cfg, led, post, tags)
     p = cfg.control / "source_tag_locks.json"
     table = json.loads(p.read_text())
-    table[sid].update(pile=list(table[sid]["catalog"]), lock=list(answered), researched_at="2026-12-01T00:00:00Z",
-                      measurements={t: {"play_count": 500.0} for t in answered})
+    table[sid].update(
+        pile=list(table[sid]["catalog"]),
+        lock=list(answered),
+        researched_at="2026-12-01T00:00:00Z",
+        measurements={t: {"play_count": 500.0} for t in answered},
+    )
     p.write_text(json.dumps(table))
 
 
@@ -2155,9 +2575,15 @@ def _measured(cfg, at_by_tag, *, reel=500.0):
     p.parent.mkdir(parents=True, exist_ok=True)
     blob = json.loads(p.read_text()) if p.exists() else {}
     for tag, at in at_by_tag.items():
-        blob[tag] = {"graph_id": "g_" + tag[1:], "measured_at": at.isoformat(), "play_count": 500.0,
-                     "current_top_reel_play_max_7d": reel, "current_top_reel_play_max_7d_at": at.isoformat(),
-                     "current_top_reel_like_max_7d": reel, "current_top_reel_like_max_7d_at": at.isoformat()}
+        blob[tag] = {
+            "graph_id": "g_" + tag[1:],
+            "measured_at": at.isoformat(),
+            "play_count": 500.0,
+            "current_top_reel_play_max_7d": reel,
+            "current_top_reel_play_max_7d_at": at.isoformat(),
+            "current_top_reel_like_max_7d": reel,
+            "current_top_reel_like_max_7d_at": at.isoformat(),
+        }
     p.write_text(json.dumps(blob))
 
 
@@ -2165,6 +2591,7 @@ def _reel(now):
     """A Top row that is a Reel from the day before `now`: 700 likes, 900 plays."""
     from datetime import timedelta
     from hashtag_scrape_fakes import _Media
+
     return _Media(700, "", play_count=900, product_type="clips", taken_at=now - timedelta(days=1))
 
 
@@ -2175,13 +2602,14 @@ def test_a_demanded_tag_is_measured_again_before_it_goes_stale(tmp_path):
     from datetime import timedelta
     from fanops.hashtag_refresh import refresh_store_if_due
     from fanops.tag_activity import recent_activity
+
     cfg = Config(root=tmp_path)
     _demanded(cfg, {"p1": ["#alpha"]}, answered=["#alpha"])
     _measured(cfg, {"#alpha": _T0 - timedelta(days=6, hours=1)})
     client = _FakeClient(media_by_tag={"#alpha": [_reel(_T0)]})
     out = refresh_store_if_due(cfg, scrape_client=client, now=_T0)
     assert out["refreshed"] is True and client.media_calls == ["alpha"]
-    later = _T0 + timedelta(days=2)                                     # 8 days after the earlier measurement
+    later = _T0 + timedelta(days=2)  # 8 days after the earlier measurement
     m = load_measurements(cfg)
     assert recent_activity("instagram", "#alpha", store={}, measurements=m, now=later).value == 700.0
 
@@ -2190,6 +2618,7 @@ def test_demanded_tags_come_before_never_measured_pile_names(tmp_path, monkeypat
     """NEGATIVE CONTROL. Never-measured pile names went first, oldest then by name, so 35 of them from an old
     row took every visit ahead of the tags unsent posts can ship. The demanded tags go first."""
     from fanops.hashtag_refresh import refresh_store_if_due
+
     monkeypatch.setenv("FANOPS_HASHTAG_SCRAPE_TRY_CAP", "3")
     cfg = Config(root=tmp_path)
     pile = [f"#a{i:02d}" for i in range(35)]
@@ -2206,12 +2635,13 @@ def test_the_most_demanded_tag_is_measured_first(tmp_path, monkeypatch):
     from datetime import timedelta
     from fanops.hashtag_refresh import refresh_store_if_due
     from fanops.ig_safari_shell import reset_safari_tick_slot
+
     monkeypatch.setenv("FANOPS_HASHTAG_SCRAPE_TRY_CAP", "1")
     cfg = Config(root=tmp_path)
     _demanded(cfg, {"p1": ["#a", "#b", "#c"], "p2": ["#b", "#c"], "p3": ["#b"]})
     client = _FakeClient({"#a": 5.0, "#b": 5.0, "#c": 5.0})
     for i in range(3):
-        reset_safari_tick_slot()                                        # a new tick
+        reset_safari_tick_slot()  # a new tick
         assert refresh_store_if_due(cfg, scrape_client=client, now=_T0 + timedelta(minutes=10 * i))["refreshed"]
     assert client.media_calls == ["b", "c", "a"]
 
@@ -2222,6 +2652,7 @@ def test_an_exact_miss_is_never_demanded_or_visited(tmp_path, monkeypatch):
     from datetime import timedelta
     from fanops.hashtag_refresh import refresh_store_if_due
     from fanops.ig_safari_shell import reset_safari_tick_slot
+
     monkeypatch.setenv("FANOPS_HASHTAG_SCRAPE_TRY_CAP", "1")
     cfg = Config(root=tmp_path)
     _demanded(cfg, {"p1": ["#alpha", "#aaghost"]}, answered=["#alpha"])
@@ -2232,7 +2663,7 @@ def test_an_exact_miss_is_never_demanded_or_visited(tmp_path, monkeypatch):
     client = _FakeClient({"#alpha": 5.0, "#aaghost": 5.0})
     assert refresh_store_if_due(cfg, scrape_client=client, now=_T0)["refreshed"] is True
     assert client.info_calls == ["alpha"]
-    _measured(cfg, {"#aaghost": _T0 - timedelta(days=8)})              # measured once after all: it exists
+    _measured(cfg, {"#aaghost": _T0 - timedelta(days=8)})  # measured once after all: it exists
     reset_safari_tick_slot()
     assert refresh_store_if_due(cfg, scrape_client=client, now=_T0 + timedelta(hours=1), max_age_s=1)["refreshed"]
     assert client.info_calls == ["alpha", "aaghost"]
@@ -2248,6 +2679,7 @@ def test_demand_keeps_30_tags_fresh_and_never_measures_more_than_30_in_7_days(tm
     from fanops.ledger import Ledger
     from fanops.tag_activity import MAX_AGE
     from tag_line_fakes import name_tags
+
     monkeypatch.setenv("FANOPS_HASHTAG_SCRAPE_TRY_CAP", "40")
     cfg = Config(root=tmp_path)
     first = [f"#t{i:02d}" for i in range(30)]
@@ -2255,9 +2687,9 @@ def test_demand_keeps_30_tags_fresh_and_never_measures_more_than_30_in_7_days(tm
     _demanded(cfg, {"p1": first, "p2": second})
     client = _FakeClient({t: 5.0 for t in first + second})
     seen: list[tuple[datetime, str]] = []
-    for k in range(36):                                                 # a pass every 12h for 18 days
+    for k in range(36):  # a pass every 12h for 18 days
         now = _T0 + timedelta(hours=12 * k)
-        if k == 18:                                                     # day 9: p1's clip now names none of them
+        if k == 18:  # day 9: p1's clip now names none of them
             led = Ledger.load(cfg)
             name_tags(cfg, led, led.posts["p1"], [], named=[])
         reset_safari_tick_slot()
@@ -2278,17 +2710,20 @@ def test_an_early_re_measure_never_re_dates_a_carried_reel(tmp_path):
     from fanops.hashtag_refresh import refresh_store_if_due
     from fanops.tag_activity import recent_activity
     from hashtag_scrape_fakes import _Media
+
     cfg = Config(root=tmp_path)
     _demanded(cfg, {"p1": ["#alpha"]}, answered=["#alpha"])
     then = _T0 - timedelta(days=6, hours=1)
     _measured(cfg, {"#alpha": then}, reel=900.0)
-    photo = _Media(10, "", play_count=50)                               # the new sample holds no recent Reel
+    photo = _Media(10, "", play_count=50)  # the new sample holds no recent Reel
     assert refresh_store_if_due(cfg, scrape_client=_FakeClient(media_by_tag={"#alpha": [photo]}), now=_T0)["refreshed"]
     m = load_measurements(cfg)
     assert m["#alpha"]["measured_at"] == _T0.isoformat()
     assert m["#alpha"]["current_top_reel_play_max_7d"] == 900.0
     assert m["#alpha"]["current_top_reel_play_max_7d_at"] == then.isoformat()
-    assert recent_activity("instagram", "#alpha", store={}, measurements=m, now=_T0 + timedelta(hours=12)).value == 900.0
+    assert (
+        recent_activity("instagram", "#alpha", store={}, measurements=m, now=_T0 + timedelta(hours=12)).value == 900.0
+    )
     assert recent_activity("instagram", "#alpha", store={}, measurements=m, now=_T0 + timedelta(days=1)).value is None
 
 
@@ -2297,6 +2732,7 @@ def test_the_refresh_verb_measures_demanded_tags_first(tmp_path, monkeypatch):
     before the never-measured pile names that sort ahead of them."""
     import fanops.ig_web_scrape as iws
     from fanops.hashtag_refresh import cmd_hashtags_refresh
+
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u")
     cfg = Config(root=tmp_path)
     pile = [f"#a{i:02d}" for i in range(35)]
@@ -2326,10 +2762,17 @@ def _tick(cfg, monkeypatch, tmp_path):
     from fanops.models import Source, SourceState
     from fanops.source_tags_walk import lock_ready_sources
     from test_source_tags import _Hit, _Media, _SearchClient, _ok_graph, _write_whisper
+
     monkeypatch.chdir(tmp_path)
     led = Ledger.load(cfg)
-    led.add_source(Source(id="src_new", source_path=str(tmp_path / "new.mp4"), state=SourceState.catalogued,
-                          created_at="2026-12-01T00:00:00Z"))
+    led.add_source(
+        Source(
+            id="src_new",
+            source_path=str(tmp_path / "new.mp4"),
+            state=SourceState.catalogued,
+            created_at="2026-12-01T00:00:00Z",
+        )
+    )
     led.save()
     _write_whisper(cfg, "new")
     walk, remesure = [], []
@@ -2348,7 +2791,7 @@ def _tick(cfg, monkeypatch, tmp_path):
         lock_ready_sources(c, research_fn=lambda *_a: ["music"], **_ok_graph())
         return {"awaiting": {}}
 
-    def safari_open(_cfg, user=None, **_k):                  # one opener; the tick slot says who is asking
+    def safari_open(_cfg, user=None, **_k):  # one opener; the tick slot says who is asking
         return (remesure_open if safari_tick_slot_claimed() == "remesure" else walk_open)(_cfg, user=user)
 
     monkeypatch.setattr(iws, "open_web_session", safari_open)
@@ -2365,6 +2808,7 @@ def test_a_due_demanded_tag_takes_the_tick_from_the_lock_walk(tmp_path, monkeypa
     held post needs went unmeasured while any lock was unfinished. A due demanded tag Instagram has answered
     now takes the tick: the walk does not open Safari, and the tag is measured."""
     from datetime import timedelta
+
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "mark")
     cfg = Config(root=tmp_path)
     now = datetime.now(timezone.utc)
@@ -2381,6 +2825,7 @@ def test_with_no_demanded_tag_due_the_lock_walk_keeps_the_tick(tmp_path, monkeyp
     """When nothing a post needs is due, the lock walk opens Safari first and the remesure waits for a tick
     the slot is free."""
     from datetime import timedelta
+
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "mark")
     cfg = Config(root=tmp_path)
     _demanded(cfg, {"p1": ["#alpha"]}, answered=["#alpha"])
@@ -2397,6 +2842,7 @@ def test_a_demanded_tag_instagram_never_answered_does_not_take_the_tick(tmp_path
     stays behind the walk."""
     from fanops.ig_safari_shell import safari_tick_slot_claimed
     from fanops.hashtag_refresh import reserve_seat_for_demand
+
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "mark")
     cfg = Config(root=tmp_path)
     _demanded(cfg, {"p1": ["#alpha"]})
@@ -2417,15 +2863,16 @@ def test_a_tick_pass_that_records_nothing_closes_the_cadence(tmp_path, monkeypat
     from fanops.hashtag_refresh import _remesure_sidecar, refresh_store_if_due
     from fanops.ig_safari_shell import reset_safari_tick_slot
     from fanops.hashtag_refresh import reserve_seat_for_demand
+
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "mark")
     cfg = Config(root=tmp_path)
     _demanded(cfg, {"p1": ["#alpha"]}, answered=["#alpha"])
-    client = _FakeClient(refuse_tags={"#alpha"})                        # Instagram no longer answers it
+    client = _FakeClient(refuse_tags={"#alpha"})  # Instagram no longer answers it
     assert reserve_seat_for_demand(cfg, now=_T0) is True
     out = refresh_store_if_due(cfg, scrape_client=client, now=_T0)
     assert out["refreshed"] is True and out["measured"] == 0
     assert json.loads(cfg.hashtags_path.read_text())["last_complete_pass"] == _T0.isoformat()
-    later = _T0 + timedelta(minutes=10)                                 # the next tick
+    later = _T0 + timedelta(minutes=10)  # the next tick
     reset_safari_tick_slot()
     assert reserve_seat_for_demand(cfg, now=later) is False
     assert refresh_store_if_due(cfg, scrape_client=client, now=later)["reason"] == "fresh"
@@ -2441,6 +2888,7 @@ def test_a_reserved_tick_measures_only_demanded_tags_instagram_answered(tmp_path
     unverified demanded tag and the other pile names wait for a tick the slot is free."""
     from fanops.hashtag_refresh import refresh_store_if_due
     from fanops.hashtag_refresh import reserve_seat_for_demand
+
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "mark")
     monkeypatch.setenv("FANOPS_HASHTAG_SCRAPE_TRY_CAP", "10")
     cfg = Config(root=tmp_path)

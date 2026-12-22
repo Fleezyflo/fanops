@@ -17,9 +17,10 @@ def _cfg():
 
 def test_lever_docs_covers_every_option():
     from fanops.lever_docs import render_levers
+
     md = render_levers(_cfg())
     for lv in pl.LEVER_REGISTRY:
-        if lv["key"] == "niche":          # the NICHE is free text — no enumerated options to cover
+        if lv["key"] == "niche":  # the NICHE is free text — no enumerated options to cover
             continue
         for opt in lv["options"]:
             assert opt["value"] in md, f"missing option {lv['key']}:{opt['value']}"
@@ -27,11 +28,13 @@ def test_lever_docs_covers_every_option():
 
 def test_lever_docs_matches_committed():
     from fanops.lever_docs import render_levers
+
     assert render_levers(_cfg()) == _LEVERS_PATH.read_text()
 
 
 def test_lever_docs_names_deterministic_op():
     from fanops.lever_docs import render_levers
+
     md = render_levers(_cfg())
     assert "filter_peaks_by_intensity" in md or "peak-filter" in md.lower() or "tercile" in md
     assert "top" in md and "center" in md
@@ -40,6 +43,7 @@ def test_lever_docs_names_deterministic_op():
 
 def test_archetype_crosswalk_matches_personas():
     from fanops.lever_docs import render_levers, archetype_crosswalk_rows
+
     baked = baked_personas()
     assert baked, "baked personas seed required (MOL-175)"
     md = render_levers(_cfg())
@@ -55,6 +59,7 @@ def test_archetype_crosswalk_matches_personas():
 def test_crosswalk_content_focus_keeps_free_text_intact():
     """content_focus is one free-text string. list(str) splits it into characters."""
     from fanops.lever_docs import archetype_crosswalk_rows, render_levers
+
     baked = {p.id: p for p in baked_personas()}
     md = render_levers(_cfg())
     assert "| m, o, m, e, n, t, s," not in md
@@ -67,11 +72,13 @@ def test_crosswalk_content_focus_keeps_free_text_intact():
 
 def test_threshold_docs_matches_committed():
     from fanops.lever_docs import render_thresholds
+
     assert render_thresholds(_cfg()) == _THRESH_PATH.read_text()
 
 
 def test_threshold_docs_lists_live_values():
     from fanops.lever_docs import render_thresholds
+
     md = render_thresholds(_cfg())
     assert str(moments._MAX_OVERLAP_FRAC) in md
     assert "_MAX_TARGET_PICKS" not in md

@@ -6,7 +6,15 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops import ledger_wipe
 from fanops.models import (
-    Source, Moment, Clip, Post, Batch, BatchState, Platform, PostState, ClipState,
+    Source,
+    Moment,
+    Clip,
+    Post,
+    Batch,
+    BatchState,
+    Platform,
+    PostState,
+    ClipState,
     MomentOrigin,
 )
 
@@ -15,31 +23,84 @@ DAYS = frozenset({"2026-07-29", "2026-07-30", "2026-08-01"})
 ORIGIN = frozenset({MomentOrigin.machine_inferred})
 
 
-def _lineage(led, *, sid, mid, cid, pid, day, origin, state=PostState.awaiting_approval,
-             clip_path=None, source_path=None, batch_id=None):
+def _lineage(
+    led,
+    *,
+    sid,
+    mid,
+    cid,
+    pid,
+    day,
+    origin,
+    state=PostState.awaiting_approval,
+    clip_path=None,
+    source_path=None,
+    batch_id=None,
+):
     """One source→moment→clip→post chain. Returns nothing; mutates led under an open transaction."""
     if sid not in led.sources:
         led.add_source(Source(id=sid, source_path=source_path or f"/{sid}.mp4", batch_id=batch_id))
-    led.add_moment(Moment(id=mid, parent_id=sid, content_token=mid, start=0, end=2, reason="t",
-                          origin=origin))
+    led.add_moment(Moment(id=mid, parent_id=sid, content_token=mid, start=0, end=2, reason="t", origin=origin))
     led.add_clip(Clip(id=cid, parent_id=mid, path=clip_path or f"/{cid}.mp4", state=ClipState.rendered))
-    led.add_post(Post(id=pid, parent_id=cid, account="a", account_id="ig1",
-                      platform=Platform.instagram, caption="x", state=state,
-                      public_url=f"https://www.instagram.com/p/{pid}/", created_at=f"{day}T12:00:00Z",
-                      batch_id=batch_id))
+    led.add_post(
+        Post(
+            id=pid,
+            parent_id=cid,
+            account="a",
+            account_id="ig1",
+            platform=Platform.instagram,
+            caption="x",
+            state=state,
+            public_url=f"https://www.instagram.com/p/{pid}/",
+            created_at=f"{day}T12:00:00Z",
+            batch_id=batch_id,
+        )
+    )
 
 
 def _agreed_scope_ledger(cfg):
     """3 in-window machine_inferred lineages + 1 out-of-window unknown lineage."""
     with Ledger.transaction(cfg) as led:
-        _lineage(led, sid="s1", mid="m1", cid="c1", pid="p1", day="2026-07-29",
-                 origin=MomentOrigin.machine_inferred, clip_path=str(cfg.root / "c1.mp4"))
-        _lineage(led, sid="s2", mid="m2", cid="c2", pid="p2", day="2026-07-30",
-                 origin=MomentOrigin.machine_inferred, clip_path=str(cfg.root / "c2.mp4"))
-        _lineage(led, sid="s3", mid="m3", cid="c3", pid="p3", day="2026-08-01",
-                 origin=MomentOrigin.machine_inferred, clip_path=str(cfg.root / "c3.mp4"))
-        _lineage(led, sid="s4", mid="m4", cid="c4", pid="p4", day="2026-06-01",
-                 origin=MomentOrigin.unknown, clip_path=str(cfg.root / "c4.mp4"))
+        _lineage(
+            led,
+            sid="s1",
+            mid="m1",
+            cid="c1",
+            pid="p1",
+            day="2026-07-29",
+            origin=MomentOrigin.machine_inferred,
+            clip_path=str(cfg.root / "c1.mp4"),
+        )
+        _lineage(
+            led,
+            sid="s2",
+            mid="m2",
+            cid="c2",
+            pid="p2",
+            day="2026-07-30",
+            origin=MomentOrigin.machine_inferred,
+            clip_path=str(cfg.root / "c2.mp4"),
+        )
+        _lineage(
+            led,
+            sid="s3",
+            mid="m3",
+            cid="c3",
+            pid="p3",
+            day="2026-08-01",
+            origin=MomentOrigin.machine_inferred,
+            clip_path=str(cfg.root / "c3.mp4"),
+        )
+        _lineage(
+            led,
+            sid="s4",
+            mid="m4",
+            cid="c4",
+            pid="p4",
+            day="2026-06-01",
+            origin=MomentOrigin.unknown,
+            clip_path=str(cfg.root / "c4.mp4"),
+        )
         for name in ("c1.mp4", "c2.mp4", "c3.mp4", "c4.mp4"):
             (cfg.root / name).write_bytes(b"clip")
         # source files on disk (must SURVIVE purge media deletion)
@@ -73,20 +134,16 @@ def test_origin_machine_inferred_only(tmp_path):
     # Property: origin facet selects descendants of moments carrying that MomentOrigin, and no others.
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
-        _lineage(led, sid="sa", mid="ma", cid="ca", pid="pa", day="2026-07-29",
-                 origin=MomentOrigin.machine_inferred)
-        _lineage(led, sid="sb", mid="mb", cid="cb", pid="pb", day="2026-07-29",
-                 origin=MomentOrigin.operator)
-    scope = ledger_wipe.PurgeScope(days=frozenset({"2026-07-29"}),
-                                   origins=frozenset({MomentOrigin.machine_inferred}))
+        _lineage(led, sid="sa", mid="ma", cid="ca", pid="pa", day="2026-07-29", origin=MomentOrigin.machine_inferred)
+        _lineage(led, sid="sb", mid="mb", cid="cb", pid="pb", day="2026-07-29", origin=MomentOrigin.operator)
+    scope = ledger_wipe.PurgeScope(days=frozenset({"2026-07-29"}), origins=frozenset({MomentOrigin.machine_inferred}))
     # day selects {pa, pb}; origin selects {pa} → disagreement
     with pytest.raises(ledger_wipe.PurgeFacetDisagreement):
         ledger_wipe.compute_wipe_set(Ledger.load(cfg), scope=scope)
     # agreed narrower day set that matches only machine_inferred:
     with Ledger.transaction(cfg) as led:
         led.posts["pb"].created_at = "2026-06-01T12:00:00Z"
-    scope2 = ledger_wipe.PurgeScope(days=frozenset({"2026-07-29"}),
-                                    origins=frozenset({MomentOrigin.machine_inferred}))
+    scope2 = ledger_wipe.PurgeScope(days=frozenset({"2026-07-29"}), origins=frozenset({MomentOrigin.machine_inferred}))
     plan = ledger_wipe.compute_wipe_set(Ledger.load(cfg), scope=scope2)
     assert plan.post_ids == {"pa"}
     assert "pb" not in plan.post_ids
@@ -105,15 +162,39 @@ def test_incomplete_scope_refuses(tmp_path):
 def test_live_guard_refuses_analyzed_and_needs_reconcile(tmp_path):
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
-        _lineage(led, sid="s1", mid="m1", cid="c1", pid="p_ok", day="2026-07-29",
-                 origin=MomentOrigin.machine_inferred, state=PostState.awaiting_approval,
-                 clip_path=str(cfg.root / "c1.mp4"))
-        _lineage(led, sid="s2", mid="m2", cid="c2", pid="p_an", day="2026-07-30",
-                 origin=MomentOrigin.machine_inferred, state=PostState.analyzed,
-                 clip_path=str(cfg.root / "c2.mp4"))
-        _lineage(led, sid="s3", mid="m3", cid="c3", pid="p_nr", day="2026-08-01",
-                 origin=MomentOrigin.machine_inferred, state=PostState.needs_reconcile,
-                 clip_path=str(cfg.root / "c3.mp4"))
+        _lineage(
+            led,
+            sid="s1",
+            mid="m1",
+            cid="c1",
+            pid="p_ok",
+            day="2026-07-29",
+            origin=MomentOrigin.machine_inferred,
+            state=PostState.awaiting_approval,
+            clip_path=str(cfg.root / "c1.mp4"),
+        )
+        _lineage(
+            led,
+            sid="s2",
+            mid="m2",
+            cid="c2",
+            pid="p_an",
+            day="2026-07-30",
+            origin=MomentOrigin.machine_inferred,
+            state=PostState.analyzed,
+            clip_path=str(cfg.root / "c2.mp4"),
+        )
+        _lineage(
+            led,
+            sid="s3",
+            mid="m3",
+            cid="c3",
+            pid="p_nr",
+            day="2026-08-01",
+            origin=MomentOrigin.machine_inferred,
+            state=PostState.needs_reconcile,
+            clip_path=str(cfg.root / "c3.mp4"),
+        )
         for n in ("c1.mp4", "c2.mp4", "c3.mp4"):
             (cfg.root / n).write_bytes(b"x")
     scope = ledger_wipe.PurgeScope(days=DAYS, origins=ORIGIN)
@@ -128,10 +209,26 @@ def test_live_guard_refuses_analyzed_and_needs_reconcile(tmp_path):
 def test_force_live_enumerated_override(tmp_path):
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
-        _lineage(led, sid="s1", mid="m1", cid="c1", pid="p_live", day="2026-07-29",
-                 origin=MomentOrigin.machine_inferred, state=PostState.analyzed)
-        _lineage(led, sid="s2", mid="m2", cid="c2", pid="p_ok", day="2026-07-30",
-                 origin=MomentOrigin.machine_inferred, state=PostState.awaiting_approval)
+        _lineage(
+            led,
+            sid="s1",
+            mid="m1",
+            cid="c1",
+            pid="p_live",
+            day="2026-07-29",
+            origin=MomentOrigin.machine_inferred,
+            state=PostState.analyzed,
+        )
+        _lineage(
+            led,
+            sid="s2",
+            mid="m2",
+            cid="c2",
+            pid="p_ok",
+            day="2026-07-30",
+            origin=MomentOrigin.machine_inferred,
+            state=PostState.awaiting_approval,
+        )
     scope = ledger_wipe.PurgeScope(days=frozenset({"2026-07-29", "2026-07-30"}), origins=ORIGIN)
     refused = ledger_wipe.compute_wipe_set(Ledger.load(cfg), scope=scope)
     assert "p_live" in refused.refused_live_post_ids and "p_live" not in refused.post_ids
@@ -162,7 +259,7 @@ def test_execute_purge_deletes_clip_media_leaves_source(tmp_path):
     after = Ledger.load(cfg)
     assert "p1" not in after.posts and "c1" not in after.clips
     assert not (cfg.root / "c1.mp4").exists()
-    assert (cfg.root / "s1_src.mp4").exists()               # source FILE left on disk
+    assert (cfg.root / "s1_src.mp4").exists()  # source FILE left on disk
 
 
 def test_rolled_back_purge_unlinks_nothing(tmp_path):
@@ -185,8 +282,9 @@ def test_rolled_back_purge_unlinks_nothing(tmp_path):
             for pid in list(plan.post_ids):
                 led.posts.pop(pid, None)
             raise RuntimeError("abort-purge")
-    assert clip.exists()                                     # deferred drain never ran
-    assert "p1" in Ledger.load(cfg).posts                    # rows restored by rollback
+    assert clip.exists()  # deferred drain never ran
+    assert "p1" in Ledger.load(cfg).posts  # rows restored by rollback
+
 
 def test_stale_token_refused_before_mutation(tmp_path):
     cfg = Config(root=tmp_path)
@@ -202,14 +300,30 @@ def test_batch_shared_by_in_and_out_of_scope_survives(tmp_path):
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
         led.add_batch(Batch(id="batch_shared", name="shared", target_accounts=["a"], state=BatchState.open))
-        _lineage(led, sid="s1", mid="m1", cid="c1", pid="p_in", day="2026-07-29",
-                 origin=MomentOrigin.machine_inferred, batch_id="batch_shared")
-        _lineage(led, sid="s2", mid="m2", cid="c2", pid="p_out", day="2026-06-01",
-                 origin=MomentOrigin.unknown, batch_id="batch_shared")
+        _lineage(
+            led,
+            sid="s1",
+            mid="m1",
+            cid="c1",
+            pid="p_in",
+            day="2026-07-29",
+            origin=MomentOrigin.machine_inferred,
+            batch_id="batch_shared",
+        )
+        _lineage(
+            led,
+            sid="s2",
+            mid="m2",
+            cid="c2",
+            pid="p_out",
+            day="2026-06-01",
+            origin=MomentOrigin.unknown,
+            batch_id="batch_shared",
+        )
     scope = ledger_wipe.PurgeScope(days=frozenset({"2026-07-29"}), origins=ORIGIN)
     plan = ledger_wipe.compute_wipe_set(Ledger.load(cfg), scope=scope)
     assert "p_in" in plan.post_ids
-    assert "batch_shared" not in plan.batch_ids              # out-of-scope post still references it
+    assert "batch_shared" not in plan.batch_ids  # out-of-scope post still references it
 
 
 def test_restore_snapshot_returns_rows_not_media(tmp_path):
@@ -227,17 +341,24 @@ def test_restore_snapshot_returns_rows_not_media(tmp_path):
     assert not (cfg.root / "c1.mp4").exists()
     Ledger.restore_snapshot(cfg, snap)
     after = Ledger.load(cfg)
-    assert "p1" in after.posts and "c1" in after.clips       # rows return
-    assert not (cfg.root / "c1.mp4").exists()                # media does NOT — purge irreversible for media
+    assert "p1" in after.posts and "c1" in after.clips  # rows return
+    assert not (cfg.root / "c1.mp4").exists()  # media does NOT — purge irreversible for media
 
 
 def test_purge_preview_includes_refused_in_token(tmp_path):
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
-        _lineage(led, sid="s1", mid="m1", cid="c1", pid="p_ok", day="2026-07-29",
-                 origin=MomentOrigin.machine_inferred)
-        _lineage(led, sid="s2", mid="m2", cid="c2", pid="p_live", day="2026-07-30",
-                 origin=MomentOrigin.machine_inferred, state=PostState.analyzed)
+        _lineage(led, sid="s1", mid="m1", cid="c1", pid="p_ok", day="2026-07-29", origin=MomentOrigin.machine_inferred)
+        _lineage(
+            led,
+            sid="s2",
+            mid="m2",
+            cid="c2",
+            pid="p_live",
+            day="2026-07-30",
+            origin=MomentOrigin.machine_inferred,
+            state=PostState.analyzed,
+        )
     scope = ledger_wipe.PurgeScope(days=frozenset({"2026-07-29", "2026-07-30"}), origins=ORIGIN)
     prev = ledger_wipe.purge_preview(Ledger.load(cfg), scope)
     assert "p_live" in prev["refused_live_post_ids"]

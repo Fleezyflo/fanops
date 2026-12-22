@@ -7,6 +7,7 @@ Whole-model `ConfigDict(frozen=True)` was declined after re-measure: non-state a
 still mutate in place across publish/studio; field-level freeze delivers P2 without
 that blast radius.
 """
+
 from __future__ import annotations
 
 import pytest
@@ -15,7 +16,15 @@ from pydantic import ValidationError
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import (
-    Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source, SourceState,
+    Clip,
+    ClipState,
+    Moment,
+    MomentState,
+    Platform,
+    Post,
+    PostState,
+    Source,
+    SourceState,
 )
 
 
@@ -32,16 +41,18 @@ def _clip() -> Clip:
 
 
 def _post() -> Post:
-    return Post(id="post_1", parent_id="clip_1", account="a", account_id="1",
-                platform=Platform.instagram, caption="x")
+    return Post(id="post_1", parent_id="clip_1", account="a", account_id="1", platform=Platform.instagram, caption="x")
 
 
-@pytest.mark.parametrize("factory,attr,value", [
-    (_source, "state", SourceState.transcribed),
-    (_moment, "state", MomentState.clipped),
-    (_clip, "state", ClipState.held),
-    (_post, "state", PostState.queued),
-])
+@pytest.mark.parametrize(
+    "factory,attr,value",
+    [
+        (_source, "state", SourceState.transcribed),
+        (_moment, "state", MomentState.clipped),
+        (_clip, "state", ClipState.held),
+        (_post, "state", PostState.queued),
+    ],
+)
 def test_direct_state_assignment_raises(factory, attr, value):
     """Negative control: must FAIL if Field(frozen=True) is removed from `state`."""
     row = factory()
@@ -76,13 +87,15 @@ def test_ledger_set_state_owners_still_work(tmp_path):
 
 def test_set_post_state_published_clears_failure_latches(tmp_path):
     from fanops.models import ErrorKind
+
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
     led.add_source(_source())
     led.add_moment(_moment())
     led.add_clip(_clip())
-    p = _post().model_copy(update={"state": PostState.failed, "error_reason": "bad payload",
-                                   "error_kind": ErrorKind.bad_payload})
+    p = _post().model_copy(
+        update={"state": PostState.failed, "error_reason": "bad payload", "error_kind": ErrorKind.bad_payload}
+    )
     led.add_post(p)
     led.set_post_state("post_1", PostState.published)
     assert led.posts["post_1"].error_reason is None
@@ -91,17 +104,20 @@ def test_set_post_state_published_clears_failure_latches(tmp_path):
 
 def test_set_post_state_analyzed_clears_failure_latches(tmp_path):
     from fanops.models import ErrorKind
+
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
     led.add_source(_source())
     led.add_moment(_moment())
     led.add_clip(_clip())
-    p = _post().model_copy(update={
-        "state": PostState.published,
-        "public_url": "https://www.instagram.com/p/abc/",
-        "error_reason": "old poll error",
-        "error_kind": ErrorKind.unknown,
-    })
+    p = _post().model_copy(
+        update={
+            "state": PostState.published,
+            "public_url": "https://www.instagram.com/p/abc/",
+            "error_reason": "old poll error",
+            "error_kind": ErrorKind.unknown,
+        }
+    )
     led.add_post(p)
     led.set_post_state("post_1", PostState.analyzed)
     assert led.posts["post_1"].error_reason is None

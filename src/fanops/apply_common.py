@@ -1,5 +1,6 @@
 # src/fanops/apply_common.py
 """Shared apply-phase primitives for in-place clip migrations (reframe, overlay-reburn)."""
+
 from __future__ import annotations
 
 import hashlib
@@ -83,8 +84,10 @@ def inspect_clip(dirs: RunDirsBase, row: dict) -> str:
 def backup_clip(dirs: RunDirsBase, row: dict) -> dict:
     """Byte-exact backup, verified after copy, never overwritten."""
     cid = row["clip_id"]
-    items = [(Path(row["media_path"]), f"{cid}.mp4", row["preimage"]["media_sha256"]),
-             (Path(row["sidecar_path"]), f"{cid}.render.json", row["preimage"]["sidecar_sha256"])]
+    items = [
+        (Path(row["media_path"]), f"{cid}.mp4", row["preimage"]["media_sha256"]),
+        (Path(row["sidecar_path"]), f"{cid}.render.json", row["preimage"]["sidecar_sha256"]),
+    ]
     ass_sha = row["preimage"].get("ass_file_sha256")
     ass_p = Path(row["ass_path"]) if row.get("ass_path") else None
     if ass_sha and ass_p is not None and ass_p.exists():
@@ -95,8 +98,10 @@ def backup_clip(dirs: RunDirsBase, row: dict) -> dict:
         if dst.exists():
             got = sha256_file(dst)
             if got != want:
-                raise PlanStale(f"{cid}: existing backup {name} sha {got} != planned preimage {want} — "
-                                f"refusing to overwrite the only copy of the original")
+                raise PlanStale(
+                    f"{cid}: existing backup {name} sha {got} != planned preimage {want} — "
+                    f"refusing to overwrite the only copy of the original"
+                )
             out[name] = got
             continue
         if not src.exists():
@@ -120,11 +125,12 @@ def rollback_clip(dirs: RunDirsBase, row: dict) -> dict:
         return {"clip_id": cid, "status": "ROLLBACK_NO_BACKUP"}
     if sha256_file(bk_mp4) != pre["media_sha256"] or sha256_file(bk_side) != pre["sidecar_sha256"]:
         return {"clip_id": cid, "status": "ROLLBACK_BACKUP_CORRUPT"}
-    if (sha256_file(row["media_path"]) == pre["media_sha256"]
-            and stored_fp(Path(row["sidecar_path"])) == row["fp_old"]):
-        ass_ok = (not pre.get("ass_file_sha256")
-                  or (row.get("ass_path") and Path(row["ass_path"]).exists()
-                      and sha256_file(row["ass_path"]) == pre["ass_file_sha256"]))
+    if sha256_file(row["media_path"]) == pre["media_sha256"] and stored_fp(Path(row["sidecar_path"])) == row["fp_old"]:
+        ass_ok = not pre.get("ass_file_sha256") or (
+            row.get("ass_path")
+            and Path(row["ass_path"]).exists()
+            and sha256_file(row["ass_path"]) == pre["ass_file_sha256"]
+        )
         if ass_ok:
             return {"clip_id": cid, "status": "ROLLBACK_NOOP"}
     pairs = [(bk_mp4, row["media_path"]), (bk_side, row["sidecar_path"])]
@@ -134,7 +140,10 @@ def rollback_clip(dirs: RunDirsBase, row: dict) -> dict:
         tmp = Path(str(dst) + ".rbpart")
         shutil.copy2(bk, tmp)
         os.replace(str(tmp), dst)
-    if sha256_file(row["media_path"]) != pre["media_sha256"] or sha256_file(row["sidecar_path"]) != pre["sidecar_sha256"]:
+    if (
+        sha256_file(row["media_path"]) != pre["media_sha256"]
+        or sha256_file(row["sidecar_path"]) != pre["sidecar_sha256"]
+    ):
         return {"clip_id": cid, "status": "ROLLBACK_VERIFY_FAILED"}
     if pre.get("ass_file_sha256") and row.get("ass_path") and sha256_file(row["ass_path"]) != pre["ass_file_sha256"]:
         return {"clip_id": cid, "status": "ROLLBACK_VERIFY_FAILED"}

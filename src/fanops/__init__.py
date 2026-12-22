@@ -5,6 +5,7 @@ package metadata rather than hand-maintained here, so it can never drift from py
 second literal did (this file said 0.3.0 while pyproject said 0.4.0). Consumers (`cli.py`,
 `daemon.py`) are unchanged — they still read `fanops.__version__`.
 """
+
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as _package_version
 

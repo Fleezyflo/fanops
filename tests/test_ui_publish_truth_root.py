@@ -9,6 +9,7 @@ Pins the 3 classes of callsite from the audit:
 The session bug: FANOPS_LIVE=1 + explicit per-channel routing (IG, TikTok)
 + legacy FANOPS_POSTER=dryrun showed 'dryrun' on every surface, including
 fanops status + autopilot summary + 'LIVE backend (dryrun)' contradictory error."""
+
 from __future__ import annotations
 import json
 from fanops.config import Config
@@ -21,15 +22,34 @@ def _seed_live_per_channel(cfg, monkeypatch):
     monkeypatch.setenv("FANOPS_POSTER", "dryrun")
     monkeypatch.setenv("ZERNIO_API_KEY", "zk")
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(json.dumps({"accounts": [
-        {"handle": "@ig", "account_id": "1", "platforms": ["instagram"], "status": "active",
-         "integrations": {"instagram": "ig_1"}, "backends": {"instagram": "zernio"}},
-        {"handle": "@tk", "account_id": "2", "platforms": ["tiktok"], "status": "active",
-         "integrations": {"tiktok": "tk_1"}, "backends": {"tiktok": "zernio"}},
-    ]}))
+    cfg.accounts_path.write_text(
+        json.dumps(
+            {
+                "accounts": [
+                    {
+                        "handle": "@ig",
+                        "account_id": "1",
+                        "platforms": ["instagram"],
+                        "status": "active",
+                        "integrations": {"instagram": "ig_1"},
+                        "backends": {"instagram": "zernio"},
+                    },
+                    {
+                        "handle": "@tk",
+                        "account_id": "2",
+                        "platforms": ["tiktok"],
+                        "status": "active",
+                        "integrations": {"tiktok": "tk_1"},
+                        "backends": {"tiktok": "zernio"},
+                    },
+                ]
+            }
+        )
+    )
 
 
 # ---- Class A: display labels ----
+
 
 def test_config_effective_publish_mode_names_per_channel_providers(tmp_path, monkeypatch):
     """The Config truth source itself: a live per-channel system MUST resolve to the
@@ -56,11 +76,11 @@ def test_cli_status_speaks_per_channel_truth(tmp_path, monkeypatch, capsys):
     _seed_live_per_channel(cfg, monkeypatch)
     monkeypatch.chdir(tmp_path)
     from fanops.cli import main
+
     main(["status"])
     out = capsys.readouterr().out
     assert "backend=dryrun" not in out, f"fanops status lied: {out!r}"
-    assert "backend=zernio" in out, (
-        f"fanops status did not name a real provider: {out!r}")
+    assert "backend=zernio" in out, f"fanops status did not name a real provider: {out!r}"
 
 
 def test_autopilot_summary_speaks_per_channel_truth(tmp_path, monkeypatch):
@@ -68,8 +88,10 @@ def test_autopilot_summary_speaks_per_channel_truth(tmp_path, monkeypatch):
     sees this in the autopilot summary on first-run setup)."""
     cfg = Config(root=tmp_path)
     _seed_live_per_channel(cfg, monkeypatch)
-    
-    from fanops import autopilot as autopilot_mod; res = autopilot_mod.autopilot(cfg, interval=15, install_daemon=False)
+
+    from fanops import autopilot as autopilot_mod
+
+    res = autopilot_mod.autopilot(cfg, interval=15, install_daemon=False)
     assert res["backend"] != "dryrun", f"autopilot lied: {res['backend']!r}"
 
 
@@ -78,10 +100,12 @@ def test_studio_pipeline_status_speaks_per_channel_truth(tmp_path, monkeypatch):
     cfg = Config(root=tmp_path)
     _seed_live_per_channel(cfg, monkeypatch)
     from fanops.studio import views_run
+
     assert views_run.pipeline_status(cfg)["backend"] != "dryrun"
 
 
 # ---- Class B: friendly errors ----
+
 
 def test_publish_now_live_refusal_names_per_channel_mode(tmp_path, monkeypatch):
     """The hx-confirm refusal message MUST name the per-channel providers, not
@@ -89,17 +113,18 @@ def test_publish_now_live_refusal_names_per_channel_mode(tmp_path, monkeypatch):
     cfg = Config(root=tmp_path)
     _seed_live_per_channel(cfg, monkeypatch)
     from fanops.studio.actions_publish import publish_now
+
     res = publish_now(cfg, "nope", confirmed=False)
     assert not res.ok
     # Either it refused for live-without-confirm (good) or no-such-post (also fine);
     # IF the live-refusal fired, the error MUST name the per-channel providers, not dryrun.
     if "LIVE backend" in (res.error or ""):
         assert "dryrun" not in res.error, f"live refusal lied: {res.error!r}"
-        assert "zernio" in res.error, (
-            f"live refusal did not name a real provider: {res.error!r}")
+        assert "zernio" in res.error, f"live refusal did not name a real provider: {res.error!r}"
 
 
 # ---- Class C: auth-key picker ----
+
 
 def test_auth_key_name_for_returns_per_backend_env_var(tmp_path):
     """The auth-key picker MUST resolve per-backend, not via the lying global."""

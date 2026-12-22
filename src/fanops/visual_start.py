@@ -1,4 +1,5 @@
 """Strongest-opening-frame cut entry refinement (reconstruction / pre-warm only on default render path)."""
+
 from __future__ import annotations
 
 import hashlib
@@ -18,7 +19,7 @@ _VSTART_MIN_MOVE_S = 0.05
 # vstart sidecar schema version (C2/H2): Theme 3 added sharpness to the pick, so the cached DECISION
 # can change. A pre-sharpness sidecar (no/lower `v`) is a cache miss -> re-probe, never served stale.
 _VSTART_V = 2
-_SCENE_NEAR_S = 0.3          # a scene-cut peak within this of a candidate counts as "on a cut" (tiebreak)
+_SCENE_NEAR_S = 0.3  # a scene-cut peak within this of a candidate counts as "on a cut" (tiebreak)
 
 
 def _vstart_candidate_times(start: float, end: float) -> list[float]:
@@ -35,25 +36,55 @@ def _signalstats_cmd(src: str, t: float) -> list[str]:
     # One bounded ffmpeg per candidate: seek, decode ONE frame, print its luma stats (YAVG/YMIN/YMAX)
     # via the signalstats+metadata filter. `-f null -` discards output (no jpg written) — we only parse
     # the printed text. info loglevel makes metadata=print emit the lavfi.signalstats.* lines.
-    return ["ffmpeg", "-hide_banner", "-loglevel", "info", "-ss", f"{t:.3f}", "-i", src,
-            "-frames:v", "1", "-vf", "signalstats,metadata=print", "-f", "null", "-"]
+    return [
+        "ffmpeg",
+        "-hide_banner",
+        "-loglevel",
+        "info",
+        "-ss",
+        f"{t:.3f}",
+        "-i",
+        src,
+        "-frames:v",
+        "1",
+        "-vf",
+        "signalstats,metadata=print",
+        "-f",
+        "null",
+        "-",
+    ]
 
 
 def _sharpness_cmd(src: str, t: float) -> list[str]:
     # Theme 3: a SECOND tiny pass for a relative sharpness proxy — the discrete Laplacian convolution
     # (`0 -1 0 / -1 4 -1 / 0 -1 0`) on a gray frame, then signalstats YAVG = mean edge energy. ffmpeg-only
     # (zero new dep). NB this is mean-of-Laplacian (relative, in-clip ranking), NOT variance-of-Laplacian.
-    return ["ffmpeg", "-hide_banner", "-loglevel", "info", "-ss", f"{t:.3f}", "-i", src,
-            "-frames:v", "1", "-vf", "format=gray,convolution=0 -1 0 -1 4 -1 0 -1 0,signalstats,metadata=print",
-            "-f", "null", "-"]
+    return [
+        "ffmpeg",
+        "-hide_banner",
+        "-loglevel",
+        "info",
+        "-ss",
+        f"{t:.3f}",
+        "-i",
+        src,
+        "-frames:v",
+        "1",
+        "-vf",
+        "format=gray,convolution=0 -1 0 -1 4 -1 0 -1 0,signalstats,metadata=print",
+        "-f",
+        "null",
+        "-",
+    ]
 
 
 def _probe_frame_sharpness(src: str, t: float):
     """Run the Laplacian sharpness probe for ONE time and return the edge-energy proxy or None. FAIL-OPEN
     (any ffmpeg/parse failure -> None): sharpness is an ENHANCEMENT, so it degrades to contrast-only."""
     try:
-        r = subprocess.run(_sharpness_cmd(src, t), check=False, capture_output=True, text=True,
-                           timeout=_VSTART_PROBE_TIMEOUT)
+        r = subprocess.run(
+            _sharpness_cmd(src, t), check=False, capture_output=True, text=True, timeout=_VSTART_PROBE_TIMEOUT
+        )
     except (FileNotFoundError, OSError, subprocess.TimeoutExpired):
         return None
     return frames.parse_sharpness((getattr(r, "stdout", "") or "") + (getattr(r, "stderr", "") or ""))
@@ -64,8 +95,9 @@ def _probe_frame_strength(src: str, t: float):
     sharpness from a second Laplacian pass (fail-open to None -> contrast-only ranking). Fail-open
     (ffmpeg absent/hung/error -> None) exactly like keyframes.extract_keyframes — never raises."""
     try:
-        r = subprocess.run(_signalstats_cmd(src, t), check=False, capture_output=True, text=True,
-                           timeout=_VSTART_PROBE_TIMEOUT)
+        r = subprocess.run(
+            _signalstats_cmd(src, t), check=False, capture_output=True, text=True, timeout=_VSTART_PROBE_TIMEOUT
+        )
     except (FileNotFoundError, OSError, subprocess.TimeoutExpired):
         return None
     # getattr-defensive: the probe is fail-open, so a result missing stdout/stderr -> no stats -> None
@@ -73,7 +105,7 @@ def _probe_frame_strength(src: str, t: float):
     lc = frames.parse_signalstats((getattr(r, "stdout", "") or "") + (getattr(r, "stderr", "") or ""))
     if lc is None:
         return None
-    return lc[0], lc[1], _probe_frame_sharpness(src, t)      # sharpness fail-open -> None (contrast-only)
+    return lc[0], lc[1], _probe_frame_sharpness(src, t)  # sharpness fail-open -> None (contrast-only)
 
 
 def _scene_score_near(scene_peaks, t: float) -> float:
@@ -105,17 +137,24 @@ def pick_visual_start(src_path: str, start: float, end: float, *, scene_peaks, o
     if sidecar.exists():
         try:
             d = json.loads(sidecar.read_text())
-            if d.get("v") != _VSTART_V:                    # C2/H2: stale (pre-sharpness) sidecar -> cache miss, re-probe
+            if d.get("v") != _VSTART_V:  # C2/H2: stale (pre-sharpness) sidecar -> cache miss, re-probe
                 raise KeyError("stale sidecar version")
-            return float(d["start"]), str(d["kind"])      # cached -> no re-probe (commit stays lock-cheap)
+            return float(d["start"]), str(d["kind"])  # cached -> no re-probe (commit stays lock-cheap)
         except (OSError, json.JSONDecodeError, KeyError, ValueError, TypeError):
-            pass                                            # corrupt/stale sidecar -> fall through to a real probe
+            pass  # corrupt/stale sidecar -> fall through to a real probe
     cands = []
     for t in _vstart_candidate_times(start, end):
         ls = _probe_frame_strength(src_path, t)
         if ls is not None:
-            cands.append({"t": t, "luma": ls[0], "contrast": ls[1], "sharpness": ls[2],
-                          "scene": _scene_score_near(scene_peaks, t)})
+            cands.append(
+                {
+                    "t": t,
+                    "luma": ls[0],
+                    "contrast": ls[1],
+                    "sharpness": ls[2],
+                    "scene": _scene_score_near(scene_peaks, t),
+                }
+            )
     win = frames.pick_strongest(cands)
     if win is not None and abs(win["t"] - start) > _VSTART_MIN_MOVE_S:
         new_start, kind = float(win["t"]), "visual"
@@ -125,5 +164,5 @@ def pick_visual_start(src_path: str, start: float, end: float, *, scene_peaks, o
         out.mkdir(parents=True, exist_ok=True)
         sidecar.write_text(json.dumps({"v": _VSTART_V, "start": new_start, "kind": kind}))
     except OSError:
-        pass                                                # write failure just re-probes next time
+        pass  # write failure just re-probes next time
     return new_start, kind

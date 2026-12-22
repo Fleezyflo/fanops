@@ -3,6 +3,7 @@
 safety argument (acting on thin/noisy lift data is the early-noise trap v1 deliberately avoided),
 so it is tested hardest: below-min-posts -> [], enough-posts-but-gap-too-small -> [] (noise guard),
 clear-winner -> [hook], other-surface isolated, empty, deterministic."""
+
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Post, Platform, PostState, Moment, Clip, Source, SourceState
@@ -13,8 +14,17 @@ def _lineage(pid, acct, hook, lift, *, src_id="s1"):
     clip_id, moment_id = f"c_{pid}", f"m_{pid}"
     moment = Moment(id=moment_id, parent_id=src_id, start=0.0, end=4.0, reason="r", hook=hook)
     clip = Clip(id=clip_id, parent_id=moment_id, path=f"{clip_id}.mp4")
-    post = Post(id=pid, parent_id=clip_id, account=acct, account_id="1", platform=Platform.instagram,
-                caption="x", state=PostState.analyzed, metrics={"lift_score": lift}, public_url="https://www.instagram.com/p/c1/")
+    post = Post(
+        id=pid,
+        parent_id=clip_id,
+        account=acct,
+        account_id="1",
+        platform=Platform.instagram,
+        caption="x",
+        state=PostState.analyzed,
+        metrics={"lift_score": lift},
+        public_url="https://www.instagram.com/p/c1/",
+    )
     return moment, clip, post
 
 
@@ -25,37 +35,65 @@ def _post(pid, acct, hook, lift):
 def _led(cfg, triples, *, src_id="s1"):
     led = Ledger.load(cfg)
     if triples and not led.sources.get(src_id):
-        led.add_source(Source(id=src_id, source_path="x.mp4", state=SourceState.transcribed,
-                              duration=10.0, transcript=[], language="en"))
+        led.add_source(
+            Source(
+                id=src_id,
+                source_path="x.mp4",
+                state=SourceState.transcribed,
+                duration=10.0,
+                transcript=[],
+                language="en",
+            )
+        )
     for m, c, p in triples:
-        led.add_moment(m); led.add_clip(c); led.add_post(p)
+        led.add_moment(m)
+        led.add_clip(c)
+        led.add_post(p)
     return led
 
 
 def test_below_min_posts_returns_empty(tmp_path):
-    cfg = Config(root=tmp_path)          # MIN_POSTS default 3
+    cfg = Config(root=tmp_path)  # MIN_POSTS default 3
     led = _led(cfg, [_post("1", "a", "WIN", 90.0), _post("2", "a", "WIN", 90.0)])  # only 2
     assert best_hooks(led, cfg, "a", Platform.instagram) == []
 
 
 def test_enough_posts_but_gap_too_small_returns_empty(tmp_path):
-    cfg = Config(root=tmp_path)          # MIN_GAP default ~10
-    led = _led(cfg, [_post("1", "a", "WIN", 51.0), _post("2", "a", "WIN", 51.0), _post("3", "a", "WIN", 51.0),
-                     _post("4", "a", "LOSE", 50.0), _post("5", "a", "LOSE", 50.0), _post("6", "a", "LOSE", 50.0)])
-    assert best_hooks(led, cfg, "a", Platform.instagram) == []   # 1.0 gap < MIN_GAP -> noise guard
+    cfg = Config(root=tmp_path)  # MIN_GAP default ~10
+    led = _led(
+        cfg,
+        [
+            _post("1", "a", "WIN", 51.0),
+            _post("2", "a", "WIN", 51.0),
+            _post("3", "a", "WIN", 51.0),
+            _post("4", "a", "LOSE", 50.0),
+            _post("5", "a", "LOSE", 50.0),
+            _post("6", "a", "LOSE", 50.0),
+        ],
+    )
+    assert best_hooks(led, cfg, "a", Platform.instagram) == []  # 1.0 gap < MIN_GAP -> noise guard
 
 
 def test_clear_winner_over_threshold_returned(tmp_path):
     cfg = Config(root=tmp_path)
-    led = _led(cfg, [_post("1", "a", "WIN", 90.0), _post("2", "a", "WIN", 90.0), _post("3", "a", "WIN", 90.0),
-                     _post("4", "a", "LOSE", 10.0), _post("5", "a", "LOSE", 10.0), _post("6", "a", "LOSE", 10.0)])
+    led = _led(
+        cfg,
+        [
+            _post("1", "a", "WIN", 90.0),
+            _post("2", "a", "WIN", 90.0),
+            _post("3", "a", "WIN", 90.0),
+            _post("4", "a", "LOSE", 10.0),
+            _post("5", "a", "LOSE", 10.0),
+            _post("6", "a", "LOSE", 10.0),
+        ],
+    )
     assert best_hooks(led, cfg, "a", Platform.instagram) == ["WIN"]
 
 
 def test_other_surface_isolated(tmp_path):
     cfg = Config(root=tmp_path)
     led = _led(cfg, [_post("1", "a", "WIN", 90.0), _post("2", "a", "WIN", 90.0), _post("3", "a", "WIN", 90.0)])
-    assert best_hooks(led, cfg, "b", Platform.instagram) == []   # no data for @b
+    assert best_hooks(led, cfg, "b", Platform.instagram) == []  # no data for @b
 
 
 def test_empty_and_no_variant_posts(tmp_path):
@@ -72,16 +110,24 @@ def test_empty_and_no_variant_posts(tmp_path):
 # conservative — the right direction for a noise guard. (Adversarial skeptic finding, 2026-06-04.)
 def test_single_variant_no_runner_up_returns_empty(tmp_path):
     cfg = Config(root=tmp_path)
-    led = _led(cfg, [_post("1", "a", "SOLO", 90.0), _post("2", "a", "SOLO", 90.0),
-                     _post("3", "a", "SOLO", 90.0)])   # enough posts, high lift, but NO competitor
-    assert best_hooks(led, cfg, "a", Platform.instagram) == []   # not comparative -> no bias
+    led = _led(
+        cfg, [_post("1", "a", "SOLO", 90.0), _post("2", "a", "SOLO", 90.0), _post("3", "a", "SOLO", 90.0)]
+    )  # enough posts, high lift, but NO competitor
+    assert best_hooks(led, cfg, "a", Platform.instagram) == []  # not comparative -> no bias
 
 
 def test_two_variants_clear_winner_still_returned(tmp_path):
     # Guard the fix doesn't over-correct: a genuine A/B with a real gap MUST still win.
     cfg = Config(root=tmp_path)
-    led = _led(cfg, [_post("1", "a", "WIN", 90.0), _post("2", "a", "WIN", 90.0), _post("3", "a", "WIN", 90.0),
-                     _post("4", "a", "LOSE", 10.0)])   # a real runner-up exists
+    led = _led(
+        cfg,
+        [
+            _post("1", "a", "WIN", 90.0),
+            _post("2", "a", "WIN", 90.0),
+            _post("3", "a", "WIN", 90.0),
+            _post("4", "a", "LOSE", 10.0),
+        ],
+    )  # a real runner-up exists
     assert best_hooks(led, cfg, "a", Platform.instagram) == ["WIN"]
 
 
@@ -102,9 +148,16 @@ def test_two_variants_clear_winner_still_returned(tmp_path):
 import ast
 import pathlib
 
-_FORBIDDEN_IN_AMPLIFY = ("variant_key", "variant_hook", "best_hooks", "variant_learning",
-                         "ucb_rank", "variant_ucb",
-                         "transferred_hooks", "variant_transfer")
+_FORBIDDEN_IN_AMPLIFY = (
+    "variant_key",
+    "variant_hook",
+    "best_hooks",
+    "variant_learning",
+    "ucb_rank",
+    "variant_ucb",
+    "transferred_hooks",
+    "variant_transfer",
+)
 
 
 def _names_in(src_path: pathlib.Path, func_names: set[str]) -> set[str]:
@@ -133,7 +186,8 @@ def test_amplify_path_never_acts_on_variant_signal():
     assert not leaked, (
         f"C1 violation: the amplify/delete-cascade path references variant signal {leaked} — a "
         f"noisy variant 'winner' could now reach code that deletes/retires real content. v2 must "
-        f"stay on the caption-request side only.")
+        f"stay on the caption-request side only."
+    )
 
 
 def test_best_hooks_called_only_on_safe_read_or_request_side():
@@ -162,15 +216,15 @@ def test_best_hooks_called_only_on_safe_read_or_request_side():
     danger = {"adjust.py", "track.py", "pipeline.py", "ledger.py"}
     callers = set()
     for py in root.rglob("*.py"):
-        if py.name == "variant_learning.py":       # the definition site
+        if py.name == "variant_learning.py":  # the definition site
             continue
-        if "best_hooks(" in py.read_text():        # an actual call (not just the import line)
+        if "best_hooks(" in py.read_text():  # an actual call (not just the import line)
             callers.add(py.name)
     leaked_into_danger = sorted(callers & danger)
-    assert not leaked_into_danger, \
-        f"C1 violation: best_hooks called from the amplify/delete path: {leaked_into_danger}"
-    assert callers <= allowed, \
+    assert not leaked_into_danger, f"C1 violation: best_hooks called from the amplify/delete path: {leaked_into_danger}"
+    assert callers <= allowed, (
         f"best_hooks called from an unexpected file (review for safety): {sorted(callers - allowed)}"
+    )
 
 
 def test_ucb_rank_called_only_on_safe_read_or_request_side():
@@ -179,6 +233,7 @@ def test_ucb_rank_called_only_on_safe_read_or_request_side():
     NEVER from variant_amplify.py (it uses best_hooks as its floor, never the exploratory bandit) or
     the C1 danger files. If a future edit calls it from the amplify/delete path, this names it."""
     import pathlib
+
     root = pathlib.Path(__file__).resolve().parents[1] / "src" / "fanops"
     # P4(c): moment_hook_learning.py reuses caption.py's scorer indirection (ucb_rank if variant_ucb else
     # best_hooks), so it is not a literal ucb_rank( caller; listed here for documentation symmetry with the
@@ -187,24 +242,33 @@ def test_ucb_rank_called_only_on_safe_read_or_request_side():
     danger = {"adjust.py", "track.py", "pipeline.py", "ledger.py", "variant_amplify.py"}
     callers = set()
     for py in root.rglob("*.py"):
-        if py.name == "variant_learning.py":        # the definition site
+        if py.name == "variant_learning.py":  # the definition site
             continue
-        if "ucb_rank(" in py.read_text():           # an actual call (not just the import line)
+        if "ucb_rank(" in py.read_text():  # an actual call (not just the import line)
             callers.add(py.name)
     leaked_into_danger = sorted(callers & danger)
-    assert not leaked_into_danger, \
-        f"C1 violation: ucb_rank called from the amplify/delete path: {leaked_into_danger}"
-    assert callers <= allowed, \
+    assert not leaked_into_danger, f"C1 violation: ucb_rank called from the amplify/delete path: {leaked_into_danger}"
+    assert callers <= allowed, (
         f"ucb_rank called from an unexpected file (review for safety): {sorted(callers - allowed)}"
+    )
 
 
 from fanops.variant_learning import ucb_rank
 
 
 def test_ucb_exploits_clear_settled_winner(tmp_path):
-    cfg = Config(root=tmp_path)              # c = sqrt(2)
-    led = _led(cfg, [_post("1", "a", "WIN", 90.0), _post("2", "a", "WIN", 90.0), _post("3", "a", "WIN", 90.0),
-                     _post("4", "a", "LOSE", 10.0), _post("5", "a", "LOSE", 10.0), _post("6", "a", "LOSE", 10.0)])
+    cfg = Config(root=tmp_path)  # c = sqrt(2)
+    led = _led(
+        cfg,
+        [
+            _post("1", "a", "WIN", 90.0),
+            _post("2", "a", "WIN", 90.0),
+            _post("3", "a", "WIN", 90.0),
+            _post("4", "a", "LOSE", 10.0),
+            _post("5", "a", "LOSE", 10.0),
+            _post("6", "a", "LOSE", 10.0),
+        ],
+    )
     assert ucb_rank(led, cfg, "a", Platform.instagram) == ["WIN"]
 
 
@@ -230,7 +294,7 @@ def test_ucb_c_zero_is_pure_greedy(tmp_path, monkeypatch):
     cfg = Config(root=tmp_path)
     posts = [_post(str(i), "a", "LEAD", 60.0) for i in range(1, 9)] + [_post("9", "a", "NEW", 59.0)]
     led = _led(cfg, posts)
-    assert ucb_rank(led, cfg, "a", Platform.instagram) == ["LEAD"]   # no bonus -> mean decides
+    assert ucb_rank(led, cfg, "a", Platform.instagram) == ["LEAD"]  # no bonus -> mean decides
 
 
 def test_ucb_large_c_forces_exploration(tmp_path, monkeypatch):
@@ -238,11 +302,11 @@ def test_ucb_large_c_forces_exploration(tmp_path, monkeypatch):
     cfg = Config(root=tmp_path)
     posts = [_post(str(i), "a", "LEAD", 60.0) for i in range(1, 9)] + [_post("9", "a", "NEW", 55.0)]
     led = _led(cfg, posts)
-    assert ucb_rank(led, cfg, "a", Platform.instagram) == ["NEW"]    # huge bonus on n=1 arm
+    assert ucb_rank(led, cfg, "a", Platform.instagram) == ["NEW"]  # huge bonus on n=1 arm
 
 
 def test_ucb_single_post_surface_returns_that_hook(tmp_path):
-    cfg = Config(root=tmp_path)              # N==1 -> ln1=0 -> bonus 0 -> bare mean -> that hook
+    cfg = Config(root=tmp_path)  # N==1 -> ln1=0 -> bonus 0 -> bare mean -> that hook
     led = _led(cfg, [_post("1", "a", "SOLO", 42.0)])
     assert ucb_rank(led, cfg, "a", Platform.instagram) == ["SOLO"]
 
@@ -261,17 +325,33 @@ def test_ucb_empty_and_other_surface_and_no_variant(tmp_path):
 
 
 def test_ucb_tie_broken_by_sorted_hook_string(tmp_path):
-    cfg = Config(root=tmp_path)              # identical (n,mean) -> identical score -> sorted-lower hook
-    led = _led(cfg, [_post("1", "a", "ZZZ", 50.0), _post("2", "a", "ZZZ", 50.0),
-                     _post("3", "a", "AAA", 50.0), _post("4", "a", "AAA", 50.0)])
+    cfg = Config(root=tmp_path)  # identical (n,mean) -> identical score -> sorted-lower hook
+    led = _led(
+        cfg,
+        [
+            _post("1", "a", "ZZZ", 50.0),
+            _post("2", "a", "ZZZ", 50.0),
+            _post("3", "a", "AAA", 50.0),
+            _post("4", "a", "AAA", 50.0),
+        ],
+    )
     assert ucb_rank(led, cfg, "a", Platform.instagram) == ["AAA"]
 
 
 def test_variant_learning_module_has_no_nondeterminism():
     import pathlib
+
     src = (pathlib.Path(__file__).resolve().parents[1] / "src" / "fanops" / "variant_learning.py").read_text()
-    for bad in ("import random", "from random", "import time", "from time", "import datetime",
-                "from datetime", "hashlib", "uuid"):
+    for bad in (
+        "import random",
+        "from random",
+        "import time",
+        "from time",
+        "import datetime",
+        "from datetime",
+        "hashlib",
+        "uuid",
+    ):
         assert bad not in src, f"variant_learning.py must stay deterministic — found {bad!r}"
     assert "hash(" not in src, "variant_learning.py must not use the builtin hash() (salted per-process)"
 
@@ -286,15 +366,17 @@ def test_transferred_hooks_called_only_on_safe_read_or_request_side():
     danger = {"adjust.py", "track.py", "pipeline.py", "ledger.py"}
     callers = set()
     for py in root.rglob("*.py"):
-        if py.name == "variant_transfer.py":        # the definition site
+        if py.name == "variant_transfer.py":  # the definition site
             continue
         if "transferred_hooks(" in py.read_text():  # an actual call (not just the import line)
             callers.add(py.name)
     leaked_into_danger = sorted(callers & danger)
-    assert not leaked_into_danger, \
+    assert not leaked_into_danger, (
         f"C1 violation: transferred_hooks called from the amplify/delete path: {leaked_into_danger}"
-    assert callers <= allowed, \
+    )
+    assert callers <= allowed, (
         f"transferred_hooks called from an unexpected file (review for safety): {sorted(callers - allowed)}"
+    )
 
 
 # P1/P2 creative-provenance dims (first_frame_kind, variation_axis) are STAMPED for
@@ -303,6 +385,7 @@ def test_transferred_hooks_called_only_on_safe_read_or_request_side():
 # obligation per the audit is "if a dim ever flows into amplify/retire/cascade, this goes red".
 _FORBIDDEN_PROVENANCE_IN_AMPLIFY = ("first_frame_kind", "variation_axis")
 
+
 def test_amplify_path_blind_to_creative_provenance():
     root = pathlib.Path(__file__).resolve().parents[1] / "src" / "fanops"
     adjust_names = _names_in(root / "adjust.py", {"classify_outcomes", "amplify", "retire"})
@@ -310,4 +393,5 @@ def test_amplify_path_blind_to_creative_provenance():
     leaked = sorted((adjust_names | cascade_names) & set(_FORBIDDEN_PROVENANCE_IN_AMPLIFY))
     assert not leaked, (
         f"C1: the amplify/delete-cascade path references creative-provenance signal {leaked} — P1/P2 "
-        f"stamp these for attribution ONLY; a noisy 'winning' pattern/axis must never reach amplify/retire.")
+        f"stamp these for attribution ONLY; a noisy 'winning' pattern/axis must never reach amplify/retire."
+    )

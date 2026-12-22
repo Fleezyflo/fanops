@@ -35,9 +35,17 @@ def _cfg(tmp_path, monkeypatch):
 
 def _due_queued_post(pid="p1", *, plat=Platform.instagram):
     # An approved (queued) post whose schedule is already due (past), so publish_due considers it.
-    return Post(id=pid, parent_id="c1", account="a", account_id="98432", platform=plat,
-                caption="hello", media_urls=["file:///tmp/v.mp4"],
-                scheduled_time="2020-01-01T00:00:00Z", state=PostState.queued)
+    return Post(
+        id=pid,
+        parent_id="c1",
+        account="a",
+        account_id="98432",
+        platform=plat,
+        caption="hello",
+        media_urls=["file:///tmp/v.mp4"],
+        scheduled_time="2020-01-01T00:00:00Z",
+        state=PostState.queued,
+    )
 
 
 def _lineage(led):
@@ -45,8 +53,9 @@ def _lineage(led):
     ORPHAN post — a shape production cannot produce. Harmless while the publish guard failed OPEN on a missing
     ancestor; publish_due now asks Ledger.can_promote, which fails CLOSED. These tests pin the DRYRUN boundary,
     so the post must be refused for having no live backend — not for having no lineage."""
-    led.add_moment(Moment(id="m1", parent_id="src_1", start=0.0, end=7.0, reason="worth posting",
-                          state=MomentState.clipped))
+    led.add_moment(
+        Moment(id="m1", parent_id="src_1", start=0.0, end=7.0, reason="worth posting", state=MomentState.clipped)
+    )
     led.add_clip(Clip(id="c1", parent_id="m1", path="/c1.mp4", state=ClipState.queued))
 
 
@@ -62,8 +71,8 @@ def test_dryrun_publish_due_leaves_queued(tmp_path, monkeypatch):
     summary = publish_due(cfg)
 
     post = Ledger.load(cfg).posts["p1"]
-    assert post.state is PostState.queued                       # NOT submitting/submitted/published
-    assert summary["published"] == 0                            # nothing entered distribution
+    assert post.state is PostState.queued  # NOT submitting/submitted/published
+    assert summary["published"] == 0  # nothing entered distribution
 
 
 def test_dryrun_publish_due_mints_no_distribution_artifacts(tmp_path, monkeypatch):
@@ -78,8 +87,8 @@ def test_dryrun_publish_due_mints_no_distribution_artifacts(tmp_path, monkeypatc
     publish_due(cfg)
 
     post = Ledger.load(cfg).posts["p1"]
-    assert post.submission_id is None                           # no dryrun_<id> minted
-    assert post.public_url is None                              # no dryrun://<id> minted
+    assert post.submission_id is None  # no dryrun_<id> minted
+    assert post.public_url is None  # no dryrun://<id> minted
 
 
 def test_dryrun_boundary_writes_preview_not_artifacts(tmp_path, monkeypatch):
@@ -96,13 +105,14 @@ def test_dryrun_boundary_writes_preview_not_artifacts(tmp_path, monkeypatch):
     publish_due(cfg)
 
     sidecar = cfg.scheduled / "p1.json"
-    assert sidecar.exists()                                     # preview WAS written at the boundary
-    assert stat.S_IMODE(os.stat(sidecar).st_mode) == 0o600     # owner-only at rest (caption/media/target)
+    assert sidecar.exists()  # preview WAS written at the boundary
+    assert stat.S_IMODE(os.stat(sidecar).st_mode) == 0o600  # owner-only at rest (caption/media/target)
     led = Ledger.load(cfg)
     post = led.posts["p1"]
-    assert post.state is PostState.queued                      # still held at the boundary
-    assert post.submission_id is None and post.public_url is None   # no fabricated distribution artifacts
+    assert post.state is PostState.queued  # still held at the boundary
+    assert post.submission_id is None and post.public_url is None  # no fabricated distribution artifacts
     from fanops.caption_compose import posted_text_for
+
     payload = json.loads(sidecar.read_text())
     assert payload["text"] == posted_text_for(cfg, led, post)
 
@@ -111,16 +121,37 @@ def _ship_route_workspace(cfg):
     cfg.context_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.context_path.write_text("BRAND: dryrun smoke.")
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(json.dumps({"accounts": [
-        {"handle": "ig", "account_id": "", "platforms": ["instagram"], "status": "active",
-         "integrations": {"instagram": "ig_1"}, "backends": {"instagram": "zernio"}, "persona": "v"},
-    ]}))
+    cfg.accounts_path.write_text(
+        json.dumps(
+            {
+                "accounts": [
+                    {
+                        "handle": "ig",
+                        "account_id": "",
+                        "platforms": ["instagram"],
+                        "status": "active",
+                        "integrations": {"instagram": "ig_1"},
+                        "backends": {"instagram": "zernio"},
+                        "persona": "v",
+                    },
+                ]
+            }
+        )
+    )
 
 
 def _awaiting_post(pid="p_smoke"):
-    return Post(id=pid, parent_id="c1", account="ig", account_id="ig_1", platform=Platform.instagram,
-                caption="hello", media_urls=["file:///tmp/v.mp4"],
-                scheduled_time="2099-01-01T00:00:00Z", state=PostState.awaiting_approval)
+    return Post(
+        id=pid,
+        parent_id="c1",
+        account="ig",
+        account_id="ig_1",
+        platform=Platform.instagram,
+        caption="hello",
+        media_urls=["file:///tmp/v.mp4"],
+        scheduled_time="2099-01-01T00:00:00Z",
+        state=PostState.awaiting_approval,
+    )
 
 
 def test_ship_route_steps_2_6_dryrun_smoke(tmp_path, monkeypatch, mocker):

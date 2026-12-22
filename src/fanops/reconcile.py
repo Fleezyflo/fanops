@@ -33,6 +33,7 @@ C1/cascade hazards.
 A FATAL auth failure (the shared AuthError base) halts the pass. A TRANSPORT failure is a log line and
 nothing else: a failed Zernio poll leaves its post byte-identical. `fanops resolve <id> published --url`
 stays the manual route for a post the backend never surfaces. dryrun never reaches here (gated upstream)."""
+
 from __future__ import annotations
 from typing import Optional
 from fanops.config import Config
@@ -66,8 +67,9 @@ _SUBMITTING_HEAL_AFTER = timedelta(minutes=15)
 _MEDIA_ID_PLATFORMS = frozenset({Platform.instagram, Platform.youtube})
 
 
-def _tiktok_url_confirmed(cfg: Config, post, url: Optional[str], sub: Optional[str],
-                          reported_username: Optional[str], *, get=None) -> bool:
+def _tiktok_url_confirmed(
+    cfg: Config, post, url: Optional[str], sub: Optional[str], reported_username: Optional[str], *, get=None
+) -> bool:
     """Real submission_id + safe url + tiktok_permalink_verdict '' (proven). Any other reason parks.
 
     oembed_no_author is not proven. The verdict fetches GET /analytics?postId= itself when the
@@ -79,9 +81,10 @@ def _tiktok_url_confirmed(cfg: Config, post, url: Optional[str], sub: Optional[s
         return False
     try:
         from fanops.post.metrics.zernio_read import tiktok_permalink_verdict
+
         reason = tiktok_permalink_verdict(
-            cfg, url, reported_username, get=get,
-            account_id=post.account_id, submission_id=sub)
+            cfg, url, reported_username, get=get, account_id=post.account_id, submission_id=sub
+        )
         if reason == "":
             return True
         get_logger(cfg)("reconcile", post.id, "unverified_identity_parked", reason=reason)
@@ -97,10 +100,12 @@ def _reopen_misclassified_failures(led: Ledger, log) -> None:
     unpollable = "unpollable fanops_* after 24h: GET 400 Invalid post ID; remint maybe-sent"
     for post in list(led.posts.values()):
         reason = post.error_reason or ""
-        if (post.state is PostState.needs_reconcile
-                and post.platform is Platform.tiktok
-                and not is_real_submission_id(post.submission_id)
-                and reason == heal):
+        if (
+            post.state is PostState.needs_reconcile
+            and post.platform is Platform.tiktok
+            and not is_real_submission_id(post.submission_id)
+            and reason == heal
+        ):
             led.set_post_state(post.id, PostState.needs_reconcile, error_reason=unpollable)
             log("reconcile", post.id, "restored: unpollable fanops_*")
             continue
@@ -110,15 +115,20 @@ def _reopen_misclassified_failures(led: Ledger, log) -> None:
         if "http_207" in reason or (cand and "unpollable" in reason):
             led.set_post_state(post.id, PostState.needs_reconcile, error_reason=heal)
             log("reconcile", post.id, "healed: failed->needs_reconcile", prior=reason[:80])
-        elif ((post.platform is Platform.tiktok
-               and is_real_submission_id(post.submission_id)
-               and "poster reports failed (no detail)" in reason)
-              or "unpollable fanops_*" in reason or "unpollable birth token" in reason):
+        elif (
+            (
+                post.platform is Platform.tiktok
+                and is_real_submission_id(post.submission_id)
+                and "poster reports failed (no detail)" in reason
+            )
+            or "unpollable fanops_*" in reason
+            or "unpollable birth token" in reason
+        ):
             led.set_post_state(post.id, PostState.needs_reconcile)
             log("reconcile", post.id, "healed: failed->needs_reconcile", prior=reason[:80])
 
 
-_BURNT_KEY_PARK = "zernio idempotency_key_reused:"     # the 422 park's reason before it was publish's key_burnt verdict
+_BURNT_KEY_PARK = "zernio idempotency_key_reused:"  # the 422 park's reason before it was publish's key_burnt verdict
 
 
 def _rearm_burnt_keys(led: Ledger, log) -> None:
@@ -128,12 +138,19 @@ def _rearm_burnt_keys(led: Ledger, log) -> None:
     failed/transient, as reconcile's `failed` write does: the daemon re-queue sends it as a new create under a new
     key, bounded by its _DAEMON_TRANSIENT_MAX cap."""
     for post in list(led.posts.values()):
-        if (post.state is PostState.needs_reconcile and not is_real_submission_id(post.submission_id)
-                and (post.error_reason or "").startswith(_BURNT_KEY_PARK)):
+        if (
+            post.state is PostState.needs_reconcile
+            and not is_real_submission_id(post.submission_id)
+            and (post.error_reason or "").startswith(_BURNT_KEY_PARK)
+        ):
             gen = post.send_generation + 1
             led.posts[post.id] = post.model_copy(update={"send_generation": gen})
-            led.set_post_state(post.id, PostState.failed, error_kind=ErrorKind.transient,
-                               error_reason="reconciled: idempotency key burnt (422 idempotency_key_reused)")
+            led.set_post_state(
+                post.id,
+                PostState.failed,
+                error_kind=ErrorKind.transient,
+                error_reason="reconciled: idempotency key burnt (422 idempotency_key_reused)",
+            )
             log("reconcile", post.id, "rearmed_burnt_key", send_generation=gen)
 
 
@@ -147,6 +164,7 @@ def _verified_candidate_publish(cfg: Config, post, candidate_id: str, body: dict
         zernio_reported_tiktok_username,
     )
     from fanops.post.zernio import _extract_zernio_permalink
+
     status = _ZERNIO_STATE_MAP.get(_extract_zernio_state(body).strip().lower(), "")
     if status != "published":
         return False, None
@@ -170,6 +188,7 @@ def _zernio_parsed_caption(row: dict) -> Optional[str]:
     if not isinstance(row, dict):
         return None
     from fanops.post.metrics.zernio_read import _zernio_platform_rows
+
     nodes: list[dict] = [row]
     for wrap in ("post", "data", "result"):
         nested = row.get(wrap)
@@ -202,13 +221,26 @@ def _submission_held_by_other(led: Ledger, post_id: str, sid: str) -> bool:
     return False
 
 
-def _promote_bound_publish(cfg: Config, led: Ledger, post, log, now: datetime, *,
-                           captured_url: str, new_sub: str, release_id: Optional[str] = None) -> bool:
+def _promote_bound_publish(
+    cfg: Config,
+    led: Ledger,
+    post,
+    log,
+    now: datetime,
+    *,
+    captured_url: str,
+    new_sub: str,
+    release_id: Optional[str] = None,
+) -> bool:
     """Shared published promotion. False — and no write — when another post holds `new_sub`."""
     if _submission_held_by_other(led, post.id, new_sub):
         return False
-    upd = {"public_url": captured_url, "submission_id": new_sub, "reconcile_candidate_id": None,
-           "ig_confirm_failopen_count": 0}
+    upd = {
+        "public_url": captured_url,
+        "submission_id": new_sub,
+        "reconcile_candidate_id": None,
+        "ig_confirm_failopen_count": 0,
+    }
     if post.platform in _MEDIA_ID_PLATFORMS and release_id:
         upd["media_id"] = release_id
     if not (post.published_at or "").strip():
@@ -219,6 +251,7 @@ def _promote_bound_publish(cfg: Config, led: Ledger, post, log, now: datetime, *
     led.set_post_state(post.id, PostState.published, error_reason=None)
     try:
         from fanops.post.publish_archive import _archive_published
+
         _archive_published(cfg, led.posts[post.id])
     except Exception as exc:
         get_logger(cfg)("reconcile", post.id, "archive_error", err=str(exc)[:120])
@@ -237,11 +270,13 @@ def _try_auto_bind_verified_candidate(cfg: Config, led: Ledger, post, poll, log,
         return False
     try:
         from fanops.post.metrics.zernio_read import ZernioStatusClient
+
         body = ZernioStatusClient(cfg).fetch_body(cand)
     except Exception as exc:
         get_logger(cfg)("reconcile", post.id, "auto_bind_fetch_failed", err=str(exc)[:120])
         return False
     from fanops.caption_compose import caption_shown
+
     if not _search_row_is_this_post(body, caption_shown(cfg, led, post)):
         log("reconcile", post.id, "auto_bind_rejected", candidate=cand)
         return False
@@ -267,8 +302,9 @@ def auto_bind_submission_for_post(cfg: Config, led: Ledger, post_id: str) -> boo
     return _try_auto_bind_verified_candidate(cfg, led, post, poll, log, now)
 
 
-def apply_published_resolve(cfg: Config, led: Ledger, post_id: str, *, url: str,
-                            submission_id: Optional[str] = None) -> tuple[bool, str]:
+def apply_published_resolve(
+    cfg: Config, led: Ledger, post_id: str, *, url: str, submission_id: Optional[str] = None
+) -> tuple[bool, str]:
     """Mark a post published with metrics-trackable fields. Auto-binds verified candidate when sid omitted."""
     p = led.posts[post_id]
     url = (url or "").strip()
@@ -288,6 +324,7 @@ def apply_published_resolve(cfg: Config, led: Ledger, post_id: str, *, url: str,
         led.set_post_state(post_id, PostState.published, error_reason=None)
         try:
             from fanops.post.publish_archive import _archive_published
+
             _archive_published(cfg, led.posts[post_id])
         except Exception as exc:
             log("resolve", post_id, "archive_error", err=str(exc)[:120])
@@ -301,12 +338,13 @@ def apply_published_resolve(cfg: Config, led: Ledger, post_id: str, *, url: str,
     if sid and not is_real_submission_id(sid):
         return False, "submission_id must be a real backend id, not a fanops_ birth token"
     if not sid or not is_real_submission_id(sid):
-        return False, ("cannot mark published without a trackable backend id — "
-                      "reconcile auto-bind will retry when the duplicate candidate verifies")
+        return False, (
+            "cannot mark published without a trackable backend id — "
+            "reconcile auto-bind will retry when the duplicate candidate verifies"
+        )
     now = datetime.now(timezone.utc)
     log = get_logger(cfg)
-    upd = {"public_url": url, "submission_id": sid, "reconcile_candidate_id": None,
-           "ig_confirm_failopen_count": 0}
+    upd = {"public_url": url, "submission_id": sid, "reconcile_candidate_id": None, "ig_confirm_failopen_count": 0}
     if not (p.published_at or "").strip():
         upd["published_at"] = iso_z(now)
     _ph, _pd = publish_buckets(upd.get("published_at") or p.published_at, cfg)
@@ -315,6 +353,7 @@ def apply_published_resolve(cfg: Config, led: Ledger, post_id: str, *, url: str,
     led.set_post_state(post_id, PostState.published, error_reason=None)
     try:
         from fanops.post.publish_archive import _archive_published
+
         _archive_published(cfg, led.posts[post_id])
     except Exception as exc:
         log("resolve", post_id, "archive_error", err=str(exc)[:120])
@@ -349,6 +388,7 @@ def _zernio_list_row_id(row: dict) -> Optional[str]:
 
 def _zernio_row_matches_url(row: dict, want_url: str) -> bool:
     from fanops.post.metrics.zernio_read import _zernio_platform_rows
+
     want = safe_public_url(want_url)
     if not want:
         return False
@@ -369,6 +409,7 @@ def _vendor_lookup_candidate_ids(cfg: Config, led: Ledger, post, *, url_hint: Op
     immediately (ambiguous)."""
     from fanops.caption_compose import caption_shown
     from fanops.post.metrics.zernio_read import zernio_list_posts
+
     account_id = (post.account_id or "").strip()
     if not account_id:
         return set()
@@ -381,9 +422,15 @@ def _vendor_lookup_candidate_ids(cfg: Config, led: Ledger, post, *, url_hint: Op
         cursor = None
         for _page in range(_VENDOR_LOOKUP_MAX_PAGES):
             try:
-                rows, pag = zernio_list_posts(cfg, account_id=account_id, date_from=date_from,
-                                              date_to=date_to, status="published", cursor=cursor,
-                                              limit=_VENDOR_LOOKUP_PAGE_SIZE)
+                rows, pag = zernio_list_posts(
+                    cfg,
+                    account_id=account_id,
+                    date_from=date_from,
+                    date_to=date_to,
+                    status="published",
+                    cursor=cursor,
+                    limit=_VENDOR_LOOKUP_PAGE_SIZE,
+                )
             except Exception as exc:
                 get_logger(cfg)("reconcile", post.id, "vendor_lookup_list_error", err=str(exc)[:120])
                 break
@@ -403,10 +450,16 @@ def _vendor_lookup_candidate_ids(cfg: Config, led: Ledger, post, *, url_hint: Op
         cursor = None
         for _page in range(_VENDOR_LOOKUP_MAX_PAGES):
             try:
-                rows, pag = zernio_list_posts(cfg, account_id=account_id, search=search,
-                                              date_from=date_from, date_to=date_to,
-                                              status="published", cursor=cursor,
-                                              limit=_VENDOR_LOOKUP_PAGE_SIZE)
+                rows, pag = zernio_list_posts(
+                    cfg,
+                    account_id=account_id,
+                    search=search,
+                    date_from=date_from,
+                    date_to=date_to,
+                    status="published",
+                    cursor=cursor,
+                    limit=_VENDOR_LOOKUP_PAGE_SIZE,
+                )
             except Exception as exc:
                 get_logger(cfg)("reconcile", post.id, "vendor_lookup_list_error", err=str(exc)[:120])
                 break
@@ -422,8 +475,9 @@ def _vendor_lookup_candidate_ids(cfg: Config, led: Ledger, post, *, url_hint: Op
     return ids
 
 
-def _try_vendor_lookup_bind(cfg: Config, led: Ledger, post, log, now: datetime,
-                            *, url_hint: Optional[str] = None) -> bool:
+def _try_vendor_lookup_bind(
+    cfg: Config, led: Ledger, post, log, now: datetime, *, url_hint: Optional[str] = None
+) -> bool:
     """Read-only Zernio list discovery when fanops_* has no reconcile_candidate_id to poll."""
     if post.platform is not Platform.tiktok:
         return False
@@ -441,6 +495,7 @@ def _try_vendor_lookup_bind(cfg: Config, led: Ledger, post, log, now: datetime,
     sid = next(iter(ids))
     try:
         from fanops.post.metrics.zernio_read import ZernioStatusClient
+
         body = ZernioStatusClient(cfg).fetch_body(sid)
     except Exception as exc:
         get_logger(cfg)("reconcile", post.id, "vendor_lookup_fetch_failed", err=str(exc)[:120])
@@ -465,8 +520,7 @@ def _auto_heal_unbound_submissions(cfg: Config, led: Ledger, poll, log, now: dat
         if is_real_submission_id(post.submission_id):
             continue
         hint = post.public_url or None
-        if post.state in (PostState.needs_reconcile, PostState.failed, PostState.submitting,
-                          PostState.submitted):
+        if post.state in (PostState.needs_reconcile, PostState.failed, PostState.submitting, PostState.submitted):
             if _try_auto_bind_verified_candidate(cfg, led, post, poll, log, now):
                 continue
             _try_vendor_lookup_bind(cfg, led, post, log, now, url_hint=hint)
@@ -494,7 +548,7 @@ def _reported_tiktok_username(info: dict, post) -> str | None:
                 return name.strip() if isinstance(name, str) and name.strip() else None
             if row_id:
                 saw_other = True
-        if saw_other:                                    # other integrations listed; ours is not
+        if saw_other:  # other integrations listed; ours is not
             return None
     name = info.get("tiktokUsername")
     return name.strip() if isinstance(name, str) and name.strip() else None
@@ -502,8 +556,9 @@ def _reported_tiktok_username(info: dict, post) -> str | None:
 
 def _capture_publish_fields(info: dict, post) -> tuple[str | None, str | None, str | None, str | None]:
     """Shared published-row capture: (captured_url, reported_username, new_sub, release_id)."""
-    real = next((info[k] for k in ("postSubmissionId", "id", "submissionId")
-                 if is_real_submission_id(info.get(k))), None)
+    real = next(
+        (info[k] for k in ("postSubmissionId", "id", "submissionId") if is_real_submission_id(info.get(k))), None
+    )
     new_sub = real or (post.submission_id if is_real_submission_id(post.submission_id) else None)
     captured_url = safe_public_url(info.get("publicUrl")) or post.public_url
     reported_username = _reported_tiktok_username(info, post)
@@ -516,17 +571,23 @@ def _enrich_poll_liveness(cfg: Config, post, info: dict) -> None:
     """Pre-compute liveness verdicts during the lock-free poll (network allowed). Mutates `info` with a
     `liveness` dict the apply path reads without further network I/O."""
     from fanops.models import Platform as _Plat
+
     captured_url, reported_username, new_sub, _rid = _capture_publish_fields(info, post)
     if not (captured_url or "").strip() and post.platform is _Plat.tiktok:
         try:
             from fanops.post.metrics.zernio_read import zernio_analytics_url_and_username
+
             _u, _un = zernio_analytics_url_and_username(cfg, post.submission_id, post.account_id)
             captured_url = _u or captured_url
             reported_username = reported_username or _un
         except Exception as exc:
             get_logger(cfg)("reconcile", post.id, "tiktok_analytics_fallback_error", err=str(exc)[:120])
-    liv: dict = {"captured_url": captured_url, "reported_username": reported_username,
-                 "new_sub": new_sub, "release_id": _rid}
+    liv: dict = {
+        "captured_url": captured_url,
+        "reported_username": reported_username,
+        "new_sub": new_sub,
+        "release_id": _rid,
+    }
     if not (captured_url or "").strip():
         liv["published_no_url"] = True
         info["liveness"] = liv
@@ -584,22 +645,28 @@ def _apply_age_terminal(post, now) -> dict | None:
     when the backend can still answer."""
     age = _parked_age(post, now)
     if age is None:
-        return None                                       # no measurable deadline -> never a false escalation
+        return None  # no measurable deadline -> never a false escalation
     hrs = int(age.total_seconds() // 3600)
     real = is_real_submission_id(getattr(post, "submission_id", None))
-    if (not real) and age > _SUBMITTING_ESCALATE_AFTER and post.state in (
-            PostState.submitting, PostState.submitted):
-        return {"update": {"state": PostState.needs_reconcile,
-                           "error_kind": None,
-                           "error_reason": (
-                               f"unpollable fanops_* after {hrs}h: GET 400 Invalid post ID; remint maybe-sent")[:400]},
-                "log": "closed: unpollable->needs_reconcile"}
+    if (not real) and age > _SUBMITTING_ESCALATE_AFTER and post.state in (PostState.submitting, PostState.submitted):
+        return {
+            "update": {
+                "state": PostState.needs_reconcile,
+                "error_kind": None,
+                "error_reason": (f"unpollable fanops_* after {hrs}h: GET 400 Invalid post ID; remint maybe-sent")[:400],
+            },
+            "log": "closed: unpollable->needs_reconcile",
+        }
     if post.state is PostState.submitting and age > _SUBMITTING_ESCALATE_AFTER:
-        return {"update": {"state": PostState.needs_reconcile,
-                           "error_reason": (
-                               f"escalated submitting->needs_reconcile after {hrs}h: "
-                               "real sid unresolved; remint maybe-sent")},
-                "log": "escalated: submitting->needs_reconcile"}
+        return {
+            "update": {
+                "state": PostState.needs_reconcile,
+                "error_reason": (
+                    f"escalated submitting->needs_reconcile after {hrs}h: real sid unresolved; remint maybe-sent"
+                ),
+            },
+            "log": "escalated: submitting->needs_reconcile",
+        }
     return None
 
 
@@ -609,9 +676,9 @@ def _apply_age_terminal(post, now) -> dict | None:
 _BIRTH_NOT_PROMOTABLE = "birth token past escalate window: lineage cannot promote"
 _MISSING_URL_PARK = (
     "publish_missing_url_at_reconcile: backend reports published but no valid "
-    "https url captured (M2 safe_public_url rejected it); re-polling next pass")
-_MISSING_URL_TERMINAL = (
-    "publish_missing_url_terminal: backend reports published but no valid https url")
+    "https url captured (M2 safe_public_url rejected it); re-polling next pass"
+)
+_MISSING_URL_TERMINAL = "publish_missing_url_terminal: backend reports published but no valid https url"
 # Written by _publish_one when the accept has no safe_public_url. Not a birth token.
 _AWAITING_PERMALINK_PREFIX = "submitted_awaiting_permalink:"
 _PERMALINK_KEYS = ("publicUrl", "releaseURL", "platformPostUrl", "permalink", "postUrl", "shareUrl")
@@ -669,8 +736,7 @@ def _close_missing_url(led: Ledger, post, now, log) -> None:
     if _past_escalate(post, now):
         if post.state is PostState.rejected and post.error_reason == _MISSING_URL_TERMINAL:
             return
-        led.set_post_state(post.id, PostState.rejected, error_reason=_MISSING_URL_TERMINAL,
-                           error_kind=None)
+        led.set_post_state(post.id, PostState.rejected, error_reason=_MISSING_URL_TERMINAL, error_kind=None)
         log("reconcile", post.id, "published_no_url_terminal")
         return
     led.set_post_state(post.id, PostState.needs_reconcile, error_reason=_MISSING_URL_PARK)
@@ -681,8 +747,7 @@ def _drop_unpromotable_birth(led: Ledger, post, log) -> None:
     """Aged birth token whose lineage cannot move forward. Not a second send."""
     if is_real_submission_id(post.submission_id):
         return
-    led.set_post_state(post.id, PostState.rejected, error_reason=_BIRTH_NOT_PROMOTABLE,
-                       error_kind=None)
+    led.set_post_state(post.id, PostState.rejected, error_reason=_BIRTH_NOT_PROMOTABLE, error_kind=None)
     log("reconcile", post.id, "closed: birth token not promotable")
 
 
@@ -709,6 +774,7 @@ def _remint_birth_tokens(led: Ledger, cfg: Config, ids: list[str], now: datetime
     if not posts:
         return
     from fanops.studio.views_common import suggest_times_for_batch
+
     sched = suggest_times_for_batch(cfg, posts, now=now, led=led)
     for cur in posts:
         stamp = sched.get(cur.id)
@@ -738,9 +804,11 @@ def _remint_birth_tokens(led: Ledger, cfg: Config, ids: list[str], now: datetime
 # It is now the ONLY prefix reconcile writes to error_reason. A TikTok post carrying it is QUARANTINED to
 # needs_reconcile: reconcile_posts refuses to re-promote it while still unconfirmed, and the digest surfaces it.
 _UNVERIFIED_PREFIX = "unverified:"
-_UNVERIFIED_TIKTOK = (_UNVERIFIED_PREFIX + " TikTok post not live-verified — needs a real backend "
-                      "submission_id AND a public_url proven live for this handle (oEmbed author==handle). "
-                      "Backend reported published but the URL/id could not be confirmed; parked, not rested.")
+_UNVERIFIED_TIKTOK = (
+    _UNVERIFIED_PREFIX + " TikTok post not live-verified — needs a real backend "
+    "submission_id AND a public_url proven live for this handle (oEmbed author==handle). "
+    "Backend reported published but the URL/id could not be confirmed; parked, not rested."
+)
 
 
 def heal_stranded_submitting(cfg: Config, *, now: Optional[datetime] = None) -> int:
@@ -748,7 +816,7 @@ def heal_stranded_submitting(cfg: Config, *, now: Optional[datetime] = None) -> 
     Nothing was pollable; publish_due never re-drives submitting. Returns count healed."""
     now = now or datetime.now(timezone.utc)
     healed = 0
-    reason = ("healed: submitting->needs_reconcile (no submission_id — ambiguous live; reconcile by hand)")
+    reason = "healed: submitting->needs_reconcile (no submission_id — ambiguous live; reconcile by hand)"
     with Ledger.transaction(cfg) as led:
         for p in list(led.posts.values()):
             if p.state is not PostState.submitting:
@@ -769,13 +837,18 @@ def _reject_exhausted_husks(led: Ledger, cfg: Config, log) -> None:
     already holds a real vendor id, OR the account is no longer active). Does not remint."""
     from fanops.accounts import AccountStatus, load_accounts_safe
     from fanops.post.publish_requeue import _DAEMON_TRANSIENT_MAX
+
     accts, err = load_accounts_safe(cfg)
     by_handle = {} if err else {(a.handle or "").lstrip("@").lower(): a for a in accts.accounts}
     shipped: set[tuple] = set()
     for p in led.posts.values():
         if is_real_submission_id(p.submission_id) and p.state in (
-                PostState.queued, PostState.submitted, PostState.needs_reconcile,
-                PostState.published, PostState.analyzed):
+            PostState.queued,
+            PostState.submitted,
+            PostState.needs_reconcile,
+            PostState.published,
+            PostState.analyzed,
+        ):
             shipped.add((p.parent_id, p.account, p.platform))
     for p in list(led.posts.values()):
         if p.state is not PostState.failed:
@@ -819,58 +892,72 @@ def reconcile_due(cfg: Config) -> dict[str, int]:
         with Ledger.transaction(cfg) as led:
             _reject_exhausted_husks(led, cfg, log)
             _rearm_burnt_keys(led, log)
-            return {"needs_reconcile": len(led.posts_in_state(PostState.needs_reconcile)),
-                    "published": len(led.posts_in_state(PostState.published)),
-                    "healed_submitting": healed}
-    polled_as: dict[str, str] = {p.id: p.submission_id for p in token_only}   # post_id -> sid at read time (stale guard)
-    results: dict[str, object] = {}                      # sid -> info dict OR captured Exception
+            return {
+                "needs_reconcile": len(led.posts_in_state(PostState.needs_reconcile)),
+                "published": len(led.posts_in_state(PostState.published)),
+                "healed_submitting": healed,
+            }
+    polled_as: dict[str, str] = {p.id: p.submission_id for p in token_only}  # post_id -> sid at read time (stale guard)
+    results: dict[str, object] = {}  # sid -> info dict OR captured Exception
     if polled:
-        poll = _default_get_status(cfg, snapshot)        # only built when Zernio work exists; never dryrun
+        poll = _default_get_status(cfg, snapshot)  # only built when Zernio work exists; never dryrun
         for p in polled:
             polled_as[p.id] = p.submission_id
             try:
-                info = poll(p.submission_id) or {}       # network, NO lock held
+                info = poll(p.submission_id) or {}  # network, NO lock held
                 if (info.get("status") or "").lower() == "published":
                     _enrich_poll_liveness(cfg, p, info)
                 results[p.submission_id] = info
             except AuthError:
-                raise                                    # bad key (Zernio): every poll fails -> halt
+                raise  # bad key (Zernio): every poll fails -> halt
             except Exception as exc:
                 _capture_poll_exc(results, p.submission_id, exc)  # re-raised in apply -> logged, no write
+
     def cached(sid: str) -> dict:
         r = results.get(sid, {})
-        if isinstance(r, Exception): raise r             # reconcile_posts' per-post except logs it
+        if isinstance(r, Exception):
+            raise r  # reconcile_posts' per-post except logs it
         return r
+
     with Ledger.transaction(cfg) as led:
         led = reconcile_posts(led, cfg, get_status=cached, polled_as=polled_as)
-        return {"needs_reconcile": len(led.posts_in_state(PostState.needs_reconcile)),
-                "published": len(led.posts_in_state(PostState.published)),
-                "healed_submitting": healed}
+        return {
+            "needs_reconcile": len(led.posts_in_state(PostState.needs_reconcile)),
+            "published": len(led.posts_in_state(PostState.published)),
+            "healed_submitting": healed,
+        }
 
 
-def reconcile_posts(led: Ledger, cfg: Config, *, get_status: Optional[GetStatus] = None,
-                    now: Optional[datetime] = None,
-                    polled_as: dict[str, str] | None = None) -> Ledger:
+def reconcile_posts(
+    led: Ledger,
+    cfg: Config,
+    *,
+    get_status: Optional[GetStatus] = None,
+    now: Optional[datetime] = None,
+    polled_as: dict[str, str] | None = None,
+) -> Ledger:
     """The in-lock APPLY. Every pending post with a real submission id, and every TikTok `failed` one, is
     answered through the `get_status` seam (Zernio's per-post GET read before the lock, or a direct
     caller's stub) — this function performs no read of its own, because the read belongs outside the flock."""
     poll = get_status or _default_get_status(cfg, led)
-    now = now or datetime.now(timezone.utc)               # clock injected by tests; real callers default to UTC now
+    now = now or datetime.now(timezone.utc)  # clock injected by tests; real callers default to UTC now
     log = get_logger(cfg)
     _reject_exhausted_husks(led, cfg, log)
     _auto_heal_unbound_submissions(cfg, led, poll, log, now)
     _rearm_burnt_keys(led, log)
     remint_ids: list[str] = []
-    for post in [p for p in led.posts.values()
-                 if p.state in _RECONCILABLE
-                 or (p.platform is Platform.tiktok and p.state is PostState.failed
-                     and is_real_submission_id(p.submission_id))]:
+    for post in [
+        p
+        for p in led.posts.values()
+        if p.state in _RECONCILABLE
+        or (p.platform is Platform.tiktok and p.state is PostState.failed and is_real_submission_id(p.submission_id))
+    ]:
         if not post.submission_id:
             log("reconcile", post.id, "skipped: no submission_id")
-            continue                       # no id -> cannot be looked up at all -> human reconcile
+            continue  # no id -> cannot be looked up at all -> human reconcile
         if polled_as is not None and polled_as.get(post.id) != post.submission_id:
             log("reconcile", post.id, "skipped: stale poll (submission_id changed)")
-            continue                       # M04: post mutated between read and apply — skip cached row
+            continue  # M04: post mutated between read and apply — skip cached row
         if not is_real_submission_id(post.submission_id):
             term = _apply_age_terminal(post, now)
             if term is not None:
@@ -891,9 +978,9 @@ def reconcile_posts(led: Ledger, cfg: Config, *, get_status: Optional[GetStatus]
         try:
             info = poll(post.submission_id) or {}
         except AuthError:
-            raise                          # bad key/401: EVERY read will fail -> halt, don't grind.
-                                           # Type-matched on the shared AuthError base (P2) so any
-                                           # backend's 401 halts.
+            raise  # bad key/401: EVERY read will fail -> halt, don't grind.
+            # Type-matched on the shared AuthError base (P2) so any
+            # backend's 401 halts.
         except Exception as exc:
             # A read failure is NOT evidence about the post — it MAY be live. It buys a LOG LINE
             # and nothing else: no state, and no prose into error_reason, which three substring
@@ -904,7 +991,7 @@ def reconcile_posts(led: Ledger, cfg: Config, *, get_status: Optional[GetStatus]
                 led.posts[post.id] = post.model_copy(update=term["update"])
                 log("reconcile", post.id, term["log"])
                 continue
-            get_logger(cfg)("reconcile", post.id, "poll-error", err=str(exc)[:200])   # the detail rides the log stream
+            get_logger(cfg)("reconcile", post.id, "poll-error", err=str(exc)[:200])  # the detail rides the log stream
             continue
         status = (info.get("status") or "").lower()
         if status == "published":
@@ -927,7 +1014,7 @@ def reconcile_posts(led: Ledger, cfg: Config, *, get_status: Optional[GetStatus]
                     if not liv.get("tiktok_ok"):
                         _reason = _UNVERIFIED_TIKTOK
                 if _reason is not None:
-                    if (_u := safe_public_url(captured_url)):
+                    if _u := safe_public_url(captured_url):
                         post = post.model_copy(update={"public_url": _u})
                         led.posts[post.id] = post
                     led.set_post_state(post.id, PostState.needs_reconcile, error_reason=_reason)
@@ -939,9 +1026,11 @@ def reconcile_posts(led: Ledger, cfg: Config, *, get_status: Optional[GetStatus]
                 safe_cap = safe_public_url(captured_url) or _permalink_on_status(info)
                 if not safe_cap:
                     from fanops.models import Platform as _Plat
+
                     if post.platform is _Plat.tiktok:
                         try:
                             from fanops.post.metrics.zernio_read import zernio_analytics_url_and_username
+
                             _u, _un = zernio_analytics_url_and_username(cfg, post.submission_id, post.account_id)
                             captured_url = _u or captured_url
                             reported_username = reported_username or _un
@@ -957,39 +1046,47 @@ def reconcile_posts(led: Ledger, cfg: Config, *, get_status: Optional[GetStatus]
                     if not _tiktok_url_confirmed(cfg, post, captured_url, new_sub, reported_username):
                         _reason = _UNVERIFIED_TIKTOK
                 if _reason is not None:
-                    if (_u := safe_public_url(captured_url)):
+                    if _u := safe_public_url(captured_url):
                         post = post.model_copy(update={"public_url": _u})
                         led.posts[post.id] = post
                     led.set_post_state(post.id, PostState.needs_reconcile, error_reason=_reason)
                     log("reconcile", post.id, "unverified_identity_parked")
                     continue
-            upd = {"public_url": captured_url,
-                   # Report 11 §5 (I-7): the identity question is now SETTLED — this row's OWN submission_id
-                   # polled `published` and passed the platform liveness gate above, on evidence that never
-                   # touched the candidate. Spent evidence must not outlive the ambiguity it described, or a
-                   # resolved row keeps showing the operator an unverified pointer to some other post.
-                   "reconcile_candidate_id": None,
-                   "ig_confirm_failopen_count": 0}
+            upd = {
+                "public_url": captured_url,
+                # Report 11 §5 (I-7): the identity question is now SETTLED — this row's OWN submission_id
+                # polled `published` and passed the platform liveness gate above, on evidence that never
+                # touched the candidate. Spent evidence must not outlive the ambiguity it described, or a
+                # resolved row keeps showing the operator an unverified pointer to some other post.
+                "reconcile_candidate_id": None,
+                "ig_confirm_failopen_count": 0,
+            }
             if post.platform in _MEDIA_ID_PLATFORMS and _rid:
-                upd["media_id"] = _rid                    # MOL-112: the platform's own post id, no feed match required
+                upd["media_id"] = _rid  # MOL-112: the platform's own post id, no feed match required
             if not (post.published_at or "").strip():
-                upd["published_at"] = iso_z(now)         # mirror _publish_one: reconcile-only promote must carry a ship stamp
+                upd["published_at"] = iso_z(now)  # mirror _publish_one: reconcile-only promote must carry a ship stamp
             # Leg 3 (timing): bucket the ship stamp into operator-local (hour, weekday) — mirror _publish_one
             # so a reconcile-recovered publish is rankable by timing_bias too. Uses the published_at we
             # just set (else the pre-existing one). Fail-safe (None,None) leaves the dim unranked.
             _ph, _pd = publish_buckets(upd.get("published_at") or post.published_at, cfg)
             upd["publish_hour"], upd["publish_dow"] = _ph, _pd
-            if new_sub: upd["submission_id"] = new_sub
+            if new_sub:
+                upd["submission_id"] = new_sub
             led.posts[post.id] = post.model_copy(update=upd)
             # ledger.set_post_state clears failure latches on published (MOL-781)
             led.set_post_state(post.id, PostState.published)
-            if new_sub is None:                           # published but still no real id -> attribution can't bind
-                log("reconcile", post.id, "published_no_real_id")   # first-class: a logged outcome, not silence
-            try:                                          # CULM-Q3: archive includes reconcile-recovered posts
-                from fanops.post.publish_archive import _archive_published   # lazy: reconcile must not import the publish stage eagerly
+            if new_sub is None:  # published but still no real id -> attribution can't bind
+                log("reconcile", post.id, "published_no_real_id")  # first-class: a logged outcome, not silence
+            try:  # CULM-Q3: archive includes reconcile-recovered posts
+                from fanops.post.publish_archive import (
+                    _archive_published,
+                )  # lazy: reconcile must not import the publish stage eagerly
+
                 _archive_published(cfg, led.posts[post.id])
             except Exception as exc:
-                get_logger(cfg)("reconcile", post.id, "archive_error", err=str(exc)[:120])   # fail-open: never block a recovered publish
+                get_logger(cfg)(
+                    "reconcile", post.id, "archive_error", err=str(exc)[:120]
+                )  # fail-open: never block a recovered publish
             log("reconcile", post.id, "published")
         elif status == "failed":
             if post.state in (PostState.failed, PostState.error):
@@ -1005,26 +1102,33 @@ def reconcile_posts(led: Ledger, cfg: Config, *, get_status: Optional[GetStatus]
             # an operator identity decision; the candidate stays EVIDENCE and never becomes submission_id.
             cand = (getattr(post, "reconcile_candidate_id", None) or "").strip()
             if cand:
-                led.set_post_state(post.id, PostState.needs_reconcile, error_reason=(
+                led.set_post_state(
+                    post.id,
+                    PostState.needs_reconcile,
+                    error_reason=(
                         f"reconciled: this row's own submission reports failed "
                         f"({str(info.get('errorMessage', 'no detail'))[:100]}), but an UNVERIFIED duplicate "
                         f"candidate={cand} remains unchecked — held for an operator identity decision, NOT "
-                        f"re-queueable (report 11 §5)")[:400])
+                        f"re-queueable (report 11 §5)"
+                    )[:400],
+                )
                 log("reconcile", post.id, "failed_held_unverified_candidate", candidate=cand)
                 continue
-            reason = (
-                f"reconciled: poster reports failed ({info.get('errorMessage', 'no detail')})")
+            reason = f"reconciled: poster reports failed ({info.get('errorMessage', 'no detail')})"
             # The vendor confirmed THIS create failed, which burns its Idempotency-Key: the next send is a new create
             # under a new key (zernio._request_name), never the dead key, which answers 422 to the recomposed body.
             gen = post.send_generation + 1
             if post.platform is Platform.tiktok:
                 led.posts[post.id] = post.model_copy(update={"submission_id": None, "send_generation": gen})
-                led.set_post_state(post.id, PostState.failed,
-                    error_kind=ErrorKind.transient, error_reason=reason)
+                led.set_post_state(post.id, PostState.failed, error_kind=ErrorKind.transient, error_reason=reason)
             else:
                 led.posts[post.id] = post.model_copy(update={"send_generation": gen})
-                led.set_post_state(post.id, PostState.failed,
-                    error_kind=info.get("errorKind") or ErrorKind.unknown, error_reason=reason)
+                led.set_post_state(
+                    post.id,
+                    PostState.failed,
+                    error_kind=info.get("errorKind") or ErrorKind.unknown,
+                    error_reason=reason,
+                )
             log("reconcile", post.id, "failed", err=reason[:120])
         else:
             # in-progress / scheduled / unknown.
@@ -1074,8 +1178,15 @@ def report_terminals(led: Ledger, now: Optional[datetime] = None) -> list[dict]:
             continue
         upd = term["update"]
         new_state = upd["state"].value if upd.get("state") is not None else post.state.value
-        out.append({"post_id": post.id, "state": post.state.value, "event": term["log"],
-                    "would_set_state": new_state, "reason": upd.get("error_reason", "")})
+        out.append(
+            {
+                "post_id": post.id,
+                "state": post.state.value,
+                "event": term["log"],
+                "would_set_state": new_state,
+                "reason": upd.get("error_reason", ""),
+            }
+        )
     for late in pending_lateness(led, now):
         # MOL-791: lateness rides the SAME preview so `--report-terminals` shows the whole picture the
         # ladder used to hide behind a give-up stamp. These rows are REPORT-ONLY in the strongest sense:
@@ -1083,9 +1194,15 @@ def report_terminals(led: Ledger, now: Optional[datetime] = None) -> list[dict]:
         # the entire point (waiting is not failing). The key set is identical to an escalation row's, so
         # cli.py's single loop renders both without knowing there are two kinds.
         lp = led.posts[late["post_id"]]
-        out.append({"post_id": lp.id, "state": lp.state.value, "event": "note lateness",
-                    "would_set_state": lp.state.value,
-                    "reason": f"{late['hours_late']}h past scheduled_time"})
+        out.append(
+            {
+                "post_id": lp.id,
+                "state": lp.state.value,
+                "event": "note lateness",
+                "would_set_state": lp.state.value,
+                "reason": f"{late['hours_late']}h past scheduled_time",
+            }
+        )
     return out
 
 
@@ -1117,6 +1234,7 @@ def pending_lateness(led: Ledger, now: Optional[datetime] = None) -> list[dict]:
         age = _parked_age(post, now)
         if age is None or age.total_seconds() <= 0:
             continue
-        out.append({"post_id": post.id, "platform": post.platform.value,
-                    "hours_late": int(age.total_seconds() // 3600)})
+        out.append(
+            {"post_id": post.id, "platform": post.platform.value, "hours_late": int(age.total_seconds() // 3600)}
+        )
     return out

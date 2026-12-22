@@ -1,4 +1,5 @@
 """Lock-free media resolution for Studio serve + Review WYSIWYG preview."""
+
 from __future__ import annotations
 
 from fanops.config import Config
@@ -31,9 +32,9 @@ def media_path_for_post(cfg: Config, led: Ledger, post_id: str) -> str | None:
         if post.media_urls:
             raw = post.media_urls[0]
             if raw.startswith("file://"):
-                candidate = raw[len("file://"):]
+                candidate = raw[len("file://") :]
             elif not raw.startswith(("http://", "https://")):
-                candidate = raw            # a bare local path
+                candidate = raw  # a bare local path
             # http(s) publicUrl -> not locally servable; fall through to base clip
         if candidate is not None:
             p = resolve_media_path(cfg, candidate, kind)

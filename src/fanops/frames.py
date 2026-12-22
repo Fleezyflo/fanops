@@ -11,6 +11,7 @@ These functions are PURE — the subprocess that produces the text lives in clip
 HONEST SCOPE: luma+contrast is a brightness/busyness FLOOR that rejects degenerate (near-black, blown,
 near-uniform) starts and picks the least-weak candidate. It is NOT a saliency/face arbiter — P4's
 first-frame dim becomes the real arbiter once reach data exists; face/saliency is a later lever."""
+
 from __future__ import annotations
 import re
 
@@ -25,14 +26,18 @@ _YAVG = re.compile(r"lavfi\.signalstats\.YAVG=([0-9.]+)")
 _YMIN = re.compile(r"lavfi\.signalstats\.YMIN=([0-9.]+)")
 _YMAX = re.compile(r"lavfi\.signalstats\.YMAX=([0-9.]+)")
 
+
 def parse_signalstats(text: str) -> tuple[float, float] | None:
     """Return (luma, contrast) from one frame's ffmpeg signalstats text, or None if YAVG/YMIN/YMAX are
     not all present (a probe that produced nothing usable -> the caller treats the frame as unscorable).
     luma = YAVG; contrast = YMAX - YMIN (spatial spread). Reads stdout+stderr indifferently."""
-    ya = _YAVG.search(text); yi = _YMIN.search(text); yx = _YMAX.search(text)
+    ya = _YAVG.search(text)
+    yi = _YMIN.search(text)
+    yx = _YMAX.search(text)
     if not (ya and yi and yx):
         return None
     return float(ya.group(1)), float(yx.group(1)) - float(yi.group(1))
+
 
 def parse_sharpness(text: str) -> float | None:
     """A RELATIVE sharpness proxy = the YAVG (mean luma) of a Laplacian-convolved gray frame, i.e. the
@@ -40,6 +45,7 @@ def parse_sharpness(text: str) -> float | None:
     NOT an absolute focus score (mean-of-Laplacian, not OpenCV variance-of-Laplacian — see clip.py)."""
     ya = _YAVG.search(text)
     return float(ya.group(1)) if ya else None
+
 
 def frame_strength(*, luma: float, contrast: float, sharpness: float | None = None) -> float | None:
     """Score one candidate frame, or None if it fails a degeneracy floor (near-black / blown / flat).
@@ -54,6 +60,7 @@ def frame_strength(*, luma: float, contrast: float, sharpness: float | None = No
     if sharpness is None:
         return contrast
     return round((contrast * max(sharpness, 0.0)) ** 0.5, 4)
+
 
 def pick_strongest(candidates: list[dict]) -> dict | None:
     """Pick the strongest candidate frame, or None if none clears the floors. Each candidate is

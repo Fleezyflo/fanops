@@ -30,12 +30,17 @@ def test_stamp_stage_merges_extra_provenance(tmp_path):
     # `extra` carries stage-specific provenance (transcribe's engine/model/wall_s) into the stage
     # record; the reserved keys (at/artifact/schema) always win over a colliding extra key.
     cfg = _cfg(tmp_path)
-    artifacts.stamp_stage(cfg, "src_1", "transcribe", artifact="transcripts/vid.json", schema=1,
-                          extra={"engine": "faster-whisper", "model": "large-v3", "wall_s": 42.5,
-                                 "artifact": "SPOOFED"})
+    artifacts.stamp_stage(
+        cfg,
+        "src_1",
+        "transcribe",
+        artifact="transcripts/vid.json",
+        schema=1,
+        extra={"engine": "faster-whisper", "model": "large-v3", "wall_s": 42.5, "artifact": "SPOOFED"},
+    )
     rec = json.loads(artifacts.manifest_path(cfg, "src_1").read_text())["stages"]["transcribe"]
     assert rec["engine"] == "faster-whisper" and rec["model"] == "large-v3" and rec["wall_s"] == 42.5
-    assert rec["artifact"] == "transcripts/vid.json"      # reserved key beats the extra collision
+    assert rec["artifact"] == "transcripts/vid.json"  # reserved key beats the extra collision
 
 
 def test_infer_resume_stage_from_warm_transcript(tmp_path):
@@ -44,8 +49,14 @@ def test_infer_resume_stage_from_warm_transcript(tmp_path):
     out.mkdir(parents=True)
     (out / "vid.json").write_text(json.dumps({"language": "en", "segments": [talk_seg("hi", start=0, end=1)]}))
     with Ledger.transaction(cfg) as led:
-        led.add_source(Source(id="src_1", source_path=str(cfg.sources / "vid.mp4"), state=SourceState.error,
-                              error_reason="TimeoutExpired: whisper hung"))
+        led.add_source(
+            Source(
+                id="src_1",
+                source_path=str(cfg.sources / "vid.mp4"),
+                state=SourceState.error,
+                error_reason="TimeoutExpired: whisper hung",
+            )
+        )
     assert artifacts.infer_resume_stage(cfg, Ledger.load(cfg), "src_1") == "transcribed"
 
 
@@ -53,13 +64,20 @@ def test_infer_resume_stage_signalled_when_signals_sidecar_warm(tmp_path):
     cfg = _cfg(tmp_path)
     stem = "vid"
     (cfg.agent_io / "transcripts").mkdir(parents=True)
-    (cfg.agent_io / "transcripts" / f"{stem}.json").write_text(json.dumps(
-        {"language": "en", "segments": [talk_seg("hi", start=0, end=1)]}))
+    (cfg.agent_io / "transcripts" / f"{stem}.json").write_text(
+        json.dumps({"language": "en", "segments": [talk_seg("hi", start=0, end=1)]})
+    )
     (cfg.agent_io / "signals").mkdir(parents=True)
     (cfg.agent_io / "signals" / "src_1.json").write_text(json.dumps({"v": 3, "peaks": [{"t": 1.0}], "duration": 10.0}))
     with Ledger.transaction(cfg) as led:
-        led.add_source(Source(id="src_1", source_path=str(cfg.sources / "vid.mp4"), state=SourceState.error,
-                              error_reason="TimeoutExpired: ffmpeg hung"))
+        led.add_source(
+            Source(
+                id="src_1",
+                source_path=str(cfg.sources / "vid.mp4"),
+                state=SourceState.error,
+                error_reason="TimeoutExpired: ffmpeg hung",
+            )
+        )
     assert artifacts.infer_resume_stage(cfg, Ledger.load(cfg), "src_1") == "signalled"
 
 
@@ -67,11 +85,20 @@ def test_adopt_warm_artifacts_loads_transcript_json(tmp_path):
     cfg = _cfg(tmp_path)
     path = str(cfg.sources / "vid.mp4")
     (cfg.agent_io / "transcripts").mkdir(parents=True)
-    (cfg.agent_io / "transcripts" / "vid.json").write_text(json.dumps(
-        {"language": "en", "segments": [talk_seg("warm")]}))
+    (cfg.agent_io / "transcripts" / "vid.json").write_text(
+        json.dumps({"language": "en", "segments": [talk_seg("warm")]})
+    )
     with Ledger.transaction(cfg) as led:
-        led.add_source(Source(id="src_1", source_path=path, state=SourceState.error, transcript=None,
-                              meta={"transcribed": False}, error_reason="TimeoutExpired: x"))
+        led.add_source(
+            Source(
+                id="src_1",
+                source_path=path,
+                state=SourceState.error,
+                transcript=None,
+                meta={"transcribed": False},
+                error_reason="TimeoutExpired: x",
+            )
+        )
         led = artifacts.adopt_warm_artifacts(led, cfg, "src_1")
     s = led.sources["src_1"]
     assert s.transcript[0]["text"] == "warm"
@@ -86,15 +113,22 @@ def test_unadoptable_transcript_does_not_resume(tmp_path):
     cfg = _cfg(tmp_path)
     path = str(cfg.sources / "vid.mp4")
     (cfg.agent_io / "transcripts").mkdir(parents=True)
-    (cfg.agent_io / "transcripts" / "vid.json").write_text(json.dumps(
-        {"language": "en", "segments": [{"start": 0, "end": 1, "text": "legacy"}]}))
+    (cfg.agent_io / "transcripts" / "vid.json").write_text(
+        json.dumps({"language": "en", "segments": [{"start": 0, "end": 1, "text": "legacy"}]})
+    )
     (cfg.agent_io / "signals").mkdir(parents=True)
-    (cfg.agent_io / "signals" / "src_1.json").write_text(json.dumps(
-        {"v": 3, "peaks": [{"t": 1.0}], "duration": 10.0}))
+    (cfg.agent_io / "signals" / "src_1.json").write_text(json.dumps({"v": 3, "peaks": [{"t": 1.0}], "duration": 10.0}))
     with Ledger.transaction(cfg) as led:
-        led.add_source(Source(id="src_1", source_path=path, state=SourceState.error,
-                              error_reason="TimeoutExpired: whisper hung", transcript=None,
-                              meta={"transcribed": False}))
+        led.add_source(
+            Source(
+                id="src_1",
+                source_path=path,
+                state=SourceState.error,
+                error_reason="TimeoutExpired: whisper hung",
+                transcript=None,
+                meta={"transcribed": False},
+            )
+        )
     assert artifacts.infer_resume_stage(cfg, Ledger.load(cfg), "src_1") is None
     with Ledger.transaction(cfg) as led:
         reconcile_source_progress(led, cfg, get_logger(cfg))

@@ -35,7 +35,9 @@ def _stub_framing(monkeypatch, *, ct, detect=_STATS, focus=None, track=None, sal
                 if _trace is not None:
                     _trace.record(e)
             return value
+
         return fn
+
     monkeypatch.setattr(framing, "detect_window", mk("detect_window", detect))
     monkeypatch.setattr(framing, "classify_window", mk("classify_window", ct))
     monkeypatch.setattr(framing, "speaker_track", mk("speaker_track", track))
@@ -43,12 +45,13 @@ def _stub_framing(monkeypatch, *, ct, detect=_STATS, focus=None, track=None, sal
     monkeypatch.setattr(framing, "motion_saliency", mk("motion_saliency", sal))
 
 
-def _corpus(tmp_path, monkeypatch, *, hook=None, framing_pin=None, segments=None,
-            clip_id=None, media_url=None, stamp_fp=True):
+def _corpus(
+    tmp_path, monkeypatch, *, hook=None, framing_pin=None, segments=None, clip_id=None, media_url=None, stamp_fp=True
+):
     """A minimal PRODUCTION tree: one source, one moment, one clip, its media, its {cid}.render.json
     stamped with the CENTERED fingerprint (i.e. what a broken/absent detector actually rendered)."""
     monkeypatch.setenv("FANOPS_SMART_FRAMING", "1")
-    monkeypatch.setenv("FANOPS_VISUAL_START", "0")               # keep the window math pure in the fixture
+    monkeypatch.setenv("FANOPS_VISUAL_START", "0")  # keep the window math pure in the fixture
     monkeypatch.setenv("FANOPS_BURN_SUBS", "0")
     prod = tmp_path / "prod"
     cfg = Config(root=prod)
@@ -59,12 +62,31 @@ def _corpus(tmp_path, monkeypatch, *, hook=None, framing_pin=None, segments=None
 
     led = Ledger.load(cfg)
     led.add_source(Source(id="src_1", source_path=str(media), width=1920, height=1080, duration=120.0))
-    led.add_moment(Moment(id="mom_1", parent_id="src_1", content_token="t", start=10.0, end=28.0,
-                          reason="r", state=MomentState.clipped, hook=hook, framing=framing_pin,
-                          segments=segments or []))
+    led.add_moment(
+        Moment(
+            id="mom_1",
+            parent_id="src_1",
+            content_token="t",
+            start=10.0,
+            end=28.0,
+            reason="r",
+            state=MomentState.clipped,
+            hook=hook,
+            framing=framing_pin,
+            segments=segments or [],
+        )
+    )
     cid = clip_id or child_id("clip", "mom_1", Fmt.r9x16.value)
-    led.add_clip(Clip(id=cid, parent_id="mom_1", state=ClipState.rendered,
-                      path=str(cfg.clips / f"{cid}.mp4"), aspect=Fmt.r9x16, media_url=media_url))
+    led.add_clip(
+        Clip(
+            id=cid,
+            parent_id="mom_1",
+            state=ClipState.rendered,
+            path=str(cfg.clips / f"{cid}.mp4"),
+            aspect=Fmt.r9x16,
+            media_url=media_url,
+        )
+    )
     led.save()
 
     if stamp_fp:
@@ -74,15 +96,25 @@ def _corpus(tmp_path, monkeypatch, *, hook=None, framing_pin=None, segments=None
         cs, ce = clipmod.fit_window(m.start, m.end, dur, lo=0.0, hi=hi)
         cs, ce = window_math.snap_window(cs, ce, window_math._trusted_transcript(src), duration=src.duration)
         ass, _ = clipmod._build_ass_text(led, cfg, "mom_1", cid, Fmt.r9x16, clip_start=cs, clip_end=ce)
-        p = render_fingerprint._render_fingerprint_payload(src.source_path, cs, ce, Fmt.r9x16.value, 1920, 1080,
-                                                ass or "", top_bias=clipmod._moment_top_bias(m, cfg),
-                                                focus=None, track=None, content_type=None)   # CENTERED
-        (cfg.clips / f"{cid}.render.json").write_text(
-            json.dumps({"fp": render_fingerprint.fingerprint_of_payload(p)}))
+        p = render_fingerprint._render_fingerprint_payload(
+            src.source_path,
+            cs,
+            ce,
+            Fmt.r9x16.value,
+            1920,
+            1080,
+            ass or "",
+            top_bias=clipmod._moment_top_bias(m, cfg),
+            focus=None,
+            track=None,
+            content_type=None,
+        )  # CENTERED
+        (cfg.clips / f"{cid}.render.json").write_text(json.dumps({"fp": render_fingerprint.fingerprint_of_payload(p)}))
     return ReframePaths.build(prod, tmp_path / "scratch"), cid
 
 
 # ---------------------------------------------------------------------------- C-3 / write safety
+
 
 def test_scratch_config_redirects_every_write_and_inherits_production_flags(tmp_path, monkeypatch):
     monkeypatch.setenv("FANOPS_SMART_FRAMING", "1")
@@ -101,6 +133,7 @@ def test_scratch_config_redirects_every_write_and_inherits_production_flags(tmp_
 
 def test_stage_lock_path_is_scratch_so_it_cannot_contend_with_the_daemon(tmp_path):
     from fanops.stage_lock import _lock_path_for
+
     paths = ReframePaths.build(tmp_path / "prod", tmp_path / "scratch")
     lp = _lock_path_for(paths.scratch_cfg, stage="framing", key="src_1")
     assert str(lp).startswith(str(paths.scratch_root))
@@ -108,7 +141,7 @@ def test_stage_lock_path_is_scratch_so_it_cannot_contend_with_the_daemon(tmp_pat
 
 def test_assert_write_target_rejects_a_production_path(tmp_path):
     paths = ReframePaths.build(tmp_path / "prod", tmp_path / "scratch")
-    paths.assert_write_target(paths.scratch_root / "a" / "b.json")          # fine
+    paths.assert_write_target(paths.scratch_root / "a" / "b.json")  # fine
     with pytest.raises(ProductionWriteError):
         paths.assert_write_target(paths.production_root / "x.json")
     with pytest.raises(ProductionWriteError):
@@ -122,6 +155,7 @@ def test_the_runner_never_mutates_FANOPS_ROOT(tmp_path, monkeypatch):
     _stub_framing(monkeypatch, ct=framing.CT_SINGLE, focus=_FOCUS, events={"subject_focus": [_FE.FOCUS_PLACED]})
     reframe.run_dry_run(paths, argv=["reframe", "--dry-run"])
     import os
+
     assert "FANOPS_ROOT" not in os.environ
 
 
@@ -181,6 +215,7 @@ def test_snapshot_phase_may_touch_ONLY_sqlites_own_wal_and_shm(tmp_path, monkeyp
 
 # ---------------------------------------------------------------------------- reconstruction is a PROOF
 
+
 def test_reconstruction_proves_the_centered_payload(tmp_path, monkeypatch):
     paths, cid = _corpus(tmp_path, monkeypatch)
     cfg = paths.scratch_cfg
@@ -188,7 +223,7 @@ def test_reconstruction_proves_the_centered_payload(tmp_path, monkeypatch):
     led = Ledger.load(cfg)
     rec = reframe.reconstruct(paths, cfg, led, led.clips[cid], paths.read_stored_fingerprint(cid))
     assert rec.proved and rec.matches == 1
-    assert rec.payload["focus"] is None if "focus" in rec.payload else True     # centered: no framing keys
+    assert rec.payload["focus"] is None if "focus" in rec.payload else True  # centered: no framing keys
     assert "focus" not in rec.payload and "track" not in rec.payload and "geom" not in rec.payload
 
 
@@ -211,8 +246,10 @@ def test_candidate_dedup_is_on_canonical_BYTES_not_dict_equality(tmp_path, monke
     a false UNRECONSTRUCTABLE."""
     a = {"cs": 0.0, "ce": 5.0}
     b = {"cs": -0.0, "ce": 5.0}
-    assert a == b                                              # dict-equal ...
-    assert render_fingerprint.fingerprint_payload_bytes(a) != render_fingerprint.fingerprint_payload_bytes(b)   # ... byte-distinct
+    assert a == b  # dict-equal ...
+    assert render_fingerprint.fingerprint_payload_bytes(a) != render_fingerprint.fingerprint_payload_bytes(
+        b
+    )  # ... byte-distinct
     assert render_fingerprint.fingerprint_of_payload(a) != render_fingerprint.fingerprint_of_payload(b)
 
 
@@ -221,7 +258,7 @@ def test_provenance_labels_are_a_SET_never_one_fabricated_label(tmp_path, monkey
     ('the ass came from disk') would be a fabricated provenance claim — indistinguishable, on the
     evidence, from 'the ass was empty'. We record both."""
     paths, cid = _corpus(tmp_path, monkeypatch)
-    (paths.production_clips / f"{cid}.ass").write_text("")     # on disk, and EMPTY
+    (paths.production_clips / f"{cid}.ass").write_text("")  # on disk, and EMPTY
     cfg = paths.scratch_cfg
     reframe.snapshot_ledger(paths)
     led = Ledger.load(cfg)
@@ -235,16 +272,17 @@ def test_stale_ass_on_disk_does_not_cause_a_false_drift(tmp_path, monkeypatch):
     """D6. _subtitles_vf returns (None, False) with no hook and no segments and does NOT delete an
     existing {cid}.ass; render_moment then hashes ass_text="" WHILE THE FILE EXISTS. The "" candidate
     must win, and the clip must not be reported as DRIFT."""
-    paths, cid = _corpus(tmp_path, monkeypatch, hook=None)     # no hook, burn_subs off -> nothing to burn
+    paths, cid = _corpus(tmp_path, monkeypatch, hook=None)  # no hook, burn_subs off -> nothing to burn
     (paths.production_clips / f"{cid}.ass").write_text("[Script Info]\nstale garbage from an older hook\n")
     _stub_framing(monkeypatch, ct=framing.CT_SINGLE, focus=_FOCUS, events={"subject_focus": [_FE.FOCUS_PLACED]})
     man = reframe.run_dry_run(paths, argv=["x"])
     row = man["clips"][0]
     assert row["classification"] == ReframeClass.ELIGIBLE.value, row["reason"]
-    assert row["payload_old"]["ass"] == ""                     # the empty candidate won, as the renderer did
+    assert row["payload_old"]["ass"] == ""  # the empty candidate won, as the renderer did
 
 
 # ---------------------------------------------------------------------------- classification
+
 
 def test_eligible_when_only_framing_keys_change(tmp_path, monkeypatch):
     paths, cid = _corpus(tmp_path, monkeypatch)
@@ -258,11 +296,11 @@ def test_eligible_when_only_framing_keys_change(tmp_path, monkeypatch):
 def test_DRIFT_is_real_a_changed_hook_would_also_be_re_burned(tmp_path, monkeypatch):
     """D5. The delta guard is only load-bearing because payload_new is derived from CURRENT state: it
     catches 're-rendering would ALSO re-burn a changed hook'."""
-    paths, cid = _corpus(tmp_path, monkeypatch, hook=None)     # rendered with NO hook -> fp has ass=""
+    paths, cid = _corpus(tmp_path, monkeypatch, hook=None)  # rendered with NO hook -> fp has ass=""
     cfg = paths.scratch_cfg
     reframe.snapshot_ledger(paths)
     led = Ledger.load(cfg)
-    led.moments["mom_1"].hook = "wait for the drop"            # the hook CHANGED since the render
+    led.moments["mom_1"].hook = "wait for the drop"  # the hook CHANGED since the render
     led.save()
     monkeypatch.setenv("FANOPS_BURN_SUBS", "1")
     monkeypatch.setattr(clipmod.overlay, "ffmpeg_has_textfilter", lambda: True)
@@ -284,50 +322,64 @@ def test_legitimate_center_requires_affirmative_evidence(tmp_path, monkeypatch):
 def test_a_broken_toolchain_is_FRAMING_UNRESOLVED_never_a_legitimate_centre(tmp_path, monkeypatch):
     """THE POINT OF THE WHOLE TOOL. The fingerprint is unchanged — and that is NOT evidence of anything."""
     paths, cid = _corpus(tmp_path, monkeypatch)
-    _stub_framing(monkeypatch, ct=framing.CT_NOPEOPLE, detect=None, sal=None,
-                  events={"detect_window": [_FE.FFMPEG_UNAVAILABLE]})
+    _stub_framing(
+        monkeypatch, ct=framing.CT_NOPEOPLE, detect=None, sal=None, events={"detect_window": [_FE.FFMPEG_UNAVAILABLE]}
+    )
     row = reframe.run_dry_run(paths, argv=["x"])["clips"][0]
     assert row["classification"] == ReframeClass.FRAMING_UNRESOLVED.value
-    assert row["fp_stored"] == row["fp_new"]                   # identical fingerprint ...
-    assert row["framing"]["root_cause"] == "ffmpeg_unavailable"   # ... and a broken toolchain behind it
+    assert row["fp_stored"] == row["fp_new"]  # identical fingerprint ...
+    assert row["framing"]["root_cause"] == "ffmpeg_unavailable"  # ... and a broken toolchain behind it
     assert row["classification"] != ReframeClass.LEGITIMATE_CENTER.value
 
 
 def test_supercut_and_stitch_are_excluded(tmp_path, monkeypatch):
     paths, cid = _corpus(tmp_path, monkeypatch, segments=[(1.0, 3.0), (7.0, 9.0)])
     _stub_framing(monkeypatch, ct=framing.CT_SINGLE, focus=_FOCUS)
-    assert reframe.run_dry_run(paths, argv=["x"])["clips"][0]["classification"] \
-        == ReframeClass.SUPERCUT_EXCLUDED.value
+    assert reframe.run_dry_run(paths, argv=["x"])["clips"][0]["classification"] == ReframeClass.SUPERCUT_EXCLUDED.value
 
     paths2, cid2 = _corpus(tmp_path / "b", monkeypatch, clip_id="clip_stitch_deadbeef")
-    assert reframe.run_dry_run(paths2, argv=["x"])["clips"][0]["classification"] \
-        == ReframeClass.STITCH_EXCLUDED.value
+    assert reframe.run_dry_run(paths2, argv=["x"])["clips"][0]["classification"] == ReframeClass.STITCH_EXCLUDED.value
 
 
 def test_remote_asset_guards_are_separate_for_clip_and_post(tmp_path, monkeypatch):
     paths, cid = _corpus(tmp_path, monkeypatch, media_url="https://cdn/x.mp4")
     _stub_framing(monkeypatch, ct=framing.CT_SINGLE, focus=_FOCUS)
-    assert reframe.run_dry_run(paths, argv=["x"])["clips"][0]["classification"] \
-        == ReframeClass.REMOTE_ASSET_PRESENT.value
+    assert (
+        reframe.run_dry_run(paths, argv=["x"])["clips"][0]["classification"] == ReframeClass.REMOTE_ASSET_PRESENT.value
+    )
 
     led = Ledger.load(paths.production_cfg)
-    p = Post(id="p1", parent_id=cid, account="a", account_id="1", platform=Platform.instagram,
-             caption="c", state=PostState.queued)
-    assert led.post_is_remote_or_publishable(p) is True         # queued == APPROVED, publishes on the next sweep
-    p2 = Post(id="p2", parent_id=cid, account="a", account_id="1", platform=Platform.instagram,
-              caption="c", state=PostState.awaiting_approval)
+    p = Post(
+        id="p1",
+        parent_id=cid,
+        account="a",
+        account_id="1",
+        platform=Platform.instagram,
+        caption="c",
+        state=PostState.queued,
+    )
+    assert led.post_is_remote_or_publishable(p) is True  # queued == APPROVED, publishes on the next sweep
+    p2 = Post(
+        id="p2",
+        parent_id=cid,
+        account="a",
+        account_id="1",
+        platform=Platform.instagram,
+        caption="c",
+        state=PostState.awaiting_approval,
+    )
     assert led.post_is_remote_or_publishable(p2) is False
-    p2.media_urls = ["https://cdn/y.mp4"]                       # a hosted asset, whatever the state
+    p2.media_urls = ["https://cdn/y.mp4"]  # a hosted asset, whatever the state
     assert led.post_is_remote_or_publishable(p2) is True
 
 
 def test_post_guard_parity_with_live_states_plus_queued():
     from fanops.ledger import Ledger as L
     from fanops.models import PostState as PS
+
     expected = set(L._LIVE_POST_STATES) | {PS.queued}
     led = L.__new__(L)
-    hit = {s for s in PS if led.post_is_remote_or_publishable(
-        type("P", (), {"media_urls": [], "state": s})())}
+    hit = {s for s in PS if led.post_is_remote_or_publishable(type("P", (), {"media_urls": [], "state": s})())}
     assert hit == expected
 
 
@@ -348,8 +400,8 @@ def test_manifest_marks_eligibility_as_STRUCTURAL_not_visually_reviewed(tmp_path
     man = reframe.run_dry_run(paths, argv=["x"])
     assert man["summary"]["visual_review_status"] == "unreviewed"
     gng = man["summary"]["go_no_go"]
-    assert gng is not None and gng["blockers"] == []             # structurally clear...
-    assert "REQUIRED" in gng["visual_review"]                    # ...but explicitly NOT visually cleared
+    assert gng is not None and gng["blockers"] == []  # structurally clear...
+    assert "REQUIRED" in gng["visual_review"]  # ...but explicitly NOT visually cleared
 
 
 def test_one_bad_clip_does_not_abort_the_corpus_scan(tmp_path, monkeypatch):
@@ -359,10 +411,11 @@ def test_one_bad_clip_does_not_abort_the_corpus_scan(tmp_path, monkeypatch):
 
     def boom(*a, **k):
         raise RuntimeError("clip blew up")
+
     monkeypatch.setattr(reframe, "reconstruct", boom)
     man = reframe.run_dry_run(paths, argv=["x"])
     assert man["clips"][0]["classification"] == ReframeClass.ERROR.value
-    assert man["analysis_phase_clean"] is True                  # and it STILL wrote nothing to production
+    assert man["analysis_phase_clean"] is True  # and it STILL wrote nothing to production
 
 
 def test_a_production_write_is_never_swallowed(tmp_path, monkeypatch):
@@ -373,6 +426,7 @@ def test_a_production_write_is_never_swallowed(tmp_path, monkeypatch):
 
     def boom(*a, **k):
         raise ProductionWriteError("wrote to prod")
+
     monkeypatch.setattr(reframe, "reconstruct", boom)
     with pytest.raises(ProductionWriteError):
         reframe.run_dry_run(paths, argv=["x"])
@@ -381,44 +435,86 @@ def test_a_production_write_is_never_swallowed(tmp_path, monkeypatch):
 def test_attribution_stamps_everything_that_could_change_a_fingerprint(tmp_path, monkeypatch):
     paths, _cid = _corpus(tmp_path, monkeypatch)
     a = reframe.attribution(paths.scratch_cfg)
-    for k in ("git_commit_sha", "git_dirty", "cv2_version", "yunet_model_sha256", "reframe_geom_v",
-              "vstart_cache_v", "detect_cache_v", "sidecar_v", "smart_framing", "aware_reframe",
-              "visual_start", "burn_subs", "clip_profile", "fingerprint_last_changed_commit"):
+    for k in (
+        "git_commit_sha",
+        "git_dirty",
+        "cv2_version",
+        "yunet_model_sha256",
+        "reframe_geom_v",
+        "vstart_cache_v",
+        "detect_cache_v",
+        "sidecar_v",
+        "smart_framing",
+        "aware_reframe",
+        "visual_start",
+        "burn_subs",
+        "clip_profile",
+        "fingerprint_last_changed_commit",
+    ):
         assert k in a, f"attribution is missing {k}"
     assert a["reframe_geom_v"] == render_fingerprint._REFRAME_GEOM_V
 
 
 # ── RC-10 (S09): cmd_reframe must not leak the /tmp scratch it mints for a dry-run ────────────────
 
+
 def test_cmd_reframe_dry_run_removes_owned_scratch(tmp_path, monkeypatch):
     # RC-10 fails-before/passes-after: a `--dry-run` with no --scratch mkdtemp'd a `fanops_reframe_*`
     # dir and never removed it. It is now cleaned in a finally once WE own it.
     import tempfile as _tf, types
     from fanops import cli
+
     cfg = Config(root=tmp_path)
     created = {}
     real = _tf.mkdtemp
     monkeypatch.setattr(_tf, "mkdtemp", lambda *a, **k: created.setdefault("p", real(*a, **k)))
-    monkeypatch.setattr(reframe.ReframePaths, "build",
-                        classmethod(lambda cls, root, scratch: types.SimpleNamespace(scratch_root=scratch)))
+    monkeypatch.setattr(
+        reframe.ReframePaths,
+        "build",
+        classmethod(lambda cls, root, scratch: types.SimpleNamespace(scratch_root=scratch)),
+    )
     monkeypatch.setattr(reframe, "run_dry_run", lambda paths, **k: {"analysis_phase_clean": True})
-    args = types.SimpleNamespace(scratch=None, dry_run=True, apply=False, status=False, resume=False,
-                                 rollback=False, cleanup=False, json=True, limit=None)
+    args = types.SimpleNamespace(
+        scratch=None,
+        dry_run=True,
+        apply=False,
+        status=False,
+        resume=False,
+        rollback=False,
+        cleanup=False,
+        json=True,
+        limit=None,
+    )
     assert cli.cmd_reframe(cfg, args) == 0
     from pathlib import Path
-    assert not Path(created["p"]).exists()                      # RC-10: the auto scratch is gone
+
+    assert not Path(created["p"]).exists()  # RC-10: the auto scratch is gone
 
 
 def test_cmd_reframe_preserves_operator_scratch(tmp_path, monkeypatch):
     # PRESERVED: an operator-supplied --scratch is THEIRS — never deleted.
     import types
     from fanops import cli
+
     cfg = Config(root=tmp_path)
-    op = tmp_path / "mine"; op.mkdir()
-    monkeypatch.setattr(reframe.ReframePaths, "build",
-                        classmethod(lambda cls, root, scratch: types.SimpleNamespace(scratch_root=scratch)))
+    op = tmp_path / "mine"
+    op.mkdir()
+    monkeypatch.setattr(
+        reframe.ReframePaths,
+        "build",
+        classmethod(lambda cls, root, scratch: types.SimpleNamespace(scratch_root=scratch)),
+    )
     monkeypatch.setattr(reframe, "run_dry_run", lambda paths, **k: {"analysis_phase_clean": True})
-    args = types.SimpleNamespace(scratch=str(op), dry_run=True, apply=False, status=False, resume=False,
-                                 rollback=False, cleanup=False, json=True, limit=None)
+    args = types.SimpleNamespace(
+        scratch=str(op),
+        dry_run=True,
+        apply=False,
+        status=False,
+        resume=False,
+        rollback=False,
+        cleanup=False,
+        json=True,
+        limit=None,
+    )
     assert cli.cmd_reframe(cfg, args) == 0
-    assert op.exists()                                          # operator --scratch preserved
+    assert op.exists()  # operator --scratch preserved

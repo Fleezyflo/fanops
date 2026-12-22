@@ -16,9 +16,14 @@ _INTEGRATION = _ROOT / "tests" / "integration"
 
 def _is_integration_marker(node: ast.AST) -> bool:
     """True for the expression `pytest.mark.integration`."""
-    return (isinstance(node, ast.Attribute) and node.attr == "integration"
-            and isinstance(node.value, ast.Attribute) and node.value.attr == "mark"
-            and isinstance(node.value.value, ast.Name) and node.value.value.id == "pytest")
+    return (
+        isinstance(node, ast.Attribute)
+        and node.attr == "integration"
+        and isinstance(node.value, ast.Attribute)
+        and node.value.attr == "mark"
+        and isinstance(node.value.value, ast.Name)
+        and node.value.value.id == "pytest"
+    )
 
 
 def _integration_aliases(tree: ast.Module) -> set[str]:
@@ -39,8 +44,9 @@ def _module_is_marked(tree: ast.Module, aliases: set[str]) -> bool:
     """True when a module-level `pytestmark` resolves to the integration marker — which applies it
     to EVERY test in the module (scalar, list/tuple member, or an alias name)."""
     for stmt in tree.body:
-        if not (isinstance(stmt, ast.Assign)
-                and any(isinstance(t, ast.Name) and t.id == "pytestmark" for t in stmt.targets)):
+        if not (
+            isinstance(stmt, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "pytestmark" for t in stmt.targets)
+        ):
             continue
         value = stmt.value
         exprs = value.elts if isinstance(value, (ast.List, ast.Tuple)) else [value]
@@ -63,16 +69,22 @@ def _unmarked_tests(path: Path) -> list[str]:
     aliases = _integration_aliases(tree)
     if _module_is_marked(tree, aliases):
         return []  # module-level pytestmark covers every test in the file
-    return [n.name for n in ast.walk(tree)
-            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
-            and n.name.startswith("test_") and not _fn_is_decorated(n, aliases)]
+    return [
+        n.name
+        for n in ast.walk(tree)
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and n.name.startswith("test_")
+        and not _fn_is_decorated(n, aliases)
+    ]
 
 
 def test_every_integration_test_carries_the_marker():
     assert _INTEGRATION.is_dir(), f"missing {_INTEGRATION}"
-    bad = {path.relative_to(_ROOT).as_posix(): offenders
-           for path in sorted(_INTEGRATION.rglob("test_*.py"))
-           if (offenders := _unmarked_tests(path))}
+    bad = {
+        path.relative_to(_ROOT).as_posix(): offenders
+        for path in sorted(_INTEGRATION.rglob("test_*.py"))
+        if (offenders := _unmarked_tests(path))
+    }
     assert bad == {}, (
         "test(s) under tests/integration/ lack the `integration` marker and would run in the required "
         "fast `unit` lane without a real toolchain. Add module-level `pytestmark = pytest.mark.integration` "

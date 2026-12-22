@@ -11,6 +11,7 @@ STRIP_METRICS_CHECK_LABEL = "strip metrics snapshot fresh"
 
 class Severity(str, Enum):
     """Locked machine-health severity (MOL-965 WP1). Exit / healthy read this — not ok+warn soft-lies."""
+
     OK = "ok"
     INFO = "info"
     WARN = "warn"
@@ -31,6 +32,7 @@ _SEV_RANK = {
 @dataclass(frozen=True)
 class DepHealth:
     """One runtime dependency's live verdict (zernio / claude). Severity is mandatory."""
+
     name: str
     ok: bool
     detail: str
@@ -45,8 +47,7 @@ class DepHealth:
 
     def as_dict(self) -> dict:
         """Plain-dict form for JSON / doctor_report — never leak raw DepHealth to consumers."""
-        return {"name": self.name, "ok": self.ok, "detail": self.detail,
-                "severity": self.severity.value}
+        return {"name": self.name, "ok": self.ok, "detail": self.detail, "severity": self.severity.value}
 
 
 def check_severity(check: dict) -> Severity:
@@ -79,6 +80,7 @@ def overall_severity(report: "HealthReport") -> Severity:
 @dataclass
 class HealthReport:
     """The single health readout: setup checks, dependency rows, optional learning field-shape."""
+
     checks: list[dict]
     notes: list[str]
     deps: list[DepHealth] = field(default_factory=list)

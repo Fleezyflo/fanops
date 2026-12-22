@@ -32,16 +32,28 @@ def _write_accounts(cfg, rows):
 #    Persona get linked without creating a new Persona
 # ---------------------------------------------------------------------------
 
+
 def test_link_personas_by_voice_links_matching_accounts(tmp_path):
     cfg = Config(root=tmp_path)
     pid = persona_store.add_persona(cfg, name="Hip-Hop Curator", voice="underground scene evangelist", niche=["hiphop"])
     persona_store.apply_auto_corpus(cfg, pid, tags=["#hiphop"], meta={})
-    _write_accounts(cfg, [
-        {"handle": "@hip",  "platforms": ["instagram"], "status": "active",
-         "persona": "underground scene evangelist"},   # exact voice match -> should link
-        {"handle": "@jazz", "platforms": ["instagram"], "status": "active",
-         "persona": "jazz appreciation society"},      # no match -> stays unlinked
-    ])
+    _write_accounts(
+        cfg,
+        [
+            {
+                "handle": "@hip",
+                "platforms": ["instagram"],
+                "status": "active",
+                "persona": "underground scene evangelist",
+            },  # exact voice match -> should link
+            {
+                "handle": "@jazz",
+                "platforms": ["instagram"],
+                "status": "active",
+                "persona": "jazz appreciation society",
+            },  # no match -> stays unlinked
+        ],
+    )
     linked = link_personas_by_voice(cfg)
     # handles are canonicalized (@ stripped) by validate_account_handle at load time
     assert "hip" in linked and "jazz" not in linked
@@ -54,17 +66,29 @@ def test_link_personas_by_voice_links_matching_accounts(tmp_path):
 def test_link_personas_by_voice_skips_already_linked(tmp_path):
     cfg = Config(root=tmp_path)
     pid = persona_store.add_persona(cfg, name="P1", voice="exact match voice", niche=["hiphop"])
-    _write_accounts(cfg, [{"handle": "@a", "platforms": ["instagram"], "status": "active",
-                           "persona": "exact match voice", "persona_id": pid}])
+    _write_accounts(
+        cfg,
+        [
+            {
+                "handle": "@a",
+                "platforms": ["instagram"],
+                "status": "active",
+                "persona": "exact match voice",
+                "persona_id": pid,
+            }
+        ],
+    )
     linked = link_personas_by_voice(cfg)
-    assert linked == []          # already linked -> skipped (idempotent)
+    assert linked == []  # already linked -> skipped (idempotent)
 
 
 def test_link_personas_by_voice_requires_exact_match(tmp_path):
     cfg = Config(root=tmp_path)
     persona_store.add_persona(cfg, name="P1", voice="underground scene evangelist", niche=["hiphop"])
-    _write_accounts(cfg, [{"handle": "@a", "platforms": ["instagram"], "status": "active",
-                           "persona": "Underground Scene Evangelist"}])   # different case -> no match
+    _write_accounts(
+        cfg,
+        [{"handle": "@a", "platforms": ["instagram"], "status": "active", "persona": "Underground Scene Evangelist"}],
+    )  # different case -> no match
     linked = link_personas_by_voice(cfg)
     assert linked == []
 
@@ -74,22 +98,28 @@ def test_link_personas_by_voice_requires_exact_match(tmp_path):
 #    persona_id — the "0 active accounts missing persona_id" criterion
 # ---------------------------------------------------------------------------
 
+
 def test_migrate_all_active_accounts_get_persona_id(tmp_path):
     """After migrate_from_accounts, every active account that had an inline persona
     carries a persona_id — no active account is left unlinked when it has a voice."""
     cfg = Config(root=tmp_path)
-    _write_accounts(cfg, [
-        {"handle": "@alpha",  "platforms": ["instagram"],          "status": "active",
-         "persona": "the curious explorer"},
-        {"handle": "@beta",   "platforms": ["tiktok"],             "status": "active",
-         "persona": "the hype machine"},
-        {"handle": "@gamma",  "platforms": ["instagram", "tiktok"],"status": "active",
-         "persona": "credibility first sports journalist"},
-    ])
+    _write_accounts(
+        cfg,
+        [
+            {"handle": "@alpha", "platforms": ["instagram"], "status": "active", "persona": "the curious explorer"},
+            {"handle": "@beta", "platforms": ["tiktok"], "status": "active", "persona": "the hype machine"},
+            {
+                "handle": "@gamma",
+                "platforms": ["instagram", "tiktok"],
+                "status": "active",
+                "persona": "credibility first sports journalist",
+            },
+        ],
+    )
     result = migrate_from_accounts(cfg)
     # handles are canonicalized (@ stripped) by validate_account_handle at load time
     assert set(result["created"]) == {"alpha", "beta", "gamma"}
-    assert set(result["linked"])  == {"alpha", "beta", "gamma"}
+    assert set(result["linked"]) == {"alpha", "beta", "gamma"}
 
     accts = Accounts.load(cfg)
     active = accts.active()
@@ -101,16 +131,18 @@ def test_migrate_all_active_accounts_get_persona_id(tmp_path):
 # 3. Each persona has >= 1 linked account after migration
 # ---------------------------------------------------------------------------
 
+
 def test_each_persona_has_at_least_one_linked_account(tmp_path):
     """After migration, no orphaned Persona exists — every Persona created by
     migrate_from_accounts is linked from at least one account."""
     cfg = Config(root=tmp_path)
-    _write_accounts(cfg, [
-        {"handle": "@one", "platforms": ["instagram"], "status": "active",
-         "persona": "music blog voice"},
-        {"handle": "@two", "platforms": ["instagram"], "status": "active",
-         "persona": "underground zine voice"},
-    ])
+    _write_accounts(
+        cfg,
+        [
+            {"handle": "@one", "platforms": ["instagram"], "status": "active", "persona": "music blog voice"},
+            {"handle": "@two", "platforms": ["instagram"], "status": "active", "persona": "underground zine voice"},
+        ],
+    )
     migrate_from_accounts(cfg)
 
     all_personas = P.Personas.load(cfg).all()
@@ -125,24 +157,27 @@ def test_each_persona_has_at_least_one_linked_account(tmp_path):
 # 4. Hydration carries voice, corpus, and levers after migration + corpus add
 # ---------------------------------------------------------------------------
 
+
 def test_hydration_carries_voice_corpus_levers_after_migration(tmp_path):
     """After migrate, the account hydrates the persona's voice, corpus, and levers
     (not just persona_id is set — the full hydration chain works)."""
     cfg = Config(root=tmp_path)
-    _write_accounts(cfg, [{"handle": "@curator", "platforms": ["instagram"],
-                            "status": "active", "persona": "beat tape archivist"}])
+    _write_accounts(
+        cfg, [{"handle": "@curator", "platforms": ["instagram"], "status": "active", "persona": "beat tape archivist"}]
+    )
     result = migrate_from_accounts(cfg)
     pid = result["created"][0]
 
     # Operator sets the levers; the corpus arrives from a derivation (its only writer)
-    persona_store.update_persona(cfg, pid, cut_policy=["storytelling"], hook_angle="emotional",
-                     selection_scope="subject_locked")
+    persona_store.update_persona(
+        cfg, pid, cut_policy=["storytelling"], hook_angle="emotional", selection_scope="subject_locked"
+    )
     persona_store.apply_auto_corpus(cfg, pid, tags=["#beatmaking", "#underground"], meta={})
 
     a = Accounts.load(cfg).accounts[0]
     assert a.persona_id == pid
-    assert a.persona == "beat tape archivist"           # voice from persona
-    assert a.cut_policy == ["storytelling"]          # levers hydrated
+    assert a.persona == "beat tape archivist"  # voice from persona
+    assert a.cut_policy == ["storytelling"]  # levers hydrated
     assert a.hook_angle == "emotional"
     assert a.selection_scope == "subject_locked"
     assert a.hashtag_corpus == ["#beatmaking", "#underground"]
@@ -155,26 +190,33 @@ def test_hydration_carries_voice_corpus_levers_after_migration(tmp_path):
 #    accounts with inline persona are all linked; no crash
 # ---------------------------------------------------------------------------
 
+
 def test_migrate_mixed_fixture_no_persona_accounts_skipped(tmp_path):
     """Accounts without an inline persona are unaffected by migration.
     Accounts WITH a persona (active or not) all get linked; no-voice accounts stay unlinked."""
     cfg = Config(root=tmp_path)
-    _write_accounts(cfg, [
-        {"handle": "@with_voice", "platforms": ["instagram"], "status": "active",
-         "persona": "hip hop commentator"},
-        {"handle": "@no_voice",   "platforms": ["tiktok"],    "status": "active"},   # no persona
-        {"handle": "@planned",    "platforms": ["instagram"], "status": "planned",
-         "persona": "planned with voice"},                                            # not active but has voice
-    ])
+    _write_accounts(
+        cfg,
+        [
+            {"handle": "@with_voice", "platforms": ["instagram"], "status": "active", "persona": "hip hop commentator"},
+            {"handle": "@no_voice", "platforms": ["tiktok"], "status": "active"},  # no persona
+            {
+                "handle": "@planned",
+                "platforms": ["instagram"],
+                "status": "planned",
+                "persona": "planned with voice",
+            },  # not active but has voice
+        ],
+    )
     result = migrate_from_accounts(cfg)
     # migrate iterates ALL accounts (not just active); handles are canonicalized (no @)
     assert set(result["linked"]) == {"with_voice", "planned"}
 
     accts = Accounts.load(cfg)
     by_handle = {a.handle: a for a in accts.accounts}
-    assert (by_handle["with_voice"].persona_id or "").strip()       # linked
-    assert not (by_handle["no_voice"].persona_id or "").strip()     # no voice -> stays unlinked
-    assert (by_handle["planned"].persona_id or "").strip()          # planned but has voice -> linked
+    assert (by_handle["with_voice"].persona_id or "").strip()  # linked
+    assert not (by_handle["no_voice"].persona_id or "").strip()  # no voice -> stays unlinked
+    assert (by_handle["planned"].persona_id or "").strip()  # planned but has voice -> linked
 
     # the acceptance criterion: 0 ACTIVE accounts with an inline persona are missing persona_id
     active_with_voice = [a for a in accts.active() if (a.persona or "").strip()]
@@ -186,35 +228,51 @@ def test_migrate_mixed_fixture_no_persona_accounts_skipped(tmp_path):
 # 6. Idempotency: running migrate_from_accounts twice is safe
 # ---------------------------------------------------------------------------
 
+
 def test_migrate_is_idempotent(tmp_path):
     cfg = Config(root=tmp_path)
-    _write_accounts(cfg, [
-        {"handle": "@x", "platforms": ["instagram"], "status": "active", "persona": "voice x"},
-        {"handle": "@y", "platforms": ["instagram"], "status": "active", "persona": "voice y"},
-    ])
-    first  = migrate_from_accounts(cfg)
+    _write_accounts(
+        cfg,
+        [
+            {"handle": "@x", "platforms": ["instagram"], "status": "active", "persona": "voice x"},
+            {"handle": "@y", "platforms": ["instagram"], "status": "active", "persona": "voice y"},
+        ],
+    )
+    first = migrate_from_accounts(cfg)
     second = migrate_from_accounts(cfg)
     assert set(first["created"]) == {"x", "y"}
-    assert second["created"] == [] and second["linked"] == []   # nothing new on re-run
-    assert len(P.Personas.load(cfg).all()) == 2                 # no duplicates
+    assert second["created"] == [] and second["linked"] == []  # nothing new on re-run
+    assert len(P.Personas.load(cfg).all()) == 2  # no duplicates
 
 
 # ---------------------------------------------------------------------------
 # 7. migrate result keys (voice_linked, created, linked) are complete
 # ---------------------------------------------------------------------------
 
+
 def test_migrate_returns_all_result_keys(tmp_path):
     cfg = Config(root=tmp_path)
     persona_store.add_persona(cfg, name="Existing", voice="pre-existing voice", niche=["hiphop"])
-    _write_accounts(cfg, [
-        {"handle": "@a", "platforms": ["instagram"], "status": "active",
-         "persona": "pre-existing voice"},        # voice_linked path (persona already exists)
-        {"handle": "@b", "platforms": ["instagram"], "status": "active",
-         "persona": "brand new voice"},           # created + linked path
-    ])
+    _write_accounts(
+        cfg,
+        [
+            {
+                "handle": "@a",
+                "platforms": ["instagram"],
+                "status": "active",
+                "persona": "pre-existing voice",
+            },  # voice_linked path (persona already exists)
+            {
+                "handle": "@b",
+                "platforms": ["instagram"],
+                "status": "active",
+                "persona": "brand new voice",
+            },  # created + linked path
+        ],
+    )
     result = migrate_from_accounts(cfg)
     assert set(result.keys()) == {"created", "linked", "voice_linked"}
     # handles are canonicalized (@ stripped) — "a" not "@a"
-    assert "a" in result["voice_linked"]          # matched via link_personas_by_voice
-    assert "b" in result["created"]               # new persona created for @b
+    assert "a" in result["voice_linked"]  # matched via link_personas_by_voice
+    assert "b" in result["created"]  # new persona created for @b
     assert "b" in result["linked"]
