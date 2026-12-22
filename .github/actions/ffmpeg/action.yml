@@ -1,0 +1,33 @@
+name: Install ffmpeg and espeak
+description: Ubuntu's own packages, from GitHub's cache. A job asks Ubuntu's mirror only when the runner image is new.
+
+# Every job installs both packages, so the workflows share one cache entry and the scheduled runs on main keep it warm.
+runs:
+  using: composite
+  steps:
+    - id: image
+      shell: bash
+      run: echo "version=$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
+    - id: cache
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/apt-debs
+        key: apt-debs-${{ steps.image.outputs.version }}-${{ hashFiles('.github/actions/ffmpeg/action.yml') }}
+    # apt leaves a mirror that stops answering, never one that crawls (actions/runner-images#14823). So each try has a
+    # time limit, and the second asks the next mirror on the runner's list. apt keeps the files the first one delivered.
+    - if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        for limit in 60 180; do
+          if sudo timeout "$limit" sh -c 'apt-get update && apt-get install -y --download-only ffmpeg espeak'; then
+            mkdir -p ~/.cache/apt-debs
+            cp /var/cache/apt/archives/*.deb ~/.cache/apt-debs/
+            exit 0
+          fi
+          echo "::warning::$(head -n 1 /etc/apt/apt-mirrors.txt | cut -f 1) did not deliver ffmpeg and espeak within $limit seconds."
+          sudo sed -i 1d /etc/apt/apt-mirrors.txt
+        done
+        echo "::error::No Ubuntu mirror delivered ffmpeg and espeak. This change did not cause it: run the job again."
+        exit 1
+    - shell: bash
+      run: sudo dpkg -i ~/.cache/apt-debs/*.deb

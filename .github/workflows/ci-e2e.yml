@@ -28,18 +28,8 @@ jobs:
         with:
           version-file: pyproject.toml
           enable-cache: true
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            /var/cache/apt
-            /var/lib/apt/lists
-          key: apt-ffmpeg-espeak-${{ hashFiles('.github/workflows/ci-e2e.yml') }}-${{ runner.os }}
-          restore-keys: |
-            apt-ffmpeg-espeak-${{ runner.os }}-
       - name: Install real toolchain (ffmpeg + espeak TTS)
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ffmpeg espeak
+        uses: ./.github/actions/ffmpeg
       - name: Install from uv.lock
         run: uv sync --frozen --extra compose --extra dev --extra framing --extra studio --extra transcribe --extra youtube
       - name: Cache whisper 'tiny' checkpoint
