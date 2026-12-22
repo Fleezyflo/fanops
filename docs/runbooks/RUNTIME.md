@@ -37,9 +37,10 @@ Environment variables (read at runtime from `.env`, see `src/fanops/config.py`):
 
 | Var | Values | Effect |
 |---|---|---|
-| `FANOPS_POSTER` | `dryrun` (default) \| `zernio` | Legacy global publish backend hint. **Per-channel routing in `accounts.json` is the source of truth** — set backends in the Studio Go-Live tab. `dryrun` never hits the network. Any other value reads as `dryrun` with a warning. |
+| `FANOPS_POSTER` | `dryrun` (default) \| `zernio` \| `youtube` | Legacy global publish backend hint. **Per-channel routing in `accounts.json` is the source of truth** — set backends in the Studio Go-Live tab. `dryrun` never hits the network. Any other value reads as `dryrun` with a warning. |
 | `FANOPS_LIVE` | `0` (default) \| `1` | Global live/dryrun switch. Set **only** via Studio Go-Live (`golive.go_live`). When unset/`0`, every publish path halts at the dryrun boundary even if a channel is routed live. |
-| `ZERNIO_API_KEY` | string | Zernio API key. Required when any channel routes to `zernio` (Instagram, TikTok, YouTube). |
+| `ZERNIO_API_KEY` | string | Zernio API key. Required when any channel routes to `zernio` (Instagram, TikTok). |
+| `YOUTUBE_CLIENT_ID`, `YOUTUBE_CLIENT_SECRET` | string | The Google OAuth client. Required when any channel routes to `youtube`; each channel also needs `fanops youtube connect <handle>` ([README](../../README.md#connecting-youtube)). |
 | `claude` (CLI, logged in) | — | Required. Claude Code is the only gate binary, on the operator's Claude plan: a `claude auth login` with their Claude account, or a `claude setup-token` token in `CLAUDE_CODE_OAUTH_TOKEN` — **no `ANTHROPIC_API_KEY`**. Never `--bare`: it reads only an API key, never that login. `claude` absent ⇒ a failing dependency row (LLM stages stop; publish and reconcile still run); logged out, or signed in a way that bills the Anthropic API or a cloud provider ⇒ `advance`/`run` exit 2. |
 | `FANOPS_ARTIST_NAME` | string (optional) | Artist **display name** used as the YouTube title fallback when a post has no explicit title (audit h). Default `"Moh Flow"` (unchanged). Distinct from the `@mohflow` caption mention (`tagging.ARTIST_HANDLE`). |
 | `FANOPS_BURN_SUBS` | `1`/`true`/… (default **ON**) \| `0`/`false`/`no`/`off` | **Legacy** transcript-caption toggle — **ignored at render since PR 994** (hook-only overlay). Render always burns the retention hook (`Moment.hook`) when present; transcript captions are never layered. Kept for settings/doctor registration parity only. See `docs/CONFIG.md`. |
@@ -598,17 +599,19 @@ claude path is used only when no model is injected.
 
 ---
 
-## Publish backend (Zernio)
+## Publish backends (Zernio, YouTube)
 
-Live publishing uses **Zernio** (hosted: Instagram Reels, TikTok, YouTube Shorts —
-`docs/design/zernio-switchover.md`). The earlier self-hosted scheduler and the Blotato `rest`/`mcp` backends
-were removed — valid `FANOPS_POSTER` values are `dryrun | zernio`.
+Instagram Reels and TikTok publish through **Zernio** (hosted — `docs/design/zernio-switchover.md`). YouTube Shorts publish
+through the **YouTube Data API**, from this Mac (`docs/YOUTUBE_CONNECT.md`). The earlier self-hosted scheduler and the Blotato
+`rest`/`mcp` backends were removed — valid `FANOPS_POSTER` values are `dryrun | zernio | youtube`.
 
 **Per-channel routing in `accounts.json` is the source of truth** (set in Studio Go-Live). The global
 `FANOPS_POSTER` env var is a legacy bridge only.
 
 - **Zernio** — `ZERNIO_API_KEY`; each channel connected in Zernio and adopted in Go-Live routes to the Zernio
   backend.
+- **YouTube** — `YOUTUBE_CLIENT_ID` and `YOUTUBE_CLIENT_SECRET`; `fanops youtube connect <handle>` routes the channel. Its
+  metrics are the API's views, likes and comments.
 - **A channel still routed to a retired backend** loads and keeps its integration id but routes nowhere: its
   posts stay `queued`, its metrics are skipped, and `FANOPS_POSTER` never bridges it. `fanops doctor` warns and
   Go-Live names it until it is adopted to Zernio (`docs/GOLIVE.md`, *A channel still routed to a retired
@@ -630,7 +633,8 @@ These cannot be automated and gate a live run:
 
 1. **Create the fan accounts** on the platforms (Instagram, TikTok).
 2. **Connect the accounts in Zernio, then adopt them in the Studio Go-Live tab** — connect Zernio (API
-   key), Discover → Adopt each channel, then go live when readiness checks pass.
+   key), Discover → Adopt each channel, `fanops youtube connect <handle>` for each YouTube channel, then go live when
+   readiness checks pass.
    See `docs/RUNBOOK.md` steps 1–8. Until an account is `active` with mapped integrations, it is not
    a posting surface.
 3. **Review brand-risk HOLDs in the digest.** Clips that tripped the caption guardrails

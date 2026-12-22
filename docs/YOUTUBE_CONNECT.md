@@ -1,43 +1,53 @@
-# Connecting a YouTube channel (Shorts) via Zernio
+# YouTube: how FanOps publishes to a channel
 
-FanOps publishes and measures YouTube through **Zernio** (hosted), exactly like Instagram: connect the
-channel in Zernio, then adopt it in Studio Go-Live. Zernio holds the Google app and the channel's OAuth
-token; FanOps holds only the Zernio API key and the channel's Zernio id. This is the YouTube analog of
-[INSTAGRAM_CONNECT.md](INSTAGRAM_CONNECT.md); the operator procedure is
-[`design/zernio-switchover.md` → What the operator does](design/zernio-switchover.md#what-the-operator-does).
+FanOps publishes and measures YouTube through the **YouTube Data API v3**, straight from this Mac. FanOps holds each
+channel's OAuth grant; no scheduler is involved. How to connect a channel:
+[README → Connecting YouTube](../README.md#connecting-youtube).
 
 YouTube content ships as **Shorts**: FanOps renders the youtube surface at **9:16** and caps it at
 **180s** (`models.PLATFORM_ASPECT` / `PLATFORM_MAX_SECONDS`). YouTube auto-classifies a vertical
 ≤3-min upload as a Short — FanOps sends no Shorts flag.
 
-## "Connected" = two states (same as Instagram)
+## What "connected" means
 
-1. **Connected in Zernio** — Zernio dashboard → Connections → New connection → YouTube. Pick the Google
-   identity that **owns the channel** and **accept the analytics permission**: without it, YouTube stats
-   calls fail with 412.
-2. **Adopted in FanOps** — Studio Go-Live → **Discover channels (Zernio)** → tick the channel and
-   **⚠ also route adopted channels to their scheduler** → **Adopt selected**. This writes `accounts.json`
-   `integrations['youtube']` = the Zernio account id and `backends['youtube']` = `zernio`.
+`fanops youtube connect <handle>` (`post/youtube.py::connect`) writes three things, and a channel publishes only with all
+three and the OAuth client in `.env`:
 
-A youtube channel whose `backends` still names a retired backend routes nowhere until it is adopted —
-see [`GOLIVE.md` → A channel still routed to a retired backend](GOLIVE.md#a-channel-still-routed-to-a-retired-backend).
-
-## How FanOps fills the YouTube post
-
-`post/zernio.py::build_zernio_payload`:
-
-| Zernio field | Source |
+| What | Where |
 |---|---|
-| `platformSpecificData.title` (≤100) | the moment's on-screen hook, else `FANOPS_ARTIST_NAME`, cut to 100 characters (`post/zernio.py::_youtube_title`) |
-| `content` (the description) | `posted_text_for`: the post's three tags first, then the sentence |
-| root `tags` | the same three tags, `#` stripped |
-| `platformSpecificData.visibility` | `public` |
-| `platformSpecificData.madeForKids` | `false` |
-| `mediaItems` | the single rendered 9:16 mp4, uploaded via Zernio presign + PUT (`post/zernio.py::zernio_upload_media`) |
+| the channel's refresh token | the macOS Keychain, as `YOUTUBE_REFRESH_TOKEN:<channel id>` |
+| the channel id | accounts.json `integrations.youtube` |
+| the route | accounts.json `backends.youtube` = `youtube` |
 
-## First live post — confirm
+`fanops doctor` has one row per active YouTube channel, and Studio's Go-Live tab lists the same state. A channel that is
+not connected stops no other channel: its posts stay queued.
 
-- it publishes and renders as a **Short** (9:16, ≤180s) on the channel;
-- reconcile records its URL and the YouTube video id (`Post.media_id`);
-- the next stats sweep fills its metrics (a 412 means the analytics permission is missing: reconnect the
-  channel in Zernio and accept it).
+## How FanOps fills the upload
+
+One resumable `videos.insert` per post (`post/youtube.py::YouTubePoster`):
+
+| YouTube field | Source |
+|---|---|
+| `snippet.title` (≤100) | the moment's on-screen hook, else `FANOPS_ARTIST_NAME` |
+| `snippet.description` | `posted_text_for`: the post's three tags first, then the sentence |
+| `snippet.tags` | the same three tags, `#` stripped |
+| `snippet.categoryId` | `24` |
+| `status.privacyStatus` | `public` |
+| `status.selfDeclaredMadeForKids` | `false` |
+| the file | the post's own variant render, else its clip, as rendered |
+
+## What happens next
+
+- YouTube processes the video. Reconcile reads its state each tick (`post/metrics/youtube_read.py`) and moves the post to
+  `published`, with its Shorts URL, once it is processed and public.
+- The stats sweep reads its views, likes and comments. The API gives no saves, shares or reach, so a YouTube post never
+  proves the learning loop's metrics.
+
+## When an upload fails
+
+| What happened | The post | The run |
+|---|---|---|
+| the project's or the channel's daily limit | `failed`, sent again after the cool-off | goes on |
+| no answer, or a YouTube server error | `failed`, sent again | goes on |
+| YouTube refused the upload | `failed`; its reason names YouTube's code | goes on |
+| Google refused the channel's grant | not sent | **stops**, and names the `fanops youtube connect` command |

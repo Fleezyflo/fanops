@@ -7,10 +7,11 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import UTC
 
-from fanops.accounts import RETIRED_ROUTE_FIX, Accounts, retired_route_note
+from fanops.accounts import RETIRED_ROUTE_FIX, YOUTUBE_CONNECT, Accounts, retired_route_note, youtube_connect_note
 from fanops.config import _RETIRED_BACKENDS, Config
 from fanops.errors import CONTROL_FILE_ERRORS
 from fanops.health_model import HEALTH_ERRORS
+from fanops.models import Platform
 
 
 @dataclass
@@ -29,7 +30,7 @@ class ChannelReadiness:
     platform: str
     backend: str  # effective_provider resolved, "" if none
     mapped: bool
-    creds: bool  # backend_has_creds(effective_provider) — publish creds NOT Meta
+    creds: bool  # channel_provider_if_ready — publish creds NOT Meta; for YouTube, connected
     persona: bool  # persona_id or inline persona (account-level)
     window: bool  # Config.account_window / daily_window: True iff 24h-open or operator-local hour is inside
     ready: bool  # MUST agree with go_live
@@ -179,15 +180,17 @@ def _blocker_priority(msg: str) -> int:
         return 0
     if msg == "map an integration id":
         return 1
-    if msg == "route to a scheduler backend" or msg.endswith(RETIRED_ROUTE_FIX):
+    if msg == "route to a scheduler backend" or msg.endswith(RETIRED_ROUTE_FIX) or YOUTUBE_CONNECT in msg:
         return 2
     if msg == "link a persona":
         return 4
     return 99
 
 
-def _channel_first_blocker(cfg: Config, *, mapped: bool, has_integ: bool, has_backend: bool, persona_ok: bool) -> str:
-    if not cfg.zernio_api_key:
+def _channel_first_blocker(
+    cfg: Config, *, platform: Platform, mapped: bool, has_integ: bool, has_backend: bool, persona_ok: bool
+) -> str:
+    if platform is not Platform.youtube and not cfg.zernio_api_key:
         return "connect Zernio first"
     if not mapped:
         return "map an integration id"
@@ -202,8 +205,6 @@ def _channel_first_blocker(cfg: Config, *, mapped: bool, has_integ: bool, has_ba
 
 def channel_readiness(cfg: Config) -> list[ChannelReadiness]:
     """S04: per-(handle×platform) readiness for the Go-Live matrix — mirrors go_live gates without mutating."""
-    from fanops.models import Platform
-
     try:
         accounts = Accounts.load(cfg)
         live_ready = set(accounts.live_ready_channels())
@@ -221,18 +222,25 @@ def channel_readiness(cfg: Config) -> list[ChannelReadiness]:
             has_integ = bool(a.integrations.get(pv))
             has_backend = bool(a.backends.get(pv))
             backend = accounts.effective_provider(a.handle, Platform(p)) or ""
-            creds = bool(backend and cfg.backend_has_creds(backend))
+            creds = accounts.channel_provider_if_ready(a.handle, p) is not None
             r2 = (has_integ and not has_backend) or (has_backend and not has_integ)
             in_live = (a.handle, pv, backend) in live_ready if backend else False
             ready = in_live and not r2 and (not cfg.account_casting or persona_ok)
-            # A channel routed to a retired backend resolves to no provider; name it rather than read "ready".
-            blocker = (
-                retired_route_note(a.handle, pv)
-                if a.backends.get(pv) in _RETIRED_BACKENDS
-                else _channel_first_blocker(
-                    cfg, mapped=mapped, has_integ=has_integ, has_backend=has_backend, persona_ok=persona_ok
+            # A YouTube channel has one blocker, its connection. One routed to a retired backend resolves to no
+            # provider; name it rather than read "ready".
+            if p is Platform.youtube and not creds:
+                blocker = youtube_connect_note(a.handle)
+            elif a.backends.get(pv) in _RETIRED_BACKENDS:
+                blocker = retired_route_note(a.handle, pv)
+            else:
+                blocker = _channel_first_blocker(
+                    cfg,
+                    platform=p,
+                    mapped=mapped,
+                    has_integ=has_integ,
+                    has_backend=has_backend,
+                    persona_ok=persona_ok,
                 )
-            )
             if blocker:
                 ready = False
             out.append(
@@ -278,6 +286,8 @@ def _card_next_anchor(handle: str, blocker: str, channels: list[ChannelReadiness
         return "#golive-connect"
     if blocker.endswith(RETIRED_ROUTE_FIX):
         return "#golive-discover"
+    if YOUTUBE_CONNECT in blocker:
+        return "#youtube-connect"
     if blocker == "map an integration id":
         ch = next((c for c in channels if c.first_blocker == blocker), None)
         return f"#map-{handle}-{ch.platform}" if ch else "#golive-connect"

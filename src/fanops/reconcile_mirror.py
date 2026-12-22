@@ -32,19 +32,23 @@ _RECONCILABLE = (PostState.submitting, PostState.submitted, PostState.needs_reco
 # the never-polls / never-promotes negative controls in tests/test_zernio_idempotency.py.
 GetStatus = Callable[[str], dict]
 # Backends with a TRUE per-post status GET — every live backend.
-_POLL_STATUS_BACKENDS = frozenset({"zernio"})
+_POLL_STATUS_BACKENDS = frozenset({"zernio", "youtube"})
 
 
 def _status_client_for(cfg: Config, backend: str, led: Ledger | None) -> GetStatus:
     # One backend's per-post status poller. Zernio has a TRUE per-post status endpoint (a bound
     # get_status, no date window). An unknown backend FAILS CLOSED + legibly
     # (a stale FANOPS_POSTER already degrades to dryrun at cfg, W4). Lazy imports keep deps off the
-    # core path. `led` is unused (signature kept so call sites stay uniform with the mixed dispatcher).
+    # core path. YouTube reads each video with its own channel's grant, which `led` names.
     if backend == "zernio":
         from fanops.post.metrics.zernio_read import ZernioStatusClient
 
         return ZernioStatusClient(cfg).get_status
-    raise ValueError(f"unknown backend {backend!r}: no status client (expected zernio)")
+    if backend == "youtube":
+        from fanops.post.metrics.youtube_read import YouTubeStatusClient
+
+        return YouTubeStatusClient(cfg, led).get_status
+    raise ValueError(f"unknown backend {backend!r}: no status client (expected zernio or youtube)")
 
 
 def _reconcilable_routing(cfg: Config, led: Ledger | None, *, states: tuple = _RECONCILABLE) -> dict[str, str]:
@@ -81,8 +85,7 @@ def _poll_backend_for_sid(routing: dict[str, str], sid: str) -> str:
 
 
 def _default_get_status(cfg: Config, led: Ledger | None = None) -> GetStatus:
-    # Per-post status poller for Zernio. With one pollable backend (or no led) this is the single-backend
-    # Zernio bound-method dispatch.
+    # Per-post status poller. With one pollable backend (or no led) this is that backend's bound method.
     routing = _reconcilable_routing(cfg, led)
     backends = {b for b in routing.values() if b in _POLL_STATUS_BACKENDS}
     if not backends:

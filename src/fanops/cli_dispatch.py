@@ -114,6 +114,8 @@ def dispatch(args, cfg: Config) -> int:
             from fanops.stranded_posts import cmd_posts_reconcile_retired  # lazy, same precedent
 
             return cmd_posts_reconcile_retired(cfg, args)
+    if args.cmd == "youtube":
+        return cli.cmd_youtube_connect(cfg, args.handle)
     if args.cmd == "daemon":
         return cli.cmd_daemon(cfg, args)
     if args.cmd == "autopilot":

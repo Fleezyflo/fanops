@@ -8,6 +8,10 @@ import logging
 import re
 import sqlite3
 import subprocess
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from fanops.models import ErrorKind
 
 _log = logging.getLogger(__name__)
 
@@ -62,6 +66,20 @@ class ZernioApiError(RuntimeError):
     """Zernio answered with something other than the success it was asked for: a non-2xx status that is not a 401, or a
     body that is not the JSON the endpoint documents. The message is already scrubbed. A network failure is not this:
     it stays a `requests.RequestException`, because the publish path tells never-sent from maybe-sent by that type."""
+
+
+class YouTubeAuthError(AuthError):
+    """Google refused a channel's grant (`invalid_grant`: revoked or expired) or answered 401. Halts the run like every
+    AuthError. The message names the command that reconnects the channel."""
+
+
+class YouTubeApiError(RuntimeError):
+    """The YouTube Data API did not do what it was asked, for any reason but the grant. `kind` says whether a retry can
+    help. The message names the status and YouTube's reason codes; the response body stays out of it."""
+
+    def __init__(self, message: str, kind: ErrorKind):
+        super().__init__(message)
+        self.kind = kind
 
 
 class PosterConfigError(RuntimeError):

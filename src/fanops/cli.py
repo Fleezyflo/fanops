@@ -28,6 +28,7 @@ from fanops.errors import (
     LockBusyError,
     RunBusyError,
     ToolchainMissingError,
+    YouTubeApiError,
     fail_open,
 )
 from fanops.escalation import EscalationPosture, decide  # cmd_run loop spine only
@@ -262,6 +263,18 @@ def _project_imported_media(led: Ledger, cfg: Config, *, get=None) -> Ledger:
         imported += 1
     log("reconcile", "-", "imported_media_projected", imported=imported, live=len(scoped), handles=1)
     return led
+
+
+def cmd_youtube_connect(cfg: Config, handle: str) -> int:
+    from fanops.post import youtube
+
+    try:
+        title, channel_id = youtube.connect(cfg, handle)
+    except (ValueError, OSError, AuthError, YouTubeApiError) as e:
+        print(f"youtube connect: {e}", file=sys.stderr)
+        return 2
+    print(f"{handle} is connected to {title} ({channel_id})")
+    return 0
 
 
 def cmd_map_media(cfg: Config) -> int:

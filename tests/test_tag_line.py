@@ -50,7 +50,7 @@ def _wire(mocker):
 
 
 def _accounts(cfg):
-    """Handle `a` on all three platforms, each routed to Zernio with its own integration."""
+    """Handle `a` on all three platforms, each routed to the backend that publishes it."""
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(
         json.dumps(
@@ -62,7 +62,7 @@ def _accounts(cfg):
                         "platforms": ["instagram", "tiktok", "youtube"],
                         "status": "active",
                         "integrations": {p.value: i for p, i in _ACCOUNT_ID.items()},
-                        "backends": {p.value: "zernio" for p in _ACCOUNT_ID},
+                        "backends": {"instagram": "zernio", "tiktok": "zernio", "youtube": "youtube"},
                     }
                 ]
             }
@@ -177,21 +177,6 @@ def test_five_qualifying_tags_ship_the_top_three_and_record_the_send(tmp_path, m
     assert content == SENTENCE + "\n#t2 #t4 #t3"
     saved = Ledger.load(cfg).posts["p1"]
     assert saved.sent_content == content and saved.submission_id == "z_1"
-
-
-def test_youtube_puts_the_three_tags_first_and_in_tags(tmp_path, monkeypatch, mocker):
-    from fanops.post.run import publish_due
-
-    _live(monkeypatch)
-    cfg = Config(root=tmp_path)
-    led, post = _post(cfg, platform=Platform.youtube, caption=SENTENCE + " #raw")
-    qualify(cfg, led, post, TAGS, now=NOW)
-    sent = _wire(mocker)
-    publish_due(cfg, now=iso_z(NOW))
-    assert len(sent) == 1
-    body = sent[0]
-    assert body["content"] == " ".join(TAGS) + "\n" + SENTENCE
-    assert body["platforms"][0]["platformOptions"]["tags"] == [t[1:] for t in TAGS] and "tags" not in body
 
 
 # ---- the hold: in place, visible, released on its own ----

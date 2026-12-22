@@ -43,14 +43,15 @@ _HIGH_WEIGHT = 1.0
 
 # Platform CAPABILITY: which lift keys a platform's analytics can STRUCTURALLY deliver — lockstep with the
 # read map (MOL-16/17). Published-post metrics come from Zernio's analytics (_ZERNIO_LABEL_MAP), the same key
-# set on every platform. A metric the map cannot emit (retention) is NOT a required primary for that platform
-# and is NOT a lift_missing_keys gap. Add a label to the map once; capability follows. Reach-only / likes-only
-# noise still fails everywhere.
+# set on every platform, except YouTube: its Data API counts views, likes and comments (youtube_read._STATS). A
+# metric the map cannot emit (retention) is NOT a required primary for that platform and is NOT a
+# lift_missing_keys gap. Add a label to the map once; capability follows. Reach-only / likes-only noise still
+# fails everywhere.
 _LIFT_KEYS = frozenset({"likes", "comments", "shares", "saves", "reach", "views"})
 _PLATFORM_METRICS: dict[Platform, frozenset[str]] = {
     Platform.instagram: _LIFT_KEYS,
     Platform.tiktok: _LIFT_KEYS,
-    Platform.youtube: _LIFT_KEYS,
+    Platform.youtube: frozenset({"likes", "comments", "views"}),
     Platform.facebook: _LIFT_KEYS,
     Platform.twitter: _LIFT_KEYS,
 }
@@ -96,6 +97,9 @@ def _shape_proves_learning(
         r = metrics.get("retention")  # flag ON: IG must show retention to prove (the Zernio map omits it)
         if not (isinstance(r, (int, float)) and not isinstance(r, bool)):
             return False  # Instagram without retention -> unproven
+    primaries = [k for k, wt in w.items() if isinstance(wt, (int, float)) and wt >= _HIGH_WEIGHT]
+    if primaries and not any(_platform_delivers(platform, k) for k in primaries):
+        return False  # YouTube counts no primary: "none missing" would prove nothing
     if not _missing_high_weight(metrics, weights, platform):
         return True  # full primary set (platform-available keys present)
     has_reach = isinstance(metrics.get("reach"), (int, float)) and not isinstance(metrics.get("reach"), bool)
@@ -283,10 +287,16 @@ def pull_imported_insights(led: Ledger, cfg: Config, *, get=None, now: datetime 
 
 
 def _metrics_client_for(
-    cfg: Config, backend: str, submission_ids: list[str] | None, *, since: str | None = None
+    cfg: Config,
+    backend: str,
+    submission_ids: list[str] | None,
+    *,
+    since: str | None = None,
+    posts: list | None = None,
 ) -> ListPosts:
     # One backend's metrics fetcher. zernio sweeps its analytics once and matches each row to these ids
-    # (Zernio post ids and platform post ids), from `since` (the oldest post's day).
+    # (Zernio post ids and platform post ids), from `since` (the oldest post's day). youtube asks for the video of
+    # each of `posts`, with its channel's own grant.
     # An unknown backend FAILS CLOSED + legibly (mirrors #251-#263): a stale FANOPS_POSTER already
     # degrades to dryrun at cfg (W4), so an unrecognized backend reaching here is a real routing bug,
     # not a silent fallback. Lazy imports keep requests/zernio off the dryrun/core path.
@@ -294,13 +304,17 @@ def _metrics_client_for(
         from fanops.post.metrics.zernio_read import ZernioMetricsClient
 
         return ZernioMetricsClient(cfg, keys=submission_ids, since=since).list_posts
-    raise ValueError(f"unknown backend {backend!r}: no metrics client (expected zernio)")
+    if backend == "youtube":
+        from fanops.post.metrics.youtube_read import YouTubeMetricsClient
+
+        return YouTubeMetricsClient(cfg, posts or []).list_posts
+    raise ValueError(f"unknown backend {backend!r}: no metrics client (expected zernio or youtube)")
 
 
 def _default_list_posts(
     cfg: Config, *, submission_ids: list[str] | None = None, posts: list | None = None
 ) -> ListPosts:
-    # Backend-polymorphic. `posts` (per-post routing, zernio): group the pollable posts by RESOLVED backend
+    # Backend-polymorphic. `posts` (per-post routing): group the pollable posts by RESOLVED backend
     # (an accounts.json `backends` override -> else the global FANOPS_POSTER) and fetch each group from its
     # own client, concatenating the rows. A post on a channel routed nowhere (no provider, or a retired
     # backend) is not fetched at all. When every post resolves to the global backend (no overrides), this is
@@ -334,7 +348,10 @@ def _default_list_posts(
                 oldest = day
     floor = (datetime.now(UTC) - timedelta(days=365)).date().isoformat()  # Zernio's range is <= 366 days
     since = max(oldest, floor) if oldest else None
-    fetchers = [_metrics_client_for(cfg, b, ids, since=since) for b, ids in groups.items()]
+    fetchers = [
+        _metrics_client_for(cfg, b, ids, since=since, posts=[p for p in posts if p.submission_id in ids])
+        for b, ids in groups.items()
+    ]
 
     def fetch(window: str = "30d") -> list[dict]:
         rows: list[dict] = []

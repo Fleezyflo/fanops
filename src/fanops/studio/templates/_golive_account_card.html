@@ -59,12 +59,13 @@
           <td><strong>{{ a.handle }}</strong> <span class="muted">{{ ch.platform }}</span></td>
           <td>
             <span class="muted">current: {{ ch.integration_id or 'unmapped' }}</span>
-            <input type="text" name="map__{{ a.handle }}__{{ ch.platform }}" placeholder="paste integration id (or Discover to pick)">
+            {% if ch.platform == 'youtube' %}<code>fanops youtube connect {{ a.handle }}</code>
+            {% else %}<input type="text" name="map__{{ a.handle }}__{{ ch.platform }}" placeholder="paste integration id (or Discover to pick)">{% endif %}
           </td>
         </tr>
         {% endfor %}
       </table>
-      <button type="submit">Save channel mappings</button>
+      {% if a.channels|rejectattr('platform', 'equalto', 'youtube')|list %}<button type="submit">Save channel mappings</button>{% endif %}
     </form>
 
     {# route each channel to a scheduler backend (anchor: #backend-<handle>-<platform>) #}
@@ -76,7 +77,7 @@
       <label class="backend-pick">backend
         <select name="backend" aria-label="Scheduler backend for {{ a.handle }} {{ ch.platform }}">
           <option value="default" {{ 'selected' if not ch.backend else '' }}>default (global)</option>
-          {% for b in ['zernio', 'dryrun'] %}<option value="{{ b }}" {{ 'selected' if b == ch.backend else '' }}>{{ b }}</option>{% endfor %}
+          {% for b in ['youtube' if ch.platform == 'youtube' else 'zernio', 'dryrun'] %}<option value="{{ b }}" {{ 'selected' if b == ch.backend else '' }}>{{ b }}</option>{% endfor %}
         </select></label>
       <label class="confirm">⚠ <input type="checkbox" name="confirm" value="1"> publish to the REAL account</label>
       <button type="submit">Set backend</button>

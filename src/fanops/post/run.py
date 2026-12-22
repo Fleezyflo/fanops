@@ -60,7 +60,7 @@ _PUBLISH_TRANSIENT_MAX = 3  # MOL-115: bounded retry for pre-send / upload trans
 # post. Without this field, finalize drops the stamp and the committed ledger never records what was sent.
 # publish_hour / publish_dow are stamped on that same throwaway post at the submitted->published
 # promotion. Omit them and a permalink-on-create publish stays unranked by timing_bias.
-# media_id: the platform's own post id a Zernio create body carries (Instagram/YouTube); dropped here, a
+# media_id: the platform's own post id a Zernio create body carries (Instagram); dropped here, a
 # permalink-on-create publish would never record it, since reconcile never polls a post already published.
 _NET_POST_FIELDS = (
     "state",
@@ -137,9 +137,18 @@ def _ensure_media(led: Ledger, cfg: Config, post: Post, backend: str) -> None:
     """Resolve post.media_urls to network-fetchable URLs (FIX F44 cache on the Clip). In-memory only;
     runs in the LOCK-FREE network phase. `backend` is the POST's resolved backend (per-account routing),
     not the global — so a Zernio-routed variant uploads to Zernio whatever the global says."""
-    from fanops.post.compress import apply_shrink_to_post, upload_cap_bytes
+    from fanops.post.compress import apply_shrink_to_post, media_path_for_post, upload_cap_bytes
+    from fanops.post.providers import is_direct
 
-    cap = upload_cap_bytes(cfg, post, backend)  # TikTok's ceiling; Instagram and YouTube upload full size
+    if is_direct(backend):
+        # The poster uploads the file itself: the post's variant render, else its clip. Nothing is cached on the Clip or
+        # the Render, whose media_url belongs to the hosted backend.
+        path = media_path_for_post(cfg, led, post)
+        if path is None:
+            raise ValueError(f"{post.platform.value} post {post.id} has no video file to upload")
+        post.media_urls = [get_media_uploader(cfg, backend)(cfg, path)]
+        return
+    cap = upload_cap_bytes(cfg, post, backend)  # TikTok's ceiling; Instagram uploads full size
     if cap is not None:
         apply_shrink_to_post(cfg, led, post, backend=backend)
     if not post.media_urls:

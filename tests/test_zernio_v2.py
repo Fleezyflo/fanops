@@ -102,26 +102,6 @@ def test_tiktok_options_are_flat_camelcase_platform_options():
     assert p["mediaItems"] == [{"type": "video", "url": _MEDIA[0]}] and p["publishNow"] is True
 
 
-def test_youtube_tags_ride_platform_options_never_the_post_labels():
-    """v2 reads root `tags` as Zernio's own labels; YouTube's `platformOptions.tags` are the video's tags."""
-    p = build_zernio_payload(
-        account_id="acc_yt",
-        platform="youtube",
-        content="#a #b\nbar",
-        media_urls=_MEDIA,
-        scheduled_time=None,
-        title="t" * 120,
-        tags=["#a", "#b", "#a"],
-    )
-    assert "tags" not in p
-    assert p["platforms"][0]["platformOptions"] == {
-        "title": "t" * 100,
-        "visibility": "public",
-        "madeForKids": False,
-        "tags": ["a", "b"],
-    }
-
-
 def test_instagram_sends_no_platform_options():
     p = build_zernio_payload(
         account_id="acc_ig", platform="instagram", content="c", media_urls=_MEDIA, scheduled_time=None

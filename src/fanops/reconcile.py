@@ -39,7 +39,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 from fanops.config import Config
-from fanops.errors import AuthError, NoStatusBackendError
+from fanops.errors import AuthError, NoStatusBackendError, YouTubeApiError
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import ErrorKind, Platform, PostState, is_real_submission_id
@@ -65,8 +65,8 @@ from fanops.timeutil import iso_z, parse_iso, publish_buckets
 _SUBMITTING_ESCALATE_AFTER = timedelta(hours=24)
 # Sprint 4: submitting with no submission_id cannot be polled — park needs_reconcile after grace (H02).
 _SUBMITTING_HEAL_AFTER = timedelta(minutes=15)
-# The platforms whose own post id (Zernio platformPostId) lands in Post.media_id at promotion:
-# Instagram's media id and YouTube's video id. Zernio reads stats by that id for posts it did not publish.
+# The platforms whose own post id lands in Post.media_id at promotion: Instagram's media id (Zernio's platformPostId,
+# by which it also reads stats for posts it did not publish) and YouTube's video id.
 _MEDIA_ID_PLATFORMS = frozenset({Platform.instagram, Platform.youtube})
 
 
@@ -890,7 +890,7 @@ def reconcile_due(cfg: Config) -> dict[str, int]:
                 results[p.submission_id] = info
             except AuthError:
                 raise  # bad key (Zernio): every poll fails -> halt
-            except (*ZERNIO_ERRORS, NoStatusBackendError) as exc:
+            except (*ZERNIO_ERRORS, YouTubeApiError, NoStatusBackendError) as exc:
                 results[p.submission_id] = exc  # re-raised in apply -> logged, no write
             except Exception as exc:  # noqa: BLE001  one post's poll failing must not stop the rest
                 log("reconcile", p.id, "poll_crashed", level="error", err=f"{type(exc).__name__}: {str(exc)[:160]}")

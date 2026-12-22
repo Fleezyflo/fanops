@@ -80,9 +80,9 @@ _STAGE = {
 }
 
 # The recognized poster backends. An unknown/typo'd FANOPS_POSTER resolves to dryrun (W4) — see
-# poster_backend. dryrun = posts nothing; zernio = hosted (IG, TikTok, YouTube).
-PosterBackend = Literal["dryrun", "zernio"]
-_VALID_BACKENDS = frozenset({"dryrun", "zernio"})
+# poster_backend. dryrun = posts nothing; zernio = hosted (Instagram, TikTok); youtube = the YouTube Data API, direct.
+PosterBackend = Literal["dryrun", "zernio", "youtube"]
+_VALID_BACKENDS = frozenset({"dryrun", "zernio", "youtube"})
 # Backends FanOps no longer runs (docs/design/zernio-switchover.md). An accounts.json channel may still name
 # one: it loads, keeps its integration id, and routes nowhere (Accounts.resolve_backend -> None) until the
 # operator adopts it to Zernio. FANOPS_POSTER naming one is just an unknown value (W4).
@@ -92,7 +92,7 @@ _RETIRED_BACKENDS = frozenset({"postiz"})
 _CLAUDE_MODEL_TIERS = frozenset({"opus", "sonnet", "haiku"})
 # Live (real-posting) backends: a per-account backend override pointing at one of these is a real
 # "go live for this account" and must be creds-gated + confirmed, like the global go_live (dryrun isn't).
-_LIVE_BACKENDS = frozenset({"zernio"})
+_LIVE_BACKENDS = frozenset({"zernio", "youtube"})
 
 # M2 per-account FRAMING values (Account.framing): the vertical crop bias for the account's render CUT.
 # "top" -> head-safe upper-third crop (reframe_filter top_bias=True), "center" -> default centred crop.
@@ -100,13 +100,11 @@ _LIVE_BACKENDS = frozenset({"zernio"})
 # the bool top_bias, falling back to the GLOBAL aware_reframe for None/blank/unknown (validate-or-default).
 FRAMING_NAMES = frozenset({"top", "center"})
 
-# Which PLATFORMS each live backend serves in THIS deployment. Used ONLY to bound the legacy
-# FANOPS_POSTER bridge (accounts.effective_provider): a provider-less channel never falls back to a
-# global that doesn't post its platform (H2 — it would publish to the wrong provider/integration or burn
-# the post). The explicit per-channel `backends` override ALWAYS wins first, so this only narrows the
-# back-compat fallback (zernio serves all three — docs/design/zernio-switchover.md).
+# Which PLATFORMS each live backend publishes. A channel whose accounts.json backend does not serve its platform routes
+# nowhere (accounts.effective_provider), and the legacy FANOPS_POSTER bridge never falls back to one (H2).
 _BACKEND_PLATFORMS = {
-    "zernio": frozenset({"instagram", "tiktok", "youtube"}),
+    "zernio": frozenset({"instagram", "tiktok"}),
+    "youtube": frozenset({"youtube"}),
 }
 
 # Per-gate model tier (llm_model_for): M1b splits the moment gate. `moments` (pass 1) chooses the
@@ -404,6 +402,7 @@ class Config:
         adding a backend doesn't require touching every error message."""
         return {
             "zernio": "ZERNIO_API_KEY",
+            "youtube": "YOUTUBE_CLIENT_ID and YOUTUBE_CLIENT_SECRET",
         }.get((backend or "").lower(), "FANOPS_POSTER")
 
     @staticmethod
@@ -413,10 +412,12 @@ class Config:
         unambiguous — no per-channel routing lookup, no legacy global, just the exception's class.
         Used by the FATAL-auth handlers in actions.publish_now / run_advance / run_prepare so the
         key name is always right, no matter how the publish was routed."""
-        from fanops.errors import ZernioAuthError
+        from fanops.errors import YouTubeAuthError, ZernioAuthError
 
         if isinstance(exc, ZernioAuthError):
             return "ZERNIO_API_KEY"
+        if isinstance(exc, YouTubeAuthError):
+            return "the YouTube connection"
         return "FANOPS_POSTER"
 
     @property
@@ -484,6 +485,19 @@ class Config:
         v = os.getenv("ZERNIO_API_KEY")
         env_val = v.strip() if v and v.strip() else None
         return resolve_secret("ZERNIO_API_KEY", env_val)
+
+    @property
+    def youtube_client_id(self) -> str | None:
+        # The Google OAuth client (Desktop app) every YouTube channel is connected through: `fanops youtube connect`.
+        from fanops.secret_provider import resolve_secret
+
+        return resolve_secret("YOUTUBE_CLIENT_ID", (os.getenv("YOUTUBE_CLIENT_ID") or "").strip() or None)
+
+    @property
+    def youtube_client_secret(self) -> str | None:
+        from fanops.secret_provider import resolve_secret
+
+        return resolve_secret("YOUTUBE_CLIENT_SECRET", (os.getenv("YOUTUBE_CLIENT_SECRET") or "").strip() or None)
 
     @property
     def meta_graph_token(self) -> str | None:
@@ -618,9 +632,12 @@ class Config:
         # Does THIS backend have the credential to post live? Per-account routing (Zernio slice 2) asks
         # this about a per-post backend that may differ from the global poster_backend, so the live check
         # is one reusable home keyed by backend name (not just self.poster_backend).
-        # zernio->ZERNIO_API_KEY; dryrun/unknown (a retired backend included) -> never live.
+        # zernio->ZERNIO_API_KEY; youtube->the OAuth client (each channel's own grant is
+        # Accounts.channel_provider_if_ready's question); dryrun/unknown (a retired backend included) -> never live.
         if backend == "zernio":
             return bool(self.zernio_api_key)
+        if backend == "youtube":
+            return bool(self.youtube_client_id and self.youtube_client_secret)
         return False  # dryrun / anything unrecognized
 
     @property

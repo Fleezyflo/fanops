@@ -1,6 +1,6 @@
-"""Poster interface + factory. Backends: dryrun (default), zernio (hosted Instagram/TikTok/YouTube).
-get_media_uploader dispatches the file->hosted-URL step per backend so publish_due uploads to the right
-place (Zernio upload vs dryrun file://)."""
+"""Poster interface + factory. Backends: dryrun (default), zernio (hosted Instagram/TikTok), youtube (the YouTube Data
+API, direct). get_media_uploader dispatches the file->media-URL step per backend so publish_due uploads to the right
+place (Zernio upload; file:// for dryrun and for a direct provider)."""
 
 from __future__ import annotations
 

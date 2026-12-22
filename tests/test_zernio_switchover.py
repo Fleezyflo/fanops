@@ -3,8 +3,6 @@ TikTok, records the platform's own post id, and never files an Instagram publish
 All offline (mocked requests); the field names are Zernio's API v2 contract (OpenAPI 2.20261219.172856), the read
 shapes also seen live with read-only calls on 2026-12-20."""
 
-from tag_line_fakes import TAGS, qualify
-
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
@@ -81,48 +79,6 @@ def test_instagram_payload_is_a_plain_reel():
     }
 
 
-def test_youtube_payload_carries_title_visibility_audience_and_tags():
-    p = build_zernio_payload(
-        account_id="acc_yt",
-        platform="youtube",
-        content="#a #b #a\nthe bar lands",
-        media_urls=_MEDIA,
-        scheduled_time=None,
-        title="x" * 140,
-        tags=["#a", "#b", "#a", " "],
-    )
-    assert p["platforms"] == [
-        {
-            "platform": "youtube",
-            "accountId": "acc_yt",
-            "platformOptions": {"title": "x" * 100, "visibility": "public", "madeForKids": False, "tags": ["a", "b"]},
-        }
-    ]  # '#' stripped, duplicates and blanks dropped
-    assert "tags" not in p  # v2 reads root `tags` as Zernio's own labels
-    assert p["content"] == "#a #b #a\nthe bar lands"  # the description, tags first
-    blank = build_zernio_payload(
-        account_id="acc_yt", platform="youtube", content="c", media_urls=_MEDIA, scheduled_time=None, title="  "
-    )
-    opts = blank["platforms"][0]["platformOptions"]
-    assert opts["title"] == "New clip" and "tags" not in opts and "tags" not in blank
-
-
-def test_youtube_publish_sends_the_hook_as_title_and_the_three_tags(tmp_path, monkeypatch, mocker):
-    cfg = _cfg(tmp_path, monkeypatch)
-    led = _ledger_with(cfg, Platform.youtube)
-    qualify(cfg, led, led.posts["p1"])
-    cap = {}
-    mocker.patch(
-        "fanops.post.zernio.requests.post",
-        side_effect=lambda *a, **kw: cap.update(json=kw.get("json")) or _R(202, {"id": "z_1"}),
-    )
-    ZernioPoster(cfg).publish(led, "p1")
-    plat = cap["json"]["platforms"][0]
-    assert plat["platformOptions"]["title"] == "watch the switch at 0:07"
-    assert plat["platformOptions"]["tags"] == [t.lstrip("#") for t in TAGS] and "tags" not in cap["json"]
-    assert cap["json"]["content"].startswith(" ".join(TAGS))
-
-
 def test_publish_records_the_platform_post_id_a_create_body_carries(tmp_path, monkeypatch, mocker):
     """Zernio's create body can carry the live permalink and the platform's own id at once; the post is then
     promoted without a reconcile pass, so the id must be kept here (and survive the publish finalize)."""
@@ -152,7 +108,7 @@ def test_publish_records_the_platform_post_id_a_create_body_carries(tmp_path, mo
 # ---- status / reconcile ----
 def test_status_reports_the_platform_post_id_of_a_published_post(tmp_path, monkeypatch, mocker):
     cfg = _cfg(tmp_path, monkeypatch)
-    url = "https://www.youtube.com/watch?v=abc123XYZ09"
+    url = "https://www.instagram.com/reel/Ddg8MNAjhJm/"
     mocker.patch(
         "requests.get",
         return_value=_R(
@@ -162,9 +118,9 @@ def test_status_reports_the_platform_post_id_of_a_published_post(tmp_path, monke
                 "status": "published",
                 "platforms": [
                     {
-                        "platform": "youtube",
+                        "platform": "instagram",
                         "status": "published",
-                        "platformPostId": "abc123XYZ09",
+                        "platformPostId": "18073328816754628",
                         "platformPostUrl": url,
                     }
                 ],
@@ -174,7 +130,7 @@ def test_status_reports_the_platform_post_id_of_a_published_post(tmp_path, monke
     assert ZernioStatusClient(cfg).get_status("zid") == {
         "status": "published",
         "publicUrl": url,
-        "releaseId": "abc123XYZ09",
+        "releaseId": "18073328816754628",
     }
     assert _zernio_platform_post_id({"platforms": [{"platformPostId": 42}]}) == "42"
     assert _zernio_platform_post_id({"platforms": [{"platformPostId": True}]}) is None
@@ -214,8 +170,8 @@ def test_an_instagram_publish_zernio_could_not_confirm_stays_pending(tmp_path, m
 
 
 def test_reconcile_keeps_the_youtube_video_id_and_the_instagram_media_id(tmp_path, monkeypatch):
-    """The platform's own id lands in Post.media_id at promotion for Instagram and YouTube: Zernio reads a post's
-    stats by that id whoever published it. (TikTok keeps its Zernio id; its promotion is its own oEmbed proof.)"""
+    """The platform's own id lands in Post.media_id at promotion for Instagram and YouTube. (TikTok keeps its Zernio
+    id; its promotion is its own oEmbed proof.)"""
     from fanops.reconcile import reconcile_posts
 
     monkeypatch.setenv("ZERNIO_API_KEY", "sk_test")

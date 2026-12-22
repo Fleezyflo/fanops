@@ -94,7 +94,7 @@ Already-minted `Post.caption` is the sentence. At the claim, `send_decision` com
 the vendor text with `compose_posted_caption`: every hash in the stored caption is
 stripped, then the 3 tags go on their own line — after the sentence on Instagram and
 TikTok, before it on YouTube (YouTube shows the first tags above the title). YouTube
-`settings.tags` are the same 3. The claim stamps the text on `Post.sent_content`, and
+`snippet.tags` are the same 3. The claim stamps the text on `Post.sent_content`, and
 the vendor sends exactly that (`posted_text_for`).
 
 A post minted with a tags-only caption takes its sentence from its clip's surface entry

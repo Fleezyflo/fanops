@@ -862,24 +862,22 @@ def _queued_on(cfg, platform, size):
     return f
 
 
-def test_instagram_and_youtube_upload_the_render_at_full_size(tmp_path, monkeypatch, mocker):
-    """NEGATIVE CONTROL. The uploader once applied TikTok's 4 MB ceiling to every upload, so an Instagram Reel or a
-    YouTube Short was transcoded down (or refused) on its way to Zernio. Presign pre-validates up to 5 GB."""
+def test_instagram_uploads_the_render_at_full_size(tmp_path, monkeypatch, mocker):
+    """NEGATIVE CONTROL. The uploader once applied TikTok's 4 MB ceiling to every upload, so an Instagram Reel was
+    transcoded down (or refused) on its way to Zernio. Presign pre-validates up to 5 GB."""
     from fanops.post.run import _ensure_media
 
-    for platform in (Platform.instagram, Platform.youtube):
-        (tmp_path / platform.value).mkdir()
-        cfg = _cfg(tmp_path / platform.value, monkeypatch)
-        _queued_on(cfg, platform, 5 * 1024 * 1024)
-        shrink = mocker.patch("fanops.post.zernio.maybe_shrink_for_cap")
-        p = _mock_presign(mocker)
-        _mock_put(mocker)
-        led = Ledger.load(cfg)
-        post = led.posts["p1"]
-        _ensure_media(led, cfg, post, "zernio")
-        assert post.media_urls == [_PUBLIC_URL]
-        assert p.call_args_list[0].kwargs["json"]["size"] == 5 * 1024 * 1024  # the bytes as rendered
-        shrink.assert_not_called()
+    cfg = _cfg(tmp_path, monkeypatch)
+    _queued_on(cfg, Platform.instagram, 5 * 1024 * 1024)
+    shrink = mocker.patch("fanops.post.zernio.maybe_shrink_for_cap")
+    p = _mock_presign(mocker)
+    _mock_put(mocker)
+    led = Ledger.load(cfg)
+    post = led.posts["p1"]
+    _ensure_media(led, cfg, post, "zernio")
+    assert post.media_urls == [_PUBLIC_URL]
+    assert p.call_args_list[0].kwargs["json"]["size"] == 5 * 1024 * 1024  # the bytes as rendered
+    shrink.assert_not_called()
 
 
 def test_tiktok_keeps_its_upload_ceiling(tmp_path, monkeypatch, mocker):

@@ -1,5 +1,5 @@
 """U3: throttled per-handle follower snapshot — off the Studio render path, called from fanops run. Zernio holds the
-counts for every connected channel (Instagram, TikTok, YouTube): docs/design/zernio-switchover.md."""
+counts for every channel connected there (Instagram, TikTok): docs/design/zernio-switchover.md."""
 
 from __future__ import annotations
 

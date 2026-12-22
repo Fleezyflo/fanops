@@ -47,8 +47,12 @@ def _media_cache_hit(url: str, backend: str) -> bool:
     """True when a cached clip/render media_url is safe to reuse for THIS publish backend."""
     if not url:
         return False
+    from fanops.post.providers import is_direct  # lazy: the post/__init__ <-> media import cycle
+
     if backend == "dryrun":
         return url.startswith("file://")
+    if is_direct(backend):
+        return url.startswith("file://") and Path(url.removeprefix("file://")).is_file()
     if url.startswith("file://"):
         return False
     if backend == "zernio":

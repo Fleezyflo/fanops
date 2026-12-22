@@ -257,7 +257,7 @@ def _zernio_platform_rows(body) -> list[dict]:
 
 
 def _zernio_platform_post_id(body) -> str | None:
-    """The platform's own id for the post (Instagram media id, YouTube video id, TikTok video id): the first
+    """The platform's own id for the post (Instagram media id, TikTok video id): the first
     platform row's `platformPostId` (GET /posts/{id} and the create body carry it under post.platforms[])."""
     for p in _zernio_platform_rows(body):
         v = p.get("platformPostId")

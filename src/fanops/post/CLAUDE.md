@@ -7,7 +7,7 @@ post or break the reconcile handshake.
 ## One publish path, queued-only
 
 - `publish_due` (`run.py::publish_due`, daemon/CLI) and `publish_now` (`studio/actions_publish.py::publish_now`, Studio) both funnel into
-  `_publish_one` (`run.py::_publish_one`) — the SOLE caller of a real network POST (`ZernioPoster.publish`),
+  `_publish_one` (`run.py::_publish_one`) — the SOLE caller of a real network POST (`ZernioPoster.publish`, `YouTubePoster.publish`),
   doing claim→`submitting`→network→finalize. Do not add a second network-POST caller;
   route new publish entry points through `_publish_one`.
 - A post is unpublishable unless `state is queued`, and only `Ledger.approve_post` promotes it there. No approval
@@ -32,8 +32,9 @@ stored caption. Call sites (symbols, re-find):
 
 | Backend | Vendor field | Source |
 |---|---|---|
-| Zernio | `content` / YouTube description | `posted_text_for` |
-| Zernio YouTube | `platformOptions.tags`; `platformOptions.title` | the 3 tags in that content (`split_posted_caption`); the moment's hook (`zernio.py::_youtube_title`) |
+| Zernio (Instagram, TikTok) | `content` | `posted_text_for` |
+| YouTube Data API | `snippet.description` | `posted_text_for` |
+| YouTube Data API | `snippet.tags`; `snippet.title` | the 3 tags in that description (`split_posted_caption`); the moment's hook (`youtube.py::_title`) |
 | dryrun | preview `text` | `send_caption` text (YouTube also writes the tag labels; a held post also writes `held`) |
 
 There is no fallback: an empty lock, a missing catalog, an unjudged clip or a stale measurement holds
@@ -54,6 +55,10 @@ tags-only HOLD is ingest, not send).
 `_ensure_media`. `_publish_one` maps that `ValueError` to `failed`/`bad_payload`. A 400 is already
 `TerminalFailure` — leave `reconcile.py` and `ZERNIO_API_URL` alone. Zernio API v2 takes each destination's options
 in `platforms[].platformOptions`, flat camelCase (`zernio.py::_tiktok_options`); v1's nested `tiktokSettings` answers 400.
+
+**Media — YouTube.** A direct provider (`providers.py::is_direct`) uploads the local file itself: `_ensure_media` sets
+`post.media_urls` to the `file://` of the post's own render, else its clip, and never writes `Clip.media_url` or
+`Render.media_url`, which cache Zernio's uploads.
 
 ## Publish handshake (`_publish_one`, `run.py::_publish_one`)
 
@@ -126,7 +131,7 @@ protocol (`publish(led, post_id) -> Ledger`). `dryrun.py` does not import them, 
   (`run.py::_post_provider`); `get_poster` (`post/__init__.py::get_poster`) RAISES rather than build a
   `DryRunPoster` when live (`post/__init__.py::get_poster`). These are NOT in `providers.py`.
 - **`providers.py` is a false dead-code source.** It resolves backends via lazy in-function import lambdas
-  (`providers.py::_zernio_poster`, `providers.py::_dryrun_poster`, and the uploaders `providers.py::_zernio_uploader`, `providers.py::_dryrun_uploader`). The
+  (`providers.py::_zernio_poster`, `providers.py::_youtube_poster`, `providers.py::_dryrun_poster`, and the uploaders `providers.py::_zernio_uploader`, `providers.py::_local_file`, `providers.py::_dryrun_uploader`). The
   name-based call graph flags every one "zero callers" — all FALSE POSITIVES. Same for
   `post/compress.persist_post_shrink` (lazy-imported in `studio/actions_publish.py::publish_now`). Never declare a `post/` function
   dead without grepping for its lazy-import site. `DryRunPoster.publish` is effectively unreached post-M1 but is
@@ -134,13 +139,16 @@ protocol (`publish(led, post_id) -> Ledger`). `dryrun.py` does not import them, 
 
 ## Credential lanes
 
-Publish, reconcile, track metrics and follower counts use **Zernio only** (`docs/design/zernio-switchover.md`). A
-channel whose accounts.json `backends` still names the retired `postiz` routes nowhere — nothing publishes, polls
-or measures its posts — until it is adopted to Zernio (`accounts.py::Accounts.retired_routes`). Meta Graph (`META_GRAPH_TOKEN`)
+Instagram and TikTok publish, reconcile, metrics and follower counts use **Zernio** (`docs/design/zernio-switchover.md`).
+YouTube publish, reconcile and metrics use the **YouTube Data API**, each channel with its own refresh token from the
+keyring (`docs/YOUTUBE_CONNECT.md`). A channel whose accounts.json `backends` names the retired `postiz`, or a backend that
+does not publish its platform, routes nowhere — nothing publishes, polls or measures its posts — until it is adopted to
+Zernio or connected to YouTube (`accounts.py::Accounts.retired_routes`, `Accounts.unserved_routes`). Meta Graph (`META_GRAPH_TOKEN`)
 is operator diagnostics only: `fanops verify-live` and `fanops map-media` — never reconcile, track, follower
 counts, or Go-Live.
 
 ## Failure posture
 
-`AuthError` HALTS the run (never burns the queue); every other publish error → per-post `failed` (re-queueable)
+`AuthError` HALTS the run (never burns the queue), a refused YouTube grant (`YouTubeAuthError`) included. On a YouTube
+read (reconcile, metrics) a refused grant costs only that channel's reads. Every other publish error → per-post `failed` (re-queueable)
 EXCEPT `needs_reconcile` (never downgraded). No bare `except:` in C6 — keep it that way.

@@ -152,7 +152,7 @@ stamps the composed text on `Post.sent_content`, which is what the vendor sends.
 - Relevance = the clip's judged names; not judged yet → held
 - Activity = `recent_activity(post.platform, tag).value > 0`, per platform, 7-day window
 - Order = that value, highest first; exactly 3 ship, fewer → held (`tags_incomplete`)
-- Placement = after the sentence on Instagram / TikTok, first on YouTube (+ `settings.tags`)
+- Placement = after the sentence on Instagram / TikTok, first on YouTube (+ `snippet.tags`)
 - No floors, no backfill, no mega / AR composition, no fallback to stored tags
 
 `hashtags.ship_from_lock` (picks ∩ lock, cap 4) is caption-time only: ingest writes it

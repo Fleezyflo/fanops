@@ -70,7 +70,12 @@ def get_logger(cfg: Config) -> _StageLogger:
 
 def scrubber(cfg: Config) -> Callable[[str], str]:
     """Removes this installation's credentials, and any signed-URL credential, from a text."""
-    secrets = (cfg.zernio_api_key, cfg.meta_graph_token, os.getenv("CLAUDE_CODE_OAUTH_TOKEN"))
+    secrets = (
+        cfg.zernio_api_key,
+        cfg.meta_graph_token,
+        cfg.youtube_client_secret,
+        os.getenv("CLAUDE_CODE_OAUTH_TOKEN"),
+    )
     return lambda text: redact(scrub_signed(text), *secrets, limit=None)
 
 

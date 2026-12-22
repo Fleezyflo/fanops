@@ -1,5 +1,5 @@
 """Zernio poster backend — a HOSTED scheduler. Zernio holds each platform's app review and OAuth (Instagram,
-TikTok, YouTube), so the operator connects accounts in Zernio's dashboard and FanOps needs only an API key plus
+TikTok), so the operator connects accounts in Zernio's dashboard and FanOps needs only an API key plus
 the resulting account ids. Asymmetric-retry safety: a bad key halts the queue by TYPE (ZernioAuthError); a 5xx /
 network drop after the body was sent parks needs_reconcile rather than re-POST a possible live post.
 
@@ -275,14 +275,6 @@ def _zernio_media_url(u: str) -> str:
     return u
 
 
-def _youtube_title(cfg: Config, led: Ledger, post) -> str:
-    """A YouTube video's title: its moment's on-screen hook, else the artist name, cut to Zernio's 100 characters."""
-    clip = led.clips.get(post.parent_id)
-    moment = led.moments.get(clip.parent_id) if clip is not None else None
-    hook = ((moment.hook if moment is not None else None) or "").strip()
-    return (hook if len(hook) >= 2 else cfg.artist_name)[:100]
-
-
 def build_zernio_payload(
     *,
     account_id: str,
@@ -290,16 +282,12 @@ def build_zernio_payload(
     content: str,
     media_urls: list[str],
     scheduled_time: str | None,
-    title: str | None = None,
-    tags: list[str] | None = None,
 ) -> dict:
     # publishNow:true — FanOps owns the schedule (publish_due fired this post because it's due), so we do
     # NOT pass scheduledFor/timezone (kept in the signature for parity / future use). platforms[] targets
     # ONE Zernio account (a FanOps Post is one surface). mediaItems[] carries the `url` zernio_upload_media returns.
     # Each destination's own options ride platforms[].platformOptions (v2; `platformSpecificData` answers 400):
-    # TikTok its privacy and consent flags; YouTube its title, visibility, audience and the three tags (they replace
-    # the post's tags, which v2 reads as Zernio's own labels); Instagram nothing — one video publishes as a Reel,
-    # its tags inside `content`.
+    # TikTok its privacy and consent flags; Instagram nothing — one video publishes as a Reel, its tags inside `content`.
     # IDEMPOTENCY: the Idempotency-Key is a HEADER, deliberately not built here — this function returns the
     # BODY, and the key is derived from the record's identity (post.id/created_at/platform/account_id), not
     # from the content. Two posts with byte-identical bodies are different creates; one record retried
@@ -312,12 +300,6 @@ def build_zernio_payload(
     payload: dict = {"content": content, "publishNow": True, "platforms": [plat]}
     if platform == "tiktok":
         plat["platformOptions"] = _tiktok_options()
-    elif platform == "youtube":
-        opts = {"title": (title or "").strip()[:100] or "New clip", "visibility": "public", "madeForKids": False}
-        labels = list(dict.fromkeys(t.lstrip("#").strip() for t in (tags or []) if t and t.lstrip("#").strip()))
-        if labels:
-            opts["tags"] = labels
-        plat["platformOptions"] = opts
     media = [_zernio_media_url(u) for u in (media_urls or []) if u]
     if not media:
         raise ValueError(f"zernio {platform} post has no media — refusing to POST")
@@ -393,8 +375,8 @@ def zernio_upload_media(cfg: Config, path: Path, *, cap: int | None = None) -> s
     /media/upload-token route (report 09 §6, §8.6).
 
     `cap` is the post's upload ceiling (`compress.upload_cap_bytes`): TikTok's 4 MB, found live on the legacy
-    upload route and kept for TikTok as its own fix (report 09 §4.5). None for Instagram and YouTube, which
-    upload the render as is: an upload may be up to 5 GB."""
+    upload route and kept for TikTok as its own fix (report 09 §4.5). None for Instagram, which uploads the render as
+    is: an upload may be up to 5 GB."""
     ctype = "video/mp4"  # a contentType enum member
     if cap is not None:
         path = maybe_shrink_for_cap(cfg, path, cap, label="zernio")
@@ -584,18 +566,15 @@ class ZernioPoster:
         if bad is not None:
             return bad  # ZERO network calls (I-10) — never fabricate an id
         rid = _request_id(post)
-        from fanops.caption_compose import posted_text_for, split_posted_caption
+        from fanops.caption_compose import posted_text_for
 
         content = posted_text_for(self.cfg, led, post)
-        youtube = post.platform.value == "youtube"
         payload = build_zernio_payload(
             account_id=post.account_id,
             platform=post.platform.value,
             content=content,
             media_urls=post.media_urls,
             scheduled_time=post.scheduled_time,
-            title=_youtube_title(self.cfg, led, post) if youtube else None,
-            tags=split_posted_caption(content)[1] if youtube else None,
         )
         post.sent_content = content
         headers = dict(self.headers)
@@ -770,7 +749,7 @@ class ZernioPoster:
                 post.public_url = safe_public_url(_extract_zernio_permalink(self._create_2xx_body)) or safe_public_url(
                     post.public_url
                 )
-                if post.platform.value in ("instagram", "youtube") and not post.media_id:
+                if post.platform.value == "instagram" and not post.media_id:
                     from fanops.post.metrics.zernio_read import _zernio_platform_post_id
 
                     post.media_id = _zernio_platform_post_id(self._create_2xx_body)  # the platform's own id
