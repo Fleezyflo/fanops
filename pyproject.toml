@@ -3,7 +3,15 @@ name = "fanops"
 version = "0.4.0"
 description = "MOH FLOW FAN OPS — intelligent clip + cross-post engine"
 requires-python = ">=3.12,<3.14"
-dependencies = ["pydantic>=2.7", "pydantic-settings>=2.0", "requests>=2.31", "python-dotenv>=1.0", "yt-dlp>=2024.0"]
+dependencies = [
+    "pydantic>=2.7",
+    "pydantic-settings>=2.0",
+    "requests>=2.31",
+    "python-dotenv>=1.0",
+    "yt-dlp>=2024.0",
+    "structlog>=26.1.0",
+    "sentry-sdk[flask]>=3.1.0",
+]
 
 [project.optional-dependencies]
 # PyYAML: the workflow tests parse .github/workflows with it.
