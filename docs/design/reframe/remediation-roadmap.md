@@ -58,7 +58,7 @@ Legend: **Sub** = owning subsystem · **Inv** = invariant (see spec) · **AC** =
 ### S6 — Regression fixtures *(cross-cutting)*
 - **Sub:** tests. **Inv:** all F-rules.
 - **AC:** fixtures for D1-A, D1-B, D2 that **fail on the current content-blind behaviour** and **pass under
-  the corrected F-rules**. CI-only (never run locally, per project constraint).
+  the corrected F-rules**.
 - **Note:** follow `tests/test_smart_framing.py` conventions. Open fixture-design item for implementation:
   headless YuNet may not detect drawn synthetic faces (cf. the subtitle-fixture lesson that glyphs render
   nothing on the CI runner) — fixtures may need short real clips or a detector stub. Flag, do not pre-solve.

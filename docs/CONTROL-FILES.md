@@ -14,7 +14,6 @@ runtime and, when it duplicates code values, is **mirror-tested** so it cannot d
 | `00_control/ledger.json` | load-bearing state store (the only state store) | `Ledger.load` ([ledger.py](../src/fanops/ledger.py)) | schema version + migration; flock on write | **fail-loud**: malformed → `ControlFileError`; newer schema → refuse (no silent field drop) |
 | `00_control/cutover.json` | load-bearing gate (freezes the learning loop until live metrics confirmed) | `validation_gate.learning_validated` | `metrics_confirmed` presence | **fail-safe**: absent/unset → learning stays inert (no actuation) |
 | `.claude/skills/fanops-hook-hashtag/SKILL.md` | **inert doc** (source of truth is code: `hashtags.VETTED` + `prompts._hook_spec`) | not read at runtime | mirror-tested by [test_skill_drift.py](../tests/test_skill_drift.py) against the code constants | drift between doc and code → red test (cannot ship) |
-| `.claude/workflows/*.js` | build/CI tooling (NOT runtime content) | the workflow runner, on demand | tracked + load-bearing per project CLAUDE.md; never deleted | a broken workflow fails its own run, not the engine |
 
 ## The rule going forward
 A new file that changes what the engine produces gets one of two contracts before it ships:

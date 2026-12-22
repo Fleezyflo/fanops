@@ -30,30 +30,6 @@
     ]
   },
   "hooks": {
-    "Stop": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/block-hedge-on-stop.py\"",
-            "timeout": 10,
-            "description": "Blocks the turn from ending when the final message carries hedge/deflection/half-measure tells — forces a rewrite"
-          }
-        ]
-      }
-    ],
-    "UserPromptSubmit": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/anti-divert-contract.py\"",
-            "timeout": 10,
-            "description": "Short execute-first contract (JSON) — blocks operator handoffs and unprompted backlog shipping"
-          }
-        ]
-      }
-    ],
     "PreToolUse": [
       {
         "matcher": "Bash|Edit|Write|MultiEdit|AskUserQuestion",
@@ -63,17 +39,6 @@
             "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/hookify-run.py\"",
             "timeout": 15,
             "description": "Vendored hookify runner: evaluates .claude/hookify.*.local.md (no plugin dependency)"
-          }
-        ]
-      },
-      {
-        "matcher": "AskUserQuestion",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/decide_dont_ask.py\"",
-            "timeout": 10,
-            "description": "Blocks a DUMB question (re-asking the brief, reduced-ambition options, rule-governed, or asked with no decision-work) by correlating against this turn's transcript — a real fork survives"
           }
         ]
       }

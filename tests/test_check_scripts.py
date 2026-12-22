@@ -169,8 +169,8 @@ def test_worktree_without_venv_resolves_main_checkout_venv(sandbox, tmp_path):
     assert "widget.py" in _log(repo)   # ruff ran via the MAIN checkout's venv stub
 
 
-def test_default_never_runs_tests_ci_only(sandbox):
-    """WITHOUT the operator override, check.sh lints + orphan-checks but never selects/runs tests."""
+def test_default_runs_no_tests(sandbox):
+    """Without FANOPS_LOCAL_TESTS=1, check.sh lints + orphan-checks but never selects/runs tests."""
     repo = sandbox
     (repo / "src" / "fanops" / "widget.py").write_text("x = 1\n")
     (repo / "tests" / "test_widget.py").write_text(_FIXTURE_TEST)
@@ -183,8 +183,8 @@ def test_default_never_runs_tests_ci_only(sandbox):
     log = _log(repo)
 
     assert r.returncode == 0, f"{r.stdout}\n{r.stderr}"
-    assert "CI-ONLY" in r.stdout, f"missing CI-only notice:\n{r.stdout}"
-    assert "pytest" not in log, f"pytest ran without the operator override:\n{log}"
+    assert "Run the test files you touched" in r.stdout, r.stdout
+    assert "pytest" not in log, f"pytest ran without FANOPS_LOCAL_TESTS=1:\n{log}"
     assert "widget.py" in log  # ruff still linted the change
 
 
@@ -261,33 +261,6 @@ def test_check_sh_excludes_slow_marker():
     assert 'PYTEST_FAST = "not integration and not slow"' in markers
 
 
-def test_check_full_default_excludes_slow():
-    """Default check-full.sh skips slow; CHECK_FULL_SLOW=1 mirrors CI unit (-m 'not integration')."""
-    import re
-    full = (REPO / "scripts" / "check-full.sh").read_text()
-    code = _noncomment(full)
-    markers = (REPO / "scripts" / "gate_markers.py").read_text()
-    assert "ruff check ." in code
-    m = re.search(
-        r'CHECK_FULL_SLOW.*?then\s+MARKER=.*?print\(gate_markers\.(\w+)\).*?else\s+MARKER=.*?print\(gate_markers\.(\w+)\)',
-        code, re.S)
-    assert m is not None, f"MARKER if/else not found in executable check-full.sh:\n{code}"
-    assert m.group(1) == "PYTEST_WITH_SLOW"
-    assert m.group(2) == "PYTEST_FAST"
-    assert 'PYTEST_FAST = "not integration and not slow"' in markers
-    assert 'PYTEST_WITH_SLOW = "not integration"' in markers
-
-
-def test_check_full_slow_env_mirrors_ci():
-    """CHECK_FULL_SLOW=1 must run the CI unit marker expression (includes slow)."""
-    import re
-    code = _noncomment((REPO / "scripts" / "check-full.sh").read_text())
-    m = re.search(
-        r'CHECK_FULL_SLOW.*?then\s+MARKER=.*?print\(gate_markers\.(\w+)\)',
-        code, re.S)
-    assert m is not None and m.group(1) == "PYTEST_WITH_SLOW"
-
-
 def test_scopes_studio_module_to_studio_test(sandbox):
     """Operator override: a studio/ subdir change maps to tests/test_studio_<name>.py."""
     repo = sandbox
@@ -344,12 +317,6 @@ def test_check_scope_covers_all_src_modules():
         if not mod.resolve_tests([rel]):
             bare.append(rel)
     assert bare == [], f"modules with no scoped test mapping: {bare}"
-
-
-def test_check_full_sets_require_studio():
-    """check-full.sh must set FANOPS_REQUIRE_STUDIO=1 on pytest (CI unit parity)."""
-    full = (REPO / "scripts" / "check-full.sh").read_text()
-    assert "FANOPS_REQUIRE_STUDIO=1" in full
 
 
 def test_check_scope_orphans_detects_bare_src():
@@ -411,11 +378,7 @@ def test_check_warns_but_does_not_wire_hookspath(sandbox):
 
 
 def test_setup_hooks_wires_hookspath_idempotently(sandbox):
-    """MOL-198: setup-hooks.sh is the explicit, idempotent wiring step check.sh no longer does.
-
-    MOL-833 also arms `merge.ours.driver=true` so `.gitattributes` `merge=ours` on architecture
-    derived/ actually resolves (the attribute alone still conflicts). Callers: CI unit lane.
-    """
+    """setup-hooks.sh wires core.hooksPath, and a second run changes nothing."""
     repo = sandbox
     setup = str(repo / "scripts" / "setup-hooks.sh")
 
@@ -423,8 +386,6 @@ def test_setup_hooks_wires_hookspath_idempotently(sandbox):
     assert r1.returncode == 0, f"{r1.stdout}\n{r1.stderr}"
     post = _run(["git", "-C", str(repo), "config", "--local", "core.hooksPath"], cwd="/")
     assert post.stdout.strip() == ".githooks", "setup-hooks.sh must wire core.hooksPath"
-    driver = _run(["git", "-C", str(repo), "config", "--local", "merge.ours.driver"], cwd="/")
-    assert driver.stdout.strip() == "true", "setup-hooks.sh must arm merge.ours.driver (MOL-833)"
 
     r2 = _run(["bash", setup], repo)                       # idempotent: second run is a clean no-op
     assert r2.returncode == 0

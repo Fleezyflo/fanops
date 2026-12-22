@@ -1,13 +1,12 @@
 <!-- Generated: 2026-07-03 | Source: docs/CODEMAPS | Maintained by hand hereafter -->
 # FanOps configuration reference
 
-A projection of [CODEMAPS/system-lens-map.md](CODEMAPS/system-lens-map.md) §1.2–1.3 (the authoritative table,
-each row with a verified `config.py` read-line). Read that for the read-site line numbers; read THIS for the
-operator/dev overview. Each var is either **Studio-settable** (Go-Live tab via `golive._dual_write`, which
+Every env var, its default and its effect. Each var is either **Studio-settable** (Go-Live tab via `golive._dual_write`, which
 writes both `.env` and `os.environ`) or **`.env`/shell-ONLY** (no UI). `Set` column: **S** = Studio-settable,
 **.env** = shell-only product knob, **shell** = bootstrap (not an operator `.env` row), **process** = daemon-written
 (never operator). Defaults are the CODE defaults. (Absolute var counts are intentionally omitted — a
-hardcoded total rots; the `FANOPS_*` name-set here is instead enforced against the code by `ARCH-003`.)
+hardcoded total rots; the `FANOPS_*` name-set here is instead enforced against the code by
+`tests/test_config_doc_drift.py`.)
 
 ## Install extras and failure posture
 

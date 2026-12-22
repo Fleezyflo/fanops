@@ -1,27 +1,26 @@
 <!-- Edit-time rulebook for tests/. Line anchors are a starting point, not a promise — trust the symbol, re-find the line. Commands = root CLAUDE.md. -->
 # tests — traps when writing or fixing a test
 
-## How the suites run — CI-ONLY, never locally
+## How the suites run
 
-**Local test execution is FORBIDDEN** (operator rule): a wave runs many workers on one machine and
-parallel suites crash it. Write tests with your change, push, open the PR — GitHub CI executes them
-and its run is your evidence. In Claude Code the refusal is mechanical — `.claude/settings.json`
-`permissions.deny` blocks `pytest`/`check-full.sh`; **in Cursor nothing blocks it, so the rule is yours
-to keep**. `./scripts/check.sh` is scoped lint + test-mapping only. `FANOPS_LOCAL_TESTS=1` is the
-operator-only override from a human terminal. What CI runs (reference, not for running):
+Before every push, run the test files your change touches, in your worktree:
 
-- CI `unit` job — **the only required status check, and the only job a PR runs**:
-  `python -m pytest -q -m "not integration and not slow"` (hermetic, no ffmpeg/whisper/network).
-- CI `e2e` job — **`ci-e2e.yml` schedule only** (04:00 UTC cron; not `workflow_dispatch` on
-  `ci.yml`). PR runs the `unit` job only via `ci.yml`. So a green PR has NOT run it, and a
-  `@pytest.mark.slow` or `integration` test you add is unproven until the nightly. It runs
-  `python -m pytest -q -m integration -rs` (real ffmpeg/whisper/TTS; `FANOPS_REQUIRE_E2E=1` turns a skip into a
-  FAILURE) plus the `-m slow` cross-face UNIT proofs: `test_account_first_e2e.py`,
-  `test_review_lanes_e2e.py`, `test_per_persona_e2e.py`.
+```bash
+.venv/bin/python -m pytest -q -n 0 <files>
+```
+
+Never run the full suite locally; CI runs it. `./scripts/check.sh` is scoped lint + test-mapping. What CI runs:
+
+- CI `unit` job — **the only required status check**:
+  `python -m pytest -q -n auto -m "not integration and not slow"` (hermetic, no ffmpeg/whisper/network).
+- CI `e2e` job — `ci-e2e.yml`, on the 04:00 UTC schedule. A green PR has NOT run it, so an `integration` or
+  `@pytest.mark.slow` test you add is unproven until the nightly. It runs `-m integration` (real ffmpeg/whisper/TTS;
+  `FANOPS_REQUIRE_E2E=1` turns a skip into a FAILURE) plus the `-m slow` cross-face proofs:
+  `test_account_first_e2e.py`, `test_per_persona_e2e.py`.
 
 ## Hard rules
 
-- **The 60s global timeout (`pyproject.toml:77`, pytest-timeout) is a DEADLOCK GUARDRAIL** — it exists so a
+- **The 60s global timeout (`timeout = 60` in `pyproject.toml`, pytest-timeout) is a DEADLOCK GUARDRAIL** — it exists so a
   concurrency regression that self-deadlocks on the ledger SQLite busy_timeout fails fast instead of hanging. A hanging test
   IS the bug. NEVER raise the timeout to make a test pass.
 
@@ -43,4 +42,4 @@ test assert against the operator's config instead of the CODE default.
 
 Defect-fix tasks: take the `file:line` + class from the Linear ticket body and write the failing regression test
 against the named SYMBOL (anchors drift; the line number in a ticket is a starting point). There is no tracked
-defect register — `.reports/` is gitignored apart from `.reports/architecture/`.
+defect register — `.reports/` is gitignored.

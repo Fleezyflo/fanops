@@ -119,8 +119,7 @@ def test_cmd_pause_and_resume_toggle_the_marker(tmp_path, monkeypatch, capsys):
     assert cli.main(["resume"]) == 0
     assert not _paused_path(cfg).exists()
 
-    # The confirmation routes through get_logger (-> run.log + stderr), NOT a new print(): cli.py's
-    # exact-equality _CLI_PRINT_COUNT budget is shared across slices and only one open PR may move it.
+    # The confirmation goes to run.log and stderr, not stdout.
     assert [r["outcome"] for r in _records(cfg, "pause")] == ["paused", "resumed"]
     assert "paused" not in capsys.readouterr().out
 

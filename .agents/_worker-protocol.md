@@ -6,17 +6,11 @@ how you work in this repo. Your brief names your unit (`MOL-xxx`) and your role:
 
 - **scope** — read the ticket, extract its acceptance criteria verbatim, decompose into units, report
   each unit's touched files/resources. No code changes.
-- **implement / fix** — the full change: write the ticket's tests WITH the change but NEVER execute
-  them locally — tests run ONLY in GitHub CI on your PR (in Claude Code `.claude/settings.json`
-  `permissions.deny` refuses `pytest`; in Cursor nothing does — parallel local suites crash the
-  operator's machine either way). `./scripts/check.sh` (scoped lint) green, push a feature
-  branch that embeds `mol-<id>` (Linear `gitBranchName`, `cursor/mol-<id>-<slug>`, or
-  `bycreamco/mol-<id>-…` — same matcher; list the ticket under the lane's `tickets` in
-  `.agents/lanes.json` when offline / no Linear key, or use a `<lane>/` prefix), open a PR tagged
-  `MOL-xxx`, wait for CI. Failing checks, merge conflicts, rebases, cleanup: also worker jobs —
-  never the orchestrator's.
-- **verify** — you are spawned only for units the land contract demands a record for (lane hot files
-  or broad diffs; small non-hot units land on green CI without you).
+- **implement / fix** — the full change: write the ticket's tests WITH the change and run the test files you
+  touched (`.venv/bin/python -m pytest -q -n 0 <files>`; never the full suite, CI runs it), `./scripts/check.sh`
+  green, push a feature branch that embeds `mol-<id>`, open a PR tagged `MOL-xxx`. Failing checks, merge
+  conflicts, re-syncs, cleanup: also worker jobs — never the orchestrator's.
+- **verify** — you are spawned only for broad diffs (>5 files); smaller units land on green CI without you.
   You did NOT implement this unit.
   FIRST: if `.orchestration/state/verified/<UNIT>.json` exists and its `head_sha` equals the PR's
   current head (`gh pr view <n> --json headRefOid`), the unit is ALREADY verified — report that and
@@ -45,7 +39,7 @@ how you work in this repo. Your brief names your unit (`MOL-xxx`) and your role:
 
 - Stay within your unit's files — parallelism was planned around them. Need a file outside your
   unit → STOP and report; never create a hidden conflict.
-- You never merge: push + PR + report `MOL-xxx CI green, ready to land` (implementer), or report the
+- You never merge: push + PR + report `MOL-xxx PR #<n>, ready to land` (implementer), or report the
   record path (verifier). The orchestrator lands.
 - Follow every `AGENTS.md` guardrail (worktree + own venv, no main push, non-destructive re-sync,
   one-liner house style).

@@ -360,7 +360,7 @@ def _clip_preview_url(cfg: Config, led: Ledger, clip) -> str:
 
 def _reads(cfg: Config):
     """The tag files `tag_line` decides from, loaded once for a whole view."""
-    # ARCH-007: tag_line is an upward edge. It stays at call time.
+    # tag_line is an upward edge: import it at call time.
     from fanops.tag_line import load_reads
     return load_reads(cfg)
 
@@ -388,7 +388,7 @@ def _surface(post, *, persona, now: datetime, cfg: Config, led: Ledger, acct=Non
     _clip = led.clips.get(post.parent_id)
     _mom = led.moments.get(_clip.parent_id) if _clip is not None else None
     _phr = (_mom.hook_removed if _mom is not None else None)
-    # ARCH-007: caption_compose and tag_activity are upward edges. They stay at call time.
+    # caption_compose and tag_activity are upward edges: import them at call time.
     from fanops.caption_compose import send_caption, send_hold, split_posted_caption
     from fanops.tag_activity import UNITS, recent_activity
     # Chips, hashtags, and approve_caption are what send_caption will send, decided over the same reads

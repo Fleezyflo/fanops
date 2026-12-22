@@ -14,9 +14,10 @@ parent product writes, unread unit paths, and GitHub claims that disagree with t
 - **Ledger state is production data.** No wipe, no reset, no destructive repair path.
 - **`00_control/accounts.json` is live state**, never committed; local `main` moves by
   `git pull --ff-only` only.
-- **Tests run in CI only.** `./scripts/check.sh` before every commit; `python -m tools.arch regen`
-  after any line shift in scanned source; the PR's checks are the test run.
-- **Lanes own hot files** (`.agents/lanes.json`); a file another lane owns is reported, not taken.
+- **Run the tests you touched before every push**, `.venv/bin/python -m pytest -q -n 0 <files>`, and
+  `./scripts/check.sh` before every commit. Never the full suite: the PR's checks run it.
+- **Land with auto-merge, once:** `gh pr merge <n> --auto --squash --match-head-commit "$(git rev-parse HEAD)"`.
+  No poll loops, never `--admin`.
 - **Skill lines in subagent briefs name skills that resolve here** (`.cursor/skills`,
   `~/.cursor/skills`, `~/.agents/skills`, `~/.claude/skills`). The `/orch-*` names resolve
   nowhere in Cursor.

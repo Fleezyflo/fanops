@@ -185,7 +185,7 @@ Confirm config-honesty PR status. Freeze this brief as the PR decision record.
 4. `cli._run_once` / `cmd_run`: awaiting after converge → exit `1`; pause stays `0`.
 5. Doctor: progress-blocking WARN → unhealthy.
 6. Update `src/fanops/CLAUDE.md` fail-open bullet.
-7. Write CI tests (no local pytest). `./scripts/check.sh`. Arch regen if scanned lines shift.
+7. Write tests; run the touched files and `./scripts/check.sh`.
 
 ### Phase C — Non-goals
 No mass except rewrite; no scrape budget edits; no full machine-health rewrite beyond doctor exit honesty.
@@ -221,13 +221,12 @@ CHANGE PLAN:
 3) Retarget responder deterministic path + context_limit + signals; remove pipeline_status duplicate.
 4) cmd_run: awaiting after converge → exit 1; pause stays 0.
 5) doctor: progress-blocking warn → unhealthy.
-6) Update CLAUDE.md fail-open bullet; write CI tests; check.sh; arch regen if needed.
+6) Update CLAUDE.md fail-open bullet; write tests; run the touched files; check.sh.
 7) Do not touch scrape budgets, framing leaf detectors, or mass except rewrites.
 
 COMMANDS:
 rg -n '_GATE_DETERMINISTIC_MAX|fail_open\(|gates_blocked|report_is_healthy' src/fanops
 ./scripts/check.sh
-# NO local pytest
 
 FILE EDITS (anchors by symbol):
 - NEW src/fanops/escalation.py
@@ -251,7 +250,7 @@ ACCEPTANCE:
 - scrape try_cap / cooldown untouched
 
 TELEMETRY: exit codes, check.sh output, rg counts for _GATE_DETERMINISTIC_MAX
-RISKS: lane hot-files — stop if another lane owns a file; config honesty not merged → wrong binding; never force-push main
+RISKS: config honesty not merged → wrong binding; never force-push main
 ```
 
 ---

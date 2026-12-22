@@ -51,16 +51,14 @@ class EnvVar:
     Adding a FANOPS_* flag used to mean editing nine hand-maintained sites that each restated the same
     name: a `_BOOL_ENV_FIELDS` tuple here, `config_introspect._STUDIO_SETTABLE`, a bespoke
     `golive.set_*` setter, the conftest scrub list, and so on. Every one was a copy that could rot
-    independently — the same defect class as `_CLI_PRINT_COUNT`'s seven copies, with no scanner. The field
-    declaration below is now the ONLY place these facts are stated; the sets at the bottom of this
+    independently. The field declaration below is now the ONLY place these facts are stated; the sets at the bottom of this
     module DERIVE from `Settings.model_fields[...].metadata`, so a copy cannot drift out of agreement
     with the declaration because there is no copy left to drift.
 
     Not derivable from here, by construction (each needs a fact this record does not carry):
       - `config.py`'s read site — it states the flag's SEMANTIC default (`env_bool(..., default=)`),
         which this record cannot hold: `config` is imported BY this module, so the dependency cannot
-        run the other way, and `ARCH-003` reads the env surface out of the AST, which needs a literal
-        `os.getenv("NAME")` to see the var at all.
+        run the other way.
       - a Go-Live ROUTE + its template button (a URL and an endpoint name), and a `GoLiveStatus`
         field (a template contract). Both are hand-written per flag; `golive.set_flag` is the
         registry-gated writer they share.

@@ -1,5 +1,5 @@
 > 🧊 **Frozen 2026-07-11 snapshot — historical, NOT current invariant state.** Invariants map, not auto-synced. When prose and code disagree, the code is right.
-> **This file does not own the invariant verdict.** Current invariant state is carried by `tools/arch` (policy + `ARCH-GATE`), `.reports/architecture/INVARIANT_AUDIT.md`, and the tests — never by this snapshot. See `docs/ARCHITECTURAL_LAWS.md` and `docs/governance/EVIDENCE_RECONCILIATION.md` R8.
+> **This file does not own the invariant verdict.** Current invariant state is carried by the tests, never by this snapshot.
 > **Superseded on the wipe/restore path (RC-4/RC-5).** The §Summary "all HOLD / none CRITICAL" verdict below was **false when frozen**: `restore_snapshot` took no ledger lock, so a live writer's commit could be silently discarded — a real CRITICAL data-loss defect on the very wipe-confirmation invariant this file recorded as holding. Found after the freeze; **fixed** by #653 (restore serializes on the ledger lock) + #654 (`fanops restore` exposed). Authority: `docs/ARCHITECTURAL_LAWS.md` `LAW-PERSIST-02` — "Residual: none (defect discharged)."
 > **C1 re-verified against live source 2026-07-14** (4/6 entries were stale — see the C1 note); other clusters remain at the 2026-07-11 snapshot and likely carry similar rot until re-verified.
 
@@ -24,7 +24,7 @@ invariant. It was invisible to a per-cluster read because the defect lives in th
 between two correct-looking units. Fixed by #653/#654. **Method lesson:** "the invariant HOLDS"
 here meant "the guard exists," not "the guard is sufficient under concurrent access" — an
 invariant is only as strong as the axis the trace thought to test. Current verdict authority:
-`tools/arch` + `INVARIANT_AUDIT.md` + `LAW-PERSIST-02`, never this file. **Taxonomy note (added by W5e / trace-remediation,
+the tests, never this file. **Taxonomy note (added by W5e / trace-remediation,
 MOL-254):** the invariants above measure *doesn't-publish-wrong / doesn't-crash / doesn't-cascade*;
 they had **no axis for fail-silently-and-forever** (a gate that fails deterministically, logs, and
 re-requests every tick with no operator-visible terminal). That class is now named below under C6.
@@ -158,7 +158,7 @@ after an alias-and-lazy-import sweep — see the note below the table).
 | Real logic/wiring bugs | 0 (`app_routes_home.index` passes `views.zero_post_clips(cfg)`) |
 | Documentation staleness items | 1 (Go-Live `FANOPS_POSTER` claim in CLAUDE.md) |
 | Design notes flagged for visibility (not bugs) | 3 (hashtag cap-window floor logic, `_JITTER_MAX` comment-only invariant, `_postiz_permalink` two-phase-commit dependency) |
-| Safety-critical invariants checked | 10 — **"all HOLD" as of 2026-07-11; SUPERSEDED** — wipe-confirmation did *not* hold (RC-4/RC-5 restore race, fixed #653/#654). See the correction above; current verdict lives in `tools/arch` + `INVARIANT_AUDIT.md` |
+| Safety-critical invariants checked | 10 — **"all HOLD" as of 2026-07-11; SUPERSEDED** — wipe-confirmation did *not* hold (RC-4/RC-5 restore race, fixed #653/#654). See the correction above; the current verdict lives in the tests |
 
 **C1 re-verification deltas (2026-07-14), not yet propagated into the whole-doc totals above (C2–C10 unverified):** the "Unlogged silent exception swallows: 9" total counted `ledger_wipe.py::snapshot_is_restorable` — it now logs (`ledger_wipe.py::snapshot_is_restorable`), but via **stdlib `logging`, not the surfaced `get_logger`/`run.log` stream**, so by this file's own `logging ≠ surfacing` axis it is not truly "0" — reclassify as **logged-but-mis-surfaced**, not resolved. The "dead code" and "documentation staleness" rows each counted a C1 entry that is now false/fixed (`RenderState.queued/published/analyzed` are live at `studio/views_schedule.py::_SHIPPABLE_RENDER`; `ledger.py` docstring is accurate). Treat the table as a 2026-07-11 snapshot; only C1 has been re-verified.
 

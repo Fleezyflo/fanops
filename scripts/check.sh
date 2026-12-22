@@ -3,9 +3,8 @@ set -euo pipefail
 # scripts/check.sh — the EXPLICIT local gate. Run this BEFORE every commit.
 #
 # Scoped, fast: lints only the .py you changed, diffed against the origin/main merge-base, and
-# verifies changed src modules HAVE a scoped test file. It does NOT run tests: tests execute ONLY in
-# GitHub CI on the PR (operator rule — parallel local suite runs during a wave take the machine
-# down). FANOPS_LOCAL_TESTS=1 is the explicit operator-only override for a scoped local run.
+# verifies changed src modules HAVE a scoped test file. It runs no tests unless FANOPS_LOCAL_TESTS=1;
+# run the test files you touched yourself (tests/CLAUDE.md). CI runs the full suite.
 #
 # Exit non-zero on any ruff (or overridden pytest) failure.
 #
@@ -24,9 +23,7 @@ if [[ ! -x "$PY" ]]; then
   exit 1
 fi
 
-# MOL-198: check.sh no longer MUTATES git config (a test gate silently changing `core.hooksPath` was a
-# footgun). It only WARNS when the policy hooks aren't wired; wiring is a one-time explicit step via
-# `./scripts/setup-hooks.sh` (see AGENTS.md worktree setup).
+# check.sh warns when the hooks aren't wired; it never changes git config. Wire them with ./scripts/setup-hooks.sh.
 if [[ "$(git config --local core.hooksPath || true)" != ".githooks" ]]; then
   echo "[check] WARNING: policy hooks not wired — run: ./scripts/setup-hooks.sh  (one-time, idempotent)" >&2
 fi
@@ -80,14 +77,12 @@ if [[ ${#ORPHANS[@]} -gt 0 ]]; then
   fi
 fi
 
-# 2) Tests are CI-ONLY. A wave runs many workers on this one machine; parallel local pytest suites
-# crash it. Push, open the PR, cite the CI run. FANOPS_LOCAL_TESTS=1 = operator-only override.
 if [[ "${FANOPS_LOCAL_TESTS:-}" != "1" ]]; then
-  echo "[check] OK — scoped ruff green + test mapping present. Tests run in GitHub CI on your PR (CI-ONLY; never run pytest locally)."
+  echo "[check] OK — scoped ruff green + test mapping present. Run the test files you touched; CI runs the full suite."
   exit 0
 fi
 
-# (operator override) Scoped pytest — changed test files + convention/override map.
+# 2) FANOPS_LOCAL_TESTS=1: scoped pytest — changed test files + convention/override map.
 TESTS=()
 while IFS= read -r _f; do TESTS+=("$_f"); done < <("$PY" "$ROOT/scripts/check_scope.py" "${CHANGED[@]}")
 

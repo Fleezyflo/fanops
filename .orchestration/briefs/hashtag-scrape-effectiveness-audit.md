@@ -2,7 +2,7 @@
 
 # Agent brief — Hashtag scrape effectiveness & wiring audit
 
-**Audience:** an auditor agent (read-only preferred; no `pytest` locally; no `launchctl`; no ledger wipe).  
+**Audience:** an auditor agent (read-only preferred; no `launchctl`; no ledger wipe).  
 **Code tip this brief was grounded on:** `origin/main` @ `779527cd` (Fleezyflo/fanops). Re-find symbols; do not trust pasted line numbers.  
 **Live data root:** `FANOPS_ROOT=/Users/molhamhomsi/FanOps` → Config appends `MohFlow-FanOps`. Measurement files live under `…/MohFlow-FanOps/00_control/`, not in the git tree.  
 **Related tickets:** MOL-793 (live outage / operator `scrape-login`), MOL-742 (Studio cooldown reason — **unbuilt**, blocked on 793), MOL-794 (outage log severity — shipped).
@@ -163,7 +163,7 @@ Compare `last_complete_pass` age to 12h. If `reason=login_required` and streak h
 
 ---
 
-## Contract tests (CI-only — do not run locally)
+## Contract tests
 
 Primary: `tests/test_fanops_hashtags.py` (cooldown ladder, checkpoint, login_required, MOL-727 partial progress, MOL-794 severity, scrape-login clear, lease, single-client, corrupt personas).  
 Also: `test_ig_hashtag_scrape.py`, `test_hashtags.py`, `test_hashtag_attribution_severance.py`, `test_hashtag_page.py`, `test_hashtag_lifecycle_e2e.py`, fakes in `tests/hashtag_scrape_fakes.py`.

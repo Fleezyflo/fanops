@@ -68,7 +68,7 @@ class TagLine(NamedTuple):
 
 
 def relevance_path(cfg) -> Path:
-    """Cache path. Not a Config field (config.py is a publish-lane hot file); mirrors activity_path."""
+    """Cache path; mirrors activity_path."""
     return cfg.control / RELEVANCE_NAME
 
 

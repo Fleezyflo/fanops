@@ -420,8 +420,8 @@ def test_fast_forward_skipped_when_head_diverged(tmp_path, monkeypatch):
 
 _BLOCKED = (
     "error: Your local changes to the following files would be overwritten by merge:\n"
-    "\t.reports/architecture/derived/MANIFEST.json\n"
-    "\t.reports/architecture/derived/side_effects.json\n"
+    "\tdocs/CONFIG.md\n"
+    "\tdocs/FLAGS.md\n"
     "Please commit your changes or stash them before you merge.\n"
     "error: The following untracked working tree files would be overwritten by merge:\n"
     "\tsrc/fanops/daemon.py\n"
@@ -431,7 +431,7 @@ _BLOCKED = (
 
 
 def test_deploy_ff_no_hooks(tmp_path, monkeypatch):
-    """The deploy merge disables dev hooks. post-merge must not regen derived/ on the live tree."""
+    """The deploy merge runs no git hook: a hook that writes a tracked file would make the next ff-only refuse."""
     cfg, calls, uid = _behind(monkeypatch, tmp_path)
 
     daemon.ensure(cfg)
@@ -439,7 +439,7 @@ def test_deploy_ff_no_hooks(tmp_path, monkeypatch):
     merges = [c for c in calls if c[:1] == ["git"] and "merge" in c]
     assert merges == [["git", "-C", merges[0][2], *_MERGE]]
     assert "core.hooksPath=/dev/null" in merges[0]
-    assert not any("post-merge" in arg or arg.endswith(".githooks") for c in calls for arg in c)
+    assert not any(arg.endswith(".githooks") for c in calls for arg in c)
     assert _kickstart_argv(uid) in calls
 
 
@@ -451,10 +451,10 @@ def test_fast_forward_refusal_names_the_files(tmp_path, monkeypatch):
 
     msg = str(caught.value)
     assert "fail-open" not in msg.lower()
-    manifest = msg.index(".reports/architecture/derived/MANIFEST.json")
-    side = msg.index(".reports/architecture/derived/side_effects.json")
+    config = msg.index("docs/CONFIG.md")
+    flags = msg.index("docs/FLAGS.md")
     daemon_py = msg.index("src/fanops/daemon.py")
-    assert manifest < side < daemon_py
+    assert config < flags < daemon_py
     assert _FF in _git_args(calls)
     assert not any(_NEVER & set(a) for a in _git_args(calls))
     assert daemon._version_signal(cfg)[0] == _OLD

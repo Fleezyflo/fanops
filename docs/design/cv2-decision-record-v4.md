@@ -104,7 +104,7 @@ NOT mathematically prove that no other code path could retain a runtime.
 **Together**, the test and the inspection support the conclusion that no detector is shared across concurrent
 resolutions, which is what makes YuNet's mutable `setInputSize` state safe here.
 
-## 5. Actual CI ffmpeg probe (`scripts/ci_env_probe.py`, unit job — MEASURED, not inferred)
+## 5. Actual CI ffmpeg probe (unit job — MEASURED by a probe step since removed)
 
 CI run 29328162939, unit job:
 ```
@@ -115,8 +115,6 @@ ffprobe: None
 cv2:     5.0.0         <- present (the [framing] extra, from the hashed lock)
 OK: ffmpeg is NOT on PATH in this lane — frame extraction cannot run; detection fails open to centered
 ```
-The probe also logs a loud `NOTE:` if a future `ubuntu-latest` image ever ADDS ffmpeg, so the unit-lane
-contract cannot silently rot.
 
 ## 6. CI constructor / extraction counts — what CI actually established
 

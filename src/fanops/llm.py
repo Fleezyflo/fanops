@@ -147,7 +147,7 @@ _BREAKER_COOLDOWN = timedelta(minutes=15)     # one probe per window
 
 
 def breaker_path(cfg) -> Path:
-    """The breaker's record. Not a Config field (config.py is a publish-lane hot file)."""
+    """The breaker's record."""
     return cfg.control / _BREAKER_NAME
 
 

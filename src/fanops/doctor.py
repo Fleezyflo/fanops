@@ -24,7 +24,7 @@ from fanops.health_types import DepHealth
 def _check(label: str, ok: bool = True, hint: str = "", *, severity: str | None = None) -> dict:
     """Construct a doctor check. Severity is the public contract; ok is derived for migration.
 
-    Severity is imported call-time so doctor→health_model stays lazy (layer DAG / ARCH-007).
+    Severity is imported call-time so doctor→health_model stays lazy (layer DAG).
     Callers may pass a severity string ("warn"/"fail"/…) or a Severity enum member.
     """
     from fanops.health_types import Severity

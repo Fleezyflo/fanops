@@ -6,7 +6,7 @@
 
 **Symptom this closes:** gate age can still remint or stay forever-unknown; snapshot UNKNOWN still collapses into calm UI on secondary surfaces (spine badge, recoverable count, daemon “off”, Postiz outer except, Go-Live empty pills).
 
-**Governing rules:** [AGENTS.md](../../AGENTS.md). Cite symbols (STD-DOC-01). Publish-lane worktree for `config.py` / `views_common.py` if touched; prefer **not** re-touching publish hot files unless a consumer residual forces it.
+**Governing rules:** [AGENTS.md](../../AGENTS.md). Cite symbols (STD-DOC-01). Leave `config.py` / `views_common.py` alone unless a consumer residual forces it.
 
 ---
 
@@ -77,7 +77,6 @@
 - Mass fail_open audit / swallow-ratchet theatre
 - Seam 3 rework unless a test regresses
 - CODEMAP / CONFIG.md rewrites (no new knobs)
-- Editing `.agents/lanes.json`
 
 ---
 
@@ -109,7 +108,7 @@ Do **not** touch `health.py` unless forced (prefer leave `_SNAPSHOT_TTL_S` as-is
 2. Close **R1a → R1b** (gate age escape hatches) + tests.
 3. Close **R2c → R2a → R2d → R2e** (worst UI lie first: daemon opt-in → spine calm-zero → Postiz hide → Go-Live empty).
 4. R2b verify + lock with one regression.
-5. `./scripts/check.sh`. No local pytest.
+5. `./scripts/check.sh` and the touched test files.
 6. One DIFF MINIMALIST pass (CUT outside allowlist). One HONESTY HUNTER on R1/R2 only. Stop.
 
 ---

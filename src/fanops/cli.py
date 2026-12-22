@@ -87,8 +87,7 @@ def cmd_pause(cfg: Config, *, on: bool) -> int:
     restarts; other operator verbs still run (`fanops advance` steps the pipeline but sends nothing)."""
     from fanops.pipeline_run import set_paused, _paused_path
     set_paused(cfg, on)
-    # The confirmation routes through get_logger (-> run.log + stderr), NOT a new print(), so the
-    # load-bearing exact-equality _CLI_PRINT_COUNT budget stays intact (the route cmd_restore established).
+    # The confirmation goes to run.log and stderr, not stdout.
     get_logger(cfg)("pause", "-", "paused" if on else "resumed", marker=str(_paused_path(cfg)))
     return 0
 
@@ -144,9 +143,8 @@ def cmd_reconcile(cfg: Config, *, report_terminals: bool = False) -> int:
     # if absent, like track: the read raises RuntimeError (no live provider) / ZernioAuthError (no key) when
     # not configured, and a mid-pass fatal AuthError likewise = "can't reconcile, skip".
     if report_terminals:
-        # S04 report-only (ships FIRST): preview which posts the (state, age) rule WOULD escalate, WITHOUT
-        # writing or reading the backend. Routed through get_logger — NOT print — so cli.py's shared print
-        # budget is UNCHANGED (GB-6/IR-4: no slice may move _CLI_PRINT_COUNT).
+        # Report-only: preview which posts the (state, age) rule WOULD escalate, WITHOUT writing or reading
+        # the backend. The report goes to run.log, not stdout.
         from fanops.reconcile import report_terminals as _report
         rows = _report(Ledger.load(cfg))
         log = get_logger(cfg)
@@ -601,7 +599,7 @@ def cmd_wipe(cfg: Config, args) -> int:
 def cmd_purge(cfg: Config, args) -> int:
     # MOL-758: scoped, audited, irreversible deletion. Plan-only by default (writes
     # 00_control/purge-plan-<utc>.json); sentence-flag executes. Dual-facet agreement (days + origins)
-    # lives in the verb. Summary via get_logger — no new print() ( _CLI_PRINT_COUNT stays put).
+    # lives in the verb. Summary via get_logger.
     from datetime import datetime, timezone
     from fanops import ledger_wipe
     from fanops.audit import write_audit
@@ -651,9 +649,7 @@ def cmd_restore(cfg: Config, args) -> int:
     # execute_wipe's docstring ("Reversible: Ledger.restore_snapshot(...)") — reached NO CLI or Studio
     # path (RC-4: restore_snapshot had zero production callers). A missing / unreadable snapshot raises
     # ControlFileError, which main()'s handler renders as a one-line exit-2 (no traceback), so no
-    # bespoke not-found branch is needed here. The success line routes through get_logger (-> run.log +
-    # stderr), NOT a new print(), so the load-bearing exact-equality _CLI_PRINT_COUNT budget stays
-    # intact (IR-4 / GB-6: "no slice may change it" — the contract's prescribed route for new verb output).
+    # bespoke not-found branch is needed here. The success line goes to run.log and stderr.
     Ledger.restore_snapshot(cfg, args.snapshot_path)
     get_logger(cfg)("restore", str(args.snapshot_path), "restored")
     return 0
@@ -1176,8 +1172,7 @@ def cmd_retry_source(cfg: Config, args) -> int:
 
 def cmd_retire_source(cfg: Config, args) -> int:
     # MOL-842: CLI caller guards — preview by default; sentence-flag + restorable snapshot + audit
-    # before cascade. Ledger.retire_source itself is unchanged (Studio depends on it). One print()
-    # node reused for preview-or-success so _CLI_PRINT_COUNT stays exact-equality.
+    # before cascade. Ledger.retire_source itself is unchanged (Studio depends on it).
     from fanops.audit import write_audit
     from fanops import ledger_wipe
     led_ro = Ledger.load(cfg)

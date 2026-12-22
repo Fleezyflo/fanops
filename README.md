@@ -62,27 +62,25 @@ Machine-health channels: [docs/MACHINE_HEALTH.md](docs/MACHINE_HEALTH.md) (`/hea
 
 ## Rules and how they are enforced
 
-A rule ships as a mechanism or it does not ship. The governance-prose layer — constitution, laws, philosophy,
-decision records — was deleted in the 2026-07 theatre census because its stated gates were backed by nothing;
-`tests/test_governance_tombstone.py` keeps those namespaces dead, so do not recreate them. Decision rationale
-now lives in the pull request that lands the change: main history is the decision record.
+A rule ships with the mechanism that enforces it, or it does not ship. Decision rationale lives in the pull request
+that lands the change.
 
 | Doc | What it covers |
 |-----|----------------|
-| [docs/ENFORCEMENT.md](docs/ENFORCEMENT.md) | **The index of what actually enforces** — merge gates, unit-lane validators, runtime product gates |
+| [docs/ENFORCEMENT.md](docs/ENFORCEMENT.md) | **The index of what actually enforces** — the merge gate, guard tests, local hooks, runtime product gates |
 | [docs/ENGINEERING_STANDARDS.md](docs/ENGINEERING_STANDARDS.md) | The **code-craft layer** (`STD-*`): naming, layout, boundaries, versioning, flags, test craft, observability — guidance, not a gate |
-| [.github/ci-control-registry.yml](.github/ci-control-registry.yml) | The CI control plane (single owner of control rows) |
 
 ## Development
 
 ```bash
-ruff check .                                    # lint
-./scripts/check.sh                              # scoped check before commit
+./scripts/check.sh                                       # before every commit: scoped lint + test mapping
+.venv/bin/python -m pytest -q -n 0 tests/test_<x>.py     # before every push: the test files you touched
+gh pr merge <n> --auto --squash --match-head-commit "$(git rev-parse HEAD)"   # land: GitHub merges on green
 ```
 
-**Do not run the test suite locally.** `pytest` executes only in GitHub CI on a pull request — parallel local
-suites crash the operator's machine. The `unit` job is the required check; the real-tooling `e2e` job runs on
-manual dispatch and nightly only. See [docs/ENFORCEMENT.md](docs/ENFORCEMENT.md) and [tests/CLAUDE.md](tests/CLAUDE.md).
+Never run the full suite locally; CI runs it on the pull request. The `unit` job is the required check, and the
+real-tooling `e2e` job runs nightly. See [AGENTS.md](AGENTS.md), [docs/ENFORCEMENT.md](docs/ENFORCEMENT.md) and
+[tests/CLAUDE.md](tests/CLAUDE.md).
 
 ## License
 
