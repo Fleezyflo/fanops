@@ -3,6 +3,8 @@
 # ImportedMedia record ("viewed there, not authored here"). Idempotent (re-run UPSERTS by media_id,
 # never duplicates). Scoped to the CREDENTIALED handle (META_IG_USER_ID is single-handle).
 # Pure-fixture (injected `get=`), no real network.
+import pytest
+
 from fanops import cli
 from fanops.config import Config
 from fanops.ledger import Ledger
@@ -94,26 +96,21 @@ def test_unmatched_live_media_becomes_imported(tmp_path, monkeypatch):
     assert im.timestamp == "2026-06-30T10:00:00+0000"
 
 
-def test_live_media_matching_a_post_is_NOT_imported(tmp_path, monkeypatch):
-    # A live media whose permalink matches an EXISTING ledger post is "authored here" — it must NOT become
-    # an ImportedMedia (that post is the authoritative record; import would duplicate meaning).
+@pytest.mark.parametrize(
+    "post_url",
+    [
+        # A live media whose permalink matches an EXISTING ledger post is "authored here" — it must NOT become
+        # an ImportedMedia (that post is the authoritative record; import would duplicate meaning).
+        # matched -> authored here -> not imported
+        pytest.param("https://www.instagram.com/reel/AAA/", id="live_media_matching_a_post_is_NOT_imported"),
+        # The authored-here skip uses the SAME normalization as resolve (host www-strip + trailing-slash), so a
+        # post stored without the slash still shadows a live media WITH it (no spurious import of our own post).
+        pytest.param("https://instagram.com/reel/AAA", id="match_normalizes_scheme_and_trailing_slash"),
+    ],
+)
+def test_live_media_matching_a_post_is_not_imported(tmp_path, monkeypatch, post_url):
     cfg = _cfg(tmp_path, monkeypatch)
-    led = _led(cfg, [_post("p1", "https://www.instagram.com/reel/AAA/")])
-    cli._project_imported_media(
-        led,
-        cfg,
-        get=_media_get(
-            [_page([{"id": "M1", "permalink": "https://www.instagram.com/reel/AAA/", "media_product_type": "REELS"}])]
-        ),
-    )
-    assert led.imported_media == {}  # matched -> authored here -> not imported
-
-
-def test_match_normalizes_scheme_and_trailing_slash(tmp_path, monkeypatch):
-    # The authored-here skip uses the SAME normalization as resolve (host www-strip + trailing-slash), so a
-    # post stored without the slash still shadows a live media WITH it (no spurious import of our own post).
-    cfg = _cfg(tmp_path, monkeypatch)
-    led = _led(cfg, [_post("p1", "https://instagram.com/reel/AAA")])
+    led = _led(cfg, [_post("p1", post_url)])
     cli._project_imported_media(
         led,
         cfg,

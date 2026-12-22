@@ -427,10 +427,22 @@ def test_variant_amplify_env_overrides(monkeypatch, tmp_path):
     assert c.variant_amplify_min_streak == 5
 
 
-def test_variant_amplify_bad_env_raises_at_settings_validate(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("var", "value"),
+    [
+        pytest.param(
+            "FANOPS_VARIANT_AMPLIFY_MIN_POSTS", "nope", id="variant_amplify_bad_env_raises_at_settings_validate"
+        ),
+        pytest.param("FANOPS_VARIANT_UCB_C", "abc", id="variant_ucb_c_bad_raises_at_settings_validate"),
+        pytest.param(
+            "FANOPS_CONCURRENT_WORKERS", "notanint", id="concurrent_workers_bad_int_raises_at_settings_validate"
+        ),
+    ],
+)
+def test_a_variant_or_worker_setting_that_is_not_a_number_is_refused(tmp_path, monkeypatch, var, value):
     from pydantic import ValidationError
 
-    monkeypatch.setenv("FANOPS_VARIANT_AMPLIFY_MIN_POSTS", "nope")
+    monkeypatch.setenv(var, value)
     with pytest.raises(ValidationError):
         _validate_settings()
 
@@ -456,14 +468,6 @@ def test_variant_ucb_env_overrides(monkeypatch, tmp_path):
     assert c.variant_ucb is True and c.variant_ucb_c == 0.5
 
 
-def test_variant_ucb_c_bad_raises_at_settings_validate(tmp_path, monkeypatch):
-    from pydantic import ValidationError
-
-    monkeypatch.setenv("FANOPS_VARIANT_UCB_C", "abc")
-    with pytest.raises(ValidationError):
-        _validate_settings()
-
-
 def test_publish_lead_minutes_default_zero(monkeypatch):
     from fanops.config import Config
 
@@ -471,28 +475,37 @@ def test_publish_lead_minutes_default_zero(monkeypatch):
     assert Config().publish_lead_minutes == 0
 
 
-def test_publish_lead_minutes_reads_env(monkeypatch):
+@pytest.mark.parametrize(
+    ("value", "minutes"),
+    [
+        pytest.param("120", 120, id="reads_env"),
+        # A negative lead would shift the anchor BEFORE base and could invert the editable window;
+        # unlike the other int knobs, this one MUST guard negatives (mirrors variant_ucb_c).
+        pytest.param("-30", 0, id="negative_clamps_to_zero"),
+    ],
+)
+def test_publish_lead_minutes_from_env(monkeypatch, value, minutes):
     from fanops.config import Config
 
-    monkeypatch.setenv("FANOPS_PUBLISH_LEAD_MINUTES", "120")
-    assert Config().publish_lead_minutes == 120
+    monkeypatch.setenv("FANOPS_PUBLISH_LEAD_MINUTES", value)
+    assert Config().publish_lead_minutes == minutes
 
 
-def test_publish_lead_minutes_non_int_raises_at_settings_validate(monkeypatch, tmp_path):
+@pytest.mark.parametrize(
+    ("var", "value"),
+    [
+        pytest.param(
+            "FANOPS_PUBLISH_LEAD_MINUTES", "not-a-number", id="publish_lead_minutes_non_int_raises_at_settings_validate"
+        ),
+        pytest.param("FANOPS_GC_KEEP_DAYS", "garbage", id="gc_keep_days_bad_int_raises_at_settings_validate"),
+    ],
+)
+def test_a_day_or_minute_setting_that_is_not_a_number_is_refused(monkeypatch, tmp_path, var, value):
     from pydantic import ValidationError
 
-    monkeypatch.setenv("FANOPS_PUBLISH_LEAD_MINUTES", "not-a-number")
+    monkeypatch.setenv(var, value)
     with pytest.raises(ValidationError):
         _validate_settings()
-
-
-def test_publish_lead_minutes_negative_clamps_to_zero(monkeypatch):
-    # A negative lead would shift the anchor BEFORE base and could invert the editable window;
-    # unlike the other int knobs, this one MUST guard negatives (mirrors variant_ucb_c).
-    from fanops.config import Config
-
-    monkeypatch.setenv("FANOPS_PUBLISH_LEAD_MINUTES", "-30")
-    assert Config().publish_lead_minutes == 0
 
 
 def test_aware_reframe_flag_default_off_and_env_on(tmp_path, monkeypatch):
@@ -525,14 +538,6 @@ def test_gc_keep_days_config(monkeypatch, tmp_path):
     assert Config(root=tmp_path).gc_keep_days == 90
 
 
-def test_gc_keep_days_bad_int_raises_at_settings_validate(monkeypatch, tmp_path):
-    from pydantic import ValidationError
-
-    monkeypatch.setenv("FANOPS_GC_KEEP_DAYS", "garbage")
-    with pytest.raises(ValidationError):
-        _validate_settings()
-
-
 def test_concurrent_sources_default_off_and_opt_in(tmp_path, monkeypatch):
     # Parallel per-source pipeline is OPT-IN (mirrors burn_subs): default OFF -> the byte-identical
     # sequential path; only the explicit on-words enable it. Anything else stays OFF.
@@ -560,14 +565,6 @@ def test_concurrent_workers_default_and_clamp(tmp_path, monkeypatch):
     assert Config(root=tmp_path).concurrent_workers == 1  # clamped up from 0 (no hang)
     monkeypatch.setenv("FANOPS_CONCURRENT_WORKERS", "-3")
     assert Config(root=tmp_path).concurrent_workers == 1  # clamped up from negative
-
-
-def test_concurrent_workers_bad_int_raises_at_settings_validate(tmp_path, monkeypatch):
-    from pydantic import ValidationError
-
-    monkeypatch.setenv("FANOPS_CONCURRENT_WORKERS", "notanint")
-    with pytest.raises(ValidationError):
-        _validate_settings()
 
 
 def test_config_live_reread_after_env_mutation(tmp_path, monkeypatch):

@@ -272,10 +272,36 @@ def test_ghost_is_textonly_no_border_no_fill():
     )
 
 
-def test_ghost_hover_resolves_to_ink():
+@pytest.mark.parametrize(
+    ("selector", "prop", "token", "message"),
+    [
+        pytest.param(
+            "button.ghost:hover, .button.ghost:hover",
+            "color",
+            "var(--ink)",
+            ".ghost:hover must transition text to --ink, got ",
+            id="ghost_hover_resolves_to_ink",
+        ),
+        pytest.param(
+            "tbody tr:hover td, table tr:hover td",
+            "background",
+            "var(--surface-2)",
+            "table row hover must shift to --surface-2, got ",
+            id="table_row_hover_shifts_to_surface2",
+        ),
+        pytest.param(
+            ".schedule-row:hover",
+            "background",
+            "var(--surface-2)",
+            ".schedule-row hover must shift to --surface-2, got ",
+            id="schedule_row_hover_shifts_to_surface2",
+        ),
+    ],
+)
+def test_a_hover_state_uses_its_token(selector, prop, token, message):
     css = _CSS.read_text()
-    d = _decls(_rule_body(css, "button.ghost:hover, .button.ghost:hover"))
-    assert d.get("color") == "var(--ink)", f".ghost:hover must transition text to --ink, got {d.get('color')!r}"
+    d = _decls(_rule_body(css, selector))
+    assert d.get(prop) == token, f"{message}{d.get(prop)!r}"
 
 
 def test_secondary_base_keeps_fill_and_border_no_accent():
@@ -316,17 +342,64 @@ def test_show_more_disclosure_links_are_ghost():
         )
 
 
-def test_live_link_is_the_promoted_leading_affordance():
-    # MOL-51 item 2: the Posted payoff link must out-weigh the tertiary .ghost utilities beside it — a
-    # SOLID accent fill (--accent) at rest, not the old accent-DIM pill that read quieter than the buttons.
+@pytest.mark.parametrize(
+    ("selector", "prop", "value", "message", "other_prop", "other_value", "other_message"),
+    [
+        # MOL-51 item 2: the Posted payoff link must out-weigh the tertiary .ghost utilities beside it — a
+        # SOLID accent fill (--accent) at rest, not the old accent-DIM pill that read quieter than the buttons.
+        pytest.param(
+            ".live-link",
+            "background",
+            "var(--accent)",
+            ".live-link must promote to a solid --accent fill (stronger than the ghosts), got ",
+            "color",
+            "var(--accent-ink)",
+            ".live-link text must be --accent-ink on the solid fill for contrast, got ",
+            id="live_link_is_the_promoted_leading_affordance",
+        ),
+        # zero_cast ("0 cast — posts nothing") is a real Tier-2 alert: SOLID --danger fill + --danger-ink text,
+        # scoped to .lane-method so it does NOT recolor the generic S2 provenance .chip.danger rule.
+        pytest.param(
+            ".chip.lane-method.danger",
+            "background",
+            "var(--danger)",
+            "zero_cast chip must be a SOLID --danger fill (Tier 2), got ",
+            "color",
+            "var(--danger-ink)",
+            "zero_cast chip must use on-fill --danger-ink, got ",
+            id="zero_cast_chip_is_solid_tier2_fill",
+        ),
+        # a destructive action must not be the QUIETEST element on the card: it needs --muted text (up from
+        # --faint) and a VISIBLE border (--line-bright, up from --line) — quiet, but a real affordance.
+        pytest.param(
+            ".surface-reject",
+            "color",
+            "var(--muted)",
+            ".surface-reject must read at --muted, not --faint, got ",
+            "border",
+            "1px solid var(--line-bright)",
+            ".surface-reject must carry a visible --line-bright border, got ",
+            id="surface_reject_is_present_not_faintest",
+        ),
+        # a disabled button must not lift/animate on hover (the base + primary hover states apply a transform
+        # and elevation shadow — those must be neutralised so a disabled control feels dead to the pointer).
+        pytest.param(
+            "button:disabled:hover, .button:disabled:hover",
+            "transform",
+            "none",
+            "disabled button hover must not lift (transform:none), got ",
+            "box-shadow",
+            "none",
+            "disabled button hover must drop the elevation shadow, got ",
+            id="disabled_button_kills_hover_lift",
+        ),
+    ],
+)
+def test_a_rule_sets_both_declarations(selector, prop, value, message, other_prop, other_value, other_message):
     css = _CSS.read_text()
-    d = _decls(_rule_body(css, ".live-link"))
-    assert d.get("background") == "var(--accent)", (
-        f".live-link must promote to a solid --accent fill (stronger than the ghosts), got {d.get('background')!r}"
-    )
-    assert d.get("color") == "var(--accent-ink)", (
-        f".live-link text must be --accent-ink on the solid fill for contrast, got {d.get('color')!r}"
-    )
+    d = _decls(_rule_body(css, selector))
+    assert d.get(prop) == value, f"{message}{d.get(prop)!r}"
+    assert d.get(other_prop) == other_value, f"{other_message}{d.get(other_prop)!r}"
 
 
 def test_review_view_toggle_links_are_ghost():
@@ -378,37 +451,19 @@ def test_warn_chip_keeps_a_warn_glyph_but_no_fill():
     )
 
 
-def test_zero_cast_chip_is_solid_tier2_fill():
-    # zero_cast ("0 cast — posts nothing") is a real Tier-2 alert: SOLID --danger fill + --danger-ink text,
-    # scoped to .lane-method so it does NOT recolor the generic S2 provenance .chip.danger rule.
-    css = _CSS.read_text()
-    d = _decls(_rule_body(css, ".chip.lane-method.danger"))
-    assert d.get("background") == "var(--danger)", (
-        f"zero_cast chip must be a SOLID --danger fill (Tier 2), got {d.get('background')!r}"
-    )
-    assert d.get("color") == "var(--danger-ink)", (
-        f"zero_cast chip must use on-fill --danger-ink, got {d.get('color')!r}"
-    )
-
-
-def test_zero_cast_chip_meets_wcag_aa():
-    # the solid zero_cast fill must be legible: --danger fill vs --danger-ink text ≥ 4.5:1.
+@pytest.mark.parametrize(
+    "pair",
+    [
+        # the solid zero_cast fill must be legible: --danger fill vs --danger-ink text ≥ 4.5:1.
+        pytest.param("zero_cast --danger on --danger-ink is ", id="zero_cast_chip_meets_wcag_aa"),
+        pytest.param(".checks li.err fill/ink pair is ", id="checks_err_fill_ink_pair_meets_wcag_aa"),
+        pytest.param(".confirm.danger fill/ink pair is ", id="confirm_danger_fill_ink_pair_meets_wcag_aa"),
+    ],
+)
+def test_danger_on_danger_ink_meets_wcag_aa(pair):
     css = _CSS.read_text()
     c = _contrast(css, "danger", "danger-ink")
-    assert c >= 4.5, f"zero_cast --danger on --danger-ink is {c:.2f}:1 (< 4.5:1 WCAG AA)"
-
-
-def test_surface_reject_is_present_not_faintest():
-    # a destructive action must not be the QUIETEST element on the card: it needs --muted text (up from
-    # --faint) and a VISIBLE border (--line-bright, up from --line) — quiet, but a real affordance.
-    css = _CSS.read_text()
-    d = _decls(_rule_body(css, ".surface-reject"))
-    assert d.get("color") == "var(--muted)", (
-        f".surface-reject must read at --muted, not --faint, got {d.get('color')!r}"
-    )
-    assert d.get("border") == "1px solid var(--line-bright)", (
-        f".surface-reject must carry a visible --line-bright border, got {d.get('border')!r}"
-    )
+    assert c >= 4.5, f"{pair}{c:.2f}:1 (< 4.5:1 WCAG AA)"
 
 
 def test_spine_danger_pill_uses_ink_token_for_wcag():
@@ -462,12 +517,6 @@ def test_checks_err_row_is_solid_danger_fill_bold():
     )
 
 
-def test_checks_err_fill_ink_pair_meets_wcag_aa():
-    css = _CSS.read_text()
-    c = _contrast(css, "danger", "danger-ink")
-    assert c >= 4.5, f".checks li.err fill/ink pair is {c:.2f}:1 (< 4.5:1 WCAG AA)"
-
-
 def test_checks_ok_row_stays_quiet_no_fill():
     # the passing row must NOT gain a solid fill — only the failure interrupts the scan.
     css = _CSS.read_text()
@@ -502,12 +551,6 @@ def test_confirm_danger_is_solid_danger_fill():
     assert d.get("border-color") == "var(--danger)" or "var(--danger)" in (d.get("border") or ""), (
         f".confirm.danger must carry a --danger border, got border={d.get('border')!r} border-color={d.get('border-color')!r}"
     )
-
-
-def test_confirm_danger_fill_ink_pair_meets_wcag_aa():
-    css = _CSS.read_text()
-    c = _contrast(css, "danger", "danger-ink")
-    assert c >= 4.5, f".confirm.danger fill/ink pair is {c:.2f}:1 (< 4.5:1 WCAG AA)"
 
 
 def test_base_confirm_stays_quiet_warn_no_danger_fill():
@@ -607,19 +650,6 @@ def test_disabled_button_recipe_is_inert():
     assert bg, "disabled button must set an explicit (flat) background to override .primary"
 
 
-def test_disabled_button_kills_hover_lift():
-    # a disabled button must not lift/animate on hover (the base + primary hover states apply a transform
-    # and elevation shadow — those must be neutralised so a disabled control feels dead to the pointer).
-    css = _CSS.read_text()
-    d = _decls(_rule_body(css, "button:disabled:hover, .button:disabled:hover"))
-    assert d.get("transform") == "none", (
-        f"disabled button hover must not lift (transform:none), got {d.get('transform')!r}"
-    )
-    assert d.get("box-shadow") == "none", (
-        f"disabled button hover must drop the elevation shadow, got {d.get('box-shadow')!r}"
-    )
-
-
 # ── MOL-55: Home account-row "needs action" cue — accent border + filled count badge ───────────────
 # "Open" (browse) is .ghost; "Review (N)"/"Schedule (N)" keep secondary weight but gain .acct-cta-pending
 # (accent border) and wrap the count in a .cta-badge (small filled accent badge), so action-rows read apart
@@ -707,20 +737,27 @@ def test_mobile_rail_link_does_not_wrap_to_two_lines():
 # (that's the rounded-corner clip for ordinary card tables — the look must be preserved).
 
 
-def test_review_matrix_overrides_overflow_visible_so_sticky_pins():
+@pytest.mark.parametrize(
+    ("selector", "declaration", "why"),
+    [
+        pytest.param(
+            ".review-matrix",
+            "overflow:visible",
+            ".review-matrix must set overflow:visible (MOL-62) so its sticky header/column pin to .matrix-scroll, not the table box",
+            id="review_matrix_overrides_overflow_visible_so_sticky_pins",
+        ),
+        pytest.param(
+            "table",
+            "overflow:hidden",
+            "global table{} rule must KEEP overflow:hidden — it's the rounded-corner clip for ordinary card tables",
+            id="global_table_rule_keeps_overflow_hidden_for_card_corners",
+        ),
+    ],
+)
+def test_table_overflow(selector, declaration, why):
     css = _CSS.read_text()
-    body = _rule_body(css, ".review-matrix")
-    assert "overflow:visible" in re.sub(r"\s+", "", body), (
-        ".review-matrix must set overflow:visible (MOL-62) so its sticky header/column pin to .matrix-scroll, not the table box"
-    )
-
-
-def test_global_table_rule_keeps_overflow_hidden_for_card_corners():
-    css = _CSS.read_text()
-    body = _rule_body(css, "table")
-    assert "overflow:hidden" in re.sub(r"\s+", "", body), (
-        "global table{} rule must KEEP overflow:hidden — it's the rounded-corner clip for ordinary card tables"
-    )
+    body = _rule_body(css, selector)
+    assert declaration in re.sub(r"\s+", "", body), why
 
 
 # ── MOL-63: schedule row action cluster must NOT wrap caption-dependently ──────────────────────────
@@ -862,12 +899,63 @@ def _mix_token(value):  # (token, pct) from a color-mix(...) value, or None
     return (m.group(1), int(m.group(2))) if m else None
 
 
-def test_badge_background_tracks_warn_token():
-    d = _decls(_rule_body(_CSS.read_text(), ".badge"))
-    assert _mix_token(d.get("background")) == ("warn", 10), (
-        f".badge background must be color-mix warn 10% (was raw oklch), got {d.get('background')!r}"
-    )
-    assert not _RAW_OKLCH.search(d.get("background", "")), ".badge background must carry no raw oklch literal"
+@pytest.mark.parametrize(
+    ("selector", "prop", "token", "percent", "message", "raw_message"),
+    [
+        pytest.param(
+            ".badge",
+            "background",
+            "warn",
+            10,
+            ".badge background must be color-mix warn 10% (was raw oklch), got ",
+            ".badge background must carry no raw oklch literal",
+            id="badge_background_tracks_warn_token",
+        ),
+        pytest.param(
+            ".batch-zero-summary",
+            "background",
+            "warn",
+            8,
+            ".batch-zero-summary background must be color-mix warn 8%, got ",
+            ".batch-zero-summary bg must carry no raw oklch literal",
+            id="batch_zero_summary_bg_tracks_warn_token",
+        ),
+        pytest.param(
+            ".alerts-lane",
+            "background",
+            "warn",
+            8,
+            ".alerts-lane background must be color-mix warn 8%, got ",
+            ".alerts-lane bg must carry no raw oklch literal",
+            id="alerts_lane_bg_tracks_warn_token",
+        ),
+        # the passing-row quiet border tint was a raw old-ok literal (35%-alpha) — the same straggler class as
+        # .result.ok; it must track --ok via color-mix, preserving its 35% weight. (.checks li.err is a SOLID
+        # --danger fill already token-referenced by MOL-48 — out of scope, untouched.)
+        pytest.param(
+            ".checks li.ok",
+            "border-color",
+            "ok",
+            35,
+            ".checks li.ok border-color must be color-mix ok 35%, got ",
+            ".checks li.ok border must carry no raw oklch literal",
+            id="checks_ok_border_tracks_ok_token",
+        ),
+        pytest.param(
+            ".chip.win",
+            "background",
+            "ok",
+            10,
+            ".chip.win background must be color-mix ok 10%, got ",
+            ".chip.win bg must carry no raw oklch literal",
+            id="chip_win_bg_tracks_ok_token",
+        ),
+    ],
+)
+def test_a_colour_mixes_its_token(selector, prop, token, percent, message, raw_message):
+    d = _decls(_rule_body(_CSS.read_text(), selector))
+    assert _mix_token(d.get(prop)) == (token, percent), f"{message}{d.get(prop)!r}"
+    assert not _RAW_OKLCH.search(d.get(prop, "")), raw_message
 
 
 def test_confirm_bg_and_border_track_warn_token():
@@ -883,65 +971,32 @@ def test_confirm_bg_and_border_track_warn_token():
     )
 
 
-def test_batch_zero_summary_bg_tracks_warn_token():
-    d = _decls(_rule_body(_CSS.read_text(), ".batch-zero-summary"))
-    assert _mix_token(d.get("background")) == ("warn", 8), (
-        f".batch-zero-summary background must be color-mix warn 8%, got {d.get('background')!r}"
-    )
-    assert not _RAW_OKLCH.search(d.get("background", "")), ".batch-zero-summary bg must carry no raw oklch literal"
-
-
-def test_alerts_lane_bg_tracks_warn_token():
-    d = _decls(_rule_body(_CSS.read_text(), ".alerts-lane"))
-    assert _mix_token(d.get("background")) == ("warn", 8), (
-        f".alerts-lane background must be color-mix warn 8%, got {d.get('background')!r}"
-    )
-    assert not _RAW_OKLCH.search(d.get("background", "")), ".alerts-lane bg must carry no raw oklch literal"
-
-
-def test_result_ok_tracks_ok_token():
-    d = _decls(_rule_body(_CSS.read_text(), ".result.ok"))
-    assert _mix_token(d.get("border-color")) == ("ok", 40), (
-        f".result.ok border-color must be color-mix ok 40%, got {d.get('border-color')!r}"
-    )
-    assert _mix_token(d.get("background")) == ("ok", 8), (
-        f".result.ok background must be color-mix ok 8%, got {d.get('background')!r}"
-    )
-    assert not _RAW_OKLCH.search(d.get("border-color", "") + " " + d.get("background", "")), (
-        ".result.ok must carry no raw oklch literal"
-    )
-
-
-def test_result_err_tracks_danger_token():
-    d = _decls(_rule_body(_CSS.read_text(), ".result.err"))
-    assert _mix_token(d.get("border-color")) == ("danger", 40), (
-        f".result.err border-color must be color-mix danger 40%, got {d.get('border-color')!r}"
-    )
-    assert _mix_token(d.get("background")) == ("danger", 8), (
-        f".result.err background must be color-mix danger 8%, got {d.get('background')!r}"
-    )
-    assert not _RAW_OKLCH.search(d.get("border-color", "") + " " + d.get("background", "")), (
-        ".result.err must carry no raw oklch literal"
-    )
-
-
-def test_checks_ok_border_tracks_ok_token():
-    # the passing-row quiet border tint was a raw old-ok literal (35%-alpha) — the same straggler class as
-    # .result.ok; it must track --ok via color-mix, preserving its 35% weight. (.checks li.err is a SOLID
-    # --danger fill already token-referenced by MOL-48 — out of scope, untouched.)
-    d = _decls(_rule_body(_CSS.read_text(), ".checks li.ok"))
-    assert _mix_token(d.get("border-color")) == ("ok", 35), (
-        f".checks li.ok border-color must be color-mix ok 35%, got {d.get('border-color')!r}"
-    )
-    assert not _RAW_OKLCH.search(d.get("border-color", "")), ".checks li.ok border must carry no raw oklch literal"
-
-
-def test_chip_win_bg_tracks_ok_token():
-    d = _decls(_rule_body(_CSS.read_text(), ".chip.win"))
-    assert _mix_token(d.get("background")) == ("ok", 10), (
-        f".chip.win background must be color-mix ok 10%, got {d.get('background')!r}"
-    )
-    assert not _RAW_OKLCH.search(d.get("background", "")), ".chip.win bg must carry no raw oklch literal"
+@pytest.mark.parametrize(
+    ("selector", "token", "border_message", "background_message", "raw_message"),
+    [
+        pytest.param(
+            ".result.ok",
+            "ok",
+            ".result.ok border-color must be color-mix ok 40%, got ",
+            ".result.ok background must be color-mix ok 8%, got ",
+            ".result.ok must carry no raw oklch literal",
+            id="ok_tracks_ok_token",
+        ),
+        pytest.param(
+            ".result.err",
+            "danger",
+            ".result.err border-color must be color-mix danger 40%, got ",
+            ".result.err background must be color-mix danger 8%, got ",
+            ".result.err must carry no raw oklch literal",
+            id="err_tracks_danger_token",
+        ),
+    ],
+)
+def test_a_result_strip_mixes_its_token(selector, token, border_message, background_message, raw_message):
+    d = _decls(_rule_body(_CSS.read_text(), selector))
+    assert _mix_token(d.get("border-color")) == (token, 40), f"{border_message}{d.get('border-color')!r}"
+    assert _mix_token(d.get("background")) == (token, 8), f"{background_message}{d.get('background')!r}"
+    assert not _RAW_OKLCH.search(d.get("border-color", "") + " " + d.get("background", "")), raw_message
 
 
 def test_live_dot_ring_tracks_ok_token():
@@ -959,12 +1014,29 @@ def test_live_dot_ring_tracks_ok_token():
 # is invisible on --surface-2 and must resolve to a real surface tone the swap makes legible.
 
 
-def test_rail_background_is_surface_token_not_raw_literal():
-    d = _decls(_rule_body(_CSS.read_text(), ".rail"))
-    assert d.get("background") == "var(--surface-2)", (
-        f".rail background must be var(--surface-2) (was raw dark oklch), got {d.get('background')!r}"
-    )
-    assert not _RAW_OKLCH.search(d.get("background", "")), ".rail background must carry no raw oklch literal"
+@pytest.mark.parametrize(
+    ("selector", "message", "raw_message"),
+    [
+        pytest.param(
+            ".rail",
+            ".rail background must be var(--surface-2) (was raw dark oklch), got ",
+            ".rail background must carry no raw oklch literal",
+            id="rail_background_is_surface_token_not_raw_literal",
+        ),
+        # Review-matrix-only, unexercisable with current data — literal fixed (defect class proven), visually
+        # unverified.
+        pytest.param(
+            ".matrix-cell.empty",
+            ".matrix-cell.empty background must be var(--surface-2), got ",
+            ".matrix-cell.empty background must carry no raw oklch literal",
+            id="matrix_empty_cell_uses_surface_token_not_raw_dark_literal",
+        ),
+    ],
+)
+def test_a_background_is_the_surface_token(selector, message, raw_message):
+    d = _decls(_rule_body(_CSS.read_text(), selector))
+    assert d.get("background") == "var(--surface-2)", f"{message}{d.get('background')!r}"
+    assert not _RAW_OKLCH.search(d.get("background", "")), raw_message
 
 
 def test_rail_muted_labels_meet_wcag_aa_on_surface_2():
@@ -1080,36 +1152,40 @@ def test_readonly_inputs_use_light_ground_tokens_not_raw_dark_literal():
     assert d.get("color") == "var(--muted)", f"readonly text must be var(--muted), got {d.get('color')!r}"
 
 
-def test_table_row_hover_shifts_to_surface2():
-    css = _CSS.read_text()
-    d = _decls(_rule_body(css, "tbody tr:hover td, table tr:hover td"))
-    assert d.get("background") == "var(--surface-2)", (
-        f"table row hover must shift to --surface-2, got {d.get('background')!r}"
-    )
-
-
-def test_schedule_row_hover_shifts_to_surface2():
-    css = _CSS.read_text()
-    d = _decls(_rule_body(css, ".schedule-row:hover"))
-    assert d.get("background") == "var(--surface-2)", (
-        f".schedule-row hover must shift to --surface-2, got {d.get('background')!r}"
-    )
-
-
 # ── T-16 (MOL-103): the generic <details> ground was a raw dark-theme literal oklch(16% .012 280 / .4). On
 # the paper ground that alpha-over-nothing composites to a solid gray SLAB (the "View & density" bar on
 # /review, and the shared-styled disclosures on /personas and Home). It becomes the recessed-panel token
 # --surface-2 — the same raw-dark-literal → token fix class as the readonly inputs (T-09). The details.batch
-# override keeps its own gradient + accent left-border, so batch cards are unaffected by this generic ground.
-def test_generic_details_disclosure_uses_light_ground_token_not_raw_dark_literal():
+@pytest.mark.parametrize(
+    ("selector", "prop", "token", "message", "raw_message"),
+    [
+        # override keeps its own gradient + accent left-border, so batch cards are unaffected by this generic
+        # ground.
+        pytest.param(
+            "details",
+            "background",
+            "var(--surface-2)",
+            "generic details ground must be var(--surface-2) (was raw dark oklch slab), got ",
+            "the generic details ground must not keep a raw oklch literal (it won't follow the token flip)",
+            id="generic_details_disclosure_uses_light_ground_token_not_raw_dark_literal",
+        ),
+        # 2a: button.primary.danger on-fill ink must track the --danger-ink token, not a baked near-duplicate
+        # literal.
+        pytest.param(
+            "button.primary.danger",
+            "color",
+            "var(--danger-ink)",
+            "button.primary.danger color must be var(--danger-ink), got ",
+            "button.primary.danger color must carry no raw oklch literal",
+            id="primary_danger_ink_is_tokenized_not_baked",
+        ),
+    ],
+)
+def test_a_colour_is_its_token_not_a_literal(selector, prop, token, message, raw_message):
     css = _CSS.read_text()
-    d = _decls(_rule_body(css, "details"))
-    assert d.get("background") == "var(--surface-2)", (
-        f"generic details ground must be var(--surface-2) (was raw dark oklch slab), got {d.get('background')!r}"
-    )
-    assert not _RAW_OKLCH.search(d.get("background", "")), (
-        "the generic details ground must not keep a raw oklch literal (it won't follow the token flip)"
-    )
+    d = _decls(_rule_body(css, selector))
+    assert d.get(prop) == token, f"{message}{d.get(prop)!r}"
+    assert not _RAW_OKLCH.search(d.get(prop, "")), raw_message
 
 
 # ── T-18 (MOL-105): remaining-surface sweep — the last raw dark-theme literals the ticket-set grep audit
@@ -1130,7 +1206,7 @@ _T18_SURFACE2_SELECTORS = [
 ]
 
 
-def test_t18_recessed_panels_use_surface2_not_raw_dark_literal():
+def test_recessed_panels_use_surface2_not_raw_dark_literal():
     css = _CSS.read_text()
     for sel in _T18_SURFACE2_SELECTORS:
         d = _decls(_rule_body(css, sel))
@@ -1142,23 +1218,12 @@ def test_t18_recessed_panels_use_surface2_not_raw_dark_literal():
         )
 
 
-def test_t18_matrix_empty_cell_uses_surface_token_not_raw_dark_literal():
-    # Review-matrix-only, unexercisable with current data — literal fixed (defect class proven), visually unverified.
-    d = _decls(_rule_body(_CSS.read_text(), ".matrix-cell.empty"))
-    assert d.get("background") == "var(--surface-2)", (
-        f".matrix-cell.empty background must be var(--surface-2), got {d.get('background')!r}"
-    )
-    assert not _RAW_OKLCH.search(d.get("background", "")), (
-        ".matrix-cell.empty background must carry no raw oklch literal"
-    )
-
-
 # MOL-111: the T-18 pin `test_t18_approve_bar_dock_is_light_ground_not_raw_dark_literal` was REMOVED — the
 # `.approve-bar` (bare) selector it guarded had no template consumer (live docks use `.approve-bar-sticky`) and
-# was deleted as dead code. Its coverage is subsumed by `test_mol111_approve_bar_dead_selector_removed` above.
+# was deleted as dead code. Its coverage is subsumed by `test_approve_bar_dead_selector_removed` above.
 
 
-def test_t18_batch_summary_hover_tracks_a_token_not_white_alpha_noop():
+def test_batch_summary_hover_tracks_a_token_not_white_alpha_noop():
     # `details.batch > summary:hover` was raw oklch(100% 0 0 / .03) white-alpha — a near-invisible no-op on the
     # light ground. It becomes a token-tracking hover tint (T-11 convention: shift to a surface tone).
     d = _decls(_rule_body(_CSS.read_text(), "details.batch > summary:hover"))
@@ -1170,17 +1235,9 @@ def test_t18_batch_summary_hover_tracks_a_token_not_white_alpha_noop():
 
 
 # ── MOL-111: literal-hygiene batch + dead-selector removal ───────────────────────────────────────────
-def test_mol111_primary_danger_ink_is_tokenized_not_baked():
-    # 2a: button.primary.danger on-fill ink must track the --danger-ink token, not a baked near-duplicate literal.
-    css = _CSS.read_text()
-    d = _decls(_rule_body(css, "button.primary.danger"))
-    assert d.get("color") == "var(--danger-ink)", (
-        f"button.primary.danger color must be var(--danger-ink), got {d.get('color')!r}"
-    )
-    assert not _RAW_OKLCH.search(d.get("color", "")), "button.primary.danger color must carry no raw oklch literal"
 
 
-def test_mol111_white_alpha_noop_backgrounds_are_gone():
+def test_white_alpha_noop_backgrounds_are_gone():
     # 2b: the three imperceptible white-alpha tint backgrounds (lifted dark surfaces) are deleted on light.
     css = _CSS.read_text()
     for sel in (".pivot-row", ".badge.shipped"):
@@ -1192,7 +1249,7 @@ def test_mol111_white_alpha_noop_backgrounds_are_gone():
     assert "oklch(100% 0 0 / .04)" not in body, "the white-alpha .04 tint no-op must be fully removed"
 
 
-def test_mol111_spine_step_hover_tracks_a_surface_token_not_white_alpha():
+def test_spine_step_hover_tracks_a_surface_token_not_white_alpha():
     # 2c: .spine-step > a:hover white-alpha tint -> a real surface token (T-11 hover convention).
     css = _CSS.read_text()
     d = _decls(_rule_body(css, ".spine-step > a:hover"))
@@ -1201,7 +1258,7 @@ def test_mol111_spine_step_hover_tracks_a_surface_token_not_white_alpha():
     assert "var(--surface" in bg, f".spine-step > a:hover must resolve to a real surface tone, got {bg!r}"
 
 
-def test_mol111_approve_bar_dead_selector_removed():
+def test_approve_bar_dead_selector_removed():
     # 3: `.approve-bar` (bare) has no template consumer (live docks use `.approve-bar-sticky`) — removed as
     # dead code. The compound `.approve-bar-sticky` must survive. (Supersedes the T-18 re-theme pin.)
     css = _CSS.read_text()
@@ -1210,7 +1267,7 @@ def test_mol111_approve_bar_dead_selector_removed():
     assert _decls(_rule_body(css, ".approve-bar-sticky")), ".approve-bar-sticky (the live dock) must survive"
 
 
-def test_t18_no_raw_dark_theme_surface_literal_family_survives():
+def test_no_raw_dark_theme_surface_literal_family_survives():
     # Sweep-level guard: the whole `oklch(16%/17%/24% .012-.016 280 ...)` dark-theme surface-literal family
     # (the details-slab class) must be GONE from studio.css. One named survivor is allowed: the .drawer-backdrop
     # scrim `oklch(0% 0 0 / .55)` and the .review-action-dock lift-shadow `oklch(0% 0 0 / .35)` are pure-black
@@ -1231,7 +1288,7 @@ def test_t18_no_raw_dark_theme_surface_literal_family_survives():
 _T18_STATE_TEXT_HUES = ["state-live", "state-inflight", "state-dryrun", "state-failed", "state-queued"]
 
 
-def test_t18_state_tokens_clear_wcag_aa_as_text_on_light_surfaces():
+def test_state_tokens_clear_wcag_aa_as_text_on_light_surfaces():
     css = _CSS.read_text()
     for hue in _T18_STATE_TEXT_HUES:
         for ground in ("surface-1", "surface-2"):

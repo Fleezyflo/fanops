@@ -7,6 +7,8 @@ clear-winner -> [hook], other-surface isolated, empty, deterministic."""
 import ast
 import pathlib
 
+import pytest
+
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, Moment, Platform, Post, PostState, Source, SourceState
@@ -93,10 +95,26 @@ def test_clear_winner_over_threshold_returned(tmp_path):
     assert best_hooks(led, cfg, "a", Platform.instagram) == ["WIN"]
 
 
-def test_other_surface_isolated(tmp_path):
+@pytest.mark.parametrize(
+    ("hook", "account"),
+    [
+        # no data for @b
+        pytest.param("WIN", "b", id="other_surface_isolated"),
+        # The claim the gate makes is "the leader beats the RUNNER-UP by >= min_gap". A single variant with
+        # no runner-up is not a comparative A/B winner — it's an absolute-performance reading against an
+        # implicit zero. Acting on it biases creative with NOTHING to compare against (and silently kills
+        # the per-account exploration that variation exists to create). So: no runner-up -> [] (still
+        # exploring). This makes the code match the stated comparative guarantee and is strictly MORE
+        # conservative — the right direction for a noise guard. (Adversarial skeptic finding, 2026-06-04.)
+        # enough posts, high lift, but NO competitor
+        # not comparative -> no bias
+        pytest.param("SOLO", "a", id="single_variant_no_runner_up_returns_empty"),
+    ],
+)
+def test_best_hooks_is_empty_without_a_rival_here(tmp_path, hook, account):
     cfg = Config(root=tmp_path)
-    led = _led(cfg, [_post("1", "a", "WIN", 90.0), _post("2", "a", "WIN", 90.0), _post("3", "a", "WIN", 90.0)])
-    assert best_hooks(led, cfg, "b", Platform.instagram) == []  # no data for @b
+    led = _led(cfg, [_post("1", "a", hook, 90.0), _post("2", "a", hook, 90.0), _post("3", "a", hook, 90.0)])
+    assert best_hooks(led, cfg, account, Platform.instagram) == []
 
 
 def test_empty_and_no_variant_posts(tmp_path):
@@ -105,18 +123,6 @@ def test_empty_and_no_variant_posts(tmp_path):
 
 
 # --- HARDENING (post-adversarial-review): a "winner" must be COMPARATIVE -----------------------
-# The claim the gate makes is "the leader beats the RUNNER-UP by >= min_gap". A single variant with
-# no runner-up is not a comparative A/B winner — it's an absolute-performance reading against an
-# implicit zero. Acting on it biases creative with NOTHING to compare against (and silently kills
-# the per-account exploration that variation exists to create). So: no runner-up -> [] (still
-# exploring). This makes the code match the stated comparative guarantee and is strictly MORE
-# conservative — the right direction for a noise guard. (Adversarial skeptic finding, 2026-06-04.)
-def test_single_variant_no_runner_up_returns_empty(tmp_path):
-    cfg = Config(root=tmp_path)
-    led = _led(
-        cfg, [_post("1", "a", "SOLO", 90.0), _post("2", "a", "SOLO", 90.0), _post("3", "a", "SOLO", 90.0)]
-    )  # enough posts, high lift, but NO competitor
-    assert best_hooks(led, cfg, "a", Platform.instagram) == []  # not comparative -> no bias
 
 
 def test_two_variants_clear_winner_still_returned(tmp_path):
@@ -270,37 +276,38 @@ def test_ucb_exploits_clear_settled_winner(tmp_path):
     assert ucb_rank(led, cfg, "a", Platform.instagram) == ["WIN"]
 
 
-def test_ucb_explores_undersampled_challenger_over_thin_lead(tmp_path):
-    # LEAD mean 60 over 8 posts; NEW mean 55 over 1. N=9. With c=sqrt2: s_LEAD≈60.741, s_NEW≈57.097
-    # -> LEAD wins (a BIG mean gap is NOT overridden — guards over-exploration).
+@pytest.mark.parametrize(
+    ("challenger", "first"),
+    [
+        # LEAD mean 60 over 8 posts; NEW mean 55 over 1. N=9. With c=sqrt2: s_LEAD≈60.741, s_NEW≈57.097
+        # -> LEAD wins (a BIG mean gap is NOT overridden — guards over-exploration).
+        pytest.param(55.0, "LEAD", id="explores_undersampled_challenger_over_thin_lead"),
+        # LEAD mean 60 over 8; NEW mean 59 over 1. s_LEAD≈60.741, s_NEW≈61.097 -> NEW wins (lock-in fix).
+        pytest.param(59.0, "NEW", id="challenger_wins_when_mean_gap_is_small"),
+    ],
+)
+def test_ucb_rank_weighs_the_mean_gap(tmp_path, challenger, first):
     cfg = Config(root=tmp_path)
-    posts = [_post(str(i), "a", "LEAD", 60.0) for i in range(1, 9)] + [_post("9", "a", "NEW", 55.0)]
+    posts = [_post(str(i), "a", "LEAD", 60.0) for i in range(1, 9)] + [_post("9", "a", "NEW", challenger)]
     led = _led(cfg, posts)
-    assert ucb_rank(led, cfg, "a", Platform.instagram) == ["LEAD"]
+    assert ucb_rank(led, cfg, "a", Platform.instagram) == [first]
 
 
-def test_ucb_challenger_wins_when_mean_gap_is_small(tmp_path):
-    # LEAD mean 60 over 8; NEW mean 59 over 1. s_LEAD≈60.741, s_NEW≈61.097 -> NEW wins (lock-in fix).
+@pytest.mark.parametrize(
+    ("c", "challenger", "first"),
+    [
+        # no bonus -> mean decides
+        pytest.param("0", 59.0, "LEAD", id="c_zero_is_pure_greedy"),
+        # huge bonus on n=1 arm
+        pytest.param("50", 55.0, "NEW", id="large_c_forces_exploration"),
+    ],
+)
+def test_ucb_c_sets_how_far_it_explores(tmp_path, monkeypatch, c, challenger, first):
+    monkeypatch.setenv("FANOPS_VARIANT_UCB_C", c)
     cfg = Config(root=tmp_path)
-    posts = [_post(str(i), "a", "LEAD", 60.0) for i in range(1, 9)] + [_post("9", "a", "NEW", 59.0)]
+    posts = [_post(str(i), "a", "LEAD", 60.0) for i in range(1, 9)] + [_post("9", "a", "NEW", challenger)]
     led = _led(cfg, posts)
-    assert ucb_rank(led, cfg, "a", Platform.instagram) == ["NEW"]
-
-
-def test_ucb_c_zero_is_pure_greedy(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_VARIANT_UCB_C", "0")
-    cfg = Config(root=tmp_path)
-    posts = [_post(str(i), "a", "LEAD", 60.0) for i in range(1, 9)] + [_post("9", "a", "NEW", 59.0)]
-    led = _led(cfg, posts)
-    assert ucb_rank(led, cfg, "a", Platform.instagram) == ["LEAD"]  # no bonus -> mean decides
-
-
-def test_ucb_large_c_forces_exploration(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_VARIANT_UCB_C", "50")
-    cfg = Config(root=tmp_path)
-    posts = [_post(str(i), "a", "LEAD", 60.0) for i in range(1, 9)] + [_post("9", "a", "NEW", 55.0)]
-    led = _led(cfg, posts)
-    assert ucb_rank(led, cfg, "a", Platform.instagram) == ["NEW"]  # huge bonus on n=1 arm
+    assert ucb_rank(led, cfg, "a", Platform.instagram) == [first]
 
 
 def test_ucb_single_post_surface_returns_that_hook(tmp_path):

@@ -127,21 +127,31 @@ def test_not_ready_when_render_not_finished(tmp_path):
     assert ready is False and reason == "render not finished"
 
 
-def test_not_ready_on_hook_drift(tmp_path):
+@pytest.mark.parametrize(
+    ("burned", "filename", "shown", "said"),
+    [
+        pytest.param("BURNED", "b.mp4", "SHOWN", "drift", id="on_hook_drift"),
+        # audit LOW: the chip must not say "ready" when the artifact file is gone — the publish would fail
+        # downstream
+        # no such file
+        pytest.param("H", "GONE.mp4", "H", "disk", id="when_render_file_absent"),
+    ],
+)
+def test_not_ready_names_its_reason(tmp_path, burned, filename, shown, said):
     cfg = Config(root=tmp_path)
     r = Render(
         id="r1",
         clip_id="c",
         account="a",
         surface_key="a/instagram",
-        hook_text="BURNED",
-        path=str(cfg.clips / "b.mp4"),
+        hook_text=burned,
+        path=str(cfg.clips / filename),
         state=RenderState.rendered,
         is_account_cut=True,
     )
-    led = _led_with(cfg, render=r, post_over={"render_id": "r1"}, moment_hook="SHOWN")
+    led = _led_with(cfg, render=r, post_over={"render_id": "r1"}, moment_hook=shown)
     ready, reason = views_schedule.publish_readiness(led, led.posts["p"])
-    assert ready is False and "drift" in reason.lower()
+    assert ready is False and said in reason.lower()
 
 
 def test_not_ready_when_clip_not_shippable(tmp_path):
@@ -167,24 +177,6 @@ def test_ready_when_render_is_queued_state(tmp_path):
     led = _led_with(cfg, render=r, post_over={"render_id": "r1"}, moment_hook="H")
     ready, _ = views_schedule.publish_readiness(led, led.posts["p"])
     assert ready is True
-
-
-def test_not_ready_when_render_file_absent(tmp_path):
-    # audit LOW: the chip must not say "ready" when the artifact file is gone — the publish would fail downstream
-    cfg = Config(root=tmp_path)
-    r = Render(
-        id="r1",
-        clip_id="c",
-        account="a",
-        surface_key="a/instagram",
-        hook_text="H",
-        path=str(cfg.clips / "GONE.mp4"),
-        state=RenderState.rendered,
-        is_account_cut=True,
-    )  # no such file
-    led = _led_with(cfg, render=r, post_over={"render_id": "r1"}, moment_hook="H")
-    ready, reason = views_schedule.publish_readiness(led, led.posts["p"])
-    assert ready is False and "disk" in reason.lower()
 
 
 def test_not_ready_when_shared_clip_file_absent(tmp_path):

@@ -35,7 +35,7 @@ unset, empty, or anything else → **ON**.
 ### `account_casting`
 - **Code:** [config.py](../src/fanops/config.py) (`def account_casting`). Gate predicate: `affinity_admits` in [casting.py](../src/fanops/casting.py) — `if not cfg.account_casting: return True` (admit-all firewall).
 - **OFF contract:** the affinity gate never discriminates — every (account, moment) is admitted (fan-to-all), and persisted `Moment.affinities` are IGNORED rather than honoured.
-- **Firewall tests:** `test_gate_off_firewall_admits_all`, `test_gate_denies_unattributed_account_on_attributed_source`, `test_gate_denies_missing_moment` ([test_p11_casting_teardown.py](../tests/test_p11_casting_teardown.py)); `test_off_firewall_lanes_still_render_readonly` ([test_review_lanes.py](../tests/test_review_lanes.py) — the lanes read-model is config-independent: it still renders, the gate is what flips).
+- **Firewall tests:** `test_gate_off_firewall_admits_all`, `test_the_casting_gate_admits_only_the_owner`, `test_gate_denies_missing_moment` ([test_casting_affinity_gate.py](../tests/test_casting_affinity_gate.py)); `test_off_firewall_lanes_still_render_readonly` ([test_review_lanes.py](../tests/test_review_lanes.py) — the lanes read-model is config-independent: it still renders, the gate is what flips).
 - **Note:** the LLM casting stage is **gone** (P11 teardown, MOL-152) — `Moment.affinities`, stamped single-owner at pick and operator-overridable in the Studio, is the sole gate input. There is no casting request/ingest to cap.
 
 ## Notable default-OFF flags (opt-in; byte-identical when off)

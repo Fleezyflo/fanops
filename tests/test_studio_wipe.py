@@ -68,21 +68,19 @@ def test_preview_reports_would_remove_without_touching_ledger(tmp_path):
 
 
 # ---- action: typed confirm gate ----
-def test_confirm_wipe_refuses_wrong_typed_word(tmp_path):
+@pytest.mark.parametrize(
+    "typed",
+    [
+        # nothing removed on a wrong confirm word
+        pytest.param("delete please", id="wrong_typed_word"),
+        pytest.param("", id="empty_typed"),
+    ],
+)
+def test_confirm_wipe_refuses_any_other_word(tmp_path, typed):
     cfg = Config(root=tmp_path)
     _seed(cfg)
     token = actions_wipe.preview_wipe(cfg).detail["token"]
-    res = actions_wipe.confirm_wipe(cfg, typed="delete please", token=token)
-    assert not res.ok
-    assert actions_wipe.CONFIRM_WORD in (res.error or "")
-    assert "pd" in Ledger.load(cfg).posts  # nothing removed on a wrong confirm word
-
-
-def test_confirm_wipe_refuses_empty_typed(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed(cfg)
-    token = actions_wipe.preview_wipe(cfg).detail["token"]
-    res = actions_wipe.confirm_wipe(cfg, typed="", token=token)
+    res = actions_wipe.confirm_wipe(cfg, typed=typed, token=token)
     assert not res.ok
     assert actions_wipe.CONFIRM_WORD in (res.error or "")
     assert "pd" in Ledger.load(cfg).posts

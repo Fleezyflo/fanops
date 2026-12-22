@@ -2,6 +2,8 @@
 # no ffmpeg, no LLM, no third-party asset — it ranks a source's existing signal_peaks and computes
 # a cut-before-peak window [m.start, peak_t - IMPACT_LEAD_EPS] (the "wait for it" tease ends just
 # before impact). Task 1 covers the pure planner + the StitchPlan builder; render/pipeline come later.
+import pytest
+
 from fanops.impact_cut import (
     DURATION_TOLERANCE,
     IMPACT_LEAD_EPS,
@@ -42,26 +44,31 @@ def test_picks_max_score_peak():
     assert plan == {"cut_start": 0.0, "cut_end": round(10.0 - IMPACT_LEAD_EPS, 3)}
 
 
-def test_tie_break_earliest_t():
-    # equal scores -> earliest t wins (deterministic across processes)
-    plan = plan_impact_cut(_m(0.0, 18.0), _s([{"t": 12.0, "score": 0.7}, {"t": 8.0, "score": 0.7}]))
-    assert plan["cut_end"] == round(8.0 - IMPACT_LEAD_EPS, 3)
+@pytest.mark.parametrize(
+    ("other_t", "other_score", "t", "score"),
+    [
+        # equal scores -> earliest t wins (deterministic across processes)
+        pytest.param(12.0, 0.7, 8.0, 0.7, id="tie_break_earliest_t"),
+        # signal_peaks is an UNVALIDATED on-disk sidecar; a bad t is skipped, never raises (mirror router)
+        pytest.param("oops", 9.0, 10.0, 0.9, id="skips_non_numeric_t"),
+    ],
+)
+def test_impact_cut_takes_the_earliest_usable_peak(other_t, other_score, t, score):
+    plan = plan_impact_cut(_m(0.0, 18.0), _s([{"t": other_t, "score": other_score}, {"t": t, "score": score}]))
+    assert plan["cut_end"] == round(t - IMPACT_LEAD_EPS, 3)
 
 
-def test_none_when_peak_too_close_to_start():
-    # peak at t=2 -> cut_end=1.6 -> span 1.6 < IMPACT_MIN_DURATION -> out of range -> no plan (benign skip)
-    assert plan_impact_cut(_m(0.0, 18.0), _s([{"t": 2.0, "score": 0.9}])) is None
-
-
-def test_none_when_no_peak_in_window():
-    # the only peak is outside [0,18] -> nothing to cut before
-    assert plan_impact_cut(_m(0.0, 18.0), _s([{"t": 99.0, "score": 0.9}])) is None
-
-
-def test_skips_non_numeric_t():
-    # signal_peaks is an UNVALIDATED on-disk sidecar; a bad t is skipped, never raises (mirror router)
-    plan = plan_impact_cut(_m(0.0, 18.0), _s([{"t": "oops", "score": 9.0}, {"t": 10.0, "score": 0.9}]))
-    assert plan["cut_end"] == round(10.0 - IMPACT_LEAD_EPS, 3)
+@pytest.mark.parametrize(
+    "t",
+    [
+        # peak at t=2 -> cut_end=1.6 -> span 1.6 < IMPACT_MIN_DURATION -> out of range -> no plan (benign skip)
+        pytest.param(2.0, id="peak_too_close_to_start"),
+        # the only peak is outside [0,18] -> nothing to cut before
+        pytest.param(99.0, id="no_peak_in_window"),
+    ],
+)
+def test_no_impact_cut_without_a_usable_peak(t):
+    assert plan_impact_cut(_m(0.0, 18.0), _s([{"t": t, "score": 0.9}])) is None
 
 
 def test_empty_peaks_is_none():

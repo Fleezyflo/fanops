@@ -84,24 +84,22 @@ def test_post_published_without_url_raises():
     )
 
 
-def test_post_published_with_empty_url_raises():
-    """RED: Post(state=published, public_url='') is the SAME bug as None — an empty string is not
-    a permalink. Reject both ways."""
+@pytest.mark.parametrize(
+    "url",
+    [
+        # RED: Post(state=published, public_url='') is the SAME bug as None — an empty string is not a permalink.
+        # Reject both ways.
+        pytest.param("", id="empty_url_raises"),
+        # RED: an all-whitespace public_url is not a permalink either — the invariant is 'non-empty after strip',
+        # not 'is set'.
+        pytest.param("   ", id="whitespace_url_raises"),
+        # dryrun:// is not a permalink — Post(state=published, public_url='dryrun://…') is unconstructible.
+        pytest.param("dryrun://p_t", id="dryrun_url_constructs_ok"),
+    ],
+)
+def test_a_published_post_refuses_a_url_that_is_not_https(url):
     with pytest.raises(ValidationError):
-        _make_post(PostState.published, public_url="")
-
-
-def test_post_published_with_whitespace_url_raises():
-    """RED: an all-whitespace public_url is not a permalink either — the invariant is
-    'non-empty after strip', not 'is set'."""
-    with pytest.raises(ValidationError):
-        _make_post(PostState.published, public_url="   ")
-
-
-def test_post_published_with_dryrun_url_constructs_ok():
-    """dryrun:// is not a permalink — Post(state=published, public_url='dryrun://…') is unconstructible."""
-    with pytest.raises(ValidationError):
-        _make_post(PostState.published, public_url="dryrun://p_t")
+        _make_post(PostState.published, public_url=url)
 
 
 def test_ledger_load_refuses_published_dryrun_url(tmp_path):

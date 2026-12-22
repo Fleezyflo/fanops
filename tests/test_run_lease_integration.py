@@ -4,11 +4,21 @@
 import fcntl
 import os
 
+import pytest
+
 from fanops.cli import main
 from fanops.config import Config
 
 
-def test_concurrent_run_gets_run_busy_error(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize(
+    "verb",
+    [
+        pytest.param("run", id="run_gets_run_busy_error"),
+        # M23: cmd_respond must acquire run_lease like _cmd_run_pass — refuse when another driver holds it.
+        pytest.param("respond", id="respond_gets_run_busy_error"),
+    ],
+)
+def test_a_held_run_lease_refuses_another_driver(tmp_path, monkeypatch, capsys, verb):
     cfg = Config(root=tmp_path)
     monkeypatch.chdir(tmp_path)
     lp = cfg.control / ".run.lock"
@@ -16,7 +26,7 @@ def test_concurrent_run_gets_run_busy_error(tmp_path, monkeypatch, capsys):
     holder_fd = os.open(str(lp), os.O_CREAT | os.O_RDWR)
     fcntl.flock(holder_fd, fcntl.LOCK_EX)
     try:
-        rc = main(["run"])
+        rc = main([verb])
         assert rc == 1
         assert "run busy" in capsys.readouterr().err
     finally:
@@ -110,20 +120,3 @@ def test_run_prepare_errors_are_not_ok(tmp_path, monkeypatch):
     res = actions_run.run_prepare(cfg)
     assert (res.detail or {}).get("errors", 0) > 0
     assert res.ok is False
-
-
-def test_concurrent_respond_gets_run_busy_error(tmp_path, monkeypatch, capsys):
-    # M23: cmd_respond must acquire run_lease like _cmd_run_pass — refuse when another driver holds it.
-    cfg = Config(root=tmp_path)
-    monkeypatch.chdir(tmp_path)
-    lp = cfg.control / ".run.lock"
-    lp.parent.mkdir(parents=True, exist_ok=True)
-    holder_fd = os.open(str(lp), os.O_CREAT | os.O_RDWR)
-    fcntl.flock(holder_fd, fcntl.LOCK_EX)
-    try:
-        rc = main(["respond"])
-        assert rc == 1
-        assert "run busy" in capsys.readouterr().err
-    finally:
-        fcntl.flock(holder_fd, fcntl.LOCK_UN)
-        os.close(holder_fd)

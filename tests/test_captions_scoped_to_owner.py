@@ -1,4 +1,4 @@
-# tests/test_mol151_p10_captions.py — MOL-151 (P10): captions are owner × platform.
+# tests/test_captions_scoped_to_owner.py — MOL-151 (P10): captions are owner × platform.
 # scoped_caption_surfaces (the (clip × account) AccountSelection scoper) is DELETED; the pipeline now
 # scopes a clip's caption REQUEST to the moment owner's surfaces via the SAME affinity gate crosspost
 # enforces (affinity_admits) — so caption-scope can never drift from post-minting. A cast (owner=A)

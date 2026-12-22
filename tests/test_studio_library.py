@@ -113,11 +113,19 @@ def test_pipeline_status_chain_count_excludes_third_party(tmp_path):
 
 
 # ---- routes ----
-def test_library_route_renders(tmp_path):
+@pytest.mark.parametrize(
+    ("path", "marker"),
+    [
+        pytest.param("/library", b"Asset library", id="library_route_renders"),
+        # operator still sees uploaded assets on Run
+        pytest.param("/run", b"3rd-party", id="run_panel_shows_third_party_count"),
+    ],
+)
+def test_a_page_renders_its_library_part(tmp_path, path, marker):
     cfg = Config(root=tmp_path)
     _seed_mixed(cfg)
-    r = _client(cfg).get("/library")
-    assert r.status_code == 200 and b"Asset library" in r.data
+    r = _client(cfg).get(path)
+    assert r.status_code == 200 and marker in r.data
 
 
 def test_library_upload_catalogues_third_party(tmp_path, monkeypatch):
@@ -130,13 +138,6 @@ def test_library_upload_catalogues_third_party(tmp_path, monkeypatch):
     assert r.status_code == 200
     srcs = list(Ledger.load(cfg).sources.values())
     assert len(srcs) == 1 and srcs[0].origin_kind == "third_party"  # one POST: validate -> land -> catalogue
-
-
-def test_run_panel_shows_third_party_count(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed_mixed(cfg)
-    r = _client(cfg).get("/run")
-    assert r.status_code == 200 and b"3rd-party" in r.data  # operator still sees uploaded assets on Run
 
 
 def test_library_transcript_stamps_trust_tier(tmp_path):

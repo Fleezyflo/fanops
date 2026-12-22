@@ -163,7 +163,7 @@ def test_reschedule_cadence_2_to_3_hours_jittered(tmp_path, monkeypatch):
     )
 
 
-def test_realistic_cadence_default_off_preserves_m4_floor(tmp_path, monkeypatch):
+def test_realistic_cadence_default_off_preserves_the_30_minute_floor(tmp_path, monkeypatch):
     """Default-OFF: unset FANOPS_REALISTIC_CADENCE -> reschedule_bucket gaps ≥ 30 min (M4 floor)."""
     monkeypatch.delenv("FANOPS_REALISTIC_CADENCE", raising=False)
     monkeypatch.setenv("FANOPS_POSTER", "dryrun")

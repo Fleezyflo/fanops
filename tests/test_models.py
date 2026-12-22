@@ -372,14 +372,16 @@ def test_pick_segments_envelope_and_realized():
     assert realized_seconds(p) == pytest.approx(6.5)  # 2+3.5+1, not 31
 
 
-def test_pick_segments_reject_out_of_order():
+@pytest.mark.parametrize(
+    "segments",
+    [
+        pytest.param([(5.0, 7.0), (2.0, 4.0)], id="out_of_order"),
+        pytest.param([(1.0, 5.0), (4.0, 8.0)], id="overlapping"),
+    ],
+)
+def test_pick_segments_reject_a_bad_order(segments):
     with pytest.raises(ValidationError):
-        MomentPick(start=0.0, end=10.0, reason="r", segments=[(5.0, 7.0), (2.0, 4.0)])
-
-
-def test_pick_segments_reject_overlapping():
-    with pytest.raises(ValidationError):
-        MomentPick(start=0.0, end=10.0, reason="r", segments=[(1.0, 5.0), (4.0, 8.0)])
+        MomentPick(start=0.0, end=10.0, reason="r", segments=segments)
 
 
 def test_pick_segments_reject_too_short():

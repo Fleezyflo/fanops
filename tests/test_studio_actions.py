@@ -308,12 +308,19 @@ def test_clear_time_never_leaves_queued_with_none(tmp_path):
         assert not (p.state is PostState.queued and p.scheduled_time is None)
 
 
-def test_edit_caption_persists(tmp_path):
+@pytest.mark.parametrize(
+    "caption",
+    [
+        pytest.param("BRAND NEW CAPTION", id="persists"),
+        pytest.param("raw energy, all gas no brakes", id="clean_still_persists"),
+    ],
+)
+def test_edit_caption_persists(tmp_path, caption):
     cfg = Config(root=tmp_path)
     _seed(cfg)
-    res = edit_caption(cfg, "p_edit", "BRAND NEW CAPTION", now=NOW)
+    res = edit_caption(cfg, "p_edit", caption, now=NOW)
     assert res.ok is True
-    assert Ledger.load(cfg).posts["p_edit"].caption == "BRAND NEW CAPTION"
+    assert Ledger.load(cfg).posts["p_edit"].caption == caption
 
 
 def test_edit_caption_imminent_rejected(tmp_path):
@@ -335,14 +342,6 @@ def test_edit_caption_off_brand_rejected(tmp_path):
     assert res.ok is False
     assert res.error and "off-brand" in res.error
     assert Ledger.load(cfg).posts["p_edit"].caption == "OLD"  # original preserved, edit not written
-
-
-def test_edit_caption_clean_still_persists(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed(cfg)
-    res = edit_caption(cfg, "p_edit", "raw energy, all gas no brakes", now=NOW)
-    assert res.ok is True
-    assert Ledger.load(cfg).posts["p_edit"].caption == "raw energy, all gas no brakes"
 
 
 def test_snooze_pushes_all_clip_posts_far_out(tmp_path):

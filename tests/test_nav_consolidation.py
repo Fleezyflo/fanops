@@ -194,18 +194,20 @@ def test_live_library_301_preserves_account(tmp_path):
     assert "view=live" in loc and "account=%40a" in loc.replace("@", "%40")
 
 
-def test_gates_page_still_200(tmp_path):
+@pytest.mark.parametrize(
+    ("path", "status"),
+    [
+        # the /gates deep link (badge target) is intact
+        pytest.param("/gates", 200, id="gates_page_still_200"),
+        # U10's redirect is untouched
+        pytest.param("/lift", 301, id="lift_still_301"),
+    ],
+)
+def test_old_links_still_answer(tmp_path, path, status):
     cfg = Config(root=tmp_path)
     _seed(cfg)
-    r = _client(cfg).get("/gates")
-    assert r.status_code == 200  # the /gates deep link (badge target) is intact
-
-
-def test_lift_still_301(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed(cfg)
-    r = _client(cfg).get("/lift")
-    assert r.status_code == 301  # U10's redirect is untouched
+    r = _client(cfg).get(path)
+    assert r.status_code == status
 
 
 # ---- Add & run blocked-gates badge ----

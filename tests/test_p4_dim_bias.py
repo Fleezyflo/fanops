@@ -3,6 +3,8 @@ import ast
 import json
 import pathlib
 
+import pytest
+
 from fanops.agentstep import request_path
 from fanops.config import Config
 from fanops.ledger import Ledger
@@ -83,25 +85,26 @@ def test_insufficient_signal_no_candidate(tmp_path):
     assert dim_bias_candidates(led, cfg) == []
 
 
-def test_reach_gap_too_small_no_candidate(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_P4_MIN_REACH_GAP", "10000")  # demand a 10k-impression lead
+@pytest.mark.parametrize(
+    ("min_gap", "transcript_reach"),
+    [
+        # demand a 10k-impression lead
+        # gap 900 < 10000 -> no clear lead
+        pytest.param("10000", 100.0, id="reach_gap_too_small_no_candidate"),
+        pytest.param("0", 1000.0, id="exact_reach_tie_no_candidate"),
+    ],
+)
+def test_no_dim_candidate_without_a_clear_reach_lead(tmp_path, monkeypatch, min_gap, transcript_reach):
+    monkeypatch.setenv("FANOPS_P4_MIN_REACH_GAP", min_gap)
     cfg = Config(root=tmp_path)
-    led = _gated_led(cfg, visual_reach=1000.0, transcript_reach=100.0)
+    led = _gated_led(cfg, visual_reach=1000.0, transcript_reach=transcript_reach)
     _validate(cfg)
-    assert dim_bias_candidates(led, cfg) == []  # gap 900 < 10000 -> no clear lead
+    assert dim_bias_candidates(led, cfg) == []
 
 
 def test_p4_min_reach_gap_rejects_negative(tmp_path, monkeypatch):
     monkeypatch.setenv("FANOPS_P4_MIN_REACH_GAP", "-5")
     assert Config(root=tmp_path).p4_min_reach_gap == 0.0  # negative -> default (no anti-lead emission)
-
-
-def test_exact_reach_tie_no_candidate(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_P4_MIN_REACH_GAP", "0")
-    cfg = Config(root=tmp_path)
-    led = _gated_led(cfg, visual_reach=1000.0, transcript_reach=1000.0)
-    _validate(cfg)
-    assert dim_bias_candidates(led, cfg) == []
 
 
 def test_reach_gap_exactly_at_threshold_emits_winner(tmp_path, monkeypatch):

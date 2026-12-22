@@ -45,17 +45,17 @@ def _z(dt):
     return dt.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
-def test_imminent_none_is_true():
-    assert _imminent(None, NOW) is True
-
-
-def test_imminent_unparseable_is_true():
-    assert _imminent("garbage", NOW) is True
-
-
-def test_imminent_naive_is_true():
-    # naive time can't be safely compared / would fail publish_due -> treat as non-editable
-    assert _imminent("2026-06-06T13:00:00", NOW) is True
+@pytest.mark.parametrize(
+    "when",
+    [
+        pytest.param(None, id="none_is_true"),
+        pytest.param("garbage", id="unparseable_is_true"),
+        # naive time can't be safely compared / would fail publish_due -> treat as non-editable
+        pytest.param("2026-06-06T13:00:00", id="naive_is_true"),
+    ],
+)
+def test_imminent_is_true_for_an_unusable_time(when):
+    assert _imminent(when, NOW) is True
 
 
 def test_imminent_past_is_true():

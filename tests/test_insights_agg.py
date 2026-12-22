@@ -6,6 +6,8 @@ surface must read the raw `reach` metric, never lift_score. Pure + empty-safe; n
 
 import json
 
+import pytest
+
 from fanops.config import Config
 from fanops.digest import aggregate_by_dim
 from fanops.ledger import Ledger
@@ -104,20 +106,20 @@ def _seed_n(led, value, n, *, dim_value_kw):
         led.add_post(_analyzed(f"{value}_{i}", reach=1000, **dim_value_kw))
 
 
-def test_enough_signal_false_below_threshold(tmp_path):
+@pytest.mark.parametrize(
+    ("transcript_posts", "enough"),
+    [
+        # only 1 value clears >=8
+        pytest.param(3, False, id="false_below_threshold"),
+        pytest.param(9, True, id="true_when_two_values_clear"),
+    ],
+)
+def test_enough_signal_needs_two_values_over_the_floor(tmp_path, transcript_posts, enough):
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
     _seed_n(led, "vi", 8, dim_value_kw={"first_frame_kind": "visual"})
-    _seed_n(led, "tr", 3, dim_value_kw={"first_frame_kind": "transcript"})  # only 1 value clears >=8
-    assert enough_attributed_signal(led, "first_frame_kind") is False
-
-
-def test_enough_signal_true_when_two_values_clear(tmp_path):
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    _seed_n(led, "vi", 8, dim_value_kw={"first_frame_kind": "visual"})
-    _seed_n(led, "tr", 9, dim_value_kw={"first_frame_kind": "transcript"})
-    assert enough_attributed_signal(led, "first_frame_kind") is True
+    _seed_n(led, "tr", transcript_posts, dim_value_kw={"first_frame_kind": "transcript"})
+    assert enough_attributed_signal(led, "first_frame_kind") is enough
 
 
 def test_p4_unlocked_requires_both_validation_and_signal(tmp_path):

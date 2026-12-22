@@ -53,7 +53,7 @@ def test_band_for_resolves_new_length_profiles():
     assert band_for("long") is LONG
 
 
-def test_m2_is_additive_talk_song_byte_identical():
+def test_the_new_bands_leave_talk_and_song_byte_identical():
     # ADDITIVE (LOCKED D1): talk/song are NOT remapped or aliased to the new tiers, so every existing
     # deployment renders byte-identically (TALK still 12-22, SONG still 18-35). No normalize, no migration.
     assert band_for("talk") is TALK and (TALK.lo, TALK.hi) == (12.0, 22.0)

@@ -40,23 +40,26 @@ def _client(cfg):
 
 
 # ── the empty-cell reason helper: off-target > budget > no-platform, else None ─────────────────────
-def test_empty_cell_reason_off_target_wins():
+@pytest.mark.parametrize(
+    ("platform", "cast", "reason"),
+    [
+        # off-target AND uncast AND on-platform -> off-target is the highest-precedence reason
+        pytest.param("instagram", "b", "off-target", id="off_target_wins"),
+        # in target + cast, but the account has no TikTok
+        pytest.param("tiktok", "a", "no tiktok", id="no_platform_when_in_scope_and_cast"),
+    ],
+)
+def test_empty_cell_reason(platform, cast, reason):
     acct = Account(handle="a", account_id="1", platforms=[Platform.instagram])
-    # off-target AND uncast AND on-platform -> off-target is the highest-precedence reason
-    r = views_review._empty_cell_reason("a", "instagram", targets=["b"], affinities=["b"], acct=acct)
-    assert r == "off-target"
+
+    r = views_review._empty_cell_reason("a", platform, targets=[cast], affinities=[cast], acct=acct)
+    assert r == reason
 
 
 def test_empty_cell_reason_budget_when_in_target_but_uncast():
     acct = Account(handle="a", account_id="1", platforms=[Platform.instagram])
     r = views_review._empty_cell_reason("a", "instagram", targets=["a", "b"], affinities=["b"], acct=acct)
     assert r == "budget"  # in the batch target, but the cast didn't pick it
-
-
-def test_empty_cell_reason_no_platform_when_in_scope_and_cast():
-    acct = Account(handle="a", account_id="1", platforms=[Platform.instagram])
-    r = views_review._empty_cell_reason("a", "tiktok", targets=["a"], affinities=["a"], acct=acct)
-    assert r == "no tiktok"  # in target + cast, but the account has no TikTok
 
 
 def test_empty_cell_reason_none_when_in_scope_on_platform_cast():

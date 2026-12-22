@@ -1,4 +1,4 @@
-# tests/test_fail_open_logging_mol67.py
+# tests/test_fail_open_logging.py
 """MOL-67 — fail-open logging discipline across read-helper layers.
 
 Sites that still swallow must LOG before falling back. Sites whose leftover G-suite pin is

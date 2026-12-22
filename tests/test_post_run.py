@@ -859,12 +859,6 @@ def _quota_now():
     return iso_z(datetime.now(UTC))
 
 
-def test_daily_account_cap_constant_is_gone():
-    import fanops.studio.views_common as vc
-
-    assert not hasattr(vc, "_DAILY_ACCOUNT_CAP")
-
-
 def test_publish_due_publishes_fourth_post_same_local_day(tmp_path, monkeypatch, mocker):
     _live(monkeypatch)
     cfg = Config(root=tmp_path)

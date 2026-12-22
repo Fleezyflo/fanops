@@ -1,4 +1,4 @@
-# tests/test_reframe_s4_d2.py — S4 / Track A: D2 layout-aware routing.
+# tests/test_reframe_pip_layout_routing.py — S4 / Track A: D2 layout-aware routing.
 # A presenter-dominant PIP grid (one large presenter + a column of small, inert remote tiles) is a UI layout,
 # not a live two-shot. It must not enter the active-speaker path at all: framing._resolve now recognises the
 # layout BEFORE speaker_track and routes it to CENTERED_PIP_LAYOUT / _FS.PIP_LAYOUT.
@@ -191,7 +191,7 @@ def test_an_equal_size_panel_is_not_a_pip_grid(monkeypatch, cfg):
     assert spy.calls == 1  # it DOES take the normal multi path
 
 
-def test_the_face_count_gate_keeps_d1b_out(monkeypatch, cfg):
+def test_the_face_count_gate_keeps_a_dominant_host_out(monkeypatch, cfg):
     """The size gate ALONE would capture 7/25 D1-B (their L/R ratio reaches 1.53). _PIP_MIN_FACES is what
     makes 'a grid' a precondition — it is load-bearing, not decoration."""
     assert framing._face_count(_D1B) < framing._PIP_MIN_FACES
@@ -202,14 +202,14 @@ def test_the_face_count_gate_keeps_d1b_out(monkeypatch, cfg):
 # ---- the other two defect classes are untouched -----------------------------------------------------
 
 
-def test_d1a_wide_two_shot_routing_is_unaffected(monkeypatch, cfg):
+def test_wide_two_shot_routing_is_unaffected(monkeypatch, cfg):
     spy = _Spy()
     r = _resolve(monkeypatch, cfg, _D1A, spy=spy)
     assert r.final_outcome is _FO.STACKED_PAIR
     assert spy.calls == 1  # still enters the active-speaker path, as before
 
 
-def test_d1b_subject_lock_routing_is_unaffected(monkeypatch, cfg):
+def test_subject_lock_routing_is_unaffected(monkeypatch, cfg):
     spy = _Spy()
     r = _resolve(monkeypatch, cfg, _D1B, spy=spy)
     assert r.final_outcome is _FO.SUBJECT_LOCKED
@@ -221,7 +221,7 @@ def test_d1b_subject_lock_routing_is_unaffected(monkeypatch, cfg):
 
 def test_pip_never_produces_a_track(monkeypatch, cfg):
     """S4 was routing only, so it asserted the whole 3-tuple was untouched. S5 then composed the presenter
-    (focus + content_type), which is that slice's business — see tests/test_reframe_s5_d2.py. What S4 owns
+    (focus + content_type), which is that slice's business — see tests/test_reframe_pip_presenter_framing.py. What S4 owns
     durably is the TRACK: a PIP layout must never yield an active-speaker track, whatever composes it."""
     r = _resolve(monkeypatch, cfg, _D2, spy=_Spy())
     assert r.track is None

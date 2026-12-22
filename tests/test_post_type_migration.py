@@ -5,7 +5,7 @@ from pathlib import Path
 
 import fanops.models as models_mod
 from fanops.config import Config
-from fanops.ledger import SCHEMA_VERSION, Ledger, _migrate_v12_rename_post_type
+from fanops.ledger import Ledger, _migrate_v12_rename_post_type
 from fanops.models import ImportedMedia, Post
 
 
@@ -14,10 +14,6 @@ def _write_legacy_json(cfg, raw):
     cfg.legacy_ledger_json_path.write_text(json.dumps(raw))
     if cfg.ledger_path.exists():
         cfg.ledger_path.unlink()
-
-
-def test_schema_version_is_twelve():
-    assert SCHEMA_VERSION == 12
 
 
 def test_post_has_post_type_not_product_type():

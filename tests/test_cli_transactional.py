@@ -5,6 +5,8 @@ Iron law: call cli.main / named cmd_*; mock only requests. No fanops.* setattr.
 
 import json
 
+import pytest
+
 from fanops.cli import main
 from fanops.config import Config
 from fanops.ledger import Ledger
@@ -102,11 +104,18 @@ def test_cmd_ingest_empty_inbox_exits_0(tmp_path, monkeypatch, capsys):
     assert Ledger.load(Config(root=tmp_path)).sources == {}
 
 
-def test_cmd_track_empty_ledger_exits_0(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize(
+    ("verb", "said"),
+    [
+        pytest.param("track", "tracked", id="track_empty_ledger_exits_0"),
+        pytest.param("map-media", "media mapped", id="map_media_uses_a_transaction"),
+    ],
+)
+def test_a_verb_on_an_empty_ledger_exits_0(tmp_path, monkeypatch, capsys, verb, said):
     monkeypatch.chdir(tmp_path)
     _save_empty(tmp_path)
-    assert main(["track"]) == 0
-    assert "tracked" in capsys.readouterr().out.lower()
+    assert main([verb]) == 0
+    assert said in capsys.readouterr().out.lower()
 
 
 def test_cmd_track_network_runs_outside_the_lock(tmp_path, monkeypatch):
@@ -242,13 +251,6 @@ def test_learn_pass_with_both_flags_off_logs_skips_and_writes_nothing(tmp_path, 
     assert int(skipped["amplify_skipped"]["winners"]) >= 1
     assert "retire_skipped" in skipped
     assert "pending_reopen" not in Ledger.load(cfg).sources["src_1"].meta
-
-
-def test_cmd_map_media_uses_a_transaction(tmp_path, monkeypatch, capsys):
-    monkeypatch.chdir(tmp_path)
-    _save_empty(tmp_path)
-    assert main(["map-media"]) == 0
-    assert "media mapped" in capsys.readouterr().out.lower()
 
 
 def test_cmd_map_media_network_runs_outside_the_lock(tmp_path, monkeypatch):

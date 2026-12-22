@@ -993,7 +993,7 @@ def test_detect_window_round_trips_score_in_sidecar(tmp_path):
 
 
 # ---- E1b + E2 mechanical invariants (crop coordinates + classification; no ffmpeg) — contract §6 ----
-def test_e1b_safe_area_keeps_face_box_inside_with_margin():
+def test_safe_area_keeps_face_box_inside_with_margin():
     # SAFE-AREA: the emitted crop contains the FULL detected face box with >= margin M on every edge (fails-
     # before: the origin was clamped only to source bounds, so an off-centre cheek reached the frame edge).
     sw, sh, tw, th = 1920, 1080, 1080, 1920
@@ -1007,7 +1007,7 @@ def test_e1b_safe_area_keeps_face_box_inside_with_margin():
     assert y + mv <= ft + 1 and fb <= y + ch - mv + 1  # head-top / chin inside with the vertical margin
 
 
-def test_e1b_zoom_backoff_widens_never_cuts():
+def test_zoom_backoff_widens_never_cuts():
     # ZOOM-BACKOFF: a face too WIDE to fit at the target zoom -> the crop widens (ch grows past the target-
     # fraction zoom), never a face-cutting crop; still bounded by the source baseline.
     sw, sh, tw, th = 1920, 1080, 1080, 1920
@@ -1024,7 +1024,7 @@ def test_e1b_zoom_backoff_widens_never_cuts():
     assert fl >= x - 1 and fr <= x + cw + 1  # the face is fully inside the crop (never cut)
 
 
-def test_e1b_headroom_clamp_protects_the_head():
+def test_headroom_clamp_protects_the_head():
     # HEADROOM: crop_top <= head_top - headroom. A naive eyeline placement that would clip the head is pulled
     # UP by the safe-area clamp (fails-before: headroom was a fixed eyeline fraction, so a tall head clipped).
     sw, sh, cw, ch = 1920, 1080, 380, 675
@@ -1037,7 +1037,7 @@ def test_e1b_headroom_clamp_protects_the_head():
     assert y_safe < y_naive  # the clamp actively moved the crop up off the head
 
 
-def test_e1b_no_regression_centered_and_2tuple_byte_identical():
+def test_safe_area_leaves_centered_and_2tuple_byte_identical():
     # NO-REGRESSION: centered (focus=None) and a 2-tuple focus (no face size) render byte-identical to the
     # pre-E1b crop, so their stored fingerprints stay valid and nothing needlessly re-renders.
     assert reframe_filter("9:16", 1920, 1080) == "crop=ih*1080/1920:ih,scale=1080:1920,setsar=1"
@@ -1050,7 +1050,7 @@ def test_e1b_no_regression_centered_and_2tuple_byte_identical():
     )
 
 
-def test_e2_two_cluster_recall_promotes_intermittent_two_shot():
+def test_two_cluster_recall_promotes_intermittent_two_shot():
     # RECALL: a two-shot where the 2nd host is dominant only INTERMITTENTLY -> median face count is 1 (the old
     # undercount -> CT_SINGLE), but the L/R clustering recalls it as CT_MULTI when speech is present.
     from tests.fixtures.speech_segments import talk_seg
@@ -1065,7 +1065,7 @@ def test_e2_two_cluster_recall_promotes_intermittent_two_shot():
     assert framing.classify_window(None, src, start=10.0, end=14.0, stats=st) == framing.CT_MULTI
 
 
-def test_e2_two_cluster_rejects_centered_single_face_jitter():
+def test_two_cluster_rejects_centered_single_face_jitter():
     # a single near-centre face whose cx jitters across the split must NOT become two clusters (the dead zone).
     st = _stats([[[0.48, 0.5, 0.24, 0.45, 0.9]], [[0.52, 0.5, 0.24, 0.45, 0.9]]] * 3)
     assert framing._two_cluster(st) is False

@@ -101,52 +101,22 @@ def test_claude_json_raises_on_nonzero_exit(mocker, cfg):
 # --- toolchain error: unknown option / unrecognized option / usage: in body -> LlmToolchainError ---
 
 
-def test_toolchain_error_on_unknown_option_stderr(mocker, cfg):
+@pytest.mark.parametrize(
+    ("out", "err"),
+    [
+        pytest.param("", "error: unknown option '--json-schema'", id="unknown_option_stderr"),
+        pytest.param("unrecognized option '--json-schema'", "", id="unrecognized_option_stdout"),
+        pytest.param("Usage: claude [options] [command]\n...", "", id="usage_output"),
+        pytest.param("", "unknown command: foo", id="unknown_command"),
+    ],
+)
+def test_a_cli_usage_error_is_a_toolchain_error(mocker, cfg, out, err):
     from fanops.llm_errors import LlmToolchainError
 
     class R:
         returncode = 1
-        stdout = ""
-        stderr = "error: unknown option '--json-schema'"
-
-    mocker.patch("fanops.llm.subprocess.run", return_value=R())
-    with pytest.raises(LlmToolchainError):
-        claude_json("q", _SCHEMA, cfg=cfg)
-
-
-def test_toolchain_error_on_unrecognized_option_stdout(mocker, cfg):
-    from fanops.llm_errors import LlmToolchainError
-
-    class R:
-        returncode = 1
-        stdout = "unrecognized option '--json-schema'"
-        stderr = ""
-
-    mocker.patch("fanops.llm.subprocess.run", return_value=R())
-    with pytest.raises(LlmToolchainError):
-        claude_json("q", _SCHEMA, cfg=cfg)
-
-
-def test_toolchain_error_on_usage_output(mocker, cfg):
-    from fanops.llm_errors import LlmToolchainError
-
-    class R:
-        returncode = 1
-        stdout = "Usage: claude [options] [command]\n..."
-        stderr = ""
-
-    mocker.patch("fanops.llm.subprocess.run", return_value=R())
-    with pytest.raises(LlmToolchainError):
-        claude_json("q", _SCHEMA, cfg=cfg)
-
-
-def test_toolchain_error_on_unknown_command(mocker, cfg):
-    from fanops.llm_errors import LlmToolchainError
-
-    class R:
-        returncode = 1
-        stdout = ""
-        stderr = "unknown command: foo"
+        stdout = out
+        stderr = err
 
     mocker.patch("fanops.llm.subprocess.run", return_value=R())
     with pytest.raises(LlmToolchainError):
@@ -239,10 +209,22 @@ class TestJsonCandidates:
         assert any('"x": 1' in c for c in cands)
         assert any('"y": 2' in c for c in cands)
 
-    def test_bare_brace_object_extracted(self):
-        text = 'The answer is {"score": 9, "label": "good"} end.'
+    @pytest.mark.parametrize(
+        ("reply", "fragment"),
+        [
+            pytest.param(
+                'The answer is {"score": 9, "label": "good"} end.', '"score": 9', id="bare_brace_object_extracted"
+            ),
+            pytest.param('{"outer": {"inner": 1}}', '"inner": 1', id="nested_braces_balanced"),
+            # Only ```json tagged fences activate fenced-block extraction;
+            # the braces are still reachable via the balanced-brace scan.
+            pytest.param('```\n{"x": 1}\n```', '"x": 1', id="fenced_block_without_lang_tag"),
+        ],
+    )
+    def test_finds_the_object_in_a_reply(self, reply, fragment):
+        text = reply
         cands = _json_candidates(text)
-        assert any('"score": 9' in c for c in cands)
+        assert any(fragment in c for c in cands)
 
     def test_fenced_blocks_before_bare_braces(self):
         # fenced-block candidates come BEFORE bare-brace candidates
@@ -261,18 +243,6 @@ class TestJsonCandidates:
         cands = _json_candidates("[1, 2, 3]")
         assert all("[" not in c or "{" in c for c in cands)
 
-    def test_nested_braces_balanced(self):
-        text = '{"outer": {"inner": 1}}'
-        cands = _json_candidates(text)
-        assert any('"inner": 1' in c for c in cands)
-
-    def test_fenced_block_without_lang_tag(self):
-        # Only ```json tagged fences activate fenced-block extraction;
-        # the braces are still reachable via the balanced-brace scan.
-        text = '```\n{"x": 1}\n```'
-        cands = _json_candidates(text)
-        assert any('"x": 1' in c for c in cands)
-
 
 class TestExtractJsonObject:
     def test_extracts_clean_object(self):
@@ -286,31 +256,39 @@ class TestExtractJsonObject:
         text = 'Result:\n```json\n{"x": 42}\n```\n'
         assert _extract_json_object(text) == {"x": 42}
 
-    def test_returns_none_for_array(self):
-        assert _extract_json_object("[1, 2, 3]") is None
+    @pytest.mark.parametrize(
+        "reply",
+        [
+            pytest.param("[1, 2, 3]", id="array"),
+            pytest.param("not json at all", id="invalid_json"),
+            pytest.param("", id="empty_string"),
+        ],
+    )
+    def test_returns_none_without_an_object(self, reply):
+        assert _extract_json_object(reply) is None
 
     def test_returns_none_for_scalar(self):
         assert _extract_json_object("42") is None
         assert _extract_json_object('"hello"') is None
 
-    def test_returns_none_for_invalid_json(self):
-        assert _extract_json_object("not json at all") is None
-
-    def test_returns_none_for_empty_string(self):
-        assert _extract_json_object("") is None
-
-    def test_prefers_fenced_over_bare(self):
-        # When both a fenced object and a bare object are present,
-        # the fenced one (listed first by _json_candidates) is returned.
-        text = '{"bare": 1}\n```json\n{"fenced": 2}\n```'
+    @pytest.mark.parametrize(
+        ("expected", "reply"),
+        [
+            # When both a fenced object and a bare object are present,
+            # the fenced one (listed first by _json_candidates) is returned.
+            pytest.param({"fenced": 2}, '{"bare": 1}\n```json\n{"fenced": 2}\n```', id="prefers_fenced_over_bare"),
+            # If the first candidate is invalid JSON, fall through to a valid one.
+            pytest.param(
+                {"fallback": True},
+                '```json\nnot-valid\n```\n{"fallback": true}',
+                id="skips_invalid_falls_through_to_valid",
+            ),
+        ],
+    )
+    def test_picks_the_object_to_use(self, expected, reply):
+        text = reply
         result = _extract_json_object(text)
-        assert result == {"fenced": 2}
-
-    def test_skips_invalid_falls_through_to_valid(self):
-        # If the first candidate is invalid JSON, fall through to a valid one.
-        text = '```json\nnot-valid\n```\n{"fallback": true}'
-        result = _extract_json_object(text)
-        assert result == {"fallback": True}
+        assert result == expected
 
     def test_nested_object(self):
         text = '{"outer": {"inner": [1, 2]}}'
@@ -368,12 +346,19 @@ def test_claude_json_happy_path_no_salvage_warning(mocker, caplog, cfg):
     assert not any("salvaged via JSON-repair" in r.message for r in caplog.records)
 
 
-def test_claude_json_raises_schema_error_when_repair_fails(mocker, cfg):
+@pytest.mark.parametrize(
+    "prose",
+    [
+        pytest.param("prose with no json object", id="claude_json_raises_schema_error_when_repair_fails"),
+        pytest.param("pure prose with no extractable object", id="no_json_object_raises_llm_schema_error"),
+    ],
+)
+def test_prose_without_json_is_a_schema_error(mocker, cfg, prose):
     from fanops.llm_errors import LlmSchemaError
 
     class R:
         returncode = 0
-        stdout = stream(result_line(text="prose with no json object"))
+        stdout = stream(result_line(text=prose))
         stderr = ""
 
     mocker.patch("fanops.llm.subprocess.run", return_value=R())
@@ -401,19 +386,6 @@ def test_extract_json_object_from_prose():
     unfenced = f"The result is {json.dumps(expected)} as requested."
     assert _extract_json_object(fenced) == expected
     assert _extract_json_object(unfenced) == expected
-
-
-def test_no_json_object_raises_llm_schema_error(mocker, cfg):
-    from fanops.llm_errors import LlmSchemaError
-
-    class R:
-        returncode = 0
-        stdout = stream(result_line(text="pure prose with no extractable object"))
-        stderr = ""
-
-    mocker.patch("fanops.llm.subprocess.run", return_value=R())
-    with pytest.raises(LlmSchemaError, match="no structured_output or JSON result"):
-        claude_json("q", _SCHEMA, cfg=cfg)
 
 
 # --- the claude transport: one invocation, the operator's Claude plan ---

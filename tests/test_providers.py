@@ -54,11 +54,19 @@ def test_get_media_uploader_delegates(tmp_path):
     assert callable(get_media_uploader(cfg, "dryrun"))  # the file:// lambda
 
 
-def test_get_media_uploader_unknown_falls_back_to_dryrun(tmp_path, monkeypatch):
-    # Not-live: unknown backend keeps the dryrun file:// fail-safe (no crash on local/preview paths).
+@pytest.mark.parametrize(
+    "backend",
+    [
+        # Not-live: unknown backend keeps the dryrun file:// fail-safe (no crash on local/preview paths).
+        pytest.param("nonsense", id="get_media_uploader_unknown_falls_back_to_dryrun"),
+        # no network
+        pytest.param("dryrun", id="dryrun_uploader_is_offline"),
+    ],
+)
+def test_an_unknown_or_dryrun_uploader_stays_offline(tmp_path, monkeypatch, backend):
     monkeypatch.delenv("FANOPS_LIVE", raising=False)
     monkeypatch.delenv("FANOPS_POSTER", raising=False)
-    up = get_media_uploader(Config(root=tmp_path), "nonsense")
+    up = get_media_uploader(Config(root=tmp_path), backend)
     assert up(Config(root=tmp_path), Path("/x/y.mp4")).startswith("file://")
 
 
@@ -76,13 +84,6 @@ def test_get_media_uploader_known_backends_ok_when_live(tmp_path, monkeypatch):
 
     cfg = Config(root=tmp_path)
     assert get_media_uploader(cfg, "zernio") is zernio_upload_media
-
-
-def test_dryrun_uploader_is_offline(tmp_path, monkeypatch):
-    monkeypatch.delenv("FANOPS_LIVE", raising=False)
-    monkeypatch.delenv("FANOPS_POSTER", raising=False)
-    up = get_media_uploader(Config(root=tmp_path), "dryrun")
-    assert up(Config(root=tmp_path), Path("/x/y.mp4")).startswith("file://")  # no network
 
 
 def test_provider_has_creds(tmp_path, monkeypatch):

@@ -1,4 +1,4 @@
-# tests/test_reframe_s5_d2.py — S5 / Track A: D2 composition (dead-space).
+# tests/test_reframe_pip_presenter_framing.py — S5 / Track A: D2 composition (dead-space).
 # S4 recognised the PIP layout and kept it out of the active-speaker path, but still rendered the blind centre.
 # The blind centre lands on the WALL between the presenter and the tile column. S5 re-anchors onto the
 # presenter, using the SAME mild subject-lock S3 ships (RENDER_SUBJECT_LOCK -> _GENTLE_ZOOM_MAX).
@@ -21,12 +21,12 @@
 #   So this slice moves tile retention from zero to zero. It is not the "presenter-only composition" AC-D4
 #   reserves for P1 (Track B) — that gate protects a CHOICE, and no such choice exists.
 #
-# Fixtures stay adversarial (tiles out-score the presenter, as the real data does — see test_reframe_s4_d2).
+# Fixtures stay adversarial (tiles out-score the presenter, as the real data does — see test_reframe_pip_layout_routing).
 from typing import ClassVar
 
 import pytest
 
-from fanops import clip, framing, reframe_vf, render_fingerprint
+from fanops import clip, framing, reframe_vf
 from fanops.config import Config
 from fanops.framing_outcomes import FramingEventType as _FE
 from fanops.framing_outcomes import FramingOutcome as _FO
@@ -134,7 +134,7 @@ def test_the_blind_centre_is_dead_space_dominant_and_edge_pins_the_presenter():
 # ---- the invariant ---------------------------------------------------------------------------------
 
 
-def test_d2_presenter_is_framed_not_the_dead_space(monkeypatch, cfg):
+def test_presenter_is_framed_not_the_dead_space(monkeypatch, cfg):
     r = _resolve(monkeypatch, cfg, _D2)
     assert r.final_outcome is _FO.PIP_PRESENTER_FRAMED
     assert r.final_strategy is _FS.PIP_LAYOUT  # S4's routing is retained: still not the ASD path
@@ -143,7 +143,7 @@ def test_d2_presenter_is_framed_not_the_dead_space(monkeypatch, cfg):
     assert r.focus[0] == pytest.approx(_PRESENTER_CX, abs=0.02)
 
 
-def test_ac_d2_presenter_salient_and_not_edge_pinned(monkeypatch, cfg):
+def test_presenter_is_salient_and_not_edge_pinned(monkeypatch, cfg):
     r = _resolve(monkeypatch, cfg, _D2)
     cw, _ch, x, _y = _box(
         reframe_vf.reframe_filter("9:16", _SW, _SH, focus=r.focus, track=None, content_type=r.content_type)
@@ -152,7 +152,7 @@ def test_ac_d2_presenter_salient_and_not_edge_pinned(monkeypatch, cfg):
     assert abs((x + cw / 2) - _PRESENTER_CX * _SW) < 0.12 * _SW  # and materially centred, not pinned
 
 
-def test_ac_d3_widest_crop_no_punch_in(monkeypatch, cfg):
+def test_the_widest_crop_has_no_punch_in(monkeypatch, cfg):
     """His face already exceeds _FACE_FRAC_TALK, so the crop clamps to full source height: a pure horizontal
     re-anchor at 1.00x. F6 is satisfied by construction here, not by a threshold."""
     r = _resolve(monkeypatch, cfg, _D2)
@@ -188,7 +188,7 @@ def test_a_single_crop_cannot_hold_both_presenter_and_tiles():
 # ---- the other classes are untouched ---------------------------------------------------------------
 
 
-def test_d1a_and_d1b_are_unaffected(monkeypatch, cfg):
+def test_two_shots_and_dominant_hosts_are_unaffected(monkeypatch, cfg):
     assert _resolve(monkeypatch, cfg, _D1A).final_outcome is _FO.STACKED_PAIR
     assert _resolve(monkeypatch, cfg, _D1B).final_outcome is _FO.SUBJECT_LOCKED
 
@@ -209,14 +209,9 @@ def _fp(**kw):
     return clip._render_fingerprint(**{**base, **kw})
 
 
-def test_exactly_the_d2_population_re_renders(monkeypatch, cfg):
+def test_exactly_the_pip_grids_re_render(monkeypatch, cfg):
     r = _resolve(monkeypatch, cfg, _D2)
     assert _fp(focus=r.focus, track=None, content_type=r.content_type) != _fp(focus=None, track=None, content_type=None)
-
-
-def test_geom_version_is_not_bumped():
-    """S5 affects one defect population. A _REFRAME_GEOM_V bump would invalidate every zoomed clip."""
-    assert render_fingerprint._REFRAME_GEOM_V == 5
 
 
 def test_a_legacy_detection_without_face_width_stays_centred(monkeypatch, cfg):

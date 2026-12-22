@@ -172,22 +172,23 @@ def test_stage_inbox_audio_only_still_archived(tmp_path, mocker):
     assert staged.counts.skipped == 1
 
 
-def test_has_video_stream_tolerates_trailing_csv_comma(tmp_path, mocker):
-    # ffprobe `-of csv=p=0` emits "video," (a trailing empty field) on some HEVC .mov muxings — a
-    # REAL case from real footage (two clips were silently dropped). An exact `== "video"` check
-    # then reads "video," != "video" and DROPS a genuine video as audio-only — the exact data-loss
-    # this guard exists to prevent, inverted. Parse the codec_type token robustly, not by equality.
-    cp = subprocess.CompletedProcess(["ffprobe"], 0, stdout="video,\n", stderr="")
+@pytest.mark.parametrize(
+    ("stdout", "filename", "expected"),
+    [
+        # ffprobe `-of csv=p=0` emits "video," (a trailing empty field) on some HEVC .mov muxings — a
+        # REAL case from real footage (two clips were silently dropped). An exact `== "video"` check
+        # then reads "video," != "video" and DROPS a genuine video as audio-only — the exact data-loss
+        # this guard exists to prevent, inverted. Parse the codec_type token robustly, not by equality.
+        pytest.param("video,\n", "a.mov", True, id="tolerates_trailing_csv_comma"),
+        # The robust parse must NOT regress the audio-only drop: `-select_streams v:0` matches nothing,
+        # ffprobe prints an empty stdout -> still False (audio masquerading as a 9:16 clip stays out).
+        pytest.param("\n", "a.m4a", False, id="still_false_for_audio_only"),
+    ],
+)
+def test_has_video_stream_reads_ffprobe_output(tmp_path, mocker, stdout, filename, expected):
+    cp = subprocess.CompletedProcess(["ffprobe"], 0, stdout=stdout, stderr="")
     mocker.patch("fanops.media_probe.subprocess.run", return_value=cp)
-    assert has_video_stream(tmp_path / "a.mov") is True
-
-
-def test_has_video_stream_still_false_for_audio_only(tmp_path, mocker):
-    # The robust parse must NOT regress the audio-only drop: `-select_streams v:0` matches nothing,
-    # ffprobe prints an empty stdout -> still False (audio masquerading as a 9:16 clip stays out).
-    cp = subprocess.CompletedProcess(["ffprobe"], 0, stdout="\n", stderr="")
-    mocker.patch("fanops.media_probe.subprocess.run", return_value=cp)
-    assert has_video_stream(tmp_path / "a.m4a") is False
+    assert has_video_stream(tmp_path / filename) is expected
 
 
 def test_download_url_is_time_bounded(tmp_path, mocker):

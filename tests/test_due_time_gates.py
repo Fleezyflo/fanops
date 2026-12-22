@@ -1,4 +1,4 @@
-# tests/test_m_series_gates.py — R4: the M-series time-gate contract. A single `is_due_or_past`
+# tests/test_due_time_gates.py — R4: the M-series time-gate contract. A single `is_due_or_past`
 # helper in timeutil owns the "ready to fire on the next tick" gate (publish_due / go_live `<=`
 # semantics); `_seconds_away` owns the imminent-fire band. `reschedule_bucket` MUST leave every
 # queued post strictly-future when it returns — an unparseable scheduled_time is sent back to
@@ -89,7 +89,7 @@ def test_is_due_or_past_contract():
 # ---- B: regression pins — reschedule_bucket leaves no past-due / no garbage ----
 # These pass on the unfixed code TODAY (the spreader incidentally overwrites both) — they're pinned
 # so the upcoming consolidation refactor at golive.py / views.py / post/run.py does not regress the
-# invariant. The test_m_series_gates.py file as a whole exists to make the contract explicit.
+# invariant. The test_due_time_gates.py file as a whole exists to make the contract explicit.
 def test_reschedule_bucket_result_is_strictly_future(tmp_path):
     """B1: after reschedule_bucket returns OK, every queued post it moved has a scheduled_time
     strictly > now. Holds today by virtue of suggest_times_for_batch; pinned so the helper

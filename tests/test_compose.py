@@ -382,33 +382,29 @@ def test_prepend_passes_intro_tease_and_seconds_to_renderer(tmp_path):
     assert seen == {"intro": str(intro), "tease": "3 incoming", "secs": 1.5, "t": 42.0}
 
 
-def test_compose_rejects_a_short_corrupt_render(tmp_path):
-    # compose-gate: a composite WRAPS the base, so a nonempty output SHORTER than the base is corrupt
-    # (dropped base body) and must fail open to the base, mirroring prepend_intro's duration gate.
+@pytest.mark.parametrize(
+    ("rendered", "rendered_seconds", "shipped"),
+    [
+        # compose-gate: a composite WRAPS the base, so a nonempty output SHORTER than the base is corrupt
+        # (dropped base body) and must fail open to the base, mirroring prepend_intro's duration gate.
+        # nonempty but corrupt
+        # composite SHORTER than base
+        # fail-open to the base, not shipped
+        pytest.param(b"X", 1.0, False, id="rejects_a_short_corrupt_render"),
+        # wraps -> longer than base
+        pytest.param(b"XXXX", 12.0, True, id="accepts_a_valid_wrap"),
+    ],
+)
+def test_compose_ships_only_a_full_length_render(tmp_path, rendered, rendered_seconds, shipped):
     base = tmp_path / "b.mp4"
     base.write_bytes(b"BASE")
     out = tmp_path / "o.mp4"
 
     def render(b, o, spec, *, timeout):
-        Path(o).write_bytes(b"X")  # nonempty but corrupt
+        Path(o).write_bytes(rendered)
 
-    probes = {str(base): 10.0, str(out): 1.0}  # composite SHORTER than base
+    probes = {str(base): 10.0, str(out): rendered_seconds}
     ok = compose_clip(
         str(base), str(out), TemplateSpec(title="hi"), render=render, probe_duration=lambda p: probes.get(p)
     )
-    assert ok is False  # fail-open to the base, not shipped
-
-
-def test_compose_accepts_a_valid_wrap(tmp_path):
-    base = tmp_path / "b.mp4"
-    base.write_bytes(b"BASE")
-    out = tmp_path / "o.mp4"
-
-    def render(b, o, spec, *, timeout):
-        Path(o).write_bytes(b"XXXX")
-
-    probes = {str(base): 10.0, str(out): 12.0}  # wraps -> longer than base
-    ok = compose_clip(
-        str(base), str(out), TemplateSpec(title="hi"), render=render, probe_duration=lambda p: probes.get(p)
-    )
-    assert ok is True
+    assert ok is shipped

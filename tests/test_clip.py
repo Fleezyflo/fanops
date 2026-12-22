@@ -436,16 +436,16 @@ def _render_with_batch_subs(tmp_path, mocker, monkeypatch, *, global_on, batch_b
     return _vf_of(captured["cmd"]), cfg
 
 
-def test_batch_burn_subs_true_does_not_restore_transcript_burn(tmp_path, mocker, monkeypatch):
-    # Batch burn_subs=True no longer forces transcript burn — hookless -> clean clip.
-    vf, cfg = _render_with_batch_subs(tmp_path, mocker, monkeypatch, global_on=False, batch_burn=True)
-    assert "subtitles=" not in vf
-    assert vf == reframe_filter("9:16", 1920, 1080)
-    assert not list(cfg.clips.glob("*.ass"))
-
-
-def test_batch_burn_subs_false_suppresses_transcript(tmp_path, mocker, monkeypatch):
-    vf, cfg = _render_with_batch_subs(tmp_path, mocker, monkeypatch, global_on=True, batch_burn=False)
+@pytest.mark.parametrize(
+    ("global_on", "batch_burn"),
+    [
+        # Batch burn_subs=True no longer forces transcript burn — hookless -> clean clip.
+        pytest.param(False, True, id="true_does_not_restore_transcript_burn"),
+        pytest.param(True, False, id="false_suppresses_transcript"),
+    ],
+)
+def test_a_batch_never_burns_the_transcript(tmp_path, mocker, monkeypatch, global_on, batch_burn):
+    vf, cfg = _render_with_batch_subs(tmp_path, mocker, monkeypatch, global_on=global_on, batch_burn=batch_burn)
     assert "subtitles=" not in vf
     assert vf == reframe_filter("9:16", 1920, 1080)
     assert not list(cfg.clips.glob("*.ass"))
@@ -497,9 +497,19 @@ def test_hook_burn_failed_false_for_clean_clip(tmp_path, mocker, monkeypatch):
     assert clip.state is ClipState.rendered and clip.hook_burn_failed is False
 
 
-def test_render_clean_when_no_hook_even_if_burn_subs_on(tmp_path, mocker, monkeypatch):
-    # No hook -> clean clip even when FANOPS_BURN_SUBS=1 and the source has a transcript.
-    monkeypatch.setenv("FANOPS_BURN_SUBS", "1")
+@pytest.mark.parametrize(
+    "burn_subs",
+    [
+        # No hook -> clean clip even when FANOPS_BURN_SUBS=1 and the source has a transcript.
+        pytest.param("1", id="even_if_burn_subs_on"),
+        # No hook AND transcript captions not burned -> a CLEAN clip: no "subtitles=" in -vf, no .ass.
+        # explicit OFF (same render outcome)
+        # nothing to burn -> clean clip
+        pytest.param("0", id="and_subs_off"),
+    ],
+)
+def test_render_is_clean_without_a_hook(tmp_path, mocker, monkeypatch, burn_subs):
+    monkeypatch.setenv("FANOPS_BURN_SUBS", burn_subs)
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
     led.add_source(
@@ -528,40 +538,6 @@ def test_render_clean_when_no_hook_even_if_burn_subs_on(tmp_path, mocker, monkey
     led, clip = render_moment(led, cfg, "mom_1", aspect=Fmt.r9x16)
     assert clip.state is ClipState.rendered
     assert "subtitles=" not in _vf_of(captured["cmd"])
-    assert not list(cfg.clips.glob("*.ass"))
-
-
-def test_render_clean_when_no_hook_and_subs_off(tmp_path, mocker, monkeypatch):
-    # No hook AND transcript captions not burned -> a CLEAN clip: no "subtitles=" in -vf, no .ass.
-    monkeypatch.setenv("FANOPS_BURN_SUBS", "0")  # explicit OFF (same render outcome)
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    led.add_source(
-        Source(
-            id="src_1",
-            source_path=str(cfg.sources / "src_1.mp4"),
-            width=1920,
-            height=1080,
-            transcript=[{"start": 0.0, "end": 3.0, "text": "hello world"}],
-        )
-    )
-    led.add_moment(
-        Moment(
-            id="mom_1",
-            parent_id="src_1",
-            content_token="0-7",
-            start=0,
-            end=7,
-            reason="r",
-            state=MomentState.decided,
-            hook=None,
-        )
-    )
-    captured = {}
-    mocker.patch("fanops.clip.subprocess.run", side_effect=_fake_run_writing_clip(captured))
-    led, clip = render_moment(led, cfg, "mom_1", aspect=Fmt.r9x16)
-    assert clip.state is ClipState.rendered
-    assert "subtitles=" not in _vf_of(captured["cmd"])  # nothing to burn -> clean clip
     assert not list(cfg.clips.glob("*.ass"))
 
 
@@ -641,25 +617,28 @@ def test_render_moment_records_error_when_ffmpeg_hangs(tmp_path, mocker):
 # --- fit_window default is the picked moment (no talk/song/short floor or ceiling) -------------
 
 
-def test_fit_window_default_keeps_short_pick():
-    assert fit_window(10.0, 13.0, 120.0) == (10.0, 13.0)
+@pytest.mark.parametrize(
+    ("end", "duration"),
+    [
+        pytest.param(13.0, 120.0, id="default_keeps_short_pick"),
+        pytest.param(40.0, 120.0, id="default_keeps_long_pick"),
+        pytest.param(12.0, 0.0, id="unprobed_duration_keeps_pick"),
+    ],
+)
+def test_fit_window_by_default_keeps_the_pick(end, duration):
+    assert fit_window(10.0, end, duration) == (10.0, end)
 
 
-def test_fit_window_default_keeps_long_pick():
-    assert fit_window(10.0, 40.0, 120.0) == (10.0, 40.0)
-
-
-def test_fit_window_eof_clamps_when_hi_is_duration():
-    # duration != hi so an honoured-hi clamp would be visible (end=20). hi is ignored; EOF uses duration.
-    assert fit_window(10.0, 50.0, 30.0, lo=0.0, hi=20.0) == (10.0, 30.0)
-
-
-def test_fit_window_optional_floor_does_not_pad():
-    assert fit_window(10.0, 13.0, 120.0, lo=12.0, hi=22.0) == (10.0, 13.0)
-
-
-def test_fit_window_unprobed_duration_keeps_pick():
-    assert fit_window(10.0, 12.0, 0.0) == (10.0, 12.0)
+@pytest.mark.parametrize(
+    ("end", "duration", "lo", "hi", "fitted_end"),
+    [
+        # duration != hi so an honoured-hi clamp would be visible (end=20). hi is ignored; EOF uses duration.
+        pytest.param(50.0, 30.0, 0.0, 20.0, 30.0, id="eof_clamps_when_hi_is_duration"),
+        pytest.param(13.0, 120.0, 12.0, 22.0, 13.0, id="optional_floor_does_not_pad"),
+    ],
+)
+def test_fit_window_with_a_band_never_pads(end, duration, lo, hi, fitted_end):
+    assert fit_window(10.0, end, duration, lo=lo, hi=hi) == (10.0, fitted_end)
 
 
 def _capture_render(tmp_path, mocker, start, end, *, duration):
@@ -704,14 +683,19 @@ def _capture_render(tmp_path, mocker, start, end, *, duration):
 # --- render uses picked window (EOF clamp only — no band grow/trim) ---------------------
 
 
-def test_render_moment_keeps_short_pick_unchanged(tmp_path, mocker):
-    ss, dur = _capture_render(tmp_path, mocker, 10.0, 14.0, duration=120.0)  # 4s pick stays 4s
-    assert ss == 10.0 and dur == 4.0
-
-
-def test_render_moment_keeps_in_band_window(tmp_path, mocker):
-    ss, dur = _capture_render(tmp_path, mocker, 10.0, 28.0, duration=120.0)  # 18s pick already
-    assert ss == 10.0 and dur == 18.0  # left exactly as picked
+@pytest.mark.parametrize(
+    ("end", "seconds"),
+    [
+        # 4s pick stays 4s
+        pytest.param(14.0, 4.0, id="short_pick_unchanged"),
+        # 18s pick already
+        # left exactly as picked
+        pytest.param(28.0, 18.0, id="in_band_window"),
+    ],
+)
+def test_render_moment_keeps_the_picked_length(tmp_path, mocker, end, seconds):
+    ss, dur = _capture_render(tmp_path, mocker, 10.0, end, duration=120.0)
+    assert ss == 10.0 and dur == seconds
 
 
 # --- boundary snapping: snap_window may still slide if called; render must NOT call it ---------
@@ -719,16 +703,40 @@ def test_render_moment_keeps_in_band_window(tmp_path, mocker):
 # same Δ. This file's RENDER tests lock pick identity. No independent end snap.
 
 
-def test_snap_window_pulls_start_to_line_start():
-    # snap_window itself may still slide if the function is left in the module;
-    # render must NOT call it. This test file's RENDER tests lock identity.
-    tr = [{"start": 9.4, "end": 12.0, "text": "a"}, {"start": 12.0, "end": 16.0, "text": "b"}]
-    assert snap_window(10.0, 16.0, tr) == (9.4, 15.4)  # mid-line start 10.0 -> 9.4; end follows Δ=-0.6
-
-
-def test_snap_window_extends_end_to_line_end():
-    tr = [{"start": 0.0, "end": 4.0, "text": "a"}, {"start": 4.0, "end": 17.2, "text": "b"}]
-    assert snap_window(0.0, 16.5, tr) == (0.0, 16.5)  # start already on a line start -> identity (no end snap)
+@pytest.mark.parametrize(
+    ("lines", "snapped", "start", "end"),
+    [
+        # snap_window itself may still slide if the function is left in the module;
+        # render must NOT call it. This test file's RENDER tests lock identity.
+        # mid-line start 10.0 -> 9.4; end follows Δ=-0.6
+        pytest.param(
+            [{"start": 9.4, "end": 12.0, "text": "a"}, {"start": 12.0, "end": 16.0, "text": "b"}],
+            (9.4, 15.4),
+            10.0,
+            16.0,
+            id="pulls_start_to_line_start",
+        ),
+        # start already on a line start -> identity (no end snap)
+        pytest.param(
+            [{"start": 0.0, "end": 4.0, "text": "a"}, {"start": 4.0, "end": 17.2, "text": "b"}],
+            (0.0, 16.5),
+            0.0,
+            16.5,
+            id="extends_end_to_line_end",
+        ),
+        # start-only slide to 13.0 keeps the 0.2s span; independent-edge snap would have inverted
+        pytest.param(
+            [{"start": 13.0, "end": 99.0, "text": "late"}, {"start": 0.0, "end": 12.5, "text": "early"}],
+            (13.0, 13.2),
+            12.9,
+            13.1,
+            id="never_inverts",
+        ),
+    ],
+)
+def test_snap_window_moves_to_line_edges(lines, snapped, start, end):
+    tr = lines
+    assert snap_window(start, end, tr) == snapped
 
 
 def test_snap_window_leaves_edges_with_no_near_boundary():
@@ -744,12 +752,6 @@ def test_snap_window_no_transcript_is_identity():
 def test_snap_window_ignores_malformed_lines():
     tr = [{"text": "no times"}, {"start": 9.5, "end": 20.0, "text": "ok"}]
     assert snap_window(10.0, 20.4, tr) == (9.5, 19.9)  # malformed skipped; start 9.5, end follows Δ=-0.5
-
-
-def test_snap_window_never_inverts():
-    # start-only slide to 13.0 keeps the 0.2s span; independent-edge snap would have inverted
-    tr = [{"start": 13.0, "end": 99.0, "text": "late"}, {"start": 0.0, "end": 12.5, "text": "early"}]
-    assert snap_window(12.9, 13.1, tr) == (13.0, 13.2)
 
 
 def test_snap_window_clamps_end_to_duration():

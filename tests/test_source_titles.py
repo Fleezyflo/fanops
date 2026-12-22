@@ -1,6 +1,8 @@
 # tests/test_source_titles.py — U1: pipeline source titles stamped at first moment-pick ingest.
 import json
 
+import pytest
+
 from fanops.agentstep import latest_request_id, response_path
 from fanops.config import Config
 from fanops.ledger import Ledger
@@ -74,16 +76,39 @@ def test_stamp_once_from_first_decision(tmp_path):
     assert led.sources["src_1"].title == "Studio freestyle session"
 
 
-def test_second_account_does_not_overwrite(tmp_path):
+@pytest.mark.parametrize(
+    ("handles", "first_key", "first_title", "second_key", "second_title", "title"),
+    [
+        pytest.param(
+            ["a", "b"],
+            "src_1.a",
+            "First account title",
+            "src_1.b",
+            "Second account title",
+            "First account title",
+            id="second_account_does_not_overwrite",
+        ),
+        pytest.param(
+            ["zeta", "alpha"],
+            "src_1.zeta",
+            "Zeta title",
+            "src_1.alpha",
+            "Alpha title",
+            "Alpha title",
+            id="dotted_path_stamps",
+        ),
+    ],
+)
+def test_one_account_titles_the_source(tmp_path, handles, first_key, first_title, second_key, second_title, title):
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
     _src(led, cfg)
-    accts = _seed_multi_pick_persona_accounts(cfg, ["a", "b"])
+    accts = _seed_multi_pick_persona_accounts(cfg, handles)
     led = request_moments(led, cfg, "src_1", accounts=accts)
-    _write_dec(cfg, "src_1.a", "src_1", picks=[_mp(0, 8)], source_title="First account title")
-    _write_dec(cfg, "src_1.b", "src_1", picks=[_mp(20, 28)], source_title="Second account title")
+    _write_dec(cfg, first_key, "src_1", picks=[_mp(0, 8)], source_title=first_title)
+    _write_dec(cfg, second_key, "src_1", picks=[_mp(20, 28)], source_title=second_title)
     led = ingest_moments(led, cfg, "src_1")
-    assert led.sources["src_1"].title == "First account title"
+    assert led.sources["src_1"].title == title
 
 
 def test_absent_field_tolerated(tmp_path):
@@ -121,15 +146,3 @@ def test_source_display_title_fallback():
     assert source_display_title(Source(id="fallback_id", source_path="")) == "fallback_id"
     titled = Source(id="x", source_path="/a.mp4", title="Custom Title")
     assert source_display_title(titled) == "Custom Title"
-
-
-def test_dotted_path_stamps(tmp_path):
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    _src(led, cfg)
-    accts = _seed_multi_pick_persona_accounts(cfg, ["zeta", "alpha"])
-    led = request_moments(led, cfg, "src_1", accounts=accts)
-    _write_dec(cfg, "src_1.zeta", "src_1", picks=[_mp(0, 8)], source_title="Zeta title")
-    _write_dec(cfg, "src_1.alpha", "src_1", picks=[_mp(20, 28)], source_title="Alpha title")
-    led = ingest_moments(led, cfg, "src_1")
-    assert led.sources["src_1"].title == "Alpha title"

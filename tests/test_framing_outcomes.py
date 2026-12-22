@@ -289,14 +289,14 @@ def test_skipped_required_strategy_cannot_license_a_centre():
 # ---------------------------------------------------------------------------- C-1: exception compatibility
 
 
-def test_C1_capture_failures_defaults_to_False():
+def test_capture_failures_defaults_to_False():
     """A flipped default would silently convert production fail-loud into fail-open."""
     import inspect
 
     assert inspect.signature(framing._resolve).parameters["capture_failures"].default is False
 
 
-def test_C1_preflight_is_fatal_in_both_modes(cfg, monkeypatch):
+def test_preflight_is_fatal_in_both_modes(cfg, monkeypatch):
     import cv2
 
     monkeypatch.setattr(cv2.FaceDetectorYN, "create", staticmethod(lambda *a, **k: None))
@@ -309,7 +309,7 @@ def test_C1_preflight_is_fatal_in_both_modes(cfg, monkeypatch):
         clipmod._resolve_framing(cfg, _Src(), 0.0, 10.0)
 
 
-def test_C1_render_account_cut_handlers_are_untouched(cfg, monkeypatch, tmp_path):
+def test_render_account_cut_handlers_are_untouched(cfg, monkeypatch, tmp_path):
     """ToolchainMissingError still RE-RAISES from a real render_account_cut call (no source scan)."""
     import cv2
 

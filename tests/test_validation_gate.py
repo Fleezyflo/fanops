@@ -3,6 +3,8 @@
 # shape-proven analyzed metric (track._auto_validate_metrics_shape).
 import json
 
+import pytest
+
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Platform, Post, PostState
@@ -21,16 +23,18 @@ def test_unvalidated_without_cutover_file(tmp_path):
     assert learning_validated(Config(root=tmp_path)) is False
 
 
-def test_validated_after_metrics_confirmed(tmp_path):
+@pytest.mark.parametrize(
+    ("state", "validated"),
+    [
+        pytest.param({"metrics_confirmed": True}, True, id="validated_after_metrics_confirmed"),
+        # a legacy stamp without metrics confirmed
+        pytest.param({"submission_id": "s1"}, False, id="unvalidated_when_only_posted_not_metrics"),
+    ],
+)
+def test_only_confirmed_metrics_validate_learning(tmp_path, state, validated):
     cfg = Config(root=tmp_path)
-    _write_state(cfg, {"metrics_confirmed": True})
-    assert learning_validated(cfg) is True
-
-
-def test_unvalidated_when_only_posted_not_metrics(tmp_path):
-    cfg = Config(root=tmp_path)
-    _write_state(cfg, {"submission_id": "s1"})  # a legacy stamp without metrics confirmed
-    assert learning_validated(cfg) is False
+    _write_state(cfg, state)
+    assert learning_validated(cfg) is validated
 
 
 def test_unvalidated_on_corrupt_cutover(tmp_path):

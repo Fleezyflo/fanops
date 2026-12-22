@@ -11,7 +11,7 @@ from fanops.reconcile import reconcile_due
 from tests.conftest import ledger_lock_is_free
 
 
-def test_h10_transcribe_cold_cache_never_shells_in_lock(tmp_path, mocker, monkeypatch):
+def test_transcribe_cold_cache_never_shells_in_lock(tmp_path, mocker, monkeypatch):
     """H10: in_lock=True + cold cache → defer or typed miss; whisper never invoked under the flock."""
     monkeypatch.setenv("FANOPS_ISOLATE_VOCALS", "0")
     cfg = Config(root=tmp_path)
@@ -30,7 +30,7 @@ def test_h10_transcribe_cold_cache_never_shells_in_lock(tmp_path, mocker, monkey
     assert led.sources["src_1"].state is SourceState.catalogued
 
 
-def test_m05_ingest_stage_hash_copy_lock_free_and_dedup(tmp_path, monkeypatch, mocker):
+def test_ingest_stage_hash_copy_lock_free_and_dedup(tmp_path, monkeypatch, mocker):
     """M05: sha256/copy2 lock-free; double-stage → one ledger row."""
     monkeypatch.chdir(tmp_path)
     cfg = Config(root=tmp_path)
@@ -63,7 +63,7 @@ def test_m05_ingest_stage_hash_copy_lock_free_and_dedup(tmp_path, monkeypatch, m
     assert len(Ledger.load(cfg).sources) == 1
 
 
-def test_m04_reconcile_liveness_branches_lock_free_and_applied(tmp_path, monkeypatch, mocker):
+def test_reconcile_liveness_branches_lock_free_and_applied(tmp_path, monkeypatch, mocker):
     """M04: liveness enrichment runs lock-free; IG rests on Zernio's confirmation only."""
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("FANOPS_POSTER", "zernio")

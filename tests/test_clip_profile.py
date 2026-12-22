@@ -53,11 +53,20 @@ def test_load_unknown_clip_profile_does_not_crash(tmp_path):
     assert "weird" in problems or "clip_profile" in problems
 
 
-def test_resolve_clip_profile_uses_account_override(tmp_path):
+@pytest.mark.parametrize(
+    ("override", "expected"),
+    [
+        # account's own length wins
+        pytest.param("long", "long", id="uses_account_override"),
+        # whitespace-only override is no override
+        pytest.param("   ", "talk", id="blank_override_falls_back"),
+    ],
+)
+def test_resolve_clip_profile_by_account_override(tmp_path, override, expected):
     cfg = Config(root=tmp_path)
-    _seed(cfg, [_acct("a", clip_profile="long")])
+    _seed(cfg, [_acct("a", clip_profile=override)])
     a = Accounts.load(cfg).accounts[0]
-    assert cfg.resolve_clip_profile(a) == "long"  # account's own length wins
+    assert cfg.resolve_clip_profile(a) == expected
 
 
 def test_resolve_clip_profile_falls_back_to_global(tmp_path, monkeypatch):
@@ -72,13 +81,6 @@ def test_resolve_clip_profile_falls_back_to_global(tmp_path, monkeypatch):
 def test_resolve_clip_profile_none_account(tmp_path):
     cfg = Config(root=tmp_path)
     assert cfg.resolve_clip_profile(None) == "talk"  # no account -> the global profile
-
-
-def test_resolve_clip_profile_blank_override_falls_back(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed(cfg, [_acct("a", clip_profile="   ")])  # whitespace-only override is no override
-    a = Accounts.load(cfg).accounts[0]
-    assert cfg.resolve_clip_profile(a) == "talk"
 
 
 def test_resolved_profiles_select_distinct_bands(tmp_path):

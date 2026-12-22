@@ -1730,7 +1730,7 @@ def test_reopen_tiktok_no_detail_and_unpollable_without_candidate(tmp_path):
     assert out.posts["ig_nd"].state is PostState.failed
 
 
-def test_d3_no_detail_without_sid_is_not_stolen_from_remint(tmp_path):
+def test_no_detail_without_sid_is_not_stolen_from_remint(tmp_path):
     from fanops import reconcile as rec_mod
 
     cfg = Config(root=tmp_path)

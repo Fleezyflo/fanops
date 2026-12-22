@@ -2,6 +2,8 @@ import json
 import subprocess
 from pathlib import Path
 
+import pytest
+
 from fanops.adjust import amplify
 from fanops.agentstep import gate_keys_for, latest_request_id, pending, request_path, response_path
 from fanops.config import Config
@@ -1524,8 +1526,16 @@ def test_decide_hooks_keeps_viewer_pov_hook(tmp_path):
     assert led.moments_of("src_1")[0].hook == "the part you'll replay"  # viewer-POV ships
 
 
-def test_decide_hooks_does_not_strip_perspective_from_per_account_hooks(tmp_path):
-    # P6: ingest no longer persists hooks_by_persona — only the shared `hook` lands on m.hook.
+@pytest.mark.parametrize(
+    "account_hook",
+    [
+        # P6: ingest no longer persists hooks_by_persona — only the shared `hook` lands on m.hook.
+        pytest.param("he flips the whole beat", id="does_not_strip_perspective_from_per_account_hooks"),
+        # P6: off-brand keys in decision hooks_by_persona are ignored — only the shared hook is gated + persisted.
+        pytest.param("please stream this, link in bio", id="rejects_off_brand_per_account_hook_falls_back"),
+    ],
+)
+def test_decide_hooks_keeps_the_base_hook_whatever_an_account_hook_says(tmp_path, account_hook):
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
     _src(led, cfg)
@@ -1538,7 +1548,7 @@ def test_decide_hooks_does_not_strip_perspective_from_per_account_hooks(tmp_path
         {
             "14.00-34.00": (
                 "the part you'll replay",
-                {"a": "you won't expect the switch", "b": "he flips the whole beat"},
+                {"a": "you won't expect the switch", "b": account_hook},
             )
         },
     )
@@ -1561,28 +1571,6 @@ def test_decide_hooks_rejects_off_brand_hook_to_clean_clip(tmp_path):
     m = led.moments_of("src_1")[0]
     assert m.hook is None  # off-brand -> clean clip, not burned
     assert m.hook_removed == "sorry but you'll replay this part"  # preserved for Review
-
-
-def test_decide_hooks_rejects_off_brand_per_account_hook_falls_back(tmp_path):
-    # P6: off-brand keys in decision hooks_by_persona are ignored — only the shared hook is gated + persisted.
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    _src(led, cfg)
-    led = request_moments(led, cfg, "src_1")
-    led = _ingest_picks(led, cfg, "src_1", [MomentPick(start=14.0, end=34.0, reason="replay punchline")])
-    led = _decide_hooks(
-        led,
-        cfg,
-        "src_1",
-        {
-            "14.00-34.00": (
-                "the part you'll replay",
-                {"a": "you won't expect the switch", "b": "please stream this, link in bio"},
-            )
-        },
-    )
-    m = led.moments_of("src_1")[0]
-    assert m.hook == "the part you'll replay"
 
 
 def test_decide_hooks_drops_and_logs_unknown_persona_handle(tmp_path):

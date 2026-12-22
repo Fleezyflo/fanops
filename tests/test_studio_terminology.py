@@ -63,18 +63,21 @@ def test_term_macro_renders_keyboard_accessible_span(tmp_path):
 
 
 # ── placed ONCE at first use per surface ───────────────────────────────────────────────────────────
-def test_personas_defines_lever_once(tmp_path):
+@pytest.mark.parametrize(
+    ("path", "term"),
+    [
+        pytest.param("/personas", 'data-term="lever"', id="personas_defines_lever_once"),
+        # the intro defines it, once
+        pytest.param("/gates", 'data-term="moment"', id="gates_defines_moment_once"),
+        pytest.param("/golive", 'data-term="integration"', id="golive_defines_integration_once"),
+        pytest.param("/schedule", 'data-term="surface"', id="schedule_defines_surface_once"),
+    ],
+)
+def test_a_page_defines_its_term_once(tmp_path, path, term):
     cfg = Config(root=tmp_path)
     _accounts(cfg, [_active()])
-    html = _client(cfg).get("/personas").get_data(as_text=True)
-    assert html.count('data-term="lever"') == 1
-
-
-def test_gates_defines_moment_once(tmp_path):
-    cfg = Config(root=tmp_path)
-    _accounts(cfg, [_active()])
-    html = _client(cfg).get("/gates").get_data(as_text=True)
-    assert html.count('data-term="moment"') == 1  # the intro defines it, once
+    html = _client(cfg).get(path).get_data(as_text=True)
+    assert html.count(term) == 1
 
 
 def test_review_defines_moment_and_surface_at_most_once(tmp_path):
@@ -170,20 +173,6 @@ def test_cast_present_when_on_variant_term_absent(tmp_path, monkeypatch):
     html = _client(cfg).get("/review").get_data(as_text=True)
     assert html.count('data-term="cast"') == 1
     assert 'data-term="variant"' not in html
-
-
-def test_golive_defines_integration_once(tmp_path):
-    cfg = Config(root=tmp_path)
-    _accounts(cfg, [_active()])
-    html = _client(cfg).get("/golive").get_data(as_text=True)
-    assert html.count('data-term="integration"') == 1
-
-
-def test_schedule_defines_surface_once(tmp_path):
-    cfg = Config(root=tmp_path)
-    _accounts(cfg, [_active()])
-    html = _client(cfg).get("/schedule").get_data(as_text=True)
-    assert html.count('data-term="surface"') == 1
 
 
 def test_posted_and_lift_define_variant_once(tmp_path):

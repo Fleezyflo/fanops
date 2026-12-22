@@ -1,4 +1,6 @@
 # tests/test_speech_trust.py — segment_trusted / trusted_segments / window_has_trusted_speech / excerpt_for_window
+import pytest
+
 from fanops.models import Source, SourceState
 from fanops.speech_trust import (
     _AVG_LOGPROB_MIN,
@@ -44,9 +46,20 @@ def test_trust_tier_matrix():
     assert segment_trusted(empty, src_lang="en") is False
 
 
-def test_segment_trusted_accepts_clean_arabic_with_metadata():
-    seg = _seg(" ورا الستارة", avg_logprob=-0.3, no_speech_prob=0.05, compression_ratio=1.5)
-    assert segment_trusted(seg, src_lang="ar") is True
+@pytest.mark.parametrize(
+    ("avg_logprob", "text", "no_speech_prob", "compression_ratio", "src_lang", "trusted"),
+    [
+        pytest.param(-0.3, " ورا الستارة", 0.05, 1.5, "ar", True, id="accepts_clean_arabic_with_metadata"),
+        pytest.param(-1.5, "gibberish line", 0.1, 1.2, "en", False, id="rejects_low_avg_logprob"),
+        pytest.param(-0.3, "repeat repeat repeat", 0.1, 3.0, "en", False, id="rejects_high_compression_ratio"),
+        pytest.param(-0.2, "東西東西test", 0.05, 1.2, "en", False, id="rejects_cjk_on_en_source"),
+    ],
+)
+def test_segment_trusted_by_metadata_and_script(
+    avg_logprob, text, no_speech_prob, compression_ratio, src_lang, trusted
+):
+    seg = _seg(text, avg_logprob=avg_logprob, no_speech_prob=no_speech_prob, compression_ratio=compression_ratio)
+    assert segment_trusted(seg, src_lang=src_lang) is trusted
 
 
 def test_segment_trusted_accepts_high_no_speech_when_decoder_confident():
@@ -55,24 +68,9 @@ def test_segment_trusted_accepts_high_no_speech_when_decoder_confident():
     assert segment_trusted(seg, src_lang="ar") is True
 
 
-def test_segment_trusted_rejects_low_avg_logprob():
-    seg = _seg("gibberish line", avg_logprob=-1.5, no_speech_prob=0.1, compression_ratio=1.2)
-    assert segment_trusted(seg, src_lang="en") is False
-
-
-def test_segment_trusted_rejects_high_compression_ratio():
-    seg = _seg("repeat repeat repeat", avg_logprob=-0.3, no_speech_prob=0.1, compression_ratio=3.0)
-    assert segment_trusted(seg, src_lang="en") is False
-
-
 def test_segment_trusted_rejects_latin_junk_on_ar_source():
     seg = _seg("man shay khbar hada", src_lang="ar")  # no metadata — script heuristic only
     assert segment_trusted(seg, src_lang="ar") is False
-
-
-def test_segment_trusted_rejects_cjk_on_en_source():
-    seg = _seg("東西東西test", avg_logprob=-0.2, no_speech_prob=0.05, compression_ratio=1.2)
-    assert segment_trusted(seg, src_lang="en") is False
 
 
 def test_segment_trusted_recomputes_ignoring_stale_stamp():

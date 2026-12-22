@@ -62,17 +62,26 @@ def _clip(led, cfg):
     _ensure_completed_lock(cfg, "src_1")
 
 
-def test_brand_risk_flags_offbrand_english():
-    assert brand_risk_flag("sorry pls stream my song 🥺") is not None
-    assert brand_risk_flag("link in bio, official drop from the label") is not None
-    assert brand_risk_flag("no warning. just impact. 🔥") is None
-
-
-def test_brand_risk_flags_offbrand_arabic():
-    # FIX F33: Arabic begging/please-stream must be caught too.
-    assert brand_risk_flag("اسمعوا الأغنية من فضلكم 🥺") is not None  # "please listen"
-    assert brand_risk_flag("لينك في البايو") is not None  # "link in bio"
-    assert brand_risk_flag("ما في تحذير. بس تأثير.") is None  # clean bravado
+@pytest.mark.parametrize(
+    ("begging", "link_in_bio", "clean"),
+    [
+        pytest.param(
+            "sorry pls stream my song 🥺",
+            "link in bio, official drop from the label",
+            "no warning. just impact. 🔥",
+            id="english",
+        ),
+        # FIX F33: Arabic begging/please-stream must be caught too.
+        # "please listen"
+        # "link in bio"
+        # clean bravado
+        pytest.param("اسمعوا الأغنية من فضلكم 🥺", "لينك في البايو", "ما في تحذير. بس تأثير.", id="arabic"),
+    ],
+)
+def test_brand_risk_flags_offbrand_captions(begging, link_in_bio, clean):
+    assert brand_risk_flag(begging) is not None
+    assert brand_risk_flag(link_in_bio) is not None
+    assert brand_risk_flag(clean) is None
 
 
 def test_request_captions_writes_surfaces_and_language(tmp_path):
@@ -399,12 +408,21 @@ def _seed_clip_awaiting_captions(tmp_path, src_lang="en"):
     return cfg, led
 
 
-def test_caption_in_wrong_language_is_held(tmp_path):
+@pytest.mark.parametrize(
+    "language",
+    [
+        pytest.param("fr", id="in_wrong_language_is_held"),
+        # Normalization must NOT weaken the real control: fr vs en still holds (regression guard).
+        # region tag on a TRUE mismatch
+        pytest.param("fr-FR", id="genuine_mismatch_still_held_after_normalization"),
+    ],
+)
+def test_a_caption_in_another_language_is_held(tmp_path, language):
     cfg, led = _seed_clip_awaiting_captions(tmp_path, src_lang="en")
     rid = latest_request_id(cfg, "captions", "c1")
     response_path(cfg, "captions", "c1").write_text(
         CaptionSet(
-            request_id=rid, items=[CaptionItem(surface="a/instagram", caption="bonjour le monde", language="fr")]
+            request_id=rid, items=[CaptionItem(surface="a/instagram", caption="bonjour le monde", language=language)]
         ).model_dump_json()
     )
     led = ingest_captions(led, cfg, "c1")
@@ -447,20 +465,6 @@ def test_caption_same_base_language_with_region_or_case_is_not_held(tmp_path, it
     led = ingest_captions(led, cfg, "c1")
     assert led.clips["c1"].state is ClipState.captioned  # not a false-positive hold
     assert led.clips["c1"].held is False
-
-
-def test_caption_genuine_mismatch_still_held_after_normalization(tmp_path):
-    # Normalization must NOT weaken the real control: fr vs en still holds (regression guard).
-    cfg, led = _seed_clip_awaiting_captions(tmp_path, src_lang="en")
-    rid = latest_request_id(cfg, "captions", "c1")
-    response_path(cfg, "captions", "c1").write_text(
-        CaptionSet(
-            request_id=rid, items=[CaptionItem(surface="a/instagram", caption="bonjour le monde", language="fr-FR")]
-        ).model_dump_json()
-    )  # region tag on a TRUE mismatch
-    led = ingest_captions(led, cfg, "c1")
-    assert led.clips["c1"].state is ClipState.held
-    assert "language" in (led.clips["c1"].held_reason or "").lower()
 
 
 # --- T2 (audit b): the off-brand HOLD lists are operator-tunable via 00_control/tuning.json ---

@@ -6,6 +6,8 @@
 # the swap-edge test proves a post-captioning re-cast degrades safely via the crosspost `cap is None` net.
 import json
 
+import pytest
+
 from fanops.accounts import Accounts
 from fanops.agentstep import latest_request_id, request_path, response_path
 from fanops.caption import caption_request_stale, ingest_captions, request_captions
@@ -77,7 +79,14 @@ def test_caption_request_stale_when_surface_set_drifts(tmp_path):
     assert caption_request_stale(cfg, "clip_x", want_both) is True
 
 
-def test_caption_request_stale_legacy_no_fingerprint_wrong_menu(tmp_path):
+@pytest.mark.parametrize(
+    "menu_key",
+    [
+        pytest.param("hashtag_store", id="no_fingerprint_wrong_menu"),
+        pytest.param("corpus", id="corpus_key_wrong_menu"),
+    ],
+)
+def test_a_caption_request_with_a_legacy_menu_is_stale(tmp_path, menu_key):
     from fanops.agentstep import write_request
     from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Source
     from fanops.source_tags_sidecar import source_tag_locks_path
@@ -118,9 +127,7 @@ def test_caption_request_stale_legacy_no_fingerprint_wrong_menu(tmp_path):
         key="clip_1",
         payload={
             "clip_id": "clip_1",
-            "surfaces": [
-                {"surface": "a/instagram", "platform": "instagram", "hashtag_store": ["#alpha", "#beta", "#gamma"]}
-            ],
+            "surfaces": [{"surface": "a/instagram", "platform": "instagram", menu_key: ["#alpha", "#beta", "#gamma"]}],
         },
     )
     assert caption_request_stale(cfg, "clip_1", want) is True
@@ -164,53 +171,6 @@ def test_caption_request_stale_legacy_no_fingerprint_even_if_menu_matches(tmp_pa
         payload={
             "clip_id": "clip_1",
             "surfaces": [{"surface": "a/instagram", "platform": "instagram", "hashtag_store": ["#alpha"]}],
-        },
-    )
-    assert caption_request_stale(cfg, "clip_1", want) is True
-
-
-def test_caption_request_stale_legacy_corpus_key_wrong_menu(tmp_path):
-    from fanops.agentstep import write_request
-    from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Source
-    from fanops.source_tags_sidecar import source_tag_locks_path
-
-    cfg = Config(root=tmp_path)
-    want = [("a", Platform.instagram)]
-    lock_p = source_tag_locks_path(cfg)
-    lock_p.parent.mkdir(parents=True, exist_ok=True)
-    lock_p.write_text(
-        json.dumps(
-            {
-                "src_1": {
-                    "pile": ["#alpha", "#beta", "#gamma"],
-                    "lock": ["#alpha"],
-                    "researched_at": "2026-08-17T00:00:00Z",
-                },
-            }
-        )
-    )
-    with Ledger.transaction(cfg) as led:
-        led.add_source(Source(id="src_1", source_path="/s.mp4", width=1920, height=1080, language="en"))
-        led.add_moment(
-            Moment(
-                id="mom_1",
-                parent_id="src_1",
-                content_token="0-7",
-                start=0,
-                end=7,
-                reason="r",
-                transcript_excerpt="they slept on me",
-                state=MomentState.decided,
-            )
-        )
-        led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c.mp4", aspect=Fmt.r9x16, state=ClipState.rendered))
-    write_request(
-        cfg,
-        kind="captions",
-        key="clip_1",
-        payload={
-            "clip_id": "clip_1",
-            "surfaces": [{"surface": "a/instagram", "platform": "instagram", "corpus": ["#alpha", "#beta", "#gamma"]}],
         },
     )
     assert caption_request_stale(cfg, "clip_1", want) is True

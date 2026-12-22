@@ -1,4 +1,4 @@
-# tests/test_reframe_s2_d1a.py — S2 / Track A: D1-A empty-gap correction.
+# tests/test_reframe_two_shot_stack.py — S2 / Track A: D1-A empty-gap correction.
 # A genuine wide TWO-SHOT (both hosts persistent) that yields no active-speaker track no longer falls to the
 # blind CENTRE crop — which lands on the empty table BETWEEN the hosts, zero faces on screen (the D1-A
 # defect). framing._resolve now composes BOTH hosts into a subject-derived VERTICAL STACK
@@ -90,19 +90,19 @@ _D2 = _stats(
 
 
 # ---- the primitive isolates D1-A from D1-B/D2 (all three trip _two_cluster; only D1-A is a genuine pair) ----
-def test_primitive_isolates_d1a_wide_pair():
+def test_primitive_isolates_a_wide_pair():
     c = framing.subject_aware_fallback(_D1A)
     assert c.kind == framing.FB_WIDE_PAIR
     assert c.left is not None and c.right is not None
     assert c.left[0] < 0.4 < c.right[0]  # anchors on the two hosts, not the empty centre
 
 
-def test_primitive_rejects_d1b_dominant_even_though_two_cluster_fires():
+def test_primitive_rejects_a_dominant_host_even_though_two_cluster_fires():
     assert framing._two_cluster(_D1B) is True  # the recall fires...
     assert framing.subject_aware_fallback(_D1B).kind == framing.FB_DOMINANT  # ...but a dominant host is not a pair (S3)
 
 
-def test_primitive_rejects_d2_pip_even_though_two_cluster_fires():
+def test_primitive_rejects_a_pip_grid_even_though_two_cluster_fires():
     """The enduring S2 invariant: a 4-face PIP grid is NEVER a wide pair, even though _two_cluster fires on it.
     S2 pinned that as `kind == FB_DOMINANT` because FB_DOMINANT was then the only other kind; S4 gave the layout
     its own FB_PIP. Stated as the durable negative — never a pair — so it survives whatever owns D2 next."""
@@ -112,7 +112,7 @@ def test_primitive_rejects_d2_pip_even_though_two_cluster_fires():
 
 
 # ---- the resolver wiring: D1-A no-track -> STACKED_PAIR; D1-B / D2 stay the conservative centre ----
-def test_d1a_no_track_resolves_to_stacked_pair(cfg):
+def test_a_two_shot_without_a_track_resolves_to_a_stacked_pair(cfg):
     """THE S2 INVARIANT. Before S2 this window went to CENTERED_MULTI_UNTRACKED (as_tuple None,None,None) —
     the empty-centre crop; now it carries the subject-derived pair composition. Exactly one strategy ran
     (speaker_track, a conclusive no_track), so this is a resolved composition, not a failure."""
@@ -127,13 +127,13 @@ def test_d1a_no_track_resolves_to_stacked_pair(cfg):
     assert [a.state for a in r.attempts] == [StrategyState.COMPLETED]
 
 
-def test_d1b_no_track_is_never_reclassified_as_a_pair(cfg):
+def test_a_dominant_host_without_a_track_is_never_reclassified_as_a_pair(cfg):
     """D1-B (ONE dominant host + an intermittent 2nd) must never take D1-A's PAIR treatment — that is what the
     co-presence/prominence discriminators buy, and it is the enduring S2 invariant.
 
     S2 originally pinned it as "stays centred" because centred was then D1-B's only alternative. S3 gave D1-B
     its own subject-lock, so the assertion is stated in its DURABLE form: never a stack. The positive half of
-    D1-B's routing is owned by tests/test_reframe_s3_d1b.py."""
+    D1-B's routing is owned by tests/test_reframe_dominant_host_lock.py."""
     _seed(cfg, _D1B)
     r = framing._resolve(cfg, _Src(), 0.0, 10.0, capture_failures=True)
     assert framing.subject_aware_fallback(_D1B).kind == framing.FB_DOMINANT  # the primitive still refuses to pair it
@@ -142,13 +142,13 @@ def test_d1b_no_track_is_never_reclassified_as_a_pair(cfg):
     assert r.final_outcome is _FO.SUBJECT_LOCKED  # S3 owns D1-B's positive routing
 
 
-def test_d2_no_track_is_never_stacked(cfg):
+def test_a_pip_grid_without_a_track_is_never_stacked(cfg):
     """A PIP grid is not a live two-shot to stack — the enduring S2 invariant, and all this test owns.
 
     S2 originally pinned it as CENTERED_MULTI_UNTRACKED with an untouched render tuple, because that was then
     D2's only destination. S4 routed it to the PIP layout and S5 composed its presenter, so both of those are
     now other slices' state; the durable claim is the negative: never stacked, never a pair focus. D2's
-    positive routing/composition is owned by test_reframe_s4_d2.py / test_reframe_s5_d2.py."""
+    positive routing/composition is owned by test_reframe_pip_layout_routing.py / test_reframe_pip_presenter_framing.py."""
     _seed(cfg, _D2)
     r = framing._resolve(cfg, _Src(), 0.0, 10.0, capture_failures=True)
     assert r.final_outcome is not _FO.STACKED_PAIR

@@ -5,6 +5,8 @@ import subprocess
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
+import pytest
+
 from fanops.config import Config
 from fanops.ig_hashtag_scrape import (
     ScrapeUnavailable,
@@ -524,17 +526,34 @@ def test_safari_fetch_200_feedback_required_freezes(tmp_path, monkeypatch):
     )
 
 
-def test_safari_fetch_200_login_required_body_freezes(tmp_path, monkeypatch):
-    _assert_fetch_freezes(
-        tmp_path,
-        monkeypatch,
-        _xhr_json(
-            200,
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param(
             {
                 "status": "fail",
                 "message": "login_required",
                 "require_login": True,
             },
+            id="login_required_body_freezes",
+        ),
+        pytest.param(
+            {
+                "status": "fail",
+                "error_title": "You've Been Logged Out",
+                "logout_reason": 8,
+            },
+            id="logged_out_title_freezes",
+        ),
+    ],
+)
+def test_safari_fetch_200_with_a_logged_out_body_freezes(tmp_path, monkeypatch, body):
+    _assert_fetch_freezes(
+        tmp_path,
+        monkeypatch,
+        _xhr_json(
+            200,
+            body,
         ),
         LoginRequired,
         "auth_death",
@@ -601,23 +620,6 @@ def test_safari_fetch_200_sentry_block_freezes(tmp_path, monkeypatch):
     )
 
 
-def test_safari_fetch_200_logged_out_title_freezes(tmp_path, monkeypatch):
-    _assert_fetch_freezes(
-        tmp_path,
-        monkeypatch,
-        _xhr_json(
-            200,
-            {
-                "status": "fail",
-                "error_title": "You've Been Logged Out",
-                "logout_reason": 8,
-            },
-        ),
-        LoginRequired,
-        "auth_death",
-    )
-
-
 def test_safari_fetch_200_html_page_is_a_throttle_not_a_login(tmp_path, monkeypatch):
     """NEGATIVE CONTROL. A 200 HTML page that is not a login redirect still stops the burst (RuntimeError used to
     fail-open the lock walk), but on the throttle ladder: it used to be LoginRequired, an indefinite auth hold."""
@@ -669,43 +671,39 @@ def test_safari_fetch_challenge_redirect_is_challenge_required(tmp_path, monkeyp
     _assert_fetch_freezes(tmp_path, monkeypatch, raw, ChallengeRequired, "auth_death")
 
 
-def test_safari_fetch_200_page_saying_checkpoint_is_a_throttle(tmp_path, monkeypatch):
-    """NEGATIVE CONTROL. Instagram's pages carry "checkpoint" in inline script; a word match froze logged-in
-    accounts as auth_death."""
-    _assert_fetch_freezes(
-        tmp_path,
-        monkeypatch,
-        _xhr_json(200, None, text="<html><script>checkpoint challenge_required</script></html>"),
-        WebThrottled,
-        "WebThrottled",
-    )
-
-
-def test_safari_fetch_403_without_a_login_signal_is_a_throttle(tmp_path, monkeypatch):
-    """401/403 is a login only with Instagram's login body; a bare 403 rides the ladder."""
-    _assert_fetch_freezes(
-        tmp_path, monkeypatch, _xhr_json(403, {"status": "fail", "message": "forbidden"}), WebThrottled, "WebThrottled"
-    )
-
-
-def test_safari_fetch_200_non_json_freezes(tmp_path, monkeypatch):
-    _assert_fetch_freezes(tmp_path, monkeypatch, _xhr_json(200, None, text="not-json"), WebThrottled, "WebThrottled")
-
-
-def test_safari_fetch_400_unclassified_freezes(tmp_path, monkeypatch):
-    """Unclassified 4xx was RuntimeError — lock search fail-opened and kept walking."""
-    _assert_fetch_freezes(
-        tmp_path,
-        monkeypatch,
-        _xhr_json(
-            400,
-            {
-                "status": "fail",
-                "message": "counter get error",
-            },
+@pytest.mark.parametrize(
+    "page",
+    [
+        # NEGATIVE CONTROL. Instagram's pages carry "checkpoint" in inline script; a word match froze logged-in
+        # accounts as auth_death.
+        pytest.param(
+            "<html><script>checkpoint challenge_required</script></html>", id="page_saying_checkpoint_is_a_throttle"
         ),
+        pytest.param("not-json", id="non_json_freezes"),
+    ],
+)
+def test_safari_fetch_200_without_json_is_a_throttle(tmp_path, monkeypatch, page):
+    _assert_fetch_freezes(
+        tmp_path,
+        monkeypatch,
+        _xhr_json(200, None, text=page),
         WebThrottled,
         "WebThrottled",
+    )
+
+
+@pytest.mark.parametrize(
+    ("status", "message"),
+    [
+        # 401/403 is a login only with Instagram's login body; a bare 403 rides the ladder.
+        pytest.param(403, "forbidden", id="403_without_a_login_signal_is_a_throttle"),
+        # Unclassified 4xx was RuntimeError — lock search fail-opened and kept walking.
+        pytest.param(400, "counter get error", id="400_unclassified_freezes"),
+    ],
+)
+def test_safari_fetch_4xx_without_a_login_signal_is_a_throttle(tmp_path, monkeypatch, status, message):
+    _assert_fetch_freezes(
+        tmp_path, monkeypatch, _xhr_json(status, {"status": "fail", "message": message}), WebThrottled, "WebThrottled"
     )
 
 

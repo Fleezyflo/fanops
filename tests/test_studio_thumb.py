@@ -3,6 +3,8 @@
 # Mirrors /clips/<clip_id> + _bounded path-safety; reuses discover.make_thumbnail; FAIL-OPEN (GIF
 # fallback, never 500) when ffmpeg is missing/fails. The frame extraction engine is covered by discover
 # tests; here we prove the route's resolve/cache/guard wiring.
+import pytest
+
 import fanops.studio.thumb_media as thumb_mod
 from fanops.config import Config
 from fanops.ledger import Ledger
@@ -66,17 +68,17 @@ def test_clip_thumb_uses_cache_without_reextracting(tmp_path, monkeypatch):
     assert calls == []  # never re-extracted when the cache is warm
 
 
-def test_clip_thumb_unknown_clip_gif(tmp_path):
+@pytest.mark.parametrize(
+    "path",
+    [
+        pytest.param("/clip-thumb/nope", id="unknown_clip_gif"),
+        pytest.param("/clip-thumb/..", id="traversal_rejected"),
+    ],
+)
+def test_clip_thumb_answers_a_gif_for_a_bad_id(tmp_path, path):
     cfg = Config(root=tmp_path)
     _seed_clip(cfg)
-    r = _client(cfg).get("/clip-thumb/nope")
-    assert r.status_code == 200 and r.data == _TRANSPARENT_GIF
-
-
-def test_clip_thumb_traversal_rejected(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed_clip(cfg)
-    r = _client(cfg).get("/clip-thumb/..")
+    r = _client(cfg).get(path)
     assert r.status_code == 200 and r.data == _TRANSPARENT_GIF
 
 

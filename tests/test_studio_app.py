@@ -116,16 +116,22 @@ def test_root_renders_home(tmp_path):
     assert "Accounts" in html and "Sources" in html and "Week ahead" in html
 
 
-def test_home_nav_link(tmp_path):
+@pytest.mark.parametrize(
+    ("marker", "path"),
+    [
+        # the primary nav carries a Home anchor
+        pytest.param(b">Home<", "/review", id="nav_link"),
+        # onboarding CTA into the Go-Live connect flow
+        pytest.param(b"/golive", "/", id="links_to_golive"),
+        # Home lazy-loads the driver-health partial via htmx (mirrors /golive/health) so a dead/stale launchd
+        # driver surfaces where the operator looks — the gap that let it rot exit-127 for ~2 weeks unseen.
+        pytest.param(b"/home/daemon-health", "/", id="includes_daemon_health_loader"),
+    ],
+)
+def test_home_is_linked_and_links_on(tmp_path, marker, path):
     cfg = Config(root=tmp_path)
     _seed(cfg, tmp_path)
-    assert b">Home<" in _client(cfg).get("/review").data  # the primary nav carries a Home anchor
-
-
-def test_home_links_to_golive(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed(cfg, tmp_path)
-    assert b"/golive" in _client(cfg).get("/").data  # onboarding CTA into the Go-Live connect flow
+    assert marker in _client(cfg).get(path).data
 
 
 # ── WS-D1 Phase 2: the daemon-driver health banner (the silent-driver-death root) ─────────────
@@ -162,14 +168,6 @@ def _write_loop_heartbeat(cfg, *, age_s=5):
         "published_in_run": "0",
     }
     cfg.log_path.write_text(json.dumps(rec, separators=(",", ":")) + "\n")
-
-
-def test_home_includes_daemon_health_loader(tmp_path):
-    # Home lazy-loads the driver-health partial via htmx (mirrors /golive/health) so a dead/stale launchd
-    # driver surfaces where the operator looks — the gap that let it rot exit-127 for ~2 weeks unseen.
-    cfg = Config(root=tmp_path)
-    _seed(cfg, tmp_path)
-    assert b"/home/daemon-health" in _client(cfg).get("/").data
 
 
 def test_daemon_health_banner_when_not_alive(tmp_path):
@@ -220,18 +218,18 @@ def test_daemon_health_unknown_is_warn_not_optin(tmp_path):
     assert "off (optional)" not in html.lower()
 
 
-def test_home_metrics_per_account(tmp_path):
+@pytest.mark.parametrize(
+    ("marker", "other_marker"),
+    [
+        pytest.param("home-acct-tile", "home-accounts-panel", id="metrics_per_account"),
+        pytest.param("home-gallery", "/library/src_1", id="gallery_panel"),
+    ],
+)
+def test_home_shows_its_panels(tmp_path, marker, other_marker):
     cfg = Config(root=tmp_path)
     _seed(cfg, tmp_path)
     html = _client(cfg).get("/").data.decode()
-    assert "home-acct-tile" in html and "home-accounts-panel" in html
-
-
-def test_home_gallery_panel(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed(cfg, tmp_path)
-    html = _client(cfg).get("/").data.decode()
-    assert "home-gallery" in html and "/library/src_1" in html
+    assert marker in html and other_marker in html
 
 
 def test_home_no_zero_result_for_matched_batch(tmp_path):

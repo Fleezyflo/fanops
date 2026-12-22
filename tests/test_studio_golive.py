@@ -99,11 +99,18 @@ def test_map_account_writes_per_platform_id(tmp_path, monkeypatch):
     assert raw["accounts"][0]["account_id"] == ""  # per-platform write does NOT touch the shared id
 
 
-def test_map_account_unknown_handle_clean_error(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("handle", "platform", "integration", "said"),
+    [
+        pytest.param("nope", "instagram", "x", "no such account", id="unknown_handle_clean_error"),
+        pytest.param("a", "", "ig_1", "platform", id="blank_platform_rejected"),
+    ],
+)
+def test_map_account_refuses_a_bad_target(tmp_path, monkeypatch, handle, platform, integration, said):
     cfg = _clean(monkeypatch, tmp_path)
     _seed_accounts(cfg, [{"handle": "@a", "account_id": "", "platforms": ["instagram"], "status": "active"}])
-    res = golive.map_account(cfg, "nope", "instagram", "x")
-    assert res.ok is False and "no such account" in res.error.lower()
+    res = golive.map_account(cfg, handle, platform, integration)
+    assert res.ok is False and said in res.error.lower()
 
 
 def test_map_account_blank_id_rejected(tmp_path, monkeypatch):
@@ -111,13 +118,6 @@ def test_map_account_blank_id_rejected(tmp_path, monkeypatch):
     _seed_accounts(cfg, [{"handle": "@a", "account_id": "", "platforms": ["instagram"], "status": "active"}])
     res = golive.map_account(cfg, "a", "instagram", "")
     assert res.ok is False
-
-
-def test_map_account_blank_platform_rejected(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path)
-    _seed_accounts(cfg, [{"handle": "@a", "account_id": "", "platforms": ["instagram"], "status": "active"}])
-    res = golive.map_account(cfg, "a", "", "ig_1")
-    assert res.ok is False and "platform" in res.error.lower()
 
 
 # ---- go_live: the ONLY FANOPS_LIVE=1 setter (global switch, NOT a backend pick); gated on a
