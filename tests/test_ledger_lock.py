@@ -5,7 +5,9 @@ import multiprocessing
 import sqlite3
 import threading
 import time
+
 import pytest
+
 from fanops.config import Config
 from fanops.errors import LockBusyError
 from fanops.ledger import Ledger
@@ -32,9 +34,8 @@ def test_uncommitted_txn_does_not_wedge_save(tmp_path):
     conn.execute("BEGIN IMMEDIATE")
     conn.execute("DELETE FROM ledger_rows")
     try:
-        with pytest.raises(LockBusyError):
-            with store.lock(timeout=0.5):
-                pass
+        with pytest.raises(LockBusyError), store.lock(timeout=0.5):
+            pass
     finally:
         conn.close()  # the writer dies: no COMMIT
     led.add_source(Source(id="s1", source_path="/x.mp4"))
@@ -62,9 +63,8 @@ def test_live_writer_excludes_second_acquirer_with_typed_error(tmp_path):
     try:
         assert inside.wait(5)
         t0 = time.monotonic()
-        with pytest.raises(LockBusyError):
-            with waiter_store.lock(timeout=0.5):
-                pass
+        with pytest.raises(LockBusyError), waiter_store.lock(timeout=0.5):
+            pass
         assert time.monotonic() - t0 >= 0.5
     finally:
         release.set()
@@ -82,10 +82,8 @@ def test_lock_released_after_commit_lets_next_acquirer_in(tmp_path):
     Ledger.load(cfg).save()
     holder_store = _store(cfg)
     waiter_store = _store(cfg)
-    with holder_store.lock(timeout=30):
-        with pytest.raises(LockBusyError):
-            with waiter_store.lock(timeout=0.5):
-                pass
+    with holder_store.lock(timeout=30), pytest.raises(LockBusyError), waiter_store.lock(timeout=0.5):
+        pass
     acquired = False
     with waiter_store.lock(timeout=0.5):
         acquired = True

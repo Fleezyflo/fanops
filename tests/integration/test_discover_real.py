@@ -1,5 +1,8 @@
-import shutil, subprocess
+import shutil
+import subprocess
+
 import pytest
+
 import fanops.discover as discover
 from fanops.config import Config
 

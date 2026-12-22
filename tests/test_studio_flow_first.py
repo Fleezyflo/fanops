@@ -1,13 +1,13 @@
 # Flow-first UX: focus entry, approve stays in review, schedule auto-ship UI.
 import json
+
 import pytest
 
 pytest.importorskip("flask")
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Source, Moment, Clip, Post, Platform, PostState, ClipState, MomentState, Fmt
-from fanops.studio import views
-from fanops.studio import views_home
+from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
+from fanops.studio import views, views_home
 
 
 def _accounts(cfg):

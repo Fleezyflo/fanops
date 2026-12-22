@@ -48,14 +48,13 @@ from pathlib import Path
 
 from fanops import apply_common as ac
 from fanops import clip as clipmod
-from fanops import framing
-from fanops.render_fingerprint import _render_fingerprint_payload, fingerprint_of_payload
-from fanops import overlay
+from fanops import framing, overlay
 from fanops.config import Config
 from fanops.controlio import write_json_atomic
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.reframe import APPROVED_FRAMING_KEYS, ReframeClass, ReframePaths, snapshot_ledger
+from fanops.render_fingerprint import _render_fingerprint_payload, fingerprint_of_payload
 
 RUN_SCHEMA_VERSION = 1
 LOCK_FILENAME = "reframe.lock"
@@ -295,22 +294,26 @@ def validate_output(staged: str, plan_row: dict) -> tuple[bool, list]:
     if not got.get("probe_ok"):
         return False, ["ffprobe failed on the staged output"]
     want = plan_row["expect"]
-    if want.get("duration") is not None and got.get("duration") is not None:
-        if abs(got["duration"] - want["duration"]) > _DUR_TOL_S:
-            fails.append(f"duration {got['duration']} vs expected {want['duration']} (tol {_DUR_TOL_S}s)")
+    if (
+        want.get("duration") is not None
+        and got.get("duration") is not None
+        and abs(got["duration"] - want["duration"]) > _DUR_TOL_S
+    ):
+        fails.append(f"duration {got['duration']} vs expected {want['duration']} (tol {_DUR_TOL_S}s)")
     if want.get("target_w") and got.get("width") != want["target_w"]:
         fails.append(f"width {got.get('width')} != target {want['target_w']}")
     if want.get("target_h") and got.get("height") != want["target_h"]:
         fails.append(f"height {got.get('height')} != target {want['target_h']}")
-    if want.get("fps") is not None and got.get("fps") is not None:
-        if abs(got["fps"] - want["fps"]) > _FPS_TOL:
-            fails.append(f"fps {got['fps']} vs expected {want['fps']} (tol {_FPS_TOL})")
+    if want.get("fps") is not None and got.get("fps") is not None and abs(got["fps"] - want["fps"]) > _FPS_TOL:
+        fails.append(f"fps {got['fps']} vs expected {want['fps']} (tol {_FPS_TOL})")
     if bool(want.get("has_audio")) != bool(got.get("has_audio")):
         fails.append(f"audio presence changed: {want.get('has_audio')} -> {got.get('has_audio')}")
     if want.get("has_audio"):
-        for k in ("audio_channels", "audio_rate"):
-            if want.get(k) is not None and got.get(k) != want.get(k):
-                fails.append(f"{k} {got.get(k)} != expected {want.get(k)}")
+        fails.extend(
+            f"{k} {got.get(k)} != expected {want.get(k)}"
+            for k in ("audio_channels", "audio_rate")
+            if want.get(k) is not None and got.get(k) != want.get(k)
+        )
     return (not fails), fails
 
 
@@ -466,7 +469,7 @@ class RunDirs(ac.RunDirsBase):
     meta: Path
 
     @classmethod
-    def build(cls, cfg: Config, run_id: str) -> "RunDirs":
+    def build(cls, cfg: Config, run_id: str) -> RunDirs:
         root = cfg.reports / "reframe" / run_id
         return cls(
             root=root,
@@ -551,9 +554,7 @@ def ledger_diff(before: dict, after: dict) -> list:
     changed: list = []
     for kind in _LEDGER_KINDS:
         b, a = before.get(kind, {}), after.get(kind, {})
-        for k in sorted(set(b) | set(a)):
-            if b.get(k) != a.get(k):
-                changed.append(f"{kind}.{k}")
+        changed.extend(f"{kind}.{k}" for k in sorted(set(b) | set(a)) if b.get(k) != a.get(k))
     if before.get("_ledger_file_sha256") != after.get("_ledger_file_sha256"):
         changed.append("_ledger_file_sha256")
     return changed

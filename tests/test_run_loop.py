@@ -1,7 +1,9 @@
 """MOL-352: fanops run --loop outer sleep loop over advance()."""
 
 import json
+
 import pytest
+
 from fanops.cli import main
 
 
@@ -46,6 +48,7 @@ def test_loop_attests_its_code_before_the_pass(tmp_path, monkeypatch):
     readable under this pid before the pass starts: a first pass ran ~30 min on 2026-12-19, and a SHA
     that only lands when the pass completes left the keeper reading the previous process's heartbeat."""
     import os
+
     from fanops import daemon
     from fanops.config import Config
 

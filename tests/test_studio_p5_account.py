@@ -4,18 +4,20 @@
 # Accounts.active() (so a retired account's history stays filterable). The htmx-swap-after-mutation
 # scope-preservation (R1) rides the account on the POST URL into request.args.
 import json
-from datetime import datetime, timezone, timedelta
+from datetime import UTC, datetime, timedelta
+
 import pytest
+
+from fanops.accounts import Accounts
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.accounts import Accounts
-from fanops.models import Source, Moment, Clip, Post, Platform, PostState, ClipState, MomentState, Fmt, LIFT_SCORE
+from fanops.models import LIFT_SCORE, Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
 
-NOW = datetime(2026, 6, 6, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 6, 6, 12, 0, tzinfo=UTC)
 
 
 def _z(dt):
-    return dt.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+    return dt.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
 def _seed_accounts(cfg, handles=("a", "b")):
@@ -436,7 +438,7 @@ def _seed_two_accounts_all_surfaces(cfg):
     cfg.clips.mkdir(parents=True, exist_ok=True)
     base = cfg.clips / "c.mp4"
     base.write_bytes(b"\x00\x00\x00\x18ftypmp42CLIP")
-    queued_at = _z(datetime.now(timezone.utc) + timedelta(hours=3))
+    queued_at = _z(datetime.now(UTC) + timedelta(hours=3))
     with Ledger.transaction(cfg) as led:
         led.add_source(Source(id="src_1", source_path="/v/show.mp4", language="en"))
         for acct in ("a", "b"):
@@ -514,9 +516,9 @@ def _seed_two_accounts_all_surfaces(cfg):
 def _queued_month(cfg, queued_at):
     """MOL-730: the ?month= the queued posts fall in, resolved through the SAME operator zone the
     calendar buckets by — so the month is right under any FANOPS_OPERATOR_TZ, not just UTC."""
-    from fanops.timeutil import parse_iso, _operator_zone
+    from fanops.timeutil import _operator_zone, parse_iso
 
-    local = parse_iso(queued_at).astimezone(_operator_zone(cfg) or timezone.utc)
+    local = parse_iso(queued_at).astimezone(_operator_zone(cfg) or UTC)
     return f"{local.year:04d}-{local.month:02d}"
 
 
@@ -599,7 +601,7 @@ def test_approve_keeps_account_scope(tmp_path):
 def test_schedule_move_keeps_account_scope(tmp_path):
     cfg = Config(root=tmp_path)
     _seed_two_accounts_all_surfaces(cfg)
-    new = _z(datetime.now(timezone.utc) + timedelta(days=2))
+    new = _z(datetime.now(UTC) + timedelta(days=2))
     r = _client(cfg).post("/schedule/move/q_a?account=@a", data={"new_time": new})
     assert r.status_code == 200 and b"q_b" not in r.data  # re-rendered bucket stays @a-scoped
 

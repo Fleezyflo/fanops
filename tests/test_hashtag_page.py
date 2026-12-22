@@ -1,20 +1,19 @@
 # tests/test_hashtag_page.py — Hashtags page: source locks and the play-ranked cache.
 # GET is network-inert. Ban list deleted (MOL-515). Mirrors test_studio_app.py's client fixture.
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
 pytest.importorskip("flask")  # the Studio web UI is an optional extra ([studio]); skip cleanly when Flask is absent
 
+from fanops import hashtags as hashtags_mod
+from fanops import persona_directives, persona_store
+from fanops import personas as core
 from fanops.config import Config
+from fanops.hashtags import LOCK_FIELD, METRIC_FIELD, SIZE_FIELD, TREND_FIELD
 from fanops.ledger import Ledger
 from fanops.models import Source
-from fanops import personas as core
-from fanops import persona_directives
-from fanops import persona_store
-from fanops import hashtags as hashtags_mod
-from fanops.hashtags import LOCK_FIELD, METRIC_FIELD, SIZE_FIELD, TREND_FIELD
 from fanops.studio import views_hashtags
 
 
@@ -196,7 +195,7 @@ def test_persona_facts_lead_tags_are_empty(tmp_path):
     """Caption hashtags are each post's tag_line three — persona_facts must not present corpus leads as the menu."""
     cfg = Config(root=tmp_path)
     pid = persona_store.add_persona(cfg, name="Hip", voice="va", niche=["hiphop"], id="pa")
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(UTC).isoformat()
     cfg.hashtags_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.hashtags_path.write_text(
         json.dumps(

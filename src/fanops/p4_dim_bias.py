@@ -14,10 +14,11 @@ random/hash/wall-clock — reach_mean desc + value-string secondary + lowest-pos
 re-run on the same ledger is idempotent (and amplify's MAX_AMPLIFY_PER_SOURCE budget bounds re-runs)."""
 
 from __future__ import annotations
-from fanops.config import Config
-from fanops.ledger import Ledger
+
 from fanops.adjust import amplify  # AMPLIFY-ONLY: import amplify, NEVER retire (C1 / D1)
+from fanops.config import Config
 from fanops.digest import aggregate_by_dim
+from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import PostState
 from fanops.reach_ranking import comparative_reach_leader, format_top_bias_value

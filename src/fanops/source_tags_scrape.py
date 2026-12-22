@@ -21,7 +21,8 @@ Graph node id + graph_metric cache by tag name lives in a dedicated sidecar
 """
 
 from __future__ import annotations
-from datetime import datetime, timezone
+
+from datetime import UTC, datetime
 
 from fanops.controlio import write_json_atomic
 from fanops.hashtags import (
@@ -49,25 +50,25 @@ from fanops.meta_graph import (
     measure_and_harvest,
     resolve_hashtag,
 )
+from fanops.source_tags_shortlist import _CATALOG_CAP, _RESEARCH_CAP, _prose
 from fanops.source_tags_sidecar import (
     _LOCK_N,
+    _cache_lookup,
+    _cached_metric,
     _has_catalog,
     _in_progress,
+    _note_graph_id,
+    _note_graph_metric,
     _researched,
     _restore_meters,
     _stamp_source,
     _union_lock_meters,
     _write_in_progress,
-    _cache_lookup,
-    _cached_metric,
-    _note_graph_id,
-    _note_graph_metric,
     graph_search_quota_status,
     load_source_tag_locks,
     note_catalog_failed,
     source_tag_locks_path,
 )
-from fanops.source_tags_shortlist import _CATALOG_CAP, _RESEARCH_CAP, _prose
 from fanops.source_tags_walk import _advance_lock_client, _charge_lock_tag, _iter_lock_clients, _remember_dead_dump
 from fanops.timeutil import iso_z
 
@@ -312,14 +313,14 @@ def ensure_source_lock(
             return False
         except Exception as exc:
             log("source_tags", sid, "research_fail", level="error", err=type(exc).__name__)
-            note_catalog_failed(cfg, sid, datetime.now(timezone.utc))
+            note_catalog_failed(cfg, sid, datetime.now(UTC))
             return False
         banned = artist_tag_norms(getattr(cfg, "artist_name", None))
         llm_names = [n for n in _dedupe_norm(raw_names if isinstance(raw_names, list) else []) if n not in banned][
             :_RESEARCH_CAP
         ]
         catalog = list(llm_names)
-        catalog_at = iso_z(datetime.now(timezone.utc))
+        catalog_at = iso_z(datetime.now(UTC))
         if not llm_names:
             log("source_tags", sid, "research_fail", level="error", err="research_empty")
         verified = []

@@ -5,14 +5,20 @@ scene score (the v1 bug). Optional loudness (ebur128) can be added later; silenc
 cover beat drops and visual cuts."""
 
 from __future__ import annotations
-import json, re, shutil, subprocess
-from fanops.config import Config
-from fanops.ledger import Ledger
-from fanops.models import SourceState
-from fanops.media_probe import probe_dimensions
-from fanops.errors import ToolchainMissingError
+
+import contextlib
+import json
+import re
+import shutil
+import subprocess
+
 from fanops.audio_energy import energy_cmd, parse_energy, rms_to_strength
+from fanops.config import Config
+from fanops.errors import ToolchainMissingError
+from fanops.ledger import Ledger
 from fanops.log import get_logger
+from fanops.media_probe import probe_dimensions
+from fanops.models import SourceState
 
 _SIL_END = re.compile(r"silence_end:\s*([0-9.]+)")
 _SCD = re.compile(r"lavfi\.scd\.score:\s*([0-9.]+),\s*lavfi\.scd\.time:\s*([0-9.]+)")
@@ -89,10 +95,8 @@ def apply_energy(peaks: list[dict], windows: list[dict]) -> list[dict]:
             q["score"] = strength
             q["energy"] = strength
         elif p.get("kind") == "scene_cut":
-            try:
+            with contextlib.suppress(TypeError, ValueError):
                 q["score"] = round(min(1.0, float(p["score"]) / _SCENE_SCALE), 4)
-            except (TypeError, ValueError):
-                pass
         out.append(q)
     return out
 
@@ -122,10 +126,7 @@ def filter_peaks_by_intensity(peaks: list[dict], intensity: str | None) -> list[
     n = len(scores)
     lo_thr = scores[n // 3]
     hi_thr = scores[(2 * n) // 3]
-    if tier == "high":
-        kept = [p for p, s in scored if s >= hi_thr]
-    else:
-        kept = [p for p, s in scored if s <= lo_thr]
+    kept = [p for p, s in scored if (s >= hi_thr if tier == "high" else s <= lo_thr)]
     return sorted(kept, key=lambda p: p["t"])
 
 
@@ -205,7 +206,7 @@ def detect_signals(led: Ledger, cfg: Config, source_id: str, *, in_lock: bool = 
     if in_lock:
         if shutil.which("ffmpeg") is None:
             raise ToolchainMissingError("ffmpeg not found on PATH — install ffmpeg to detect signals (in-lock probe)")
-        from fanops.escalation import record_attempt, decide, EscalationPosture, ATTEMPT_CEILING
+        from fanops.escalation import ATTEMPT_CEILING, EscalationPosture, decide, record_attempt
 
         n = record_attempt(cfg, "signals_defer", source_id)
         if decide("deterministic", n) is EscalationPosture.terminate:

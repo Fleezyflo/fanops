@@ -1,11 +1,13 @@
 # tests/test_transcribe_stem_cache.py — MOL-482: reuse cached demucs stem on whisper retry; preserve stem on whisper-only force reset
-import json, subprocess
+import json
+import subprocess
 from pathlib import Path
+
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Source, SourceState
 from fanops.pipeline import resume_source
-from fanops.transcribe_engine import transcribe_source, purge_source_artifacts
+from fanops.transcribe_engine import purge_source_artifacts, transcribe_source
 
 
 def _catalogued(cfg, *, sid="src_1", path=None, sha256="abc123"):

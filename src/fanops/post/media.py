@@ -4,8 +4,10 @@ same per per-account render. dryrun returns file:// so the pipeline runs offline
 hosted-URL upload is dispatched per backend via get_media_uploader (Zernio upload / dryrun file://)."""
 
 from __future__ import annotations
+
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
+
 from fanops.config import Config
 from fanops.ledger import Ledger
 
@@ -59,9 +61,8 @@ def _media_cache_hit(url: str, backend: str) -> bool:
             return False
         if urlparse(low).path.startswith("/temp/"):
             return False
-        if any(k.lower() == "x-amz-signature" for k in parse_qs(urlparse(url).query, keep_blank_values=True)):
-            return False
-        return True
+        query = parse_qs(urlparse(url).query, keep_blank_values=True)
+        return not any(k.lower() == "x-amz-signature" for k in query)
     return url.startswith("http")
 
 

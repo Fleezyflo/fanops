@@ -1,11 +1,6 @@
 """Unit tests for scripts/repo_sweep.py — the read-only full-repo mess reporter."""
 
-import sys
-from pathlib import Path
-
-_ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(_ROOT / "scripts"))
-import repo_sweep as rs  # noqa: E402
+from scripts import repo_sweep as rs
 
 
 def test_classify_pr_states():

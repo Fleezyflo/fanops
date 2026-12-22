@@ -3,10 +3,11 @@ now-or-utc-now helper, and the deep-copy caption inheritor. Imports nothing from
 the action surface modules (run/approve) and the actions.py facade all depend on without an import cycle."""
 
 from __future__ import annotations
+
 import copy
+from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime, timezone
-from typing import Optional, Sequence
+from datetime import UTC, datetime
 
 
 def _normalize_ids(ids: Sequence[str] | None) -> list[str]:
@@ -37,17 +38,17 @@ class ActionResult:
     success()/failure() factories."""
 
     ok: bool
-    error: Optional[str] = None
-    detail: Optional[dict] = None
+    error: str | None = None
+    detail: dict | None = None
 
     @classmethod
-    def success(cls, detail: Optional[dict] = None) -> "ActionResult":
+    def success(cls, detail: dict | None = None) -> ActionResult:
         return cls(ok=True, detail=detail)
 
     @classmethod
-    def failure(cls, error: str) -> "ActionResult":
+    def failure(cls, error: str) -> ActionResult:
         return cls(ok=False, error=error)
 
 
-def _now(now: Optional[datetime]) -> datetime:
-    return now if now is not None else datetime.now(timezone.utc)
+def _now(now: datetime | None) -> datetime:
+    return now if now is not None else datetime.now(UTC)

@@ -2,6 +2,7 @@
 import io
 import subprocess
 import types
+
 import pytest
 
 pytest.importorskip("flask")  # Studio is the optional [studio] extra — skip route tests when Flask is absent
@@ -139,8 +140,8 @@ def test_run_panel_shows_third_party_count(tmp_path):
 
 
 def test_library_transcript_stamps_trust_tier(tmp_path):
-    from tests.fixtures.speech_segments import talk_seg, LOW_LOGPROB, MUSIC_HALLUC
     from fanops.studio.views_library import source_pipeline_map
+    from tests.fixtures.speech_segments import LOW_LOGPROB, MUSIC_HALLUC, talk_seg
 
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:

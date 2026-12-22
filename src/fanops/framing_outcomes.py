@@ -30,8 +30,9 @@ or `clip` — they import IT. That keeps the graph acyclic even through the lazy
 unit-tested with no cv2, no ffmpeg, and no Config."""
 
 from __future__ import annotations
+
 from dataclasses import dataclass, field
-from enum import Enum
+from enum import StrEnum
 
 
 class ResolverInvariantError(RuntimeError):
@@ -45,7 +46,7 @@ class UnknownFramingOutcome(RuntimeError):
     outcome that quietly fell into a default bucket is exactly the erasure this module exists to end."""
 
 
-class FramingEventType(str, Enum):
+class FramingEventType(StrEnum):
     """One observable thing that happened. DIAGNOSTIC — appended by lower layers; authorizes nothing."""
 
     # --- conclusive negatives: the strategy RAN TO COMPLETION and found nothing. NOT failures. ---
@@ -100,7 +101,7 @@ NEGATIVE_RESULT_EVENTS = frozenset({_FE.NO_PEOPLE, _FE.NO_FACE, _FE.NO_MOTION, _
 POSITIVE_EVENTS = frozenset({_FE.FACES_DETECTED, _FE.TRACK_ASSEMBLED, _FE.FOCUS_PLACED, _FE.MOTION_PLACED})
 
 
-class FramingOutcome(str, Enum):
+class FramingOutcome(StrEnum):
     """The FINAL verdict for one resolution. Set ONCE, by the resolver, after routing completes."""
 
     DETECTED_MULTI = "detected_multi"  # a real 2-shot -> active-speaker track
@@ -143,7 +144,7 @@ LEGITIMATE_CENTER_OUTCOMES = frozenset({_FO.CENTERED_NO_SUBJECT, _FO.CENTERED_MU
 UNRESOLVED_OUTCOMES = frozenset({_FO.UNRESOLVED})
 
 
-class FramingStrategy(str, Enum):
+class FramingStrategy(StrEnum):
     SPEAKER_TRACK = "speaker_track"
     SUBJECT_FOCUS = "subject_focus"
     SUBJECT_PAIR = "subject_pair"  # S2/D1-A: compose BOTH persistent hosts into a vertical stack (no track needed)
@@ -153,7 +154,7 @@ class FramingStrategy(str, Enum):
     CENTERED = "centered"  # not a strategy that runs — the terminal fallback
 
 
-class StrategyState(str, Enum):
+class StrategyState(StrEnum):
     NOT_APPLICABLE = "not_applicable"  # routing never included it for this content type
     SKIPPED = "skipped"  # included, but a prior strategy resolved first
     FAILED = "failed"  # a hard failure, or an unattributed nothing
@@ -202,9 +203,7 @@ def redact_evidence(raw: dict | None) -> dict:
     for k, v in (raw or {}).items():
         if k not in _EVIDENCE_KEYS:
             continue
-        if v is None or isinstance(v, bool):
-            out[k] = v
-        elif isinstance(v, int):
+        if v is None or isinstance(v, int):
             out[k] = v
         elif isinstance(v, float):
             out[k] = round(v, 4)

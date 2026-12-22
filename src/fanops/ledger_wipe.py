@@ -33,10 +33,10 @@ the Studio typed-confirm surface, later. fan-accounts-repost-freely: this remove
 adds any supersede/dedupe; no new auto-publish path."""
 
 from __future__ import annotations
+
 import logging
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Optional
 
 from fanops.config import Config
 from fanops.ledger import Ledger
@@ -305,7 +305,8 @@ def preview_token(preview_detail: dict) -> str:
 
     When `refused_live_post_ids` is present (purge previews), it is part of the payload so a changed refusal
     set invalidates a stale confirm. Global wipe previews omit the key — token byte-shape unchanged."""
-    import hashlib, json
+    import hashlib
+    import json
 
     payload_obj = {
         "post_ids": preview_detail.get("post_ids", []),
@@ -363,7 +364,7 @@ def _wipe_file_manifest(led: Ledger, plan: WipePlan) -> list[str]:
     return sorted(paths)
 
 
-def snapshot_is_restorable(snapshot_path: "Path | str", cfg: Config) -> bool:
+def snapshot_is_restorable(snapshot_path: Path | str, cfg: Config) -> bool:
     """Verify a snapshot file is a LOADABLE SQLite ledger image (MOL-32 'verified restorable'): it parses as
     the on-disk ledger doc. A corrupt / non-SQLite / legacy-JSON file returns False (the wipe must not proceed
     on an unrestorable snapshot). Read-only. The exception path surfaces `snapshot_unrestorable` through
@@ -391,7 +392,7 @@ def execute_wipe(
     cfg: Config,
     *,
     confirmed: bool,
-    snapshot_path: "Optional[Path | str]",
+    snapshot_path: Path | str | None,
     keep_history=True,
     plan_ceiling: WipePlan | None = None,
     delete_media: bool = False,
@@ -510,7 +511,7 @@ def execute_purge(
     scope: PurgeScope,
     *,
     confirmed: bool,
-    snapshot_path: "Optional[Path | str]",
+    snapshot_path: Path | str | None,
     force_live: frozenset[str] = frozenset(),
     plan_ceiling: WipePlan | None = None,
     token: str = "",

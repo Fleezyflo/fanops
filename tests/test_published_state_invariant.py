@@ -33,7 +33,6 @@ from fanops.models import (
     is_real_submission_id,
 )
 
-
 # ───────────────────────────────────────────────────────────────────────────
 # Common fixture helpers — minimal Post construction (avoids leaking R2's accounts.json work)
 # ───────────────────────────────────────────────────────────────────────────

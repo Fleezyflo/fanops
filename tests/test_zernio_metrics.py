@@ -7,25 +7,31 @@ DISPATCH: with IG riding the global zernio and a per-account tiktok->zernio over
 routes EACH submission through its channel's route to the Zernio client."""
 
 import json
+from datetime import UTC, datetime
+
 import pytest
-from datetime import datetime, timezone
+
+from fanops.accounts import add_account, set_backend
 from fanops.config import Config
 from fanops.errors import ZernioAuthError
 from fanops.ledger import Ledger
-from fanops.models import Post, PostState, Platform
-from fanops.timeutil import iso_z
-from fanops.accounts import add_account, set_backend
+from fanops.models import Platform, Post, PostState
 from fanops.post.metrics.zernio_read import (
+    _ZERNIO_STATE_MAP,
     ZernioMetricsClient,
     ZernioStatusClient,
     _map_zernio_analytics,
-    _ZERNIO_STATE_MAP,
+    tiktok_permalink_verdict,
+    verify_tiktok_permalink,
+    zernio_permalink_from_analytics,
+    zernio_reported_tiktok_username,
 )
-from fanops.track import _default_list_posts, pull_metrics
 from fanops.reconcile import _capture_publish_fields, _tiktok_url_confirmed, reconcile_posts
 from fanops.reconcile_mirror import _default_get_status
+from fanops.timeutil import iso_z
+from fanops.track import _default_list_posts, pull_metrics
 
-_PUB = datetime(2026, 1, 1, 0, 0, 0, tzinfo=timezone.utc)
+_PUB = datetime(2026, 1, 1, 0, 0, 0, tzinfo=UTC)
 
 
 class _R:
@@ -469,12 +475,6 @@ def test_default_list_posts_corrupt_accounts_degrades_to_global(tmp_path, monkey
 # verify_tiktok_permalink is the bool gate (`not` the verdict). A matching oEmbed author still accepts.
 # A 200 with no author is oembed_no_author and the bool stays False; tiktok_permalink_verdict is what
 # reconcile will call once it can pass the analytics row. The getter is injected — tests never hit the network.
-from fanops.post.metrics.zernio_read import (
-    verify_tiktok_permalink,
-    zernio_permalink_from_analytics,
-    zernio_reported_tiktok_username,
-)
-from fanops.post.metrics.zernio_read import tiktok_permalink_verdict
 
 
 class _OE:

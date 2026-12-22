@@ -1,14 +1,13 @@
 # tests/test_moment_hook_learning.py — P4(c): proven hook STYLES into the moment (vision author) prompt.
 import json
-from fanops.agentstep import request_path
+
+from fanops.accounts import Account, Accounts, AccountStatus
+from fanops.agentstep import latest_request_id, request_path, response_path
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Post, Platform, PostState, Source, SourceState, Moment, Clip
-from fanops.accounts import Accounts, Account, AccountStatus
+from fanops.models import Clip, Moment, MomentDecision, MomentPick, Platform, Post, PostState, Source, SourceState
 from fanops.moment_hook_learning import proven_hook_styles
-from fanops.moments import request_moments, ingest_moments, request_moment_hooks
-from fanops.models import MomentDecision, MomentPick
-from fanops.agentstep import response_path, latest_request_id
+from fanops.moments import ingest_moments, request_moment_hooks, request_moments
 from fanops.prompts import moment_hook_prompt
 from tests.fixtures.speech_segments import talk_seg
 

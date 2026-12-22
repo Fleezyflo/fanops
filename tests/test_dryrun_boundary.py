@@ -12,17 +12,17 @@
 # test_ship_route_steps_2_6_dryrun_smoke — PR unit proof for docs/design/v0.1-ship-route.md steps 2–6
 # (dryrun; step 6 writes preview sidecar, never distributes).
 import json
-import os, stat
-from datetime import datetime, timezone
+import os
+import stat
+from datetime import UTC, datetime
 
 from fanops import doctor
 from fanops.config import Config
 from fanops.health_types import DepHealth
 from fanops.ledger import Ledger
-from fanops.models import Post, PostState, Platform, Clip, ClipState, Moment, MomentState, SourceState
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, SourceState
 from fanops.post.run import publish_due
-from fanops.studio import actions
-from fanops.studio import views_golive
+from fanops.studio import actions, views_golive
 from fanops.studio.actions_approve import approve_posts
 
 
@@ -196,7 +196,7 @@ def test_ship_route_steps_2_6_dryrun_smoke(tmp_path, monkeypatch, mocker):
     _lineage(led)
     led.add_post(_awaiting_post())
     led.save()
-    fixed = datetime(2026, 6, 21, tzinfo=timezone.utc)
+    fixed = datetime(2026, 6, 21, tzinfo=UTC)
     assert approve_posts(cfg, ["p_smoke"], now=fixed).ok is True
     assert Ledger.load(cfg).posts["p_smoke"].state is PostState.queued
 

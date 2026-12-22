@@ -20,7 +20,7 @@ import pytest
 
 from fanops.config import Config
 from fanops.errors import StageBusyError
-from fanops.stage_lock import stage_lock, _lock_path_for
+from fanops.stage_lock import _lock_path_for, stage_lock
 
 
 def test_orphaned_lockfile_does_not_wedge_acquire(tmp_path):
@@ -46,9 +46,11 @@ def test_live_holder_excludes_second_acquirer_with_typed_error(tmp_path):
     fcntl.flock(holder_fd, fcntl.LOCK_EX)
     try:
         t0 = time.monotonic()
-        with pytest.raises(StageBusyError):
-            with stage_lock(cfg, stage="transcribe", key="src_bbbbbbbbbbbb", timeout=0.5):
-                pass
+        with (
+            pytest.raises(StageBusyError),
+            stage_lock(cfg, stage="transcribe", key="src_bbbbbbbbbbbb", timeout=0.5),
+        ):
+            pass
         assert time.monotonic() - t0 >= 0.5, "should have waited for the timeout before giving up"
     finally:
         fcntl.flock(holder_fd, fcntl.LOCK_UN)

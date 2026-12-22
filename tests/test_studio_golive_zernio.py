@@ -5,13 +5,13 @@
 # FANOPS_POSTER to baseline (the os.environ-leak guard) so a write never leaks into a later test.
 import json
 import os
+
 import pytest
 
 pytest.importorskip("flask")
 from fanops.config import Config
 from fanops.errors import ZernioAuthError
-from fanops.studio import golive
-from fanops.studio import views_golive
+from fanops.studio import golive, views_golive
 from tests.keyring_fake import install_mem_keyring
 
 _KEYS = ("ZERNIO_API_KEY", "FANOPS_POSTER")

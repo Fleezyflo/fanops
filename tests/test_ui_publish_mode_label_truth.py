@@ -12,7 +12,9 @@ it) MUST read the per-channel truth via `_publish_mode_label`, not the raw
 `cfg.poster_backend` which is the legacy bridge global."""
 
 from __future__ import annotations
+
 import json
+
 from fanops.config import Config
 from fanops.studio import views_run
 

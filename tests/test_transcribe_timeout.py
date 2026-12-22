@@ -8,10 +8,11 @@
 # callers (produce.run_all) use the default in_lock=False and run the full whisper subprocess under
 # the per-(stage,source) stage_lock instead.
 from pathlib import Path
+
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Source, SourceState
-from fanops.transcribe_engine import _whisper_timeout, _WHISPER_TIMEOUT, _PREWARM_TIMEOUT_FACTOR
+from fanops.transcribe_engine import _PREWARM_TIMEOUT_FACTOR, _WHISPER_TIMEOUT, _whisper_timeout
 
 
 def test_long_source_scales_with_length():
@@ -45,8 +46,8 @@ def test_repeated_whisper_timeouts_stop_auto_resume(tmp_path, monkeypatch):
             )
         )
     from fanops.artifacts import is_transient_error
-    from fanops.pipeline import reconcile_source_progress
     from fanops.log import get_logger
+    from fanops.pipeline import reconcile_source_progress
 
     assert is_transient_error("whisper timed out after 5400s (attempt 3/3)") is False
     with Ledger.transaction(cfg) as led:

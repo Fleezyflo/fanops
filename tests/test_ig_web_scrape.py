@@ -2,7 +2,7 @@
 
 import json
 import subprocess
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 from fanops.config import Config
@@ -369,6 +369,7 @@ def test_igweb_json_paces_safari_xhr(tmp_path, monkeypatch):
     """instagrapi delay_range: first XHR has no wait; the next waits [lo,hi] since the last.
     Injected _fetch does not sleep."""
     import time as _time
+
     from fanops import ig_safari_shell
 
     monkeypatch.setenv("FANOPS_HASHTAG_SCRAPE_DELAY", "2,2")
@@ -415,14 +416,13 @@ def test_igweb_json_charges_each_live_xhr(tmp_path, monkeypatch):
 
 def test_safari_fetch_skips_network_when_frozen(tmp_path, monkeypatch):
     """Pinned now — not Aug-19+7d wall clock (expires mid-CI on 2026-08-26)."""
+    from datetime import datetime
+
     from fanops.hashtag_scrape_policy import _persist_cooldown
-    from datetime import datetime, timezone
 
     cfg = Config(root=tmp_path)
     monkeypatch.setenv("FANOPS_HASHTAG_SCRAPE_DELAY", "0")
-    _persist_cooldown(
-        cfg, datetime(2099, 1, 1, tzinfo=timezone.utc), reason="operator_hold", delay_s=7 * 24 * 3600, user="u"
-    )
+    _persist_cooldown(cfg, datetime(2099, 1, 1, tzinfo=UTC), reason="operator_hold", delay_s=7 * 24 * 3600, user="u")
     hit = []
 
     def fake_co(cmd, *a, **k):
@@ -439,9 +439,10 @@ def test_safari_fetch_skips_network_when_frozen(tmp_path, monkeypatch):
 
 
 def _assert_fetch_freezes(tmp_path, monkeypatch, xhr_raw, exc_cls, reason):
+    from datetime import datetime
+
     from fanops import ig_safari_shell as ig_safari_shell_mod
     from fanops.hashtag_scrape_policy import _account_rec, _is_frozen, _load_cooldown_blob
-    from datetime import datetime, timezone
 
     monkeypatch.setenv("FANOPS_HASHTAG_SCRAPE_DELAY", "0")
     ig_safari_shell_mod._LAST_REQUEST_MONO.clear()
@@ -453,14 +454,15 @@ def _assert_fetch_freezes(tmp_path, monkeypatch, xhr_raw, exc_cls, reason):
     except exc_cls:
         pass
     rec = _account_rec(_load_cooldown_blob(cfg), "u")
-    assert _is_frozen(rec, datetime.now(timezone.utc))
+    assert _is_frozen(rec, datetime.now(UTC))
     assert rec.get("reason") == reason
 
 
 def test_safari_fetch_429_freezes(tmp_path, monkeypatch):
+    from datetime import datetime
+
     from fanops import ig_safari_shell as ig_safari_shell_mod
     from fanops.hashtag_scrape_policy import _account_rec, _is_frozen, _load_cooldown_blob
-    from datetime import datetime, timezone
 
     monkeypatch.setenv("FANOPS_HASHTAG_SCRAPE_DELAY", "0")
     ig_safari_shell_mod._LAST_REQUEST_MONO.clear()
@@ -481,7 +483,7 @@ def test_safari_fetch_429_freezes(tmp_path, monkeypatch):
     except WebThrottled:
         pass
     rec = _account_rec(_load_cooldown_blob(cfg), "u")
-    assert _is_frozen(rec, datetime.now(timezone.utc))
+    assert _is_frozen(rec, datetime.now(UTC))
     assert rec.get("reason") == "WebThrottled"
     assert rec.get("used") == 1
 
@@ -541,9 +543,10 @@ def test_safari_fetch_200_login_required_body_freezes(tmp_path, monkeypatch):
 
 def test_safari_fetch_200_missing_tag_does_not_freeze(tmp_path, monkeypatch):
     """status=fail for a missing hashtag is not an account freeze."""
+    from datetime import datetime
+
     from fanops import ig_safari_shell as ig_safari_shell_mod
     from fanops.hashtag_scrape_policy import _account_rec, _is_frozen, _load_cooldown_blob
-    from datetime import datetime, timezone
 
     monkeypatch.setenv("FANOPS_HASHTAG_SCRAPE_DELAY", "0")
     ig_safari_shell_mod._LAST_REQUEST_MONO.clear()
@@ -561,7 +564,7 @@ def test_safari_fetch_200_missing_tag_does_not_freeze(tmp_path, monkeypatch):
     out = safari_fetch("GET", "https://www.instagram.com/api/v1/tags/nope/info/", user="u", cfg=cfg)
     assert out.get("message") == "Invalid hashtag"
     rec = _account_rec(_load_cooldown_blob(cfg), "u")
-    assert not _is_frozen(rec, datetime.now(timezone.utc))
+    assert not _is_frozen(rec, datetime.now(UTC))
     assert rec.get("used") == 1
 
 
@@ -629,14 +632,15 @@ def test_safari_fetch_404_html_is_endpoint_gone_not_a_logout(tmp_path, monkeypat
     """NEGATIVE CONTROL. Dec 20: Instagram retired /api/v1/tags/{t}/info/ and its siblings; each answers 404
     text/html. That page read as LoginRequired froze all three logged-in accounts indefinitely (auth_death). A
     404 page is EndpointGone: `endpoint_gone` on the ladder (30 min first), never an auth hold."""
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
+
     from fanops.hashtag_scrape_policy import _OUTAGE_REMEDY, _account_rec, _is_auth_hold, _load_cooldown_blob
 
     html = "<!DOCTYPE html><html><head><title>Page not found</title></head><body></body></html>"
     _assert_fetch_freezes(tmp_path, monkeypatch, _xhr_json(404, None, text=html), EndpointGone, "endpoint_gone")
     rec = _account_rec(_load_cooldown_blob(Config(root=tmp_path)), "u")
     assert not _is_auth_hold(rec)
-    assert datetime.fromisoformat(rec["until"]) - datetime.now(timezone.utc) <= timedelta(minutes=31)
+    assert datetime.fromisoformat(rec["until"]) - datetime.now(UTC) <= timedelta(minutes=31)
     assert "retired" in _OUTAGE_REMEDY["endpoint_gone"]
 
 
@@ -707,12 +711,13 @@ def test_safari_fetch_400_unclassified_freezes(tmp_path, monkeypatch):
 
 def test_safari_fetch_skips_when_day_budget_exhausted(tmp_path, monkeypatch):
     """HT3: scrape_user_blocked must gate day budget — no XHR when used >= day budget."""
-    from fanops.hashtag_scrape_policy import _SCRAPE_DAY_BUDGET, _cooldown_path, _utc_day, scrape_user_blocked
+    from datetime import datetime
+
     from fanops.controlio import write_json_atomic
-    from datetime import datetime, timezone
+    from fanops.hashtag_scrape_policy import _SCRAPE_DAY_BUDGET, _cooldown_path, _utc_day, scrape_user_blocked
 
     cfg = Config(root=tmp_path)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     write_json_atomic(_cooldown_path(cfg), {"accounts": {"u": {"day": _utc_day(now), "used": _SCRAPE_DAY_BUDGET}}})
     assert scrape_user_blocked(cfg, "u", now) is True
     hit = []
@@ -734,7 +739,7 @@ def test_safari_fetch_skips_when_day_budget_exhausted(tmp_path, monkeypatch):
 # Every REST tag endpoint answers 404 HTML (Dec 20). The measure is Instagram's own keyword-search page: a
 # recorder hook keeps the answer to its PolarisKeywordSearchExplorePageRelayQuery, read back from the tab.
 
-KW_NOW = datetime(2026, 12, 20, 17, 40, tzinfo=timezone.utc)
+KW_NOW = datetime(2026, 12, 20, 17, 40, tzinfo=UTC)
 
 
 def _item(product_type, likes, age, *, hidden=False):
@@ -876,7 +881,7 @@ def test_keyword_search_without_items_is_unresolved_not_an_error(tmp_path, monke
     assert sess.hashtag_medias_top("nothing") == []
     assert sess.hashtag_info("hiphop").id == "#hiphop"
     rec = _account(cfg)
-    assert rec["used"] == 2 and not _is_frozen(rec, datetime.now(timezone.utc))
+    assert rec["used"] == 2 and not _is_frozen(rec, datetime.now(UTC))
 
 
 def _assert_keyword_stop(tmp_path, monkeypatch, answer, exc_cls, reason, *, text=None):
@@ -891,7 +896,7 @@ def _assert_keyword_stop(tmp_path, monkeypatch, answer, exc_cls, reason, *, text
             assert text in str(e)
         exc = e
     rec = _account(cfg)
-    assert _is_frozen(rec, datetime.now(timezone.utc)) and rec["reason"] == reason and rec["used"] == 1
+    assert _is_frozen(rec, datetime.now(UTC)) and rec["reason"] == reason and rec["used"] == 1
     return exc
 
 
@@ -959,9 +964,7 @@ def test_keyword_search_sends_nothing_for_a_frozen_account(tmp_path, monkeypatch
 
     tab = _KeywordTab({"#hiphop": _serp([_item("clips", 5, timedelta(hours=1))])})
     cfg, sess = _kw_session(tmp_path / "a", monkeypatch, tab)
-    _persist_cooldown(
-        cfg, datetime(2099, 1, 1, tzinfo=timezone.utc), reason="operator_hold", delay_s=7 * 24 * 3600, user="u"
-    )
+    _persist_cooldown(cfg, datetime(2099, 1, 1, tzinfo=UTC), reason="operator_hold", delay_s=7 * 24 * 3600, user="u")
     try:
         sess.hashtag_info("hiphop")
         raise AssertionError("expected ScrapeUnavailable")

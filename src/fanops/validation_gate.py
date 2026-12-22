@@ -9,7 +9,9 @@ then the consequential actuator stays inert even with its kill switch ON ('OFF u
 Pure read, no side effects; takes cfg, imports no actuator."""
 
 from __future__ import annotations
+
 import json
+
 from fanops.config import Config
 
 # P3->P4 SIGNAL gate (mirrors variant_learning.variant_min_posts=8): one post proves PLUMBING, not

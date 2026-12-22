@@ -1,12 +1,13 @@
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
+
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Post, PostState, Platform
+from fanops.models import Platform, Post, PostState
 from fanops.timeutil import iso_z
-from fanops.track import lift_score, record_metrics, pull_metrics
+from fanops.track import lift_score, pull_metrics, record_metrics
 
-_PUB = datetime(2026, 1, 1, 0, 0, 0, tzinfo=timezone.utc)
+_PUB = datetime(2026, 1, 1, 0, 0, 0, tzinfo=UTC)
 
 
 def test_lift_weights_saves_shares_over_likes():
@@ -535,6 +536,7 @@ def test_metrics_client_unknown_backend_fails_closed(tmp_path):
     # mirrors #251-#263) — an unknown backend must never silently construct a client. A stale FANOPS_POSTER=rest
     # already degrades to dryrun at cfg (W4), so this raise is reachable only via a direct unknown backend.
     import pytest
+
     from fanops.track import _metrics_client_for
 
     with pytest.raises(ValueError, match="unknown backend"):
@@ -752,7 +754,7 @@ def test_pull_no_published_at_flips_analyzed_no_row(tmp_path):
     led = Ledger.load(cfg)
     _pub_at(led, pub=None)
     rows = [{"postSubmissionId": "s_A", "metrics": {"saves": 7}}]
-    led = pull_metrics(led, cfg, list_posts=lambda w: rows, now=datetime(2027, 1, 1, tzinfo=timezone.utc))
+    led = pull_metrics(led, cfg, list_posts=lambda w: rows, now=datetime(2027, 1, 1, tzinfo=UTC))
     p = led.posts["p1"]
     assert p.state is PostState.analyzed and p.metrics["saves"] == 7 and p.metrics_series == []
 
@@ -882,7 +884,9 @@ def test_metrics_confirmed_stamp_is_atomic_no_torn_file_on_crash(tmp_path, monke
     # file reads fail-closed and would silently RE-FREEZE learning. Simulate the crash by making os.replace raise
     # AFTER the tmp is written, then assert the original stands and that a real stamp keeps its other keys.
     import os
+
     import pytest
+
     from fanops.track import _stamp_metrics_confirmed
     from fanops.validation_gate import learning_validated
 

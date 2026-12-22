@@ -5,20 +5,25 @@ Exclude PII/legal/financial by name — necessary but NOT sufficient (FIX F46): 
 misnamed slips through; a human still reviews held/odd clips before posting."""
 
 from __future__ import annotations
-import dataclasses, os, shutil, subprocess
+
+import dataclasses
+import os
+import shutil
+import subprocess
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
+
 from fanops.config import Config
+from fanops.errors import DownloadError, ToolchainMissingError
+from fanops.ids import make_id
+from fanops.ingest_shard import _stem_is_shard_part, shard_file, shard_points
 from fanops.ledger import Ledger
 from fanops.log import get_logger
+from fanops.media_probe import MEDIA_EXT, has_video_stream, is_excluded, probe_dimensions, sha256_of
 from fanops.models import Source, SourceState
-from fanops.ids import make_id
 from fanops.timeutil import iso_z
-from fanops.errors import ToolchainMissingError, DownloadError
-from fanops.media_probe import MEDIA_EXT, is_excluded, sha256_of, probe_dimensions, has_video_stream
-from fanops.ingest_shard import shard_points, shard_file, _stem_is_shard_part
 
 _STILL_EXT = {".jpg", ".jpeg", ".png", ".heic"}  # native ingest staging only — stills skipped before catalogue
 
@@ -350,7 +355,7 @@ def ingest_staged(
 ) -> tuple[Ledger, IngestCounts]:
     """In-lock half of ingest: mint pre-staged candidates (hash/copy/probe already done lock-free)."""
     _reprobe_degraded(led, cfg)
-    now_iso = iso_z(datetime.now(timezone.utc))
+    now_iso = iso_z(datetime.now(UTC))
     counts = staged.counts
     _auto_batch_id: str | None = None
     for c in staged.candidates:

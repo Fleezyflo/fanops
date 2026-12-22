@@ -3,12 +3,13 @@ template smoke (matrix ✗/✓, YouTube checklist, persona link). Pattern from t
 
 import json
 import os
-import pytest
-from fanops.config import Config
-from fanops.accounts import Accounts
-from fanops.studio import golive
-from fanops.studio import views_golive
+from datetime import UTC
 
+import pytest
+
+from fanops.accounts import Accounts
+from fanops.config import Config
+from fanops.studio import golive, views_golive
 
 _ENV_KEYS = ("FANOPS_LIVE", "FANOPS_POSTER", "ZERNIO_API_KEY", "FANOPS_ACCOUNT_CASTING")
 _ENV_BASELINE = {k: os.environ.get(k) for k in _ENV_KEYS}
@@ -200,11 +201,11 @@ def test_readiness_live_ready_row_all_green(tmp_path, monkeypatch):
 
 def test_readiness_window_always_true(tmp_path, monkeypatch):
     """ChannelReadiness.window binds Config.account_window / daily_window — not a hardcoded True."""
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     cfg = _clean(monkeypatch, tmp_path)
     monkeypatch.setenv("FANOPS_OPERATOR_TZ", "UTC")
-    hour = datetime.now(timezone.utc).hour
+    hour = datetime.now(UTC).hour
     open_h, close_h = (hour + 1, hour + 2) if hour <= 21 else (0, 1)
     _seed(
         cfg,

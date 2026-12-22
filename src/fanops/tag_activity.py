@@ -30,13 +30,14 @@ after each retry that fails too, up to `_HOLD`; a refusal, a limit or a changed 
 successful count clears the hold."""
 
 from __future__ import annotations
+
 import json
 import os
 import random
 import re
 import time
 from contextlib import contextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import NamedTuple
 from urllib.parse import quote
@@ -44,7 +45,8 @@ from urllib.parse import quote
 import requests
 
 from fanops.controlio import control_file_txn, write_json_atomic
-from fanops.errors import ControlFileError, reason as _reason
+from fanops.errors import ControlFileError
+from fanops.errors import reason as _reason
 from fanops.hashtags import _dedupe_norm, _num, artist_tag_norms, norm_tag
 from fanops.log import get_logger
 from fanops.source_tags_sidecar import _has_catalog, load_source_tag_locks
@@ -120,7 +122,7 @@ def _ts(raw) -> datetime | None:
         ts = parse_iso(raw.strip())
     except ValueError:
         return None
-    return ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
+    return ts if ts.tzinfo else ts.replace(tzinfo=UTC)
 
 
 def _fresh(raw, now: datetime) -> bool:
@@ -307,7 +309,7 @@ def _due(store: dict, plat: str, tags: list[str], now: datetime) -> list[str]:
     due = [t for t in tags if _is_due(plat, recs.get(t), now)]
     never = [t for t in due if not isinstance(recs.get(t), dict)]
     measured = [t for t in due if isinstance(recs.get(t), dict)]
-    oldest = datetime.min.replace(tzinfo=timezone.utc)
+    oldest = datetime.min.replace(tzinfo=UTC)
     measured.sort(key=lambda t: (_ts(recs[t].get("measured_at")) or oldest, t))
     return never + measured
 
@@ -577,7 +579,7 @@ def measure_activity_if_due(cfg, *, now=None, session=None, limit: int | None = 
     Never raises — a torn control file or a bug is logged and returned as {"error": <class>}."""
     log = get_logger(cfg)
     try:
-        now = now or datetime.now(timezone.utc)
+        now = now or datetime.now(UTC)
         tags = candidate_tags(cfg)
         if not tags:
             return {}
@@ -589,7 +591,7 @@ def measure_activity_if_due(cfg, *, now=None, session=None, limit: int | None = 
         if any(r["due"] for r in out.values()):
             log("tag_activity", "-", "pass", **{f"{p}_{k}": v for p, r in out.items() for k, v in r.items()})
         return out
-    except Exception as exc:  # noqa: BLE001 — the tick must never die here
+    except Exception as exc:
         log("tag_activity", "-", "error", level="error", err=type(exc).__name__, detail=str(exc)[:160])
         return {"error": type(exc).__name__}
 
@@ -603,7 +605,7 @@ def counting_stopped_signal(cfg) -> list[dict]:
     except ControlFileError as e:
         get_logger(cfg)("tag_activity", "signal", "read_failed", err=str(e)[:120])
         return []
-    now, out = datetime.now(timezone.utc), []
+    now, out = datetime.now(UTC), []
     for plat in _PLATFORMS:
         stop = counting_stop(store, plat)
         if lasting(stop, now):

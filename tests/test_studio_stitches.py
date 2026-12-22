@@ -5,10 +5,8 @@ import pytest
 pytest.importorskip("flask")  # Studio is the optional [studio] extra
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import StitchPlan, StitchState, Clip, ClipState, Fmt
-from fanops.studio import views_run
-from fanops.studio import actions_approve
-from fanops.studio import actions_common
+from fanops.models import Clip, ClipState, Fmt, StitchPlan, StitchState
+from fanops.studio import actions_approve, actions_common, views_run
 
 
 def _client(cfg):

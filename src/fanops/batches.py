@@ -3,7 +3,9 @@
 # is content-addressed on (name, now_iso) so a re-submit is idempotent. now_iso is INJECTED (no clock in
 # the ledger), mirroring the approve_post now_iso precedent.
 from __future__ import annotations
-from datetime import datetime, timezone
+
+from datetime import UTC, datetime
+
 from fanops.models import Batch, batch_id, validate_account_handle
 from fanops.timeutil import iso_z
 
@@ -12,7 +14,7 @@ def _resolver_now_utc() -> datetime:
     """Resolver clock — extracted so tests can pin the date deterministically (mirrors the explicit
     now_iso-injection style of create_batch; the only difference is that the auto-resolver picks its
     own clock because every caller of ingest_drops already has, in spirit, accepted the current date)."""
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def resolve_or_mint_drop_batch(led) -> Batch:
@@ -23,7 +25,7 @@ def resolve_or_mint_drop_batch(led) -> Batch:
     (Studio "Add video") still override via an explicit batch_id passed to ingest_drops."""
     now = _resolver_now_utc()
     day = now.date()  # YYYY-MM-DD anchor — one batch per UTC day
-    anchor_iso = iso_z(datetime(day.year, day.month, day.day, tzinfo=timezone.utc))
+    anchor_iso = iso_z(datetime(day.year, day.month, day.day, tzinfo=UTC))
     name = f"drop-{day.isoformat()}"
     bid = batch_id(name, anchor_iso)  # same day -> same id -> add_batch is idempotent (setdefault)
     existing = led.get_batch(bid)

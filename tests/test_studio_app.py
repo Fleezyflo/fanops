@@ -1,24 +1,25 @@
 # tests/test_studio_app.py — CREATE
 import json
-from datetime import datetime, timezone, timedelta
+from datetime import UTC, datetime, timedelta
+
 import pytest
 
 pytest.importorskip("flask")  # the Studio web UI is an optional extra ([studio]); skip these
 # route tests cleanly when Flask is absent (a core .[dev]-only venv/CI)
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Source, Moment, Clip, Post, Platform, PostState, ClipState, MomentState, Fmt
+from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
 
 # NOW must track the REAL wall clock: these tests exercise the HTTP routes, which (unlike the
 # actions layer) cannot inject `now=` — so the imminence guard inside compares seeded
 # scheduled_times against datetime.now(). An absolute NOW time-bombed this file: every seed went
 # "already due" once the calendar passed it (caught 2026-06-12, six days after the bomb date).
 # microsecond=0 so _z() round-trips exactly through _normalize_z in the reschedule equality assert.
-NOW = datetime.now(timezone.utc).replace(microsecond=0)
+NOW = datetime.now(UTC).replace(microsecond=0)
 
 
 def _z(dt):
-    return dt.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+    return dt.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
 def _seed(cfg, tmp_path):
@@ -133,7 +134,7 @@ def _write_daemon_strip(cfg, **fields):
 
     cfg.control.mkdir(parents=True, exist_ok=True)
     blob = {
-        "checked_at": iso_z(datetime.now(timezone.utc)),
+        "checked_at": iso_z(datetime.now(UTC)),
         "installed": True,
         "loaded": True,
         "pid": 1,
@@ -148,7 +149,7 @@ def _write_daemon_strip(cfg, **fields):
 
 def _write_loop_heartbeat(cfg, *, age_s=5):
     cfg.reports.mkdir(parents=True, exist_ok=True)
-    ts = datetime.now(timezone.utc) - timedelta(seconds=age_s)
+    ts = datetime.now(UTC) - timedelta(seconds=age_s)
     rec = {
         "ts": ts.isoformat(),
         "level": "info",
@@ -259,14 +260,14 @@ def test_home_no_zero_result_for_matched_batch(tmp_path):
 
 def test_media_serves_variant_when_present(tmp_path):
     cfg = Config(root=tmp_path)
-    base, variant = _seed(cfg, tmp_path)
+    _base, variant = _seed(cfg, tmp_path)
     r = _client(cfg).get("/media/p_var")
     assert r.status_code == 200 and r.data == variant.read_bytes()  # variant file, not base
 
 
 def test_media_falls_back_to_base_clip(tmp_path):
     cfg = Config(root=tmp_path)
-    base, variant = _seed(cfg, tmp_path)
+    base, _variant = _seed(cfg, tmp_path)
     r = _client(cfg).get("/media/p_base")
     assert r.status_code == 200 and r.data == base.read_bytes()
 
@@ -297,14 +298,14 @@ def test_media_refuses_paths_outside_data_tree(tmp_path):
 
 def test_media_404_missing_file(tmp_path):
     cfg = Config(root=tmp_path)
-    base, variant = _seed(cfg, tmp_path)
+    _base, variant = _seed(cfg, tmp_path)
     variant.unlink()  # stale path
     assert _client(cfg).get("/media/p_var").status_code == 404
 
 
 def test_clips_serves_base_and_404(tmp_path):
     cfg = Config(root=tmp_path)
-    base, _ = _seed(cfg, tmp_path)
+    _base, _ = _seed(cfg, tmp_path)
     c = _client(cfg)
     assert c.get("/clips/clip_1").status_code == 200
     assert c.get("/clips/nope").status_code == 404
@@ -340,7 +341,9 @@ def test_snooze_route_roundtrips(tmp_path):
 def test_core_cli_imports_with_flask_absent(monkeypatch, tmp_path):
     # spec §10/§15: a no-[studio] install must still import fanops.cli and run non-studio verbs.
     monkeypatch.chdir(tmp_path)  # fresh root: `status` must SUCCEED, not just run
-    import sys, builtins, importlib
+    import builtins
+    import importlib
+    import sys
 
     real_import = builtins.__import__
 

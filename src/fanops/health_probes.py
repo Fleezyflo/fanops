@@ -1,7 +1,8 @@
 # src/fanops/health_probes.py — live probes, snapshot readers, dep/daemon health checks.
 from __future__ import annotations
+
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from fanops.config import Config
 from fanops.health_projectors import project_deps_from_rows
@@ -75,8 +76,8 @@ def daemon_progress(cfg: Config) -> tuple[bool, str | None, dict | None]:
     narrow "PID alive but stage silently hung" case, at the cost of up to _STAGE_HANG_CEILING_S (1h)
     detection lag (the ceiling MUST exceed the longest legitimate silent gap, or it false-flags a
     working pass). Returns the (alive_mid, line, snap) triple both callers destructure."""
-    from fanops.errors import fail_open
     from fanops import daemon
+    from fanops.errors import fail_open
 
     snap = None
     act = None
@@ -85,7 +86,7 @@ def daemon_progress(cfg: Config) -> tuple[bool, str | None, dict | None]:
 
         snap = run_stage_snapshot(cfg)
         act = daemon._newest_activity_ts(cfg)
-    silent_s = (datetime.now(timezone.utc) - act).total_seconds() if act else None
+    silent_s = (datetime.now(UTC) - act).total_seconds() if act else None
     # ALIVE: the log is fresh (still emitting) — working, however long the current stage runs.
     if silent_s is not None and silent_s < _STAGE_HANG_CEILING_S:
         line = (

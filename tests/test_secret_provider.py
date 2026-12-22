@@ -2,11 +2,12 @@
 import importlib
 import logging
 import sys
+from typing import ClassVar
 
 import pytest
 
-from fanops.config import Config
 from fanops import secret_provider
+from fanops.config import Config
 from fanops.settings import _BASE_SECRET_KEYS, _is_resolved_secret_key
 
 
@@ -101,7 +102,7 @@ def test_set_secret_round_trips_on_good_backend(monkeypatch):
     """A real backend that persists the value is accepted with no error."""
 
     class _GoodKr:
-        _v: dict = {}
+        _v: ClassVar[dict] = {}
 
         @staticmethod
         def set_password(service, username, password):

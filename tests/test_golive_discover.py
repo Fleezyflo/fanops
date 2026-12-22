@@ -6,13 +6,14 @@ Deterministic matching only (exact normalized handle or an existing id) — FanO
 
 import json
 import os
+
 import pytest
-from fanops.config import Config
+
 from fanops.accounts import Accounts, ensure_channel
+from fanops.config import Config
 from fanops.models import Platform
 from fanops.post.zernio import ZernioAccount
 from fanops.studio import golive
-
 
 _KEYS = ("FANOPS_LIVE", "FANOPS_POSTER", "ZERNIO_API_KEY", "BLOTATO_API_KEY")
 _BASELINE = {k: os.environ.get(k) for k in _KEYS}

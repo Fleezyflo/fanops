@@ -2,9 +2,10 @@
 # persisted ledger (SCHEMA_VERSION 10→11). Old ledgers upgrade; posts/moments intact; the deleted model symbols
 # are gone. The v8→v9 hop still runs (creates the maps) then v11 drops them — no import error, no selection data survives.
 import json
+
 from fanops.config import Config
-from fanops.ledger import Ledger, SCHEMA_VERSION
-from fanops.models import Post, Platform, PostState
+from fanops.ledger import SCHEMA_VERSION, Ledger
+from fanops.models import Platform, Post, PostState
 
 
 def _write(cfg, raw):

@@ -2,7 +2,9 @@
 # Root fix at the chokepoint: ingest_drops auto-resolves/mints a daily drop-batch when the caller did not
 # pass one, so a Source.batch_id=None is unconstructable from any path (Studio, CLI, daemon, third-party).
 import datetime as _dt
+
 import pytest
+
 from fanops.config import Config
 from fanops.ingest import ingest_drops
 from fanops.ledger import Ledger
@@ -76,7 +78,7 @@ def test_drop_batch_date_is_resolver_clock_not_fixed(tmp_path, mocker):
     led, _ = ingest_drops(Ledger.load(cfg), cfg)
     src = next(iter(led.sources.values()))
     b = led.get_batch(src.batch_id)
-    day = _dt.datetime.now(_dt.timezone.utc).date().isoformat()
+    day = _dt.datetime.now(_dt.UTC).date().isoformat()
     assert b.name == f"drop-{day}"
 
 

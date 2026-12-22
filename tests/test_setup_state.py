@@ -1,7 +1,7 @@
 """MOL-302: SetupState derived on read — boundaries, no cache, next matches doctor hints."""
 
 from fanops.config import Config
-from fanops.doctor import SetupState, setup_state, setup_next_action, _brief_ok
+from fanops.doctor import SetupState, _brief_ok, setup_next_action, setup_state
 
 
 def _cfg(tmp_path, monkeypatch, **env):

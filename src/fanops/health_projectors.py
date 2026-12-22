@@ -1,5 +1,6 @@
 # src/fanops/health_projectors.py — pure HealthReport projectors (MOL-965 WP2).
 from __future__ import annotations
+
 from typing import NamedTuple
 
 from fanops.config import Config
@@ -199,9 +200,7 @@ def project_prometheus_health(
     heartbeat: tuple[float | None, bool, int],
 ) -> list[str]:
     """Pure: Prometheus gauge lines from HealthReport + shared heartbeat_stale triple."""
-    lines: list[str] = []
-    for d in report.deps:
-        lines.append(_prom_gauge("fanops_dep_up", 1 if d.ok else 0, {"dep": d.name}))
+    lines = [_prom_gauge("fanops_dep_up", 1 if d.ok else 0, {"dep": d.name}) for d in report.deps]
     age, stale, _iv = heartbeat
     if age is not None:
         lines.append(_prom_gauge("fanops_daemon_heartbeat_age_seconds", age))

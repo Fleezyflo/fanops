@@ -18,12 +18,15 @@
 # headless-YuNet fixture trap does not apply). Each face tuple is the detect_window shape (cx,cy,fh,ey,score,fw).
 # Resolver tests seed detect/track/saliency sidecars (write-path) so _resolve runs without fanops.* setattr.
 import json
+from typing import ClassVar
+
 import pytest
+
+from fanops import clip, clip_ffmpeg, framing, reframe_vf
 from fanops.config import Config
-from fanops import framing, clip
-from fanops import clip_ffmpeg
-from fanops import reframe_vf
-from fanops.framing_outcomes import FramingOutcome as _FO, FramingStrategy as _FS, StrategyState
+from fanops.framing_outcomes import FramingOutcome as _FO
+from fanops.framing_outcomes import FramingStrategy as _FS
+from fanops.framing_outcomes import StrategyState
 from tests.fixtures.speech_segments import talk_seg
 
 
@@ -33,11 +36,11 @@ class _Src:
     width = 1920
     height = 1080
     duration = 60.0
-    transcript = [talk_seg("so tell me about your new record", start=0.0, end=8.0)]
+    transcript: ClassVar = [talk_seg("so tell me about your new record", start=0.0, end=8.0)]
     language = "en"
-    meta = {}
+    meta: ClassVar = {}
     sha256 = "d"
-    signal_peaks = []
+    signal_peaks: ClassVar = []
 
 
 @pytest.fixture
@@ -180,7 +183,15 @@ def test_stack_cmd_maps_video_and_optional_audio():
 
 # ---- fingerprint: EXACTLY the pair clips re-render; every other clip is byte-identical ----
 def test_pair_fingerprint_flips_and_others_are_stable():
-    base = dict(src_path="x.mp4", cs=0.0, ce=10.0, aspect_value="9:16", src_w=1920, src_h=1080, ass_text="")
+    base = {
+        "src_path": "x.mp4",
+        "cs": 0.0,
+        "ce": 10.0,
+        "aspect_value": "9:16",
+        "src_w": 1920,
+        "src_h": 1080,
+        "ass_text": "",
+    }
     fp_centre = clip._render_fingerprint(**base, focus=None, track=None, content_type=None)
     fp_pair = clip._render_fingerprint(**base, focus=_pair_focus(), track=None, content_type=framing.RENDER_STACK_PAIR)
     assert fp_pair != fp_centre  # the D1-A clip re-renders (focus None -> pair): the intended 6

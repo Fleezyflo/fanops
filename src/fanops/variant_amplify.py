@@ -28,17 +28,19 @@ proven streak gate + wrong-signal no-op tests + the live-preservation assertion,
 tests/test_variant_amplify.py."""
 
 from __future__ import annotations
+
 from statistics import mean
+
+from fanops.adjust import MAX_AMPLIFY_PER_SOURCE, amplify  # AMPLIFY-ONLY: import amplify (+ the shared
 from fanops.config import Config
-from fanops.ledger import Ledger
-from fanops.adjust import amplify, MAX_AMPLIFY_PER_SOURCE  # AMPLIFY-ONLY: import amplify (+ the shared
 
 #                                          E1 budget constant), NEVER retire (C1 / G1)
 from fanops.ids import _hash
+from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import LIFT_SCORE, Platform, PostState
 from fanops.validation_gate import learning_validated
-from fanops.variant_learning import best_hooks, _hook_for_post
+from fanops.variant_learning import _hook_for_post, best_hooks
 
 
 def _surfaces(led) -> set[tuple[str, Platform]]:

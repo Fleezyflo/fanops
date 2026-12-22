@@ -13,14 +13,17 @@ LIVE. The dryrun-specific money loop (metrics bound by post_id, no fabricated `d
 M2's redesign (DryRunPoster -> preview writer + local metrics binding) and gets its own test there."""
 
 from __future__ import annotations
+
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+
 import pytest
-from fanops.timeutil import iso_z
+
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, Moment, MomentState, Post, PostState, Platform
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState
 from fanops.post.run import publish_due
+from fanops.timeutil import iso_z
 from fanops.track import pull_metrics
 
 pytestmark = pytest.mark.integration
@@ -51,7 +54,7 @@ def test_live_published_post_reaches_analyzed(tmp_path, monkeypatch, mocker):
             platform=Platform.instagram,
             caption="hello",
             media_urls=["https://h/v.mp4"],
-            scheduled_time=iso_z(datetime.now(timezone.utc)),
+            scheduled_time=iso_z(datetime.now(UTC)),
             state=PostState.queued,
         )
     )

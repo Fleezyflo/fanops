@@ -5,8 +5,9 @@ is newly DUE (or None). The cadence is the FIXED operator spec — NOT a tunable
 captures). No I/O, no mutation, never raises on a None/naive/malformed published_at."""
 
 from __future__ import annotations
+
+from collections.abc import Iterable
 from datetime import datetime
-from typing import Iterable, Optional
 
 # The fixed schedule: 4h,12h,24h,72h within the first days; then WEEKLY to one month (1w..4w); then
 # MONTHLY (~4-week steps) to one year (8w..52w). 20 offsets total. Encoded once, here.
@@ -42,7 +43,7 @@ def offset_seconds(offset: str) -> int:
     return int(offset[:-1]) * _UNIT_SECONDS[offset[-1]]
 
 
-def _parse_pub(published_at) -> Optional[datetime]:
+def _parse_pub(published_at) -> datetime | None:
     # Tolerant parse: a None / non-str / malformed / NAIVE (no tzinfo) published_at -> None, never a
     # raise and never a local-time guess (mirrors _migrate_v3_created_at / the pipeline heartbeat guard).
     if not published_at or not isinstance(published_at, str):
@@ -56,7 +57,7 @@ def _parse_pub(published_at) -> Optional[datetime]:
     return dt if dt.tzinfo is not None else None
 
 
-def due_offset(published_at, captured: Iterable[str], now: datetime) -> Optional[str]:
+def due_offset(published_at, captured: Iterable[str], now: datetime) -> str | None:
     """The single cadence offset newly DUE for `published_at` at `now`, or None. Latest-due-wins: pick
     the LATEST offset whose elapsed time has passed; if it is already in `captured` -> None (nothing new
     is due — we NEVER backfill an earlier skipped offset). None published_at / nothing elapsed yet /

@@ -1,11 +1,13 @@
 # tests/test_source_sharding.py — S03 native inbox source sharding at catalogue time
 import subprocess
-import pytest
 from pathlib import Path
+
+import pytest
+
 from fanops.config import Config
+from fanops.ingest import _archive_staged, ingest_drops, ingest_staged, stage_inbox_candidates
+from fanops.ingest_shard import _shard_silence_cmd, _stem_is_shard_part, shard_points
 from fanops.ledger import Ledger
-from fanops.ingest import ingest_drops, stage_inbox_candidates, ingest_staged, _archive_staged
-from fanops.ingest_shard import shard_points, _stem_is_shard_part, _shard_silence_cmd
 from tests._require_e2e import skip_or_fail
 
 

@@ -1,9 +1,10 @@
 # src/fanops/studio/actions_segments.py — S2 operator supercut authoring (mirrors actions_casting).
 from __future__ import annotations
+
 from fanops.ledger import Ledger
+from fanops.log import get_logger
 from fanops.models import Moment, _validate_segments
 from fanops.moments import _content_token
-from fanops.log import get_logger
 from fanops.studio.actions_common import ActionResult
 
 

@@ -22,8 +22,10 @@ state; a re-run skips done clips and finishes in-flight ones. Ledger.snapshot(cf
 the first write. The approval lifecycle is untouched: post STATES never change here."""
 
 from __future__ import annotations
+
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+
 from fanops.accounts import Accounts
 from fanops.caption import ingest_captions, request_captions
 from fanops.caption_compose import _caption_clip
@@ -59,7 +61,7 @@ def _load_journal(cfg: Config) -> dict:
 
 
 def _save_journal(cfg: Config, j: dict) -> None:
-    write_json_atomic(_journal_path(cfg), {**j, "ts": iso_z(datetime.now(timezone.utc))})
+    write_json_atomic(_journal_path(cfg), {**j, "ts": iso_z(datetime.now(UTC))})
 
 
 def _seed_clip_id(led: Ledger, post) -> str | None:
@@ -149,7 +151,7 @@ def run_recaption(
     processed after that filter (and after the journal skip on apply). None keeps today's set."""
     if limit is not None and limit <= 0:
         raise ValueError("limit must be a positive integer")
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     led = Ledger.load(cfg)
     targets = _targets(led, account=account, states=states)
     listed = targets if apply or limit is None else targets[:limit]

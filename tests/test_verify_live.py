@@ -10,8 +10,9 @@
 #   3. confirm_post_live(cfg, post, *, get=) — the ONE seam over IG (per-object resolve) and TikTok
 #      (the existing oEmbed verifier) -> {confirmed, owner}.
 import json
-from fanops.config import Config
+
 from fanops import meta_graph
+from fanops.config import Config
 from fanops.models import Platform, Post, PostState
 
 
@@ -172,32 +173,32 @@ def test_resolve_ig_media_200_without_id_is_none(tmp_path, monkeypatch):
 
 
 def _ig_post(**kw):
-    base = dict(
-        id="p1",
-        parent_id="c1",
-        account="@markmakmouly",
-        account_id="acc-1",
-        platform=Platform.instagram,
-        caption="",
-        state=PostState.published,
-        media_id="17895695668004550",
-        public_url="https://www.instagram.com/reel/X/",
-    )
+    base = {
+        "id": "p1",
+        "parent_id": "c1",
+        "account": "@markmakmouly",
+        "account_id": "acc-1",
+        "platform": Platform.instagram,
+        "caption": "",
+        "state": PostState.published,
+        "media_id": "17895695668004550",
+        "public_url": "https://www.instagram.com/reel/X/",
+    }
     base.update(kw)
     return Post(**base)
 
 
 def _tt_post(**kw):
-    base = dict(
-        id="p2",
-        parent_id="c2",
-        account="@hrmny-blog",
-        account_id="acc-2",
-        platform=Platform.tiktok,
-        caption="",
-        state=PostState.published,
-        public_url="https://www.tiktok.com/@wahed_bared/video/123",
-    )
+    base = {
+        "id": "p2",
+        "parent_id": "c2",
+        "account": "@hrmny-blog",
+        "account_id": "acc-2",
+        "platform": Platform.tiktok,
+        "caption": "",
+        "state": PostState.published,
+        "public_url": "https://www.tiktok.com/@wahed_bared/video/123",
+    }
     base.update(kw)
     return Post(**base)
 
@@ -267,8 +268,8 @@ def test_verify_live_cli_leaves_ledger_byte_identical(tmp_path, monkeypatch, cap
     # 0/N confirmed is not a healthy exit. Ledger stays byte-identical (read-only).
     monkeypatch.delenv("META_IG_USER_ID", raising=False)
     monkeypatch.delenv("META_GRAPH_TOKEN", raising=False)
-    from fanops.ledger import Ledger
     from fanops.cli import cmd_verify_live
+    from fanops.ledger import Ledger
 
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)

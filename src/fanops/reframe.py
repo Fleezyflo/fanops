@@ -34,31 +34,33 @@ import sqlite3
 import stat
 import time
 from dataclasses import dataclass
-from enum import Enum
+from enum import StrEnum
 from pathlib import Path
 
 from fanops import clip as clipmod
-from fanops import visual_start
-from fanops import window_math
-from fanops import framing
+from fanops import framing, visual_start, window_math
+from fanops.config import Config
+from fanops.framing_outcomes import (
+    LEGITIMATE_CENTER_OUTCOMES,
+    RESOLVED_OUTCOMES,
+    UNRESOLVED_OUTCOMES,
+    UnknownFramingOutcome,
+)
+from fanops.framing_outcomes import (
+    FramingOutcome as _FO,
+)
+from fanops.framing_outcomes import (
+    FramingStrategy as _FS,
+)
+from fanops.ids import child_id
+from fanops.ledger import Ledger
+from fanops.log import get_logger
 from fanops.render_fingerprint import (
     _REFRAME_GEOM_V,
     _render_fingerprint_payload,
     fingerprint_of_payload,
     fingerprint_payload_bytes,
 )
-from fanops.config import Config
-from fanops.framing_outcomes import (
-    LEGITIMATE_CENTER_OUTCOMES,
-    RESOLVED_OUTCOMES,
-    UNRESOLVED_OUTCOMES,
-    FramingOutcome as _FO,
-    FramingStrategy as _FS,
-    UnknownFramingOutcome,
-)
-from fanops.ids import child_id
-from fanops.ledger import Ledger
-from fanops.log import get_logger
 
 MANIFEST_SCHEMA_VERSION = 1
 
@@ -72,7 +74,7 @@ class ProductionWriteError(RuntimeError):
     to production has already failed at the only thing it promised."""
 
 
-class ReframeClass(str, Enum):
+class ReframeClass(StrEnum):
     # Guards. Evaluated FIRST, in this order — each can only DECLINE to reframe, never wrongly reframe.
     SUPERCUT_EXCLUDED = "supercut_excluded"
     STITCH_EXCLUDED = "stitch_excluded"
@@ -97,7 +99,7 @@ class ReframePaths:
     scratch_root: Path
 
     @classmethod
-    def build(cls, production_root, scratch_root) -> "ReframePaths":
+    def build(cls, production_root, scratch_root) -> ReframePaths:
         return cls(production_root=Path(production_root).resolve(), scratch_root=Path(scratch_root).resolve())
 
     @property
@@ -261,7 +263,7 @@ def reconstruct(paths: ReframePaths, cfg: Config, led: Ledger, c, fp_stored: str
                 key = fingerprint_payload_bytes(payload)  # dedup on the EXACT bytes we hash
                 if key in by_bytes:
                     prev = by_bytes[key]
-                    by_bytes[key] = Candidate(prev.payload, prev.labels + (f"{wlab}|{alab}|{tlab}",))
+                    by_bytes[key] = Candidate(prev.payload, (*prev.labels, f"{wlab}|{alab}|{tlab}"))
                 else:
                     by_bytes[key] = Candidate(payload, (f"{wlab}|{alab}|{tlab}",))
 
@@ -517,7 +519,7 @@ def run_dry_run(paths: ReframePaths, *, limit: int | None = None, argv=None, now
     t_scan = time.monotonic() - t0
 
     led = Ledger.load(cfg)
-    clips = [c for c in led.clips.values()]
+    clips = list(led.clips.values())
     clips.sort(key=lambda c: c.id)
     partial = limit is not None and limit < len(clips)
     if limit is not None:
@@ -596,9 +598,11 @@ def _go_no_go(totals: dict, clean: bool) -> dict:
     blockers = []
     if not clean:
         blockers.append("the analysis phase mutated the protected root")
-    for k in (ReframeClass.UNRECONSTRUCTABLE, ReframeClass.RECONSTRUCTION_AMBIGUOUS, ReframeClass.ERROR):
-        if totals.get(k.value):
-            blockers.append(f"{totals[k.value]} × {k.value}")
+    blockers.extend(
+        f"{totals[k.value]} × {k.value}"
+        for k in (ReframeClass.UNRECONSTRUCTABLE, ReframeClass.RECONSTRUCTION_AMBIGUOUS, ReframeClass.ERROR)
+        if totals.get(k.value)
+    )
     # An empty `blockers` means "reframing this corpus cannot corrupt non-framing state" — a STRUCTURAL
     # clearance, NOT "the reframes look good". Visual review is a separate gate this scan never performs.
     return {

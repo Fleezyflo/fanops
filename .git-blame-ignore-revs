@@ -1,0 +1,3 @@
+# Commits `git blame` skips: git config blame.ignoreRevsFile .git-blame-ignore-revs
+# ruff format, the whole repository (#1424)
+b7f03621497ab1fa2833d944b7278fa13170d224

@@ -5,8 +5,8 @@ module is the DISJOINT peer read: it reads imported_media ONLY, never posts. Met
 present, else '—'. Pure (no HTTP/Flask) — a lock-free ledger read; the projection/insights fill the data."""
 
 from __future__ import annotations
+
 from dataclasses import dataclass
-from typing import Optional
 
 from fanops.config import Config
 from fanops.ledger import Ledger
@@ -16,20 +16,20 @@ from fanops.models import LIFT_SCORE
 @dataclass
 class LiveMediaRow:
     media_id: str
-    permalink: Optional[str]
-    product_type: Optional[str]  # AD | FEED | STORY | REELS (None until resolved on the live media)
-    timestamp: Optional[str]  # the media's live publish time (Graph `timestamp`) — display/order
-    caption: Optional[str]  # the live caption text (display-only), when the probe returns it
-    account: Optional[str]  # the credentialed handle this media was enumerated under (scope label)
-    imported_at: Optional[str]  # wall-clock ISO-Z when first mirrored into the ledger (audit)
-    error_reason: Optional[str]  # breadcrumb for an unresolved product_type / a transient insights miss
+    permalink: str | None
+    product_type: str | None  # AD | FEED | STORY | REELS (None until resolved on the live media)
+    timestamp: str | None  # the media's live publish time (Graph `timestamp`) — display/order
+    caption: str | None  # the live caption text (display-only), when the probe returns it
+    account: str | None  # the credentialed handle this media was enumerated under (scope label)
+    imported_at: str | None  # wall-clock ISO-Z when first mirrored into the ledger (audit)
+    error_reason: str | None  # breadcrumb for an unresolved product_type / a transient insights miss
     # the M3 metric breakdown (track._W keys), read from the LATEST snapshot (ImportedMedia.metrics). Absent
     # key -> None -> the template renders "—". A row before insights ran carries NO metrics (all None).
-    lift_score: Optional[float] = None
-    saves: Optional[float] = None
-    shares: Optional[float] = None
-    retention: Optional[float] = None
-    reach: Optional[float] = None
+    lift_score: float | None = None
+    saves: float | None = None
+    shares: float | None = None
+    retention: float | None = None
+    reach: float | None = None
 
 
 def live_library(led: Ledger, cfg: Config) -> list[LiveMediaRow]:

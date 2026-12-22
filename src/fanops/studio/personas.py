@@ -7,13 +7,12 @@ validate at the boundary, translate ValueError/KeyError into a one-line error, r
 
 from __future__ import annotations
 
-from fanops.config import Config
+from fanops import persona_directives, persona_store
 from fanops import personas as core
-from fanops import persona_directives
-from fanops import persona_store
+from fanops.accounts import link_persona as _link_persona
+from fanops.config import Config
 from fanops.errors import fail_open
 from fanops.log import get_logger
-from fanops.accounts import link_persona as _link_persona
 from fanops.studio.actions_common import ActionResult
 
 _NICHE_OMIT = object()  # edit without a niche field preserves the stored niche
@@ -135,7 +134,13 @@ def edit_persona(
     if not pid:
         return ActionResult(ok=False, error="no persona selected")
     try:
-        upd = dict(name=name, voice=voice, cut_policy=(cut_policy or []), hook_angle=hook_angle, intensity=intensity)
+        upd = {
+            "name": name,
+            "voice": voice,
+            "cut_policy": cut_policy or [],
+            "hook_angle": hook_angle,
+            "intensity": intensity,
+        }
         if niche is not _NICHE_OMIT:
             upd["niche"] = _parse_niche(niche)
         persona_store.update_persona(cfg, pid, **upd)

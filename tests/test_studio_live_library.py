@@ -8,7 +8,7 @@ import pytest
 pytest.importorskip("flask")
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import ImportedMedia, Post, Platform, PostState, Clip, ClipState, LIFT_SCORE
+from fanops.models import LIFT_SCORE, Clip, ClipState, ImportedMedia, Platform, Post, PostState
 from fanops.studio import views_live
 
 
@@ -45,7 +45,7 @@ def test_live_library_lists_imported_media(tmp_path):
     rows = views_live.live_library(Ledger.load(cfg), cfg)
     ids = {r.media_id for r in rows}
     assert ids == {"M1", "M2"}
-    m1 = [r for r in rows if r.media_id == "M1"][0]
+    m1 = next(r for r in rows if r.media_id == "M1")
     assert m1.permalink == "https://ig/reel/A/" and m1.product_type == "REELS"
     assert m1.reach == 1200 and m1.lift_score == 0.4
 

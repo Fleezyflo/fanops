@@ -1,16 +1,18 @@
 # tests/test_review_lanes_cast_gate.py — Flask + affinity_admits: lane +cast / −uncast buttons reach the
 # crosspost GATE, not merely the ledger record. Not a slow/e2e toolchain run.
 import json
+
 import pytest
 
 pytest.importorskip("flask")
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+
+from fanops.casting import affinity_admits
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Source, Moment, Clip, ClipState, MomentState, Fmt
-from fanops.casting import affinity_admits
+from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Source
 
-NOW = datetime(2026, 6, 24, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 6, 24, 12, 0, tzinfo=UTC)
 
 
 def _z(dt):

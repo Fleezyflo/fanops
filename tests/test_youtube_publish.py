@@ -5,39 +5,40 @@
 # non-youtube post carries
 # none of it (the firewall). The post `content` (caption) becomes the YouTube DESCRIPTION; the title is the
 # burned hook. The payload builder's own shape is tests/test_zernio_switchover.py's.
+from tag_line_fakes import TAGS, line, qualify
+
 import fanops.config as cfgmod
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import (
-    Platform,
-    Fmt,
     PLATFORM_ASPECT,
     PLATFORM_MAX_SECONDS,
-    Post,
-    Source,
-    Moment,
     Clip,
     ClipState,
+    Fmt,
+    Moment,
     MomentState,
+    Platform,
+    Post,
+    Source,
 )
 from fanops.post.zernio import ZernioPoster
-from tag_line_fakes import TAGS, line, qualify
 
 
 def _yt_post(**kw):
     # Zernio's YouTube payload has no post_type; mint leaves None. Explicit post_type="post" here is still
     # valid (the builder ignores it). created_at: Zernio refuses to POST without it (its Idempotency-Key).
-    base = dict(
-        id="p1",
-        parent_id="clip_1",
-        account="a",
-        account_id="yt_intg",
-        platform=Platform.youtube,
-        caption="full description here",
-        created_at="2026-06-01T00:00:00Z",
-        post_type="post",
-        media_urls=["https://media.zernio.com/m/m.mp4"],
-    )
+    base = {
+        "id": "p1",
+        "parent_id": "clip_1",
+        "account": "a",
+        "account_id": "yt_intg",
+        "platform": Platform.youtube,
+        "caption": "full description here",
+        "created_at": "2026-06-01T00:00:00Z",
+        "post_type": "post",
+        "media_urls": ["https://media.zernio.com/m/m.mp4"],
+    }
     base.update(kw)
     return Post(**base)
 
@@ -150,6 +151,7 @@ def test_publish_instagram_still_stub(tmp_path, monkeypatch, mocker):
 
 def test_youtube_ships_the_tag_line_first_and_in_tags(tmp_path, monkeypatch, mocker):
     import json
+
     from fanops.source_tags_sidecar import source_tag_locks_path
 
     monkeypatch.setenv("ZERNIO_API_KEY", "k")

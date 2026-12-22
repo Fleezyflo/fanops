@@ -11,7 +11,7 @@ pytest.importorskip("flask")
 from fanops.config import Config
 from fanops.digest import aggregate_by_dim
 from fanops.ledger import Ledger
-from fanops.models import Post, Platform, PostState, Clip, ClipState, LIFT_SCORE, Source, Moment
+from fanops.models import LIFT_SCORE, Clip, ClipState, Moment, Platform, Post, PostState, Source
 from fanops.studio import views_posted
 
 
@@ -86,7 +86,7 @@ def _dim_post(led, pid, *, dim, value, reach, state=PostState.analyzed):
             caption="x",
             state=state,
             metrics={"reach": reach},
-            public_url="https://www.instagram.com/p/%s/" % pid,
+            public_url=f"https://www.instagram.com/p/{pid}/",
             **{dim: value},
         )
     )

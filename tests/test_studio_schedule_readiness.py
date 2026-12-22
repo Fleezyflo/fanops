@@ -3,28 +3,29 @@
 # is a pure (ready, reason) over already-loaded objects (a real per-account render that's shippable + its burned
 # hook matches the shown one, ELSE a reusable shared clip; torn lineage -> not ready); explain_suggested_time()
 # is one plain sentence naming the account/platform/lead. Both ADVISORY — neither ever gates publish.
-from datetime import datetime, timezone, timedelta
+from datetime import UTC, datetime, timedelta
+
 import pytest
 
 pytest.importorskip("flask")
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import (
-    Source,
-    Moment,
     Clip,
-    Post,
-    Render,
-    Platform,
-    PostState,
     ClipState,
-    MomentState,
-    RenderState,
     Fmt,
+    Moment,
+    MomentState,
+    Platform,
+    Post,
+    PostState,
+    Render,
+    RenderState,
+    Source,
 )
 from fanops.studio import views_schedule
 
-NOW = datetime(2026, 6, 24, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 6, 24, 12, 0, tzinfo=UTC)
 FUTURE = (NOW + timedelta(hours=5)).isoformat()  # safely beyond the imminent threshold -> editable
 
 
@@ -42,22 +43,30 @@ def _led_with(cfg, *, render=None, clip_state=ClipState.queued, post_over=None, 
     base.write_bytes(b"\x00ftypmp42")
     with Ledger.transaction(cfg) as led:
         led.add_source(Source(id="s", source_path="/v.mp4"))
-        mom_kw = dict(id="m", parent_id="s", content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped)
+        mom_kw = {
+            "id": "m",
+            "parent_id": "s",
+            "content_token": "0-7",
+            "start": 0,
+            "end": 7,
+            "reason": "r",
+            "state": MomentState.clipped,
+        }
         if moment_hook is not None:
             mom_kw["hook"] = moment_hook
         led.add_moment(Moment(**mom_kw))
         led.add_clip(Clip(id="c", parent_id="m", path=str(base), aspect=Fmt.r9x16, state=clip_state))
         if render is not None:
             led.add_render(render)
-        po = dict(
-            id="p",
-            parent_id="c",
-            account="a",
-            account_id="1",
-            platform=Platform.instagram,
-            caption="x",
-            state=PostState.queued,
-        )
+        po = {
+            "id": "p",
+            "parent_id": "c",
+            "account": "a",
+            "account_id": "1",
+            "platform": Platform.instagram,
+            "caption": "x",
+            "state": PostState.queued,
+        }
         post_over = dict(post_over or {})
         post_over.pop("variant_hook", None)  # P9: hook lives on moment, not Post
         po.update(post_over)
@@ -241,7 +250,7 @@ def test_schedule_route_shows_ready_and_why(tmp_path):
     cfg = Config(root=tmp_path)
     # the route reads REAL wall-clock now (no now injection), so seed a future RELATIVE to real now — the
     # fixed module-level FUTURE time-bombs once wall-clock passes it (row stops being editable -> no chip).
-    route_future = (datetime.now(timezone.utc) + timedelta(hours=5)).isoformat()
+    route_future = (datetime.now(UTC) + timedelta(hours=5)).isoformat()
     _led_with(cfg, clip_state=ClipState.queued, post_over={"scheduled_time": route_future})
     html = _client(cfg).get("/schedule?account=a").data.decode()
     assert ">ready<" in html  # visible ready text, not the class shared with "fix clip"

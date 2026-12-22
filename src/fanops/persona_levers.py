@@ -12,6 +12,7 @@ LAZILY inside build_catalog exactly as lever_catalog() did. NEVER imports person
 this <- those)."""
 
 from __future__ import annotations
+
 from collections import OrderedDict
 
 # Profile tiers, LONGEST-bias first — the derived-cut selection picks the HIGHEST tier present (a multi-focus
@@ -181,13 +182,13 @@ def clause_map(key: str) -> dict:
     return {o["value"]: o["clause"] for o in (lv["options"] if lv else []) if "clause" in o}
 
 
-def focus_profile_map() -> "OrderedDict[str, str]":
+def focus_profile_map() -> OrderedDict[str, str]:
     """The derived-cut LENGTH map {cut_policy: tier}, ordered LONGEST-tier-first so next() over it picks the
     highest tier present (the longer-bias-first selection). Built from each option's `profile` + PROFILE_TIERS,
     stable within a tier on declaration order — byte-identical to the legacy _FOCUS_PROFILE."""
     lv = lever("cut_policy")
     opts = lv["options"] if lv else []
-    out: "OrderedDict[str, str]" = OrderedDict()
+    out: OrderedDict[str, str] = OrderedDict()
     for tier in PROFILE_TIERS:
         for o in opts:
             if o.get("profile") == tier:
@@ -195,14 +196,14 @@ def focus_profile_map() -> "OrderedDict[str, str]":
     return out
 
 
-def framing_map() -> "OrderedDict[str, str]":
+def framing_map() -> OrderedDict[str, str]:
     """The derived-cut FRAMING map {cut_policy: framing}, ordered highest-intensity-first (MOL-170).
     Order is `_FRAMING_PRIORITY` (the former option.intensity tiers) so next() over it still picks the
     highest-intensity present focus after intensity left the option dict (MOL-520)."""
     lv = lever("cut_policy")
     opts_list = lv["options"] if lv else []
     opts = {o["value"]: o for o in opts_list}
-    out: "OrderedDict[str, str]" = OrderedDict()
+    out: OrderedDict[str, str] = OrderedDict()
     for v in _FRAMING_PRIORITY:
         o = opts.get(v)
         if o and o.get("framing"):

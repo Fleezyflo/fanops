@@ -8,8 +8,10 @@ appends the tag on its own line, never in the hook. Wired into crosspost in Task
 this dead)."""
 
 from __future__ import annotations
+
 import hashlib
 from datetime import datetime
+
 from fanops.ledger import Ledger
 from fanops.timeutil import parse_iso as _parse
 

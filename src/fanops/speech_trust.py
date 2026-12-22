@@ -7,6 +7,8 @@ window_has_trusted_speech / excerpt_for_window. No subprocess or ASR engine impo
 
 from __future__ import annotations
 
+import contextlib
+
 _SEGMENT_QUALITY_KEYS = ("avg_logprob", "no_speech_prob", "compression_ratio")
 # Required for L1 / cache adopt / full trust_tier. no_speech_prob remains optional passthrough —
 # faster-whisper copies a window-level speech-vs-music prior onto every segment in the decode
@@ -46,10 +48,8 @@ def _segment(s: dict) -> dict:
         seg["words"] = [{"word": w["word"], "start": w.get("start"), "end": w.get("end")} for w in words]
     for k in _SEGMENT_QUALITY_KEYS:
         if k in s:
-            try:
+            with contextlib.suppress(TypeError, ValueError):
                 seg[k] = float(s[k])
-            except (TypeError, ValueError):
-                pass
     return seg
 
 
@@ -104,9 +104,7 @@ def _segment_script_coherent(text: str, *, src_lang: str | None) -> bool:
         return False
     if base == "ar" and latin / alpha > _SCRIPT_LATIN_ON_AR:
         return False
-    if base in ("en", "ar") and cjk / alpha > _SCRIPT_CJK_ON_EN_AR:
-        return False
-    return True
+    return not (base in ("en", "ar") and cjk / alpha > _SCRIPT_CJK_ON_EN_AR)
 
 
 def _trust_tier(seg: dict, *, src_lang: str | None = None) -> str:

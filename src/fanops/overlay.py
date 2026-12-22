@@ -15,6 +15,8 @@ result so repeated clip renders don't re-spawn ffmpeg; it never raises if ffmpeg
 """
 
 from __future__ import annotations
+
+import contextlib
 import math
 import os
 import shutil
@@ -49,7 +51,7 @@ def _fmt_ts(seconds: float) -> str:
     """Format a non-negative time as ASS H:MM:SS.cc (centiseconds, 2 digits). Negative clamps to 0."""
     if seconds < 0:
         seconds = 0.0
-    total_cs = int(round(seconds * 100))  # centiseconds, rounded (ASS resolution)
+    total_cs = round(seconds * 100)  # centiseconds, rounded (ASS resolution)
     cs = total_cs % 100
     total_s = total_cs // 100
     s = total_s % 60
@@ -68,8 +70,7 @@ def _escape_text(text: str) -> str:
     Unicode (Arabic, etc.) passes through untouched — ASS is read as UTF-8."""
     text = text.replace("\r\n", "\n").replace("\r", "\n")
     text = text.replace("\n", "\\N")
-    text = text.replace("{", "").replace("}", "")
-    return text
+    return text.replace("{", "").replace("}", "")
 
 
 # P1 T2 legibility guard (heuristic, fail-open). The hook burns white over a thick black outline (reads
@@ -90,11 +91,11 @@ def _hook_fontsize(hook: str | None, width: int, height: int) -> int:
     unreadable. A short hook keeps the big cap; a 5-6 word hook drops just enough to fit 2 lines -> no
     3-line spill and no lost wording. PURE; the shared HOOK style AND hook_legibility_warnings size
     from this so they always agree (the warning's ratios MUST track the HOOK style: Alignment 5, MarginV 0)."""
-    cap = max(44, int(round(height * _HOOK_FONTSIZE_RATIO)))
+    cap = max(44, round(height * _HOOK_FONTSIZE_RATIO))
     text = (hook or "").strip()
     if not text:
         return cap
-    floor = max(40, int(round(height * _HOOK_FONTSIZE_FLOOR)))
+    floor = max(40, round(height * _HOOK_FONTSIZE_FLOOR))
     usable = max(1, width - 2 * _HOOK_MARGIN_LR)
     # len(text) chars must fit in _MAX_HOOK_LINES lines: chars/line = usable/(em*font), so
     # font <= lines * usable / (len * em). int() truncates DOWN (a slightly smaller font wraps more
@@ -114,7 +115,7 @@ def hook_legibility_warnings(hook: str | None, *, width: int, height: int) -> li
     usable = max(1, width - 2 * _HOOK_MARGIN_LR)
     glyph = _HOOK_EM_RATIO * fontsize
     warns: list[str] = []
-    est_lines = int(math.ceil(len(text) * glyph / usable))
+    est_lines = math.ceil(len(text) * glyph / usable)
     if est_lines > _MAX_HOOK_LINES:
         warns.append(
             f"hook '{text}' likely needs ~{est_lines} lines at {fontsize}px — may spill a centered Alignment-5 card"
@@ -223,8 +224,8 @@ def _hook_event(hook: str, duration: float) -> str:
 
 def _ass_preamble(width: int, height: int, font: str, hook: str | None) -> list[str]:
     """Shared [Script Info] + [V4+ Styles] + [Events] header. CAPTION Alignment 2; HOOK via _hook_style_line."""
-    cap_fontsize = max(48, int(round(height * 0.075)))  # BIG active caption, ~144 at 1920 tall
-    cap_margin_v = max(10, int(round(height * 0.16)))  # lower third, raised off the edge
+    cap_fontsize = max(48, round(height * 0.075))  # BIG active caption, ~144 at 1920 tall
+    cap_margin_v = max(10, round(height * 0.16))  # lower third, raised off the edge
     return [
         "[Script Info]",
         "ScriptType: v4.00+",
@@ -435,7 +436,5 @@ def burn_hook_only(
         return True
     finally:
         for _p in (ass_path, tmp):
-            try:
+            with contextlib.suppress(OSError):
                 os.unlink(_p)
-            except OSError:
-                pass

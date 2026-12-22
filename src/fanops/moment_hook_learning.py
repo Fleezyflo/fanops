@@ -18,9 +18,10 @@ never the scorers, so they stay out of the danger sets. Safety here is by constr
 returns [] on any doubt, never reaching adjust/ledger's amplify/retire/cascade path."""
 
 from __future__ import annotations
+
+from fanops.hookscore import narration_signature
 from fanops.log import get_logger
 from fanops.variant_learning import best_hooks, ucb_rank
-from fanops.hookscore import narration_signature
 
 
 def proven_hook_styles(led, cfg, accounts) -> list[str]:

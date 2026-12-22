@@ -3,15 +3,14 @@ import pytest
 
 pytest.importorskip("flask")
 import json
-from datetime import datetime, timezone, timedelta
+from datetime import UTC, datetime, timedelta
+
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Post, Platform, PostState, Clip, ClipState, Source, Moment, MomentState, Fmt
-from fanops.studio import actions_schedule
-from fanops.studio import views_common
-from fanops.studio import views_schedule
+from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
+from fanops.studio import actions_schedule, views_common, views_schedule
 
-_NOW = datetime(2099, 6, 15, 12, 0, tzinfo=timezone.utc)
+_NOW = datetime(2099, 6, 15, 12, 0, tzinfo=UTC)
 
 
 def _client(cfg):
@@ -91,7 +90,7 @@ def test_account_color_hue_deterministic():
 # ---- 2: calendar month places color-coded chips; account filter narrows ----
 def test_schedule_calendar_month_chips_and_account_filter(tmp_path):
     cfg = Config(root=tmp_path)
-    _seed(cfg, pid="p1", account="a", when=_z(datetime(2099, 6, 20, 14, 30, tzinfo=timezone.utc)))
+    _seed(cfg, pid="p1", account="a", when=_z(datetime(2099, 6, 20, 14, 30, tzinfo=UTC)))
     with Ledger.transaction(cfg) as led:
         led.add_source(Source(id="src_2", source_path="/v/b.mp4", language="en"))
         led.add_moment(
@@ -117,7 +116,7 @@ def test_schedule_calendar_month_chips_and_account_filter(tmp_path):
                 platform=Platform.instagram,
                 caption="other",
                 state=PostState.queued,
-                scheduled_time=_z(datetime(2099, 6, 21, 10, 0, tzinfo=timezone.utc)),
+                scheduled_time=_z(datetime(2099, 6, 21, 10, 0, tzinfo=UTC)),
                 public_url="https://www.instagram.com/p/clip_2/",
             )
         )
@@ -139,7 +138,7 @@ def test_schedule_calendar_month_reports_offscreen_chips(tmp_path):
     # belongs to the NEXT month, so the current-month grid places zero chips. Rendering blank told the
     # operator nothing; shown/offscreen/offscreen_ym say how many exist and where the queue starts.
     cfg = Config(root=tmp_path)
-    _seed(cfg, pid="p_jul", when=_z(datetime(2099, 7, 5, 9, 0, tzinfo=timezone.utc)))
+    _seed(cfg, pid="p_jul", when=_z(datetime(2099, 7, 5, 9, 0, tzinfo=UTC)))
     with Ledger.transaction(cfg) as led:
         led.add_post(
             Post(
@@ -150,7 +149,7 @@ def test_schedule_calendar_month_reports_offscreen_chips(tmp_path):
                 platform=Platform.instagram,
                 caption="later",
                 state=PostState.queued,
-                scheduled_time=_z(datetime(2099, 8, 2, 9, 0, tzinfo=timezone.utc)),
+                scheduled_time=_z(datetime(2099, 8, 2, 9, 0, tzinfo=UTC)),
                 public_url="https://www.instagram.com/p/clip_1/",
             )
         )
@@ -170,7 +169,7 @@ def test_schedule_empty_month_names_where_the_posts_are(tmp_path):
     # blank — no chips, no per-account chip labels, and the "No approved posts yet" empty state suppressed
     # because rows[] is non-empty. It now states the count and links to the month that holds them.
     cfg = Config(root=tmp_path)
-    _seed(cfg, pid="p1", when=_z(datetime(2099, 7, 5, 9, 0, tzinfo=timezone.utc)))
+    _seed(cfg, pid="p1", when=_z(datetime(2099, 7, 5, 9, 0, tzinfo=UTC)))
     html = _client(cfg).get("/schedule?month=2099-06").data.decode()
     assert "schedule-cal-chip-acct" not in html  # nothing placed (the reported symptom)
     assert "schedule-cal-offscreen" in html
@@ -239,7 +238,7 @@ def test_schedule_bucket_split_by_source(tmp_path):
 def test_schedule_move_drag_keeps_local_time(tmp_path, monkeypatch):
     monkeypatch.setenv("TZ", "UTC")
     cfg = Config(root=tmp_path)
-    orig = _z(datetime(2099, 6, 20, 14, 30, tzinfo=timezone.utc))
+    orig = _z(datetime(2099, 6, 20, 14, 30, tzinfo=UTC))
     _seed(cfg, pid="p1", when=orig)
     new_local = "2099-06-25T14:30"  # same wall-clock time, new date
     r = _client(cfg).post(
@@ -311,7 +310,7 @@ def test_randomize_account_schedule_seeded_window_gap_source(tmp_path):
     assert times1 == times2
     for t in times1:
         assert t > _NOW
-        local_h = t.astimezone(timezone.utc).hour
+        local_h = t.astimezone(UTC).hour
         assert 9 <= local_h < 21
     for i in range(1, len(times1)):
         gap = (times1[i] - times1[i - 1]).total_seconds()

@@ -3,10 +3,12 @@
 is visible (FIX F51). No external deps."""
 
 from __future__ import annotations
+
 import json
 import os
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+
 from fanops.config import Config
 
 
@@ -24,7 +26,7 @@ def get_logger(cfg: Config):
         return str(v).replace("\r", " ").replace("\n", " ").replace("\t", " ")
 
     def log(stage: str, unit_id: str, outcome: str, level: str = "info", **fields) -> None:
-        ts = datetime.now(timezone.utc).isoformat()
+        ts = datetime.now(UTC).isoformat()
         rec = {"ts": ts, "level": _san(level), "stage": _san(stage), "unit_id": _san(unit_id), "outcome": _san(outcome)}
         for k, v in fields.items():
             rec[_san(k)] = _san(v)

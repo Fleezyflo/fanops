@@ -5,31 +5,35 @@ in ITS platform's aspect, rendering on demand (FIX F20). The resolved NUMERIC ac
 stored (FIX F06). decide_tag is invoked (FIX F31). Held/retired clips are skipped (FIX F55)."""
 
 from __future__ import annotations
-import hashlib, random
+
+import hashlib
+import random
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
+
 from fanops import overlay
-from fanops.config import Config
-from fanops.ledger import Ledger
 from fanops.accounts import Accounts
+from fanops.casting import affinity_admits  # P8: crosspost gate = affinity check only (no casting defer/repair)
+from fanops.clip import render_account_cut, render_moment
+from fanops.config import Config
+from fanops.ids import _hash, child_id, surface_key
+from fanops.ledger import Ledger
+from fanops.log import get_logger
 from fanops.models import (
-    Post,
-    PostState,
-    ClipState,
-    MomentState,
-    Fmt,
-    HookSource,
-    Platform,
     PLATFORM_ASPECT,
     PLATFORM_MAX_SECONDS,
+    ClipState,
+    Fmt,
+    HookSource,
+    MomentState,
+    Platform,
+    Post,
+    PostState,
 )
-from fanops.ids import child_id, surface_key, _hash
-from fanops.clip import render_moment, render_account_cut
+from fanops.tagging import ARTIST_HANDLE, decide_tag
+from fanops.timeutil import _operator_zone, iso_z
+from fanops.timeutil import parse_iso as _parse
 from fanops.window_math import realized_clip_seconds
-from fanops.tagging import decide_tag, ARTIST_HANDLE
-from fanops.timeutil import parse_iso as _parse, iso_z, _operator_zone
-from fanops.casting import affinity_admits  # P8: crosspost gate = affinity check only (no casting defer/repair)
-from fanops.log import get_logger
 
 # Staggering constants. _STEP_MIN is the fixed per-index spacing; _JITTER_MAX is the bounded
 # random nudge. AUDIT H1/H2: _JITTER_MAX MUST stay strictly less than _STEP_MIN so that
@@ -70,7 +74,7 @@ def surface_time(
     *,
     clip_id: str = "",
     lead_minutes: int = 0,
-    hour_hint: "int | None" = None,
+    hour_hint: int | None = None,
     tz=None,
 ) -> str:
     seed = _seed(account, platform, date_str, clip_id)
@@ -91,9 +95,9 @@ def surface_time(
     # then normalize back to canonical UTC. `tz` None falls back to UTC (the hint is then a UTC hour). None
     # hour_hint (the default + no-winner / kill-switch-off path) is byte-identical to today.
     if hour_hint is not None:
-        zone = tz or timezone.utc
+        zone = tz or UTC
         loc = t.astimezone(zone).replace(hour=hour_hint)
-        t = loc.astimezone(timezone.utc)
+        t = loc.astimezone(UTC)
     if index > 0:
         prev_slot_str = surface_time(
             base,
@@ -336,7 +340,7 @@ def _mint_surface_post(
             hashtags=cap.get("hashtags", []),
             aspect=aspect,
             scheduled_time=sched,
-            created_at=iso_z(datetime.now(timezone.utc)),  # wall-clock BIRTH (NOT in the pid)
+            created_at=iso_z(datetime.now(UTC)),  # wall-clock BIRTH (NOT in the pid)
             media_urls=media_urls,
             post_type=("post" if surf.platform is Platform.instagram else None),
             # AUDIT H1: stamp a stable, content-addressed CLIENT idempotency token at birth so

@@ -1,11 +1,12 @@
 # tests/test_artifacts.py — advisory manifest stamp/infer/adopt + purge coverage
 import json
+
+from fanops import artifacts
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import Source, SourceState
 from fanops.pipeline import reconcile_source_progress
-from fanops import artifacts
 from fanops.transcribe_engine import purge_source_artifacts
 from tests.fixtures.speech_segments import talk_seg
 

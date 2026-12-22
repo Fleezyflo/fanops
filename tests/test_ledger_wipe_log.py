@@ -1,8 +1,8 @@
 # C1-F01: an unrestorable snapshot on the wipe path surfaces through get_logger, not stdlib logging.
 import json
 
-from fanops.config import Config
 from fanops import ledger_wipe
+from fanops.config import Config
 
 
 def test_unrestorable_snapshot_surfaces_through_get_logger(tmp_path):

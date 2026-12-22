@@ -5,12 +5,15 @@
 # zero-result batch warning is promoted to a list-level flag, and each active account's post count renders
 # inline (the #home-metrics table is now only the orphan fallback for handles with no active account).
 import json
+
 import pytest
 
 pytest.importorskip("flask")
+from datetime import UTC
+
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Source, Moment, MomentState, Post, Platform, PostState, Clip, ClipState
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 
 
 def _live_clip(led, *, sid="s_lin", mid="m", cid="c"):
@@ -238,9 +241,9 @@ def _b(handle="b"):
 
 
 def _future_iso():
-    from datetime import datetime, timezone, timedelta
+    from datetime import datetime, timedelta
 
-    return (datetime.now(timezone.utc) + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+    return (datetime.now(UTC) + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
 
 
 def test_clear_account_tile_has_no_badge(tmp_path):

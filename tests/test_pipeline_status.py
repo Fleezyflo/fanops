@@ -1,12 +1,12 @@
 # tests/test_pipeline_status.py
 """Pipeline control-plane status: run=, wait=, and source visibility for stuck gates."""
 
+from fanops.agentstep import write_request
+from fanops.cli import cmd_status
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Source, SourceState
-from fanops.agentstep import write_request
-from fanops.pipeline_status import top_wait_line, visible_source_ids, source_wait_line, source_backlog
-from fanops.cli import cmd_status
+from fanops.pipeline_status import source_backlog, source_wait_line, top_wait_line, visible_source_ids
 
 
 def _moments_decided_with_caption_gate(cfg, *, sid="src_1", clip_id="clip_1"):
@@ -134,7 +134,10 @@ def test_source_backlog_shows_artifact_summary(tmp_path):
 
 def test_gate_opened_at_survives_write_request_rewrites(tmp_path):
     """Anti-regression A: N write_request rewrites preserve opened_at; age is not request mtime."""
-    import json, os, time
+    import json
+    import os
+    import time
+
     from fanops.agentstep import request_path, write_request
     from fanops.pipeline_status import _pending_gates
 
@@ -160,8 +163,9 @@ def test_gate_opened_at_survives_write_request_rewrites(tmp_path):
 def test_pending_gates_missing_opened_at_is_unknown_not_zero(tmp_path):
     """R1b: legacy file without stamp → None (unknown age), never 0.0 / mtime."""
     import json
-    from fanops.agentstep import request_path, _ensure_dir
-    from fanops.pipeline_status import _pending_gates, _gate_opened_epoch
+
+    from fanops.agentstep import _ensure_dir, request_path
+    from fanops.pipeline_status import _gate_opened_epoch, _pending_gates
 
     cfg = Config(root=tmp_path)
     _ensure_dir(cfg)
@@ -175,7 +179,8 @@ def test_pending_gates_missing_opened_at_is_unknown_not_zero(tmp_path):
 def test_write_request_corrupt_prior_does_not_remint_now(tmp_path):
     """R1a: prior request exists but JSON/opened_at unreadable → ancient stamp, never fail_open remint now."""
     import json
-    from fanops.agentstep import request_path, write_request, _ANCIENT_OPENED_AT
+
+    from fanops.agentstep import _ANCIENT_OPENED_AT, request_path, write_request
     from fanops.pipeline_status import _gate_opened_epoch
     from fanops.timeutil import parse_iso
 
@@ -198,7 +203,8 @@ def test_write_request_corrupt_prior_does_not_remint_now(tmp_path):
 def test_write_request_missing_stamp_on_prior_writes_ancient(tmp_path):
     """R1a companion: prior exists with readable JSON but no opened_at → ancient, not now."""
     import json
-    from fanops.agentstep import request_path, write_request, _ANCIENT_OPENED_AT, _ensure_dir
+
+    from fanops.agentstep import _ANCIENT_OPENED_AT, _ensure_dir, request_path, write_request
 
     cfg = Config(root=tmp_path)
     _ensure_dir(cfg)

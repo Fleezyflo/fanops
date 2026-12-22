@@ -7,12 +7,11 @@
 # No HTTP is reached; env via monkeypatch (raising=False); accounts via tmp_path.
 import json
 import os
-import pytest
-from fanops.config import Config
-from fanops.studio import golive
-from fanops.studio import views
-from fanops.studio import views_golive
 
+import pytest
+
+from fanops.config import Config
+from fanops.studio import golive, views, views_golive
 
 # os.environ-leak guard: go_live DIRECT-writes FANOPS_LIVE; restore the baseline so a flip never leaks
 # into a later test (delenv of an already-absent key registers no restoration — the documented gotcha).

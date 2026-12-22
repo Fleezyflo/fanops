@@ -15,28 +15,28 @@ import json
 import uuid
 from dataclasses import FrozenInstanceError
 from pathlib import Path
+
 import pytest
 import requests
+
 from fanops.config import Config
 from fanops.errors import ZernioAuthError
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, ErrorKind, Post, Platform, PostState, is_real_submission_id
-from fanops.post import Poster
+from fanops.models import Clip, ClipState, ErrorKind, Platform, Post, PostState, is_real_submission_id
+from fanops.post import Poster, publish_requeue, zernio
 from fanops.post import run as run_mod
-from fanops.post import publish_requeue
-from fanops.post import zernio
 from fanops.post.zernio import (
-    ZernioPoster,
-    _request_id,
-    _require_request_identity,
-    _parse_create_body,
-    _extract_409_candidate,
-    _retry_after_s,
-    _ZERNIO_REQ_NS,
-    _REQ_NAME_V,
-    _RETRY_DEADLINE_S,
     _IDEMPOTENCY_WINDOW_S,
     _MAX_RETRIES,
+    _REQ_NAME_V,
+    _RETRY_DEADLINE_S,
+    _ZERNIO_REQ_NS,
+    ZernioPoster,
+    _extract_409_candidate,
+    _parse_create_body,
+    _request_id,
+    _require_request_identity,
+    _retry_after_s,
 )
 from fanops.post.zernio_outcome import Created, ReconciliationRequired, TerminalFailure
 from fanops.studio.views_common import is_transient_failure
@@ -312,7 +312,7 @@ def test_11f_canonical_name_is_byte_identical_on_repeat():
 def test_12_namespace_and_formula_version_are_pinned():
     # DELIBERATE change-detector (report 11 §13.3): these are PERMANENT. Changing either makes a retry derive
     # a different key than the send it is retrying — silently re-opening R-1 for every in-flight post.
-    assert _ZERNIO_REQ_NS == uuid.UUID("09105245-a8e0-4d28-ba02-c85ebab84cb3")
+    assert uuid.UUID("09105245-a8e0-4d28-ba02-c85ebab84cb3") == _ZERNIO_REQ_NS
     assert _REQ_NAME_V == "1"
 
 
@@ -762,6 +762,7 @@ def test_45d_a_failed_poll_without_a_candidate_still_fails_ordinarily(tmp_path, 
     # each leg's failure in platforms[].error.message.
     cfg = _cfg(tmp_path, monkeypatch)
     from types import SimpleNamespace
+
     from fanops import reconcile as rec_mod
 
     p = _post().model_copy(update={"state": PostState.needs_reconcile})
@@ -797,6 +798,7 @@ def test_47_reconcile_clears_the_candidate_on_an_explicit_identity_decision(tmp_
     # candidate. Spent evidence must not outlive the ambiguity it described.
     cfg = _cfg(tmp_path, monkeypatch)
     from types import SimpleNamespace
+
     from fanops import reconcile as rec_mod
 
     monkeypatch.setattr(

@@ -4,22 +4,26 @@ participates. surfaces() yields each (handle, account_id, platform). resolve_acc
 maps a handle to its hosted-backend id (FIX F06: v1 passed the handle straight to the backend)."""
 
 from __future__ import annotations
+
 import json
 import logging
-from enum import Enum
+from enum import StrEnum
 from pathlib import Path
-from typing import Optional, NamedTuple
+from typing import NamedTuple
+
 from pydantic import BaseModel, Field, field_validator
-from fanops.config import Config, _LIVE_BACKENDS, _BACKEND_PLATFORMS, FRAMING_NAMES, _RETIRED_BACKENDS, _VALID_BACKENDS
-from fanops.errors import ControlFileError, reason as _reason
-from fanops.models import Platform, validate_account_handle
+
 from fanops.bands import PROFILE_NAMES  # the valid per-account clip_profile names (M2 length tier)
+from fanops.config import _BACKEND_PLATFORMS, _LIVE_BACKENDS, _RETIRED_BACKENDS, _VALID_BACKENDS, FRAMING_NAMES, Config
 from fanops.controlio import control_file_txn, load_raw_list, write_json_atomic  # shared atomic control-file IO
+from fanops.errors import ControlFileError
+from fanops.errors import reason as _reason
+from fanops.models import Platform, validate_account_handle
 
 _log = logging.getLogger("fanops.accounts")
 
 
-class AccountStatus(str, Enum):
+class AccountStatus(StrEnum):
     planned = "planned"
     warming = "warming"
     active = "active"
@@ -76,20 +80,20 @@ class Account(BaseModel):
     # the FALLBACK when a platform has no per-platform id below
     platforms: list[Platform] = Field(default_factory=list)
     status: AccountStatus = AccountStatus.planned
-    persona: Optional[str] = None
-    persona_id: Optional[str] = None  # A1: link to a first-class Persona (personas.json). When set AND it
+    persona: str | None = None
+    persona_id: str | None = None  # A1: link to a first-class Persona (personas.json). When set AND it
     # resolves, the linked persona's voice/corpus/levers HYDRATE this
     # account in memory at load (_hydrate_from_personas), so the persona
     # is the source of truth and an edit takes effect on next load.
     # Additive: None / a dangling id -> the inline persona below stands
     # (byte-identical to today) — fail-open, never crashes a load.
-    clip_profile: Optional[str] = None  # M2 per-account LENGTH tier: short|medium|long (or legacy talk|song).
+    clip_profile: str | None = None  # M2 per-account LENGTH tier: short|medium|long (or legacy talk|song).
     # None -> Config.resolve_clip_profile falls back to the GLOBAL
     # FANOPS_CLIP_PROFILE (byte-identical to today). Additive (empty on
     # legacy rows). Unknown values are unconstructible (field validator);
     # load skips the row via MOL-79 and validate() names it. set_clip_profile
     # is the strict WRITE boundary (same PROFILE_NAMES set).
-    framing: Optional[str] = None  # M2 per-account vertical CROP bias: top|center. None -> Config.
+    framing: str | None = None  # M2 per-account vertical CROP bias: top|center. None -> Config.
     # resolve_top_bias falls back to the GLOBAL aware_reframe (byte-
     # identical to today). Additive (empty on legacy rows); an unknown
     # value reloads fine and resolve_top_bias ignores it (-> global) —
@@ -103,11 +107,11 @@ class Account(BaseModel):
     # voice (byte-identical). content_focus/selection_scope -> casting; hook_angle -> the on-screen hook.
     # MOL-523: content_focus/selection_scope/hook_angle are FREE TEXT (a token->prose map is the only kind of
     # lever that rots); cut_policy carries the moment-kind TOKENS that deterministically derive the cut.
-    content_focus: Optional[str] = None
+    content_focus: str | None = None
     cut_policy: list[str] = Field(default_factory=list)
-    selection_scope: Optional[str] = None
-    hook_angle: Optional[str] = None
-    intensity: Optional[str] = None
+    selection_scope: str | None = None
+    hook_angle: str | None = None
+    intensity: str | None = None
     # Per-platform poster ids keyed by Platform.value (e.g. {"instagram": "ig_1", "tiktok": "tk_9"}).
     # A handle's Instagram and TikTok are DIFFERENT scheduler integrations, so each (handle, platform) must
     # resolve to its OWN id. ADDITIVE: empty on a legacy account, which then resolves via account_id —
@@ -126,7 +130,7 @@ class Account(BaseModel):
     # META_IG_USER_ID (byte-identical to a single-account setup). The per-account ACCESS TOKEN is a SECRET
     # and does NOT live here — it rides a per-handle .env key (dual-written like ZERNIO_API_KEY). set_ig_user_id
     # is the strict WRITE boundary.
-    ig_user_id: Optional[str] = None
+    ig_user_id: str | None = None
 
     @field_validator("clip_profile", mode="before")
     @classmethod
@@ -161,7 +165,7 @@ class Accounts:
         self.skipped_rows: list[str] = []
 
     @classmethod
-    def load(cls, cfg: Config) -> "Accounts":
+    def load(cls, cfg: Config) -> Accounts:
         a = cls(cfg)
         p = cfg.accounts_path
         if p.exists():
@@ -201,7 +205,7 @@ class Accounts:
     def active(self) -> list[Account]:
         return [a for a in self.accounts if a.status is AccountStatus.active]
 
-    def resolve_account_id(self, handle: str, platform: Optional[Platform] = None) -> str:
+    def resolve_account_id(self, handle: str, platform: Platform | None = None) -> str:
         """The poster id for a handle, per-platform when `platform` is given. Prefers the platform's own
         integrations[platform] id, else the shared account_id fallback (back-compat). A known handle whose
         chosen id is empty fails loud rather than returning "" — an empty id must never reach the poster
@@ -219,7 +223,7 @@ class Accounts:
                 return chosen
         raise KeyError(handle)
 
-    def _stored_backend(self, handle: str, platform: Optional[Platform]) -> Optional[str]:
+    def _stored_backend(self, handle: str, platform: Platform | None) -> str | None:
         """The `backends[platform]` value exactly as accounts.json stores it (a retired backend included).
         Unknown handle / no override / platform None -> None."""
         try:
@@ -231,7 +235,7 @@ class Accounts:
                 return a.backends.get(platform.value) if platform else None
         return None
 
-    def resolve_backend(self, handle: str, platform: Optional[Platform] = None) -> Optional[str]:
+    def resolve_backend(self, handle: str, platform: Platform | None = None) -> str | None:
         """The per-(handle, platform) poster BACKEND override, or None when unset (the publish loop then
         uses the global FANOPS_POSTER — byte-identical to today). Unknown handle / no override -> None,
         never raises: a missing override is the NORMAL case, not an error. Mirrors resolve_account_id's
@@ -240,7 +244,7 @@ class Accounts:
         stored = self._stored_backend(handle, platform)
         return None if stored in _RETIRED_BACKENDS else stored
 
-    def effective_provider(self, handle: str, platform: Optional[Platform] = None) -> Optional[str]:
+    def effective_provider(self, handle: str, platform: Platform | None = None) -> str | None:
         """The provider that publishes THIS (handle, platform) channel — the publish source of truth (M3):
         the explicit per-channel provider in accounts.json (`backends`), else a BACK-COMPAT bridge to the
         legacy global FANOPS_POSTER (read-only) so the running deployment never goes dark. None when there
@@ -276,7 +280,7 @@ class Accounts:
                 return None if a.status is AccountStatus.active else a
         return None
 
-    def channel_provider_if_ready(self, handle: str, platform: Optional[Platform] = None) -> Optional[str]:
+    def channel_provider_if_ready(self, handle: str, platform: Platform | None = None) -> str | None:
         """*** THE ONE per-channel capability the publish PRODUCER and the reconcile CONSUMER share (RC-3b). ***
 
         The provider that will BOTH publish AND be reconciled for this (handle, platform): its
@@ -333,10 +337,10 @@ class Accounts:
         # MOL-79: a per-row parse skip at load is a config-integrity problem, surfaced HERE so the
         # doctor/health screen names the malformed row (validate() is what doctor renders). Without
         # this the skipped account would vanish silently — worse than the loud crash it replaced.
-        for s in self.skipped_rows:
-            problems.append(
-                f"accounts.json {s} — malformed, skipped (fix the row in the Studio Go-Live tab or accounts.json)"
-            )
+        problems.extend(
+            f"accounts.json {s} — malformed, skipped (fix the row in the Studio Go-Live tab or accounts.json)"
+            for s in self.skipped_rows
+        )
         for a in self.active():
             if not a.platforms:
                 problems.append(f"active account {a.handle} has no platforms")
@@ -366,9 +370,11 @@ class Accounts:
                 problems.append(f"duplicate handle {a.handle} (handles must be unique)")
             seen.add(a.handle)
         if self.cfg.account_casting and any((a.persona_id or a.persona) for a in self.active()):
-            for a in self.active():
-                if not ((a.persona_id or "").strip() or (a.persona or "").strip()):
-                    problems.append(f"{a.handle}: no persona linked — per-account hooks/cuts need a persona")
+            problems.extend(
+                f"{a.handle}: no persona linked — per-account hooks/cuts need a persona"
+                for a in self.active()
+                if not ((a.persona_id or "").strip() or (a.persona or "").strip())
+            )
         return problems
 
     def surfaces(self) -> list[Surface]:
@@ -381,7 +387,7 @@ class Accounts:
         ]
 
 
-def _persona_for_account(acc: Account, reg) -> "object | None":
+def _persona_for_account(acc: Account, reg) -> object | None:
     """Resolve the Persona record for `acc`: explicit persona_id first, else an exact inline-voice match to a
     first-class Persona (so brief-seeded inline strings hydrate cut/levers WITHOUT a persisted link). Pure read."""
     pid = (acc.persona_id or "").strip()
@@ -395,7 +401,7 @@ def _persona_for_account(acc: Account, reg) -> "object | None":
     return None
 
 
-def _hydrate_from_personas(accts: "Accounts", cfg: Config) -> None:
+def _hydrate_from_personas(accts: Accounts, cfg: Config) -> None:
     """A1: override each LINKED account's persona voice, corpus, levers (content_focus/selection_scope/hook_angle), cut spec (clip_profile/framing), and per-dimension directives IN MEMORY from its Persona (the source of truth
     once linked), so every consumer reading a.persona sees the persona's value and an operator edit takes
     effect on the next load — with ZERO consumer rewiring. Absent personas.json still yields an empty
@@ -404,8 +410,8 @@ def _hydrate_from_personas(accts: "Accounts", cfg: Config) -> None:
     The personas import is lazy (personas imports accounts in migrate -> avoid a cycle). Voice-match: an
     unlinked account whose inline persona equals a Persona.voice still hydrates (derived cut spec + levers)
     in memory."""
-    from fanops.personas import Personas
     from fanops.persona_directives import resolved_cut_spec
+    from fanops.personas import Personas
 
     reg = Personas.load(cfg)
     for acc in accts.accounts:
@@ -453,7 +459,7 @@ def link_persona(cfg: Config, handle: str, persona_id: str) -> str:
     return handle
 
 
-def load_accounts_safe(cfg: Config) -> tuple["Accounts", Optional[str]]:
+def load_accounts_safe(cfg: Config) -> tuple[Accounts, str | None]:
     """Accounts.load that NEVER raises — for the READ paths (metrics/reconcile per-post backend routing)
     that must degrade to the global backend on a corrupt accounts.json rather than crash. Publish already
     surfaces the corruption loudly (run.py Accounts.load raises ControlFileError), so a read path failing

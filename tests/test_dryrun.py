@@ -1,7 +1,8 @@
 import json
+
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Post, PostState, Platform
+from fanops.models import Platform, Post, PostState
 from fanops.post import get_poster
 from fanops.post.dryrun import DryRunPoster
 

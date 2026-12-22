@@ -1,12 +1,14 @@
 """Caption ingest helpers: brand-risk, request parsing, meta_caption entry shape."""
 
 from __future__ import annotations
+
 import json
 import re
-from fanops.config import Config
-from fanops.models import Platform
+
 from fanops.agentstep import request_path
+from fanops.config import Config
 from fanops.hashtags import CAPTION_TAG_RE
+from fanops.models import Platform
 
 _TAG_RE = re.compile(r"#\S+")
 
@@ -30,7 +32,7 @@ _OFFBRAND_AR = [r"من فضلك", r"رجاء", r"أرجوكم?", r"اسمعوا"
 _RE = re.compile("|".join(_OFFBRAND_EN + _OFFBRAND_AR), re.IGNORECASE)
 
 
-def _risk_re(cfg: Config | None) -> "re.Pattern[str]":
+def _risk_re(cfg: Config | None) -> re.Pattern[str]:
     """Effective brand-risk matcher. With no cfg (or no tuning override) returns the precompiled
     DEFAULT _RE. When tuning.json supplies "offbrand_en"/"offbrand_ar", those lists REPLACE the
     corresponding default (clearest contract: the operator sees exactly the set they wrote) and we
@@ -41,8 +43,8 @@ def _risk_re(cfg: Config | None) -> "re.Pattern[str]":
     t = cfg.tuning()
     if "offbrand_en" not in t and "offbrand_ar" not in t:
         return _RE  # no override -> default fast path
-    en = t["offbrand_en"] if "offbrand_en" in t else _OFFBRAND_EN
-    ar = t["offbrand_ar"] if "offbrand_ar" in t else _OFFBRAND_AR
+    en = t.get("offbrand_en", _OFFBRAND_EN)
+    ar = t.get("offbrand_ar", _OFFBRAND_AR)
     pats = [p for p in list(en) + list(ar) if p]  # drop empties so "" can't match-all
     if not pats:
         return re.compile(r"(?!)")  # an operator who cleared both lists -> never flags

@@ -8,9 +8,9 @@ import sys
 from pathlib import Path
 
 import pytest
+
+from fanops import daemon, daemon_studio
 from fanops.config import Config
-from fanops import daemon
-from fanops import daemon_studio
 
 
 @pytest.fixture

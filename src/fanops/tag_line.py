@@ -18,15 +18,17 @@ each showing measured recent activity on the post's own platform. A post with fe
 A tag's worth is the platform's own number, never a post that carried it (attribution severance)."""
 
 from __future__ import annotations
+
 import json
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from typing import NamedTuple
 
 from fanops.controlio import control_file_txn, write_json_atomic
-from fanops.errors import ControlFileError, reason as _reason
+from fanops.errors import ControlFileError
+from fanops.errors import reason as _reason
 from fanops.hashtags import _dedupe_norm, artist_tag_norms, load_measurements
 from fanops.llm_errors import LlmCallHeldError, LlmRateLimitError
 from fanops.log import get_logger
@@ -139,9 +141,9 @@ def _relevant(cfg, led, post, locks: dict, relevance: dict) -> tuple[list[str], 
 def tag_line(cfg, led, post, *, reads: Reads | None = None, now: datetime | None = None) -> TagLine:
     """THE decision: the ranked tags this post may ship now, or why it is held. Pure over `reads`."""
     reads = reads if reads is not None else load_reads(cfg)
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     if now.tzinfo is None:
-        now = now.replace(tzinfo=timezone.utc)  # naive = canonical UTC (the run.py convention)
+        now = now.replace(tzinfo=UTC)  # naive = canonical UTC (the run.py convention)
     relevant, why = _relevant(cfg, led, post, reads.locks, reads.relevance)
     if why is not None:
         return TagLine([], _held(0, why))
@@ -262,7 +264,7 @@ def judge_relevance_if_due(cfg, *, judge_fn=None, now: datetime | None = None) -
     try:
         from fanops.ledger import Ledger
 
-        now = now or datetime.now(timezone.utc)
+        now = now or datetime.now(UTC)
         led = Ledger.load(cfg)
         locks = load_source_tag_locks(cfg)
         cache = load_relevance(cfg)
@@ -318,7 +320,7 @@ def judge_relevance_if_due(cfg, *, judge_fn=None, now: datetime | None = None) -
             omitted=omitted if catalog else 0,
         )
         return {"source": sid, "clips": len(clip_ids)}
-    except Exception as exc:  # noqa: BLE001 — the tick must never die here
+    except Exception as exc:
         if not isinstance(exc, LlmCallHeldError):  # a held call spawned nothing; the breaker logged its trip
             log("tag_relevance", "-", "error", level="error", err=type(exc).__name__, detail=str(exc)[:160])
         return {"error": type(exc).__name__}

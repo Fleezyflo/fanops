@@ -2,16 +2,17 @@
 cheap-text AXIS it moves (hook_string|caption_angle|hook_placement) + a one-line rationale.
 T1 = the schema/prompt/round-trip; T2 = the coherence gate. No new module — folds into caption.py."""
 
+from fanops.agentstep import latest_request_id, response_path
+from fanops.caption import ingest_captions, request_captions
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Clip, Moment, Source, ClipState, Platform, CaptionSet, CaptionItem
-from fanops.agentstep import response_path, latest_request_id
-from fanops.caption import request_captions, ingest_captions
+from fanops.models import CaptionItem, CaptionSet, Clip, ClipState, Moment, Platform, Source
 from fanops.prompts import caption_prompt
 
 
 def _clip(led, cfg):
     import json
+
     from fanops.source_tags_sidecar import source_tag_locks_path
 
     led.add_source(Source(id="src_1", source_path="/s.mp4", language="en"))

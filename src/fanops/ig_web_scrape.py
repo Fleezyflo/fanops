@@ -14,7 +14,7 @@ Never dump_settings. Never 9222/9223. Never system Chrome.
 from __future__ import annotations
 
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from urllib.parse import urlencode
 
 from fanops.config import Config
@@ -132,7 +132,7 @@ class _Media:
             self.caption_text = ""
         taken = raw.get("taken_at")
         if isinstance(taken, (int, float)):
-            self.taken_at = datetime.fromtimestamp(taken, tz=timezone.utc)
+            self.taken_at = datetime.fromtimestamp(taken, tz=UTC)
         else:
             self.taken_at = None
 
@@ -146,7 +146,7 @@ def open_web_session(cfg: Config, user: str | None = None, *, fetch=None) -> IgW
     if not users:
         raise ScrapeUnavailable("FANOPS_IG_SCRAPE_USER unset")
     if user is None:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         last: ScrapeUnavailable | None = None
         for cand in _lock_web_users(cfg, now):
             try:

@@ -11,12 +11,12 @@ tick's Safari slot ahead of the lock walk. Operator `cmd_hashtags_refresh` runs 
 Layer A discovery harvest lives in `refresh_store` / `_refresh_pass` when `known_names` is None."""
 
 from __future__ import annotations
+
 import os
 from contextlib import contextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
+
 from fanops.config import Config
-from fanops.log import get_logger
-from fanops.hashtags import RECORD_NUM_FIELDS, _norm, _metric, _num, _scrape_number, load_measurements, ranked_tags
 from fanops.controlio import write_json_atomic
 from fanops.hashtag_scrape_policy import (
     _COOLDOWN_NAME,
@@ -34,7 +34,9 @@ from fanops.hashtag_scrape_policy import (
     _user_attempt_room,
     scrape_user_blocked,
 )
+from fanops.hashtags import RECORD_NUM_FIELDS, _metric, _norm, _num, _scrape_number, load_measurements, ranked_tags
 from fanops.ig_safari_shell import mark_safari_tick_slot, safari_tick_slot_claimed
+from fanops.log import get_logger
 
 _MAX_AGE_DAYS = 90  # a measurement older than this is history, not evidence — pruned on write
 _VOLUME_MAX_AGE_DAYS = 30  # `media_count` re-resolve age (aligned with remesure; MOL-855). Volume moves
@@ -118,7 +120,7 @@ def _age_s(stamp: str | None, now: datetime) -> float | None:
     except ValueError:
         return None
     if ts.tzinfo is None:
-        ts = ts.replace(tzinfo=timezone.utc)
+        ts = ts.replace(tzinfo=UTC)
     return (now - ts).total_seconds()
 
 
@@ -136,7 +138,7 @@ def _posting_persona_ids(cfg: Config) -> set[str]:
         from fanops.accounts import Accounts
 
         return {pid for a in Accounts.load(cfg).active() if (pid := (a.persona_id or "").strip())}
-    except Exception as e:  # noqa: BLE001 — fail-open by design, but say so once
+    except Exception as e:
         get_logger(cfg)("hashtags", "terms", "accounts_unreadable", err=str(e)[:120])
         return set()
 
@@ -177,7 +179,7 @@ def _volume_due(rec, cutoff: datetime) -> bool:
     if ts is None:
         return True
     if ts.tzinfo is None:
-        ts = ts.replace(tzinfo=timezone.utc)
+        ts = ts.replace(tzinfo=UTC)
     return ts < cutoff
 
 
@@ -193,7 +195,7 @@ def _measured_due(rec, cutoff: datetime) -> bool:
     if ts is None:
         return True
     if ts.tzinfo is None:
-        ts = ts.replace(tzinfo=timezone.utc)
+        ts = ts.replace(tzinfo=UTC)
     return ts < cutoff
 
 
@@ -214,7 +216,7 @@ def _fresh(rec: dict, cutoff: datetime) -> bool:
     if ts is None:
         return True
     if ts.tzinfo is None:
-        ts = ts.replace(tzinfo=timezone.utc)
+        ts = ts.replace(tzinfo=UTC)
     return ts >= cutoff
 
 
@@ -430,7 +432,7 @@ def _refresh_pass(cfg: Config, *, scrape_client=None, now=None, known_names=None
         scrape_users,
     )
 
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     stamp = now.isoformat()
     harvest = known_names is None
     if harvest and scrape_client is None:
@@ -547,7 +549,7 @@ def _refresh_pass(cfg: Config, *, scrape_client=None, now=None, known_names=None
                 return ("no_match", tag, None, None, None, {})
             metrics, cotags = measure_and_harvest_scrape(client, tag, now=now)
             return ("ok", tag, hid, media_count, metrics, cotags)
-        except Exception as e:  # noqa: BLE001 — platform errors flow as payload
+        except Exception as e:
             get_logger(cfg)("hashtags", tag, "unresolved", reason="error", message=str(e), tried=tried)
             return ("error", tag, None, None, None, e)
 
@@ -784,7 +786,7 @@ def _refresh_pass(cfg: Config, *, scrape_client=None, now=None, known_names=None
             scrape_user = getattr(client, "_fanops_scrape_user", None)
         except ScrapeUnavailable as e:
             return ("no_scrape", str(e))
-        except Exception as e:  # noqa: BLE001 — platform errors from the opener
+        except Exception as e:
             reason, delay_s = _freeze_for(e)
             cd = _persist_cooldown(cfg, now, reason=reason, delay_s=delay_s, user=scrape_user)
             cooldown = cd
@@ -865,7 +867,7 @@ def _refresh_pass(cfg: Config, *, scrape_client=None, now=None, known_names=None
                 except ScrapeUnavailable as e:
                     last_open_abort = ("no_scrape", str(e))
                     continue
-                except Exception as e:  # noqa: BLE001 — platform errors from the opener
+                except Exception as e:
                     reason, delay_s = _freeze_for(e)
                     cd = _persist_cooldown(cfg, now, reason=reason, delay_s=delay_s, user=u)
                     cooldown = cd
@@ -1012,7 +1014,7 @@ def refresh_store_if_due(cfg: Config, *, max_age_s: int = _REFRESH_CADENCE_S, sc
     if scrape_client is None and not scrape_users(cfg) and not graph:
         return {"refreshed": False, "reason": "no scrape session"}
     try:
-        now_dt = now or datetime.now(timezone.utc)
+        now_dt = now or datetime.now(UTC)
         try:
             cool = _read_active_cooldown(cfg, now_dt)
         except ControlFileError as e:  # torn cooldown file: an outage only the operator clears
@@ -1077,9 +1079,9 @@ def refresh_store_if_due(cfg: Config, *, max_age_s: int = _REFRESH_CADENCE_S, sc
         if not r.get("written"):  # no_scrape/no_progress: preserve, report
             return {"refreshed": False, **r}
         return {"refreshed": True, **r}
-    except Exception as exc:  # noqa: BLE001 — the tick must never die here
+    except Exception as exc:
         get_logger(cfg)("hashtags", "-", "refresh_error", err=str(exc)[:160])
-        return {"refreshed": False, "reason": f"error: {str(exc)}"}
+        return {"refreshed": False, "reason": f"error: {exc!s}"}
 
 
 def reserve_seat_for_demand(cfg: Config, *, now=None) -> bool:
@@ -1095,7 +1097,7 @@ def reserve_seat_for_demand(cfg: Config, *, now=None) -> bool:
     from fanops.errors import ControlFileError
     from fanops.ig_hashtag_scrape import scrape_users
 
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     try:
         if not scrape_users(cfg) or _read_active_cooldown(cfg, now) is not None:
             return False
@@ -1148,7 +1150,7 @@ def cmd_hashtags_refresh(cfg: Config) -> int:
             detail=("populate source_tag_locks.json with pile or lock names first"),
         )
         return 2
-    now_dt = datetime.now(timezone.utc)
+    now_dt = datetime.now(UTC)
     visit = _tick_visit(cfg, now_dt, names)[0]
     if not visit:
         get_logger(cfg)(

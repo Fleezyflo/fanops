@@ -1,9 +1,9 @@
 # tests/test_lever_docs.py — MOL-162/MOL-163 generated lever + threshold docs (anti-drift)
 from pathlib import Path
 
-from fanops.config import Config
-from fanops import persona_levers as pl
 from fanops import moments
+from fanops import persona_levers as pl
+from fanops.config import Config
 from fanops.persona_store import baked_personas
 
 _ROOT = Path(__file__).resolve().parents[1]
@@ -42,7 +42,7 @@ def test_lever_docs_names_deterministic_op():
 
 
 def test_archetype_crosswalk_matches_personas():
-    from fanops.lever_docs import render_levers, archetype_crosswalk_rows
+    from fanops.lever_docs import archetype_crosswalk_rows, render_levers
 
     baked = baked_personas()
     assert baked, "baked personas seed required (MOL-175)"

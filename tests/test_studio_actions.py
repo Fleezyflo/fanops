@@ -1,10 +1,12 @@
 # tests/test_studio_actions.py — CREATE
 import dataclasses
+from datetime import UTC, datetime, timedelta
+
 import pytest
-from datetime import datetime, timezone, timedelta
+
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Source, Moment, Clip, Post, Platform, PostState, ClipState, MomentState, Fmt, ErrorKind
+from fanops.models import Clip, ClipState, ErrorKind, Fmt, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.studio.actions import release_held_clip
 from fanops.studio.actions_common import ActionResult
 from fanops.studio.actions_edit import edit_caption
@@ -29,11 +31,11 @@ def test_action_result_failure_factory():
     assert r.ok is False and r.error == "nope" and r.detail is None
 
 
-NOW = datetime(2026, 6, 6, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 6, 6, 12, 0, tzinfo=UTC)
 
 
 def _z(dt):
-    return dt.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+    return dt.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
 def _seed(cfg):
@@ -142,7 +144,7 @@ def test_reschedule_accepts_future_time(tmp_path):
 
 
 # ---- per-account daily cap removed: fourth+ post on one operator-local day is allowed ----
-_FULL_DAY = datetime(2026, 6, 9, tzinfo=timezone.utc)  # 3 days out: never imminent, always future
+_FULL_DAY = datetime(2026, 6, 9, tzinfo=UTC)  # 3 days out: never imminent, always future
 
 
 def _fill_day(cfg, n, *, account="a", day=_FULL_DAY, state=PostState.queued, tag="f"):
@@ -225,7 +227,7 @@ def test_reschedule_uses_operator_local_days_without_cap_refusal(tmp_path, monke
                 platform=Platform.instagram,
                 caption="x",
                 state=PostState.queued,
-                scheduled_time=_z(datetime(2026, 6, 9, 16, tzinfo=timezone.utc) + timedelta(hours=i)),
+                scheduled_time=_z(datetime(2026, 6, 9, 16, tzinfo=UTC) + timedelta(hours=i)),
             )
         )
     led.save()
@@ -459,8 +461,9 @@ def test_release_held_clip_preserves_existing_posts(tmp_path):
 
 # ---- FIX 2: publish_now must not let a NON-auth exception from publish_post escape as a Flask 500 ----
 def test_publish_now_non_auth_error_yields_ok_false_not_raise(tmp_path, monkeypatch, mocker):
-    from fanops.studio.actions_publish import publish_now
     import json
+
+    from fanops.studio.actions_publish import publish_now
 
     monkeypatch.setenv("FANOPS_LIVE", "1")
     monkeypatch.setenv("FANOPS_POSTER", "zernio")
@@ -570,10 +573,11 @@ def test_crosspost_to_account_inherits_clip_batch_lineage(tmp_path):
     # it groups + approves with its batched siblings. Born batch_id=None it showed in the ?batch= drill-in (the
     # Review card derives bid from a batched sibling) but approve_account(batch=Y) silently SKIPPED it. The
     # batch targets @a (NOT @b) — reuse fans freely; the post still belongs to the clip's source-batch lineage.
+    import json
+
+    from fanops.models import Batch
     from fanops.studio.actions_approve import approve_account
     from fanops.studio.actions_crosspost import crosspost_to_account
-    from fanops.models import Batch
-    import json
 
     cfg = Config(root=tmp_path)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
@@ -612,8 +616,9 @@ def test_crosspost_to_account_inherits_clip_batch_lineage(tmp_path):
 def test_approve_moment_approves_all_channels_and_clips_of_one_moment(tmp_path):
     # Matrix 'approve row': one moment may span multiple clips (aspects) and multiple (handle×platform) channels.
     # approve_moment promotes EVERY awaiting post under that moment — and ONLY that moment — to queued.
-    from fanops.studio.actions_approve import approve_moment
     import json
+
+    from fanops.studio.actions_approve import approve_moment
 
     cfg = Config(root=tmp_path)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
@@ -722,8 +727,9 @@ def test_approve_moment_approves_all_channels_and_clips_of_one_moment(tmp_path):
 def test_approve_account_platform_scopes_to_one_channel(tmp_path):
     # Matrix 'approve column': a column is a (handle × platform) CHANNEL. approve_account(platform=...) must
     # clear ONLY that channel — @b's IG posts — and leave @b's TikTok column awaiting (else one click clears two columns).
-    from fanops.studio.actions_approve import approve_account
     import json
+
+    from fanops.studio.actions_approve import approve_account
 
     cfg = Config(root=tmp_path)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
@@ -777,8 +783,9 @@ def test_approve_account_platform_scopes_to_one_channel(tmp_path):
 
 def test_approve_account_no_platform_is_byte_identical(tmp_path):
     # platform=None (the default) keeps the legacy whole-account behavior — both channels approve.
-    from fanops.studio.actions_approve import approve_account
     import json
+
+    from fanops.studio.actions_approve import approve_account
 
     cfg = Config(root=tmp_path)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
@@ -860,8 +867,9 @@ def test_crosspost_to_account_no_collision_and_already_exists(tmp_path):
 
 def test_crosspost_to_account_repost_freely(tmp_path):
     # a clip already posted to @a can ALSO post to @b — no "already posted to N accounts" guard, no supersede.
-    from fanops.studio.actions_crosspost import crosspost_to_account
     import json
+
+    from fanops.studio.actions_crosspost import crosspost_to_account
 
     cfg = Config(root=tmp_path)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
@@ -969,8 +977,9 @@ def test_crosspost_to_account_rejects_unknown_surface_platform_and_held(tmp_path
 
 def test_crosspost_all_to_account_bulk(tmp_path):
     # three clips posted to A -> three minted on B; a re-run reports already_exists; empty source -> failure.
-    from fanops.studio.actions_crosspost import crosspost_all_to_account
     import json
+
+    from fanops.studio.actions_crosspost import crosspost_all_to_account
 
     cfg = Config(root=tmp_path)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1023,6 +1032,7 @@ def test_crosspost_refuses_when_render_file_missing(tmp_path):
     # #10: a reused clip whose .mp4 was gc-swept (retired/analyzed sweep) still passes the STATE check,
     # so without a guard a post is minted on a missing file and fails only later AT PUBLISH. Refuse at mint.
     import os
+
     from fanops.studio.actions_crosspost import crosspost_to_account
 
     cfg = Config(root=tmp_path)
@@ -1036,6 +1046,7 @@ def test_crosspost_refuses_when_render_file_missing(tmp_path):
 def test_crosspost_all_skips_missing_render_files(tmp_path):
     # #10 bulk: a missing render counts as a clean skip, never a mint. minted==0, skipped>0, ok False.
     import json
+
     from fanops.studio.actions_crosspost import crosspost_all_to_account
 
     cfg = Config(root=tmp_path)
@@ -1089,6 +1100,7 @@ def test_crosspost_common_path_never_renders(tmp_path, monkeypatch):
     # #6: when a present same-aspect render exists, crosspost must NOT invoke ffmpeg at all (neither in the
     # warm nor under the lock). Capture subprocess.run at the OS edge — ffmpeg must not appear.
     import subprocess
+
     from fanops.studio.actions_crosspost import crosspost_to_account
 
     cfg = Config(root=tmp_path)
@@ -1256,8 +1268,8 @@ def test_recover_posts_review_clears_publish_fields(tmp_path):
 
 
 def test_retry_oversize_failures_requeues_when_shrink_ok(tmp_path, monkeypatch):
-    from fanops.studio.actions_recover import retry_oversize_failures
     from fanops.accounts import add_account, set_backend
+    from fanops.studio.actions_recover import retry_oversize_failures
 
     monkeypatch.setenv("FANOPS_ZERNIO_MAX_UPLOAD_MB", "4")
     cfg = Config(root=tmp_path)
@@ -1289,8 +1301,8 @@ def test_retry_oversize_failures_requeues_when_shrink_ok(tmp_path, monkeypatch):
 
 
 def test_retry_oversize_skips_when_shrink_fails(tmp_path, monkeypatch):
-    from fanops.studio.actions_recover import retry_oversize_failures
     from fanops.accounts import add_account, set_backend
+    from fanops.studio.actions_recover import retry_oversize_failures
 
     monkeypatch.setenv("FANOPS_ZERNIO_MAX_UPLOAD_MB", "4")
     cfg = Config(root=tmp_path)

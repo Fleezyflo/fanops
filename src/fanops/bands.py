@@ -4,6 +4,7 @@ The pick is the cut — ingest and render do not apply these numbers. band_for s
 resolves a stored profile name so old rows load; unknown/empty refuse (never TALK)."""
 
 from __future__ import annotations
+
 from typing import NamedTuple
 
 

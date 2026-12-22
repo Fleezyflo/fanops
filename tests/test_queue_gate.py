@@ -6,8 +6,7 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Source, SourceState
 from fanops.pipeline import advance
-from fanops.studio import actions
-from fanops.studio import actions_run
+from fanops.studio import actions, actions_run
 
 
 def _toolchain(mocker):

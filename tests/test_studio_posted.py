@@ -6,10 +6,8 @@ import pytest
 pytest.importorskip("flask")
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Post, Platform, PostState, Clip, ClipState, LIFT_SCORE
-from fanops.studio import actions_approve
-from fanops.studio import actions_crosspost
-from fanops.studio import views_posted
+from fanops.models import LIFT_SCORE, Clip, ClipState, Platform, Post, PostState
+from fanops.studio import actions_approve, actions_crosspost, views_posted
 
 
 def _client(cfg):
@@ -61,7 +59,7 @@ def test_posted_library_lists_published_with_url_and_lift(tmp_path):
     rows = views_posted.posted_library(Ledger.load(cfg), cfg)
     ids = {r.post_id for r in rows}
     assert "p1" in ids and "p_await" not in ids
-    r = [x for x in rows if x.post_id == "p1"][0]
+    r = next(x for x in rows if x.post_id == "p1")
     assert r.public_url == "https://insta/reel/x" and r.lift_score == 0.42
 
 

@@ -1,16 +1,19 @@
 """Day-bucketed published-post archive (fail-open)."""
 
 from __future__ import annotations
+
+import contextlib
 import json
 import logging
 import os
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+
 from fanops.caption_compose import send_caption
 from fanops.config import Config
 from fanops.controlio import write_text_atomic
 from fanops.ledger import Ledger
-from fanops.models import Post
 from fanops.log import get_logger
+from fanops.models import Post
 
 
 def _moment_hook(led, post: Post) -> str:
@@ -38,13 +41,11 @@ def _archive_published(cfg: Config, post: Post) -> None:
                 if day:
                     break
         if day is None:
-            day = operator_local_day(datetime.now(timezone.utc), cfg)
+            day = operator_local_day(datetime.now(UTC), cfg)
         d = cfg.published / day
         d.mkdir(parents=True, exist_ok=True, mode=0o700)
-        try:
+        with contextlib.suppress(OSError):
             os.chmod(d, 0o700)  # L2 (audit): tighten a pre-existing world-listable day dir too
-        except OSError:
-            pass
         hook = ""
         led = None
         try:

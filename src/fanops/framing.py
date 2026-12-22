@@ -9,21 +9,34 @@ crops centered (today's behavior). Detection is DETERMINISTIC per (source, windo
 to a per-source sidecar, mirroring signals.detect_signals — the in-lock commit re-probes nothing."""
 
 from __future__ import annotations
-import json, logging, os, threading
+
+import json
+import logging
+import os
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from statistics import median
+
 from fanops.errors import StageBusyError, ToolchainMissingError
 from fanops.framing_outcomes import (
     HARD_FAILURE_EVENTS,
     NEGATIVE_RESULT_EVENTS,
-    FramingEventType as _FE,
-    FramingOutcome as _FO,
-    FramingStrategy as _FS,
     FramingTrace,
     ResolverInvariantError,
     StrategyAttempt,
     StrategyState,
+)
+from fanops.framing_outcomes import (
+    FramingEventType as _FE,
+)
+from fanops.framing_outcomes import (
+    FramingOutcome as _FO,
+)
+from fanops.framing_outcomes import (
+    FramingStrategy as _FS,
+)
+from fanops.framing_outcomes import (
     record as _rec,
 )
 from fanops.speech_trust import window_has_trusted_speech as _window_has_speech
@@ -38,7 +51,7 @@ _SCORE_THRESH = 0.6  # YuNet confidence floor (proven 6/6 detection on real inte
 _MODEL = "yunet_2023mar.onnx"  # vendored YuNet face detector (opencv_zoo, 232KB) — see src/fanops/data/
 _RUNTIME_LOCK = threading.Lock()  # YuNet singleton construction + cache reads
 _YUNET_DETECT_LOCK = threading.Lock()  # setInputSize + detect (mutable detector state)
-_CACHED_RUNTIME: "_FramingRuntime | None" = None
+_CACHED_RUNTIME: _FramingRuntime | None = None
 
 
 def _reset_yunet_cache() -> None:
@@ -51,7 +64,7 @@ def _reset_yunet_cache() -> None:
 def _cv2():
     """The OpenCV module, or None when the [framing] extra isn't installed (caller -> center crop)."""
     try:
-        import cv2  # noqa: PLC0415 — lazy by design (optional extra)
+        import cv2
 
         return cv2
     except ImportError:
@@ -106,7 +119,7 @@ class _FramingRuntime:
         self.detector = detector
 
 
-def _framing_runtime_or_raise(cfg) -> "_FramingRuntime":
+def _framing_runtime_or_raise(cfg) -> _FramingRuntime:
     """Return the process-global YuNet runtime, or raise ToolchainMissingError LOUDLY on first construction.
 
     This is the smart-framing prerequisite gate. The first call proves the detector can ACTUALLY be built —
@@ -970,7 +983,7 @@ class _AttemptSpan:
     Execution is mutable, evidence is immutable, and they are DIFFERENT OBJECTS: there is no
     partially-built StrategyAttempt, because only `finalize()` mints one and it mints it whole."""
 
-    __slots__ = ("_trace", "_strategy", "_applicable", "_required", "_started", "_result", "_closed")
+    __slots__ = ("_applicable", "_closed", "_required", "_result", "_started", "_strategy", "_trace")
 
     def __init__(self, trace: FramingTrace, strategy: _FS, *, applicable: bool, required_for_center: bool):
         self._trace = trace
@@ -1021,12 +1034,12 @@ class _AttemptSpan:
         seen = [e.event for e in self._trace.events_for(self._strategy)]
         hard = [e for e in seen if e in HARD_FAILURE_EVENTS]
         negs = [e for e in seen if e in NEGATIVE_RESULT_EVENTS]
-        common = dict(
-            strategy=self._strategy,
-            applicable=self._applicable,
-            required_for_center=self._required,
-            started=self._started,
-        )
+        common = {
+            "strategy": self._strategy,
+            "applicable": self._applicable,
+            "required_for_center": self._required,
+            "started": self._started,
+        }
         if hard:  # 1. a hard failure outranks EVERYTHING
             return StrategyAttempt(
                 **common, completed=False, failure_event=hard[0], negative_result=None, produced_focus=False
@@ -1243,20 +1256,20 @@ def _resolve(cfg, src, cs: float, ce: float, *, _trace=None, capture_failures: b
         out_ct = None
 
     # SKIPPED: routing INCLUDED it, but a prior strategy resolved first, so it never started.
-    for s in _ROUTE.get(ct, ()):
-        if s not in ran:
-            attempts.append(
-                StrategyAttempt(
-                    strategy=s,
-                    applicable=True,
-                    required_for_center=True,
-                    started=False,
-                    completed=False,
-                    failure_event=None,
-                    negative_result=None,
-                    produced_focus=False,
-                )
-            )
+    attempts.extend(
+        StrategyAttempt(
+            strategy=s,
+            applicable=True,
+            required_for_center=True,
+            started=False,
+            completed=False,
+            failure_event=None,
+            negative_result=None,
+            produced_focus=False,
+        )
+        for s in _ROUTE.get(ct, ())
+        if s not in ran
+    )
     atts = tuple(attempts)
     degraded = tuple(a.strategy for a in atts if a.required_for_center and a.state is StrategyState.FAILED)
 
@@ -1392,7 +1405,7 @@ def _c01(v: float) -> float:
     return min(1.0, max(0.0, v))  # clamp to [0,1] — the module's inline idiom
 
 
-def _fb_insufficient(conf: float) -> "FallbackComposition":
+def _fb_insufficient(conf: float) -> FallbackComposition:
     return FallbackComposition(FB_INSUFFICIENT, None, None, None, None, None, None, None, round(conf, 4))
 
 

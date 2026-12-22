@@ -22,9 +22,19 @@ judge and Studio Regenerate wait on the same breaker, across processes and ticks
 """
 
 from __future__ import annotations
-import base64, errno, json, logging, os, random, subprocess, tempfile, time
-from datetime import datetime, timedelta, timezone
+
+import base64
+import errno
+import json
+import logging
+import os
+import random
+import subprocess
+import tempfile
+import time
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+
 from fanops.controlio import control_file_txn, write_json_atomic
 from fanops.errors import ToolchainMissingError
 from fanops.llm_errors import (
@@ -194,7 +204,7 @@ def breaker_hold(cfg, now: datetime | None = None) -> dict | None:
     if not p.exists():
         return None
     rec = _breaker_record(p)
-    return rec if _held_until(rec, now or datetime.now(timezone.utc)) else None
+    return rec if _held_until(rec, now or datetime.now(UTC)) else None
 
 
 def _breaker_admit(cfg, now: datetime) -> None:
@@ -253,13 +263,13 @@ def _breaker_clear(cfg) -> None:
 def claude_json_meta(prompt, schema, *, cfg, timeout=300.0, images=None, model=None, read_root=None):
     """The one door every LLM call goes through. While the breaker in cfg.control holds, raise
     LlmCallHeldError and spawn nothing. A rate, quota or login refusal trips it; any other outcome clears it."""
-    _breaker_admit(cfg, datetime.now(timezone.utc))
+    _breaker_admit(cfg, datetime.now(UTC))
     if isinstance(schema, dict):
         schema = _claude_strict_schema(schema)
     try:
         out = _claude_json_meta(prompt, schema, timeout=timeout, images=images, model=model, read_root=read_root)
     except LlmRateLimitError as e:
-        _breaker_trip(cfg, datetime.now(timezone.utc), str(e), login=isinstance(e, LlmAuthError))
+        _breaker_trip(cfg, datetime.now(UTC), str(e), login=isinstance(e, LlmAuthError))
         raise
     except Exception:
         _breaker_clear(cfg)
@@ -305,7 +315,7 @@ def claude_login_status() -> dict | None:
         logger.warning("claude auth status: unreadable loginExpiresAt %r", ends)
         ends = None
     if ends is not None and ends.tzinfo is None:
-        ends = ends.replace(tzinfo=timezone.utc)
+        ends = ends.replace(tzinfo=UTC)
     return {"loggedIn": status.get("loggedIn"), "authMethod": status.get("authMethod"), "loginExpiresAt": ends}
 
 

@@ -1,13 +1,14 @@
 # MOL-150 (P9): owner-moment render spec — no variant_hook / creative_variation / per-account re-resolve.
 import json
 from pathlib import Path
-from fanops.config import Config
-from fanops.ledger import Ledger
-from fanops.models import Clip, Moment, Source, ClipState, MomentState, Fmt, PostState, Post
-from fanops.accounts import Accounts
-from fanops.crosspost import crosspost_clips, render_spec
-from fanops.studio.actions_approve import approve_posts
+
 import fanops.overlay as overlay
+from fanops.accounts import Accounts
+from fanops.config import Config
+from fanops.crosspost import crosspost_clips, render_spec
+from fanops.ledger import Ledger
+from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Post, PostState, Source
+from fanops.studio.actions_approve import approve_posts
 
 
 def _seed_accounts(cfg, accounts):
@@ -24,16 +25,16 @@ def _clip_stub():
 
 
 def _moment(**kw):
-    base = dict(
-        id="mom_1",
-        parent_id="src_1",
-        content_token="0-7",
-        start=0,
-        end=7,
-        reason="r",
-        state=MomentState.clipped,
-        hook="HOOK",
-    )
+    base = {
+        "id": "mom_1",
+        "parent_id": "src_1",
+        "content_token": "0-7",
+        "start": 0,
+        "end": 7,
+        "reason": "r",
+        "state": MomentState.clipped,
+        "hook": "HOOK",
+    }
     base.update(kw)
     return Moment(**base)
 
@@ -85,7 +86,7 @@ def test_render_reads_moment_cut_spec(tmp_path):
     cfg = Config(root=tmp_path)
     m = _moment(clip_profile="long", framing="top")
     clip = _clip_stub()
-    rid, wants_cut, profile, top_bias = render_spec(cfg, clip=clip, hook="H", moment=m)
+    _rid, wants_cut, profile, top_bias = render_spec(cfg, clip=clip, hook="H", moment=m)
     assert wants_cut is True and profile == "long" and top_bias is True
     m2 = _moment(clip_profile=cfg.clip_profile, framing="center")
     _, wants2, prof2, top2 = render_spec(cfg, clip=clip, hook="H", moment=m2)

@@ -5,34 +5,12 @@ surface (FIX F74 — no silent default), stores clean captions keyed by the docu
 'account/platform' contract (FIX F43), and advances only if nothing is held."""
 
 from __future__ import annotations
+
 import json
 import logging
 import os
-from fanops.config import Config
-from fanops.ledger import Ledger
-from fanops.models import ClipState, Platform, CaptionSet
-from fanops.agentstep import write_request, read_response, request_path
 
-# Creative-variation v2: the SAFE half of the A/B loop. Imported here (caption side) ONLY — the
-# amplify/delete-cascade path (track.py/pipeline.py) MUST stay blind to the learner (C1 invariant,
-# enforced by an isolation grep test). Bound at module scope so request_captions' fail-open path is
-# unit-patchable (tests monkeypatch fanops.caption.best_hooks to prove a raising scorer is swallowed).
-from fanops.variant_learning import best_hooks
-
-# Creative-variation v3 (the bandit): the alternative OWN-surface allocator, selected by
-# FANOPS_VARIANT_UCB inside _learned_hooks. SAME safe caption-request side as best_hooks (the
-# amplify/delete path stays blind to it; isolation tests enforce it). Bound at module scope so the
-# fail-open path is unit-patchable (tests monkeypatch fanops.caption.ucb_rank to prove a raising
-# scorer is swallowed). variant_amplify keeps using best_hooks as its floor — v3 does not change that.
-from fanops.variant_learning import ucb_rank
-
-# Cross-surface transfer (the v2 follow-up): SAME safe side as best_hooks — imported here ONLY
-# (the amplify/delete path stays blind to it; the isolation tests enforce it). Bound at module scope
-# so request_captions' fail-open path is unit-patchable (tests monkeypatch fanops.caption.transferred_hooks).
-from fanops.variant_transfer import transferred_hooks
-from fanops.persona_directives import caption_directive
-from fanops.hashtags import ship_from_lock, _dedupe_norm
-from fanops.control import load_guidance
+from fanops.agentstep import read_response, request_path, write_request
 from fanops.caption_compose import (
     _hashtag_metrics_for,
     _lock_fingerprint,
@@ -49,6 +27,28 @@ from fanops.caption_ingest import (
     brand_risk_flag,
     is_tags_only_caption,
 )
+from fanops.config import Config
+from fanops.control import load_guidance
+from fanops.hashtags import _dedupe_norm, ship_from_lock
+from fanops.ledger import Ledger
+from fanops.models import CaptionSet, ClipState, Platform
+from fanops.persona_directives import caption_directive
+
+# Creative-variation v2: the SAFE half of the A/B loop. Imported here (caption side) ONLY — the
+# amplify/delete-cascade path (track.py/pipeline.py) MUST stay blind to the learner (C1 invariant,
+# enforced by an isolation grep test). Bound at module scope so request_captions' fail-open path is
+# unit-patchable (tests monkeypatch fanops.caption.best_hooks to prove a raising scorer is swallowed).
+# Creative-variation v3 (the bandit): the alternative OWN-surface allocator, selected by
+# FANOPS_VARIANT_UCB inside _learned_hooks. SAME safe caption-request side as best_hooks (the
+# amplify/delete path stays blind to it; isolation tests enforce it). Bound at module scope so the
+# fail-open path is unit-patchable (tests monkeypatch fanops.caption.ucb_rank to prove a raising
+# scorer is swallowed). variant_amplify keeps using best_hooks as its floor — v3 does not change that.
+from fanops.variant_learning import best_hooks, ucb_rank
+
+# Cross-surface transfer (the v2 follow-up): SAME safe side as best_hooks — imported here ONLY
+# (the amplify/delete path stays blind to it; the isolation tests enforce it). Bound at module scope
+# so request_captions' fail-open path is unit-patchable (tests monkeypatch fanops.caption.transferred_hooks).
+from fanops.variant_transfer import transferred_hooks
 
 logger = logging.getLogger(__name__)
 
@@ -167,9 +167,9 @@ def request_captions(
     src = led.sources.get(moment.parent_id)
     # Same window the hook gate already builds: fitted cut, in-window peaks, live excerpt, window stills.
     # The caption sentence stays the model's sentence — moment.hook is not copied and no caption hook field.
-    from fanops.window_math import fit_window
-    from fanops.speech_trust import excerpt_for_window
     from fanops.moments import _peak_in_segments, _peak_in_window, _window_frames
+    from fanops.speech_trust import excerpt_for_window
+    from fanops.window_math import fit_window
 
     dur = src.duration or 0.0
     hi = dur if dur > 0 else float("inf")
@@ -183,10 +183,7 @@ def request_captions(
         peaks = env_peaks
     segs = list(moment.segments) if moment.segments else None
     rendered = segs if segs and len(segs) >= 2 else None
-    if rendered:
-        excerpt = excerpt_for_window(src, cs, ce, spans=rendered)
-    else:
-        excerpt = excerpt_for_window(src, cs, ce)
+    excerpt = excerpt_for_window(src, cs, ce, spans=rendered or None)
     stored = moment.transcript_excerpt or ""
     if rendered:
         if excerpt != stored:
@@ -297,7 +294,7 @@ def ingest_captions(led: Ledger, cfg: Config, clip_id: str) -> Ledger:
             tags,
             [str(h) for h in (item.hashtags or [])],
             caption=(item.caption or "").strip(),
-            tag_sources={t: "lock" for t in tags},
+            tag_sources=dict.fromkeys(tags, "lock"),
         )
         if is_tags_only_caption(item.caption, item.hashtags):
             tags_only = True

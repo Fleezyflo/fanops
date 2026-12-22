@@ -14,14 +14,14 @@
 # comment and a docstring. A count of text lines cannot say that a surface consumes the owner, so the tests
 # below name each rewired surface and assert its number instead.
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from fanops.cli import cmd_status
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
 
-NOW = datetime(2026, 6, 6, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 6, 6, 12, 0, tzinfo=UTC)
 
 
 def _post(pid, clip_id, state=PostState.awaiting_approval, account="a", **kw):
@@ -218,7 +218,7 @@ def test_the_studio_surfaces_agree_with_the_cli_and_metrics(tmp_path):
     """The Studio half of the same agreement, named surface by surface — Home's headline, Home's per-account
     badge, and the Review worklist the operator actually clicks through."""
     from fanops.accounts import Accounts
-    from fanops.studio.views_home import home_status, account_work_counts
+    from fanops.studio.views_home import account_work_counts, home_status
     from fanops.studio.views_review import review_buckets, review_counts
 
     cfg = Config(root=tmp_path)
@@ -254,7 +254,7 @@ def test_the_review_handoff_batch_pickers_ignore_dead_lineage(tmp_path):
 def test_an_account_whose_work_is_all_stranded_offers_no_handoff(tmp_path):
     """The negative control for row 4: with every awaiting post stranded the badge is 0, so Home offers no
     Review handoff at all rather than sending the operator to an empty page."""
-    from fanops.studio.views_home import review_handoff, account_work_counts
+    from fanops.studio.views_home import account_work_counts, review_handoff
 
     cfg = Config(root=tmp_path)
     _seed_accounts(cfg)

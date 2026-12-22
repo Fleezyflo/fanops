@@ -4,10 +4,10 @@
 # quarantine model field is in the editable set. This is the bridge the PRD's "editor save is test-reconciled
 # (not registry-derived in M1)" rests on: if a future field is declared editable but the save route drops it,
 # this reds; if a field is added to the model with no editor wire and no quarantine, the coverage assertion reds.
-from fanops.config import Config
-from fanops.personas import Persona, Personas
-from fanops.persona_store import add_persona, update_persona
 import fanops.persona_levers as pl
+from fanops.config import Config
+from fanops.persona_store import add_persona, update_persona
+from fanops.personas import Persona, Personas
 
 # the guard's quarantine is now EMPTY (M3 resolved all six incoherent fields end-to-end). Every model field is
 # editable or exempt — nothing grandfathered.
@@ -73,7 +73,7 @@ def test_no_model_field_escapes_the_editable_exempt_or_quarantine_partition():
 
 def test_quarantined_fields_are_not_in_the_editable_set():
     # freeze the empty quarantine as a literal; each remaining key must not claim editability
-    assert _QUARANTINE == set()
+    assert set() == _QUARANTINE
     editable = pl.editable_fields()
     for k in _QUARANTINE:
         assert k not in editable

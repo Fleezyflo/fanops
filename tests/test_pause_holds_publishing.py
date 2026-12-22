@@ -6,9 +6,12 @@ publish was held — and both Studio publish buttons refuse with a reason naming
 fails on a tree without the hold: the positive control shows this same root, unpaused, ships its post."""
 
 from __future__ import annotations
+
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from types import SimpleNamespace
+
+from tag_line_fakes import qualify_all
 
 import fanops.pipeline as pipeline
 import fanops.post.run as run
@@ -17,7 +20,6 @@ from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState
 from fanops.pipeline_run import _paused_path, set_paused
 from fanops.timeutil import iso_z
-from tag_line_fakes import qualify_all
 
 _LIVE_URL = "https://www.instagram.com/reel/AAA/"
 
@@ -53,7 +55,7 @@ def _live_root(tmp_path, monkeypatch):
                 platform=Platform.instagram,
                 caption="ship it",
                 media_urls=["https://h/v.mp4"],
-                scheduled_time=iso_z(datetime.now(timezone.utc)),
+                scheduled_time=iso_z(datetime.now(UTC)),
                 state=PostState.queued,
             )
         )
@@ -159,6 +161,6 @@ def test_advance_publishes_as_before_without_the_pause(tmp_path, monkeypatch):
     # The positive control: the same root, unpaused, ships its post — so each test above fails on a tree
     # without the hold because the hold is missing, not because the post could never send.
     cfg, seen = _live_root(tmp_path, monkeypatch)
-    summary = pipeline.advance(cfg, base_time=iso_z(datetime.now(timezone.utc)))
+    summary = pipeline.advance(cfg, base_time=iso_z(datetime.now(UTC)))
     assert seen.sent == ["p1"] and summary["publish_paused"] is False
     assert Ledger.load(cfg).posts["p1"].state is PostState.published

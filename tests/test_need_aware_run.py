@@ -6,16 +6,17 @@ truth LEGIBLE (the operator's real "haphazard" complaint) and idle cheap:
   2. the Home daemon banner surfaces AI on/off + the pending-gate count."""
 
 from __future__ import annotations
+
 import subprocess
 
-from fanops.config import Config
-from fanops import pipeline
-from fanops import daemon
+from fanops import daemon, pipeline
 from fanops.agentstep import write_request
+from fanops.config import Config
 
 
 def test_gate_kinds_is_derived_from_responder_schema():
-    import subprocess as sp, sys
+    import subprocess as sp
+    import sys
 
     code = (
         "import fanops.responder as r\n"

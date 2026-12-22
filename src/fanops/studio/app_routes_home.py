@@ -7,10 +7,7 @@ from __future__ import annotations
 
 from flask import render_template, request
 
-from fanops.studio import actions, views
-from fanops.studio import actions_publish
-from fanops.studio import actions_recover
-from fanops.studio import views_home
+from fanops.studio import actions, actions_publish, actions_recover, views, views_home
 
 
 def register_home_routes(app, cfg):

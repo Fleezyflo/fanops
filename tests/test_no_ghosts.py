@@ -2,9 +2,11 @@
 import ast
 import importlib
 from pathlib import Path
+
 import pytest
-from fanops.models import Post, Moment, MomentHookDecision
-from fanops.prompts import moment_pick_prompt, moment_hook_prompt, caption_prompt
+
+from fanops.models import Moment, MomentHookDecision, Post
+from fanops.prompts import caption_prompt, moment_hook_prompt, moment_pick_prompt
 
 _ROOT = Path(__file__).resolve().parents[1] / "src" / "fanops"
 
@@ -81,8 +83,7 @@ def test_ghost_types_not_importable():
         "MomentCastingDecision",
     ):
         assert not hasattr(models, name)
-    with pytest.raises(ImportError):
-        from fanops.casting import scoped_caption_surfaces  # noqa: F401
+    assert not hasattr(importlib.import_module("fanops.casting"), "scoped_caption_surfaces")
     with pytest.raises(ModuleNotFoundError):
         importlib.import_module("fanops.casting_bias")
 

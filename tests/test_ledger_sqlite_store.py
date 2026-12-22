@@ -1,10 +1,14 @@
 # tests/test_ledger_sqlite_store.py — MOL-347: SqliteLedgerStore parity + WAL properties.
 from __future__ import annotations
-import sqlite3, threading
+
+import sqlite3
+import threading
+
 import pytest
+
 from fanops.config import Config
 from fanops.errors import LockBusyError
-from fanops.ledger import Ledger, SCHEMA_VERSION, _file_lock
+from fanops.ledger import SCHEMA_VERSION, Ledger, _file_lock
 from fanops.ledger_sqlite import SqliteLedgerStore
 from fanops.models import (
     Batch,

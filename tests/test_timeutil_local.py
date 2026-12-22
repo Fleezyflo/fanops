@@ -3,11 +3,15 @@ in the operator's system timezone for the Studio. Tests pin TZ (env-leak-guarded
 assertions and use the UTC<->local-input round-trip (tz-INDEPENDENT) for the conversion invariant."""
 
 from __future__ import annotations
-import time, os
-from datetime import datetime, timezone
-import pytest
+
+import os
+import time
+from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
-from fanops.timeutil import to_local_display, to_local_input, local_input_to_utc_z, to_local_display_hybrid
+
+import pytest
+
+from fanops.timeutil import local_input_to_utc_z, to_local_display, to_local_display_hybrid, to_local_input
 
 _ZONE = "Etc/GMT-2"  # Olson Etc zones invert sign: Etc/GMT-2 == UTC+02:00, no DST -> deterministic
 
@@ -43,7 +47,7 @@ def test_publish_buckets_naive_timestamp_treated_as_utc():
 
 def test_display_renders_local_clock(pinned_tz):
     z = "2026-06-08T14:00:00Z"  # 14:00 UTC -> 16:00 in UTC+2
-    expect = datetime(2026, 6, 8, 14, tzinfo=timezone.utc).astimezone(pinned_tz)
+    expect = datetime(2026, 6, 8, 14, tzinfo=UTC).astimezone(pinned_tz)
     got = to_local_display(z)
     assert got.startswith(expect.strftime("%Y-%m-%d %H:%M"))  # local date+time prefix (tz suffix appended)
     assert "16:00" in got and not got.endswith("Z")
@@ -51,7 +55,7 @@ def test_display_renders_local_clock(pinned_tz):
 
 def test_input_renders_naive_local_iso(pinned_tz):
     z = "2026-06-08T14:00:00Z"
-    expect = datetime(2026, 6, 8, 14, tzinfo=timezone.utc).astimezone(pinned_tz).strftime("%Y-%m-%dT%H:%M")
+    expect = datetime(2026, 6, 8, 14, tzinfo=UTC).astimezone(pinned_tz).strftime("%Y-%m-%dT%H:%M")
     assert to_local_input(z) == expect  # datetime-local form: minute, no tz suffix
     assert to_local_input(z) == "2026-06-08T16:00"
 
@@ -90,7 +94,7 @@ def test_local_input_to_utc_empty_and_garbage():
 
 
 # --- T-17 / D-02: hybrid (absolute leads, relative parenthetical). now= is injected for determinism (tz-independent). ---
-_NOW = datetime(2026, 6, 8, 12, 0, 0, tzinfo=timezone.utc)
+_NOW = datetime(2026, 6, 8, 12, 0, 0, tzinfo=UTC)
 
 
 def test_hybrid_leads_with_absolute(pinned_tz):

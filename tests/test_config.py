@@ -2,7 +2,9 @@
 import json
 import logging
 import os
+
 import pytest
+
 from fanops.config import Config
 
 
@@ -433,8 +435,9 @@ def test_variant_amplify_bad_env_raises_at_settings_validate(tmp_path, monkeypat
 
 
 def test_variant_ucb_defaults_off_and_sqrt2(monkeypatch, tmp_path):
-    from fanops.config import Config
     import math
+
+    from fanops.config import Config
 
     for k in ("FANOPS_VARIANT_UCB", "FANOPS_VARIANT_UCB_C"):
         monkeypatch.delenv(k, raising=False)
@@ -769,6 +772,7 @@ def test_ig_scrape_user_config_settings_agree(monkeypatch, tmp_path, raw):
 def test_xdg_cache_home_config_settings_agree(monkeypatch, tmp_path, raw):
     """MOL-828: Settings.XDG_CACHE_HOME and Config.whisper_cache_root resolve the same stripped root."""
     from pathlib import Path
+
     from fanops.settings import Settings
 
     if raw is None:
@@ -788,7 +792,7 @@ def test_parse_scrape_delay_contract():
     """The delay parser Settings.strict_validate and the runtime reader now share. Unset/blank -> the
     default pair; "0" -> None (pacing off); a good pair round-trips; every malformed shape RAISES so the
     strict boundary can fail loud (the runtime reader catches it and keeps the default)."""
-    from fanops.config import parse_scrape_delay, _SCRAPE_DELAY_DEFAULT
+    from fanops.config import _SCRAPE_DELAY_DEFAULT, parse_scrape_delay
 
     assert parse_scrape_delay(None) == list(_SCRAPE_DELAY_DEFAULT)
     assert parse_scrape_delay("   ") == list(_SCRAPE_DELAY_DEFAULT)
@@ -819,6 +823,7 @@ def test_scrape_delay_bad_raises_at_settings_validate_but_runtime_fails_open(mon
     runtime reader catches it, breadcrumbs, and keeps the default pacing (a fat-fingered env must never
     silently remove the pacing that the 2026-07-29 account lock proved is load-bearing)."""
     from pydantic import ValidationError
+
     from fanops.config import _SCRAPE_DELAY_DEFAULT
 
     monkeypatch.setenv("FANOPS_HASHTAG_SCRAPE_DELAY", "5,2")  # inverted range
@@ -834,6 +839,7 @@ def test_scrape_try_cap_noninteger_raises_at_settings_but_runtime_fails_open(mon
     """A non-integer try-cap raises at the strict boundary (doctor) yet the runtime reader keeps its
     module default — the strict copy is no longer cosmetic, both route through parse_scrape_cap."""
     from pydantic import ValidationError
+
     from fanops import config as config_mod
     from fanops import hashtag_refresh
 
@@ -849,8 +855,9 @@ def test_auto_adopt_is_registered_boolenv(monkeypatch, tmp_path):
     word fails the strict boundary, and a real off-word validates — the daemon reads cfg.auto_adopt so
     "false"/"off" actually turns the drift self-adopt OFF (the old `!= "0"` treated them as ON)."""
     from pydantic import ValidationError
-    from fanops.settings import Settings, BOOL_ENV_FIELDS
+
     from fanops.config import env_bool
+    from fanops.settings import BOOL_ENV_FIELDS, Settings
 
     assert "FANOPS_AUTO_ADOPT" in BOOL_ENV_FIELDS
     monkeypatch.setenv("FANOPS_AUTO_ADOPT", "maybee")
@@ -869,6 +876,7 @@ def test_auto_adopt_is_registered_boolenv(monkeypatch, tmp_path):
 def test_layer_a_daemon_llm_product_flags_go_through_config():
     """WP2: Layer A / daemon / llm must not getenv product knobs that Config now owns."""
     import inspect
+
     from fanops import hashtag_refresh as hashtag_refresh_mod
     from fanops import ig_safari_shell
     from fanops.daemon import ensure
@@ -894,6 +902,7 @@ def test_layer_a_daemon_llm_product_flags_go_through_config():
 def test_config_scrape_knobs_runtime_fail_open(monkeypatch, tmp_path, caplog):
     """Config is the runtime door: documented defaults, env override, fail-open on junk (doctor still raises)."""
     import logging
+
     from fanops.config import _SCRAPE_COTAG_ENQUEUE_DEFAULT, _SCRAPE_DELAY_DEFAULT, _SCRAPE_TRY_CAP_DEFAULT
 
     c = Config(root=tmp_path)

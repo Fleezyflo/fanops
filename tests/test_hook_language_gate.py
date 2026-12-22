@@ -1,11 +1,11 @@
 # tests/test_hook_language_gate.py — language gate: hook language must match source language at ingest.
 # Arabic source + English hook → clip ships CLEAN (hook_removed set, hook None).
 # Arabic source + Arabic hook → hook kept.
+from fanops.agentstep import latest_request_id, response_path
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import MomentPick, MomentHookDecision, Source, MomentDecision, MomentState, SourceState
-from fanops.moments import ingest_moment_hooks, request_moment_hooks, ingest_moments, request_moments
-from fanops.agentstep import response_path, latest_request_id
+from fanops.models import MomentDecision, MomentHookDecision, MomentPick, MomentState, Source, SourceState
+from fanops.moments import ingest_moment_hooks, ingest_moments, request_moment_hooks, request_moments
 from fanops.responder import screen_model_text
 from tests.fixtures.speech_segments import GOOD_AR, talk_seg
 
@@ -39,8 +39,7 @@ def _pick_and_request_hook(cfg, led):
         MomentDecision(source_id="src_ar", request_id=rid, picks=[pick]).model_dump_json()
     )
     led = ingest_moments(led, cfg, "src_ar")
-    led = request_moment_hooks(led, cfg, "src_ar")
-    return led
+    return request_moment_hooks(led, cfg, "src_ar")
 
 
 def _submit_hook(cfg, hook_text: str | None):

@@ -140,9 +140,7 @@ def _callable_entries(modules: dict[str, dict]) -> dict[str, dict]:
 def _resolve_call(caller_mod: str, callee: str, entries: dict[str, dict], modules: dict) -> list[str]:
     hits: list[str] = []
     if "." in callee:
-        for q in entries:
-            if q == callee or q.endswith("." + callee):
-                hits.append(q)
+        hits.extend(q for q in entries if q == callee or q.endswith("." + callee))
         if hits:
             return hits
     local = f"{caller_mod}.{callee}"
@@ -161,7 +159,7 @@ def _build_call_graph(modules: dict[str, dict]) -> dict:
         resolved: set[str] = set()
         for c in meta.get("calls", []):
             base = c.split(".")[0]
-            if base in _SKIP or base[0].isupper() and "." not in c:
+            if base in _SKIP or (base[0].isupper() and "." not in c):
                 continue
             for hit in _resolve_call(mod, c, entries, modules):
                 resolved.add(hit)

@@ -3,31 +3,32 @@
 # the master, reads what each account would post, then burns on approval). Supersedes the old per-account
 # burned-video switcher — the burn is deferred to approval, so there is no per-account video at review time.
 import json
-from datetime import datetime, timezone, timedelta
+from datetime import UTC, datetime, timedelta
+
 import pytest
 
 pytest.importorskip("flask")  # Studio is an optional [studio] extra — skip cleanly when Flask is absent
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import (
-    Source,
-    Moment,
     Clip,
-    Post,
-    Platform,
-    PostState,
     ClipState,
-    MomentState,
     Fmt,
+    Moment,
+    MomentState,
+    Platform,
+    Post,
+    PostState,
     Render,
     RenderState,
+    Source,
 )
 
-NOW = datetime.now(timezone.utc).replace(microsecond=0)
+NOW = datetime.now(UTC).replace(microsecond=0)
 
 
 def _z(dt):
-    return dt.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+    return dt.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
 def _client(cfg):

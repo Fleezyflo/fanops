@@ -60,7 +60,7 @@ def test_one_rearm_body_owner():
 def test_refuse_retired_sole_can_promote_and_no_retired_enum():
     """P2/P3/P4: _refuse_retired stays sole; can_promote only there; PostState.retired absent."""
     funcs = _funcs()
-    assert list(n for n in funcs if n == "_refuse_retired") == ["_refuse_retired"]
+    assert [n for n in funcs if n == "_refuse_retired"] == ["_refuse_retired"]
     can_promote_owners = []
     for name, node in funcs.items():
         for sub in ast.walk(node):

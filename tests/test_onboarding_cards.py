@@ -7,11 +7,12 @@
 # page echoes a secret VALUE (write-only inputs stay type=password). Env isolation mirrors test_studio_golive.
 import json
 import os
+
 import pytest
+
 from fanops.config import Config
-from fanops.studio import golive
-from fanops.studio import views_golive
 from fanops.meta_graph import per_account_token_env_key
+from fanops.studio import golive, views_golive
 from tests.keyring_fake import install_mem_keyring
 
 _ENV_KEYS = (

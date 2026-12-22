@@ -10,6 +10,7 @@
 # success. `unknown` is what makes "unlabelled" a state the system can actually see.
 import pytest
 from pydantic import ValidationError
+
 from fanops.models import Moment, MomentOrigin
 
 

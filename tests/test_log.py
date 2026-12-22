@@ -1,4 +1,5 @@
 import json
+
 from fanops.config import Config
 from fanops.log import get_logger
 

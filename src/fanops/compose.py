@@ -12,10 +12,14 @@ a long or hung render never wedges the ledger — the one safety property that k
 MoviePy render off the autonomous lock-holding path."""
 
 from __future__ import annotations
-import hashlib, json, logging, shutil
+
+import hashlib
+import json
+import logging
+import shutil
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Optional
 
 _log = logging.getLogger("fanops.compose")
 
@@ -60,14 +64,14 @@ class TemplateSpec:
     cards before/after the clip. `transition_sec`: crossfade duration between cards and the clip.
     `brand_rgb`: card background. `font`: a font FILE path (None -> a system fallback is resolved)."""
 
-    title: Optional[str] = None
-    intro_text: Optional[str] = None
-    outro_text: Optional[str] = None
+    title: str | None = None
+    intro_text: str | None = None
+    outro_text: str | None = None
     title_sec: float = 2.5
     card_sec: float = 1.5
     transition_sec: float = 0.5
     brand_rgb: tuple[int, int, int] = (20, 10, 40)
-    font: Optional[str] = None
+    font: str | None = None
     # NB: no width/height — the renderer takes card + title dimensions from the BASE clip's actual
     # size (base.w/base.h), so the produced clip always matches the source aspect; a spec size would
     # be a dead, misleading field.
@@ -76,14 +80,14 @@ class TemplateSpec:
         return not (self.title or self.intro_text or self.outro_text)
 
 
-def _default_font() -> Optional[str]:
+def _default_font() -> str | None:
     for p in _FONT_CANDIDATES:
         if Path(p).exists():
             return p
     return None
 
 
-def _failopen(base: Path, out_path: str, log: Optional[Callable[[str], None]], reason: str) -> None:
+def _failopen(base: Path, out_path: str, log: Callable[[str], None] | None, reason: str) -> None:
     """Copy the base clip to out_path so the caller still gets a usable file. Logs the reason once.
     A copy failure (e.g. base missing) is swallowed — the caller verifies existence and reports."""
     if log:
@@ -102,9 +106,9 @@ def compose_clip(
     spec: TemplateSpec,
     *,
     timeout: float = _RENDER_TIMEOUT,
-    render: Optional[Callable] = None,
-    probe_duration: Optional[Callable[[str], Optional[float]]] = None,
-    log: Optional[Callable[[str], None]] = None,
+    render: Callable | None = None,
+    probe_duration: Callable[[str], float | None] | None = None,
+    log: Callable[[str], None] | None = None,
 ) -> bool:
     """Produce `out_path` from `base_clip_path` per `spec`. Returns True iff MoviePy produced a real
     composed file; FAILS OPEN to a byte-copy of the base clip (returning False) on an empty spec,
@@ -151,7 +155,7 @@ def compose_clip(
 # music bed (PRD: no silent opener). Same fail-open contract as compose_clip (any failure -> bare base copy,
 # return False) PLUS a DURATION-validity gate: a real composite is intro_seconds + base_dur long, so a render
 # that drops the intro or the audio bed lands a wrong total and is rejected (the bare clip already shipped).
-def _probe(path: str) -> Optional[float]:
+def _probe(path: str) -> float | None:
     from fanops.clip import _probe_duration  # reuse the ffprobe wrapper (mockable, fail-open None)
 
     return _probe_duration(path)
@@ -165,9 +169,9 @@ def prepend_intro(
     tease_text: str,
     intro_seconds: float,
     timeout: float = _RENDER_TIMEOUT,
-    render: Optional[Callable] = None,
-    probe_duration: Optional[Callable[[str], Optional[float]]] = None,
-    log: Optional[Callable[[str], None]] = None,
+    render: Callable | None = None,
+    probe_duration: Callable[[str], float | None] | None = None,
+    log: Callable[[str], None] | None = None,
 ) -> bool:
     """Prepend `intro_asset_path` (shown for `intro_seconds`, with `tease_text` burned over it) before
     `base_clip_path`, writing `out_path`. Returns True iff a VALID composite was produced; FAILS OPEN to a
@@ -222,17 +226,17 @@ def _text_layer(text: str, spec: TemplateSpec, w: int, h: int, *, top: bool):
     from moviepy import TextClip
 
     font = spec.font or _default_font()
-    font_size = max(28, int(round(h * (0.060 if top else 0.050))))
-    kwargs = dict(
-        text=text,
-        font_size=font_size,
-        color="white",
-        stroke_color="black",
-        stroke_width=2,
-        size=(int(w * 0.9), None),
-        method="caption",
-        text_align="center",
-    )
+    font_size = max(28, round(h * (0.060 if top else 0.050)))
+    kwargs = {
+        "text": text,
+        "font_size": font_size,
+        "color": "white",
+        "stroke_color": "black",
+        "stroke_width": 2,
+        "size": (int(w * 0.9), None),
+        "method": "caption",
+        "text_align": "center",
+    }
     if font:
         kwargs["font"] = font
     return TextClip(**kwargs)
@@ -251,7 +255,7 @@ def _moviepy_prepend_render(
     unbroken bed — correct for music fan clips (the bed, not lip-sync, carries the clip). Lazy import keeps a
     no-[compose] install MoviePy-free; raises on ANY failure so prepend_intro fail-opens to the bare base.
     Runs OUTSIDE any ledger flock (the compose-layer safety property), so a hang never wedges the ledger."""
-    from moviepy import VideoFileClip, ImageClip, CompositeVideoClip, concatenate_videoclips, afx
+    from moviepy import CompositeVideoClip, ImageClip, VideoFileClip, afx, concatenate_videoclips
 
     base = VideoFileClip(base_clip_path)
     opened = [base]
@@ -294,7 +298,7 @@ def _moviepy_render(base_clip_path: str, out_path: str, spec: TemplateSpec, *, t
     crossfaded. Lazy import keeps a no-[compose] install MoviePy-free. Raises on ANY failure so the
     caller fail-opens to the base clip. `timeout` is advisory here (in-process render); the safety
     contract is that this runs OUTSIDE any ledger lock, so a hang never wedges the ledger."""
-    from moviepy import VideoFileClip, ColorClip, CompositeVideoClip, concatenate_videoclips, vfx
+    from moviepy import ColorClip, CompositeVideoClip, VideoFileClip, concatenate_videoclips, vfx
 
     base = VideoFileClip(base_clip_path)
     opened = [base]

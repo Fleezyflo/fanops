@@ -3,35 +3,45 @@
 # can correlate hook->lift; (2) the durable archive records the per-account render identity (render_id +
 # hook + file) so "what shipped for @a" survives a swept Render / lost ledger; (3) GC reclaims a Render's
 # file once NO post references it (reburn-orphan / deleted post), mirroring the clip sweep.
-import json, os, time
-from datetime import datetime, timezone
+import json
+import os
+import time
+from datetime import UTC, datetime
+
 import pytest
+
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import (
-    Source,
-    Moment,
     Clip,
-    Post,
-    Render,
-    Platform,
-    PostState,
     ClipState,
-    MomentState,
-    RenderState,
     Fmt,
+    Moment,
+    MomentState,
+    Platform,
+    Post,
+    PostState,
+    Render,
+    RenderState,
+    Source,
 )
 
-NOW = datetime(2026, 6, 6, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 6, 6, 12, 0, tzinfo=UTC)
 FUTURE = "2099-01-01T00:00:00Z"
 
 
 def _base(cfg, *, hook=None):
     led = Ledger.load(cfg)
     led.add_source(Source(id="src_1", source_path="/s.mp4"))
-    mom_kw = dict(
-        id="mom_1", parent_id="src_1", content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped
-    )
+    mom_kw = {
+        "id": "mom_1",
+        "parent_id": "src_1",
+        "content_token": "0-7",
+        "start": 0,
+        "end": 7,
+        "reason": "r",
+        "state": MomentState.clipped,
+    }
     if hook:
         mom_kw["hook"] = hook
     led.add_moment(Moment(**mom_kw))
@@ -216,4 +226,4 @@ def test_schedule_panel_renders_hook_column(tmp_path):
     app = create_app(cfg)
     app.config.update(TESTING=True)
     html = app.test_client().get("/schedule?account=a").data
-    assert b"sched-caption" in html and "watch his face".encode() in html and b"\xe2\x9c\xa6" in html
+    assert b"sched-caption" in html and b"watch his face" in html and b"\xe2\x9c\xa6" in html

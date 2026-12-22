@@ -22,6 +22,7 @@ may pass `model=` to override. Absent [asr] is SourceState.error / ToolchainMiss
 There is no whisper-CLI fallback."""
 
 from __future__ import annotations
+
 from fanops.transcribe_engine import _produce_transcript as _produce_transcript_impl
 
 

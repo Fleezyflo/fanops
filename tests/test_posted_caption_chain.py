@@ -7,9 +7,12 @@ active on the post's platform. The lock and the stored tags never reach the wire
 """
 
 import json
+from datetime import UTC, datetime
 from functools import partial
-from datetime import datetime, timezone
 from pathlib import Path
+
+from hashtag_scrape_fakes import _FakeClient, _Media, _reel
+from tag_line_fakes import TAGS, line, qualify
 
 from fanops.accounts import Accounts
 from fanops.agentstep import latest_request_id, request_path, response_path
@@ -34,15 +37,12 @@ from fanops.models import (
 )
 from fanops.recaption import _seed_clip_id
 from fanops.source_tags_shortlist import shortlist_source_tags
-from fanops.source_tags_sidecar import load_source_tag_locks
+from fanops.source_tags_sidecar import load_source_tag_locks, source_tag_locks_path
 from fanops.source_tags_walk import lock_ready_sources
-from fanops.source_tags_sidecar import source_tag_locks_path
 from fanops.studio.views_review import _surface
 from fanops.tagging import should_tag
-from hashtag_scrape_fakes import _FakeClient, _Media, _reel
-from tag_line_fakes import TAGS, line, qualify
 
-NOW = datetime(2026, 8, 17, tzinfo=timezone.utc)
+NOW = datetime(2026, 8, 17, tzinfo=UTC)
 SENTENCE = "They slept on the pocket."
 
 
@@ -157,7 +157,7 @@ def test_lock_to_vendor_is_one_sentence_and_those_tags(tmp_path, mocker, monkeyp
 
     mocker.patch("fanops.llm.claude_json_meta", _claude)
     lock_ready_sources(cfg, client=client, research_fn=partial(shortlist_source_tags, cfg=cfg))
-    from fanops.hashtags import lock_from_pile, like_rank_key
+    from fanops.hashtags import like_rank_key, lock_from_pile
 
     rec = load_source_tag_locks(cfg)[sid]
     meas = {
@@ -192,7 +192,7 @@ def test_lock_to_vendor_is_one_sentence_and_those_tags(tmp_path, mocker, monkeyp
     mc = led.clips[clip_id].meta_captions["a/instagram"]
     assert mc["caption"] == SENTENCE
     assert mc["hashtags"] == shipped
-    assert mc["tag_sources"] == {t: "lock" for t in shipped}
+    assert mc["tag_sources"] == dict.fromkeys(shipped, "lock")
     assert "#offlock" not in mc["hashtags"] and admitted[4] not in mc["hashtags"]
 
     led = crosspost_clips(led, cfg, Accounts.load(cfg), base_time="2026-06-02T18:00:00Z")
@@ -279,7 +279,7 @@ def test_longer_aspect_tag_list_does_not_replace_seed_sentence(tmp_path):
     led = Ledger.load(cfg)
     seed_tags = ["#keep", "#also"]
     ranked = sorted(seed_tags, key=lambda t: like_rank_key(t, None))
-    longer = seed_tags + ["#extra", "#more"]
+    longer = [*seed_tags, "#extra", "#more"]
     lock = longer
     p = source_tag_locks_path(cfg)
     p.parent.mkdir(parents=True, exist_ok=True)
@@ -307,7 +307,7 @@ def test_longer_aspect_tag_list_does_not_replace_seed_sentence(tmp_path):
                 "a/instagram": {
                     "caption": seed_sentence,
                     "hashtags": seed_tags,
-                    "tag_sources": {t: "lock" for t in seed_tags},
+                    "tag_sources": dict.fromkeys(seed_tags, "lock"),
                 }
             },
         )
@@ -320,7 +320,7 @@ def test_longer_aspect_tag_list_does_not_replace_seed_sentence(tmp_path):
             path="/aspect.mp4",
             state=ClipState.queued,
             meta_captions={
-                "a/instagram": {"caption": wrong, "hashtags": longer, "tag_sources": {t: "aspect" for t in longer}},
+                "a/instagram": {"caption": wrong, "hashtags": longer, "tag_sources": dict.fromkeys(longer, "aspect")},
                 "a/tiktok": {"caption": wrong, "hashtags": longer, "tag_sources": {}},
             },
         )
@@ -400,7 +400,7 @@ def _ig_offlock(cfg, *, pid, state, public_url=None, hook=None, seed=False):
             "a/instagram": {
                 "caption": SENTENCE,
                 "hashtags": list(stored),
-                "tag_sources": {t: "lock" for t in stored},
+                "tag_sources": dict.fromkeys(stored, "lock"),
                 "hook": "H",
                 "axis": "ax",
                 "rationale": "why",
@@ -465,7 +465,7 @@ def test_youtube_review_matches_payload_and_preview(tmp_path, monkeypatch, mocke
         "a/youtube": {
             "caption": caption,
             "hashtags": list(tags),
-            "tag_sources": {t: "lock" for t in tags},
+            "tag_sources": dict.fromkeys(tags, "lock"),
         }
     }
     post = Post(
@@ -543,8 +543,8 @@ def test_ig_schedule_queue_and_dryrun_match_posted_text(tmp_path):
     qualify(cfg, led, post)
     want = posted_text_for(cfg, led, post)
     assert want == "hello there\n" + line()
-    rows = schedule_rows(led, cfg, now=datetime.now(timezone.utc))  # the clock posted_text_for reads
-    assert [r for r in rows if r.post_id == post.id][0].caption == want
+    rows = schedule_rows(led, cfg, now=datetime.now(UTC))  # the clock posted_text_for reads
+    assert next(r for r in rows if r.post_id == post.id).caption == want
     queued = [r for r in publish_queue(cfg, now=NOW) if r["post_id"] == post.id]
     assert queued[0]["caption"] == want
     DryRunPoster(cfg).publish(led, post.id)
@@ -687,7 +687,7 @@ def test_regenerate_writes_seed_sources_and_chips(tmp_path):
     assert p.caption == "Regenerated sentence." and p.hashtags == shipped
     mc = saved.clips[clip_id].meta_captions["a/instagram"]
     assert mc["caption"] == p.caption and mc["hashtags"] == shipped
-    assert mc["tag_sources"] == {t: "lock" for t in shipped}
+    assert mc["tag_sources"] == dict.fromkeys(shipped, "lock")
     assert mc["hook"] == "H" and mc["axis"] == "ax" and mc["rationale"] == "why" and mc["fallback"] is True
     qualify(cfg, saved, p)
     surface = _surface(p, persona=None, now=NOW, cfg=cfg, led=saved)
@@ -738,7 +738,7 @@ def test_youtube_regenerate_writes_shipped_tags(tmp_path):
     surface = _surface(p, persona=None, now=NOW, cfg=cfg, led=saved)
     assert surface.caption == p.caption and surface.approve_caption == line() + "\n" + p.caption
     assert surface.hashtags == labels
-    assert saved.clips[clip_id].meta_captions["a/youtube"]["tag_sources"] == {t: "lock" for t in shipped}
+    assert saved.clips[clip_id].meta_captions["a/youtube"]["tag_sources"] == dict.fromkeys(shipped, "lock")
 
 
 def test_exposure_counts_the_shipped_line_not_the_stored_tags(tmp_path):
@@ -776,7 +776,7 @@ def test_exposure_counts_the_shipped_line_not_the_stored_tags(tmp_path):
     for pid in ("p_old", "p_new"):
         qualify(cfg, led, led.posts[pid])
     counted = dict(tag_exposure(led, cfg)["a"])
-    assert counted == {t: 2 for t in TAGS}  # exposure counts what send_caption ships
+    assert counted == dict.fromkeys(TAGS, 2)  # exposure counts what send_caption ships
 
 
 def test_publish_one_archives_the_send(tmp_path, monkeypatch, mocker):

@@ -5,11 +5,12 @@
 # absent from the live label set (reported, never gated). `saves` now maps (the 2026-06-21 label fix).
 # Tri-state: PASS / FAIL / NO-DATA, so 0 posts is never a vacuous PASS. Prints/logs only — no sidecar.
 import json
+
 from fanops.config import Config
-from fanops.ledger import Ledger
-from fanops.models import Post, PostState, Platform
 from fanops.field_shape import field_shape_report
 from fanops.learn_doctor import cmd_learn_doctor
+from fanops.ledger import Ledger
+from fanops.models import Platform, Post, PostState
 
 
 def _led_with_shipped(tmp_path, *, sub="s_A", state=PostState.published):

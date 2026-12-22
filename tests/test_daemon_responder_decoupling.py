@@ -6,12 +6,14 @@ responder product choice and the resident `run --loop` answers every gate with t
   2. install and its CLI take no responder product choice."""
 
 from __future__ import annotations
-import plistlib, subprocess
+
+import plistlib
+import subprocess
 
 import pytest
 
-from fanops.config import Config
 from fanops import daemon
+from fanops.config import Config
 
 
 def _fake_launchctl(**spec):

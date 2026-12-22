@@ -5,14 +5,16 @@
 characterization: it's about reconcile stamping published_at, not about the deleted scaffolding.)"""
 
 from __future__ import annotations
-from datetime import datetime, timezone
+
+from datetime import UTC, datetime
+
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Post, Clip, Source, Moment, Platform, PostState, ClipState, MomentState, Fmt
+from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.reconcile import reconcile_posts
 from fanops.timeutil import iso_z
 
-_NOW = datetime(2026, 6, 29, 12, 0, 0, tzinfo=timezone.utc)
+_NOW = datetime(2026, 6, 29, 12, 0, 0, tzinfo=UTC)
 _PAST = iso_z(_NOW)
 
 

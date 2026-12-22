@@ -5,15 +5,15 @@
 # scoped_caption_surfaces) is DELETED. The composed test proves a casting-ON run loses NO owner-surface post;
 # the swap-edge test proves a post-captioning re-cast degrades safely via the crosspost `cap is None` net.
 import json
-from fanops.config import Config
-from fanops.ledger import Ledger
-from fanops.models import Source, Moment, Clip, ClipState, MomentState, Fmt, CaptionSet, CaptionItem
+
 from fanops.accounts import Accounts
+from fanops.agentstep import latest_request_id, request_path, response_path
+from fanops.caption import caption_request_stale, ingest_captions, request_captions
 from fanops.casting import affinity_admits
-from fanops.crosspost import owner_caption_surfaces
-from fanops.caption import request_captions, ingest_captions, caption_request_stale
-from fanops.crosspost import crosspost_clips
-from fanops.agentstep import latest_request_id, response_path, request_path
+from fanops.config import Config
+from fanops.crosspost import crosspost_clips, owner_caption_surfaces
+from fanops.ledger import Ledger
+from fanops.models import CaptionItem, CaptionSet, Clip, ClipState, Fmt, Moment, MomentState, Source
 
 
 def _seed_accounts(cfg, accounts):
@@ -60,8 +60,8 @@ def _fake_ffmpeg(mocker):
 
 
 def test_caption_request_stale_when_surface_set_drifts(tmp_path):
-    from fanops.models import Platform
     from fanops.agentstep import write_request
+    from fanops.models import Platform
 
     cfg = Config(root=tmp_path)
     want_tt = [("b", Platform.tiktok)]
@@ -78,9 +78,9 @@ def test_caption_request_stale_when_surface_set_drifts(tmp_path):
 
 
 def test_caption_request_stale_legacy_no_fingerprint_wrong_menu(tmp_path):
-    from fanops.models import Platform, Source, Moment, Clip, ClipState, MomentState, Fmt
-    from fanops.source_tags_sidecar import source_tag_locks_path
     from fanops.agentstep import write_request
+    from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Source
+    from fanops.source_tags_sidecar import source_tag_locks_path
 
     cfg = Config(root=tmp_path)
     want = [("a", Platform.instagram)]
@@ -127,9 +127,9 @@ def test_caption_request_stale_legacy_no_fingerprint_wrong_menu(tmp_path):
 
 
 def test_caption_request_stale_legacy_no_fingerprint_even_if_menu_matches(tmp_path):
-    from fanops.models import Platform, Source, Moment, Clip, ClipState, MomentState, Fmt
-    from fanops.source_tags_sidecar import source_tag_locks_path
     from fanops.agentstep import write_request
+    from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Source
+    from fanops.source_tags_sidecar import source_tag_locks_path
 
     cfg = Config(root=tmp_path)
     want = [("a", Platform.instagram)]
@@ -170,9 +170,9 @@ def test_caption_request_stale_legacy_no_fingerprint_even_if_menu_matches(tmp_pa
 
 
 def test_caption_request_stale_legacy_corpus_key_wrong_menu(tmp_path):
-    from fanops.models import Platform, Source, Moment, Clip, ClipState, MomentState, Fmt
-    from fanops.source_tags_sidecar import source_tag_locks_path
     from fanops.agentstep import write_request
+    from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Source
+    from fanops.source_tags_sidecar import source_tag_locks_path
 
     cfg = Config(root=tmp_path)
     want = [("a", Platform.instagram)]
@@ -217,10 +217,10 @@ def test_caption_request_stale_legacy_corpus_key_wrong_menu(tmp_path):
 
 
 def test_caption_request_stale_fingerprint_present_menu_mismatch(tmp_path):
-    from fanops.models import Platform, Source, Moment, Clip, ClipState, MomentState, Fmt
-    from fanops.source_tags_sidecar import source_tag_locks_path
-    from fanops.caption_compose import _lock_fingerprint
     from fanops.agentstep import write_request
+    from fanops.caption_compose import _lock_fingerprint
+    from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Source
+    from fanops.source_tags_sidecar import source_tag_locks_path
 
     cfg = Config(root=tmp_path)
     want = [("a", Platform.instagram)]
@@ -265,7 +265,7 @@ def test_caption_request_stale_fingerprint_present_menu_mismatch(tmp_path):
 
 
 def test_caption_request_stale_when_lock_menu_changes(tmp_path):
-    from fanops.models import Platform, Source, Moment, Clip, ClipState, MomentState, Fmt
+    from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Source
     from fanops.source_tags_sidecar import source_tag_locks_path
 
     cfg = Config(root=tmp_path)
@@ -309,10 +309,10 @@ def test_caption_request_stale_when_lock_menu_changes(tmp_path):
 def test_caption_request_stale_when_completed_lock_has_no_frames_list(tmp_path):
     # A completed lock whose on-disk request has no frames list, while the source file exists, is
     # stale so refresh rewrites it. An empty frames list is the honest probe. No file → not this stale.
-    from fanops.models import Platform, Source, Moment, Clip, ClipState, MomentState, Fmt
-    from fanops.source_tags_sidecar import source_tag_locks_path
-    from fanops.caption_compose import _lock_fingerprint
     from fanops.agentstep import write_request
+    from fanops.caption_compose import _lock_fingerprint
+    from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Source
+    from fanops.source_tags_sidecar import source_tag_locks_path
 
     cfg = Config(root=tmp_path)
     want = [("a", Platform.instagram)]
@@ -606,9 +606,9 @@ def test_refresh_skips_queued_clip_with_on_lock_meta_captions(tmp_path):
 
 
 def test_refresh_opens_caption_gate_for_rendered_clip(tmp_path):
+    from fanops.agentstep import latest_request_id
     from fanops.pipeline import _stage_refresh_caption_requests
     from fanops.source_tags_sidecar import source_tag_locks_path
-    from fanops.agentstep import latest_request_id
 
     cfg = Config(root=tmp_path)
     _seed_accounts(cfg, [_acct("a")])

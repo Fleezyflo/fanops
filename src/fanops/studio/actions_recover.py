@@ -1,13 +1,12 @@
 """Studio recovery mutations (no Flask): retry, resolve, bulk revert."""
 
 from __future__ import annotations
-from typing import Optional
 
+from fanops.audit import write_audit
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import ErrorKind, PostState, _REVIEW_REVERT_BLOCKED
-from fanops.audit import write_audit
 from fanops.log import get_logger
+from fanops.models import _REVIEW_REVERT_BLOCKED, ErrorKind, PostState
 from fanops.studio.actions_common import ActionResult, _now
 
 
@@ -55,7 +54,7 @@ def _reset_media_for_retry(led: Ledger, p) -> None:
 def _shrink_oversize_for_retry(cfg: Config, led: Ledger, p, *, require_cap: bool = False) -> bool:
     """Shrink oversize media in-place and strip remote media_urls. Returns False when shrink cannot proceed."""
     if require_cap:
-        from fanops.post.compress import upload_cap_bytes, publish_backend_for_post
+        from fanops.post.compress import publish_backend_for_post, upload_cap_bytes
 
         backend = publish_backend_for_post(cfg, p)
         if upload_cap_bytes(cfg, p, backend) is None:
@@ -67,7 +66,7 @@ def _shrink_oversize_for_retry(cfg: Config, led: Ledger, p, *, require_cap: bool
 
 
 def resolve_post(
-    cfg: Config, post_id: str, status: str, *, url: Optional[str] = None, submission_id: Optional[str] = None
+    cfg: Config, post_id: str, status: str, *, url: str | None = None, submission_id: str | None = None
 ) -> ActionResult:
     """Studio twin of cmd_resolve — operator forces ground truth on stuck inflight posts."""
     from fanops.models import _POST_TERMINAL_REQUIRES_URL, is_real_submission_id
@@ -327,7 +326,7 @@ def recover_posts(cfg: Config, post_ids: list[str], *, action: str, reason: str 
     """S1 recovery cockpit: retry (failed→queued, retryable buckets only), review (→awaiting_approval),
     or discard (failed→rejected). Atomic per batch; unknown ids reported; oversize retried after auto-shrink."""
     from fanops.post.publish_requeue import _slot_rearmed
-    from fanops.studio.views_posted import classify_failure, _RETRYABLE_FAILURES
+    from fanops.studio.views_posted import _RETRYABLE_FAILURES, classify_failure
 
     ids = list(dict.fromkeys(str(i) for i in (post_ids or []) if i))
     if not ids:
@@ -359,10 +358,11 @@ def recover_posts(cfg: Config, post_ids: list[str], *, action: str, reason: str 
                     ):  # BEFORE the oversize shrink below, which transcodes and rewrites media_urls + the render row — a refused re-arm must leave NO write behind
                         skipped_retired.append(pid)
                         continue
-                    if classify_failure(p) == "oversize":
-                        if not _shrink_oversize_for_retry(cfg, led, p, require_cap=True):
-                            skipped.append(pid)
-                            continue
+                    if classify_failure(p) == "oversize" and not _shrink_oversize_for_retry(
+                        cfg, led, p, require_cap=True
+                    ):
+                        skipped.append(pid)
+                        continue
                     if classify_failure(p) == "bad_payload":
                         _reset_media_for_retry(led, p)
                     _rearm_to_queued(led, pid)

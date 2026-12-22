@@ -1,13 +1,16 @@
 """com.fanops.studio — KeepAlive launchd resident for the localhost Studio cockpit."""
 
 from __future__ import annotations
-import os, plistlib, subprocess
+
+import os
+import plistlib
+import subprocess
 
 import pytest
 
-from fanops.config import Config
 from fanops import daemon
 from fanops import daemon_studio as daemon_studio_mod
+from fanops.config import Config
 
 
 def _fake_launchctl(**spec):

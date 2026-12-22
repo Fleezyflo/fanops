@@ -22,12 +22,15 @@
 #   reserves for P1 (Track B) — that gate protects a CHOICE, and no such choice exists.
 #
 # Fixtures stay adversarial (tiles out-score the presenter, as the real data does — see test_reframe_s4_d2).
+from typing import ClassVar
+
 import pytest
+
+from fanops import clip, framing, reframe_vf, render_fingerprint
 from fanops.config import Config
-from fanops import framing, clip
-from fanops import reframe_vf
-from fanops import render_fingerprint
-from fanops.framing_outcomes import FramingOutcome as _FO, FramingStrategy as _FS, FramingEventType as _FE
+from fanops.framing_outcomes import FramingEventType as _FE
+from fanops.framing_outcomes import FramingOutcome as _FO
+from fanops.framing_outcomes import FramingStrategy as _FS
 
 
 class _Src:
@@ -36,11 +39,11 @@ class _Src:
     width = 1920
     height = 1080
     duration = 60.0
-    transcript = []
+    transcript: ClassVar = []
     language = "en"
-    meta = {}
+    meta: ClassVar = {}
     sha256 = "d"
-    signal_peaks = []
+    signal_peaks: ClassVar = []
 
 
 @pytest.fixture
@@ -81,7 +84,7 @@ _TILES = [
     _face(0.77, cy=0.82, fh=0.170, fw=0.102, score=0.97),
 ]  # smallest tile scores HIGHEST
 _D2 = _stats(
-    [[_face(_PRESENTER_CX, cy=0.52, fh=_PRESENTER_FH, fw=_PRESENTER_FW, score=0.9303)] + _TILES for _ in range(86)]
+    [[_face(_PRESENTER_CX, cy=0.52, fh=_PRESENTER_FH, fw=_PRESENTER_FW, score=0.9303), *_TILES] for _ in range(86)]
 )
 _D1A = _stats([[_face(0.25, fh=0.19, fw=0.13), _face(0.75, fh=0.19, fw=0.13)] for _ in range(44)])
 _D1B = _stats(
@@ -142,7 +145,7 @@ def test_d2_presenter_is_framed_not_the_dead_space(monkeypatch, cfg):
 
 def test_ac_d2_presenter_salient_and_not_edge_pinned(monkeypatch, cfg):
     r = _resolve(monkeypatch, cfg, _D2)
-    cw, ch, x, y = _box(
+    cw, _ch, x, _y = _box(
         reframe_vf.reframe_filter("9:16", _SW, _SH, focus=r.focus, track=None, content_type=r.content_type)
     )
     assert x <= _FACE_L and (x + cw) >= _FACE_R  # his whole face box is inside the crop
@@ -164,7 +167,7 @@ def test_no_remote_tile_is_promoted(monkeypatch, cfg):
     """The tiles must not gain prominence. The crop is anchored on the presenter and its right edge stops well
     short of the tile column — retention stays at the zero it already was, never a stack or a pad."""
     r = _resolve(monkeypatch, cfg, _D2)
-    cw, ch, x, y = _box(
+    cw, _ch, x, _y = _box(
         reframe_vf.reframe_filter("9:16", _SW, _SH, focus=r.focus, track=None, content_type=r.content_type)
     )
     for tile in _TILES:
@@ -179,7 +182,7 @@ def test_a_single_crop_cannot_hold_both_presenter_and_tiles():
     """Pins the geometry that makes AC-D4 moot: 'preserve the tiles' is not an option that exists."""
     sep = min(t[0] for t in _TILES) - _PRESENTER_CX
     assert sep > (_CROP_W / _SW)  # separation exceeds the whole crop width...
-    assert _CENTRE_X1 < min(t[0] for t in _TILES) * _SW  # ...and today's centre already excludes every tile
+    assert min(t[0] for t in _TILES) * _SW > _CENTRE_X1  # ...and today's centre already excludes every tile
 
 
 # ---- the other classes are untouched ---------------------------------------------------------------
@@ -194,7 +197,15 @@ def test_d1a_and_d1b_are_unaffected(monkeypatch, cfg):
 
 
 def _fp(**kw):
-    base = dict(src_path="x.mp4", cs=0.0, ce=10.0, aspect_value="9:16", src_w=1920, src_h=1080, ass_text="")
+    base = {
+        "src_path": "x.mp4",
+        "cs": 0.0,
+        "ce": 10.0,
+        "aspect_value": "9:16",
+        "src_w": 1920,
+        "src_h": 1080,
+        "ass_text": "",
+    }
     return clip._render_fingerprint(**{**base, **kw})
 
 

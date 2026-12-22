@@ -4,12 +4,23 @@
 # levers into the single instruction string the casting/hook/caption prompts read. THE FIREWALL: a persona
 # with only `voice` set composes to that voice VERBATIM, so every existing persona's payload is byte-identical.
 import json
-from fanops.config import Config
-from fanops.accounts import Accounts, Account
-from fanops.personas import Persona, Personas, CONTENT_FOCUS, SELECTION_SCOPE_LEVELS, HOOK_ANGLES
-from fanops.persona_directives import compose_persona_instruction, resolved_cut_spec
-from fanops.persona_store import add_persona, update_persona
+import json as _json
+
 import pytest
+
+import fanops.persona_levers as _pl
+from fanops.accounts import Account, Accounts
+from fanops.config import Config
+from fanops.config import Config as _Cfg
+from fanops.persona_directives import (
+    caption_directive,
+    casting_directive,
+    compose_persona_instruction,
+    hook_directive,
+    resolved_cut_spec,
+)
+from fanops.persona_store import add_persona, update_persona
+from fanops.personas import CONTENT_FOCUS, HOOK_ANGLES, SELECTION_SCOPE_LEVELS, Persona, Personas
 
 
 # ---- compose: THE FIREWALL — only-voice is the verbatim identity ----
@@ -290,7 +301,6 @@ def test_personas_panel_renders_transparency_facts(tmp_path):
 # can OVERRIDE the compiled text per dimension; clip_count is a per-persona clip ceiling. THE
 # FIREWALL holds: no levers + no override -> the bare voice, byte-identical to today.
 # ======================================================================================
-from fanops.persona_directives import casting_directive, hook_directive, caption_directive
 
 
 def test_casting_directive_is_substantive_not_adjective():
@@ -362,9 +372,6 @@ def test_studio_edit_persona_persists_levers(tmp_path):
 # MOL-170 (A1) — consolidate energy→content_focus (framing+intensity); repurpose the energy
 # lever slot as selection_scope. MOL-520 adds intensity (6 levers); resolve_top_bias stays on account.framing.
 # ======================================================================================
-import json as _json
-import fanops.persona_levers as _pl
-from fanops.config import Config as _Cfg
 
 
 def test_selection_scope_replaces_energy_in_registry():
@@ -443,6 +450,7 @@ def test_persona_intensity_explicit():
 
 def test_no_surviving_account_energy_selection_reader():
     import inspect
+
     import fanops.accounts as accts_mod
 
     src = inspect.getsource(accts_mod)

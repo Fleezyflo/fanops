@@ -15,8 +15,9 @@ without labelling it, so the operator's clock was wrong. Storage stays canonical
 module is the single web-boundary conversion layer."""
 
 from __future__ import annotations
+
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 
 _log = logging.getLogger("fanops.timeutil")
 try:
@@ -25,7 +26,7 @@ except ImportError:  # pragma: no cover — old Python
     ZoneInfo = None  # type: ignore[assignment]
 
 
-def _operator_zone(cfg) -> "timezone | object | None":
+def _operator_zone(cfg) -> timezone | object | None:
     """Resolve the operator timezone for the web-boundary helpers. Returns a tz suitable for
     .astimezone(): a ZoneInfo for an IANA name (e.g. 'America/New_York'), `timezone.utc` for
     'UTC', and None when cfg is unset (back-compat: caller falls through to today's silent
@@ -36,11 +37,11 @@ def _operator_zone(cfg) -> "timezone | object | None":
         return None
     name = getattr(cfg, "operator_tz", "UTC") or "UTC"
     if name == "UTC" or ZoneInfo is None:
-        return timezone.utc
+        return UTC
     try:
         return ZoneInfo(name)
     except (KeyError, ValueError):
-        return timezone.utc  # unknown/malformed name -> UTC, never a silent re-localize
+        return UTC  # unknown/malformed name -> UTC, never a silent re-localize
 
 
 def parse_iso(ts: str) -> datetime:
@@ -51,10 +52,10 @@ def parse_iso(ts: str) -> datetime:
 def iso_z(dt: datetime) -> str:
     """Serialize an aware datetime as UTC ISO-8601 with a trailing 'Z' (the inverse of
     parse_iso). Normalizes to UTC first, then swaps the '+00:00' offset for 'Z'."""
-    return dt.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+    return dt.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
-def publish_buckets(ts: str, cfg) -> "tuple[int, int] | tuple[None, None]":
+def publish_buckets(ts: str, cfg) -> tuple[int, int] | tuple[None, None]:
     """Leg 3 (timing): bucket an ISO publish timestamp into the OPERATOR-LOCAL (hour, weekday). The
     single tz home so the stamp site and the timing_bias actuator can never disagree on which hour a
     post shipped (a UTC-bucketed 'winning hour' is noise when the audience is one region — plan Task 3
@@ -70,7 +71,7 @@ def publish_buckets(ts: str, cfg) -> "tuple[int, int] | tuple[None, None]":
     return (loc.hour, loc.weekday())
 
 
-def operator_local_day(ts, cfg) -> "str | None":
+def operator_local_day(ts, cfg) -> str | None:
     """The OPERATOR-LOCAL calendar day ('YYYY-MM-DD') of an ISO stamp or an aware datetime.
     The day-scoped sibling of publish_buckets' operator-local (hour, weekday) — one tz home so
     schedule and archive paths agree on which day a post belongs to (a UTC-bucketed day splits an
@@ -81,9 +82,9 @@ def operator_local_day(ts, cfg) -> "str | None":
     if dt is None:
         return None
     if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
+        dt = dt.replace(tzinfo=UTC)
     zone = _operator_zone(cfg)
-    loc = dt.astimezone(zone) if zone is not None else dt.astimezone(timezone.utc)
+    loc = dt.astimezone(zone) if zone is not None else dt.astimezone(UTC)
     return loc.date().isoformat()
 
 
@@ -98,12 +99,12 @@ def is_due_or_past(scheduled_time, now: datetime) -> bool:
     except (ValueError, TypeError):
         return True
     if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
+        dt = dt.replace(tzinfo=UTC)
     return dt <= now
 
 
 # --- local-time RENDERING (storage stays canonical UTC; these localize at the Studio's web boundary) ---
-def _aware_utc(ts) -> "datetime | None":
+def _aware_utc(ts) -> datetime | None:
     """Parse a stored timestamp into an aware UTC datetime, or None on absent/garbage. A stored NAIVE time
     is canonical-UTC by storage convention (mirrors actions._normalize_z), so it's stamped UTC, never guessed."""
     if not isinstance(ts, str) or not ts.strip():
@@ -112,10 +113,10 @@ def _aware_utc(ts) -> "datetime | None":
         dt = datetime.fromisoformat(ts.strip().replace("Z", "+00:00"))
     except ValueError:
         return None
-    return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+    return dt if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
 
 
-def schedule_utc(ts) -> "datetime | None":
+def schedule_utc(ts) -> datetime | None:
     """Parse a post's scheduled_time into aware UTC, or None on absent/garbage. Naive values are canonical UTC."""
     return _aware_utc(ts)
 
@@ -128,7 +129,7 @@ def is_scheduled_due(post, cutoff: datetime) -> bool:
     if dt is None:
         return False
     if cutoff.tzinfo is None:
-        cutoff = cutoff.replace(tzinfo=timezone.utc)
+        cutoff = cutoff.replace(tzinfo=UTC)
     return dt <= cutoff
 
 
@@ -176,7 +177,7 @@ def to_local_display_hybrid(ts, *, cfg=None, now=None) -> str:
         dt = _aware_utc(ts)
         if dt is None:
             return base
-        ref = now if now is not None else datetime.now(timezone.utc)
+        ref = now if now is not None else datetime.now(UTC)
         return f"{base} ({_relative_fragment(ref - dt)})"
     except Exception as exc:
         _log.warning("to_local_display_hybrid: relative fragment failed (%s); absolute only", exc)

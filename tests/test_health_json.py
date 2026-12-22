@@ -1,6 +1,7 @@
 """MOL-299: machine-readable health (--json + /healthz). Empty root is not a PASS."""
 
 import json
+
 from fanops.cli import main
 from fanops.config import Config
 
@@ -46,7 +47,7 @@ def test_doctor_json_emits_healthy_flag(tmp_path, monkeypatch, capsys):
 
 
 def test_report_is_healthy_fails_on_bad_check():
-    from fanops.health_types import HealthReport, DepHealth, report_is_healthy
+    from fanops.health_types import DepHealth, HealthReport, report_is_healthy
 
     rep = HealthReport(
         checks=[{"label": "x", "ok": False, "hint": "fix"}], notes=[], deps=[DepHealth("docker", True, "up")]

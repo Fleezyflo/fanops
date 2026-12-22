@@ -1,16 +1,17 @@
 # tests/test_studio_library_detail.py — Studio Library pipeline map (read-model + routes)
 import json
+
 import pytest
 
 pytest.importorskip("flask")
+from datetime import UTC
 from pathlib import Path
+
+from fanops.agentstep import pending, write_request
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Source, SourceState, Moment, MomentState, Clip, ClipState, Post, PostState, Platform
-from fanops.agentstep import write_request, pending
-from fanops.studio import views_library
-from fanops.studio import views_posted
-from fanops.studio import views_schedule
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source, SourceState
+from fanops.studio import views_library, views_posted, views_schedule
 
 
 def _client(cfg):
@@ -266,9 +267,9 @@ def test_schedule_source_filter_view(tmp_path):
         )
 
     _seed(cfg, _fn)
-    from datetime import datetime, timezone
+    from datetime import datetime
 
-    rows = views_schedule.schedule_rows(Ledger.load(cfg), cfg, now=datetime.now(timezone.utc), source="src_a")
+    rows = views_schedule.schedule_rows(Ledger.load(cfg), cfg, now=datetime.now(UTC), source="src_a")
     assert len(rows) == 1 and rows[0].clip_id == "c1"
 
 

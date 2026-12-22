@@ -1,12 +1,13 @@
 # tests/test_home_rebuild.py — U3: Home accounts panel, sources gallery, week-ahead calendar.
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
+
 import pytest
 
 pytest.importorskip("flask")
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Source, Moment, MomentState, Clip, Post, Platform, PostState, ClipState
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.studio import views_home
 
 
@@ -156,9 +157,9 @@ def test_home_source_gallery_ordering_and_pagination(tmp_path):
 def test_home_week_calendar_operator_tz_bucket(tmp_path, monkeypatch):
     monkeypatch.setenv("FANOPS_OPERATOR_TZ", "Asia/Dubai")
     cfg = Config(root=tmp_path)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     # 23:30Z on day D -> next calendar day in Dubai (+04)
-    ts = datetime(now.year, now.month, now.day, 23, 30, tzinfo=timezone.utc) + timedelta(days=1)
+    ts = datetime(now.year, now.month, now.day, 23, 30, tzinfo=UTC) + timedelta(days=1)
     st = ts.strftime("%Y-%m-%dT%H:%M:%S.000Z")
     with Ledger.transaction(cfg) as led:
         led.add_clip(Clip(id="c1", parent_id="m", path="/c.mp4", state=ClipState.queued))

@@ -1,21 +1,21 @@
 """Studio approval mutations (no Flask): the human gate that promotes awaiting_approval posts to queued."""
 
 from __future__ import annotations
+
+from collections.abc import Callable, Sequence
 from datetime import datetime
-from typing import Callable, Optional, Sequence
 
 from fanops.accounts import Accounts
+from fanops.audit import write_audit
 from fanops.caption_compose import send_caption
 from fanops.config import Config
-from fanops.ledger import Ledger
-from fanops.models import ClipState, Platform, PostState, PLATFORM_MAX_SECONDS, validate_account_handle
-from fanops.audit import write_audit
-from fanops.log import get_logger
 from fanops.errors import fail_open
+from fanops.ledger import Ledger
+from fanops.log import get_logger
+from fanops.models import PLATFORM_MAX_SECONDS, ClipState, Platform, PostState, validate_account_handle
+from fanops.studio.actions_common import ActionResult, _inherit_captions, _normalize_ids, _now
+from fanops.studio.views_common import suggest_time, suggest_times_for_batch
 from fanops.timeutil import iso_z
-from fanops.studio.views_common import suggest_time
-from fanops.studio.views_common import suggest_times_for_batch
-from fanops.studio.actions_common import ActionResult, _now, _inherit_captions, _normalize_ids
 
 
 def _apply_schedule_for_account(led: Ledger, cfg: Config, handle: str, *, now: datetime) -> int:
@@ -30,7 +30,7 @@ def _apply_schedule_for_account(led: Ledger, cfg: Config, handle: str, *, now: d
     return moved
 
 
-def _clip_over_cap(cfg: Config, led: Ledger, clip, platform) -> Optional[tuple[float, int]]:
+def _clip_over_cap(cfg: Config, led: Ledger, clip, platform) -> tuple[float, int] | None:
     """Return (duration, cap) when a clip exceeds its platform ceiling, else None."""
     cap = PLATFORM_MAX_SECONDS.get(platform)
     if cap is None:
@@ -44,7 +44,7 @@ def _clip_over_cap(cfg: Config, led: Ledger, clip, platform) -> Optional[tuple[f
     return dur, cap
 
 
-def _over_cap_refusal(cfg: Config, led: Ledger, post) -> Optional[str]:
+def _over_cap_refusal(cfg: Config, led: Ledger, post) -> str | None:
     """THE platform-duration gate on the approve side — sole owner of the `cut_over_cap` refusal, asked by
     every approve route. Returns the operator reason (stamped on the post and logged) when the post's
     realized cut exceeds its platform ceiling, else None. `approve_with_hook` used to carry no cap check at
@@ -63,7 +63,7 @@ def _over_cap_refusal(cfg: Config, led: Ledger, post) -> Optional[str]:
 
 
 def _approve_ids_with_render(
-    cfg: Config, *, resolve_ids: Callable[[Ledger], Sequence[str]], now: Optional[datetime], detail: dict
+    cfg: Config, *, resolve_ids: Callable[[Ledger], Sequence[str]], now: datetime | None, detail: dict
 ) -> ActionResult:
     """P9: promote awaiting->queued. Owner-moment clip is already rendered — no re-cut at approval."""
     now = _now(now)
@@ -176,7 +176,7 @@ def _stitch_ids_action(
 
 
 def approve_posts(
-    cfg: Config, ids: Sequence[str], *, now: Optional[datetime] = None, confirmed: bool = False
+    cfg: Config, ids: Sequence[str], *, now: datetime | None = None, confirmed: bool = False
 ) -> ActionResult:
     sel = _normalize_ids(ids)
     if len(sel) > BULK_APPROVE_CONFIRM_AT and not confirmed:
@@ -241,7 +241,7 @@ def _warm_hooked_render(cfg: Config, moment_id: str, aspect, hook: str) -> bool:
         return False
 
 
-def approve_with_hook(cfg: Config, clip_id: str, *, now: Optional[datetime] = None) -> ActionResult:
+def approve_with_hook(cfg: Config, clip_id: str, *, now: datetime | None = None) -> ActionResult:
     """Moment-restore approve. Review no longer offers this — the variation flag is a ghost
     (per-surface hooks own the burn). POST route remains; do not re-gate on a removed env var."""
     from fanops.clip import render_moment
@@ -335,7 +335,7 @@ def approve_with_hook(cfg: Config, clip_id: str, *, now: Optional[datetime] = No
 
 
 def _approve_matching(
-    cfg: Config, pred=None, *, pred_for=None, now: Optional[datetime] = None, detail: Optional[dict] = None
+    cfg: Config, pred=None, *, pred_for=None, now: datetime | None = None, detail: dict | None = None
 ) -> ActionResult:
     def _resolve(led):
         p = pred_for(led) if pred_for is not None else pred
@@ -350,14 +350,14 @@ def _approve_matching(
     return _approve_ids_with_render(cfg, resolve_ids=_resolve, now=now, detail=detail or {})
 
 
-def approve_batch(cfg: Config, batch_id: str, *, now: Optional[datetime] = None) -> ActionResult:
+def approve_batch(cfg: Config, batch_id: str, *, now: datetime | None = None) -> ActionResult:
     bid = (batch_id or "").strip()
     if not bid:
         return ActionResult(ok=True, detail={"batch": None, "approved": 0})
     return _approve_matching(cfg, lambda p: p.batch_id == bid, now=now, detail={"batch": bid})
 
 
-def approve_clip(cfg: Config, clip_id: str, *, now: Optional[datetime] = None) -> ActionResult:
+def approve_clip(cfg: Config, clip_id: str, *, now: datetime | None = None) -> ActionResult:
     return _approve_matching(cfg, lambda p: p.parent_id == clip_id, now=now, detail={"clip_id": clip_id})
 
 
@@ -365,10 +365,10 @@ def approve_account(
     cfg: Config,
     handle: str,
     *,
-    batch: Optional[str] = None,
-    source: Optional[str] = None,
-    platform: Optional[str] = None,
-    now: Optional[datetime] = None,
+    batch: str | None = None,
+    source: str | None = None,
+    platform: str | None = None,
+    now: datetime | None = None,
 ) -> ActionResult:
     handle = (handle or "").strip()
     if not handle:
@@ -404,7 +404,7 @@ def approve_account(
     return _approve_matching(cfg, pred_for=_pred_for, now=now, detail=det)
 
 
-def approve_moment(cfg: Config, moment_id: str, *, now: Optional[datetime] = None) -> ActionResult:
+def approve_moment(cfg: Config, moment_id: str, *, now: datetime | None = None) -> ActionResult:
     def _pred_for(led):
         clip_ids = {c.id for c in led.clips.values() if c.parent_id == moment_id}
         return lambda p: p.parent_id in clip_ids
@@ -424,7 +424,7 @@ def _wire_after_edit(post, edit_text: str, cur_text: str) -> str:
 
 
 def approve_with_edits(
-    cfg: Config, post_id: str, *, caption: str, hook: Optional[str] = None, now: Optional[datetime] = None
+    cfg: Config, post_id: str, *, caption: str, hook: str | None = None, now: datetime | None = None
 ) -> ActionResult:
     """U6: composite approve — persist caption/hook edits when dirty, then promote ONE awaiting post.
 
@@ -433,7 +433,7 @@ def approve_with_edits(
     edit. An absent hook is left alone — Re-burn owns the on-screen line.
     """
     from fanops.studio import actions_common
-    from fanops.studio.actions_edit import edit_caption, reburn_hook, _guard_editable_post, text_for_caption_edit
+    from fanops.studio.actions_edit import _guard_editable_post, edit_caption, reburn_hook, text_for_caption_edit
 
     now = actions_common._now(now)
     led = Ledger.load(cfg)
@@ -458,7 +458,7 @@ def approve_with_edits(
     return _approve_ids_with_render(cfg, resolve_ids=lambda led: [post_id], now=now, detail={"post_id": post_id})
 
 
-def approve_as_is(cfg: Config, clip_id: str, *, now: Optional[datetime] = None) -> ActionResult:
+def approve_as_is(cfg: Config, clip_id: str, *, now: datetime | None = None) -> ActionResult:
     r = approve_clip(cfg, clip_id, now=now)
     if not r.ok:
         return r

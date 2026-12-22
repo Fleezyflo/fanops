@@ -5,12 +5,13 @@
 # duration is within DURATION_TOLERANCE of expected (cut_end - cut_start) — a short/empty container that
 # passes "size > 0" must fail this check. The DEFAULT (no cut_window) path must stay byte-identical.
 from pathlib import Path
-from fanops.config import Config
-from fanops.ledger import Ledger
-from fanops.models import Source, Moment, MomentState, ClipState, Fmt
-from fanops.clip import render_moment
-from fanops.ids import child_id
+
 import fanops.overlay as overlay
+from fanops.clip import render_moment
+from fanops.config import Config
+from fanops.ids import child_id
+from fanops.ledger import Ledger
+from fanops.models import ClipState, Fmt, Moment, MomentState, Source
 
 
 def _seed(cfg):

@@ -2,6 +2,7 @@
 """Typed errors the CLI can catch to print one clean line instead of a traceback."""
 
 from __future__ import annotations
+
 import contextlib
 import logging
 
@@ -89,7 +90,7 @@ class MetaInsightsScopeError(Exception):
     the single unblock. Body WITHHELD from the message (the access_token can appear in a Graph error echo)."""
 
 
-def redact(text: "str | None", *secrets: "str | None", limit: int = 200) -> str:
+def redact(text: str | None, *secrets: str | None, limit: int = 200) -> str:
     """Scrub secret values (API keys) out of an external response body BEFORE it lands in a ledger
     error_reason / stderr / run.log, THEN truncate. The 401 paths already WITHHOLD the body entirely;
     this defends the NON-401 echoes — a 5xx/429/4xx debug or WAF page can reflect the presented key

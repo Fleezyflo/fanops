@@ -1,5 +1,6 @@
 # tests/test_internal_prints_routed.py — three internal reports reach the structured log. Ruff's T20 refuses a print.
 from __future__ import annotations
+
 import json
 
 from fanops.config import Config
@@ -14,7 +15,7 @@ def _log_records(cfg: Config) -> list[dict]:
 def test_learn_doctor_emits_structured_report(tmp_path, monkeypatch):
     from fanops.learn_doctor import cmd_learn_doctor
     from fanops.ledger import Ledger
-    from fanops.models import Post, PostState, Platform
+    from fanops.models import Platform, Post, PostState
 
     monkeypatch.setenv("FANOPS_POSTER", "zernio")
     monkeypatch.setenv("ZERNIO_API_KEY", "sk-test")
@@ -52,7 +53,7 @@ def test_hashtags_refresh_aborted_logs_structured(tmp_path, monkeypatch):
 
 def test_ledger_cascade_unlink_failure_logs(tmp_path, monkeypatch):
     from fanops.ledger import Ledger
-    from fanops.models import Source, Moment, Clip, Post, PostState, ClipState, Platform
+    from fanops.models import Clip, ClipState, Moment, Platform, Post, PostState, Source
 
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)

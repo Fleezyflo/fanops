@@ -1,7 +1,9 @@
 """Measurement cache reader + ingest lock membership (ship_from_lock)."""
 
 import json
+
 import pytest
+
 from fanops.errors import ControlFileError
 from fanops.hashtags import METRIC_FIELD, load_measurements
 
@@ -65,11 +67,12 @@ def test_ingest_scopes_vet_store_per_surface(tmp_path):
     """Request hashtag_store is not membership. Sidecar lock is. 141-tag request + 12-tag lock
     ships ⊆ lock. Per-surface request stores cannot sneak a tag onto another surface."""
     import json
+
+    from fanops.agentstep import latest_request_id, request_path, response_path
+    from fanops.caption import ingest_captions, request_captions
     from fanops.config import Config
     from fanops.ledger import Ledger
-    from fanops.models import Clip, Moment, Source, MomentState, ClipState, Platform, CaptionSet, CaptionItem
-    from fanops.agentstep import response_path, request_path, latest_request_id
-    from fanops.caption import request_captions, ingest_captions
+    from fanops.models import CaptionItem, CaptionSet, Clip, ClipState, Moment, MomentState, Platform, Source
     from fanops.source_tags_sidecar import source_tag_locks_path
 
     cfg = Config(root=tmp_path)
@@ -110,7 +113,7 @@ def test_ingest_scopes_vet_store_per_surface(tmp_path):
     by["c/instagram"]["hashtag_store"] = []
     req_path.write_text(json.dumps(req))
     rid = latest_request_id(cfg, "captions", "clip_1")
-    picks_a = lock[:3] + ["#req000", "#betaonly"]
+    picks_a = [*lock[:3], "#req000", "#betaonly"]
     response_path(cfg, "captions", "clip_1").write_text(
         CaptionSet(
             request_id=rid,
@@ -136,11 +139,12 @@ def test_ingest_scopes_vet_store_per_surface(tmp_path):
 def test_ingest_absent_hashtag_store_is_short_not_global(tmp_path):
     """No hashtag_store key on the surface (legacy request) must NOT fall back to the global cache."""
     import json
+
+    from fanops.agentstep import latest_request_id, request_path, response_path
+    from fanops.caption import ingest_captions, request_captions
     from fanops.config import Config
     from fanops.ledger import Ledger
-    from fanops.models import Clip, Moment, Source, MomentState, ClipState, Platform, CaptionSet, CaptionItem
-    from fanops.agentstep import response_path, request_path, latest_request_id
-    from fanops.caption import request_captions, ingest_captions
+    from fanops.models import CaptionItem, CaptionSet, Clip, ClipState, Moment, MomentState, Platform, Source
 
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)

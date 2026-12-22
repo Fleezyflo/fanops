@@ -2,27 +2,41 @@
 # N personas → per-account pick gates → owner-attributed picks → one hook/clip/caption per owner-moment →
 # crosspost mints ONLY on owner surfaces. Slow UNIT; deterministic (injected time, faked ffmpeg, stub backends).
 import subprocess
+from datetime import UTC, datetime
+
 import pytest
 
-pytestmark = pytest.mark.slow
-from datetime import datetime, timezone
+from fanops.agentstep import latest_request_id, response_path
 from fanops.config import Config
-from fanops.ledger import Ledger
-from fanops.models import Source, Moment, Clip, MomentPick, MomentState, ClipState, PostState, SourceState, Fmt
-from tests.test_persona_fixtures import ensure_archetype_personas
-from fanops.moments import request_moments, ingest_moments, request_moment_hooks, ingest_moment_hooks, _hook_gate_key
 from fanops.crosspost import crosspost_clips
-from fanops.studio.actions_approve import approve_posts
-from fanops.agentstep import response_path, latest_request_id
-from fanops.responder import screen_model_text
-from fanops.models import MomentDecision, MomentHookDecision
-from fanops.timeutil import parse_iso
+from fanops.ledger import Ledger
+from fanops.models import (
+    Clip,
+    ClipState,
+    Fmt,
+    Moment,
+    MomentDecision,
+    MomentHookDecision,
+    MomentPick,
+    MomentState,
+    PostState,
+    Source,
+    SourceState,
+)
+from fanops.moments import _hook_gate_key, ingest_moment_hooks, ingest_moments, request_moment_hooks, request_moments
 from fanops.post.run import publish_due
 from fanops.reconcile import reconcile_posts
+from fanops.responder import screen_model_text
+from fanops.studio.actions_approve import approve_posts
+from fanops.timeutil import parse_iso
 from fanops.track import pull_metrics
+from tests.test_persona_fixtures import ensure_archetype_personas
+
+pytestmark = pytest.mark.slow
+
 
 FIXED = "2026-06-21T00:00:00.000001Z"
-FIXED_DT = datetime(2026, 6, 21, tzinfo=timezone.utc)
+FIXED_DT = datetime(2026, 6, 21, tzinfo=UTC)
 
 
 def _fake_ffmpeg(mocker):

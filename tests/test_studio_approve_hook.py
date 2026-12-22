@@ -5,12 +5,14 @@ render_moment is NOT patched. Unit CI has no ffmpeg: a restored hook with a miss
 fails the off-lock pre-warm and leaves posts awaiting. Success-path restore is the real
 ffmpeg path (not a SUT fake)."""
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+
+import pytest
+
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Source, Moment, Clip, Post, Platform, PostState, ClipState, MomentState, Fmt
-from fanops.studio.actions_approve import approve_with_hook, approve_as_is
-import pytest
+from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
+from fanops.studio.actions_approve import approve_as_is, approve_with_hook
 
 
 @pytest.fixture(autouse=True)
@@ -21,7 +23,7 @@ def _cv_off(monkeypatch):
     monkeypatch.setenv("FANOPS_CREATIVE_VARIATION", "0")
 
 
-NOW = datetime(2026, 6, 20, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 6, 20, 12, 0, tzinfo=UTC)
 REMOVED = "made it and lost everything"
 
 

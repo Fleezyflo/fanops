@@ -5,13 +5,11 @@ create_app calls it. The 413 errorhandler re-renders the Run panel at HTTP 200 s
 (a non-2xx body is dropped); _run_panel is defined before it in the same scope, so the closure resolves."""
 
 from __future__ import annotations
+
 from flask import jsonify, render_template, request
 from werkzeug.exceptions import RequestEntityTooLarge
-from fanops.studio import actions
-from fanops.studio import actions_run
-from fanops.studio import views_home
-from fanops.studio import views_library
-from fanops.studio import views_run
+
+from fanops.studio import actions, actions_run, views_home, views_library, views_run
 from fanops.studio.views_live import live_library_page_context
 
 
@@ -203,6 +201,7 @@ def register_run_routes(app, cfg):
     @app.get("/library/<source_id>")
     def library_source(source_id):
         from flask import abort
+
         from fanops.studio.app_request import _offset_arg
 
         detail = views_library.source_pipeline_map(cfg, source_id, offset=_offset_arg())
@@ -213,6 +212,7 @@ def register_run_routes(app, cfg):
     @app.get("/library/<source_id>/live")
     def library_source_live(source_id):
         from flask import abort
+
         from fanops.studio.app_request import _offset_arg
 
         detail = views_library.source_pipeline_map(cfg, source_id, offset=_offset_arg())

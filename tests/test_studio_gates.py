@@ -1,10 +1,9 @@
 # tests/test_studio_gates.py — Phase 3a: answer the moment/caption agent gates from Studio,
 # through the SAME validated Pydantic + agent-IO contract the responder uses (no new write path).
+from fanops.agentstep import pending, read_response, write_request
 from fanops.config import Config
-from fanops.agentstep import write_request, pending, read_response
-from fanops.models import MomentDecision, MomentHookDecision, CaptionSet
-from fanops.studio import actions
-from fanops.studio import views_run
+from fanops.models import CaptionSet, MomentDecision, MomentHookDecision
+from fanops.studio import actions, views_run
 
 
 def _moments_req(cfg, key="s1"):
@@ -64,14 +63,14 @@ def _captions_req(cfg, key="c1"):
 def test_gate_rows_lists_pending_moments_with_context(tmp_path):
     cfg = Config(root=tmp_path)
     _moments_req(cfg)
-    m = [r for r in views_run.gate_rows(cfg) if r["kind"] == "moments"][0]
+    m = next(r for r in views_run.gate_rows(cfg) if r["kind"] == "moments")
     assert m["key"] == "s1" and m["duration"] == 10.0 and m["transcript"] and m["language"] == "en"
 
 
 def test_gate_rows_lists_pending_captions_with_surfaces(tmp_path):
     cfg = Config(root=tmp_path)
     _captions_req(cfg)
-    c = [r for r in views_run.gate_rows(cfg) if r["kind"] == "captions"][0]
+    c = next(r for r in views_run.gate_rows(cfg) if r["kind"] == "captions")
     assert c["key"] == "c1" and c["surfaces"][0]["surface"] == "a|instagram"
 
 
@@ -165,7 +164,7 @@ def test_gates_answer_caption_route_writes(tmp_path):
 def test_gate_rows_lists_pending_moment_hooks_with_window(tmp_path):
     cfg = Config(root=tmp_path)
     _moment_hooks_req(cfg)
-    g = [r for r in views_run.gate_rows(cfg) if r["kind"] == "moment_hooks"][0]
+    g = next(r for r in views_run.gate_rows(cfg) if r["kind"] == "moment_hooks")
     assert g["start"] == 1.0 and g["end"] == 9.0 and g["reason"] == "the bar lands"
 
 

@@ -39,7 +39,7 @@ def test_brand_demoted_and_exactly_one_page_h1(tmp_path):
 def test_aria_live_on_swap_targets(tmp_path):
     for path, ident in [("/review", "review-body"), ("/schedule", "schedule-body"), ("/run", "run-panel")]:
         h = _html(Config(root=tmp_path), path)
-        assert re.search(r'id="%s"[^>]*aria-live="polite"' % ident, h), f"{ident} missing aria-live"
+        assert re.search(rf'id="{ident}"[^>]*aria-live="polite"', h), f"{ident} missing aria-live"
 
 
 # ── MOL-40: filled-pill state tokens (companion on-fill ink for --ok/--warn/--danger/--info) ──────────
@@ -61,7 +61,7 @@ def _token(
     css, name, _depth=0
 ):  # resolve `--name:` to (L,C,h); follow one var(--x) alias hop (e.g. --danger-ink:var(--bg))
     assert _depth < 8, f"token --{name} alias chain too deep"
-    m = re.search(r"--%s\s*:\s*([^;]+);" % re.escape(name), css)
+    m = re.search(rf"--{re.escape(name)}\s*:\s*([^;]+);", css)
     assert m, f"token --{name} not found in studio.css"
     val = m.group(1).strip()
     alias = re.match(r"var\(\s*--([\w-]+)\s*\)", val)
@@ -81,7 +81,7 @@ def _contrast(css, fill, ink):
 def test_filled_pill_ink_tokens_exist():
     css = _CSS.read_text()
     for hue in ("ok", "warn", "danger", "info"):
-        assert re.search(r"--%s-ink\s*:" % hue, css), f"--{hue}-ink token missing from :root"
+        assert re.search(rf"--{hue}-ink\s*:", css), f"--{hue}-ink token missing from :root"
 
 
 def test_filled_pill_ink_tokens_meet_wcag_aa():

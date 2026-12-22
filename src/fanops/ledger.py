@@ -10,40 +10,52 @@ a pre-flip JSON snapshot is the operator rollback artifact — fanops never writ
 Provides reconcile (upsert+cascade) and retire."""
 
 from __future__ import annotations
-import contextlib, fcntl, os, re, secrets, shutil, time
-from datetime import datetime, timezone
+
+import contextlib
+import fcntl
+import os
+import re
+import secrets
+import shutil
+import time
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Protocol, runtime_checkable
+
 from fanops.config import Config
+from fanops.errors import ControlFileError, LockBusyError
+from fanops.errors import reason as _reason
+from fanops.ids import child_id
 from fanops.log import get_logger
-from fanops.errors import ControlFileError, LockBusyError, reason as _reason
 from fanops.models import (
-    Source,
-    Moment,
-    Clip,
-    Post,
-    Render,
-    validate_account_handle,
-    StitchPlan,
-    StitchState,
-    Batch,
-    BatchState,
-    ImportedMedia,
-    SourceState,
-    MomentState,
-    ClipState,
-    PostState,
     # MOL-802: the post-side state sets are DEFINED beside PostState. Aliased on
     # import so the class attributes below can re-export them under their own
     # names without shadowing, and without minting a `fanops` package edge.
     _LIVE_POST_STATES as _MODELS_LIVE_POST_STATES,
-    _PROTECTED_POST_STATES as _MODELS_PROTECTED_POST_STATES,
-    _POST_TERMINAL_REQUIRES_URL,
 )
-from fanops.ids import child_id
+from fanops.models import (
+    _POST_TERMINAL_REQUIRES_URL,
+    Batch,
+    BatchState,
+    Clip,
+    ClipState,
+    ImportedMedia,
+    Moment,
+    MomentState,
+    Post,
+    PostState,
+    Render,
+    Source,
+    SourceState,
+    StitchPlan,
+    StitchState,
+    validate_account_handle,
+)
+from fanops.models import (
+    _PROTECTED_POST_STATES as _MODELS_PROTECTED_POST_STATES,
+)
 from fanops.text import safe_public_url
-
 
 _UNSET = object()  # MOL-779: omit optional kwargs from set_*_state model_copy update
 _DEFAULT_LOCK_TIMEOUT = 30.0
@@ -63,7 +75,7 @@ def _migrate_v3_created_at(raw: dict) -> dict:
     scheduled_time)."""
     from fanops.timeutil import iso_z, parse_iso  # local: cycle-safe (timeutil imports only stdlib)
 
-    stamp = iso_z(datetime.now(timezone.utc))
+    stamp = iso_z(datetime.now(UTC))
     out = dict(raw)
     srcs = dict(out.get("sources", {}))
     for sid, s in list(srcs.items()):
@@ -73,7 +85,7 @@ def _migrate_v3_created_at(raw: dict) -> dict:
         sp = s.get("source_path")
         if sp and isinstance(sp, str):
             try:
-                ts = iso_z(datetime.fromtimestamp(os.path.getmtime(sp), tz=timezone.utc))
+                ts = iso_z(datetime.fromtimestamp(os.path.getmtime(sp), tz=UTC))
             except (OSError, ValueError, OverflowError, TypeError):
                 ts = stamp
         srcs[sid] = {**s, "created_at": ts}
@@ -106,7 +118,7 @@ def _migrate_v4_metrics_series(raw: dict) -> dict:
     distinguishable downstream. Does NOT touch Post.metrics (the LATEST snapshot) — purely additive."""
     from fanops.timeutil import iso_z  # local: cycle-safe (timeutil imports only stdlib)
 
-    stamp = iso_z(datetime.now(timezone.utc))
+    stamp = iso_z(datetime.now(UTC))
     out = dict(raw)
     posts = dict(out.get("posts", {}))
     for pid, p in list(posts.items()):
@@ -180,7 +192,7 @@ def _dedupe_account_selections(raw: dict) -> dict:
         norm["id"] = _account_selection_id(src_id, acct)
         groups.setdefault((src_id, acct), []).append((sid, norm))
     deduped: dict[str, dict] = {}
-    for (_src, _acct), rows in groups.items():
+    for rows in groups.values():
         winner = _pick_account_selection([r for _, r in rows])
         deduped[winner["id"]] = winner
     out["account_selections"] = deduped
@@ -379,16 +391,17 @@ def _fallback_iso(suggested_iso: str | None, now_iso: str) -> str:
     fallback NEVER equals/precedes now and re-opens the publish-now hole. Unparseable -> now_iso."""
     if suggested_iso is None:
         return now_iso
-    from datetime import timezone, timedelta
-    from fanops.timeutil import parse_iso, iso_z
+    from datetime import timedelta
+
+    from fanops.timeutil import iso_z, parse_iso
 
     try:
         n = parse_iso(now_iso)
         s = parse_iso(suggested_iso)
         if n.tzinfo is None:
-            n = n.replace(tzinfo=timezone.utc)
+            n = n.replace(tzinfo=UTC)
         if s.tzinfo is None:
-            s = s.replace(tzinfo=timezone.utc)
+            s = s.replace(tzinfo=UTC)
         return suggested_iso if s > n else iso_z(n + timedelta(seconds=1))
     except (ValueError, TypeError):
         return now_iso
@@ -507,7 +520,7 @@ class Ledger:
         self._deferred_unlinks: list[str] = []  # M22: cascade clip paths unlinked only after commit
 
     @classmethod
-    def load(cls, cfg: Config, *, store: LedgerStore | None = None) -> "Ledger":
+    def load(cls, cfg: Config, *, store: LedgerStore | None = None) -> Ledger:
         store = store or _resolve_store(cfg)
         led = cls(cfg, store=store)
         try:
@@ -624,11 +637,11 @@ class Ledger:
     # A snapshot is a SQLite .backup() of ledger.sqlite, named with a UTC timestamp under 00_control
     # (any snapshot in 00_control stays LOADABLE). Legacy pre-flip ledger.json is break-glass only.
     @classmethod
-    def snapshot(cls, cfg: Config, *, now: "datetime | None" = None) -> Path:
+    def snapshot(cls, cfg: Config, *, now: datetime | None = None) -> Path:
         """Write a timestamped SQLite backup of the live ledger to 00_control and RETURN its path. Taken
         under the ledger lock. A missing ledger.sqlite first materializes an empty ledger so the snapshot
         is always loadable."""
-        now = now or datetime.now(timezone.utc)
+        now = now or datetime.now(UTC)
         store = _resolve_store(cfg)
         if store.read_raw() is None:
             cls.load(cfg, store=store).save()  # materialize an empty (but valid) ledger to snapshot
@@ -639,7 +652,7 @@ class Ledger:
         return dest
 
     @classmethod
-    def restore_snapshot(cls, cfg: Config, snapshot_path: "Path | str", *, timeout: "float | None" = None) -> None:
+    def restore_snapshot(cls, cfg: Config, snapshot_path: Path | str, *, timeout: float | None = None) -> None:
         """Restore ledger.sqlite FROM a snapshot. RC-5: the normal path writes the snapshot's rows IN
         PLACE under the SAME ledger lock Ledger.transaction takes (store.lock() -> BEGIN IMMEDIATE), so a
         restore can NEVER swap the db file out from under an open transaction — the race that let a
@@ -746,7 +759,7 @@ class Ledger:
 
     # ---- post-approval gate (caller holds the transaction; in-lock guard => contended/wrong-state is a clean no-op) ----
     def approve_post(self, uid: str, *, now_iso: str, suggested_iso: str | None = None) -> None:
-        from datetime import timezone
+
         from fanops.timeutil import parse_iso
 
         p = self.posts.get(uid)
@@ -761,7 +774,7 @@ class Ledger:
             try:
                 sched = parse_iso(p.scheduled_time)
                 if sched.tzinfo is None:
-                    sched = sched.replace(tzinfo=timezone.utc)
+                    sched = sched.replace(tzinfo=UTC)
                 keep = sched > parse_iso(now_iso)
             except (ValueError, TypeError):
                 keep = False  # truly malformed -> treat as stale, bump to now
@@ -841,7 +854,7 @@ class Ledger:
         """Raw per-`PostState` census over `self.posts` — zeros filled for every enum member. Optional `account`
         filters to that handle. A state census, not a worklist (`review_posts` / `attention_counts` answer that).
         Pure, lock-free."""
-        counts = {s: 0 for s in PostState}
+        counts = dict.fromkeys(PostState, 0)
         for p in self.posts.values():
             if account is not None and p.account != account:
                 continue
@@ -900,7 +913,7 @@ class Ledger:
         on the next due sweep — it is not a draft."""
         if getattr(post, "media_urls", None):
             return True
-        return post.state in (self._LIVE_POST_STATES + (PostState.queued,))
+        return post.state in (*self._LIVE_POST_STATES, PostState.queued)
 
     def post_is_remote_or_publishable_any(self, clip_id: str) -> bool:
         """The same guard, asked of EVERY post over one clip. The reframe migration re-asserts this in its
@@ -1072,7 +1085,7 @@ class Ledger:
                     id=f.stem,
                     state=SourceState.discovered,
                     source_path=str(f),
-                    created_at=iso_z(datetime.fromtimestamp(f.stat().st_mtime, tz=timezone.utc)),
+                    created_at=iso_z(datetime.fromtimestamp(f.stat().st_mtime, tz=UTC)),
                 )
 
     # ---- M3 (structural-hooks): stitch_plan ops (operator-approval spine; caller holds the transaction) ----

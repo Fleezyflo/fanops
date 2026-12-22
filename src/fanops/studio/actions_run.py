@@ -4,20 +4,24 @@ of the post-production surfaces — depends only on actions_common (ActionResult
 module, so the import graph stays acyclic."""
 
 from __future__ import annotations
-import hashlib, os, subprocess, uuid
+
+import contextlib
+import hashlib
+import os
+import subprocess
+import uuid
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Optional, Sequence, Union
 
 from werkzeug.datastructures import FileStorage
 from werkzeug.utils import secure_filename
 
 from fanops.config import Config
 from fanops.errors import AuthError, ToolchainMissingError
-from fanops.media_probe import MEDIA_EXT
 from fanops.ledger import Ledger
-from fanops.timeutil import iso_z
+from fanops.media_probe import MEDIA_EXT
 from fanops.studio.actions_common import ActionResult, _now
-
+from fanops.timeutil import iso_z
 
 _VIDEO_EXT = {".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi"}  # the has_video_stream subset of MEDIA_EXT
 if not (_VIDEO_EXT <= MEDIA_EXT):
@@ -33,7 +37,7 @@ def kick_prepare(cfg: Config) -> bool:
     remains the GUARANTEED driver. Debounced by the run lease: if a driver already owns the workspace, the
     kick is a no-op (the owner drives the next tick). Uses the daemon's own spawn helpers (the codebase-blessed
     `fanops run` invocation). Returns True iff it spawned."""
-    from fanops.daemon import _fanops_bin, _daemon_path
+    from fanops.daemon import _daemon_path, _fanops_bin
     from fanops.log import get_logger
     from fanops.pipeline_run import run_held
 
@@ -57,8 +61,8 @@ def kick_prepare(cfg: Config) -> bool:
 
 def catalogue_inbox(cfg: Config) -> ActionResult:
     """Gate-ON intake: stage+ingest inbox footage as pending — no batch mint, no kick_prepare."""
-    from fanops.ingest import stage_inbox_candidates, ingest_staged, _archive_staged
     from fanops.digest import write_digest
+    from fanops.ingest import _archive_staged, ingest_staged, stage_inbox_candidates
 
     n = added = 0
     counts = None
@@ -89,9 +93,10 @@ def bind_queue(
     cfg: Config, *, source_ids, batch_name: str = "", target_accounts=(), burn_subs: bool | None = None
 ) -> ActionResult:
     """Stamp unbound pending sources onto a new Batch (one transaction). Repeatable → multiple queue lines."""
-    from fanops.batches import create_batch
     from fanops.accounts import Accounts
-    from fanops.models import SourceState, batch_id as _batch_id
+    from fanops.batches import create_batch
+    from fanops.models import SourceState
+    from fanops.models import batch_id as _batch_id
 
     name = (batch_name or "").strip()
     ids = [s for s in (source_ids or []) if s]
@@ -135,7 +140,7 @@ def bind_queue(
     return ActionResult(ok=True, detail=detail)
 
 
-def _drive_make_clips(cfg: Config, *, confirmed: bool, extra_detail: Optional[dict] = None) -> ActionResult:
+def _drive_make_clips(cfg: Config, *, confirmed: bool, extra_detail: dict | None = None) -> ActionResult:
     """MAKE-CLIPS CONTRACT: the queue-line and primary Make clips controls must run cut → caption →
     crosspost in the SAME request (run_prepare), not a best-effort detached kick that can fail-open
     while the UI shows Done. Callers already released the intended line(s); do not re-catalog every
@@ -250,10 +255,10 @@ def run_ingest(cfg: Config, *, batch_name: str = "", target_accounts=(), burn_su
     identical). A toolchain-absent / control-file error is surfaced as a clean ActionResult, never a 500."""
     if cfg.queue_gate:
         return catalogue_inbox(cfg)
-    from fanops.ingest import stage_inbox_candidates, ingest_staged, _archive_staged
-    from fanops.digest import write_digest
-    from fanops.batches import create_batch
     from fanops.accounts import Accounts
+    from fanops.batches import create_batch
+    from fanops.digest import write_digest
+    from fanops.ingest import _archive_staged, ingest_staged, stage_inbox_candidates
     from fanops.models import batch_id as _batch_id
 
     n = added = 0
@@ -317,8 +322,8 @@ def run_ingest(cfg: Config, *, batch_name: str = "", target_accounts=(), burn_su
 def run_pull(cfg: Config, url: str) -> ActionResult:
     """Drive `fanops pull <url>`: yt-dlp the URL (network, NO lock) then ingest under a transaction.
     Rejects a non-http(s) URL up front (mirrors the CLI's _http_url validator)."""
-    from fanops.ingest import download_url, _pull_stage, stage_inbox_candidates, ingest_staged, _archive_staged
     from fanops.digest import write_digest
+    from fanops.ingest import _archive_staged, _pull_stage, download_url, ingest_staged, stage_inbox_candidates
 
     if not (url or "").strip().startswith(("http://", "https://")):
         return ActionResult(ok=False, error=f"url must be http(s):// — got {url!r}")
@@ -344,9 +349,7 @@ def run_pull(cfg: Config, url: str) -> ActionResult:
     return ActionResult(ok=True, detail={"sources": n, "added": added})
 
 
-def _resolve_upload_dest(
-    inbox: Path, raw: str, allowed_ext: set[str]
-) -> Union[tuple[str, Path, Path], tuple[None, str]]:
+def _resolve_upload_dest(inbox: Path, raw: str, allowed_ext: set[str]) -> tuple[str, Path, Path] | tuple[None, str]:
     """Path-safety triad for one upload: secure_filename + traversal reject + inbox-bound resolve. Returns
     (name, dest, tmp) on success or (None, skip_reason) on rejection — shared by save_uploads and chunked upload."""
     name = secure_filename(raw)  # strips path, .., unsafe chars; "" if hostile
@@ -375,7 +378,7 @@ def _upload_meta_path(tmp: Path) -> Path:
     return tmp.with_suffix(".uploadmeta.json")  # clip.mp4.uploadpart → clip.mp4.uploadmeta.json
 
 
-def _find_upload_meta(cfg: Config, inbox: Path, upload_id: str) -> tuple[Optional[Path], Optional[dict]]:
+def _find_upload_meta(cfg: Config, inbox: Path, upload_id: str) -> tuple[Path | None, dict | None]:
     """Locate a chunked-upload meta file by upload_id. Fail-open to (None, None) when absent."""
     from fanops.log import get_logger
 
@@ -520,10 +523,8 @@ def upload_finalize(
         os.replace(tmp, dest)
         meta_p.unlink(missing_ok=True)
     except OSError as exc:
-        try:
+        with contextlib.suppress(OSError):
             tmp.unlink(missing_ok=True)
-        except OSError:
-            pass
         return ActionResult(ok=False, error=exc.strerror or "write failed")
     if not trigger_ingest:
         return ActionResult(ok=True, detail={"saved": [meta["name"]]})
@@ -548,8 +549,8 @@ def save_uploads(
     files: Sequence[FileStorage],
     *,
     probe: bool = True,
-    allowed_ext: Optional[set[str]] = None,
-    dest_dir: Optional[Path] = None,
+    allowed_ext: set[str] | None = None,
+    dest_dir: Path | None = None,
 ) -> ActionResult:
     """Stream operator-uploaded raw video into cfg.inbox so `run_ingest` catalogues it — the browser
     replacement for a Finder drag. Each file is validated (video ext, traversal-safe name), streamed to
@@ -596,10 +597,8 @@ def save_uploads(
                     continue  # reject, don't keep-then-abort
             os.replace(tmp, dest)  # atomic swap-in; a crash mid-stream leaves only the .uploadpart temp
         except OSError as exc:
-            try:
+            with contextlib.suppress(OSError):
                 tmp.unlink()  # best-effort cleanup of the partial temp
-            except OSError:
-                pass
             skipped.append((raw, exc.strerror or "write failed"))
             continue  # strerror omits the fs path (no path disclosure in the reason)
         saved.append(name)
@@ -659,9 +658,9 @@ def run_ingest_thirdparty(cfg: Config) -> ActionResult:
     """Catalogue the third-party staging dir as third_party Sources (inert to clip-production). Mirrors
     run_ingest (one transaction + write_digest, never a 500). Surfaces the PII-excluded COUNT so a
     deliberately-uploaded file the ingest name-filter drops is visible to the operator, not silently lost."""
-    from fanops.ingest import stage_inbox_candidates, ingest_staged, _archive_staged
-    from fanops.media_probe import is_excluded, MEDIA_EXT
     from fanops.digest import write_digest
+    from fanops.ingest import _archive_staged, ingest_staged, stage_inbox_candidates
+    from fanops.media_probe import MEDIA_EXT, is_excluded
 
     staged = (
         [f for f in cfg.thirdparty_inbox.rglob("*") if f.is_file() and f.suffix.lower() in MEDIA_EXT]
@@ -687,7 +686,7 @@ def run_ingest_thirdparty(cfg: Config) -> ActionResult:
     return ActionResult(ok=True, detail={"sources": n, "added": added, "excluded": excluded})
 
 
-def run_advance(cfg: Config, base_time: Optional[str] = None, *, confirmed: bool = True) -> ActionResult:
+def run_advance(cfg: Config, base_time: str | None = None, *, confirmed: bool = True) -> ActionResult:
     """Drive one `fanops advance` pass (transcribe -> moments gate -> render -> captions gate ->
     crosspost -> publish due). Blocks on an unusable accounts config first (mirrors cmd_advance's
     _check_accounts: an empty account_id must never reach the backend). base_time defaults to now, so a
@@ -695,8 +694,8 @@ def run_advance(cfg: Config, base_time: Optional[str] = None, *, confirmed: bool
     surfaced cleanly, never a 500. On a LIVE backend a pass PUBLISHES to real accounts, so the Studio
     button must pass confirmed=True (the route derives it from a confirm checkbox); dryrun publishes
     nothing and needs no confirm."""
-    from fanops.pipeline import advance
     from fanops.accounts import Accounts
+    from fanops.pipeline import advance
 
     if cfg.is_live and not confirmed:
         # UI-LIE-FIX: per-channel truth, not the legacy global.
@@ -716,8 +715,8 @@ def run_advance(cfg: Config, base_time: Optional[str] = None, *, confirmed: bool
         return ActionResult(ok=False, error="accounts.json: " + "; ".join(problems))
     bt = base_time or iso_z(_now(None))
     try:
-        from fanops.pipeline_run import run_lease
         from fanops.errors import RunBusyError
+        from fanops.pipeline_run import run_lease
 
         with run_lease(cfg):
             summary = advance(cfg, base_time=bt)
@@ -743,7 +742,7 @@ def run_advance(cfg: Config, base_time: Optional[str] = None, *, confirmed: bool
 
 def run_prepare(
     cfg: Config,
-    base_time: Optional[str] = None,
+    base_time: str | None = None,
     *,
     confirmed: bool = True,
     source_ids=(),
@@ -763,8 +762,8 @@ def run_prepare(
     sources first (default line name `queue-{iso}`) so intake is one POST: tick accounts, Make clips.
     `release_held=False` skips that global catalog (release_batch already released its own line).
     `ok` is False whenever the summary reports source errors>0 — a source in error is not a green prepare."""
-    from fanops.pipeline import advance
     from fanops.accounts import Accounts
+    from fanops.pipeline import advance
     from fanops.responder import get_responder
 
     if cfg.is_live and not confirmed:
@@ -796,9 +795,9 @@ def run_prepare(
     done = False
     released = 0
     try:
-        from fanops.pipeline_run import run_lease
         from fanops.errors import RunBusyError
         from fanops.models import SourceState
+        from fanops.pipeline_run import run_lease
 
         with run_lease(cfg):
             # MAKE-CLIPS CONTRACT: the queue gate births new footage at SourceState.pending and advance()

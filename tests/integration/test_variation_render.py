@@ -1,5 +1,8 @@
-import subprocess, shutil
+import shutil
+import subprocess
+
 import pytest
+
 import fanops.overlay as overlay
 
 REQUIRE = pytest.mark.integration

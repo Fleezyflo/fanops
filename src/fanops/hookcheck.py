@@ -11,6 +11,7 @@ under-fire (miss third-person narration entirely), which is exactly why prompt-o
 no judge survives it. A rejected hook becomes None -> a clean clip (clean beats slop). Length is NOT gated; the prompt owns brevity."""
 
 from __future__ import annotations
+
 import re
 
 # Opening-template clustering (the 'before he was X' x6 / 'wait for the Y' x6 tell): EXACT-string
@@ -45,6 +46,5 @@ def is_weak_hook(text: str | None, used: set[str] = frozenset(), *, cluster_scop
         return True  # exact duplicate of another clip's hook (feed-wide)
     scope = used if cluster_scope is None else cluster_scope  # default: today's behavior; callers narrow to one batch
     key = _prefix_key(low)
-    if key and sum(1 for u in scope if _prefix_key(u) == key) >= _TEMPLATE_CLUSTER_MAX:
-        return True  # >=3 hooks in this DECISION share the opening -> a template cluster
-    return False
+    # >=3 hooks in this DECISION share the opening -> a template cluster
+    return bool(key) and sum(1 for u in scope if _prefix_key(u) == key) >= _TEMPLATE_CLUSTER_MAX

@@ -1,6 +1,7 @@
 import json
 import subprocess
 from pathlib import Path
+
 import fanops.discover as discover
 
 
@@ -153,8 +154,8 @@ def test_discover_writes_thumbnails_and_manifest(tmp_path, mocker):
 def test_discover_dedupes_already_seen_content(tmp_path):
     from fanops.config import Config
     from fanops.ledger import Ledger
-    from fanops.models import Source, SourceState
     from fanops.media_probe import sha256_of
+    from fanops.models import Source, SourceState
 
     src_dir = tmp_path / "bank"
     src_dir.mkdir()
@@ -227,6 +228,7 @@ def test_intake_keyless_manifest_entry_counts_missing_not_crash(tmp_path):
 
 def test_discover_corrupt_manifest_raises_typed_control_error(tmp_path):
     import pytest
+
     from fanops.config import Config
     from fanops.errors import ControlFileError
 
@@ -235,7 +237,7 @@ def test_discover_corrupt_manifest_raises_typed_control_error(tmp_path):
     (cfg.review / "manifest.json").write_text("{truncated")
     roots = tmp_path / "roots"
     roots.mkdir()
-    with pytest.raises(ControlFileError, match="manifest.json"):
+    with pytest.raises(ControlFileError, match=r"manifest\.json"):
         discover.discover(cfg, [roots])
 
 
@@ -261,6 +263,7 @@ def test_intake_copy_stages_via_part_then_atomic_replace(tmp_path, mocker):
 
 def test_intake_corrupt_intaken_raises_typed_control_error(tmp_path):
     import pytest
+
     from fanops.config import Config
     from fanops.errors import ControlFileError
 
@@ -268,5 +271,5 @@ def test_intake_corrupt_intaken_raises_typed_control_error(tmp_path):
     (cfg.review / "approved").mkdir(parents=True, exist_ok=True)
     (cfg.review / "manifest.json").write_text("{}")
     (cfg.review / "intaken.json").write_text("[truncated")
-    with pytest.raises(ControlFileError, match="intaken.json"):
+    with pytest.raises(ControlFileError, match=r"intaken\.json"):
         discover.intake(cfg)

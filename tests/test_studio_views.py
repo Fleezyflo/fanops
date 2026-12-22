@@ -1,13 +1,48 @@
 # tests/test_studio_views.py — CREATE
-import pytest
-from datetime import datetime, timezone, timedelta
-from fanops.studio.views_common import _imminent, IMMINENT_THRESHOLD_MINUTES
+import json
+from datetime import UTC, datetime, timedelta
 
-NOW = datetime(2026, 6, 6, 12, 0, tzinfo=timezone.utc)
+import pytest
+
+from fanops.accounts import Accounts
+from fanops.batches import create_batch
+from fanops.config import Config
+from fanops.ledger import Ledger
+from fanops.models import (
+    Clip,
+    ClipState,
+    ErrorKind,
+    Fmt,
+    Moment,
+    MomentState,
+    Platform,
+    Post,
+    PostState,
+    Render,
+    RenderState,
+    Source,
+)
+from fanops.models import PostState as PS
+from fanops.studio.views_common import IMMINENT_THRESHOLD_MINUTES, _imminent
+from fanops.studio.views_golive import golive_accounts, golive_status
+from fanops.studio.views_home import build_spine, home_batches, home_status
+from fanops.studio.views_posted import (
+    LiftRow,
+    account_median_deltas,
+    classify_failure,
+    classify_post_delivery,
+    failure_rollup,
+    lift_rows,
+)
+from fanops.studio.views_review import review_buckets
+from fanops.studio.views_schedule import schedule_lanes, schedule_rows
+from fanops.timeutil import parse_iso
+
+NOW = datetime(2026, 6, 6, 12, 0, tzinfo=UTC)
 
 
 def _z(dt):
-    return dt.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+    return dt.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
 def test_imminent_none_is_true():
@@ -38,28 +73,6 @@ def test_not_imminent_when_far_future():
 # (the former test_dataclasses_construct lived here — deleted in the stage-7 clean: it asserted
 # only that dataclass construction echoes its inputs, which cannot fail meaningfully; the view
 # dataclasses are exercised through real code paths by the behavioral tests below)
-
-
-import json
-from fanops.config import Config
-from fanops.ledger import Ledger
-from fanops.accounts import Accounts
-from fanops.models import (
-    ErrorKind,
-    Source,
-    Moment,
-    Clip,
-    Post,
-    Platform,
-    PostState,
-    ClipState,
-    MomentState,
-    Fmt,
-    Render,
-    RenderState,
-)
-from fanops.studio.views_review import review_buckets
-from fanops.timeutil import parse_iso
 
 
 def _seed_accounts(cfg, accounts):
@@ -163,7 +176,7 @@ def test_review_buckets_editable_recent_held(tmp_path):
     # held bucket present with reason
     assert any(c.held and c.held_reason == "brand risk: foo" for c in by_bucket.get("held", []))
     # editable card carries clip_1 with the awaiting surface (editable); the approved one is absent
-    ed = [c for c in by_bucket.get("editable", []) if c.clip_id == "clip_1"][0]
+    ed = next(c for c in by_bucket.get("editable", []) if c.clip_id == "clip_1")
     sp = {s.post_id: s for s in ed.surfaces}
     assert "p_appr" not in sp  # approved -> Schedule, not Review
     assert sp["p_edit"].editable is True and sp["p_edit"].imminent is False
@@ -172,7 +185,7 @@ def test_review_buckets_editable_recent_held(tmp_path):
     # Face 4 dedup: clip_1 is in the editable worklist, so it is NOT also rendered as a recent card (one <video>)
     assert not [c for c in by_bucket.get("recent", []) if c.clip_id == "clip_1"]
     # recent bucket holds the DISTINCT shipped-only clip, read-only
-    rc = [c for c in by_bucket.get("recent", []) if c.clip_id == "clip_recent"][0]
+    rc = next(c for c in by_bucket.get("recent", []) if c.clip_id == "clip_recent")
     assert all(not s.editable for s in rc.surfaces)
     assert any(s.post_id == "p_recent" for s in rc.surfaces)
 
@@ -243,7 +256,7 @@ def test_review_buckets_variant_media_url_is_post_scoped(tmp_path):
         )
     )
     cards = review_buckets(led, Accounts.load(cfg), cfg, now=NOW)
-    sp = [s for c in cards for s in c.surfaces if s.post_id == "p_v"][0]
+    sp = next(s for c in cards for s in c.surfaces if s.post_id == "p_v")
     assert sp.media_url == "/media/p_v"
 
 
@@ -322,9 +335,6 @@ def test_held_clip_with_queued_post_only_in_held_not_editable(tmp_path):
     )
     cards = review_buckets(led, Accounts.load(cfg), cfg, now=NOW)
     assert [c.bucket for c in cards if c.clip_id == "clip_1"] == ["held"]
-
-
-from fanops.studio.views_schedule import schedule_rows
 
 
 def test_schedule_rows_sorted_with_recent_and_imminent_flags(tmp_path):
@@ -412,9 +422,6 @@ def test_schedule_row_blocked_reason_for_planned_account(tmp_path):
     rows = schedule_rows(led, cfg, now=NOW)
     by_id = {r.post_id: r for r in rows}
     assert by_id["p_planned"].blocked_reason == "account not active — activate in Go Live"
-
-
-from fanops.studio.views_posted import lift_rows
 
 
 def test_lift_empty_no_analyzed_posts(tmp_path):
@@ -617,7 +624,6 @@ def test_lift_amplify_section_present_when_flag_on(tmp_path, monkeypatch):
 
 
 # ── T-15 (MOL-102): Δ-vs-account-MEDIAN annotator (additive sibling of lineage_stats' Δ-vs-best) ──────
-from fanops.studio.views_posted import LiftRow, account_median_deltas
 
 
 def _lr(account, lift, hook="h"):
@@ -724,7 +730,7 @@ def test_lift_page_renders_delta_arrow_glyphs(tmp_path):
                     caption="x",
                     state=PostState.analyzed,
                     metrics={"lift_score": lift},
-                    public_url="https://www.instagram.com/p/%s/" % pid,
+                    public_url=f"https://www.instagram.com/p/{pid}/",
                 )
             )
     from fanops.studio.app import create_app
@@ -770,7 +776,7 @@ def test_lift_compound_row_demotes_delta_vs_best_when_arrow_shows(tmp_path):
                     caption="x",
                     state=PostState.analyzed,
                     metrics={"lift_score": lift},
-                    public_url="https://www.instagram.com/p/%s/" % pid,
+                    public_url=f"https://www.instagram.com/p/{pid}/",
                 )
             )
     from fanops.studio.app import create_app
@@ -964,7 +970,7 @@ def test_review_day_takes_the_earliest_surface_when_a_card_fans_out(tmp_path):
             scheduled_time=_z(NOW + timedelta(hours=3)),
         )
     )
-    card = [c for c in review_buckets(led, Accounts.load(cfg), cfg, now=NOW) if c.bucket == "editable"][0]
+    card = next(c for c in review_buckets(led, Accounts.load(cfg), cfg, now=NOW) if c.bucket == "editable")
     assert card.day == "2026-07-29"  # the earliest surface, not the latest and not the source's day
 
 
@@ -1005,7 +1011,7 @@ def test_review_day_is_undated_when_neither_the_card_nor_its_source_has_one(tmp_
     led = Ledger.load(cfg)
     _lineage_day(led, sid="src_1", mid="m_1", cid="c_1", day=None)
     _awaiting(led, pid="p_1", cid="c_1", created_at=None)
-    card = [c for c in review_buckets(led, Accounts.load(cfg), cfg, now=NOW) if c.bucket == "editable"][0]
+    card = next(c for c in review_buckets(led, Accounts.load(cfg), cfg, now=NOW) if c.bucket == "editable")
     assert card.day == "undated"
 
 
@@ -1017,7 +1023,7 @@ def test_review_day_treats_an_unparseable_mint_as_absent_and_falls_back_visibly(
     led = Ledger.load(cfg)
     _lineage_day(led, sid="src_1", mid="m_1", cid="c_1", day="2026-07-13")
     _awaiting(led, pid="p_1", cid="c_1", created_at="garbage")
-    card = [c for c in review_buckets(led, Accounts.load(cfg), cfg, now=NOW) if c.bucket == "editable"][0]
+    card = next(c for c in review_buckets(led, Accounts.load(cfg), cfg, now=NOW) if c.bucket == "editable")
     assert card.day == "2026-07-13" + SOURCE_DAY_SUFFIX
 
 
@@ -1048,7 +1054,7 @@ def test_review_body_poller_count_unchanged(tmp_path):
 
 
 def test_group_posted_by_day_publish_day(tmp_path):
-    from fanops.studio.views_posted import group_posted_by_day, PostedRow
+    from fanops.studio.views_posted import PostedRow, group_posted_by_day
 
     rows = [
         PostedRow(
@@ -1108,7 +1114,7 @@ def test_group_posted_by_day_publish_day(tmp_path):
 
 
 def test_group_posted_by_day_naive_is_undated(tmp_path):
-    from fanops.studio.views_posted import group_posted_by_day, PostedRow
+    from fanops.studio.views_posted import PostedRow, group_posted_by_day
 
     rows = [
         PostedRow(
@@ -1130,7 +1136,7 @@ def test_group_posted_by_day_naive_is_undated(tmp_path):
 def test_group_posted_by_day_operator_tz_shifts_day(tmp_path, monkeypatch):
     # MOL-83: a 23:30Z ts falls on 2026-01-02 in Asia/Dubai (+04) but 2026-01-01 in UTC.
     # With cfg carrying that operator_tz, the row groups under the LOCAL day, not the UTC day.
-    from fanops.studio.views_posted import group_posted_by_day, PostedRow
+    from fanops.studio.views_posted import PostedRow, group_posted_by_day
 
     monkeypatch.setenv("FANOPS_OPERATOR_TZ", "Asia/Dubai")
     cfg = Config(root=tmp_path)
@@ -1196,11 +1202,11 @@ def test_review_card_surfaces_removed_hook(tmp_path):
             public_url="https://www.instagram.com/p/p_edit/",
         )
     )
-    ed = [
+    ed = next(
         c
         for c in review_buckets(led, Accounts.load(cfg), cfg, now=NOW)
         if c.bucket == "editable" and c.clip_id == "clip_1"
-    ][0]
+    )
     assert ed.hook_removed == "made it and lost everything"
 
 
@@ -1244,8 +1250,8 @@ def test_suggest_time_index_zero_no_stagger(tmp_path):
 def test_suggest_time_strictly_after_now_when_lead_zero(tmp_path, monkeypatch):
     # publish_lead_minutes==0 (default) + a degenerate seed (offset 0) could land == now; the +1s nudge
     # keeps it strictly future. Probe seeds until one yields raw == now, then assert the nudge fired.
-    from fanops.studio.views_common import suggest_time
     from fanops.crosspost import surface_time
+    from fanops.studio.views_common import suggest_time
 
     monkeypatch.delenv("FANOPS_PUBLISH_LEAD_MINUTES", raising=False)  # lead == 0
     cfg = Config(root=tmp_path)
@@ -1318,7 +1324,6 @@ def test_suggested_time_with_broken_clip_lineage_still_renders(tmp_path):
 
 
 # ---- Sprint 0: ops truth (home failed/live_trackable + spine recovery CTA) ----
-from fanops.studio.views_home import build_spine
 
 
 def _spine_counts(**kw):
@@ -1342,9 +1347,6 @@ def test_build_spine_caught_up_only_when_live_trackable_and_clean():
 
 
 # ---- Face 2: home_status / golive_accounts / home_batches (status home + batch entry + per-account metrics) ----
-from fanops.studio.views_golive import golive_accounts, golive_status
-from fanops.studio.views_home import home_status, home_batches
-from fanops.batches import create_batch
 
 
 def _seed_home(cfg):
@@ -1531,7 +1533,8 @@ def test_home_awaiting_counts_moments_not_posts(tmp_path):
 
 def test_home_awaiting_matches_review_worklist(tmp_path):
     # Single source of truth: Home's awaiting count == the Review tab's editable-card count, by construction.
-    from fanops.studio.views_review import review_buckets as _rb, review_counts as _rc
+    from fanops.studio.views_review import review_buckets as _rb
+    from fanops.studio.views_review import review_counts as _rc
 
     cfg = Config(root=tmp_path)
     _seed_accounts(
@@ -1568,7 +1571,7 @@ def test_home_awaiting_matches_review_worklist(tmp_path):
         )
     )
     led.save()
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     review_awaiting = _rc(_rb(led, Accounts.load(cfg), cfg, now=now))["awaiting"]
     assert home_status(cfg).counts["awaiting"] == review_awaiting  # one definition, cannot drift
 
@@ -1758,7 +1761,7 @@ def test_review_surface_length_label_absent_when_no_profile(tmp_path):
         )
     )
     cards = review_buckets(led, Accounts.load(cfg), cfg, now=NOW)
-    sp = [s for c in cards for s in c.surfaces if s.post_id == "p_x"][0]
+    sp = next(s for c in cards for s in c.surfaces if s.post_id == "p_x")
     assert sp.length_label is None and sp.is_account_cut is False
 
 
@@ -1808,9 +1811,6 @@ def test_review_surface_caption_is_sentence_wire_is_posted_text(tmp_path):
 
 
 # ---- Production redesign: classify_post_delivery + schedule inflight lane ----
-from fanops.studio.views_posted import classify_post_delivery
-from fanops.studio.views_schedule import schedule_lanes
-from fanops.models import PostState as PS
 
 
 def test_classify_post_delivery_states(tmp_path):
@@ -1939,7 +1939,6 @@ def test_posted_library_delivery_filter(tmp_path):
 
 
 # ---- Sprint 1: failure classification + recovery cockpit ----
-from fanops.studio.views_posted import classify_failure, failure_rollup
 
 
 def _fail_post(pid, reason, *, kind=None):

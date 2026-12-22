@@ -3,7 +3,7 @@
 variant_transfer, p4_dim_bias, and culmination tests."""
 
 from fanops.ledger import Ledger
-from fanops.models import Post, Platform, PostState, Source, Moment, Clip, SourceState
+from fanops.models import Clip, Moment, Platform, Post, PostState, Source, SourceState
 
 
 def validate_learning(cfg):

@@ -35,14 +35,14 @@ def _imports_meta_graph(node: ast.AST) -> list[int]:
     lines: list[int] = []
     for n in ast.walk(node):
         if isinstance(n, ast.Import):
-            for alias in n.names:
-                if alias.name == "meta_graph" or alias.name.endswith(".meta_graph"):
-                    lines.append(n.lineno)
+            lines.extend(n.lineno for a in n.names if a.name == "meta_graph" or a.name.endswith(".meta_graph"))
         elif isinstance(n, ast.ImportFrom):
             mod = n.module or ""
-            if mod == "meta_graph" or mod.endswith(".meta_graph"):
-                lines.append(n.lineno)
-            elif mod == "fanops" and any(a.name == "meta_graph" for a in n.names):
+            if (
+                mod == "meta_graph"
+                or mod.endswith(".meta_graph")
+                or (mod == "fanops" and any(a.name == "meta_graph" for a in n.names))
+            ):
                 lines.append(n.lineno)
     return lines
 
@@ -59,8 +59,7 @@ def _scan_metrics_modules() -> list[tuple[str, int]]:
     for path in sorted(_METRICS_DIR.glob("*.py")):
         rel = path.relative_to(_ROOT).as_posix()
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        for lineno in _imports_meta_graph(tree):
-            offenders.append((rel, lineno))
+        offenders.extend((rel, lineno) for lineno in _imports_meta_graph(tree))
     return offenders
 
 
@@ -71,8 +70,7 @@ def _scan_track_pull_path() -> list[tuple[str, int]]:
     for fn_name in _TRACK_PULL_FNS:
         fn = _fn_by_name(tree, fn_name)
         assert fn is not None, f"missing {fn_name} in track.py"
-        for lineno in _imports_meta_graph(fn):
-            offenders.append((f"{rel}:{fn_name}", lineno))
+        offenders.extend((f"{rel}:{fn_name}", lineno) for lineno in _imports_meta_graph(fn))
     return offenders
 
 

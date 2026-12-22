@@ -2,7 +2,7 @@
 crosspost (one writer per field). Clip/Moment carry what the renderer + responder know; Post carries
 the full attribution key. All validate-or-default so old ledgers load unchanged."""
 
-from fanops.models import Clip, Post, Platform
+from fanops.models import Clip, Platform, Post
 
 
 def test_clip_provenance_defaults_none_for_old_ledgers():

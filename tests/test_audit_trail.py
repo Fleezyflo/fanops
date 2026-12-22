@@ -15,16 +15,18 @@ These tests pin: D7 (bulk_send_to_review API), D17 (audit log of state-changing
 actions), D18 (Posted-tub batch grouping/filter)."""
 
 from __future__ import annotations
+
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+
 import pytest
+
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Post, Clip, Source, Moment, Platform, PostState, ClipState, MomentState, Fmt
+from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.timeutil import iso_z
 
-
-_NOW = datetime(2026, 6, 29, 12, 0, 0, tzinfo=timezone.utc)
+_NOW = datetime(2026, 6, 29, 12, 0, 0, tzinfo=UTC)
 _NOW_ISO = iso_z(_NOW)
 
 
@@ -56,14 +58,14 @@ def test_write_audit_io_error_leaves_fail_open_breadcrumb(tmp_path, caplog):
     """Real I/O fail: the audit log path is a directory. fail_open logs then re-raises —
     pin the breadcrumb; do not patch fail_open."""
     import logging
+
     from fanops.audit import write_audit
 
     cfg = Config(root=tmp_path)
     (cfg.control).mkdir(parents=True, exist_ok=True)
     (cfg.control / "studio_audit.log").mkdir()  # collide: directory where the file should go
-    with caplog.at_level(logging.WARNING, logger="fanops.errors"):
-        with pytest.raises(OSError):
-            write_audit(cfg, "approve", ["p1"], reason="test")
+    with caplog.at_level(logging.WARNING, logger="fanops.errors"), pytest.raises(OSError):
+        write_audit(cfg, "approve", ["p1"], reason="test")
     assert any("audit.write_audit fail-open" in r.message for r in caplog.records)
 
 

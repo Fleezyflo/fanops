@@ -3,17 +3,17 @@ stitch queues, discover candidates, manual publish queue, and agent gate rows. P
 Lazy-imports led_for_request and _publish_mode_label from the views facade to avoid circular imports."""
 
 from __future__ import annotations
+
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Optional
 
 from fanops.accounts import Accounts
 from fanops.caption_compose import send_caption, send_hold
 from fanops.config import Config
 from fanops.errors import fail_open
 from fanops.ledger import Ledger
-from fanops.models import ClipState, PostState, StitchState, SourceState
+from fanops.models import ClipState, PostState, SourceState, StitchState
 from fanops.studio.views_review import awaiting_moment_count
 from fanops.tag_line import load_reads
 from fanops.timeutil import parse_iso
@@ -37,14 +37,14 @@ def review_candidates(cfg: Config) -> list[dict]:
 _MANUAL_QUEUE = {PostState.queued, PostState.needs_reconcile, PostState.failed, PostState.error}
 
 
-def publish_queue(cfg: Config, *, now: Optional[datetime] = None, account: Optional[str] = None) -> list[dict]:
+def publish_queue(cfg: Config, *, now: datetime | None = None, account: str | None = None) -> list[dict]:
     """Track B (manual / zero-dependency publishing): the worklist of `queued` posts the operator
     posts BY HAND. Each row carries the surface, caption, and the post id (Studio serves the clip at
     /media/<post_id>, marks it posted at /publish/posted/<post_id>). `due` = scheduled_time has
     passed. `held` = why a queued post is held (`send_hold`), else None.
     Due-first, then by schedule. Lock-free read; mutation is actions.mark_published. P5: an
     optional `account` filters the dict rows after the due-first sort (None default unchanged)."""
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     led = Ledger.load(cfg)
     reads = None
     rows = []
@@ -83,8 +83,9 @@ def pipeline_status(cfg: Config) -> dict:
     are waiting + the active poster backend. Lets the operator see, in one glance, whether the next
     move is 'ingest', 'run a pass', or 'answer a gate'."""
     from collections import Counter
-    from fanops.pipeline_status import PendingIndex, status_control_lines, source_backlog
+
     from fanops.pipeline_run import run_stage_snapshot
+    from fanops.pipeline_status import PendingIndex, source_backlog, status_control_lines
     from fanops.studio import views as _views
 
     led = _views.led_for_request(cfg)

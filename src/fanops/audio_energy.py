@@ -14,6 +14,7 @@ Like signals.py this module is PURE (parse + cmd build); the subprocess lives in
 scene-cut scores in impact_cut (without a common band, an energy peak can never out-rank a scene cut)."""
 
 from __future__ import annotations
+
 import re
 
 _PTS = re.compile(r"pts_time:\s*([0-9]+\.?[0-9]*)")

@@ -13,16 +13,18 @@ candidate set + MATCHER_VERSION), SEPARATE from the durable content-addressed st
 the candidate pool or bumping the matcher reseeds the gate."""
 
 from __future__ import annotations
+
 import os
-from fanops.config import Config
-from fanops.ledger import Ledger
-from fanops.models import Moment, MomentState, Source, SourceState, IntroMatchDecision
-from fanops.ids import _hash
-from fanops.agentstep import write_request, read_response, latest_request_id
-from fanops.router import awaiting
-from fanops.keyframes import extract_keyframes
-from fanops.control import load_guidance
+
+from fanops.agentstep import latest_request_id, read_response, write_request
 from fanops.compose import _IMAGE_EXTS
+from fanops.config import Config
+from fanops.control import load_guidance
+from fanops.ids import _hash
+from fanops.keyframes import extract_keyframes
+from fanops.ledger import Ledger
+from fanops.models import IntroMatchDecision, Moment, MomentState, Source, SourceState
+from fanops.router import awaiting
 
 MATCHER_VERSION = "v1"  # bump to re-run every pairing when the matcher logic changes
 _INTRO_AWAITING = awaiting("intro_tease")  # "clean_awaiting_strategy:intro_tease"

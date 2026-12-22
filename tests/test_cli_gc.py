@@ -4,8 +4,8 @@
 # (cross-account reuse may still need them). Negative is nonsense. Clean exit 2, no deletion.
 import pytest
 
-from fanops.config import Config
 from fanops.cli import cmd_gc
+from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import PostState
 
@@ -26,7 +26,10 @@ def test_gc_accepts_valid_keep_days(tmp_path):
 # ---- content-lifecycle Phase 3: gc default from cfg.gc_keep_days + 05_scheduled cleanup ----
 def test_gc_cli_default_uses_cfg_keep_days(monkeypatch, tmp_path):
     # `fanops gc` with NO --keep-days resolves to cfg.gc_keep_days (not the old hardcoded 30).
-    import os, time, json
+    import json
+    import os
+    import time
+
     from fanops.cli import main
 
     monkeypatch.chdir(tmp_path)
@@ -51,7 +54,9 @@ def test_gc_cli_default_uses_cfg_keep_days(monkeypatch, tmp_path):
 def test_gc_cleans_scheduled_payloads(tmp_path):
     # content-lifecycle Phase 3: gc removes OLD 05_scheduled/*.json dryrun payloads (older than cutoff),
     # keeps recent ones, and NEVER touches 06_published/ (the durable archive).
-    import os, time, json
+    import json
+    import os
+    import time
 
     cfg = Config(root=tmp_path)
     cfg.scheduled.mkdir(parents=True, exist_ok=True)
@@ -77,7 +82,9 @@ def test_gc_cleans_scheduled_payloads(tmp_path):
 # oversize shrink cannot reach a suppressed clip's file (_refuse_retired before apply_shrink_to_post).
 def _gc_fixture(tmp_path, *, clip_state, moment_state, post_state=None, days_old=60):
     """One suppressed-or-live lineage with one on-disk clip file older than the cutoff. Returns (cfg, file)."""
-    import os, time
+    import os
+    import time
+
     from fanops.models import Clip, Moment, Platform, Post
 
     cfg = Config(root=tmp_path)

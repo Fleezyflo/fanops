@@ -1,10 +1,12 @@
 """Fail-open video shrink for upload caps (Zernio TikTok 413)."""
 
 from __future__ import annotations
+
 import shutil
 import subprocess
 import tempfile
 from pathlib import Path
+
 from fanops.config import Config
 from fanops.log import get_logger
 

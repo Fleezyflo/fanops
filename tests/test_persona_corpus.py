@@ -2,17 +2,17 @@
 # Caption hashtags are the source lock (`ship_from_lock`). Persona.hashtag_corpus is leftover
 # unused state (hydrated onto Account at load). request_captions carries the lock, not corpus.
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+
+from fanops import persona_directives, persona_store
+from fanops import personas as core
+from fanops.accounts import Account, Accounts
+from fanops.agentstep import latest_request_id, request_path, response_path
+from fanops.caption import ingest_captions, request_captions
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Clip, Moment, Source, MomentState, ClipState, Platform, CaptionSet, CaptionItem
-from fanops.accounts import Accounts, Account
-from fanops import personas as core
-from fanops import persona_directives
-from fanops import persona_store
+from fanops.models import CaptionItem, CaptionSet, Clip, ClipState, Moment, MomentState, Platform, Source
 from fanops.prompts import caption_prompt
-from fanops.agentstep import response_path, request_path, latest_request_id
-from fanops.caption import request_captions, ingest_captions
 from fanops.source_tags_sidecar import source_tag_locks_path
 
 STORE = ["#hiphop", "#rap"]  # the measurement cache as an ordered menu
@@ -185,7 +185,7 @@ def test_caption_prompt_has_no_corpus_preference_rule():
 
 def _write_meas(cfg, rows):
     """rows: {tag: (like_count, from_anchor_or_None)} — fresh evidence for _aligned_pool."""
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(UTC).isoformat()
     data = {}
     for tag, (metric, src) in rows.items():
         rec = {
@@ -239,6 +239,7 @@ def test_request_captions_carries_per_surface_aligned_store(tmp_path):
 
 def test_request_captions_omits_hashtag_store_when_no_aligned_pool(tmp_path):
     import inspect
+
     from fanops.caption import request_captions as req_fn
 
     cfg = Config(root=tmp_path)
@@ -376,6 +377,7 @@ def test_request_captions_lock_is_same_on_every_surface(tmp_path):
 
 def test_request_without_lock_drops_invented_tags_sentence_stays(tmp_path):
     import inspect
+
     from fanops.caption import request_captions as req_fn
 
     cfg = Config(root=tmp_path)

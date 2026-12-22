@@ -4,30 +4,31 @@
 # budget / no-platform, deterministic precedence). Additive: under the OFF firewall (legacy accounts, no pins)
 # the card surface-spec renders nothing new. Mix of pure unit (helper + builder) and route-render assertions.
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+
 import pytest
 
 pytest.importorskip("flask")
+from fanops.accounts import Account, Accounts
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.accounts import Account, Accounts
 from fanops.models import (
-    Source,
-    Moment,
-    Clip,
-    Post,
-    Render,
-    Platform,
-    PostState,
-    ClipState,
-    MomentState,
-    RenderState,
-    Fmt,
     Batch,
+    Clip,
+    ClipState,
+    Fmt,
+    Moment,
+    MomentState,
+    Platform,
+    Post,
+    PostState,
+    Render,
+    RenderState,
+    Source,
 )
 from fanops.studio import views_review
 
-NOW = datetime(2026, 6, 24, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 6, 24, 12, 0, tzinfo=UTC)
 
 
 def _client(cfg):
@@ -338,7 +339,7 @@ def _seed_recent_no_cut(cfg):
                 caption="x",
                 state=PostState.published,
                 clip_profile="long",
-                scheduled_time=datetime.now(timezone.utc).isoformat(),
+                scheduled_time=datetime.now(UTC).isoformat(),
                 public_url="https://www.instagram.com/p/p/",
             )
         )  # recent-bucket card: seed relative to REAL now (the /review route uses datetime.now), not the fixed NOW — else it ages out of RECENT_WINDOW_HOURS and the test time-bombs

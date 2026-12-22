@@ -1,7 +1,8 @@
 # src/fanops/health_types.py — Severity, DepHealth, HealthReport, aggregation helpers.
 from __future__ import annotations
+
 from dataclasses import dataclass, field
-from enum import Enum
+from enum import StrEnum
 
 # Locked check labels — projectors match these; doctor emits them (MOL-965 WP2/WP3).
 HALF_LIVE_CHECK_LABEL = "live route exists (FANOPS_LIVE=1 actually publishes)"
@@ -9,7 +10,7 @@ DAEMON_CHECK_LABEL_NEEDLE = "publish daemon alive"
 STRIP_METRICS_CHECK_LABEL = "strip metrics snapshot fresh"
 
 
-class Severity(str, Enum):
+class Severity(StrEnum):
     """Locked machine-health severity (MOL-965 WP1). Exit / healthy read this — not ok+warn soft-lies."""
 
     OK = "ok"
@@ -63,7 +64,7 @@ def check_severity(check: dict) -> Severity:
     return Severity.OK
 
 
-def overall_severity(report: "HealthReport") -> Severity:
+def overall_severity(report: HealthReport) -> Severity:
     """Worst severity across checks + deps. WARN means non-blocking by construction (blocking → FAIL)."""
     worst = Severity.OK
     for c in report.checks:

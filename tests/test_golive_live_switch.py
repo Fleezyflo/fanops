@@ -7,12 +7,12 @@ an explicit per-channel provider; the running FANOPS_POSTER deployment keeps wor
 
 import json
 import os
-import pytest
-from fanops.config import Config
-from fanops.accounts import Accounts
-from fanops.studio import golive
-from fanops.studio import views_golive
 
+import pytest
+
+from fanops.accounts import Accounts
+from fanops.config import Config
+from fanops.studio import golive, views_golive
 
 # os.environ-leak guard: go_live/go_dryrun DIRECT-write FANOPS_LIVE; restore the baseline so a flip never
 # leaks into a later test (delenv of an already-absent key registers no restoration — pytest-os-environ-leak-guard).

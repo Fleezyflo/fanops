@@ -1,10 +1,12 @@
 """MOL-298: unified health model — one owner, thin views."""
 
+from datetime import UTC
+
+from fanops import health
 from fanops.config import Config
 from fanops.health_model import build_health_report
 from fanops.health_probes import dep_health_list, zernio_dep_health
 from fanops.health_types import HealthReport
-from fanops import health
 
 
 def test_health_report_composes_checks_deps_and_field_shape(tmp_path, monkeypatch):
@@ -51,10 +53,10 @@ def test_daemon_progress_absent_when_no_lease(tmp_path):
 def _write_log_line(cfg, *, stage="stage", ts=None):
     """Append one run.log line at `ts` (any stage) — the activity signal daemon_progress now reads."""
     import json
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     cfg.reports.mkdir(parents=True, exist_ok=True)
-    ts = ts or datetime.now(timezone.utc).isoformat()
+    ts = ts or datetime.now(UTC).isoformat()
     rec = {"ts": ts, "level": "info", "stage": stage, "unit_id": "-", "outcome": "ok"}
     with cfg.log_path.open("a") as fh:
         fh.write(json.dumps(rec) + "\n")
@@ -62,9 +64,11 @@ def _write_log_line(cfg, *, stage="stage", ts=None):
 
 def test_daemon_progress_alive_when_fresh_stage(tmp_path):
     # ALIVE = a stage is held AND the log is FRESH (still emitting). The mid-pass line names the stage.
-    import fcntl, os
-    from fanops.health_probes import daemon_progress, _STAGE_HANG_CEILING_S
-    from fanops.pipeline_run import note_stage, _lock_path
+    import fcntl
+    import os
+
+    from fanops.health_probes import _STAGE_HANG_CEILING_S, daemon_progress
+    from fanops.pipeline_run import _lock_path, note_stage
 
     cfg = Config(root=tmp_path)
     _write_log_line(cfg, stage="llm")  # fresh run.log line == the pump is emitting
@@ -86,14 +90,17 @@ def test_daemon_progress_alive_when_fresh_stage(tmp_path):
 def test_daemon_progress_alive_when_stage_old_but_log_fresh(tmp_path):
     # THE DEVIATION PROOF: a long-running stage (stage_age >> ceiling) that is STILL LOGGING is ALIVE,
     # not wedged. Wedged is LOG SILENCE, never stage_age — a big transcribe legitimately runs >1h.
-    import fcntl, json, os
-    from datetime import datetime, timezone, timedelta
-    from fanops.health_probes import daemon_progress, _STAGE_HANG_CEILING_S
+    import fcntl
+    import json
+    import os
+    from datetime import datetime, timedelta
+
+    from fanops.health_probes import _STAGE_HANG_CEILING_S, daemon_progress
     from fanops.pipeline_run import _lock_path
 
     cfg = Config(root=tmp_path)
     _write_log_line(cfg, stage="llm")  # fresh activity NOW
-    old = (datetime.now(timezone.utc) - timedelta(seconds=_STAGE_HANG_CEILING_S + 600)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    old = (datetime.now(UTC) - timedelta(seconds=_STAGE_HANG_CEILING_S + 600)).strftime("%Y-%m-%dT%H:%M:%SZ")
     lp = _lock_path(cfg)
     lp.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(str(lp), os.O_CREAT | os.O_RDWR)
@@ -115,13 +122,16 @@ def test_daemon_progress_alive_when_stage_old_but_log_fresh(tmp_path):
 
 def test_daemon_progress_wedged_when_stage_held_and_log_silent(tmp_path):
     # WEDGED = a stage IS held AND the newest run.log line is SILENT past the ceiling.
-    import fcntl, json, os
-    from datetime import datetime, timezone, timedelta
-    from fanops.health_probes import daemon_progress, _STAGE_HANG_CEILING_S
+    import fcntl
+    import json
+    import os
+    from datetime import datetime, timedelta
+
+    from fanops.health_probes import _STAGE_HANG_CEILING_S, daemon_progress
     from fanops.pipeline_run import _lock_path
 
     cfg = Config(root=tmp_path)
-    old = datetime.now(timezone.utc) - timedelta(seconds=_STAGE_HANG_CEILING_S + 120)
+    old = datetime.now(UTC) - timedelta(seconds=_STAGE_HANG_CEILING_S + 120)
     _write_log_line(cfg, stage="transcribe", ts=old.isoformat())  # newest log line is SILENT > ceiling
     old_s = old.strftime("%Y-%m-%dT%H:%M:%SZ")
     lp = _lock_path(cfg)
@@ -146,15 +156,15 @@ def test_daemon_progress_wedged_when_stage_held_and_log_silent(tmp_path):
 
 
 def test_heartbeat_stale_shape_unchanged(tmp_path, monkeypatch):
-    from fanops.health_probes import heartbeat_stale
     from fanops import daemon
+    from fanops.health_probes import heartbeat_stale
 
     cfg = Config(root=tmp_path)
     monkeypatch.setattr(daemon, "_heartbeat_age_s", lambda c: 42.5)
     age, stale, iv = heartbeat_stale(cfg, interval=600)
     assert age == 42.5 and stale is False and iv == 600
     monkeypatch.setattr(daemon, "_heartbeat_age_s", lambda c: 350.0)
-    age2, stale2, iv2 = heartbeat_stale(cfg, interval=100)
+    _age2, stale2, iv2 = heartbeat_stale(cfg, interval=100)
     assert stale2 is True and iv2 == 100
 
 

@@ -4,6 +4,12 @@ default_stages: [pre-commit]
 repos:
   - repo: local                      # uv.lock pins these tools (the dev extra)
     hooks:
+      - id: ruff-format              # rewrites the file and fails the commit; stage the result and commit again
+        name: ruff format
+        language: unsupported
+        entry: uv run ruff format
+        types_or: [python, pyi, markdown]
+        require_serial: true
       - id: ruff
         name: ruff
         language: unsupported

@@ -4,11 +4,11 @@ batch-title lookup that several surfaces reuse. Imports ONLY fanops.* — never 
 every surface module AND the views.py facade can depend on it without an import cycle."""
 
 from __future__ import annotations
+
 import logging
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Optional
 
 from fanops.config import Config
 from fanops.ledger import Ledger
@@ -34,10 +34,10 @@ class GridPage:
     items: list
     total: int
     offset: int
-    next_offset: Optional[int]
+    next_offset: int | None
 
 
-def paginate(rows: list, offset: int, *, page_size: int = GRID_PAGE_SIZE) -> "GridPage":
+def paginate(rows: list, offset: int, *, page_size: int = GRID_PAGE_SIZE) -> GridPage:
     """Slice `rows` to one page. Clamps a negative/oversize offset into range; next_offset is None when
     the page reaches the end. Pure — no I/O, trivially testable."""
     total = len(rows)
@@ -66,7 +66,7 @@ TERM_DEFS = {
 }
 
 
-def term_def(key) -> Optional[str]:
+def term_def(key) -> str | None:
     """S9 — the plain-language definition for an insider term, or None for an unknown/non-string key (fail-soft:
     a typo in a template never 500s a surface). Pure read over the frozen TERM_DEFS."""
     return TERM_DEFS.get(key) if isinstance(key, str) else None
@@ -81,7 +81,7 @@ def accounts_in(rows) -> list[str]:
     return sorted({(r["account"] if isinstance(r, dict) else r.account) for r in rows})
 
 
-def _imminent(scheduled_time: Optional[str], now: datetime, threshold_min: int = IMMINENT_THRESHOLD_MINUTES) -> bool:
+def _imminent(scheduled_time: str | None, now: datetime, threshold_min: int = IMMINENT_THRESHOLD_MINUTES) -> bool:
     """True (edit-disabled) when the time is missing, unparseable, naive, already due, or within
     `threshold_min` of `now`. Fail-safe: any doubt -> imminent (read-only), never editable. `now`
     must be timezone-aware UTC."""
@@ -141,7 +141,7 @@ _REALISTIC_JITTER_MAX_MIN = 60  # M2: up to +1h jitter -> the band reaches ~3h (
 _MAX_GAP_MIN = 540
 
 
-def _cadence_for(cfg: Config) -> "tuple[int, int]":
+def _cadence_for(cfg: Config) -> tuple[int, int]:
     """M2: resolve (STEP, JITTER_MAX) from cfg. Realistic ON -> 2-3h band; default -> M4 30-min
     floor. Pure read. Honors the operator's FANOPS_REALISTIC_CADENCE product call."""
     if getattr(cfg, "realistic_cadence", False):
@@ -203,12 +203,14 @@ def suggest_times_for_batch(cfg: Config, posts, *, now: datetime, led: Ledger) -
     Pure (no I/O beyond cfg.account_window which is a JSON read at the seam). Pinned by
     tests/test_bulk_approve_spread.py + tests/test_operator_timezone_cadence_window.py +
     tests/test_publish_catch_up.py."""
-    import hashlib, random
-    from fanops.timeutil import iso_z, _operator_zone
+    import hashlib
+    import random
+
+    from fanops.timeutil import _operator_zone, iso_z
 
     step, jitter_max = _cadence_for(cfg)
     cap = int(getattr(cfg, "max_posts_per_account_per_day", 2) or 0)
-    zone = _operator_zone(cfg) or timezone.utc
+    zone = _operator_zone(cfg) or UTC
     # Stable account order (deterministic across processes, no Python hash() salt).
     by_account: dict[str, list] = {}
     for p in posts:
@@ -283,7 +285,7 @@ def _start_of_next_local_day(t: datetime, zone, window, cfg, *, minute: int = 0)
     nxt = (local + timedelta(days=1)).replace(hour=0, minute=int(minute) % 60, second=0, microsecond=0)
     if window is not None:
         nxt = nxt.replace(hour=int(window[0]) % 24)
-    return nxt.astimezone(t.tzinfo or timezone.utc)
+    return nxt.astimezone(t.tzinfo or UTC)
 
 
 def _roll_into_window(t: datetime, window, cfg) -> datetime:
@@ -321,7 +323,7 @@ def _roll_into_window(t: datetime, window, cfg) -> datetime:
         return t
 
 
-def _batch_title(led: Ledger, bid: Optional[str]) -> Optional[str]:
+def _batch_title(led: Ledger, bid: str | None) -> str | None:
     # Face 5: resolve a denormalized Post.batch_id to its Batch.name defensively — a dangling id (batch gone)
     # yields None (renders no label), never an AttributeError. Dict lookup, no I/O.
     b = led.get_batch(bid) if bid else None
@@ -362,7 +364,7 @@ def account_color_hue(handle: str) -> int:
     return int(h[:8], 16) % 360
 
 
-def clip_source_of(led: Ledger, clip_id: str) -> Optional[str]:
+def clip_source_of(led: Ledger, clip_id: str) -> str | None:
     """Resolve clip -> moment -> source id for Schedule/Posted source= filter."""
     clip = led.clips.get(clip_id)
     if clip is None:

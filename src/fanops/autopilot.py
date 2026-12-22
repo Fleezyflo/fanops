@@ -12,7 +12,9 @@ SEPARATE, deliberate step via Zernio or the manual publish-queue — never assum
 This module wires autonomy of the per-clip WORK; it never publishes and never edits the ledger."""
 
 from __future__ import annotations
+
 from pathlib import Path
+
 from fanops.config import Config
 from fanops.controlio import write_text_atomic
 
@@ -24,6 +26,7 @@ def _env_rewrite_lock(env_path: Path):
     is `LockBusyError` raised from `__enter__`; golive only catches `OSError`, so that timeout is
     re-raised as `OSError`."""
     from contextlib import contextmanager
+
     from fanops.errors import LockBusyError
     from fanops.ledger import _file_lock
 

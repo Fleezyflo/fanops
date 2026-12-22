@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 from fanops.config import Config
-from fanops.health_types import DepHealth, HealthReport, Severity, check_severity, overall_severity, report_is_healthy
 from fanops.doctor import _check
+from fanops.health_types import DepHealth, HealthReport, Severity, check_severity, overall_severity, report_is_healthy
 
 
 def test_check_constructor_emits_mandatory_severity():

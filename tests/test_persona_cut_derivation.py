@@ -1,18 +1,19 @@
 # tests/test_persona_cut_derivation.py — P2: a persona's cut_policy DERIVE a default CUT spec
 import json
 from types import SimpleNamespace
-from fanops.config import Config, FRAMING_NAMES
-from fanops.personas import Persona
-from fanops.persona_directives import (
-    derive_cut_spec,
-    resolved_cut_spec,
-    compose_breakdown,
-    _FOCUS_PROFILE,
-    _FRAMING_MAP,
-)
-from fanops.persona_store import add_persona
+
 from fanops.accounts import Accounts, link_persona
 from fanops.bands import PROFILE_NAMES
+from fanops.config import FRAMING_NAMES, Config
+from fanops.persona_directives import (
+    _FOCUS_PROFILE,
+    _FRAMING_MAP,
+    compose_breakdown,
+    derive_cut_spec,
+    resolved_cut_spec,
+)
+from fanops.persona_store import add_persona
+from fanops.personas import Persona
 
 
 def _p(**kw):

@@ -2,9 +2,11 @@
 counts for every connected channel (Instagram, TikTok, YouTube): docs/design/zernio-switchover.md."""
 
 from __future__ import annotations
+
 import json
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+
 from fanops.accounts import Accounts
 from fanops.config import Config
 from fanops.controlio import write_json_atomic
@@ -32,7 +34,7 @@ def refresh_account_stats_if_due(cfg: Config, *, max_age_s: int = 43200) -> dict
         from fanops.post.zernio import zernio_account_followers
 
         followers = zernio_account_followers(cfg)
-        now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        now = datetime.now(UTC).isoformat().replace("+00:00", "Z")
         updated = 0
         for a in Accounts.load(cfg).active():
             counts = [followers[i] for i in dict.fromkeys(a.integrations.values()) if i in followers]

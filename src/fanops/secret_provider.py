@@ -4,6 +4,7 @@ keyring extra is absent, the backend is unavailable, or no entry exists. WRITES 
 secret env keys route ONLY to keyring (never plaintext .env) via golive._dual_write."""
 
 from __future__ import annotations
+
 import logging
 
 _log = logging.getLogger("fanops.secret_provider")
@@ -19,20 +20,20 @@ def is_secret_env_key(key: str) -> bool:
 
 
 def _keyring_get_password(service: str, username: str) -> str | None:
-    import keyring  # noqa: PLC0415 — lazy; optional [keyring] extra
+    import keyring
 
     return keyring.get_password(service, username)
 
 
 def _keyring_set_password(service: str, username: str, password: str) -> None:
-    import keyring  # noqa: PLC0415 — lazy; optional [keyring] extra
+    import keyring
 
     keyring.set_password(service, username, password)
 
 
 def _keyring_delete_password(service: str, username: str) -> None:
-    import keyring  # noqa: PLC0415 — lazy; optional [keyring] extra
-    import keyring.errors  # noqa: PLC0415
+    import keyring
+    import keyring.errors
 
     try:
         keyring.delete_password(service, username)

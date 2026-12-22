@@ -7,8 +7,9 @@ Activity is fresh for 7 days from its stamp, so stamp it on the clock the test r
 on the real clock (publish_post, publish_now, advance, Studio pages)."""
 
 from __future__ import annotations
+
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from fanops.hashtags import norm_tag
 from fanops.timeutil import iso_z, parse_iso
@@ -53,9 +54,9 @@ def _clock(now) -> datetime:
     """`now` as an aware datetime: a datetime, an ISO string (the `publish_due(now=...)` form), or None for
     the real clock. Naive reads as UTC, the run.py convention."""
     if now is None:
-        return datetime.now(timezone.utc)
+        return datetime.now(UTC)
     ts = parse_iso(now) if isinstance(now, str) else now
-    return ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
+    return ts if ts.tzinfo else ts.replace(tzinfo=UTC)
 
 
 def measure(cfg, platform, tag, value, *, now=None) -> None:

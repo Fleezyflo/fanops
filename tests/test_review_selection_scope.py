@@ -4,17 +4,19 @@
 # per render. These tests pin the per-render cost (one index build, independent of moment/account/ledger-history
 # count) and the cast-state correctness (the affinity owners the views derive).
 import json
+
 import pytest
 
 pytest.importorskip("flask")
-from datetime import datetime, timezone
-from fanops.config import Config
-from fanops.accounts import Accounts
-from fanops.ledger import Ledger
-from fanops.models import Source, Moment, Clip, Post, Platform, PostState, ClipState, MomentState
-import fanops.studio.views_review as views_review
+from datetime import UTC, datetime
 
-NOW = datetime(2026, 6, 24, 12, 0, tzinfo=timezone.utc)
+import fanops.studio.views_review as views_review
+from fanops.accounts import Accounts
+from fanops.config import Config
+from fanops.ledger import Ledger
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
+
+NOW = datetime(2026, 6, 24, 12, 0, tzinfo=UTC)
 
 
 def _z(dt):

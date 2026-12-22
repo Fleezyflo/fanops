@@ -7,20 +7,22 @@
 # publishNow:true because FanOps already gated the schedule.
 import json
 from pathlib import Path
+
 import pytest
+from tag_line_fakes import line, qualify
+
 from fanops.config import Config
-from fanops.errors import ZernioAuthError, AuthError
+from fanops.errors import AuthError, ZernioAuthError
 from fanops.ledger import Ledger
-from fanops.models import Post, Platform, PostState
+from fanops.models import Platform, Post, PostState
+from fanops.post import get_poster
 from fanops.post.zernio import (
+    ZernioAccount,
     ZernioPoster,
     build_zernio_payload,
-    zernio_list_accounts,
     zernio_check_auth,
-    ZernioAccount,
+    zernio_list_accounts,
 )
-from fanops.post import get_poster
-from tag_line_fakes import line, qualify
 
 
 class _R:
@@ -139,6 +141,7 @@ def test_get_poster_returns_zernio(tmp_path, monkeypatch):
 
 def test_zernio_content_is_posted_text_for(tmp_path, monkeypatch, mocker):
     import json
+
     from fanops.caption_compose import posted_text_for
     from fanops.models import Clip, ClipState, Moment, MomentState, Source
     from fanops.source_tags_sidecar import source_tag_locks_path

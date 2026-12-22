@@ -5,21 +5,21 @@ freshly-loaded ledger — mirroring the cmd_reconcile/cmd_resolve recovery verbs
 lose-update against a concurrent cron `fanops run`. Reads/normalization that can fail happen OUTSIDE the lock."""
 
 from __future__ import annotations
+
 from datetime import datetime
 from pathlib import Path
-from typing import Optional
 
 from pydantic import ValidationError
 
+from fanops.audit import write_audit
 from fanops.config import Config
 from fanops.errors import AuthError, reason
 from fanops.ledger import Ledger
-from fanops.models import CaptionSet, ClipState, MomentDecision, MomentHookDecision, PostState
-from fanops.audit import write_audit
 from fanops.log import get_logger
+from fanops.models import CaptionSet, ClipState, MomentDecision, MomentHookDecision, PostState
 from fanops.studio.actions_common import ActionResult
-from fanops.studio.actions_run import catalogue_inbox
 from fanops.studio.actions_edit import reburn_hook
+from fanops.studio.actions_run import catalogue_inbox
 
 _GATE_MODELS = {"moments": MomentDecision, "moment_hooks": MomentHookDecision, "captions": CaptionSet}
 
@@ -30,7 +30,8 @@ def approve_candidate(cfg: Config, eid: str) -> ActionResult:
     stage+ingests a Source). Moves 00_review/<eid>.jpg into approved/ as the operator signal. eid
     must be a bare stem (no path separators / ..). Fails honestly when the manifest original is
     missing or the content matches a retired Source (retired_dedup dead-end)."""
-    from fanops.discover import _load_json, intake as discover_intake
+    from fanops.discover import _load_json
+    from fanops.discover import intake as discover_intake
     from fanops.ids import make_id
 
     if not eid or "/" in eid or "\\" in eid or ".." in eid:
@@ -121,9 +122,9 @@ def pull_metrics_studio(cfg: Config, *, window: str = "30d") -> ActionResult:
     """Pull analytics for live posts — closes the Posted→Learn loop from Studio."""
     if not cfg.is_live:
         return ActionResult(ok=False, error="Publishing is off — turn on Go Live before pulling metrics.")
-    from fanops.track import pull_metrics, _default_list_posts
     from fanops.digest import write_digest
     from fanops.errors import fail_open
+    from fanops.track import _default_list_posts, pull_metrics
 
     try:
         led0 = Ledger.load(cfg)
@@ -176,7 +177,7 @@ def pull_metrics_studio(cfg: Config, *, window: str = "30d") -> ActionResult:
 # can't be built in the first place.
 
 
-def restore_persona_hook(cfg: Config, post_id: str, *, now: Optional[datetime] = None) -> ActionResult:
+def restore_persona_hook(cfg: Config, post_id: str, *, now: datetime | None = None) -> ActionResult:
     """Restore a guard-stripped hook onto the owner moment and re-render."""
     led = Ledger.load(cfg)
     p = led.posts.get(post_id)

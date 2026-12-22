@@ -2,10 +2,11 @@
 """LLM shortlist, transcript prose, and hydrate-from-known lock repair."""
 
 from __future__ import annotations
+
 import json
 from pathlib import Path
 
-from fanops.hashtags import _dedupe_norm, _norm, _scrape_number, load_measurements, lock_from_pile, like_rank_key
+from fanops.hashtags import _dedupe_norm, _norm, _scrape_number, like_rank_key, load_measurements, lock_from_pile
 from fanops.source_tags_sidecar import _LOCK_N, _hydrate_stamp, _researched, _union_lock_meters, load_source_tag_locks
 
 _RESEARCH_CAP = 12

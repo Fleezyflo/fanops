@@ -2,17 +2,18 @@
 # platform, decided at the claim; anything less holds the post, visibly, in its slot.
 import ast
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+
+from tag_line_fakes import CATALOG_AT, TAGS, measure, name_tags, qualify
 
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.tag_line import _judge as _real_judge  # bound before the autouse _hermetic_llm stubs it
 from fanops.timeutil import iso_z
-from tag_line_fakes import CATALOG_AT, TAGS, measure, name_tags, qualify
 
-NOW = datetime(2026, 12, 16, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 12, 16, 12, 0, tzinfo=UTC)
 SENTENCE = "He said it in Damascus first."
 _ACCOUNT_ID = {Platform.instagram: "ig_1", Platform.tiktok: "tt_1", Platform.youtube: "yt_1"}
 
@@ -391,8 +392,8 @@ _CAUSE_CASES = {  # platform, tag_activity.json, the cause
     "count_failed": ("tiktok", {"tiktok": {TAGS[0]: _FAILED, TAGS[1]: _STALE}}, "some names could not be counted"),
     "stale": ("tiktok", {"tiktok": {TAGS[0]: _STALE, TAGS[1]: _ZERO}}, "counts expired"),
     "never": ("tiktok", {"tiktok": {TAGS[0]: _ZERO, TAGS[1]: _ZERO}}, "not counted yet"),
-    "zero": ("tiktok", {"tiktok": {t: _ZERO for t in TAGS}}, "no new videos"),
-    "stop_but_counted": ("tiktok", {"holds": {"tiktok": _STOP}, "tiktok": {t: _ZERO for t in TAGS}}, "no new videos"),
+    "zero": ("tiktok", {"tiktok": dict.fromkeys(TAGS, _ZERO)}, "no new videos"),
+    "stop_but_counted": ("tiktok", {"holds": {"tiktok": _STOP}, "tiktok": dict.fromkeys(TAGS, _ZERO)}, "no new videos"),
 }
 
 
@@ -693,10 +694,11 @@ def test_a_tripped_breaker_holds_the_judge_without_spawning_claude(tmp_path, moc
     """The real judge waits on the root's rate-limit breaker: no claude, no relevance written, no error line (the
     breaker logged its trip once). Fails on 00b2777c: the judge reached the LLM every tick and logged an error."""
     import pytest
+    from claude_fakes import claude, outcomes
+
     from fanops.llm import claude_json
     from fanops.llm_errors import LlmRateLimitError
     from fanops.tag_line import judge_relevance_if_due, relevance_path
-    from claude_fakes import claude, outcomes
 
     monkeypatch.setattr("fanops.tag_line._judge", _real_judge)
     cfg = Config(root=tmp_path)
@@ -736,7 +738,7 @@ def test_doctor_does_not_count_a_held_post_as_backlog(tmp_path):
     from fanops import doctor
 
     cfg = Config(root=tmp_path)
-    _post(cfg, when=datetime.now(timezone.utc) - timedelta(hours=6))
+    _post(cfg, when=datetime.now(UTC) - timedelta(hours=6))
     c = doctor._daemon_liveness_check(
         cfg, status_reader=lambda _c, _i: {"installed": True, "loaded": True, "verdict": "ok", "heartbeat_age_s": 30}
     )

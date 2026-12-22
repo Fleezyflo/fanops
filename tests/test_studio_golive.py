@@ -7,7 +7,9 @@
 # direct os.environ writes are undone because monkeypatch tracks the KEY, not the value-at-mutation).
 import json
 import os
+
 import pytest
+
 from fanops.config import Config
 from fanops.studio import golive
 from tests.keyring_fake import install_mem_keyring
@@ -775,6 +777,7 @@ def test_install_daemon_action_non_darwin_is_clean(tmp_path, monkeypatch):
 
 def test_install_and_uninstall_daemon_action_darwin(tmp_path, monkeypatch):
     import subprocess as _sp
+
     from fanops import daemon
 
     cfg = _clean(monkeypatch, tmp_path)

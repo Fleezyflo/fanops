@@ -8,8 +8,11 @@ The preview is written at the publish_due boundary (post/run.py), the sole place
 processed — post-M1 a dryrun post halts `queued` and never reaches a real poster's publish() path."""
 
 from __future__ import annotations
+
 import json
 import os
+from datetime import UTC
+
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.log import get_logger
@@ -20,13 +23,14 @@ def write_preview(cfg: Config, post, led: Ledger | None = None) -> None:
     record of what a real poster WOULD send; the only consumer is the sidecar EXISTENCE check
     (dryrun-origin marker), never the internal shape, so a neutral summary is honest + sufficient.
     A post the claim would hold (`send_hold`) also records why: `held`."""
-    from datetime import datetime, timezone
+    from datetime import datetime
+
     from fanops.caption_compose import send_caption, send_hold
     from fanops.tag_line import load_reads
 
     if led is None:
         led = Ledger.load(cfg)
-    reads, now = load_reads(cfg), datetime.now(timezone.utc)
+    reads, now = load_reads(cfg), datetime.now(UTC)
     text, tags, _entry = send_caption(cfg, led, post, reads=reads, now=now)
     payload = {
         "account": post.account,

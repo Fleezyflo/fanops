@@ -5,6 +5,8 @@ Trims ONLY surrounding whitespace from the key (FIX F80: the v1 'keep trailing =
 was wrong)."""
 
 from __future__ import annotations
+
+import contextlib
 import json
 import logging
 import math
@@ -1123,7 +1125,7 @@ class Config:
             return 2
         return v if v >= 0 else 2
 
-    def account_window(self, handle: str) -> "tuple[int, int] | None":
+    def account_window(self, handle: str) -> tuple[int, int] | None:
         """M7 seam: the per-account daily posting window (open_hour, close_hour) in operator-local
         hours. Returns None when the account is unknown OR has no daily_window field — None means
         'fully open 24h' per the PRD's default-open contract. The cadence engine reads this to
@@ -1133,12 +1135,11 @@ class Config:
         Config rebuild; fail-open on parse error (no posting window known -> 24h open, never 500)."""
         try:
             import json
+
             from fanops.models import validate_account_handle
 
-            try:
+            with contextlib.suppress(ValueError):
                 handle = validate_account_handle(handle)
-            except ValueError:
-                pass
             data = json.loads(self.accounts_path.read_text())
             for a in data.get("accounts", []):
                 try:

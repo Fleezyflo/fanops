@@ -3,17 +3,19 @@
 # affinities), a handle on TWO platforms → TWO channel columns, a repost stacking on one channel
 # (multiplicity + deterministic lead), and a post with render_id=None (cell still renders).
 import json
+
 import pytest
 
 pytest.importorskip("flask")
-from datetime import datetime, timezone, timedelta
-from fanops.config import Config
+from datetime import UTC, datetime, timedelta
+
 from fanops.accounts import Accounts
+from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Source, Moment, Clip, Post, Platform, PostState, ClipState, MomentState
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.studio import views_review
 
-NOW = datetime(2026, 6, 24, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 6, 24, 12, 0, tzinfo=UTC)
 
 
 def _z(dt):

@@ -12,6 +12,7 @@ swallows the raise; control plane is unchanged — that is NOT escalate-OK.
 """
 
 from __future__ import annotations
+
 import ast
 from pathlib import Path
 
@@ -82,9 +83,7 @@ def _handler_escalates(body: list[ast.stmt]) -> bool:
                 return True
 
     # Sole-body named degrade: only `with fail_open(...): raise` (observability / optional enrichment).
-    if all(_is_fail_open_with(s) and _with_body_only_reraise(s) for s in stmts):
-        return True
-    return False
+    return all(_is_fail_open_with(s) and _with_body_only_reraise(s) for s in stmts)
 
 
 def _is_broad_except(handler: ast.ExceptHandler) -> bool:
@@ -106,9 +105,11 @@ def _spine_non_escalating() -> list[tuple[str, int]]:
         if not path.is_file():
             continue
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.ExceptHandler) and _is_broad_except(node) and not _handler_escalates(node.body):
-                out.append((rel, node.lineno))
+        out.extend(
+            (rel, node.lineno)
+            for node in ast.walk(tree)
+            if isinstance(node, ast.ExceptHandler) and _is_broad_except(node) and not _handler_escalates(node.body)
+        )
     return out
 
 

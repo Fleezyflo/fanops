@@ -1,17 +1,17 @@
 # Structural loop closure: resolve inflight, pull metrics, bulk guards, unmapped publish.
 import json
+
 import pytest
 
 pytest.importorskip("flask")
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Source, Moment, Clip, Post, Platform, PostState, ClipState, MomentState, Fmt
-from fanops.studio import actions
-from fanops.studio import actions_publish
-from fanops.studio import actions_recover
+from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
+from fanops.studio import actions, actions_publish, actions_recover
 
-_NOW = datetime(2026, 6, 15, 12, 0, tzinfo=timezone.utc)
+_NOW = datetime(2026, 6, 15, 12, 0, tzinfo=UTC)
 _PAST = "2020-06-06T12:00:00Z"
 
 
@@ -298,7 +298,7 @@ def test_daemon_health_shows_ok_when_alive(tmp_path):
     cfg = Config(root=tmp_path)
     cfg.control.mkdir(parents=True, exist_ok=True)
     cfg.reports.mkdir(parents=True, exist_ok=True)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     cfg.daemon_strip_path.write_text(
         json.dumps(
             {

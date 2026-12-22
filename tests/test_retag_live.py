@@ -5,13 +5,14 @@
 import pytest
 
 pytest.importorskip("flask")
+from tag_line_fakes import TAGS, line, qualify
+
 from fanops.config import Config
 from fanops.ig_safari_shell import FeedbackRequired
 from fanops.ig_web_scrape import media_pk_from_url
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Fmt, Moment, Platform, Post, PostState, Source
 from fanops.studio import actions_crosspost
-from tag_line_fakes import TAGS, line, qualify
 
 _CODES = {"p1": "BAAAAAAAAAA", "p2": "CAAAAAAAAAA"}
 

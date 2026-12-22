@@ -19,30 +19,45 @@ THREE load-bearing invariants:
      "set". set_zernio_config tests the key by calling Zernio; it never hands it back."""
 
 from __future__ import annotations
+
 import os
 import re
 from pathlib import Path
-from typing import NamedTuple, Optional, TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 if TYPE_CHECKING:
     from datetime import datetime
 
-from fanops.config import Config, _LIVE_BACKENDS
+from datetime import UTC
+
+from fanops import secret_provider
 from fanops.accounts import (
     Accounts,
-    write_integration,
-    add_account as _accounts_add_account,
-    set_status as _accounts_set_status,
-    remove_account as _accounts_remove_account,
-    set_persona as _accounts_set_persona,
-    set_backend as _accounts_set_backend,
-    ensure_channel as _accounts_ensure_channel,
     load_accounts_safe,
+    write_integration,
 )
-from fanops.log import get_logger
-from fanops import secret_provider
+from fanops.accounts import (
+    add_account as _accounts_add_account,
+)
+from fanops.accounts import (
+    ensure_channel as _accounts_ensure_channel,
+)
+from fanops.accounts import (
+    remove_account as _accounts_remove_account,
+)
+from fanops.accounts import (
+    set_backend as _accounts_set_backend,
+)
+from fanops.accounts import (
+    set_persona as _accounts_set_persona,
+)
+from fanops.accounts import (
+    set_status as _accounts_set_status,
+)
 from fanops.autopilot import set_env_var, unset_env_var
+from fanops.config import _LIVE_BACKENDS, Config
 from fanops.errors import ToolchainMissingError, ZernioAuthError, reason
+from fanops.log import get_logger
 from fanops.models import Platform
 from fanops.post import zernio
 from fanops.settings import OPERATOR_FLAGS
@@ -51,7 +66,7 @@ from fanops.studio.actions_common import ActionResult
 _PLATFORM_VALUES = frozenset(p.value for p in Platform)  # the platforms FanOps can route (M3)
 
 
-def _dual_write(cfg: Config, key: str, value: str) -> Optional[str]:
+def _dual_write(cfg: Config, key: str, value: str) -> str | None:
     """Persist KEY=value durably AND set os.environ[KEY] (this process). Non-secret keys land in .env
     (atomic set_env_var); the operator secrets land in the OS keyring ONLY (MOL-360) — never
     plaintext .env. Returns None on success, or an error string if the durable write failed — the
@@ -75,7 +90,7 @@ def _dual_write(cfg: Config, key: str, value: str) -> Optional[str]:
     return None
 
 
-def _dual_unset(cfg: Config, key: str) -> Optional[str]:
+def _dual_unset(cfg: Config, key: str) -> str | None:
     """Remove KEY durably AND from os.environ (this process). Secrets: keyring + legacy .env scrub."""
     if secret_provider.is_secret_env_key(key):
         secret_provider.delete_secret(key)
@@ -87,7 +102,7 @@ def _dual_unset(cfg: Config, key: str) -> Optional[str]:
     return None
 
 
-def _dotenv_assignment(env_path: Path, key: str) -> Optional[str]:
+def _dotenv_assignment(env_path: Path, key: str) -> str | None:
     """Read KEY's value from a .env file (ignores comments). None when absent."""
     if not env_path.exists():
         return None
@@ -292,7 +307,7 @@ def set_learn_retire(cfg: Config, on: bool) -> ActionResult:
 def set_pipeline_paused(cfg: Config, on: bool) -> ActionResult:
     """Operator brake for the unattended pump — writes/removes 00_control/paused. NOT an env var: it is a
     control FILE, so it survives restarts and carries no go-live coupling."""
-    from fanops.pipeline_run import set_paused, paused
+    from fanops.pipeline_run import paused, set_paused
 
     try:
         set_paused(cfg, on)
@@ -356,7 +371,7 @@ class DiscoveredChannel(NamedTuple):
     name: str
     platform: str
     suggested_handle: str
-    match: Optional[str]
+    match: str | None
     already_mapped: bool
 
 
@@ -375,7 +390,7 @@ def _norm_handle(name: str) -> str:
         return h
 
 
-def _match_channel(accts: Accounts, cid: str, platform: str, suggested: str) -> tuple[Optional[str], bool]:
+def _match_channel(accts: Accounts, cid: str, platform: str, suggested: str) -> tuple[str | None, bool]:
     """DETERMINISTIC match of a discovered (id, platform) channel to an existing account (handle, already_mapped).
     By exact id FIRST (an account whose integrations[platform] or shared account_id already equals this id ->
     that handle, already_mapped=True), else by exact normalized handle (suggested == an existing account's
@@ -549,7 +564,7 @@ def set_persona(cfg: Config, handle: str, persona: str) -> ActionResult:
     return ActionResult(ok=True, detail={"handle": handle})
 
 
-def go_live(cfg: Config, confirmed: bool = False, *, now: "datetime | None" = None) -> ActionResult:
+def go_live(cfg: Config, confirmed: bool = False, *, now: datetime | None = None) -> ActionResult:
     """Flip the GLOBAL switch to LIVE (FANOPS_LIVE=1) — the operator's yes/no, NOT a backend pick: each
     channel publishes via its own provider (M3). The ONLY setter of FANOPS_LIVE=1. Gated, in order:
     (1) accounts.json valid (malformed/empty-id accounts -> clean error, not 500), (2) ≥1 ACTIVE channel
@@ -582,14 +597,15 @@ def go_live(cfg: Config, confirmed: bool = False, *, now: "datetime | None" = No
     # it — and a backlog fires every one in immediate succession (the PRD risk 'machine-gun publish').
     # REFUSE the flip until the operator respreads. Makes the bad path unconstructable: the daemon
     # cannot read FANOPS_LIVE=1 and find a past-due queued post at the same time.
-    from datetime import datetime as _dt, timezone as _tz
+    from datetime import datetime as _dt
+
+    from fanops.caption_compose import send_hold
     from fanops.ledger import Ledger as _Ledger
     from fanops.models import PostState as _PS
-    from fanops.caption_compose import send_hold
     from fanops.tag_line import load_reads
     from fanops.timeutil import is_due_or_past
 
-    _now = now if now is not None else _dt.now(_tz.utc)
+    _now = now if now is not None else _dt.now(UTC)
     try:
         _led = _Ledger.load(cfg)
     except Exception as _exc:
@@ -638,9 +654,8 @@ def go_live(cfg: Config, confirmed: bool = False, *, now: "datetime | None" = No
     # reverted. Per-channel backends are the publish truth; an explicit dryrun global is misleading.
     _poster_disk = (_dotenv_assignment(cfg.root / ".env", "FANOPS_POSTER") or "").strip().lower()
     _poster_live = cfg.poster_backend_raw.lower()
-    if _poster_disk == "dryrun" or _poster_live == "dryrun":
-        if err := _dual_unset(cfg, "FANOPS_POSTER"):
-            return ActionResult(ok=False, error=err)
+    if "dryrun" in (_poster_disk, _poster_live) and (err := _dual_unset(cfg, "FANOPS_POSTER")):
+        return ActionResult(ok=False, error=err)
     # M1: a live-ready channel that resolves ONLY via the legacy FANOPS_POSTER bridge (no explicit
     # `backends`) goes dark the instant FANOPS_POSTER is unset — name them so the operator can pin the
     # provider explicitly (route the channel in the Go-Live tab; that persists `backends[platform]`).

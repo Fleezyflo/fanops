@@ -7,6 +7,7 @@
 # (scalar or inside a list/tuple), and a per-function decorator `@pytest.mark.integration` or `@<alias>`
 # where `<alias> = pytest.mark.integration` (e.g. test_variation_render.py's `REQUIRE`).
 from __future__ import annotations
+
 import ast
 from pathlib import Path
 

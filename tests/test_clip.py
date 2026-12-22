@@ -1,16 +1,25 @@
 import json
 import subprocess
-import pytest
 from pathlib import Path
+
+import pytest
+
+from fanops.clip import _build_ass_text, render_aspects_for, render_moment
+from fanops.clip_ffmpeg import ffmpeg_clip_cmd
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Source, Moment, MomentState, ClipState, Fmt, Batch
-from fanops.clip import render_moment, render_aspects_for
-from fanops.clip_ffmpeg import ffmpeg_clip_cmd
+from fanops.models import Batch, ClipState, Fmt, Moment, MomentState, Source
 from fanops.reframe_vf import reframe_filter
+from fanops.render_fingerprint import (
+    _REFRAME_GEOM_V,
+    _render_fingerprint,
+    _render_fingerprint_payload,
+    fingerprint_of_payload,
+    fingerprint_payload_bytes,
+)
 from fanops.window_math import fit_window, snap_window
-from tests.fixtures.speech_segments import talk_seg, MUSIC_HALLUC, LOW_LOGPROB
 from tests.fixtures.ffmpeg_stderr import STDERR, assert_tail, logged
+from tests.fixtures.speech_segments import LOW_LOGPROB, MUSIC_HALLUC, talk_seg
 
 
 @pytest.fixture(autouse=True)
@@ -826,7 +835,7 @@ def test_render_moment_snap_ignores_junk_boundaries(tmp_path, mocker, monkeypatc
 
 
 def test_render_moment_keeps_profile_pick_unchanged(tmp_path, mocker, monkeypatch):
-    ss, to = _capture_render_full(tmp_path, mocker, monkeypatch, start=10.0, end=24.0, duration=120.0, profile="song")
+    _ss, to = _capture_render_full(tmp_path, mocker, monkeypatch, start=10.0, end=24.0, duration=120.0, profile="song")
     assert to == 14.0
 
 
@@ -926,6 +935,7 @@ def test_pick_visual_start_rejects_stale_unversioned_sidecar(tmp_path, mocker):
     # C2/H2: a pre-Theme-3 vstart sidecar (no "v") must NOT be adopted — else the source serves the
     # old, sharpness-blind decision forever. Stale -> cache miss -> re-probe + rewrite versioned.
     import json
+
     from fanops.visual_start import pick_visual_start
 
     out = tmp_path / "clips"
@@ -944,7 +954,7 @@ def test_pick_visual_start_rejects_stale_unversioned_sidecar(tmp_path, mocker):
         return R()
 
     spy = mocker.patch("fanops.visual_start.subprocess.run", side_effect=run)
-    new_start, kind = pick_visual_start(src, start, end, scene_peaks=[], out_dir=out)
+    new_start, _kind = pick_visual_start(src, start, end, scene_peaks=[], out_dir=out)
     spy.assert_called()  # stale sidecar rejected -> probed
     assert new_start != 99.0  # the bogus cached start was ignored
     assert json.loads((out / f"vstart_{key}.json").read_text())["v"] == 2  # rewritten versioned
@@ -952,6 +962,7 @@ def test_pick_visual_start_rejects_stale_unversioned_sidecar(tmp_path, mocker):
 
 def test_pick_visual_start_adopts_versioned_sidecar(tmp_path, mocker):
     import json
+
     from fanops.visual_start import pick_visual_start
 
     out = tmp_path / "clips"
@@ -1058,7 +1069,7 @@ def test_render_moment_visual_start_off_does_not_probe(tmp_path, mocker, monkeyp
     led, clip = render_moment(led, cfg, "mom_1", aspect=Fmt.r9x16)
     assert not any("signalstats" in str(c) for c in calls)  # feature off -> no probe
     assert clip.first_frame_kind is None  # dim not engaged
-    rend = [c for c in calls if not str(c[-1]).startswith("-")][0]
+    rend = next(c for c in calls if not str(c[-1]).startswith("-"))
     assert float(rend[rend.index("-ss") + 1]) == 10.0  # band/snap start, unchanged
 
 
@@ -1308,16 +1319,16 @@ def test_native_default_render_has_no_template_overlay(tmp_path, mocker, monkeyp
 # Reframe dry-run seams: the fingerprint payload split, and the extracted _build_ass_text.
 # These GUARD the refactor — they do not test the dry-run itself (that is test_reframe_dryrun.py).
 # ---------------------------------------------------------------------------------------------------
-from fanops.clip import _build_ass_text
-from fanops.render_fingerprint import (
-    _render_fingerprint,
-    _render_fingerprint_payload,
-    _REFRAME_GEOM_V,
-    fingerprint_of_payload,
-    fingerprint_payload_bytes,
-)
 
-_FP_KW = dict(src_path="/s.mp4", cs=1.0, ce=11.0, aspect_value="9:16", src_w=1920, src_h=1080, ass_text="X")
+_FP_KW = {
+    "src_path": "/s.mp4",
+    "cs": 1.0,
+    "ce": 11.0,
+    "aspect_value": "9:16",
+    "src_w": 1920,
+    "src_h": 1080,
+    "ass_text": "X",
+}
 _FOCUS4 = (0.61, 0.44, 0.30, 0.38)  # subject lock: zooms  -> geom True
 _SAL2 = (0.61, 0.44)  # motion saliency: pans -> geom False
 _TRACK = [(0.0, 5.0, 0.3, 0.5, 0.28, 0.4), (5.0, 10.0, 0.7, 0.5, 0.28, 0.4)]
@@ -1326,12 +1337,12 @@ _TRACK = [(0.0, 5.0, 0.3, 0.5, 0.28, 0.4), (5.0, 10.0, 0.7, 0.5, 0.28, 0.4)]
 @pytest.mark.parametrize(
     "kw",
     [
-        dict(),  # centered
-        dict(focus=_FOCUS4, content_type="single-speaker-talk"),  # subject lock
-        dict(track=_TRACK, content_type="multi-speaker-talk"),  # active-speaker track
-        dict(focus=_SAL2, content_type=None),  # motion saliency
-        dict(supercut_segments=[(1.0, 3.0), (7.0, 9.0)]),  # supercut
-        dict(top_bias=True),
+        {},  # centered
+        {"focus": _FOCUS4, "content_type": "single-speaker-talk"},  # subject lock
+        {"track": _TRACK, "content_type": "multi-speaker-talk"},  # active-speaker track
+        {"focus": _SAL2, "content_type": None},  # motion saliency
+        {"supercut_segments": [(1.0, 3.0), (7.0, 9.0)]},  # supercut
+        {"top_bias": True},
     ],
 )
 def test_fingerprint_payload_split_is_hash_compatible(kw):

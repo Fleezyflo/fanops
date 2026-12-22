@@ -9,7 +9,10 @@ test so a setenv never leaks into a later test (pytest-os-environ-leak-guard).""
 import json
 import os
 import re
+from datetime import UTC
+
 import pytest
+
 from fanops.config import Config
 from fanops.studio import golive
 
@@ -55,14 +58,15 @@ class _R:
 
 
 def _seed_deps(cfg, rows):
-    from datetime import datetime, timezone
+    from datetime import datetime
+
     from fanops.timeutil import iso_z
 
     cfg.control.mkdir(parents=True, exist_ok=True)
     cfg.deps_health_path.write_text(
         json.dumps(
             {
-                "checked_at": iso_z(datetime.now(timezone.utc)),
+                "checked_at": iso_z(datetime.now(UTC)),
                 "deps": [
                     {"name": d[0], "ok": d[1], "detail": d[2], "status_code": d[3] if len(d) > 3 else None}
                     for d in rows

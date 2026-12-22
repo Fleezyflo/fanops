@@ -23,20 +23,23 @@ Design rules:
   likes+comments SUM was a number we invented rather than one the platform published."""
 
 from __future__ import annotations
+
 import json
 import random
 import re
 import socket
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from statistics import median
-from typing import NamedTuple, Optional
+from typing import NamedTuple
+
 import requests
 from requests.adapters import HTTPAdapter
+
 from fanops.config import Config
 from fanops.errors import MetaInsightsScopeError, redact
+from fanops.hashtags import CAPTION_TAG_RE, HARVEST_CAP, _norm
 from fanops.log import get_logger
-from fanops.hashtags import _norm, CAPTION_TAG_RE, HARVEST_CAP
 
 
 # Force AF_INET for Graph HTTP only — macOS often blackholes AAAA for graph.facebook.com (~20s then
@@ -53,7 +56,7 @@ class _IPv4HTTPAdapter(HTTPAdapter):
             uc.allowed_gai_family = orig
 
 
-_IPV4_SESSION: Optional[requests.Session] = None
+_IPV4_SESSION: requests.Session | None = None
 
 
 def _ipv4_session() -> requests.Session:
@@ -80,8 +83,8 @@ def _default_get(url, **kw):
 # resolve_meta_creds is THE single source of truth: given a handle, resolve ITS creds, falling back per-field
 # to the global env creds so a single-account setup (no per-account config) stays BYTE-IDENTICAL to today.
 class MetaCreds(NamedTuple):
-    ig_user_id: Optional[str]  # the IG Business user id (per-account ig_user_id, else global META_IG_USER_ID)
-    token: Optional[str]  # the Graph access token (per-handle .env key, else global META_GRAPH_TOKEN) — SECRET
+    ig_user_id: str | None  # the IG Business user id (per-account ig_user_id, else global META_IG_USER_ID)
+    token: str | None  # the Graph access token (per-handle .env key, else global META_GRAPH_TOKEN) — SECRET
 
 
 def _env_slug(handle: str) -> str:
@@ -91,14 +94,14 @@ def _env_slug(handle: str) -> str:
     return re.sub(r"[^A-Z0-9]", "", (handle or "").upper())
 
 
-def per_account_token_env_key(handle: str) -> Optional[str]:
+def per_account_token_env_key(handle: str) -> str | None:
     """The .env key holding THIS handle's Graph access token, or None when the handle has no env-safe slug
     (falls back to the global token). The dual-write surface and the resolver agree on this ONE derivation."""
     slug = _env_slug(handle)
     return f"META_GRAPH_TOKEN__{slug}" if slug else None
 
 
-def resolve_meta_creds(cfg: Config, *, handle: Optional[str] = None) -> MetaCreds:
+def resolve_meta_creds(cfg: Config, *, handle: str | None = None) -> MetaCreds:
     """Resolve the Meta creds for `handle`: its per-account ig_user_id (accounts.json) + its per-handle token
     (.env META_GRAPH_TOKEN__<SLUG>), each falling back to the GLOBAL env cred (cfg.meta_ig_user_id /
     cfg.meta_graph_token) when unset. `handle=None` (a niche-wide call with no account in context — hashtag
@@ -118,10 +121,10 @@ def resolve_meta_creds(cfg: Config, *, handle: Optional[str] = None) -> MetaCred
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
-def _graph_get(cfg: Config, path: str, params: dict, *, get=None, token: Optional[str] = None):
+def _graph_get(cfg: Config, path: str, params: dict, *, get=None, token: str | None = None):
     """Read-only Graph GET -> parsed JSON dict, or None on ANY failure (fail-soft enhancement). The
     token rides in the `access_token` param; it is never placed in a logged string. `token` overrides the
     global cfg.meta_graph_token (per-account creds threading); None keeps the global (byte-identical).
@@ -196,7 +199,7 @@ _RL_BASE_DELAY = 2.0  # seconds; doubled per attempt + jittered
 _sleep = time.sleep  # indirection so tests can stub the backoff wait
 
 
-def _error_code(body) -> Optional[int]:
+def _error_code(body) -> int | None:
     """Meta's numeric error code from a response body, or None when the body carries no error object."""
     if not isinstance(body, dict):
         return None
@@ -205,7 +208,7 @@ def _error_code(body) -> Optional[int]:
     return code if isinstance(code, int) and not isinstance(code, bool) else None
 
 
-def _error_subcode(body) -> Optional[int]:
+def _error_subcode(body) -> int | None:
     """Meta's numeric error_subcode from a response body, or None when absent."""
     if not isinstance(body, dict):
         return None
@@ -290,7 +293,7 @@ def _hashtag_get(cfg: Config, path: str, params: dict, *, get=None):
     raise GraphThrottled(f"Meta throttled {path} after {_MAX_RL_RETRIES} retries")
 
 
-def resolve_hashtag(cfg: Config, tag: str, *, get=None) -> Optional[str]:
+def resolve_hashtag(cfg: Config, tag: str, *, get=None) -> str | None:
     """Resolve '#tag' to its Graph hashtag-node id via ig_hashtag_search (`q` carries no leading '#').
 
     Returns None ONLY when Meta answered and there is no such hashtag (HTTP 200, empty `data`).
@@ -317,7 +320,7 @@ def resolve_hashtag(cfg: Config, tag: str, *, get=None) -> Optional[str]:
     return hid if isinstance(hid, str) and hid else None
 
 
-def measure_and_harvest(cfg: Config, hid: str, *, get=None) -> tuple[Optional[float], dict[str, int]]:
+def measure_and_harvest(cfg: Config, hid: str, *, get=None) -> tuple[float | None, dict[str, int]]:
     """ONE `top_media` fetch serving BOTH jobs — the measurement and the discovery harvest.
 
     metric  = the FIRST item in Meta's own top_media ordering that carries play_count or like_count (play preferred). Meta
@@ -338,7 +341,7 @@ def measure_and_harvest(cfg: Config, hid: str, *, get=None) -> tuple[Optional[fl
     data = body.get("data") if isinstance(body, dict) else None
     if not isinstance(data, list):
         return None, {}
-    metric: Optional[float] = None
+    metric: float | None = None
     cotags: dict[str, int] = {}
     for m in data:
         if not isinstance(m, dict):
@@ -363,7 +366,7 @@ _TOP_MEDIA_FIELDS = "caption,like_count,comments_count,media_product_type,timest
 _REEL_DAYS = 7  # a Reel older than this is history, not current activity
 
 
-def _graph_time(raw) -> Optional[datetime]:
+def _graph_time(raw) -> datetime | None:
     """Meta's `timestamp` ("2026-12-18T10:00:00+0000") as an aware datetime, or None."""
     try:
         return datetime.strptime(raw, "%Y-%m-%dT%H:%M:%S%z") if isinstance(raw, str) else None
@@ -371,7 +374,7 @@ def _graph_time(raw) -> Optional[datetime]:
         return None
 
 
-def top_reel_likes(cfg: Config, hid: str, *, now: datetime, get=None) -> tuple[Optional[float], Optional[float]]:
+def top_reel_likes(cfg: Config, hid: str, *, now: datetime, get=None) -> tuple[float | None, float | None]:
     """ONE `{hid}/top_media` fetch -> (median `like_count` over the items that show one, the highest `like_count`
     among items Meta types `REELS` and dates inside 7 days of `now`). Every number is Meta's own. An item with
     likes hidden carries no `like_count` and is skipped, never read as 0. No item showing likes -> (None, None);
@@ -403,7 +406,7 @@ _MEDIA_FIELDS = "id,permalink,media_product_type,timestamp,caption"  # caption a
 _MEDIA_PAGE_CAP = 50  # defensive: >50 pages of the IG user's OWN media is a pathological/mocked paging loop
 
 
-def list_user_media(cfg: Config, *, get=None, creds: Optional[MetaCreds] = None):
+def list_user_media(cfg: Config, *, get=None, creds: MetaCreds | None = None):
     """Leg 2 identify-half: the live list of THIS IG user's media (id + permalink + product_type + timestamp),
     walking `paging.next` to completion. READ-ONLY, spends NO hashtag budget (a separate high-limit endpoint).
     FAIL-OPEN -> [] on any transport/shape failure or absent creds (mirrors trend_score) so an insights pull
@@ -446,7 +449,7 @@ def _next_path(cfg: Config, next_url: str) -> str:
 _IG_OBJECT_FIELDS = "id,permalink,media_type,timestamp,username"  # MOL-113: the per-object liveness projection
 
 
-def resolve_ig_media(cfg: Config, media_id, *, handle: Optional[str] = None, get=None) -> Optional[dict]:
+def resolve_ig_media(cfg: Config, media_id, *, handle: str | None = None, get=None) -> dict | None:
     """MOL-113 — ask the Graph about ONE specific IG object: GET /{media_id}?fields=id,permalink,media_type,
     timestamp,username with the resolved per-account creds. THE direct liveness SOURCE — no feed enumeration,
     no permalink string-match (which is capped at one global credential and breaks on a re-share). Returns
@@ -473,7 +476,7 @@ def resolve_ig_media(cfg: Config, media_id, *, handle: Optional[str] = None, get
     }
 
 
-def confirm_post_live(cfg: Config, post, *, reported_username: Optional[str] = None, get=None) -> dict:
+def confirm_post_live(cfg: Config, post, *, reported_username: str | None = None, get=None) -> dict:
     """CLI-only seam (`fanops verify-live`): confirms a post against its platform API and returns
     {"confirmed": bool, "owner": Optional[str]}. Not used by reconcile, track, or publish paths.
       IG     -> resolve_ig_media on the captured media_id (Post.media_id, stamped from the platform post id at
@@ -508,8 +511,7 @@ def enumerate_scoped_media(cfg: Config, handles, *, get=None) -> list[tuple]:
     out: list[tuple] = []
     for h in handles or [None]:
         creds = resolve_meta_creds(cfg, handle=h)
-        for m in list_user_media(cfg, get=get, creds=creds):
-            out.append((h, m))
+        out.extend((h, m) for m in list_user_media(cfg, get=get, creds=creds))
     return out
 
 
@@ -605,9 +607,7 @@ def _is_scope_error(body) -> bool:
     return err.get("type") == "OAuthException" and "permission" in str(err.get("message", "")).lower()
 
 
-def media_insights(
-    cfg: Config, media_id: str, product_type: str | None, *, get=None, creds: Optional[MetaCreds] = None
-):
+def media_insights(cfg: Config, media_id: str, product_type: str | None, *, get=None, creds: MetaCreds | None = None):
     """Leg 2 read-half: THE complete performance of one live IG media from Graph media-insights — the SOLE
     IG analytics source (no scheduler fallback). The requested metric list is DERIVED from `product_type` via
     `insights_metrics_for` (the one Meta table) — reels get avg-watch, feed cannot (Meta: REELS-only), and a

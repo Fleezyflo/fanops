@@ -1,5 +1,6 @@
 # tests/test_swallow_ratchet.py — Brief 05: silent `except Exception` handlers must not grow.
 from __future__ import annotations
+
 import ast
 from pathlib import Path
 

@@ -10,7 +10,11 @@ The `gh`/`git` calls are thin wrappers; the classification logic is pure and uni
 (`tests/test_repo_sweep.py`).
 """
 
-import argparse, json, subprocess, sys, time
+import argparse
+import json
+import subprocess
+import sys
+import time
 from pathlib import Path
 
 _ARTIFACT_SUFFIXES = (".orig", ".rej", ".bak", ".swp", ".tmp", "~", ".uploadpart")

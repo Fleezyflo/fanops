@@ -2,19 +2,21 @@
 import fcntl
 import json
 import os
+from datetime import UTC, datetime, timedelta
+
 import pytest
-from datetime import datetime, timedelta, timezone
+
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Source, SourceState, Moment, MomentState, Clip, ClipState, Post, PostState, Platform, Fmt
+from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source, SourceState
 
 _ENV_KEYS = ("FANOPS_LIVE", "FANOPS_POSTER", "ZERNIO_API_KEY")
 _ENV_BASELINE = {k: os.environ.get(k) for k in _ENV_KEYS}
-NOW = datetime(2026, 6, 6, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 6, 6, 12, 0, tzinfo=UTC)
 
 
 def _z(dt):
-    return dt.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+    return dt.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
 @pytest.fixture(autouse=True)
@@ -46,7 +48,8 @@ def test_run_idle_shows_queued_not_in_progress(tmp_path):
 def test_run_active_shows_in_progress(tmp_path):
     import os
     import re
-    from fanops.pipeline_run import note_stage, _lock_path
+
+    from fanops.pipeline_run import _lock_path, note_stage
 
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:

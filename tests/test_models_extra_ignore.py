@@ -3,7 +3,7 @@
 # unknown fields are silently dropped, never a crash. This pins that forward-compat contract: a regression to
 # extra="forbid" (or a pydantic-default change) would turn a forward-rolled ledger into a hard load error and
 # this test would catch it. Covers a plain model AND the frozen-config model (frozen must not drop the default).
-from fanops.models import Source, Render, RenderState
+from fanops.models import Render, RenderState, Source
 
 
 def test_unknown_field_is_ignored(tmp_path):

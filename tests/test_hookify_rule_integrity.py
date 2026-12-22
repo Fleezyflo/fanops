@@ -144,7 +144,7 @@ def _rule_defects(path, rule):
         )
 
     if rule is None:
-        return defects + [f"{path.name}: produced NO rule (frontmatter unparseable)"]
+        return [*defects, f"{path.name}: produced NO rule (frontmatter unparseable)"]
 
     declared_conditions = len(_DECLARED_CONDITION.findall(raw))
     declared_patterns = len(_DECLARED_PATTERN.findall(raw))

@@ -1,7 +1,8 @@
 # tests/test_prompts.py
 import re
-from fanops.prompts import moment_pick_prompt, moment_hook_prompt, caption_prompt
-from fanops.models import MomentDecision, MomentHookDecision, CaptionSet
+
+from fanops.models import CaptionSet, MomentDecision, MomentHookDecision
+from fanops.prompts import caption_prompt, moment_hook_prompt, moment_pick_prompt
 
 
 def test_caption_prompt_includes_store_only_tag_in_menu():
@@ -351,7 +352,7 @@ def test_prompt_overlap_contract():
     p = moment_pick_prompt(
         {"duration": 90.0, "transcript": [], "signal_peaks": [], "language": "en", "guidance": ""}
     ).lower()
-    assert "prefer distinct" in p or "prefer" in p and "non-overlapping" in p
+    assert "prefer distinct" in p or ("prefer" in p and "non-overlapping" in p)
     assert "de-duplicated downstream" in p or "deduplicated downstream" in p
     assert "must not overlap" not in p
 
@@ -391,6 +392,7 @@ def test_moment_pick_prompt_emphatic_json_only():
 def test_picker_prompt_and_vision_wrapper_json_only():
     # MOL-250: direct content assertions on hardened picker prompt + gate-neutral vision attach.
     import inspect
+
     from fanops import llm as llm_mod
 
     p = moment_pick_prompt({"duration": 42.0, "transcript": [], "signal_peaks": [], "language": "en", "guidance": ""})

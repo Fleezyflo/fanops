@@ -2,15 +2,21 @@
 """ASR engine subprocess orchestration: faster-whisper runner, vocal isolation, cache adopt, stage_lock."""
 
 from __future__ import annotations
-import contextlib, json, subprocess, sys, time
+
+import contextlib
+import json
+import subprocess
+import sys
+import time
 from pathlib import Path
+
 from fanops.config import Config
+from fanops.errors import ToolchainMissingError
 from fanops.ledger import Ledger
 from fanops.log import get_logger
-from fanops.errors import ToolchainMissingError
 from fanops.models import SourceState
-from fanops.stage_lock import stage_lock
 from fanops.speech_trust import _cache_is_quality_complete, _finalize_segments, _transcript_schema
+from fanops.stage_lock import stage_lock
 
 _DEFAULT_DEMUCS_MODEL = "htdemucs"
 
@@ -55,7 +61,7 @@ def whisper_cmd(src: str, out_dir: str, model: str = "turbo", language: str = ""
     langs = [x for x in (language or "").replace(",", " ").split() if x]
     if len(langs) == 1:
         cmd += ["--language", langs[0]]
-    return cmd + [src]
+    return [*cmd, src]
 
 
 def fw_cmd(src: str, out_dir: str, model: str, language: str = "") -> list[str]:

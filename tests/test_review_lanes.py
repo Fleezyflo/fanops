@@ -5,17 +5,19 @@
 # account, per-row is_cast from the affinity set, the fans-to-all header (no moment on the source is attributed),
 # the post side (lead post collapse), decided-only rows, and the empty-source guard.
 import json
+
 import pytest
 
 pytest.importorskip("flask")
-from datetime import datetime, timezone
-from fanops.config import Config
+from datetime import UTC, datetime
+
 from fanops.accounts import Accounts
+from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Source, Moment, Clip, Post, Platform, PostState, ClipState, MomentState
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.studio import views_review
 
-NOW = datetime(2026, 6, 24, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 6, 24, 12, 0, tzinfo=UTC)
 
 
 def _z(dt):

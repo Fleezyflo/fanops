@@ -7,6 +7,7 @@ fail-closed (_account_arg, lineage_stats) assert the exception propagates — no
 
 import json
 import logging
+from typing import ClassVar
 
 import pytest
 
@@ -34,6 +35,7 @@ def test_snapshot_is_restorable_logs_and_returns_false(tmp_path):
 # ── 2. vocals._demucs_env — except -> pass (cfg-less: module logger) + narrowed to ImportError ──
 def test_demucs_env_logs_on_missing_certifi(tmp_path, monkeypatch, caplog):
     import builtins
+
     from fanops import vocals
 
     real_import = builtins.__import__
@@ -55,6 +57,7 @@ def test_demucs_env_narrowed_does_not_swallow_unrelated(tmp_path, monkeypatch):
     """Narrowing bare Exception -> ImportError: a real error from certifi.where() must PROPAGATE,
     not be silently absorbed as 'certifi absent'."""
     import builtins
+
     from fanops import vocals
 
     real_import = builtins.__import__
@@ -86,7 +89,7 @@ def test_persona_facts_does_not_read_measurement_cache(tmp_path, monkeypatch):
     monkeypatch.setattr("fanops.hashtags.load_measurements", _boom)
 
     class _P:
-        hashtag_corpus = []
+        hashtag_corpus: ClassVar = []
         clip_profile = None
         framing = None
         content_focus = None
@@ -113,12 +116,12 @@ def test_preview_media_returns_none_when_no_artifact(tmp_path):
         render_id = None
         parent_id = "clip-1"
         account = "handle"
-        media_urls = []
+        media_urls: ClassVar = []
 
     class _Led:
-        posts = {"post-1": _Post()}
-        renders = {}
-        clips = {"clip-1": _Clip()}
+        posts: ClassVar = {"post-1": _Post()}
+        renders: ClassVar = {}
+        clips: ClassVar = {"clip-1": _Clip()}
 
     result = preview_media.preview_media_path(cfg, _Led(), "post-1")
     assert result is None
@@ -133,9 +136,8 @@ def test_account_arg_fails_closed_on_unreadable_accounts(tmp_path):
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.mkdir()
     flask_app = studio_app.create_app(cfg)
-    with flask_app.test_request_context("/?account=someone"):
-        with pytest.raises(OSError):
-            app_request._account_arg()
+    with flask_app.test_request_context("/?account=someone"), pytest.raises(OSError):
+        app_request._account_arg()
 
 
 # ── 8. doctor.doctor_report half_live — except -> not solid LIVE (ok=False) ──

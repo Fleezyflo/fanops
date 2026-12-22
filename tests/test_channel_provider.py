@@ -7,11 +7,13 @@ never fails). BYTE-IDENTICAL in the current world (FANOPS_LIVE unset): the no-pr
 bites once go_live writes FANOPS_LIVE (M3b)."""
 
 import json
+
 import pytest
+
+from fanops.accounts import Accounts
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Post, Platform, PostState, Clip, ClipState, Moment, MomentState
-from fanops.accounts import Accounts
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState
 from fanops.post.run import publish_due, publish_post
 
 

@@ -19,20 +19,20 @@ Behaviour is NOT re-tested here — the move changed none. The `is`-identity ass
 the behaviour through those same objects.
 """
 
-from enum import Enum
+from enum import StrEnum
 
 import pytest
 
 from fanops import models
 from fanops.ledger import Ledger
 from fanops.models import (
-    PostState,
     _LIVE_POST_STATES,
     _NOT_LIVE_POST_STATES,
     _PROTECTED_POST_STATES,
     _REVIEW_REVERT_ALLOWED,
     _REVIEW_REVERT_BLOCKED,
     _UNPROTECTED_POST_STATES,
+    PostState,
 )
 
 
@@ -70,7 +70,7 @@ def test_each_pair_is_disjoint(name, positive, complement):
     assert frozenset(positive) & frozenset(complement) == frozenset(), f"{name!r} pair overlaps"
 
 
-class _HypotheticalPostState(str, Enum):
+class _HypotheticalPostState(StrEnum):
     """Tomorrow's PostState member, stood in for without editing the live enum. Its value must not collide
     with a real one, or the control would be classified by accident and prove nothing."""
 
@@ -99,20 +99,20 @@ def test_a_new_post_state_member_would_fail_the_guard(name, positive, complement
 def test_live_post_states_membership_type_and_order_are_unchanged():
     """A TUPLE in this ORDER, not a frozenset: `post_is_remote_or_publishable` concatenates it, the protected
     superset is built by concatenating it, and test_ledger_cascade_protect asserts tuple equality."""
-    assert _LIVE_POST_STATES == (
+    assert (
         PostState.published,
         PostState.analyzed,
         PostState.submitted,
         PostState.submitting,
         PostState.needs_reconcile,
-    )
+    ) == _LIVE_POST_STATES
     assert isinstance(_LIVE_POST_STATES, tuple)
     assert PostState.awaiting_approval not in _LIVE_POST_STATES  # never shipped — not "live"
     assert PostState.queued not in _LIVE_POST_STATES  # approved, still not shipped
 
 
 def test_protected_post_states_membership_type_and_order_are_unchanged():
-    assert _PROTECTED_POST_STATES == (
+    assert (
         PostState.published,
         PostState.analyzed,
         PostState.submitted,
@@ -121,7 +121,7 @@ def test_protected_post_states_membership_type_and_order_are_unchanged():
         PostState.awaiting_approval,
         PostState.queued,
         PostState.retired,
-    )
+    ) == _PROTECTED_POST_STATES
     assert isinstance(_PROTECTED_POST_STATES, tuple)
 
 
@@ -132,8 +132,17 @@ def test_protected_is_a_strict_superset_of_live():
 
 
 def test_review_revert_blocked_membership_is_unchanged():
-    assert _REVIEW_REVERT_BLOCKED == frozenset(
-        {PostState.published, PostState.analyzed, PostState.needs_reconcile, PostState.submitting, PostState.submitted}
+    assert (
+        frozenset(
+            {
+                PostState.published,
+                PostState.analyzed,
+                PostState.needs_reconcile,
+                PostState.submitting,
+                PostState.submitted,
+            }
+        )
+        == _REVIEW_REVERT_BLOCKED
     )
 
 

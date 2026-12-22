@@ -1,21 +1,23 @@
 """Duration is the picked window — no owner band, no ingest floor."""
 
 from __future__ import annotations
+
+import contextlib
 import inspect
 import json
 
 import pytest
 
-from fanops.accounts import Accounts, Account, _hydrate_from_personas
+from fanops.accounts import Account, Accounts, _hydrate_from_personas
+from fanops.clip import render_moment
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import MomentPick
-from fanops.moments import validate_pick, _persona_entry, _pick_personas, request_moment_hooks
-from fanops.personas import Persona
+from fanops.moments import _persona_entry, _pick_personas, request_moment_hooks, validate_pick
 from fanops.persona_directives import compose_breakdown, produces_summary
 from fanops.persona_store import add_persona
+from fanops.personas import Persona
 from fanops.prompts import moment_pick_prompt
-from fanops.clip import render_moment
 from fanops.window_math import fit_window
 from tests.test_moments import _src
 
@@ -86,10 +88,8 @@ def test_fit_window_sites_eof_clamp_only(tmp_path, mocker, site):
         from fanops.models import Fmt, MomentState
 
         led.moments["mom_1"] = led.moments["mom_1"].model_copy(update={"state": MomentState.decided})
-        try:
+        with contextlib.suppress(Exception):
             render_moment(led, cfg, "mom_1", aspect=Fmt.r9x16)
-        except Exception:
-            pass
         assert spy.called
         kw = spy.call_args.kwargs
         assert kw.get("lo") == 0.0 and kw.get("hi") == 60.0
@@ -229,8 +229,8 @@ def test_compose_and_produces_summary_no_length_tokens(tmp_path):
 
 
 def test_no_new_model_fields():
-    from fanops.models import Moment
     from fanops.accounts import Account
+    from fanops.models import Moment
     from fanops.personas import Persona
 
     for forbidden in ("pick_lens", "recipe", "open", "shape", "hook_burn"):

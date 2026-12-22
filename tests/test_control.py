@@ -5,8 +5,9 @@ input. This contract is fail-OPEN but LOUD: missing/empty/oversize each degrade 
 warning), never crash an autonomous run. Mirrors config.tuning()'s fail-open-with-warning style."""
 
 import logging
+
 from fanops.config import Config
-from fanops.control import load_guidance, _MAX_GUIDANCE_BYTES
+from fanops.control import _MAX_GUIDANCE_BYTES, load_guidance
 
 
 def _cfg(tmp_path):

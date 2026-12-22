@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from fanops.config import Config
 from fanops.controlio import write_json_atomic
@@ -58,7 +58,8 @@ def _load_cooldown_blob(cfg: Config) -> dict:
     p = _cooldown_path(cfg)
     if not p.exists():
         return {}
-    from fanops.errors import ControlFileError, reason as _reason
+    from fanops.errors import ControlFileError
+    from fanops.errors import reason as _reason
 
     try:
         import json
@@ -72,7 +73,7 @@ def _load_cooldown_blob(cfg: Config) -> dict:
 
 
 def _utc_day(now: datetime) -> str:
-    return now.astimezone(timezone.utc).date().isoformat()
+    return now.astimezone(UTC).date().isoformat()
 
 
 def _is_auth_hold(rec: dict) -> bool:
@@ -100,14 +101,12 @@ def _block_view_for_rec(rec: dict, now: datetime) -> dict | None:
         ts = None
     if ts is not None:
         if ts.tzinfo is None:
-            ts = ts.replace(tzinfo=timezone.utc)
+            ts = ts.replace(tzinfo=UTC)
         if now < ts:
             return dict(rec)
     used = _day_used(rec, now)
     if used >= _SCRAPE_DAY_BUDGET:
-        reset = datetime.combine(
-            now.astimezone(timezone.utc).date() + timedelta(days=1), datetime.min.time(), tzinfo=timezone.utc
-        )
+        reset = datetime.combine(now.astimezone(UTC).date() + timedelta(days=1), datetime.min.time(), tzinfo=UTC)
         view = {"reason": "budget", "day": _utc_day(now), "used": used, "until": reset.isoformat()}
         if isinstance(rec.get("streak"), (int, float)):
             view["streak"] = int(rec["streak"])
@@ -163,14 +162,14 @@ def _is_frozen(rec: dict, now: datetime) -> bool:
     if ts is None:
         return False
     if ts.tzinfo is None:
-        ts = ts.replace(tzinfo=timezone.utc)
+        ts = ts.replace(tzinfo=UTC)
     return now < ts
 
 
 def scrape_user_blocked(cfg: Config, user: str, now: datetime | None = None) -> bool:
     """True when frozen, auth-held, or day-budget-exhausted (`_day_room` ≤ 0). Fails closed: an
     unreadable cooldown file raises ControlFileError."""
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     return _block_view_for_rec(_account_rec(_load_cooldown_blob(cfg), user), now) is not None
 
 
@@ -216,7 +215,7 @@ def _pick_healthy_scrape_user(cfg: Config, now: datetime) -> str | None:
 
 def _day_room(cfg: Config, user: str | None = None, now: datetime | None = None) -> int:
     """Remaining UTC-day request-units for this scrape identity. Lock and remesure share this."""
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     blob = _load_cooldown_blob(cfg)
     if user:
         rec = _account_rec(blob, user)
@@ -238,7 +237,7 @@ def _charge_scrape_user(
     cfg: Config, user: str | None, n: int, *, now=None, stop_exc: BaseException | None = None
 ) -> dict | None:
     """Charge +n live requests onto accounts[user].used (legacy blob when user is None)."""
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     n = max(int(n), 0)
     if stop_exc is not None:
         reason, delay_s = _freeze_for(stop_exc)

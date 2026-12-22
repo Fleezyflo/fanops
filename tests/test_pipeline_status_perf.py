@@ -2,15 +2,15 @@
 """ISSUE-1 step-1: source_backlog is a read — no mkdir on the render path — plus a byte-identical
 behavioral guard on a MULTI-source fixture that exercises every bucket at once."""
 
+from fanops.agentstep import write_request
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Source, SourceState
-from fanops.agentstep import write_request
 from fanops.pipeline_status import (
     source_backlog,
-    visible_source_ids,
-    top_wait_line,
     source_wait_line,
+    top_wait_line,
+    visible_source_ids,
 )
 
 

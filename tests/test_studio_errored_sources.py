@@ -4,11 +4,12 @@
 # surfaces the error state (strip count + Run-tab list with the reason) and a Resume button wired to the
 # SAME stage-aware helper the CLI uses (pipeline.resume_source, MOL-121) — no parallel implementation.
 import json
+from datetime import UTC
+
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Source, SourceState
-from fanops.studio import views, actions
-from fanops.studio import views_run
+from fanops.studio import actions, views, views_run
 
 
 def _cfg(tmp_path, monkeypatch):
@@ -36,14 +37,15 @@ def _add_errored(cfg, sid="src_1", *, reason="TimeoutExpired: ffmpeg ... timed o
 
 
 def _seed_strip_metrics(cfg, *, blocked_gates=0, recoverable_sources=0, errored_first_id=None, failed=0):
-    from datetime import datetime, timezone
+    from datetime import datetime
+
     from fanops.timeutil import iso_z
 
     cfg.control.mkdir(parents=True, exist_ok=True)
     cfg.strip_metrics_path.write_text(
         json.dumps(
             {
-                "checked_at": iso_z(datetime.now(timezone.utc)),
+                "checked_at": iso_z(datetime.now(UTC)),
                 "blocked_gates": blocked_gates,
                 "recoverable_sources": recoverable_sources,
                 "errored_first_id": errored_first_id,

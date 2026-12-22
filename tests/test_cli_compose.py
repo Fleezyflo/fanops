@@ -2,10 +2,11 @@
 # file) + the verb's spec wiring via stdout JSON. The engine itself (real MoviePy) is covered by
 # test_compose.py; a garbage base clip fail-opens (composed=false, exit 1) without mocking compose_clip.
 import json
+
 from fanops.cli import main
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Source, Moment, Clip, ClipState, MomentState, Fmt
+from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Source
 
 
 def _seed_clip(cfg, *, with_file=True, hook="THE DROP"):

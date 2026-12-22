@@ -10,14 +10,17 @@ from disk (so the variant posts genuinely round-trip the on-disk ledger — no i
 A/B loop, closed, observed on disk rather than asserted in memory."""
 
 from __future__ import annotations
+
 import json
+
 import pytest
+
+from fanops.agentstep import request_path
+from fanops.caption import request_captions
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Source, Moment, Clip, Post, MomentState, ClipState, PostState, Platform
-from fanops.caption import request_captions
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.prompts import caption_prompt
-from fanops.agentstep import request_path
 
 pytestmark = pytest.mark.integration
 

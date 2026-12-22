@@ -2,11 +2,15 @@
 # The load-bearing safety: the operator's live ledger (carrying awaiting_approval posts) migrates v2->v3
 # WITHOUT losing a single row and stamps created_at on every Source + Post. Idempotent; never raises on a
 # torn/naive/non-str row; the newer-ledger refusal + the v0 hop-chain stay intact.
-import json, os, time
+import json
+import os
+import time
+
 import pytest
+
 from fanops.config import Config
-from fanops.ledger import Ledger, SCHEMA_VERSION
 from fanops.errors import ControlFileError
+from fanops.ledger import SCHEMA_VERSION, Ledger
 from fanops.timeutil import parse_iso
 
 
@@ -252,7 +256,7 @@ def test_newer_schema_still_refused(tmp_path):
     cfg = Config(root=tmp_path)
     raw = {"schema_version": SCHEMA_VERSION + 1, "sources": {}, "moments": {}, "clips": {}, "posts": {}}
     _write(cfg, raw)
-    with pytest.raises(ControlFileError, match="schema|upgrade"):
+    with pytest.raises(ControlFileError, match=r"schema|upgrade"):
         Ledger.load(cfg)
 
 

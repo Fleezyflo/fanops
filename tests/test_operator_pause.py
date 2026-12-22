@@ -9,16 +9,17 @@
 #      daemon.status, doctor and the Prometheus gauge read), and
 #   3. daemon.status() reports the pause honestly instead of "no successful pass in Ns".
 from __future__ import annotations
+
 import json
 import subprocess
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
-from fanops.config import Config
-from fanops import daemon
-from fanops.pipeline_run import paused, set_paused, _paused_path
 import fanops.cli as cli
+from fanops import daemon
+from fanops.config import Config
+from fanops.pipeline_run import _paused_path, paused, set_paused
 
 
 def _records(cfg, stage: str) -> list[dict]:
@@ -177,7 +178,7 @@ def test_daemon_status_reports_paused_verdict(tmp_path, _no_launchctl):
     # needs its own pin or it ships untested. A paused pump completes no passes by design; reporting
     # that as "no successful pass in Ns" is a lie the operator would page on.
     cfg = Config(root=tmp_path)
-    _loop_heartbeat(cfg, datetime.now(timezone.utc).isoformat())
+    _loop_heartbeat(cfg, datetime.now(UTC).isoformat())
 
     assert daemon.status(cfg, interval=600)["pass_verdict"] == "passes completing"  # control
     set_paused(cfg, True)
@@ -188,8 +189,8 @@ def test_paused_verdict_beats_a_stale_heartbeat(tmp_path, _no_launchctl):
     # The branch is FIRST for a reason: a long pause makes the last completed pass arbitrarily old,
     # and "no successful pass in 7200s" would send the operator hunting a crash-loop they caused.
     cfg = Config(root=tmp_path)
-    old = datetime.now(timezone.utc).timestamp() - 7200
-    _loop_heartbeat(cfg, datetime.fromtimestamp(old, timezone.utc).isoformat())
+    old = datetime.now(UTC).timestamp() - 7200
+    _loop_heartbeat(cfg, datetime.fromtimestamp(old, UTC).isoformat())
 
     assert daemon.status(cfg, interval=600)["pass_verdict"].startswith("no successful pass in")  # control
     set_paused(cfg, True)

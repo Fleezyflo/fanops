@@ -4,32 +4,31 @@
 # EXACT idempotency, terminal-after-discard, content-addressed identity, reserved-account ONE-SHOT allowlist,
 # filesystem containment, ATOMIC render finalization, discard identity-binding + TOCTOU, run-authenticated
 # cancellation, finite/bounded time validation, and a read-only NON-DISCLOSIVE baseline capture/compare.
-import json
 import argparse
+import json
 import subprocess
 from pathlib import Path
+
 import pytest
+
+from fanops import canary, canary_baseline, canary_identity
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import (
-    Source,
-    Moment,
-    Clip,
     Batch,
-    Post,
-    SourceState,
-    MomentState,
-    ClipState,
     BatchState,
-    PostState,
-    Platform,
+    Clip,
+    ClipState,
     Fmt,
+    Moment,
+    MomentState,
+    Platform,
+    Post,
+    PostState,
+    Source,
+    SourceState,
 )
-from fanops import canary
-from fanops import canary_baseline
-from fanops import canary_identity
 from tests.fixtures.ffmpeg_stderr import STDERR, assert_tail, logged
-
 
 # ---------- fixtures / helpers ----------
 
@@ -55,7 +54,7 @@ def _seed(
         "backends": {"tiktok": backend} if backend else {},
         "persona_id": persona_id,
     }
-    accounts = [acct] + list(extra_accounts or [])
+    accounts = [acct, *(extra_accounts or [])]
     cfg.accounts_path.write_text(json.dumps({"accounts": accounts}))
     per = (
         personas
@@ -237,7 +236,7 @@ def test_prepare_creates_one_source_moment_clip_batch_zero_posts_zero_renders(tm
 
 
 def test_prepare_clip_queued_not_globally_seedable_but_reusable(tmp_path, stub_render):
-    from fanops.crosspost import _seed_clips, _REUSABLE_CLIP_STATES
+    from fanops.crosspost import _REUSABLE_CLIP_STATES, _seed_clips
 
     cfg = Config(root=tmp_path)
     _seed(cfg)
@@ -302,16 +301,16 @@ def test_run_identity_deterministic_and_input_sensitive(tmp_path):
         {"run_label": "z"},
         {"media_sha256": "b" * 64},
     ]:
-        base = dict(
-            media_sha256="a" * 64,
-            start=0.0,
-            end=4.0,
-            segments=None,
-            caption="c",
-            hashtags=["x"],
-            hook=None,
-            run_label=None,
-        )
+        base = {
+            "media_sha256": "a" * 64,
+            "start": 0.0,
+            "end": 4.0,
+            "segments": None,
+            "caption": "c",
+            "hashtags": ["x"],
+            "hook": None,
+            "run_label": None,
+        }
         base.update(chg)
         assert canary._run_id_from_name(canary._canonical_run_name(**base)) != rid, chg
 
@@ -881,8 +880,8 @@ def test_cancel_audit_failure_leaves_post_retired_with_warning(tmp_path, stub_re
 def test_retired_canary_post_cannot_publish_requeue_or_remint(tmp_path, stub_render):
     # exercise the ACTUAL guarded entry points, not just state membership: the real publish path
     # (publish_due, which also runs the daemon transient-failed requeue) and the crosspost re-mint seed predicate.
-    from fanops.post.run import publish_due
     from fanops.crosspost import _seed_clips
+    from fanops.post.run import publish_due
 
     cfg = Config(root=tmp_path)
     _seed(cfg)
@@ -1466,7 +1465,11 @@ def test_baseline_discloses_nothing_verbatim_across_the_whole_manifest(tmp_path)
 
 
 def test_prepare_invokes_no_pipeline_publish_or_network(tmp_path, stub_render, monkeypatch):
-    import fanops.pipeline, fanops.crosspost, fanops.post.run, fanops.reconcile, fanops.studio.actions_crosspost
+    import fanops.crosspost
+    import fanops.pipeline
+    import fanops.post.run
+    import fanops.reconcile
+    import fanops.studio.actions_crosspost
 
     spies = {}
     for mod, name in [

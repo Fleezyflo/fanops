@@ -6,12 +6,13 @@ calls launchctl.
 """
 
 from __future__ import annotations
+
 import fcntl
 import os
 import subprocess
 
-from fanops.config import Config
 from fanops import daemon
+from fanops.config import Config
 
 
 def _cfg(tmp_path):

@@ -4,9 +4,10 @@ core no-[studio] install never touches it. Reads use lock-free Ledger.load (atom
 guarantees a complete file); writes go through studio.actions (one Ledger.transaction each)."""
 
 from __future__ import annotations
+
 import logging
 import os
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from flask import Flask, render_template, request
@@ -14,15 +15,19 @@ from flask import Flask, render_template, request
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Platform
-from fanops.studio import views, actions
-from fanops.studio import actions_approve
-from fanops.studio import actions_publish
-from fanops.studio import views_common
-from fanops.studio import views_home
-from fanops.studio import views_posted
-from fanops.studio import views_review
-from fanops.studio import views_run
-from fanops.studio import views_schedule
+from fanops.persona_directives import lever_catalog  # the code-derived lever catalog (every option + its real effect)
+from fanops.studio import (
+    actions,
+    actions_approve,
+    actions_publish,
+    views,
+    views_common,
+    views_home,
+    views_posted,
+    views_review,
+    views_run,
+    views_schedule,
+)
 from fanops.studio.app_request import (
     _account_arg,
     _compact_arg,
@@ -33,7 +38,6 @@ from fanops.studio.app_request import (
     _ultra_arg,
     _view_arg,
 )
-from fanops.persona_directives import lever_catalog  # the code-derived lever catalog (every option + its real effect)
 from fanops.timeutil import (
     to_local_display,
     to_local_display_hybrid,
@@ -60,7 +64,7 @@ _SPINE_HERE = {"index": None, "run_panel": "make", "review": "review", "schedule
 _INFLIGHT_SURFACES = set(_SPINE_HERE) | {"publish_panel"}
 
 _HERE = Path(__file__).resolve().parent
-_START_TIME = datetime.now(timezone.utc).isoformat()
+_START_TIME = datetime.now(UTC).isoformat()
 _PID = os.getpid()
 _GENERATION = os.environ.get("FANOPS_STUDIO_GENERATION")
 
@@ -114,9 +118,7 @@ def create_app(cfg: Config) -> Flask:
     # Both return "" on None/absent/garbage, so a display cell reads `{{ t | localdt or '—' }}` (filter binds
     # tighter than `or` in Jinja, so the dash is the fallback for an empty/missing time).
     app.jinja_env.filters["localdt"] = lambda ts: to_local_display(ts, cfg=cfg)
-    app.jinja_env.filters["localdt_hybrid"] = lambda ts: to_local_display_hybrid(
-        ts, cfg=cfg, now=datetime.now(timezone.utc)
-    )
+    app.jinja_env.filters["localdt_hybrid"] = lambda ts: to_local_display_hybrid(ts, cfg=cfg, now=datetime.now(UTC))
     app.jinja_env.filters["localinput"] = lambda ts: to_local_input(ts, cfg=cfg)
     # Face 4: group the editable Review cards by their REAL Batch (Post.batch_id) for collapsible
     # per-batch <details> sections. Pure read-model helper (views), exposed as a filter so the
@@ -221,6 +223,7 @@ def create_app(cfg: Config) -> Flask:
         if here is _SPINE_SKIP:
             return {}
         from flask import g
+
         from fanops.errors import ControlFileError
 
         try:
@@ -261,6 +264,7 @@ def create_app(cfg: Config) -> Flask:
         """MOL-728: deployment freshness fingerprint. The managed-service lifecycle
         uses this to verify the resident was successfully cycled onto current code."""
         from flask import jsonify
+
         from fanops.cli import _running_code_sha
 
         return jsonify(
@@ -277,6 +281,7 @@ def create_app(cfg: Config) -> Flask:
     def metrics():
         """MOL-357: Prometheus text metrics from ledger + HealthReport. Fail-open — never 500."""
         from flask import Response
+
         from fanops.health_model import render_prometheus_metrics
 
         return Response(render_prometheus_metrics(cfg), mimetype="text/plain; version=0.0.4; charset=utf-8")
@@ -352,7 +357,7 @@ def create_app(cfg: Config) -> Flask:
         # download (/media/<post_id>) + the caption to copy + a "Mark posted" button. Capped to a page
         # (the 164-<video>-at-once perf problem); the total stays visible with a show-more link.
         account = _account_arg()
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         rows_full = views_run.publish_queue(cfg, now=now)  # universe for chips
         rows = rows_full if account is None else views_run.publish_queue(cfg, now=now, account=account)
         page = views_common.paginate(rows, _offset_arg())

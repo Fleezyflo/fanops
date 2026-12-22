@@ -2,13 +2,14 @@
 # Posts are born `awaiting_approval`; NOTHING publishes until the operator promotes them to `queued`.
 # These tests pin the gate's safety contract: publish_due never fires an unapproved post, and the
 # ledger transitions are in-lock guarded (a wrong-state call is a clean no-op).
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Post, Platform, PostState, Clip, ClipState, Moment, MomentState
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState
 from fanops.timeutil import iso_z
 
-_NOW = datetime(2026, 1, 1, tzinfo=timezone.utc)
+_NOW = datetime(2026, 1, 1, tzinfo=UTC)
 _PAST = "2020-01-01T00:00:00Z"
 _FUTURE = "2099-01-01T00:00:00Z"
 

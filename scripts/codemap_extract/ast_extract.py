@@ -65,10 +65,11 @@ class _Extractor(ast.NodeVisitor):
         self.visit_FunctionDef(node)  # type: ignore[arg-type]
 
     def visit_ClassDef(self, node: ast.ClassDef) -> None:
-        methods: list[dict] = []
-        for item in node.body:
-            if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                methods.append({"name": item.name, "line": item.lineno, "calls": sorted(self._collect_calls(item))})
+        methods: list[dict] = [
+            {"name": item.name, "line": item.lineno, "calls": sorted(self._collect_calls(item))}
+            for item in node.body
+            if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))
+        ]
         self.classes.append({"name": node.name, "line": node.lineno, "methods": methods})
         self._class_stack.append(node.name)
         self.generic_visit(node)

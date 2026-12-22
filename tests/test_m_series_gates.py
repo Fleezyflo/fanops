@@ -5,14 +5,16 @@
 # Review (R3 audit trail), never left in the bucket as a silent landmine the next `publish_due`
 # would fire on.
 import json
-from datetime import datetime, timezone, timedelta
+import pathlib
+from datetime import UTC, datetime, timedelta
+
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Post, Platform, PostState, Clip, ClipState, Source, Moment, MomentState, Fmt
+from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.studio import actions_schedule
 from fanops.timeutil import iso_z
 
-_NOW = datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
+_NOW = datetime(2026, 1, 1, 12, 0, 0, tzinfo=UTC)
 
 
 def _z(dt):
@@ -139,4 +141,3 @@ def test_golive_past_due_gate_uses_shared_helper():
 
 
 # Path import for the C1 source-grep
-import pathlib

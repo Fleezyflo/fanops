@@ -2,8 +2,12 @@
 """Shared media probing: extension allowlist, PII name filter, content hash, ffprobe wrappers."""
 
 from __future__ import annotations
-import hashlib, re, subprocess
+
+import hashlib
+import re
+import subprocess
 from pathlib import Path
+
 from fanops.errors import ToolchainMissingError
 
 MEDIA_EXT = {".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi", ".jpg", ".jpeg", ".png", ".heic", ".mp3", ".wav", ".m4a"}

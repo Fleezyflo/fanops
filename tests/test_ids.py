@@ -1,6 +1,9 @@
 # tests/test_ids.py
-import subprocess, sys
-from fanops.ids import make_id, child_id, surface_key
+import subprocess
+import sys
+from pathlib import Path
+
+from fanops.ids import child_id, make_id, surface_key
 
 
 def test_make_id_deterministic():
@@ -41,6 +44,7 @@ def test_sha1_digests_unchanged_after_usedforsecurity_flag():
     # Call the production seed functions; hash their documented inputs independently so a formula
     # drift (not a copied digest literal) is what this pin catches.
     import hashlib
+
     from fanops.crosspost import _seed
     from fanops.ids import _hash
     from fanops.studio.views_common import account_color_hue
@@ -64,7 +68,7 @@ def test_no_builtin_hash_in_source():
     # docstring are correctly ignored (a naive `"hash(" in src` would false-positive on them).
     import ast
 
-    tree = ast.parse(open("src/fanops/ids.py").read())
+    tree = ast.parse(Path("src/fanops/ids.py").read_text())
     builtin_hash_calls = [
         n for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "hash"
     ]

@@ -5,15 +5,15 @@
 # convergence check correctly kept spinning. The fix derives every surface from the awaiting dict / the
 # single GATE_KINDS tuple, so a future gate can never be silently omitted. (P11/MOL-152: the moment_casting
 # gate was torn down with the v9 casting schema, so GATE_KINDS is now the three surviving kinds.)
-from fanops.config import Config
-from fanops.cli import _gates_blocked_note, cmd_status
 import fanops.pipeline as pipeline
+from fanops.cli import _gates_blocked_note, cmd_status
+from fanops.config import Config
 
 
 def test_gate_kinds_is_the_single_source_of_all_three():
     from fanops.responder import _SCHEMA
 
-    assert pipeline.GATE_KINDS == tuple(_SCHEMA)
+    assert tuple(_SCHEMA) == pipeline.GATE_KINDS
 
 
 def test_blocked_note_flags_a_stuck_moment_hooks_gate():

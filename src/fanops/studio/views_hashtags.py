@@ -3,14 +3,14 @@
 Every projection is a local file + ledger read."""
 
 from __future__ import annotations
+
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
-from typing import Optional
+from datetime import UTC, datetime
 
 from fanops.config import Config
+from fanops.hashtags import SIZE_FIELD, TREND_FIELD, like_rank_key, load_measurements, tag_size, tag_trend
 from fanops.ledger import Ledger
 from fanops.log import get_logger
-from fanops.hashtags import SIZE_FIELD, TREND_FIELD, load_measurements, like_rank_key, tag_size, tag_trend
 
 # TWO different Instagram fields, shown separately and never merged into one "score" (MOL-692): SIZE is
 # the tag's own lifetime post volume; TREND is the best plays on a Reel it carried in the last 7 days.
@@ -26,7 +26,7 @@ class LockRow:
     sid: str
     title: str
     n: int
-    researched_at: Optional[str]
+    researched_at: str | None
     tags: list = field(default_factory=list)
     state: str = "missing"
 
@@ -38,8 +38,8 @@ class StoreStatus:
     state: str  # "empty" (no cache yet) | "unreadable" (parse error) | "ok"
     size_label: str = SIZE_LABEL
     trend_label: str = TREND_LABEL
-    age: Optional[str] = None
-    oldest: Optional[str] = None
+    age: str | None = None
+    oldest: str | None = None
     tags: list = field(default_factory=list)  # [{tag, size, trend}] like_rank_key order
 
 
@@ -50,7 +50,7 @@ class HashtagsPage:
     locks: list = field(default_factory=list)
     lock_ready: int = 0
     lock_total: int = 0
-    store: Optional[StoreStatus] = None
+    store: StoreStatus | None = None
 
 
 def _store_status(cfg: Config) -> StoreStatus:
@@ -71,7 +71,7 @@ def _store_status(cfg: Config) -> StoreStatus:
         return StoreStatus(state="unreadable")
     m = load_measurements(cfg)
     try:
-        age = datetime.fromtimestamp(p.stat().st_mtime, tz=timezone.utc).isoformat()
+        age = datetime.fromtimestamp(p.stat().st_mtime, tz=UTC).isoformat()
     except OSError:
         age = None
     stamps = [r.get("measured_at") for r in m.values() if isinstance(r.get("measured_at"), str)]
@@ -117,7 +117,7 @@ def _lock_rows(cfg: Config, led: Ledger) -> list:
 
 
 def hashtags_page(
-    cfg: Config, *, led: Optional[Ledger] = None, edit_href: str = "", now: Optional[datetime] = None
+    cfg: Config, *, led: Ledger | None = None, edit_href: str = "", now: datetime | None = None
 ) -> HashtagsPage:
     """Assemble the /hashtags read-model with ZERO network. `led` is injected by the route.
     `edit_href` / `now` are accepted for call-compat."""

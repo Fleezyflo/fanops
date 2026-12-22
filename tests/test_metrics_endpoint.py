@@ -1,6 +1,7 @@
 """MOL-357: Prometheus-style GET /metrics on the Studio app."""
 
 import json
+
 import pytest
 
 pytest.importorskip("flask")

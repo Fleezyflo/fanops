@@ -4,11 +4,11 @@
 # fallback, never 500) when ffmpeg is missing/fails. The frame extraction engine is covered by discover
 # tests; here we prove the route's resolve/cache/guard wiring.
 import fanops.studio.thumb_media as thumb_mod
-from fanops.studio.thumb_media import _TRANSPARENT_GIF
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Source, Moment, Clip, ClipState, MomentState, Fmt
+from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Source
 from fanops.studio.app import create_app
+from fanops.studio.thumb_media import _TRANSPARENT_GIF
 
 
 def _seed_clip(cfg):

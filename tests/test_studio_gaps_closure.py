@@ -1,15 +1,16 @@
 # Gap-closure: preview media, review_nav, casting gates, retry rate-limit.
 import json
 from pathlib import Path
+
 import pytest
 
 pytest.importorskip("flask")
+from datetime import UTC
+
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Source, Moment, Clip, Post, Platform, PostState, ClipState, MomentState, Fmt, ErrorKind
-from fanops.studio import actions
-from fanops.studio import actions_recover
-from fanops.studio import views_home
+from fanops.models import Clip, ClipState, ErrorKind, Fmt, Moment, MomentState, Platform, Post, PostState, Source
+from fanops.studio import actions, actions_recover, views_home
 from fanops.studio.preview_media import preview_media_path
 
 
@@ -100,7 +101,8 @@ def test_preview_media_returns_playable_path(tmp_path):
 
 def test_retry_rate_limited_failures(tmp_path):
     # The operator's retry skips the daemon's one-hour rate-limit cool-off: a 429 taken this second re-queues at once.
-    from datetime import datetime, timezone
+    from datetime import datetime
+
     from fanops.timeutil import iso_z
 
     cfg = Config(root=tmp_path)
@@ -112,7 +114,7 @@ def test_retry_rate_limited_failures(tmp_path):
             "state": PostState.failed,
             "error_reason": "zernio 429",
             "error_kind": ErrorKind.rate_limit,
-            "submission_started_at": iso_z(datetime.now(timezone.utc)),
+            "submission_started_at": iso_z(datetime.now(UTC)),
         }
     )
     led.posts["p0"] = p

@@ -1,9 +1,10 @@
 """Dryrun boundary — preview sidecar without distribution."""
 
 from __future__ import annotations
+
 from fanops.config import Config
-from fanops.models import Post
 from fanops.log import get_logger
+from fanops.models import Post
 
 
 def _handle_dryrun_boundary(cfg: Config, post: Post, *, post_id: str | None = None) -> None:

@@ -8,7 +8,9 @@
 # Observed live 2026-07-16: the pump sat on a day-old SHA through 18 merges while the keeper logged
 # "skipping to avoid a restart storm" every 120s. These pin the parse and the real-platform behaviour.
 import subprocess
+
 import pytest
+
 from fanops.daemon import _parse_etime, _pump_pid_age_s
 
 

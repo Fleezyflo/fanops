@@ -1,18 +1,18 @@
 """Studio schedule-tab mutations (no Flask)."""
 
 from __future__ import annotations
-from datetime import datetime, timedelta, timezone
-from typing import Optional
 
+from datetime import UTC, datetime, timedelta
+
+from fanops.audit import write_audit
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import PostState
-from fanops.audit import write_audit
 from fanops.log import get_logger
-from fanops.timeutil import parse_iso, iso_z, is_scheduled_due
-from fanops.studio.views_common import _imminent
+from fanops.models import PostState
 from fanops.studio.actions_common import ActionResult, _now
 from fanops.studio.actions_edit import _guard_editable_post
+from fanops.studio.views_common import _imminent
+from fanops.timeutil import is_scheduled_due, iso_z, parse_iso
 
 SNOOZE_DAYS = 365
 
@@ -22,11 +22,11 @@ def _normalize_z(new_time: str) -> str:
     and re-emit the canonical ...Z aware form. Raises ValueError on unparseable input."""
     dt = parse_iso(new_time)  # raises ValueError on garbage
     if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)  # explicit UTC coercion (never local-tz guess)
+        dt = dt.replace(tzinfo=UTC)  # explicit UTC coercion (never local-tz guess)
     return iso_z(dt)
 
 
-def reschedule_post(cfg: Config, post_id: str, new_time: str, *, now: Optional[datetime] = None) -> ActionResult:
+def reschedule_post(cfg: Config, post_id: str, new_time: str, *, now: datetime | None = None) -> ActionResult:
     now = _now(now)
     try:
         z = _normalize_z(new_time)  # OUTSIDE the lock: reject bad input early
@@ -42,7 +42,7 @@ def reschedule_post(cfg: Config, post_id: str, new_time: str, *, now: Optional[d
     return ActionResult(ok=True, detail={"post_id": post_id, "scheduled_time": z})
 
 
-def clear_time(cfg: Config, post_id: str, *, now: Optional[datetime] = None) -> ActionResult:
+def clear_time(cfg: Config, post_id: str, *, now: datetime | None = None) -> ActionResult:
     """P1: deliberately DROP a post's scheduled_time. On an awaiting post just clears it. On a QUEUED post,
     FIRST sends it back to awaiting_approval (unapprove) THEN clears — both in ONE transaction, in that order,
     so the post is NEVER persisted as queued-and-timeless (which publish_due would publish-now). Reuses
@@ -60,7 +60,7 @@ def clear_time(cfg: Config, post_id: str, *, now: Optional[datetime] = None) -> 
     return ActionResult(ok=True, detail={"post_id": post_id})
 
 
-def accept_suggested_account(cfg: Config, handle: str, *, now: Optional[datetime] = None) -> ActionResult:
+def accept_suggested_account(cfg: Config, handle: str, *, now: datetime | None = None) -> ActionResult:
     """Apply batch spread suggestions to every queued post on one account."""
     from fanops.studio.actions_approve import _apply_schedule_for_account
 
@@ -74,7 +74,7 @@ def accept_suggested_account(cfg: Config, handle: str, *, now: Optional[datetime
     return ActionResult(ok=True, detail={"rescheduled": moved, "outcome": "suggestions_accepted", "handle": handle})
 
 
-def snooze_clip(cfg: Config, clip_id: str, *, now: Optional[datetime] = None) -> ActionResult:
+def snooze_clip(cfg: Config, clip_id: str, *, now: datetime | None = None) -> ActionResult:
     """Push every non-imminent queued post of a clip ~SNOOZE_DAYS into the future, in ONE
     transaction (atomic — never a partial snooze). Spreads via suggest_times_for_batch (lead base =
     now+SNOOZE_DAYS) so same-account multi-platform posts don't lockstep. Inline imminence + state
@@ -102,7 +102,7 @@ def snooze_clip(cfg: Config, clip_id: str, *, now: Optional[datetime] = None) ->
     return ActionResult(ok=True, detail={"clip_id": clip_id, "count": len(posts), "scheduled_time": z})
 
 
-def _seconds_away(scheduled_time: Optional[str], now: datetime, *, window_s: int = 60) -> bool:
+def _seconds_away(scheduled_time: str | None, now: datetime, *, window_s: int = 60) -> bool:
     """M3: a tight protect-window for reschedule — TRUE only when the post fires in the next
     `window_s` seconds (default 60). PAST-DUE posts are NOT protected (the operator's complaint:
     'Reschedule all silently reschedules nothing' is exactly the bug where past-due was treated
@@ -115,11 +115,11 @@ def _seconds_away(scheduled_time: Optional[str], now: datetime, *, window_s: int
     except (ValueError, TypeError):
         return False  # unparseable -> respread, never protect
     if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
+        dt = dt.replace(tzinfo=UTC)
     return now <= dt <= now + timedelta(seconds=window_s)
 
 
-def reschedule_bucket(cfg: Config, *, now: Optional[datetime] = None, handle: Optional[str] = None) -> ActionResult:
+def reschedule_bucket(cfg: Config, *, now: datetime | None = None, handle: str | None = None) -> ActionResult:
     """Routine re-spread of the APPROVED bucket: re-stagger every queued (approved) post onto a fresh
     cadence starting from `now`, reusing the M4 batch-aware spread engine (suggest_times_for_batch) so
     Approve and Reschedule share ONE cadence story — a single source of truth, no drift. Past-due posts
@@ -162,7 +162,7 @@ def reschedule_bucket(cfg: Config, *, now: Optional[datetime] = None, handle: Op
 
 
 def shift_account_schedule(
-    cfg: Config, handle: str, hours: float | str, *, now: Optional[datetime] = None
+    cfg: Config, handle: str, hours: float | str, *, now: datetime | None = None
 ) -> ActionResult:
     """Nudge every queued post for one account by a fixed offset — preserves relative spacing.
     MOL-726: `hours` arrives raw off the Schedule form, so parse AND range-check it here — before the
@@ -190,7 +190,7 @@ def shift_account_schedule(
                 try:
                     dt = parse_iso(p.scheduled_time)
                     if dt.tzinfo is None:
-                        dt = dt.replace(tzinfo=timezone.utc)
+                        dt = dt.replace(tzinfo=UTC)
                     p.scheduled_time = iso_z(dt + delta)
                     moved += 1
                 except (ValueError, TypeError):
@@ -201,7 +201,7 @@ def shift_account_schedule(
     return ActionResult(ok=True, detail={"shifted": moved, "handle": handle, "hours": hours})
 
 
-def reschedule_account(cfg: Config, handle: str, *, now: Optional[datetime] = None) -> ActionResult:
+def reschedule_account(cfg: Config, handle: str, *, now: datetime | None = None) -> ActionResult:
     """M3 per-account respread: re-stagger one account's queued posts on a fresh cadence (past-due
     included), leaving every other account untouched. Thin wrapper over `reschedule_bucket` so the
     M3 PRD outcome — a 'Reschedule this account' control that respreads exactly one account — has a
@@ -214,13 +214,14 @@ def randomize_account_schedule(
     handle: str,
     *,
     days: int = 7,
-    source_id: Optional[str] = None,
-    seed: Optional[int] = None,
-    now: Optional[datetime] = None,
+    source_id: str | None = None,
+    seed: int | None = None,
+    now: datetime | None = None,
 ) -> ActionResult:
     """U7: scatter one account's queued posts across the next `days` operator-local days with 30-min min-gap
     and account-window clamp. Optional source_id scopes to one clip source. Seeded RNG for tests."""
     import random
+
     from fanops.studio.views_common import _roll_into_window, clip_source_of
     from fanops.timeutil import _operator_zone
 
@@ -230,7 +231,7 @@ def randomize_account_schedule(
     now = _now(now)
     rng = random.Random(seed)
     min_gap = timedelta(minutes=30)
-    zone = _operator_zone(cfg) or timezone.utc
+    zone = _operator_zone(cfg) or UTC
     window = cfg.account_window(handle)
     moved = 0
     try:
@@ -257,7 +258,7 @@ def randomize_account_schedule(
                     hour = open_h + rng.randint(0, span - 1) if span > 1 else open_h
                     minute = rng.randint(0, 59)
                     local = local_base.replace(hour=hour % 24, minute=minute)
-                    t = _roll_into_window(local.astimezone(timezone.utc), window, cfg)
+                    t = _roll_into_window(local.astimezone(UTC), window, cfg)
                     if t <= now:
                         t = now + timedelta(minutes=max(1, cfg.publish_lead_minutes))
                         t = _roll_into_window(t, window, cfg)
@@ -283,7 +284,7 @@ def randomize_account_schedule(
     return ActionResult(ok=True, detail={"rescheduled": moved, "handle": handle, "source_id": source_id})
 
 
-def _due_bucket_health(cfg: Config, *, handle: Optional[str], batch: Optional[str], now: datetime) -> Optional[str]:
+def _due_bucket_health(cfg: Config, *, handle: str | None, batch: str | None, now: datetime) -> str | None:
     """Probe each live backend this bucket would submit to. publish_now passes its post into
     `_studio_publish_guard`; this bucket used to call the guard with no post, so the probe never ran."""
     from fanops.accounts import Accounts
@@ -316,10 +317,10 @@ def _due_bucket_health(cfg: Config, *, handle: Optional[str], batch: Optional[st
 def publish_due_bucket(
     cfg: Config,
     *,
-    handle: Optional[str] = None,
-    batch: Optional[str] = None,
+    handle: str | None = None,
+    batch: str | None = None,
     confirmed: bool = True,
-    now: Optional[datetime] = None,
+    now: datetime | None = None,
 ) -> ActionResult:
     """Publish every DUE queued post in scope (Schedule 'Publish all due'). LIVE requires confirm."""
     from fanops.errors import AuthError

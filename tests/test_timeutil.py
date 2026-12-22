@@ -1,21 +1,21 @@
 """Lock in the consolidated ISO helpers (audit (i)). These guard the exact behaviors the
 callers (crosspost / tagging / post.run / pipeline) relied on before the dedup."""
 
-from datetime import datetime, timezone, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 
-from fanops.timeutil import parse_iso, iso_z
+from fanops.timeutil import iso_z, parse_iso
 
 
 def test_parse_iso_accepts_trailing_z():
     dt = parse_iso("2026-06-04T12:30:00Z")
-    assert dt == datetime(2026, 6, 4, 12, 30, tzinfo=timezone.utc)
+    assert dt == datetime(2026, 6, 4, 12, 30, tzinfo=UTC)
 
 
 def test_parse_iso_accepts_explicit_offset():
     dt = parse_iso("2026-06-04T12:30:00+00:00")
-    assert dt == datetime(2026, 6, 4, 12, 30, tzinfo=timezone.utc)
+    assert dt == datetime(2026, 6, 4, 12, 30, tzinfo=UTC)
 
 
 def test_parse_iso_is_strict_on_garbage():
@@ -26,7 +26,7 @@ def test_parse_iso_is_strict_on_garbage():
 
 
 def test_iso_z_round_trips_and_uses_z_suffix():
-    dt = datetime(2026, 6, 4, 12, 30, tzinfo=timezone.utc)
+    dt = datetime(2026, 6, 4, 12, 30, tzinfo=UTC)
     s = iso_z(dt)
     assert s == "2026-06-04T12:30:00Z"
     assert s.endswith("Z") and "+00:00" not in s

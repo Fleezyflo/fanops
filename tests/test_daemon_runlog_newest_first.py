@@ -8,14 +8,14 @@ multi-byte text, a falsy `ts`, and a file with no trailing newline."""
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
 from fanops import daemon
 from fanops.config import Config
 
-_NOW = datetime(2026, 12, 19, 12, 0, tzinfo=timezone.utc)
+_NOW = datetime(2026, 12, 19, 12, 0, tzinfo=UTC)
 
 
 class _FixedNow(datetime):
@@ -51,7 +51,7 @@ def _fwd_heartbeat_age_s(p):
     except ValueError:
         return None
     if ts.tzinfo is None:
-        ts = ts.replace(tzinfo=timezone.utc)
+        ts = ts.replace(tzinfo=UTC)
     return (_NOW - ts).total_seconds()
 
 
@@ -80,7 +80,7 @@ def _fwd_newest_activity_ts(p):
         ts = datetime.fromisoformat(last_ts)
     except ValueError:
         return None
-    return ts.replace(tzinfo=timezone.utc) if ts.tzinfo is None else ts
+    return ts.replace(tzinfo=UTC) if ts.tzinfo is None else ts
 
 
 def _fwd_pump_code(p, pid):
@@ -154,10 +154,10 @@ def test_the_fixture_exercises_every_branch(tmp_path):
     p = tmp_path / "run.log"
     p.write_bytes(_VARIANTS["lf"].encode())
     assert _fwd_heartbeat_age_s(p) == 9000.0  # the 09:30 loop heartbeat, not MANUAL 10:00
-    assert _fwd_newest_activity_ts(p) == datetime(2026, 12, 19, 10, 11, tzinfo=timezone.utc)
+    assert _fwd_newest_activity_ts(p) == datetime(2026, 12, 19, 10, 11, tzinfo=UTC)
     assert (_fwd_pump_code(p, 4321), _fwd_pump_code(p, 93104), _fwd_pump_code(p, 5555)) == ("ccc", "322a81b4", None)
     p.write_bytes(_VARIANTS["tsv_heartbeat_is_newest"].encode())
-    assert _fwd_heartbeat_age_s(p) == (_NOW - datetime(2026, 7, 1, tzinfo=timezone.utc)).total_seconds()
+    assert _fwd_heartbeat_age_s(p) == (_NOW - datetime(2026, 7, 1, tzinfo=UTC)).total_seconds()
 
 
 def test_a_match_in_the_tail_never_reads_the_head(tmp_path, monkeypatch):
@@ -181,7 +181,7 @@ def test_a_match_in_the_tail_never_reads_the_head(tmp_path, monkeypatch):
 
     assert daemon._pump_code(cfg, 4321) == "c0ffee"
     assert daemon._heartbeat_age_s(cfg) == 3600.0
-    assert daemon._newest_activity_ts(cfg) == datetime(2026, 12, 19, 11, 0, 5, tzinfo=timezone.utc)
+    assert daemon._newest_activity_ts(cfg) == datetime(2026, 12, 19, 11, 0, 5, tzinfo=UTC)
     with pytest.raises(UnicodeDecodeError):
         daemon._pump_code(cfg, 5555)  # no match: it reads back to the head
 

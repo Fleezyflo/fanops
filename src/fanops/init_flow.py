@@ -1,7 +1,8 @@
 # src/fanops/init_flow.py — MOL-303: thin orchestrator reusing doctor checks + golive setters
 from __future__ import annotations
+
 from fanops.config import Config
-from fanops.doctor import setup_state, setup_next_action, _brief_ok
+from fanops.doctor import _brief_ok, setup_next_action, setup_state
 
 _CONTEXT_TEMPLATE = """# Brand brief (context.md)
 # Edit this file — it steers every moment and caption decision.
@@ -34,7 +35,7 @@ def run_init(cfg: Config, *, go_live: bool = False) -> dict:
         res = discover_channels(cfg)
         steps.append(f"discover_channels: {'ok' if res.ok else res.error}")
     from fanops.health_model import build_health_report
-    from fanops.health_types import report_is_healthy, check_severity, Severity
+    from fanops.health_types import Severity, check_severity, report_is_healthy
 
     hm = build_health_report(cfg)
     failed = [c for c in hm.checks if check_severity(c) in (Severity.FAIL, Severity.UNKNOWN)]

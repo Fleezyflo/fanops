@@ -4,7 +4,8 @@ signalstats (the clip.py subprocess seam), scores them purely (frames.py), and C
 a sidecar so the in-lock commit pass adopts it with no ffmpeg — preserving Phase D's lock-free render."""
 
 from pathlib import Path
-from fanops.visual_start import pick_visual_start, _vstart_candidate_times
+
+from fanops.visual_start import _vstart_candidate_times, pick_visual_start
 
 
 def _stats(yavg, ymin, ymax):
@@ -101,7 +102,7 @@ def test_fail_open_on_corrupt_scene_peaks(tmp_path, mocker):
 
     mocker.patch("fanops.visual_start.subprocess.run", side_effect=run)
     bad = [{"kind": "scene_cut", "t": "not-a-number", "score": 0.5}]
-    start, kind = pick_visual_start("/s/x.mp4", 10.0, 28.0, scene_peaks=bad, out_dir=tmp_path)  # must not raise
+    start, _kind = pick_visual_start("/s/x.mp4", 10.0, 28.0, scene_peaks=bad, out_dir=tmp_path)  # must not raise
     assert isinstance(start, float)
 
 

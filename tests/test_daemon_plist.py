@@ -1,10 +1,12 @@
 """MOL-353: KeepAlive plist shape + resident --loop direct exec (replaces StartInterval one-shot)."""
 
 from __future__ import annotations
-import os, plistlib
 
-from fanops.config import Config
+import os
+import plistlib
+
 from fanops import daemon
+from fanops.config import Config
 
 
 def test_render_plist_keepalive_no_start_interval(tmp_path):

@@ -7,9 +7,10 @@ import pytest
 
 pytest.importorskip("flask")
 import json
-from fanops.config import Config
-from fanops import personas as core
+
 from fanops import persona_store
+from fanops import personas as core
+from fanops.config import Config
 
 
 def _seed_accounts(cfg, rows):

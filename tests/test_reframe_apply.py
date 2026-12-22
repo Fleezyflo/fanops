@@ -14,13 +14,12 @@ from pathlib import Path
 
 import pytest
 
+from fanops import apply_common
 from fanops import clip as clipmod
 from fanops import reframe_apply as ra
-from fanops import apply_common
 from fanops.config import Config
 from fanops.reframe import ReframePaths
 from tests.fixtures.ffmpeg_stderr import STDERR, assert_tail, logged
-
 
 # ---- a real, tiny corpus on disk -------------------------------------------------------------------
 
@@ -169,9 +168,8 @@ def test_no_lock_no_guard_byte_identical_behaviour(tmp_path):
 
 def test_two_migrations_cannot_run_at_once(tmp_path):
     cfg, _p, _s = _corpus(tmp_path)
-    with ra.MigrationLock(cfg, "rf_1"):
-        with pytest.raises(ra.MigrationLockHeld):
-            ra.MigrationLock(cfg, "rf_2").acquire()
+    with ra.MigrationLock(cfg, "rf_1"), pytest.raises(ra.MigrationLockHeld):
+        ra.MigrationLock(cfg, "rf_2").acquire()
 
 
 def test_render_account_cut_guard_is_OUTSIDE_its_fail_open_handler(tmp_path):
@@ -689,7 +687,7 @@ def test_cli_apply_REFUSES_without_a_manifest(tmp_path, capsys):
 
 
 def test_journal_is_append_only(tmp_path):
-    cfg, _p, src = _corpus(tmp_path)
+    cfg, _p, _src = _corpus(tmp_path)
     d = _dirs(cfg)
     ra.journal_append(d, {"phase": "a", "status": "FAILED"})
     ra.journal_append(d, {"phase": "b", "status": "MIGRATED"})

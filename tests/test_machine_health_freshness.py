@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from fanops.config import Config
 from fanops.doctor import _check, _daemon_liveness_check
@@ -121,7 +121,7 @@ def test_observe_missing_snapshots_report_unhealthy_not_green(tmp_path, monkeypa
 def test_observe_fresh_strip_metrics_clears_unknown_flag(tmp_path, monkeypatch):
     cfg = _cfg(tmp_path, monkeypatch)
     (tmp_path / "accounts.json").write_text('{"accounts":[]}')
-    now = iso_z(datetime.now(timezone.utc))
+    now = iso_z(datetime.now(UTC))
     cfg.strip_metrics_path.write_text(
         json.dumps(
             {

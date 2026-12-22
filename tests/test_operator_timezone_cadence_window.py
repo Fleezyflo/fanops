@@ -17,15 +17,17 @@ M7: cfg.account_window(handle) returns (open_hour, close_hour) | None — None =
     without re-architecting."""
 
 from __future__ import annotations
+
 import json
-from datetime import datetime, timezone, timedelta
+from datetime import UTC, datetime, timedelta
 from itertools import pairwise
+
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Source, Moment, Clip, Post, PostState, ClipState, MomentState, Fmt, Platform
-from fanops.timeutil import iso_z, parse_iso, to_local_display, local_input_to_utc_z
+from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
+from fanops.timeutil import iso_z, local_input_to_utc_z, parse_iso, to_local_display
 
-FIXED_DT = datetime(2026, 6, 29, 12, 0, 0, tzinfo=timezone.utc)
+FIXED_DT = datetime(2026, 6, 29, 12, 0, 0, tzinfo=UTC)
 FIXED_ISO = iso_z(FIXED_DT)
 
 

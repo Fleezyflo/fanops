@@ -7,11 +7,13 @@ loader did. Corrupt JSON / wrong top-level shape still fail loud (ControlFileErr
 
 import json
 import logging
+
 import pytest
+
 from fanops.config import Config
+from fanops.doctor import doctor_report
 from fanops.errors import ControlFileError
 from fanops.personas import Personas
-from fanops.doctor import doctor_report
 
 
 def _seed(cfg, personas):

@@ -2,21 +2,22 @@
 # for ONE queued post from the browser, honoring the operator's typed guidance and re-applying the
 # SAME brand-risk guard the pipeline uses — so "press regenerate and it gives it to me again" never
 # bypasses the off-brand HOLD and never asks the operator to hand-write a caption.
-from datetime import datetime, timezone, timedelta
+from datetime import UTC, datetime, timedelta
+
 from fanops.config import Config
-from fanops.ledger import Ledger
-from fanops.models import Source, Moment, Clip, Post, Platform, PostState, ClipState, MomentState, Fmt
 from fanops.errors import ToolchainMissingError
+from fanops.ledger import Ledger
+from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.studio.actions_edit import regenerate_caption
 
-NOW = datetime(2026, 6, 6, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 6, 6, 12, 0, tzinfo=UTC)
 # Fixed far-future schedule so the seeded post stays editable (not imminent) under BOTH the unit
 # tests (now=NOW) and the route tests (real wall-clock now, which NOW would already be behind).
 FUTURE = "2099-01-01T00:00:00Z"
 
 
 def _z(dt):
-    return dt.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+    return dt.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
 def _seed(cfg, caption="OLD", lang="en", state=PostState.queued):
@@ -105,6 +106,7 @@ def test_regenerate_rejects_offbrand_without_persisting(tmp_path):
 def test_regenerate_payload_carries_corpus_and_vet_keeps_it(tmp_path):
     # HV1-PR3: regen prompt/vet use the source lock, not the account corpus / 80-pile.
     import json as _json
+
     from fanops.source_tags_sidecar import source_tag_locks_path
 
     cfg = Config(root=tmp_path)
@@ -282,11 +284,11 @@ def test_review_card_renders_regenerate_button(tmp_path):
 def test_regenerate_vets_from_persona_aligned_store_not_global(tmp_path):
     """HV1-PR3: regen vets the source lock, not the persona aligned pool or global cache."""
     import json as _json
+
     from fanops.source_tags_sidecar import source_tag_locks_path
-    from datetime import timezone as _tz
 
     cfg = Config(root=tmp_path)
-    now = datetime.now(_tz.utc).isoformat()
+    now = datetime.now(UTC).isoformat()
     cfg.hashtags_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.hashtags_path.write_text(
         _json.dumps(
@@ -338,9 +340,10 @@ def test_regenerate_waits_on_a_tripped_breaker(tmp_path, mocker):
     """Regenerate's default model goes through the gates' door: under a tripped rate-limit breaker it spawns
     no claude, says why, and keeps the caption. Fails on 00b2777c: the click reached the LLM whatever its quota."""
     import pytest
+    from claude_fakes import claude
+
     from fanops.llm import claude_json
     from fanops.llm_errors import LlmRateLimitError
-    from claude_fakes import claude
 
     cfg = Config(root=tmp_path)
     _seed(cfg, caption="KEEP")

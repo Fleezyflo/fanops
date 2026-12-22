@@ -6,15 +6,18 @@ On the LLM path the responder SELF-STAMPS the authoritative request_id and VERIF
 logging a rid_mismatch breadcrumb on divergence (AGENT-1) — the echo is no longer silently trusted."""
 
 from __future__ import annotations
-import contextlib, json, os
+
+import contextlib
+import json
+import os
+from datetime import UTC
 from pathlib import Path
-from typing import Type, TypeVar
+
 from pydantic import BaseModel, ValidationError
+
 from fanops.config import Config
 from fanops.ids import _hash
 from fanops.log import get_logger
-
-T = TypeVar("T", bound=BaseModel)
 
 
 def _dir(cfg: Config) -> Path:
@@ -63,7 +66,8 @@ def write_request(cfg: Config, *, kind: str, key: str, payload: dict) -> str:
     p = request_path(cfg, kind, key)
     # Preserve opened_at across rewrites — request mtime is NOT gate age (a re-seed must not reset staleness).
     # Mint now ONLY when no prior file. Prior exists but stamp unreadable/missing → ancient (fail-closed).
-    from datetime import datetime, timezone
+    from datetime import datetime
+
     from fanops.timeutil import iso_z
 
     if p.exists():
@@ -75,7 +79,7 @@ def write_request(cfg: Config, *, kind: str, key: str, payload: dict) -> str:
         if not opened_at:
             opened_at = _ANCIENT_OPENED_AT
     else:
-        opened_at = iso_z(datetime.now(timezone.utc))
+        opened_at = iso_z(datetime.now(UTC))
     # New id whenever the request is (re)written — old responses become stale.
     prev = latest_request_id(cfg, kind, key) or "0"
     rid = _hash(kind, key, prev, json.dumps(payload, sort_keys=True, default=str))
@@ -109,14 +113,12 @@ def write_response(cfg: Config, kind: str, key: str, json_text: str) -> None:
     tmp = rp.with_suffix(".json.tmp")
     assert tmp.parent == rp.parent  # same-fs precondition for an atomic os.replace (audit c2-f3)
     tmp.write_text(json_text)
-    try:
+    with contextlib.suppress(OSError):  # best-effort — never break the gate on a perms quirk
         os.chmod(tmp, 0o600)  # owner-only at rest (audit): the answer carries hook/caption/casting content
-    except OSError:
-        pass  # best-effort — never break the gate on a perms quirk
     os.replace(str(tmp), str(rp))
 
 
-def read_response(cfg: Config, kind: str, key: str, model: Type[T]) -> T | None:
+def read_response[T: BaseModel](cfg: Config, kind: str, key: str, model: type[T]) -> T | None:
     rp = response_path(cfg, kind, key)
     if not rp.exists():
         return None
@@ -144,10 +146,7 @@ def discard_gate(cfg: Config, kind: str, key: str) -> None:
     re-applied to a unit re-created under the same content-addressed key (the two-pass amplify hazard:
     a same-token re-pick would otherwise reuse the prior pick's hook). Idempotent — missing files are fine."""
     for p in (request_path(cfg, kind, key), response_path(cfg, kind, key)):
-        try:
-            p.unlink()
-        except FileNotFoundError:
-            pass
+        p.unlink(missing_ok=True)
     clear_attempts(cfg, kind, key)
 
 

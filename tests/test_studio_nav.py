@@ -4,12 +4,13 @@
 # joined Setup, and Footage/Stitches moved behind FANOPS_SHOW_EXTRAS. The old top-bar + "Advanced" dropdown
 # was never tested; these keep the rail honest.
 import json
+
 import pytest
 
 pytest.importorskip("flask")
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Source, Moment, Clip, Post, Platform, PostState, ClipState, MomentState, Fmt
+from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
 
 
 def _seed(cfg):

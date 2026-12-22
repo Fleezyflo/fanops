@@ -14,19 +14,18 @@
 # catalog-key presence: the catalog's GLOBAL clip_profile lever is not the persona clip_profile pin), (b) WIRED
 # — mutating it changes compiled output, and (c) DISTINCT — its output channel has exactly one owner. FAIL-
 # CLOSED. Runtime stays fail-open (a malformed field degrades to default, never raises), asserted below.
-from fanops.config import Config
-from fanops.personas import Persona
-from fanops.persona_directives import (
-    compose_breakdown,
-    resolved_cut_spec,
-    casting_directive,
-    hook_directive,
-    caption_directive,
-    derive_cut_spec,
-)
-from fanops.signals import filter_peaks_by_intensity
 import fanops.persona_levers as pl
-
+from fanops.config import Config
+from fanops.persona_directives import (
+    caption_directive,
+    casting_directive,
+    compose_breakdown,
+    derive_cut_spec,
+    hook_directive,
+    resolved_cut_spec,
+)
+from fanops.personas import Persona
+from fanops.signals import filter_peaks_by_intensity
 
 # Live quarantine: EMPTY (M3f). Freeze the empty set as a literal ratchet — `set() <= set()` is not a pin.
 _KNOWN_INCOHERENT = set()
@@ -68,7 +67,7 @@ def _output(cfg, p):
 
 
 def test_quarantine_is_empty_literal():
-    assert _KNOWN_INCOHERENT == set()
+    assert set() == _KNOWN_INCOHERENT
 
 
 def test_every_field_is_exempt_quarantined_or_fully_coherent():

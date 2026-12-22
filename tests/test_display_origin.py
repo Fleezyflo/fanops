@@ -2,7 +2,7 @@
 #
 # `display_origin` / `UNLABELLED_DISPLAY` live beside `MomentOrigin` in models.py. These asserts pin
 # field display for Review cards (`unknown` reads as `unlabelled`); they are not migration tests.
-from fanops.models import MomentOrigin, UNLABELLED_DISPLAY, display_origin
+from fanops.models import UNLABELLED_DISPLAY, MomentOrigin, display_origin
 
 
 def test_an_unobserved_origin_reads_unlabelled_to_an_operator():

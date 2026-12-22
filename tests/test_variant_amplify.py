@@ -2,21 +2,31 @@
 import ast
 import json
 import pathlib
+
 from fanops.agentstep import request_path
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import LIFT_SCORE, PostState, SourceState
-from fanops.variant_amplify import update_streaks, amplify_candidates, apply_variant_amplify
+from fanops.variant_amplify import amplify_candidates, apply_variant_amplify, update_streaks
 from fanops.variant_learning import _hook_for_post
 from tests.fixtures.variant_lineage import (
-    validate_learning as _validate,
-    seed_lineage as _seed_lineage,
-    variant_post as _post,
     add_variant_lineage as _add_lineage,
+)
+from tests.fixtures.variant_lineage import (
     ledger_with_triples as _led,
+)
+from tests.fixtures.variant_lineage import (
+    seed_lineage as _seed_lineage,
+)
+from tests.fixtures.variant_lineage import (
+    validate_learning as _validate,
+)
+from tests.fixtures.variant_lineage import (
+    variant_post as _post,
+)
+from tests.fixtures.variant_lineage import (
     winset as _winset,
 )
-
 
 # ---- Task 4: update_streaks — deterministic, idempotent streak tracker ----------------------------
 
@@ -366,8 +376,9 @@ def test_amplify_budget_constant_is_shared_with_adjust():
     constant so they can never drift. Assert amplify_candidates rejects at exactly the amplify()
     default boundary (MAX_AMPLIFY_PER_SOURCE), and that the constant is the single shared source."""
     import inspect
-    from fanops.adjust import MAX_AMPLIFY_PER_SOURCE, amplify
+
     import fanops.variant_amplify as va
+    from fanops.adjust import MAX_AMPLIFY_PER_SOURCE, amplify
 
     # the module imports the SAME constant object (not a re-declared literal)
     assert va.MAX_AMPLIFY_PER_SOURCE is MAX_AMPLIFY_PER_SOURCE

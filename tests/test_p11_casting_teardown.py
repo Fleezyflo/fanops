@@ -1,11 +1,14 @@
 # tests/test_p11_casting_teardown.py — MOL-152 (P11): the v9 casting teardown.
 # The LLM casting stage + durable AccountSelection gate are gone; the crosspost gate is a SINGLE-OWNER
 # Moment.affinities predicate that KEEPS the missing-selection DENY branch (no silent fan-to-all regression).
+import importlib
 from pathlib import Path
 from types import SimpleNamespace
+
 import pytest
-from fanops.config import Config
+
 from fanops.casting import affinity_admits
+from fanops.config import Config
 
 _SRC = Path(__file__).resolve().parent.parent / "src" / "fanops"
 
@@ -77,8 +80,9 @@ def test_casting_module_consumer_functions_removed():
 
 # ---- Step 0: the import that deleting casting.py would have broken stays wired to personas ----
 def test_moments_import_casting_directive_from_personas():
-    from fanops.persona_directives import casting_directive  # noqa: F401 — the sibling-parity redirect target
+    from fanops import persona_directives
 
+    assert callable(persona_directives.casting_directive)  # the sibling-parity redirect target
     src = (_SRC / "moments.py").read_text()
     assert "from fanops.casting import" not in src  # never re-import through the (torn-down) casting module
     assert 'discard_gate(cfg, "moment_casting"' not in src  # the dead gate discard is gone
@@ -88,7 +92,7 @@ def test_moments_import_casting_directive_from_personas():
 # ---- Step 5: casting_bias is fully removed ----
 def test_casting_bias_removed(tmp_path):
     with pytest.raises(ModuleNotFoundError):
-        import fanops.casting_bias  # noqa: F401
+        importlib.import_module("fanops.casting_bias")
     cfg = Config(root=tmp_path)
     assert not hasattr(cfg, "casting_bias")
     import fanops.models as m
@@ -105,8 +109,8 @@ def test_cast_moments_stays_absent():
 
 # ---- Closed-loop tail unaffected: reconcile + post read ZERO casting/AccountSelection/affinities ----
 def test_reconcile_tail_unaffected():
-    from fanops.reconcile import reconcile_due  # importable -> the publish tail is intact
-    from fanops.post.run import publish_due  # noqa: F401
+    from fanops.post.run import publish_due
+    from fanops.reconcile import reconcile_due
 
     forbidden = (
         "account_selection",
@@ -120,4 +124,4 @@ def test_reconcile_tail_unaffected():
         text = (_SRC / rel).read_text()
         for tok in forbidden:
             assert tok not in text, f"{rel} unexpectedly references {tok}"
-    assert reconcile_due is not None
+    assert callable(publish_due) and callable(reconcile_due)  # importable -> the publish tail is intact

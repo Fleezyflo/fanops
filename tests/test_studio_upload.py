@@ -4,8 +4,10 @@
 import io
 import subprocess
 import types
-import pytest
 from pathlib import Path
+
+import pytest
+
 from fanops.config import Config
 from fanops.studio import actions_run
 
@@ -330,8 +332,8 @@ def test_run_ingest_thirdparty_reports_added_not_cumulative(tmp_path, monkeypatc
 def test_native_ingest_cannot_reach_thirdparty_inbox(tmp_path, monkeypatch):
     # the structural anti-mislabel guarantee: a native ingest_drops pass over the default inbox can
     # NEVER reach the peer staging dir, so a staged third-party file is never catalogued native.
-    from fanops.ledger import Ledger
     from fanops.ingest import ingest_drops
+    from fanops.ledger import Ledger
 
     _stub_ffprobe(monkeypatch)
     cfg = Config(root=tmp_path)

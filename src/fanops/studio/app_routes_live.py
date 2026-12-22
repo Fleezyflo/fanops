@@ -6,7 +6,9 @@ library view is a pure ledger read (the M2 projection / M3 insights fill the dat
 snapshot-first + code-gated."""
 
 from __future__ import annotations
+
 from flask import redirect, render_template, request, url_for
+
 from fanops.studio import actions_wipe
 from fanops.studio.views_live import live_library_page_context
 

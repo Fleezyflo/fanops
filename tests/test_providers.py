@@ -5,10 +5,12 @@ old hand-written dispatch did; only the wiring location moves. Adding a provider
 new registry entry, not edits across the publish path."""
 
 from pathlib import Path
+
 import pytest
+
 from fanops.config import Config
-from fanops.post import get_poster, get_media_uploader
-from fanops.post.providers import PROVIDERS, get_provider, Provider
+from fanops.post import get_media_uploader, get_poster
+from fanops.post.providers import PROVIDERS, Provider, get_provider
 
 
 def test_registry_has_every_backend():
@@ -30,8 +32,8 @@ def test_get_poster_delegates_to_same_classes(tmp_path, monkeypatch):
     monkeypatch.delenv("FANOPS_POSTER", raising=False)
     monkeypatch.setenv("ZERNIO_API_KEY", "sk")
     cfg = Config(root=tmp_path)
-    from fanops.post.zernio import ZernioPoster
     from fanops.post.dryrun import DryRunPoster
+    from fanops.post.zernio import ZernioPoster
 
     assert isinstance(get_poster(cfg, "zernio"), ZernioPoster)
     assert isinstance(get_poster(cfg, "dryrun"), DryRunPoster)

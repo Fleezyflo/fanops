@@ -55,11 +55,10 @@ def _target_name(target: ast.AST) -> str | None:
 
 def _elt_reads_state(elt: ast.AST, loop_var: str) -> bool:
     """True when the comprehension element reaches `<loop_var>.state` (or `.state.value`)."""
-    for n in ast.walk(elt):
-        if isinstance(n, ast.Attribute) and n.attr == "state":
-            if isinstance(n.value, ast.Name) and n.value.id == loop_var:
-                return True
-    return False
+    return any(
+        isinstance(n, ast.Attribute) and n.attr == "state" and isinstance(n.value, ast.Name) and n.value.id == loop_var
+        for n in ast.walk(elt)
+    )
 
 
 def _comprehension_is_post_state_census(comp: ast.comprehension, elt: ast.AST) -> bool:
@@ -74,12 +73,13 @@ def _call_is_hand_rolled_post_state_census(node: ast.Call) -> bool:
         return False
     for arg in node.args:
         if isinstance(arg, (ast.GeneratorExp, ast.ListComp, ast.SetComp)):
-            if any(_comprehension_is_post_state_census(g, arg.elt) for g in arg.generators):
-                return True
+            counted = arg.elt
         elif isinstance(arg, ast.DictComp):
-            # Counter({p.state: … for p in posts}) — rare, still a state census key.
-            if any(_comprehension_is_post_state_census(g, arg.key) for g in arg.generators):
-                return True
+            counted = arg.key  # Counter({p.state: … for p in posts}) — rare, still a state census key.
+        else:
+            continue
+        if any(_comprehension_is_post_state_census(g, counted) for g in arg.generators):
+            return True
     return False
 
 

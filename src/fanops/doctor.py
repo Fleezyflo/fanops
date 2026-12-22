@@ -9,17 +9,19 @@ not in this module.
 """
 
 from __future__ import annotations
+
 import logging
 import shutil
-from datetime import datetime, timedelta, timezone
-from fanops.config import Config
+from datetime import UTC, datetime, timedelta
+
 from fanops.accounts import Accounts, retired_route_note
-from fanops.personas import Personas
-from fanops.validation_gate import learning_validated
+from fanops.config import Config
 from fanops.errors import ControlFileError, fail_open
 from fanops.escalation import EscalationPosture, decide
 from fanops.health_projectors import sending_backend_label
 from fanops.health_types import DepHealth
+from fanops.personas import Personas
+from fanops.validation_gate import learning_validated
 
 
 def _check(label: str, ok: bool = True, hint: str = "", *, severity: str | None = None) -> dict:
@@ -46,6 +48,7 @@ def _env_settings_check(cfg: Config) -> dict:
     """Strict Settings boundary — FAIL LOUD on enum/bool typos the runtime path would fail-open on."""
     from dotenv import load_dotenv
     from pydantic import ValidationError
+
     from fanops.settings import Settings
 
     load_dotenv(cfg.root / ".env", override=True)
@@ -148,8 +151,8 @@ def _zernio_reach_check(cfg: Config, *, auth=None):
     zernio_check_auth (which lives in post/zernio.py, outside the reconcile-owned metrics.py)."""
     if not cfg.backend_has_creds("zernio"):
         return None  # no Zernio key -> the check is N/A
-    from fanops.post.zernio import zernio_check_auth
     from fanops.errors import ZernioAuthError
+    from fanops.post.zernio import zernio_check_auth
 
     auth = auth or zernio_check_auth
     lbl = "Zernio backend auth ok (authenticated /accounts read)"
@@ -205,7 +208,8 @@ def _daemon_liveness_check(cfg: Config, *, status_reader=None) -> dict:
 
     `status_reader(cfg, interval) -> dict` injects launchd status (default: daemon.status). Observe-mode
     passes a snapshot reader so CP Home never re-probes launchctl (MOL-965 WP2-fix2)."""
-    from datetime import datetime, timezone
+    from datetime import datetime
+
     from fanops import daemon
 
     interval = daemon_tick_s(cfg)
@@ -242,7 +246,7 @@ def _daemon_liveness_check(cfg: Config, *, status_reader=None) -> dict:
     # (b) past-due backlog — fail-open ledger read; parity filters match publish_due (can_promote + active
     # account + `send_hold`: a held post waits on purpose, it is not a stuck drain + a channel with no
     # provider: publish_due skips it with `no_provider`, so the pump can never drain it)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     backlog_n = 0
     oldest_h = 0.0
     backlog_unknown = False
@@ -296,7 +300,7 @@ def _daemon_liveness_check(cfg: Config, *, status_reader=None) -> dict:
         else:
             raise
     # (a) heartbeat staleness / absence — mid-pass stage overrides stale heartbeat (shared with daemon.status)
-    from fanops.health_probes import daemon_progress, _STAGE_HANG_CEILING_S
+    from fanops.health_probes import _STAGE_HANG_CEILING_S, daemon_progress
 
     alive_mid, progress_line, snap = daemon_progress(cfg)
     stale = age is None or age > _DAEMON_STALE_TICKS * interval
@@ -401,8 +405,8 @@ def _source_files_check(cfg: Config) -> dict:
 
         led = Ledger.load(cfg)
         gone = {s.id: s for s in led.sources.values() if s.state is not SourceState.retired and not _source_on_disk(s)}
-        waiting = {sid: 0 for sid in gone}
-        hookless = {sid: 0 for sid in gone}
+        waiting = dict.fromkeys(gone, 0)
+        hookless = dict.fromkeys(gone, 0)
         for m in led.moments.values():
             if m.parent_id in gone and m.state is MomentState.decided:
                 waiting[m.parent_id] += 1
@@ -627,7 +631,7 @@ def _operational_sensor_checks(cfg: Config) -> list[dict]:
     the operator repairs it). Any other cooldown-sensor error is Severity.FAIL. Other sensor read
     failures → Severity.UNKNOWN (required → unhealthy). TikTok / YouTube tag counting: `_tag_counting_checks`.
     No mutation. Severity is set at construction via _check — not a post-hoc ok+warn soft-lie."""
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     out: list[dict] = []
 
@@ -635,7 +639,7 @@ def _operational_sensor_checks(cfg: Config) -> list[dict]:
     #    Known age: surface only when the OLDEST has aged past _GATE_STALE_TICKS ticks. A fresh
     #    pending gate is normal transient work the responder is clearing, so it is not surfaced.
     try:
-        from fanops import pipeline_status, daemon
+        from fanops import daemon, pipeline_status
 
         gates = pipeline_status._pending_gates(cfg)  # (opened_at_epoch|None, kind, key); unknown age first
         if gates:
@@ -652,7 +656,7 @@ def _operational_sensor_checks(cfg: Config) -> list[dict]:
                     )
                 )
             else:
-                age_s = max(0.0, datetime.now(timezone.utc).timestamp() - oldest_opened)
+                age_s = max(0.0, datetime.now(UTC).timestamp() - oldest_opened)
                 if age_s > _GATE_STALE_TICKS * interval:
                     out.append(
                         _check(
@@ -731,7 +735,7 @@ def _operational_sensor_checks(cfg: Config) -> list[dict]:
     try:
         from fanops.hashtag_scrape_policy import _OUTAGE_REMEDY, _read_active_cooldown
 
-        cool = _read_active_cooldown(cfg, datetime.now(timezone.utc))
+        cool = _read_active_cooldown(cfg, datetime.now(UTC))
         if cool:
             reason = cool.get("reason") or "cooldown"
             remedy = _OUTAGE_REMEDY.get(reason, "wait for the cooldown to clear")
@@ -790,7 +794,7 @@ def _operational_sensor_checks(cfg: Config) -> list[dict]:
     # 7. TikTok / YouTube tag counting, judged on its outcome: are the names unsent posts need counted, and is
     #    counting making progress. No row when no unsent post needs a name.
     try:
-        out.extend(_tag_counting_checks(cfg, datetime.now(timezone.utc)))
+        out.extend(_tag_counting_checks(cfg, datetime.now(UTC)))
     except Exception as e:
         if decide("operator", 0) is EscalationPosture.nonzero:
             out.append(
@@ -825,7 +829,7 @@ def _claude_login_check(cfg: Config, cli_bin: str) -> dict:
     ends = status.get("loginExpiresAt")
     if ends is not None:
         hint += f"; this login ends by {ends.date().isoformat()}"
-        if ends - datetime.now(timezone.utc) <= _LOGIN_ENDING_SOON:
+        if ends - datetime.now(UTC) <= _LOGIN_ENDING_SOON:
             return _check(
                 f"{cli_bin} on PATH",
                 severity="warn",
@@ -845,10 +849,10 @@ def _assemble_doctor_checks(
     checks: list[dict] = []
     checks.append(_env_settings_check(cfg))
     # 1. media toolchain (host-dependent — informational pass/fail, the operator installs what's red)
-    for tool in ("ffmpeg", "ffprobe"):
-        checks.append(
-            _check(f"{tool} on PATH", shutil.which(tool) is not None, f"install {tool} (brew install ffmpeg)")
-        )
+    checks.extend(
+        _check(f"{tool} on PATH", shutil.which(tool) is not None, f"install {tool} (brew install ffmpeg)")
+        for tool in ("ffmpeg", "ffprobe")
+    )
     from fanops import transcribe
 
     checks.append(
@@ -964,10 +968,9 @@ def _assemble_doctor_checks(
     # auth can lapse while the host answers. The check is applicable ONLY when Zernio has creds (else it is N/A),
     # FAILS CLOSED on a down/unauthorized/erroring probe, and NEVER echoes a key. The probe is injected so tests
     # never hit the network; None -> the real client. Observe: never default to live.
-    if probe_policy == "observe" and zernio_auth is None:
-        zcheck = None  # no live Zernio on observe unless injectable supplied
-    else:
-        zcheck = _zernio_reach_check(cfg, auth=zernio_auth)
+    # no live Zernio on observe unless injectable supplied
+    observing = probe_policy == "observe" and zernio_auth is None
+    zcheck = None if observing else _zernio_reach_check(cfg, auth=zernio_auth)
     if zcheck is not None:
         checks.append(zcheck)
 
@@ -1088,8 +1091,8 @@ def setup_state(cfg: Config) -> str:
 
 def setup_next_action(cfg: Config) -> str:
     """Next operator action for the current setup_state."""
-    from fanops.pipeline_status import source_backlog
     from fanops.ledger import Ledger
+    from fanops.pipeline_status import source_backlog
 
     led = Ledger.load(cfg)
     bl = source_backlog(led, cfg)

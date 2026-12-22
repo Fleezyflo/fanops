@@ -3,6 +3,8 @@
 Extracted from daemon.py (SA-C8-6)."""
 
 from __future__ import annotations
+
+import contextlib
 import http.client
 import json
 import logging
@@ -185,10 +187,8 @@ def stop_studio(cfg: Config, *, remove: bool = False) -> dict:
     stopped = daemon._launchctl("list", STUDIO_LABEL).returncode != 0
     out = {"label": STUDIO_LABEL, "plist": str(studio_plist_path()), "stopped": stopped}
     if remove:
-        try:
+        with contextlib.suppress(OSError):
             studio_plist_path().unlink()
-        except OSError:
-            pass
         out["removed"] = True
     return out
 

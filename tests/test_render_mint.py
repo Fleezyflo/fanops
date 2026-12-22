@@ -1,10 +1,11 @@
 # P9: crosspost mint stamps moment clip_profile/framing; no variant_hook / deferred render.
 import json
-from fanops.config import Config
-from fanops.ledger import Ledger
-from fanops.models import Clip, Moment, Source, ClipState, MomentState, Fmt, Post
+
 from fanops.accounts import Accounts
+from fanops.config import Config
 from fanops.crosspost import crosspost_clips, render_spec
+from fanops.ledger import Ledger
+from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Post, Source
 
 
 def _seed_accounts(cfg, accounts):
@@ -13,16 +14,16 @@ def _seed_accounts(cfg, accounts):
 
 
 def _seed_clip(led, cfg, *, moment_kw=None, surfaces=("a/instagram",)):
-    mkw = dict(
-        id="mom_1",
-        parent_id="src_1",
-        content_token="0-7",
-        start=0,
-        end=7,
-        reason="r",
-        state=MomentState.clipped,
-        hook="HOOK",
-    )
+    mkw = {
+        "id": "mom_1",
+        "parent_id": "src_1",
+        "content_token": "0-7",
+        "start": 0,
+        "end": 7,
+        "reason": "r",
+        "state": MomentState.clipped,
+        "hook": "HOOK",
+    }
     if moment_kw:
         mkw.update(moment_kw)
     led.add_source(Source(id="src_1", source_path="/s.mp4", width=1080, height=1920))

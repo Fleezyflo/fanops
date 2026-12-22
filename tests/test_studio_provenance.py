@@ -3,7 +3,8 @@
 # "value ← cause" chips (length←persona/account, framing←account, cut/shared-cut, shared-hook, cast←picked-for),
 # rendered by the _prov.html cause_chip macro. Pure projection: [] on an undifferentiated surface (OFF firewall),
 # never a ledger read, never raises. S4/S7/S8 CONSUME it; this slice ships the macro+helper+fields+tests only.
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+
 import pytest
 
 pytest.importorskip("flask")
@@ -12,19 +13,19 @@ from fanops.studio import views_review
 
 
 def _sp(**over):
-    base = dict(
-        post_id="p",
-        account="a",
-        platform="instagram",
-        persona=None,
-        caption="",
-        hashtags=[],
-        scheduled_time=None,
-        media_url="/media/p",
-        state="awaiting_approval",
-        imminent=False,
-        editable=True,
-    )
+    base = {
+        "post_id": "p",
+        "account": "a",
+        "platform": "instagram",
+        "persona": None,
+        "caption": "",
+        "hashtags": [],
+        "scheduled_time": None,
+        "media_url": "/media/p",
+        "state": "awaiting_approval",
+        "imminent": False,
+        "editable": True,
+    }
     base.update(over)
     return views_review.SurfacePost(**base)
 
@@ -57,7 +58,7 @@ def test_framing_chip_carries_account_cause():
 
 
 def test_cut_chip_is_ok_tone():
-    c = [x for x in views_review.provenance_chips(_sp(is_account_cut=True)) if x.value == "cut"][0]
+    c = next(x for x in views_review.provenance_chips(_sp(is_account_cut=True)) if x.value == "cut")
     assert c.tone == "ok" and "own cut" in c.cause
 
 
@@ -67,7 +68,7 @@ def test_shared_cut_warn_never_emitted():
 
 
 def test_shared_hook_chip_is_warn():
-    c = [x for x in views_review.provenance_chips(_sp(hook_source="shared_fallback")) if x.value == "shared-hook"][0]
+    c = next(x for x in views_review.provenance_chips(_sp(hook_source="shared_fallback")) if x.value == "shared-hook")
     assert c.tone == "warn" and "fell back" in c.cause
 
 
@@ -84,9 +85,9 @@ def test_cast_chip_only_when_cause_present():
 def test_surface_stamps_length_cause_via_account_pin(tmp_path):
     # persona-linked account with an account clip_profile pin: length_cause names the account (M3 persona-blind).
     cfg = Config(root=tmp_path)
-    from fanops.ledger import Ledger
     from fanops.accounts import Account
-    from fanops.models import Source, Moment, Clip, Post, Platform, PostState, ClipState, MomentState, Fmt
+    from fanops.ledger import Ledger
+    from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
 
     cfg.clips.mkdir(parents=True, exist_ok=True)
     base = cfg.clips / "b.mp4"
@@ -125,7 +126,7 @@ def test_surface_stamps_length_cause_via_account_pin(tmp_path):
     sp = views_review._surface(
         post,
         persona="hype",
-        now=datetime(2026, 6, 24, tzinfo=timezone.utc),
+        now=datetime(2026, 6, 24, tzinfo=UTC),
         cfg=cfg,
         led=led,
         acct=acct,
@@ -136,7 +137,7 @@ def test_surface_stamps_length_cause_via_account_pin(tmp_path):
 
 def _seed_for_cast(cfg, *, affinities):
     from fanops.ledger import Ledger
-    from fanops.models import Source, Moment, Clip, Post, Platform, PostState, ClipState, MomentState, Fmt
+    from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
 
     cfg.clips.mkdir(parents=True, exist_ok=True)
     base = cfg.clips / "b.mp4"
@@ -179,7 +180,7 @@ def test_surface_cast_cause_reads_affinity_owner(tmp_path):
     sp = views_review._surface(
         led.posts["p"],
         persona=None,
-        now=datetime(2026, 6, 24, tzinfo=timezone.utc),
+        now=datetime(2026, 6, 24, tzinfo=UTC),
         cfg=cfg,
         led=led,
         acct=None,
@@ -195,7 +196,7 @@ def test_surface_cast_cause_empty_affinities_fans_to_all(tmp_path):
     sp = views_review._surface(
         led.posts["p"],
         persona=None,
-        now=datetime(2026, 6, 24, tzinfo=timezone.utc),
+        now=datetime(2026, 6, 24, tzinfo=UTC),
         cfg=cfg,
         led=led,
         acct=None,
@@ -207,9 +208,9 @@ def test_surface_cast_cause_empty_affinities_fans_to_all(tmp_path):
 def test_surface_persona_link_names_account_pin(tmp_path):
     # persona-LINKED account with its own clip_profile pin -> length_cause names the account, not persona.
     cfg = Config(root=tmp_path)
-    from fanops.ledger import Ledger
     from fanops.accounts import Account
-    from fanops.models import Source, Clip, Post, Platform, PostState, ClipState, Fmt
+    from fanops.ledger import Ledger
+    from fanops.models import Clip, ClipState, Fmt, Platform, Post, PostState, Source
 
     cfg.clips.mkdir(parents=True, exist_ok=True)
     base = cfg.clips / "b.mp4"
@@ -234,7 +235,7 @@ def test_surface_persona_link_names_account_pin(tmp_path):
     led = Ledger.load(cfg)
     post = led.posts["p"]
     sp = views_review._surface(
-        post, persona="hype", now=datetime(2026, 6, 24, tzinfo=timezone.utc), cfg=cfg, led=led, acct=acct, affinities=()
+        post, persona="hype", now=datetime(2026, 6, 24, tzinfo=UTC), cfg=cfg, led=led, acct=acct, affinities=()
     )
     assert sp.length_cause == "a long"  # account-owned, not "persona long"
 
@@ -243,9 +244,9 @@ def test_surface_mismatched_account_pin_yields_no_attribution(tmp_path):
     # the audit's MEDIUM-2: the account pin DIFFERS from the post's stamped profile (config drifted after mint).
     # Naming "@a long" when the account pins "short" is a false attribution -> the chip must render BARE (None).
     cfg = Config(root=tmp_path)
-    from fanops.ledger import Ledger
     from fanops.accounts import Account
-    from fanops.models import Source, Clip, Post, Platform, PostState, ClipState, Fmt
+    from fanops.ledger import Ledger
+    from fanops.models import Clip, ClipState, Fmt, Platform, Post, PostState, Source
 
     cfg.clips.mkdir(parents=True, exist_ok=True)
     base = cfg.clips / "b.mp4"
@@ -270,7 +271,7 @@ def test_surface_mismatched_account_pin_yields_no_attribution(tmp_path):
     led = Ledger.load(cfg)
     post = led.posts["p"]
     sp = views_review._surface(
-        post, persona=None, now=datetime(2026, 6, 24, tzinfo=timezone.utc), cfg=cfg, led=led, acct=acct, affinities=()
+        post, persona=None, now=datetime(2026, 6, 24, tzinfo=UTC), cfg=cfg, led=led, acct=acct, affinities=()
     )
     assert sp.length_cause is None  # pin != stamped profile -> no false credit
 
@@ -278,9 +279,9 @@ def test_surface_mismatched_account_pin_yields_no_attribution(tmp_path):
 def test_surface_attribution_is_account_when_no_persona(tmp_path):
     # clip_profile pinned on the account itself (no persona link) → length_cause names the ACCOUNT, not a persona
     cfg = Config(root=tmp_path)
-    from fanops.ledger import Ledger
     from fanops.accounts import Account
-    from fanops.models import Source, Clip, Post, Platform, PostState, ClipState, Fmt
+    from fanops.ledger import Ledger
+    from fanops.models import Clip, ClipState, Fmt, Platform, Post, PostState, Source
 
     cfg.clips.mkdir(parents=True, exist_ok=True)
     base = cfg.clips / "b.mp4"
@@ -305,7 +306,7 @@ def test_surface_attribution_is_account_when_no_persona(tmp_path):
     led = Ledger.load(cfg)
     post = led.posts["p"]
     sp = views_review._surface(
-        post, persona=None, now=datetime(2026, 6, 24, tzinfo=timezone.utc), cfg=cfg, led=led, acct=acct, affinities=()
+        post, persona=None, now=datetime(2026, 6, 24, tzinfo=UTC), cfg=cfg, led=led, acct=acct, affinities=()
     )
     assert sp.length_cause == "a short" and sp.cast_cause is None  # account-pinned; uncast → no cast cause
 

@@ -2,7 +2,9 @@
 GET is network-inert. Read-only."""
 
 from __future__ import annotations
+
 from flask import render_template, url_for
+
 from fanops.ledger import Ledger
 from fanops.studio import views_hashtags
 

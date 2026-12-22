@@ -5,12 +5,13 @@
 # voice/tag_lean HYDRATE the account in memory at load so every existing consumer (caption/moments/
 # casting/variant_transfer) stays byte-identical while persona edits take effect on the next load.
 import json
+
 import pytest
-from fanops.config import Config
-from fanops.accounts import Accounts, link_persona, set_clip_profile
+
+from fanops import persona_directives, persona_store
 from fanops import personas as P
-from fanops import persona_directives
-from fanops import persona_store
+from fanops.accounts import Accounts, link_persona, set_clip_profile
+from fanops.config import Config
 
 
 def _write_accounts(cfg, rows):

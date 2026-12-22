@@ -1,8 +1,9 @@
 # tests/smoke/test_studio_pages.py — the Studio's main pages load in a real browser without an error.
 from __future__ import annotations
+
 import json
 import threading
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -46,7 +47,7 @@ def studio(tmp_path, request):
             platform=Platform.instagram,
             caption="one",
             state=request.param,
-            scheduled_time=datetime.now(timezone.utc).isoformat(),
+            scheduled_time=datetime.now(UTC).isoformat(),
         )
     )  # now: the calendar shows this month only
     led.save()

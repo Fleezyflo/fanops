@@ -4,11 +4,12 @@ MOL-298: runtime dependency verdicts are a THIN VIEW over health_model (one prob
 `system_health(cfg)` -> health_model.dep_health_list."""
 
 from __future__ import annotations
+
 import json
 import logging
 from dataclasses import dataclass
-from datetime import datetime, timezone
-from enum import Enum
+from datetime import UTC, datetime
+from enum import StrEnum
 from pathlib import Path
 
 from fanops.config import Config
@@ -20,7 +21,7 @@ _log = logging.getLogger("fanops.health")
 _SNAPSHOT_TTL_S = 1800  # 3× default daemon tick; constant beside reader (no new FANOPS_* knob)
 
 
-class SnapshotFreshness(str, Enum):
+class SnapshotFreshness(StrEnum):
     FRESH = "fresh"
     STALE = "stale"
     MISSING = "missing"
@@ -52,16 +53,17 @@ def refresh_runtime_snapshots(cfg: Config) -> None:
 
 def refresh_dep_snapshot(cfg: Config) -> list:
     """Probe every runtime dependency once and write the deps_health.json snapshot the Studio reads."""
-    from fanops.health_probes import dep_health_list
+    from datetime import datetime
+
     from fanops.controlio import write_json_atomic
+    from fanops.health_probes import dep_health_list
     from fanops.timeutil import iso_z
-    from datetime import datetime, timezone
 
     deps = dep_health_list(cfg)
     write_json_atomic(
         cfg.deps_health_path,
         {
-            "checked_at": iso_z(datetime.now(timezone.utc)),
+            "checked_at": iso_z(datetime.now(UTC)),
             "deps": [{"name": d.name, "ok": d.ok, "detail": d.detail} for d in deps],
         },
     )
@@ -69,16 +71,16 @@ def refresh_dep_snapshot(cfg: Config) -> list:
 
 
 def refresh_daemon_strip_snapshot(cfg: Config) -> dict:
-    from fanops import daemon
-    from fanops import daemon_siblings
+    from datetime import datetime
+
+    from fanops import daemon, daemon_siblings
     from fanops.controlio import write_json_atomic
     from fanops.timeutil import iso_z
-    from datetime import datetime, timezone
 
     interval = daemon.installed_interval(cfg) or 600
     rep = daemon.status(cfg, interval=interval)
     siblings = daemon_siblings.sibling_agents_status()
-    blob = {**rep, "siblings": siblings, "interval": interval, "checked_at": iso_z(datetime.now(timezone.utc))}
+    blob = {**rep, "siblings": siblings, "interval": interval, "checked_at": iso_z(datetime.now(UTC))}
     write_json_atomic(cfg.daemon_strip_path, blob)
     return blob
 
@@ -87,12 +89,13 @@ def refresh_strip_metrics(cfg: Config) -> dict:
     """PendingIndex runs HERE (writer), never in build_system_strip.
     Uses Ledger + fanops.pipeline_status only — does NOT import studio.views."""
     from collections import Counter
-    from fanops.ledger import Ledger
-    from fanops.models import SourceState, PostState
-    from fanops.pipeline_status import PendingIndex, source_backlog
+    from datetime import datetime
+
     from fanops.controlio import write_json_atomic
+    from fanops.ledger import Ledger
+    from fanops.models import PostState, SourceState
+    from fanops.pipeline_status import PendingIndex, source_backlog
     from fanops.timeutil import iso_z
-    from datetime import datetime, timezone
 
     led = Ledger.load(cfg)
     idx = PendingIndex.build(cfg, led)
@@ -106,7 +109,7 @@ def refresh_strip_metrics(cfg: Config) -> dict:
     ]
     failed = sum(1 for p in led.posts.values() if p.state is PostState.failed)
     blob = {
-        "checked_at": iso_z(datetime.now(timezone.utc)),
+        "checked_at": iso_z(datetime.now(UTC)),
         "blocked_gates": int(blocked),
         "recoverable_sources": int(bl.recoverable),
         "errored_first_id": errored_ids[0] if errored_ids else None,
@@ -133,7 +136,7 @@ def _read_snapshot(p: Path) -> SnapshotRead:
     try:
         from fanops.timeutil import parse_iso
 
-        age = (datetime.now(timezone.utc) - parse_iso(str(checked))).total_seconds()
+        age = (datetime.now(UTC) - parse_iso(str(checked))).total_seconds()
     except (ValueError, TypeError):
         return SnapshotRead(SnapshotFreshness.UNREADABLE, data)
     if age < 0 or age > _SNAPSHOT_TTL_S:

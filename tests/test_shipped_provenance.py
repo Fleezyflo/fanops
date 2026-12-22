@@ -1,8 +1,9 @@
 # tests/test_shipped_provenance.py — P3 provenance; P7 m.hook is sole hook truth.
 import json
+
 from fanops.config import Config
-from fanops.ledger import Ledger, SCHEMA_VERSION
-from fanops.models import Source, Moment, Clip, ClipState, MomentState, Fmt, HookSource
+from fanops.ledger import SCHEMA_VERSION, Ledger
+from fanops.models import Clip, ClipState, Fmt, HookSource, Moment, MomentState, Source
 
 
 def _accounts(cfg, accts):
@@ -37,7 +38,7 @@ def _seed_clip(cfg, *, moment_hook=None):
 
 def test_hook_source_shared_fallback(tmp_path, mocker, monkeypatch):
     from fanops.crosspost import render_moment_file
-    from fanops.models import Post, Platform, PostState
+    from fanops.models import Platform, Post, PostState
 
     monkeypatch.setenv("FANOPS_SMART_FRAMING", "0")
     cfg = Config(root=tmp_path)

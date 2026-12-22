@@ -1,8 +1,9 @@
-from datetime import datetime, timezone, timedelta
+from datetime import UTC, datetime, timedelta
 from itertools import pairwise
+
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.tagging import should_tag, decide_tag, ARTIST_HANDLE
+from fanops.tagging import ARTIST_HANDLE, decide_tag, should_tag
 from fanops.timeutil import parse_iso as _parse
 
 
@@ -16,7 +17,7 @@ def test_should_tag_minority_and_deterministic():
 
 def test_decide_tag_respects_no_sync_window(tmp_path):
     led = Ledger.load(Config(root=tmp_path))
-    t0 = datetime(2026, 6, 2, 18, 0, tzinfo=timezone.utc)
+    t0 = datetime(2026, 6, 2, 18, 0, tzinfo=UTC)
     ok1 = decide_tag(led, account="a", when=t0, force=True, min_gap_minutes=120)
     assert ok1 is True and len(led.tag_log) == 1  # the tag was recorded (key scheme is internal)
     ok2 = decide_tag(led, account="b", when=t0 + timedelta(minutes=30), force=True, min_gap_minutes=120)
@@ -26,7 +27,7 @@ def test_decide_tag_respects_no_sync_window(tmp_path):
 def test_decide_tag_multi_post_serializes_across_accounts(tmp_path):
     # FIX F62: stateful invariant across MANY posts, not a single call.
     led = Ledger.load(Config(root=tmp_path))
-    base = datetime(2026, 6, 2, 12, 0, tzinfo=timezone.utc)
+    base = datetime(2026, 6, 2, 12, 0, tzinfo=UTC)
     accepted = []
     for i in range(6):
         when = base + timedelta(minutes=i * 40)  # 0,40,80,120,160,200
@@ -47,7 +48,7 @@ def test_same_account_retag_does_not_erase_window_for_others(tmp_path):
     led = Ledger.load(Config(root=tmp_path))
 
     def t(h, m):
-        return datetime(2026, 6, 2, h, m, tzinfo=timezone.utc)
+        return datetime(2026, 6, 2, h, m, tzinfo=UTC)
 
     assert decide_tag(led, account="a", clip_id="c1", when=t(10, 0), force=True, min_gap_minutes=120) is True
     assert decide_tag(led, account="a", clip_id="c2", when=t(14, 30), force=True, min_gap_minutes=120) is True
@@ -63,7 +64,7 @@ def test_tag_log_does_not_prune_by_when_out_of_order_safe(tmp_path):
     led = Ledger.load(Config(root=tmp_path))
 
     def t(h, m):
-        return datetime(2026, 6, 2, h, m, tzinfo=timezone.utc)
+        return datetime(2026, 6, 2, h, m, tzinfo=UTC)
 
     decide_tag(led, account="a", clip_id="c1", when=t(10, 0), force=True, min_gap_minutes=120)
     decide_tag(led, account="b", clip_id="c2", when=t(20, 0), force=True, min_gap_minutes=120)
@@ -75,9 +76,8 @@ def test_artist_handle_value():
 
 
 def test_parse_handles_z_suffix_round_trip():
-    from datetime import timezone
 
-    t = datetime(2026, 6, 2, 18, 0, tzinfo=timezone.utc)
+    t = datetime(2026, 6, 2, 18, 0, tzinfo=UTC)
     s = t.isoformat().replace("+00:00", "Z")
     assert _parse(s) == t  # round-trips and stays tz-aware
     # also tolerate a literal +00:00 form
@@ -87,10 +87,9 @@ def test_parse_handles_z_suffix_round_trip():
 def test_decide_tag_probabilistic_path_varies_by_clip(tmp_path):
     # force=False exercises the real gate. With clip_id threaded through, the SAME account
     # gets DIFFERENT tag decisions for different clips (per-clip variation, not per-account constant).
-    from datetime import timezone
 
     led = Ledger.load(Config(root=tmp_path))
-    base = datetime(2026, 6, 2, 12, 0, tzinfo=timezone.utc)
+    base = datetime(2026, 6, 2, 12, 0, tzinfo=UTC)
     # Find a clip that tags and one that doesn't for the same account, proving variation exists.
     decisions = {cid: should_tag(cid, "a", rate=0.25) for cid in (f"clip{i}" for i in range(50))}
     assert any(decisions.values()) and not all(decisions.values())  # both True and False occur

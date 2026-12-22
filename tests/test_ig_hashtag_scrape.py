@@ -1,9 +1,12 @@
 # Unit: ig_hashtag_scrape resolve / measure / harvest / Safari seat (no network).
+from datetime import UTC
 from pathlib import Path
+
 import pytest
+from hashtag_scrape_fakes import _FakeClient, _Media
+
 from fanops.config import Config
 from fanops.ig_hashtag_scrape import measure_and_harvest_scrape, resolve_hashtag_scrape, search_hashtags_scrape
-from hashtag_scrape_fakes import _FakeClient, _Media
 
 
 def test_resolve_hashtag_scrape_returns_id(tmp_path):
@@ -127,9 +130,9 @@ def test_measure_asks_for_the_full_top_sample(tmp_path):
 
 
 def test_recent_reel_max_ignores_feed_rows_and_old_reels(tmp_path):
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
 
-    now = datetime(2026, 7, 29, tzinfo=timezone.utc)
+    now = datetime(2026, 7, 29, tzinfo=UTC)
     c = _FakeClient(
         media_by_tag={
             "#hiphop": [

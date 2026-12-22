@@ -2,7 +2,8 @@
 """Unattended source-lock walker and Safari client iteration."""
 
 from __future__ import annotations
-from datetime import datetime, timezone
+
+from datetime import UTC, datetime
 
 from fanops.ig_hashtag_scrape import ScrapeUnavailable
 from fanops.log import get_logger
@@ -26,7 +27,7 @@ def _remember_dead_dump(cfg, client, exc) -> None:
         return
     from fanops.hashtag_scrape_policy import _account_rec, _is_frozen, _load_cooldown_blob, _persist_cooldown
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     if _is_frozen(_account_rec(_load_cooldown_blob(cfg), user), now):
         return
     _persist_cooldown(cfg, now, reason=type(exc).__name__, user=user)
@@ -56,7 +57,7 @@ def _iter_lock_clients(cfg, *, client, open_client_fn, now=None, sid="-"):
     opener = open_client_fn or open_web_session
     from fanops.ig_web_scrape import _lock_web_users
 
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     marked = False
     for user in _lock_web_users(cfg, now):
         try:
@@ -71,7 +72,7 @@ def _iter_lock_clients(cfg, *, client, open_client_fn, now=None, sid="-"):
                 level="info" if opener is _closed else "error",
             )
             continue
-        except Exception as e:  # noqa: BLE001 — platform errors from the opener
+        except Exception as e:
             reason, delay_s = _freeze_for(e)
             cd = _persist_cooldown(cfg, now, reason=reason, delay_s=delay_s, user=user)
             get_logger(cfg)(
@@ -151,7 +152,7 @@ def lock_ready_sources(
         table = load_source_tag_locks(cfg)
         opener = open_client_fn
         nominate = research_fn
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         sources = list(led.sources.values())
         sources.sort(
             key=lambda s: (getattr(s, "created_at", None) or "", str(getattr(s, "id", "") or "")), reverse=True

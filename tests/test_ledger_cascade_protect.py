@@ -4,8 +4,8 @@
 # superseded) posts — those are the human/stitch worklist. They are PRESERVE-and-RETIRE exactly like a
 # live post: BOTH the post AND its clip survive (else the post is orphaned). _LIVE_POST_STATES stays put.
 from fanops.config import Config
-from fanops.models import Source, Moment, Clip, Post, PostState, ClipState, MomentState, Platform
 from fanops.ledger import Ledger
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 
 
 def _seed(tmp_path, post_state):
@@ -63,13 +63,13 @@ def test_cascade_still_deletes_rejected_post(tmp_path):
 def test_live_post_states_membership_pinned():
     # _LIVE_POST_STATES is the "live on platform" set — do NOT widen it. awaiting/queued/retired are
     # protected via the separate _PROTECTED_POST_STATES superset, NOT by mutating this pinned set.
-    assert Ledger._LIVE_POST_STATES == (
+    assert (
         PostState.published,
         PostState.analyzed,
         PostState.submitted,
         PostState.submitting,
         PostState.needs_reconcile,
-    )
+    ) == Ledger._LIVE_POST_STATES
     assert PostState.awaiting_approval not in Ledger._LIVE_POST_STATES
     assert PostState.queued not in Ledger._LIVE_POST_STATES
 
@@ -104,7 +104,7 @@ def test_cascade_preserved_live_clip_keeps_its_file(tmp_path):
     # a live clip SURVIVES the cascade -> its file must NOT be touched.
     led = _seed(tmp_path, PostState.published)
     led.clips["c"] = led.clips["c"].model_copy(
-        update={"state": ClipState.published, "path": str((tmp_path / "keep.mp4"))}
+        update={"state": ClipState.published, "path": str(tmp_path / "keep.mp4")}
     )
     (tmp_path / "keep.mp4").write_bytes(b"x")
     led.reconcile_moments("s", {})

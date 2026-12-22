@@ -2,30 +2,30 @@
 cockpit summaries, inflight watch, and calendar/bucket views. Pure (no HTTP/Flask)."""
 
 from __future__ import annotations
+
 import calendar as _cal
 import logging
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Optional
 
+from fanops.accounts import Accounts
 from fanops.caption_compose import send_caption, send_hold
 from fanops.config import Config
-from fanops.accounts import Accounts
 from fanops.ledger import Ledger
 from fanops.models import PostState, RenderState
-from fanops.tag_line import load_reads
-from fanops.timeutil import parse_iso, is_scheduled_due, schedule_utc
-from fanops.variant_learning import _hook_for_post
 from fanops.studio.views_common import (
     RECENT_WINDOW_HOURS,
     _batch_title,
     _imminent,
-    suggest_time,
-    clip_source_of,
     account_color_hue,
+    clip_source_of,
+    suggest_time,
 )
 from fanops.studio.views_posted import _EXPOSURE_STATES, classify_post_delivery
+from fanops.tag_line import load_reads
+from fanops.timeutil import is_scheduled_due, parse_iso, schedule_utc
+from fanops.variant_learning import _hook_for_post
 
 logger = logging.getLogger(__name__)
 
@@ -36,7 +36,7 @@ def tag_exposure(led: Ledger, cfg: Config) -> dict[str, list[tuple[str, int]]]:
     A tag left on `Post.hashtags` is not counted. An unsent post the claim would hold sends no tag, so it
     adds no count. One read of the tag files and one clock for every unsent post's decision.
     """
-    reads, now = None, datetime.now(timezone.utc)
+    reads, now = None, datetime.now(UTC)
     counts: dict[str, dict[str, int]] = {}
     for p in led.posts.values():
         if p.state not in _EXPOSURE_STATES:
@@ -55,7 +55,7 @@ def tag_exposure(led: Ledger, cfg: Config) -> dict[str, list[tuple[str, int]]]:
 @dataclass
 class ScheduleRow:
     post_id: str
-    scheduled_time: Optional[str]
+    scheduled_time: str | None
     account: str
     platform: str
     clip_id: str
@@ -66,25 +66,25 @@ class ScheduleRow:
     # the operator sees WHICH integration each approved post publishes to.
     lane: str = ""  # due | upcoming | inflight | recent — Schedule three-lane bucket
     delivery: str = ""  # classify_post_delivery — unified state-honesty label for badges
-    submission_id: Optional[str] = None  # inflight: backend id the reconciler polls
+    submission_id: str | None = None  # inflight: backend id the reconciler polls
     backend: str = ""  # per-channel effective provider (not the legacy global)
-    error_reason: Optional[str] = None  # inflight/failed: last reconcile or publish error (truncated in UI)
-    suggested_time: Optional[str] = None  # P1: ONE deterministic strictly-future suggestion (surface_time
+    error_reason: str | None = None  # inflight/failed: last reconcile or publish error (truncated in UI)
+    suggested_time: str | None = None  # P1: ONE deterministic strictly-future suggestion (surface_time
     # index=0), set ONLY for editable rows; read-only past rows carry None.
-    batch_id: Optional[str] = None  # Face 5: denormalized Post.batch_id (None == ungrouped)
-    batch_title: Optional[str] = None  # Batch.name via led.get_batch (None when unbatched/dangling)
+    batch_id: str | None = None  # Face 5: denormalized Post.batch_id (None == ungrouped)
+    batch_title: str | None = None  # Batch.name via led.get_batch (None when unbatched/dangling)
     caption: str = ""  # P5: the post's caption, shown as a Schedule column so the
     # operator reads WHAT each scheduled row ships without opening it
-    variant_hook: Optional[str] = None  # Render foundation: the per-account on-screen hook (mirror of
+    variant_hook: str | None = None  # Render foundation: the per-account on-screen hook (mirror of
     # Render.hook_text) so the operator SEES which hook each account ships
     # S5: advisory publish-readiness + the suggested-time rationale, set ONLY on editable rows (read-only past
     # rows carry None). NEVER gates publish — a warn is information, the operator can still ship.
-    ready: Optional[bool] = None  # True = the shippable artifact exists + coheres; False = a reason below
-    ready_reason: Optional[str] = None  # WHY (e.g. "ready — its own cut" | "hook drift …" | "render not finished")
-    why_suggested: Optional[str] = None  # one plain sentence explaining the suggested time (account/platform/lead)
+    ready: bool | None = None  # True = the shippable artifact exists + coheres; False = a reason below
+    ready_reason: str | None = None  # WHY (e.g. "ready — its own cut" | "hook drift …" | "render not finished")
+    why_suggested: str | None = None  # one plain sentence explaining the suggested time (account/platform/lead)
     bad_schedule: bool = False  # read-only: scheduled_time present but unparseable (M07 chip)
     inflight_headline: str = ""  # inflight lane: token-provenance copy, not a hardcoded waiting-for-link
-    blocked_reason: Optional[str] = None  # queued, not sent: non-active account (until Go Live) or `send_hold`
+    blocked_reason: str | None = None  # queued, not sent: non-active account (until Go Live) or `send_hold`
 
 
 # non-terminal render states a shippable artifact can be in (mirrors crosspost._REUSABLE_CLIP_STATES philosophy;
@@ -125,7 +125,7 @@ def publish_readiness(led: Ledger, post, cfg: Config | None = None) -> tuple[boo
                 return (False, "clip file missing from disk")
             ready, reason = True, "ready — shared clip"
         if cfg is not None and ready:
-            from fanops.post.compress import publish_backend_for_post, upload_cap_bytes, media_path_for_post
+            from fanops.post.compress import media_path_for_post, publish_backend_for_post, upload_cap_bytes
 
             backend = publish_backend_for_post(cfg, post)
             cap = upload_cap_bytes(cfg, post, backend)
@@ -162,9 +162,9 @@ def schedule_rows(
     cfg: Config,
     *,
     now: datetime,
-    account: Optional[str] = None,
-    batch: Optional[str] = None,
-    source: Optional[str] = None,
+    account: str | None = None,
+    batch: str | None = None,
+    source: str | None = None,
 ) -> list[ScheduleRow]:
     """Approved-bucket rows in three lanes (due / upcoming / in-flight) plus optional recent shipped.
     In-flight (needs_reconcile, submitting, submitted) is NOW visible — the operator no longer has to
@@ -174,9 +174,11 @@ def schedule_rows(
     reads = load_reads(cfg)  # one read of the tag files for every row's send decision
     rows: list[ScheduleRow] = []
     for p in led.posts.values():
-        if p.state is PostState.queued:
-            include = True
-        elif p.state in (PostState.needs_reconcile, PostState.submitting, PostState.submitted):
+        if p.state is PostState.queued or p.state in (
+            PostState.needs_reconcile,
+            PostState.submitting,
+            PostState.submitted,
+        ):
             include = True
         elif p.state in (PostState.published, PostState.analyzed):
             include = True
@@ -274,11 +276,11 @@ class DuePublishPlan:
 
 
 def due_publish_plan(
-    cfg: Config, *, handle: Optional[str] = None, batch: Optional[str] = None, now: Optional[datetime] = None
+    cfg: Config, *, handle: str | None = None, batch: str | None = None, now: datetime | None = None
 ) -> DuePublishPlan:
     """How many queued posts are due NOW in scope (Sprint 6 guard). A post `send_hold` holds (the doctor's
     predicate) is not due work: publish_due will not send it."""
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     led = Ledger.load(cfg)
     accounts = Accounts.load(cfg)
     due = 0
@@ -330,7 +332,7 @@ class ScheduleCockpit:
     due: int = 0
     upcoming: int = 0
     inflight: int = 0
-    next_time: Optional[str] = None
+    next_time: str | None = None
     next_times: list = None
     off_suggestion: int = 0
 
@@ -345,15 +347,15 @@ class InflightWatchRow:
     account: str
     platform: str
     state: str
-    submission_id: Optional[str] = None
-    error_reason: Optional[str] = None
+    submission_id: str | None = None
+    error_reason: str | None = None
     age_minutes: int = 0
-    since_iso: Optional[str] = None
+    since_iso: str | None = None
     # Report 11 §5: UNVERIFIED reconciliation evidence — the id a backend named when it rejected this post as
     # a duplicate. Rendered DISTINCTLY from submission_id and never as one: submission_id means "the backend
     # id OF this post", a candidate means "a record the backend holds that MIGHT be this post". Only the
     # operator can close that gap, so the UI must not let the two read alike.
-    reconcile_candidate_id: Optional[str] = None
+    reconcile_candidate_id: str | None = None
     inflight_headline: str = ""
 
 
@@ -365,7 +367,7 @@ def inflight_headline(post) -> str:
     return "No backend id — cannot fetch a link"
 
 
-def _schedule_needs_suggestion(scheduled_time: Optional[str], now: datetime) -> bool:
+def _schedule_needs_suggestion(scheduled_time: str | None, now: datetime) -> bool:
     """Queued post needs a fresh suggestion: no time, unparseable, or not strictly future."""
     if not scheduled_time:
         return True
@@ -375,9 +377,9 @@ def _schedule_needs_suggestion(scheduled_time: Optional[str], now: datetime) -> 
         return True
 
 
-def schedule_cockpit(led: Ledger, cfg: Config, account: str, *, now: Optional[datetime] = None) -> ScheduleCockpit:
+def schedule_cockpit(led: Ledger, cfg: Config, account: str, *, now: datetime | None = None) -> ScheduleCockpit:
     """Per-account schedule cockpit: lane counts, next slots, how many differ from suggestion."""
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     rows = schedule_rows(led, cfg, now=now, account=account)
     due = sum(1 for r in rows if r.lane == "due" and r.editable)
     upcoming = sum(1 for r in rows if r.lane == "upcoming" and r.editable)
@@ -410,10 +412,10 @@ def schedule_cockpit(led: Ledger, cfg: Config, account: str, *, now: Optional[da
 
 
 def inflight_watch(
-    led: Ledger, cfg: Config, *, account: Optional[str] = None, now: Optional[datetime] = None
+    led: Ledger, cfg: Config, *, account: str | None = None, now: datetime | None = None
 ) -> list[InflightWatchRow]:
     """Posts waiting for a permalink — age in minutes for the reconcile strip."""
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     out: list[InflightWatchRow] = []
     for p in led.posts.values():
         if p.state not in (PostState.needs_reconcile, PostState.submitting, PostState.submitted):
@@ -455,7 +457,7 @@ class ScheduleChip:
     clip_id: str
     platform: str
     caption: str
-    variant_hook: Optional[str]
+    variant_hook: str | None
     time_hm: str  # operator-local HH:MM (drag keeps this on date change)
     hue: int
     editable: bool
@@ -488,10 +490,10 @@ class CalendarMonth:
     # stays byte-identical). Counted AFTER the account filter, so they match the scope on screen.
     shown: int = 0  # chips placed inside this month
     offscreen: int = 0  # chips dropped because their operator-local month differs
-    offscreen_ym: Optional[str] = None  # YYYY-MM of the EARLIEST offscreen chip (where the queue starts)
+    offscreen_ym: str | None = None  # YYYY-MM of the EARLIEST offscreen chip (where the queue starts)
 
 
-def _schedule_chip(row: ScheduleRow, cfg: Config, *, zone) -> Optional[ScheduleChip]:
+def _schedule_chip(row: ScheduleRow, cfg: Config, *, zone) -> ScheduleChip | None:
     if not row.scheduled_time:
         return None
     try:
@@ -522,21 +524,21 @@ def schedule_calendar_month(
     *,
     year: int,
     month: int,
-    account: Optional[str] = None,
-    now: Optional[datetime] = None,
+    account: str | None = None,
+    now: datetime | None = None,
 ) -> CalendarMonth:
     """U7: month grid of scheduled chips in operator-local days. Optional account filters chips only.
     MOL-730: also reports shown/offscreen/offscreen_ym — the chips this month drops — so a month with
     none of them is legible instead of blank. Placement itself is unchanged."""
     from fanops.timeutil import _operator_zone
 
-    now = now or datetime.now(timezone.utc)
-    zone = _operator_zone(cfg) or timezone.utc
+    now = now or datetime.now(UTC)
+    zone = _operator_zone(cfg) or UTC
     today = now.astimezone(zone).date()
     chips_by_day: dict[str, list[ScheduleChip]] = {}
     shown = 0
     offscreen = 0
-    offscreen_first: Optional[datetime] = None
+    offscreen_first: datetime | None = None
     for r in rows:
         if account is not None and r.account != account:
             continue

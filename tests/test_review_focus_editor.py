@@ -1,11 +1,12 @@
 # U6: composite approve-with-edits on the per-account feed cards.
 import json
+
 import pytest
 
 pytest.importorskip("flask")
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Source, Moment, Clip, Post, Platform, PostState, ClipState, MomentState, Fmt
+from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
 
 FUTURE = "2099-06-06T12:00:00Z"
 

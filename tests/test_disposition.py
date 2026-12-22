@@ -10,7 +10,7 @@
 #      still fail OPEN (that fail-open is exactly what let a stranded post read as live work);
 #   2. it DERIVES — answering never writes a label, so a mislabelled row reads correctly with zero writes.
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -18,7 +18,7 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
 
-NOW = datetime(2026, 8, 4, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 8, 4, 12, 0, tzinfo=UTC)
 
 
 def _led(tmp_path):

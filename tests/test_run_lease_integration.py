@@ -4,8 +4,8 @@
 import fcntl
 import os
 
-from fanops.config import Config
 from fanops.cli import main
+from fanops.config import Config
 
 
 def test_concurrent_run_gets_run_busy_error(tmp_path, monkeypatch, capsys):

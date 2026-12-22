@@ -5,13 +5,14 @@
 # moment authors captions for A × {A's platforms} only, never B; an uncast/OFF moment still fans to all.
 import json
 from pathlib import Path
+
+from fanops.accounts import Accounts
+from fanops.agentstep import request_path
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Source, Moment, ClipState, MomentState
-from fanops.accounts import Accounts
-from fanops.pipeline import _stage_render_and_caption, _aspects_for
 from fanops.log import get_logger
-from fanops.agentstep import request_path
+from fanops.models import ClipState, Moment, MomentState, Source
+from fanops.pipeline import _aspects_for, _stage_render_and_caption
 
 
 def _seed_accounts(cfg, accounts):

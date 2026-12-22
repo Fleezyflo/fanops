@@ -2,15 +2,24 @@
 # no ffmpeg, no LLM, no third-party asset — it ranks a source's existing signal_peaks and computes
 # a cut-before-peak window [m.start, peak_t - IMPACT_LEAD_EPS] (the "wait for it" tease ends just
 # before impact). Task 1 covers the pure planner + the StitchPlan builder; render/pipeline come later.
-from fanops.models import Source, Moment, Clip, MomentState, SourceState, ClipState, StitchState, StitchPlan
 from fanops.impact_cut import (
-    IMPACT_LEAD_EPS,
     DURATION_TOLERANCE,
+    IMPACT_LEAD_EPS,
     IMPACT_MIN_DURATION,
-    plan_impact_cut,
     make_stitch_plan,
+    plan_impact_cut,
 )
-from fanops.models import stitch_plan_id
+from fanops.models import (
+    Clip,
+    ClipState,
+    Moment,
+    MomentState,
+    Source,
+    SourceState,
+    StitchPlan,
+    StitchState,
+    stitch_plan_id,
+)
 
 
 def _m(start=0.0, end=18.0):

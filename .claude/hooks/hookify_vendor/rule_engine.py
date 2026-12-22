@@ -4,10 +4,10 @@
 import re
 import sys
 from functools import lru_cache
-from typing import List, Dict, Any, Optional
+from typing import Any, Optional
 
 # Import from local module
-from config_loader import Rule, Condition
+from config_loader import Condition, Rule
 
 
 # Cache compiled regexes (max 128 patterns)
@@ -32,7 +32,7 @@ class RuleEngine:
         # No need for instance cache anymore - using global lru_cache
         pass
 
-    def evaluate_rules(self, rules: List[Rule], input_data: Dict[str, Any]) -> Dict[str, Any]:
+    def evaluate_rules(self, rules: list[Rule], input_data: dict[str, Any]) -> dict[str, Any]:
         """Evaluate all rules and return combined results.
 
         Checks all rules and accumulates matches. Blocking rules take priority
@@ -65,14 +65,13 @@ class RuleEngine:
             # Use appropriate blocking format based on event type
             if hook_event == "Stop":
                 return {"decision": "block", "reason": combined_message, "systemMessage": combined_message}
-            elif hook_event in ["PreToolUse", "PostToolUse"]:
+            if hook_event in ["PreToolUse", "PostToolUse"]:
                 return {
                     "hookSpecificOutput": {"hookEventName": hook_event, "permissionDecision": "deny"},
                     "systemMessage": combined_message,
                 }
-            else:
-                # For other events, just show message
-                return {"systemMessage": combined_message}
+            # For other events, just show message
+            return {"systemMessage": combined_message}
 
         # If only warnings, show them but allow operation
         if warning_rules:
@@ -82,7 +81,7 @@ class RuleEngine:
         # No matches - allow operation
         return {}
 
-    def _rule_matches(self, rule: Rule, input_data: Dict[str, Any]) -> bool:
+    def _rule_matches(self, rule: Rule, input_data: dict[str, Any]) -> bool:
         """Check if rule matches input data.
 
         Args:
@@ -97,9 +96,8 @@ class RuleEngine:
         tool_input = input_data.get("tool_input", {})
 
         # Check tool matcher if specified
-        if rule.tool_matcher:
-            if not self._matches_tool(rule.tool_matcher, tool_name):
-                return False
+        if rule.tool_matcher and not self._matches_tool(rule.tool_matcher, tool_name):
+            return False
 
         # If no conditions, don't match
         # (Rules must have at least one condition to be valid)
@@ -107,11 +105,7 @@ class RuleEngine:
             return False
 
         # All conditions must match
-        for condition in rule.conditions:
-            if not self._check_condition(condition, tool_name, tool_input, input_data):
-                return False
-
-        return True
+        return all(self._check_condition(c, tool_name, tool_input, input_data) for c in rule.conditions)
 
     def _matches_tool(self, matcher: str, tool_name: str) -> bool:
         """Check if tool_name matches the matcher pattern.
@@ -131,7 +125,11 @@ class RuleEngine:
         return tool_name in patterns
 
     def _check_condition(
-        self, condition: Condition, tool_name: str, tool_input: Dict[str, Any], input_data: Dict[str, Any] = None
+        self,
+        condition: Condition,
+        tool_name: str,
+        tool_input: dict[str, Any],
+        input_data: Optional[dict[str, Any]] = None,
     ) -> bool:
         """Check if a single condition matches.
 
@@ -155,22 +153,21 @@ class RuleEngine:
 
         if operator == "regex_match":
             return self._regex_match(pattern, field_value)
-        elif operator == "contains":
+        if operator == "contains":
             return pattern in field_value
-        elif operator == "equals":
+        if operator == "equals":
             return pattern == field_value
-        elif operator == "not_contains":
+        if operator == "not_contains":
             return pattern not in field_value
-        elif operator == "starts_with":
+        if operator == "starts_with":
             return field_value.startswith(pattern)
-        elif operator == "ends_with":
+        if operator == "ends_with":
             return field_value.endswith(pattern)
-        else:
-            # Unknown operator
-            return False
+        # Unknown operator
+        return False
 
     def _extract_field(
-        self, field: str, tool_name: str, tool_input: Dict[str, Any], input_data: Dict[str, Any] = None
+        self, field: str, tool_name: str, tool_input: dict[str, Any], input_data: Optional[dict[str, Any]] = None
     ) -> Optional[str]:
         """Extract field value from tool input or hook input data.
 
@@ -195,12 +192,12 @@ class RuleEngine:
             # Stop event specific fields
             if field == "reason":
                 return input_data.get("reason", "")
-            elif field == "transcript":
+            if field == "transcript":
                 # Read transcript file if path provided
                 transcript_path = input_data.get("transcript_path")
                 if transcript_path:
                     try:
-                        with open(transcript_path, "r") as f:
+                        with open(transcript_path) as f:
                             return f.read()
                     except FileNotFoundError:
                         print(f"Warning: Transcript file not found: {transcript_path}", file=sys.stderr)
@@ -208,7 +205,7 @@ class RuleEngine:
                     except PermissionError:
                         print(f"Warning: Permission denied reading transcript: {transcript_path}", file=sys.stderr)
                         return ""
-                    except (IOError, OSError) as e:
+                    except OSError as e:
                         print(f"Warning: Error reading transcript {transcript_path}: {e}", file=sys.stderr)
                         return ""
                     except UnicodeDecodeError as e:
@@ -227,17 +224,17 @@ class RuleEngine:
             if field == "content":
                 # Write uses 'content', Edit has 'new_string'
                 return tool_input.get("content") or tool_input.get("new_string", "")
-            elif field == "new_text" or field == "new_string":
+            if field == "new_text" or field == "new_string":
                 return tool_input.get("new_string", "")
-            elif field == "old_text" or field == "old_string":
+            if field == "old_text" or field == "old_string":
                 return tool_input.get("old_string", "")
-            elif field == "file_path":
+            if field == "file_path":
                 return tool_input.get("file_path", "")
 
         elif tool_name == "MultiEdit":
             if field == "file_path":
                 return tool_input.get("file_path", "")
-            elif field in ["new_text", "content"]:
+            if field in ["new_text", "content"]:
                 # Concatenate all edits
                 edits = tool_input.get("edits", [])
                 return " ".join(e.get("new_string", "") for e in edits)

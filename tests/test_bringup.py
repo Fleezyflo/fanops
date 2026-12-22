@@ -11,12 +11,13 @@ daemon freshness restart, the honest verdict, idempotent re-run, and the non-dar
 os.environ / HOME are sandboxed per test via monkeypatch (clean teardown; no leak — tests/CLAUDE.md)."""
 
 from __future__ import annotations
-import os, subprocess
-from datetime import datetime, timedelta, timezone
 
+import os
+import subprocess
+from datetime import UTC, datetime, timedelta
+
+from fanops import daemon, daemon_studio
 from fanops.config import Config
-from fanops import daemon
-from fanops import daemon_studio
 
 
 def _stub_answering_fingerprint(monkeypatch, cfg):
@@ -146,7 +147,7 @@ def test_daemon_plane_kickstarts_running_daemon_and_confirms_fresh_heartbeat(tmp
     daemon.plist_path().write_text(daemon.render_plist(cfg, interval=600))
     fake = _fake_launchctl(**{main_print: (0, '\t"PID" = 4321;\n')})  # already loaded + running
     monkeypatch.setattr(daemon.subprocess, "run", fake)
-    _write_heartbeat(cfg, ts=datetime.now(timezone.utc) + timedelta(hours=1))
+    _write_heartbeat(cfg, ts=datetime.now(UTC) + timedelta(hours=1))
 
     plane = daemon._plane_daemon(cfg, kickstart=True)
 
@@ -186,7 +187,7 @@ def test_daemon_plane_kickstart_waits_past_throttle_interval(tmp_path, monkeypat
         return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
     monkeypatch.setattr(daemon.subprocess, "run", run)
-    _write_heartbeat(cfg, ts=datetime.now(timezone.utc) + timedelta(hours=1))
+    _write_heartbeat(cfg, ts=datetime.now(UTC) + timedelta(hours=1))
 
     plane = daemon._plane_daemon(cfg, kickstart=True)
 
@@ -355,14 +356,14 @@ def test_keeper_studio_redeploy_probes_once_and_never_polls(tmp_path, monkeypatc
 
 def test_heartbeat_fresh_since_true_when_newer(tmp_path):
     cfg = Config(root=tmp_path)
-    since = datetime.now(timezone.utc)
+    since = datetime.now(UTC)
     _write_heartbeat(cfg, ts=since + timedelta(seconds=5))
     assert daemon._heartbeat_fresh_since(cfg, since, tries=2, step=0.0) is True
 
 
 def test_heartbeat_fresh_since_false_when_only_stale(tmp_path):
     cfg = Config(root=tmp_path)
-    since = datetime.now(timezone.utc)
+    since = datetime.now(UTC)
     _write_heartbeat(cfg, ts=since - timedelta(seconds=30))  # older than the restart instant
     assert daemon._heartbeat_fresh_since(cfg, since, tries=2, step=0.0) is False
 
@@ -375,7 +376,7 @@ def test_heartbeat_fresh_since_true_on_any_new_line_not_only_loop_heartbeat(tmp_
 
     cfg = Config(root=tmp_path)
     cfg.reports.mkdir(parents=True, exist_ok=True)
-    since = datetime.now(timezone.utc)
+    since = datetime.now(UTC)
     rec = {
         "ts": (since + timedelta(seconds=3)).isoformat(),
         "level": "info",

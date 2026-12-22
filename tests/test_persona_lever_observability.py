@@ -3,10 +3,10 @@
 # all DERIVED from the M1 registry + the pipeline's own resolvers (compose_breakdown), so the operator view,
 # the manifest, and the live output cannot disagree. The no-drift assertion is the standing instrument: mutate
 # a lever and the manifest moves with it; a hand-maintained copy would red.
-from fanops.config import Config
-from fanops.personas import Persona
-from fanops.persona_directives import compose_breakdown, manifest, derive_cut_spec
 import fanops.persona_levers as pl
+from fanops.config import Config
+from fanops.persona_directives import compose_breakdown, derive_cut_spec, manifest
+from fanops.personas import Persona
 
 
 # ---- Task 1: complete fragment provenance — caption + cut now carry their lever, not just casting/hook ----
@@ -103,8 +103,8 @@ def test_health_flags_no_incoherent_lever(tmp_path):
 
 # ---- the drawer surfaces the provenance + health (smoke) ----
 def test_drawer_renders_cut_and_caption_provenance(tmp_path):
-    from fanops.studio.app import create_app
     from fanops.persona_store import add_persona
+    from fanops.studio.app import create_app
 
     cfg = Config(root=tmp_path)
     add_persona(cfg, name="P", voice="a devoted fan", cut_policy=["storytelling", "emotional"], niche=["hiphop"])
@@ -122,8 +122,8 @@ def test_drawer_renders_cut_and_caption_provenance(tmp_path):
 
 
 def test_drawer_renders_lever_health_panel(tmp_path):
-    from fanops.studio.app import create_app
     from fanops.persona_store import add_persona
+    from fanops.studio.app import create_app
 
     cfg = Config(root=tmp_path)
     pid = add_persona(

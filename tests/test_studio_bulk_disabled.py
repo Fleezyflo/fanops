@@ -3,12 +3,13 @@
 # when non-empty). Review: the server-rendered action dock ships Approve/Reject `disabled` (0 selected
 # on first paint, before review.js runs) — the JS re-enables on the first tick.
 import re
+
 import pytest
 
 pytest.importorskip("flask")  # Studio is the optional [studio] extra
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import StitchPlan, Clip, ClipState, Fmt
+from fanops.models import Clip, ClipState, Fmt, StitchPlan
 
 
 def _client(cfg):

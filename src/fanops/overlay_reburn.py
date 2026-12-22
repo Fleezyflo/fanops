@@ -22,19 +22,13 @@ from pathlib import Path
 
 from fanops import apply_common as ac
 from fanops import clip as clipmod
-from fanops import framing
-from fanops import overlay
+from fanops import framing, overlay
 from fanops import reframe_apply as ra
 from fanops.clip import _build_ass_text
-from fanops.render_fingerprint import (
-    _render_fingerprint_payload,
-    fingerprint_of_payload,
-    fingerprint_payload_bytes,
-)
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.log import get_logger
-from fanops.models import PostState, _LIVE_POST_STATES
+from fanops.models import _LIVE_POST_STATES, PostState
 from fanops.pipeline_run import set_paused
 from fanops.reframe import (
     Candidate,
@@ -46,6 +40,11 @@ from fanops.reframe import (
     _top_bias_candidates,
     _window_candidates,
     snapshot_ledger,
+)
+from fanops.render_fingerprint import (
+    _render_fingerprint_payload,
+    fingerprint_of_payload,
+    fingerprint_payload_bytes,
 )
 
 OVERLAY_KEYS = {"ass"}
@@ -161,7 +160,7 @@ def prove_payload(paths: ReframePaths, cfg: Config, led: Ledger, c, fp_stored: s
                     lab = f"{wlab}|{alab}|{tlab}|{clab}"
                     if key in by_bytes:
                         prev = by_bytes[key]
-                        by_bytes[key] = Candidate(prev.payload, prev.labels + (lab,))
+                        by_bytes[key] = Candidate(prev.payload, (*prev.labels, lab))
                     else:
                         by_bytes[key] = Candidate(payload, (lab,))
 
@@ -292,7 +291,7 @@ def _render_args(payload: dict) -> dict:
 @dataclass
 class RunDirs(ac.RunDirsBase):
     @classmethod
-    def build(cls, cfg: Config, run_id: str) -> "RunDirs":
+    def build(cls, cfg: Config, run_id: str) -> RunDirs:
         root = cfg.reports / "overlay_reburn" / run_id
         return cls(
             root=root,

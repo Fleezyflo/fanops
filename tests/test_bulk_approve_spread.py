@@ -14,16 +14,18 @@ approved account's queued set so identical future mint times do not lockstep —
 """
 
 from __future__ import annotations
+
 import json
-from datetime import datetime, timezone, timedelta
+from datetime import UTC, datetime, timedelta
 from itertools import pairwise
+
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Source, Moment, Clip, Post, PostState, ClipState, MomentState, Fmt, Platform
-from fanops.timeutil import parse_iso, iso_z
+from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.studio.actions_approve import approve_posts, approve_with_hook
+from fanops.timeutil import iso_z, parse_iso
 
-FIXED_DT = datetime(2026, 6, 29, 12, 0, 0, tzinfo=timezone.utc)
+FIXED_DT = datetime(2026, 6, 29, 12, 0, 0, tzinfo=UTC)
 FIXED_ISO = iso_z(FIXED_DT)
 
 # Minimum per-account spacing between two consecutive bulk-approved posts. The PRD calls for
@@ -337,8 +339,9 @@ def test_window_overflow_does_not_stack_at_open(tmp_path, monkeypatch):
         )
     )
     assert cfg.account_window("a") == (9, 23)
-    from zoneinfo import ZoneInfo
     from collections import Counter
+    from zoneinfo import ZoneInfo
+
     from fanops.studio.views_common import suggest_times_for_batch
 
     n = 20
@@ -409,6 +412,7 @@ def test_multi_account_overflow_opens_are_not_lockstep(tmp_path, monkeypatch):
         )
     )
     from zoneinfo import ZoneInfo
+
     from fanops.studio.views_common import suggest_times_for_batch
 
     posts = (
@@ -440,7 +444,8 @@ def test_same_day_consecutive_gaps_at_most_six_hours(tmp_path, monkeypatch):
     cfg = Config(root=tmp_path)
     _seed_accounts(cfg)
     from zoneinfo import ZoneInfo
-    from fanops.studio.views_common import suggest_times_for_batch, _MAX_GAP_MIN
+
+    from fanops.studio.views_common import _MAX_GAP_MIN, suggest_times_for_batch
 
     posts = _bare_posts("a", 2)
     sched = suggest_times_for_batch(cfg, posts, now=FIXED_DT, led=Ledger.load(cfg))

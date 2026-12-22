@@ -1,40 +1,40 @@
 import json
 import subprocess
 from pathlib import Path
+
+from fanops.adjust import amplify
+from fanops.agentstep import gate_keys_for, latest_request_id, pending, request_path, response_path
 from fanops.config import Config
+from fanops.ids import child_id
 from fanops.ledger import Ledger
 from fanops.models import (
-    Source,
+    PERSONA_PICK_SPEC_KEYS,
     Clip,
-    Post,
-    Moment,
-    MomentState,
-    SourceState,
-    Platform,
-    MomentDecision,
-    MomentPick,
-    MomentHookDecision,
-    PostState,
     ClipState,
+    Moment,
+    MomentDecision,
+    MomentHookDecision,
+    MomentPick,
+    MomentState,
+    Platform,
+    Post,
+    PostState,
+    Source,
+    SourceState,
 )
-from fanops.agentstep import response_path, request_path, latest_request_id, pending
-from fanops.models import PERSONA_PICK_SPEC_KEYS
 from fanops.moments import (
-    request_moments,
+    _drop_overlaps,
+    _hook_gate_key,
+    _owned_moment_id,
+    _persona_entry,
+    _pick_personas,
+    ingest_moment_hooks,
     ingest_moments,
     request_moment_hooks,
-    ingest_moment_hooks,
+    request_moments,
     validate_pick,
-    _drop_overlaps,
-    _owned_moment_id,
-    _hook_gate_key,
-    _pick_personas,
-    _persona_entry,
 )
-from fanops.agentstep import gate_keys_for
-from fanops.adjust import amplify
-from fanops.ids import child_id
-from tests.fixtures.speech_segments import talk_seg, LOW_LOGPROB, LEGACY_EN
+from tests.fixtures.speech_segments import LEGACY_EN, LOW_LOGPROB, talk_seg
 
 # M1b (frame-seeing two-pass): the moment gate is split. PASS 1 (request_moments/ingest_moments) picks
 # the WINDOWS -> moments are born `picked` (NOT renderable) and the source lands `picks_decided`. PASS 2
@@ -226,6 +226,7 @@ def test_ingest_empty_picks_visible_not_silent_cascade(tmp_path):
 def test_consumer_receives_clean_text(tmp_path):
     # MOL-166: ingest_moments trusts the responder-screened response — no downstream re-sanitize.
     import inspect
+
     from fanops import moments as moments_mod
 
     src = inspect.getsource(moments_mod.ingest_moments)
@@ -599,7 +600,7 @@ def test_pick_request_carries_resolved_persona_spec(tmp_path):
     led = request_moments(led, cfg, "src_1", accounts=accts)
     payload = json.loads(request_path(cfg, "moments", "src_1.a").read_text())
     assert len(payload["personas"]) == 1
-    assert PERSONA_PICK_SPEC_KEYS <= set(payload["personas"][0])
+    assert set(payload["personas"][0]) >= PERSONA_PICK_SPEC_KEYS
     assert "signal_peaks" in payload["personas"][0]
 
 
@@ -639,7 +640,7 @@ def test_request_packs_full_persona_spec_list(tmp_path):
     for h in ("x", "y"):
         payload = json.loads(request_path(cfg, "moments", f"src_1.{h}").read_text())
         spec = payload["personas"][0]
-        assert PERSONA_PICK_SPEC_KEYS <= set(spec)
+        assert set(spec) >= PERSONA_PICK_SPEC_KEYS
         assert "signal_peaks" in spec
         assert spec["handle"] == h
         assert spec["directive"]
@@ -1251,7 +1252,7 @@ def test_request_moment_hooks_defers_when_asr_retry_needed(tmp_path, monkeypatch
 
 def test_request_moment_hooks_reopens_unread_frame_hook(tmp_path):
     # A decided hook stamped hook_frames_unread was authored from reason, not frames. Re-run.
-    from fanops.agentstep import write_request, write_response, latest_request_id, read_response
+    from fanops.agentstep import latest_request_id, read_response, write_request, write_response
 
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
@@ -1276,7 +1277,7 @@ def test_request_moment_hooks_reopens_unread_frame_hook(tmp_path):
 def test_request_moment_hooks_reopens_hookless_decided(tmp_path):
     # A decided moment with no hook and no hook_removed is PASS 2 unfinished (the old skip leftover).
     # Reopen: discard the fake answer, demote to picked, open a real author gate.
-    from fanops.agentstep import write_request, write_response, latest_request_id, read_response
+    from fanops.agentstep import latest_request_id, read_response, write_request, write_response
 
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
@@ -1300,7 +1301,7 @@ def test_request_moment_hooks_reopens_hookless_decided(tmp_path):
 def test_request_moment_hooks_reopens_hookless_clipped(tmp_path):
     # Skip leftovers already rendered (clipped + hook=None + fake gate answer). PASS 2 still
     # never authored — demote and open the author so the recut fingerprint can pick up a hook.
-    from fanops.agentstep import write_request, write_response, latest_request_id, read_response
+    from fanops.agentstep import latest_request_id, read_response, write_request, write_response
 
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
@@ -1586,7 +1587,7 @@ def test_decide_hooks_rejects_off_brand_per_account_hook_falls_back(tmp_path):
 
 def test_decide_hooks_drops_and_logs_unknown_persona_handle(tmp_path):
     # P6: decision hooks_by_persona is not ingested; unknown-handle intersection/logging deferred to P7.
-    from fanops.accounts import Accounts, Account
+    from fanops.accounts import Account, Accounts
 
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
@@ -1809,8 +1810,8 @@ def test_within_source_template_cluster_still_strips_surplus(tmp_path):
 def test_validate_pick_rejects_blank_reason():
     # MOM-6: a pick whose rationale is blank/whitespace is invalid — a rationale-less pick rides the casting
     # fit signal + hook brief blind. A real reason passes; a timing-valid but reason-less pick is rejected.
-    from fanops.moments import validate_pick
     from fanops.models import MomentPick
+    from fanops.moments import validate_pick
 
     assert validate_pick(MomentPick(start=0, end=10, reason="strong drop here"), duration=60) is None
     assert validate_pick(MomentPick(start=0, end=10, reason="   "), duration=60) == "blank reason"
@@ -1849,7 +1850,7 @@ def test_bounded_transcript_corpus_bonus():
     near_plain = talk_seg("x" * 40000, start=48.0, end=52.0)  # mid=50, no corpus hit
     near_corpus = talk_seg(("freestyle " * 4000)[:40000], start=49.0, end=51.0)  # mid=50, corpus hit
     far = [talk_seg("z" * 200, start=float(i * 10), end=float(i * 10) + 1) for i in range(30)]
-    segs = sorted(far + [near_plain, near_corpus], key=lambda s: s["start"])
+    segs = sorted([*far, near_plain, near_corpus], key=lambda s: s["start"])
     peaks = [{"t": 50.0}]
     kept, _ = _bounded_transcript(segs, peaks, corpus=["freestyle"])
     assert near_corpus in kept
@@ -1971,10 +1972,10 @@ def test_targeted_intersect_active_empty_moments_empty(tmp_path):
 
 def test_moments_empty_discards_stale_gates_before_flip(tmp_path):
     # L07: stale moments gates must be discarded BEFORE moments_empty flip (no pending-gate loop).
-    from fanops.models import Batch
-    from fanops.agentstep import write_request, gate_keys_for, pending
-    from fanops.pipeline import reconcile_source_progress
+    from fanops.agentstep import gate_keys_for, pending, write_request
     from fanops.log import get_logger
+    from fanops.models import Batch
+    from fanops.pipeline import reconcile_source_progress
 
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)

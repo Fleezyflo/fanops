@@ -15,8 +15,11 @@ them):
 """
 
 from __future__ import annotations
+
 import logging
-import os, subprocess, sys
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 from fanops.config import certifi_ssl_env

@@ -2,11 +2,11 @@
 Composes artifacts, pipeline_status, agentstep, and lineage primitives — no pipeline writers."""
 
 from __future__ import annotations
+
 import json
 import logging
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
 
 from fanops.config import Config
 from fanops.errors import ControlFileError
@@ -94,7 +94,7 @@ class SourceProgress:
     title: str
     state: str
     bucket: str
-    wait_line: Optional[str]
+    wait_line: str | None
     clips: int
     posts: int
     approved: int
@@ -192,7 +192,7 @@ def _stage_status(
     has_clips = stats["clips"] > 0
     has_posts = stats["posts"] > 0
     has_pub = stats["published"] > 0
-    cells = [
+    return [
         _cell("catalogue", "Catalogue", "done" if rank > 0 or transcribed else ("blocked" if err else "active")),
         _cell(
             "transcribe", "Transcribe", "done" if transcribed else ("blocked" if err else "active"), at_key="transcribe"
@@ -232,7 +232,6 @@ def _stage_status(
         _cell("crosspost", "Crosspost", "done" if has_posts else ("active" if has_clips else "todo")),
         _cell("published", "Published", "done" if has_pub else "todo"),
     ]
-    return cells
 
 
 def _stage_strip(cfg: Config, led: Ledger, row: dict, *, moms, clips_bm, posts_bc, pend, gate_idx) -> list[dict]:
@@ -289,7 +288,7 @@ class TranscriptPage:
     segments: list
     offset: int
     total: int
-    next_offset: Optional[int]
+    next_offset: int | None
     source: str  # "sidecar" | "ledger" | "none"
     word_count: int
 
@@ -325,11 +324,11 @@ def _transcript_page(cfg: Config, led: Ledger, src, offset: int) -> TranscriptPa
         else:
             page.append(s)
     nxt = off + _TRANSCRIPT_PAGE if off + _TRANSCRIPT_PAGE < total else None
-    wc = sum(len((s.get("words") or [])) for s in page)
+    wc = sum(len(s.get("words") or []) for s in page)
     return TranscriptPage(segments=page, offset=off, total=total, next_offset=nxt, source=source, word_count=wc)
 
 
-def source_pipeline_map(cfg: Config, source_id: str, *, offset: int = 0) -> Optional[dict]:
+def source_pipeline_map(cfg: Config, source_id: str, *, offset: int = 0) -> dict | None:
     """Detail map for /library/<source_id>; None when unknown."""
     led = Ledger.load(cfg)
     src = led.sources.get(source_id)

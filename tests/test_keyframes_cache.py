@@ -16,7 +16,7 @@ import time
 from pathlib import Path
 
 from fanops.config import Config
-from fanops.keyframes import extract_frames_grid, _window_cache_key, _cache_dir_for
+from fanops.keyframes import _cache_dir_for, _window_cache_key, extract_frames_grid
 
 
 def _fake_ffmpeg(captured: list, frames_to_emit: int = 4):

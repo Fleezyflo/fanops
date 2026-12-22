@@ -25,16 +25,18 @@ import json
 import logging
 from pathlib import Path
 from types import SimpleNamespace
+
 import pytest
 import requests as _rq
+
 from fanops.config import Config
 from fanops.errors import ZernioAuthError
 from fanops.ledger import Ledger
-from fanops.models import Post, Clip, PostState, ClipState, Platform
+from fanops.models import Clip, ClipState, Platform, Post, PostState
 from fanops.post import get_media_uploader
-from fanops.post.run import _publish_one
 from fanops.post.publish_errors import _is_transient_publish_error
-from fanops.post.zernio import zernio_upload_media, build_zernio_payload, _evidence
+from fanops.post.run import _publish_one
+from fanops.post.zernio import _evidence, build_zernio_payload, zernio_upload_media
 
 _ACC = "acc_tiktok_1"
 # A realistic presigned storage URL. Each credential value is a distinct sentinel so a test can prove
@@ -409,21 +411,21 @@ def test_evidence_is_bounded(tmp_path, monkeypatch):
 
 def test_put_timeout_signature_absent_from_exception_error_reason_and_logs(tmp_path, monkeypatch, mocker, caplog):
     # 15
-    raised, post, blob = _leak_probe(tmp_path, monkeypatch, mocker, caplog, _rq.exceptions.Timeout)
+    _raised, post, blob = _leak_probe(tmp_path, monkeypatch, mocker, caplog, _rq.exceptions.Timeout)
     assert post.error_reason  # the failure IS reported...
     assert _SIG not in blob  # ...without the signature, in ANY sink
 
 
 def test_put_connection_error_credential_and_token_absent_everywhere(tmp_path, monkeypatch, mocker, caplog):
     # 16 — a signature is not the only credential in the query string.
-    raised, post, blob = _leak_probe(tmp_path, monkeypatch, mocker, caplog, _rq.exceptions.ConnectionError)
+    _raised, _post, blob = _leak_probe(tmp_path, monkeypatch, mocker, caplog, _rq.exceptions.ConnectionError)
     assert "AKIAEXAMPLE" not in blob
     assert _TOK not in blob
 
 
 def test_put_transport_error_never_contains_full_upload_url(tmp_path, monkeypatch, mocker, caplog):
     # 17 — not merely the credentials: the url itself, its host, and its path never appear.
-    raised, post, blob = _leak_probe(tmp_path, monkeypatch, mocker, caplog, _rq.exceptions.ConnectionError)
+    _raised, _post, blob = _leak_probe(tmp_path, monkeypatch, mocker, caplog, _rq.exceptions.ConnectionError)
     assert _UPLOAD_URL not in blob
     assert "storage.zernio.com" not in blob
     assert "/temp/1752_abc_v.mp4" not in blob

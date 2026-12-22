@@ -1,18 +1,18 @@
 """Studio crosspost and repost mutations (no Flask)."""
 
 from __future__ import annotations
+
 import os
 from datetime import datetime
-from typing import Optional
 
 from fanops.config import Config
 from fanops.errors import fail_open
+from fanops.ids import _hash, child_id, surface_key
 from fanops.ledger import Ledger
-from fanops.models import LIFT_SCORE, Platform, Post, PostState
-from fanops.ids import child_id, surface_key, _hash
-from fanops.timeutil import iso_z
 from fanops.log import get_logger
+from fanops.models import LIFT_SCORE, Platform, Post, PostState
 from fanops.studio.actions_common import ActionResult, _now
+from fanops.timeutil import iso_z
 
 
 def _warm_target_aspect(cfg: Config, moment_id: str, aspect) -> None:
@@ -105,13 +105,13 @@ def repost_post(cfg: Config, post_id: str, *, skip_if_waiting: bool = False) -> 
     )
 
 
-def _lift(post: Post) -> Optional[float]:
+def _lift(post: Post) -> float | None:
     v = (post.metrics or {}).get(LIFT_SCORE)
     return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
 
 
 def repost_live_posts(
-    cfg: Config, account: str, *, platform: Optional[str] = None, limit: Optional[int] = None, dry_run: bool = False
+    cfg: Config, account: str, *, platform: str | None = None, limit: int | None = None, dry_run: bool = False
 ) -> ActionResult:
     """`fanops repost`: 'Post again' for one account's live posts in bulk, best lift first (unscored last).
     A live post can't be retagged where it stands: TikTok has no caption edit, and the Instagram API can't
@@ -169,7 +169,7 @@ def repost_live_posts(
 
 
 def retag_live_posts(
-    cfg: Config, account: str, *, limit: Optional[int] = None, dry_run: bool = False, open_session=None
+    cfg: Config, account: str, *, limit: int | None = None, dry_run: bool = False, open_session=None
 ) -> ActionResult:
     """`fanops retag-live`: the right 3 tags on an account's live posts, where they stand. Each post's text is
     `send_decision`'s (its sentence, every stored hashtag stripped, tag_line's 3 appended), or the post is held
@@ -263,9 +263,9 @@ def repost_to_other_accounts(
     cfg: Config,
     post_id: str,
     *,
-    target_accounts: Optional[list] = None,
+    target_accounts: list | None = None,
     all_others: bool = False,
-    now: Optional[datetime] = None,
+    now: datetime | None = None,
 ) -> ActionResult:
     """U8 'Repost anywhere': re-post an already-shipped clip onto ONE or ALL OTHER accounts. A THIN composer
     over crosspost_to_account (NOT a fourth Post() mint site): resolve the source post's clip + platform +
@@ -328,7 +328,7 @@ def repost_to_other_accounts(
 
 
 def crosspost_to_account(
-    cfg: Config, clip_id: str, target_account: str, platform: str, *, now: Optional[datetime] = None
+    cfg: Config, clip_id: str, target_account: str, platform: str, *, now: datetime | None = None
 ) -> ActionResult:
     """Cross-account reuse (content-lifecycle Phase 4): mint a fresh awaiting_approval post of an EXISTING clip
     on a NEW (target_account, platform) surface — how a later-onboarded account gets posts for clips that
@@ -341,8 +341,8 @@ def crosspost_to_account(
     created_at is wall-clock birth (NOT part of the pid). Enters the standard approval gate, scheduled_time=None.
     One transaction, never a 500."""
     from fanops.accounts import Accounts
-    from fanops.models import PLATFORM_ASPECT, Fmt
     from fanops.crosspost import _clip_for_aspect
+    from fanops.models import PLATFORM_ASPECT, Fmt
 
     now = _now(now)
     try:
@@ -439,7 +439,7 @@ def crosspost_to_account(
 
 
 def crosspost_all_to_account(
-    cfg: Config, source_account: str, target_account: str, platform: str, *, now: Optional[datetime] = None
+    cfg: Config, source_account: str, target_account: str, platform: str, *, now: datetime | None = None
 ) -> ActionResult:
     """Bulk cross-account backfill (content-lifecycle Phase 4): mint an awaiting_approval post on
     (target_account, platform) for EVERY clip already posted to source_account. Each enters the approval gate.

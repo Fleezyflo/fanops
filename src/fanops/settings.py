@@ -1,5 +1,6 @@
 # src/fanops/settings.py — MOL-292: typed env boundary (doctor / fanops config strict; Config is the live getenv façade)
 from __future__ import annotations
+
 import logging
 import math
 import os
@@ -15,11 +16,11 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 # because config.py is stdlib-only (30 ms to import) while this module pulls pydantic (a further
 # 143 ms); the ~50 modules that import config must not pay that for a four-word frozenset.
 from fanops.config import (
+    _VALID_BACKENDS,
     bool_word,
     env_bool,
     parse_scrape_cap,
     parse_scrape_delay,
-    _VALID_BACKENDS,
 )
 
 _log = logging.getLogger("fanops.settings")
@@ -379,8 +380,7 @@ class Settings(BaseSettings):
     def _strip_str(cls, v):
         if v is None:
             return ""
-        s = str(v).strip()
-        return s
+        return str(v).strip()
 
     @field_validator("FANOPS_POSTER", mode="before")
     @classmethod
@@ -474,7 +474,7 @@ _BASE_SECRET_KEYS = frozenset({"ZERNIO_API_KEY", "META_GRAPH_TOKEN"})
 def _enriched_env(raw: dict[str, str]) -> dict[str, str]:
     from fanops.secret_provider import resolve_secret
 
-    out = {k: v for k, v in raw.items()}
+    out = dict(raw)
     to_resolve = {k for k in out if _is_resolved_secret_key(k)} | _BASE_SECRET_KEYS
     for key in to_resolve:
         if not _is_resolved_secret_key(key):

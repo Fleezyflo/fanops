@@ -2,11 +2,12 @@
 # then park needs_reconcile (recoverable); permanent 4xx stays failed; idempotency skips re-POST.
 import pytest
 import requests as _rq
+
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Post, Clip, PostState, ClipState, Platform
-from fanops.post.run import _publish_one
+from fanops.models import Clip, ClipState, Platform, Post, PostState
 from fanops.post.publish_errors import _is_transient_publish_error
+from fanops.post.run import _publish_one
 
 
 def _live_zernio(monkeypatch):
@@ -165,8 +166,8 @@ def test_zernio_connection_error_retries_before_needs_reconcile(tmp_path, monkey
 
 
 def test_zernio_401_fails_not_retried(tmp_path, monkeypatch, mocker):
-    from fanops.post.zernio import ZernioPoster
     from fanops.errors import ZernioAuthError
+    from fanops.post.zernio import ZernioPoster
 
     monkeypatch.setenv("FANOPS_POSTER", "zernio")
     monkeypatch.setenv("ZERNIO_API_KEY", "sk_test")

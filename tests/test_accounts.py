@@ -1,11 +1,14 @@
+import fcntl
 import json
 import os
-import fcntl
 import threading
+
 import pytest
+
+from fanops.accounts import Accounts, add_account, remove_account, set_status, write_integration
 from fanops.config import Config
 from fanops.errors import LockBusyError
-from fanops.accounts import Accounts, write_integration, add_account, set_status, remove_account
+from fanops.models import Platform
 
 
 def _seed(cfg, accounts):
@@ -119,7 +122,6 @@ def test_load_missing_file_is_empty_registry(tmp_path):
 # ---- M1: per-platform integration model (the real go-live fix). A handle's Instagram and TikTok are
 # DIFFERENT scheduler integrations, so each (handle, platform) must resolve to its OWN id. `integrations`
 # is additive: a legacy single `account_id` stays the fallback so existing accounts.json just works.
-from fanops.models import Platform
 
 
 def test_surfaces_carry_per_platform_integration_id(tmp_path):

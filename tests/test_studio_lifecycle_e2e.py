@@ -1,11 +1,12 @@
+import secrets
 import socket
 import sys
 
 import pytest
-import secrets
+
 import fanops.daemon_studio as studio_mod
-from fanops.config import Config
 from fanops import daemon
+from fanops.config import Config
 
 
 # MOL-830: this test drives launchd. `daemon._require_darwin` raises unconditionally off macOS, so

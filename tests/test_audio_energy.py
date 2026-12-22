@@ -2,6 +2,7 @@
 # Theme 1 (pipeline-quality) — pure ffmpeg astats RMS parser + dBFS->strength normalizer. No real
 # ffmpeg: feed raw `ametadata=print` text fixtures to the pure parser (mirrors tests/test_signals.py).
 import math
+
 from fanops.audio_energy import energy_cmd, parse_energy, rms_to_strength
 
 # A realistic slice of `astats=metadata=1:reset=1,ametadata=print:key=lavfi.astats.Overall.RMS_level`

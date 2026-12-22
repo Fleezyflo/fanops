@@ -1,14 +1,16 @@
 # tests/keyring_fake.py — in-memory keyring for hermetic secret write/read tests (MOL-360)
 from __future__ import annotations
+
 import importlib
 import sys
+from typing import ClassVar
 
 from fanops import secret_provider
 from fanops.studio import golive
 
 
 class MemKeyring:
-    _store: dict[tuple[str, str], str] = {}
+    _store: ClassVar[dict[tuple[str, str], str]] = {}
 
     @classmethod
     def reset(cls):

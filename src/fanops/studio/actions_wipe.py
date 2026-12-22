@@ -11,9 +11,10 @@ The typed word is a UI gate; execute_wipe is the code gate (both must hold). fan
 this removes UNBACKED cache, never adds supersede/dedupe; no new auto-publish path."""
 
 from __future__ import annotations
+
+from fanops import ledger_wipe
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops import ledger_wipe
 from fanops.log import get_logger
 from fanops.studio.actions_common import ActionResult
 

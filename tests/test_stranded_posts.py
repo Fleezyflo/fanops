@@ -9,7 +9,7 @@
 # relabels no descendant (every reader derives through Ledger.is_suppressed), the approve engine
 # refuses a retired lineage, and the two awaiting counts can never drift again.
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from fanops.accounts import Accounts
 from fanops.config import Config
@@ -17,7 +17,7 @@ from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.studio.views_review import awaiting_moment_count, review_buckets, review_counts
 
-NOW = datetime(2026, 8, 4, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 8, 4, 12, 0, tzinfo=UTC)
 
 
 def _seed_accounts(cfg):
@@ -382,6 +382,7 @@ def test_reconcile_retired_verb_writes_nothing(tmp_path, capsys):
     stored state re-read from disk — not the rows this fixture happens to name — so any future write, on any
     row, reddens this. The target set is non-empty first, or a verb that found nothing would pass vacuously."""
     import argparse
+
     from fanops.stranded_posts import cmd_posts_reconcile_retired
 
     cfg = Config(root=tmp_path)
@@ -422,6 +423,7 @@ def test_reconcile_retired_rejects_apply_flag(tmp_path, monkeypatch):
     """The mutation door is GONE, not silently ignored: argparse must reject the flag it used to accept.
     `--dry-run` goes with it — the whole flag surface is deleted, so a census has nothing to opt into."""
     import pytest
+
     from fanops.cli import main
 
     monkeypatch.chdir(tmp_path)
@@ -434,6 +436,7 @@ def test_reconcile_retired_rejects_apply_flag(tmp_path, monkeypatch):
 def test_census_retired_replaces_reconcile_retired_verb(tmp_path, monkeypatch):
     """MOL-780: the load-bearing add_parser literal is census-retired; the old name is gone."""
     import pytest
+
     from fanops.cli import main
 
     monkeypatch.chdir(tmp_path)
@@ -465,6 +468,7 @@ def test_one_pass_writes_nothing_to_a_stranded_lineage(tmp_path, mocker):
     lineage is the negative control: it must still be live work the pass may advance, or an `advance` that
     did nothing at all would pass."""
     from types import SimpleNamespace
+
     from fanops.pipeline import advance
 
     mocker.patch("subprocess.run", return_value=SimpleNamespace(returncode=1, stdout=b"", stderr=b"missing"))

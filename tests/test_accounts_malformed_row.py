@@ -7,11 +7,13 @@ level naming the bad row (a silently-dropped account the operator only discovers
 routing would be worse than the loud failure it replaces)."""
 
 import json
+
 import pytest
-from fanops.config import Config
+
 from fanops.accounts import Accounts
-from fanops.errors import ControlFileError
+from fanops.config import Config
 from fanops.doctor import doctor_report
+from fanops.errors import ControlFileError
 
 
 def _seed(cfg, accounts):

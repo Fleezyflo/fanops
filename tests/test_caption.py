@@ -1,26 +1,29 @@
 import json
+
 import pytest
+from tag_line_fakes import line, qualify
+
+from fanops.accounts import Account, Accounts, AccountStatus
+from fanops.agentstep import latest_request_id, request_path, response_path
+from fanops.caption import ingest_captions, request_captions
+from fanops.caption_compose import compose_posted_caption, posted_text_for
+from fanops.caption_ingest import brand_risk_flag, is_tags_only_caption
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import (
-    Clip,
-    Moment,
-    Source,
-    SourceState,
-    MomentState,
-    ClipState,
-    Platform,
-    CaptionSet,
     CaptionItem,
+    CaptionSet,
+    Clip,
+    ClipState,
+    Moment,
+    MomentState,
+    Platform,
     Post,
     PostState,
+    Source,
+    SourceState,
 )
-from fanops.agentstep import response_path, request_path, latest_request_id
-from fanops.caption import request_captions, ingest_captions
-from fanops.caption_compose import compose_posted_caption, posted_text_for
-from fanops.caption_ingest import brand_risk_flag, is_tags_only_caption
 from fanops.source_tags_sidecar import source_tag_locks_path
-from tag_line_fakes import line, qualify
 
 
 def _ensure_completed_lock(cfg, sid="src_1", lock=()):
@@ -350,7 +353,7 @@ def test_ingest_captions_vets_hashtags_max4_and_drops_random(tmp_path):
     led = request_captions(led, cfg, "clip_1", [("a", Platform.instagram)])
     rid = latest_request_id(cfg, "captions", "clip_1")
     sentence = "they slept. not anymore."
-    picks = lock + ["#inventedslogan"]
+    picks = [*lock, "#inventedslogan"]
     response_path(cfg, "captions", "clip_1").write_text(
         CaptionSet(
             request_id=rid, items=[CaptionItem(surface="a/instagram", caption=sentence, hashtags=picks)]
@@ -638,7 +641,6 @@ def test_request_captions_dedups_hint_across_surfaces(monkeypatch, tmp_path):
 
 
 # --- transfer: request_captions injects the cross-surface prior for a COLD recipient ----------
-from fanops.accounts import Account, Accounts, AccountStatus
 
 
 def _transfer_accounts(cfg, handles_personas, platform=Platform.instagram):
@@ -765,7 +767,7 @@ def test_ingest_captions_ignores_legacy_caption_hook(tmp_path):
     # (legacy) response still carries a hook, ingest_captions IGNORES it and stores None.
     from fanops.config import Config
     from fanops.ledger import Ledger
-    from fanops.models import Source, Moment, Clip, MomentState, ClipState
+    from fanops.models import Clip, ClipState, Moment, MomentState, Source
 
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
@@ -1092,7 +1094,7 @@ def test_posted_text_stale_tag_line_uses_clip_meta(tmp_path):
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
     tags = ["#fiveminuteslater", "#kelseyharris", "#timestampsdontlie", "#evidenceovernarrative"]
-    _locks(cfg, {"src_megan": _locked_row(tags + ["#90shiphop"])})
+    _locks(cfg, {"src_megan": _locked_row([*tags, "#90shiphop"])})
     sentence = "Inside that five-minute SUV panic, Kelsey Harris had no time to build a lie."
     led.add_source(Source(id="src_megan", source_path="/megan.mp4", language="en"))
     led.add_moment(
@@ -1520,6 +1522,7 @@ def test_e2e_rendered_to_captioned_with_lock(tmp_path):
 def test_consecutive_clips_can_differ_via_agent(tmp_path):
     """Same lock, different agent picks → different shipped lines; no ingest rotation mechanism."""
     import inspect
+
     from fanops.caption import ingest_captions as ingest_fn
 
     cfg = Config(root=tmp_path)
