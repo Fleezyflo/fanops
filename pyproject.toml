@@ -8,7 +8,8 @@ dependencies = [
     "pydantic-settings>=2.0",
     "requests>=2.31",
     "python-dotenv>=1.0",
-    "yt-dlp>=2024.0",
+    # [default] adds yt-dlp-ejs, at the version yt-dlp pins. deno on PATH runs it; without it YouTube offers fewer formats.
+    "yt-dlp[default]>=2024.0",
     "structlog>=26.1.0",
     "sentry-sdk[flask]>=3.1.0",
 ]
