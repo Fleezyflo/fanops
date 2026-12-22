@@ -11,6 +11,7 @@
 # (and get their own clean teardown). The suite no longer depends on what FANOPS_POSTER happens to be
 # in the repo .env.
 import importlib.util
+import logging
 import os
 
 import pytest
@@ -18,6 +19,7 @@ import pytest
 import fanops.llm as _fanops_llm
 from fanops.errors import LockBusyError
 from fanops.ledger import Ledger
+from fanops.log import _RunLog
 from fanops.settings import BOOL_ENV_FIELDS
 
 _REAL_CLAUDE_LOGIN_STATUS = _fanops_llm.claude_login_status  # original probe; autouse stubs the module attr
@@ -73,6 +75,7 @@ _NON_FLAG_LEAKY = (
     "META_GRAPH_URL",
     "FANOPS_GC_KEEP_DAYS",  # content-lifecycle Phase 3: a repo .env value must not leak into the gc-window tests
     "YOUTUBE_API_KEY",  # tag_activity: a leaked key would point a unit test at the live YouTube API
+    "SENTRY_DSN",  # a leaked DSN would send the suite's deliberate failures to the operator's Sentry project
     "FANOPS_CONCURRENT_SOURCES",
     "FANOPS_CONCURRENT_WORKERS",
     # FANOPS_CREATIVE_VARIATION is a persona/learning flag with NO Settings field (config.py reads
@@ -145,6 +148,20 @@ def _no_real_publish_sleep(monkeypatch):
     Neutralize the WAIT globally here — the retry LOGIC still runs, only the wall-clock sleep is a no-op. A
     test that wants to assert the wait duration re-patches run._sleep to capture it."""
     monkeypatch.setattr("fanops.post.run._sleep", lambda *_a, **_k: None)
+
+
+def unhook_run_log():
+    """Undo `log.configure`, which is once per process."""
+    root = logging.getLogger()
+    for h in [h for h in root.handlers if isinstance(getattr(h, "stream", None), _RunLog)]:
+        root.removeHandler(h)
+
+
+@pytest.fixture(autouse=True)
+def _hermetic_run_log():
+    """`cli.main` and `create_app` hook stdlib logging to that test's run.log; the next test must not write there."""
+    yield
+    unhook_run_log()
 
 
 @pytest.fixture(autouse=True)

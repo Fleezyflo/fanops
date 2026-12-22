@@ -2290,16 +2290,6 @@
                 }
             }
         ],
-        "./src/fanops/log.py": [
-            {
-                "code": "reportAttributeAccessIssue",
-                "range": {
-                    "startColumn": 8,
-                    "endColumn": 15,
-                    "lineCount": 1
-                }
-            }
-        ],
         "./src/fanops/meta_graph.py": [
             {
                 "code": "reportOptionalMemberAccess",

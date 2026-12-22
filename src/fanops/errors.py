@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import re
 import sqlite3
 import subprocess
 
@@ -133,7 +134,18 @@ RENDER_ERRORS = (
 )
 
 
-def redact(text: str | None, *secrets: str | None, limit: int = 200) -> str:
+_SIGNED_Q = re.compile(
+    r"([?&](?:X-Amz-Signature|X-Amz-Credential|X-Amz-Security-Token|Signature|sig)=)[^&\s\"']+", re.I
+)
+
+
+def scrub_signed(s: str) -> str:
+    """Blank the credential VALUES in a signed-storage URL, keeping the param NAME as a breadcrumb. redact() knows only
+    the secrets it is given, but a presigned uploadUrl carries its OWN upload credential."""
+    return _SIGNED_Q.sub(r"\1<redacted>", s)
+
+
+def redact(text: str | None, *secrets: str | None, limit: int | None = 200) -> str:
     """Scrub secret values (API keys) out of an external response body BEFORE it lands in a ledger
     error_reason / stderr / run.log, THEN truncate. The 401 paths already WITHHOLD the body entirely;
     this defends the NON-401 echoes — a 5xx/429/4xx debug or WAF page can reflect the presented key

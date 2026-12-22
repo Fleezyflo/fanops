@@ -232,6 +232,7 @@ class Settings(BaseSettings):
     FANOPS_CONCURRENT_SOURCES: BoolEnv = ""
     FANOPS_CONCURRENT_WORKERS: int = 4
     FANOPS_AUTO_ADOPT: BoolEnv = ""
+    SENTRY_DSN: str | None = None
     XDG_CACHE_HOME: str | None = None
     FANOPS_ROOT: BootstrapOpt = None
     FANOPS_STUDIO_GENERATION: ProcessOpt = None
@@ -242,6 +243,7 @@ class Settings(BaseSettings):
         "META_IG_USER_ID",
         "YOUTUBE_API_KEY",
         "FANOPS_IG_SCRAPE_USER",
+        "SENTRY_DSN",
         "XDG_CACHE_HOME",
         "FANOPS_ROOT",
         "FANOPS_STUDIO_GENERATION",

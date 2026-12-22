@@ -33,7 +33,7 @@ from fanops.errors import (
 from fanops.escalation import EscalationPosture, decide  # cmd_run loop spine only
 from fanops.ingest import download_url
 from fanops.ledger import Ledger
-from fanops.log import get_logger
+from fanops.log import configure, get_logger, init_sentry, scrubber
 from fanops.models import ClipState, ErrorKind, PostState
 from fanops.p4_dim_bias import apply_p4_dim_bias
 from fanops.pipeline import GATE_KINDS, advance
@@ -1069,7 +1069,10 @@ def main(argv: list[str] | None = None) -> int:
         # Fail-closed for every verb except daemon status (the one surface that prints both roots).
         if not (args.cmd == "daemon" and getattr(args, "dae_cmd", None) == "status"):
             return 2
-
+    else:  # a diverged root is not the live one: a log line there would start a second data tree
+        # Every process starts here, the launchd pump (`fanops run --loop`) and the keeper included.
+        configure(cfg)
+        init_sentry(cfg)
     try:
         from fanops.cli_dispatch import dispatch
 
@@ -1216,8 +1219,12 @@ def _tick(cfg: Config, base_time: str, *, loop: bool = False) -> dict | None:
     except RunBusyError as e:
         print(str(e), file=sys.stderr)
     except Exception as e:  # boundary: the daemon tick
-        get_logger(cfg)("run", "-", "halted", level="error", err=f"{type(e).__name__}: {e}"[:160])
-        print(f"run halted: {type(e).__name__}: {e}", file=sys.stderr)
+        import sentry_sdk  # sends nothing until init_sentry has a DSN
+
+        err = scrubber(cfg)(f"{type(e).__name__}: {e}")
+        get_logger(cfg)("run", "-", "halted", level="error", err=err[:160])
+        print(f"run halted: {err}", file=sys.stderr)
+        sentry_sdk.capture_exception(e)
         if decide("transient", 1) is not EscalationPosture.refuse:
             raise
     return None

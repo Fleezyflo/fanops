@@ -464,6 +464,10 @@ class Config:
         return bool(accounts.live_ready_channels())
 
     @property
+    def sentry_dsn(self) -> str | None:
+        return (os.getenv("SENTRY_DSN") or "").strip() or None
+
+    @property
     def zernio_url(self) -> str | None:
         # Base URL of the Zernio API. Zernio is HOSTED, so this defaults
         # to the public endpoint; ZERNIO_API_URL overrides it (parity with the docs' env var, e.g. a
