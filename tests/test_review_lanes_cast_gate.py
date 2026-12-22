@@ -111,4 +111,4 @@ def test_lane_cast_button_drives_gate_admit_then_uncast_denies(tmp_path):
 # NB (P10 / MOL-151): the old `test_lane_cast_scopes_caption_surfaces` was removed. Caption scoping is now
 # owner × platform via `affinity_admits` (the SAME gate crosspost enforces), NOT the AccountSelection the
 # cast lane writes — so the lane no longer drives caption scope. Owner-scoping is covered by
-# tests/test_caption_scoping.py + tests/test_mol151_p10_captions.py.
+# tests/test_caption_scoping.py + tests/test_captions_scoped_to_owner.py.

@@ -12,6 +12,8 @@
 # so the guard skipped for the wrong reason and masked the off-by-one. Fixing the ps keyword exposed it —
 # observed live 2026-07-16: pids 49425 -> 51695 -> 52493 -> 52886 -> 53266 in ~8 minutes, last_exit -15,
 # heartbeat SHA frozen the whole time.
+import pytest
+
 from fanops.config import Config
 from fanops.daemon import _adopt_settle_s
 from fanops.daemon_siblings import KEEPER_POLL_INTERVAL_S
@@ -30,17 +32,17 @@ def test_settle_covers_a_full_pass_plus_a_keeper_tick(tmp_path):
     assert _adopt_settle_s(cfg) == 600 + KEEPER_POLL_INTERVAL_S  # no plist installed -> default interval
 
 
-def test_settle_tracks_the_installed_interval(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("installed", "seconds"),
+    [
+        pytest.param(1800, 1800, id="tracks_the_installed_interval"),
+        # falls back, never 0 (0 = storm)
+        pytest.param(None, 600, id="survives_an_unreadable_interval"),
+    ],
+)
+def test_settle_window_by_installed_interval(tmp_path, monkeypatch, installed, seconds):
     from fanops import daemon
 
     cfg = Config(root=tmp_path)
-    monkeypatch.setattr(daemon, "installed_interval", lambda c: 1800)
-    assert daemon._adopt_settle_s(cfg) == 1800 + KEEPER_POLL_INTERVAL_S
-
-
-def test_settle_survives_an_unreadable_interval(tmp_path, monkeypatch):
-    from fanops import daemon
-
-    cfg = Config(root=tmp_path)
-    monkeypatch.setattr(daemon, "installed_interval", lambda c: None)
-    assert daemon._adopt_settle_s(cfg) == 600 + KEEPER_POLL_INTERVAL_S  # falls back, never 0 (0 = storm)
+    monkeypatch.setattr(daemon, "installed_interval", lambda c: installed)
+    assert daemon._adopt_settle_s(cfg) == seconds + KEEPER_POLL_INTERVAL_S

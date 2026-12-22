@@ -3,6 +3,8 @@ import json
 import subprocess
 from pathlib import Path
 
+import pytest
+
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Source, SourceState
@@ -84,8 +86,19 @@ def test_force_reset_whisper_timeout_preserves_stem(tmp_path):
     assert "preserve_vocals_on_retry" not in Ledger.load(cfg).sources["s1"].meta
 
 
-def test_force_reset_prose_alone_does_not_preserve_stem(tmp_path):
-    # MOL-814: old substring sentinel is dead — whisper-looking prose without the meta flag purges stems.
+@pytest.mark.parametrize(
+    ("error_reason", "meta_key"),
+    [
+        # MOL-814: old substring sentinel is dead — whisper-looking prose without the meta flag purges stems.
+        pytest.param("whisper timed out after 2700s", "transcribed", id="prose_alone_does_not_preserve_stem"),
+        pytest.param(
+            "toolchain missing: whisper (FileNotFoundError)",
+            "preserve_vocals_on_retry",
+            id="generic_error_still_purges_stem",
+        ),
+    ],
+)
+def test_a_force_reset_purges_the_stem(tmp_path, error_reason, meta_key):
     cfg = Config(root=tmp_path)
     path = str(tmp_path / "clip.mp4")
     _catalogued(cfg, sid="s1", path=path)
@@ -100,32 +113,8 @@ def test_force_reset_prose_alone_does_not_preserve_stem(tmp_path):
         led.sources["s1"] = led.sources["s1"].model_copy(
             update={
                 "state": SourceState.error,
-                "error_reason": "whisper timed out after 2700s",
-                "meta": {"transcribed": False},
-            }
-        )
-        assert resume_source(led, "s1", from_stage="catalogued", force=True, cfg=cfg) is True
-    assert not stem_mp3.exists()
-    assert not demucs_dir.exists()
-
-
-def test_force_reset_generic_error_still_purges_stem(tmp_path):
-    cfg = Config(root=tmp_path)
-    path = str(tmp_path / "clip.mp4")
-    _catalogued(cfg, sid="s1", path=path)
-    out = cfg.agent_io / "transcripts"
-    out.mkdir(parents=True, exist_ok=True)
-    stem_mp3 = out / "clip.mp3"
-    stem_mp3.write_bytes(b"stem")
-    demucs_dir = out / "vocals" / "htdemucs" / "clip"
-    demucs_dir.mkdir(parents=True, exist_ok=True)
-    (demucs_dir / "vocals.mp3").write_bytes(b"vocals")
-    with Ledger.transaction(cfg) as led:
-        led.sources["s1"] = led.sources["s1"].model_copy(
-            update={
-                "state": SourceState.error,
-                "error_reason": "toolchain missing: whisper (FileNotFoundError)",
-                "meta": {"preserve_vocals_on_retry": False},
+                "error_reason": error_reason,
+                "meta": {meta_key: False},
             }
         )
         assert resume_source(led, "s1", from_stage="catalogued", force=True, cfg=cfg) is True

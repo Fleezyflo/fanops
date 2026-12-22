@@ -243,11 +243,20 @@ def test_status_published_returns_permalink(tmp_path, monkeypatch, mocker):
     assert "posts/zid" in spy.call_args[0][0]
 
 
-def test_status_failed(tmp_path, monkeypatch, mocker):
+@pytest.mark.parametrize(
+    ("vendor_status", "status"),
+    [
+        pytest.param("error", "failed", id="failed"),
+        # processing/queued/anything-unrecognized -> 'scheduled' (parked) — NEVER guessed failed (a failed is
+        # re-queueable -> the double-post hazard for a possibly-live post).
+        pytest.param("processing", "scheduled", id="unknown_state_parks_never_failed"),
+    ],
+)
+def test_a_vendor_status_maps_to_ours(tmp_path, monkeypatch, mocker, vendor_status, status):
     _zenv(monkeypatch)
     cfg = Config(root=tmp_path)
-    mocker.patch("requests.get", return_value=_R(200, {"status": "error"}))
-    assert ZernioStatusClient(cfg).get_status("zid") == {"status": "failed"}
+    mocker.patch("requests.get", return_value=_R(200, {"status": vendor_status}))
+    assert ZernioStatusClient(cfg).get_status("zid") == {"status": status}
 
 
 def test_status_failed_reads_platform_error_message(tmp_path, monkeypatch, mocker):
@@ -261,15 +270,6 @@ def test_status_failed_reads_platform_error_message(tmp_path, monkeypatch, mocke
     }
     mocker.patch("requests.get", return_value=_R(200, body))
     assert ZernioStatusClient(cfg).get_status("zid")["errorMessage"] == msg
-
-
-def test_status_unknown_state_parks_never_failed(tmp_path, monkeypatch, mocker):
-    # processing/queued/anything-unrecognized -> 'scheduled' (parked) — NEVER guessed failed (a failed is
-    # re-queueable -> the double-post hazard for a possibly-live post).
-    _zenv(monkeypatch)
-    cfg = Config(root=tmp_path)
-    mocker.patch("requests.get", return_value=_R(200, {"status": "processing"}))
-    assert ZernioStatusClient(cfg).get_status("zid") == {"status": "scheduled"}
 
 
 def test_status_permalink_from_nested_and_aliases(tmp_path, monkeypatch, mocker):
@@ -581,10 +581,18 @@ _LIVE_ZERNIO_TIKTOK_ROW = {
 }
 
 
-def test_zernio_reported_username_matches_integration_id():
-    # The real live shape: the tiktok row whose accountId._id == the post's integration id -> its username.
+@pytest.mark.parametrize(
+    "integration_id",
+    [
+        # The real live shape: the tiktok row whose accountId._id == the post's integration id -> its username.
+        pytest.param("6a37ea985f7d1751ab2e7e92", id="matches_integration_id"),
+        # integration_id None + exactly one tiktok row: get_status has no post in scope to pass an id.
+        pytest.param(None, id="sole_row_fallback_when_no_id"),
+    ],
+)
+def test_zernio_reported_username(integration_id):
     body = {"post": {"platforms": [_LIVE_ZERNIO_TIKTOK_ROW]}}
-    assert zernio_reported_tiktok_username(body, "6a37ea985f7d1751ab2e7e92") == "wahed_bared"
+    assert zernio_reported_tiktok_username(body, integration_id) == "wahed_bared"
 
 
 def test_zernio_reported_username_picks_the_matching_row_among_many():
@@ -598,12 +606,6 @@ def test_zernio_reported_username_picks_the_matching_row_among_many():
     body = {"post": {"platforms": [other, _LIVE_ZERNIO_TIKTOK_ROW]}}
     assert zernio_reported_tiktok_username(body, "6a37ea985f7d1751ab2e7e92") == "wahed_bared"
     assert zernio_reported_tiktok_username(body, "OTHER_ID") == "someone_else"
-
-
-def test_zernio_reported_username_sole_row_fallback_when_no_id():
-    # integration_id None + exactly one tiktok row: get_status has no post in scope to pass an id.
-    body = {"post": {"platforms": [_LIVE_ZERNIO_TIKTOK_ROW]}}
-    assert zernio_reported_tiktok_username(body, None) == "wahed_bared"
 
 
 def test_zernio_reported_username_passed_id_never_falls_back_to_sole_row():

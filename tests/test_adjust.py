@@ -528,7 +528,7 @@ def test_per_surface_false_is_byte_identical_to_default(tmp_path):
     assert set(r["winners"]) == {"b1", "b2"} and r["losers"] == ["s2"]  # global top-2; global bottom-1 <floor
 
 
-def test_per_surface_winner_is_protected_from_global_retire_D1(tmp_path):
+def test_per_surface_winner_is_protected_from_global_retire(tmp_path):
     # A4/D1 (the safety crux): the LOSER side stays GLOBAL (never bucketed per-surface). per_surface only
     # changes WINNERS — and a post that becomes a per-surface winner is therefore NEVER also retired
     # (no amplify+retire on the same post). @small's best (lift 15) is below the global floor AND in the

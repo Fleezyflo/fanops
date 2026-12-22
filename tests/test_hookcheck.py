@@ -56,38 +56,66 @@ def test_duplicate_against_used_is_rejected():
     assert is_weak_hook("wait for the punch in", used=used) is False  # a different, fresh hook passes
 
 
-def test_opening_template_cluster_is_rejected():
-    # The "before he was Moh Flow x6" failure: distinct STRINGS that share an opening TEMPLATE read like
-    # a bot. v2.1 tune: a cluster needs >=3 accepted hooks sharing the first THREE words before the next
-    # is rejected (was 2 words / 2 hooks — too aggressive: it nuked good distinct hooks that merely shared
-    # a 2-word opener). This is the no-LLM floor that closes feed-clustering for EVERY config.
-    used = {"wait for the beat drop", "wait for the last line", "wait for the hometown bar"}  # 3 share "wait for the"
-    assert is_weak_hook("wait for the final verse", used=used) is True  # the 4th on the same 3-word opener -> cluster
+@pytest.mark.parametrize(
+    ("priors", "hook", "weak"),
+    [
+        # The "before he was Moh Flow x6" failure: distinct STRINGS that share an opening TEMPLATE read like
+        # a bot. v2.1 tune: a cluster needs >=3 accepted hooks sharing the first THREE words before the next
+        # is rejected (was 2 words / 2 hooks — too aggressive: it nuked good distinct hooks that merely shared
+        # a 2-word opener). This is the no-LLM floor that closes feed-clustering for EVERY config.
+        # 3 share "wait for the"
+        # the 4th on the same 3-word opener -> cluster
+        pytest.param(
+            {"wait for the beat drop", "wait for the last line", "wait for the hometown bar"},
+            "wait for the final verse",
+            True,
+            id="opening_template_cluster_is_rejected",
+        ),
+        # The real over-strip this tune fixes (forensic: 6/51 corpus hooks were blanked exactly here). 'you
+        # ever X' hooks share only the first TWO words but diverge on the third — distinct, good hooks that the
+        # old 2-token rule wrongly clustered to blank. They MUST pass the floor now.
+        pytest.param(
+            {"you ever felt lost and alive", "you ever just figured it out", "you ever know your moment"},
+            "you ever win and still lose",
+            False,
+            id="shared_two_words_distinct_third_word_survives",
+        ),
+    ],
+)
+def test_a_hook_is_weak_on_a_three_word_opening_cluster(priors, hook, weak):
+    used = priors
+    assert is_weak_hook(hook, used=used) is weak
 
 
-def test_shared_two_words_distinct_third_word_survives():
-    # The real over-strip this tune fixes (forensic: 6/51 corpus hooks were blanked exactly here). 'you
-    # ever X' hooks share only the first TWO words but diverge on the third — distinct, good hooks that the
-    # old 2-token rule wrongly clustered to blank. They MUST pass the floor now.
-    used = {"you ever felt lost and alive", "you ever just figured it out", "you ever know your moment"}
-    assert is_weak_hook("you ever win and still lose", used=used) is False
-
-
-def test_third_shared_opening_still_allowed():
-    used = {"wait for the beat drop", "wait for the last line"}  # only two share "wait for the"
-    assert (
-        is_weak_hook("wait for the hometown bar", used=used) is False
-    )  # the 3rd is fine; not yet a cluster (need >=3 priors)
-
-
-def test_distinct_openings_are_not_clustered():
-    used = {"wait for the beat drop", "wait for the last line"}  # a "wait for" cluster exists
-    assert is_weak_hook("nobody clipped this part", used=used) is False  # a DIFFERENT opening is unaffected
-
-
-def test_common_first_word_different_second_not_clustered():
-    used = {"the bar nobody saw", "the last word lands"}  # share only "the", not 2 tokens
-    assert is_weak_hook("the line he kept", used=used) is False  # second token differs -> not a cluster
+@pytest.mark.parametrize(
+    ("priors", "hook"),
+    [
+        # only two share "wait for the"
+        # the 3rd is fine; not yet a cluster (need >=3 priors)
+        pytest.param(
+            {"wait for the beat drop", "wait for the last line"},
+            "wait for the hometown bar",
+            id="third_shared_opening_still_allowed",
+        ),
+        # a "wait for" cluster exists
+        # a DIFFERENT opening is unaffected
+        pytest.param(
+            {"wait for the beat drop", "wait for the last line"},
+            "nobody clipped this part",
+            id="distinct_openings_are_not_clustered",
+        ),
+        # share only "the", not 2 tokens
+        # second token differs -> not a cluster
+        pytest.param(
+            {"the bar nobody saw", "the last word lands"},
+            "the line he kept",
+            id="common_first_word_different_second_not_clustered",
+        ),
+    ],
+)
+def test_a_hook_is_not_weak_below_a_cluster(priors, hook):
+    used = priors
+    assert is_weak_hook(hook, used=used) is False
 
 
 def test_cluster_scope_overrides_dup_scope():
@@ -100,7 +128,7 @@ def test_cluster_scope_overrides_dup_scope():
 
 
 # The `cluster_scope` DEFAULT (omitted -> the check uses `used`) is pinned by
-# test_opening_template_cluster_is_rejected above, which omits the argument and asserts True — flip the
+# test_a_hook_is_weak_on_a_three_word_opening_cluster above, which omits the argument and asserts True — flip the
 # default and it goes red. A byte-identical restatement lived here and was removed.
 
 

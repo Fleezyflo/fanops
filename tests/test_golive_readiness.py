@@ -83,7 +83,7 @@ def test_readiness_unmapped_after_scheduler_connected(tmp_path, monkeypatch):
     assert ch.mapped is False and ch.first_blocker == "map an integration id"
 
 
-def test_readiness_r2_integration_without_backend(tmp_path, monkeypatch):
+def test_readiness_integration_without_backend(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
     monkeypatch.setenv("ZERNIO_API_KEY", "zk")
     _zernio_offline(monkeypatch)

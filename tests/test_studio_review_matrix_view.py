@@ -161,18 +161,22 @@ def test_matrix_view_renders_table(tmp_path):
     assert "0–7" in html or "0–7" in html  # m1 window present as a row head
 
 
-def test_matrix_focuses_newest_source_by_default(tmp_path):
+@pytest.mark.parametrize(
+    "marker",
+    [
+        # src1 (newest) is focused, not src0/older.mp4
+        pytest.param("know-time.mp4", id="focuses_newest_source_by_default"),
+        # m1 × @b·tiktok is uncast → empty cell, not a bare em-dash
+        pytest.param('class="matrix-cell empty"', id="uncast_channel_renders_dash"),
+        # row-approve hits the moment route
+        pytest.param("/posts/approve-moment/m1", id="row_approve_targets_moment"),
+    ],
+)
+def test_the_matrix_view_shows(tmp_path, marker):
     cfg = Config(root=tmp_path)
     _seed(cfg)
     html = _client(cfg).get("/review?view=matrix").data.decode()
-    assert "know-time.mp4" in html  # src1 (newest) is focused, not src0/older.mp4
-
-
-def test_matrix_uncast_channel_renders_dash(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed(cfg)
-    html = _client(cfg).get("/review?view=matrix").data.decode()
-    assert 'class="matrix-cell empty"' in html  # m1 × @b·tiktok is uncast → empty cell, not a bare em-dash
+    assert marker in html
 
 
 def test_view_list_renders_legacy_cards_not_matrix(tmp_path):
@@ -204,13 +208,6 @@ def test_matrix_column_approve_is_channel_scoped(tmp_path):
     html = _client(cfg).get("/review?view=matrix").data.decode()
     # the column-approve button must carry the CHANNEL target (platform + source) so it never clears a sibling channel/source
     assert "approve-channel" in html and "ch_platform=instagram" in html and "ch_source=src1" in html
-
-
-def test_matrix_row_approve_targets_moment(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed(cfg)
-    html = _client(cfg).get("/review?view=matrix").data.decode()
-    assert "/posts/approve-moment/m1" in html  # row-approve hits the moment route
 
 
 def test_approve_moment_route_promotes_row(tmp_path):

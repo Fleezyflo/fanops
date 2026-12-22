@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -26,12 +28,15 @@ def test_corpus_writer_stays_deleted():
         assert not hasattr(pr, name), name
 
 
-def test_hashtag_vocab_module_stays_deleted():
-    assert not (ROOT / "src/fanops/hashtag_vocab.py").exists()
-
-
-def test_tag_outcomes_module_stays_deleted():
-    assert not (ROOT / "src/fanops/tag_outcomes.py").exists()
+@pytest.mark.parametrize(
+    "module",
+    [
+        pytest.param("src/fanops/hashtag_vocab.py", id="hashtag_vocab_module_stays_deleted"),
+        pytest.param("src/fanops/tag_outcomes.py", id="tag_outcomes_module_stays_deleted"),
+    ],
+)
+def test_layer_b_modules_stay_deleted(module):
+    assert not (ROOT / module).exists()
 
 
 def test_corpus_rederive_stays_deleted():

@@ -1,4 +1,4 @@
-# tests/test_studio_p5_density.py — UI Phase 5: Review density + Schedule context.
+# tests/test_studio_review_density.py — UI Phase 5: Review density + Schedule context.
 # The view model already computed source_name / moment_window / transcript_excerpt (ReviewCard) but the
 # template never rendered them; the Schedule table never showed the caption; reject was batch-only. This
 # adds: a caption on ScheduleRow + a Caption column, the card lineage line + transcript peek, and a

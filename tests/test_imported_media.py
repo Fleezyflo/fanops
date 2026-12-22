@@ -17,11 +17,6 @@ def _write(cfg, raw):
         cfg.ledger_path.unlink()
 
 
-def test_schema_version_is_twelve():
-    # MOL-824 bumped 11->12 (Post.product_type→post_type key rename).
-    assert SCHEMA_VERSION == 12
-
-
 def test_imported_media_model_has_no_clip_lineage():
     # ImportedMedia keys on the Graph media_id and carries NO parent_id (the decided representation:
     # Post keeps meaning "authored here"; ImportedMedia means "mirrored from live"). NO reader of

@@ -81,7 +81,7 @@ def test_pip_tile_grid_anchors_presenter_not_a_pair():
     #
     # S4 gave the layout its OWN kind (FB_PIP) and anchors it by SIZE. This fixture's presenter out-scores the
     # tiles (0.95 vs 0.90), which the real evidence does NOT — there the tiles win the score max in 36/36. The
-    # adversarial version (tiles out-scoring the presenter) lives in tests/test_reframe_s4_d2.py; this one stays
+    # adversarial version (tiles out-scoring the presenter) lives in tests/test_reframe_pip_layout_routing.py; this one stays
     # as the primitive's own contract check.
     tiles = [
         _face(0.85, cy=0.20, fh=0.24, fw=0.14, score=0.90),

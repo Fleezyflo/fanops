@@ -345,34 +345,44 @@ def test_posted_link_dryrun_row_labels_no_link_not_pending(tmp_path):
 
 
 # ── MOL-51: per-row action weights ranked deliberately (U8: repost actions folded into one menu) ──────
-# Before MOL-51 the Posted list row had ~3 default-weight controls (Metrics disclosure, Post again,
-# Crosspost) at IDENTICAL weight, the payoff "View on {platform}" quieter than them, and the Lift value
-# as plain text regardless of magnitude. MOL-51 assigned MOL-44's 3 tiers: the infrequent utility controls
-# + the Metrics disclosure → tertiary .ghost; the live permalink stays the accent-bright leading affordance;
-# the Lift value reuses MOL-50's dominant .lift-num. U8 replaced the two per-row repost/crosspost forms with
-# ONE <details> menu ("Post again ▾"), so the demoted tier is now the menu summary + the Metrics disclosure.
-def test_posted_utility_menu_summary_is_ghost(tmp_path):
-    # the row action menu ("Post again ▾") is the infrequent-utility affordance -> tertiary .ghost tier.
-    cfg = Config(root=tmp_path)
-    _seed_published(cfg, pid="p_live", lift=0.42)  # published + https:// url -> live delivery row
-    html = _client(cfg).get("/posted").data.decode()
-    import re as _re
-
-    m = _re.search(r"<summary[^>]*>Post again[^<]*</summary>", html)
-    assert m, "row action menu summary (Post again) not rendered on the live row"
-    assert "ghost" in m.group(0), f"menu summary must be tertiary .ghost, got: {m.group(0)}"
-
-
-def test_posted_metrics_disclosure_is_ghost(tmp_path):
-    # the Metrics <summary> disclosure toggle is the same low-weight family as MOL-44's demoted toggles.
+@pytest.mark.parametrize(
+    ("pattern", "missing", "message"),
+    [
+        # Before MOL-51 the Posted list row had ~3 default-weight controls (Metrics disclosure, Post again,
+        # Crosspost) at IDENTICAL weight, the payoff "View on {platform}" quieter than them, and the Lift value
+        # as plain text regardless of magnitude. MOL-51 assigned MOL-44's 3 tiers: the infrequent utility controls
+        # + the Metrics disclosure → tertiary .ghost; the live permalink stays the accent-bright leading
+        # affordance;
+        # the Lift value reuses MOL-50's dominant .lift-num. U8 replaced the two per-row repost/crosspost forms
+        # with
+        # ONE <details> menu ("Post again ▾"), so the demoted tier is now the menu summary + the Metrics
+        # disclosure.
+        # the row action menu ("Post again ▾") is the infrequent-utility affordance -> tertiary .ghost tier.
+        # published + https:// url -> live delivery row
+        pytest.param(
+            r"<summary[^>]*>Post again[^<]*</summary>",
+            "row action menu summary (Post again) not rendered on the live row",
+            "menu summary must be tertiary .ghost, got: ",
+            id="utility_menu_summary_is_ghost",
+        ),
+        # the Metrics <summary> disclosure toggle is the same low-weight family as MOL-44's demoted toggles.
+        pytest.param(
+            r"<summary[^>]*>Metrics</summary>",
+            "Metrics disclosure summary not rendered",
+            "Metrics summary must carry the ghost class, got: ",
+            id="metrics_disclosure_is_ghost",
+        ),
+    ],
+)
+def test_a_posted_disclosure_is_ghost(tmp_path, pattern, missing, message):
     cfg = Config(root=tmp_path)
     _seed_published(cfg, pid="p_live", lift=0.42)
     html = _client(cfg).get("/posted").data.decode()
     import re as _re
 
-    m = _re.search(r"<summary[^>]*>Metrics</summary>", html)
-    assert m, "Metrics disclosure summary not rendered"
-    assert "ghost" in m.group(0), f"Metrics summary must carry the ghost class, got: {m.group(0)}"
+    m = _re.search(pattern, html)
+    assert m, missing
+    assert "ghost" in m.group(0), f"{message}{m.group(0)}"
 
 
 def test_posted_lift_value_uses_dominant_class(tmp_path):

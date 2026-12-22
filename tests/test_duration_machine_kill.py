@@ -57,10 +57,6 @@ def test_fit_window_default_has_no_talk_floor():
     assert fit_window(10.0, 40.0, 120.0) == (10.0, 40.0)
 
 
-def test_fit_window_never_pads_to_lo():
-    assert fit_window(10.0, 13.0, 120.0, lo=12.0, hi=22.0) == (10.0, 13.0)
-
-
 @pytest.mark.parametrize("site", ["render_moment", "render_account_cut", "request_moment_hooks"])
 def test_fit_window_sites_eof_clamp_only(tmp_path, mocker, site):
     cfg = Config(root=tmp_path)

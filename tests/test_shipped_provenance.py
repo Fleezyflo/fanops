@@ -76,7 +76,7 @@ def test_hook_source_shared_fallback(tmp_path, mocker, monkeypatch):
     assert plan.hook_source is HookSource.shared_fallback
 
 
-def test_pre_p3_ledger_migrates_clean(tmp_path):
+def test_a_ledger_without_render_provenance_migrates_clean(tmp_path):
     cfg = Config(root=tmp_path)
     raw = {
         "schema_version": 7,

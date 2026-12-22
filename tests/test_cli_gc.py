@@ -10,17 +10,20 @@ from fanops.ledger import Ledger
 from fanops.models import PostState
 
 
-def test_gc_rejects_zero_keep_days(tmp_path):
-    assert cmd_gc(Config(root=tmp_path), 0) == 2
+@pytest.mark.parametrize(
+    ("keep_days", "exit_code"),
+    [
+        pytest.param(0, 2, id="rejects_zero_keep_days"),
+        # a positive keep_days runs normally (empty ledger -> 0 removed, exit 0)
+        pytest.param(30, 0, id="accepts_valid_keep_days"),
+    ],
+)
+def test_gc_exit_code_by_keep_days(tmp_path, keep_days, exit_code):
+    assert cmd_gc(Config(root=tmp_path), keep_days) == exit_code
 
 
 def test_gc_rejects_negative_keep_days(tmp_path):
     assert cmd_gc(Config(root=tmp_path), -5) == 2
-
-
-def test_gc_accepts_valid_keep_days(tmp_path):
-    # a positive keep_days runs normally (empty ledger -> 0 removed, exit 0)
-    assert cmd_gc(Config(root=tmp_path), 30) == 0
 
 
 # ---- content-lifecycle Phase 3: gc default from cfg.gc_keep_days + 05_scheduled cleanup ----

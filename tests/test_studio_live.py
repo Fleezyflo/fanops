@@ -83,12 +83,19 @@ def test_review_page_has_live_poller_and_data_awaiting(tmp_path):
     assert b'data-awaiting="2"' in r.data  # the worklist marks its rendered awaiting count
 
 
-def test_review_live_shows_counts(tmp_path):
+@pytest.mark.parametrize(
+    ("awaiting", "path", "marker", "other_marker"),
+    [
+        pytest.param(2, "/review/live", b"Awaiting", b"<strong>2", id="review_live_shows_counts"),
+        pytest.param(1, "/run/status", b'hx-trigger="every 5s"', b"Clips ready", id="run_status_self_polls"),
+    ],
+)
+def test_a_live_panel_shows_its_counts(tmp_path, awaiting, path, marker, other_marker):
     cfg = Config(root=tmp_path)
-    _seed(cfg, awaiting=2)
-    r = _client(cfg).get("/review/live")
+    _seed(cfg, awaiting=awaiting)
+    r = _client(cfg).get(path)
     assert r.status_code == 200
-    assert b"Awaiting" in r.data and b"<strong>2" in r.data
+    assert marker in r.data and other_marker in r.data
 
 
 def test_review_live_banner_when_new_content(tmp_path):
@@ -110,24 +117,17 @@ def test_review_live_no_banner_when_caught_up(tmp_path):
     assert b"load them" not in r.data
 
 
-def test_review_live_garbage_shown_is_safe(tmp_path):
-    # a hand-typed / malformed ?shown must never 500; it falls back to 0 (so the banner shows if any awaiting).
+@pytest.mark.parametrize(
+    ("path", "marker"),
+    [
+        # a hand-typed / malformed ?shown must never 500; it falls back to 0 (so the banner shows if any
+        # awaiting).
+        pytest.param("/review/live?shown=abc", b"load them", id="live_garbage_shown_is_safe"),
+        pytest.param("/review/refresh", b'id="review-body"', id="refresh_returns_worklist_body"),
+    ],
+)
+def test_a_review_partial_answers(tmp_path, path, marker):
     cfg = Config(root=tmp_path)
     _seed(cfg, awaiting=1)
-    r = _client(cfg).get("/review/live?shown=abc")
-    assert r.status_code == 200 and b"load them" in r.data
-
-
-def test_review_refresh_returns_worklist_body(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed(cfg, awaiting=1)
-    r = _client(cfg).get("/review/refresh")
-    assert r.status_code == 200 and b'id="review-body"' in r.data
-
-
-def test_run_status_self_polls(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed(cfg, awaiting=1)
-    r = _client(cfg).get("/run/status")
-    assert r.status_code == 200
-    assert b'hx-trigger="every 5s"' in r.data and b"Clips ready" in r.data
+    r = _client(cfg).get(path)
+    assert r.status_code == 200 and marker in r.data

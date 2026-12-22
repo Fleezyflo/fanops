@@ -1,7 +1,7 @@
 # tests/test_studio_review_batch.py — Face 4: account-first, batch-grouped Review. ReviewCard carries the
 # REAL Batch (Face 1's denormalized Post.batch_id), a pure first-appearance grouper (None -> 'Ungrouped'
 # LAST), a clip dedup across editable+recent, and collapsible <details> batch sections. No schema/migration
-# (read-model only); the None/unbatched path renders byte-identical. Mirrors test_studio_p5_account.py.
+# (read-model only); the None/unbatched path renders byte-identical. Mirrors test_studio_account_filter.py.
 import json
 import re
 from datetime import UTC, datetime, timedelta

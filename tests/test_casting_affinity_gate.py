@@ -1,4 +1,4 @@
-# tests/test_p11_casting_teardown.py — MOL-152 (P11): the v9 casting teardown.
+# tests/test_casting_affinity_gate.py — MOL-152 (P11): the v9 casting teardown.
 # The LLM casting stage + durable AccountSelection gate are gone; the crosspost gate is a SINGLE-OWNER
 # Moment.affinities predicate that KEEPS the missing-selection DENY branch (no silent fan-to-all regression).
 import importlib
@@ -18,15 +18,18 @@ def _mom(affinities=None):
 
 
 # ---- Step 1: the single-owner gate WITH the DENY branch (the RF1/MOM-2 guard carried forward) ----
-def test_gate_denies_unattributed_account_on_attributed_source(tmp_path):
-    # THE regression guard: a moment attributed to @a (non-empty affinities) DENIES @b — never a silent fan-to-all.
+@pytest.mark.parametrize(
+    ("account", "admitted"),
+    [
+        # THE regression guard: a moment attributed to @a (non-empty affinities) DENIES @b — never a silent fan-
+        # to-all.
+        pytest.param("b", False, id="denies_unattributed_account_on_attributed_source"),
+        pytest.param("a", True, id="admits_owner"),
+    ],
+)
+def test_the_casting_gate_admits_only_the_owner(tmp_path, account, admitted):
     cfg = Config(root=tmp_path)
-    assert affinity_admits(cfg, _mom(affinities=["a"]), "b") is False
-
-
-def test_gate_admits_owner(tmp_path):
-    cfg = Config(root=tmp_path)
-    assert affinity_admits(cfg, _mom(affinities=["a"]), "a") is True
+    assert affinity_admits(cfg, _mom(affinities=["a"]), account) is admitted
 
 
 def test_gate_fans_persona_blind_empty(tmp_path):

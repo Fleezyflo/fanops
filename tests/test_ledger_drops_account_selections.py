@@ -1,10 +1,10 @@
-# tests/test_mol154_p12_ledger_drop.py — P12 (MOL-154): drop account_selections + selection_facts from the
+# tests/test_ledger_drops_account_selections.py — P12 (MOL-154): drop account_selections + selection_facts from the
 # persisted ledger (SCHEMA_VERSION 10→11). Old ledgers upgrade; posts/moments intact; the deleted model symbols
 # are gone. The v8→v9 hop still runs (creates the maps) then v11 drops them — no import error, no selection data survives.
 import json
 
 from fanops.config import Config
-from fanops.ledger import SCHEMA_VERSION, Ledger
+from fanops.ledger import Ledger
 from fanops.models import Platform, Post, PostState
 
 
@@ -13,10 +13,6 @@ def _write(cfg, raw):
     cfg.legacy_ledger_json_path.write_text(json.dumps(raw))
     if cfg.ledger_path.exists():
         cfg.ledger_path.unlink()
-
-
-def test_schema_version_is_12():
-    assert SCHEMA_VERSION == 12
 
 
 def test_migration_v10_to_v11_drops_selections(tmp_path):

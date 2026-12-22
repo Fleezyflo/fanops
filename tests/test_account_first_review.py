@@ -5,7 +5,7 @@
 # and account×batch×source scoped bulk approve. Read-model + routes + templates only; no schema/migration; the
 # moment-first view + every existing approve action stay byte-identical; htmx mutations stay HTTP 200; no
 # auto-publish (posts stay awaiting_approval). Mirrors the seed harness in test_studio_review_batch.py /
-# test_studio_p5_account.py.
+# test_studio_account_filter.py.
 import json
 from datetime import UTC, datetime, timedelta
 

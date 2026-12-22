@@ -5,6 +5,8 @@ None/naive/malformed published_at, and returns None once the latest-elapsed offs
 
 from datetime import UTC, datetime, timedelta
 
+import pytest
+
 from fanops.metrics_schedule import CADENCE_OFFSETS, due_offset, offset_seconds
 
 _PUB = datetime(2026, 1, 1, 0, 0, 0, tzinfo=UTC)
@@ -80,13 +82,16 @@ def test_due_offset_full_series_captured_is_none():
     assert due_offset(_PUB.isoformat(), CADENCE_OFFSETS, far) is None  # every offset captured
 
 
-def test_due_offset_none_published_at_is_none():
-    assert due_offset(None, (), _PUB + timedelta(days=5)) is None
-
-
-def test_due_offset_naive_published_at_is_none():
-    # a naive (no-tzinfo) on-disk time is never local-guessed -> None (mirrors the migration/ pipeline guard).
-    assert due_offset("2026-01-01T00:00:00", (), _PUB + timedelta(days=5)) is None
+@pytest.mark.parametrize(
+    "published_at",
+    [
+        pytest.param(None, id="none_published_at_is_none"),
+        # a naive (no-tzinfo) on-disk time is never local-guessed -> None (mirrors the migration/ pipeline guard).
+        pytest.param("2026-01-01T00:00:00", id="naive_published_at_is_none"),
+    ],
+)
+def test_due_offset_is_none_without_an_aware_published_at(published_at):
+    assert due_offset(published_at, (), _PUB + timedelta(days=5)) is None
 
 
 def test_due_offset_malformed_published_at_is_none():

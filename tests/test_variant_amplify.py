@@ -3,6 +3,8 @@ import ast
 import json
 import pathlib
 
+import pytest
+
 from fanops.agentstep import request_path
 from fanops.config import Config
 from fanops.ledger import Ledger
@@ -105,12 +107,26 @@ def test_below_floor_no_candidate(tmp_path):
     assert amplify_candidates(led, cfg) == []
 
 
-def test_floor_met_but_below_min_posts(tmp_path):
-    cfg = Config(root=tmp_path)  # AMPLIFY_MIN_POSTS=8; best_hooks floor min_posts=3
-    led = _led(cfg, _winset(5, "WIN", 90.0))  # 5 >= floor(3) but < amplify(8)
+@pytest.mark.parametrize(
+    ("win_posts", "streak"),
+    [
+        # AMPLIFY_MIN_POSTS=8; best_hooks floor min_posts=3
+        # 5 >= floor(3) but < amplify(8)
+        # streak alone can't rescue it — posts < 8 must veto regardless of streak
+        pytest.param(5, 9, id="floor_met_but_below_min_posts"),
+        # ALL of best_hooks-floor + min_posts + min_gap met, but streak < min_streak -> [].
+        # THIS is the single-window guard — the core new safety property.
+        # 8 posts, gap 89 -> floor+posts+gap all met
+        # < 3
+        pytest.param(8, 2, id="streak_too_small_no_candidate"),
+    ],
+)
+def test_no_amplify_below_a_floor(tmp_path, win_posts, streak):
+    cfg = Config(root=tmp_path)
+    led = _led(cfg, _winset(win_posts, "WIN", 90.0))
     _seed_lineage(led)
-    # streak alone can't rescue it — posts < 8 must veto regardless of streak
-    led.variant_streaks["a|instagram"] = {"hook": "WIN", "fingerprint": "x", "streak": 9}
+
+    led.variant_streaks["a|instagram"] = {"hook": "WIN", "fingerprint": "x", "streak": streak}
     assert amplify_candidates(led, cfg) == []
 
 
@@ -121,16 +137,6 @@ def test_gap_too_small_no_candidate(tmp_path):
     led = _led(cfg, posts)
     _seed_lineage(led)
     led.variant_streaks["a|instagram"] = {"hook": "WIN", "fingerprint": "x", "streak": 9}
-    assert amplify_candidates(led, cfg) == []
-
-
-def test_streak_too_small_no_candidate(tmp_path):
-    # ALL of best_hooks-floor + min_posts + min_gap met, but streak < min_streak -> [].
-    # THIS is the single-window guard — the core new safety property.
-    cfg = Config(root=tmp_path)
-    led = _led(cfg, _winset(8, "WIN", 90.0))  # 8 posts, gap 89 -> floor+posts+gap all met
-    _seed_lineage(led)
-    led.variant_streaks["a|instagram"] = {"hook": "WIN", "fingerprint": "x", "streak": 2}  # < 3
     assert amplify_candidates(led, cfg) == []
 
 

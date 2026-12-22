@@ -35,25 +35,38 @@ def test_account_framing_defaults_none(tmp_path):
     assert Accounts.load(cfg).accounts[0].framing is None  # absent field -> None (additive, no migration)
 
 
-def test_account_framing_persists_when_set(tmp_path):
+@pytest.mark.parametrize(
+    "framing",
+    [
+        pytest.param("top", id="account_framing_persists_when_set"),
+        # fail-open: a hand-edited/legacy unknown framing reloads (resolve_top_bias ignores it -> global).
+        # persisted, inert downstream
+        pytest.param("weird", id="load_unknown_framing_does_not_crash"),
+    ],
+)
+def test_account_framing_loads_as_written(tmp_path, framing):
     cfg = Config(root=tmp_path)
-    _seed(cfg, [_acct("a", framing="top")])
-    assert Accounts.load(cfg).accounts[0].framing == "top"
-
-
-def test_load_unknown_framing_does_not_crash(tmp_path):
-    # fail-open: a hand-edited/legacy unknown framing reloads (resolve_top_bias ignores it -> global).
-    cfg = Config(root=tmp_path)
-    _seed(cfg, [_acct("a", framing="weird")])
-    assert Accounts.load(cfg).accounts[0].framing == "weird"  # persisted, inert downstream
+    _seed(cfg, [_acct("a", framing=framing)])
+    assert Accounts.load(cfg).accounts[0].framing == framing
 
 
 # ---------------------------------------------------------------- Config.resolve_top_bias ----
-def test_resolve_top_bias_top_account_true(tmp_path):
+@pytest.mark.parametrize(
+    ("framing", "expected"),
+    [
+        # account pins head-safe top crop
+        pytest.param("top", True, id="top_account_true"),
+        # whitespace-only is no override
+        pytest.param("  ", False, id="blank_falls_back"),
+        # unknown is inert -> global (validate-or-default on read)
+        pytest.param("weird", False, id="unknown_falls_back"),
+    ],
+)
+def test_resolve_top_bias_by_account_framing(tmp_path, framing, expected):
     cfg = Config(root=tmp_path)
-    _seed(cfg, [_acct("a", framing="top")])
+    _seed(cfg, [_acct("a", framing=framing)])
     a = Accounts.load(cfg).accounts[0]
-    assert cfg.resolve_top_bias(a) is True  # account pins head-safe top crop
+    assert cfg.resolve_top_bias(a) is expected
 
 
 def test_resolve_top_bias_center_account_overrides_global(tmp_path, monkeypatch):
@@ -77,20 +90,6 @@ def test_resolve_top_bias_unset_account_inherits_global(tmp_path, monkeypatch):
     _seed(cfg, [_acct("a")])  # no per-account framing
     a = Accounts.load(cfg).accounts[0]
     assert cfg.resolve_top_bias(a) is True  # inherits the global
-
-
-def test_resolve_top_bias_blank_falls_back(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed(cfg, [_acct("a", framing="  ")])  # whitespace-only is no override
-    a = Accounts.load(cfg).accounts[0]
-    assert cfg.resolve_top_bias(a) is False
-
-
-def test_resolve_top_bias_unknown_falls_back(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed(cfg, [_acct("a", framing="weird")])
-    a = Accounts.load(cfg).accounts[0]
-    assert cfg.resolve_top_bias(a) is False  # unknown is inert -> global (validate-or-default on read)
 
 
 # ---------------------------------------------------------------- add_account framing write path ----
@@ -159,15 +158,22 @@ def test_moment_framing_none_inherits_global(tmp_path):
     assert next(iter(led.posts.values())).top_bias is False
 
 
-def test_moment_framing_center_overrides_global_on(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("handle", "framing", "surface", "top_bias"),
+    [
+        pytest.param("c", "center", "c/instagram", False, id="center_overrides_global_on"),
+        pytest.param("top", "top", "top/instagram", True, id="top_matches_global_on"),
+    ],
+)
+def test_moment_framing_decides_top_bias_over_the_global(tmp_path, monkeypatch, handle, framing, surface, top_bias):
     monkeypatch.setenv("FANOPS_AWARE_REFRAME", "1")
     cfg = Config(root=tmp_path)
-    _seed(cfg, [_acct("c", framing="center")])
+    _seed(cfg, [_acct(handle, framing=framing)])
     led = Ledger.load(cfg)
-    _seed_clip(led, cfg, m_hook="H", m_framing="center", surfaces=("c/instagram",))
+    _seed_clip(led, cfg, m_hook="H", m_framing=framing, surfaces=(surface,))
     led.save()
     led = _run(cfg)
-    assert next(iter(led.posts.values())).top_bias is False
+    assert next(iter(led.posts.values())).top_bias is top_bias
 
 
 def test_render_spec_distinct_framing_ids(tmp_path):
@@ -185,17 +191,6 @@ def test_render_spec_distinct_framing_ids(tmp_path):
         moment=Moment(id="mom_1", parent_id="s", start=0, end=7, reason="r", framing="center"),
     )
     assert rid_top != rid_ctr and tb_top is True and tb_ctr is False
-
-
-def test_moment_framing_top_matches_global_on(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_AWARE_REFRAME", "1")
-    cfg = Config(root=tmp_path)
-    _seed(cfg, [_acct("top", framing="top")])
-    led = Ledger.load(cfg)
-    _seed_clip(led, cfg, m_hook="H", m_framing="top", surfaces=("top/instagram",))
-    led.save()
-    led = _run(cfg)
-    assert next(iter(led.posts.values())).top_bias is True
 
 
 def test_moment_profile_long_stamped_on_post(tmp_path):

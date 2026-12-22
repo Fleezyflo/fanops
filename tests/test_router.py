@@ -2,6 +2,8 @@
 # classifier that runs AFTER the specificity critic and BEFORE the render loop. It annotates
 # Moment.hook_strategy and renders nothing. This file covers the reserved-key registry + routing
 # vocabulary (Task 1); the route_moments classifier behavior is covered below it (Task 2).
+import pytest
+
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Moment, MomentState, Source, SourceState
@@ -61,20 +63,23 @@ def test_route_clean_awaiting_impact_cut_when_peak_in_window(tmp_path):
     assert led.moments["m1"].hook_strategy == awaiting("impact_cut")
 
 
-def test_route_clean_final_when_no_peak_in_window(tmp_path):
+@pytest.mark.parametrize(
+    "t",
+    [
+        # peak outside [0,18]
+        pytest.param(99.0, id="clean_final_when_no_peak_in_window"),
+        # non-numeric t
+        # must not raise on bad sidecar data
+        # bad peak ignored -> no reservable peak
+        pytest.param("oops", id="ignores_malformed_peak_t"),
+    ],
+)
+def test_route_is_clean_final_without_a_usable_peak(tmp_path, t):
     cfg = Config(root=tmp_path)
-    led = _seed(cfg, peaks=[{"t": 99.0, "score": 0.9}])  # peak outside [0,18]
+    led = _seed(cfg, peaks=[{"t": t, "score": 0.9}])
     _add(led, "m1", hook=None, start=0.0, end=18.0)
     route_moments(led, cfg)
     assert led.moments["m1"].hook_strategy == CLEAN_FINAL
-
-
-def test_route_ignores_malformed_peak_t(tmp_path):
-    cfg = Config(root=tmp_path)
-    led = _seed(cfg, peaks=[{"t": "oops", "score": 0.9}])  # non-numeric t
-    _add(led, "m1", hook=None, start=0.0, end=18.0)
-    route_moments(led, cfg)  # must not raise on bad sidecar data
-    assert led.moments["m1"].hook_strategy == CLEAN_FINAL  # bad peak ignored -> no reservable peak
 
 
 # ---- M6 (intro-tease): a clean moment with NO usable peak is reserved for intro_tease WHEN that format is

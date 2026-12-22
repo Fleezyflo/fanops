@@ -16,6 +16,8 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
+import pytest
+
 _ROOT = Path(__file__).resolve().parents[1]
 
 # Exact Wave D denylist — do not expand to framing/clip/compose/overlay/studio/views.
@@ -134,43 +136,50 @@ def test_on_deterministic_fail_calls_decide():
     assert found, "_on_deterministic_fail missing from responder.py"
 
 
-def test_log_only_handler_is_not_escalate_ok():
-    """Regression shape: log/get_logger continue must NOT satisfy the spine ratchet."""
-    tree = ast.parse('try:\n    x()\nexcept Exception:\n    get_logger(cfg)("run", "-", "halted")\n    return None\n')
+@pytest.mark.parametrize(
+    "source",
+    [
+        # Regression shape: log/get_logger continue must NOT satisfy the spine ratchet.
+        pytest.param(
+            'try:\n    x()\nexcept Exception:\n    get_logger(cfg)("run", "-", "halted")\n    return None\n',
+            id="log_only_handler_is_not_escalate_ok",
+        ),
+        # THEATRE: with fail_open: raise then prior continue — swallow + unchanged control plane.
+        pytest.param(
+            "try:\n    x()\nexcept Exception as e:\n"
+            '    with fail_open("cli._run_once converge halt nonzero:"):\n'
+            "        raise\n"
+            '    print("run halted")\n'
+            "    return None\n",
+            id="theatre_fail_open_raise_then_continue_is_not_escalate_ok",
+        ),
+    ],
+)
+def test_a_handler_that_only_logs_is_not_escalate_ok(source):
+    tree = ast.parse(source)
     handler = next(n for n in ast.walk(tree) if isinstance(n, ast.ExceptHandler))
     assert _is_broad_except(handler)
     assert not _handler_escalates(handler.body)
 
 
-def test_theatre_fail_open_raise_then_continue_is_not_escalate_ok():
-    """THEATRE: with fail_open: raise then prior continue — swallow + unchanged control plane."""
-    tree = ast.parse(
-        "try:\n    x()\nexcept Exception as e:\n"
-        '    with fail_open("cli._run_once converge halt nonzero:"):\n'
-        "        raise\n"
-        '    print("run halted")\n'
-        "    return None\n"
-    )
-    handler = next(n for n in ast.walk(tree) if isinstance(n, ast.ExceptHandler))
-    assert _is_broad_except(handler)
-    assert not _handler_escalates(handler.body)
-
-
-def test_decide_then_return_is_escalate_ok():
-    tree = ast.parse(
-        "try:\n    x()\nexcept Exception as e:\n"
-        '    if decide("toolchain_run", 0) is EscalationPosture.nonzero:\n'
-        "        return None\n"
-        "    raise\n"
-    )
-    handler = next(n for n in ast.walk(tree) if isinstance(n, ast.ExceptHandler))
-    assert _handler_escalates(handler.body)
-
-
-def test_pure_fail_open_sole_body_is_escalate_ok():
-    """§2.6 observability: sole `with fail_open(...): raise` (no continue-after) is named degrade."""
-    tree = ast.parse(
-        'try:\n    x()\nexcept Exception:\n    with fail_open("cli._run_once learn degrade:"):\n        raise\n'
-    )
+@pytest.mark.parametrize(
+    "source",
+    [
+        pytest.param(
+            "try:\n    x()\nexcept Exception as e:\n"
+            '    if decide("toolchain_run", 0) is EscalationPosture.nonzero:\n'
+            "        return None\n"
+            "    raise\n",
+            id="decide_then_return_is_escalate_ok",
+        ),
+        # §2.6 observability: sole `with fail_open(...): raise` (no continue-after) is named degrade.
+        pytest.param(
+            'try:\n    x()\nexcept Exception:\n    with fail_open("cli._run_once learn degrade:"):\n        raise\n',
+            id="pure_fail_open_sole_body_is_escalate_ok",
+        ),
+    ],
+)
+def test_a_handler_that_decides_or_only_fails_open_is_escalate_ok(source):
+    tree = ast.parse(source)
     handler = next(n for n in ast.walk(tree) if isinstance(n, ast.ExceptHandler))
     assert _handler_escalates(handler.body)

@@ -5,6 +5,8 @@ import logging
 from datetime import UTC
 from typing import ClassVar
 
+import pytest
+
 from fanops import doctor
 from fanops.config import Config
 from fanops.errors import ControlFileError
@@ -79,22 +81,21 @@ def test_doctor_flags_missing_brand_brief(tmp_path):
     assert bc is not None and bc["ok"] is False and "context.md" in bc["hint"]
 
 
-def test_doctor_passes_with_brand_brief(tmp_path):
+@pytest.mark.parametrize(
+    ("brief", "ok"),
+    [
+        pytest.param("BRAND: confident, bilingual. Pick the bars.", True, id="passes_with_brand_brief"),
+        # present but blank -> still ungrounded
+        pytest.param("   \n\t  ", False, id="flags_empty_brand_brief"),
+    ],
+)
+def test_doctor_checks_the_brand_brief(tmp_path, brief, ok):
     cfg = Config(root=tmp_path)
     cfg.context_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.context_path.write_text("BRAND: confident, bilingual. Pick the bars.")
+    cfg.context_path.write_text(brief)
     rep = doctor.doctor_report(cfg)
     bc = next((c for c in rep["checks"] if "brand brief" in c["label"].lower()), None)
-    assert bc is not None and bc["ok"] is True
-
-
-def test_doctor_flags_empty_brand_brief(tmp_path):
-    cfg = Config(root=tmp_path)
-    cfg.context_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.context_path.write_text("   \n\t  ")  # present but blank -> still ungrounded
-    rep = doctor.doctor_report(cfg)
-    bc = next((c for c in rep["checks"] if "brand brief" in c["label"].lower()), None)
-    assert bc is not None and bc["ok"] is False
+    assert bc is not None and bc["ok"] is ok
 
 
 def test_doctor_always_checks_llm_cli(tmp_path):

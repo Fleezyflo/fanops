@@ -206,11 +206,6 @@ def test_responder_forces_gate_source_id_over_model_value(tmp_path, monkeypatch)
     assert written["source_id"] == "real_src"  # the GATE wins, not the model's hallucination
 
 
-def test_toctou_guard_intact(tmp_path, monkeypatch):
-    # MOL-167: the rid_before/rid_after staleness guard is untouched — mid-call re-seed drops the stale answer.
-    _assert_toctou_stale_answer_dropped(tmp_path, monkeypatch)
-
-
 def test_responder_drops_stale_answer_when_gate_reseeded_mid_model_call(tmp_path, monkeypatch):
     _assert_toctou_stale_answer_dropped(tmp_path, monkeypatch)
 

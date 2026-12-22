@@ -199,7 +199,7 @@ def test_search_hashtags_scrape_client_error_raises():
     raise AssertionError("RuntimeError must propagate out of search_hashtags_scrape")
 
 
-def test_ht4_runtime_has_no_cookie_inject_symbols():
+def test_runtime_has_no_cookie_inject_symbols():
     """HT4: cookie inject helpers must not exist — the account's own Safari profile is the only seat."""
     import fanops.ig_hashtag_scrape as igs
 

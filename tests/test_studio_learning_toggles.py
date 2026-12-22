@@ -1,4 +1,4 @@
-# tests/test_studio_p6_learning.py — UI Phase 6: expose the learning-loop levers + legibility.
+# tests/test_studio_learning_toggles.py — UI Phase 6: expose the learning-loop levers + legibility.
 # The A/B learning strategies (VARIANT_LEARNING + amplify / UCB / transfer) were env-only flags with no
 # UI; the Library never showed filename/duration/resolution; the Gates transcript was mouse-only. This
 # adds: four default-OFF Go-Live toggles (intent flags — the apply paths stay learning_validated-frozen),

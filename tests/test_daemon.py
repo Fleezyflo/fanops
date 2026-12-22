@@ -428,7 +428,7 @@ def test_status_stale_without_lease_unchanged(tmp_path, monkeypatch):
 # `verdict == "alive"` consumers (studio views + two templates) and the long-pass tolerance are kept.
 
 
-def test_status_rc6_noisy_failure_loop_is_no_longer_hidden(tmp_path, monkeypatch):
+def test_status_noisy_failure_loop_is_not_hidden(tmp_path, monkeypatch):
     # FAILS BEFORE / PASSES AFTER. A live PID logging FRESH activity every tick but whose last COMPLETED
     # pass (loop heartbeat) is hours old — a crash-loop producing nothing. The process IS up, so the
     # primary verdict stays `alive`; `pass_verdict` now NAMES the prolonged non-completion.
@@ -444,7 +444,7 @@ def test_status_rc6_noisy_failure_loop_is_no_longer_hidden(tmp_path, monkeypatch
     assert rep["last_success_age_s"] is not None and rep["last_success_age_s"] > 3600
 
 
-def test_status_rc6_newly_started_long_pass_not_flagged(tmp_path, monkeypatch):
+def test_status_newly_started_long_pass_not_flagged(tmp_path, monkeypatch):
     # PRESERVED (no false-flag): fresh activity, NO completed pass yet (first/long pass still running).
     # Still `alive`; pass_verdict is honest ("no completed pass yet"), NOT a failure signal.
     cfg = Config(root=tmp_path)
@@ -456,7 +456,7 @@ def test_status_rc6_newly_started_long_pass_not_flagged(tmp_path, monkeypatch):
     assert rep["last_success_age_s"] is None
 
 
-def test_status_rc6_healthy_completing_passes(tmp_path, monkeypatch):
+def test_status_healthy_completing_passes(tmp_path, monkeypatch):
     # PRESERVED: a FRESH loop heartbeat (a pass just completed) -> `alive` + "passes completing".
     cfg = Config(root=tmp_path)
     cfg.reports.mkdir(parents=True, exist_ok=True)
@@ -469,7 +469,7 @@ def test_status_rc6_healthy_completing_passes(tmp_path, monkeypatch):
     assert rep["last_success_age_s"] is not None and rep["last_success_age_s"] < 600
 
 
-def test_status_rc6_dead_daemon_verdict_unchanged(tmp_path, monkeypatch):
+def test_status_dead_daemon_verdict_unchanged(tmp_path, monkeypatch):
     # PRESERVED: not loaded -> the ALARM verdict is UNCHANGED; the orthogonal field merely coexists.
     cfg = Config(root=tmp_path)
     cfg.reports.mkdir(parents=True, exist_ok=True)
@@ -705,28 +705,29 @@ def test_stop_boots_out_label(tmp_path, monkeypatch):
     assert res["stopped"] is True  # list confirms it's no longer loaded
 
 
-def test_stop_idempotent_when_not_loaded(tmp_path, monkeypatch):
-    # Booting out an already-stopped label returns rc != 0 — that is "already stopped", not an error.
-    # The list confirm finds it not loaded (rc != 0), so stopped is still True (W10: confirmed, not hardcoded).
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setattr(daemon.sys, "platform", "darwin")
-    monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl(bootout=(1, ""), unload=(1, ""), list=(1, "")))
-    cfg = Config(root=tmp_path)
-    res = daemon.stop(cfg)  # must not raise
-    assert res["stopped"] is True
-
-
-def test_stop_reports_not_stopped_when_still_loaded(tmp_path, monkeypatch):
-    # W10 (the honest part): if bootout AND the unload fallback both fail and the agent is STILL loaded
-    # (list rc == 0), stopped must be False — not a hardcoded True that lies about the outcome.
+@pytest.mark.parametrize(
+    ("list_exit", "list_output", "stopped"),
+    [
+        # Booting out an already-stopped label returns rc != 0 — that is "already stopped", not an error.
+        # The list confirm finds it not loaded (rc != 0), so stopped is still True (W10: confirmed, not
+        # hardcoded).
+        # must not raise
+        pytest.param(1, "", True, id="idempotent_when_not_loaded"),
+        # W10 (the honest part): if bootout AND the unload fallback both fail and the agent is STILL loaded
+        # (list rc == 0), stopped must be False — not a hardcoded True that lies about the outcome.
+        # still loaded -> honestly not stopped
+        pytest.param(0, '\t"PID" = 5;\n', False, id="reports_not_stopped_when_still_loaded"),
+    ],
+)
+def test_stop_reports_whether_the_agent_is_gone(tmp_path, monkeypatch, list_exit, list_output, stopped):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setattr(daemon.sys, "platform", "darwin")
     monkeypatch.setattr(
-        daemon.subprocess, "run", _fake_launchctl(bootout=(1, ""), unload=(1, ""), list=(0, '\t"PID" = 5;\n'))
+        daemon.subprocess, "run", _fake_launchctl(bootout=(1, ""), unload=(1, ""), list=(list_exit, list_output))
     )
     cfg = Config(root=tmp_path)
     res = daemon.stop(cfg)
-    assert res["stopped"] is False  # still loaded -> honestly not stopped
+    assert res["stopped"] is stopped
 
 
 def test_tail_logs_returns_last_n_lines(tmp_path):

@@ -85,11 +85,23 @@ REACHABLE_ROUTES = {"/gates": 200, "/lift": 301, "/live-library": 301}
 RAIL_GROUPS = [b"Work", b"Library", b"Setup"]
 
 
-def test_rail_landmark_present(tmp_path):
+@pytest.mark.parametrize(
+    ("path", "first", "second", "third"),
+    [
+        pytest.param(
+            "/", b'class="rail"', b'id="rail-nav"', b'aria-label="Studio navigation"', id="rail_landmark_present"
+        ),
+        # the a filter rides every rail link
+        pytest.param(
+            "/review?account=@a", b"/personas?account=a", b"account-session-bar", b"a", id="account_spine_threads_rail"
+        ),
+    ],
+)
+def test_rail_markup(tmp_path, path, first, second, third):
     cfg = Config(root=tmp_path)
     _seed(cfg)
-    html = _client(cfg).get("/").data
-    assert b'class="rail"' in html and b'id="rail-nav"' in html and b'aria-label="Studio navigation"' in html
+    html = _client(cfg).get(path).data
+    assert first in html and second in html and third in html
 
 
 def test_no_advanced_dropdown(tmp_path):
@@ -152,15 +164,6 @@ def test_inactive_link_has_no_aria_current(tmp_path):
     assert 'href="/schedule" class="rail-link"' in html and 'aria-current="page"' in html  # exactly one active
 
 
-def test_account_spine_threads_rail(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed(cfg)
-    html = _client(cfg).get("/review?account=@a").data
-    assert (
-        b"/personas?account=a" in html and b"account-session-bar" in html and b"a" in html
-    )  # the a filter rides every rail link
-
-
 def test_rail_pages_carry_rail(tmp_path):
     cfg = Config(root=tmp_path)
     _seed(cfg)
@@ -170,18 +173,19 @@ def test_rail_pages_carry_rail(tmp_path):
         assert r.status_code == 200 and b'class="rail"' in r.data, f"{path} missing the rail"
 
 
-def test_skiplink_targets_main_content(tmp_path):
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        # skip past sticky chrome
+        pytest.param(b'href="#main-content"', b'id="main-content"', id="skiplink_targets_main_content"),
+        pytest.param(b"nav-brand", b"skip-nav", id="brand_and_skip_survive"),
+    ],
+)
+def test_skip_link_and_brand_markup(tmp_path, first, second):
     cfg = Config(root=tmp_path)
     _seed(cfg)
     html = _client(cfg).get("/").data
-    assert b'href="#main-content"' in html and b'id="main-content"' in html  # skip past sticky chrome
-
-
-def test_brand_and_skip_survive(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed(cfg)
-    html = _client(cfg).get("/").data
-    assert b"nav-brand" in html and b"skip-nav" in html
+    assert first in html and second in html
 
 
 # S1 — de-junk "Setup": the OPERATIONAL surfaces live in "Library" so "Setup" means "configure once".

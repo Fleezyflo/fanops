@@ -27,44 +27,47 @@ def test_safe_public_url_accepts_only_well_formed_https():
     assert safe_public_url(None) is None
 
 
-def test_em_dash_becomes_comma_space():
-    assert sanitize_generated_text("Hometown hero just snapped — Moh Flow") == "Hometown hero just snapped, Moh Flow"
+@pytest.mark.parametrize(
+    ("raw", "clean"),
+    [
+        pytest.param(
+            "Hometown hero just snapped — Moh Flow",
+            "Hometown hero just snapped, Moh Flow",
+            id="em_dash_becomes_comma_space",
+        ),
+        pytest.param("Top tier – no debate", "Top tier, no debate", id="en_dash_becomes_comma_space"),
+        pytest.param("‘don’t sleep’", "'don't sleep'", id="curly_single_quotes_straightened"),
+        pytest.param("“fire”", '"fire"', id="curly_double_quotes_straightened"),
+        pytest.param("— Moh Flow bars", "Moh Flow bars", id="leading_dash_no_leading_comma"),
+        pytest.param("bars —", "bars", id="trailing_dash_no_trailing_comma"),
+    ],
+)
+def test_sanitize_dashes_and_quotes(raw, clean):
+    assert sanitize_generated_text(raw) == clean
 
 
-def test_en_dash_becomes_comma_space():
-    assert sanitize_generated_text("Top tier – no debate") == "Top tier, no debate"
-
-
-def test_figure_dash_and_horizontal_bar():
-    assert sanitize_generated_text("Heat‒check") == "Heat, check"
-    assert sanitize_generated_text("bars―bars") == "bars, bars"
-
-
-def test_curly_single_quotes_straightened():
-    assert sanitize_generated_text("‘don’t sleep’") == "'don't sleep'"
-
-
-def test_curly_double_quotes_straightened():
-    assert sanitize_generated_text("“fire”") == '"fire"'
-
-
-def test_leading_dash_no_leading_comma():
-    assert sanitize_generated_text("— Moh Flow bars") == "Moh Flow bars"
-
-
-def test_trailing_dash_no_trailing_comma():
-    assert sanitize_generated_text("bars —") == "bars"
+@pytest.mark.parametrize(
+    ("raw", "clean", "other_raw", "other_clean"),
+    [
+        pytest.param("Heat‒check", "Heat, check", "bars―bars", "bars, bars", id="figure_dash_and_horizontal_bar"),
+        pytest.param(
+            "clean text here﻿",
+            "clean text here",
+            "zero​width",
+            "zerowidth",
+            id="nbsp_becomes_space_and_zerowidth_removed",
+        ),
+    ],
+)
+def test_sanitize_rare_characters(raw, clean, other_raw, other_clean):
+    assert sanitize_generated_text(raw) == clean
+    assert sanitize_generated_text(other_raw) == other_clean
 
 
 def test_many_dashes_all_gone():
     out = sanitize_generated_text("a — b – c ‒ d ― e")
     assert out == "a, b, c, d, e"
     assert not any(d in out for d in "—–‒―")
-
-
-def test_nbsp_becomes_space_and_zerowidth_removed():
-    assert sanitize_generated_text("clean text here﻿") == "clean text here"
-    assert sanitize_generated_text("zero​width") == "zerowidth"
 
 
 def test_double_space_collapsed():
@@ -95,19 +98,22 @@ def test_max_words_trims_overlong_hook():
     assert out.split() == ["one", "two", "three", "four", "five", "six", "seven"]
 
 
-def test_max_words_keeps_short_hook():
-    assert sanitize_generated_text("short hook", max_words=7) == "short hook"
+@pytest.mark.parametrize(
+    ("raw", "max_words", "clean"),
+    [
+        pytest.param("short hook", 7, "short hook", id="keeps_short_hook"),
+        # a trim boundary landing on a dash-replacement comma must NOT burn a trailing comma on-screen
+        pytest.param("top — bar", 1, "top", id="trim_leaves_no_dangling_comma"),
+    ],
+)
+def test_max_words_cuts_cleanly(raw, max_words, clean):
+    assert sanitize_generated_text(raw, max_words=max_words) == clean
 
 
 def test_max_words_after_dash_strip():
     # the dash collapse must happen BEFORE the word trim, so the 7 kept words are real words
     out = sanitize_generated_text("snapped — one two three four five six", max_words=7)
     assert len(out.split()) == 7 and "—" not in out
-
-
-def test_max_words_trim_leaves_no_dangling_comma():
-    # a trim boundary landing on a dash-replacement comma must NOT burn a trailing comma on-screen
-    assert sanitize_generated_text("top — bar", max_words=1) == "top"
 
 
 # --- PKT-4 (MOL-110): _ZEROWIDTH raw literals -> explicit \uXXXX escapes ------------------------

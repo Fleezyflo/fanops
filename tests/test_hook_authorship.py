@@ -1,6 +1,8 @@
 # tests/test_hook_authorship.py — P6/P7: ONE hook on m.hook; hooks_by_persona removed (MOL-148).
 import json
 
+import pytest
+
 from fanops.accounts import Account, Accounts, AccountStatus
 from fanops.agentstep import latest_request_id, request_path, response_path
 from fanops.config import Config
@@ -107,7 +109,14 @@ def test_ingest_moment_hooks_persists_m_hook_only(tmp_path):
 
 
 # ---- null hook clean promotion (MOL-476 retry machinery removed) ------------------------------------
-def test_moment_hook_prompt_does_not_instruct_null():
+@pytest.mark.parametrize(
+    ("phrase", "other_phrase"),
+    [
+        pytest.param("hook: null", "set dressing", id="does_not_instruct_null"),
+        pytest.param("ships CLEAN (return hook = null)", "better CLEAN (hook = null)", id="forbids_null_license"),
+    ],
+)
+def test_moment_hook_prompt_never_licenses_a_null_hook(phrase, other_phrase):
     p = {
         "start": 10.0,
         "end": 28.0,
@@ -120,25 +129,8 @@ def test_moment_hook_prompt_does_not_instruct_null():
         "personas": [{"handle": "markmakmouly", "persona": "craft angle"}],
     }
     out = moment_hook_prompt(p)
-    assert "hook: null" not in out
-    assert "set dressing" not in out
-
-
-def test_moment_hook_prompt_forbids_null_license():
-    p = {
-        "start": 10.0,
-        "end": 28.0,
-        "reason": "r",
-        "transcript_excerpt": "",
-        "language": "en",
-        "guidance": "",
-        "frames": [],
-        "signal_peaks": [],
-        "personas": [{"handle": "markmakmouly", "persona": "craft angle"}],
-    }
-    out = moment_hook_prompt(p)
-    assert "ships CLEAN (return hook = null)" not in out
-    assert "better CLEAN (hook = null)" not in out
+    assert phrase not in out
+    assert other_phrase not in out
 
 
 def test_null_hook_promotes_clean_to_decided(tmp_path):

@@ -8,13 +8,15 @@ import pytest
 from fanops.timeutil import iso_z, parse_iso
 
 
-def test_parse_iso_accepts_trailing_z():
-    dt = parse_iso("2026-06-04T12:30:00Z")
-    assert dt == datetime(2026, 6, 4, 12, 30, tzinfo=UTC)
-
-
-def test_parse_iso_accepts_explicit_offset():
-    dt = parse_iso("2026-06-04T12:30:00+00:00")
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param("2026-06-04T12:30:00Z", id="trailing_z"),
+        pytest.param("2026-06-04T12:30:00+00:00", id="explicit_offset"),
+    ],
+)
+def test_parse_iso_accepts_both_utc_spellings(text):
+    dt = parse_iso(text)
     assert dt == datetime(2026, 6, 4, 12, 30, tzinfo=UTC)
 
 

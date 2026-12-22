@@ -1,4 +1,4 @@
-# tests/test_studio_p5_account.py — P5: per-account cockpit. A pure read-model filter (?account=<handle>)
+# tests/test_studio_account_filter.py — P5: per-account cockpit. A pure read-model filter (?account=<handle>)
 # + chips + Schedule account-grouping + Results time/metric breakdown columns. No mutation, no schema,
 # no accounts.json/Post change; the account UNIVERSE is derived from the posts in each list, never from
 # Accounts.active() (so a retired account's history stays filterable). The htmx-swap-after-mutation

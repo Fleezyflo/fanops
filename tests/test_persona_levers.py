@@ -24,10 +24,16 @@ from fanops.personas import CONTENT_FOCUS, HOOK_ANGLES, SELECTION_SCOPE_LEVELS, 
 
 
 # ---- compose: THE FIREWALL — only-voice is the verbatim identity ----
-def test_compose_only_voice_is_verbatim_identity():
-    assert (
-        compose_persona_instruction(Persona(id="p", voice="bold fan hyping the artist")) == "bold fan hyping the artist"
-    )
+@pytest.mark.parametrize(
+    "voice",
+    [
+        pytest.param("bold fan hyping the artist", id="only_voice_is_verbatim_identity"),
+        # brief default "" -> firewall holds
+        pytest.param("bold fan", id="empty_brief_is_byte_identical"),
+    ],
+)
+def test_a_voice_alone_composes_to_itself(voice):
+    assert compose_persona_instruction(Persona(id="p", voice=voice)) == voice
 
 
 def test_compose_reads_account_persona_field_too():
@@ -249,10 +255,6 @@ def test_personas_panel_renders_lever_controls(tmp_path):
 
 
 # ---- Task 7: LOCK — the brief composes into the instruction; empty brief is byte-identical ----
-def test_compose_empty_brief_is_byte_identical():
-    assert (
-        compose_persona_instruction(Persona(id="p", voice="bold fan")) == "bold fan"
-    )  # brief default "" -> firewall holds
 
 
 # ---- transparency — facts derived from the REAL resolvers (length band + lead tags) ----

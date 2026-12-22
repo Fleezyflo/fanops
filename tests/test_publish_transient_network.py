@@ -1,4 +1,4 @@
-# tests/test_publish_transient_network_mol125.py — MOL-125: DNS/read-timeout transients classify
+# tests/test_publish_transient_network.py — MOL-125: DNS/read-timeout transients classify
 # retryable; pre-send exhaustion stays queued (never-sent), not terminal on first blip; 4xx unchanged.
 from datetime import UTC
 

@@ -1,6 +1,8 @@
 # tests/test_fwrun.py — JSON-shaping primitives of fanops._fwrun (real helpers, no _load_model patch).
 # transcribe_to_json loads faster-whisper; unit CI does not install [asr]. The write-path of
 # <stem>.json + ledger adopt is pinned through transcribe_source + subprocess argv in test_transcribe.py.
+import pytest
+
 import fanops._fwrun as fwrun
 
 
@@ -21,16 +23,18 @@ class _FakeSeg:
         self.compression_ratio = compression_ratio
 
 
-def test_word_null_timestamps_are_preserved():
-    # faster-whisper can emit a word with null start/end (mirrors the openai-whisper null-ts case the
-    # overlay already None-guards). Never float(None).
-    w = fwrun._word(_FakeWord("x", None, None))
-    assert w == {"word": "x", "start": None, "end": None}
-
-
-def test_word_serializes_numeric_timings():
-    w = fwrun._word(_FakeWord(" الستارة", 0.5, 1.4))
-    assert w == {"word": " الستارة", "start": 0.5, "end": 1.4}
+@pytest.mark.parametrize(
+    ("word", "start", "end"),
+    [
+        # faster-whisper can emit a word with null start/end (mirrors the openai-whisper null-ts case the
+        # overlay already None-guards). Never float(None).
+        pytest.param("x", None, None, id="null_timestamps_are_preserved"),
+        pytest.param(" الستارة", 0.5, 1.4, id="serializes_numeric_timings"),
+    ],
+)
+def test_word_keeps_its_timings(word, start, end):
+    w = fwrun._word(_FakeWord(word, start, end))
+    assert w == {"word": word, "start": start, "end": end}
 
 
 def test_seg_quality_preserves_decoder_fields():

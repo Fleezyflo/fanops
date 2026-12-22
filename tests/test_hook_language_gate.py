@@ -1,6 +1,8 @@
 # tests/test_hook_language_gate.py — language gate: hook language must match source language at ingest.
 # Arabic source + English hook → clip ships CLEAN (hook_removed set, hook None).
 # Arabic source + Arabic hook → hook kept.
+import pytest
+
 from fanops.agentstep import latest_request_id, response_path
 from fanops.config import Config
 from fanops.ledger import Ledger
@@ -52,28 +54,30 @@ def _submit_hook(cfg, hook_text: str | None):
 # --- _hook_lang_base unit tests ---------------------------------------------------------------
 
 
-def test_hook_lang_base_arabic():
+@pytest.mark.parametrize(
+    ("hook", "language"),
+    [
+        pytest.param("الجزء اللي هتعيده", "ar", id="arabic"),
+        pytest.param("the part you will replay", "en", id="english"),
+    ],
+)
+def test_hook_lang_base_by_script(hook, language):
     from fanops.moments import _hook_lang_base
 
-    assert _hook_lang_base("الجزء اللي هتعيده") == "ar"
+    assert _hook_lang_base(hook) == language
 
 
-def test_hook_lang_base_english():
+@pytest.mark.parametrize(
+    "hook",
+    [
+        pytest.param("", id="empty"),
+        pytest.param("🔥🎵", id="emoji_only"),
+    ],
+)
+def test_hook_lang_base_is_none_without_letters(hook):
     from fanops.moments import _hook_lang_base
 
-    assert _hook_lang_base("the part you will replay") == "en"
-
-
-def test_hook_lang_base_empty():
-    from fanops.moments import _hook_lang_base
-
-    assert _hook_lang_base("") is None
-
-
-def test_hook_lang_base_emoji_only():
-    from fanops.moments import _hook_lang_base
-
-    assert _hook_lang_base("🔥🎵") is None
+    assert _hook_lang_base(hook) is None
 
 
 # --- language gate integration tests ----------------------------------------------------------

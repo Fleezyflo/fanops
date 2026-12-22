@@ -744,21 +744,6 @@ def test_search_hashtags_scrape_maps_incomplete_hits():
     assert all("play_count" not in r for r in rows)
 
 
-def test_search_hashtags_scrape_client_error_raises():
-    """RuntimeError from search_hashtags propagates. Was test_search_hashtags_scrape_fail_open."""
-
-    class _Boom:
-        def search_hashtags(self, query):
-            raise RuntimeError("network")
-
-    try:
-        search_hashtags_scrape(_Boom(), "music")
-    except RuntimeError as exc:
-        assert str(exc) == "network"
-        return
-    raise AssertionError("RuntimeError must propagate out of search_hashtags_scrape")
-
-
 def test_search_runtime_error_leaves_name_for_later_play_count(tmp_path):
     cfg = _cfg(tmp_path)
     calls = {"n": 0}

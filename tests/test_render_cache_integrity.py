@@ -1,4 +1,4 @@
-# tests/test_b06_render_cache_integrity.py — B06: render race + keyframes/framing cache integrity.
+# tests/test_render_cache_integrity.py — B06: render race + keyframes/framing cache integrity.
 """Regression bundle for H06/M10/M11/M12/M13: stage_lock on render, .complete grid marker,
 frame persistence after detect_window, no-None sidecar writes, kf filename collision fix,
 and a mutation-proof grep guard on framing grid cleanup."""

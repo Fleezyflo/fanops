@@ -1,4 +1,4 @@
-# tests/test_reframe_s3_d1b.py — S3 / Track A: D1-B dominant-host edge-pin correction.
+# tests/test_reframe_dominant_host_lock.py — S3 / Track A: D1-B dominant-host edge-pin correction.
 # A no-track window with ONE persistently dominant host and an intermittent/peripheral second participant no
 # longer falls to the blind CENTRE crop. The evidence is unambiguous (docs/design/reframe/evidence/
 # raw-detections.json, 25 D1-B clips): the hosts sit at dom_cx 0.317-0.381 while a 9:16 centre crop of a
@@ -107,14 +107,14 @@ def _crop_box(vf):
 # ---- the invariant ---------------------------------------------------------------------------------
 
 
-def test_d1b_dominant_host_resolves_to_a_subject_lock(cfg):
+def test_dominant_host_resolves_to_a_subject_lock(cfg):
     r = _resolve(cfg, _D1B)
     assert r.final_outcome is _FO.SUBJECT_LOCKED
     assert r.final_strategy is _FS.SUBJECT_LOCK
     assert r.content_type == framing.RENDER_SUBJECT_LOCK
 
 
-def test_d1b_focus_anchors_on_the_dominant_host_not_the_centre(cfg):
+def test_focus_anchors_on_the_dominant_host_not_the_centre(cfg):
     r = _resolve(cfg, _D1B)
     assert r.focus is not None and len(r.focus) == 5
     assert all(isinstance(v, float) for v in r.focus)
@@ -172,7 +172,7 @@ def test_subject_lock_is_a_fixed_anchor_never_a_track(cfg):
 # ---- the guard: the other two defect classes must NOT be captured ----------------------------------
 
 
-def test_d2_pip_grid_is_not_captured_by_the_subject_lock(cfg):
+def test_pip_grid_is_not_captured_by_the_subject_lock(cfg):
     """The enduring S3 invariant: D2 must never take D1-B's subject-lock. Framing its presenter presenter-only
     would pre-empt P1 (tile materiality, Track B). When S3 shipped, D2 also yielded FB_DOMINANT and the
     _LOCK_MAX_FACES gate was the only thing keeping it out; S4 then routed it to CENTERED_PIP_LAYOUT. Stated as
@@ -185,7 +185,7 @@ def test_d2_pip_grid_is_not_captured_by_the_subject_lock(cfg):
     # exactly that composition. The route is carried by outcome/strategy, which is what this test pins.
 
 
-def test_d2_is_kept_out_of_the_subject_lock_by_the_face_count_gate():
+def test_a_pip_grid_is_kept_out_of_the_subject_lock_by_the_face_count_gate():
     """Pins WHY the guard exists. When S3 shipped, the primitive classified D2 as FB_DOMINANT too, so a naive
     `kind == FB_DOMINANT` wiring would have captured all 36 D2 clips — the _LOCK_MAX_FACES gate was the only
     thing keeping them out. S4 then gave the PIP layout its own FB_PIP kind, so D2 is now excluded TWICE over.
@@ -195,7 +195,7 @@ def test_d2_is_kept_out_of_the_subject_lock_by_the_face_count_gate():
     assert framing.subject_aware_fallback(_D2).kind != framing.FB_DOMINANT  # S4: its own layout kind
 
 
-def test_d1a_wide_two_shot_still_stacks(cfg):
+def test_wide_two_shot_still_stacks(cfg):
     """S2 regression: D1-A resolves BEFORE the FB_DOMINANT branch and is unaffected."""
     r = _resolve(cfg, _D1A)
     assert r.final_outcome is _FO.STACKED_PAIR

@@ -2,6 +2,8 @@
 parsed from ffmpeg `signalstats` text (luma YAVG + contrast YMAX-YMIN) and ranked. The subprocess
 that produces the text lives in clip.py (the mocked seam); these functions stay pure + unit-testable."""
 
+import pytest
+
 from fanops.frames import frame_strength, parse_sharpness, parse_signalstats, pick_strongest
 
 
@@ -24,16 +26,19 @@ def test_parse_signalstats_none_when_missing_fields():
     assert parse_signalstats("lavfi.signalstats.YAVG=120\n") is None  # YMIN/YMAX absent -> no contrast
 
 
-def test_frame_strength_rejects_near_black():
-    assert frame_strength(luma=6.0, contrast=80.0) is None  # near-black opening = weakest still
-
-
-def test_frame_strength_rejects_blown_white():
-    assert frame_strength(luma=250.0, contrast=80.0) is None  # blown highlight, white hook unreadable
-
-
-def test_frame_strength_rejects_flat_frame():
-    assert frame_strength(luma=120.0, contrast=8.0) is None  # near-uniform = a transition/blur frame
+@pytest.mark.parametrize(
+    ("luma", "contrast"),
+    [
+        # near-black opening = weakest still
+        pytest.param(6.0, 80.0, id="near_black"),
+        # blown highlight, white hook unreadable
+        pytest.param(250.0, 80.0, id="blown_white"),
+        # near-uniform = a transition/blur frame
+        pytest.param(120.0, 8.0, id="flat_frame"),
+    ],
+)
+def test_frame_strength_rejects_an_unusable_opening(luma, contrast):
+    assert frame_strength(luma=luma, contrast=contrast) is None
 
 
 def test_frame_strength_scores_a_good_frame():

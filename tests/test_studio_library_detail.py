@@ -333,4 +333,4 @@ def test_gates_deep_link_resolves_pending_row(tmp_path):
 def test_studio_library_module_still_importable():
     import tests.test_studio_library as lib
 
-    assert hasattr(lib, "test_library_route_renders")
+    assert hasattr(lib, "test_a_page_renders_its_library_part")

@@ -125,11 +125,18 @@ def test_schedule_cockpit_shows_next_slot(tmp_path):
     assert "schedule-cockpit" in html and "Next slot" in html
 
 
-def test_inflight_watch_strip_on_schedule(tmp_path):
+@pytest.mark.parametrize(
+    "path",
+    [
+        pytest.param("/schedule", id="inflight_watch_strip_on_schedule"),
+        pytest.param("/reconcile-strip?account=@a", id="reconcile_strip_partial_route"),
+    ],
+)
+def test_the_inflight_strip_renders(tmp_path, path):
     cfg = Config(root=tmp_path)
     _accounts(cfg)
     _seed(cfg, state=PostState.needs_reconcile, when=_PAST)
-    html = _client(cfg).get("/schedule").data.decode()
+    html = _client(cfg).get(path).data.decode()
     assert "reconcile-strip" in html and "In flight" in html
     assert "No backend id — cannot fetch a link" in html
 
@@ -150,15 +157,6 @@ def test_account_work_counts_includes_inflight(tmp_path):
     _seed(cfg, state=PostState.needs_reconcile, when=_PAST)
     wc = views_home.account_work_counts(cfg)
     assert wc["a"]["inflight"] == 1 and wc["a"]["awaiting"] == 0
-
-
-def test_reconcile_strip_partial_route(tmp_path):
-    cfg = Config(root=tmp_path)
-    _accounts(cfg)
-    _seed(cfg, state=PostState.needs_reconcile, when=_PAST)
-    html = _client(cfg).get("/reconcile-strip?account=@a").data.decode()
-    assert "reconcile-strip" in html and "In flight" in html
-    assert "No backend id — cannot fetch a link" in html
 
 
 def test_inflight_strip_pollable_copy_with_real_sid(tmp_path):

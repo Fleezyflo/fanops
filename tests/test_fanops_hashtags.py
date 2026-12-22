@@ -2235,7 +2235,7 @@ def _boom_chrome_tick(monkeypatch):
     monkeypatch.setattr(igs, "ensure_scrape_safari", boom)
 
 
-def test_ht4_cmd_hashtags_refresh_uses_safari_remesure(tmp_path, monkeypatch):
+def test_cmd_hashtags_refresh_uses_safari_remesure(tmp_path, monkeypatch):
     """Manual refresh measures through open_web_session — the account's own Safari profile, never instagrapi."""
     import fanops.ig_web_scrape as iws
     from fanops.hashtag_refresh import cmd_hashtags_refresh
@@ -2258,7 +2258,7 @@ def test_ht4_cmd_hashtags_refresh_uses_safari_remesure(tmp_path, monkeypatch):
     assert "#alpha" in load_measurements(cfg)
 
 
-def test_ht4_refresh_store_harvest_without_client_refuses_instagrapi(tmp_path, monkeypatch):
+def test_refresh_store_harvest_without_client_refuses_instagrapi(tmp_path, monkeypatch):
     """Default refresh_store harvest path refuses silent instagrapi (no authenticated client)."""
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u")
     cfg = Config(root=tmp_path)
@@ -2555,7 +2555,7 @@ def test_tick_remesure_opens_web_session_per_listed_user(tmp_path, monkeypatch):
     assert seen == ["markmakmouly"]
 
 
-def test_ht3_auth_death_never_ladder(tmp_path, monkeypatch):
+def test_auth_death_never_ladder(tmp_path, monkeypatch):
     """HT3 acceptance: LoginRequired / ChallengeRequired → auth_death, not 30m ladder."""
     from datetime import datetime, timedelta
 
@@ -2586,7 +2586,7 @@ def test_ht3_auth_death_never_ladder(tmp_path, monkeypatch):
     assert scrape_user_blocked(cfg, "u", later) is True
 
 
-def test_ht3_scrape_user_blocked_day_budget(tmp_path, monkeypatch):
+def test_scrape_user_blocked_day_budget(tmp_path, monkeypatch):
     """HT3 acceptance: day-budget exhausted accounts are blocked (not freeze-only)."""
     from datetime import datetime
 

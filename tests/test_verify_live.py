@@ -11,6 +11,8 @@
 #      (the existing oEmbed verifier) -> {confirmed, owner}.
 import json
 
+import pytest
+
 from fanops import meta_graph
 from fanops.config import Config
 from fanops.models import Platform, Post, PostState
@@ -122,13 +124,21 @@ def test_resolve_ig_media_uses_per_account_creds(tmp_path, monkeypatch):
     assert params["access_token"] == "pa-tok"  # per-account token wins
 
 
-def test_resolve_ig_media_fake_or_removed_id_is_none(tmp_path, monkeypatch):
-    # A fake/removed object id -> Graph 404/400 -> None (fail-closed), NEVER a fabricated exists:True.
+@pytest.mark.parametrize(
+    ("route", "status", "message", "media_id"),
+    [
+        # A fake/removed object id -> Graph 404/400 -> None (fail-closed), NEVER a fabricated exists:True.
+        pytest.param("/deadid", 400, "Unsupported get request", "deadid", id="fake_or_removed_id_is_none"),
+        # A 200 whose body lacks the object id (malformed / error-shaped) is not proof of existence -> None.
+        pytest.param("/m1", 200, "no", "m1", id="200_without_id_is_none"),
+    ],
+)
+def test_resolve_ig_media_is_none_for_a_dead_id(tmp_path, monkeypatch, route, status, message, media_id):
     monkeypatch.setenv("META_IG_USER_ID", "ig-global-1")
     monkeypatch.setenv("META_GRAPH_TOKEN", "tok-global")
     cfg = Config(root=tmp_path)
-    get = _router({"/deadid": _Resp(400, {"error": {"message": "Unsupported get request"}})})
-    assert meta_graph.resolve_ig_media(cfg, "deadid", get=get) is None
+    get = _router({route: _Resp(status, {"error": {"message": message}})})
+    assert meta_graph.resolve_ig_media(cfg, media_id, get=get) is None
 
 
 def test_resolve_ig_media_missing_id_is_none(tmp_path, monkeypatch):
@@ -158,15 +168,6 @@ def test_resolve_ig_media_transport_error_is_none_not_crash(tmp_path, monkeypatc
     monkeypatch.setenv("META_GRAPH_TOKEN", "tok-global")
     cfg = Config(root=tmp_path)
     assert meta_graph.resolve_ig_media(cfg, "m1", get=_raiser()) is None
-
-
-def test_resolve_ig_media_200_without_id_is_none(tmp_path, monkeypatch):
-    # A 200 whose body lacks the object id (malformed / error-shaped) is not proof of existence -> None.
-    monkeypatch.setenv("META_IG_USER_ID", "ig-global-1")
-    monkeypatch.setenv("META_GRAPH_TOKEN", "tok-global")
-    cfg = Config(root=tmp_path)
-    get = _router({"/m1": _Resp(200, {"error": {"message": "no"}})})
-    assert meta_graph.resolve_ig_media(cfg, "m1", get=get) is None
 
 
 # ── confirm_post_live: the ONE seam over IG (per-object resolve) + TikTok (oEmbed) ──────────────────────

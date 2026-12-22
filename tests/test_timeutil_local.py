@@ -105,14 +105,17 @@ def test_hybrid_leads_with_absolute(pinned_tz):
     assert "(" in got and got.endswith(")")
 
 
-def test_hybrid_future_hours(pinned_tz):
-    # +3h from now -> "(in 3h)"
-    assert to_local_display_hybrid("2026-06-08T15:00:00Z", now=_NOW).endswith("(in 3h)")
-
-
-def test_hybrid_past_days(pinned_tz):
-    # 2 days before now -> "(2d ago)"
-    assert to_local_display_hybrid("2026-06-06T12:00:00Z", now=_NOW).endswith("(2d ago)")
+@pytest.mark.parametrize(
+    ("when", "suffix"),
+    [
+        # +3h from now -> "(in 3h)"
+        pytest.param("2026-06-08T15:00:00Z", "(in 3h)", id="future_hours"),
+        # 2 days before now -> "(2d ago)"
+        pytest.param("2026-06-06T12:00:00Z", "(2d ago)", id="past_days"),
+    ],
+)
+def test_hybrid_relative_part(pinned_tz, when, suffix):
+    assert to_local_display_hybrid(when, now=_NOW).endswith(suffix)
 
 
 def test_hybrid_just_now(pinned_tz):
