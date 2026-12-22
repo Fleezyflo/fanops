@@ -63,6 +63,9 @@ _ZERNIO_LABEL_MAP = {
     "video_views": "views",
 }
 _ZERNIO_WRAPS = ("metrics", "insights", "analytics", "stats", "data")
+# Recorded beside the lift keys, never weighted: milliseconds and percent (GET /metrics/catalog, 2026-12-22). Zernio sends
+# 0 when the platform shares no watch data, so a 0 is no reading.
+_WATCH_KEYS = ("averageWatchTime", "completionRate")
 
 
 def _zernio_num(v) -> float | None:
@@ -184,6 +187,7 @@ class ZernioMetricsClient:
         if not metrics:
             return None
         seen.add(key)
+        metrics.update({k: payload[k] for k in _WATCH_KEYS if payload.get(k)})
         return {"postSubmissionId": key, "metrics": metrics, "_raw_labels": _zernio_raw_labels(payload)}
 
     def list_posts(self, window: str = "30d") -> list[dict]:

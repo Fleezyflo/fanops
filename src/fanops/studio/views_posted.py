@@ -12,7 +12,7 @@ from fanops.accounts import Accounts
 from fanops.caption_compose import caption_shown
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import LIFT_SCORE, PostState
+from fanops.models import LIFT_SCORE, PostState, was_kept
 from fanops.studio.views_common import _batch_title, clip_source_of
 from fanops.timeutil import parse_iso
 from fanops.variant_learning import _hook_for_post
@@ -69,6 +69,10 @@ class PostedRow:
     failure_kind: str | None = None  # failed rows: one of _FAILURE_KINDS
     is_archived: bool = False  # R2: row from 06_published/ supplement (read-only, no repost/crosspost)
     inflight_headline: str = ""
+    kept: bool = False  # someone saved or shared it, so lift says something; else the row leads with the three below
+    views: float | None = None
+    avg_watch_ms: float | None = None
+    completion_pct: float | None = None
 
 
 _FAILURE_KINDS = ("rate_limit", "oversize", "bad_payload", "transient", "auth", "unknown")
@@ -295,6 +299,10 @@ def posted_library(
             raw_state=p.state.value,
             failure_kind=classify_failure(p) if p.state in (PostState.failed, PostState.error) else None,
             inflight_headline=inflight_headline(p),
+            kept=was_kept(p.metrics),
+            views=p.metrics.get("views"),
+            avg_watch_ms=p.metrics.get("averageWatchTime"),
+            completion_pct=p.metrics.get("completionRate"),
         )
         for p in posts
     ]

@@ -1,5 +1,5 @@
 """Adjust stage: rank ANALYZED posts that have a real lift_score (FIX F22 — failed posts have
-none and are excluded). AMPLIFY = re-open a moment request on the winner's SOURCE, injecting
+none and are excluded). AMPLIFY = re-open a moment request on the SOURCE of a winner someone saved or shared, injecting
 the winning moment's signature as guidance; write_request auto-invalidates the stale response
 (Task 10) so ingest_moments answers fresh and reconciles (Task 11) — v1's amplify silently
 no-opped. AMPLIFY is capped per source at MAX_AMPLIFY_PER_SOURCE (default 3) so an autonomous loop
@@ -12,7 +12,7 @@ from statistics import median
 from fanops.accounts import Accounts
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import LIFT_SCORE, MomentState, PostState
+from fanops.models import LIFT_SCORE, MomentState, PostState, was_kept
 from fanops.moments import request_moments
 
 # E1 per-source amplification budget — the single source of truth for the cap, shared by amplify()'s
@@ -107,8 +107,8 @@ def amplify(
 ) -> Ledger:
     for pid in winner_post_ids:
         post = led.posts.get(pid)
-        if post is None:
-            continue
+        if post is None or not was_kept(post.metrics):
+            continue  # nobody saved or shared it: its source is not mined for more
         clip = led.clips.get(post.parent_id)
         moment = led.moments.get(clip.parent_id) if clip else None
         src = led.sources.get(moment.parent_id) if moment else None

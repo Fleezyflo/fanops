@@ -356,6 +356,21 @@ def test_metrics_client_a_null_metric_is_no_reading(tmp_path, monkeypatch, mocke
     assert rows[0]["metrics"] == {"likes": 100.0, "views": 9000.0, "shares": 4.0}
 
 
+def test_metrics_client_records_watch_data_but_never_a_zero_of_it(tmp_path, monkeypatch, mocker):
+    # averageWatchTime is milliseconds and completionRate percent (GET /metrics/catalog, 2026-12-22). Zernio sends 0 for
+    # both when the platform shares no watch data: every TikTok post read 0 that day, one with 241 views among them.
+    _zenv(monkeypatch)
+    cfg = Config(root=tmp_path)
+    silent = _row("silent", metrics={"views": 241, "averageWatchTime": 0, "completionRate": 0})
+    watched = _row("watched", metrics={"views": 241, "averageWatchTime": 5200, "completionRate": 38.5})
+    mocker.patch("requests.get", return_value=_R(200, _sweep(silent, watched)))
+    rows = ZernioMetricsClient(cfg, keys=["silent", "watched"]).list_posts("30d")
+    assert [r["metrics"] for r in rows] == [
+        {"views": 241.0},
+        {"views": 241.0, "averageWatchTime": 5200, "completionRate": 38.5},
+    ]
+
+
 # ---------------------------------------------------------------- per-post (mixed) dispatch ----
 def _mixed_ledger(cfg):
     # IG via the global (zernio) + a TikTok account explicitly routed to zernio.

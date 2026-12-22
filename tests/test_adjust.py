@@ -64,7 +64,7 @@ def _analyzed_post(led, lift, pid, cid, mid, sid):
             platform=Platform.instagram,
             caption="x",
             state=PostState.analyzed,
-            metrics={"lift_score": lift},
+            metrics={"lift_score": lift, "saves": 1},
             public_url="https://www.instagram.com/p/1/",
         )
     )
@@ -324,6 +324,27 @@ def test_retire_suppresses_the_lineage_without_relabelling_posts(tmp_path):
     assert led.posts["pNR"].state is PostState.needs_reconcile and led.posts["pL"].state is PostState.analyzed
 
 
+@pytest.mark.parametrize(
+    ("metrics", "mined"),
+    [
+        ({"reach": 900.0}, False),
+        ({"saves": 0.0, "shares": 0.0, "reach": 900.0}, False),
+        ({"saves": None, "reach": 900.0}, False),
+        ({"saves": 1.0}, True),
+        ({"shares": 1.0}, True),
+    ],
+)
+def test_amplify_mines_a_winner_only_if_someone_saved_or_shared_it(tmp_path, metrics, mined):
+    """Lift also counts reach and likes, so a post nobody wanted can rank among the winners. A save or a share is the
+    sign that a viewer wanted the clip, so only then is its source mined for more."""
+    cfg = Config(root=tmp_path)
+    led = Ledger.load(cfg)
+    _analyzed_post(led, 0.9, "win", "c_win", "m_win", "src_1")
+    led.posts["win"].metrics = {"lift_score": 0.9, **metrics}
+    led = amplify(led, cfg, ["win"])
+    assert ("pending_reopen" in led.sources["src_1"].meta) is mined  # the queue gate parks the request on the source
+
+
 def test_amplify_respects_per_source_budget(tmp_path):
     # E1 (amplify_cap): a source that has already been amplified up to max_amplify_per_source
     # must NOT be re-requested. src.meta['amplify_count'] tracks the per-source count; at the cap
@@ -365,7 +386,7 @@ def test_amplify_respects_per_source_budget(tmp_path):
             platform=Platform.instagram,
             caption="x",
             state=PostState.analyzed,
-            metrics={"lift_score": 400.0},
+            metrics={"lift_score": 400.0, "saves": 1},
             public_url="https://www.instagram.com/p/p1/",
         )
     )
@@ -421,7 +442,7 @@ def test_amplify_preserves_winners_published_lineage(tmp_path, monkeypatch):
             caption="x",
             state=PostState.published,
             submission_id="SUB123",
-            metrics={"lift_score": 400.0},
+            metrics={"lift_score": 400.0, "saves": 1},
             public_url="https://www.instagram.com/p/p1/",
         )
     )
@@ -619,7 +640,7 @@ def test_cmd_adjust_threads_per_surface_flag(tmp_path, monkeypatch):
             platform=Platform.instagram,
             caption="x",
             state=PostState.analyzed,
-            metrics={"lift_score": 40},
+            metrics={"lift_score": 40, "saves": 1},
             public_url="https://www.instagram.com/p/s1/",
         )
     )

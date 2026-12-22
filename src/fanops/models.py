@@ -350,6 +350,12 @@ class Platform(StrEnum):
 LIFT_SCORE = "lift_score"
 
 
+def was_kept(metrics: dict) -> bool:
+    """Did anyone save or share the post? That is the sign a viewer wanted the clip. Lift is not: it also counts reach and
+    likes, so a post nobody wanted has some."""
+    return any((metrics.get(k) or 0) > 0 for k in ("saves", "shares"))
+
+
 class Fmt(StrEnum):
     r9x16 = "9:16"
     r1x1 = "1:1"

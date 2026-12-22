@@ -56,7 +56,7 @@ def _analyzed_lineage(led, sid="src_1"):
             platform=Platform.instagram,
             caption="x",
             state=PostState.analyzed,
-            metrics={"lift_score": 400.0},
+            metrics={"lift_score": 400.0, "saves": 1},
             public_url="https://www.instagram.com/p/1/",
         )
     )
