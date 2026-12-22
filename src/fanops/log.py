@@ -1,44 +1,147 @@
-"""Minimal structured run logger -> 07_reports/run.log + stderr. Every stage emits
-(stage, unit_id, outcome, **fields) so a silent mass-failure (e.g. 401/429 across the queue)
-is visible (FIX F51). No external deps."""
+"""The run log: one JSON line per event in 07_reports/run.log, copied to stderr.
+
+`get_logger(cfg)` writes a stage's events. `configure(cfg)` sends stdlib `logging` to the same file in the same shape.
+`init_sentry(cfg)` reports unhandled errors once SENTRY_DSN is set."""
 
 from __future__ import annotations
 
-import json
+import contextlib
+import logging
 import os
 import sys
+from collections.abc import Callable
 from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import structlog
+from structlog.typing import EventDict, Processor, WrappedLogger
 
 from fanops.config import Config
+from fanops.errors import redact, scrub_signed
 
 
-def get_logger(cfg: Config):
-    cfg.reports.mkdir(parents=True, exist_ok=True)
-    try:  # owner-only at rest (audit): run.log carries per-stage diagnostics
-        os.close(os.open(cfg.log_path, os.O_CREAT | os.O_WRONLY, 0o600))  # create 0600 if absent (no truncate)
-        os.chmod(cfg.log_path, 0o600)  # tighten a pre-existing world-readable log too
-    except OSError:
-        pass  # best-effort — never block logging on a perms quirk
+def _san(v: object) -> str:
+    """One line of text. A value is often a remote response or an exception, which could otherwise forge a log line."""
+    return str(v).replace("\r", " ").replace("\n", " ").replace("\t", " ")
 
-    def _san(v) -> str:
-        # L1 (audit): collapse structural chars so a field value (often a remote API response body /
-        # exception text) can't forge extra log lines or break single-line JSON records.
-        return str(v).replace("\r", " ").replace("\n", " ").replace("\t", " ")
 
-    def log(stage: str, unit_id: str, outcome: str, level: str = "info", **fields) -> None:
-        ts = datetime.now(UTC).isoformat()
-        rec = {"ts": ts, "level": _san(level), "stage": _san(stage), "unit_id": _san(unit_id), "outcome": _san(outcome)}
-        for k, v in fields.items():
-            rec[_san(k)] = _san(v)
-        line = json.dumps(rec, separators=(",", ":"), ensure_ascii=False)
-        # Append-only diagnostics: O_APPEND makes each write atomic at EOF, so overlapping
-        # `advance` re-runs interleave lines but never tear them. (run.log is not authoritative
-        # state — the ledger's temp-file+replace+lock is; do not "upgrade" this to a shared handle.)
-        fd = os.open(cfg.log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+class _RunLog:
+    """run.log as a stream. One O_APPEND write per line: overlapping processes interleave lines and never tear one."""
+
+    def __init__(self, path: Path):
+        self.path = path
+
+    def write(self, line: str) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
         try:
-            os.write(fd, (line + "\n").encode())
+            with contextlib.suppress(OSError):
+                os.fchmod(fd, 0o600)  # a log an older version left world-readable
+            os.write(fd, line.encode())
         finally:
             os.close(fd)
-        print(line, file=sys.stderr)
+        sys.stderr.write(line)
 
-    return log
+
+def _stamp(_logger: WrappedLogger, _method: str, event: EventDict) -> EventDict:
+    """`ts` first, then the event's own keys in order, all text."""
+    return {"ts": datetime.now(UTC).isoformat(), **{_san(k): _san(v) for k, v in event.items()}}
+
+
+_LINE: tuple[Processor, ...] = (
+    _stamp,
+    structlog.processors.JSONRenderer(separators=(",", ":"), ensure_ascii=False),
+)
+
+
+class _StageLogger(structlog.BoundLoggerBase):
+    def __call__(self, stage: str, unit_id: str, outcome: str, level: str = "info", **fields) -> None:
+        event = {"level": level, "stage": stage, "unit_id": unit_id, "outcome": outcome, **fields}
+        (line,), _ = self._process_event("write", None, event)
+        self._logger.write(line + "\n")
+
+
+def get_logger(cfg: Config) -> _StageLogger:
+    run_log = _RunLog(cfg.log_path)
+    run_log.write("")  # creates the file, so a reader finds it before the first line
+    return _StageLogger(run_log, _LINE, {})
+
+
+def scrubber(cfg: Config) -> Callable[[str], str]:
+    """Removes this installation's credentials, and any signed-URL credential, from a text."""
+    secrets = (cfg.zernio_api_key, cfg.meta_graph_token, os.getenv("CLAUDE_CODE_OAUTH_TOKEN"))
+    return lambda text: redact(scrub_signed(text), *secrets, limit=None)
+
+
+def configure(cfg: Config) -> None:
+    """Send stdlib logging, warnings and above, to this run.log, and make it structlog's default. Once per process."""
+    root = logging.getLogger()
+    if any(isinstance(getattr(h, "stream", None), _RunLog) for h in root.handlers):
+        return
+
+    def from_record(_logger: WrappedLogger, _method: str, event: EventDict) -> EventDict:
+        record, scrub = event["_record"], scrubber(cfg)
+        line = {"level": record.levelname.lower(), "stage": record.name, "unit_id": "-", "outcome": "log"}
+        line["msg"] = scrub(event["event"])
+        if "exception" in event:
+            line["exc"] = scrub(event["exception"])
+        return line
+
+    run_log = _RunLog(cfg.log_path)
+    handler = logging.StreamHandler(run_log)
+    handler.setLevel(logging.WARNING)
+    handler.setFormatter(
+        structlog.stdlib.ProcessorFormatter(processors=[structlog.processors.format_exc_info, from_record, *_LINE])
+    )
+    root.addHandler(handler)
+    structlog.configure(
+        processors=_LINE, wrapper_class=_StageLogger, context_class=dict, logger_factory=lambda *_: run_log
+    )
+
+
+def init_sentry(cfg: Config, *, flask: bool = False) -> None:
+    """Report unhandled errors to Sentry. Off until SENTRY_DSN is set."""
+    if not cfg.sentry_dsn:
+        return
+    import sentry_sdk
+
+    from fanops.cli_run import running_code_sha
+
+    integrations = []
+    if flask:
+        from sentry_sdk.integrations.flask import FlaskIntegration
+
+        integrations.append(FlaskIntegration())
+
+    def before_send(event: Any, _hint: Any) -> Any:
+        scrub = scrubber(cfg)
+
+        def walk(v: Any) -> Any:
+            if isinstance(v, str):
+                return scrub(v)
+            if isinstance(v, dict):
+                return {k: walk(x) for k, x in v.items()}
+            return [walk(x) for x in v] if isinstance(v, list) else v
+
+        return walk(event)
+
+    sentry_sdk.init(
+        dsn=cfg.sentry_dsn,
+        environment="live" if cfg.is_live else "dryrun",
+        release=running_code_sha(cfg),
+        traces_sample_rate=0,
+        trace_propagation_targets=[],  # no Sentry headers on requests to Zernio, Instagram or a signed upload URL
+        # sentry-sdk 3's form of send_default_pii=False.
+        data_collection={
+            "user_info": False,
+            "cookies": {"mode": "off"},
+            "http_headers": {"request": {"mode": "off"}},
+            "http_bodies": [],
+            "url_query_params": {"mode": "off"},
+            "stack_frame_variables": False,
+        },
+        auto_enabling_integrations=False,
+        integrations=integrations,
+        before_send=before_send,
+    )

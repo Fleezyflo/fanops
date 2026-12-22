@@ -14,9 +14,9 @@ from flask import Flask, render_template, request
 from werkzeug.exceptions import InternalServerError
 
 from fanops.config import Config
-from fanops.errors import ControlFileError, redact
+from fanops.errors import ControlFileError
 from fanops.ledger import Ledger
-from fanops.log import get_logger
+from fanops.log import configure, get_logger, init_sentry, scrubber
 from fanops.models import Platform
 from fanops.persona_directives import lever_catalog  # the code-derived lever catalog (every option + its real effect)
 from fanops.studio import (
@@ -110,6 +110,8 @@ def _parse_gate_form(kind: str, form) -> dict:
 
 
 def create_app(cfg: Config) -> Flask:
+    configure(cfg)
+    init_sentry(cfg, flask=True)
     app = Flask(__name__, template_folder=str(_HERE / "templates"), static_folder=str(_HERE / "static"))
     app.config["TEMPLATES_AUTO_RELOAD"] = True
     app.config["FANOPS_CFG"] = cfg
@@ -459,7 +461,7 @@ def create_app(cfg: Config) -> Flask:
     def _request_failed(e):
         # The boundary an unexpected failure in a request stops at.
         exc = e.original_exception or e
-        err = f"{type(exc).__name__}: {redact(str(exc), cfg.zernio_api_key)}"
+        err = scrubber(cfg)(f"{type(exc).__name__}: {exc}")[:200]
         get_logger(cfg)("studio", request.path, "request_failed", level="error", method=request.method, err=err)
         return render_template(
             "error.html",

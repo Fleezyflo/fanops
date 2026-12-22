@@ -48,7 +48,6 @@ from __future__ import annotations
 import json
 import logging
 import random
-import re
 import time
 import uuid
 from pathlib import Path
@@ -58,7 +57,7 @@ from urllib.parse import quote
 import requests
 
 from fanops.config import Config
-from fanops.errors import ZernioApiError, ZernioAuthError, redact
+from fanops.errors import ZernioApiError, ZernioAuthError, redact, scrub_signed
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import ErrorKind, PostState, error_kind_for_http_status
@@ -326,17 +325,6 @@ def build_zernio_payload(
     return payload
 
 
-_SIGNED_Q = re.compile(
-    r"([?&](?:X-Amz-Signature|X-Amz-Credential|X-Amz-Security-Token|Signature|sig)=)[^&\s\"']+", re.I
-)
-
-
-def _scrub_signed(s: str) -> str:
-    """Blank the credential VALUES in a signed-storage URL, keeping the param NAME as a breadcrumb. redact()
-    knows only the API key, but a presigned uploadUrl carries its OWN upload credential (report 09 §8.4)."""
-    return _SIGNED_Q.sub(r"\1<redacted>", s)
-
-
 def _evidence(cfg: Config, resp) -> str:
     """Bounded, redacted RESPONSE evidence — closes the sibling-parity gap with zernio_list_accounts, which
     has always redact()ed its body while this path withheld it entirely. Carries `Allow` on a 405: RFC 9110
@@ -344,7 +332,7 @@ def _evidence(cfg: Config, resp) -> str:
     exactly one integer (report 09 §6.5). Signatures are scrubbed BEFORE the length cap, so a value straddling
     the cut can't survive it — the same redact-then-truncate rule redact() applies to keys."""
     allow = (getattr(resp, "headers", None) or {}).get("Allow")
-    body = redact(_scrub_signed(resp.text or ""), cfg.zernio_api_key, limit=400)
+    body = redact(scrub_signed(resp.text or ""), cfg.zernio_api_key, limit=400)
     return (f"Allow={allow!r} " if allow else "") + f"body={body!r}"
 
 
@@ -365,7 +353,7 @@ def _scrubbed_transport(exc: Exception, stage: str, cfg: Config | None = None) -
     if stage == "signed-put":
         msg = f"Zernio signed upload transport failed ({name})"  # class + stage ONLY: no str/repr, no host, no url
     else:
-        detail = redact(_scrub_signed(str(exc)), cfg.zernio_api_key if cfg else "", limit=200)
+        detail = redact(scrub_signed(str(exc)), cfg.zernio_api_key if cfg else "", limit=200)
         msg = f"Zernio {stage} transport failed ({name}): {detail}"  # the presign url is not a credential
     try:
         return type(exc)(msg)
