@@ -94,4 +94,4 @@ def test_asr_smoke_caches_hf_hub_and_prewarms_pinned_model():
     for needle in _CREDENTIAL:
         assert needle not in job_view, f"asr-smoke must not pass or require a Hub credential: found {needle!r}"
     assert (smoke.get("env") or {}).get("FANOPS_REQUIRE_E2E") == "1"
-    assert 'python -m pytest -q -m "integration and asr" -rs' in (smoke.get("run") or "")
+    assert 'uv run pytest -q -m "integration and asr" -rs' in (smoke.get("run") or "")

@@ -26,7 +26,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0          # the secret scan and the lock guard diff against the PR base
+          fetch-depth: 0          # the secret scan diffs against the PR base
       - name: Install ripgrep
         run: sudo apt-get install -y ripgrep
       - name: Secret scan (PR diff)
@@ -35,29 +35,27 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-          cache: pip
-          cache-dependency-path: requirements/ci-unit.txt
-      - name: Lockfile drift guard (pyproject deps must not change without regen)
-        if: github.event_name == 'pull_request'
-        run: ./scripts/check-locks.sh "${{ github.event.pull_request.base.sha }}"
-      - name: Install from hashed lock
-        run: |
-          python -m pip install --upgrade pip
-          pip install --require-hashes -r requirements/ci-unit.txt
-          pip install -e . --no-deps
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version-file: pyproject.toml
+          enable-cache: true
+      - name: uv.lock matches pyproject.toml
+        run: uv lock --check
+      - name: Install from uv.lock
+        run: uv sync --frozen --extra dev --extra framing --extra igscrape --extra studio
       - name: Lint (ruff)
-        run: ruff check .
+        run: uv run ruff check .
       - name: Unit tests
         env:
           FANOPS_REQUIRE_STUDIO: "1"
-        run: python -m pytest -q -n auto -m "not integration and not slow" --durations=25 --durations-min=1.0
+        run: uv run pytest -q -n auto -m "not integration and not slow" --durations=25 --durations-min=1.0
       # The negative control for the e2e must-run guarantee: a skipped integration test must fail the run.
       - name: Verify FANOPS_REQUIRE_E2E skip→fail hook (must fail, not skip)
         env:
           FANOPS_REQUIRE_E2E: "1"
         run: |
           set +e
-          python -m pytest -q tests/test_ci_require_e2e.py
+          uv run pytest -q tests/test_ci_require_e2e.py
           test $? -eq 1
 
   base-install:

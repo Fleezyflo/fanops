@@ -10,8 +10,8 @@ branch to be up to date. Nothing else blocks a merge. Its steps:
 | Step | Refuses |
 |---|---|
 | `scripts/scan-secrets.sh diff-base` | a secret in the lines the PR adds; no bypass |
-| `scripts/check-locks.sh` | a `pyproject.toml` dependency change without its regenerated `requirements/ci-*.txt` |
-| `pip install --require-hashes` | an artifact whose hash is not in the lock |
+| `uv lock --check` | a `pyproject.toml` dependency change without its updated `uv.lock` |
+| `uv sync --frozen` | an artifact whose hash is not in `uv.lock` |
 | `ruff check .` | `E` and `F` findings |
 | `pytest -m "not integration and not slow"` | a failing test, or one that runs past the 60 s timeout |
 | `tests/test_ci_require_e2e.py` with `FANOPS_REQUIRE_E2E=1` | a skipped integration test passing as green |
@@ -31,6 +31,8 @@ branch to be up to date. Nothing else blocks a merge. Its steps:
 | `tests/test_integration_marker_guard.py` | every test under `tests/integration/` carries the `integration` marker |
 | `tests/test_config_doc_drift.py` | [CONFIG.md](CONFIG.md) lists exactly the `Settings` fields |
 | `tests/test_skill_drift.py` | the hook/hashtag skill matches the code constants |
+| `tests/test_deps_sync.py` | `[tool.uv] required-version` and the `deploy` extra pin the same uv; the keeper's extras exist |
+| `tests/test_moviepy_pillow12_pin.py` | `uv.lock` holds the MoviePy archive `pyproject.toml` names, by hash |
 
 ## Local hooks
 

@@ -142,17 +142,10 @@ smoke asserts: cv2 ABSENT · `fanops` + CLI import · a representative non-rende
 smart-framing OFF — that off-switch policy is a separate decision (F3) and is not entrenched here.
 Validated in `docker --platform linux/amd64 python:3.12-slim` (exit 0) and **passed in CI** (run 29328162939).
 
-## 8. Linux x86-64 lock-generation evidence
+## 8. Lock
 
-`docker run --platform linux/amd64 python:3.12-slim`:
-- container arch **x86_64** · python **3.12.13** · pip-compile **7.5.3**
-- `pip-compile --generate-hashes --allow-unsafe --strip-extras --extra dev --extra studio --extra framing --output-file requirements/ci-unit.txt pyproject.toml`
-- result: **byte-identical** to the prior ARM64-generated lock — `--generate-hashes` enumerates ALL platform
-  wheels (28 opencv wheel hashes across manylinux x86_64/aarch64, macOS, Windows), so the resolution is
-  arch-independent here. The `bdist.linux-aarch64` artifact was produced by the smoke's `pip install .` (a local
-  wheel build), not by lock generation.
-- lock drift guard: pyproject deps unchanged ⇒ not triggered. `--require-hashes` install: PROVEN on x86_64 CI
-  (`opencv-python-headless==5.0.0.93`, `numpy==2.5.1` installed from the lock).
+`uv.lock` resolves once for macOS arm64 and Linux x86_64 (`[tool.uv] environments`), so neither platform needs its own
+lock. It pins `opencv-python-headless==5.0.0.93` and `numpy==2.5.1`; `uv lock --check` in the `unit` job refuses drift.
 
 ## 9. Timing — observed, not causally isolated, and inside the noise
 

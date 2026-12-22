@@ -2,8 +2,8 @@ version: 2
 # Roadmap Phase 4b — scoped NARROWLY on purpose (single-operator noise budget).
 # Automated PRs: GitHub Actions SHAs (paired with CI-10 pin policy), yt-dlp (fast-moving,
 # security-relevant), critical dev/runtime deps we actually exercise in CI (pytest*, ruff,
-# flask, pydantic), and instagrapi (hashtag Layer A — session-validation fixes land in the
-# hash-locked requirements/, not just pyproject's >= floor). Everything else (requests,
+# flask, pydantic), and instagrapi (hashtag Layer A — session-validation fixes land in
+# uv.lock, not just pyproject's >= floor). Everything else (requests,
 # python-dotenv, transitive churn, etc.) stays manual — broad Dependabot volume isn't worth
 # triage on a localhost tool.
 # SECURITY.md / CODEOWNERS were deliberately NOT added (enterprise checkboxes for a localhost tool).
@@ -14,10 +14,10 @@ updates:
       interval: "weekly"
     commit-message:
       prefix: "chore"
-  - package-ecosystem: "pip"
-    directories:
-      - "/"
-      - "/requirements"
+  # Dependabot locks with the uv it bundles. While that differs from [tool.uv] required-version, its Python updates
+  # fail with tool_version_not_supported (dependabot-core#13199).
+  - package-ecosystem: "uv"
+    directory: "/"
     schedule:
       interval: "weekly"
     allow:
@@ -28,7 +28,7 @@ updates:
       - dependency-name: "pydantic"
       - dependency-name: "instagrapi"
     ignore:
-      # instagrapi 3.x: curl default transport (unpinned curl_cffi fails the hashed install), login() with no password-endpoint fallback, 2.18 envelopes stay on requests (accounts split by age); CI fakes the client, so remove only in a planned migration proven by a live scrape-login.
+      # instagrapi 3.x: curl_cffi default transport, login() with no password-endpoint fallback, 2.18 envelopes stay on requests (accounts split by age); CI fakes the client, so remove only in a planned migration proven by a live scrape-login.
       - dependency-name: "instagrapi"
         update-types: ["version-update:semver-major"]
     commit-message:

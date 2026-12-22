@@ -44,7 +44,7 @@ is the human-only `FANOPS_ALLOW_MAIN_PUSH=1` for a deliberate main push.
 | Gate | What | When |
 |------|------|------|
 | `./scripts/check.sh` | **scoped** ruff + test mapping on changed modules | **pre-commit** when `src/`/`tests/` `.py` staged (`BASE=HEAD`); also run by hand — seconds |
-| `.venv/bin/python -m pytest -q -n 0 <files>` | the test files your change touches | by hand, before every push |
+| `uv run pytest -q -n 0 <files>` | the test files your change touches | by hand, before every push |
 | **CI** (`.github/workflows/ci.yml`) | `unit` (`pytest -m "not integration and not slow"`) | **every PR to `main`** — the required check |
 | **CI** (`.github/workflows/ci-e2e.yml`) | `e2e` (real ffmpeg/whisper integration + the `slow` proofs) | nightly |
 

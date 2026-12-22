@@ -14,7 +14,7 @@ parent product writes, unread unit paths, and GitHub claims that disagree with t
 - **Ledger state is production data.** No wipe, no reset, no destructive repair path.
 - **`00_control/accounts.json` is live state**, never committed; local `main` moves by
   `git pull --ff-only` only.
-- **Run the tests you touched before every push**, `.venv/bin/python -m pytest -q -n 0 <files>`, and
+- **Run the tests you touched before every push**, `uv run pytest -q -n 0 <files>`, and
   `./scripts/check.sh` before every commit. Never the full suite: the PR's checks run it.
 - **Land with auto-merge, once:** `gh pr merge <n> --auto --squash --match-head-commit "$(git rev-parse HEAD)"`.
   No poll loops, never `--admin`.

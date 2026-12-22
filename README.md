@@ -73,10 +73,14 @@ that lands the change.
 ## Development
 
 ```bash
-./scripts/check.sh                                       # before every commit: scoped lint + test mapping
-.venv/bin/python -m pytest -q -n 0 tests/test_<x>.py     # before every push: the test files you touched
+uv sync --frozen --python 3.12 --extra dev --extra framing --extra igscrape --extra studio
+./scripts/check.sh                              # before every commit: scoped lint + test mapping
+uv run pytest -q -n 0 tests/test_<x>.py         # before every push: the test files you touched
 gh pr merge <n> --auto --squash --match-head-commit "$(git rev-parse HEAD)"   # land: GitHub merges on green
 ```
+
+The repo pins one uv version (`[tool.uv] required-version`); `uv self update <version>` installs it. After changing a
+dependency in `pyproject.toml`, run `uv lock` and commit both files.
 
 Never run the full suite locally; CI runs it on the pull request. The `unit` job is the required check, and the
 real-tooling `e2e` job runs nightly. See [AGENTS.md](AGENTS.md), [docs/ENFORCEMENT.md](docs/ENFORCEMENT.md) and

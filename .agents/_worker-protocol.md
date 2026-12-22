@@ -7,7 +7,7 @@ how you work in this repo. Your brief names your unit (`MOL-xxx`) and your role:
 - **scope** — read the ticket, extract its acceptance criteria verbatim, decompose into units, report
   each unit's touched files/resources. No code changes.
 - **implement / fix** — the full change: write the ticket's tests WITH the change and run the test files you
-  touched (`.venv/bin/python -m pytest -q -n 0 <files>`; never the full suite, CI runs it), `./scripts/check.sh`
+  touched (`uv run pytest -q -n 0 <files>`; never the full suite, CI runs it), `./scripts/check.sh`
   green, push a feature branch that embeds `mol-<id>`, open a PR tagged `MOL-xxx`. Failing checks, merge
   conflicts, re-syncs, cleanup: also worker jobs — never the orchestrator's.
 - **verify** — you are spawned only for broad diffs (>5 files); smaller units land on green CI without you.

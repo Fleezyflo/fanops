@@ -789,7 +789,8 @@ def cmd_daemon(cfg: Config, args) -> int:
             return 0
         if act == "ensure":
             res = daemon.ensure(cfg)
-            print(f"daemon ensure -> {res['label']} loaded={res['loaded']} action={res['action']}")
+            print(f"daemon ensure -> {res['label']} loaded={res['loaded']} action={res['action']}"
+                  + (f"; {res['deps']}" if res["deps"] else ""))
             return 0
         return 2
     except (RuntimeError, ToolchainMissingError, ValueError) as e:
