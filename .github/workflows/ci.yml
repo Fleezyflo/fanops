@@ -45,7 +45,7 @@ jobs:
           python-version: "3.12"
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version-file: pyproject.toml
+          version-file: uv.lock
           enable-cache: true
       - name: uv.lock matches pyproject.toml
         run: uv lock --check
@@ -94,7 +94,7 @@ jobs:
           python-version: "3.12"
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version-file: pyproject.toml
+          version-file: uv.lock
           enable-cache: true
       - name: Install ffmpeg
         uses: ./.github/actions/ffmpeg
@@ -116,7 +116,7 @@ jobs:
           python-version: "3.12"
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version-file: pyproject.toml
+          version-file: uv.lock
           enable-cache: true
       - name: Install from uv.lock
         run: uv sync --frozen --extra dev --extra framing --extra igscrape --extra studio

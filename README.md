@@ -132,8 +132,8 @@ pre-commit install --hook-type pre-commit --hook-type pre-push
 If the second line refuses because your global git config sets `core.hooksPath`, use the two lines under Verification in
 [AGENTS.md](AGENTS.md).
 
-The repo pins one uv version (`[tool.uv] required-version`); `uv self update <version>` installs it. After changing a
-dependency in `pyproject.toml`, run `uv lock` and commit both files.
+The repo pins one uv version (the `deploy` extra in `pyproject.toml`); `uv self update <version>` installs it. After
+changing a dependency in `pyproject.toml`, run `uv lock` and commit both files.
 
 If `uv sync` or the hooks' first run stops on `CERTIFICATE_VERIFY_FAILED`, your Python has no CA bundle, as python.org's
 macOS build ships it. Set `SSL_CERT_FILE=/etc/ssl/cert.pem` for that command, or run `Install Certificates.command` from

@@ -1136,7 +1136,7 @@ def _sync_locked_deps() -> tuple[bool, str]:
     Returns (ok, note). note is empty when already fresh (caller keeps its detail byte-identical) and `deps synced`
     after a sync. ok=False means a step failed — caller must not kickstart onto a half-synced venv.
 
-    The uv version is pyproject's `[tool.uv] required-version`. pip installs it when the venv has another one or
+    The uv version is the one pyproject's `deploy` extra pins. pip installs it when the venv has another one or
     none; `uv sync` leaves pip in a venv that `python -m venv` made, so the next version bump can do the same."""
     root = _code_checkout_root()
     if root is None:
@@ -1153,7 +1153,7 @@ def _sync_locked_deps() -> tuple[bool, str]:
         )
 
     project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
-    pin = project["tool"]["uv"]["required-version"].removeprefix("==")
+    pin = project["project"]["optional-dependencies"]["deploy"][0].removeprefix("uv==")
     sync = ("uv", "sync", "--frozen", *(f"--extra={x}" for x in _DEPLOY_EXTRAS))
     try:
         r = None if _has_uv(pin) else run("pip", "install", f"uv=={pin}")
