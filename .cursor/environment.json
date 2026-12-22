@@ -1,5 +1,5 @@
 {
   "$schema": "https://cursor.com/schemas/environment.json",
   "snapshot": "auto",
-  "install": "python3 -m venv .venv && ./.venv/bin/pip install --upgrade pip && ./.venv/bin/pip install -e '.[dev,framing,igscrape,studio]'"
+  "install": "python3 -m venv .venv && ./.venv/bin/pip install -e '.[deploy]' && ./.venv/bin/uv sync --frozen --extra deploy --extra dev --extra framing --extra igscrape --extra studio"
 }

@@ -8,7 +8,7 @@ Operator docs live in [README.md](README.md) — install, quickstart, the `fanop
 
 **Guardrail #1 — never push to `main`, never force-push to `main`.** Enforced by `.githooks/pre-push`. Work lands through a PR.
 
-**One ticket, one worktree, its own venv.** `git worktree add`, then a fresh `.venv` per worktree, then `./scripts/setup-hooks.sh` (wires `core.hooksPath=.githooks`). Worktrees do not share a venv or an index. Never write in `.worktrees/live-origin-main`: production runs from it.
+**One ticket, one worktree, its own venv.** `git worktree add`, then `uv sync --frozen --python 3.12 --extra dev --extra framing --extra igscrape --extra studio`, then `./scripts/setup-hooks.sh` (wires `core.hooksPath=.githooks`). Worktrees do not share a venv or an index. Never write in `.worktrees/live-origin-main`: production runs from it.
 
 **Drift is normal — re-sync, never reset.** Commit → `git fetch origin` → `git merge origin/main` → resolve keeping both sides → re-check → push. Never `git reset --hard`, never `git checkout -B … origin/main`, never abandon a worktree mid-ticket, never force-push. Unreconcilable conflict → stop and report.
 
@@ -21,7 +21,7 @@ Operator docs live in [README.md](README.md) — install, quickstart, the `fanop
 | Situation | Command |
 |-----------|---------|
 | Before every commit | `./scripts/check.sh` — scoped lint + test-mapping, seconds |
-| Before every push | `.venv/bin/python -m pytest -q -n 0 <the test files your change touches>` |
+| Before every push | `uv run pytest -q -n 0 <the test files your change touches>` |
 
 Never run the full suite locally; CI runs it on the PR. The real-tooling E2E suite runs on the 04:00 UTC schedule (`ci-e2e.yml`); do not dispatch workflows to verify a ticket.
 
@@ -49,7 +49,7 @@ A merge is a deploy: the keeper fast-forwards production to `main` within minute
 | `.claude/`, `.cursor/` | Per-platform harness: skills, hooks, settings |
 | `.githooks/` | Policy hooks (wired by `core.hooksPath`) |
 | `.github/` | CI workflows |
-| `requirements/` | Pinned dependency locks |
+| `uv.lock` | The one dependency lock. Change a dependency in `pyproject.toml`, run `uv lock`, commit both |
 
 ## Entry points
 

@@ -14,7 +14,7 @@ rather than silently no-op'ing; a systemd --user sibling is the natural follow-u
 guard marks the seam). Every `launchctl` call mirrors ingest._run_ffprobe (timeout + typed
 ToolchainMissingError on absence). Backend stays dryrun by default — this never publishes."""
 from __future__ import annotations
-import contextlib, ctypes, fcntl, json, logging, os, plistlib, re, shutil, subprocess, sys, time
+import contextlib, ctypes, fcntl, json, logging, os, plistlib, re, shutil, subprocess, sys, time, tomllib
 from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
@@ -544,6 +544,7 @@ def ensure(cfg: Config) -> dict:
             _cleanup_legacy_artifacts(cfg)
             if action == "none":
                 action = "rewrite_plist"
+    deps = ""                                             # `deps synced` when this call changed site-packages
     # Code-drift self-heal (keeper-adopts-pump): the pump's in-process os.execv adopter was deleted, so
     # the EXTERNAL keeper adopts disk code. Kickstart the PUMP when the SHA its live process attested
     # (`_pump_code`) differs from the SHA on disk, or when the pump is already loaded and either SHA is
@@ -566,38 +567,44 @@ def ensure(cfg: Config) -> dict:
             running = _pump_code(cfg, pid)                   # SHA THAT process attested; never a predecessor's
             deployed = _version_signal(cfg)[0]               # SHA on disk now
             # A pump this call just bootstrapped already runs disk code and has not attested yet.
-            if was_loaded and stale_code_reason(running, deployed):
+            if was_loaded:
                 # STORM GUARD (replaces the deleted execv's baseline re-capture = one kickstart/deploy):
                 # a kickstarted pump attests disk code at its first tick, which clears the drift. Until
                 # then it is young: skip while the PID is inside the settle window, and skip when its age
                 # is unreadable (skip, never storm). Exactly one kickstart per drift.
+                stale = stale_code_reason(running, deployed)
                 settle = _adopt_settle_s(cfg)
                 from fanops.pipeline_run import run_held
                 if pid is not None and (age is None or age < settle):
-                    _log.warning("ensure.kickstart_stale_code: pump pid=%s age=%ss < %ss settle (or unreadable) "
-                                 "— skipping to avoid a restart storm (running=%s deployed=%s)",
-                                 pid, age, settle, running, deployed)
+                    if stale:
+                        _log.warning("ensure.kickstart_stale_code: pump pid=%s age=%ss < %ss settle (or unreadable) "
+                                     "— skipping to avoid a restart storm (running=%s deployed=%s)",
+                                     pid, age, settle, running, deployed)
                 elif run_held(cfg):
                     # A live pass holds the run flock for the whole transcribe/produce — SIGTERM here
                     # restarts whisper from zero and the operator sees a "stuck" stage that was not stuck.
-                    _log.warning("ensure.kickstart_stale_code: run flock held — skipping mid-pass SIGTERM "
-                                 "(running=%s deployed=%s)", running, deployed)
+                    if stale:
+                        _log.warning("ensure.kickstart_stale_code: run flock held — skipping mid-pass SIGTERM "
+                                     "(running=%s deployed=%s)", running, deployed)
                 else:
-                    sync_ok, sync_note = _sync_locked_deps()
+                    # Every quiet pass, not only on a stale SHA: the process that fast-forwards still runs the
+                    # previous commit's sync rule, so the pass after it applies the deployed one.
+                    sync_ok, deps = _sync_locked_deps()
                     if not sync_ok:
                         _log.warning("ensure.kickstart_stale_code: %s — skipping kickstart onto half-synced venv "
-                                     "(running=%s deployed=%s)", sync_note or "deps sync failed", running, deployed)
-                    else:
+                                     "(running=%s deployed=%s)", deps or "deps sync failed", running, deployed)
+                        deps = ""
+                    elif stale or deps:
                         _launchctl("kickstart", "-k", f"gui/{os.getuid()}/{LABEL}",
-                                   timeout=_KICKSTART_TIMEOUT)   # cycle the PUMP onto new code
+                                   timeout=_KICKSTART_TIMEOUT)   # cycle the PUMP onto new code / packages
                         if action == "none":
-                            action = "kickstart_stale_code"
-        if studio_fingerprint_changed(deployed):
+                            action = "kickstart_stale_code" if stale else "kickstart_deps"
+        if deps or studio_fingerprint_changed(deployed):
             _kickstart_studio_if_present(cfg)
             if action == "none":
                 action = "kickstart_studio"
     ensure_keeper_loaded(cfg)                             # keeper cannot heal itself when it is unloaded
-    return {"label": LABEL, "loaded": loaded, "action": action}
+    return {"label": LABEL, "loaded": loaded, "action": action, "deps": deps}
 
 
 def _crash_loop_verdict(pid: int | None, last_exit: int | None) -> str | None:
@@ -969,8 +976,8 @@ def _plane_git(cfg: Config) -> dict:
     return {"plane": "git", "ok": True, "behind": behind, "ahead": ahead, "detail": detail}
 
 
-_LOCK_PIN_RE = re.compile(r"^([A-Za-z0-9_.-]+)==(\S+)")
-_CI_UNIT_LOCK = "requirements/ci-unit.txt"
+# What production installs. `uv sync` is exact: it removes every package these extras do not need.
+_DEPLOY_EXTRAS = ("deploy", "studio", "framing", "igscrape", "asr")
 
 
 def _code_checkout_root() -> Path | None:
@@ -978,70 +985,49 @@ def _code_checkout_root() -> Path | None:
     import fanops
     here = Path(fanops.__file__).resolve().parent
     for cand in (here, *here.parents):
-        if (cand / _CI_UNIT_LOCK).is_file():
+        if (cand / "uv.lock").is_file():
             return cand
     return None
 
 
-def _locked_pins(lock: Path) -> dict[str, str]:
-    """`name -> version` for every `==` pin in a pip-compile lock (comments/hashes ignored)."""
-    pins: dict[str, str] = {}
-    for line in lock.read_text(encoding="utf-8").splitlines():
-        m = _LOCK_PIN_RE.match(line.strip())
-        if m:
-            pins[m.group(1).lower()] = m.group(2)
-    return pins
-
-
-def _dep_drift(pins: dict[str, str]) -> list[str]:
-    """Installed versions that differ from (or miss) the lock pins. Empty = fresh."""
+def _has_uv(pin: str) -> bool:
     import importlib.metadata as md
-    drifted: list[str] = []
-    for name, want in sorted(pins.items()):
-        try:
-            have = md.version(name)
-        except md.PackageNotFoundError:
-            drifted.append(f"{name}:missing->{want}")
-            continue
-        if have != want:
-            drifted.append(f"{name}:{have}->{want}")
-    return drifted
+    try:
+        return md.version("uv") == pin
+    except md.PackageNotFoundError:
+        return False
 
 
 def _sync_locked_deps() -> tuple[bool, str]:
-    """Reconcile site-packages against requirements/ci-unit.txt. Site-packages only.
+    """Make the running venv hold exactly what uv.lock gives `_DEPLOY_EXTRAS`. Site-packages only.
 
-    Returns (ok, note). note is empty when already fresh (caller keeps its detail byte-identical).
-    ok=False means the install failed — caller must not kickstart onto a half-synced venv."""
+    Returns (ok, note). note is empty when already fresh (caller keeps its detail byte-identical) and `deps synced`
+    after a sync. ok=False means a step failed — caller must not kickstart onto a half-synced venv.
+
+    The uv version is pyproject's `[tool.uv] required-version`. pip installs it when the venv has another one or
+    none; `uv sync` leaves pip in a venv that `python -m venv` made, so the next version bump can do the same."""
     root = _code_checkout_root()
     if root is None:
         return True, ""                                 # no lock beside the package — nothing to sync
-    lock = root / _CI_UNIT_LOCK
+
+    def run(*argv: str) -> subprocess.CompletedProcess:
+        return subprocess.run([sys.executable, "-m", *argv], cwd=str(root), capture_output=True, text=True,
+                              timeout=600, env={**os.environ, "UV_PROJECT_ENVIRONMENT": sys.prefix})
+
+    project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+    pin = project["tool"]["uv"]["required-version"].removeprefix("==")
+    sync = ("uv", "sync", "--frozen", *(f"--extra={x}" for x in _DEPLOY_EXTRAS))
     try:
-        pins = _locked_pins(lock)
-    except OSError as e:
-        return False, f"lock unreadable ({type(e).__name__}: {e})"
-    if not pins:
-        return True, ""
-    drifted = _dep_drift(pins)
-    if not drifted:
-        return True, ""
-    # One install for the whole lock (hash-verified). Cap detail so the plane line stays readable.
-    shown = ", ".join(drifted[:3])
-    if len(drifted) > 3:
-        shown += f" (+{len(drifted) - 3} more)"
-    try:
-        r = subprocess.run(
-            [sys.executable, "-m", "pip", "install", "--require-hashes", "-r", str(lock)],
-            cwd=str(root), capture_output=True, text=True, timeout=600,
-        )
+        r = None if _has_uv(pin) else run("pip", "install", f"uv=={pin}")
+        if r is None or r.returncode == 0:
+            if run(*sync, "--check").returncode == 0:
+                return True, ""
+            r = run(*sync)
     except (OSError, subprocess.TimeoutExpired) as e:
-        return False, f"deps sync failed for {shown} ({type(e).__name__})"
+        return False, f"deps sync failed ({type(e).__name__})"
     if r.returncode != 0:
-        err = (r.stderr or r.stdout or "").strip().splitlines()
-        tail = err[-1][:120] if err else f"exit {r.returncode}"
-        return False, f"deps sync failed for {shown}: {tail}"
-    return True, f"deps synced ({shown})"
+        return False, f"deps sync failed: {_tail(r.stderr, 1) or f'exit {r.returncode}'}"
+    return True, "deps synced"
 
 
 def _git_code(root: Path, *args: str, timeout: float = 60) -> subprocess.CompletedProcess | None:
@@ -1142,7 +1128,7 @@ def _plane_daemon(cfg: Config, *, kickstart: bool = True) -> dict:
     Off-darwin / launchctl-absent -> a typed honest skip (ok=False, skipped=True), never a crash —
     freshness simply can't be proven on this platform (mirrors cmd_daemon's degrade posture).
 
-    Before kickstart, site-packages are reconciled against requirements/ci-unit.txt — "current code"
+    Before kickstart, site-packages are synced to uv.lock (`_sync_locked_deps`) — "current code"
     is a false claim when the lock moved and the venv did not. Sync mutates site-packages only
     (never the tree / 00_control). A failed sync returns ok=False and skips kickstart."""
     try:
@@ -1159,6 +1145,7 @@ def _plane_daemon(cfg: Config, *, kickstart: bool = True) -> dict:
     if not sync_ok:
         return {"plane": "daemon", "ok": False, "skipped": False, "restarted": False,
                 "detail": sync_note or "deps sync failed"}
+    sync_note = sync_note or ens.get("deps", "")          # ensure syncs a settled pump's venv, so this check is fresh
     if was_running and kickstart:
         since = datetime.now(timezone.utc)
         kr = _launchctl("kickstart", "-k", f"gui/{os.getuid()}/{LABEL}", timeout=_KICKSTART_TIMEOUT)

@@ -19,7 +19,7 @@ gate_root
 gate_resolve_python worktree
 
 if [[ ! -x "$PY" ]]; then
-  echo "[check] no .venv here or in the main checkout — run in the MAIN repo: python -m venv .venv && ./.venv/bin/pip install -e '.[dev,studio]'" >&2
+  echo "[check] no .venv here or in the main checkout — run: uv sync --frozen --python 3.12 --extra dev --extra framing --extra igscrape --extra studio" >&2
   exit 1
 fi
 

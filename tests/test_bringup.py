@@ -244,7 +244,7 @@ def test_daemon_ensure_signature_and_behavior_unchanged(tmp_path, monkeypatch):
     monkeypatch.setattr(daemon, "_pump_code", lambda _c, _pid: "same")
     monkeypatch.setattr(daemon, "_version_signal", lambda _c: ("same", "git-head"))
     res = daemon.ensure(cfg)
-    assert res == {"label": daemon.LABEL, "loaded": True, "action": "none"}
+    assert res == {"label": daemon.LABEL, "loaded": True, "action": "none", "deps": ""}
 
 
 def test_daemon_plane_off_darwin_typed_skip_no_exception(tmp_path, monkeypatch):
@@ -420,17 +420,13 @@ def test_daemon_plane_dep_drift_syncs_before_kickstart(tmp_path, monkeypatch):
     monkeypatch.setattr(daemon, "_heartbeat_fresh_since", lambda cfg, since, **k: True)
     monkeypatch.setattr(daemon, "_pump_code", lambda _c, _pid: "same")
     monkeypatch.setattr(daemon, "_version_signal", lambda cfg: ("same", "git-head"))
-    calls: list[int] = []
-    def sync():
-        calls.append(1)
-        return True, "deps synced (instagrapi:2.18.11->2.18.12)"
-    monkeypatch.setattr(daemon, "_sync_locked_deps", sync)
+    notes = iter([(True, "deps synced"), (True, "")])       # ensure syncs; the plane's own check is then fresh
+    monkeypatch.setattr(daemon, "_sync_locked_deps", lambda: next(notes))
 
     plane = daemon._plane_daemon(cfg, kickstart=True)
 
-    assert calls == [1]
     assert plane["ok"] is True and plane["restarted"] is True
-    assert "deps synced (instagrapi:2.18.11->2.18.12)" in plane["detail"]
+    assert plane["detail"].endswith("; deps synced")
     assert any(c[1] == "kickstart" for c in fake.calls)
 
 
@@ -446,7 +442,7 @@ def test_daemon_plane_dep_sync_failure_skips_kickstart(tmp_path, monkeypatch):
     fake = _fake_launchctl(**{main_print: (0, '\t"PID" = 4321;\n')})
     monkeypatch.setattr(daemon.subprocess, "run", fake)
     monkeypatch.setattr(daemon, "_sync_locked_deps",
-                        lambda: (False, "deps sync failed for instagrapi:2.18.11->2.18.12: boom"))
+                        lambda: (False, "deps sync failed: boom"))
 
     plane = daemon._plane_daemon(cfg, kickstart=True)
 

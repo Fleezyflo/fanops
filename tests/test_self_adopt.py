@@ -351,7 +351,7 @@ _OLD = "1" * 40
 _NEW = "2" * 40
 _FF = _MERGE
 _NEVER = {"reset", "checkout", "stash", "rebase", "pull", "switch", "restore", "clean"}
-_LOADED = {"label": daemon.LABEL, "loaded": True, "action": "none"}
+_LOADED = {"label": daemon.LABEL, "loaded": True, "action": "none", "deps": ""}
 
 
 def _git_args(calls):

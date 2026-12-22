@@ -6,13 +6,13 @@
 Before every push, run the test files your change touches, in your worktree:
 
 ```bash
-.venv/bin/python -m pytest -q -n 0 <files>
+uv run pytest -q -n 0 <files>
 ```
 
 Never run the full suite locally; CI runs it. `./scripts/check.sh` is scoped lint + test-mapping. What CI runs:
 
 - CI `unit` job — **the only required status check**:
-  `python -m pytest -q -n auto -m "not integration and not slow"` (hermetic, no ffmpeg/whisper/network).
+  `uv run pytest -q -n auto -m "not integration and not slow"` (hermetic, no ffmpeg/whisper/network).
 - CI `e2e` job — `ci-e2e.yml`, on the 04:00 UTC schedule. A green PR has NOT run it, so an `integration` or
   `@pytest.mark.slow` test you add is unproven until the nightly. It runs `-m integration` (real ffmpeg/whisper/TTS;
   `FANOPS_REQUIRE_E2E=1` turns a skip into a FAILURE) plus the `-m slow` cross-face proofs:

@@ -16,12 +16,12 @@ You do **not** work from a hard-coded ticket list — it goes stale the moment a
 git fetch origin
 git worktree add ../fanops-<mol-id> -b cursor/mol-<id>-<slug> origin/main   # embed mol-<id> in the branch name
 cd ../fanops-<mol-id>
-python3 -m venv .venv && ./.venv/bin/pip install -e '.[dev,framing,igscrape,studio]'   # its OWN venv
-./scripts/setup-hooks.sh                                                               # wire the policy hooks
+uv sync --frozen --python 3.12 --extra dev --extra framing --extra igscrape --extra studio   # its OWN venv
+./scripts/setup-hooks.sh   # wire the policy hooks
 ```
 
 Write the ticket's tests WITH the change. Run `./scripts/check.sh` before EVERY commit and the test files you
-touched before every push: `.venv/bin/python -m pytest -q -n 0 <files>`. Never run the full suite locally — parallel
+touched before every push: `uv run pytest -q -n 0 <files>`. Never run the full suite locally — parallel
 suites crash the machine; CI runs it on your PR. **Push after every green check** — unpushed work is the only work
 that can be lost. Conventional commits `fix(scope): … (MOL-xxx)`, one logical change each; commit by explicit path.
 

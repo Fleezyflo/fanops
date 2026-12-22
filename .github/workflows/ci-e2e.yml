@@ -24,8 +24,10 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-          cache: pip
-          cache-dependency-path: requirements/ci-e2e.txt
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version-file: pyproject.toml
+          enable-cache: true
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -38,19 +40,16 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg espeak
-      - name: Install from hashed lock (dev+transcribe+studio+compose+framing)
-        run: |
-          python -m pip install --upgrade pip
-          pip install --require-hashes -r requirements/ci-e2e.txt
-          pip install -e . --no-deps
+      - name: Install from uv.lock
+        run: uv sync --frozen --extra compose --extra dev --extra framing --extra studio --extra transcribe
       - name: pip-audit (E2E environment)
         # Audits what is installed (no `-r`): the closure holds a direct-URL pin that requirements mode cannot
         # resolve. Advisory; `pipefail` keeps the audit's exit code from being hidden by `tee`.
         continue-on-error: true
         run: |
           set -o pipefail
-          python -m pip install pip-audit
-          pip-audit --desc | tee pip-audit-e2e-report.txt
+          uv pip install pip-audit
+          uv run pip-audit --desc | tee pip-audit-e2e-report.txt
       - name: Upload E2E pip-audit report
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -67,11 +66,11 @@ jobs:
             whisper-tiny-${{ runner.os }}-
       - name: Pre-fetch whisper 'tiny' (so the E2E never needs a network fetch mid-test)
         run: |
-          python -c "import whisper; whisper.load_model('tiny')"
+          uv run python -c "import whisper; whisper.load_model('tiny')"
       # A missing binary fails here, not deep inside a render.
       - name: Verify toolchain on PATH
         run: |
-          for b in ffmpeg ffprobe whisper espeak; do command -v "$b" || { echo "MISSING: $b"; exit 1; }; done
+          uv run bash -c 'for b in ffmpeg ffprobe whisper espeak; do command -v "$b" || { echo "MISSING: $b"; exit 1; }; done'
       # `not macos_only` deselects: this job turns a skip into a failure, and launchd tests cannot run on ubuntu.
       # They run in the launchd-e2e job.
       - name: Integration suite — E2E MUST run (FANOPS_REQUIRE_E2E=1 fails on skip)
@@ -80,13 +79,13 @@ jobs:
           FANOPS_REQUIRE_STUDIO: "1"
           FANOPS_WHISPER_MODEL: "tiny"
         run: >-
-          python -m pytest -q -m "integration and not ci_hook_regression and not asr and not macos_only" -rs
+          uv run pytest -q -m "integration and not ci_hook_regression and not asr and not macos_only" -rs
           --durations=25 --durations-min=1.0
       # The closed-loop proofs marked @pytest.mark.slow. The unit job deselects them, so they run only here.
       - name: Slow cross-face proofs (hermetic — no real toolchain required)
         env:
           FANOPS_REQUIRE_STUDIO: "1"
-        run: python -m pytest -q -m slow --durations=25 --durations-min=1.0
+        run: uv run pytest -q -m slow --durations=25 --durations-min=1.0
 
   launchd-e2e:
     # The launchd daemon-reload tests the ubuntu job deselects.
@@ -98,17 +97,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-          cache: pip
-          cache-dependency-path: requirements/ci-unit.txt
-      - name: Install from hashed lock (dev+framing+igscrape+studio)
-        run: |
-          python -m pip install --upgrade pip
-          pip install --require-hashes -r requirements/ci-unit.txt
-          pip install -e . --no-deps
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version-file: pyproject.toml
+          enable-cache: true
+      - name: Install from uv.lock
+        run: uv sync --frozen --extra dev --extra framing --extra igscrape --extra studio
       - name: Integration suite — launchd lifecycle (macos_only)
         env:
           FANOPS_REQUIRE_E2E: "1"
           FANOPS_REQUIRE_STUDIO: "1"
         run: |
           set -o pipefail
-          python -m pytest -q tests/test_studio_lifecycle_e2e.py -m macos_only -rs
+          uv run pytest -q tests/test_studio_lifecycle_e2e.py -m macos_only -rs

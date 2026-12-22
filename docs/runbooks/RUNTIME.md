@@ -1053,11 +1053,15 @@ before `BEGIN IMMEDIATE`, and `restore_snapshot`'s os.replace fallback takes `st
 same path `Ledger.transaction` uses — so a concurrent writer blocks restore with `LockBusyError`
 instead of racing it.
 
-### Deploy after git pull
+### Deploy
 
-After `git pull --ff-only`, if `requirements/ci-unit.txt` changed, run `fanops up`. On SHA drift the
-keeper (`fanops daemon ensure`) calls `_sync_locked_deps` before kickstarting the pump (D5), so pip
-sync is not deferred to `_plane_daemon` alone.
+A merge to `main` is the deploy. The keeper (`fanops daemon ensure`, every 120 s) fast-forwards the production checkout,
+then on every pass where the pump is settled and no run holds the flock it syncs that venv to `uv.lock`
+(`daemon._sync_locked_deps`). When the code or a package changed it restarts the pump and Studio. A sync that changed
+something ends the keeper's line in `07_reports/daemon-keeper.out` with `; deps synced`.
+
+The sync is exact: it removes every package outside `daemon._DEPLOY_EXTRAS`. `fanops up` runs the same sync on the venv
+it starts from, so run it from the production venv, never a development one.
 
 ### Code rollback
 

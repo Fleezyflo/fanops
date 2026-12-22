@@ -262,7 +262,7 @@ def test_ensure_continues_when_rotate_fails(tmp_path, monkeypatch):
     monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl(**{main_print: (0, "")}))
     res = daemon.ensure(Config(root=tmp_path))
     assert len(attempts) == 1
-    assert res == {"label": daemon.LABEL, "loaded": True, "action": "none"}
+    assert res == {"label": daemon.LABEL, "loaded": True, "action": "none", "deps": ""}
 
 
 def test_ensure_rotates_an_over_cap_log_and_decides_as_before(tmp_path, monkeypatch):
@@ -289,5 +289,5 @@ def test_ensure_rotates_an_over_cap_log_and_decides_as_before(tmp_path, monkeypa
     assert probed == [(4321, 2, "daemon.err")]
     assert (cfg.reports / "daemon.err.1").read_bytes() == b"ERR-BEFORE\n"
     assert err.read_bytes() == b""
-    assert res == {"label": daemon.LABEL, "loaded": True, "action": "none"}
+    assert res == {"label": daemon.LABEL, "loaded": True, "action": "none", "deps": ""}
     assert not any(c[1] in ("kickstart", "bootstrap", "bootout") for c in fake.calls)
