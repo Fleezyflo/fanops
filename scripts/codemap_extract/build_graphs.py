@@ -96,7 +96,7 @@ def _resolve_call(caller_mod: str, callee: str, entries: dict[str, dict], module
 
 def _build_call_graph(modules: dict[str, dict]) -> dict:
     entries = _callable_entries(modules)
-    for q, meta in entries.items():
+    for meta in entries.values():
         mod = meta["module"]
         resolved: set[str] = set()
         for c in meta.get("calls", []):

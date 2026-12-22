@@ -45,7 +45,7 @@ When sources are recoverable (`error` / `moments_empty`), the operator's next ac
 - `/run` errored source names link to `/library/<id>`; Resume/Reset still work on Run
 - System strip errored alert links to first source's library detail (not bare `/run`)
 - `recover` absent when `sources_recoverable == 0`
-- `./scripts/check.sh` green; no new swallow sites
+- pre-commit hooks green; no new swallow sites
 
 ## Files touched
 

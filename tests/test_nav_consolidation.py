@@ -68,7 +68,7 @@ def test_default_rail_is_ten_entries_in_target_order(tmp_path):
     assert len(links) == 10, f"expected 10 rail links, got {len(links)}: {links}"
     # href + label match, in order. got_label keeps HTML entities (&amp;) and drops the badge <span> (the
     # _rail_links regex strips inner tags), so a startswith on the escaped label ignores the Add&run chip.
-    for (got_href, got_label), (want_href, want_label) in zip(links, DEFAULT_RAIL):
+    for (got_href, got_label), (want_href, want_label) in zip(links, DEFAULT_RAIL, strict=True):
         assert got_href == want_href, f"order/href mismatch: {links}"
         assert got_label.startswith(want_label), f"label mismatch at {want_href}: {got_label!r} !~ {want_label!r}"
 

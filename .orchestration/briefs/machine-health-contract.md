@@ -261,7 +261,7 @@ Studio mutation `ActionResult` is per-action outcome — not machine health. Do 
 
 ## Enforcement (so the mess cannot return)
 
-Design for FanOps: local `./scripts/check.sh` and the touched test files; prefer AST/registry ratchets like `tests/test_swallow_ratchet.py`.
+Design for FanOps: the local commit hooks and the touched test files; prefer AST/registry ratchets like `tests/test_swallow_ratchet.py`.
 
 | Gate | Mechanism |
 |---|---|
@@ -321,7 +321,7 @@ Freeze channel × symbol × severity table in the PR (this brief’s inventory).
 
 ### WP5 — Gate
 
-- `./scripts/check.sh` and the touched test files.
+- The commit hooks and the touched test files.
 
 ---
 

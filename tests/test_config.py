@@ -199,7 +199,7 @@ def test_burn_subs_defaults_on_and_respects_env(monkeypatch, tmp_path):
     assert Config(root=tmp_path).burn_subs is True            # blank stays ON
     monkeypatch.setenv("FANOPS_BURN_SUBS", "maybe")
     with pytest.raises(ValueError):
-        Config(root=tmp_path).burn_subs                       # junk refuses (not silently ON)
+        _ = Config(root=tmp_path).burn_subs                   # junk refuses (not silently ON)
     monkeypatch.setenv("FANOPS_BURN_SUBS", "0")
     assert Config(root=tmp_path).burn_subs is False
     monkeypatch.setenv("FANOPS_BURN_SUBS", "off")
@@ -758,7 +758,7 @@ def test_auto_adopt_is_registered_boolenv(monkeypatch, tmp_path):
         _validate_settings()
     assert "FANOPS_AUTO_ADOPT" in str(ei.value)
     with pytest.raises(ValueError):
-        Config(root=tmp_path).auto_adopt
+        _ = Config(root=tmp_path).auto_adopt
     monkeypatch.setenv("FANOPS_AUTO_ADOPT", "false")
     Settings()  # must not raise
     assert Config(root=tmp_path).auto_adopt is False

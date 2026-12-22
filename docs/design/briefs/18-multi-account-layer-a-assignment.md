@@ -41,4 +41,4 @@ CI must prove: two qualifying users + enough due tags → one `_refresh_pass` op
 1. Edit `_refresh_pass` in `src/fanops/fanops_hashtags.py` only (live path).  
 2. Add the CI tests above in `tests/test_fanops_hashtags.py`.  
 3. Align `docs/CONFIG.md` and `docs/CODEMAPS/hashtag-lifecycle.md` with the contract (list order = who measures first; try_cap applies per qualifying user per pass ∩ day budget).  
-4. `ci/mol-900-…` → `./scripts/check.sh` → PR → CI. No launchctl restart.
+4. `ci/mol-900-…` → PR → CI. No launchctl restart.

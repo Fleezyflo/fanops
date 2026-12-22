@@ -185,7 +185,7 @@ Confirm config-honesty PR status. Freeze this brief as the PR decision record.
 4. `cli._run_once` / `cmd_run`: awaiting after converge → exit `1`; pause stays `0`.
 5. Doctor: progress-blocking WARN → unhealthy.
 6. Update `src/fanops/CLAUDE.md` fail-open bullet.
-7. Write tests; run the touched files and `./scripts/check.sh`.
+7. Write tests; run the touched files.
 
 ### Phase C — Non-goals
 No mass except rewrite; no scrape budget edits; no full machine-health rewrite beyond doctor exit honesty.
@@ -221,12 +221,12 @@ CHANGE PLAN:
 3) Retarget responder deterministic path + context_limit + signals; remove pipeline_status duplicate.
 4) cmd_run: awaiting after converge → exit 1; pause stays 0.
 5) doctor: progress-blocking warn → unhealthy.
-6) Update CLAUDE.md fail-open bullet; write tests; run the touched files; check.sh.
+6) Update CLAUDE.md fail-open bullet; write tests; run the touched files.
 7) Do not touch scrape budgets, framing leaf detectors, or mass except rewrites.
 
 COMMANDS:
 rg -n '_GATE_DETERMINISTIC_MAX|fail_open\(|gates_blocked|report_is_healthy' src/fanops
-./scripts/check.sh
+uv run pre-commit run --all-files
 
 FILE EDITS (anchors by symbol):
 - NEW src/fanops/escalation.py
@@ -246,10 +246,10 @@ ACCEPTANCE:
 - context_limit escalates by attempt N
 - gates_blocked → nonzero
 - doctor progress warn → nonzero
-- check.sh pass; CI unit green on PR
+- pre-commit pass; CI green on PR
 - scrape try_cap / cooldown untouched
 
-TELEMETRY: exit codes, check.sh output, rg counts for _GATE_DETERMINISTIC_MAX
+TELEMETRY: exit codes, pre-commit output, rg counts for _GATE_DETERMINISTIC_MAX
 RISKS: config honesty not merged → wrong binding; never force-push main
 ```
 

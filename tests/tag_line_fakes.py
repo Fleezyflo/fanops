@@ -80,7 +80,7 @@ def qualify(cfg, led, post, tags=TAGS, *, values=None, now=None, catalog=(), nam
     tags = list(tags)
     values = list(values) if values is not None else [100.0 * (len(tags) - i) for i in range(len(tags))]
     name_tags(cfg, led, post, tags, catalog=catalog, named=named)
-    for tag, value in zip(tags, values):
+    for tag, value in zip(tags, values, strict=True):
         if value is not None:
             measure(cfg, post.platform, tag, value, now=now)
     return tags

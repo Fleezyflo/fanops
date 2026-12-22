@@ -432,7 +432,7 @@ def test_concurrent_add_account_no_lost_update(tmp_path):
     for it in range(8):
         a, b = f"a{it}", f"b{it}"
         start = threading.Barrier(2)
-        def w(h):
+        def w(h, start=start):
             start.wait(); add_account(cfg, f"@{h}", ["instagram"])
         ts = [threading.Thread(target=w, args=(a,)), threading.Thread(target=w, args=(b,))]
         for t in ts: t.start()

@@ -392,7 +392,7 @@ def test_account_median_deltas_returns_new_rows_originals_untouched():
     out = account_median_deltas(originals)
     assert all(r.delta_vs_account_median is None for r in originals)
     assert [r.delta_vs_account_median for r in out] == [-20.0, 0.0, 20.0]
-    assert all(o is not n for o, n in zip(originals, out))
+    assert all(o is not n for o, n in zip(originals, out, strict=True))
 
 def test_account_median_deltas_fail_open_on_bad_input():
     with pytest.raises(TypeError):
@@ -414,7 +414,7 @@ def test_lift_page_renders_delta_arrow_glyphs(tmp_path):
                               reason="big drop", state=MomentState.clipped, hook="SHARED"))
         led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/clips/clip_1.mp4", aspect=Fmt.r9x16,
                           state=ClipState.queued))
-        for i, (pid, lift) in enumerate([("p_lo", 10.0), ("p_mid", 30.0), ("p_hi", 50.0)]):
+        for pid, lift in (("p_lo", 10.0), ("p_mid", 30.0), ("p_hi", 50.0)):
             led.add_post(Post(id=pid, parent_id="clip_1", account="a", account_id="1", platform=Platform.instagram,
                               caption="x", state=PostState.analyzed, metrics={"lift_score": lift},
                               public_url="https://www.instagram.com/p/%s/" % pid))
@@ -437,7 +437,7 @@ def test_lift_compound_row_demotes_delta_vs_best_when_arrow_shows(tmp_path):
                               reason="big drop", state=MomentState.clipped, hook="SHARED"))
         led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/clips/clip_1.mp4", aspect=Fmt.r9x16,
                           state=ClipState.queued))
-        for i, (pid, lift) in enumerate([("p_lo", 10.0), ("p_mid", 30.0), ("p_hi", 50.0)]):
+        for pid, lift in (("p_lo", 10.0), ("p_mid", 30.0), ("p_hi", 50.0)):
             led.add_post(Post(id=pid, parent_id="clip_1", account="a", account_id="1", platform=Platform.instagram,
                               caption="x", state=PostState.analyzed, metrics={"lift_score": lift},
                               public_url="https://www.instagram.com/p/%s/" % pid))

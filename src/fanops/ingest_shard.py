@@ -29,7 +29,7 @@ def _run_ffmpeg(cmd: list[str], timeout: float) -> subprocess.CompletedProcess:
 def _parse_silence_intervals(stderr: str) -> list[tuple[float, float]]:
     starts = [float(m) for m in _SHARD_SIL_START.findall(stderr)]
     ends = [float(m) for m in _SHARD_SIL_END.findall(stderr)]
-    return [(s, e) for s, e in zip(starts, ends) if e > s]
+    return [(s, e) for s, e in zip(starts, ends, strict=False) if e > s]   # a silence can run past the end: no end line
 
 def _shard_ffmpeg_timeout(duration: float) -> float:
     return max(60.0, duration * 0.1 + 60.0)

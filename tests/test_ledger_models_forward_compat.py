@@ -15,7 +15,7 @@ def _forbid_lines(source: str) -> list[int]:
     pairs: list[tuple[object, ast.expr]] = []
     for node in ast.walk(ast.parse(source)):
         if isinstance(node, ast.keyword): pairs.append((node.arg, node.value))
-        elif isinstance(node, ast.Dict): pairs += [(getattr(k, "value", None), v) for k, v in zip(node.keys, node.values)]
+        elif isinstance(node, ast.Dict): pairs += [(getattr(k, "value", None), v) for k, v in zip(node.keys, node.values, strict=True)]
     return [v.lineno for name, v in pairs if name == "extra" and isinstance(v, ast.Constant) and v.value == "forbid"]
 
 

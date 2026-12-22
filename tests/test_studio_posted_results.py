@@ -112,7 +112,7 @@ def test_lineage_returns_new_rows_originals_untouched():
     win, lose = out
     assert win.sibling_count == 2 and win.rank == 1 and win.delta_vs_best == 0.0
     assert lose.sibling_count == 2 and lose.rank == 2 and lose.delta_vs_best == pytest.approx(-0.4)
-    assert all(o is not n for o, n in zip(originals, out))   # annotated rows are copies, never the caller's objects
+    assert all(o is not n for o, n in zip(originals, out, strict=True))   # annotated rows are copies, never the caller's objects
 
 
 # ── flag-independence (the honest OFF firewall) ────────────────────────────────────────────────────

@@ -6,6 +6,7 @@
 # Unattributed detection None is UNRESOLVED/UNKNOWN, not a centre 3-tuple as success. Detection
 # inputs are seeded via detect/track/saliency sidecars (write-path); ffmpeg is stubbed at subprocess.run.
 import json, re, shutil, subprocess, types
+from itertools import pairwise
 from pathlib import Path
 import pytest
 from fanops.config import Config
@@ -961,7 +962,7 @@ def test_segments_concat_real_ffmpeg_holds_fps_duration_audiosync_no_gap_and_sub
     # (4) NO PTS gap at any join: every consecutive video frame delta is ~1 frame; none exceeds 1.5 frames.
     pts = _e4_frame_pts(dst)
     assert len(pts) >= int(dur * fps) - 1, f"only {len(pts)} frames for a {dur}s/{fps}fps clip"
-    max_delta = max(b - a for a, b in zip(pts, pts[1:]))
+    max_delta = max(b - a for a, b in pairwise(pts))
     assert max_delta <= 1.5 / fps, f"a join left a PTS gap: max frame delta {max_delta:.4f}s > {1.5/fps:.4f}s"
     # (5) the burned subtitle displays at its authored window, AFTER the final join (timeline did not drift).
     lit = _e4_bright_frame_times(dst, tmp_path)

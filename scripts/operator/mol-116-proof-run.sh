@@ -15,9 +15,6 @@ PY="${PY:-./.venv/bin/python}"
 FANOPS="${FANOPS:-./.venv/bin/fanops}"
 EVIDENCE_DIR="${EVIDENCE_DIR:-MohFlow-FanOps/07_reports/mol-116-$(date -u +%Y%m%dT%H%M%SZ)}"
 
-ACCOUNTS_IG=(markmakmouly perca.late cisumwolfhom)
-ACCOUNTS_TT=(backlikeineverleft hrmny-blog)
-
 echo "=== MOL-116 preflight ==="
 $FANOPS doctor || true
 $FANOPS status

@@ -1,0 +1,48 @@
+# Commit runs every hook but the last; push runs only the last. CI runs them all except gitleaks, on every file.
+minimum_pre_commit_version: "4.4.0"
+default_stages: [pre-commit]
+repos:
+  - repo: local                      # uv.lock pins these tools (the dev extra)
+    hooks:
+      - id: ruff
+        name: ruff
+        language: unsupported
+        entry: uv run ruff check
+        types_or: [python, pyi]
+        require_serial: true
+      - id: import-linter
+        name: import-linter
+        language: unsupported
+        entry: uv run lint-imports
+        files: ^(src/fanops/.*\.py|pyproject\.toml)$
+        pass_filenames: false
+      - id: shellcheck
+        name: shellcheck
+        language: unsupported
+        entry: uv run shellcheck
+        types: [shell]
+      - id: actionlint
+        name: actionlint
+        language: unsupported
+        entry: uv run actionlint
+        files: ^\.github/workflows/.*\.ya?ml$
+  - repo: https://github.com/biomejs/pre-commit
+    rev: v2.6.11
+    hooks:
+      - id: biome-lint               # biome.json picks the files; without --write it reports and changes nothing
+        entry: biome lint --files-ignore-unknown=true --no-errors-on-unmatched
+        files: ^src/fanops/studio/static/.*\.(js|css)$
+        additional_dependencies: ["@biomejs/biome@2.6.11"]
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.30.1
+    hooks:
+      - id: gitleaks
+  - repo: local
+    hooks:
+      - id: no-main-push
+        name: no direct push to main
+        language: unsupported_script
+        entry: scripts/hooks/no-main-push.sh
+        stages: [pre-push]
+        always_run: true
+        pass_filenames: false

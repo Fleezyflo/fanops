@@ -1,39 +1,8 @@
-# tests/test_internal_prints_routed.py — MOL-358: internal prints route through get_logger, not stdout.
+# tests/test_internal_prints_routed.py — three internal reports reach the structured log. Ruff's T20 refuses a print.
 from __future__ import annotations
-import ast
 import json
-from pathlib import Path
 
 from fanops.config import Config
-
-# Internal modules only: cli.py's prints are its user-facing output.
-_INTERNAL_MODULES = (
-    "learn_doctor.py",
-    "fanops_hashtags.py",
-    "stitch_render.py",
-    "clip.py",
-    "variant_amplify.py",
-    "pipeline.py",
-    "compose.py",
-    "lever_docs.py",
-    "ledger.py",
-)
-_SRC = Path(__file__).resolve().parents[1] / "src" / "fanops"
-
-
-def _print_call_nodes(path: Path) -> list[ast.Call]:
-    tree = ast.parse(path.read_text())
-    return [n for n in ast.walk(tree)
-            if isinstance(n, ast.Call) and isinstance(getattr(n.func, "id", None), str) and n.func.id == "print"]
-
-
-def test_internal_modules_have_no_print_calls():
-    offenders: list[str] = []
-    for name in _INTERNAL_MODULES:
-        nodes = _print_call_nodes(_SRC / name)
-        if nodes:
-            offenders.append(f"{name}:{nodes[0].lineno}")
-    assert offenders == [], f"internal print() remain: {offenders}"
 
 
 def _log_records(cfg: Config) -> list[dict]:

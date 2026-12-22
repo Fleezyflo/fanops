@@ -9,6 +9,7 @@ import json
 import pytest
 from fanops.config import Config
 from fanops.accounts import Accounts
+from fanops.errors import ControlFileError
 from fanops.doctor import doctor_report
 
 
@@ -84,5 +85,5 @@ def test_io_error_still_raises(tmp_path):
     cfg = Config(root=tmp_path)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text("{not valid json")
-    with pytest.raises(Exception):
+    with pytest.raises(ControlFileError):
         Accounts.load(cfg)

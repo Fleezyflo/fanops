@@ -439,7 +439,7 @@ Treating lane_guard / print equality / integration markers as honesty work (or r
 
 ### WP6 — Gate
 
-- `./scripts/check.sh` and the touched test files.
+- The commit hooks and the touched test files.
 
 ---
 

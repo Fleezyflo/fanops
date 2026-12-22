@@ -15,6 +15,7 @@ approved account's queued set so identical future mint times do not lockstep —
 from __future__ import annotations
 import json
 from datetime import datetime, timezone, timedelta
+from itertools import pairwise
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import (Source, Moment, Clip, Post, PostState, ClipState, MomentState, Fmt,
@@ -126,7 +127,7 @@ def test_bulk_approve_respects_per_account_cadence(tmp_path, monkeypatch):
         by_account.setdefault(p.account, []).append(parse_iso(p.scheduled_time))
     for handle, dts in by_account.items():
         dts.sort()
-        gaps_min = [(b - a).total_seconds() / 60.0 for a, b in zip(dts, dts[1:])]
+        gaps_min = [(b - a).total_seconds() / 60.0 for a, b in pairwise(dts)]
         assert all(g >= MIN_PER_ACCOUNT_GAP_MIN for g in gaps_min), (
             f"per-account cadence violated for {handle}: gaps_min={gaps_min} "
             f"(MIN_PER_ACCOUNT_GAP_MIN={MIN_PER_ACCOUNT_GAP_MIN}); times={[iso_z(d) for d in dts]}")
@@ -218,7 +219,7 @@ def test_batch_spread_keeps_gap_distinctness_and_account_isolation(tmp_path, mon
     assert len(set(sched.values())) == len(sched), f"duplicate slot minute: {sched}"
     for handle in ("a", "b"):
         dts = sorted(parse_iso(sched[p.id]) for p in posts if p.account == handle)
-        gaps_min = [(b - a).total_seconds() / 60.0 for a, b in zip(dts, dts[1:])]
+        gaps_min = [(b - a).total_seconds() / 60.0 for a, b in pairwise(dts)]
         assert all(g >= MIN_PER_ACCOUNT_GAP_MIN for g in gaps_min), f"{handle} gap floor: {gaps_min}"
         assert max(_per_day([d.date() for d in dts])) <= 2, (
             f"{handle} exceeded 2/day default: {[iso_z(d) for d in dts]}")
@@ -292,7 +293,7 @@ def test_window_overflow_does_not_stack_at_open(tmp_path, monkeypatch):
         open_hits = sum(1 for d in dts if d.hour == 9 and d.minute == 0 and d.second == 0)
         assert open_hits <= 1, f"{day}: stacked at 09:00:00 ({open_hits} posts)"
         dts_sorted = sorted(dts)
-        gaps = [(b - a).total_seconds() / 60.0 for a, b in zip(dts_sorted, dts_sorted[1:])]
+        gaps = [(b - a).total_seconds() / 60.0 for a, b in pairwise(dts_sorted)]
         assert all(g >= MIN_PER_ACCOUNT_GAP_MIN for g in gaps), f"{day} gaps: {gaps}"
     overflow_day = sorted(by_day)[1]
     hm = Counter(d.strftime("%H:%M:%S") for d in by_day[overflow_day])
@@ -351,7 +352,7 @@ def test_same_day_consecutive_gaps_at_most_six_hours(tmp_path, monkeypatch):
     zone = ZoneInfo("America/New_York")
     dts = sorted(parse_iso(sched[p.id]).astimezone(zone) for p in posts)
     assert len(dts) == 2
-    gaps_min = [(b - a).total_seconds() / 60.0 for a, b in zip(dts, dts[1:])]
+    gaps_min = [(b - a).total_seconds() / 60.0 for a, b in pairwise(dts)]
     assert all(g <= _MAX_GAP_MIN for g in gaps_min), f"max-gap 6h violated: {gaps_min}"
     assert all(d.date() == dts[0].date() for d in dts), "2 posts at 2/day must fit one local day"
 
@@ -397,7 +398,7 @@ def _assert_account_spread(cfg, ids, *, min_gap_min: int) -> None:
     for handle, dts in by_account.items():
         dts.sort()
         assert len(set(dts)) == len(dts), f"{handle} collided: {[iso_z(d) for d in dts]}"
-        gaps_min = [(b - a).total_seconds() / 60.0 for a, b in zip(dts, dts[1:])]
+        gaps_min = [(b - a).total_seconds() / 60.0 for a, b in pairwise(dts)]
         assert all(g >= min_gap_min for g in gaps_min), (
             f"{handle} gap floor {min_gap_min} violated: gaps_min={gaps_min}; "
             f"times={[iso_z(d) for d in dts]}")

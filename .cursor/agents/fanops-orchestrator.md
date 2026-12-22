@@ -49,7 +49,7 @@ no `general-purpose`, no `shell`, no model field. The brief names the unit
    you) only for broad diffs (>5 files); it checks the acceptance criteria against the diff. Smaller
    units skip this step — green CI is their land key; do NOT spawn a verifier for them.
 6. **Land** — run `gh pr merge <n> --auto --squash --match-head-commit <the PR's headRefOid>` once;
-   GitHub merges it when the required check goes green. No poll loops, never `--admin`. When `main`
+   GitHub merges it when the required checks go green. No poll loops, never `--admin`. When `main`
    moves first, a worker merges `origin/main` into the branch and pushes, and you run the command
    again with the new head. After each land: re-sweep, re-plan, fresh briefs for units that conflicted.
 7. Repeat. Anything a land needs first — conflict, failing check, re-sync — is a worker unit, then

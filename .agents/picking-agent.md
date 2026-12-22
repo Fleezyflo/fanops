@@ -10,7 +10,7 @@ MOL-x` and stop. Skip any ticket already merged.
 
 ## DONE means (per ticket)
 
-TDD-first (write the ticket's named tests RED, then GREEN), `./scripts/check.sh` and the touched tests green, PR
+TDD-first (write the ticket's named tests RED, then GREEN), the touched tests green, PR
 opened to `main`, and you have reported `MOL-xxx PR #<n>, ready to land`. A capstone/closed-loop ticket is done only
 when its named proof (e.g. crosspost→approve→publish[dryrun]→reconcile→Meta-Graph insight→lift back on the Post) is
 green with output.
