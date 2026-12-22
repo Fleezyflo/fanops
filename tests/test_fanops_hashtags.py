@@ -10,6 +10,7 @@ import pytest
 from hashtag_scrape_fakes import _FakeClient
 
 from fanops.config import Config
+from fanops.errors import ControlFileError
 from fanops.hashtag_refresh import refresh_store
 from fanops.hashtags import METRIC_FIELD, _metric, load_measurements, ranked_tags
 
@@ -261,7 +262,7 @@ def test_cmd_hashtags_discover_ledger_load_failure_exits_1(tmp_path, monkeypatch
     cfg = Config(root=tmp_path)
 
     def boom(_cfg):
-        raise OSError("unreadable ledger")
+        raise ControlFileError("unreadable ledger")
 
     monkeypatch.setattr("fanops.ledger.Ledger.load", boom)
     rc = cmd_hashtags_discover(cfg)
@@ -1881,12 +1882,12 @@ def test_platform_error_from_the_opener_in_multi_account_walk_arms_cooldown(tmp_
 
 
 def test_run_once_does_not_expand_vocab():
-    """HV1-PR4: the run loop (_cmd_run_pass, historically _run_once) must not restock vocab."""
+    """HV1-PR4: the run loop must not restock vocab."""
     import inspect
 
-    from fanops.cli import _cmd_run_pass
+    from fanops.cli_run import cmd_run_pass
 
-    src = inspect.getsource(_cmd_run_pass)
+    src = inspect.getsource(cmd_run_pass)
     assert "expand_vocab_if_due" not in src
     assert "hashtag_vocab" not in src
     assert "refresh_store_if_due" in src

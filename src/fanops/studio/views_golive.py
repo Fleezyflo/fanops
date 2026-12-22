@@ -9,6 +9,8 @@ from datetime import UTC
 
 from fanops.accounts import RETIRED_ROUTE_FIX, Accounts, retired_route_note
 from fanops.config import _RETIRED_BACKENDS, Config
+from fanops.errors import CONTROL_FILE_ERRORS
+from fanops.health_model import HEALTH_ERRORS
 
 
 @dataclass
@@ -118,7 +120,7 @@ def golive_accounts(cfg: Config) -> list[GoLiveAccount]:
             )
             for a in Accounts.load(cfg).active()
         ]
-    except Exception as exc:
+    except CONTROL_FILE_ERRORS as exc:
         from fanops.log import get_logger  # ECC fix #5: a disk/parse error was invisible
 
         get_logger(cfg)("golive", "-", "accounts_error", err=str(exc)[:160])
@@ -147,7 +149,7 @@ def golive_demoted_accounts(cfg: Config) -> list:
             for a in Accounts.load(cfg).accounts
             if a.status.value in ("planned", "warming")
         ]
-    except Exception as exc:
+    except CONTROL_FILE_ERRORS as exc:
         from fanops.log import get_logger
 
         get_logger(cfg)("golive", "-", "accounts_error", err=str(exc)[:160])
@@ -205,7 +207,7 @@ def channel_readiness(cfg: Config) -> list[ChannelReadiness]:
     try:
         accounts = Accounts.load(cfg)
         live_ready = set(accounts.live_ready_channels())
-    except Exception as exc:
+    except CONTROL_FILE_ERRORS as exc:
         from fanops.log import get_logger
 
         get_logger(cfg)("golive", "-", "channel_readiness_error", err=str(exc)[:160])
@@ -334,7 +336,7 @@ def golive_status(cfg: Config) -> GoLiveStatus:
     accts = golive_accounts(cfg)  # shared helper (single source of truth for the accounts read-model)
     try:
         ready = project_golive_readiness(build_health_report(cfg))
-    except Exception as exc:  # invariant: the Go-Live tab must never 500 (ecc:python-review)
+    except HEALTH_ERRORS as exc:  # invariant: the Go-Live tab must never 500 (ecc:python-review)
         from fanops.log import get_logger  # ECC fix #5: log why readiness is unavailable
 
         get_logger(cfg)("golive", "-", "doctor_error", err=str(exc)[:160])

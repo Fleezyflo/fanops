@@ -73,7 +73,7 @@ def caption_request_stale(cfg: Config, clip_id: str, want_surfaces: list[tuple[s
         return True
     try:
         got, _, surface_platform, *_ = _request_surfaces(cfg, clip_id)
-    except Exception as exc:
+    except (OSError, ValueError, LookupError, TypeError, AttributeError) as exc:  # unreadable, or of another shape
         logger.warning("caption staleness: request surfaces unreadable for %s (%s); regenerating", clip_id, exc)
         return True
     if got != want:
@@ -82,7 +82,7 @@ def caption_request_stale(cfg: Config, clip_id: str, want_surfaces: list[tuple[s
         return True
     try:
         req = json.loads(request_path(cfg, "captions", clip_id).read_text())
-    except Exception as exc:
+    except (OSError, ValueError) as exc:
         logger.warning("caption staleness: request unreadable for %s (%s); regenerating", clip_id, exc)
         return True
     led = Ledger.load(cfg)
@@ -128,7 +128,7 @@ def _learned_hooks(led: Ledger, cfg: Config, surfaces: list[tuple[str, Platform]
                     seen.add(h)
                     learned.append(h)
         return learned
-    except Exception:
+    except (LookupError, TypeError, ValueError):  # a metrics row of another shape
         logger.warning("variant_learning hint skipped (fail-open)", exc_info=True)
         return []
 
@@ -154,7 +154,7 @@ def _transferred_hooks(led: Ledger, cfg: Config, accounts, surfaces: list[tuple[
                     seen.add(h)
                     out.append(h)
         return out
-    except Exception:
+    except (LookupError, TypeError, ValueError):  # a metrics row of another shape
         logger.warning("variant transfer prior skipped (fail-open)", exc_info=True)
         return []
 

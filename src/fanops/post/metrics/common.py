@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fanops.errors import redact
+from fanops.errors import ZernioApiError, redact
 
 
 def _safe(cfg, text, limit: int = 200) -> str:
@@ -67,9 +67,9 @@ def poster_fail_reason(*sources) -> str | None:
 def _json_or_raise(resp, label: str, cfg=None):
     # ECC fix #4: a 200 with a non-JSON body (HTML error page from a misconfigured proxy) made
     # resp.json() raise a raw JSONDecodeError that propagated out of pull_metrics and aborted the
-    # WHOLE pass — every post lost its metrics. Convert it to a diagnosable RuntimeError the callers
+    # WHOLE pass — every post lost its metrics. Convert it to a diagnosable ZernioApiError the callers
     # already handle as a per-step failure. requests' JSONDecodeError subclasses ValueError.
     try:
         return resp.json()
     except ValueError as err:
-        raise RuntimeError(f"{label}: non-JSON {resp.status_code} response: {_safe(cfg, resp.text)}") from err
+        raise ZernioApiError(f"{label}: non-JSON {resp.status_code} response: {_safe(cfg, resp.text)}") from err

@@ -13,7 +13,7 @@ from pydantic import ValidationError
 
 from fanops.audit import write_audit
 from fanops.config import Config
-from fanops.errors import AuthError, reason
+from fanops.errors import CONTROL_FILE_ERRORS, LEDGER_ERRORS, AuthError, ControlFileError, reason
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import CaptionSet, ClipState, MomentDecision, MomentHookDecision, PostState
@@ -63,7 +63,7 @@ def approve_candidate(cfg: Config, eid: str) -> ActionResult:
         return ActionResult(ok=False, error=f"approve failed: {str(exc)[:160]}")
     try:
         discover_intake(cfg)  # copy approved original(s) into 01_inbox/
-    except Exception as exc:
+    except (ControlFileError, OSError, ValueError) as exc:
         _restore_thumb()
         get_logger(cfg)("candidates", eid, "approve_intake_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"intake failed: {str(exc)[:160]}")
@@ -139,7 +139,7 @@ def pull_metrics_studio(cfg: Config, *, window: str = "30d") -> ActionResult:
         rows = list(_default_list_posts(cfg, posts=pollable)(window))
     except (RuntimeError, AuthError) as exc:
         return ActionResult(ok=False, error=str(exc)[:160])
-    except Exception as exc:
+    except (*CONTROL_FILE_ERRORS, ValueError) as exc:
         get_logger(cfg)("metrics", "-", "metrics_pull_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"metrics pull failed: {str(exc)[:160]}")
     try:
@@ -152,7 +152,7 @@ def pull_metrics_studio(cfg: Config, *, window: str = "30d") -> ActionResult:
                 new_rows = p.metrics_series[before.get(pid, 0) :]
                 added += len(new_rows)
                 deg += sum(1 for r in new_rows if r.get("lift_degraded"))
-    except Exception as exc:
+    except (*LEDGER_ERRORS, ValueError) as exc:
         get_logger(cfg)("metrics", "-", "metrics_apply_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"metrics apply failed: {str(exc)[:160]}")
     with fail_open("studio.actions.pull_metrics_studio.digest"):

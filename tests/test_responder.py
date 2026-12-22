@@ -1436,7 +1436,7 @@ def _run_pass(cfg, monkeypatch):
 
     monkeypatch.setattr(cli, "advance", advance)
     out = cli_run.cmd_run_pass(cfg, "2026-12-17T00:00:00Z")
-    assert out.status is not None, out.halt_stderr
+    assert out.status is not None
     return len(rounds), out
 
 

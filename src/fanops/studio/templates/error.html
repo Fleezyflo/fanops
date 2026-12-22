@@ -1,10 +1,10 @@
 <!doctype html>
-<!-- #3 fail-open: STANDALONE page (does NOT extend base.html — base may need ledger/accounts context,
-     which is exactly what failed). Rendered by the global ControlFileError errorhandler at HTTP 200. -->
+<!-- STANDALONE page: it does not extend base.html, which may need the ledger or accounts context that just failed.
+     Rendered by the two error handlers in studio/app.py. -->
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>FanOps — control file unreadable</title>
+  <title>FanOps — {{ title }}</title>
   <style>
     body { font: 15px/1.5 -apple-system, system-ui, sans-serif; max-width: 40rem; margin: 4rem auto;
            padding: 0 1.5rem; color: #1a1a1a; background: #fafafa; }
@@ -15,9 +15,8 @@
   </style>
 </head>
 <body>
-  <h1>Control file unreadable</h1>
+  <h1>{{ title }}</h1>
   <div class="msg">{{ message }}</div>
-  <p>A file under <code>00_control/</code> could not be parsed, so the cockpit can't load. Fix the file
-     (it must be valid JSON) and reload this page — nothing was changed.</p>
+  <p>{{ hint }}</p>
 </body>
 </html>

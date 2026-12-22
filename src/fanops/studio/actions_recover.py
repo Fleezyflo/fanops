@@ -4,9 +4,11 @@ from __future__ import annotations
 
 from fanops.audit import write_audit
 from fanops.config import Config
+from fanops.errors import LEDGER_ERRORS, RENDER_ERRORS
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import _REVIEW_REVERT_BLOCKED, ErrorKind, PostState
+from fanops.post.zernio import ZERNIO_ERRORS
 from fanops.studio.actions_common import ActionResult, _now
 
 
@@ -106,7 +108,7 @@ def resolve_post(
                     )
                 else:
                     led.set_post_state(post_id, st)
-    except Exception as exc:
+    except (*LEDGER_ERRORS, *ZERNIO_ERRORS, ValueError) as exc:
         get_logger(cfg)("resolve", post_id, "resolve_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"resolve failed: {str(exc)[:160]}")
     p = Ledger.load(cfg).posts[post_id]
@@ -171,7 +173,7 @@ def bulk_send_to_review(cfg: Config, post_ids: list[str], *, reason: str) -> Act
                 # Don't touch submission_id / batch_id — keep the lineage so the operator can
                 # see "this post was once part of batch X" in the audit / Posted history.
                 moved.append(pid)
-    except Exception as exc:
+    except (*LEDGER_ERRORS, ValueError) as exc:
         get_logger(cfg)("review", "-", "bulk_send_to_review_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"bulk_send_to_review failed: {str(exc)[:160]}")
     # R3/D17: audit the bulk revert — the most operator-impactful action in the system.
@@ -209,7 +211,7 @@ def retry_rate_limited_failures(cfg: Config, *, reason: str = "studio_retry_rate
     ]
     try:
         n = _requeue_rate_limited_for_daemon(cfg)
-    except Exception as exc:
+    except LEDGER_ERRORS as exc:
         get_logger(cfg)("recover", "-", "retry_rate_limit_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"retry_rate_limited failed: {str(exc)[:160]}")
     after = Ledger.load(cfg)
@@ -260,7 +262,7 @@ def retry_oversize_failures(cfg: Config, *, reason: str = "studio_retry_oversize
                 _rearm_to_queued(led, pid)
                 retried.append(pid)
             _slot_rearmed(cfg, led, retried, now=now)
-    except Exception as exc:
+    except (*LEDGER_ERRORS, *RENDER_ERRORS) as exc:
         get_logger(cfg)("recover", "-", "retry_oversize_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"retry_oversize failed: {str(exc)[:160]}")
     if retried:
@@ -306,7 +308,7 @@ def retry_transient_failures(cfg: Config, *, reason: str = "studio_retry_transie
                 _rearm_to_queued(led, pid)
                 retried.append(pid)
             _slot_rearmed(cfg, led, retried, now=now)
-    except Exception as exc:
+    except (*LEDGER_ERRORS, ValueError) as exc:
         get_logger(cfg)("recover", "-", "retry_transient_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"retry_transient failed: {str(exc)[:160]}")
     if retried:
@@ -373,7 +375,7 @@ def recover_posts(cfg: Config, post_ids: list[str], *, action: str, reason: str 
                 else:
                     return ActionResult(ok=False, error=f"unknown recover action: {action}")
             _slot_rearmed(cfg, led, retried, now=_now(None))
-    except Exception as exc:
+    except (*LEDGER_ERRORS, *RENDER_ERRORS) as exc:
         get_logger(cfg)("recover", "-", "recover_posts_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"recover_posts failed: {str(exc)[:160]}")
     if retried or discarded:

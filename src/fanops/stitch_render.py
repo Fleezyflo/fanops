@@ -16,6 +16,7 @@ import contextlib
 import json
 
 from fanops.config import Config
+from fanops.errors import RENDER_ERRORS
 from fanops.ids import child_id
 from fanops.impact_cut import STRATEGY_KEY, make_stitch_plan
 from fanops.ledger import Ledger
@@ -95,7 +96,7 @@ def _impact_cut_candidates(led: Ledger, cfg: Config, log) -> list[tuple]:
                 continue
             try:
                 plan = make_stitch_plan(c, m, src, base_fp=base_fp)
-            except Exception as e:  # fail-open per candidate — the pass still completes
+            except (LookupError, TypeError, ValueError) as e:  # fail-open per candidate — the pass still completes
                 get_logger(cfg)("impact_cut", c.id, "warn", err=str(e)[:120])
                 continue
             if plan is not None:
@@ -147,7 +148,7 @@ def _intro_tease_candidates(led: Ledger, cfg: Config, log) -> list[tuple]:
                     rank_score=round(float(top["fit_score"]), 4),
                     rationale=top.get("rationale"),
                 )
-            except Exception as e:  # fail-open per candidate — the pass still completes
+            except (LookupError, TypeError, ValueError) as e:  # fail-open per candidate — the pass still completes
                 get_logger(cfg)("intro_tease", c.id, "warn", err=str(e)[:120])
                 continue
             out.append((plan, m.id))
@@ -281,7 +282,7 @@ def _prewarm_impact(led: Ledger, cfg: Config, p: StitchPlan, render_moment, log)
             clip_id=_stitch_clip_id(p.id, base.aspect.value),
             born_state=ClipState.stitch_draft,
         )
-    except Exception as e:  # fail-open: the commit pass renders it in-lock instead
+    except RENDER_ERRORS as e:  # fail-open: the commit pass renders it in-lock instead
         get_logger(cfg)("impact_cut", p.id, "warn", err=str(e)[:120])
 
 
@@ -319,7 +320,7 @@ def _prewarm_intro(led: Ledger, cfg: Config, p: StitchPlan, log) -> None:
             fail_marker.write_text(
                 json.dumps({"fp": fp})
             )  # (audit c7-f3: lets the commit burn the cap, not a transient miss)
-    except Exception as e:  # belt-and-braces: prepend_intro itself fails open, so rare
+    except (OSError, TypeError, ValueError) as e:  # belt-and-braces: prepend_intro itself fails open, so rare
         with contextlib.suppress(OSError):
             fail_marker.write_text(json.dumps({"fp": fp}))  # an attempt that raised is still a genuine compose failure
         get_logger(cfg)("intro_tease", p.id, "warn", err=str(e)[:120])

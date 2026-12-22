@@ -27,15 +27,17 @@ from pathlib import Path
 from typing import NamedTuple
 
 from fanops.controlio import control_file_txn, write_json_atomic
-from fanops.errors import ControlFileError
+from fanops.errors import ControlFileError, LockBusyError, ToolchainMissingError
 from fanops.errors import reason as _reason
 from fanops.hashtags import _dedupe_norm, artist_tag_norms, load_measurements
-from fanops.llm_errors import LlmCallHeldError, LlmRateLimitError
+from fanops.llm_errors import LlmCallHeldError, LlmError, LlmRateLimitError
 from fanops.log import get_logger
 from fanops.source_tags_sidecar import _has_catalog, load_source_tag_locks, retry_due
 from fanops.tag_activity import Activity, counting_source, counting_stop, load_activity, recent_activity
 from fanops.timeutil import iso_z
 
+# What the relevance call raises: the LLM failing, its CLI missing, or an answer of another shape.
+_JUDGE_ERRORS = (LlmError, ToolchainMissingError, OSError, ValueError, TypeError)
 TAGS_PER_POST = 3  # operator ruling 2026-12-16: exactly three, else the post is held
 TAGS_INCOMPLETE = "tags_incomplete"  # the hold reason's leading token (Post.error_reason, run.log, Studio)
 RELEVANCE_NAME = "clip_tag_relevance.json"
@@ -300,9 +302,10 @@ def judge_relevance_if_due(cfg, *, judge_fn=None, now: datetime | None = None) -
             windows = {cid: _clip_text(led, cid) for cid in clip_ids}
             try:
                 named = (judge_fn or partial(_judge, cfg=cfg))(led.sources.get(sid), catalog, windows)
-            except Exception as exc:
-                if not isinstance(exc, LlmRateLimitError):  # the LLM's rate, quota or login is not this source's
-                    _note_judge_failed(cfg, sid, now=now)
+            except LlmRateLimitError:  # the LLM's rate, quota or login is not this source's
+                raise
+            except _JUDGE_ERRORS:
+                _note_judge_failed(cfg, sid, now=now)
                 raise
         allowed = set(catalog)
         records = {}
@@ -320,7 +323,7 @@ def judge_relevance_if_due(cfg, *, judge_fn=None, now: datetime | None = None) -
             omitted=omitted if catalog else 0,
         )
         return {"source": sid, "clips": len(clip_ids)}
-    except Exception as exc:
+    except (*_JUDGE_ERRORS, ControlFileError, LockBusyError) as exc:
         if not isinstance(exc, LlmCallHeldError):  # a held call spawned nothing; the breaker logged its trip
             log("tag_relevance", "-", "error", level="error", err=type(exc).__name__, detail=str(exc)[:160])
         return {"error": type(exc).__name__}

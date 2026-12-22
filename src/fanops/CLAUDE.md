@@ -43,14 +43,16 @@
   doesn't." When you touch one, check its sibling — e.g. Studio `edit_caption` vs `regenerate_caption` in
   `studio/CLAUDE.md`. (`Accounts.load` and `Personas.load` both use MOL-79 per-row leniency now.)
 - **Fail-open with a logged breadcrumb is the house norm** — a subprocess/parse failure degrades to a safe
-  default AND logs first. When adding one, log first. New degradable fail-open code uses `errors.fail_open`; silent
-  `except Exception` handlers fail CI via `tests/test_swallow_ratchet.py`. On the unattended progress spine
+  default AND logs first. Catch the types the `try` body raises; `errors.py` names the shared sets (`LEDGER_ERRORS`,
+  `RENDER_ERRORS`, …). ruff's `BLE001` fails a catch-all. One stays only at a process boundary, marked
+  `# noqa: BLE001  <boundary>`: the daemon tick, a loop where one source, clip or post failing must not stop the rest,
+  and the Studio's request error handler. A boundary logs through `get_logger` before it continues.
+  `errors.fail_open` names a site, logs and re-raises. On the unattended progress spine
   (responder / signals / cli / doctor / pipeline_status / escalation), breadcrumb alone is not enough —
   `tests/test_escalation_spine_ratchet.py` requires decide / escaping raise / honest fail_open (wrapping real
   work or sole-body degrade). `with fail_open: raise` then continue is theatre and fails the ratchet. Name a
   posture via `fanops.escalation` and burn shared attempts through that module's sole `ATTEMPT_CEILING`. MOL-67
   site tests remain behavioral guards for already-fixed read helpers.
-  The genuinely-swallowed sites are inventoried in `anomalies.md`.
 - **Atomic control-file writes** route through `controlio.write_json_atomic` / `write_text_atomic` /
   `write_bytes_atomic` (mkstemp same-dir + os.replace); ffmpeg/mpeg temps keep their own `.part` suffix (MOL-78).
 

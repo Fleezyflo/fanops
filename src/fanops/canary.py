@@ -75,7 +75,7 @@ from fanops.canary_identity import (
     _sweep_render_temps,
 )
 from fanops.config import Config
-from fanops.errors import redact
+from fanops.errors import CONTROL_FILE_ERRORS, RENDER_ERRORS, redact
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import (
@@ -161,7 +161,7 @@ def _strict_probe(cfg: Config, path: Path, *, expect_seconds: float | None = Non
         if not path.exists() or path.stat().st_size <= 0:
             return False, "artifact is missing or empty"
         w, h, dur = _do_probe(path)
-    except Exception as exc:
+    except RENDER_ERRORS as exc:
         get_logger(cfg)("canary", path.name, "strict_probe_error_reject", level="warning", err=str(exc)[:120])
         return False, f"probe error: {str(exc)[:80]}"
     if not _finite(w) or not _finite(h) or w <= 0 or h <= 0:
@@ -379,7 +379,7 @@ def _validate_canary_account(cfg: Config, handle: str, led: Ledger, ids: dict) -
         reg = Personas.load(cfg)
         if reg.get(pid) is None:
             return None, f"{CANARY_HANDLE} persona_id {pid!r} does not resolve to a Persona"
-    except Exception as exc:
+    except CONTROL_FILE_ERRORS as exc:
         get_logger(cfg)("canary", handle, "persona_registry_error", level="error", err=str(exc)[:120])
         return None, f"persona registry error: {str(exc)[:120]}"
     if sum(1 for a in accts.accounts if (a.persona_id or "").strip() == pid) > 1:
@@ -437,7 +437,7 @@ def prepare_canary_lineage(
     try:
         media_sha256 = _sha256_bytes_of(mp)
         src_w, src_h, src_dur = _do_probe(mp)
-    except Exception as exc:
+    except RENDER_ERRORS as exc:
         get_logger(cfg)("canary", Path(media_path).name, "media_inspection_failed", level="error", err=str(exc)[:140])
         return _err(f"media inspection failed: {str(exc)[:140]}")
     # FAIL CLOSED on the source probe: an unknown/zero/NaN/Infinite duration must NEVER silently skip the
@@ -601,7 +601,7 @@ def prepare_canary_lineage(
                 r = _do_render_single(
                     str(media_dst), str(tmp), eff_start, end_f, _TARGET_ASPECT.value, src_w=src_w, src_h=src_h
                 )
-        except Exception as exc:
+        except RENDER_ERRORS as exc:
             tmp.unlink(missing_ok=True)
             log_render_failure(cfg, run_id, f"{type(exc).__name__}: {str(exc)[:140]}", getattr(exc, "stderr", None))
             return _err(f"render failed (no ledger adoption): {str(exc)[:140]}")
@@ -965,7 +965,7 @@ def cancel_canary_post(cfg: Config, post_id: str, *, reason: str) -> ActionResul
     warn = None
     try:
         write_audit(cfg, "canary_cancel", [post_id], reason="canary_cancel", canary_reason=bounded)
-    except Exception as exc:
+    except (OSError, TypeError, ValueError) as exc:
         get_logger(cfg)("canary", post_id, "audit_write_failed", level="error", err=str(exc)[:120])
         warn = f"audit write failed (post is safely retired): {str(exc)[:120]}"
     return _ok({"post_id": post_id, "state": "retired", "reason": bounded, "audit_warning": warn})

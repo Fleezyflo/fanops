@@ -93,7 +93,7 @@ def studio_agent_status() -> dict:
         r = daemon._launchctl("list", STUDIO_LABEL)
         loaded = r.returncode == 0
         pid = daemon._grep_int(r.stdout, "PID") if loaded else None
-    except Exception as exc:  # launchctl blip -> report not-loaded (fail-open)
+    except daemon.LAUNCHCTL_ERRORS as exc:  # launchctl blip -> report not-loaded (fail-open)
         _log.warning("studio_agent_status: launchctl list %s failed (%s)", STUDIO_LABEL, exc)
         loaded, pid = False, None
     if not installed:
@@ -257,7 +257,7 @@ def _studio_get_fingerprint(host: str = STUDIO_DEFAULT_HOST, port: int = STUDIO_
             if resp.status != 200:
                 return None
             return json.loads(resp.read().decode())
-    except Exception as exc:
+    except (OSError, http.client.HTTPException, ValueError) as exc:
         logging.getLogger("fanops.daemon").debug(
             "daemon._studio_get_fingerprint fail-open: %s: %s", type(exc).__name__, str(exc)[:200], exc_info=True
         )

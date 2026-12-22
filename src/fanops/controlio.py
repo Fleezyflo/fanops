@@ -46,10 +46,9 @@ def write_json_atomic(p: Path, raw: object) -> None:
         with os.fdopen(fd, "w") as fh:
             fh.write(json.dumps(raw, indent=2) + "\n")
         os.replace(tmp, p)  # atomic: never a half-written file
-    except BaseException:
+    finally:
         with contextlib.suppress(OSError):
-            os.unlink(tmp)  # best-effort cleanup; re-raise the real error
-        raise
+            os.unlink(tmp)  # still there only when the write or the replace failed
 
 
 def write_text_atomic(p: Path, text: str, *, mode: int | None = None) -> None:
@@ -64,10 +63,9 @@ def write_text_atomic(p: Path, text: str, *, mode: int | None = None) -> None:
         if mode is not None:
             os.chmod(tmp, mode)
         os.replace(tmp, p)
-    except BaseException:
+    finally:
         with contextlib.suppress(OSError):
             os.unlink(tmp)
-        raise
 
 
 def write_bytes_atomic(p: Path, data: bytes, *, mode: int | None = None) -> None:
@@ -77,25 +75,24 @@ def write_bytes_atomic(p: Path, data: bytes, *, mode: int | None = None) -> None
     p.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=str(p.parent), prefix=p.name + ".", suffix=".tmp")
     try:
-        os.write(fd, data)
-        os.close(fd)
-        fd = -1
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
         if mode is not None:
             os.chmod(tmp, mode)
         os.replace(tmp, p)
-    except BaseException:
-        if fd >= 0:
-            os.close(fd)
+    finally:
         with contextlib.suppress(OSError):
             os.unlink(tmp)
-        raise
 
 
 def load_raw_list(p: Path, key: str) -> tuple[dict, list]:
     """A control file as the RAW dict (absent -> {key: []}) + its top-level `key` list. Mutating the raw
     dict (not a model_dump) preserves unknown/future fields and sibling records exactly. Raises
     ControlFileError when the top-level `key` is not a list (a corrupt/mis-shaped file)."""
-    raw = json.loads(p.read_text()) if p.exists() else {key: []}
+    try:
+        raw = json.loads(p.read_bytes()) if p.exists() else {key: []}
+    except ValueError as e:
+        raise ControlFileError(f"{p.name} invalid: {_reason(e)}") from e
     lst = raw.get(key) if isinstance(raw, dict) else None
     if not isinstance(lst, list):
         raise ControlFileError(f"{p.name} invalid: expected a top-level '{key}' list")

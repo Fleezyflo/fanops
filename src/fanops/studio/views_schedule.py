@@ -12,6 +12,7 @@ from pathlib import Path
 from fanops.accounts import Accounts
 from fanops.caption_compose import send_caption, send_hold
 from fanops.config import Config
+from fanops.errors import ControlFileError
 from fanops.ledger import Ledger
 from fanops.models import PostState, RenderState
 from fanops.studio.views_common import (
@@ -97,7 +98,7 @@ def publish_readiness(led: Ledger, post, cfg: Config | None = None) -> tuple[boo
     a publish gate. A post with a render ships that render: it must exist, be shippable, its file must be on disk,
     and its BURNED hook must match the hook the operator sees (else 'drift'). A post with no render ships the
     shared clip: it must exist, be in a reusable state (the SAME allowlist crosspost ships from — single source of
-    truth), and have its file on disk. Fail-open: any torn/odd shape -> (False, 'unverified'), never raises."""
+    truth), and have its file on disk. A file or accounts registry that cannot be read -> (False, 'unverified')."""
     try:
         rid = post.render_id
         if rid:
@@ -141,7 +142,7 @@ def publish_readiness(led: Ledger, post, cfg: Config | None = None) -> tuple[boo
                         cap_mb = max(1, cap // (1024 * 1024))
                         return (False, f"too large ({mb} MB > {cap_mb} MB cap) — auto-shrink on ship")
         return (ready, reason)
-    except Exception as exc:
+    except (ControlFileError, OSError) as exc:
         logger.warning("publish readiness check failed (unverified): %s", exc)
         return (False, "unverified")
 
@@ -196,11 +197,7 @@ def schedule_rows(
         state = p.state.value
         lane = _schedule_lane(p, now)
         editable = p.state is PostState.queued and lane != "inflight" and not imm
-        try:
-            backend = accts.effective_provider(p.account, p.platform) or cfg.poster_backend or "dryrun"
-        except Exception as exc:
-            logger.warning("schedule_rows: backend resolve failed for %s (%s); defaulting", p.id, exc)
-            backend = cfg.poster_backend or "dryrun"
+        backend = accts.effective_provider(p.account, p.platform) or cfg.poster_backend or "dryrun"
         row = ScheduleRow(
             post_id=p.id,
             scheduled_time=p.scheduled_time,

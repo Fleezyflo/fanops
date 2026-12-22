@@ -19,6 +19,9 @@ from fanops.config import Config
 from fanops.ids import _hash
 from fanops.log import get_logger
 
+# A request or response file that cannot be used: unreadable, torn JSON, or JSON that is not an object.
+_UNREADABLE = (OSError, ValueError, AttributeError)
+
 
 def _dir(cfg: Config) -> Path:
     # PATH ONLY — never mkdir here. This is called on every read (pending/request_path/response_path/
@@ -49,7 +52,7 @@ def latest_request_id(cfg: Config, kind: str, key: str) -> str | None:
         return None
     try:
         return json.loads(p.read_text()).get("request_id")
-    except Exception as e:
+    except _UNREADABLE as e:
         # Corrupt/torn request.json: fail-closed (None) but leave ONE breadcrumb, else a stuck gate
         # is indistinguishable from "no request yet".
         get_logger(cfg)("agent_io", key, "corrupt_request", kind=kind, err=str(e)[:120])
@@ -125,7 +128,7 @@ def read_response[T: BaseModel](cfg: Config, kind: str, key: str, model: type[T]
     want = latest_request_id(cfg, kind, key)
     try:
         data = json.loads(rp.read_text())
-    except Exception as e:
+    except _UNREADABLE as e:
         # Corrupt/torn response.json: fail-closed (None — a corrupt answer must never be applied)
         # but log it, else it looks IDENTICAL to "still pending" and the gate silently stalls.
         get_logger(cfg)("agent_io", key, "corrupt_response", kind=kind, err=str(e)[:120])
@@ -201,7 +204,7 @@ def pending(cfg: Config, *, kind: str) -> list[str]:
         if rp.exists():
             try:
                 ok = json.loads(rp.read_text()).get("request_id") == want
-            except Exception as e:
+            except _UNREADABLE as e:
                 # Torn/corrupt response.json: keep fail-closed (still pending) but leave ONE
                 # breadcrumb — read_response/latest_request_id both log corruption; pending was the
                 # silent gap, so a stuck gate here is now distinguishable from "no response yet".

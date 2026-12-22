@@ -318,11 +318,8 @@ def cmd_verify_live(cfg: Config) -> int:
     confirmed = 0
     for p in targets:
         res = {"confirmed": False, "owner": None}  # §2.6 read-path default
-        try:
+        with fail_open("cli.verify_live confirm"):
             res = confirm_post_live(cfg, p, reported_username=p.account)  # best-effort username for the TikTok gate
-        except Exception:
-            with fail_open("cli.verify_live confirm degrade:"):  # sole-body named degrade
-                raise
         if res.get("confirmed"):
             confirmed += 1
         print(
@@ -1185,19 +1182,45 @@ def _fresh_run_base_time() -> str:
     return cli_run.fresh_run_base_time()
 
 
-def _cmd_run_pass(cfg: Config, base_time: str) -> dict | None:
-    """One respond+advance converge-then-learn pass. None = halted (run-halted line already on stderr).
-    Sidecar remesure (refresh_store_if_due) runs inside cli_run.cmd_run_pass."""
+def _cmd_run_pass(cfg: Config, base_time: str) -> dict:
+    """One respond+advance converge-then-learn pass, with its notes on stderr."""
     outcome = cli_run.cmd_run_pass(cfg, base_time)
-    if outcome.halt_stderr:
-        print(outcome.halt_stderr, file=sys.stderr)
     if outcome.gates_stderr:
         print(outcome.gates_stderr, file=sys.stderr)
     if outcome.learn_skip_stderr:
         print(outcome.learn_skip_stderr, file=sys.stderr)
-    if outcome.reraise:
-        raise outcome.reraise
     return outcome.status
+
+
+def _tick(cfg: Config, base_time: str, *, loop: bool = False) -> dict | None:
+    """One pass and its heartbeat. Every failure in it stops here: it is logged, printed on one line, and the next tick
+    tries again. None = halted, or another driver holds the run."""
+    try:
+        from fanops.health import refresh_runtime_snapshots
+
+        if loop:
+            # Attested before the pass and carrying this pid, so the keeper (daemon._pump_code) reads a fresh pump as
+            # current seconds after it starts.
+            get_logger(cfg)("run", "-", "tick", pid=os.getpid(), code=_running_code_sha(cfg))
+            with fail_open("run.ensure_keeper_loaded"):
+                daemon.ensure_keeper_loaded(cfg)  # keeper cannot reload itself when unloaded
+            refresh_runtime_snapshots(cfg)
+        s = _cmd_run_pass(cfg, base_time)
+        # E2: one heartbeat for the WHOLE pass from the final advance summary, so published_in_run and
+        # last_published_age_hours include the learning passes.
+        _heartbeat(cfg, s, origin="loop" if loop else None)
+        print(s)
+        if loop:
+            refresh_runtime_snapshots(cfg)
+        return s
+    except RunBusyError as e:
+        print(str(e), file=sys.stderr)
+    except Exception as e:  # boundary: the daemon tick
+        get_logger(cfg)("run", "-", "halted", level="error", err=f"{type(e).__name__}: {e}"[:160])
+        print(f"run halted: {type(e).__name__}: {e}", file=sys.stderr)
+        if decide("transient", 1) is not EscalationPosture.refuse:
+            raise
+    return None
 
 
 def _running_code_sha(cfg: Config) -> str | None:
@@ -1240,38 +1263,10 @@ def cmd_run(cfg: Config, args) -> int:
             load_dotenv(cfg.root / ".env", override=True)  # operator disk truth each tick (B01 C1)
             cfg = Config(cfg.root)  # side-effect-free; re-read after dotenv
             base_time = _fresh_run_base_time()
-            try:
-                get_logger(cfg)("run", "-", "tick", pid=os.getpid(), code=_running_code_sha(cfg))
-                with fail_open("run.ensure_keeper_loaded"):
-                    daemon.ensure_keeper_loaded(cfg)  # keeper cannot reload itself when unloaded
-                from fanops.health import refresh_runtime_snapshots
-
-                refresh_runtime_snapshots(cfg)
-                if (s := _cmd_run_pass(cfg, base_time)) is not None:
-                    _heartbeat(cfg, s, origin="loop")
-                    print(s)
-                    refresh_runtime_snapshots(cfg)
-            except RunBusyError as e:
-                print(str(e), file=sys.stderr)  # skip this tick; next --interval retries
-            except Exception as e:
-                # Outer tick fault (heartbeat/snapshots): REFUSE → next interval; not fail_open theatre.
-                get_logger(cfg)("run", "-", "halted", err=f"{type(e).__name__}: {e}"[:160])
-                print(f"run halted: {type(e).__name__}: {e}", file=sys.stderr)
-                if decide("transient", 1) is EscalationPosture.refuse:
-                    pass
-                else:
-                    return 1
+            _tick(cfg, base_time, loop=True)
             time.sleep(interval)
-    try:
-        if (s := _cmd_run_pass(cfg, args.base_time)) is None:
-            return 1
-    except RunBusyError as e:
-        print(str(e), file=sys.stderr)
+    if (s := _tick(cfg, args.base_time)) is None:
         return 1
-    # E2: emit one heartbeat for the WHOLE run from the final advance summary (so
-    # published_in_run/last_published_age_hours reflect this run incl. the learning pass effect).
-    _heartbeat(cfg, s)
-    print(s)
     # MOL-960: stuck gates after converge → NONZERO; pause / clean converge → 0.
     return 1 if _gates_blocked_note(s) else 0
 
@@ -1618,7 +1613,7 @@ def cmd_overlay_reburn(cfg: Config, args) -> int:
     """In-place ass-only recut of awaiting Review clips. Reuses reframe.lock (stale lock = operator
     unlink). `fanops reframe --status` will not understand or_ run dirs."""
     from fanops import overlay_reburn as ob
-    from fanops.reframe_apply import MigrationLockHeld
+    from fanops.errors import MigrationLockHeld
 
     try:
         if args.apply:

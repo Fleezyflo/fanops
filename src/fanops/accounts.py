@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field, field_validator
 from fanops.bands import PROFILE_NAMES  # the valid per-account clip_profile names (M2 length tier)
 from fanops.config import _BACKEND_PLATFORMS, _LIVE_BACKENDS, _RETIRED_BACKENDS, _VALID_BACKENDS, FRAMING_NAMES, Config
 from fanops.controlio import control_file_txn, load_raw_list, write_json_atomic  # shared atomic control-file IO
-from fanops.errors import ControlFileError
+from fanops.errors import CONTROL_FILE_ERRORS, ControlFileError
 from fanops.errors import reason as _reason
 from fanops.models import Platform, validate_account_handle
 
@@ -169,10 +169,10 @@ class Accounts:
         a = cls(cfg)
         p = cfg.accounts_path
         if p.exists():
-            text = p.read_text()  # an I/O error here is a real problem, not "invalid"
+            text = p.read_bytes()  # an I/O error here is a real problem, not "invalid"
             try:
-                raw = json.loads(text)  # a corrupt file (bad JSON) still fails loud
-            except Exception as e:
+                raw = json.loads(text)  # a corrupt file (bad JSON, bad encoding) still fails loud
+            except ValueError as e:
                 # Hand-edit typo (the documented "paste account_id, set status:active" step).
                 # Clear one-liner instead of a raw traceback.
                 raise ControlFileError(f"{p.name} invalid: {_reason(e)}") from e
@@ -180,10 +180,8 @@ class Accounts:
             # {"accounts": [...]} envelope) is NOT a per-row typo; there are no rows to be lenient
             # about. Fail loud like a corrupt file so the operator fixes the envelope, not so raw.get
             # leaks an AttributeError. Per-row leniency (below) only applies inside a valid envelope.
-            if not isinstance(raw, dict):
-                raise ControlFileError(
-                    f"{p.name} invalid: top-level must be an object with an 'accounts' list, got {type(raw).__name__}"
-                )
+            if not isinstance(raw, dict) or not isinstance(raw.get("accounts", []), list):
+                raise ControlFileError(f"{p.name} invalid: top-level must be an object with an 'accounts' list")
             _canonicalize_accounts_raw(raw)  # M20: in-memory only; mutators write disk canonical handles
             # MOL-79: per-ROW leniency. Build each Account under its own guard so ONE bad row (a
             # null, a trailing-comma artifact, a dict missing a required field) is skipped + recorded
@@ -196,7 +194,7 @@ class Accounts:
                             x, i, a.skipped_rows
                         )  # RC-3: repair / drop+flag bad backend VALUES pre-build
                     a.accounts.append(Account(**x))
-                except Exception as e:
+                except (TypeError, ValueError) as e:
                     a.skipped_rows.append(f"row {i}: {_reason(e)}")
                     _log.warning("Accounts.load: skipped account row %s (%s)", i, _reason(e))
         _hydrate_from_personas(a, cfg)  # A1: linked accounts read their persona's voice/corpus/levers
@@ -467,7 +465,7 @@ def load_accounts_safe(cfg: Config) -> tuple[Accounts, str | None]:
     (every handle then resolves to no override -> the global backend) plus the truncated error to log."""
     try:
         return Accounts.load(cfg), None
-    except Exception as e:
+    except CONTROL_FILE_ERRORS as e:
         _log.warning("load_accounts_safe: accounts.json unreadable (%s); using empty registry", str(e)[:160])
         return Accounts(cfg), str(e)[:160]
 

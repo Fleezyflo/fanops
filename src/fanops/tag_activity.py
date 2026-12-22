@@ -45,7 +45,7 @@ from urllib.parse import quote
 import requests
 
 from fanops.controlio import control_file_txn, write_json_atomic
-from fanops.errors import ControlFileError
+from fanops.errors import ControlFileError, LockBusyError
 from fanops.errors import reason as _reason
 from fanops.hashtags import _dedupe_norm, _num, artist_tag_norms, norm_tag
 from fanops.log import get_logger
@@ -576,7 +576,7 @@ def _measure(cfg, plat: str, store: dict, tags: list[str], *, now, session, limi
 
 def measure_activity_if_due(cfg, *, now=None, session=None, limit: int | None = _PER_TICK) -> dict:
     """The run-loop hook: measure up to `limit` due candidate tags per platform (None = all, the verb).
-    Never raises — a torn control file or a bug is logged and returned as {"error": <class>}."""
+    A torn control file or an answer of another shape is logged and returned as {"error": <class>}."""
     log = get_logger(cfg)
     try:
         now = now or datetime.now(UTC)
@@ -591,7 +591,7 @@ def measure_activity_if_due(cfg, *, now=None, session=None, limit: int | None = 
         if any(r["due"] for r in out.values()):
             log("tag_activity", "-", "pass", **{f"{p}_{k}": v for p, r in out.items() for k, v in r.items()})
         return out
-    except Exception as exc:
+    except (ControlFileError, LockBusyError, OSError, ValueError, TypeError, LookupError, AttributeError) as exc:
         log("tag_activity", "-", "error", level="error", err=type(exc).__name__, detail=str(exc)[:160])
         return {"error": type(exc).__name__}
 

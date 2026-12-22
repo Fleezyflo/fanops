@@ -21,6 +21,7 @@ from claude_fakes import (
 )
 
 from fanops.llm import _claude_strict_schema, claude_json
+from fanops.llm_errors import LlmError
 from fanops.llm_json import _extract_json_object, _json_candidates
 from fanops.source_tags_shortlist import shortlist_source_tags
 from fanops.tag_line import _judge as _real_judge  # bound before the autouse _hermetic_llm stubs it
@@ -902,7 +903,7 @@ def test_status_digits_inside_event_lines_are_no_rate_limit(mocker, cfg):
     run = mocker.patch("fanops.llm.subprocess.run", return_value=_done(noisy, rc=1))
     with pytest.raises(RuntimeError, match="claude failed") as ei:
         claude_json("q", _SCHEMA, cfg=cfg)
-    assert type(ei.value) is RuntimeError and run.call_count == 1 and not breaker_file(cfg).exists()
+    assert type(ei.value) is LlmError and run.call_count == 1 and not breaker_file(cfg).exists()
 
 
 @pytest.mark.parametrize("said", ["Usage limit reached ∙ resets 3am", "You've reached your individual usage limit"])

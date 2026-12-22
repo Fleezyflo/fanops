@@ -26,6 +26,7 @@ from fanops import framing, overlay
 from fanops import reframe_apply as ra
 from fanops.clip import _build_ass_text
 from fanops.config import Config
+from fanops.errors import LEDGER_ERRORS, RENDER_ERRORS
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import _LIVE_POST_STATES, PostState
@@ -137,7 +138,7 @@ def prove_payload(paths: ReframePaths, cfg: Config, led: Ledger, c, fp_stored: s
         try:
             res = framing._resolve(cfg, src, cs, ce, capture_failures=True)
             crops = [((res.focus, res.track, res.content_type), "crop:resolve"), ((None, None, None), "crop:centered")]
-        except Exception as exc:
+        except RENDER_ERRORS as exc:
             get_logger(cfg)("overlay_reburn", c.id, "resolve_failed", reason=type(exc).__name__)
             crops = [((None, None, None), "crop:centered")]
         for ass, alab in ass_cands:
@@ -192,7 +193,7 @@ def classify_clip(paths: ReframePaths, cfg: Config, led: Ledger, c) -> dict:
     """Classify ONE clip. Guards first — each can only DECLINE. One throw must not abort the corpus."""
     try:
         return _classify_clip(paths, cfg, led, c)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001  one clip failing must not stop the rest
         get_logger(cfg)("overlay_reburn", getattr(c, "id", "-"), "error", reason=type(exc).__name__)
         return _row(c, classification="error", reason=type(exc).__name__)
 
@@ -469,7 +470,7 @@ def apply_clip(
     if prod_cfg is not None:
         try:
             _clear_file_media_url(prod_cfg, cid)
-        except Exception as exc:
+        except LEDGER_ERRORS as exc:
             get_logger(prod_cfg)("overlay_reburn", cid, "ledger_clear_failed", reason=type(exc).__name__)
     return {
         **rec,
@@ -658,7 +659,7 @@ def _run_apply_body(cfg: Config, *, limit: int | None, scratch_root: Path) -> di
                 continue
             try:
                 out = apply_clip(paths, dirs, live, row, run_id=run_id, prod_cfg=cfg)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001  one clip failing must not stop the rest
                 get_logger(cfg)("overlay_reburn", row["clip_id"], "apply_failed", reason=type(exc).__name__)
                 out = {"clip_id": row["clip_id"], "status": "ERROR", "error": type(exc).__name__}
             results.append(out)

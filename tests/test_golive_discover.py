@@ -11,6 +11,7 @@ import pytest
 
 from fanops.accounts import Accounts, ensure_channel
 from fanops.config import Config
+from fanops.errors import ZernioApiError
 from fanops.models import Platform
 from fanops.post.zernio import ZernioAccount
 from fanops.studio import golive
@@ -174,7 +175,7 @@ def test_discover_fail_soft_provider_list_error(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
     _seed(cfg, [])
     monkeypatch.setenv("ZERNIO_API_KEY", "zk")
-    monkeypatch.setattr(golive.zernio, "zernio_list_accounts", lambda c: (_ for _ in ()).throw(RuntimeError("boom")))
+    monkeypatch.setattr(golive.zernio, "zernio_list_accounts", lambda c: (_ for _ in ()).throw(ZernioApiError("boom")))
     res = golive.discover_channels(cfg)
     assert res.ok is True and res.detail["channels"] == []  # the list error is noted, never raised
     assert any("zernio" in n.lower() and "boom" in n for n in res.detail["notes"])

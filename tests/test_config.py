@@ -6,6 +6,7 @@ import os
 import pytest
 
 from fanops.config import Config
+from fanops.errors import ControlFileError
 
 
 def _validate_settings():
@@ -218,7 +219,7 @@ def test_effective_publish_mode_logs_on_accounts_error(monkeypatch, tmp_path, ca
     monkeypatch.setenv("FANOPS_LIVE", "1")
 
     def boom(cfg):
-        raise RuntimeError("corrupt")
+        raise ControlFileError("corrupt")
 
     monkeypatch.setattr("fanops.accounts.Accounts.load", boom)
     with caplog.at_level(logging.WARNING):

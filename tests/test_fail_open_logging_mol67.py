@@ -12,6 +12,7 @@ from typing import ClassVar
 import pytest
 
 from fanops.config import Config
+from fanops.errors import ControlFileError
 
 
 def _cfg(tmp_path):
@@ -148,7 +149,7 @@ def test_doctor_half_live_logs_on_route_error(tmp_path, monkeypatch):
     cfg = _cfg(tmp_path)
 
     monkeypatch.setattr(
-        type(cfg), "live_route_exists", property(lambda self: (_ for _ in ()).throw(RuntimeError("route boom")))
+        type(cfg), "live_route_exists", property(lambda self: (_ for _ in ()).throw(ControlFileError("route boom")))
     )
     rep = doctor.doctor_report(cfg)
     labels = {c["label"]: c for c in rep["checks"]}

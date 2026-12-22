@@ -12,6 +12,7 @@ pytest.importorskip("flask")
 from datetime import UTC
 
 from fanops.config import Config
+from fanops.errors import ControlFileError
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 
@@ -228,7 +229,7 @@ def test_home_torn_ledger_still_200(tmp_path, monkeypatch):
     _accounts(cfg, [_active()])
 
     def _boom(c):
-        raise RuntimeError("torn")
+        raise ControlFileError("torn")
 
     monkeypatch.setattr(Ledger, "load", _boom)
     r = _client(cfg).get("/")

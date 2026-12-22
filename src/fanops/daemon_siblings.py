@@ -100,7 +100,7 @@ def sibling_agent_status(label: str, *, short: str = "", poll_interval_s: int | 
         if loaded:
             r = daemon._launchctl("list", label)
             pid = daemon._grep_int(r.stdout, "PID") if r.returncode == 0 else None
-    except Exception as exc:  # launchctl blip -> report not-loaded (fail-open)
+    except daemon.LAUNCHCTL_ERRORS as exc:  # launchctl blip -> report not-loaded (fail-open)
         _log.warning("sibling_agent_status: launchctl probe %s failed (%s)", label, exc)
         loaded, pid = False, None
     if not installed:
@@ -126,12 +126,14 @@ def sibling_agents_status() -> list[dict]:
     """All known poll-timer siblings — doctor + Studio readiness surfaces (fail-open off-darwin)."""
     if sys.platform != "darwin":
         return []
+    from fanops import daemon
+
     out: list[dict] = []
     for spec in SIBLING_POLL_AGENTS:
         iv = spec.get("poll_interval_s", SIBLING_POLL_INTERVAL_S)
         try:
             out.append(sibling_agent_status(spec["label"], short=str(spec["short"]), poll_interval_s=int(iv)))
-        except Exception as exc:  # one sibling's probe failing must not sink the rest (fail-open)
+        except daemon.LAUNCHCTL_ERRORS as exc:  # one sibling's probe failing must not sink the rest
             _log.warning("sibling_agents_status: %s status failed (%s)", spec.get("label"), exc)
             out.append(
                 {

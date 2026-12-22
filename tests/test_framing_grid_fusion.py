@@ -6,6 +6,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from fanops import clip, framing, keyframes
@@ -40,9 +41,16 @@ class _FaceCV2:
     """Enough of cv2 for detect_window to turn YuNet rows into normalized faces."""
 
     IMREAD_GRAYSCALE = 0
+    COLOR_BGR2GRAY = 0
 
     def imread(self, _path, _flag=None):
-        return _Frame()
+        return np.zeros((180, 320, 3), np.uint8)
+
+    def cvtColor(self, img, _code):
+        return img[:, :, 0]
+
+    def resize(self, _img, size):
+        return np.zeros((size[1], size[0]), np.uint8)
 
 
 def _yunet(x: float, score: float = 0.9) -> list[float]:

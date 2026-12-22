@@ -33,6 +33,7 @@ from statistics import mean
 
 from fanops.adjust import MAX_AMPLIFY_PER_SOURCE, amplify  # AMPLIFY-ONLY: import amplify (+ the shared
 from fanops.config import Config
+from fanops.errors import RENDER_ERRORS, ControlFileError
 
 #                                          E1 budget constant), NEVER retire (C1 / G1)
 from fanops.ids import _hash
@@ -218,7 +219,7 @@ def apply_variant_amplify(led: Ledger, cfg: Config) -> Ledger:
     try:
         update_streaks(led, cfg)
         candidates = amplify_candidates(led, cfg)
-    except Exception as e:
+    except (LookupError, TypeError, ValueError) as e:  # a metrics row of another shape
         get_logger(cfg)("variant_amplify", "-", "error", err=str(e)[:120])  # fail-SAFE
         return led
     for cand in candidates:
@@ -233,7 +234,7 @@ def apply_variant_amplify(led: Ledger, cfg: Config) -> Ledger:
                 f"Lean toward this STYLE (tone, length, angle) — do not copy verbatim."
             )
             amplify(led, cfg, [cand["post_id"]], extra_guidance=hint)  # the existing C1-fixed path
-        except Exception as e:
+        except (ControlFileError, *RENDER_ERRORS) as e:
             get_logger(cfg)(
                 "variant_amplify",
                 cand.get("post_id", "-"),

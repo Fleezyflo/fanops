@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Protocol
 
 from fanops.config import Config
+from fanops.errors import PosterConfigError
 from fanops.ledger import Ledger
 
 
@@ -23,7 +24,7 @@ def get_poster(cfg: Config, backend: str | None = None) -> Poster:
     # sees the breadcrumb, no row is stamped published with a 'dryrun://' URL.
     resolved = backend or cfg.poster_backend
     if cfg.is_live and (resolved or "").lower() == "dryrun":
-        raise RuntimeError(
+        raise PosterConfigError(
             f"get_poster: refused to construct DryRunPoster on a LIVE system "
             f"(cfg.is_live=True, backend={resolved!r}). A per-channel provider must resolve to "
             f"zernio/etc., NOT dryrun. Fix the account's backends mapping in accounts.json."
@@ -52,7 +53,7 @@ def get_media_uploader(cfg: Config, backend: str | None = None) -> Callable[[Con
     # ROOT FIX (mirror get_poster live+dryrun): a LIVE system must not silently mint file:// URLs for an
     # unrecognized backend. Not-live keeps the dryrun fail-safe so local/preview paths stay crash-free.
     if cfg.is_live:
-        raise RuntimeError(
+        raise PosterConfigError(
             f"get_media_uploader: refused to construct dryrun file:// uploader on a LIVE system "
             f"(cfg.is_live=True, backend={resolved!r}). A per-channel provider must resolve to "
             f"zernio/etc., NOT an unknown backend. Fix the account's backends mapping in accounts.json."

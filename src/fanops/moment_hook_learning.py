@@ -46,6 +46,6 @@ def proven_hook_styles(led, cfg, accounts) -> list[str]:
                         seen.add(h)
                         out.append(h)
         return out
-    except Exception:
-        get_logger(cfg)("moment_hook_learning", "-", "error")  # fail-OPEN, not silent
+    except (LookupError, TypeError, ValueError) as exc:  # a metrics row of another shape
+        get_logger(cfg)("moment_hook_learning", "-", "error", err=f"{type(exc).__name__}: {str(exc)[:120]}")
         return []

@@ -5,7 +5,9 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
+from fanops.errors import ControlFileError
 from fanops.ig_hashtag_scrape import ScrapeUnavailable
+from fanops.ig_safari_shell import scrape_errors
 from fanops.log import get_logger
 from fanops.source_tags_shortlist import _prose, _transcript_file_prose, _transcript_json_path
 from fanops.source_tags_sidecar import _has_catalog, _in_progress, _researched, load_source_tag_locks, retry_due
@@ -72,7 +74,7 @@ def _iter_lock_clients(cfg, *, client, open_client_fn, now=None, sid="-"):
                 level="info" if opener is _closed else "error",
             )
             continue
-        except Exception as e:
+        except scrape_errors() as e:
             reason, delay_s = _freeze_for(e)
             cd = _persist_cooldown(cfg, now, reason=reason, delay_s=delay_s, user=user)
             get_logger(cfg)(
@@ -188,7 +190,7 @@ def lock_ready_sources(
                         measure_fn=measure_fn,
                     )
                 )
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001  one source's tags failing must not stop the pass
                 log("source_tags", sid, "error", level="error", err=f"{type(exc).__name__}: {exc}"[:160])
                 return
             if not _has_catalog(rec):
@@ -199,5 +201,5 @@ def lock_ready_sources(
                 return
             if _has_catalog(rec):  # it asked for a seat and found none; a row still unnamed never asked
                 opener = _closed
-    except Exception as exc:
+    except (ControlFileError, OSError, ValueError) as exc:
         log("source_tags", "-", "error", level="error", err=f"{type(exc).__name__}: {exc}"[:160])

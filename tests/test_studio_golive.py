@@ -11,6 +11,7 @@ import os
 import pytest
 
 from fanops.config import Config
+from fanops.errors import ControlFileError
 from fanops.studio import golive
 from tests.keyring_fake import install_mem_keyring
 
@@ -277,7 +278,9 @@ def test_golive_status_tolerates_doctor_failure(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
     import fanops.health_model as hm
 
-    monkeypatch.setattr(hm, "build_health_report", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("doctor broke")))
+    monkeypatch.setattr(
+        hm, "build_health_report", lambda *a, **k: (_ for _ in ()).throw(ControlFileError("doctor broke"))
+    )
     from fanops.studio import views_golive as views_golive_mod
 
     st = views_golive_mod.golive_status(cfg)  # must not raise

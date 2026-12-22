@@ -42,7 +42,7 @@ def main() -> None:
         from fanops.clip import _resolve_framing
         from fanops.config import Config
         from fanops.errors import ToolchainMissingError
-    except Exception as e:  # pragma: no cover - the smoke IS the coverage
+    except ImportError as e:  # pragma: no cover - the smoke IS the coverage
         _fail(f"base `import fanops`/CLI chain failed: {type(e).__name__}: {e}")
 
     # 3. a REPRESENTATIVE non-render operation in the clean base env: the CLI entrypoint runs `--help`
@@ -60,8 +60,7 @@ def main() -> None:
     except SystemExit as se:
         if se.code not in (0, None):
             _fail(f"`fanops --help` exited {se.code} in the base env — CLI not usable without extras")
-    except Exception as e:
-        _fail(f"`fanops --help` crashed in the base env: {type(e).__name__}: {e}")
+
     if "usage" not in _buf.getvalue().lower():
         _fail("`fanops --help` produced no usage text — CLI did not run correctly")
 

@@ -165,6 +165,8 @@ def run_scenario(scenario: dict, *, resolve, framing_mod, cfg_cls) -> dict:
 
     Shared by the generator (legacy tree) and the replay test (new tree) — one driver, so a difference
     can never be an artifact of two different harnesses."""
+    from fanops.errors import StageBusyError, ToolchainMissingError
+
     calls: list = []
     saved = {name: getattr(framing_mod, name) for name in _SEAMS}
 
@@ -199,7 +201,7 @@ def run_scenario(scenario: dict, *, resolve, framing_mod, cfg_cls) -> dict:
         try:
             out = resolve(cfg_cls(root=Path(os.environ["FANOPS_FIXTURE_ROOT"])), src, cs, ce)
             result = {"kind": "return", "value": _jsonable(list(out))}
-        except BaseException as exc:
+        except (ToolchainMissingError, StageBusyError, RuntimeError, OSError) as exc:  # the types the stubs raise
             result = {"kind": "raise", "exc_type": type(exc).__name__}
     finally:
         for name, fn in saved.items():

@@ -225,7 +225,7 @@ def main(argv=None) -> int:
     args = ap.parse_args(argv)
     try:
         rep = sweep(args.repo, Path(args.root), args.stale_days)
-    except Exception as exc:
+    except (OSError, subprocess.SubprocessError, ValueError, LookupError, TypeError) as exc:
         print(f"[repo-sweep] could not complete sweep ({type(exc).__name__}: {exc})", file=sys.stderr)
         # a DONE-gate must never report success when it could not even measure the repo
         return 3 if args.require_pristine else 0

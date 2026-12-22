@@ -636,7 +636,7 @@ def test_render_failure_zero_ledger_adoption(tmp_path, stub_render, monkeypatch)
     cfg = Config(root=tmp_path)
     _seed(cfg)
     media = _media(tmp_path)
-    monkeypatch.setattr(canary, "_do_render_single", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("ffmpeg boom")))
+    monkeypatch.setattr(canary, "_do_render_single", lambda *a, **k: (_ for _ in ()).throw(OSError("ffmpeg boom")))
     r = _prep(cfg, media)
     assert not r.ok and "render failed" in r.error
     assert Ledger.load(cfg).sources == {}  # no adoption
@@ -690,7 +690,7 @@ def test_probe_exception_on_clip_refuses_adoption(tmp_path, stub_render, monkeyp
 
     def _probe(path):  # media probes fine; ANY clip artifact does not
         if "clip" in Path(str(path)).name:
-            raise RuntimeError("corrupt clip")
+            raise OSError("corrupt clip")
         return (1080, 1920, 30.0)
 
     monkeypatch.setattr(canary, "_do_probe", _probe)
@@ -869,7 +869,7 @@ def test_cancel_audit_failure_leaves_post_retired_with_warning(tmp_path, stub_re
     pid = _prepare_and_mint_post(cfg, tmp_path)
 
     def _boom(*a, **k):
-        raise RuntimeError("audit disk full")
+        raise OSError("audit disk full")
 
     monkeypatch.setattr(canary, "write_audit", _boom)
     r = canary.cancel_canary_post(cfg, pid, reason="x")

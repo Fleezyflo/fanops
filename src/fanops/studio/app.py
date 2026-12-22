@@ -11,9 +11,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from flask import Flask, render_template, request
+from werkzeug.exceptions import InternalServerError
 
 from fanops.config import Config
+from fanops.errors import ControlFileError, redact
 from fanops.ledger import Ledger
+from fanops.log import get_logger
 from fanops.models import Platform
 from fanops.persona_directives import lever_catalog  # the code-derived lever catalog (every option + its real effect)
 from fanops.studio import (
@@ -204,7 +207,7 @@ def create_app(cfg: Config) -> Flask:
             led = Ledger.load(cfg)
             acct = _account_arg()
             return {"inflight_watch": views_schedule.inflight_watch(led, cfg, account=acct)}
-        except Exception as exc:
+        except (ControlFileError, OSError) as exc:
             logger.warning("inflight_watch inject failed (empty watch): %s", exc)
             return {"inflight_watch": []}
 
@@ -439,15 +442,31 @@ def create_app(cfg: Config) -> Flask:
 
     register_hashtags_routes(app, cfg)
 
-    from fanops.errors import ControlFileError
-
+    # Both handlers render the STANDALONE error.html: it must not touch ledger or accounts context, since loading that
+    # may be what failed. htmx 2.x drops a non-2xx answer, so a panel swap must get a 200 for the operator to see it.
     @app.errorhandler(ControlFileError)
     def _control_file_error(e):
-        # A malformed accounts.json/ledger.json raised ControlFileError from an unguarded Accounts.load/
-        # Ledger.load in a route. Without this, EVERY tab 500s on one corrupt file (a PROVEN live failure).
-        # Render a degraded, operator-actionable page at HTTP 200 — same htmx-swap-safe status as _too_large
-        # (htmx 2.x drops non-2xx, so a 500 panel would vanish on a POST). The template is STANDALONE: it must
-        # not touch ledger/accounts context, since loading that is what failed.
-        return render_template("error.html", message=str(e)), 200
+        # One malformed accounts.json or ledger file, read by any tab.
+        return render_template(
+            "error.html",
+            title="Control file unreadable",
+            message=str(e),
+            hint="A file under 00_control/ could not be read, so the cockpit can't load. Fix the file and reload this "
+            "page — nothing was changed.",
+        ), 200
+
+    @app.errorhandler(InternalServerError)
+    def _request_failed(e):
+        # The boundary an unexpected failure in a request stops at.
+        exc = e.original_exception or e
+        err = f"{type(exc).__name__}: {redact(str(exc), cfg.zernio_api_key)}"
+        get_logger(cfg)("studio", request.path, "request_failed", level="error", method=request.method, err=err)
+        return render_template(
+            "error.html",
+            title="This request failed",
+            message=err,
+            hint="The Studio hit an error it does not handle. It is in run.log and studio.err. Reload the page, and check "
+            "what the last action changed before you repeat it.",
+        ), 200 if request.headers.get("HX-Request") else 500
 
     return app

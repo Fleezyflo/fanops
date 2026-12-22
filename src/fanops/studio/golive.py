@@ -56,10 +56,19 @@ from fanops.accounts import (
 )
 from fanops.autopilot import set_env_var, unset_env_var
 from fanops.config import _LIVE_BACKENDS, Config
-from fanops.errors import ToolchainMissingError, ZernioAuthError, reason
+from fanops.errors import (
+    CONTROL_FILE_ERRORS,
+    CONTROL_WRITE_ERRORS,
+    LEDGER_ERRORS,
+    ControlFileError,
+    ToolchainMissingError,
+    ZernioAuthError,
+    reason,
+)
 from fanops.log import get_logger
 from fanops.models import Platform
 from fanops.post import zernio
+from fanops.post.zernio import ZERNIO_ERRORS
 from fanops.settings import OPERATOR_FLAGS
 from fanops.studio.actions_common import ActionResult
 
@@ -149,7 +158,7 @@ def refresh_zernio_accounts(cfg: Config) -> ActionResult:
         accounts = zernio.zernio_list_accounts(cfg)
     except ZernioAuthError:
         return ActionResult(ok=False, error="FATAL auth failure — check ZERNIO_API_KEY.")
-    except Exception as exc:
+    except ZERNIO_ERRORS as exc:
         get_logger(cfg)("golive", "-", "list_zernio_accounts_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"could not list Zernio accounts: {str(exc)[:160]}")
     return ActionResult(ok=True, detail={"accounts": accounts})
@@ -191,7 +200,7 @@ def set_account_backend(cfg: Config, handle: str, platform: str, backend: str, c
         return ActionResult(ok=False, error=f"no such account: {handle}")
     except ValueError as exc:  # unknown platform / backend
         return ActionResult(ok=False, error=str(exc))
-    except Exception as exc:
+    except CONTROL_WRITE_ERRORS as exc:
         get_logger(cfg)("golive", handle, "route_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"could not route {handle}: {str(exc)[:160]}")
     return ActionResult(ok=True, detail={"handle": handle, "platform": platform, "backend": bk or "default"})
@@ -213,7 +222,7 @@ def add_account(cfg: Config, handle: str, platforms: list, persona: str = "") ->
         handle = _accounts_add_account(cfg, handle, platforms, persona=(persona or "").strip())
     except ValueError as exc:  # duplicate handle / unknown platform / blank
         return ActionResult(ok=False, error=str(exc))
-    except Exception as exc:
+    except CONTROL_WRITE_ERRORS as exc:
         get_logger(cfg)("golive", handle, "add_account_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"could not add {handle}: {str(exc)[:160]}")
     return ActionResult(ok=True, detail={"added": handle, "platforms": platforms})
@@ -346,7 +355,7 @@ def map_account(cfg: Config, handle: str, platform: str, integration_id: str) ->
         write_integration(cfg, handle, platform, integration_id)
     except KeyError:
         return ActionResult(ok=False, error=f"no such account: {handle}")
-    except Exception as exc:
+    except (*CONTROL_WRITE_ERRORS, ValueError) as exc:
         get_logger(cfg)("golive", handle, "map_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"could not map {handle} {platform}: {str(exc)[:160]}")
     return ActionResult(ok=True, detail={"handle": handle, "platform": platform, "account_id": integration_id})
@@ -426,7 +435,7 @@ def discover_channels(cfg: Config) -> ActionResult:
         except auth_exc:
             notes.append(f"{name}: auth failed — check {key_name}")  # fixed text; the key is never echoed
             continue
-        except Exception as exc:
+        except ZERNIO_ERRORS as exc:
             get_logger(cfg)("golive", name, "discover_list_failed", err=str(exc)[:120])
             notes.append(f"{name}: could not list channels ({str(exc)[:120]})")
             continue
@@ -493,7 +502,7 @@ def adopt_channels(cfg: Config, selections: list, confirmed: bool = False) -> Ac
             rows.append(row)
         except (ValueError, KeyError) as exc:  # unknown platform/handle/lean — clean per-row error
             rows.append({"handle": handle, "platform": platform, "ok": False, "error": str(exc)})
-        except Exception as exc:
+        except CONTROL_WRITE_ERRORS as exc:
             get_logger(cfg)("golive", handle, "adopt_row_failed", err=str(exc)[:160])
             rows.append({"handle": handle, "platform": platform, "ok": False, "error": str(exc)[:160]})
     return ActionResult(ok=True, detail={"adopted": adopted, "routed": routed, "rows": rows})
@@ -509,7 +518,7 @@ def remove_account(cfg: Config, handle: str) -> ActionResult:
         _accounts_remove_account(cfg, handle)
     except KeyError:
         return ActionResult(ok=False, error=f"no such account: {handle}")
-    except Exception as exc:
+    except (*LEDGER_ERRORS, ValueError) as exc:
         get_logger(cfg)("golive", handle, "remove_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"could not remove {handle}: {str(exc)[:160]}")
     return ActionResult(ok=True, detail={"removed": handle})
@@ -526,7 +535,7 @@ def demote_account(cfg: Config, handle: str) -> ActionResult:
         _accounts_set_status(cfg, handle, "planned")
     except KeyError:
         return ActionResult(ok=False, error=f"no such account: {handle}")
-    except Exception as exc:
+    except (*LEDGER_ERRORS, ValueError) as exc:
         get_logger(cfg)("golive", handle, "demote_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"could not demote {handle}: {str(exc)[:160]}")
     return ActionResult(ok=True, detail={"demoted": handle})
@@ -542,7 +551,7 @@ def promote_account(cfg: Config, handle: str) -> ActionResult:
         _accounts_set_status(cfg, handle, "active")
     except KeyError:
         return ActionResult(ok=False, error=f"no such account: {handle}")
-    except Exception as exc:
+    except (*LEDGER_ERRORS, ValueError) as exc:
         get_logger(cfg)("golive", handle, "promote_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"could not promote {handle}: {str(exc)[:160]}")
     return ActionResult(ok=True, detail={"promoted": handle})
@@ -558,7 +567,7 @@ def set_persona(cfg: Config, handle: str, persona: str) -> ActionResult:
         _accounts_set_persona(cfg, handle, persona)
     except KeyError:
         return ActionResult(ok=False, error=f"no such account: {handle}")
-    except Exception as exc:
+    except (*CONTROL_WRITE_ERRORS, ValueError) as exc:
         get_logger(cfg)("golive", handle, "set_persona_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"could not set persona for {handle}: {str(exc)[:160]}")
     return ActionResult(ok=True, detail={"handle": handle})
@@ -580,7 +589,7 @@ def go_live(cfg: Config, confirmed: bool = False, *, now: datetime | None = None
     try:
         accounts = Accounts.load(cfg)
         problems = accounts.validate()  # malformed/empty-id accounts -> clean error, not 500
-    except Exception as exc:
+    except CONTROL_FILE_ERRORS as exc:
         get_logger(cfg)("go_live", "-", "accounts_load_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"accounts.json: {str(exc)[:160]}")
     if problems:
@@ -608,7 +617,7 @@ def go_live(cfg: Config, confirmed: bool = False, *, now: datetime | None = None
     _now = now if now is not None else _dt.now(UTC)
     try:
         _led = _Ledger.load(cfg)
-    except Exception as _exc:
+    except ControlFileError as _exc:
         # A torn ledger is the doctor's problem, not the live gate's — but it MUST be visible (R2
         # root: never silent fail-open). Log and refuse so the operator sees both signals.
         get_logger(cfg)("go_live", "-", "past_due_gate_load_failed", err=str(_exc)[:160])

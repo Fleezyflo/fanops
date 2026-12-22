@@ -15,6 +15,8 @@ import re
 from pathlib import Path
 from typing import Literal
 
+from fanops.errors import CONTROL_FILE_ERRORS
+
 _log = logging.getLogger("fanops.config")
 
 
@@ -343,7 +345,7 @@ class Config:
             return {}
         try:
             raw = json.loads(p.read_text())
-        except Exception as e:  # malformed JSON / unreadable
+        except (OSError, ValueError) as e:  # unreadable / malformed JSON
             _log.warning("ignoring %s (using built-in defaults): %s", p.name, e)
             return {}
         if not isinstance(raw, dict):  # e.g. a top-level list/number
@@ -391,7 +393,7 @@ class Config:
 
             provs = sorted({p for _, _, p in Accounts.load(self).live_ready_channels()})
             return ", ".join(provs) if provs else "live"
-        except Exception as e:
+        except CONTROL_FILE_ERRORS as e:
             _log.warning("accounts read failed in effective_publish_mode (%s); degrading label to 'unknown'", e)
             return "unknown"
 

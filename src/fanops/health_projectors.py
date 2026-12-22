@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import NamedTuple
 
 from fanops.config import Config
+from fanops.errors import CONTROL_FILE_ERRORS
 from fanops.health_types import (
     DAEMON_CHECK_LABEL_NEEDLE,
     HALF_LIVE_CHECK_LABEL,
@@ -59,7 +60,7 @@ def half_live_state(cfg: Config) -> HalfLiveState:
             "channel to a provider with creds, or flip back to dryrun."
         )
         return HalfLiveState(True, hint, None)
-    except Exception as exc:
+    except CONTROL_FILE_ERRORS as exc:
         from fanops.escalation import EscalationPosture, decide
 
         err = str(exc)[:160]

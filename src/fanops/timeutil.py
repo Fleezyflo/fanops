@@ -17,7 +17,7 @@ module is the single web-boundary conversion layer."""
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime, timezone
+from datetime import UTC, datetime, tzinfo
 
 _log = logging.getLogger("fanops.timeutil")
 try:
@@ -26,7 +26,7 @@ except ImportError:  # pragma: no cover — old Python
     ZoneInfo = None  # type: ignore[assignment]
 
 
-def _operator_zone(cfg) -> timezone | object | None:
+def _operator_zone(cfg) -> tzinfo | None:
     """Resolve the operator timezone for the web-boundary helpers. Returns a tz suitable for
     .astimezone(): a ZoneInfo for an IANA name (e.g. 'America/New_York'), `timezone.utc` for
     'UTC', and None when cfg is unset (back-compat: caller falls through to today's silent
@@ -179,7 +179,7 @@ def to_local_display_hybrid(ts, *, cfg=None, now=None) -> str:
             return base
         ref = now if now is not None else datetime.now(UTC)
         return f"{base} ({_relative_fragment(ref - dt)})"
-    except Exception as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         _log.warning("to_local_display_hybrid: relative fragment failed (%s); absolute only", exc)
         return base  # bad now / any failure -> absolute string unchanged
 

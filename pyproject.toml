@@ -85,9 +85,9 @@ target-version = "py312"
 ".claude/hooks/**" = "py39"
 [tool.ruff.format]
 [tool.ruff.lint]
-# E/F: syntax and undefined names. B: likely bugs. T20: a stray print. I: import order. UP: current syntax.
+# E/F: syntax and undefined names. B: likely bugs. BLE: a catch-all except. T20: a stray print. I: import order. UP: current syntax.
 # SIM/RET/C4/PERF/RUF: simpler equivalents. S: exec, eval, unsafe YAML, shells, SQL strings.
-select = ["E", "F", "B", "T20", "I", "SIM", "UP", "RET", "C4", "PERF", "RUF", "S102", "S307", "S506", "S602", "S604", "S605", "S608"]
+select = ["E", "F", "B", "BLE", "T20", "I", "SIM", "UP", "RET", "C4", "PERF", "RUF", "S102", "S307", "S506", "S602", "S604", "S605", "S608"]
 # E501: the formatter wraps code. RUF001-3: operator text uses —, → and × on purpose.
 ignore = ["E501", "RUF001", "RUF002", "RUF003"]
 [tool.ruff.lint.per-file-ignores]

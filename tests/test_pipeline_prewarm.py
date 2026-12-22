@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 
 from fanops.config import Config
+from fanops.errors import LockBusyError
 from fanops.ledger import Ledger
 from fanops.models import Moment, MomentState, Source, SourceState
 from fanops.pipeline import advance
@@ -64,7 +65,7 @@ def test_render_subprocess_runs_with_no_ledger_lock_held(tmp_path, monkeypatch, 
             try:
                 with Ledger.transaction(cfg, timeout=2.0):
                     acquired["ok"] = True
-            except Exception:
+            except LockBusyError:
                 acquired["ok"] = False
         if not str(cmd[-1]).startswith("-"):
             out = Path(cmd[-1])

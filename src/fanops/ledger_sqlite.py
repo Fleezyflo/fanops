@@ -110,7 +110,7 @@ class SqliteLedgerStore:
             )
             if own:
                 conn.commit()
-        except Exception:
+        except Exception:  # boundary: roll back, then re-raise
             if own:
                 conn.rollback()
             raise
@@ -142,10 +142,7 @@ class SqliteLedgerStore:
                 self._conn.commit()
                 with contextlib.suppress(sqlite3.OperationalError):
                     self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-            except LockBusyError:
-                self._conn.rollback()
-                raise
-            except Exception:
+            except Exception:  # boundary: roll back, then re-raise
                 self._conn.rollback()
                 raise
             finally:

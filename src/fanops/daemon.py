@@ -32,6 +32,7 @@ import tomllib
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
+from xml.parsers.expat import ExpatError
 
 from fanops.config import Config
 from fanops.daemon_siblings import (
@@ -71,6 +72,12 @@ def plist_path() -> Path:
     return Path.home() / "Library/LaunchAgents" / f"{LABEL}.plist"
 
 
+# A plist that is missing, unreadable, torn, or whose top level is not a dict.
+_PLIST_ERRORS = (OSError, ValueError, ExpatError, AttributeError)
+# launchctl missing, failing, or answering something that does not parse.
+LAUNCHCTL_ERRORS = (ToolchainMissingError, subprocess.SubprocessError, OSError, ValueError)
+
+
 def installed_root() -> Path | None:
     """The root the installed main-daemon plist is pinned to (its WorkingDirectory), or None when no
     plist is installed / it is unreadable. Read-only; mirrors install's plist read (line ~251)."""
@@ -79,7 +86,7 @@ def installed_root() -> Path | None:
         return None
     try:
         wd = plistlib.loads(p.read_bytes()).get("WorkingDirectory")
-    except Exception as exc:  # unreadable/corrupt plist -> no divergence claim (fail-open)
+    except _PLIST_ERRORS as exc:  # unreadable/corrupt plist -> no divergence claim (fail-open)
         _log.warning("installed_root: could not read %s (%s); skipping divergence check", p, exc)
         return None
     return Path(wd).resolve() if wd else None
@@ -163,7 +170,7 @@ def _installed_program(cfg: Config) -> str | None:
         args = pl.get("ProgramArguments") or []
         if isinstance(args, list) and args and isinstance(args[0], str):
             return args[0]
-    except Exception as exc:  # unreadable/corrupt plist -> no program claim (fail-open)
+    except _PLIST_ERRORS as exc:  # unreadable/corrupt plist -> no program claim (fail-open)
         _log.warning("_installed_program: could not read %s (%s)", p, exc)
     return None
 
@@ -230,7 +237,7 @@ def installed_interval(cfg: Config) -> int | None:
         return None
     try:
         pl = plistlib.loads(p.read_bytes())
-    except Exception as exc:  # corrupt on-disk plist must never crash `daemon status`
+    except _PLIST_ERRORS as exc:  # corrupt on-disk plist must never crash `daemon status`
         _log.warning("installed_interval: could not read %s (%s)", p, exc)
         return None
     env = pl.get("EnvironmentVariables") or {}
@@ -595,7 +602,7 @@ def ensure(cfg: Config) -> dict:
     _require_darwin()
     try:
         rotate_launchd_logs(cfg)
-    except Exception as exc:
+    except LAUNCHCTL_ERRORS as exc:
         _log.warning("ensure.rotate_launchd_logs: %s: %s", type(exc).__name__, str(exc)[:200], exc_info=True)
     action = "none"
     if _confirm_loaded(LABEL):
@@ -1360,13 +1367,11 @@ def _redeploy_studio(cfg: Config, *, wait: bool = False) -> bool:
     # Generation: if the plist has one, it must match.
     sha, _src = _version_signal(cfg)
     expect_gen = None
-    try:
-        import plistlib  # no plist / unreadable -> skip generation
-
+    try:  # no plist / unreadable -> skip generation
         pl = plistlib.loads(studio_plist_path().read_bytes())
         env = pl.get("EnvironmentVariables") or {}
         expect_gen = env.get("FANOPS_STUDIO_GENERATION")
-    except Exception as exc:
+    except _PLIST_ERRORS as exc:
         _log.debug(
             "daemon._redeploy_studio.plist_generation fail-open: %s: %s",
             type(exc).__name__,

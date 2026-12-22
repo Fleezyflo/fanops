@@ -391,7 +391,7 @@ def test_resolve_publish_account_id_fallback_logs_when_it_fires(tmp_path):
 
     class _Boom:
         def resolve_account_id(self, handle, platform=None):
-            raise RuntimeError("no mapping")
+            raise KeyError("no mapping")
 
     post = Post(id="p", parent_id="c", account="a", account_id="frozen_id", platform=Platform.instagram, caption="x")
     assert _resolve_publish_account_id(_Boom(), post, cfg=cfg) is None  # safe value: None -> frozen id stands

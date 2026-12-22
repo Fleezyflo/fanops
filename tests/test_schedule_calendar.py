@@ -324,7 +324,7 @@ def test_randomize_account_schedule_failure_returns_result(tmp_path, monkeypatch
     _seed(cfg, pid="p1", when=_z(_NOW + timedelta(days=30)))
 
     def boom(*_a, **_k):
-        raise RuntimeError("disk")
+        raise OSError("disk")
 
     monkeypatch.setattr("fanops.studio.actions_schedule.Ledger.transaction", boom)
     res = actions_schedule.randomize_account_schedule(cfg, "a", seed=1, now=_NOW)

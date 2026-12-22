@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from fanops.audit import write_audit
 from fanops.config import Config
-from fanops.errors import AuthError, fail_open
+from fanops.errors import LEDGER_ERRORS, AuthError, NoStatusBackendError, PosterConfigError, fail_open
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import ErrorKind, PostState, is_real_submission_id
+from fanops.post.zernio import ZERNIO_ERRORS
 from fanops.studio.actions_common import ActionResult
 
 # Non-terminal states an operator may mark "posted by hand". `error` is included (ecc:python-review):
@@ -142,7 +143,7 @@ def reconcile_inflight(cfg: Config) -> ActionResult:
 
     try:
         summary = reconcile_due(cfg)
-    except Exception as exc:
+    except (*LEDGER_ERRORS, *ZERNIO_ERRORS, NoStatusBackendError) as exc:
         get_logger(cfg)("reconcile", "-", "reconcile_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"reconcile failed: {str(exc)[:160]}")
     return ActionResult(ok=True, detail={"outcome": "reconciled", **summary})
@@ -200,7 +201,7 @@ def publish_now(cfg: Config, post_id: str, *, confirmed: bool = True) -> ActionR
         # owns the key. Replaces the old ternary on `cfg.poster_backend` that lied on per-channel deployments.
         key = Config.auth_key_name_from_error(exc)
         return ActionResult(ok=False, error=f"FATAL auth failure — check {key}: {str(exc)[:160]}")
-    except Exception as exc:
+    except (*LEDGER_ERRORS, PosterConfigError, ValueError) as exc:
         # A non-auth failure (media upload RuntimeError, corrupt clip.path, etc.) must NOT escape to
         # Flask as a 500 — the cockpit surfaces it cleanly (mirrors run_advance's broad catch).
         get_logger(cfg)("publish", post_id, "publish_failed", err=str(exc)[:160])

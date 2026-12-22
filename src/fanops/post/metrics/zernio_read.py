@@ -8,7 +8,7 @@ from urllib.parse import quote
 import requests
 
 from fanops.config import Config
-from fanops.errors import ZernioAuthError
+from fanops.errors import ZernioApiError, ZernioAuthError
 from fanops.log import get_logger
 from fanops.post.metrics.common import _json_or_raise, _safe, poster_fail_reason
 from fanops.post.zernio import _base as _zbase
@@ -163,7 +163,7 @@ class ZernioMetricsClient:
         if resp.status_code == 401:
             raise ZernioAuthError("Zernio 401 on post metrics — check ZERNIO_API_KEY (response body withheld)")
         if resp.status_code >= 300:
-            raise RuntimeError(f"zernio post metrics {resp.status_code}: {_safe(self.cfg, resp.text)}")
+            raise ZernioApiError(f"zernio post metrics {resp.status_code}: {_safe(self.cfg, resp.text)}")
         body = _json_or_raise(resp, "zernio post metrics", self.cfg)
         return body if isinstance(body, dict) else {}
 
@@ -205,9 +205,7 @@ class ZernioMetricsClient:
                 cursor = pag.get("nextCursor") if isinstance(pag, dict) and pag.get("hasMore") else None
                 if not (isinstance(cursor, str) and cursor):
                     break
-        except ZernioAuthError:
-            raise  # 401 is FATAL for every post — never swallow
-        except Exception as e:
+        except (ZernioApiError, requests.exceptions.RequestException) as e:  # a 401 is FATAL and passes through
             # The rows already read stand (a partial sweep never zeroes a post: an unread post simply has no row,
             # so its prior snapshot survives) and the next pass sweeps again.
             get_logger(self.cfg)("zernio_metrics", "-", "sweep_failed", page=page, read=len(rows), err=str(e)[:120])
@@ -680,7 +678,7 @@ def zernio_list_posts(
     if resp.status_code == 401:
         raise ZernioAuthError("Zernio 401 on posts list — check ZERNIO_API_KEY (response body withheld)")
     if resp.status_code >= 300:
-        raise RuntimeError(f"zernio posts list {resp.status_code}: {_safe(cfg, resp.text)}")
+        raise ZernioApiError(f"zernio posts list {resp.status_code}: {_safe(cfg, resp.text)}")
     return _zernio_extract_list_page(_json_or_raise(resp, "zernio posts list", cfg))
 
 
@@ -688,7 +686,7 @@ class ZernioStatusClient:
     """Reconcile READ for the Zernio backend. GET /posts/{id} -> a per-post status + TikTok permalink.
     Zernio HAS a real single-post lookup, so this is a bound single-post get_status (a bound
     get_status, no date window). Emits the SAME {status, publicUrl} dict reconcile_posts consumes. 401 ->
-    ZernioAuthError (halt); 5xx -> RuntimeError (per-post-isolated by reconcile_posts -> parked, never
+    ZernioAuthError (halt); 5xx -> ZernioApiError (per-post-isolated by reconcile_posts -> parked, never
     failed). An unrecognized state -> {"status":"scheduled"} (parked, never guessed failed)."""
 
     def __init__(self, cfg: Config):
@@ -703,7 +701,7 @@ class ZernioStatusClient:
         if resp.status_code == 401:
             raise ZernioAuthError("Zernio 401 on post status — check ZERNIO_API_KEY (response body withheld)")
         if resp.status_code >= 300:
-            raise RuntimeError(f"zernio status {resp.status_code}: {_safe(self.cfg, resp.text)}")
+            raise ZernioApiError(f"zernio status {resp.status_code}: {_safe(self.cfg, resp.text)}")
         return _json_or_raise(resp, "zernio status", self.cfg)
 
     def get_status(self, submission_id: str) -> dict:

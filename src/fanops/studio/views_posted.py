@@ -309,7 +309,7 @@ def posted_archive_rows(cfg: Config, *, ledger_ids: set[str] | None = None) -> l
         if not root.is_dir():
             return []
         paths = sorted(root.rglob("*.json"))
-    except Exception as exc:
+    except OSError as exc:
         from fanops.log import get_logger
 
         get_logger(cfg)("posted_archive", "-", "glob_error", err=str(exc)[:160])
@@ -317,7 +317,7 @@ def posted_archive_rows(cfg: Config, *, ledger_ids: set[str] | None = None) -> l
     for ap in paths:
         try:
             rec = json.loads(ap.read_text(encoding="utf-8"))
-        except Exception as exc:
+        except (OSError, ValueError) as exc:
             from fanops.log import get_logger
 
             get_logger(cfg)("posted_archive", "-", "parse_error", path=str(ap)[-80:], err=str(exc)[:120])
@@ -492,7 +492,7 @@ def _loop_state(led: Ledger, cfg: Config, accounts: Accounts | None, post, cache
         from fanops.digest import gate_state
 
         return gate_state(led, cfg, post.account, post.platform, cache, accounts=accounts)
-    except Exception as exc:
+    except (LookupError, TypeError, ValueError) as exc:
         # ECC fix #5: was a SILENT fail-open — a broken gate_state (refactor/schema drift) looked
         # identical to "no data yet". Log ONE breadcrumb per request (dedup via the per-request cache)
         # so the operator can tell a real break from genuine emptiness, without per-post spam.
@@ -605,7 +605,7 @@ def lift_rows(led: Ledger, cfg: Config, accounts: Accounts | None = None, *, acc
                 )  # When column for parity; breakdown out of scope (has evidence)
             if not amplify_rows:
                 amplify_empty_reason = "No sustained amplification streaks yet."
-        except Exception as exc:
+        except (LookupError, TypeError, ValueError) as exc:
             from fanops.log import get_logger  # ECC fix #5: log the real cause, not just "unavailable"
 
             get_logger(cfg)("lift", "-", "amplify_error", err=str(exc)[:160])
@@ -698,6 +698,6 @@ def whats_working_panel(led: Ledger, cfg: Config) -> list:
                 )
             )
         return out
-    except Exception:
+    except (LookupError, TypeError, ValueError):
         logger.warning("whats_working panel degraded (fail-open, empty)", exc_info=True)
         return []

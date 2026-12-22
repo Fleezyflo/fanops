@@ -23,6 +23,9 @@ from pathlib import Path
 
 _log = logging.getLogger("fanops.compose")
 
+# MoviePy is not installed, refused an argument, or its ffmpeg failed.
+_MOVIEPY_ERRORS = (ImportError, OSError, ValueError, RuntimeError)
+
 # Parity with clip.py / overlay.py ffmpeg bound — a produced render re-encodes, same ceiling.
 _RENDER_TIMEOUT = 600.0
 
@@ -121,7 +124,7 @@ def compose_clip(
     renderer = render or _moviepy_render
     try:
         renderer(base_clip_path, out_path, spec, timeout=timeout)
-    except Exception as exc:  # ImportError (no moviepy), API drift, render fail
+    except _MOVIEPY_ERRORS as exc:
         _log.warning("compose_clip: render failed (%s: %s); using base clip", type(exc).__name__, str(exc)[:120])
         _failopen(base, out_path, log, f"compose failed ({type(exc).__name__}: {str(exc)[:160]}) — using base clip")
         return False
@@ -195,7 +198,7 @@ def prepend_intro(
             intro_seconds=intro_seconds,
             timeout=timeout,
         )
-    except Exception as exc:  # ImportError (no moviepy), API drift, render fail
+    except _MOVIEPY_ERRORS as exc:
         _log.warning("prepend_intro: render failed (%s: %s); using base clip", type(exc).__name__, str(exc)[:120])
         _failopen(base, out_path, log, f"prepend failed ({type(exc).__name__}: {str(exc)[:160]}) — using base clip")
         return False
@@ -289,7 +292,7 @@ def _moviepy_prepend_render(
         for c in opened:
             try:
                 c.close()
-            except Exception as exc:
+            except (OSError, ValueError) as exc:
                 _log.warning("compose: clip handle close failed (%s)", exc)
 
 
@@ -358,5 +361,5 @@ def _moviepy_render(base_clip_path: str, out_path: str, spec: TemplateSpec, *, t
         for c in opened:
             try:
                 c.close()
-            except Exception as exc:
+            except (OSError, ValueError) as exc:
                 _log.warning("compose: clip handle close failed (%s)", exc)

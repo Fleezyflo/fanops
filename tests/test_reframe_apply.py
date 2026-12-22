@@ -18,6 +18,7 @@ from fanops import apply_common
 from fanops import clip as clipmod
 from fanops import reframe_apply as ra
 from fanops.config import Config
+from fanops.errors import MigrationLockHeld
 from fanops.reframe import ReframePaths
 from tests.fixtures.ffmpeg_stderr import STDERR, assert_tail, logged
 
@@ -148,7 +149,7 @@ def test_normal_render_REFUSES_while_migration_lock_held(tmp_path):
     lock.acquire()
     try:
         ra._OWNED_RUN_ID = None  # we are NOT the migration (a daemon in another process)
-        with pytest.raises(ra.MigrationLockHeld):
+        with pytest.raises(MigrationLockHeld):
             clipmod._refuse_if_migrating(cfg, "clip_a")
     finally:
         ra._OWNED_RUN_ID = "rf_x"
@@ -168,7 +169,7 @@ def test_no_lock_no_guard_byte_identical_behaviour(tmp_path):
 
 def test_two_migrations_cannot_run_at_once(tmp_path):
     cfg, _p, _s = _corpus(tmp_path)
-    with ra.MigrationLock(cfg, "rf_1"), pytest.raises(ra.MigrationLockHeld):
+    with ra.MigrationLock(cfg, "rf_1"), pytest.raises(MigrationLockHeld):
         ra.MigrationLock(cfg, "rf_2").acquire()
 
 

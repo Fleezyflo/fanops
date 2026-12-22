@@ -11,7 +11,7 @@ from pathlib import Path
 from fanops.accounts import Accounts
 from fanops.caption_compose import send_caption, send_hold
 from fanops.config import Config
-from fanops.errors import fail_open
+from fanops.errors import ControlFileError, fail_open
 from fanops.ledger import Ledger
 from fanops.models import ClipState, PostState, SourceState, StitchState
 from fanops.studio.views_review import awaiting_moment_count
@@ -329,7 +329,7 @@ def asset_catalog(cfg: Config) -> dict:
             },
             "run_active": run_active,
         }
-    except Exception as exc:  # invariant: the Library tab must never 500 — but
+    except (ControlFileError, OSError, ValueError) as exc:  # invariant: the Library tab must never 500 — but
         from fanops.log import get_logger  # a read-fail is RECORDED, never silently shown as "empty"
 
         get_logger(cfg)("library", "-", "error", err=str(exc)[:160])
@@ -362,7 +362,7 @@ def pending_stitches(cfg: Config) -> list:
         # best-fit first (highest rank_score); a None rank sinks to the bottom; tie -> stable by id
         rows.sort(key=lambda r: (-(r["rank_score"] or 0.0), r["id"]))
         return rows
-    except Exception as exc:
+    except ControlFileError as exc:
         from fanops.log import get_logger
 
         get_logger(cfg)("stitches", "-", "error", err=str(exc)[:160])
@@ -380,7 +380,7 @@ def pending_stitch_drafts(cfg: Config) -> list:
             for c in led.clips.values()
             if c.state is ClipState.stitch_draft
         ]
-    except Exception as exc:
+    except ControlFileError as exc:
         from fanops.log import get_logger
 
         get_logger(cfg)("stitches", "-", "error", err=str(exc)[:160])
@@ -404,7 +404,7 @@ def gate_rows(cfg: Config) -> list[dict]:
                 continue
             try:
                 payload = json.loads(request_path(cfg, kind, key).read_text())
-            except Exception as exc:
+            except (OSError, ValueError) as exc:
                 from fanops.log import get_logger
 
                 get_logger(cfg)("gates", key, "request_read_failed", kind=kind, err=str(exc)[:160])

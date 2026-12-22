@@ -7,6 +7,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 from fanops.config import Config
+from fanops.errors import LEDGER_ERRORS
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import ErrorKind, Post, PostState, is_real_submission_id
@@ -67,7 +68,7 @@ def _requeue_transient_failed_for_daemon(cfg: Config) -> int:
                 lg.set_post_state(cur.id, PostState.queued, error_kind=None, error_reason=None)
                 rearmed.append(cur.id)
             sched = _slot_rearmed(cfg, lg, rearmed, now=now)
-    except Exception as exc:  # a re-queue txn hiccup must not sink the publish pass (fail-open)
+    except LEDGER_ERRORS as exc:  # a re-queue txn hiccup must not sink the publish pass (fail-open)
         get_logger(cfg)("publish", "-", "requeue_transient_failed", err=str(exc)[:120], requeued=len(rearmed))
         return len(rearmed)
     log = get_logger(cfg)
@@ -132,7 +133,7 @@ def _requeue_rate_limited_for_daemon(cfg: Config, *, cool_off: timedelta | None 
                 )
                 rearmed.append(cur.id)
             sched = _slot_rearmed(cfg, lg, rearmed, now=now)
-    except Exception as exc:
+    except LEDGER_ERRORS as exc:
         get_logger(cfg)("publish", "-", "requeue_rate_limited_failed", err=str(exc)[:120], requeued=len(rearmed))
         return len(rearmed)
     log = get_logger(cfg)

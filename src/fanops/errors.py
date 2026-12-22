@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import sqlite3
+import subprocess
 
 _log = logging.getLogger(__name__)
 
@@ -55,6 +57,30 @@ class ZernioAuthError(AuthError):
     ZERNIO_API_KEY). Body WITHHELD so the Bearer key never lands in stdout/ledger/run.log."""
 
 
+class ZernioApiError(RuntimeError):
+    """Zernio answered with something other than the success it was asked for: a non-2xx status that is not a 401, or a
+    body that is not the JSON the endpoint documents. The message is already scrubbed. A network failure is not this:
+    it stays a `requests.RequestException`, because the publish path tells never-sent from maybe-sent by that type."""
+
+
+class PosterConfigError(RuntimeError):
+    """A live channel resolves to no real provider, so there is nothing to publish through."""
+
+
+class MigrationLockHeld(RuntimeError):
+    """A render was attempted while a reframe migration holds the lock. RAISED, never fail-opened: a
+    concurrent render would race the migration for the same {cid}.mp4 and could publish a half-migrated
+    clip, or overwrite a reframed clip with a centred one. Loud is the only safe behaviour."""
+
+
+class NoStatusBackendError(RuntimeError):
+    """No live provider can answer a status poll: global dryrun, or a channel with no provider."""
+
+
+class HookBurnError(RuntimeError):
+    """The clip did not re-render with the hook the operator approved."""
+
+
 class ToolchainMissingError(Exception):
     """A required media binary (ffprobe/ffmpeg/whisper) is absent from PATH at a point where the
     work CANNOT be deferred to a per-unit error state — specifically ingest (`ingest_drops` runs
@@ -88,6 +114,23 @@ class MetaInsightsScopeError(Exception):
     catches this, sets the `insights_blocked` breadcrumb (Home strip + imported pull), and every row keeps its
     PRIOR snapshot — there is no silent degrade and never a wrong number written. Granting the one scope is
     the single unblock. Body WITHHELD from the message (the access_token can appear in a Graph error echo)."""
+
+
+# What reading a hand-edited control file raises: `Accounts.load`, `Personas.load`.
+CONTROL_FILE_ERRORS = (ControlFileError, OSError)
+# What changing one raises: the same, or the file's lock being held.
+CONTROL_WRITE_ERRORS = (*CONTROL_FILE_ERRORS, LockBusyError)
+# What a `Ledger.transaction` raises on its own, before anything its body raises.
+LEDGER_ERRORS = (ControlFileError, LockBusyError, sqlite3.Error, OSError)
+# What rendering a clip raises when a tool, a file, a lock or a value it needs is not usable.
+RENDER_ERRORS = (
+    ToolchainMissingError,
+    StageBusyError,
+    MigrationLockHeld,
+    subprocess.SubprocessError,
+    OSError,
+    ValueError,
+)
 
 
 def redact(text: str | None, *secrets: str | None, limit: int = 200) -> str:
@@ -131,8 +174,6 @@ def fail_open(site: str, log=None):
         log = _log.warning
     try:
         yield
-    except (KeyboardInterrupt, SystemExit):
-        raise
-    except Exception as exc:
+    except Exception as exc:  # boundary: names the site, then re-raises
         log("%s fail-open: %s: %s", site, type(exc).__name__, str(exc)[:200], exc_info=True)
         raise

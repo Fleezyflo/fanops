@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 from fanops.caption_compose import send_caption
 from fanops.config import Config
 from fanops.controlio import write_text_atomic
+from fanops.errors import ControlFileError
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import Post
@@ -51,7 +52,7 @@ def _archive_published(cfg: Config, post: Post) -> None:
         try:
             led = Ledger.load(cfg)
             hook = _moment_hook(led, post)
-        except Exception as exc:  # hook lookup is best-effort enrichment — archive without it
+        except ControlFileError as exc:  # hook lookup is best-effort enrichment — archive without it
             get_logger(cfg)("publish", post.id, "archive_hook_lookup_failed", err=str(exc)[:120])
         text, tags, _entry = send_caption(cfg, led, post)
         sent = post.sent_content
@@ -77,10 +78,10 @@ def _archive_published(cfg: Config, post: Post) -> None:
         # re-fires this on an already-archived post — leaves the PRIOR record whole instead of the O_TRUNC husk
         # the final-path open produced. The swapped-in inode carries 0600 outright, so no tighten-after chmod.
         write_text_atomic(ap, json.dumps(rec, indent=2, ensure_ascii=False), mode=0o600)
-    except Exception as exc:
+    except (ControlFileError, OSError, TypeError, ValueError) as exc:
         try:
             get_logger(cfg)("publish", post.id, "archive_error", err=str(exc)[:160])
-        except Exception as log_exc:  # even the breadcrumb write failed — fall back to stdlib, never re-raise
+        except OSError as log_exc:  # even the breadcrumb write failed — fall back to stdlib, never re-raise
             logging.getLogger("fanops.post.run").warning(
                 "_archive_published: breadcrumb write failed for %s (%s)", post.id, log_exc
             )

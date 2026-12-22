@@ -41,6 +41,7 @@ from fanops.llm_errors import (
     LlmAuthError,
     LlmCallHeldError,
     LlmContextLimitError,
+    LlmError,
     LlmRateLimitError,
     LlmSchemaError,
     LlmTimeoutError,
@@ -266,16 +267,16 @@ def claude_json_meta(prompt, schema, *, cfg, timeout=300.0, images=None, model=N
     _breaker_admit(cfg, datetime.now(UTC))
     if isinstance(schema, dict):
         schema = _claude_strict_schema(schema)
+    refused = False
     try:
-        out = _claude_json_meta(prompt, schema, timeout=timeout, images=images, model=model, read_root=read_root)
+        return _claude_json_meta(prompt, schema, timeout=timeout, images=images, model=model, read_root=read_root)
     except LlmRateLimitError as e:
+        refused = True
         _breaker_trip(cfg, datetime.now(UTC), str(e), login=isinstance(e, LlmAuthError))
         raise
-    except Exception:
-        _breaker_clear(cfg)
-        raise
-    _breaker_clear(cfg)
-    return out
+    finally:
+        if not refused:
+            _breaker_clear(cfg)
 
 
 def _claude_env() -> dict:
@@ -516,7 +517,7 @@ def _claude_json_meta(
             raise LlmContextLimitError(f"claude context limit (rc={r.returncode}): {body}")
         if _is_toolchain_error(body):
             raise LlmToolchainError(f"claude toolchain error (rc={r.returncode}): {body}")
-        raise RuntimeError(f"claude failed (rc={r.returncode}): {body}")
+        raise LlmError(f"claude failed (rc={r.returncode}): {body}")
     usage = result.get("modelUsage")
     first = next(iter(usage), None) if isinstance(usage, dict) else None
     answered = first if isinstance(first, str) and first.strip() else pin

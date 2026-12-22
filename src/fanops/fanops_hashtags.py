@@ -7,6 +7,7 @@ The measurement cache writer lives in `hashtag_scrape_policy` (cooldown/budget),
 from __future__ import annotations
 
 from fanops.config import Config
+from fanops.errors import ControlFileError
 from fanops.log import get_logger
 
 
@@ -18,7 +19,7 @@ def cmd_hashtags_discover(cfg: Config) -> int:
     log = get_logger(cfg)
     try:
         led = Ledger.load(cfg)
-    except Exception as exc:
+    except ControlFileError as exc:
         get_logger(cfg)("hashtags", "-", "discover_skipped", level="warning", err=str(exc)[:160])
         return 1
     table = load_source_tag_locks(cfg)

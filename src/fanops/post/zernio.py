@@ -58,7 +58,7 @@ from urllib.parse import quote
 import requests
 
 from fanops.config import Config
-from fanops.errors import ZernioAuthError, redact
+from fanops.errors import ZernioApiError, ZernioAuthError, redact
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import ErrorKind, PostState, error_kind_for_http_status
@@ -66,6 +66,9 @@ from fanops.post.compress import maybe_shrink_for_cap
 from fanops.post.publish_errors import _is_never_sent_transport
 from fanops.post.zernio_outcome import Created, ReconciliationRequired, TerminalFailure, ZernioCreateResult
 from fanops.text import safe_public_url
+
+# What a Zernio read raises: a refused key, any other refusal, or no answer at all.
+ZERNIO_ERRORS = (ZernioAuthError, ZernioApiError, requests.exceptions.RequestException)
 
 
 def _error_kind_for_terminal(result: TerminalFailure) -> ErrorKind:
@@ -366,7 +369,7 @@ def _scrubbed_transport(exc: Exception, stage: str, cfg: Config | None = None) -
         msg = f"Zernio {stage} transport failed ({name}): {detail}"  # the presign url is not a credential
     try:
         return type(exc)(msg)
-    except Exception as build_exc:  # exotic exc class won't take a bare message -> safe RequestException
+    except TypeError as build_exc:  # exotic exc class won't take a bare message -> safe RequestException
         _log.warning("_scrubbed_transport: could not rebuild %s (%s); degrading to RequestException", name, build_exc)
         return requests.exceptions.RequestException(msg)
 
@@ -397,7 +400,7 @@ def zernio_upload_media(cfg: Config, path: Path, *, cap: int | None = None) -> s
       3) POST {base}/media/uploads/{id}/complete -> {id, url, status:"completed"}; the caller puts `url` in mediaItems[]
 
     The upload's Idempotency-Key is fresh per call: an upload slot that is never used costs nothing, while a key
-    reused with another file answers 422. 401 -> typed ZernioAuthError; other non-2xx -> RuntimeError carrying
+    reused with another file answers 422. 401 -> typed ZernioAuthError; other non-2xx -> ZernioApiError carrying
     bounded, redacted evidence. There is deliberately NO fallback to v1's /media/presign or the end-user
     /media/upload-token route (report 09 §6, §8.6).
 
@@ -409,7 +412,7 @@ def zernio_upload_media(cfg: Config, path: Path, *, cap: int | None = None) -> s
         path = maybe_shrink_for_cap(cfg, path, cap, label="zernio")
     size = path.stat().st_size  # POST-shrink — pre-validation is only meaningful for the bytes we PUT
     if cap is not None and size > cap:
-        raise RuntimeError(f"zernio oversize: {size} bytes > {cap} — re-render short")
+        raise ZernioApiError(f"zernio oversize: {size} bytes > {cap} — re-render short")
     # Step 1 — the upload slot. Bearer REQUIRED here (unlike the PUT). `size` pre-validates, so a mismatch fails on
     # this cheap call instead of after a multi-MB PUT.
     r = _media_post(
@@ -422,34 +425,34 @@ def zernio_upload_media(cfg: Config, path: Path, *, cap: int | None = None) -> s
     if r.status_code == 401:
         raise ZernioAuthError("Zernio 401 on media upload — check ZERNIO_API_KEY (response body withheld)")
     if r.status_code >= 300:
-        raise RuntimeError(f"Zernio media upload failed ({r.status_code}): {_evidence(cfg, r)}")
+        raise ZernioApiError(f"Zernio media upload failed ({r.status_code}): {_evidence(cfg, r)}")
     try:
         body = r.json()
         upload_id = body.get("id")
         upload_url = body.get("uploadUrl")
         public_url = body.get("url")
-    except Exception as exc:  # unparseable 2xx body -> fail loud below (no url)
+    except (ValueError, AttributeError) as exc:  # unparseable 2xx body -> fail loud below (no url)
         get_logger(cfg)("publish", "-", "zernio_upload_unparseable", err=str(exc)[:120])
         upload_id = upload_url = public_url = None
     if not upload_id or not upload_url or not public_url:
-        raise RuntimeError("Zernio media upload 2xx but no id/uploadUrl/url (body withheld)")
+        raise ZernioApiError("Zernio media upload 2xx but no id/uploadUrl/url (body withheld)")
     # Step 2 — signed PUT. A 401 HERE is an upload failure, not a key problem: the signed url carries no
     # Bearer, so it must NOT raise ZernioAuthError (that would halt the whole run over one bad signature).
     resp = _put_signed(upload_url, path, ctype)
     if resp.status_code >= 300:
-        raise RuntimeError(f"Zernio signed upload failed ({resp.status_code}): {_evidence(cfg, resp)}")
+        raise ZernioApiError(f"Zernio signed upload failed ({resp.status_code}): {_evidence(cfg, resp)}")
     # Step 3 — confirm the file arrived; the documented flow references `url` only after it.
     c = _media_post(cfg, f"{_base(cfg)}/media/uploads/{quote(str(upload_id), safe='')}/complete", "media complete")
     if c.status_code == 401:
         raise ZernioAuthError("Zernio 401 on media complete — check ZERNIO_API_KEY (response body withheld)")
     if c.status_code >= 300:
-        raise RuntimeError(f"Zernio media complete failed ({c.status_code}): {_evidence(cfg, c)}")
+        raise ZernioApiError(f"Zernio media complete failed ({c.status_code}): {_evidence(cfg, c)}")
     return public_url
 
 
 def _zernio_account_items(cfg: Config) -> list[dict]:
     """GET /accounts -> every connected account object, following `nextCursor` (v2 pages at most 100), dicts only.
-    401 -> typed ZernioAuthError (halt); other non-2xx -> RuntimeError."""
+    401 -> typed ZernioAuthError (halt); other non-2xx -> ZernioApiError."""
     headers = {"Authorization": f"Bearer {_key(cfg)}"}
     out: list[dict] = []
     cursor = None
@@ -461,7 +464,9 @@ def _zernio_account_items(cfg: Config) -> list[dict]:
         if resp.status_code == 401:
             raise ZernioAuthError("Zernio 401 on accounts — check ZERNIO_API_KEY (response body withheld)")
         if resp.status_code >= 300:
-            raise RuntimeError(f"Zernio accounts failed ({resp.status_code}): {redact(resp.text, cfg.zernio_api_key)}")
+            raise ZernioApiError(
+                f"Zernio accounts failed ({resp.status_code}): {redact(resp.text, cfg.zernio_api_key)}"
+            )
         body = resp.json()
         items = body.get("data") if isinstance(body, dict) else None
         out.extend(it for it in (items if isinstance(items, list) else []) if isinstance(it, dict))
@@ -507,9 +512,7 @@ def zernio_check_auth(cfg: Config) -> bool:
     try:
         zernio_list_accounts(cfg)
         return True
-    except ZernioAuthError:
-        raise
-    except Exception as exc:
+    except (ZernioApiError, requests.exceptions.RequestException) as exc:
         _log.warning("Zernio auth probe failed (treating as unreachable): %s: %s", type(exc).__name__, str(exc)[:140])
         return False
 
@@ -570,7 +573,7 @@ class ZernioPoster:
         and "Zernio may have named one we could not read" are different facts."""
         try:
             return resp.json(), True
-        except Exception as exc:
+        except ValueError as exc:
             get_logger(self.cfg)(
                 "publish",
                 post_id,
@@ -662,7 +665,7 @@ class ZernioPoster:
                 try:
                     body = resp.json()
                     parsed = _parse_create_body(body)
-                except Exception as exc:
+                except (AttributeError, LookupError, TypeError, ValueError) as exc:  # a 2xx body of any other shape
                     get_logger(self.cfg)(
                         "publish",
                         post.id,

@@ -17,8 +17,16 @@ from werkzeug.datastructures import FileStorage
 from werkzeug.utils import secure_filename
 
 from fanops.config import Config
-from fanops.errors import AuthError, ToolchainMissingError
+from fanops.errors import (
+    CONTROL_FILE_ERRORS,
+    LEDGER_ERRORS,
+    RENDER_ERRORS,
+    AuthError,
+    DownloadError,
+    ToolchainMissingError,
+)
 from fanops.ledger import Ledger
+from fanops.llm_errors import LlmError
 from fanops.media_probe import MEDIA_EXT
 from fanops.studio.actions_common import ActionResult, _now
 from fanops.timeutil import iso_z
@@ -54,7 +62,7 @@ def kick_prepare(cfg: Config) -> bool:
             start_new_session=True,
         )  # detached: survives the request, OS-reaped
         return True
-    except Exception as exc:
+    except (ToolchainMissingError, OSError) as exc:
         get_logger(cfg)("run", "-", "kick_failed", err=str(exc)[:160])
         return False
 
@@ -74,7 +82,7 @@ def catalogue_inbox(cfg: Config) -> ActionResult:
             n = len(led.sources)
         _archive_staged(cfg, staged)
         write_digest(Ledger.load(cfg), cfg)
-    except Exception as exc:
+    except (*LEDGER_ERRORS, *RENDER_ERRORS) as exc:
         from fanops.log import get_logger
 
         get_logger(cfg)("run", "-", "catalogue_failed", err=str(exc)[:160])
@@ -124,7 +132,7 @@ def bind_queue(
                 active_handles=active,
                 burn_subs=burn_subs,
             )
-    except Exception as exc:
+    except (*LEDGER_ERRORS, ValueError) as exc:
         from fanops.log import get_logger
 
         get_logger(cfg)("run", "-", "bind_failed", err=str(exc)[:160])
@@ -168,7 +176,7 @@ def release_batch(cfg: Config, batch_id: str, *, confirmed: bool = True) -> Acti
                 if s.state is SourceState.pending and s.batch_id == batch_id:
                     led.set_source_state(sid, SourceState.catalogued)
                     released += 1
-    except Exception as exc:
+    except LEDGER_ERRORS as exc:
         from fanops.log import get_logger
 
         get_logger(cfg)("run", "-", "release_batch_failed", err=str(exc)[:160])
@@ -193,7 +201,7 @@ def release_all_held(cfg: Config, *, confirmed: bool = True) -> ActionResult:
                 if s.state is SourceState.pending and s.batch_id:
                     led.set_source_state(sid, SourceState.catalogued)
                     released += 1
-    except Exception as exc:
+    except LEDGER_ERRORS as exc:
         from fanops.log import get_logger
 
         get_logger(cfg)("run", "-", "release_all_failed", err=str(exc)[:160])
@@ -238,7 +246,7 @@ def release_reopens(cfg: Config, *, source_ids: Sequence[str], confirmed: bool =
                     operator_release=True,
                 )
                 released += 1
-    except Exception as exc:
+    except (*LEDGER_ERRORS, *RENDER_ERRORS) as exc:
         from fanops.log import get_logger
 
         get_logger(cfg)("run", "-", "release_reopens_failed", err=str(exc)[:160])
@@ -292,7 +300,7 @@ def run_ingest(cfg: Config, *, batch_name: str = "", target_accounts=(), burn_su
             n = len(led.sources)
         _archive_staged(cfg, staged)
         write_digest(Ledger.load(cfg), cfg)
-    except Exception as exc:
+    except (*LEDGER_ERRORS, *RENDER_ERRORS) as exc:
         from fanops.log import get_logger
 
         get_logger(cfg)("run", "-", "ingest_failed", err=str(exc)[:160])
@@ -339,7 +347,7 @@ def run_pull(cfg: Config, url: str) -> ActionResult:
             added = counts.added
         _archive_staged(cfg, staged)
         write_digest(Ledger.load(cfg), cfg)
-    except Exception as exc:
+    except (*LEDGER_ERRORS, *RENDER_ERRORS, DownloadError) as exc:
         from fanops.log import get_logger
 
         get_logger(cfg)("run", "-", "pull_failed", err=str(exc)[:160])
@@ -387,7 +395,7 @@ def _find_upload_meta(cfg: Config, inbox: Path, upload_id: str) -> tuple[Path | 
             meta = __import__("json").loads(p.read_text())
             if meta.get("upload_id") == upload_id:
                 return p, meta
-        except Exception as exc:
+        except (OSError, ValueError, AttributeError) as exc:
             get_logger(cfg)("upload", upload_id, "meta_read_failed", path=p.name, err=str(exc)[:160])
             continue
     return None, None
@@ -417,7 +425,7 @@ def upload_init(cfg: Config, filename: str, size: int, sha256: str) -> ActionRes
             ):
                 received = tmp.stat().st_size
                 return ActionResult(ok=True, detail={"upload_id": meta["upload_id"], "offset": received, "name": name})
-        except Exception as exc:
+        except (OSError, ValueError, LookupError, AttributeError) as exc:
             from fanops.log import get_logger
 
             get_logger(cfg)("upload", "-", "meta_resume_failed", err=str(exc)[:160])
@@ -678,7 +686,7 @@ def run_ingest_thirdparty(cfg: Config) -> ActionResult:
             added = n - before  # THIS call's delta (sha256 dedup → 0 on a repeat)
         _archive_staged(cfg, staged)
         write_digest(Ledger.load(cfg), cfg)
-    except Exception as exc:
+    except (*LEDGER_ERRORS, *RENDER_ERRORS) as exc:
         from fanops.log import get_logger
 
         get_logger(cfg)("run", "-", "thirdparty_ingest_failed", err=str(exc)[:160])
@@ -706,7 +714,7 @@ def run_advance(cfg: Config, base_time: str | None = None, *, confirmed: bool = 
         )
     try:
         problems = Accounts.load(cfg).validate()  # malformed accounts.json -> clean error, not 500
-    except Exception as exc:
+    except CONTROL_FILE_ERRORS as exc:
         from fanops.log import get_logger
 
         get_logger(cfg)("run", "-", "advance_accounts_failed", err=str(exc)[:160])
@@ -732,7 +740,7 @@ def run_advance(cfg: Config, base_time: str | None = None, *, confirmed: bool = 
         # The error type IS the truth (ZernioAuthError -> ZERNIO_API_KEY, etc).
         key = Config.auth_key_name_from_error(exc)
         return ActionResult(ok=False, error=f"FATAL auth failure — check {key}: {str(exc)[:160]}")
-    except Exception as exc:
+    except (*LEDGER_ERRORS, *RENDER_ERRORS) as exc:
         from fanops.log import get_logger
 
         get_logger(cfg)("run", "-", "advance_failed", err=str(exc)[:160])
@@ -775,7 +783,7 @@ def run_prepare(
         )
     try:
         problems = Accounts.load(cfg).validate()  # malformed/empty-id accounts -> clean error, not 500
-    except Exception as exc:
+    except CONTROL_FILE_ERRORS as exc:
         from fanops.log import get_logger
 
         get_logger(cfg)("run", "-", "prepare_accounts_failed", err=str(exc)[:160])
@@ -824,7 +832,7 @@ def run_prepare(
                     # UI-LIE-FIX: derive the auth-key name from the EXCEPTION CLASS — the structural truth.
                     key = Config.auth_key_name_from_error(exc)
                     return ActionResult(ok=False, error=f"FATAL auth failure — check {key}: {str(exc)[:160]}")
-                except Exception as exc:
+                except (*LEDGER_ERRORS, *RENDER_ERRORS, LlmError) as exc:
                     from fanops.log import get_logger
 
                     get_logger(cfg)("run", "-", "prepare_failed", err=str(exc)[:160])

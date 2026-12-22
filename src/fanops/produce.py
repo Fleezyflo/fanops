@@ -27,6 +27,7 @@ from pathlib import Path
 from fanops.artifacts import infer_resume_stage
 from fanops.clip import _source_on_disk, render_aspects_for
 from fanops.config import Config
+from fanops.errors import RENDER_ERRORS, ControlFileError
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import Fmt, MomentState, SourceState
@@ -66,7 +67,7 @@ def _prewarm_hook_keyframes(cfg: Config, led: Ledger, source_id: str, *, log) ->
         try:
             segs = list(m.segments) if m.segments else None
             _window_frames(cfg, s, m.start, m.end, segments=segs)
-        except Exception as e:
+        except RENDER_ERRORS as e:
             log("produce", source_id, "warn", err=str(e)[:120])
 
 
@@ -100,7 +101,7 @@ def _produce_one(cfg: Config, source_id: str, aspects: set[Fmt], *, log) -> Sour
     err: str | None = None
     try:
         led = Ledger.load(cfg)
-    except Exception as e:
+    except ControlFileError as e:
         log(
             "produce", source_id, "error", err=str(e)[:120]
         )  # #9: a ledger-load failure HALTS this source's production -> error, not warn (alerting keys on error)
@@ -139,7 +140,7 @@ def _produce_one(cfg: Config, source_id: str, aspects: set[Fmt], *, log) -> Sour
             sig_src = s
         if _warm_signals(sig_src, resume_at):
             led = detect_signals(led, cfg, source_id)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001  one source failing must not stop the rest
         get_logger(cfg)("produce", source_id, "warn", err=str(e)[:120])
         err = f"{type(e).__name__}: {e}"
     on_disk = _source_on_disk(s)  # a missing source file renders nothing; the render stage logs it
@@ -149,12 +150,9 @@ def _produce_one(cfg: Config, source_id: str, aspects: set[Fmt], *, log) -> Sour
         if m.state is MomentState.decided and on_disk:
             try:
                 led, _ = render_aspects_for(led, cfg, m.id, aspects=aspects)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001  one moment failing must not stop the rest
                 get_logger(cfg)("produce", m.id, "warn", err=str(e)[:120])
-    try:
-        _prewarm_hook_keyframes(cfg, led, source_id, log=log)
-    except Exception as e:
-        get_logger(cfg)("produce", source_id, "warn", err=str(e)[:120])
+    _prewarm_hook_keyframes(cfg, led, source_id, log=log)
     return SourceResult(source_id, err)
 
 
@@ -199,7 +197,7 @@ def run_all(cfg: Config, aspects: set[Fmt], log) -> list[SourceResult]:
     results: list[SourceResult] = []
     try:
         led = Ledger.load(cfg)
-    except Exception as e:
+    except ControlFileError as e:
         log(
             "produce", "-", "error", err=str(e)[:120]
         )  # #9: a ledger-load failure HALTS the whole producer pass -> error, not warn (the SECOND load site; both must bump or the fix half-fixes)
@@ -212,7 +210,7 @@ def run_all(cfg: Config, aspects: set[Fmt], log) -> list[SourceResult]:
                 for fut in as_completed(futs):
                     try:
                         results.append(fut.result())  # each producer already fail-opens
-                    except Exception as e:
+                    except Exception as e:  # noqa: BLE001  one source failing must not stop the rest
                         get_logger(cfg)("produce", "-", "warn", err=f"worker crash: {type(e).__name__}: {str(e)[:120]}")
         else:
             results.extend(_produce_one(cfg, sid, aspects, log=log) for sid in ids)
@@ -222,6 +220,6 @@ def run_all(cfg: Config, aspects: set[Fmt], log) -> list[SourceResult]:
     if strategies:
         try:
             prewarm_approved_stitches(led, cfg, log, strategies=strategies)
-        except Exception as e:
+        except RENDER_ERRORS as e:
             get_logger(cfg)("produce", "-", "warn", err=str(e)[:120])
     return results

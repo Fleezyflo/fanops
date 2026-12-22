@@ -253,7 +253,7 @@ def _write_json_atomic(p: Path, obj) -> None:
 def capture_canary_baseline(cfg: Config, *, output: str) -> ActionResult:
     try:
         manifest = _build_manifest(cfg)
-    except Exception as exc:
+    except (sqlite3.Error, OSError, TypeError, ValueError) as exc:
         get_logger(cfg)("canary", "baseline", "capture_failed", level="error", err=str(exc)[:140])
         return _err(f"baseline capture failed: {str(exc)[:140]}")
     out = Path(output).expanduser()
@@ -386,7 +386,7 @@ def compare_canary_baseline(cfg: Config, *, baseline: str) -> ActionResult:
         return _err(f"invalid baseline — refusing to report a clean comparison: {shape_err}")
     try:
         cur = _build_manifest(cfg)
-    except Exception as exc:
+    except (sqlite3.Error, OSError, TypeError, ValueError) as exc:
         get_logger(cfg)("canary", "baseline", "compare_manifest_failed", level="error", err=str(exc)[:140])
         return _err(f"current manifest failed: {str(exc)[:140]}")
     p_man, c_man = prior["per_post_manifest"], cur["per_post_manifest"]

@@ -7,8 +7,9 @@ from datetime import datetime
 from pydantic import ValidationError
 
 from fanops.config import Config
-from fanops.errors import ToolchainMissingError, reason
+from fanops.errors import LEDGER_ERRORS, RENDER_ERRORS, LockBusyError, ToolchainMissingError, reason
 from fanops.ledger import Ledger
+from fanops.llm_errors import LlmError
 from fanops.log import get_logger
 from fanops.models import CaptionSet, ClipState, Platform, Post, PostState
 from fanops.studio.actions_common import ActionResult, _inherit_captions
@@ -225,7 +226,7 @@ def regenerate_caption(
             error=f"Regenerate needs `{cfg.llm_cli_binary}` on PATH (run "
             f"`fanops autopilot` once to enable auto mode): {str(exc)[:160]}",
         )
-    except Exception as exc:
+    except (LlmError, LockBusyError, OSError, ValueError) as exc:
         get_logger(cfg)("regenerate", post_id, "regenerate_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"regenerate failed: {str(exc)[:160]}")
     try:
@@ -306,7 +307,7 @@ def reburn_hook(
     snap.moments[mom_id] = mom.model_copy(update=moment_update)
     try:
         _, rc = render_moment(snap, cfg, mom_id, aspect=clip.aspect)
-    except Exception as exc:
+    except RENDER_ERRORS as exc:
         get_logger(cfg)("reburn", post_id, "reburn_render_failed", err=str(exc)[:120])
         return ActionResult(ok=False, error=f"re-burn render failed: {str(exc)[:120]}")
     if rc.state is ClipState.error:
@@ -328,7 +329,7 @@ def reburn_hook(
             else:
                 led2.clips[rc.id] = rc
             _stamp_edited(led2, post_id, now)
-    except Exception as exc:
+    except LEDGER_ERRORS as exc:
         get_logger(cfg)("reburn", post_id, "reburn_write_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"re-burn failed: {str(exc)[:160]}")
     return ActionResult(ok=True, detail={"post_id": post_id, "hook": hook, "hook_burned": hook_burned})
@@ -453,7 +454,7 @@ def regenerate_hook(
             error=f"Regenerate needs `{cfg.llm_cli_binary}` on PATH (run "
             f"`fanops autopilot` once to enable auto mode): {str(exc)[:160]}",
         )
-    except Exception as exc:
+    except (LlmError, LockBusyError, OSError, ValueError) as exc:
         get_logger(cfg)("regenerate_hook", post_id, "regenerate_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"regenerate failed: {str(exc)[:160]}")
     try:

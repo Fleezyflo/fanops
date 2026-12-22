@@ -1,10 +1,15 @@
 """MOL-352: fanops run --loop outer sleep loop over advance()."""
 
 import json
+from types import SimpleNamespace
 
 import pytest
 
+from fanops import cli
+from fanops.accounts import Accounts
 from fanops.cli import main
+from fanops.config import Config
+from fanops.ledger import Ledger
 
 
 def _setup_accounts(tmp_path, monkeypatch):
@@ -72,3 +77,41 @@ def test_oneshot_without_loop_unchanged(tmp_path, monkeypatch, capsys):
     assert main(["run", "--base-time", "2026-06-02T18:00:00Z"]) == 0
     out = capsys.readouterr().out
     assert '"heartbeat"' in out
+
+
+@pytest.mark.parametrize(("exc", "absorbed"), [(OSError("disk full"), True), (AttributeError("a bug"), False)])
+def test_an_unexpected_error_leaves_its_site_and_stops_at_the_tick(tmp_path, monkeypatch, capsys, exc, absorbed):
+    """`pipeline._publish_safe` absorbs what a publish pass raises. Anything else is a bug: it leaves the site, ends the
+    pass at `cli._tick`, and the loop lives on to the next tick."""
+    _setup_accounts(tmp_path, monkeypatch)
+    cfg = Config(root=tmp_path)
+
+    def boom(*_a, **_k):
+        raise exc
+
+    monkeypatch.setattr("fanops.pipeline.publish_due", boom)
+    status = cli._tick(cfg, "2026-01-01T00:00:00Z")
+    rows = [json.loads(line) for line in cfg.log_path.read_text().splitlines()]
+    halted = [r["err"] for r in rows if (r["stage"], r["outcome"]) == ("run", "halted")]
+    assert ("publish", "error") in {(r["stage"], r["outcome"]) for r in rows} if absorbed else halted
+    assert (status is not None, halted) == ((True, []) if absorbed else (False, ["AttributeError: a bug"]))
+    assert ("run halted: AttributeError: a bug" in capsys.readouterr().err) is not absorbed
+
+
+def test_one_clip_failing_to_crosspost_does_not_stop_the_rest(tmp_path, monkeypatch):
+    from fanops import crosspost
+
+    cfg = Config(root=tmp_path)
+    done = []
+
+    def mint(_led, _cfg, clip, _surfaces, **_kw):
+        if clip.id == "bad":
+            raise KeyError("lineage")
+        done.append(clip.id)
+
+    monkeypatch.setattr(crosspost, "_seed_clips", lambda _led: [SimpleNamespace(id=i) for i in ("a", "bad", "b")])
+    monkeypatch.setattr(crosspost, "_crosspost_clip", mint)
+    crosspost.crosspost_clips(Ledger(cfg), cfg, Accounts(cfg), base_time="2026-01-01T00:00:00Z")
+    rows = [json.loads(line) for line in cfg.log_path.read_text().splitlines()]
+    assert done == ["a", "b"]
+    assert [(r["unit_id"], r["level"], r["err"]) for r in rows] == [("bad", "error", "KeyError: 'lineage'")]

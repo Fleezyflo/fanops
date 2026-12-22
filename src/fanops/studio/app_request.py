@@ -55,21 +55,12 @@ def _month_arg() -> tuple[int, int]:
             return int(y), int(m)
         except (ValueError, TypeError):
             pass
-    zone = UTC
-    try:
-        from flask import current_app
+    from flask import current_app
 
-        from fanops.timeutil import _operator_zone
+    from fanops.timeutil import _operator_zone
 
-        cfg = current_app.config.get("FANOPS_CFG")
-        if cfg:
-            zone = _operator_zone(cfg) or UTC
-    except Exception as exc:
-        from fanops.errors import fail_open
-
-        with fail_open("studio.app_request._month_arg"):
-            raise exc
-    today = datetime.now(zone).date()
+    cfg = current_app.config.get("FANOPS_CFG")
+    today = datetime.now((_operator_zone(cfg) if cfg else None) or UTC).date()
     return today.year, today.month
 
 
