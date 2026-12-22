@@ -193,7 +193,7 @@ def test_killed_mid_write_recovers_prior_commit(tmp_path):
         conn.execute("PRAGMA wal_autocheckpoint=0")  # the commit stays in the WAL, out of the db file
         conn.execute("BEGIN IMMEDIATE")
         conn.execute("DELETE FROM ledger_meta")
-        conn.execute("DELETE FROM ledger_rows")
+        conn.execute("DELETE FROM sources")
         conn.execute("INSERT INTO ledger_meta(key, value) VALUES('schema_version', '99')")
         conn.execute("COMMIT")
         db_at_kill, whole_wal = store.db_path.read_bytes(), wal.read_bytes()

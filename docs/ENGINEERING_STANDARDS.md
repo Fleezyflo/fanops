@@ -234,6 +234,7 @@ merge-quality authority.
 
 Owned by the runtime (`ledger.py` migrations + `tests/test_ledger_sqlite_store.py`):
 - **A migration is justified only by a real on-disk shape change** — additive, idempotent, copy-on-write, **never wipes**; a hop-chain (`SCHEMA_VERSION` v0→v11).
+- **Row shape and storage layout are versioned apart.** Shape: `SCHEMA_VERSION` and `_MIGRATIONS` in `ledger.py`. Layout: `PRAGMA user_version` and `_STORE_MIGRATIONS` in `ledger_sqlite.py` (one table per map since v1). A layout step first copies the file to `00_control/ledger.pre-store-v<N>.sqlite`, and refuses to start when that copy already exists (`tests/test_ledger_sqlite.py`).
 - **Forward-compat via `extra="ignore"`** — a shape is dropped **only after every consumer is gone** (the migration is the on-disk half of a teardown).
 - **A ledger newer than the running code is refused loudly**, never loaded-and-field-dropped.
 - **A new feature is byte-identical when its flag is off** (§20).

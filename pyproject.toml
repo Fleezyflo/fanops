@@ -119,6 +119,8 @@ ignore = ["E501", "RUF001", "RUF002", "RUF003"]
 # T201: here a print is the output — CLI verbs, the logger's stderr echo, scripts and the hook protocol.
 "src/fanops/{cli,log,paths_rebase,recaption,stranded_posts,studio_desktop}.py" = ["T201"]
 "{scripts,.claude/hooks}/*" = ["T201"]
+# The SQL is built from the table names in _MAP_NAMES; every value is bound.
+"src/fanops/ledger_sqlite.py" = ["S608"]
 
 [tool.basedpyright]
 include = ["src"]
