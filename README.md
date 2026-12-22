@@ -72,11 +72,17 @@ that lands the change.
 ## Development
 
 ```bash
-uv sync --frozen --python 3.12 --extra dev --extra framing --extra igscrape --extra studio
-uv run pytest -q -n 0 tests/test_<x>.py         # before every push: the test files you touched
-uv run basedpyright -p .                        # types: a new error fails CI
-gh pr merge <n> --auto --squash --match-head-commit "$(git rev-parse HEAD)"   # land: GitHub merges on green
+make sync     # the environment CI's unit job uses
+make test     # before every push: the unit tests your changes affect
+make lint     # every pre-commit hook, on every file
+make types    # a new type error fails CI
+make fmt      # format, then apply ruff's safe fixes
+make cov      # coverage of the lines your branch changed, from a coverage.xml
+make land     # once the PR is open: GitHub merges it on green
 ```
+
+`make test` runs only the tests affected since its last run. The first run in a checkout runs the whole unit selection
+once, serially, to build that data.
 
 Install the git hooks once per clone, with the venv active. They lint what you stage, scan it for secrets, and refuse a
 push to `main`:
@@ -96,9 +102,9 @@ If `uv sync` or the hooks' first run stops on `CERTIFICATE_VERIFY_FAILED`, your 
 macOS build ships it. Set `SSL_CERT_FILE=/etc/ssl/cert.pem` for that command, or run `Install Certificates.command` from
 `/Applications/Python 3.12/` once.
 
-Never run the full suite locally; CI runs it on the pull request. The `unit`, `render smoke` and `studio smoke` jobs are
-required, and the real-tooling `e2e` job runs nightly. See [AGENTS.md](AGENTS.md), [docs/ENFORCEMENT.md](docs/ENFORCEMENT.md) and
-[tests/CLAUDE.md](tests/CLAUDE.md).
+CI runs every test on the pull request. The `unit`, `render smoke` and `studio smoke` jobs are required, and the
+real-tooling `e2e` job runs nightly on GitHub's runners. See [AGENTS.md](AGENTS.md),
+[docs/ENFORCEMENT.md](docs/ENFORCEMENT.md) and [tests/CLAUDE.md](tests/CLAUDE.md).
 
 ## License
 

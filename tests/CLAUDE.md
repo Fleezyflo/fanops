@@ -3,13 +3,13 @@
 
 ## How the suites run
 
-Before every push, run the test files your change touches, in your worktree:
+Before every push, run `make test` in your worktree. It runs the unit tests affected since its last run (pytest-testmon).
+The first run in a checkout runs the whole unit selection once, serially, to build that data.
 
-```bash
-uv run pytest -q -n 0 <files>
-```
+testmon follows Python code only. After changing a template, a doc or a workflow, also run the tests that read it:
+`uv run pytest -q -n 0 <files>`.
 
-Never run the full suite locally; CI runs it. What CI runs:
+CI still runs everything:
 
 - Required on every PR: the `unit` job, `uv run pytest -q -n auto -m "not integration and not slow and not smoke"`
   (hermetic, no ffmpeg/whisper/network); the `render smoke` job, two `tests/integration/` files on real ffmpeg; and the

@@ -146,7 +146,7 @@ Owned by the runtime + its regression locks (`tests/test_publish_lockfree.py`, `
 ## 9 · Testing — **[REFERENCE]** + owned craft rules
 
 Hard rules, mechanically held (see `docs/ENFORCEMENT.md` and `tests/CLAUDE.md`):
-- **Run the test files your change touches before every push**; CI runs the full suite, and nobody runs it locally.
+- **Run `make test` before every push**; it runs the unit tests your change affects, and CI runs the full suite.
 - **A hanging test is the bug**; the 60 s timeout is a deadlock guardrail, **never raised to pass**.
 - **Every guard test has a negative control** that fires on an injected defect.
 - **Test-first**; a lock must break to fix the defect, never pin it.

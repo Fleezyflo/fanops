@@ -16,17 +16,18 @@ You do **not** work from a hard-coded ticket list — it goes stale the moment a
 git fetch origin
 git worktree add ../fanops-<mol-id> -b cursor/mol-<id>-<slug> origin/main   # embed mol-<id> in the branch name
 cd ../fanops-<mol-id>
-uv sync --frozen --python 3.12 --extra dev --extra framing --extra igscrape --extra studio   # its OWN venv
+make sync   # its OWN venv
 ```
 
-Write the ticket's tests WITH the change. The commit hooks lint what you stage; run the test files you touched
-before every push: `uv run pytest -q -n 0 <files>`. Never run the full suite locally — parallel
-suites crash the machine; CI runs it on your PR. **Push after every green check** — unpushed work is the only work
-that can be lost. Conventional commits `fix(scope): … (MOL-xxx)`, one logical change each; commit by explicit path.
+Write the ticket's tests WITH the change. The commit hooks lint what you stage; run `make test` before every push. It
+runs the unit tests affected since its last run; the first run in a worktree runs the whole unit selection once,
+serially, to build that data. Never run a suite in parallel locally — that crashes the machine; CI runs everything on
+your PR. **Push after every green check** — unpushed work is the only work that can be lost. Conventional commits
+`fix(scope): … (MOL-xxx)`, one logical change each; commit by explicit path.
 
 ## The orchestrator lands
 
-Your finish line is: your touched tests green → push → open the PR to `main` → **report to
+Your finish line is: `make test` green → push → open the PR to `main` → **report to
 the orchestrator: `MOL-xxx PR #<n>, ready to land`**. It runs the landing command in `AGENTS.md` once, and GitHub
 merges the PR when the required checks go green. If CI goes red or `main` moves under you, fix it or re-sync per
 **Drift** below, push, and report again: the command has to be re-run for the new head.
@@ -39,7 +40,7 @@ and tell it.
 ## Drift is normal and SAFE — re-sync, never reset
 
 If `origin/main` advanced under you: commit → `git fetch origin && git merge origin/main` → resolve keeping BOTH
-sides → your touched tests → push. **Never** `git reset --hard`, **never** `git checkout -B … origin/main`,
+sides → `make test` → push. **Never** `git reset --hard`, **never** `git checkout -B … origin/main`,
 **never** abandon the worktree for the same ticket, **never** force-push. A conflict you can't reconcile → STOP and
 report `blocked: conflict on <file>`.
 
