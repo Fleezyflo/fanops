@@ -1,25 +1,27 @@
 import json
+
 import pytest
+
+from fanops.adjust import amplify, classify_outcomes, retire
+from fanops.agentstep import latest_request_id, request_path, response_path
+from fanops.clip import render_aspects_for
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import (
-    Post,
     Clip,
-    Moment,
-    Source,
-    PostState,
     ClipState,
-    MomentState,
-    SourceState,
-    Platform,
+    Fmt,
+    Moment,
     MomentDecision,
     MomentPick,
+    MomentState,
+    Platform,
+    Post,
+    PostState,
+    Source,
+    SourceState,
 )
-from fanops.agentstep import request_path, response_path, latest_request_id
-from fanops.adjust import classify_outcomes, amplify, retire
 from fanops.moments import ingest_moments
-from fanops.clip import render_aspects_for
-from fanops.models import Fmt
 from tests.fixtures.speech_segments import talk_seg
 
 
@@ -202,7 +204,7 @@ def test_retirement_needs_a_pool_not_a_data_point(tmp_path):
     led = _pool(Ledger.load(Config(root=tmp_path / "thin")), thin)
     assert classify_outcomes(led)["losers"] == []  # n=7 -> below the signal floor, retire nothing
     assert classify_outcomes(led)["winners"]  # ...while WINNERS are unaffected (amplify only mints)
-    grown = _pool(Ledger.load(Config(root=tmp_path / "grown")), thin + [("w7", 0.1)])
+    grown = _pool(Ledger.load(Config(root=tmp_path / "grown")), [*thin, ("w7", 0.1)])
     assert set(classify_outcomes(grown)["losers"]) == {"w7", "w8"}  # n=8 -> the floor is allowed to bind
 
 
@@ -270,7 +272,7 @@ def test_amplify_then_ingest_then_render_produces_new_clip(tmp_path, monkeypatch
     led = ingest_moments(led, cfg, "src_1")
     new = [m for m in led.moments_of("src_1") if m.content_token == "16.00-30.00"]
     assert len(new) == 1
-    led, clips = render_aspects_for(led, cfg, new[0].id, aspects={Fmt.r9x16})  # REAL ffmpeg (integration)
+    led, _clips = render_aspects_for(led, cfg, new[0].id, aspects={Fmt.r9x16})  # REAL ffmpeg (integration)
     # The amplified moment is wired up for rendering and survives the render pass.
     assert new[0].id in {m.id for m in led.moments_of("src_1")}
 

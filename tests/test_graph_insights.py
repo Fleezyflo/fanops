@@ -3,8 +3,9 @@
 # normalizes metric names to lift keys, and discriminates scope refusal from transient failure.
 # Pure-fixture (injected `get=`).
 import pytest
-from fanops.config import Config
+
 from fanops import meta_graph
+from fanops.config import Config
 from fanops.errors import MetaInsightsScopeError
 
 _TOKEN = "SECRET-meta-token-xyz"

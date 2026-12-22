@@ -1,9 +1,19 @@
 # tests/test_agentstep.py
 import json
+
+from fanops.agentstep import (
+    _attempts_path,
+    bump_attempts,
+    clear_attempts,
+    latest_request_id,
+    pending,
+    read_response,
+    response_path,
+    write_request,
+    write_response,
+)
 from fanops.config import Config
 from fanops.models import MomentDecision
-from fanops.agentstep import write_request, write_response, read_response, pending, response_path, latest_request_id
-from fanops.agentstep import _attempts_path, bump_attempts, clear_attempts
 
 
 def test_write_request_creates_file_with_id(tmp_path):

@@ -4,12 +4,14 @@
 # is ship_from_lock, not this cache. NO ledger, NO doctor gate.
 import inspect
 import json
+from datetime import UTC, datetime
+
 import pytest
-from datetime import datetime, timezone
-from fanops.config import Config
-from fanops.hashtags import METRIC_FIELD, _metric, load_measurements, ranked_tags
-from fanops.hashtag_refresh import refresh_store
 from hashtag_scrape_fakes import _FakeClient
+
+from fanops.config import Config
+from fanops.hashtag_refresh import refresh_store
+from fanops.hashtags import METRIC_FIELD, _metric, load_measurements, ranked_tags
 
 
 def _persona(cfg, *, pid="curator"):
@@ -77,6 +79,7 @@ def test_refresh_store_midpass_flush_survives_later_crash(tmp_path, monkeypatch)
     # A crash after that flush must keep the accrued tags (not roll back to empty/prior-only).
     # Only the 2nd hashtags.json replace may boom (the flush itself must land).
     from pathlib import Path
+
     from fanops import controlio
     from fanops import persona_store as persona_store_mod
 
@@ -177,11 +180,11 @@ def test_written_file_is_the_flat_record_shape_ranked_by_the_metric(tmp_path, mo
 def test_measurements_accrue_across_passes(tmp_path, monkeypatch):
     # A later pass that discovers a DIFFERENT slice must ADD to the evidence, not replace it.
     # Age past the 30d remesure floor so the anchor remesures and harvests the new co-tag (MOL-855).
-    from datetime import datetime, timezone, timedelta
+    from datetime import datetime, timedelta
 
     cfg = Config(root=tmp_path)
     _persona(cfg)
-    t0 = datetime(2026, 7, 1, tzinfo=timezone.utc)
+    t0 = datetime(2026, 7, 1, tzinfo=UTC)
     refresh_store(cfg, scrape_client=_FakeClient({"#hiphop": 500, "#alpha": 100}, cooccur="#alpha"), now=t0)
     refresh_store(
         cfg, scrape_client=_FakeClient({"#hiphop": 500, "#beta": 900}, cooccur="#beta"), now=t0 + timedelta(days=31)
@@ -277,7 +280,8 @@ def test_cmd_hashtags_discover_no_sources(tmp_path):
 
 def test_refresh_store_if_due_throttles_and_fail_open(tmp_path, monkeypatch):
     # MOL-525: gate on last_complete_pass inside the cache, NOT file mtime.
-    from datetime import datetime, timezone, timedelta
+    from datetime import datetime, timedelta
+
     from fanops.hashtag_refresh import refresh_store_if_due
     from fanops.ig_safari_shell import reset_safari_tick_slot
 
@@ -288,7 +292,7 @@ def test_refresh_store_if_due_throttles_and_fail_open(tmp_path, monkeypatch):
     assert not cfg.hashtags_path.exists()
     _persona(cfg)
     _write_sidecar(cfg, ["#hiphop"])
-    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
+    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=UTC)
     client = _FakeClient({"#hiphop": 10})
     assert refresh_store_if_due(cfg, scrape_client=client, now=t0)["refreshed"] is True
     assert cfg.hashtags_path.exists()
@@ -307,13 +311,14 @@ def test_throttled_pass_does_not_advance_complete_stamp(tmp_path, monkeypatch):
     """D-2 / MOL-525 (1): throttled writes must not buy (or extend) the 12h silence window.
 
     MOL-695: Instagram platform throttle also arms a cooldown — ticks before `until` must not re-open scrape."""
-    from datetime import datetime, timezone, timedelta
+    from datetime import datetime, timedelta
+
     from fanops.hashtag_refresh import refresh_store_if_due
     from fanops.hashtag_scrape_policy import _cooldown_path
 
     cfg = Config(root=tmp_path)
     _persona(cfg)
-    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
+    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=UTC)
     # First: measure successfully so we have a complete stamp + cache to preserve across a later throttle.
     refresh_store(cfg, scrape_client=_FakeClient({"#hiphop": 50}), now=t0)
     stamp = json.loads(cfg.hashtags_path.read_text())["last_complete_pass"]
@@ -333,13 +338,14 @@ def test_throttled_pass_does_not_advance_complete_stamp(tmp_path, monkeypatch):
 
 def test_scrape_throttle_cooldown_backoff_and_success_reset(tmp_path, monkeypatch):
     """MOL-695: throttle writes cooldown; ticks before until skip scrape; delays 30m→1h→2h→6h; success clears."""
-    from datetime import datetime, timezone, timedelta
+    from datetime import datetime, timedelta
+
     from fanops.hashtag_refresh import refresh_store_if_due
-    from fanops.hashtag_scrape_policy import _cooldown_path, _COOLDOWN_DELAYS_S
+    from fanops.hashtag_scrape_policy import _COOLDOWN_DELAYS_S, _cooldown_path
 
     cfg = Config(root=tmp_path)
     _persona(cfg)
-    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
+    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=UTC)
     # Empty cache + immediate throttle → measured=0 no-progress (no hashtags.json write) but cooldown lands.
     out0 = refresh_store(cfg, scrape_client=_FakeClient({"#hiphop": 50}, throttle_after=0), now=t0)
     assert out0["throttled"] is True and out0.get("aborted") == "RateLimitError"
@@ -392,16 +398,17 @@ def test_scrape_throttle_cooldown_backoff_and_success_reset(tmp_path, monkeypatc
 def test_checkpoint_freezes_layer_a_and_stops_reopening_scrape(tmp_path, monkeypatch):
     """HT3: Challenge* arms indefinite auth_death — never the 30m→6h ladder; ticks skip forever
     until scrape-login clears (not a 12h auto-resume)."""
-    from datetime import datetime, timezone, timedelta
+    from datetime import datetime, timedelta
+
     import fanops.ig_web_scrape as iws
     from fanops.hashtag_refresh import refresh_store_if_due
-    from fanops.hashtag_scrape_policy import _cooldown_path, _AUTH_DEATH_DELAY_S
+    from fanops.hashtag_scrape_policy import _AUTH_DEATH_DELAY_S, _cooldown_path
 
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u")
     cfg = Config(root=tmp_path)
     _persona(cfg)
     _write_sidecar(cfg, ["#hiphop"])
-    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
+    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=UTC)
     opens = {"n": 0}
     from instagrapi.exceptions import ChallengeRequired
 
@@ -428,14 +435,16 @@ def test_checkpoint_freezes_layer_a_and_stops_reopening_scrape(tmp_path, monkeyp
 
 def test_login_required_arms_the_laddered_cooldown(tmp_path, monkeypatch):
     """HT3: LoginRequired is auth death — indefinite hold, never the 30m→6h ladder."""
-    from datetime import datetime, timezone, timedelta
+    from datetime import datetime, timedelta
+
     from instagrapi.exceptions import LoginRequired
+
     from fanops.hashtag_refresh import refresh_store_if_due
-    from fanops.hashtag_scrape_policy import _cooldown_path, _AUTH_DEATH_DELAY_S, _AUTH_DEATH_REASON
+    from fanops.hashtag_scrape_policy import _AUTH_DEATH_DELAY_S, _AUTH_DEATH_REASON, _cooldown_path
 
     cfg = Config(root=tmp_path)
     _persona(cfg)
-    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
+    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=UTC)
     out = refresh_store(cfg, scrape_client=_FakeClient({}, refuse=LoginRequired("login_required")), now=t0)
     assert out["aborted"] == _AUTH_DEATH_REASON and out["written"] is False
     cd = json.loads(_cooldown_path(cfg).read_text())
@@ -455,13 +464,14 @@ def test_login_required_arms_the_laddered_cooldown(tmp_path, monkeypatch):
 
 def test_expired_loginrequired_is_stripped_from_cooldown(tmp_path, monkeypatch):
     """HT3: auth-hold reasons never auto-scrub when until passes — scrape-login only."""
-    from datetime import datetime, timezone
+    from datetime import datetime
+
     from fanops.controlio import write_json_atomic
     from fanops.hashtag_scrape_policy import _cooldown_path, _healthy_scrape_users, scrape_user_blocked
 
     cfg = Config(root=tmp_path)
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "perca.late")
-    now = datetime(2026, 8, 19, 18, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 8, 19, 18, 0, tzinfo=UTC)
     write_json_atomic(
         _cooldown_path(cfg),
         {
@@ -485,16 +495,18 @@ def test_expired_loginrequired_is_stripped_from_cooldown(tmp_path, monkeypatch):
 
 def test_expired_session_at_fetch_arms_the_login_cooldown(tmp_path, monkeypatch):
     """HT3: dead session at first hashtag_info arms auth_death; ticks never re-hit / ladder."""
-    from datetime import datetime, timezone, timedelta
-    from fanops.hashtag_refresh import refresh_store_if_due
-    from fanops.hashtag_scrape_policy import _cooldown_path, _AUTH_DEATH_DELAY_S, _AUTH_DEATH_REASON
+    from datetime import datetime, timedelta
+
     from instagrapi.exceptions import LoginRequired
+
+    from fanops.hashtag_refresh import refresh_store_if_due
+    from fanops.hashtag_scrape_policy import _AUTH_DEATH_DELAY_S, _AUTH_DEATH_REASON, _cooldown_path
 
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u")
     cfg = Config(root=tmp_path)
     _persona(cfg)
     _write_sidecar(cfg, ["#hiphop"])
-    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
+    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=UTC)
     clients: list[_FakeClient] = []
 
     def make_client():
@@ -533,7 +545,7 @@ def _log_recs(cfg, outcome=None):
 def test_outage_level_rises_with_the_streak_and_the_stall():
     """MOL-794: how loud a freeze is must be a FUNCTION of how long it has held, never a constant."""
     from fanops.hashtag_refresh import _REFRESH_CADENCE_S
-    from fanops.hashtag_scrape_policy import _outage_level, _COOLDOWN_DELAYS_S
+    from fanops.hashtag_scrape_policy import _COOLDOWN_DELAYS_S, _outage_level
 
     c = _REFRESH_CADENCE_S
     assert _outage_level(1, 0.0, c) == "info"  # one skipped tick is routine backoff
@@ -551,13 +563,14 @@ def test_sustained_cooldown_skip_escalates_instead_of_fading(tmp_path):
     outage (`store_refresh_skipped reason=cooldown`) logged at info, so a five-day dead scrape session
     got quieter the longer it lasted. A skip under a freeze that has outlived the cadence now says so at
     its own severity, keyed only on state already on disk: the streak, and the age of the last pass."""
-    from datetime import datetime, timezone, timedelta
+    from datetime import datetime, timedelta
+
     from fanops.hashtag_refresh import refresh_store_if_due
     from fanops.hashtag_scrape_policy import _cooldown_path
 
     cfg = Config(root=tmp_path)
     _persona(cfg)
-    t0 = datetime(2026, 8, 7, 10, 23, tzinfo=timezone.utc)
+    t0 = datetime(2026, 8, 7, 10, 23, tzinfo=UTC)
     _cooldown_path(cfg).parent.mkdir(parents=True, exist_ok=True)
     _cooldown_path(cfg).write_text(
         json.dumps(
@@ -585,13 +598,14 @@ def test_sustained_cooldown_skip_escalates_instead_of_fading(tmp_path):
 def test_a_first_cooldown_skip_stays_quiet(tmp_path):
     """The negative control for MOL-794: escalation that fires on the FIRST skip is noise with a new
     name. A 30m backoff behind a pass that completed an hour ago is routine and must log nothing."""
-    from datetime import datetime, timezone, timedelta
+    from datetime import datetime, timedelta
+
     from fanops.hashtag_refresh import refresh_store_if_due
     from fanops.hashtag_scrape_policy import _cooldown_path
 
     cfg = Config(root=tmp_path)
     _persona(cfg)
-    t0 = datetime(2026, 8, 7, 10, 23, tzinfo=timezone.utc)
+    t0 = datetime(2026, 8, 7, 10, 23, tzinfo=UTC)
     _cooldown_path(cfg).parent.mkdir(parents=True, exist_ok=True)
     _cooldown_path(cfg).write_text(
         json.dumps(
@@ -614,12 +628,13 @@ def test_rearming_during_a_long_stall_logs_louder_than_info(tmp_path):
     """The other half of the inversion: the PASS-END arm sites logged at the default `info` while the
     open-client arm sites hard-coded `error` — one event class, two severities. The first arm behind a
     fresh pass stays `info`; the same arm behind a five-day stall is an error."""
-    from datetime import datetime, timezone, timedelta
+    from datetime import datetime, timedelta
+
     from instagrapi.exceptions import LoginRequired
 
     cfg = Config(root=tmp_path)
     _persona(cfg)
-    t0 = datetime(2026, 8, 7, 10, 23, tzinfo=timezone.utc)
+    t0 = datetime(2026, 8, 7, 10, 23, tzinfo=UTC)
     cfg.hashtags_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.hashtags_path.write_text(
         json.dumps(
@@ -650,13 +665,14 @@ def test_partial_progress_then_throttle_still_arms_a_cooldown(tmp_path, monkeypa
     """MOL-854 (was MOL-727): never `_clear_cooldown` when `ig_throttled` — clear-then-rearm reset the
     streak to 1 (cooldown sawtooth) and wiped day-budget keys. Partial progress still writes evidence;
     the stop signal arms AND the prior streak keeps climbing."""
-    from datetime import datetime, timezone, timedelta
+    from datetime import datetime, timedelta
+
     from fanops.hashtag_refresh import refresh_store_if_due
-    from fanops.hashtag_scrape_policy import _cooldown_path, _persist_cooldown, _COOLDOWN_DELAYS_S
+    from fanops.hashtag_scrape_policy import _COOLDOWN_DELAYS_S, _cooldown_path, _persist_cooldown
 
     cfg = Config(root=tmp_path)
     _persona(cfg)
-    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
+    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=UTC)
     _persist_cooldown(cfg, t0 - timedelta(hours=3), reason="throttle")
     _persist_cooldown(cfg, t0 - timedelta(hours=2), reason="throttle")  # prior streak = 2
     # #hiphop measures, harvests #alpha, and the co-tag's medias_top throttles: measured=1 + throttle.
@@ -681,9 +697,11 @@ def test_partial_progress_then_throttle_still_arms_a_cooldown(tmp_path, monkeypa
 
 def test_partial_progress_then_login_required_still_arms_a_cooldown(tmp_path, monkeypatch):
     """HT3: partial progress then LoginRequired arms auth_death (not the ladder) and leaves incomplete."""
-    from datetime import datetime, timezone, timedelta
+    from datetime import datetime, timedelta
+
     from instagrapi.exceptions import LoginRequired
-    from fanops.hashtag_scrape_policy import _cooldown_path, _AUTH_DEATH_DELAY_S, _AUTH_DEATH_REASON
+
+    from fanops.hashtag_scrape_policy import _AUTH_DEATH_DELAY_S, _AUTH_DEATH_REASON, _cooldown_path
 
     class _DeadAfterFirst(_FakeClient):
         """First tag lands; the session dies on the next medias_top."""
@@ -695,7 +713,7 @@ def test_partial_progress_then_login_required_still_arms_a_cooldown(tmp_path, mo
 
     cfg = Config(root=tmp_path)
     _persona(cfg)
-    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
+    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=UTC)
     out = refresh_store(cfg, scrape_client=_DeadAfterFirst({"#hiphop": 50, "#alpha": 100}, cooccur="#alpha"), now=t0)
     assert out["measured"] == 1 and out["written"] is True
     assert out["throttled"] is True
@@ -711,6 +729,7 @@ def test_graph_measures_the_remeasure_only_and_safari_keeps_the_rest():
     """Meta Graph Hashtag Search is the remeasure's first source, never the Layer A harvest; the Safari scrape
     path stays for what Graph does not reach."""
     import inspect
+
     from fanops import hashtag_refresh as hashtag_refresh_mod
 
     src = inspect.getsource(hashtag_refresh_mod._refresh_pass)
@@ -721,11 +740,12 @@ def test_graph_measures_the_remeasure_only_and_safari_keeps_the_rest():
 
 def test_clear_cooldown_keeps_per_account_updated_at(tmp_path):
     """Per-user clear must not wipe accounts[user].updated_at that _persist_cooldown wrote."""
-    from datetime import datetime, timezone, timedelta
+    from datetime import datetime, timedelta
+
     from fanops.hashtag_scrape_policy import _clear_cooldown, _cooldown_path, _persist_cooldown
 
     cfg = Config(root=tmp_path)
-    t0 = datetime(2026, 8, 11, 12, 0, tzinfo=timezone.utc)
+    t0 = datetime(2026, 8, 11, 12, 0, tzinfo=UTC)
     _persist_cooldown(cfg, t0, reason="checkpoint", delay_s=12 * 3600, user="mark", used_delta=1)
     frozen = json.loads(_cooldown_path(cfg).read_text())["accounts"]["mark"]
     assert frozen.get("updated_at") == t0.isoformat()
@@ -748,6 +768,7 @@ def test_scrape_login_clears_only_the_safari_logged_in_users_auth_hold(tmp_path,
     user's auth_death clears; a login-wall user keeps its hold and is told which Safari window to log in to; a
     Safari refusal keeps its own text. instagrapi is never imported."""
     import sys
+
     import fanops.ig_hashtag_scrape as igs
     import fanops.ig_safari_shell as shell
     from fanops.hashtag_refresh import cmd_hashtags_scrape_login
@@ -763,7 +784,7 @@ def test_scrape_login_clears_only_the_safari_logged_in_users_auth_hold(tmp_path,
     users = ["markmakmouly", "cisumwolfhom", "perca.late"]
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", ",".join(users))
     cfg = Config(root=tmp_path)
-    t0 = datetime(2026, 12, 19, 12, 0, tzinfo=timezone.utc)
+    t0 = datetime(2026, 12, 19, 12, 0, tzinfo=UTC)
     for u in users:
         _persist_cooldown(cfg, t0, reason=_AUTH_DEATH_REASON, delay_s=_AUTH_DEATH_DELAY_S, user=u)
     refusal = (
@@ -807,7 +828,7 @@ def test_scrape_login_exits_2_when_no_safari_seat_is_logged_in(tmp_path, monkeyp
     cfg = Config(root=tmp_path)
     _persist_cooldown(
         cfg,
-        datetime(2026, 12, 19, tzinfo=timezone.utc),
+        datetime(2026, 12, 19, tzinfo=UTC),
         reason=_AUTH_DEATH_REASON,
         delay_s=_AUTH_DEATH_DELAY_S,
         user="a",
@@ -822,13 +843,14 @@ def test_scrape_login_exits_2_when_no_safari_seat_is_logged_in(tmp_path, monkeyp
 
 def test_healthy_scrape_users_lru_oldest_updated_at_first(tmp_path, monkeypatch):
     """LRU policy: missing updated_at first; then oldest; open_web_session(user=None) uses that head."""
-    from datetime import datetime, timezone
+    from datetime import datetime
+
     from fanops.hashtag_scrape_policy import _clear_cooldown, _healthy_scrape_users, _persist_cooldown
     from fanops.ig_web_scrape import open_web_session
 
     cfg = Config(root=tmp_path)
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "a,b,c")
-    t0 = datetime(2026, 8, 11, 12, 0, tzinfo=timezone.utc)
+    t0 = datetime(2026, 8, 11, 12, 0, tzinfo=UTC)
     _persist_cooldown(cfg, t0, reason="throttle", user="a", used_delta=1)
     _clear_cooldown(cfg, now=t0, used_delta=0, user="a")
     _persist_cooldown(cfg, t0, reason="throttle", user="b", used_delta=1)
@@ -839,13 +861,14 @@ def test_healthy_scrape_users_lru_oldest_updated_at_first(tmp_path, monkeypatch)
 
 def test_healthy_scrape_users_default_skips_loginrequired_freeze(tmp_path, monkeypatch):
     """Layer A remesure must still skip a LoginRequired freeze (lock walk does not retry it)."""
-    from datetime import datetime, timezone
+    from datetime import datetime
+
     from fanops.controlio import write_json_atomic
     from fanops.hashtag_scrape_policy import _cooldown_path, _healthy_scrape_users
 
     cfg = Config(root=tmp_path)
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "mark,cisum")
-    t0 = datetime(2026, 8, 18, 14, 0, tzinfo=timezone.utc)
+    t0 = datetime(2026, 8, 18, 14, 0, tzinfo=UTC)
     write_json_atomic(
         _cooldown_path(cfg),
         {
@@ -861,14 +884,15 @@ def test_healthy_scrape_users_default_skips_loginrequired_freeze(tmp_path, monke
 
 
 def test_corrupt_cooldown_refuses_the_tick_and_keeps_the_file(tmp_path):
-    from datetime import datetime, timezone
+    from datetime import datetime
+
     from fanops.hashtag_refresh import refresh_store_if_due
     from fanops.hashtag_scrape_policy import _cooldown_path
 
     cfg = Config(root=tmp_path)
     _persona(cfg)
     _write_sidecar(cfg, ["#hiphop"])
-    t0 = datetime(2026, 7, 1, tzinfo=timezone.utc)
+    t0 = datetime(2026, 7, 1, tzinfo=UTC)
     _cooldown_path(cfg).parent.mkdir(parents=True, exist_ok=True)
     _cooldown_path(cfg).write_text("{not-json")
     client = _FakeClient({"#hiphop": 10})
@@ -883,13 +907,14 @@ def test_corrupt_cooldown_is_an_error_scrape_outage_with_a_remedy_that_clears_it
     `scrape_outage` at error from the first tick, naming the file, the parse error and the operator's
     remedy; following the remedy (delete the file) lets the next tick measure. Fails on main: the tick
     returned `reason: "error: …"` and logged only `refresh_error` at info — no `scrape_outage` at all."""
-    from datetime import datetime, timezone
+    from datetime import datetime
+
     from fanops.hashtag_refresh import refresh_store_if_due
     from fanops.hashtag_scrape_policy import _cooldown_path
 
     cfg = Config(root=tmp_path)
     _write_sidecar(cfg, ["#hiphop"])
-    t0 = datetime(2026, 7, 1, tzinfo=timezone.utc)
+    t0 = datetime(2026, 7, 1, tzinfo=UTC)
     _cooldown_path(cfg).parent.mkdir(parents=True, exist_ok=True)
     _cooldown_path(cfg).write_text("{not-json")
     client = _FakeClient({"#hiphop": 10})
@@ -911,11 +936,11 @@ def test_corrupt_cooldown_is_an_error_scrape_outage_with_a_remedy_that_clears_it
 
 def test_zero_progress_pass_preserves_hashtags_bytes(tmp_path, monkeypatch):
     """MOL-695: measured==0 with no tag mutation → byte/mtime-identical hashtags.json."""
-    from datetime import datetime, timezone, timedelta
+    from datetime import datetime, timedelta
 
     cfg = Config(root=tmp_path)
     _persona(cfg)
-    t0 = datetime(2026, 7, 1, tzinfo=timezone.utc)
+    t0 = datetime(2026, 7, 1, tzinfo=UTC)
     refresh_store(cfg, scrape_client=_FakeClient({"#hiphop": 50}), now=t0)
     before = cfg.hashtags_path.read_bytes()
     mtime = cfg.hashtags_path.stat().st_mtime_ns
@@ -932,11 +957,11 @@ def test_zero_progress_pass_preserves_hashtags_bytes(tmp_path, monkeypatch):
 
 def test_empty_due_queue_with_sessions_advances_complete_stamp(tmp_path, monkeypatch):
     """Empty due queue must not fake no_scrape when session peers exist; advance last_complete_pass."""
-    from datetime import datetime, timezone, timedelta
+    from datetime import datetime, timedelta
 
     cfg = Config(root=tmp_path)
     _persona(cfg)
-    now = datetime(2026, 8, 11, 12, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 8, 11, 12, 0, tzinfo=UTC)
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "markmakmouly,cisumwolfhom,perca.late")
     measured_at = (now - timedelta(days=1)).isoformat()
     old_stamp = (now - timedelta(hours=13)).isoformat()
@@ -968,11 +993,11 @@ def test_zero_progress_still_writes_when_tag_records_mutate(tmp_path, monkeypatc
 
     The zero-progress skip compares the write projection against the map ON DISK — comparing it against
     another projection would hide eviction, since the projection is what evicts."""
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     cfg = Config(root=tmp_path)
     _persona(cfg)
-    now = datetime(2026, 7, 28, tzinfo=timezone.utc)
+    now = datetime(2026, 7, 28, tzinfo=UTC)
     cfg.hashtags_path.parent.mkdir(parents=True, exist_ok=True)
     # Orphan non-anchor with dead `from` — _records_for_write evicts it even with no new measures.
     cfg.hashtags_path.write_text(
@@ -1065,11 +1090,11 @@ def test_try_cap_stop_with_progress_still_writes(tmp_path, monkeypatch):
 
 def test_eviction_only_write_does_not_touch_persona_corpus(tmp_path, monkeypatch):
     """measured==0 pass that writes only because an orphan was evicted leaves corpus empty."""
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     cfg = Config(root=tmp_path)
     pid = _persona(cfg)
-    now = datetime(2026, 7, 28, tzinfo=timezone.utc)
+    now = datetime(2026, 7, 28, tzinfo=UTC)
     cfg.hashtags_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.hashtags_path.write_text(
         json.dumps(
@@ -1101,10 +1126,11 @@ def test_eviction_only_write_does_not_touch_persona_corpus(tmp_path, monkeypatch
 
 def test_refresh_pass_priority_queue_due_tiers(tmp_path, monkeypatch):
     """MOL-855: unmeasured anchor → missing volume → ≥30d remesure (oldest first); <30d skipped."""
-    from datetime import datetime, timezone, timedelta
+    from datetime import datetime, timedelta
+
     from fanops import persona_store as persona_store_mod
 
-    now = datetime(2026, 7, 29, 12, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 7, 29, 12, 0, tzinfo=UTC)
     cfg = Config(root=tmp_path)
     persona_store_mod.add_persona(cfg, name="A", voice="x", niche=["newroot"], id="a")
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1172,10 +1198,11 @@ def test_refresh_pass_priority_queue_due_tiers(tmp_path, monkeypatch):
 
 def test_due_remesure_always_calls_hashtag_info_and_medias_top(tmp_path, monkeypatch):
     """MOL-856: remesure with a still-fresh media_count_at still spends hashtag_info + medias_top."""
-    from datetime import datetime, timezone, timedelta
+    from datetime import datetime, timedelta
+
     from fanops import persona_store as persona_store_mod
 
-    now = datetime(2026, 7, 29, 12, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 7, 29, 12, 0, tzinfo=UTC)
     cfg = Config(root=tmp_path)
     persona_store_mod.add_persona(cfg, name="A", voice="x", niche=["hiphop"], id="a")
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1210,10 +1237,11 @@ def test_stalest_remeasure_reaches_known_before_fresh_anchor(tmp_path, monkeypat
     """MOL-855 due tiers: missing-volume known beats a freshly-measured anchor.
 
     Under throttle, a missing-volume known tag must run before remesuring a fresh anchor."""
-    from fanops import persona_store as persona_store_mod
-    from datetime import datetime, timezone, timedelta
+    from datetime import datetime, timedelta
 
-    now = datetime(2026, 7, 2, 0, 0, tzinfo=timezone.utc)
+    from fanops import persona_store as persona_store_mod
+
+    now = datetime(2026, 7, 2, 0, 0, tzinfo=UTC)
     cfg = Config(root=tmp_path)
     persona_store_mod.add_persona(cfg, name="A", voice="x", niche=["freshanchor"], id="a")
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1292,9 +1320,8 @@ def test_scrape_try_cap_default_clears_a_full_cache_remeasure(tmp_path):
     """MOL-854 + MOL-855: per-pass try_cap is a small ceiling; UTC day budget is the local governor.
     Due-tiered queue means the small cap need not clear every cached tag each pass."""
     import fanops.fanops_hashtags as fh
-    from fanops import config
+    from fanops import config, hashtag_scrape_policy
     from fanops import hashtag_refresh as hashtag_refresh_mod
-    from fanops import hashtag_scrape_policy
     from fanops.settings import Settings
 
     assert config._SCRAPE_TRY_CAP_DEFAULT == 25
@@ -1311,15 +1338,16 @@ def test_scrape_try_cap_default_clears_a_full_cache_remeasure(tmp_path):
 
 def test_used_counter_does_not_skip_refresh(tmp_path, monkeypatch):
     """HT3: day-budget exhausted → refresh skips as cooldown/budget (honest block, not telemetry)."""
-    from datetime import datetime, timezone, timedelta
+    from datetime import datetime, timedelta
+
     from fanops import hashtag_scrape_policy as hashtag_scrape_policy_mod
+    from fanops.controlio import write_json_atomic
     from fanops.hashtag_refresh import refresh_store_if_due
     from fanops.hashtag_scrape_policy import _cooldown_path
-    from fanops.controlio import write_json_atomic
 
     cfg = Config(root=tmp_path)
     _persona(cfg)
-    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
+    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=UTC)
     cfg.hashtags_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.hashtags_path.write_text(
         json.dumps(
@@ -1388,9 +1416,9 @@ def test_refresh_store_cotags_measure_before_remeasure(tmp_path, monkeypatch):
 
 
 def datetime_for_pass():
-    from datetime import datetime, timezone
+    from datetime import datetime
 
-    return datetime(2026, 7, 2, 0, 0, tzinfo=timezone.utc)
+    return datetime(2026, 7, 2, 0, 0, tzinfo=UTC)
 
 
 def test_run_tick_logs_non_fresh_hashtag_skip(tmp_path, monkeypatch):
@@ -1455,7 +1483,7 @@ def test_refresh_store_if_due_corrupt_personas_does_not_abort(tmp_path, monkeypa
     _write_corrupt_personas(cfg)
     reset_safari_tick_slot()
     r = refresh_store_if_due(
-        cfg, max_age_s=10, scrape_client=_FakeClient({"#beta": 900}), now=datetime(2026, 7, 21, tzinfo=timezone.utc)
+        cfg, max_age_s=10, scrape_client=_FakeClient({"#beta": 900}), now=datetime(2026, 7, 21, tzinfo=UTC)
     )
     assert r.get("aborted") != "corrupt_personas"
     assert r["refreshed"] is True
@@ -1477,8 +1505,8 @@ def test_cmd_hashtags_refresh_no_sidecar_exits_2(tmp_path, monkeypatch):
 
 def test_layer_a_emits_one_client_no_session_clones(tmp_path, monkeypatch):
     """MOL-698/MOL-855: no session clones; _refresh_pass is sequential (no ThreadPool / Lock / waves)."""
-    from fanops import hashtag_refresh as hashtag_refresh_mod
     import fanops.ig_hashtag_scrape as igs
+    from fanops import hashtag_refresh as hashtag_refresh_mod
 
     assert not hasattr(igs, "session_client"), "session-clone fan-out must stay deleted"
     src = inspect.getsource(hashtag_refresh_mod._refresh_pass)
@@ -1509,13 +1537,14 @@ def test_refresh_store_early_aborts_on_login_required(tmp_path, monkeypatch):
 
 def test_per_account_freeze_rotates_via_open_web_session(tmp_path, monkeypatch):
     """MOL-858: open_web_session skips a frozen peer and opens the next account."""
-    from datetime import datetime, timezone
-    from fanops.ig_web_scrape import open_web_session
+    from datetime import datetime
+
     from fanops.hashtag_scrape_policy import _persist_cooldown, _read_active_cooldown
+    from fanops.ig_web_scrape import open_web_session
 
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "dead,live")
     cfg = Config(root=tmp_path)
-    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
+    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=UTC)
     _persist_cooldown(cfg, t0, reason="login_required", user="dead")
     c = open_web_session(cfg, fetch=lambda *_a: {})
     assert getattr(c, "_fanops_scrape_user", None) == "live"
@@ -1524,14 +1553,15 @@ def test_per_account_freeze_rotates_via_open_web_session(tmp_path, monkeypatch):
 
 def test_read_active_cooldown_used_peer_is_healthy(tmp_path, monkeypatch):
     """HT3: frozen peer + day-budget-exhausted peer → global cooldown (budget), not open."""
-    from datetime import datetime, timezone
-    from fanops.hashtag_scrape_policy import _SCRAPE_DAY_BUDGET, _cooldown_path, _read_active_cooldown
+    from datetime import datetime
+
     from fanops.controlio import write_json_atomic
+    from fanops.hashtag_scrape_policy import _SCRAPE_DAY_BUDGET, _cooldown_path, _read_active_cooldown
 
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "dead,spent")
     cfg = Config(root=tmp_path)
     _persona(cfg)
-    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
+    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=UTC)
     write_json_atomic(
         _cooldown_path(cfg),
         {
@@ -1554,14 +1584,15 @@ def test_read_active_cooldown_used_peer_is_healthy(tmp_path, monkeypatch):
 def test_a_spent_day_budget_names_when_scraping_comes_back(tmp_path, monkeypatch):
     """The doctor printed `scrape frozen (budget) until ?` on 21 Dec 2026: the budget view carried no `until`. The
     budget is a UTC day's (`_day_used`), so it comes back at the next UTC midnight, and the view says so."""
-    from datetime import datetime, timezone
-    from fanops.hashtag_scrape_policy import _SCRAPE_DAY_BUDGET, _cooldown_path, _read_active_cooldown
+    from datetime import datetime
+
     from fanops.controlio import write_json_atomic
+    from fanops.hashtag_scrape_policy import _SCRAPE_DAY_BUDGET, _cooldown_path, _read_active_cooldown
 
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "dead,spent")
     cfg = Config(root=tmp_path)
     _persona(cfg)
-    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
+    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=UTC)
     write_json_atomic(
         _cooldown_path(cfg),
         {
@@ -1584,13 +1615,13 @@ def test_a_spent_day_budget_names_when_scraping_comes_back(tmp_path, monkeypatch
 def test_refresh_store_opens_when_used_is_high(tmp_path, monkeypatch):
     """HT3: day budget exhausted → remesure skips (cooldown/budget), does not open Safari."""
     import fanops.ig_web_scrape as iws
+    from fanops.controlio import write_json_atomic
     from fanops.hashtag_refresh import _remesure_sidecar
     from fanops.hashtag_scrape_policy import _SCRAPE_DAY_BUDGET, _cooldown_path
-    from fanops.controlio import write_json_atomic
 
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "spent")
     cfg = Config(root=tmp_path)
-    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
+    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=UTC)
     write_json_atomic(_cooldown_path(cfg), {"accounts": {"spent": {"day": "2026-07-01", "used": _SCRAPE_DAY_BUDGET}}})
     seen = []
 
@@ -1607,15 +1638,16 @@ def test_refresh_store_opens_when_used_is_high(tmp_path, monkeypatch):
 
 def test_all_peers_frozen_skips_refresh(tmp_path, monkeypatch):
     """MOL-858: skip with cooldown only when every scrape peer is frozen/budgeted."""
-    from datetime import datetime, timezone, timedelta
+    from datetime import datetime, timedelta
+
+    from fanops.controlio import write_json_atomic
     from fanops.hashtag_refresh import refresh_store_if_due
     from fanops.hashtag_scrape_policy import _cooldown_path
-    from fanops.controlio import write_json_atomic
 
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "a,b")
     cfg = Config(root=tmp_path)
     _persona(cfg)
-    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
+    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=UTC)
     cfg.hashtags_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.hashtags_path.write_text(json.dumps({"last_complete_pass": (t0 - timedelta(hours=13)).isoformat()}))
     write_json_atomic(
@@ -1648,16 +1680,18 @@ def test_all_peers_frozen_skips_refresh(tmp_path, monkeypatch):
 
 def test_per_account_throttle_persists_under_accounts_user(tmp_path, monkeypatch):
     """MOL-858: in-pass throttle arms accounts[user] (not a global top-level until) when user is known."""
-    from datetime import datetime, timezone, timedelta
-    from instagrapi.exceptions import RateLimitError
-    from fanops.hashtag_refresh import refresh_store
-    from fanops.hashtag_scrape_policy import _cooldown_path, _COOLDOWN_DELAYS_S
+    from datetime import datetime, timedelta
+
     from hashtag_scrape_fakes import _Media
+    from instagrapi.exceptions import RateLimitError
+
+    from fanops.hashtag_refresh import refresh_store
+    from fanops.hashtag_scrape_policy import _COOLDOWN_DELAYS_S, _cooldown_path
 
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u1")
     cfg = Config(root=tmp_path)
     _persona(cfg)
-    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
+    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=UTC)
     # Prior streak=2 with expired until so u1 is still pickable (not actively frozen).
     from fanops.controlio import write_json_atomic
 
@@ -1738,7 +1772,7 @@ def test_refresh_pass_two_ready_users_both_charged(tmp_path, monkeypatch):
         return c
 
     monkeypatch.setattr(iws, "open_web_session", fake_open)
-    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
+    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=UTC)
     out = _remesure_sidecar(cfg, names=names, now=t0)
     assert out.get("written") is True and out["measured"] >= 2
     assert opened == ["u1", "u2"]
@@ -1747,11 +1781,12 @@ def test_refresh_pass_two_ready_users_both_charged(tmp_path, monkeypatch):
 
 def test_refresh_pass_head_throttle_peer_continues(tmp_path, monkeypatch):
     """MOL-900: head in-loop throttle freezes head; peer continues same queue cursor."""
-    import fanops.ig_web_scrape as iws
+    from hashtag_scrape_fakes import _Media
     from instagrapi.exceptions import RateLimitError
+
+    import fanops.ig_web_scrape as iws
     from fanops.hashtag_refresh import _remesure_sidecar
     from fanops.hashtag_scrape_policy import _cooldown_path
-    from hashtag_scrape_fakes import _Media
 
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u1,u2")
     monkeypatch.setenv("FANOPS_HASHTAG_SCRAPE_TRY_CAP", "10")
@@ -1783,7 +1818,7 @@ def test_refresh_pass_head_throttle_peer_continues(tmp_path, monkeypatch):
         return c
 
     monkeypatch.setattr(iws, "open_web_session", fake_open)
-    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
+    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=UTC)
     out = _remesure_sidecar(cfg, names=names, now=t0)
     assert out["measured"] >= 1
     cd = json.loads(_cooldown_path(cfg).read_text())
@@ -1813,16 +1848,18 @@ def test_refresh_pass_injected_client_no_roster_walk(tmp_path, monkeypatch):
 def test_platform_error_from_the_opener_in_multi_account_walk_arms_cooldown(tmp_path, monkeypatch):
     """MOL-913 escape path: bare Exception from open_web_session in the multi-account walk arms cooldown
     via `_freeze_for` (B7). Without except Exception, platform errors skip freeze entirely."""
-    from datetime import datetime, timezone, timedelta
+    from datetime import datetime, timedelta
+
+    from instagrapi.exceptions import ChallengeRequired
+
     import fanops.ig_web_scrape as iws
     from fanops.hashtag_refresh import _remesure_sidecar
-    from fanops.hashtag_scrape_policy import _cooldown_path, _AUTH_DEATH_DELAY_S
-    from instagrapi.exceptions import ChallengeRequired
+    from fanops.hashtag_scrape_policy import _AUTH_DEATH_DELAY_S, _cooldown_path
 
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u1,u2")
     cfg = Config(root=tmp_path)
     _persona(cfg)
-    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
+    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=UTC)
     opens = []
 
     def fake_open(cfg, user=None, **_k):
@@ -1846,6 +1883,7 @@ def test_platform_error_from_the_opener_in_multi_account_walk_arms_cooldown(tmp_
 def test_run_once_does_not_expand_vocab():
     """HV1-PR4: the run loop (_cmd_run_pass, historically _run_once) must not restock vocab."""
     import inspect
+
     from fanops.cli import _cmd_run_pass
 
     src = inspect.getsource(_cmd_run_pass)
@@ -1857,14 +1895,15 @@ def test_run_once_does_not_expand_vocab():
 
 def test_refresh_store_if_due_skips_when_lock_claimed_safari_slot(tmp_path):
     """HT5: remesure must not open Safari when lock walk already claimed the tick slot."""
-    from datetime import datetime, timezone
+    from datetime import datetime
+
     from fanops.hashtag_refresh import refresh_store_if_due
     from fanops.ig_safari_shell import mark_safari_tick_slot
 
     cfg = Config(root=tmp_path)
     _persona(cfg)
     _write_sidecar(cfg, ["#alpha"])
-    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
+    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=UTC)
     mark_safari_tick_slot("lock")
     client = _FakeClient({"#alpha": 10})
     out = refresh_store_if_due(cfg, scrape_client=client, now=t0, max_age_s=10)
@@ -1874,13 +1913,15 @@ def test_refresh_store_if_due_skips_when_lock_claimed_safari_slot(tmp_path):
 
 def test_tick_lock_then_remesure_one_safari_consumer(tmp_path, monkeypatch):
     """HT5: lock walk marks the tick slot; remesure on the same tick stays off Safari."""
-    from datetime import datetime, timezone
+    from datetime import datetime
+
+    from test_source_tags import _Hit, _Media, _ok_graph, _SearchClient, _write_whisper
+
     from fanops.hashtag_refresh import refresh_store_if_due
     from fanops.ig_safari_shell import reset_safari_tick_slot, safari_tick_slot_claimed
     from fanops.ledger import Ledger
     from fanops.models import Source, SourceState
     from fanops.source_tags_walk import lock_ready_sources
-    from test_source_tags import _Hit, _SearchClient, _Media, _ok_graph, _write_whisper
 
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "mark")
     cfg = Config(root=tmp_path)
@@ -1895,7 +1936,7 @@ def test_tick_lock_then_remesure_one_safari_consumer(tmp_path, monkeypatch):
         cfg, open_client_fn=lambda c, user=None, **k: scrape, research_fn=lambda *_a: ["music"], **_ok_graph()
     )
     assert safari_tick_slot_claimed() == "lock"
-    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
+    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=UTC)
     rem = _FakeClient({"#side": 10, "#alpha": 9})
     out = refresh_store_if_due(cfg, scrape_client=rem, now=t0, max_age_s=10)
     assert out["refreshed"] is False and out["reason"] == "safari_tick_slot"
@@ -1906,7 +1947,8 @@ def test_a_pending_native_lock_does_not_block_the_remesure(tmp_path):
     """NEGATIVE CONTROL (Unit: ig-tag-freshness). The remesure used to wait until every native source was
     researched (`locks_pending`), so one unfinished lock walk stopped every Instagram measurement for
     months. The lock walk keeps first claim on the tick's Safari slot instead: a free slot is used."""
-    from datetime import datetime, timezone
+    from datetime import datetime
+
     from fanops.hashtag_refresh import refresh_store_if_due
     from fanops.ig_safari_shell import reset_safari_tick_slot, safari_tick_slot_claimed
     from fanops.ledger import Ledger
@@ -1919,7 +1961,7 @@ def test_a_pending_native_lock_does_not_block_the_remesure(tmp_path):
     led.save()
     _write_sidecar(cfg, ["#alpha"], sid="src_done")
     reset_safari_tick_slot()
-    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
+    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=UTC)
     client = _FakeClient({"#alpha": 10})
     out = refresh_store_if_due(cfg, scrape_client=client, now=t0, max_age_s=10)
     assert out["refreshed"] is True and client.media_calls == ["alpha"]
@@ -1930,7 +1972,8 @@ def test_pending_locks_cannot_hide_an_unreadable_cooldown(tmp_path):
     """A torn cooldown file is the tick's verdict even while a native lock is unfinished.
 
     The read used to sit behind `locks_pending`, so the outage existed only in doctor."""
-    from datetime import datetime, timezone
+    from datetime import datetime
+
     from fanops.hashtag_refresh import refresh_store_if_due
     from fanops.hashtag_scrape_policy import _cooldown_path
     from fanops.ig_safari_shell import reset_safari_tick_slot
@@ -1946,7 +1989,7 @@ def test_pending_locks_cannot_hide_an_unreadable_cooldown(tmp_path):
     _cooldown_path(cfg).parent.mkdir(parents=True, exist_ok=True)
     _cooldown_path(cfg).write_text("{not-json")
     reset_safari_tick_slot()
-    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
+    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=UTC)
     client = _FakeClient({"#alpha": 10})
     out = refresh_store_if_due(cfg, scrape_client=client, now=t0, max_age_s=10)
     assert out == {"refreshed": False, "reason": "cooldown", "level": "error", "cooldown_reason": "cooldown_unreadable"}
@@ -1959,7 +2002,8 @@ def test_pending_locks_cannot_hide_an_unreadable_cooldown(tmp_path):
 
 def test_pending_locks_cannot_hide_an_active_cooldown(tmp_path):
     """A live freeze is the tick's verdict while a native lock is unfinished — same order."""
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
+
     from fanops.hashtag_refresh import refresh_store_if_due
     from fanops.hashtag_scrape_policy import _cooldown_path
     from fanops.ig_safari_shell import reset_safari_tick_slot
@@ -1972,7 +2016,7 @@ def test_pending_locks_cannot_hide_an_active_cooldown(tmp_path):
     led.add_source(Source(id="src_pending", source_path=str(tmp_path / "a.mp4"), state=SourceState.catalogued))
     led.save()
     _write_sidecar(cfg, ["#alpha"], sid="src_done")
-    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
+    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=UTC)
     _cooldown_path(cfg).parent.mkdir(parents=True, exist_ok=True)
     _cooldown_path(cfg).write_text(
         json.dumps(
@@ -1994,7 +2038,8 @@ def test_pending_locks_cannot_hide_an_active_cooldown(tmp_path):
 
 def test_refresh_store_if_due_runs_when_all_locks_complete(tmp_path):
     """G2: when every native source is stamped, remesure path is unchanged."""
-    from datetime import datetime, timezone
+    from datetime import datetime
+
     from fanops.hashtag_refresh import refresh_store_if_due
     from fanops.ig_safari_shell import reset_safari_tick_slot
     from fanops.ledger import Ledger
@@ -2007,7 +2052,7 @@ def test_refresh_store_if_due_runs_when_all_locks_complete(tmp_path):
     led.save()
     _write_sidecar(cfg, ["#alpha"], sid="src_1")
     reset_safari_tick_slot()
-    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
+    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=UTC)
     client = _FakeClient({"#alpha": 10})
     out = refresh_store_if_due(cfg, scrape_client=client, now=t0, max_age_s=10)
     assert out["refreshed"] is True
@@ -2017,14 +2062,16 @@ def test_refresh_store_if_due_runs_when_all_locks_complete(tmp_path):
 def test_lock_tick_still_runs_when_remesure_deferred(tmp_path, monkeypatch):
     """The lock walk keeps first claim on the tick's Safari slot: with no demanded tag due it opens Safari,
     and the remesure waits for a tick the slot is free."""
-    from datetime import datetime, timezone
+    from datetime import datetime
+
+    from test_source_tags import _Hit, _Media, _ok_graph, _SearchClient, _write_whisper
+
     from fanops.hashtag_refresh import refresh_store_if_due
     from fanops.ig_safari_shell import reset_safari_tick_slot, safari_tick_slot_claimed
     from fanops.ledger import Ledger
     from fanops.models import Source, SourceState
     from fanops.source_tags_sidecar import load_source_tag_locks
     from fanops.source_tags_walk import lock_ready_sources
-    from test_source_tags import _Hit, _SearchClient, _Media, _ok_graph, _write_whisper
 
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "mark")
     cfg = Config(root=tmp_path)
@@ -2058,7 +2105,7 @@ def test_lock_tick_still_runs_when_remesure_deferred(tmp_path, monkeypatch):
     assert table["src_new"]["researched_at"]
     assert not table.get("src_old", {}).get("researched_at")
     assert safari_tick_slot_claimed() == "lock"
-    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
+    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=UTC)
     rem = _FakeClient({"#side": 10})
     out = refresh_store_if_due(cfg, scrape_client=rem, now=t0, max_age_s=10)
     assert out["refreshed"] is False and out["reason"] == "safari_tick_slot"
@@ -2067,12 +2114,13 @@ def test_lock_tick_still_runs_when_remesure_deferred(tmp_path, monkeypatch):
 
 def test_refresh_store_if_due_empty_sidecar_is_clean_noop(tmp_path, monkeypatch):
     """Empty sidecar → refreshed False, not discovery_skip_no_niche, no scrape."""
-    from datetime import datetime, timezone
+    from datetime import datetime
+
     from fanops.hashtag_refresh import refresh_store_if_due
 
     cfg = Config(root=tmp_path)
     _persona(cfg)
-    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
+    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=UTC)
     client = _FakeClient({"#hiphop": 10, "#alpha": 9})
     out = refresh_store_if_due(cfg, scrape_client=client, now=t0)
     assert out["refreshed"] is False
@@ -2083,14 +2131,15 @@ def test_refresh_store_if_due_empty_sidecar_is_clean_noop(tmp_path, monkeypatch)
 
 def test_refresh_store_if_due_queue_is_sidecar_not_niche_terms(tmp_path, monkeypatch):
     """Tick visits pile∪lock union only — persona niche is not the queue."""
-    from datetime import datetime, timezone
+    from datetime import datetime
+
     from fanops.hashtag_refresh import refresh_store_if_due
 
     cfg = Config(root=tmp_path)
     _persona(cfg)
     _write_sidecar(cfg, ["#alpha"], sid="s1", lock=["#beta"])
     _write_sidecar(cfg, ["#beta", "#gamma"], sid="s2")
-    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
+    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=UTC)
     client = _FakeClient({"#hiphop": 99, "#alpha": 10, "#beta": 11, "#gamma": 12})
     out = refresh_store_if_due(cfg, scrape_client=client, now=t0)
     assert out["refreshed"] is True
@@ -2103,15 +2152,16 @@ def test_refresh_store_if_due_queue_is_sidecar_not_niche_terms(tmp_path, monkeyp
 
 def test_refresh_store_if_due_does_not_harvest_cotags_or_call_layer_a(tmp_path, monkeypatch):
     """Cotag / persona discovery must not run from the tick."""
-    from datetime import datetime, timezone
-    from fanops import hashtag_refresh
+    from datetime import datetime
+
     import fanops.persona_research as pr
+    from fanops import hashtag_refresh
     from fanops.hashtag_refresh import refresh_store_if_due
 
     cfg = Config(root=tmp_path)
     _persona(cfg)
     _write_sidecar(cfg, ["#alpha"])
-    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
+    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=UTC)
 
     def boom(*_a, **_k):
         raise AssertionError("tick must not call Layer A discovery")
@@ -2129,7 +2179,8 @@ def test_refresh_store_if_due_does_not_harvest_cotags_or_call_layer_a(tmp_path, 
 
 def test_refresh_store_if_due_caps_30_unique_names_per_7_days(tmp_path, monkeypatch):
     """Exact-name quota: at most 30 unique sidecar names remesured in 7 days."""
-    from datetime import datetime, timezone, timedelta
+    from datetime import datetime, timedelta
+
     from fanops.hashtag_refresh import refresh_store_if_due
     from fanops.ig_safari_shell import reset_safari_tick_slot
 
@@ -2137,7 +2188,7 @@ def test_refresh_store_if_due_caps_30_unique_names_per_7_days(tmp_path, monkeypa
     cfg = Config(root=tmp_path)
     names = [f"#t{i:02d}" for i in range(35)]
     _write_sidecar(cfg, names)
-    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
+    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=UTC)
     metrics = {n: float(10 + i) for i, n in enumerate(names)}
     client = _FakeClient(metrics)
     out = refresh_store_if_due(cfg, scrape_client=client, now=t0)
@@ -2161,6 +2212,7 @@ def test_refresh_store_if_due_caps_30_unique_names_per_7_days(tmp_path, monkeypa
 def test_caption_request_has_no_content_tags_key():
     """HV1-PR4 / PR3: request_captions and regen do not import or emit content_tags."""
     import inspect
+
     from fanops.caption import request_captions
     from fanops.studio.actions_edit import regenerate_caption
 
@@ -2219,7 +2271,8 @@ def test_ht4_refresh_store_harvest_without_client_refuses_instagrapi(tmp_path, m
 def test_tick_remesure_without_a_safari_seat_aborts_no_scrape_with_the_reason(tmp_path, monkeypatch):
     """Safari refusing the seat (closed window, System Events without permission) aborts the remesure as
     no_scrape — our state, no freeze — carrying the refusal's own text; nothing is written."""
-    from datetime import datetime, timezone
+    from datetime import datetime
+
     import fanops.ig_hashtag_scrape as igs
     from fanops.hashtag_refresh import refresh_store_if_due
     from fanops.hashtag_scrape_policy import _cooldown_path
@@ -2227,7 +2280,7 @@ def test_tick_remesure_without_a_safari_seat_aborts_no_scrape_with_the_reason(tm
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u")
     cfg = Config(root=tmp_path)
     _write_sidecar(cfg, ["#alpha"])
-    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
+    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=UTC)
     refusal = 'safari could not open Instagram in the "u" profile window: not allowed assistive access. (-1719)'
 
     def refuse(*_a, **_k):
@@ -2244,7 +2297,8 @@ def test_tick_remesure_without_a_safari_seat_aborts_no_scrape_with_the_reason(tm
 
 def test_tick_remesure_dumps_and_envelope_still_use_safari(tmp_path, monkeypatch):
     """Chrome dumps on disk change nothing: the remesure opens the Safari seat (open_web_session) only."""
-    from datetime import datetime, timezone
+    from datetime import datetime
+
     import fanops.ig_web_scrape as iws
     from fanops.hashtag_refresh import refresh_store_if_due
     from fanops.ig_hashtag_scrape import scrape_chrome_profile_dir
@@ -2255,7 +2309,7 @@ def test_tick_remesure_dumps_and_envelope_still_use_safari(tmp_path, monkeypatch
     chrome = scrape_chrome_profile_dir(cfg, "u")
     chrome.mkdir(parents=True, exist_ok=True)
     (chrome / "Cookies").write_text("not-a-real-dump")
-    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
+    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=UTC)
     _boom_chrome_tick(monkeypatch)
     opened = []
 
@@ -2287,8 +2341,9 @@ def test_refresh_store_if_due_dumps_do_not_count_as_configured(tmp_path, monkeyp
 
 def test_tick_remesure_used_does_not_block_lock_walk(tmp_path, monkeypatch):
     """HT3: used≥day budget blocks remesure cooldown and the lock picker."""
-    from datetime import datetime, timezone
+    from datetime import datetime
     from types import SimpleNamespace
+
     import fanops.ig_web_scrape as iws
     from fanops.controlio import write_json_atomic
     from fanops.hashtag_refresh import refresh_store_if_due
@@ -2299,7 +2354,7 @@ def test_tick_remesure_used_does_not_block_lock_walk(tmp_path, monkeypatch):
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u")
     cfg = Config(root=tmp_path)
     _write_sidecar(cfg, ["#alpha"])
-    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
+    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=UTC)
     write_json_atomic(_cooldown_path(cfg), {"accounts": {"u": {"day": "2026-07-01", "used": _SCRAPE_DAY_BUDGET}}})
     assert scrape_user_blocked(cfg, "u", t0) is True
     opens = []
@@ -2327,15 +2382,17 @@ def test_tick_remesure_used_does_not_block_lock_walk(tmp_path, monkeypatch):
 
 def test_lock_then_remesure_still_runs(tmp_path, monkeypatch):
     """HT5: after lock walk claims the tick Safari slot, remesure must not run."""
-    from datetime import datetime, timezone
+    from datetime import datetime
+
+    from test_source_tags import _Hit, _Media, _SearchClient
+
     from fanops.hashtag_refresh import refresh_store_if_due
     from fanops.source_tags_walk import _iter_lock_clients
-    from test_source_tags import _Hit, _SearchClient, _Media
 
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u")
     cfg = Config(root=tmp_path)
     _write_sidecar(cfg, ["#alpha"])
-    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
+    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=UTC)
     client = _SearchClient({"music": [_Hit("music")]}, media_by_tag={"#music": [_Media(1, "", play_count=8)]})
     list(_iter_lock_clients(cfg, client=None, open_client_fn=lambda c, user=None, **k: client, now=t0))
     out = refresh_store_if_due(cfg, max_age_s=1, now=t0, scrape_client=_FakeClient({"#alpha": 10}))
@@ -2346,6 +2403,7 @@ def test_tick_remesure_source_has_no_dump_login_or_chrome():
     """Tick path source opens the Safari seat (open_web_session); never the instagrapi envelope, dump_settings,
     login(), or Google Chrome."""
     import inspect
+
     from fanops import hashtag_refresh as hashtag_refresh_mod
 
     src = inspect.getsource(hashtag_refresh_mod._refresh_pass) + inspect.getsource(
@@ -2362,7 +2420,8 @@ def test_tick_remesure_keyword_search_writes_measurement_fields(tmp_path, monkey
     """Remesure over IgWebSession's keyword search persists the load_measurements contract: the 7-day Reel like
     max (the field `tag_activity._instagram` reads), the like median, no plays and no volume (the search serves
     neither). NEGATIVE CONTROL: a record's numeric id survives the remesure; a new record's id is its own name."""
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
+
     import fanops.ig_hashtag_scrape as igs
     from fanops import ig_safari_shell
     from fanops.hashtag_refresh import refresh_store_if_due
@@ -2373,7 +2432,7 @@ def test_tick_remesure_keyword_search_writes_measurement_fields(tmp_path, monkey
     ig_safari_shell._LAST_REQUEST_MONO.clear()
     cfg = Config(root=tmp_path)
     _write_sidecar(cfg, ["#alpha", "#beta"])
-    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
+    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=UTC)
     cfg.hashtags_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.hashtags_path.write_text(
         json.dumps(
@@ -2425,15 +2484,17 @@ def test_carried_reel_max_is_not_recent(tmp_path):
     """NEGATIVE CONTROL (Unit: tag-activity-per-platform). A remesure whose Top sample has no recent Reel
     carries the old 7-day max forward (MOL-691) under a fresh `measured_at`. Without a time of its own, an
     8-day-old Reel read as "recent" to anything that trusted `measured_at`."""
-    from datetime import datetime, timedelta, timezone
-    from fanops.hashtag_refresh import refresh_store_if_due
-    from fanops.ig_safari_shell import reset_safari_tick_slot
-    from fanops.hashtags import load_measurements
+    from datetime import datetime, timedelta
+
     from hashtag_scrape_fakes import _Media
+
+    from fanops.hashtag_refresh import refresh_store_if_due
+    from fanops.hashtags import load_measurements
+    from fanops.ig_safari_shell import reset_safari_tick_slot
 
     cfg = Config(root=tmp_path)
     _write_sidecar(cfg, ["#torylanez"])
-    t0 = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+    t0 = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
     reel = _Media(700, "", play_count=900, product_type="clips", taken_at=t0 - timedelta(days=1))
     assert refresh_store_if_due(cfg, scrape_client=_FakeClient(media_by_tag={"#torylanez": [reel]}), now=t0)[
         "refreshed"
@@ -2467,7 +2528,8 @@ def test_tick_remesure_opens_web_session_per_listed_user(tmp_path, monkeypatch):
     """Tick remesure calls open_web_session(cfg, user=u) for listed users — the module attribute it resolves —
     and never touches instagrapi: with instagrapi unimportable the pass still measures."""
     import sys
-    from datetime import datetime, timezone
+    from datetime import datetime
+
     import fanops.ig_web_scrape as iws
     from fanops.hashtag_refresh import refresh_store_if_due
 
@@ -2476,7 +2538,7 @@ def test_tick_remesure_opens_web_session_per_listed_user(tmp_path, monkeypatch):
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "markmakmouly,cisumwolfhom")
     cfg = Config(root=tmp_path)
     _write_sidecar(cfg, ["#alpha"])
-    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
+    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=UTC)
     seen = []
     _boom_chrome_tick(monkeypatch)
 
@@ -2494,8 +2556,10 @@ def test_tick_remesure_opens_web_session_per_listed_user(tmp_path, monkeypatch):
 
 def test_ht3_auth_death_never_ladder(tmp_path, monkeypatch):
     """HT3 acceptance: LoginRequired / ChallengeRequired → auth_death, not 30m ladder."""
-    from datetime import datetime, timezone, timedelta
+    from datetime import datetime, timedelta
+
     from instagrapi.exceptions import ChallengeRequired, LoginRequired
+
     from fanops.hashtag_scrape_policy import (
         _AUTH_DEATH_DELAY_S,
         _AUTH_DEATH_REASON,
@@ -2512,7 +2576,7 @@ def test_ht3_auth_death_never_ladder(tmp_path, monkeypatch):
     reason2, delay2 = _freeze_for(ChallengeRequired("challenge_required"))
     assert reason2 == _AUTH_DEATH_REASON and delay2 == _AUTH_DEATH_DELAY_S
     cfg = Config(root=tmp_path)
-    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
+    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=UTC)
     rec = _persist_cooldown(cfg, t0, reason=reason, delay_s=delay, user="u")
     assert rec["reason"] == _AUTH_DEATH_REASON
     # Past every ladder rung — still blocked; clock does not clear auth death.
@@ -2523,7 +2587,8 @@ def test_ht3_auth_death_never_ladder(tmp_path, monkeypatch):
 
 def test_ht3_scrape_user_blocked_day_budget(tmp_path, monkeypatch):
     """HT3 acceptance: day-budget exhausted accounts are blocked (not freeze-only)."""
-    from datetime import datetime, timezone
+    from datetime import datetime
+
     from fanops.controlio import write_json_atomic
     from fanops.hashtag_scrape_policy import (
         _SCRAPE_DAY_BUDGET,
@@ -2535,7 +2600,7 @@ def test_ht3_scrape_user_blocked_day_budget(tmp_path, monkeypatch):
 
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "spent")
     cfg = Config(root=tmp_path)
-    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
+    t0 = datetime(2026, 7, 1, 12, 0, tzinfo=UTC)
     write_json_atomic(_cooldown_path(cfg), {"accounts": {"spent": {"day": "2026-07-01", "used": _SCRAPE_DAY_BUDGET}}})
     assert _day_room(cfg, "spent", t0) == 0
     assert scrape_user_blocked(cfg, "spent", t0) is True
@@ -2545,7 +2610,7 @@ def test_ht3_scrape_user_blocked_day_budget(tmp_path, monkeypatch):
 
 # ---- U3c: the Instagram tags unsent posts can ship stay measured inside 7 days (Unit: ig-tag-freshness) ----
 
-_T0 = datetime(2026, 12, 16, 12, 0, tzinfo=timezone.utc)
+_T0 = datetime(2026, 12, 16, 12, 0, tzinfo=UTC)
 
 
 def _demanded(cfg, posts, *, sid="src_1", answered=()):
@@ -2590,6 +2655,7 @@ def _measured(cfg, at_by_tag, *, reel=500.0):
 def _reel(now):
     """A Top row that is a Reel from the day before `now`: 700 likes, 900 plays."""
     from datetime import timedelta
+
     from hashtag_scrape_fakes import _Media
 
     return _Media(700, "", play_count=900, product_type="clips", taken_at=now - timedelta(days=1))
@@ -2600,6 +2666,7 @@ def test_a_demanded_tag_is_measured_again_before_it_goes_stale(tmp_path):
     30-names-per-7-days window, and a counted name was measured again only once it left the window: it went
     stale at 7 days and held the post. A demanded name is now measured again first, and stays recent."""
     from datetime import timedelta
+
     from fanops.hashtag_refresh import refresh_store_if_due
     from fanops.tag_activity import recent_activity
 
@@ -2624,7 +2691,7 @@ def test_demanded_tags_come_before_never_measured_pile_names(tmp_path, monkeypat
     pile = [f"#a{i:02d}" for i in range(35)]
     _write_sidecar(cfg, pile, sid="src_old")
     _demanded(cfg, {"p1": ["#zz1", "#zz2", "#zz3"]})
-    client = _FakeClient({t: 5.0 for t in pile + ["#zz1", "#zz2", "#zz3"]})
+    client = _FakeClient(dict.fromkeys([*pile, "#zz1", "#zz2", "#zz3"], 5.0))
     assert refresh_store_if_due(cfg, scrape_client=client, now=_T0)["refreshed"] is True
     assert client.media_calls == ["zz1", "zz2", "zz3"]
 
@@ -2633,6 +2700,7 @@ def test_the_most_demanded_tag_is_measured_first(tmp_path, monkeypatch):
     """NEGATIVE CONTROL. Rank is the number of unsent posts that can ship the tag: a tick that reaches one
     name measures the most demanded one, not the first by name."""
     from datetime import timedelta
+
     from fanops.hashtag_refresh import refresh_store_if_due
     from fanops.ig_safari_shell import reset_safari_tick_slot
 
@@ -2650,6 +2718,7 @@ def test_an_exact_miss_is_never_demanded_or_visited(tmp_path, monkeypatch):
     """NEGATIVE CONTROL. A name the lock walk's exact search did not find never gets a record, so it was due,
     and first, on every pass. It is left out unless something measured it after all."""
     from datetime import timedelta
+
     from fanops.hashtag_refresh import refresh_store_if_due
     from fanops.ig_safari_shell import reset_safari_tick_slot
 
@@ -2674,18 +2743,20 @@ def test_demand_keeps_30_tags_fresh_and_never_measures_more_than_30_in_7_days(tm
     7 days. The 30 most demanded are measured again before they go stale; once posts stop needing them they
     age out of the window, and the tags posts need now take their slots."""
     from datetime import timedelta
+
+    from tag_line_fakes import name_tags
+
     from fanops.hashtag_refresh import refresh_store_if_due
     from fanops.ig_safari_shell import reset_safari_tick_slot
     from fanops.ledger import Ledger
     from fanops.tag_activity import MAX_AGE
-    from tag_line_fakes import name_tags
 
     monkeypatch.setenv("FANOPS_HASHTAG_SCRAPE_TRY_CAP", "40")
     cfg = Config(root=tmp_path)
     first = [f"#t{i:02d}" for i in range(30)]
     second = [f"#u{i:02d}" for i in range(15)]
     _demanded(cfg, {"p1": first, "p2": second})
-    client = _FakeClient({t: 5.0 for t in first + second})
+    client = _FakeClient(dict.fromkeys(first + second, 5.0))
     seen: list[tuple[datetime, str]] = []
     for k in range(36):  # a pass every 12h for 18 days
         now = _T0 + timedelta(hours=12 * k)
@@ -2707,9 +2778,11 @@ def test_an_early_re_measure_never_re_dates_a_carried_reel(tmp_path):
     """MOL-691 holds under the early re-measure: a new Top sample with no recent Reel carries the old 7-day
     max with its own time, so the tag still goes quiet 7 days after that Reel was measured."""
     from datetime import timedelta
+
+    from hashtag_scrape_fakes import _Media
+
     from fanops.hashtag_refresh import refresh_store_if_due
     from fanops.tag_activity import recent_activity
-    from hashtag_scrape_fakes import _Media
 
     cfg = Config(root=tmp_path)
     _demanded(cfg, {"p1": ["#alpha"]}, answered=["#alpha"])
@@ -2741,7 +2814,7 @@ def test_the_refresh_verb_measures_demanded_tags_first(tmp_path, monkeypatch):
     clients = []
 
     def fake_open(_cfg, user=None, **_k):
-        c = _FakeClient({t: 5.0 for t in pile + ["#zz1"]})
+        c = _FakeClient(dict.fromkeys([*pile, "#zz1"], 5.0))
         c._fanops_scrape_user = user or "u"
         clients.append(c)
         return c
@@ -2755,13 +2828,15 @@ def _tick(cfg, monkeypatch, tmp_path):
     """One `_cmd_run_pass` whose advance is the real lock walk over an unfinished native source, every network
     edge replaced. Returns (users the walk's Safari opener opened, clients the remesure's opener opened)."""
     from types import SimpleNamespace
+
+    from test_source_tags import _Hit, _Media, _ok_graph, _SearchClient, _write_whisper
+
     import fanops.cli as cli
     import fanops.ig_web_scrape as iws
     from fanops.ig_safari_shell import safari_tick_slot_claimed
     from fanops.ledger import Ledger
     from fanops.models import Source, SourceState
     from fanops.source_tags_walk import lock_ready_sources
-    from test_source_tags import _Hit, _Media, _SearchClient, _ok_graph, _write_whisper
 
     monkeypatch.chdir(tmp_path)
     led = Ledger.load(cfg)
@@ -2782,7 +2857,7 @@ def _tick(cfg, monkeypatch, tmp_path):
         return _SearchClient({"music": [_Hit("music")]}, media_by_tag={"#music": [_Media(1, "", play_count=8)]})
 
     def remesure_open(_cfg, user=None, **_k):
-        c = _FakeClient(media_by_tag={"#alpha": [_reel(datetime.now(timezone.utc))]})
+        c = _FakeClient(media_by_tag={"#alpha": [_reel(datetime.now(UTC))]})
         c._fanops_scrape_user = user
         remesure.append(c)
         return c
@@ -2811,7 +2886,7 @@ def test_a_due_demanded_tag_takes_the_tick_from_the_lock_walk(tmp_path, monkeypa
 
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "mark")
     cfg = Config(root=tmp_path)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     _demanded(cfg, {"p1": ["#alpha"]}, answered=["#alpha"])
     _measured(cfg, {"#alpha": now - timedelta(days=6, hours=1)})
     walk, remesure = _tick(cfg, monkeypatch, tmp_path)
@@ -2829,7 +2904,7 @@ def test_with_no_demanded_tag_due_the_lock_walk_keeps_the_tick(tmp_path, monkeyp
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "mark")
     cfg = Config(root=tmp_path)
     _demanded(cfg, {"p1": ["#alpha"]}, answered=["#alpha"])
-    _measured(cfg, {"#alpha": datetime.now(timezone.utc) - timedelta(days=1)})
+    _measured(cfg, {"#alpha": datetime.now(UTC) - timedelta(days=1)})
     walk, remesure = _tick(cfg, monkeypatch, tmp_path)
     assert walk == ["mark"] and remesure == []
     assert [r["reason"] for r in _log_recs(cfg, "store_refresh_skipped")] == ["safari_tick_slot"]
@@ -2840,8 +2915,8 @@ def test_a_demanded_tag_instagram_never_answered_does_not_take_the_tick(tmp_path
     """Safeguard 1: only a demanded tag Instagram has answered with a number (a hashtags.json record or the
     lock walk's stored meter) takes the tick from the lock walk. An unverified one, which may never answer,
     stays behind the walk."""
-    from fanops.ig_safari_shell import safari_tick_slot_claimed
     from fanops.hashtag_refresh import reserve_seat_for_demand
+    from fanops.ig_safari_shell import safari_tick_slot_claimed
 
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "mark")
     cfg = Config(root=tmp_path)
@@ -2860,9 +2935,9 @@ def test_a_tick_pass_that_records_nothing_closes_the_cadence(tmp_path, monkeypat
     `last_complete_pass`, so a tag that stopped answering takes the tick once per 12h, not every tick. The
     refresh verb's pass keeps MOL-912: no stamp, no write."""
     from datetime import timedelta
-    from fanops.hashtag_refresh import _remesure_sidecar, refresh_store_if_due
+
+    from fanops.hashtag_refresh import _remesure_sidecar, refresh_store_if_due, reserve_seat_for_demand
     from fanops.ig_safari_shell import reset_safari_tick_slot
-    from fanops.hashtag_refresh import reserve_seat_for_demand
 
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "mark")
     cfg = Config(root=tmp_path)
@@ -2886,8 +2961,7 @@ def test_a_tick_pass_that_records_nothing_closes_the_cadence(tmp_path, monkeypat
 def test_a_reserved_tick_measures_only_demanded_tags_instagram_answered(tmp_path, monkeypatch):
     """A tick the lock walk yielded measures the demanded tags Instagram has answered and nothing else: an
     unverified demanded tag and the other pile names wait for a tick the slot is free."""
-    from fanops.hashtag_refresh import refresh_store_if_due
-    from fanops.hashtag_refresh import reserve_seat_for_demand
+    from fanops.hashtag_refresh import refresh_store_if_due, reserve_seat_for_demand
 
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "mark")
     monkeypatch.setenv("FANOPS_HASHTAG_SCRAPE_TRY_CAP", "10")

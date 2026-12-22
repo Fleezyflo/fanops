@@ -7,16 +7,16 @@ the implementation home for the unattended ``fanops run`` pump.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import fanops
+from fanops import daemon
 from fanops.config import Config
 from fanops.errors import AuthError, fail_open
 from fanops.escalation import EscalationPosture, decide
 from fanops.ledger import Ledger
-from fanops.models import PostState
-from fanops import daemon
 from fanops.log import get_logger
+from fanops.models import PostState
 
 
 def gates_blocked_note(s) -> str | None:
@@ -86,7 +86,7 @@ def learn_pass(cfg: Config, *, window: str = "30d") -> None:
 
 def fresh_run_base_time() -> str:
     """UTC now as --base-time (matches a per-iteration resident loop advance)."""
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 @dataclass
@@ -100,8 +100,7 @@ class _CmdRunPassOutcome:
 
 def cmd_run_pass(cfg: Config, base_time: str) -> _CmdRunPassOutcome:
     """One respond+advance converge-then-learn pass. status=None with halt_stderr = halted."""
-    from fanops import cli
-    from fanops import timing_bias
+    from fanops import cli, timing_bias
     from fanops.ig_safari_shell import reset_safari_tick_slot
     from fanops.pipeline_run import paused, run_lease
 
@@ -293,7 +292,7 @@ def heartbeat_dict(cfg: Config, s: dict) -> dict:
     from fanops import cli
 
     return {
-        "heartbeat": datetime.now(timezone.utc).isoformat(),
+        "heartbeat": datetime.now(UTC).isoformat(),
         "fanops_version": fanops.__version__,
         "published_in_run": s.get("published_in_run", 0),
         # UNCONDITIONAL, unlike `origin`: a monitor telling "paused" from "dead" needs the key on EVERY

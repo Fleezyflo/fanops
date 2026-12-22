@@ -30,39 +30,28 @@ is ONE-SHOT. Baseline capture is always `candidate` — it never self-accepts.
 """
 
 from __future__ import annotations
-import json, os, shutil, sqlite3
-from datetime import datetime, timezone
+
+import json
+import os
+import shutil
+import sqlite3
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Optional, TYPE_CHECKING
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:  # type-only: no runtime/compile edge to S16 (studio)
     from fanops.studio.actions_common import ActionResult
 
-from fanops.config import Config
-from fanops.ledger import Ledger
-from fanops.errors import redact
-from fanops.models import (
-    Source,
-    Moment,
-    Clip,
-    Batch,
-    SourceState,
-    MomentState,
-    ClipState,
-    BatchState,
-    PostState,
-    is_real_submission_id,
-)
 from fanops.accounts import Accounts, AccountStatus
 from fanops.audit import write_audit
-from fanops.log import get_logger
+from fanops.canary_baseline import _sep_digest
 from fanops.canary_identity import (
-    CANARY_HANDLE,
     _RUN_ID_RE,
     _RUN_LABEL_RE,
     _TARGET_ASPECT,
     _TARGET_PLATFORM,
     _TARGET_SURFACE,
+    CANARY_HANDLE,
     _assert_contained,
     _canary_root,
     _canonical_run_name,
@@ -85,7 +74,22 @@ from fanops.canary_identity import (
     _sha256_text,
     _sweep_render_temps,
 )
-from fanops.canary_baseline import _sep_digest
+from fanops.config import Config
+from fanops.errors import redact
+from fanops.ledger import Ledger
+from fanops.log import get_logger
+from fanops.models import (
+    Batch,
+    BatchState,
+    Clip,
+    ClipState,
+    Moment,
+    MomentState,
+    PostState,
+    Source,
+    SourceState,
+    is_real_submission_id,
+)
 
 
 # ActionResult lives under S16 (studio); import it LAZILY so canary carries no compile-time studio edge
@@ -148,7 +152,7 @@ _MODE_DISCARD = "discard"  # ...or already in its permitted terminal state (re-d
 # ---------- strict media probe ----------
 
 
-def _strict_probe(cfg: Config, path: Path, *, expect_seconds: Optional[float] = None) -> tuple[bool, Optional[str]]:
+def _strict_probe(cfg: Config, path: Path, *, expect_seconds: float | None = None) -> tuple[bool, str | None]:
     """Fail-CLOSED strict validation of a media artifact: it must exist, be non-empty, and probe to positive
     finite dimensions AND a finite positive duration; when a window is known, the playable duration must fall
     within a documented tolerance. A probe error / zero / non-finite duration / non-positive dims / truncation
@@ -175,7 +179,7 @@ def _strict_probe(cfg: Config, path: Path, *, expect_seconds: Optional[float] = 
 
 
 def _validate_expected_lineage(
-    cfg: Config, led: Ledger, identity: dict, run_dir: Path, *, mode: str, rec: Optional[dict] = None
+    cfg: Config, led: Ledger, identity: dict, run_dir: Path, *, mode: str, rec: dict | None = None
 ) -> list:
     """THE complete expected-projection validator — the one used by the initial idempotent path, the
     under-lock concurrent-lineage path, discard authentication, and cancellation run authentication.
@@ -299,9 +303,12 @@ def _validate_expected_lineage(
                 ok, why = _strict_probe(cfg, cp, expect_seconds=_realized_seconds(identity))
                 if not ok:
                     errs.append(f"clip artifact failed strict validation ({why})")
-                if clip_sha_expected is not None and _is_hex64(clip_sha_expected):
-                    if _sha256_bytes_of(cp) != clip_sha_expected:
-                        errs.append("clip bytes differ from the authenticated run record's clip_sha256")
+                if (
+                    clip_sha_expected is not None
+                    and _is_hex64(clip_sha_expected)
+                    and _sha256_bytes_of(cp) != clip_sha_expected
+                ):
+                    errs.append("clip bytes differ from the authenticated run record's clip_sha256")
         # meta_captions must carry EXACTLY the expected canary surface — no unexpected canary surface metadata
         mc = clp.meta_captions or {}
         canary_surfaces = sorted(k for k in mc if str(k).startswith(CANARY_HANDLE + "/"))
@@ -328,7 +335,7 @@ def _validate_expected_lineage(
 # ---------- account contract (one-shot) ----------
 
 
-def _canary_integration_id(cfg: Config) -> tuple[Optional[str], Optional[str]]:
+def _canary_integration_id(cfg: Config) -> tuple[str | None, str | None]:
     accts = Accounts.load(cfg)
     acct = next((a for a in accts.accounts if a.handle == CANARY_HANDLE), None)
     if acct is None:
@@ -339,7 +346,7 @@ def _canary_integration_id(cfg: Config) -> tuple[Optional[str], Optional[str]]:
     return str(integ), None
 
 
-def _validate_canary_account(cfg: Config, handle: str, led: Ledger, ids: dict) -> tuple[Optional[str], Optional[str]]:
+def _validate_canary_account(cfg: Config, handle: str, led: Ledger, ids: dict) -> tuple[str | None, str | None]:
     """Return (integration_id, None) when the reserved account passes every precondition, else (None, error)."""
     if handle != CANARY_HANDLE:
         return None, f"canary tooling accepts only the reserved local handle {CANARY_HANDLE!r}, not {handle!r}"
@@ -360,7 +367,7 @@ def _validate_canary_account(cfg: Config, handle: str, led: Ledger, ids: dict) -
     for a in accts.accounts:
         if a.handle == CANARY_HANDLE:
             continue
-        for v in list((a.integrations or {}).values()) + [a.account_id]:
+        for v in [*(a.integrations or {}).values(), a.account_id]:
             if v and str(v) == str(integ):
                 return None, f"integration id {integ} is not unique — also used by {a.handle}"
     pid = (acct.persona_id or "").strip()
@@ -405,13 +412,13 @@ def prepare_canary_lineage(
     *,
     media_path: str,
     handle: str = CANARY_HANDLE,
-    run_label: Optional[str] = None,
+    run_label: str | None = None,
     start: str,
-    end: Optional[str] = None,
-    segments: Optional[list] = None,
+    end: str | None = None,
+    segments: list | None = None,
     caption: str,
     hashtags=(),
-    hook: Optional[str] = None,
+    hook: str | None = None,
     plan_only: bool = False,
 ) -> ActionResult:
     # ---- 1. argument + structural window validation (the SHARED rule), BEFORE any mutation ----
@@ -711,7 +718,7 @@ def prepare_canary_lineage(
     return _ok({**plan, "created": True, "idempotent": False, "clip_sha256": clip_sha})
 
 
-def _read_run_record(cfg: Config, run_id: str) -> tuple[Optional[dict], Optional[str]]:
+def _read_run_record(cfg: Config, run_id: str) -> tuple[dict | None, str | None]:
     """Return (record, error). A genuinely ABSENT record is (None, None) — recoverable. An existing but
     unreadable/malformed record is (None, <error>) — a tamper signal that callers must REFUSE, never silently
     overwrite as if it were a crash-recovery gap."""
@@ -759,7 +766,7 @@ def _ensure_run_record(
 # ---------- discard (pre-mint only) ----------
 
 
-def _discard_post_block(led: Ledger, identity: dict) -> Optional[str]:
+def _discard_post_block(led: Ledger, identity: dict) -> str | None:
     cid, bid = identity["clip_id"], identity["batch_id"]
     for p in led.posts.values():
         if p.parent_id == cid or (p.batch_id and p.batch_id == bid) or p.account == CANARY_HANDLE:
@@ -767,7 +774,7 @@ def _discard_post_block(led: Ledger, identity: dict) -> Optional[str]:
     return None
 
 
-def _discard_media_evidence(led: Ledger, identity: dict) -> Optional[str]:
+def _discard_media_evidence(led: Ledger, identity: dict) -> str | None:
     c = led.clips.get(identity["clip_id"])
     if c is not None and (getattr(c, "media_url", None) or "").strip():
         return f"canary clip {c.id} carries a hosted media_url — not pre-mint (media already uploaded)"
@@ -866,7 +873,7 @@ def _remove_run_dir(cfg: Config, run_id: str) -> int:
 # ---------- cancel an awaiting/queued canary Post (before possible network acceptance) ----------
 
 
-def _authenticated_run_for_post(cfg: Config, led: Ledger, post) -> tuple[Optional[dict], Optional[Path], Optional[str]]:
+def _authenticated_run_for_post(cfg: Config, led: Ledger, post) -> tuple[dict | None, Path | None, str | None]:
     """Locate the ONE authenticated canary run whose recomputed identities match the Post's Clip AND Batch,
     then validate it with the shared complete validator. A hand-inserted Post+Batch with
     target_accounts=[canary] but no real run record matches nothing and is refused."""
@@ -904,7 +911,7 @@ def _authenticated_run_for_post(cfg: Config, led: Ledger, post) -> tuple[Optiona
     return identity, run_dir, None
 
 
-def _has_provider_evidence(post) -> Optional[str]:
+def _has_provider_evidence(post) -> str | None:
     if is_real_submission_id(post.submission_id):
         return f"a real submission_id ({post.submission_id}) — possible network acceptance"
     if post.reconcile_candidate_id is not None:
@@ -928,7 +935,7 @@ def cancel_canary_post(cfg: Config, post_id: str, *, reason: str) -> ActionResul
         return _err(ierr)
     if str(post.account_id) != str(integ):
         return _err(f"{post_id} account_id {post.account_id!r} != the canary integration {integ!r} — refusing")
-    identity, _run_dir_, ferr = _authenticated_run_for_post(cfg, led0, post)
+    identity, _, ferr = _authenticated_run_for_post(cfg, led0, post)
     if ferr is not None:
         return _err(ferr)
     ev = _has_provider_evidence(post)
@@ -968,7 +975,7 @@ def cancel_canary_post(cfg: Config, post_id: str, *, reason: str) -> ActionResul
 
 
 def _now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    return datetime.now(UTC).isoformat().replace("+00:00", "Z")
 
 
 def _write_json_atomic(p: Path, obj) -> None:

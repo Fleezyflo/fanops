@@ -4,27 +4,29 @@
 # and the Add & run blocked-gates badge. Deep-link routes (/gates 200, /lift 301) stay reachable off-rail.
 import json
 import re
+
 import pytest
 
 pytest.importorskip("flask")
+from datetime import UTC
+
+from fanops.agentstep import write_request
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import (
-    Source,
-    Moment,
     Clip,
-    Post,
-    Platform,
-    PostState,
     ClipState,
-    MomentState,
     Fmt,
-    SourceState,
     ImportedMedia,
+    Moment,
+    MomentState,
+    Platform,
+    Post,
+    PostState,
+    Source,
+    SourceState,
 )
-from fanops.agentstep import write_request
-from fanops.studio import views
-from fanops.studio import views_live
+from fanops.studio import views, views_live
 
 
 def _seed(cfg):
@@ -208,14 +210,15 @@ def test_lift_still_301(tmp_path):
 
 # ---- Add & run blocked-gates badge ----
 def _seed_strip_metrics(cfg, *, blocked_gates=0, recoverable_sources=0, errored_first_id=None, failed=0):
-    from datetime import datetime, timezone
+    from datetime import datetime
+
     from fanops.timeutil import iso_z
 
     cfg.control.mkdir(parents=True, exist_ok=True)
     cfg.strip_metrics_path.write_text(
         json.dumps(
             {
-                "checked_at": iso_z(datetime.now(timezone.utc)),
+                "checked_at": iso_z(datetime.now(UTC)),
                 "blocked_gates": blocked_gates,
                 "recoverable_sources": recoverable_sources,
                 "errored_first_id": errored_first_id,
@@ -251,8 +254,7 @@ def test_missing_strip_metrics_spine_not_calm_zero(tmp_path):
     # MOL-963 R2a: missing metrics → spine blocked_gates is None (not int 0) via inject path.
     cfg = Config(root=tmp_path)
     _seed(cfg)
-    from fanops.studio import views
-    from fanops.studio import views_home
+    from fanops.studio import views, views_home
     from fanops.studio.app import create_app
 
     app = create_app(cfg)

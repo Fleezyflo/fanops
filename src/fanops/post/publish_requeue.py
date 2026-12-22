@@ -3,12 +3,14 @@ from the cadence owner (`_slot_rearmed`) in the re-arm's own transaction, so it 
 and is never due on the tick that re-armed it."""
 
 from __future__ import annotations
-from datetime import datetime, timedelta, timezone
+
+from datetime import UTC, datetime, timedelta
+
 from fanops.config import Config
 from fanops.ledger import Ledger
+from fanops.log import get_logger
 from fanops.models import ErrorKind, Post, PostState, is_real_submission_id
 from fanops.timeutil import schedule_utc
-from fanops.log import get_logger
 
 _DAEMON_TRANSIENT_MAX = 3  # MOL-125: daemon re-queue cycles for failed-but-transient (no submission_id)
 # A `failed` rate_limit row is a 429 whose create was refused. The daemon waits an hour from the claim that
@@ -47,7 +49,7 @@ def _requeue_transient_failed_for_daemon(cfg: Config) -> int:
     ]
     if not candidates:
         return 0
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     rearmed: list[str] = []
     try:
         with Ledger.transaction(cfg) as lg:
@@ -86,7 +88,7 @@ def _cooling_off(p: Post, now: datetime, cool_off: timedelta | None) -> bool:
 def _requeue_rate_limited_for_daemon(cfg: Config, *, cool_off: timedelta | None = None) -> int:
     """Re-queue failed 429 rows (no real id), at most one per account_id per pass, each on the cadence owner's slot.
     The daemon prep passes `_RATE_LIMIT_COOL_OFF`; the operator's Studio retry passes none and re-queues at once."""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     led = Ledger.load(cfg)
     by_acct: dict[str, Post] = {}
     for p in led.posts_in_state(PostState.failed):

@@ -1,16 +1,18 @@
 # tests/test_transcribe.py
-import json, subprocess
+import json
+import subprocess
 from pathlib import Path
+
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Source, SourceState
 from fanops.speech_trust import _finalize_segments, _segment
 from fanops.transcribe_engine import (
-    whisper_cmd,
-    fw_cmd,
-    transcribe_source,
     _adopt_cached_transcript,
     adopt_transcript_keep_state,
+    fw_cmd,
+    transcribe_source,
+    whisper_cmd,
 )
 from tests.fixtures.speech_segments import LEGACY_EN, talk_seg
 

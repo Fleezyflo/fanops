@@ -1,10 +1,11 @@
 """MOL-960 Wave B: unattended exit contract — stuck gates → 1; pause → 0; progress warn → unhealthy."""
 
-from fanops.health_types import HealthReport, DepHealth, report_is_healthy
+from fanops.health_types import DepHealth, HealthReport, report_is_healthy
 
 
 def test_cmd_advance_open_gates_exits_1(tmp_path, monkeypatch):
     from contextlib import contextmanager
+
     from fanops import cli
 
     @contextmanager

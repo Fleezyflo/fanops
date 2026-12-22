@@ -21,7 +21,7 @@ from fanops.config import Config
 from fanops.errors import LockBusyError, StageBusyError
 from fanops.ledger import Ledger
 from fanops.ledger_sqlite import SqliteLedgerStore
-from fanops.stage_lock import stage_lock, _lock_path_for
+from fanops.stage_lock import _lock_path_for, stage_lock
 
 
 def test_ledger_lock_busy_preserves_contention_cause(tmp_path):
@@ -44,9 +44,8 @@ def test_ledger_lock_busy_preserves_contention_cause(tmp_path):
     t.start()
     try:
         assert inside.wait(5), "holder never acquired the write lock"
-        with pytest.raises(LockBusyError) as ei:
-            with waiter_store.lock(timeout=0.5):
-                pass
+        with pytest.raises(LockBusyError) as ei, waiter_store.lock(timeout=0.5):
+            pass
     finally:
         release.set()
         t.join(5)
@@ -64,9 +63,11 @@ def test_stage_lock_busy_preserves_blockingioerror_cause(tmp_path):
     holder_fd = os.open(str(lp), os.O_CREAT | os.O_RDWR)
     fcntl.flock(holder_fd, fcntl.LOCK_EX)
     try:
-        with pytest.raises(StageBusyError) as ei:
-            with stage_lock(cfg, stage="transcribe", key="src_cccccccccccc", timeout=0.5):
-                pass
+        with (
+            pytest.raises(StageBusyError) as ei,
+            stage_lock(cfg, stage="transcribe", key="src_cccccccccccc", timeout=0.5),
+        ):
+            pass
     finally:
         fcntl.flock(holder_fd, fcntl.LOCK_UN)
         os.close(holder_fd)

@@ -14,15 +14,17 @@ structurally — 'the system says posted when nothing is posted' — by making t
 labeling it after the fact."""
 
 from __future__ import annotations
+
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Source, Moment, Clip, Post, PostState, ClipState, MomentState, Fmt, Platform
-from fanops.timeutil import iso_z
+from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.studio.views_posted import posted_library
+from fanops.timeutil import iso_z
 
-FIXED_DT = datetime(2026, 6, 29, 12, 0, 0, tzinfo=timezone.utc)
+FIXED_DT = datetime(2026, 6, 29, 12, 0, 0, tzinfo=UTC)
 FIXED_ISO = iso_z(FIXED_DT)
 
 

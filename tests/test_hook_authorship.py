@@ -1,21 +1,22 @@
 # tests/test_hook_authorship.py — P6/P7: ONE hook on m.hook; hooks_by_persona removed (MOL-148).
 import json
+
+from fanops.accounts import Account, Accounts, AccountStatus
+from fanops.agentstep import latest_request_id, request_path, response_path
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import (
-    MomentPick,
-    MomentHookDecision,
-    Moment,
-    Source,
-    MomentDecision,
-    MomentState,
-    SourceState,
-    Platform,
     Fmt,
+    Moment,
+    MomentDecision,
+    MomentHookDecision,
+    MomentPick,
+    MomentState,
+    Platform,
+    Source,
+    SourceState,
 )
-from fanops.accounts import Accounts, Account, AccountStatus
-from fanops.moments import request_moments, ingest_moments, request_moment_hooks, ingest_moment_hooks
-from fanops.agentstep import request_path, response_path, latest_request_id
+from fanops.moments import ingest_moment_hooks, ingest_moments, request_moment_hooks, request_moments
 from fanops.prompts import moment_hook_prompt
 from fanops.responder import screen_model_text
 from tests.fixtures.speech_segments import talk_seg

@@ -2,10 +2,12 @@
 measure / harvest readers over the client that `ig_web_scrape.IgWebSession` duck-types."""
 
 from __future__ import annotations
+
+import contextlib
 import os
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Optional
+
 from fanops.config import Config
 from fanops.hashtags import CAPTION_TAG_RE, HARVEST_CAP, TOP_SAMPLE_N, _norm, _num
 
@@ -90,10 +92,8 @@ def stop_scrape_chrome(cfg: Config, user: str) -> None:
         parts = line.split(None, 1)
         if not parts or not parts[0].isdigit():
             continue
-        try:
+        with contextlib.suppress(ProcessLookupError):
             os.kill(int(parts[0]), signal.SIGTERM)
-        except ProcessLookupError:
-            pass
     lock = scrape_chrome_profile_dir(cfg, user) / "SingletonLock"
     deadline = time.monotonic() + 10
     while lock.exists() and time.monotonic() < deadline:
@@ -282,7 +282,7 @@ def ensure_scrape_safari(cfg: Config, user: str | None = None, *, restart: bool 
 # it to add concurrency; raise FANOPS_HASHTAG_SCRAPE_DELAY-paced throughput instead.
 
 
-def _median(vals: list[float]) -> Optional[float]:
+def _median(vals: list[float]) -> float | None:
     """Median of a non-empty float list; None when empty. Platform numbers only — no invented blend."""
     if not vals:
         return None
@@ -301,11 +301,11 @@ def _is_recent_reel(m, cutoff: datetime) -> bool:
     if not isinstance(at, datetime):
         return False
     if at.tzinfo is None:
-        at = at.replace(tzinfo=timezone.utc)
+        at = at.replace(tzinfo=UTC)
     return at >= cutoff
 
 
-def resolve_hashtag_scrape(client, tag: str) -> tuple[Optional[str], Optional[float]]:
+def resolve_hashtag_scrape(client, tag: str) -> tuple[str | None, float | None]:
     """Resolve '#tag' via instagrapi hashtag_info -> (id, media_count).
     `media_count` is Instagram's own tag volume when the private API serves it (None if absent)."""
     name = _norm(tag).lstrip("#")
@@ -321,7 +321,7 @@ def resolve_hashtag_scrape(client, tag: str) -> tuple[Optional[str], Optional[fl
     return s, _num(getattr(info, "media_count", None))
 
 
-def measure_and_harvest_scrape(client, tag: str, *, now=None) -> tuple[Optional[dict], dict[str, int]]:
+def measure_and_harvest_scrape(client, tag: str, *, now=None) -> tuple[dict | None, dict[str, int]]:
     """ONE hashtag_medias_top fetch → platform metrics + caption co-tag harvest.
 
     Metrics (only fields Instagram put on the medias — never a blended 'reach'):
@@ -338,7 +338,7 @@ def measure_and_harvest_scrape(client, tag: str, *, now=None) -> tuple[Optional[
     name = _norm(tag).lstrip("#")
     if not name:
         return None, {}
-    cutoff = (now or datetime.now(timezone.utc)) - timedelta(days=_REEL_TREND_DAYS)
+    cutoff = (now or datetime.now(UTC)) - timedelta(days=_REEL_TREND_DAYS)
     medias = client.hashtag_medias_top(name, amount=TOP_SAMPLE_N)
     if not medias:
         return None, {}

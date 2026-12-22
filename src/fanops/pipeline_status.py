@@ -2,16 +2,18 @@
 """Operator-facing pipeline control-plane status: run lease + stuck-gate wait lines + source backlog."""
 
 from __future__ import annotations
+
 import json
 from dataclasses import dataclass
+
+from fanops.agentstep import _attempts_path, latest_request_id, pending, request_path
 from fanops.config import Config
 from fanops.errors import fail_open
-from fanops.gate_keys import gate_source_id
-from fanops.agentstep import pending, request_path, latest_request_id, _attempts_path
 from fanops.escalation import ATTEMPT_CEILING
+from fanops.gate_keys import gate_source_id
+from fanops.models import _WORK_REMAINING_CLIP, SourceState
 from fanops.pipeline import GATE_KINDS
 from fanops.pipeline_run import run_status_line
-from fanops.models import SourceState, _WORK_REMAINING_CLIP
 
 _RECOVERABLE = (SourceState.error, SourceState.moments_empty)
 _INVENTORY_STATES = (SourceState.retired, SourceState.discovered)
@@ -21,10 +23,8 @@ def _gate_attempt(cfg: Config, kind: str, key: str) -> int:
     p = _attempts_path(cfg, kind, key)
     if not p.exists():
         return 0
-    n = 0
     with fail_open("pipeline_status._gate_attempt"):
-        n = int(json.loads(p.read_text()).get("n", 0))
-    return n
+        return int(json.loads(p.read_text()).get("n", 0))
 
 
 def _gate_is_corrupt(cfg: Config, kind: str, key: str) -> bool:
@@ -85,7 +85,7 @@ class PendingIndex:
     by_source: dict[str, list[tuple[float | None, str, str]]]
 
     @classmethod
-    def build(cls, cfg: Config, led) -> "PendingIndex":
+    def build(cls, cfg: Config, led) -> PendingIndex:
         ordered = _pending_gates(cfg)
         by_source: dict[str, list[tuple[float | None, str, str]]] = {}
         for opened, kind, key in ordered:
@@ -131,9 +131,10 @@ def visible_source_ids(led, cfg: Config) -> list[str]:
     for sid, s in sorted(led.sources.items()):
         if s.state is SourceState.retired:
             continue
-        if s.state is SourceState.moments_decided:
-            if not (_source_has_pending_gate(led, sid, idx) or _source_has_open_clip(led, sid)):
-                continue
+        if s.state is SourceState.moments_decided and not (
+            _source_has_pending_gate(led, sid, idx) or _source_has_open_clip(led, sid)
+        ):
+            continue
         out.append(sid)
     return out
 
@@ -180,9 +181,10 @@ def _source_bucket(led, source_id: str, s, idx: PendingIndex) -> str:
         return "inventory"
     if s.state in _RECOVERABLE:
         return "recoverable"
-    if s.state is SourceState.moments_decided:
-        if not (_source_has_pending_gate(led, source_id, idx) or _source_has_open_clip(led, source_id)):
-            return "inventory"
+    if s.state is SourceState.moments_decided and not (
+        _source_has_pending_gate(led, source_id, idx) or _source_has_open_clip(led, source_id)
+    ):
+        return "inventory"
     if _source_has_pending_gate(led, source_id, idx):
         return "blocked_on_gates"
     return "actionable"

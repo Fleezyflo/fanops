@@ -6,8 +6,9 @@ operator-facing lever catalog, the live compose breakdown, and the persona_facts
 Everything here is PURE + duck-typed (serves a Persona OR a hydrated Account)."""
 
 from __future__ import annotations
-from fanops.config import Config
+
 from fanops import persona_levers as _levers
+from fanops.config import Config
 
 # THE DIRECTIVE ENGINE (M3). cut_policy's tokens compile into a SUBSTANTIVE instruction CLAUSE the pipeline's
 # prompt actually acts on — real selection language, NOT a glued adjective ("favors moments: punchlines").
@@ -23,7 +24,7 @@ class Directive:
     """MOL-171: structured directive VIEW over existing levers with a string-preserving façade.
     Every pipeline consumer that treated the directive as a str keeps working via __str__."""
 
-    __slots__ = ("select_rule", "scope_lens", "mechanism_lean", "register", "demos", "ban_additions", "_rendered")
+    __slots__ = ("_rendered", "ban_additions", "demos", "mechanism_lean", "register", "scope_lens", "select_rule")
 
     def __init__(
         self,
@@ -295,22 +296,19 @@ def manifest(cfg: Config, p) -> list[dict]:
                 return "incoherent"
         return "ok"
 
-    out: list[dict] = []
-    for key in (
-        levers.PERSONA_EDITABLE_CHANNELS
-    ):  # declaration order: voice, content_focus, selection_scope, hook_angle, niche
-        out.append(
-            {
-                "key": key,
-                "label": labels.get(key, key.replace("_", " ").title()),
-                "channels": list(levers.channels_of(key)),
-                "value": getattr(p, key, None),
-                "produces": _produces(key),
-                "source": key,
-                "health": _health(key),
-            }
-        )
-    return out
+    return [
+        {
+            "key": key,
+            "label": labels.get(key, key.replace("_", " ").title()),
+            "channels": list(levers.channels_of(key)),
+            "value": getattr(p, key, None),
+            "produces": _produces(key),
+            "source": key,
+            "health": _health(key),
+        }
+        # declaration order: voice, content_focus, selection_scope, hook_angle, niche
+        for key in levers.PERSONA_EDITABLE_CHANNELS
+    ]
 
 
 def produces_summary(breakdown: dict) -> list[str]:

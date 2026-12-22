@@ -3,8 +3,11 @@ get_media_uploader dispatches the file->hosted-URL step per backend so publish_d
 place (Zernio upload vs dryrun file://)."""
 
 from __future__ import annotations
+
+from collections.abc import Callable
 from pathlib import Path
-from typing import Protocol, Callable
+from typing import Protocol
+
 from fanops.config import Config
 from fanops.ledger import Ledger
 
@@ -13,7 +16,7 @@ class Poster(Protocol):
     def publish(self, led: Ledger, post_id: str) -> Ledger: ...
 
 
-def get_poster(cfg: Config, backend: str | None = None) -> "Poster":
+def get_poster(cfg: Config, backend: str | None = None) -> Poster:
     # ROOT FIX: a LIVE system asking for the dryrun poster is the bug that wrote 7 fake-published rows.
     # Refuse the bad construction. Live + backend='dryrun' (or fall-through to the legacy global which IS
     # 'dryrun') now RAISES — the publisher catches it and parks the post in needs_reconcile, the operator

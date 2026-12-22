@@ -2,6 +2,7 @@
 """MOL-164: bulk-update test fixtures from @-prefixed account handles to canonical bare handles."""
 
 from __future__ import annotations
+
 import re
 from pathlib import Path
 

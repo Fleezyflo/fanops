@@ -6,18 +6,17 @@ route through it. NB the LEDGER has its own writer (fixed .json.tmp + 0600, sing
 deliberately NOT merged here; this pair is for the multi-writer, operator-hand-editable control files."""
 
 from __future__ import annotations
+
 import contextlib
 import json
 import os
 import tempfile
 from pathlib import Path
-from typing import TypeVar
 
 from pydantic import BaseModel, ValidationError
 
-from fanops.errors import ControlFileError, reason as _reason
-
-M = TypeVar("M", bound=BaseModel)
+from fanops.errors import ControlFileError
+from fanops.errors import reason as _reason
 
 
 @contextlib.contextmanager
@@ -103,7 +102,7 @@ def load_raw_list(p: Path, key: str) -> tuple[dict, list]:
     return raw, lst
 
 
-def load_validated(p: Path, model: type[M]) -> M:
+def load_validated[M: BaseModel](p: Path, model: type[M]) -> M:
     """Read a JSON control file and validate it against `model`. Missing file -> ControlFileError.
     Malformed JSON or schema violation -> ControlFileError naming the field (fail-LOUD, uniform policy)."""
     if not p.exists():

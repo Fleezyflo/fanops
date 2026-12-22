@@ -1,12 +1,14 @@
 # tests/test_pipeline.py
 import json
 import shutil
+from datetime import UTC
 from pathlib import Path
 
 import pytest
+
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Source, SourceState, PostState
+from fanops.models import PostState, Source, SourceState
 from fanops.pipeline import advance
 from tests.fixtures.speech_segments import talk_seg
 
@@ -116,8 +118,8 @@ def test_advance_stops_at_gate_then_continues(tmp_path, monkeypatch, mocker):
     )
     _put(cfg.inbox / "raw.mp4", b"V")
     _ff(mocker)
-    from fanops.models import MomentDecision, MomentPick, MomentHookDecision, CaptionSet, CaptionItem
-    from fanops.agentstep import response_path, latest_request_id
+    from fanops.agentstep import latest_request_id, response_path
+    from fanops.models import CaptionItem, CaptionSet, MomentDecision, MomentHookDecision, MomentPick
 
     s = advance(cfg, base_time="2026-06-02T18:00:00Z")
     assert s["sources"] == 1 and s["awaiting"]["moments"] == 1 and s["posts"] == 0
@@ -194,7 +196,7 @@ def test_advance_stops_at_gate_then_continues(tmp_path, monkeypatch, mocker):
 
 
 def test_advance_summary_counts_hook_burn_failed(tmp_path):
-    from fanops.models import Source, Moment, Clip, MomentState, SourceState
+    from fanops.models import Clip, Moment, MomentState, Source, SourceState
 
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
@@ -387,8 +389,9 @@ def test_advance_auto_resumes_error_source_with_warm_transcript(tmp_path, monkey
 
 
 def test_advance_reports_run_delta_and_last_post_age(tmp_path, monkeypatch):
-    from datetime import datetime, timezone, timedelta
-    from fanops.models import Post, PostState, Platform
+    from datetime import datetime, timedelta
+
+    from fanops.models import Platform, Post, PostState
 
     monkeypatch.delenv("FANOPS_POSTER", raising=False)
     cfg = Config(root=tmp_path)
@@ -396,7 +399,7 @@ def test_advance_reports_run_delta_and_last_post_age(tmp_path, monkeypatch):
     cfg.accounts_path.write_text(
         json.dumps({"accounts": [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}]})
     )
-    sched = (datetime.now(timezone.utc) - timedelta(hours=5)).isoformat()
+    sched = (datetime.now(UTC) - timedelta(hours=5)).isoformat()
     led = Ledger.load(cfg)
     led.add_post(
         Post(
@@ -422,7 +425,7 @@ def test_advance_reports_run_delta_and_last_post_age(tmp_path, monkeypatch):
 
 
 def test_advance_last_post_age_is_none_when_scheduled_time_absent(tmp_path, monkeypatch):
-    from fanops.models import Post, PostState, Platform
+    from fanops.models import Platform, Post, PostState
 
     monkeypatch.delenv("FANOPS_POSTER", raising=False)
     cfg = Config(root=tmp_path)
@@ -452,7 +455,7 @@ def test_advance_last_post_age_is_none_when_scheduled_time_absent(tmp_path, monk
 
 
 def _needs_reconcile_post():
-    from fanops.models import Post, PostState, Platform
+    from fanops.models import Platform, Post, PostState
 
     return Post(
         id="p",
@@ -715,7 +718,7 @@ def test_impact_cut_off_no_plans(tmp_path, monkeypatch, mocker):
 
 
 def test_impact_cut_killswitch_warns_and_does_not_render(tmp_path, monkeypatch, mocker):
-    from fanops.models import StitchPlan, StitchState, ClipState, Clip
+    from fanops.models import Clip, ClipState, StitchPlan, StitchState
 
     monkeypatch.delenv("FANOPS_POSTER", raising=False)
     monkeypatch.delenv("FANOPS_HOOK_ROUTER", raising=False)
@@ -823,7 +826,7 @@ def test_intro_tease_off_no_matcher_gate(tmp_path, monkeypatch, mocker):
 
 
 def test_intro_tease_killswitch_warns(tmp_path, monkeypatch, mocker):
-    from fanops.models import StitchPlan, StitchState, ClipState, Clip
+    from fanops.models import Clip, ClipState, StitchPlan, StitchState
 
     monkeypatch.delenv("FANOPS_POSTER", raising=False)
     monkeypatch.delenv("FANOPS_HOOK_ROUTER", raising=False)
@@ -869,7 +872,7 @@ def test_run_summary_carries_frames_unread_count(tmp_path):
 
 
 def test_build_summary_malformed_and_naive_times_do_not_raise(tmp_path):
-    from fanops.models import Post, PostState, Platform
+    from fanops.models import Platform, Post, PostState
     from fanops.pipeline import _build_summary
 
     cfg = Config(root=tmp_path)
@@ -908,7 +911,7 @@ def test_build_summary_malformed_and_naive_times_do_not_raise(tmp_path):
 
 def test_run_summary_every_poststate_accounted(tmp_path):
     from fanops.models import PostState
-    from fanops.pipeline import _build_summary, _DIGEST_EXCLUDED_STATES, _RUNSUMMARY_NON_STATE_KEYS
+    from fanops.pipeline import _DIGEST_EXCLUDED_STATES, _RUNSUMMARY_NON_STATE_KEYS, _build_summary
 
     summary = _build_summary(Config(root=tmp_path), before=set())
     state_keys = {k for k in summary if k not in _RUNSUMMARY_NON_STATE_KEYS}
@@ -925,7 +928,7 @@ def test_run_summary_every_poststate_accounted(tmp_path):
 
 
 def test_run_summary_needs_reconcile_counts_the_whole_column(tmp_path):
-    from fanops.models import Post, PostState, Platform
+    from fanops.models import Platform, Post, PostState
     from fanops.pipeline import _build_summary
 
     cfg = Config(root=tmp_path)

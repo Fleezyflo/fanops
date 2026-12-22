@@ -23,14 +23,22 @@
 #
 # Fixtures are matched to the evidence distributions and are deliberately ADVERSARIAL: the tiles OUT-SCORE the
 # presenter, exactly as the real data does, so a score-based anchor would fail them.
+from typing import ClassVar
+
 import pytest
+
+from fanops import framing, render_fingerprint
 from fanops.config import Config
-from fanops import framing
-from fanops import render_fingerprint
+from fanops.framing_outcomes import (
+    FramingEventType as _FE,
+)
 from fanops.framing_outcomes import (
     FramingOutcome as _FO,
+)
+from fanops.framing_outcomes import (
     FramingStrategy as _FS,
-    FramingEventType as _FE,
+)
+from fanops.framing_outcomes import (
     StrategyState,
 )
 
@@ -41,11 +49,11 @@ class _Src:
     width = 1920
     height = 1080
     duration = 60.0
-    transcript = []
+    transcript: ClassVar = []
     language = "en"
-    meta = {}
+    meta: ClassVar = {}
     sha256 = "d"
-    signal_peaks = []
+    signal_peaks: ClassVar = []
 
 
 @pytest.fixture
@@ -88,7 +96,7 @@ _TILES = [
     _face(0.78, cy=0.50, fh=0.242, fw=0.145, score=0.96),
     _face(0.77, cy=0.82, fh=0.170, fw=0.102, score=0.97),
 ]
-_D2 = _stats([[_face(_PRESENTER_CX, cy=0.52, fh=0.404, fw=0.235, score=0.9303)] + _TILES for _ in range(86)])
+_D2 = _stats([[_face(_PRESENTER_CX, cy=0.52, fh=0.404, fw=0.235, score=0.9303), *_TILES] for _ in range(86)])
 _D1A = _stats([[_face(0.25, fh=0.19, fw=0.13), _face(0.75, fh=0.19, fw=0.13)] for _ in range(44)])
 _D1B = _stats(
     [[_face(0.352)] for _ in range(38)] + [[_face(0.352), _face(0.74, fh=0.20, fw=0.12, score=0.88)] for _ in range(22)]
@@ -124,7 +132,7 @@ class _Spy:
         self.calls += 1
         if _trace is not None:
             _trace.record(_FE.NO_TRACK)
-        return None
+        return
 
 
 # ---- the premise: the score-based picker really does mislock ----------------------------------------

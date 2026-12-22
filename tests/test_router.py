@@ -4,8 +4,8 @@
 # vocabulary (Task 1); the route_moments classifier behavior is covered below it (Task 2).
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Source, Moment, SourceState, MomentState
-from fanops.router import STRATEGY_KEYS, TEXT, CLEAN_FINAL, CLEAN_AWAITING, awaiting, route_moments
+from fanops.models import Moment, MomentState, Source, SourceState
+from fanops.router import CLEAN_AWAITING, CLEAN_FINAL, STRATEGY_KEYS, TEXT, awaiting, route_moments
 
 
 def test_strategy_keys_registry():

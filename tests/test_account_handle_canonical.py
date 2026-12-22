@@ -4,8 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from fanops.config import Config
 from fanops.accounts import Accounts, add_account, write_integration
+from fanops.config import Config
 from fanops.models import Platform, validate_account_handle
 
 

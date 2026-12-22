@@ -5,9 +5,10 @@
 # (the human escape hatch; the len<=1 validator applies to the PICKER, not this override). Removing the last
 # owner leaves affinities==[] -> the moment fans to all (the persona-blind path), never a stuck record.
 from __future__ import annotations
+
 from fanops.ledger import Ledger
-from fanops.models import validate_account_handle
 from fanops.log import get_logger
+from fanops.models import validate_account_handle
 from fanops.studio.actions_common import ActionResult
 
 

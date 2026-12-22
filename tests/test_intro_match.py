@@ -5,12 +5,13 @@
 # (gates are always answered by the LLM now). No answer -> unmatched (never wedges). A CORRUPT answer is
 # fail-closed: never applied, and a run.log breadcrumb is required — unmatched-without-log is silent matcher death.
 import json
+
+from fanops.agentstep import latest_request_id, pending, response_path
 from fanops.config import Config
+from fanops.intro_match import MATCHER_VERSION, _candidates, ingest_intro_match, request_intro_match
 from fanops.ledger import Ledger
-from fanops.models import Source, Moment, SourceState, MomentState
-from fanops.agentstep import pending, latest_request_id, response_path
+from fanops.models import Moment, MomentState, Source, SourceState
 from fanops.router import awaiting
-from fanops.intro_match import request_intro_match, ingest_intro_match, MATCHER_VERSION, _candidates
 
 
 def _cfg(tmp_path, monkeypatch, *, tease=True):

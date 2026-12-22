@@ -1,5 +1,6 @@
 # tests/test_cli_retire_source.py — MOL-842: CLI retire-source preview / confirm / snapshot / audit guards.
 import json
+
 from fanops.cli import main
 from fanops.config import Config
 from fanops.ledger import Ledger

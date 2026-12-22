@@ -1,12 +1,13 @@
 # tests/test_moments_segments.py — S2 supercut consumer forks + authoring (MOL-177)
 import json
 from pathlib import Path
-from fanops.config import Config
-from fanops.ledger import Ledger
-from fanops.models import Source, SourceState, Moment, MomentState, MomentPick, Clip, ClipState, Platform
+
 from fanops.agentstep import request_path
 from fanops.caption import request_captions
-from fanops.moments import _drop_overlaps, _token, _content_token, _window_frames, request_moment_hooks
+from fanops.config import Config
+from fanops.ledger import Ledger
+from fanops.models import Clip, ClipState, Moment, MomentPick, MomentState, Platform, Source, SourceState
+from fanops.moments import _content_token, _drop_overlaps, _token, _window_frames, request_moment_hooks
 from fanops.prompts import moment_pick_prompt
 from fanops.studio import actions_segments
 from tests.fixtures.speech_segments import talk_seg

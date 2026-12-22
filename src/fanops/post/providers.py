@@ -10,9 +10,11 @@ returned, and the lazy imports are preserved (building the registry imports no o
 upload (YouTube). `available=False` (future) = registered-but-not-built."""
 
 from __future__ import annotations
+
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Optional
+
 from fanops.config import Config
 
 
@@ -62,7 +64,7 @@ PROVIDERS: dict[str, Provider] = {
 }
 
 
-def get_provider(cfg: Config, name: str) -> Optional[Provider]:
+def get_provider(cfg: Config, name: str) -> Provider | None:
     """The Provider for `name`, or None when unrecognized — the CALLER picks the fallback.
     get_poster falls back to DryRunPoster when not refused by its live+dryrun guard; get_media_uploader
     falls back to the dryrun file:// uploader only when not live, and RAISES when live+unknown."""

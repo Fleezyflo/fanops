@@ -1,14 +1,14 @@
 """Permalink persistence: same-tick publish→reconcile, keep captured https URLs when liveness fails, no invented URLs."""
 
 import json
-from datetime import datetime, timezone
-from fanops.timeutil import iso_z
+from datetime import UTC, datetime
 
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState
 from fanops.pipeline import advance
 from fanops.reconcile import reconcile_posts
+from fanops.timeutil import iso_z
 
 
 def _live_zernio(monkeypatch):
@@ -53,7 +53,7 @@ def _seed_queued(cfg, pid="p1", cid="c1"):
                 account_id="98432",
                 platform=Platform.instagram,
                 caption="c",
-                scheduled_time=iso_z(datetime.now(timezone.utc)),
+                scheduled_time=iso_z(datetime.now(UTC)),
                 state=PostState.queued,
                 post_type="post",
                 created_at="2026-07-16T13:31:00Z",

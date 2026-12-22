@@ -1,14 +1,16 @@
 # tests/test_ingest.py
 import json
 import subprocess
-import pytest
 from pathlib import Path
+
+import pytest
+
 from fanops.config import Config
+from fanops.errors import DownloadError, ToolchainMissingError
+from fanops.ingest import _archive_dir, download_url, ingest_drops, scan_local, stage_inbox_candidates
 from fanops.ledger import Ledger
+from fanops.media_probe import has_video_stream, is_excluded, probe_dimensions, sha256_of
 from fanops.models import SourceState
-from fanops.errors import ToolchainMissingError, DownloadError
-from fanops.ingest import ingest_drops, scan_local, download_url, stage_inbox_candidates, _archive_dir
-from fanops.media_probe import sha256_of, is_excluded, probe_dimensions, has_video_stream
 
 
 @pytest.fixture(autouse=True)

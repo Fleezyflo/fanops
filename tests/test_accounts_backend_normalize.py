@@ -10,9 +10,11 @@ accounts.json still names it on channels the operator has not adopted to Zernio.
 nowhere, is never a validate() problem (that would block every run), and is surfaced as a WARN instead."""
 
 import json
+
 import pytest
-from fanops.config import Config
+
 from fanops.accounts import Accounts, retired_route_note, set_backend
+from fanops.config import Config
 from fanops.models import Platform
 
 

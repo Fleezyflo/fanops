@@ -5,11 +5,12 @@
 # model, hydration, or route changes. The card now edits IN PLACE (the same do_personas_edit route + the
 # lever_fields macro the drawer uses); the drawer route/template/JS stay but the card no longer triggers it.
 import json
+
 import pytest
 
 pytest.importorskip("flask")
-from fanops.config import Config
 from fanops import persona_store
+from fanops.config import Config
 
 
 def _client(cfg):

@@ -2,11 +2,14 @@
 # True once cutover.json metrics_confirmed is set — auto-stamped on the first live
 # shape-proven analyzed metric (track._auto_validate_metrics_shape).
 import json
+
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Post, PostState, Platform
+from fanops.models import Platform, Post, PostState
+from fanops.post.metrics.zernio_read import _ZERNIO_LABEL_MAP
+from fanops.track import _PLATFORM_METRICS, _missing_high_weight, _shape_proves_learning, pull_metrics, record_metrics
+from fanops.track import _shape_proves_learning as _P
 from fanops.validation_gate import learning_validated
-from fanops.track import pull_metrics, _shape_proves_learning
 
 
 def _write_state(cfg, state: dict) -> None:
@@ -122,8 +125,6 @@ def test_likes_only_live_metrics_do_not_unfreeze(tmp_path, monkeypatch):
 
 
 # ---- Platform-aware learning proof (MOL-16/17/18, capability model) ----
-from fanops.track import _shape_proves_learning as _P, _missing_high_weight, _PLATFORM_METRICS, record_metrics
-from fanops.post.metrics.zernio_read import _ZERNIO_LABEL_MAP
 
 
 def test_capability_map_lockstep_with_read_maps():

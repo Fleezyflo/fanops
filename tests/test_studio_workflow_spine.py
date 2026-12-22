@@ -4,6 +4,7 @@
 # CTA + a you-are-here marker, so the operator always knows the path and the single next move. The pure builder
 # is unit-tested directly; two client tests prove it renders on Home and highlights the current workflow tab.
 import json
+
 import pytest
 
 pytest.importorskip("flask")

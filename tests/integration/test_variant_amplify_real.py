@@ -1,15 +1,18 @@
 """Creative-variation v3 — variant-gated amplification closing END-TO-END ON DISK (the Integrate bar)."""
 
 from __future__ import annotations
+
 import json
+
 import pytest
+
+from fanops.agentstep import request_path
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Source, Moment, Clip, Post, Platform, PostState, SourceState
+from fanops.models import Clip, Moment, Platform, Post, PostState, Source, SourceState
+from fanops.track import _stamp_metrics_confirmed
 from fanops.variant_amplify import apply_variant_amplify
 from fanops.variant_learning import _hook_for_post
-from fanops.agentstep import request_path
-from fanops.track import _stamp_metrics_confirmed
 
 pytestmark = pytest.mark.integration
 

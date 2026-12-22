@@ -8,6 +8,7 @@ rateLimitType "seven_day", overageStatus "rejected", isUsingOverage false. A ref
 "rejected", and the binary words that refusal "Usage limit reached"."""
 
 from __future__ import annotations
+
 import json
 import subprocess
 

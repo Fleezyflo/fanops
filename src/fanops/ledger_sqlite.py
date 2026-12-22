@@ -1,8 +1,13 @@
 # src/fanops/ledger_sqlite.py — MOL-347: SQLite/WAL LedgerStore backend (sole production backend).
 from __future__ import annotations
-import json, os, sqlite3
+
+import contextlib
+import json
+import os
+import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
+
 from fanops.config import Config
 from fanops.errors import ControlFileError, LockBusyError
 
@@ -111,15 +116,11 @@ class SqliteLedgerStore:
             raise
         finally:
             if own:
-                try:
+                with contextlib.suppress(sqlite3.OperationalError):
                     conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-                except sqlite3.OperationalError:
-                    pass
                 conn.close()
-        try:
+        with contextlib.suppress(OSError):
             os.chmod(self.db_path, 0o600)
-        except OSError:
-            pass
 
     @contextmanager
     def lock(self, timeout: float | None = None):
@@ -139,10 +140,8 @@ class SqliteLedgerStore:
                     ) from err
                 yield
                 self._conn.commit()
-                try:
+                with contextlib.suppress(sqlite3.OperationalError):
                     self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-                except sqlite3.OperationalError:
-                    pass
             except LockBusyError:
                 self._conn.rollback()
                 raise
@@ -193,10 +192,8 @@ class SqliteLedgerStore:
         finally:
             src_conn.close()
             dst_conn.close()
-        try:
+        with contextlib.suppress(OSError):
             os.chmod(tmp, 0o600)
-        except OSError:
-            pass
         for suffix in ("-wal", "-shm"):
             sidecar = self.db_path.with_name(self.db_path.name + suffix)
             if sidecar.exists():

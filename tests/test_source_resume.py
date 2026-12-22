@@ -5,13 +5,15 @@
 # CLI verb and the Studio Resume button (MOL-123) call the SAME code, never a parallel implementation.
 # MOL-471: `--force --from-stage catalogued` is the explicit operator gate for a full T0 reset — purge disk
 # caches, discard gates, reconcile moments away, and rewind to catalogued (moments_decided included).
-import json, time
+import json
+import time
 from pathlib import Path
+
+from fanops.cli import main
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Moment, MomentState, Source, SourceState
 from fanops.pipeline import resume_source
-from fanops.cli import main
 from fanops.studio import actions
 from tests.fixtures.speech_segments import talk_seg
 
@@ -300,8 +302,8 @@ def test_auto_resume_from_error_with_warm_transcript(tmp_path):
                 meta={"transcribed": False},
             )
         )
-    from fanops.pipeline import reconcile_source_progress
     from fanops.log import get_logger
+    from fanops.pipeline import reconcile_source_progress
 
     with Ledger.transaction(cfg) as led:
         reconcile_source_progress(led, cfg, get_logger(cfg))
@@ -325,8 +327,8 @@ def test_toolchain_missing_error_not_auto_resumed(tmp_path):
                 error_reason="toolchain missing: whisper (FileNotFoundError)",
             )
         )
-    from fanops.pipeline import reconcile_source_progress
     from fanops.log import get_logger
+    from fanops.pipeline import reconcile_source_progress
 
     with Ledger.transaction(cfg) as led:
         reconcile_source_progress(led, cfg, get_logger(cfg))

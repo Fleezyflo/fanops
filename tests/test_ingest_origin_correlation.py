@@ -5,12 +5,14 @@
 # correlates origin to the actual download: download_url returns the media files IT produced (a before/after
 # inbox snapshot, version-independent — no yt-dlp stdout parsing), and ingest_drops stamps only those "url",
 # leaving every pre-existing file the "drop" default.
-import pytest
 from pathlib import Path
+
+import pytest
+
 from fanops.config import Config
-from fanops.ledger import Ledger
 from fanops.errors import DownloadError
-from fanops.ingest import download_url, ingest_drops, _pull_stage
+from fanops.ingest import _pull_stage, download_url, ingest_drops
+from fanops.ledger import Ledger
 
 
 def _put(p, b):

@@ -4,6 +4,7 @@ media upload, cursor paging and GET /metrics/posts. All offline (mocked requests
 (2.20261219.172856), the read ones also seen live with read-only calls on 2026-12-20."""
 
 import pytest
+
 from fanops.config import Config
 from fanops.errors import ZernioAuthError
 from fanops.ledger import Ledger
@@ -239,7 +240,7 @@ def test_media_upload_creates_puts_and_completes(tmp_path, monkeypatch, mocker):
     mocker.patch("fanops.post.zernio.requests.post", side_effect=_post)
     put = mocker.patch("fanops.post.zernio.requests.put", return_value=_R(200))
     assert zernio_upload_media(cfg, f) == _MEDIA[0]
-    (u1, k1), (u2, k2) = posts
+    (u1, k1), (u2, _k2) = posts
     assert u1 == "https://api.zernio.com/v2/media/uploads" and k1["headers"]["Idempotency-Key"]
     assert k1["json"] == {"filename": "v.mp4", "contentType": "video/mp4", "size": 5}
     assert u2 == "https://api.zernio.com/v2/media/uploads/up_1/complete"

@@ -3,10 +3,11 @@
 # flags only CLEAR third-person-pronoun recaps with no viewer address, accepting misses (the critic
 # owns the nuanced calls). Fixtures are the operator's REAL failures + real viewer-POV wins.
 import pytest
-from fanops.hookscore import narration_signature, hook_quality
+
 from fanops.config import Config
+from fanops.hookscore import hook_quality, narration_signature
 from fanops.ledger import Ledger
-from fanops.models import Source, Moment, SourceState, MomentState
+from fanops.models import Moment, MomentState, Source, SourceState
 
 
 # Real third-person scene-narration the engine actually shipped (the regression) -> flagged.

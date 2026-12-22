@@ -12,14 +12,9 @@ import subprocess
 from argparse import Namespace
 from pathlib import Path
 
+from fanops import apply_common, framing, overlay, reframe, render_fingerprint, window_math
 from fanops import clip as clipmod
-from fanops import render_fingerprint
-from fanops import window_math
-from fanops import framing
-from fanops import overlay
 from fanops import overlay_reburn as ob
-from fanops import apply_common
-from fanops import reframe
 from fanops.config import Config
 from fanops.ids import child_id
 from fanops.ledger import Ledger
@@ -271,7 +266,7 @@ def test_supercut_stitch_render_id_skip(tmp_path, monkeypatch):
 
 
 def test_scratch_seed_includes_detect_track_not_vstart_only(tmp_path, monkeypatch):
-    paths, cid, cfg = _corpus(tmp_path, monkeypatch)
+    paths, _cid, cfg = _corpus(tmp_path, monkeypatch)
     fr = cfg.agent_io / "framing"
     fr.mkdir(parents=True, exist_ok=True)
     (fr / "src_1.detect.json").write_text(json.dumps({"v": 1, "windows": {}}))
@@ -386,7 +381,7 @@ def test_a_failed_render_logs_its_stderr_tail(tmp_path, monkeypatch, mocker):
 
 
 def test_overlay_keys_is_ass_only():
-    assert ob.OVERLAY_KEYS == {"ass"}
+    assert {"ass"} == ob.OVERLAY_KEYS
     assert "ass" not in reframe.APPROVED_FRAMING_KEYS
 
 

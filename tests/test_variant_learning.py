@@ -4,10 +4,13 @@ safety argument (acting on thin/noisy lift data is the early-noise trap v1 delib
 so it is tested hardest: below-min-posts -> [], enough-posts-but-gap-too-small -> [] (noise guard),
 clear-winner -> [hook], other-surface isolated, empty, deterministic."""
 
+import ast
+import pathlib
+
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Post, Platform, PostState, Moment, Clip, Source, SourceState
-from fanops.variant_learning import best_hooks
+from fanops.models import Clip, Moment, Platform, Post, PostState, Source, SourceState
+from fanops.variant_learning import best_hooks, ucb_rank
 
 
 def _lineage(pid, acct, hook, lift, *, src_id="s1"):
@@ -145,8 +148,6 @@ def test_two_variants_clear_winner_still_returned(tmp_path):
 # (best_hooks). We assert that against the actual source of those functions via AST, so a future
 # edit that wires variant signal INTO the delete-cascade path goes red and names the offender —
 # while the benign transitive import (caption closing the loop) is correctly allowed.
-import ast
-import pathlib
 
 _FORBIDDEN_IN_AMPLIFY = (
     "variant_key",
@@ -251,9 +252,6 @@ def test_ucb_rank_called_only_on_safe_read_or_request_side():
     assert callers <= allowed, (
         f"ucb_rank called from an unexpected file (review for safety): {sorted(callers - allowed)}"
     )
-
-
-from fanops.variant_learning import ucb_rank
 
 
 def test_ucb_exploits_clear_settled_winner(tmp_path):

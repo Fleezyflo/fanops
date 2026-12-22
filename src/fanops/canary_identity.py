@@ -5,15 +5,20 @@ the implementation home for identity-bearing primitives that prepare/discard/can
 """
 
 from __future__ import annotations
-import hashlib, json, math, os, re, tempfile, uuid
+
+import hashlib
+import json
+import math
+import os
+import re
+import tempfile
+import uuid
 from pathlib import Path
-from typing import Optional
 
 from fanops.config import Config
 from fanops.ids import child_id
 from fanops.log import get_logger
-from fanops.models import Fmt, Platform, PLATFORM_MAX_SECONDS
-
+from fanops.models import PLATFORM_MAX_SECONDS, Fmt, Platform
 
 # ---- pinned, PERMANENT identity contract (never change these) ----
 CANARY_HANDLE = "fanops_canary"  # reserved LOCAL account alias (the remote TikTok handle may differ)
@@ -91,14 +96,14 @@ def _norm_hashtags(tags) -> list:
     return out
 
 
-def _norm_label(label: Optional[str]) -> Optional[str]:
+def _norm_label(label: str | None) -> str | None:
     if label is None:
         return None
     label = str(label).strip().lower()
     return label or None
 
 
-def _norm_segments(segments) -> Optional[list]:
+def _norm_segments(segments) -> list | None:
     if not segments:
         return None
     return [[float(s), float(e)] for s, e in segments]
@@ -111,7 +116,7 @@ def _canon_time(v) -> float:
 # ---------- the SINGLE structural window rule (used by prepare AND canonical-name authentication) ----------
 
 
-def _normalized_window(start, end, segments) -> tuple[Optional[dict], Optional[str]]:
+def _normalized_window(start, end, segments) -> tuple[dict | None, str | None]:
     """The one structural time/segment validator. Returns (window, None) or (None, field-specific error).
 
     window = {eff_start, end, segments, envelope_end, realized}. `eff_start` is segs[0][0] for a segmented run
@@ -179,7 +184,7 @@ def _normalized_window(start, end, segments) -> tuple[Optional[dict], Optional[s
 
 
 def _canonical_run_name(
-    *, media_sha256: str, start, end, segments, caption: str, hashtags, hook: Optional[str], run_label: Optional[str]
+    *, media_sha256: str, start, end, segments, caption: str, hashtags, hook: str | None, run_label: str | None
 ) -> str:
     return _canon(
         {
@@ -237,8 +242,8 @@ def _identity_dict(
     segments,
     caption_sha256: str,
     hashtags,
-    hook_sha256: Optional[str],
-    run_label: Optional[str],
+    hook_sha256: str | None,
+    run_label: str | None,
     ids: dict,
 ) -> dict:
     """The single in-memory identity carried through prepare / discard / cancel validation. It carries the
@@ -259,7 +264,7 @@ def _identity_dict(
     }
 
 
-def _parse_canonical_name(cn: str) -> tuple[Optional[dict], Optional[str]]:
+def _parse_canonical_name(cn: str) -> tuple[dict | None, str | None]:
     """Strictly parse + schema-validate a canonical run name. The stored string is the ONLY trusted field in a
     run record; everything else is recomputed from it. Refuses unknown/missing/extra keys, non-versioned or
     mis-typed forms, a non-canonical serialization, and — via `_normalized_window` — ANY structural
@@ -305,7 +310,7 @@ def _parse_canonical_name(cn: str) -> tuple[Optional[dict], Optional[str]]:
     return obj, None
 
 
-def _recompute_identity_from_record(rec: dict) -> tuple[Optional[dict], Optional[str]]:
+def _recompute_identity_from_record(rec: dict) -> tuple[dict | None, str | None]:
     """Derive the WHOLE identity from the record's self-verifying canonical_name, then require every mutable
     id field stored in the record to EQUAL the recomputation. A record can therefore never select a different
     (even valid-canary) lineage merely by swapping its four ids."""

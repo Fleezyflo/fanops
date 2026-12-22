@@ -1,12 +1,16 @@
 # tests/test_ledger_json_to_sqlite_bridge.py — MOL-348/M1-F
 from __future__ import annotations
-import json, os
-from datetime import datetime, timezone
+
+import json
+import os
+from datetime import UTC, datetime
+
 import pytest
+
 import fanops.ledger as ledger_mod
 from fanops.config import Config
 from fanops.errors import ControlFileError
-from fanops.ledger import Ledger, SCHEMA_VERSION
+from fanops.ledger import SCHEMA_VERSION, Ledger
 from fanops.ledger_bridge import import_json_to_sqlite
 from fanops.models import (
     Batch,
@@ -90,7 +94,7 @@ def test_full_fixture_schema11_import_reconstructs_byte_identical(tmp_path):
 
 
 def test_pre_v11_fixture_migrated_then_imported_matches_json_load(tmp_path, monkeypatch):
-    fixed = datetime(2026, 1, 15, 12, 0, 0, tzinfo=timezone.utc)
+    fixed = datetime(2026, 1, 15, 12, 0, 0, tzinfo=UTC)
 
     class _FrozenDatetime(ledger_mod.datetime):
         @classmethod
@@ -162,5 +166,5 @@ def test_interrupt_leaves_original_json_untouched(tmp_path, monkeypatch):
 def test_newer_schema_refused(tmp_path):
     cfg = Config(root=tmp_path)
     _write_legacy(cfg, {"schema_version": SCHEMA_VERSION + 1, "sources": {}, "moments": {}, "clips": {}, "posts": {}})
-    with pytest.raises(ControlFileError, match="schema|upgrade"):
+    with pytest.raises(ControlFileError, match=r"schema|upgrade"):
         import_json_to_sqlite(cfg)

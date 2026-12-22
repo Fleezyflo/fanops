@@ -6,23 +6,26 @@
 #           (analyzed/has-history), NEVER live-match. Remove ONLY rows whose entire descendant closure
 #           contains NO kept post; the kept posts' ancestor chain (clips/moments/source) + their renders
 #           survive. _delete_moment_cascade / _PROTECTED_POST_STATES stay byte-identical (asserted).
+from datetime import UTC
+
 import pytest
+
+from fanops import ledger_wipe
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops import ledger_wipe
 from fanops.models import (
-    Source,
-    Moment,
+    LIFT_SCORE,
     Clip,
+    ClipState,
+    Moment,
+    Platform,
     Post,
+    PostState,
     Render,
+    RenderState,
+    Source,
     StitchPlan,
     StitchState,
-    Platform,
-    PostState,
-    ClipState,
-    RenderState,
-    LIFT_SCORE,
 )
 
 
@@ -235,11 +238,11 @@ def test_two_same_second_snapshots_yield_two_distinct_surviving_files(tmp_path):
     # A UI double-click / fast retry inside confirm_wipe calls Ledger.snapshot(cfg) twice within the
     # SAME wall-clock second. The first (pristine, pre-wipe) image must NOT be silently overwritten:
     # both paths distinct, both files survive, each with its own content, each verified-restorable.
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     cfg = Config(root=tmp_path)
     _live_shaped(cfg)
-    fixed = datetime(2026, 7, 3, 12, 0, 0, tzinfo=timezone.utc)  # identical second for both calls
+    fixed = datetime(2026, 7, 3, 12, 0, 0, tzinfo=UTC)  # identical second for both calls
 
     snap1 = Ledger.snapshot(cfg, now=fixed)
     first_image = snap1.read_bytes()
@@ -407,10 +410,9 @@ def test_cascade_abort_preserves_rows_and_files(tmp_path):
                 public_url="https://www.instagram.com/p/p1/",
             )
         )
-    with pytest.raises(RuntimeError, match="abort"):
-        with Ledger.transaction(cfg) as led:
-            led._delete_moment_cascade("m1")
-            raise RuntimeError("abort")
+    with pytest.raises(RuntimeError, match="abort"), Ledger.transaction(cfg) as led:
+        led._delete_moment_cascade("m1")
+        raise RuntimeError("abort")
     again = Ledger.load(cfg)
     assert "m1" in again.moments and "c1" in again.clips and "p1" in again.posts
     assert clip_path.exists()
@@ -445,7 +447,8 @@ def test_cascade_commit_removes_rows_and_files(tmp_path):
 
 # ---- the routine cascade guard must stay BYTE-IDENTICAL (MOL-33 acceptance) ----
 def test_delete_moment_cascade_and_protected_states_byte_identical():
-    import inspect, hashlib
+    import hashlib
+    import inspect
 
     # the exact source of the routine cascade path is pinned — M4 must not touch it.
     src = inspect.getsource(Ledger._delete_moment_cascade)
@@ -470,7 +473,7 @@ def test_delete_moment_cascade_and_protected_states_byte_identical():
     assert h == "2e1f7e08eb5ebe10a5bd61a29e010bce7704f067108165292a2e07b270d62e3c", (
         f"cascade source changed; new sha256={h}"
     )
-    assert Ledger._PROTECTED_POST_STATES == (
+    assert (
         PostState.published,
         PostState.analyzed,
         PostState.submitted,
@@ -479,4 +482,4 @@ def test_delete_moment_cascade_and_protected_states_byte_identical():
         PostState.awaiting_approval,
         PostState.queued,
         PostState.retired,
-    )
+    ) == Ledger._PROTECTED_POST_STATES

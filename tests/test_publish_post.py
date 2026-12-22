@@ -4,11 +4,13 @@
 # the ledger flock; returns the final post-state value (or None when nothing was claimable). Setup
 # persists to disk (self-loading path) and assertions reload from disk.
 import pytest
+from tag_line_fakes import qualify_all
+
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Post, Clip, PostState, ClipState, Platform, Moment, MomentState
-from fanops.post.run import publish_due as _publish_due, publish_post as _publish_post
-from tag_line_fakes import qualify_all
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState
+from fanops.post.run import publish_due as _publish_due
+from fanops.post.run import publish_post as _publish_post
 
 
 def publish_post(cfg, post_id):
@@ -317,8 +319,8 @@ def test_produce_one_ledger_load_failure_logs_error_not_warn(tmp_path, monkeypat
     # #9 (M1): a ledger-load failure inside _produce_one HALTS artifact production for that source and
     # must log at outcome `error` (log.py is level-less; `error` is the outcome alerting keys on), NOT the
     # `warn` it used to. Drive the fault via a corrupt ledger file, not a Ledger.load patch.
-    from fanops.produce import _produce_one
     from fanops.models import Fmt
+    from fanops.produce import _produce_one
 
     cfg = Config(root=tmp_path)
     _corrupt_ledger(cfg)
@@ -336,8 +338,8 @@ def test_produce_one_ledger_load_failure_logs_error_not_warn(tmp_path, monkeypat
 def test_run_all_ledger_load_failure_logs_error_not_warn(tmp_path, monkeypatch):
     # #9 (M1): the SECOND ledger-load site — run_all's own load — halts the whole producer pass and must
     # ALSO log `error`. Fixing only _produce_one half-fixes the register finding.
-    from fanops.produce import run_all
     from fanops.models import Fmt
+    from fanops.produce import run_all
 
     cfg = Config(root=tmp_path)
     _corrupt_ledger(cfg)
@@ -368,8 +370,8 @@ def test_publish_backend_fallback_logs_when_it_fires(tmp_path, monkeypatch):
 def test_publish_backend_no_log_on_happy_path(tmp_path):
     # #10 (M2): silence when the fallback does NOT fire — a clean resolve emits NO breadcrumb (manufactured
     # noise is a half-fix too).
-    from fanops.post.compress import publish_backend_for_post
     from fanops.accounts import add_account, set_backend
+    from fanops.post.compress import publish_backend_for_post
 
     cfg = Config(root=tmp_path)
     add_account(cfg, "@tt", [Platform.tiktok], status="active")

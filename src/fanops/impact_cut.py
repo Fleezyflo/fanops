@@ -13,11 +13,13 @@ never raised (mirrors router._has_peak_in_window). When the top peak yields a de
 the planner returns None — a benign skip (no plan), NOT an error; the bare clip still ships."""
 
 from __future__ import annotations
-from typing import TYPE_CHECKING, Optional
+
+from typing import TYPE_CHECKING
+
 from fanops.models import StitchPlan, StitchState, stitch_plan_id
 
 if TYPE_CHECKING:
-    from fanops.models import Source, Moment, Clip
+    from fanops.models import Clip, Moment, Source
 
 # How far (seconds) before the impact peak the cut lands — small lead so the tease ends JUST before
 # impact (PRD resolved decision, 2026-06-17). DURATION_TOLERANCE bounds the post-render duration check
@@ -30,11 +32,11 @@ IMPACT_MIN_DURATION = 3.0
 STRATEGY_KEY = "impact_cut"
 
 
-def _impact_peak(src: "Source", lo: float, hi: float) -> Optional[tuple[float, float, dict]]:
+def _impact_peak(src: Source, lo: float, hi: float) -> tuple[float, float, dict] | None:
     """The strongest peak inside [lo, hi] as (t, score, peak) — max score, tie -> earliest t — or None
     if the window holds no usable peak. The peak dict rides along so the rationale can name the signal
     source (audio-energy vs scene). A non-numeric t or score is skipped (semi-trusted sidecar)."""
-    best: Optional[tuple[float, float, dict]] = None  # (t, score, peak) of the current best
+    best: tuple[float, float, dict] | None = None  # (t, score, peak) of the current best
     for p in src.signal_peaks or []:
         try:
             t = float(p.get("t"))
@@ -49,7 +51,7 @@ def _impact_peak(src: "Source", lo: float, hi: float) -> Optional[tuple[float, f
     return best
 
 
-def plan_impact_cut(m: "Moment", src: "Source") -> Optional[dict]:
+def plan_impact_cut(m: Moment, src: Source) -> dict | None:
     """Compute the impact-cut window for a clean moment, or None when no usable cut exists.
 
     Returns {"cut_start", "cut_end"} where cut_start = m.start and cut_end = peak_t - IMPACT_LEAD_EPS.
@@ -65,7 +67,7 @@ def plan_impact_cut(m: "Moment", src: "Source") -> Optional[dict]:
     return {"cut_start": cut_start, "cut_end": cut_end}
 
 
-def make_stitch_plan(clip: "Clip", m: "Moment", src: "Source", *, base_fp: Optional[str]) -> Optional[StitchPlan]:
+def make_stitch_plan(clip: Clip, m: Moment, src: Source, *, base_fp: str | None) -> StitchPlan | None:
     """Build the `suggested` StitchPlan for an impact-cut of `clip`, or None when no valid cut exists.
 
     The id is content-addressed on the clip id + the (empty) asset set + strategy + params, so re-emitting

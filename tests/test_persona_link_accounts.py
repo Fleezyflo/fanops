@@ -15,10 +15,11 @@
 #   4. Hydration carries voice + corpus + levers after migration
 #   5. Mixed fixture: accounts with + without inline persona handle correctly
 import json
-from fanops.config import Config
-from fanops.accounts import Accounts
-from fanops import personas as P
+
 from fanops import persona_store
+from fanops import personas as P
+from fanops.accounts import Accounts
+from fanops.config import Config
 from fanops.persona_store import link_personas_by_voice, migrate_from_accounts
 
 

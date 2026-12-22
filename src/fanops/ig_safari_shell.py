@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import random
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from urllib.parse import urlsplit
 
 from fanops.config import Config
@@ -99,8 +99,8 @@ def pace_since_last(cfg: Config | None, user: str | None) -> None:
                 last = None
             if last is not None:
                 if last.tzinfo is None:
-                    last = last.replace(tzinfo=timezone.utc)
-                elapsed = (datetime.now(timezone.utc) - last).total_seconds()
+                    last = last.replace(tzinfo=UTC)
+                elapsed = (datetime.now(UTC) - last).total_seconds()
     if elapsed is None:
         return
     lo, hi = float(delay[0]), float(delay[-1])
@@ -239,7 +239,7 @@ def safari_fetch(
     """THE Instagram web request. Delay, count, freeze, then XHR. No bypass."""
     from fanops.hashtag_scrape_policy import _charge_scrape_user
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     _gate(cfg, user, now)
     pace_since_last(cfg, user)
     raw = safari_xhr(method, url, body, user=user)
@@ -372,9 +372,8 @@ def _keyword_answer(raw: str) -> tuple[BaseException | None, list[dict]]:
     items: list[dict] = []
     for edge in serp.get("edges") or []:
         node = edge.get("node") if isinstance(edge, dict) else None
-        for item in (node.get("items") if isinstance(node, dict) else None) or []:
-            if isinstance(item, dict):
-                items.append(item)
+        found = (node.get("items") if isinstance(node, dict) else None) or []
+        items.extend(item for item in found if isinstance(item, dict))
     return None, items
 
 
@@ -385,7 +384,7 @@ def safari_keyword(query: str, user: str | None = None, cfg: Config | None = Non
     from fanops.hashtag_scrape_policy import _charge_scrape_user
     from fanops.ig_hashtag_scrape import safari_eval
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     _gate(cfg, user, now)
     pace_since_last(cfg, user)
     try:

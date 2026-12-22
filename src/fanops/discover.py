@@ -13,13 +13,19 @@ daemon path. Each write is still crash-safe (tmp + os.replace below), so a singl
 a torn file; the only thing not guarded is two simultaneous operators, which this stage does not have."""
 
 from __future__ import annotations
-import json, logging, os, shutil, subprocess
+
+import json
+import logging
+import os
+import shutil
+import subprocess
 from pathlib import Path
+
 from fanops.config import Config
 from fanops.controlio import write_json_atomic
 from fanops.errors import ControlFileError, ToolchainMissingError
-from fanops.ledger import Ledger
 from fanops.ingest import scan_local
+from fanops.ledger import Ledger
 from fanops.media_probe import probe_dimensions, sha256_of
 
 

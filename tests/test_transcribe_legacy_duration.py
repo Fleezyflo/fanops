@@ -2,6 +2,7 @@
 # of the legacy whisper-CLI fallback (engine is faster-whisper only).
 import json
 from pathlib import Path
+
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Source, SourceState

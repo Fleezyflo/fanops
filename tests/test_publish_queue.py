@@ -1,13 +1,13 @@
 # tests/test_publish_queue.py — Track B: the manual publish-queue. The zero-dependency free path:
 # list ready clips + captions, the operator posts by hand and marks them posted. No external service.
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Post, Platform, PostState, Clip, ClipState
-from fanops.studio import actions_publish
-from fanops.studio import views_run
+from fanops.models import Clip, ClipState, Platform, Post, PostState
+from fanops.studio import actions_publish, views_run
 
-_NOW = datetime(2026, 1, 1, tzinfo=timezone.utc)
+_NOW = datetime(2026, 1, 1, tzinfo=UTC)
 
 
 def _seed(cfg, when="2020-01-01T00:00:00Z", state=PostState.queued, *, submission_id="zernio-real-99"):

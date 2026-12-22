@@ -199,7 +199,7 @@ def run_scenario(scenario: dict, *, resolve, framing_mod, cfg_cls) -> dict:
         try:
             out = resolve(cfg_cls(root=Path(os.environ["FANOPS_FIXTURE_ROOT"])), src, cs, ce)
             result = {"kind": "return", "value": _jsonable(list(out))}
-        except BaseException as exc:  # noqa: BLE001 — the ESCAPE is the observation
+        except BaseException as exc:
             result = {"kind": "raise", "exc_type": type(exc).__name__}
     finally:
         for name, fn in saved.items():
@@ -210,6 +210,7 @@ def run_scenario(scenario: dict, *, resolve, framing_mod, cfg_cls) -> dict:
 def _emit_child() -> int:
     """Run inside the LEGACY checkout (fresh interpreter, its src/ first on sys.path). Prints JSON."""
     import tempfile
+
     from fanops import clip, framing
     from fanops.config import Config
 

@@ -20,9 +20,10 @@
 # the failing call (a `GraphMethodException` / code 100 / subcode 33 "does not exist" on a non-IG id) so
 # the classifier's contract is pinned to reality: a does-not-exist error is NOT a scope refusal.
 import pytest
-from fanops.config import Config
-from fanops.meta_graph import resolve_meta_creds, insights_metrics_for, _is_scope_error
 import requests
+
+from fanops.config import Config
+from fanops.meta_graph import _is_scope_error, insights_metrics_for, resolve_meta_creds
 
 # Replay matches on method+path only (see conftest.vcr_config match_on) so these pass with NO token,
 # which is CI's condition — the token rides the query and is scrubbed to DUMMY, never in the match key.

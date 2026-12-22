@@ -5,9 +5,12 @@
 # {% from %} macro can resolve it. cast and variant ride OFF-gated blocks, so they vanish when casting /
 # creative_variation are off.
 import json
+
 import pytest
 
 pytest.importorskip("flask")
+from datetime import UTC
+
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.studio import views_common
@@ -75,13 +78,14 @@ def test_gates_defines_moment_once(tmp_path):
 
 
 def test_review_defines_moment_and_surface_at_most_once(tmp_path):
-    from datetime import datetime, timezone, timedelta
-    from fanops.models import Source, Moment, Clip, Post, Platform, PostState, ClipState, MomentState, Fmt
+    from datetime import datetime, timedelta
 
-    now = datetime(2026, 6, 6, 12, 0, tzinfo=timezone.utc)
+    from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
+
+    now = datetime(2026, 6, 6, 12, 0, tzinfo=UTC)
 
     def _z(dt):
-        return dt.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+        return dt.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
     cfg = Config(root=tmp_path)
     _accounts(cfg, [_active("a"), _active("b")])

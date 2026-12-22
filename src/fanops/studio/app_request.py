@@ -8,14 +8,13 @@ original Flask import order and keep this module cycle-free."""
 from __future__ import annotations
 
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from flask import request
 
 from fanops.config import Config
-from fanops.studio import views
-from fanops.studio import views_review
+from fanops.studio import views, views_review
 from fanops.timeutil import local_input_to_utc_z
 
 
@@ -56,14 +55,15 @@ def _month_arg() -> tuple[int, int]:
             return int(y), int(m)
         except (ValueError, TypeError):
             pass
-    zone = timezone.utc
+    zone = UTC
     try:
-        from fanops.timeutil import _operator_zone
         from flask import current_app
+
+        from fanops.timeutil import _operator_zone
 
         cfg = current_app.config.get("FANOPS_CFG")
         if cfg:
-            zone = _operator_zone(cfg) or timezone.utc
+            zone = _operator_zone(cfg) or UTC
     except Exception as exc:
         from fanops.errors import fail_open
 

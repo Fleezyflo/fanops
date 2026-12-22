@@ -11,14 +11,17 @@ Both are gated by the caller on `cfg.impact_cut` (default OFF). mining only muta
 runs inside the advance transaction; the heavy render in render_approved_stitches runs LOCK-FREE."""
 
 from __future__ import annotations
-import contextlib, json
+
+import contextlib
+import json
+
 from fanops.config import Config
-from fanops.ledger import Ledger
-from fanops.models import ClipState, StitchState, StitchPlan, stitch_plan_id, Clip
 from fanops.ids import child_id
-from fanops.router import awaiting, stitched, CLEAN_AWAITING
-from fanops.impact_cut import make_stitch_plan, STRATEGY_KEY
+from fanops.impact_cut import STRATEGY_KEY, make_stitch_plan
+from fanops.ledger import Ledger
 from fanops.log import get_logger
+from fanops.models import Clip, ClipState, StitchPlan, StitchState, stitch_plan_id
+from fanops.router import CLEAN_AWAITING, awaiting, stitched
 
 # A bare clip in any of these states is not a valid impact-cut base: error/retired are broken/gone, and a
 # stitch_draft is itself a stitch (never stitch a stitch).

@@ -10,6 +10,7 @@ import ast
 import json
 import sys
 from pathlib import Path
+from typing import ClassVar
 
 import pytest
 
@@ -48,11 +49,11 @@ class _Src:
     width = 1920
     height = 1080
     duration = 60.0
-    transcript = []
+    transcript: ClassVar = []
     language = "en"
-    meta = {}
+    meta: ClassVar = {}
     sha256 = "d"
-    signal_peaks = []
+    signal_peaks: ClassVar = []
 
 
 @pytest.fixture
@@ -79,9 +80,9 @@ def _seed(cfg, *, detect, track=None, saliency=None, start=0.0, end=10.0):
 
 
 def test_enum_partitions_are_exhaustive_and_disjoint():
-    assert HARD_FAILURE_EVENTS | NEGATIVE_RESULT_EVENTS | POSITIVE_EVENTS == set(FramingEventType)
+    assert set(FramingEventType) == HARD_FAILURE_EVENTS | NEGATIVE_RESULT_EVENTS | POSITIVE_EVENTS
     assert not HARD_FAILURE_EVENTS & NEGATIVE_RESULT_EVENTS
-    assert RESOLVED_OUTCOMES | LEGITIMATE_CENTER_OUTCOMES | UNRESOLVED_OUTCOMES == set(FramingOutcome)
+    assert set(FramingOutcome) == RESOLVED_OUTCOMES | LEGITIMATE_CENTER_OUTCOMES | UNRESOLVED_OUTCOMES
     assert not RESOLVED_OUTCOMES & LEGITIMATE_CENTER_OUTCOMES
 
 
@@ -95,51 +96,51 @@ def test_detection_raised_exists_and_is_a_hard_failure():
     "kw, msg",
     [
         (
-            dict(
-                applicable=False,
-                required_for_center=True,
-                started=False,
-                completed=False,
-                failure_event=None,
-                negative_result=None,
-                produced_focus=False,
-            ),
+            {
+                "applicable": False,
+                "required_for_center": True,
+                "started": False,
+                "completed": False,
+                "failure_event": None,
+                "negative_result": None,
+                "produced_focus": False,
+            },
             "required_for_center implies applicable",
         ),
         (
-            dict(
-                applicable=True,
-                required_for_center=True,
-                started=False,
-                completed=True,
-                failure_event=None,
-                negative_result=None,
-                produced_focus=False,
-            ),
+            {
+                "applicable": True,
+                "required_for_center": True,
+                "started": False,
+                "completed": True,
+                "failure_event": None,
+                "negative_result": None,
+                "produced_focus": False,
+            },
             "completed implies started",
         ),
         (
-            dict(
-                applicable=True,
-                required_for_center=True,
-                started=True,
-                completed=False,
-                failure_event=None,
-                negative_result=None,
-                produced_focus=True,
-            ),
+            {
+                "applicable": True,
+                "required_for_center": True,
+                "started": True,
+                "completed": False,
+                "failure_event": None,
+                "negative_result": None,
+                "produced_focus": True,
+            },
             "produced_focus implies completed",
         ),
         (
-            dict(
-                applicable=True,
-                required_for_center=True,
-                started=True,
-                completed=True,
-                failure_event=_FE.NO_FRAMES,
-                negative_result=None,
-                produced_focus=False,
-            ),
+            {
+                "applicable": True,
+                "required_for_center": True,
+                "started": True,
+                "completed": True,
+                "failure_event": _FE.NO_FRAMES,
+                "negative_result": None,
+                "produced_focus": False,
+            },
             "never also complete",
         ),
     ],
@@ -151,9 +152,13 @@ def test_invalid_attempts_are_rejected_at_construction(kw, msg):
 
 def test_not_applicable_and_skipped_are_distinct():
     """Without `applicable`, 'a required strategy that was SKIPPED cannot license a centre' is unprovable."""
-    common = dict(
-        strategy=_FS.MOTION_SALIENCY, completed=False, failure_event=None, negative_result=None, produced_focus=False
-    )
+    common = {
+        "strategy": _FS.MOTION_SALIENCY,
+        "completed": False,
+        "failure_event": None,
+        "negative_result": None,
+        "produced_focus": False,
+    }
     assert (
         StrategyAttempt(applicable=False, required_for_center=False, started=False, **common).state
         is StrategyState.NOT_APPLICABLE
@@ -307,8 +312,9 @@ def test_C1_preflight_is_fatal_in_both_modes(cfg, monkeypatch):
 def test_C1_render_account_cut_handlers_are_untouched(cfg, monkeypatch, tmp_path):
     """ToolchainMissingError still RE-RAISES from a real render_account_cut call (no source scan)."""
     import cv2
+
     from fanops.ledger import Ledger
-    from fanops.models import Source, Moment, MomentState, Fmt
+    from fanops.models import Fmt, Moment, MomentState, Source
 
     monkeypatch.setattr(cv2.FaceDetectorYN, "create", staticmethod(lambda *a, **k: None))
     framing._reset_yunet_cache()

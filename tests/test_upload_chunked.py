@@ -1,5 +1,10 @@
 # tests/test_upload_chunked.py — S02: sequential resumable chunked browser upload for Studio Run-tab ingestion.
-import hashlib, io, json
+import hashlib
+import io
+import json
+
+import pytest
+
 from fanops.config import Config
 from fanops.studio import actions_run
 
@@ -45,7 +50,6 @@ def _client(cfg):
 
 
 # ---- hostile-name parity with test_studio_upload.py ----
-import pytest
 
 
 @pytest.mark.parametrize(

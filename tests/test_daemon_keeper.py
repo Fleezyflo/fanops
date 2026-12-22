@@ -1,11 +1,13 @@
 """L2 daemon keeper: com.fanops.keeper re-asserts main pump via `fanops daemon ensure`."""
 
 from __future__ import annotations
-import os, plistlib, subprocess
 
+import os
+import plistlib
+import subprocess
+
+from fanops import daemon, daemon_siblings
 from fanops.config import Config
-from fanops import daemon
-from fanops import daemon_siblings
 
 
 def _fake_launchctl(**spec):

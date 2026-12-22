@@ -1,18 +1,17 @@
 # Ops flow UX: focus-default, approve→schedule, reconcile strip, publish guards, schedule cockpit.
 import json
+
 import pytest
 
 pytest.importorskip("flask")
-from datetime import datetime, timezone, timedelta
+from datetime import UTC, datetime, timedelta
+
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Source, Moment, Clip, Post, Platform, PostState, ClipState, MomentState, Fmt, ErrorKind
-from fanops.studio import actions_publish
-from fanops.studio import actions_schedule
-from fanops.studio import views_home
-from fanops.studio import views_schedule
+from fanops.models import Clip, ClipState, ErrorKind, Fmt, Moment, MomentState, Platform, Post, PostState, Source
+from fanops.studio import actions_publish, actions_schedule, views_home, views_schedule
 
-_NOW = datetime(2026, 6, 15, 12, 0, tzinfo=timezone.utc)
+_NOW = datetime(2026, 6, 15, 12, 0, tzinfo=UTC)
 _FUTURE = "2099-06-06T12:00:00Z"
 _PAST = "2020-06-06T12:00:00Z"
 

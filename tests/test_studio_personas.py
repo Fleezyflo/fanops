@@ -4,12 +4,14 @@
 # returns ActionResult (ok/error/detail), never raising into a 500; the read-model (views.personas_page)
 # powers the page; the routes htmx-swap the panel. Mirrors the Go-Live action/route conventions.
 import json
+
 import pytest
-from fanops.config import Config
-from fanops.accounts import Accounts
-from fanops.hashtags import METRIC_FIELD, SIZE_FIELD
-from fanops import personas as core
+
 from fanops import persona_store
+from fanops import personas as core
+from fanops.accounts import Accounts
+from fanops.config import Config
+from fanops.hashtags import METRIC_FIELD, SIZE_FIELD
 from fanops.studio import personas as sp
 from fanops.studio import views
 
@@ -53,7 +55,7 @@ def test_create_persona_is_the_clean_lever_set(tmp_path):
 def test_create_persona_without_niche_is_clean_error(tmp_path):
     cfg = Config(root=tmp_path)
     for niche in (None, ""):
-        kwargs = dict(name="Curator", voice="v")
+        kwargs = {"name": "Curator", "voice": "v"}
         if niche is not None:
             kwargs["niche"] = niche
         r = sp.create_persona(cfg, **kwargs)

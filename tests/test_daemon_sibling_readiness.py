@@ -1,13 +1,14 @@
 """MOL-355: poll-timer siblings (the daemon keeper) share M2-C readiness-alarm coverage."""
 
 from __future__ import annotations
-import plistlib, subprocess
+
+import plistlib
+import subprocess
 
 import pytest
 
+from fanops import daemon, daemon_siblings, doctor
 from fanops.config import Config
-from fanops import daemon, doctor
-from fanops import daemon_siblings
 
 
 def _fake_launchctl(**spec):

@@ -1,14 +1,15 @@
 # tests/test_effective_persona.py — S05: drawer-only "Effective persona" read projection.
 import json
+
 import pytest
 
 pytest.importorskip("flask")
-from fanops.config import Config
-from fanops.accounts import link_persona
-from fanops import personas as core
 from fanops import persona_store
+from fanops import personas as core
+from fanops.accounts import link_persona
+from fanops.config import Config
+from fanops.persona_directives import caption_directive, casting_directive, derive_cut_spec, hook_directive
 from fanops.studio import views
-from fanops.persona_directives import casting_directive, hook_directive, caption_directive, derive_cut_spec
 from fanops.studio.app import _LEVER_EFFECTS
 
 

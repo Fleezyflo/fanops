@@ -2,10 +2,12 @@
 """Long-source sharding: silence-snapped cut points + stream-copy segment files."""
 
 from __future__ import annotations
+
 import os
 import re
 import subprocess
 from pathlib import Path
+
 from fanops.config import Config
 from fanops.errors import ToolchainMissingError
 from fanops.log import get_logger

@@ -4,10 +4,15 @@ Separate state enums per unit (no shared linear enum). failed (Post) is distinct
 analyzed. Every unit has an `error` state for per-unit quarantine."""
 
 from __future__ import annotations
-import json, math, re
-from enum import Enum
-from typing import Optional, Literal
+
+import json
+import math
+import re
+from enum import StrEnum
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator, model_validator
+
 from fanops.ids import content_id
 from fanops.text import safe_public_url
 
@@ -56,7 +61,7 @@ def _segments_dump(segs: list[tuple[float, float]]) -> list[list[float]]:
     return [[s, e] for s, e in segs]
 
 
-def realized_seconds(pick: "MomentPick | Moment") -> float:
+def realized_seconds(pick: MomentPick | Moment) -> float:
     """Playable duration: sum of segment spans when segments present, else envelope width."""
     segs = getattr(pick, "segments", None) or []
     if segs:
@@ -64,7 +69,7 @@ def realized_seconds(pick: "MomentPick | Moment") -> float:
     return pick.end - pick.start
 
 
-class SourceState(str, Enum):
+class SourceState(StrEnum):
     pending = "pending"  # U4: catalogued-on-arrival (id/sha/duration real) but held until operator
     # releases — invisible to every pipeline stage reducer (keys on catalogued+).
     catalogued = "catalogued"
@@ -84,7 +89,7 @@ class SourceState(str, Enum):
     error = "error"
 
 
-class MomentState(str, Enum):
+class MomentState(StrEnum):
     picked = "picked"  # M1b: a moment is BORN here in pass-1 (window chosen, hook NOT yet authored). It is
     # NOT renderable — the render loop (pipeline + prewarm) keys on `decided`, so a picked
     # moment naturally waits for its frame-seeing hook. ingest_moment_hooks promotes
@@ -95,7 +100,7 @@ class MomentState(str, Enum):
     error = "error"
 
 
-class MomentOrigin(str, Enum):
+class MomentOrigin(StrEnum):
     # WHO asked for the moment — a CLOSED classification, so it lives here beside the state enums
     # rather than as a free-text str. The at-rest value is `unknown`, never `operator`: an optimistic
     # default would assert operator provenance for every row minted before this field existed,
@@ -130,7 +135,7 @@ def display_origin(origin) -> str:
     return UNLABELLED_DISPLAY if value == MomentOrigin.unknown.value else str(value)
 
 
-class ClipState(str, Enum):
+class ClipState(StrEnum):
     rendered = "rendered"
     captions_requested = "captions_requested"
     captioned = "captioned"
@@ -180,7 +185,7 @@ _NO_SOURCE_WORK_CLIP = frozenset(
 )  # dead / quarantined
 
 
-class RenderState(str, Enum):
+class RenderState(StrEnum):
     # Per-account Render lifecycle. CULM-9 (decided 2026-06: RESERVE, not wire): a Render is BORN `rendered`
     # and NO driver advances it today — nothing moves it to queued/published/analyzed, and no GC retires it
     # (the Post carries the publish/analyze arc; the Render is just the artifact pointer). The members are
@@ -197,7 +202,7 @@ class RenderState(str, Enum):
     retired = "retired"
 
 
-class ErrorKind(str, Enum):
+class ErrorKind(StrEnum):
     # MOL-781: typed failure kind written ONCE at the failure site. Readers (Studio recovery, daemon
     # re-queue) consume this field — never substring-scan error_reason. Optional/default None on Post so
     # old ledgers and non-failure rows load unchanged; None reads as unknown (no legacy fallback ladder).
@@ -220,7 +225,7 @@ def error_kind_for_http_status(code: int) -> ErrorKind:
     return ErrorKind.unknown
 
 
-class PostState(str, Enum):
+class PostState(StrEnum):
     # awaiting_approval: a crossposted post is BORN here (post-approval-lifecycle). It is NOT publishable
     # — publish_due/publish_now iterate only `queued`, so an unapproved post is structurally never
     # submitted (even on a live backend). The operator promotes it to `queued` via Ledger.approve_post
@@ -298,7 +303,7 @@ _NOT_LIVE_POST_STATES = frozenset(
 # cascade must NEVER silently delete the operator's awaiting_approval (un-reviewed) / queued (approved,
 # not-yet-shipped) / retired (M4 stitch-superseded base) posts — deliberate human/stitch records.
 # PRESERVE-and-RETIRE exactly like a live post, at BOTH cascade checks (post-loop AND clip-drop).
-_PROTECTED_POST_STATES = _LIVE_POST_STATES + (PostState.awaiting_approval, PostState.queued, PostState.retired)
+_PROTECTED_POST_STATES = (*_LIVE_POST_STATES, PostState.awaiting_approval, PostState.queued, PostState.retired)
 # The complement, named rather than inferred: the only rows a cascade may actually drop. Each is a dead end
 # with nothing to preserve — no remote object, no lift record, and no operator decision still in flight.
 _UNPROTECTED_POST_STATES = frozenset({PostState.failed, PostState.error, PostState.rejected})
@@ -330,7 +335,7 @@ _REVIEW_REVERT_ALLOWED = frozenset(
 )
 
 
-class Platform(str, Enum):
+class Platform(StrEnum):
     instagram = "instagram"
     tiktok = "tiktok"
     youtube = "youtube"
@@ -345,7 +350,7 @@ class Platform(str, Enum):
 LIFT_SCORE = "lift_score"
 
 
-class Fmt(str, Enum):
+class Fmt(StrEnum):
     r9x16 = "9:16"
     r1x1 = "1:1"
     r16x9 = "16:9"
@@ -398,22 +403,22 @@ class Source(BaseModel):
     origin_kind: Literal["native", "third_party"] = "native"  # M1: WHOSE it is — a THIRD axis, distinct from
     # source_origin (channel) and P1 provenance (attribution). WRITE-ONCE
     # at catalogue (add_source setdefault); old ledgers load native.
-    batch_id: Optional[str] = None  # Account-First Studio: the named ingest Batch this source belongs to.
+    batch_id: str | None = None  # Account-First Studio: the named ingest Batch this source belongs to.
     # WRITE-ONCE at _mint_candidate (mirrors origin_kind); None == ungrouped.
-    title: Optional[str] = None  # U1: pipeline-generated descriptive title, write-once at first moment ingest.
-    sha256: Optional[str] = None
-    duration: Optional[float] = None
-    width: Optional[int] = None  # FIX F68 — probed at ingest for safe reframe
-    height: Optional[int] = None
-    language: Optional[str] = None  # FIX F33 — Whisper-detected (en/ar/...)
-    transcript: Optional[list[dict]] = None  # None = not transcribed; [] = ran, no speech
-    signal_peaks: Optional[list[dict]] = None
-    error_reason: Optional[str] = None
-    degraded_reason: Optional[str] = None  # RF1: the single VISIBLE-degradation channel. Set when a
+    title: str | None = None  # U1: pipeline-generated descriptive title, write-once at first moment ingest.
+    sha256: str | None = None
+    duration: float | None = None
+    width: int | None = None  # FIX F68 — probed at ingest for safe reframe
+    height: int | None = None
+    language: str | None = None  # FIX F33 — Whisper-detected (en/ar/...)
+    transcript: list[dict] | None = None  # None = not transcribed; [] = ran, no speech
+    signal_peaks: list[dict] | None = None
+    error_reason: str | None = None
+    degraded_reason: str | None = None  # RF1: the single VISIBLE-degradation channel. Set when a
     # fail-open path (casting probe error) lands the source on the
     # fan-to-all fallback — so a silent collapse is never invisible.
     meta: dict = Field(default_factory=dict)
-    created_at: Optional[str] = None  # content-lifecycle: ISO-8601 UTC ingest day, set at
+    created_at: str | None = None  # content-lifecycle: ISO-8601 UTC ingest day, set at
     # _mint_candidate / rebuild discovered. None on old ledgers ->
     # migration v2->v3 backfill (file mtime, else stamp). The Review
     # day-anchor ("clips I dropped in").
@@ -440,20 +445,20 @@ class Moment(BaseModel):
     end: float
     reason: str  # WHY worth posting (required)
     transcript_excerpt: str = ""
-    hook: Optional[str] = None  # punchy top-third line for the clip, AUTHORED by the
+    hook: str | None = None  # punchy top-third line for the clip, AUTHORED by the
     # frame-seeing hook gate (viewer-POV). None = a clean
     # (hookless) clip. Optional/None -> old ledgers load fine.
-    hook_removed: Optional[str] = None  # the model's hook that is_weak_hook STRIPPED (dup/opening-
+    hook_removed: str | None = None  # the model's hook that is_weak_hook STRIPPED (dup/opening-
     # template cluster) instead of discarding it. Preserved so
     # Studio Review can show "hook removed" + let the operator
     # restore it (the 29% blank rate is mostly good hooks the
     # mechanical guard killed, not dead footage). None = nothing
     # was stripped (old ledgers load fine).
     signal_score: float = 0.0
-    hook_strategy: Optional[str] = None  # M2 router: text | clean_final | clean_awaiting_strategy:<key>
+    hook_strategy: str | None = None  # M2 router: text | clean_final | clean_awaiting_strategy:<key>
     # | stitch:<format>. Observe-only annotation; None = unrouted
     # (router off / old ledgers load). One writer: router.route_moments.
-    intro_matches: Optional[list[dict]] = None  # M6 intro-tease: the LLM-vision matcher's ranked pairings for
+    intro_matches: list[dict] | None = None  # M6 intro-tease: the LLM-vision matcher's ranked pairings for
     # this moment — [{asset_id, fit_score, rationale, tease_text}, ...],
     # best-fit first. None = unmatched (matcher off / no answer / old
     # ledgers load). One writer: intro_match.ingest_intro_match.
@@ -466,11 +471,11 @@ class Moment(BaseModel):
     # Read never fired) -> a text-grounded, NOT frame-grounded hook.
     # Additive (default False; old ledgers load fine); counted in
     # RunSummary.frames_unread so the degraded hook is VISIBLE.
-    error_reason: Optional[str] = None
+    error_reason: str | None = None
     segments: list[tuple[float, float]] = Field(
         default_factory=list
     )  # S1 supercut: ordered non-overlapping spans; [] = single-window (old ledgers load fine)
-    clip_profile: Optional[str] = None  # P5: owner persona's resolved length band at pick birth
+    clip_profile: str | None = None  # P5: owner persona's resolved length band at pick birth
     # (config.resolve_clip_profile(owner)); None = persona-blind
 
     @field_validator("affinities", mode="before")
@@ -479,7 +484,7 @@ class Moment(BaseModel):
         return _canon_affinity_list(v or [])
         # -> P9 falls back to global (byte-identical).
 
-    framing: Optional[str] = None  # P5: owner persona's crop bias at pick birth ("top"/"center");
+    framing: str | None = None  # P5: owner persona's crop bias at pick birth ("top"/"center");
     # None = persona-blind -> P9 falls back to global.
     origin: MomentOrigin = MomentOrigin.unknown  # WHO asked for this moment. DEFAULTED, and defaulted to
     # `unknown` specifically: old ledgers and every existing
@@ -489,7 +494,7 @@ class Moment(BaseModel):
     # it yet.
 
     @model_validator(mode="after")
-    def _apply_segments_envelope(self) -> "Moment":
+    def _apply_segments_envelope(self) -> Moment:
         if self.segments:
             segs = _validate_segments(self.segments)
             object.__setattr__(self, "segments", segs)
@@ -508,16 +513,16 @@ class Clip(BaseModel):
     state: ClipState = Field(default=ClipState.rendered, frozen=True)  # MOL-819: see Source.state
     path: str
     aspect: Fmt = Fmt.r9x16
-    first_frame_kind: Optional[str] = None  # P1 provenance: "visual" if pick_visual_start moved the cut
+    first_frame_kind: str | None = None  # P1 provenance: "visual" if pick_visual_start moved the cut
     # start onto a stronger opening frame, else "transcript".
-    cut_seconds: Optional[float] = None  # P1 provenance: the rendered window length (ce-cs).
+    cut_seconds: float | None = None  # P1 provenance: the rendered window length (ce-cs).
     # OBSERVATIONAL only — length is not varied, so not P4-ranked.
     held: bool = False
-    held_reason: Optional[str] = None
+    held_reason: str | None = None
     tagged_artist: bool = False
-    media_url: Optional[str] = None  # FIX F44 — cached hosted URL, uploaded once
+    media_url: str | None = None  # FIX F44 — cached hosted URL, uploaded once
     meta_captions: dict = Field(default_factory=dict)  # surface -> {caption, hashtags}
-    error_reason: Optional[str] = None
+    error_reason: str | None = None
     hook_burn_failed: bool = False  # V2 M1/F9: a hook was WANTED but couldn't burn (ffmpeg
     # lacks the text filter, or build_ass yielded empty) — the
     # clip still rendered fail-open but lost its hook. Surfaced
@@ -536,14 +541,14 @@ class Post(BaseModel):
     platform: Platform
     caption: str
     hashtags: list[str] = Field(default_factory=list)
-    sent_content: Optional[str] = None  # exact vendor `content` from the last send, stamped
+    sent_content: str | None = None  # exact vendor `content` from the last send, stamped
     # before the request. None until a publish attempt.
     # Old ledgers load as None (no migration).
     media_urls: list[str] = Field(default_factory=list)
     aspect: Fmt = Fmt.r9x16
-    scheduled_time: Optional[str] = None
-    submission_id: Optional[str] = None  # set BEFORE network return is confirmed (dedupe)
-    reconcile_candidate_id: Optional[str] = None  # report 11 §5: an UNPROVEN pointer handed back by a backend
+    scheduled_time: str | None = None
+    submission_id: str | None = None  # set BEFORE network return is confirmed (dedupe)
+    reconcile_candidate_id: str | None = None  # report 11 §5: an UNPROVEN pointer handed back by a backend
     # duplicate/ambiguity signal (a Zernio 409's details.existingPostId).
     # EVIDENCE ONLY, never an identity: a 409 proves only that the backend
     # holds a MATCHING record — not platform publication, not ownership by
@@ -554,16 +559,16 @@ class Post(BaseModel):
     # Never copied into submission_id, never a poll key, never a promotion
     # source, without an explicit operator identity decision. None on old
     # ledgers and on every non-duplicate path.
-    public_url: Optional[str] = None
-    media_id: Optional[str] = None  # Leg 2 (Insight): the platform's own id of THIS live post (the
+    public_url: str | None = None
+    media_id: str | None = None  # Leg 2 (Insight): the platform's own id of THIS live post (the
     # Instagram media id, the YouTube video id), stamped at publish or
     # reconcile promotion from the status body. The identity the Graph
     # insights read and the Zernio stats sweep key on. None until
     # promoted / for TikTok (back-compat: old ledgers load fine).
-    post_type: Optional[str] = None  # Declared INPUT at mint; service vocabulary post|story. None =
+    post_type: str | None = None  # Declared INPUT at mint; service vocabulary post|story. None =
     # undeclared / non-IG (TikTok: Zernio createPost has no post-type enum).
-    error_reason: Optional[str] = None  # Display-only prose. NOTHING classifies from this field (MOL-781).
-    error_kind: Optional[ErrorKind] = None  # MOL-781: typed failure kind; written with failed/error via set_post_state
+    error_reason: str | None = None  # Display-only prose. NOTHING classifies from this field (MOL-781).
+    error_kind: ErrorKind | None = None  # MOL-781: typed failure kind; written with failed/error via set_post_state
     daemon_transient_retry: int = 0  # MOL-812: daemon re-queue cycles consumed for failed-transient (no submission_id).
     # Cap is post/run._DAEMON_TRANSIENT_MAX — never copied into error_reason.
     send_generation: int = 0  # creates of this incarnation whose Idempotency-Key is burnt: the
@@ -580,30 +585,30 @@ class Post(BaseModel):
     # snapshot (byte-identical back-compat: every existing reader stays on it). An old ledger row lacking
     # this key defaults to [] (Pydantic default_factory; independent of extra="ignore").
     metrics_series: list[dict] = Field(default_factory=list)
-    render_id: Optional[str] = None  # optional Render pointer; None -> serve Clip.path
+    render_id: str | None = None  # optional Render pointer; None -> serve Clip.path
     # P1 attribution key (one writer = crosspost): the creative dims P3 aggregates reach by and P4 ranks.
     # All None on old ledgers + when the upstream dim is unknown (validate-or-default; never crashes a load).
-    first_frame_kind: Optional[str] = None  # "visual" | "transcript" — how the opening frame was chosen
-    clip_profile: Optional[str] = None  # song | talk — the per-video-type group ("hook for which video type")
-    cut_seconds: Optional[float] = None  # rendered clip length (observational; length not varied)
-    variation_axis: Optional[str] = None  # P2 (one writer = crosspost): the cheap-text axis this variant moved
+    first_frame_kind: str | None = None  # "visual" | "transcript" — how the opening frame was chosen
+    clip_profile: str | None = None  # song | talk — the per-video-type group ("hook for which video type")
+    cut_seconds: float | None = None  # rendered clip length (observational; length not varied)
+    variation_axis: str | None = None  # P2 (one writer = crosspost): the cheap-text axis this variant moved
     # Leg 3 (Culmination) — the two varied-but-previously-unstamped dims, so aggregate_by_dim can rank
     # them like any P4 dim. All None on old ledgers -> skipped by aggregate_by_dim (back-compat).
-    top_bias: Optional[bool] = None  # framing (one writer = crosspost): moment.framing at mint; joins _P4_DIMS.
-    publish_hour: Optional[int] = None  # timing (one writer = run.py/reconcile published transition): the operator-
+    top_bias: bool | None = None  # framing (one writer = crosspost): moment.framing at mint; joins _P4_DIMS.
+    publish_hour: int | None = None  # timing (one writer = run.py/reconcile published transition): the operator-
     # local HOUR of the TRUE publish time (published_at bucketed in operator_tz).
-    publish_dow: Optional[int] = None  # timing: the operator-local weekday (0=Mon..6=Sun) of the true publish time.
-    batch_id: Optional[str] = None  # Account-First Studio: DENORMALIZED from the source at crosspost (carried by
+    publish_dow: int | None = None  # timing: the operator-local weekday (0=Mon..6=Sun) of the true publish time.
+    batch_id: str | None = None  # Account-First Studio: DENORMALIZED from the source at crosspost (carried by
     # repost_post); the single join key the Studio surfaces group by. None == ungrouped.
-    created_at: Optional[str] = None  # content-lifecycle: ISO-8601 UTC BIRTH day (wall-clock), set at crosspost
+    created_at: str | None = None  # content-lifecycle: ISO-8601 UTC BIRTH day (wall-clock), set at crosspost
     # add_post / repost / crosspost_to_account. NOT part of the content-
     # addressed pid. None on old ledgers -> migration backfill (scheduled_time
     # else stamp).
-    published_at: Optional[str] = None  # content-lifecycle: ISO-8601 UTC TRUE publish time, stamped at the
+    published_at: str | None = None  # content-lifecycle: ISO-8601 UTC TRUE publish time, stamped at the
     # run.py published transition. The Posted-archive day-anchor ("what shipped
     # Tuesday") — scheduled_time is INTENT day, not publish day. None until
     # published; old/in-flight rows fall back to scheduled_time in the grouper.
-    submission_started_at: Optional[str] = None  # MOL-709: ISO-8601 UTC of the MOST RECENT outbound CLAIM
+    submission_started_at: str | None = None  # MOL-709: ISO-8601 UTC of the MOST RECENT outbound CLAIM
     # (queued->submitting, run.py's sole claim site). The day-anchor a
     # publish-side daily quota counts IN-FLIGHT attempts by: published_at
     # answers "did it ship", scheduled_time answers "when was it meant to"
@@ -616,8 +621,8 @@ class Post(BaseModel):
     # `submitting` is never re-claimed (publish_due iterates `queued`
     # only), so its stamp keeps pointing at its true attempt. None on old
     # ledgers and on every post that was never claimed.
-    edited_at: Optional[str] = None  # ISO-8601 UTC; set on operator caption/hook edits
-    postiz_state: Optional[str] = None  # MOL-784: PERSISTED ONLY. Nothing writes it since Postiz was retired
+    edited_at: str | None = None  # ISO-8601 UTC; set on operator caption/hook edits
+    postiz_state: str | None = None  # MOL-784: PERSISTED ONLY. Nothing writes it since Postiz was retired
     # (docs/design/zernio-switchover.md); kept so every ledger row loads and
     # round-trips unchanged. It was the per-post mirror of the backend row's RAW
     # `state` string, kept VERBATIM in Postiz's own vocabulary as LAST OBSERVED — "PUBLISHED", "QUEUE",
@@ -640,7 +645,7 @@ class Post(BaseModel):
         return _canon_account_str(v) if v else v
 
     @model_validator(mode="after")
-    def _enforce_published_url_invariant(self) -> "Post":
+    def _enforce_published_url_invariant(self) -> Post:
         # R1: PostState.published / analyzed is a TERMINAL SUCCESS state. Its meaning is "the
         # operator has a permalink they can verify" — not just "the backend acknowledged". Bind that meaning
         # at the type level so no door (DryRunPoster.publish, _publish_one, actions.mark_published,
@@ -651,14 +656,13 @@ class Post(BaseModel):
         # never reaches a terminal state — it halts `queued` at the publish_due boundary — so there is no
         # 'dryrun://' escape any more). failed/error/retired/etc are NEGATIVE or archival terminals and may
         # legitimately lack a URL, so they're NOT gated here.
-        if self.state in _POST_TERMINAL_REQUIRES_URL:
-            if not safe_public_url(self.public_url):
-                raise ValueError(
-                    f"Post(id={self.id!r}, state={self.state.value}) requires a https public_url — "
-                    f"'published'/'analyzed' mean the operator has a real permalink. dryrun:// / "
-                    f"empty / non-https cannot rest. A backend that can't return one MUST park in "
-                    f"needs_reconcile until the reconciler back-fills it (R1 invariant)."
-                )
+        if self.state in _POST_TERMINAL_REQUIRES_URL and not safe_public_url(self.public_url):
+            raise ValueError(
+                f"Post(id={self.id!r}, state={self.state.value}) requires a https public_url — "
+                f"'published'/'analyzed' mean the operator has a real permalink. dryrun:// / "
+                f"empty / non-https cannot rest. A backend that can't return one MUST park in "
+                f"needs_reconcile until the reconciler back-fills it (R1 invariant)."
+            )
         return self
 
 
@@ -667,7 +671,7 @@ class Post(BaseModel):
 _POST_TERMINAL_REQUIRES_URL = frozenset({PostState.published, PostState.analyzed})
 
 
-def is_real_submission_id(sid: Optional[str]) -> bool:
+def is_real_submission_id(sid: str | None) -> bool:
     # CULM-3: a REAL backend post id, NOT the birth client idempotency token (crosspost stamps
     # submission_id="fanops_<hash>" so an ambiguous publish stays pollable). Analytics + status are keyed by
     # the REAL id; a fanops_ token 404s. A published/analyzed post must carry a real id before pull_metrics
@@ -679,7 +683,7 @@ def is_real_submission_id(sid: Optional[str]) -> bool:
     return not sid.startswith("fanops_")
 
 
-class HookSource(str, Enum):
+class HookSource(StrEnum):
     per_account = "per_account"  # legacy provenance label (pre-P9 per-handle map); retained for old Render rows
     shared_fallback = "shared_fallback"  # the owner moment's on-screen hook (m.hook)
     none = "none"  # no hook at all (hookless clip)
@@ -700,12 +704,12 @@ class Render(BaseModel):
     clip_id: str  # parent shared Clip (the substrate this render burned onto)
     account: str  # the handle this render belongs to (UI attribution)
     surface_key: str  # surface_key(account, platform) — UI attribution / grouping
-    hook_text: Optional[str] = None  # THE single source of truth for the per-account on-screen hook
+    hook_text: str | None = None  # THE single source of truth for the per-account on-screen hook
     path: str  # the rendered mp4 (filed under clips/{batch}/{source}/…)
-    media_url: Optional[str] = None  # per-render cached upload URL (FIX-F44 parity; uploaded once)
+    media_url: str | None = None  # per-render cached upload URL (FIX-F44 parity; uploaded once)
     state: RenderState = RenderState.rendered
-    batch_id: Optional[str] = None  # denormalized from the source at mint (filing + archive lineage)
-    source_id: Optional[str] = None  # denormalized from the moment's source at mint (filing path)
+    batch_id: str | None = None  # denormalized from the source at mint (filing + archive lineage)
+    source_id: str | None = None  # denormalized from the moment's source at mint (filing path)
     is_account_cut: bool = False  # M2: True iff this render is a REAL per-account CUT at the
     # account's own length band (render_account_cut succeeded), vs a
     # hook burned onto the global-band shared clip. The truthful
@@ -716,7 +720,7 @@ class Render(BaseModel):
     # shared-moment fallback (shared_fallback)? crosspost's own_hook-vs-shared
     # resolution computed this then DISCARDED it (Post.variant_hook is None in BOTH
     # the fallback and the no-hook case). Additive; legacy renders -> none.
-    cut_seconds: Optional[float] = None  # P3: the REALIZED seconds (ce-cs) of THIS account's cut (clip.py:449),
+    cut_seconds: float | None = None  # P3: the REALIZED seconds (ce-cs) of THIS account's cut (clip.py:449),
     # vs Clip.cut_seconds (the shared window) / the band-NAME label. None
     # when not a real account cut (failed cut or shared burn).
 
@@ -742,7 +746,7 @@ def validate_account_handle(handle: str) -> str:
 
 
 # ---- M3 (structural-hooks): the stitch_plan entity — the operator-approval spine ----
-class StitchState(str, Enum):
+class StitchState(StrEnum):
     suggested = "suggested"
     approved = "approved"
     in_use = "in_use"  # lifecycle
@@ -757,10 +761,10 @@ class StitchPlan(BaseModel):
     asset_ids: list[str] = Field(default_factory=list)  # native/third-party assets the stitch pairs in
     plan_params: dict = Field(default_factory=dict)  # format-specific params (cut window, intro id, ...)
     state: StitchState = StitchState.suggested  # born suggested -> operator approval -> approved -> in_use
-    base_fingerprint: Optional[str] = None  # base clip's render fingerprint, PINNED at approval (stale -> dismiss)
-    error_reason: Optional[str] = None
-    rank_score: Optional[float] = None  # M5: fit score the routine loop ranks suggestions by (higher first)
-    rationale: Optional[str] = None  # M5: one-line human-readable WHY, shown in Studio (operator-facing)
+    base_fingerprint: str | None = None  # base clip's render fingerprint, PINNED at approval (stale -> dismiss)
+    error_reason: str | None = None
+    rank_score: float | None = None  # M5: fit score the routine loop ranks suggestions by (higher first)
+    rationale: str | None = None  # M5: one-line human-readable WHY, shown in Studio (operator-facing)
     render_attempts: int = 0  # M6: failed in-lock commit passes for a flaky (clip, asset) pair;
     # at the cap the plan is PARKED (error) instead of retried forever.
     # Resets implicitly when the clip/asset changes (a new plan id).
@@ -777,7 +781,7 @@ def stitch_plan_id(clip_id: str, asset_ids: list[str], strategy_key: str, plan_p
 
 
 # ---- Account-First Studio: the Batch entity — a named, account-targeted ingest grouping ----
-class BatchState(str, Enum):
+class BatchState(StrEnum):
     open = "open"
     closed = "closed"
     error = "error"  # born open; this build only ever sets open (StitchState parity)
@@ -788,9 +792,9 @@ class Batch(BaseModel):
     name: str  # operator label, required non-blank (validated in create_batch)
     target_accounts: list[str] = Field(default_factory=list)  # [] == ALL-ACTIVE-ACCOUNTS sentinel; else exact HANDLES
     state: BatchState = BatchState.open  # (Account.handle == Surface.account == Post.account)
-    created_at: Optional[str] = None  # ISO-8601 UTC birth (microsecond); None on a hand-built Batch
-    error_reason: Optional[str] = None
-    burn_subs: Optional[bool] = None  # per-batch subtitle override: None => use global cfg.burn_subs;
+    created_at: str | None = None  # ISO-8601 UTC birth (microsecond); None on a hand-built Batch
+    error_reason: str | None = None
+    burn_subs: bool | None = None  # per-batch subtitle override: None => use global cfg.burn_subs;
     # False => skip (e.g. music clips where lyric subs hurt); True => force on
 
 
@@ -815,19 +819,19 @@ class ImportedMedia(BaseModel):
     # fan-accounts-repost-freely: an ImportedMedia MIRRORS live, it never blocks reposting — no supersede/dedupe
     # logic keys on it anywhere.
     media_id: str  # the Instagram Graph media id — THE natural key (one-per-media)
-    permalink: Optional[str] = None  # the live IG permalink (the match key against a Post.public_url)
-    product_type: Optional[str] = None  # media_product_type (AD|FEED|STORY|REELS); the insights request is
+    permalink: str | None = None  # the live IG permalink (the match key against a Post.public_url)
+    product_type: str | None = None  # media_product_type (AD|FEED|STORY|REELS); the insights request is
     # DERIVED from it (meta_graph.insights_metrics_for). None until resolved.
-    timestamp: Optional[str] = None  # the media's live publish timestamp (Graph `timestamp`), for display/order
-    caption: Optional[str] = None  # the media's live caption text, when the probe returns it (display-only)
-    account: Optional[str] = None  # the credentialed handle this media was enumerated under (scope label;
+    timestamp: str | None = None  # the media's live publish timestamp (Graph `timestamp`), for display/order
+    caption: str | None = None  # the media's live caption text, when the probe returns it (display-only)
+    account: str | None = None  # the credentialed handle this media was enumerated under (scope label;
     # META_IG_USER_ID is single-handle, so the projection is scoped to ONE handle)
     metrics: dict = Field(default_factory=dict)  # the LATEST insights snapshot (same shape as Post.metrics)
     metrics_series: list[dict] = Field(
         default_factory=list
     )  # append-only per-cadence rows (mirrors Post.metrics_series)
-    error_reason: Optional[str] = None  # breadcrumb for an unresolved product_type / a transient insights miss
-    imported_at: Optional[str] = None  # wall-clock ISO-Z when first mirrored into the ledger (audit)
+    error_reason: str | None = None  # breadcrumb for an unresolved product_type / a transient insights miss
+    imported_at: str | None = None  # wall-clock ISO-Z when first mirrored into the ledger (audit)
 
 
 # ---- agent-step contracts (all carry request_id for correlation — FIX F21; the GATE stamps the
@@ -839,7 +843,7 @@ class MomentRequest(BaseModel):
     transcript: list[dict] = Field(default_factory=list)
     transcript_total: int = 0  # AGENT-2: FULL segment count (transcript may be budget-truncated); 0 == not truncated
     signal_peaks: list[dict] = Field(default_factory=list)
-    language: Optional[str] = None
+    language: str | None = None
     guidance: str = ""
     clip_profile: str = "talk"  # leftover payload field; pick length is start/end, not this
     frames: list[str] = Field(
@@ -886,7 +890,7 @@ class MomentPick(BaseModel):
         return v
 
     @model_validator(mode="after")
-    def _apply_segments_envelope(self) -> "MomentPick":
+    def _apply_segments_envelope(self) -> MomentPick:
         if self.segments:
             segs = _validate_segments(self.segments)
             self.segments = segs
@@ -900,10 +904,10 @@ class MomentPick(BaseModel):
 
 
 class MomentDecision(BaseModel):
-    source_id: Optional[str] = None  # gate-populated (moments kind); not model-authored
-    request_id: Optional[str] = None  # gate-populated; not model-authored
+    source_id: str | None = None  # gate-populated (moments kind); not model-authored
+    request_id: str | None = None  # gate-populated; not model-authored
     picks: list[MomentPick] = Field(default_factory=list)
-    source_title: Optional[str] = None  # U1: neutral descriptive title of the footage (model-authored)
+    source_title: str | None = None  # U1: neutral descriptive title of the footage (model-authored)
 
 
 # M1b pass-2: ONE per-pick frame-seeing hook gate. The request carries the PICKED WINDOW + frames
@@ -921,7 +925,7 @@ class MomentHookRequest(BaseModel):
     reason: str = ""
     transcript_excerpt: str = ""
     signal_score: float = 0.0
-    language: Optional[str] = None
+    language: str | None = None
     guidance: str = ""
     clip_profile: str = "talk"
     frames: list[str] = Field(
@@ -934,8 +938,8 @@ class MomentHookRequest(BaseModel):
 
 
 class MomentHookDecision(BaseModel):
-    request_id: Optional[str] = None  # gate-populated; not model-authored
-    hook: Optional[str] = None  # the window-grounded on-screen RETENTION hook; None/"" -> this pick ships CLEAN (valid)
+    request_id: str | None = None  # gate-populated; not model-authored
+    hook: str | None = None  # the window-grounded on-screen RETENTION hook; None/"" -> this pick ships CLEAN (valid)
     hook_frames_unread: bool = False  # AGENT-9: NOT a model field — the responder STAMPS it (like request_id) when
     # claude_json_meta proves the attached frames were never read; ingest lifts it
     # onto Moment.hook_frames_unread. Default False -> a model-only answer is unchanged.
@@ -967,7 +971,7 @@ class CaptionRequest(BaseModel):
     request_id: str
     surfaces: list[dict] = Field(default_factory=list)  # [{surface, platform}]
     transcript_excerpt: str = ""
-    language: Optional[str] = None
+    language: str | None = None
     guidance: str = ""
 
 
@@ -975,7 +979,7 @@ class CaptionItem(BaseModel):
     surface: str
     caption: str
     hashtags: list[str] = Field(default_factory=list)
-    language: Optional[str] = None  # AUDIT H5: the LLM declares the caption's language
+    language: str | None = None  # AUDIT H5: the LLM declares the caption's language
     # AGENT-7: hook/axis/rationale were REMOVED — the caption gate is hashtags-only (the frame-seeing moment
     # gate owns the on-screen hook via m.hook), so these were never read and only widened the LLM --json-schema,
     # tempting the model to author a hook here. The DORMANT variant A/B machinery's persisted side lives on the
@@ -984,7 +988,7 @@ class CaptionItem(BaseModel):
 
 
 class CaptionSet(BaseModel):
-    request_id: Optional[str] = None  # gate-populated; not model-authored
+    request_id: str | None = None  # gate-populated; not model-authored
     items: list[CaptionItem] = Field(default_factory=list)
 
 

@@ -1,5 +1,7 @@
 import json
+
 import pytest
+
 from fanops.cli import main
 from tests.conftest import _REAL_CLAUDE_LOGIN_STATUS  # bound at collection, before the autouse stub
 
@@ -177,7 +179,7 @@ def test_status_surfaces_needs_reconcile(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     from fanops.config import Config
     from fanops.ledger import Ledger
-    from fanops.models import Post, Platform, PostState
+    from fanops.models import Platform, Post, PostState
 
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
@@ -272,7 +274,7 @@ def test_reconcile_command_skips_without_key(tmp_path, monkeypatch, capsys):
     monkeypatch.delenv("BLOTATO_API_KEY", raising=False)
     from fanops.config import Config
     from fanops.ledger import Ledger
-    from fanops.models import Post, Platform, PostState
+    from fanops.models import Platform, Post, PostState
 
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
@@ -306,7 +308,7 @@ def test_reconcile_command_promotes_published(tmp_path, monkeypatch, capsys, moc
     monkeypatch.chdir(tmp_path)
     from fanops.config import Config
     from fanops.ledger import Ledger
-    from fanops.models import Post, Platform, PostState
+    from fanops.models import Platform, Post, PostState
 
     monkeypatch.setenv("FANOPS_POSTER", "zernio")
     monkeypatch.setenv("ZERNIO_API_KEY", "k")
@@ -399,8 +401,8 @@ def test_preflight_missing_claude_is_not_a_process_refusal(tmp_path, monkeypatch
     monkeypatch.delenv("BLOTATO_API_KEY", raising=False)  # isolate the assertion to the llm case
     mocker.patch("shutil.which", return_value=None)  # the trap: llm responder, no `claude`
     mocker.patch("fanops.llm.claude_login_status", return_value=None)  # logged out: refuses if ever consulted
-    from fanops.config import Config
     from fanops.cli import _check_preflight
+    from fanops.config import Config
     from fanops.health_probes import dep_health_list
     from fanops.health_types import Severity
 
@@ -427,8 +429,8 @@ def test_missing_claude_advance_still_publishes_and_reconciles(tmp_path, monkeyp
 
     mocker.patch("shutil.which", side_effect=_which)
     mocker.patch("fanops.llm.claude_login_status", return_value=None)
-    from fanops.config import Config
     import fanops.pipeline as pipeline
+    from fanops.config import Config
 
     cfg = Config(root=tmp_path)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
@@ -454,8 +456,8 @@ def test_preflight_passes_llm_when_claude_present_no_api_key(tmp_path, monkeypat
     monkeypatch.setenv("FANOPS_POSTER", "zernio")
     monkeypatch.setenv("ZERNIO_API_KEY", "zk")
     mocker.patch("shutil.which", return_value="/usr/local/bin/claude")
-    from fanops.config import Config
     from fanops.cli import _check_preflight
+    from fanops.config import Config
 
     assert _check_preflight(Config(root=tmp_path)) == 0
 
@@ -469,8 +471,8 @@ def test_preflight_not_logged_in_is_exit_2(tmp_path, monkeypatch, mocker, capsys
     mocker.patch("shutil.which", side_effect=lambda b: "/usr/local/bin/claude" if b == "claude" else None)
     monkeypatch.setattr("fanops.llm.claude_login_status", _REAL_CLAUDE_LOGIN_STATUS)
     mocker.patch("fanops.llm.subprocess.run", side_effect=auth_status(loggedIn=False, authMethod="none"))
-    from fanops.config import Config
     from fanops.cli import _check_preflight
+    from fanops.config import Config
 
     assert _check_preflight(Config(root=tmp_path)) == 2
     err = capsys.readouterr().err
@@ -518,8 +520,8 @@ def test_preflight_passes_a_plan_login(method, tmp_path, monkeypatch, mocker):
 
     monkeypatch.setattr("fanops.llm.claude_login_status", _REAL_CLAUDE_LOGIN_STATUS)
     mocker.patch("fanops.llm.subprocess.run", side_effect=auth_status(authMethod=method))
-    from fanops.config import Config
     from fanops.cli import _check_preflight
+    from fanops.config import Config
 
     assert _check_preflight(Config(root=tmp_path)) == 0
 
@@ -533,8 +535,8 @@ def test_preflight_refuses_a_login_off_the_plan(method, bills, tmp_path, monkeyp
 
     monkeypatch.setattr("fanops.llm.claude_login_status", _REAL_CLAUDE_LOGIN_STATUS)
     mocker.patch("fanops.llm.subprocess.run", side_effect=auth_status(authMethod=method))
-    from fanops.config import Config
     from fanops.cli import _check_preflight
+    from fanops.config import Config
 
     assert _check_preflight(Config(root=tmp_path)) == 2
     assert f"signed in with {method}, which bills {bills}, not your Claude plan" in capsys.readouterr().err
@@ -544,6 +546,7 @@ def test_heartbeat_flushes_stdout_after_the_line(tmp_path, monkeypatch):
     # launchd captures daemon.out from a block-buffered pipe. The line must be flushed after it
     # is written, or the file stalls while the process is still heartbeating.
     import io
+
     import fanops.cli as cli
     from fanops.config import Config
 
@@ -760,7 +763,9 @@ def test_run_heartbeat_timestamp_changes_between_runs(tmp_path, monkeypatch, cap
 
 def test_gc_removes_old_analyzed_clip_file(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    import os, time
+    import os
+    import time
+
     from fanops.config import Config
     from fanops.ledger import Ledger
     from fanops.models import Clip, ClipState
@@ -784,7 +789,7 @@ def test_resolve_promotes_a_needs_reconcile_post(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     from fanops.config import Config
     from fanops.ledger import Ledger
-    from fanops.models import Post, PostState, Platform
+    from fanops.models import Platform, Post, PostState
 
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
@@ -814,7 +819,7 @@ def test_resolve_with_submission_id_sets_tracking_fields(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     from fanops.config import Config
     from fanops.ledger import Ledger
-    from fanops.models import Post, PostState, Platform, is_real_submission_id
+    from fanops.models import Platform, Post, PostState, is_real_submission_id
 
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
@@ -850,7 +855,7 @@ def test_resolve_with_submission_id_pull_metrics_binds(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     from fanops.config import Config
     from fanops.ledger import Ledger
-    from fanops.models import Post, PostState, Platform
+    from fanops.models import Platform, Post, PostState
     from fanops.track import _metrics_trackable, pull_metrics
 
     cfg = Config(root=tmp_path)
@@ -882,7 +887,7 @@ def test_resolve_rejects_fanops_submission_id(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     from fanops.config import Config
     from fanops.ledger import Ledger
-    from fanops.models import Post, PostState, Platform
+    from fanops.models import Platform, Post, PostState
 
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
@@ -953,7 +958,7 @@ def test_resolve_can_fail_a_post_and_unknown_id_exits_2(tmp_path, monkeypatch, c
     monkeypatch.chdir(tmp_path)
     from fanops.config import Config
     from fanops.ledger import Ledger
-    from fanops.models import Post, PostState, Platform
+    from fanops.models import Platform, Post, PostState
 
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
@@ -982,8 +987,8 @@ def test_resolve_can_fail_a_post_and_unknown_id_exits_2(tmp_path, monkeypatch, c
 
 def test_unhold_unknown_clip_exits_2(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
-    from fanops.config import Config
     from fanops.cli import main
+    from fanops.config import Config
 
     Config(root=tmp_path)
     assert main(["unhold", "nope"]) == 2  # guard fires -> exit 2, not an uncaught KeyError
@@ -1019,7 +1024,7 @@ def test_retry_metrics_published_vs_not_vs_unknown(tmp_path, monkeypatch, capsys
     monkeypatch.chdir(tmp_path)
     from fanops.config import Config
     from fanops.ledger import Ledger
-    from fanops.models import Post, PostState, Platform
+    from fanops.models import Platform, Post, PostState
 
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
@@ -1216,6 +1221,7 @@ def test_studio_dev_reload_path_enables_reloader(tmp_path, monkeypatch, mocker):
 
 def test_studio_port_busy_probes_liveness(tmp_path):
     import socket
+
     import fanops.cli as cli
 
     srv = socket.socket()

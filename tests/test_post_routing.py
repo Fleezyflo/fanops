@@ -3,14 +3,16 @@
 # can stay a dryrun preview while TikTok publishes via Zernio in the SAME run. Default-safe: no override ->
 # the post uses the global backend (byte-identical to today). All offline.
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+
 import pytest
-from fanops.timeutil import iso_z
+
+from fanops.accounts import Account, Accounts, set_backend
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Post, Platform, PostState, Clip, ClipState, Moment, MomentState
-from fanops.accounts import Account, Accounts, set_backend
-from fanops.post import get_poster, get_media_uploader
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState
+from fanops.post import get_media_uploader, get_poster
+from fanops.timeutil import iso_z
 
 
 def _lineage(led, *cids):
@@ -154,8 +156,6 @@ def test_get_poster_none_uses_global(tmp_path, monkeypatch):
 
 def test_get_media_uploader_explicit_backend(tmp_path, monkeypatch):
     monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    from fanops.post.media import dryrun_media_url  # noqa: F401  (the dryrun branch returns a lambda)
-
     up = get_media_uploader(Config(root=tmp_path), "dryrun")
     assert callable(up)
 
@@ -203,7 +203,7 @@ def test_publish_due_routes_per_account(tmp_path, monkeypatch, mocker):
                 state=PostState.queued,
                 post_type="post",
                 media_urls=["https://x/ig.mp4"],
-                scheduled_time=iso_z(datetime.now(timezone.utc)),
+                scheduled_time=iso_z(datetime.now(UTC)),
                 public_url="dryrun://pig",
             )
         )
@@ -218,7 +218,7 @@ def test_publish_due_routes_per_account(tmp_path, monkeypatch, mocker):
                 state=PostState.queued,
                 created_at="2026-07-16T13:31:00Z",
                 media_urls=["https://x/tk.mp4"],
-                scheduled_time=iso_z(datetime.now(timezone.utc)),
+                scheduled_time=iso_z(datetime.now(UTC)),
                 public_url="dryrun://ptk",
             )
         )
@@ -229,8 +229,9 @@ def test_publish_due_routes_per_account(tmp_path, monkeypatch, mocker):
         return _R(202, {"id": "z_1", "status": "publishing"})
 
     mocker.patch("requests.post", side_effect=_post)
-    from fanops.post.run import publish_due
     from tag_line_fakes import qualify_all
+
+    from fanops.post.run import publish_due
 
     qualify_all(cfg)  # U3: each post carries a complete tag line
     publish_due(cfg)
@@ -261,7 +262,7 @@ def test_publish_due_no_overrides_uses_global(tmp_path, monkeypatch, mocker):
                 post_type="post",
                 created_at="2026-07-16T13:31:00Z",
                 media_urls=["https://x/ig.mp4"],
-                scheduled_time=iso_z(datetime.now(timezone.utc)),
+                scheduled_time=iso_z(datetime.now(UTC)),
                 public_url="dryrun://pig",
             )
         )
@@ -274,8 +275,9 @@ def test_publish_due_no_overrides_uses_global(tmp_path, monkeypatch, mocker):
         return _R(202, {"id": "z_1", "status": "publishing"})
 
     mocker.patch("requests.post", side_effect=_post)
-    from fanops.post.run import publish_due
     from tag_line_fakes import qualify_all
+
+    from fanops.post.run import publish_due
 
     qualify_all(cfg)  # U3: each post carries a complete tag line
     publish_due(cfg)

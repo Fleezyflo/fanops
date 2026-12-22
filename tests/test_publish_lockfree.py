@@ -8,11 +8,13 @@ holding it at network time. Post-fix, advance() commits its main txn FIRST, then
 per-post claim->network->finalize discipline (network lock-free)."""
 
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+
 from fanops.config import Config
-from fanops.timeutil import iso_z
 from fanops.ledger import Ledger
-from fanops.models import Post, Clip, PostState, ClipState, Platform, Moment, MomentState
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState
+from fanops.pipeline import advance
+from fanops.timeutil import iso_z
 
 
 def _persist_queued(cfg, pid="p1", cid="c1", when="2020-01-01T00:00:00Z"):
@@ -61,7 +63,7 @@ def test_advance_publishes_with_network_outside_the_lock(tmp_path, monkeypatch, 
             {"accounts": [{"handle": "@a", "account_id": "98432", "platforms": ["instagram"], "status": "active"}]}
         )
     )
-    _persist_queued(cfg, pid="p1", cid="c1", when=iso_z(datetime.now(timezone.utc)))
+    _persist_queued(cfg, pid="p1", cid="c1", when=iso_z(datetime.now(UTC)))
     import fanops.post.run as run
 
     acquired = {}
@@ -86,6 +88,3 @@ def test_advance_publishes_with_network_outside_the_lock(tmp_path, monkeypatch, 
     led = Ledger.load(cfg)
     assert acquired.get("p1") is True  # the network ran with the lock free
     assert led.posts["p1"].state is PostState.published  # and the post shipped
-
-
-from fanops.pipeline import advance  # noqa: E402  (imported after the helpers for readability)

@@ -6,6 +6,7 @@ request payload (MomentRequest/CaptionRequest, already carrying context.md brand
 --json-schema, so these prompts describe INTENT + CONSTRAINTS; the schema enforces SHAPE."""
 
 from __future__ import annotations
+
 import json
 import re
 

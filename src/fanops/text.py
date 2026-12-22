@@ -4,6 +4,7 @@ no em/en-dash, curly quote, or invisible character survives, regardless of model
 Idempotent; None-safe; leaves Arabic and hashtag text untouched. Codepoints as \\u escapes."""
 
 from __future__ import annotations
+
 import re
 from urllib.parse import urlparse
 

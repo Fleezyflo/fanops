@@ -3,10 +3,12 @@
 live registry/effect maps — the committed markdown is pinned by tests so behavior and docs cannot drift."""
 
 from __future__ import annotations
+
 from pathlib import Path
-from fanops.config import Config
-from fanops import persona_levers as pl
+
 from fanops import moments
+from fanops import persona_levers as pl
+from fanops.config import Config
 from fanops.persona_store import baked_personas
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]

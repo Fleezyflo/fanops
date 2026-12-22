@@ -1,10 +1,11 @@
 # tests/test_archetype_differentiation.py — P15: credibility_first vs controversy_seeking diverge at the prompt.
 import re
+
 from fanops.config import Config
-from tests.test_persona_fixtures import ensure_archetype_personas
 from fanops.moments import _pick_personas
-from fanops.prompts import moment_pick_prompt, moment_hook_prompt
 from fanops.persona_directives import casting_directive, hook_directive
+from fanops.prompts import moment_hook_prompt, moment_pick_prompt
+from tests.test_persona_fixtures import ensure_archetype_personas
 
 
 def _base_source_payload():

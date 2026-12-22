@@ -6,11 +6,12 @@ never leaves a torn file. The validators are the WRITE boundary — a typo'd lev
 so the file never lands a record that won't reload."""
 
 from __future__ import annotations
+
 from pathlib import Path
-from typing import Optional
+
 from fanops.config import Config
-from fanops.hashtags import norm_tag, tag_defect
 from fanops.controlio import control_file_txn, load_raw_list, write_json_atomic  # shared atomic control-file IO
+from fanops.hashtags import norm_tag, tag_defect
 from fanops.persona_levers import vocab as _lever_vocab
 
 CUT_POLICY = _lever_vocab("cut_policy")
@@ -101,7 +102,7 @@ def ensure_baked_personas(cfg: Config) -> list[str]:
     return added
 
 
-def _enum_or_none(v, names, label) -> Optional[str]:
+def _enum_or_none(v, names, label) -> str | None:
     """Normalize an optional enum lever to lowercase-or-None; raise on an unknown non-empty value (the write
     boundary — never persist a lever that won't reload / would be a silent typo)."""
     v = (v or "").strip().lower()
@@ -110,7 +111,7 @@ def _enum_or_none(v, names, label) -> Optional[str]:
     return v or None
 
 
-def _norm_directive(v, label, max_len=200) -> Optional[str]:
+def _norm_directive(v, label, max_len=200) -> str | None:
     """Normalize a free-text directive (MOL-521): stripped, length-bounded. Blank -> None."""
     s = (v or "").strip()
     if len(s) > max_len:

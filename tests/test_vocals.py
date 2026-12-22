@@ -1,6 +1,10 @@
 # tests/test_vocals.py
-import pytest, subprocess, sys
+import subprocess
+import sys
 from pathlib import Path
+
+import pytest
+
 import fanops.vocals as vocals
 from fanops.errors import ToolchainMissingError
 from fanops.vocals import demucs_cmd, isolate_vocals

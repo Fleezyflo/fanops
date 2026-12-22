@@ -3,32 +3,31 @@
 # read-only per-batch rollup on Posted. Built on a loop fixture that makes a >page bucket (the single-post
 # cockpit/posted fixtures can't). The unbatched / no-?batch path is byte-identical to base.
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+
 import pytest
 
 pytest.importorskip("flask")
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import (
-    Source,
-    Moment,
-    Clip,
-    Post,
-    Platform,
-    PostState,
-    ClipState,
-    MomentState,
-    Fmt,
-    Batch,
     LIFT_SCORE,
+    Batch,
+    Clip,
+    ClipState,
+    Fmt,
+    Moment,
+    MomentState,
+    Platform,
+    Post,
+    PostState,
+    Source,
 )
-from fanops.studio import views_common
-from fanops.studio import views_posted
-from fanops.studio import views_schedule
+from fanops.studio import views_common, views_posted, views_schedule
 from fanops.studio.app import create_app
 
 FAR = "2099-06-01T00:00:00Z"
-NOW = datetime(2026, 6, 22, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 6, 22, 12, 0, tzinfo=UTC)
 GPS = views_common.GRID_PAGE_SIZE
 
 

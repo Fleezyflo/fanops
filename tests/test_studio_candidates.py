@@ -7,11 +7,10 @@ import types
 
 from fanops.config import Config
 from fanops.ids import make_id
-from fanops.media_probe import sha256_of
 from fanops.ledger import Ledger
+from fanops.media_probe import sha256_of
 from fanops.models import Source, SourceState
-from fanops.studio import actions
-from fanops.studio import views_run
+from fanops.studio import actions, views_run
 
 
 def _thumb(cfg, eid="abc"):

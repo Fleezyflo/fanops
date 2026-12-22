@@ -1,16 +1,17 @@
 # tests/test_persona_lever_registry.py — M1 the SINGLE LEVER REGISTRY characterization + coherence guard.
 import itertools
+
 from fanops.config import Config
-from fanops.personas import CUT_POLICY, Persona
 from fanops.persona_directives import (
     _FOCUS_CLAUSE,
     _FOCUS_PROFILE,
     _FRAMING_MAP,
+    casting_directive,
+    compose_breakdown,
     derive_cut_spec,
     lever_catalog,
-    compose_breakdown,
-    casting_directive,
 )
+from fanops.personas import CUT_POLICY, Persona
 
 # ---------------------------------------------------------------------------------------------------------
 # GOLDEN snapshots — the EXACT current literals (captured from live code, 2026-06-27). These are the frozen

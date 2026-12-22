@@ -1,19 +1,24 @@
-import json, subprocess, sys, textwrap
-from datetime import datetime, timezone
+import json
+import subprocess
+import sys
+import textwrap
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from fanops.config import Config
-from fanops.ledger import Ledger
-from fanops.models import Clip, Moment, Source, Batch, ClipState, MomentState, Platform, Fmt
+
 from fanops.accounts import Accounts
+from fanops.config import Config
 from fanops.crosspost import (
-    surface_time,
-    crosspost_clips,
-    _STEP_MIN,
     _JITTER_MAX,
+    _STEP_MIN,
     _moment_is_live_target,
     _seed_clips,
+    crosspost_clips,
+    surface_time,
 )
 from fanops.ids import _hash
+from fanops.ledger import Ledger
+from fanops.models import Batch, Clip, ClipState, Fmt, Moment, MomentState, Platform, Source
+from fanops.timeutil import parse_iso
 
 
 def _seed_accounts(cfg, accounts):
@@ -66,7 +71,7 @@ def _captioned(led, cfg, mocker):
 
 
 def test_surface_time_reproducible_ordered_and_future():
-    base = datetime(2026, 6, 2, 18, 0, tzinfo=timezone.utc)
+    base = datetime(2026, 6, 2, 18, 0, tzinfo=UTC)
     t0 = surface_time(base, "a", "instagram", "2026-06-02", index=0)
     t0b = surface_time(base, "a", "instagram", "2026-06-02", index=0)
     t1 = surface_time(base, "a", "instagram", "2026-06-02", index=1)
@@ -81,7 +86,7 @@ def test_surface_time_is_monotonic_across_many_indices():
     # seed + index*7919), so a higher index could draw a smaller step and land EARLIER than a
     # lower index — non-monotonic. The old test only checked index 0 vs 1. Assert strict monotonic
     # ordering across a full run of indices.
-    base = datetime(2026, 6, 2, 18, 0, tzinfo=timezone.utc)
+    base = datetime(2026, 6, 2, 18, 0, tzinfo=UTC)
     times = [surface_time(base, "a", "instagram", "2026-06-02", index=i) for i in range(12)]
     assert times == sorted(times) and len(set(times)) == len(times)  # strictly increasing, no dupes
 
@@ -95,7 +100,10 @@ def test_jitter_max_strictly_less_than_step_min_is_asserted_at_import():
     # Negative path: extract the constants-through-assert fragment from the module source, invert
     # _JITTER_MAX past _STEP_MIN, and exec it in isolation — the module-level assert MUST fire. If
     # the assert line were deleted, exec would NOT raise, so this pins its presence. RED.
-    import re, pytest
+    import re
+
+    import pytest
+
     from fanops import crosspost
 
     src = Path(crosspost.__file__).read_text()
@@ -111,7 +119,7 @@ def test_surface_time_differs_per_clip_no_minute_collision():
     # AUDIT H1/H2: surface_time ignored the clip entirely, so two different clips posting to the
     # SAME surface (same account/platform/index) got the IDENTICAL timestamp — a lockstep, exact-
     # minute collision and a fingerprint. Threading clip_id must separate them.
-    base = datetime(2026, 6, 2, 18, 0, tzinfo=timezone.utc)
+    base = datetime(2026, 6, 2, 18, 0, tzinfo=UTC)
     a = surface_time(base, "a", "instagram", "2026-06-02", index=0, clip_id="clip_1")
     b = surface_time(base, "a", "instagram", "2026-06-02", index=0, clip_id="clip_2")
     assert a != b  # distinct clips -> distinct times on a surface
@@ -227,12 +235,12 @@ def test_crosspost_skips_held_and_retired(tmp_path, mocker):
     _captioned(led, cfg, mocker)
     led.clips["clip_1"] = led.clips["clip_1"].model_copy(update={"state": ClipState.held})
     led = crosspost_clips(led, cfg, Accounts.load(cfg), base_time="2026-06-02T18:00:00Z")
-    assert [p for p in led.posts.values()] == []
+    assert led.posts == {}
     # retired moment lineage also skipped
     led.clips["clip_1"] = led.clips["clip_1"].model_copy(update={"state": ClipState.captioned})
     led.retire_clip("clip_1")
     led = crosspost_clips(led, cfg, Accounts.load(cfg), base_time="2026-06-02T18:00:00Z")
-    assert [p for p in led.posts.values()] == []
+    assert led.posts == {}
 
 
 def test_stitch_draft_clip_is_structurally_unpostable(tmp_path, mocker):
@@ -247,7 +255,7 @@ def test_stitch_draft_clip_is_structurally_unpostable(tmp_path, mocker):
     _captioned(led, cfg, mocker)
     led.clips["clip_1"] = led.clips["clip_1"].model_copy(update={"state": ClipState.stitch_draft})  # born pre-approval
     led = crosspost_clips(led, cfg, Accounts.load(cfg), base_time="2026-06-02T18:00:00Z")
-    assert [p for p in led.posts.values()] == []  # ZERO posts (structurally unpostable)
+    assert led.posts == {}  # ZERO posts (structurally unpostable)
     assert ClipState.stitch_draft not in _REUSABLE_CLIP_STATES  # never reused as a render target either
 
 
@@ -677,10 +685,10 @@ def test_crosspost_appends_artist_tag_when_decided(tmp_path):
 def test_crosspost_stamps_moment_spec_for_all_surfaces(tmp_path, monkeypatch):
     monkeypatch.setenv("FANOPS_ACCOUNT_CASTING", "0")
     monkeypatch.chdir(tmp_path)
+    from fanops.accounts import Account, Accounts, AccountStatus
     from fanops.config import Config
     from fanops.ledger import Ledger
-    from fanops.accounts import Accounts, Account, AccountStatus
-    from fanops.models import Source, Moment, Clip, MomentState, ClipState, Fmt, Platform, Post
+    from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, Source
 
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
@@ -776,8 +784,8 @@ def test_recrosspost_leaves_existing_awaiting_post(tmp_path, monkeypatch):
 
 def test_recrosspost_keeps_rejected_and_failed_posts(tmp_path, monkeypatch):
     # Unattended mint must not pop a rejected/failed row and birth a new create under the same pid.
-    from fanops.models import Post, PostState
     from fanops.ids import child_id, surface_key
+    from fanops.models import Post, PostState
 
     monkeypatch.setenv("FANOPS_ACCOUNT_CASTING", "0")
     cfg = Config(root=tmp_path)
@@ -844,10 +852,10 @@ def test_recrosspost_keeps_rejected_and_failed_posts(tmp_path, monkeypatch):
 def test_crosspost_mints_post_without_variant_fields(tmp_path, monkeypatch):
     monkeypatch.setenv("FANOPS_ACCOUNT_CASTING", "0")
     monkeypatch.chdir(tmp_path)
+    from fanops.accounts import Account, Accounts, AccountStatus
     from fanops.config import Config
     from fanops.ledger import Ledger
-    from fanops.accounts import Accounts, Account, AccountStatus
-    from fanops.models import Source, Moment, Clip, MomentState, ClipState, Fmt, Platform, Post
+    from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, Source
 
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
@@ -878,13 +886,9 @@ def test_crosspost_mints_post_without_variant_fields(tmp_path, monkeypatch):
     assert "variant_hook" not in Post.model_fields
 
 
-from datetime import timedelta
-from fanops.timeutil import parse_iso
-
-
 def test_surface_time_lead_zero_is_byte_identical_to_no_lead():
     # The default lead=0 must produce the EXACT same string as today (determinism regression guard).
-    base = datetime(2026, 6, 2, 18, 0, tzinfo=timezone.utc)
+    base = datetime(2026, 6, 2, 18, 0, tzinfo=UTC)
     for i in range(6):
         a = surface_time(base, "a", "instagram", "2026-06-02", index=i, clip_id="clip_1")
         b = surface_time(base, "a", "instagram", "2026-06-02", index=i, clip_id="clip_1", lead_minutes=0)
@@ -892,7 +896,7 @@ def test_surface_time_lead_zero_is_byte_identical_to_no_lead():
 
 
 def test_surface_time_lead_shifts_every_time_by_exactly_the_constant():
-    base = datetime(2026, 6, 2, 18, 0, tzinfo=timezone.utc)
+    base = datetime(2026, 6, 2, 18, 0, tzinfo=UTC)
     lead = 120
     for i in range(6):
         t0 = parse_iso(surface_time(base, "a", "instagram", "2026-06-02", index=i, clip_id="clip_1"))
@@ -901,7 +905,7 @@ def test_surface_time_lead_shifts_every_time_by_exactly_the_constant():
 
 
 def test_surface_time_lead_preserves_monotonicity():
-    base = datetime(2026, 6, 2, 18, 0, tzinfo=timezone.utc)
+    base = datetime(2026, 6, 2, 18, 0, tzinfo=UTC)
     times = [
         surface_time(base, "a", "instagram", "2026-06-02", index=i, clip_id="clip_1", lead_minutes=200)
         for i in range(12)
@@ -911,7 +915,7 @@ def test_surface_time_lead_preserves_monotonicity():
 
 def test_surface_time_hour_hint_monotonic_in_index():
     # hour_hint can pin multiple indices into the same hour; index monotonicity must still hold.
-    base = datetime(2026, 6, 2, 18, 0, tzinfo=timezone.utc)
+    base = datetime(2026, 6, 2, 18, 0, tzinfo=UTC)
     times = [surface_time(base, "a", "instagram", "2026-06-02", index=i, clip_id="c1", hour_hint=18) for i in range(4)]
     assert times == sorted(times) and len(set(times)) == len(times)
 
@@ -931,7 +935,7 @@ def test_crosspost_clips_applies_publish_lead_minutes(tmp_path, mocker, monkeypa
         else:
             monkeypatch.delenv("FANOPS_PUBLISH_LEAD_MINUTES", raising=False)
         led = crosspost_clips(led, cfg, Accounts.load(cfg), base_time=base_time)
-        ig = [p for p in led.posts.values() if p.platform.value == "instagram"][0]
+        ig = next(p for p in led.posts.values() if p.platform.value == "instagram")
         return parse_iso(ig.scheduled_time)
 
     t_no = _run("")
@@ -1017,7 +1021,7 @@ def test_crosspost_stamps_creative_provenance_onto_post(tmp_path, mocker, monkey
     clip.meta_captions = {"a/instagram": {"caption": "ig cap", "hashtags": ["#x"]}}
     led.add_clip(clip)
     led = crosspost_clips(led, cfg, Accounts.load(cfg), base_time="2026-06-02T18:00:00Z")
-    post = list(led.posts.values())[0]
+    post = next(iter(led.posts.values()))
     assert post.first_frame_kind == "visual"
     assert post.cut_seconds == 18.0
     assert post.clip_profile == "song"
@@ -1047,7 +1051,7 @@ def test_crosspost_stamps_variation_axis_from_caption(tmp_path, mocker, monkeypa
     }
     led.add_clip(clip)
     led = crosspost_clips(led, cfg, Accounts.load(cfg), base_time="2026-06-02T18:00:00Z")
-    post = list(led.posts.values())[0]
+    post = next(iter(led.posts.values()))
     assert post.variation_axis == "hook_string"
 
 

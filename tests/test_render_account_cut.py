@@ -6,13 +6,14 @@
 # account at the global band is byte-identical to today (shared-clip burn_hook_only, un-tagged id).
 import json
 from pathlib import Path
-from fanops.config import Config
-from fanops.ledger import Ledger
-from fanops.models import Clip, Moment, Source, ClipState, MomentState, Fmt
+
+from fanops import overlay
 from fanops.accounts import Accounts
 from fanops.clip import render_account_cut
+from fanops.config import Config
 from fanops.crosspost import crosspost_clips, render_spec
-from fanops import overlay
+from fanops.ledger import Ledger
+from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Source
 
 
 # ---------------------------------------------------------------- render_account_cut (unit) ----
@@ -305,7 +306,7 @@ def test_render_moment_file_fail_open_burn(tmp_path, mocker, monkeypatch):
     base.write_bytes(b"BASE")
     clip = Clip(id="clip_1", parent_id="mom_1", path=str(base), aspect=Fmt.r9x16, state=ClipState.captioned)
     led.add_clip(clip)
-    from fanops.models import Post, Platform, PostState
+    from fanops.models import Platform, Post, PostState
 
     post = Post(
         id="p1",
@@ -366,7 +367,7 @@ def test_render_moment_file_cut_success(tmp_path, mocker, monkeypatch):
     base.write_bytes(b"BASE")
     clip = Clip(id="clip_1", parent_id="mom_1", path=str(base), aspect=Fmt.r9x16, state=ClipState.captioned)
     led.add_clip(clip)
-    from fanops.models import Post, Platform, PostState
+    from fanops.models import Platform, Post, PostState
 
     post = Post(
         id="p1",

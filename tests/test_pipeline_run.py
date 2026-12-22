@@ -10,7 +10,7 @@ import pytest
 
 from fanops.config import Config
 from fanops.errors import RunBusyError
-from fanops.pipeline_run import run_lease, run_held, run_status_line, _lock_path
+from fanops.pipeline_run import _lock_path, run_held, run_lease, run_status_line
 
 
 def test_orphaned_run_lock_does_not_wedge_acquire(tmp_path):
@@ -31,9 +31,8 @@ def test_live_holder_excludes_second_acquirer_with_typed_error(tmp_path):
     holder_fd = os.open(str(lp), os.O_CREAT | os.O_RDWR)
     fcntl.flock(holder_fd, fcntl.LOCK_EX)
     try:
-        with pytest.raises(RunBusyError, match="run busy"):
-            with run_lease(cfg):
-                pass
+        with pytest.raises(RunBusyError, match="run busy"), run_lease(cfg):
+            pass
     finally:
         fcntl.flock(holder_fd, fcntl.LOCK_UN)
         os.close(holder_fd)

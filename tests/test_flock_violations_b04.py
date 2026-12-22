@@ -1,11 +1,12 @@
 """B04 lock-probe tests: H10 transcribe, M05 ingest stage, M04 reconcile liveness."""
 
+import contextlib
 from types import SimpleNamespace
 
 from fanops.config import Config
 from fanops.errors import ToolchainMissingError
 from fanops.ledger import Ledger
-from fanops.models import Post, Platform, PostState, Source, SourceState
+from fanops.models import Platform, Post, PostState, Source, SourceState
 from fanops.reconcile import reconcile_due
 from tests.conftest import ledger_lock_is_free
 
@@ -23,11 +24,8 @@ def test_h10_transcribe_cold_cache_never_shells_in_lock(tmp_path, mocker, monkey
     spy = mocker.patch("subprocess.run")
     from fanops.transcribe_engine import transcribe_source
 
-    with Ledger.transaction(cfg) as led:
-        try:
-            led = transcribe_source(led, cfg, "src_1", in_lock=True)
-        except ToolchainMissingError:
-            pass
+    with Ledger.transaction(cfg) as led, contextlib.suppress(ToolchainMissingError):
+        led = transcribe_source(led, cfg, "src_1", in_lock=True)
     spy.assert_not_called()
     assert led.sources["src_1"].state is SourceState.catalogued
 
@@ -47,7 +45,7 @@ def test_m05_ingest_stage_hash_copy_lock_free_and_dedup(tmp_path, monkeypatch, m
         return SimpleNamespace(returncode=0, stdout="1920\n1080\n10.0\n", stderr="")
 
     mocker.patch("fanops.media_probe.subprocess.run", side_effect=ffprobe)
-    from fanops.ingest import stage_inbox_candidates, ingest_staged, _archive_staged
+    from fanops.ingest import _archive_staged, ingest_staged, stage_inbox_candidates
 
     assert ledger_lock_is_free(cfg)
     s1 = stage_inbox_candidates(cfg)

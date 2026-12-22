@@ -4,18 +4,23 @@ Reframe is chosen from the PROBED source dimensions so vertical/odd sources don'
 render_aspects_for renders one clip per distinct aspect the active platforms need."""
 
 from __future__ import annotations
-import json, os, subprocess
+
+import contextlib
+import json
+import os
+import subprocess
 from pathlib import Path
-from fanops.config import Config
-from fanops.ledger import Ledger
-from fanops.models import Clip, MomentState, ClipState, Fmt, on_screen_hook
-from fanops.ids import child_id
-from fanops import overlay, framing
-from fanops.log import get_logger
-from fanops.errors import ToolchainMissingError
-from fanops.render_fingerprint import _fingerprint_matches, _render_fingerprint
-from fanops.reframe_vf import _TARGETS
+
+from fanops import framing, overlay
 from fanops.clip_ffmpeg import _FFMPEG_TIMEOUT, _supercut_span_entries, render_reframed, render_supercut_reframed
+from fanops.config import Config
+from fanops.errors import ToolchainMissingError
+from fanops.ids import child_id
+from fanops.ledger import Ledger
+from fanops.log import get_logger
+from fanops.models import Clip, ClipState, Fmt, MomentState, on_screen_hook
+from fanops.reframe_vf import _TARGETS
+from fanops.render_fingerprint import _fingerprint_matches, _render_fingerprint
 from fanops.window_math import fit_window
 
 
@@ -145,8 +150,8 @@ def _resolve_framing(cfg: Config, src, cs: float, ce: float):
 # None on any failure (the caller treats an unprobeable stitch as invalid -> error + bare-clip fallback).
 # Module-level so tests can patch it without a real ffprobe (mirrors the subprocess.run patch pattern).
 def _probe_duration(path: str) -> float | None:
-    from fanops.media_probe import probe_dimensions  # local: avoid an import cycle at module load
     from fanops.errors import ToolchainMissingError
+    from fanops.media_probe import probe_dimensions  # local: avoid an import cycle at module load
 
     try:
         _, _, dur = probe_dimensions(Path(path))
@@ -614,7 +619,5 @@ def render_account_cut(
         # unlink then no-ops) but survives every failure. Mirrors overlay.burn_hook_only's atomic-temp finally.
         for _p in (ass_path, tmp):
             if _p:
-                try:
+                with contextlib.suppress(OSError):
                     os.unlink(_p)
-                except OSError:
-                    pass

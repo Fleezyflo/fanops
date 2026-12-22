@@ -4,7 +4,8 @@ beat, so the SONG band is wider and higher than the TALK default; band_for resol
 to its Band. Unknown/empty must not silently become TALK."""
 
 import pytest
-from fanops.bands import band_for, TALK, SONG
+
+from fanops.bands import SONG, TALK, band_for
 
 
 def test_talk_and_song_bands():
@@ -36,7 +37,7 @@ def test_band_for_unknown_or_empty_defaults_to_talk():
 
 def test_short_medium_long_are_distinct_new_tiers():
     # M2: three operator-facing length tiers, ADDED alongside the legacy content-type bands (NOT aliases).
-    from fanops.bands import SHORT, MEDIUM, LONG
+    from fanops.bands import LONG, MEDIUM, SHORT
 
     assert (SHORT.lo, SHORT.hi) == (8.0, 15.0)
     assert (MEDIUM.lo, MEDIUM.hi) == (16.0, 26.0)
@@ -45,7 +46,7 @@ def test_short_medium_long_are_distinct_new_tiers():
 
 
 def test_band_for_resolves_new_length_profiles():
-    from fanops.bands import band_for, SHORT, MEDIUM, LONG
+    from fanops.bands import LONG, MEDIUM, SHORT, band_for
 
     assert band_for("short") is SHORT
     assert band_for("medium") is MEDIUM

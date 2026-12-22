@@ -2,12 +2,14 @@
 import ast
 import json
 import pathlib
+
 from fanops.agentstep import request_path
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Post, Platform, PostState, SourceState, MomentState
-from fanops.p4_dim_bias import dim_bias_candidates, apply_p4_dim_bias
-from tests.fixtures.variant_lineage import validate_learning as _validate, seed_lineage as _seed_lineage
+from fanops.models import MomentState, Platform, Post, PostState, SourceState
+from fanops.p4_dim_bias import apply_p4_dim_bias, dim_bias_candidates
+from tests.fixtures.variant_lineage import seed_lineage as _seed_lineage
+from tests.fixtures.variant_lineage import validate_learning as _validate
 
 
 def _dim_post(led, pid, ffk, reach, state=PostState.analyzed):

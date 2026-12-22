@@ -3,8 +3,9 @@ onboarding cards, and the full GoLiveStatus tab projection. Pure (no HTTP/Flask)
 _publish_mode_label and daemon_health from the views facade to avoid circular imports."""
 
 from __future__ import annotations
+
 from dataclasses import dataclass, field
-from typing import Optional
+from datetime import UTC
 
 from fanops.accounts import RETIRED_ROUTE_FIX, Accounts, retired_route_note
 from fanops.config import _RETIRED_BACKENDS, Config
@@ -36,9 +37,9 @@ class ChannelReadiness:
 @dataclass
 class GoLiveAccount:
     handle: str
-    persona: Optional[str]
+    persona: str | None
     channels: list[GoLiveChannel]  # one per platform this handle posts to
-    persona_id: Optional[str] = None  # S8: the linked first-class Persona record id (Account.persona_id) — None
+    persona_id: str | None = None  # S8: the linked first-class Persona record id (Account.persona_id) — None
     # when the account uses only inline text. Drives the linked/no-persona badge.
 
 
@@ -56,7 +57,7 @@ class GoLiveStatus:
     )
     clip_profile: str = "talk"  # clip-length band (FANOPS_CLIP_PROFILE): talk 12-22s / song 18-35s
     llm_cli_binary: str = "claude"  # claude is the only CLI
-    daemon: Optional[dict] = None  # launchd pipeline-driver health (verdict/loaded/interval), None off-darwin
+    daemon: dict | None = None  # launchd pipeline-driver health (verdict/loaded/interval), None off-darwin
     paused: bool = False  # 00_control/paused — the operator brake on the unattended pump
     demoted: list = field(
         default_factory=list
@@ -76,7 +77,7 @@ class GoLiveStatus:
     half_live_hint: str = ""  # operator-facing explanation (names the ignored FANOPS_POSTER value)
     channels: list[ChannelReadiness] = field(default_factory=list)  # S04: per-(handle×platform) readiness matrix
     next_blocker: str = ""  # earliest first_blocker across channels; connect-first when none
-    account_cards: list["AccountOnboardingCard"] = field(default_factory=list)  # U12: account-centric onboarding
+    account_cards: list[AccountOnboardingCard] = field(default_factory=list)  # U12: account-centric onboarding
     # cards — a display-only RE-PROJECTION of `channels` grouped by handle
     # (+ demoted). NEVER recomputes readiness; the template renders these.
 
@@ -162,10 +163,11 @@ def _window_open_now(cfg: Config, handle: str) -> bool:
     lo, hi = window
     if lo == hi:
         return True
-    from datetime import datetime, timezone
+    from datetime import datetime
+
     from fanops.timeutil import _operator_zone
 
-    zone = _operator_zone(cfg) or timezone.utc
+    zone = _operator_zone(cfg) or UTC
     hour = datetime.now(zone).hour
     return lo <= hour < hi if lo < hi else hour >= lo or hour < hi
 
@@ -307,8 +309,10 @@ def onboarding_account_cards(cfg: Config) -> list[AccountOnboardingCard]:
                 next_anchor=_card_next_anchor(acct.handle, blocker, ladder),
             )
         )
-    for acct in golive_demoted_accounts(cfg):  # demoted (planned) accounts — promotable, empty ladder
-        cards.append(AccountOnboardingCard(account=acct, channels=[], next_blocker="", next_anchor=""))
+    cards.extend(  # demoted (planned) accounts — promotable, empty ladder
+        AccountOnboardingCard(account=acct, channels=[], next_blocker="", next_anchor="")
+        for acct in golive_demoted_accounts(cfg)
+    )
     return cards
 
 
@@ -341,9 +345,9 @@ def golive_status(cfg: Config) -> GoLiveStatus:
             "half_live": True,
             "half_live_hint": "readiness unavailable — not confirmed LIVE",
         }
-    from fanops.validation_gate import learning_validated
-    from fanops.doctor import setup_state, setup_next_action
+    from fanops.doctor import setup_next_action, setup_state
     from fanops.pipeline_run import paused as _paused
+    from fanops.validation_gate import learning_validated
 
     chans = channel_readiness(cfg)
     return GoLiveStatus(

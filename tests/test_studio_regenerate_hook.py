@@ -1,13 +1,14 @@
 # Regenerate hook: re-run the frame-seeing hook author for ONE editable post.
 # Ingest parity (weak / brand / language) rejects without writing. Acceptance burns
 # through reburn_hook. The model call is injectable; these tests never hit a CLI.
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
+
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.studio.actions_edit import regenerate_hook
 
-NOW = datetime(2026, 6, 6, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 6, 6, 12, 0, tzinfo=UTC)
 FUTURE = "2099-01-01T00:00:00Z"
 _TRUSTED = {"avg_logprob": -0.3, "compression_ratio": 1.1}
 
@@ -323,6 +324,7 @@ def test_regenerate_hook_unknown_post(tmp_path):
 
 def test_review_renders_regenerate_hook_beside_reburn(tmp_path):
     import json
+
     from fanops.studio.app import create_app
 
     cfg = Config(root=tmp_path)
@@ -390,9 +392,10 @@ def test_regenerate_hook_waits_on_a_tripped_breaker(tmp_path, monkeypatch, mocke
     """Regenerate goes through the gates' door: under a tripped rate-limit breaker it spawns no claude, says why,
     and keeps the hook. Fails on 00b2777c: the click reached the LLM whatever its quota."""
     import pytest
+    from claude_fakes import claude
+
     from fanops.llm import claude_json
     from fanops.llm_errors import LlmRateLimitError
-    from claude_fakes import claude
 
     cfg = Config(root=tmp_path)
     _seed(cfg)

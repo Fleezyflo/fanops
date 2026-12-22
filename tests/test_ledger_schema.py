@@ -1,9 +1,11 @@
 # tests/test_ledger_schema.py
 import json
+
 import pytest
+
 from fanops.config import Config
-from fanops.ledger import Ledger, SCHEMA_VERSION
 from fanops.errors import ControlFileError
+from fanops.ledger import SCHEMA_VERSION, Ledger
 from fanops.models import Source, SourceState
 
 
@@ -40,7 +42,7 @@ def test_load_refuses_newer_schema_than_code(tmp_path):
     raw = Ledger.load(cfg)._to_doc()
     raw["schema_version"] = SCHEMA_VERSION + 5
     _inject_legacy_raw(cfg, raw)
-    with pytest.raises(ControlFileError, match="schema|upgrade"):
+    with pytest.raises(ControlFileError, match=r"schema|upgrade"):
         Ledger.load(cfg)
 
 

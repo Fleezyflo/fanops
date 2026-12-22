@@ -2,8 +2,11 @@
 # on env-controlled checks (key/claude/notes), never host-dependent toolchain presence.
 import json
 import logging
-from fanops.config import Config
+from datetime import UTC
+from typing import ClassVar
+
 from fanops import doctor
+from fanops.config import Config
 from tests.conftest import _REAL_CLAUDE_LOGIN_STATUS  # bound at collection, before the autouse stub
 
 _KEY = "sk-zernio-LEAK-CANARY-1234567890"  # a recognizable sentinel: must never reach the report  (gitleaks:allow)
@@ -109,9 +112,9 @@ def _login_row(tmp_path, monkeypatch, mocker, **reported) -> dict:
 
 
 def _ends_in(days: int) -> str:
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
 
-    return (datetime.now(timezone.utc) + timedelta(days=days)).isoformat().replace("+00:00", "Z")
+    return (datetime.now(UTC) + timedelta(days=days)).isoformat().replace("+00:00", "Z")
 
 
 def test_doctor_claude_signed_in_is_a_pass(tmp_path, monkeypatch, mocker):
@@ -220,7 +223,7 @@ def test_doctor_report_never_leaks_zernio_key(tmp_path, monkeypatch):
 def test_doctor_accounts_hint_names_studio_not_blotato(tmp_path, monkeypatch):
     # line-38 Blotato-string fix: the accounts-mapping hint must name the real post-PR#22 path (Studio), not Blotato
     rep = doctor.doctor_report(_zernio_cfg(tmp_path, mapped=False))  # @probe instagram unmapped -> problem surfaced
-    ac = [c for c in rep["checks"] if "accounts.json" in c["label"]][0]
+    ac = next(c for c in rep["checks"] if "accounts.json" in c["label"])
     assert ac["ok"] is False and "Blotato" not in ac["hint"] and "Studio" in ac["hint"]
 
 
@@ -370,9 +373,9 @@ def _write_heartbeat(cfg, *, age_seconds):
     """Append a valid run.log heartbeat JSON line whose ts is `age_seconds` in the past (mirrors
     log.py so daemon._heartbeat_age_s parses it)."""
     import json
-    from datetime import datetime, timezone, timedelta
+    from datetime import datetime, timedelta
 
-    ts = (datetime.now(timezone.utc) - timedelta(seconds=age_seconds)).isoformat()
+    ts = (datetime.now(UTC) - timedelta(seconds=age_seconds)).isoformat()
     cfg.log_path.parent.mkdir(parents=True, exist_ok=True)
     rec = {
         "ts": ts,
@@ -391,9 +394,10 @@ def _write_heartbeat(cfg, *, age_seconds):
 def _seed_queued_post(cfg, *, when, account="a", pid="pq", cid="c1"):
     """Add ONE queued post with scheduled_time=`when` (an ISO string) via the ledger. It carries a complete
     tag line (U3), so past due it is drainable backlog, not a post held for its tags."""
-    from fanops.ledger import Ledger
-    from fanops.models import Source, Moment, Clip, Post, Platform, PostState, ClipState, MomentState, Fmt
     from tag_line_fakes import qualify
+
+    from fanops.ledger import Ledger
+    from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
 
     led = Ledger.load(cfg)
     led.add_source(Source(id="s1", source_path="/s.mp4", language="en"))
@@ -512,10 +516,10 @@ def test_deploy_code_check_omitted_when_daemon_not_loaded(tmp_path):
 
 
 def test_doctor_fails_on_dead_daemon_or_past_due_backlog(tmp_path, monkeypatch):
-    from datetime import datetime, timezone, timedelta
+    from datetime import datetime, timedelta
 
-    FUT = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
-    PAST = (datetime.now(timezone.utc) - timedelta(hours=6)).isoformat()
+    FUT = (datetime.now(UTC) + timedelta(days=1)).isoformat()
+    PAST = (datetime.now(UTC) - timedelta(hours=6)).isoformat()
 
     # (a) MISSING signal (no run.log heartbeat ever) -> FAIL CLOSED (unknown != healthy), no crash.
     cfg = Config(root=tmp_path)
@@ -592,7 +596,7 @@ def test_source_files_check_names_each_missing_file_and_what_waits_on_it(tmp_pat
     surface said so (Dec 21: 7 live sources had no file). WARN names each one by its length and size (ingest
     keeps no file name), with what waits on it. A retired source and a file on disk are not named."""
     from fanops.ledger import Ledger
-    from fanops.models import Source, Moment, Clip, ClipState, MomentState, SourceState
+    from fanops.models import Clip, ClipState, Moment, MomentState, Source, SourceState
 
     cfg = Config(root=tmp_path)
     here = tmp_path / "here.mp4"
@@ -640,9 +644,9 @@ def test_source_files_check_is_ok_when_every_file_is_on_disk(tmp_path):
 
 def test_daemon_backlog_ignores_retired_account_past_due(tmp_path):
     """Past-due queued posts on non-active accounts must not inflate drainable backlog (publish_due parity)."""
-    from datetime import datetime, timezone, timedelta
+    from datetime import datetime, timedelta
 
-    PAST = (datetime.now(timezone.utc) - timedelta(hours=6)).isoformat()
+    PAST = (datetime.now(UTC) - timedelta(hours=6)).isoformat()
     cfg = Config(root=tmp_path)
     _write_accounts_for_daemon(cfg, [_acct_row("@gone", "retired")])
     _seed_queued_post(cfg, when=PAST, account="gone")
@@ -652,10 +656,11 @@ def test_daemon_backlog_ignores_retired_account_past_due(tmp_path):
 
 def test_daemon_backlog_ignores_retired_lineage_past_due(tmp_path):
     """Past-due queued posts under retired lineage must not inflate drainable backlog."""
-    from datetime import datetime, timezone, timedelta
+    from datetime import datetime, timedelta
+
     from fanops.ledger import Ledger
 
-    PAST = (datetime.now(timezone.utc) - timedelta(hours=6)).isoformat()
+    PAST = (datetime.now(UTC) - timedelta(hours=6)).isoformat()
     cfg = Config(root=tmp_path)
     _seed_queued_post(cfg, when=PAST)
     led = Ledger.load(cfg)
@@ -670,12 +675,12 @@ def test_daemon_backlog_ignores_past_due_on_a_channel_with_no_provider(tmp_path,
     leaves it queued), yet the backlog counted it as drainable. On Dec 21 all 100 'drainable past-due' posts
     were Instagram posts of three active accounts routed to the retired Postiz, and the doctor FAILed the pump
     for them. They are named apart; a post the pump can send is still the backlog."""
-    from datetime import datetime, timezone, timedelta
+    from datetime import datetime, timedelta
 
     monkeypatch.setenv("FANOPS_LIVE", "1")
     monkeypatch.setenv("FANOPS_POSTER", "zernio")
     monkeypatch.setenv("ZERNIO_API_KEY", "zk")
-    PAST = (datetime.now(timezone.utc) - timedelta(hours=6)).isoformat()
+    PAST = (datetime.now(UTC) - timedelta(hours=6)).isoformat()
     cfg = Config(root=tmp_path)
     postiz = {**_acct_row("@ig", "active", account_id="9"), "backends": {"instagram": "postiz"}}
     _write_accounts_for_daemon(cfg, [postiz])
@@ -690,10 +695,11 @@ def test_daemon_backlog_ignores_past_due_on_a_channel_with_no_provider(tmp_path,
 
 def test_daemon_backlog_hint_includes_queue_breakdown(tmp_path):
     """When drainable backlog exists, hint names parked, lineage, and total queued counts."""
-    from datetime import datetime, timezone, timedelta
+    from datetime import datetime, timedelta
+
     from fanops.ledger import Ledger
 
-    PAST = (datetime.now(timezone.utc) - timedelta(hours=6)).isoformat()
+    PAST = (datetime.now(UTC) - timedelta(hours=6)).isoformat()
     cfg = Config(root=tmp_path)
     _write_accounts_for_daemon(cfg, [_acct_row("@live", "active"), _acct_row("@gone", "retired")])
     _seed_queued_post(cfg, when=PAST, account="live", pid="p_drain", cid="c_drain")
@@ -715,11 +721,11 @@ def _append_fresh_line(cfg, *, stage="llm"):
     """Append one FRESH run.log line of any kind — the activity signal daemon_progress reads to prove
     a long stage is still emitting (== alive)."""
     import json
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     cfg.log_path.parent.mkdir(parents=True, exist_ok=True)
     rec = {
-        "ts": datetime.now(timezone.utc).isoformat(),
+        "ts": datetime.now(UTC).isoformat(),
         "level": "info",
         "stage": stage,
         "unit_id": "-",
@@ -732,14 +738,16 @@ def _append_fresh_line(cfg, *, stage="llm"):
 def test_doctor_passes_stale_heartbeat_during_live_mid_pass(tmp_path, monkeypatch):
     # The daemon check inherits the fix: a stale LOOP heartbeat but FRESH run.log activity (the pass is
     # still emitting) reads alive, not "pump wedged". Activity — not stage_age, not the loop heartbeat.
-    import fcntl, os
-    from datetime import datetime, timezone, timedelta
-    from fanops.pipeline_run import note_stage, _lock_path
+    import fcntl
+    import os
+    from datetime import datetime, timedelta
+
+    from fanops.pipeline_run import _lock_path, note_stage
 
     cfg = Config(root=tmp_path)
     _write_heartbeat(cfg, age_seconds=3 * 3600)  # loop heartbeat is 3h stale
     _append_fresh_line(cfg, stage="llm")  # ...but the pass IS still emitting NOW
-    FUT = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
+    FUT = (datetime.now(UTC) + timedelta(days=1)).isoformat()
     _seed_queued_post(cfg, when=FUT)
     monkeypatch.setattr("fanops.daemon.subprocess.run", _fake_launchctl_daemon(list=(0, '\t"PID" = 1;\n')))
     lp = _lock_path(cfg)
@@ -758,14 +766,17 @@ def test_doctor_passes_stale_heartbeat_during_live_mid_pass(tmp_path, monkeypatc
 def test_doctor_hint_says_log_silent_when_stage_wedged(tmp_path, monkeypatch):
     # Change 1d wording: when a stage IS held AND the log has gone SILENT past the ceiling, the doctor
     # mid-pass hint says "log SILENT {n}s", NOT "has run {stage_age}s" — silence is the wedged signal.
-    import fcntl, json, os
-    from datetime import datetime, timezone, timedelta
+    import fcntl
+    import json
+    import os
+    from datetime import datetime, timedelta
+
     from fanops.health_probes import _STAGE_HANG_CEILING_S
     from fanops.pipeline_run import _lock_path
 
     cfg = Config(root=tmp_path)
     _write_heartbeat(cfg, age_seconds=3 * 3600)  # stale loop heartbeat
-    sil = datetime.now(timezone.utc) - timedelta(seconds=_STAGE_HANG_CEILING_S + 200)
+    sil = datetime.now(UTC) - timedelta(seconds=_STAGE_HANG_CEILING_S + 200)
     rec = {"ts": sil.isoformat(), "level": "info", "stage": "transcribe", "unit_id": "src-1", "outcome": "ok"}
     with open(cfg.log_path, "a", encoding="utf-8") as fh:  # newest line is SILENT > ceiling
         fh.write(json.dumps(rec) + "\n")
@@ -794,8 +805,8 @@ def test_setup_next_action_awaiting_gate_wording(tmp_path, monkeypatch):
     # (pending work the cursor responder is clearing — not a fault). The internal field name
     # blocked_on_gates is untouched (machine-scraped); only the human sentence changed.
     from fanops import pipeline_status
-    from fanops.pipeline_status import SourceBacklog
     from fanops.doctor import setup_next_action
+    from fanops.pipeline_status import SourceBacklog
 
     cfg = Config(root=tmp_path)
     fake = SourceBacklog(actionable=0, blocked_on_gates=3, recoverable=0, inventory=0, held=0, rows=[])
@@ -835,13 +846,14 @@ def test_doctor_hashtag_scrape_check_fails_when_every_safari_seat_is_refused(tmp
     because it judged an instagrapi envelope file. The tick records Instagram's refusal as an auth hold on the
     account; the doctor judges EVERY scrape user by that hold — with no envelope file anywhere — FAILs when all
     are held, WARNs when some are, names the Safari window as the fix, and calls nothing (HT3)."""
-    from datetime import datetime, timezone
+    from datetime import datetime
+
     from fanops.hashtag_scrape_policy import _AUTH_DEATH_DELAY_S, _AUTH_DEATH_REASON, _persist_cooldown
 
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "a,b")
     cfg = Config(root=tmp_path)
     assert doctor._hashtag_scrape_check(cfg)["severity"] == "ok"
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     _persist_cooldown(cfg, now, reason=_AUTH_DEATH_REASON, delay_s=_AUTH_DEATH_DELAY_S, user="a")
     row = doctor._hashtag_scrape_check(cfg)
     assert row["severity"] == "warn"
@@ -889,9 +901,7 @@ def test_doctor_ast_never_references_persist_or_freeze():
         if isinstance(n, ast.Name) and n.id in banned:
             hits.append(n.id)
         elif isinstance(n, ast.ImportFrom):
-            for a in n.names:
-                if a.name in banned or (a.asname or "") in banned:
-                    hits.append(a.asname or a.name)
+            hits.extend(a.asname or a.name for a in n.names if a.name in banned or (a.asname or "") in banned)
         elif isinstance(n, ast.alias) and (n.name in banned or (n.asname or "") in banned):
             hits.append(n.asname or n.name)
     assert hits == [], f"doctor must not reference persist/freeze: {hits}"
@@ -939,10 +949,10 @@ def test_operational_sensors_warn_on_backlog_and_parked_reopen(tmp_path, monkeyp
     monkeypatch.setattr(pipeline_status, "source_backlog", lambda led, c, *a, **k: fake)
 
     class _Src:
-        meta = {"pending_reopen": {"origin": "amplify"}}
+        meta: ClassVar = {"pending_reopen": {"origin": "amplify"}}
 
     class _Led:
-        sources = {"s1": _Src()}
+        sources: ClassVar = {"s1": _Src()}
 
     monkeypatch.setattr("fanops.ledger.Ledger.load", classmethod(lambda cls, c: _Led()))
     checks = doctor._operational_sensor_checks(cfg)
@@ -956,11 +966,12 @@ def test_operational_sensors_warn_on_backlog_and_parked_reopen(tmp_path, monkeyp
 def test_operational_sensor_warns_on_stale_pending_gate(tmp_path, monkeypatch):
     """A pending agent-gate older than _GATE_STALE_TICKS ticks is Severity.FAIL (progress-blocking);
     a fresh gate would not surface. MOL-960/MOL-965: doctor exit must not stay green on a stuck responder."""
-    from datetime import datetime, timezone
-    from fanops import pipeline_status, daemon
+    from datetime import datetime
+
+    from fanops import daemon, pipeline_status
 
     cfg = Config(root=tmp_path)
-    old = datetime.now(timezone.utc).timestamp() - 10_000
+    old = datetime.now(UTC).timestamp() - 10_000
     monkeypatch.setattr(pipeline_status, "_pending_gates", lambda c: [(old, "moments", "k1")])
     monkeypatch.setattr(daemon, "installed_interval", lambda c: 600)
     monkeypatch.setattr(
@@ -973,7 +984,7 @@ def test_operational_sensor_warns_on_stale_pending_gate(tmp_path, monkeypatch):
 
 def test_operational_sensor_warns_on_unknown_gate_age(tmp_path, monkeypatch):
     """R1b: missing opened_at → None epoch → Severity.UNKNOWN 'gate age unknown' (not silent green)."""
-    from fanops import pipeline_status, daemon
+    from fanops import daemon, pipeline_status
 
     cfg = Config(root=tmp_path)
     monkeypatch.setattr(pipeline_status, "_pending_gates", lambda c: [(None, "moments", "legacy")])
@@ -1109,9 +1120,10 @@ def test_doctor_shows_the_rate_limit_breaker_while_it_holds(tmp_path, mocker):
     """`doctor` names a held breaker (until when, and claude's refusal) and drops it once the window runs out.
     Fails on 00b2777c: there was no breaker, so a quota outage showed only as gates aging."""
     import pytest
+    from claude_fakes import claude, expire
+
     from fanops.llm import claude_json
     from fanops.llm_errors import LlmRateLimitError
-    from claude_fakes import claude, expire
 
     cfg = Config(root=tmp_path)
     label = "LLM calls not held by the breaker"
@@ -1130,9 +1142,10 @@ def test_doctor_shows_the_rate_limit_breaker_while_it_holds(tmp_path, mocker):
 def test_doctor_names_the_login_when_a_login_failure_holds_the_breaker(tmp_path, mocker):
     """A hold for a login failure says so, never "rate or quota": the fix is a login, not a wait."""
     import pytest
+    from claude_fakes import LOGIN_REFUSAL, claude
+
     from fanops.llm import claude_json
     from fanops.llm_errors import LlmAuthError
-    from claude_fakes import LOGIN_REFUSAL, claude
 
     cfg = Config(root=tmp_path)
     mocker.patch("fanops.llm.subprocess.run", side_effect=claude([], {"refuse": True}, refusal=LOGIN_REFUSAL))
@@ -1149,9 +1162,10 @@ def test_doctor_names_the_login_when_a_login_failure_holds_the_breaker(tmp_path,
 
 def _counting(cfg, *, platform="tiktok", state="queued", store=None, names=("#a", "#b", "#c")):
     """One post on `platform` in `state` whose clip names `names`, and tag_activity.json = `store`."""
+    from tag_line_fakes import name_tags
+
     from fanops.ledger import Ledger
     from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
-    from tag_line_fakes import name_tags
 
     led = Ledger.load(cfg)
     led.add_source(Source(id="s1", source_path="/s.mp4", language="en"))
@@ -1183,10 +1197,11 @@ def _counting_row(cfg, name="TikTok"):
 
 
 def _at(**ago) -> str:
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
+
     from fanops.timeutil import iso_z
 
-    return iso_z(datetime.now(timezone.utc) - timedelta(**ago))
+    return iso_z(datetime.now(UTC) - timedelta(**ago))
 
 
 def _stop(streak=1, reason="blocked", **kw) -> dict:
@@ -1210,7 +1225,7 @@ def test_tag_counting_is_info_while_the_needed_names_are_fresh(tmp_path):
     _counting(
         cfg,
         store={
-            "tiktok": {t: rec for t in ("#a", "#b", "#c")},
+            "tiktok": dict.fromkeys(("#a", "#b", "#c"), rec),
             "sources": {"tiktok": {"last_success_at": _at(hours=1)}},
         },
     )
@@ -1300,7 +1315,8 @@ def test_tag_counting_is_not_a_stall_while_a_failed_name_waits_its_retry(tmp_pat
     `_FAILED_WAIT` before trying it again (`_is_due`), so it had nothing to count. The doctor counted that name as
     due and warned "Counting hasn't succeeded since 09:56Z" all day. A name waiting out its failure is not a stall:
     it is named, with its next try."""
-    from datetime import datetime, timezone
+    from datetime import datetime
+
     from fanops.tag_activity import _FAILED_WAIT
     from fanops.timeutil import iso_z, parse_iso
 
@@ -1319,7 +1335,7 @@ def test_tag_counting_is_not_a_stall_while_a_failed_name_waits_its_retry(tmp_pat
     assert "hasn't succeeded" not in row["hint"]
     assert "2 fresh, 0 due, 0 zero of the 3 names unsent posts need" in row["hint"]
     assert f"1 whose last count failed, next try after {iso_z(parse_iso(failed_at) + _FAILED_WAIT)}" in row["hint"]
-    assert parse_iso(failed_at) + _FAILED_WAIT > datetime.now(timezone.utc)
+    assert parse_iso(failed_at) + _FAILED_WAIT > datetime.now(UTC)
 
 
 def test_tag_counting_stall_without_a_stop_warns_then_fails(tmp_path):

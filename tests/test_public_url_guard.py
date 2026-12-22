@@ -6,7 +6,7 @@ are the operator's explicit intent and stay untouched."""
 
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Post, PostState, Platform
+from fanops.models import Platform, Post, PostState
 from fanops.reconcile import reconcile_posts
 
 

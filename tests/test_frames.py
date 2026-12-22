@@ -2,7 +2,7 @@
 parsed from ffmpeg `signalstats` text (luma YAVG + contrast YMAX-YMIN) and ranked. The subprocess
 that produces the text lives in clip.py (the mocked seam); these functions stay pure + unit-testable."""
 
-from fanops.frames import parse_signalstats, parse_sharpness, frame_strength, pick_strongest
+from fanops.frames import frame_strength, parse_sharpness, parse_signalstats, pick_strongest
 
 
 def _stats_block(yavg, ymin, ymax):

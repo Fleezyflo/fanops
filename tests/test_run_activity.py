@@ -4,11 +4,11 @@ import json
 import os
 import subprocess
 
-from fanops.config import Config
-from fanops.models import Source, SourceState
-from fanops.ledger import Ledger
-from fanops.pipeline_run import note_stage, run_status_line, _lock_path
 from fanops import daemon
+from fanops.config import Config
+from fanops.ledger import Ledger
+from fanops.models import Source, SourceState
+from fanops.pipeline_run import _lock_path, note_stage, run_status_line
 
 
 def _hold_lock(cfg, body: dict | None = None):

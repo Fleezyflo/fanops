@@ -1,5 +1,6 @@
 # tests/test_cli_wipe.py — MOL-223: fanops wipe CLI (read-only preview + snapshot-gated execute).
 import json
+
 from fanops.cli import main
 from fanops.config import Config
 from fanops.ledger import Ledger

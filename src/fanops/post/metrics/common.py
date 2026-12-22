@@ -19,7 +19,7 @@ def poster_fail_reason(*sources) -> str | None:
     import json as _json
 
     def coerce(v):
-        if v is None or isinstance(v, bool) or isinstance(v, (int, float)):
+        if v is None or isinstance(v, (int, float)):
             return None
         if isinstance(v, str):
             t = v.strip()

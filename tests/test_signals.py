@@ -1,20 +1,22 @@
 # tests/test_signals.py
 import os
 import subprocess
+
 import pytest
+
 from fanops.config import Config
+from fanops.errors import ToolchainMissingError
 from fanops.ledger import Ledger
 from fanops.models import Source, SourceState
-from fanops.errors import ToolchainMissingError
 from fanops.signals import (
-    parse_silences,
-    parse_scene_changes,
-    detect_signals,
-    apply_energy,
-    filter_peaks_by_intensity,
-    _silence_cmd,
     _scene_cmd,
     _scene_timeout,
+    _silence_cmd,
+    apply_energy,
+    detect_signals,
+    filter_peaks_by_intensity,
+    parse_scene_changes,
+    parse_silences,
 )
 
 
@@ -340,7 +342,7 @@ def test_detect_signals_is_time_bounded_and_timeout_propagates(tmp_path, mocker)
 
 # ---- AGENT-2/ASSET-8: peaks are top-N capped at persist so a flashing/long source can't unbound the payload ----
 def test_peaks_are_capped_at_persist():
-    from fanops.signals import _cap_peaks, _MAX_PEAKS
+    from fanops.signals import _MAX_PEAKS, _cap_peaks
 
     peaks = [{"t": float(i), "kind": "scene_cut", "score": float(i % 7)} for i in range(_MAX_PEAKS + 50)]
     out = _cap_peaks(peaks)
@@ -513,6 +515,7 @@ def test_detect_signals_producer_path_still_runs_ffmpeg(tmp_path, mocker):
 # ---- H09: signals_defer attempt budget — cold sidecar in-lock defers with ceiling ----
 def test_signals_defer_bumps_attempts_and_ceiling_errors(tmp_path, mocker, monkeypatch):
     import json
+
     from fanops.agentstep import _attempts_path
     from fanops.escalation import ATTEMPT_CEILING as _GATE_DETERMINISTIC_MAX
 
@@ -540,7 +543,8 @@ def test_signals_defer_bumps_attempts_and_ceiling_errors(tmp_path, mocker, monke
 
 def test_signals_adopt_clears_defer_attempts(tmp_path, mocker):
     import json
-    from fanops.agentstep import bump_attempts, _attempts_path
+
+    from fanops.agentstep import _attempts_path, bump_attempts
     from fanops.signals import _SIDECAR_V
 
     cfg = Config(root=tmp_path)
@@ -568,8 +572,8 @@ def test_signals_adopt_clears_defer_attempts(tmp_path, mocker):
 
 def test_signals_defer_ceiling_blocks_auto_resume(tmp_path, mocker, monkeypatch):
     from fanops.escalation import ATTEMPT_CEILING as _GATE_DETERMINISTIC_MAX
-    from fanops.pipeline import reconcile_source_progress
     from fanops.log import get_logger
+    from fanops.pipeline import reconcile_source_progress
 
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)

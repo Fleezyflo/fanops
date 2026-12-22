@@ -1,10 +1,11 @@
 # tests/test_source_titles.py — U1: pipeline source titles stamped at first moment-pick ingest.
 import json
+
+from fanops.agentstep import latest_request_id, response_path
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Source, SourceState, MomentDecision, MomentPick, source_display_title
-from fanops.moments import ingest_moments, request_moments, _sanitize_source_title
-from fanops.agentstep import response_path, latest_request_id
+from fanops.models import MomentDecision, MomentPick, Source, SourceState, source_display_title
+from fanops.moments import _sanitize_source_title, ingest_moments, request_moments
 from fanops.responder import screen_model_text
 from tests.fixtures.speech_segments import talk_seg
 

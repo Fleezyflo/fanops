@@ -1,9 +1,10 @@
 # Minimal baked-archetype persona fixtures for P15 proofs (MOL-175 may land separately).
 import json
-from fanops.config import Config
-from fanops.accounts import Accounts, link_persona
-from fanops import personas as P
+
 from fanops import persona_store
+from fanops import personas as P
+from fanops.accounts import Accounts, link_persona
+from fanops.config import Config
 
 
 def ensure_archetype_personas(cfg: Config) -> Accounts:

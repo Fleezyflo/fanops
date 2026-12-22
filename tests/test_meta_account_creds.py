@@ -6,9 +6,10 @@
 # (existing single-account setups stay byte-identical); the token is WRITE-ONLY (never echoed). Pure
 # fixtures, no real network — every Graph call injects a mock `get`.
 import json
-from fanops.config import Config
+
 from fanops import meta_graph
 from fanops.accounts import Account, set_ig_user_id
+from fanops.config import Config
 from fanops.models import Platform
 
 

@@ -6,7 +6,7 @@ submission_id routing, and the (_reconcile_reads) partition into token_only / po
 from __future__ import annotations
 
 import re
-from typing import Callable, Optional
+from collections.abc import Callable
 
 from fanops.config import Config
 from fanops.ledger import Ledger
@@ -34,7 +34,7 @@ GetStatus = Callable[[str], dict]
 _POLL_STATUS_BACKENDS = frozenset({"zernio"})
 
 
-def _status_client_for(cfg: Config, backend: str, led: Optional[Ledger]) -> GetStatus:
+def _status_client_for(cfg: Config, backend: str, led: Ledger | None) -> GetStatus:
     # One backend's per-post status poller. Zernio has a TRUE per-post status endpoint (a bound
     # get_status, no date window). An unknown backend FAILS CLOSED + legibly
     # (a stale FANOPS_POSTER already degrades to dryrun at cfg, W4). Lazy imports keep deps off the
@@ -46,7 +46,7 @@ def _status_client_for(cfg: Config, backend: str, led: Optional[Ledger]) -> GetS
     raise ValueError(f"unknown backend {backend!r}: no status client (expected zernio)")
 
 
-def _reconcilable_routing(cfg: Config, led: Optional[Ledger], *, states: tuple = _RECONCILABLE) -> dict[str, str]:
+def _reconcilable_routing(cfg: Config, led: Ledger | None, *, states: tuple = _RECONCILABLE) -> dict[str, str]:
     # submission_id -> RESOLVED backend (accounts.json `backends` override -> else the global FANOPS_POSTER)
     # for every post in `states` that HAS a submission id. `states` defaults to the pollable set; the read
     # split widens it to `failed`, because a TikTok `failed` post is polled too. Empty when led is None. Accounts load is guarded: a corrupt accounts.json must NOT crash the reconcile
@@ -79,7 +79,7 @@ def _poll_backend_for_sid(routing: dict[str, str], sid: str) -> str:
     raise RuntimeError("reconcile: no live status backend (global dryrun / channel has no provider)")
 
 
-def _default_get_status(cfg: Config, led: Optional[Ledger] = None) -> GetStatus:
+def _default_get_status(cfg: Config, led: Ledger | None = None) -> GetStatus:
     # Per-post status poller for Zernio. With one pollable backend (or no led) this is the single-backend
     # Zernio bound-method dispatch.
     routing = _reconcilable_routing(cfg, led)
@@ -121,7 +121,7 @@ def _reconcile_reads(cfg: Config, snapshot: Ledger, log) -> tuple[list, list]:
 
     A post whose channel resolves to no live provider (a retired backend included) is skipped and logged:
     it is work not done."""
-    routing = _reconcilable_routing(cfg, snapshot, states=_RECONCILABLE + (PostState.failed,))
+    routing = _reconcilable_routing(cfg, snapshot, states=(*_RECONCILABLE, PostState.failed))
     token_only, polled = [], []
     for p in snapshot.posts.values():
         tiktok_failed = p.platform is Platform.tiktok and p.state is PostState.failed

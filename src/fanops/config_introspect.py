@@ -1,5 +1,6 @@
 # src/fanops/config_introspect.py — MOL-294: generated config surface from Settings.model_fields
 from __future__ import annotations
+
 import os
 from pathlib import Path
 from typing import Any
@@ -8,7 +9,7 @@ from pydantic import ValidationError
 
 from fanops.config import Config
 from fanops.secret_provider import get_secret, is_secret_env_key
-from fanops.settings import EnvVar, STUDIO_SETTABLE, Settings, _enriched_env
+from fanops.settings import STUDIO_SETTABLE, EnvVar, Settings, _enriched_env
 
 # Studio-settable via the Go-Live tab (_dual_write) — mirrors docs/CONFIG.md §Set=S. This used to be a
 # hand-kept frozenset of fourteen names beside the fourteen Settings fields it named; STUDIO_SETTABLE is

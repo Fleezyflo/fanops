@@ -2,7 +2,8 @@
 # window (clips are not rendered yet when callers need them). Bounded + fail-open like
 # vocals.isolate_vocals: a missing/unspawnable ffmpeg returns [] (degrade gracefully), never crashes.
 from pathlib import Path
-from fanops.keyframes import extract_keyframes, extract_frames_grid
+
+from fanops.keyframes import extract_frames_grid, extract_keyframes
 
 
 def _fake_ok(written):

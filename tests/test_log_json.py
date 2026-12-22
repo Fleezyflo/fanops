@@ -1,13 +1,14 @@
 """MOL-356: JSON run.log stream + level on get_logger (heartbeat contract preserved)."""
 
 from __future__ import annotations
+
 import json
 import os
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
+from fanops import daemon
 from fanops.config import Config
 from fanops.log import get_logger
-from fanops import daemon
 
 
 def _read_record(cfg) -> dict:
@@ -58,7 +59,7 @@ def test_logger_sets_0600_perms(tmp_path):
 
 def test_heartbeat_contract_for_daemon_age(tmp_path):
     cfg = Config(root=tmp_path)
-    ts = datetime.now(timezone.utc).isoformat()
+    ts = datetime.now(UTC).isoformat()
     get_logger(cfg)("heartbeat", "-", "ok", origin="loop", heartbeat=ts, published_in_run=0)
     age = daemon._heartbeat_age_s(cfg)
     assert age is not None and age < 5

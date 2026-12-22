@@ -173,9 +173,7 @@ def _studio_doctor_report_imports() -> list[tuple[str, int]]:
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         for node in ast.walk(tree):
             if isinstance(node, ast.ImportFrom) and node.module and "doctor" in (node.module or ""):
-                for alias in node.names:
-                    if alias.name == "doctor_report" or alias.name == "*":
-                        offenders.append((rel, node.lineno))
+                offenders.extend((rel, node.lineno) for alias in node.names if alias.name in ("doctor_report", "*"))
             if isinstance(node, ast.Call) and _call_name(node.func) == "doctor_report":
                 offenders.append((rel, node.lineno))
     return offenders
@@ -186,9 +184,11 @@ def _function_def_owners(name: str) -> list[tuple[str, int]]:
     for path in sorted(_SRC.rglob("*.py")):
         rel = path.relative_to(_ROOT).as_posix()
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        for node in ast.walk(tree):
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == name:
-                found.append((rel, node.lineno))
+        found.extend(
+            (rel, node.lineno)
+            for node in ast.walk(tree)
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == name
+        )
     return found
 
 
@@ -207,11 +207,12 @@ def _named_fn_calls_constructor(rel: str, name: str) -> bool:
     """Whether a named FunctionDef in rel Calls build_health_report / doctor_report."""
     path = _ROOT / rel
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-    for node in ast.walk(tree):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == name:
-            if _fn_body_calls_constructor(node):
-                return True
-    return False
+    return any(
+        isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and node.name == name
+        and _fn_body_calls_constructor(node)
+        for node in ast.walk(tree)
+    )
 
 
 def _healthz_calls_machine_health() -> bool:
@@ -231,9 +232,7 @@ def _surface_symbols_exist() -> list[str]:
         path = _ROOT / rel
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         defined = {n.name for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
-        for sym in sorted(syms):
-            if sym not in defined:
-                missing.append(f"{rel}:{sym}")
+        missing.extend(f"{rel}:{sym}" for sym in sorted(syms - defined))
     return missing
 
 

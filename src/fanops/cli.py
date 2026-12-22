@@ -4,9 +4,23 @@ the agent gates via the responder (FIX F02/F13); gc reclaims disk (FIX F83); run
 respond+advance until stable for unattended operation."""
 
 from __future__ import annotations
-import json, os, subprocess, sys, time
-from fanops.config import Config
+
+import json
+import os
+import subprocess
+import sys
+import time
+from datetime import UTC
+
 from dotenv import load_dotenv
+
+from fanops import autopilot, cli_run, daemon
+from fanops.accounts import Accounts
+from fanops.adjust import amplify, classify_outcomes, retire
+from fanops.agentstep import pending
+from fanops.cli_parser import build_parser
+from fanops.config import Config
+from fanops.digest import write_digest
 from fanops.errors import (
     AuthError,
     ControlFileError,
@@ -17,32 +31,24 @@ from fanops.errors import (
     fail_open,
 )
 from fanops.escalation import EscalationPosture, decide  # cmd_run loop spine only
-from fanops import cli_run
-from fanops.ledger import Ledger
-from fanops.accounts import Accounts
-from fanops.models import ClipState, PostState, ErrorKind
-from fanops.pipeline import advance, GATE_KINDS
 from fanops.ingest import download_url
-from fanops.digest import write_digest
-from fanops.agentstep import pending
-from fanops.responder import get_responder
-from fanops.track import pull_metrics, _default_list_posts
-from fanops.reconcile import reconcile_due
-from fanops.adjust import classify_outcomes, amplify, retire
-from fanops.variant_amplify import apply_variant_amplify
-from fanops.p4_dim_bias import apply_p4_dim_bias
-
-from fanops import autopilot, daemon
+from fanops.ledger import Ledger
 from fanops.log import get_logger
-from fanops.cli_parser import build_parser
+from fanops.models import ClipState, ErrorKind, PostState
+from fanops.p4_dim_bias import apply_p4_dim_bias
+from fanops.pipeline import GATE_KINDS, advance
+from fanops.reconcile import reconcile_due
+from fanops.responder import get_responder
+from fanops.track import _default_list_posts, pull_metrics
+from fanops.variant_amplify import apply_variant_amplify
 
 
 def cmd_status(cfg: Config) -> int:
     led = Ledger.load(cfg)
+    from fanops.doctor import setup_next_action, setup_state
     from fanops.models import SourceState  # local read (mirrors cmd_reconcile's local import)
-    from fanops.doctor import setup_state, setup_next_action
-    from fanops.pipeline_status import status_control_lines, visible_source_ids, source_wait_line, source_backlog
     from fanops.pipeline_run import paused
+    from fanops.pipeline_status import source_backlog, source_wait_line, status_control_lines, visible_source_ids
 
     run_line, wait_line = status_control_lines(cfg, led)
     bl = source_backlog(led, cfg)
@@ -100,7 +106,7 @@ def cmd_status(cfg: Config) -> int:
 def cmd_pause(cfg: Config, *, on: bool) -> int:
     """Operator brake: the unattended pump stands down and nothing publishes by any path. The marker survives
     restarts; other operator verbs still run (`fanops advance` steps the pipeline but sends nothing)."""
-    from fanops.pipeline_run import set_paused, _paused_path
+    from fanops.pipeline_run import _paused_path, set_paused
 
     set_paused(cfg, on)
     # The confirmation goes to run.log and stderr, not stdout.
@@ -213,17 +219,18 @@ def _norm_permalink(url) -> str | None:
 
 def _project_imported_media(led: Ledger, cfg: Config, *, get=None) -> Ledger:
     """Operator-only map-media: enumerate live IG /media and upsert non-authored rows as ImportedMedia."""
+    from datetime import datetime
+
     from fanops import meta_graph
     from fanops.log import get_logger
     from fanops.models import ImportedMedia
     from fanops.timeutil import iso_z
-    from datetime import datetime, timezone
 
     log = get_logger(cfg)
     scoped = meta_graph.enumerate_scoped_media(cfg, [None], get=get)
     if not scoped:
         return led
-    now_z = iso_z(datetime.now(timezone.utc))
+    now_z = iso_z(datetime.now(UTC))
     authored: set[str] = set()
     for p in led.posts.values():
         k = _norm_permalink(p.public_url)
@@ -391,7 +398,7 @@ def cmd_publish_queue(cfg: Config) -> int:
 def cmd_health(cfg: Config, args=None) -> int:
     """MOL-299: dependency health from the unified model — human text or --json."""
     from fanops.health_model import build_health_report
-    from fanops.health_types import report_is_healthy, check_severity, Severity, overall_severity
+    from fanops.health_types import Severity, check_severity, overall_severity, report_is_healthy
 
     rep = build_health_report(cfg)
     if args is not None and getattr(args, "json", False):
@@ -436,7 +443,7 @@ def cmd_doctor(cfg: Config, args=None) -> int:
         print(json.dumps(rep.to_json_dict(), indent=2))
         return 0 if report_is_healthy(rep) else 1
     print("fanops doctor")
-    from fanops.health_types import check_severity, Severity
+    from fanops.health_types import Severity, check_severity
 
     _MARK = {
         Severity.OK: "PASS",
@@ -518,7 +525,7 @@ def cmd_resolve(cfg: Config, args) -> int:
     With --submission-id on a published resolve, mirror reconcile promote: stamp a real backend id,
     published_at + publish buckets, clear reconcile_candidate_id, archive — so manual recovery is
     metrics-trackable. Without --submission-id, auto-bind a verified reconcile_candidate_id first."""
-    from fanops.models import PostState, _POST_TERMINAL_REQUIRES_URL, is_real_submission_id
+    from fanops.models import _POST_TERMINAL_REQUIRES_URL, PostState, is_real_submission_id
 
     url = (getattr(args, "url", None) or "").strip() or None
     sid = (getattr(args, "submission_id", None) or "").strip() or None
@@ -565,8 +572,7 @@ def cmd_resolve(cfg: Config, args) -> int:
 
 def cmd_canary(cfg: Config, args) -> int:
     """Isolated canary tooling — never touches advance/crosspost/publish/reconcile/Zernio/HTTP."""
-    from fanops import canary
-    from fanops import canary_baseline
+    from fanops import canary, canary_baseline
 
     sub = args.canary_cmd
     if sub == "prepare":
@@ -714,7 +720,8 @@ def cmd_purge(cfg: Config, args) -> int:
     # MOL-758: scoped, audited, irreversible deletion. Plan-only by default (writes
     # 00_control/purge-plan-<utc>.json); sentence-flag executes. Dual-facet agreement (days + origins)
     # lives in the verb. Summary via get_logger.
-    from datetime import datetime, timezone
+    from datetime import datetime
+
     from fanops import ledger_wipe
     from fanops.audit import write_audit
     from fanops.models import MomentOrigin
@@ -740,7 +747,7 @@ def cmd_purge(cfg: Config, args) -> int:
         return 2
     if not execute:
         cfg.control.mkdir(parents=True, exist_ok=True)
-        ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        ts = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
         plan_path = cfg.control / f"purge-plan-{ts}.json"
         plan_path.write_text(json.dumps(preview, indent=2) + "\n")
         log("purge", "-", "plan", path=str(plan_path), **preview["counts"])
@@ -794,7 +801,8 @@ def cmd_compose(cfg: Config, args) -> int:
     # base clip, composed=false) on missing MoviePy / render error. Needs the [compose] extra.
     import os
     from pathlib import Path
-    from fanops.compose import compose_clip, TemplateSpec
+
+    from fanops.compose import TemplateSpec, compose_clip
 
     led = Ledger.load(cfg)
     clip = led.clips.get(args.clip_id)
@@ -856,7 +864,8 @@ def cmd_gc(cfg: Config, keep_days: int) -> int:
     if keep_days < 1:
         print(f"gc: refusing --keep-days {keep_days} (min 1) — would delete reusable render files", file=sys.stderr)
         return 2
-    import os, time
+    import os
+    import time
 
     led = Ledger.load(cfg)
     removed = 0
@@ -1020,7 +1029,7 @@ def cmd_autopilot(cfg: Config, args) -> int:
         )
     else:
         print(f"  daemon    -> not installed ({res['daemon_note']})")
-    from fanops.health_types import HealthReport, DepHealth, report_is_healthy, check_severity, Severity
+    from fanops.health_types import DepHealth, HealthReport, Severity, check_severity, report_is_healthy
 
     deps_raw = res.get("deps") or []
     deps = [
@@ -1140,6 +1149,7 @@ def _check_preflight(cfg: Config) -> int:
         a claude.ai login or a `claude setup-token` token): hard exit 2, before any gate is
         called. Never an API key, an apiKeyHelper or a cloud provider."""
     import shutil
+
     from fanops.llm import claude_login_problem, claude_login_status
 
     problems = []
@@ -1284,6 +1294,7 @@ def _studio_port_busy(host: str, port: int) -> bool:
 def _studio_ipv6_foreign_listener(port: int) -> bool:
     """True when ::1:port accepts but is not FanOps /_fingerprint (e.g. Cursor MCP → 'Not found.')."""
     import socket
+
     from fanops import daemon_studio
 
     try:
@@ -1297,7 +1308,7 @@ def _studio_ipv6_foreign_listener(port: int) -> bool:
 def cmd_ingest(cfg: Config) -> int:
     # Phase-B-followup: catalogue under a transaction (B4). M05: sha256+copy+ffprobe run lock-free
     # (stage_inbox_candidates); only Source mint runs in-lock; archive AFTER commit.
-    from fanops.ingest import stage_inbox_candidates, ingest_staged, _archive_staged
+    from fanops.ingest import _archive_staged, ingest_staged, stage_inbox_candidates
 
     staged = stage_inbox_candidates(cfg)
     with Ledger.transaction(cfg) as led:
@@ -1315,7 +1326,7 @@ def cmd_ingest(cfg: Config) -> int:
 def cmd_pull(cfg: Config, args) -> int:
     # Phase-B-followup: the yt-dlp DOWNLOAD (network, slow) runs OUTSIDE the lock; only the
     # ingest of what landed runs inside the transaction.
-    from fanops.ingest import _pull_stage, stage_inbox_candidates, ingest_staged, _archive_staged
+    from fanops.ingest import _archive_staged, _pull_stage, ingest_staged, stage_inbox_candidates
 
     produced = download_url(cfg, args.url)  # network, NO lock held; returns the files it produced (in .pull stage)
     staged = stage_inbox_candidates(cfg, origin="url", inbox=_pull_stage(cfg), origin_paths=produced)
@@ -1399,8 +1410,8 @@ def cmd_retry_source(cfg: Config, args) -> int:
 def cmd_retire_source(cfg: Config, args) -> int:
     # MOL-842: CLI caller guards — preview by default; sentence-flag + restorable snapshot + audit
     # before cascade. Ledger.retire_source itself is unchanged (Studio depends on it).
-    from fanops.audit import write_audit
     from fanops import ledger_wipe
+    from fanops.audit import write_audit
 
     led_ro = Ledger.load(cfg)
     if args.source_id not in led_ro.sources:
@@ -1454,6 +1465,7 @@ def cmd_retry_metrics(cfg: Config, args) -> int:
 
 def cmd_discover(cfg: Config, args) -> int:
     from pathlib import Path as _P
+
     from fanops.discover import discover as _discover
 
     root = _P(args.folder)
@@ -1528,8 +1540,8 @@ def cmd_studio(cfg: Config, args) -> int:
         print(f"  Browsers that open http://localhost:{args.port} hit that process, not Studio.")
         print(f"  Use http://127.0.0.1:{args.port}/ or free ::1:{args.port}.")
         return 2
-    from fanops.studio.app import create_app
     from fanops.health import system_health
+    from fanops.studio.app import create_app
 
     app = create_app(cfg)
     print(f"FanOps Studio on http://{args.host}:{args.port}  (Ctrl-C to stop)")
@@ -1553,7 +1565,9 @@ def cmd_studio(cfg: Config, args) -> int:
 
 def _reframe_mutation(paths, args) -> int:
     """The MUTATION verbs. Split out so cmd_reframe's read-only path stays exactly what it was."""
-    import json as _json, time as _time
+    import json as _json
+    import time as _time
+
     from fanops import reframe_apply as ra
 
     if args.status:
@@ -1575,7 +1589,9 @@ def _reframe_mutation(paths, args) -> int:
         if not args.manifest:
             print("--apply needs --manifest <reviewed full-corpus dry-run manifest>", file=sys.stderr)
             return 2
-        man = _json.loads(open(args.manifest, encoding="utf-8").read())
+        from pathlib import Path
+
+        man = _json.loads(Path(args.manifest).read_text(encoding="utf-8"))
         if man.get("partial"):
             print(
                 "REFUSED: that manifest is PARTIAL. A corpus mutation may not rest on a corpus-wide claim "
@@ -1630,6 +1646,7 @@ def cmd_reframe(cfg: Config, args) -> int:
     import shutil
     import tempfile
     from pathlib import Path
+
     from fanops.reframe import ReframePaths, run_dry_run
 
     verbs = [
@@ -1675,7 +1692,7 @@ def cmd_reframe(cfg: Config, args) -> int:
         else:
             b = s["go_no_go"]["blockers"]
             print(
-                f"  go/no-go: {b and 'BLOCKED: ' + '; '.join(b) or 'no blockers'} ({s['go_no_go']['eligible']} eligible"
+                f"  go/no-go: {(b and 'BLOCKED: ' + '; '.join(b)) or 'no blockers'} ({s['go_no_go']['eligible']} eligible"
                 f" — STRUCTURAL only; a visual pass is still required before any reframe)"
             )
         return 0

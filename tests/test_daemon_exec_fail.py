@@ -1,13 +1,14 @@
 """MOL-468: pre-Python exec failure — status probes plist ProgramArguments[0], not the live interpreter."""
 
 from __future__ import annotations
+
 import os
 import plistlib
 import subprocess
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
-from fanops.config import Config
 from fanops import daemon, doctor
+from fanops.config import Config
 
 
 def _fake_launchctl(**spec):
@@ -70,7 +71,7 @@ def test_status_alive_unchanged_when_plist_binary_executable(tmp_path, monkeypat
             }
         )
     )
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(UTC).isoformat()
     rec = {
         "ts": now,
         "level": "info",

@@ -3,6 +3,7 @@
 # High-precision by design: it rejects only clear slop patterns, leaving nuanced calls to the prompt
 # (and a later LLM critic). A rejected hook becomes None -> a clean clip (clean beats slop).
 import pytest
+
 from fanops.hookcheck import is_weak_hook
 
 

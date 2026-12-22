@@ -3,12 +3,13 @@ TikTok, records the platform's own post id, and never files an Instagram publish
 All offline (mocked requests); the field names are Zernio's API v2 contract (OpenAPI 2.20261219.172856), the read
 shapes also seen live with read-only calls on 2026-12-20."""
 
+from tag_line_fakes import TAGS, qualify
+
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.post.metrics.zernio_read import ZernioStatusClient, _zernio_platform_post_id
 from fanops.post.zernio import ZernioPoster, build_zernio_payload
-from tag_line_fakes import TAGS, qualify
 
 _MEDIA = ["https://media.zernio.com/x.mp4"]
 

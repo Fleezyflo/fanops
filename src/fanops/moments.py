@@ -5,41 +5,45 @@ moments' lineage), so amplify actually changes the set instead of silently no-op
 v1 bug). No tiers, no quotas — the agent returns as many valid picks as are worth posting."""
 
 from __future__ import annotations
-import logging, math, os
-from datetime import datetime, timezone
+
+import logging
+import math
+import os
+from datetime import UTC, datetime
 from pathlib import Path
+
+from fanops.accounts import AccountStatus
+from fanops.agentstep import (
+    clear_attempts,
+    discard_gate,
+    discard_gates_for,
+    gate_keys_for,
+    latest_request_id,
+    read_response,
+    write_request,
+)
 from fanops.config import Config
+from fanops.control import load_guidance
+from fanops.hookcheck import is_weak_hook
+from fanops.ids import child_id
+from fanops.keyframes import extract_keyframes
 from fanops.ledger import Ledger
+from fanops.log import get_logger
 from fanops.models import (
     Moment,
-    MomentRequest,
     MomentDecision,
+    MomentHookDecision,
+    MomentHookRequest,
     MomentPick,
+    MomentRequest,
     MomentState,
     SourceState,
-    MomentHookRequest,
-    MomentHookDecision,
     on_screen_hook,
 )
-from fanops.ids import child_id
-from fanops.agentstep import (
-    write_request,
-    read_response,
-    latest_request_id,
-    discard_gates_for,
-    discard_gate,
-    clear_attempts,
-    gate_keys_for,
-)
-from fanops.hookcheck import is_weak_hook
-from fanops.keyframes import extract_keyframes
-from fanops.window_math import fit_window
-from fanops.log import get_logger
-from fanops.timeutil import iso_z
-from fanops.control import load_guidance
 from fanops.moment_hook_learning import proven_hook_styles
 from fanops.persona_directives import hook_author_slot
-from fanops.accounts import AccountStatus
+from fanops.timeutil import iso_z
+from fanops.window_math import fit_window
 
 _log = logging.getLogger("fanops.moments")
 
@@ -334,10 +338,7 @@ def _persona_entry(cfg: Config, a) -> dict:
     d = casting_directive(a)
     framing = resolve_account_framing(cfg, a)
     intensity = getattr(a, "intensity", None) or ""
-    if isinstance(intensity, str):
-        intensity = intensity.strip().lower() or None
-    else:
-        intensity = None
+    intensity = (intensity.strip().lower() or None) if isinstance(intensity, str) else None
     cf = getattr(a, "content_focus", None)
     cf_s = cf if isinstance(cf, str) else ""
     return {
@@ -430,7 +431,7 @@ def request_moments(
         src.meta["pending_reopen"] = {
             "origin": origin,
             "guidance": guidance or "",
-            "requested_at": iso_z(datetime.now(timezone.utc)),
+            "requested_at": iso_z(datetime.now(UTC)),
         }
         get_logger(cfg)("source", source_id, "reopen_parked", origin=origin)
         return led
@@ -749,11 +750,12 @@ def source_needs_asr_retry(led: Ledger, cfg: Config, source_id: str) -> bool:
     for m in led.moments.values():
         if m.parent_id != source_id:
             continue
-        if m.state is MomentState.picked:
-            pass
-        elif m.state in (MomentState.decided, MomentState.clipped) and (
-            getattr(m, "hook_frames_unread", False)
-            or (not (m.hook or "").strip() and not (m.hook_removed or "").strip())
+        if m.state is MomentState.picked or (
+            m.state in (MomentState.decided, MomentState.clipped)
+            and (
+                getattr(m, "hook_frames_unread", False)
+                or (not (m.hook or "").strip() and not (m.hook_removed or "").strip())
+            )
         ):
             pass
         else:
@@ -853,10 +855,7 @@ def request_moment_hooks(led: Ledger, cfg: Config, source_id: str, accounts=None
         segs = list(m.segments) if m.segments else None
         # The envelope [start, end] covers the gaps. A supercut renders the spans.
         rendered = segs if segs and len(segs) >= 2 else None
-        if rendered:
-            excerpt = excerpt_for_window(src, cs, ce, spans=rendered)
-        else:
-            excerpt = excerpt_for_window(src, cs, ce)
+        excerpt = excerpt_for_window(src, cs, ce, spans=rendered or None)
         stored = m.transcript_excerpt or ""
         if rendered:
             if excerpt != stored:
@@ -951,7 +950,7 @@ def ingest_moment_hooks(led: Ledger, cfg: Config, source_id: str, accounts=None)
         brand_risk_flag,
     )  # function-local: avoids module cycle; _lang_base for lang gate
 
-    src_lang = _lang_base((led.sources[source_id].language if source_id in led.sources else None))
+    src_lang = _lang_base(led.sources[source_id].language if source_id in led.sources else None)
     used = {(m.hook or "").strip().lower() for m in led.moments.values() if m.hook and m.parent_id != source_id}
     cluster_used: set[str] = set()
     for m in picked:

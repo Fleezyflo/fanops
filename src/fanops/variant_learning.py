@@ -6,8 +6,10 @@ module must NEVER be imported by track.py/pipeline.py (the amplify/delete-cascad
 blind to the learner; enforced by an isolation grep test)."""
 
 from __future__ import annotations
+
 from math import log, sqrt
 from statistics import mean
+
 from fanops.models import LIFT_SCORE, Platform, PostState
 
 

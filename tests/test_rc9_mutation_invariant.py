@@ -20,11 +20,12 @@ for exactly this reason; the mutation door remains the documented, accepted-late
 
 import pytest
 from pydantic import ValidationError
+
 from fanops.config import Config
 from fanops.errors import ControlFileError
-from fanops.ledger import Ledger, SCHEMA_VERSION
+from fanops.ledger import SCHEMA_VERSION, Ledger
 from fanops.ledger_sqlite import SqliteLedgerStore
-from fanops.models import Post, PostState, Platform
+from fanops.models import Platform, Post, PostState
 
 _EMPTY_MAPS = {
     "sources": {},

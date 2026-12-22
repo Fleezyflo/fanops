@@ -13,6 +13,7 @@ near-uniform) starts and picks the least-weak candidate. It is NOT a saliency/fa
 first-frame dim becomes the real arbiter once reach data exists; face/saliency is a later lever."""
 
 from __future__ import annotations
+
 import re
 
 # 8-bit luma (0-255). Below _MIN_LUMA = near-black opening (weakest still); above _MAX_LUMA = blown

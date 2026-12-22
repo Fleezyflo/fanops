@@ -1,14 +1,17 @@
 # tests/test_publish_transient_network_mol125.py — MOL-125: DNS/read-timeout transients classify
 # retryable; pre-send exhaustion stays queued (never-sent), not terminal on first blip; 4xx unchanged.
+from datetime import UTC
+
 import requests as _rq
+
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import ErrorKind, Post, Clip, PostState, ClipState, Moment, MomentState, Platform
-from fanops.post.run import _publish_one
+from fanops.models import Clip, ClipState, ErrorKind, Moment, MomentState, Platform, Post, PostState
 from fanops.post.publish_errors import _is_transient_publish_error
-from fanops.post.publish_requeue import _requeue_transient_failed_for_daemon, _requeue_rate_limited_for_daemon
+from fanops.post.publish_requeue import _requeue_rate_limited_for_daemon, _requeue_transient_failed_for_daemon
+from fanops.post.run import _publish_one
 from fanops.studio.views_common import is_transient_failure
-from fanops.studio.views_posted import classify_failure, _RETRYABLE_FAILURES
+from fanops.studio.views_posted import _RETRYABLE_FAILURES, classify_failure
 
 
 def _live_zernio(monkeypatch):
@@ -211,8 +214,8 @@ def test_daemon_transient_requeue_bounded_then_stays_failed(tmp_path, monkeypatc
 
 
 def test_recover_posts_retries_transient_failed(tmp_path):
-    from fanops.studio.actions_recover import recover_posts
     from fanops.models import Moment, MomentState, Source
+    from fanops.studio.actions_recover import recover_posts
 
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
@@ -305,13 +308,14 @@ def test_a_failed_429_is_not_resent_in_its_pass_and_returns_after_the_hour(tmp_p
     took the 429 (submission_started_at); after it the post comes back on the cadence owner's next slot and
     is sent there, with no operator action. Zernio parks a 429 needs_reconcile, so the `failed` rate_limit
     row is seeded: the shape older rows carry."""
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
+
     import fanops.post.publish_requeue as requeue
     import fanops.post.run as run
     from fanops.models import Source
     from fanops.timeutil import iso_z, parse_iso
 
-    t0 = datetime(2026, 11, 10, 12, 0, tzinfo=timezone.utc)
+    t0 = datetime(2026, 11, 10, 12, 0, tzinfo=UTC)
     clock = {"now": t0}
 
     class _Clock(datetime):

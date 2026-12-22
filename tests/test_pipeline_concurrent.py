@@ -8,7 +8,7 @@ from pathlib import Path
 
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Source, Moment, SourceState, MomentState
+from fanops.models import Moment, MomentState, Source, SourceState
 from fanops.pipeline import advance
 
 

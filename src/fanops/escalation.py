@@ -1,12 +1,15 @@
 """Shared fail-open escalation: postures + sole attempt ceiling over agentstep."""
 
 from __future__ import annotations
-from enum import Enum
+
+from enum import StrEnum
+
+from fanops.agentstep import bump_attempts as _bump
+from fanops.agentstep import clear_attempts as _clear
 from fanops.config import Config
-from fanops.agentstep import bump_attempts as _bump, clear_attempts as _clear
 
 
-class EscalationPosture(str, Enum):
+class EscalationPosture(StrEnum):
     degrade = "degrade"
     refuse = "refuse"
     terminate = "terminate"

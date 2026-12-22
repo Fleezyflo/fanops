@@ -4,19 +4,20 @@ Depends on views_common for lineage_maps; lazy-imports golive_accounts/led_for_r
 the views facade to avoid circular imports."""
 
 from __future__ import annotations
+
 import json
 import logging
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING
 
 from fanops.config import Config
 from fanops.errors import ControlFileError, fail_open
 from fanops.ledger import Ledger
 from fanops.models import ClipState, PostState
-from fanops.timeutil import parse_iso
 from fanops.studio.views_common import lineage_maps
+from fanops.timeutil import parse_iso
 
 if TYPE_CHECKING:
     from fanops.studio.views_golive import GoLiveAccount
@@ -39,7 +40,7 @@ class HomeBatch:  # Face 2 fu: one batch row for the Home entry point (deep-link
     name: str
     targets: list[str]
     state: str
-    created_at: Optional[str]
+    created_at: str | None
     posts_born: int
     sources_in_batch: int = 0
     is_emptied: bool = False  # 0 sources AND 0 posts — post-reset shell, not a silent-fail run
@@ -176,6 +177,7 @@ def review_nav_params(cfg: Config, account: str | None = None) -> dict:
 def account_work_counts(cfg: Config) -> dict[str, dict]:
     """Per-handle work queue counts for Home rows and the account session bar."""
     from collections import defaultdict
+
     from fanops.studio import views as _views
 
     out: dict[str, dict] = defaultdict(
@@ -184,7 +186,7 @@ def account_work_counts(cfg: Config) -> dict[str, dict]:
     try:
         with fail_open("studio.views_home.account_work_counts"):
             led = _views.led_for_request(cfg)
-            now = datetime.now(timezone.utc)
+            now = datetime.now(UTC)
             # awaiting stays the owned worklist predicate (can_promote); scheduled is a time predicate on
             # queued rows — neither is a pure PostState census. inflight/failed read Ledger.state_histogram.
             for p in led.posts.values():
@@ -231,7 +233,7 @@ def home_status(cfg: Config) -> HomeStatus:
         live_today = sum(
             1
             for p in led.posts.values()
-            if p.state in (PostState.published, PostState.analyzed) and _post_live_today(p, datetime.now(timezone.utc))
+            if p.state in (PostState.published, PostState.analyzed) and _post_live_today(p, datetime.now(UTC))
         )
         from fanops.studio.views_posted import _classify_channel
 
@@ -429,7 +431,7 @@ def home_week_calendar(cfg: Config) -> dict:
     from fanops.timeutil import _operator_zone
 
     zone = _operator_zone(cfg)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     today = datetime.now(zone).date()
     day_keys = [(today + timedelta(days=i)).isoformat() for i in range(7)]
     buckets: dict[str, list] = {d: [] for d in day_keys}
@@ -475,17 +477,17 @@ class SpineStage:  # Slice 1: one node of the workflow stepper
     endpoint: str  # the rail endpoint this stage links to
     count: int  # the stage's headline number (sources/awaiting/scheduled/posted)
     state: str  # 'active' (you-are-here) | 'done' | 'todo'
-    severity: Optional[str] = None  # warn | info | danger — stage badge emphasis
+    severity: str | None = None  # warn | info | danger — stage badge emphasis
 
 
 @dataclass
 class WorkflowSpine:  # the whole through-line: the ordered path + the single next move
     stages: list[SpineStage]  # always Make→Review→Schedule→Posted
-    next_label: Optional[str]  # the one next-action sentence ("Review 4 clips")
-    next_endpoint: Optional[str]  # where it points; None == "caught up", no CTA
-    here: Optional[str]  # the current stage key (from the active tab), else None
+    next_label: str | None  # the one next-action sentence ("Review 4 clips")
+    next_endpoint: str | None  # where it points; None == "caught up", no CTA
+    here: str | None  # the current stage key (from the active tab), else None
     inflight: int = 0  # needs_reconcile + submitting (Schedule severity)
-    blocked_gates: Optional[int] = 0  # pending agent gates; None == metrics unknown (never calm-zero)
+    blocked_gates: int | None = 0  # pending agent gates; None == metrics unknown (never calm-zero)
     strip_metrics_unknown: bool = False
     next_params: dict = field(default_factory=dict)  # extra url_for kwargs for the next CTA
 
@@ -502,11 +504,11 @@ def build_spine(
     *,
     counts: dict,
     has_accounts: bool,
-    here: Optional[str],
+    here: str | None,
     inflight: int = 0,
-    blocked_gates: Optional[int] = 0,
+    blocked_gates: int | None = 0,
     strip_metrics_unknown: bool = False,
-    next_params: Optional[dict] = None,
+    next_params: dict | None = None,
 ) -> WorkflowSpine:
     """Pure: turn the Home counts into the Make→Review→Schedule→Posted stepper. Stage badges carry
     severity when blocked (Make), awaiting>20 (Review), or inflight>0 (Schedule).
@@ -518,10 +520,7 @@ def build_spine(
     failed = int(counts.get("failed", 0))
     live_trackable = int(counts.get("live_trackable", 0))
     inflight = int(inflight)
-    if strip_metrics_unknown:
-        blocked_gates = None
-    else:
-        blocked_gates = int(blocked_gates or 0)
+    blocked_gates = None if strip_metrics_unknown else int(blocked_gates or 0)
     done = {
         "make": src > 0,
         "review": awaiting == 0 and (queued > 0 or posted > 0),

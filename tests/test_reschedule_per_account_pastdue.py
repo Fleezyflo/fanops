@@ -14,15 +14,17 @@ operator-set times are preserved (no churn on a manually-set schedule the operat
 (3) account scoping works (rescheduling one account doesn't churn another)."""
 
 from __future__ import annotations
+
 import json
-from datetime import datetime, timezone, timedelta
+from datetime import UTC, datetime, timedelta
+
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Source, Moment, Clip, Post, PostState, ClipState, MomentState, Fmt, Platform
-from fanops.timeutil import iso_z, parse_iso
+from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.studio.actions_schedule import reschedule_bucket
+from fanops.timeutil import iso_z, parse_iso
 
-FIXED_DT = datetime(2026, 6, 29, 12, 0, 0, tzinfo=timezone.utc)
+FIXED_DT = datetime(2026, 6, 29, 12, 0, 0, tzinfo=UTC)
 FIXED_ISO = iso_z(FIXED_DT)
 
 

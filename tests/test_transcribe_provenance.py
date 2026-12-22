@@ -6,6 +6,7 @@
 # measured per-host RTF — the calibration data config._ASR_MODEL_RTF needs).
 import json
 from pathlib import Path
+
 from fanops.artifacts import manifest_path
 from fanops.config import Config
 from fanops.ledger import Ledger

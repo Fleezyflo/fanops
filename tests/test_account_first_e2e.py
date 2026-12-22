@@ -5,22 +5,26 @@
 #   create_batch -> batch-stamped Source -> moment/captioned clip -> crosspost (batch-target skip, casting
 #   OFF) -> posts born ONLY for the targeted account with Post.batch_id denormalized + awaiting_approval
 #   -> approve_posts -> strictly-future queued. No single-face test exercises this join:
-import json, subprocess
+import json
+import subprocess
+from datetime import UTC, datetime
+
 import pytest
 
-pytestmark = pytest.mark.slow
-from datetime import datetime, timezone
-from fanops.config import Config
-from fanops.ledger import Ledger
-from fanops.models import Source, Moment, Clip, BatchState, PostState, ClipState, MomentState, Fmt
 from fanops.accounts import Accounts
 from fanops.batches import create_batch
+from fanops.config import Config
 from fanops.crosspost import crosspost_clips
+from fanops.ledger import Ledger
+from fanops.models import BatchState, Clip, ClipState, Fmt, Moment, MomentState, PostState, Source
 from fanops.studio.actions_approve import approve_posts
 from fanops.timeutil import parse_iso
 
+pytestmark = pytest.mark.slow
+
+
 FIXED = "2026-06-21T00:00:00.000001Z"
-FIXED_DT = datetime(2026, 6, 21, tzinfo=timezone.utc)
+FIXED_DT = datetime(2026, 6, 21, tzinfo=UTC)
 
 
 def _seed_accounts(cfg):

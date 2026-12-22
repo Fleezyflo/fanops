@@ -2,6 +2,7 @@
 # Leg 2 (Insight): the scope-blocked signal surfaces on the Studio Home system strip (the operator's
 # global health line), mirroring the failed-post / blocked-gate alerts. Read-model level (no live server).
 import json
+
 from fanops.config import Config
 from fanops.studio import views
 

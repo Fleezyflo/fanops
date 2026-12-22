@@ -15,11 +15,42 @@ guard marks the seam). Every `launchctl` call mirrors ingest._run_ffprobe (timeo
 ToolchainMissingError on absence). Backend stays dryrun by default — this never publishes."""
 
 from __future__ import annotations
-import contextlib, ctypes, fcntl, json, logging, os, plistlib, re, shutil, subprocess, sys, time, tomllib
+
+import contextlib
+import ctypes
+import fcntl
+import json
+import logging
+import os
+import plistlib
+import re
+import shutil
+import subprocess
+import sys
+import time
+import tomllib
 from collections.abc import Callable
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
+
 from fanops.config import Config
+from fanops.daemon_siblings import (
+    KEEPER_LABEL,
+    KEEPER_POLL_INTERVAL_S,
+    _install_keeper,
+    ensure_keeper_loaded,
+    keeper_plist_path,
+)
+from fanops.daemon_studio import (
+    _STUDIO_LAUNCH_CMD,
+    _STUDIO_PORT_STEP,
+    _STUDIO_PORT_TRIES,
+    STUDIO_DEFAULT_HOST,
+    STUDIO_DEFAULT_PORT,
+    STUDIO_LABEL,
+    studio_agent_status,
+    studio_plist_path,
+)
 from fanops.errors import ToolchainMissingError
 
 _log = logging.getLogger(__name__)
@@ -260,7 +291,7 @@ def _parse_etime(s: str) -> int | None:
         nums = [int(p) for p in parts]
     except ValueError:
         return None
-    h, m, sec = ([0] + nums) if len(nums) == 2 else nums
+    h, m, sec = [0, *nums] if len(nums) == 2 else nums
     return days * 86400 + h * 3600 + m * 60 + sec
 
 
@@ -279,15 +310,6 @@ def _load_plist(plist: Path, label: str) -> bool:
         time.sleep(2)
     _launchctl("load", "-w", str(plist))
     return _confirm_loaded(label)
-
-
-from fanops.daemon_siblings import (  # noqa: E402
-    KEEPER_LABEL,
-    KEEPER_POLL_INTERVAL_S,
-    _install_keeper,
-    ensure_keeper_loaded,
-    keeper_plist_path,
-)
 
 
 def _adopt_settle_s(cfg: Config) -> int:
@@ -510,7 +532,7 @@ def rotate_launchd_logs(
     cfg: Config,
     *,
     pid: int | None = None,
-    studio_pid: int | None | object = _STUDIO_PID_UNSET,
+    studio_pid: int | object | None = _STUDIO_PID_UNSET,
     minimum_bytes: int | None = None,
     fd_is_append: Callable[[int, int, Path], bool] | None = None,
 ) -> list[str]:
@@ -613,8 +635,8 @@ def ensure(cfg: Config) -> dict:
     # Nothing else advances the production checkout, so disk moves here first: a fast-forward makes the
     # disk SHA differ from the pump's and the stale-code branch below adopts it in this same call.
     if cfg.auto_adopt:
-        from fanops.errors import fail_open
         from fanops.daemon_studio import studio_fingerprint_changed
+        from fanops.errors import fail_open
 
         if was_loaded:
             _fast_forward_checkout(cfg)
@@ -708,14 +730,14 @@ def status(cfg: Config, *, interval: int = 600) -> dict:
     SECOND, ORTHOGONAL verdict — `pass_verdict` / `last_success_age_s` (RC-6): is the pump COMPLETING
     passes? — which NEVER alters the liveness verdict above (a process can be `alive` on fresh activity
     yet be completing no passes)."""
-    from fanops.health_probes import heartbeat_stale, daemon_progress
+    from fanops.health_probes import daemon_progress, heartbeat_stale
 
     installed = plist_path().exists()
     r = _launchctl("list", LABEL)
     loaded = r.returncode == 0
     pid = _grep_int(r.stdout, "PID") if loaded else None
     last_exit = _grep_int(r.stdout, "LastExitStatus") if loaded else None
-    age, stale, iv = heartbeat_stale(cfg, interval=installed_interval(cfg) or interval)
+    age, stale, _iv = heartbeat_stale(cfg, interval=installed_interval(cfg) or interval)
     # RC-6 (S08): the loop-origin heartbeat lands ONLY after a pass COMPLETES without halting
     # (cli._cmd_run_pass returns non-None -> _heartbeat(origin='loop')), so `age` IS the age of the last
     # SUCCESSFUL pass. Report it as a SECOND, ORTHOGONAL verdict — is the pump COMPLETING passes? — so a
@@ -757,7 +779,7 @@ def status(cfg: Config, *, interval: int = 600) -> dict:
             verdict = "alive"
         elif snap and progress_line is not None:  # stage held AND log silent past ceiling
             act = _newest_activity_ts(cfg)  # report the SILENCE (not stage_age) — matches the word
-            silent = int((datetime.now(timezone.utc) - act).total_seconds()) if act else 0
+            silent = int((datetime.now(UTC) - act).total_seconds()) if act else 0
             verdict = f"loaded but stage stuck ({snap['stage']} SILENT {silent}s)"
         elif age is None:
             verdict = "loaded but no heartbeat yet"
@@ -805,19 +827,6 @@ def stop(cfg: Config, *, remove: bool = False) -> dict:
         _cleanup_legacy_artifacts(cfg)
         out["removed"] = True
     return out
-
-
-# Studio launchd resident (extracted to daemon_studio): imported after daemon's own definitions, which it reads.
-from fanops.daemon_studio import (  # noqa: E402
-    STUDIO_DEFAULT_HOST,
-    STUDIO_DEFAULT_PORT,
-    STUDIO_LABEL,
-    _STUDIO_LAUNCH_CMD,
-    _STUDIO_PORT_STEP,
-    _STUDIO_PORT_TRIES,
-    studio_agent_status,
-    studio_plist_path,
-)
 
 
 def tail_logs(cfg: Config, n: int = 40) -> str:
@@ -889,8 +898,8 @@ def _heartbeat_age_s(cfg: Config) -> float | None:
     except ValueError:
         return None
     if ts.tzinfo is None:
-        ts = ts.replace(tzinfo=timezone.utc)
-    return (datetime.now(timezone.utc) - ts).total_seconds()
+        ts = ts.replace(tzinfo=UTC)
+    return (datetime.now(UTC) - ts).total_seconds()
 
 
 def stale_code_reason(running: str | None, deployed: str | None) -> str | None:
@@ -981,7 +990,7 @@ def _newest_activity_ts(cfg: Config) -> datetime | None:
         ts = datetime.fromisoformat(last_ts)
     except ValueError:
         return None
-    return ts.replace(tzinfo=timezone.utc) if ts.tzinfo is None else ts
+    return ts.replace(tzinfo=UTC) if ts.tzinfo is None else ts
 
 
 def _heartbeat_fresh_since(
@@ -1011,8 +1020,10 @@ def _version_signal(cfg: Config) -> tuple[str | None, str]:
     NB: the signal follows the CODE tree, NOT cfg.root — cfg.root is the DATA
     workspace and (by design, the FANOPS_ROOT split) may have no .git. Fail-open with a breadcrumb:
     a git error, a missing git binary or a hung rev-parse degrades to the version fallback."""
+    import pathlib
+
+    import fanops
     from fanops.errors import fail_open
-    import fanops, pathlib
 
     code_root = pathlib.Path(fanops.__file__).resolve().parent
     try:
@@ -1043,7 +1054,9 @@ def _plane_git(cfg: Config) -> dict:
     accounts.json, another produced a false verdict). Always ok=True: a stale tree or a failed fetch is
     surfaced, never fatal. The one tree mutation is the keeper's ff-only `_fast_forward_checkout`, whose
     docstring answers §6."""
-    import fanops, pathlib
+    import pathlib
+
+    import fanops
 
     code_root = pathlib.Path(fanops.__file__).resolve().parent
     behind = ahead = None
@@ -1279,7 +1292,7 @@ def _plane_daemon(cfg: Config, *, kickstart: bool = True) -> dict:
         }
     sync_note = sync_note or ens.get("deps", "")  # ensure syncs a settled pump's venv, so this check is fresh
     if was_running and kickstart:
-        since = datetime.now(timezone.utc)
+        since = datetime.now(UTC)
         kr = _launchctl("kickstart", "-k", f"gui/{os.getuid()}/{LABEL}", timeout=_KICKSTART_TIMEOUT)
         if kr.returncode != 0:
             return {

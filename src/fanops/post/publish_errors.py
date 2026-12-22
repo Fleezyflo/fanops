@@ -1,8 +1,11 @@
 """Publish error classification — transient vs fatal auth."""
 
 from __future__ import annotations
+
 import re
+
 import requests
+
 from fanops.errors import AuthError
 
 

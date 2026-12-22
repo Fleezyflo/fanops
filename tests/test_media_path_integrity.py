@@ -2,28 +2,29 @@
 
 import json
 from pathlib import Path
+
 import pytest
 
 pytest.importorskip("flask")
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import (
-    Source,
-    Moment,
     Clip,
-    Post,
-    Render,
-    Platform,
-    PostState,
     ClipState,
-    MomentState,
-    RenderState,
     Fmt,
+    Moment,
+    MomentState,
+    Platform,
+    Post,
+    PostState,
+    Render,
+    RenderState,
+    Source,
 )
-from fanops.post.media import resolve_media_path, ensure_clip_media
 from fanops.post.compress import media_path_for_post
-from fanops.studio.preview_media import preview_media_path
+from fanops.post.media import ensure_clip_media, resolve_media_path
 from fanops.studio.app import create_app
+from fanops.studio.preview_media import preview_media_path
 
 
 def _old_root(tmp_path) -> Path:
@@ -61,15 +62,15 @@ def _seed_stale_post(cfg: Config, *, post_id: str = "p0", clip_id: str = "c0", r
         )
     )
     led.add_clip(Clip(id=clip_id, parent_id="m1", path=stale, aspect=Fmt.r9x16, state=ClipState.rendered))
-    kw = dict(
-        id=post_id,
-        parent_id=clip_id,
-        account="a",
-        account_id="1",
-        platform=Platform.instagram,
-        caption="c",
-        state=PostState.awaiting_approval,
-    )
+    kw = {
+        "id": post_id,
+        "parent_id": clip_id,
+        "account": "a",
+        "account_id": "1",
+        "platform": Platform.instagram,
+        "caption": "c",
+        "state": PostState.awaiting_approval,
+    }
     if render:
         rid = "r1"
         led.add_render(
@@ -165,7 +166,7 @@ def test_media_path_for_post_and_flask_serve_stale(tmp_path):
 def test_ensure_clip_media_dryrun_stale_path(tmp_path, monkeypatch):
     monkeypatch.setenv("FANOPS_POSTER", "dryrun")
     cfg = Config(root=tmp_path)
-    real, stale = _seed_stale_post(cfg)
+    real, _stale = _seed_stale_post(cfg)
     led = Ledger.load(cfg)
     url = ensure_clip_media(led, cfg, "c0")
     assert url.startswith("file://")
@@ -177,6 +178,7 @@ def _run_paths_rebase(cfg, *, apply=False):
     import io
     from argparse import Namespace
     from contextlib import redirect_stdout
+
     from fanops.paths_rebase import cmd_paths_rebase
 
     buf = io.StringIO()
@@ -196,7 +198,7 @@ def test_paths_rebase_dry_run_counts_unchanged(tmp_path):
 
 def test_paths_rebase_apply_rewrites_and_snapshots(tmp_path):
     cfg = Config(root=tmp_path)
-    real, stale = _seed_stale_post(cfg)
+    real, _stale = _seed_stale_post(cfg)
     old_prefix = str(_old_root(cfg.root))
     rc, out = _run_paths_rebase(cfg, apply=True)
     assert rc == 0 and "snapshot" in out.lower()

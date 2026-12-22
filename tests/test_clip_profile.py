@@ -2,10 +2,12 @@
 # Config.resolve_clip_profile + the set_clip_profile mutator). A review/P4 label;
 # render does not apply band lo/hi (the pick is the cut). Falls back to FANOPS_CLIP_PROFILE when unset.
 import json
+
 import pytest
-from fanops.config import Config
-from fanops.accounts import Accounts, set_clip_profile, add_account
+
+from fanops.accounts import Accounts, add_account, set_clip_profile
 from fanops.bands import PROFILE_NAMES
+from fanops.config import Config
 from fanops.errors import ControlFileError
 
 
@@ -20,7 +22,7 @@ def _acct(handle, **extra):
 
 def test_profile_names_exported():
     # the validatable set of length/content profiles bands.band_for knows
-    assert PROFILE_NAMES == {"talk", "song", "short", "medium", "long"}
+    assert {"talk", "song", "short", "medium", "long"} == PROFILE_NAMES
 
 
 def test_account_clip_profile_defaults_none(tmp_path):

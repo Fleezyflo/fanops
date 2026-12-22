@@ -5,6 +5,7 @@ it. BEHAVIOR-IDENTICAL when FANOPS_LIVE is unset — only the read plumbing move
 (go_live → the switch) together with per-channel providers."""
 
 import pytest
+
 from fanops.config import Config
 
 

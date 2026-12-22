@@ -4,9 +4,10 @@
 # {hid}/top_media. Meta's quota hands the rest to Safari; a refused token (code 190) is logged, FAILs the
 # doctor, and never appears anywhere. No network: Graph's transport is replaced.
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import requests
+from hashtag_scrape_fakes import _FakeClient
 
 import fanops.ig_web_scrape as iws
 import fanops.meta_graph as mg
@@ -16,9 +17,8 @@ from fanops.hashtag_refresh import refresh_store_if_due
 from fanops.hashtags import load_measurements
 from fanops.ig_safari_shell import reset_safari_tick_slot
 from fanops.tag_activity import Activity, recent_activity
-from hashtag_scrape_fakes import _FakeClient
 
-T0 = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)
+T0 = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
 TOKEN = "-".join(("fake", "graph", "sentinel", "0123456789"))  # stands in for META_GRAPH_TOKEN; not a credential
 FIELDS = "caption,like_count,comments_count,media_product_type,timestamp"
 EXPIRED = "META_GRAPH_TOKEN expired — paste a new long-lived token into ~/FanOps/.env"

@@ -1,11 +1,14 @@
 """MOL-354: readiness alarm — plist on disk but launchctl not loaded is ALARM, not neutral off."""
 
 from __future__ import annotations
-import json, plistlib, subprocess
-from datetime import datetime, timedelta, timezone
 
-from fanops.config import Config
+import json
+import plistlib
+import subprocess
+from datetime import UTC, datetime, timedelta
+
 from fanops import daemon, doctor
+from fanops.config import Config
 from fanops.log import get_logger
 
 
@@ -81,7 +84,7 @@ def test_status_stale_when_loaded_and_old_heartbeat(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     cfg = Config(root=tmp_path)
     cfg.reports.mkdir(parents=True, exist_ok=True)
-    old = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()
+    old = (datetime.now(UTC) - timedelta(hours=2)).isoformat()
     cfg.log_path.write_text(_loop_heartbeat_json(old))
     monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl(list=(0, '\t"PID" = 1;\n')))
 

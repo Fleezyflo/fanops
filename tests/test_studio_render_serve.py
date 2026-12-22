@@ -4,23 +4,24 @@
 # still resolve via media_urls then base (back-compat). A missing render FILE 404s (surfaces, never a
 # silent textless base swap). Mirrors test_studio_app's seed + flask test_client.
 import json
+
 import pytest
 
 pytest.importorskip("flask")
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import (
-    Source,
-    Moment,
     Clip,
-    Post,
-    Render,
-    Platform,
-    PostState,
     ClipState,
-    MomentState,
-    RenderState,
     Fmt,
+    Moment,
+    MomentState,
+    Platform,
+    Post,
+    PostState,
+    Render,
+    RenderState,
+    Source,
 )
 
 
@@ -113,7 +114,7 @@ def test_media_legacy_post_without_render_id_serves_base(tmp_path):
 def test_media_render_id_set_but_entity_missing_falls_through(tmp_path):
     # resilient: render_id points at a swept Render, but media_urls still has the same file -> serve it.
     cfg = Config(root=tmp_path)
-    base, render = _seed(cfg)
+    _base, render = _seed(cfg)
     led = Ledger.load(cfg)
     led.add_post(
         Post(
@@ -138,7 +139,7 @@ def test_media_missing_render_file_404s(tmp_path):
     # render_id resolves to a Render whose FILE was deleted -> 404 (the missing render surfaces; never a
     # silent fall-through to the textless base).
     cfg = Config(root=tmp_path)
-    base, render = _seed(cfg)
+    _base, render = _seed(cfg)
     render.unlink()  # the render file is gone
     led = Ledger.load(cfg)
     led.add_post(

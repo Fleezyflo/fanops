@@ -19,19 +19,20 @@ unchanged.
 `run_all(cfg, aspects, log)` is the single entry point `pipeline.advance()` calls."""
 
 from __future__ import annotations
+
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
 
+from fanops.artifacts import infer_resume_stage
+from fanops.clip import _source_on_disk, render_aspects_for
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import SourceState, MomentState, Fmt
-from fanops.transcribe_engine import transcribe_source
-from fanops.signals import detect_signals
-from fanops.clip import _source_on_disk, render_aspects_for
-from fanops.stitch_render import prewarm_approved_stitches
-from fanops.artifacts import infer_resume_stage
 from fanops.log import get_logger
+from fanops.models import Fmt, MomentState, SourceState
+from fanops.signals import detect_signals
+from fanops.stitch_render import prewarm_approved_stitches
+from fanops.transcribe_engine import transcribe_source
 
 
 @dataclass(frozen=True)
@@ -214,8 +215,7 @@ def run_all(cfg: Config, aspects: set[Fmt], log) -> list[SourceResult]:
                     except Exception as e:
                         get_logger(cfg)("produce", "-", "warn", err=f"worker crash: {type(e).__name__}: {str(e)[:120]}")
         else:
-            for sid in ids:
-                results.append(_produce_one(cfg, sid, aspects, log=log))
+            results.extend(_produce_one(cfg, sid, aspects, log=log) for sid in ids)
     # M4/M6 structural-hooks stitch prewarm: warms operator-approved stitch renders lock-free,
     # serial (independent of the per-source map). Both formats OFF -> the call is a no-op.
     strategies = _enabled_strategies(cfg)

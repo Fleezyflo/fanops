@@ -6,10 +6,16 @@ the authority; the lockfile body (pid + started ISO) is advisory for status/diag
 context exit; kernel releases on process death so kill -9 self-heals with no manual rm."""
 
 from __future__ import annotations
-import fcntl, json, logging, os, time
+
+import fcntl
+import json
+import logging
+import os
+import time
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
+
 from fanops.config import Config
 from fanops.controlio import write_text_atomic
 from fanops.errors import RunBusyError, fail_open
@@ -48,7 +54,7 @@ def set_paused(cfg: Config, on: bool) -> None:
     p = _paused_path(cfg)
     p.parent.mkdir(parents=True, exist_ok=True)
     if on:
-        write_text_atomic(p, datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") + "\n")
+        write_text_atomic(p, datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ") + "\n")
     else:
         p.unlink(missing_ok=True)
 
@@ -85,7 +91,7 @@ def note_stage(cfg: Config, stage: str, unit_id: str) -> None:
             "pid": body.get("pid", os.getpid()),
             "stage": stage,
             "unit": unit_id,
-            "stage_started": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "stage_started": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         }
         if body.get("started"):
             payload["started"] = body["started"]
@@ -123,7 +129,7 @@ def run_lease(cfg: Config):
             body = _read_body(lock_path)
             pid = body.get("pid", "?")
             raise RunBusyError(f"run busy (pid {pid}) — stop it or wait") from err
-        started = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        started = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         os.ftruncate(fd, 0)
         os.lseek(fd, 0, os.SEEK_SET)
         os.write(fd, json.dumps({"pid": os.getpid(), "started": started}).encode())

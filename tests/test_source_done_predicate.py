@@ -14,19 +14,19 @@ row, never the posts.
 
 import pytest
 
+from fanops.agentstep import write_request
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import (
+    _NO_SOURCE_WORK_CLIP,
+    _WORK_REMAINING_CLIP,
     Clip,
     ClipState,
     Moment,
     MomentState,
     Source,
     SourceState,
-    _NO_SOURCE_WORK_CLIP,
-    _WORK_REMAINING_CLIP,
 )
-from fanops.agentstep import write_request
 from fanops.pipeline_status import source_backlog, visible_source_ids
 
 SID = "src_1"
@@ -64,13 +64,14 @@ def test_every_clip_state_is_explicitly_classified():
 
 
 def test_the_two_classifications_are_disjoint():
-    assert _WORK_REMAINING_CLIP & _NO_SOURCE_WORK_CLIP == frozenset()
+    assert frozenset() == _WORK_REMAINING_CLIP & _NO_SOURCE_WORK_CLIP
 
 
 def test_work_set_is_exactly_the_four_decided_members():
     """The membership decision itself, pinned: `queued`/`held` are deliberately NOT work on the source."""
-    assert _WORK_REMAINING_CLIP == frozenset(
-        (ClipState.rendered, ClipState.captions_requested, ClipState.captioned, ClipState.stitch_draft)
+    assert (
+        frozenset((ClipState.rendered, ClipState.captions_requested, ClipState.captioned, ClipState.stitch_draft))
+        == _WORK_REMAINING_CLIP
     )
     assert ClipState.queued not in _WORK_REMAINING_CLIP
     assert ClipState.held not in _WORK_REMAINING_CLIP

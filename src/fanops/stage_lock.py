@@ -20,9 +20,13 @@ different sources never serialize against each other (concurrent_workers paralle
 the GC sweep (M4) has one well-known prefix to walk for orphan cleanup."""
 
 from __future__ import annotations
-import fcntl, os, time
+
+import fcntl
+import os
+import time
 from contextlib import contextmanager
 from pathlib import Path
+
 from fanops.config import Config
 from fanops.errors import StageBusyError
 

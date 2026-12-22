@@ -3,7 +3,7 @@
 
 import json
 
-from fanops.hashtags import lock_from_pile, lock_from_shortlist, like_rank_key, ship_from_lock, size_rank_key
+from fanops.hashtags import like_rank_key, lock_from_pile, lock_from_shortlist, ship_from_lock, size_rank_key
 
 R = "current_top_reel_like_max_7d"
 # Same mid band (10k–2M) so size_rank_key is media_count DESC, not a band flip.
@@ -157,13 +157,14 @@ def test_ship_from_lock_empty_lock_is_empty():
 def test_ship_from_lock_no_arabic_floor():
     lock = ["#keep"]
     ar = ["#arabicmusic", "#arabtiktok", "#arabicmusiclovers"]
-    assert ship_from_lock(["#keep"] + ar, lock) == ["#keep"]
-    assert "#arabicmusic" not in ship_from_lock(ar + ["#keep"], lock)
+    assert ship_from_lock(["#keep", *ar], lock) == ["#keep"]
+    assert "#arabicmusic" not in ship_from_lock([*ar, "#keep"], lock)
 
 
 def test_caption_menu_drops_artist_norms_and_orders_by_reel_likes(tmp_path):
     """Menu and the metrics on the row are the lock record, not the global cache."""
     import json
+
     from fanops.agentstep import request_path
     from fanops.caption import request_captions
     from fanops.config import Config

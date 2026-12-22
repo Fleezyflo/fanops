@@ -44,6 +44,7 @@ IDEMPOTENCY (report 11; v2 since 2026-12-20):
     required."""
 
 from __future__ import annotations
+
 import json
 import logging
 import random
@@ -51,18 +52,20 @@ import re
 import time
 import uuid
 from pathlib import Path
-from typing import NamedTuple, Optional
+from typing import NamedTuple
 from urllib.parse import quote
+
 import requests
+
 from fanops.config import Config
 from fanops.errors import ZernioAuthError, redact
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import ErrorKind, PostState, error_kind_for_http_status
-from fanops.text import safe_public_url
 from fanops.post.compress import maybe_shrink_for_cap
 from fanops.post.publish_errors import _is_never_sent_transport
 from fanops.post.zernio_outcome import Created, ReconciliationRequired, TerminalFailure, ZernioCreateResult
+from fanops.text import safe_public_url
 
 
 def _error_kind_for_terminal(result: TerminalFailure) -> ErrorKind:
@@ -511,7 +514,7 @@ def zernio_check_auth(cfg: Config) -> bool:
         return False
 
 
-def _extract_zernio_permalink(body) -> Optional[str]:
+def _extract_zernio_permalink(body) -> str | None:
     # metrics imports this module for _zbase/_zkey; permalink needs _zernio_platform_rows from metrics.
     from fanops.post.metrics.zernio_read import _zernio_platform_rows
 

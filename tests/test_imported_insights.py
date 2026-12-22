@@ -5,10 +5,11 @@
 # CRITICAL acceptance (PRD): the unresolved-product_type ImportedMedia case makes ZERO HTTP calls and
 # writes NO scope-block breadcrumb. Pure-fixture (injected `get=`), no real network.
 import json
-from fanops.config import Config
-from fanops.models import ImportedMedia, Platform
-from fanops.ledger import Ledger
+
 from fanops import track
+from fanops.config import Config
+from fanops.ledger import Ledger
+from fanops.models import ImportedMedia, Platform
 
 _TOKEN = "SECRET-meta-token-xyz"
 

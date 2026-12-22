@@ -2,11 +2,13 @@
 """Hand-edit typos in ledger.sqlite / accounts.json must produce clear ControlFileError messages."""
 
 import json
+
 import pytest
+
+from fanops.accounts import Accounts
 from fanops.config import Config
 from fanops.errors import ControlFileError
 from fanops.ledger import Ledger
-from fanops.accounts import Accounts
 from fanops.personas import Personas
 
 

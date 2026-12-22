@@ -5,8 +5,9 @@ whose payloads copy the shapes TikTok returned on 2026-12-16 (tag page shell, ch
 #hiphop, statusCode 10205 for a name that does not exist)."""
 
 from __future__ import annotations
+
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 import requests
@@ -16,7 +17,7 @@ from fanops.config import Config
 from fanops.tag_activity import Activity, candidate_tags, load_activity, measure_activity_if_due, recent_activity
 from fanops.timeutil import iso_z
 
-T0 = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+T0 = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
 KEY = "test-youtube-key-not-real"
 
 
@@ -240,10 +241,11 @@ def test_one_tiktok_reading_ships_the_post(tmp_path):
     TikTok's lifetime video count, which TikTok leaves frozen for small tags: every post of a new video held a
     day, and posts on small tags held for "no new videos" while their tag pages showed new videos. One call
     answers the tag's views, and the post ships on that reading."""
+    from tag_line_fakes import name_tags
+
     from fanops.caption_compose import send_hold
     from fanops.ledger import Ledger
     from fanops.models import Clip, Moment, Platform, Post, Source
-    from tag_line_fakes import name_tags
 
     cfg = Config(root=tmp_path)
     tags = ["#one", "#two", "#three"]
@@ -625,12 +627,13 @@ def test_a_tiktok_block_shows_on_every_surface_and_one_success_clears_them(tmp_p
     never counted. Fails on aed59d98: its chip read like the normal wait, the doctor had no TikTok row and the strip
     nothing. Now the chip names the stop, the doctor's TikTok row is a FAIL and every page carries the alert; the next
     successful count clears all three."""
+    from tag_line_fakes import name_tags
+
     from fanops import doctor
     from fanops.caption_compose import send_hold
     from fanops.ledger import Ledger
     from fanops.models import Clip, Moment, Platform, Post, PostState, Source
     from fanops.studio import views
-    from tag_line_fakes import name_tags
 
     monkeypatch.chdir(tmp_path)
     cfg = Config(root=tmp_path)
@@ -654,7 +657,7 @@ def test_a_tiktok_block_shows_on_every_surface_and_one_success_clears_them(tmp_p
     )
     led.save()
     name_tags(cfg, led, led.posts["p_1"], tags)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     blocked = _Session(tiktok=lambda n: _Resp(200, raw=""))
     for at in (now - timedelta(hours=25), now - timedelta(hours=13)):
         assert measure_activity_if_due(cfg, session=blocked, now=at)["tiktok"]["stopped"] == "blocked"

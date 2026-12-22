@@ -3,11 +3,13 @@
 # (learning_validated + p4_unlocked gate, comparative reach winner, amplify/bias-only C1, fail-safe
 # byte-identical when there is no trusted winner OR the kill switch is off).
 import json
+
 from fanops.config import Config
 from fanops.digest import aggregate_by_dim
 from fanops.ledger import Ledger
-from fanops.models import Post, Platform, PostState
-from tests.fixtures.variant_lineage import validate_learning as _validate, seed_lineage as _seed_lineage
+from fanops.models import Platform, Post, PostState
+from tests.fixtures.variant_lineage import seed_lineage as _seed_lineage
+from tests.fixtures.variant_lineage import validate_learning as _validate
 
 
 def _post(led, pid, *, reach=0.0, state=PostState.analyzed, **kw):

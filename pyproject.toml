@@ -79,15 +79,18 @@ fanops = ["data/*.onnx", "data/baked_personas.json"]
 
 [tool.ruff]
 line-length = 120
+target-version = "py312"
+[tool.ruff.per-file-target-version]
+# The hooks run on the calling app's python3, which can be macOS's 3.9. Newer syntax makes them fail open.
+".claude/hooks/**" = "py39"
 [tool.ruff.format]
 [tool.ruff.lint]
-# E/F: syntax and undefined names. B: likely bugs. T20: a stray print. S: exec, eval, unsafe YAML, shells, SQL strings.
-select = ["E", "F", "B", "T20", "S102", "S307", "S506", "S602", "S604", "S605", "S608"]
-# The formatter owns layout.
-ignore = ["E701", "E702", "E401", "E501"]
+# E/F: syntax and undefined names. B: likely bugs. T20: a stray print. I: import order. UP: current syntax.
+# SIM/RET/C4/PERF/RUF: simpler equivalents. S: exec, eval, unsafe YAML, shells, SQL strings.
+select = ["E", "F", "B", "T20", "I", "SIM", "UP", "RET", "C4", "PERF", "RUF", "S102", "S307", "S506", "S602", "S604", "S605", "S608"]
+# E501: the formatter wraps code. RUF001-3: operator text uses —, → and × on purpose.
+ignore = ["E501", "RUF001", "RUF002", "RUF003"]
 [tool.ruff.lint.per-file-ignores]
-# E402: tests seed the environment or call pytest.importorskip() before importing the module under test.
-"tests/*" = ["E402"]
 # T201: here a print is the output — CLI verbs, the logger's stderr echo, scripts and the hook protocol.
 "src/fanops/{cli,log,paths_rebase,recaption,stranded_posts,studio_desktop}.py" = ["T201"]
 "{scripts,.claude/hooks}/*" = ["T201"]

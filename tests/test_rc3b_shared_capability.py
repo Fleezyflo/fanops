@@ -10,15 +10,18 @@ is the regression: it FAILS on pre-S07 `main` (post reaches `submitting`) and PA
 """
 
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+
 import pytest
-from fanops.timeutil import iso_z
+from tag_line_fakes import qualify_all
+
+from fanops.accounts import Accounts
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Post, Platform, PostState, Clip, ClipState, Moment, MomentState
-from fanops.accounts import Accounts
-from fanops.post.run import publish_due as _publish_due, publish_post as _publish_post
-from tag_line_fakes import qualify_all
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState
+from fanops.post.run import publish_due as _publish_due
+from fanops.post.run import publish_post as _publish_post
+from fanops.timeutil import iso_z
 
 
 def publish_due(cfg, **kw):
@@ -112,7 +115,7 @@ def _queued(cfg, platform=Platform.instagram):
                 caption="c",
                 state=PostState.queued,
                 media_urls=["https://x/v.mp4"],
-                scheduled_time=iso_z(datetime.now(timezone.utc)),
+                scheduled_time=iso_z(datetime.now(UTC)),
                 public_url="dryrun://c",
                 post_type="post",
                 created_at="2026-07-16T13:31:00Z",

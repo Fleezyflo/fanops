@@ -1,22 +1,22 @@
 """Studio caption/hook edit mutations (no Flask)."""
 
 from __future__ import annotations
+
 from datetime import datetime
-from typing import Optional
 
 from pydantic import ValidationError
 
 from fanops.config import Config
 from fanops.errors import ToolchainMissingError, reason
 from fanops.ledger import Ledger
-from fanops.models import CaptionSet, ClipState, Platform, Post, PostState
 from fanops.log import get_logger
-from fanops.timeutil import iso_z
-from fanops.studio.views_common import _imminent
+from fanops.models import CaptionSet, ClipState, Platform, Post, PostState
 from fanops.studio.actions_common import ActionResult, _inherit_captions
+from fanops.studio.views_common import _imminent
+from fanops.timeutil import iso_z
 
 
-def _guard_editable_post(led: Ledger, post_id: str, now: datetime) -> tuple[Optional[Post], Optional[str]]:
+def _guard_editable_post(led: Ledger, post_id: str, now: datetime) -> tuple[Post | None, str | None]:
     """Return (post, None) if the post is editable: an awaiting_approval post (the Review worklist — gated,
     so never imminent) OR a queued (approved) post that is not imminent (the Schedule cockpit). Else
     (None, error). post-approval-lifecycle: the operator edits/regenerates/reschedules BEFORE approving."""
@@ -74,7 +74,7 @@ def text_for_caption_edit(cfg: Config, led: Ledger, post, textarea: str) -> str:
     with `post.hashtags` so `_parts_for_edit` ships those tags
     instead of clearing them.
     """
-    from fanops.caption_compose import compose_posted_caption, split_posted_caption, _source_lock_tags
+    from fanops.caption_compose import _source_lock_tags, compose_posted_caption, split_posted_caption
 
     raw = textarea if isinstance(textarea, str) else ""
     if post is None or post.platform is Platform.youtube:
@@ -104,7 +104,7 @@ def _write_seed_caption(led: Ledger, post, *, caption: str, tags: list[str], cli
     use = key if key in meta else (legacy if legacy in meta else key)
     prev = meta.get(use) if isinstance(meta.get(use), dict) else {}
     entry = _caption_entry(
-        list(tags), list(prev.get("hashtags_raw") or []), caption=caption, tag_sources={t: "lock" for t in tags}
+        list(tags), list(prev.get("hashtags_raw") or []), caption=caption, tag_sources=dict.fromkeys(tags, "lock")
     )
     for field in ("hook", "axis", "rationale", "fallback"):
         if field in prev:
@@ -113,7 +113,7 @@ def _write_seed_caption(led: Ledger, post, *, caption: str, tags: list[str], cli
     clip.meta_captions = meta
 
 
-def edit_caption(cfg: Config, post_id: str, caption: str, *, now: Optional[datetime] = None) -> ActionResult:
+def edit_caption(cfg: Config, post_id: str, caption: str, *, now: datetime | None = None) -> ActionResult:
     from fanops.caption_ingest import (
         brand_risk_flag,
     )  # function-local: the ONE off-brand guardrail captions use (no module cycle)
@@ -150,7 +150,7 @@ def edit_caption(cfg: Config, post_id: str, caption: str, *, now: Optional[datet
 
 
 def regenerate_caption(
-    cfg: Config, post_id: str, guidance: str = "", *, model=None, now: Optional[datetime] = None
+    cfg: Config, post_id: str, guidance: str = "", *, model=None, now: datetime | None = None
 ) -> ActionResult:
     """Review-first milestone 3 — re-run the caption model for ONE queued post and write the new
     caption back, so the operator changes a hint and 'gets it again' without hand-writing a caption
@@ -164,9 +164,9 @@ def regenerate_caption(
     can't be clobbered. `model(prompt, schema)->dict` is injectable for tests; the default is the same
     `claude -p` the llm responder uses. Bounded to ONE model call per click (PRD cost mitigation).
     Does NOT publish — safe on any backend, so no confirm gate."""
-    from fanops.prompts import caption_prompt
     from fanops.caption_compose import _hashtag_metrics_for, _source_lock_measurements, _source_lock_tags
     from fanops.caption_ingest import brand_risk_flag
+    from fanops.prompts import caption_prompt
     from fanops.studio import actions_common as actions_common_mod
 
     now = actions_common_mod._now(now)
@@ -213,6 +213,7 @@ def regenerate_caption(
         # Gates are answered ONLY by the LLM, so Regenerate always uses the LLM (an injected `model` is the
         # test/programmatic path — unchanged). cfg: the call waits on this root's breaker (rate, quota or login).
         from functools import partial
+
         from fanops.llm import claude_json
 
         model = partial(claude_json, cfg=cfg)
@@ -273,7 +274,7 @@ def regenerate_caption(
     return ActionResult(ok=True, detail={"post_id": post_id, "caption": new_caption, "hashtags": new_tags})
 
 
-def _moment_hook_update(hook: str, transcript_excerpt: Optional[str]) -> dict:
+def _moment_hook_update(hook: str, transcript_excerpt: str | None) -> dict:
     """Hook burn write. `transcript_excerpt` is set only when regen refreshed the window excerpt."""
     update = {"hook": hook, "hook_removed": None}
     if transcript_excerpt:
@@ -282,7 +283,7 @@ def _moment_hook_update(hook: str, transcript_excerpt: Optional[str]) -> dict:
 
 
 def reburn_hook(
-    cfg: Config, post_id: str, hook: str, *, now: Optional[datetime] = None, transcript_excerpt: Optional[str] = None
+    cfg: Config, post_id: str, hook: str, *, now: datetime | None = None, transcript_excerpt: str | None = None
 ) -> ActionResult:
     """P9: re-burn the owner-moment hook — updates m.hook and re-renders the shared clip (no per-post variant)."""
     from fanops.clip import render_moment
@@ -313,7 +314,7 @@ def reburn_hook(
     hook_burned = not rc.hook_burn_failed
     try:
         with Ledger.transaction(cfg) as led2:
-            p2, err2 = _guard_editable_post(led2, post_id, actions_common_mod._now(None))
+            _p2, err2 = _guard_editable_post(led2, post_id, actions_common_mod._now(None))
             if err2:
                 return ActionResult(ok=False, error=err2)
             m2 = led2.moments.get(mom_id)
@@ -338,7 +339,7 @@ def _hook_regen_reject(why: str) -> ActionResult:
 
 
 def regenerate_hook(
-    cfg: Config, post_id: str, guidance: str = "", *, model=None, now: Optional[datetime] = None
+    cfg: Config, post_id: str, guidance: str = "", *, model=None, now: datetime | None = None
 ) -> ActionResult:
     """Re-run the frame-seeing hook author for ONE editable post and burn the accepted line.
 
@@ -352,7 +353,6 @@ def regenerate_hook(
     """
     from fanops.accounts import Accounts
     from fanops.caption_ingest import _lang_base, brand_risk_flag
-    from fanops.window_math import fit_window
     from fanops.hookcheck import is_weak_hook
     from fanops.models import MomentHookDecision, MomentHookRequest
     from fanops.moment_hook_learning import proven_hook_styles
@@ -367,6 +367,7 @@ def regenerate_hook(
     from fanops.responder import screen_model_text
     from fanops.speech_trust import excerpt_for_window
     from fanops.studio import actions_common as actions_common_mod
+    from fanops.window_math import fit_window
 
     now = actions_common_mod._now(now)
     led = Ledger.load(cfg)

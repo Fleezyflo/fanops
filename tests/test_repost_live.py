@@ -4,6 +4,7 @@
 # awaiting_approval and unscheduled, one per clip and platform, and a clip already waiting on the account is
 # skipped inside the mint's own transaction, so a re-run mints nothing twice.
 import json
+
 import pytest
 
 pytest.importorskip("flask")

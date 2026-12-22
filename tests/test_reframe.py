@@ -9,15 +9,12 @@ import json
 import pytest
 
 from fanops import clip as clipmod
-from fanops import render_fingerprint
-from fanops import window_math
-from fanops import framing
-from fanops import reframe
+from fanops import framing, reframe, render_fingerprint, window_math
 from fanops.config import Config
 from fanops.framing_outcomes import FramingEventType as _FE
 from fanops.ids import child_id
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Post, PostState, Platform, Source
+from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.reframe import ProductionWriteError, ReframeClass, ReframePaths
 
 _STATS = {"fps": 4.0, "frames": [[[0.5, 0.5, 0.3, 0.42, 0.9]]]}
@@ -285,7 +282,7 @@ def test_stale_ass_on_disk_does_not_cause_a_false_drift(tmp_path, monkeypatch):
 
 
 def test_eligible_when_only_framing_keys_change(tmp_path, monkeypatch):
-    paths, cid = _corpus(tmp_path, monkeypatch)
+    paths, _cid = _corpus(tmp_path, monkeypatch)
     _stub_framing(monkeypatch, ct=framing.CT_SINGLE, focus=_FOCUS, events={"subject_focus": [_FE.FOCUS_PLACED]})
     row = reframe.run_dry_run(paths, argv=["x"])["clips"][0]
     assert row["classification"] == ReframeClass.ELIGIBLE.value
@@ -312,7 +309,7 @@ def test_DRIFT_is_real_a_changed_hook_would_also_be_re_burned(tmp_path, monkeypa
 
 def test_legitimate_center_requires_affirmative_evidence(tmp_path, monkeypatch):
     """fp_stored == fp_old == fp_new is NOT enough. The detector must have RUN and found no subject."""
-    paths, cid = _corpus(tmp_path, monkeypatch)
+    paths, _cid = _corpus(tmp_path, monkeypatch)
     _stub_framing(monkeypatch, ct=framing.CT_SINGLE, focus=None, events={"subject_focus": [_FE.NO_FACE]})
     row = reframe.run_dry_run(paths, argv=["x"])["clips"][0]
     assert row["classification"] == ReframeClass.LEGITIMATE_CENTER.value
@@ -321,7 +318,7 @@ def test_legitimate_center_requires_affirmative_evidence(tmp_path, monkeypatch):
 
 def test_a_broken_toolchain_is_FRAMING_UNRESOLVED_never_a_legitimate_centre(tmp_path, monkeypatch):
     """THE POINT OF THE WHOLE TOOL. The fingerprint is unchanged — and that is NOT evidence of anything."""
-    paths, cid = _corpus(tmp_path, monkeypatch)
+    paths, _cid = _corpus(tmp_path, monkeypatch)
     _stub_framing(
         monkeypatch, ct=framing.CT_NOPEOPLE, detect=None, sal=None, events={"detect_window": [_FE.FFMPEG_UNAVAILABLE]}
     )
@@ -333,11 +330,11 @@ def test_a_broken_toolchain_is_FRAMING_UNRESOLVED_never_a_legitimate_centre(tmp_
 
 
 def test_supercut_and_stitch_are_excluded(tmp_path, monkeypatch):
-    paths, cid = _corpus(tmp_path, monkeypatch, segments=[(1.0, 3.0), (7.0, 9.0)])
+    paths, _cid = _corpus(tmp_path, monkeypatch, segments=[(1.0, 3.0), (7.0, 9.0)])
     _stub_framing(monkeypatch, ct=framing.CT_SINGLE, focus=_FOCUS)
     assert reframe.run_dry_run(paths, argv=["x"])["clips"][0]["classification"] == ReframeClass.SUPERCUT_EXCLUDED.value
 
-    paths2, cid2 = _corpus(tmp_path / "b", monkeypatch, clip_id="clip_stitch_deadbeef")
+    paths2, _cid2 = _corpus(tmp_path / "b", monkeypatch, clip_id="clip_stitch_deadbeef")
     assert reframe.run_dry_run(paths2, argv=["x"])["clips"][0]["classification"] == ReframeClass.STITCH_EXCLUDED.value
 
 
@@ -385,7 +382,7 @@ def test_post_guard_parity_with_live_states_plus_queued():
 
 def test_partial_run_suppresses_the_go_no_go(tmp_path, monkeypatch):
     """A --limit run cannot support a corpus-wide claim, so it does not get to make one."""
-    paths, cid = _corpus(tmp_path, monkeypatch)
+    paths, _cid = _corpus(tmp_path, monkeypatch)
     _stub_framing(monkeypatch, ct=framing.CT_SINGLE, focus=_FOCUS, events={"subject_focus": [_FE.FOCUS_PLACED]})
     man = reframe.run_dry_run(paths, limit=0, argv=["x"])
     assert man["partial"] is True and man["summary"]["go_no_go"] is None
@@ -395,7 +392,7 @@ def test_manifest_marks_eligibility_as_STRUCTURAL_not_visually_reviewed(tmp_path
     """E6: nothing in the manifest may read as a visual-quality verdict. The summary flags the whole run
     UNREVIEWED, and a non-partial go_no_go — even with ZERO blockers — states that eligibility is structural
     and a visual pass is still required, so a green go_no_go cannot be misread as 'safe to ship'."""
-    paths, cid = _corpus(tmp_path, monkeypatch)
+    paths, _cid = _corpus(tmp_path, monkeypatch)
     _stub_framing(monkeypatch, ct=framing.CT_SINGLE, focus=_FOCUS, events={"subject_focus": [_FE.FOCUS_PLACED]})
     man = reframe.run_dry_run(paths, argv=["x"])
     assert man["summary"]["visual_review_status"] == "unreviewed"
@@ -406,7 +403,7 @@ def test_manifest_marks_eligibility_as_STRUCTURAL_not_visually_reviewed(tmp_path
 
 def test_one_bad_clip_does_not_abort_the_corpus_scan(tmp_path, monkeypatch):
     """C-1's operational half: a per-clip boundary yields ERROR and the scan continues."""
-    paths, cid = _corpus(tmp_path, monkeypatch)
+    paths, _cid = _corpus(tmp_path, monkeypatch)
     _stub_framing(monkeypatch, ct=framing.CT_SINGLE, focus=_FOCUS)
 
     def boom(*a, **k):
@@ -421,7 +418,7 @@ def test_one_bad_clip_does_not_abort_the_corpus_scan(tmp_path, monkeypatch):
 def test_a_production_write_is_never_swallowed(tmp_path, monkeypatch):
     """ProductionWriteError is re-raised out of the per-clip boundary: a dry-run that writes to
     production has already failed at the only thing it promised."""
-    paths, cid = _corpus(tmp_path, monkeypatch)
+    paths, _cid = _corpus(tmp_path, monkeypatch)
     _stub_framing(monkeypatch, ct=framing.CT_SINGLE, focus=_FOCUS)
 
     def boom(*a, **k):
@@ -461,7 +458,9 @@ def test_attribution_stamps_everything_that_could_change_a_fingerprint(tmp_path,
 def test_cmd_reframe_dry_run_removes_owned_scratch(tmp_path, monkeypatch):
     # RC-10 fails-before/passes-after: a `--dry-run` with no --scratch mkdtemp'd a `fanops_reframe_*`
     # dir and never removed it. It is now cleaned in a finally once WE own it.
-    import tempfile as _tf, types
+    import tempfile as _tf
+    import types
+
     from fanops import cli
 
     cfg = Config(root=tmp_path)
@@ -494,6 +493,7 @@ def test_cmd_reframe_dry_run_removes_owned_scratch(tmp_path, monkeypatch):
 def test_cmd_reframe_preserves_operator_scratch(tmp_path, monkeypatch):
     # PRESERVED: an operator-supplied --scratch is THEIRS — never deleted.
     import types
+
     from fanops import cli
 
     cfg = Config(root=tmp_path)

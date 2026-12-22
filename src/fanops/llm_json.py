@@ -17,9 +17,7 @@ def _json_candidates(text: str) -> list[str]:
     a JSON string value don't confuse the depth counter."""
     if not text:
         return []
-    candidates: list[str] = []
-    for m in _JSON_FENCE_RE.finditer(text):
-        candidates.append(m.group(1))
+    candidates: list[str] = [m.group(1) for m in _JSON_FENCE_RE.finditer(text)]
     # Balanced-brace scan for outermost objects, respecting string escaping.
     i, n = 0, len(text)
     while i < n:

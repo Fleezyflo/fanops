@@ -5,8 +5,8 @@
 import os
 import subprocess
 
-from fanops.config import Config
 from fanops import daemon, doctor
+from fanops.config import Config
 
 
 def _loaded(_cfg, _interval):

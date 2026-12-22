@@ -4,7 +4,7 @@ import os
 import fanops.studio.thumb_media as thumb_mod
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Source, Moment, Clip, ClipState, MomentState, Fmt
+from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Source
 from fanops.studio.app import create_app
 from fanops.studio.thumb_media import _TRANSPARENT_GIF
 

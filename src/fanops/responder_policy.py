@@ -3,14 +3,15 @@
 
 from __future__ import annotations
 
-from typing import Callable, Protocol
+from collections.abc import Callable
+from typing import Protocol
 
+from fanops.agentstep import discard_gates_for, latest_request_id, write_response
 from fanops.config import Config
-from fanops.models import SourceState
-from fanops.agentstep import latest_request_id, write_response, discard_gates_for
-from fanops.gate_keys import gate_source_id as _gate_source_id
 from fanops.errors import fail_open
 from fanops.escalation import ATTEMPT_CEILING as _GATE_DETERMINISTIC_MAX
+from fanops.gate_keys import gate_source_id as _gate_source_id
+from fanops.models import SourceState
 
 
 class _GateResponse(Protocol):
@@ -52,19 +53,18 @@ def terminate_moments_gate_failclosed(cfg: Config, kind: str, key: str, reason: 
 
     saved = False
     # Secondary write after TERMINATE posture — fail_open protects ledger I/O only (policy §2.6).
-    with fail_open(f"responder.{kind}:{key} terminate secondary write degrade:"):
-        with Ledger.transaction(cfg) as led:
-            sid = _gate_source_id(led, kind, key)
-            src = led.sources.get(sid) if sid else None
-            if src is not None and src.state != SourceState.error:
-                led.set_source_state(
-                    sid,
-                    SourceState.error,
-                    error_reason=(
-                        f"agent gate {kind} failed (deterministic ceiling "
-                        f"{_GATE_DETERMINISTIC_MAX}/{_GATE_DETERMINISTIC_MAX}): {reason}"[:200]
-                    ),
-                )
-                saved = True
+    with fail_open(f"responder.{kind}:{key} terminate secondary write degrade:"), Ledger.transaction(cfg) as led:
+        sid = _gate_source_id(led, kind, key)
+        src = led.sources.get(sid) if sid else None
+        if src is not None and src.state != SourceState.error:
+            led.set_source_state(
+                sid,
+                SourceState.error,
+                error_reason=(
+                    f"agent gate {kind} failed (deterministic ceiling "
+                    f"{_GATE_DETERMINISTIC_MAX}/{_GATE_DETERMINISTIC_MAX}): {reason}"[:200]
+                ),
+            )
+            saved = True
     if saved:
         discard_gates_for(cfg, "moments", sid)  # H07: no moments gate of the flipped source lingers pending

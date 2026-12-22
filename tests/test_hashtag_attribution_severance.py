@@ -7,6 +7,7 @@ lift_score depend on hashtags, or wires a learning module to read a post's hasht
 
 import re
 from pathlib import Path
+
 from fanops.track import _W, lift_score
 
 # The learning/scoring surface that must stay blind to hashtags.

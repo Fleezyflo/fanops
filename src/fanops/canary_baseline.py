@@ -5,18 +5,22 @@ the implementation home for baseline capture/compare and the pinned baseline con
 """
 
 from __future__ import annotations
-import hashlib, json, re, sqlite3, subprocess
+
+import hashlib
+import json
+import re
+import sqlite3
+import subprocess
 from pathlib import Path
-from typing import Optional, TYPE_CHECKING
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from fanops.studio.actions_common import ActionResult
 
+from fanops.canary_identity import _canon, _is_hex64, _sha256_text
 from fanops.config import Config
 from fanops.log import get_logger
 from fanops.models import is_real_submission_id
-from fanops.canary_identity import _canon, _is_hex64, _sha256_text
-
 
 BASELINE_FORMAT_VERSION = "1"
 _COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
@@ -222,7 +226,7 @@ def _build_manifest(cfg: Config) -> dict:
                     "submission_id_sha256": _field_hash(d.get("submission_id")),
                     "reconcile_candidate_id_sha256": _field_hash(d.get("reconcile_candidate_id")),
                     "public_url_sha256": _field_hash(d.get("public_url")),
-                    "has_public_url": bool((d.get("public_url") or "")),
+                    "has_public_url": bool(d.get("public_url") or ""),
                 }
     digests = {"raw_posts": _sep_digest([(rid, blob) for rid, blob, _ in parsed]), **_layer_digests(manifest, layers)}
     return {
@@ -264,7 +268,7 @@ def capture_canary_baseline(cfg: Config, *, output: str) -> ActionResult:
     )
 
 
-def _validate_layer(rid: str, name: str, blob, keys: frozenset) -> Optional[str]:
+def _validate_layer(rid: str, name: str, blob, keys: frozenset) -> str | None:
     if not isinstance(blob, str):
         return f"per_post_layers[{rid!r}].{name} is not a string"
     try:
@@ -287,7 +291,7 @@ def _validate_layer(rid: str, name: str, blob, keys: frozenset) -> Optional[str]
     return None
 
 
-def _validate_baseline_shape(prior) -> Optional[str]:
+def _validate_baseline_shape(prior) -> str | None:
     """Hold a supplied baseline to the PINNED contract with EXACT equality (not mere field presence). A null /
     missing / extra / renamed / mistyped key, a non-hash hash field, an inconsistent post_count, an altered
     canonicalization block, a missing frozen incident, or a recomputed-aggregate mismatch is an ERROR — never

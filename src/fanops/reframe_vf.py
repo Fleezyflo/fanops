@@ -343,7 +343,7 @@ def _segments_filter_complex(
     chains = [_segment_chain(i, seg, src_w, src_h, tw, th, ch0, frac) for i, seg in enumerate(track)]
     concat_in = "".join(f"[v{i}][{i}:a]" for i in range(len(track)))
     vlabel = "[vc]" if sub_token else "[vout]"
-    parts = chains + [f"{concat_in}concat=n={len(track)}:v=1:a=1{vlabel}[aout]"]
+    parts = [*chains, f"{concat_in}concat=n={len(track)}:v=1:a=1{vlabel}[aout]"]
     if sub_token:
         parts.append(f"[vc]{sub_token}[vout]")
     return ";".join(parts)

@@ -5,9 +5,11 @@ ignored, never KeyError). pull_metrics binds the metrics reader per-account thro
 published/analyzed posts by submission_id."""
 
 from __future__ import annotations
+
 import json
-from datetime import datetime, timedelta, timezone
-from typing import Callable, Optional
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+
 from fanops.config import Config
 from fanops.controlio import write_json_atomic
 from fanops.ledger import Ledger
@@ -25,7 +27,7 @@ from fanops.timeutil import iso_z
 # config edit, not a deploy. Absent override -> these defaults stand.
 
 
-def _metrics_trackable(cfg: Config, sid: Optional[str]) -> bool:
+def _metrics_trackable(cfg: Config, sid: str | None) -> bool:
     # dryrun-boundary M2: only a REAL backend id is trackable. The old `dryrun_` money-loop branch is
     # gone — post-M1 a dryrun post halts `queued` and never reaches a distribution state, so it is never
     # in the pollable set here anyway; there is no dryrun learning loop left to feed.
@@ -54,7 +56,7 @@ _PLATFORM_METRICS: dict[Platform, frozenset[str]] = {
 }
 
 
-def _platform_delivers(platform: Optional[Platform], key: str) -> bool:
+def _platform_delivers(platform: Platform | None, key: str) -> bool:
     # True unless `platform` is a KNOWN Platform whose capability set provably EXCLUDES `key`. Fail-OPEN:
     # an unknown / None platform (a legacy or platform-less row) delivers everything, so it proves and
     # degrades EXACTLY as before the capability model — the model only ever WIDENS what a known-limited
@@ -69,8 +71,8 @@ ListPosts = Callable[[str], list[dict]]
 def _shape_proves_learning(
     metrics: dict,
     *,
-    weights: Optional[dict] = None,
-    platform: Optional[Platform] = None,
+    weights: dict | None = None,
+    platform: Platform | None = None,
     require_ig_retention: bool = False,
 ) -> bool:
     """True when a live analyzed row proves the metric field-shape for learning unfreeze. Fails closed
@@ -103,9 +105,7 @@ def _shape_proves_learning(
         return True  # reach + saves proves
     if platform is Platform.tiktok and has_reach and has_shares:
         return True  # TikTok pin: reach+shares still proves without saves
-    if has_saves:
-        return True  # Zernio-shaped: saves lands without reach
-    return False
+    return has_saves  # Zernio-shaped: saves lands without reach
 
 
 # MOL-84 half 1 (13e-2=A): keys to CARRY FORWARD from a prior snapshot when a poll cycle DROPS them. The
@@ -118,14 +118,14 @@ def _shape_proves_learning(
 # (_shape_proves_learning) are byte-identical: reach stays a low-weight proxy there, never a "missing"
 # primary, never a proof requirement. Platform-aware like the primaries: a platform that structurally
 # cannot emit reach never carries it (fail-OPEN for platform None/unknown — carries as before).
-def _carry_forward_keys(metrics: dict, weights: Optional[dict], platform: Optional[Platform] = None) -> list[str]:
+def _carry_forward_keys(metrics: dict, weights: dict | None, platform: Platform | None = None) -> list[str]:
     keys = set(_missing_high_weight(metrics, weights, platform))
     if _platform_delivers(platform, "reach") and metrics.get("reach") is None:
         keys.add("reach")  # reach: no longer exempt from carry-forward
     return sorted(keys)
 
 
-def _missing_high_weight(metrics: dict, weights: Optional[dict], platform: Optional[Platform] = None) -> list[str]:
+def _missing_high_weight(metrics: dict, weights: dict | None, platform: Platform | None = None) -> list[str]:
     """The ACTIVE high-weight keys absent from this row (sorted). Judged against the ACTIVE weight map
     (a tuning override REPLACES _W), so 'degraded' tracks whatever objective is configured. NEVER
     recalibrates _W — purely observational (audit H3). D1: a key PRESENT-BUT-NULL counts as missing —
@@ -147,7 +147,7 @@ def _missing_high_weight(metrics: dict, weights: Optional[dict], platform: Optio
     )  # absent OR present-but-null (.get -> None for both)
 
 
-def lift_score(metrics: dict, weights: Optional[dict] = None) -> float:
+def lift_score(metrics: dict, weights: dict | None = None) -> float:
     # weights=None -> the in-code DEFAULT _W (existing callers/tests unchanged). A tuning.json
     # override (threaded in by pull_metrics) REPLACES the weight map. Each weight is coerced to
     # float so a JSON int override (e.g. {"likes": 10}) behaves like the float default.
@@ -170,9 +170,9 @@ def record_metrics(
     post_id: str,
     metrics: dict,
     *,
-    weights: Optional[dict] = None,
-    offset: Optional[str] = None,
-    captured_at: Optional[str] = None,
+    weights: dict | None = None,
+    offset: str | None = None,
+    captured_at: str | None = None,
 ) -> Ledger:
     # P3: a PUBLISHED post flips to analyzed on the first matched poll (terminal UNCHANGED); an
     # already-ANALYZED post stays analyzed but remains RE-POLLABLE so its metrics_series accumulates later
@@ -220,7 +220,7 @@ def record_metrics(
     return led
 
 
-def pull_imported_insights(led: Ledger, cfg: Config, *, get=None, now: Optional[datetime] = None) -> Ledger:
+def pull_imported_insights(led: Ledger, cfg: Config, *, get=None, now: datetime | None = None) -> Ledger:
     """ledger-rebuild M3: fill metrics for every ImportedMedia row (a live-only IG post) by its media_id,
     via the SOLE-SOURCE Graph media-insights read. Mirrors the Post metrics path — merge (carrying forward a
     dropped primary key so a partial pull never regresses the snapshot) + lift_score + the append-only
@@ -234,7 +234,7 @@ def pull_imported_insights(led: Ledger, cfg: Config, *, get=None, now: Optional[
     from fanops import meta_graph
     from fanops.errors import MetaInsightsScopeError
 
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     weights = cfg.tuning().get("lift_weights")
     log = get_logger(cfg)
     for mid, im in list(led.imported_media.items()):
@@ -283,7 +283,7 @@ def pull_imported_insights(led: Ledger, cfg: Config, *, get=None, now: Optional[
 
 
 def _metrics_client_for(
-    cfg: Config, backend: str, submission_ids: Optional[list[str]], *, since: Optional[str] = None
+    cfg: Config, backend: str, submission_ids: list[str] | None, *, since: str | None = None
 ) -> ListPosts:
     # One backend's metrics fetcher. zernio sweeps its analytics once and matches each row to these ids
     # (Zernio post ids and platform post ids), from `since` (the oldest post's day).
@@ -298,7 +298,7 @@ def _metrics_client_for(
 
 
 def _default_list_posts(
-    cfg: Config, *, submission_ids: Optional[list[str]] = None, posts: Optional[list] = None
+    cfg: Config, *, submission_ids: list[str] | None = None, posts: list | None = None
 ) -> ListPosts:
     # Backend-polymorphic. `posts` (per-post routing, zernio): group the pollable posts by RESOLVED backend
     # (an accounts.json `backends` override -> else the global FANOPS_POSTER) and fetch each group from its
@@ -314,7 +314,7 @@ def _default_list_posts(
     if err:
         get_logger(cfg)("backend_route", "accounts", "load_failed_global_fallback", err=err)
     groups: dict[str, list[str]] = {}
-    oldest: Optional[str] = None
+    oldest: str | None = None
     for p in posts:
         if not p.submission_id:
             continue
@@ -332,7 +332,7 @@ def _default_list_posts(
             day = (p.published_at or "")[:10]
             if day and (oldest is None or day < oldest):
                 oldest = day
-    floor = (datetime.now(timezone.utc) - timedelta(days=365)).date().isoformat()  # Zernio's range is <= 366 days
+    floor = (datetime.now(UTC) - timedelta(days=365)).date().isoformat()  # Zernio's range is <= 366 days
     since = max(oldest, floor) if oldest else None
     fetchers = [_metrics_client_for(cfg, b, ids, since=since) for b, ids in groups.items()]
 
@@ -349,9 +349,9 @@ def pull_metrics(
     led: Ledger,
     cfg: Config,
     *,
-    list_posts: Optional[ListPosts] = None,
+    list_posts: ListPosts | None = None,
     window: str = "30d",
-    now: Optional[datetime] = None,
+    now: datetime | None = None,
 ) -> Ledger:
     # Clock injected (tests pass `now`; real callers default to UTC now — mirrors approve_post's
     # now_iso). The fetch id-set + match-set are PUBLISHED OR ANALYZED (P3): an analyzed post stays
@@ -360,7 +360,7 @@ def pull_metrics(
     # fetched + flipped/updated but records no new row.
     # No feed enumeration on the pull path (MOL-790/775): media_id arrives at promotion (the status body's
     # platform post id); post_type at mint.
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     pollable = (PostState.published, PostState.analyzed)
     fetch = list_posts or _default_list_posts(
         cfg, posts=[p for p in led.posts.values() if p.submission_id and p.state in pollable]

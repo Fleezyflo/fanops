@@ -2,22 +2,22 @@
 # MACHINERY ONLY — tmp-path fixtures; never against live 00_control. Global wipe byte-identity is proven
 # by the UNEDITED tests/test_ledger_wipe.py suite (scope=None path).
 import pytest
+
+from fanops import ledger_wipe
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops import ledger_wipe
 from fanops.models import (
-    Source,
-    Moment,
-    Clip,
-    Post,
     Batch,
     BatchState,
-    Platform,
-    PostState,
+    Clip,
     ClipState,
+    Moment,
     MomentOrigin,
+    Platform,
+    Post,
+    PostState,
+    Source,
 )
-
 
 DAYS = frozenset({"2026-07-29", "2026-07-30", "2026-08-01"})
 ORIGIN = frozenset({MomentOrigin.machine_inferred})
@@ -274,14 +274,13 @@ def test_rolled_back_purge_unlinks_nothing(tmp_path):
             led.clips[cid].path = str(cp)
     clip = cfg.root / "c1.mp4"
     assert clip.exists()
-    with pytest.raises(RuntimeError, match="abort-purge"):
-        with Ledger.transaction(cfg) as led:
-            plan = ledger_wipe.compute_wipe_set(led, scope=scope)
-            for path in ledger_wipe._wipe_file_manifest(led, plan):
-                led._deferred_unlinks.append(path)
-            for pid in list(plan.post_ids):
-                led.posts.pop(pid, None)
-            raise RuntimeError("abort-purge")
+    with pytest.raises(RuntimeError, match="abort-purge"), Ledger.transaction(cfg) as led:
+        plan = ledger_wipe.compute_wipe_set(led, scope=scope)
+        for path in ledger_wipe._wipe_file_manifest(led, plan):
+            led._deferred_unlinks.append(path)
+        for pid in list(plan.post_ids):
+            led.posts.pop(pid, None)
+        raise RuntimeError("abort-purge")
     assert clip.exists()  # deferred drain never ran
     assert "p1" in Ledger.load(cfg).posts  # rows restored by rollback
 

@@ -14,7 +14,7 @@ import pytest
 pytest.importorskip("flask")
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Post, Platform, PostState, Clip, ClipState, LIFT_SCORE, Source, Moment
+from fanops.models import LIFT_SCORE, Clip, ClipState, Moment, Platform, Post, PostState, Source
 from fanops.studio import views_posted
 
 

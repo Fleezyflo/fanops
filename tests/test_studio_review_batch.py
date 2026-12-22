@@ -4,19 +4,23 @@
 # (read-model only); the None/unbatched path renders byte-identical. Mirrors test_studio_p5_account.py.
 import json
 import re
-from datetime import datetime, timezone, timedelta
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
 import pytest
+
+import fanops.studio
+from fanops.accounts import Accounts
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.accounts import Accounts
-from fanops.models import Source, Moment, Clip, Post, Batch, Platform, PostState, ClipState, MomentState, Fmt
-from fanops.studio.views_review import ReviewCard, review_buckets, group_review_by_batch
+from fanops.models import Batch, Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
+from fanops.studio.views_review import ReviewCard, group_review_by_batch, review_buckets
 
-NOW = datetime(2026, 6, 6, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 6, 6, 12, 0, tzinfo=UTC)
 
 
 def _z(dt):
-    return dt.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+    return dt.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
 def _seed_accounts(cfg, handles=("a", "b")):
@@ -342,8 +346,7 @@ def test_route_unbatched_has_no_batch_param_or_excluded(tmp_path):  # nonregress
 
 
 # ---- MOL-53: batch header hierarchy — title / separated action band / quiet nav link ----
-from pathlib import Path  # MOL-53
-import fanops.studio  # MOL-53
+
 
 _CSS = Path(fanops.studio.__file__).parent / "static" / "studio.css"  # MOL-53
 

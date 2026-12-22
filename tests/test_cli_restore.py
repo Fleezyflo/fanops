@@ -1,5 +1,6 @@
 # tests/test_cli_restore.py — S01c: `fanops restore` exposes the reversible half of `fanops wipe`.
 import json
+
 from fanops.cli import main
 from fanops.config import Config
 from fanops.ledger import Ledger

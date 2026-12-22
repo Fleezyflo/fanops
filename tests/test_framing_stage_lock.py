@@ -14,9 +14,9 @@ test_concurrent_detect_window_runs_once fail (two detection passes observed)."""
 import threading
 import time
 
-from fanops.config import Config
 from fanops import framing
 from fanops import keyframes as kfmod
+from fanops.config import Config
 
 
 class _Src:

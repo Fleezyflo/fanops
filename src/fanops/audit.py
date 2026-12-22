@@ -10,10 +10,13 @@ fails (audit is observability, never a blocker). Owner-only chmod 0o600 — the 
 carries action context, not secrets, but the convention matches log.py."""
 
 from __future__ import annotations
+
+import contextlib
 import json
 import os
-from datetime import datetime, timezone
-from typing import Sequence
+from collections.abc import Sequence
+from datetime import UTC, datetime
+
 from fanops.config import Config
 from fanops.errors import fail_open
 
@@ -30,7 +33,7 @@ def write_audit(cfg: Config, action: str, post_ids: Sequence[str], *, reason: st
     with fail_open("audit.write_audit"):
         cfg.control.mkdir(parents=True, exist_ok=True)
         entry = {
-            "ts": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+            "ts": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
             "action": str(action),
             "post_ids": list(post_ids or []),
             "reason": str(reason),
@@ -40,10 +43,8 @@ def write_audit(cfg: Config, action: str, post_ids: Sequence[str], *, reason: st
         path = cfg.control / "studio_audit.log"
         with open(path, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(entry, default=str) + "\n")
-        try:
+        with contextlib.suppress(OSError):
             os.chmod(path, 0o600)
-        except OSError:
-            pass
 
 
 def read_audit_tail(cfg: Config, n: int = 20) -> list[str]:
@@ -52,8 +53,6 @@ def read_audit_tail(cfg: Config, n: int = 20) -> list[str]:
     path = cfg.control / "studio_audit.log"
     if not path.exists():
         return []
-    out: list[str] = []
     with fail_open("audit.read_audit_tail"):
         lines = path.read_text(encoding="utf-8").splitlines()
-        out = lines[-n:] if n > 0 else lines
-    return out
+        return lines[-n:] if n > 0 else lines

@@ -4,15 +4,16 @@
 import pytest
 
 pytest.importorskip("flask")
-from datetime import datetime, timedelta, timezone
+import json
+from datetime import UTC, datetime, timedelta
+
+from fanops.accounts import Accounts
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Post, Platform, PostState, Source
-from fanops.studio import actions_approve
-from fanops.studio import actions_publish
-from fanops.studio import actions_schedule
+from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
+from fanops.studio import actions_approve, actions_publish, actions_schedule, views_common, views_review
 
-_NOW = datetime(2026, 1, 1, tzinfo=timezone.utc)
+_NOW = datetime(2026, 1, 1, tzinfo=UTC)
 _FUTURE = "2099-01-01T00:00:00Z"
 
 
@@ -135,10 +136,6 @@ def test_publish_now_rejects_awaiting_approval(tmp_path):
 
 
 # ---- checkpoint 2: Review approval UI (views + routes) ----
-import json
-from fanops.accounts import Accounts
-from fanops.studio import views_common
-from fanops.studio import views_review
 
 
 def _client(cfg):
@@ -216,11 +213,11 @@ def test_awaiting_surface_is_editable_never_imminent(tmp_path):
     # (it is gated — it cannot ship until approved).
     cfg = Config(root=tmp_path)
     _seed_review(cfg, when="2020-01-01T00:00:00Z")
-    card = [
+    card = next(
         c
         for c in views_review.review_buckets(Ledger.load(cfg), Accounts.load(cfg), cfg, now=_NOW)
         if c.bucket == "editable"
-    ][0]
+    )
     s = card.surfaces[0]
     assert s.editable is True and s.imminent is False
 
@@ -396,12 +393,13 @@ def test_snooze_moves_awaiting_post(tmp_path):
 def _approval_now():
     # NOW must be AFTER surface_time's anchor base so the suggestion is genuinely future relative to it; we
     # pass now=NOW into approve, and the suggestion is computed from that same now -> always strictly future.
-    return datetime(2026, 6, 20, 12, 0, 0, tzinfo=timezone.utc)
+    return datetime(2026, 6, 20, 12, 0, 0, tzinfo=UTC)
 
 
 def test_approve_posts_untimed_gets_suggestion_not_now(tmp_path):
-    from fanops.timeutil import iso_z, parse_iso
     from datetime import timedelta
+
+    from fanops.timeutil import iso_z, parse_iso
 
     cfg = Config(root=tmp_path)
     now = _approval_now()
@@ -456,6 +454,7 @@ def test_approve_with_hook_multi_surface_spreads_times(tmp_path, monkeypatch):
     monkeypatch.setenv("FANOPS_CREATIVE_VARIATION", "0")
     monkeypatch.setenv("FANOPS_POSTER", "dryrun")
     from datetime import timedelta
+
     from fanops.timeutil import iso_z, parse_iso
 
     cfg = Config(root=tmp_path)

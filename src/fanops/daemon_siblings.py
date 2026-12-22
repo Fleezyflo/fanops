@@ -3,6 +3,7 @@
 Extracted from daemon.py (SA-C8-7)."""
 
 from __future__ import annotations
+
 import logging
 import plistlib
 import sys

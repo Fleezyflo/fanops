@@ -23,12 +23,14 @@
 # headless-YuNet fixture trap does not apply). Each face tuple is the detect_window shape (cx,cy,fh,ey,score,fw).
 # Resolver tests seed detect/track/saliency sidecars (write-path) so _resolve runs without fanops.* setattr.
 import json
+from typing import ClassVar
+
 import pytest
+
+from fanops import clip, framing, reframe_vf, render_fingerprint
 from fanops.config import Config
-from fanops import framing, clip
-from fanops import reframe_vf
-from fanops import render_fingerprint
-from fanops.framing_outcomes import FramingOutcome as _FO, FramingStrategy as _FS
+from fanops.framing_outcomes import FramingOutcome as _FO
+from fanops.framing_outcomes import FramingStrategy as _FS
 from tests.fixtures.speech_segments import talk_seg
 
 
@@ -38,11 +40,11 @@ class _Src:
     width = 1920
     height = 1080
     duration = 60.0
-    transcript = [talk_seg("so tell me about your new record", start=0.0, end=8.0)]
+    transcript: ClassVar = [talk_seg("so tell me about your new record", start=0.0, end=8.0)]
     language = "en"
-    meta = {}
+    meta: ClassVar = {}
     sha256 = "d"
-    signal_peaks = []
+    signal_peaks: ClassVar = []
 
 
 @pytest.fixture
@@ -89,7 +91,7 @@ _D2_TILES = [
     _face(0.85, cy=0.5, fh=0.24, fw=0.14, score=0.9),
     _face(0.85, cy=0.8, fh=0.24, fw=0.14, score=0.9),
 ]
-_D2 = _stats([[_face(0.30, cy=0.5, fh=0.42, fw=0.24, score=0.95)] + _D2_TILES for _ in range(57)])
+_D2 = _stats([[_face(0.30, cy=0.5, fh=0.42, fw=0.24, score=0.95), *_D2_TILES] for _ in range(57)])
 
 _SW, _SH = 1920, 1080
 _CENTRE_X0 = round((_SW - _SH * 1080 / 1920) / 2)  # 656 px — where the blind 9:16 centre crop starts
@@ -131,7 +133,7 @@ def test_the_blind_centre_crop_cuts_the_hosts_face_this_is_the_defect():
 def test_subject_lock_contains_the_full_face_box_with_the_host_materially_framed(cfg):
     """AC-B1: the dominant host's full face is inside the crop and not edge-pinned."""
     r = _resolve(cfg, _D1B)
-    cw, ch, x, y = _crop_box(
+    cw, _ch, x, _y = _crop_box(
         reframe_vf.reframe_filter("9:16", _SW, _SH, focus=r.focus, track=None, content_type=r.content_type)
     )
     assert x <= _FACE_L and (x + cw) >= _FACE_R  # the whole face box is inside
@@ -164,7 +166,7 @@ def test_subject_lock_is_a_fixed_anchor_never_a_track(cfg):
     assert r.track is None
     vf = reframe_vf.reframe_filter("9:16", _SW, _SH, focus=r.focus, track=None, content_type=r.content_type)
     assert "if(" not in vf and "lt(" not in vf  # _step_expr's hard-cut t-expression is absent -> a constant crop
-    cw, ch, x, y = _crop_box(vf)  # ... and the box parses as four plain ints
+    _cw, _ch, _x, _y = _crop_box(vf)  # ... and the box parses as four plain ints
 
 
 # ---- the guard: the other two defect classes must NOT be captured ----------------------------------
@@ -228,7 +230,15 @@ def test_far_face_clamp_never_loosens_a_gentler_base():
 
 
 def _fp(**kw):
-    base = dict(src_path="x.mp4", cs=0.0, ce=10.0, aspect_value="9:16", src_w=1920, src_h=1080, ass_text="")
+    base = {
+        "src_path": "x.mp4",
+        "cs": 0.0,
+        "ce": 10.0,
+        "aspect_value": "9:16",
+        "src_w": 1920,
+        "src_h": 1080,
+        "ass_text": "",
+    }
     return clip._render_fingerprint(**{**base, **kw})
 
 

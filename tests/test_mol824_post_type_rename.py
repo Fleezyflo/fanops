@@ -1,10 +1,12 @@
 # MOL-824: Post.product_type → Post.post_type with SCHEMA_VERSION 11→12 key migration.
 # P5: a row persisted under the old key keeps its declaration after load. Second migration is a no-op.
 import json
+from pathlib import Path
+
 import fanops.models as models_mod
 from fanops.config import Config
-from fanops.ledger import Ledger, SCHEMA_VERSION, _migrate_v12_rename_post_type
-from fanops.models import Post, ImportedMedia
+from fanops.ledger import SCHEMA_VERSION, Ledger, _migrate_v12_rename_post_type
+from fanops.models import ImportedMedia, Post
 
 
 def _write_legacy_json(cfg, raw):
@@ -25,7 +27,7 @@ def test_post_has_post_type_not_product_type():
 
 
 def test_post_comment_has_no_meta_vocab():
-    text = open(models_mod.__file__).read()
+    text = Path(models_mod.__file__).read_text()
     start = text.index("class Post(BaseModel)")
     end = text.index("class ImportedMedia(BaseModel)")
     post_body = text[start:end]
@@ -34,7 +36,7 @@ def test_post_comment_has_no_meta_vocab():
     # ImportedMedia keeps Meta vocabulary on its own product_type field (next class after Post).
     im_end = text.index("class MomentRequest", end)
     im_body = text[end:im_end]
-    assert "product_type: Optional[str]" in im_body
+    assert "product_type: str | None" in im_body
     assert "AD|FEED|STORY|REELS" in im_body
 
 

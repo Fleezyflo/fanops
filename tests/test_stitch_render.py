@@ -3,24 +3,25 @@
 # impact-cut StitchPlan (idempotent, content-addressed, base fingerprint pinned), then re-route the
 # moment `hook_strategy -> stitch:impact_cut`. Renders nothing — pure ledger mutation, safe in-lock.
 import json
+
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import (
-    Source,
-    Moment,
     Clip,
-    Post,
-    MomentState,
-    SourceState,
     ClipState,
-    StitchState,
-    StitchPlan,
-    PostState,
-    Platform,
     Fmt,
+    Moment,
+    MomentState,
+    Platform,
+    Post,
+    PostState,
+    Source,
+    SourceState,
+    StitchPlan,
+    StitchState,
 )
-from fanops.router import awaiting, CLEAN_FINAL
-from fanops.stitch_render import mine_suggestions, render_approved_stitches, _stitch_clip_id
+from fanops.router import CLEAN_FINAL, awaiting
+from fanops.stitch_render import _stitch_clip_id, mine_suggestions, render_approved_stitches
 
 
 def _seed(cfg, *, peaks, hook_strategy, clip_state=ClipState.rendered):

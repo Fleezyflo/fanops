@@ -14,7 +14,12 @@ source as a RETRIABLE error — never a silent empty transcript. The fallback to
 CLI when faster-whisper is absent is decided in transcribe.py BEFORE this runs."""
 
 from __future__ import annotations
-import argparse, json, os, sys
+
+import argparse
+import contextlib
+import json
+import os
+import sys
 from pathlib import Path
 
 from fanops.config import certifi_ssl_env
@@ -39,10 +44,8 @@ def _seg_quality(s) -> dict:
     for key in ("avg_logprob", "no_speech_prob", "compression_ratio"):
         v = getattr(s, key, None)
         if v is not None:
-            try:
+            with contextlib.suppress(TypeError, ValueError):
                 out[key] = float(v)
-            except (TypeError, ValueError):
-                pass
     return out
 
 

@@ -1,21 +1,24 @@
 # tests/integration/test_studio_real.py — CREATE
-import json, shutil, subprocess
-from datetime import datetime, timezone, timedelta
+import json
+import shutil
+import subprocess
+from datetime import UTC, datetime, timedelta
+
 import pytest
 
 pytest.importorskip("flask")  # studio app needs the optional [studio] extra (Flask)
+from fanops.clip_ffmpeg import ffmpeg_clip_cmd
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.clip_ffmpeg import ffmpeg_clip_cmd
-from fanops.models import Source, Moment, Clip, Post, Platform, PostState, ClipState, MomentState, Fmt
+from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
 
 pytestmark = pytest.mark.integration
 
-NOW = datetime(2026, 6, 6, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 6, 6, 12, 0, tzinfo=UTC)
 
 
 def _z(dt):
-    return dt.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+    return dt.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
 @pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"), reason="needs real ffmpeg/ffprobe")

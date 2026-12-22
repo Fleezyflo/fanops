@@ -1,11 +1,12 @@
 # tests/test_speech_trust_chain.py — Plan G: trusted segments downstream (subs + snap) end-to-end
 from pathlib import Path
+
+from fanops.clip import render_moment
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Source, Moment, MomentState, ClipState, Fmt
-from fanops.clip import render_moment
-from fanops.window_math import snap_window, _trusted_transcript
-from tests.fixtures.speech_segments import talk_seg, LOW_LOGPROB, LEGACY_EN
+from fanops.models import ClipState, Fmt, Moment, MomentState, Source
+from fanops.window_math import _trusted_transcript, snap_window
+from tests.fixtures.speech_segments import LEGACY_EN, LOW_LOGPROB, talk_seg
 
 
 def _fake_run_writing_clip(captured):

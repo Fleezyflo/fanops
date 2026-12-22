@@ -1,13 +1,15 @@
 import shutil
 import subprocess
-import pytest
 from pathlib import Path
-from fanops.config import Config
-from fanops.ledger import Ledger
-from fanops.models import Source, Moment, MomentState, ClipState, Fmt
-from fanops.ids import child_id
+
+import pytest
+
 from fanops.clip import render_moment
 from fanops.clip_ffmpeg import render_reframed, render_supercut_reframed
+from fanops.config import Config
+from fanops.ids import child_id
+from fanops.ledger import Ledger
+from fanops.models import ClipState, Fmt, Moment, MomentState, Source
 
 
 def _muxer_strict_ffmpeg(cmd, **kw):

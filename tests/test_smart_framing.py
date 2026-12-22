@@ -5,22 +5,28 @@
 # _resolve_framing / require_cv2 raise ToolchainMissingError rather than silently centre-crop.
 # Unattributed detection None is UNRESOLVED/UNKNOWN, not a centre 3-tuple as success. Detection
 # inputs are seeded via detect/track/saliency sidecars (write-path); ffmpeg is stubbed at subprocess.run.
-import json, re, shutil, subprocess, types
+import json
+import re
+import shutil
+import subprocess
+import types
 from itertools import pairwise
 from pathlib import Path
+
 import pytest
-from fanops.config import Config
-from fanops.ledger import Ledger
-from fanops.models import Source, Moment, MomentState, Fmt
-from fanops import framing
+
+import fanops.clip as clipmod
+from fanops import framing, reframe_vf
 from fanops.clip import render_account_cut
 from fanops.clip_ffmpeg import ffmpeg_segments_cmd, ffmpeg_supercut_cmd, render_reframed
-from fanops.reframe_vf import reframe_filter, _segments_filter_complex, _ch0_for
-from fanops.render_fingerprint import _render_fingerprint
-import fanops.clip as clipmod
-from fanops import reframe_vf
+from fanops.config import Config
 from fanops.errors import ToolchainMissingError
-from fanops.framing_outcomes import FramingEventType as _FE, FramingOutcome as _FO
+from fanops.framing_outcomes import FramingEventType as _FE
+from fanops.framing_outcomes import FramingOutcome as _FO
+from fanops.ledger import Ledger
+from fanops.models import Fmt, Moment, MomentState, Source
+from fanops.reframe_vf import _ch0_for, _segments_filter_complex, reframe_filter
+from fanops.render_fingerprint import _render_fingerprint
 
 
 @pytest.fixture(autouse=True)
@@ -105,7 +111,7 @@ def test_4tuple_focus_zooms_to_target_face_fraction():
     from fanops.reframe_vf import _FACE_FRAC_TALK
 
     vf = reframe_filter("9:16", 1920, 1080, focus=(0.5, 0.45, 0.30, 0.40), content_type=framing.CT_SINGLE)
-    w, h, x, y = _crop_dims(vf)
+    w, h, _x, _y = _crop_dims(vf)
     assert h < 1080  # zoomed in (crop height below full height)
     assert abs(h - round(1080 * 0.30 / _FACE_FRAC_TALK)) <= 2  # ch = src_h*fh/_FACE_FRAC_TALK, under the cap
     assert abs(w - round(h * 1080 / 1920)) <= 1  # crop keeps 9:16
@@ -233,7 +239,7 @@ def test_subject_focus_picks_dominant_largest_face(tmp_path):
     src = Source(id="s1", source_path="x.mp4", width=1920, height=1080, duration=60.0)
     stats = {"fps": 4.0, "frames": [[[0.2, 0.5, 0.10, 0.45], [0.8, 0.5, 0.30, 0.40]]] * 4}
     _write_detect(cfg, "s1", 10.0, 14.0, stats)
-    fx, fy, fh, ey, fw = framing.subject_focus(cfg, src, start=10.0, end=14.0)
+    fx, _fy, fh, _ey, _fw = framing.subject_focus(cfg, src, start=10.0, end=14.0)
     assert fx == 0.8 and fh == 0.30  # the bigger face wins
 
 
@@ -488,7 +494,7 @@ def _stats(faces_per_frame):
 
 
 def _talk_src(**kw):
-    base = dict(id="s1", source_path="x.mp4", width=1920, height=1080, duration=60.0)
+    base = {"id": "s1", "source_path": "x.mp4", "width": 1920, "height": 1080, "duration": 60.0}
     base.update(kw)
     return Source(**base)
 
@@ -723,8 +729,9 @@ def test_real_opencv_runtime_constructs(tmp_path):
 
 
 def test_framing_runtime_reuses_yunet_once_per_process(tmp_path, monkeypatch):
-    import cv2
     from concurrent.futures import ThreadPoolExecutor
+
+    import cv2
 
     creates = {"n": 0}
     orig = cv2.FaceDetectorYN.create
@@ -820,7 +827,7 @@ def test_sidecar_loaders_reject_nondict_windows(tmp_path):
     # NEVER-raises contract (module docstring): a corrupt sidecar whose "windows" is NOT a dict must yield {}
     # (recompute), never the raw value. Returning a string/list let the caller's `key in cache` / `cache[key]`
     # raise TypeError OUTSIDE the load try -> a crash on the safety-critical reframe path. isinstance-guard both.
-    from fanops.framing import _load_cache, _load_detect_cache, _SIDECAR_V, _DETECT_V
+    from fanops.framing import _DETECT_V, _SIDECAR_V, _load_cache, _load_detect_cache
 
     p = tmp_path / "s.json"
     p.write_text(json.dumps({"v": _SIDECAR_V, "windows": "corrupt-not-a-dict"}))
@@ -965,7 +972,7 @@ def test_subject_focus_picks_real_speaker_over_phantom(tmp_path):
     phantom = [0.75, 0.48, 0.06, 0.43, 0.64]  # phantom near right edge
     stats = {"fps": 4.0, "frames": [[real_face, phantom]] * 4}
     _write_detect(cfg, "s1", 10.0, 14.0, stats)
-    fx, fy, fh, ey, fw = framing.subject_focus(cfg, src, start=10.0, end=14.0)
+    fx, _fy, _fh, _ey, _fw = framing.subject_focus(cfg, src, start=10.0, end=14.0)
     assert abs(fx - 0.30) < 0.01, f"real speaker at x=0.30 must win; got fx={fx}"
 
 
@@ -1008,7 +1015,7 @@ def test_e1b_zoom_backoff_widens_never_cuts():
     target_ch = reframe_vf._zoom_h(
         sh, sh, fh, reframe_vf._FACE_FRAC_TALK, zoom_max=reframe_vf._adaptive_zoom_max(fh, reframe_vf._ZOOM_MAX)
     )
-    cw, ch, x, y = reframe_vf._crop_box(
+    cw, ch, x, _y = reframe_vf._crop_box(
         fx, fy, fh, ey, sw, sh, tw, th, sh, reframe_vf._FACE_FRAC_TALK, reframe_vf._ZOOM_MAX, fw
     )
     assert ch > target_ch  # backed off (widened) to fit the wide face
@@ -1068,7 +1075,7 @@ def test_e2_two_cluster_rejects_centered_single_face_jitter():
 # to the muxed timeline). Helpers are `_e4_`-prefixed so they cannot collide with anything above. ----
 def _e4_ass_ts(t: float) -> str:
     """seconds -> ASS timestamp H:MM:SS.cs (centiseconds)."""
-    cs = int(round(t * 100))
+    cs = round(t * 100)
     h, cs = divmod(cs, 360000)
     m, cs = divmod(cs, 6000)
     s, cs = divmod(cs, 100)
@@ -1145,7 +1152,7 @@ def test_segments_concat_real_ffmpeg_holds_fps_duration_audiosync_no_gap_and_sub
     final join displays at its authored timestamps. On the pre-fix command (no cfr) the concat leaves 2-frame
     gaps -> avg_frame_rate sags (~29.83) and max frame delta ~2/fps; this pins the post-fix invariants."""
     from fanops.clip_ffmpeg import render_reframed
-    from fanops.reframe_apply import _FPS_TOL, _DUR_TOL_S
+    from fanops.reframe_apply import _DUR_TOL_S, _FPS_TOL
 
     fps, dur = 30, 6.0
     # SOLID-BLACK source: the ONLY luminance in the output is the burned white subtitle -> a clean, decodable

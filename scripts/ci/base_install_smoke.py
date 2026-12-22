@@ -19,6 +19,8 @@ Exit 0 = all pass; exit 1 = a smoke assertion failed (prints which). stdlib only
 """
 
 from __future__ import annotations
+
+import importlib.util
 import sys
 import tempfile
 from pathlib import Path
@@ -31,19 +33,14 @@ def _fail(msg: str) -> None:
 
 def main() -> None:
     # 1. cv2 must be ABSENT (proves this really is a no-[framing] install, not a false pass)
-    try:
-        import cv2  # noqa: F401
-
+    if importlib.util.find_spec("cv2") is not None:
         _fail("cv2 IS importable — this is not a clean base install; run without the [framing] extra")
-    except ImportError:
-        pass  # expected
 
     # 2. base package + CLI import
     try:
-        import fanops  # noqa: F401
-        import fanops.cli  # noqa: F401  — the CLI entrypoint module must import on base deps alone
-        from fanops.config import Config
+        importlib.import_module("fanops.cli")  # the CLI entrypoint module must import on base deps alone
         from fanops.clip import _resolve_framing
+        from fanops.config import Config
         from fanops.errors import ToolchainMissingError
     except Exception as e:  # pragma: no cover - the smoke IS the coverage
         _fail(f"base `import fanops`/CLI chain failed: {type(e).__name__}: {e}")
@@ -53,6 +50,7 @@ def main() -> None:
     #    in-process so it does not depend on the console script being on PATH or on a __main__ module.
     import contextlib
     import io as _io
+
     from fanops.cli import main as _cli_main
 
     _buf = _io.StringIO()

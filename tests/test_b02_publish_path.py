@@ -1,12 +1,14 @@
 # B02 publish-path integrity: at-most-once (H01/H02) + only-when-due (M07/M08) + hardening (M09)
+from datetime import UTC, datetime, timedelta
+
 import requests as _rq
-from datetime import datetime, timezone, timedelta
+from tag_line_fakes import qualify_all
+
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Post, Clip, PostState, ClipState, Platform, Moment, MomentState
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState
 from fanops.post.run import publish_due as _publish_due
 from fanops.timeutil import schedule_utc
-from tag_line_fakes import qualify_all
 
 
 def publish_due(cfg, **kw):
@@ -103,7 +105,7 @@ def test_zernio_connection_error_single_attempt_parks_needs_reconcile(tmp_path, 
 
 
 def test_zernio_connect_timeout_retries_then_succeeds(tmp_path, monkeypatch, mocker):
-    from fanops.post.zernio import ZernioPoster, _MAX_RETRIES
+    from fanops.post.zernio import _MAX_RETRIES, ZernioPoster
 
     _live_zernio(monkeypatch)
     cfg = Config(root=tmp_path)
@@ -133,7 +135,7 @@ def test_heal_stranded_submitting_parks_needs_reconcile(tmp_path):
 
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
-    old = iso_z(datetime.now(timezone.utc) - timedelta(hours=2))
+    old = iso_z(datetime.now(UTC) - timedelta(hours=2))
     led.add_post(
         Post(
             id="stuck",
@@ -160,7 +162,7 @@ def test_publish_due_skips_healed_needs_reconcile_post(tmp_path, monkeypatch, mo
 
     _live_zernio(monkeypatch)
     cfg = Config(root=tmp_path)
-    old = iso_z(datetime.now(timezone.utc) - timedelta(hours=2))
+    old = iso_z(datetime.now(UTC) - timedelta(hours=2))
     f = cfg.clips / "c.mp4"
     f.parent.mkdir(parents=True, exist_ok=True)
     f.write_bytes(b"V")
@@ -187,7 +189,7 @@ def test_publish_due_skips_healed_needs_reconcile_post(tmp_path, monkeypatch, mo
     led.save()
     heal_stranded_submitting(cfg)
     log = _zernio_http(mocker)
-    publish_due(cfg, now=iso_z(datetime.now(timezone.utc)))
+    publish_due(cfg, now=iso_z(datetime.now(UTC)))
     assert log["posts"] == 0
     p = Ledger.load(cfg).posts["stuck"]
     assert p.state is PostState.needs_reconcile

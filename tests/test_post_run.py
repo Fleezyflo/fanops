@@ -1,10 +1,13 @@
 import json
+from datetime import UTC
+
 import pytest
+from tag_line_fakes import line, qualify_all
+
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import ErrorKind, Post, Clip, Moment, PostState, ClipState, MomentState, Platform
+from fanops.models import Clip, ClipState, ErrorKind, Moment, MomentState, Platform, Post, PostState
 from fanops.post.run import publish_due as _publish_due
-from tag_line_fakes import line, qualify_all
 
 
 def publish_due(cfg, **kw):
@@ -183,8 +186,9 @@ def test_publishes_only_due_posts(tmp_path, monkeypatch, mocker):
 def test_publish_stamps_published_at(tmp_path, monkeypatch, mocker):
     # content-lifecycle Phase 2: the submitted->published transition stamps a TRUE publish time (aware).
     # approve_post must NOT touch it (published_at is immutable after the stamp).
-    from fanops.timeutil import parse_iso, iso_z
-    from datetime import datetime, timezone
+    from datetime import datetime
+
+    from fanops.timeutil import iso_z, parse_iso
 
     _live(monkeypatch)  # live backend so the post reaches the published stamp
     cfg = Config(root=tmp_path)
@@ -198,7 +202,7 @@ def test_publish_stamps_published_at(tmp_path, monkeypatch, mocker):
     assert p.state is PostState.published
     assert p.published_at and parse_iso(p.published_at).tzinfo is not None
     before = p.published_at
-    led.approve_post("pp", now_iso=iso_z(datetime.now(timezone.utc)))  # a no-op on a non-awaiting post
+    led.approve_post("pp", now_iso=iso_z(datetime.now(UTC)))  # a no-op on a non-awaiting post
     assert led.posts["pp"].published_at == before  # untouched by approve
 
 
@@ -225,6 +229,7 @@ def test_publish_writes_06_published_archive(tmp_path, monkeypatch, mocker):
     # content-lifecycle Phase 3: a published post writes 06_published/<day>/<id>.json with expected fields;
     # the day == the post's published_at day.
     import json
+
     from fanops.timeutil import parse_iso
 
     _live(monkeypatch)  # live backend so the publish (and its archive) fires
@@ -788,6 +793,7 @@ def test_archive_published_is_owner_only_with_no_world_readable_window(tmp_path)
     # L2 (audit): the published-post archive (operator handle + live permalink + creative) is written 0600
     # ATOMICALLY (no write-then-chmod world-readable window) into a 0700 day-dir (not world-listable).
     import stat
+
     from fanops.post.publish_archive import _archive_published
 
     cfg = Config(root=tmp_path)
@@ -827,7 +833,9 @@ def test_archive_published_rewrite_replaces_inode_and_relocks_a_loose_prior_file
     # MOL-728: os.replace swaps in a FRESH 0600 inode, so a re-archive over a record left world-readable by an
     # older build lands owner-only WITHOUT any tighten-after-write chmod, and carries the new content.
     # (reconcile.py re-fires _archive_published on an already-archived post, so re-archive is a live path.)
-    import json, stat
+    import json
+    import stat
+
     from fanops.post.publish_archive import _archive_published
 
     cfg = Config(root=tmp_path)
@@ -844,10 +852,11 @@ def test_archive_published_rewrite_replaces_inode_and_relocks_a_loose_prior_file
 
 
 def _quota_now():
-    from datetime import datetime, timezone
+    from datetime import datetime
+
     from fanops.timeutil import iso_z
 
-    return iso_z(datetime.now(timezone.utc))
+    return iso_z(datetime.now(UTC))
 
 
 def test_daily_account_cap_constant_is_gone():

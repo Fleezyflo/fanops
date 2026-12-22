@@ -3,6 +3,7 @@
 
 import re
 from pathlib import Path
+
 from fanops.hashtags import (
     INT32_MEDIA_COUNT,
     MEGA_MEDIA_FLOOR,

@@ -5,16 +5,17 @@ default, no Blotato dependency). set_env_var is the idempotent .env updater stil
 tab (MUST preserve other keys/secrets); its tests stay here. os.environ mutation is guarded per-test."""
 
 from __future__ import annotations
+
 import subprocess
 import threading
 from pathlib import Path
 
 import pytest
 
+from fanops import autopilot, controlio, daemon
 from fanops.config import Config
 from fanops.errors import LockBusyError
 from fanops.ledger import _file_lock
-from fanops import autopilot, controlio, daemon
 
 
 def _fake_launchctl(**spec):
@@ -69,8 +70,9 @@ def test_set_unset_env_var_sequential_preserves_other_lines(tmp_path):
 def test_set_unset_env_var_lock_busy_raises_oserror(tmp_path, monkeypatch):
     # golive._dual_write catches OSError, not LockBusyError. A timeout must stay on that channel.
     import pytest
-    from fanops.errors import LockBusyError
+
     from fanops import ledger
+    from fanops.errors import LockBusyError
 
     class _Busy:
         def __enter__(self):
@@ -196,9 +198,8 @@ def test_env_rewrite_writes_via_write_text_atomic_inside_lock(tmp_path, monkeypa
     calls: list[Path] = []
 
     def spy(p, text, **kw):
-        with pytest.raises(LockBusyError):
-            with _file_lock(lock_path, timeout=0):
-                pass
+        with pytest.raises(LockBusyError), _file_lock(lock_path, timeout=0):
+            pass
         calls.append(p)
         controlio.write_text_atomic(p, text, **kw)
 

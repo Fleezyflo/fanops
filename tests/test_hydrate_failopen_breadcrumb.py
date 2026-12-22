@@ -4,9 +4,11 @@ A valid linked persona still hydrates (negative control below). Torn personas.js
 ControlFileError — not a logged swallow that returns the account registry."""
 
 import json
+
 import pytest
-from fanops.config import Config
+
 from fanops.accounts import Accounts
+from fanops.config import Config
 from fanops.errors import ControlFileError
 
 
@@ -31,7 +33,7 @@ def test_hydrate_failopen_logs_breadcrumb_on_corrupt_personas(tmp_path):
     )
     cfg.personas_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.personas_path.write_text("{not valid json")
-    with pytest.raises(ControlFileError, match="personas.json"):
+    with pytest.raises(ControlFileError, match=r"personas\.json"):
         Accounts.load(cfg)
 
 

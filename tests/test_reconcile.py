@@ -15,12 +15,14 @@ human reconcile (the digest surfaces them). reconcile_posts:
 """
 
 import itertools
+from datetime import UTC
 
 import pytest
+
 from fanops.config import Config
 from fanops.errors import ZernioAuthError
 from fanops.ledger import Ledger
-from fanops.models import ErrorKind, Post, PostState, Platform
+from fanops.models import ErrorKind, Platform, Post, PostState
 from fanops.reconcile import reconcile_due, reconcile_posts
 
 
@@ -79,7 +81,7 @@ def test_an_unresolved_observation_leaves_the_row_byte_identical(tmp_path):
     # stamped "stuck 12h" is wrong an hour later, and while it existed it doubled as the do-not-look-again
     # latch that made a strand silent. So an unresolved observation writes nothing at all: both a 12h-late
     # post and a fresh one come out of the pass byte-for-byte as they went in.
-    from datetime import datetime, timezone, timedelta
+    from datetime import datetime, timedelta
 
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
@@ -94,7 +96,7 @@ def test_an_unresolved_observation_leaves_the_row_byte_identical(tmp_path):
                 caption="x",
                 state=PostState.needs_reconcile,
                 submission_id=f"s_{pid}",
-                scheduled_time=(datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat(),
+                scheduled_time=(datetime.now(UTC) - timedelta(hours=hours)).isoformat(),
             )
         )
     before = {pid: led.posts[pid].model_dump() for pid in ("late", "fresh")}
@@ -472,7 +474,8 @@ def test_reconcile_does_not_poll_a_client_token_post(tmp_path, monkeypatch):
 def test_reconcile_due_zernio_leftover_cuid_escalates_submitting_without_get(tmp_path, monkeypatch, mocker):
     # Leftover Postiz cuid on a Zernio channel is unpollable (GET 400s) but still visited.
     # Real-id submitting past 24h -> needs_reconcile; do not auto-failed. GET never called.
-    from datetime import datetime, timezone, timedelta
+    from datetime import datetime, timedelta
+
     from fanops.accounts import add_account, set_backend
 
     monkeypatch.setenv("FANOPS_POSTER", "zernio")
@@ -498,7 +501,7 @@ def test_reconcile_due_zernio_leftover_cuid_escalates_submitting_without_get(tmp
             caption="x",
             state=PostState.submitting,
             submission_id="cmqeb1uuv0001o579bjcdj7my",
-            scheduled_time=(datetime.now(timezone.utc) - timedelta(hours=25)).isoformat(),
+            scheduled_time=(datetime.now(UTC) - timedelta(hours=25)).isoformat(),
         )
     )
     led.save()
@@ -755,7 +758,7 @@ def test_reconcile_published_post_is_archived(tmp_path):
 def test_submitting_escalate_to_needs_reconcile_past_deadline_with_fake_token(tmp_path):
     # I5: a `submitting` post crash-stranded >24h on a never-real fanops_ token cannot be polled.
     # Parks needs_reconcile (no error_kind) so auto-heal can still bind. Never GET. Never failed.
-    from datetime import datetime, timezone, timedelta
+    from datetime import datetime, timedelta
 
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
@@ -769,7 +772,7 @@ def test_submitting_escalate_to_needs_reconcile_past_deadline_with_fake_token(tm
             caption="x",
             state=PostState.submitting,
             submission_id="fanops_abc",
-            scheduled_time=(datetime.now(timezone.utc) - timedelta(hours=30)).isoformat(),
+            scheduled_time=(datetime.now(UTC) - timedelta(hours=30)).isoformat(),
         )
     )
     polled = []
@@ -784,15 +787,16 @@ def test_submitting_escalate_to_needs_reconcile_past_deadline_with_fake_token(tm
 def test_unpollable_age_close_stays_out_of_studio_rearm(tmp_path):
     # An aged birth token must not become failed/unknown: recover_posts rearms that bucket and
     # clears submission_id. needs_reconcile is the park; the real-id submitting rung stays.
-    from datetime import datetime, timezone, timedelta
+    from datetime import datetime, timedelta
+
+    from fanops import reconcile as rec_mod
     from fanops.studio.actions_recover import recover_posts
     from fanops.studio.views_posted import _RETRYABLE_FAILURES
-    from fanops import reconcile as rec_mod
 
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
-    old = (datetime.now(timezone.utc) - timedelta(hours=30)).isoformat()
-    now = datetime.now(timezone.utc)
+    old = (datetime.now(UTC) - timedelta(hours=30)).isoformat()
+    now = datetime.now(UTC)
     for pid, state in (("sub", PostState.submitting), ("sent", PostState.submitted)):
         led.add_post(
             Post(
@@ -874,7 +878,7 @@ def test_unpollable_age_close_stays_out_of_studio_rearm(tmp_path):
 
 def test_submitting_not_escalated_when_fresh(tmp_path):
     # A submitting post only a few hours past schedule is left untouched (slow submit, not crash-stranded).
-    from datetime import datetime, timezone, timedelta
+    from datetime import datetime, timedelta
 
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
@@ -888,7 +892,7 @@ def test_submitting_not_escalated_when_fresh(tmp_path):
             caption="x",
             state=PostState.submitting,
             submission_id="fanops_abc",
-            scheduled_time=(datetime.now(timezone.utc) - timedelta(hours=2)).isoformat(),
+            scheduled_time=(datetime.now(UTC) - timedelta(hours=2)).isoformat(),
         )
     )
     polled = []
@@ -903,7 +907,7 @@ def test_submitting_real_token_ALSO_escalates_past_deadline(tmp_path):
     # (reconcile.py:76) — false when the platform deleted the post or the integration was removed. PD-2 (a):
     # the SAME age ladder applies to a real id. (Escalation moves it to needs_reconcile — still polled, NOT
     # a re-queueable state, so it cannot double-post.) This INVERTS the pre-S04 characterization test.
-    from datetime import datetime, timezone, timedelta
+    from datetime import datetime, timedelta
 
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
@@ -917,7 +921,7 @@ def test_submitting_real_token_ALSO_escalates_past_deadline(tmp_path):
             caption="x",
             state=PostState.submitting,
             submission_id="blotato_REAL_1",
-            scheduled_time=(datetime.now(timezone.utc) - timedelta(hours=30)).isoformat(),
+            scheduled_time=(datetime.now(UTC) - timedelta(hours=30)).isoformat(),
         )
     )
     led = reconcile_posts(led, cfg, get_status=lambda sid: {"status": "in-progress"})
@@ -928,7 +932,8 @@ def test_submitting_real_token_ALSO_escalates_past_deadline(tmp_path):
 def test_no_age_makes_an_unresolved_post_terminal(tmp_path):
     # Aged needs_reconcile birth token, no live lineage: not in-flight. One terminal reason.
     # A second pass does not rewrite it. Never GET. Not queued — can_promote is false.
-    from datetime import datetime, timezone, timedelta
+    from datetime import datetime, timedelta
+
     from fanops.post.publish_requeue import _requeue_rate_limited_for_daemon
     from fanops.reconcile import _BIRTH_NOT_PROMOTABLE
     from fanops.studio.views_schedule import inflight_watch
@@ -945,7 +950,7 @@ def test_no_age_makes_an_unresolved_post_terminal(tmp_path):
             caption="x",
             state=PostState.needs_reconcile,
             submission_id="fanops_abc",
-            scheduled_time=(datetime.now(timezone.utc) - timedelta(hours=80)).isoformat(),
+            scheduled_time=(datetime.now(UTC) - timedelta(hours=80)).isoformat(),
         )
     )
     polled = []
@@ -1017,7 +1022,7 @@ def test_a_real_token_past_the_old_horizon_is_also_untouched(tmp_path):
     # The other half of the inversion, on the axis the OLD ladder was widened over: token provenance. A
     # real backend id 80h past schedule was given up exactly like a fake one. Now neither is: the token
     # kind never mattered to the question, and the question is no longer asked by an age.
-    from datetime import datetime, timezone, timedelta
+    from datetime import datetime, timedelta
 
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
@@ -1031,7 +1036,7 @@ def test_a_real_token_past_the_old_horizon_is_also_untouched(tmp_path):
             caption="x",
             state=PostState.needs_reconcile,
             submission_id="z_REAL_1",
-            scheduled_time=(datetime.now(timezone.utc) - timedelta(hours=80)).isoformat(),
+            scheduled_time=(datetime.now(UTC) - timedelta(hours=80)).isoformat(),
         )
     )
     before = led.posts["pr"].model_dump()
@@ -1057,7 +1062,7 @@ def test_terminal_ladder_matrix(tmp_path, backend, poll, token, reason, monkeypa
     # fanops_ birth token is not polled. Past the escalate window, with no live lineage, it leaves the
     # in-flight strip as rejected — not queued, not failed, birth token kept.
     monkeypatch.setenv("FANOPS_POSTER", backend)
-    from datetime import datetime, timezone, timedelta
+    from datetime import datetime, timedelta
 
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
@@ -1072,7 +1077,7 @@ def test_terminal_ladder_matrix(tmp_path, backend, poll, token, reason, monkeypa
             state=PostState.needs_reconcile,
             submission_id=token,
             error_reason=(reason or None),
-            scheduled_time=(datetime.now(timezone.utc) - timedelta(hours=73)).isoformat(),
+            scheduled_time=(datetime.now(UTC) - timedelta(hours=73)).isoformat(),
         )
     )
     before = led.posts["m"].model_dump()
@@ -1116,7 +1121,7 @@ def test_needs_reconcile_poll_promotes_within_the_window_before_giveup(tmp_path)
     # still POLLED, and a published poll promotes it. The terminal only pre-empts the poll ONCE past 72h — so
     # a genuine resolution before the deadline is never discarded (this is why escalation at 24h -> the still-
     # polled needs_reconcile column recovers a real post in the 24h..72h window).
-    from datetime import datetime, timezone, timedelta
+    from datetime import datetime, timedelta
 
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
@@ -1130,7 +1135,7 @@ def test_needs_reconcile_poll_promotes_within_the_window_before_giveup(tmp_path)
             caption="x",
             state=PostState.needs_reconcile,
             submission_id="blotato_REAL",
-            scheduled_time=(datetime.now(timezone.utc) - timedelta(hours=48)).isoformat(),
+            scheduled_time=(datetime.now(UTC) - timedelta(hours=48)).isoformat(),
         )
     )
     led = reconcile_posts(
@@ -1150,7 +1155,7 @@ def test_an_unresolved_observation_never_writes_a_re_queueable_state(tmp_path):
     # RE-QUEUEABLE (_requeue_transient_failed_for_daemon reads posts_in_state(failed)), so anything able to
     # write it from an ABSENCE of evidence licences a second publish of a post that may well be live. An
     # unresolved observation therefore writes no state at all — not `failed`, not a label, nothing.
-    from datetime import datetime, timezone, timedelta
+    from datetime import datetime, timedelta
 
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
@@ -1164,7 +1169,7 @@ def test_an_unresolved_observation_never_writes_a_re_queueable_state(tmp_path):
             caption="x",
             state=PostState.needs_reconcile,
             submission_id="blotato_REAL",
-            scheduled_time=(datetime.now(timezone.utc) - timedelta(hours=80)).isoformat(),
+            scheduled_time=(datetime.now(UTC) - timedelta(hours=80)).isoformat(),
         )
     )
     before = led.posts["pl"].model_dump()
@@ -1179,7 +1184,7 @@ def test_reconcile_visits_a_post_carrying_a_transient_reason(tmp_path, mocker):
     # A post carrying a pre-existing reason must STILL be visited — the any-non-empty-error_reason latch made
     # it silent from pass one. It is visited AND its reason is left alone: the visit no longer overwrites the
     # field, because nothing in this pass has anything true to say about why the post is unresolved.
-    from datetime import datetime, timezone, timedelta
+    from datetime import datetime, timedelta
 
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
@@ -1195,7 +1200,7 @@ def test_reconcile_visits_a_post_carrying_a_transient_reason(tmp_path, mocker):
             state=PostState.submitting,
             submission_id="fanops_x",
             error_reason=reason,
-            scheduled_time=(datetime.now(timezone.utc) - timedelta(hours=10)).isoformat(),
+            scheduled_time=(datetime.now(UTC) - timedelta(hours=10)).isoformat(),
         )
     )
     polled = []
@@ -1209,7 +1214,7 @@ def test_reconcile_visits_a_post_carrying_a_transient_reason(tmp_path, mocker):
 def test_reconcile_never_guesses_a_fate_on_error(tmp_path):
     # CONTRACT — the prime directive. A RAISING poll is not evidence a post failed/published. Within the
     # deadlines, such a post is PARKED (state untouched), never guessed into a terminal.
-    from datetime import datetime, timezone, timedelta
+    from datetime import datetime, timedelta
 
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
@@ -1223,7 +1228,7 @@ def test_reconcile_never_guesses_a_fate_on_error(tmp_path):
             caption="x",
             state=PostState.needs_reconcile,
             submission_id="blotato_REAL",
-            scheduled_time=(datetime.now(timezone.utc) - timedelta(hours=10)).isoformat(),
+            scheduled_time=(datetime.now(UTC) - timedelta(hours=10)).isoformat(),
         )
     )
 
@@ -1243,7 +1248,8 @@ def test_report_terminals_previews_the_escalation_and_the_lateness_and_writes_no
     #           declared it lost; now it previews as LATENESS ONLY (would_set_state == state).
     #   fresh — 2h `submitting`, client token: previews nothing at all.
     # And, as before, the whole call WRITES NOTHING.
-    from datetime import datetime, timezone, timedelta
+    from datetime import datetime, timedelta
+
     from fanops.reconcile import report_terminals
 
     cfg = Config(root=tmp_path)
@@ -1258,7 +1264,7 @@ def test_report_terminals_previews_the_escalation_and_the_lateness_and_writes_no
             caption="x",
             state=PostState.submitting,
             submission_id="fanops_y",
-            scheduled_time=(datetime.now(timezone.utc) - timedelta(hours=30)).isoformat(),
+            scheduled_time=(datetime.now(UTC) - timedelta(hours=30)).isoformat(),
         )
     )
     led.add_post(
@@ -1271,7 +1277,7 @@ def test_report_terminals_previews_the_escalation_and_the_lateness_and_writes_no
             caption="x",
             state=PostState.needs_reconcile,
             submission_id="blotato_REAL",
-            scheduled_time=(datetime.now(timezone.utc) - timedelta(hours=80)).isoformat(),
+            scheduled_time=(datetime.now(UTC) - timedelta(hours=80)).isoformat(),
         )
     )
     led.add_post(
@@ -1284,7 +1290,7 @@ def test_report_terminals_previews_the_escalation_and_the_lateness_and_writes_no
             caption="x",
             state=PostState.submitting,
             submission_id="fanops_z",
-            scheduled_time=(datetime.now(timezone.utc) - timedelta(hours=2)).isoformat(),
+            scheduled_time=(datetime.now(UTC) - timedelta(hours=2)).isoformat(),
         )
     )
     rows = report_terminals(led)
@@ -1304,12 +1310,13 @@ def test_report_terminals_previews_the_escalation_and_the_lateness_and_writes_no
 def test_pending_lateness_lists_only_overdue_pending_posts(tmp_path):
     # MOL-791: lateness is "the backend has not published by the schedule": a pending post past its
     # scheduled_time is late; one scheduled in the future is not, and neither is a resting post.
-    from datetime import datetime, timezone, timedelta
+    from datetime import datetime, timedelta
+
     from fanops.reconcile import pending_lateness
 
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
-    stale = (datetime.now(timezone.utc) - timedelta(hours=30)).isoformat()
+    stale = (datetime.now(UTC) - timedelta(hours=30)).isoformat()
     led.add_post(
         Post(
             id="silent",
@@ -1333,7 +1340,7 @@ def test_pending_lateness_lists_only_overdue_pending_posts(tmp_path):
             caption="x",
             state=PostState.submitting,
             submission_id="z_3",
-            scheduled_time=(datetime.now(timezone.utc) + timedelta(hours=3)).isoformat(),
+            scheduled_time=(datetime.now(UTC) + timedelta(hours=3)).isoformat(),
         )
     )
     led.add_post(
@@ -1361,7 +1368,7 @@ def test_a_parked_post_is_re_visited_and_re_logged_every_pass(tmp_path, mocker):
     # mentioning it again. With nothing stamped, nothing suppresses — a post that is still unresolved is
     # visited and logged on EVERY pass (which is what a monitor needs), while the ledger row does not move
     # a byte across either of them.
-    from datetime import datetime, timezone, timedelta
+    from datetime import datetime, timedelta
 
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
@@ -1375,7 +1382,7 @@ def test_a_parked_post_is_re_visited_and_re_logged_every_pass(tmp_path, mocker):
             caption="x",
             state=PostState.needs_reconcile,
             submission_id="fanops_abc",
-            scheduled_time=(datetime.now(timezone.utc) - timedelta(hours=10)).isoformat(),
+            scheduled_time=(datetime.now(UTC) - timedelta(hours=10)).isoformat(),
         )
     )
     before = led.posts["pk"].model_dump()
@@ -1396,13 +1403,14 @@ def test_a_parked_post_is_re_visited_and_re_logged_every_pass(tmp_path, mocker):
 
 # ---- Sprint 4: heal crash-stranded submitting (no submission_id) ----
 def test_heal_stranded_submitting_no_sid_back_to_queued(tmp_path):
-    from datetime import datetime, timezone, timedelta
+    from datetime import datetime, timedelta
+
     from fanops.reconcile import heal_stranded_submitting
     from fanops.timeutil import iso_z
 
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
-    old = iso_z(datetime.now(timezone.utc) - timedelta(hours=2))
+    old = iso_z(datetime.now(UTC) - timedelta(hours=2))
     led.add_post(
         Post(
             id="stuck",
@@ -1422,13 +1430,14 @@ def test_heal_stranded_submitting_no_sid_back_to_queued(tmp_path):
 
 
 def test_heal_submitting_with_real_sid_unchanged(tmp_path):
-    from datetime import datetime, timezone, timedelta
+    from datetime import datetime, timedelta
+
     from fanops.reconcile import heal_stranded_submitting
     from fanops.timeutil import iso_z
 
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
-    old = iso_z(datetime.now(timezone.utc) - timedelta(hours=2))
+    old = iso_z(datetime.now(UTC) - timedelta(hours=2))
     led.add_post(
         Post(
             id="real",
@@ -1460,7 +1469,7 @@ def _zernio_env(monkeypatch):
 
 
 def _seed(cfg, pid, state, sub, *, url=None, hours_ago=1, account="a", platform=Platform.instagram, error_reason=None):
-    from datetime import datetime, timezone, timedelta
+    from datetime import datetime, timedelta
 
     led = Ledger.load(cfg)
     led.add_post(
@@ -1475,7 +1484,7 @@ def _seed(cfg, pid, state, sub, *, url=None, hours_ago=1, account="a", platform=
             submission_id=sub,
             public_url=url,
             error_reason=error_reason,
-            scheduled_time=(datetime.now(timezone.utc) - timedelta(hours=hours_ago)).isoformat(),
+            scheduled_time=(datetime.now(UTC) - timedelta(hours=hours_ago)).isoformat(),
         )
     )
     led.save()
@@ -1873,6 +1882,7 @@ def test_reconcile_reads_skips_a_channel_still_routed_to_the_retired_backend(tmp
     # FANOPS_POSTER never re-bridges it — its id belongs to the retired backend. Logged as work not done; the
     # unregistered handle beside it still bridges to the global and is polled.
     import json
+
     from fanops.reconcile_mirror import _reconcile_reads
 
     monkeypatch.setenv("FANOPS_POSTER", "zernio")
@@ -1918,7 +1928,7 @@ def test_reconcile_reads_skips_a_channel_still_routed_to_the_retired_backend(tmp
 def _tiktok_unbound(
     led, pid, *, sub="fanops_tok", caption="beat drop #fyp", account_id="integ-1", scheduled_time=None, candidate=None
 ):
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     led.add_post(
         Post(
@@ -1930,7 +1940,7 @@ def _tiktok_unbound(
             caption=caption,
             state=PostState.needs_reconcile,
             submission_id=sub,
-            scheduled_time=scheduled_time or datetime.now(timezone.utc).isoformat(),
+            scheduled_time=scheduled_time or datetime.now(UTC).isoformat(),
             reconcile_candidate_id=candidate,
         )
     )
@@ -1949,6 +1959,7 @@ def test_vendor_lookup_follows_the_cursor_and_stops_at_its_page_bound(tmp_path, 
     # v2 GET /posts pages by cursor, and a search page can be short or empty while hasMore holds: the caption match
     # on page 2 is found, and a list whose hasMore never clears is read at most _VENDOR_LOOKUP_MAX_PAGES times.
     from types import SimpleNamespace
+
     from fanops import reconcile as rec_mod
 
     cfg = Config(root=tmp_path)
@@ -2141,7 +2152,8 @@ def test_vendor_lookup_permalink_promotes_without_caption(tmp_path, monkeypatch)
 
 def test_promote_bound_publish_refuses_held_id(tmp_path):
     # Both binds (candidate and vendor lookup) promote here, so a held id is refused on either.
-    from datetime import datetime, timezone
+    from datetime import datetime
+
     from fanops import reconcile as rec_mod
     from fanops.log import get_logger
 
@@ -2163,7 +2175,7 @@ def test_promote_bound_publish_refuses_held_id(tmp_path):
     )
     post = led.posts["pv"]
     log = get_logger(cfg)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     url = "https://www.tiktok.com/@wahed_bared/video/9"
     assert rec_mod._promote_bound_publish(cfg, led, post, log, now, captured_url=url, new_sub="z_held") is False
     assert led.posts["pv"].state is PostState.needs_reconcile
@@ -2248,14 +2260,15 @@ def _live_lineage(led):
 def test_aged_birth_token_remints_onto_a_future_slot(tmp_path):
     # can_promote: clear the unpollable reason, queued, future slot, birth token kept.
     # A real vendor id on a live lineage is not queued. A birth token inside the window stays.
-    from datetime import datetime, timedelta, timezone
-    from fanops.timeutil import parse_iso
+    from datetime import datetime, timedelta
+
     from fanops.studio.views_schedule import inflight_watch
+    from fanops.timeutil import parse_iso
 
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
     _live_lineage(led)
-    now = datetime(2026, 11, 1, tzinfo=timezone.utc)
+    now = datetime(2026, 11, 1, tzinfo=UTC)
     old = (now - timedelta(hours=40)).isoformat()
     fresh = (now - timedelta(hours=2)).isoformat()
     reason = "unpollable fanops_* after 40h: GET 400 Invalid post ID; remint maybe-sent"
@@ -2332,13 +2345,14 @@ def test_aged_birth_token_remints_onto_a_future_slot(tmp_path):
 def test_submitting_birth_token_remints_on_the_next_pass(tmp_path):
     # First pass still parks submitting -> needs_reconcile. The pass that finds it already
     # needs_reconcile, past the window, and promotable, returns it to a future queued slot.
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
+
     from fanops.timeutil import parse_iso
 
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
     _live_lineage(led)
-    now = datetime(2026, 11, 1, tzinfo=timezone.utc)
+    now = datetime(2026, 11, 1, tzinfo=UTC)
     led.add_post(
         Post(
             id="ps",
@@ -2368,13 +2382,14 @@ def test_submitting_birth_token_remints_on_the_next_pass(tmp_path):
 def test_published_no_url_terminal_after_age_window(tmp_path):
     # No https URL after the window: one terminal reason, off the strip, not rewritten next pass.
     # Inside the window the row stays needs_reconcile. A non-https body is not turned into a URL.
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
+
     from fanops.reconcile import _MISSING_URL_TERMINAL
     from fanops.studio.views_schedule import inflight_watch
 
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
-    now = datetime(2026, 11, 1, tzinfo=timezone.utc)
+    now = datetime(2026, 11, 1, tzinfo=UTC)
     old = (now - timedelta(hours=80)).isoformat()
     fresh = (now - timedelta(hours=3)).isoformat()
 
@@ -2521,11 +2536,11 @@ _AWAITING_PERMALINK = (
 def test_awaiting_permalink_captures_https_even_past_the_window(tmp_path):
     # Later pass with a real https permalink promotes. The age window does not win.
     # A non-https body is not copied onto the post.
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
 
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
-    now = datetime(2026, 11, 1, tzinfo=timezone.utc)
+    now = datetime(2026, 11, 1, tzinfo=UTC)
     old = (now - timedelta(hours=80)).isoformat()
     url = "https://www.instagram.com/p/backfill/"
     led.add_post(
@@ -2576,14 +2591,15 @@ def test_awaiting_permalink_terminal_after_age_window(tmp_path):
     # No https after the window: one missing-url terminal, off the strip, not rewritten.
     # Inside the window the awaiting reason is left alone. A different reason is not this path.
     # Published with no https uses that same terminal. A permalink still on the body is kept.
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
+
     from fanops.post.publish_requeue import _requeue_rate_limited_for_daemon
     from fanops.reconcile import _MISSING_URL_TERMINAL
     from fanops.studio.views_schedule import inflight_watch
 
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
-    now = datetime(2026, 11, 1, tzinfo=timezone.utc)
+    now = datetime(2026, 11, 1, tzinfo=UTC)
     old = (now - timedelta(hours=80)).isoformat()
     fresh = (now - timedelta(hours=3)).isoformat()
 
@@ -2655,11 +2671,11 @@ def test_awaiting_permalink_terminal_after_age_window(tmp_path):
 
 def test_awaiting_permalink_poll_error_is_not_a_terminal(tmp_path):
     # A failed read is not "still no https". The row stays for a later pass that can capture.
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
 
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
-    now = datetime(2026, 11, 1, tzinfo=timezone.utc)
+    now = datetime(2026, 11, 1, tzinfo=UTC)
     led.add_post(
         Post(
             id="down",
@@ -2686,14 +2702,15 @@ def test_awaiting_permalink_poll_error_is_not_a_terminal(tmp_path):
 
 def test_awaiting_permalink_birth_token_keeps_remint(tmp_path):
     # This reason on a birth token is still 1344's remint, or the not-promotable reject.
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
+
     from fanops.reconcile import _BIRTH_NOT_PROMOTABLE
     from fanops.timeutil import parse_iso
 
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
     _live_lineage(led)
-    now = datetime(2026, 11, 1, tzinfo=timezone.utc)
+    now = datetime(2026, 11, 1, tzinfo=UTC)
     old = (now - timedelta(hours=40)).isoformat()
     led.add_post(
         Post(

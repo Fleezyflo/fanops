@@ -7,7 +7,9 @@ PreToolUse; mirrors the plugin's event mapping (Bash->bash, Edit/Write/MultiEdit
 None=all). Fails OPEN on any error so a runner bug never blocks a tool call.
 """
 
-import sys, os, json
+import json
+import os
+import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "hookify_vendor"))
@@ -15,7 +17,7 @@ sys.path.insert(0, os.path.join(HERE, "hookify_vendor"))
 try:
     from config_loader import load_rules
     from rule_engine import RuleEngine
-except Exception as e:  # noqa: BLE001 — fail open, never block on a load error
+except Exception as e:
     print(json.dumps({"systemMessage": f"hookify-run load error: {e}"}))
     sys.exit(0)
 
@@ -37,7 +39,7 @@ def main():
     try:
         rules = load_rules(event=event)
         result = RuleEngine().evaluate_rules(rules, data)
-    except Exception as e:  # noqa: BLE001 — fail open
+    except Exception as e:
         print(json.dumps({"systemMessage": f"hookify-run error: {e}"}))
         sys.exit(0)
     if result:

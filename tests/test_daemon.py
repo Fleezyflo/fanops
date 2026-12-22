@@ -5,15 +5,18 @@ install/status/stop are tested with `subprocess.run` mocked — NO real launchct
 sandboxed). The heartbeat parse is pinned against the REAL run.log line shape (log.py)."""
 
 from __future__ import annotations
-import json, os, plistlib, subprocess
-from datetime import datetime, timedelta, timezone
+
+import json
+import os
+import plistlib
+import subprocess
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from fanops import daemon, daemon_studio
 from fanops.config import Config
 from fanops.errors import ToolchainMissingError
-from fanops import daemon
-from fanops import daemon_studio
 
 
 def _heartbeat_line(ts: str, *, code: str = "deadbeef") -> str:
@@ -229,7 +232,7 @@ def test_install_raises_clean_when_launchctl_absent(tmp_path, monkeypatch):
 def test_status_alive_on_fresh_heartbeat(tmp_path, monkeypatch):
     cfg = Config(root=tmp_path)
     cfg.reports.mkdir(parents=True, exist_ok=True)
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(UTC).isoformat()
     cfg.log_path.write_text(_heartbeat_line(now))
     fake = _fake_launchctl(list=(0, '\t"PID" = 4321;\n\t"LastExitStatus" = 0;\n'))
     monkeypatch.setattr(daemon.subprocess, "run", fake)
@@ -246,7 +249,7 @@ def test_status_crash_loop_is_fail_despite_fresh_activity(tmp_path, monkeypatch)
     monkeypatch.setenv("HOME", str(tmp_path))
     cfg = Config(root=tmp_path)
     cfg.reports.mkdir(parents=True, exist_ok=True)
-    old = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()
+    old = (datetime.now(UTC) - timedelta(hours=2)).isoformat()
     cfg.log_path.write_text(_heartbeat_line(old))
     _append_log_line(cfg, stage="llm")
     monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl(list=(0, '\t"LastExitStatus" = 2;\n')))
@@ -263,7 +266,7 @@ def test_status_crash_loop_treats_nonpositive_pid_as_absent(tmp_path, monkeypatc
     monkeypatch.setenv("HOME", str(tmp_path))
     cfg = Config(root=tmp_path)
     cfg.reports.mkdir(parents=True, exist_ok=True)
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(UTC).isoformat()
     cfg.log_path.write_text(_heartbeat_line(now))
     monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl(list=(0, '\t"PID" = -1;\n\t"LastExitStatus" = 2;\n')))
 
@@ -276,7 +279,7 @@ def test_status_running_pid_with_old_nonzero_exit_stays_alive(tmp_path, monkeypa
     monkeypatch.setenv("HOME", str(tmp_path))
     cfg = Config(root=tmp_path)
     cfg.reports.mkdir(parents=True, exist_ok=True)
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(UTC).isoformat()
     cfg.log_path.write_text(_heartbeat_line(now))
     monkeypatch.setattr(
         daemon.subprocess, "run", _fake_launchctl(list=(0, '\t"PID" = 4321;\n\t"LastExitStatus" = 2;\n'))
@@ -292,7 +295,7 @@ def test_status_clean_exit_without_pid_is_not_a_crash_loop(tmp_path, monkeypatch
     monkeypatch.setenv("HOME", str(tmp_path))
     cfg = Config(root=tmp_path)
     cfg.reports.mkdir(parents=True, exist_ok=True)
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(UTC).isoformat()
     cfg.log_path.write_text(_heartbeat_line(now))
     monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl(list=(0, '\t"LastExitStatus" = 0;\n')))
 
@@ -306,7 +309,7 @@ def test_status_clean_exit_without_pid_is_not_a_crash_loop(tmp_path, monkeypatch
 def test_status_stale_on_old_heartbeat(tmp_path, monkeypatch):
     cfg = Config(root=tmp_path)
     cfg.reports.mkdir(parents=True, exist_ok=True)
-    old = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()  # 3600s >> 3*600
+    old = (datetime.now(UTC) - timedelta(hours=1)).isoformat()  # 3600s >> 3*600
     cfg.log_path.write_text(_heartbeat_line(old))
     monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl(list=(0, '\t"PID" = 7;\n')))
 
@@ -318,6 +321,7 @@ def test_status_stale_on_old_heartbeat(tmp_path, monkeypatch):
 
 def _hold_lock(cfg, body: dict | None = None):
     import fcntl
+
     from fanops.pipeline_run import _lock_path
 
     lp = _lock_path(cfg)
@@ -334,7 +338,7 @@ def _hold_lock(cfg, body: dict | None = None):
 def _append_log_line(cfg, *, stage="stage", ts=None):
     """Append one run.log line at `ts` (any stage) — the activity signal status now keys ALIVE off."""
     cfg.reports.mkdir(parents=True, exist_ok=True)
-    ts = ts or datetime.now(timezone.utc).isoformat()
+    ts = ts or datetime.now(UTC).isoformat()
     rec = {"ts": ts, "level": "info", "stage": stage, "unit_id": "-", "outcome": "ok"}
     with cfg.log_path.open("a") as fh:
         fh.write(json.dumps(rec) + "\n")
@@ -357,7 +361,7 @@ def test_status_alive_mid_pass_despite_stale_heartbeat(tmp_path, monkeypatch):
 
     cfg = Config(root=tmp_path)
     cfg.reports.mkdir(parents=True, exist_ok=True)
-    old = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
+    old = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
     cfg.log_path.write_text(_heartbeat_line(old))
     _append_log_line(cfg, stage="llm")  # fresh activity: the held stage IS still emitting
     monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl(list=(0, '\t"PID" = 7;\n')))
@@ -382,7 +386,7 @@ def test_status_stage_stuck_when_stage_held_and_log_silent(tmp_path, monkeypatch
 
     cfg = Config(root=tmp_path)
     cfg.reports.mkdir(parents=True, exist_ok=True)
-    silent_ts = datetime.now(timezone.utc) - timedelta(seconds=_STAGE_HANG_CEILING_S + 120)
+    silent_ts = datetime.now(UTC) - timedelta(seconds=_STAGE_HANG_CEILING_S + 120)
     cfg.log_path.write_text("")  # only the silent line below is in run.log
     _append_log_line(cfg, stage="transcribe", ts=silent_ts.isoformat())
     monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl(list=(0, '\t"PID" = 7;\n')))
@@ -405,7 +409,7 @@ def test_status_stage_stuck_when_stage_held_and_log_silent(tmp_path, monkeypatch
 def test_status_stale_without_lease_unchanged(tmp_path, monkeypatch):
     cfg = Config(root=tmp_path)
     cfg.reports.mkdir(parents=True, exist_ok=True)
-    old = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
+    old = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
     cfg.log_path.write_text(_heartbeat_line(old))
     monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl(list=(0, '\t"PID" = 7;\n')))
     rep = daemon.status(cfg, interval=600)
@@ -430,7 +434,7 @@ def test_status_rc6_noisy_failure_loop_is_no_longer_hidden(tmp_path, monkeypatch
     # primary verdict stays `alive`; `pass_verdict` now NAMES the prolonged non-completion.
     cfg = Config(root=tmp_path)
     cfg.reports.mkdir(parents=True, exist_ok=True)
-    old = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()
+    old = (datetime.now(UTC) - timedelta(hours=2)).isoformat()
     cfg.log_path.write_text(_heartbeat_line(old))  # last SUCCESSFUL pass: 2h ago
     _append_log_line(cfg, stage="llm")  # but fresh activity THIS tick (the noise)
     monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl(list=(0, '\t"PID" = 7;\n')))
@@ -456,7 +460,7 @@ def test_status_rc6_healthy_completing_passes(tmp_path, monkeypatch):
     # PRESERVED: a FRESH loop heartbeat (a pass just completed) -> `alive` + "passes completing".
     cfg = Config(root=tmp_path)
     cfg.reports.mkdir(parents=True, exist_ok=True)
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(UTC).isoformat()
     cfg.log_path.write_text(_heartbeat_line(now))
     monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl(list=(0, '\t"PID" = 7;\n')))
     rep = daemon.status(cfg, interval=600)
@@ -485,8 +489,8 @@ def test_status_and_doctor_agree_no_split_brain(tmp_path, monkeypatch, scenario)
     """THE anti-split-brain assertion (the test that would have caught the old bug): daemon.status and
     doctor._daemon_liveness_check derive alive/dead from the SAME liveness owner (daemon_progress), so
     they MUST agree on every fixture. Backlog is kept empty so the only signal is liveness."""
-    from fanops.health_probes import _STAGE_HANG_CEILING_S
     from fanops.doctor import _daemon_liveness_check
+    from fanops.health_probes import _STAGE_HANG_CEILING_S
 
     cfg = Config(root=tmp_path)
     cfg.reports.mkdir(parents=True, exist_ok=True)
@@ -496,13 +500,13 @@ def test_status_and_doctor_agree_no_split_brain(tmp_path, monkeypatch, scenario)
         _append_log_line(cfg, stage="llm")  # live PID + fresh line -> both ALIVE
         expect_alive = True
     elif scenario == "stage_silent":
-        silent_ts = datetime.now(timezone.utc) - timedelta(seconds=_STAGE_HANG_CEILING_S + 120)
+        silent_ts = datetime.now(UTC) - timedelta(seconds=_STAGE_HANG_CEILING_S + 120)
         _append_log_line(cfg, stage="transcribe", ts=silent_ts.isoformat())
         s = silent_ts.strftime("%Y-%m-%dT%H:%M:%SZ")
         fd = _hold_lock(cfg, {"pid": 4242, "started": s, "stage": "transcribe", "unit": "src-1", "stage_started": s})
         expect_alive = False  # stage held + silent -> both DEAD
     else:  # old_no_lease
-        old = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
+        old = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
         cfg.log_path.write_text(_heartbeat_line(old))  # old heartbeat, no lease -> both DEAD
         expect_alive = False
     try:
@@ -546,7 +550,7 @@ def _tick_line(ts: str, *, pid: int, code: str) -> str:
 def test_pump_code_reads_the_tick_of_that_pid(tmp_path):
     cfg = Config(root=tmp_path)
     cfg.reports.mkdir(parents=True, exist_ok=True)
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(UTC).isoformat()
     cfg.log_path.write_text(_tick_line(now, pid=4321, code="cafef00d"))
     assert daemon._pump_code(cfg, 4321) == "cafef00d"
 
@@ -556,7 +560,7 @@ def test_pump_code_none_without_a_log_or_a_pid(tmp_path):
     cfg = Config(root=tmp_path)
     assert daemon._pump_code(cfg, 4321) is None
     cfg.reports.mkdir(parents=True, exist_ok=True)
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(UTC).isoformat()
     cfg.log_path.write_text(_tick_line(now, pid=4321, code="cafef00d"))
     assert daemon._pump_code(cfg, None) is None
 
@@ -566,7 +570,7 @@ def test_pump_code_never_reads_a_previous_process(tmp_path):
     # belonged to the PREVIOUS process. Neither that heartbeat nor another pid's tick speaks for this pid.
     cfg = Config(root=tmp_path)
     cfg.reports.mkdir(parents=True, exist_ok=True)
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(UTC).isoformat()
     cfg.log_path.write_text(_tick_line(now, pid=91000, code="62836ad3") + _heartbeat_line(now, code="62836ad3"))
     assert daemon._pump_code(cfg, 93104) is None
 
@@ -575,7 +579,7 @@ def test_pump_code_keeps_the_newest_record_of_a_reused_pid(tmp_path):
     # A pid the OS handed out again: the newest record of that pid is the live process's (scan-forward-overwrite).
     cfg = Config(root=tmp_path)
     cfg.reports.mkdir(parents=True, exist_ok=True)
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(UTC).isoformat()
     cfg.log_path.write_text(
         _tick_line(now, pid=4321, code="old111")
         + _tick_line(now, pid=5555, code="other")
@@ -657,7 +661,7 @@ def test_install_refuses_cross_checkout_working_directory(tmp_path, monkeypatch)
 def test_status_ignores_manual_heartbeat_without_loop_origin(tmp_path, monkeypatch):
     cfg = Config(root=tmp_path)
     cfg.reports.mkdir(parents=True, exist_ok=True)
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(UTC).isoformat()
     manual = json.dumps(
         {
             "ts": now,
@@ -680,7 +684,7 @@ def test_status_ignores_tsv_activity_without_loop_heartbeat(tmp_path, monkeypatc
     # Any-line TSV is not liveness — a fresh TAB stage line without origin=loop JSON is not alive.
     cfg = Config(root=tmp_path)
     cfg.reports.mkdir(parents=True, exist_ok=True)
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(UTC).isoformat()
     cfg.log_path.write_text(f"{now}\tllm\tok\n")
     monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl(list=(0, '\t"PID" = 1;\n')))
     rep = daemon.status(cfg, interval=600)

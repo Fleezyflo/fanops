@@ -19,7 +19,9 @@ C1-safe: this module NEVER retires / cascades / touches track — it reads reach
 Deterministic: reach_mean desc + hour asc, so a re-run on the same ledger is idempotent."""
 
 from __future__ import annotations
+
 import json
+
 from fanops.config import Config
 from fanops.digest import aggregate_by_dim
 from fanops.ledger import Ledger
@@ -30,7 +32,7 @@ from fanops.validation_gate import p4_unlocked
 _DIM = "publish_hour"
 
 
-def timing_bias_winner(led, cfg) -> "dict | None":
+def timing_bias_winner(led, cfg) -> dict | None:
     """Pure, read-only. Return {publish_hour:int, reach_mean:float} when publish_hour is UNLOCKED
     (learning_validated + >=8 attributed posts across >=2 hours) AND one hour's mean reach beats the
     runner-up by >= cfg.p4_min_reach_gap. None on any doubt (frozen, thin, single-hour, or no clear lead)
@@ -61,7 +63,7 @@ def _in_window(hour: int, window) -> bool:
     return hour >= lo or hour < hi  # wrap-around (spans midnight)
 
 
-def timing_bias_hour_for(led, cfg, handle: str) -> "int | None":
+def timing_bias_hour_for(led, cfg, handle: str) -> int | None:
     """The window-CLAMPED timing suggestion for one account. None unless FANOPS_TIMING_BIAS is on
     (default OFF — crosspost applies this return with no second check, so the switch has to live
     here), the hour is a reach winner, and it lands inside cfg.account_window(handle). Fail-safe:

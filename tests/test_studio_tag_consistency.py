@@ -6,16 +6,17 @@ typed hashtags are removed, and the lock-era surfaces (tag swap, off-lock badge,
 due count) stay retired. The tag decision itself is tests/test_tag_line.py's."""
 
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
 pytest.importorskip("flask")
 
+from tag_line_fakes import TAGS, name_tags, qualify
+
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
-from tag_line_fakes import TAGS, name_tags, qualify
 
 FUTURE = "2099-01-01T00:00:00Z"
 PAST = "2020-01-01T00:00:00Z"
@@ -112,7 +113,7 @@ def _client(cfg):
 
 
 def _now():
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def test_review_chips_show_the_number_each_tag_was_ranked_by_in_its_platform_unit(cfg):
@@ -308,15 +309,15 @@ def test_exposure_counts_only_what_will_send(cfg):
     )
     qualify(cfg, led, led.posts["p_ok"])
     name_tags(cfg, led, led.posts["p_held"], TAGS[:2])  # its clip names two of the three: held 2/3
-    assert dict(tag_exposure(Ledger.load(cfg), cfg)["a"]) == {t: 1 for t in TAGS}
+    assert dict(tag_exposure(Ledger.load(cfg), cfg)["a"]) == dict.fromkeys(TAGS, 1)
 
 
 def test_views_read_the_tag_files_once_per_view(cfg, monkeypatch):
     """One read of the tag files per view, shared by every post's decision on it, not one per post."""
     import fanops.tag_line as tl
     from fanops.accounts import Accounts
-    from fanops.studio.views_run import publish_queue
     from fanops.studio.views_review import review_buckets
+    from fanops.studio.views_run import publish_queue
     from fanops.studio.views_schedule import tag_exposure
 
     posts = [(f"p{i}", f"c{i}", Platform.instagram, PostState.awaiting_approval, FUTURE) for i in range(3)]

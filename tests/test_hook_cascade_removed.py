@@ -7,7 +7,9 @@ A ledger payload that still carries these keys (the LIVE ledger's 51 moments do 
 because Pydantic ignores extra input keys (no model_config -> default extra='ignore')."""
 
 import importlib
+
 import pytest
+
 from fanops.models import Moment, MomentState
 
 _LEGACY_MOMENT = {  # shape a real (pre-deletion) ledger moment carries

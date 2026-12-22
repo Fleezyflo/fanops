@@ -1,10 +1,10 @@
 # tests/test_quarantine_immutable.py — WS6 (audit x-f1) + MOL-779: _quarantine stamps via Ledger.set_*_state
 # (model_copy inside the owner), so a future frozen Source/Moment/Clip cannot raise INSIDE the except
 # handler and wedge the whole pass — the exact failure F03 added _quarantine to prevent.
+import fanops.pipeline as pipeline
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Source, SourceState, Moment, MomentState
-import fanops.pipeline as pipeline
+from fanops.models import Moment, MomentState, Source, SourceState
 
 
 def test_quarantine_survives_via_owner_model_copy(tmp_path):

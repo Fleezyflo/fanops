@@ -8,7 +8,9 @@ reachable when a format handler ships (M4 impact-cut). A clean_awaiting_strategy
 from reconcile_moments GC (ledger.py) so a future strategy can re-route it."""
 
 from __future__ import annotations
+
 from typing import TYPE_CHECKING
+
 from fanops.models import MomentState
 
 if TYPE_CHECKING:  # annotation-only (router is imported BY ledger; avoid a cycle)
@@ -47,7 +49,7 @@ def stitched(key: str) -> str:
     return f"{STITCH}:{key}"
 
 
-def _has_peak_in_window(led: "Ledger", m: "Moment") -> bool:
+def _has_peak_in_window(led: Ledger, m: Moment) -> bool:
     """True if the source has a signal peak whose time falls inside the moment's [start, end] window —
     the deterministic precondition for an impact-cut. Guards a non-numeric `t` (signal_peaks is an
     UNVALIDATED on-disk sidecar — mirror clip.py's t/score guard; a bad peak is skipped, never raises)."""
@@ -64,7 +66,7 @@ def _has_peak_in_window(led: "Ledger", m: "Moment") -> bool:
     return False
 
 
-def route_moments(led: "Ledger", cfg: "Config") -> "Ledger":
+def route_moments(led: Ledger, cfg: Config) -> Ledger:
     """Classify each `decided` Moment into a `hook_strategy` reason and return led. RENDERS / persists
     nothing else (observe-only). The hook is final at this gate (the on-screen hook is written by the
     vision author and the deterministic is_weak_hook floor — no later rewrite stage). M2 emits text |

@@ -2,6 +2,7 @@
 """Persona niche terms. Caption hashtags are the source lock (`ship_from_lock`), not a derived corpus."""
 
 from __future__ import annotations
+
 from fanops.hashtags import is_curatable
 
 

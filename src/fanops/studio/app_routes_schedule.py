@@ -4,20 +4,25 @@ Lift view. register_schedule_routes(app, cfg) registers them under their ORIGINA
 byte-identical); create_app calls it. Helpers come from app (loaded before create_app runs, so cycle-free)."""
 
 from __future__ import annotations
-from datetime import datetime, timezone
+
+from datetime import UTC, datetime
+
 from flask import redirect, render_template, request, url_for
+
 from fanops.accounts import Accounts
 from fanops.ledger import Ledger
-from fanops.studio import views
-from fanops.studio import actions_approve
-from fanops.studio import actions_crosspost
-from fanops.studio import actions_publish
-from fanops.studio import actions_recover
-from fanops.studio import actions_schedule
-from fanops.studio import views_common
-from fanops.studio import views_home
-from fanops.studio import views_posted
-from fanops.studio import views_schedule
+from fanops.studio import (
+    actions_approve,
+    actions_crosspost,
+    actions_publish,
+    actions_recover,
+    actions_schedule,
+    views,
+    views_common,
+    views_home,
+    views_posted,
+    views_schedule,
+)
 from fanops.studio.app_request import (
     _account_arg,
     _batch_arg,
@@ -34,7 +39,7 @@ from fanops.studio.app_request import (
 def register_schedule_routes(app, cfg):
     def _schedule_panel(result=None, *, full=False):
         led = Ledger.load(cfg)
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         account = _account_arg()
         batch = _batch_arg()
         source = _source_arg()

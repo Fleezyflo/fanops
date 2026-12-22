@@ -4,21 +4,21 @@ bucketing/counting helpers the Review surface renders. Pure (no HTTP/Flask). Dep
 shared time/pagination primitives; never on a sibling surface module (schedule/posted/cockpit) — acyclic."""
 
 from __future__ import annotations
+
 import logging
 import math
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Optional
 
-from fanops.config import Config
 from fanops.accounts import Accounts
-from fanops.ledger import Ledger
-from fanops.models import PostState, MomentState, display_origin  # MOL-808: permanent field display beside MomentOrigin
-from fanops.persona_directives import casting_directive
 from fanops.bands import band_for
-from fanops.timeutil import parse_iso
+from fanops.config import Config
+from fanops.ledger import Ledger
+from fanops.models import MomentState, PostState, display_origin  # MOL-808: permanent field display beside MomentOrigin
+from fanops.persona_directives import casting_directive
 from fanops.post.media import resolve_media_path
+from fanops.studio.actions_common import RENDER_PENDING_REASON
 from fanops.studio.preview_media import media_path_for_post
 from fanops.studio.views_common import (
     PREPARABLE_STATES,
@@ -29,7 +29,7 @@ from fanops.studio.views_common import (
     paginate,
     suggest_time,
 )
-from fanops.studio.actions_common import RENDER_PENDING_REASON
+from fanops.timeutil import parse_iso
 
 _log = logging.getLogger("fanops.studio.views_review")
 
@@ -53,7 +53,7 @@ def _display_handles(handles: list[str], by_norm: dict[str, str]) -> list[str]:
     return sorted({_display_handle(h, by_norm) for h in handles})
 
 
-def _count_text(n) -> Optional[str]:
+def _count_text(n) -> str | None:
     """Print a measurement readably without hiding activity: an integer as is (`48`), a fraction of 1 or more
     to one decimal place (`4.3`, `118.5`, `5730.5`), a fraction under 1 to two significant digits (`0.14`,
     `0.04`), so a positive number never prints as `0`. Never scientific notation."""
@@ -72,11 +72,11 @@ class TagMetric:
     platform's unit (`tag_activity.UNITS`). value None = not measured recently."""
 
     tag: str
-    value: Optional[float] = None
+    value: float | None = None
     unit: str = ""
 
     @property
-    def value_text(self) -> Optional[str]:
+    def value_text(self) -> str | None:
         return _count_text(self.value)
 
 
@@ -85,56 +85,56 @@ class SurfacePost:
     post_id: str
     account: str
     platform: str
-    persona: Optional[str]
+    persona: str | None
     caption: str
     hashtags: list[str]
-    scheduled_time: Optional[str]
+    scheduled_time: str | None
     media_url: str
     state: str
     imminent: bool
     editable: bool
-    suggested_time: Optional[str] = None  # P1: ONE deterministic strictly-future suggestion (surface_time
+    suggested_time: str | None = None  # P1: ONE deterministic strictly-future suggestion (surface_time
     # index=0), set ONLY for editable surfaces; read-only rows carry None.
     hook_preburn: bool = False  # operator hook set, shared clip preview has no successful burn
-    preview_media_url: Optional[str] = None  # awaiting feed player: /clips/{id}?v=… (shared moment clip)
-    persona_hook_removed: Optional[str] = None  # Moment.hook_removed — guard killed the moment hook
-    variant_hook: Optional[str] = None  # persona-differentiation: the per-account on-screen hook burned into
+    preview_media_url: str | None = None  # awaiting feed player: /clips/{id}?v=… (shared moment clip)
+    persona_hook_removed: str | None = None  # Moment.hook_removed — guard killed the moment hook
+    variant_hook: str | None = None  # persona-differentiation: the per-account on-screen hook burned into
     # this surface's media (crosspost burn_hook_only).
     # M3a — "review at scale": surface the per-account differentiation so the operator SEES it on the card.
-    length_label: Optional[str] = None  # the clip LENGTH band as seconds, e.g. "28–45s", from Post.clip_profile
+    length_label: str | None = None  # the clip LENGTH band as seconds, e.g. "28–45s", from Post.clip_profile
     # (M2b/M2c stamp). None when no profile (legacy/absent).
     is_account_cut: bool = False  # True iff this surface's Render is a REAL per-account CUT (its own band/
     # framing) — vs a hook-stamped shared clip. Read from Render.is_account_cut.
-    framing: Optional[str] = None  # the account's PINNED vertical crop ("top"/"center"), or None when it
+    framing: str | None = None  # the account's PINNED vertical crop ("top"/"center"), or None when it
     # inherits the global. Shows the operator's deliberate per-account choice.
     # Phase 4 (pivot fallback badges): the per-account differentiation TRUTH, read FAIL-OPEN from the Render so a
     # surface that silently fell back to a shared cut/hook is flagged ⚠. is_account_cut (above) is the shared-cut
     # signal; hook_source is the shared-hook signal — its value is the HookSource enum string ("shared_fallback"
     # under a shared-hook fallback, "per_account" for its own, "none"/None when no hook / no Render).
-    hook_source: Optional[str] = None  # Render.hook_source.value (P3); None when no Render (fail-open dark badge).
+    hook_source: str | None = None  # Render.hook_source.value (P3); None when no Render (fail-open dark badge).
     # S2 provenance: the CAUSE of each derived value, stamped in _surface from the account/persona/affinities. Default
     # None → provenance_chips emits the value BARE (the OFF-firewall / legacy shape mints no attribution at all).
-    length_cause: Optional[str] = None  # why this length ("persona long" | "@a long"); None = inherited global
-    framing_cause: Optional[str] = None  # why this framing ("@a center"); None = inherited global
-    cast_cause: Optional[str] = None  # why THIS account got it ("picked for @a"); None = uncast / fans to all
-    day: Optional[str] = None  # Phase 4 pivot: the owning card's day LABEL (ReviewCard.day — see
+    length_cause: str | None = None  # why this length ("persona long" | "@a long"); None = inherited global
+    framing_cause: str | None = None  # why this framing ("@a center"); None = inherited global
+    cast_cause: str | None = None  # why THIS account got it ("picked for @a"); None = uncast / fans to all
+    day: str | None = None  # Phase 4 pivot: the owning card's day LABEL (ReviewCard.day — see
     # _card_day), set only on the account-pivot flat rows for the running
     # day header. None elsewhere.
     tag_sources: dict = field(default_factory=dict)  # {tag: source} for the tags this surface will send.
     # Ingest writes "lock". {} when the entry has none
     # -> the chip row does not render.
-    thumb_url: Optional[str] = None  # lazy preview poster for the account-pivot row (/clip-thumb/{clip_id})
-    ready: Optional[bool] = None  # publish_readiness advisory (editable surfaces only)
-    ready_reason: Optional[str] = None  # WHY not ready (oversize cap, hook drift, …)
+    thumb_url: str | None = None  # lazy preview poster for the account-pivot row (/clip-thumb/{clip_id})
+    ready: bool | None = None  # publish_readiness advisory (editable surfaces only)
+    ready_reason: str | None = None  # WHY not ready (oversize cap, hook drift, …)
     # U6 feed: provenance stamped when flattening editable account rows for the continuous feed.
-    reason: Optional[str] = None
-    source_key: Optional[str] = None
-    source_name: Optional[str] = None
-    batch_id: Optional[str] = None
-    batch_created: Optional[str] = None
-    clip_id: Optional[str] = None
+    reason: str | None = None
+    source_key: str | None = None
+    source_name: str | None = None
+    batch_id: str | None = None
+    batch_created: str | None = None
+    clip_id: str | None = None
     shipped_tags: list = field(default_factory=list)  # TagMetric rows for the tags send_caption will send
-    held: Optional[str] = None  # unsent post the claim would hold: `send_hold`'s reason
+    held: str | None = None  # unsent post the claim would hold: `send_hold`'s reason
     approve_caption: str = ""  # send_caption wire Approve compares; caption is the sentence
 
 
@@ -146,40 +146,40 @@ class ReviewCard:
     label: str  # operator-facing clip name (timecode-based), never the content-addressed id
     moment_window: str
     reason: str
-    language: Optional[str]
+    language: str | None
     held: bool
-    held_reason: Optional[str]
-    transcript_excerpt: Optional[str]
+    held_reason: str | None
+    transcript_excerpt: str | None
     surfaces: list[SurfacePost]
     bucket: str
-    clip_state: Optional[str] = None  # the clip's own state — shown on a post-less 'prepared' card
-    day: Optional[str] = None  # content-lifecycle Phase 3: the DISPLAY LABEL + group key of the day
+    clip_state: str | None = None  # the clip's own state — shown on a post-less 'prepared' card
+    day: str | None = None  # content-lifecycle Phase 3: the DISPLAY LABEL + group key of the day
     # this card buckets under — its own minting day (YYYY-MM-DD), or
     # '<day> (source day)' when derived from the source, or 'undated'
     # (see _card_day). Never parsed back into a date. Only set on editable
     # cards (the day-sorted approve worklist); None elsewhere.
-    hook_removed: Optional[str] = None  # Moment.hook_removed: the model's hook is_weak_hook stripped. Present ->
+    hook_removed: str | None = None  # Moment.hook_removed: the model's hook is_weak_hook stripped. Present ->
     # the clip is clean but a good hook was killed; Review badges it + offers
     # "approve with hook". None -> nothing was stripped.
-    batch_id: Optional[str] = None  # Face 4: Post.batch_id (Face 1's denormalized Batch.id) — the REAL
+    batch_id: str | None = None  # Face 4: Post.batch_id (Face 1's denormalized Batch.id) — the REAL
     # Batch these posts belong to; None == unbatched (groups under 'Ungrouped').
-    batch_title: Optional[str] = None  # the Batch.name (led.get_batch(batch_id).name); None when unbatched.
+    batch_title: str | None = None  # the Batch.name (led.get_batch(batch_id).name); None when unbatched.
     # Face 4 follow-up — batch legibility (all default-safe; unbatched/empty -> byte-identical render):
     batch_targets: list[str] = field(default_factory=list)  # B3: Batch.target_accounts ([] == ALL / Ungrouped)
-    batch_state: Optional[str] = None  # B3: Batch.state.value (None when unbatched/stale)
-    batch_created: Optional[str] = None  # B3: Batch.created_at (None -> rendered '—')
+    batch_state: str | None = None  # B3: Batch.state.value (None when unbatched/stale)
+    batch_created: str | None = None  # B3: Batch.created_at (None -> rendered '—')
     batch_excluded: int = 0  # B4: active accounts NOT in a non-empty target (0 == ALL/none excluded)
     batch_excluded_names: list[str] = field(default_factory=list)  # S4: the NAMED excluded handles (sorted) —
     # the operator reads WHO the batch target drops, not just how many. []
     # for an ALL-sentinel/none target (byte-identical to today's bare count).
     affinities: list[str] = field(default_factory=list)  # C3: Moment.affinities (cast reach; [] == all accounts)
-    source_key: Optional[str] = None  # Phase 4: the STABLE source-scoping id (clip -> moment.parent_id = Source.id),
+    source_key: str | None = None  # Phase 4: the STABLE source-scoping id (clip -> moment.parent_id = Source.id),
     # NOT the basename (two sources can share a filename). The ?source= filter
     # keys on this; the chip label is the basename. None == broken source lineage.
-    origin: Optional[str] = None  # MOL-756: Moment.origin in operator wording — WHO asked for this moment.
+    origin: str | None = None  # MOL-756: Moment.origin in operator wording — WHO asked for this moment.
     # An unlabelled row READS `unlabelled` instead of staying invisible:
     # missing provenance is a fact about the row. None == broken moment lineage.
-    moment_hook: Optional[str] = None  # non-empty Moment.hook; None when the moment has no operator hook
+    moment_hook: str | None = None  # non-empty Moment.hook; None when the moment has no operator hook
     hook_burn_failed: bool = False  # Clip.hook_burn_failed — the shared file has no burned hook pixels
     preview_cache_key: str = ""  # clip id + revision, appended to preview_url as ?v=
     hook_preburn: bool = False  # master player draws the hook over hookless footage
@@ -217,7 +217,7 @@ def _lineage_for_clip(led: Ledger, clip):
     return source_name, label, moment_window, reason, language, excerpt
 
 
-def _length_label(profile: Optional[str]) -> Optional[str]:
+def _length_label(profile: str | None) -> str | None:
     """The clip-length band of `profile` as an operator-facing seconds string (e.g. "long" -> "28–45s").
     None for a missing/blank profile — band_for is NOT guessed from None (which would mislabel as the
     talk default). En dash mirrors moment_window."""
@@ -230,7 +230,7 @@ def _length_label(profile: Optional[str]) -> Optional[str]:
 @dataclass
 class ProvChip:  # S2: one "value ← cause" chip (value=WHAT, cause=WHY|None, tone=''|'ok'|'warn')
     value: str
-    cause: Optional[str]
+    cause: str | None
     tone: str = ""
 
 
@@ -258,7 +258,7 @@ def provenance_chips(surface) -> list[ProvChip]:
     return chips
 
 
-def _cast_cause(led: Ledger, post, affinities) -> Optional[str]:
+def _cast_cause(led: Ledger, post, affinities) -> str | None:
     """P13 (MOL-152/153): name WHY this account got this moment, from the single-owner Moment.affinities (the
     sole crosspost-gate input after the casting teardown). A persona-blind (empty-affinities) moment fans to all
     -> no per-account cause. An owner (incl. an operator co-owner) reads 'picked for @a'. Pure read; fail-open."""
@@ -285,30 +285,26 @@ def _send_tag_sources(tags, entry, *, youtube: bool) -> dict:
     out = {}
     for t in tags:
         hashed = f"#{t}" if isinstance(t, str) and not t.startswith("#") else t
-        if raw.get(t) == "lock" or raw.get(hashed) == "lock":
-            out[t] = "lock"
-        elif youtube:
-            out[t] = "lock"
-        elif t in raw:
+        if raw.get(t) == "lock" or raw.get(hashed) == "lock" or youtube or t in raw:
             out[t] = "lock"
     return out
 
 
-def _operator_hook(mom) -> Optional[str]:
+def _operator_hook(mom) -> str | None:
     if mom is None:
         return None
     text = (mom.hook or "").strip()
     return text or None
 
 
-def _resolved_clip_path(cfg: Config, clip) -> Optional[str]:
+def _resolved_clip_path(cfg: Config, clip) -> str | None:
     if clip is None or not clip.path:
         return None
     resolved = resolve_media_path(cfg, clip.path, "clip")
     return str(resolved) if resolved else None
 
 
-def _same_path(left: Optional[str], right: Optional[str]) -> bool:
+def _same_path(left: str | None, right: str | None) -> bool:
     if not left or not right:
         return False
     try:
@@ -340,7 +336,7 @@ def _served_preview_is_hookless_base(cfg: Config, led: Ledger, post, clip) -> bo
     return bool(clip.hook_burn_failed)
 
 
-def _hook_preburn(cfg: Config, led: Ledger, post, clip, hook: Optional[str]) -> bool:
+def _hook_preburn(cfg: Config, led: Ledger, post, clip, hook: str | None) -> bool:
     """Draw the operator hook when it is non-empty and the shared clip has no successful burn."""
     if not (hook or "").strip():
         return False
@@ -364,10 +360,7 @@ def _preview_cache_key(cfg: Config, led: Ledger, clip) -> str:
             continue
         if edited is None or p.edited_at > edited:
             edited = p.edited_at
-    if mtime is not None:
-        rev = str(mtime) if not edited else f"{mtime}-{edited}"
-    else:
-        rev = edited or "0"
+    rev = "-".join(str(x) for x in (mtime, edited) if x is not None) or "0"
     return f"{clip.id}-{rev}"
 
 
@@ -400,10 +393,8 @@ def _surface(
     # inherited → value renders bare). framing names the account's pin. cast names the moment's pick for this account.
     prof = post.clip_profile
     # M3: length is persona-blind — name the account ONLY when its pin equals the post's stamped profile.
-    if prof and getattr(acct, "clip_profile", None) == prof:
-        length_cause = f"{post.account} {prof}"
-    else:
-        length_cause = None
+    pinned = prof and getattr(acct, "clip_profile", None) == prof
+    length_cause = f"{post.account} {prof}" if pinned else None
     framing_cause = f"{post.account} {acct.framing}" if getattr(acct, "framing", None) else None
     cast_cause = _cast_cause(led, post, affinities)
     _clip = led.clips.get(post.parent_id)
@@ -489,7 +480,7 @@ def _card(
     personas: dict,
     now: datetime,
     active_handles: frozenset = frozenset(),
-    acct_by_handle: Optional[dict] = None,
+    acct_by_handle: dict | None = None,
     reads=None,
 ) -> ReviewCard:
     source_name, label, window, reason, language, excerpt = _lineage_for_clip(led, clip)
@@ -564,7 +555,7 @@ def _card(
 SOURCE_DAY_SUFFIX = " (source day)"  # the VISIBLE marker on a day the card did not mint itself (see _card_day)
 
 
-def _iso_day(ts: Optional[str]) -> Optional[str]:
+def _iso_day(ts: str | None) -> str | None:
     """ISO-8601 stamp -> its YYYY-MM-DD day; None when absent or unparseable (an unparseable stamp is
     indistinguishable from an absent one to an operator, so it must degrade the same way)."""
     if not ts:
@@ -610,16 +601,16 @@ class MatrixCell:
     post_ids: list  # ALL posts on this channel for this moment (reposts stack) — row/col approve uses these
     lead_post_id: str  # the collapsed representative (prefer awaiting, then most-recent created_at, then id)
     state: str
-    hook: Optional[str]
-    length_label: Optional[str]
-    framing: Optional[str]
+    hook: str | None
+    length_label: str | None
+    framing: str | None
     is_account_cut: bool
-    hook_source: Optional[str]
+    hook_source: str | None
     preview_url: str
     thumb_url: str
     multiplicity: int
-    length_cause: Optional[str] = None  # S4: WHY this length (persona/account), shown as the chip's hover title
-    framing_cause: Optional[str] = None  # S4: WHY this framing (the account's pin), as the chip's hover title
+    length_cause: str | None = None  # S4: WHY this length (persona/account), shown as the chip's hover title
+    framing_cause: str | None = None  # S4: WHY this framing (the account's pin), as the chip's hover title
     render_pending: bool = False  # #4: an approve was attempted but the per-account render couldn't be
     # made off-lock (warm-miss) — the cell shows a 'render pending' flag
 
@@ -628,8 +619,8 @@ class MatrixCell:
 class MatrixRow:
     moment_id: str
     window: str
-    reason: Optional[str]
-    hook: Optional[str]
+    reason: str | None
+    hook: str | None
     affinities: list  # advisory context ONLY — never drives the "—" cells
     cells: dict  # channel_key -> MatrixCell | None (None = uncast → renders "—")
     empty_reasons: dict = field(default_factory=dict)  # S4: channel_key -> WHY this cell is empty
@@ -668,13 +659,13 @@ def _pick_lead(posts: list):
     return max(posts, key=lambda p: (p.state is PostState.awaiting_approval, p.created_at or "", p.id))
 
 
-def _state_matches(post, state: Optional[str]) -> bool:
+def _state_matches(post, state: str | None) -> bool:
     if not state:
         return True
     return post.state.value == state or (state == "awaiting" and post.state is PostState.awaiting_approval)
 
 
-def _empty_cell_reason(handle: str, platform: str, *, targets, affinities, acct) -> Optional[str]:
+def _empty_cell_reason(handle: str, platform: str, *, targets, affinities, acct) -> str | None:
     """S4: WHY a (moment × channel) matrix cell is empty — deterministic precedence off-target > budget >
     no-platform. off-target: a non-empty batch target excludes the handle (the enforcement SKIP births no post).
     budget: the moment is cast (non-empty affinities) and this handle wasn't picked. no-platform: the account
@@ -691,7 +682,7 @@ def _empty_cell_reason(handle: str, platform: str, *, targets, affinities, acct)
 
 
 def review_matrix(
-    led: Ledger, accounts: Accounts, cfg: Config, *, source_id: str, now: datetime, state: Optional[str] = None
+    led: Ledger, accounts: Accounts, cfg: Config, *, source_id: str, now: datetime, state: str | None = None
 ) -> MatrixView:
     """Per-source grid built from ONE-PASS bucket maps (O(M+C+P), never the nested-accessor quadratic).
     Reuses _surface() for the hook/length/framing/is_account_cut/hook_source truth (which already guards
@@ -797,11 +788,11 @@ def review_matrix(
 class LaneRow:
     moment_id: str
     window: str
-    reason: Optional[str]
-    hook: Optional[str]
+    reason: str | None
+    hook: str | None
     is_cast: bool  # m.id ∈ this account's AccountSelection.moment_ids (durable truth, not a post)
     preview_url: str  # the MASTER clip player (clip -> source); '' when this moment has no clip yet
-    post: Optional[SurfacePost] = (
+    post: SurfacePost | None = (
         None  # this account's LEAD post for the moment (matrix collapse: awaiting>newest>id); None = no post
     )
 
@@ -810,9 +801,9 @@ class LaneRow:
 class AccountLane:
     account: str
     rows: list  # [LaneRow] — the source's decided moments, this account's cast/uncast per row
-    method: Optional[
-        str
-    ]  # AccountSelection.method.value (provenance: llm/operator/migrated/fan_all_default); None = no record
+    method: (
+        str | None
+    )  # AccountSelection.method.value (provenance: llm/operator/migrated/fan_all_default); None = no record
     cast_count: int  # how many of THESE rows (decided moments) the account is cast on
     moment_count: int  # the row count (decided moments) — the "N of M" denominator
     fans_all: bool  # sel is None OR fan_all_default — every row uncast, header reads "fans to all"
@@ -827,7 +818,7 @@ class LaneView:
 
 
 def account_lanes(
-    led: Ledger, accounts: Accounts, cfg: Config, *, source_id: str, now: datetime, state: Optional[str] = None
+    led: Ledger, accounts: Accounts, cfg: Config, *, source_id: str, now: datetime, state: str | None = None
 ) -> LaneView:
     """One LANE per account for ONE source: rows = the source's DECIDED moments, each flagged is_cast from the
     account's durable AccountSelection (NOT a post). Reuses the matrix's lead-post collapse for the post side and
@@ -943,10 +934,10 @@ def review_buckets(
     cfg: Config,
     *,
     now: datetime,
-    account: Optional[str] = None,
-    batch: Optional[str] = None,
-    source: Optional[str] = None,
-    state: Optional[str] = None,
+    account: str | None = None,
+    batch: str | None = None,
+    source: str | None = None,
+    state: str | None = None,
 ) -> list[ReviewCard]:
     """Three buckets (spec §6): editable (awaiting_approval posts grouped by clip — the approve worklist),
     recent (published/analyzed within RECENT_WINDOW_HOURS), held (clips with held=True, no posts). A clip
@@ -1095,10 +1086,10 @@ def review_scope_bucket_counts(
     cfg: Config,
     *,
     now: datetime,
-    account: Optional[str] = None,
-    batch: Optional[str] = None,
-    source: Optional[str] = None,
-    state: Optional[str] = None,
+    account: str | None = None,
+    batch: str | None = None,
+    source: str | None = None,
+    state: str | None = None,
 ) -> dict[str, int]:
     """Per-bucket card counts for a scoped Review header — no _surface / _card."""
     from collections import Counter
@@ -1166,9 +1157,8 @@ def review_scope_bucket_counts(
         if clip.held:
             if _keep("held", clip, []):
                 tallies["held"] += 1
-        elif clip.id not in clips_with_posts and clip.state in PREPARABLE_STATES:
-            if _keep("prepared", clip, []):
-                tallies["prepared"] += 1
+        elif clip.id not in clips_with_posts and clip.state in PREPARABLE_STATES and _keep("prepared", clip, []):
+            tallies["prepared"] += 1
     return {k: tallies[k] for k in ("editable", "prepared", "held", "recent")}
 
 
@@ -1207,10 +1197,10 @@ def account_pivot_rows(
     cfg: Config,
     *,
     now: datetime,
-    account: Optional[str],
-    batch: Optional[str] = None,
-    source: Optional[str] = None,
-    state: Optional[str] = None,
+    account: str | None,
+    batch: str | None = None,
+    source: str | None = None,
+    state: str | None = None,
 ) -> list[SurfacePost]:
     """Phase 4 account-first PIVOT: ONE account's entire run as a flat SurfacePost list (NOT moment cards), in
     the upstream day-sort order, ready to paginate. Reuses review_buckets (already account/batch/source/state
@@ -1224,11 +1214,8 @@ def account_pivot_rows(
     cards = review_buckets(led, accounts, cfg, now=now, account=handle, batch=batch, source=source, state=state)
     rows: list[SurfacePost] = []
     for c in cards:  # cards arrive day-sorted; preserve that order across surfaces
-        for s in c.surfaces:
-            if s.account == handle:
-                rows.append(
-                    replace(s, day=c.day)
-                )  # immutable copy: stamp the card's day label for the header (no shared-ref mutation)
+        # immutable copy: stamp the card's day label for the header (no shared-ref mutation)
+        rows.extend(replace(s, day=c.day) for s in c.surfaces if s.account == handle)
     return rows
 
 
@@ -1238,10 +1225,10 @@ def review_feed_rows(
     cfg: Config,
     *,
     now: datetime,
-    account: Optional[str],
-    batch: Optional[str] = None,
-    source: Optional[str] = None,
-    state: Optional[str] = None,
+    account: str | None,
+    batch: str | None = None,
+    source: str | None = None,
+    state: str | None = None,
     offset: int = 0,
     page_size: int = REVIEW_FEED_SLICE,
 ) -> GridPage:
@@ -1325,7 +1312,7 @@ def group_review_by_source(rows: list) -> list:
     return [(labels[sk], rs) for sk, rs in groups.items()]
 
 
-def card_for_post(led: Ledger, accounts: Accounts, cfg: Config, post_id: str, *, now: datetime) -> Optional[ReviewCard]:
+def card_for_post(led: Ledger, accounts: Accounts, cfg: Config, post_id: str, *, now: datetime) -> ReviewCard | None:
     """The moment card that holds this post, so a hook edit can re-render `#card-<clip_id>`."""
     p = led.posts.get(post_id)
     if p is None:
@@ -1348,7 +1335,7 @@ def card_for_post(led: Ledger, accounts: Accounts, cfg: Config, post_id: str, *,
 
 def feed_surface_for_post(
     led: Ledger, accounts: Accounts, post_id: str, *, now: datetime, cfg: Config
-) -> Optional[SurfacePost]:
+) -> SurfacePost | None:
     """One feed card's surface, with the lineage stamps `_review_feed_card.html` reads."""
     s = surface_for_post(led, accounts, post_id, now=now, cfg=cfg)
     if s is None:
@@ -1378,7 +1365,7 @@ def feed_surface_for_post(
 
 def surface_for_post(
     led: Ledger, accounts: Accounts, post_id: str, *, now: datetime, cfg: Config
-) -> Optional[SurfacePost]:
+) -> SurfacePost | None:
     """The single-surface read-model for ONE post — used by the Regenerate/Reschedule/Clear routes to
     re-render just that surface's editable field after a mutation. None if the post is gone. `cfg` is
     needed for the P1 suggested_time (surface_time)."""

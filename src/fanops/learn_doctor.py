@@ -6,8 +6,8 @@ from __future__ import annotations
 
 from fanops.config import Config
 from fanops.field_shape import field_shape_report
-from fanops.log import get_logger
 from fanops.ledger import Ledger
+from fanops.log import get_logger
 
 
 def cmd_learn_doctor(cfg: Config, *, list_posts=None) -> int:
@@ -24,6 +24,7 @@ def cmd_learn_doctor(cfg: Config, *, list_posts=None) -> int:
         )
         return 0
     import requests
+
     from fanops.errors import ZernioAuthError
 
     led = Ledger.load(cfg)  # lock-free read; the doctor never mutates it

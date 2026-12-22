@@ -1,14 +1,13 @@
 """Studio publish mutations (no Flask): ship, reconcile, preflight, mark-by-hand."""
 
 from __future__ import annotations
-from typing import Optional
 
+from fanops.audit import write_audit
 from fanops.config import Config
 from fanops.errors import AuthError, fail_open
 from fanops.ledger import Ledger
-from fanops.models import ErrorKind, PostState, is_real_submission_id
-from fanops.audit import write_audit
 from fanops.log import get_logger
+from fanops.models import ErrorKind, PostState, is_real_submission_id
 from fanops.studio.actions_common import ActionResult
 
 # Non-terminal states an operator may mark "posted by hand". `error` is included (ecc:python-review):
@@ -24,7 +23,7 @@ _POSTABLE = {
 }
 
 
-def mark_published(cfg: Config, post_id: str, url: Optional[str] = None) -> ActionResult:
+def mark_published(cfg: Config, post_id: str, url: str | None = None) -> ActionResult:
     """Track B: the operator posted this clip by hand — force the post to `published` (+ REQUIRED
     live URL). Like `fanops resolve <id> published` but STRICTER (ecc:python-review): resolve is the
     unguarded force-anything escape hatch, whereas this rejects an already-terminal
@@ -73,14 +72,14 @@ def mark_published(cfg: Config, post_id: str, url: Optional[str] = None) -> Acti
     return ActionResult(ok=True, detail={"post_id": post_id, "url": url})
 
 
-def _studio_publish_guard(cfg: Config, post=None) -> Optional[str]:
+def _studio_publish_guard(cfg: Config, post=None) -> str | None:
     """Studio publish actions must not silently dryrun when the operator expects live — and must not submit
     into a DEAD backend. T10: once the per-post provider is resolved, exercise that provider's REAL health
     (Zernio auth can lapse while the host answers) and FAIL FAST with an ops pointer BEFORE the poster runs,
     instead of submitting-then-parking the
     post in needs_reconcile. FAIL CLOSED: an unhealthy probe / failed auth blocks. The probe never echoes a key.
     The operator pause refuses first, naming its marker: a paused click probes, shrinks and sends nothing."""
-    from fanops.pipeline_run import paused, _paused_path
+    from fanops.pipeline_run import _paused_path, paused
 
     if paused(cfg):
         return f"Publishing is paused ({_paused_path(cfg)}) — resume to send."
@@ -97,8 +96,8 @@ def _studio_publish_guard(cfg: Config, post=None) -> Optional[str]:
         if prov is None:
             return f"{post.account} on {post.platform.value} is not mapped — connect the channel in Go Live."
         if prov == "zernio":
-            from fanops.post import zernio as _zernio  # module ref so a test monkeypatch on the symbol applies
             from fanops.errors import ZernioAuthError
+            from fanops.post import zernio as _zernio  # module ref so a test monkeypatch on the symbol applies
 
             try:
                 if not _zernio.zernio_check_auth(cfg):
@@ -183,11 +182,10 @@ def publish_now(cfg: Config, post_id: str, *, confirmed: bool = True) -> ActionR
     if (held := send_hold(cfg, led, post)) is not None:
         return ActionResult(ok=False, error=f"post {post_id} is held — {held}")
     if pf := preflight_publish_media(cfg, post, led=led):
-        with fail_open("studio.actions.publish_now"):
-            with Ledger.transaction(cfg) as led:
-                p = led.posts.get(post_id)
-                if p is not None:
-                    led.set_post_state(post_id, PostState.failed, error_kind=ErrorKind.bad_payload, error_reason=pf)
+        with fail_open("studio.actions.publish_now"), Ledger.transaction(cfg) as led:
+            p = led.posts.get(post_id)
+            if p is not None:
+                led.set_post_state(post_id, PostState.failed, error_kind=ErrorKind.bad_payload, error_reason=pf)
         return ActionResult(ok=False, error=pf)
     from fanops.post.compress import persist_post_shrink
 

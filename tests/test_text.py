@@ -5,7 +5,8 @@ behind the prompt instructions. Special characters are written as \\u escapes so
 unambiguous in source."""
 
 import pytest
-from fanops.text import safe_public_url, sanitize_generated_text, _ZEROWIDTH
+
+from fanops.text import _ZEROWIDTH, safe_public_url, sanitize_generated_text
 
 # The four invisible code points _ZEROWIDTH must strip, written as \u escapes so the intent is
 # unambiguous in source: zero-width space, zero-width non-joiner, zero-width joiner, BOM/ZWNBSP.

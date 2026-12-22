@@ -3,7 +3,8 @@
 # TextClip renders under it. Delete this file with the pin.
 from __future__ import annotations
 
-import re, tomllib
+import re
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -48,6 +49,7 @@ def test_real_moviepy_wrapping_textclip_renders_under_pillow_12():
     failure on the e2e lane, which is the lane where the pin actually has to hold."""
     pytest.importorskip("moviepy")
     import PIL
+
     from fanops.compose import TemplateSpec, _text_layer
 
     assert int(PIL.__version__.split(".")[0]) >= 12, (

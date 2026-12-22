@@ -5,8 +5,10 @@
 # bearing); a pipeline HOLD leaves posts untouched; imminent queued posts are skipped; the journal
 # makes a re-run skip done clips (resume).
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
+
 from fanops.agentstep import pending, request_path, response_path
+from fanops.caption_compose import posted_text_for
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import (
@@ -21,12 +23,11 @@ from fanops.models import (
     PostState,
     Source,
 )
-from fanops.caption_compose import posted_text_for
 from fanops.recaption import _journal_path, run_recaption
 from fanops.source_tags_sidecar import source_tag_locks_path
 from fanops.timeutil import iso_z
 
-NOW = datetime(2026, 7, 25, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 7, 25, 12, 0, tzinfo=UTC)
 FUTURE = "2099-01-01T00:00:00Z"
 _OLD_ENTRY = {
     "caption": "#old",
@@ -408,6 +409,7 @@ def test_account_filter_does_not_walk_other_handles(tmp_path):
 def test_cmd_limit_non_positive_and_apply_dry_run_exit_2(tmp_path):
     # --limit 0 is not "all". --apply + --dry-run stays mutually exclusive (exit 2).
     from argparse import Namespace
+
     from fanops.recaption import cmd_posts_recaption
 
     cfg = Config(root=tmp_path)

@@ -1,5 +1,6 @@
 import pytest
-from tests._require_e2e import require_e2e, skip_or_fail, integration_skip_failure_longrepr
+
+from tests._require_e2e import integration_skip_failure_longrepr, require_e2e, skip_or_fail
 
 
 def test_require_e2e_false_by_default(monkeypatch):

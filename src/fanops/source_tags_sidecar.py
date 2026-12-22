@@ -2,8 +2,9 @@
 """Sidecar I/O for source tag locks and Graph tag cache."""
 
 from __future__ import annotations
+
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from fanops.controlio import control_file_txn, write_json_atomic
 from fanops.errors import ControlFileError, fail_open, reason
@@ -101,7 +102,6 @@ def note_catalog_failed(cfg, sid: str, now: datetime) -> None:
 
 def load_graph_tag_cache(cfg) -> dict:
     """Read the Graph tag cache. Missing / corrupt / unreadable → {}. Never raises."""
-    cache: dict = {}
     with fail_open("source_tags.graph_cache"):
         if cfg is None:
             return {}
@@ -109,8 +109,7 @@ def load_graph_tag_cache(cfg) -> dict:
         if not p.exists():
             return {}
         raw = json.loads(p.read_text())
-        cache = raw if isinstance(raw, dict) else {}
-    return cache
+        return raw if isinstance(raw, dict) else {}
 
 
 def _parse_iso(raw) -> datetime | None:
@@ -121,7 +120,7 @@ def _parse_iso(raw) -> datetime | None:
     except ValueError:
         return None
     if ts.tzinfo is None:
-        ts = ts.replace(tzinfo=timezone.utc)
+        ts = ts.replace(tzinfo=UTC)
     return ts
 
 
@@ -162,7 +161,7 @@ def _unique_searches_in_window(cache: dict, now: datetime) -> int:
 
 def graph_search_quota_status(cfg, *, now=None) -> tuple[int, int, bool]:
     """(unique IDs spent in 7d, limit 30, exhausted). File read only — no Graph HTTP."""
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     cache = load_graph_tag_cache(cfg)
     spent = _unique_searches_in_window(cache, now)
     exhausted = spent >= _SEARCH_QUOTA
@@ -190,7 +189,7 @@ def _note_graph_id(cfg, tag: str, hid) -> None:
     n = _norm(tag)
     if not n:
         return
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     cache = load_graph_tag_cache(cfg)
     tags = dict(_cache_tags(cache))
     prev = tags.get(n)
@@ -229,7 +228,7 @@ def _note_graph_metric(cfg, tag: str, metric) -> None:
     prev = tags.get(n)
     rec = dict(prev) if isinstance(prev, dict) else {}
     rec["graph_metric"] = v
-    rec["measured_at"] = iso_z(datetime.now(timezone.utc))
+    rec["measured_at"] = iso_z(datetime.now(UTC))
     tags[n] = rec
     cache["tags"] = tags
     _write_graph_cache(cfg, cache)
@@ -321,7 +320,7 @@ def _stamp_source(cfg, table, sid, pile, lock, measurements=None, *, catalog, ca
     row = {
         "pile": list(pile),
         "lock": list(lock),
-        "researched_at": iso_z(datetime.now(timezone.utc)),
+        "researched_at": iso_z(datetime.now(UTC)),
         "catalog": list(catalog),
         "catalog_at": catalog_at,
     }
@@ -349,7 +348,7 @@ def _hydrate_stamp(cfg, table, sid, pile, lock, measurements=None, *, prior=None
     row = {
         "pile": list(pile),
         "lock": list(lock),
-        "hydrated_at": iso_z(datetime.now(timezone.utc)),
+        "hydrated_at": iso_z(datetime.now(UTC)),
     }
     at = prior.get("researched_at")
     if isinstance(at, str) and at.strip():

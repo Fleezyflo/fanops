@@ -2,7 +2,8 @@
 # Instagram → "post" (never Meta AD|FEED|STORY|REELS). TikTok → None (Zernio OpenAPI createPost
 # has no post-type enum; TikTokPlatformData.mediaType is video|photo only).
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+
 from fanops.accounts import Accounts
 from fanops.config import Config
 from fanops.crosspost import crosspost_clips
@@ -169,7 +170,7 @@ def test_crosspost_to_account_declares_ig_post_and_tiktok_none(tmp_path):
                 },
             )
         )
-    now = datetime(2026, 6, 2, 18, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 6, 2, 18, 0, tzinfo=UTC)
     ig = actions_crosspost.crosspost_to_account(cfg, "clip_0", "b", "instagram", now=now)
     tt = actions_crosspost.crosspost_to_account(cfg, "clip_0", "b", "tiktok", now=now)
     assert ig.ok and tt.ok

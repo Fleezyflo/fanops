@@ -11,14 +11,16 @@ with NO second-person/viewer address and no question — it recounts the clip to
 addresses the scroller, so it is NOT narration regardless of any third-person pronoun elsewhere."""
 
 from __future__ import annotations
+
 import re
 from typing import TYPE_CHECKING
+
 from fanops.log import get_logger
 from fanops.models import MomentState
 
 if TYPE_CHECKING:  # annotations only (PEP 563) — no runtime import, no cycle
-    from fanops.ledger import Ledger
     from fanops.config import Config
+    from fanops.ledger import Ledger
 
 # the scroller is addressed: 2nd person, POV, an invitation, or a question
 _VIEWER = re.compile(r"\b(you|your|youre|u|ur|pov|imagine)\b|'(re|ll)\b|\?", re.IGNORECASE)

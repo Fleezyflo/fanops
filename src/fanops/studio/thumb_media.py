@@ -1,6 +1,7 @@
 """Thumbnail routes for Studio — source + clip posters (fail-open GIF fallback)."""
 
 from __future__ import annotations
+
 import logging
 import os
 import re
@@ -9,8 +10,8 @@ from pathlib import Path
 from flask import Response, send_file
 
 from fanops.discover import make_thumbnail
-from fanops.media_probe import probe_dimensions
 from fanops.ledger import Ledger
+from fanops.media_probe import probe_dimensions
 
 _log = logging.getLogger("fanops.studio.thumb_media")
 

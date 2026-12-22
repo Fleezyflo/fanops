@@ -4,8 +4,8 @@ import os
 
 import pytest
 
-from fanops.config import Config
 from fanops import secret_provider
+from fanops.config import Config
 from fanops.studio import golive
 from tests.keyring_fake import MemKeyring, install_mem_keyring
 
@@ -100,7 +100,8 @@ def test_dual_write_does_not_scrub_env_when_keyring_write_vanishes(tmp_path, mon
         def delete_password(service, username):
             return None
 
-    import importlib, sys
+    import importlib
+    import sys
 
     monkeypatch.setitem(sys.modules, "keyring", _DropKeyring)
     sp = importlib.reload(secret_provider)

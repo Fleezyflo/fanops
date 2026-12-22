@@ -10,6 +10,7 @@ delete-cascade path (track.py/pipeline.py/adjust.py/ledger.py). It biases the ca
 the amplify path stays blind to it (enforced by the isolation tests in tests/test_variant_learning.py)."""
 
 from __future__ import annotations
+
 from fanops.models import Platform
 from fanops.variant_learning import best_hooks
 

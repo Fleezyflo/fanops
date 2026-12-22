@@ -5,9 +5,10 @@ same contention class #89 removed from publish). The lock-probe poller below pro
 GET can acquire the ledger store lock, which is only possible if the poll loop is NOT holding it."""
 
 import json
+
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Post, Clip, PostState, ClipState, Platform
+from fanops.models import Clip, ClipState, Platform, Post, PostState
 from fanops.pipeline import advance
 
 

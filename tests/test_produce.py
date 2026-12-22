@@ -1,9 +1,10 @@
 # tests/test_produce.py — errored source warming via infer_resume_stage
 import json
 from pathlib import Path
+
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Source, SourceState, Moment, MomentState
+from fanops.models import Moment, MomentState, Source, SourceState
 from fanops.produce import _produce_one
 from tests.fixtures.speech_segments import LOW_LOGPROB, talk_seg
 

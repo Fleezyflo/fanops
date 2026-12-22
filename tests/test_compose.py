@@ -5,8 +5,10 @@
 # the single `integration`-marked test (skipped unless moviepy + ffmpeg are present).
 import subprocess
 from pathlib import Path
+
 import pytest
-from fanops.compose import compose_clip, prepend_intro, TemplateSpec
+
+from fanops.compose import TemplateSpec, compose_clip, prepend_intro
 
 
 def _basefile(tmp_path, name="base.mp4", data=b"BASECLIP"):

@@ -5,12 +5,13 @@
 # fourth Post() construction site. Per-target honesty mirrors crosspost_all_to_account: ok=True when ANY
 # target minted-or-already-exists, ok=False only when EVERY target skipped.
 import json
+
 import pytest
 
 pytest.importorskip("flask")
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Post, Platform, PostState, Clip, ClipState, Moment, Source, Fmt
+from fanops.models import Clip, ClipState, Fmt, Moment, Platform, Post, PostState, Source
 from fanops.studio import actions_crosspost
 
 
@@ -102,7 +103,7 @@ def test_repost_to_other_accounts_born_awaiting_no_schedule(tmp_path):
     _accounts(cfg, {"a0": ["instagram"], "a1": ["instagram"]})
     _seed_published(cfg, pid="p0", clip="clip_0", account="a0")
     actions_crosspost.repost_to_other_accounts(cfg, "p0", target_accounts=["a1"])
-    np = [p for p in Ledger.load(cfg).posts.values() if p.account == "a1"][0]
+    np = next(p for p in Ledger.load(cfg).posts.values() if p.account == "a1")
     assert np.state is PostState.awaiting_approval and np.scheduled_time is None
 
 
@@ -294,8 +295,8 @@ def test_same_account_banner_links_to_review(tmp_path):
 # ── regression: the same-account branch keys on post_id+source_id, NOT source_id alone ──────────────
 def _render_outcome(cfg, detail):
     """Render _publish_outcome.html against a hand-built ok ActionResult (pure template routing check)."""
-    from fanops.studio.app import create_app
     from fanops.studio.actions_common import ActionResult
+    from fanops.studio.app import create_app
 
     app = create_app(cfg)
     with app.test_request_context("/"):

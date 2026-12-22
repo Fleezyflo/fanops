@@ -7,7 +7,9 @@ corpus, no backfill. The POSTED line is not this: it is `tag_line.tag_line` (exa
 """
 
 from __future__ import annotations
-import json, re
+
+import json
+import re
 
 from fanops.tagging import ARTIST_HANDLE
 
@@ -266,7 +268,8 @@ def load_measurements(cfg) -> dict[str, dict]:
     `from` is harvest attribution. A record missing every RANK_FIELDS metric, graph id, or timestamp
     is dropped. Absent file -> {} (no cache yet). Corrupt JSON or a non-object top-level raise
     ControlFileError — missing and torn are not the same silent {}."""
-    from fanops.errors import ControlFileError, reason as _reason
+    from fanops.errors import ControlFileError
+    from fanops.errors import reason as _reason
 
     p = cfg.hashtags_path
     if not p.exists():

@@ -1,8 +1,15 @@
 # tests/test_persona_directives.py — MOL-171
-from fanops.personas import Persona
-from fanops.persona_directives import casting_directive, hook_directive
+from fanops.persona_directives import (
+    _FOCUS_CLAUSE,
+    Directive,
+    _base_voice,
+    _join,
+    casting_directive,
+    hook_author_slot,
+    hook_directive,
+)
 from fanops.persona_store import baked_personas
-from fanops.persona_directives import Directive, _FOCUS_CLAUSE, _base_voice, _join, hook_author_slot
+from fanops.personas import Persona
 
 
 def _snap_casting(p):

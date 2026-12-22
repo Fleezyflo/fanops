@@ -1,18 +1,19 @@
 """Oversize shrink helpers — cap gate, path resolution, ledger persist (no live ffmpeg required)."""
 
 from pathlib import Path
+
+from fanops.accounts import add_account, set_backend
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Post, PostState, Platform, Render, RenderState
+from fanops.models import Platform, Post, PostState, Render, RenderState
 from fanops.post.compress import (
-    media_path_for_post,
-    upload_cap_bytes,
     apply_shrink_to_post,
+    maybe_shrink_for_cap,
+    media_path_for_post,
     persist_post_shrink,
     publish_backend_for_post,
-    maybe_shrink_for_cap,
+    upload_cap_bytes,
 )
-from fanops.accounts import add_account, set_backend
 
 
 def test_zernio_max_upload_default_4mb(tmp_path, monkeypatch):

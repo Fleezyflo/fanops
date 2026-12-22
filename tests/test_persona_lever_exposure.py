@@ -5,17 +5,17 @@
 # real precedence (override wins, selection_scope=open is a no-op) surfaced. preview_compose() runs it on TRANSIENT
 # unsaved form values — never persists. Parity is the contract: what the operator SEES == what the engine RUNS.
 from fanops.config import Config
-from fanops.personas import Persona, Personas
 from fanops.persona_directives import (
-    lever_catalog,
-    compose_breakdown,
-    produces_summary,
-    casting_directive,
-    hook_directive,
-    caption_directive,
     _FOCUS_CLAUSE,
+    caption_directive,
+    casting_directive,
+    compose_breakdown,
+    hook_directive,
+    lever_catalog,
+    produces_summary,
 )
 from fanops.persona_store import add_persona  # MOL-523: _SCOPE_CLAUSE/_ANGLE_CLAUSE dropped with the vocabularies
+from fanops.personas import Persona, Personas
 
 
 # ---- lever_catalog: every option carries its ENGINE-TRUE effect (no hand-written prose) ----

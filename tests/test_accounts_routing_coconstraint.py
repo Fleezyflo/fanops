@@ -18,10 +18,11 @@ legacy setters stay for narrow ops but the validator catches their drift.
 These tests pin: D5 (validator + go_live refusal), D15 (validator gap)."""
 
 from __future__ import annotations
-import json
-from fanops.config import Config
-from fanops.accounts import Accounts, set_backend
 
+import json
+
+from fanops.accounts import Accounts, set_backend
+from fanops.config import Config
 
 # ---------- D5/D15: validator must catch (integration set, backend unset) ----------
 

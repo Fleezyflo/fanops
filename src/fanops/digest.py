@@ -4,29 +4,29 @@ units in error — FIX F51), the reconcile pair reconcile.py deliberately refuse
 mirrored row disagrees) — and the agent steps awaiting a response."""
 
 from __future__ import annotations
+
 import logging
 from collections import Counter
+
+from fanops.agentstep import pending
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import LIFT_SCORE, Platform, PostState, SourceState
-from fanops.agentstep import pending
+from fanops.validation_gate import learning_validated  # transfer is VALIDATION-FROZEN -> reflect it in the label
 
 # Creative-variation v2: reuse the gated scorer so the digest's per-surface "learning ACTIVE / gathering
 # data" annotation and request_captions' caption-bias share ONE gate-logic home (they can never drift).
 # The digest is a READ-ONLY observability surface — importing the (pure, read-only) learner here is safe
 # and does NOT touch the C1 amplify/delete-cascade path (track.py/pipeline.py stay blind to it; the
 # isolation grep test enforces that). Bound at module scope so the fail-open path is unit-patchable.
-from fanops.variant_learning import best_hooks, _hook_for_post
-
 # Creative-variation v3: when FANOPS_VARIANT_UCB is on, the digest reports the bandit's pick for
 # the surface instead of the greedy gate wording. SAME read-only safe side; fail-open. Bound at
 # module scope so the fail-open path is unit-patchable.
-from fanops.variant_learning import ucb_rank
+from fanops.variant_learning import _hook_for_post, best_hooks, ucb_rank
 
 # Transfer (v2 follow-up): the SAME read-only safe side. Used to annotate a COLD surface that is
 # receiving a borrowed cross-surface prior. Fail-open like best_hooks; does NOT touch the C1 path.
 from fanops.variant_transfer import transferred_hooks
-from fanops.validation_gate import learning_validated  # transfer is VALIDATION-FROZEN -> reflect it in the label
 
 logger = logging.getLogger(__name__)
 
@@ -246,7 +246,7 @@ def _variant_amplify(led: Ledger, cfg: Config) -> list[str]:
     if not cfg.variant_amplify:
         return []
     try:
-        from fanops.variant_amplify import amplify_candidates, _surfaces
+        from fanops.variant_amplify import _surfaces, amplify_candidates
 
         cands = amplify_candidates(led, cfg)
         cand_sources = {c["source_id"] for c in cands}

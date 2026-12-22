@@ -5,15 +5,16 @@ import pytest
 
 pytest.importorskip("flask")
 import json
-from datetime import datetime, timezone, timedelta
-from fanops.config import Config
-from fanops.ledger import Ledger
-from fanops.models import Post, Platform, PostState, Clip, ClipState, Source, Moment, MomentState, Fmt
-from fanops.studio import actions_schedule
-from fanops.studio import views_schedule
+from datetime import UTC, datetime, timedelta
+
 from tag_line_fakes import qualify_all
 
-_NOW = datetime(2026, 1, 1, tzinfo=timezone.utc)
+from fanops.config import Config
+from fanops.ledger import Ledger
+from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
+from fanops.studio import actions_schedule, views_schedule
+
+_NOW = datetime(2026, 1, 1, tzinfo=UTC)
 
 
 def _client(cfg):
@@ -84,7 +85,7 @@ def test_schedule_row_exposes_integration_id(tmp_path):
     cfg = Config(root=tmp_path)
     _seed(cfg, account_id="ig_integ_1")
     rows = views_schedule.schedule_rows(Ledger.load(cfg), cfg, now=_NOW)
-    r = [x for x in rows if x.post_id == "p1"][0]
+    r = next(x for x in rows if x.post_id == "p1")
     assert r.integration_id == "ig_integ_1"
 
 

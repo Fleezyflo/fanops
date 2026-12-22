@@ -8,10 +8,10 @@ deadlock detector, unrelated to the 300s subprocess cap)."""
 
 import json
 
+from fanops.agentstep import latest_request_id, read_response, response_path, write_request
 from fanops.config import Config
-from fanops.responder import LlmResponder
-from fanops.agentstep import write_request, response_path, read_response, latest_request_id
 from fanops.models import MomentDecision
+from fanops.responder import LlmResponder
 
 
 def _seed(cfg, keys):

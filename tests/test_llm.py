@@ -1,13 +1,10 @@
 # tests/test_llm.py
 import json
 import subprocess
-from datetime import timedelta
+from datetime import UTC, timedelta
 from types import SimpleNamespace
+
 import pytest
-from fanops.llm import claude_json, _claude_strict_schema
-from fanops.source_tags_shortlist import shortlist_source_tags
-from fanops.tag_line import _judge as _real_judge  # bound before the autouse _hermetic_llm stubs it
-from fanops.timeutil import parse_iso
 from claude_fakes import (
     AUTH_STATUS,
     INIT,
@@ -22,6 +19,12 @@ from claude_fakes import (
     result_line,
     stream,
 )
+
+from fanops.llm import _claude_strict_schema, claude_json
+from fanops.llm_json import _extract_json_object, _json_candidates
+from fanops.source_tags_shortlist import shortlist_source_tags
+from fanops.tag_line import _judge as _real_judge  # bound before the autouse _hermetic_llm stubs it
+from fanops.timeutil import parse_iso
 from tests.conftest import _REAL_CLAUDE_LOGIN_STATUS
 
 _SCHEMA = {"type": "object", "properties": {"x": {"type": "integer"}}, "required": ["x"]}
@@ -220,8 +223,6 @@ def test_claude_json_hard_failure_not_retried(mocker, cfg):
 
 
 # --- MOL-237: _json_candidates + _extract_json_object pure helpers ---
-
-from fanops.llm_json import _json_candidates, _extract_json_object
 
 
 class TestJsonCandidates:
@@ -774,7 +775,7 @@ def test_a_probe_that_fails_is_a_problem_never_a_raise(fails, mocker):
 
 
 def test_the_status_carries_the_login_end_and_no_personal_fields(mocker):
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     status, _run = _probe(
         mocker,
@@ -787,7 +788,7 @@ def test_the_status_carries_the_login_end_and_no_personal_fields(mocker):
     assert status == {
         "loggedIn": True,
         "authMethod": "claude.ai",
-        "loginExpiresAt": datetime(2026, 12, 25, 17, 4, 11, tzinfo=timezone.utc),
+        "loginExpiresAt": datetime(2026, 12, 25, 17, 4, 11, tzinfo=UTC),
     }
 
 
@@ -966,6 +967,7 @@ def test_a_second_process_within_the_cooldown_spawns_no_claude(mocker, cfg, tmp_
     # Studio) raises LlmCallHeldError and never reaches claude, here a stub on PATH that would leave a mark.
     import os
     import sys
+
     from fanops.llm_errors import LlmRateLimitError
 
     real_run = subprocess.run  # the patch below replaces subprocess.run

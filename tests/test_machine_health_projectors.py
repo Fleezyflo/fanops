@@ -3,14 +3,12 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
 from fanops.config import Config
 from fanops.doctor import _check
-from fanops.studio import views
-from fanops.timeutil import iso_z
 from fanops.health_model import build_health_report
 from fanops.health_projectors import (
     half_live_state,
@@ -23,6 +21,8 @@ from fanops.health_projectors import (
     project_strip_health,
 )
 from fanops.health_types import HALF_LIVE_CHECK_LABEL, DepHealth, HealthReport, Severity
+from fanops.studio import views
+from fanops.timeutil import iso_z
 
 
 def test_half_live_state_is_the_one_compute(tmp_path, monkeypatch):
@@ -205,14 +205,15 @@ def test_observe_build_health_report_skips_live_probes_and_daemon_status(tmp_pat
         '{"accounts":[{"handle":"@ig","account_id":"1","platforms":["instagram"],"status":"active"}]}'
     )
     cfg.control.mkdir(parents=True, exist_ok=True)
-    from datetime import datetime, timezone
     import json
+    from datetime import datetime
+
     from fanops.timeutil import iso_z
 
     cfg.deps_health_path.write_text(
         json.dumps(
             {
-                "checked_at": iso_z(datetime.now(timezone.utc)),
+                "checked_at": iso_z(datetime.now(UTC)),
                 "deps": [
                     {"name": "zernio", "ok": False, "detail": "HTTP 502", "status_code": None},
                     {"name": "claude", "ok": True, "detail": "on PATH", "status_code": None},
@@ -241,6 +242,7 @@ def test_doctor_note_and_strip_render_the_same_sending_backend(tmp_path, monkeyp
     routed backend and its DepHealth detail from the same deps_health.json rows — never 'dryrun'."""
     pytest.importorskip("flask")
     from flask import render_template  # studio extra: imported only after importorskip
+
     from fanops.studio.app import create_app
 
     monkeypatch.chdir(tmp_path)
@@ -274,7 +276,7 @@ def test_doctor_note_and_strip_render_the_same_sending_backend(tmp_path, monkeyp
     cfg.deps_health_path.write_text(
         json.dumps(
             {
-                "checked_at": iso_z(datetime.now(timezone.utc)),
+                "checked_at": iso_z(datetime.now(UTC)),
                 "deps": [
                     {"name": "zernio", "ok": False, "detail": "unreachable", "status_code": None},
                     {"name": "claude", "ok": True, "detail": "on PATH", "status_code": None},

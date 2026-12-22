@@ -1,23 +1,24 @@
 # tests/test_models.py
 import pytest
 from pydantic import ValidationError
+
 from fanops.models import (
-    Source,
-    Moment,
+    CaptionItem,
+    CaptionSet,
     Clip,
-    Post,
-    Platform,
-    SourceState,
-    MomentState,
     ClipState,
-    PostState,
-    MomentRequest,
+    Moment,
     MomentDecision,
     MomentPick,
-    realized_seconds,
-    CaptionSet,
-    CaptionItem,
+    MomentRequest,
+    MomentState,
+    Platform,
+    Post,
+    PostState,
+    Source,
+    SourceState,
     on_screen_hook,
+    realized_seconds,
 )
 
 
@@ -285,7 +286,7 @@ def test_moment_hook_request_carries_window_and_frames():
 
 
 def test_post_has_no_variant_fields():
-    from fanops.models import Post, Platform, PostState
+    from fanops.models import Platform, Post, PostState
 
     assert "variant_key" not in Post.model_fields
     assert "variant_hook" not in Post.model_fields

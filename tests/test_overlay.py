@@ -7,13 +7,14 @@ and the cached capability probe are likewise standalone so a clip render probes 
 """
 
 from __future__ import annotations
+
 import subprocess
 from pathlib import Path
 
-import fanops.overlay as overlay
-from fanops.overlay import build_ass, write_ass, subtitles_vf, ffmpeg_has_textfilter
-
 import pytest
+
+import fanops.overlay as overlay
+from fanops.overlay import build_ass, ffmpeg_has_textfilter, subtitles_vf, write_ass
 
 
 @pytest.fixture(autouse=True)
@@ -67,7 +68,7 @@ def test_build_ass_includes_hook_when_present():
 
 def _hook_style_fields(ass: str) -> list[str]:
     """The comma-split fields of the `Style: HOOK,...` row (V4+ Format order)."""
-    line = [ln for ln in ass.splitlines() if ln.startswith("Style: HOOK,")][0]
+    line = next(ln for ln in ass.splitlines() if ln.startswith("Style: HOOK,"))
     return line.split(",")
 
 
@@ -86,7 +87,7 @@ def test_build_ass_hook_is_clean_outline_not_boxed():
 def test_build_ass_hook_fades_in_from_opaque():
     # Fade-in from opaque (\\fad(0,200)), not a 200ms dissolve-in. Out remains 200. Starts at t=0.
     a = build_ass([], hook="WATCH THIS", clip_start=0.0, clip_end=6.0)
-    hook_line = [ln for ln in a.splitlines() if ",HOOK," in ln][0]
+    hook_line = next(ln for ln in a.splitlines() if ",HOOK," in ln)
     assert "\\fad(0," in hook_line  # fade-in from opaque
     assert "\\fad(200," not in hook_line  # must not dissolve-in
     assert "\\fad(0,200)" in hook_line  # out remains 200
@@ -96,7 +97,7 @@ def test_build_ass_hook_fades_in_from_opaque():
 
 def _caption_style_fields(ass: str) -> list[str]:
     """The comma-split fields of the `Style: CAPTION,...` row (V4+ Format order)."""
-    line = [ln for ln in ass.splitlines() if ln.startswith("Style: CAPTION,")][0]
+    line = next(ln for ln in ass.splitlines() if ln.startswith("Style: CAPTION,"))
     return line.split(",")
 
 
@@ -461,7 +462,7 @@ def test_hook_legibility_warns_on_unbreakable_long_word():
 
 # --- round-3: auto-fit hook font (a 5-6 word hook must FIT 2 lines, not spill 3 lines) ---
 def test_hook_fontsize_caps_for_short_hooks():
-    cap = int(round(1920 * overlay._HOOK_FONTSIZE_RATIO))
+    cap = round(1920 * overlay._HOOK_FONTSIZE_RATIO)
     assert overlay._hook_fontsize("wait for the drop", 1080, 1920) == cap  # short -> the full big cap
 
 
@@ -469,13 +470,13 @@ def test_hook_fontsize_shrinks_long_hook_and_clears_the_warning():
     # The real round-3 case: a 6-word hook warned at the fixed font; auto-fit drops it just enough to
     # fit 2 lines, so the font is smaller AND the legibility warning is gone.
     h = "been through the worst, came up anyway"
-    cap = int(round(1920 * overlay._HOOK_FONTSIZE_RATIO))
+    cap = round(1920 * overlay._HOOK_FONTSIZE_RATIO)
     assert overlay._hook_fontsize(h, 1080, 1920) < cap
     assert overlay.hook_legibility_warnings(h, width=1080, height=1920) == []
 
 
 def test_hook_fontsize_never_below_floor():
-    floor = int(round(1920 * overlay._HOOK_FONTSIZE_FLOOR))
+    floor = round(1920 * overlay._HOOK_FONTSIZE_FLOOR)
     assert overlay._hook_fontsize("x" * 80, 1080, 1920) >= floor
 
 

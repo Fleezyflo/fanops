@@ -4,20 +4,21 @@
 # adds: a caption on ScheduleRow + a Caption column, the card lineage line + transcript peek, and a
 # per-surface reject control (one post, not the whole checkbox set).
 import json
-from datetime import datetime, timezone, timedelta
+from datetime import UTC, datetime, timedelta
+
 import pytest
 
 pytest.importorskip("flask")
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Source, Moment, Clip, Post, Platform, PostState, ClipState, MomentState, Fmt
+from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.studio import views_schedule
 
-NOW = datetime(2026, 6, 6, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 6, 6, 12, 0, tzinfo=UTC)
 
 
 def _z(dt):
-    return dt.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+    return dt.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
 def _client(cfg):
@@ -92,7 +93,7 @@ def test_schedule_row_carries_caption(tmp_path):
             )
         )
     rows = views_schedule.schedule_rows(Ledger.load(cfg), cfg, now=NOW)
-    r = [x for x in rows if x.post_id == "q1"][0]
+    r = next(x for x in rows if x.post_id == "q1")
     assert r.caption == "ship this one 🔥"
 
 

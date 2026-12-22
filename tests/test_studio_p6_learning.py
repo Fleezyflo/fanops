@@ -8,14 +8,14 @@
 # AND restored to baseline by the autouse fixture, so a toggle never leaks FANOPS_VARIANT_* into a later
 # test (which would silently flip another suite's default-OFF assertions).
 import os
+
 import pytest
 
 pytest.importorskip("flask")
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Source
-from fanops.studio import golive
-from fanops.studio import views_golive
+from fanops.studio import golive, views_golive
 
 _FLAGS = ("FANOPS_VARIANT_LEARNING", "FANOPS_VARIANT_AMPLIFY", "FANOPS_VARIANT_UCB", "FANOPS_VARIANT_TRANSFER")
 _BASELINE = {k: os.environ.get(k) for k in _FLAGS}

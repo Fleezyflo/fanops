@@ -6,8 +6,9 @@
 # NEVER appearing in any logged / exception string (METRICS_CLIENT_AUTH_DISCIPLINE),
 # and the IPv4-only default transport.
 import pytest
-from fanops.config import Config
+
 from fanops import meta_graph
+from fanops.config import Config
 
 _TOKEN = "SECRET-meta-token-xyz"
 
@@ -218,8 +219,9 @@ def test_default_get_is_ipv4_session(tmp_path, monkeypatch):
 def test_ipv4_adapter_forces_af_inet(monkeypatch):
     # The adapter pins urllib3's allowed_gai_family to AF_INET for the duration of send() only.
     import socket
-    import urllib3.util.connection as uc
     from unittest.mock import MagicMock
+
+    import urllib3.util.connection as uc
 
     families = []
     adapter = meta_graph._IPv4HTTPAdapter()

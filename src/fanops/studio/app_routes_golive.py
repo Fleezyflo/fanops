@@ -5,9 +5,10 @@ url_for is byte-identical); create_app calls it. Helpers/constants come from app
 runs, so importing them here is cycle-free)."""
 
 from __future__ import annotations
+
 from flask import render_template, request
-from fanops.studio import actions, golive
-from fanops.studio import views_golive
+
+from fanops.studio import actions, golive, views_golive
 from fanops.studio.app import _ALL_PLATFORMS, _LEVER_EFFECTS
 
 

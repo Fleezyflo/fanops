@@ -8,8 +8,10 @@ the same owner.
 """
 
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from itertools import pairwise
+
+from tag_line_fakes import qualify_all
 
 from fanops.config import Config
 from fanops.doctor import backlog_grace_s
@@ -17,9 +19,8 @@ from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState
 from fanops.post.run import publish_due as _publish_due
 from fanops.timeutil import iso_z, parse_iso
-from tag_line_fakes import qualify_all
 
-NOW = datetime(2026, 6, 2, 18, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 6, 2, 18, 0, tzinfo=UTC)
 NOW_Z = iso_z(NOW)
 _LIVE_URL = "https://www.instagram.com/reel/AAA/"
 
@@ -236,7 +237,7 @@ def test_respread_lands_clear_of_the_send_this_tick_made(tmp_path, monkeypatch):
     _tick(monkeypatch, 600)
     _stub_poster(monkeypatch)
     cfg = Config(root=tmp_path)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     _seed(cfg, "due", iso_z(now - timedelta(minutes=1)))
     _seed(cfg, "late", iso_z(now - timedelta(days=4)))
     summary = publish_due(cfg, now=iso_z(now))
@@ -302,8 +303,9 @@ def test_a_daemon_requeue_takes_its_slot_from_the_cadence_owner(tmp_path, monkey
 def test_a_studio_retry_takes_its_slot_from_the_cadence_owner_inside_the_window(tmp_path, monkeypatch):
     """Sep 8: a Studio retry kept a row's old time, 09:08Z (04:08 on the operator's clock), outside the account's
     09-23 window, where it still sat on 21 Dec. The retry takes the cadence owner's slot, inside the window."""
-    import fanops.studio.actions_recover as actions_recover
     from zoneinfo import ZoneInfo
+
+    import fanops.studio.actions_recover as actions_recover
 
     _live(monkeypatch)
     _cadence(monkeypatch)

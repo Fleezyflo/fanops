@@ -5,12 +5,14 @@
 # (its own framing) — content-addressed with a frame tag so two accounts sharing one hook+band but a
 # different crop never collide on one file. An account inheriting the global framing is byte-identical.
 import json
+
 import pytest
-from fanops.config import Config, FRAMING_NAMES
+
 from fanops.accounts import Accounts, add_account
-from fanops.ledger import Ledger
-from fanops.models import Clip, Moment, Source, ClipState, MomentState, Fmt
+from fanops.config import FRAMING_NAMES, Config
 from fanops.crosspost import crosspost_clips
+from fanops.ledger import Ledger
+from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Source
 
 
 def _seed(cfg, accounts):
@@ -24,7 +26,7 @@ def _acct(handle, **extra):
 
 # ---------------------------------------------------------------- FRAMING_NAMES + Account.framing ----
 def test_framing_names_exported():
-    assert FRAMING_NAMES == {"top", "center"}  # the validatable set the write boundary enforces
+    assert {"top", "center"} == FRAMING_NAMES  # the validatable set the write boundary enforces
 
 
 def test_account_framing_defaults_none(tmp_path):

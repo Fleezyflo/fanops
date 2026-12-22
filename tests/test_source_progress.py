@@ -1,29 +1,29 @@
 # U2: per-source progress read-model + edited_at stamp (foundation; no UI).
-from datetime import datetime, timezone, timedelta
+from datetime import UTC, datetime, timedelta
 
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import (
+    Clip,
+    ClipState,
+    Fmt,
+    Moment,
+    MomentState,
+    Platform,
+    Post,
+    PostState,
     Source,
     SourceState,
-    Moment,
-    Clip,
-    Post,
-    Platform,
-    PostState,
-    ClipState,
-    MomentState,
-    Fmt,
 )
 from fanops.studio.actions_edit import edit_caption, regenerate_caption
-from fanops.studio.views_library import SourceProgress, source_progress, _APPROVED_STATES
+from fanops.studio.views_library import _APPROVED_STATES, SourceProgress, source_progress
 from fanops.timeutil import iso_z
 
-NOW = datetime(2026, 6, 6, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 6, 6, 12, 0, tzinfo=UTC)
 
 
 def _z(dt):
-    return dt.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+    return dt.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
 def _seed_progress_matrix(tmp_path):
@@ -148,14 +148,17 @@ def test_source_progress_field_defs(tmp_path):
     # captioned clips + awaiting posts are operator work, not inventory/blocked/recoverable
     assert _source_bucket(led, "src_1", led.sources["src_1"], idx) == "actionable"
     assert row.bucket == "actionable"
-    assert _APPROVED_STATES == frozenset(
-        {
-            PostState.queued,
-            PostState.submitting,
-            PostState.submitted,
-            PostState.published,
-            PostState.analyzed,
-        }
+    assert (
+        frozenset(
+            {
+                PostState.queued,
+                PostState.submitting,
+                PostState.submitted,
+                PostState.published,
+                PostState.analyzed,
+            }
+        )
+        == _APPROVED_STATES
     )
 
 
@@ -209,10 +212,10 @@ def test_edit_caption_stamps_edited_at(tmp_path):
 
 
 def test_regenerate_caption_stamps_edited_at(tmp_path):
-    from fanops.models import CaptionSet, CaptionItem
+    from fanops.models import CaptionItem, CaptionSet
     from fanops.timeutil import parse_iso
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
     led.add_source(Source(id="src_1", source_path="/s.mp4", language="en"))

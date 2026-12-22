@@ -4,10 +4,11 @@ for a COLD recipient (one with no own gated winner). Pure/read-only/deterministi
 best_hooks gate on every donor. The whole anti-homogenization + stricter-gate argument lives here."""
 
 from __future__ import annotations
+
+from fanops.accounts import Account, Accounts, AccountStatus
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Post, Platform, PostState, Moment, Clip, Source, SourceState
-from fanops.accounts import Account, Accounts, AccountStatus
+from fanops.models import Clip, Moment, Platform, Post, PostState, Source, SourceState
 from fanops.variant_transfer import transferred_hooks
 from tests.fixtures.variant_lineage import validate_learning as _validate
 

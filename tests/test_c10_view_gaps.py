@@ -1,17 +1,17 @@
 # C10 checklist gaps: schedule dialog must survive an htmx panel swap, and Posted
 # "Show more" must keep the filters that built the page and must not link past the last page.
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 
 _JS = Path(__file__).resolve().parents[1] / "src/fanops/studio/static/schedule.js"
-_NOW = datetime.now(timezone.utc).replace(microsecond=0)
+_NOW = datetime.now(UTC).replace(microsecond=0)
 
 
 def _z(dt):
-    return dt.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+    return dt.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
 def test_schedule_dialog_listeners_survive_panel_swap():

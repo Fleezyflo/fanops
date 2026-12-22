@@ -9,13 +9,16 @@ the id slug. The directive/compose engine and the writers live in sibling module
 (persona_directives / persona_store / persona_research)."""
 
 from __future__ import annotations
+
 import json
 import logging
 import re
-from typing import Optional
+
 from pydantic import BaseModel, Field
+
 from fanops.config import Config
-from fanops.errors import ControlFileError, reason as _reason
+from fanops.errors import ControlFileError
+from fanops.errors import reason as _reason
 from fanops.persona_levers import vocab as _lever_vocab
 
 _log = logging.getLogger("fanops.personas")
@@ -47,11 +50,11 @@ class Persona(BaseModel):
     # Lever engine: explicit per-characteristic DIRECTION that compose_persona_instruction renders into the
     # one instruction the casting/hook/caption prompts read. ADDITIVE — all empty on a legacy persona, so
     # compose returns the bare `voice` (byte-identical). Validated at the write boundary (add/update_persona).
-    content_focus: Optional[str] = None  # editorial focus (free text; formerly CONTENT_FOCUS multi-select)
+    content_focus: str | None = None  # editorial focus (free text; formerly CONTENT_FOCUS multi-select)
     cut_policy: list[str] = Field(default_factory=list)  # deterministic cut policy (tokens; MOL-523)
-    selection_scope: Optional[str] = None  # selection constraint (free text; formerly SELECTION_SCOPE_LEVELS)
-    hook_angle: Optional[str] = None  # on-screen hook strategy (free text; formerly HOOK_ANGLES)
-    intensity: Optional[str] = None  # peak-filter tier: high|medium|low (INTENSITY); unset → None → no filter
+    selection_scope: str | None = None  # selection constraint (free text; formerly SELECTION_SCOPE_LEVELS)
+    hook_angle: str | None = None  # on-screen hook strategy (free text; formerly HOOK_ANGLES)
+    intensity: str | None = None  # peak-filter tier: high|medium|low (INTENSITY); unset → None → no filter
     # M3 (2026-06-27): the per-persona clip_profile/framing PINS were RETIRED — invisible (no editor) + duplicate
     # of the content_focus-DERIVED cut (derive_cut_spec). A persona's cut LENGTH + FRAMING now derive from
     # content_focus; the Account.clip_profile/framing carriers + the global FANOPS_CLIP_PROFILE lever stay.
@@ -73,7 +76,7 @@ class Personas:
         self.skipped_rows: list[str] = []
 
     @classmethod
-    def load(cls, cfg: Config) -> "Personas":
+    def load(cls, cfg: Config) -> Personas:
         r = cls(cfg)
         p = cfg.personas_path
         if p.exists():
@@ -102,7 +105,7 @@ class Personas:
                     _log.warning("personas.json %s — malformed, skipped: %s", f"row {i}", reason)
         return r
 
-    def get(self, pid: Optional[str]) -> Optional[Persona]:
+    def get(self, pid: str | None) -> Persona | None:
         return next((p for p in self.personas if p.id == pid), None) if pid else None
 
     def all(self) -> list[Persona]:

@@ -11,6 +11,7 @@
 # Relevance is enforced upstream (discovery is anchored in the persona's description) and the operator's
 # ban list remains the explicit veto.
 import pytest
+
 from fanops.hashtags import is_curatable, norm_tag, tag_defect
 
 _FYP = "#fypppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp"  # 73 p's — was live + shipping

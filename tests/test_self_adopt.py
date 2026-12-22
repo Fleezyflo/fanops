@@ -9,6 +9,7 @@ the real checkout SHA; a successful `merge --ff-only` moves it to origin/main), 
 fetches or merges a real checkout."""
 
 from __future__ import annotations
+
 import fcntl
 import json
 import os
@@ -18,10 +19,10 @@ import sys
 
 import pytest
 
-from fanops.config import Config
-from fanops import daemon, doctor
-from fanops.pipeline_run import _lock_path
 import fanops
+from fanops import daemon, doctor
+from fanops.config import Config
+from fanops.pipeline_run import _lock_path
 
 _MERGE = [*daemon._DEPLOY_FF_NO_HOOKS, "merge", "--ff-only", "origin/main"]
 

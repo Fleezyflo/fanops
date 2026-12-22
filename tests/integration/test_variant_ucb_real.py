@@ -2,13 +2,16 @@
 """Creative-variation v3 — the UCB bandit closing the loop, proven END-TO-END ON DISK + deterministic."""
 
 from __future__ import annotations
+
 import json
+
 import pytest
+
+from fanops.agentstep import request_path
+from fanops.caption import request_captions
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Source, Moment, Clip, Post, MomentState, ClipState, PostState, Platform
-from fanops.caption import request_captions
-from fanops.agentstep import request_path
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 
 pytestmark = pytest.mark.integration
 

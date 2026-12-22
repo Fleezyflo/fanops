@@ -7,6 +7,7 @@
 # every projection, and REMOVING it must drop it from every projection (the negative control — without
 # it a projection that returned "everything" would pass the positive half and prove nothing).
 from __future__ import annotations
+
 import os
 
 import pytest
@@ -16,11 +17,11 @@ import tests.conftest as conftest_mod
 from fanops import config_introspect
 from fanops.settings import (
     BOOL_ENV_FIELDS,
+    OPERATOR_FLAGS,
+    STUDIO_SETTABLE,
     BoolEnv,
     BoolFlag,
     EnvVar,
-    OPERATOR_FLAGS,
-    STUDIO_SETTABLE,
     Settings,
     env_registry,
 )
@@ -202,7 +203,7 @@ def test_set_flag_refuses_fanops_live_so_go_live_stays_its_only_setter(tmp_path,
 def test_every_operator_flag_is_a_registered_bool_and_studio_settable():
     """set_flag writes '1'/'0', so an operator flag that was not a bool word would be written in a
     vocabulary its own validator rejects; and one not studio-settable would be togglable but invisible."""
-    assert OPERATOR_FLAGS <= set(BOOL_ENV_FIELDS)
+    assert set(BOOL_ENV_FIELDS) >= OPERATOR_FLAGS
     assert OPERATOR_FLAGS <= STUDIO_SETTABLE
 
 

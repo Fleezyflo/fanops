@@ -3,15 +3,17 @@ are `tag_line`'s, decided at the claim (`send_decision`); whether it may send no
 see src/fanops/post/CLAUDE.md."""
 
 from __future__ import annotations
+
 import hashlib
 import json
 import re
 from typing import NamedTuple
+
 from fanops.caption_ingest import is_tags_only_caption
 from fanops.config import Config
-from fanops.hashtags import RECORD_NUM_FIELDS, artist_tag_norms, like_rank_key, _dedupe_norm, _num, CAPTION_TAG_RE
+from fanops.hashtags import CAPTION_TAG_RE, RECORD_NUM_FIELDS, _dedupe_norm, _num, artist_tag_norms, like_rank_key
 from fanops.ledger import Ledger
-from fanops.models import ClipState, PostState, _LIVE_POST_STATES, on_screen_hook
+from fanops.models import _LIVE_POST_STATES, ClipState, PostState, on_screen_hook
 from fanops.tag_line import tag_line
 from fanops.tagging import ARTIST_HANDLE
 

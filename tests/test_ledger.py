@@ -2,10 +2,13 @@
 import json
 import os
 import sys
+from datetime import UTC
+
 import pytest
+
 from fanops.config import Config
-from fanops.models import Source, Moment, Clip, Post, PostState, SourceState, ClipState, Platform
 from fanops.ledger import Ledger
+from fanops.models import Clip, ClipState, Moment, Platform, Post, PostState, Source, SourceState
 
 
 def test_empty(tmp_path):
@@ -90,7 +93,7 @@ def test_reconcile_moments_upserts_and_deletes_cascade(tmp_path):
         "m_c": Moment(id="m_c", parent_id="s", content_token="C", start=6, end=8, reason="c"),
     }
     led.reconcile_moments("s", keep)
-    assert set(m for m in led.moments) == {"m_b", "m_c"}  # A gone
+    assert set(led.moments) == {"m_b", "m_c"}  # A gone
     assert led.moments["m_b"].reason == "b2"  # B updated in place
     assert "c_a" not in led.clips and "p_a" not in led.posts  # cascade deleted A's lineage
 
@@ -173,7 +176,7 @@ def test_cascade_preserves_needs_reconcile_post(tmp_path):
     # moment is dropped by a re-decision, the cascade must NOT delete it — that would orphan a
     # possibly-live post (untrackable, the exact class C1 guards against). A dropped moment with a
     # needs_reconcile descendant is RETIRED, not erased — same treatment as published/submitting.
-    from fanops.models import Post, PostState, MomentState
+    from fanops.models import MomentState, Post, PostState
 
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
@@ -285,7 +288,7 @@ def test_retire_source_cascades_non_live_children(tmp_path):
 
 
 def test_retire_source_preserves_live_descendants(tmp_path):
-    from fanops.models import PostState, MomentState
+    from fanops.models import MomentState, PostState
 
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
@@ -394,7 +397,9 @@ def test_rebuild_idempotent_and_keeps_missing_file_sources(tmp_path):
 def test_rebuild_discovered_has_created_at(tmp_path):
     # content-lifecycle Phase 2 (H4): a discovered orphan carries created_at == its file's mtime DAY, so it
     # isn't silently "undated" in the Phase-3 day-bucketing. Parseable + aware.
-    import os, time
+    import os
+    import time
+
     from fanops.timeutil import parse_iso
 
     cfg = Config(root=tmp_path)
@@ -412,7 +417,7 @@ def test_rebuild_discovered_has_created_at(tmp_path):
 
 # ---- P1: approve_post strictly-future fallback + optional suggestion (per-account operator scheduling) ----
 def _awaiting(led, pid="p", sched=None):
-    from fanops.models import Post, PostState, Platform
+    from fanops.models import Platform, Post, PostState
 
     led.add_post(
         Post(
@@ -431,13 +436,14 @@ def _awaiting(led, pid="p", sched=None):
 
 
 def test_approve_post_none_time_uses_suggestion_not_now(tmp_path):
+    from datetime import datetime, timedelta
+
     from fanops.models import PostState
     from fanops.timeutil import iso_z
-    from datetime import datetime, timedelta, timezone
 
     led = Ledger.load(Config(root=tmp_path))
     _awaiting(led, sched=None)
-    now = datetime(2026, 6, 20, 12, 0, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 6, 20, 12, 0, 0, tzinfo=UTC)
     now_iso = iso_z(now)
     future = iso_z(now + timedelta(hours=2))
     led.approve_post("p", now_iso=now_iso, suggested_iso=future)
@@ -446,10 +452,11 @@ def test_approve_post_none_time_uses_suggestion_not_now(tmp_path):
 
 
 def test_approve_post_keeps_future_operator_time(tmp_path):
-    from fanops.timeutil import iso_z
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
 
-    now = datetime(2026, 6, 20, 12, 0, 0, tzinfo=timezone.utc)
+    from fanops.timeutil import iso_z
+
+    now = datetime(2026, 6, 20, 12, 0, 0, tzinfo=UTC)
     now_iso = iso_z(now)
     far = iso_z(now + timedelta(hours=5))
     sugg = iso_z(now + timedelta(hours=2))
@@ -460,10 +467,11 @@ def test_approve_post_keeps_future_operator_time(tmp_path):
 
 
 def test_approve_post_stale_past_time_uses_suggestion(tmp_path):
-    from fanops.timeutil import iso_z
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
 
-    now = datetime(2026, 6, 20, 12, 0, 0, tzinfo=timezone.utc)
+    from fanops.timeutil import iso_z
+
+    now = datetime(2026, 6, 20, 12, 0, 0, tzinfo=UTC)
     now_iso = iso_z(now)
     past = iso_z(now - timedelta(hours=2))
     sugg = iso_z(now + timedelta(hours=2))
@@ -474,10 +482,11 @@ def test_approve_post_stale_past_time_uses_suggestion(tmp_path):
 
 
 def test_approve_post_suggestion_equal_now_is_pushed_future(tmp_path):
-    from fanops.timeutil import iso_z, parse_iso
-    from datetime import datetime, timezone
+    from datetime import datetime
 
-    now = datetime(2026, 6, 20, 12, 0, 0, tzinfo=timezone.utc)
+    from fanops.timeutil import iso_z, parse_iso
+
+    now = datetime(2026, 6, 20, 12, 0, 0, tzinfo=UTC)
     now_iso = iso_z(now)
     led = Ledger.load(Config(root=tmp_path))
     _awaiting(led, sched=None)
@@ -486,10 +495,11 @@ def test_approve_post_suggestion_equal_now_is_pushed_future(tmp_path):
 
 
 def test_approve_post_no_suggestion_falls_back_to_now(tmp_path):
-    from fanops.timeutil import iso_z
-    from datetime import datetime, timezone
+    from datetime import datetime
 
-    now = datetime(2026, 6, 20, 12, 0, 0, tzinfo=timezone.utc)
+    from fanops.timeutil import iso_z
+
+    now = datetime(2026, 6, 20, 12, 0, 0, tzinfo=UTC)
     now_iso = iso_z(now)
     led = Ledger.load(Config(root=tmp_path))
     _awaiting(led, sched=None)

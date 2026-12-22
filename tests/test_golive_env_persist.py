@@ -6,9 +6,12 @@ pre-M3b go_dryrun wrote FANOPS_POSTER=dryrun. Operators see LIVE=1 + POSTER=dryr
 flip reverted."""
 
 from __future__ import annotations
+
 import json
 import os
+
 import pytest
+
 from fanops.config import Config
 from fanops.studio import golive
 from tests.keyring_fake import install_mem_keyring

@@ -14,13 +14,16 @@ non-framing use that doesn't have a source identity). Mirrors clip._render_finge
 the cache key is sha256((source_id, start, end, fps, width)), a hex digest as the dir name."""
 
 from __future__ import annotations
+
+import contextlib
 import hashlib
 import json
 import subprocess
 from pathlib import Path
 
 from fanops.config import Config
-from fanops.framing_outcomes import FramingEventType as _FE, record as _rec
+from fanops.framing_outcomes import FramingEventType as _FE
+from fanops.framing_outcomes import record as _rec
 
 _KF_TIMEOUT = 30.0  # one bounded ffmpeg per frame; a hung extract is reaped, never wedges the pass
 
@@ -47,7 +50,7 @@ def extract_keyframes(
     written: list[str] = []
     try:
         for i, t in enumerate(times):
-            dst = out / f"kf_{int(round(start * 100))}_{int(round(end * 100))}_{i}.jpg"
+            dst = out / f"kf_{round(start * 100)}_{round(end * 100)}_{i}.jpg"
             r = subprocess.run(
                 [
                     "ffmpeg",
@@ -190,10 +193,8 @@ def extract_frames_grid(
 def _wipe_partial_grid(out_dir: Path, stamp: int) -> None:
     """Best-effort unlink of grid_{stamp}_*.jpg from a failed extract attempt (M10)."""
     for fp in out_dir.glob(f"grid_{stamp}_*.jpg"):
-        try:
+        with contextlib.suppress(OSError):
             fp.unlink()
-        except OSError:
-            pass
 
 
 def _run_grid_extract(
@@ -211,7 +212,7 @@ def _run_grid_extract(
     ffmpeg (FFMPEG_UNAVAILABLE), a failed encode (FRAME_EXTRACTION_FAILED) and a clean run that wrote
     nothing (NO_FRAMES) stop being the same `[]`. Byte-identical when `_trace is None`."""
     out_dir.mkdir(parents=True, exist_ok=True)
-    stamp = int(round(start * 100))  # window-keyed prefix so concurrent windows don't collide
+    stamp = round(start * 100)  # window-keyed prefix so concurrent windows don't collide
     pattern = out_dir / f"grid_{stamp}_%05d.jpg"
     try:
         r = subprocess.run(
@@ -252,8 +253,6 @@ def _run_grid_extract(
         # third erasure. It is a REAL outcome and it gets its own event.
         _rec(_trace, _FE.NO_FRAMES, fps=fps, window_s=round(end - start, 3))
     if written:
-        try:
+        with contextlib.suppress(OSError):
             (out_dir / ".complete").write_text("1")
-        except OSError:
-            pass
     return written

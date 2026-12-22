@@ -7,38 +7,40 @@
 # auto-publish (posts stay awaiting_approval). Mirrors the seed harness in test_studio_review_batch.py /
 # test_studio_p5_account.py.
 import json
-from datetime import datetime, timezone, timedelta
+from datetime import UTC, datetime, timedelta
+
 import pytest
+
+from fanops.accounts import Accounts
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.accounts import Accounts
 from fanops.models import (
-    Source,
-    Moment,
-    Clip,
-    Post,
     Batch,
-    Render,
-    HookSource,
-    Platform,
-    PostState,
+    Clip,
     ClipState,
-    MomentState,
     Fmt,
+    HookSource,
+    Moment,
+    MomentState,
+    Platform,
+    Post,
+    PostState,
+    Render,
+    Source,
 )
 from fanops.studio.views_review import (
     SurfacePost,
+    account_pivot_rows,
     review_buckets,
     review_progress,
-    account_pivot_rows,
     source_universe,
 )
 
-NOW = datetime(2026, 6, 6, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 6, 6, 12, 0, tzinfo=UTC)
 
 
 def _z(dt):
-    return dt.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+    return dt.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
 def _seed_accounts(cfg, handles=("a", "b", "c")):

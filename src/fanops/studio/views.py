@@ -2,17 +2,17 @@
 (lock-free) and assembles these dataclasses; templates render them. Mutations live in actions.py."""
 
 from __future__ import annotations
+
 import json
 import logging
 from dataclasses import dataclass, field
-from typing import Optional
 
-from fanops.config import Config
 from fanops.accounts import Accounts
+from fanops.config import Config
 from fanops.errors import ControlFileError, fail_open
-from fanops.ledger import Ledger
 from fanops.health_probes import deps_from_snapshot
 from fanops.health_projectors import sending_backend_label
+from fanops.ledger import Ledger
 
 
 def led_for_request(cfg: Config) -> Ledger:
@@ -45,13 +45,13 @@ class PersonaCard:
     reach_means: dict = field(default_factory=dict)  # leftover {corpus tag -> media_count}
     # Lever engine: the per-characteristic levers + the COMPOSED instruction the pipeline will read
     # ("what the AI will read") — so the operator sees their config's exact downstream effect on the card.
-    content_focus: Optional[str] = None  # MOL-523: free-text editorial focus (was the token multi-select)
+    content_focus: str | None = None  # MOL-523: free-text editorial focus (was the token multi-select)
     cut_policy: list = field(default_factory=list)  # MOL-523: the moment-kind tokens that DERIVE cut length+framing
-    selection_scope: Optional[str] = None
-    hook_angle: Optional[str] = None
-    intensity: Optional[str] = None
-    clip_profile: Optional[str] = None
-    framing: Optional[str] = None
+    selection_scope: str | None = None
+    hook_angle: str | None = None
+    intensity: str | None = None
+    clip_profile: str | None = None
+    framing: str | None = None
     instruction: str = ""  # the COMPILED casting directive (the headline "AI reads ->")
     # TRANSPARENCY facts (length band + lead tags) derived from the REAL resolvers — so the operator sees, on
     # the card, exactly what the config produces.
@@ -158,10 +158,7 @@ def _lever_detail_rows(cfg: Config, persona, manifest_rows: list, catalog: list,
             else:
                 opt_eff = "—"
             produces = row.get("produces")
-            if isinstance(produces, list):
-                prod = " ".join(str(x) for x in produces if x) or "—"
-            else:
-                prod = produces or "—"
+            prod = (" ".join(str(x) for x in produces if x) if isinstance(produces, list) else produces) or "—"
             out.append(
                 {
                     "key": key,
@@ -205,7 +202,7 @@ class PersonaAccountLink:
     the operator can connect/disconnect each account to a persona from a dropdown."""
 
     handle: str
-    persona_id: Optional[str]
+    persona_id: str | None
 
 
 @dataclass
@@ -214,21 +211,21 @@ class PersonasPage:
     accounts: list  # PersonaAccountLink
 
 
-def personas_page(cfg: Config, *, led: Optional[Ledger] = None) -> "PersonasPage":
+def personas_page(cfg: Config, *, led: Ledger | None = None) -> PersonasPage:
     """The Personas-page read-model: every persona as a card (linked account handles + levers)
     + every account's current persona link (connect dropdown). Posted hashtags are each post's `tag_line` three.
     Corrupt personas.json / unreadable control files raise ControlFileError (route layer maps to 200).
     `led` is accepted for call-compat; the surface reads no ledger."""
     try:
-        from fanops.personas import Personas
         from fanops.persona_directives import (
-            compose_persona_instruction,
-            persona_facts,
-            hook_directive,
             caption_directive,
-            resolved_cut_spec,
+            compose_persona_instruction,
+            hook_directive,
             manifest,
+            persona_facts,
+            resolved_cut_spec,
         )
+        from fanops.personas import Personas
 
         reg = Personas.load(cfg)
         accts = Accounts.load(cfg).accounts
@@ -247,7 +244,7 @@ def personas_page(cfg: Config, *, led: Optional[Ledger] = None) -> "PersonasPage
     # actually carry a measurement. A corpus tag should always be measured — it can only have entered by
     # being measured — but a cache entry can expire between derivations, so the ★ still gates on a present
     # measurement rather than assuming it.
-    from fanops.hashtags import load_measurements, ranked_tags, _norm, tag_size
+    from fanops.hashtags import _norm, load_measurements, ranked_tags, tag_size
 
     cache = load_measurements(cfg)
     store = ranked_tags(cache) or None
@@ -314,8 +311,8 @@ def _publish_mode_label(cfg: Config) -> str:
 
 def build_system_strip(cfg: Config) -> dict:
     """Global system strip read-model: LIVE/DRYRUN mode + blocked gate count + failed-post alert. Health dots lazy-load via htmx."""
-    from fanops.log import get_logger  # a strip sub-read failure is RECORDED, never a silently-zeroed badge
     from fanops.health import SnapshotFreshness, read_strip_metrics
+    from fanops.log import get_logger  # a strip sub-read failure is RECORDED, never a silently-zeroed badge
 
     strip_metrics_unknown = False
     try:
@@ -408,7 +405,7 @@ def schedule_auto_ship(cfg: Config) -> bool:
     return bool(dh and dh.get("verdict") == "alive")
 
 
-def daemon_health(cfg: Config) -> Optional[dict]:
+def daemon_health(cfg: Config) -> dict | None:
     """Fail-open liveness of the launchd PIPELINE DRIVER for the Home banner. Returns daemon.status()'s
     verdict dict (loaded/pid/last_exit/heartbeat_age_s/verdict), or None when it can't be judged — non-darwin,
     launchctl absent, or any error — so Home never 500s and a non-mac dev box shows no false alarm. The
@@ -419,9 +416,7 @@ def daemon_health(cfg: Config) -> Optional[dict]:
     Enriched with `interval`/`pending_gates` so the banner can frame a NOT-INSTALLED driver as OPT-IN
     rather than a fault; gates are always answered by the LLM, so there is no AI on/off to disclose."""
     try:
-        from fanops import daemon
-        from fanops import daemon_siblings
-        from fanops import pipeline
+        from fanops import daemon, daemon_siblings, pipeline
 
         interval = daemon.installed_interval(cfg) or 600
         rep = daemon.status(cfg, interval=interval)
@@ -450,12 +445,12 @@ def daemon_health(cfg: Config) -> Optional[dict]:
         return None
 
 
-def daemon_health_strip(cfg: Config) -> Optional[dict]:
+def daemon_health_strip(cfg: Config) -> dict | None:
     """Home daemon partial — snapshot facts + live heartbeat/activity via project_daemon_strip."""
-    from fanops.health import SnapshotFreshness, read_daemon_strip_snapshot
-    from fanops.health_probes import heartbeat_stale, daemon_progress
-    from fanops.health_projectors import project_daemon_strip
     from fanops import pipeline
+    from fanops.health import SnapshotFreshness, read_daemon_strip_snapshot
+    from fanops.health_probes import daemon_progress, heartbeat_stale
+    from fanops.health_projectors import project_daemon_strip
     from fanops.pipeline_run import run_status_line
 
     sr = read_daemon_strip_snapshot(cfg)

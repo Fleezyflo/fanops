@@ -12,13 +12,14 @@
 # sub-threshold PIP tiles, and resolves to an explicit INSUFFICIENT (never a silent blind centre) when the
 # evidence is below the confidence floor.
 import pytest
+
 from fanops.framing import (
-    subject_aware_fallback,
-    FallbackComposition,
     FB_DOMINANT,
-    FB_WIDE_PAIR,
-    FB_PIP,
     FB_INSUFFICIENT,
+    FB_PIP,
+    FB_WIDE_PAIR,
+    FallbackComposition,
+    subject_aware_fallback,
 )
 
 # the blind 16:9 -> 9:16 centre crop retains only x in [0.342, 0.658] — width 0.316. A subject-aware
@@ -87,7 +88,7 @@ def test_pip_tile_grid_anchors_presenter_not_a_pair():
         _face(0.85, cy=0.50, fh=0.24, fw=0.14, score=0.90),
         _face(0.85, cy=0.80, fh=0.24, fw=0.14, score=0.90),
     ]
-    frames = [[_face(0.30, cy=0.50, fh=0.42, fw=0.24, score=0.95)] + tiles for _ in range(8)]
+    frames = [[_face(0.30, cy=0.50, fh=0.42, fw=0.24, score=0.95), *tiles] for _ in range(8)]
     comp = subject_aware_fallback(_stats(frames))
     assert comp.kind == FB_PIP  # a 4-face grid is its own layout — never a wide pair
     assert comp.kind != FB_WIDE_PAIR

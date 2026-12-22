@@ -6,11 +6,12 @@ predicate (`on_screen_hook`), so a decision envelope stored as the hook holds no
 
 import json
 from contextlib import contextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from tag_line_fakes import qualify
 
 from fanops.accounts import Accounts
 from fanops.config import Config
@@ -19,9 +20,8 @@ from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.timeutil import iso_z
-from tag_line_fakes import qualify
 
-NOW = datetime(2026, 12, 16, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 12, 16, 12, 0, tzinfo=UTC)
 SENTENCE = "He said it in Damascus first."
 HOOK = "wait for the beat switch"
 BLOB = '{"hook": null, "hook_frames_unread": true, "request_id": null}'  # a decision envelope stored as the hook
@@ -259,7 +259,7 @@ def test_every_surface_shows_the_hook_hold(tmp_path, monkeypatch):
 
     _live(monkeypatch)
     cfg = Config(root=tmp_path)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     led, post = _seed(cfg, when=now - timedelta(hours=6), clock=None)
     row = next(r for r in schedule_rows(led, cfg, now=now) if r.post_id == "p1")
     assert row.blocked_reason == UNBURNED

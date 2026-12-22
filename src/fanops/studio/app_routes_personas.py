@@ -4,9 +4,12 @@ register_personas_routes(app, cfg) registers them under their ORIGINAL endpoint 
 create_app calls it. Constants come from app (loaded before create_app runs, so cycle-free)."""
 
 from __future__ import annotations
+
 from flask import render_template, request
-from fanops.studio import personas as studio_personas, views
-from fanops.studio.app import _LEVER_EFFECTS, _LEVERS, _LEVER_REF
+
+from fanops.studio import personas as studio_personas
+from fanops.studio import views
+from fanops.studio.app import _LEVER_EFFECTS, _LEVER_REF, _LEVERS
 
 
 def register_personas_routes(app, cfg):

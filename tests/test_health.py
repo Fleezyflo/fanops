@@ -4,8 +4,9 @@ HTTP is mocked; these prove the health verdicts, never a real dependency."""
 
 import types
 from pathlib import Path
-from fanops.config import Config
+
 from fanops import health
+from fanops.config import Config
 
 
 def _cfg(tmp_path, monkeypatch, **env):

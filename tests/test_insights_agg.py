@@ -4,10 +4,13 @@ the INPUT P4 later ranks. Reach-first by construction: lift_score weights reach 
 surface must read the raw `reach` metric, never lift_score. Pure + empty-safe; no learner here.
 (Dim under test = first_frame_kind, a surviving creative dim; the 6-label hook_pattern dim was removed.)"""
 
+import json
+
 from fanops.config import Config
-from fanops.ledger import Ledger
-from fanops.models import Post, PostState, Platform
 from fanops.digest import aggregate_by_dim
+from fanops.ledger import Ledger
+from fanops.models import Platform, Post, PostState
+from fanops.validation_gate import enough_attributed_signal, p4_unlocked
 
 
 def _analyzed(
@@ -94,8 +97,6 @@ def test_aggregate_by_dim_works_on_clip_profile(tmp_path):
 
 
 # --- P3 T4: the P4 unlock gate (plumbing AND signal) --------------------------------------------
-import json
-from fanops.validation_gate import enough_attributed_signal, p4_unlocked
 
 
 def _seed_n(led, value, n, *, dim_value_kw):

@@ -10,15 +10,20 @@ scheduled_time <= now. The operator's path forward is explicit — respread firs
 This pins the gate; the GREEN implementation adds it to `go_live`."""
 
 from __future__ import annotations
-import json, os, pytest
-from datetime import datetime, timezone, timedelta
+
+import json
+import os
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Source, Moment, Clip, Post, PostState, ClipState, MomentState, Fmt, Platform
-from fanops.timeutil import iso_z
+from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.studio import golive
+from fanops.timeutil import iso_z
 
-FIXED_DT = datetime(2026, 6, 29, 12, 0, 0, tzinfo=timezone.utc)
+FIXED_DT = datetime(2026, 6, 29, 12, 0, 0, tzinfo=UTC)
 FIXED_ISO = iso_z(FIXED_DT)
 
 _ENV_KEYS = ("FANOPS_LIVE", "FANOPS_POSTER", "ZERNIO_API_KEY")

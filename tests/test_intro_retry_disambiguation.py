@@ -7,13 +7,14 @@
 # after 3 transient misses. The fix: the prewarm writes a {cid}.introfail.json marker ONLY when it attempted
 # the compose and it failed; the commit burns the cap only on a matching marker, and waits (no burn) otherwise.
 import json
-from fanops.config import Config
-from fanops.models import StitchState
-import fanops.stitch_render as sr
-from fanops.stitch_render import render_approved_stitches, _stitch_clip_id
 
 # reuse the canonical seed helper from the sibling stitch test module
 from test_stitch_render import _seed_intro_approved
+
+import fanops.stitch_render as sr
+from fanops.config import Config
+from fanops.models import StitchState
+from fanops.stitch_render import _stitch_clip_id, render_approved_stitches
 
 
 def _intro_fail_marker(cfg, led):

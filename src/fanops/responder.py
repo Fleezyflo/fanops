@@ -7,36 +7,41 @@ never halts the others — mirrors advance()'s per-unit quarantine). Gates are a
 get_responder() always returns the WORKING llm responder (the no-op ManualResponder was retired)."""
 
 from __future__ import annotations
+
 import hashlib
 import json
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from typing import Callable, Optional
+
 from pydantic import ValidationError
+
+from fanops.agentstep import clear_attempts, latest_request_id, pending, request_path, write_response
 from fanops.config import Config
-from fanops.models import MomentDecision, MomentHookDecision, CaptionSet
-from fanops.agentstep import pending, request_path, write_response, latest_request_id, clear_attempts
+from fanops.control import guidance_sha
+from fanops.errors import ToolchainMissingError, fail_open
 from fanops.escalation import (
     EscalationPosture,
     decide,
     record_attempt,
+)
+from fanops.escalation import (
     clear_attempts as esc_clear_attempts,
 )
 from fanops.gate_keys import gate_source_id as _gate_source_id
-from fanops.errors import ToolchainMissingError, fail_open
 from fanops.llm import claude_json_meta
 from fanops.llm_errors import (
-    LlmTimeoutError,
-    LlmRateLimitError,
-    LlmContextLimitError,
-    LlmSchemaError,
-    LlmToolchainError,
-    LlmFramesUnreadError,
-    LlmCallHeldError,
     LlmAuthError,
+    LlmCallHeldError,
+    LlmContextLimitError,
+    LlmFramesUnreadError,
+    LlmRateLimitError,
+    LlmSchemaError,
+    LlmTimeoutError,
+    LlmToolchainError,
 )
-from fanops.prompts import moment_pick_prompt, moment_hook_prompt, caption_prompt
-from fanops.control import guidance_sha
 from fanops.log import get_logger
+from fanops.models import CaptionSet, MomentDecision, MomentHookDecision
+from fanops.prompts import caption_prompt, moment_hook_prompt, moment_pick_prompt
 from fanops.responder_policy import (
     terminate_enrichment_gate_failopen,
     terminate_moments_gate_failclosed,
@@ -45,8 +50,8 @@ from fanops.responder_policy import (
 
 def screen_model_text(obj):
     """MOL-166: ONE text-screen chokepoint — sanitize model-authored strings before *.response.json is written."""
-    from fanops.text import sanitize_generated_text
     from fanops.moments import _sanitize_source_title
+    from fanops.text import sanitize_generated_text
 
     if isinstance(obj, MomentDecision):
         picks = [p.model_copy(update={"reason": sanitize_generated_text(p.reason) or ""}) for p in obj.picks]
@@ -57,16 +62,15 @@ def screen_model_text(obj):
         hook = sanitize_generated_text(h) if h else None
         return obj.model_copy(update={"hook": hook})
     if isinstance(obj, CaptionSet):
-        items = []
-        for item in obj.items:
-            items.append(
-                item.model_copy(
-                    update={
-                        "caption": sanitize_generated_text(item.caption) or "",
-                        "hashtags": [sanitize_generated_text(t) or "" for t in (item.hashtags or [])],
-                    }
-                )
+        items = [
+            item.model_copy(
+                update={
+                    "caption": sanitize_generated_text(item.caption) or "",
+                    "hashtags": [sanitize_generated_text(t) or "" for t in (item.hashtags or [])],
+                }
             )
+            for item in obj.items
+        ]
         return obj.model_copy(update={"items": items})
     return obj
 
@@ -128,7 +132,7 @@ class LlmResponder:
     studio actions_run.run_prepare): a request whose attempt failed is not called again by the same
     responder, so a failing gate is tried once per pass however many respond->advance rounds it makes."""
 
-    def __init__(self, cfg: Config, model: Optional[Callable[[str, dict], dict]] = None):
+    def __init__(self, cfg: Config, model: Callable[[str, dict], dict] | None = None):
         self.cfg = cfg
         # the default model binds cfg so it resolves cfg.llm_model_for + emits the provenance line; an injected
         # test model keeps the bare (kind, payload) -> dict contract.
@@ -282,12 +286,14 @@ class LlmResponder:
         from fanops.ledger import Ledger
 
         # Secondary write after REFUSE/degrade stamp — fail_open protects ledger I/O only (policy §2.6).
-        with fail_open(f"responder.{kind}:{key} mark_degraded secondary write degrade:"):
-            with Ledger.transaction(cfg) as led:
-                sid = _gate_source_id(led, kind, key)
-                src = led.sources.get(sid) if sid else None
-                if src is not None:
-                    led.sources[sid] = src.model_copy(update={"degraded_reason": reason})
+        with (
+            fail_open(f"responder.{kind}:{key} mark_degraded secondary write degrade:"),
+            Ledger.transaction(cfg) as led,
+        ):
+            sid = _gate_source_id(led, kind, key)
+            src = led.sources.get(sid) if sid else None
+            if src is not None:
+                led.sources[sid] = src.model_copy(update={"degraded_reason": reason})
 
     def answer_pending(
         self, cfg: Config, *, kinds: tuple[str, ...] | list[str] | None = None, parallel: bool | None = None

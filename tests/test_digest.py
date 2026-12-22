@@ -1,8 +1,10 @@
+from datetime import UTC
+
+from fanops.agentstep import response_path, write_request
 from fanops.config import Config
-from fanops.ledger import Ledger
-from fanops.models import Source, Moment, Clip, Post, SourceState, ClipState, PostState, Platform
-from fanops.agentstep import write_request, response_path
 from fanops.digest import render_digest, write_digest
+from fanops.ledger import Ledger
+from fanops.models import Clip, ClipState, Moment, Platform, Post, PostState, Source, SourceState
 
 
 def _arm_posts(led, arm_id, hook, lift, n, *, account="a", account_id="1", platform=Platform.instagram):
@@ -226,6 +228,7 @@ def test_digest_surfaces_pending_gates(tmp_path):
     # line (digest.py emits the identical `- moments: s1` there), so weakening the E3 list line to a
     # count would still pass. Slicing at the "Pending agent gates" header pins the property to E3.
     import json
+
     from fanops.digest import write_digest
 
     cfg = Config(root=tmp_path)
@@ -251,8 +254,8 @@ def test_digest_surfaces_pending_gates(tmp_path):
 
 def test_digest_shows_lift_by_variant(tmp_path):
     from fanops.config import Config
-    from fanops.ledger import Ledger
     from fanops.digest import render_digest
+    from fanops.ledger import Ledger
 
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
@@ -278,8 +281,8 @@ def test_digest_flags_lift_degraded_variant(tmp_path):
     # T4: a degraded lift (a high-weight metric was absent from the row) must be VISIBLE next to the
     # number in the "Lift by variant" decision surface — never a write-only field the operator can't see.
     from fanops.config import Config
-    from fanops.ledger import Ledger
     from fanops.digest import render_digest
+    from fanops.ledger import Ledger
 
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
@@ -299,8 +302,8 @@ def test_digest_flags_lift_degraded_variant(tmp_path):
 
 def test_digest_no_variant_section_when_none(tmp_path):
     from fanops.config import Config
-    from fanops.ledger import Ledger
     from fanops.digest import render_digest
+    from fanops.ledger import Ledger
 
     cfg = Config(root=tmp_path)
     out = render_digest(Ledger.load(cfg), cfg)
@@ -314,8 +317,8 @@ def test_digest_variant_shows_gate_state(tmp_path):
     # "gathering data". The gate verdict comes from variant_learning.best_hooks (ONE home for the
     # gate logic — same scorer request_captions uses), proving the digest and the caption-bias agree.
     from fanops.config import Config
-    from fanops.ledger import Ledger
     from fanops.digest import render_digest
+    from fanops.ledger import Ledger
 
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
@@ -328,8 +331,8 @@ def test_digest_variant_shows_gate_state(tmp_path):
     assert "learning ACTIVE" in section and "gathering data" in section  # both states render
     # bind each state to the RIGHT surface line (not just "both words appear somewhere"): the @a line
     # is ACTIVE, the @b line is gathering. A constant/no-op gate would put the same label on both.
-    a_line = [ln for ln in section.splitlines() if "a/instagram" in ln][0]
-    b_line = [ln for ln in section.splitlines() if "b/instagram" in ln][0]
+    a_line = next(ln for ln in section.splitlines() if "a/instagram" in ln)
+    b_line = next(ln for ln in section.splitlines() if "b/instagram" in ln)
     assert "learning ACTIVE" in a_line and "gathering data" not in a_line
     assert "gathering data" in b_line and "learning ACTIVE" not in b_line
 
@@ -387,8 +390,8 @@ def test_digest_variant_ucb_shows_pick(tmp_path, monkeypatch):
     monkeypatch.setenv("FANOPS_VARIANT_LEARNING", "1")
     monkeypatch.setenv("FANOPS_VARIANT_UCB", "1")
     from fanops.config import Config
-    from fanops.ledger import Ledger
     from fanops.digest import render_digest
+    from fanops.ledger import Ledger
 
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
@@ -396,7 +399,7 @@ def test_digest_variant_ucb_shows_pick(tmp_path, monkeypatch):
     _variant_post(led, "N1", "NEW", 59.0, account="a", account_id="1")
     section = render_digest(led, cfg).split("Lift by variant")[1]
     assert "UCB" in section and "NEW" in section  # the bandit verdict is surfaced
-    a_line = [ln for ln in section.splitlines() if "a/instagram" in ln][0]
+    a_line = next(ln for ln in section.splitlines() if "a/instagram" in ln)
     assert "UCB" in a_line and "NEW" in a_line  # on the right surface line
 
 
@@ -404,8 +407,8 @@ def test_digest_variant_ucb_off_keeps_v2_wording(tmp_path, monkeypatch):
     # UCB OFF -> the v2 "learning ACTIVE"/"gathering data" wording is UNCHANGED (no "UCB ->" string).
     monkeypatch.delenv("FANOPS_VARIANT_UCB", raising=False)
     from fanops.config import Config
-    from fanops.ledger import Ledger
     from fanops.digest import render_digest
+    from fanops.ledger import Ledger
 
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
@@ -418,8 +421,8 @@ def test_digest_variant_ucb_off_keeps_v2_wording(tmp_path, monkeypatch):
 def test_digest_marks_cold_surface_borrowing(monkeypatch, tmp_path):
     # A cold recipient receiving a transferred prior is annotated "borrowing platform signal" — the
     # operator sees transfer is active for that surface (distinct from its own "learning ACTIVE").
-    from fanops.models import Moment, MomentState
     from fanops.accounts import Account, Accounts, AccountStatus
+    from fanops.models import Moment, MomentState
 
     monkeypatch.setenv("FANOPS_VARIANT_TRANSFER", "1")
     cfg = Config(root=tmp_path)
@@ -456,7 +459,7 @@ def test_digest_surfaces_reconcile_lateness(tmp_path):
     # (waiting is not failing, and the give-up rung that wrote a verdict is deleted). The fact then
     # exists only as a derivation over the row + the schedule — so the digest MUST derive it, or the
     # operator's only signal is a post that quietly sits in needs_reconcile forever.
-    from datetime import datetime, timezone, timedelta
+    from datetime import datetime, timedelta
 
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
@@ -470,7 +473,7 @@ def test_digest_surfaces_reconcile_lateness(tmp_path):
             caption="x",
             state=PostState.needs_reconcile,
             submission_id="pz_real",
-            scheduled_time=(datetime.now(timezone.utc) - timedelta(hours=30)).isoformat(),
+            scheduled_time=(datetime.now(UTC) - timedelta(hours=30)).isoformat(),
         )
     )
     md = render_digest(led, cfg)
@@ -482,7 +485,7 @@ def test_digest_omits_the_lateness_section_when_nothing_qualifies(tmp_path):
     # The absent-when-empty half of the contract, with a negative control so the section cannot be
     # decorative: an EMPTY ledger renders no heading, and neither does a ledger holding the near-miss —
     # a pending post whose CLIENT token can never match a backend row (no lateness).
-    from datetime import datetime, timezone, timedelta
+    from datetime import datetime, timedelta
 
     _LATE = "## Late (past schedule"
     cfg = Config(root=tmp_path)
@@ -499,7 +502,7 @@ def test_digest_omits_the_lateness_section_when_nothing_qualifies(tmp_path):
             caption="x",
             state=PostState.submitting,
             submission_id="fanops_client_token",
-            scheduled_time=(datetime.now(timezone.utc) - timedelta(hours=99)).isoformat(),
+            scheduled_time=(datetime.now(UTC) - timedelta(hours=99)).isoformat(),
         )
     )
     md = render_digest(led, cfg)

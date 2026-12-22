@@ -8,8 +8,10 @@ to a bounded/empty string; an autonomous run never crashes on a bad brief). The 
 need a brief" signal lives in doctor (a preflight), not here. Mirrors config.tuning()'s contract."""
 
 from __future__ import annotations
+
 import hashlib
 import logging
+
 from fanops.config import Config
 
 logger = logging.getLogger("fanops.control")

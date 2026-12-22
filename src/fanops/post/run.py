@@ -5,35 +5,42 @@ resume (FIX F11). Media is ensured ONCE PER CLIP (FIX F44). Failed submit -> Pos
 (retryable), never analyzed (FIX F22). Held/retired clips never reach here (crosspost skips)."""
 
 from __future__ import annotations
+
 import random
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
+
 import requests
-from fanops.config import Config
+
 from fanops.accounts import Account, Accounts
+from fanops.config import Config
 from fanops.errors import redact
 from fanops.ledger import Ledger
+from fanops.log import get_logger
 from fanops.models import ErrorKind, Post, PostState, is_real_submission_id
-from fanops.post import get_poster, get_media_uploader
-from fanops.post.media import ensure_clip_media, _media_cache_hit
+from fanops.post import get_media_uploader, get_poster
+from fanops.post.media import _media_cache_hit, ensure_clip_media
 from fanops.post.publish_archive import _archive_published
 from fanops.post.publish_dryrun import _handle_dryrun_boundary
 from fanops.post.publish_errors import _is_fatal_auth_error, _is_transient_publish_error
 from fanops.post.publish_requeue import _requeue_failed_posts
+from fanops.text import safe_public_url
 from fanops.timeutil import (
-    parse_iso as _parse,
-    iso_z,
-    publish_buckets as _publish_buckets,
     is_scheduled_due,
+    iso_z,
     schedule_utc,
 )
-from fanops.log import get_logger
-from fanops.text import safe_public_url
+from fanops.timeutil import (
+    parse_iso as _parse,
+)
+from fanops.timeutil import (
+    publish_buckets as _publish_buckets,
+)
 
 
 def _now(now: str | None) -> datetime:
-    return _parse(now) if now else datetime.now(timezone.utc)
+    return _parse(now) if now else datetime.now(UTC)
 
 
 _PUBLISH_TRANSIENT_MAX = 3  # MOL-115: bounded retry for pre-send / upload transients; never a hot loop
@@ -201,7 +208,7 @@ def _publish_one(
     post_id: str,
     backend: str,
     *,
-    accounts: "Accounts | None" = None,
+    accounts: Accounts | None = None,
     account_id: str | None = None,
     _tally: dict | None = None,
     due_cutoff: datetime | None = None,
@@ -320,7 +327,7 @@ def _publish_one(
         # volume ceiling can count in-flight posts (state alone carries no day). Re-stamped every claim —
         # see the field comment in models.py. NOT in _NET_POST_FIELDS: claim-determined, not network-
         # determined (same reason created_at is excluded — finalize must not rewrite it).
-        post.submission_started_at = iso_z(datetime.now(timezone.utc))
+        post.submission_started_at = iso_z(datetime.now(UTC))
         # crash-safe intent, persisted on txn exit (F11/B4). A new attempt starts with no reason: one written
         # while the post waited queued (a tags hold, a skip, a deferral) describes that wait, never this send.
         led.set_post_state(post_id, PostState.submitting, error_reason=None)
@@ -363,9 +370,7 @@ def _publish_one(
                 permalink = safe_public_url(post.public_url)
                 if permalink:
                     post.public_url = permalink
-                    post.published_at = iso_z(
-                        datetime.now(timezone.utc)
-                    )  # TRUE publish time (Posted-archive day-anchor)
+                    post.published_at = iso_z(datetime.now(UTC))  # TRUE publish time (Posted-archive day-anchor)
                     # Leg 3 (timing): bucket the true publish time into operator-local (hour, weekday) so
                     # timing_bias can rank reach-by-hour without every reader re-doing tz math. Single tz
                     # home (timeutil.publish_buckets); fail-safe (None,None) leaves the dim unranked.
@@ -446,13 +451,21 @@ def _publish_one(
                 led.posts[post_id] = p.model_copy(update=upd)
                 p = led.posts[post_id]
         c = led.clips.get(p.parent_id)
-        if c is not None and clip_media and _media_cache_hit(clip_media, backend):
-            if not c.media_url or not _media_cache_hit(c.media_url, backend):
-                c.media_url = clip_media  # persist/replace once-per-clip upload (FIX F44)
+        if (
+            c is not None
+            and clip_media
+            and _media_cache_hit(clip_media, backend)
+            and not (c.media_url and _media_cache_hit(c.media_url, backend))
+        ):
+            c.media_url = clip_media  # persist/replace once-per-clip upload (FIX F44)
         r = led.get_render(p.render_id) if p.render_id else None
-        if r is not None and render_media and _media_cache_hit(render_media, backend):
-            if not r.media_url or not _media_cache_hit(r.media_url, backend):
-                r.media_url = render_media  # CULM-2: persist/replace once-per-render upload
+        if (
+            r is not None
+            and render_media
+            and _media_cache_hit(render_media, backend)
+            and not (r.media_url and _media_cache_hit(r.media_url, backend))
+        ):
+            r.media_url = render_media  # CULM-2: persist/replace once-per-render upload
         if p.render_id and render_path:
             r2 = led.get_render(p.render_id)
             if r2 is not None and r2.path != render_path:
@@ -503,7 +516,7 @@ def _past_publish_grace(post: Post, cutoff: datetime, grace_s: int) -> bool:
     if dt is None:
         return False
     if cutoff.tzinfo is None:
-        cutoff = cutoff.replace(tzinfo=timezone.utc)
+        cutoff = cutoff.replace(tzinfo=UTC)
     return (cutoff - dt).total_seconds() > grace_s
 
 
@@ -590,7 +603,7 @@ def publish_due(
     While the operator pause is on (`fanops pause`) it claims, uploads and sends nothing: one
     `publish paused` line and {"paused": True}. Every caller inherits the hold: `advance` from the CLI
     and Studio Run, and the Studio's Publish all due."""
-    from fanops.pipeline_run import paused, _paused_path
+    from fanops.pipeline_run import _paused_path, paused
 
     if paused(cfg):
         get_logger(cfg)("publish", "-", "paused", marker=str(_paused_path(cfg)))
@@ -625,7 +638,7 @@ def publish_due(
         if row is not None:
             parked_not_active[p.id] = (p, row)
     by_acct: dict[str, tuple[Account, int]] = {}
-    for _pid, (p, row) in parked_not_active.items():
+    for p, row in parked_not_active.values():
         prev = by_acct.get(p.account)
         by_acct[p.account] = (row, (prev[1] if prev else 0) + 1)
     for handle, (row, n) in by_acct.items():
@@ -720,7 +733,7 @@ def publish_post(cfg: Config, post_id: str) -> str | None:
     (halt), matching publish_due. Returns the final post-state value (e.g. 'published'/'failed') or
     None when nothing was claimable. While the operator pause is on nothing is claimable: it logs
     `publish paused` with the marker path and returns None before any claim, upload or network call."""
-    from fanops.pipeline_run import paused, _paused_path
+    from fanops.pipeline_run import _paused_path, paused
 
     if paused(cfg):
         get_logger(cfg)("publish", post_id, "paused", marker=str(_paused_path(cfg)))

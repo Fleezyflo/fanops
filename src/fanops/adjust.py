@@ -6,12 +6,14 @@ no-opped. AMPLIFY is capped per source at MAX_AMPLIFY_PER_SOURCE (default 3) so 
 can't grow one source endlessly. RETIRE = ledger.retire_clip, which clip/crosspost honor (FIX F55)."""
 
 from __future__ import annotations
+
 from statistics import median
+
+from fanops.accounts import Accounts
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import LIFT_SCORE, MomentState, PostState
 from fanops.moments import request_moments
-from fanops.accounts import Accounts
 
 # E1 per-source amplification budget — the single source of truth for the cap, shared by amplify()'s
 # default AND variant_amplify.amplify_candidates' pre-check (so the two can never drift apart).

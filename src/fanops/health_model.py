@@ -2,6 +2,7 @@
 # primary operator channel = fanops doctor; Studio/metrics = projectors; /healthz = process-only.
 # Severity is the public check contract (not ok+warn soft-lies).
 from __future__ import annotations
+
 import logging
 from typing import Literal
 
@@ -46,8 +47,7 @@ def render_prometheus_metrics(cfg: Config) -> str:
     try:
         led = Ledger.load(cfg)
         st = led.state_histogram()
-        for state in PostState:
-            lines.append(_prom_gauge("fanops_posts", st[state], {"state": state.value}))
+        lines.extend(_prom_gauge("fanops_posts", st[state], {"state": state.value}) for state in PostState)
         # T2.5: the DERIVED companion to the raw per-state census above. `fanops_posts{state="awaiting_approval"}`
         # is a state census; this is the operator's queue (`Ledger.review_posts` = awaiting_approval AND a live
         # lineage), and the two differ by posts stranded under a retired moment. Sized in POSTS to be comparable
@@ -103,9 +103,8 @@ def build_health_report(
     """
     from fanops.doctor import _assemble_doctor_checks, _doctor_notes
 
-    if probe_policy == "observe":
-        if daemon_status is None:
-            daemon_status = snapshot_daemon_status
+    if probe_policy == "observe" and daemon_status is None:
+        daemon_status = snapshot_daemon_status
     checks = _assemble_doctor_checks(
         cfg, get=get, zernio_auth=zernio_auth, daemon_status=daemon_status, probe_policy=probe_policy
     )

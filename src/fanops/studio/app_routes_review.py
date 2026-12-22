@@ -5,22 +5,26 @@ registers them under their ORIGINAL endpoint names (url_for byte-identical); cre
 Shared arg-parsers + the card-chip helper come from app_request (cycle-free)."""
 
 from __future__ import annotations
+
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+
 from flask import render_template, request
+
 from fanops.accounts import Accounts
 from fanops.ledger import Ledger
-from fanops.studio import actions, views
-from fanops.studio import actions_approve
-from fanops.studio import actions_casting
-from fanops.studio import actions_edit
-from fanops.studio import actions_schedule
-from fanops.studio import actions_segments
-from fanops.studio import views_common
-from fanops.studio import views_review
+from fanops.studio import (
+    actions,
+    actions_approve,
+    actions_casting,
+    actions_edit,
+    actions_schedule,
+    actions_segments,
+    views,
+    views_common,
+    views_review,
+)
 from fanops.studio.actions_edit import text_for_caption_edit
-from fanops.studio.views_common import REVIEW_FEED_SLICE
-from fanops.studio.views_review import card_for_post, feed_surface_for_post
 from fanops.studio.app_request import (
     _account_all_arg,
     _account_arg,
@@ -35,13 +39,15 @@ from fanops.studio.app_request import (
     _ultra_arg,
     _view_arg,
 )
+from fanops.studio.views_common import REVIEW_FEED_SLICE
+from fanops.studio.views_review import card_for_post, feed_surface_for_post
 
 
 def register_review_routes(app, cfg):
     def _review_context(*, result=None, regen_note=None, reburn_note=None, regen_hook_note=None):
         led = views.led_for_request(cfg)
         accounts = Accounts.load(cfg)
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         account = _account_arg()
         batch = _batch_arg()
         source = _source_arg()
@@ -153,7 +159,7 @@ def register_review_routes(app, cfg):
             if (show_lanes and focused)
             else None
         )
-        ctx = dict(
+        return dict(
             cards=page.items,
             page=page,
             bucket_totals=bucket_totals,
@@ -190,7 +196,6 @@ def register_review_routes(app, cfg):
             regen_hook_note=regen_hook_note,
             **_card_chips(cards_full or [], account if not show_feed else feed_account),
         )
-        return ctx
 
     @app.get("/review")
     def review():
@@ -209,7 +214,7 @@ def register_review_routes(app, cfg):
     def review_feed_slice():
         led = views.led_for_request(cfg)
         accounts = Accounts.load(cfg)
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         account = _account_arg()
         batch = _batch_arg()
         source = _source_arg()
@@ -250,7 +255,7 @@ def register_review_routes(app, cfg):
         if post_id is None:
             return render_template("_result.html", result=result)
         s = views_review.surface_for_post(
-            views.led_for_request(cfg), Accounts.load(cfg), post_id, now=datetime.now(timezone.utc), cfg=cfg
+            views.led_for_request(cfg), Accounts.load(cfg), post_id, now=datetime.now(UTC), cfg=cfg
         )
         if s is None:
             return render_template(
@@ -273,7 +278,7 @@ def register_review_routes(app, cfg):
         source = _source_arg()
         state = _state_arg()
         cards = views_review.review_buckets(
-            led, accounts, cfg, now=datetime.now(timezone.utc), account=account, batch=batch, source=source, state=state
+            led, accounts, cfg, now=datetime.now(UTC), account=account, batch=batch, source=source, state=state
         )
         counts = views_review.review_counts(cards)
         try:
@@ -423,7 +428,7 @@ def register_review_routes(app, cfg):
     def _render_swap_card(post_id, swap, *, reburn_note=None, regen_hook_note=None, mutation_error=None):
         led = Ledger.load(cfg)
         accounts = Accounts.load(cfg)
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         compact = _compact_arg()
         ultra = _ultra_arg()
         compact_param = "ultra" if ultra else (1 if compact else None)

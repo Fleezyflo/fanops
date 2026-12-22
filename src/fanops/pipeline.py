@@ -4,50 +4,52 @@ call is wrapped so one bad source/moment/clip goes to `error` and is skipped —
 the whole pass (FIX F03). Returns counts + awaiting{moments,captions}."""
 
 from __future__ import annotations
+
 import copy
 import hashlib
 import json
+from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
-from typing import Optional, TypedDict
-from datetime import datetime, timezone
-from fanops.config import Config
-from fanops.errors import AuthError, StageBusyError
-from fanops.ledger import Ledger
-from fanops.models import SourceState, MomentState, ClipState, PostState, Fmt, PLATFORM_ASPECT, on_screen_hook
+from typing import TypedDict
+
+from fanops import overlay, produce
 from fanops.accounts import Accounts
-from fanops.ingest import stage_inbox_candidates, ingest_staged, _archive_staged
-from fanops.transcribe_engine import transcribe_source, adopt_transcript_keep_state
-from fanops.signals import detect_signals
+from fanops.agentstep import pending
+from fanops.caption import caption_request_stale, ingest_captions, request_captions
+from fanops.caption_compose import hook_hold
+from fanops.clip import _source_on_disk, render_aspects_for, render_moment
+from fanops.config import Config
+from fanops.controlio import write_json_atomic
+from fanops.crosspost import crosspost_clips, owner_caption_surfaces
+from fanops.digest import write_digest
+from fanops.errors import AuthError, StageBusyError
+from fanops.hookscore import log_hook_quality
+from fanops.ids import child_id
+from fanops.ingest import _archive_staged, ingest_staged, stage_inbox_candidates
+from fanops.intro_match import ingest_intro_match, request_intro_match
+from fanops.ledger import Ledger
+from fanops.log import get_logger
+from fanops.models import PLATFORM_ASPECT, ClipState, Fmt, MomentState, PostState, SourceState, on_screen_hook
 from fanops.moments import (
-    request_moments,
+    ingest_moment_hooks,
     ingest_moments,
     request_moment_hooks,
-    ingest_moment_hooks,
+    request_moments,
     source_needs_hook_pass,
 )
-from fanops.hookscore import log_hook_quality
-from fanops.router import route_moments
-from fanops.stitch_render import mine_suggestions, render_approved_stitches, approved_disabled_count
-from fanops.intro_match import request_intro_match, ingest_intro_match
-from fanops.clip import _source_on_disk, render_aspects_for, render_moment
-from fanops.caption import request_captions, ingest_captions, caption_request_stale
-from fanops.caption_compose import hook_hold
-from fanops.controlio import write_json_atomic
-from fanops.ids import child_id
-from fanops.crosspost import crosspost_clips, owner_caption_surfaces
+from fanops.pipeline_run import note_stage
 from fanops.post.run import publish_due
 from fanops.reconcile import reconcile_due
-from fanops.digest import write_digest
-from fanops.log import get_logger
-from fanops.agentstep import pending
-from fanops.responder import _SCHEMA as _RESPONDER_SCHEMA  # the answerable-gate registry; GATE_KINDS derives from it
-from fanops.timeutil import _aware_utc
-from fanops import overlay, produce
-from fanops.pipeline_run import note_stage
 from fanops.reframe_apply import MigrationLockHeld
+from fanops.responder import _SCHEMA as _RESPONDER_SCHEMA  # the answerable-gate registry; GATE_KINDS derives from it
+from fanops.router import route_moments
+from fanops.signals import detect_signals
 from fanops.source_tags_shortlist import shortlist_source_tags
 from fanops.source_tags_walk import lock_ready_sources
+from fanops.stitch_render import approved_disabled_count, mine_suggestions, render_approved_stitches
+from fanops.timeutil import _aware_utc
+from fanops.transcribe_engine import adopt_transcript_keep_state, transcribe_source
 
 
 def _aspects_for(accts: Accounts) -> set[Fmt]:
@@ -138,10 +140,7 @@ def resume_source(
         # Clearing the flag is not a re-transcribe: transcribe_source adopts {stem}.json when it exists.
         if from_stage == "catalogued" and cfg is not None and s.source_path:
             sidecar = cfg.agent_io / "transcripts" / f"{Path(s.source_path).stem}.json"
-            try:
-                sidecar.unlink()
-            except FileNotFoundError:
-                pass
+            sidecar.unlink(missing_ok=True)
         led.set_source_state(
             source_id, SourceState.catalogued, error_reason=None
         )  # full retry: re-transcribe from the top
@@ -598,7 +597,7 @@ class RunSummary(TypedDict):
     needs_reconcile: int
     retired: int
     published_in_run: int
-    last_published_age_hours: Optional[float]
+    last_published_age_hours: float | None
     publish_paused: bool
     holds: int
     hook_burn_failed: int
@@ -620,9 +619,7 @@ def _build_summary(cfg: Config, before: set, *, publish_paused: bool = False) ->
     newest = max(
         (dt for dt in (_parse(p.scheduled_time) for p in after if p.scheduled_time) if dt is not None), default=None
     )
-    last_published_age_hours = (
-        None if newest is None else round((datetime.now(timezone.utc) - newest).total_seconds() / 3600, 2)
-    )
+    last_published_age_hours = None if newest is None else round((datetime.now(UTC) - newest).total_seconds() / 3600, 2)
     summary: RunSummary = {
         "sources": len(led.sources),
         "moments": len(led.moments),

@@ -5,11 +5,11 @@ import subprocess
 from types import SimpleNamespace
 
 import pytest
+
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Source, SourceState
-from fanops.studio import actions_run
-from fanops.studio import views_run
+from fanops.studio import actions_run, views_run
 
 
 @pytest.fixture(autouse=True)
@@ -367,7 +367,7 @@ def test_pipeline_status_counts(tmp_path):
 def test_pipeline_status_awaiting_counts_moments_not_posts(tmp_path):
     # The Make tab's "Next: N ready" must speak the SAME unit as Home/Review (MOMENTS), not the raw awaiting-post
     # count — a clip fans out to many surface posts, so counting posts made Make say "57" next to "Clips ready 17".
-    from fanops.models import Moment, Clip, Post, Platform, PostState, MomentState, Fmt, ClipState
+    from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState
 
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
@@ -450,21 +450,21 @@ def test_run_advance_route(tmp_path):
 
 # ---- views.run_next_step (S3: the Make tab's one "do this next" affordance) ----
 def _st(**over):
-    base = dict(
-        sources=0,
-        native_total=0,
-        third_party=0,
-        clips=0,
-        posts=0,
-        awaiting=0,
-        published=0,
-        holds=0,
-        pending_moments=0,
-        pending_moment_hooks=0,
-        pending_captions=0,
-        backend="dryrun",
-        accounts=[],
-    )
+    base = {
+        "sources": 0,
+        "native_total": 0,
+        "third_party": 0,
+        "clips": 0,
+        "posts": 0,
+        "awaiting": 0,
+        "published": 0,
+        "holds": 0,
+        "pending_moments": 0,
+        "pending_moment_hooks": 0,
+        "pending_captions": 0,
+        "backend": "dryrun",
+        "accounts": [],
+    }
     base.update(over)
     if "native_total" not in over:
         base["native_total"] = base.get("sources", 0)
