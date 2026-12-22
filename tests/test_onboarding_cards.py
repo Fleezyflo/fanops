@@ -64,15 +64,6 @@ def _client(cfg):
     return app.test_client()
 
 
-def _zernio_offline(monkeypatch):
-    # A ZERNIO_API_KEY arms the doctor's live Zernio probes (the auth read + the dep GET) on every Go-Live
-    # render; stub both so no test reaches the network.
-    from fanops.health_types import DepHealth
-
-    monkeypatch.setattr(golive.zernio, "zernio_check_auth", lambda c: True)
-    monkeypatch.setattr("fanops.health_probes.zernio_dep_health", lambda c: DepHealth("zernio", True, "reachable"))
-
-
 def _card(cards, handle):
     return next(c for c in cards if c.account.handle == handle)
 
@@ -274,7 +265,6 @@ def test_retired_postiz_route_names_itself_blocks_readiness_and_renders(tmp_path
 
     cfg = _clean(monkeypatch, tmp_path)
     monkeypatch.setenv("ZERNIO_API_KEY", "sk")
-    _zernio_offline(monkeypatch)
     _seed(
         cfg,
         [
@@ -304,7 +294,6 @@ def test_retired_postiz_route_names_itself_blocks_readiness_and_renders(tmp_path
 def test_golive_status_carries_account_cards(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
     monkeypatch.setenv("ZERNIO_API_KEY", "sk")
-    _zernio_offline(monkeypatch)
     _seed(cfg, [{"handle": "ig", "account_id": "", "platforms": ["instagram"], "status": "active"}])
     st = views_golive.golive_status(cfg)
     assert [c.account.handle for c in st.account_cards] == ["ig"]
@@ -313,7 +302,7 @@ def test_golive_status_carries_account_cards(tmp_path, monkeypatch):
 # ---- rendered pages: card markup present + NO secret VALUE echo, write-only inputs stay password ----
 def test_rendered_pages_no_secret_echo(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
-    _zernio_offline(monkeypatch)
+    monkeypatch.setattr(golive.zernio, "zernio_check_auth", lambda c: True)  # "Save & test" asks Zernio
     _seed(cfg, [{"handle": "ig", "account_id": "", "platforms": ["instagram"], "status": "active"}])
     cli = _client(cfg)
     # GET the panel -> account card + ladder rendered

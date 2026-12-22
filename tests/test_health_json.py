@@ -2,6 +2,8 @@
 
 import json
 
+import pytest
+
 from fanops.cli import main
 from fanops.config import Config
 
@@ -44,6 +46,18 @@ def test_doctor_json_emits_healthy_flag(tmp_path, monkeypatch, capsys):
     assert rc == 1
     assert data["healthy"] is False
     assert "checks" in data and "deps" in data
+
+
+@pytest.mark.parametrize("command", ["doctor", "health"])
+def test_json_carries_the_learning_field_shape(tmp_path, monkeypatch, capsys, command):
+    from fanops.health_types import DepHealth
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
+    monkeypatch.setattr("fanops.post.zernio.zernio_check_auth", lambda c: True)
+    monkeypatch.setattr("fanops.health_probes.zernio_dep_health", lambda c: DepHealth("zernio", True, "reachable"))
+    main([command, "--json"])
+    assert json.loads(capsys.readouterr().out)["field_shape"]["verdict"] == "NO-DATA"  # nothing shipped yet
 
 
 def test_report_is_healthy_fails_on_bad_check():

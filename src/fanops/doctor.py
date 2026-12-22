@@ -866,7 +866,7 @@ def _claude_login_check(cfg: Config, cli_bin: str) -> dict:
 def _assemble_doctor_checks(
     cfg: Config, *, get=None, zernio_auth=None, daemon_status=None, probe_policy: str = "live"
 ) -> list[dict]:
-    """Setup gate checks only (deps/field-shape composed by health_model.build_health_report).
+    """Setup gate checks only (deps composed by health_model.build_health_report).
 
     probe_policy='observe': skip live Meta token network; zernio/daemon use injectables
     (caller supplies snapshot readers). probe_policy='live' (default): real probes."""
@@ -1141,7 +1141,7 @@ def setup_next_action(cfg: Config) -> str:
 
 
 def doctor_report(cfg: Config, *, get=None, zernio_auth=None) -> dict:
-    """Return {checks, notes, deps?, field_shape?} — thin view over health_model.build_health_report."""
+    """Return {checks, notes, deps?} — thin view over health_model.build_health_report."""
     from fanops.health_model import build_health_report
 
     return build_health_report(cfg, get=get, zernio_auth=zernio_auth).as_dict()

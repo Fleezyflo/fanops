@@ -1,5 +1,6 @@
 # tests/test_agentstep.py
 import json
+import os
 
 from fanops.agentstep import (
     _attempts_path,
@@ -8,6 +9,7 @@ from fanops.agentstep import (
     latest_request_id,
     pending,
     read_response,
+    request_path,
     response_path,
     write_request,
     write_response,
@@ -148,6 +150,38 @@ def test_pending_logs_breadcrumb_on_corrupt_response(tmp_path):
     assert pending(cfg, kind="moments") == ["src_1"]  # still pending (unchanged)
     log = cfg.log_path.read_text() if cfg.log_path.exists() else ""
     assert "src_1" in log and "corrupt_response_in_pending" in log
+
+
+def test_an_answered_gate_is_parsed_once(tmp_path, monkeypatch):
+    # Answered gates stay on disk for good, and every page and every tick scans all of them.
+    cfg = Config(root=tmp_path)
+    rid = write_request(cfg, kind="moments", key="src_1", payload={"source_id": "src_1"})
+    write_response(cfg, "moments", "src_1", json.dumps({"request_id": rid, "picks": []}))
+    for p in (request_path(cfg, "moments", "src_1"), response_path(cfg, "moments", "src_1")):
+        os.utime(p, (1_000_000_000, 1_000_000_000))  # answered long ago
+    assert pending(cfg, kind="moments") == []
+
+    parsed = []
+    loads = json.loads
+    monkeypatch.setattr(json, "loads", lambda text: parsed.append(text) or loads(text))
+    assert pending(cfg, kind="moments") == []
+    assert parsed == []
+
+    write_request(cfg, kind="moments", key="src_1", payload={"source_id": "src_1", "v": 2})  # asked again
+    assert pending(cfg, kind="moments") == ["src_1"]
+
+
+def test_a_fresh_answer_is_not_judged_by_its_timestamp(tmp_path):
+    # Two quick writes can carry the same timestamp (Linux stamps files a few milliseconds apart alike).
+    cfg = Config(root=tmp_path)
+    rid = write_request(cfg, kind="moments", key="src_1", payload={"source_id": "src_1"})
+    rp = response_path(cfg, "moments", "src_1")
+    rp.write_text(json.dumps({"request_id": "0" * len(rid)}))  # a stale answer
+    assert pending(cfg, kind="moments") == ["src_1"]
+    stamp = rp.stat().st_mtime_ns
+    rp.write_text(json.dumps({"request_id": rid}))
+    os.utime(rp, ns=(stamp, stamp))
+    assert pending(cfg, kind="moments") == []
 
 
 # MOL-229 — gate attempts sidecar helpers
