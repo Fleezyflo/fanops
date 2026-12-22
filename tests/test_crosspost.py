@@ -99,7 +99,7 @@ def test_jitter_max_strictly_less_than_step_min_is_asserted_at_import():
     from fanops import crosspost
 
     src = Path(crosspost.__file__).read_text()
-    m = re.search(r"^(_STEP_MIN = \d+.*?^assert _JITTER_MAX < _STEP_MIN.*?$)", src, re.M | re.S)
+    m = re.search(r"^(_STEP_MIN = \d+.*?^assert _JITTER_MAX < _STEP_MIN.*?^\)$)", src, re.M | re.S)
     assert m, "constants + module-level assert block not found in crosspost.py source"
     inverted = re.sub(r"_JITTER_MAX = 30\b", "_JITTER_MAX = 50", m.group(1), count=1)
     assert "_JITTER_MAX = 50" in inverted  # substitution applied
