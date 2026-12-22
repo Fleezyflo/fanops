@@ -44,7 +44,7 @@ def variant_lineage(pid, acct, hook, lift, state=PostState.analyzed, *, src_id="
         platform=Platform.instagram,
         caption="x",
         state=state,
-        metrics={"lift_score": lift},
+        metrics={"lift_score": lift, "saves": 1},
         public_url=url,
     )
     return moment, clip, post

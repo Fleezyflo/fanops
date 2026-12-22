@@ -25,7 +25,7 @@ def _dim_post(led, pid, ffk, reach, state=PostState.analyzed):
             caption="x",
             state=state,
             first_frame_kind=ffk,
-            metrics={"reach": reach},
+            metrics={"reach": reach, "saves": 1},
             public_url="https://www.instagram.com/p/c1/",
         )
     )

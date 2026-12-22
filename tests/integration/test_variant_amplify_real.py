@@ -31,7 +31,7 @@ def _win(pid, hook, lift, *, moment_id="m1", clip_id="c1"):
         platform=Platform.instagram,
         caption="x",
         state=PostState.analyzed,
-        metrics={"lift_score": lift},
+        metrics={"lift_score": lift, "saves": 1},
         public_url="https://www.instagram.com/p/c1/",
     )
 

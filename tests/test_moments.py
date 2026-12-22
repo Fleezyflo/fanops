@@ -739,7 +739,7 @@ def test_amplify_gate_still_read(tmp_path, monkeypatch):
             platform=Platform.instagram,
             caption="x",
             state=PostState.analyzed,
-            metrics={"lift_score": 400},
+            metrics={"lift_score": 400, "saves": 1},
             public_url="https://www.instagram.com/p/1/",
         )
     )
@@ -790,7 +790,7 @@ def test_amplify_rewrites_per_account_gates(tmp_path, monkeypatch):
             platform=Platform.instagram,
             caption="x",
             state=PostState.analyzed,
-            metrics={"lift_score": 400},
+            metrics={"lift_score": 400, "saves": 1},
             public_url="https://www.instagram.com/p/1/",
         )
     )

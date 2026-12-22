@@ -229,6 +229,34 @@ def test_get_posted_shows_post_and_repost_button(tmp_path):
     assert b"https://insta/reel/x" in html and b"Post again" in html
 
 
+@pytest.mark.parametrize(
+    ("metrics", "shown"),
+    [
+        ({"views": 1241.0, "saves": 0.0, "shares": 0.0}, "1,241 views"),
+        ({"views": 1.0}, "1 view"),
+        ({}, "— views"),
+        (
+            {"views": 900.0, "averageWatchTime": 5200, "completionRate": 38.4},
+            "900 views · 5.2 s average watch · 38% watched to the end",
+        ),
+        ({"views": 900.0, "averageWatchTime": 5200, "saves": 1.0}, "Lift 0.420"),
+        ({"views": 900.0, "shares": 2.0}, "Lift 0.420"),
+    ],
+)
+def test_a_posted_row_leads_with_lift_only_once_someone_saved_or_shared_it(tmp_path, metrics, shown):
+    """Lift weighs saves and shares. With neither it is a few thousandths of reach and says nothing, so the row leads with
+    what was measured: the views, and the watch time and completion when the platform shares them."""
+    import re
+
+    cfg = Config(root=tmp_path)
+    _seed_published(cfg, pid="p1", lift=0.42)
+    with Ledger.transaction(cfg) as led:
+        led.posts["p1"].metrics.update(metrics)
+    html = _client(cfg).get("/posted").data.decode()
+    lead = re.search(r'<div class="posted-primary">(.*?)<a class="live-link"', html, re.S).group(1)
+    assert " ".join(re.sub(r"<[^>]+>", "", lead).split()) == shown
+
+
 def test_posted_route_renders_publish_day_header(tmp_path):
     # content-lifecycle Phase 3: the Posted panel groups by PUBLISH day (published_at) with a day header.
     cfg = Config(root=tmp_path)

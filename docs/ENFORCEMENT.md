@@ -82,7 +82,7 @@ Installed once per clone with `pre-commit install` ([AGENTS.md](../AGENTS.md), V
   metric from a live backend, and nothing writes it `False`. It freezes `variant_amplify`, `variant_transfer` and, through
   `p4_unlocked`, `p4_dim_bias` and `timing_bias`. Consent is each actuator's own default-OFF flag ([FLAGS.md](FLAGS.md)).
 - **Unattended actuators:** the learn pass reaches two actuators that change state on their own. `adjust.amplify` re-opens a
-  moment request on a winner's source; `adjust.retire` suppresses a loser's clip, its moment when no live sibling remains,
+  moment request on the source of a winner someone saved or shared; `adjust.retire` suppresses a loser's clip, its moment when no live sibling remains,
   and every unshipped post of that lineage. Each runs only behind its own default-OFF flag: `FANOPS_LEARN_AMPLIFY` and
   `FANOPS_LEARN_RETIRE`.
 - **Weak-hook floor:** `hookcheck.is_weak_hook` rejects an empty, duplicate or template-cluster hook when a moment decision
