@@ -32,7 +32,7 @@ def test_uncommitted_txn_does_not_wedge_save(tmp_path):
     conn = sqlite3.connect(store.db_path, isolation_level=None)
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("BEGIN IMMEDIATE")
-    conn.execute("DELETE FROM ledger_rows")
+    conn.execute("DELETE FROM sources")
     try:
         with pytest.raises(LockBusyError), store.lock(timeout=0.5):
             pass

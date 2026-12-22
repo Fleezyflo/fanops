@@ -4,7 +4,7 @@ Persists 8 id->unit (model) maps — sources, moments, clips, posts, stitch_plan
 imported_media — plus 2 non-unit scalar/plain-dict maps: tag_log
 ("account|clip_id" -> ISO tag time) and variant_streaks ("account|platform" -> streak dict). Keep this
 inventory in sync with _to_doc() / _save_unlocked (the serialization truth) whenever a map is added/removed.
-Writes are ATOMIC (BEGIN IMMEDIATE txn + full replace of ledger_meta/ledger_rows) so the 're-run advance()'
+Writes are ATOMIC (one BEGIN IMMEDIATE txn over the rows that changed) so the 're-run advance()'
 model cannot corrupt or lose updates. Legacy ledger.json is READ-ONLY break-glass (M1-C bridge import only;
 a pre-flip JSON snapshot is the operator rollback artifact — fanops never writes ledger.json after M1-F).
 Provides reconcile (upsert+cascade) and retire."""
