@@ -68,7 +68,12 @@ jobs:
       - name: Unit tests
         env:
           FANOPS_REQUIRE_STUDIO: "1"
-        run: uv run pytest -q -n auto -m "not integration and not slow and not smoke" --durations=25 --durations-min=1.0
+        run: uv run pytest -q -n auto -m "not integration and not slow and not smoke" --cov=fanops --cov-report=xml --durations=25 --durations-min=1.0
+      # A report on the run's summary page, never a gate.
+      - name: Coverage of the changed lines (diff-cover)
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        run: uv run diff-cover coverage.xml --compare-branch=origin/${{ github.base_ref }} --format "markdown:$GITHUB_STEP_SUMMARY"
       # The negative control for the e2e must-run guarantee: a skipped integration test must fail the run.
       - name: Verify FANOPS_REQUIRE_E2E skip→fail hook (must fail, not skip)
         env:

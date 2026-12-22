@@ -60,6 +60,8 @@ Installed once per clone with `pre-commit install` ([AGENTS.md](../AGENTS.md), V
 
 ## Runs and reports; never blocks
 
+- `ci.yml` `unit`, changed-line coverage — on a pull request, diff-cover writes to the run's summary which changed lines
+  in `src` the unit tests did not run.
 - `ci.yml` `base-install` — a clean install with no extras imports fanops and refuses a smart-framing render loudly.
 - `ci-e2e.yml` — nightly at 04:00 UTC: the real ffmpeg/whisper/espeak suite, the `slow` cross-face proofs, and the launchd
   tests on macOS. A render or publish regression can merge green and be caught here.

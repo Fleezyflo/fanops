@@ -10,5 +10,5 @@ The orchestrator hands you the next **READY** RF-D ticket (MOL id) from Linear. 
 
 ## DONE means (per ticket)
 
-TDD-first, the touched tests green, PR opened to `main`, and you have reported `MOL-xxx PR
+TDD-first, `make test` green, PR opened to `main`, and you have reported `MOL-xxx PR
 #<n>, ready to land`.

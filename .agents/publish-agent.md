@@ -10,6 +10,6 @@ actions, not code** — if the orchestrator flags a ticket as operator-only, lea
 
 ## DONE means (per ticket)
 
-TDD-first, the touched tests green, PR opened to `main`, and you have reported `MOL-xxx PR
+TDD-first, `make test` green, PR opened to `main`, and you have reported `MOL-xxx PR
 #<n>, ready to land`. Honor each ticket's Acceptance block (e.g. a transient publish failure retries then parks
 `needs_reconcile`, not terminal `failed`; a 4xx stays terminal; no double-submit on retry).

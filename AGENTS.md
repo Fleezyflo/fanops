@@ -8,7 +8,7 @@ Operator docs live in [README.md](README.md) — install, quickstart, the `fanop
 
 **Guardrail #1 — never push to `main`, never force-push to `main`.** Enforced by the pre-push hook `scripts/hooks/no-main-push.sh`. Work lands through a PR.
 
-**One ticket, one worktree, its own venv.** `git worktree add`, then `uv sync --frozen --python 3.12 --extra dev --extra framing --extra igscrape --extra studio`. Worktrees do not share a venv or an index; they do share the git hooks, installed once per clone (see Verification). Never write in `.worktrees/live-origin-main`: production runs from it.
+**One ticket, one worktree, its own venv.** `git worktree add`, then `make sync`. Worktrees do not share a venv or an index; they do share the git hooks, installed once per clone (see Verification). Never write in `.worktrees/live-origin-main`: production runs from it.
 
 **Drift is normal — re-sync, never reset.** Commit → `git fetch origin` → `git merge origin/main` → resolve keeping both sides → re-check → push. Never `git reset --hard`, never `git checkout -B … origin/main`, never abandon a worktree mid-ticket, never force-push. Unreconcilable conflict → stop and report.
 
@@ -21,8 +21,10 @@ Operator docs live in [README.md](README.md) — install, quickstart, the `fanop
 | Situation | Command |
 |-----------|---------|
 | Every commit | The hooks in `.pre-commit-config.yaml` run on the staged files: ruff, import-linter, shellcheck, actionlint, biome, gitleaks |
-| Before every push | `uv run pytest -q -n 0 <the test files your change touches>` |
-| When you change types in `src/` | `uv run basedpyright -p .` — a new error fails CI |
+| Before every push | `make test` — the unit tests affected since its last run |
+| When you change types in `src/` | `make types` — a new error fails CI |
+
+The first `make test` in a checkout runs the whole unit selection once, serially, to build its data. It follows Python code only: after changing a template, a doc or a workflow, also run the tests that read it with `uv run pytest -q -n 0 <files>`.
 
 Install the hooks once per clone, from the main checkout with its venv active:
 
@@ -39,17 +41,11 @@ GIT_CONFIG_GLOBAL=/dev/null pre-commit install --hook-type pre-commit --hook-typ
 git config core.hooksPath "$(git rev-parse --path-format=absolute --git-common-dir)/hooks"
 ```
 
-Never run the full suite locally; CI runs it on the PR. The real-tooling E2E suite runs on the 04:00 UTC schedule (`ci-e2e.yml`); do not dispatch workflows to verify a ticket.
+CI runs every test on the PR. The real-tooling E2E suite runs on the 04:00 UTC schedule (`ci-e2e.yml`); do not dispatch workflows to verify a ticket.
 
 ## Landing
 
-Push the branch, open the PR, then run this once from its worktree:
-
-```bash
-gh pr merge <n> --auto --squash --match-head-commit "$(git rev-parse HEAD)"
-```
-
-GitHub merges the PR when the required checks go green. If `main` moves first, merge `origin/main` into the branch, push, and run the same command again with the new head. No poll loops. Never `--admin`.
+Push the branch, open the PR, then run `make land` once from its worktree. GitHub merges the PR when the required checks go green. If `main` moves first, merge `origin/main` into the branch, push, and run `make land` again for the new head. No poll loops. Never `--admin`.
 
 A merge is a deploy: the keeper fast-forwards production to `main` within minutes.
 
@@ -65,6 +61,7 @@ A merge is a deploy: the keeper fast-forwards production to `main` within minute
 | `.claude/`, `.cursor/` | Per-platform harness: skills, hooks, settings |
 | `.pre-commit-config.yaml` | The git hooks; CI runs them on every file |
 | `.github/` | CI workflows |
+| `Makefile` | The development commands: `sync`, `fmt`, `lint`, `types`, `test`, `cov`, `land` |
 | `uv.lock` | The one dependency lock. Change a dependency in `pyproject.toml`, run `uv lock`, commit both |
 
 ## Entry points
