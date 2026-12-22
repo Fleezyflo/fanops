@@ -813,7 +813,7 @@ def heal_stranded_submitting(cfg: Config, *, now: datetime | None = None) -> int
 
 
 def _reject_exhausted_husks(led: Ledger, cfg: Config, log) -> None:
-    """Drop failed rows that will never remint: retry cap exhausted AND (a sibling of the same clip
+    """Drop failed rows not worth another try: sent back _DAEMON_TRANSIENT_MAX times AND (a sibling of the same clip
     already holds a real vendor id, OR the account is no longer active). Does not remint."""
     from fanops.accounts import AccountStatus, load_accounts_safe
     from fanops.post.publish_requeue import _DAEMON_TRANSIENT_MAX

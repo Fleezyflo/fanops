@@ -99,8 +99,10 @@ def test_preview_media_returns_playable_path(tmp_path):
     assert path and Path(path).exists()
 
 
-def test_retry_rate_limited_failures(tmp_path):
-    # The operator's retry skips the daemon's one-hour rate-limit cool-off: a 429 taken this second re-queues at once.
+@pytest.mark.parametrize("refusals", [0, 9])
+def test_retry_rate_limited_failures(tmp_path, refusals):
+    # The operator's retry skips the daemon's one-hour rate-limit cool-off: a 429 taken this second re-queues at once,
+    # however often the platform has refused the post before.
     from datetime import datetime
 
     from fanops.timeutil import iso_z
@@ -115,6 +117,7 @@ def test_retry_rate_limited_failures(tmp_path):
             "error_reason": "zernio 429",
             "error_kind": ErrorKind.rate_limit,
             "submission_started_at": iso_z(datetime.now(UTC)),
+            "daemon_transient_retry": refusals,
         }
     )
     led.posts["p0"] = p
