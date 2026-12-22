@@ -34,8 +34,8 @@
 
 ## Traps that waste an edit or a deletion
 
-- **"Zero callers" is a LEAD, not a verdict.** The `.reports/` call graph is name-based and CANNOT see: aliased
-  imports (`from x import f as _y`), lazy in-function imports (the `post/providers.py` lambdas are ALL flagged
+- **"Zero callers" is a LEAD, not a verdict.** A search by name CANNOT see: aliased
+  imports (`from x import f as _y`), lazy in-function imports (the `post/providers.py` lambdas look
   dead and are ALL live), dict-of-lambdas dispatch, Jinja filters, or argparse `type=` callbacks. Before deleting
   anything, grep the whole `src/fanops/` for `<name> as`, `import <name>`, and lazy-import call sites. The
   10 genuinely-dead functions enumerated in the issue register (R-028 / MOL-68) were re-verified and REMOVED
@@ -58,8 +58,7 @@
 ## Where to look (open only what the task needs)
 
 - A MOL-numbered task: read the Linear ticket body — it carries the `file:line` anchors. There is NO tracked
-  defect register (`.reports/` is gitignored apart from `.reports/architecture/`, so anything else under it is
-  one machine's local artifact and is absent from a fresh clone).
+  defect register (`.reports/` is gitignored, so anything under it is one machine's local artifact).
 - The live module list is `git ls-files 'src/fanops/**/*.py'`.
 - Any env-var question (default, effect, Studio-settable vs shell-only): `docs/CONFIG.md`.
 - Publish / schedule / reconcile internals, and the vendor wire (`posted_text_for` vs `Post.caption`):

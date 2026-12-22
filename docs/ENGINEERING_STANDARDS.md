@@ -1,6 +1,4 @@
-<!-- Engineering Standards — code-craft guidance, GUIDANCE-ONLY.
-     Base: origin/main @ a79528d (#676), revalidated 2026-07-16; de-governanced 2026-07-25
-     (the prose governance layer was deleted — docs/ENFORCEMENT.md indexes what actually enforces).
+<!-- Engineering Standards — code-craft guidance, GUIDANCE-ONLY. Evidence measured @ a79528d unless it says otherwise.
      This document claims NO gating. Where a real mechanism enforces a rule stated here, the
      mechanism is named; everything else is convention held by review. -->
 
@@ -11,12 +9,8 @@
 > guidance, not a gate: the mechanisms that actually block a merge or refuse at runtime are indexed
 > in [`docs/ENFORCEMENT.md`](ENFORCEMENT.md).
 
-**Position.** Two rules of construction survive from the old governance layer, because they are
-correct:
-1. **No second registry.** CI controls are referenced by `id` against
-   [`.github/ci-control-registry.yml`](../.github/ci-control-registry.yml), never restated.
-2. **No competing authority.** When this document disagrees with executable source, tests, or live
-   CI config, the executable plane wins and this document is corrected.
+**Position.** When this document disagrees with executable source, tests, or live CI config, the executable plane wins and
+this document is corrected.
 
 **Field key (every OWNED standard).** *Rule · Rationale · Evidence.* Sections marked
 **[REFERENCE]** describe behavior owned by a real mechanism elsewhere and restate nothing.
@@ -60,7 +54,7 @@ correct:
 ### STD-LAYOUT-03 — module size is budgeted, not capped
 - **Rule:** a module over **~1,200 lines** is a split candidate; exceeding it is allowed but should be a noted decision, not drift.
 - **Rationale:** honest about reality — `cli.py` and `studio/views.py` are both over budget and both are *deliberate* (a single argparse dispatcher; a re-export facade). A hard cap would force a worse structure; no budget at all lets them grow unwatched (`cli.py` grew 1448→1465 during this audit alone).
-- **Evidence:** @ `a79528d`: `cli.py` 1465, `studio/views.py` 1435, `studio/actions.py` 1188, `config.py` 1151. None is a declared hot file (`.agents/lanes.json`).
+- **Evidence:** @ `a79528d`: `cli.py` 1465, `studio/views.py` 1435, `studio/actions.py` 1188, `config.py` 1151.
 
 ---
 
@@ -83,13 +77,12 @@ correct:
 
 ---
 
-## 4 · Imports — **[REFERENCE]**
+## 4 · Imports — **[OWNED]**
 
-Owned by `tools/arch` (unit-lane enforced — see `docs/ENFORCEMENT.md`):
-- **`ARCH-004`** — no new compile-time import cycle (one baselined cycle).
-- **`ARCH-007`** — a must-stay-lazy import may not be hoisted to module level. *Hoisting looks like a cleanup and bricks process start.*
-
-**Craft note (not a new rule):** a cross-subsystem "upward" import (e.g. `health_model` → `studio`, `post/run` → `studio.views_common`) is legal **only** as an in-function import, and is pinned by `ARCH-007`. If you are writing one, you are on a governed edge — read the rule text in `tools/arch/policy.py` first.
+- **No new import cycle at module level.**
+- **A must-stay-lazy import stays inside its function.** *Hoisting looks like a cleanup and bricks process start.* A
+  cross-subsystem "upward" import (e.g. `health_model` → `studio`, `post/run` → `studio.views_common`) is legal **only** as
+  an in-function import.
 
 ---
 
@@ -97,7 +90,7 @@ Owned by `tools/arch` (unit-lane enforced — see `docs/ENFORCEMENT.md`):
 
 ### STD-VER-01 — the package version has exactly ONE authority: `pyproject.toml`
 - **Rule:** `pyproject.toml [project].version` is the sole version authority. `fanops.__version__` is **derived** from installed metadata (`importlib.metadata.version`), never a second literal. An un-installed checkout yields the deliberately-unreal sentinel `0.0.0+uninstalled` — never a plausible fake version.
-- **Rationale:** a second literal drifts. It **did**: `__init__.py` said `0.3.0` while `pyproject.toml` said `0.4.0`, and both were live-read (the CLI heartbeat, the daemon self-adopt signal) — pip metadata reported a version the running tool denied. This is the `_CLI_PRINT_COUNT` failure class ("a number copied into prose is a defect") applied to a version string.
+- **Rationale:** a second literal drifts. It **did**: `__init__.py` said `0.3.0` while `pyproject.toml` said `0.4.0`, and both were live-read (the CLI heartbeat, the daemon self-adopt signal) — pip metadata reported a version the running tool denied. A number copied into prose is a defect.
 - **Evidence:** `src/fanops/__init__.py` (`__version__ = _package_version("fanops")` + the `PackageNotFoundError` sentinel), landed by **#662** `fix(version): single version authority — __init__ derives from pyproject via importlib.metadata`. Prior drift is **historical** (fixed).
 
 ### STD-VER-02 — release is merge-as-deploy; verify with `fanops doctor`
@@ -112,7 +105,7 @@ Owned by `tools/arch` (unit-lane enforced — see `docs/ENFORCEMENT.md`):
 Owned by real mechanisms (see `docs/ENFORCEMENT.md`) — do not restate:
 - **Fail direction follows consequence** — verdict-producer → more checking; degradable feature → safe default + **surfaced** breadcrumb; correctness prerequisite → closed and loud.
 - **No new silent broad `except`** — the AST swallow ratchet (`tests/test_swallow_ratchet.py`). *Known residual: the ratchet accepts stdlib `logging`, so surfacing remains a review judgment.*
-- **Internal modules route output through the logger, never `print()`** — exact-equality budget (`tests/test_internal_prints_routed.py`, `IMPL-007`).
+- **Internal modules route output through the logger, never `print()`** (`tests/test_internal_prints_routed.py`).
 - **A correctness prerequisite refuses loudly** — cv2 (`framing.require_cv2`; proven by the `base-install` job).
 - **Schedule monotonicity asserted at import time.**
 
@@ -128,9 +121,9 @@ Owned by real mechanisms (see `docs/ENFORCEMENT.md`) — do not restate:
 Owned by real mechanisms (see `docs/ENFORCEMENT.md`):
 - **State is explicit per unit; never inferred.** *If your feature needs to know "what happened to X," add a field to X.*
 - **No auto-publish** — a `Post` is born `awaiting_approval`; publish iterates `queued` only (the runtime publish gate).
-- **No new unguarded door to a terminal `Post` state** — `published` ⇒ `public_url` (`IMPL-009`).
+- **A `published` or `analyzed` post has an https `public_url`** — `Ledger._save_unlocked` refuses to write one without.
 - **A `Moment` is mutated by `setattr`, never `model_copy`.**
-- **No ledger model sets `extra="forbid"`** (`IMPL-010`).
+- **No ledger model sets `extra="forbid"`** (`tests/test_ledger_models_forward_compat.py`).
 - **One invariant, one owner; one mechanism, one implementation.**
 
 ---
@@ -153,9 +146,9 @@ Owned by the runtime + its regression locks (`tests/test_publish_lockfree.py`, `
 ## 9 · Testing — **[REFERENCE]** + owned craft rules
 
 Hard rules, mechanically held (see `docs/ENFORCEMENT.md` and `tests/CLAUDE.md`):
-- **Tests run in CI only**; local execution is mechanically denied (`.claude/settings.json` permissions.deny). *(`FANOPS_LOCAL_TESTS=1` is an operator-only override from a human terminal.)*
+- **Run the test files your change touches before every push**; CI runs the full suite, and nobody runs it locally.
 - **A hanging test is the bug**; the 60 s timeout is a deadlock guardrail, **never raised to pass**.
-- **Every policy rule has a negative control** that fires on an injected defect (`tools.arch selftest` / `tools.ci selftest`).
+- **Every guard test has a negative control** that fires on an injected defect.
 - **Test-first**; a lock must break to fix the defect, never pin it.
 
 ### STD-TEST-01 — one test file per source module, by convention or by declared override — **[OWNED]**
@@ -183,14 +176,13 @@ Hard rules, mechanically held (see `docs/ENFORCEMENT.md` and `tests/CLAUDE.md`):
 ## 10 · Documentation — **[REFERENCE]** + owned craft rules
 
 Owned by real mechanisms:
-- **Generated artifacts are views** — hand-editing one is drift (`ARCH-006` byte-compare over `derived/`).
 - **A reference document carries a provenance header** (this file's header is the example).
-- **A number copied into prose is a defect** (`IMPL-007` scans docs/ for stale budget copies).
+- **A number copied into prose is a defect.**
 
 ### STD-DOC-01 — cite the **symbol**, never a line number — **[OWNED]**
-- **Rule:** documentation cites `<file>.py::<symbol>` — the file that **defines** the symbol (function/class/constant/test) — and never a line number, in any form. Enforced by `tests/test_doc_anchors.py` over `docs/`, `AGENTS.md`, `README.md`, every `CLAUDE.md`, `.agents/`, `.cursor/`, `.claude/`, `.codex/`. A line number from elsewhere (a ticket, a log) is a starting point: trust the symbol, re-`grep` the line.
-- **Rationale:** anchors rot on the next edit — measured, not theoretical: INV-20 found **10 of 10** nested-`CLAUDE.md` anchors stale, and this audit measured drift up to **+129 lines**, several multiples of the ±30 tolerance `AGENTS.md` itself states. Symbols were **100% accurate** across the same sample; only the numbers rotted.
-- **Evidence:** INV-20 measured 10/10 nested-`CLAUDE.md` anchors stale while symbols were 100% accurate; `AGENTS.md` ("Anchors may have drifted ±30 lines — **trust the symbol, re-find the line**").
+- **Rule:** documentation cites `<file>.py::<symbol>` — the file that **defines** the symbol (function/class/constant/test) — and never a line number, in any form. A line number from elsewhere (a ticket, a log) is a starting point: trust the symbol, re-`grep` the line.
+- **Rationale:** a line number rots on the next edit; a symbol does not.
+- **Evidence:** INV-20 found 10 of 10 nested-`CLAUDE.md` anchors stale, by up to 129 lines, while every symbol in the same sample was accurate.
 
 ### STD-DOC-02 — a doc's home is its authority level, and a stale doc is corrected or banner'd — **[OWNED]**
 - **Rule:** `docs/` root = operator/reference (plus `docs/ENFORCEMENT.md`, the enforcement index); `docs/CODEMAPS/` = **frozen** structural snapshots; `docs/design/` = product plans; `docs/runbooks/` = operational runbooks; nested `CLAUDE.md` = edit-time rulebooks. A doc that is superseded gets a **superseded-by banner** or is deleted with its rationale recorded in the deleting PR — never silently.
@@ -202,37 +194,30 @@ Owned by real mechanisms:
 ## 11 · Decision records — **[OWNED]**
 
 ### STD-ADR-01 — a decision's record is the PR that lands it
-- **Rule:** decision rationale lives in the pull request (title, body, commit message) that lands the change — main history is the decision record. The ADR namespace (`docs/adr/`) is **deleted and tombstoned** (`tests/test_governance_tombstone.py`); do not recreate it. A hard-to-reverse or surprising-without-context decision gets its full reasoning in the PR body before merge.
-- **Rationale:** the prose ADR layer claimed authority no mechanism enforced (theatre census, 2026-07); PR bodies are already mandatory, reviewed, and archived by the merge itself.
-- **Evidence:** the cleanup route's own PRs carry census evidence, dispositions, and consequences in their bodies — the working example of the format.
+- **Rule:** decision rationale lives in the pull request (title, body, commit message) that lands the change — main history is the decision record. A hard-to-reverse or surprising-without-context decision gets its full reasoning in the PR body before merge.
+- **Rationale:** PR bodies are already mandatory, reviewed, and archived by the merge itself.
 
 ---
 
 ## 12 · CI expectations — **[REFERENCE]**
 
-**Owned by the registry and the validators. This document restates no control row.**
-- [`.github/ci-control-registry.yml`](../.github/ci-control-registry.yml) — the intended executable inventory (the single owner of control rows), reconciled against the workflows by `tools/ci` (DC-1/2/4/6/7) in the required unit lane.
-- [`docs/ENFORCEMENT.md`](ENFORCEMENT.md) — what actually blocks a merge, and what merely runs.
-
-**What an author needs to know:** your PR is gated by the **live** required set — `unit (fast, no toolchain)` only. Everything else runs and reports (advisory), or runs on schedule/dispatch. Do not add, rename, or promote a check without updating the registry in the same PR — the reconciliation validators go red on drift.
+Your PR is gated by one required check, `unit (fast, no toolchain)`. Everything else reports, or runs on a schedule.
+[`docs/ENFORCEMENT.md`](ENFORCEMENT.md) lists what blocks a merge and what merely runs.
 
 ---
 
 ## 13 · Governance — **[REFERENCE]**
 
-The prose governance layer is deleted (2026-07). [`docs/ENFORCEMENT.md`](ENFORCEMENT.md) is the
-whole of the law: a rule exists only with its enforcer. Two principles carried forward:
-- **CI is the sole merge-quality authority**; the registry is the declared-intent plane.
-- **No bot silently rewrites the governance-of-record** — reconciliation **reports** drift; a human lands the fix.
+A rule exists only with its enforcer; [`docs/ENFORCEMENT.md`](ENFORCEMENT.md) is the index. CI is the sole
+merge-quality authority.
 
 ---
 
 ## 14 · Performance — **[OWNED]**
 
-### STD-PERF-01 — CI runtime has a bounded, blocking budget; product runtime does not
-- **Rule:** the unit lane has a hard duration budget (**blocking**), set as an upper **bound above the measured spread of an unchanged suite** — not a p95, not an SLO, and not a guessed number. One value for pull requests and pushes alike: a gate must never be stricter on the branch that has to pass to land than on the trunk it merges into. There is **no** product-runtime performance standard, deliberately: render/transcribe cost is dominated by ffmpeg/whisper, and no latency SLO has ever been the binding constraint.
-- **Rationale:** budget what is both measurable and load-bearing. Shared-runner wall-clock carries real variance, so a threshold set *inside* that spread rules on scheduling noise and its verdict says nothing about the change under test; a bound set *above* it still catches the unbounded growth the budget exists to catch. The CI budget protects the developer loop; a fabricated product-latency SLO would be a standard nobody measures.
-- **Evidence:** `scripts/ci_slo_gate.py` (`check_budget`, exits non-zero over budget); the budget is set in ci.yml's unit job (`CI_UNIT_PYTEST_BUDGET_S`; **blocking**, not `continue-on-error`), a step inside registry control `CI-UNIT`. The number lives in ci.yml and nowhere else — MOL-829 deleted the copy that had rotted here, the "derived from a measured p95" claim that eight measurements refuted, and a citation of `CI-UNIT-SLO`, a control id absent from `.github/ci-control-registry.yml`.
+### STD-PERF-01 — nothing gates on duration
+- **Rule:** CI prints the 25 slowest unit tests (`--durations=25`), and a test that runs past 60 s fails as a hang. There is no job-duration budget and no product-runtime standard.
+- **Rationale:** shared-runner wall-clock varies too much to rule on a change, and render/transcribe cost is dominated by ffmpeg/whisper.
 
 ---
 
@@ -279,7 +264,7 @@ Owned by the runtime (`ledger.py` migrations + `tests/test_ledger_sqlite_store.p
 
 Owned by real mechanisms (`tests/test_secret_provider.py`, `tests/test_secret_write_routing.py`, `scripts/scan-secrets.sh`):
 - **Secrets are keyring-first; reads fail open, writes fail closed** (round-trip verified). *An unverified write would let a caller scrub the plaintext fallback believing it stored.*
-- **No secret enters a PR diff** — the scan has **no bypass** (control `CI-UNIT-SECRETSCAN`, in the required lane).
+- **No secret enters a PR diff** — the scan in the required `unit` job has **no bypass**.
 - **API keys are write-only** — never rendered back to any surface.
 - **The Studio is localhost, no-auth by design** (a recorded accepted decision, not an oversight). Do not file CSRF/rate-limit tickets against it.
 - **Craft note:** error text echoed to a ledger/stdout is redacted (`errors.redact`) — see `STD-DEP`/§6.
@@ -291,15 +276,15 @@ Owned by real mechanisms (`tests/test_secret_provider.py`, `tests/test_secret_wr
 ### STD-DEP-01 — CI installs from hash-verified locks; a dependency change regenerates them
 - **Rule:** CI installs `pip install --require-hashes -r requirements/ci-{unit,e2e}.txt` then `pip install -e . --no-deps`. Locks are generated by `scripts/lock-deps.sh` (`pip-compile --generate-hashes`), **never hand-edited**, and regenerated on **linux/py3.12** to match the runner. Changing a dependency in `pyproject.toml` **requires** regenerating the locks in the same PR. `[asr]` is nightly-only and **intentionally unlocked**.
 - **Rationale:** hashed locks make the CI environment reproducible and the supply chain auditable; the drift guard makes forgetting mechanically impossible.
-- **Evidence:** `scripts/lock-deps.sh` (the two profiles + the platform-faithfulness caveat); `scripts/check-locks.sh` (the PR drift guard); control `CI-UNIT-LOCKDRIFT` (a required sub-gate).
+- **Evidence:** `scripts/lock-deps.sh` (the two profiles + the platform-faithfulness caveat); `scripts/check-locks.sh` (the PR drift guard, in the required `unit` job).
 
 ### STD-DEP-02 — an optional dependency is lazy, and its absence is a **decided** direction
 - **Rule:** an optional extra (`[studio]`, `[compose]`, `[asr]`, `[framing]`, `[keyring]`, `[transcribe]`) is imported **lazily**, and the absent-extra behavior is an explicit decision recorded at the extra: **fail-open** (degrade + breadcrumb) or **fail-closed** (refuse loudly). `[framing]` is the standing example of fail-closed: with `smart_framing` on and cv2 absent the render **refuses** rather than silently centre-crop.
 - **Rationale:** the direction follows consequence. A degradable feature degrades; a **correctness prerequisite** refuses.
-- **Evidence:** `pyproject.toml` (each extra's comment states lazy + fail direction); `framing.require_cv2` → `ToolchainMissingError` (exit 2); `scripts/base_install_smoke.py` proves the refusal on a no-extras install (control `CI-BASEINSTALL`).
+- **Evidence:** `pyproject.toml` (each extra's comment states lazy + fail direction); `framing.require_cv2` → `ToolchainMissingError` (exit 2); `scripts/base_install_smoke.py` proves the refusal on a no-extras install (the `base-install` job).
 
-### STD-DEP-03 — workflow actions are SHA-pinned — **[REFERENCE]**
-Owned by `DC-6` (`tools/ci/checks.py`, unit-lane enforced) and `dependabot.yml`. *Historical: the one violation (`lane-guard.yml` floating `@v7`/`@v6`) was fixed in **#663**.*
+### STD-DEP-03 — workflow actions are SHA-pinned — **[OWNED]**
+- **Rule:** every `uses:` in `.github/workflows/` names a full commit SHA with a `# vX.Y.Z` comment. Dependabot moves the pins.
 
 ---
 
@@ -332,11 +317,8 @@ Owned by `DC-6` (`tools/ci/checks.py`, unit-lane enforced) and `dependabot.yml`.
 
 | ID | Residual | Why accepted | Containment | Owner |
 |---|---|---|---|---|
-| `STD-RESIDUAL-1` | `check_scope.py::_OVERRIDES` is never checked for exhaustiveness against the whole tree | it only needs to be right for **changed** files, which is what `check.sh` scopes; a whole-tree audit would gate on a hand-maintained table | the orphan check fails closed on a changed unmapped module | ci-lane |
-| `STD-RESIDUAL-2` | the `slow` marker has no generative criterion (a closed set of named files) | a runtime threshold would be arbitrary; the set is small and reviewed | 4 named files; lane routing is explicit | ci-lane |
-| `STD-RESIDUAL-3` | `.markdownlint.json` exists and is wired to **nothing** | zero blast radius (a config with no runner); deleting vs wiring is a real choice, not an obvious fix | no execution path exists | docs |
-
-*Residuals of the **architecture/CI** planes are **not** listed here — they live in the validators' own baselines (`tools/arch` registries, the swallow ratchet, the registry).*
+| `STD-RESIDUAL-1` | `check_scope.py::_OVERRIDES` is never checked for exhaustiveness against the whole tree | it only needs to be right for **changed** files, which is what `check.sh` scopes; a whole-tree audit would gate on a hand-maintained table | the orphan check fails closed on a changed unmapped module | operator |
+| `STD-RESIDUAL-2` | the `slow` marker has no generative criterion (a closed set of named files) | a runtime threshold would be arbitrary; the set is small and reviewed | 4 named files; lane routing is explicit | operator |
 
 ---
 
@@ -350,9 +332,7 @@ Owned by `DC-6` (`tools/ci/checks.py`, unit-lane enforced) and `dependabot.yml`.
 
 ## Maintenance of this document
 
-- **Drift detection:** the sync-docs discipline — when code, configs, or CI behavior change under a
-  claim made here, the same PR corrects the claim. `IMPL-007` mechanically catches stale budget
-  copies; everything else is review.
+- **Drift:** when code, configs, or CI behavior change under a claim made here, the same PR corrects the claim.
 - **Amendment:** an `STD-*` change that alters a decision records its rationale in the PR that lands
   it (STD-ADR-01). A `[REFERENCE]` section is **never** amended here — amend the owning mechanism.
 - **Provenance:** this document carries a base-SHA header. If it disagrees with executable source or

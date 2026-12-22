@@ -261,7 +261,7 @@ Studio mutation `ActionResult` is per-action outcome — not machine health. Do 
 
 ## Enforcement (so the mess cannot return)
 
-Design for FanOps: local `./scripts/check.sh`; tests CI-only; prefer AST/registry ratchets like `tests/test_swallow_ratchet.py`.
+Design for FanOps: local `./scripts/check.sh` and the touched test files; prefer AST/registry ratchets like `tests/test_swallow_ratchet.py`.
 
 | Gate | Mechanism |
 |---|---|
@@ -271,7 +271,6 @@ Design for FanOps: local `./scripts/check.sh`; tests CI-only; prefer AST/registr
 | No new channels | Registry file or test listing allowed operator health surfaces; adding a CLI/UI health printer outside the list fails CI |
 | Exit honesty | Tests: progress-blocking sensor → `report_is_healthy` false; autopilot/init exit tracks report; `cmd_health` human path surfaces failing checks or points to `--json` |
 | Label honesty | Tests: accounts read failure must not yield `"live"` publish label (post-#3) |
-| Arch | `python -m tools.arch regen` when scanned lines shift |
 
 ---
 
@@ -286,7 +285,6 @@ Design for FanOps: local `./scripts/check.sh`; tests CI-only; prefer AST/registr
 | OpenTelemetry / new metrics stack | Bloat |
 | Auto-heal from Studio observe path | Dual-write disease (#5) |
 | Cards/dashboards redesign | Projection styling after contract |
-| Edit `lanes.json` to steal hot files | Stop and report |
 
 ---
 
@@ -323,7 +321,7 @@ Freeze channel × symbol × severity table in the PR (this brief’s inventory).
 
 ### WP5 — Gate
 
-- `./scripts/check.sh`; arch regen if needed; PR on appropriate lane branch.
+- `./scripts/check.sh` and the touched test files.
 
 ---
 
@@ -342,20 +340,17 @@ Freeze channel × symbol × severity table in the PR (this brief’s inventory).
 
 ---
 
-## Lane / blast radius
+## Blast radius
 
 | Path | Note |
 |---|---|
-| `src/fanops/health_model.py`, `health.py`, `doctor.py` | Primary; not in `lanes.json` hot list today — still coordinate waves |
+| `src/fanops/health_model.py`, `health.py`, `doctor.py` | Primary |
 | `src/fanops/cli.py` | Exit semantics |
 | `src/fanops/studio/views.py`, templates strip/daemon/golive | Projectors |
-| `src/fanops/studio/views_common.py` | **publish** hot — Postiz banner |
+| `src/fanops/studio/views_common.py` | Postiz banner |
 | `src/fanops/studio/app_routes_golive.py` | Health route / refresh |
-| `src/fanops/config.py` | **publish** hot — only if label honesty touches `effective_publish_mode` (prefer #3) |
+| `src/fanops/config.py` | only if label honesty touches `effective_publish_mode` (prefer #3) |
 | `src/fanops/pipeline_status.py`, `daemon.py` | Age/status inputs (prefer #2/#3) |
-| Tests under `tests/test_health*.py`, `test_doctor.py`, strip/golive | CI-only execution |
-
-Prefer `rfd/` or a dedicated health branch; if touching publish hot files, use `publish/` and stop if collision.
 
 ---
 

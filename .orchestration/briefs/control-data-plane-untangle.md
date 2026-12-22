@@ -100,7 +100,7 @@ Evidence anchors (symbols):
 | CPDP-11 | CODEMAPS drift on health/doctor | `C8_ops_cli_daemon.md` still describes old `postiz_health` HTTP-only / doctor pure | Agents implement against stale map | Remediation guided by fiction | med | docs after code |
 | CPDP-12 | Settings folklore | `settings` docstring “Built fresh per Config()” | False handoff story | Same as CPDP-01 narrative | med | config-truth WP4 |
 | CPDP-13 | `.env` write not flocked like controlio | `autopilot.set_env_var` fixed `.env.tmp` (STD-PERSIST-01 note) | Concurrent Studio + CLI config writers can tear | CP durability not single-writer-safe | med | this brief or config-truth follow-on |
-| CPDP-14 | No machine-checkable affect graph | No test/arch gate for “doctor must not write cooldown” etc. | Regressions return | Untangle not permanent | high | this brief WP ratchet |
+| CPDP-14 | No machine-checkable affect graph | No test for “doctor must not write cooldown” etc. | Regressions return | Untangle not permanent | high | this brief WP ratchet |
 
 ---
 
@@ -155,7 +155,6 @@ Ledger multi-writer is **intentional** under `Ledger.transaction` (single flock 
 - Do **not** break: `go_live` sole writer of `FANOPS_LIVE=1`; no auto-publish; Review approval; runtime fail-open / doctor fail-loud dual policy.
 - Do **not** merge ledger writers into one process — keep flock transactions.
 - Do **not** add auth/CSRF to Studio localhost.
-- Do **not** edit `.agents/lanes.json` to steal hot files; stop and report collisions.
 
 ---
 
@@ -198,7 +197,7 @@ Update C8 / RUNTIME / studio CLAUDE ownership tables; supersede stale “doctor 
 
 ### WP6 — Gate
 
-`./scripts/check.sh`; arch regen if needed; publish-lane branch for `config.py` if touched (prefer not); PR lists CPDP IDs closed.
+`./scripts/check.sh`; PR lists CPDP IDs closed.
 
 ---
 
@@ -213,15 +212,15 @@ Update C8 / RUNTIME / studio CLAUDE ownership tables; supersede stale “doctor 
 
 ---
 
-## Lane / blast radius
+## Blast radius
 
 | Area | Notes |
 |---|---|
-| `doctor.py` / `health*.py` | Primary; coordinate lanes |
-| `post/run.py`, `postiz_lifecycle.py` | Publish lane adjacency |
-| `studio/golive.py`, `actions*` | Studio lane |
+| `doctor.py` / `health*.py` | Primary |
+| `post/run.py`, `postiz_lifecycle.py` | Publish path adjacency |
+| `studio/golive.py`, `actions*` | Studio |
 | `daemon.py` | Process CP; avoid drive-by |
-| `config.py` | Prefer **zero** edits here (owned by config-truth / publish hot file) |
+| `config.py` | Prefer **zero** edits here (owned by config-truth) |
 
 ---
 

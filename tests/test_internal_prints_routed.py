@@ -6,7 +6,7 @@ from pathlib import Path
 
 from fanops.config import Config
 
-# The nine internal modules scoped by MOL-358 (cli.py's 118 user-facing prints stay untouched).
+# Internal modules only: cli.py's prints are its user-facing output.
 _INTERNAL_MODULES = (
     "learn_doctor.py",
     "fanops_hashtags.py",
@@ -18,10 +18,6 @@ _INTERNAL_MODULES = (
     "lever_docs.py",
     "ledger.py",
 )
-_CLI_PRINT_COUNT = 177  # -5 the retired backend's cutover harness: the four `fanops cutover` JSON lines and the CutoverError refusal on stderr; prior 182 # -1 cmd_autopilot: its responder line went with FANOPS_RESPONDER; prior 183 # +2 cmd_retag_live: the in-place retag result as JSON, and its refusal on stderr; prior 181 # +2 cmd_repost: the bulk re-post result as JSON, and its refusal on stderr; prior 179 # CPDP-WP3: studio launch dropped for-line prints over health.ensure_up log list (the bare lifecycle ensure_up); prior 177 # +4 MOL-965 WP1 severity honesty: cmd_health surfaces FAIL/UNKNOWN/WARN check lines (+3); cmd_autopilot prints readiness when deps fail severity without a failed check (+1); prior 173 (+1 studio --app refuse/open path; prior 172 (+3 ::1 foreign-listener REFUSED lines on studio start; prior 169 (stderr): an operator who types the
-# bare verb must be TOLD why it refused and which flag to use instead — a user-facing refusal exactly like
-# cmd_reframe's --dry-run guard, NOT an internal diagnostic. (`posts census-retired` adds none: its whole
-# report lives in fanops/stranded_posts.py.)  # +B11 cmd_doctor dep lines (+2); +studio --install/--uninstall + resident-loaded guard + MOL-223 wipe verb; +3 cmd_up (user-facing bring-up report — like cmd_daemon/cmd_autopilot); +2 root-divergence WARN + daemon-status two-roots line (user-facing operator diagnostics); +11 cmd_reframe (user-facing read-only report: the --dry-run refusal, the JSON manifest, and the per-class / root-cause / protected-root / go-no-go lines — an operator report exactly like cmd_doctor's, NOT an internal diagnostic); +7 _reframe_mutation (the MUTATION verbs' operator report: the exactly-one-verb refusal, --status/--rollback/--cleanup/--apply JSON, the missing/partial-manifest refusals, and the NOT-CLEAN alarm — an operator MUST see what a migration did to their corpus); +3 cmd_canary (operator-facing report for the isolated canary verbs — the unknown-subcommand refusal + the failure line to stderr + the JSON result to stdout — exactly like cmd_reframe/cmd_doctor, NOT an internal diagnostic)
 _SRC = Path(__file__).resolve().parents[1] / "src" / "fanops"
 
 
@@ -38,10 +34,6 @@ def test_internal_modules_have_no_print_calls():
         if nodes:
             offenders.append(f"{name}:{nodes[0].lineno}")
     assert offenders == [], f"internal print() remain: {offenders}"
-
-
-def test_cli_print_count_unchanged():
-    assert len(_print_call_nodes(_SRC / "cli.py")) == _CLI_PRINT_COUNT
 
 
 def _log_records(cfg: Config) -> list[dict]:

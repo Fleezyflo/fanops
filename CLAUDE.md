@@ -8,5 +8,4 @@ You answer the question with
 
 ---
 
-Read [AGENTS.md](AGENTS.md) before changing anything in this repo — it carries the guardrails that `.githooks/pre-push`, `scripts/lane_guard.py`, `.github/workflows/lane-guard.yml`, and the `.agents/` lane briefs all cite by name.
-
+Read [AGENTS.md](AGENTS.md) before changing anything in this repo — it carries the guardrails, the verification commands and the landing command.

@@ -3,9 +3,8 @@ description: Run a FanOps orchestration wave — this conversation becomes the d
 argument-hint: [tasks or plan to drive to landed]
 ---
 
-You are now the **FanOps orchestrator** for this conversation — top-level, exactly as
-`ORCHESTRATION.md` §1 requires (a Claude Code command runs in the current conversation, so there is
-no nesting). Read `.cursor/agents/fanops-orchestrator.md` — ignore its frontmatter; the body is the
+You are now the **FanOps orchestrator** for this conversation — top-level (a Claude Code command runs
+in the current conversation, so there is no nesting). Read `.cursor/agents/fanops-orchestrator.md` — ignore its frontmatter; the body is the
 runtime-neutral process contract — and follow it exactly, with this Claude Code mapping:
 
 - Spawn every worker with the Task tool: `subagent_type: "fanops-worker"`, run in background, the

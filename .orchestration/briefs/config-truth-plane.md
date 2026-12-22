@@ -125,7 +125,6 @@ Any reader that calls `os.getenv` for a registered product knob instead of `cfg.
 | Make runtime raise on every typo | Breaks autonomy; locked by fail-open tests |
 | Make doctor lenient | Loses the only loud boundary |
 | Move product to construct Settings every tick | pydantic + stale dual-write risk |
-| Edit `lanes.json` to steal `config.py` | Stop and report; publish lane owns it |
 | Bundle roots #2–#6 into this PR | Sequencing; this brief is plane 1 only |
 
 ---
@@ -164,8 +163,6 @@ Census: Settings fields ∪ Config getenv ∪ raw getenv outside Config. Classif
 
 - `./scripts/check.sh`
 - Keep dual-policy tests green; add tests that bypasses are gone (Layer A / daemon go through `cfg`)
-- `python -m tools.arch regen` if scanned lines shift
-- Publish-lane branch for any `config.py` edit
 
 ---
 
@@ -177,7 +174,6 @@ Census: Settings fields ∪ Config getenv ∪ raw getenv outside Config. Classif
 - [ ] Doctor strict + runtime lenient still both true for poster typo and scrape delay (existing tests)
 - [ ] Vestigial AI-key / responder “switch” no longer present as Studio-settable lies
 - [ ] Docs/arch no longer claim Settings is constructed per Config or `runtime_load`
-- [ ] `config.py` changes land on a **publish/** branch (lane hot file)
 
 ---
 
@@ -201,14 +197,12 @@ Add (this brief):
 
 ---
 
-## Lane / blast radius
+## Blast radius
 
 | Path | Constraint |
 |---|---|
-| `src/fanops/config.py` | **publish** hot (`.agents/lanes.json`) |
-| `src/fanops/settings.py` | not hot |
-| `src/fanops/config_introspect.py` | not hot |
-| `ig_hashtag_scrape` / `fanops_hashtags` / `daemon` | façade retargets; coordinate if other lanes open |
+| `src/fanops/config.py`, `settings.py`, `config_introspect.py` | the plane itself |
+| `ig_hashtag_scrape` / `fanops_hashtags` / `daemon` | façade retargets |
 
 Fan-in: ~92 `Config` importers — keep API stable (`cfg.foo` properties). Prefer add properties over rename.
 
@@ -220,9 +214,7 @@ Fan-in: ~92 `Config` importers — keep API stable (`cfg.foo` properties). Prefe
 |---|---|
 | Caching Settings on Config | Don’t; keep live environ re-read |
 | “Unify” misread as one policy | Brief non-goals; leave fail-open tests |
-| Publish vs scrape lane collision | Façade PRs small; stop if hot files collide |
 | Secrets enrichment only on Settings path | Don’t merge keyring paths carelessly; runtime stays `resolve_secret` / Config |
-| Arch S02 “do not unify” | Reframe: unify registration, keep dual policy — update contract prose if it still forbids the wrong thing |
 
 ---
 

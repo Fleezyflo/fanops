@@ -89,7 +89,7 @@ class TagUnmeasured(Unmeasured):
 
 
 def activity_path(cfg) -> Path:
-    """Store path. Not a Config field (config.py is a publish-lane hot file); mirrors source_tag_locks_path."""
+    """Store path; mirrors source_tag_locks_path."""
     return cfg.control / ACTIVITY_NAME
 
 

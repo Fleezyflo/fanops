@@ -45,4 +45,4 @@ TTL constant: `health._SNAPSHOT_TTL_S = 1800` (beside reader).
 
 ## Non-goals (still refuse)
 
-Health-contract types/docs; mass fail_open audits; hashtag Layer A redesign; editing `lanes.json`.
+Health-contract types/docs; mass fail_open audits; hashtag Layer A redesign.

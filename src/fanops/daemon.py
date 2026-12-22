@@ -550,8 +550,7 @@ def ensure(cfg: Config) -> dict:
     # missing. Studio is not that signal: it restarts only when its own /_fingerprint sha differs from
     # disk. A dead pump cannot attest, and that miss must not kickstart Studio on every keeper fire.
     # A refused fast-forward raises DeployRefused and names the files. It is not wrapped in fail_open.
-    # The merge itself runs with dev hooks off (deploy-ff-no-hooks) so post-merge does not regen
-    # derived/ against the live tree.
+    # The merge runs with git hooks off (`_DEPLOY_FF_NO_HOOKS`).
     # cfg.auto_adopt (default ON): off-words disable; a typo keeps the default ON
     # instead of the old `!= "0"` read, where "false"/"off" (anything but the literal "0") stayed ON.
     # Nothing else advances the production checkout, so disk moves here first: a fast-forward makes the
@@ -1057,9 +1056,8 @@ class DeployRefused(RuntimeError):
     """The keeper's ff-only deploy did not land. The message names the blocking files."""
 
 
-# deploy-ff-no-hooks: the live checkout's core.hooksPath is .githooks, and post-merge regenerates
-# .reports/architecture/derived/ in the working tree. On the production checkout that dirties tracked
-# derived files, so the next ff-only refuses every source land. /dev/null is not a hook directory.
+# The deploy merge runs no git hook: one that writes a tracked file in the production checkout would make
+# every later ff-only refuse. /dev/null is not a hook directory.
 _DEPLOY_FF_NO_HOOKS = ("-c", "core.hooksPath=/dev/null")
 
 

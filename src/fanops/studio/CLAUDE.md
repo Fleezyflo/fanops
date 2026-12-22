@@ -20,7 +20,7 @@ actions, views) changes still require a Studio restart.
   `account_median_deltas` (`views_posted.py`) return new annotated
   lists via `dataclasses.replace` — MOL-70 parity, no in-place mutation. `suggest_time` lives in
   `views_common.py::suggest_time` and `clear_time` in `actions_schedule.py::clear_time`; import each from there —
-  no module re-exports a name it imports (`tests/test_no_reexports.py`).
+  no module re-exports a name it imports.
 
 ## Approval lifecycle + tab semantics (this file owns them)
 

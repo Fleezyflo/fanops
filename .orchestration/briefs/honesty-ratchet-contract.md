@@ -8,6 +8,10 @@ Prerequisites: config truth (#1) → fail-open escalation (#2) → derived-signa
 
 **Grounded on:** current tree inventory (symbols primary, STD-DOC-01). Measured 2026-08-13. Not an implementation ticket.
 
+> **Inventory of 2026-08-13; part of it is gone.** `tools/arch` (its rules, `derived/`, the swallow mirror), the lane and
+> collision guards, `.agents/lanes.json`, the governance tombstone and the CLI print budget were deleted. Of the gates below,
+> only the ones `docs/ENFORCEMENT.md` lists still run.
+
 ---
 
 ## Three lenses
@@ -40,7 +44,6 @@ Do **not** start here:
 - Lowering / emptying baselines without semantic proof
 - Mass-rewriting ~322 broad excepts to call a new helper just to satisfy AST
 - New monitoring SaaS / second policy engine
-- Editing `.agents/lanes.json` to steal hot files
 
 ---
 
@@ -394,8 +397,6 @@ Treating lane_guard / print equality / integration markers as honesty work (or r
 | Delete swallow ratchet with no semantic replacement | Opens real silence |
 | Retarget lane_guard / print GB-6 into “honesty” | Category error |
 | New policy microservice / OTel | Bloat |
-| Local `pytest` | AGENTS.md |
-| Edit `lanes.json` | Stop and report |
 
 ---
 
@@ -438,7 +439,7 @@ Treating lane_guard / print equality / integration markers as honesty work (or r
 
 ### WP6 — Gate
 
-- `./scripts/check.sh`; `python -m tools.arch regen` if scanned lines / derived change; PR on appropriate lane; no local pytest.
+- `./scripts/check.sh` and the touched test files.
 
 ---
 

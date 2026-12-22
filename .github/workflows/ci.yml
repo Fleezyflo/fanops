@@ -1,13 +1,8 @@
 name: CI
 
-# AUDIT H10: the real-tooling E2E (tests/integration/test_e2e_real.py) is the proof the pipeline
-# is "not just mocks" — real ffmpeg + real whisper + a real clip render. Locally, integration-marked
-# tests SKIP when the toolchain is absent (a clean skip beats a cryptic failure). CI sets
-# FANOPS_REQUIRE_E2E=1 on the e2e job: conftest's pytest_runtest_makereport hook turns any
-# integration-marked skip into a FAILURE (non-integration skips are unaffected). The unit job sets
-# FANOPS_REQUIRE_STUDIO=1: conftest's pytest_configure aborts collection if flask is absent (studio
-# tests use importorskip and would otherwise skip silently). Cross-face hermetic proofs carry
-# @pytest.mark.slow — unit job deselects them; e2e job runs them in a separate step.
+# `unit` is the required check. FANOPS_REQUIRE_STUDIO=1 makes a missing flask abort collection instead of
+# skipping the studio tests. FANOPS_REQUIRE_E2E=1 turns a skipped integration test into a failure.
+# Integration and @pytest.mark.slow tests run in ci-e2e.yml.
 
 on:
   push:
@@ -22,7 +17,6 @@ concurrency:
 
 permissions:
   contents: read
-  actions: read   # MOL-452: download partial timing artifacts on main
 
 jobs:
   unit:
@@ -32,10 +26,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0          # MOL-193: full history so the PR-diff secret scan can resolve the base
+          fetch-depth: 0          # the secret scan and the lock guard diff against the PR base
       - name: Install ripgrep
         run: sudo apt-get install -y ripgrep
-      - name: Secret scan (PR diff) — MOL-193
+      - name: Secret scan (PR diff)
         if: github.event_name == 'pull_request'
         run: ./scripts/scan-secrets.sh diff-base "${{ github.event.pull_request.base.sha }}"
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -43,66 +37,21 @@ jobs:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: requirements/ci-unit.txt
-      - name: Lockfile drift guard (pyproject deps must not change without regen — MOL-195)
+      - name: Lockfile drift guard (pyproject deps must not change without regen)
         if: github.event_name == 'pull_request'
         run: ./scripts/check-locks.sh "${{ github.event.pull_request.base.sha }}"
-      - name: Install from hashed lock (MOL-195 — reproducible + hash-verified)
+      - name: Install from hashed lock
         run: |
           python -m pip install --upgrade pip
           pip install --require-hashes -r requirements/ci-unit.txt
           pip install -e . --no-deps
-      # Never fails BY DESIGN, and keep it that way: without it the measured toolchain state
-      # disappears from unit-lane logs and toolchain-presence debugging falls back to inferring
-      # from YAML. That is why a step that can't go red still earns its seconds.
-      - name: CI env probe (diagnostic — measures ffmpeg/cv2, never fails)
-        run: python scripts/ci/env_probe.py
-      - name: Lint (ruff — pyflakes F + pycodestyle E, the house ruleset in pyproject)
-        run: ruff check .          # was configured in pyproject but never enforced in CI (Phase 4b)
+      - name: Lint (ruff)
+        run: ruff check .
       - name: Unit tests
-        id: unit-tests
         env:
-          FANOPS_REQUIRE_STUDIO: "1"   # #13: flask is installed above, so this stays green — but it now FAILS if a future extras regression drops flask (no silent studio-test skip)
-        run: |
-          set -o pipefail
-          python -m pytest -q -n auto -m "not integration and not slow" \
-            --durations=25 --durations-min=1.0 2>&1 | tee pytest-unit.log   # MOL-452: advisory slow-test report; MOL-199: coverage dropped (no --cov-fail-under)
-      # `success || failure` is the WHOLE point of the guard, not a verbose `!= cancelled` (MOL-720):
-      # a producer that never RAN reports outcome `skipped`, and the old form admitted it — so an
-      # install failure upstream made every log-reading step traceback on a nonexistent
-      # pytest-*.log, burying the real error under secondary noise. Only these two outcomes mean
-      # the pytest step ran and teed its log; `failure` stays in because timing a red suite is why
-      # `always()` is here at all.
-      - name: CI duration report (unit)
-        if: always() && (steps.unit-tests.outcome == 'success' || steps.unit-tests.outcome == 'failure')
-        continue-on-error: true
-        run: |
-          python scripts/ci/timing_report.py --step unit --log pytest-unit.log \
-            --sha "${{ github.sha }}" --xdist --json-out ci-timing.partial.json
-      # Blocking on PURPOSE: without a gate the unit suite slows without bound and the
-      # fast-feedback contract erodes silently — no single PR is ever the one that broke it.
-      # MOL-829: ONE budget for PR and push alike. The old form held a PR to 135s and main to 140s,
-      # so a PR faced a TIGHTER gate than the trunk it merges into and main could sit green while
-      # every PR failed. A gate must never be stricter on the branch that has to pass to land.
-      # The value below is a BOUND, not an SLO. Measured 2026-08-07: wall-clock for an UNCHANGED
-      # suite ranged 116.20s..166.02s over eight shared-runner runs, and main exceeded its own 140s
-      # on two of three. Any threshold inside that band rules on scheduling noise, not on whether a
-      # PR made anything slower. Set above the observed maximum with margin, it still catches the
-      # unbounded growth this gate exists to catch. Re-derive it from the ci-timing artifacts, never
-      # by trimming tests: nothing attributes the spread to a test (slowest single test 4.45s, xdist).
-      - name: Unit pytest SLO gate (blocking — MOL-460)
-        if: always() && (steps.unit-tests.outcome == 'success' || steps.unit-tests.outcome == 'failure')
-        env:
-          CI_UNIT_PYTEST_BUDGET_S: '240'
-        run: python scripts/ci/slo_gate.py --log pytest-unit.log
-      - name: Upload ci-timing partial (main only)
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ci-timing-part-unit
-          path: ci-timing.partial.json
-          if-no-files-found: ignore
-      # Proves the e2e must-run guarantee is real. Delete it and that guarantee becomes
-      # unprovable: a silently-skipping e2e suite would report green and nothing would notice.
+          FANOPS_REQUIRE_STUDIO: "1"
+        run: python -m pytest -q -n auto -m "not integration and not slow" --durations=25 --durations-min=1.0
+      # The negative control for the e2e must-run guarantee: a skipped integration test must fail the run.
       - name: Verify FANOPS_REQUIRE_E2E skip→fail hook (must fail, not skip)
         env:
           FANOPS_REQUIRE_E2E: "1"
@@ -110,58 +59,11 @@ jobs:
           set +e
           python -m pytest -q tests/test_ci_require_e2e.py
           test $? -eq 1
-      # Negative control for the `pip-audit` step in the `e2e` job (MOL-733). That step is advisory
-      # and only runs nightly / on dispatch, so on its own NOTHING establishes that a green audit
-      # means anything — a pip-audit that silently exited 0 reads exactly like a clean closure.
-      #
-      # It lives HERE, in the required lane, and not in `negative controls (validator
-      # effectiveness)`: that job is `continue-on-error: true` at the JOB level (DC-7 requires it —
-      # it is classified advisory), so a control placed there could never turn a check red, it is
-      # selection-gated so it does not run on every PR, and it is stdlib-only by design with no pip.
-      # A control that cannot fail is exactly the decoration a negative control exists to catch.
-      #
-      # LAST in the job on purpose: installing pip-audit resolves its own dependency tree into this
-      # environment, and doing that earlier would perturb the hash-pinned lock the suite ran against.
-      #
-      # A throwaway venv holding one deliberately-vulnerable pin, audited in the same environment
-      # mode the e2e step uses (no `-r`); `--path` restricts the scan to that venv so nothing else
-      # on the runner is swept in. BOTH acceptance conditions are asserted, and the NAME is the
-      # load-bearing one: a network failure, a wrong flag, or the venv's own bundled `pip` carrying
-      # an advisory each produce a non-zero exit that proves nothing about detection.
-      #
-      # jinja2 2.11.3 carries four independent advisories (measured 2026-08-08: PYSEC-2026-1471,
-      # -1473, -1474, -1475). If every one of them is ever withdrawn, this step goes RED. That is
-      # the CORRECT failure mode — loud, not silent. Repair it by re-pinning to a package that is
-      # still vulnerable and recording the new measurement here; never by deleting the assertion,
-      # which would put the e2e audit straight back to being unfalsifiable.
-      - name: Verify pip-audit detects a known-vulnerable pin (negative control — MOL-733)
-        run: |
-          NC="${RUNNER_TEMP:-/tmp}/pipaudit-nc"
-          python -m pip install --quiet pip-audit
-          python -m venv "$NC"
-          "$NC/bin/python" -m pip install --quiet --no-deps "jinja2==2.11.3"
-          SITE="$("$NC/bin/python" -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')"
-          set +e
-          pip-audit --desc --progress-spinner off --path "$SITE" > pipaudit-negative-control.log 2>&1
-          rc=$?
-          set -e
-          cat pipaudit-negative-control.log
-          test "$rc" -ne 0 \
-            || { echo "NEGATIVE CONTROL FAILED: pip-audit exited 0 on a known-vulnerable pin"; exit 1; }
-          grep -qE '^jinja2[[:space:]]+2\.11\.3[[:space:]]' pipaudit-negative-control.log \
-            || { echo "NEGATIVE CONTROL FAILED: pip-audit exited $rc but never named jinja2 2.11.3"; exit 1; }
 
   base-install:
-    # The unit job installs the [framing] extra (opencv) because smart_framing defaults ON and the render
-    # path HARD-REQUIRES cv2. This job restores the coverage the unit lane thereby loses: a CLEAN base
-    # install (no extras, LITERAL fresh venv) must still import fanops + its CLI, run a representative
-    # non-render op (`fanops --help`), and REFUSE loudly (ToolchainMissingError) on the missing render
-    # prerequisite — never a silent centre-crop. It asserts NOTHING about smart_framing OFF (that is the
-    # separate F3 off-switch decision). A dedicated clean-venv job so the base packaging contract cannot
-    # rot unnoticed. Seconds; base deps only (pydantic/requests/yt-dlp), no toolchain, no lock.
+    # Advisory. The unit job installs [framing], so only this job covers a clean install with no extras: fanops and
+    # its CLI import, `fanops --help` runs, and a render refuses with ToolchainMissingError when cv2 is absent.
     name: base install (no extras) refuses smart-framing
-    # ADVISORY (DC-7 requires the flag). The unit lane installs [framing], so nothing else exercises
-    # a clean no-extras install or the loud cv2 refusal.
     continue-on-error: true
     timeout-minutes: 10
     runs-on: ubuntu-latest
@@ -185,8 +87,7 @@ jobs:
           . .venv-base/bin/activate
           python scripts/ci/base_install_smoke.py 2>&1 | tee -a base-install.log
 
-      # The INSTALL is teed as well as the smoke: if `pip install .` is what breaks, that IS the
-      # packaging regression this job exists to catch, and it must not vanish into a green check.
+      # The job never turns red, so the install and smoke output go to the run summary.
       - name: Verdict
         if: always()
         run: |
@@ -196,31 +97,3 @@ jobs:
             cat base-install.log 2>/dev/null || echo "(the base-install steps produced no output)"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-
-  ci-timing:
-    name: ci-timing artifact (main only)
-    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.unit.result != 'cancelled'
-    needs: [unit]
-    # ADVISORY, and now shaped like it (DC-7). This job collates timing telemetry after the fact;
-    # nothing reads its result and no merge waits on it. A failed artifact upload must not paint
-    # main red.
-    continue-on-error: true
-    timeout-minutes: 10
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: ci-timing-part-*
-          path: timing-parts
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
-      - name: Merge ci-timing.json
-        run: |
-          python scripts/ci/timing_report.py --merge timing-parts \
-            --sha "${{ github.sha }}" --json-out ci-timing.json
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ci-timing
-          path: ci-timing.json

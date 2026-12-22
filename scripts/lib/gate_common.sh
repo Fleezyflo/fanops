@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shared bootstrap for scripts/check.sh and scripts/check-full.sh.
+# Shared bootstrap for scripts/check.sh.
 # Sourced, not executed directly.
 
 # gate_root — set ROOT to the git toplevel and cd there.
