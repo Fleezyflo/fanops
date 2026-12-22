@@ -10,6 +10,7 @@ Search + measure run as Instagram's own keyword search inside Safari's Instagram
 
 Never dump_settings. Never 9222/9223. Never system Chrome.
 """
+
 from __future__ import annotations
 
 import re
@@ -83,8 +84,11 @@ class IgWebSession:
         """POST /api/v1/media/{pk}/edit_media/: replace a published post's caption in place, through the
         account's own session (the Instagram API can't edit a published caption). A reply without status ok
         raises."""
-        data = self._json("POST", f"https://www.instagram.com/api/v1/media/{media_pk}/edit_media/",
-                          body=urlencode({"caption_text": caption}))
+        data = self._json(
+            "POST",
+            f"https://www.instagram.com/api/v1/media/{media_pk}/edit_media/",
+            body=urlencode({"caption_text": caption}),
+        )
         if data.get("status") != "ok":
             raise RuntimeError(f"caption edit not ok: {str(data.get('message') or data.get('status'))[:80]}")
 
@@ -93,7 +97,11 @@ class IgWebSession:
             payload = self._fetch(method, url, body)
         else:
             payload = safari_fetch(
-                method, url, body, user=self._fanops_scrape_user, cfg=self._cfg,
+                method,
+                url,
+                body,
+                user=self._fanops_scrape_user,
+                cfg=self._cfg,
             )
         if not isinstance(payload, dict):
             raise RuntimeError("instagram web bad payload")
@@ -110,6 +118,7 @@ class _Hit:
 class _Media:
     """One keyword-search item (Instagram's XDTMediaDict). It carries no play count. Hidden likes
     (`like_and_view_counts_disabled`) read as no `like_count`, never as the number shown."""
+
     def __init__(self, raw: dict):
         hidden = raw.get("like_and_view_counts_disabled") is True
         self.like_count = None if hidden else raw.get("like_count")
@@ -132,6 +141,7 @@ def open_web_session(cfg: Config, user: str | None = None, *, fetch=None) -> IgW
     """Open a web scrape session on THIS account's logged-in Safari profile. Reopens a closed profile window
     (`ensure_scrape_safari`). A Safari / System Events refusal keeps its own text. Never Chrome."""
     from fanops.ig_hashtag_scrape import ensure_scrape_safari
+
     users = scrape_users(cfg)
     if not users:
         raise ScrapeUnavailable("FANOPS_IG_SCRAPE_USER unset")
@@ -160,7 +170,8 @@ def open_web_session(cfg: Config, user: str | None = None, *, fetch=None) -> IgW
 def _lock_web_users(cfg: Config, now) -> list[str]:
     """LRU scrape users that are not held and have day-budget room."""
     from fanops.hashtag_scrape_policy import _healthy_scrape_users
+
     return _healthy_scrape_users(cfg, now, require_budget_room=True)
 
 
-__all__ = ['IgWebSession', 'open_web_session']
+__all__ = ["IgWebSession", "open_web_session"]

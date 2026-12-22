@@ -12,6 +12,7 @@ from fanops.studio.actions_run import run_ingest
 
 def _client(cfg):
     from fanops.studio.app import create_app
+
     return create_app(cfg).test_client()
 
 
@@ -19,6 +20,7 @@ def _stub_ffprobe(monkeypatch, dims=(1920, 1080, 5.0)):
     """Unit CI has no ffmpeg. Answer ffprobe at subprocess.run (not a fanops.* patch)."""
     real = subprocess.run
     w, h, dur = dims
+
     def fake(cmd, **kw):
         if cmd and cmd[0] == "ffprobe":
             joined = " ".join(str(x) for x in cmd)
@@ -26,11 +28,13 @@ def _stub_ffprobe(monkeypatch, dims=(1920, 1080, 5.0)):
                 return subprocess.CompletedProcess(list(cmd), 0, stdout="video\n", stderr="")
             return subprocess.CompletedProcess(list(cmd), 0, stdout=f"{w}\n{h}\n{dur}\n", stderr="")
         return real(cmd, **kw)
+
     monkeypatch.setattr(subprocess, "run", fake)
 
 
 def test_preview_retire_cascade_counts_deletions(tmp_path):
-    cfg = Config(root=tmp_path); led = Ledger.load(cfg)
+    cfg = Config(root=tmp_path)
+    led = Ledger.load(cfg)
     led.add_source(Source(id="src_x", source_path="/x.mp4", sha256="d"))
     for i in range(3):
         led.add_moment(Moment(id=f"m{i}", parent_id="src_x", content_token=f"t{i}", start=0, end=2, reason="a"))
@@ -63,11 +67,13 @@ def test_library_retire_confirm_mentions_deletions(tmp_path, monkeypatch):
 def test_ingest_retired_sha_dedup_surfaces_match(tmp_path, monkeypatch):
     cfg = Config(root=tmp_path)
     cfg.inbox.mkdir(parents=True, exist_ok=True)
-    vid = cfg.inbox / "again.mp4"; vid.write_bytes(b"SAME_BYTES")
+    vid = cfg.inbox / "again.mp4"
+    vid.write_bytes(b"SAME_BYTES")
     digest = sha256_of(vid)
     with Ledger.transaction(cfg) as led:
-        led.add_source(Source(id="src_old", source_path=str(cfg.sources / "src_old.mp4"),
-                              state=SourceState.retired, sha256=digest))
+        led.add_source(
+            Source(id="src_old", source_path=str(cfg.sources / "src_old.mp4"), state=SourceState.retired, sha256=digest)
+        )
     _stub_ffprobe(monkeypatch, dims=(1920, 1080, 10.0))
     led, counts = ingest_drops(Ledger.load(cfg), cfg)
     assert counts.retired_dedup == ["src_old"]
@@ -78,7 +84,8 @@ def test_run_ingest_detail_includes_retired_dedup(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     cfg = Config(root=tmp_path)
     cfg.inbox.mkdir(parents=True, exist_ok=True)
-    vid = cfg.inbox / "dup.mp4"; vid.write_bytes(b"REUPLOAD")
+    vid = cfg.inbox / "dup.mp4"
+    vid.write_bytes(b"REUPLOAD")
     digest = sha256_of(vid)
     with Ledger.transaction(cfg) as led:
         led.add_source(Source(id="src_ret", source_path="/r.mp4", state=SourceState.retired, sha256=digest))
@@ -92,7 +99,8 @@ def test_run_ingest_route_retired_dedup_shows_match_and_reset(tmp_path, monkeypa
     monkeypatch.chdir(tmp_path)
     cfg = Config(root=tmp_path)
     cfg.inbox.mkdir(parents=True, exist_ok=True)
-    vid = cfg.inbox / "dup.mp4"; vid.write_bytes(b"REUPLOAD")
+    vid = cfg.inbox / "dup.mp4"
+    vid.write_bytes(b"REUPLOAD")
     digest = sha256_of(vid)
     with Ledger.transaction(cfg) as led:
         led.add_source(Source(id="src_ret", source_path="/r.mp4", state=SourceState.retired, sha256=digest))

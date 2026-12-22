@@ -4,6 +4,7 @@
 Usage:
   python3 scripts/codemap_extract/build_graphs.py [--out-dir DIR]
 """
+
 from __future__ import annotations
 
 import argparse
@@ -11,11 +12,52 @@ import json
 import sys
 from pathlib import Path
 
-_SKIP = frozenset({"self", "cls", "super", "print", "len", "str", "int", "float", "bool",
-                   "list", "dict", "set", "tuple", "type", "isinstance", "getattr", "setattr",
-                   "hasattr", "range", "enumerate", "zip", "map", "filter", "sorted", "reversed",
-                   "min", "max", "sum", "any", "all", "open", "Path", "Exception", "ValueError",
-                   "KeyError", "RuntimeError", "TypeError", "json", "os", "sys", "time", "logging"})
+_SKIP = frozenset(
+    {
+        "self",
+        "cls",
+        "super",
+        "print",
+        "len",
+        "str",
+        "int",
+        "float",
+        "bool",
+        "list",
+        "dict",
+        "set",
+        "tuple",
+        "type",
+        "isinstance",
+        "getattr",
+        "setattr",
+        "hasattr",
+        "range",
+        "enumerate",
+        "zip",
+        "map",
+        "filter",
+        "sorted",
+        "reversed",
+        "min",
+        "max",
+        "sum",
+        "any",
+        "all",
+        "open",
+        "Path",
+        "Exception",
+        "ValueError",
+        "KeyError",
+        "RuntimeError",
+        "TypeError",
+        "json",
+        "os",
+        "sys",
+        "time",
+        "logging",
+    }
+)
 
 
 def _resolve_import(mod: str, imp: dict, current: str) -> str | None:
@@ -59,19 +101,37 @@ def _callable_entries(modules: dict[str, dict]) -> dict[str, dict]:
     for mod, info in modules.items():
         for fn in info.get("functions", []):
             q = f"{mod}.{fn['name']}"
-            entries[q] = {"module": mod, "name": fn["name"], "line": fn["line"],
-                         "kind": "function", "calls": [], "called_by_in_repo": []}
+            entries[q] = {
+                "module": mod,
+                "name": fn["name"],
+                "line": fn["line"],
+                "kind": "function",
+                "calls": [],
+                "called_by_in_repo": [],
+            }
             for c in fn.get("calls", []):
                 entries[q]["calls"].append(c)
         for cls in info.get("classes", []):
             cq = f"{mod}.{cls['name']}"
-            entries[cq] = {"module": mod, "name": cls["name"], "line": cls["line"],
-                          "kind": "class", "calls": [], "called_by_in_repo": []}
+            entries[cq] = {
+                "module": mod,
+                "name": cls["name"],
+                "line": cls["line"],
+                "kind": "class",
+                "calls": [],
+                "called_by_in_repo": [],
+            }
             for m in cls.get("methods", []):
                 mq = f"{mod}.{cls['name']}.{m['name']}"
-                entries[mq] = {"module": mod, "name": m["name"], "line": m["line"],
-                              "kind": "method", "class": cls["name"],
-                              "calls": [], "called_by_in_repo": []}
+                entries[mq] = {
+                    "module": mod,
+                    "name": m["name"],
+                    "line": m["line"],
+                    "kind": "method",
+                    "class": cls["name"],
+                    "calls": [],
+                    "called_by_in_repo": [],
+                }
                 for c in m.get("calls", []):
                     entries[mq]["calls"].append(c)
     return entries
@@ -123,8 +183,15 @@ def _unreferenced(entries: dict[str, dict]) -> list[dict]:
         if meta["name"].startswith("_") and meta["name"] not in ("__init__",):
             continue
         if not meta["called_by_in_repo"]:
-            out.append({"qualified_name": q, "module": meta["module"], "name": meta["name"],
-                        "line": meta["line"], "kind": meta["kind"]})
+            out.append(
+                {
+                    "qualified_name": q,
+                    "module": meta["module"],
+                    "name": meta["name"],
+                    "line": meta["line"],
+                    "kind": meta["kind"],
+                }
+            )
     return out
 
 
@@ -137,15 +204,21 @@ def build_graphs(index_path: Path, out_dir: Path) -> dict:
     unref = _unreferenced(call_graph)
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "import_graph.json").write_text(
-        json.dumps(import_graph, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    (out_dir / "call_graph.json").write_text(
-        json.dumps(call_graph, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        json.dumps(import_graph, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    (out_dir / "call_graph.json").write_text(json.dumps(call_graph, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     (out_dir / "unreferenced_candidates.json").write_text(
-        json.dumps({"count": len(unref), "candidates": unref}, indent=2) + "\n", encoding="utf-8")
+        json.dumps({"count": len(unref), "candidates": unref}, indent=2) + "\n", encoding="utf-8"
+    )
     funcs = sum(1 for v in call_graph.values() if v["kind"] == "function")
     methods = sum(1 for v in call_graph.values() if v["kind"] == "method")
-    return {"module_count": data["module_count"], "callable_count": funcs + methods,
-            "function_count": funcs, "method_count": methods, "unreferenced_leads": len(unref)}
+    return {
+        "module_count": data["module_count"],
+        "callable_count": funcs + methods,
+        "function_count": funcs,
+        "method_count": methods,
+        "unreferenced_leads": len(unref),
+    }
 
 
 def main() -> None:
@@ -160,9 +233,11 @@ def main() -> None:
         print(f"index not found: {index}", file=sys.stderr)
         sys.exit(1)
     summary = build_graphs(index, out_dir)
-    print(f"modules={summary['module_count']} callables={summary['callable_count']} "
-          f"(functions={summary['function_count']} methods={summary['method_count']}) "
-          f"unreferenced_leads={summary['unreferenced_leads']}")
+    print(
+        f"modules={summary['module_count']} callables={summary['callable_count']} "
+        f"(functions={summary['function_count']} methods={summary['method_count']}) "
+        f"unreferenced_leads={summary['unreferenced_leads']}"
+    )
 
 
 if __name__ == "__main__":

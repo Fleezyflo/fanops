@@ -1,6 +1,7 @@
 # tests/test_studio_library_detail.py — Studio Library pipeline map (read-model + routes)
 import json
 import pytest
+
 pytest.importorskip("flask")
 from pathlib import Path
 from fanops.config import Config
@@ -14,7 +15,10 @@ from fanops.studio import views_schedule
 
 def _client(cfg):
     from fanops.studio.app import create_app
-    app = create_app(cfg); app.config.update(TESTING=True); return app.test_client()
+
+    app = create_app(cfg)
+    app.config.update(TESTING=True)
+    return app.test_client()
 
 
 def _src(led, cfg, sid="src_1", path=None, state=SourceState.catalogued, **kw):
@@ -22,7 +26,8 @@ def _src(led, cfg, sid="src_1", path=None, state=SourceState.catalogued, **kw):
     Path(p).parent.mkdir(parents=True, exist_ok=True)
     Path(p).write_bytes(b"x" * 64)
     s = Source(id=sid, source_path=p, state=state, duration=kw.pop("duration", 30.0), **kw)
-    led.add_source(s); return s
+    led.add_source(s)
+    return s
 
 
 def _seed(cfg, fn):
@@ -41,6 +46,7 @@ def test_library_catalog_wraps_asset_catalog_shape(tmp_path):
 
 def test_library_catalog_fail_open_on_read_error(tmp_path):
     from fanops.errors import ControlFileError
+
     cfg = Config(root=tmp_path)
     cfg.ledger_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.ledger_path.write_bytes(b"not-a-sqlite-database")
@@ -54,9 +60,16 @@ def test_strip_disk_artifact_transcribe_beats_empty_ledger(tmp_path):
     _seed(cfg, lambda led: _src(led, cfg, state=SourceState.catalogued))
     side = cfg.agent_io / "transcripts" / "clip.json"
     side.parent.mkdir(parents=True, exist_ok=True)
-    side.write_text(json.dumps({"language": "en", "segments": [
-        {"start": 0, "end": 1, "text": "hi", "avg_logprob": -0.2, "compression_ratio": 1.1},
-    ]}))
+    side.write_text(
+        json.dumps(
+            {
+                "language": "en",
+                "segments": [
+                    {"start": 0, "end": 1, "text": "hi", "avg_logprob": -0.2, "compression_ratio": 1.1},
+                ],
+            }
+        )
+    )
     strip = views_library.library_catalog(cfg)["native"][0]["stage_strip"]
     tx = next(c for c in strip if c["key"] == "transcribe")
     assert tx["status"] == "done"
@@ -64,17 +77,26 @@ def test_strip_disk_artifact_transcribe_beats_empty_ledger(tmp_path):
 
 def test_strip_ledger_transcribed_beats_missing_sidecar(tmp_path):
     cfg = Config(root=tmp_path)
-    _seed(cfg, lambda led: _src(led, cfg, state=SourceState.transcribed, meta={"transcribed": True},
-                                 transcript=[{"start": 0, "end": 1, "text": "hi"}]))
+    _seed(
+        cfg,
+        lambda led: _src(
+            led,
+            cfg,
+            state=SourceState.transcribed,
+            meta={"transcribed": True},
+            transcript=[{"start": 0, "end": 1, "text": "hi"}],
+        ),
+    )
     strip = views_library.library_catalog(cfg)["native"][0]["stage_strip"]
     assert next(c for c in strip if c["key"] == "transcribe")["status"] == "done"
 
 
 def test_strip_third_party_inert(tmp_path):
     cfg = Config(root=tmp_path)
+
     def _fn(led):
-        led.add_source(Source(id="tp", source_path="/x.jpg", origin_kind="third_party",
-                              state=SourceState.catalogued))
+        led.add_source(Source(id="tp", source_path="/x.jpg", origin_kind="third_party", state=SourceState.catalogued))
+
     _seed(cfg, _fn)
     row = views_library.library_catalog(cfg)["third_party"][0]
     assert all(c["status"] == "inert" for c in row["stage_strip"])
@@ -104,7 +126,9 @@ def test_manifest_parity_status_ignores_manifest(tmp_path):
     without = [c["status"] for c in views_library.source_pipeline_map(cfg, "src_1", offset=0)["stage_strip"]]
     mp = cfg.agent_io / "manifests" / "src_1.json"
     mp.parent.mkdir(parents=True, exist_ok=True)
-    mp.write_text(json.dumps({"v": 1, "source_id": "src_1", "stages": {"transcribe": {"at": "2020-01-01T00:00:00+00:00"}}}))
+    mp.write_text(
+        json.dumps({"v": 1, "source_id": "src_1", "stages": {"transcribe": {"at": "2020-01-01T00:00:00+00:00"}}})
+    )
     with_at = views_library.source_pipeline_map(cfg, "src_1", offset=0)["stage_strip"]
     assert [c["status"] for c in with_at] == without
     assert next(c for c in with_at if c["key"] == "transcribe").get("at")
@@ -119,12 +143,14 @@ def test_detail_unknown_source_404(tmp_path):
 
 def test_detail_counts_and_links(tmp_path):
     cfg = Config(root=tmp_path)
+
     def _fn(led):
         _src(led, cfg, state=SourceState.moments_decided)
         led.add_moment(Moment(id="m1", parent_id="src_1", start=0, end=5, reason="bar", state=MomentState.decided))
         led.add_clip(Clip(id="c1", parent_id="m1", path=str(cfg.clips / "c1.mp4"), state=ClipState.rendered))
         Path(cfg.clips / "c1.mp4").parent.mkdir(parents=True, exist_ok=True)
         Path(cfg.clips / "c1.mp4").write_bytes(b"v")
+
     _seed(cfg, _fn)
     d = views_library.source_pipeline_map(cfg, "src_1", offset=0)
     assert d["stats"]["clips"] == 1 and d["media_url"] == "/source-media/src_1"
@@ -208,6 +234,7 @@ def test_library_live_partial_200(tmp_path):
 # ---- 17-18: schedule/posted source= ----
 def test_schedule_source_filter_view(tmp_path):
     cfg = Config(root=tmp_path)
+
     def _fn(led):
         _src(led, cfg, sid="src_a")
         _src(led, cfg, sid="src_b", path=str(cfg.inbox / "b.mp4"))
@@ -215,31 +242,73 @@ def test_schedule_source_filter_view(tmp_path):
         led.add_moment(Moment(id="m2", parent_id="src_b", start=0, end=5, reason="baz", state=MomentState.decided))
         led.add_clip(Clip(id="c1", parent_id="m1", path="/c1.mp4", state=ClipState.queued))
         led.add_clip(Clip(id="c2", parent_id="m2", path="/c2.mp4", state=ClipState.queued))
-        led.add_post(Post(id="p1", parent_id="c1", account="a", account_id="ig1", platform=Platform.instagram,
-                          state=PostState.queued, caption="a"))
-        led.add_post(Post(id="p2", parent_id="c2", account="a", account_id="ig1", platform=Platform.instagram,
-                          state=PostState.queued, caption="b"))
+        led.add_post(
+            Post(
+                id="p1",
+                parent_id="c1",
+                account="a",
+                account_id="ig1",
+                platform=Platform.instagram,
+                state=PostState.queued,
+                caption="a",
+            )
+        )
+        led.add_post(
+            Post(
+                id="p2",
+                parent_id="c2",
+                account="a",
+                account_id="ig1",
+                platform=Platform.instagram,
+                state=PostState.queued,
+                caption="b",
+            )
+        )
+
     _seed(cfg, _fn)
     from datetime import datetime, timezone
+
     rows = views_schedule.schedule_rows(Ledger.load(cfg), cfg, now=datetime.now(timezone.utc), source="src_a")
     assert len(rows) == 1 and rows[0].clip_id == "c1"
 
 
 def test_posted_source_filter_route(tmp_path):
     cfg = Config(root=tmp_path)
+
     def _fn(led):
         _src(led, cfg, sid="src_a")
         _src(led, cfg, sid="src_b", path=str(cfg.inbox / "b.mp4"))
         led.add_moment(Moment(id="m1", parent_id="src_a", start=0, end=5, reason="a", state=MomentState.decided))
         led.add_clip(Clip(id="c1", parent_id="m1", path="/c1.mp4", state=ClipState.analyzed))
-        led.add_post(Post(id="p1", parent_id="c1", account="a", account_id="ig1", platform=Platform.instagram,
-                          state=PostState.analyzed, caption="x", public_url="https://example.com/p",
-                          metrics={"lift_score": 1.0}))
+        led.add_post(
+            Post(
+                id="p1",
+                parent_id="c1",
+                account="a",
+                account_id="ig1",
+                platform=Platform.instagram,
+                state=PostState.analyzed,
+                caption="x",
+                public_url="https://example.com/p",
+                metrics={"lift_score": 1.0},
+            )
+        )
         led.add_moment(Moment(id="m2", parent_id="src_b", start=0, end=5, reason="b", state=MomentState.decided))
         led.add_clip(Clip(id="c2", parent_id="m2", path="/c2.mp4", state=ClipState.analyzed))
-        led.add_post(Post(id="p2", parent_id="c2", account="a", account_id="ig1", platform=Platform.instagram,
-                          state=PostState.analyzed, caption="y", public_url="https://example.com/q",
-                          metrics={"lift_score": 0.5}))
+        led.add_post(
+            Post(
+                id="p2",
+                parent_id="c2",
+                account="a",
+                account_id="ig1",
+                platform=Platform.instagram,
+                state=PostState.analyzed,
+                caption="y",
+                public_url="https://example.com/q",
+                metrics={"lift_score": 0.5},
+            )
+        )
+
     _seed(cfg, _fn)
     rows = views_posted.posted_library(Ledger.load(cfg), cfg, source="src_a")
     assert len(rows) == 1
@@ -262,4 +331,5 @@ def test_gates_deep_link_resolves_pending_row(tmp_path):
 # ---- 20: existing library tests stay green (import smoke) ----
 def test_studio_library_module_still_importable():
     import tests.test_studio_library as lib
+
     assert hasattr(lib, "test_library_route_renders")

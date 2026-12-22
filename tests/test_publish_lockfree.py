@@ -6,6 +6,7 @@ blocked up to the 30s lock timeout (LockBusyError). The lock-probe poster below 
 its publish() can itself acquire the ledger store lock, which is only possible if the publish loop is NOT
 holding it at network time. Post-fix, advance() commits its main txn FIRST, then publishes via the
 per-post claim->network->finalize discipline (network lock-free)."""
+
 import json
 from datetime import datetime, timezone
 from fanops.config import Config
@@ -15,21 +16,33 @@ from fanops.models import Post, Clip, PostState, ClipState, Platform, Moment, Mo
 
 
 def _persist_queued(cfg, pid="p1", cid="c1", when="2020-01-01T00:00:00Z"):
-    f = cfg.clips / f"{cid}.mp4"; f.parent.mkdir(parents=True, exist_ok=True); f.write_bytes(b"V")
+    f = cfg.clips / f"{cid}.mp4"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_bytes(b"V")
     with Ledger.transaction(cfg) as led:
         # Materialize `mom_1`: the clip named it but the row was never added — a dangling ancestor production
         # cannot build. Harmless while the publish guard failed OPEN; publish_due now asks Ledger.can_promote,
         # which fails CLOSED. This test pins the LOCK property, so the lineage must not be what refuses it.
-        led.add_moment(Moment(id="mom_1", parent_id="src_1", start=0.0, end=7.0, reason="worth posting",
-                              state=MomentState.clipped))
+        led.add_moment(
+            Moment(id="mom_1", parent_id="src_1", start=0.0, end=7.0, reason="worth posting", state=MomentState.clipped)
+        )
         led.add_clip(Clip(id=cid, parent_id="mom_1", path=str(f), state=ClipState.queued))
-        led.add_post(Post(id=pid, parent_id=cid, account="a", account_id="98432",
-                          platform=Platform.instagram, caption="ship it",
-                          # already-http media -> _ensure_media passes it through (no live upload to
-                          # Zernio); the test proves the LOCK property, not the uploader.
-                          media_urls=["https://h/v.mp4"],
-                          scheduled_time=when, state=PostState.queued,
-                          public_url="https://www.instagram.com/reel/AAA/"))
+        led.add_post(
+            Post(
+                id=pid,
+                parent_id=cid,
+                account="a",
+                account_id="98432",
+                platform=Platform.instagram,
+                caption="ship it",
+                # already-http media -> _ensure_media passes it through (no live upload to
+                # Zernio); the test proves the LOCK property, not the uploader.
+                media_urls=["https://h/v.mp4"],
+                scheduled_time=when,
+                state=PostState.queued,
+                public_url="https://www.instagram.com/reel/AAA/",
+            )
+        )
 
 
 def test_advance_publishes_with_network_outside_the_lock(tmp_path, monkeypatch, mocker):
@@ -43,14 +56,20 @@ def test_advance_publishes_with_network_outside_the_lock(tmp_path, monkeypatch, 
     monkeypatch.setenv("ZERNIO_API_KEY", "k")
     cfg = Config(root=tmp_path)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(json.dumps({"accounts": [
-        {"handle": "@a", "account_id": "98432", "platforms": ["instagram"], "status": "active"}]}))
+    cfg.accounts_path.write_text(
+        json.dumps(
+            {"accounts": [{"handle": "@a", "account_id": "98432", "platforms": ["instagram"], "status": "active"}]}
+        )
+    )
     _persist_queued(cfg, pid="p1", cid="c1", when=iso_z(datetime.now(timezone.utc)))
     import fanops.post.run as run
+
     acquired = {}
 
     class _LockProbePoster:
-        def __init__(self, cfg): pass
+        def __init__(self, cfg):
+            pass
+
         def publish(self, led_, post_id):
             # if the publish loop holds the ledger write lock, this acquire raises LockBusyError (timeout)
             with Ledger.load(cfg)._store.lock(timeout=3):
@@ -61,11 +80,12 @@ def test_advance_publishes_with_network_outside_the_lock(tmp_path, monkeypatch, 
 
     mocker.patch.object(run, "get_poster", return_value=_LockProbePoster(cfg))
     from tag_line_fakes import qualify_all
-    qualify_all(cfg)                                 # U3: the post carries a complete tag line, so it ships
+
+    qualify_all(cfg)  # U3: the post carries a complete tag line, so it ships
     advance(cfg, base_time="2026-06-02T18:00:00Z")
     led = Ledger.load(cfg)
-    assert acquired.get("p1") is True                       # the network ran with the lock free
-    assert led.posts["p1"].state is PostState.published     # and the post shipped
+    assert acquired.get("p1") is True  # the network ran with the lock free
+    assert led.posts["p1"].state is PostState.published  # and the post shipped
 
 
 from fanops.pipeline import advance  # noqa: E402  (imported after the helpers for readability)

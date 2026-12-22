@@ -1,4 +1,5 @@
 """MOL-294: fanops config introspection verb."""
+
 from fanops.config import Config
 from fanops.config_introspect import config_rows, format_config_report
 from fanops.settings import Settings
@@ -46,6 +47,7 @@ def test_config_row_shows_keychain_source_for_keyring_secret(tmp_path, monkeypat
     install_mem_keyring(monkeypatch)
     monkeypatch.chdir(tmp_path)
     from fanops import secret_provider
+
     secret_provider.set_secret("ZERNIO_API_KEY", "from-keyring")
     cfg = Config(root=tmp_path)
     row = next(r for r in config_rows(cfg) if r["name"] == "ZERNIO_API_KEY")
@@ -56,6 +58,7 @@ def test_config_keychain_source_wins_over_stale_dotenv_plaintext(tmp_path, monke
     install_mem_keyring(monkeypatch)
     monkeypatch.chdir(tmp_path)
     from fanops import secret_provider
+
     (tmp_path / ".env").write_text("ZERNIO_API_KEY=stale-plaintext\n")
     secret_provider.set_secret("ZERNIO_API_KEY", "from-keyring")
     cfg = Config(root=tmp_path)
@@ -68,6 +71,7 @@ def test_config_validation_error_returns_1(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("FANOPS_VARIANT_MIN_POSTS", "x")
     from fanops.cli import cmd_config
+
     rc = cmd_config(Config(root=tmp_path))
     assert rc == 1
     out = capsys.readouterr().out
@@ -80,6 +84,7 @@ def test_config_keychain_source_wins_over_stale_os_environ(tmp_path, monkeypatch
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("ZERNIO_API_KEY", "stale-shell")
     from fanops import secret_provider
+
     secret_provider.set_secret("ZERNIO_API_KEY", "from-keyring")
     cfg = Config(root=tmp_path)
     row = next(r for r in config_rows(cfg) if r["name"] == "ZERNIO_API_KEY")

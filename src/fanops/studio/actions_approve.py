@@ -1,4 +1,5 @@
 """Studio approval mutations (no Flask): the human gate that promotes awaiting_approval posts to queued."""
+
 from __future__ import annotations
 from datetime import datetime
 from typing import Callable, Optional, Sequence
@@ -35,6 +36,7 @@ def _clip_over_cap(cfg: Config, led: Ledger, clip, platform) -> Optional[tuple[f
     if cap is None:
         return None
     from fanops.window_math import realized_clip_seconds
+
     m = led.moments.get(clip.parent_id)
     dur = realized_clip_seconds(clip, m)
     if dur is None or dur <= 0 or dur <= cap:
@@ -59,12 +61,17 @@ def _over_cap_refusal(cfg: Config, led: Ledger, post) -> Optional[str]:
     get_logger(cfg)("approve", post.id, "cut_over_cap", realized=round(dur, 1), cap=cap)
     return reason
 
-def _approve_ids_with_render(cfg: Config, *, resolve_ids: Callable[[Ledger], Sequence[str]],
-                             now: Optional[datetime], detail: dict) -> ActionResult:
+
+def _approve_ids_with_render(
+    cfg: Config, *, resolve_ids: Callable[[Ledger], Sequence[str]], now: Optional[datetime], detail: dict
+) -> ActionResult:
     """P9: promote awaiting->queued. Owner-moment clip is already rendered — no re-cut at approval."""
-    now = _now(now); now_iso = iso_z(now)
+    now = _now(now)
+    now_iso = iso_z(now)
     approved = 0
-    skipped_retired = 0; cut_over_cap = 0; skipped_not_active = 0
+    skipped_retired = 0
+    cut_over_cap = 0
+    skipped_not_active = 0
     not_active_seen: set[str] = set()
     approved_ids: list[str] = []
     try:
@@ -100,7 +107,7 @@ def _approve_ids_with_render(cfg: Config, *, resolve_ids: Callable[[Ledger], Seq
                     get_logger(cfg)("approve", pid, "skipped_not_active", account=post.account, status=row.status.value)
                     continue
                 if _over_cap_refusal(cfg, led, post) is not None:
-                    cut_over_cap += 1   # counted + rendered by `_publish_outcome.html`: this `continue` used to leave NO trace, so a tick of N came back "Approved N-1". The cap's value/policy/trigger are unchanged — only its silence is.
+                    cut_over_cap += 1  # counted + rendered by `_publish_outcome.html`: this `continue` used to leave NO trace, so a tick of N came back "Approved N-1". The cap's value/policy/trigger are unchanged — only its silence is.
                     continue
                 sugg = sched.get(pid) or suggest_time(cfg, post, now=now)
                 led.approve_post(pid, now_iso=now_iso, suggested_iso=sugg)
@@ -112,7 +119,7 @@ def _approve_ids_with_render(cfg: Config, *, resolve_ids: Callable[[Ledger], Seq
             approved_accts = {led.posts[i].account for i in approved_ids if i in led.posts}
             for handle in sorted(approved_accts):
                 _apply_schedule_for_account(led, cfg, handle, now=now)
-            audited_ids = [i for i in approved_ids if i in led.posts]   # audit what PROMOTED, not what was offered
+            audited_ids = [i for i in approved_ids if i in led.posts]  # audit what PROMOTED, not what was offered
     except Exception as exc:
         get_logger(cfg)("approve", "-", "approve_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"approve failed: {str(exc)[:160]}")
@@ -123,20 +130,40 @@ def _approve_ids_with_render(cfg: Config, *, resolve_ids: Callable[[Ledger], Seq
         sched_detail = {"outcome": "approved_scheduled"}
         with fail_open("studio.actions_approve._approve_ids_with_render.sched_detail"):
             led2 = Ledger.load(cfg)
-            times = sorted(t for i in audited_ids if (p := led2.posts.get(i)) and p.scheduled_time for t in [led2.posts[i].scheduled_time])
+            times = sorted(
+                t
+                for i in audited_ids
+                if (p := led2.posts.get(i)) and p.scheduled_time
+                for t in [led2.posts[i].scheduled_time]
+            )
             accts = list({led2.posts[i].account for i in audited_ids if i in led2.posts})
-            sched_detail = {"outcome": "approved_scheduled", "next_time": times[0] if times else None,
-                            "last_time": times[-1] if times else None,
-                            "schedule_account": accts[0] if len(accts) == 1 else None}
-    return ActionResult(ok=True, detail={**detail, "approved": approved, "render_pending": 0,
-                                         "skipped_retired": skipped_retired, "skipped_not_active": skipped_not_active,
-                                         "not_active_status": ", ".join(sorted(not_active_seen)),
-                                         "cut_over_cap": cut_over_cap, **sched_detail})
+            sched_detail = {
+                "outcome": "approved_scheduled",
+                "next_time": times[0] if times else None,
+                "last_time": times[-1] if times else None,
+                "schedule_account": accts[0] if len(accts) == 1 else None,
+            }
+    return ActionResult(
+        ok=True,
+        detail={
+            **detail,
+            "approved": approved,
+            "render_pending": 0,
+            "skipped_retired": skipped_retired,
+            "skipped_not_active": skipped_not_active,
+            "not_active_status": ", ".join(sorted(not_active_seen)),
+            "cut_over_cap": cut_over_cap,
+            **sched_detail,
+        },
+    )
+
 
 BULK_APPROVE_CONFIRM_AT = 15
 
-def _stitch_ids_action(cfg: Config, ids: Sequence[str], *, verb: str, ledger_fn: Callable[[Ledger, str], None],
-                       detail_key: str) -> ActionResult:
+
+def _stitch_ids_action(
+    cfg: Config, ids: Sequence[str], *, verb: str, ledger_fn: Callable[[Ledger, str], None], detail_key: str
+) -> ActionResult:
     sel = _normalize_ids(ids)
     try:
         with Ledger.transaction(cfg) as led:
@@ -148,12 +175,20 @@ def _stitch_ids_action(cfg: Config, ids: Sequence[str], *, verb: str, ledger_fn:
     return ActionResult(ok=True, detail={detail_key: len(sel)})
 
 
-def approve_posts(cfg: Config, ids: Sequence[str], *, now: Optional[datetime] = None, confirmed: bool = False) -> ActionResult:
+def approve_posts(
+    cfg: Config, ids: Sequence[str], *, now: Optional[datetime] = None, confirmed: bool = False
+) -> ActionResult:
     sel = _normalize_ids(ids)
     if len(sel) > BULK_APPROVE_CONFIRM_AT and not confirmed:
-        return ActionResult(ok=False, error=(f"Approving {len(sel)} posts queues them for the daemon — "
-                            "approved ≠ live. Tick batch confirm, then approve again."))
+        return ActionResult(
+            ok=False,
+            error=(
+                f"Approving {len(sel)} posts queues them for the daemon — "
+                "approved ≠ live. Tick batch confirm, then approve again."
+            ),
+        )
     return _approve_ids_with_render(cfg, resolve_ids=lambda led: sel, now=now, detail={})
+
 
 def reject_posts(cfg: Config, ids: Sequence[str]) -> ActionResult:
     sel = _normalize_ids(ids)
@@ -164,9 +199,11 @@ def reject_posts(cfg: Config, ids: Sequence[str]) -> ActionResult:
             # no-ops on a missing or already-decided post, so the awaiting_approval PRE-state is the only truth
             # about which ids this call moved. Without this line a rejection leaves no trace at all, and "the
             # operator never rejected" is indistinguishable from "the rejection was re-minted away".
-            audited_ids = [i for i in sel if (p := led.posts.get(i)) is not None
-                           and p.state is PostState.awaiting_approval]
-            for pid in sel: led.reject_post(pid)
+            audited_ids = [
+                i for i in sel if (p := led.posts.get(i)) is not None and p.state is PostState.awaiting_approval
+            ]
+            for pid in sel:
+                led.reject_post(pid)
     except Exception as exc:
         get_logger(cfg)("reject", "-", "reject_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"reject failed: {str(exc)[:160]}")
@@ -175,22 +212,27 @@ def reject_posts(cfg: Config, ids: Sequence[str]) -> ActionResult:
     # MOL-834: banner count = discarded set (audited_ids), not offered selection (sel).
     return ActionResult(ok=True, detail={"rejected": len(audited_ids)})
 
+
 def unapprove_post(cfg: Config, post_id: str) -> ActionResult:
     try:
         with Ledger.transaction(cfg) as led:
-            if post_id not in led.posts: return ActionResult(ok=False, error=f"no such post: {post_id}")
+            if post_id not in led.posts:
+                return ActionResult(ok=False, error=f"no such post: {post_id}")
             led.unapprove_post(post_id)
     except Exception as exc:
         get_logger(cfg)("unapprove", post_id, "unapprove_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"unapprove failed: {str(exc)[:160]}")
     return ActionResult(ok=True, detail={"post_id": post_id})
 
+
 def _warm_hooked_render(cfg: Config, moment_id: str, aspect, hook: str) -> bool:
     from fanops.clip import render_moment
+
     try:
         snap = Ledger.load(cfg)
         mom = snap.moments.get(moment_id)
-        if mom is None: return True
+        if mom is None:
+            return True
         snap.moments[moment_id] = mom.model_copy(update={"hook": hook, "hook_removed": None})
         render_moment(snap, cfg, moment_id, aspect=aspect)
         return True
@@ -198,28 +240,37 @@ def _warm_hooked_render(cfg: Config, moment_id: str, aspect, hook: str) -> bool:
         get_logger(cfg)("approve_with_hook", moment_id, "warm_failed", err=str(e)[:120])
         return False
 
+
 def approve_with_hook(cfg: Config, clip_id: str, *, now: Optional[datetime] = None) -> ActionResult:
     """Moment-restore approve. Review no longer offers this — the variation flag is a ghost
     (per-surface hooks own the burn). POST route remains; do not re-gate on a removed env var."""
     from fanops.clip import render_moment
-    now = _now(now); now_iso = iso_z(now)
+
+    now = _now(now)
+    now_iso = iso_z(now)
     snap = Ledger.load(cfg)
     c0 = snap.clips.get(clip_id)
-    if c0 is None: return ActionResult(ok=False, error=f"no such clip: {clip_id}")
+    if c0 is None:
+        return ActionResult(ok=False, error=f"no such clip: {clip_id}")
     m0 = snap.moments.get(c0.parent_id)
-    removed = (m0.hook_removed if m0 is not None else None)
+    removed = m0.hook_removed if m0 is not None else None
     if removed and not _warm_hooked_render(cfg, c0.parent_id, c0.aspect, removed):
         return ActionResult(ok=False, error="couldn't pre-render the hooked clip off the lock — retry approve")
-    approved = 0; cut_over_cap = 0; skipped_not_active = 0
+    approved = 0
+    cut_over_cap = 0
+    skipped_not_active = 0
     not_active_seen: set[str] = set()
     try:
         with Ledger.transaction(cfg) as led:
             clip = led.clips.get(clip_id)
-            if clip is None: return ActionResult(ok=False, error=f"no such clip: {clip_id}")
+            if clip is None:
+                return ActionResult(ok=False, error=f"no such clip: {clip_id}")
             # Same guard as the bulk engine, asked of the OWNER. NOT `can_seed`: this route has never refused a
             # HELD clip and must not start — `is_suppressed` reads lineage only.
             if led.is_suppressed(clip):
-                return ActionResult(ok=False, error=f"clip {clip_id} is retired — not eligible for approval")  # loud here (one clip)
+                return ActionResult(
+                    ok=False, error=f"clip {clip_id} is retired — not eligible for approval"
+                )  # loud here (one clip)
             # T2.5: the owned worklist, filtered to this clip. Identical set to the old hand-rolled scan — the
             # `is_suppressed(clip)` guard three lines up already proved this lineage live, so `can_promote`
             # admits every awaiting post under it — but the predicate now has ONE author.
@@ -242,7 +293,7 @@ def approve_with_hook(cfg: Config, clip_id: str, *, now: Optional[datetime] = No
             admitted = [pid for pid in eligible if _over_cap_refusal(cfg, led, led.posts[pid]) is None]
             cut_over_cap = len(eligible) - len(admitted)
             mom = led.moments.get(clip.parent_id)
-            restored = (mom.hook_removed if mom is not None else None)
+            restored = mom.hook_removed if mom is not None else None
             if admitted and restored:
                 led.moments[clip.parent_id] = mom.model_copy(update={"hook": restored, "hook_removed": None})
                 orig = led.clips[clip_id]
@@ -252,7 +303,8 @@ def approve_with_hook(cfg: Config, clip_id: str, *, now: Optional[datetime] = No
                 if rc.hook_burn_failed:
                     raise RuntimeError("hook burn failed — not shipping clean")
                 led.clips[clip_id] = led.clips[clip_id].model_copy(
-                    update={"meta_captions": _inherit_captions(orig.meta_captions)})
+                    update={"meta_captions": _inherit_captions(orig.meta_captions)}
+                )
                 led.set_clip_state(clip_id, orig.state)
             batch_posts = [led.posts[pid] for pid in admitted if pid in led.posts]
             sched = suggest_times_for_batch(cfg, batch_posts, now=now, led=led)
@@ -269,12 +321,22 @@ def approve_with_hook(cfg: Config, clip_id: str, *, now: Optional[datetime] = No
     except Exception as exc:
         get_logger(cfg)("approve_with_hook", clip_id, "approve_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"approve-with-hook failed: {str(exc)[:160]}")
-    return ActionResult(ok=True, detail={"approved": approved, "clip_id": clip_id, "hook": bool(removed),
-                                         "cut_over_cap": cut_over_cap, "skipped_not_active": skipped_not_active,
-                                         "not_active_status": ", ".join(sorted(not_active_seen))})
+    return ActionResult(
+        ok=True,
+        detail={
+            "approved": approved,
+            "clip_id": clip_id,
+            "hook": bool(removed),
+            "cut_over_cap": cut_over_cap,
+            "skipped_not_active": skipped_not_active,
+            "not_active_status": ", ".join(sorted(not_active_seen)),
+        },
+    )
 
-def _approve_matching(cfg: Config, pred=None, *, pred_for=None, now: Optional[datetime] = None,
-                      detail: Optional[dict] = None) -> ActionResult:
+
+def _approve_matching(
+    cfg: Config, pred=None, *, pred_for=None, now: Optional[datetime] = None, detail: Optional[dict] = None
+) -> ActionResult:
     def _resolve(led):
         p = pred_for(led) if pred_for is not None else pred
         # T2.5: off the owned state accessor, not a hand-rolled scan of `led.posts`. The worklist's OTHER half
@@ -284,7 +346,9 @@ def _approve_matching(cfg: Config, pred=None, *, pred_for=None, now: Optional[da
         # stale Review page approving a since-retired clip would come back "approved 0" with no reason and no
         # log line. Selection states the operator's intent; the owner states the verdict, out loud.
         return [post.id for post in led.posts_in_state(PostState.awaiting_approval) if p(post)]
+
     return _approve_ids_with_render(cfg, resolve_ids=_resolve, now=now, detail=detail or {})
+
 
 def approve_batch(cfg: Config, batch_id: str, *, now: Optional[datetime] = None) -> ActionResult:
     bid = (batch_id or "").strip()
@@ -292,11 +356,20 @@ def approve_batch(cfg: Config, batch_id: str, *, now: Optional[datetime] = None)
         return ActionResult(ok=True, detail={"batch": None, "approved": 0})
     return _approve_matching(cfg, lambda p: p.batch_id == bid, now=now, detail={"batch": bid})
 
+
 def approve_clip(cfg: Config, clip_id: str, *, now: Optional[datetime] = None) -> ActionResult:
     return _approve_matching(cfg, lambda p: p.parent_id == clip_id, now=now, detail={"clip_id": clip_id})
 
-def approve_account(cfg: Config, handle: str, *, batch: Optional[str] = None, source: Optional[str] = None,
-                    platform: Optional[str] = None, now: Optional[datetime] = None) -> ActionResult:
+
+def approve_account(
+    cfg: Config,
+    handle: str,
+    *,
+    batch: Optional[str] = None,
+    source: Optional[str] = None,
+    platform: Optional[str] = None,
+    now: Optional[datetime] = None,
+) -> ActionResult:
     handle = (handle or "").strip()
     if not handle:
         return ActionResult(ok=True, detail={"account": None, "approved": 0})
@@ -305,34 +378,54 @@ def approve_account(cfg: Config, handle: str, *, batch: Optional[str] = None, so
     except ValueError:
         return ActionResult(ok=True, detail={"account": handle, "approved": 0})
     det = {"account": handle, "batch": batch, "source": source, "platform": platform}
-    def _chan(p) -> bool: return platform is None or p.platform.value == platform
+
+    def _chan(p) -> bool:
+        return platform is None or p.platform.value == platform
+
     if source is None:
-        return _approve_matching(cfg, lambda p: p.account == handle and (batch is None or p.batch_id == batch) and _chan(p),
-                                 now=now, detail=det)
+        return _approve_matching(
+            cfg,
+            lambda p: p.account == handle and (batch is None or p.batch_id == batch) and _chan(p),
+            now=now,
+            detail=det,
+        )
+
     def _pred_for(led):
-        src_of = {c.id: (m.parent_id if (m := led.moments.get(c.parent_id)) is not None else None)
-                  for c in led.clips.values()}
-        return lambda p: (p.account == handle and (batch is None or p.batch_id == batch) and _chan(p)
-                          and src_of.get(p.parent_id) == source)
+        src_of = {
+            c.id: (m.parent_id if (m := led.moments.get(c.parent_id)) is not None else None) for c in led.clips.values()
+        }
+        return lambda p: (
+            p.account == handle
+            and (batch is None or p.batch_id == batch)
+            and _chan(p)
+            and src_of.get(p.parent_id) == source
+        )
+
     return _approve_matching(cfg, pred_for=_pred_for, now=now, detail=det)
+
 
 def approve_moment(cfg: Config, moment_id: str, *, now: Optional[datetime] = None) -> ActionResult:
     def _pred_for(led):
         clip_ids = {c.id for c in led.clips.values() if c.parent_id == moment_id}
         return lambda p: p.parent_id in clip_ids
+
     return _approve_matching(cfg, pred_for=_pred_for, now=now, detail={"moment": moment_id})
+
 
 def _wire_after_edit(post, edit_text: str, cur_text: str) -> str:
     """The send string after this edit, for the Approve compare: the edit's sentence with the tags the
     current send carries. The tags are decided at the claim, never by the box, so only the sentence can
     differ from `cur_text`."""
     from fanops.caption_compose import compose_posted_caption, split_posted_caption
-    return compose_posted_caption(split_posted_caption(edit_text)[0], split_posted_caption(cur_text)[1],
-                                  youtube=post.platform is Platform.youtube)
+
+    return compose_posted_caption(
+        split_posted_caption(edit_text)[0], split_posted_caption(cur_text)[1], youtube=post.platform is Platform.youtube
+    )
 
 
-def approve_with_edits(cfg: Config, post_id: str, *, caption: str, hook: Optional[str] = None,
-                       now: Optional[datetime] = None) -> ActionResult:
+def approve_with_edits(
+    cfg: Config, post_id: str, *, caption: str, hook: Optional[str] = None, now: Optional[datetime] = None
+) -> ActionResult:
     """U6: composite approve — persist caption/hook edits when dirty, then promote ONE awaiting post.
 
     The feed textarea is the sentence. `_wire_after_edit` composes it with the tags the
@@ -340,8 +433,8 @@ def approve_with_edits(cfg: Config, post_id: str, *, caption: str, hook: Optiona
     edit. An absent hook is left alone — Re-burn owns the on-screen line.
     """
     from fanops.studio import actions_common
-    from fanops.studio.actions_edit import (edit_caption, reburn_hook, _guard_editable_post,
-                                            text_for_caption_edit)
+    from fanops.studio.actions_edit import edit_caption, reburn_hook, _guard_editable_post, text_for_caption_edit
+
     now = actions_common._now(now)
     led = Ledger.load(cfg)
     p, err = _guard_editable_post(led, post_id, now)
@@ -364,19 +457,33 @@ def approve_with_edits(cfg: Config, post_id: str, *, caption: str, hook: Optiona
             return res
     return _approve_ids_with_render(cfg, resolve_ids=lambda led: [post_id], now=now, detail={"post_id": post_id})
 
+
 def approve_as_is(cfg: Config, clip_id: str, *, now: Optional[datetime] = None) -> ActionResult:
     r = approve_clip(cfg, clip_id, now=now)
     if not r.ok:
         return r
     return ActionResult(ok=True, detail={**r.detail, "hook": False})
 
+
 def approve_stitches(cfg: Config, ids: Sequence[str]) -> ActionResult:
-    return _stitch_ids_action(cfg, ids, verb="approve_stitches", ledger_fn=lambda led, pid: led.approve_stitch_plan(pid),
-                              detail_key="approved")
+    return _stitch_ids_action(
+        cfg,
+        ids,
+        verb="approve_stitches",
+        ledger_fn=lambda led, pid: led.approve_stitch_plan(pid),
+        detail_key="approved",
+    )
+
 
 def dismiss_stitches(cfg: Config, ids: Sequence[str]) -> ActionResult:
-    return _stitch_ids_action(cfg, ids, verb="dismiss_stitches", ledger_fn=lambda led, pid: led.dismiss_stitch_plan(pid),
-                              detail_key="dismissed")
+    return _stitch_ids_action(
+        cfg,
+        ids,
+        verb="dismiss_stitches",
+        ledger_fn=lambda led, pid: led.dismiss_stitch_plan(pid),
+        detail_key="dismissed",
+    )
+
 
 def release_stitches(cfg: Config, ids: Sequence[str]) -> ActionResult:
     sel = _normalize_ids(ids)
@@ -397,9 +504,17 @@ def release_stitches(cfg: Config, ids: Sequence[str]) -> ActionResult:
         return ActionResult(ok=False, error=f"release failed: {str(exc)[:160]}")
     return ActionResult(ok=True, detail={"released": released})
 
+
 def _best_caption_sibling(led, stitch):
-    sibs = [c for c in led.clips.values() if c.parent_id == stitch.parent_id and c.aspect is stitch.aspect
-            and c.id != stitch.id and c.state is not ClipState.stitch_draft and c.meta_captions]
+    sibs = [
+        c
+        for c in led.clips.values()
+        if c.parent_id == stitch.parent_id
+        and c.aspect is stitch.aspect
+        and c.id != stitch.id
+        and c.state is not ClipState.stitch_draft
+        and c.meta_captions
+    ]
     if not sibs:
         return None
     sibs.sort(key=lambda c: (c.state is not ClipState.captioned, c.id))

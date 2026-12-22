@@ -8,6 +8,7 @@ STRICTER cross-donor gate on top. Pure, read-only, deterministic (no random/hash
 SAFETY (C1): like variant_learning, this module must NEVER be imported/called by the amplify/
 delete-cascade path (track.py/pipeline.py/adjust.py/ledger.py). It biases the caption REQUEST only;
 the amplify path stays blind to it (enforced by the isolation tests in tests/test_variant_learning.py)."""
+
 from __future__ import annotations
 from fanops.models import Platform
 from fanops.variant_learning import best_hooks
@@ -43,14 +44,14 @@ def transferred_hooks(led, cfg, accounts, account: str, platform: Platform) -> l
         return []
 
     recipient_persona = None
-    donor_personas: dict[str, set[str]] = {}        # handle -> persona tokens
+    donor_personas: dict[str, set[str]] = {}  # handle -> persona tokens
     donor_handles: list[str] = []
     for acct in accounts.active():
         if platform not in acct.platforms:
-            continue                                # rule 2 — SAME platform only
+            continue  # rule 2 — SAME platform only
         if acct.handle == account:
             recipient_persona = _persona_tokens(acct.persona)
-            continue                                # rule 2 — recipient is not its own donor
+            continue  # rule 2 — recipient is not its own donor
         donor_handles.append(acct.handle)
         donor_personas[acct.handle] = _persona_tokens(acct.persona)
     if recipient_persona is None:
@@ -59,7 +60,7 @@ def transferred_hooks(led, cfg, accounts, account: str, platform: Platform) -> l
     # rule 2/3 — per winning hook, the set of distinct donor surfaces that won it.
     winners_by_hook: dict[str, set[str]] = {}
     for handle in donor_handles:
-        for hook in best_hooks(led, cfg, handle, platform):     # v2 gate on each donor
+        for hook in best_hooks(led, cfg, handle, platform):  # v2 gate on each donor
             winners_by_hook.setdefault(hook, set()).add(handle)
 
     min_donors = cfg.variant_transfer_min_donors

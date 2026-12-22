@@ -12,6 +12,7 @@ def test_cli_retire_source(tmp_path, monkeypatch):
     with Ledger.transaction(cfg) as led:
         led.add_source(Source(id="src_x", source_path="/x.mp4", state=SourceState.catalogued))
     from fanops.cli import main
+
     # MOL-842: mutation requires the wipe-style sentence-flag confirm
     assert main(["retire-source", "src_x", "--i-understand-this-deletes-unshipped-media"]) == 0
     assert Ledger.load(cfg).sources["src_x"].state is SourceState.retired
@@ -23,6 +24,7 @@ def test_cli_promote_source(tmp_path, monkeypatch):
     with Ledger.transaction(cfg) as led:
         led.add_source(Source(id="src_d", source_path="/d.mp4", state=SourceState.discovered))
     from fanops.cli import main
+
     assert main(["promote-source", "src_d"]) == 0
     assert Ledger.load(cfg).sources["src_d"].state is SourceState.catalogued
 
@@ -33,6 +35,7 @@ def test_cli_promote_rejects_non_discovered(tmp_path, monkeypatch):
     with Ledger.transaction(cfg) as led:
         led.add_source(Source(id="src_c", source_path="/c.mp4", state=SourceState.catalogued))
     from fanops.cli import main
+
     assert main(["promote-source", "src_c"]) == 2
 
 
@@ -56,6 +59,7 @@ def test_studio_retire_and_promote(tmp_path):
 
 def test_pipeline_status_finished_shows_zero_in_progress(tmp_path):
     from fanops.studio import views_run
+
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
         led.add_source(Source(id="src_done", source_path="/x.mp4", state=SourceState.moments_decided))

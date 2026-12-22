@@ -12,13 +12,16 @@ import pytest
 from fanops.daemon import _parse_etime, _pump_pid_age_s
 
 
-@pytest.mark.parametrize("s,want", [
-    ("      05:32", 332),            # MM:SS, ps right-pads
-    ("01:02:03", 3723),              # HH:MM:SS
-    ("2-03:04:05", 183845),          # DD-HH:MM:SS
-    ("00:00", 0),
-    ("10-00:00:00", 864000),
-])
+@pytest.mark.parametrize(
+    "s,want",
+    [
+        ("      05:32", 332),  # MM:SS, ps right-pads
+        ("01:02:03", 3723),  # HH:MM:SS
+        ("2-03:04:05", 183845),  # DD-HH:MM:SS
+        ("00:00", 0),
+        ("10-00:00:00", 864000),
+    ],
+)
 def test_parse_etime_bsd_formats(s, want):
     assert _parse_etime(s) == want
 
@@ -31,8 +34,9 @@ def test_parse_etime_rejects_junk(s):
 def test_this_platform_ps_supports_the_keyword_we_ask_for():
     # THE regression. `ps -o etimes=` is silently empty on macOS; whatever we ask for must actually work
     # here, or the storm guard skips forever and the keeper can never adopt new code.
-    ps = subprocess.run(["ps", "-o", "etime=", "-p", str(subprocess.os.getpid())],
-                        capture_output=True, text=True, timeout=10)
+    ps = subprocess.run(
+        ["ps", "-o", "etime=", "-p", str(subprocess.os.getpid())], capture_output=True, text=True, timeout=10
+    )
     assert ps.returncode == 0 and ps.stdout.strip(), "ps -o etime= produced nothing on this platform"
     assert _parse_etime(ps.stdout) is not None, "our own process's age must be readable"
 
@@ -40,9 +44,11 @@ def test_this_platform_ps_supports_the_keyword_we_ask_for():
 def test_pump_age_is_readable_when_a_pid_exists(monkeypatch):
     # With a real PID, age must be a real number — never None. None means the keeper skips forever.
     from fanops import daemon
+
     me = subprocess.os.getpid()
-    monkeypatch.setattr(daemon, "_launchctl",
-                        lambda *a, **k: subprocess.CompletedProcess(a, 0, f'\t"PID" = {me};\n', ""))
+    monkeypatch.setattr(
+        daemon, "_launchctl", lambda *a, **k: subprocess.CompletedProcess(a, 0, f'\t"PID" = {me};\n', "")
+    )
     pid, age = _pump_pid_age_s()
     assert pid == me
     assert isinstance(age, int) and age >= 0, f"pump age unreadable ({age}) — the keeper would never adopt"
@@ -50,5 +56,6 @@ def test_pump_age_is_readable_when_a_pid_exists(monkeypatch):
 
 def test_no_pid_is_still_none_none(monkeypatch):
     from fanops import daemon
+
     monkeypatch.setattr(daemon, "_launchctl", lambda *a, **k: subprocess.CompletedProcess(a, 1, "", ""))
     assert _pump_pid_age_s() == (None, None)

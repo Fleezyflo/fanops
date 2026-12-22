@@ -4,6 +4,7 @@
 render_moment is NOT patched. Unit CI has no ffmpeg: a restored hook with a missing source
 fails the off-lock pre-warm and leaves posts awaiting. Success-path restore is the real
 ffmpeg path (not a SUT fake)."""
+
 from datetime import datetime, timezone
 from fanops.config import Config
 from fanops.ledger import Ledger
@@ -19,21 +20,50 @@ def _cv_off(monkeypatch):
     # so pin OFF; the one test asserting the ON path sets FANOPS_CREATIVE_VARIATION=1 itself (it overrides).
     monkeypatch.setenv("FANOPS_CREATIVE_VARIATION", "0")
 
+
 NOW = datetime(2026, 6, 20, 12, 0, tzinfo=timezone.utc)
 REMOVED = "made it and lost everything"
 
 
-def _seed(cfg, *, hook_removed=REMOVED, captions=None, post_state=PostState.awaiting_approval,
-          source_path="/s.mp4"):
+def _seed(cfg, *, hook_removed=REMOVED, captions=None, post_state=PostState.awaiting_approval, source_path="/s.mp4"):
     led = Ledger.load(cfg)
     led.add_source(Source(id="src_1", source_path=source_path, language="en"))
-    led.add_moment(Moment(id="mom_1", parent_id="src_1", content_token="0-7", start=0, end=7,
-                          reason="r", state=MomentState.clipped, hook=None, hook_removed=hook_removed))
-    led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c.mp4", aspect=Fmt.r9x16,
-                      state=ClipState.queued, meta_captions=(captions or {"a/instagram": {"caption": "cap"}})))
-    led.add_post(Post(id="p_1", parent_id="clip_1", account="a", account_id="1",
-                      platform=Platform.instagram, caption="CAP", state=post_state,
-                      scheduled_time=None, public_url="https://www.instagram.com/p/p_1/"))
+    led.add_moment(
+        Moment(
+            id="mom_1",
+            parent_id="src_1",
+            content_token="0-7",
+            start=0,
+            end=7,
+            reason="r",
+            state=MomentState.clipped,
+            hook=None,
+            hook_removed=hook_removed,
+        )
+    )
+    led.add_clip(
+        Clip(
+            id="clip_1",
+            parent_id="mom_1",
+            path="/c.mp4",
+            aspect=Fmt.r9x16,
+            state=ClipState.queued,
+            meta_captions=(captions or {"a/instagram": {"caption": "cap"}}),
+        )
+    )
+    led.add_post(
+        Post(
+            id="p_1",
+            parent_id="clip_1",
+            account="a",
+            account_id="1",
+            platform=Platform.instagram,
+            caption="CAP",
+            state=post_state,
+            scheduled_time=None,
+            public_url="https://www.instagram.com/p/p_1/",
+        )
+    )
     led.save()
     return led
 

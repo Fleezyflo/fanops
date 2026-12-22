@@ -11,9 +11,11 @@ Peak ranking: the impact = the in-window peak with max `score` (tie -> earliest 
 determinism). `signal_peaks` is an UNVALIDATED on-disk sidecar, so a non-numeric `t`/`score` is skipped,
 never raised (mirrors router._has_peak_in_window). When the top peak yields a degenerate (too-short) cut
 the planner returns None — a benign skip (no plan), NOT an error; the bare clip still ships."""
+
 from __future__ import annotations
 from typing import TYPE_CHECKING, Optional
 from fanops.models import StitchPlan, StitchState, stitch_plan_id
+
 if TYPE_CHECKING:
     from fanops.models import Source, Moment, Clip
 
@@ -32,11 +34,15 @@ def _impact_peak(src: "Source", lo: float, hi: float) -> Optional[tuple[float, f
     """The strongest peak inside [lo, hi] as (t, score, peak) — max score, tie -> earliest t — or None
     if the window holds no usable peak. The peak dict rides along so the rationale can name the signal
     source (audio-energy vs scene). A non-numeric t or score is skipped (semi-trusted sidecar)."""
-    best: Optional[tuple[float, float, dict]] = None     # (t, score, peak) of the current best
+    best: Optional[tuple[float, float, dict]] = None  # (t, score, peak) of the current best
     for p in src.signal_peaks or []:
-        try: t = float(p.get("t")); score = float(p.get("score"))
-        except (TypeError, ValueError): continue
-        if not (lo <= t <= hi): continue
+        try:
+            t = float(p.get("t"))
+            score = float(p.get("score"))
+        except (TypeError, ValueError):
+            continue
+        if not (lo <= t <= hi):
+            continue
         # rank: higher score wins; on a tie the earlier t wins (deterministic)
         if best is None or score > best[1] or (score == best[1] and t < best[0]):
             best = (t, score, p)
@@ -55,7 +61,7 @@ def plan_impact_cut(m: "Moment", src: "Source") -> Optional[dict]:
     cut_start = round(float(m.start), 3)
     cut_end = round(peak[0] - IMPACT_LEAD_EPS, 3)
     if cut_end - cut_start < IMPACT_MIN_DURATION:
-        return None                                # degenerate / out of range -> no plan
+        return None  # degenerate / out of range -> no plan
     return {"cut_start": cut_start, "cut_end": cut_end}
 
 
@@ -70,17 +76,24 @@ def make_stitch_plan(clip: "Clip", m: "Moment", src: "Source", *, base_fp: Optio
     params = plan_impact_cut(m, src)
     if params is None:
         return None
-    peak = _impact_peak(src, m.start, m.end)       # non-None here (plan_impact_cut returned params)
+    peak = _impact_peak(src, m.start, m.end)  # non-None here (plan_impact_cut returned params)
     peak_t, score, pdict = peak
     # Name the signal source: an energy-scored speech_resume peak reads as AUDIO-ENERGY (it tracks a
     # real loudness drop); a scene_cut (or a legacy, no-energy peak) keeps the generic impact wording.
     if pdict.get("kind") == "speech_resume" and "energy" in pdict:
-        rationale = (f"audio-energy peak at {round(peak_t, 1)}s (strength {round(score, 2)}) "
-                     f"-> cut {IMPACT_LEAD_EPS}s before it")
+        rationale = (
+            f"audio-energy peak at {round(peak_t, 1)}s (strength {round(score, 2)}) -> cut {IMPACT_LEAD_EPS}s before it"
+        )
     else:
-        rationale = (f"impact peak at {round(peak_t, 1)}s (score {round(score, 2)}) "
-                     f"-> cut {IMPACT_LEAD_EPS}s before it")
-    return StitchPlan(id=stitch_plan_id(clip.id, [], STRATEGY_KEY, params), clip_id=clip.id,
-                      strategy_key=STRATEGY_KEY, asset_ids=[], plan_params=params,
-                      state=StitchState.suggested, base_fingerprint=base_fp,
-                      rank_score=round(score, 4), rationale=rationale)
+        rationale = f"impact peak at {round(peak_t, 1)}s (score {round(score, 2)}) -> cut {IMPACT_LEAD_EPS}s before it"
+    return StitchPlan(
+        id=stitch_plan_id(clip.id, [], STRATEGY_KEY, params),
+        clip_id=clip.id,
+        strategy_key=STRATEGY_KEY,
+        asset_ids=[],
+        plan_params=params,
+        state=StitchState.suggested,
+        base_fingerprint=base_fp,
+        rank_score=round(score, 4),
+        rationale=rationale,
+    )

@@ -12,6 +12,7 @@ load is behind _load_model so the JSON-shaping logic is testable without importi
 (an optional [asr] extra). FAIL-LOUD: any failure exits nonzero so transcribe_source parks the
 source as a RETRIABLE error — never a silent empty transcript. The fallback to the legacy whisper
 CLI when faster-whisper is absent is decided in transcribe.py BEFORE this runs."""
+
 from __future__ import annotations
 import argparse, json, os, sys
 from pathlib import Path
@@ -28,6 +29,7 @@ def _load_model(model: str):
     behind this function so transcribe_to_json's JSON shaping is unit-testable without the heavy
     optional dep (tests patch _load_model)."""
     from faster_whisper import WhisperModel
+
     return WhisperModel(model, device="cpu", compute_type="int8")
 
 
@@ -37,15 +39,21 @@ def _seg_quality(s) -> dict:
     for key in ("avg_logprob", "no_speech_prob", "compression_ratio"):
         v = getattr(s, key, None)
         if v is not None:
-            try: out[key] = float(v)
-            except (TypeError, ValueError): pass
+            try:
+                out[key] = float(v)
+            except (TypeError, ValueError):
+                pass
     return out
+
 
 def _word(w) -> dict:
     """Serialize one faster-whisper word, None-guarding start/end (the runtime can emit null word
     timings — same case the overlay already tolerates; never float(None))."""
-    return {"word": w.word, "start": (None if w.start is None else float(w.start)),
-            "end": (None if w.end is None else float(w.end))}
+    return {
+        "word": w.word,
+        "start": (None if w.start is None else float(w.start)),
+        "end": (None if w.end is None else float(w.end)),
+    }
 
 
 def transcribe_to_json(audio: str, out_dir: str, model: str, language: str | None) -> str:
@@ -61,15 +69,22 @@ def transcribe_to_json(audio: str, out_dir: str, model: str, language: str | Non
     playback) — VAD drops non-speech windows, conditioning-off stops one bad segment from cascading."""
     wm = _load_model(model)
     langs = [x for x in (language or "").replace(",", " ").split() if x]
-    multi = len(langs) > 1                                # >1 candidate -> per-segment language detection
-    segments, info = wm.transcribe(audio, language=(None if multi else (langs[0] if langs else None)),
-                                   multilingual=multi, word_timestamps=True, task="transcribe",
-                                   vad_filter=True, condition_on_previous_text=False)
+    multi = len(langs) > 1  # >1 candidate -> per-segment language detection
+    segments, info = wm.transcribe(
+        audio,
+        language=(None if multi else (langs[0] if langs else None)),
+        multilingual=multi,
+        word_timestamps=True,
+        task="transcribe",
+        vad_filter=True,
+        condition_on_previous_text=False,
+    )
     out = []
-    for s in segments:                                   # faster-whisper yields segments lazily
+    for s in segments:  # faster-whisper yields segments lazily
         seg = {"start": float(s.start), "end": float(s.end), "text": s.text, **_seg_quality(s)}
         words = getattr(s, "words", None)
-        if words: seg["words"] = [_word(w) for w in words]
+        if words:
+            seg["words"] = [_word(w) for w in words]
         out.append(seg)
     js = Path(out_dir) / f"{Path(audio).stem}.json"
     js.parent.mkdir(parents=True, exist_ok=True)
@@ -86,8 +101,10 @@ def transcribe_to_json(audio: str, out_dir: str, model: str, language: str | Non
 def main(argv: list[str] | None = None) -> int:
     _certifi_env()
     p = argparse.ArgumentParser(prog="fanops._fwrun")
-    p.add_argument("--model", required=True); p.add_argument("--language", default="")
-    p.add_argument("--output_dir", required=True); p.add_argument("audio")
+    p.add_argument("--model", required=True)
+    p.add_argument("--language", default="")
+    p.add_argument("--output_dir", required=True)
+    p.add_argument("audio")
     a = p.parse_args(argv)
     transcribe_to_json(a.audio, a.output_dir, a.model, a.language or None)
     return 0

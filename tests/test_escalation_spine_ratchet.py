@@ -10,6 +10,7 @@ Every broad `except Exception` / `BaseException` in the denylist must escalate v
 THEATRE (rejected): `with fail_open(...): raise` then prior continue (Assign/Return/print). fail_open
 swallows the raise; control plane is unchanged — that is NOT escalate-OK.
 """
+
 from __future__ import annotations
 import ast
 from pathlib import Path
@@ -113,9 +114,8 @@ def _spine_non_escalating() -> list[tuple[str, int]]:
 
 def test_spine_broad_except_must_escalate():
     offenders = _spine_non_escalating()
-    assert offenders == [], (
-        "spine broad-except without decide/escaping-raise/honest-fail_open: "
-        + ", ".join(f"{p}:{n}" for p, n in offenders)
+    assert offenders == [], "spine broad-except without decide/escaping-raise/honest-fail_open: " + ", ".join(
+        f"{p}:{n}" for p, n in offenders
     )
 
 
@@ -135,9 +135,7 @@ def test_on_deterministic_fail_calls_decide():
 
 def test_log_only_handler_is_not_escalate_ok():
     """Regression shape: log/get_logger continue must NOT satisfy the spine ratchet."""
-    tree = ast.parse(
-        "try:\n    x()\nexcept Exception:\n    get_logger(cfg)(\"run\", \"-\", \"halted\")\n    return None\n"
-    )
+    tree = ast.parse('try:\n    x()\nexcept Exception:\n    get_logger(cfg)("run", "-", "halted")\n    return None\n')
     handler = next(n for n in ast.walk(tree) if isinstance(n, ast.ExceptHandler))
     assert _is_broad_except(handler)
     assert not _handler_escalates(handler.body)
@@ -147,9 +145,9 @@ def test_theatre_fail_open_raise_then_continue_is_not_escalate_ok():
     """THEATRE: with fail_open: raise then prior continue — swallow + unchanged control plane."""
     tree = ast.parse(
         "try:\n    x()\nexcept Exception as e:\n"
-        "    with fail_open(\"cli._run_once converge halt nonzero:\"):\n"
+        '    with fail_open("cli._run_once converge halt nonzero:"):\n'
         "        raise\n"
-        "    print(\"run halted\")\n"
+        '    print("run halted")\n'
         "    return None\n"
     )
     handler = next(n for n in ast.walk(tree) if isinstance(n, ast.ExceptHandler))
@@ -160,7 +158,7 @@ def test_theatre_fail_open_raise_then_continue_is_not_escalate_ok():
 def test_decide_then_return_is_escalate_ok():
     tree = ast.parse(
         "try:\n    x()\nexcept Exception as e:\n"
-        "    if decide(\"toolchain_run\", 0) is EscalationPosture.nonzero:\n"
+        '    if decide("toolchain_run", 0) is EscalationPosture.nonzero:\n'
         "        return None\n"
         "    raise\n"
     )
@@ -171,9 +169,7 @@ def test_decide_then_return_is_escalate_ok():
 def test_pure_fail_open_sole_body_is_escalate_ok():
     """§2.6 observability: sole `with fail_open(...): raise` (no continue-after) is named degrade."""
     tree = ast.parse(
-        "try:\n    x()\nexcept Exception:\n"
-        "    with fail_open(\"cli._run_once learn degrade:\"):\n"
-        "        raise\n"
+        'try:\n    x()\nexcept Exception:\n    with fail_open("cli._run_once learn degrade:"):\n        raise\n'
     )
     handler = next(n for n in ast.walk(tree) if isinstance(n, ast.ExceptHandler))
     assert _handler_escalates(handler.body)

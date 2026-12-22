@@ -1,5 +1,6 @@
 # src/fanops/pipeline_status.py
 """Operator-facing pipeline control-plane status: run lease + stuck-gate wait lines + source backlog."""
+
 from __future__ import annotations
 import json
 from dataclasses import dataclass
@@ -48,6 +49,7 @@ def _gate_opened_epoch(req) -> float | None:
         oa = json.loads(req.read_text()).get("opened_at")
         if oa:
             from fanops.timeutil import parse_iso
+
             return parse_iso(oa).timestamp()
     except (OSError, ValueError, TypeError, KeyError):
         pass
@@ -78,6 +80,7 @@ class PendingIndex:
     lookups instead of re-globbing the request dir per source.
     Gates whose owner can't be resolved (gate_source_id -> None) are omitted from `by_source` (they were
     never attributable to a source, so no source ever considered them owned)."""
+
     ordered: list[tuple[float | None, str, str]]
     by_source: dict[str, list[tuple[float | None, str, str]]]
 
@@ -153,7 +156,7 @@ def status_control_lines(cfg: Config, led, idx: PendingIndex | None = None) -> t
 class SourceBacklogRow:
     id: str
     state: str
-    bucket: str          # actionable | blocked_on_gates | recoverable | inventory | held
+    bucket: str  # actionable | blocked_on_gates | recoverable | inventory | held
     wait_line: str | None
     block_reason: str | None
     artifacts: str | None = None
@@ -189,8 +192,9 @@ def source_backlog(led, cfg: Config, idx: PendingIndex | None = None) -> SourceB
     """Canonical projection: asset inventory vs actionable backlog. Every consumer (Studio, CLI, doctor)
     must derive source counts from here — never re-count raw ledger states."""
     from fanops.artifacts import artifact_summary
+
     if idx is None:
-        idx = PendingIndex.build(cfg, led)   # ONE scan of the request dir — makes this render O(files), not O(sources)
+        idx = PendingIndex.build(cfg, led)  # ONE scan of the request dir — makes this render O(files), not O(sources)
     rows: list[SourceBacklogRow] = []
     counts = {"actionable": 0, "blocked_on_gates": 0, "recoverable": 0, "inventory": 0, "held": 0}
     for sid, s in sorted(led.sources.items()):
@@ -203,16 +207,23 @@ def source_backlog(led, cfg: Config, idx: PendingIndex | None = None) -> SourceB
         if bucket == "blocked_on_gates" and wl and wl.startswith("wait=error:"):
             br = wl.split("wait=error:", 1)[-1]
         art = artifact_summary(cfg, sid) if bucket == "recoverable" else None
-        rows.append(SourceBacklogRow(id=sid, state=s.state.value, bucket=bucket, wait_line=wl,
-                                     block_reason=br, artifacts=art))
-    return SourceBacklog(actionable=counts["actionable"], blocked_on_gates=counts["blocked_on_gates"],
-                       recoverable=counts["recoverable"], inventory=counts["inventory"], held=counts["held"],
-                       rows=rows)
+        rows.append(
+            SourceBacklogRow(id=sid, state=s.state.value, bucket=bucket, wait_line=wl, block_reason=br, artifacts=art)
+        )
+    return SourceBacklog(
+        actionable=counts["actionable"],
+        blocked_on_gates=counts["blocked_on_gates"],
+        recoverable=counts["recoverable"],
+        inventory=counts["inventory"],
+        held=counts["held"],
+        rows=rows,
+    )
 
 
 def heal_corrupt_gates(led, cfg: Config) -> int:
     """Auto-quarantine sources owning corrupt gate requests to error (fail-closed + auditable)."""
     from fanops.log import get_logger
+
     log = get_logger(cfg)
     healed = 0
     for kind in GATE_KINDS:

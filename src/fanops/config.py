@@ -3,6 +3,7 @@
 `.env` is loaded once at process entry (`cli.main`), not in Config.__init__.
 Trims ONLY surrounding whitespace from the key (FIX F80: the v1 'keep trailing =' advice
 was wrong)."""
+
 from __future__ import annotations
 import json
 import logging
@@ -21,6 +22,7 @@ def certifi_ssl_env(base: dict | None = None, *, logger: logging.Logger | None =
     env = base if base is not None else os.environ
     try:
         import certifi
+
         env.setdefault("SSL_CERT_FILE", certifi.where())
         env.setdefault("REQUESTS_CA_BUNDLE", certifi.where())
     except ImportError:
@@ -41,7 +43,8 @@ def _sanitize_tuning(raw: dict) -> dict:
             kept = []
             for p in pats:
                 try:
-                    re.compile(p); kept.append(p)
+                    re.compile(p)
+                    kept.append(p)
                 except (re.error, TypeError):
                     _log.warning("tuning.json %s: dropping invalid regex %r (using remaining + defaults)", key, p)
             out[key] = kept
@@ -56,14 +59,20 @@ def _sanitize_tuning(raw: dict) -> dict:
         out["lift_weights"] = kept_w
     return out
 
+
 _STAGE = {
-    "control": "00_control", "review": "00_review", "inbox": "01_inbox",
-    "thirdparty_inbox": "01_thirdparty_inbox",   # M1: PEER of 01_inbox (NOT under it) — outside the
-                                                 # native ingest_drops rglob, so a third-party staged
-                                                 # asset can never be mislabeled native.
+    "control": "00_control",
+    "review": "00_review",
+    "inbox": "01_inbox",
+    "thirdparty_inbox": "01_thirdparty_inbox",  # M1: PEER of 01_inbox (NOT under it) — outside the
+    # native ingest_drops rglob, so a third-party staged
+    # asset can never be mislabeled native.
     "sources": "02_sources",
-    "clips": "03_clips", "agent_io": "04_agent_io", "scheduled": "05_scheduled",
-    "published": "06_published", "reports": "07_reports",
+    "clips": "03_clips",
+    "agent_io": "04_agent_io",
+    "scheduled": "05_scheduled",
+    "published": "06_published",
+    "reports": "07_reports",
 }
 
 # The recognized poster backends. An unknown/typo'd FANOPS_POSTER resolves to dryrun (W4) — see
@@ -111,29 +120,44 @@ _WHISPER_MODEL_CHAIN = ("large-v3", "turbo", "small", "base", "tiny")
 # Mirror transcribe._WHISPER_TIMEOUT / _PREWARM_TIMEOUT_FACTOR — config cannot import transcribe.
 _ASR_WHISPER_TIMEOUT = 2700.0
 _ASR_PREWARM_TIMEOUT_FACTOR = 1.5
-_ASR_TIMEOUT_MARGIN = 60.0   # safety headroom before the subprocess kill
+_ASR_TIMEOUT_MARGIN = 60.0  # safety headroom before the subprocess kill
+
 
 def _asr_timeout_budget(duration_seconds: float | None) -> float:
     if not duration_seconds:
         return _ASR_WHISPER_TIMEOUT
     return max(_ASR_WHISPER_TIMEOUT, float(duration_seconds) * _ASR_PREWARM_TIMEOUT_FACTOR)
 
+
 def _asr_effective_duration(duration_seconds: float | None) -> float:
     return float(duration_seconds) if duration_seconds else _ASR_WHISPER_TIMEOUT / _ASR_PREWARM_TIMEOUT_FACTOR
 
-def _pick_timeout_aware_model(duration_seconds: float | None, *, chain: tuple[str, ...], rtf: dict[str, float],
-                              preferred: str, timeout_attempts: int = 0) -> str:
+
+def _pick_timeout_aware_model(
+    duration_seconds: float | None,
+    *,
+    chain: tuple[str, ...],
+    rtf: dict[str, float],
+    preferred: str,
+    timeout_attempts: int = 0,
+) -> str:
     dur = _asr_effective_duration(duration_seconds)
     budget = _asr_timeout_budget(duration_seconds) - _ASR_TIMEOUT_MARGIN
-    try: start = chain.index(preferred)
-    except ValueError: start = 0
+    try:
+        start = chain.index(preferred)
+    except ValueError:
+        start = 0
     picked = chain[-1]
     for model in chain[start:]:
         if dur * rtf.get(model, 99.0) < budget:
-            picked = model; break
-    try: idx = chain.index(picked)
-    except ValueError: idx = len(chain) - 1
+            picked = model
+            break
+    try:
+        idx = chain.index(picked)
+    except ValueError:
+        idx = len(chain) - 1
     return chain[min(idx + max(0, timeout_attempts), len(chain) - 1)]
+
 
 def resolve_llm_model(model: str | None = None, kind: str | None = None) -> str:
     """The model a claude call passes as `--model`. A given `model` wins; else FANOPS_LLM_MODEL when it
@@ -148,6 +172,7 @@ def resolve_llm_model(model: str | None = None, kind: str | None = None) -> str:
     if pin:
         _log.warning("ignoring FANOPS_LLM_MODEL=%r (not a Claude model)", pin)
     return _GATE_MODEL_DEFAULTS.get(kind, "sonnet") if kind else "opus"
+
 
 # THE boolean-word vocabulary for every FANOPS_* flag, declared once. It used to be hand-copied into
 # twenty property bodies below and declared a third time in settings.py — a word added to one copy and
@@ -192,7 +217,7 @@ def env_bool(raw: str | None, *, default: bool) -> bool:
 # apply the SAME rule to the SAME env var — the field on `Settings` used to be a cosmetic copy that
 # validated a value the pass never actually read through. A malformed knob now fails LOUD at the
 # doctor boundary while the unattended run keeps its documented default (fail-open-with-breadcrumb).
-_SCRAPE_DELAY_DEFAULT = (1.0, 3.0)   # instagrapi delay_range seconds (MOL-698); the pacing that survives a typo
+_SCRAPE_DELAY_DEFAULT = (1.0, 3.0)  # instagrapi delay_range seconds (MOL-698); the pacing that survives a typo
 _SCRAPE_TRY_CAP_DEFAULT = 25
 _SCRAPE_COTAG_ENQUEUE_DEFAULT = 40
 _SCRAPE_PARALLEL_DEFAULT = 1
@@ -227,7 +252,7 @@ def parse_scrape_cap(raw: str | None, *, default: int, floor: int) -> int:
     field is no longer a cosmetic copy of a separately-written runtime parser."""
     if raw is None or (isinstance(raw, str) and not str(raw).strip()):
         return default
-    v = int(raw)   # ValueError on a non-int: raised through by Settings, caught (fail-open) by the runtime reader
+    v = int(raw)  # ValueError on a non-int: raised through by Settings, caught (fail-open) by the runtime reader
     return v if v >= floor else default
 
 
@@ -237,30 +262,51 @@ class Config:
         # root_source records WHERE the root came from (additive metadata; the root PICKED is unchanged) so
         # daemon.root_divergence can distinguish a deliberate FANOPS_ROOT/arg from a silent cwd fallback.
         if root:
-            self.root = Path(root); self.root_source = "arg"
+            self.root = Path(root)
+            self.root_source = "arg"
         elif env_root:
-            self.root = Path(env_root).expanduser().resolve(); self.root_source = "env"
+            self.root = Path(env_root).expanduser().resolve()
+            self.root_source = "env"
         else:
-            self.root = Path.cwd(); self.root_source = "cwd"
+            self.root = Path.cwd()
+            self.root_source = "cwd"
         self.base = self.root / "MohFlow-FanOps"
         for attr, name in _STAGE.items():
             setattr(self, attr, self.base / name)
         self.ledger_path = self.control / "ledger.sqlite"
-        self.legacy_ledger_json_path = self.control / "ledger.json"   # M1-F break-glass: bridge import only
-        self.lock_path = self.control / "ledger.lock"                 # INV-07: fcntl domain for SqliteLedgerStore.lock()
+        self.legacy_ledger_json_path = self.control / "ledger.json"  # M1-F break-glass: bridge import only
+        self.lock_path = self.control / "ledger.lock"  # INV-07: fcntl domain for SqliteLedgerStore.lock()
         self.digest_path = self.control / "ledger_digest.md"
         self.accounts_path = self.control / "accounts.json"
-        self.accounts_lock_path = self.control / "accounts.lock"   # serializes the accounts.json read-modify-write mutators
-        self.personas_path = self.control / "personas.json"   # A1 first-class personas (voice/corpus/niche); absent -> inline Account.persona stands
-        self.personas_lock_path = self.control / "personas.lock"   # serializes the personas.json read-modify-write mutators
+        self.accounts_lock_path = (
+            self.control / "accounts.lock"
+        )  # serializes the accounts.json read-modify-write mutators
+        self.personas_path = (
+            self.control / "personas.json"
+        )  # A1 first-class personas (voice/corpus/niche); absent -> inline Account.persona stands
+        self.personas_lock_path = (
+            self.control / "personas.lock"
+        )  # serializes the personas.json read-modify-write mutators
         self.context_path = self.control / "context.md"
         self.tuning_path = self.control / "tuning.json"
-        self.hashtags_path = self.control / "hashtags.json"  # platform cache {tag: {graph_id, play_count?, like_count?, media_count?, measured_at, from}}; absent -> selection ships short
-        self.account_stats_path = self.control / "account_stats.json"  # U3: throttled IG follower snapshot per handle; absent -> empty
-        self.cutover_path = self.control / "cutover.json"   # learning-validation stamp (metrics_confirmed); NEVER the ledger
-        self.insights_blocked_path = self.control / "insights_blocked.json"  # Leg 2: the LOUD fail-closed breadcrumb when Graph media-insights is refused for lack of the instagram_manage_insights scope; doctor + Home read it, a clean pull clears it
-        self.timing_bias_path = self.control / "timing_bias.json"  # Leg 3 (timing): the reach-winning operator-local publish HOUR prior; absent -> no timing bias (byte-identical). apply_timing_bias writes it, surface_time's caller reads it (window-clamped)
-        self.learn_doctor_path = self.control / "learn_doctor.json"   # F2 read-only learning field-shape verdict; M4 gates on it
+        self.hashtags_path = (
+            self.control / "hashtags.json"
+        )  # platform cache {tag: {graph_id, play_count?, like_count?, media_count?, measured_at, from}}; absent -> selection ships short
+        self.account_stats_path = (
+            self.control / "account_stats.json"
+        )  # U3: throttled IG follower snapshot per handle; absent -> empty
+        self.cutover_path = (
+            self.control / "cutover.json"
+        )  # learning-validation stamp (metrics_confirmed); NEVER the ledger
+        self.insights_blocked_path = (
+            self.control / "insights_blocked.json"
+        )  # Leg 2: the LOUD fail-closed breadcrumb when Graph media-insights is refused for lack of the instagram_manage_insights scope; doctor + Home read it, a clean pull clears it
+        self.timing_bias_path = (
+            self.control / "timing_bias.json"
+        )  # Leg 3 (timing): the reach-winning operator-local publish HOUR prior; absent -> no timing bias (byte-identical). apply_timing_bias writes it, surface_time's caller reads it (window-clamped)
+        self.learn_doctor_path = (
+            self.control / "learn_doctor.json"
+        )  # F2 read-only learning field-shape verdict; M4 gates on it
         self.deps_health_path = self.control / "deps_health.json"
         self.daemon_strip_path = self.control / "daemon_strip.json"
         self.strip_metrics_path = self.control / "strip_metrics.json"
@@ -295,13 +341,13 @@ class Config:
             return {}
         try:
             raw = json.loads(p.read_text())
-        except Exception as e:                              # malformed JSON / unreadable
+        except Exception as e:  # malformed JSON / unreadable
             _log.warning("ignoring %s (using built-in defaults): %s", p.name, e)
             return {}
-        if not isinstance(raw, dict):                       # e.g. a top-level list/number
+        if not isinstance(raw, dict):  # e.g. a top-level list/number
             _log.warning("ignoring %s (expected a JSON object, using built-in defaults)", p.name)
             return {}
-        return _sanitize_tuning(raw)                         # warn+drop invalid entries, keep good ones
+        return _sanitize_tuning(raw)  # warn+drop invalid entries, keep good ones
 
     @property
     def poster_backend(self) -> PosterBackend:
@@ -318,8 +364,9 @@ class Config:
         if not v:
             return "dryrun"
         if v not in _VALID_BACKENDS:
-            _log.warning("ignoring unknown FANOPS_POSTER=%r (using dryrun); valid: %s",
-                         v, ", ".join(sorted(_VALID_BACKENDS)))
+            _log.warning(
+                "ignoring unknown FANOPS_POSTER=%r (using dryrun); valid: %s", v, ", ".join(sorted(_VALID_BACKENDS))
+            )
             return "dryrun"
         return v
 
@@ -339,6 +386,7 @@ class Config:
         try:
             # Lazy import: accounts imports config, so import here avoids the cycle.
             from fanops.accounts import Accounts
+
             provs = sorted({p for _, _, p in Accounts.load(self).live_ready_channels()})
             return ", ".join(provs) if provs else "live"
         except Exception as e:
@@ -350,8 +398,9 @@ class Config:
         the operator exactly which key to check. UI-LIE-FIX: callers used to derive this from
         `cfg.poster_backend`, which lied on per-channel deployments. Centralized here so
         adding a backend doesn't require touching every error message."""
-        return {"zernio": "ZERNIO_API_KEY",
-                }.get((backend or "").lower(), "FANOPS_POSTER")
+        return {
+            "zernio": "ZERNIO_API_KEY",
+        }.get((backend or "").lower(), "FANOPS_POSTER")
 
     @staticmethod
     def auth_key_name_from_error(exc: Exception) -> str:
@@ -361,6 +410,7 @@ class Config:
         Used by the FATAL-auth handlers in actions.publish_now / run_advance / run_prepare so the
         key name is always right, no matter how the publish was routed."""
         from fanops.errors import ZernioAuthError
+
         if isinstance(exc, ZernioAuthError):
             return "ZERNIO_API_KEY"
         return "FANOPS_POSTER"
@@ -378,7 +428,7 @@ class Config:
         # through to the derivation and publish for real on any deployment with a live FANOPS_POSTER.
         v = (os.getenv("FANOPS_LIVE") or "").strip().lower()
         if not v:
-            return self.poster_backend in _LIVE_BACKENDS          # back-compat: a live FANOPS_POSTER implies live
+            return self.poster_backend in _LIVE_BACKENDS  # back-compat: a live FANOPS_POSTER implies live
         parsed = bool_word(v)
         if parsed is None:
             _log.warning("ignoring unknown FANOPS_LIVE=%r (treating as not live); use 1/0", v)
@@ -398,8 +448,9 @@ class Config:
         # only the global-creds branch can be true), never raises. NB: does NOT read is_live — the caller
         # composes them (is_live AND NOT live_route_exists == half-live) so this stays a pure route check.
         if self.backend_has_creds(self.poster_backend):
-            return True                                 # a genuinely-live global (byte-identical to legacy)
+            return True  # a genuinely-live global (byte-identical to legacy)
         from fanops.accounts import load_accounts_safe  # lazy: config<->accounts circular import
+
         accounts, err = load_accounts_safe(self)
         if err:
             # torn registry + no global creds -> not provably a live route. Fail-safe False, but log WHY
@@ -421,6 +472,7 @@ class Config:
         # Zernio API key (Settings > API Keys; sk_ + 64 hex), sent as `Authorization: Bearer <key>`.
         # WRITE-ONLY — never logged/echoed. is_live_backend is True for a zernio backend WITH this key.
         from fanops.secret_provider import resolve_secret
+
         v = os.getenv("ZERNIO_API_KEY")
         env_val = v.strip() if v and v.strip() else None
         return resolve_secret("ZERNIO_API_KEY", env_val)
@@ -432,6 +484,7 @@ class Config:
         # media verification — NOT by hashtag Layer A refresh anymore (that path is each account's Safari
         # profile; Graph hashtag helpers stay in meta_graph for later).
         from fanops.secret_provider import resolve_secret
+
         v = os.getenv("META_GRAPH_TOKEN")
         env_val = v.strip() if v and v.strip() else None
         return resolve_secret("META_GRAPH_TOKEN", env_val)
@@ -456,39 +509,42 @@ class Config:
         try:
             return parse_scrape_delay(os.getenv("FANOPS_HASHTAG_SCRAPE_DELAY"))
         except ValueError as e:
-            _log.warning("ignoring FANOPS_HASHTAG_SCRAPE_DELAY (%s); keeping default pacing %s",
-                         e, list(_SCRAPE_DELAY_DEFAULT))
+            _log.warning(
+                "ignoring FANOPS_HASHTAG_SCRAPE_DELAY (%s); keeping default pacing %s", e, list(_SCRAPE_DELAY_DEFAULT)
+            )
             return list(_SCRAPE_DELAY_DEFAULT)
 
     @property
     def hashtag_scrape_try_cap(self) -> int:
         try:
-            return parse_scrape_cap(os.getenv("FANOPS_HASHTAG_SCRAPE_TRY_CAP"),
-                                    default=_SCRAPE_TRY_CAP_DEFAULT, floor=1)
+            return parse_scrape_cap(
+                os.getenv("FANOPS_HASHTAG_SCRAPE_TRY_CAP"), default=_SCRAPE_TRY_CAP_DEFAULT, floor=1
+            )
         except ValueError:
             return _SCRAPE_TRY_CAP_DEFAULT
 
     @property
     def hashtag_scrape_cotag_enqueue(self) -> int:
         try:
-            return parse_scrape_cap(os.getenv("FANOPS_HASHTAG_SCRAPE_COTAG_ENQUEUE"),
-                                    default=_SCRAPE_COTAG_ENQUEUE_DEFAULT, floor=0)
+            return parse_scrape_cap(
+                os.getenv("FANOPS_HASHTAG_SCRAPE_COTAG_ENQUEUE"), default=_SCRAPE_COTAG_ENQUEUE_DEFAULT, floor=0
+            )
         except ValueError:
             return _SCRAPE_COTAG_ENQUEUE_DEFAULT
 
     @property
     def hashtag_scrape_parallel(self) -> int:
         try:
-            return parse_scrape_cap(os.getenv("FANOPS_HASHTAG_SCRAPE_PARALLEL"),
-                                    default=_SCRAPE_PARALLEL_DEFAULT, floor=1)
+            return parse_scrape_cap(
+                os.getenv("FANOPS_HASHTAG_SCRAPE_PARALLEL"), default=_SCRAPE_PARALLEL_DEFAULT, floor=1
+            )
         except ValueError:
             return _SCRAPE_PARALLEL_DEFAULT
 
     @property
     def lock_tags_per_pass(self) -> int:
         try:
-            raw = parse_scrape_cap(os.getenv("FANOPS_LOCK_TAGS_PER_PASS"),
-                                   default=_LOCK_TAGS_PER_PASS_DEFAULT, floor=1)
+            raw = parse_scrape_cap(os.getenv("FANOPS_LOCK_TAGS_PER_PASS"), default=_LOCK_TAGS_PER_PASS_DEFAULT, floor=1)
         except ValueError:
             raw = _LOCK_TAGS_PER_PASS_DEFAULT
         return min(raw, self.hashtag_scrape_try_cap)
@@ -538,8 +594,9 @@ class Config:
         if not self.is_live:
             return False
         if self.backend_has_creds(self.poster_backend):
-            return True                                 # legacy single-global deployment (byte-identical)
+            return True  # legacy single-global deployment (byte-identical)
         from fanops.accounts import load_accounts_safe  # lazy: config<->accounts circular import
+
         accounts, err = load_accounts_safe(self)
         if err:
             # torn registry + no global creds -> not provably live. This gate freezes the learn/reconcile
@@ -554,8 +611,9 @@ class Config:
         # this about a per-post backend that may differ from the global poster_backend, so the live check
         # is one reusable home keyed by backend name (not just self.poster_backend).
         # zernio->ZERNIO_API_KEY; dryrun/unknown (a retired backend included) -> never live.
-        if backend == "zernio": return bool(self.zernio_api_key)
-        return False                                    # dryrun / anything unrecognized
+        if backend == "zernio":
+            return bool(self.zernio_api_key)
+        return False  # dryrun / anything unrecognized
 
     @property
     def llm_cli_binary(self) -> str:
@@ -605,8 +663,10 @@ class Config:
         None/blank/unknown framing -> the global aware_reframe (validate-or-default; byte-identical to today)."""
         fr = getattr(account, "framing", None)
         fr = fr.strip().lower() if isinstance(fr, str) else None
-        if fr == "top": return True
-        if fr == "center": return False
+        if fr == "top":
+            return True
+        if fr == "center":
+            return False
         return self.aware_reframe
 
     @property
@@ -663,17 +723,29 @@ class Config:
         # down further after prior timeout kills (auto-resume doom-loop mitigation). The chain always
         # STARTS at large-v3 — the proven EN+AR accuracy winner (subtitle-garbage incident 2026-07-12);
         # the budget math alone decides when a source is too long for it, not a fixed length gate.
-        if os.getenv("FANOPS_ASR_MODEL", "").strip(): return self.asr_model
-        return _pick_timeout_aware_model(duration_seconds, chain=_ASR_MODEL_CHAIN, rtf=_ASR_MODEL_RTF,
-                                       preferred="large-v3", timeout_attempts=timeout_attempts)
+        if os.getenv("FANOPS_ASR_MODEL", "").strip():
+            return self.asr_model
+        return _pick_timeout_aware_model(
+            duration_seconds,
+            chain=_ASR_MODEL_CHAIN,
+            rtf=_ASR_MODEL_RTF,
+            preferred="large-v3",
+            timeout_attempts=timeout_attempts,
+        )
 
     def whisper_model_for(self, duration_seconds: float | None, *, timeout_attempts: int = 0) -> str:
         # Duration-aware selection for the LEGACY `whisper` CLI fallback (audit c0-f2) — the analog of
         # asr_model_for for the [asr]-extra-absent path (CI / air-gapped). An explicit FANOPS_WHISPER_MODEL
         # pin is the operator's call and wins verbatim; otherwise timeout-aware like asr_model_for.
-        if os.getenv("FANOPS_WHISPER_MODEL", "").strip(): return self.whisper_model
-        return _pick_timeout_aware_model(duration_seconds, chain=_WHISPER_MODEL_CHAIN, rtf=_WHISPER_MODEL_RTF,
-                                       preferred="large-v3", timeout_attempts=timeout_attempts)
+        if os.getenv("FANOPS_WHISPER_MODEL", "").strip():
+            return self.whisper_model
+        return _pick_timeout_aware_model(
+            duration_seconds,
+            chain=_WHISPER_MODEL_CHAIN,
+            rtf=_WHISPER_MODEL_RTF,
+            preferred="large-v3",
+            timeout_attempts=timeout_attempts,
+        )
 
     @property
     def asr_language(self) -> str:
@@ -718,7 +790,6 @@ class Config:
         # host lacks that font or the operator prefers another Unicode/Arabic typeface.
         v = os.getenv("FANOPS_SUBTITLE_FONT")
         return v.strip() if v and v.strip() else "Arial Unicode MS"
-
 
     @property
     def account_casting(self) -> bool:
@@ -1063,6 +1134,7 @@ class Config:
         try:
             import json
             from fanops.models import validate_account_handle
+
             try:
                 handle = validate_account_handle(handle)
             except ValueError:
@@ -1153,8 +1225,10 @@ class Config:
         """Per-handle META_GRAPH_TOKEN__<SLUG> read — the ONLY home for dynamic Meta token env keys."""
         from fanops.meta_graph import per_account_token_env_key
         from fanops.secret_provider import resolve_secret
+
         key = per_account_token_env_key(handle)
-        if not key: return None
+        if not key:
+            return None
         v = os.getenv(key)
         env_val = v.strip() if v and v.strip() else None
         return resolve_secret(key, env_val)
@@ -1164,7 +1238,8 @@ class Config:
         tok = self.meta_graph_token
         if handle:
             per = self._per_handle_meta_token(handle)
-            if per: return per
+            if per:
+                return per
         return tok
 
     def meta_token_set_for(self, handle: str) -> bool:
@@ -1175,5 +1250,6 @@ class Config:
         """Subprocess env for detached fanops children: inherits os.environ (child re-reads .env via
         Config()) with an optional PATH override (daemon kick / install helpers)."""
         env = dict(os.environ)
-        if path: env["PATH"] = path
+        if path:
+            env["PATH"] = path
         return env

@@ -20,11 +20,14 @@ ENGINE: faster-whisper only (the [asr] extra, via the fanops._fwrun runner). Def
 **large-v3** (`used_model = model or "large-v3"`) — never a smaller duration/timeout degrade; callers
 may pass `model=` to override. Absent [asr] is SourceState.error / ToolchainMissingError.
 There is no whisper-CLI fallback."""
+
 from __future__ import annotations
 from fanops.transcribe_engine import _produce_transcript as _produce_transcript_impl
 
+
 def _produce_transcript(*args, **kwargs):
     return _produce_transcript_impl(*args, **kwargs)
+
 
 def _fw_available() -> bool:
     """True iff the faster-whisper engine (the [asr] extra) is importable."""
@@ -33,4 +36,3 @@ def _fw_available() -> bool:
     except ImportError:
         return False
     return bool(faster_whisper)
-

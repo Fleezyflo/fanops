@@ -28,20 +28,31 @@ and strictly shape-validated against a pinned contract before comparison. Render
 OUTSIDE the ledger lock; adoption is one short transaction. A discarded run is terminal; a minted canary run
 is ONE-SHOT. Baseline capture is always `candidate` — it never self-accepts.
 """
+
 from __future__ import annotations
 import json, os, shutil, sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional, TYPE_CHECKING
 
-if TYPE_CHECKING:                                   # type-only: no runtime/compile edge to S16 (studio)
+if TYPE_CHECKING:  # type-only: no runtime/compile edge to S16 (studio)
     from fanops.studio.actions_common import ActionResult
 
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.errors import redact
-from fanops.models import (Source, Moment, Clip, Batch, SourceState, MomentState, ClipState, BatchState,
-                           PostState, is_real_submission_id)
+from fanops.models import (
+    Source,
+    Moment,
+    Clip,
+    Batch,
+    SourceState,
+    MomentState,
+    ClipState,
+    BatchState,
+    PostState,
+    is_real_submission_id,
+)
 from fanops.accounts import Accounts, AccountStatus
 from fanops.audit import write_audit
 from fanops.log import get_logger
@@ -82,10 +93,13 @@ from fanops.canary_baseline import _sep_digest
 # the `-> ActionResult` return hints as un-evaluated strings, so no module-level import is needed.
 def _ok(detail=None):
     from fanops.studio.actions_common import ActionResult
+
     return ActionResult.success(detail)
+
 
 def _err(msg):
     from fanops.studio.actions_common import ActionResult
+
     return ActionResult.failure(msg)
 
 
@@ -93,37 +107,46 @@ class _Refuse(Exception):
     """Raised INSIDE a Ledger.transaction to abort with a refusal WITHOUT persisting any partial state.
     Ledger.transaction saves only on a clean exit, so an uncaught raise rolls back to the prior snapshot —
     this is how every under-lock precondition refuses without touching the lineage."""
+
     def __init__(self, msg: str):
-        super().__init__(msg); self.msg = msg
+        super().__init__(msg)
+        self.msg = msg
 
 
 # Ledger-FREE render + probe primitives, wrapped so the heavy `clip`/`ingest` imports stay LAZY (no
 # import-time cycle) yet remain monkeypatchable in tests (patch `fanops.canary._do_render_single`, etc.).
 def _do_probe(path: Path):
     from fanops.media_probe import probe_dimensions
+
     return probe_dimensions(path)
+
 
 def _do_render_single(src: str, dst: str, cs: float, ce: float, aspect_value: str, *, src_w: int, src_h: int):
     from fanops.clip_ffmpeg import render_reframed
+
     return render_reframed(src, dst, cs, ce, aspect_value, src_w=src_w, src_h=src_h)
+
 
 def _do_render_supercut(src: str, dst: str, spans: list, aspect_value: str, *, src_w: int, src_h: int):
     from fanops.clip_ffmpeg import render_supercut_reframed
+
     return render_supercut_reframed(src, dst, spans, aspect_value, src_w=src_w, src_h=src_h)
+
 
 _REASON_MAX = 180
 _CANARY_REASON_PREFIX = "canary_cancelled: "
-_SOURCE_DUR_TOL = 0.5                            # a clip window may exceed the probed source by at most this
-_PROBE_DUR_ABS_TOL = 1.5                         # rendered-clip duration tolerance vs the requested window:
-_PROBE_DUR_REL_TOL = 0.25                        #   max(abs, rel*expected) — container/keyframe padding drift
-_SOURCE_PROBE_DUR_TOL = 1.0                      # stored Source.duration vs a fresh probe of the owned media
+_SOURCE_DUR_TOL = 0.5  # a clip window may exceed the probed source by at most this
+_PROBE_DUR_ABS_TOL = 1.5  # rendered-clip duration tolerance vs the requested window:
+_PROBE_DUR_REL_TOL = 0.25  #   max(abs, rel*expected) — container/keyframe padding drift
+_SOURCE_PROBE_DUR_TOL = 1.0  # stored Source.duration vs a fresh probe of the owned media
 
 # validation modes for the single expected-lineage validator
-_MODE_LIVE = "live"                              # the lineage must be in its exact minted pre-mint states
-_MODE_DISCARD = "discard"                        # ...or already in its permitted terminal state (re-discard)
+_MODE_LIVE = "live"  # the lineage must be in its exact minted pre-mint states
+_MODE_DISCARD = "discard"  # ...or already in its permitted terminal state (re-discard)
 
 
 # ---------- strict media probe ----------
+
 
 def _strict_probe(cfg: Config, path: Path, *, expect_seconds: Optional[float] = None) -> tuple[bool, Optional[str]]:
     """Fail-CLOSED strict validation of a media artifact: it must exist, be non-empty, and probe to positive
@@ -150,8 +173,10 @@ def _strict_probe(cfg: Config, path: Path, *, expect_seconds: Optional[float] = 
 
 # ---------- the SINGLE complete expected-lineage validator ----------
 
-def _validate_expected_lineage(cfg: Config, led: Ledger, identity: dict, run_dir: Path, *,
-                               mode: str, rec: Optional[dict] = None) -> list:
+
+def _validate_expected_lineage(
+    cfg: Config, led: Ledger, identity: dict, run_dir: Path, *, mode: str, rec: Optional[dict] = None
+) -> list:
     """THE complete expected-projection validator — the one used by the initial idempotent path, the
     under-lock concurrent-lineage path, discard authentication, and cancellation run authentication.
 
@@ -162,15 +187,19 @@ def _validate_expected_lineage(cfg: Config, led: Ledger, identity: dict, run_dir
     already-terminal state (so a crash-partial re-discard converges); `_MODE_LIVE` requires the exact minted
     pre-mint states. Returns FIELD-SPECIFIC error strings (empty list == valid)."""
     errs: list = []
-    terminal_ok = (mode == _MODE_DISCARD)
+    terminal_ok = mode == _MODE_DISCARD
     sid, mid, cid, bid = identity["source_id"], identity["moment_id"], identity["clip_id"], identity["batch_id"]
     src, mom, clp, bat = led.sources.get(sid), led.moments.get(mid), led.clips.get(cid), led.batches.get(bid)
 
     def _state_ok(actual, prepared, terminal):
         return actual is prepared or (terminal_ok and actual is terminal)
 
-    for label, ident_key, row in (("source", "source_id", src), ("moment", "moment_id", mom),
-                                  ("clip", "clip_id", clp), ("batch", "batch_id", bat)):
+    for label, ident_key, row in (
+        ("source", "source_id", src),
+        ("moment", "moment_id", mom),
+        ("clip", "clip_id", clp),
+        ("batch", "batch_id", bat),
+    ):
         if row is None:
             errs.append(f"{label} {identity[ident_key]} missing from ledger")
 
@@ -217,7 +246,11 @@ def _validate_expected_lineage(cfg: Config, led: Ledger, identity: dict, run_dir
                     pw, ph, pdur = _do_probe(sp)
                     if (src.width, src.height) != (pw, ph):
                         errs.append(f"source dimensions {src.width}x{src.height} != probed {pw}x{ph}")
-                    if _finite(src.duration) and _finite(pdur) and abs(float(src.duration) - float(pdur)) > _SOURCE_PROBE_DUR_TOL:
+                    if (
+                        _finite(src.duration)
+                        and _finite(pdur)
+                        and abs(float(src.duration) - float(pdur)) > _SOURCE_PROBE_DUR_TOL
+                    ):
                         errs.append(f"source.duration {src.duration} != probed {pdur} (tol {_SOURCE_PROBE_DUR_TOL}s)")
 
     # ---- Moment ----
@@ -294,6 +327,7 @@ def _validate_expected_lineage(cfg: Config, led: Ledger, identity: dict, run_dir
 
 # ---------- account contract (one-shot) ----------
 
+
 def _canary_integration_id(cfg: Config) -> tuple[Optional[str], Optional[str]]:
     accts = Accounts.load(cfg)
     acct = next((a for a in accts.accounts if a.handle == CANARY_HANDLE), None)
@@ -324,7 +358,8 @@ def _validate_canary_account(cfg: Config, handle: str, led: Ledger, ids: dict) -
         return None, f"{CANARY_HANDLE} backends.tiktok must be 'zernio' (is {(acct.backends or {}).get('tiktok')!r})"
     # integration id unique across every OTHER (account, platform) integration + account_id
     for a in accts.accounts:
-        if a.handle == CANARY_HANDLE: continue
+        if a.handle == CANARY_HANDLE:
+            continue
         for v in list((a.integrations or {}).values()) + [a.account_id]:
             if v and str(v) == str(integ):
                 return None, f"integration id {integ} is not unique — also used by {a.handle}"
@@ -333,6 +368,7 @@ def _validate_canary_account(cfg: Config, handle: str, led: Ledger, ids: dict) -
         return None, f"{CANARY_HANDLE} has no persona_id — link a dedicated canary Persona"
     try:
         from fanops.personas import Personas
+
         reg = Personas.load(cfg)
         if reg.get(pid) is None:
             return None, f"{CANARY_HANDLE} persona_id {pid!r} does not resolve to a Persona"
@@ -346,27 +382,38 @@ def _validate_canary_account(cfg: Config, handle: str, led: Ledger, ids: dict) -
     # account-history isolation contract; it is a separate, unbuilt, separately-authorized extension.)
     for p in led.posts.values():
         if p.account == CANARY_HANDLE or (p.account_id and str(p.account_id) == str(integ)):
-            return None, (f"an existing Post ({p.id}) already targets the canary handle/integration — a minted "
-                          f"canary run is ONE-SHOT; provision a fresh reserved account for another probe")
+            return None, (
+                f"an existing Post ({p.id}) already targets the canary handle/integration — a minted "
+                f"canary run is ONE-SHOT; provision a fresh reserved account for another probe"
+            )
     # no FOREIGN, LIVE Moment affinity / Batch target uses the handle (outside this run's own entities). A
     # retired Moment / closed Batch from a DISCARDED prior canary run is inert and must NOT block a new run.
     for m in led.moments.values():
-        if (CANARY_HANDLE in (m.affinities or []) and m.id != ids["moment_id"]
-                and m.state is not MomentState.retired):
+        if CANARY_HANDLE in (m.affinities or []) and m.id != ids["moment_id"] and m.state is not MomentState.retired:
             return None, f"foreign live Moment {m.id} already casts {CANARY_HANDLE}"
     for b in led.batches.values():
-        if (CANARY_HANDLE in (b.target_accounts or []) and b.id != ids["batch_id"]
-                and b.state is not BatchState.closed):
+        if CANARY_HANDLE in (b.target_accounts or []) and b.id != ids["batch_id"] and b.state is not BatchState.closed:
             return None, f"foreign open Batch {b.id} already targets {CANARY_HANDLE}"
     return str(integ), None
 
 
 # ---------- prepare ----------
 
-def prepare_canary_lineage(cfg: Config, *, media_path: str, handle: str = CANARY_HANDLE,
-                           run_label: Optional[str] = None, start: str, end: Optional[str] = None,
-                           segments: Optional[list] = None, caption: str,
-                           hashtags=(), hook: Optional[str] = None, plan_only: bool = False) -> ActionResult:
+
+def prepare_canary_lineage(
+    cfg: Config,
+    *,
+    media_path: str,
+    handle: str = CANARY_HANDLE,
+    run_label: Optional[str] = None,
+    start: str,
+    end: Optional[str] = None,
+    segments: Optional[list] = None,
+    caption: str,
+    hashtags=(),
+    hook: Optional[str] = None,
+    plan_only: bool = False,
+) -> ActionResult:
     # ---- 1. argument + structural window validation (the SHARED rule), BEFORE any mutation ----
     if run_label is not None and not _RUN_LABEL_RE.match(str(run_label)):
         return _err(f"invalid --run-label {run_label!r} (must match {_RUN_LABEL_RE.pattern})")
@@ -393,22 +440,37 @@ def prepare_canary_lineage(cfg: Config, *, media_path: str, handle: str = CANARY
     if not (_finite(src_dur) and src_dur > 0):
         return _err(f"source probe returned a non-finite / non-positive duration ({src_dur!r}) — refusing")
     # every boundary (single-window end AND every segment end) must fit inside the probed source
-    for lim in ([e for _s, e in segs] if segs is not None else [end_f]):
+    for lim in [e for _s, e in segs] if segs is not None else [end_f]:
         if lim > src_dur + _SOURCE_DUR_TOL:
             return _err(f"clip window ends at {lim:.1f}s but the source is only {src_dur:.1f}s")
 
     # ---- 3. identity + lineage ids ----
-    canonical_name = _canonical_run_name(media_sha256=media_sha256, start=eff_start, end=end_f,
-                                          segments=segs, caption=caption, hashtags=hashtags,
-                                          hook=hook, run_label=run_label)
+    canonical_name = _canonical_run_name(
+        media_sha256=media_sha256,
+        start=eff_start,
+        end=end_f,
+        segments=segs,
+        caption=caption,
+        hashtags=hashtags,
+        hook=hook,
+        run_label=run_label,
+    )
     run_id = _run_id_from_name(canonical_name)
     ids = _lineage_ids(run_id=run_id, media_sha256=media_sha256, start=eff_start, end=end_f, segments=segs)
     fingerprint = _sha256_text(canonical_name)
-    identity = _identity_dict(run_id=run_id, fingerprint=fingerprint, media_sha256=media_sha256,
-                              start=eff_start, end=end_f, segments=segs,
-                              caption_sha256=_sha256_text(caption), hashtags=hashtags,
-                              hook_sha256=(_sha256_text(hook) if hook is not None else None),
-                              run_label=run_label, ids=ids)
+    identity = _identity_dict(
+        run_id=run_id,
+        fingerprint=fingerprint,
+        media_sha256=media_sha256,
+        start=eff_start,
+        end=end_f,
+        segments=segs,
+        caption_sha256=_sha256_text(caption),
+        hashtags=hashtags,
+        hook_sha256=(_sha256_text(hook) if hook is not None else None),
+        run_label=run_label,
+        ids=ids,
+    )
     run_dir = _run_dir(cfg, run_id)
 
     # ---- 4. account contract (read-only) ----
@@ -417,28 +479,50 @@ def prepare_canary_lineage(cfg: Config, *, media_path: str, handle: str = CANARY
     if err is not None:
         return _err(err)
 
-    plan = {"run_id": run_id, "fingerprint": fingerprint, "integration_id": integ,
-            "run_dir": str(run_dir), "media_sha256": media_sha256, "realized_seconds": round(realized, 2),
-            "source_duration": src_dur, "envelope_end": envelope_end,
-            **ids, "states": {"source": "moments_decided", "moment": "clipped", "clip": "queued",
-                              "batch": "open", "posts": 0, "renders": 0}}
+    plan = {
+        "run_id": run_id,
+        "fingerprint": fingerprint,
+        "integration_id": integ,
+        "run_dir": str(run_dir),
+        "media_sha256": media_sha256,
+        "realized_seconds": round(realized, 2),
+        "source_duration": src_dur,
+        "envelope_end": envelope_end,
+        **ids,
+        "states": {
+            "source": "moments_decided",
+            "moment": "clipped",
+            "clip": "queued",
+            "batch": "open",
+            "posts": 0,
+            "renders": 0,
+        },
+    }
 
     # ---- 5. ledger-state gate: idempotent no-op / terminal-discarded / mismatch ----
-    existing = {"source": led0.sources.get(ids["source_id"]), "moment": led0.moments.get(ids["moment_id"]),
-                "clip": led0.clips.get(ids["clip_id"]), "batch": led0.batches.get(ids["batch_id"])}
+    existing = {
+        "source": led0.sources.get(ids["source_id"]),
+        "moment": led0.moments.get(ids["moment_id"]),
+        "clip": led0.clips.get(ids["clip_id"]),
+        "batch": led0.batches.get(ids["batch_id"]),
+    }
     any_exist = any(v is not None for v in existing.values())
     if any_exist:
         s, m, c, b = existing["source"], existing["moment"], existing["clip"], existing["batch"]
-        terminal = ((s is not None and s.state is SourceState.retired) or
-                    (m is not None and m.state is MomentState.retired) or
-                    (c is not None and c.state is ClipState.retired) or
-                    (b is not None and b.state is BatchState.closed))
+        terminal = (
+            (s is not None and s.state is SourceState.retired)
+            or (m is not None and m.state is MomentState.retired)
+            or (c is not None and c.state is ClipState.retired)
+            or (b is not None and b.state is BatchState.closed)
+        )
         if terminal:
             return _err(f"canary run {run_id} is TERMINAL (discarded) — prepare a new run with a changed input/label")
         if not all(v is not None for v in existing.values()):
             present = sorted(k for k, v in existing.items() if v is not None)
-            return _err(f"canary run {run_id} has a PARTIAL lineage (only {present} of source/moment/clip/batch) "
-                        f"— refusing an idempotent claim; `canary discard` it and re-prepare")
+            return _err(
+                f"canary run {run_id} has a PARTIAL lineage (only {present} of source/moment/clip/batch) "
+                f"— refusing an idempotent claim; `canary discard` it and re-prepare"
+            )
         # FULL non-terminal lineage: require the EXACT expected projection (the SHARED validator) before
         # claiming idempotent. A malformed record is a tamper signal — refuse, never overwrite.
         rec, rec_err = _read_run_record(cfg, run_id)
@@ -446,12 +530,24 @@ def prepare_canary_lineage(cfg: Config, *, media_path: str, handle: str = CANARY
         if rec_err is not None:
             perrs.append(rec_err)
         if perrs:
-            return _err(f"canary run {run_id} lineage MISMATCH — refusing idempotent claim (do NOT repair): "
-                        f"{'; '.join(perrs[:4])}")
+            return _err(
+                f"canary run {run_id} lineage MISMATCH — refusing idempotent claim (do NOT repair): "
+                f"{'; '.join(perrs[:4])}"
+            )
         # clean idempotent match. Recover a crash in the commit->record-write gap (step 9); plan_only stays read-only.
         if not plan_only and rec is None:
-            _ensure_run_record(cfg, run_id, canonical_name, fingerprint, media_sha256,
-                               _sha256_bytes_of(run_dir / "clip.mp4"), src_w, src_h, src_dur, ids)
+            _ensure_run_record(
+                cfg,
+                run_id,
+                canonical_name,
+                fingerprint,
+                media_sha256,
+                _sha256_bytes_of(run_dir / "clip.mp4"),
+                src_w,
+                src_h,
+                src_dur,
+                ids,
+            )
         return _ok({**plan, "idempotent": True, "created": False})
 
     if plan_only:
@@ -463,10 +559,10 @@ def prepare_canary_lineage(cfg: Config, *, media_path: str, handle: str = CANARY
     run_dir.mkdir(parents=True, exist_ok=True)
     _assert_contained(root, run_dir)
     run_json = run_dir / "canary-run.json"
-    if run_json.exists():                         # orphan/tamper guard: a pre-existing dir must match our fingerprint
+    if run_json.exists():  # orphan/tamper guard: a pre-existing dir must match our fingerprint
         try:
             prior = json.loads(run_json.read_text())
-        except (OSError, ValueError) as exc:      # an unreadable/malformed orphan is a tamper signal, NOT an empty one
+        except (OSError, ValueError) as exc:  # an unreadable/malformed orphan is a tamper signal, NOT an empty one
             return _err(f"run dir {run_id} holds an UNREADABLE/MALFORMED record — refusing (tamper): {str(exc)[:80]}")
         if prior.get("fingerprint") not in (None, fingerprint):
             return _err(f"run dir {run_id} holds a MISMATCHED fingerprint — refusing (stale/tampered orphan)")
@@ -481,20 +577,23 @@ def prepare_canary_lineage(cfg: Config, *, media_path: str, handle: str = CANARY
 
     # ---- 7. render ATOMICALLY (LEDGER-FREE, outside the lock): temp -> strict probe -> os.replace ----
     clip_final = _assert_contained(root, run_dir / "clip.mp4")
-    _sweep_render_temps(cfg, run_dir)             # drop crash-orphan temps; never trust one as the final
+    _sweep_render_temps(cfg, run_dir)  # drop crash-orphan temps; never trust one as the final
     reuse_ok, _ = _strict_probe(cfg, clip_final, expect_seconds=realized) if clip_final.exists() else (False, None)
     if not reuse_ok:
         if clip_final.exists():
-            clip_final.unlink(missing_ok=True)    # a partial/invalid final is NEVER treated as complete
+            clip_final.unlink(missing_ok=True)  # a partial/invalid final is NEVER treated as complete
         tmp = _new_render_tmp(run_dir)
         from fanops.clip import log_render_failure
+
         try:
             if segs is not None:
-                r = _do_render_supercut(str(media_dst), str(tmp), [tuple(x) for x in segs],
-                                        _TARGET_ASPECT.value, src_w=src_w, src_h=src_h)
+                r = _do_render_supercut(
+                    str(media_dst), str(tmp), [tuple(x) for x in segs], _TARGET_ASPECT.value, src_w=src_w, src_h=src_h
+                )
             else:
-                r = _do_render_single(str(media_dst), str(tmp), eff_start, end_f, _TARGET_ASPECT.value,
-                                      src_w=src_w, src_h=src_h)
+                r = _do_render_single(
+                    str(media_dst), str(tmp), eff_start, end_f, _TARGET_ASPECT.value, src_w=src_w, src_h=src_h
+                )
         except Exception as exc:
             tmp.unlink(missing_ok=True)
             log_render_failure(cfg, run_id, f"{type(exc).__name__}: {str(exc)[:140]}", getattr(exc, "stderr", None))
@@ -502,11 +601,11 @@ def prepare_canary_lineage(cfg: Config, *, media_path: str, handle: str = CANARY
         pok, preason = _strict_probe(cfg, tmp, expect_seconds=realized)
         if not pok:
             rc = getattr(r, "returncode", "n/a")
-            if rc not in (0, "n/a"):                  # ffmpeg itself failed: the end of its stderr says why
+            if rc not in (0, "n/a"):  # ffmpeg itself failed: the end of its stderr says why
                 log_render_failure(cfg, run_id, f"ffmpeg rc={rc}", getattr(r, "stderr", None))
             tmp.unlink(missing_ok=True)
             return _err(f"rendered clip failed validation ({preason}; rc={rc}) — no ledger adoption")
-        os.replace(tmp, clip_final)               # atomic promote of the strictly-validated artifact
+        os.replace(tmp, clip_final)  # atomic promote of the strictly-validated artifact
     pok, preason = _strict_probe(cfg, clip_final, expect_seconds=realized)
     if not pok:
         return _err(f"final clip failed validation ({preason}) — no ledger adoption")
@@ -527,34 +626,75 @@ def prepare_canary_lineage(cfg: Config, *, media_path: str, handle: str = CANARY
             # ALL-OR-NOTHING under the lock: either none of the four rows exists (create all four), or ALL
             # four exist and must authenticate completely. add_* is setdefault, so it must NEVER run over a
             # partial or semantically mismatched lineage.
-            present = {k: v for k, v in (("source", led.sources.get(ids["source_id"])),
-                                         ("moment", led.moments.get(ids["moment_id"])),
-                                         ("clip", led.clips.get(ids["clip_id"])),
-                                         ("batch", led.batches.get(ids["batch_id"]))) if v is not None}
+            present = {
+                k: v
+                for k, v in (
+                    ("source", led.sources.get(ids["source_id"])),
+                    ("moment", led.moments.get(ids["moment_id"])),
+                    ("clip", led.clips.get(ids["clip_id"])),
+                    ("batch", led.batches.get(ids["batch_id"])),
+                )
+                if v is not None
+            }
             if present and len(present) != 4:
                 raise _Refuse(f"a PARTIAL concurrent lineage exists under lock (only {sorted(present)}) — refusing")
             rec_u, rec_u_err = _read_run_record(cfg, run_id)
             if rec_u_err is not None:
                 raise _Refuse(f"run record under lock: {rec_u_err}")
-            if present:                            # a concurrent run already created the whole lineage
+            if present:  # a concurrent run already created the whole lineage
                 cerrs = _validate_expected_lineage(cfg, led, identity, run_dir, mode=_MODE_LIVE, rec=rec_u)
                 if cerrs:
-                    raise _Refuse(f"a concurrent lineage exists under lock but MISMATCHES — refusing: "
-                                  f"{'; '.join(cerrs[:3])}")
+                    raise _Refuse(
+                        f"a concurrent lineage exists under lock but MISMATCHES — refusing: {'; '.join(cerrs[:3])}"
+                    )
             else:
-                led.add_batch(Batch(id=ids["batch_id"], name=_expected_batch_name(identity),
-                                    target_accounts=[CANARY_HANDLE], state=BatchState.open, created_at=now_iso))
-                led.add_source(Source(id=ids["source_id"], state=SourceState.moments_decided, source_path=str(media_dst),
-                                     sha256=media_sha256, duration=src_dur, width=src_w, height=src_h,
-                                     batch_id=ids["batch_id"], created_at=now_iso, title=(run_label or "canary")))
-                led.add_moment(Moment(id=ids["moment_id"], parent_id=ids["source_id"], state=MomentState.clipped,
-                                     start=eff_start, end=envelope_end,
-                                     reason="canary publish-path probe", affinities=[CANARY_HANDLE], hook=hook,
-                                     segments=[tuple(x) for x in (segs or [])], content_token=fingerprint))
-                led.add_clip(Clip(id=ids["clip_id"], parent_id=ids["moment_id"], state=ClipState.queued,
-                                 path=str(clip_final), aspect=_TARGET_ASPECT,
-                                 meta_captions={_TARGET_SURFACE: {"caption": caption,
-                                                "hashtags": _norm_hashtags(hashtags)}}))
+                led.add_batch(
+                    Batch(
+                        id=ids["batch_id"],
+                        name=_expected_batch_name(identity),
+                        target_accounts=[CANARY_HANDLE],
+                        state=BatchState.open,
+                        created_at=now_iso,
+                    )
+                )
+                led.add_source(
+                    Source(
+                        id=ids["source_id"],
+                        state=SourceState.moments_decided,
+                        source_path=str(media_dst),
+                        sha256=media_sha256,
+                        duration=src_dur,
+                        width=src_w,
+                        height=src_h,
+                        batch_id=ids["batch_id"],
+                        created_at=now_iso,
+                        title=(run_label or "canary"),
+                    )
+                )
+                led.add_moment(
+                    Moment(
+                        id=ids["moment_id"],
+                        parent_id=ids["source_id"],
+                        state=MomentState.clipped,
+                        start=eff_start,
+                        end=envelope_end,
+                        reason="canary publish-path probe",
+                        affinities=[CANARY_HANDLE],
+                        hook=hook,
+                        segments=[tuple(x) for x in (segs or [])],
+                        content_token=fingerprint,
+                    )
+                )
+                led.add_clip(
+                    Clip(
+                        id=ids["clip_id"],
+                        parent_id=ids["moment_id"],
+                        state=ClipState.queued,
+                        path=str(clip_final),
+                        aspect=_TARGET_ASPECT,
+                        meta_captions={_TARGET_SURFACE: {"caption": caption, "hashtags": _norm_hashtags(hashtags)}},
+                    )
+                )
                 # RE-READ all four rows and run the COMPLETE validator before the transaction exits cleanly.
                 # (The run record is written after commit, so it is not part of this pass — the clip bytes were
                 # strictly validated above and are hashed into the record we are about to publish.)
@@ -567,8 +707,7 @@ def prepare_canary_lineage(cfg: Config, *, media_path: str, handle: str = CANARY
     # ---- 9. publish the run record ONLY AFTER adoption commits, so a concurrent `discard` can never read the
     # record while the ledger is still empty. A crash in the tiny commit->write gap leaves entities without a
     # record; the idempotent re-prepare path (step 5) re-writes it via the same `_ensure_run_record`. ----
-    _ensure_run_record(cfg, run_id, canonical_name, fingerprint, media_sha256, clip_sha,
-                       src_w, src_h, src_dur, ids)
+    _ensure_run_record(cfg, run_id, canonical_name, fingerprint, media_sha256, clip_sha, src_w, src_h, src_dur, ids)
     return _ok({**plan, "created": True, "idempotent": False, "clip_sha256": clip_sha})
 
 
@@ -585,21 +724,40 @@ def _read_run_record(cfg: Config, run_id: str) -> tuple[Optional[dict], Optional
         return None, f"unreadable/malformed run record: {str(exc)[:100]}"
 
 
-def _ensure_run_record(cfg: Config, run_id: str, canonical_name: str, fingerprint: str, media_sha256: str,
-                       clip_sha256: str, src_w, src_h, src_dur, ids: dict) -> None:
+def _ensure_run_record(
+    cfg: Config,
+    run_id: str,
+    canonical_name: str,
+    fingerprint: str,
+    media_sha256: str,
+    clip_sha256: str,
+    src_w,
+    src_h,
+    src_dur,
+    ids: dict,
+) -> None:
     """Write the run record (idempotent). Written AFTER ledger adoption so `discard` never observes it before
     the lineage exists. The source geometry is recorded so idempotent validation has the expected values to
     hold the ledger row to (the FILE bytes remain the tamper-proof authority — its sha256 is identity-bound)."""
     run_dir = _run_dir(cfg, run_id)
     run_dir.mkdir(parents=True, exist_ok=True)
     _assert_contained(_canary_root(cfg), run_dir)
-    _write_json_atomic(run_dir / "canary-run.json",
-                       {"run_id": run_id, "canonical_name": canonical_name, "fingerprint": fingerprint,
-                        "media_sha256": media_sha256, "clip_sha256": clip_sha256,
-                        "source_probe": {"width": src_w, "height": src_h, "duration": src_dur}, **ids})
+    _write_json_atomic(
+        run_dir / "canary-run.json",
+        {
+            "run_id": run_id,
+            "canonical_name": canonical_name,
+            "fingerprint": fingerprint,
+            "media_sha256": media_sha256,
+            "clip_sha256": clip_sha256,
+            "source_probe": {"width": src_w, "height": src_h, "duration": src_dur},
+            **ids,
+        },
+    )
 
 
 # ---------- discard (pre-mint only) ----------
+
 
 def _discard_post_block(led: Ledger, identity: dict) -> Optional[str]:
     cid, bid = identity["clip_id"], identity["batch_id"]
@@ -607,6 +765,7 @@ def _discard_post_block(led: Ledger, identity: dict) -> Optional[str]:
         if p.parent_id == cid or (p.batch_id and p.batch_id == bid) or p.account == CANARY_HANDLE:
             return f"a Post ({p.id}) exists for this run — discard is pre-mint only (use `canary cancel`)"
     return None
+
 
 def _discard_media_evidence(led: Ledger, identity: dict) -> Optional[str]:
     c = led.clips.get(identity["clip_id"])
@@ -655,16 +814,21 @@ def discard_canary(cfg: Config, run_id: str) -> ActionResult:
             if mblock is not None:
                 raise _Refuse(mblock)
             src, mom, clp, bat = led.sources.get(sid), led.moments.get(mid), led.clips.get(cid), led.batches.get(bid)
-            already_terminal = ((src is None or src.state is SourceState.retired) and
-                                (mom is None or mom.state is MomentState.retired) and
-                                (clp is None or clp.state is ClipState.retired) and
-                                (bat is None or bat.state is BatchState.closed))
+            already_terminal = (
+                (src is None or src.state is SourceState.retired)
+                and (mom is None or mom.state is MomentState.retired)
+                and (clp is None or clp.state is ClipState.retired)
+                and (bat is None or bat.state is BatchState.closed)
+            )
             # RETIRE each present, non-terminal entity IN PLACE (NOT `retire_source`, which
             # reconcile_moments(sid, {}) CASCADE-DELETES the unprotected canary moment/clip). set_*_state is a
             # plain, no-cascade state flip, so the retained lineage survives + is inert. Idempotent.
-            if src is not None and src.state is not SourceState.retired: led.set_source_state(sid, SourceState.retired)
-            if mom is not None and mom.state is not MomentState.retired: led.set_moment_state(mid, MomentState.retired)
-            if clp is not None and clp.state is not ClipState.retired: led.retire_clip(cid)
+            if src is not None and src.state is not SourceState.retired:
+                led.set_source_state(sid, SourceState.retired)
+            if mom is not None and mom.state is not MomentState.retired:
+                led.set_moment_state(mid, MomentState.retired)
+            if clp is not None and clp.state is not ClipState.retired:
+                led.retire_clip(cid)
             if bat is not None and bat.state is not BatchState.closed:
                 led.set_batch_state(bid, BatchState.closed)
     except _Refuse as r:
@@ -672,10 +836,17 @@ def discard_canary(cfg: Config, run_id: str) -> ActionResult:
     removed = _remove_run_dir(cfg, run_id)
     after = _map_digests(cfg)
     changed = {k: [before.get(k), after.get(k)] for k in (set(before) | set(after)) if before.get(k) != after.get(k)}
-    return _ok({"run_id": run_id, "retired": {"source": sid, "moment": mid, "clip": cid},
-                                 "batch_closed": bid, "files_removed": removed,
-                                 "already_terminal": already_terminal,
-                                 "map_digests_changed": changed, "terminal": True})
+    return _ok(
+        {
+            "run_id": run_id,
+            "retired": {"source": sid, "moment": mid, "clip": cid},
+            "batch_closed": bid,
+            "files_removed": removed,
+            "already_terminal": already_terminal,
+            "map_digests_changed": changed,
+            "terminal": True,
+        }
+    )
 
 
 def _remove_run_dir(cfg: Config, run_id: str) -> int:
@@ -686,13 +857,14 @@ def _remove_run_dir(cfg: Config, run_id: str) -> int:
     try:
         contained = _assert_contained(root, run_dir)
     except ValueError:
-        return 0                                  # refuse to delete anything outside the owned root
+        return 0  # refuse to delete anything outside the owned root
     n = sum(1 for _ in contained.rglob("*") if _.is_file())
     shutil.rmtree(contained)
     return n
 
 
 # ---------- cancel an awaiting/queued canary Post (before possible network acceptance) ----------
+
 
 def _authenticated_run_for_post(cfg: Config, led: Ledger, post) -> tuple[Optional[dict], Optional[Path], Optional[str]]:
     """Locate the ONE authenticated canary run whose recomputed identities match the Post's Clip AND Batch,
@@ -717,8 +889,14 @@ def _authenticated_run_for_post(cfg: Config, led: Ledger, post) -> tuple[Optiona
         if identity["clip_id"] == post.parent_id and identity["batch_id"] == (post.batch_id or ""):
             matches.append((identity, run_dir, rec))
     if len(matches) != 1:
-        return None, None, (f"post {post.id} does not map to exactly one authenticated canary run "
-                            f"({len(matches)} matched) — refusing")
+        return (
+            None,
+            None,
+            (
+                f"post {post.id} does not map to exactly one authenticated canary run "
+                f"({len(matches)} matched) — refusing"
+            ),
+        )
     identity, run_dir, rec = matches[0]
     perrs = _validate_expected_lineage(cfg, led, identity, run_dir, mode=_MODE_LIVE, rec=rec)
     if perrs:
@@ -756,7 +934,9 @@ def cancel_canary_post(cfg: Config, post_id: str, *, reason: str) -> ActionResul
     ev = _has_provider_evidence(post)
     if ev is not None:
         return _err(f"cancel refuses a post carrying {ev}")
-    bounded = (_CANARY_REASON_PREFIX + redact(reason or "", limit=_REASON_MAX))[:_REASON_MAX + len(_CANARY_REASON_PREFIX)]
+    bounded = (_CANARY_REASON_PREFIX + redact(reason or "", limit=_REASON_MAX))[
+        : _REASON_MAX + len(_CANARY_REASON_PREFIX)
+    ]
     try:
         with Ledger.transaction(cfg) as led:
             cur = led.posts.get(post_id)
@@ -769,7 +949,7 @@ def cancel_canary_post(cfg: Config, post_id: str, *, reason: str) -> ActionResul
             ev2 = _has_provider_evidence(cur)
             if ev2 is not None:
                 raise _Refuse(f"post gained {ev2} under lock — refusing (possible acceptance)")
-            _id2, _rd2, ferr2 = _authenticated_run_for_post(cfg, led, cur)   # ledger-dependent re-validation
+            _id2, _rd2, ferr2 = _authenticated_run_for_post(cfg, led, cur)  # ledger-dependent re-validation
             if ferr2 is not None:
                 raise _Refuse(ferr2)
             led.set_post_state(post_id, PostState.retired, error_reason=bounded)
@@ -786,12 +966,16 @@ def cancel_canary_post(cfg: Config, post_id: str, *, reason: str) -> ActionResul
 
 # ---------- small local helpers ----------
 
+
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
+
 def _write_json_atomic(p: Path, obj) -> None:
     from fanops.controlio import write_json_atomic
+
     write_json_atomic(p, obj)
+
 
 def _map_digests(cfg: Config) -> dict:
     if not Path(cfg.ledger_path).exists():
@@ -805,6 +989,7 @@ def _map_digests(cfg: Config) -> dict:
     finally:
         con.close()
     return out
+
 
 def _audit_has_mint_evidence(cfg: Config, *, bid: str, cid: str, run_id: str) -> bool:
     path = cfg.control / "studio_audit.log"

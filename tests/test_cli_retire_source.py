@@ -19,7 +19,7 @@ def test_retire_source_preview_is_read_only(tmp_path, monkeypatch, capsys):
     cfg = Config(root=tmp_path)
     clip_path = tmp_path / "c0.mp4"
     _seed_with_clip(cfg, clip_path)
-    before = (cfg.ledger_path.read_bytes() if cfg.ledger_path.exists() else b"")
+    before = cfg.ledger_path.read_bytes() if cfg.ledger_path.exists() else b""
     assert main(["retire-source", "src_x"]) == 0
     assert (cfg.ledger_path.read_bytes() if cfg.ledger_path.exists() else b"") == before
     assert clip_path.exists()
@@ -41,6 +41,7 @@ def test_retire_source_confirm_snapshots_audits_and_cascades(tmp_path, monkeypat
     snaps = list(cfg.control.glob("ledger.snapshot.*.sqlite"))
     assert snaps, "a restorable pre-retire snapshot must exist before mutation"
     from fanops import ledger_wipe
+
     assert ledger_wipe.snapshot_is_restorable(snaps[0], cfg)
     audit = (cfg.control / "studio_audit.log").read_text(encoding="utf-8").splitlines()
     assert len(audit) == 1
@@ -55,6 +56,7 @@ def test_retire_source_refuses_unrestorable_snapshot_no_unlink(tmp_path, monkeyp
     clip_path = tmp_path / "c0.mp4"
     _seed_with_clip(cfg, clip_path)
     from fanops import ledger_wipe
+
     monkeypatch.setattr(ledger_wipe, "snapshot_is_restorable", lambda _p, _cfg: False)
     assert main(["retire-source", "src_x", "--i-understand-this-deletes-unshipped-media"]) == 2
     assert clip_path.exists()

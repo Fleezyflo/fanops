@@ -3,6 +3,7 @@ wording per surface — opsec + platform fit). ingest_captions() validates each,
 brand-risk HOLD in BOTH English and Arabic (FIX F33), REQUIRES a caption for every requested
 surface (FIX F74 — no silent default), stores clean captions keyed by the documented
 'account/platform' contract (FIX F43), and advances only if nothing is held."""
+
 from __future__ import annotations
 import json
 import logging
@@ -11,17 +12,20 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import ClipState, Platform, CaptionSet
 from fanops.agentstep import write_request, read_response, request_path
+
 # Creative-variation v2: the SAFE half of the A/B loop. Imported here (caption side) ONLY — the
 # amplify/delete-cascade path (track.py/pipeline.py) MUST stay blind to the learner (C1 invariant,
 # enforced by an isolation grep test). Bound at module scope so request_captions' fail-open path is
 # unit-patchable (tests monkeypatch fanops.caption.best_hooks to prove a raising scorer is swallowed).
 from fanops.variant_learning import best_hooks
+
 # Creative-variation v3 (the bandit): the alternative OWN-surface allocator, selected by
 # FANOPS_VARIANT_UCB inside _learned_hooks. SAME safe caption-request side as best_hooks (the
 # amplify/delete path stays blind to it; isolation tests enforce it). Bound at module scope so the
 # fail-open path is unit-patchable (tests monkeypatch fanops.caption.ucb_rank to prove a raising
 # scorer is swallowed). variant_amplify keeps using best_hooks as its floor — v3 does not change that.
 from fanops.variant_learning import ucb_rank
+
 # Cross-surface transfer (the v2 follow-up): SAME safe side as best_hooks — imported here ONLY
 # (the amplify/delete path stays blind to it; the isolation tests enforce it). Bound at module scope
 # so request_captions' fail-open path is unit-patchable (tests monkeypatch fanops.caption.transferred_hooks).
@@ -29,10 +33,22 @@ from fanops.variant_transfer import transferred_hooks
 from fanops.persona_directives import caption_directive
 from fanops.hashtags import ship_from_lock, _dedupe_norm
 from fanops.control import load_guidance
-from fanops.caption_compose import (_hashtag_metrics_for, _lock_fingerprint, _source_lock_completed,
-                                    _source_lock_measurements, _source_lock_tags)
-from fanops.caption_ingest import (_caption_entry, _lang_base, _platform_for_surface, _request_surfaces,
-                                    _tags_in, brand_risk_flag, is_tags_only_caption)
+from fanops.caption_compose import (
+    _hashtag_metrics_for,
+    _lock_fingerprint,
+    _source_lock_completed,
+    _source_lock_measurements,
+    _source_lock_tags,
+)
+from fanops.caption_ingest import (
+    _caption_entry,
+    _lang_base,
+    _platform_for_surface,
+    _request_surfaces,
+    _tags_in,
+    brand_risk_flag,
+    is_tags_only_caption,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -42,7 +58,8 @@ VARIATION_AXES = ("hook_string", "caption_angle", "hook_placement")
 
 
 def _surface_str(account: str, platform: Platform) -> str:
-    return f"{account}/{platform.value}"                  # the documented lookup contract
+    return f"{account}/{platform.value}"  # the documented lookup contract
+
 
 def caption_request_stale(cfg: Config, clip_id: str, want_surfaces: list[tuple[str, Platform]]) -> bool:
     """True when the on-disk caption gate must be (re)opened: no request yet, or the requested surface
@@ -61,7 +78,7 @@ def caption_request_stale(cfg: Config, clip_id: str, want_surfaces: list[tuple[s
         return True
     if got != want:
         return True
-    if any(not surface_platform.get(s) for s in got):      # missing platform -> regenerate next pass
+    if any(not surface_platform.get(s) for s in got):  # missing platform -> regenerate next pass
         return True
     try:
         req = json.loads(request_path(cfg, "captions", clip_id).read_text())
@@ -93,8 +110,8 @@ def caption_request_stale(cfg: Config, clip_id: str, want_surfaces: list[tuple[s
                 return True
     return False
 
-def _learned_hooks(led: Ledger, cfg: Config,
-                   surfaces: list[tuple[str, Platform]]) -> list[str]:
+
+def _learned_hooks(led: Ledger, cfg: Config, surfaces: list[tuple[str, Platform]]) -> list[str]:
     """Creative-variation v2 — the loop-closing read. When FANOPS_VARIANT_LEARNING is on, ask the
     gated scorer for each surface's trustworthy winning hook and return the de-duplicated union
     (insertion order preserved -> deterministic). Gated OFF by default -> []. FAIL-OPEN: any error
@@ -104,7 +121,7 @@ def _learned_hooks(led: Ledger, cfg: Config,
     try:
         learned: list[str] = []
         seen: set[str] = set()
-        scorer = ucb_rank if cfg.variant_ucb else best_hooks   # v3 bandit vs v2 gated-greedy
+        scorer = ucb_rank if cfg.variant_ucb else best_hooks  # v3 bandit vs v2 gated-greedy
         for acct, plat in surfaces:
             for h in scorer(led, cfg, acct, plat):
                 if h not in seen:
@@ -115,8 +132,8 @@ def _learned_hooks(led: Ledger, cfg: Config,
         logger.warning("variant_learning hint skipped (fail-open)", exc_info=True)
         return []
 
-def _transferred_hooks(led: Ledger, cfg: Config, accounts,
-                       surfaces: list[tuple[str, Platform]]) -> list[str]:
+
+def _transferred_hooks(led: Ledger, cfg: Config, accounts, surfaces: list[tuple[str, Platform]]) -> list[str]:
     """Cross-surface transfer — the cold-start prior. When FANOPS_VARIANT_TRANSFER is on, ask the
     gated transfer scorer for each surface's borrowed STYLE(s) and return the de-duplicated union
     (insertion order preserved -> deterministic). Gated OFF by default, or no accounts registry -> [].
@@ -124,9 +141,10 @@ def _transferred_hooks(led: Ledger, cfg: Config, accounts,
     if not cfg.variant_transfer or accounts is None:
         return []
     from fanops.validation_gate import learning_validated
+
     if not learning_validated(cfg):
-        return []                              # VALIDATION-FROZEN (Phase 2): never bias a caption toward a style
-                                               # measured on an UNCONFIRMED lift — mirrors variant_amplify's gate
+        return []  # VALIDATION-FROZEN (Phase 2): never bias a caption toward a style
+        # measured on an UNCONFIRMED lift — mirrors variant_amplify's gate
     try:
         out: list[str] = []
         seen: set[str] = set()
@@ -141,8 +159,9 @@ def _transferred_hooks(led: Ledger, cfg: Config, accounts,
         return []
 
 
-def request_captions(led: Ledger, cfg: Config, clip_id: str,
-                     surfaces: list[tuple[str, Platform]], accounts=None) -> Ledger:
+def request_captions(
+    led: Ledger, cfg: Config, clip_id: str, surfaces: list[tuple[str, Platform]], accounts=None
+) -> Ledger:
     clip = led.clips[clip_id]
     moment = led.moments[clip.parent_id]
     src = led.sources.get(moment.parent_id)
@@ -151,6 +170,7 @@ def request_captions(led: Ledger, cfg: Config, clip_id: str,
     from fanops.window_math import fit_window
     from fanops.speech_trust import excerpt_for_window
     from fanops.moments import _peak_in_segments, _peak_in_window, _window_frames
+
     dur = src.duration or 0.0
     hi = dur if dur > 0 else float("inf")
     cs, ce = fit_window(moment.start, moment.end, dur, lo=0.0, hi=hi)
@@ -199,10 +219,15 @@ def request_captions(led: Ledger, cfg: Config, clip_id: str,
         "language": src.language if src else None,
         "guidance": load_guidance(cfg),
         "lock_fingerprint": _lock_fingerprint(lock),
-        "surfaces": [{"surface": _surface_str(acct, plat), "platform": plat.value,
-                      **({"persona": pv} if (pv := personas.get(acct)) else {}),
-                      **({"hashtag_store": lock} if lock else {})}
-                     for acct, plat in surfaces],
+        "surfaces": [
+            {
+                "surface": _surface_str(acct, plat),
+                "platform": plat.value,
+                **({"persona": pv} if (pv := personas.get(acct)) else {}),
+                **({"hashtag_store": lock} if lock else {}),
+            }
+            for acct, plat in surfaces
+        ],
         **({"hashtag_metrics": hashtag_metrics} if hashtag_metrics else {}),
         # variation v2: only present when a surface crossed the trust gate -> OFF/below-gate keeps
         # the payload byte-identical to pre-v2 (caption_prompt renders this block when present).
@@ -215,10 +240,11 @@ def request_captions(led: Ledger, cfg: Config, clip_id: str,
     led.set_clip_state(clip_id, ClipState.captions_requested)
     return led
 
+
 def ingest_captions(led: Ledger, cfg: Config, clip_id: str) -> Ledger:
     cs = read_response(cfg, "captions", clip_id, CaptionSet)
     if cs is None:
-        return led                                       # pending or stale
+        return led  # pending or stale
     clip = led.clips[clip_id]
     # the clip's source language is the contract the caption must match (AUDIT H5).
     src = led.sources.get(led.moments[clip.parent_id].parent_id)
@@ -249,24 +275,30 @@ def ingest_captions(led: Ledger, cfg: Config, clip_id: str) -> Ledger:
         item_base = _lang_base(item.language)
         if src_base and item_base and item_base != src_base:
             clip.held = True
-            clip.held_reason = (f"caption language {item.language!r} != source language "
-                                f"{src.language!r} for {item.surface}")
+            clip.held_reason = (
+                f"caption language {item.language!r} != source language {src.language!r} for {item.surface}"
+            )
             led.set_clip_state(clip_id, ClipState.held)
             return led
-        reason = brand_risk_flag(item.caption, cfg)          # audit b: honor tuning.json override
+        reason = brand_risk_flag(item.caption, cfg)  # audit b: honor tuning.json override
         # brand-risk runs on the ORIGINAL caption (the guardrail stays on what the model wrote);
         if reason and held_reason is None:
             held_reason = reason
         # ...THEN ship picks ∩ sidecar lock. Request hashtag_store is the menu, not membership.
-        _platform_for_surface(item.surface, surface_platform)   # AGENT-6: request platform still required
+        _platform_for_surface(item.surface, surface_platform)  # AGENT-6: request platform still required
         picks = item.hashtags or _tags_in(item.caption)
-        tags = ship_from_lock(picks, _source_lock_tags(cfg, src),
-                              artist_name=cfg.artist_name,
-                              measurements=_source_lock_measurements(cfg, src))
+        tags = ship_from_lock(
+            picks,
+            _source_lock_tags(cfg, src),
+            artist_name=cfg.artist_name,
+            measurements=_source_lock_measurements(cfg, src),
+        )
         clip.meta_captions[item.surface] = _caption_entry(
-            tags, [str(h) for h in (item.hashtags or [])],
+            tags,
+            [str(h) for h in (item.hashtags or [])],
             caption=(item.caption or "").strip(),
-            tag_sources={t: "lock" for t in tags})
+            tag_sources={t: "lock" for t in tags},
+        )
         if is_tags_only_caption(item.caption, item.hashtags):
             tags_only = True
     answered = {item.surface for item in cs.items}
@@ -280,9 +312,9 @@ def ingest_captions(led: Ledger, cfg: Config, clip_id: str) -> Ledger:
     if held_reason:
         clip.held = True
         clip.held_reason = held_reason
-        led.set_clip_state(clip_id, ClipState.held)     # FIX: explicit held state, not 'rendered'
+        led.set_clip_state(clip_id, ClipState.held)  # FIX: explicit held state, not 'rendered'
         return led
     clip.held = False
-    clip.held_reason = None                              # a clean re-ingest must not keep a prior hold's reason (held=False -> held_reason=None)
+    clip.held_reason = None  # a clean re-ingest must not keep a prior hold's reason (held=False -> held_reason=None)
     led.set_clip_state(clip_id, ClipState.captioned)
     return led

@@ -20,6 +20,7 @@ rollback snapshot, the write lock it guarded and the audit record of what it cha
 mutates the ledger, and the mechanical acceptance for that is a zero-hit grep for the writer symbols —
 so do not name them again in this file, not even in prose.
 """
+
 from __future__ import annotations
 
 from fanops.config import Config
@@ -68,5 +69,7 @@ def cmd_posts_reconcile_retired(cfg: Config, args) -> int:
         for handle, n in sorted(by_account.items(), key=lambda kv: (-kv[1], kv[0])):
             print(f"  {handle:<24} {n:>5}")
 
-    print(f"\n{len(targets)} post(s) under a retired lineage carry a non-terminal label — read-only census; suppression is DERIVED, nothing to write.")
+    print(
+        f"\n{len(targets)} post(s) under a retired lineage carry a non-terminal label — read-only census; suppression is DERIVED, nothing to write."
+    )
     return 0

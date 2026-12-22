@@ -8,6 +8,7 @@ renders. This verb recuts awaiting-only files IN PLACE using the PROVED crop —
 Reuses `MigrationLock` (`reframe.lock`). A stale lock is an operator unlink; `fanops reframe
 --status` will not understand `or_` run dirs under `07_reports/overlay_reburn/`.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -36,8 +37,15 @@ from fanops.log import get_logger
 from fanops.models import PostState, _LIVE_POST_STATES
 from fanops.pipeline_run import set_paused
 from fanops.reframe import (
-    Candidate, Reconstruction, ReframePaths, _delta_keys, _is_bare_clip,
-    _seed_scratch_vstart, _top_bias_candidates, _window_candidates, snapshot_ledger,
+    Candidate,
+    Reconstruction,
+    ReframePaths,
+    _delta_keys,
+    _is_bare_clip,
+    _seed_scratch_vstart,
+    _top_bias_candidates,
+    _window_candidates,
+    snapshot_ledger,
 )
 
 OVERLAY_KEYS = {"ass"}
@@ -58,8 +66,6 @@ def _scratch_ledger(paths: ReframePaths) -> Ledger:
     return Ledger.load(paths.scratch_cfg)
 
 
-
-
 def _is_http(url) -> bool:
     return isinstance(url, str) and url.startswith(("http://", "https://"))
 
@@ -77,7 +83,7 @@ def _hosted_http(c, posts) -> bool:
     if _is_http(getattr(c, "media_url", None)):
         return True
     for p in posts:
-        for u in (getattr(p, "media_urls", None) or []):
+        for u in getattr(p, "media_urls", None) or []:
             if _is_http(u):
                 return True
     return False
@@ -131,8 +137,7 @@ def prove_payload(paths: ReframePaths, cfg: Config, led: Ledger, c, fp_stored: s
         cs, ce = win
         try:
             res = framing._resolve(cfg, src, cs, ce, capture_failures=True)
-            crops = [((res.focus, res.track, res.content_type), "crop:resolve"),
-                     ((None, None, None), "crop:centered")]
+            crops = [((res.focus, res.track, res.content_type), "crop:resolve"), ((None, None, None), "crop:centered")]
         except Exception as exc:
             get_logger(cfg)("overlay_reburn", c.id, "resolve_failed", reason=type(exc).__name__)
             crops = [((None, None, None), "crop:centered")]
@@ -140,8 +145,18 @@ def prove_payload(paths: ReframePaths, cfg: Config, led: Ledger, c, fp_stored: s
             for tb, tlab in _top_bias_candidates(m, cfg):
                 for (focus, track, ct), clab in crops:
                     payload = _render_fingerprint_payload(
-                        src.source_path, cs, ce, c.aspect.value, src.width or 0, src.height or 0,
-                        ass, top_bias=tb, focus=focus, track=track, content_type=ct)
+                        src.source_path,
+                        cs,
+                        ce,
+                        c.aspect.value,
+                        src.width or 0,
+                        src.height or 0,
+                        ass,
+                        top_bias=tb,
+                        focus=focus,
+                        track=track,
+                        content_type=ct,
+                    )
                     key = fingerprint_payload_bytes(payload)
                     lab = f"{wlab}|{alab}|{tlab}|{clab}"
                     if key in by_bytes:
@@ -150,8 +165,7 @@ def prove_payload(paths: ReframePaths, cfg: Config, led: Ledger, c, fp_stored: s
                     else:
                         by_bytes[key] = Candidate(payload, (lab,))
 
-    hits = [cand for blob, cand in by_bytes.items()
-            if hashlib.sha256(blob).hexdigest() == fp_stored]
+    hits = [cand for blob, cand in by_bytes.items() if hashlib.sha256(blob).hexdigest() == fp_stored]
     if len(hits) == 1:
         return Reconstruction(True, hits[0].payload, hits[0].labels, len(by_bytes), 1)
     return Reconstruction(False, None, (), len(by_bytes), len(hits))
@@ -201,7 +215,7 @@ def _classify_clip(paths: ReframePaths, cfg: Config, led: Ledger, c) -> dict:
         return _row(c, classification="supercut", reason="moment has segments")
     if not _is_bare_clip(c):
         return _row(c, classification="stitch", reason="clip id is not its content address")
-    hook = ((m.hook or "").strip())
+    hook = (m.hook or "").strip()
     if not hook:
         return _row(c, classification="empty_hook", reason="moment hook is empty")
     src = led.sources.get(m.parent_id)
@@ -214,34 +228,60 @@ def _classify_clip(paths: ReframePaths, cfg: Config, led: Ledger, c) -> dict:
         return _row(c, classification="missing_input", reason="no {cid}.render.json")
 
     rec = prove_payload(paths, cfg, led, c, fp_stored)
-    base = _row(c, fp_stored=fp_stored, reconstruction_proved=rec.proved,
-                candidate_payloads_tried=rec.tried, winning_provenance_labels=list(rec.labels))
+    base = _row(
+        c,
+        fp_stored=fp_stored,
+        reconstruction_proved=rec.proved,
+        candidate_payloads_tried=rec.tried,
+        winning_provenance_labels=list(rec.labels),
+    )
     if rec.matches == 0 or not rec.proved:
         return {**base, "classification": "unreconstructable", "reason": "could not reproduce fp_stored"}
     if rec.matches >= 2:
-        return {**base, "classification": "reconstruction_ambiguous", "reason": "two or more distinct payloads hash to fp"}
+        return {
+            **base,
+            "classification": "reconstruction_ambiguous",
+            "reason": "two or more distinct payloads hash to fp",
+        }
 
     proved = rec.payload
-    ass_new, _hbf = _build_ass_text(led, cfg, c.parent_id, c.id, c.aspect,
-                                    clip_start=proved["cs"], clip_end=proved["ce"])
+    ass_new, _hbf = _build_ass_text(
+        led, cfg, c.parent_id, c.id, c.aspect, clip_start=proved["cs"], clip_end=proved["ce"]
+    )
     if not ass_new or not str(ass_new).strip():
         return {**base, "classification": "empty_hook", "reason": "today's _build_ass_text is empty"}
     payload_new = _payload_with_new_ass(proved, ass_new)
     delta = _delta_keys(proved, payload_new)
     skip = _delta_class(delta)
     if skip:
-        return {**base, "classification": skip, "reason": f"delta {delta}",
-                "payload_old": proved, "payload_new": payload_new, "payload_delta": delta}
+        return {
+            **base,
+            "classification": skip,
+            "reason": f"delta {delta}",
+            "payload_old": proved,
+            "payload_new": payload_new,
+            "payload_delta": delta,
+        }
     fp_new = fingerprint_of_payload(payload_new)
-    return {**base, "classification": "eligible", "reason": "awaiting+ass-only",
-            "fp_new": fp_new, "payload_old": proved, "payload_new": payload_new,
-            "payload_delta": delta}
+    return {
+        **base,
+        "classification": "eligible",
+        "reason": "awaiting+ass-only",
+        "fp_new": fp_new,
+        "payload_old": proved,
+        "payload_new": payload_new,
+        "payload_delta": delta,
+    }
 
 
 def _render_args(payload: dict) -> dict:
     return {
-        "src_path": payload["src"], "cs": payload["cs"], "ce": payload["ce"],
-        "aspect": payload["aspect"], "src_w": payload["w"], "src_h": payload["h"],
+        "src_path": payload["src"],
+        "cs": payload["cs"],
+        "ce": payload["ce"],
+        "aspect": payload["aspect"],
+        "src_w": payload["w"],
+        "src_h": payload["h"],
         "top_bias": bool(payload.get("top_bias")),
         "focus": tuple(payload["focus"]) if payload.get("focus") else None,
         "track": [tuple(s) for s in payload["track"]] if payload.get("track") else None,
@@ -254,9 +294,14 @@ class RunDirs(ac.RunDirsBase):
     @classmethod
     def build(cls, cfg: Config, run_id: str) -> "RunDirs":
         root = cfg.reports / "overlay_reburn" / run_id
-        return cls(root=root, backups=root / "backups", staging=root / "staging",
-                   journal=root / "journal.jsonl", plan=root / "plan.json",
-                   summary=root / "summary.json")
+        return cls(
+            root=root,
+            backups=root / "backups",
+            staging=root / "staging",
+            journal=root / "journal.jsonl",
+            plan=root / "plan.json",
+            summary=root / "summary.json",
+        )
 
 
 def new_run_id(stamp: float | None = None) -> str:
@@ -285,26 +330,39 @@ def _veto_live(led, c) -> str | None:
     return None
 
 
-def apply_clip(paths: ReframePaths, dirs: RunDirs, led, row: dict, *, run_id: str,
-               prod_cfg: Config | None = None) -> dict:
+def apply_clip(
+    paths: ReframePaths, dirs: RunDirs, led, row: dict, *, run_id: str, prod_cfg: Config | None = None
+) -> dict:
     """BACK UP -> RENDER TO STAGING -> VALIDATE -> COMMIT mp4, then .ass, then sidecar."""
     cid = row["clip_id"]
-    rec: dict = {"run_id": run_id, "clip_id": cid, "fp_old": row["fp_old"], "fp_new": row["fp_new"],
-                 "payload_delta": row.get("payload_delta") or ["ass"]}
+    rec: dict = {
+        "run_id": run_id,
+        "clip_id": cid,
+        "fp_old": row["fp_old"],
+        "fp_new": row["fp_new"],
+        "payload_delta": row.get("payload_delta") or ["ass"],
+    }
     state = ac.inspect_clip(dirs, row)
     if state == ac.COMMITTED:
         return {**rec, "phase": "skip", "status": "already_committed"}
     if state == ac.AMBIGUOUS:
-        return {**rec, "phase": "stop", "status": "AMBIGUOUS",
-                "error": "disk state matches no known phase — explicit repair required"}
+        return {
+            **rec,
+            "phase": "stop",
+            "status": "AMBIGUOUS",
+            "error": "disk state matches no known phase — explicit repair required",
+        }
     if state == ac.TORN:
         ass_new = row.get("ass_new") or (row.get("payload_new") or {}).get("ass") or ""
         if ass_new:
             overlay.write_ass(ass_new, row["ass_path"])
         ra._write_sidecar_atomic(row["sidecar_path"], row["fp_new"])
-        return {**rec, "phase": "heal", "status": "healed_sidecar",
-                "final": {"media_sha256": ac.sha256_file(row["media_path"]),
-                          "fp": ac.stored_fp(Path(row["sidecar_path"]))}}
+        return {
+            **rec,
+            "phase": "heal",
+            "status": "healed_sidecar",
+            "final": {"media_sha256": ac.sha256_file(row["media_path"]), "fp": ac.stored_fp(Path(row["sidecar_path"]))},
+        }
 
     c = led.clips.get(cid) if hasattr(led, "clips") else None
     if c is not None:
@@ -315,8 +373,12 @@ def apply_clip(paths: ReframePaths, dirs: RunDirs, led, row: dict, *, run_id: st
     proved = row["payload_old"]
     rargs = _render_args(proved)
     if rargs["content_type"] == framing.RENDER_STACK_PAIR:
-        return {**rec, "phase": "refuse", "status": "STACK_PAIR_REFUSED",
-                "error": "refusing stack-pair — render_reframed fail-open would center"}
+        return {
+            **rec,
+            "phase": "refuse",
+            "status": "STACK_PAIR_REFUSED",
+            "error": "refusing stack-pair — render_reframed fail-open would center",
+        }
 
     backups = ac.backup_clip(dirs, row)
     rec["backup"] = backups
@@ -324,17 +386,34 @@ def apply_clip(paths: ReframePaths, dirs: RunDirs, led, row: dict, *, run_id: st
     ass_new = row.get("ass_new") or (row.get("payload_new") or {}).get("ass") or ""
     focus, track, ct = rargs["focus"], rargs["track"], rargs["content_type"]
     payload_actual = _render_fingerprint_payload(
-        rargs["src_path"], rargs["cs"], rargs["ce"], rargs["aspect"],
-        rargs["src_w"], rargs["src_h"], ass_new, top_bias=rargs["top_bias"],
-        focus=focus, track=track, content_type=ct)
+        rargs["src_path"],
+        rargs["cs"],
+        rargs["ce"],
+        rargs["aspect"],
+        rargs["src_w"],
+        rargs["src_h"],
+        ass_new,
+        top_bias=rargs["top_bias"],
+        focus=focus,
+        track=track,
+        content_type=ct,
+    )
     fp_actual = fingerprint_of_payload(payload_actual)
     if fp_actual != row["fp_new"]:
-        return {**rec, "phase": "refuse", "status": "FINGERPRINT_DIVERGED",
-                "error": f"inputs hash to {fp_actual[:16]} but plan proved {row['fp_new'][:16]}"}
+        return {
+            **rec,
+            "phase": "refuse",
+            "status": "FINGERPRINT_DIVERGED",
+            "error": f"inputs hash to {fp_actual[:16]} but plan proved {row['fp_new'][:16]}",
+        }
     drift = _delta_keys(proved, payload_actual)
     if set(drift) - OVERLAY_KEYS:
-        return {**rec, "phase": "refuse", "status": "EXTRA_DELTA",
-                "error": f"a re-render would also change {sorted(set(drift) - OVERLAY_KEYS)}"}
+        return {
+            **rec,
+            "phase": "refuse",
+            "status": "EXTRA_DELTA",
+            "error": f"a re-render would also change {sorted(set(drift) - OVERLAY_KEYS)}",
+        }
 
     staged_mp4 = dirs.staging / f"{cid}.mp4"
     staged_ass = dirs.staging / f"{cid}.ass"
@@ -345,9 +424,19 @@ def apply_clip(paths: ReframePaths, dirs: RunDirs, led, row: dict, *, run_id: st
         extra_vf = None
     try:
         res = clipmod.render_reframed(
-            rargs["src_path"], str(staged_mp4), rargs["cs"], rargs["ce"], rargs["aspect"],
-            src_w=rargs["src_w"], src_h=rargs["src_h"], extra_vf=extra_vf,
-            top_bias=rargs["top_bias"], focus=focus, track=track, content_type=ct)
+            rargs["src_path"],
+            str(staged_mp4),
+            rargs["cs"],
+            rargs["ce"],
+            rargs["aspect"],
+            src_w=rargs["src_w"],
+            src_h=rargs["src_h"],
+            extra_vf=extra_vf,
+            top_bias=rargs["top_bias"],
+            focus=focus,
+            track=track,
+            content_type=ct,
+        )
     except (OSError, TimeoutError) as exc:
         if prod_cfg is not None:
             clipmod.log_render_failure(prod_cfg, cid, type(exc).__name__, None)
@@ -383,10 +472,16 @@ def apply_clip(paths: ReframePaths, dirs: RunDirs, led, row: dict, *, run_id: st
             _clear_file_media_url(prod_cfg, cid)
         except Exception as exc:
             get_logger(prod_cfg)("overlay_reburn", cid, "ledger_clear_failed", reason=type(exc).__name__)
-    return {**rec, "phase": "commit", "status": "MIGRATED",
-            "final": {"media_sha256": ac.sha256_file(row["media_path"]),
-                      "fp": ac.stored_fp(Path(row["sidecar_path"])),
-                      "bytes": Path(row["media_path"]).stat().st_size}}
+    return {
+        **rec,
+        "phase": "commit",
+        "status": "MIGRATED",
+        "final": {
+            "media_sha256": ac.sha256_file(row["media_path"]),
+            "fp": ac.stored_fp(Path(row["sidecar_path"])),
+            "bytes": Path(row["media_path"]).stat().st_size,
+        },
+    }
 
 
 def _plan_row(paths: ReframePaths, c, class_row: dict) -> dict:
@@ -398,19 +493,35 @@ def _plan_row(paths: ReframePaths, c, class_row: dict) -> dict:
     tw, th = clipmod._TARGETS.get(c.aspect.value, (None, None))
     st_size = mp4.stat().st_size if mp4.exists() else 0
     return {
-        "clip_id": cid, "moment_id": c.parent_id, "aspect": c.aspect.value,
-        "media_path": str(mp4), "sidecar_path": str(side), "ass_path": str(ass),
-        "preimage": {"media_sha256": ac.sha256_file(mp4), "sidecar_sha256": ac.sha256_file(side),
-                     "ass_file_sha256": ac.sha256_file(ass) if ass.exists() else None},
-        "fp_old": class_row["fp_stored"], "fp_new": class_row["fp_new"],
-        "payload_old": class_row["payload_old"], "payload_new": class_row["payload_new"],
+        "clip_id": cid,
+        "moment_id": c.parent_id,
+        "aspect": c.aspect.value,
+        "media_path": str(mp4),
+        "sidecar_path": str(side),
+        "ass_path": str(ass),
+        "preimage": {
+            "media_sha256": ac.sha256_file(mp4),
+            "sidecar_sha256": ac.sha256_file(side),
+            "ass_file_sha256": ac.sha256_file(ass) if ass.exists() else None,
+        },
+        "fp_old": class_row["fp_stored"],
+        "fp_new": class_row["fp_new"],
+        "payload_old": class_row["payload_old"],
+        "payload_new": class_row["payload_new"],
         "payload_delta": class_row["payload_delta"],
         "ass_new": class_row["payload_new"]["ass"],
-        "expect": {"duration": facts.get("duration"), "fps": facts.get("fps"),
-                   "has_audio": facts.get("has_audio"), "audio_channels": facts.get("audio_channels"),
-                   "audio_rate": facts.get("audio_rate"), "vcodec": facts.get("vcodec"),
-                   "audio_codec": facts.get("audio_codec"),
-                   "target_w": tw, "target_h": th, "st_size": st_size},
+        "expect": {
+            "duration": facts.get("duration"),
+            "fps": facts.get("fps"),
+            "has_audio": facts.get("has_audio"),
+            "audio_channels": facts.get("audio_channels"),
+            "audio_rate": facts.get("audio_rate"),
+            "vcodec": facts.get("vcodec"),
+            "audio_codec": facts.get("audio_codec"),
+            "target_w": tw,
+            "target_h": th,
+            "st_size": st_size,
+        },
     }
 
 
@@ -480,18 +591,36 @@ def _run_apply_body(cfg: Config, *, limit: int | None, scratch_root: Path) -> di
     for r in eligible:
         c = led.clips[r["clip_id"]]
         plan_rows.append(_plan_row(paths, c, r))
-    dirs.plan.write_text(json.dumps({"run_id": run_id, "clips": [
-        {k: v for k, v in row.items() if k not in ("payload_old", "payload_new", "ass_new")}
-        for row in plan_rows
-    ]}, indent=2, sort_keys=True, default=str))
+    dirs.plan.write_text(
+        json.dumps(
+            {
+                "run_id": run_id,
+                "clips": [
+                    {k: v for k, v in row.items() if k not in ("payload_old", "payload_new", "ass_new")}
+                    for row in plan_rows
+                ],
+            },
+            indent=2,
+            sort_keys=True,
+            default=str,
+        )
+    )
 
     if not plan_rows:
         class_totals = dict(Counter(r["classification"] for r in class_rows))
         _log_counts(cfg, class_totals, outcome="apply")
-        summary = {"run_id": run_id, "aborted": False, "totals": class_totals, "apply_totals": {},
-                   "planned": 0, "results": [], "run_dir": str(dirs.root)}
-        dirs.summary.write_text(json.dumps({k: v for k, v in summary.items() if k != "results"},
-                                           indent=2, sort_keys=True, default=str))
+        summary = {
+            "run_id": run_id,
+            "aborted": False,
+            "totals": class_totals,
+            "apply_totals": {},
+            "planned": 0,
+            "results": [],
+            "run_dir": str(dirs.root),
+        }
+        dirs.summary.write_text(
+            json.dumps({k: v for k, v in summary.items() if k != "results"}, indent=2, sort_keys=True, default=str)
+        )
         return summary
 
     need = 0
@@ -504,9 +633,13 @@ def _run_apply_body(cfg: Config, *, limit: int | None, scratch_root: Path) -> di
     have = ra.free_bytes(cfg.clips)
     if have < required:
         get_logger(cfg)("overlay_reburn", "-", "aborted_disk", have=have, required=required)
-        return {"run_id": run_id, "aborted": True, "status": "ABORTED_DISK",
-                "error": f"free {have} < required {required} (2x(backup+stage))",
-                "totals": dict(Counter(r["classification"] for r in class_rows))}
+        return {
+            "run_id": run_id,
+            "aborted": True,
+            "status": "ABORTED_DISK",
+            "error": f"free {have} < required {required} (2x(backup+stage))",
+            "totals": dict(Counter(r["classification"] for r in class_rows)),
+        }
 
     lock = ra.MigrationLock(cfg, run_id)
     lock.acquire()
@@ -516,13 +649,13 @@ def _run_apply_body(cfg: Config, *, limit: int | None, scratch_root: Path) -> di
         for row in plan_rows:
             c = live.clips.get(row["clip_id"])
             if c is None:
-                results.append({"clip_id": row["clip_id"], "status": "PREIMAGE_MISMATCH",
-                                "error": "clip vanished"})
+                results.append({"clip_id": row["clip_id"], "status": "PREIMAGE_MISMATCH", "error": "clip vanished"})
                 continue
             again = classify_clip(paths, paths.scratch_cfg, live, c)
             if again.get("classification") != "eligible":
-                results.append({"clip_id": row["clip_id"], "status": "REASSERT_SKIP",
-                                "error": again.get("classification")})
+                results.append(
+                    {"clip_id": row["clip_id"], "status": "REASSERT_SKIP", "error": again.get("classification")}
+                )
                 continue
             try:
                 out = apply_clip(paths, dirs, live, row, run_id=run_id, prod_cfg=cfg)
@@ -537,8 +670,16 @@ def _run_apply_body(cfg: Config, *, limit: int | None, scratch_root: Path) -> di
     totals = dict(Counter(r.get("status") or r.get("classification") for r in results))
     class_totals = dict(Counter(r["classification"] for r in class_rows))
     _log_counts(cfg, {**class_totals, **{f"apply:{k}": v for k, v in totals.items()}}, outcome="apply")
-    summary = {"run_id": run_id, "aborted": False, "totals": class_totals, "apply_totals": totals,
-               "planned": len(plan_rows), "results": results, "run_dir": str(dirs.root)}
-    dirs.summary.write_text(json.dumps({k: v for k, v in summary.items() if k != "results"},
-                                       indent=2, sort_keys=True, default=str))
+    summary = {
+        "run_id": run_id,
+        "aborted": False,
+        "totals": class_totals,
+        "apply_totals": totals,
+        "planned": len(plan_rows),
+        "results": results,
+        "run_dir": str(dirs.root),
+    }
+    dirs.summary.write_text(
+        json.dumps({k: v for k, v in summary.items() if k != "results"}, indent=2, sort_keys=True, default=str)
+    )
     return summary

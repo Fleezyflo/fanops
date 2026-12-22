@@ -9,6 +9,7 @@ DELETED in v2: as regexes they both over-fire (kill a legible 'he names the day 
 under-fire (miss third-person narration entirely), which is exactly why prompt-only quality capped at
 ~22%. Quality is the AUTHOR's alone: the editor+critic cascade this line once named was DELETED (#72) —
 no judge survives it. A rejected hook becomes None -> a clean clip (clean beats slop). Length is NOT gated; the prompt owns brevity."""
+
 from __future__ import annotations
 import re
 
@@ -21,10 +22,12 @@ import re
 # words and recur >>3) while letting 'you ever X' diverge on the 3rd word. This is mechanical feed-
 # HYGIENE (deterministic anti-repetition), not a quality judgment — the vision author owns quality.
 _TEMPLATE_PREFIX_TOKENS = 3
-_TEMPLATE_CLUSTER_MAX = 3                             # the (MAX+1)th hook sharing the 3-word opening is rejected
+_TEMPLATE_CLUSTER_MAX = 3  # the (MAX+1)th hook sharing the 3-word opening is rejected
+
 
 def _prefix_key(text: str) -> tuple:
     return tuple(re.findall(r"\w+", text.lower())[:_TEMPLATE_PREFIX_TOKENS])
+
 
 def is_weak_hook(text: str | None, used: set[str] = frozenset(), *, cluster_scope: set[str] | None = None) -> bool:
     """True if `text` is a hook to REJECT on MECHANICAL grounds only (empty / exact-dup / opening
@@ -36,14 +39,12 @@ def is_weak_hook(text: str | None, used: set[str] = frozenset(), *, cluster_scop
     not this mechanical floor. cluster_scope=None defaults to `used` (byte-identical to the single-set callers).
     Hook QUALITY (generic, narration, hype) is owned by the vision author (the prompt), not here."""
     if not text or not text.strip():
-        return True                                   # nothing to show
+        return True  # nothing to show
     low = text.strip().lower()
     if low in {u.strip().lower() for u in used}:
-        return True                                   # exact duplicate of another clip's hook (feed-wide)
-    scope = used if cluster_scope is None else cluster_scope   # default: today's behavior; callers narrow to one batch
+        return True  # exact duplicate of another clip's hook (feed-wide)
+    scope = used if cluster_scope is None else cluster_scope  # default: today's behavior; callers narrow to one batch
     key = _prefix_key(low)
     if key and sum(1 for u in scope if _prefix_key(u) == key) >= _TEMPLATE_CLUSTER_MAX:
-        return True                                   # >=3 hooks in this DECISION share the opening -> a template cluster
+        return True  # >=3 hooks in this DECISION share the opening -> a template cluster
     return False
-
-

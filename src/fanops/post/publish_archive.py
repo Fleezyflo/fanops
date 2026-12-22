@@ -1,4 +1,5 @@
 """Day-bucketed published-post archive (fail-open)."""
+
 from __future__ import annotations
 import json
 import logging
@@ -28,6 +29,7 @@ def _archive_published(cfg: Config, post: Post) -> None:
     blocker (a full disk must not strand a live post), and this stays outside the finalize transaction. Day =
     operator_local_day(published_at), else created_at, else scheduled_time, else now (MOL-735)."""
     from fanops.timeutil import operator_local_day
+
     try:
         day = None
         for ts in (post.published_at, post.created_at, post.scheduled_time):
@@ -40,7 +42,7 @@ def _archive_published(cfg: Config, post: Post) -> None:
         d = cfg.published / day
         d.mkdir(parents=True, exist_ok=True, mode=0o700)
         try:
-            os.chmod(d, 0o700)             # L2 (audit): tighten a pre-existing world-listable day dir too
+            os.chmod(d, 0o700)  # L2 (audit): tighten a pre-existing world-listable day dir too
         except OSError:
             pass
         hook = ""
@@ -48,17 +50,26 @@ def _archive_published(cfg: Config, post: Post) -> None:
         try:
             led = Ledger.load(cfg)
             hook = _moment_hook(led, post)
-        except Exception as exc:                          # hook lookup is best-effort enrichment — archive without it
+        except Exception as exc:  # hook lookup is best-effort enrichment — archive without it
             get_logger(cfg)("publish", post.id, "archive_hook_lookup_failed", err=str(exc)[:120])
         text, tags, _entry = send_caption(cfg, led, post)
         sent = post.sent_content
         caption = sent if isinstance(sent, str) else text
-        rec = {"post_id": post.id, "clip_id": post.parent_id, "account": post.account,
-               "platform": post.platform.value, "caption": caption, "hashtags": list(tags),
-               "public_url": post.public_url, "scheduled_time": post.scheduled_time,
-               "created_at": post.created_at, "published_at": post.published_at,
-               "render_id": post.render_id, "hook": hook,
-               "media": (post.media_urls[0] if post.media_urls else None)}
+        rec = {
+            "post_id": post.id,
+            "clip_id": post.parent_id,
+            "account": post.account,
+            "platform": post.platform.value,
+            "caption": caption,
+            "hashtags": list(tags),
+            "public_url": post.public_url,
+            "scheduled_time": post.scheduled_time,
+            "created_at": post.created_at,
+            "published_at": post.published_at,
+            "render_id": post.render_id,
+            "hook": hook,
+            "media": (post.media_urls[0] if post.media_urls else None),
+        }
         ap = d / f"{post.id}.json"
         # L2 (audit) + MOL-728: REPLACEMENT-atomic at 0600. mkstemp is born 0600, so the L2 property holds (no
         # write-then-chmod world-readable window), and os.replace means an interrupted re-archive — reconcile
@@ -68,6 +79,7 @@ def _archive_published(cfg: Config, post: Post) -> None:
     except Exception as exc:
         try:
             get_logger(cfg)("publish", post.id, "archive_error", err=str(exc)[:160])
-        except Exception as log_exc:                      # even the breadcrumb write failed — fall back to stdlib, never re-raise
+        except Exception as log_exc:  # even the breadcrumb write failed — fall back to stdlib, never re-raise
             logging.getLogger("fanops.post.run").warning(
-                "_archive_published: breadcrumb write failed for %s (%s)", post.id, log_exc)
+                "_archive_published: breadcrumb write failed for %s (%s)", post.id, log_exc
+            )

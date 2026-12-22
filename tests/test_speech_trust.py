@@ -10,8 +10,15 @@ from fanops.speech_trust import (
     _AVG_LOGPROB_MIN,
     _COMPRESSION_RATIO_MAX,
 )
-from tests.fixtures.speech_segments import (GOOD_AR, MUSIC_HALLUC, LOW_LOGPROB, LATIN_JUNK_AR,
-                                              CJK_JUNK_EN, LEGACY_EN, talk_seg)
+from tests.fixtures.speech_segments import (
+    GOOD_AR,
+    MUSIC_HALLUC,
+    LOW_LOGPROB,
+    LATIN_JUNK_AR,
+    CJK_JUNK_EN,
+    LEGACY_EN,
+    talk_seg,
+)
 
 
 def _seg(text, *, start=0.0, end=2.0, **kw):
@@ -31,7 +38,7 @@ def test_trust_tier_matrix():
     assert _trust_tier(CJK_JUNK_EN, src_lang="en") == "rejected"
     assert segment_trusted(CJK_JUNK_EN, src_lang="en") is False
     assert _trust_tier(LEGACY_EN, src_lang="en") == "degraded"
-    assert segment_trusted(LEGACY_EN, src_lang="en") is False   # degraded ≠ full
+    assert segment_trusted(LEGACY_EN, src_lang="en") is False  # degraded ≠ full
     empty = _seg("  ")
     assert _trust_tier(empty, src_lang="en") == "rejected"
     assert segment_trusted(empty, src_lang="en") is False
@@ -77,48 +84,66 @@ def test_segment_trusted_recomputes_ignoring_stale_stamp():
 
 def test_segment_metadata_pass_matrix():
     assert _segment_metadata_pass(GOOD_AR) is True
-    assert _segment_metadata_pass(MUSIC_HALLUC) is True                     # high no_speech, decoder confident
+    assert _segment_metadata_pass(MUSIC_HALLUC) is True  # high no_speech, decoder confident
     assert _segment_metadata_pass(LOW_LOGPROB) is False
     assert _segment_metadata_pass({**GOOD_AR, "avg_logprob": -1.5}) is False
     assert _segment_metadata_pass({**GOOD_AR, "compression_ratio": 3.0}) is False
     partial = {k: v for k, v in GOOD_AR.items() if k != "compression_ratio"}
     assert _segment_metadata_pass(partial) is False
     without_nsp = {k: v for k, v in GOOD_AR.items() if k != "no_speech_prob"}
-    assert _segment_metadata_pass(without_nsp) is True                     # no_speech_prob not required
+    assert _segment_metadata_pass(without_nsp) is True  # no_speech_prob not required
     assert _segment_metadata_pass({**GOOD_AR, "no_speech_prob": 0.99}) is True
     assert _segment_metadata_pass({**GOOD_AR, "avg_logprob": _AVG_LOGPROB_MIN}) is True
     assert _segment_metadata_pass({**GOOD_AR, "compression_ratio": _COMPRESSION_RATIO_MAX}) is True
 
 
 def test_trusted_segments_filters_full_tier_only():
-    segs = [_seg("good line", avg_logprob=-0.2, no_speech_prob=0.05, compression_ratio=1.2),
-            {**LOW_LOGPROB, "text": "noise"},
-            LEGACY_EN,
-            {**GOOD_AR, "trust_tier": "rejected", "trusted": False}]
+    segs = [
+        _seg("good line", avg_logprob=-0.2, no_speech_prob=0.05, compression_ratio=1.2),
+        {**LOW_LOGPROB, "text": "noise"},
+        LEGACY_EN,
+        {**GOOD_AR, "trust_tier": "rejected", "trusted": False},
+    ]
     out = trusted_segments(segs, src_lang="en")
     texts = [s["text"] for s in out]
     assert "good line" in texts
     assert "noise" not in texts
-    assert LEGACY_EN["text"] not in texts                              # degraded, not full
-    assert GOOD_AR["text"] in texts                                    # stale stamp ignored; quality keys win
+    assert LEGACY_EN["text"] not in texts  # degraded, not full
+    assert GOOD_AR["text"] in texts  # stale stamp ignored; quality keys win
 
 
 def test_window_has_trusted_speech_requires_full_tier_overlap_and_word_count():
-    src = Source(id="s1", source_path="/x.mp4", state=SourceState.transcribed, language="en",
-                 transcript=[_seg("they slept on me here", start=1.0, end=4.0,
-                                  avg_logprob=-0.2, no_speech_prob=0.05, compression_ratio=1.2),
-                             {**LOW_LOGPROB, "start": 10.0, "end": 12.0, "text": "noise"},
-                             {**LEGACY_EN, "start": 5.0, "end": 8.0}])   # degraded — no overlap credit
+    src = Source(
+        id="s1",
+        source_path="/x.mp4",
+        state=SourceState.transcribed,
+        language="en",
+        transcript=[
+            _seg(
+                "they slept on me here",
+                start=1.0,
+                end=4.0,
+                avg_logprob=-0.2,
+                no_speech_prob=0.05,
+                compression_ratio=1.2,
+            ),
+            {**LOW_LOGPROB, "start": 10.0, "end": 12.0, "text": "noise"},
+            {**LEGACY_EN, "start": 5.0, "end": 8.0},
+        ],
+    )  # degraded — no overlap credit
     assert window_has_trusted_speech(src, 0.0, 5.0) is True
     assert window_has_trusted_speech(src, 10.0, 13.0) is False
-    assert window_has_trusted_speech(src, 5.0, 9.0) is False           # legacy degraded only
+    assert window_has_trusted_speech(src, 5.0, 9.0) is False  # legacy degraded only
 
 
 def test_window_has_trusted_speech_fixture_matrix():
     """Plan D L3: full-tier overlap only; rejected/degraded/one-word -> False."""
+
     def _src(*segs, lang="en"):
-        return Source(id="s1", source_path="/x.mp4", state=SourceState.transcribed, language=lang,
-                      transcript=list(segs))
+        return Source(
+            id="s1", source_path="/x.mp4", state=SourceState.transcribed, language=lang, transcript=list(segs)
+        )
+
     ar = _src({**GOOD_AR, "start": 0.0, "end": 2.0}, lang="ar")
     assert window_has_trusted_speech(ar, 0.0, 2.5) is True
     hall = _src({**MUSIC_HALLUC, "start": 0.0, "end": 2.0})
@@ -132,27 +157,45 @@ def test_window_has_trusted_speech_fixture_matrix():
 
 
 def test_excerpt_for_window_joins_full_tier_only():
-    src = Source(id="s1", source_path="/x.mp4", state=SourceState.transcribed, language="en",
-                 transcript=[talk_seg("first trusted line", start=0.0, end=2.0),
-                             talk_seg("second trusted bit", start=2.0, end=4.0),
-                             {**LOW_LOGPROB, "start": 1.0, "end": 3.0, "text": "noise junk"},
-                             {**LEGACY_EN, "start": 3.0, "end": 5.0}])
+    src = Source(
+        id="s1",
+        source_path="/x.mp4",
+        state=SourceState.transcribed,
+        language="en",
+        transcript=[
+            talk_seg("first trusted line", start=0.0, end=2.0),
+            talk_seg("second trusted bit", start=2.0, end=4.0),
+            {**LOW_LOGPROB, "start": 1.0, "end": 3.0, "text": "noise junk"},
+            {**LEGACY_EN, "start": 3.0, "end": 5.0},
+        ],
+    )
     assert excerpt_for_window(src, 0.0, 5.0) == "first trusted line second trusted bit"
     assert excerpt_for_window(src, 0.0, 1.5) == "first trusted line"
     long = "word " * 80
-    src2 = Source(id="s2", source_path="/y.mp4", state=SourceState.transcribed, language="en",
-                  transcript=[talk_seg(long.strip(), start=0.0, end=10.0)])
+    src2 = Source(
+        id="s2",
+        source_path="/y.mp4",
+        state=SourceState.transcribed,
+        language="en",
+        transcript=[talk_seg(long.strip(), start=0.0, end=10.0)],
+    )
     assert len(excerpt_for_window(src2, 0.0, 10.0, max_chars=240)) == 240
 
 
 def test_excerpt_for_window_supercut_spans_omit_gap_speech():
     """A rendered supercut is the spans, not the envelope. One span keeps the window."""
-    src = Source(id="s1", source_path="/x.mp4", state=SourceState.transcribed, language="en",
-                 transcript=[talk_seg("inside first", start=14.0, end=18.0),
-                             talk_seg("gap bridge", start=20.0, end=34.0),
-                             talk_seg("inside second", start=40.0, end=54.0)])
+    src = Source(
+        id="s1",
+        source_path="/x.mp4",
+        state=SourceState.transcribed,
+        language="en",
+        transcript=[
+            talk_seg("inside first", start=14.0, end=18.0),
+            talk_seg("gap bridge", start=20.0, end=34.0),
+            talk_seg("inside second", start=40.0, end=54.0),
+        ],
+    )
     window = excerpt_for_window(src, 14.0, 54.0)
     assert window == "inside first gap bridge inside second"
     assert excerpt_for_window(src, 14.0, 54.0, spans=[(14.0, 54.0)]) == window
-    assert excerpt_for_window(src, 14.0, 54.0, spans=[(14.0, 18.0), (40.0, 54.0)]) == (
-        "inside first inside second")
+    assert excerpt_for_window(src, 14.0, 54.0, spans=[(14.0, 18.0), (40.0, 54.0)]) == ("inside first inside second")

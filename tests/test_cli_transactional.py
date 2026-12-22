@@ -2,6 +2,7 @@
 
 Iron law: call cli.main / named cmd_*; mock only requests. No fanops.* setattr.
 """
+
 import json
 
 from fanops.cli import main
@@ -39,19 +40,44 @@ def _save_empty(tmp_path):
 
 def _analyzed(led, pid, *, lift, sid="src_1"):
     if sid not in led.sources:
-        led.add_source(Source(
-            id=sid, source_path="/s.mp4", state=SourceState.moments_decided, duration=30.0,
-            transcript=[{"start": 14, "end": 18, "text": "they slept on me"}],
-            signal_peaks=[], meta={"transcribed": True}))
+        led.add_source(
+            Source(
+                id=sid,
+                source_path="/s.mp4",
+                state=SourceState.moments_decided,
+                duration=30.0,
+                transcript=[{"start": 14, "end": 18, "text": "they slept on me"}],
+                signal_peaks=[],
+                meta={"transcribed": True},
+            )
+        )
     mid, cid = f"m_{pid}", f"c_{pid}"
-    led.add_moment(Moment(
-        id=mid, parent_id=sid, content_token="14-21", start=14, end=21,
-        reason="punchline", transcript_excerpt="they slept on me", state=MomentState.clipped))
+    led.add_moment(
+        Moment(
+            id=mid,
+            parent_id=sid,
+            content_token="14-21",
+            start=14,
+            end=21,
+            reason="punchline",
+            transcript_excerpt="they slept on me",
+            state=MomentState.clipped,
+        )
+    )
     led.add_clip(Clip(id=cid, parent_id=mid, path="/c.mp4", state=ClipState.analyzed))
-    led.add_post(Post(
-        id=pid, parent_id=cid, account="a", account_id="1", platform=Platform.instagram,
-        caption="x", state=PostState.analyzed, metrics={"lift_score": lift},
-        public_url=f"https://example.test/{pid}"))
+    led.add_post(
+        Post(
+            id=pid,
+            parent_id=cid,
+            account="a",
+            account_id="1",
+            platform=Platform.instagram,
+            caption="x",
+            state=PostState.analyzed,
+            metrics={"lift_score": lift},
+            public_url=f"https://example.test/{pid}",
+        )
+    )
 
 
 def test_cmd_adjust_persists_amplify_on_a_winner(tmp_path, monkeypatch, capsys):
@@ -89,10 +115,19 @@ def test_cmd_track_network_runs_outside_the_lock(tmp_path, monkeypatch):
     monkeypatch.setenv("ZERNIO_API_KEY", "zk")
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
-        led.add_post(Post(
-            id="p", parent_id="c", account="a", account_id="1", platform=Platform.instagram,
-            caption="x", state=PostState.published, submission_id="zsub_1",
-            public_url="https://example.test/p"))
+        led.add_post(
+            Post(
+                id="p",
+                parent_id="c",
+                account="a",
+                account_id="1",
+                platform=Platform.instagram,
+                caption="x",
+                state=PostState.published,
+                submission_id="zsub_1",
+                public_url="https://example.test/p",
+            )
+        )
     seen = {}
 
     def fake_get(url, **kw):
@@ -108,15 +143,25 @@ def test_cmd_track_network_runs_outside_the_lock(tmp_path, monkeypatch):
 
 def test_learn_pass_fetch_runs_outside_the_lock(tmp_path, monkeypatch):
     from fanops.cli import _learn_pass
+
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("FANOPS_POSTER", "zernio")
     monkeypatch.setenv("ZERNIO_API_KEY", "zk")
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
-        led.add_post(Post(
-            id="p", parent_id="c", account="a", account_id="1", platform=Platform.instagram,
-            caption="x", state=PostState.published, submission_id="zsub_1",
-            public_url="https://example.test/p"))
+        led.add_post(
+            Post(
+                id="p",
+                parent_id="c",
+                account="a",
+                account_id="1",
+                platform=Platform.instagram,
+                caption="x",
+                state=PostState.published,
+                submission_id="zsub_1",
+                public_url="https://example.test/p",
+            )
+        )
     seen = {}
 
     def fake_get(url, **kw):
@@ -130,6 +175,7 @@ def test_learn_pass_fetch_runs_outside_the_lock(tmp_path, monkeypatch):
 
 def test_learn_pass_does_not_amplify_or_retire_by_default(tmp_path, monkeypatch):
     from fanops.cli import _learn_pass
+
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("FANOPS_LEARN_AMPLIFY", raising=False)
     monkeypatch.delenv("FANOPS_LEARN_RETIRE", raising=False)
@@ -147,6 +193,7 @@ def test_learn_pass_does_not_amplify_or_retire_by_default(tmp_path, monkeypatch)
 
 def test_learn_pass_amplifies_only_with_intent(tmp_path, monkeypatch):
     from fanops.cli import _learn_pass
+
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("FANOPS_QUEUE_GATE", "1")
     monkeypatch.delenv("FANOPS_LEARN_AMPLIFY", raising=False)
@@ -163,6 +210,7 @@ def test_learn_pass_amplifies_only_with_intent(tmp_path, monkeypatch):
 
 def test_learn_pass_retires_only_with_intent(tmp_path, monkeypatch):
     from fanops.cli import _learn_pass
+
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("FANOPS_LEARN_RETIRE", raising=False)
     cfg = Config(root=tmp_path)
@@ -180,6 +228,7 @@ def test_learn_pass_retires_only_with_intent(tmp_path, monkeypatch):
 
 def test_learn_pass_with_both_flags_off_logs_skips_and_writes_nothing(tmp_path, monkeypatch):
     from fanops.cli import _learn_pass
+
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("FANOPS_LEARN_AMPLIFY", raising=False)
     monkeypatch.delenv("FANOPS_LEARN_RETIRE", raising=False)
@@ -225,10 +274,19 @@ def test_cmd_reconcile_poll_runs_outside_the_lock(tmp_path, monkeypatch):
     monkeypatch.setenv("ZERNIO_API_KEY", "k")
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
-        led.add_post(Post(
-            id="p", parent_id="c", account="tt", account_id="1", platform=Platform.tiktok,
-            caption="x", state=PostState.needs_reconcile, submission_id="zreal_1",
-            public_url="dryrun://p"))
+        led.add_post(
+            Post(
+                id="p",
+                parent_id="c",
+                account="tt",
+                account_id="1",
+                platform=Platform.tiktok,
+                caption="x",
+                state=PostState.needs_reconcile,
+                submission_id="zreal_1",
+                public_url="dryrun://p",
+            )
+        )
     seen = {}
 
     def fake_get(url, **kw):
@@ -246,22 +304,38 @@ def test_cmd_reconcile_still_promotes_published(tmp_path, monkeypatch):
     monkeypatch.setenv("ZERNIO_API_KEY", "k")
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
-        led.add_post(Post(
-            id="p", parent_id="c", account="tt", account_id="1", platform=Platform.tiktok,
-            caption="x", state=PostState.needs_reconcile, submission_id="zreal_1",
-            public_url="dryrun://p"))
+        led.add_post(
+            Post(
+                id="p",
+                parent_id="c",
+                account="tt",
+                account_id="1",
+                platform=Platform.tiktok,
+                caption="x",
+                state=PostState.needs_reconcile,
+                submission_id="zreal_1",
+                public_url="dryrun://p",
+            )
+        )
 
     def fake_get(url, **kw):
         url = str(url)
         if "oembed" in url:
             return _Resp({"author_unique_id": "tt", "author_url": "https://www.tiktok.com/@tt"})
-        return _Resp({
-            "status": "published",
-            "publicUrl": "https://www.tiktok.com/@tt/video/7",
-            "platforms": [{"platform": "tiktok", "status": "published",
-                           "platformPostUrl": "https://www.tiktok.com/@tt/video/7",
-                           "accountId": {"username": "tt"}}],
-        })
+        return _Resp(
+            {
+                "status": "published",
+                "publicUrl": "https://www.tiktok.com/@tt/video/7",
+                "platforms": [
+                    {
+                        "platform": "tiktok",
+                        "status": "published",
+                        "platformPostUrl": "https://www.tiktok.com/@tt/video/7",
+                        "accountId": {"username": "tt"},
+                    }
+                ],
+            }
+        )
 
     monkeypatch.setattr("requests.get", fake_get)
     assert main(["reconcile"]) == 0
@@ -272,6 +346,7 @@ def test_cmd_reconcile_still_promotes_published(tmp_path, monkeypatch):
 
 def test_cmd_reconcile_zernio_without_key_skips_cleanly(tmp_path, monkeypatch, capsys):
     from fanops import cli
+
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("FANOPS_POSTER", "zernio")
     monkeypatch.delenv("ZERNIO_API_KEY", raising=False)

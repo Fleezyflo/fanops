@@ -26,8 +26,8 @@ def test_origin_vocabulary_is_exactly_these_four():
 
 def test_moment_is_born_unknown_not_operator():
     m = _moment()
-    assert m.origin is MomentOrigin.unknown          # THE defect this ticket exists to avoid
-    assert m.origin != MomentOrigin.operator         # never assert provenance nothing observed
+    assert m.origin is MomentOrigin.unknown  # THE defect this ticket exists to avoid
+    assert m.origin != MomentOrigin.operator  # never assert provenance nothing observed
 
 
 def test_defaulted_field_does_not_break_an_existing_construction():
@@ -42,7 +42,7 @@ def test_a_stored_row_round_trips_through_the_ledger_dump_load_path():
     # must carry the enum, else a label written today is unreadable tomorrow.
     dumped = _moment(origin=MomentOrigin.machine_inferred).model_dump()
     assert Moment(**dumped).origin is MomentOrigin.machine_inferred
-    assert _moment().model_dump(mode="json")["origin"] == "unknown"   # a plain string on any JSON backend
+    assert _moment().model_dump(mode="json")["origin"] == "unknown"  # a plain string on any JSON backend
 
 
 def test_a_legacy_row_with_no_origin_key_loads_unknown():

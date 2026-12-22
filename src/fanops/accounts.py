@@ -2,6 +2,7 @@
 non-secret identifier; the API key lives in .env). No lanes: every active account
 participates. surfaces() yields each (handle, account_id, platform). resolve_account_id()
 maps a handle to its hosted-backend id (FIX F06: v1 passed the handle straight to the backend)."""
+
 from __future__ import annotations
 import json
 import logging
@@ -12,27 +13,35 @@ from pydantic import BaseModel, Field, field_validator
 from fanops.config import Config, _LIVE_BACKENDS, _BACKEND_PLATFORMS, FRAMING_NAMES, _RETIRED_BACKENDS, _VALID_BACKENDS
 from fanops.errors import ControlFileError, reason as _reason
 from fanops.models import Platform, validate_account_handle
-from fanops.bands import PROFILE_NAMES                # the valid per-account clip_profile names (M2 length tier)
-from fanops.controlio import control_file_txn, load_raw_list, write_json_atomic   # shared atomic control-file IO
+from fanops.bands import PROFILE_NAMES  # the valid per-account clip_profile names (M2 length tier)
+from fanops.controlio import control_file_txn, load_raw_list, write_json_atomic  # shared atomic control-file IO
 
 _log = logging.getLogger("fanops.accounts")
 
+
 class AccountStatus(str, Enum):
-    planned = "planned"; warming = "warming"; active = "active"; retired = "retired"
+    planned = "planned"
+    warming = "warming"
+    active = "active"
+    retired = "retired"
+
 
 def _canonicalize_accounts_raw(raw: dict) -> bool:
     """Rewrite legacy non-canonical account handles in the raw accounts.json dict. Returns True iff changed."""
     changed = False
     for a in raw.get("accounts", []):
-        if not isinstance(a, dict): continue
+        if not isinstance(a, dict):
+            continue
         old = a.get("handle") or ""
         try:
             canon = validate_account_handle(old)
         except ValueError:
             continue
         if canon != old:
-            a["handle"] = canon; changed = True
+            a["handle"] = canon
+            changed = True
     return changed
+
 
 def _normalize_row_backends(row: dict, i: int, skipped: list[str]) -> None:
     """RC-3: accounts.json is operator-hand-editable, so a per-channel backend VALUE arrives at load
@@ -47,44 +56,47 @@ def _normalize_row_backends(row: dict, i: int, skipped: list[str]) -> None:
     operator has not adopted to Zernio yet. resolve_backend routes it nowhere; retired_routes surfaces it."""
     bk = row.get("backends")
     if not isinstance(bk, dict):
-        return                                   # a non-dict backends is a row-shape error -> Account(**row) surfaces it
+        return  # a non-dict backends is a row-shape error -> Account(**row) surfaces it
     cleaned: dict = {}
     for plat, val in bk.items():
         norm = val.strip().lower() if isinstance(val, str) else val
         if norm in _VALID_BACKENDS or norm in _RETIRED_BACKENDS:
             cleaned[plat] = norm
         else:
-            skipped.append(f"row {i}: backend {plat}={val!r} unknown "
-                           f"(valid: {', '.join(sorted(_VALID_BACKENDS))}) — channel skipped")
+            skipped.append(
+                f"row {i}: backend {plat}={val!r} unknown "
+                f"(valid: {', '.join(sorted(_VALID_BACKENDS))}) — channel skipped"
+            )
     row["backends"] = cleaned
+
 
 class Account(BaseModel):
     handle: str
-    account_id: str = ""                   # shared/legacy id (a scheduler integration id, or legacy numeric);
-                                           # the FALLBACK when a platform has no per-platform id below
+    account_id: str = ""  # shared/legacy id (a scheduler integration id, or legacy numeric);
+    # the FALLBACK when a platform has no per-platform id below
     platforms: list[Platform] = Field(default_factory=list)
     status: AccountStatus = AccountStatus.planned
     persona: Optional[str] = None
-    persona_id: Optional[str] = None       # A1: link to a first-class Persona (personas.json). When set AND it
-                                           # resolves, the linked persona's voice/corpus/levers HYDRATE this
-                                           # account in memory at load (_hydrate_from_personas), so the persona
-                                           # is the source of truth and an edit takes effect on next load.
-                                           # Additive: None / a dangling id -> the inline persona below stands
-                                           # (byte-identical to today) — fail-open, never crashes a load.
-    clip_profile: Optional[str] = None     # M2 per-account LENGTH tier: short|medium|long (or legacy talk|song).
-                                           # None -> Config.resolve_clip_profile falls back to the GLOBAL
-                                           # FANOPS_CLIP_PROFILE (byte-identical to today). Additive (empty on
-                                           # legacy rows). Unknown values are unconstructible (field validator);
-                                           # load skips the row via MOL-79 and validate() names it. set_clip_profile
-                                           # is the strict WRITE boundary (same PROFILE_NAMES set).
-    framing: Optional[str] = None          # M2 per-account vertical CROP bias: top|center. None -> Config.
-                                           # resolve_top_bias falls back to the GLOBAL aware_reframe (byte-
-                                           # identical to today). Additive (empty on legacy rows); an unknown
-                                           # value reloads fine and resolve_top_bias ignores it (-> global) —
-                                           # fail-open. add_account is the strict WRITE boundary (refuses
-                                           # anything not in config.FRAMING_NAMES).
-    hashtag_corpus: list[str] = Field(default_factory=list)   # leftover, HYDRATED from the linked Persona at load
-                                           # (never stored on the account row). Not the caption menu.
+    persona_id: Optional[str] = None  # A1: link to a first-class Persona (personas.json). When set AND it
+    # resolves, the linked persona's voice/corpus/levers HYDRATE this
+    # account in memory at load (_hydrate_from_personas), so the persona
+    # is the source of truth and an edit takes effect on next load.
+    # Additive: None / a dangling id -> the inline persona below stands
+    # (byte-identical to today) — fail-open, never crashes a load.
+    clip_profile: Optional[str] = None  # M2 per-account LENGTH tier: short|medium|long (or legacy talk|song).
+    # None -> Config.resolve_clip_profile falls back to the GLOBAL
+    # FANOPS_CLIP_PROFILE (byte-identical to today). Additive (empty on
+    # legacy rows). Unknown values are unconstructible (field validator);
+    # load skips the row via MOL-79 and validate() names it. set_clip_profile
+    # is the strict WRITE boundary (same PROFILE_NAMES set).
+    framing: Optional[str] = None  # M2 per-account vertical CROP bias: top|center. None -> Config.
+    # resolve_top_bias falls back to the GLOBAL aware_reframe (byte-
+    # identical to today). Additive (empty on legacy rows); an unknown
+    # value reloads fine and resolve_top_bias ignores it (-> global) —
+    # fail-open. add_account is the strict WRITE boundary (refuses
+    # anything not in config.FRAMING_NAMES).
+    hashtag_corpus: list[str] = Field(default_factory=list)  # leftover, HYDRATED from the linked Persona at load
+    # (never stored on the account row). Not the caption menu.
     # Lever engine (M-levers): explicit per-characteristic direction HYDRATED from the linked Persona at load,
     # which personas.compose_persona_instruction renders into the surface `persona` the casting/hook/caption
     # payloads carry. ADDITIVE — empty on every legacy/unlinked account, so compose returns the bare persona
@@ -130,10 +142,12 @@ class Account(BaseModel):
             raise ValueError(f"unknown clip_profile: {v!r}")
         return s
 
+
 class Surface(NamedTuple):
     account: str
     account_id: str
     platform: Platform
+
 
 class Accounts:
     def __init__(self, cfg: Config):
@@ -151,9 +165,9 @@ class Accounts:
         a = cls(cfg)
         p = cfg.accounts_path
         if p.exists():
-            text = p.read_text()                       # an I/O error here is a real problem, not "invalid"
+            text = p.read_text()  # an I/O error here is a real problem, not "invalid"
             try:
-                raw = json.loads(text)                 # a corrupt file (bad JSON) still fails loud
+                raw = json.loads(text)  # a corrupt file (bad JSON) still fails loud
             except Exception as e:
                 # Hand-edit typo (the documented "paste account_id, set status:active" step).
                 # Clear one-liner instead of a raw traceback.
@@ -163,8 +177,10 @@ class Accounts:
             # about. Fail loud like a corrupt file so the operator fixes the envelope, not so raw.get
             # leaks an AttributeError. Per-row leniency (below) only applies inside a valid envelope.
             if not isinstance(raw, dict):
-                raise ControlFileError(f"{p.name} invalid: top-level must be an object with an 'accounts' list, got {type(raw).__name__}")
-            _canonicalize_accounts_raw(raw)          # M20: in-memory only; mutators write disk canonical handles
+                raise ControlFileError(
+                    f"{p.name} invalid: top-level must be an object with an 'accounts' list, got {type(raw).__name__}"
+                )
+            _canonicalize_accounts_raw(raw)  # M20: in-memory only; mutators write disk canonical handles
             # MOL-79: per-ROW leniency. Build each Account under its own guard so ONE bad row (a
             # null, a trailing-comma artifact, a dict missing a required field) is skipped + recorded
             # while every other account still loads — the whole pipeline/Studio no longer goes down
@@ -172,12 +188,14 @@ class Accounts:
             for i, x in enumerate(raw.get("accounts", [])):
                 try:
                     if isinstance(x, dict):
-                        _normalize_row_backends(x, i, a.skipped_rows)   # RC-3: repair / drop+flag bad backend VALUES pre-build
+                        _normalize_row_backends(
+                            x, i, a.skipped_rows
+                        )  # RC-3: repair / drop+flag bad backend VALUES pre-build
                     a.accounts.append(Account(**x))
                 except Exception as e:
                     a.skipped_rows.append(f"row {i}: {_reason(e)}")
                     _log.warning("Accounts.load: skipped account row %s (%s)", i, _reason(e))
-        _hydrate_from_personas(a, cfg)               # A1: linked accounts read their persona's voice/corpus/levers
+        _hydrate_from_personas(a, cfg)  # A1: linked accounts read their persona's voice/corpus/levers
         return a
 
     def active(self) -> list[Account]:
@@ -242,7 +260,7 @@ class Accounts:
         # this platform. A platform-less (legacy handle-only) lookup keeps the old behavior — can't check,
         # so bridge if live.
         if g in _LIVE_BACKENDS and (platform is None or platform.value in _BACKEND_PLATFORMS.get(g, frozenset())):
-            return self.cfg.poster_backend                       # legacy bridge: keep the running channels live
+            return self.cfg.poster_backend  # legacy bridge: keep the running channels live
         return None
 
     def non_active_row(self, handle: str) -> Account | None:
@@ -281,8 +299,13 @@ class Accounts:
         a channel loads, keeps its integration id, and routes nowhere until the operator adopts it to Zernio.
         NOT a validate() problem: validate() blocks runs, and this must never stop the other channels.
         Surfaced as a doctor WARN and on the Go-Live tab, each line from retired_route_note."""
-        return [(a.handle, plat) for a in self.accounts if a.status is not AccountStatus.retired
-                for plat, b in a.backends.items() if b in _RETIRED_BACKENDS]
+        return [
+            (a.handle, plat)
+            for a in self.accounts
+            if a.status is not AccountStatus.retired
+            for plat, b in a.backends.items()
+            if b in _RETIRED_BACKENDS
+        ]
 
     def live_ready_channels(self) -> list[tuple[str, str, str]]:
         """Active (handle, platform, provider) channels that would ACTUALLY publish once the system is live —
@@ -291,8 +314,12 @@ class Accounts:
         reads, and the source the status banner derives its mode label from. Excludes: inactive accounts,
         channels with no provider (no explicit + no live legacy bridge), and providers whose API key is
         absent. Pure reads (no I/O); never raises — a torn registry surfaces via load_accounts_safe."""
-        return [(a.handle, p.value, prov) for a in self.active() for p in a.platforms
-                if (prov := self.channel_provider_if_ready(a.handle, p))]
+        return [
+            (a.handle, p.value, prov)
+            for a in self.active()
+            for p in a.platforms
+            if (prov := self.channel_provider_if_ready(a.handle, p))
+        ]
 
     def validate(self) -> list[str]:
         """Config problems to surface before a run. Per-platform: each active account's every platform
@@ -307,7 +334,9 @@ class Accounts:
         # doctor/health screen names the malformed row (validate() is what doctor renders). Without
         # this the skipped account would vanish silently — worse than the loud crash it replaced.
         for s in self.skipped_rows:
-            problems.append(f"accounts.json {s} — malformed, skipped (fix the row in the Studio Go-Live tab or accounts.json)")
+            problems.append(
+                f"accounts.json {s} — malformed, skipped (fix the row in the Studio Go-Live tab or accounts.json)"
+            )
         for a in self.active():
             if not a.platforms:
                 problems.append(f"active account {a.handle} has no platforms")
@@ -320,13 +349,17 @@ class Accounts:
                 has_integ = bool(a.integrations.get(p.value))
                 has_backend = bool(a.backends.get(p.value))
                 if has_integ and not has_backend:
-                    problems.append(f"{a.handle}/{p.value}: integration id set without a backend — "
-                                    f"set backends.{p.value} or clear integrations.{p.value} "
-                                    f"(R2/D5: would silently route to the legacy FANOPS_POSTER bridge)")
+                    problems.append(
+                        f"{a.handle}/{p.value}: integration id set without a backend — "
+                        f"set backends.{p.value} or clear integrations.{p.value} "
+                        f"(R2/D5: would silently route to the legacy FANOPS_POSTER bridge)"
+                    )
                 elif has_backend and not has_integ:
-                    problems.append(f"{a.handle}/{p.value}: backend set without an integration id — "
-                                    f"set integrations.{p.value} or clear backends.{p.value} "
-                                    f"(R2/D4: backend would have no id to publish through)")
+                    problems.append(
+                        f"{a.handle}/{p.value}: backend set without an integration id — "
+                        f"set integrations.{p.value} or clear backends.{p.value} "
+                        f"(R2/D4: backend would have no id to publish through)"
+                    )
         seen = set()
         for a in self.accounts:
             if a.handle in seen:
@@ -341,8 +374,11 @@ class Accounts:
     def surfaces(self) -> list[Surface]:
         # Each (handle, platform) carries its OWN poster id: the platform's integrations id, else the
         # shared account_id fallback — so a multi-platform handle posts each platform to its own channel.
-        return [Surface(a.handle, a.integrations.get(p.value) or a.account_id, p)
-                for a in self.active() for p in a.platforms]
+        return [
+            Surface(a.handle, a.integrations.get(p.value) or a.account_id, p)
+            for a in self.active()
+            for p in a.platforms
+        ]
 
 
 def _persona_for_account(acc: Account, reg) -> "object | None":
@@ -370,24 +406,26 @@ def _hydrate_from_personas(accts: "Accounts", cfg: Config) -> None:
     in memory."""
     from fanops.personas import Personas
     from fanops.persona_directives import resolved_cut_spec
+
     reg = Personas.load(cfg)
     for acc in accts.accounts:
         per = _persona_for_account(acc, reg)
         if per is None:
-            continue                                 # no link + no voice match -> inline values stand
+            continue  # no link + no voice match -> inline values stand
         if per.voice:
-            acc.persona = per.voice                  # the persona owns the voice (empty voice -> keep inline)
-        acc.hashtag_corpus = list(per.hashtag_corpus)   # leftover field copy; caption tags are the source lock
+            acc.persona = per.voice  # the persona owns the voice (empty voice -> keep inline)
+        acc.hashtag_corpus = list(per.hashtag_corpus)  # leftover field copy; caption tags are the source lock
         # Lever engine: the persona owns each lever (empty -> compose ignores it -> byte-identical). clip_profile/
         # framing override the account's own ONLY when the persona pins them (else the account/global default stands).
-        acc.content_focus = per.content_focus            # MOL-523: free text, not a token list
-        acc.cut_policy = list(per.cut_policy or [])      # ...the tokens moved here; they derive the cut
+        acc.content_focus = per.content_focus  # MOL-523: free text, not a token list
+        acc.cut_policy = list(per.cut_policy or [])  # ...the tokens moved here; they derive the cut
         acc.selection_scope = per.selection_scope
         acc.hook_angle = per.hook_angle
         acc.intensity = per.intensity
         if resolved_cut_spec is not None:
             _, _fr = resolved_cut_spec(per)
-            if _fr: acc.framing = _fr
+            if _fr:
+                acc.framing = _fr
         # M3e: the per-dimension directive OVERRIDES were retired — nothing to hydrate; the structured levers
         # (content_focus/selection_scope/hook_angle) above always compile the directives, the voice carries the register.
 
@@ -401,13 +439,14 @@ def link_persona(cfg: Config, handle: str, persona_id: str) -> str:
     handle = validate_account_handle(handle)
     pid = (persona_id or "").strip()
     p = cfg.accounts_path
-    with _accounts_txn(cfg):                                      # serialize: load INSIDE the lock (no lost update)
+    with _accounts_txn(cfg):  # serialize: load INSIDE the lock (no lost update)
         raw, accounts = _load_raw_accounts(p)
         _canonicalize_accounts_raw(raw)
         found = False
         for a in accounts:
             if isinstance(a, dict) and a.get("handle") == handle:
-                a["persona_id"] = pid or None; found = True
+                a["persona_id"] = pid or None
+                found = True
         if not found:
             raise KeyError(handle)
         write_json_atomic(p, raw)
@@ -447,20 +486,22 @@ def write_integration(cfg: Config, handle: str, platform: str, integration_id: s
     is coerced to str. Unknown handle -> KeyError (caller -> clean ActionResult); unknown platform ->
     ValueError (defense-in-depth at the boundary: never write a key that can't match a Platform.value)."""
     handle = validate_account_handle(handle)
-    platform = getattr(platform, "value", platform)              # accept a Platform enum or its value string
+    platform = getattr(platform, "value", platform)  # accept a Platform enum or its value string
     if platform not in {pf.value for pf in Platform}:
         raise ValueError(f"unknown platform: {platform!r}")
     p = cfg.accounts_path
-    with _accounts_txn(cfg):                                      # serialize: load INSIDE the lock (no lost update)
+    with _accounts_txn(cfg):  # serialize: load INSIDE the lock (no lost update)
         raw, accounts = _load_raw_accounts(p)
         _canonicalize_accounts_raw(raw)
         found = False
-        for a in accounts:                                       # scan ALL rows (no break): mirror set_status/
+        for a in accounts:  # scan ALL rows (no break): mirror set_status/
             if isinstance(a, dict) and a.get("handle") == handle:  # remove_account so a hand-edited duplicate handle
-                integ = a.get("integrations")                     # maps consistently across EVERY copy, not just the
-                if not isinstance(integ, dict): integ = {}        # first (handles SHOULD be unique — add_account
-                integ[str(platform)] = str(integration_id)        # rejects dupes — but a hand-edit must not diverge)
-                a["integrations"] = integ; found = True
+                integ = a.get("integrations")  # maps consistently across EVERY copy, not just the
+                if not isinstance(integ, dict):
+                    integ = {}  # first (handles SHOULD be unique — add_account
+                integ[str(platform)] = str(integration_id)  # rejects dupes — but a hand-edit must not diverge)
+                a["integrations"] = integ
+                found = True
         if not found:
             raise KeyError(handle)
         write_json_atomic(p, raw)
@@ -485,7 +526,7 @@ def set_backend(cfg: Config, handle: str, platform: str, backend: str) -> str:
     mirrors write_integration); preserves every sibling, unknown field, and the account's other fields.
     Unknown handle -> KeyError (caller -> clean ActionResult). The id itself stays in integrations[platform]."""
     handle = validate_account_handle(handle)
-    platform = getattr(platform, "value", platform)              # accept a Platform enum or its value string
+    platform = getattr(platform, "value", platform)  # accept a Platform enum or its value string
     if platform not in {pf.value for pf in Platform}:
         raise ValueError(f"unknown platform: {platform!r}")
     backend = (backend or "").strip().lower()
@@ -493,30 +534,40 @@ def set_backend(cfg: Config, handle: str, platform: str, backend: str) -> str:
     if not clearing and backend not in _VALID_BACKENDS:
         raise ValueError(f"unknown backend: {backend!r} (valid: {', '.join(sorted(_VALID_BACKENDS))})")
     p = cfg.accounts_path
-    with _accounts_txn(cfg):                                      # serialize: load INSIDE the lock (no lost update)
+    with _accounts_txn(cfg):  # serialize: load INSIDE the lock (no lost update)
         raw, accounts = _load_raw_accounts(p)
         _canonicalize_accounts_raw(raw)
         found = False
-        for a in accounts:                                       # scan ALL rows (dup-handle safety)
+        for a in accounts:  # scan ALL rows (dup-handle safety)
             if isinstance(a, dict) and a.get("handle") == handle:
                 # M4: refuse routing a platform the account doesn't carry (a config error -> never silently
                 # written). Clearing an override is always allowed (it may be removing a stale one).
                 if not clearing and platform not in (a.get("platforms") or []):
                     raise ValueError(f"{handle} does not carry {platform!r} — add the platform first")
                 bk = a.get("backends")
-                if not isinstance(bk, dict): bk = {}
-                if clearing: bk.pop(str(platform), None)
-                else: bk[str(platform)] = backend
-                a["backends"] = bk; found = True
+                if not isinstance(bk, dict):
+                    bk = {}
+                if clearing:
+                    bk.pop(str(platform), None)
+                else:
+                    bk[str(platform)] = backend
+                a["backends"] = bk
+                found = True
         if not found:
             raise KeyError(handle)
         write_json_atomic(p, raw)
     return handle
 
 
-def add_account(cfg: Config, handle: str, platforms: list, persona: str = "",
-                status: str = "active",
-                clip_profile: str = "", framing: str = "") -> str:
+def add_account(
+    cfg: Config,
+    handle: str,
+    platforms: list,
+    persona: str = "",
+    status: str = "active",
+    clip_profile: str = "",
+    framing: str = "",
+) -> str:
     """Onboard a BRAND-NEW account into accounts.json atomically — so the Go-Live tab adds an account
     WITHOUT the operator hand-editing JSON. Validates at this control-file boundary: a non-blank handle and
     every platform a known Platform value (never write an account that won't reload). Rejects a duplicate
@@ -525,7 +576,7 @@ def add_account(cfg: Config, handle: str, platforms: list, persona: str = "",
     the mapping UI. Returns the handle; raises ValueError on bad input. (M3: tag_lean retired — a linked
     Posted hashtags are the source lock, not persona hashtag_corpus.)"""
     handle = validate_account_handle(handle)
-    plats = [getattr(x, "value", x) for x in platforms]      # accept Platform enums or value strings
+    plats = [getattr(x, "value", x) for x in platforms]  # accept Platform enums or value strings
     valid = {pf.value for pf in Platform}
     bad = [x for x in plats if x not in valid]
     if bad:
@@ -537,15 +588,23 @@ def add_account(cfg: Config, handle: str, platforms: list, persona: str = "",
     if fr and fr not in FRAMING_NAMES:
         raise ValueError(f"unknown framing: {framing!r}")
     p = cfg.accounts_path
-    with _accounts_txn(cfg):                                      # serialize: load INSIDE the lock (no lost update)
+    with _accounts_txn(cfg):  # serialize: load INSIDE the lock (no lost update)
         raw, accounts = _load_raw_accounts(p)
         _canonicalize_accounts_raw(raw)
         if any(isinstance(a, dict) and a.get("handle") == handle for a in accounts):
             raise ValueError(f"duplicate handle {handle} (already exists)")
-        accounts.append({"handle": handle, "account_id": "", "platforms": plats,
-                         "status": str(status),
-                         "persona": persona or "",
-                         "clip_profile": prof or None, "framing": fr or None, "integrations": {}})
+        accounts.append(
+            {
+                "handle": handle,
+                "account_id": "",
+                "platforms": plats,
+                "status": str(status),
+                "persona": persona or "",
+                "clip_profile": prof or None,
+                "framing": fr or None,
+                "integrations": {},
+            }
+        )
         write_json_atomic(p, raw)
     return handle
 
@@ -564,25 +623,35 @@ def ensure_channel(cfg: Config, handle: str, platform: str, persona: str = "") -
     Unlike add_account it NEVER raises on a duplicate handle (idempotent by design); raises ValueError only on
     bad input. (M3: tag_lean retired.)"""
     handle = validate_account_handle(handle)
-    platform = getattr(platform, "value", platform)              # accept a Platform enum or its value string
+    platform = getattr(platform, "value", platform)  # accept a Platform enum or its value string
     if platform not in {pf.value for pf in Platform}:
         raise ValueError(f"unknown platform: {platform!r}")
     p = cfg.accounts_path
-    with _accounts_txn(cfg):                                      # serialize: load INSIDE the lock (no lost update)
+    with _accounts_txn(cfg):  # serialize: load INSIDE the lock (no lost update)
         raw, accounts = _load_raw_accounts(p)
         _canonicalize_accounts_raw(raw)
         found = changed = False
-        for a in accounts:                                       # scan ALL rows (dup-handle safety; mirrors write_integration)
+        for a in accounts:  # scan ALL rows (dup-handle safety; mirrors write_integration)
             if isinstance(a, dict) and a.get("handle") == handle:
                 found = True
                 plats = a.get("platforms")
-                if not isinstance(plats, list): plats = []
+                if not isinstance(plats, list):
+                    plats = []
                 if platform not in plats:
-                    plats.append(platform); a["platforms"] = plats; changed = True
+                    plats.append(platform)
+                    a["platforms"] = plats
+                    changed = True
         if not found:
-            accounts.append({"handle": handle, "account_id": "", "platforms": [platform],
-                             "status": "active",
-                             "persona": (persona or "").strip(), "integrations": {}})
+            accounts.append(
+                {
+                    "handle": handle,
+                    "account_id": "",
+                    "platforms": [platform],
+                    "status": "active",
+                    "persona": (persona or "").strip(),
+                    "integrations": {},
+                }
+            )
             changed = True
         if changed:
             write_json_atomic(p, raw)
@@ -595,22 +664,26 @@ def set_status(cfg: Config, handle: str, status: str) -> str:
     the control-file boundary (must be an AccountStatus value — never write a status that won't reload);
     preserves every sibling, unknown field, and the account's own other fields. Unknown handle -> KeyError."""
     handle = validate_account_handle(handle)
-    status = getattr(status, "value", status)                    # accept an AccountStatus enum or its value
+    status = getattr(status, "value", status)  # accept an AccountStatus enum or its value
     if status not in {s.value for s in AccountStatus}:
         raise ValueError(f"unknown status: {status!r}")
     p = cfg.accounts_path
-    with _accounts_txn(cfg):                                      # serialize: load INSIDE the lock (no lost update)
+    with _accounts_txn(cfg):  # serialize: load INSIDE the lock (no lost update)
         raw, accounts = _load_raw_accounts(p)
         _canonicalize_accounts_raw(raw)
         found = False
-        for a in accounts:                                       # scan ALL rows (no break): a hand-edited file with
-            if isinstance(a, dict) and a.get("handle") == handle:  # duplicate handles must not leave a 2nd copy active —
-                a["status"] = str(status); found = True          # mirrors remove_account dropping every match
+        for a in accounts:  # scan ALL rows (no break): a hand-edited file with
+            if (
+                isinstance(a, dict) and a.get("handle") == handle
+            ):  # duplicate handles must not leave a 2nd copy active —
+                a["status"] = str(status)
+                found = True  # mirrors remove_account dropping every match
         if not found:
             raise KeyError(handle)
         write_json_atomic(p, raw)
     if status != AccountStatus.active.value:
         from fanops.ledger import Ledger
+
         with Ledger.transaction(cfg) as led:
             led.unapprove_queued_for_account(handle)
     return handle
@@ -628,13 +701,14 @@ def set_clip_profile(cfg: Config, handle: str, profile: str) -> str:
     if profile and profile not in PROFILE_NAMES:
         raise ValueError(f"unknown clip_profile: {profile!r} (valid: {', '.join(sorted(PROFILE_NAMES))})")
     p = cfg.accounts_path
-    with _accounts_txn(cfg):                                      # serialize: load INSIDE the lock (no lost update)
+    with _accounts_txn(cfg):  # serialize: load INSIDE the lock (no lost update)
         raw, accounts = _load_raw_accounts(p)
         _canonicalize_accounts_raw(raw)
         found = False
         for a in accounts:
             if isinstance(a, dict) and a.get("handle") == handle:
-                a["clip_profile"] = profile or None; found = True
+                a["clip_profile"] = profile or None
+                found = True
         if not found:
             raise KeyError(handle)
         write_json_atomic(p, raw)
@@ -652,13 +726,14 @@ def set_ig_user_id(cfg: Config, handle: str, ig_user_id: str) -> str:
     handle = validate_account_handle(handle)
     ig_user_id = (ig_user_id or "").strip()
     p = cfg.accounts_path
-    with _accounts_txn(cfg):                                      # serialize: load INSIDE the lock (no lost update)
+    with _accounts_txn(cfg):  # serialize: load INSIDE the lock (no lost update)
         raw, accounts = _load_raw_accounts(p)
         _canonicalize_accounts_raw(raw)
         found = False
         for a in accounts:
             if isinstance(a, dict) and a.get("handle") == handle:
-                a["ig_user_id"] = ig_user_id or None; found = True
+                a["ig_user_id"] = ig_user_id or None
+                found = True
         if not found:
             raise KeyError(handle)
         write_json_atomic(p, raw)
@@ -672,13 +747,14 @@ def set_persona(cfg: Config, handle: str, persona: str) -> str:
     handle = validate_account_handle(handle)
     persona = (persona or "").strip()
     p = cfg.accounts_path
-    with _accounts_txn(cfg):                                      # serialize: load INSIDE the lock (no lost update)
+    with _accounts_txn(cfg):  # serialize: load INSIDE the lock (no lost update)
         raw, accounts = _load_raw_accounts(p)
         _canonicalize_accounts_raw(raw)
         found = False
         for a in accounts:
             if isinstance(a, dict) and a.get("handle") == handle:
-                a["persona"] = persona; found = True
+                a["persona"] = persona
+                found = True
         if not found:
             raise KeyError(handle)
         write_json_atomic(p, raw)
@@ -692,7 +768,7 @@ def remove_account(cfg: Config, handle: str) -> str:
     (caller -> clean ActionResult)."""
     handle = validate_account_handle(handle)
     p = cfg.accounts_path
-    with _accounts_txn(cfg):                                      # serialize: load INSIDE the lock (no lost update)
+    with _accounts_txn(cfg):  # serialize: load INSIDE the lock (no lost update)
         raw, accounts = _load_raw_accounts(p)
         _canonicalize_accounts_raw(raw)
         kept = [a for a in accounts if not (isinstance(a, dict) and a.get("handle") == handle)]
@@ -704,6 +780,7 @@ def remove_account(cfg: Config, handle: str) -> str:
     # leave the publish queue. Missing-row non_active_row stays None — do not teach that predicate
     # to treat absence as inactive.
     from fanops.ledger import Ledger
+
     with Ledger.transaction(cfg) as led:
         led.unapprove_queued_for_account(handle)
     return handle

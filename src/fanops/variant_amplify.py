@@ -26,11 +26,13 @@ a HARDER-gated trigger to that pre-existing path, not a new deletion path. Enfor
 retire-isolation AST test (mutation-proven against helper/getattr/alias evasions) + the mutation-
 proven streak gate + wrong-signal no-op tests + the live-preservation assertion, all in
 tests/test_variant_amplify.py."""
+
 from __future__ import annotations
 from statistics import mean
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.adjust import amplify, MAX_AMPLIFY_PER_SOURCE   # AMPLIFY-ONLY: import amplify (+ the shared
+from fanops.adjust import amplify, MAX_AMPLIFY_PER_SOURCE  # AMPLIFY-ONLY: import amplify (+ the shared
+
 #                                          E1 budget constant), NEVER retire (C1 / G1)
 from fanops.ids import _hash
 from fanops.log import get_logger
@@ -41,17 +43,21 @@ from fanops.variant_learning import best_hooks, _hook_for_post
 
 def _surfaces(led) -> set[tuple[str, Platform]]:
     """Distinct (account, platform) surfaces that have at least one analyzed post with a moment hook."""
-    return {(p.account, p.platform) for p in led.posts.values()
-            if _hook_for_post(led, p) and p.state is PostState.analyzed
-            and LIFT_SCORE in p.metrics}
+    return {
+        (p.account, p.platform)
+        for p in led.posts.values()
+        if _hook_for_post(led, p) and p.state is PostState.analyzed and LIFT_SCORE in p.metrics
+    }
 
 
 def _evidence_fingerprint(led, account: str, platform: Platform) -> str:
     """A content-addressed digest of the SORTED analyzed post-ids for this surface. A NEW analyzed
     post changes it -> a new 'window'. Deterministic (ids._hash, no wall-clock/random)."""
-    pids = sorted(p.id for p in led.posts.values()
-                  if p.account == account and p.platform is platform
-                  and p.state is PostState.analyzed and LIFT_SCORE in p.metrics)
+    pids = sorted(
+        p.id
+        for p in led.posts.values()
+        if p.account == account and p.platform is platform and p.state is PostState.analyzed and LIFT_SCORE in p.metrics
+    )
     return _hash("variant_streak", account, platform.value, *pids)
 
 
@@ -61,7 +67,7 @@ def update_streaks(led: Ledger, cfg: Config) -> None:
     led.variant_streaks (never a unit's state, never the amplify/retire path)."""
     for account, platform in _surfaces(led):
         key = f"{account}|{platform.value}"
-        winners = best_hooks(led, cfg, account, platform)   # v2 gate (the FLOOR)
+        winners = best_hooks(led, cfg, account, platform)  # v2 gate (the FLOOR)
         prior = led.variant_streaks.get(key)
         if not winners:
             # No trustworthy winner now -> doubt resets the streak (fail-SAFE).
@@ -74,8 +80,7 @@ def update_streaks(led: Ledger, cfg: Config) -> None:
             led.variant_streaks[key] = {"hook": winner, "fingerprint": fp, "streak": 1}
         elif prior.get("fingerprint") != fp:
             # Same winner, NEW evidence batch (a real new window) -> advance.
-            led.variant_streaks[key] = {"hook": winner, "fingerprint": fp,
-                                        "streak": int(prior.get("streak", 0)) + 1}
+            led.variant_streaks[key] = {"hook": winner, "fingerprint": fp, "streak": int(prior.get("streak", 0)) + 1}
         # else: same winner, SAME evidence -> no change (idempotent re-run).
     # NB: returns None (the `-> None` annotation) — the mutation propagates IN PLACE on led.variant_
     # streaks; the sole caller (apply_variant_amplify) ignores the return, so the old `return led`
@@ -92,8 +97,13 @@ def _source_for_surface(led, account: str, platform: Platform, hook: str):
     post_id) or (None, None) if the lineage can't be resolved."""
     by_source: dict[str, list[str]] = {}
     for p in led.posts.values():
-        if not (_hook_for_post(led, p) == hook and p.account == account and p.platform is platform
-                and p.state is PostState.analyzed and LIFT_SCORE in p.metrics):
+        if not (
+            _hook_for_post(led, p) == hook
+            and p.account == account
+            and p.platform is platform
+            and p.state is PostState.analyzed
+            and LIFT_SCORE in p.metrics
+        ):
             continue
         clip = led.clips.get(p.parent_id)
         moment = led.moments.get(clip.parent_id) if clip else None
@@ -115,41 +125,64 @@ def amplify_candidates(led, cfg) -> list[dict]:
     E1 budget). [] on any doubt. No I/O, no mutation."""
     out: list[dict] = []
     for account, platform in sorted(_surfaces(led), key=lambda s: (s[0], s[1].value)):
-        winners = best_hooks(led, cfg, account, platform)        # FLOOR (v2 gate)
+        winners = best_hooks(led, cfg, account, platform)  # FLOOR (v2 gate)
         if not winners:
             continue
         hook = winners[0]
         # Re-derive the winner's posts/lifts on this surface for the v3 stronger thresholds.
-        lifts = [float(p.metrics[LIFT_SCORE]) for p in led.posts.values()
-                 if p.account == account and p.platform is platform and _hook_for_post(led, p) == hook
-                 and p.state is PostState.analyzed and LIFT_SCORE in p.metrics]
+        lifts = [
+            float(p.metrics[LIFT_SCORE])
+            for p in led.posts.values()
+            if p.account == account
+            and p.platform is platform
+            and _hook_for_post(led, p) == hook
+            and p.state is PostState.analyzed
+            and LIFT_SCORE in p.metrics
+        ]
         if len(lifts) < cfg.variant_amplify_min_posts:
             continue
         if cfg.require_full_objective and any(
-                p.metrics.get("lift_degraded") for p in led.posts.values()
-                if p.account == account and p.platform is platform and _hook_for_post(led, p) == hook
-                and p.state is PostState.analyzed and LIFT_SCORE in p.metrics):
-            continue                                             # T4: a degraded (partial-objective) winner is not amplified
+            p.metrics.get("lift_degraded")
+            for p in led.posts.values()
+            if p.account == account
+            and p.platform is platform
+            and _hook_for_post(led, p) == hook
+            and p.state is PostState.analyzed
+            and LIFT_SCORE in p.metrics
+        ):
+            continue  # T4: a degraded (partial-objective) winner is not amplified
         # runner-up mean among OTHER hooks on this surface (best_hooks already guaranteed >= 2 hooks).
         others: dict[str, list[float]] = {}
         for p in led.posts.values():
             oh = _hook_for_post(led, p)
-            if (p.account == account and p.platform is platform and oh and oh != hook
-                    and p.state is PostState.analyzed and LIFT_SCORE in p.metrics):
+            if (
+                p.account == account
+                and p.platform is platform
+                and oh
+                and oh != hook
+                and p.state is PostState.analyzed
+                and LIFT_SCORE in p.metrics
+            ):
                 others.setdefault(oh, []).append(float(p.metrics[LIFT_SCORE]))
         runner_mean = max((mean(v) for v in others.values()), default=0.0)
         if mean(lifts) - runner_mean < cfg.variant_amplify_min_gap:
             continue
         entry = led.variant_streaks.get(f"{account}|{platform.value}", {})
         if entry.get("hook") != hook or int(entry.get("streak", 0)) < cfg.variant_amplify_min_streak:
-            continue                                             # single-window guard
+            continue  # single-window guard
         source_id, post_id = _source_for_surface(led, account, platform, hook)
         if source_id is None:
             continue
         if int(led.sources[source_id].meta.get("amplify_count", 0)) >= MAX_AMPLIFY_PER_SOURCE:
-            continue                                              # E1 budget (shared constant; no drift)
-        out.append({"source_id": source_id, "winning_hook": hook, "post_id": post_id,
-                    "evidence": {"posts": len(lifts), "streak": int(entry.get("streak", 0))}})
+            continue  # E1 budget (shared constant; no drift)
+        out.append(
+            {
+                "source_id": source_id,
+                "winning_hook": hook,
+                "post_id": post_id,
+                "evidence": {"posts": len(lifts), "streak": int(entry.get("streak", 0))},
+            }
+        )
     return out
 
 
@@ -162,7 +195,7 @@ def apply_variant_amplify(led: Ledger, cfg: Config) -> Ledger:
     the transaction; an uncaught raise there would roll back, but we swallow here so an autonomous run
     never even sees it. Inert when the kill switch (FANOPS_VARIANT_AMPLIFY) is off — the default."""
     if not cfg.variant_amplify:
-        return led                                  # kill switch / default OFF -> inert
+        return led  # kill switch / default OFF -> inert
     if not learning_validated(cfg):
         # OFF-until-proven (Phase 2): the kill switch is ON but no real metrics row has confirmed
         # lift_score's field shape yet. This unfreezes AUTOMATICALLY on the first real, non-degraded
@@ -170,8 +203,12 @@ def apply_variant_amplify(led: Ledger, cfg: Config) -> Ledger:
         # an operator step. Amplifying now would re-mine sources off a possibly-
         # meaningless lift — stay inert, but LOG the why (not silent) so the operator knows it's gated
         # on validation, not on a weak signal.
-        get_logger(cfg)("variant_amplify", "-", "skipped_unvalidated",
-                        hint="auto-unfreezes on the first real non-degraded live metric")
+        get_logger(cfg)(
+            "variant_amplify",
+            "-",
+            "skipped_unvalidated",
+            hint="auto-unfreezes on the first real non-degraded live metric",
+        )
         return led
     # Streak update + candidate build share ONE broad guard: a failure here means zero candidates (a
     # genuinely different failure mode than one bad candidate mid-loop), so it fails the whole pass to a
@@ -180,7 +217,7 @@ def apply_variant_amplify(led: Ledger, cfg: Config) -> Ledger:
         update_streaks(led, cfg)
         candidates = amplify_candidates(led, cfg)
     except Exception as e:
-        get_logger(cfg)("variant_amplify", "-", "error", err=str(e)[:120])   # fail-SAFE
+        get_logger(cfg)("variant_amplify", "-", "error", err=str(e)[:120])  # fail-SAFE
         return led
     for cand in candidates:
         # Per-candidate isolation (fail-SAFE, not fail-silent): one surface's amplify failure must NOT
@@ -189,10 +226,17 @@ def apply_variant_amplify(led: Ledger, cfg: Config) -> Ledger:
         # name WHICH candidate (post_id/winning_hook) failed — a generic outer 'error' hides whether 0
         # or k-1 amplified. MAX_AMPLIFY_PER_SOURCE is enforced INSIDE amplify, so re-runs stay bounded.
         try:
-            hint = (f"Recent on-screen hooks that performed best here: '{cand['winning_hook']}'. "
-                    f"Lean toward this STYLE (tone, length, angle) — do not copy verbatim.")
-            amplify(led, cfg, [cand["post_id"]], extra_guidance=hint)   # the existing C1-fixed path
+            hint = (
+                f"Recent on-screen hooks that performed best here: '{cand['winning_hook']}'. "
+                f"Lean toward this STYLE (tone, length, angle) — do not copy verbatim."
+            )
+            amplify(led, cfg, [cand["post_id"]], extra_guidance=hint)  # the existing C1-fixed path
         except Exception as e:
-            get_logger(cfg)("variant_amplify", cand.get("post_id", "-"), "error",
-                            hook=cand.get("winning_hook", "-"), err=str(e)[:120])
+            get_logger(cfg)(
+                "variant_amplify",
+                cand.get("post_id", "-"),
+                "error",
+                hook=cand.get("winning_hook", "-"),
+                err=str(e)[:120],
+            )
     return led

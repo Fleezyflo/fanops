@@ -1,6 +1,7 @@
 # tests/test_posted_archive.py — R2 Leg 2: 06_published/ is a read-only Posted supplement (ledger wins on dedupe).
 import json
 import pytest
+
 pytest.importorskip("flask")
 from fanops.config import Config
 from fanops.ledger import Ledger
@@ -10,15 +11,26 @@ from fanops.studio import views_posted
 
 def _client(cfg):
     from fanops.studio.app import create_app
-    app = create_app(cfg); app.config.update(TESTING=True); return app.test_client()
+
+    app = create_app(cfg)
+    app.config.update(TESTING=True)
+    return app.test_client()
 
 
 def _archive_fixture(cfg, *, post_id="p1", day="2026-07-05", **fields):
-    rec = {"post_id": post_id, "clip_id": "c1", "account": "a", "platform": "instagram",
-           "caption": "archived caption", "public_url": "https://instagram.com/p/abc",
-           "scheduled_time": "2026-07-05T12:00:00Z", "published_at": "2026-07-05T12:05:00Z",
-           **fields}
-    d = cfg.published / day; d.mkdir(parents=True, exist_ok=True)
+    rec = {
+        "post_id": post_id,
+        "clip_id": "c1",
+        "account": "a",
+        "platform": "instagram",
+        "caption": "archived caption",
+        "public_url": "https://instagram.com/p/abc",
+        "scheduled_time": "2026-07-05T12:00:00Z",
+        "published_at": "2026-07-05T12:05:00Z",
+        **fields,
+    }
+    d = cfg.published / day
+    d.mkdir(parents=True, exist_ok=True)
     (d / f"{post_id}.json").write_text(json.dumps(rec))
     return rec
 
@@ -49,9 +61,19 @@ def test_posted_archive_rows_dedupes_ledger(tmp_path):
         led.add_source(Source(id="src_p", source_path="/s.mp4"))
         led.add_moment(Moment(id="m1", parent_id="src_p", content_token="0-7", start=0, end=7, reason="r"))
         led.add_clip(Clip(id="c1", parent_id="m1", path="/c.mp4", state=ClipState.published))
-        led.add_post(Post(id="p1", parent_id="c1", account="a", account_id="1", platform=Platform.instagram,
-                          caption="ledger", state=PostState.published, public_url="https://instagram.com/p/ledger",
-                          published_at="2026-07-05T12:05:00Z"))
+        led.add_post(
+            Post(
+                id="p1",
+                parent_id="c1",
+                account="a",
+                account_id="1",
+                platform=Platform.instagram,
+                caption="ledger",
+                state=PostState.published,
+                public_url="https://instagram.com/p/ledger",
+                published_at="2026-07-05T12:05:00Z",
+            )
+        )
     ledger_ids = {r.post_id for r in views_posted.posted_library(Ledger.load(cfg), cfg)}
     rows = views_posted.posted_archive_rows(cfg, ledger_ids=ledger_ids)
     assert all(r.post_id != "p1" for r in rows)

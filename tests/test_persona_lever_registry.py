@@ -27,7 +27,15 @@ _GOLD_FOCUS_CLAUSE = {
 }
 _GOLD_FOCUS_ORDER = ["punchlines", "emotional", "hype", "storytelling", "visual", "bold-statement"]
 _GOLD_FOCUS_PROFILE = {}
-_GOLD_FRAMING_MAP = {"punchlines": "center", "hype": "center", "bold-statement": "center", "visual": "center", "emotional": "top", "storytelling": "top"}
+_GOLD_FRAMING_MAP = {
+    "punchlines": "center",
+    "hype": "center",
+    "bold-statement": "center",
+    "visual": "center",
+    "emotional": "top",
+    "storytelling": "top",
+}
+
 
 def test_vocabularies_byte_identical():
     # MOL-523: cut_policy now owns the tokens.
@@ -35,18 +43,22 @@ def test_vocabularies_byte_identical():
     # MOL-521/523: free-text fields have no vocab.
     assert isinstance(CUT_POLICY, frozenset)
 
+
 def test_clause_maps_byte_identical():
     assert dict(_FOCUS_CLAUSE) == _GOLD_FOCUS_CLAUSE
     assert list(_FOCUS_CLAUSE.keys()) == _GOLD_FOCUS_ORDER
     # MOL-521: selection_scope and hook_angle no longer have clause maps.
+
 
 def test_derived_cut_maps_byte_identical():
     assert dict(_FOCUS_PROFILE) == _GOLD_FOCUS_PROFILE
     assert list(_FOCUS_PROFILE.items()) == list(_GOLD_FOCUS_PROFILE.items())
     assert dict(_FRAMING_MAP) == _GOLD_FRAMING_MAP
 
+
 def _ref_profile(foc):
     return next((v for k, v in _GOLD_FOCUS_PROFILE.items() if k in foc), None)
+
 
 def test_derive_cut_spec_identical_over_all_focus_subsets():
     foci = sorted(_GOLD_CONTENT_FOCUS)
@@ -58,10 +70,12 @@ def test_derive_cut_spec_identical_over_all_focus_subsets():
             if not combo:
                 assert got_fr is None
 
+
 def test_derive_cut_spec_framing_from_cut_policy():
     for policy, exp in ((["punchlines"], "center"), (["storytelling"], "top"), ([], None)):
         _prof, fr = derive_cut_spec(Persona(id="x", cut_policy=policy))
         assert fr == exp
+
 
 def test_lever_catalog_shape_byte_identical():
     cat = {lev["key"]: lev for lev in lever_catalog()}
@@ -71,10 +85,19 @@ def test_lever_catalog_shape_byte_identical():
     assert cat["cut_policy"]["kind"] == "multi"
     assert [(o["value"], o["effect"]) for o in cat["cut_policy"]["options"]] == list(_GOLD_FOCUS_CLAUSE.items())
 
+
 def _fp(cfg, p):
     d = compose_breakdown(cfg, p)
-    return (d["casting"]["text"], d["hook"]["text"], d["caption"]["text"],
-            d["cut"]["band"], d["cut"]["framing"], d["cut"]["source"], tuple(d["tags"]["lead"]))
+    return (
+        d["casting"]["text"],
+        d["hook"]["text"],
+        d["caption"]["text"],
+        d["cut"]["band"],
+        d["cut"]["framing"],
+        d["cut"]["source"],
+        tuple(d["tags"]["lead"]),
+    )
+
 
 def test_compose_fingerprint_for_live_shaped_personas(tmp_path):
     cfg = Config(root=tmp_path)
@@ -88,12 +111,16 @@ def test_compose_fingerprint_for_live_shaped_personas(tmp_path):
     assert len(set(fps.values())) == 3
     assert len({str(casting_directive(p)) for p in personas}) == 3
 
+
 def test_registry_is_a_pure_leaf():
     import fanops.persona_levers as pl
+
     assert isinstance(pl.LEVER_REGISTRY, list) and pl.LEVER_REGISTRY
+
 
 def test_projections_derive_from_the_registry():
     import fanops.persona_levers as pl
+
     assert set(CUT_POLICY) == set(pl.vocab("cut_policy"))
     assert set(pl.vocab("content_focus")) == set()
     assert dict(_FOCUS_CLAUSE) == pl.clause_map("cut_policy")

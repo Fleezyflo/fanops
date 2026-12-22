@@ -1,5 +1,6 @@
 # tests/test_pipeline_run.py
 """Per-workspace run lease — serializes the respond→advance converge loop across drivers."""
+
 import fcntl
 import json
 import os
@@ -42,7 +43,7 @@ def test_run_held_probes_flock_not_file_existence(tmp_path):
     cfg = Config(root=tmp_path)
     lp = _lock_path(cfg)
     lp.parent.mkdir(parents=True, exist_ok=True)
-    lp.write_text('{"pid": 1}')                    # stale body, nobody holds flock
+    lp.write_text('{"pid": 1}')  # stale body, nobody holds flock
     assert run_held(cfg) is False
     assert run_status_line(cfg) == "run=idle"
 

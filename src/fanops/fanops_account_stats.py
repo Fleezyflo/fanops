@@ -1,5 +1,6 @@
 """U3: throttled per-handle follower snapshot — off the Studio render path, called from fanops run. Zernio holds the
 counts for every connected channel (Instagram, TikTok, YouTube): docs/design/zernio-switchover.md."""
+
 from __future__ import annotations
 import json
 import time
@@ -29,6 +30,7 @@ def refresh_account_stats_if_due(cfg: Config, *, max_age_s: int = 43200) -> dict
                 get_logger(cfg)("account_stats", "-", "read_error", err=str(exc)[:120])
                 store = {}
         from fanops.post.zernio import zernio_account_followers
+
         followers = zernio_account_followers(cfg)
         now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
         updated = 0

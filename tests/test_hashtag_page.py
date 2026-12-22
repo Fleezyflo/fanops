@@ -4,6 +4,7 @@ import json
 from datetime import datetime, timezone
 
 import pytest
+
 pytest.importorskip("flask")  # the Studio web UI is an optional extra ([studio]); skip cleanly when Flask is absent
 
 from fanops.config import Config
@@ -19,12 +20,14 @@ from fanops.studio import views_hashtags
 
 def _client(cfg):
     from fanops.studio.app import create_app
+
     app = create_app(cfg)
     app.config.update(TESTING=True)
     return app.test_client()
 
 
 # ── ban list gone (MOL-515) ─────────────────────────────────────────────────────────────────────
+
 
 def test_ban_api_and_config_paths_are_gone(tmp_path):
     for name in ("load_bans", "_strip_banned", "add_ban", "remove_ban"):
@@ -41,18 +44,22 @@ def test_ban_routes_and_studio_module_are_gone(tmp_path):
     assert "/hashtags/ban/add" not in rules
     assert "/hashtags/ban/remove" not in rules
     import importlib.util
+
     assert importlib.util.find_spec("fanops.studio.hashtags") is None
 
 
 # ── acceptance #1: GET renders the two sections with ZERO network calls ───────────────────────
 
+
 def test_page_get_is_network_inert(tmp_path, monkeypatch):
     cfg = Config(root=tmp_path)
-    persona_store.add_persona(cfg, name="Blogger", niche=["hiphop"])               # so section 1 has a row
+    persona_store.add_persona(cfg, name="Blogger", niche=["hiphop"])  # so section 1 has a row
     # Any Graph call would go through requests.get — make it a hard failure if the GET touches the network.
     import requests
+
     def _boom(*a, **k):
         raise AssertionError("GET /hashtags must be network-inert — no Graph call allowed")
+
     monkeypatch.setattr(requests, "get", _boom)
     r = _client(cfg).get("/hashtags")
     assert r.status_code == 200
@@ -68,13 +75,14 @@ def test_page_get_is_network_inert(tmp_path, monkeypatch):
 
 # ── acceptance #4: the cache's three states, fail-open ──────────────────────────────────────────
 
+
 def test_corrupt_cache_is_unreadable_and_the_page_still_renders(tmp_path):
     cfg = Config(root=tmp_path)
     cfg.hashtags_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.hashtags_path.write_text("NOT JSON {")
     status = views_hashtags._store_status(cfg)
     assert status.state == "unreadable"
-    assert status.tags == [] and status.age is None      # no invented numbers on an unreadable file
+    assert status.tags == [] and status.age is None  # no invented numbers on an unreadable file
     r = _client(cfg).get("/hashtags")
     assert r.status_code == 200
     html = r.data.decode()
@@ -94,11 +102,26 @@ def test_ok_cache_ranks_chips_by_reel_likes(tmp_path):
     at = "2026-07-20T00:00:00+00:00"
     # media_count DESC would be #folder then #hot, and so would plays; like_rank_key must put #hot first.
     cfg.hashtags_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.hashtags_path.write_text(json.dumps({
-        "#folder": {"graph_id": "id-folder", SIZE_FIELD: 900.0, METRIC_FIELD: 900.0, LOCK_FIELD: 10.0,
-                    "measured_at": at},
-        "#hot": {"graph_id": "id-hot", SIZE_FIELD: 10.0, METRIC_FIELD: 10.0, LOCK_FIELD: 900.0, "measured_at": at},
-    }))
+    cfg.hashtags_path.write_text(
+        json.dumps(
+            {
+                "#folder": {
+                    "graph_id": "id-folder",
+                    SIZE_FIELD: 900.0,
+                    METRIC_FIELD: 900.0,
+                    LOCK_FIELD: 10.0,
+                    "measured_at": at,
+                },
+                "#hot": {
+                    "graph_id": "id-hot",
+                    SIZE_FIELD: 10.0,
+                    METRIC_FIELD: 10.0,
+                    LOCK_FIELD: 900.0,
+                    "measured_at": at,
+                },
+            }
+        )
+    )
     status = views_hashtags._store_status(cfg)
     assert status.state == "ok"
     assert SIZE_FIELD in status.size_label and TREND_FIELD in status.trend_label
@@ -117,13 +140,18 @@ def test_lock_rows_ready_missing_and_in_progress(tmp_path):
     led.add_source(Source(id="src_gone", source_path=str(tmp_path / "d.mp4"), title="gone vid"))
     led.save()
     from fanops.source_tags_sidecar import source_tag_locks_path
+
     p = source_tag_locks_path(cfg)
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps({
-        "src_ready": {"pile": ["#a"], "lock": ["#a"], "researched_at": "2026-08-19T00:00:00Z"},
-        "src_empty": {"pile": ["#z"], "lock": [], "researched_at": "2026-08-19T00:00:00Z"},
-        "src_wait": {"pile": ["#w"], "verified": ["#w"], "remaining": ["#w"], "lock": []},
-    }))
+    p.write_text(
+        json.dumps(
+            {
+                "src_ready": {"pile": ["#a"], "lock": ["#a"], "researched_at": "2026-08-19T00:00:00Z"},
+                "src_empty": {"pile": ["#z"], "lock": [], "researched_at": "2026-08-19T00:00:00Z"},
+                "src_wait": {"pile": ["#w"], "verified": ["#w"], "remaining": ["#w"], "lock": []},
+            }
+        )
+    )
     page = views_hashtags.hashtags_page(cfg, led=led)
     by = {r.sid: r for r in page.locks}
     assert page.lock_total == 4 and page.lock_ready == 2
@@ -146,11 +174,16 @@ def test_lock_row_shows_all_twelve(tmp_path):
     led.save()
     lock = [f"#t{i:02d}" for i in range(12)]
     from fanops.source_tags_sidecar import source_tag_locks_path
+
     p = source_tag_locks_path(cfg)
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps({
-        "src_full": {"pile": lock, "lock": lock, "researched_at": "2026-08-19T00:00:00Z"},
-    }))
+    p.write_text(
+        json.dumps(
+            {
+                "src_full": {"pile": lock, "lock": lock, "researched_at": "2026-08-19T00:00:00Z"},
+            }
+        )
+    )
     page = views_hashtags.hashtags_page(cfg, led=led)
     row = next(r for r in page.locks if r.sid == "src_full")
     assert row.tags == lock and row.n == 12
@@ -165,12 +198,15 @@ def test_persona_facts_lead_tags_are_empty(tmp_path):
     pid = persona_store.add_persona(cfg, name="Hip", voice="va", niche=["hiphop"], id="pa")
     now = datetime.now(timezone.utc).isoformat()
     cfg.hashtags_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.hashtags_path.write_text(json.dumps({
-        "#hiphop": {"graph_id": "1", METRIC_FIELD: 100.0, "measured_at": now},
-        "#detroitrap": {"graph_id": "2", METRIC_FIELD: 900.0, "measured_at": now,
-                        "from": {"#hiphop": 2}},
-        "#globalwinner": {"graph_id": "3", METRIC_FIELD: 9999.0, "measured_at": now},
-    }))
+    cfg.hashtags_path.write_text(
+        json.dumps(
+            {
+                "#hiphop": {"graph_id": "1", METRIC_FIELD: 100.0, "measured_at": now},
+                "#detroitrap": {"graph_id": "2", METRIC_FIELD: 900.0, "measured_at": now, "from": {"#hiphop": 2}},
+                "#globalwinner": {"graph_id": "3", METRIC_FIELD: 9999.0, "measured_at": now},
+            }
+        )
+    )
     per = core.Personas.load(cfg).get(pid)
     facts = persona_directives.persona_facts(cfg, per)
     assert facts["lead_tags"] == []

@@ -3,15 +3,35 @@ publish time, the offsets already captured, and `now`, return the single cadence
 is newly DUE (or None). The cadence is the FIXED operator spec — NOT a tunable knob, NOT a scheduler
 (WHO triggers a poll is unchanged: `fanops track`/`run`; this module only decides WHICH offset a poll
 captures). No I/O, no mutation, never raises on a None/naive/malformed published_at."""
+
 from __future__ import annotations
 from datetime import datetime
 from typing import Iterable, Optional
 
 # The fixed schedule: 4h,12h,24h,72h within the first days; then WEEKLY to one month (1w..4w); then
 # MONTHLY (~4-week steps) to one year (8w..52w). 20 offsets total. Encoded once, here.
-CADENCE_OFFSETS = ("4h", "12h", "24h", "72h", "1w", "2w", "3w", "4w",
-                   "8w", "12w", "16w", "20w", "24w", "28w", "32w", "36w",
-                   "40w", "44w", "48w", "52w")
+CADENCE_OFFSETS = (
+    "4h",
+    "12h",
+    "24h",
+    "72h",
+    "1w",
+    "2w",
+    "3w",
+    "4w",
+    "8w",
+    "12w",
+    "16w",
+    "20w",
+    "24w",
+    "28w",
+    "32w",
+    "36w",
+    "40w",
+    "44w",
+    "48w",
+    "52w",
+)
 
 _UNIT_SECONDS = {"h": 3600, "w": 604800}
 
@@ -28,6 +48,7 @@ def _parse_pub(published_at) -> Optional[datetime]:
     if not published_at or not isinstance(published_at, str):
         return None
     from fanops.timeutil import parse_iso
+
     try:
         dt = parse_iso(published_at)
     except (ValueError, TypeError, AttributeError):
@@ -50,7 +71,7 @@ def due_offset(published_at, captured: Iterable[str], now: datetime) -> Optional
         if offset_seconds(off) <= elapsed:
             due = off
         else:
-            break                                    # offsets are increasing; nothing further is elapsed
+            break  # offsets are increasing; nothing further is elapsed
     if due is None or due in captured:
         return None
     return due

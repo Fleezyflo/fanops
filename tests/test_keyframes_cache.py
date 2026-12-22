@@ -9,6 +9,7 @@ addressed, mirroring clip._render_fingerprint's pattern.
 
 Mutation-proof: removing the file-exists short-circuit in extract_frames_grid_cached makes
 test_same_window_extracts_once fail (ffmpeg invoked twice on identical inputs)."""
+
 import hashlib
 import threading
 import time
@@ -37,7 +38,9 @@ def _fake_ffmpeg(captured: list, frames_to_emit: int = 4):
             returncode = 0
             stderr = ""
             stdout = ""
+
         return R()
+
     return fake_run
 
 
@@ -53,7 +56,7 @@ def test_window_cache_key_is_content_addressed_and_stable():
     assert _window_cache_key(source_id="src_x", start=1.0, end=2.5, fps=4.0, width=480) != k1
     # Length sanity — sha256 hex is 64 chars.
     assert len(k1) == 64
-    int(k1, 16)                                            # hex parse must succeed
+    int(k1, 16)  # hex parse must succeed
 
 
 def test_cache_dir_lives_under_agent_io_keyframes(tmp_path):
@@ -75,15 +78,16 @@ def test_same_window_extracts_once(tmp_path, mocker):
     src_video.write_bytes(b"")
     out_dir = tmp_path / "tmp_grid"
 
-    frames_a = extract_frames_grid(str(src_video), 1.0, 2.0, fps=4.0,
-                                   out_dir=str(out_dir), width=960,
-                                   source_id="src_cache_a", cfg=cfg)
-    frames_b = extract_frames_grid(str(src_video), 1.0, 2.0, fps=4.0,
-                                   out_dir=str(out_dir), width=960,
-                                   source_id="src_cache_a", cfg=cfg)
+    frames_a = extract_frames_grid(
+        str(src_video), 1.0, 2.0, fps=4.0, out_dir=str(out_dir), width=960, source_id="src_cache_a", cfg=cfg
+    )
+    frames_b = extract_frames_grid(
+        str(src_video), 1.0, 2.0, fps=4.0, out_dir=str(out_dir), width=960, source_id="src_cache_a", cfg=cfg
+    )
     assert len(captured) == 1, (
         f"expected ONE ffmpeg call (cache short-circuit), got {len(captured)} — keyframes cache "
-        f"is not closing the re-extract loop")
+        f"is not closing the re-extract loop"
+    )
     assert frames_a and frames_b
     # Second call returns the SAME paths the first emitted (same cache dir).
     assert frames_a == frames_b
@@ -98,10 +102,12 @@ def test_different_window_extracts_separately(tmp_path, mocker):
     src_video = tmp_path / "src.mp4"
     src_video.write_bytes(b"")
     out_dir = tmp_path / "tmp_grid"
-    extract_frames_grid(str(src_video), 1.0, 2.0, fps=4.0, out_dir=str(out_dir),
-                        width=960, source_id="src_window_x", cfg=cfg)
-    extract_frames_grid(str(src_video), 5.0, 6.0, fps=4.0, out_dir=str(out_dir),
-                        width=960, source_id="src_window_x", cfg=cfg)
+    extract_frames_grid(
+        str(src_video), 1.0, 2.0, fps=4.0, out_dir=str(out_dir), width=960, source_id="src_window_x", cfg=cfg
+    )
+    extract_frames_grid(
+        str(src_video), 5.0, 6.0, fps=4.0, out_dir=str(out_dir), width=960, source_id="src_window_x", cfg=cfg
+    )
     assert len(captured) == 2
 
 
@@ -141,6 +147,7 @@ def test_concurrent_callers_extract_once(tmp_path, mocker):
             returncode = 0
             stderr = ""
             stdout = ""
+
         return R()
 
     mocker.patch("fanops.keyframes.subprocess.run", side_effect=slow_fake)
@@ -151,9 +158,9 @@ def test_concurrent_callers_extract_once(tmp_path, mocker):
     results: dict[int, list[str]] = {}
 
     def race(tid):
-        results[tid] = extract_frames_grid(str(src_video), 1.0, 2.0, fps=4.0,
-                                           out_dir=str(out_dir), width=960,
-                                           source_id="src_concurrent", cfg=cfg)
+        results[tid] = extract_frames_grid(
+            str(src_video), 1.0, 2.0, fps=4.0, out_dir=str(out_dir), width=960, source_id="src_concurrent", cfg=cfg
+        )
 
     t1 = threading.Thread(target=race, args=(1,))
     t2 = threading.Thread(target=race, args=(2,))
@@ -164,5 +171,6 @@ def test_concurrent_callers_extract_once(tmp_path, mocker):
     t2.join(timeout=10.0)
     assert len(captured) == 1, (
         f"concurrent same-window callers spawned {len(captured)} ffmpegs — keyframes stage_lock "
-        f"is not mutexing the producers")
+        f"is not mutexing the producers"
+    )
     assert results[1] == results[2]

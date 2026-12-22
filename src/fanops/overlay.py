@@ -13,6 +13,7 @@ subtitles_vf() returns the ffmpeg `-vf` token that burns the .ass (the caller ch
 reframe with a comma). ffmpeg_has_textfilter() probes `ffmpeg -filters` ONCE and caches the
 result so repeated clip renders don't re-spawn ffmpeg; it never raises if ffmpeg is absent.
 """
+
 from __future__ import annotations
 import math
 import os
@@ -48,7 +49,7 @@ def _fmt_ts(seconds: float) -> str:
     """Format a non-negative time as ASS H:MM:SS.cc (centiseconds, 2 digits). Negative clamps to 0."""
     if seconds < 0:
         seconds = 0.0
-    total_cs = int(round(seconds * 100))               # centiseconds, rounded (ASS resolution)
+    total_cs = int(round(seconds * 100))  # centiseconds, rounded (ASS resolution)
     cs = total_cs % 100
     total_s = total_cs // 100
     s = total_s % 60
@@ -78,9 +79,10 @@ def _escape_text(text: str) -> str:
 # overflows the card. The ratios MUST track the shared HOOK style (fontsize + MarginL/R; Alignment 5, MarginV 0).
 _HOOK_EM_RATIO = 0.45
 _MAX_HOOK_LINES = 2
-_HOOK_FONTSIZE_RATIO = 0.072        # the CAP hook font ratio (big opener, ~138 at 1920 tall)
-_HOOK_FONTSIZE_FLOOR = 0.052        # smallest hook font ratio (~100 at 1920) so a long hook never goes tiny
-_HOOK_MARGIN_LR = 60                # == HOOK style MarginL/MarginR in build_ass
+_HOOK_FONTSIZE_RATIO = 0.072  # the CAP hook font ratio (big opener, ~138 at 1920 tall)
+_HOOK_FONTSIZE_FLOOR = 0.052  # smallest hook font ratio (~100 at 1920) so a long hook never goes tiny
+_HOOK_MARGIN_LR = 60  # == HOOK style MarginL/MarginR in build_ass
+
 
 def _hook_fontsize(hook: str | None, width: int, height: int) -> int:
     """Largest hook font (<= the _HOOK_FONTSIZE_RATIO cap) that wraps `hook` to <=_MAX_HOOK_LINES lines
@@ -100,6 +102,7 @@ def _hook_fontsize(hook: str | None, width: int, height: int) -> int:
     fit = int((_MAX_HOOK_LINES * usable) / (len(text) * _HOOK_EM_RATIO))
     return max(floor, min(cap, fit))
 
+
 def hook_legibility_warnings(hook: str | None, *, width: int, height: int) -> list[str]:
     """Return legibility warnings for a burned hook, or [] if it should read fine. PURE + fail-open:
     the caller logs these once and renders the clip regardless (a hook is NEVER blocked). Heuristic
@@ -107,13 +110,15 @@ def hook_legibility_warnings(hook: str | None, *, width: int, height: int) -> li
     text = (hook or "").strip()
     if not text:
         return []
-    fontsize = _hook_fontsize(text, width, height)   # warn against the SAME auto-fit font build_ass burns
+    fontsize = _hook_fontsize(text, width, height)  # warn against the SAME auto-fit font build_ass burns
     usable = max(1, width - 2 * _HOOK_MARGIN_LR)
     glyph = _HOOK_EM_RATIO * fontsize
     warns: list[str] = []
     est_lines = int(math.ceil(len(text) * glyph / usable))
     if est_lines > _MAX_HOOK_LINES:
-        warns.append(f"hook '{text}' likely needs ~{est_lines} lines at {fontsize}px — may spill a centered Alignment-5 card")
+        warns.append(
+            f"hook '{text}' likely needs ~{est_lines} lines at {fontsize}px — may spill a centered Alignment-5 card"
+        )
     longest = max((len(w) for w in text.split()), default=0)
     if longest * glyph > usable:
         warns.append(f"hook '{text}' has a word too wide ({longest} chars) for the {usable}px card")
@@ -129,7 +134,7 @@ def hook_legibility_warnings(hook: str | None, *, width: int, height: int) -> li
 def _chunk(items: list, size: int) -> list[list]:
     """Split `items` into consecutive groups of at most `size` (the last group may be shorter)."""
     size = max(1, size)
-    return [items[i:i + size] for i in range(0, len(items), size)]
+    return [items[i : i + size] for i in range(0, len(items), size)]
 
 
 def caption_events(seg: dict, clip_start: float, clip_end: float, *, max_words: int = _CAPTION_MAX_WORDS):
@@ -146,32 +151,40 @@ def caption_events(seg: dict, clip_start: float, clip_end: float, *, max_words: 
     if raw_s is None or raw_e is None:
         return []
     try:
-        seg_start = float(raw_s); seg_end = float(raw_e)
+        seg_start = float(raw_s)
+        seg_end = float(raw_e)
     except (TypeError, ValueError):
         return []
     if seg_end <= clip_start or seg_start >= clip_end:
         return []
     out: list[tuple[float, float, str]] = []
     words_meta = seg.get("words")
-    has_word_ts = (isinstance(words_meta, list) and words_meta
-                   and all(isinstance(w, dict) and "word" in w for w in words_meta))
+    has_word_ts = (
+        isinstance(words_meta, list) and words_meta and all(isinstance(w, dict) and "word" in w for w in words_meta)
+    )
     if has_word_ts:
         for grp in _chunk(words_meta, max_words):
-            txt = "".join(str(w.get("word", "")) for w in grp).strip()   # whisper tokens carry a leading space
-            if not txt: continue
+            txt = "".join(str(w.get("word", "")) for w in grp).strip()  # whisper tokens carry a leading space
+            if not txt:
+                continue
             # whisper occasionally emits a null start/end on the first/last word of a segment — a
             # PRESENT key with value None (so .get(key, default) won't fire). Guard explicitly and
             # fall back to the segment boundary so float(None) can't crash the render path.
-            raw_s = grp[0].get("start"); gs = float(raw_s) if raw_s is not None else seg_start
-            raw_e = grp[-1].get("end"); ge = float(raw_e) if raw_e is not None else seg_end
-            ev_s = max(0.0, gs - clip_start); ev_e = min(clip_end, ge) - clip_start
-            if ev_e > ev_s: out.append((ev_s, ev_e, txt))
+            raw_s = grp[0].get("start")
+            gs = float(raw_s) if raw_s is not None else seg_start
+            raw_e = grp[-1].get("end")
+            ge = float(raw_e) if raw_e is not None else seg_end
+            ev_s = max(0.0, gs - clip_start)
+            ev_e = min(clip_end, ge) - clip_start
+            if ev_e > ev_s:
+                out.append((ev_s, ev_e, txt))
         return out
-    words = [w for w in str(seg.get("text", "")).split() if w]            # whitespace-split (eats \n too)
+    words = [w for w in str(seg.get("text", "")).split() if w]  # whitespace-split (eats \n too)
     if not words:
         return []
     groups = _chunk(words, max_words)
-    win_s = max(clip_start, seg_start); win_e = min(clip_end, seg_end)
+    win_s = max(clip_start, seg_start)
+    win_e = min(clip_end, seg_end)
     span = win_e - win_s
     if span <= 0:
         return []
@@ -179,11 +192,14 @@ def caption_events(seg: dict, clip_start: float, clip_end: float, *, max_words: 
     for i, grp in enumerate(groups):
         ev_s = max(0.0, (win_s + i * per) - clip_start)
         ev_e = (win_s + (i + 1) * per) - clip_start
-        if ev_e > ev_s: out.append((ev_s, ev_e, " ".join(grp)))
+        if ev_e > ev_s:
+            out.append((ev_s, ev_e, " ".join(grp)))
     return out
 
 
-def supercut_caption_events(seg: dict, span_start: float, span_end: float, assembled_offset: float, *, max_words: int = _CAPTION_MAX_WORDS):
+def supercut_caption_events(
+    seg: dict, span_start: float, span_end: float, assembled_offset: float, *, max_words: int = _CAPTION_MAX_WORDS
+):
     """Rebase ONE transcript segment onto the ASSEMBLED supercut timeline for span [span_start, span_end].
     Returns (start, end, text) tuples in assembled clip time; lines outside the span return []."""
     local = caption_events(seg, span_start, span_end, max_words=max_words)
@@ -193,8 +209,9 @@ def supercut_caption_events(seg: dict, span_start: float, span_end: float, assem
 def _hook_style_line(font: str, hook: str | None, width: int, height: int) -> str:
     """HOOK V4+ style: Alignment 5 (middle-centre), MarginV 0. libass ignores MarginV on the middle row."""
     hook_fontsize = _hook_fontsize(hook, width, height)
-    return (f"Style: HOOK,{font},{hook_fontsize},{_WHITE},{_WHITE},{_BLACK},{_BLACK},"
-            f"-1,0,0,0,100,100,0,0,1,4,2,5,60,60,0,1")
+    return (
+        f"Style: HOOK,{font},{hook_fontsize},{_WHITE},{_WHITE},{_BLACK},{_BLACK},-1,0,0,0,100,100,0,0,1,4,2,5,60,60,0,1"
+    )
 
 
 def _hook_event(hook: str, duration: float) -> str:
@@ -206,8 +223,8 @@ def _hook_event(hook: str, duration: float) -> str:
 
 def _ass_preamble(width: int, height: int, font: str, hook: str | None) -> list[str]:
     """Shared [Script Info] + [V4+ Styles] + [Events] header. CAPTION Alignment 2; HOOK via _hook_style_line."""
-    cap_fontsize = max(48, int(round(height * 0.075)))   # BIG active caption, ~144 at 1920 tall
-    cap_margin_v = max(10, int(round(height * 0.16)))    # lower third, raised off the edge
+    cap_fontsize = max(48, int(round(height * 0.075)))  # BIG active caption, ~144 at 1920 tall
+    cap_margin_v = max(10, int(round(height * 0.16)))  # lower third, raised off the edge
     return [
         "[Script Info]",
         "ScriptType: v4.00+",
@@ -217,11 +234,15 @@ def _ass_preamble(width: int, height: int, font: str, hook: str | None) -> list[
         f"PlayResY: {height}",
         "",
         "[V4+ Styles]",
-        ("Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, "
-         "BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, "
-         "BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding"),
-        (f"Style: CAPTION,{font},{cap_fontsize},{_WHITE},{_WHITE},{_BLACK},{_BLACK},"
-         f"-1,0,0,0,100,100,0,0,1,4,2,2,80,80,{cap_margin_v},1"),
+        (
+            "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, "
+            "BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, "
+            "BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding"
+        ),
+        (
+            f"Style: CAPTION,{font},{cap_fontsize},{_WHITE},{_WHITE},{_BLACK},{_BLACK},"
+            f"-1,0,0,0,100,100,0,0,1,4,2,2,80,80,{cap_margin_v},1"
+        ),
         _hook_style_line(font, hook, width, height),
         "",
         "[Events]",
@@ -229,9 +250,16 @@ def _ass_preamble(width: int, height: int, font: str, hook: str | None) -> list[
     ]
 
 
-def build_supercut_ass(transcript, *, spans: list[tuple[float, float]], hook: str | None = None,
-                       width: int = 1080, height: int = 1920, font: str = "Arial Unicode MS",
-                       max_words: int = _CAPTION_MAX_WORDS) -> str:
+def build_supercut_ass(
+    transcript,
+    *,
+    spans: list[tuple[float, float]],
+    hook: str | None = None,
+    width: int = 1080,
+    height: int = 1920,
+    font: str = "Arial Unicode MS",
+    max_words: int = _CAPTION_MAX_WORDS,
+) -> str:
     """ASS for a supercut: transcript rebased onto the ASSEMBLED timeline (sum of span lengths).
     Lines in the GAPS between spans are dropped. The HOOK (t=0) is the shared helper — same as build_ass."""
     assembled_len = max(0.0, sum(float(e) - float(s) for s, e in spans))
@@ -243,10 +271,11 @@ def build_supercut_ass(transcript, *, spans: list[tuple[float, float]], hook: st
     offset = 0.0
     for span_start, span_end in spans:
         s, e = float(span_start), float(span_end)
-        for seg in (transcript or []):
+        for seg in transcript or []:
             for ev_start, ev_end, txt in supercut_caption_events(seg, s, e, offset, max_words=max_words):
                 events.append(
-                    f"Dialogue: 0,{_fmt_ts(ev_start)},{_fmt_ts(ev_end)},CAPTION,,0,0,0,,{cap_fade}{_escape_text(txt)}")
+                    f"Dialogue: 0,{_fmt_ts(ev_start)},{_fmt_ts(ev_end)},CAPTION,,0,0,0,,{cap_fade}{_escape_text(txt)}"
+                )
         offset += e - s
     if not events:
         return ""
@@ -254,9 +283,17 @@ def build_supercut_ass(transcript, *, spans: list[tuple[float, float]], hook: st
     return "\n".join(lines) + "\n"
 
 
-def build_ass(segments, *, hook: str | None = None, clip_start: float, clip_end: float,
-              width: int = 1080, height: int = 1920, font: str = "Arial Unicode MS",
-              max_words: int = _CAPTION_MAX_WORDS) -> str:
+def build_ass(
+    segments,
+    *,
+    hook: str | None = None,
+    clip_start: float,
+    clip_end: float,
+    width: int = 1080,
+    height: int = 1920,
+    font: str = "Arial Unicode MS",
+    max_words: int = _CAPTION_MAX_WORDS,
+) -> str:
     """Return the full text of an ASS subtitle file for the clip window [clip_start, clip_end]
     (source time). `segments` is the SOURCE-time transcript: list[{start,end,text[,words]}]. Each
     segment is rebased to clip time, dropped if it does not overlap, and rendered as ACTIVE CAPTIONS
@@ -270,14 +307,14 @@ def build_ass(segments, *, hook: str | None = None, clip_start: float, clip_end:
     events: list[str] = []
     if hook and hook.strip():
         events.append(_hook_event(hook, clip_len))
-    cap_fade = f"{{\\fad({_CAP_FADE_IN_MS},{_CAP_FADE_OUT_MS})}}"   # snappy active-caption pop-in
+    cap_fade = f"{{\\fad({_CAP_FADE_IN_MS},{_CAP_FADE_OUT_MS})}}"  # snappy active-caption pop-in
     for seg in segments:
         for ev_start, ev_end, text in caption_events(seg, clip_start, clip_end, max_words=max_words):
             events.append(
                 f"Dialogue: 0,{_fmt_ts(ev_start)},{_fmt_ts(ev_end)},CAPTION,,0,0,0,,{cap_fade}{_escape_text(text)}"
             )
     if not events:
-        return ""                          # nothing to burn — caller treats "" as a no-op (no .ass, no filter)
+        return ""  # nothing to burn — caller treats "" as a no-op (no .ass, no filter)
     lines += events
     return "\n".join(lines) + "\n"
 
@@ -299,10 +336,10 @@ def subtitles_vf(ass_path) -> str:
     ':' (libass on some builds still splits on a bare ':' even inside quotes). We escape '\\' first
     (so we don't double-escape what we add), then ':' then ',' and wrap in single quotes."""
     p = str(ass_path)
-    p = p.replace("\\", "\\\\")     # backslash first
-    p = p.replace("'", "'\\''")     # ECC fix #2: embed a literal ' via close-quote/esc-quote/reopen
-    p = p.replace(":", "\\:")       # colon is the filter option separator
-    p = p.replace(",", "\\,")       # comma separates chained filters
+    p = p.replace("\\", "\\\\")  # backslash first
+    p = p.replace("'", "'\\''")  # ECC fix #2: embed a literal ' via close-quote/esc-quote/reopen
+    p = p.replace(":", "\\:")  # colon is the filter option separator
+    p = p.replace(",", "\\,")  # comma separates chained filters
     return f"subtitles='{p}'"
 
 
@@ -324,8 +361,9 @@ def ffmpeg_has_textfilter() -> bool:
     if _TEXTFILTER_CACHE is not None:
         return _TEXTFILTER_CACHE
     try:
-        r = subprocess.run(["ffmpeg", "-hide_banner", "-filters"],
-                           check=False, capture_output=True, text=True, timeout=_PROBE_TIMEOUT)
+        r = subprocess.run(
+            ["ffmpeg", "-hide_banner", "-filters"], check=False, capture_output=True, text=True, timeout=_PROBE_TIMEOUT
+        )
         out = (r.stdout or "") + (r.stderr or "")
         _TEXTFILTER_CACHE = ("subtitles" in out) or ("drawtext" in out)
     except (FileNotFoundError, OSError, subprocess.TimeoutExpired):
@@ -333,8 +371,15 @@ def ffmpeg_has_textfilter() -> bool:
     return _TEXTFILTER_CACHE
 
 
-def burn_hook_only(base_clip_path: str, out_path: str, hook: str, *,
-                   width: int = 1080, height: int = 1920, font: str = "Arial Unicode MS") -> bool:
+def burn_hook_only(
+    base_clip_path: str,
+    out_path: str,
+    hook: str,
+    *,
+    width: int = 1080,
+    height: int = 1920,
+    font: str = "Arial Unicode MS",
+) -> bool:
     """Burn ONLY a hook (centered Alignment 5, MarginV 0, \\fad(0,200)) onto an already-rendered base clip -> out_path. Returns True if
     the hook was burned, False if it FAILED OPEN (no text filter or empty hook) — in which case
     out_path is a byte copy of the base clip (the caller still gets a usable per-account file).
@@ -343,8 +388,12 @@ def burn_hook_only(base_clip_path: str, out_path: str, hook: str, *,
     it onto out_path only on success — a crash mid-write never leaves a PARTIAL mp4 at out_path (the
     serve route would otherwise stream a truncated file). os.replace is atomic on POSIX."""
     tmp = out_path + ".part"
-    def _fail_open() -> bool:                            # byte copy -> usable file, no hook (still atomic)
-        shutil.copyfile(base_clip_path, tmp); os.replace(tmp, out_path); return False
+
+    def _fail_open() -> bool:  # byte copy -> usable file, no hook (still atomic)
+        shutil.copyfile(base_clip_path, tmp)
+        os.replace(tmp, out_path)
+        return False
+
     if not hook or not hook.strip() or not ffmpeg_has_textfilter():
         return _fail_open()
     # hook-only ass: no subtitle segments, hook over the first 2.5s of the (already-cut) base clip.
@@ -359,17 +408,34 @@ def burn_hook_only(base_clip_path: str, out_path: str, hook: str, *,
         # -f mp4 is REQUIRED: the atomic temp ends in ".part", and ffmpeg infers the muxer from the
         # output extension — an unknown ".part" extension makes it fail to pick a format (every burn would
         # fail-open to a hookless base copy). Force the mp4 muxer explicitly so the temp name is irrelevant.
-        cmd = ["ffmpeg", "-y", "-i", base_clip_path, "-vf", subtitles_vf(ass_path),
-               "-c:v", "libx264", "-c:a", "copy", "-movflags", "+faststart", "-f", "mp4", tmp]
+        cmd = [
+            "ffmpeg",
+            "-y",
+            "-i",
+            base_clip_path,
+            "-vf",
+            subtitles_vf(ass_path),
+            "-c:v",
+            "libx264",
+            "-c:a",
+            "copy",
+            "-movflags",
+            "+faststart",
+            "-f",
+            "mp4",
+            tmp,
+        ]
         try:
             r = subprocess.run(cmd, check=False, capture_output=True, text=True, timeout=_FFMPEG_TIMEOUT)
         except (FileNotFoundError, OSError, subprocess.TimeoutExpired):
-            return _fail_open()                          # ffmpeg vanished or hung: fail-open
+            return _fail_open()  # ffmpeg vanished or hung: fail-open
         if r.returncode != 0 or not Path(tmp).exists():
             return _fail_open()
-        os.replace(tmp, out_path)                        # atomic publish of the burned render
+        os.replace(tmp, out_path)  # atomic publish of the burned render
         return True
     finally:
         for _p in (ass_path, tmp):
-            try: os.unlink(_p)
-            except OSError: pass
+            try:
+                os.unlink(_p)
+            except OSError:
+                pass

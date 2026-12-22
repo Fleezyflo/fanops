@@ -22,6 +22,7 @@ def test_h10_transcribe_cold_cache_never_shells_in_lock(tmp_path, mocker, monkey
     led.save()
     spy = mocker.patch("subprocess.run")
     from fanops.transcribe_engine import transcribe_source
+
     with Ledger.transaction(cfg) as led:
         try:
             led = transcribe_source(led, cfg, "src_1", in_lock=True)
@@ -47,6 +48,7 @@ def test_m05_ingest_stage_hash_copy_lock_free_and_dedup(tmp_path, monkeypatch, m
 
     mocker.patch("fanops.media_probe.subprocess.run", side_effect=ffprobe)
     from fanops.ingest import stage_inbox_candidates, ingest_staged, _archive_staged
+
     assert ledger_lock_is_free(cfg)
     s1 = stage_inbox_candidates(cfg)
     assert ledger_lock_is_free(cfg)
@@ -71,9 +73,19 @@ def test_m04_reconcile_liveness_branches_lock_free_and_applied(tmp_path, monkeyp
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
     for pid in ("ig_rest", "ig_park", "ig_failopen"):
-        led.add_post(Post(id=pid, parent_id="c", account="@cred", account_id="1", platform=Platform.instagram,
-                          caption="x", state=PostState.needs_reconcile, submission_id=f"sub_{pid}",
-                          public_url="https://instagram.com/p/x"))
+        led.add_post(
+            Post(
+                id=pid,
+                parent_id="c",
+                account="@cred",
+                account_id="1",
+                platform=Platform.instagram,
+                caption="x",
+                state=PostState.needs_reconcile,
+                submission_id=f"sub_{pid}",
+                public_url="https://instagram.com/p/x",
+            )
+        )
     led.save()
     seen = {"lock_free": []}
 

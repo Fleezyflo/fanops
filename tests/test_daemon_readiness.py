@@ -1,4 +1,5 @@
 """MOL-354: readiness alarm — plist on disk but launchctl not loaded is ALARM, not neutral off."""
+
 from __future__ import annotations
 import json, plistlib, subprocess
 from datetime import datetime, timedelta, timezone
@@ -11,8 +12,13 @@ from fanops.log import get_logger
 def _loop_heartbeat_json(ts: str) -> str:
     # Production run.log contract (get_logger JSON): stage=heartbeat AND origin=loop.
     # daemon._heartbeat_age_s ignores JSON heartbeats without origin=loop (cli._heartbeat).
-    return json.dumps({"ts": ts, "level": "info", "stage": "heartbeat", "unit_id": "-",
-                       "outcome": "ok", "origin": "loop"}, separators=(",", ":")) + "\n"
+    return (
+        json.dumps(
+            {"ts": ts, "level": "info", "stage": "heartbeat", "unit_id": "-", "outcome": "ok", "origin": "loop"},
+            separators=(",", ":"),
+        )
+        + "\n"
+    )
 
 
 def _fake_launchctl(**spec):
@@ -20,6 +26,7 @@ def _fake_launchctl(**spec):
         verb = cmd[1] if len(cmd) > 1 else ""
         rc, out = spec.get(verb, (0, ""))
         return subprocess.CompletedProcess(cmd, rc, stdout=out, stderr="")
+
     return run
 
 
@@ -104,6 +111,7 @@ def test_studio_daemon_health_surfaces_unloaded_alarm(tmp_path, monkeypatch):
     cfg = Config(root=tmp_path)
     monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl(list=(1, "")))
     from fanops.health import refresh_daemon_strip_snapshot
+
     refresh_daemon_strip_snapshot(cfg)
     app = create_app(cfg)
     with app.test_client() as client:

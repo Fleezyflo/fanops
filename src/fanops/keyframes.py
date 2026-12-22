@@ -12,6 +12,7 @@ ffmpeg, not N. The cache is OPT-IN via the `source_id=` kwarg: a caller that pas
 cache + lock; a caller that doesn't gets today's behaviour byte-for-byte (back-compat for any
 non-framing use that doesn't have a source identity). Mirrors clip._render_fingerprint's pattern:
 the cache key is sha256((source_id, start, end, fps, width)), a hex digest as the dir name."""
+
 from __future__ import annotations
 import hashlib
 import json
@@ -21,40 +22,66 @@ from pathlib import Path
 from fanops.config import Config
 from fanops.framing_outcomes import FramingEventType as _FE, record as _rec
 
-_KF_TIMEOUT = 30.0   # one bounded ffmpeg per frame; a hung extract is reaped, never wedges the pass
+_KF_TIMEOUT = 30.0  # one bounded ffmpeg per frame; a hung extract is reaped, never wedges the pass
 
-def extract_keyframes(video_path: str, start: float, end: float, *, count: int = 3,
-                      out_dir: str | Path, width: int = 480, timeout: float = _KF_TIMEOUT) -> list[str]:
+
+def extract_keyframes(
+    video_path: str,
+    start: float,
+    end: float,
+    *,
+    count: int = 3,
+    out_dir: str | Path,
+    width: int = 480,
+    timeout: float = _KF_TIMEOUT,
+) -> list[str]:
     """Return up to `count` jpeg paths sampled evenly STRICTLY inside (start,end). A non-positive
     window → []. Absent/unspawnable ffmpeg or a timeout → [] (fail-open). A single frame that fails
     is skipped, not fatal, so a partial read still gives the editor something to look at."""
     if not (end > start):
         return []
-    out = Path(out_dir); out.mkdir(parents=True, exist_ok=True)
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
     dur = end - start
-    times = [start + dur * (i + 1) / (count + 1) for i in range(count)]   # interior points, no edges
+    times = [start + dur * (i + 1) / (count + 1) for i in range(count)]  # interior points, no edges
     written: list[str] = []
     try:
         for i, t in enumerate(times):
             dst = out / f"kf_{int(round(start * 100))}_{int(round(end * 100))}_{i}.jpg"
-            r = subprocess.run(["ffmpeg", "-y", "-ss", f"{t:.3f}", "-i", video_path, "-frames:v", "1",
-                                "-vf", f"scale={width}:-1", str(dst)],
-                               check=False, capture_output=True, text=True, timeout=timeout)
+            r = subprocess.run(
+                [
+                    "ffmpeg",
+                    "-y",
+                    "-ss",
+                    f"{t:.3f}",
+                    "-i",
+                    video_path,
+                    "-frames:v",
+                    "1",
+                    "-vf",
+                    f"scale={width}:-1",
+                    str(dst),
+                ],
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+            )
             if r.returncode == 0 and dst.exists():
                 written.append(str(dst))
     except (FileNotFoundError, OSError, subprocess.TimeoutExpired):
-        return []                                        # ffmpeg unusable -> degrade to text-only
+        return []  # ffmpeg unusable -> degrade to text-only
     return written
 
-_GRID_TIMEOUT = 60.0   # one bounded ffmpeg for the WHOLE window; a hung grid is reaped, never wedges the pass
+
+_GRID_TIMEOUT = 60.0  # one bounded ffmpeg for the WHOLE window; a hung grid is reaped, never wedges the pass
 
 
 def _window_cache_key(*, source_id: str, start: float, end: float, fps: float, width: int) -> str:
     """Content-addressed key for the extracted grid: sha256 over the inputs that determine the
     output bytes. Stable across processes (no salt, deterministic JSON). Hex digest so it's safe as
     a directory name on every fs."""
-    payload = {"src": source_id, "s": round(start, 3), "e": round(end, 3),
-               "fps": round(fps, 3), "w": width}
+    payload = {"src": source_id, "s": round(start, 3), "e": round(end, 3), "fps": round(fps, 3), "w": width}
     blob = json.dumps(payload, sort_keys=True).encode("utf-8")
     return hashlib.sha256(blob).hexdigest()
 
@@ -78,10 +105,19 @@ def _existing_cached_frames(cache_dir: Path) -> list[str]:
     return frames if frames else []
 
 
-def extract_frames_grid(video_path: str, start: float, end: float, *, fps: float,
-                        out_dir: str | Path, width: int = 960, timeout: float = _GRID_TIMEOUT,
-                        source_id: str | None = None,
-                        cfg: Config | None = None, _trace=None) -> list[str]:
+def extract_frames_grid(
+    video_path: str,
+    start: float,
+    end: float,
+    *,
+    fps: float,
+    out_dir: str | Path,
+    width: int = 960,
+    timeout: float = _GRID_TIMEOUT,
+    source_id: str | None = None,
+    cfg: Config | None = None,
+    _trace=None,
+) -> list[str]:
     """SINGLE-PASS frame sampler: ONE ffmpeg `-vf fps=N,scale=W:-2` pass writing numbered jpgs across the
     whole [start,end) window, vs extract_keyframes' one -ss spawn PER frame. This is what makes fine-grained
     (sub-second) face/speaker detection affordable — fps=4 over a 20s window is 1 ffmpeg call (~80 frames),
@@ -127,23 +163,28 @@ def extract_frames_grid(video_path: str, start: float, end: float, *, fps: float
         # includes source_id, so per-(source, window) exclusion still holds. Re-check inside the
         # lock — the first acquirer fills the cache, the second enters, sees the frames, returns.
         from fanops.stage_lock import stage_lock
+
         with stage_lock(cfg, stage="keyframes", key=whash):
             cached = _existing_cached_frames(cache_dir)
             if cached:
                 return cached
-            written = _run_grid_extract(video_path, start, end, fps=fps, out_dir=cache_dir,
-                                        width=width, timeout=timeout, _trace=_trace)
+            written = _run_grid_extract(
+                video_path, start, end, fps=fps, out_dir=cache_dir, width=width, timeout=timeout, _trace=_trace
+            )
             if written:
                 try:
                     from fanops.artifacts import stamp_stage
+
                     rel = str(cache_dir.relative_to(cfg.agent_io))
                     stamp_stage(cfg, source_id, "keyframes", artifact=rel, schema=1)
-                except (OSError, ValueError): pass
+                except (OSError, ValueError):
+                    pass
             return written
 
     # Legacy path — no cache, no lock; byte-identical to pre-M2 for callers without a source_id.
-    return _run_grid_extract(video_path, start, end, fps=fps, out_dir=Path(out_dir), width=width,
-                             timeout=timeout, _trace=_trace)
+    return _run_grid_extract(
+        video_path, start, end, fps=fps, out_dir=Path(out_dir), width=width, timeout=timeout, _trace=_trace
+    )
 
 
 def _wipe_partial_grid(out_dir: Path, stamp: int) -> None:
@@ -155,8 +196,9 @@ def _wipe_partial_grid(out_dir: Path, stamp: int) -> None:
             pass
 
 
-def _run_grid_extract(video_path: str, start: float, end: float, *, fps: float, out_dir: Path,
-                      width: int, timeout: float, _trace=None) -> list[str]:
+def _run_grid_extract(
+    video_path: str, start: float, end: float, *, fps: float, out_dir: Path, width: int, timeout: float, _trace=None
+) -> list[str]:
     """Run the one bounded ffmpeg grid pass + return the sorted jpgs. Shared between the cached
     and legacy paths; fail-open exactly like the pre-M2 body.
 
@@ -169,24 +211,40 @@ def _run_grid_extract(video_path: str, start: float, end: float, *, fps: float, 
     ffmpeg (FFMPEG_UNAVAILABLE), a failed encode (FRAME_EXTRACTION_FAILED) and a clean run that wrote
     nothing (NO_FRAMES) stop being the same `[]`. Byte-identical when `_trace is None`."""
     out_dir.mkdir(parents=True, exist_ok=True)
-    stamp = int(round(start * 100))                       # window-keyed prefix so concurrent windows don't collide
+    stamp = int(round(start * 100))  # window-keyed prefix so concurrent windows don't collide
     pattern = out_dir / f"grid_{stamp}_%05d.jpg"
     try:
-        r = subprocess.run(["ffmpeg", "-y", "-ss", f"{start:.3f}", "-i", video_path,
-                            "-t", f"{end - start:.3f}", "-vf", f"fps={fps},scale={width}:-2", str(pattern)],
-                           check=False, capture_output=True, text=True, timeout=timeout)
-    except FileNotFoundError:                            # ffmpeg ABSENT from PATH — never even spawned
+        r = subprocess.run(
+            [
+                "ffmpeg",
+                "-y",
+                "-ss",
+                f"{start:.3f}",
+                "-i",
+                video_path,
+                "-t",
+                f"{end - start:.3f}",
+                "-vf",
+                f"fps={fps},scale={width}:-2",
+                str(pattern),
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+    except FileNotFoundError:  # ffmpeg ABSENT from PATH — never even spawned
         _wipe_partial_grid(out_dir, stamp)
         _rec(_trace, _FE.FFMPEG_UNAVAILABLE)
-        return []                                        # ffmpeg unusable -> degrade
+        return []  # ffmpeg unusable -> degrade
     except (OSError, subprocess.TimeoutExpired) as exc:  # spawned and died, or hung and was reaped
         _wipe_partial_grid(out_dir, stamp)
         _rec(_trace, _FE.FRAME_EXTRACTION_FAILED, exc_type=type(exc).__name__)
-        return []                                        # ffmpeg unusable -> degrade
+        return []  # ffmpeg unusable -> degrade
     if r.returncode != 0:
         _wipe_partial_grid(out_dir, stamp)
         _rec(_trace, _FE.FRAME_EXTRACTION_FAILED, rc=r.returncode)
-        return []                                        # encode failed -> degrade (no partial grid)
+        return []  # encode failed -> degrade (no partial grid)
     written = [str(p) for p in sorted(out_dir.glob(f"grid_{stamp}_*.jpg"))]
     if not written:
         # rc==0 AND the glob is empty: ffmpeg ran clean and wrote nothing (window past EOF, no

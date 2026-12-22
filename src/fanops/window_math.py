@@ -1,4 +1,5 @@
 """Cut-window math: EOF clamp, transcript snap, and playable-duration helpers."""
+
 from __future__ import annotations
 
 from fanops.models import Clip
@@ -31,11 +32,18 @@ def _nearest(value: float, candidates: list[float], max_shift: float) -> float |
 
 def _trusted_transcript(src) -> list[dict]:
     from fanops.speech_trust import trusted_segments
+
     return trusted_segments(src.transcript or [], src_lang=getattr(src, "language", None))
 
 
-def snap_window(start: float, end: float, transcript: list[dict] | None,
-                *, duration: float = 0.0, max_shift: float = _SNAP_MAX_SHIFT_S) -> tuple[float, float]:
+def snap_window(
+    start: float,
+    end: float,
+    transcript: list[dict] | None,
+    *,
+    duration: float = 0.0,
+    max_shift: float = _SNAP_MAX_SHIFT_S,
+) -> tuple[float, float]:
     """Nudge start onto a nearby transcript-line start; end follows by the same Δ so the pick span is kept.
     No transcript / no nearby start → identity. Lines missing a numeric start are skipped. Zero/EOF clip
     the slid edges (duration<=0 means unprobed -> no EOF clamp); invert after clip restores the original.
@@ -55,8 +63,9 @@ def snap_window(start: float, end: float, transcript: list[dict] | None,
     return (s, e) if s < e else (start, end)
 
 
-def fit_window(start: float, end: float, duration: float,
-               *, lo: float = 0.0, hi: float = float("inf")) -> tuple[float, float]:
+def fit_window(
+    start: float, end: float, duration: float, *, lo: float = 0.0, hi: float = float("inf")
+) -> tuple[float, float]:
     """EOF-clamp a picked [start,end]. The pick is the cut — lo/hi are ignored (no pad, no band trim).
     Start floored at 0; end clamped to probed `duration` (duration<=0 -> unprobed, no EOF clamp)."""
     s = max(0.0, start)

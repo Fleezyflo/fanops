@@ -1,7 +1,8 @@
 import json
 import pytest
 from fanops.cli import main
-from tests.conftest import _REAL_CLAUDE_LOGIN_STATUS   # bound at collection, before the autouse stub
+from tests.conftest import _REAL_CLAUDE_LOGIN_STATUS  # bound at collection, before the autouse stub
+
 
 def test_hashtags_cli_help_is_safari_sidecar(capsys):
     """Hashtags help names each account's Safari profile — never instagrapi, a password, or Chrome."""
@@ -49,23 +50,28 @@ def test_gates_blocked_note_flags_remaining_gates():
     # in the summary. (B1 already makes a sustained rate-limit halt loud; this covers gates that stay
     # stuck for any reason after the iteration cap.)
     from fanops.cli import _gates_blocked_note
+
     assert _gates_blocked_note({"awaiting": {"moments": 2, "captions": 0}}) is not None
     assert "BLOCKED" in _gates_blocked_note({"awaiting": {"moments": 0, "captions": 3}})
-    assert _gates_blocked_note({"awaiting": {"moments": 0, "captions": 0}}) is None   # converged -> quiet
-    assert _gates_blocked_note(None) is None                                          # no status -> quiet
+    assert _gates_blocked_note({"awaiting": {"moments": 0, "captions": 0}}) is None  # converged -> quiet
+    assert _gates_blocked_note(None) is None  # no status -> quiet
+
 
 def test_main_status(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     assert main(["status"]) == 0
 
+
 def test_main_learn_doctor_dispatches_read_only(tmp_path, monkeypatch, capsys):
     # `fanops learn doctor` wires to the read-only field-shape verdict; on a default (dryrun) backend
     # it logs guidance and exits 0 without touching the network (MOL-358: structured log, not stdout).
     from fanops.config import Config
+
     monkeypatch.chdir(tmp_path)
     assert main(["learn", "doctor"]) == 0
     log = Config(root=tmp_path).log_path.read_text().lower()
     assert "zernio" in log
+
 
 def test_advance_exits_cleanly_when_ffprobe_absent(tmp_path, monkeypatch, capsys):
     # ffprobe missing at ingest (ingest_drops runs OUTSIDE the pipeline quarantine) must NOT crash
@@ -73,16 +79,21 @@ def test_advance_exits_cleanly_when_ffprobe_absent(tmp_path, monkeypatch, capsys
     # cli.main prints one operator-actionable line ("install ffmpeg") + exit 2, like a config error.
     monkeypatch.chdir(tmp_path)
     from fanops.config import Config
+
     cfg = Config(root=tmp_path)
-    inbox = cfg.inbox; inbox.mkdir(parents=True, exist_ok=True)
-    (inbox / "a.mp4").write_bytes(b"V")                      # a drop so ingest attempts ffprobe
+    inbox = cfg.inbox
+    inbox.mkdir(parents=True, exist_ok=True)
+    (inbox / "a.mp4").write_bytes(b"V")  # a drop so ingest attempts ffprobe
+
     def absent(cmd, **kw):
         raise FileNotFoundError(2, "No such file or directory", cmd[0])
+
     monkeypatch.setattr("fanops.ingest.subprocess.run", absent)
     rc = main(["advance"])
-    assert rc == 2                                           # clean nonzero, not a crash, not 0
+    assert rc == 2  # clean nonzero, not a crash, not 0
     err = capsys.readouterr().err
     assert "ffprobe" in err and "Traceback" not in err
+
 
 def test_pull_exits_cleanly_when_ytdlp_hangs(tmp_path, monkeypatch, capsys):
     # A hung yt-dlp (dead network, stalled CDN) is killed at download_url's hard bound; the
@@ -90,18 +101,22 @@ def test_pull_exits_cleanly_when_ytdlp_hangs(tmp_path, monkeypatch, capsys):
     # print ONE operator-actionable line + exit 2 — never a raw traceback, never an infinite hang.
     monkeypatch.chdir(tmp_path)
     import subprocess
+
     def hung(cmd, **kw):
         raise subprocess.TimeoutExpired(cmd, kw.get("timeout", 600))
+
     monkeypatch.setattr("fanops.ingest.subprocess.run", hung)
     rc = main(["pull", "https://example.com/v"])
-    assert rc == 2                                           # clean nonzero, not a crash
+    assert rc == 2  # clean nonzero, not a crash
     err = capsys.readouterr().err
     assert "timed out" in err and "Traceback" not in err
+
 
 def test_corrupt_ledger_exits_cleanly_no_traceback(tmp_path, monkeypatch, capsys):
     # A hand-edit typo in ledger.json must NOT brick every command with a raw traceback.
     monkeypatch.chdir(tmp_path)
     from fanops.config import Config
+
     cfg = Config(root=tmp_path)
     cfg.ledger_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.ledger_path.write_bytes(b'{"sources": {,}}')
@@ -110,41 +125,50 @@ def test_corrupt_ledger_exits_cleanly_no_traceback(tmp_path, monkeypatch, capsys
     err = capsys.readouterr().err
     assert "ledger.sqlite invalid:" in err and "Traceback" not in err
 
+
 def test_corrupt_accounts_exits_cleanly_no_traceback(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     from fanops.config import Config
+
     cfg = Config(root=tmp_path)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text('{"accounts": [oops]}')     # not valid JSON
-    rc = main(["advance"])                                   # advance loads accounts via pipeline
+    cfg.accounts_path.write_text('{"accounts": [oops]}')  # not valid JSON
+    rc = main(["advance"])  # advance loads accounts via pipeline
     assert rc == 2
     err = capsys.readouterr().err
     assert "accounts.json invalid:" in err and "Traceback" not in err
+
 
 def test_active_account_missing_id_caught_before_run(tmp_path, monkeypatch, capsys):
     # README promise: "An empty account_id on an active account is caught before a run."
     # advance/run must refuse up front with the readable problem from Accounts.validate().
     monkeypatch.chdir(tmp_path)
     from fanops.config import Config
+
     cfg = Config(root=tmp_path)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(json.dumps(
-        {"accounts": [{"handle": "@x", "account_id": "", "platforms": ["instagram"], "status": "active"}]}))
+    cfg.accounts_path.write_text(
+        json.dumps({"accounts": [{"handle": "@x", "account_id": "", "platforms": ["instagram"], "status": "active"}]})
+    )
     rc = main(["advance"])
     assert rc == 2
     err = capsys.readouterr().err
     assert "account_id" in err and "x" in err and "Traceback" not in err
+
 
 def test_status_tolerates_incomplete_accounts(tmp_path, monkeypatch):
     # An active-but-incomplete account is a *run* blocker, not a reason to brick read-only
     # commands. status must still report (validate() is only gated on advance/run).
     monkeypatch.chdir(tmp_path)
     from fanops.config import Config
+
     cfg = Config(root=tmp_path)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(json.dumps(
-        {"accounts": [{"handle": "@x", "account_id": "", "platforms": ["instagram"], "status": "active"}]}))
+    cfg.accounts_path.write_text(
+        json.dumps({"accounts": [{"handle": "@x", "account_id": "", "platforms": ["instagram"], "status": "active"}]})
+    )
     assert main(["status"]) == 0
+
 
 def test_status_surfaces_needs_reconcile(tmp_path, monkeypatch, capsys):
     # AUDIT C1: a post parked in needs_reconcile (ambiguous publish — may be live on the platform)
@@ -154,13 +178,26 @@ def test_status_surfaces_needs_reconcile(tmp_path, monkeypatch, capsys):
     from fanops.config import Config
     from fanops.ledger import Ledger
     from fanops.models import Post, Platform, PostState
-    cfg = Config(root=tmp_path); led = Ledger.load(cfg)
-    led.add_post(Post(id="prec", parent_id="c", account="a", account_id="1",
-                      platform=Platform.twitter, caption="x", state=PostState.needs_reconcile, public_url="https://www.instagram.com/p/prec/"))
+
+    cfg = Config(root=tmp_path)
+    led = Ledger.load(cfg)
+    led.add_post(
+        Post(
+            id="prec",
+            parent_id="c",
+            account="a",
+            account_id="1",
+            platform=Platform.twitter,
+            caption="x",
+            state=PostState.needs_reconcile,
+            public_url="https://www.instagram.com/p/prec/",
+        )
+    )
     led.save()
     rc = main(["status"])
     out = capsys.readouterr().out
     assert rc == 0 and "needs_reconcile=1" in out
+
 
 def test_status_surfaces_moments_empty(tmp_path, monkeypatch, capsys):
     # V2 M1/F8: a source the model produced ZERO picks for is actionable (re-runnable via
@@ -169,12 +206,15 @@ def test_status_surfaces_moments_empty(tmp_path, monkeypatch, capsys):
     from fanops.config import Config
     from fanops.ledger import Ledger
     from fanops.models import Source, SourceState
-    cfg = Config(root=tmp_path); led = Ledger.load(cfg)
+
+    cfg = Config(root=tmp_path)
+    led = Ledger.load(cfg)
     led.add_source(Source(id="s1", source_path="/x.mp4", state=SourceState.moments_empty))
     led.save()
     rc = main(["status"])
     out = capsys.readouterr().out
     assert rc == 0 and "moments_empty=1" in out
+
 
 def test_status_surfaces_error_sources(tmp_path, monkeypatch, capsys):
     # Audit: a source parked SourceState.error (e.g. a transient whisper model-download failure) is NOT
@@ -183,12 +223,21 @@ def test_status_surfaces_error_sources(tmp_path, monkeypatch, capsys):
     from fanops.config import Config
     from fanops.ledger import Ledger
     from fanops.models import Source, SourceState
-    cfg = Config(root=tmp_path); led = Ledger.load(cfg)
-    led.add_source(Source(id="s1", source_path="/x.mp4", state=SourceState.error,
-                          error_reason="whisper produced no JSON (rc=1): connection error fetching model"))
+
+    cfg = Config(root=tmp_path)
+    led = Ledger.load(cfg)
+    led.add_source(
+        Source(
+            id="s1",
+            source_path="/x.mp4",
+            state=SourceState.error,
+            error_reason="whisper produced no JSON (rc=1): connection error fetching model",
+        )
+    )
     led.save()
     rc = main(["status"])
     assert rc == 0 and "sources_error=1" in capsys.readouterr().out
+
 
 def test_retry_source_re_runs_a_moments_empty_source(tmp_path, monkeypatch):
     # V2 M1/F8 + audit H7 (guard): a moments_empty source (model produced nothing) MUST stay
@@ -199,11 +248,14 @@ def test_retry_source_re_runs_a_moments_empty_source(tmp_path, monkeypatch):
     from fanops.config import Config
     from fanops.ledger import Ledger
     from fanops.models import Source, SourceState
-    cfg = Config(root=tmp_path); led = Ledger.load(cfg)
+
+    cfg = Config(root=tmp_path)
+    led = Ledger.load(cfg)
     led.add_source(Source(id="s1", source_path="/x.mp4", state=SourceState.moments_empty))
     led.save()
     assert main(["retry-source", "s1"]) == 0
     assert Ledger.load(cfg).sources["s1"].state is SourceState.catalogued
+
 
 def test_main_has_track_adjust_gc(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
@@ -221,9 +273,22 @@ def test_reconcile_command_skips_without_key(tmp_path, monkeypatch, capsys):
     from fanops.config import Config
     from fanops.ledger import Ledger
     from fanops.models import Post, Platform, PostState
-    cfg = Config(root=tmp_path); led = Ledger.load(cfg)
-    led.add_post(Post(id="p", parent_id="c", account="a", account_id="1", platform=Platform.twitter,
-                      caption="x", state=PostState.needs_reconcile, submission_id="sub_x", public_url="https://www.instagram.com/p/p/"))
+
+    cfg = Config(root=tmp_path)
+    led = Ledger.load(cfg)
+    led.add_post(
+        Post(
+            id="p",
+            parent_id="c",
+            account="a",
+            account_id="1",
+            platform=Platform.twitter,
+            caption="x",
+            state=PostState.needs_reconcile,
+            submission_id="sub_x",
+            public_url="https://www.instagram.com/p/p/",
+        )
+    )
     led.save()
     rc = main(["reconcile"])
     assert rc == 0
@@ -242,20 +307,35 @@ def test_reconcile_command_promotes_published(tmp_path, monkeypatch, capsys, moc
     from fanops.config import Config
     from fanops.ledger import Ledger
     from fanops.models import Post, Platform, PostState
+
     monkeypatch.setenv("FANOPS_POSTER", "zernio")
     monkeypatch.setenv("ZERNIO_API_KEY", "k")
-    cfg = Config(root=tmp_path); led = Ledger.load(cfg)
+    cfg = Config(root=tmp_path)
+    led = Ledger.load(cfg)
     # Instagram: a platform the global zernio serves, so the channel has a provider to poll (a platform it
     # does not serve resolves to none and is skipped, like publish).
-    led.add_post(Post(id="p", parent_id="c", account="a", account_id="1", platform=Platform.instagram,
-                      caption="x", state=PostState.needs_reconcile, submission_id="sub_x", public_url="https://www.instagram.com/p/p/"))
+    led.add_post(
+        Post(
+            id="p",
+            parent_id="c",
+            account="a",
+            account_id="1",
+            platform=Platform.instagram,
+            caption="x",
+            state=PostState.needs_reconcile,
+            submission_id="sub_x",
+            public_url="https://www.instagram.com/p/p/",
+        )
+    )
     led.save()
     # cmd_reconcile now delegates to reconcile.reconcile_due, which binds the poller via
     # _default_get_status there — patch the seam at its definition site (exercises the REAL
     # reconcile_due -> reconcile_posts transactional path, network pre-polled outside the lock).
     import fanops.reconcile as rec
-    mocker.patch.object(rec, "_default_get_status",
-                        return_value=lambda sid: {"status": "published", "publicUrl": "https://x/p"})
+
+    mocker.patch.object(
+        rec, "_default_get_status", return_value=lambda sid: {"status": "published", "publicUrl": "https://x/p"}
+    )
     rc = main(["reconcile"])
     assert rc == 0
     again = Ledger.load(cfg)
@@ -264,32 +344,40 @@ def test_reconcile_command_promotes_published(tmp_path, monkeypatch, capsys, moc
 
 def _promote(led):
     from fanops.models import PostState
+
     for pid, p in list(led.posts.items()):
         if p.state is PostState.needs_reconcile:
             led.posts[pid] = p.model_copy(update={"state": PostState.published})
     return led
 
+
 def test_run_halts_cleanly_on_advance_error(tmp_path, monkeypatch, mocker):
     monkeypatch.chdir(tmp_path)
     import fanops.cli as cli
+
     # make advance raise (simulating e.g. a fatal auth error escaping publish_due)
     mocker.patch.object(cli, "advance", side_effect=RuntimeError("Blotato 401 unauthorized"))
     rc = cli.main(["run"])
-    assert rc == 1                                   # halted cleanly with nonzero, no traceback
+    assert rc == 1  # halted cleanly with nonzero, no traceback
 
 
 def test_advance_exits_cleanly_on_auth_error(tmp_path, monkeypatch, mocker, capsys):
     # AUDIT H8: a ZernioAuthError (bad/missing key) escaping advance is operator-actionable —
     # `fanops advance` must print a clean one-line pointer and exit nonzero, not crash-dump.
     from fanops.errors import ZernioAuthError
+
     monkeypatch.chdir(tmp_path)
     import fanops.cli as cli
+
     mocker.patch.object(cli, "advance", side_effect=ZernioAuthError("Zernio 401 — check ZERNIO_API_KEY"))
     # advance gates on _check_accounts first; give it a valid active account so we reach advance().
     from fanops.config import Config
-    cfg = Config(root=tmp_path); cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(json.dumps(
-        {"accounts": [{"handle": "@x", "account_id": "1", "platforms": ["instagram"], "status": "active"}]}))
+
+    cfg = Config(root=tmp_path)
+    cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
+    cfg.accounts_path.write_text(
+        json.dumps({"accounts": [{"handle": "@x", "account_id": "1", "platforms": ["instagram"], "status": "active"}]})
+    )
     rc = cli.main(["advance"])
     assert rc != 0
     err = capsys.readouterr().err
@@ -305,15 +393,17 @@ def test_advance_exits_cleanly_on_auth_error(tmp_path, monkeypatch, mocker, caps
 # to report a problem on the missing-binary cases, so a login refusal cannot hide behind the autouse
 # stub (which reports logged in): a missing binary must never reach the probe.
 
+
 def test_preflight_missing_claude_is_not_a_process_refusal(tmp_path, monkeypatch, mocker, capsys):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("BLOTATO_API_KEY", raising=False)     # isolate the assertion to the llm case
-    mocker.patch("shutil.which", return_value=None)          # the trap: llm responder, no `claude`
-    mocker.patch("fanops.llm.claude_login_status", return_value=None)   # logged out: refuses if ever consulted
+    monkeypatch.delenv("BLOTATO_API_KEY", raising=False)  # isolate the assertion to the llm case
+    mocker.patch("shutil.which", return_value=None)  # the trap: llm responder, no `claude`
+    mocker.patch("fanops.llm.claude_login_status", return_value=None)  # logged out: refuses if ever consulted
     from fanops.config import Config
     from fanops.cli import _check_preflight
     from fanops.health_probes import dep_health_list
     from fanops.health_types import Severity
+
     cfg = Config(root=tmp_path)
     assert _check_preflight(cfg) == 0
     err = capsys.readouterr().err
@@ -329,16 +419,22 @@ def test_missing_claude_advance_still_publishes_and_reconciles(tmp_path, monkeyp
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("BLOTATO_API_KEY", raising=False)
     import shutil
+
     real_which = shutil.which
+
     def _which(name, *a, **k):
         return None if name == "claude" else real_which(name, *a, **k)
+
     mocker.patch("shutil.which", side_effect=_which)
     mocker.patch("fanops.llm.claude_login_status", return_value=None)
     from fanops.config import Config
     import fanops.pipeline as pipeline
-    cfg = Config(root=tmp_path); cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(json.dumps(
-        {"accounts": [{"handle": "@x", "account_id": "1", "platforms": ["instagram"], "status": "active"}]}))
+
+    cfg = Config(root=tmp_path)
+    cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
+    cfg.accounts_path.write_text(
+        json.dumps({"accounts": [{"handle": "@x", "account_id": "1", "platforms": ["instagram"], "status": "active"}]})
+    )
     seen = []
     real_pub, real_rec = pipeline._publish_safe, pipeline._reconcile_safe
     mocker.patch.object(pipeline, "_publish_safe", lambda c, log: seen.append("publish") or real_pub(c, log))
@@ -360,6 +456,7 @@ def test_preflight_passes_llm_when_claude_present_no_api_key(tmp_path, monkeypat
     mocker.patch("shutil.which", return_value="/usr/local/bin/claude")
     from fanops.config import Config
     from fanops.cli import _check_preflight
+
     assert _check_preflight(Config(root=tmp_path)) == 0
 
 
@@ -367,37 +464,45 @@ def test_preflight_not_logged_in_is_exit_2(tmp_path, monkeypatch, mocker, capsys
     # Negative control (fails on 34481cb2, which asked grok): claude on PATH but logged out refuses the run, naming
     # the unattended path: a `claude setup-token` token in the .env every tick re-reads.
     from claude_fakes import auth_status
+
     monkeypatch.chdir(tmp_path)
     mocker.patch("shutil.which", side_effect=lambda b: "/usr/local/bin/claude" if b == "claude" else None)
     monkeypatch.setattr("fanops.llm.claude_login_status", _REAL_CLAUDE_LOGIN_STATUS)
     mocker.patch("fanops.llm.subprocess.run", side_effect=auth_status(loggedIn=False, authMethod="none"))
     from fanops.config import Config
     from fanops.cli import _check_preflight
+
     assert _check_preflight(Config(root=tmp_path)) == 2
     err = capsys.readouterr().err
     assert "claude auth login" in err and "claude setup-token" in err
     assert f"CLAUDE_CODE_OAUTH_TOKEN in {tmp_path / '.env'}" in err
 
 
-def test_preflight_refuses_a_login_that_bills_the_api_and_run_makes_no_gate_call(tmp_path, monkeypatch, mocker,
-                                                                                  capsys):
+def test_preflight_refuses_a_login_that_bills_the_api_and_run_makes_no_gate_call(tmp_path, monkeypatch, mocker, capsys):
     # Negative control (fails on 34481cb2): claude signed in with an API key would bill the Anthropic API, not
     # the operator's Claude plan. The preflight refuses first, naming the method, so the run never reaches a
     # gate: the only claude spawn is the free `auth status` probe.
-    monkeypatch.setenv("FANOPS_ROOT", str(tmp_path))           # explicit root: no daemon-divergence refusal
+    monkeypatch.setenv("FANOPS_ROOT", str(tmp_path))  # explicit root: no daemon-divergence refusal
     monkeypatch.setattr("fanops.llm.claude_login_status", _REAL_CLAUDE_LOGIN_STATUS)
     argv = []
+
     def claude(cmd, **kw):
         argv.append(cmd)
-        return type("R", (), {"returncode": 0, "stdout": json.dumps({"loggedIn": True, "authMethod": "api_key"}),
-                              "stderr": ""})()
+        return type(
+            "R", (), {"returncode": 0, "stdout": json.dumps({"loggedIn": True, "authMethod": "api_key"}), "stderr": ""}
+        )()
+
     mocker.patch("fanops.llm.subprocess.run", side_effect=claude)
     import fanops.cli_run as cli_run
+
     run_pass = mocker.patch.object(cli_run, "cmd_run_pass")
     from fanops.config import Config
-    cfg = Config(root=tmp_path); cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(json.dumps(
-        {"accounts": [{"handle": "@x", "account_id": "1", "platforms": ["instagram"], "status": "active"}]}))
+
+    cfg = Config(root=tmp_path)
+    cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
+    cfg.accounts_path.write_text(
+        json.dumps({"accounts": [{"handle": "@x", "account_id": "1", "platforms": ["instagram"], "status": "active"}]})
+    )
     assert main(["run"]) == 2
     err = capsys.readouterr().err
     assert "api_key" in err and "bills the Anthropic API" in err
@@ -410,21 +515,27 @@ def test_preflight_passes_a_plan_login(method, tmp_path, monkeypatch, mocker):
     # Negative control for oauth_token (fails on f12e7ebd, which refused it): the `claude setup-token` token is the
     # Claude plan too, and the unattended path.
     from claude_fakes import auth_status
+
     monkeypatch.setattr("fanops.llm.claude_login_status", _REAL_CLAUDE_LOGIN_STATUS)
     mocker.patch("fanops.llm.subprocess.run", side_effect=auth_status(authMethod=method))
     from fanops.config import Config
     from fanops.cli import _check_preflight
+
     assert _check_preflight(Config(root=tmp_path)) == 0
 
 
-@pytest.mark.parametrize("method, bills", [("api_key_helper", "the Anthropic API"), ("third_party", "a cloud provider")])
+@pytest.mark.parametrize(
+    "method, bills", [("api_key_helper", "the Anthropic API"), ("third_party", "a cloud provider")]
+)
 def test_preflight_refuses_a_login_off_the_plan(method, bills, tmp_path, monkeypatch, mocker, capsys):
     # Negative control (fails on f12e7ebd, which called third_party an Anthropic API bill).
     from claude_fakes import auth_status
+
     monkeypatch.setattr("fanops.llm.claude_login_status", _REAL_CLAUDE_LOGIN_STATUS)
     mocker.patch("fanops.llm.subprocess.run", side_effect=auth_status(authMethod=method))
     from fanops.config import Config
     from fanops.cli import _check_preflight
+
     assert _check_preflight(Config(root=tmp_path)) == 2
     assert f"signed in with {method}, which bills {bills}, not your Claude plan" in capsys.readouterr().err
 
@@ -435,18 +546,22 @@ def test_heartbeat_flushes_stdout_after_the_line(tmp_path, monkeypatch):
     import io
     import fanops.cli as cli
     from fanops.config import Config
+
     class _Out(io.StringIO):
         def __init__(self):
             super().__init__()
             self.at_flush = ""
+
         def flush(self):
             self.at_flush = self.getvalue()
             return super().flush()
+
     out = _Out()
     monkeypatch.setattr("sys.stdout", out)
     cli._heartbeat(Config(root=tmp_path), {"published_in_run": 0}, origin="loop")
     assert "heartbeat" in out.at_flush
     assert json.loads(out.at_flush)["published_in_run"] == 0
+
 
 def test_run_halts_cleanly_when_responder_raises(tmp_path, monkeypatch, mocker, capsys):
     # AUDIT H7: `fanops run` is the REQUIRED unattended mode. If the LLM responder raises
@@ -454,15 +569,18 @@ def test_run_halts_cleanly_when_responder_raises(tmp_path, monkeypatch, mocker, 
     # cleanly — nonzero exit + one log line — not crash the cron loop with a raw traceback.
     monkeypatch.chdir(tmp_path)
     import fanops.cli as cli
+
     class _Boom:
         def answer_pending(self, cfg):
             raise RuntimeError("LLM responder exploded mid-gate")
+
     mocker.patch.object(cli, "get_responder", return_value=_Boom())
     rc = cli.main(["run"])
-    assert rc == 1                                   # clean nonzero, loop did not crash
+    assert rc == 1  # clean nonzero, loop did not crash
     err = capsys.readouterr().err
-    assert "Traceback" not in err                    # degraded, not a stack dump
-    assert "RuntimeError" in err                     # the one-line halt message names the cause
+    assert "Traceback" not in err  # degraded, not a stack dump
+    assert "RuntimeError" in err  # the one-line halt message names the cause
+
 
 def test_run_learning_pass_is_guarded_to_live_backends(tmp_path, monkeypatch):
     # E1 (learning_pass_guard): the new post-loop learning pass (pull_metrics -> classify ->
@@ -472,12 +590,16 @@ def test_run_learning_pass_is_guarded_to_live_backends(tmp_path, monkeypatch):
     # exits 0 — a regression guard that the learning pass does NOT run in dryrun and does NOT
     # break run's exit code.
     monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("FANOPS_POSTER", raising=False)       # dryrun backend
+    monkeypatch.delenv("FANOPS_POSTER", raising=False)  # dryrun backend
     from fanops.config import Config
-    cfg = Config(root=tmp_path); cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(json.dumps(
-        {"accounts": [{"handle": "@x", "account_id": "1", "platforms": ["instagram"], "status": "active"}]}))
+
+    cfg = Config(root=tmp_path)
+    cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
+    cfg.accounts_path.write_text(
+        json.dumps({"accounts": [{"handle": "@x", "account_id": "1", "platforms": ["instagram"], "status": "active"}]})
+    )
     assert main(["run", "--base-time", "2026-06-02T18:00:00Z"]) == 0
+
 
 def test_run_learning_pass_not_entered_in_dryrun(tmp_path, monkeypatch, mocker):
     # E1 HARDEN (mutation-proven): the exit==0 assertion above is BLIND to whether the learning
@@ -488,17 +610,22 @@ def test_run_learning_pass_not_entered_in_dryrun(tmp_path, monkeypatch, mocker):
     # (so even an ungated body cannot reach the real client) and assert it is NEVER called in
     # dryrun. Removing/weakening the cli.py:204 guard makes this FAIL (spy.call_count==1).
     monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("FANOPS_POSTER", raising=False)       # dryrun backend (default)
-    monkeypatch.delenv("BLOTATO_API_KEY", raising=False)     # no key
+    monkeypatch.delenv("FANOPS_POSTER", raising=False)  # dryrun backend (default)
+    monkeypatch.delenv("BLOTATO_API_KEY", raising=False)  # no key
     import fanops.cli as cli
+
     spy = mocker.patch.object(cli, "pull_metrics", side_effect=lambda led, cfg, **kw: led)
     from fanops.config import Config
-    cfg = Config(root=tmp_path); cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(json.dumps(
-        {"accounts": [{"handle": "@x", "account_id": "1", "platforms": ["instagram"], "status": "active"}]}))
+
+    cfg = Config(root=tmp_path)
+    cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
+    cfg.accounts_path.write_text(
+        json.dumps({"accounts": [{"handle": "@x", "account_id": "1", "platforms": ["instagram"], "status": "active"}]})
+    )
     rc = main(["run", "--base-time", "2026-06-02T18:00:00Z"])
-    assert rc == 0                                            # run still converges + exits 0
-    assert spy.call_count == 0                                # the learning pass is NEVER entered in dryrun
+    assert rc == 0  # run still converges + exits 0
+    assert spy.call_count == 0  # the learning pass is NEVER entered in dryrun
+
 
 def test_run_learning_pass_entered_with_live_backend_and_key(tmp_path, monkeypatch, mocker):
     # E1 HARDEN (positive branch): with a LIVE backend (FANOPS_POSTER=zernio) AND a key set, the
@@ -507,9 +634,10 @@ def test_run_learning_pass_entered_with_live_backend_and_key(tmp_path, monkeypat
     # network. This pins that the guard is a real branch (not dead code): flip either condition off
     # and the spy stops being called (covered by the dryrun test above).
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")            # live backend
-    monkeypatch.setenv("ZERNIO_API_KEY", "k-test")           # key present
+    monkeypatch.setenv("FANOPS_POSTER", "zernio")  # live backend
+    monkeypatch.setenv("ZERNIO_API_KEY", "k-test")  # key present
     import fanops.cli as cli
+
     # ECC fix #1: the learn pass now FETCHES (two-phase) before pull_metrics — stub the fetch so no network
     mocker.patch.object(cli, "_default_list_posts", return_value=lambda w: [])
     spy = mocker.patch.object(cli, "pull_metrics", side_effect=lambda led, cfg, **kw: led)
@@ -517,19 +645,25 @@ def test_run_learning_pass_entered_with_live_backend_and_key(tmp_path, monkeypat
     mocker.patch.object(cli, "amplify", side_effect=lambda led, cfg, winners, **kw: led)
     mocker.patch.object(cli, "retire", side_effect=lambda led, losers, **kw: led)
     from fanops.config import Config
-    cfg = Config(root=tmp_path); cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(json.dumps(
-        {"accounts": [{"handle": "@x", "account_id": "1", "platforms": ["instagram"], "status": "active"}]}))
+
+    cfg = Config(root=tmp_path)
+    cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
+    cfg.accounts_path.write_text(
+        json.dumps({"accounts": [{"handle": "@x", "account_id": "1", "platforms": ["instagram"], "status": "active"}]})
+    )
     rc = main(["run", "--base-time", "2026-06-02T18:00:00Z"])
     assert rc == 0
-    assert spy.call_count == 1                                # learning pass runs once when live+keyed
+    assert spy.call_count == 1  # learning pass runs once when live+keyed
+
 
 def _run_with_live_learning_stubs(tmp_path, monkeypatch, mocker):
     # shared setup: a live zernio backend with the learn-pass network stubbed (spies keep it offline).
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "k-test"); monkeypatch.delenv("BLOTATO_API_KEY", raising=False)
+    monkeypatch.setenv("ZERNIO_API_KEY", "k-test")
+    monkeypatch.delenv("BLOTATO_API_KEY", raising=False)
     import fanops.cli as cli
+
     mocker.patch.object(cli, "_default_list_posts", return_value=lambda w: [])
     mocker.patch.object(cli, "pull_metrics", side_effect=lambda led, cfg, **kw: led)
     mocker.patch.object(cli, "classify_outcomes", return_value={"winners": [], "losers": []})
@@ -537,20 +671,25 @@ def _run_with_live_learning_stubs(tmp_path, monkeypatch, mocker):
     mocker.patch.object(cli, "retire", side_effect=lambda led, losers, **kw: led)
     spy = mocker.patch.object(cli, "apply_p4_dim_bias", side_effect=lambda led, cfg: led)
     from fanops.config import Config
-    cfg = Config(root=tmp_path); cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(json.dumps(
-        {"accounts": [{"handle": "@x", "account_id": "1", "platforms": ["instagram"], "status": "active"}]}))
+
+    cfg = Config(root=tmp_path)
+    cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
+    cfg.accounts_path.write_text(
+        json.dumps({"accounts": [{"handle": "@x", "account_id": "1", "platforms": ["instagram"], "status": "active"}]})
+    )
     return spy
+
 
 def test_run_fires_p4_dim_bias_when_flag_on_and_live(tmp_path, monkeypatch, mocker):
     # the P4(b) cross-account reach dim-bias actuator must fire in the AUTONOMOUS run loop when its flag
     # is on + live backend — symmetric with apply_variant_amplify. Before, it was reachable ONLY via the
     # manual `fanops p4-bias` verb, so unattended runs never applied it. Network-free (spied); the actuator
     # self-guards on the flag AND stays validation-frozen until learning validates, so wiring it in is fail-SAFE.
-    monkeypatch.setenv("FANOPS_P4_DIM_BIAS", "1")            # operator intent ON
+    monkeypatch.setenv("FANOPS_P4_DIM_BIAS", "1")  # operator intent ON
     spy = _run_with_live_learning_stubs(tmp_path, monkeypatch, mocker)
     assert main(["run", "--base-time", "2026-06-02T18:00:00Z"]) == 0
-    assert spy.call_count == 1                                # fired once in the autonomous loop
+    assert spy.call_count == 1  # fired once in the autonomous loop
+
 
 def test_run_skips_p4_dim_bias_when_flag_off(tmp_path, monkeypatch, mocker):
     # symmetric kill-switch: flag OFF -> apply_p4_dim_bias is NEVER called from run (default behavior).
@@ -559,26 +698,33 @@ def test_run_skips_p4_dim_bias_when_flag_off(tmp_path, monkeypatch, mocker):
     assert main(["run", "--base-time", "2026-06-02T18:00:00Z"]) == 0
     assert spy.call_count == 0
 
+
 def test_run_prints_heartbeat_with_version(tmp_path, monkeypatch, capsys):
     # B5/E2: every `fanops run` must emit a heartbeat line on stdout carrying the fanops version,
     # so a monitor diffing consecutive lines can distinguish 'alive-but-idle' from 'cron is dead'.
     # Today fanops.__version__ is undefined (AttributeError) and no heartbeat line is printed.
     monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("FANOPS_POSTER", raising=False)       # dryrun backend
+    monkeypatch.delenv("FANOPS_POSTER", raising=False)  # dryrun backend
     from fanops.config import Config
-    cfg = Config(root=tmp_path); cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(json.dumps(
-        {"accounts": [{"handle": "@x", "account_id": "1", "platforms": ["instagram"], "status": "active"}]}))
+
+    cfg = Config(root=tmp_path)
+    cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
+    cfg.accounts_path.write_text(
+        json.dumps({"accounts": [{"handle": "@x", "account_id": "1", "platforms": ["instagram"], "status": "active"}]})
+    )
     assert main(["run", "--base-time", "2026-06-02T18:00:00Z"]) == 0
     out = capsys.readouterr().out
     import fanops
+
     assert fanops.__version__ in out
     assert "heartbeat" in out
+
 
 def _heartbeat_value(out: str) -> str:
     # Extract the "heartbeat" ts from the single JSON heartbeat line on stdout.
     line = next(ln for ln in out.splitlines() if '"heartbeat"' in ln)
     return json.loads(line)["heartbeat"]
+
 
 def test_run_heartbeat_timestamp_changes_between_runs(tmp_path, monkeypatch, capsys):
     # B5/E2 (mutation-proven dead-man's-switch): the heartbeat ts is the load-bearing signal — an
@@ -589,12 +735,16 @@ def test_run_heartbeat_timestamp_changes_between_runs(tmp_path, monkeypatch, cap
     # makes it FAIL. (datetime.now(timezone.utc).isoformat() is microsecond-resolution, so two real
     # invocations always differ; we also assert each is a parseable ISO timestamp, not a constant.)
     from datetime import datetime
+
     monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("FANOPS_POSTER", raising=False)       # dryrun backend
+    monkeypatch.delenv("FANOPS_POSTER", raising=False)  # dryrun backend
     from fanops.config import Config
-    cfg = Config(root=tmp_path); cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(json.dumps(
-        {"accounts": [{"handle": "@x", "account_id": "1", "platforms": ["instagram"], "status": "active"}]}))
+
+    cfg = Config(root=tmp_path)
+    cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
+    cfg.accounts_path.write_text(
+        json.dumps({"accounts": [{"handle": "@x", "account_id": "1", "platforms": ["instagram"], "status": "active"}]})
+    )
 
     assert main(["run", "--base-time", "2026-06-02T18:00:00Z"]) == 0
     hb1 = _heartbeat_value(capsys.readouterr().out)
@@ -607,49 +757,83 @@ def test_run_heartbeat_timestamp_changes_between_runs(tmp_path, monkeypatch, cap
     assert hb1 != hb2
     assert t2 >= t1
 
+
 def test_gc_removes_old_analyzed_clip_file(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     import os, time
     from fanops.config import Config
     from fanops.ledger import Ledger
     from fanops.models import Clip, ClipState
-    cfg = Config(root=tmp_path); led = Ledger.load(cfg)
-    f = cfg.clips / "old.mp4"; f.parent.mkdir(parents=True, exist_ok=True); f.write_bytes(b"X")
-    old = time.time() - 60 * 86400                   # 60 days old
+
+    cfg = Config(root=tmp_path)
+    led = Ledger.load(cfg)
+    f = cfg.clips / "old.mp4"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_bytes(b"X")
+    old = time.time() - 60 * 86400  # 60 days old
     os.utime(f, (old, old))
     led.add_clip(Clip(id="cold", parent_id="m", path=str(f), state=ClipState.analyzed))
     led.save()
     from fanops.cli import main
+
     rc = main(["gc", "--keep-days", "30"])
-    assert rc == 0 and not f.exists()                # the 60d-old analyzed clip file removed
+    assert rc == 0 and not f.exists()  # the 60d-old analyzed clip file removed
+
 
 def test_resolve_promotes_a_needs_reconcile_post(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     from fanops.config import Config
     from fanops.ledger import Ledger
     from fanops.models import Post, PostState, Platform
+
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
-        led.add_post(Post(id="p1", parent_id="c1", account="a", account_id="1", platform=Platform.instagram,
-                          caption="x", state=PostState.needs_reconcile, submission_id="fanops_t", public_url="https://www.instagram.com/p/p1/"))
+        led.add_post(
+            Post(
+                id="p1",
+                parent_id="c1",
+                account="a",
+                account_id="1",
+                platform=Platform.instagram,
+                caption="x",
+                state=PostState.needs_reconcile,
+                submission_id="fanops_t",
+                public_url="https://www.instagram.com/p/p1/",
+            )
+        )
     from fanops.cli import main
+
     assert main(["resolve", "p1", "published", "--url", "https://x/p", "--submission-id", "blotato_9"]) == 0
     led = Ledger.load(cfg)
     p = led.posts["p1"]
     assert p.state is PostState.published and p.public_url == "https://x/p"
     assert p.submission_id == "blotato_9"
 
+
 def test_resolve_with_submission_id_sets_tracking_fields(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     from fanops.config import Config
     from fanops.ledger import Ledger
     from fanops.models import Post, PostState, Platform, is_real_submission_id
+
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
-        led.add_post(Post(id="p1", parent_id="c1", account="a", account_id="1", platform=Platform.instagram,
-                          caption="x", state=PostState.needs_reconcile, submission_id="fanops_t",
-                          reconcile_candidate_id="cand-99", public_url=""))
+        led.add_post(
+            Post(
+                id="p1",
+                parent_id="c1",
+                account="a",
+                account_id="1",
+                platform=Platform.instagram,
+                caption="x",
+                state=PostState.needs_reconcile,
+                submission_id="fanops_t",
+                reconcile_candidate_id="cand-99",
+                public_url="",
+            )
+        )
     from fanops.cli import main
+
     assert main(["resolve", "p1", "published", "--url", "https://x/p", "--submission-id", "zernio-real-42"]) == 0
     p = Ledger.load(cfg).posts["p1"]
     assert p.state is PostState.published
@@ -661,17 +845,31 @@ def test_resolve_with_submission_id_sets_tracking_fields(tmp_path, monkeypatch):
     assert p.reconcile_candidate_id is None
     assert list(cfg.published.rglob("p1.json")), "resolve with sid must archive like reconcile promote"
 
+
 def test_resolve_with_submission_id_pull_metrics_binds(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     from fanops.config import Config
     from fanops.ledger import Ledger
     from fanops.models import Post, PostState, Platform
     from fanops.track import _metrics_trackable, pull_metrics
+
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
-        led.add_post(Post(id="p1", parent_id="c1", account="a", account_id="1", platform=Platform.instagram,
-                          caption="x", state=PostState.failed, submission_id="fanops_t", public_url=""))
+        led.add_post(
+            Post(
+                id="p1",
+                parent_id="c1",
+                account="a",
+                account_id="1",
+                platform=Platform.instagram,
+                caption="x",
+                state=PostState.failed,
+                submission_id="fanops_t",
+                public_url="",
+            )
+        )
     from fanops.cli import main
+
     assert main(["resolve", "p1", "published", "--url", "https://x/p", "--submission-id", "zernio-real-42"]) == 0
     led = Ledger.load(cfg)
     p = led.posts["p1"]
@@ -679,45 +877,67 @@ def test_resolve_with_submission_id_pull_metrics_binds(tmp_path, monkeypatch):
     pull_metrics(led, cfg, list_posts=lambda w: [{"postSubmissionId": "zernio-real-42", "metrics": {"likes": 3.0}}])
     assert led.posts["p1"].metrics.get("likes") == 3.0
 
+
 def test_resolve_rejects_fanops_submission_id(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     from fanops.config import Config
     from fanops.ledger import Ledger
     from fanops.models import Post, PostState, Platform
+
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
-        led.add_post(Post(id="p1", parent_id="c1", account="a", account_id="1", platform=Platform.instagram,
-                          caption="x", state=PostState.needs_reconcile, submission_id="fanops_t", public_url=""))
+        led.add_post(
+            Post(
+                id="p1",
+                parent_id="c1",
+                account="a",
+                account_id="1",
+                platform=Platform.instagram,
+                caption="x",
+                state=PostState.needs_reconcile,
+                submission_id="fanops_t",
+                public_url="",
+            )
+        )
     from fanops.cli import main
+
     assert main(["resolve", "p1", "published", "--url", "https://x/p", "--submission-id", "fanops_dead"]) == 2
     assert "fanops_" in capsys.readouterr().err
     p = Ledger.load(cfg).posts["p1"]
     assert p.state is PostState.needs_reconcile and p.submission_id == "fanops_t"
+
 
 def test_unhold_resets_a_held_clip(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     from fanops.config import Config
     from fanops.ledger import Ledger
     from fanops.models import Clip, ClipState
+
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
-        led.add_clip(Clip(id="c1", parent_id="m1", path="/c.mp4", state=ClipState.held, held=True,
-                          held_reason="brand risk"))
+        led.add_clip(
+            Clip(id="c1", parent_id="m1", path="/c.mp4", state=ClipState.held, held=True, held_reason="brand risk")
+        )
     from fanops.cli import main
+
     assert main(["unhold", "c1"]) == 0
     c = Ledger.load(cfg).clips["c1"]
     assert c.state is ClipState.captions_requested and c.held is False
+
 
 def test_retry_source_resets_error_source(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     from fanops.config import Config
     from fanops.ledger import Ledger
     from fanops.models import Source, SourceState
+
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
-        led.add_source(Source(id="s1", source_path="/s.mp4", state=SourceState.error,
-                              error_reason="toolchain missing: ffmpeg"))
+        led.add_source(
+            Source(id="s1", source_path="/s.mp4", state=SourceState.error, error_reason="toolchain missing: ffmpeg")
+        )
     from fanops.cli import main
+
     assert main(["retry-source", "s1"]) == 0
     s = Ledger.load(cfg).sources["s1"]
     assert s.state is SourceState.catalogued and s.error_reason is None
@@ -728,16 +948,30 @@ def test_retry_source_resets_error_source(tmp_path, monkeypatch):
 # the exact H9 blind spot. These pin the unknown-id exits, the resolve `failed` branch, the
 # retry-source re-transcribe flag, and the retry-metrics published/not-published split.) ──
 
+
 def test_resolve_can_fail_a_post_and_unknown_id_exits_2(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     from fanops.config import Config
     from fanops.ledger import Ledger
     from fanops.models import Post, PostState, Platform
+
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
-        led.add_post(Post(id="p1", parent_id="c1", account="a", account_id="1", platform=Platform.instagram,
-                          caption="x", state=PostState.needs_reconcile, submission_id="fanops_t", public_url="https://www.instagram.com/p/p1/"))
+        led.add_post(
+            Post(
+                id="p1",
+                parent_id="c1",
+                account="a",
+                account_id="1",
+                platform=Platform.instagram,
+                caption="x",
+                state=PostState.needs_reconcile,
+                submission_id="fanops_t",
+                public_url="https://www.instagram.com/p/p1/",
+            )
+        )
     from fanops.cli import main
+
     # the `failed` branch (the committed test only exercised `published` -> a mis-map slipped through)
     assert main(["resolve", "p1", "failed"]) == 0
     assert Ledger.load(cfg).posts["p1"].state is PostState.failed
@@ -750,8 +984,9 @@ def test_unhold_unknown_clip_exits_2(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     from fanops.config import Config
     from fanops.cli import main
+
     Config(root=tmp_path)
-    assert main(["unhold", "nope"]) == 2          # guard fires -> exit 2, not an uncaught KeyError
+    assert main(["unhold", "nope"]) == 2  # guard fires -> exit 2, not an uncaught KeyError
     assert "no such clip: nope" in capsys.readouterr().err
 
 
@@ -760,14 +995,19 @@ def test_retry_source_forces_real_retranscribe_and_unknown_id_exits_2(tmp_path, 
     from fanops.config import Config
     from fanops.ledger import Ledger
     from fanops.models import Source, SourceState
+
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
         # a source that ALREADY transcribed once (meta flag set) — a state-only reset would
         # re-enter the pipeline but transcribe.py:82 SKIPS it (meta.transcribed is True), leaving
         # a stale transcript. retry-source must clear the flag to force a real re-transcribe.
-        led.add_source(Source(id="s1", source_path="/s.mp4", state=SourceState.error,
-                              error_reason="boom", meta={"transcribed": True}))
+        led.add_source(
+            Source(
+                id="s1", source_path="/s.mp4", state=SourceState.error, error_reason="boom", meta={"transcribed": True}
+            )
+        )
     from fanops.cli import main
+
     assert main(["retry-source", "s1"]) == 0
     assert Ledger.load(cfg).sources["s1"].meta["transcribed"] is False
     # unknown source -> clean exit 2
@@ -780,13 +1020,36 @@ def test_retry_metrics_published_vs_not_vs_unknown(tmp_path, monkeypatch, capsys
     from fanops.config import Config
     from fanops.ledger import Ledger
     from fanops.models import Post, PostState, Platform
+
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
-        led.add_post(Post(id="pub", parent_id="c1", account="a", account_id="1", platform=Platform.instagram,
-                          caption="x", state=PostState.published, submission_id="s", public_url="https://www.instagram.com/p/pub/"))
-        led.add_post(Post(id="que", parent_id="c2", account="a", account_id="1", platform=Platform.instagram,
-                          caption="y", state=PostState.queued, public_url="https://www.instagram.com/p/que/"))
+        led.add_post(
+            Post(
+                id="pub",
+                parent_id="c1",
+                account="a",
+                account_id="1",
+                platform=Platform.instagram,
+                caption="x",
+                state=PostState.published,
+                submission_id="s",
+                public_url="https://www.instagram.com/p/pub/",
+            )
+        )
+        led.add_post(
+            Post(
+                id="que",
+                parent_id="c2",
+                account="a",
+                account_id="1",
+                platform=Platform.instagram,
+                caption="y",
+                state=PostState.queued,
+                public_url="https://www.instagram.com/p/que/",
+            )
+        )
     from fanops.cli import main
+
     # published -> exit 0, and the post STAYS published so the next `track` re-pulls (no state flip)
     assert main(["retry-metrics", "pub"]) == 0
     assert Ledger.load(cfg).posts["pub"].state is PostState.published
@@ -801,25 +1064,31 @@ def test_retry_metrics_published_vs_not_vs_unknown(tmp_path, monkeypatch, capsys
 def test_discover_and_intake_via_cli(tmp_path, monkeypatch, mocker):
     monkeypatch.chdir(tmp_path)
     from fanops.config import Config
-    bank = tmp_path / "bank"; bank.mkdir()
+
+    bank = tmp_path / "bank"
+    bank.mkdir()
     (bank / "v.mp4").write_bytes(b"VID")
     mocker.patch("fanops.discover.probe_dimensions", return_value=(0, 0, 0.0))
-    mocker.patch("fanops.discover.make_thumbnail", side_effect=lambda p, o, **k: (o.write_bytes(b"J") or True))
+    mocker.patch("fanops.discover.make_thumbnail", side_effect=lambda p, o, **k: o.write_bytes(b"J") or True)
     from fanops.cli import main
+
     assert main(["discover", str(bank)]) == 0
     cfg = Config(root=tmp_path)
     assert (cfg.review / "manifest.json").exists()
     # approve the one entry, then intake
     from fanops.media_probe import sha256_of
+
     eid = sha256_of(bank / "v.mp4")[:16]
     (cfg.review / "approved").mkdir(parents=True, exist_ok=True)
     (cfg.review / f"{eid}.jpg").rename(cfg.review / "approved" / f"{eid}.jpg")
     assert main(["intake"]) == 0
     assert (cfg.inbox / "v.mp4").exists()
 
+
 def test_discover_unknown_folder_exits_2(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     from fanops.cli import main
+
     assert main(["discover", str(tmp_path / "nope")]) == 2
     assert "no such" in capsys.readouterr().err.lower() and "Traceback" not in capsys.readouterr().err
 
@@ -830,7 +1099,8 @@ def test_amplify_variants_verb_runs_and_is_noop_below_gate(tmp_path, monkeypatch
     monkeypatch.chdir(tmp_path)
     from fanops.config import Config
     from fanops.ledger import Ledger
-    Ledger.load(Config(root=tmp_path)).save()            # empty ledger on disk
+
+    Ledger.load(Config(root=tmp_path)).save()  # empty ledger on disk
     rc = main(["amplify-variants"])
     assert rc == 0
     assert "variant-amplify" in capsys.readouterr().out  # printed a summary line
@@ -841,13 +1111,15 @@ def test_amplify_variants_inert_when_flag_off(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     from fanops.config import Config
     from fanops.ledger import Ledger
+
     Ledger.load(Config(root=tmp_path)).save()
-    assert main(["amplify-variants"]) == 0               # flag OFF -> apply_variant_amplify inert
+    assert main(["amplify-variants"]) == 0  # flag OFF -> apply_variant_amplify inert
 
 
 def test_studio_refuses_non_loopback_host(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     import fanops.cli as cli
+
     assert cli.main(["studio", "--host", "0.0.0.0", "--dev-reload"]) == 2
     assert "loopback" in capsys.readouterr().err.lower()
 
@@ -867,6 +1139,7 @@ def test_studio_refuses_unmanaged_foreground(tmp_path, monkeypatch, capsys):
 def test_studio_app_refuses_when_not_serving(tmp_path, monkeypatch, capsys, mocker):
     monkeypatch.chdir(tmp_path)
     import fanops.cli as cli
+
     mocker.patch.object(cli, "_studio_port_busy", return_value=False)
     opener = mocker.patch("fanops.studio_desktop.open_studio_window")
     rc = cli.main(["studio", "--app", "--host", "127.0.0.1", "--port", "9999"])
@@ -880,6 +1153,7 @@ def test_studio_app_refuses_when_not_serving(tmp_path, monkeypatch, capsys, mock
 def test_studio_app_opens_window_when_serving(tmp_path, monkeypatch, mocker):
     monkeypatch.chdir(tmp_path)
     import fanops.cli as cli
+
     mocker.patch.object(cli, "_studio_port_busy", return_value=True)
     opener = mocker.patch("fanops.studio_desktop.open_studio_window", return_value=0)
     assert cli.main(["studio", "--app", "--host", "127.0.0.1", "--port", "8787"]) == 0
@@ -889,20 +1163,26 @@ def test_studio_app_opens_window_when_serving(tmp_path, monkeypatch, mocker):
 def test_studio_managed_path_runs_without_reloader(tmp_path, monkeypatch, mocker):
     monkeypatch.chdir(tmp_path)
     import fanops.cli as cli
+
     fake_app = mocker.Mock()
     create_app = mocker.Mock(return_value=fake_app)
     mocker.patch("fanops.studio.app.create_app", create_app)
     mocker.patch("fanops.health.system_health", return_value=[])
     mocker.patch.object(cli, "_studio_port_busy", return_value=False)
 
-    assert cli.main([
-        "studio",
-        "--managed",
-        "--host",
-        "127.0.0.1",
-        "--port",
-        "9999",
-    ]) == 0
+    assert (
+        cli.main(
+            [
+                "studio",
+                "--managed",
+                "--host",
+                "127.0.0.1",
+                "--port",
+                "9999",
+            ]
+        )
+        == 0
+    )
 
     create_app.assert_called_once()
     fake_app.run.assert_called_once()
@@ -917,6 +1197,7 @@ def test_studio_managed_path_runs_without_reloader(tmp_path, monkeypatch, mocker
 def test_studio_dev_reload_path_enables_reloader(tmp_path, monkeypatch, mocker):
     monkeypatch.chdir(tmp_path)
     import fanops.cli as cli
+
     fake_app = mocker.Mock()
     mocker.patch("fanops.studio.app.create_app", return_value=fake_app)
     mocker.patch("fanops.health.system_health", return_value=[])
@@ -966,9 +1247,7 @@ def test_studio_managed_guard_uses_liveness_not_launchd(
     mocker.patch.object(
         cli.daemon,
         "studio_agent_status",
-        side_effect=AssertionError(
-            "guard must not consult launchd registration"
-        ),
+        side_effect=AssertionError("guard must not consult launchd registration"),
     )
     mocker.patch.object(cli, "_studio_port_busy", return_value=False)
 
@@ -1002,6 +1281,7 @@ def test_pull_rejects_non_http_url(tmp_path, monkeypatch, capsys):
     # boundary: file:///-style schemes and flag-lookalike args ('-foo', argument injection into
     # yt-dlp) must die with the standard argparse usage error (exit 2), never reach a subprocess.
     import pytest
+
     monkeypatch.chdir(tmp_path)
     for bad in ("file:///etc/passwd", "ftp://x/y", "-U"):
         with pytest.raises(SystemExit) as ei:
@@ -1016,19 +1296,23 @@ def test_gc_surfaces_oserror_not_silent(tmp_path, monkeypatch, capsys, mocker):
     from fanops.config import Config
     from fanops.ledger import Ledger
     from fanops.models import Clip, ClipState, Fmt
+
     cfg = Config(root=tmp_path)
-    clip_file = tmp_path / "old_clip.mp4"; clip_file.write_bytes(b"X")
+    clip_file = tmp_path / "old_clip.mp4"
+    clip_file.write_bytes(b"X")
     import os as _os
-    _os.utime(clip_file, (0, 0))                              # mtime far in the past -> past the cutoff
+
+    _os.utime(clip_file, (0, 0))  # mtime far in the past -> past the cutoff
     led = Ledger.load(cfg)
-    led.add_clip(Clip(id="c_old", parent_id="m", path=str(clip_file), aspect=Fmt.r9x16,
-                      state=ClipState.analyzed))
+    led.add_clip(Clip(id="c_old", parent_id="m", path=str(clip_file), aspect=Fmt.r9x16, state=ClipState.analyzed))
     led.save()
     mocker.patch("os.remove", side_effect=OSError(13, "Permission denied"))
-    rc = main(["gc", "--keep-days", "1"])                    # keep-days 0 is now refused (wipe-safety); 1 still sweeps the epoch-mtime file
-    assert rc == 0                                            # gc still completes
+    rc = main(
+        ["gc", "--keep-days", "1"]
+    )  # keep-days 0 is now refused (wipe-safety); 1 still sweeps the epoch-mtime file
+    assert rc == 0  # gc still completes
     err = capsys.readouterr().err
-    assert "gc:" in err and "old_clip.mp4" in err            # the failed removal is surfaced, not silent
+    assert "gc:" in err and "old_clip.mp4" in err  # the failed removal is surfaced, not silent
 
 
 def test_run_learn_block_logs_auth_error_with_type_name(tmp_path, monkeypatch, mocker):
@@ -1036,22 +1320,29 @@ def test_run_learn_block_logs_auth_error_with_type_name(tmp_path, monkeypatch, m
     # AuthError looked like a transient 5xx. The log entry must include the exception TYPE name so an
     # auth failure in the learn pass is distinguishable in run.log.
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("FANOPS_POSTER", "zernio"); monkeypatch.setenv("ZERNIO_API_KEY", "k-test")
+    monkeypatch.setenv("FANOPS_POSTER", "zernio")
+    monkeypatch.setenv("ZERNIO_API_KEY", "k-test")
     import fanops.cli as cli
     from fanops.errors import ZernioAuthError
+
     mocker.patch.object(cli, "pull_metrics", side_effect=ZernioAuthError("zernio 401 — bad key"))
     from fanops.config import Config
-    cfg = Config(root=tmp_path); cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(json.dumps(
-        {"accounts": [{"handle": "@x", "account_id": "1", "platforms": ["instagram"], "status": "active"}]}))
+
+    cfg = Config(root=tmp_path)
+    cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
+    cfg.accounts_path.write_text(
+        json.dumps({"accounts": [{"handle": "@x", "account_id": "1", "platforms": ["instagram"], "status": "active"}]})
+    )
     rc = main(["run", "--base-time", "2026-06-02T18:00:00Z"])
-    assert rc == 0                                            # learn hiccup is swallowed (run stays 0)
+    assert rc == 0  # learn hiccup is swallowed (run stays 0)
     log = cfg.log_path.read_text() if cfg.log_path.exists() else ""
-    assert "ZernioAuthError" in log                         # the type name is in the breadcrumb
+    assert "ZernioAuthError" in log  # the type name is in the breadcrumb
+
 
 def test_main_hashtags_refresh_writes_the_cache_failopen(tmp_path, monkeypatch, capsys):
     # Without scrape session Layer A aborts loudly (exit 2) and leaves the cache untouched.
     from fanops.config import Config
+
     monkeypatch.delenv("FANOPS_IG_SCRAPE_USER", raising=False)
     monkeypatch.chdir(tmp_path)
     assert main(["hashtags", "refresh"]) == 2
@@ -1065,7 +1356,8 @@ def test_main_hashtags_verbs_are_refresh_and_discover_only(tmp_path, monkeypatch
     # The one-shot `hashtags migrate` verb (the corpus-hygiene sweep) is GONE with the curated corpus it
     # rewrote — argparse must REJECT it rather than silently accept an unknown subcommand.
     import pytest
+
     monkeypatch.chdir(tmp_path)
     with pytest.raises(SystemExit) as ei:
         main(["hashtags", "migrate"])
-    assert ei.value.code == 2                             # argparse "invalid choice", not a silent no-op
+    assert ei.value.code == 2  # argparse "invalid choice", not a silent no-op

@@ -8,12 +8,13 @@ from disk (so the variant posts genuinely round-trip the on-disk ledger — no i
 `04_agent_io/requests/` — asserting the winning hook reached the agent request, AND that the committed
 `caption_prompt` rendered from that on-disk payload carries the win as a STYLE cue. That is the open
 A/B loop, closed, observed on disk rather than asserted in memory."""
+
 from __future__ import annotations
 import json
 import pytest
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import (Source, Moment, Clip, Post, MomentState, ClipState, PostState, Platform)
+from fanops.models import Source, Moment, Clip, Post, MomentState, ClipState, PostState, Platform
 from fanops.caption import request_captions
 from fanops.prompts import caption_prompt
 from fanops.agentstep import request_path
@@ -24,20 +25,51 @@ pytestmark = pytest.mark.integration
 def _add_analyzed(led, pid, account, aid, hook, lift, *, platform=Platform.instagram):
     """P9: hook lives on the owner moment; each analyzed post gets its own moment+clip lineage."""
     mid, cid = f"m_{pid}", f"c_{pid}"
-    led.add_moment(Moment(id=mid, parent_id="src_1", content_token=pid, start=0, end=7, reason="r",
-                          transcript_excerpt="they slept on me", state=MomentState.clipped, hook=hook))
+    led.add_moment(
+        Moment(
+            id=mid,
+            parent_id="src_1",
+            content_token=pid,
+            start=0,
+            end=7,
+            reason="r",
+            transcript_excerpt="they slept on me",
+            state=MomentState.clipped,
+            hook=hook,
+        )
+    )
     led.add_clip(Clip(id=cid, parent_id=mid, path=f"/{cid}.mp4", state=ClipState.rendered))
-    led.add_post(Post(id=pid, parent_id=cid, account=account, account_id=aid, platform=platform,
-                      caption="x", state=PostState.analyzed, metrics={"lift_score": lift},
-                      public_url=f"https://www.instagram.com/p/{cid}/"))
+    led.add_post(
+        Post(
+            id=pid,
+            parent_id=cid,
+            account=account,
+            account_id=aid,
+            platform=platform,
+            caption="x",
+            state=PostState.analyzed,
+            metrics={"lift_score": lift},
+            public_url=f"https://www.instagram.com/p/{cid}/",
+        )
+    )
 
 
 def _seed_on_disk_ledger(cfg: Config) -> None:
     """Build a real ledger.json on disk: a captionable clip plus per-hook analyzed lineages."""
     led = Ledger.load(cfg)
     led.add_source(Source(id="src_1", source_path="/s.mp4", language="en"))
-    led.add_moment(Moment(id="mom_1", parent_id="src_1", content_token="0-7", start=0, end=7,
-                          reason="r", transcript_excerpt="they slept on me", state=MomentState.clipped))
+    led.add_moment(
+        Moment(
+            id="mom_1",
+            parent_id="src_1",
+            content_token="0-7",
+            start=0,
+            end=7,
+            reason="r",
+            transcript_excerpt="they slept on me",
+            state=MomentState.clipped,
+        )
+    )
     led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c.mp4", state=ClipState.rendered))
     for i, (hook, lift) in enumerate(
         [("WIN", 90.0), ("WIN", 90.0), ("WIN", 90.0), ("LOSE", 10.0), ("LOSE", 10.0), ("LOSE", 10.0)]
@@ -46,11 +78,16 @@ def _seed_on_disk_ledger(cfg: Config) -> None:
     _add_analyzed(led, "b0", "b", "2", "LOSE", 10.0)
     led.save()
     from fanops.source_tags_sidecar import source_tag_locks_path
+
     p = source_tag_locks_path(cfg)
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps({
-        "src_1": {"pile": [], "lock": [], "researched_at": "2026-08-17T00:00:00Z"},
-    }))
+    p.write_text(
+        json.dumps(
+            {
+                "src_1": {"pile": [], "lock": [], "researched_at": "2026-08-17T00:00:00Z"},
+            }
+        )
+    )
 
 
 def test_learned_hook_reaches_caption_request_on_disk(tmp_path, monkeypatch):
@@ -67,8 +104,9 @@ def test_learned_hook_reaches_caption_request_on_disk(tmp_path, monkeypatch):
     assert req_file.exists(), "request_captions must write the real caption request to disk"
     payload = json.loads(req_file.read_text())
 
-    assert payload.get("learned_hooks") == ["WIN"], \
+    assert payload.get("learned_hooks") == ["WIN"], (
         f"the winning hook must reach the on-disk request; got {payload.get('learned_hooks')!r}"
+    )
     assert "LOSE" not in json.dumps(payload), "the losing hook must NOT be propagated"
 
     prompt = caption_prompt(payload)

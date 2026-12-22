@@ -18,11 +18,16 @@ pytestmark = [pytest.mark.integration, pytest.mark.asr]
 # this test with a cryptic `assert 0 == 1` instead of a clear skip.
 _PINNED_WHISPER_MODEL = "tiny"
 
+
 def _skip_or_fail(reason: str) -> None:
     from tests._require_e2e import skip_or_fail
+
     skip_or_fail(reason)
 
-def _have(*bins): return all(shutil.which(b) for b in bins)
+
+def _have(*bins):
+    return all(shutil.which(b) for b in bins)
+
 
 def _make_spoken_sample(dst: Path) -> bool:
     """Render a short clip with REAL speech so whisper has something to transcribe.
@@ -33,9 +38,10 @@ def _make_spoken_sample(dst: Path) -> bool:
     dst.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="fanops-spoken-") as td:
         wav = Path(td) / "speech.wav"
-        if shutil.which("say"):            # macOS
-            subprocess.run(["say", "-o", str(wav), "--data-format=LEF32@22050",
-                            "they slept on me. not anymore."], check=False)
+        if shutil.which("say"):  # macOS
+            subprocess.run(
+                ["say", "-o", str(wav), "--data-format=LEF32@22050", "they slept on me. not anymore."], check=False
+            )
         elif shutil.which("espeak"):
             subprocess.run(["espeak", "-w", str(wav), "they slept on me. not anymore."], check=False)
         else:
@@ -45,16 +51,36 @@ def _make_spoken_sample(dst: Path) -> bool:
         # wide source so the 9:16 crop path is exercised
         # Full 8s video (audio is shorter; trailing video is silent) so an in-bounds moment pick
         # validates. -shortest would clamp the clip to the ~1.6s TTS and make a 4s pick out-of-bounds.
-        subprocess.run(["ffmpeg", "-y", "-f", "lavfi", "-i", "testsrc=duration=8:size=1280x720:rate=30",
-                        "-i", str(wav), "-c:v", "libx264", "-c:a", "aac", "-t", "8", str(dst)],
-                       check=False, capture_output=True)
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=duration=8:size=1280x720:rate=30",
+                "-i",
+                str(wav),
+                "-c:v",
+                "libx264",
+                "-c:a",
+                "aac",
+                "-t",
+                "8",
+                str(dst),
+            ],
+            check=False,
+            capture_output=True,
+        )
         return dst.exists()
 
+
 def test_real_transcript_drives_moment_and_real_clip_renders(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_QUEUE_GATE", "0")   # pipeline must catalogue+advance, not hold pending
+    monkeypatch.setenv("FANOPS_QUEUE_GATE", "0")  # pipeline must catalogue+advance, not hold pending
     if not _have("ffmpeg", "ffprobe"):
         _skip_or_fail("needs ffmpeg + ffprobe on PATH")
     from fanops.transcribe import _fw_available
+
     if not _fw_available():
         _skip_or_fail("needs the [asr] extra (faster-whisper) — no whisper-CLI fallback")
     # Pin tiny so the golden path does not try a >1GB large-v3 download.
@@ -62,9 +88,20 @@ def test_real_transcript_drives_moment_and_real_clip_renders(tmp_path, monkeypat
     monkeypatch.setenv("FANOPS_ASR_LANGUAGE", "en")
     cfg = Config(root=tmp_path)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(json.dumps({"accounts": [
-        {"handle": "@mohflow.edits", "account_id": "999", "platforms": ["instagram", "tiktok"],
-         "status": "active"}]}))
+    cfg.accounts_path.write_text(
+        json.dumps(
+            {
+                "accounts": [
+                    {
+                        "handle": "@mohflow.edits",
+                        "account_id": "999",
+                        "platforms": ["instagram", "tiktok"],
+                        "status": "active",
+                    }
+                ]
+            }
+        )
+    )
     if not _make_spoken_sample(cfg.inbox / "sample.mp4"):
         _skip_or_fail("no TTS available to synthesize speech")
 
@@ -81,20 +118,31 @@ def test_real_transcript_drives_moment_and_real_clip_renders(tmp_path, monkeypat
     # (`"slept" in joined`) over-specified one word that survived macOS `say` but not the Linux
     # CI's espeak vocoder (whisper-tiny hears espeak's sample as "Nice lap, Tommy, not anymore.").
     # See tests/test_e2e_transcript_assertion.py for the per-vocoder RED/GREEN proof.
-    assert real_transcript_signal(req["transcript"]), \
+    assert real_transcript_signal(req["transcript"]), (
         f"expected a real, substantive whisper transcript, got: {req['transcript']}"
+    )
     from fanops.speech_trust import segment_trusted
+
     trusted = [s for s in req["transcript"] if segment_trusted(s, src_lang="en")]
     assert trusted, f"no full-trust segment: {req['transcript']}"
     seg = trusted[0]
 
     # answer the PICK gate (pass 1) with a written MomentDecision
     rid = latest_request_id(cfg, "moments", pick_key)
-    response_path(cfg, "moments", pick_key).write_text(MomentDecision(
-        source_id=src_id, request_id=rid,
-        picks=[{"start": float(seg["start"]), "end": float(seg["end"]), "reason": "the line",
-                "transcript_excerpt": (seg.get("text") or "")}]
-    ).model_dump_json())
+    response_path(cfg, "moments", pick_key).write_text(
+        MomentDecision(
+            source_id=src_id,
+            request_id=rid,
+            picks=[
+                {
+                    "start": float(seg["start"]),
+                    "end": float(seg["end"]),
+                    "reason": "the line",
+                    "transcript_excerpt": (seg.get("text") or ""),
+                }
+            ],
+        ).model_dump_json()
+    )
 
     # M1b: ingesting the pick lands picks_decided + opens the per-pick frame-seeing hook gate (real
     # ffmpeg extracts the window stills) — NO clip renders yet (render keys on `decided`).
@@ -104,7 +152,8 @@ def test_real_transcript_drives_moment_and_real_clip_renders(tmp_path, monkeypat
     hook_key = hook_keys[0]
     hrid = latest_request_id(cfg, "moment_hooks", hook_key)
     response_path(cfg, "moment_hooks", hook_key).write_text(
-        MomentHookDecision(request_id=hrid, hook="wait for the line").model_dump_json())
+        MomentHookDecision(request_id=hrid, hook="wait for the line").model_dump_json()
+    )
 
     # answering the hook gate promotes the moment to decided -> real ffmpeg cut + reframe -> request captions
     s = advance(cfg, base_time="2026-06-02T18:00:00Z")
@@ -112,17 +161,36 @@ def test_real_transcript_drives_moment_and_real_clip_renders(tmp_path, monkeypat
     led = Ledger.load(cfg)
     clip = next(iter(led.clips.values()))
     # the rendered file is a real, vertical mp4
-    out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0",
-                          "-show_entries", "stream=width,height", "-of", "csv=p=0", clip.path],
-                         capture_output=True, text=True)
+    out = subprocess.run(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=width,height",
+            "-of",
+            "csv=p=0",
+            clip.path,
+        ],
+        capture_output=True,
+        text=True,
+    )
     assert "1080,1920" in out.stdout.replace(" ", "")
 
     # answer captions for both surfaces, publish in dryrun (past base => due)
     clip_id = clip.id
     rid2 = latest_request_id(cfg, "captions", clip_id)
-    response_path(cfg, "captions", clip_id).write_text(CaptionSet(request_id=rid2, items=[
-        {"surface": "mohflow.edits/instagram", "caption": "no warning. just impact."},
-        {"surface": "mohflow.edits/tiktok", "caption": "wait for it."}]).model_dump_json())
+    response_path(cfg, "captions", clip_id).write_text(
+        CaptionSet(
+            request_id=rid2,
+            items=[
+                {"surface": "mohflow.edits/instagram", "caption": "no warning. just impact."},
+                {"surface": "mohflow.edits/tiktok", "caption": "wait for it."},
+            ],
+        ).model_dump_json()
+    )
     s = advance(cfg, base_time="2020-01-01T00:00:00Z")
     # post-approval gate: the 2 posts are born awaiting_approval -> an unattended advance publishes none.
     assert s["posts"] == 2 and s["published"] == 0
@@ -132,9 +200,10 @@ def test_real_transcript_drives_moment_and_real_clip_renders(tmp_path, monkeypat
     # path proves the full real-toolchain pipeline UP TO the boundary; the live publish rail is covered by
     # the live publish/track integration tests.
     with Ledger.transaction(cfg) as led:
-        for pid in list(led.posts): led.approve_post(pid, now_iso="2020-01-01T00:00:00Z")
+        for pid in list(led.posts):
+            led.approve_post(pid, now_iso="2020-01-01T00:00:00Z")
     s = advance(cfg, base_time="2020-01-01T00:00:00Z")
     assert s["published"] == 0
     led = Ledger.load(cfg)
-    assert all(p.state is PostState.queued for p in led.posts.values())   # held at the boundary, not distributed
-    assert not any((p.public_url or "").startswith("dryrun://") for p in led.posts.values())   # no phantom url
+    assert all(p.state is PostState.queued for p in led.posts.values())  # held at the boundary, not distributed
+    assert not any((p.public_url or "").startswith("dryrun://") for p in led.posts.values())  # no phantom url

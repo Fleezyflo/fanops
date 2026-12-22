@@ -15,6 +15,7 @@ Nothing else blocks a merge.
 | `uv lock --check` | a `pyproject.toml` dependency change without its updated `uv.lock` |
 | `uv sync --frozen` | an artifact whose hash is not in `uv.lock` |
 | `pre-commit run --all-files` | a finding from ruff, import-linter, shellcheck, actionlint or biome |
+| `ruff format --check .` | a file the formatter would change |
 | `basedpyright -p .` | a type error that `.basedpyright/baseline.json` does not list |
 | `pip-audit` on the exported `uv.lock` | a known vulnerability in any extra; the step names the exceptions |
 | `pytest -m "not integration and not slow and not smoke"` | a failing test, or one that runs past the 60 s timeout |

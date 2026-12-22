@@ -10,6 +10,7 @@ sidecar inside the lock, return early on hit. The slow OpenCV pass only ever run
 
 Mutation-proof: removing the stage_lock acquire from detect_window makes
 test_concurrent_detect_window_runs_once fail (two detection passes observed)."""
+
 import threading
 import time
 
@@ -29,12 +30,11 @@ class _Src:
 def _install_stub_detector(monkeypatch, frames_emitted: int = 4):
     """Bypass cv2 / YuNet so the test runs without the [framing] extra. detect_window's contract
     is unchanged: returns {"fps": ..., "frames": [...]} stats."""
-    monkeypatch.setattr(framing, "_cv2", lambda: object())                # cv2 module stub (truthy)
-    monkeypatch.setattr(framing, "_detector", lambda _cv2: object())     # detector stub (truthy)
+    monkeypatch.setattr(framing, "_cv2", lambda: object())  # cv2 module stub (truthy)
+    monkeypatch.setattr(framing, "_detector", lambda _cv2: object())  # detector stub (truthy)
     # _detect_faces is called PER FRAME — return one centered face. The frames list comes from
     # the stubbed extract_frames_grid below.
-    monkeypatch.setattr(framing, "_detect_faces",
-                        lambda _cv2, _det, _fp: [(0.5, 0.5, 0.30, 0.40)])
+    monkeypatch.setattr(framing, "_detect_faces", lambda _cv2, _det, _fp: [(0.5, 0.5, 0.30, 0.40)])
 
 
 def test_concurrent_detect_window_runs_once(tmp_path, monkeypatch):
@@ -55,6 +55,7 @@ def test_concurrent_detect_window_runs_once(tmp_path, monkeypatch):
         time.sleep(0.3)
         # detect_window expects a non-empty list of jpg paths to iterate _detect_faces over.
         from pathlib import Path
+
         p = Path(out_dir)
         p.mkdir(parents=True, exist_ok=True)
         out = []
@@ -81,7 +82,8 @@ def test_concurrent_detect_window_runs_once(tmp_path, monkeypatch):
 
     assert len(grid_calls) == 1, (
         f"concurrent detect_window for the same source ran {len(grid_calls)} detection passes — "
-        f"the framing stage_lock is not closing the race")
+        f"the framing stage_lock is not closing the race"
+    )
     assert results[1] is not None and results[1] == results[2]
 
 
@@ -98,10 +100,14 @@ def test_sidecar_short_circuits_in_lock_path(tmp_path, monkeypatch):
     def grid(video, start, end, *, fps, out_dir, width, source_id=None, cfg=None, _trace=None):
         calls.append((start, end))
         from pathlib import Path
-        p = Path(out_dir); p.mkdir(parents=True, exist_ok=True)
+
+        p = Path(out_dir)
+        p.mkdir(parents=True, exist_ok=True)
         out = []
         for i in range(2):
-            fp = p / f"grid_{i}.jpg"; fp.write_bytes(b""); out.append(str(fp))
+            fp = p / f"grid_{i}.jpg"
+            fp.write_bytes(b"")
+            out.append(str(fp))
         return out
 
     monkeypatch.setattr(kfmod, "extract_frames_grid", grid)

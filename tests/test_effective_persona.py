@@ -1,6 +1,7 @@
 # tests/test_effective_persona.py — S05: drawer-only "Effective persona" read projection.
 import json
 import pytest
+
 pytest.importorskip("flask")
 from fanops.config import Config
 from fanops.accounts import link_persona
@@ -18,14 +19,23 @@ def _seed_accounts(cfg, rows):
 
 def _client(cfg):
     from fanops.studio.app import create_app
-    app = create_app(cfg); app.config.update(TESTING=True)
+
+    app = create_app(cfg)
+    app.config.update(TESTING=True)
     return app.test_client()
 
 
 def test_persona_card_directives_match_compiler_verbatim(tmp_path):
     cfg = Config(root=tmp_path)
-    pid = persona_store.add_persona(cfg, name="Z", voice="devoted fan", cut_policy=["punchlines"],
-                           selection_scope="controversy_seeking", hook_angle="curiosity", niche=["hiphop"])
+    pid = persona_store.add_persona(
+        cfg,
+        name="Z",
+        voice="devoted fan",
+        cut_policy=["punchlines"],
+        selection_scope="controversy_seeking",
+        hook_angle="curiosity",
+        niche=["hiphop"],
+    )
     p = core.Personas.load(cfg).get(pid)
     card = next(c for c in views.personas_page(cfg).personas if c.id == pid)
     assert card.instruction == str(casting_directive(p))
@@ -38,12 +48,13 @@ def test_lever_detail_rows_joins_option_effect(tmp_path):
     pid = persona_store.add_persona(cfg, name="Z", cut_policy=["punchlines"], hook_angle="curiosity", niche=["hiphop"])
     p = core.Personas.load(cfg).get(pid)
     from fanops.persona_directives import lever_catalog, manifest
+
     cat = lever_catalog()
     rows = views._lever_detail_rows(cfg, p, manifest(cfg, p), cat, _LEVER_EFFECTS)
     # MOL-523: hook_angle/content_focus are free text and carry NO option effects — cut_policy is the
     # lever whose set values still join to an engine-true effect, so that is what this row proves.
     hook_row = next(r for r in rows if r["key"] == "hook_angle")
-    assert hook_row["option_effect"] in ("", None, "—")   # free text -> no vocabulary effect to join
+    assert hook_row["option_effect"] in ("", None, "—")  # free text -> no vocabulary effect to join
     pol_row = next(r for r in rows if r["key"] == "cut_policy")
     assert _LEVER_EFFECTS["cut_policy"]["punchlines"] in pol_row["option_effect"]
     story = p.model_copy(update={"cut_policy": ["storytelling"]})
@@ -97,7 +108,9 @@ def test_drawer_failopen_when_provenance_raises(tmp_path, monkeypatch):
 
 def test_drawer_smoke_effective_persona_section(tmp_path):
     cfg = Config(root=tmp_path)
-    pid = persona_store.add_persona(cfg, name="Z", voice="devoted fan", cut_policy=["punchlines"], hook_angle="curiosity", niche=["hiphop"])
+    pid = persona_store.add_persona(
+        cfg, name="Z", voice="devoted fan", cut_policy=["punchlines"], hook_angle="curiosity", niche=["hiphop"]
+    )
     html = _client(cfg).get(f"/personas/drawer/{pid}").data.decode()
     assert 'class="effective-persona"' in html
     assert "<pre" in html and "Pick" in html

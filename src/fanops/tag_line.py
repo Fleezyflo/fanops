@@ -16,6 +16,7 @@ each showing measured recent activity on the post's own platform. A post with fe
               platform's measurement keeps fresh, most-carried first (`hashtag_refresh`).
 
 A tag's worth is the platform's own number, never a post that carried it (attribution severance)."""
+
 from __future__ import annotations
 import json
 import sys
@@ -33,38 +34,43 @@ from fanops.source_tags_sidecar import _has_catalog, load_source_tag_locks, retr
 from fanops.tag_activity import Activity, counting_source, counting_stop, load_activity, recent_activity
 from fanops.timeutil import iso_z
 
-TAGS_PER_POST = 3                    # operator ruling 2026-12-16: exactly three, else the post is held
+TAGS_PER_POST = 3  # operator ruling 2026-12-16: exactly three, else the post is held
 TAGS_INCOMPLETE = "tags_incomplete"  # the hold reason's leading token (Post.error_reason, run.log, Studio)
 RELEVANCE_NAME = "clip_tag_relevance.json"
-_CAUSES = (                          # an unmeasured name's reason -> the hold's cause, first match wins
+_CAUSES = (  # an unmeasured name's reason -> the hold's cause, first match wins
     ("count_failed", "some names could not be counted"),
     ("stale", "counts expired"),
     ("never_measured", "not counted yet"),
     ("no_recent_reel", "no recent reels"),
     ("undated", "counts undated"),
 )
-_UNSENT = ("awaiting_approval", "queued")   # the posts that can still ship, so the clips worth judging
+_UNSENT = ("awaiting_approval", "queued")  # the posts that can still ship, so the clips worth judging
 _JUDGE_SCHEMA = {
     "type": "object",
-    "properties": {"clips": {"type": "array", "items": {
-        "type": "object",
-        "properties": {"id": {"type": "string"},
-                       "names": {"type": "array", "items": {"type": "string"}}},
-        "required": ["id", "names"]}}},
+    "properties": {
+        "clips": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {"id": {"type": "string"}, "names": {"type": "array", "items": {"type": "string"}}},
+                "required": ["id", "names"],
+            },
+        }
+    },
     "required": ["clips"],
 }
 
 
 class Reads(NamedTuple):
-    locks: dict                      # source_tag_locks.json: catalog + catalog_at per source
-    relevance: dict                  # clip_tag_relevance.json: the judged names per clip
-    store: dict                      # tag_activity.json: TikTok and YouTube readings
-    measurements: dict               # hashtags.json: Instagram readings
+    locks: dict  # source_tag_locks.json: catalog + catalog_at per source
+    relevance: dict  # clip_tag_relevance.json: the judged names per clip
+    store: dict  # tag_activity.json: TikTok and YouTube readings
+    measurements: dict  # hashtags.json: Instagram readings
 
 
 class TagLine(NamedTuple):
-    tags: list[str]                  # ranked; exactly TAGS_PER_POST when the post may ship
-    reason: str | None               # None when the line is complete, else the hold reason
+    tags: list[str]  # ranked; exactly TAGS_PER_POST when the post may ship
+    reason: str | None  # None when the line is complete, else the hold reason
 
 
 def relevance_path(cfg) -> Path:
@@ -135,7 +141,7 @@ def tag_line(cfg, led, post, *, reads: Reads | None = None, now: datetime | None
     reads = reads if reads is not None else load_reads(cfg)
     now = now or datetime.now(timezone.utc)
     if now.tzinfo is None:
-        now = now.replace(tzinfo=timezone.utc)         # naive = canonical UTC (the run.py convention)
+        now = now.replace(tzinfo=timezone.utc)  # naive = canonical UTC (the run.py convention)
     relevant, why = _relevant(cfg, led, post, reads.locks, reads.relevance)
     if why is not None:
         return TagLine([], _held(0, why))
@@ -177,6 +183,7 @@ def _judge(source, catalog: list[str], windows: dict[str, str], *, cfg) -> dict[
     the root whose rate-limit breaker the call waits on."""
     from fanops.llm import claude_json_meta
     from fanops.llm_errors import LlmSchemaError
+
     raw_title = getattr(source, "title", None)
     title = raw_title.strip() if isinstance(raw_title, str) and raw_title.strip() else ""
     title_line = f"title: {title}\n" if title else ""
@@ -230,12 +237,13 @@ def _clip_text(led, clip_id: str) -> str:
     stored `transcript_excerpt` stops at 240 chars, and a name said after that never reached the judge
     (canary U5 B2: "Help. Tori shot Meg." fell past it). No trusted speech: the stored excerpt."""
     from fanops.speech_trust import excerpt_for_window
+
     m = led.moments.get(led.clips[clip_id].parent_id)
     if m is None:
         return ""
     src = led.sources.get(m.parent_id)
     text = ""
-    if src is not None:                  # the pick is the cut (fit_window only clamps it to the file's end)
+    if src is not None:  # the pick is the cut (fit_window only clamps it to the file's end)
         spans = list(m.segments) if m.segments and len(m.segments) >= 2 else None
         text = excerpt_for_window(src, m.start, m.end, spans=spans, max_chars=sys.maxsize)
     return (text or m.transcript_excerpt or "").strip()
@@ -253,6 +261,7 @@ def judge_relevance_if_due(cfg, *, judge_fn=None, now: datetime | None = None) -
     log = get_logger(cfg)
     try:
         from fanops.ledger import Ledger
+
         now = now or datetime.now(timezone.utc)
         led = Ledger.load(cfg)
         locks = load_source_tag_locks(cfg)
@@ -290,7 +299,7 @@ def judge_relevance_if_due(cfg, *, judge_fn=None, now: datetime | None = None) -
             try:
                 named = (judge_fn or partial(_judge, cfg=cfg))(led.sources.get(sid), catalog, windows)
             except Exception as exc:
-                if not isinstance(exc, LlmRateLimitError):     # the LLM's rate, quota or login is not this source's
+                if not isinstance(exc, LlmRateLimitError):  # the LLM's rate, quota or login is not this source's
                     _note_judge_failed(cfg, sid, now=now)
                 raise
         allowed = set(catalog)
@@ -300,10 +309,16 @@ def judge_relevance_if_due(cfg, *, judge_fn=None, now: datetime | None = None) -
             records[cid] = [t for t in _dedupe_norm(got if isinstance(got, list) else []) if t in allowed]
         _record(cfg, sid, records, catalog_at=row["catalog_at"], now=now)
         omitted = sum(1 for cid in clip_ids if not isinstance(named, dict) or cid not in named)
-        log("tag_relevance", sid, "judged", clips=len(clip_ids),
-            named=sum(1 for v in records.values() if v), omitted=omitted if catalog else 0)
+        log(
+            "tag_relevance",
+            sid,
+            "judged",
+            clips=len(clip_ids),
+            named=sum(1 for v in records.values() if v),
+            omitted=omitted if catalog else 0,
+        )
         return {"source": sid, "clips": len(clip_ids)}
-    except Exception as exc:                                   # noqa: BLE001 — the tick must never die here
-        if not isinstance(exc, LlmCallHeldError):              # a held call spawned nothing; the breaker logged its trip
+    except Exception as exc:  # noqa: BLE001 — the tick must never die here
+        if not isinstance(exc, LlmCallHeldError):  # a held call spawned nothing; the breaker logged its trip
             log("tag_relevance", "-", "error", level="error", err=type(exc).__name__, detail=str(exc)[:160])
         return {"error": type(exc).__name__}

@@ -16,7 +16,7 @@ import pytest
 
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import (Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source)
+from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
 
 NOW = datetime(2026, 8, 4, 12, 0, tzinfo=timezone.utc)
 
@@ -38,12 +38,16 @@ def _clip(led, cid, parent, state=ClipState.queued, held=False):
 
 
 def _post(led, pid, parent, state=PostState.awaiting_approval):
-    led.add_post(Post(id=pid, parent_id=parent, account="a", account_id="1", platform=Platform.instagram,
-                      caption="c", state=state))
+    led.add_post(
+        Post(
+            id=pid, parent_id=parent, account="a", account_id="1", platform=Platform.instagram, caption="c", state=state
+        )
+    )
     return led.posts[pid]
 
 
 # ---- the walk ---------------------------------------------------------------------------------
+
 
 def test_active_lineage_reads_active(tmp_path):
     """Negative control: a fully live lineage must read LIVE at all three levels. Without this, a
@@ -66,7 +70,7 @@ def test_retired_moment_suppresses_clip_and_post(tmp_path):
     p = _post(led, "post_x", "clip_x")
     assert led.is_suppressed(c) is True
     assert led.is_suppressed(p) is True
-    assert led.clips["clip_x"].state is ClipState.queued          # derive-at-read: no label copied down
+    assert led.clips["clip_x"].state is ClipState.queued  # derive-at-read: no label copied down
     assert led.posts["post_x"].state is PostState.awaiting_approval
 
 
@@ -90,7 +94,7 @@ def test_missing_ancestor_fails_closed(tmp_path):
     orphan_post = _post(led, "post_orphan", "clip_missing")
     assert led.is_suppressed(orphan_clip) is True
     assert led.is_suppressed(orphan_post) is True
-    assert led.is_retired_moment("mom_missing") is False          # fail-OPEN, still in place by design
+    assert led.is_retired_moment("mom_missing") is False  # fail-OPEN, still in place by design
     assert led.is_retired_clip("clip_missing") is False
 
 
@@ -117,6 +121,7 @@ def test_rejected_and_failed_are_not_suppressed(tmp_path):
 
 # ---- the two verbs ----------------------------------------------------------------------------
 
+
 def test_can_seed_excludes_held_and_suppressed(tmp_path):
     """Seeding asks TWO questions: a brand-risk HOLD and a dead lineage each veto on their own."""
     led = _led(tmp_path)
@@ -127,12 +132,15 @@ def test_can_seed_excludes_held_and_suppressed(tmp_path):
     assert led.can_seed(_clip(led, "clip_ok", "mom_live")) is True
 
 
-@pytest.mark.parametrize("pid,clip_id,post_state,expected", [
-    ("post_ok", "clip_live", PostState.awaiting_approval, True),          # live lineage, live post
-    ("post_under_dead", "clip_dead", PostState.awaiting_approval, False),  # copied-down suppression
-    ("post_intrinsic", "clip_live", PostState.retired, False),            # intrinsically retired post
-    ("post_orphan", "clip_missing", PostState.awaiting_approval, False),  # fail-closed
-])
+@pytest.mark.parametrize(
+    "pid,clip_id,post_state,expected",
+    [
+        ("post_ok", "clip_live", PostState.awaiting_approval, True),  # live lineage, live post
+        ("post_under_dead", "clip_dead", PostState.awaiting_approval, False),  # copied-down suppression
+        ("post_intrinsic", "clip_live", PostState.retired, False),  # intrinsically retired post
+        ("post_orphan", "clip_missing", PostState.awaiting_approval, False),  # fail-closed
+    ],
+)
 def test_can_promote_matches_post_disposition(tmp_path, pid, clip_id, post_state, expected):
     """can_promote is exactly `not suppressed` — one rule for approve, re-arm and publish alike."""
     led = _led(tmp_path)
@@ -155,10 +163,24 @@ def test_is_suppressed_rejects_unknown_type(tmp_path):
 
 # ---- the consumers: what the swap actually buys at the surfaces an operator clicks -------------
 
+
 def _seed_accounts(cfg):
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(json.dumps({"accounts": [
-        {"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active", "persona": "hype"}]}))
+    cfg.accounts_path.write_text(
+        json.dumps(
+            {
+                "accounts": [
+                    {
+                        "handle": "@a",
+                        "account_id": "1",
+                        "platforms": ["instagram"],
+                        "status": "active",
+                        "persona": "hype",
+                    }
+                ]
+            }
+        )
+    )
 
 
 def test_every_read_site_fails_closed_on_a_missing_clip_row(tmp_path):
@@ -168,6 +190,7 @@ def test_every_read_site_fails_closed_on_a_missing_clip_row(tmp_path):
     negative control: a blanket refusal would pass every assertion below without it."""
     from fanops.studio.actions_approve import approve_posts
     from fanops.studio.views_review import awaiting_moment_count
+
     cfg = Config(root=tmp_path)
     _seed_accounts(cfg)
     with Ledger.transaction(cfg) as led:
@@ -175,7 +198,7 @@ def test_every_read_site_fails_closed_on_a_missing_clip_row(tmp_path):
         _moment(led, "mom_live")
         _clip(led, "clip_live", "mom_live")
         _post(led, "p_ok", "clip_live")
-        _post(led, "p_orphan", "clip_gone")            # the clip row was never written / already deleted
+        _post(led, "p_orphan", "clip_gone")  # the clip row was never written / already deleted
 
     res = approve_posts(cfg, ["p_ok", "p_orphan"], now=NOW)
 
@@ -184,8 +207,8 @@ def test_every_read_site_fails_closed_on_a_missing_clip_row(tmp_path):
     assert res.detail["skipped_retired"] == 1
     again = Ledger.load(cfg)
     assert again.posts["p_ok"].state is PostState.queued
-    assert again.posts["p_orphan"].state is PostState.awaiting_approval    # never promoted
-    assert awaiting_moment_count(again) == 0            # p_ok is queued now; the orphan was never worklist
+    assert again.posts["p_orphan"].state is PostState.awaiting_approval  # never promoted
+    assert awaiting_moment_count(again) == 0  # p_ok is queued now; the orphan was never worklist
 
 
 def test_approve_with_hook_still_allows_a_held_clip(tmp_path):
@@ -193,6 +216,7 @@ def test_approve_with_hook_still_allows_a_held_clip(tmp_path):
     refused a HELD clip — a hold gates MINTING, not the operator's own approval of work already minted.
     Swapping this site to `can_seed` would have folded `held` in and silently widened the refusal."""
     from fanops.studio.actions_approve import approve_with_hook
+
     cfg = Config(root=tmp_path)
     _seed_accounts(cfg)
     with Ledger.transaction(cfg) as led:

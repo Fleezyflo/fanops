@@ -16,6 +16,7 @@ Deliberately NOT scanned (must stay green when they import meta_graph):
 
 Removal condition: permanent by policy — the gate is the product, not a temporary ratchet.
 """
+
 from __future__ import annotations
 
 import ast

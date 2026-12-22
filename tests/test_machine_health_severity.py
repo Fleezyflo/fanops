@@ -1,4 +1,5 @@
 """MOL-965 WP1: severity is the public health contract; exits read report_is_healthy."""
+
 from __future__ import annotations
 
 from fanops.config import Config
@@ -99,6 +100,7 @@ def test_check_severity_helper():
 def test_as_dict_deps_are_json_safe():
     """doctor_report / as_dict must never embed raw DepHealth (json.dumps TypeError)."""
     import json
+
     rep = HealthReport(
         checks=[_check("x", True)],
         notes=[],
@@ -108,4 +110,3 @@ def test_as_dict_deps_are_json_safe():
     assert isinstance(payload["deps"][0], dict)
     assert payload["deps"][0]["severity"] == "ok"
     json.dumps(payload)  # must not raise
-

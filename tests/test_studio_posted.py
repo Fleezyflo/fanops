@@ -2,6 +2,7 @@
 # "Post again" reuse. A published post is immutable history; reuse spawns a NEW awaiting_approval post
 # from the same clip (re-enters the approval gate). Honors fan-accounts-repost-freely (NOT a supersede).
 import pytest
+
 pytest.importorskip("flask")
 from fanops.config import Config
 from fanops.ledger import Ledger
@@ -13,24 +14,50 @@ from fanops.studio import views_posted
 
 def _client(cfg):
     from fanops.studio.app import create_app
-    app = create_app(cfg); app.config.update(TESTING=True); return app.test_client()
+
+    app = create_app(cfg)
+    app.config.update(TESTING=True)
+    return app.test_client()
+
 
 def _seed_published(cfg, *, pid="p1", url="https://insta/reel/x", lift=0.42, when="2026-06-01T00:00:00Z"):
     with Ledger.transaction(cfg) as led:
         led.add_clip(Clip(id="clip_1", parent_id="m1", path="/c/clip_1.mp4", state=ClipState.published))
-        led.add_post(Post(id=pid, parent_id="clip_1", account="a", account_id="ig_1",
-                          platform=Platform.instagram, caption="fire #hiphop", hashtags=["#hiphop"],
-                          state=PostState.published, scheduled_time=when, public_url=url,
-                          metrics={LIFT_SCORE: lift}))
+        led.add_post(
+            Post(
+                id=pid,
+                parent_id="clip_1",
+                account="a",
+                account_id="ig_1",
+                platform=Platform.instagram,
+                caption="fire #hiphop",
+                hashtags=["#hiphop"],
+                state=PostState.published,
+                scheduled_time=when,
+                public_url=url,
+                metrics={LIFT_SCORE: lift},
+            )
+        )
 
 
 # ---- posted_library read-model ----
 def test_posted_library_lists_published_with_url_and_lift(tmp_path):
-    cfg = Config(root=tmp_path); _seed_published(cfg, pid="p1", url="https://insta/reel/x", lift=0.42)
+    cfg = Config(root=tmp_path)
+    _seed_published(cfg, pid="p1", url="https://insta/reel/x", lift=0.42)
     # an awaiting post must NOT appear in the Posted library
     with Ledger.transaction(cfg) as led:
-        led.add_post(Post(id="p_await", parent_id="clip_1", account="a", account_id="ig_1",
-                          platform=Platform.instagram, caption="x", state=PostState.awaiting_approval, public_url="https://www.instagram.com/p/p_await/"))
+        led.add_post(
+            Post(
+                id="p_await",
+                parent_id="clip_1",
+                account="a",
+                account_id="ig_1",
+                platform=Platform.instagram,
+                caption="x",
+                state=PostState.awaiting_approval,
+                public_url="https://www.instagram.com/p/p_await/",
+            )
+        )
     rows = views_posted.posted_library(Ledger.load(cfg), cfg)
     ids = {r.post_id for r in rows}
     assert "p1" in ids and "p_await" not in ids
@@ -42,21 +69,40 @@ def test_posted_library_newest_first(tmp_path):
     cfg = Config(root=tmp_path)
     _seed_published(cfg, pid="old", when="2026-01-01T00:00:00Z")
     with Ledger.transaction(cfg) as led:
-        led.add_post(Post(id="new", parent_id="clip_1", account="a", account_id="ig_1",
-                          platform=Platform.instagram, caption="y", state=PostState.published,
-                          scheduled_time="2026-06-01T00:00:00Z", public_url="https://www.instagram.com/p/new/"))
+        led.add_post(
+            Post(
+                id="new",
+                parent_id="clip_1",
+                account="a",
+                account_id="ig_1",
+                platform=Platform.instagram,
+                caption="y",
+                state=PostState.published,
+                scheduled_time="2026-06-01T00:00:00Z",
+                public_url="https://www.instagram.com/p/new/",
+            )
+        )
     rows = views_posted.posted_library(Ledger.load(cfg), cfg)
     assert [r.post_id for r in rows][:2] == ["new", "old"]
 
 
 def test_posted_library_excludes_dryrun_url(tmp_path):
     from pydantic import ValidationError
+
     cfg = Config(root=tmp_path)
     _seed_published(cfg, pid="p_live", url="https://insta/reel/x")
     with pytest.raises(ValidationError):
-        Post(id="p_dry", parent_id="clip_1", account="a", account_id="ig_1",
-             platform=Platform.instagram, caption="y", state=PostState.published,
-             scheduled_time="2026-06-01T00:00:00Z", public_url="dryrun://p_dry")
+        Post(
+            id="p_dry",
+            parent_id="clip_1",
+            account="a",
+            account_id="ig_1",
+            platform=Platform.instagram,
+            caption="y",
+            state=PostState.published,
+            scheduled_time="2026-06-01T00:00:00Z",
+            public_url="dryrun://p_dry",
+        )
     ids = {r.post_id for r in views_posted.posted_library(Ledger.load(cfg), cfg)}
     assert "p_live" in ids and "p_dry" not in ids
     html = _client(cfg).get("/posted").data.decode()
@@ -67,25 +113,31 @@ def test_posted_library_excludes_dryrun_url(tmp_path):
 def test_repost_stamps_created_at(tmp_path):
     # content-lifecycle Phase 2: a repost is a fresh birth -> carries a wall-clock AWARE created_at.
     from fanops.timeutil import parse_iso
-    cfg = Config(root=tmp_path); _seed_published(cfg, pid="p1")
+
+    cfg = Config(root=tmp_path)
+    _seed_published(cfg, pid="p1")
     new_id = actions_crosspost.repost_post(cfg, "p1").detail["post_id"]
     np = Ledger.load(cfg).posts[new_id]
     assert np.created_at and parse_iso(np.created_at).tzinfo is not None
+
 
 def test_repost_does_not_inherit_the_submission_stamp(tmp_path):
     # MOL-709: submission_started_at anchors an outbound ATTEMPT. A repost is a fresh surface that has
     # never been claimed, so it must be born with NO stamp — inheriting the source post's would make it
     # look like it had already spent a slot from that day's publish budget.
-    cfg = Config(root=tmp_path); _seed_published(cfg, pid="p1")
+    cfg = Config(root=tmp_path)
+    _seed_published(cfg, pid="p1")
     with Ledger.transaction(cfg) as led:
-        led.posts["p1"].submission_started_at = "2026-06-01T00:00:00Z"     # the original DID ship
+        led.posts["p1"].submission_started_at = "2026-06-01T00:00:00Z"  # the original DID ship
     new_id = actions_crosspost.repost_post(cfg, "p1").detail["post_id"]
     led = Ledger.load(cfg)
     assert led.posts[new_id].submission_started_at is None
     assert led.posts["p1"].submission_started_at == "2026-06-01T00:00:00Z"  # original untouched
 
+
 def test_repost_creates_fresh_awaiting_post_distinct_id(tmp_path):
-    cfg = Config(root=tmp_path); _seed_published(cfg, pid="p1")
+    cfg = Config(root=tmp_path)
+    _seed_published(cfg, pid="p1")
     r = actions_crosspost.repost_post(cfg, "p1")
     assert r.ok
     new_id = r.detail["post_id"]
@@ -94,11 +146,12 @@ def test_repost_creates_fresh_awaiting_post_distinct_id(tmp_path):
     np = led.posts[new_id]
     assert np.state is PostState.awaiting_approval and np.parent_id == "clip_1"
     assert np.caption == "fire #hiphop" and np.scheduled_time is None
-    assert led.posts["p1"].state is PostState.published   # original untouched
+    assert led.posts["p1"].state is PostState.published  # original untouched
 
 
 def test_repost_twice_makes_two_distinct_posts(tmp_path):
-    cfg = Config(root=tmp_path); _seed_published(cfg, pid="p1")
+    cfg = Config(root=tmp_path)
+    _seed_published(cfg, pid="p1")
     a = actions_crosspost.repost_post(cfg, "p1").detail["post_id"]
     b = actions_crosspost.repost_post(cfg, "p1").detail["post_id"]
     assert a != b and a != "p1" and b != "p1"
@@ -107,7 +160,8 @@ def test_repost_twice_makes_two_distinct_posts(tmp_path):
 def test_repost_after_reject_stays_distinct(tmp_path):
     # the real path: operator rejects the first repost draft, then requests another. The epoch counter
     # has no state filter, so a rejected repost still counts -> ids stay unique and monotonic.
-    cfg = Config(root=tmp_path); _seed_published(cfg, pid="p1")
+    cfg = Config(root=tmp_path)
+    _seed_published(cfg, pid="p1")
     a = actions_crosspost.repost_post(cfg, "p1").detail["post_id"]
     actions_approve.reject_posts(cfg, [a])
     b = actions_crosspost.repost_post(cfg, "p1").detail["post_id"]
@@ -121,9 +175,20 @@ def test_repost_carries_variation_axis(tmp_path):
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
         led.add_clip(Clip(id="clip_1", parent_id="m1", path="/c/clip_1.mp4", state=ClipState.published))
-        led.add_post(Post(id="p1", parent_id="clip_1", account="a", account_id="ig_1",
-                          platform=Platform.instagram, caption="c", state=PostState.published,
-                          scheduled_time="2026-06-01T00:00:00Z", variation_axis="caption_angle", public_url="https://www.instagram.com/p/p1/"))
+        led.add_post(
+            Post(
+                id="p1",
+                parent_id="clip_1",
+                account="a",
+                account_id="ig_1",
+                platform=Platform.instagram,
+                caption="c",
+                state=PostState.published,
+                scheduled_time="2026-06-01T00:00:00Z",
+                variation_axis="caption_angle",
+                public_url="https://www.instagram.com/p/p1/",
+            )
+        )
     new_id = actions_crosspost.repost_post(cfg, "p1").detail["post_id"]
     assert Ledger.load(cfg).posts[new_id].variation_axis == "caption_angle"
 
@@ -134,9 +199,20 @@ def test_repost_carries_batch_id(tmp_path):
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
         led.add_clip(Clip(id="clip_1", parent_id="m1", path="/c/clip_1.mp4", state=ClipState.published))
-        led.add_post(Post(id="p1", parent_id="clip_1", account="a", account_id="ig_1",
-                          platform=Platform.instagram, caption="c", state=PostState.published,
-                          scheduled_time="2026-06-01T00:00:00Z", batch_id="batch_x", public_url="https://www.instagram.com/p/p1/"))
+        led.add_post(
+            Post(
+                id="p1",
+                parent_id="clip_1",
+                account="a",
+                account_id="ig_1",
+                platform=Platform.instagram,
+                caption="c",
+                state=PostState.published,
+                scheduled_time="2026-06-01T00:00:00Z",
+                batch_id="batch_x",
+                public_url="https://www.instagram.com/p/p1/",
+            )
+        )
     new_id = actions_crosspost.repost_post(cfg, "p1").detail["post_id"]
     assert Ledger.load(cfg).posts[new_id].batch_id == "batch_x"
 
@@ -149,28 +225,44 @@ def test_repost_unknown_post_errors(tmp_path):
 
 # ---- routes / nav ----
 def test_get_posted_shows_post_and_repost_button(tmp_path):
-    cfg = Config(root=tmp_path); _seed_published(cfg, pid="p1", url="https://insta/reel/x")
+    cfg = Config(root=tmp_path)
+    _seed_published(cfg, pid="p1", url="https://insta/reel/x")
     html = _client(cfg).get("/posted").data
     assert b"https://insta/reel/x" in html and b"Post again" in html
+
 
 def test_posted_route_renders_publish_day_header(tmp_path):
     # content-lifecycle Phase 3: the Posted panel groups by PUBLISH day (published_at) with a day header.
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
         led.add_clip(Clip(id="clip_1", parent_id="m1", path="/c/clip_1.mp4", state=ClipState.published))
-        led.add_post(Post(id="p1", parent_id="clip_1", account="a", account_id="ig_1",
-                          platform=Platform.instagram, caption="x", state=PostState.published,
-                          scheduled_time="2026-06-01T00:00:00Z", published_at="2026-06-05T10:00:00Z", public_url="https://www.instagram.com/p/p1/"))
+        led.add_post(
+            Post(
+                id="p1",
+                parent_id="clip_1",
+                account="a",
+                account_id="ig_1",
+                platform=Platform.instagram,
+                caption="x",
+                state=PostState.published,
+                scheduled_time="2026-06-01T00:00:00Z",
+                published_at="2026-06-05T10:00:00Z",
+                public_url="https://www.instagram.com/p/p1/",
+            )
+        )
     html = _client(cfg).get("/posted").data
-    assert b"2026-06-05" in html                                   # the publish-day header, not the schedule day
+    assert b"2026-06-05" in html  # the publish-day header, not the schedule day
+
 
 def test_nav_has_posted_link(tmp_path):
     cfg = Config(root=tmp_path)
     html = _client(cfg).get("/review").data
     assert b"/posted" in html
 
+
 def test_repost_route_creates_awaiting_post(tmp_path):
-    cfg = Config(root=tmp_path); _seed_published(cfg, pid="p1")
+    cfg = Config(root=tmp_path)
+    _seed_published(cfg, pid="p1")
     r = _client(cfg).post("/posts/repost/p1")
     assert r.status_code == 200
     awaiting = [p for p in Ledger.load(cfg).posts.values() if p.state is PostState.awaiting_approval]

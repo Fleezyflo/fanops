@@ -1,4 +1,5 @@
 """Thumbnail routes for Studio — source + clip posters (fail-open GIF fallback)."""
+
 from __future__ import annotations
 import logging
 import os
@@ -31,8 +32,7 @@ def _bounded(cfg, candidate) -> Path | None:
 def _fallback_response(reason: str, *, log: bool = True) -> Response:
     if log:
         _log.warning("thumb fallback: %s", reason)
-    return Response(_TRANSPARENT_GIF, mimetype="image/gif",
-                    headers={"Cache-Control": "public, max-age=3600"})
+    return Response(_TRANSPARENT_GIF, mimetype="image/gif", headers={"Cache-Control": "public, max-age=3600"})
 
 
 def _serve_cached_jpg(cache: Path) -> Response:
@@ -54,6 +54,7 @@ def resolve_source_thumb(cfg, source_id: str) -> Response:
         if src_row is None or not src_row.source_path:
             return _fallback_response(f"unknown source: {source_id}")
         from fanops.post.media import resolve_media_path
+
         raw = src_row.source_path
         resolved = resolve_media_path(cfg, raw, "source")
         video = _bounded(cfg, str(resolved) if resolved else None)
@@ -87,8 +88,7 @@ def resolve_clip_thumb(cfg, clip_id: str) -> Response:
         cache = _bounded(cfg, cfg.clips / f"{clip_id}.jpg")
         if cache is None:
             return _fallback_response(f"cache path escapes base for {clip_id}")
-        fresh = (cache.exists() and cache.stat().st_size > 0
-                 and cache.stat().st_mtime >= os.path.getmtime(src))
+        fresh = cache.exists() and cache.stat().st_size > 0 and cache.stat().st_mtime >= os.path.getmtime(src)
         if fresh:
             return _serve_cached_jpg(cache)
         return _extract_and_serve(src, cache, at_seconds=0.0)

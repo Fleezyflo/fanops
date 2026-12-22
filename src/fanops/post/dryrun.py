@@ -6,12 +6,14 @@ any single backend, governs when a real poster takes over.
 
 The preview is written at the publish_due boundary (post/run.py), the sole place a dryrun post is now
 processed — post-M1 a dryrun post halts `queued` and never reaches a real poster's publish() path."""
+
 from __future__ import annotations
 import json
 import os
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.log import get_logger
+
 
 def write_preview(cfg: Config, post, led: Ledger | None = None) -> None:
     """Write the would-send sidecar `<scheduled>/<post_id>.json` (0o600). Backend-neutral — a flat
@@ -21,13 +23,19 @@ def write_preview(cfg: Config, post, led: Ledger | None = None) -> None:
     from datetime import datetime, timezone
     from fanops.caption_compose import send_caption, send_hold
     from fanops.tag_line import load_reads
+
     if led is None:
         led = Ledger.load(cfg)
     reads, now = load_reads(cfg), datetime.now(timezone.utc)
     text, tags, _entry = send_caption(cfg, led, post, reads=reads, now=now)
-    payload = {"account": post.account, "account_id": post.account_id,
-               "platform": post.platform.value, "text": text,
-               "media_urls": post.media_urls, "scheduled_time": post.scheduled_time}
+    payload = {
+        "account": post.account,
+        "account_id": post.account_id,
+        "platform": post.platform.value,
+        "text": text,
+        "media_urls": post.media_urls,
+        "scheduled_time": post.scheduled_time,
+    }
     if post.platform.value == "youtube":
         payload["tags"] = list(tags)
     if (held := send_hold(cfg, led, post, reads=reads, now=now)) is not None:
@@ -36,18 +44,21 @@ def write_preview(cfg: Config, post, led: Ledger | None = None) -> None:
     pp = cfg.scheduled / f"{post.id}.json"
     pp.write_text(json.dumps(payload, indent=2))
     try:
-        os.chmod(pp, 0o600)                # owner-only at rest (audit): dryrun payloads carry caption/media/target
-    except OSError as exc:                 # chmod best-effort (e.g. a filesystem that ignores mode); the preview is
-        get_logger(cfg)("publish", post.id, "preview_chmod_failed", err=str(exc)[:120])   # written — trace, don't swallow
+        os.chmod(pp, 0o600)  # owner-only at rest (audit): dryrun payloads carry caption/media/target
+    except OSError as exc:  # chmod best-effort (e.g. a filesystem that ignores mode); the preview is
+        get_logger(cfg)(
+            "publish", post.id, "preview_chmod_failed", err=str(exc)[:120]
+        )  # written — trace, don't swallow
 
 
 class DryRunPoster:
     """Kept as the `not-live` provider handle for get_poster; its publish() now ONLY writes the preview
     (no distribution artifacts). The publish_due boundary calls write_preview directly, so this path is
     exercised only by a caller that still routes a dryrun post through a Poster contract."""
+
     def __init__(self, cfg: Config):
         self.cfg = cfg
 
     def publish(self, led: Ledger, post_id: str) -> Ledger:
-        write_preview(self.cfg, led.posts[post_id], led)    # preview only — no state/id/url (M2 boundary contract)
+        write_preview(self.cfg, led.posts[post_id], led)  # preview only — no state/id/url (M2 boundary contract)
         return led

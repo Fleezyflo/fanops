@@ -8,14 +8,21 @@ from fanops.models import Source, Render, RenderState
 
 def test_unknown_field_is_ignored(tmp_path):
     s = Source(id="s1", source_path="/x.mp4", future_field_from_a_newer_schema="whatever")
-    assert not hasattr(s, "future_field_from_a_newer_schema")   # silently dropped, not stored
+    assert not hasattr(s, "future_field_from_a_newer_schema")  # silently dropped, not stored
     assert "future_field_from_a_newer_schema" not in s.model_dump()
-    assert s.id == "s1" and s.source_path == "/x.mp4"           # the known fields still parse
+    assert s.id == "s1" and s.source_path == "/x.mp4"  # the known fields still parse
 
 
 def test_frozen_config_model_also_ignores_unknown_fields():
     # Render sets no extra= — so it must still inherit extra="ignore" even when frozen fields are present.
-    r = Render(id="r1", clip_id="c1", account="a", surface_key="a\x1finstagram", path="/r.mp4",
-               state=RenderState.rendered, brand_new_key=123)
+    r = Render(
+        id="r1",
+        clip_id="c1",
+        account="a",
+        surface_key="a\x1finstagram",
+        path="/r.mp4",
+        state=RenderState.rendered,
+        brand_new_key=123,
+    )
     assert not hasattr(r, "brand_new_key")
     assert r.account == "a" and r.clip_id == "c1"

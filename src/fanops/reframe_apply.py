@@ -32,6 +32,7 @@ FIVE INVARIANTS, structural rather than conventional:
      points REFUSE while it is held by anyone else. Relying on "we stopped the daemon" would be relying on
      an operator not making a mistake.
 """
+
 from __future__ import annotations
 
 import errno
@@ -82,13 +83,12 @@ class MigrationLockHeld(RuntimeError):
     clip, or overwrite a reframed clip with a centred one. Loud is the only safe behaviour."""
 
 
-
-
 class LedgerMutated(RuntimeError):
     """The ledger changed during the migration. This must never happen; it is a hard stop."""
 
 
 # ---- the global migration lock ----------------------------------------------------------------------
+
 
 def lock_path(cfg: Config) -> Path:
     return cfg.control / LOCK_FILENAME
@@ -122,7 +122,7 @@ def migration_holder(cfg: Config) -> dict | None:
             os.kill(pid, 0)
             alive = True
         except OSError as exc:
-            alive = exc.errno == errno.EPERM       # EPERM = alive but not ours; ESRCH = gone
+            alive = exc.errno == errno.EPERM  # EPERM = alive but not ours; ESRCH = gone
     return {**rec, "alive": alive}
 
 
@@ -139,12 +139,13 @@ def assert_render_allowed(cfg: Config, clip_id: str = "-") -> None:
     if h is None:
         return
     if _OWNED_RUN_ID is not None and h.get("run_id") == _OWNED_RUN_ID:
-        return                                                  # we ARE the migration: render away
+        return  # we ARE the migration: render away
     state = "held" if h.get("alive") else "STALE (owner pid is gone)"
     raise MigrationLockHeld(
         f"reframe migration {h.get('run_id')} holds {LOCK_FILENAME} ({state}); refusing to render {clip_id}. "
         f"Renders are blocked for the duration of the migration — a concurrent render would race it for the "
-        f"same media file. If the lock is stale, `fanops reframe --status <run_id>` and clear it deliberately.")
+        f"same media file. If the lock is stale, `fanops reframe --status <run_id>` and clear it deliberately."
+    )
 
 
 class MigrationLock:
@@ -164,14 +165,16 @@ class MigrationLock:
             h = migration_holder(self.cfg) or {}
             raise MigrationLockHeld(
                 f"another reframe migration already holds the lock: run_id={h.get('run_id')} pid={h.get('pid')} "
-                f"alive={h.get('alive')}. Refusing to run two migrations over one corpus.") from None
+                f"alive={h.get('alive')}. Refusing to run two migrations over one corpus."
+            ) from None
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
             os.close(fd)
             raise MigrationLockHeld("reframe.lock exists and is flocked by a live process") from None
-        os.write(fd, json.dumps({"run_id": self.run_id, "pid": os.getpid(),
-                                 "acquired_at": time.time()}).encode("utf-8"))
+        os.write(
+            fd, json.dumps({"run_id": self.run_id, "pid": os.getpid(), "acquired_at": time.time()}).encode("utf-8")
+        )
         os.fsync(fd)
         self._fd = fd
         _OWNED_RUN_ID = self.run_id
@@ -203,13 +206,17 @@ class MigrationLock:
 # ---- hashing / probing ------------------------------------------------------------------------------
 
 
-
 def ffprobe_json(path: str) -> dict | None:
     """Full stream+format probe. None on any failure — the caller treats an unprobeable output as INVALID
     (never as 'probably fine')."""
     try:
-        r = subprocess.run(["ffprobe", "-v", "error", "-print_format", "json", "-show_format", "-show_streams",
-                            str(path)], capture_output=True, text=True, timeout=120, check=False)
+        r = subprocess.run(
+            ["ffprobe", "-v", "error", "-print_format", "json", "-show_format", "-show_streams", str(path)],
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
     except (OSError, subprocess.TimeoutExpired):
         return None
     if r.returncode != 0:
@@ -254,15 +261,24 @@ def media_facts(path: str) -> dict:
         dur = float((pr.get("format") or {}).get("duration"))
     except (TypeError, ValueError):
         dur = None
-    return {"probe_ok": True, "duration": dur, "width": v.get("width"), "height": v.get("height"),
-            "fps": _fps(pr), "has_audio": bool(a), "audio_codec": a.get("codec_name"),
-            "audio_channels": a.get("channels"), "audio_rate": a.get("sample_rate"),
-            "nb_frames": v.get("nb_frames"), "vcodec": v.get("codec_name")}
+    return {
+        "probe_ok": True,
+        "duration": dur,
+        "width": v.get("width"),
+        "height": v.get("height"),
+        "fps": _fps(pr),
+        "has_audio": bool(a),
+        "audio_codec": a.get("codec_name"),
+        "audio_channels": a.get("channels"),
+        "audio_rate": a.get("sample_rate"),
+        "nb_frames": v.get("nb_frames"),
+        "vcodec": v.get("codec_name"),
+    }
 
 
 # Tolerances. Explicit, and deliberately tight: a reframe is a CROP — it re-encodes the same window of the
 # same source, so duration/fps/audio must land on the same values, not merely nearby ones.
-_DUR_TOL_S = 0.25          # mirrors the repo's stitch duration check (a re-mux can shift the last frame)
+_DUR_TOL_S = 0.25  # mirrors the repo's stitch duration check (a re-mux can shift the last frame)
 _FPS_TOL = 0.02
 
 
@@ -301,14 +317,20 @@ def validate_output(staged: str, plan_row: dict) -> tuple[bool, list]:
 def decodes(path: str, frames: int = 3) -> bool:
     """Actually DECODE representative frames. A file can probe fine and still be undecodable."""
     try:
-        r = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-frames:v", str(frames),
-                            "-f", "null", "-"], capture_output=True, text=True, timeout=180, check=False)
+        r = subprocess.run(
+            ["ffmpeg", "-v", "error", "-i", str(path), "-frames:v", str(frames), "-f", "null", "-"],
+            capture_output=True,
+            text=True,
+            timeout=180,
+            check=False,
+        )
     except (OSError, subprocess.TimeoutExpired):
         return False
     return r.returncode == 0
 
 
 # ---- the immutable plan -----------------------------------------------------------------------------
+
 
 def _render_inputs(paths: ReframePaths, cfg: Config, led: Ledger, c):
     """The EXACT inputs `clip.render_moment` would pass to `render_reframed` for this clip today — window,
@@ -320,17 +342,28 @@ def _render_inputs(paths: ReframePaths, cfg: Config, led: Ledger, c):
     hi = dur if dur > 0 else float("inf")
     cs, ce = clipmod.fit_window(m.start, m.end, dur, lo=0.0, hi=hi)
     # no snap, no visual-start, no _slide_start
-    ass_text, _hbf = clipmod._build_ass_text(led, cfg, c.parent_id, c.id, c.aspect,
-                                             clip_start=cs, clip_end=ce)     # PURE — no write
-    res = framing._resolve(cfg, src, cs, ce)                                 # production semantics: fail LOUD
-    return {"src_path": src.source_path, "cs": cs, "ce": ce, "aspect": c.aspect.value,
-            "src_w": src.width or 0, "src_h": src.height or 0, "ass_text": ass_text,
-            "top_bias": clipmod._moment_top_bias(m, cfg), "focus": res.focus, "track": res.track,
-            "content_type": res.content_type, "source_id": src.id, "moment_id": m.id}
+    ass_text, _hbf = clipmod._build_ass_text(
+        led, cfg, c.parent_id, c.id, c.aspect, clip_start=cs, clip_end=ce
+    )  # PURE — no write
+    res = framing._resolve(cfg, src, cs, ce)  # production semantics: fail LOUD
+    return {
+        "src_path": src.source_path,
+        "cs": cs,
+        "ce": ce,
+        "aspect": c.aspect.value,
+        "src_w": src.width or 0,
+        "src_h": src.height or 0,
+        "ass_text": ass_text,
+        "top_bias": clipmod._moment_top_bias(m, cfg),
+        "focus": res.focus,
+        "track": res.track,
+        "content_type": res.content_type,
+        "source_id": src.id,
+        "moment_id": m.id,
+    }
 
 
-def build_plan(manifest: dict, paths: ReframePaths, *, source_id: str | None = None,
-               limit: int | None = None) -> dict:
+def build_plan(manifest: dict, paths: ReframePaths, *, source_id: str | None = None, limit: int | None = None) -> dict:
     """Derive the mutation plan from a REVIEWED full-corpus dry-run manifest. Refuses a partial manifest —
     a corpus-wide mutation may not rest on a corpus-wide claim the dry-run itself declined to make."""
     if manifest.get("partial"):
@@ -360,39 +393,72 @@ def build_plan(manifest: dict, paths: ReframePaths, *, source_id: str | None = N
             raise ac.PlanStale(f"{c.id}: manifest delta {delta} is outside {sorted(APPROVED_FRAMING_KEYS)}")
         facts = media_facts(str(mp4))
         tw, th = clipmod._TARGETS.get(c.aspect.value, (None, None)) if hasattr(clipmod, "_TARGETS") else (None, None)
-        rows.append({
-            "clip_id": c.id, "moment_id": c.parent_id, "source_id": m.parent_id, "aspect": c.aspect.value,
-            "media_path": str(mp4), "sidecar_path": str(side), "ass_path": str(ass),
-            "preimage": {"media_sha256": ac.sha256_file(mp4), "sidecar_sha256": ac.sha256_file(side),
-                         "ass_sha256": (hashlib.sha256((ri["ass_text"] or "").encode("utf-8")).hexdigest()),
-                         "ass_file_sha256": ac.sha256_file(ass) if ass.exists() else None,
-                         "source_sha256_path": ri["src_path"],
-                         "clip_state": getattr(c.state, "value", str(c.state)),
-                         "moment_state": getattr(m.state, "value", str(m.state)),
-                         "clip_media_url": getattr(c, "media_url", None)},
-            "fp_old": r["fp_old"], "fp_new": r["fp_new"],
-            "payload_old": r["payload_old"], "payload_new": r["payload_new"], "payload_delta": delta,
-            "render": {"src_path": ri["src_path"], "cs": ri["cs"], "ce": ri["ce"], "aspect": ri["aspect"],
-                       "src_w": ri["src_w"], "src_h": ri["src_h"], "top_bias": ri["top_bias"],
-                       "focus": list(ri["focus"]) if ri["focus"] else None,
-                       "track": [list(s) for s in ri["track"]] if ri["track"] else None,
-                       "content_type": ri["content_type"], "has_ass": bool(ri["ass_text"])},
-            "expect": {"duration": facts.get("duration"), "fps": facts.get("fps"),
-                       "has_audio": facts.get("has_audio"), "audio_channels": facts.get("audio_channels"),
-                       "audio_rate": facts.get("audio_rate"),
-                       "target_w": tw, "target_h": th,
-                       "src_width": facts.get("width"), "src_height": facts.get("height")},
-            "framing": r.get("framing"),
-        })
+        rows.append(
+            {
+                "clip_id": c.id,
+                "moment_id": c.parent_id,
+                "source_id": m.parent_id,
+                "aspect": c.aspect.value,
+                "media_path": str(mp4),
+                "sidecar_path": str(side),
+                "ass_path": str(ass),
+                "preimage": {
+                    "media_sha256": ac.sha256_file(mp4),
+                    "sidecar_sha256": ac.sha256_file(side),
+                    "ass_sha256": (hashlib.sha256((ri["ass_text"] or "").encode("utf-8")).hexdigest()),
+                    "ass_file_sha256": ac.sha256_file(ass) if ass.exists() else None,
+                    "source_sha256_path": ri["src_path"],
+                    "clip_state": getattr(c.state, "value", str(c.state)),
+                    "moment_state": getattr(m.state, "value", str(m.state)),
+                    "clip_media_url": getattr(c, "media_url", None),
+                },
+                "fp_old": r["fp_old"],
+                "fp_new": r["fp_new"],
+                "payload_old": r["payload_old"],
+                "payload_new": r["payload_new"],
+                "payload_delta": delta,
+                "render": {
+                    "src_path": ri["src_path"],
+                    "cs": ri["cs"],
+                    "ce": ri["ce"],
+                    "aspect": ri["aspect"],
+                    "src_w": ri["src_w"],
+                    "src_h": ri["src_h"],
+                    "top_bias": ri["top_bias"],
+                    "focus": list(ri["focus"]) if ri["focus"] else None,
+                    "track": [list(s) for s in ri["track"]] if ri["track"] else None,
+                    "content_type": ri["content_type"],
+                    "has_ass": bool(ri["ass_text"]),
+                },
+                "expect": {
+                    "duration": facts.get("duration"),
+                    "fps": facts.get("fps"),
+                    "has_audio": facts.get("has_audio"),
+                    "audio_channels": facts.get("audio_channels"),
+                    "audio_rate": facts.get("audio_rate"),
+                    "target_w": tw,
+                    "target_h": th,
+                    "src_width": facts.get("width"),
+                    "src_height": facts.get("height"),
+                },
+                "framing": r.get("framing"),
+            }
+        )
     rows.sort(key=lambda x: x["clip_id"])
     if limit is not None:
         rows = rows[:limit]
-    return {"run_schema_version": RUN_SCHEMA_VERSION, "planned": len(rows),
-            "source_filter": source_id, "clips": rows,
-            "manifest_argv": manifest.get("argv"), "manifest_attribution": manifest.get("attribution")}
+    return {
+        "run_schema_version": RUN_SCHEMA_VERSION,
+        "planned": len(rows),
+        "source_filter": source_id,
+        "clips": rows,
+        "manifest_argv": manifest.get("argv"),
+        "manifest_attribution": manifest.get("attribution"),
+    }
 
 
 # ---- the run directory + append-only journal --------------------------------------------------------
+
 
 @dataclass
 class RunDirs(ac.RunDirsBase):
@@ -402,9 +468,16 @@ class RunDirs(ac.RunDirsBase):
     @classmethod
     def build(cls, cfg: Config, run_id: str) -> "RunDirs":
         root = cfg.reports / "reframe" / run_id
-        return cls(root=root, backups=root / "backups", staging=root / "staging", review=root / "review",
-                   journal=root / "journal.jsonl", plan=root / "plan.json", meta=root / "run.json",
-                   summary=root / "summary.json")
+        return cls(
+            root=root,
+            backups=root / "backups",
+            staging=root / "staging",
+            review=root / "review",
+            journal=root / "journal.jsonl",
+            plan=root / "plan.json",
+            meta=root / "run.json",
+            summary=root / "summary.json",
+        )
 
     def mkdirs(self) -> None:
         super().mkdirs()
@@ -429,13 +502,14 @@ def journal_read(dirs: RunDirs) -> list:
                 try:
                     out.append(json.loads(line))
                 except (json.JSONDecodeError, ValueError):
-                    continue                     # a torn final line from a crash: skip it, never rewrite it
+                    continue  # a torn final line from a crash: skip it, never rewrite it
     except OSError:
         return []
     return out
 
 
 # ---- ledger preservation proof ----------------------------------------------------------------------
+
 
 def ledger_fingerprint(paths: ReframePaths, clip_ids=None) -> dict:
     """Canonical serialization hashes for everything the migration must NOT touch. Taken from a read-only
@@ -461,9 +535,9 @@ def ledger_fingerprint(paths: ReframePaths, clip_ids=None) -> dict:
             out["moments"][m.id] = _canon(m)
     for pid, p in sorted(led.posts.items()):
         if not clip_ids or getattr(p, "parent_id", None) in ids:
-            out["posts"][pid] = _canon(p)        # captions, hooks, hashtags, approvals, schedules, URLs,
-                                                 # analytics, account_id and state ALL live on the Post row,
-                                                 # so one canonical hash pins every one of them at once.
+            out["posts"][pid] = _canon(p)  # captions, hooks, hashtags, approvals, schedules, URLs,
+            # analytics, account_id and state ALL live on the Post row,
+            # so one canonical hash pins every one of them at once.
     for sid, s in sorted(led.sources.items()):
         out["sources"][sid] = _canon(s)
     for kind in ("renders", "stitch_plans", "batches"):
@@ -486,6 +560,7 @@ def ledger_diff(before: dict, after: dict) -> list:
 
 
 # ---- per-clip state, as READ FROM DISK (never assumed from the journal alone) -------------------------
+
 
 def _write_sidecar_atomic(sidecar_path: str, fp: str) -> None:
     """Atomically replace a render sidecar so a crash mid-write can never tear it — it only ever appears
@@ -536,28 +611,42 @@ def _assert_preimage(paths: ReframePaths, dirs: RunDirs, led: Ledger, row: dict)
         raise ac.PlanStale(f"{cid}: a post over this clip is now remote/publishable — refusing to swap its bytes")
 
 
-def apply_clip(paths: ReframePaths, dirs: RunDirs, led: Ledger, row: dict, *, run_id: str,
-               prod_cfg: Config | None = None) -> dict:
+def apply_clip(
+    paths: ReframePaths, dirs: RunDirs, led: Ledger, row: dict, *, run_id: str, prod_cfg: Config | None = None
+) -> dict:
     """BACK UP -> RENDER TO STAGING -> VALIDATE -> COMMIT. Production is written in exactly two places, and
     only after every guard has passed. Any failure before the commit leaves production byte-identical
     because nothing has been written to it. A failed render is logged to `prod_cfg`'s run.log."""
     cid = row["clip_id"]
-    rec: dict = {"run_id": run_id, "clip_id": cid, "fp_old": row["fp_old"], "fp_new": row["fp_new"],
-                 "payload_delta": row["payload_delta"]}
+    rec: dict = {
+        "run_id": run_id,
+        "clip_id": cid,
+        "fp_old": row["fp_old"],
+        "fp_new": row["fp_new"],
+        "payload_delta": row["payload_delta"],
+    }
     state = ac.inspect_clip(dirs, row)
     if state == ac.COMMITTED:
         return {**rec, "phase": "skip", "status": "already_committed"}
     if state == ac.AMBIGUOUS:
-        return {**rec, "phase": "stop", "status": "AMBIGUOUS",
-                "error": "disk state matches no known phase — explicit repair required"}
+        return {
+            **rec,
+            "phase": "stop",
+            "status": "AMBIGUOUS",
+            "error": "disk state matches no known phase — explicit repair required",
+        }
     if state == ac.TORN:
         # New pixels, stale fingerprint. HEAL it: the staged render already won, only the sidecar is
         # missing. We do not re-render (that would waste the proven output); we finish the commit.
-        _write_sidecar_atomic(row["sidecar_path"], row["fp_new"])   # atomic: a crash mid-heal never tears the sidecar
-        return {**rec, "phase": "heal", "status": "healed_sidecar",
-                "final": {"media_sha256": ac.sha256_file(row["media_path"]), "fp": ac.stored_fp(Path(row["sidecar_path"]))}}
+        _write_sidecar_atomic(row["sidecar_path"], row["fp_new"])  # atomic: a crash mid-heal never tears the sidecar
+        return {
+            **rec,
+            "phase": "heal",
+            "status": "healed_sidecar",
+            "final": {"media_sha256": ac.sha256_file(row["media_path"]), "fp": ac.stored_fp(Path(row["sidecar_path"]))},
+        }
 
-    _assert_preimage(paths, dirs, led, row)                       # raises PlanStale -> PREIMAGE_MISMATCH
+    _assert_preimage(paths, dirs, led, row)  # raises PlanStale -> PREIMAGE_MISMATCH
     backups = ac.backup_clip(dirs, row)
     rec["backup"] = backups
 
@@ -570,24 +659,51 @@ def apply_clip(paths: ReframePaths, dirs: RunDirs, led: Ledger, row: dict, *, ru
     # THE FINGERPRINT GATE, asserted on the inputs we are ABOUT to render with -- not on the plan's copy of
     # them. If these two disagree, the sidecar we would write would attest to a render that never happened.
     ass_text = Path(row["ass_path"]).read_text(encoding="utf-8") if r["has_ass"] else ""
-    payload = _render_fingerprint_payload(r["src_path"], r["cs"], r["ce"], r["aspect"],
-                                                  r["src_w"], r["src_h"], ass_text, top_bias=r["top_bias"],
-                                                  focus=focus, track=track, content_type=r["content_type"])
+    payload = _render_fingerprint_payload(
+        r["src_path"],
+        r["cs"],
+        r["ce"],
+        r["aspect"],
+        r["src_w"],
+        r["src_h"],
+        ass_text,
+        top_bias=r["top_bias"],
+        focus=focus,
+        track=track,
+        content_type=r["content_type"],
+    )
     fp_actual = fingerprint_of_payload(payload)
     if fp_actual != row["fp_new"]:
-        return {**rec, "phase": "refuse", "status": "FINGERPRINT_DIVERGED",
-                "error": f"inputs hash to {fp_actual[:16]} but the plan proved {row['fp_new'][:16]}"}
-    drift = sorted(k for k in set(row["payload_old"]) | set(payload)
-                   if row["payload_old"].get(k) != payload.get(k))
+        return {
+            **rec,
+            "phase": "refuse",
+            "status": "FINGERPRINT_DIVERGED",
+            "error": f"inputs hash to {fp_actual[:16]} but the plan proved {row['fp_new'][:16]}",
+        }
+    drift = sorted(k for k in set(row["payload_old"]) | set(payload) if row["payload_old"].get(k) != payload.get(k))
     if not set(drift) <= APPROVED_FRAMING_KEYS:
-        return {**rec, "phase": "refuse", "status": "NON_FRAMING_DRIFT",
-                "error": f"a re-render would also change {sorted(set(drift) - APPROVED_FRAMING_KEYS)}"}
+        return {
+            **rec,
+            "phase": "refuse",
+            "status": "NON_FRAMING_DRIFT",
+            "error": f"a re-render would also change {sorted(set(drift) - APPROVED_FRAMING_KEYS)}",
+        }
 
     try:
-        res = clipmod.render_reframed(r["src_path"], str(staged), r["cs"], r["ce"], r["aspect"],
-                                      src_w=r["src_w"], src_h=r["src_h"], extra_vf=extra_vf,
-                                      top_bias=r["top_bias"], focus=focus, track=track,
-                                      content_type=r["content_type"])
+        res = clipmod.render_reframed(
+            r["src_path"],
+            str(staged),
+            r["cs"],
+            r["ce"],
+            r["aspect"],
+            src_w=r["src_w"],
+            src_h=r["src_h"],
+            extra_vf=extra_vf,
+            top_bias=r["top_bias"],
+            focus=focus,
+            track=track,
+            content_type=r["content_type"],
+        )
     except (OSError, subprocess.TimeoutExpired) as exc:
         if prod_cfg is not None:
             clipmod.log_render_failure(prod_cfg, cid, type(exc).__name__, getattr(exc, "stderr", None))
@@ -600,7 +716,7 @@ def apply_clip(paths: ReframePaths, dirs: RunDirs, led: Ledger, row: dict, *, ru
 
     ok, fails = validate_output(str(staged), row)
     if not ok:
-        staged.unlink(missing_ok=True)                            # production NEVER touched
+        staged.unlink(missing_ok=True)  # production NEVER touched
         return {**rec, "phase": "validate", "status": "VALIDATION_FAILED", "error": fails}
     if not decodes(str(staged)):
         staged.unlink(missing_ok=True)
@@ -615,37 +731,55 @@ def apply_clip(paths: ReframePaths, dirs: RunDirs, led: Ledger, row: dict, *, ru
 
     # ---- COMMIT. Two writes, both declared, mp4 first so the TORN state is detectable and healable. ----
     os.replace(str(staged), row["media_path"])
-    _write_sidecar_atomic(row["sidecar_path"], row["fp_new"])   # same tmp->fsync->replace as before (now shared)
+    _write_sidecar_atomic(row["sidecar_path"], row["fp_new"])  # same tmp->fsync->replace as before (now shared)
 
     final_mp4 = ac.sha256_file(row["media_path"])
     final_fp = ac.stored_fp(Path(row["sidecar_path"]))
     if final_mp4 != staged_sha or final_fp != row["fp_new"]:
-        return {**rec, "phase": "commit", "status": "COMMIT_INCOHERENT",
-                "error": f"post-commit media={final_mp4} fp={final_fp}"}
-    return {**rec, "phase": "commit", "status": "MIGRATED",
-            "final": {"media_sha256": final_mp4, "fp": final_fp, "bytes": Path(row["media_path"]).stat().st_size}}
+        return {
+            **rec,
+            "phase": "commit",
+            "status": "COMMIT_INCOHERENT",
+            "error": f"post-commit media={final_mp4} fp={final_fp}",
+        }
+    return {
+        **rec,
+        "phase": "commit",
+        "status": "MIGRATED",
+        "final": {"media_sha256": final_mp4, "fp": final_fp, "bytes": Path(row["media_path"]).stat().st_size},
+    }
 
 
 # ---- declared-write verification ----------------------------------------------------------------------
+
 
 def declared_write_violations(diff: dict, prod_cfg: Config, run_id: str, planned_ids: set) -> list:
     """Every protected-root path this migration touched that it did NOT declare. A non-empty list is a hard
     stop: an undeclared production write means we do not actually know what this run did."""
     clips, control, reports = prod_cfg.clips, prod_cfg.control, prod_cfg.reports
     run_dir = reports / "reframe" / run_id
-    allowed_control = {str(control / LOCK_FILENAME), str(control / (prod_cfg.ledger_path.name + "-wal")),
-                       str(control / (prod_cfg.ledger_path.name + "-shm")), str(control)}
+    allowed_control = {
+        str(control / LOCK_FILENAME),
+        str(control / (prod_cfg.ledger_path.name + "-wal")),
+        str(control / (prod_cfg.ledger_path.name + "-shm")),
+        str(control),
+    }
     bad: list = []
     for key in ("added", "removed", "changed"):
         for p in diff.get(key, []):
             sp = str(p)
-            if sp in allowed_control or sp.startswith(str(run_dir)) or sp == str(reports / "reframe") or sp == str(reports):
+            if (
+                sp in allowed_control
+                or sp.startswith(str(run_dir))
+                or sp == str(reports / "reframe")
+                or sp == str(reports)
+            ):
                 continue
             q = Path(sp)
             if q.parent == clips and q.name.split(".")[0] in planned_ids and sp.endswith(_DECLARED_WRITE_SUFFIXES):
                 continue
             if sp == str(clips):
-                continue                                   # the clips DIRECTORY mtime moves when we replace a file
+                continue  # the clips DIRECTORY mtime moves when we replace a file
             bad.append(f"{key}:{sp}")
     return bad
 
@@ -661,11 +795,18 @@ def new_run_id(stamp: float) -> str:
 
 # ---- the run ------------------------------------------------------------------------------------------
 
-_FAILURE_THRESHOLD = 0.10       # >10% of planned clips failing is a systemic fault, not bad luck: STOP.
+_FAILURE_THRESHOLD = 0.10  # >10% of planned clips failing is a systemic fault, not bad luck: STOP.
 
 
-def apply_run(paths: ReframePaths, *, manifest: dict, run_id: str, source_id: str | None = None,
-              limit: int | None = None, dry_plan_only: bool = False) -> dict:
+def apply_run(
+    paths: ReframePaths,
+    *,
+    manifest: dict,
+    run_id: str,
+    source_id: str | None = None,
+    limit: int | None = None,
+    dry_plan_only: bool = False,
+) -> dict:
     """Execute (or resume) one migration. Serial by construction — ffmpeg is already multi-threaded, and
     parallel renders would contend for CPU, the detector's memory, the stage locks and the journal's order
     for no benefit we were asked to buy."""
@@ -686,11 +827,14 @@ def apply_run(paths: ReframePaths, *, manifest: dict, run_id: str, source_id: st
 
     # ---- disk: backups + staging, with 100% headroom over the calculated requirement.
     need = sum(Path(r["media_path"]).stat().st_size for r in rows if Path(r["media_path"]).exists())
-    required = need * 2 * 2                    # (backup + staged) x 100% safety headroom
+    required = need * 2 * 2  # (backup + staged) x 100% safety headroom
     have = free_bytes(prod.clips)
     if have < required:
-        return {"run_id": run_id, "status": "ABORTED_DISK",
-                "error": f"free {have/1e9:.1f}GB < required {required/1e9:.1f}GB (2x(backup+stage))"}
+        return {
+            "run_id": run_id,
+            "status": "ABORTED_DISK",
+            "error": f"free {have / 1e9:.1f}GB < required {required / 1e9:.1f}GB (2x(backup+stage))",
+        }
 
     lock = MigrationLock(prod, run_id)
     lock.acquire()
@@ -698,22 +842,39 @@ def apply_run(paths: ReframePaths, *, manifest: dict, run_id: str, source_id: st
     try:
         led_before = ledger_fingerprint(paths, planned_ids)
         root_before = _scan(paths)
-        journal_append(dirs, {"phase": "run_begin", "run_id": run_id, "planned": len(rows),
-                              "ledger_sha": led_before["_ledger_file_sha256"],
-                              "attribution": manifest.get("attribution")})
+        journal_append(
+            dirs,
+            {
+                "phase": "run_begin",
+                "run_id": run_id,
+                "planned": len(rows),
+                "ledger_sha": led_before["_ledger_file_sha256"],
+                "attribution": manifest.get("attribution"),
+            },
+        )
 
-        led = Ledger.load(paths.scratch_cfg)                # the read-only SNAPSHOT: never the live handle
+        led = Ledger.load(paths.scratch_cfg)  # the read-only SNAPSHOT: never the live handle
         results: list = []
         fails = 0
         for i, row in enumerate(rows, 1):
             try:
                 out = apply_clip(paths, dirs, led, row, run_id=run_id, prod_cfg=prod)
             except ac.PlanStale as exc:
-                out = {"run_id": run_id, "clip_id": row["clip_id"], "phase": "preimage",
-                       "status": "PREIMAGE_MISMATCH", "error": str(exc)[:300]}
-            except Exception as exc:                        # one clip must never abort the corpus...
-                out = {"run_id": run_id, "clip_id": row["clip_id"], "phase": "error",
-                       "status": "ERROR", "error": f"{type(exc).__name__}: {str(exc)[:200]}"}
+                out = {
+                    "run_id": run_id,
+                    "clip_id": row["clip_id"],
+                    "phase": "preimage",
+                    "status": "PREIMAGE_MISMATCH",
+                    "error": str(exc)[:300],
+                }
+            except Exception as exc:  # one clip must never abort the corpus...
+                out = {
+                    "run_id": run_id,
+                    "clip_id": row["clip_id"],
+                    "phase": "error",
+                    "status": "ERROR",
+                    "error": f"{type(exc).__name__}: {str(exc)[:200]}",
+                }
                 get_logger(prod)("reframe", row["clip_id"], "apply_failed", reason=type(exc).__name__)
             journal_append(dirs, {**out, "i": i, "of": len(rows)})
             results.append(out)
@@ -721,12 +882,19 @@ def apply_run(paths: ReframePaths, *, manifest: dict, run_id: str, source_id: st
                 pass
             elif out["status"] == "AMBIGUOUS":
                 journal_append(dirs, {"phase": "run_stop", "reason": "ambiguous clip state", "clip_id": row["clip_id"]})
-                break                                       # ...but an AMBIGUOUS clip stops the RUN. Never guess.
+                break  # ...but an AMBIGUOUS clip stops the RUN. Never guess.
             else:
                 fails += 1
                 if fails > max(2, int(_FAILURE_THRESHOLD * len(rows))):
-                    journal_append(dirs, {"phase": "run_stop", "reason": "failure threshold exceeded",
-                                          "fails": fails, "planned": len(rows)})
+                    journal_append(
+                        dirs,
+                        {
+                            "phase": "run_stop",
+                            "reason": "failure threshold exceeded",
+                            "fails": fails,
+                            "planned": len(rows),
+                        },
+                    )
                     break
 
         led_after = ledger_fingerprint(paths, planned_ids)
@@ -736,8 +904,9 @@ def apply_run(paths: ReframePaths, *, manifest: dict, run_id: str, source_id: st
 
         summary = _summarize(run_id, plan, results, led_changed, undeclared, time.monotonic() - t0, dirs)
         dirs.summary.write_text(json.dumps(summary, indent=2, sort_keys=True))
-        journal_append(dirs, {"phase": "run_end", **{k: summary[k] for k in ("totals", "ledger_changed",
-                                                                             "undeclared_writes")}})
+        journal_append(
+            dirs, {"phase": "run_end", **{k: summary[k] for k in ("totals", "ledger_changed", "undeclared_writes")}}
+        )
         return summary
     finally:
         lock.release()
@@ -745,11 +914,13 @@ def apply_run(paths: ReframePaths, *, manifest: dict, run_id: str, source_id: st
 
 def _scan(paths: ReframePaths) -> dict:
     from fanops.reframe import scan_tree
+
     return scan_tree(paths.production_root)
 
 
 def _diff(a: dict, b: dict) -> dict:
     from fanops.reframe import diff_tree
+
     return diff_tree(a, b)
 
 
@@ -759,20 +930,27 @@ def _summarize(run_id, plan, results, led_changed, undeclared, secs, dirs) -> di
         totals[r["status"]] = totals.get(r["status"], 0) + 1
     migrated = [r for r in results if r["status"] == "MIGRATED"]
     return {
-        "run_id": run_id, "run_schema_version": RUN_SCHEMA_VERSION,
-        "planned": plan["planned"], "attempted": len(results),
+        "run_id": run_id,
+        "run_schema_version": RUN_SCHEMA_VERSION,
+        "planned": plan["planned"],
+        "attempted": len(results),
         "totals": totals,
         "migrated": len(migrated),
         "unchanged_pixels": totals.get("UNCHANGED_PIXELS", 0),
-        "failed": sum(v for k, v in totals.items()
-                      if k not in ("MIGRATED", "UNCHANGED_PIXELS", "already_committed", "healed_sidecar")),
+        "failed": sum(
+            v
+            for k, v in totals.items()
+            if k not in ("MIGRATED", "UNCHANGED_PIXELS", "already_committed", "healed_sidecar")
+        ),
         "bytes_replaced": sum((r.get("final") or {}).get("bytes", 0) for r in migrated),
         "duration_s": round(secs, 1),
         # THE two invariants. Non-empty either one and the run is not a success, whatever the totals say.
         "ledger_changed": led_changed,
         "undeclared_writes": undeclared,
         "clean": (not led_changed) and (not undeclared),
-        "run_dir": str(dirs.root), "journal": str(dirs.journal), "backups": str(dirs.backups),
+        "run_dir": str(dirs.root),
+        "journal": str(dirs.journal),
+        "backups": str(dirs.backups),
         "clips": results,
     }
 
@@ -812,10 +990,15 @@ def run_status(paths: ReframePaths, run_id: str) -> dict:
         st = ac.inspect_clip(dirs, row)
         states[st] = states.get(st, 0) + 1
     h = migration_holder(prod)
-    return {"run_id": run_id, "planned": plan["planned"], "disk_states": states,
-            "journal_records": len(journal_read(dirs)),
-            "lock": h, "terminal": h is None or h.get("run_id") != run_id,
-            "summary": json.loads(dirs.summary.read_text()) if dirs.summary.exists() else None}
+    return {
+        "run_id": run_id,
+        "planned": plan["planned"],
+        "disk_states": states,
+        "journal_records": len(journal_read(dirs)),
+        "lock": h,
+        "terminal": h is None or h.get("run_id") != run_id,
+        "summary": json.loads(dirs.summary.read_text()) if dirs.summary.exists() else None,
+    }
 
 
 def cleanup_run(paths: ReframePaths, run_id: str) -> dict:

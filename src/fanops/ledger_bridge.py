@@ -8,21 +8,41 @@ from pathlib import Path
 from fanops.config import Config
 from fanops.errors import ControlFileError
 from fanops.ledger import (
-    Ledger, SCHEMA_VERSION, _NewerSchema, _canonicalize_ledger_account_refs, _migrate,
+    Ledger,
+    SCHEMA_VERSION,
+    _NewerSchema,
+    _canonicalize_ledger_account_refs,
+    _migrate,
 )
 from fanops.ledger_sqlite import SqliteLedgerStore, _MAP_NAMES
 from fanops.models import (
-    Batch, Clip, ImportedMedia, Moment, Post, Render, Source, StitchPlan,
+    Batch,
+    Clip,
+    ImportedMedia,
+    Moment,
+    Post,
+    Render,
+    Source,
+    StitchPlan,
 )
 
 
 class _EphemeralLedgerStore:
-    def read_raw(self) -> dict | None: return None
-    def write_raw(self, doc: dict) -> None: raise RuntimeError("ephemeral store is read-only")
+    def read_raw(self) -> dict | None:
+        return None
+
+    def write_raw(self, doc: dict) -> None:
+        raise RuntimeError("ephemeral store is read-only")
+
     @contextmanager
-    def lock(self, timeout: float | None = None): yield
-    def snapshot(self, dest: Path) -> None: raise RuntimeError("ephemeral store is read-only")
-    def restore(self, src: Path) -> None: raise RuntimeError("ephemeral store is read-only")
+    def lock(self, timeout: float | None = None):
+        yield
+
+    def snapshot(self, dest: Path) -> None:
+        raise RuntimeError("ephemeral store is read-only")
+
+    def restore(self, src: Path) -> None:
+        raise RuntimeError("ephemeral store is read-only")
 
 
 def _row_count(doc: dict) -> int:
@@ -45,6 +65,7 @@ def _doc_from_migrated_raw(cfg: Config, raw: dict) -> dict:
         led.imported_media = {k: ImportedMedia(**v) for k, v in raw.get("imported_media", {}).items()}
     except Exception as e:
         from fanops.errors import reason as _reason
+
         raise ControlFileError(f"{cfg.ledger_path.name} invalid: {_reason(e)}") from e
     return led._to_doc()
 
@@ -57,6 +78,7 @@ def _expected_doc_from_json(cfg: Config) -> dict:
         raw = json.loads(p.read_text())
     except json.JSONDecodeError as e:
         from fanops.errors import reason as _reason
+
         raise ControlFileError(f"{cfg.legacy_ledger_json_path.name} invalid: {_reason(e)}") from e
     on_disk = raw.get("schema_version", 0)
     if on_disk > SCHEMA_VERSION:

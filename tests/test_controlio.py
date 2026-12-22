@@ -68,6 +68,3 @@ def test_write_bytes_atomic_writes_content_and_mode(tmp_path):
     write_bytes_atomic(p, b"\x00\xff", mode=0o600)
     assert p.read_bytes() == b"\x00\xff"
     assert stat.S_IMODE(p.stat().st_mode) == 0o600
-
-
-

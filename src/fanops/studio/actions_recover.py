@@ -1,4 +1,5 @@
 """Studio recovery mutations (no Flask): retry, resolve, bulk revert."""
+
 from __future__ import annotations
 from typing import Optional
 
@@ -18,8 +19,10 @@ def _refuse_retired(cfg: Config, led: Ledger, p) -> bool:
     swallowed. A BACKWARD move (recover_posts `discard`) is NOT gated — it re-arms nothing.
     MOL-818: both failed/error oversize paths call this BEFORE apply_shrink_to_post, so a suppressed
     clip's file is unreachable by shrink — cmd_gc may reclaim it without orphaning a live retry."""
-    if led.can_promote(p): return False
-    get_logger(cfg)("review", p.id, "skipped_retired_lineage", account=p.account); return True
+    if led.can_promote(p):
+        return False
+    get_logger(cfg)("review", p.id, "skipped_retired_lineage", account=p.account)
+    return True
 
 
 def _rearm_to_queued(led: Ledger, pid: str) -> None:
@@ -35,6 +38,7 @@ def _rearm_to_queued(led: Ledger, pid: str) -> None:
 def _apply_oversize_shrink(cfg: Config, led: Ledger, p) -> bool:
     """Shrink local media under the publish cap. Returns True when within cap after shrink."""
     from fanops.post.compress import apply_shrink_to_post, publish_backend_for_post
+
     backend = publish_backend_for_post(cfg, p)
     return apply_shrink_to_post(cfg, led, p, backend=backend)
 
@@ -52,6 +56,7 @@ def _shrink_oversize_for_retry(cfg: Config, led: Ledger, p, *, require_cap: bool
     """Shrink oversize media in-place and strip remote media_urls. Returns False when shrink cannot proceed."""
     if require_cap:
         from fanops.post.compress import upload_cap_bytes, publish_backend_for_post
+
         backend = publish_backend_for_post(cfg, p)
         if upload_cap_bytes(cfg, p, backend) is None:
             return False
@@ -61,10 +66,12 @@ def _shrink_oversize_for_retry(cfg: Config, led: Ledger, p, *, require_cap: bool
     return True
 
 
-def resolve_post(cfg: Config, post_id: str, status: str, *, url: Optional[str] = None,
-                 submission_id: Optional[str] = None) -> ActionResult:
+def resolve_post(
+    cfg: Config, post_id: str, status: str, *, url: Optional[str] = None, submission_id: Optional[str] = None
+) -> ActionResult:
     """Studio twin of cmd_resolve — operator forces ground truth on stuck inflight posts."""
     from fanops.models import _POST_TERMINAL_REQUIRES_URL, is_real_submission_id
+
     if post_id not in (Ledger.load(cfg).posts):
         return ActionResult(ok=False, error=f"no such post: {post_id}")
     try:
@@ -83,6 +90,7 @@ def resolve_post(cfg: Config, post_id: str, status: str, *, url: Optional[str] =
                 return ActionResult(ok=False, error=f"no such post: {post_id}")
             if st is PostState.published and url_stripped:
                 from fanops.reconcile import apply_published_resolve
+
                 ok, err = apply_published_resolve(cfg, led, post_id, url=url_stripped, submission_id=sid)
                 if not ok:
                     return ActionResult(ok=False, error=err)
@@ -91,8 +99,12 @@ def resolve_post(cfg: Config, post_id: str, status: str, *, url: Optional[str] =
                 if url_stripped:
                     p.public_url = url_stripped
                 if st is PostState.failed:
-                    led.set_post_state(post_id, st, error_kind=ErrorKind.unknown,
-                                      error_reason=p.error_reason or "marked failed by operator")
+                    led.set_post_state(
+                        post_id,
+                        st,
+                        error_kind=ErrorKind.unknown,
+                        error_reason=p.error_reason or "marked failed by operator",
+                    )
                 else:
                     led.set_post_state(post_id, st)
     except Exception as exc:
@@ -100,12 +112,26 @@ def resolve_post(cfg: Config, post_id: str, status: str, *, url: Optional[str] =
         return ActionResult(ok=False, error=f"resolve failed: {str(exc)[:160]}")
     p = Ledger.load(cfg).posts[post_id]
     bound_sid = p.submission_id if is_real_submission_id(p.submission_id) else sid
-    write_audit(cfg, "resolve_post", [post_id], reason="studio_resolve", status=st.value,
-                url=url_stripped or "", submission_id=bound_sid or "")
+    write_audit(
+        cfg,
+        "resolve_post",
+        [post_id],
+        reason="studio_resolve",
+        status=st.value,
+        url=url_stripped or "",
+        submission_id=bound_sid or "",
+    )
     outcome = "live_shipped" if st is PostState.published else "failed"
-    return ActionResult(ok=True, detail={"post_id": post_id, "outcome": outcome, "state": st.value,
-                                          "public_url": url_stripped,
-                                          "submission_id": bound_sid})
+    return ActionResult(
+        ok=True,
+        detail={
+            "post_id": post_id,
+            "outcome": outcome,
+            "state": st.value,
+            "public_url": url_stripped,
+            "submission_id": bound_sid,
+        },
+    )
 
 
 def bulk_send_to_review(cfg: Config, post_ids: list[str], *, reason: str) -> ActionResult:
@@ -127,17 +153,22 @@ def bulk_send_to_review(cfg: Config, post_ids: list[str], *, reason: str) -> Act
         with Ledger.transaction(cfg) as led:
             for pid in ids:
                 if pid not in led.posts:
-                    unknown.append(pid); continue
+                    unknown.append(pid)
+                    continue
                 p = led.posts[pid]
                 if p.state in _REVIEW_REVERT_BLOCKED:
-                    skipped.append(pid); continue
+                    skipped.append(pid)
+                    continue
                 if _refuse_retired(cfg, led, p):
-                    skipped_retired.append(pid); continue
+                    skipped_retired.append(pid)
+                    continue
                 p.scheduled_time = None
                 p.public_url = ""
                 p.metrics = {}
                 p.published_at = None
-                led.set_post_state(pid, PostState.awaiting_approval, error_reason=None, error_kind=None)  # RC-8: clear failure latch on revert
+                led.set_post_state(
+                    pid, PostState.awaiting_approval, error_reason=None, error_kind=None
+                )  # RC-8: clear failure latch on revert
                 # Don't touch submission_id / batch_id — keep the lineage so the operator can
                 # see "this post was once part of batch X" in the audit / Posted history.
                 moved.append(pid)
@@ -146,24 +177,37 @@ def bulk_send_to_review(cfg: Config, post_ids: list[str], *, reason: str) -> Act
         return ActionResult(ok=False, error=f"bulk_send_to_review failed: {str(exc)[:160]}")
     # R3/D17: audit the bulk revert — the most operator-impactful action in the system.
     if moved:
-        write_audit(cfg, "bulk_send_to_review", moved, reason=reason,
-                    unknown=unknown, moved=len(moved))
-    return ActionResult(ok=True, detail={"moved": len(moved), "skipped": len(skipped),
-                                          "skipped_retired": len(skipped_retired), "unknown": unknown,
-                                          "post_ids": moved})
+        write_audit(cfg, "bulk_send_to_review", moved, reason=reason, unknown=unknown, moved=len(moved))
+    return ActionResult(
+        ok=True,
+        detail={
+            "moved": len(moved),
+            "skipped": len(skipped),
+            "skipped_retired": len(skipped_retired),
+            "unknown": unknown,
+            "post_ids": moved,
+        },
+    )
 
 
 def retry_rate_limited_failures(cfg: Config, *, reason: str = "studio_retry_rate_limit") -> ActionResult:
     """Pace 429 retries through the same one-per-integration daemon helper, which slots each by the cadence owner."""
     from fanops.post.publish_requeue import _requeue_rate_limited_for_daemon
     from fanops.studio.views_posted import classify_failure
+
     led = Ledger.load(cfg)
-    skipped_retired = [pid for pid, p in led.posts.items()
-                       if p.state in (PostState.failed, PostState.error)
-                       and classify_failure(p) == "rate_limit"
-                       and _refuse_retired(cfg, led, p)]
-    candidates = [pid for pid, p in led.posts.items()
-                  if p.state in (PostState.failed, PostState.error) and classify_failure(p) == "rate_limit"]
+    skipped_retired = [
+        pid
+        for pid, p in led.posts.items()
+        if p.state in (PostState.failed, PostState.error)
+        and classify_failure(p) == "rate_limit"
+        and _refuse_retired(cfg, led, p)
+    ]
+    candidates = [
+        pid
+        for pid, p in led.posts.items()
+        if p.state in (PostState.failed, PostState.error) and classify_failure(p) == "rate_limit"
+    ]
     try:
         n = _requeue_rate_limited_for_daemon(cfg)
     except Exception as exc:
@@ -173,19 +217,32 @@ def retry_rate_limited_failures(cfg: Config, *, reason: str = "studio_retry_rate
     retried = [pid for pid in candidates if after.posts[pid].state is PostState.queued]
     if retried:
         write_audit(cfg, "recover_posts", retried, reason=reason, recover_action="retry", retried=n)
-    return ActionResult(ok=True, detail={"retried": n, "skipped_retired": len(skipped_retired),
-                                          "post_ids": retried, "outcome": "retried_rate_limit"})
+    return ActionResult(
+        ok=True,
+        detail={
+            "retried": n,
+            "skipped_retired": len(skipped_retired),
+            "post_ids": retried,
+            "outcome": "retried_rate_limit",
+        },
+    )
 
 
 def retry_oversize_failures(cfg: Config, *, reason: str = "studio_retry_oversize") -> ActionResult:
     """Re-shrink and re-queue failed oversize (413) posts for daemon publish, each on the cadence owner's slot."""
     from fanops.post.publish_requeue import _slot_rearmed
     from fanops.studio.views_posted import classify_failure
-    ids = [pid for pid, p in Ledger.load(cfg).posts.items()
-           if p.state in (PostState.failed, PostState.error) and classify_failure(p) == "oversize"]
+
+    ids = [
+        pid
+        for pid, p in Ledger.load(cfg).posts.items()
+        if p.state in (PostState.failed, PostState.error) and classify_failure(p) == "oversize"
+    ]
     if not ids:
         return ActionResult(ok=True, detail={"retried": 0, "post_ids": [], "skipped": 0, "outcome": "retried_oversize"})
-    retried: list[str] = []; skipped: list[str] = []; skipped_retired: list[str] = []
+    retried: list[str] = []
+    skipped: list[str] = []
+    skipped_retired: list[str] = []
     now = _now(None)
     try:
         with Ledger.transaction(cfg) as led:
@@ -193,10 +250,14 @@ def retry_oversize_failures(cfg: Config, *, reason: str = "studio_retry_oversize
                 p = led.posts.get(pid)
                 if p is None or p.state not in (PostState.failed, PostState.error):
                     continue
-                if _refuse_retired(cfg, led, p):   # BEFORE the shrink: apply_shrink_to_post transcodes and rewrites media_urls + the render row, so guarding after it would commit a write on a REFUSED re-arm
-                    skipped_retired.append(pid); continue
+                if _refuse_retired(
+                    cfg, led, p
+                ):  # BEFORE the shrink: apply_shrink_to_post transcodes and rewrites media_urls + the render row, so guarding after it would commit a write on a REFUSED re-arm
+                    skipped_retired.append(pid)
+                    continue
                 if not _shrink_oversize_for_retry(cfg, led, p):
-                    skipped.append(pid); continue
+                    skipped.append(pid)
+                    continue
                 _rearm_to_queued(led, pid)
                 retried.append(pid)
             _slot_rearmed(cfg, led, retried, now=now)
@@ -205,20 +266,32 @@ def retry_oversize_failures(cfg: Config, *, reason: str = "studio_retry_oversize
         return ActionResult(ok=False, error=f"retry_oversize failed: {str(exc)[:160]}")
     if retried:
         write_audit(cfg, "recover_posts", retried, reason=reason, recover_action="retry", retried=len(retried))
-    return ActionResult(ok=True, detail={"retried": len(retried), "skipped": len(skipped),
-                                          "skipped_retired": len(skipped_retired), "post_ids": retried,
-                                          "outcome": "retried_oversize"})
+    return ActionResult(
+        ok=True,
+        detail={
+            "retried": len(retried),
+            "skipped": len(skipped),
+            "skipped_retired": len(skipped_retired),
+            "post_ids": retried,
+            "outcome": "retried_oversize",
+        },
+    )
 
 
 def retry_transient_failures(cfg: Config, *, reason: str = "studio_retry_transient") -> ActionResult:
     """Queue all failed posts stamped ErrorKind.transient for daemon retry, each on the cadence owner's slot."""
     from fanops.post.publish_requeue import _slot_rearmed
     from fanops.studio.views_common import is_transient_failure
-    ids = [pid for pid, p in Ledger.load(cfg).posts.items()
-           if p.state in (PostState.failed, PostState.error) and is_transient_failure(p)]
+
+    ids = [
+        pid
+        for pid, p in Ledger.load(cfg).posts.items()
+        if p.state in (PostState.failed, PostState.error) and is_transient_failure(p)
+    ]
     if not ids:
         return ActionResult(ok=True, detail={"retried": 0, "post_ids": []})
-    retried: list[str] = []; skipped_retired: list[str] = []
+    retried: list[str] = []
+    skipped_retired: list[str] = []
     now = _now(None)
     try:
         with Ledger.transaction(cfg) as led:
@@ -229,7 +302,8 @@ def retry_transient_failures(cfg: Config, *, reason: str = "studio_retry_transie
                 if not is_transient_failure(p):
                     continue
                 if _refuse_retired(cfg, led, p):
-                    skipped_retired.append(pid); continue
+                    skipped_retired.append(pid)
+                    continue
                 _rearm_to_queued(led, pid)
                 retried.append(pid)
             _slot_rearmed(cfg, led, retried, now=now)
@@ -238,8 +312,15 @@ def retry_transient_failures(cfg: Config, *, reason: str = "studio_retry_transie
         return ActionResult(ok=False, error=f"retry_transient failed: {str(exc)[:160]}")
     if retried:
         write_audit(cfg, "recover_posts", retried, reason=reason, recover_action="retry", retried=len(retried))
-    return ActionResult(ok=True, detail={"retried": len(retried), "skipped_retired": len(skipped_retired),
-                                          "post_ids": retried, "outcome": "retried_transient"})
+    return ActionResult(
+        ok=True,
+        detail={
+            "retried": len(retried),
+            "skipped_retired": len(skipped_retired),
+            "post_ids": retried,
+            "outcome": "retried_transient",
+        },
+    )
 
 
 def recover_posts(cfg: Config, post_ids: list[str], *, action: str, reason: str = "") -> ActionResult:
@@ -247,30 +328,41 @@ def recover_posts(cfg: Config, post_ids: list[str], *, action: str, reason: str 
     or discard (failed→rejected). Atomic per batch; unknown ids reported; oversize retried after auto-shrink."""
     from fanops.post.publish_requeue import _slot_rearmed
     from fanops.studio.views_posted import classify_failure, _RETRYABLE_FAILURES
+
     ids = list(dict.fromkeys(str(i) for i in (post_ids or []) if i))
     if not ids:
         return ActionResult(ok=True, detail={"retried": 0, "discarded": 0, "reviewed": 0, "skipped": 0, "unknown": []})
     action = (action or "").strip().lower()
     if action == "review":
         return bulk_send_to_review(cfg, ids, reason=reason or "studio_recover_review")
-    retried: list[str] = []; discarded: list[str] = []; skipped: list[str] = []
-    skipped_retired: list[str] = []; unknown: list[str] = []
+    retried: list[str] = []
+    discarded: list[str] = []
+    skipped: list[str] = []
+    skipped_retired: list[str] = []
+    unknown: list[str] = []
     try:
         with Ledger.transaction(cfg) as led:
             for pid in ids:
                 if pid not in led.posts:
-                    unknown.append(pid); continue
+                    unknown.append(pid)
+                    continue
                 p = led.posts[pid]
                 if p.state not in (PostState.failed, PostState.error):
-                    skipped.append(pid); continue
+                    skipped.append(pid)
+                    continue
                 if action == "retry":
                     if classify_failure(p) not in _RETRYABLE_FAILURES:
-                        skipped.append(pid); continue
-                    if _refuse_retired(cfg, led, p):   # BEFORE the oversize shrink below, which transcodes and rewrites media_urls + the render row — a refused re-arm must leave NO write behind
-                        skipped_retired.append(pid); continue
+                        skipped.append(pid)
+                        continue
+                    if _refuse_retired(
+                        cfg, led, p
+                    ):  # BEFORE the oversize shrink below, which transcodes and rewrites media_urls + the render row — a refused re-arm must leave NO write behind
+                        skipped_retired.append(pid)
+                        continue
                     if classify_failure(p) == "oversize":
                         if not _shrink_oversize_for_retry(cfg, led, p, require_cap=True):
-                            skipped.append(pid); continue
+                            skipped.append(pid)
+                            continue
                     if classify_failure(p) == "bad_payload":
                         _reset_media_for_retry(led, p)
                     _rearm_to_queued(led, pid)
@@ -285,10 +377,24 @@ def recover_posts(cfg: Config, post_ids: list[str], *, action: str, reason: str 
         get_logger(cfg)("recover", "-", "recover_posts_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"recover_posts failed: {str(exc)[:160]}")
     if retried or discarded:
-        write_audit(cfg, "recover_posts", retried or discarded, reason=reason,
-                    recover_action=action, retried=len(retried), discarded=len(discarded),
-                    skipped=len(skipped), unknown=unknown)
-    detail = {"retried": len(retried), "discarded": len(discarded), "reviewed": 0,
-              "skipped": len(skipped), "skipped_retired": len(skipped_retired),
-              "unknown": unknown, "post_ids": retried or discarded}
+        write_audit(
+            cfg,
+            "recover_posts",
+            retried or discarded,
+            reason=reason,
+            recover_action=action,
+            retried=len(retried),
+            discarded=len(discarded),
+            skipped=len(skipped),
+            unknown=unknown,
+        )
+    detail = {
+        "retried": len(retried),
+        "discarded": len(discarded),
+        "reviewed": 0,
+        "skipped": len(skipped),
+        "skipped_retired": len(skipped_retired),
+        "unknown": unknown,
+        "post_ids": retried or discarded,
+    }
     return ActionResult(ok=True, detail=detail)

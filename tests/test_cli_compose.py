@@ -11,8 +11,19 @@ from fanops.models import Source, Moment, Clip, ClipState, MomentState, Fmt
 def _seed_clip(cfg, *, with_file=True, hook="THE DROP"):
     led = Ledger.load(cfg)
     led.add_source(Source(id="s1", source_path="/s.mp4", language="en"))
-    led.add_moment(Moment(id="m1", parent_id="s1", content_token="0-7", start=0, end=7, reason="r",
-                          hook=hook, transcript_excerpt="the beat drops here", state=MomentState.clipped))
+    led.add_moment(
+        Moment(
+            id="m1",
+            parent_id="s1",
+            content_token="0-7",
+            start=0,
+            end=7,
+            reason="r",
+            hook=hook,
+            transcript_excerpt="the beat drops here",
+            state=MomentState.clipped,
+        )
+    )
     path = cfg.clips / "clip_x.mp4"
     if with_file:
         cfg.clips.mkdir(parents=True, exist_ok=True)

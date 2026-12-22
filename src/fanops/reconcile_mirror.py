@@ -2,6 +2,7 @@
 
 Splits the network READ shape from reconcile_posts' in-lock APPLY: Zernio per-post status pollers keyed by
 submission_id routing, and the (_reconcile_reads) partition into token_only / polled surfaces."""
+
 from __future__ import annotations
 
 import re
@@ -40,12 +41,12 @@ def _status_client_for(cfg: Config, backend: str, led: Optional[Ledger]) -> GetS
     # core path. `led` is unused (signature kept so call sites stay uniform with the mixed dispatcher).
     if backend == "zernio":
         from fanops.post.metrics.zernio_read import ZernioStatusClient
+
         return ZernioStatusClient(cfg).get_status
     raise ValueError(f"unknown backend {backend!r}: no status client (expected zernio)")
 
 
-def _reconcilable_routing(cfg: Config, led: Optional[Ledger], *,
-                          states: tuple = _RECONCILABLE) -> dict[str, str]:
+def _reconcilable_routing(cfg: Config, led: Optional[Ledger], *, states: tuple = _RECONCILABLE) -> dict[str, str]:
     # submission_id -> RESOLVED backend (accounts.json `backends` override -> else the global FANOPS_POSTER)
     # for every post in `states` that HAS a submission id. `states` defaults to the pollable set; the read
     # split widens it to `failed`, because a TikTok `failed` post is polled too. Empty when led is None. Accounts load is guarded: a corrupt accounts.json must NOT crash the reconcile
@@ -53,15 +54,19 @@ def _reconcilable_routing(cfg: Config, led: Optional[Ledger], *,
     if led is None:
         return {}
     from fanops.accounts import load_accounts_safe
+
     accounts, err = load_accounts_safe(cfg)
-    if err: get_logger(cfg)("backend_route", "accounts", "load_failed_global_fallback", err=err)
+    if err:
+        get_logger(cfg)("backend_route", "accounts", "load_failed_global_fallback", err=err)
     # H1: per-channel provider (effective_provider), NOT `resolve_backend or global` — so a live channel's
     # status reads hit ITS provider (zernio) even when FANOPS_POSTER is unset. A post whose channel has no
     # provider (a retired backend included) is SKIPPED (never dryrun-routed -> never silently stranded
     # against the wrong client).
-    return {p.submission_id: prov
-            for p in led.posts.values() if p.state in states and p.submission_id
-            and (prov := accounts.effective_provider(p.account, p.platform))}
+    return {
+        p.submission_id: prov
+        for p in led.posts.values()
+        if p.state in states and p.submission_id and (prov := accounts.effective_provider(p.account, p.platform))
+    }
 
 
 def _poll_backend_for_sid(routing: dict[str, str], sid: str) -> str:
@@ -84,15 +89,19 @@ def _default_get_status(cfg: Config, led: Optional[Ledger] = None) -> GetStatus:
         if g in _POLL_STATUS_BACKENDS:
             backends = {g}
         else:
+
             def poll(sid: str) -> dict:
                 raise RuntimeError("reconcile: no live status backend (global dryrun / channel has no provider)")
+
             return poll
     if len(backends) <= 1:
         return _status_client_for(cfg, next(iter(backends)), led)
     pollers = {b: _status_client_for(cfg, b, led) for b in backends}
+
     def poll(sid: str) -> dict:
         backend = _poll_backend_for_sid(routing, sid)
         return (pollers.get(backend) or _status_client_for(cfg, backend, led))(sid)
+
     return poll
 
 
@@ -124,10 +133,10 @@ def _reconcile_reads(cfg: Config, snapshot: Ledger, log) -> tuple[list, list]:
             log("reconcile", p.id, "skipped: no live provider")
             continue
         if not is_real_submission_id(p.submission_id):
-            token_only.append(p)                         # fanops_ birth token is not a GET key (I4)
+            token_only.append(p)  # fanops_ birth token is not a GET key (I4)
         elif _POSTIZ_CUID.match(p.submission_id):
             log("reconcile", p.id, "skipped: postiz id on zernio channel")
-            token_only.append(p)                         # unpollable, still visited
+            token_only.append(p)  # unpollable, still visited
         else:
-            polled.append(p)                             # Zernio: per-post GET of a real backend id
+            polled.append(p)  # Zernio: per-post GET of a real backend id
     return token_only, polled

@@ -4,6 +4,7 @@
 read_response checks it matches the latest request (FIX F21 — a stale response can never be applied).
 On the LLM path the responder SELF-STAMPS the authoritative request_id and VERIFIES the model's echo,
 logging a rid_mismatch breadcrumb on divergence (AGENT-1) — the echo is no longer silently trusted."""
+
 from __future__ import annotations
 import contextlib, json, os
 from pathlib import Path
@@ -14,6 +15,7 @@ from fanops.ids import _hash
 from fanops.log import get_logger
 
 T = TypeVar("T", bound=BaseModel)
+
 
 def _dir(cfg: Config) -> Path:
     # PATH ONLY — never mkdir here. This is called on every read (pending/request_path/response_path/
@@ -29,11 +31,14 @@ def _ensure_dir(cfg: Config) -> Path:
     d.mkdir(parents=True, exist_ok=True)
     return d
 
+
 def request_path(cfg: Config, kind: str, key: str) -> Path:
     return _dir(cfg) / f"{kind}__{key}.request.json"
 
+
 def response_path(cfg: Config, kind: str, key: str) -> Path:
     return _dir(cfg) / f"{kind}__{key}.response.json"
+
 
 def latest_request_id(cfg: Config, kind: str, key: str) -> str | None:
     p = request_path(cfg, kind, key)
@@ -47,18 +52,20 @@ def latest_request_id(cfg: Config, kind: str, key: str) -> str | None:
         get_logger(cfg)("agent_io", key, "corrupt_request", kind=kind, err=str(e)[:120])
         return None
 
+
 # Fail-closed stamp when a prior request exists but opened_at is missing/unreadable — age stays OLD,
 # never reminted to "now" (that escape hatch made torn rewrites look fresh forever).
 _ANCIENT_OPENED_AT = "1970-01-01T00:00:00Z"
 
 
 def write_request(cfg: Config, *, kind: str, key: str, payload: dict) -> str:
-    _ensure_dir(cfg)                           # create the request dir at WRITE time (readers never mkdir)
+    _ensure_dir(cfg)  # create the request dir at WRITE time (readers never mkdir)
     p = request_path(cfg, kind, key)
     # Preserve opened_at across rewrites — request mtime is NOT gate age (a re-seed must not reset staleness).
     # Mint now ONLY when no prior file. Prior exists but stamp unreadable/missing → ancient (fail-closed).
     from datetime import datetime, timezone
     from fanops.timeutil import iso_z
+
     if p.exists():
         opened_at = None
         try:
@@ -80,7 +87,7 @@ def write_request(cfg: Config, *, kind: str, key: str, payload: dict) -> str:
     # atomic ONLY when tmp and target share a filesystem (audit c2-f3); tmp = p.with_suffix(".json.tmp")
     # keeps it in the SAME directory as the target, so the same-fs precondition holds by construction.
     tmp = p.with_suffix(".json.tmp")
-    assert tmp.parent == p.parent             # same-fs precondition for an atomic os.replace (audit c2-f3)
+    assert tmp.parent == p.parent  # same-fs precondition for an atomic os.replace (audit c2-f3)
     tmp.write_text(json.dumps(payload, indent=2, default=str))
     os.replace(str(tmp), str(p))
     # a freshly (re)written request invalidates any prior response on disk. The request_id check in
@@ -92,6 +99,7 @@ def write_request(cfg: Config, *, kind: str, key: str, payload: dict) -> str:
     clear_attempts(cfg, kind, key)
     return rid
 
+
 def write_response(cfg: Config, kind: str, key: str, json_text: str) -> None:
     """Persist a gate ANSWER ATOMICALLY (temp + os.replace — the same write_request/ledger pattern), so a
     concurrent reader (pending()/read_response) never sees a TORN response. The request_id match in
@@ -99,11 +107,14 @@ def write_response(cfg: Config, kind: str, key: str, json_text: str) -> None:
     window on the answer file itself, which the old plain write_text left open under overlapping passes."""
     rp = response_path(cfg, kind, key)
     tmp = rp.with_suffix(".json.tmp")
-    assert tmp.parent == rp.parent       # same-fs precondition for an atomic os.replace (audit c2-f3)
+    assert tmp.parent == rp.parent  # same-fs precondition for an atomic os.replace (audit c2-f3)
     tmp.write_text(json_text)
-    try: os.chmod(tmp, 0o600)            # owner-only at rest (audit): the answer carries hook/caption/casting content
-    except OSError: pass                 # best-effort — never break the gate on a perms quirk
+    try:
+        os.chmod(tmp, 0o600)  # owner-only at rest (audit): the answer carries hook/caption/casting content
+    except OSError:
+        pass  # best-effort — never break the gate on a perms quirk
     os.replace(str(tmp), str(rp))
+
 
 def read_response(cfg: Config, kind: str, key: str, model: Type[T]) -> T | None:
     rp = response_path(cfg, kind, key)
@@ -118,13 +129,15 @@ def read_response(cfg: Config, kind: str, key: str, model: Type[T]) -> T | None:
         get_logger(cfg)("agent_io", key, "corrupt_response", kind=kind, err=str(e)[:120])
         return None
     if want is not None and data.get("request_id") != want:
-        return None                                   # stale — ignore
+        return None  # stale — ignore
     try:
         return model(**data)
     except ValidationError as e:
         get_logger(cfg)("agent_io", key, "invalid_response", kind=kind, err=str(e)[:120])
-        with contextlib.suppress(FileNotFoundError): rp.unlink()
+        with contextlib.suppress(FileNotFoundError):
+            rp.unlink()
         return None
+
 
 def discard_gate(cfg: Config, kind: str, key: str) -> None:
     """Remove a gate's request+response files so a SUPERSEDED decision's stale answer can never be
@@ -137,11 +150,15 @@ def discard_gate(cfg: Config, kind: str, key: str) -> None:
             pass
     clear_attempts(cfg, kind, key)
 
+
 def gate_keys_for(cfg: Config, kind: str, key_prefix: str) -> list[str]:
     """Sorted gate keys from the same glob as discard_gates_for — e.g. every per-account
     `moments__{source_id}.{handle}` request on disk."""
-    return [req.name[len(kind) + 2:-len(".request.json")]
-            for req in sorted(_dir(cfg).glob(f"{kind}__{key_prefix}*.request.json"))]
+    return [
+        req.name[len(kind) + 2 : -len(".request.json")]
+        for req in sorted(_dir(cfg).glob(f"{kind}__{key_prefix}*.request.json"))
+    ]
+
 
 def discard_gates_for(cfg: Config, kind: str, key_prefix: str) -> int:
     """Discard every gate of `kind` whose key starts with `key_prefix` — e.g. all of a source's per-pick
@@ -154,11 +171,13 @@ def discard_gates_for(cfg: Config, kind: str, key_prefix: str) -> int:
         n += 1
     return n
 
+
 def _attempts_path(cfg: Config, kind: str, key: str) -> Path:
     return _dir(cfg) / f"{kind}__{key}.attempts.json"
 
+
 def bump_attempts(cfg: Config, kind: str, key: str) -> int:
-    _ensure_dir(cfg)                           # create the request dir at WRITE time (readers never mkdir)
+    _ensure_dir(cfg)  # create the request dir at WRITE time (readers never mkdir)
     p = _attempts_path(cfg, kind, key)
     n = 0
     if p.exists():
@@ -167,13 +186,16 @@ def bump_attempts(cfg: Config, kind: str, key: str) -> int:
     p.write_text(json.dumps({"n": n}))
     return n
 
+
 def clear_attempts(cfg: Config, kind: str, key: str) -> None:
-    with contextlib.suppress(FileNotFoundError): _attempts_path(cfg, kind, key).unlink()
+    with contextlib.suppress(FileNotFoundError):
+        _attempts_path(cfg, kind, key).unlink()
+
 
 def pending(cfg: Config, *, kind: str) -> list[str]:
     out = []
     for req in sorted(_dir(cfg).glob(f"{kind}__*.request.json")):
-        key = req.name[len(kind) + 2:-len(".request.json")]
+        key = req.name[len(kind) + 2 : -len(".request.json")]
         rp = response_path(cfg, kind, key)
         want = latest_request_id(cfg, kind, key)
         ok = False

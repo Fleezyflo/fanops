@@ -31,6 +31,7 @@ CODE, not just documentation. The one write is a single Ledger.transaction.
 MACHINERY ONLY — nothing here runs against live 00_control automatically; the operator triggers it through
 the Studio typed-confirm surface, later. fan-accounts-repost-freely: this removes UNBACKED cache, never
 adds any supersede/dedupe; no new auto-publish path."""
+
 from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
@@ -72,8 +73,9 @@ class PurgeScope:
     Empty scope (both frozensets empty) selects NOTHING (fail-closed). A single non-empty facet refuses.
     When both are set, each facet's post-id set is computed independently and the verb REFUSES unless
     the two sets are identical. `origins` accepts MomentOrigin members only — never free strings."""
-    days: frozenset[str] = frozenset()                 # ISO yyyy-mm-dd over Post.created_at
-    origins: frozenset[MomentOrigin] = frozenset()      # Moment.origin members only
+
+    days: frozenset[str] = frozenset()  # ISO yyyy-mm-dd over Post.created_at
+    origins: frozenset[MomentOrigin] = frozenset()  # Moment.origin members only
 
     def __post_init__(self) -> None:
         # Coerce / validate: a free string that is not a MomentOrigin member must not silently select nothing.
@@ -82,13 +84,14 @@ class PurgeScope:
             if isinstance(o, MomentOrigin):
                 coerced.add(o)
             else:
-                coerced.add(MomentOrigin(o))            # ValueError on unknown — fail closed at construction
+                coerced.add(MomentOrigin(o))  # ValueError on unknown — fail closed at construction
         object.__setattr__(self, "origins", frozenset(coerced))
 
 
 @dataclass
 class WipePlan:
     """The would-remove id-set, per entity. A pure function of the ledger (compute_wipe_set) — no I/O."""
+
     post_ids: set = field(default_factory=set)
     moment_ids: set = field(default_factory=set)
     clip_ids: set = field(default_factory=set)
@@ -98,7 +101,7 @@ class WipePlan:
     batch_ids: set = field(default_factory=set)
     tag_log_keys: set = field(default_factory=set)
     variant_streak_keys: set = field(default_factory=set)
-    kept_post_ids: set = field(default_factory=set)     # the backed posts (reported; NEVER removed)
+    kept_post_ids: set = field(default_factory=set)  # the backed posts (reported; NEVER removed)
     refused_live_post_ids: set = field(default_factory=set)  # in-scope live rows held back (purge only)
 
 
@@ -110,7 +113,7 @@ def _is_kept_post(post, *, keep_history=True) -> bool:
         return False
     if post.state in Ledger._LIVE_POST_STATES:
         return True
-    return bool(post.metrics)                            # a post that ever recorded metrics has real history
+    return bool(post.metrics)  # a post that ever recorded metrics has real history
 
 
 def _post_created_day(post) -> str | None:
@@ -151,12 +154,14 @@ def resolve_purge_selection(led: Ledger, scope: PurgeScope) -> frozenset[str]:
         return frozenset()
     if has_days != has_origins:
         raise PurgeScopeIncomplete(
-            "purge requires both --day and --origin together (empty scope selects nothing; a single facet refuses)")
+            "purge requires both --day and --origin together (empty scope selects nothing; a single facet refuses)"
+        )
     day_ids = _day_selection(led, scope.days)
     origin_ids = _origin_selection(led, scope.origins)
     if day_ids != origin_ids:
         raise PurgeFacetDisagreement(
-            f"day selection ({len(day_ids)} posts) and origin selection ({len(origin_ids)} posts) disagree — refused")
+            f"day selection ({len(day_ids)} posts) and origin selection ({len(origin_ids)} posts) disagree — refused"
+        )
     return day_ids
 
 
@@ -214,8 +219,9 @@ def _fill_wipe_closure(led: Ledger, plan: WipePlan, kept_clips: set, kept_moment
     return plan
 
 
-def compute_wipe_set(led: Ledger, *, keep_history=True, scope: PurgeScope | None = None,
-                     force_live: frozenset[str] = frozenset()) -> WipePlan:
+def compute_wipe_set(
+    led: Ledger, *, keep_history=True, scope: PurgeScope | None = None, force_live: frozenset[str] = frozenset()
+) -> WipePlan:
     """Derive the transitive-complement wipe set. Pure over the ledger (no I/O, no mutation). The keep-set
     is computed FIRST (kept posts + their ancestor chain + their renders); everything reachable-but-unkept
     falls into the plan. A source/clip/moment survives iff ANY kept post lives in its descendant closure.
@@ -251,7 +257,7 @@ def compute_wipe_set(led: Ledger, *, keep_history=True, scope: PurgeScope | None
             elif not in_scope:
                 keep = True
             else:
-                keep = False                                  # in-scope + (not live OR force-live)
+                keep = False  # in-scope + (not live OR force-live)
             if keep:
                 plan.kept_post_ids.add(p.id)
                 kept_clips.add(p.parent_id)
@@ -268,12 +274,24 @@ def wipe_preview(led: Ledger, *, keep_history=True) -> dict:
     """A READ-ONLY preview (the would-remove id-set + per-entity counts + kept-post count) for the Studio
     surface BEFORE the typed confirm. Pure — computes the plan, never writes."""
     plan = compute_wipe_set(led, keep_history=keep_history)
-    counts = {"posts": len(plan.post_ids), "moments": len(plan.moment_ids), "clips": len(plan.clip_ids),
-              "sources": len(plan.source_ids), "renders": len(plan.render_ids),
-              "stitch_plans": len(plan.stitch_plan_ids), "batches": len(plan.batch_ids),
-              "tag_log": len(plan.tag_log_keys), "variant_streaks": len(plan.variant_streak_keys)}
-    detail = {"counts": counts, "post_ids": sorted(plan.post_ids), "kept_posts": len(plan.kept_post_ids),
-              "total": sum(counts.values()), "keep_history": keep_history}
+    counts = {
+        "posts": len(plan.post_ids),
+        "moments": len(plan.moment_ids),
+        "clips": len(plan.clip_ids),
+        "sources": len(plan.source_ids),
+        "renders": len(plan.render_ids),
+        "stitch_plans": len(plan.stitch_plan_ids),
+        "batches": len(plan.batch_ids),
+        "tag_log": len(plan.tag_log_keys),
+        "variant_streaks": len(plan.variant_streak_keys),
+    }
+    detail = {
+        "counts": counts,
+        "post_ids": sorted(plan.post_ids),
+        "kept_posts": len(plan.kept_post_ids),
+        "total": sum(counts.values()),
+        "keep_history": keep_history,
+    }
     detail["token"] = preview_token(detail)
     return detail
 
@@ -288,10 +306,13 @@ def preview_token(preview_detail: dict) -> str:
     When `refused_live_post_ids` is present (purge previews), it is part of the payload so a changed refusal
     set invalidates a stale confirm. Global wipe previews omit the key — token byte-shape unchanged."""
     import hashlib, json
-    payload_obj = {"post_ids": preview_detail.get("post_ids", []),
-                   "counts": preview_detail.get("counts", {}),
-                   "total": preview_detail.get("total", 0),
-                   "keep_history": preview_detail.get("keep_history", True)}
+
+    payload_obj = {
+        "post_ids": preview_detail.get("post_ids", []),
+        "counts": preview_detail.get("counts", {}),
+        "total": preview_detail.get("total", 0),
+        "keep_history": preview_detail.get("keep_history", True),
+    }
     if "refused_live_post_ids" in preview_detail:
         payload_obj["refused_live_post_ids"] = preview_detail.get("refused_live_post_ids", [])
     payload = json.dumps(payload_obj, sort_keys=True)
@@ -317,9 +338,11 @@ def _cap_plan(computed: WipePlan, ceiling: WipePlan) -> WipePlan:
 
 def _guard_clip_closure(led: Ledger, plan: WipePlan) -> None:
     """Drop clip_ids (and dependent rows) when a surviving post on that clip is not in plan.post_ids."""
-    safe = {cid for cid in plan.clip_ids if all(
-        p.id in plan.post_ids for p in led.posts.values() if p.parent_id == cid)}
-    if safe == plan.clip_ids: return
+    safe = {
+        cid for cid in plan.clip_ids if all(p.id in plan.post_ids for p in led.posts.values() if p.parent_id == cid)
+    }
+    if safe == plan.clip_ids:
+        return
     plan.clip_ids = safe
     plan.render_ids = {r.id for r in led.renders.values() if r.clip_id in plan.clip_ids}
     plan.stitch_plan_ids = {st.id for st in led.stitch_plans.values() if st.clip_id in plan.clip_ids}
@@ -331,10 +354,12 @@ def _wipe_file_manifest(led: Ledger, plan: WipePlan) -> list[str]:
     paths: set[str] = set()
     for cid in plan.clip_ids:
         c = led.clips.get(cid)
-        if c and c.path: paths.add(c.path)
+        if c and c.path:
+            paths.add(c.path)
     for rid in plan.render_ids:
         r = led.renders.get(rid)
-        if r and r.path: paths.add(r.path)
+        if r and r.path:
+            paths.add(r.path)
     return sorted(paths)
 
 
@@ -348,6 +373,7 @@ def snapshot_is_restorable(snapshot_path: "Path | str", cfg: Config) -> bool:
         if not src.exists() or src.suffix == ".json":
             return False
         import sqlite3
+
         conn = sqlite3.connect(f"file:{src}?mode=ro", uri=True)
         try:
             row = conn.execute("SELECT value FROM ledger_meta WHERE key='schema_version'").fetchone()
@@ -355,15 +381,23 @@ def snapshot_is_restorable(snapshot_path: "Path | str", cfg: Config) -> bool:
         finally:
             conn.close()
     except Exception as exc:
-        get_logger(cfg)("ledger_wipe", "-", "snapshot_unrestorable", level="error",
-                        err=f"{type(exc).__name__}: {exc}"[:160])
+        get_logger(cfg)(
+            "ledger_wipe", "-", "snapshot_unrestorable", level="error", err=f"{type(exc).__name__}: {exc}"[:160]
+        )
         return False
 
 
-def execute_wipe(cfg: Config, *, confirmed: bool, snapshot_path: "Optional[Path | str]", keep_history=True,
-                 plan_ceiling: WipePlan | None = None, delete_media: bool = False,
-                 scope: PurgeScope | None = None,
-                 force_live: frozenset[str] = frozenset()) -> dict:
+def execute_wipe(
+    cfg: Config,
+    *,
+    confirmed: bool,
+    snapshot_path: "Optional[Path | str]",
+    keep_history=True,
+    plan_ceiling: WipePlan | None = None,
+    delete_media: bool = False,
+    scope: PurgeScope | None = None,
+    force_live: frozenset[str] = frozenset(),
+) -> dict:
     """Run the fall-away. GATED, in code:
       - WipeNotConfirmed unless `confirmed` (the explicit operator confirm — mirrors the Go-Live gate).
       - SnapshotRequired unless `snapshot_path` is a VERIFIED-restorable snapshot (MOL-32: cannot run
@@ -394,35 +428,63 @@ def execute_wipe(cfg: Config, *, confirmed: bool, snapshot_path: "Optional[Path 
             manifest.write_text("\n".join(manifest_paths) + ("\n" if manifest_paths else ""))
         except Exception:
             logger.warning("wipe file manifest write failed (fail-open, wipe proceeds)", exc_info=True)
-        for pid in plan.post_ids: led.posts.pop(pid, None)
-        for cid in plan.clip_ids: led.clips.pop(cid, None)
-        for mid in plan.moment_ids: led.moments.pop(mid, None)
-        for sid in plan.source_ids: led.sources.pop(sid, None)
-        for rid in plan.render_ids: led.renders.pop(rid, None)
-        for stid in plan.stitch_plan_ids: led.stitch_plans.pop(stid, None)
-        for bid in plan.batch_ids: led.batches.pop(bid, None)
-        for k in plan.tag_log_keys: led.tag_log.pop(k, None)
-        for k in plan.variant_streak_keys: led.variant_streaks.pop(k, None)
+        for pid in plan.post_ids:
+            led.posts.pop(pid, None)
+        for cid in plan.clip_ids:
+            led.clips.pop(cid, None)
+        for mid in plan.moment_ids:
+            led.moments.pop(mid, None)
+        for sid in plan.source_ids:
+            led.sources.pop(sid, None)
+        for rid in plan.render_ids:
+            led.renders.pop(rid, None)
+        for stid in plan.stitch_plan_ids:
+            led.stitch_plans.pop(stid, None)
+        for bid in plan.batch_ids:
+            led.batches.pop(bid, None)
+        for k in plan.tag_log_keys:
+            led.tag_log.pop(k, None)
+        for k in plan.variant_streak_keys:
+            led.variant_streaks.pop(k, None)
         if delete_media:
             for path in manifest_paths:
                 led._deferred_unlinks.append(path)
             media_deleted = len(manifest_paths)
         removed_post_ids = sorted(plan.post_ids)
         refused_live = sorted(plan.refused_live_post_ids)
-        removed = {"posts": len(plan.post_ids), "moments": len(plan.moment_ids), "clips": len(plan.clip_ids),
-                   "sources": len(plan.source_ids), "renders": len(plan.render_ids),
-                   "stitch_plans": len(plan.stitch_plan_ids), "batches": len(plan.batch_ids),
-                   "tag_log": len(plan.tag_log_keys), "variant_streaks": len(plan.variant_streak_keys)}
-    return {"removed": removed, "snapshot": str(snapshot_path), "manifest": str(manifest),
-            "post_ids": removed_post_ids, "refused_live_post_ids": refused_live,
-            "media_deleted": media_deleted}
+        removed = {
+            "posts": len(plan.post_ids),
+            "moments": len(plan.moment_ids),
+            "clips": len(plan.clip_ids),
+            "sources": len(plan.source_ids),
+            "renders": len(plan.render_ids),
+            "stitch_plans": len(plan.stitch_plan_ids),
+            "batches": len(plan.batch_ids),
+            "tag_log": len(plan.tag_log_keys),
+            "variant_streaks": len(plan.variant_streak_keys),
+        }
+    return {
+        "removed": removed,
+        "snapshot": str(snapshot_path),
+        "manifest": str(manifest),
+        "post_ids": removed_post_ids,
+        "refused_live_post_ids": refused_live,
+        "media_deleted": media_deleted,
+    }
 
 
 def _plan_counts(plan: WipePlan) -> dict:
-    return {"posts": len(plan.post_ids), "moments": len(plan.moment_ids), "clips": len(plan.clip_ids),
-            "sources": len(plan.source_ids), "renders": len(plan.render_ids),
-            "stitch_plans": len(plan.stitch_plan_ids), "batches": len(plan.batch_ids),
-            "tag_log": len(plan.tag_log_keys), "variant_streaks": len(plan.variant_streak_keys)}
+    return {
+        "posts": len(plan.post_ids),
+        "moments": len(plan.moment_ids),
+        "clips": len(plan.clip_ids),
+        "sources": len(plan.source_ids),
+        "renders": len(plan.render_ids),
+        "stitch_plans": len(plan.stitch_plan_ids),
+        "batches": len(plan.batch_ids),
+        "tag_log": len(plan.tag_log_keys),
+        "variant_streaks": len(plan.variant_streak_keys),
+    }
 
 
 def purge_preview(led: Ledger, scope: PurgeScope, *, force_live: frozenset[str] = frozenset()) -> dict:
@@ -430,17 +492,29 @@ def purge_preview(led: Ledger, scope: PurgeScope, *, force_live: frozenset[str] 
     when the dual-facet contract fails. Empty scope yields an empty plan (fail-closed)."""
     plan = compute_wipe_set(led, scope=scope, force_live=force_live)
     counts = _plan_counts(plan)
-    detail = {"counts": counts, "post_ids": sorted(plan.post_ids), "kept_posts": len(plan.kept_post_ids),
-              "total": sum(counts.values()), "keep_history": True,
-              "refused_live_post_ids": sorted(plan.refused_live_post_ids),
-              "scope": {"days": sorted(scope.days), "origins": sorted(o.value for o in scope.origins)}}
+    detail = {
+        "counts": counts,
+        "post_ids": sorted(plan.post_ids),
+        "kept_posts": len(plan.kept_post_ids),
+        "total": sum(counts.values()),
+        "keep_history": True,
+        "refused_live_post_ids": sorted(plan.refused_live_post_ids),
+        "scope": {"days": sorted(scope.days), "origins": sorted(o.value for o in scope.origins)},
+    }
     detail["token"] = preview_token(detail)
     return detail
 
 
-def execute_purge(cfg: Config, scope: PurgeScope, *, confirmed: bool, snapshot_path: "Optional[Path | str]",
-                  force_live: frozenset[str] = frozenset(), plan_ceiling: WipePlan | None = None,
-                  token: str = "") -> dict:
+def execute_purge(
+    cfg: Config,
+    scope: PurgeScope,
+    *,
+    confirmed: bool,
+    snapshot_path: "Optional[Path | str]",
+    force_live: frozenset[str] = frozenset(),
+    plan_ceiling: WipePlan | None = None,
+    token: str = "",
+) -> dict:
     """Scoped purge: snapshot-gated, deletes rows AND clip/render media via `_deferred_unlinks`.
     Recomputes a fresh preview; a non-empty `token` that does not match is refused BEFORE any snapshot
     check or removal (stale-preview gate). Source files are never touched."""
@@ -452,5 +526,13 @@ def execute_purge(cfg: Config, scope: PurgeScope, *, confirmed: bool, snapshot_p
         raise StalePurgePreview("the purge preview is stale (the ledger or refusal set changed) — nothing was removed")
     if plan_ceiling is None:
         plan_ceiling = compute_wipe_set(led, scope=scope, force_live=force_live)
-    return execute_wipe(cfg, confirmed=True, snapshot_path=snapshot_path, keep_history=True,
-                        plan_ceiling=plan_ceiling, delete_media=True, scope=scope, force_live=force_live)
+    return execute_wipe(
+        cfg,
+        confirmed=True,
+        snapshot_path=snapshot_path,
+        keep_history=True,
+        plan_ceiling=plan_ceiling,
+        delete_media=True,
+        scope=scope,
+        force_live=force_live,
+    )

@@ -1,4 +1,5 @@
 """MOL-296: config-doc drift guard — Settings.model_fields must match docs/CONFIG.md table vars."""
+
 import re
 from pathlib import Path
 
@@ -58,9 +59,11 @@ def test_config_doc_matches_settings():
 
 def test_config_doc_set_column_matches_registry():
     sets = _doc_set_column()
-    mismatch = {n: (sets.get(n), _expected_set(n))
-                for n in Settings.model_fields
-                if n not in _SETTINGS_EXEMPT and sets.get(n) != _expected_set(n)}
+    mismatch = {
+        n: (sets.get(n), _expected_set(n))
+        for n in Settings.model_fields
+        if n not in _SETTINGS_EXEMPT and sets.get(n) != _expected_set(n)
+    }
     assert not mismatch, f"CONFIG.md Set column ≠ registry class: {mismatch}"
 
 

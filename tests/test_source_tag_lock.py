@@ -1,9 +1,9 @@
 # tests/test_source_tag_lock.py
 """lock_from_pile is a positive 7-day Reel like max, like_rank_key order, cap 12. ship_from_lock is picks ∩ lock."""
+
 import json
 
-from fanops.hashtags import (lock_from_pile, lock_from_shortlist, like_rank_key,
-                             ship_from_lock, size_rank_key)
+from fanops.hashtags import lock_from_pile, lock_from_shortlist, like_rank_key, ship_from_lock, size_rank_key
 
 R = "current_top_reel_like_max_7d"
 # Same mid band (10k–2M) so size_rank_key is media_count DESC, not a band flip.
@@ -135,6 +135,7 @@ def test_ship_from_lock_cap_four():
 
 def test_ship_from_lock_drops_artist_name_and_handle():
     from fanops.hashtags import artist_tag_norms, norm_tag
+
     assert norm_tag("Moh Flow") != "#mohflow"
     assert artist_tag_norms("Moh Flow") == frozenset({"#mohflow", "#mohflowmusic"})
     lock = ["#mohflow", "#mohflowmusic", "#rap", "#hiphop"]
@@ -145,8 +146,7 @@ def test_ship_from_lock_drops_artist_name_and_handle():
         "#hiphop": {R: 40},
         "#rap": {R: 10},
     }
-    assert ship_from_lock(
-        picks, lock, artist_name="Moh Flow", measurements=measurements) == ["#hiphop", "#rap"]
+    assert ship_from_lock(picks, lock, artist_name="Moh Flow", measurements=measurements) == ["#hiphop", "#rap"]
 
 
 def test_ship_from_lock_empty_lock_is_empty():
@@ -182,18 +182,40 @@ def test_caption_menu_drops_artist_norms_and_orders_by_reel_likes(tmp_path):
     }
     p = source_tag_locks_path(cfg)
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps({
-        "src_1": {"pile": raw, "lock": raw, "researched_at": "2026-08-17T00:00:00Z",
-                  "measurements": measurements},
-    }))
+    p.write_text(
+        json.dumps(
+            {
+                "src_1": {
+                    "pile": raw,
+                    "lock": raw,
+                    "researched_at": "2026-08-17T00:00:00Z",
+                    "measurements": measurements,
+                },
+            }
+        )
+    )
     cfg.hashtags_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.hashtags_path.write_text(json.dumps({
-        "#low": {"graph_id": "1", "measured_at": "t", "like_count": 99999.0, R: 99999.0},
-        "#high": {"graph_id": "2", "measured_at": "t", "like_count": 1.0, R: 1.0},
-    }))
+    cfg.hashtags_path.write_text(
+        json.dumps(
+            {
+                "#low": {"graph_id": "1", "measured_at": "t", "like_count": 99999.0, R: 99999.0},
+                "#high": {"graph_id": "2", "measured_at": "t", "like_count": 1.0, R: 1.0},
+            }
+        )
+    )
     led.add_source(Source(id="src_1", source_path="/s.mp4", language="en"))
-    led.add_moment(Moment(id="mom_1", parent_id="src_1", content_token="0-7", start=0, end=7,
-                          reason="r", transcript_excerpt="they slept on me", state=MomentState.decided))
+    led.add_moment(
+        Moment(
+            id="mom_1",
+            parent_id="src_1",
+            content_token="0-7",
+            start=0,
+            end=7,
+            reason="r",
+            transcript_excerpt="they slept on me",
+            state=MomentState.decided,
+        )
+    )
     led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c.mp4", state=ClipState.rendered))
     request_captions(led, cfg, "clip_1", [("a", Platform.instagram)])
     payload = json.loads(request_path(cfg, "captions", "clip_1").read_text())
@@ -221,15 +243,28 @@ def test_caption_request_hashtag_store_equals_lock(tmp_path):
     lock = ["#alpha", "#beta", "#gamma"]
     p = source_tag_locks_path(cfg)
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps({
-        "src_1": {"pile": lock, "lock": lock, "researched_at": "2026-08-17T00:00:00Z"},
-    }))
+    p.write_text(
+        json.dumps(
+            {
+                "src_1": {"pile": lock, "lock": lock, "researched_at": "2026-08-17T00:00:00Z"},
+            }
+        )
+    )
     led.add_source(Source(id="src_1", source_path="/s.mp4", language="en"))
-    led.add_moment(Moment(id="mom_1", parent_id="src_1", content_token="0-7", start=0, end=7,
-                          reason="r", transcript_excerpt="they slept on me", state=MomentState.decided))
+    led.add_moment(
+        Moment(
+            id="mom_1",
+            parent_id="src_1",
+            content_token="0-7",
+            start=0,
+            end=7,
+            reason="r",
+            transcript_excerpt="they slept on me",
+            state=MomentState.decided,
+        )
+    )
     led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c.mp4", state=ClipState.rendered))
-    request_captions(led, cfg, "clip_1",
-                     [("a", Platform.instagram), ("b", Platform.tiktok)])
+    request_captions(led, cfg, "clip_1", [("a", Platform.instagram), ("b", Platform.tiktok)])
     payload = json.loads(request_path(cfg, "captions", "clip_1").read_text())
     for surf in payload["surfaces"]:
         assert surf["hashtag_store"] == lock

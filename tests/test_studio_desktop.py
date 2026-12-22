@@ -7,6 +7,7 @@ import types
 
 def test_open_studio_window_fails_closed_without_webview(monkeypatch, capsys):
     import builtins
+
     real = builtins.__import__
 
     def blocked(name, *a, **k):
@@ -17,6 +18,7 @@ def test_open_studio_window_fails_closed_without_webview(monkeypatch, capsys):
     monkeypatch.setattr(builtins, "__import__", blocked)
     sys.modules.pop("webview", None)
     import fanops.studio_desktop as sd
+
     sd = importlib.reload(sd)
     assert sd.open_studio_window("http://127.0.0.1:8787") != 0
     err = capsys.readouterr().err
@@ -31,6 +33,7 @@ def test_open_studio_window_starts_webview(monkeypatch):
     fake.start = lambda *a, **k: calls.append("start")
     monkeypatch.setitem(sys.modules, "webview", fake)
     import fanops.studio_desktop as sd
+
     sd = importlib.reload(sd)
     assert sd.open_studio_window("http://127.0.0.1:8787") == 0
     assert calls == ["create", "start"]
@@ -44,6 +47,7 @@ def test_studio_app_does_not_hit_unmanaged_refuse(tmp_path, monkeypatch, capsys)
 
     monkeypatch.setattr(socket, "create_connection", _refused)
     import fanops.cli as cli
+
     rc = cli.main(["studio", "--app"])
     assert rc != 0
     err = capsys.readouterr().err

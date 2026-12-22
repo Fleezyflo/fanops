@@ -15,7 +15,10 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 # because config.py is stdlib-only (30 ms to import) while this module pulls pydantic (a further
 # 143 ms); the ~50 modules that import config must not pay that for a four-word frozenset.
 from fanops.config import (
-    bool_word, env_bool, parse_scrape_cap, parse_scrape_delay,
+    bool_word,
+    env_bool,
+    parse_scrape_cap,
+    parse_scrape_delay,
     _VALID_BACKENDS,
 )
 
@@ -23,22 +26,34 @@ _log = logging.getLogger("fanops.settings")
 
 PosterBackend = Literal["dryrun", "zernio"]
 _STRIP_STR_FIELDS = (
-    "FANOPS_POSTER", "FANOPS_LIVE", "FANOPS_LLM_MODEL", "FANOPS_ARTIST_NAME",
-    "FANOPS_CLIP_PROFILE", "FANOPS_WHISPER_MODEL", "FANOPS_ASR_MODEL", "FANOPS_ASR_LANGUAGE",
-    "FANOPS_SUBTITLE_FONT", "ZERNIO_API_URL", "META_GRAPH_URL", "FANOPS_OPERATOR_TZ",
+    "FANOPS_POSTER",
+    "FANOPS_LIVE",
+    "FANOPS_LLM_MODEL",
+    "FANOPS_ARTIST_NAME",
+    "FANOPS_CLIP_PROFILE",
+    "FANOPS_WHISPER_MODEL",
+    "FANOPS_ASR_MODEL",
+    "FANOPS_ASR_LANGUAGE",
+    "FANOPS_SUBTITLE_FONT",
+    "ZERNIO_API_URL",
+    "META_GRAPH_URL",
+    "FANOPS_OPERATOR_TZ",
 )
 
 
 def _strip_opt(v: object) -> str | None:
-    if v is None: return None
+    if v is None:
+        return None
     s = str(v).strip()
     return s or None
 
 
 def _validate_bool_word(v: object) -> str:
-    if v is None: return ""
+    if v is None:
+        return ""
     s = str(v).strip()
-    if not s: return ""
+    if not s:
+        return ""
     if bool_word(s) is None:
         raise ValueError(f"unrecognized bool value {s!r}; valid: 1/0, true/false, yes/no, on/off")
     return s
@@ -63,13 +78,14 @@ class EnvVar:
         field (a template contract). Both are hand-written per flag; `golive.set_flag` is the
         registry-gated writer they share.
     """
-    bool_word: bool = False     # value is a boolean word (1/0, true/false, yes/no, on/off) -> BOOL_ENV_FIELDS
-    studio: bool = False        # shown as operator-settable in `fanops config` / Studio -> STUDIO_SETTABLE
-    operator_flag: bool = False # `golive.set_flag` may dual-write it -> OPERATOR_FLAGS. Deliberately FALSE
-                                # for FANOPS_LIVE: go_live is its ONLY setter (confirm-gated, golive
-                                # invariant #2), so the generic toggle must never reach it.
-    kind: str = "env"           # env | bootstrap | process — bootstrap/process are not operator .env rows
-    dynamic: bool = False       # parent of a slug-suffixed family (META_GRAPH_TOKEN__*)
+
+    bool_word: bool = False  # value is a boolean word (1/0, true/false, yes/no, on/off) -> BOOL_ENV_FIELDS
+    studio: bool = False  # shown as operator-settable in `fanops config` / Studio -> STUDIO_SETTABLE
+    operator_flag: bool = False  # `golive.set_flag` may dual-write it -> OPERATOR_FLAGS. Deliberately FALSE
+    # for FANOPS_LIVE: go_live is its ONLY setter (confirm-gated, golive
+    # invariant #2), so the generic toggle must never reach it.
+    kind: str = "env"  # env | bootstrap | process — bootstrap/process are not operator .env rows
+    dynamic: bool = False  # parent of a slug-suffixed family (META_GRAPH_TOKEN__*)
 
 
 BoolEnv = Annotated[str, BeforeValidator(_validate_bool_word), EnvVar(bool_word=True)]
@@ -82,31 +98,38 @@ ProcessOpt = Annotated[str | None, EnvVar(kind="process")]
 
 
 def _validate_poster(v: object) -> str:
-    if v is None: return ""
+    if v is None:
+        return ""
     return str(v).strip()
 
 
 def _strict_validate_poster(v: object) -> str:
-    if v is None: return ""
+    if v is None:
+        return ""
     s = str(v).strip()
-    if not s: return ""
+    if not s:
+        return ""
     if s not in _VALID_BACKENDS:
         raise ValueError(f"unrecognized FANOPS_POSTER={s!r}; valid: {', '.join(sorted(_VALID_BACKENDS))}")
     return s
 
 
 def _strict_validate_scrape_delay(v: object) -> str:
-    if v is None: return ""
+    if v is None:
+        return ""
     s = str(v).strip()
-    if not s: return ""
-    parse_scrape_delay(s)   # raises ValueError on malformed/inverted/negative/wrong-arity
+    if not s:
+        return ""
+    parse_scrape_delay(s)  # raises ValueError on malformed/inverted/negative/wrong-arity
     return s
 
 
 def _strict_validate_bool_word(v: object) -> str:
-    if v is None: return ""
+    if v is None:
+        return ""
     s = str(v).strip()
-    if not s: return ""
+    if not s:
+        return ""
     if bool_word(s) is None:
         raise ValueError(f"unrecognized bool value {s!r}; valid: 1/0, true/false, yes/no, on/off")
     return s
@@ -139,6 +162,7 @@ class Settings(BaseSettings):
     `STUDIO_SETTABLE` and `OPERATOR_FLAGS` are derived from these declarations, never restated.
     Config is the live getenv façade (re-read per access). Settings is doctor / `fanops config`
     strict evaluation of the same declarations. There is no construction handoff between them."""
+
     model_config = SettingsConfigDict(extra="ignore")
 
     FANOPS_POSTER: str = ""
@@ -211,12 +235,20 @@ class Settings(BaseSettings):
     FANOPS_ROOT: BootstrapOpt = None
     FANOPS_STUDIO_GENERATION: ProcessOpt = None
 
-    @field_validator("ZERNIO_API_KEY", "META_GRAPH_TOKEN", "META_IG_USER_ID", "YOUTUBE_API_KEY",
-                     "FANOPS_IG_SCRAPE_USER",
-                     "XDG_CACHE_HOME", "FANOPS_ROOT", "FANOPS_STUDIO_GENERATION",
-                     mode="before")
+    @field_validator(
+        "ZERNIO_API_KEY",
+        "META_GRAPH_TOKEN",
+        "META_IG_USER_ID",
+        "YOUTUBE_API_KEY",
+        "FANOPS_IG_SCRAPE_USER",
+        "XDG_CACHE_HOME",
+        "FANOPS_ROOT",
+        "FANOPS_STUDIO_GENERATION",
+        mode="before",
+    )
     @classmethod
-    def _opt_str(cls, v): return _strip_opt(v)
+    def _opt_str(cls, v):
+        return _strip_opt(v)
 
     @field_validator("FANOPS_CORPUS_TARGET", mode="before")
     @classmethod
@@ -246,47 +278,58 @@ class Settings(BaseSettings):
 
     @field_validator("FANOPS_VARIANT_MIN_POSTS", mode="before")
     @classmethod
-    def _vmin_posts(cls, v): return _parse_int(v, 3)
+    def _vmin_posts(cls, v):
+        return _parse_int(v, 3)
 
     @field_validator("FANOPS_VARIANT_AMPLIFY_MIN_POSTS", mode="before")
     @classmethod
-    def _vamp_posts(cls, v): return _parse_int(v, 8)
+    def _vamp_posts(cls, v):
+        return _parse_int(v, 8)
 
     @field_validator("FANOPS_VARIANT_AMPLIFY_MIN_STREAK", mode="before")
     @classmethod
-    def _vamp_streak(cls, v): return _parse_int(v, 3)
+    def _vamp_streak(cls, v):
+        return _parse_int(v, 3)
 
     @field_validator("FANOPS_VARIANT_TRANSFER_MIN_DONORS", mode="before")
     @classmethod
-    def _vtr_donors(cls, v): return _parse_int(v, 2)
+    def _vtr_donors(cls, v):
+        return _parse_int(v, 2)
 
     @field_validator("FANOPS_VARIANT_TRANSFER_MAX_HOOKS", mode="before")
     @classmethod
-    def _vtr_hooks(cls, v): return _parse_int(v, 2)
+    def _vtr_hooks(cls, v):
+        return _parse_int(v, 2)
 
     @field_validator("FANOPS_GC_KEEP_DAYS", mode="before")
     @classmethod
-    def _gc_days(cls, v): return _parse_int(v, 30)
+    def _gc_days(cls, v):
+        return _parse_int(v, 30)
 
     @field_validator("FANOPS_UPLOAD_MAX_MB", mode="before")
     @classmethod
-    def _upload_mb(cls, v): return _parse_int_failopen(v, 2048)
+    def _upload_mb(cls, v):
+        return _parse_int_failopen(v, 2048)
 
     @field_validator("FANOPS_SOURCE_SHARD_MIN", mode="before")
     @classmethod
-    def _shard_min(cls, v): return _parse_int_failopen(v, 45)
+    def _shard_min(cls, v):
+        return _parse_int_failopen(v, 45)
 
     @field_validator("FANOPS_ZERNIO_MAX_UPLOAD_MB", mode="before")
     @classmethod
-    def _zernio_mb(cls, v): return _parse_int_failopen(v, 4)
+    def _zernio_mb(cls, v):
+        return _parse_int_failopen(v, 4)
 
     @field_validator("FANOPS_VARIANT_MIN_GAP", mode="before")
     @classmethod
-    def _vmin_gap(cls, v): return _parse_float(v, 10.0)
+    def _vmin_gap(cls, v):
+        return _parse_float(v, 10.0)
 
     @field_validator("FANOPS_VARIANT_AMPLIFY_MIN_GAP", mode="before")
     @classmethod
-    def _vamp_gap(cls, v): return _parse_float(v, 25.0)
+    def _vamp_gap(cls, v):
+        return _parse_float(v, 25.0)
 
     @field_validator("FANOPS_VARIANT_UCB_C", mode="before")
     @classmethod
@@ -318,26 +361,31 @@ class Settings(BaseSettings):
 
     @field_validator("FANOPS_GC_KEEP_DAYS", mode="after")
     @classmethod
-    def _gc_clamp(cls, v): return v if v >= 1 else 30
+    def _gc_clamp(cls, v):
+        return v if v >= 1 else 30
 
     @field_validator("FANOPS_SOURCE_SHARD_MIN", mode="after")
     @classmethod
-    def _shard_clamp(cls, v): return v if v >= 0 else 0
+    def _shard_clamp(cls, v):
+        return v if v >= 0 else 0
 
     @field_validator("FANOPS_UPLOAD_MAX_MB", "FANOPS_ZERNIO_MAX_UPLOAD_MB", mode="after")
     @classmethod
-    def _mb_clamp(cls, v): return max(1, v)
+    def _mb_clamp(cls, v):
+        return max(1, v)
 
     @field_validator(*_STRIP_STR_FIELDS, mode="before")
     @classmethod
     def _strip_str(cls, v):
-        if v is None: return ""
+        if v is None:
+            return ""
         s = str(v).strip()
         return s
 
     @field_validator("FANOPS_POSTER", mode="before")
     @classmethod
-    def _poster(cls, v): return _validate_poster(v)
+    def _poster(cls, v):
+        return _validate_poster(v)
 
     # The bool-word check that used to live here as `@field_validator(*_BOOL_ENV_FIELDS)` now rides on
     # the `BoolEnv`/`BoolFlag`/`LiveSwitch` annotations themselves, so declaring a field bool and
@@ -345,10 +393,12 @@ class Settings(BaseSettings):
 
     def poster_backend(self) -> PosterBackend:
         v = (self.FANOPS_POSTER or "").strip()
-        if not v: return "dryrun"
+        if not v:
+            return "dryrun"
         if v not in _VALID_BACKENDS:
-            _log.warning("ignoring unknown FANOPS_POSTER=%r (using dryrun); valid: %s",
-                         v, ", ".join(sorted(_VALID_BACKENDS)))
+            _log.warning(
+                "ignoring unknown FANOPS_POSTER=%r (using dryrun); valid: %s", v, ", ".join(sorted(_VALID_BACKENDS))
+            )
             return "dryrun"
         return v  # type: ignore[return-value]
 
@@ -364,12 +414,14 @@ class Settings(BaseSettings):
         raw = dict(env if env is not None else os.environ)
         enriched = _enriched_env(raw)
         data = dict(enriched)
-        if (v := data.get("FANOPS_POSTER")):
+        if v := data.get("FANOPS_POSTER"):
             data["FANOPS_POSTER"] = _strict_field("FANOPS_POSTER", _strict_validate_poster, v)
-        if (v := data.get("FANOPS_HASHTAG_SCRAPE_DELAY")):
-            data["FANOPS_HASHTAG_SCRAPE_DELAY"] = _strict_field("FANOPS_HASHTAG_SCRAPE_DELAY", _strict_validate_scrape_delay, v)
+        if v := data.get("FANOPS_HASHTAG_SCRAPE_DELAY"):
+            data["FANOPS_HASHTAG_SCRAPE_DELAY"] = _strict_field(
+                "FANOPS_HASHTAG_SCRAPE_DELAY", _strict_validate_scrape_delay, v
+            )
         for name in BOOL_ENV_FIELDS:
-            if (v := data.get(name)):
+            if v := data.get(name):
                 data[name] = _strict_field(name, _strict_validate_bool_word, v)
         return cls.model_validate(data)
 
@@ -397,9 +449,9 @@ def _project(pred, registry: dict[str, EnvVar]) -> tuple[str, ...]:
 # and a removed one leaves all of them at once. Order is declaration order (every consumer treats
 # them as sets; only `strict_validate`'s loop iterates, and it is order-independent).
 _REGISTRY = env_registry()
-BOOL_ENV_FIELDS = _project(lambda m: m.bool_word, _REGISTRY)      # settings: strict_validate's bool-word pass
-STUDIO_SETTABLE = frozenset(_project(lambda m: m.studio, _REGISTRY))       # config_introspect: the STUDIO column
-OPERATOR_FLAGS = frozenset(_project(lambda m: m.operator_flag, _REGISTRY)) # golive.set_flag: what it may dual-write
+BOOL_ENV_FIELDS = _project(lambda m: m.bool_word, _REGISTRY)  # settings: strict_validate's bool-word pass
+STUDIO_SETTABLE = frozenset(_project(lambda m: m.studio, _REGISTRY))  # config_introspect: the STUDIO column
+OPERATOR_FLAGS = frozenset(_project(lambda m: m.operator_flag, _REGISTRY))  # golive.set_flag: what it may dual-write
 
 
 def _strict_field(name: str, fn, v: object) -> str:
@@ -421,10 +473,12 @@ _BASE_SECRET_KEYS = frozenset({"ZERNIO_API_KEY", "META_GRAPH_TOKEN"})
 
 def _enriched_env(raw: dict[str, str]) -> dict[str, str]:
     from fanops.secret_provider import resolve_secret
+
     out = {k: v for k, v in raw.items()}
     to_resolve = {k for k in out if _is_resolved_secret_key(k)} | _BASE_SECRET_KEYS
     for key in to_resolve:
-        if not _is_resolved_secret_key(key): continue
+        if not _is_resolved_secret_key(key):
+            continue
         v = out.get(key)
         env_val = v.strip() if isinstance(v, str) and v.strip() else None
         quiet = env_val is None and key not in raw
@@ -439,9 +493,11 @@ def _coerce_from_errors(data: dict[str, str], exc: ValidationError) -> Settings:
     seen: set[str] = set()
     for err in exc.errors():
         loc = err.get("loc", ())
-        if not loc: continue
+        if not loc:
+            continue
         field = str(loc[0])
-        if field in seen or field not in Settings.model_fields: continue
+        if field in seen or field not in Settings.model_fields:
+            continue
         seen.add(field)
         default = Settings.model_fields[field].get_default(call_default_factory=True)
         _log.warning("env %s: %s (using default %r)", field, err.get("msg"), default)

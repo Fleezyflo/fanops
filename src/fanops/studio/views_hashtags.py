@@ -1,6 +1,7 @@
 """Hashtags page read-model (pure; ZERO network): the source locks and the Instagram measurement cache
 (like_rank_key order). Neither is the posted line — every post ships `tag_line`'s three.
 Every projection is a local file + ledger read."""
+
 from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -9,8 +10,7 @@ from typing import Optional
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.log import get_logger
-from fanops.hashtags import (SIZE_FIELD, TREND_FIELD, load_measurements, like_rank_key,
-                             tag_size, tag_trend)
+from fanops.hashtags import SIZE_FIELD, TREND_FIELD, load_measurements, like_rank_key, tag_size, tag_trend
 
 # TWO different Instagram fields, shown separately and never merged into one "score" (MOL-692): SIZE is
 # the tag's own lifetime post volume; TREND is the best plays on a Reel it carried in the last 7 days.
@@ -22,6 +22,7 @@ TREND_LABEL = f"7d Reels max ({TREND_FIELD})"
 @dataclass
 class LockRow:
     """One native source's lock. `state` is ready | empty | in_progress | missing."""
+
     sid: str
     title: str
     n: int
@@ -33,17 +34,19 @@ class LockRow:
 @dataclass
 class StoreStatus:
     """Measurement cache: state, freshness, and like-ranked chips (same key as lock order)."""
-    state: str                         # "empty" (no cache yet) | "unreadable" (parse error) | "ok"
+
+    state: str  # "empty" (no cache yet) | "unreadable" (parse error) | "ok"
     size_label: str = SIZE_LABEL
     trend_label: str = TREND_LABEL
     age: Optional[str] = None
     oldest: Optional[str] = None
-    tags: list = field(default_factory=list)   # [{tag, size, trend}] like_rank_key order
+    tags: list = field(default_factory=list)  # [{tag, size, trend}] like_rank_key order
 
 
 @dataclass
 class HashtagsPage:
     """The whole /hashtags read-model. Pure; assembled with zero network."""
+
     locks: list = field(default_factory=list)
     lock_ready: int = 0
     lock_total: int = 0
@@ -58,9 +61,10 @@ def _store_status(cfg: Config) -> StoreStatus:
         return StoreStatus(state="empty")
     try:
         import json
+
         raw = json.loads(p.read_text())
     except (OSError, ValueError, TypeError) as e:
-        get_logger(cfg)("hashtags", "store", "store_unreadable", err=str(e)[:160])   # ONE breadcrumb, page never 500s
+        get_logger(cfg)("hashtags", "store", "store_unreadable", err=str(e)[:160])  # ONE breadcrumb, page never 500s
         return StoreStatus(state="unreadable")
     if not isinstance(raw, dict):
         get_logger(cfg)("hashtags", "store", "store_unreadable", err="expected a JSON object")
@@ -79,6 +83,7 @@ def _store_status(cfg: Config) -> StoreStatus:
 def _lock_rows(cfg: Config, led: Ledger) -> list:
     """Per native source: lock membership. Missing sidecar / no researched_at is not a completed empty lock."""
     from fanops.source_tags_sidecar import load_source_tag_locks
+
     table = load_source_tag_locks(cfg)
     rows: list[LockRow] = []
     for src in led.sources.values():
@@ -98,13 +103,22 @@ def _lock_rows(cfg: Config, led: Ledger) -> list:
             state = "missing"
         title = getattr(src, "title", None)
         title = title.strip() if isinstance(title, str) and title.strip() else sid
-        rows.append(LockRow(sid=sid, title=title, n=len(lock), researched_at=at if isinstance(at, str) else None,
-                            tags=lock, state=state))
+        rows.append(
+            LockRow(
+                sid=sid,
+                title=title,
+                n=len(lock),
+                researched_at=at if isinstance(at, str) else None,
+                tags=lock,
+                state=state,
+            )
+        )
     return rows
 
 
-def hashtags_page(cfg: Config, *, led: Optional[Ledger] = None, edit_href: str = "",
-                  now: Optional[datetime] = None) -> HashtagsPage:
+def hashtags_page(
+    cfg: Config, *, led: Optional[Ledger] = None, edit_href: str = "", now: Optional[datetime] = None
+) -> HashtagsPage:
     """Assemble the /hashtags read-model with ZERO network. `led` is injected by the route.
     `edit_href` / `now` are accepted for call-compat."""
     if led is None:
@@ -112,6 +126,8 @@ def hashtags_page(cfg: Config, *, led: Optional[Ledger] = None, edit_href: str =
     locks = _lock_rows(cfg, led)
     ready = sum(1 for r in locks if r.state in ("ready", "empty"))
     return HashtagsPage(
-        locks=locks, lock_ready=ready, lock_total=len(locks),
+        locks=locks,
+        lock_ready=ready,
+        lock_total=len(locks),
         store=_store_status(cfg),
     )

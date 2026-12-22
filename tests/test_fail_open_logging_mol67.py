@@ -4,6 +4,7 @@
 Sites that still swallow must LOG before falling back. Sites whose leftover G-suite pin is
 fail-closed (_account_arg, lineage_stats) assert the exception propagates — no silent success.
 """
+
 import json
 import logging
 
@@ -19,12 +20,13 @@ def _cfg(tmp_path):
 # ── 1. ledger_wipe.snapshot_is_restorable — except -> return False (surfaced via get_logger) ──
 def test_snapshot_is_restorable_logs_and_returns_false(tmp_path):
     from fanops import ledger_wipe
+
     cfg = _cfg(tmp_path)
     # A directory path: exists() True, SQLite open raises -> caught.
     d = tmp_path / "snap_dir"
     d.mkdir()
     result = ledger_wipe.snapshot_is_restorable(str(d), cfg)
-    assert result is False                                        # fallback unchanged
+    assert result is False  # fallback unchanged
     recs = [json.loads(line) for line in cfg.log_path.read_text().splitlines() if line.strip()]
     assert any(r.get("stage") == "ledger_wipe" and r.get("outcome") == "snapshot_unrestorable" for r in recs)
 
@@ -33,6 +35,7 @@ def test_snapshot_is_restorable_logs_and_returns_false(tmp_path):
 def test_demucs_env_logs_on_missing_certifi(tmp_path, monkeypatch, caplog):
     import builtins
     from fanops import vocals
+
     real_import = builtins.__import__
 
     def _fake_import(name, *a, **k):
@@ -43,9 +46,9 @@ def test_demucs_env_logs_on_missing_certifi(tmp_path, monkeypatch, caplog):
     monkeypatch.setattr(builtins, "__import__", _fake_import)
     with caplog.at_level(logging.WARNING, logger="fanops.vocals"):
         env = vocals._demucs_env()
-    assert "SSL_CERT_FILE" not in env or env.get("SSL_CERT_FILE")   # fallback: no crash, env returned
-    assert isinstance(env, dict)                                    # returns the env dict unchanged in shape
-    assert any(r.name == "fanops.vocals" for r in caplog.records)   # logged before swallow
+    assert "SSL_CERT_FILE" not in env or env.get("SSL_CERT_FILE")  # fallback: no crash, env returned
+    assert isinstance(env, dict)  # returns the env dict unchanged in shape
+    assert any(r.name == "fanops.vocals" for r in caplog.records)  # logged before swallow
 
 
 def test_demucs_env_narrowed_does_not_swallow_unrelated(tmp_path, monkeypatch):
@@ -53,6 +56,7 @@ def test_demucs_env_narrowed_does_not_swallow_unrelated(tmp_path, monkeypatch):
     not be silently absorbed as 'certifi absent'."""
     import builtins
     from fanops import vocals
+
     real_import = builtins.__import__
 
     class _BadCertifi:
@@ -73,6 +77,7 @@ def test_demucs_env_narrowed_does_not_swallow_unrelated(tmp_path, monkeypatch):
 # ── 3. persona_directives.persona_facts — persona_facts does not read the measurement cache ──
 def test_persona_facts_does_not_read_measurement_cache(tmp_path, monkeypatch):
     from fanops import persona_directives
+
     cfg = _cfg(tmp_path)
 
     def _boom(_cfg):
@@ -96,12 +101,20 @@ def test_persona_facts_does_not_read_measurement_cache(tmp_path, monkeypatch):
 # ── 5. studio/preview_media — returns None when no artifact exists (P9: no render ladder) ──
 def test_preview_media_returns_none_when_no_artifact(tmp_path):
     from fanops.studio import preview_media
+
     cfg = Config(root=tmp_path)
 
     class _Clip:
-        id = "clip-1"; parent_id = "mom-1"; path = None
+        id = "clip-1"
+        parent_id = "mom-1"
+        path = None
+
     class _Post:
-        render_id = None; parent_id = "clip-1"; account = "handle"; media_urls = []
+        render_id = None
+        parent_id = "clip-1"
+        account = "handle"
+        media_urls = []
+
     class _Led:
         posts = {"post-1": _Post()}
         renders = {}
@@ -115,6 +128,7 @@ def test_preview_media_returns_none_when_no_artifact(tmp_path):
 def test_account_arg_fails_closed_on_unreadable_accounts(tmp_path):
     from fanops.studio import app as studio_app
     from fanops.studio import app_request
+
     cfg = _cfg(tmp_path)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.mkdir()
@@ -127,11 +141,13 @@ def test_account_arg_fails_closed_on_unreadable_accounts(tmp_path):
 # ── 8. doctor.doctor_report half_live — except -> not solid LIVE (ok=False) ──
 def test_doctor_half_live_logs_on_route_error(tmp_path, monkeypatch):
     from fanops import doctor
+
     monkeypatch.setenv("FANOPS_LIVE", "1")
     cfg = _cfg(tmp_path)
 
-    monkeypatch.setattr(type(cfg), "live_route_exists",
-                        property(lambda self: (_ for _ in ()).throw(RuntimeError("route boom"))))
+    monkeypatch.setattr(
+        type(cfg), "live_route_exists", property(lambda self: (_ for _ in ()).throw(RuntimeError("route boom")))
+    )
     rep = doctor.doctor_report(cfg)
     labels = {c["label"]: c for c in rep["checks"]}
     route_check = next((c for k, c in labels.items() if "live route exists" in k), None)
@@ -145,10 +161,10 @@ def test_lineage_stats_fails_closed_on_row_error():
 
     class _BadRow:
         clip_id = "c1"
+
         @property
         def lift_score(self):
             raise RuntimeError("lift boom")
 
     with pytest.raises(RuntimeError, match="lift boom"):
         views_posted.lineage_stats([_BadRow(), _BadRow()])
-

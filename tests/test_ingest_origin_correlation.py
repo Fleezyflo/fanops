@@ -14,12 +14,15 @@ from fanops.ingest import download_url, ingest_drops, _pull_stage
 
 
 def _put(p, b):
-    p.parent.mkdir(parents=True, exist_ok=True); p.write_bytes(b)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(b)
 
 
 class _Proc:
     def __init__(self, rc=0, stdout="", stderr=""):
-        self.returncode = rc; self.stdout = stdout; self.stderr = stderr
+        self.returncode = rc
+        self.stdout = stdout
+        self.stderr = stderr
 
 
 def _ffprobe(duration: float = 1.0):
@@ -28,11 +31,13 @@ def _ffprobe(duration: float = 1.0):
         if "codec_type" in joined:
             return _Proc(stdout="video\n")
         return _Proc(stdout=f"0\n0\n{duration}\n")
+
     return handle
 
 
 def _patch_os(mocker, *, ytdlp, ffprobe=None):
     """One subprocess.run stub — yt-dlp (ingest) and ffprobe (media_probe) share stdlib subprocess."""
+
     def run(cmd, **kw):
         bin = Path(cmd[0]).name
         if bin == "yt-dlp":
@@ -40,16 +45,19 @@ def _patch_os(mocker, *, ytdlp, ffprobe=None):
         if bin == "ffprobe":
             return (ffprobe or _ffprobe())(cmd, **kw)
         raise AssertionError(f"unexpected binary {cmd[0]}")
+
     return mocker.patch("subprocess.run", side_effect=run)
 
 
 def test_pull_does_not_mislabel_a_pre_existing_drop_as_url(tmp_path, mocker):
     cfg = Config(root=tmp_path)
     _put(cfg.inbox / "manual_drop.mp4", b"DROPPED")
+
     def fake_ytdlp(cmd, **kw):
         assert Path(cmd[0]).name == "yt-dlp"
         _put(_pull_stage(cfg) / "pulled_video.mp4", b"PULLED")
         return _Proc()
+
     _patch_os(mocker, ytdlp=fake_ytdlp, ffprobe=_ffprobe(1.0))
     produced = download_url(cfg, "https://example.com/v")
     assert produced == {(_pull_stage(cfg) / "pulled_video.mp4").resolve()}
@@ -89,10 +97,12 @@ def test_native_ingest_leaves_pull_stage_untouched(tmp_path, mocker):
 def test_download_url_returns_the_files_it_produced(tmp_path, mocker):
     cfg = Config(root=tmp_path)
     _put(cfg.inbox / "preexisting.mp4", b"OLD")
+
     def fake_ytdlp(cmd, **kw):
         assert Path(cmd[0]).name == "yt-dlp"
         _put(_pull_stage(cfg) / "new.mp4", b"NEW")
         return _Proc()
+
     _patch_os(mocker, ytdlp=fake_ytdlp)
     produced = download_url(cfg, "https://example.com/v")
     assert produced == {(_pull_stage(cfg) / "new.mp4").resolve()}
@@ -103,9 +113,11 @@ def test_download_url_empty_delta_is_not_success(tmp_path, mocker):
     # rc=0 with an empty stage delta is not a pull: yt-dlp wrote nothing. download_url must
     # raise DownloadError (cli.main -> exit 2), not return set() so cmd_pull prints success.
     cfg = Config(root=tmp_path)
+
     def fake_ytdlp(cmd, **kw):
         assert Path(cmd[0]).name == "yt-dlp"
         return _Proc()
+
     _patch_os(mocker, ytdlp=fake_ytdlp)
     with pytest.raises(DownloadError):
         download_url(cfg, "https://example.com/ok")

@@ -12,6 +12,7 @@ This file is the FULL RED suite for plan
 seven different angles (one per defect D1, D2, D3, D8, D9, D10, D16). Once these all GREEN the
 bad path is structurally unconstructable, not guarded — which is what `fix-root-not-symptom`
 means."""
+
 from __future__ import annotations
 
 import pytest
@@ -37,11 +38,17 @@ from fanops.models import (
 # Common fixture helpers — minimal Post construction (avoids leaking R2's accounts.json work)
 # ───────────────────────────────────────────────────────────────────────────
 
+
 def _make_post(state: PostState, *, public_url: str | None = None, pid: str = "p_t") -> Post:
     """Construct a Post in the requested state. public_url is the field-under-test for R1."""
     return Post(
-        id=pid, parent_id="c_t", account="a", account_id="ig_a",
-        platform=Platform.instagram, caption="c", state=state,
+        id=pid,
+        parent_id="c_t",
+        account="a",
+        account_id="ig_a",
+        platform=Platform.instagram,
+        caption="c",
+        state=state,
         public_url=public_url,
     )
 
@@ -50,14 +57,16 @@ def _seed_minimal_ledger(cfg: Config) -> Clip:
     """Seed a queued Post the publish path can claim. Returns the clip the post is parented to."""
     led = Ledger.load(cfg)
     led.add_source(Source(id="src_1", source_path="/s.mp4", duration=10.0))
-    led.add_moment(Moment(id="mom_1", parent_id="src_1", content_token="0-7", start=0, end=7,
-                          reason="r", state=MomentState.clipped))
-    clip = Clip(id="clip_1", parent_id="mom_1", path="/clip_1_9x16.mp4", aspect=Fmt.r9x16,
-                state=ClipState.captioned)
+    led.add_moment(
+        Moment(
+            id="mom_1", parent_id="src_1", content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped
+        )
+    )
+    clip = Clip(id="clip_1", parent_id="mom_1", path="/clip_1_9x16.mp4", aspect=Fmt.r9x16, state=ClipState.captioned)
     clip.meta_captions = {"a/instagram": {"caption": "c", "hashtags": []}}
     led.add_clip(clip)
-    led.save()          # PERSIST. Without this the source/moment/clip died with this local instance and every
-    return clip         # caller's own `led.save()` wrote a post whose parent clip row did not exist.
+    led.save()  # PERSIST. Without this the source/moment/clip died with this local instance and every
+    return clip  # caller's own `led.save()` wrote a post whose parent clip row did not exist.
 
 
 # ───────────────────────────────────────────────────────────────────────────
@@ -65,14 +74,15 @@ def _seed_minimal_ledger(cfg: Config) -> Clip:
 # (the foundation; D1, D2, D8, D9, D10 ride on this)
 # ───────────────────────────────────────────────────────────────────────────
 
+
 def test_post_published_without_url_raises():
     """RED: Post(state=published, public_url=None) is a contradiction — REJECT at construction.
     Today this is freely constructible — the ghost-publish row. After R1 the Pydantic model raises."""
     with pytest.raises(ValidationError) as exc:
         _make_post(PostState.published, public_url=None)
     assert "public_url" in str(exc.value).lower(), (
-        f"the rejection MUST name public_url so the operator/dev knows which field is missing; "
-        f"got: {exc.value!s}")
+        f"the rejection MUST name public_url so the operator/dev knows which field is missing; got: {exc.value!s}"
+    )
 
 
 def test_post_published_with_empty_url_raises():
@@ -100,18 +110,32 @@ def test_ledger_load_refuses_published_dryrun_url(tmp_path):
     from fanops.errors import ControlFileError
     from fanops.ledger import SCHEMA_VERSION
     from fanops.ledger_sqlite import SqliteLedgerStore
+
     cfg = Config(root=tmp_path)
     store = SqliteLedgerStore(cfg)
     raw = {
         "schema_version": SCHEMA_VERSION,
-        "sources": {}, "moments": {}, "clips": {},
-        "posts": {"p_t": {
-            "id": "p_t", "parent_id": "c_t", "account": "a", "account_id": "ig_a",
-            "platform": "instagram", "caption": "c", "state": "published",
-            "public_url": "dryrun://p_t",
-        }},
-        "tag_log": {}, "variant_streaks": {}, "stitch_plans": {}, "batches": {},
-        "renders": {}, "imported_media": {},
+        "sources": {},
+        "moments": {},
+        "clips": {},
+        "posts": {
+            "p_t": {
+                "id": "p_t",
+                "parent_id": "c_t",
+                "account": "a",
+                "account_id": "ig_a",
+                "platform": "instagram",
+                "caption": "c",
+                "state": "published",
+                "public_url": "dryrun://p_t",
+            }
+        },
+        "tag_log": {},
+        "variant_streaks": {},
+        "stitch_plans": {},
+        "batches": {},
+        "renders": {},
+        "imported_media": {},
     }
     with store.lock():
         store.write_raw(raw)
@@ -122,6 +146,7 @@ def test_ledger_load_refuses_published_dryrun_url(tmp_path):
 def test_ledger_save_refuses_published_mutated_dryrun_url(tmp_path):
     """In-place public_url mutation must not persist a published+non-https row."""
     from fanops.errors import ControlFileError
+
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
     p = _make_post(PostState.published, public_url="https://www.instagram.com/p/abc123/")
@@ -189,6 +214,7 @@ def test_post_failed_with_or_without_url_constructs_ok():
 # The predicate therefore no longer needs to name dryrun_; only the load-bearing fanops_ token is excluded.)
 # ───────────────────────────────────────────────────────────────────────────
 
+
 def test_is_real_submission_id_still_excludes_fanops_prefix():
     """The fanops_ exclusion MUST stay — the crosspost idempotency-token contract is load-bearing
     (a fanops_ token is a birth stand-in, not a backend-resolvable id)."""
@@ -208,24 +234,33 @@ def test_is_real_submission_id_accepts_real_backend_ids():
 # stamp dryrun://<id> + dryrun_<id> + submitted — the phantom-publish behavior M1/M2 removed.)
 # ───────────────────────────────────────────────────────────────────────────
 
+
 def test_dryrun_poster_writes_preview_and_no_artifacts(tmp_path):
     """The reduced DryRunPoster.publish writes the would-send preview sidecar and leaves the post
     otherwise untouched: no public_url, no submission_id, state unchanged. Post-M1 a dryrun post is
     held `queued` at the publish_due boundary and never enters distribution, so the poster has no
     honest reason to fabricate a permalink or a synthetic id."""
     from fanops.post.dryrun import DryRunPoster
+
     cfg = Config(root=tmp_path)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(
         '{"accounts": [{"handle": "@a", "account_id": "ig_a", "platforms": ["instagram"], "status": "active"}]}'
     )
-    clip = _seed_minimal_ledger(cfg)          # seed FIRST: it persists the lineage...
-    led = Ledger.load(cfg)                   # ...so load AFTER it, or this save drops the clip again
-    led.add_post(Post(
-        id="post_t", parent_id=clip.id, account="a", account_id="ig_a",
-        platform=Platform.instagram, caption="c", state=PostState.queued,
-        media_urls=["file:///clip_1_9x16.mp4"],
-    ))
+    clip = _seed_minimal_ledger(cfg)  # seed FIRST: it persists the lineage...
+    led = Ledger.load(cfg)  # ...so load AFTER it, or this save drops the clip again
+    led.add_post(
+        Post(
+            id="post_t",
+            parent_id=clip.id,
+            account="a",
+            account_id="ig_a",
+            platform=Platform.instagram,
+            caption="c",
+            state=PostState.queued,
+            media_urls=["file:///clip_1_9x16.mp4"],
+        )
+    )
     led.save()
     led = Ledger.load(cfg)
 
@@ -233,10 +268,10 @@ def test_dryrun_poster_writes_preview_and_no_artifacts(tmp_path):
     led_after = poster.publish(led, "post_t")
 
     p = led_after.posts["post_t"]
-    assert (cfg.scheduled / "post_t.json").exists()            # the would-send preview WAS written
-    assert p.public_url is None                                # no fabricated permalink
-    assert p.submission_id is None                             # no synthetic id
-    assert p.state is PostState.queued                         # state untouched — nothing distributed
+    assert (cfg.scheduled / "post_t.json").exists()  # the would-send preview WAS written
+    assert p.public_url is None  # no fabricated permalink
+    assert p.submission_id is None  # no synthetic id
+    assert p.state is PostState.queued  # state untouched — nothing distributed
 
 
 # ───────────────────────────────────────────────────────────────────────────
@@ -244,6 +279,7 @@ def test_dryrun_poster_writes_preview_and_no_artifacts(tmp_path):
 # (parks the post in needs_reconcile so the next reconcile pass can back-fill the URL;
 # this also catches a Zernio create that returns 'submitted' but with no permalink yet)
 # ───────────────────────────────────────────────────────────────────────────
+
 
 def test_publish_one_parks_post_without_url_in_needs_reconcile(tmp_path, monkeypatch, mocker):
     """RED: a poster that returns state=submitted WITHOUT setting post.public_url MUST NOT result
@@ -260,24 +296,37 @@ def test_publish_one_parks_post_without_url_in_needs_reconcile(tmp_path, monkeyp
     cfg.accounts_path.write_text(
         '{"accounts": [{"handle": "@a", "account_id": "ig_a", "platforms": ["instagram"], "status": "active"}]}'
     )
-    clip = _seed_minimal_ledger(cfg)          # seed FIRST: it persists the lineage...
+    clip = _seed_minimal_ledger(cfg)  # seed FIRST: it persists the lineage...
     f = cfg.clips / "clip_1.mp4"
     f.parent.mkdir(parents=True, exist_ok=True)
     f.write_bytes(b"V")
-    led = Ledger.load(cfg)                   # ...so load AFTER it, or this save drops the clip again
+    led = Ledger.load(cfg)  # ...so load AFTER it, or this save drops the clip again
     led.clips[clip.id].path = str(f)
-    led.add_post(Post(
-        id="post_g", parent_id=clip.id, account="a", account_id="ig_a",
-        platform=Platform.instagram, caption="c", state=PostState.queued, post_type="post",
-        created_at="2026-06-01T00:00:00Z", media_urls=["https://media.zernio.com/m/x.mp4"],
-    ))
+    led.add_post(
+        Post(
+            id="post_g",
+            parent_id=clip.id,
+            account="a",
+            account_id="ig_a",
+            platform=Platform.instagram,
+            caption="c",
+            state=PostState.queued,
+            post_type="post",
+            created_at="2026-06-01T00:00:00Z",
+            media_urls=["https://media.zernio.com/m/x.mp4"],
+        )
+    )
     led.save()
 
     class _R:
         def __init__(self, code, body=None, text=""):
-            self.status_code = code; self._b = {} if body is None else body; self.text = text
+            self.status_code = code
+            self._b = {} if body is None else body
+            self.text = text
+
         def json(self):
             return self._b
+
     mocker.patch("requests.post", return_value=_R(202, {"id": "z_1", "status": "publishing"}))  # id, no permalink
 
     _publish_one(cfg, "post_g", backend="zernio")
@@ -288,13 +337,15 @@ def test_publish_one_parks_post_without_url_in_needs_reconcile(tmp_path, monkeyp
         f"a poster that returns submitted-without-url MUST NOT result in published; "
         f"got state={p.state.value} (the D3 invariant would catch this at construction, but "
         f"_publish_one MUST also fail-closed BEFORE Pydantic so the operator sees a "
-        f"needs_reconcile row, not a ValidationError 500)")
+        f"needs_reconcile row, not a ValidationError 500)"
+    )
     assert p.state in (PostState.needs_reconcile, PostState.submitted), (
-        f"the expected park-state is needs_reconcile (reconcile.py picks it up next pass); "
-        f"got {p.state.value}")
+        f"the expected park-state is needs_reconcile (reconcile.py picks it up next pass); got {p.state.value}"
+    )
     assert not p.published_at, (
         f"published_at MUST NOT be stamped without a permalink — the Posted tub's day-anchor "
-        f"would lie; got published_at={p.published_at!r}")
+        f"would lie; got published_at={p.published_at!r}"
+    )
     assert (p.error_reason or "").startswith("submitted_awaiting_permalink:")
     low = (p.error_reason or "").lower()
     assert "no permalink" not in low and "no_url" not in low and "published_no_url" not in low
@@ -307,39 +358,49 @@ def test_publish_one_parks_post_without_url_in_needs_reconcile(tmp_path, monkeyp
 # produced Post(state=published, public_url='dryrun://…') — the ghost row the boundary eliminates.)
 # ───────────────────────────────────────────────────────────────────────────
 
+
 def test_end_to_end_dryrun_publish_holds_queued_with_preview(tmp_path, monkeypatch):
     """A dryrun advance through publish_due writes the would-send preview sidecar and leaves the
     post `queued` — the honest 'here's what WOULD ship, nothing was sent' state. No published row,
     no fabricated permalink: the phantom-published class is gone by construction, not by cleanup."""
     from fanops.post.run import publish_due
 
-    monkeypatch.delenv("FANOPS_POSTER", raising=False)         # dryrun
+    monkeypatch.delenv("FANOPS_POSTER", raising=False)  # dryrun
     monkeypatch.delenv("FANOPS_LIVE", raising=False)
     cfg = Config(root=tmp_path)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(
         '{"accounts": [{"handle": "@a", "account_id": "ig_a", "platforms": ["instagram"], "status": "active"}]}'
     )
-    clip = _seed_minimal_ledger(cfg)          # seed FIRST: it persists the lineage...
-    led = Ledger.load(cfg)                   # ...so load AFTER it, or this save drops the clip again
-    led.add_post(Post(
-        id="post_e2e", parent_id=clip.id, account="a", account_id="ig_a",
-        platform=Platform.instagram, caption="c", state=PostState.queued,
-        media_urls=["file:///clip_1_9x16.mp4"], scheduled_time="2020-01-01T00:00:00Z",   # due
-    ))
+    clip = _seed_minimal_ledger(cfg)  # seed FIRST: it persists the lineage...
+    led = Ledger.load(cfg)  # ...so load AFTER it, or this save drops the clip again
+    led.add_post(
+        Post(
+            id="post_e2e",
+            parent_id=clip.id,
+            account="a",
+            account_id="ig_a",
+            platform=Platform.instagram,
+            caption="c",
+            state=PostState.queued,
+            media_urls=["file:///clip_1_9x16.mp4"],
+            scheduled_time="2020-01-01T00:00:00Z",  # due
+        )
+    )
     led.save()
 
     summary = publish_due(cfg)
-    assert summary["published"] == 0                           # nothing entered distribution
+    assert summary["published"] == 0  # nothing entered distribution
     p = Ledger.load(cfg).posts["post_e2e"]
-    assert p.state is PostState.queued                         # held at the boundary
-    assert p.public_url is None                                # no phantom permalink
-    assert (cfg.scheduled / "post_e2e.json").exists()          # the would-send preview WAS written
+    assert p.state is PostState.queued  # held at the boundary
+    assert p.public_url is None  # no phantom permalink
+    assert (cfg.scheduled / "post_e2e.json").exists()  # the would-send preview WAS written
 
 
 # ───────────────────────────────────────────────────────────────────────────
 # D9 — actions.mark_published MUST require a non-empty URL (operator says "I posted by hand")
 # ───────────────────────────────────────────────────────────────────────────
+
 
 def test_mark_published_rejects_empty_url(tmp_path):
     """RED: mark_published(cfg, post_id, url='') -> error. Today url is Optional and an empty
@@ -352,19 +413,26 @@ def test_mark_published_rejects_empty_url(tmp_path):
     cfg.accounts_path.write_text(
         '{"accounts": [{"handle": "@a", "account_id": "ig_a", "platforms": ["instagram"], "status": "active"}]}'
     )
-    clip = _seed_minimal_ledger(cfg)          # seed FIRST: it persists the lineage...
-    led = Ledger.load(cfg)                   # ...so load AFTER it, or this save drops the clip again
-    led.add_post(Post(
-        id="post_mp", parent_id=clip.id, account="a", account_id="ig_a",
-        platform=Platform.instagram, caption="c", state=PostState.queued,
-    ))
+    clip = _seed_minimal_ledger(cfg)  # seed FIRST: it persists the lineage...
+    led = Ledger.load(cfg)  # ...so load AFTER it, or this save drops the clip again
+    led.add_post(
+        Post(
+            id="post_mp",
+            parent_id=clip.id,
+            account="a",
+            account_id="ig_a",
+            platform=Platform.instagram,
+            caption="c",
+            state=PostState.queued,
+        )
+    )
     led.save()
 
     res = mark_published(cfg, "post_mp", url="")
-    assert res.ok is False, (
-        f"mark_published with empty url MUST be refused; got ok={res.ok} detail={res.detail!r}")
+    assert res.ok is False, f"mark_published with empty url MUST be refused; got ok={res.ok} detail={res.detail!r}"
     assert "url" in (res.error or "").lower(), (
-        f"the error MUST name the missing url so the operator knows what to fix; got {res.error!r}")
+        f"the error MUST name the missing url so the operator knows what to fix; got {res.error!r}"
+    )
 
 
 def test_mark_published_rejects_none_url(tmp_path):
@@ -377,12 +445,19 @@ def test_mark_published_rejects_none_url(tmp_path):
     cfg.accounts_path.write_text(
         '{"accounts": [{"handle": "@a", "account_id": "ig_a", "platforms": ["instagram"], "status": "active"}]}'
     )
-    clip = _seed_minimal_ledger(cfg)          # seed FIRST: it persists the lineage...
-    led = Ledger.load(cfg)                   # ...so load AFTER it, or this save drops the clip again
-    led.add_post(Post(
-        id="post_mp2", parent_id=clip.id, account="a", account_id="ig_a",
-        platform=Platform.instagram, caption="c", state=PostState.queued,
-    ))
+    clip = _seed_minimal_ledger(cfg)  # seed FIRST: it persists the lineage...
+    led = Ledger.load(cfg)  # ...so load AFTER it, or this save drops the clip again
+    led.add_post(
+        Post(
+            id="post_mp2",
+            parent_id=clip.id,
+            account="a",
+            account_id="ig_a",
+            platform=Platform.instagram,
+            caption="c",
+            state=PostState.queued,
+        )
+    )
     led.save()
 
     res = mark_published(cfg, "post_mp2", url=None)
@@ -400,13 +475,20 @@ def test_mark_published_accepts_real_url(tmp_path):
     cfg.accounts_path.write_text(
         '{"accounts": [{"handle": "@a", "account_id": "ig_a", "platforms": ["instagram"], "status": "active"}]}'
     )
-    clip = _seed_minimal_ledger(cfg)          # seed FIRST: it persists the lineage...
-    led = Ledger.load(cfg)                   # ...so load AFTER it, or this save drops the clip again
-    led.add_post(Post(
-        id="post_mp3", parent_id=clip.id, account="a", account_id="ig_a",
-        platform=Platform.instagram, caption="c", state=PostState.queued,
-        submission_id="zernio-real-99",
-    ))
+    clip = _seed_minimal_ledger(cfg)  # seed FIRST: it persists the lineage...
+    led = Ledger.load(cfg)  # ...so load AFTER it, or this save drops the clip again
+    led.add_post(
+        Post(
+            id="post_mp3",
+            parent_id=clip.id,
+            account="a",
+            account_id="ig_a",
+            platform=Platform.instagram,
+            caption="c",
+            state=PostState.queued,
+            submission_id="zernio-real-99",
+        )
+    )
     led.save()
 
     res = mark_published(cfg, "post_mp3", url="https://www.instagram.com/p/abc/")
@@ -420,6 +502,7 @@ def test_mark_published_accepts_real_url(tmp_path):
 # D10 — cli `fanops resolve <id> published` MUST require --url
 # ───────────────────────────────────────────────────────────────────────────
 
+
 def test_cli_resolve_published_requires_url_flag(tmp_path, capsys):
     """RED: `fanops resolve <id> published` without --url MUST refuse. Today cli.py:633 sets
     state=PostState.published unconditionally — same ghost-row class via a third door."""
@@ -430,24 +513,32 @@ def test_cli_resolve_published_requires_url_flag(tmp_path, capsys):
     cfg.accounts_path.write_text(
         '{"accounts": [{"handle": "@a", "account_id": "ig_a", "platforms": ["instagram"], "status": "active"}]}'
     )
-    clip = _seed_minimal_ledger(cfg)          # seed FIRST: it persists the lineage...
-    led = Ledger.load(cfg)                   # ...so load AFTER it, or this save drops the clip again
-    led.add_post(Post(
-        id="post_r", parent_id=clip.id, account="a", account_id="ig_a",
-        platform=Platform.instagram, caption="c", state=PostState.queued,
-    ))
+    clip = _seed_minimal_ledger(cfg)  # seed FIRST: it persists the lineage...
+    led = Ledger.load(cfg)  # ...so load AFTER it, or this save drops the clip again
+    led.add_post(
+        Post(
+            id="post_r",
+            parent_id=clip.id,
+            account="a",
+            account_id="ig_a",
+            platform=Platform.instagram,
+            caption="c",
+            state=PostState.queued,
+        )
+    )
     led.save()
 
     import argparse
+
     args = argparse.Namespace(post_id="post_r", status="published", url=None)
     rc = cmd_resolve(cfg, args)
     assert rc != 0, (
         f"`fanops resolve <id> published` without --url MUST return a non-zero exit code; "
-        f"got rc={rc} (the operator must be forced to provide the permalink)")
+        f"got rc={rc} (the operator must be forced to provide the permalink)"
+    )
     # The state MUST stay queued — the bad resolve must NOT have mutated state
     p = Ledger.load(cfg).posts["post_r"]
-    assert p.state is PostState.queued, (
-        f"a failed resolve must not have side-effected state; got {p.state.value}")
+    assert p.state is PostState.queued, f"a failed resolve must not have side-effected state; got {p.state.value}"
 
 
 def test_cli_resolve_published_with_url_succeeds(tmp_path):
@@ -459,17 +550,24 @@ def test_cli_resolve_published_with_url_succeeds(tmp_path):
     cfg.accounts_path.write_text(
         '{"accounts": [{"handle": "@a", "account_id": "ig_a", "platforms": ["instagram"], "status": "active"}]}'
     )
-    clip = _seed_minimal_ledger(cfg)          # seed FIRST: it persists the lineage...
-    led = Ledger.load(cfg)                   # ...so load AFTER it, or this save drops the clip again
-    led.add_post(Post(
-        id="post_r2", parent_id=clip.id, account="a", account_id="ig_a",
-        platform=Platform.instagram, caption="c", state=PostState.queued,
-    ))
+    clip = _seed_minimal_ledger(cfg)  # seed FIRST: it persists the lineage...
+    led = Ledger.load(cfg)  # ...so load AFTER it, or this save drops the clip again
+    led.add_post(
+        Post(
+            id="post_r2",
+            parent_id=clip.id,
+            account="a",
+            account_id="ig_a",
+            platform=Platform.instagram,
+            caption="c",
+            state=PostState.queued,
+        )
+    )
     led.save()
 
     import argparse
-    args = argparse.Namespace(post_id="post_r2", status="published",
-                              url="https://www.instagram.com/p/xyz/")
+
+    args = argparse.Namespace(post_id="post_r2", status="published", url="https://www.instagram.com/p/xyz/")
     rc = cmd_resolve(cfg, args)
     assert rc == 0
     p = Ledger.load(cfg).posts["post_r2"]
@@ -488,17 +586,25 @@ def test_cli_resolve_rejects_fanops_submission_id(tmp_path, capsys):
     )
     clip = _seed_minimal_ledger(cfg)
     led = Ledger.load(cfg)
-    led.add_post(Post(
-        id="post_r4", parent_id=clip.id, account="a", account_id="ig_a",
-        platform=Platform.instagram, caption="c", state=PostState.needs_reconcile,
-        submission_id="fanops_t",
-    ))
+    led.add_post(
+        Post(
+            id="post_r4",
+            parent_id=clip.id,
+            account="a",
+            account_id="ig_a",
+            platform=Platform.instagram,
+            caption="c",
+            state=PostState.needs_reconcile,
+            submission_id="fanops_t",
+        )
+    )
     led.save()
 
     import argparse
-    args = argparse.Namespace(post_id="post_r4", status="published",
-                              url="https://www.instagram.com/p/xyz/",
-                              submission_id="fanops_dead")
+
+    args = argparse.Namespace(
+        post_id="post_r4", status="published", url="https://www.instagram.com/p/xyz/", submission_id="fanops_dead"
+    )
     rc = cmd_resolve(cfg, args)
     assert rc == 2
     assert "fanops_" in capsys.readouterr().err
@@ -516,15 +622,23 @@ def test_cli_resolve_to_non_published_does_not_require_url(tmp_path):
     cfg.accounts_path.write_text(
         '{"accounts": [{"handle": "@a", "account_id": "ig_a", "platforms": ["instagram"], "status": "active"}]}'
     )
-    clip = _seed_minimal_ledger(cfg)          # seed FIRST: it persists the lineage...
-    led = Ledger.load(cfg)                   # ...so load AFTER it, or this save drops the clip again
-    led.add_post(Post(
-        id="post_r3", parent_id=clip.id, account="a", account_id="ig_a",
-        platform=Platform.instagram, caption="c", state=PostState.submitting,
-    ))
+    clip = _seed_minimal_ledger(cfg)  # seed FIRST: it persists the lineage...
+    led = Ledger.load(cfg)  # ...so load AFTER it, or this save drops the clip again
+    led.add_post(
+        Post(
+            id="post_r3",
+            parent_id=clip.id,
+            account="a",
+            account_id="ig_a",
+            platform=Platform.instagram,
+            caption="c",
+            state=PostState.submitting,
+        )
+    )
     led.save()
 
     import argparse
+
     args = argparse.Namespace(post_id="post_r3", status="failed", url=None)
     rc = cmd_resolve(cfg, args)
     assert rc == 0, f"resolving to non-published with no url MUST work; got rc={rc}"

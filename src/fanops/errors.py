@@ -1,10 +1,12 @@
 # src/fanops/errors.py
 """Typed errors the CLI can catch to print one clean line instead of a traceback."""
+
 from __future__ import annotations
 import contextlib
 import logging
 
 _log = logging.getLogger(__name__)
+
 
 class ControlFileError(Exception):
     """A control file under 00_control/ (ledger.json, accounts.json) is unreadable —
@@ -106,6 +108,7 @@ def reason(exc: Exception) -> str:
     Domain errors (ToolchainMissingError, etc.) are already one-line; we strip any
     redundant class name prefix."""
     from pydantic import ValidationError
+
     if isinstance(exc, ValidationError):
         errs = exc.errors()
         head = errs[0] if errs else {}
@@ -114,7 +117,9 @@ def reason(exc: Exception) -> str:
     # Domain errors often have redundant "Error: " prefixes or class names
     msg = str(exc)
     for prefix in ("ToolchainMissingError: ", "DownloadError: ", "AuthError: "):
-        if msg.startswith(prefix): msg = msg[len(prefix):]; break
+        if msg.startswith(prefix):
+            msg = msg[len(prefix) :]
+            break
     return msg
 
 

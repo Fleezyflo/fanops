@@ -1,13 +1,13 @@
 # src/fanops/source_tags_walk.py
 """Unattended source-lock walker and Safari client iteration."""
+
 from __future__ import annotations
 from datetime import datetime, timezone
 
 from fanops.ig_hashtag_scrape import ScrapeUnavailable
 from fanops.log import get_logger
-from fanops.source_tags_shortlist import (_prose, _transcript_file_prose, _transcript_json_path)
-from fanops.source_tags_sidecar import (_has_catalog, _in_progress, _researched,
-                                        load_source_tag_locks, retry_due)
+from fanops.source_tags_shortlist import _prose, _transcript_file_prose, _transcript_json_path
+from fanops.source_tags_sidecar import _has_catalog, _in_progress, _researched, load_source_tag_locks, retry_due
 
 
 def _call_opener(opener, cfg, user=None):
@@ -25,6 +25,7 @@ def _remember_dead_dump(cfg, client, exc) -> None:
     if not isinstance(user, str) or not user:
         return
     from fanops.hashtag_scrape_policy import _account_rec, _is_frozen, _load_cooldown_blob, _persist_cooldown
+
     now = datetime.now(timezone.utc)
     if _is_frozen(_account_rec(_load_cooldown_blob(cfg), user), now):
         return
@@ -33,8 +34,9 @@ def _remember_dead_dump(cfg, client, exc) -> None:
 
 def _closed(_cfg, user=None, **_k):
     """Opener for the rest of a run once a source found no scrape seat. Opens nothing."""
-    raise ScrapeUnavailable("scrape seat closed earlier in this run — "
-                            "the first scrape_unavailable line names the cause")
+    raise ScrapeUnavailable(
+        "scrape seat closed earlier in this run — the first scrape_unavailable line names the cause"
+    )
 
 
 def _iter_lock_clients(cfg, *, client, open_client_fn, now=None, sid="-"):
@@ -46,25 +48,41 @@ def _iter_lock_clients(cfg, *, client, open_client_fn, now=None, sid="-"):
         return
     from fanops.hashtag_scrape_policy import _freeze_for, _persist_cooldown
     from fanops.ig_safari_shell import mark_safari_tick_slot, safari_tick_slot_claimed
+
     if safari_tick_slot_claimed():
         return
     from fanops.ig_web_scrape import open_web_session
+
     opener = open_client_fn or open_web_session
     from fanops.ig_web_scrape import _lock_web_users
+
     now = now or datetime.now(timezone.utc)
     marked = False
     for user in _lock_web_users(cfg, now):
         try:
             cli = _call_opener(opener, cfg, user=user)
         except ScrapeUnavailable as exc:
-            get_logger(cfg)("source_tags", sid, "scrape_unavailable", user=user, reason=str(exc),
-                            level="info" if opener is _closed else "error")
+            get_logger(cfg)(
+                "source_tags",
+                sid,
+                "scrape_unavailable",
+                user=user,
+                reason=str(exc),
+                level="info" if opener is _closed else "error",
+            )
             continue
-        except Exception as e:                                  # noqa: BLE001 — platform errors from the opener
+        except Exception as e:  # noqa: BLE001 — platform errors from the opener
             reason, delay_s = _freeze_for(e)
             cd = _persist_cooldown(cfg, now, reason=reason, delay_s=delay_s, user=user)
-            get_logger(cfg)("source_tags", user, "scrape_cooldown", level="error",
-                            reason=reason, until=(cd or {}).get("until"), err=str(e)[:160])
+            get_logger(cfg)(
+                "source_tags",
+                user,
+                "scrape_cooldown",
+                level="error",
+                reason=reason,
+                until=(cd or {}).get("until"),
+                err=str(e)[:160],
+            )
             continue
         if cli is not None:
             if not getattr(cli, "_fanops_scrape_user", None):
@@ -83,6 +101,7 @@ def _lock_identity(cli) -> str | None:
 def _advance_lock_client(cfg, current, spare, already):
     """Next client with remaining try_cap room, or None."""
     from fanops.hashtag_scrape_policy import _user_attempt_room
+
     cand = current
     while cand is not None:
         user = _lock_identity(cand)
@@ -103,8 +122,9 @@ def _state_value(source) -> str:
     return str(getattr(state, "value", state) or "")
 
 
-def lock_ready_sources(cfg, *, client=None, research_fn=None, open_client_fn=None,
-                       resolve_fn=None, measure_fn=None) -> None:
+def lock_ready_sources(
+    cfg, *, client=None, research_fn=None, open_client_fn=None, resolve_fn=None, measure_fn=None
+) -> None:
     """After produce, before reduce. One source per real lock attempt. Never raises.
 
     Walk newest created_at first (same comparator as produce_source_ids).
@@ -122,17 +142,20 @@ def lock_ready_sources(cfg, *, client=None, research_fn=None, open_client_fn=Non
     Does not hydrate from used tags — that path must not mass-stamp researched_at.
     """
     from fanops.source_tags_scrape import ensure_source_lock
+
     log = get_logger(cfg)
     try:
         from fanops.ledger import Ledger
+
         led = Ledger.load(cfg)
         table = load_source_tag_locks(cfg)
         opener = open_client_fn
         nominate = research_fn
         now = datetime.now(timezone.utc)
         sources = list(led.sources.values())
-        sources.sort(key=lambda s: (getattr(s, "created_at", None) or "",
-                                    str(getattr(s, "id", "") or "")), reverse=True)
+        sources.sort(
+            key=lambda s: (getattr(s, "created_at", None) or "", str(getattr(s, "id", "") or "")), reverse=True
+        )
         for source in sources:
             if getattr(source, "origin_kind", "native") == "third_party":
                 continue
@@ -152,12 +175,20 @@ def lock_ready_sources(cfg, *, client=None, research_fn=None, open_client_fn=Non
             excerpt = _transcript_file_prose(cfg, source) or _prose(source)
             walked = False
             try:
-                walked = bool(ensure_source_lock(cfg, source, excerpt=excerpt, client=client,
-                                                 research_fn=nominate, open_client_fn=opener,
-                                                 resolve_fn=resolve_fn, measure_fn=measure_fn))
+                walked = bool(
+                    ensure_source_lock(
+                        cfg,
+                        source,
+                        excerpt=excerpt,
+                        client=client,
+                        research_fn=nominate,
+                        open_client_fn=opener,
+                        resolve_fn=resolve_fn,
+                        measure_fn=measure_fn,
+                    )
+                )
             except Exception as exc:
-                log("source_tags", sid, "error", level="error",
-                    err=f"{type(exc).__name__}: {exc}"[:160])
+                log("source_tags", sid, "error", level="error", err=f"{type(exc).__name__}: {exc}"[:160])
                 return
             if not _has_catalog(rec):
                 nominate = None
@@ -165,8 +196,7 @@ def lock_ready_sources(cfg, *, client=None, research_fn=None, open_client_fn=Non
             rec = table.get(sid) if isinstance(table.get(sid), dict) else {}
             if walked or (_researched(table, sid) and _has_catalog(rec) and not _in_progress(rec)):
                 return
-            if _has_catalog(rec):          # it asked for a seat and found none; a row still unnamed never asked
+            if _has_catalog(rec):  # it asked for a seat and found none; a row still unnamed never asked
                 opener = _closed
     except Exception as exc:
-        log("source_tags", "-", "error", level="error",
-            err=f"{type(exc).__name__}: {exc}"[:160])
+        log("source_tags", "-", "error", level="error", err=f"{type(exc).__name__}: {exc}"[:160])

@@ -20,21 +20,27 @@ def _cfg(tmp_path, monkeypatch, *, token=_TOKEN, ig="ig-123"):
 
 
 class _Resp:
-    def __init__(self, status=200, body=None): self.status_code = status; self._body = body
+    def __init__(self, status=200, body=None):
+        self.status_code = status
+        self._body = body
+
     def json(self):
-        if self._body is None: raise ValueError("no json body")
+        if self._body is None:
+            raise ValueError("no json body")
         return self._body
 
 
 def _insights_get(by_id):
     """A fake requests.get for /{media_id}/insights. Records every call url so a test can assert zero calls."""
     calls = []
+
     def get(url, params=None, timeout=None):
         calls.append((url, params))
         for mid, resp in by_id.items():
             if f"/{mid}/insights" in url:
                 return resp
         return _Resp(404, None)
+
     get.calls = calls
     return get
 
@@ -54,12 +60,13 @@ def test_insights_fill_metrics_for_imported_by_media_id(tmp_path, monkeypatch):
     # A resolved ImportedMedia (media_id + product_type) gets its metrics filled from the Graph read.
     cfg = _cfg(tmp_path, monkeypatch)
     led = _led(cfg, [ImportedMedia(media_id="M1", permalink="https://ig/reel/A/", product_type="REELS")])
-    track.pull_imported_insights(led, cfg, get=_insights_get({
-        "M1": _reels_insights(reach=1000, saved=50, shares=10, likes=200, comments=5)}))
+    track.pull_imported_insights(
+        led, cfg, get=_insights_get({"M1": _reels_insights(reach=1000, saved=50, shares=10, likes=200, comments=5)})
+    )
     im = led.imported_media["M1"]
     assert im.metrics.get("reach") == 1000
-    assert im.metrics.get("saves") == 50            # Graph `saved` -> our `saves` (the shared map)
-    assert "lift_score" in im.metrics               # lift computed like a Post
+    assert im.metrics.get("saves") == 50  # Graph `saved` -> our `saves` (the shared map)
+    assert "lift_score" in im.metrics  # lift computed like a Post
 
 
 def test_unresolved_product_type_makes_ZERO_http_calls(tmp_path, monkeypatch):
@@ -69,8 +76,8 @@ def test_unresolved_product_type_makes_ZERO_http_calls(tmp_path, monkeypatch):
     led = _led(cfg, [ImportedMedia(media_id="M1", permalink="https://ig/reel/A/", product_type=None)])
     get = _insights_get({"M1": _reels_insights(reach=1)})
     track.pull_imported_insights(led, cfg, get=get)
-    assert get.calls == []                           # ZERO HTTP calls — the empty-metric request was never built
-    assert led.imported_media["M1"].metrics == {}    # no metrics filled (stays re-resolvable)
+    assert get.calls == []  # ZERO HTTP calls — the empty-metric request was never built
+    assert led.imported_media["M1"].metrics == {}  # no metrics filled (stays re-resolvable)
 
 
 def test_unresolved_product_type_writes_no_scope_block(tmp_path, monkeypatch):
@@ -79,7 +86,7 @@ def test_unresolved_product_type_writes_no_scope_block(tmp_path, monkeypatch):
     cfg = _cfg(tmp_path, monkeypatch)
     led = _led(cfg, [ImportedMedia(media_id="M1", permalink="https://ig/reel/A/", product_type=None)])
     track.pull_imported_insights(led, cfg, get=_insights_get({"M1": _reels_insights(reach=1)}))
-    assert not cfg.insights_blocked_path.exists()    # no scope-block breadcrumb written
+    assert not cfg.insights_blocked_path.exists()  # no scope-block breadcrumb written
 
 
 def test_insights_append_metrics_series_row(tmp_path, monkeypatch):
@@ -105,11 +112,20 @@ def test_insights_transient_none_preserves_prior_metrics(tmp_path, monkeypatch):
     # A transient miss (None) on a row that ALREADY has metrics must NOT erase them (mirrors the Post path:
     # a partial/failed pull never regresses a stored snapshot).
     cfg = _cfg(tmp_path, monkeypatch)
-    led = _led(cfg, [ImportedMedia(media_id="M1", permalink="https://ig/reel/A/", product_type="REELS",
-                                   metrics={"reach": 777, "lift_score": 0.7})])
+    led = _led(
+        cfg,
+        [
+            ImportedMedia(
+                media_id="M1",
+                permalink="https://ig/reel/A/",
+                product_type="REELS",
+                metrics={"reach": 777, "lift_score": 0.7},
+            )
+        ],
+    )
     # 500 -> media_insights returns None (transient)
     track.pull_imported_insights(led, cfg, get=_insights_get({"M1": _Resp(500, None)}))
-    assert led.imported_media["M1"].metrics.get("reach") == 777    # prior metrics preserved
+    assert led.imported_media["M1"].metrics.get("reach") == 777  # prior metrics preserved
 
 
 def test_imported_path_threads_platform_like_record_metrics(tmp_path, monkeypatch):
@@ -123,12 +139,15 @@ def test_imported_path_threads_platform_like_record_metrics(tmp_path, monkeypatc
     led = _led(cfg, [ImportedMedia(media_id="M1", permalink="https://ig/reel/A/", product_type="REELS")])
     seen = []
     real = track._missing_high_weight
+
     def spy(metrics, weights, platform=None):
         seen.append(platform)
         return real(metrics, weights, platform)
+
     monkeypatch.setattr(track, "_missing_high_weight", spy)
-    track.pull_imported_insights(led, cfg, get=_insights_get({
-        "M1": _reels_insights(reach=1000, saved=50, shares=10, likes=200, comments=5)}))
+    track.pull_imported_insights(
+        led, cfg, get=_insights_get({"M1": _reels_insights(reach=1000, saved=50, shares=10, likes=200, comments=5)})
+    )
     assert seen, "_missing_high_weight was never called on the imported path"
     # every call on this IG-only path must carry Platform.instagram — never the fail-open None default
     assert all(p is Platform.instagram for p in seen), f"expected all Platform.instagram, got {seen}"
@@ -138,32 +157,52 @@ def test_scope_refusal_writes_insights_blocked_breadcrumb(tmp_path, monkeypatch)
     # A Meta permission/OAuth refusal on an imported row must set the LOUD insights_blocked breadcrumb
     # (doctor + Home strip) without crashing the pull — same perm body as test_graph_insights.
     cfg = _cfg(tmp_path, monkeypatch)
-    led = _led(cfg, [ImportedMedia(media_id="M1", permalink="https://ig/reel/A/", product_type="REELS",
-                                   metrics={"reach": 42})])
-    perm = {"error": {"code": 10, "type": "OAuthException",
-                      "message": "(#10) Application does not have permission for this action"}}
+    led = _led(
+        cfg, [ImportedMedia(media_id="M1", permalink="https://ig/reel/A/", product_type="REELS", metrics={"reach": 42})]
+    )
+    perm = {
+        "error": {
+            "code": 10,
+            "type": "OAuthException",
+            "message": "(#10) Application does not have permission for this action",
+        }
+    }
     track.pull_imported_insights(led, cfg, get=_insights_get({"M1": _Resp(400, perm)}))
     assert cfg.insights_blocked_path.exists()
     assert json.loads(cfg.insights_blocked_path.read_text()) == {"blocked": True}
-    assert led.imported_media["M1"].metrics.get("reach") == 42    # prior snapshot preserved
+    assert led.imported_media["M1"].metrics.get("reach") == 42  # prior snapshot preserved
 
 
 def test_scope_refusal_on_one_row_continues_and_fills_others(tmp_path, monkeypatch):
     # Scope refusal on one row must not abort the loop — other rows still fill; the failing row keeps
     # its prior snapshot. Order M2 (success) before M1 (scope block) so the breadcrumb survives the pull.
     cfg = _cfg(tmp_path, monkeypatch)
-    perm = {"error": {"code": 10, "type": "OAuthException",
-                      "message": "(#10) Application does not have permission for this action"}}
-    led = _led(cfg, [
-        ImportedMedia(media_id="M2", permalink="https://ig/reel/B/", product_type="REELS"),
-        ImportedMedia(media_id="M1", permalink="https://ig/reel/A/", product_type="REELS",
-                      metrics={"reach": 99})])
-    track.pull_imported_insights(led, cfg, get=_insights_get({
-        "M2": _reels_insights(reach=500, saved=20),
-        "M1": _Resp(400, perm),
-    }))
-    assert led.imported_media["M2"].metrics.get("reach") == 500     # sibling row filled
-    assert led.imported_media["M1"].metrics.get("reach") == 99      # scope-blocked row preserved
+    perm = {
+        "error": {
+            "code": 10,
+            "type": "OAuthException",
+            "message": "(#10) Application does not have permission for this action",
+        }
+    }
+    led = _led(
+        cfg,
+        [
+            ImportedMedia(media_id="M2", permalink="https://ig/reel/B/", product_type="REELS"),
+            ImportedMedia(media_id="M1", permalink="https://ig/reel/A/", product_type="REELS", metrics={"reach": 99}),
+        ],
+    )
+    track.pull_imported_insights(
+        led,
+        cfg,
+        get=_insights_get(
+            {
+                "M2": _reels_insights(reach=500, saved=20),
+                "M1": _Resp(400, perm),
+            }
+        ),
+    )
+    assert led.imported_media["M2"].metrics.get("reach") == 500  # sibling row filled
+    assert led.imported_media["M1"].metrics.get("reach") == 99  # scope-blocked row preserved
     assert json.loads(cfg.insights_blocked_path.read_text()) == {"blocked": True}
 
 

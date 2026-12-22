@@ -2,11 +2,12 @@
 """Consult the OS keyring FIRST for operator secrets; fail-open to Settings/.env on READ when the
 keyring extra is absent, the backend is unavailable, or no entry exists. WRITES for the
 secret env keys route ONLY to keyring (never plaintext .env) via golive._dual_write."""
+
 from __future__ import annotations
 import logging
 
 _log = logging.getLogger("fanops.secret_provider")
-_backend_warned = False   # broken-keyring breadcrumb fires ONCE per process (fail-open house norm)
+_backend_warned = False  # broken-keyring breadcrumb fires ONCE per process (fail-open house norm)
 _SERVICE = "fanops"
 _SECRET_KEYS = frozenset({"ZERNIO_API_KEY", "META_GRAPH_TOKEN"})
 _PER_HANDLE_TOKEN_PREFIX = "META_GRAPH_TOKEN__"
@@ -19,17 +20,20 @@ def is_secret_env_key(key: str) -> bool:
 
 def _keyring_get_password(service: str, username: str) -> str | None:
     import keyring  # noqa: PLC0415 — lazy; optional [keyring] extra
+
     return keyring.get_password(service, username)
 
 
 def _keyring_set_password(service: str, username: str, password: str) -> None:
     import keyring  # noqa: PLC0415 — lazy; optional [keyring] extra
+
     keyring.set_password(service, username, password)
 
 
 def _keyring_delete_password(service: str, username: str) -> None:
     import keyring  # noqa: PLC0415 — lazy; optional [keyring] extra
     import keyring.errors  # noqa: PLC0415
+
     try:
         keyring.delete_password(service, username)
     except keyring.errors.PasswordDeleteError:
@@ -57,8 +61,12 @@ def get_secret(env_key: str, *, quiet: bool = False) -> str | None:
         global _backend_warned
         if not quiet and not _backend_warned:
             _backend_warned = True
-            _log.warning("keyring read unavailable for %s (fail-open to env; further keyring errors "
-                         "this process are suppressed): %s", env_key, exc)
+            _log.warning(
+                "keyring read unavailable for %s (fail-open to env; further keyring errors "
+                "this process are suppressed): %s",
+                env_key,
+                exc,
+            )
         return None
     if raw is None:
         return None

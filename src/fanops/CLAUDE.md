@@ -29,8 +29,7 @@
   `validation_gate.learning_validated(cfg)` (`validation_gate.py::learning_validated`). (`casting_bias` was removed with the
   P11 casting teardown.) Adding a new learning signal = same shape: off by default, frozen until validated,
   generation/schedule only.
-- **Never mass-reformat** (no `black`/`ruff format`; compact one-liner style is deliberate — pyproject comments).
-  Never run live `fanops` verbs speculatively (they hit Zernio/Meta Graph).
+- **Never run live `fanops` verbs speculatively** (they hit Zernio/Meta Graph).
 
 ## Traps that waste an edit or a deletion
 

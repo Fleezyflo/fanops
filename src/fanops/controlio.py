@@ -4,6 +4,7 @@ atomic-write body — exactly the correctness-critical code (unique temp + os.re
 where a future hardening of one copy would silently skip the other. ONE implementation now; both modules
 route through it. NB the LEDGER has its own writer (fixed .json.tmp + 0600, single-writer-under-flock) —
 deliberately NOT merged here; this pair is for the multi-writer, operator-hand-editable control files."""
+
 from __future__ import annotations
 import contextlib
 import json
@@ -22,11 +23,12 @@ M = TypeVar("M", bound=BaseModel)
 @contextlib.contextmanager
 def control_file_txn(lock_path: Path, *, mkdir_parent: bool = False):
     """Serialize a control-file mutator's read-modify-write under `lock_path` (fcntl flock via ledger).
-    Lazy import avoids a module-load cycle with accounts/persona_store. `mkdir_parent` for personas lock
-  on a fresh root."""
+      Lazy import avoids a module-load cycle with accounts/persona_store. `mkdir_parent` for personas lock
+    on a fresh root."""
     if mkdir_parent:
         lock_path.parent.mkdir(parents=True, exist_ok=True)
     from fanops.ledger import _file_lock
+
     with _file_lock(lock_path):
         yield
 
@@ -42,10 +44,12 @@ def write_json_atomic(p: Path, raw: object) -> None:
     p.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=str(p.parent), prefix=p.name + ".", suffix=".tmp")
     try:
-        with os.fdopen(fd, "w") as fh: fh.write(json.dumps(raw, indent=2) + "\n")
-        os.replace(tmp, p)                               # atomic: never a half-written file
+        with os.fdopen(fd, "w") as fh:
+            fh.write(json.dumps(raw, indent=2) + "\n")
+        os.replace(tmp, p)  # atomic: never a half-written file
     except BaseException:
-        with contextlib.suppress(OSError): os.unlink(tmp)   # best-effort cleanup; re-raise the real error
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)  # best-effort cleanup; re-raise the real error
         raise
 
 
@@ -56,11 +60,14 @@ def write_text_atomic(p: Path, text: str, *, mode: int | None = None) -> None:
     p.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=str(p.parent), prefix=p.name + ".", suffix=".tmp")
     try:
-        with os.fdopen(fd, "w") as fh: fh.write(text)
-        if mode is not None: os.chmod(tmp, mode)
+        with os.fdopen(fd, "w") as fh:
+            fh.write(text)
+        if mode is not None:
+            os.chmod(tmp, mode)
         os.replace(tmp, p)
     except BaseException:
-        with contextlib.suppress(OSError): os.unlink(tmp)
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
         raise
 
 
@@ -71,12 +78,17 @@ def write_bytes_atomic(p: Path, data: bytes, *, mode: int | None = None) -> None
     p.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=str(p.parent), prefix=p.name + ".", suffix=".tmp")
     try:
-        os.write(fd, data); os.close(fd); fd = -1
-        if mode is not None: os.chmod(tmp, mode)
+        os.write(fd, data)
+        os.close(fd)
+        fd = -1
+        if mode is not None:
+            os.chmod(tmp, mode)
         os.replace(tmp, p)
     except BaseException:
-        if fd >= 0: os.close(fd)
-        with contextlib.suppress(OSError): os.unlink(tmp)
+        if fd >= 0:
+            os.close(fd)
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
         raise
 
 

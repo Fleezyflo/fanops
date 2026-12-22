@@ -3,6 +3,7 @@ lift; likes ~ noise. lift_score WHITELISTS keys (FIX F23/F42 — unknown fields 
 ignored, never KeyError). pull_metrics binds the metrics reader per-account through _default_list_posts
 (the Zernio analytics sweep), stays injectable for tests; rows match
 published/analyzed posts by submission_id."""
+
 from __future__ import annotations
 import json
 from datetime import datetime, timedelta, timezone
@@ -23,11 +24,13 @@ from fanops.timeutil import iso_z
 # full key set — a metric absent from it contributes 0), so tuning the optimization target is a
 # config edit, not a deploy. Absent override -> these defaults stand.
 
+
 def _metrics_trackable(cfg: Config, sid: Optional[str]) -> bool:
     # dryrun-boundary M2: only a REAL backend id is trackable. The old `dryrun_` money-loop branch is
     # gone — post-M1 a dryrun post halts `queued` and never reaches a distribution state, so it is never
     # in the pollable set here anyway; there is no dryrun learning loop left to feed.
     return bool(sid) and is_real_submission_id(sid)
+
 
 _W = {"saves": 4.0, "shares": 4.0, "retention": 3.0, "reach": 0.001, "likes": 0.05}
 # T4 (honest lift): a weight at/above this is a PRIMARY signal (saves/shares/retention). When a primary
@@ -44,11 +47,12 @@ _HIGH_WEIGHT = 1.0
 _LIFT_KEYS = frozenset({"likes", "comments", "shares", "saves", "reach", "views"})
 _PLATFORM_METRICS: dict[Platform, frozenset[str]] = {
     Platform.instagram: _LIFT_KEYS,
-    Platform.tiktok:    _LIFT_KEYS,
-    Platform.youtube:   _LIFT_KEYS,
-    Platform.facebook:  _LIFT_KEYS,
-    Platform.twitter:   _LIFT_KEYS,
+    Platform.tiktok: _LIFT_KEYS,
+    Platform.youtube: _LIFT_KEYS,
+    Platform.facebook: _LIFT_KEYS,
+    Platform.twitter: _LIFT_KEYS,
 }
+
 
 def _platform_delivers(platform: Optional[Platform], key: str) -> bool:
     # True unless `platform` is a KNOWN Platform whose capability set provably EXCLUDES `key`. Fail-OPEN:
@@ -58,10 +62,17 @@ def _platform_delivers(platform: Optional[Platform], key: str) -> bool:
     caps = _PLATFORM_METRICS.get(platform)
     return caps is None or key in caps
 
+
 ListPosts = Callable[[str], list[dict]]
 
-def _shape_proves_learning(metrics: dict, *, weights: Optional[dict] = None,
-                           platform: Optional[Platform] = None, require_ig_retention: bool = False) -> bool:
+
+def _shape_proves_learning(
+    metrics: dict,
+    *,
+    weights: Optional[dict] = None,
+    platform: Optional[Platform] = None,
+    require_ig_retention: bool = False,
+) -> bool:
     """True when a live analyzed row proves the metric field-shape for learning unfreeze. Fails closed
     on present-but-null primaries (D1), reach-only / likes-only noise, and a degraded row (missing
     saves — reach+shares is not enough). A full platform-available primary set always proves. `reach`
@@ -73,29 +84,29 @@ def _shape_proves_learning(metrics: dict, *, weights: Optional[dict] = None,
     if LIFT_SCORE not in metrics:
         return False
     w = _W if weights is None else weights
-    raw = {k: v for k, v in metrics.items()
-           if k not in (LIFT_SCORE, "lift_degraded", "lift_missing_keys")}
+    raw = {k: v for k, v in metrics.items() if k not in (LIFT_SCORE, "lift_degraded", "lift_missing_keys")}
     for k, wt in w.items():
         if not (isinstance(wt, (int, float)) and not isinstance(wt, bool) and wt >= _HIGH_WEIGHT):
             continue
         if k in raw and (raw[k] is None or not isinstance(raw[k], (int, float)) or isinstance(raw[k], bool)):
-            return False                                    # D1: explicit null/non-numeric in the live row
+            return False  # D1: explicit null/non-numeric in the live row
     if require_ig_retention and platform is Platform.instagram:
-        r = metrics.get("retention")                        # flag ON: IG must show retention to prove (the Zernio map omits it)
+        r = metrics.get("retention")  # flag ON: IG must show retention to prove (the Zernio map omits it)
         if not (isinstance(r, (int, float)) and not isinstance(r, bool)):
-            return False                                    # Instagram without retention -> unproven
+            return False  # Instagram without retention -> unproven
     if not _missing_high_weight(metrics, weights, platform):
-        return True                                         # full primary set (platform-available keys present)
+        return True  # full primary set (platform-available keys present)
     has_reach = isinstance(metrics.get("reach"), (int, float)) and not isinstance(metrics.get("reach"), bool)
     has_saves = isinstance(metrics.get("saves"), (int, float)) and not isinstance(metrics.get("saves"), bool)
     has_shares = isinstance(metrics.get("shares"), (int, float)) and not isinstance(metrics.get("shares"), bool)
     if has_reach and has_saves:
-        return True                                         # reach + saves proves
+        return True  # reach + saves proves
     if platform is Platform.tiktok and has_reach and has_shares:
-        return True                                         # TikTok pin: reach+shares still proves without saves
+        return True  # TikTok pin: reach+shares still proves without saves
     if has_saves:
-        return True                                         # Zernio-shaped: saves lands without reach
+        return True  # Zernio-shaped: saves lands without reach
     return False
+
 
 # MOL-84 half 1 (13e-2=A): keys to CARRY FORWARD from a prior snapshot when a poll cycle DROPS them. The
 # high-weight primaries (saves/shares/retention) were already protected via _missing_high_weight, but reach
@@ -110,8 +121,9 @@ def _shape_proves_learning(metrics: dict, *, weights: Optional[dict] = None,
 def _carry_forward_keys(metrics: dict, weights: Optional[dict], platform: Optional[Platform] = None) -> list[str]:
     keys = set(_missing_high_weight(metrics, weights, platform))
     if _platform_delivers(platform, "reach") and metrics.get("reach") is None:
-        keys.add("reach")                                  # reach: no longer exempt from carry-forward
+        keys.add("reach")  # reach: no longer exempt from carry-forward
     return sorted(keys)
+
 
 def _missing_high_weight(metrics: dict, weights: Optional[dict], platform: Optional[Platform] = None) -> list[str]:
     """The ACTIVE high-weight keys absent from this row (sorted). Judged against the ACTIVE weight map
@@ -124,10 +136,16 @@ def _missing_high_weight(metrics: dict, weights: Optional[dict], platform: Optio
     lift_degraded marker stays PERMANENT for a metric the platform can never emit. Fail-OPEN: platform
     None/unknown counts every absent key exactly as before (the platform-less path is byte-identical)."""
     w = _W if weights is None else weights
-    return sorted(k for k, wt in w.items()
-                  if isinstance(wt, (int, float)) and not isinstance(wt, bool) and wt >= _HIGH_WEIGHT
-                  and _platform_delivers(platform, k)   # skip a key this platform structurally can't emit
-                  and metrics.get(k) is None)    # absent OR present-but-null (.get -> None for both)
+    return sorted(
+        k
+        for k, wt in w.items()
+        if isinstance(wt, (int, float))
+        and not isinstance(wt, bool)
+        and wt >= _HIGH_WEIGHT
+        and _platform_delivers(platform, k)  # skip a key this platform structurally can't emit
+        and metrics.get(k) is None
+    )  # absent OR present-but-null (.get -> None for both)
+
 
 def lift_score(metrics: dict, weights: Optional[dict] = None) -> float:
     # weights=None -> the in-code DEFAULT _W (existing callers/tests unchanged). A tuning.json
@@ -140,14 +158,22 @@ def lift_score(metrics: dict, weights: Optional[dict] = None) -> float:
             total += float(w[k]) * float(v)
     return round(total, 4)
 
+
 def _captured_offsets(post) -> set[str]:
     # The cadence offsets already present in a post's series (P3). 'legacy' (the migration tag) rides
     # along harmlessly — it is not a CADENCE_OFFSETS member, so it never blocks a real future poll.
     return {r.get("offset") for r in post.metrics_series if isinstance(r, dict)}
 
-def record_metrics(led: Ledger, post_id: str, metrics: dict, *,
-                   weights: Optional[dict] = None, offset: Optional[str] = None,
-                   captured_at: Optional[str] = None) -> Ledger:
+
+def record_metrics(
+    led: Ledger,
+    post_id: str,
+    metrics: dict,
+    *,
+    weights: Optional[dict] = None,
+    offset: Optional[str] = None,
+    captured_at: Optional[str] = None,
+) -> Ledger:
     # P3: a PUBLISHED post flips to analyzed on the first matched poll (terminal UNCHANGED); an
     # already-ANALYZED post stays analyzed but remains RE-POLLABLE so its metrics_series accumulates later
     # cadence offsets across the year. A non-(published|analyzed) post — failed/error/rejected/
@@ -164,17 +190,21 @@ def record_metrics(led: Ledger, post_id: str, metrics: dict, *,
     # (the series shows the drop; latest-wins must not regress lift). weights is the resolved override
     # (None -> default _W) threaded from pull_metrics; Post.metrics stays the LATEST snapshot (no offset/
     # captured_at keys) so every existing reader is byte-identical.
-    prior_metrics = {k: v for k, v in (post.metrics or {}).items()
-                     if k not in (LIFT_SCORE, "lift_degraded", "lift_missing_keys")}
-    recovered = {k: prior_metrics[k] for k in _carry_forward_keys(metrics, weights, post.platform)
-                 if prior_metrics.get(k) is not None}     # MOL-84: reach now carried like the primaries
+    prior_metrics = {
+        k: v for k, v in (post.metrics or {}).items() if k not in (LIFT_SCORE, "lift_degraded", "lift_missing_keys")
+    }
+    recovered = {
+        k: prior_metrics[k]
+        for k in _carry_forward_keys(metrics, weights, post.platform)
+        if prior_metrics.get(k) is not None
+    }  # MOL-84: reach now carried like the primaries
     merged = {**metrics, **recovered}
     post.metrics = {**merged, LIFT_SCORE: lift_score(merged, weights)}
     # T4: ADDITIVE honest-lift marker (NOT a scoring change — lift_score is untouched). When a primary
     # weighted metric is absent from the MERGED row, the objective is partial; surface it so the operator
     # does not trust a degraded lift as a full one. Marker keys are not weights, so a later lift_score
     # ignores them. Absent any missing primary key -> no marker -> byte-identical to today.
-    missing = _missing_high_weight(merged, weights, post.platform)   # MOL-18b: platform-aware, not permanent
+    missing = _missing_high_weight(merged, weights, post.platform)  # MOL-18b: platform-aware, not permanent
     if missing:
         post.metrics["lift_degraded"] = True
         post.metrics["lift_missing_keys"] = missing
@@ -190,8 +220,7 @@ def record_metrics(led: Ledger, post_id: str, metrics: dict, *,
     return led
 
 
-def pull_imported_insights(led: Ledger, cfg: Config, *, get=None,
-                           now: Optional[datetime] = None) -> Ledger:
+def pull_imported_insights(led: Ledger, cfg: Config, *, get=None, now: Optional[datetime] = None) -> Ledger:
     """ledger-rebuild M3: fill metrics for every ImportedMedia row (a live-only IG post) by its media_id,
     via the SOLE-SOURCE Graph media-insights read. Mirrors the Post metrics path — merge (carrying forward a
     dropped primary key so a partial pull never regresses the snapshot) + lift_score + the append-only
@@ -204,6 +233,7 @@ def pull_imported_insights(led: Ledger, cfg: Config, *, get=None,
     for hermetic tests."""
     from fanops import meta_graph
     from fanops.errors import MetaInsightsScopeError
+
     now = now or datetime.now(timezone.utc)
     weights = cfg.tuning().get("lift_weights")
     log = get_logger(cfg)
@@ -214,28 +244,35 @@ def pull_imported_insights(led: Ledger, cfg: Config, *, get=None,
         # creds — byte-identical to before.
         creds = meta_graph.resolve_meta_creds(cfg, handle=im.account)
         try:
-            vals = meta_graph.media_insights(cfg, mid, im.product_type, get=get, creds=creds)   # None on transient/unresolved; refuses empty-metric pre-flight
+            vals = meta_graph.media_insights(
+                cfg, mid, im.product_type, get=get, creds=creds
+            )  # None on transient/unresolved; refuses empty-metric pre-flight
         except MetaInsightsScopeError:
             meta_graph._set_insights_blocked(cfg)
             log("imported_insights", mid, "scope_blocked")
             continue
         if not vals:
-            continue                                             # transient / unresolved product_type -> preserve prior, re-poll next pass
+            continue  # transient / unresolved product_type -> preserve prior, re-poll next pass
         meta_graph._clear_insights_blocked(cfg)
-        prior_metrics = {k: v for k, v in (im.metrics or {}).items()
-                         if k not in (LIFT_SCORE, "lift_degraded", "lift_missing_keys")}
+        prior_metrics = {
+            k: v for k, v in (im.metrics or {}).items() if k not in (LIFT_SCORE, "lift_degraded", "lift_missing_keys")
+        }
         # MOL-84 half 2 (13e-1=YES): thread the platform into the weighting calls EXACTLY as record_metrics
         # threads post.platform. This path is IG-only by construction (its sole caller enumerates
         # credentialed IG handles via Graph media), so Platform.instagram is the row's true platform — the
         # capability model then applies here as it does on the Post path, not the fail-open platform-None
         # default that silently skipped it. reach carry-forward (half 1) rides the same _carry_forward_keys.
-        recovered = {k: prior_metrics[k] for k in _carry_forward_keys(vals, weights, Platform.instagram)
-                     if prior_metrics.get(k) is not None}         # carry a dropped primary/reach key forward (no regression)
+        recovered = {
+            k: prior_metrics[k]
+            for k in _carry_forward_keys(vals, weights, Platform.instagram)
+            if prior_metrics.get(k) is not None
+        }  # carry a dropped primary/reach key forward (no regression)
         merged = {**vals, **recovered}
         new_metrics = {**merged, LIFT_SCORE: lift_score(merged, weights)}
         missing = _missing_high_weight(merged, weights, Platform.instagram)
         if missing:
-            new_metrics["lift_degraded"] = True; new_metrics["lift_missing_keys"] = missing
+            new_metrics["lift_degraded"] = True
+            new_metrics["lift_missing_keys"] = missing
         # append-only series: one SPARSE row per pull, keyed by a monotonic offset (ImportedMedia has no
         # published_at cadence — the count-of-rows is a stable, never-duplicated tick).
         offset = f"pull{len(im.metrics_series)}"
@@ -245,8 +282,9 @@ def pull_imported_insights(led: Ledger, cfg: Config, *, get=None,
     return led
 
 
-def _metrics_client_for(cfg: Config, backend: str, submission_ids: Optional[list[str]], *,
-                        since: Optional[str] = None) -> ListPosts:
+def _metrics_client_for(
+    cfg: Config, backend: str, submission_ids: Optional[list[str]], *, since: Optional[str] = None
+) -> ListPosts:
     # One backend's metrics fetcher. zernio sweeps its analytics once and matches each row to these ids
     # (Zernio post ids and platform post ids), from `since` (the oldest post's day).
     # An unknown backend FAILS CLOSED + legibly (mirrors #251-#263): a stale FANOPS_POSTER already
@@ -254,11 +292,14 @@ def _metrics_client_for(cfg: Config, backend: str, submission_ids: Optional[list
     # not a silent fallback. Lazy imports keep requests/zernio off the dryrun/core path.
     if backend == "zernio":
         from fanops.post.metrics.zernio_read import ZernioMetricsClient
+
         return ZernioMetricsClient(cfg, keys=submission_ids, since=since).list_posts
     raise ValueError(f"unknown backend {backend!r}: no metrics client (expected zernio)")
 
-def _default_list_posts(cfg: Config, *, submission_ids: Optional[list[str]] = None,
-                        posts: Optional[list] = None) -> ListPosts:
+
+def _default_list_posts(
+    cfg: Config, *, submission_ids: Optional[list[str]] = None, posts: Optional[list] = None
+) -> ListPosts:
     # Backend-polymorphic. `posts` (per-post routing, zernio): group the pollable posts by RESOLVED backend
     # (an accounts.json `backends` override -> else the global FANOPS_POSTER) and fetch each group from its
     # own client, concatenating the rows. A post on a channel routed nowhere (no provider, or a retired
@@ -268,33 +309,50 @@ def _default_list_posts(cfg: Config, *, submission_ids: Optional[list[str]] = No
     if posts is None:
         return _metrics_client_for(cfg, cfg.poster_backend, submission_ids)
     from fanops.accounts import load_accounts_safe
+
     accounts, err = load_accounts_safe(cfg)
-    if err: get_logger(cfg)("backend_route", "accounts", "load_failed_global_fallback", err=err)
+    if err:
+        get_logger(cfg)("backend_route", "accounts", "load_failed_global_fallback", err=err)
     groups: dict[str, list[str]] = {}
     oldest: Optional[str] = None
     for p in posts:
-        if not p.submission_id: continue
-        backend = accounts.effective_provider(p.account, p.platform)   # H1: per-channel provider, NOT the global fallback
-        if backend is None: continue                                   # no provider -> don't dryrun-default a live post's metrics
+        if not p.submission_id:
+            continue
+        backend = accounts.effective_provider(
+            p.account, p.platform
+        )  # H1: per-channel provider, NOT the global fallback
+        if backend is None:
+            continue  # no provider -> don't dryrun-default a live post's metrics
         keys = groups.setdefault(backend, [])
         keys.append(p.submission_id)
         if backend == "zernio":
             # Zernio reads a post it did not publish by the platform's own id (a reel published before Zernio).
-            if p.media_id: keys.append(p.media_id)
+            if p.media_id:
+                keys.append(p.media_id)
             day = (p.published_at or "")[:10]
-            if day and (oldest is None or day < oldest): oldest = day
-    floor = (datetime.now(timezone.utc) - timedelta(days=365)).date().isoformat()   # Zernio's range is <= 366 days
+            if day and (oldest is None or day < oldest):
+                oldest = day
+    floor = (datetime.now(timezone.utc) - timedelta(days=365)).date().isoformat()  # Zernio's range is <= 366 days
     since = max(oldest, floor) if oldest else None
     fetchers = [_metrics_client_for(cfg, b, ids, since=since) for b, ids in groups.items()]
+
     def fetch(window: str = "30d") -> list[dict]:
         rows: list[dict] = []
         for f in fetchers:
             rows.extend(f(window))
         return rows
+
     return fetch
 
-def pull_metrics(led: Ledger, cfg: Config, *, list_posts: Optional[ListPosts] = None,
-                 window: str = "30d", now: Optional[datetime] = None) -> Ledger:
+
+def pull_metrics(
+    led: Ledger,
+    cfg: Config,
+    *,
+    list_posts: Optional[ListPosts] = None,
+    window: str = "30d",
+    now: Optional[datetime] = None,
+) -> Ledger:
     # Clock injected (tests pass `now`; real callers default to UTC now — mirrors approve_post's
     # now_iso). The fetch id-set + match-set are PUBLISHED OR ANALYZED (P3): an analyzed post stays
     # re-pollable so its series accumulates later cadence offsets. due_offset returns None once a post's
@@ -305,28 +363,38 @@ def pull_metrics(led: Ledger, cfg: Config, *, list_posts: Optional[ListPosts] = 
     now = now or datetime.now(timezone.utc)
     pollable = (PostState.published, PostState.analyzed)
     fetch = list_posts or _default_list_posts(
-        cfg, posts=[p for p in led.posts.values()
-                    if p.submission_id and p.state in pollable])      # per-post backend routing (zernio)
+        cfg, posts=[p for p in led.posts.values() if p.submission_id and p.state in pollable]
+    )  # per-post backend routing (zernio)
     # Resolve the operator's lift-weight override ONCE per pull (audit b) and thread it down so the
     # real metrics path scores against the tuned optimization target; None -> the default _W.
     weights = cfg.tuning().get("lift_weights")
     log = get_logger(cfg)
     by_sub = {}
     for p in led.posts.values():
-        if not (p.submission_id and p.state in pollable): continue
+        if not (p.submission_id and p.state in pollable):
+            continue
         if not _metrics_trackable(cfg, p.submission_id):
-            log("track", p.id, "skip_unreal_submission_id", sub=p.submission_id)   # CULM-3: fanops_ token -> can't attribute
+            log(
+                "track", p.id, "skip_unreal_submission_id", sub=p.submission_id
+            )  # CULM-3: fanops_ token -> can't attribute
             continue
         by_sub[p.submission_id] = p
-        if p.media_id: by_sub.setdefault(p.media_id, p)            # a Zernio row may match by the platform's own id
+        if p.media_id:
+            by_sub.setdefault(p.media_id, p)  # a Zernio row may match by the platform's own id
     for row in fetch(window):
         post = by_sub.get(row.get("postSubmissionId"))
         if post is not None:
             # ALWAYS record on a match (preserves the first-poll published->analyzed flip + the LATEST
             # snapshot, R1); the due offset gates ONLY whether a new time-series ROW is appended.
             off = due_offset(post.published_at, _captured_offsets(post), now)
-            record_metrics(led, post.id, row.get("metrics", {}), weights=weights,
-                           offset=off, captured_at=(iso_z(now) if off else None))
+            record_metrics(
+                led,
+                post.id,
+                row.get("metrics", {}),
+                weights=weights,
+                offset=off,
+                captured_at=(iso_z(now) if off else None),
+            )
     _auto_validate_metrics_shape(led, cfg)
     return led
 
@@ -334,7 +402,8 @@ def pull_metrics(led: Ledger, cfg: Config, *, list_posts: Optional[ListPosts] = 
 def _stamp_metrics_confirmed(cfg: Config) -> None:
     """Merge the auto-validation stamp into cutover.json (atomic, every other key kept) — the file
     validation_gate.learning_validated reads."""
-    from fanops.errors import fail_open                  # lazy: track keeps its errors import call-time
+    from fanops.errors import fail_open  # lazy: track keeps its errors import call-time
+
     p = cfg.cutover_path
     state: dict = {}
     if p.exists():
@@ -353,20 +422,32 @@ def _auto_validate_metrics_shape(led: Ledger, cfg: Config) -> None:
     and never stamps. Idempotent (skips once confirmed)."""
     log = get_logger(cfg)
     if not cfg.is_live:
-        log("learning", "auto_validate", "frozen_not_live"); return   # dryrun never proves a real shape
+        log("learning", "auto_validate", "frozen_not_live")
+        return  # dryrun never proves a real shape
     from fanops.validation_gate import learning_validated
+
     if learning_validated(cfg):
-        return                                                   # already proven -> not frozen, nothing to explain
+        return  # already proven -> not frozen, nothing to explain
     weights = cfg.tuning().get("lift_weights")
-    require_ig_ret = cfg.ig_retention_proof                       # MOL-18c: default OFF; fail-open per-row inside the proof
+    require_ig_ret = cfg.ig_retention_proof  # MOL-18c: default OFF; fail-open per-row inside the proof
     analyzed = [p for p in led.posts.values() if p.state is PostState.analyzed and LIFT_SCORE in p.metrics]
-    proven = next((p for p in analyzed if _shape_proves_learning(
-        p.metrics, weights=weights, platform=p.platform, require_ig_retention=require_ig_ret)), None)
-    if proven is None:                                           # XC-4: name WHY learning stays frozen, per branch
+    proven = next(
+        (
+            p
+            for p in analyzed
+            if _shape_proves_learning(
+                p.metrics, weights=weights, platform=p.platform, require_ig_retention=require_ig_ret
+            )
+        ),
+        None,
+    )
+    if proven is None:  # XC-4: name WHY learning stays frozen, per branch
         if not analyzed:
-            log("learning", "auto_validate", "frozen_no_analyzed_metric")    # no analyzed row yet (waiting on a pull)
+            log("learning", "auto_validate", "frozen_no_analyzed_metric")  # no analyzed row yet (waiting on a pull)
         else:
-            log("learning", "auto_validate", "frozen_all_degraded", n=len(analyzed))   # rows exist, all missing a primary key
+            log(
+                "learning", "auto_validate", "frozen_all_degraded", n=len(analyzed)
+            )  # rows exist, all missing a primary key
         return
-    _stamp_metrics_confirmed(cfg)                                # real data proved it
-    log("learning", "auto_validate", "unfrozen_on_real_metric", post=proven.id)   # the proof landed
+    _stamp_metrics_confirmed(cfg)  # real data proved it
+    log("learning", "auto_validate", "unfrozen_on_real_metric", post=proven.id)  # the proof landed

@@ -1,4 +1,5 @@
 """The keeper keeps the production venv equal to uv.lock (`daemon._sync_locked_deps`), and checks on every quiet pass."""
+
 from __future__ import annotations
 
 import subprocess
@@ -69,8 +70,10 @@ def test_pip_installs_the_pinned_uv_first_when_the_venv_lacks_it(monkeypatch):
     assert calls == [[sys.executable, "-m", "pip", "install", f"uv=={_pin()}"], _CHECK, _SYNC]
 
 
-@pytest.mark.parametrize("has_uv, answers", [(False, [(1, "ERROR: first\nERROR: last")]),
-                                             (True, [(1, ""), (1, "error: first\n  cause: ERROR: last\n")])])
+@pytest.mark.parametrize(
+    "has_uv, answers",
+    [(False, [(1, "ERROR: first\nERROR: last")]), (True, [(1, ""), (1, "error: first\n  cause: ERROR: last\n")])],
+)
 def test_a_failed_step_is_not_ok_and_names_the_last_stderr_line(monkeypatch, has_uv, answers):
     monkeypatch.setattr(daemon, "_has_uv", lambda pin: has_uv)
     _runs(monkeypatch, *answers)
@@ -123,8 +126,10 @@ def test_a_failed_sync_restarts_nothing(quiet_pump, monkeypatch):
 @pytest.mark.parametrize("busy", ["young", "mid-pass"])
 def test_packages_never_change_under_a_busy_pump(quiet_pump, monkeypatch, busy):
     cfg, kicked = quiet_pump
-    if busy == "young": monkeypatch.setattr(daemon, "_pump_pid_age_s", lambda: (4321, 5))
-    else: monkeypatch.setattr("fanops.pipeline_run.run_held", lambda cfg: True)
+    if busy == "young":
+        monkeypatch.setattr(daemon, "_pump_pid_age_s", lambda: (4321, 5))
+    else:
+        monkeypatch.setattr("fanops.pipeline_run.run_held", lambda cfg: True)
     monkeypatch.setattr(daemon, "_sync_locked_deps", lambda: pytest.fail("synced under a busy pump"))
     assert daemon.ensure(cfg)["action"] == "none"
     assert kicked == []

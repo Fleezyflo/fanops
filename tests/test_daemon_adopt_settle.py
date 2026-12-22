@@ -27,11 +27,12 @@ def test_settle_covers_a_full_pass_plus_a_keeper_tick(tmp_path):
     # One pass interval + a keeper tick: a pump that never attests is adopted only after it, and disk never
     # moves under a younger pump (_fast_forward_checkout waits the same window).
     cfg = Config(root=tmp_path)
-    assert _adopt_settle_s(cfg) == 600 + KEEPER_POLL_INTERVAL_S      # no plist installed -> default interval
+    assert _adopt_settle_s(cfg) == 600 + KEEPER_POLL_INTERVAL_S  # no plist installed -> default interval
 
 
 def test_settle_tracks_the_installed_interval(tmp_path, monkeypatch):
     from fanops import daemon
+
     cfg = Config(root=tmp_path)
     monkeypatch.setattr(daemon, "installed_interval", lambda c: 1800)
     assert daemon._adopt_settle_s(cfg) == 1800 + KEEPER_POLL_INTERVAL_S
@@ -39,6 +40,7 @@ def test_settle_tracks_the_installed_interval(tmp_path, monkeypatch):
 
 def test_settle_survives_an_unreadable_interval(tmp_path, monkeypatch):
     from fanops import daemon
+
     cfg = Config(root=tmp_path)
     monkeypatch.setattr(daemon, "installed_interval", lambda c: None)
-    assert daemon._adopt_settle_s(cfg) == 600 + KEEPER_POLL_INTERVAL_S   # falls back, never 0 (0 = storm)
+    assert daemon._adopt_settle_s(cfg) == 600 + KEEPER_POLL_INTERVAL_S  # falls back, never 0 (0 = storm)

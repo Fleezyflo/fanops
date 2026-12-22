@@ -18,6 +18,7 @@ def _fake_grid(cmd, **kw):
         returncode = 0
         stderr = ""
         stdout = ""
+
     return R()
 
 
@@ -32,12 +33,16 @@ def test_keyframe_tmp_dir_is_unique_per_source(tmp_path, mocker):
     cfg = Config(root=tmp_path)
     src = tmp_path / "v.mp4"
     src.write_bytes(b"")
-    extract_frames_grid(str(src), 0.0, 7.0, fps=4.0, out_dir=str(tmp_path / "unused"),
-                        width=960, source_id="src_a", cfg=cfg)
-    extract_frames_grid(str(src), 0.0, 7.0, fps=4.0, out_dir=str(tmp_path / "unused"),
-                        width=960, source_id="src_b", cfg=cfg)
+    extract_frames_grid(
+        str(src), 0.0, 7.0, fps=4.0, out_dir=str(tmp_path / "unused"), width=960, source_id="src_a", cfg=cfg
+    )
+    extract_frames_grid(
+        str(src), 0.0, 7.0, fps=4.0, out_dir=str(tmp_path / "unused"), width=960, source_id="src_b", cfg=cfg
+    )
     assert len(captured) == 2
-    assert captured[0] != captured[1], "two sources sharing a window get the SAME tmp dir -> concurrent clobber/unlink race"
+    assert captured[0] != captured[1], (
+        "two sources sharing a window get the SAME tmp dir -> concurrent clobber/unlink race"
+    )
     assert "src_a" in captured[0] and "src_b" in captured[1]
 
 
@@ -52,8 +57,10 @@ def test_keyframe_tmp_dir_is_unique_per_window(tmp_path, mocker):
     cfg = Config(root=tmp_path)
     src = tmp_path / "v.mp4"
     src.write_bytes(b"")
-    extract_frames_grid(str(src), 0.0, 7.0, fps=4.0, out_dir=str(tmp_path / "unused"),
-                        width=960, source_id="src_a", cfg=cfg)
-    extract_frames_grid(str(src), 0.0, 12.0, fps=4.0, out_dir=str(tmp_path / "unused"),
-                        width=960, source_id="src_a", cfg=cfg)
+    extract_frames_grid(
+        str(src), 0.0, 7.0, fps=4.0, out_dir=str(tmp_path / "unused"), width=960, source_id="src_a", cfg=cfg
+    )
+    extract_frames_grid(
+        str(src), 0.0, 12.0, fps=4.0, out_dir=str(tmp_path / "unused"), width=960, source_id="src_a", cfg=cfg
+    )
     assert captured[0] != captured[1], "same source, different windows must not share a tmp dir"

@@ -7,7 +7,10 @@ from fanops.ledger import Ledger
 from fanops.models import Source, SourceState
 from fanops.agentstep import write_request
 from fanops.pipeline_status import (
-    source_backlog, visible_source_ids, top_wait_line, source_wait_line,
+    source_backlog,
+    visible_source_ids,
+    top_wait_line,
+    source_wait_line,
 )
 
 

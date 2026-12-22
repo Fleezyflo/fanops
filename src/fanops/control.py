@@ -6,6 +6,7 @@ SILENTLY when it was absent, so a missing brief produced ungrounded clips with z
 the fix: load_guidance is fail-OPEN but LOUD (missing/empty/oversize each log a WARNING and degrade
 to a bounded/empty string; an autonomous run never crashes on a bad brief). The hard "you actually
 need a brief" signal lives in doctor (a preflight), not here. Mirrors config.tuning()'s contract."""
+
 from __future__ import annotations
 import hashlib
 import logging
@@ -17,6 +18,7 @@ logger = logging.getLogger("fanops.control")
 # edit can't blow up the prompt (or the token bill) — 32 KiB is ample for a creative brief.
 _MAX_GUIDANCE_BYTES = 32_768
 
+
 def load_guidance(cfg: Config) -> str:
     """The brand brief from context.md, validated. Returns the file's text when present, non-empty,
     and within the byte bound. Missing / empty-or-whitespace / oversize / unreadable each log a
@@ -25,12 +27,11 @@ def load_guidance(cfg: Config) -> str:
     both call this; do not re-add a local _guidance)."""
     p = cfg.context_path
     if not p.exists():
-        logger.warning("no brand brief: %s is missing — clips/captions will be UNGROUNDED "
-                       "(run `fanops doctor`)", p)
+        logger.warning("no brand brief: %s is missing — clips/captions will be UNGROUNDED (run `fanops doctor`)", p)
         return ""
     try:
         text = p.read_text()
-    except OSError as e:                                  # unreadable (perms / vanished mid-read)
+    except OSError as e:  # unreadable (perms / vanished mid-read)
         logger.warning("could not read %s (%s) — proceeding UNGROUNDED", p, e)
         return ""
     if not text.strip():
@@ -40,9 +41,9 @@ def load_guidance(cfg: Config) -> str:
     if len(raw) > _MAX_GUIDANCE_BYTES:
         # truncate on a UTF-8 boundary (ignore a trailing partial multibyte char), warn loudly.
         text = raw[:_MAX_GUIDANCE_BYTES].decode("utf-8", "ignore")
-        logger.warning("brand brief %s exceeds %d bytes — truncating the injected guidance",
-                       p, _MAX_GUIDANCE_BYTES)
+        logger.warning("brand brief %s exceeds %d bytes — truncating the injected guidance", p, _MAX_GUIDANCE_BYTES)
     return text
+
 
 def guidance_sha(cfg: Config) -> str:
     """A 12-char fingerprint of the brand brief AS INJECTED (the load_guidance result, so it matches

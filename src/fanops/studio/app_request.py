@@ -4,6 +4,7 @@ Lifted out of app.py so route-group modules can import them directly without
 pulling in create_app. They close over flask.request + module imports only,
 never cfg/app — lazy current_app imports inside individual parsers preserve the
 original Flask import order and keep this module cycle-free."""
+
 from __future__ import annotations
 
 from collections import Counter
@@ -32,6 +33,7 @@ def _time_arg() -> str:
     # The datetime-local control submits naive LOCAL; convert to canonical UTC before the action sees it.
     # A Z/offset value passes through normalized; garbage passes through so reschedule_post raises 'bad time'.
     from flask import current_app
+
     cfg = current_app.config.get("FANOPS_CFG")
     return local_input_to_utc_z(request.form.get("new_time", ""), cfg=cfg)
 
@@ -58,11 +60,13 @@ def _month_arg() -> tuple[int, int]:
     try:
         from fanops.timeutil import _operator_zone
         from flask import current_app
+
         cfg = current_app.config.get("FANOPS_CFG")
         if cfg:
             zone = _operator_zone(cfg) or timezone.utc
     except Exception as exc:
         from fanops.errors import fail_open
+
         with fail_open("studio.app_request._month_arg"):
             raise exc
     today = datetime.now(zone).date()
@@ -84,6 +88,7 @@ def _account_arg():
     if not v or v.lower() == "all":
         return None
     from flask import current_app
+
     cfg = current_app.config.get("FANOPS_CFG")
     if cfg:
         return views.resolve_account_handle(v, cfg)
@@ -157,7 +162,9 @@ def _view_arg():
     # lanes; 'matrix' (or absent/unknown) -> the DEFAULT moment×account matrix. Read from request.args so it
     # rides the action/pagination URLs (R1).
     v = (request.args.get("view") or "").strip().lower()
-    return v if v in ("account", "list", "matrix", "lanes") else None   # RF6: 'lanes' = the account-first per-account lanes
+    return (
+        v if v in ("account", "list", "matrix", "lanes") else None
+    )  # RF6: 'lanes' = the account-first per-account lanes
 
 
 def _with_active(counts, active):
@@ -175,13 +182,23 @@ def _row_chips(rows, route, active):
     # derived from the POSTS in this list (never accounts.json — a retired account's history stays
     # filterable). Splatted into render_template; the _account_filter.html include reads these.
     counts = Counter((r["account"] if isinstance(r, dict) else r.account) for r in rows)
-    return {"chip_accounts": _with_active(counts, active), "chip_counts": dict(counts),
-            "chip_route": route, "chip_total": len(rows), "active": active}
+    return {
+        "chip_accounts": _with_active(counts, active),
+        "chip_counts": dict(counts),
+        "chip_route": route,
+        "chip_total": len(rows),
+        "active": active,
+    }
 
 
 def _card_chips(cards, active):
     # Chip context for Review (cards have no scalar account — collect surface accounts; a fan-out card
     # contributes to each surface's account). chip_total counts cards, the count map counts surfaces.
     counts = Counter(s.account for c in cards for s in c.surfaces)
-    return {"chip_accounts": _with_active(counts, active), "chip_counts": dict(counts),
-            "chip_route": "review", "chip_total": len(cards), "active": active}
+    return {
+        "chip_accounts": _with_active(counts, active),
+        "chip_counts": dict(counts),
+        "chip_route": "review",
+        "chip_total": len(cards),
+        "active": active,
+    }

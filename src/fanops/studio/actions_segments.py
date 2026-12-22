@@ -7,8 +7,7 @@ from fanops.log import get_logger
 from fanops.studio.actions_common import ActionResult
 
 
-def set_segments(cfg, source_id: str, moment_id: str,
-                 segments: list[tuple[float, float]]) -> ActionResult:
+def set_segments(cfg, source_id: str, moment_id: str, segments: list[tuple[float, float]]) -> ActionResult:
     """Set ordered non-overlapping supercut spans on a moment of this source. Rejects foreign moments."""
     try:
         with Ledger.transaction(cfg) as led:
@@ -16,7 +15,8 @@ def set_segments(cfg, source_id: str, moment_id: str,
             if m is None or m.parent_id != source_id:
                 return ActionResult.failure(f"unknown moment {moment_id} for source {source_id}")
             segs = _validate_segments([(float(s), float(e)) for s, e in segments])
-            data = m.model_dump(); data["segments"] = segs
+            data = m.model_dump()
+            data["segments"] = segs
             updated = Moment.model_validate(data)
             token = _content_token(updated.start, updated.end, updated.segments)
             led.moments[moment_id] = updated.model_copy(update={"content_token": token})

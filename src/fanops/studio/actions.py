@@ -3,6 +3,7 @@
 its existence + state(queued) + not-imminent guard + mutation INSIDE the lock, on the in-lock
 freshly-loaded ledger — mirroring the cmd_reconcile/cmd_resolve recovery verbs in cli.py so it cannot
 lose-update against a concurrent cron `fanops run`. Reads/normalization that can fail happen OUTSIDE the lock."""
+
 from __future__ import annotations
 from datetime import datetime
 from pathlib import Path
@@ -31,6 +32,7 @@ def approve_candidate(cfg: Config, eid: str) -> ActionResult:
     missing or the content matches a retired Source (retired_dedup dead-end)."""
     from fanops.discover import _load_json, intake as discover_intake
     from fanops.ids import make_id
+
     if not eid or "/" in eid or "\\" in eid or ".." in eid:
         return ActionResult(ok=False, error=f"bad candidate id: {eid!r}")
     thumb = cfg.review / f"{eid}.jpg"
@@ -53,18 +55,18 @@ def approve_candidate(cfg: Config, eid: str) -> ActionResult:
         except OSError as exc:
             get_logger(cfg)("candidates", eid, "approve_restore_failed", err=str(exc)[:160])
 
-    try:                                               # read-only mount / disk full / rename race
+    try:  # read-only mount / disk full / rename race
         dst.parent.mkdir(parents=True, exist_ok=True)
         thumb.rename(dst)
     except OSError as exc:
         return ActionResult(ok=False, error=f"approve failed: {str(exc)[:160]}")
     try:
-        discover_intake(cfg)                           # copy approved original(s) into 01_inbox/
+        discover_intake(cfg)  # copy approved original(s) into 01_inbox/
     except Exception as exc:
         _restore_thumb()
         get_logger(cfg)("candidates", eid, "approve_intake_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"intake failed: {str(exc)[:160]}")
-    ingest = catalogue_inbox(cfg)                      # existing stage+ingest txn site (actions_run)
+    ingest = catalogue_inbox(cfg)  # existing stage+ingest txn site (actions_run)
     if not ingest.ok:
         _restore_thumb()
         return ActionResult(ok=False, error=ingest.error)
@@ -72,10 +74,14 @@ def approve_candidate(cfg: Config, eid: str) -> ActionResult:
     if ing.get("retired_dedup"):
         _restore_thumb()
         rid = ing["retired_dedup"][0]
-        return ActionResult(ok=False, error=f"content matches retired source {rid} — re-upload blocked",
-                            detail={"eid": eid, "retired_dedup": ing["retired_dedup"]})
+        return ActionResult(
+            ok=False,
+            error=f"content matches retired source {rid} — re-upload blocked",
+            detail={"eid": eid, "retired_dedup": ing["retired_dedup"]},
+        )
     if ing.get("added", 0) >= 1 and not cfg.queue_gate:
         from fanops.studio.actions_run import kick_prepare
+
         kick_prepare(cfg)
     detail: dict = {"eid": eid}
     if sid:
@@ -93,6 +99,7 @@ def answer_gate(cfg: Config, kind: str, key: str, data: dict) -> ActionResult:
     stays pending (the operator can retry). No Ledger lock: gate files live under 04_agent_io, not
     the ledger; read_response's request_id staleness check is the safety net, not a lock."""
     from fanops.agentstep import latest_request_id, response_path
+
     model = _GATE_MODELS.get(kind)
     if model is None:
         return ActionResult(ok=False, error=f"unknown gate kind: {kind!r}")
@@ -101,7 +108,7 @@ def answer_gate(cfg: Config, kind: str, key: str, data: dict) -> ActionResult:
         return ActionResult(ok=False, error=f"no pending {kind} gate for {key!r}")
     full = {"request_id": rid, **data}
     if kind == "moments":
-        full["source_id"] = key.split(".", 1)[0]   # bare or per-account key -> source id
+        full["source_id"] = key.split(".", 1)[0]  # bare or per-account key -> source id
     try:
         validated = model(**full)
     except ValidationError as exc:
@@ -117,13 +124,17 @@ def pull_metrics_studio(cfg: Config, *, window: str = "30d") -> ActionResult:
     from fanops.track import pull_metrics, _default_list_posts
     from fanops.digest import write_digest
     from fanops.errors import fail_open
+
     try:
         led0 = Ledger.load(cfg)
-        pollable = [p for p in led0.posts.values()
-                    if p.submission_id and p.state in (PostState.published, PostState.analyzed)]
+        pollable = [
+            p for p in led0.posts.values() if p.submission_id and p.state in (PostState.published, PostState.analyzed)
+        ]
         if not pollable:
-            return ActionResult(ok=True, detail={"outcome": "metrics_pulled", "analyzed": 0, "series_rows": 0,
-                                                    "degraded": 0, "pollable": 0})
+            return ActionResult(
+                ok=True,
+                detail={"outcome": "metrics_pulled", "analyzed": 0, "series_rows": 0, "degraded": 0, "pollable": 0},
+            )
         rows = list(_default_list_posts(cfg, posts=pollable)(window))
     except (RuntimeError, AuthError) as exc:
         return ActionResult(ok=False, error=str(exc)[:160])
@@ -137,7 +148,7 @@ def pull_metrics_studio(cfg: Config, *, window: str = "30d") -> ActionResult:
             analyzed = len(led.posts_in_state(PostState.analyzed))
             added = deg = 0
             for pid, p in led.posts.items():
-                new_rows = p.metrics_series[before.get(pid, 0):]
+                new_rows = p.metrics_series[before.get(pid, 0) :]
                 added += len(new_rows)
                 deg += sum(1 for r in new_rows if r.get("lift_degraded"))
     except Exception as exc:
@@ -146,8 +157,16 @@ def pull_metrics_studio(cfg: Config, *, window: str = "30d") -> ActionResult:
     with fail_open("studio.actions.pull_metrics_studio.digest"):
         write_digest(Ledger.load(cfg), cfg)
     write_audit(cfg, "pull_metrics", [], reason="studio_pull_metrics", analyzed=analyzed, series_rows=added)
-    return ActionResult(ok=True, detail={"outcome": "metrics_pulled", "analyzed": analyzed,
-                                          "series_rows": added, "degraded": deg, "pollable": len(pollable)})
+    return ActionResult(
+        ok=True,
+        detail={
+            "outcome": "metrics_pulled",
+            "analyzed": analyzed,
+            "series_rows": added,
+            "degraded": deg,
+            "pollable": len(pollable),
+        },
+    )
 
 
 # dryrun-boundary M3: revert_phantom_published (+ its CLI verb) is DELETED. It was the operator's
@@ -180,11 +199,14 @@ def resume_source_studio(cfg: Config, source_id: str, *, from_stage: str = "auto
     a full re-transcribe. MOL-471: `from_stage` + `force` thread through for the T0 reset recipe.
     Rejects an unknown / non-recoverable source (resume_source returns False)."""
     from fanops.pipeline import resume_source
+
     with Ledger.transaction(cfg) as led:
         if source_id not in led.sources:
             return ActionResult(ok=False, error=f"no such source: {source_id}")
         if not resume_source(led, source_id, from_stage=from_stage, force=force, cfg=cfg):
-            return ActionResult(ok=False, error=f"source {source_id} is not recoverable (state={led.sources[source_id].state.value})")
+            return ActionResult(
+                ok=False, error=f"source {source_id} is not recoverable (state={led.sources[source_id].state.value})"
+            )
     write_audit(cfg, "resume_source", [source_id], reason="studio_resume", from_stage=from_stage, force=force)
     return ActionResult(ok=True, detail={"source_id": source_id})
 
@@ -202,11 +224,14 @@ def retire_source_studio(cfg: Config, source_id: str) -> ActionResult:
 def promote_source_studio(cfg: Config, source_id: str) -> ActionResult:
     """Promote a discovered orphan to catalogued (starts the normal pipeline)."""
     from fanops.pipeline import promote_source
+
     with Ledger.transaction(cfg) as led:
         if source_id not in led.sources:
             return ActionResult(ok=False, error=f"no such source: {source_id}")
         if not promote_source(led, source_id):
-            return ActionResult(ok=False, error=f"source {source_id} is not promotable (state={led.sources[source_id].state.value})")
+            return ActionResult(
+                ok=False, error=f"source {source_id} is not promotable (state={led.sources[source_id].state.value})"
+            )
     write_audit(cfg, "promote_source", [source_id], reason="studio_promote")
     return ActionResult(ok=True, detail={"source_id": source_id})
 
@@ -215,6 +240,7 @@ def dismiss_gate_studio(cfg: Config, kind: str, key: str) -> ActionResult:
     """Discard a stuck gate request (operator-confirmed). Does NOT delete the source."""
     from fanops.agentstep import discard_gates_for
     from fanops.gate_keys import gate_source_id
+
     if kind not in ("moments", "moment_hooks", "captions"):
         return ActionResult(ok=False, error=f"unknown gate kind: {kind!r}")
     n = discard_gates_for(cfg, kind, key)
@@ -229,8 +255,12 @@ def release_held_clip(cfg: Config, clip_id: str) -> ActionResult:
     Tight local transaction, no network. Rejects a non-held clip so a stray click can't churn a live
     clip's state (stricter than the operator-trusted CLI verb)."""
     with Ledger.transaction(cfg) as led:
-        if clip_id not in led.clips: return ActionResult(ok=False, error=f"no such clip: {clip_id}")
+        if clip_id not in led.clips:
+            return ActionResult(ok=False, error=f"no such clip: {clip_id}")
         c = led.clips[clip_id]
-        if not c.held: return ActionResult(ok=False, error=f"clip {clip_id} is not held (state={c.state.value})")
-        c.held = False; c.held_reason = None; led.set_clip_state(clip_id, ClipState.captions_requested)
+        if not c.held:
+            return ActionResult(ok=False, error=f"clip {clip_id} is not held (state={c.state.value})")
+        c.held = False
+        c.held_reason = None
+        led.set_clip_state(clip_id, ClipState.captions_requested)
     return ActionResult(ok=True, detail={"clip_id": clip_id, "state": ClipState.captions_requested.value})

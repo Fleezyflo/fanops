@@ -13,7 +13,8 @@ from fanops import framing
 @pytest.mark.integration
 def test_cv2_is_installed_in_e2e_toolchain():
     # Fails LOUD if the e2e job's `uv sync` ever drops `--extra framing` — ImportError here IS the regression.
-    import cv2                                    # noqa: PLC0415 — the raise is the signal
+    import cv2  # noqa: PLC0415 — the raise is the signal
+
     assert cv2 is not None
 
 

@@ -8,6 +8,7 @@ returned, and the lazy imports are preserved (building the registry imports no o
 `kind`: 'hosted' = the scheduler holds the social OAuth, FanOps sends a key + remote id
 (Zernio); 'local' = dryrun; 'direct' (future) = FanOps holds the OAuth + does the native
 upload (YouTube). `available=False` (future) = registered-but-not-built."""
+
 from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
@@ -16,22 +17,37 @@ from fanops.config import Config
 
 
 # ── lazy factories (import the optional dep only when the provider is actually used) ──────────────────
-def _zernio_poster(cfg: Config): from fanops.post.zernio import ZernioPoster; return ZernioPoster(cfg)
-def _dryrun_poster(cfg: Config): from fanops.post.dryrun import DryRunPoster; return DryRunPoster(cfg)
+def _zernio_poster(cfg: Config):
+    from fanops.post.zernio import ZernioPoster
 
-def _zernio_uploader(cfg: Config): from fanops.post.zernio import zernio_upload_media; return zernio_upload_media
+    return ZernioPoster(cfg)
+
+
+def _dryrun_poster(cfg: Config):
+    from fanops.post.dryrun import DryRunPoster
+
+    return DryRunPoster(cfg)
+
+
+def _zernio_uploader(cfg: Config):
+    from fanops.post.zernio import zernio_upload_media
+
+    return zernio_upload_media
+
+
 def _dryrun_uploader(cfg: Config):
     from fanops.post.media import dryrun_media_url
-    return lambda c, p, **_kw: dryrun_media_url(p)          # file:// — no network; **_kw absorbs the upload cap
+
+    return lambda c, p, **_kw: dryrun_media_url(p)  # file:// — no network; **_kw absorbs the upload cap
 
 
 @dataclass(frozen=True)
 class Provider:
     name: str
-    kind: str                          # 'hosted' | 'local' | 'direct' (future)
-    creds_env: str                     # the credential env var ('' = none, e.g. dryrun)
-    available: bool                    # False = registered but not built (M5 youtube stub)
-    make_poster: Callable[[Config], object]                           # cfg -> Poster (has .publish)
+    kind: str  # 'hosted' | 'local' | 'direct' (future)
+    creds_env: str  # the credential env var ('' = none, e.g. dryrun)
+    available: bool  # False = registered but not built (M5 youtube stub)
+    make_poster: Callable[[Config], object]  # cfg -> Poster (has .publish)
     make_uploader: Callable[[Config], Callable[[Config, Path], str]]  # cfg -> (cfg, Path) -> hosted URL
 
     def has_creds(self, cfg: Config) -> bool:

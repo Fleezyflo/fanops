@@ -1,6 +1,7 @@
 """Studio launchd KeepAlive resident — plist render/install/stop and port/fingerprint probes.
 
 Extracted from daemon.py (SA-C8-6)."""
+
 from __future__ import annotations
 import http.client
 import json
@@ -25,20 +26,25 @@ _STUDIO_BIND_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 def _studio_bind_host_refused(host: str) -> str | None:
     h = (host or "").strip().lower()
     return None if h in _STUDIO_BIND_HOSTS else f"REFUSED: Studio must bind loopback-only (got {host!r})"
-_STUDIO_PORT_TRIES = 60         # confirm the CYCLED Studio answers again (~2 min at 2s)
+
+
+_STUDIO_PORT_TRIES = 60  # confirm the CYCLED Studio answers again (~2 min at 2s)
 _STUDIO_PORT_STEP = 2.0
 _STUDIO_LAUNCH_CMD = f"fanops studio --managed --host {STUDIO_DEFAULT_HOST} --port {STUDIO_DEFAULT_PORT}"
 
 
 def studio_plist_path() -> Path:
     from fanops.daemon_siblings import sibling_plist_path
+
     return sibling_plist_path(STUDIO_LABEL)
 
 
-def render_studio_plist(cfg: Config, *, host: str = STUDIO_DEFAULT_HOST, port: int = STUDIO_DEFAULT_PORT,
-                        generation: str | None = None) -> str:
+def render_studio_plist(
+    cfg: Config, *, host: str = STUDIO_DEFAULT_HOST, port: int = STUDIO_DEFAULT_PORT, generation: str | None = None
+) -> str:
     """KeepAlive resident for the localhost Studio cockpit — direct `fanops studio` exec (keeper-style, no bash wrapper)."""
     from fanops import daemon
+
     fb, path = daemon._fanops_bin(), daemon._daemon_path()
     env = {"PATH": path, "HOME": str(Path.home())}
     if generation:
@@ -69,15 +75,23 @@ def render_studio_plist(cfg: Config, *, host: str = STUDIO_DEFAULT_HOST, port: i
 def studio_agent_status() -> dict:
     """Readiness for the Studio KeepAlive resident. plist-on-disk + not-loaded = ALARM (fail-open off-darwin)."""
     from fanops import daemon
+
     if sys.platform != "darwin":
-        return {"label": STUDIO_LABEL, "short": "Studio", "installed": False, "loaded": False,
-                "pid": None, "verdict": "not installed", "alarm": False}
+        return {
+            "label": STUDIO_LABEL,
+            "short": "Studio",
+            "installed": False,
+            "loaded": False,
+            "pid": None,
+            "verdict": "not installed",
+            "alarm": False,
+        }
     installed = studio_plist_path().exists()
     try:
         r = daemon._launchctl("list", STUDIO_LABEL)
         loaded = r.returncode == 0
         pid = daemon._grep_int(r.stdout, "PID") if loaded else None
-    except Exception as exc:                             # launchctl blip -> report not-loaded (fail-open)
+    except Exception as exc:  # launchctl blip -> report not-loaded (fail-open)
         _log.warning("studio_agent_status: launchctl list %s failed (%s)", STUDIO_LABEL, exc)
         loaded, pid = False, None
     if not installed:
@@ -86,12 +100,25 @@ def studio_agent_status() -> dict:
         verdict = daemon._VERDICT_UNLOADED_ALARM
     else:
         verdict = "loaded"
-    return {"label": STUDIO_LABEL, "short": "Studio", "installed": installed, "loaded": loaded, "pid": pid,
-            "verdict": verdict, "alarm": installed and not loaded}
+    return {
+        "label": STUDIO_LABEL,
+        "short": "Studio",
+        "installed": installed,
+        "loaded": loaded,
+        "pid": pid,
+        "verdict": verdict,
+        "alarm": installed and not loaded,
+    }
 
 
-def install_studio(cfg: Config, *, host: str = STUDIO_DEFAULT_HOST, port: int = STUDIO_DEFAULT_PORT,
-                   generation: str | None = None, wait: bool = False) -> dict:
+def install_studio(
+    cfg: Config,
+    *,
+    host: str = STUDIO_DEFAULT_HOST,
+    port: int = STUDIO_DEFAULT_PORT,
+    generation: str | None = None,
+    wait: bool = False,
+) -> dict:
     """Write the Studio KeepAlive plist and load via launchctl. Idempotent: bootout any prior copy first.
     MOL-728: mint a `generation` nonce into the plist so the resident can prove it is the process launchd
     just started, not a survivor.
@@ -102,8 +129,9 @@ def install_studio(cfg: Config, *, host: str = STUDIO_DEFAULT_HOST, port: int = 
     plist written. `fanops studio --install` passes wait=True; it is the one caller that reports a verdict
     to a human standing there."""
     from fanops import daemon
+
     daemon._require_darwin()
-    if (refused := _studio_bind_host_refused(host)):
+    if refused := _studio_bind_host_refused(host):
         raise ValueError(refused)
     cfg.reports.mkdir(parents=True, exist_ok=True)
 
@@ -115,6 +143,7 @@ def install_studio(cfg: Config, *, host: str = STUDIO_DEFAULT_HOST, port: int = 
     pp = studio_plist_path()
     pp.parent.mkdir(parents=True, exist_ok=True)
     from fanops.controlio import write_text_atomic
+
     write_text_atomic(pp, render_studio_plist(cfg, host=host, port=port, generation=generation))
 
     # 3. Capture old PID — AFTER the write, so a failed/interrupted write never reaches launchctl at all.
@@ -140,13 +169,14 @@ def install_studio(cfg: Config, *, host: str = STUDIO_DEFAULT_HOST, port: int = 
         "host": host,
         "port": port,
         "generation": generation,
-        "old_pid": old_pid
+        "old_pid": old_pid,
     }
 
 
 def stop_studio(cfg: Config, *, remove: bool = False) -> dict:
     """Unload the Studio agent; confirm via launchctl list. remove=True deletes the plist."""
     from fanops import daemon
+
     daemon._require_darwin()
     uid = os.getuid()
     r = daemon._launchctl("bootout", f"gui/{uid}/{STUDIO_LABEL}")
@@ -155,8 +185,10 @@ def stop_studio(cfg: Config, *, remove: bool = False) -> dict:
     stopped = daemon._launchctl("list", STUDIO_LABEL).returncode != 0
     out = {"label": STUDIO_LABEL, "plist": str(studio_plist_path()), "stopped": stopped}
     if remove:
-        try: studio_plist_path().unlink()
-        except OSError: pass
+        try:
+            studio_plist_path().unlink()
+        except OSError:
+            pass
         out["removed"] = True
     return out
 
@@ -171,12 +203,16 @@ def _studio_port_answers(host: str = STUDIO_DEFAULT_HOST, port: int = STUDIO_DEF
         return False
 
 
-def _studio_port_answers_within(host: str = STUDIO_DEFAULT_HOST, port: int = STUDIO_DEFAULT_PORT, *,
-                                tries: int = _STUDIO_PORT_TRIES,
-                                step: float = _STUDIO_PORT_STEP,
-                                expect_sha: str | None = None,
-                                expect_gen: str | None = None,
-                                old_pid: int | None = None) -> bool:
+def _studio_port_answers_within(
+    host: str = STUDIO_DEFAULT_HOST,
+    port: int = STUDIO_DEFAULT_PORT,
+    *,
+    tries: int = _STUDIO_PORT_TRIES,
+    step: float = _STUDIO_PORT_STEP,
+    expect_sha: str | None = None,
+    expect_gen: str | None = None,
+    old_pid: int | None = None,
+) -> bool:
     """Poll until the port accepts and, when the caller named one, the generation or sha answers.
 
     Cold start has no process already bound. One read of /_fingerprint while the new process is
@@ -188,6 +224,7 @@ def _studio_port_answers_within(host: str = STUDIO_DEFAULT_HOST, port: int = STU
     accepting is enough.
     """
     from fanops import daemon
+
     asked = expect_sha is not None or expect_gen is not None or old_pid is not None
     attempts = max(1, tries)
     for i in range(attempts):
@@ -209,6 +246,7 @@ def _studio_port_answers_within(host: str = STUDIO_DEFAULT_HOST, port: int = STU
 def _studio_get_fingerprint(host: str = STUDIO_DEFAULT_HOST, port: int = STUDIO_DEFAULT_PORT) -> dict | None:
     """MOL-728: probe the resident's /_fingerprint endpoint. Returns the JSON payload or None on error."""
     from fanops.errors import fail_open
+
     conn = http.client.HTTPConnection(host or STUDIO_DEFAULT_HOST, port, timeout=2.0)
     try:
         # DEBUG, not warning: _studio_port_answers_within polls this while the resident is still
@@ -221,20 +259,24 @@ def _studio_get_fingerprint(host: str = STUDIO_DEFAULT_HOST, port: int = STUDIO_
             return json.loads(resp.read().decode())
     except Exception as exc:
         logging.getLogger("fanops.daemon").debug(
-            "daemon._studio_get_fingerprint fail-open: %s: %s", type(exc).__name__, str(exc)[:200], exc_info=True)
+            "daemon._studio_get_fingerprint fail-open: %s: %s", type(exc).__name__, str(exc)[:200], exc_info=True
+        )
         return None
     finally:
         conn.close()
 
 
-def _studio_fingerprint_matches(expected: str, host: str = STUDIO_DEFAULT_HOST, port: int = STUDIO_DEFAULT_PORT) -> bool:
+def _studio_fingerprint_matches(
+    expected: str, host: str = STUDIO_DEFAULT_HOST, port: int = STUDIO_DEFAULT_PORT
+) -> bool:
     """Thin compatibility alias for _redeploy_studio."""
     fp = _studio_get_fingerprint(host, port)
     return bool(fp and fp.get("sha") == expected)
 
 
-def studio_fingerprint_changed(disk_sha: str | None, host: str = STUDIO_DEFAULT_HOST,
-                               port: int = STUDIO_DEFAULT_PORT) -> bool:
+def studio_fingerprint_changed(
+    disk_sha: str | None, host: str = STUDIO_DEFAULT_HOST, port: int = STUDIO_DEFAULT_PORT
+) -> bool:
     """True only when the installed Studio resident reports a sha other than `disk_sha`.
 
     A missing plist, an unread fingerprint, or a missing sha is not a change. The pump heartbeat

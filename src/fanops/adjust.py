@@ -4,6 +4,7 @@ the winning moment's signature as guidance; write_request auto-invalidates the s
 (Task 10) so ingest_moments answers fresh and reconciles (Task 11) — v1's amplify silently
 no-opped. AMPLIFY is capped per source at MAX_AMPLIFY_PER_SOURCE (default 3) so an autonomous loop
 can't grow one source endlessly. RETIRE = ledger.retire_clip, which clip/crosspost honor (FIX F55)."""
+
 from __future__ import annotations
 from statistics import median
 from fanops.config import Config
@@ -36,11 +37,17 @@ _MIN_DISTINCT_SCORES = 2
 # everything below it.
 _RETIRE_LIFT_RATIO = 0.25
 
-def classify_outcomes(led: Ledger, *, winner_pct: float = 0.3, retire_pct: float = 0.2,
-                      lift_floor: float = 20.0, per_surface: bool = False) -> dict:
+
+def classify_outcomes(
+    led: Ledger,
+    *,
+    winner_pct: float = 0.3,
+    retire_pct: float = 0.2,
+    lift_floor: float = 20.0,
+    per_surface: bool = False,
+) -> dict:
     # Rank ANALYZED posts that carry a real lift_score (failed posts have none — FIX F22).
-    analyzed = [p for p in led.posts.values()
-                if p.state is PostState.analyzed and LIFT_SCORE in p.metrics]
+    analyzed = [p for p in led.posts.values() if p.state is PostState.analyzed and LIFT_SCORE in p.metrics]
     if not analyzed:
         return {"winners": [], "losers": []}
     ranked = sorted(analyzed, key=lambda p: p.metrics.get(LIFT_SCORE, 0.0), reverse=True)
@@ -58,18 +65,18 @@ def classify_outcomes(led: Ledger, *, winner_pct: float = 0.3, retire_pct: float
         winners: list[str] = []
         for key in sorted(buckets):
             rb = sorted(buckets[key], key=lambda p: p.metrics.get(LIFT_SCORE, 0.0), reverse=True)
-            winners.extend(p.id for p in rb[:max(1, round(len(rb) * winner_pct))]
-                           if not p.metrics.get("lift_degraded"))
+            winners.extend(
+                p.id for p in rb[: max(1, round(len(rb) * winner_pct))] if not p.metrics.get("lift_degraded")
+            )
     else:
-        winners = [p.id for p in ranked[:max(1, round(n * winner_pct))]
-                   if not p.metrics.get("lift_degraded")]
+        winners = [p.id for p in ranked[: max(1, round(n * winner_pct))] if not p.metrics.get("lift_degraded")]
     # RETIREMENT — GLOBAL in both modes (no per-surface loser bucketing, D1). A winner (whichever
     # mode's set) is NEVER also a loser (stage-6 audit): with operator-raised pcts summing past 1 the
     # slices overlapped — one post amplified AND retired in the same pass; the win_set guard prevents
     # that for the ACTIVE winners.
     scores = [p.metrics.get(LIFT_SCORE, 0.0) for p in ranked]
     if n < _MIN_SCORED_N or len(set(scores)) < _MIN_DISTINCT_SCORES:
-        return {"winners": winners, "losers": []}   # too thin / no ranking at all -> retire NOTHING
+        return {"winners": winners, "losers": []}  # too thin / no ranking at all -> retire NOTHING
     # The floor is the TRIGGER; the bottom retire_pct slice is only a CAP on how many one pass may
     # take. That ordering is the whole point: `round(n * retire_pct)` over a bottom slice always names
     # somebody, so as long as rank decided retirement the pass could never retire nothing — it was a
@@ -78,15 +85,24 @@ def classify_outcomes(led: Ledger, *, winner_pct: float = 0.3, retire_pct: float
     # whole slice out, which is exactly what the 20.0 default was silently doing every tick).
     floor = min(lift_floor, median(scores) * _RETIRE_LIFT_RATIO)
     lose_n = round(n * retire_pct)
-    bottom = ranked[n - lose_n:] if lose_n > 0 else []
+    bottom = ranked[n - lose_n :] if lose_n > 0 else []
     win_set = set(winners)
-    losers = [p.id for p in bottom
-              if p.id not in win_set and p.metrics.get(LIFT_SCORE, 0.0) < floor
-              and not p.metrics.get("lift_degraded")]
+    losers = [
+        p.id
+        for p in bottom
+        if p.id not in win_set and p.metrics.get(LIFT_SCORE, 0.0) < floor and not p.metrics.get("lift_degraded")
+    ]
     return {"winners": winners, "losers": losers}
 
-def amplify(led: Ledger, cfg: Config, winner_post_ids: list[str], *,
-            max_amplify_per_source: int = MAX_AMPLIFY_PER_SOURCE, extra_guidance: str = "") -> Ledger:
+
+def amplify(
+    led: Ledger,
+    cfg: Config,
+    winner_post_ids: list[str],
+    *,
+    max_amplify_per_source: int = MAX_AMPLIFY_PER_SOURCE,
+    extra_guidance: str = "",
+) -> Ledger:
     for pid in winner_post_ids:
         post = led.posts.get(pid)
         if post is None:
@@ -102,9 +118,11 @@ def amplify(led: Ledger, cfg: Config, winner_post_ids: list[str], *,
         used = int(src.meta.get("amplify_count", 0))
         if used >= max_amplify_per_source:
             continue
-        guidance = (f"AMPLIFY: a moment like '{moment.transcript_excerpt}' ({moment.reason}) "
-                    f"hit hard (lift={post.metrics.get(LIFT_SCORE)}). Find MORE moments in that "
-                    f"vein in this source — do not repeat the same timestamps.")
+        guidance = (
+            f"AMPLIFY: a moment like '{moment.transcript_excerpt}' ({moment.reason}) "
+            f"hit hard (lift={post.metrics.get(LIFT_SCORE)}). Find MORE moments in that "
+            f"vein in this source — do not repeat the same timestamps."
+        )
         if extra_guidance:
             guidance += f" {extra_guidance}"
         accts = Accounts.load(cfg)
@@ -121,12 +139,13 @@ def amplify(led: Ledger, cfg: Config, winner_post_ids: list[str], *,
         src.meta["amplify_count"] = used + 1
     return led
 
+
 def retire(led: Ledger, loser_post_ids: list[str]) -> Ledger:
     for pid in loser_post_ids:
         post = led.posts.get(pid)
         if post is None:
             continue
-        led.retire_clip(post.parent_id)                 # suppress this clip (FIX F55)
+        led.retire_clip(post.parent_id)  # suppress this clip (FIX F55)
         clip = led.clips.get(post.parent_id)
         if clip is not None:
             # If no sibling clip of this moment is still live, retire the MOMENT too — else

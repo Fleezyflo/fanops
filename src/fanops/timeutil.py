@@ -13,15 +13,16 @@ FANOPS_OPERATOR_TZ, default 'UTC') instead of the server's silent astimezone() d
 process system tz was the M1 root: a server in PST silently rendered every time in PST
 without labelling it, so the operator's clock was wrong. Storage stays canonical UTC; this
 module is the single web-boundary conversion layer."""
+
 from __future__ import annotations
 import logging
 from datetime import datetime, timezone
 
 _log = logging.getLogger("fanops.timeutil")
 try:
-    from zoneinfo import ZoneInfo            # 3.9+, std-lib — IANA tz database lookup
-except ImportError:                          # pragma: no cover — old Python
-    ZoneInfo = None                          # type: ignore[assignment]
+    from zoneinfo import ZoneInfo  # 3.9+, std-lib — IANA tz database lookup
+except ImportError:  # pragma: no cover — old Python
+    ZoneInfo = None  # type: ignore[assignment]
 
 
 def _operator_zone(cfg) -> "timezone | object | None":
@@ -39,7 +40,7 @@ def _operator_zone(cfg) -> "timezone | object | None":
     try:
         return ZoneInfo(name)
     except (KeyError, ValueError):
-        return timezone.utc                  # unknown/malformed name -> UTC, never a silent re-localize
+        return timezone.utc  # unknown/malformed name -> UTC, never a silent re-localize
 
 
 def parse_iso(ts: str) -> datetime:
@@ -105,9 +106,12 @@ def is_due_or_past(scheduled_time, now: datetime) -> bool:
 def _aware_utc(ts) -> "datetime | None":
     """Parse a stored timestamp into an aware UTC datetime, or None on absent/garbage. A stored NAIVE time
     is canonical-UTC by storage convention (mirrors actions._normalize_z), so it's stamped UTC, never guessed."""
-    if not isinstance(ts, str) or not ts.strip(): return None
-    try: dt = datetime.fromisoformat(ts.strip().replace("Z", "+00:00"))
-    except ValueError: return None
+    if not isinstance(ts, str) or not ts.strip():
+        return None
+    try:
+        dt = datetime.fromisoformat(ts.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
     return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
 
 
@@ -135,7 +139,8 @@ def to_local_display(ts, *, cfg=None) -> str:
     thread cfg; raw cfg=None is the deliberate test-only path). None/empty/unparseable -> '' (the
     caller falls back to a dash)."""
     dt = _aware_utc(ts)
-    if dt is None: return ""
+    if dt is None:
+        return ""
     zone = _operator_zone(cfg)
     loc = dt.astimezone(zone) if zone is not None else dt.astimezone()
     tz = loc.strftime("%Z")
@@ -146,12 +151,16 @@ def _relative_fragment(delta) -> str:
     """A stdlib-only relative bucket for a (now - ts) timedelta: 'just now' within +/-60s, else the coarsest
     non-zero of minutes/hours/days with an 'in N' (future) or 'N ago' (past) frame. Pure math, no dependency."""
     secs = delta.total_seconds()
-    if abs(secs) < 60: return "just now"
-    ago = secs >= 0                                  # now is AFTER ts -> ts is in the past
+    if abs(secs) < 60:
+        return "just now"
+    ago = secs >= 0  # now is AFTER ts -> ts is in the past
     m = int(abs(secs) // 60)
-    if m < 60: n, unit = m, "m"
-    elif m < 1440: n, unit = m // 60, "h"
-    else: n, unit = m // 1440, "d"
+    if m < 60:
+        n, unit = m, "m"
+    elif m < 1440:
+        n, unit = m // 60, "h"
+    else:
+        n, unit = m // 1440, "d"
     return f"{n}{unit} ago" if ago else f"in {n}{unit}"
 
 
@@ -161,15 +170,17 @@ def to_local_display_hybrid(ts, *, cfg=None, now=None) -> str:
     FAIL-OPEN: any parse/compute failure (or an empty absolute string) returns the plain to_local_display output
     with NO parenthetical, exactly as today — mirrors this module's fail-open convention."""
     base = to_local_display(ts, cfg=cfg)
-    if not base: return base                         # empty/absent/garbage ts -> plain (empty) display, no parenthetical
+    if not base:
+        return base  # empty/absent/garbage ts -> plain (empty) display, no parenthetical
     try:
         dt = _aware_utc(ts)
-        if dt is None: return base
+        if dt is None:
+            return base
         ref = now if now is not None else datetime.now(timezone.utc)
         return f"{base} ({_relative_fragment(ref - dt)})"
     except Exception as exc:
         _log.warning("to_local_display_hybrid: relative fragment failed (%s); absolute only", exc)
-        return base                                  # bad now / any failure -> absolute string unchanged
+        return base  # bad now / any failure -> absolute string unchanged
 
 
 def to_local_input(ts, *, cfg=None) -> str:
@@ -177,7 +188,8 @@ def to_local_input(ts, *, cfg=None) -> str:
     (minute precision, no tz suffix — the control is local by the HTML spec). Uses cfg.operator_tz
     when cfg is set; back-compat falls back to the system tz. Bad/absent -> ''."""
     dt = _aware_utc(ts)
-    if dt is None: return ""
+    if dt is None:
+        return ""
     zone = _operator_zone(cfg)
     loc = dt.astimezone(zone) if zone is not None else dt.astimezone()
     return loc.strftime("%Y-%m-%dT%H:%M")
@@ -192,10 +204,13 @@ def local_input_to_utc_z(s, *, cfg=None) -> str:
     KNOWN EDGE: a wall-clock time in the once-a-year DST fall-back hour is ambiguous; astimezone() resolves
     it to the standard-time side deterministically — a tolerable 1h skew for a scheduler whose localized
     result is echoed back for the operator to verify."""
-    if not isinstance(s, str) or not s.strip(): return ""
+    if not isinstance(s, str) or not s.strip():
+        return ""
     s = s.strip()
-    try: dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
-    except ValueError: return s
+    try:
+        dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+    except ValueError:
+        return s
     if dt.tzinfo is None:
         zone = _operator_zone(cfg)
         # naive datetime-local IS local: attach operator tz when cfg is set, else system tz (back-compat).

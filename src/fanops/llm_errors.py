@@ -1,4 +1,5 @@
 """Typed errors and stderr/stdout classifiers for LLM CLI transports."""
+
 from __future__ import annotations
 
 
@@ -49,10 +50,23 @@ class LlmToolchainError(RuntimeError):
     fail-open at the ceiling, the moments gate still terminates the source."""
 
 
-_CONTEXT_LIMIT_MARKERS = ("prompt is too long", "context length", "exceeds the maximum", "too many tokens",
-                          "maximum context")
-_TOOLCHAIN_MARKERS = ("unknown option", "unrecognized option", "unknown argument", "unknown command", "usage:",
-                      "unknown flag", "invalid option", "invalid flag")
+_CONTEXT_LIMIT_MARKERS = (
+    "prompt is too long",
+    "context length",
+    "exceeds the maximum",
+    "too many tokens",
+    "maximum context",
+)
+_TOOLCHAIN_MARKERS = (
+    "unknown option",
+    "unrecognized option",
+    "unknown argument",
+    "unknown command",
+    "usage:",
+    "unknown flag",
+    "invalid option",
+    "invalid flag",
+)
 
 
 def _is_context_limit(text: str) -> bool:

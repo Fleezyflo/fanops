@@ -3,6 +3,7 @@
 Extracted from canary.py (SA-C8-2). Public callers should continue to use `fanops.canary`; this module is
 the implementation home for baseline capture/compare and the pinned baseline contract.
 """
+
 from __future__ import annotations
 import hashlib, json, re, sqlite3, subprocess
 from pathlib import Path
@@ -22,9 +23,21 @@ _COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
 
 # --- the PINNED baseline contract. _validate_baseline_shape holds a supplied baseline to EXACT equality
 # against these sets, so an extra/missing/renamed field is an error rather than a silently-clean diff. ---
-_BASELINE_TOP_KEYS = frozenset({"format_version", "status", "canonicalization", "schema_version",
-                                "repo_commit", "post_count", "state_distribution", "digests",
-                                "per_post_manifest", "per_post_layers", "frozen_incident"})
+_BASELINE_TOP_KEYS = frozenset(
+    {
+        "format_version",
+        "status",
+        "canonicalization",
+        "schema_version",
+        "repo_commit",
+        "post_count",
+        "state_distribution",
+        "digests",
+        "per_post_manifest",
+        "per_post_layers",
+        "frozen_incident",
+    }
+)
 _BASELINE_STATUS = "candidate"
 _BASELINE_CANONICALIZATION = {
     "json": "sort_keys=True,ensure_ascii=False,separators=(',',':'),allow_nan=False",
@@ -33,29 +46,66 @@ _BASELINE_CANONICALIZATION = {
     "hash": "sha256",
 }
 _BASELINE_DIGEST_KEYS = frozenset({"raw_posts", "safety_critical", "scheduling", "content", "manifest"})
-_SAFE_LAYER_KEYS = frozenset({"state", "account", "platform", "aspect", "has_public_url", "has_media_urls",
-                              "has_submission_id", "is_real_submission_id", "has_reconcile_candidate",
-                              "has_published_at", "account_id_sha256", "parent_id_sha256",
-                              "submission_id_sha256", "reconcile_candidate_id_sha256", "public_url_sha256",
-                              "media_urls_sha256", "error_reason_sha256", "published_at_sha256",
-                              "created_at_sha256"})
-_SAFE_BOOL_KEYS = frozenset({"has_public_url", "has_media_urls", "has_submission_id", "is_real_submission_id",
-                             "has_reconcile_candidate", "has_published_at"})
+_SAFE_LAYER_KEYS = frozenset(
+    {
+        "state",
+        "account",
+        "platform",
+        "aspect",
+        "has_public_url",
+        "has_media_urls",
+        "has_submission_id",
+        "is_real_submission_id",
+        "has_reconcile_candidate",
+        "has_published_at",
+        "account_id_sha256",
+        "parent_id_sha256",
+        "submission_id_sha256",
+        "reconcile_candidate_id_sha256",
+        "public_url_sha256",
+        "media_urls_sha256",
+        "error_reason_sha256",
+        "published_at_sha256",
+        "created_at_sha256",
+    }
+)
+_SAFE_BOOL_KEYS = frozenset(
+    {
+        "has_public_url",
+        "has_media_urls",
+        "has_submission_id",
+        "is_real_submission_id",
+        "has_reconcile_candidate",
+        "has_published_at",
+    }
+)
 _SAFE_CATEGORICAL_KEYS = frozenset({"state", "account", "platform", "aspect"})
 _SCHED_LAYER_KEYS = frozenset({"scheduled_time_sha256", "approval"})
-_CONTENT_LAYER_KEYS = frozenset({"caption_sha256", "hashtags_sha256", "parent_id_sha256", "aspect",
-                                 "media_urls_sha256", "media_id_sha256"})
+_CONTENT_LAYER_KEYS = frozenset(
+    {"caption_sha256", "hashtags_sha256", "parent_id_sha256", "aspect", "media_urls_sha256", "media_id_sha256"}
+)
 _FROZEN_INCIDENT_IDS = ("post_04b29c9f7f2d", "post_07e45c69ac0d", "post_0943840705ce", "post_0a12cff53619")
-_FROZEN_ENTRY_KEYS = frozenset({"raw_sha256", "state", "submission_id_sha256",
-                                "reconcile_candidate_id_sha256", "public_url_sha256", "has_public_url"})
+_FROZEN_ENTRY_KEYS = frozenset(
+    {
+        "raw_sha256",
+        "state",
+        "submission_id_sha256",
+        "reconcile_candidate_id_sha256",
+        "public_url_sha256",
+        "has_public_url",
+    }
+)
 
 
 def _ok(detail=None):
     from fanops.studio.actions_common import ActionResult
+
     return ActionResult.success(detail)
+
 
 def _err(msg):
     from fanops.studio.actions_common import ActionResult
+
     return ActionResult.failure(msg)
 
 
@@ -70,23 +120,33 @@ def _read_posts_ro(cfg: Config):
         con.close()
     return rows, (sv[0] if sv else None)
 
+
 def _sep_digest(pairs) -> str:
     h = hashlib.sha256()
     for rid, blob in pairs:
-        h.update(rid.encode()); h.update(b"\x00"); h.update(blob.encode()); h.update(b"\x1e")
+        h.update(rid.encode())
+        h.update(b"\x00")
+        h.update(blob.encode())
+        h.update(b"\x1e")
     return h.hexdigest()
+
 
 def _field_hash(v) -> str:
     """sha256 of a value's canonical JSON — the change-detection primitive that discloses NOTHING of the value."""
     return _sha256_text(_canon(v))
 
+
 def _post_layers(d: dict) -> dict:
     """Per-post comparison layers. Every URL / token / id / timestamp is a per-field HASH or a categorical
     presence flag — NO raw public_url, media_urls, submission_id, error_reason, caption ever appears."""
-    state = d.get("state"); sid = d.get("submission_id")
+    state = d.get("state")
+    sid = d.get("submission_id")
     pub = d.get("public_url")
     safe = {
-        "state": state, "account": d.get("account"), "platform": d.get("platform"), "aspect": d.get("aspect"),
+        "state": state,
+        "account": d.get("account"),
+        "platform": d.get("platform"),
+        "aspect": d.get("aspect"),
         "has_public_url": bool((pub or "").strip()) if isinstance(pub, str) else bool(pub),
         "has_media_urls": bool(d.get("media_urls")),
         "has_submission_id": bool(sid),
@@ -104,12 +164,16 @@ def _post_layers(d: dict) -> dict:
         "created_at_sha256": _field_hash(d.get("created_at")),
     }
     sched = {"scheduled_time_sha256": _field_hash(d.get("scheduled_time")), "approval": state}
-    content = {"caption_sha256": _sha256_text(d.get("caption") or ""),
-               "hashtags_sha256": _field_hash(d.get("hashtags") or []),
-               "parent_id_sha256": _field_hash(d.get("parent_id")), "aspect": d.get("aspect"),
-               "media_urls_sha256": _field_hash(d.get("media_urls") or []),
-               "media_id_sha256": _field_hash(d.get("media_id"))}
+    content = {
+        "caption_sha256": _sha256_text(d.get("caption") or ""),
+        "hashtags_sha256": _field_hash(d.get("hashtags") or []),
+        "parent_id_sha256": _field_hash(d.get("parent_id")),
+        "aspect": d.get("aspect"),
+        "media_urls_sha256": _field_hash(d.get("media_urls") or []),
+        "media_id_sha256": _field_hash(d.get("media_id")),
+    }
     return {"safe": _canon(safe), "sched": _canon(sched), "content": _canon(content)}
+
 
 def _layer_digests(manifest: dict, layers: dict) -> dict:
     """Recompute the three per-layer aggregates + the manifest aggregate from the per-post maps alone, in a
@@ -123,14 +187,21 @@ def _layer_digests(manifest: dict, layers: dict) -> dict:
         "manifest": _sep_digest([(r, manifest[r]) for r in rids]),
     }
 
+
 def _repo_commit() -> str:
     try:
-        r = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True,
-                           cwd=str(Path(__file__).resolve().parent), timeout=5)
+        r = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            cwd=str(Path(__file__).resolve().parent),
+            timeout=5,
+        )
         out = r.stdout.strip()
         return out if (r.returncode == 0 and _COMMIT_RE.match(out)) else "unknown"
     except (subprocess.SubprocessError, OSError):
         return "unknown"
+
 
 def _build_manifest(cfg: Config) -> dict:
     rows, sv = _read_posts_ro(cfg)
@@ -145,27 +216,35 @@ def _build_manifest(cfg: Config) -> dict:
         for rid, _blob, d in parsed:
             if rid == i:
                 # non-disclosive: raw-payload sha + state (categorical) + per-field hashes; NO raw url/token
-                incident[i] = {"raw_sha256": manifest[i], "state": d.get("state"),
-                               "submission_id_sha256": _field_hash(d.get("submission_id")),
-                               "reconcile_candidate_id_sha256": _field_hash(d.get("reconcile_candidate_id")),
-                               "public_url_sha256": _field_hash(d.get("public_url")),
-                               "has_public_url": bool((d.get("public_url") or ""))}
+                incident[i] = {
+                    "raw_sha256": manifest[i],
+                    "state": d.get("state"),
+                    "submission_id_sha256": _field_hash(d.get("submission_id")),
+                    "reconcile_candidate_id_sha256": _field_hash(d.get("reconcile_candidate_id")),
+                    "public_url_sha256": _field_hash(d.get("public_url")),
+                    "has_public_url": bool((d.get("public_url") or "")),
+                }
     digests = {"raw_posts": _sep_digest([(rid, blob) for rid, blob, _ in parsed]), **_layer_digests(manifest, layers)}
     return {
         "format_version": BASELINE_FORMAT_VERSION,
-        "status": _BASELINE_STATUS,               # ALWAYS candidate — capture never self-accepts
+        "status": _BASELINE_STATUS,  # ALWAYS candidate — capture never self-accepts
         "canonicalization": dict(_BASELINE_CANONICALIZATION),
-        "schema_version": sv, "repo_commit": _repo_commit(), "post_count": len(parsed),
+        "schema_version": sv,
+        "repo_commit": _repo_commit(),
+        "post_count": len(parsed),
         "state_distribution": dist,
         "digests": digests,
-        "per_post_manifest": manifest,            # rid -> sha256(raw payload)  (raw bytes never emitted)
-        "per_post_layers": layers,                # rid -> {safe, sched, content} canon strings of per-field hashes
+        "per_post_manifest": manifest,  # rid -> sha256(raw payload)  (raw bytes never emitted)
+        "per_post_layers": layers,  # rid -> {safe, sched, content} canon strings of per-field hashes
         "frozen_incident": incident,
     }
 
+
 def _write_json_atomic(p: Path, obj) -> None:
     from fanops.controlio import write_json_atomic
+
     write_json_atomic(p, obj)
+
 
 def capture_canary_baseline(cfg: Config, *, output: str) -> ActionResult:
     try:
@@ -175,9 +254,14 @@ def capture_canary_baseline(cfg: Config, *, output: str) -> ActionResult:
         return _err(f"baseline capture failed: {str(exc)[:140]}")
     out = Path(output).expanduser()
     _write_json_atomic(out, manifest)
-    return _ok({"output": str(out), "status": _BASELINE_STATUS,
-                                 "raw_posts": manifest["digests"]["raw_posts"],
-                                 "post_count": manifest["post_count"]})
+    return _ok(
+        {
+            "output": str(out),
+            "status": _BASELINE_STATUS,
+            "raw_posts": manifest["digests"]["raw_posts"],
+            "post_count": manifest["post_count"],
+        }
+    )
 
 
 def _validate_layer(rid: str, name: str, blob, keys: frozenset) -> Optional[str]:
@@ -190,7 +274,7 @@ def _validate_layer(rid: str, name: str, blob, keys: frozenset) -> Optional[str]
     if not isinstance(obj, dict):
         return f"per_post_layers[{rid!r}].{name} is not a JSON object"
     if set(obj) != set(keys):
-        return (f"per_post_layers[{rid!r}].{name} field-set {sorted(obj)} != pinned {sorted(keys)}")
+        return f"per_post_layers[{rid!r}].{name} field-set {sorted(obj)} != pinned {sorted(keys)}"
     if _canon(obj) != blob:
         return f"per_post_layers[{rid!r}].{name} is not byte-canonical JSON"
     for k, v in obj.items():
@@ -276,8 +360,10 @@ def _validate_baseline_shape(prior) -> Optional[str]:
             return f"baseline frozen_incident[{iid!r}].has_public_url is not a boolean"
     present_incidents = [i for i in _FROZEN_INCIDENT_IDS if i in man]
     if sorted(inc) != sorted(present_incidents):
-        return (f"baseline frozen_incident ids {sorted(inc)} != the incident posts present in the manifest "
-                f"{sorted(present_incidents)}")
+        return (
+            f"baseline frozen_incident ids {sorted(inc)} != the incident posts present in the manifest "
+            f"{sorted(present_incidents)}"
+        )
     # INTERNAL CONSISTENCY: the stored aggregates must equal a recomputation from the per-post maps alone.
     recomputed = _layer_digests(man, lay)
     for k, v in recomputed.items():
@@ -305,8 +391,10 @@ def compare_canary_baseline(cfg: Config, *, baseline: str) -> ActionResult:
     removed = sorted(set(p_man) - set(c_man))
     both = set(p_man) & set(c_man)
     raw_changed = sorted(r for r in both if p_man[r] != c_man[r])
+
     def _layer_changed(key):
         return sorted(r for r in both if p_lay[r].get(key) != c_lay[r].get(key))
+
     safety_changed = _layer_changed("safe")
     sched_changed = _layer_changed("sched")
     content_changed = _layer_changed("content")
@@ -317,10 +405,24 @@ def compare_canary_baseline(cfg: Config, *, baseline: str) -> ActionResult:
     # mismatch is TRUE for ANY divergence — raw, any layer, an added/removed id, OR an aggregate-digest
     # inequality (a modified baseline digest must never return a clean exit).
     digests_equal = {k: prior["digests"].get(k) == cur["digests"][k] for k in cur["digests"]}
-    mismatch = bool(added or removed or raw_changed or safety_changed or sched_changed or content_changed
-                    or not all(digests_equal.values()))
-    return _ok({
-        "mismatch": mismatch, "added": added, "removed": removed, "raw_changed": raw_changed,
-        "safety_critical_changed": safety_fields, "scheduling_changed": sched_changed,
-        "content_changed": content_changed, "digests_equal": digests_equal,
-    })
+    mismatch = bool(
+        added
+        or removed
+        or raw_changed
+        or safety_changed
+        or sched_changed
+        or content_changed
+        or not all(digests_equal.values())
+    )
+    return _ok(
+        {
+            "mismatch": mismatch,
+            "added": added,
+            "removed": removed,
+            "raw_changed": raw_changed,
+            "safety_critical_changed": safety_fields,
+            "scheduling_changed": sched_changed,
+            "content_changed": content_changed,
+            "digests_equal": digests_equal,
+        }
+    )

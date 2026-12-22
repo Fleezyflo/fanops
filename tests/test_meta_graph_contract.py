@@ -48,8 +48,11 @@ def test_media_insights_real_shape_is_a_data_list_of_named_values():
     # A placeholder id would 400 on record AND, on a replay-miss, VCR echoes the UNFILTERED request URI —
     # leaking the token into the error. A real id records a clean 200; thereafter this replays offline.
     media_id = "17915984967201344"
-    resp = requests.get(f"{cfg.meta_graph_url}/{media_id}/insights",
-                        params={"metric": ",".join(metrics), "access_token": creds.token}, timeout=20)
+    resp = requests.get(
+        f"{cfg.meta_graph_url}/{media_id}/insights",
+        params={"metric": ",".join(metrics), "access_token": creds.token},
+        timeout=20,
+    )
     assert resp.status_code == 200
     body = resp.json()
     assert isinstance(body.get("data"), list) and body["data"], "insights success => non-empty data list"
@@ -69,8 +72,11 @@ def test_does_not_exist_error_is_NOT_a_scope_error():
     over-matches GraphMethodException); fixing the classifier to read the real error is the follow-on."""
     cfg = _cfg()
     creds = resolve_meta_creds(cfg)
-    resp = requests.get(f"{cfg.meta_graph_url}/cmr0pc4qe0002oa74c714sk8n/insights",
-                        params={"metric": "reach,views", "access_token": creds.token}, timeout=20)
+    resp = requests.get(
+        f"{cfg.meta_graph_url}/cmr0pc4qe0002oa74c714sk8n/insights",
+        params={"metric": "reach,views", "access_token": creds.token},
+        timeout=20,
+    )
     assert resp.status_code == 400
     body = resp.json()
     err = body["error"]
@@ -81,4 +87,5 @@ def test_does_not_exist_error_is_NOT_a_scope_error():
     # A does-not-exist is a BAD-ID (transient/data) failure, categorically not a permission refusal.
     assert _is_scope_error(body) is False, (
         "REGRESSION TARGET: _is_scope_error must not map a GraphMethodException 'does not exist' to "
-        "'missing instagram_manage_insights'. That false-positive is what froze IG insights.")
+        "'missing instagram_manage_insights'. That false-positive is what froze IG insights."
+    )

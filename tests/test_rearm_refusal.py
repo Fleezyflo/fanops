@@ -6,11 +6,12 @@ refusal at the write (the sweep is deleted by T3.5), the `skipped_retired` count
 `skipped_retired_lineage` breadcrumb, and the deliberate asymmetry: `discard` is a BACKWARD move and stays
 ungated. Every case carries a live-lineage negative control so a blanket refusal cannot pass.
 """
+
 import json
 
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import (Clip, ClipState, ErrorKind, Fmt, Moment, MomentState, Platform, Post, PostState, Source)
+from fanops.models import Clip, ClipState, ErrorKind, Fmt, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.studio import actions_recover
 
 import pytest
@@ -20,18 +21,44 @@ _OVERSIZE = "zernio upload 413 entity too large"
 _TRANSIENT = "publish failed: NameResolutionError zernio.com"
 
 
-def _chain(led, tag, *, retire=None, state=PostState.failed, error_reason=_RATE_LIMIT,
-           error_kind=ErrorKind.rate_limit):
+def _chain(led, tag, *, retire=None, state=PostState.failed, error_reason=_RATE_LIMIT, error_kind=ErrorKind.rate_limit):
     """Seed one full (source, moment, clip, post) chain. `retire` marks 'moment' or 'clip' retired — a post
     is NEVER orphaned, because `Ledger.is_suppressed` fails closed and a missing ancestor row would refuse
     for the wrong reason (the cascade in `_delete_moment_cascade` prevents that shape in production)."""
     led.add_source(Source(id=f"s_{tag}", source_path="/v.mp4", duration=10.0))
-    led.add_moment(Moment(id=f"m_{tag}", parent_id=f"s_{tag}", content_token="0-7", start=0, end=7, reason="r",
-                          state=MomentState.retired if retire == "moment" else MomentState.clipped))
-    led.add_clip(Clip(id=f"c_{tag}", parent_id=f"m_{tag}", path=f"/{tag}.mp4", aspect=Fmt.r9x16,
-                      state=ClipState.retired if retire == "clip" else ClipState.captioned))
-    led.add_post(Post(id=tag, parent_id=f"c_{tag}", account="a", account_id="1", platform=Platform.instagram,
-                      caption="c", state=state, error_reason=error_reason, error_kind=error_kind))
+    led.add_moment(
+        Moment(
+            id=f"m_{tag}",
+            parent_id=f"s_{tag}",
+            content_token="0-7",
+            start=0,
+            end=7,
+            reason="r",
+            state=MomentState.retired if retire == "moment" else MomentState.clipped,
+        )
+    )
+    led.add_clip(
+        Clip(
+            id=f"c_{tag}",
+            parent_id=f"m_{tag}",
+            path=f"/{tag}.mp4",
+            aspect=Fmt.r9x16,
+            state=ClipState.retired if retire == "clip" else ClipState.captioned,
+        )
+    )
+    led.add_post(
+        Post(
+            id=tag,
+            parent_id=f"c_{tag}",
+            account="a",
+            account_id="1",
+            platform=Platform.instagram,
+            caption="c",
+            state=state,
+            error_reason=error_reason,
+            error_kind=error_kind,
+        )
+    )
     return tag
 
 
@@ -94,11 +121,14 @@ def test_recover_posts_discard_still_works_on_retired_lineage(tmp_path):
     assert Ledger.load(cfg).posts["dead"].state is PostState.rejected
 
 
-@pytest.mark.parametrize("verb,reason_text,kind,retire", [
-    ("retry_rate_limited_failures", _RATE_LIMIT, ErrorKind.rate_limit, "clip"),
-    ("retry_oversize_failures", _OVERSIZE, ErrorKind.oversize, "moment"),
-    ("retry_transient_failures", _TRANSIENT, ErrorKind.transient, "clip"),
-])
+@pytest.mark.parametrize(
+    "verb,reason_text,kind,retire",
+    [
+        ("retry_rate_limited_failures", _RATE_LIMIT, ErrorKind.rate_limit, "clip"),
+        ("retry_oversize_failures", _OVERSIZE, ErrorKind.oversize, "moment"),
+        ("retry_transient_failures", _TRANSIENT, ErrorKind.transient, "clip"),
+    ],
+)
 def test_each_retry_verb_refuses_retired_lineage(tmp_path, verb, reason_text, kind, retire):
     """All three sweep-the-whole-ledger retry verbs carry the same guard. Each run has one retired-lineage
     and one live-lineage candidate, so a verb that refused everything would fail on `retried == 1`."""

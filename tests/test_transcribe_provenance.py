@@ -16,19 +16,32 @@ from fanops.transcribe_engine import transcribe_source
 def test_produce_transcript_stamps_engine_model_and_wall_time(tmp_path, mocker, monkeypatch):
     monkeypatch.delenv("FANOPS_ASR_MODEL", raising=False)
     monkeypatch.setenv("FANOPS_ISOLATE_VOCALS", "0")
-    cfg = Config(root=tmp_path); led = Ledger.load(cfg)
-    led.add_source(Source(id="s1", source_path=str(cfg.sources / "vid.mp4"),
-                          state=SourceState.catalogued, duration=60.0, sha256="abc"))
+    cfg = Config(root=tmp_path)
+    led = Ledger.load(cfg)
+    led.add_source(
+        Source(
+            id="s1", source_path=str(cfg.sources / "vid.mp4"), state=SourceState.catalogued, duration=60.0, sha256="abc"
+        )
+    )
+
     def fake_run(cmd, **kw):
-        outdir = Path(cmd[cmd.index("--output_dir") + 1]); outdir.mkdir(parents=True, exist_ok=True)
+        outdir = Path(cmd[cmd.index("--output_dir") + 1])
+        outdir.mkdir(parents=True, exist_ok=True)
         (outdir / f"{Path(cmd[-1]).stem}.json").write_text(
-            json.dumps({"language": "en", "segments": [{"start": 0.0, "end": 1.0, "text": "hi"}]}))
-        class R: returncode = 0; stderr = ""; stdout = ""
+            json.dumps({"language": "en", "segments": [{"start": 0.0, "end": 1.0, "text": "hi"}]})
+        )
+
+        class R:
+            returncode = 0
+            stderr = ""
+            stdout = ""
+
         return R()
+
     mocker.patch("subprocess.run", side_effect=fake_run)
     transcribe_source(led, cfg, "s1")
     rec = json.loads(manifest_path(cfg, "s1").read_text())["stages"]["transcribe"]
-    assert rec["engine"] == "faster-whisper" and rec["model"] == "large-v3"   # 60s source -> accuracy pick
+    assert rec["engine"] == "faster-whisper" and rec["model"] == "large-v3"  # 60s source -> accuracy pick
     assert isinstance(rec["wall_s"], (int, float)) and rec["wall_s"] >= 0
     lines = [json.loads(x) for x in cfg.log_path.read_text().splitlines() if x.strip()]
     line = next(r for r in lines if r.get("outcome") == "transcribed")

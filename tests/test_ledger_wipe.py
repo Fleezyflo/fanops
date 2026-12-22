@@ -10,8 +10,20 @@ import pytest
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops import ledger_wipe
-from fanops.models import (Source, Moment, Clip, Post, Render, StitchPlan, StitchState, Platform,
-                           PostState, ClipState, RenderState, LIFT_SCORE)
+from fanops.models import (
+    Source,
+    Moment,
+    Clip,
+    Post,
+    Render,
+    StitchPlan,
+    StitchState,
+    Platform,
+    PostState,
+    ClipState,
+    RenderState,
+    LIFT_SCORE,
+)
 
 
 def _live_shaped(cfg):
@@ -23,17 +35,56 @@ def _live_shaped(cfg):
         # --- KEPT subtree: analyzed post with history (this is the "backed" one) ---
         led.add_moment(Moment(id="m_keep", parent_id="s1", content_token="K", start=0, end=3, reason="k"))
         led.add_clip(Clip(id="c_keep", parent_id="m_keep", path="/c_keep.mp4", state=ClipState.analyzed))
-        led.add_render(Render(id="r_keep", clip_id="c_keep", account="a", surface_key="instagram", path="/r_keep.mp4", state=RenderState.analyzed, source_id="s1"))
-        led.add_post(Post(id="p_keep", parent_id="c_keep", account="a", account_id="ig1",
-                          platform=Platform.instagram, caption="kept", state=PostState.analyzed,
-                          public_url="https://ig/reel/keep/", metrics={LIFT_SCORE: 0.5, "reach": 900}))
+        led.add_render(
+            Render(
+                id="r_keep",
+                clip_id="c_keep",
+                account="a",
+                surface_key="instagram",
+                path="/r_keep.mp4",
+                state=RenderState.analyzed,
+                source_id="s1",
+            )
+        )
+        led.add_post(
+            Post(
+                id="p_keep",
+                parent_id="c_keep",
+                account="a",
+                account_id="ig1",
+                platform=Platform.instagram,
+                caption="kept",
+                state=PostState.analyzed,
+                public_url="https://ig/reel/keep/",
+                metrics={LIFT_SCORE: 0.5, "reach": 900},
+            )
+        )
         # --- UNBACKED subtree: awaiting_approval never-shipped, off a DIFFERENT moment/clip ---
         led.add_moment(Moment(id="m_drop", parent_id="s1", content_token="D", start=4, end=7, reason="d"))
         led.add_clip(Clip(id="c_drop", parent_id="m_drop", path="/c_drop.mp4", state=ClipState.rendered))
-        led.add_render(Render(id="r_drop", clip_id="c_drop", account="a", surface_key="instagram", path="/r_drop.mp4", state=RenderState.rendered, source_id="s1"))
-        led.add_post(Post(id="p_drop", parent_id="c_drop", account="a", account_id="ig1",
-                          platform=Platform.instagram, caption="never", state=PostState.awaiting_approval,
-                          public_url="https://www.instagram.com/p/p_drop/"))
+        led.add_render(
+            Render(
+                id="r_drop",
+                clip_id="c_drop",
+                account="a",
+                surface_key="instagram",
+                path="/r_drop.mp4",
+                state=RenderState.rendered,
+                source_id="s1",
+            )
+        )
+        led.add_post(
+            Post(
+                id="p_drop",
+                parent_id="c_drop",
+                account="a",
+                account_id="ig1",
+                platform=Platform.instagram,
+                caption="never",
+                state=PostState.awaiting_approval,
+                public_url="https://www.instagram.com/p/p_drop/",
+            )
+        )
         # entity-graph refs on the UNBACKED subtree (must be swept):
         led.add_stitch_plan(StitchPlan(id="st_drop", clip_id="c_drop", strategy_key="k", state=StitchState.suggested))
         led.tag_log["a|c_drop"] = "2026-06-01T00:00:00Z"
@@ -46,8 +97,8 @@ def _live_shaped(cfg):
 def test_wipe_set_removes_only_unbacked_closure(tmp_path):
     led = _live_shaped(Config(root=tmp_path))
     plan = ledger_wipe.compute_wipe_set(led)
-    assert plan.post_ids == {"p_drop"}                     # only the never-shipped post
-    assert plan.moment_ids == {"m_drop"}                   # only the moment whose closure has no kept post
+    assert plan.post_ids == {"p_drop"}  # only the never-shipped post
+    assert plan.moment_ids == {"m_drop"}  # only the moment whose closure has no kept post
     assert plan.clip_ids == {"c_drop"}
     assert plan.render_ids == {"r_drop"}
 
@@ -60,7 +111,7 @@ def test_wipe_keeps_analyzed_post_ancestor_chain(tmp_path):
         assert kept not in plan.post_ids
     assert "m_keep" not in plan.moment_ids and "c_keep" not in plan.clip_ids
     assert "r_keep" not in plan.render_ids
-    assert "s1" not in plan.source_ids                     # the source stays (a kept post descends from it)
+    assert "s1" not in plan.source_ids  # the source stays (a kept post descends from it)
 
 
 def test_wipe_keep_guard_keys_on_state_not_live_match(tmp_path):
@@ -72,18 +123,38 @@ def test_wipe_keep_guard_keys_on_state_not_live_match(tmp_path):
         led.add_moment(Moment(id="m1", parent_id="s1", content_token="A", start=0, end=2, reason="a"))
         led.add_clip(Clip(id="c1", parent_id="m1", path="/c1.mp4", state=ClipState.analyzed))
         # analyzed, but public_url is a foreign handle IG can't return under the single credential:
-        led.add_post(Post(id="p_foreign", parent_id="c1", account="other", account_id="ig9",
-                          platform=Platform.instagram, caption="shipped elsewhere", state=PostState.analyzed,
-                          public_url="https://ig/reel/foreign/", metrics={LIFT_SCORE: 0.3}))
+        led.add_post(
+            Post(
+                id="p_foreign",
+                parent_id="c1",
+                account="other",
+                account_id="ig9",
+                platform=Platform.instagram,
+                caption="shipped elsewhere",
+                state=PostState.analyzed,
+                public_url="https://ig/reel/foreign/",
+                metrics={LIFT_SCORE: 0.3},
+            )
+        )
     plan = ledger_wipe.compute_wipe_set(Ledger.load(cfg))
-    assert "p_foreign" not in plan.post_ids                # kept on STATE, though unmatchable by the probe
-    assert plan.post_ids == set()                          # nothing removed — it's all backed history
+    assert "p_foreign" not in plan.post_ids  # kept on STATE, though unmatchable by the probe
+    assert plan.post_ids == set()  # nothing removed — it's all backed history
     with Ledger.transaction(cfg) as led:
-        led.add_post(Post(id="p_published", parent_id="c1", account="other", account_id="ig9",
-                          platform=Platform.instagram, caption="live no metrics yet",
-                          state=PostState.published, public_url="https://ig/reel/live/", metrics={}))
+        led.add_post(
+            Post(
+                id="p_published",
+                parent_id="c1",
+                account="other",
+                account_id="ig9",
+                platform=Platform.instagram,
+                caption="live no metrics yet",
+                state=PostState.published,
+                public_url="https://ig/reel/live/",
+                metrics={},
+            )
+        )
     plan = ledger_wipe.compute_wipe_set(Ledger.load(cfg))
-    assert "p_published" not in plan.post_ids              # live state kept even with empty metrics
+    assert "p_published" not in plan.post_ids  # live state kept even with empty metrics
 
 
 def test_wipe_removes_batches_stitch_in_closure(tmp_path):
@@ -100,8 +171,18 @@ def test_wipe_source_removed_only_when_no_kept_descendant(tmp_path):
         led.add_source(Source(id="s_dead", source_path="/dead.mp4"))
         led.add_moment(Moment(id="m", parent_id="s_dead", content_token="X", start=0, end=1, reason="x"))
         led.add_clip(Clip(id="c", parent_id="m", path="/c.mp4", state=ClipState.rendered))
-        led.add_post(Post(id="p", parent_id="c", account="a", account_id="1", platform=Platform.instagram,
-                          caption="x", state=PostState.awaiting_approval, public_url="https://www.instagram.com/p/p/"))
+        led.add_post(
+            Post(
+                id="p",
+                parent_id="c",
+                account="a",
+                account_id="1",
+                platform=Platform.instagram,
+                caption="x",
+                state=PostState.awaiting_approval,
+                public_url="https://www.instagram.com/p/p/",
+            )
+        )
     plan = ledger_wipe.compute_wipe_set(Ledger.load(cfg))
     assert plan.source_ids == {"s_dead"}
 
@@ -112,7 +193,7 @@ def test_preview_counts_match_plan(tmp_path):
     assert prev["counts"]["posts"] == 1 and prev["counts"]["moments"] == 1
     assert prev["counts"]["clips"] == 1 and prev["counts"]["renders"] == 1
     assert set(prev["post_ids"]) == {"p_drop"}
-    assert prev["kept_posts"] == 1                         # the analyzed post is reported as kept
+    assert prev["kept_posts"] == 1  # the analyzed post is reported as kept
 
 
 # ---- MOL-32: snapshot + verified restore ----
@@ -132,15 +213,19 @@ def test_snapshot_verify_restorable_catches_bad_snapshot(tmp_path):
     _live_shaped(cfg)
     # a snapshot that doesn't load must be detected as NOT verified-restorable
     assert ledger_wipe.snapshot_is_restorable(cfg.ledger_path, cfg) is True
-    bad = tmp_path / "bad.sqlite"; bad.write_bytes(b"not a db")
+    bad = tmp_path / "bad.sqlite"
+    bad.write_bytes(b"not a db")
     assert ledger_wipe.snapshot_is_restorable(bad, cfg) is False
-    legacy = tmp_path / "legacy.json"; legacy.write_text('{"schema_version": 11, "posts": {}}')
+    legacy = tmp_path / "legacy.json"
+    legacy.write_text('{"schema_version": 11, "posts": {}}')
     assert ledger_wipe.snapshot_is_restorable(legacy, cfg) is False
 
 
 def test_execute_wipe_refuses_json_snapshot(tmp_path):
-    cfg = Config(root=tmp_path); _live_shaped(cfg)
-    legacy = tmp_path / "legacy.json"; legacy.write_text('{"schema_version": 11, "posts": {}}')
+    cfg = Config(root=tmp_path)
+    _live_shaped(cfg)
+    legacy = tmp_path / "legacy.json"
+    legacy.write_text('{"schema_version": 11, "posts": {}}')
     with pytest.raises(ledger_wipe.SnapshotRequired):
         ledger_wipe.execute_wipe(cfg, confirmed=True, snapshot_path=legacy)
 
@@ -151,9 +236,10 @@ def test_two_same_second_snapshots_yield_two_distinct_surviving_files(tmp_path):
     # SAME wall-clock second. The first (pristine, pre-wipe) image must NOT be silently overwritten:
     # both paths distinct, both files survive, each with its own content, each verified-restorable.
     from datetime import datetime, timezone
+
     cfg = Config(root=tmp_path)
     _live_shaped(cfg)
-    fixed = datetime(2026, 7, 3, 12, 0, 0, tzinfo=timezone.utc)   # identical second for both calls
+    fixed = datetime(2026, 7, 3, 12, 0, 0, tzinfo=timezone.utc)  # identical second for both calls
 
     snap1 = Ledger.snapshot(cfg, now=fixed)
     first_image = snap1.read_bytes()
@@ -162,8 +248,8 @@ def test_two_same_second_snapshots_yield_two_distinct_surviving_files(tmp_path):
         led.add_source(Source(id="s_between", source_path="/between.mp4"))
     snap2 = Ledger.snapshot(cfg, now=fixed)
 
-    assert snap1 != snap2                                        # structurally-unique dest paths
-    assert snap1.exists() and snap2.exists()                    # neither clobbered
+    assert snap1 != snap2  # structurally-unique dest paths
+    assert snap1.exists() and snap2.exists()  # neither clobbered
     assert snap1.read_bytes() == first_image
     assert snap2.read_bytes() != first_image
     # both remain valid rollback points (the wipe gate still accepts them)
@@ -178,6 +264,7 @@ def test_snapshot_refuses_to_overwrite_an_existing_path(tmp_path, monkeypatch):
     # dest, the copy REFUSES rather than clobbering the pristine snapshot silently.
     from fanops import ledger as ledger_mod
     from fanops.errors import ControlFileError
+
     cfg = Config(root=tmp_path)
     _live_shaped(cfg)
     # force both snapshots onto ONE fixed destination path to exercise the existence check directly
@@ -186,8 +273,8 @@ def test_snapshot_refuses_to_overwrite_an_existing_path(tmp_path, monkeypatch):
     first = Ledger.snapshot(cfg)
     assert first == fixed_dest and first.exists()
     with pytest.raises(ControlFileError):
-        Ledger.snapshot(cfg)                                    # must refuse, not overwrite
-    assert ledger_wipe.snapshot_is_restorable(first, cfg) is True    # the original survives untouched
+        Ledger.snapshot(cfg)  # must refuse, not overwrite
+    assert ledger_wipe.snapshot_is_restorable(first, cfg) is True  # the original survives untouched
 
 
 def test_execute_wipe_refuses_without_snapshot(tmp_path):
@@ -198,14 +285,16 @@ def test_execute_wipe_refuses_without_snapshot(tmp_path):
 
 
 def test_execute_wipe_refuses_without_confirm(tmp_path):
-    cfg = Config(root=tmp_path); _live_shaped(cfg)
+    cfg = Config(root=tmp_path)
+    _live_shaped(cfg)
     snap = Ledger.snapshot(cfg)
     with pytest.raises(ledger_wipe.WipeNotConfirmed):
         ledger_wipe.execute_wipe(cfg, confirmed=False, snapshot_path=snap)
 
 
 def test_execute_wipe_removes_closure_keeps_history(tmp_path):
-    cfg = Config(root=tmp_path); _live_shaped(cfg)
+    cfg = Config(root=tmp_path)
+    _live_shaped(cfg)
     snap = Ledger.snapshot(cfg)
     result = ledger_wipe.execute_wipe(cfg, confirmed=True, snapshot_path=snap)
     led = Ledger.load(cfg)
@@ -223,13 +312,14 @@ def test_execute_wipe_removes_closure_keeps_history(tmp_path):
 
 def test_execute_wipe_restore_recovers_everything(tmp_path):
     # after a wipe, restoring the snapshot brings the removed rows BACK (rollback works end-to-end).
-    cfg = Config(root=tmp_path); _live_shaped(cfg)
+    cfg = Config(root=tmp_path)
+    _live_shaped(cfg)
     snap = Ledger.snapshot(cfg)
     ledger_wipe.execute_wipe(cfg, confirmed=True, snapshot_path=snap)
     assert "p_drop" not in Ledger.load(cfg).posts
     Ledger.restore_snapshot(cfg, snap)
     led = Ledger.load(cfg)
-    assert "p_drop" in led.posts and "m_drop" in led.moments   # the wipe is reversible
+    assert "p_drop" in led.posts and "m_drop" in led.moments  # the wipe is reversible
 
 
 def test_keep_history_false_empties_all_entities(tmp_path):
@@ -243,7 +333,8 @@ def test_keep_history_false_empties_all_entities(tmp_path):
 
 
 def test_restore_snapshot_round_trips_total_wipe(tmp_path):
-    cfg = Config(root=tmp_path); _live_shaped(cfg)
+    cfg = Config(root=tmp_path)
+    _live_shaped(cfg)
     original_doc = Ledger.load(cfg)._to_doc()
     snap = Ledger.snapshot(cfg)
     ledger_wipe.execute_wipe(cfg, confirmed=True, snapshot_path=snap, keep_history=False)
@@ -254,16 +345,26 @@ def test_restore_snapshot_round_trips_total_wipe(tmp_path):
 
 def test_execute_wipe_plan_ceiling_preserves_post_previewed_set(tmp_path):
     """Preview ceiling (M17): a post added after preview survives; previewed ids still removed; restore round-trips."""
-    cfg = Config(root=tmp_path); led = _live_shaped(cfg)
+    cfg = Config(root=tmp_path)
+    led = _live_shaped(cfg)
     ceiling = ledger_wipe.compute_wipe_set(led)
     snap = Ledger.snapshot(cfg)
     with Ledger.transaction(cfg) as led2:
-        led2.add_post(Post(id="p_new", parent_id="c_drop", account="a", account_id="ig1",
-                           platform=Platform.instagram, caption="injected", state=PostState.awaiting_approval,
-                           public_url="https://www.instagram.com/p/p_new/"))
+        led2.add_post(
+            Post(
+                id="p_new",
+                parent_id="c_drop",
+                account="a",
+                account_id="ig1",
+                platform=Platform.instagram,
+                caption="injected",
+                state=PostState.awaiting_approval,
+                public_url="https://www.instagram.com/p/p_new/",
+            )
+        )
     result = ledger_wipe.execute_wipe(cfg, confirmed=True, snapshot_path=snap, plan_ceiling=ceiling)
     after = Ledger.load(cfg)
-    assert "p_new" in after.posts                              # injected after preview survives
+    assert "p_new" in after.posts  # injected after preview survives
     assert "p_drop" not in after.posts and "m_drop" not in after.moments
     assert result["removed"]["posts"] == 1
     Ledger.restore_snapshot(cfg, snap)
@@ -272,7 +373,8 @@ def test_execute_wipe_plan_ceiling_preserves_post_previewed_set(tmp_path):
 
 
 def test_execute_wipe_writes_file_manifest(tmp_path):
-    cfg = Config(root=tmp_path); _live_shaped(cfg)
+    cfg = Config(root=tmp_path)
+    _live_shaped(cfg)
     snap = Ledger.snapshot(cfg)
     result = ledger_wipe.execute_wipe(cfg, confirmed=True, snapshot_path=snap)
     led = Ledger.load(cfg)
@@ -293,8 +395,18 @@ def test_cascade_abort_preserves_rows_and_files(tmp_path):
         led.add_source(Source(id="s1", source_path="/v.mp4"))
         led.add_moment(Moment(id="m1", parent_id="s1", content_token="X", start=0, end=1, reason="x"))
         led.add_clip(Clip(id="c1", parent_id="m1", path=str(clip_path), state=ClipState.queued))
-        led.add_post(Post(id="p1", parent_id="c1", account="a", account_id="1", platform=Platform.instagram,
-                          caption="x", state=PostState.failed, public_url="https://www.instagram.com/p/p1/"))
+        led.add_post(
+            Post(
+                id="p1",
+                parent_id="c1",
+                account="a",
+                account_id="1",
+                platform=Platform.instagram,
+                caption="x",
+                state=PostState.failed,
+                public_url="https://www.instagram.com/p/p1/",
+            )
+        )
     with pytest.raises(RuntimeError, match="abort"):
         with Ledger.transaction(cfg) as led:
             led._delete_moment_cascade("m1")
@@ -312,8 +424,18 @@ def test_cascade_commit_removes_rows_and_files(tmp_path):
         led.add_source(Source(id="s1", source_path="/v.mp4"))
         led.add_moment(Moment(id="m1", parent_id="s1", content_token="X", start=0, end=1, reason="x"))
         led.add_clip(Clip(id="c1", parent_id="m1", path=str(clip_path), state=ClipState.queued))
-        led.add_post(Post(id="p1", parent_id="c1", account="a", account_id="1", platform=Platform.instagram,
-                          caption="x", state=PostState.failed, public_url="https://www.instagram.com/p/p1/"))
+        led.add_post(
+            Post(
+                id="p1",
+                parent_id="c1",
+                account="a",
+                account_id="1",
+                platform=Platform.instagram,
+                caption="x",
+                state=PostState.failed,
+                public_url="https://www.instagram.com/p/p1/",
+            )
+        )
     with Ledger.transaction(cfg) as led:
         led._delete_moment_cascade("m1")
     again = Ledger.load(cfg)
@@ -324,6 +446,7 @@ def test_cascade_commit_removes_rows_and_files(tmp_path):
 # ---- the routine cascade guard must stay BYTE-IDENTICAL (MOL-33 acceptance) ----
 def test_delete_moment_cascade_and_protected_states_byte_identical():
     import inspect, hashlib
+
     # the exact source of the routine cascade path is pinned — M4 must not touch it.
     src = inspect.getsource(Ledger._delete_moment_cascade)
     h = hashlib.sha256(src.encode()).hexdigest()
@@ -344,7 +467,16 @@ def test_delete_moment_cascade_and_protected_states_byte_identical():
     # lineage suppression is now DERIVED at read time by `Ledger.is_suppressed`. DELETION posture is unchanged:
     # _PROTECTED_POST_STATES is byte-identical below, the delete/preserve loop above is untouched, and nothing new
     # is erased.
-    assert h == "af64cf6053810f506f8e46b5180e571206199ee19282d08d93dd7bd3c1668215", f"cascade source changed; new sha256={h}"
+    assert h == "2e1f7e08eb5ebe10a5bd61a29e010bce7704f067108165292a2e07b270d62e3c", (
+        f"cascade source changed; new sha256={h}"
+    )
     assert Ledger._PROTECTED_POST_STATES == (
-        PostState.published, PostState.analyzed, PostState.submitted, PostState.submitting,
-        PostState.needs_reconcile, PostState.awaiting_approval, PostState.queued, PostState.retired)
+        PostState.published,
+        PostState.analyzed,
+        PostState.submitted,
+        PostState.submitting,
+        PostState.needs_reconcile,
+        PostState.awaiting_approval,
+        PostState.queued,
+        PostState.retired,
+    )

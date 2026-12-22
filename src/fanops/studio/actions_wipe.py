@@ -9,6 +9,7 @@ to fanops.ledger_wipe. Two operator actions:
 MACHINERY ONLY — the operator triggers this through the Studio confirm; nothing here runs automatically.
 The typed word is a UI gate; execute_wipe is the code gate (both must hold). fan-accounts-repost-freely:
 this removes UNBACKED cache, never adds supersede/dedupe; no new auto-publish path."""
+
 from __future__ import annotations
 from fanops.config import Config
 from fanops.ledger import Ledger
@@ -54,7 +55,10 @@ def confirm_wipe(cfg: Config, *, typed: str, token: str = "") -> ActionResult:
         return ActionResult(ok=False, error="run the preview first — nothing was removed.")
     if (token or "").strip() != expected:
         log("ledger_wipe", "-", "wipe_refused_stale_preview")
-        return ActionResult(ok=False, error="the preview is stale (the ledger changed) — refresh the preview and try again. Nothing was removed.")
+        return ActionResult(
+            ok=False,
+            error="the preview is stale (the ledger changed) — refresh the preview and try again. Nothing was removed.",
+        )
     led = Ledger.load(cfg)
     ceiling = ledger_wipe.compute_wipe_set(led, keep_history=True)
     # snapshot FIRST (mandatory, verified restorable) — the wipe cannot proceed without it.

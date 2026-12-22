@@ -55,10 +55,16 @@ def _output(cfg, p):
     d = compose_breakdown(cfg, p)
     _, framing = derive_cut_spec(p)
     filtered = filter_peaks_by_intensity(_PEAKS, getattr(p, "intensity", None))
-    return (d["casting"]["text"], d["hook"]["text"], d["caption"]["text"],
-            d["cut"]["framing"], framing, tuple(d["tags"]["lead"]),
-            tuple(d["tags"]["terms"]),
-            tuple((pk["t"], pk.get("score")) for pk in filtered))
+    return (
+        d["casting"]["text"],
+        d["hook"]["text"],
+        d["caption"]["text"],
+        d["cut"]["framing"],
+        framing,
+        tuple(d["tags"]["lead"]),
+        tuple(d["tags"]["terms"]),
+        tuple((pk["t"], pk.get("score")) for pk in filtered),
+    )
 
 
 def test_quarantine_is_empty_literal():
@@ -73,10 +79,12 @@ def test_every_field_is_exempt_quarantined_or_fully_coherent():
             continue
         assert f in pl.editable_fields(), (
             f"{f!r} is neither exempt, quarantined, nor EDITABLE (no persona save-route control). "
-            "An invisible-but-wired lever is still incoherent — wire an editor control or quarantine + plan its fix.")
+            "An invisible-but-wired lever is still incoherent — wire an editor control or quarantine + plan its fix."
+        )
         assert f in _MUTATIONS, (
             f"{f!r} is editable but has no OUTPUT-SENSITIVITY coverage — declare its (baseline, mutated) here "
-            "or it is a dead lever.")
+            "or it is a dead lever."
+        )
 
 
 def test_distinctness_no_channel_has_two_owners():
@@ -98,7 +106,8 @@ def test_each_lever_mutation_changes_the_compiled_output(tmp_path):
     for f, (_v0, v1) in _MUTATIONS.items():
         mutated = base.model_copy(update={f: v1})
         assert _output(cfg, mutated) != base_out, (
-            f"mutating {f!r} did not change the compiled output — it is a dead lever (wired into nothing)")
+            f"mutating {f!r} did not change the compiled output — it is a dead lever (wired into nothing)"
+        )
     punch = Persona(id="p", cut_policy=["punchlines"])
     story = Persona(id="p", cut_policy=["storytelling"])
     assert derive_cut_spec(punch)[1] == "center"
@@ -110,17 +119,19 @@ def test_each_lever_mutation_changes_the_compiled_output(tmp_path):
 def test_runtime_is_fail_open_on_malformed_fields():
     # RESILIENCE: a Persona carrying out-of-vocab lever values (the model itself does not enum-validate; only
     # the write boundary does) compiles to the documented DEFAULT and NEVER raises through any compile path.
-    cfg = Config(root="/tmp/fanops_failopen_probe_unused")  # cfg only used for store load; compose tolerates absent store
+    cfg = Config(
+        root="/tmp/fanops_failopen_probe_unused"
+    )  # cfg only used for store load; compose tolerates absent store
     # MOL-523: only cut_policy still has a vocabulary, so it is the only field that can be OUT-OF-VOCAB.
     # An unknown token must degrade silently (no clause, no derived cut) and never raise.
     bad = Persona(id="p", voice="v", cut_policy=["not-a-focus"])
-    assert str(casting_directive(bad)) == "v"                  # unknown token -> bare voice
+    assert str(casting_directive(bad)) == "v"  # unknown token -> bare voice
     assert str(hook_directive(bad)) == "v"
     assert caption_directive(bad) == "v"
-    prof, fr = resolved_cut_spec(bad)                          # unknown token -> no derived cut
+    prof, fr = resolved_cut_spec(bad)  # unknown token -> no derived cut
     assert prof is None and fr is None
     # ...and free text, whatever it says, compiles in verbatim rather than being rejected or dropped.
     free = Persona(id="q", voice="v", selection_scope="ludicrous", hook_angle="not-an-angle")
     assert "ludicrous" in str(casting_directive(free)) and "not-an-angle" in str(hook_directive(free))
-    d = compose_breakdown(cfg, bad)                       # the whole breakdown composes without raising
+    d = compose_breakdown(cfg, bad)  # the whole breakdown composes without raising
     assert d["casting"]["text"] == "v"

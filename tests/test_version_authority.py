@@ -20,4 +20,5 @@ def test_version_derives_from_package_metadata():
     assert fanops.__version__ == version("fanops"), (
         f"fanops.__version__ ({fanops.__version__!r}) != pyproject metadata "
         f"({version('fanops')!r}) — derive __version__ from importlib.metadata, do not hand-maintain "
-        f"a second literal.")
+        f"a second literal."
+    )

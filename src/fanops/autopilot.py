@@ -10,6 +10,7 @@ operation and reports readiness:
 dryrun by default (produces fully-scheduled posts, publishes NOTHING). Going live is a
 SEPARATE, deliberate step via Zernio or the manual publish-queue — never assumed here.
 This module wires autonomy of the per-clip WORK; it never publishes and never edits the ledger."""
+
 from __future__ import annotations
 from pathlib import Path
 from fanops.config import Config
@@ -55,10 +56,11 @@ def set_env_var(env_path: Path, key: str, value: str) -> None:
         for ln in lines:
             stripped = ln.lstrip()
             raw_key = ln.split("=", 1)[0].strip()
-            had_export = raw_key.startswith("export ")          # dotenv allows `export KEY=value`
-            bare_key = raw_key[len("export "):].strip() if had_export else raw_key
+            had_export = raw_key.startswith("export ")  # dotenv allows `export KEY=value`
+            bare_key = raw_key[len("export ") :].strip() if had_export else raw_key
             if stripped and not stripped.startswith("#") and bare_key == key:
-                out.append(f"{'export ' if had_export else ''}{key}={value}"); found = True
+                out.append(f"{'export ' if had_export else ''}{key}={value}")
+                found = True
             else:
                 out.append(ln)
         if not found:
@@ -80,7 +82,7 @@ def unset_env_var(env_path: Path, key: str) -> None:
             stripped = ln.lstrip()
             raw_key = ln.split("=", 1)[0].strip()
             had_export = raw_key.startswith("export ")
-            bare_key = raw_key[len("export "):].strip() if had_export else raw_key
+            bare_key = raw_key[len("export ") :].strip() if had_export else raw_key
             if stripped and not stripped.startswith("#") and bare_key == key:
                 continue
             out.append(ln)
@@ -92,15 +94,17 @@ def autopilot(cfg: Config, *, interval: int, install_daemon: bool = True) -> dic
     {backend, checks, notes, daemon, daemon_note}. Gates are always answered by the LLM, so
     there is no AI switch to flip. Off-darwin (or with install_daemon=False) the daemon is skipped. Never publishes."""
     from fanops.doctor import doctor_report
+
     report = doctor_report(cfg)
 
     daemon_res = None
     daemon_note = None
     if install_daemon:
         from fanops import daemon
+
         try:
             daemon_res = daemon.install(cfg, interval=interval)
-        except RuntimeError as e:                        # non-darwin: skip the launchd agent, the rest still applies
+        except RuntimeError as e:  # non-darwin: skip the launchd agent, the rest still applies
             daemon_note = str(e)
     else:
         daemon_note = "daemon install skipped (--no-daemon)"

@@ -4,6 +4,7 @@ per-account hook variant has earned a trustworthy win, so request_captions can b
 caption toward it. Touches NONE of amplify/classify_outcomes/_delete_moment_cascade (C1) — this
 module must NEVER be imported by track.py/pipeline.py (the amplify/delete-cascade path stays
 blind to the learner; enforced by an isolation grep test)."""
+
 from __future__ import annotations
 from math import log, sqrt
 from statistics import mean
@@ -12,17 +13,24 @@ from fanops.models import LIFT_SCORE, Platform, PostState
 
 def _hook_for_post(led, post) -> str:
     clip = led.clips.get(post.parent_id)
-    if clip is None: return ""
+    if clip is None:
+        return ""
     m = led.moments.get(clip.parent_id)
     return (m.hook or "").strip() if m is not None else ""
+
 
 def _collect_lifts(led, account: str, platform: Platform) -> dict[str, list[float]]:
     """Group this (account, platform) surface's ANALYZED posts by owner-moment hook -> lift_scores."""
     by_hook: dict[str, list[float]] = {}
     for p in led.posts.values():
         hook = _hook_for_post(led, p)
-        if (hook and p.account == account and p.platform is platform
-                and p.state is PostState.analyzed and LIFT_SCORE in p.metrics):
+        if (
+            hook
+            and p.account == account
+            and p.platform is platform
+            and p.state is PostState.analyzed
+            and LIFT_SCORE in p.metrics
+        ):
             by_hook.setdefault(hook, []).append(float(p.metrics[LIFT_SCORE]))
     return by_hook
 
@@ -71,12 +79,12 @@ def ucb_rank(led, cfg, account: str, platform: Platform) -> list[str]:
     by_hook = _collect_lifts(led, account, platform)
     if not by_hook:
         return []
-    total = sum(len(lifts) for lifts in by_hook.values())   # N >= 1 here
+    total = sum(len(lifts) for lifts in by_hook.values())  # N >= 1 here
     c = cfg.variant_ucb_c
-    ln_n = log(total)                                       # total >= 1 -> ln defined (ln 1 = 0)
+    ln_n = log(total)  # total >= 1 -> ln defined (ln 1 = 0)
     scored = sorted(
         ((hook, mean(lifts) + c * sqrt(ln_n / len(lifts))) for hook, lifts in by_hook.items()),
-        key=lambda hs: hs[0],                              # stable, sorted by hook string
+        key=lambda hs: hs[0],  # stable, sorted by hook string
     )
     best_hook = max(scored, key=lambda hs: hs[1])[0]
     return [best_hook]

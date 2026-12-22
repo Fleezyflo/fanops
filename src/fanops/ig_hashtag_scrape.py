@@ -1,5 +1,6 @@
 """Instagram hashtag scrape: each account's own logged-in Safari profile window (AppleScript seat) and the
 measure / harvest readers over the client that `ig_web_scrape.IgWebSession` duck-types."""
+
 from __future__ import annotations
 import os
 from datetime import datetime, timedelta, timezone
@@ -8,8 +9,8 @@ from typing import Optional
 from fanops.config import Config
 from fanops.hashtags import CAPTION_TAG_RE, HARVEST_CAP, TOP_SAMPLE_N, _norm, _num
 
-_REEL_TREND_DAYS = 7            # a Reel older than this is history, not "currently trending"
-_REEL_PRODUCT_TYPE = "clips"    # Instagram's own product_type for a Reel
+_REEL_TREND_DAYS = 7  # a Reel older than this is history, not "currently trending"
+_REEL_PRODUCT_TYPE = "clips"  # Instagram's own product_type for a Reel
 
 
 class ScrapeUnavailable(Exception):
@@ -25,12 +26,23 @@ def scrape_users(cfg: Config) -> list[str]:
     return [p.strip() for p in raw.split(",") if p.strip()]
 
 
-_SESSION_DEAD_NAMES = frozenset({
-    "LoginRequired", "ClientLoginRequired", "ClientUnauthorizedError",
-    "ChallengeError", "ChallengeRequired", "CaptchaChallengeRequired",
-    "WebThrottled", "ClientThrottledError", "PleaseWaitFewMinutes",
-    "FeedbackRequired", "RateLimitError", "SentryBlock", "EndpointGone",
-})
+_SESSION_DEAD_NAMES = frozenset(
+    {
+        "LoginRequired",
+        "ClientLoginRequired",
+        "ClientUnauthorizedError",
+        "ChallengeError",
+        "ChallengeRequired",
+        "CaptchaChallengeRequired",
+        "WebThrottled",
+        "ClientThrottledError",
+        "PleaseWaitFewMinutes",
+        "FeedbackRequired",
+        "RateLimitError",
+        "SentryBlock",
+        "EndpointGone",
+    }
+)
 
 
 def scrape_session_dead(exc: BaseException) -> bool:
@@ -65,6 +77,7 @@ def stop_scrape_chrome(cfg: Config, user: str) -> None:
     import signal
     import subprocess
     import time
+
     profile = str(scrape_chrome_profile_dir(cfg, user).resolve())
     needle = f"--user-data-dir={profile}"
     try:
@@ -89,22 +102,29 @@ def stop_scrape_chrome(cfg: Config, user: str) -> None:
 
 # Safari refuses `do JavaScript` while this setting is off. Only the operator can turn it on (Safari asks
 # them to confirm); FanOps never edits Safari's settings, so the refusal is a fixed reason, not a retry.
-_SAFARI_JS_OFF = ("safari refuses do JavaScript — turn on Safari > Settings > Advanced > Show features "
-                  "for web developers, then Developer > Allow JavaScript from Apple Events")
+_SAFARI_JS_OFF = (
+    "safari refuses do JavaScript — turn on Safari > Settings > Advanced > Show features "
+    "for web developers, then Developer > Allow JavaScript from Apple Events"
+)
 
 
 def _safari_osascript(script: str, *args: str) -> str:
     import subprocess
+
     try:
         out = subprocess.check_output(
-            ["osascript", "-", *args], input=script, text=True, timeout=45, stderr=subprocess.PIPE,
+            ["osascript", "-", *args],
+            input=script,
+            text=True,
+            timeout=45,
+            stderr=subprocess.PIPE,
         )
     except subprocess.CalledProcessError as exc:
         if "allow javascript from apple events" in (exc.stderr or "").lower():
             raise ScrapeUnavailable(_SAFARI_JS_OFF) from exc
         err = (exc.stderr or str(exc))[:160]
         raise RuntimeError(err) from exc
-    except (OSError, subprocess.TimeoutExpired) as exc:          # osascript missing or hung: a refusal too
+    except (OSError, subprocess.TimeoutExpired) as exc:  # osascript missing or hung: a refusal too
         raise RuntimeError(str(exc)[:160]) from exc
     return (out or "").strip()
 
@@ -112,7 +132,7 @@ def _safari_osascript(script: str, *args: str) -> str:
 def _safari_window_matches_script() -> str:
     return (
         "      set wn to name of w as string\n"
-        "      if wn starts with (prefix & \" —\") or wn starts with (prefix & \" -\") "
+        '      if wn starts with (prefix & " —") or wn starts with (prefix & " -") '
         "or wn is prefix then\n"
     )
 
@@ -125,20 +145,18 @@ def _safari_set_instagram_if_missing(user: str) -> None:
     script = (
         "on run argv\n"
         "  set prefix to item 1 of argv\n"
-        "  tell application \"Safari\"\n"
-        "    repeat with w in windows\n"
-        + _safari_window_matches_script()
-        + "        repeat with t in tabs of w\n"
-        "          if (URL of t as string) contains \"instagram.com\" then\n"
-        "            return \"have\"\n"
+        '  tell application "Safari"\n'
+        "    repeat with w in windows\n" + _safari_window_matches_script() + "        repeat with t in tabs of w\n"
+        '          if (URL of t as string) contains "instagram.com" then\n'
+        '            return "have"\n'
         "          end if\n"
         "        end repeat\n"
-        "        set URL of current tab of w to \"https://www.instagram.com/\"\n"
-        "        return \"set\"\n"
+        '        set URL of current tab of w to "https://www.instagram.com/"\n'
+        '        return "set"\n'
         "      end if\n"
         "    end repeat\n"
         "  end tell\n"
-        "  return \"none\"\n"
+        '  return "none"\n'
         "end run\n"
     )
     _safari_osascript(script, prefix)
@@ -150,22 +168,20 @@ def safari_open_profile_window(user: str) -> None:
     script = (
         "on run argv\n"
         "  set prefix to item 1 of argv\n"
-        "  tell application \"Safari\"\n"
-        "    repeat with w in windows\n"
-        + _safari_window_matches_script()
-        + "        return \"have\"\n"
+        '  tell application "Safari"\n'
+        "    repeat with w in windows\n" + _safari_window_matches_script() + '        return "have"\n'
         "      end if\n"
         "    end repeat\n"
         "    activate\n"
         "  end tell\n"
-        "  tell application \"System Events\"\n"
-        "    tell process \"Safari\"\n"
-        "      click menu item (\"New \" & prefix & \" Window\") of menu 1 of "
-        "menu item \"New Window\" of menu 1 of menu bar item \"File\" of menu bar 1\n"
+        '  tell application "System Events"\n'
+        '    tell process "Safari"\n'
+        '      click menu item ("New " & prefix & " Window") of menu 1 of '
+        'menu item "New Window" of menu 1 of menu bar item "File" of menu bar 1\n'
         "    end tell\n"
         "  end tell\n"
         "  delay 1\n"
-        "  return \"opened\"\n"
+        '  return "opened"\n'
         "end run\n"
     )
     _safari_osascript(script, safari_profile_name(user))
@@ -189,7 +205,8 @@ def safari_open_instagram(user: str) -> None:
         _safari_set_instagram_if_missing(user)
     except RuntimeError as exc:
         raise ScrapeUnavailable(
-            f'safari could not open Instagram in the "{safari_profile_name(user)}" profile window: {exc}') from exc
+            f'safari could not open Instagram in the "{safari_profile_name(user)}" profile window: {exc}'
+        ) from exc
 
 
 def safari_eval(expr: str, user: str | None = None) -> str:
@@ -199,24 +216,24 @@ def safari_eval(expr: str, user: str | None = None) -> str:
         "on run argv\n"
         "  set expr to item 1 of argv\n"
         "  set prefix to item 2 of argv\n"
-        "  tell application \"Safari\"\n"
+        '  tell application "Safari"\n'
         "    repeat with w in windows\n"
         "      set wn to name of w as string\n"
         "      set ok to true\n"
-        "      if prefix is not \"\" then\n"
-        "        set ok to (wn starts with (prefix & \" —\") or "
-        "wn starts with (prefix & \" -\") or wn is prefix)\n"
+        '      if prefix is not "" then\n'
+        '        set ok to (wn starts with (prefix & " —") or '
+        'wn starts with (prefix & " -") or wn is prefix)\n'
         "      end if\n"
         "      if ok then\n"
         "        repeat with t in tabs of w\n"
-        "          if (URL of t as string) contains \"instagram.com\" then\n"
+        '          if (URL of t as string) contains "instagram.com" then\n'
         "            return do JavaScript expr in t\n"
         "          end if\n"
         "        end repeat\n"
         "      end if\n"
         "    end repeat\n"
         "  end tell\n"
-        "  error \"no instagram tab\"\n"
+        '  error "no instagram tab"\n'
         "end run\n"
     )
     return _safari_osascript(script, expr, prefix)
@@ -232,6 +249,7 @@ def ensure_scrape_safari(cfg: Config, user: str | None = None, *, restart: bool 
     with osascript's own text.
     """
     import time
+
     for u in scrape_users(cfg) or ((user,) if user else ()):
         stop_scrape_chrome(cfg, u)
     if not user:
@@ -324,8 +342,10 @@ def measure_and_harvest_scrape(client, tag: str, *, now=None) -> tuple[Optional[
     medias = client.hashtag_medias_top(name, amount=TOP_SAMPLE_N)
     if not medias:
         return None, {}
-    likes: list[float] = []; plays: list[float] = []
-    reel_plays: list[float] = []; reel_likes: list[float] = []
+    likes: list[float] = []
+    plays: list[float] = []
+    reel_plays: list[float] = []
+    reel_likes: list[float] = []
     cotags: dict[str, int] = {}
     for m in medias:
         lv = _num(getattr(m, "like_count", None))
@@ -346,7 +366,8 @@ def measure_and_harvest_scrape(client, tag: str, *, now=None) -> tuple[Optional[
             if t not in cotags and len(cotags) >= HARVEST_CAP:
                 continue
             cotags[t] = cotags.get(t, 0) + 1
-    like_m = _median(likes); play_m = _median(plays)
+    like_m = _median(likes)
+    play_m = _median(plays)
     if like_m is None and play_m is None:
         return None, cotags
     metrics: dict = {}

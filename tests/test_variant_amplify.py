@@ -20,8 +20,9 @@ from tests.fixtures.variant_lineage import (
 
 # ---- Task 4: update_streaks — deterministic, idempotent streak tracker ----------------------------
 
+
 def test_first_sighting_sets_streak_one(tmp_path):
-    cfg = Config(root=tmp_path)            # AMPLIFY_MIN_POSTS default 8
+    cfg = Config(root=tmp_path)  # AMPLIFY_MIN_POSTS default 8
     led = _led(cfg, _winset(8, "WIN", 90.0))
     update_streaks(led, cfg)
     e = led.variant_streaks["a|instagram"]
@@ -31,9 +32,9 @@ def test_first_sighting_sets_streak_one(tmp_path):
 def test_same_winner_new_evidence_increments(tmp_path):
     cfg = Config(root=tmp_path)
     led = _led(cfg, _winset(8, "WIN", 90.0))
-    update_streaks(led, cfg)               # streak 1
-    _add_lineage(led, _post("99", "a", "WIN", 90.0))   # NEW analyzed evidence (new post id)
-    update_streaks(led, cfg)               # streak 2
+    update_streaks(led, cfg)  # streak 1
+    _add_lineage(led, _post("99", "a", "WIN", 90.0))  # NEW analyzed evidence (new post id)
+    update_streaks(led, cfg)  # streak 2
     assert led.variant_streaks["a|instagram"]["streak"] == 2
 
 
@@ -42,15 +43,15 @@ def test_same_evidence_is_idempotent(tmp_path):
     led = _led(cfg, _winset(8, "WIN", 90.0))
     update_streaks(led, cfg)
     snap = dict(led.variant_streaks["a|instagram"])
-    update_streaks(led, cfg)               # SAME evidence -> no change
-    update_streaks(led, cfg)               # and again
+    update_streaks(led, cfg)  # SAME evidence -> no change
+    update_streaks(led, cfg)  # and again
     assert led.variant_streaks["a|instagram"] == snap
 
 
 def test_winner_change_resets_to_one(tmp_path):
     cfg = Config(root=tmp_path)
     led = _led(cfg, _winset(8, "WIN", 90.0))
-    update_streaks(led, cfg)               # WIN streak 1
+    update_streaks(led, cfg)  # WIN streak 1
     # Now make a DIFFERENT hook the clear leader: add 9 NEW posts of "WIN2" at a lift that beats the
     # WIN runner-up (mean 90) by >= variant_min_gap (10) — else best_hooks would see no comparative
     # winner and return []. 110 mean -> WIN2 leads WIN by 20 (clears the floor gate).
@@ -58,13 +59,13 @@ def test_winner_change_resets_to_one(tmp_path):
         _add_lineage(led, _post(f"2{i}", "a", "WIN2", 110.0))
     update_streaks(led, cfg)
     e = led.variant_streaks["a|instagram"]
-    assert e["hook"] == "WIN2" and e["streak"] == 1     # reset, not continued
+    assert e["hook"] == "WIN2" and e["streak"] == 1  # reset, not continued
 
 
 def test_winner_disappears_resets_to_zero(tmp_path):
     cfg = Config(root=tmp_path)
     led = _led(cfg, _winset(8, "WIN", 90.0))
-    update_streaks(led, cfg)               # streak 1
+    update_streaks(led, cfg)  # streak 1
     # Drop below the floor: make the gap tiny so best_hooks now returns [] (raise the losers).
     for p in led.posts.values():
         if _hook_for_post(led, p) == "LOSE":
@@ -81,10 +82,11 @@ def test_update_streaks_deterministic(tmp_path):
     led2 = _led(cfg, _winset(8, "WIN", 90.0))
     update_streaks(led2, cfg)
     b = dict(led2.variant_streaks["a|instagram"])
-    assert a == b                          # same ledger state -> identical streak entry
+    assert a == b  # same ledger state -> identical streak entry
 
 
 # ---- Task 5: amplify_candidates — the pure, fully-gated decision --------------------------------
+
 
 def test_below_floor_no_candidate(tmp_path):
     cfg = Config(root=tmp_path)
@@ -94,8 +96,8 @@ def test_below_floor_no_candidate(tmp_path):
 
 
 def test_floor_met_but_below_min_posts(tmp_path):
-    cfg = Config(root=tmp_path)            # AMPLIFY_MIN_POSTS=8; best_hooks floor min_posts=3
-    led = _led(cfg, _winset(5, "WIN", 90.0))   # 5 >= floor(3) but < amplify(8)
+    cfg = Config(root=tmp_path)  # AMPLIFY_MIN_POSTS=8; best_hooks floor min_posts=3
+    led = _led(cfg, _winset(5, "WIN", 90.0))  # 5 >= floor(3) but < amplify(8)
     _seed_lineage(led)
     # streak alone can't rescue it — posts < 8 must veto regardless of streak
     led.variant_streaks["a|instagram"] = {"hook": "WIN", "fingerprint": "x", "streak": 9}
@@ -103,9 +105,9 @@ def test_floor_met_but_below_min_posts(tmp_path):
 
 
 def test_gap_too_small_no_candidate(tmp_path):
-    cfg = Config(root=tmp_path)            # AMPLIFY_MIN_GAP=25
+    cfg = Config(root=tmp_path)  # AMPLIFY_MIN_GAP=25
     posts = [_post(str(i), "a", "WIN", 60.0) for i in range(8)]
-    posts += [_post(str(20 + i), "a", "LOSE", 50.0) for i in range(8)]   # gap 10 < 25
+    posts += [_post(str(20 + i), "a", "LOSE", 50.0) for i in range(8)]  # gap 10 < 25
     led = _led(cfg, posts)
     _seed_lineage(led)
     led.variant_streaks["a|instagram"] = {"hook": "WIN", "fingerprint": "x", "streak": 9}
@@ -116,7 +118,7 @@ def test_streak_too_small_no_candidate(tmp_path):
     # ALL of best_hooks-floor + min_posts + min_gap met, but streak < min_streak -> [].
     # THIS is the single-window guard — the core new safety property.
     cfg = Config(root=tmp_path)
-    led = _led(cfg, _winset(8, "WIN", 90.0))   # 8 posts, gap 89 -> floor+posts+gap all met
+    led = _led(cfg, _winset(8, "WIN", 90.0))  # 8 posts, gap 89 -> floor+posts+gap all met
     _seed_lineage(led)
     led.variant_streaks["a|instagram"] = {"hook": "WIN", "fingerprint": "x", "streak": 2}  # < 3
     assert amplify_candidates(led, cfg) == []
@@ -142,11 +144,11 @@ def test_require_full_objective_excludes_degraded_winner(tmp_path, monkeypatch):
     _seed_lineage(led)
     led.variant_streaks["a|instagram"] = {"hook": "WIN", "fingerprint": "x", "streak": 3}
     win = next(p for p in led.posts.values() if _hook_for_post(led, p) == "WIN")
-    win.metrics["lift_degraded"] = True                        # one winning post scored on a partial objective
+    win.metrics["lift_degraded"] = True  # one winning post scored on a partial objective
     monkeypatch.delenv("FANOPS_REQUIRE_FULL_OBJECTIVE", raising=False)
-    assert len(amplify_candidates(led, cfg)) == 1              # default OFF -> unchanged
+    assert len(amplify_candidates(led, cfg)) == 1  # default OFF -> unchanged
     monkeypatch.setenv("FANOPS_REQUIRE_FULL_OBJECTIVE", "1")
-    assert amplify_candidates(led, cfg) == []                  # ON -> refuse to amplify on a degraded objective
+    assert amplify_candidates(led, cfg) == []  # ON -> refuse to amplify on a degraded objective
 
 
 def test_source_at_amplify_budget_skipped(tmp_path):
@@ -154,7 +156,7 @@ def test_source_at_amplify_budget_skipped(tmp_path):
     led = _led(cfg, _winset(8, "WIN", 90.0))
     _seed_lineage(led)
     led.variant_streaks["a|instagram"] = {"hook": "WIN", "fingerprint": "x", "streak": 3}
-    led.sources["s1"].meta["amplify_count"] = 3        # E1 cap reached (max_amplify_per_source=3)
+    led.sources["s1"].meta["amplify_count"] = 3  # E1 cap reached (max_amplify_per_source=3)
     assert amplify_candidates(led, cfg) == []
 
 
@@ -173,6 +175,7 @@ def test_amplify_candidates_deterministic(tmp_path):
 
 # ---- Task 6: apply_variant_amplify (fail-SAFE actuator) + retire-isolation AST + mutation proof --
 
+
 def _frozen(led):
     """A comparable snapshot of the ledger's CONTENT state — sources/moments/clips/posts — for
     'nothing was amplified/retired/deleted' assertions. Deliberately EXCLUDES variant_streaks: the
@@ -180,12 +183,16 @@ def _frozen(led):
     make a legitimate streak update look like a content mutation. The real safety invariant v3 must
     never violate is that no source is amplified (state flip / request file / amplify_count) and no
     post or clip is retired/deleted — i.e. the CONTENT state is untouched. That is what this freezes."""
-    return json.dumps({
-        "sources": {k: v.model_dump() for k, v in led.sources.items()},
-        "moments": {k: v.model_dump() for k, v in led.moments.items()},
-        "clips": {k: v.model_dump() for k, v in led.clips.items()},
-        "posts": {k: v.model_dump() for k, v in led.posts.items()},
-    }, sort_keys=True, default=str)
+    return json.dumps(
+        {
+            "sources": {k: v.model_dump() for k, v in led.sources.items()},
+            "moments": {k: v.model_dump() for k, v in led.moments.items()},
+            "clips": {k: v.model_dump() for k, v in led.clips.items()},
+            "posts": {k: v.model_dump() for k, v in led.posts.items()},
+        },
+        sort_keys=True,
+        default=str,
+    )
 
 
 def test_apply_amplifies_when_fully_gated(tmp_path, monkeypatch):
@@ -198,7 +205,7 @@ def test_apply_amplifies_when_fully_gated(tmp_path, monkeypatch):
     led = _led(cfg, _winset(8, "WIN", 90.0))
     _seed_lineage(led)
     led.variant_streaks["a|instagram"] = {"hook": "WIN", "fingerprint": "x", "streak": 3}
-    _validate(cfg)                                   # Phase 2: live-validation precondition met
+    _validate(cfg)  # Phase 2: live-validation precondition met
     apply_variant_amplify(led, cfg)
     # the source was amplified: state flipped + the moment-request carries the winning hook.
     assert led.sources["s1"].state is SourceState.moments_requested
@@ -215,10 +222,10 @@ def test_apply_noop_when_gate_unmet(tmp_path, monkeypatch):
     led = _led(cfg, _winset(8, "WIN", 90.0))
     _seed_lineage(led)
     led.variant_streaks["a|instagram"] = {"hook": "WIN", "fingerprint": "x", "streak": 1}  # < 3
-    _validate(cfg)                                   # Phase 2: isolate the STREAK gate, not validation
+    _validate(cfg)  # Phase 2: isolate the STREAK gate, not validation
     before = _frozen(led)
     apply_variant_amplify(led, cfg)
-    assert _frozen(led) == before          # nothing changed — no amplify, no state flip
+    assert _frozen(led) == before  # nothing changed — no amplify, no state flip
     assert not request_path(cfg, "moments", "s1").exists()
 
 
@@ -229,7 +236,7 @@ def test_apply_inert_when_flag_off(tmp_path, monkeypatch):
     _seed_lineage(led)
     led.variant_streaks["a|instagram"] = {"hook": "WIN", "fingerprint": "x", "streak": 9}
     before = _frozen(led)
-    apply_variant_amplify(led, cfg)        # flag OFF -> kill switch, fully inert
+    apply_variant_amplify(led, cfg)  # flag OFF -> kill switch, fully inert
     assert _frozen(led) == before
     assert not request_path(cfg, "moments", "s1").exists()
 
@@ -240,14 +247,14 @@ def test_apply_failsafe_on_internal_error(tmp_path, monkeypatch):
     led = _led(cfg, _winset(8, "WIN", 90.0))
     _seed_lineage(led)
     led.variant_streaks["a|instagram"] = {"hook": "WIN", "fingerprint": "x", "streak": 3}
-    _validate(cfg)                                   # Phase 2: reach the try-body, not the validation gate
+    _validate(cfg)  # Phase 2: reach the try-body, not the validation gate
     # Poison a lift so best_hooks/amplify_candidates' float() raises — the pass must swallow it,
     # leave CONTENT byte-identical, and log the real exception (fail-SAFE, not fail-silent).
     for p in led.posts.values():
         if LIFT_SCORE in p.metrics:
             p.metrics[LIFT_SCORE] = "not-a-float"
     before = _frozen(led)
-    apply_variant_amplify(led, cfg)        # must NOT raise
+    apply_variant_amplify(led, cfg)  # must NOT raise
     assert _frozen(led) == before
     log = cfg.log_path.read_text()
     assert "not-a-float" in log and '"err":' in log
@@ -264,7 +271,7 @@ def test_apply_amplify_inert_until_learning_validated(tmp_path, monkeypatch):
     _seed_lineage(led)
     led.variant_streaks["a|instagram"] = {"hook": "WIN", "fingerprint": "x", "streak": 3}
     before = _frozen(led)
-    apply_variant_amplify(led, cfg)                      # no cutover.json -> inert despite full gate
+    apply_variant_amplify(led, cfg)  # no cutover.json -> inert despite full gate
     assert _frozen(led) == before
     assert not request_path(cfg, "moments", "s1").exists()
     assert "skipped_unvalidated" in cfg.log_path.read_text()
@@ -273,7 +280,7 @@ def test_apply_amplify_inert_until_learning_validated(tmp_path, monkeypatch):
 def test_apply_amplifies_once_learning_validated(tmp_path, monkeypatch):
     """Symmetric proof the gate OPENS (not a permanent block): the SAME fully-gated candidate DOES
     amplify once a real metrics row is confirmed."""
-    monkeypatch.setenv("FANOPS_QUEUE_GATE", "0")   # T2.3: learning gate under test, not queue admission
+    monkeypatch.setenv("FANOPS_QUEUE_GATE", "0")  # T2.3: learning gate under test, not queue admission
     monkeypatch.setenv("FANOPS_VARIANT_AMPLIFY", "1")
     cfg = Config(root=tmp_path)
     led = _led(cfg, _winset(8, "WIN", 90.0))
@@ -281,7 +288,7 @@ def test_apply_amplifies_once_learning_validated(tmp_path, monkeypatch):
     led.variant_streaks["a|instagram"] = {"hook": "WIN", "fingerprint": "x", "streak": 3}
     _validate(cfg)
     apply_variant_amplify(led, cfg)
-    assert led.sources["s1"].state is SourceState.moments_requested   # amplified once validated
+    assert led.sources["s1"].state is SourceState.moments_requested  # amplified once validated
 
 
 # --- The retire-isolation invariant (v3's C1 safety, mechanized — mirrors test_variant_learning's
@@ -293,8 +300,13 @@ def test_apply_amplifies_once_learning_validated(tmp_path, monkeypatch):
 #     hardened version scans EVERY function in the module (module-level + nested), every string
 #     LITERAL (catching getattr dispatch), and every import alias (asname). All three evasions are
 #     mutation-proven to trip it (see the test docstrings). -------------------------------------
-_FORBIDDEN_IN_VARIANT_AMPLIFY = ("retire", "_delete_moment_cascade", "retire_clip",
-                                 "set_moment_state", "set_clip_state")
+_FORBIDDEN_IN_VARIANT_AMPLIFY = (
+    "retire",
+    "_delete_moment_cascade",
+    "retire_clip",
+    "set_moment_state",
+    "set_clip_state",
+)
 
 
 def _all_referenced_names(src_path):
@@ -310,12 +322,12 @@ def _all_referenced_names(src_path):
         elif isinstance(sub, ast.Name):
             found.add(sub.id)
         elif isinstance(sub, ast.Constant) and isinstance(sub.value, str):
-            found.add(sub.value)                       # catches getattr(led, "retire_clip")
+            found.add(sub.value)  # catches getattr(led, "retire_clip")
         elif isinstance(sub, (ast.Import, ast.ImportFrom)):
             for n in sub.names:
-                found.add(n.name)                      # the real imported symbol
+                found.add(n.name)  # the real imported symbol
                 if n.asname:
-                    found.add(n.asname)                # ... and any alias it was bound to
+                    found.add(n.asname)  # ... and any alias it was bound to
     return found
 
 
@@ -339,14 +351,14 @@ def test_single_window_signal_does_not_amplify(tmp_path, monkeypatch):
     mutation sentinel — if amplify_candidates ever stops requiring min_streak, this goes RED."""
     monkeypatch.setenv("FANOPS_VARIANT_AMPLIFY", "1")
     cfg = Config(root=tmp_path)
-    led = _led(cfg, _winset(20, "WIN", 99.0))      # overwhelming evidence in ONE window
+    led = _led(cfg, _winset(20, "WIN", 99.0))  # overwhelming evidence in ONE window
     _seed_lineage(led)
     led.variant_streaks["a|instagram"] = {"hook": "WIN", "fingerprint": "x", "streak": 1}
-    _validate(cfg)                                   # Phase 2: isolate the STREAK gate, not validation
+    _validate(cfg)  # Phase 2: isolate the STREAK gate, not validation
     before = _frozen(led)
     apply_variant_amplify(led, cfg)
-    assert amplify_candidates(led, cfg) == []       # gate holds despite huge single-window evidence
-    assert _frozen(led) == before                   # and nothing was amplified/retired/deleted
+    assert amplify_candidates(led, cfg) == []  # gate holds despite huge single-window evidence
+    assert _frozen(led) == before  # and nothing was amplified/retired/deleted
 
 
 def test_amplify_budget_constant_is_shared_with_adjust():
@@ -356,6 +368,7 @@ def test_amplify_budget_constant_is_shared_with_adjust():
     import inspect
     from fanops.adjust import MAX_AMPLIFY_PER_SOURCE, amplify
     import fanops.variant_amplify as va
+
     # the module imports the SAME constant object (not a re-declared literal)
     assert va.MAX_AMPLIFY_PER_SOURCE is MAX_AMPLIFY_PER_SOURCE
     # and amplify()'s default equals it (so the pre-check boundary matches what amplify enforces)
@@ -371,8 +384,8 @@ def test_ucb_flag_does_not_change_amplify_candidates(tmp_path, monkeypatch):
     prefer — then assert amplify_candidates is identical with UCB off vs on."""
     monkeypatch.setenv("FANOPS_VARIANT_AMPLIFY", "1")
     cfg = Config(root=tmp_path)
-    posts = _winset(8, "WIN", 90.0)                       # 8 WIN@90 + 3 LOSE@1 -> clears amplify gate
-    posts.append(_post("90", "a", "SPARSE", 5.0))        # 1 under-sampled challenger ucb would explore
+    posts = _winset(8, "WIN", 90.0)  # 8 WIN@90 + 3 LOSE@1 -> clears amplify gate
+    posts.append(_post("90", "a", "SPARSE", 5.0))  # 1 under-sampled challenger ucb would explore
     led = _led(cfg, posts)
     _seed_lineage(led)
     led.variant_streaks["a|instagram"] = {"hook": "WIN", "fingerprint": "x", "streak": 3}
@@ -381,7 +394,7 @@ def test_ucb_flag_does_not_change_amplify_candidates(tmp_path, monkeypatch):
     monkeypatch.setenv("FANOPS_VARIANT_UCB", "1")
     on = amplify_candidates(led, cfg)
     assert off == on, "FANOPS_VARIANT_UCB must not affect amplify authorization (floor stays best_hooks)"
-    assert len(off) == 1 and off[0]["winning_hook"] == "WIN"   # a REAL candidate (not two empties), still WIN
+    assert len(off) == 1 and off[0]["winning_hook"] == "WIN"  # a REAL candidate (not two empties), still WIN
 
 
 # ---- M2 Task 5c: is_live_backend gate site #3 — variant-amplify stays FROZEN on zernio until validated ----
@@ -391,28 +404,33 @@ def test_apply_amplify_zernio_inert_until_metrics_confirmed(tmp_path, monkeypatc
     # inert on a zernio+key backend with the kill switch ON until a real metric confirms the lift fields.
     monkeypatch.setenv("FANOPS_VARIANT_AMPLIFY", "1")
     monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "zk"); monkeypatch.delenv("BLOTATO_API_KEY", raising=False)
+    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
+    monkeypatch.delenv("BLOTATO_API_KEY", raising=False)
     cfg = Config(root=tmp_path)
-    led = _led(cfg, _winset(8, "WIN", 90.0)); _seed_lineage(led)
+    led = _led(cfg, _winset(8, "WIN", 90.0))
+    _seed_lineage(led)
     led.variant_streaks["a|instagram"] = {"hook": "WIN", "fingerprint": "x", "streak": 3}
     before = _frozen(led)
-    apply_variant_amplify(led, cfg)                      # no cutover.json -> inert despite full gate + live zernio
+    apply_variant_amplify(led, cfg)  # no cutover.json -> inert despite full gate + live zernio
     assert _frozen(led) == before
     assert not request_path(cfg, "moments", "s1").exists()
     assert "skipped_unvalidated" in cfg.log_path.read_text()
 
+
 def test_apply_amplify_zernio_amplifies_once_metrics_confirmed(tmp_path, monkeypatch):
     # Symmetric: the SAME zernio-backed candidate DOES amplify once cutover.json carries metrics_confirmed.
-    monkeypatch.setenv("FANOPS_QUEUE_GATE", "0")   # T2.3: learning gate under test, not queue admission
+    monkeypatch.setenv("FANOPS_QUEUE_GATE", "0")  # T2.3: learning gate under test, not queue admission
     monkeypatch.setenv("FANOPS_VARIANT_AMPLIFY", "1")
     monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "zk"); monkeypatch.delenv("BLOTATO_API_KEY", raising=False)
+    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
+    monkeypatch.delenv("BLOTATO_API_KEY", raising=False)
     cfg = Config(root=tmp_path)
-    led = _led(cfg, _winset(8, "WIN", 90.0)); _seed_lineage(led)
+    led = _led(cfg, _winset(8, "WIN", 90.0))
+    _seed_lineage(led)
     led.variant_streaks["a|instagram"] = {"hook": "WIN", "fingerprint": "x", "streak": 3}
-    _validate(cfg)                                       # simulate the stamp: metrics_confirmed=True
+    _validate(cfg)  # simulate the stamp: metrics_confirmed=True
     apply_variant_amplify(led, cfg)
-    assert led.sources["s1"].state is SourceState.moments_requested   # amplified once validated, even on zernio
+    assert led.sources["s1"].state is SourceState.moments_requested  # amplified once validated, even on zernio
 
 
 def test_update_streaks_returns_none_mutates_in_place(tmp_path):
@@ -421,5 +439,5 @@ def test_update_streaks_returns_none_mutates_in_place(tmp_path):
     cfg = Config(root=tmp_path)
     led = _led(cfg, _winset(8, "WIN", 90.0))
     out = update_streaks(led, cfg)
-    assert out is None                                         # annotation honored, no dead return
-    assert led.variant_streaks["a|instagram"]["hook"] == "WIN"   # mutation still propagates in place
+    assert out is None  # annotation honored, no dead return
+    assert led.variant_streaks["a|instagram"]["hook"] == "WIN"  # mutation still propagates in place

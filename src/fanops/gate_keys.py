@@ -1,5 +1,6 @@
 # src/fanops/gate_keys.py
 """Shared gate-key → source-id resolution. ONE implementation imported by responder + status — no copy."""
+
 from __future__ import annotations
 
 

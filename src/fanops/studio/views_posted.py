@@ -1,5 +1,6 @@
 """Posted-library read-models for the Studio: shipped/in-flight/failed rows, delivery classification,
 failure bucketing, lift/learning views, and metric breakdown helpers. Pure (no HTTP/Flask)."""
+
 from __future__ import annotations
 import json
 import logging
@@ -18,7 +19,17 @@ from fanops.studio.views_common import _batch_title, clip_source_of
 
 logger = logging.getLogger(__name__)
 
-_EXPOSURE_STATES = frozenset({PostState.awaiting_approval, PostState.queued, PostState.published, PostState.analyzed, PostState.needs_reconcile, PostState.submitting, PostState.submitted})
+_EXPOSURE_STATES = frozenset(
+    {
+        PostState.awaiting_approval,
+        PostState.queued,
+        PostState.published,
+        PostState.analyzed,
+        PostState.needs_reconcile,
+        PostState.submitting,
+        PostState.submitted,
+    }
+)
 
 
 @dataclass
@@ -31,19 +42,19 @@ class PostedRow:
     public_url: Optional[str]
     scheduled_time: Optional[str]
     lift_score: Optional[float]
-    published_at: Optional[str] = None   # content-lifecycle Phase 3: the TRUE publish time; group_posted_by_day
-                                         # keys on this (falls back to scheduled_time for pre-v3/in-flight rows).
-    saves: Optional[float] = None        # P5: the raw whitelisted metric breakdown (track._W keys) for this
-    shares: Optional[float] = None       # account's curve, read from post.metrics (the LATEST snapshot — NOT
-    retention: Optional[float] = None    # metrics_series, which is P3's concern). Absent key -> None -> "—".
+    published_at: Optional[str] = None  # content-lifecycle Phase 3: the TRUE publish time; group_posted_by_day
+    # keys on this (falls back to scheduled_time for pre-v3/in-flight rows).
+    saves: Optional[float] = None  # P5: the raw whitelisted metric breakdown (track._W keys) for this
+    shares: Optional[float] = None  # account's curve, read from post.metrics (the LATEST snapshot — NOT
+    retention: Optional[float] = None  # metrics_series, which is P3's concern). Absent key -> None -> "—".
     reach: Optional[float] = None
-    batch_id: Optional[str] = None       # Face 5: denormalized Post.batch_id (None == ungrouped)
-    batch_title: Optional[str] = None    # Batch.name via led.get_batch (None when unbatched/dangling)
-    variant_hook: Optional[str] = None   # Render foundation: the per-account on-screen hook (mirror of
-                                         # Render.hook_text) so lift can be traced back to WHICH hook shipped
+    batch_id: Optional[str] = None  # Face 5: denormalized Post.batch_id (None == ungrouped)
+    batch_title: Optional[str] = None  # Batch.name via led.get_batch (None when unbatched/dangling)
+    variant_hook: Optional[str] = None  # Render foundation: the per-account on-screen hook (mirror of
+    # Render.hook_text) so lift can be traced back to WHICH hook shipped
     # S6 lineage: additive, default-None, stamped by lineage_stats AFTER the rows are built (no extra I/O).
     sibling_count: Optional[int] = None  # how many shipped rows share this clip_id (the repost/crosspost lineage)
-    rank: Optional[int] = None           # competition rank by lift within the lineage (1 = winner; ties share 1)
+    rank: Optional[int] = None  # competition rank by lift within the lineage (1 = winner; ties share 1)
     delta_vs_best: Optional[float] = None  # lift_score - best-sibling lift (0.0 for the winner; negative otherwise)
     # M5: the delivery CHANNEL this row actually shipped through — derived from public_url, NEVER
     # from cfg.is_live (a row stamped published under dryrun must keep its 'dryrun' label even
@@ -52,11 +63,11 @@ class PostedRow:
     # post carries no url at all, and a legacy 'dryrun://' still reads as 'dryrun'). Pins the
     # operator's verbatim complaint: 'the system says posted when nothing is posted'.
     posted_via: str = "dryrun"
-    submission_id: Optional[str] = None   # inflight rows: backend id awaiting permalink
-    error_reason: Optional[str] = None      # inflight/failed: last reconcile error (truncated in UI)
-    raw_state: Optional[str] = None         # ledger PostState.value for detail rows
-    failure_kind: Optional[str] = None      # failed rows: one of _FAILURE_KINDS
-    is_archived: bool = False               # R2: row from 06_published/ supplement (read-only, no repost/crosspost)
+    submission_id: Optional[str] = None  # inflight rows: backend id awaiting permalink
+    error_reason: Optional[str] = None  # inflight/failed: last reconcile error (truncated in UI)
+    raw_state: Optional[str] = None  # ledger PostState.value for detail rows
+    failure_kind: Optional[str] = None  # failed rows: one of _FAILURE_KINDS
+    is_archived: bool = False  # R2: row from 06_published/ supplement (read-only, no repost/crosspost)
     inflight_headline: str = ""
 
 
@@ -66,8 +77,14 @@ _FAILURE_KINDS = ("rate_limit", "oversize", "bad_payload", "transient", "auth", 
 _RETRYABLE_FAILURES = frozenset({"rate_limit", "oversize", "bad_payload", "transient", "unknown"})
 
 
-_FAILURE_LABELS = {"rate_limit": "Rate limited", "oversize": "Too large", "bad_payload": "Bad upload",
-                   "transient": "Network blip", "auth": "Reconnect account", "unknown": "Failed"}
+_FAILURE_LABELS = {
+    "rate_limit": "Rate limited",
+    "oversize": "Too large",
+    "bad_payload": "Bad upload",
+    "transient": "Network blip",
+    "auth": "Reconnect account",
+    "unknown": "Failed",
+}
 
 
 def failure_label(kind: str | None) -> str:
@@ -91,7 +108,7 @@ def operator_error(msg: str | None, *, kind: str | None = None) -> str:
         return "Published — waiting for link."
     if "not live" in low or "dryrun" in low:
         return "Publishing is off until you go live."
-    for tag in ("postiz", "zernio"):                   # postiz: rows the retired backend failed keep its prefix
+    for tag in ("postiz", "zernio"):  # postiz: rows the retired backend failed keep its prefix
         if low.startswith(tag + " "):
             rest = clean.split(None, 1)[-1] if " " in clean else ""
             if rest[:3].isdigit():
@@ -101,10 +118,10 @@ def operator_error(msg: str | None, *, kind: str | None = None) -> str:
     return (clean[:97] + "…") if len(clean) > 100 else clean
 
 
-
 def classify_failure(post) -> str:
     """Bucket a failed/error post from its typed error_kind (MOL-781). Untyped rows → unknown."""
     from fanops.models import ErrorKind
+
     kind = getattr(post, "error_kind", None)
     if kind is None:
         return "unknown"
@@ -112,8 +129,9 @@ def classify_failure(post) -> str:
     return val if val in _FAILURE_KINDS else "unknown"
 
 
-def failure_rollup(led: Ledger, *, account: Optional[str] = None, batch: Optional[str] = None,
-                   source: Optional[str] = None) -> dict:
+def failure_rollup(
+    led: Ledger, *, account: Optional[str] = None, batch: Optional[str] = None, source: Optional[str] = None
+) -> dict:
     """Read-only counts of failed/error posts by classify_failure bucket.
 
     T2.7: the scope kwargs mirror `posted_library`'s account/batch/source filters EXACTLY (same fields, same
@@ -136,15 +154,26 @@ def failure_rollup(led: Ledger, *, account: Optional[str] = None, batch: Optiona
 
 def delivery_audit(led: Ledger) -> dict:
     """Read-only ops snapshot: live trackable, inflight, queued, failed bucket counts."""
-    inflight = sum(1 for p in led.posts.values()
-                   if p.state in (PostState.needs_reconcile, PostState.submitting, PostState.submitted))
-    live = sum(1 for p in led.posts.values()
-               if p.state in (PostState.published, PostState.analyzed)
-               and _classify_channel(getattr(p, "public_url", None)) == "live")
+    inflight = sum(
+        1
+        for p in led.posts.values()
+        if p.state in (PostState.needs_reconcile, PostState.submitting, PostState.submitted)
+    )
+    live = sum(
+        1
+        for p in led.posts.values()
+        if p.state in (PostState.published, PostState.analyzed)
+        and _classify_channel(getattr(p, "public_url", None)) == "live"
+    )
     queued = len(led.posts_in_state(PostState.queued))
     roll = failure_rollup(led)
-    return {"live_trackable": live, "inflight": inflight, "queued": queued,
-            "failed": roll["total"], "buckets": roll["buckets"]}
+    return {
+        "live_trackable": live,
+        "inflight": inflight,
+        "queued": queued,
+        "failed": roll["total"],
+        "buckets": roll["buckets"],
+    }
 
 
 def classify_post_delivery(post) -> str:
@@ -174,57 +203,101 @@ def _classify_channel(public_url: Optional[str]) -> str:
         return "dryrun"
     if public_url.strip().lower().startswith(("https://", "http://")):
         return "live"
-    return "dryrun"   # empty / dryrun:// / any non-http scheme is NOT a live URL — fail safe to dryrun
+    return "dryrun"  # empty / dryrun:// / any non-http scheme is NOT a live URL — fail safe to dryrun
 
 
-def posted_library(led: Ledger, cfg: Config, *, account: Optional[str] = None, batch: Optional[str] = None,
-                   delivery: Optional[str] = None, failure_kind: Optional[str] = None,
-                   source: Optional[str] = None) -> list[PostedRow]:
+def posted_library(
+    led: Ledger,
+    cfg: Config,
+    *,
+    account: Optional[str] = None,
+    batch: Optional[str] = None,
+    delivery: Optional[str] = None,
+    failure_kind: Optional[str] = None,
+    source: Optional[str] = None,
+) -> list[PostedRow]:
     """The Posted library: shipped + in-flight + failed rows, filterable by delivery class (live /
     inflight / dryrun / failed). Default (delivery=None) shows terminal shipped rows only — inflight and
     failed are opt-in via the tab filters. Lock-free read."""
     from fanops.studio.views_schedule import inflight_headline
+
     if delivery == "inflight":
-        posts = [p for p in led.posts.values()
-                 if p.state in (PostState.needs_reconcile, PostState.submitting, PostState.submitted)]
+        posts = [
+            p
+            for p in led.posts.values()
+            if p.state in (PostState.needs_reconcile, PostState.submitting, PostState.submitted)
+        ]
     elif delivery == "failed":
         posts = [p for p in led.posts.values() if p.state in (PostState.failed, PostState.error)]
     elif delivery in ("live", "dryrun"):
-        posts = [p for p in led.posts.values()
-                 if p.state in (PostState.published, PostState.analyzed)
-                 and classify_post_delivery(p) == delivery]
+        posts = [
+            p
+            for p in led.posts.values()
+            if p.state in (PostState.published, PostState.analyzed) and classify_post_delivery(p) == delivery
+        ]
     elif delivery == "all":
-        posts = [p for p in led.posts.values()
-                 if p.state in (PostState.published, PostState.analyzed, PostState.needs_reconcile,
-                                PostState.submitting, PostState.submitted, PostState.failed, PostState.error)]
+        posts = [
+            p
+            for p in led.posts.values()
+            if p.state
+            in (
+                PostState.published,
+                PostState.analyzed,
+                PostState.needs_reconcile,
+                PostState.submitting,
+                PostState.submitted,
+                PostState.failed,
+                PostState.error,
+            )
+        ]
     else:
         posts = [p for p in led.posts.values() if p.state in (PostState.published, PostState.analyzed)]
     if account is not None:
         posts = [p for p in posts if p.account == account]
-    if batch is not None:          # Face 5: per-batch filter
+    if batch is not None:  # Face 5: per-batch filter
         posts = [p for p in posts if p.batch_id == batch]
     if failure_kind:
         posts = [p for p in posts if classify_failure(p) == failure_kind]
     if source is not None:
         posts = [p for p in posts if clip_source_of(led, p.parent_id) == source]
+
     def _key(p):
-        if not p.scheduled_time: return (0, "")
+        if not p.scheduled_time:
+            return (0, "")
         try:
             dt = parse_iso(p.scheduled_time)
             return (1, dt.isoformat()) if dt.tzinfo is not None else (0, "")
-        except (ValueError, TypeError): return (0, "")
-    posts.sort(key=_key, reverse=True)              # reverse: latest aware time first; unscheduled (key[0]=0) last
-    return [PostedRow(post_id=p.id, clip_id=p.parent_id, account=p.account, platform=p.platform.value,
-                      caption=caption_shown(cfg, led, p), public_url=p.public_url, scheduled_time=p.scheduled_time,
-                      lift_score=p.metrics.get(LIFT_SCORE), published_at=p.published_at,
-                      saves=p.metrics.get("saves"), shares=p.metrics.get("shares"),
-                      retention=p.metrics.get("retention"), reach=p.metrics.get("reach"),
-                      batch_id=p.batch_id, batch_title=_batch_title(led, p.batch_id),
-                      variant_hook=_hook_for_post(led, p) or None,
-                      posted_via=classify_post_delivery(p), submission_id=p.submission_id,
-                      error_reason=(p.error_reason or "")[:120] or None, raw_state=p.state.value,
-                      failure_kind=classify_failure(p) if p.state in (PostState.failed, PostState.error) else None,
-                      inflight_headline=inflight_headline(p)) for p in posts]
+        except (ValueError, TypeError):
+            return (0, "")
+
+    posts.sort(key=_key, reverse=True)  # reverse: latest aware time first; unscheduled (key[0]=0) last
+    return [
+        PostedRow(
+            post_id=p.id,
+            clip_id=p.parent_id,
+            account=p.account,
+            platform=p.platform.value,
+            caption=caption_shown(cfg, led, p),
+            public_url=p.public_url,
+            scheduled_time=p.scheduled_time,
+            lift_score=p.metrics.get(LIFT_SCORE),
+            published_at=p.published_at,
+            saves=p.metrics.get("saves"),
+            shares=p.metrics.get("shares"),
+            retention=p.metrics.get("retention"),
+            reach=p.metrics.get("reach"),
+            batch_id=p.batch_id,
+            batch_title=_batch_title(led, p.batch_id),
+            variant_hook=_hook_for_post(led, p) or None,
+            posted_via=classify_post_delivery(p),
+            submission_id=p.submission_id,
+            error_reason=(p.error_reason or "")[:120] or None,
+            raw_state=p.state.value,
+            failure_kind=classify_failure(p) if p.state in (PostState.failed, PostState.error) else None,
+            inflight_headline=inflight_headline(p),
+        )
+        for p in posts
+    ]
 
 
 def posted_archive_rows(cfg: Config, *, ledger_ids: set[str] | None = None) -> list[PostedRow]:
@@ -233,10 +306,12 @@ def posted_archive_rows(cfg: Config, *, ledger_ids: set[str] | None = None) -> l
     out: list[PostedRow] = []
     root = cfg.published
     try:
-        if not root.is_dir(): return []
+        if not root.is_dir():
+            return []
         paths = sorted(root.rglob("*.json"))
     except Exception as exc:
         from fanops.log import get_logger
+
         get_logger(cfg)("posted_archive", "-", "glob_error", err=str(exc)[:160])
         return []
     for ap in paths:
@@ -244,16 +319,28 @@ def posted_archive_rows(cfg: Config, *, ledger_ids: set[str] | None = None) -> l
             rec = json.loads(ap.read_text(encoding="utf-8"))
         except Exception as exc:
             from fanops.log import get_logger
+
             get_logger(cfg)("posted_archive", "-", "parse_error", path=str(ap)[-80:], err=str(exc)[:120])
             continue
         pid = rec.get("post_id") or ap.stem
-        if pid in skip: continue
+        if pid in skip:
+            continue
         url = rec.get("public_url")
-        out.append(PostedRow(post_id=pid, clip_id=rec.get("clip_id") or "", account=rec.get("account") or "",
-                             platform=rec.get("platform") or "", caption=rec.get("caption") or "",
-                             public_url=url, scheduled_time=rec.get("scheduled_time"),
-                             lift_score=None, published_at=rec.get("published_at"),
-                             posted_via=_classify_channel(url), is_archived=True))
+        out.append(
+            PostedRow(
+                post_id=pid,
+                clip_id=rec.get("clip_id") or "",
+                account=rec.get("account") or "",
+                platform=rec.get("platform") or "",
+                caption=rec.get("caption") or "",
+                public_url=url,
+                scheduled_time=rec.get("scheduled_time"),
+                lift_score=None,
+                published_at=rec.get("published_at"),
+                posted_via=_classify_channel(url),
+                is_archived=True,
+            )
+        )
     return out
 
 
@@ -261,10 +348,10 @@ def posted_batch_rollup(rows) -> Optional[dict]:
     """Read-only per-batch summary over the already-built PostedRow list (zero extra I/O, no metrics_series,
     no write, no learning unfreeze): {posted, with_lift, mean_lift}. mean_lift is over rows that CARRY a
     lift_score (None when none do -> renders '—'); never fabricates. None for an empty list."""
-    if not rows: return None
+    if not rows:
+        return None
     lifts = [r.lift_score for r in rows if r.lift_score is not None]
-    return {"posted": len(rows), "with_lift": len(lifts),
-            "mean_lift": (sum(lifts) / len(lifts)) if lifts else None}
+    return {"posted": len(rows), "with_lift": len(lifts), "mean_lift": (sum(lifts) / len(lifts)) if lifts else None}
 
 
 _BAR_METRICS = ("saves", "shares", "retention", "reach")
@@ -284,18 +371,26 @@ def lineage_stats(rows) -> list:
     groups: dict = {}
     for r in rows:
         cid = getattr(r, "clip_id", None)
-        if cid: groups.setdefault(cid, []).append(r)
-    ann: dict = {}                                   # id(row) -> the fields to stamp on its copy
+        if cid:
+            groups.setdefault(cid, []).append(r)
+    ann: dict = {}  # id(row) -> the fields to stamp on its copy
     for sibs in groups.values():
         n = len(sibs)
-        for r in sibs: ann[id(r)] = {"sibling_count": n}
-        measured = [r for r in sibs if isinstance(getattr(r, "lift_score", None), (int, float))
-                    and not isinstance(r.lift_score, bool)]
-        if not measured: continue
+        for r in sibs:
+            ann[id(r)] = {"sibling_count": n}
+        measured = [
+            r
+            for r in sibs
+            if isinstance(getattr(r, "lift_score", None), (int, float)) and not isinstance(r.lift_score, bool)
+        ]
+        if not measured:
+            continue
         best = max(r.lift_score for r in measured)
         for r in measured:
-            ann[id(r)].update(rank=1 + sum(1 for o in measured if o.lift_score > r.lift_score),
-                              delta_vs_best=round(r.lift_score - best, 4))
+            ann[id(r)].update(
+                rank=1 + sum(1 for o in measured if o.lift_score > r.lift_score),
+                delta_vs_best=round(r.lift_score - best, 4),
+            )
     return [replace(r, **ann[id(r)]) if id(r) in ann else r for r in rows]
 
 
@@ -312,12 +407,17 @@ def account_median_deltas(rows) -> list:
     groups: dict = {}
     for r in rows:
         acct = getattr(r, "account", None)
-        if acct: groups.setdefault(acct, []).append(r)
+        if acct:
+            groups.setdefault(acct, []).append(r)
     ann: dict = {}
     for grp in groups.values():
-        measured = [r for r in grp if isinstance(getattr(r, "lift_score", None), (int, float))
-                    and not isinstance(r.lift_score, bool)]
-        if len(measured) < 2: continue     # a median vs a single data point is degenerate
+        measured = [
+            r
+            for r in grp
+            if isinstance(getattr(r, "lift_score", None), (int, float)) and not isinstance(r.lift_score, bool)
+        ]
+        if len(measured) < 2:
+            continue  # a median vs a single data point is degenerate
         med = statistics.median(r.lift_score for r in measured)
         for r in measured:
             ann[id(r)] = {"delta_vs_account_median": round(r.lift_score - med, 4)}
@@ -330,8 +430,9 @@ def metric_peaks(rows) -> dict:
     bar). Pure, fail-open (non-numeric values are ignored, never raise)."""
     peaks: dict = {}
     for k in _BAR_METRICS:
-        vals = [v for v in (getattr(r, k, None) for r in rows)
-                if isinstance(v, (int, float)) and not isinstance(v, bool)]
+        vals = [
+            v for v in (getattr(r, k, None) for r in rows) if isinstance(v, (int, float)) and not isinstance(v, bool)
+        ]
         peaks[k] = max(vals) if vals else None
     return peaks
 
@@ -340,9 +441,11 @@ def bar_pct(value, peak) -> int:
     """S6 — a 0..100 bar width for `value` against the column `peak` (from metric_peaks). 0 when either is
     missing or peak<=0; clamped to [0,100]. Fail-safe — never raises into a template."""
     try:
-        if value is None or peak is None or peak <= 0: return 0
+        if value is None or peak is None or peak <= 0:
+            return 0
         return max(0, min(100, round(float(value) / float(peak) * 100)))
-    except (TypeError, ValueError): return 0
+    except (TypeError, ValueError):
+        return 0
 
 
 def group_posted_by_day(rows: list, cfg=None) -> list:
@@ -355,30 +458,39 @@ def group_posted_by_day(rows: list, cfg=None) -> list:
     zone = None
     if cfg is not None:
         from fanops.timeutil import _operator_zone
+
         zone = _operator_zone(cfg)
+
     def _day(r) -> str:
         ts = getattr(r, "published_at", None) or r.scheduled_time
-        if not ts: return "undated"
+        if not ts:
+            return "undated"
         try:
             dt = parse_iso(ts)
-            if dt.tzinfo is None: return "undated"
-            if zone is not None: dt = dt.astimezone(zone)
+            if dt.tzinfo is None:
+                return "undated"
+            if zone is not None:
+                dt = dt.astimezone(zone)
             return dt.date().isoformat()
-        except (ValueError, TypeError): return "undated"
+        except (ValueError, TypeError):
+            return "undated"
+
     by_day: dict[str, list] = {}
-    for r in rows: by_day.setdefault(_day(r), []).append(r)
+    for r in rows:
+        by_day.setdefault(_day(r), []).append(r)
     days = sorted((d for d in by_day if d != "undated"), reverse=True)
-    if "undated" in by_day: days.append("undated")
+    if "undated" in by_day:
+        days.append("undated")
     return [(d, by_day[d]) for d in days]
 
 
-def _loop_state(led: Ledger, cfg: Config, accounts: Optional[Accounts], post,
-                cache: Optional[dict] = None) -> str:
+def _loop_state(led: Ledger, cfg: Config, accounts: Optional[Accounts], post, cache: Optional[dict] = None) -> str:
     """Per-surface learning-loop annotation, reusing the digest's fail-open gate computation.
     `cache` memoises per (account, platform) across one request — without it every variant post
     re-ran the full posts scan inside the scorer (stage-6 audit: digest had the cache, Lift lost it)."""
     try:
         from fanops.digest import gate_state
+
         return gate_state(led, cfg, post.account, post.platform, cache, accounts=accounts)
     except Exception as exc:
         # ECC fix #5: was a SILENT fail-open — a broken gate_state (refactor/schema drift) looked
@@ -386,8 +498,10 @@ def _loop_state(led: Ledger, cfg: Config, accounts: Optional[Accounts], post,
         # so the operator can tell a real break from genuine emptiness, without per-post spam.
         if cache is None or not cache.get("_loop_state_logged"):
             from fanops.log import get_logger
+
             get_logger(cfg)("lift", "-", "loop_state_error", err=str(exc)[:160])
-            if cache is not None: cache["_loop_state_logged"] = True
+            if cache is not None:
+                cache["_loop_state_logged"] = True
         return "gathering data"
 
 
@@ -399,18 +513,18 @@ class LiftRow:
     lift_score: float
     loop_state: str
     amplify_state: Optional[str] = None
-    lift_degraded: bool = False             # T4: the lift scalar is partial (a primary metric was absent from the row)
-    lift_missing: Optional[list] = None     # which primary keys were missing (e.g. ["saves", "retention"])
-    scheduled_time: Optional[str] = None    # P5: P1's operator-set time, shown as the Results 'When' column
-    saves: Optional[float] = None           # P5: the raw whitelisted metric breakdown (track._W keys) from
-    shares: Optional[float] = None          # post.metrics (LATEST snapshot — NOT metrics_series). Absent -> None.
+    lift_degraded: bool = False  # T4: the lift scalar is partial (a primary metric was absent from the row)
+    lift_missing: Optional[list] = None  # which primary keys were missing (e.g. ["saves", "retention"])
+    scheduled_time: Optional[str] = None  # P5: P1's operator-set time, shown as the Results 'When' column
+    saves: Optional[float] = None  # P5: the raw whitelisted metric breakdown (track._W keys) from
+    shares: Optional[float] = None  # post.metrics (LATEST snapshot — NOT metrics_series). Absent -> None.
     retention: Optional[float] = None
     reach: Optional[float] = None
-    clip_id: Optional[str] = None           # S6: the parent clip — the join key lineage_stats groups variants on
-    sibling_count: Optional[int] = None     # S6 lineage (see PostedRow): stamped by lineage_stats, additive/None.
+    clip_id: Optional[str] = None  # S6: the parent clip — the join key lineage_stats groups variants on
+    sibling_count: Optional[int] = None  # S6 lineage (see PostedRow): stamped by lineage_stats, additive/None.
     rank: Optional[int] = None
     delta_vs_best: Optional[float] = None
-    delta_vs_account_median: Optional[float] = None   # T-15: Δ vs the ACCOUNT's median lift (additive to delta_vs_best,
+    delta_vs_account_median: Optional[float] = None  # T-15: Δ vs the ACCOUNT's median lift (additive to delta_vs_best,
 
 
 @dataclass
@@ -429,33 +543,44 @@ class LiftView:
     degraded_mostly: bool = False
 
 
-def lift_rows(led: Ledger, cfg: Config, accounts: Optional[Accounts] = None, *,
-             account: Optional[str] = None) -> LiftView:
+def lift_rows(
+    led: Ledger, cfg: Config, accounts: Optional[Accounts] = None, *, account: Optional[str] = None
+) -> LiftView:
     """Per-hook lift: analyzed posts with a moment hook + lift_score, ranked desc."""
     posts_view = [p for p in led.posts.values() if account is None or p.account == account]
-    variant_posts = [p for p in posts_view
-                     if _hook_for_post(led, p) and p.state is PostState.analyzed and LIFT_SCORE in p.metrics]
+    variant_posts = [
+        p for p in posts_view if _hook_for_post(led, p) and p.state is PostState.analyzed and LIFT_SCORE in p.metrics
+    ]
     variant_rows: list[LiftRow] = []
     variant_empty_reason: Optional[str] = None
     if not variant_posts:
         any_analyzed = any(p.state is PostState.analyzed for p in posts_view)
         if not any_analyzed:
-            variant_empty_reason = ("No results yet — connect Zernio (Go Live) so posts come back "
-                                    "with analytics. (Needs a ZERNIO_API_KEY.)")
+            variant_empty_reason = (
+                "No results yet — connect Zernio (Go Live) so posts come back with analytics. (Needs a ZERNIO_API_KEY.)"
+            )
         else:
-            variant_empty_reason = ("No analyzed posts with a burned hook and lift_score yet.")
+            variant_empty_reason = "No analyzed posts with a burned hook and lift_score yet."
     else:
-        gate_cache: dict = {}                       # one scorer pass per surface per request
+        gate_cache: dict = {}  # one scorer pass per surface per request
         for p in sorted(variant_posts, key=lambda p: p.metrics.get(LIFT_SCORE, 0.0), reverse=True):
-            variant_rows.append(LiftRow(
-                variant_hook=_hook_for_post(led, p), account=p.account,
-                platform=p.platform.value, lift_score=float(p.metrics.get(LIFT_SCORE, 0.0)),
-                loop_state=_loop_state(led, cfg, accounts, p, gate_cache),
-                lift_degraded=bool(p.metrics.get("lift_degraded")),
-                lift_missing=p.metrics.get("lift_missing_keys") or None,
-                scheduled_time=p.scheduled_time, saves=p.metrics.get("saves"),
-                shares=p.metrics.get("shares"), retention=p.metrics.get("retention"),
-                reach=p.metrics.get("reach"), clip_id=p.parent_id))
+            variant_rows.append(
+                LiftRow(
+                    variant_hook=_hook_for_post(led, p),
+                    account=p.account,
+                    platform=p.platform.value,
+                    lift_score=float(p.metrics.get(LIFT_SCORE, 0.0)),
+                    loop_state=_loop_state(led, cfg, accounts, p, gate_cache),
+                    lift_degraded=bool(p.metrics.get("lift_degraded")),
+                    lift_missing=p.metrics.get("lift_missing_keys") or None,
+                    scheduled_time=p.scheduled_time,
+                    saves=p.metrics.get("saves"),
+                    shares=p.metrics.get("shares"),
+                    retention=p.metrics.get("retention"),
+                    reach=p.metrics.get("reach"),
+                    clip_id=p.parent_id,
+                )
+            )
 
     amplify_present = cfg.variant_amplify
     amplify_rows: list[LiftRow] = []
@@ -463,20 +588,28 @@ def lift_rows(led: Ledger, cfg: Config, accounts: Optional[Accounts] = None, *,
     if amplify_present:
         try:
             from fanops.variant_amplify import amplify_candidates
+
             cands = amplify_candidates(led, cfg)
             for c in cands:
                 p = led.posts.get(c.get("post_id"))
-                if p is None or (account is not None and p.account != account):    # P5: drop off-account candidates
+                if p is None or (account is not None and p.account != account):  # P5: drop off-account candidates
                     continue
-                amplify_rows.append(LiftRow(
-                    variant_hook=c.get("winning_hook"), account=p.account,
-                    platform=p.platform.value, lift_score=float(p.metrics.get(LIFT_SCORE, 0.0)),
-                    loop_state="amplify candidate", amplify_state=str(c.get("evidence", "")),
-                    scheduled_time=p.scheduled_time))     # When column for parity; breakdown out of scope (has evidence)
+                amplify_rows.append(
+                    LiftRow(
+                        variant_hook=c.get("winning_hook"),
+                        account=p.account,
+                        platform=p.platform.value,
+                        lift_score=float(p.metrics.get(LIFT_SCORE, 0.0)),
+                        loop_state="amplify candidate",
+                        amplify_state=str(c.get("evidence", "")),
+                        scheduled_time=p.scheduled_time,
+                    )
+                )  # When column for parity; breakdown out of scope (has evidence)
             if not amplify_rows:
                 amplify_empty_reason = "No sustained amplification streaks yet."
         except Exception as exc:
-            from fanops.log import get_logger     # ECC fix #5: log the real cause, not just "unavailable"
+            from fanops.log import get_logger  # ECC fix #5: log the real cause, not just "unavailable"
+
             get_logger(cfg)("lift", "-", "amplify_error", err=str(exc)[:160])
             amplify_empty_reason = "Amplify state unavailable (fail-open)."
     # MOL-50: fold the per-row degraded flags into a table-level summary. "Mostly" = strictly MORE than
@@ -484,19 +617,25 @@ def lift_rows(led: Ledger, cfg: Config, accounts: Optional[Accounts] = None, *,
     deg_count = sum(1 for r in variant_rows if r.lift_degraded)
     deg_total = len(variant_rows)
     deg_mostly = deg_total > 0 and deg_count * 2 > deg_total
-    return LiftView(variant_rows=variant_rows, variant_empty_reason=variant_empty_reason,
-                    amplify_present=amplify_present, amplify_rows=amplify_rows,
-                    amplify_empty_reason=amplify_empty_reason,
-                    degraded_count=deg_count, degraded_total=deg_total, degraded_mostly=deg_mostly)
+    return LiftView(
+        variant_rows=variant_rows,
+        variant_empty_reason=variant_empty_reason,
+        amplify_present=amplify_present,
+        amplify_rows=amplify_rows,
+        amplify_empty_reason=amplify_empty_reason,
+        degraded_count=deg_count,
+        degraded_total=deg_total,
+        degraded_mostly=deg_mostly,
+    )
 
 
 @dataclass
 class DimInsightRow:
-    dim: str                          # the stamped Post attribute (clip_profile | first_frame_kind | top_bias | publish_hour | publish_dow)
-    label: str                        # "length" | "opening" | "framing" | "timing (hour)" | "timing (dow)"
-    state: str                        # "frozen" | "collecting" | "ranked"
-    progress: Optional[str] = None    # collecting only: "N of 8 attributed posts" (honest numerator)
-    values: list = None               # ranked only: [(value, aggregate_by_dim row)] sorted reach_mean desc
+    dim: str  # the stamped Post attribute (clip_profile | first_frame_kind | top_bias | publish_hour | publish_dow)
+    label: str  # "length" | "opening" | "framing" | "timing (hour)" | "timing (dow)"
+    state: str  # "frozen" | "collecting" | "ranked"
+    progress: Optional[str] = None  # collecting only: "N of 8 attributed posts" (honest numerator)
+    values: list = None  # ranked only: [(value, aggregate_by_dim row)] sorted reach_mean desc
 
     def __post_init__(self):
         if self.values is None:
@@ -506,9 +645,13 @@ class DimInsightRow:
 # U10: the "What's working" dims, in the panel's fixed order — the P4 creative three, then the two timing
 # axes. Labels are the panel's OWN (the plan's DimInsightRow contract: length/opening/framing + timing
 # hour/dow); a stamped dim reads getattr(p, dim) exactly as aggregate_by_dim / the actuators do.
-_WHATS_WORKING_DIMS = (("clip_profile", "length"), ("first_frame_kind", "opening"),
-                       ("top_bias", "framing"), ("publish_hour", "timing (hour)"),
-                       ("publish_dow", "timing (dow)"))
+_WHATS_WORKING_DIMS = (
+    ("clip_profile", "length"),
+    ("first_frame_kind", "opening"),
+    ("top_bias", "framing"),
+    ("publish_hour", "timing (hour)"),
+    ("publish_dow", "timing (dow)"),
+)
 
 
 def _fmt_dim_value(dim: str, value: str) -> str:
@@ -535,21 +678,27 @@ def whats_working_panel(led: Ledger, cfg: Config) -> list:
     try:
         from fanops.digest import aggregate_by_dim
         from fanops.validation_gate import learning_validated, p4_unlocked, dim_collecting_progress
+
         validated = learning_validated(cfg)
         out: list = []
         for dim, label in _WHATS_WORKING_DIMS:
             if not validated:
-                out.append(DimInsightRow(dim=dim, label=label, state="frozen",
-                                         progress="frozen until live metrics validate"))
+                out.append(
+                    DimInsightRow(dim=dim, label=label, state="frozen", progress="frozen until live metrics validate")
+                )
                 continue
             if not p4_unlocked(led, cfg, dim):
                 n, need = dim_collecting_progress(led, dim)
-                out.append(DimInsightRow(dim=dim, label=label, state="collecting",
-                                         progress=f"{n} of {need} attributed posts"))
+                out.append(
+                    DimInsightRow(dim=dim, label=label, state="collecting", progress=f"{n} of {need} attributed posts")
+                )
                 continue
             ranked = sorted(aggregate_by_dim(led, dim).items(), key=lambda kv: -kv[1]["reach_mean"])
-            out.append(DimInsightRow(dim=dim, label=label, state="ranked",
-                                     values=[(_fmt_dim_value(dim, v), row) for v, row in ranked]))
+            out.append(
+                DimInsightRow(
+                    dim=dim, label=label, state="ranked", values=[(_fmt_dim_value(dim, v), row) for v, row in ranked]
+                )
+            )
         return out
     except Exception:
         logger.warning("whats_working panel degraded (fail-open, empty)", exc_info=True)

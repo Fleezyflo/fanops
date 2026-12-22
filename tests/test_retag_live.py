@@ -3,6 +3,7 @@
 # the new text becomes the post's sent_content, so a re-run skips it. A held post is never touched, the first
 # session error stops the run, and TikTok (no edit for an old post) decides only.
 import pytest
+
 pytest.importorskip("flask")
 from fanops.config import Config
 from fanops.ig_safari_shell import FeedbackRequired
@@ -27,18 +28,35 @@ class _Session:
 
 def _seed(cfg, platform=Platform.instagram, *, tags=TAGS):
     """Two live posts of account a0, each on its own clip, every one with `tags` qualifying for it."""
-    cdir = cfg.clips; cdir.mkdir(parents=True, exist_ok=True)
+    cdir = cfg.clips
+    cdir.mkdir(parents=True, exist_ok=True)
     with Ledger.transaction(cfg) as led:
         led.add_source(Source(id="s1", source_path="/show.mp4", language="en"))
         for pid, code in _CODES.items():
             led.add_moment(Moment(id=f"m_{pid}", parent_id="s1", content_token=pid, start=0, end=7, reason="r"))
             (cdir / f"c_{pid}.mp4").write_bytes(b"V")
-            led.add_clip(Clip(id=f"c_{pid}", parent_id=f"m_{pid}", path=str(cdir / f"c_{pid}.mp4"), aspect=Fmt.r9x16,
-                              state=ClipState.published))
-            led.add_post(Post(id=pid, parent_id=f"c_{pid}", account="a0", account_id="0", platform=platform,
-                              caption="#old #tags #here #more", state=PostState.published,
-                              scheduled_time="2026-06-01T00:00:00Z",
-                              public_url=f"https://www.instagram.com/reel/{code}/"))
+            led.add_clip(
+                Clip(
+                    id=f"c_{pid}",
+                    parent_id=f"m_{pid}",
+                    path=str(cdir / f"c_{pid}.mp4"),
+                    aspect=Fmt.r9x16,
+                    state=ClipState.published,
+                )
+            )
+            led.add_post(
+                Post(
+                    id=pid,
+                    parent_id=f"c_{pid}",
+                    account="a0",
+                    account_id="0",
+                    platform=platform,
+                    caption="#old #tags #here #more",
+                    state=PostState.published,
+                    scheduled_time="2026-06-01T00:00:00Z",
+                    public_url=f"https://www.instagram.com/reel/{code}/",
+                )
+            )
     led = Ledger.load(cfg)
     for post in led.posts.values():
         qualify(cfg, led, post, tags)
@@ -47,7 +65,7 @@ def _seed(cfg, platform=Platform.instagram, *, tags=TAGS):
 def test_media_pk_reads_the_shortcode_as_base_64():
     assert media_pk_from_url("https://www.instagram.com/reel/BA/") == "64"
     assert media_pk_from_url("https://www.instagram.com/p/B_/") == "127"
-    assert media_pk_from_url("https://www.instagram.com/reel/AAAAAAAAAAB-extra/") == "1"    # only 11 characters
+    assert media_pk_from_url("https://www.instagram.com/reel/AAAAAAAAAAB-extra/") == "1"  # only 11 characters
     assert media_pk_from_url("https://www.tiktok.com/@a/video/1") is None
 
 
@@ -67,7 +85,7 @@ def test_retags_each_instagram_post_in_place_and_a_rerun_skips_it(tmp_path):
 
 def test_a_held_post_is_never_touched(tmp_path):
     cfg = Config(root=tmp_path)
-    _seed(cfg, tags=TAGS[:2])                                             # two qualifying tags: held
+    _seed(cfg, tags=TAGS[:2])  # two qualifying tags: held
     s = _Session()
     r = actions_crosspost.retag_live_posts(cfg, "a0", open_session=lambda c, user: s)
     assert r.ok and r.detail["to_retag"] == 0 and r.detail["edited"] == [] and s.edits == []
@@ -79,6 +97,7 @@ def test_a_live_clip_without_its_hook_is_still_retagged(tmp_path):
     """The hook hold stops a hookless clip from SENDING; a live post's video is already out, so only its
     tags can hold a retag."""
     from fanops.caption_compose import send_hold
+
     cfg = Config(root=tmp_path)
     _seed(cfg)
     with Ledger.transaction(cfg) as led:

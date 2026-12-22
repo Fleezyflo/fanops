@@ -8,9 +8,13 @@ from fanops.persona_directives import casting_directive, hook_directive
 
 
 def _base_source_payload():
-    return {"duration": 90.0, "transcript": [{"start": 0, "end": 30, "text": "they lied about the deal"}],
-            "signal_peaks": [{"t": 12.0, "kind": "scene_cut", "score": 0.7}],
-            "language": "en", "guidance": ""}
+    return {
+        "duration": 90.0,
+        "transcript": [{"start": 0, "end": 30, "text": "they lied about the deal"}],
+        "signal_peaks": [{"t": 12.0, "kind": "scene_cut", "score": 0.7}],
+        "language": "en",
+        "guidance": "",
+    }
 
 
 def _seed_archetype_accounts(cfg):
@@ -26,7 +30,8 @@ def _strip_handles(text, *handles):
 
 
 def test_credibility_vs_controversy_pick_prompts_diverge(tmp_path):
-    cfg = Config(root=tmp_path); accts = _seed_archetype_accounts(cfg)
+    cfg = Config(root=tmp_path)
+    accts = _seed_archetype_accounts(cfg)
     specs = _pick_personas(cfg, accts)
     assert len(specs) == 3
     by_handle = {s["handle"]: s for s in specs}
@@ -44,9 +49,18 @@ def test_credibility_vs_controversy_pick_prompts_diverge(tmp_path):
 
 
 def test_credibility_vs_controversy_hook_prompts_diverge(tmp_path):
-    cfg = Config(root=tmp_path); accts = _seed_archetype_accounts(cfg)
-    window = {"start": 10.0, "end": 22.0, "reason": "the rivalry line", "transcript_excerpt": "they started it",
-              "language": "en", "guidance": "", "frames": [], "signal_peaks": []}
+    cfg = Config(root=tmp_path)
+    accts = _seed_archetype_accounts(cfg)
+    window = {
+        "start": 10.0,
+        "end": 22.0,
+        "reason": "the rivalry line",
+        "transcript_excerpt": "they started it",
+        "language": "en",
+        "guidance": "",
+        "frames": [],
+        "signal_peaks": [],
+    }
     trust_a = next(a for a in accts.accounts if a.handle == "trust")
     drama_a = next(a for a in accts.accounts if a.handle == "drama")
     trust_hook, drama_hook = hook_directive(trust_a), hook_directive(drama_a)

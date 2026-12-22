@@ -49,17 +49,21 @@ def test_real_moviepy_wrapping_textclip_renders_under_pillow_12():
     pytest.importorskip("moviepy")
     import PIL
     from fanops.compose import TemplateSpec, _text_layer
+
     assert int(PIL.__version__.split(".")[0]) >= 12, (
-        f"Pillow is {PIL.__version__} — this smoke only proves the pin against Pillow 12+")
+        f"Pillow is {PIL.__version__} — this smoke only proves the pin against Pillow 12+"
+    )
 
     def raster(text):
         clip = _text_layer(text, TemplateSpec(), 720, 1280, top=True)
-        try: return clip.get_frame(0)                            # forces the Pillow text raster
-        finally: clip.close()
+        try:
+            return clip.get_frame(0)  # forces the Pillow text raster
+        finally:
+            clip.close()
 
     one = raster("DROP")
     many = raster("WAIT FOR THE BEAT TO DROP BECAUSE THIS IS THE PART EVERYONE REWINDS TWICE")
     # Taller than the single-line raster == the caption really wrapped, so line spacing was computed
     # — no magic pixel constant, and a one-liner (which never reaches the shim) cannot satisfy it.
     assert many.shape[0] > one.shape[0], f"caption did not wrap: {many.shape} vs {one.shape}"
-    assert many.shape[1] <= int(720 * 0.9) + 8                   # honoured the caption wrap width
+    assert many.shape[1] <= int(720 * 0.9) + 8  # honoured the caption wrap width

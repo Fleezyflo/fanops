@@ -6,6 +6,7 @@ Reschedule call. A just-due post still publishes. Dryrun is not a send. Every
 automatic re-arm (the daemon re-queues, the Studio retries) takes its slot from
 the same owner.
 """
+
 import json
 from datetime import datetime, timedelta, timezone
 from itertools import pairwise
@@ -40,31 +41,45 @@ def _seed(cfg, pid, when, *, account="a", cid=None):
     f.parent.mkdir(parents=True, exist_ok=True)
     f.write_bytes(b"V")
     with Ledger.transaction(cfg) as led:
-        led.add_moment(Moment(id="mom_1", parent_id="src_1", start=0.0, end=7.0, reason="worth posting",
-                              state=MomentState.clipped))
+        led.add_moment(
+            Moment(id="mom_1", parent_id="src_1", start=0.0, end=7.0, reason="worth posting", state=MomentState.clipped)
+        )
         led.add_clip(Clip(id=cid, parent_id="mom_1", path=str(f), state=ClipState.queued))
-        led.add_post(Post(id=pid, parent_id=cid, account=account, account_id="98432",
-                          platform=Platform.instagram, caption="ship it", post_type="post",
-                          scheduled_time=when, state=PostState.queued,
-                          media_urls=["https://h/v.mp4"], public_url="dryrun://x"))
+        led.add_post(
+            Post(
+                id=pid,
+                parent_id=cid,
+                account=account,
+                account_id="98432",
+                platform=Platform.instagram,
+                caption="ship it",
+                post_type="post",
+                scheduled_time=when,
+                state=PostState.queued,
+                media_urls=["https://h/v.mp4"],
+                public_url="dryrun://x",
+            )
+        )
 
 
 def publish_due(cfg, **kw):
     """The real publish_due over posts that each carry a complete tag line (U3): a held post keeps its slot,
     so the re-slot is only observable on posts that would ship (tests/test_tag_line.py owns the hold)."""
-    qualify_all(cfg, now=kw.get("now"))              # measured on the clock this call reads
+    qualify_all(cfg, now=kw.get("now"))  # measured on the clock this call reads
     return _publish_due(cfg, **kw)
 
 
 class _Ok:
     def publish(self, led, post_id):
-        led.posts[post_id] = led.posts[post_id].model_copy(update={
-            "state": PostState.submitted, "submission_id": "s", "public_url": _LIVE_URL})
+        led.posts[post_id] = led.posts[post_id].model_copy(
+            update={"state": PostState.submitted, "submission_id": "s", "public_url": _LIVE_URL}
+        )
         return led
 
 
 def _stub_poster(monkeypatch):
     import fanops.post.run as run
+
     monkeypatch.setattr(run, "_ensure_media", lambda *a, **k: None)
     monkeypatch.setattr(run, "get_poster", lambda cfg, backend=None: _Ok())
 
@@ -76,13 +91,14 @@ def test_backlog_grace_is_two_ticks():
 
 def test_within_grace_publishes_and_past_grace_is_respread(tmp_path, monkeypatch):
     _live(monkeypatch)
-    _tick(monkeypatch, 100)                                 # grace = 200s
+    _tick(monkeypatch, 100)  # grace = 200s
     _stub_poster(monkeypatch)
     cfg = Config(root=tmp_path)
     _seed(cfg, "edge", iso_z(NOW - timedelta(seconds=200)))  # age == grace: still sent
     _seed(cfg, "over", iso_z(NOW - timedelta(seconds=201)))  # one second past the window
-    _seed(cfg, "later", iso_z(NOW + timedelta(days=3)))      # not due
+    _seed(cfg, "later", iso_z(NOW + timedelta(days=3)))  # not due
     import fanops.studio.views_common as vc
+
     seen = []
     real = vc.suggest_times_for_batch
 
@@ -142,7 +158,7 @@ def test_dryrun_past_grace_still_previews(tmp_path, monkeypatch):
 
 
 def _cadence(monkeypatch):
-    monkeypatch.setenv("FANOPS_REALISTIC_CADENCE", "1")   # the live band: 120-minute floor plus up to 60 of jitter
+    monkeypatch.setenv("FANOPS_REALISTIC_CADENCE", "1")  # the live band: 120-minute floor plus up to 60 of jitter
 
 
 def _assert_cadence(times, *, gap_min=120, cap=2):
@@ -171,7 +187,7 @@ def test_one_row_per_tick_still_keeps_the_gap_and_the_daily_cap(tmp_path, monkey
     cfg = Config(root=tmp_path)
     old = iso_z(NOW - timedelta(days=4))
     for i in range(6):
-        _seed(cfg, f"p{i}", old)                     # one row goes past grace per tick
+        _seed(cfg, f"p{i}", old)  # one row goes past grace per tick
         assert publish_due(cfg, now=NOW_Z)["respread"] == 1
     led = Ledger.load(cfg)
     times = [parse_iso(led.posts[f"p{i}"].scheduled_time) for i in range(6)]
@@ -182,9 +198,15 @@ def test_one_row_per_tick_still_keeps_the_gap_and_the_daily_cap(tmp_path, monkey
 def _sent(cfg, pid, at, *, account="a"):
     _seed(cfg, pid, iso_z(at), account=account)
     with Ledger.transaction(cfg) as led:
-        led.posts[pid] = led.posts[pid].model_copy(update={
-            "state": PostState.published, "submission_id": f"s_{pid}", "public_url": _LIVE_URL,
-            "submission_started_at": iso_z(at), "published_at": iso_z(at)})
+        led.posts[pid] = led.posts[pid].model_copy(
+            update={
+                "state": PostState.published,
+                "submission_id": f"s_{pid}",
+                "public_url": _LIVE_URL,
+                "submission_started_at": iso_z(at),
+                "published_at": iso_z(at),
+            }
+        )
 
 
 def test_respread_counts_the_sends_the_account_already_made_today(tmp_path, monkeypatch):
@@ -194,10 +216,10 @@ def test_respread_counts_the_sends_the_account_already_made_today(tmp_path, monk
     _stub_poster(monkeypatch)
     cfg = Config(root=tmp_path)
     _sent(cfg, "s1", NOW - timedelta(hours=5))
-    _sent(cfg, "s2", NOW - timedelta(minutes=30))          # "a" has used today's two
+    _sent(cfg, "s2", NOW - timedelta(minutes=30))  # "a" has used today's two
     old = iso_z(NOW - timedelta(days=4))
     _seed(cfg, "a_late", old)
-    _seed(cfg, "b_late", old, account="b")                  # "b" sent nothing today
+    _seed(cfg, "b_late", old, account="b")  # "b" sent nothing today
     assert publish_due(cfg, now=NOW_Z)["respread"] == 2
     led = Ledger.load(cfg)
     a_slot = parse_iso(led.posts["a_late"].scheduled_time)
@@ -226,11 +248,17 @@ def test_respread_lands_clear_of_the_send_this_tick_made(tmp_path, monkeypatch):
 
 def _failed(cfg, pid, kind, *, claimed, when=None):
     from fanops.models import ErrorKind
+
     _seed(cfg, pid, when or iso_z(claimed))
     with Ledger.transaction(cfg) as led:
-        led.posts[pid] = led.posts[pid].model_copy(update={
-            "state": PostState.failed, "error_kind": ErrorKind[kind], "error_reason": f"zernio {kind}",
-            "submission_started_at": iso_z(claimed)})
+        led.posts[pid] = led.posts[pid].model_copy(
+            update={
+                "state": PostState.failed,
+                "error_kind": ErrorKind[kind],
+                "error_reason": f"zernio {kind}",
+                "submission_started_at": iso_z(claimed),
+            }
+        )
 
 
 def _clear_of_claims(led, slot, *, gap_min=120):
@@ -253,20 +281,22 @@ def test_a_daemon_requeue_takes_its_slot_from_the_cadence_owner(tmp_path, monkey
     monkeypatch.setattr(requeue, "datetime", _Clock)
     cfg = Config(root=tmp_path)
     _sent(cfg, "s1", NOW - timedelta(hours=5))
-    _sent(cfg, "s2", NOW - timedelta(minutes=30))          # "a" has used today's two
-    _failed(cfg, "r429", "rate_limit", claimed=NOW - timedelta(hours=3))   # past the 429's hour of cool-off
+    _sent(cfg, "s2", NOW - timedelta(minutes=30))  # "a" has used today's two
+    _failed(cfg, "r429", "rate_limit", claimed=NOW - timedelta(hours=3))  # past the 429's hour of cool-off
     _failed(cfg, "rtr", "transient", claimed=NOW - timedelta(hours=3))
     requeue._requeue_failed_posts(cfg)
     led = Ledger.load(cfg)
     slots = {pid: parse_iso(led.posts[pid].scheduled_time) for pid in ("r429", "rtr")}
     for pid, slot in slots.items():
         assert led.posts[pid].state is PostState.queued
-        assert slot > NOW and slot.date() > NOW.date()        # not due now, and not on the full day
+        assert slot > NOW and slot.date() > NOW.date()  # not due now, and not on the full day
         assert _clear_of_claims(led, slot)
     _assert_cadence(list(slots.values()))
     recs = [json.loads(ln) for ln in cfg.log_path.read_text().splitlines() if ln.strip()]
-    assert sorted((r["unit_id"], r["kind"], r["scheduled_time"]) for r in recs if r["outcome"] == "requeued") == \
-        [("r429", "rate_limit", led.posts["r429"].scheduled_time), ("rtr", "transient", led.posts["rtr"].scheduled_time)]
+    assert sorted((r["unit_id"], r["kind"], r["scheduled_time"]) for r in recs if r["outcome"] == "requeued") == [
+        ("r429", "rate_limit", led.posts["r429"].scheduled_time),
+        ("rtr", "transient", led.posts["rtr"].scheduled_time),
+    ]
 
 
 def test_a_studio_retry_takes_its_slot_from_the_cadence_owner_inside_the_window(tmp_path, monkeypatch):
@@ -274,17 +304,30 @@ def test_a_studio_retry_takes_its_slot_from_the_cadence_owner_inside_the_window(
     09-23 window, where it still sat on 21 Dec. The retry takes the cadence owner's slot, inside the window."""
     import fanops.studio.actions_recover as actions_recover
     from zoneinfo import ZoneInfo
+
     _live(monkeypatch)
     _cadence(monkeypatch)
     monkeypatch.setenv("FANOPS_OPERATOR_TZ", "America/New_York")
     monkeypatch.setattr(actions_recover, "_now", lambda _now: NOW)
     cfg = Config(root=tmp_path)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(json.dumps({"accounts": [
-        {"handle": "@a", "account_id": "98432", "platforms": ["instagram"], "status": "active",
-         "daily_window": [9, 23]}]}))
+    cfg.accounts_path.write_text(
+        json.dumps(
+            {
+                "accounts": [
+                    {
+                        "handle": "@a",
+                        "account_id": "98432",
+                        "platforms": ["instagram"],
+                        "status": "active",
+                        "daily_window": [9, 23],
+                    }
+                ]
+            }
+        )
+    )
     _sent(cfg, "s1", NOW - timedelta(hours=5))
-    _sent(cfg, "s2", NOW - timedelta(minutes=30))          # "a" has used today's two
+    _sent(cfg, "s2", NOW - timedelta(minutes=30))  # "a" has used today's two
     _failed(cfg, "old", "transient", claimed=NOW - timedelta(hours=3), when="2026-06-02T09:08:00Z")
     res = actions_recover.recover_posts(cfg, ["old"], action="retry", reason="test")
     assert res.ok and res.detail["retried"] == 1

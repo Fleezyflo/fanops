@@ -32,7 +32,15 @@ def test_posted_show_more_keeps_filters_and_stops_on_last_page(tmp_path, monkeyp
     from fanops.config import Config
     from fanops.ledger import Ledger
     from fanops.models import (
-        Clip, ClipState, ErrorKind, Moment, MomentState, Platform, Post, PostState, Source,
+        Clip,
+        ClipState,
+        ErrorKind,
+        Moment,
+        MomentState,
+        Platform,
+        Post,
+        PostState,
+        Source,
     )
     from fanops.studio import views_common
     from fanops.studio.app import create_app
@@ -49,16 +57,32 @@ def test_posted_show_more_keeps_filters_and_stops_on_last_page(tmp_path, monkeyp
         led.add_clip(Clip(id="ca", parent_id="ma", path="/ca.mp4", state=ClipState.analyzed))
         led.add_clip(Clip(id="cb", parent_id="mb", path="/cb.mp4", state=ClipState.analyzed))
         for i, hours in enumerate((72, 48, 24), start=1):
-            led.add_post(Post(
-                id=f"fa{i}", parent_id="ca", account="a", account_id="ig1", platform=Platform.instagram,
-                state=PostState.failed, caption=f"fail-{i}", error_kind=ErrorKind.rate_limit,
-                scheduled_time=_z(_NOW - timedelta(hours=hours)),
-            ))
-        led.add_post(Post(
-            id="fb", parent_id="cb", account="a", account_id="ig1", platform=Platform.instagram,
-            state=PostState.failed, caption="other-source", error_kind=ErrorKind.rate_limit,
-            scheduled_time=_z(_NOW - timedelta(hours=1)),
-        ))
+            led.add_post(
+                Post(
+                    id=f"fa{i}",
+                    parent_id="ca",
+                    account="a",
+                    account_id="ig1",
+                    platform=Platform.instagram,
+                    state=PostState.failed,
+                    caption=f"fail-{i}",
+                    error_kind=ErrorKind.rate_limit,
+                    scheduled_time=_z(_NOW - timedelta(hours=hours)),
+                )
+            )
+        led.add_post(
+            Post(
+                id="fb",
+                parent_id="cb",
+                account="a",
+                account_id="ig1",
+                platform=Platform.instagram,
+                state=PostState.failed,
+                caption="other-source",
+                error_kind=ErrorKind.rate_limit,
+                scheduled_time=_z(_NOW - timedelta(hours=1)),
+            )
+        )
 
     with Ledger.transaction(cfg) as led:
         _fn(led)

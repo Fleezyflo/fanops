@@ -1,4 +1,5 @@
 """Unit tests for scripts/repo_sweep.py — the read-only full-repo mess reporter."""
+
 import sys
 from pathlib import Path
 
@@ -39,17 +40,24 @@ def test_artifact_paths_filters_and_dedupes():
 def test_stale_branches_excludes_main_and_recent():
     now = 1_000_000_000
     refs = [
-        ("origin/main", now - 999 * 86400),               # excluded (main)
-        ("origin/cursor/old-thing", now - 60 * 86400),    # stale
-        ("origin/cursor/fresh", now - 2 * 86400),         # recent
+        ("origin/main", now - 999 * 86400),  # excluded (main)
+        ("origin/cursor/old-thing", now - 60 * 86400),  # stale
+        ("origin/cursor/fresh", now - 2 * 86400),  # recent
     ]
     out = rs.stale_branches(refs, now, days=30)
     assert out == ["origin/cursor/old-thing"]
 
 
 def _clean_rep(**over):
-    rep = {"open_prs": [], "orphan_prs": [], "conflicts": [], "behind": [], "stale_branches": [],
-           "artifacts": [], "unresolved_conflicts": []}
+    rep = {
+        "open_prs": [],
+        "orphan_prs": [],
+        "conflicts": [],
+        "behind": [],
+        "stale_branches": [],
+        "artifacts": [],
+        "unresolved_conflicts": [],
+    }
     rep.update(over)
     return rep
 
@@ -68,9 +76,9 @@ def test_is_done_ignores_orphan_prs():
 
 def test_is_done_true_only_when_landed_and_pristine():
     assert rs.is_done(_clean_rep()) is True
-    assert rs.is_done(_clean_rep(open_prs=[{"number": 398}])) is False        # unlanded work
+    assert rs.is_done(_clean_rep(open_prs=[{"number": 398}])) is False  # unlanded work
     assert rs.is_done(_clean_rep(open_prs=[{"number": 398, "draft": True}])) is True  # drafts don't block
-    assert rs.is_done(_clean_rep(unresolved_conflicts=["a.py"])) is False     # unresolved merge
+    assert rs.is_done(_clean_rep(unresolved_conflicts=["a.py"])) is False  # unresolved merge
     assert rs.is_done(_clean_rep(stale_branches=["origin/x"])) is False
     assert rs.is_done(_clean_rep(artifacts=["a.orig"])) is False
 
@@ -90,5 +98,5 @@ def test_outstanding_lists_reasons():
 
 
 def test_require_pristine_exit_codes():
-    assert rs._require_pristine_exit(_clean_rep()) == 0                       # done -> 0
-    assert rs._require_pristine_exit(_clean_rep(open_prs=[{"number": 1}])) == 3   # not done -> 3
+    assert rs._require_pristine_exit(_clean_rep()) == 0  # done -> 0
+    assert rs._require_pristine_exit(_clean_rep(open_prs=[{"number": 1}])) == 3  # not done -> 3

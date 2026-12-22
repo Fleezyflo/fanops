@@ -1,4 +1,5 @@
 """Operator docs must name verbs the CLI actually accepts."""
+
 import re
 from pathlib import Path
 

@@ -5,12 +5,20 @@ import fanops._fwrun as fwrun
 
 
 class _FakeWord:
-    def __init__(self, word, start, end): self.word = word; self.start = start; self.end = end
+    def __init__(self, word, start, end):
+        self.word = word
+        self.start = start
+        self.end = end
+
 
 class _FakeSeg:
     def __init__(self, start, end, text, *, avg_logprob=None, no_speech_prob=None, compression_ratio=None):
-        self.start = start; self.end = end; self.text = text
-        self.avg_logprob = avg_logprob; self.no_speech_prob = no_speech_prob; self.compression_ratio = compression_ratio
+        self.start = start
+        self.end = end
+        self.text = text
+        self.avg_logprob = avg_logprob
+        self.no_speech_prob = no_speech_prob
+        self.compression_ratio = compression_ratio
 
 
 def test_word_null_timestamps_are_preserved():

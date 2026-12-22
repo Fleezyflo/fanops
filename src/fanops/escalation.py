@@ -1,8 +1,10 @@
 """Shared fail-open escalation: postures + sole attempt ceiling over agentstep."""
+
 from __future__ import annotations
 from enum import Enum
 from fanops.config import Config
 from fanops.agentstep import bump_attempts as _bump, clear_attempts as _clear
+
 
 class EscalationPosture(str, Enum):
     degrade = "degrade"
@@ -10,14 +12,18 @@ class EscalationPosture(str, Enum):
     terminate = "terminate"
     nonzero = "nonzero"
 
+
 ATTEMPT_CEILING = 3
+
 
 def record_attempt(cfg: Config, scope: str, key: str) -> int:
     """Thin wrapper — agentstep is the only on-disk attempt store."""
     return _bump(cfg, scope, key)
 
+
 def clear_attempts(cfg: Config, scope: str, key: str) -> None:
     _clear(cfg, scope, key)
+
 
 def decide(failure_class: str, attempts: int) -> EscalationPosture:
     """Map failure class + attempt count to a posture. Deterministic / repeated burns at ATTEMPT_CEILING → terminate."""

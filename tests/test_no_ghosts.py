@@ -9,17 +9,30 @@ from fanops.prompts import moment_pick_prompt, moment_hook_prompt, caption_promp
 _ROOT = Path(__file__).resolve().parents[1] / "src" / "fanops"
 
 _GHOSTS = [
-    "hooks_by_persona", "hooks_by_persona_removed",
-    "AccountSelection", "SelectionMethod", "SelectionFact",
-    "_stage_casting", "request_moment_casting", "ingest_moment_casting",
-    "moment_casting_prompt", "scoped_caption_surfaces",
-    "casting_bias", "casting_reach_prior",
-    "MomentCastingRequest", "MomentCastingDecision",
-    "variant_key", "moments_wait_cycles", "moments_skipped_handles",
+    "hooks_by_persona",
+    "hooks_by_persona_removed",
+    "AccountSelection",
+    "SelectionMethod",
+    "SelectionFact",
+    "_stage_casting",
+    "request_moment_casting",
+    "ingest_moment_casting",
+    "moment_casting_prompt",
+    "scoped_caption_surfaces",
+    "casting_bias",
+    "casting_reach_prior",
+    "MomentCastingRequest",
+    "MomentCastingDecision",
+    "variant_key",
+    "moments_wait_cycles",
+    "moments_skipped_handles",
 ]
 
 _PIPELINE_GHOSTS = [
-    "variant_hook", "creative_variation", "FANOPS_CREATIVE_VARIATION", "HookSource.per_account",
+    "variant_hook",
+    "creative_variation",
+    "FANOPS_CREATIVE_VARIATION",
+    "HookSource.per_account",
 ]
 
 _KEEP = {"degraded_reason", "render_account_cut", "account_render_spec", "render_account_file", "is_account_cut"}
@@ -59,8 +72,14 @@ def test_model_fields_have_no_hooks_by_persona():
 
 def test_ghost_types_not_importable():
     import fanops.models as models
-    for name in ("AccountSelection", "SelectionMethod", "SelectionFact",
-                 "MomentCastingRequest", "MomentCastingDecision"):
+
+    for name in (
+        "AccountSelection",
+        "SelectionMethod",
+        "SelectionFact",
+        "MomentCastingRequest",
+        "MomentCastingDecision",
+    ):
         assert not hasattr(models, name)
     with pytest.raises(ImportError):
         from fanops.casting import scoped_caption_surfaces  # noqa: F401
@@ -91,14 +110,26 @@ def test_core_ghosts_absent_in_executable_src():
 def test_prompts_have_no_bilingual_rapper_preamble():
     payload = {"duration": 60.0, "transcript": [], "signal_peaks": [], "language": "en", "guidance": ""}
     hook = {**payload, "start": 0, "end": 7, "reason": "r", "frames": [], "transcript_excerpt": "x"}
-    cap = {"clip_id": "c1", "language": "en", "guidance": "", "transcript_excerpt": "x",
-           "surfaces": [{"surface": "a/instagram", "platform": "instagram"}]}
+    cap = {
+        "clip_id": "c1",
+        "language": "en",
+        "guidance": "",
+        "transcript_excerpt": "x",
+        "surfaces": [{"surface": "a/instagram", "platform": "instagram"}],
+    }
     for fn, pl in ((moment_pick_prompt, payload), (moment_hook_prompt, hook), (caption_prompt, cap)):
         low = fn(pl).lower()
         assert "bilingual" not in low and "en/ar rapper" not in low
 
 
 def test_caption_prompt_has_no_genre_recipe_force_backfill():
-    p = caption_prompt({"clip_id": "c1", "language": "en", "guidance": "", "transcript_excerpt": "x",
-                        "surfaces": [{"surface": "a/instagram", "platform": "instagram", "genre": "gossip"}]})
+    p = caption_prompt(
+        {
+            "clip_id": "c1",
+            "language": "en",
+            "guidance": "",
+            "transcript_excerpt": "x",
+            "surfaces": [{"surface": "a/instagram", "platform": "instagram", "genre": "gossip"}],
+        }
+    )
     assert "#hiphop/#rap" not in p and "#rapper/#bars" not in p

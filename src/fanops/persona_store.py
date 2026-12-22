@@ -4,17 +4,19 @@ byte-identical). Every mutator mirrors accounts.py exactly: a per-file flock ser
 read-modify-write (no lost update from two concurrent Studio writers) and an atomic temp+os.replace
 never leaves a torn file. The validators are the WRITE boundary — a typo'd lever raises BEFORE the lock
 so the file never lands a record that won't reload."""
+
 from __future__ import annotations
 from pathlib import Path
 from typing import Optional
 from fanops.config import Config
 from fanops.hashtags import norm_tag, tag_defect
-from fanops.controlio import control_file_txn, load_raw_list, write_json_atomic   # shared atomic control-file IO
+from fanops.controlio import control_file_txn, load_raw_list, write_json_atomic  # shared atomic control-file IO
 from fanops.persona_levers import vocab as _lever_vocab
+
 CUT_POLICY = _lever_vocab("cut_policy")
 INTENSITY = _lever_vocab("intensity")
 
-_CORPUS_CAP = 80                # must cover FANOPS_CORPUS_TARGET default (80); was 40 and silently truncated
+_CORPUS_CAP = 80  # must cover FANOPS_CORPUS_TARGET default (80); was 40 and silently truncated
 _BAKED_FILE = "baked_personas.json"
 
 
@@ -25,23 +27,34 @@ def _baked_path() -> Path:
 def _persona_dict(p) -> dict:
     """Serialize a Persona (or baked record) to the personas.json row shape. `hashtag_corpus` is empty on
     a fresh record by construction — it is a DERIVED value that Layer B fills from platform evidence."""
-    return {"id": p.id, "name": p.name or "", "voice": p.voice or "",
-            "hashtag_corpus": [], "niche": list(getattr(p, "niche", None) or []),
-            "content_focus": p.content_focus, "cut_policy": list(p.cut_policy or []),
-            "selection_scope": p.selection_scope, "hook_angle": p.hook_angle, "intensity": p.intensity}
+    return {
+        "id": p.id,
+        "name": p.name or "",
+        "voice": p.voice or "",
+        "hashtag_corpus": [],
+        "niche": list(getattr(p, "niche", None) or []),
+        "content_focus": p.content_focus,
+        "cut_policy": list(p.cut_policy or []),
+        "selection_scope": p.selection_scope,
+        "hook_angle": p.hook_angle,
+        "intensity": p.intensity,
+    }
 
 
 def baked_personas() -> list:
     """The shipped archetype presets (package seed data). Validated at load; empty when the file is absent."""
     from fanops.personas import Persona
+
     p = _baked_path()
     if not p.exists():
         return []
     import json
+
     raw = json.loads(p.read_text())
     out: list = []
     for x in raw.get("personas", []):
-        if not isinstance(x, dict) or not x.get("id"): continue
+        if not isinstance(x, dict) or not x.get("id"):
+            continue
         # MOL-523: content_focus is now free text; cut_policy is the tokens.
         focus = _norm_directive(x.get("content_focus"), "content_focus")
         policy = _norm_policy(x.get("cut_policy"))
@@ -50,11 +63,20 @@ def baked_personas() -> list:
         intensity_v = _enum_or_none(x.get("intensity", ""), INTENSITY, "intensity")
         # A baked archetype ships its voice + levers, never a corpus: hashtags are derived from platform
         # evidence, so a hand-written starter list would be exactly the unmeasured seeding this removed.
-        out.append(Persona(id=str(x["id"]), name=str(x.get("name") or ""), voice=str(x.get("voice") or ""),
-                           content_focus=focus, cut_policy=policy,
-                           selection_scope=scope_v, hook_angle=angle_v,
-                           intensity=intensity_v,
-                           hashtag_corpus=[], niche=_norm_niche(x.get("niche"))))
+        out.append(
+            Persona(
+                id=str(x["id"]),
+                name=str(x.get("name") or ""),
+                voice=str(x.get("voice") or ""),
+                content_focus=focus,
+                cut_policy=policy,
+                selection_scope=scope_v,
+                hook_angle=angle_v,
+                intensity=intensity_v,
+                hashtag_corpus=[],
+                niche=_norm_niche(x.get("niche")),
+            )
+        )
     return out
 
 
@@ -69,8 +91,11 @@ def ensure_baked_personas(cfg: Config) -> list[str]:
         raw, plist = _load_raw(p)
         existing = {d.get("id") for d in plist if isinstance(d, dict)}
         for per in baked:
-            if per.id in existing: continue
-            plist.append(_persona_dict(per)); existing.add(per.id); added.append(per.id)
+            if per.id in existing:
+                continue
+            plist.append(_persona_dict(per))
+            existing.add(per.id)
+            added.append(per.id)
         if added:
             write_json_atomic(p, raw)
     return added
@@ -97,13 +122,16 @@ def _norm_policy(cut_policy) -> list[str]:
     """Normalize + validate cut_policy (the multi-select moment-kind lever): lowercase, deduped, each in
     CUT_POLICY. A None/non-list -> []. An unknown kind raises (mirrors the enum levers)."""
     seq = cut_policy if isinstance(cut_policy, (list, tuple)) else []
-    out: list[str] = []; seen: set[str] = set()
+    out: list[str] = []
+    seen: set[str] = set()
     for c in seq:
         s = str(c).strip().lower()
-        if not s or s in seen: continue
+        if not s or s in seen:
+            continue
         if s not in CUT_POLICY:
             raise ValueError(f"unknown cut_policy: {s!r}")
-        seen.add(s); out.append(s)
+        seen.add(s)
+        out.append(s)
     return out
 
 
@@ -113,14 +141,17 @@ def _norm_niche(niche) -> list[str]:
     corpus tag passes, so a declared term can actually be searched — and the first defect raises carrying its
     reason. A leading '#' is normalized off (the operator types the tag form)."""
     seq = niche if isinstance(niche, (list, tuple)) else []
-    out: list[str] = []; seen: set[str] = set()
+    out: list[str] = []
+    seen: set[str] = set()
     for n in seq:
         s = str(n).strip().lstrip("#").lower()
-        if not s or s in seen: continue
+        if not s or s in seen:
+            continue
         defect = tag_defect("#" + s)
         if defect:
             raise ValueError(f"bad niche entry {s!r}: {defect}")
-        seen.add(s); out.append(s)
+        seen.add(s)
+        out.append(s)
     return out
 
 
@@ -138,15 +169,26 @@ def _personas_txn(cfg: Config):
 _UNSET = object()
 
 
-def add_persona(cfg: Config, name: str, voice: str = "",
-                id: str = "", *, content_focus: str = "", cut_policy=None,
-                selection_scope: str = "", hook_angle: str = "", intensity: str = "", niche=None) -> str:
+def add_persona(
+    cfg: Config,
+    name: str,
+    voice: str = "",
+    id: str = "",
+    *,
+    content_focus: str = "",
+    cut_policy=None,
+    selection_scope: str = "",
+    hook_angle: str = "",
+    intensity: str = "",
+    niche=None,
+) -> str:
     """Create a NEW persona atomically. The id is the given slug or one derived from `name`; rejects a
     duplicate id and a blank name (never write a record that won't reload). Validates every lever-engine
     field against its vocabulary. Returns the id; raises ValueError on bad input. (M3: tag_lean retired —
     hashtag_corpus is the hashtag differentiator; the per-persona clip_profile/framing PINS retired — the
     cut LENGTH + FRAMING derive from cut_policy (MOL-523).)"""
     from fanops.personas import _slug
+
     nm = (name or "").strip()
     if not nm:
         raise ValueError("persona name is required")
@@ -168,17 +210,37 @@ def add_persona(cfg: Config, name: str, voice: str = "",
         raw, plist = _load_raw(p)
         if any(isinstance(d, dict) and d.get("id") == pid for d in plist):
             raise ValueError(f"duplicate persona id {pid!r} (already exists)")
-        plist.append({"id": pid, "name": nm, "voice": str(voice or ""),
-                      "hashtag_corpus": [], "niche": niche_v,
-                      "content_focus": focus_v, "cut_policy": policy_v,
-                      "selection_scope": scope_v, "hook_angle": angle_v, "intensity": intensity_v})
+        plist.append(
+            {
+                "id": pid,
+                "name": nm,
+                "voice": str(voice or ""),
+                "hashtag_corpus": [],
+                "niche": niche_v,
+                "content_focus": focus_v,
+                "cut_policy": policy_v,
+                "selection_scope": scope_v,
+                "hook_angle": angle_v,
+                "intensity": intensity_v,
+            }
+        )
         write_json_atomic(p, raw)
     return pid
 
 
-def update_persona(cfg: Config, pid: str, *, name=_UNSET, voice=_UNSET,
-                   content_focus=_UNSET, cut_policy=_UNSET,
-                   selection_scope=_UNSET, hook_angle=_UNSET, intensity=_UNSET, niche=_UNSET) -> str:
+def update_persona(
+    cfg: Config,
+    pid: str,
+    *,
+    name=_UNSET,
+    voice=_UNSET,
+    content_focus=_UNSET,
+    cut_policy=_UNSET,
+    selection_scope=_UNSET,
+    hook_angle=_UNSET,
+    intensity=_UNSET,
+    niche=_UNSET,
+) -> str:
     """Edit a persona's fields atomically (the A2 edit form). Only the fields PASSED change; each lever
     clears on "". Niche is the exception: an empty niche is refused (a persona with none cannot discover
     hashtags). Validates every passed lever against its vocabulary BEFORE the lock (never write a typo).
@@ -201,15 +263,23 @@ def update_persona(cfg: Config, pid: str, *, name=_UNSET, voice=_UNSET,
             if isinstance(d, dict) and d.get("id") == pid:
                 if name is not _UNSET:
                     _nm = str(name).strip()
-                    if not _nm: raise ValueError("persona name cannot be blank")
+                    if not _nm:
+                        raise ValueError("persona name cannot be blank")
                     d["name"] = _nm
-                if voice is not _UNSET: d["voice"] = str(voice or "")
-                if _focus is not _UNSET: d["content_focus"] = _focus
-                if _policy is not _UNSET: d["cut_policy"] = _policy
-                if _scope is not _UNSET: d["selection_scope"] = _scope
-                if _angle is not _UNSET: d["hook_angle"] = _angle
-                if _intensity is not _UNSET: d["intensity"] = _intensity
-                if _niche is not _UNSET: d["niche"] = _niche
+                if voice is not _UNSET:
+                    d["voice"] = str(voice or "")
+                if _focus is not _UNSET:
+                    d["content_focus"] = _focus
+                if _policy is not _UNSET:
+                    d["cut_policy"] = _policy
+                if _scope is not _UNSET:
+                    d["selection_scope"] = _scope
+                if _angle is not _UNSET:
+                    d["hook_angle"] = _angle
+                if _intensity is not _UNSET:
+                    d["intensity"] = _intensity
+                if _niche is not _UNSET:
+                    d["niche"] = _niche
                 found = True
         if not found:
             raise KeyError(pid)
@@ -230,16 +300,22 @@ def apply_auto_corpus(cfg: Config, pid: str, *, tags: list[str], meta: dict[str,
         raw, plist = _load_raw(p)
         found = False
         for d in plist:
-            if not (isinstance(d, dict) and d.get("id") == pid): continue
-            out: list[str] = []; seen: set[str] = set()
+            if not (isinstance(d, dict) and d.get("id") == pid):
+                continue
+            out: list[str] = []
+            seen: set[str] = set()
             for t in list(tags):
                 n = norm_tag(t) if isinstance(t, str) else ""
-                if n and n not in seen: seen.add(n); out.append(n)
-            if len(out) > _CORPUS_CAP: out = out[:_CORPUS_CAP]
+                if n and n not in seen:
+                    seen.add(n)
+                    out.append(n)
+            if len(out) > _CORPUS_CAP:
+                out = out[:_CORPUS_CAP]
             clean: dict[str, dict] = {}
             for k, v in (meta or {}).items():
                 nk = norm_tag(k) if isinstance(k, str) else ""
-                if nk and isinstance(v, dict): clean[nk] = v
+                if nk and isinstance(v, dict):
+                    clean[nk] = v
             d["hashtag_corpus"] = out
             d["hashtag_corpus_meta"] = {t: clean[t] for t in out if t in clean}
             found = True
@@ -268,6 +344,7 @@ def link_personas_by_voice(cfg: Config) -> list[str]:
     Skips accounts that already carry persona_id. Returns the handles linked. Does NOT create personas."""
     from fanops.accounts import Accounts, link_persona
     from fanops.personas import Personas
+
     reg = Personas.load(cfg)
     linked: list[str] = []
     for a in Accounts.load(cfg).accounts:
@@ -292,10 +369,12 @@ def migrate_from_accounts(cfg: Config) -> dict:
     a nested lock. Returns {created:[ids], linked:[handles]}."""
     from fanops.accounts import Accounts, link_persona
     from fanops.personas import Personas, _slug
-    voice_linked = link_personas_by_voice(cfg)                 # match brief-seeded inline voices to existing Personas
+
+    voice_linked = link_personas_by_voice(cfg)  # match brief-seeded inline voices to existing Personas
     accts = Accounts.load(cfg)
     existing = {p.id for p in Personas.load(cfg).all()}
-    created: list[str] = []; linked: list[str] = []
+    created: list[str] = []
+    linked: list[str] = []
     for a in accts.accounts:
         if getattr(a, "persona_id", None):
             continue
@@ -304,15 +383,18 @@ def migrate_from_accounts(cfg: Config) -> dict:
             continue
         pid = _slug(a.handle)
         if not pid:
-            continue                                 # a handle with no usable slug (e.g. "@@@") -> never a false empty link
+            continue  # a handle with no usable slug (e.g. "@@@") -> never a false empty link
         if pid not in existing:
             # A-13: every persona needs a declared niche. Seed tag-safe from the persona id (alphanumeric /
             # underscore only, lowercased); fall back to "account" if empty or tag_defect.
             seed = "".join(c for c in pid if c.isalnum() or c == "_").lower() or "account"
             if tag_defect("#" + seed):
                 seed = "account"
-            add_persona(cfg, name=a.handle, voice=voice, id=pid, niche=[seed])   # M3: tag_lean retired; corpus is curated separately
-            existing.add(pid); created.append(pid)
+            add_persona(
+                cfg, name=a.handle, voice=voice, id=pid, niche=[seed]
+            )  # M3: tag_lean retired; corpus is curated separately
+            existing.add(pid)
+            created.append(pid)
         link_persona(cfg, a.handle, pid)
         linked.append(a.handle)
     return {"created": created, "linked": linked, "voice_linked": voice_linked}

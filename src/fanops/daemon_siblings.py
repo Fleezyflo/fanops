@@ -1,6 +1,7 @@
 """Host-level poll-timer siblings and the daemon keeper — plist render/install/status.
 
 Extracted from daemon.py (SA-C8-7)."""
+
 from __future__ import annotations
 import logging
 import plistlib
@@ -20,7 +21,7 @@ KEEPER_POLL_INTERVAL_S = 120
 # exits cleanly, sleeps until the next StartInterval. The keeper is the one sibling.
 # Silent death is still caught: M2-C readiness alarms treat plist-on-disk + launchctl-not-loaded as
 # ALARM for every installed agent in the fleet (main pump + siblings).
-SIBLING_POLL_INTERVAL_S = 300                    # default StartInterval for a sibling that names none
+SIBLING_POLL_INTERVAL_S = 300  # default StartInterval for a sibling that names none
 SIBLING_POLL_AGENTS: tuple[dict[str, str | int], ...] = (
     {"label": KEEPER_LABEL, "short": "daemon keeper", "poll_interval_s": KEEPER_POLL_INTERVAL_S},
 )
@@ -37,6 +38,7 @@ def keeper_plist_path() -> Path:
 def render_keeper_plist(cfg: Config) -> str:
     """StartInterval poll-timer: fire-and-exit `fanops daemon ensure` every 120s to re-assert main pump."""
     from fanops import daemon
+
     fb, path = daemon._fanops_bin(), daemon._daemon_path()
     pl = {
         "Label": KEEPER_LABEL,
@@ -53,9 +55,11 @@ def render_keeper_plist(cfg: Config) -> str:
 
 def _install_keeper(cfg: Config) -> dict:
     from fanops import daemon
+
     kp = keeper_plist_path()
     kp.parent.mkdir(parents=True, exist_ok=True)
     from fanops.controlio import write_text_atomic
+
     write_text_atomic(kp, render_keeper_plist(cfg))
     return {"keeper_loaded": daemon._load_plist(kp, KEEPER_LABEL), "keeper_plist": str(kp)}
 
@@ -68,6 +72,7 @@ def ensure_keeper_loaded(cfg: Config) -> bool:
     if sys.platform != "darwin":
         return False
     from fanops import daemon
+
     kp = keeper_plist_path()
     if not kp.exists():
         return False
@@ -79,6 +84,7 @@ def ensure_keeper_loaded(cfg: Config) -> bool:
 def sibling_agent_status(label: str, *, short: str = "", poll_interval_s: int | None = None) -> dict:
     """Readiness for one host-level poll-timer sibling. plist-on-disk + not-loaded = ALARM."""
     from fanops import daemon
+
     if poll_interval_s is None:
         for spec in SIBLING_POLL_AGENTS:
             if spec["label"] == label:
@@ -93,7 +99,7 @@ def sibling_agent_status(label: str, *, short: str = "", poll_interval_s: int | 
         if loaded:
             r = daemon._launchctl("list", label)
             pid = daemon._grep_int(r.stdout, "PID") if r.returncode == 0 else None
-    except Exception as exc:                             # launchctl blip -> report not-loaded (fail-open)
+    except Exception as exc:  # launchctl blip -> report not-loaded (fail-open)
         _log.warning("sibling_agent_status: launchctl probe %s failed (%s)", label, exc)
         loaded, pid = False, None
     if not installed:
@@ -103,8 +109,16 @@ def sibling_agent_status(label: str, *, short: str = "", poll_interval_s: int | 
     else:
         verdict = "loaded"
     iv = poll_interval_s if poll_interval_s is not None else SIBLING_POLL_INTERVAL_S
-    return {"label": label, "short": short or label, "installed": installed, "loaded": loaded, "pid": pid,
-            "verdict": verdict, "poll_interval_s": iv, "alarm": installed and not loaded}
+    return {
+        "label": label,
+        "short": short or label,
+        "installed": installed,
+        "loaded": loaded,
+        "pid": pid,
+        "verdict": verdict,
+        "poll_interval_s": iv,
+        "alarm": installed and not loaded,
+    }
 
 
 def sibling_agents_status() -> list[dict]:
@@ -116,8 +130,17 @@ def sibling_agents_status() -> list[dict]:
         iv = spec.get("poll_interval_s", SIBLING_POLL_INTERVAL_S)
         try:
             out.append(sibling_agent_status(spec["label"], short=str(spec["short"]), poll_interval_s=int(iv)))
-        except Exception as exc:                         # one sibling's probe failing must not sink the rest (fail-open)
+        except Exception as exc:  # one sibling's probe failing must not sink the rest (fail-open)
             _log.warning("sibling_agents_status: %s status failed (%s)", spec.get("label"), exc)
-            out.append({"label": spec["label"], "short": spec["short"], "installed": False, "loaded": False,
-                        "verdict": "unknown", "poll_interval_s": int(iv), "alarm": False})
+            out.append(
+                {
+                    "label": spec["label"],
+                    "short": spec["short"],
+                    "installed": False,
+                    "loaded": False,
+                    "verdict": "unknown",
+                    "poll_interval_s": int(iv),
+                    "alarm": False,
+                }
+            )
     return out

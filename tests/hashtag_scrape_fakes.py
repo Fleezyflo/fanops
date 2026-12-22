@@ -1,6 +1,7 @@
 # Shared instagrapi fakes for hashtag Layer A tests (no network).
 from __future__ import annotations
 from datetime import datetime, timedelta, timezone
+
 try:
     from instagrapi.exceptions import ClientNotFoundError, RateLimitError
 except ImportError:  # base install: collection still works; tests needing these skip via importorskip
@@ -11,22 +12,24 @@ except ImportError:  # base install: collection still works; tests needing these
 class _Media:
     """One Top row. `product_type` / `taken_at` are Instagram's own Reel markers (MOL-691): only a
     `clips` row dated inside 7 days feeds `current_top_reel_play_max_7d`."""
-    def __init__(self, like_count=None, caption_text="", play_count=None,
-                 product_type=None, taken_at=None):
-        self.like_count = like_count; self.caption_text = caption_text
+
+    def __init__(self, like_count=None, caption_text="", play_count=None, product_type=None, taken_at=None):
+        self.like_count = like_count
+        self.caption_text = caption_text
         self.play_count = play_count
-        self.product_type = product_type; self.taken_at = taken_at
+        self.product_type = product_type
+        self.taken_at = taken_at
 
 
 def _reel(likes, caption_text=""):
     """A Reel posted an hour ago that shows `likes`: the keyword search's lock evidence (`like_rank_key`)."""
-    return _Media(likes, caption_text, product_type="clips",
-                  taken_at=datetime.now(timezone.utc) - timedelta(hours=1))
+    return _Media(likes, caption_text, product_type="clips", taken_at=datetime.now(timezone.utc) - timedelta(hours=1))
 
 
 class _Hashtag:
     def __init__(self, id, media_count=None):
-        self.id = id; self.media_count = media_count
+        self.id = id
+        self.media_count = media_count
 
 
 def _client_not_found():
@@ -45,8 +48,18 @@ def _rate_limit():
 class _FakeClient:
     """Fake instagrapi Client. `refuse_tags` raise ClientNotFoundError (tag 404 continue-fork);
     `throttle_after` raises RateLimitError after N medias_top calls."""
-    def __init__(self, metric_by_tag=None, *, cooccur="", refuse=None, refuse_tags=None,
-                 throttle_after=None, media_by_tag=None, media_count_by_tag=None):
+
+    def __init__(
+        self,
+        metric_by_tag=None,
+        *,
+        cooccur="",
+        refuse=None,
+        refuse_tags=None,
+        throttle_after=None,
+        media_by_tag=None,
+        media_count_by_tag=None,
+    ):
         self.metric_by_tag = dict(metric_by_tag or {})
         self.media_by_tag = dict(media_by_tag or {})
         self.media_count_by_tag = dict(media_count_by_tag or {})
@@ -67,11 +80,15 @@ class _FakeClient:
                 if isinstance(m, _Media):
                     out.append(m)
                 elif isinstance(m, dict):
-                    out.append(_Media(
-                        m.get("like_count"),
-                        m.get("caption_text") or m.get("caption") or "",
-                        m.get("play_count"),
-                        m.get("product_type"), m.get("taken_at")))
+                    out.append(
+                        _Media(
+                            m.get("like_count"),
+                            m.get("caption_text") or m.get("caption") or "",
+                            m.get("play_count"),
+                            m.get("product_type"),
+                            m.get("taken_at"),
+                        )
+                    )
                 else:
                     out.append(m)
             return out

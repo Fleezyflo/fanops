@@ -4,6 +4,7 @@
 Usage:
   python3 scripts/codemap_extract/ast_extract.py src > /tmp/structural_index.json
 """
+
 from __future__ import annotations
 
 import ast
@@ -67,8 +68,7 @@ class _Extractor(ast.NodeVisitor):
         methods: list[dict] = []
         for item in node.body:
             if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                methods.append({"name": item.name, "line": item.lineno,
-                                "calls": sorted(self._collect_calls(item))})
+                methods.append({"name": item.name, "line": item.lineno, "calls": sorted(self._collect_calls(item))})
         self.classes.append({"name": node.name, "line": node.lineno, "methods": methods})
         self._class_stack.append(node.name)
         self.generic_visit(node)

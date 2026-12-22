@@ -1,5 +1,6 @@
 # src/fanops/prompts_caption.py
 """Caption-only prompt template for the autonomous LLM responder."""
+
 from __future__ import annotations
 
 import json
@@ -19,7 +20,8 @@ def caption_prompt(payload: dict) -> str:
         "  - What worked recently for these accounts — lean toward this STYLE (tone, length, "
         "angle), do NOT copy verbatim: "
         f"{json.dumps(learned, ensure_ascii=False)}\n"
-        if learned else ""
+        if learned
+        else ""
     )
     # Cross-surface transfer (the v2 follow-up): a hook STYLE proven on OTHER same-platform surfaces,
     # offered to a COLD recipient as a LIGHTER nudge than its own proven style above. Separate key
@@ -30,7 +32,8 @@ def caption_prompt(payload: dict) -> str:
         "  - Also working elsewhere on this platform (a LIGHTER nudge than your own style above, "
         "if any) — lean toward this STYLE, do NOT copy verbatim: "
         f"{json.dumps(transferred, ensure_ascii=False)}\n"
-        if transferred else ""
+        if transferred
+        else ""
     )
     # HV1-PR3: each surface's `hashtag_store` is the source lock menu (same list every surface
     # of that source), ordered by like_rank_key. Absent/empty menu -> honest empty list.
@@ -42,8 +45,7 @@ def caption_prompt(payload: dict) -> str:
         rec = metrics.get(tag)
         if not isinstance(rec, dict):
             return tag
-        row = {k: v for k, v in rec.items()
-               if isinstance(v, (int, float)) and not isinstance(v, bool)}
+        row = {k: v for k, v in rec.items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
         return {"tag": tag, **row} if row else tag
 
     pick_parts = []
@@ -55,9 +57,12 @@ def caption_prompt(payload: dict) -> str:
         pick_parts.append(
             f"For surface {json.dumps(key)} choose ONLY from menu {json.dumps(menu, ensure_ascii=False)}."
         )
-    pick_body = (" ".join(pick_parts) if pick_parts else
-                 "Choose ONLY from each surface's `hashtag_store` "
-                 "(empty lock — ship the sentence; leave the tag line empty).")
+    pick_body = (
+        " ".join(pick_parts)
+        if pick_parts
+        else "Choose ONLY from each surface's `hashtag_store` "
+        "(empty lock — ship the sentence; leave the tag line empty)."
+    )
     # frames present → this clip's window stills. [] / absent → the hook prompt's honest text path.
     has_frames = bool(payload.get("frames"))
     start = float(payload.get("start") or 0.0)
@@ -87,10 +92,7 @@ def caption_prompt(payload: dict) -> str:
             "the transcript excerpt and the pick reason below. Do NOT claim to describe "
             "anything on screen you cannot read here.\n"
         )
-    window_line = (
-        f"THIS CLIP: {start:.1f}s to {end:.1f}s.\n"
-        f"WHY IT WAS PICKED: {_inline(payload.get('reason', ''))}\n"
-    )
+    window_line = f"THIS CLIP: {start:.1f}s to {end:.1f}s.\nWHY IT WAS PICKED: {_inline(payload.get('reason', ''))}\n"
     metrics_block = (
         "  - The choose-key is `current_top_reel_like_max_7d` (higher first). "
         "The tie is `like_count` (higher first), the same order as like_rank_key. "
@@ -101,7 +103,8 @@ def caption_prompt(payload: dict) -> str:
         "`media_count` is how many posts carry the tag — a post count on the row. "
         "These are different units — do not add or average them. "
         f"Platform numbers: {json.dumps(metrics, ensure_ascii=False)}\n"
-        if metrics else ""
+        if metrics
+        else ""
     )
     return (
         "You write captions for FAN ACCOUNTS that repost and celebrate an artist. "
@@ -139,7 +142,7 @@ def caption_prompt(payload: dict) -> str:
         f"{learned_block}"
         f"{transferred_block}"
         "\n"
-        + _brief_fence(payload.get('guidance', '')) +
-        f"CLIP TRANSCRIPT EXCERPT: {json.dumps(payload.get('transcript_excerpt', ''), ensure_ascii=False)}\n"
+        + _brief_fence(payload.get("guidance", ""))
+        + f"CLIP TRANSCRIPT EXCERPT: {json.dumps(payload.get('transcript_excerpt', ''), ensure_ascii=False)}\n"
         f"SURFACES (JSON):\n{json.dumps(surfaces, ensure_ascii=False)}\n"
     )

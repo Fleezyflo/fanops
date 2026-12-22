@@ -7,6 +7,7 @@ These tests drive `daemon.ensure(cfg)` with only the launchctl/ps/git process ed
 inputs are real: tick and heartbeat lines on disk, real `_version_signal` over a fake git state (HEAD starts at
 the real checkout SHA; a successful `merge --ff-only` moves it to origin/main), real run flock. No test
 fetches or merges a real checkout."""
+
 from __future__ import annotations
 import fcntl
 import json
@@ -44,14 +45,23 @@ def _fake_git(cmd, git, *, ancestor, merge_rc, merge_stderr=None):
         if merge_rc == 0:
             git["head"] = git["origin"]
             return ok()
-        err = merge_stderr if merge_stderr is not None else (
-            "fatal: Not possible to fast-forward, aborting.\n")
+        err = merge_stderr if merge_stderr is not None else ("fatal: Not possible to fast-forward, aborting.\n")
         return subprocess.CompletedProcess(cmd, merge_rc, stdout="", stderr=err)
     raise AssertionError(f"unexpected git argv: {cmd}")
 
 
-def _fake_ensure_run(monkeypatch, tmp_path, *, list_out="", ps_etime=None,
-                     head=None, origin=None, ancestor=True, merge_rc=0, merge_stderr=None):
+def _fake_ensure_run(
+    monkeypatch,
+    tmp_path,
+    *,
+    list_out="",
+    ps_etime=None,
+    head=None,
+    origin=None,
+    ancestor=True,
+    merge_rc=0,
+    merge_stderr=None,
+):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setattr(sys, "platform", "darwin")
     uid = os.getuid()
@@ -88,30 +98,45 @@ def _studio_kickstart_argv(uid):
 
 def _loop_hb(cfg, code: str) -> None:
     cfg.reports.mkdir(parents=True, exist_ok=True)
-    rec = {"ts": "2026-01-01T00:00:00+00:00", "level": "info", "stage": "heartbeat", "unit_id": "-",
-           "outcome": "ok", "origin": "loop", "heartbeat": "2026-01-01T00:00:00+00:00",
-           "fanops_version": "0.3.0", "published_in_run": "0", "code": code}
+    rec = {
+        "ts": "2026-01-01T00:00:00+00:00",
+        "level": "info",
+        "stage": "heartbeat",
+        "unit_id": "-",
+        "outcome": "ok",
+        "origin": "loop",
+        "heartbeat": "2026-01-01T00:00:00+00:00",
+        "fanops_version": "0.3.0",
+        "published_in_run": "0",
+        "code": code,
+    }
     cfg.log_path.write_text(json.dumps(rec, separators=(",", ":")) + "\n")
 
 
 _PID = 4321
-_LISTED = f'\t"PID" = {_PID};\n'                      # `launchctl list` of a running pump
-_SETTLED = "27:46:39\n"                                # `ps -o etime=` far past the adopt settle window
+_LISTED = f'\t"PID" = {_PID};\n'  # `launchctl list` of a running pump
+_SETTLED = "27:46:39\n"  # `ps -o etime=` far past the adopt settle window
 
 
 def _attest(cfg, code: str, pid: int = _PID) -> None:
     """Append the record the loop writes at the top of every tick (cli.cmd_run), stringified like get_logger."""
     cfg.reports.mkdir(parents=True, exist_ok=True)
-    rec = {"ts": "2026-01-01T00:00:00+00:00", "level": "info", "stage": "run", "unit_id": "-",
-           "outcome": "tick", "pid": str(pid), "code": code}
+    rec = {
+        "ts": "2026-01-01T00:00:00+00:00",
+        "level": "info",
+        "stage": "run",
+        "unit_id": "-",
+        "outcome": "tick",
+        "pid": str(pid),
+        "code": code,
+    }
     with cfg.log_path.open("a") as f:
         f.write(json.dumps(rec, separators=(",", ":")) + "\n")
 
 
 def _deployed_sha():
     code_root = pathlib.Path(fanops.__file__).resolve().parent
-    r = subprocess.run(["git", "-C", str(code_root), "rev-parse", "HEAD"],
-                       capture_output=True, text=True)
+    r = subprocess.run(["git", "-C", str(code_root), "rev-parse", "HEAD"], capture_output=True, text=True)
     return (r.stdout or "").strip() or None
 
 
@@ -133,9 +158,9 @@ def _stub_studio_sha(monkeypatch, sha):
 def test_kickstarts_pump_on_drift(tmp_path, monkeypatch):
     cfg, calls, uid = _fake_ensure_run(monkeypatch, tmp_path, list_out=_LISTED, ps_etime=_SETTLED)
     monkeypatch.setenv("FANOPS_AUTO_ADOPT", "1")
-    _attest(cfg, "aaa")                                   # the live pump attested old code
+    _attest(cfg, "aaa")  # the live pump attested old code
     _plant_studio_plist(tmp_path)
-    _stub_studio_sha(monkeypatch, _deployed_sha())        # Studio is already on disk code
+    _stub_studio_sha(monkeypatch, _deployed_sha())  # Studio is already on disk code
 
     res = daemon.ensure(cfg)
 
@@ -167,8 +192,8 @@ def test_fresh_pump_on_disk_code_survives_a_long_first_pass(tmp_path, monkeypatc
     monkeypatch.setattr(daemon, "_sync_locked_deps", lambda: (True, ""))
     disk = _deployed_sha()
     assert disk
-    _loop_hb(cfg, "62836ad3" + "0" * 32)                  # the previous process's last completed pass
-    _attest(cfg, disk)                                    # this pump's first tick, its pass still running
+    _loop_hb(cfg, "62836ad3" + "0" * 32)  # the previous process's last completed pass
+    _attest(cfg, disk)  # this pump's first tick, its pass still running
     assert daemon._pump_pid_age_s()[1] > daemon._adopt_settle_s(cfg)
 
     res = daemon.ensure(cfg)
@@ -201,10 +226,7 @@ def test_old_pump_is_adopted_once_then_its_successor_is_left_alone(tmp_path, mon
 
 def test_missing_sha_fails_deploy_check_and_ensure_adopts(tmp_path, monkeypatch):
     """Loaded pump, either SHA missing: the deploy check fails and ensure adopts disk code."""
-    cfg, calls, uid = _fake_ensure_run(
-        monkeypatch, tmp_path,
-        list_out='\t"PID" = 4321;\n',
-        ps_etime="27:46:39\n")
+    cfg, calls, uid = _fake_ensure_run(monkeypatch, tmp_path, list_out='\t"PID" = 4321;\n', ps_etime="27:46:39\n")
     monkeypatch.setenv("FANOPS_AUTO_ADOPT", "1")
     monkeypatch.setattr(daemon, "_sync_locked_deps", lambda: (True, ""))
 
@@ -235,10 +257,7 @@ def test_missing_sha_fails_deploy_check_and_ensure_adopts(tmp_path, monkeypatch)
 
 def test_missing_sha_adopt_uses_settle_and_run_held(tmp_path, monkeypatch):
     """A missing SHA still waits out a young PID and a held run flock before kickstart."""
-    cfg, calls, uid = _fake_ensure_run(
-        monkeypatch, tmp_path,
-        list_out='\t"PID" = 4321;\n',
-        ps_etime="00:10\n")
+    cfg, calls, uid = _fake_ensure_run(monkeypatch, tmp_path, list_out='\t"PID" = 4321;\n', ps_etime="00:10\n")
     monkeypatch.setenv("FANOPS_AUTO_ADOPT", "1")
     monkeypatch.setattr(daemon, "_sync_locked_deps", lambda: (True, ""))
 
@@ -266,9 +285,8 @@ def test_missing_sha_adopt_uses_settle_and_run_held(tmp_path, monkeypatch):
 
 def test_storm_guard_holds(tmp_path, monkeypatch):
     cfg, calls, uid = _fake_ensure_run(
-        monkeypatch, tmp_path,
-        list_out='\t"PID" = 4321;\n\t"LastExitStatus" = 0;\n',
-        ps_etime="00:10\n")
+        monkeypatch, tmp_path, list_out='\t"PID" = 4321;\n\t"LastExitStatus" = 0;\n', ps_etime="00:10\n"
+    )
     monkeypatch.setenv("FANOPS_AUTO_ADOPT", "1")
     _loop_hb(cfg, "aaa")
     _plant_studio_plist(tmp_path)
@@ -283,10 +301,7 @@ def test_storm_guard_holds(tmp_path, monkeypatch):
 
 
 def test_storm_guard_lets_settled_pump_through(tmp_path, monkeypatch):
-    cfg, calls, uid = _fake_ensure_run(
-        monkeypatch, tmp_path,
-        list_out='\t"PID" = 4321;\n',
-        ps_etime="27:46:39\n")
+    cfg, calls, uid = _fake_ensure_run(monkeypatch, tmp_path, list_out='\t"PID" = 4321;\n', ps_etime="27:46:39\n")
     monkeypatch.setenv("FANOPS_AUTO_ADOPT", "1")
     _attest(cfg, "aaa")
 
@@ -297,16 +312,14 @@ def test_storm_guard_lets_settled_pump_through(tmp_path, monkeypatch):
 
 
 def test_no_kickstart_while_run_flock_held(tmp_path, monkeypatch):
-    cfg, calls, uid = _fake_ensure_run(
-        monkeypatch, tmp_path,
-        list_out='\t"PID" = 4321;\n',
-        ps_etime="27:46:39\n")
+    cfg, calls, uid = _fake_ensure_run(monkeypatch, tmp_path, list_out='\t"PID" = 4321;\n', ps_etime="27:46:39\n")
     monkeypatch.setenv("FANOPS_AUTO_ADOPT", "1")
     _attest(cfg, "aaa")
     lp = _lock_path(cfg)
     lp.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(str(lp), os.O_CREAT | os.O_RDWR)
     import fcntl
+
     fcntl.flock(fd, fcntl.LOCK_EX)
     try:
         res = daemon.ensure(cfg)
@@ -338,8 +351,9 @@ def test_kill_switch_blocks_drift_kickstart(tmp_path, monkeypatch):
 
 def test_version_signal_reads_head_from_code_tree_not_cfg_root(tmp_path):
     code_root = pathlib.Path(fanops.__file__).resolve().parent
-    want = subprocess.run(["git", "-C", str(code_root), "rev-parse", "HEAD"],
-                          capture_output=True, text=True, check=True).stdout.strip()
+    want = subprocess.run(
+        ["git", "-C", str(code_root), "rev-parse", "HEAD"], capture_output=True, text=True, check=True
+    ).stdout.strip()
     sig, src = daemon._version_signal(Config(tmp_path))
     assert (sig, src) == (want, "git-head")
     assert not (tmp_path / ".git").exists()
@@ -359,12 +373,12 @@ def _git_args(calls):
 
 
 def _behind(monkeypatch, tmp_path, **kw):
-    kw.setdefault("list_out", _LISTED)                # a running pump, settled unless a test says otherwise
+    kw.setdefault("list_out", _LISTED)  # a running pump, settled unless a test says otherwise
     kw.setdefault("ps_etime", _SETTLED)
     cfg, calls, uid = _fake_ensure_run(monkeypatch, tmp_path, head=_OLD, origin=_NEW, **kw)
     monkeypatch.setenv("FANOPS_AUTO_ADOPT", "1")
     monkeypatch.setattr(daemon, "_sync_locked_deps", lambda: (True, ""))
-    _attest(cfg, _OLD)                                # the pump runs the checkout's current HEAD
+    _attest(cfg, _OLD)  # the pump runs the checkout's current HEAD
     return cfg, calls, uid
 
 
@@ -464,7 +478,7 @@ def test_studio_restarts_only_when_its_fingerprint_changed(tmp_path, monkeypatch
     cfg, calls, uid = _fake_ensure_run(monkeypatch, tmp_path, list_out=_LISTED, ps_etime=_SETTLED)
     monkeypatch.setenv("FANOPS_AUTO_ADOPT", "1")
     disk = _deployed_sha()
-    _attest(cfg, disk)                                # the pump is current — not the reason
+    _attest(cfg, disk)  # the pump is current — not the reason
     _plant_studio_plist(tmp_path)
     _stub_studio_sha(monkeypatch, "0" * 40)
 
@@ -478,7 +492,7 @@ def test_studio_restarts_only_when_its_fingerprint_changed(tmp_path, monkeypatch
 def test_unreadable_studio_fingerprint_does_not_restart_on_stale_pump(tmp_path, monkeypatch):
     cfg, calls, uid = _fake_ensure_run(monkeypatch, tmp_path)
     monkeypatch.setenv("FANOPS_AUTO_ADOPT", "1")
-    _loop_hb(cfg, "aaa")                              # dead-pump shape: no live pid attests disk code
+    _loop_hb(cfg, "aaa")  # dead-pump shape: no live pid attests disk code
     _plant_studio_plist(tmp_path)
     _stub_studio_sha(monkeypatch, None)
 
@@ -490,8 +504,9 @@ def test_unreadable_studio_fingerprint_does_not_restart_on_stale_pump(tmp_path, 
 
 
 def test_no_fast_forward_when_already_at_origin_main(tmp_path, monkeypatch):
-    cfg, calls, uid = _fake_ensure_run(monkeypatch, tmp_path, head=_NEW, origin=_NEW,
-                                       list_out=_LISTED, ps_etime=_SETTLED)
+    cfg, calls, uid = _fake_ensure_run(
+        monkeypatch, tmp_path, head=_NEW, origin=_NEW, list_out=_LISTED, ps_etime=_SETTLED
+    )
     monkeypatch.setenv("FANOPS_AUTO_ADOPT", "1")
     _attest(cfg, _NEW)
 
@@ -510,6 +525,6 @@ def test_fast_forward_waits_out_a_young_pump(tmp_path, monkeypatch):
 
     res = daemon.ensure(cfg)
 
-    assert _git_args(calls) == [["rev-parse", "HEAD"]]   # _version_signal only: no fetch, no merge
+    assert _git_args(calls) == [["rev-parse", "HEAD"]]  # _version_signal only: no fetch, no merge
     assert _kickstart_argv(uid) not in calls
     assert res == _LOADED

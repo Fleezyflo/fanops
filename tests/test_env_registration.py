@@ -14,8 +14,16 @@ from pydantic import ValidationError
 
 import tests.conftest as conftest_mod
 from fanops import config_introspect
-from fanops.settings import (BOOL_ENV_FIELDS, BoolEnv, BoolFlag, EnvVar, OPERATOR_FLAGS,
-                             STUDIO_SETTABLE, Settings, env_registry)
+from fanops.settings import (
+    BOOL_ENV_FIELDS,
+    BoolEnv,
+    BoolFlag,
+    EnvVar,
+    OPERATOR_FLAGS,
+    STUDIO_SETTABLE,
+    Settings,
+    env_registry,
+)
 from fanops.studio import golive
 from fanops.studio.actions_common import ActionResult
 
@@ -25,6 +33,7 @@ PLANTED = "FANOPS_PLANTED_FLAG"
 class _WithPlanted(Settings):
     """The two-place cost, one place at a time: THIS is the whole `settings.py` edit a new flag needs
     (the other is its docs/CONFIG.md row, which no code reads). Everything asserted below follows."""
+
     FANOPS_PLANTED_FLAG: BoolFlag = ""
 
 
@@ -32,30 +41,41 @@ class _PlantedUnmarked(Settings):
     """Negative control's control: a field declared with a BARE `str` carries no `EnvVar`, so it must
     land in NO projection. Without this, `bool_word=True` could be the accidental default and every
     positive assertion below would still pass."""
+
     FANOPS_UNMARKED_FIELD: str = ""
 
 
-def _bools(model): return {n for n, m in env_registry(model).items() if m.bool_word}
-def _studio(model): return {n for n, m in env_registry(model).items() if m.studio}
-def _flags(model): return {n for n, m in env_registry(model).items() if m.operator_flag}
+def _bools(model):
+    return {n for n, m in env_registry(model).items() if m.bool_word}
+
+
+def _studio(model):
+    return {n for n, m in env_registry(model).items() if m.studio}
+
+
+def _flags(model):
+    return {n for n, m in env_registry(model).items() if m.operator_flag}
 
 
 # ── the registration reaches every projection ──────────────────────────────────────────────────────
-@pytest.mark.parametrize("project", [_bools, _studio, _flags],
-                         ids=["bool_env_fields", "studio_settable", "operator_flags"])
+@pytest.mark.parametrize(
+    "project", [_bools, _studio, _flags], ids=["bool_env_fields", "studio_settable", "operator_flags"]
+)
 def test_planted_registration_lands_in_every_projection(project):
     assert PLANTED in project(_WithPlanted)
 
 
-@pytest.mark.parametrize("project", [_bools, _studio, _flags],
-                         ids=["bool_env_fields", "studio_settable", "operator_flags"])
+@pytest.mark.parametrize(
+    "project", [_bools, _studio, _flags], ids=["bool_env_fields", "studio_settable", "operator_flags"]
+)
 def test_negative_control_removing_the_registration_drops_it_everywhere(project):
     # `Settings` IS `_WithPlanted` minus the planted field — the removal, expressed as the parent class.
     assert PLANTED not in project(Settings)
 
 
-@pytest.mark.parametrize("project", [_bools, _studio, _flags],
-                         ids=["bool_env_fields", "studio_settable", "operator_flags"])
+@pytest.mark.parametrize(
+    "project", [_bools, _studio, _flags], ids=["bool_env_fields", "studio_settable", "operator_flags"]
+)
 def test_an_unmarked_field_is_registered_by_nothing(project):
     assert "FANOPS_UNMARKED_FIELD" not in project(_PlantedUnmarked)
 
@@ -73,6 +93,7 @@ def test_a_planted_bool_is_readable_through_the_config_surface(tmp_path, monkeyp
     is the shipped one — so what passes here is `config_rows` finding the planted var off its field
     declaration, not this test restating the registry back to itself."""
     from fanops.config import Config
+
     monkeypatch.setattr(config_introspect, "Settings", _WithPlanted)
     monkeypatch.setattr(config_introspect, "STUDIO_SETTABLE", frozenset(_studio(_WithPlanted)))
     monkeypatch.setenv(PLANTED, "1")
@@ -84,6 +105,7 @@ def test_negative_control_the_config_surface_has_no_row_for_the_unregistered_nam
     """The same call UNPATCHED: with the planted field absent from `Settings` the row is gone. Without
     this, the clause above would equally pass a `config_rows` that emitted a row per os.environ key."""
     from fanops.config import Config
+
     monkeypatch.setenv(PLANTED, "1")
     assert not any(r["name"] == PLANTED for r in config_introspect.config_rows(Config(tmp_path)))
 
@@ -96,6 +118,7 @@ def test_config_introspect_reads_the_derived_set_not_a_local_copy():
 
 def test_config_rows_studio_column_is_the_derived_set(tmp_path):
     from fanops.config import Config
+
     rows = config_introspect.config_rows(Config(tmp_path))
     assert {r["name"] for r in rows if r["studio"]} == set(STUDIO_SETTABLE)
 
@@ -118,20 +141,24 @@ def test_the_hermetic_fixture_actually_strips_every_registered_bool_flag():
 
 
 # ── go-live: the registry decides what may be written, and the seven setters are one writer ───────
-@pytest.mark.parametrize("setter,key", [
-    (golive.set_account_casting, "FANOPS_ACCOUNT_CASTING"),
-    (golive.set_variant_learning, "FANOPS_VARIANT_LEARNING"),
-    (golive.set_variant_amplify, "FANOPS_VARIANT_AMPLIFY"),
-    (golive.set_learn_amplify, "FANOPS_LEARN_AMPLIFY"),
-    (golive.set_learn_retire, "FANOPS_LEARN_RETIRE"),
-    (golive.set_variant_ucb, "FANOPS_VARIANT_UCB"),
-    (golive.set_variant_transfer, "FANOPS_VARIANT_TRANSFER"),
-])
+@pytest.mark.parametrize(
+    "setter,key",
+    [
+        (golive.set_account_casting, "FANOPS_ACCOUNT_CASTING"),
+        (golive.set_variant_learning, "FANOPS_VARIANT_LEARNING"),
+        (golive.set_variant_amplify, "FANOPS_VARIANT_AMPLIFY"),
+        (golive.set_learn_amplify, "FANOPS_LEARN_AMPLIFY"),
+        (golive.set_learn_retire, "FANOPS_LEARN_RETIRE"),
+        (golive.set_variant_ucb, "FANOPS_VARIANT_UCB"),
+        (golive.set_variant_transfer, "FANOPS_VARIANT_TRANSFER"),
+    ],
+)
 @pytest.mark.parametrize("on", [True, False])
 def test_each_named_setter_is_set_flag_on_its_registered_key(tmp_path, monkeypatch, setter, key, on):
     """No behavior change: the named setter and the generic writer produce the SAME ActionResult and
     the SAME dual-write. This is what lets the seven bespoke bodies collapse into one."""
     from fanops.config import Config
+
     cfg = Config(tmp_path)
     cfg.control.mkdir(parents=True, exist_ok=True)
     monkeypatch.delenv(key, raising=False)
@@ -147,6 +174,7 @@ def test_each_named_setter_is_set_flag_on_its_registered_key(tmp_path, monkeypat
 def test_set_flag_refuses_an_unregistered_key_and_writes_nothing(tmp_path, monkeypatch):
     monkeypatch.delenv("FANOPS_NOT_A_FLAG", raising=False)
     from fanops.config import Config
+
     cfg = Config(tmp_path)
     cfg.control.mkdir(parents=True, exist_ok=True)
     res = golive.set_flag(cfg, "FANOPS_NOT_A_FLAG", True)
@@ -161,6 +189,7 @@ def test_set_flag_refuses_fanops_live_so_go_live_stays_its_only_setter(tmp_path,
     without the readiness+confirm gate. The registration is what holds the two apart."""
     monkeypatch.delenv("FANOPS_LIVE", raising=False)
     from fanops.config import Config
+
     cfg = Config(tmp_path)
     cfg.control.mkdir(parents=True, exist_ok=True)
     assert "FANOPS_LIVE" in STUDIO_SETTABLE and "FANOPS_LIVE" not in OPERATOR_FLAGS
@@ -180,8 +209,7 @@ def test_every_operator_flag_is_a_registered_bool_and_studio_settable():
 def test_the_marker_defaults_to_registering_nothing():
     """`EnvVar()` opts INTO nothing: a field that carries the marker but sets no facts is not a bool,
     not studio-settable, not an operator flag. Widening is always an explicit act."""
-    assert EnvVar() == EnvVar(bool_word=False, studio=False, operator_flag=False,
-                             kind="env", dynamic=False)
+    assert EnvVar() == EnvVar(bool_word=False, studio=False, operator_flag=False, kind="env", dynamic=False)
     assert BoolEnv is not BoolFlag
 
 

@@ -7,6 +7,7 @@ hook exits 0 and prints nothing.
 
 The control is a payload the hook acts on in Claude Code; the same payload with Cursor's field added must leave no output.
 """
+
 import json
 import subprocess
 import sys
@@ -55,7 +56,9 @@ def test_a_cursor_payload_leaves_no_output(tmp_path):
     payload = _payload(tmp_path)
     claude = _run(payload, tmp_path)
     assert claude.returncode == 0, claude.stderr
-    assert claude.stdout.strip(), f"the control printed nothing, so the Cursor case proves nothing: {claude.stderr[-300:]!r}"
+    assert claude.stdout.strip(), (
+        f"the control printed nothing, so the Cursor case proves nothing: {claude.stderr[-300:]!r}"
+    )
     cursor = _run({**payload, **_CURSOR}, tmp_path)
     assert cursor.returncode == 0, cursor.stderr
     assert not cursor.stdout.strip(), f"hookify-run.py acted on a Cursor payload: {cursor.stdout[:200]!r}"

@@ -5,12 +5,15 @@ import fanops.discover as discover
 
 
 def _put(p, b=b"V"):
-    p.parent.mkdir(parents=True, exist_ok=True); p.write_bytes(b)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(b)
 
 
 class _Proc:
     def __init__(self, rc=0, stdout="", stderr=""):
-        self.returncode = rc; self.stdout = stdout; self.stderr = stderr
+        self.returncode = rc
+        self.stdout = stdout
+        self.stderr = stderr
 
 
 def _ffprobe_ok(width=1080, height=1920, duration=12.5):
@@ -19,6 +22,7 @@ def _ffprobe_ok(width=1080, height=1920, duration=12.5):
         if "codec_type" in joined:
             return _Proc(stdout="video\n")
         return _Proc(stdout=f"{width}\n{height}\n{duration}\n")
+
     return handle
 
 
@@ -29,6 +33,7 @@ def _ffmpeg_thumb(cmd, **kw):
 
 def _patch_os(mocker, *, ffprobe=None, ffmpeg=None):
     """One subprocess.run stub — media_probe and discover share the stdlib module object."""
+
     def run(cmd, **kw):
         bin = Path(cmd[0]).name
         if bin == "ffprobe":
@@ -38,11 +43,13 @@ def _patch_os(mocker, *, ffprobe=None, ffmpeg=None):
                 raise AssertionError(f"ffmpeg not stubbed: {cmd}")
             return ffmpeg(cmd, **kw)
         raise AssertionError(f"unexpected binary {cmd[0]}")
+
     return mocker.patch("subprocess.run", side_effect=run)
 
 
 def test_candidate_meta_uses_cheap_probe_only(tmp_path, mocker):
-    f = tmp_path / "a.mp4"; _put(f, b"VIDEO")
+    f = tmp_path / "a.mp4"
+    _put(f, b"VIDEO")
     _patch_os(mocker, ffprobe=_ffprobe_ok(1080, 1920, 12.5))
     m = discover.candidate_meta(f)
     assert m["bytes"] == 5 and m["width"] == 1080 and m["height"] == 1920 and m["duration"] == 12.5
@@ -52,7 +59,8 @@ def test_candidate_meta_uses_cheap_probe_only(tmp_path, mocker):
 def test_candidate_meta_fail_soft_when_probe_fails(tmp_path, mocker):
     # Empty/garbled ffprobe stdout is zeros inside probe_dimensions, then None on the candidate —
     # the file is still listed. Do not patch probe_dimensions to raise; that path is not the OS edge.
-    f = tmp_path / "a.mp4"; _put(f)
+    f = tmp_path / "a.mp4"
+    _put(f)
     mocker.patch("subprocess.run", return_value=_Proc(stdout=""))
     m = discover.candidate_meta(f)
     assert m["bytes"] > 0 and m["duration"] is None and m["width"] is None
@@ -60,9 +68,13 @@ def test_candidate_meta_fail_soft_when_probe_fails(tmp_path, mocker):
 
 def test_candidate_meta_logs_when_ffprobe_absent(tmp_path, mocker, caplog):
     import logging
-    f = tmp_path / "a.mp4"; _put(f)
+
+    f = tmp_path / "a.mp4"
+    _put(f)
+
     def absent(cmd, **kw):
         raise FileNotFoundError(2, "No such file or directory", "ffprobe")
+
     mocker.patch("subprocess.run", side_effect=absent)
     with caplog.at_level(logging.WARNING, logger="fanops.discover"):
         m = discover.candidate_meta(f)
@@ -71,12 +83,16 @@ def test_candidate_meta_logs_when_ffprobe_absent(tmp_path, mocker, caplog):
 
 
 def test_make_thumbnail_builds_ffmpeg_cmd(tmp_path, mocker):
-    src = tmp_path / "a.mp4"; _put(src)
+    src = tmp_path / "a.mp4"
+    _put(src)
     out = tmp_path / "a.jpg"
     captured = {}
+
     def fake_run(cmd, **kw):
-        captured["cmd"] = cmd; Path(cmd[-1]).write_bytes(b"JPG")
+        captured["cmd"] = cmd
+        Path(cmd[-1]).write_bytes(b"JPG")
         return _Proc()
+
     mocker.patch("subprocess.run", side_effect=fake_run)
     ok = discover.make_thumbnail(src, out)
     assert ok is True and out.exists()
@@ -84,19 +100,28 @@ def test_make_thumbnail_builds_ffmpeg_cmd(tmp_path, mocker):
 
 
 def test_make_thumbnail_fail_open_when_ffmpeg_fails(tmp_path, mocker):
-    src = tmp_path / "a.mp4"; _put(src); out = tmp_path / "a.jpg"
-    def boom(cmd, **kw): raise FileNotFoundError(2, "no ffmpeg", "ffmpeg")
+    src = tmp_path / "a.mp4"
+    _put(src)
+    out = tmp_path / "a.jpg"
+
+    def boom(cmd, **kw):
+        raise FileNotFoundError(2, "no ffmpeg", "ffmpeg")
+
     mocker.patch("subprocess.run", side_effect=boom)
     assert discover.make_thumbnail(src, out) is False
     assert not out.exists()
 
 
 def test_make_thumbnail_fail_open_on_timeout(tmp_path, mocker):
-    src = tmp_path / "a.mp4"; _put(src); out = tmp_path / "a.jpg"
+    src = tmp_path / "a.mp4"
+    _put(src)
+    out = tmp_path / "a.jpg"
     seen = {}
+
     def hung(cmd, **kw):
         seen.update(kw)
         raise subprocess.TimeoutExpired(cmd, kw.get("timeout", 0))
+
     mocker.patch("subprocess.run", side_effect=hung)
     assert discover.make_thumbnail(src, out) is False
     assert not out.exists()
@@ -105,8 +130,11 @@ def test_make_thumbnail_fail_open_on_timeout(tmp_path, mocker):
 
 def test_discover_writes_thumbnails_and_manifest(tmp_path, mocker):
     from fanops.config import Config
-    src_dir = tmp_path / "bank"; src_dir.mkdir()
-    _put(src_dir / "good1.mp4", b"GOOD1"); _put(src_dir / "good2.mp4", b"GOOD2")
+
+    src_dir = tmp_path / "bank"
+    src_dir.mkdir()
+    _put(src_dir / "good1.mp4", b"GOOD1")
+    _put(src_dir / "good2.mp4", b"GOOD2")
     _put(src_dir / "passport scan.jpg")
     _put(src_dir / "notes.txt")
     cfg = Config(root=tmp_path)
@@ -127,8 +155,11 @@ def test_discover_dedupes_already_seen_content(tmp_path):
     from fanops.ledger import Ledger
     from fanops.models import Source, SourceState
     from fanops.media_probe import sha256_of
-    src_dir = tmp_path / "bank"; src_dir.mkdir()
-    f = src_dir / "dup.mp4"; _put(f, b"SAME")
+
+    src_dir = tmp_path / "bank"
+    src_dir.mkdir()
+    f = src_dir / "dup.mp4"
+    _put(f, b"SAME")
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
         led.add_source(Source(id="s_dup", source_path="/x.mp4", state=SourceState.catalogued, sha256=sha256_of(f)))
@@ -140,9 +171,13 @@ def test_discover_dedupes_already_seen_content(tmp_path):
 def test_intake_copies_only_approved_originals_to_inbox(tmp_path, mocker):
     from fanops.config import Config
     from fanops.media_probe import sha256_of
-    src_dir = tmp_path / "bank"; src_dir.mkdir()
-    keep = src_dir / "keep.mp4"; _put(keep, b"KEEP")
-    drop = src_dir / "drop.mp4"; _put(drop, b"DROP")
+
+    src_dir = tmp_path / "bank"
+    src_dir.mkdir()
+    keep = src_dir / "keep.mp4"
+    _put(keep, b"KEEP")
+    drop = src_dir / "drop.mp4"
+    _put(drop, b"DROP")
     cfg = Config(root=tmp_path)
     _patch_os(mocker, ffprobe=_ffprobe_ok(0, 0, 0.0), ffmpeg=_ffmpeg_thumb)
     discover.discover(cfg, [src_dir])
@@ -159,8 +194,11 @@ def test_intake_copies_only_approved_originals_to_inbox(tmp_path, mocker):
 def test_intake_is_idempotent_and_reports_missing(tmp_path, mocker):
     from fanops.config import Config
     from fanops.media_probe import sha256_of
-    src_dir = tmp_path / "bank"; src_dir.mkdir()
-    f = src_dir / "x.mp4"; _put(f, b"X")
+
+    src_dir = tmp_path / "bank"
+    src_dir.mkdir()
+    f = src_dir / "x.mp4"
+    _put(f, b"X")
     cfg = Config(root=tmp_path)
     _patch_os(mocker, ffprobe=_ffprobe_ok(0, 0, 0.0), ffmpeg=_ffmpeg_thumb)
     discover.discover(cfg, [src_dir])
@@ -178,6 +216,7 @@ def test_intake_is_idempotent_and_reports_missing(tmp_path, mocker):
 
 def test_intake_keyless_manifest_entry_counts_missing_not_crash(tmp_path):
     from fanops.config import Config
+
     cfg = Config(root=tmp_path)
     (cfg.review / "approved").mkdir(parents=True, exist_ok=True)
     (cfg.review / "manifest.json").write_text(json.dumps({"abc": {"width": 1080}}))
@@ -190,10 +229,12 @@ def test_discover_corrupt_manifest_raises_typed_control_error(tmp_path):
     import pytest
     from fanops.config import Config
     from fanops.errors import ControlFileError
+
     cfg = Config(root=tmp_path)
     cfg.review.mkdir(parents=True, exist_ok=True)
     (cfg.review / "manifest.json").write_text("{truncated")
-    roots = tmp_path / "roots"; roots.mkdir()
+    roots = tmp_path / "roots"
+    roots.mkdir()
     with pytest.raises(ControlFileError, match="manifest.json"):
         discover.discover(cfg, [roots])
 
@@ -201,8 +242,11 @@ def test_discover_corrupt_manifest_raises_typed_control_error(tmp_path):
 def test_intake_copy_stages_via_part_then_atomic_replace(tmp_path, mocker):
     from fanops.config import Config
     from fanops.media_probe import sha256_of
-    src_dir = tmp_path / "bank"; src_dir.mkdir()
-    f = src_dir / "keep.mp4"; _put(f, b"KEEP")
+
+    src_dir = tmp_path / "bank"
+    src_dir.mkdir()
+    f = src_dir / "keep.mp4"
+    _put(f, b"KEEP")
     cfg = Config(root=tmp_path)
     _patch_os(mocker, ffprobe=_ffprobe_ok(0, 0, 0.0), ffmpeg=_ffmpeg_thumb)
     discover.discover(cfg, [src_dir])
@@ -219,6 +263,7 @@ def test_intake_corrupt_intaken_raises_typed_control_error(tmp_path):
     import pytest
     from fanops.config import Config
     from fanops.errors import ControlFileError
+
     cfg = Config(root=tmp_path)
     (cfg.review / "approved").mkdir(parents=True, exist_ok=True)
     (cfg.review / "manifest.json").write_text("{}")

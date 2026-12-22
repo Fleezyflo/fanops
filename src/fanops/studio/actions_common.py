@@ -1,6 +1,7 @@
 """Shared primitives for the Studio mutation layer (no Flask): the ActionResult outcome type, the
 now-or-utc-now helper, and the deep-copy caption inheritor. Imports nothing from fanops.* — a leaf module
 the action surface modules (run/approve) and the actions.py facade all depend on without an import cycle."""
+
 from __future__ import annotations
 import copy
 from dataclasses import dataclass
@@ -34,6 +35,7 @@ class ActionResult:
     """The outcome of one Studio action — frozen so a result can't be mutated after construction (every
     action returns a fresh one; no call site reassigns ok/error/detail). Construct directly or via the
     success()/failure() factories."""
+
     ok: bool
     error: Optional[str] = None
     detail: Optional[dict] = None

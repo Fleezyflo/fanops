@@ -1,5 +1,6 @@
 # src/fanops/hashtag_scrape_policy.py
 """Instagram hashtag scrape policy: cooldown ladder, UTC day budget, freeze/auth-death, peer selection."""
+
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
@@ -13,18 +14,32 @@ _CHECKPOINT_DELAY_S = 12 * 60 * 60  # legacy flat delay; auth death no longer us
 # Auth death (login / challenge cousins): indefinite hold until scrape-login — never the 30m→6h ladder.
 _AUTH_DEATH_REASON = "auth_death"
 _AUTH_DEATH_DELAY_S = 100 * 365 * 24 * 3600  # far future until; scrape-login is the only clear
-_AUTH_DEATH_NAMES = frozenset({
-    "LoginRequired", "ClientLoginRequired", "ClientUnauthorizedError",
-    "ChallengeError", "ChallengeRequired", "CaptchaChallengeRequired",
-})
-_AUTH_HOLD_REASONS = frozenset({
-    _AUTH_DEATH_REASON, "operator_hold", "checkpoint",
-    "LoginRequired", "ClientLoginRequired", "ClientUnauthorizedError",
-    "ChallengeRequired", "ChallengeError", "CaptchaChallengeRequired",
-    "login_required",
-})
+_AUTH_DEATH_NAMES = frozenset(
+    {
+        "LoginRequired",
+        "ClientLoginRequired",
+        "ClientUnauthorizedError",
+        "ChallengeError",
+        "ChallengeRequired",
+        "CaptchaChallengeRequired",
+    }
+)
+_AUTH_HOLD_REASONS = frozenset(
+    {
+        _AUTH_DEATH_REASON,
+        "operator_hold",
+        "checkpoint",
+        "LoginRequired",
+        "ClientLoginRequired",
+        "ClientUnauthorizedError",
+        "ChallengeRequired",
+        "ChallengeError",
+        "CaptchaChallengeRequired",
+        "login_required",
+    }
+)
 # MOL-858 nests budget+freeze under accounts[user].
-_SCRAPE_DAY_BUDGET = 40        # request-units per UTC day per scrape account (accounts[user].used)
+_SCRAPE_DAY_BUDGET = 40  # request-units per UTC day per scrape account (accounts[user].used)
 
 _DEFAULT_OUTAGE_CADENCE_S = 12 * 60 * 60  # matches fanops_hashtags._REFRESH_CADENCE_S
 
@@ -44,14 +59,15 @@ def _load_cooldown_blob(cfg: Config) -> dict:
     if not p.exists():
         return {}
     from fanops.errors import ControlFileError, reason as _reason
+
     try:
         import json
+
         raw = json.loads(p.read_text())
     except (OSError, ValueError, TypeError) as e:
         raise ControlFileError(f"{p.name} invalid: {_reason(e)}") from e
     if not isinstance(raw, dict):
-        raise ControlFileError(
-            f"{p.name} invalid: top-level must be an object, got {type(raw).__name__}")
+        raise ControlFileError(f"{p.name} invalid: top-level must be an object, got {type(raw).__name__}")
     return raw
 
 
@@ -89,8 +105,9 @@ def _block_view_for_rec(rec: dict, now: datetime) -> dict | None:
             return dict(rec)
     used = _day_used(rec, now)
     if used >= _SCRAPE_DAY_BUDGET:
-        reset = datetime.combine(now.astimezone(timezone.utc).date() + timedelta(days=1), datetime.min.time(),
-                                 tzinfo=timezone.utc)
+        reset = datetime.combine(
+            now.astimezone(timezone.utc).date() + timedelta(days=1), datetime.min.time(), tzinfo=timezone.utc
+        )
         view = {"reason": "budget", "day": _utc_day(now), "used": used, "until": reset.isoformat()}
         if isinstance(rec.get("streak"), (int, float)):
             view["streak"] = int(rec["streak"])
@@ -108,8 +125,7 @@ def _account_rec(blob: dict, user: str) -> dict:
         return {}
     # Pre-MOL-858 global blob — treat as this user's state until nested writes replace it.
     if any(k in blob for k in ("until", "streak", "reason", "day", "used")):
-        return {k: blob[k] for k in ("until", "streak", "reason", "day", "used", "updated_at")
-                if k in blob}
+        return {k: blob[k] for k in ("until", "streak", "reason", "day", "used", "updated_at") if k in blob}
     return {}
 
 
@@ -165,6 +181,7 @@ def _healthy_scrape_users(cfg: Config, now: datetime, *, require_budget_room: bo
     `require_budget_room=False` skips only a live freeze / auth hold — not day budget.
     """
     from fanops.ig_hashtag_scrape import scrape_users
+
     users = scrape_users(cfg)
     blob = _load_cooldown_blob(cfg)
     if _scrub_expired_accounts(blob, now):
@@ -217,15 +234,15 @@ def _user_attempt_room(cfg: Config, *, already: int = 0) -> int:
     return max(0, cfg.hashtag_scrape_try_cap - max(int(already), 0))
 
 
-def _charge_scrape_user(cfg: Config, user: str | None, n: int, *, now=None,
-                        stop_exc: BaseException | None = None) -> dict | None:
+def _charge_scrape_user(
+    cfg: Config, user: str | None, n: int, *, now=None, stop_exc: BaseException | None = None
+) -> dict | None:
     """Charge +n live requests onto accounts[user].used (legacy blob when user is None)."""
     now = now or datetime.now(timezone.utc)
     n = max(int(n), 0)
     if stop_exc is not None:
         reason, delay_s = _freeze_for(stop_exc)
-        return _persist_cooldown(cfg, now, reason=reason, delay_s=delay_s,
-                                 used_delta=n, user=user)
+        return _persist_cooldown(cfg, now, reason=reason, delay_s=delay_s, used_delta=n, user=user)
     if n > 0:
         _clear_cooldown(cfg, now=now, used_delta=n, user=user)
     return None
@@ -242,6 +259,7 @@ def _read_active_cooldown(cfg: Config, now: datetime) -> dict | None:
     if not raw:
         return None
     from fanops.ig_hashtag_scrape import scrape_users
+
     users = scrape_users(cfg)
     if users:
         # Healthy = not frozen, not auth-held, day budget left.
@@ -263,9 +281,15 @@ def _read_active_cooldown(cfg: Config, now: datetime) -> dict | None:
     return _block_view_for_rec(raw, now)
 
 
-def _persist_cooldown(cfg: Config, now: datetime, *, reason: str = "throttle",
-                      delay_s: int | None = None, used_delta: int = 0,
-                      user: str | None = None) -> dict:
+def _persist_cooldown(
+    cfg: Config,
+    now: datetime,
+    *,
+    reason: str = "throttle",
+    delay_s: int | None = None,
+    used_delta: int = 0,
+    user: str | None = None,
+) -> dict:
     """Arm the read-and-skip freeze that refresh_store_if_due checks BEFORE opening scrape: bump the
     consecutive streak and write `until` from the ladder (30m→1h→2h→6h cap), or from `delay_s` when the
     failure is auth death / not a rate limit (HT3 indefinite hold; MOL-699).
@@ -287,9 +311,15 @@ def _persist_cooldown(cfg: Config, now: datetime, *, reason: str = "throttle",
         used = max(used, 0) + max(int(used_delta), 0)
         delay = _cooldown_delay_s(streak) if delay_s is None else int(delay_s)
         until = (now + timedelta(seconds=delay)).isoformat()
-        accounts[user] = {"streak": streak, "until": until, "updated_at": now.isoformat(),
-                          "last_request_at": now.isoformat(),
-                          "reason": reason, "day": today, "used": used}
+        accounts[user] = {
+            "streak": streak,
+            "until": until,
+            "updated_at": now.isoformat(),
+            "last_request_at": now.isoformat(),
+            "reason": reason,
+            "day": today,
+            "used": used,
+        }
         # Per-account write: strip legacy top-level freeze so one dead user cannot global-block.
         blob = {"accounts": accounts, "updated_at": now.isoformat()}
         cfg.control.mkdir(parents=True, exist_ok=True)
@@ -301,15 +331,21 @@ def _persist_cooldown(cfg: Config, now: datetime, *, reason: str = "throttle",
     used = max(used, 0) + max(int(used_delta), 0)
     delay = _cooldown_delay_s(streak) if delay_s is None else int(delay_s)
     until = (now + timedelta(seconds=delay)).isoformat()
-    blob = {"streak": streak, "until": until, "updated_at": now.isoformat(), "reason": reason,
-            "day": today, "used": used, "accounts": accounts}
+    blob = {
+        "streak": streak,
+        "until": until,
+        "updated_at": now.isoformat(),
+        "reason": reason,
+        "day": today,
+        "used": used,
+        "accounts": accounts,
+    }
     cfg.control.mkdir(parents=True, exist_ok=True)
     write_json_atomic(p, blob)
     return blob
 
 
-def _clear_cooldown(cfg: Config, *, now: datetime | None = None, used_delta: int = 0,
-                    user: str | None = None) -> None:
+def _clear_cooldown(cfg: Config, *, now: datetime | None = None, used_delta: int = 0, user: str | None = None) -> None:
     """Clear streak/until/reason. Preserve day/used so a clean success cannot wipe the UTC day
     budget (MOL-854). When `user` is set (MOL-858), clear THAT account's freeze only — peers keep
     theirs. Operator scrape-login lands here per successful user. When `now` is given, `used_delta`
@@ -379,13 +415,17 @@ def _clear_cooldown(cfg: Config, *, now: datetime | None = None, used_delta: int
 
 
 _OUTAGE_REMEDY = {  # class-name keys post-909; login_required/throttle = legacy blob aliases
-    "auth_death": ("Instagram refused the account in Safari — log in to Instagram in that account's Safari "
-                   "profile window, then run fanops hashtags scrape-login"),
+    "auth_death": (
+        "Instagram refused the account in Safari — log in to Instagram in that account's Safari "
+        "profile window, then run fanops hashtags scrape-login"
+    ),
     "operator_hold": "operator hold — run fanops hashtags scrape-login when ready to resume",
-    "LoginRequired": ("log in to Instagram in that account's Safari profile window, then run fanops hashtags "
-                      "scrape-login"),
-    "login_required": ("log in to Instagram in that account's Safari profile window, then run fanops hashtags "
-                       "scrape-login"),
+    "LoginRequired": (
+        "log in to Instagram in that account's Safari profile window, then run fanops hashtags scrape-login"
+    ),
+    "login_required": (
+        "log in to Instagram in that account's Safari profile window, then run fanops hashtags scrape-login"
+    ),
     "checkpoint": "verify in the Instagram app, then run fanops hashtags scrape-login",
     "RateLimitError": "Instagram is rate-limiting; the ladder clears it, no operator action does",
     "PleaseWaitFewMinutes": "Instagram is rate-limiting; the ladder clears it, no operator action does",
@@ -393,9 +433,12 @@ _OUTAGE_REMEDY = {  # class-name keys post-909; login_required/throttle = legacy
     "WebThrottled": "Instagram is rate-limiting; the ladder clears it, no operator action does",
     "SentryBlock": "Instagram blocked this IP/session; the ladder clears it, inspect in the app",
     "throttle": "Instagram is rate-limiting; the ladder clears it, no operator action does",
-    "endpoint_gone": ("Instagram retired this web endpoint (HTTP 404 page) — the account is still logged in; "
-                      "the ladder retries it, logging in again changes nothing"),
-    "budget": "local UTC day scrape budget exhausted; waits for next UTC day"}
+    "endpoint_gone": (
+        "Instagram retired this web endpoint (HTTP 404 page) — the account is still logged in; "
+        "the ladder retries it, logging in again changes nothing"
+    ),
+    "budget": "local UTC day scrape budget exhausted; waits for next UTC day",
+}
 
 
 def _freeze_for(exc: BaseException) -> tuple[str, int | None]:
@@ -425,7 +468,7 @@ def _outage_level(streak, stalled_s: float | None, cadence_s: float = _DEFAULT_O
     outage; nothing here lowers a level a caller already hard-codes."""
     try:
         s = int(streak)
-    except (TypeError, ValueError):                            # absent/garbage streak: judge on stall alone
+    except (TypeError, ValueError):  # absent/garbage streak: judge on stall alone
         s = 0
     age = stalled_s if isinstance(stalled_s, (int, float)) else None
     if s >= len(_COOLDOWN_DELAYS_S) or (age is not None and age >= 2 * cadence_s):

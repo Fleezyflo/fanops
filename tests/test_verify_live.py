@@ -16,29 +16,37 @@ from fanops.models import Platform, Post, PostState
 
 
 class _Resp:
-    def __init__(self, status=200, body=None): self.status_code = status; self._body = body
+    def __init__(self, status=200, body=None):
+        self.status_code = status
+        self._body = body
+
     def json(self):
-        if self._body is None: raise ValueError("no json body")
+        if self._body is None:
+            raise ValueError("no json body")
         return self._body
 
 
 def _router(routes):
     """routes: substring-of-url -> _Resp (or callable(params)->_Resp). Records (url, params) per call."""
     calls = []
+
     def get(url, params=None, timeout=None):
         calls.append((url, params))
         for frag, resp in routes.items():
             if frag in url:
                 return resp(params) if callable(resp) else resp
         return _Resp(404, None)
+
     get.calls = calls
     return get
 
 
 def _raiser():
     import requests
+
     def get(url, params=None, timeout=None):
         raise requests.exceptions.RequestException("boom")
+
     return get
 
 
@@ -49,20 +57,36 @@ def _write_accounts(cfg, rows):
 
 # ── resolve_ig_media: the per-object IG liveness read ──────────────────────────────────────────────────
 
+
 def test_resolve_ig_media_returns_live_object_and_username(tmp_path, monkeypatch):
     # A real, live IG media id resolves to {exists, permalink, media_type, username} off a mocked 200.
     monkeypatch.setenv("META_IG_USER_ID", "ig-global-1")
     monkeypatch.setenv("META_GRAPH_TOKEN", "tok-global")
     cfg = Config(root=tmp_path)
-    get = _router({"/17895695668004550": _Resp(200, {
-        "id": "17895695668004550", "permalink": "https://www.instagram.com/reel/DaY8y2DCiuf/",
-        "media_type": "VIDEO", "timestamp": "2026-07-05T10:00:00+0000", "username": "markmakmouly"})})
+    get = _router(
+        {
+            "/17895695668004550": _Resp(
+                200,
+                {
+                    "id": "17895695668004550",
+                    "permalink": "https://www.instagram.com/reel/DaY8y2DCiuf/",
+                    "media_type": "VIDEO",
+                    "timestamp": "2026-07-05T10:00:00+0000",
+                    "username": "markmakmouly",
+                },
+            )
+        }
+    )
     out = meta_graph.resolve_ig_media(cfg, "17895695668004550", get=get)
-    assert out == {"exists": True, "permalink": "https://www.instagram.com/reel/DaY8y2DCiuf/",
-                   "media_type": "VIDEO", "username": "markmakmouly"}
+    assert out == {
+        "exists": True,
+        "permalink": "https://www.instagram.com/reel/DaY8y2DCiuf/",
+        "media_type": "VIDEO",
+        "username": "markmakmouly",
+    }
     url, params = get.calls[0]
-    assert "17895695668004550" in url                       # the object id is the path
-    assert params["access_token"] == "tok-global"           # global creds by default
+    assert "17895695668004550" in url  # the object id is the path
+    assert params["access_token"] == "tok-global"  # global creds by default
     assert "permalink" in params["fields"] and "username" in params["fields"]
 
 
@@ -72,14 +96,29 @@ def test_resolve_ig_media_uses_per_account_creds(tmp_path, monkeypatch):
     monkeypatch.setenv("META_GRAPH_TOKEN", "tok-global")
     monkeypatch.setenv("META_GRAPH_TOKEN__STAN", "pa-tok")
     cfg = Config(root=tmp_path)
-    _write_accounts(cfg, [{"handle": "@stan", "account_id": "", "platforms": ["instagram"],
-                           "status": "active", "ig_user_id": "ig-stan-99"}])
-    get = _router({"/m-stan": _Resp(200, {"id": "m-stan", "permalink": "https://p/s",
-                                          "media_type": "IMAGE", "username": "stan_real"})})
+    _write_accounts(
+        cfg,
+        [
+            {
+                "handle": "@stan",
+                "account_id": "",
+                "platforms": ["instagram"],
+                "status": "active",
+                "ig_user_id": "ig-stan-99",
+            }
+        ],
+    )
+    get = _router(
+        {
+            "/m-stan": _Resp(
+                200, {"id": "m-stan", "permalink": "https://p/s", "media_type": "IMAGE", "username": "stan_real"}
+            )
+        }
+    )
     out = meta_graph.resolve_ig_media(cfg, "m-stan", handle="stan", get=get)
     assert out["username"] == "stan_real"
     _url, params = get.calls[0]
-    assert params["access_token"] == "pa-tok"               # per-account token wins
+    assert params["access_token"] == "pa-tok"  # per-account token wins
 
 
 def test_resolve_ig_media_fake_or_removed_id_is_none(tmp_path, monkeypatch):
@@ -99,7 +138,7 @@ def test_resolve_ig_media_missing_id_is_none(tmp_path, monkeypatch):
     get = _router({})
     assert meta_graph.resolve_ig_media(cfg, None, get=get) is None
     assert meta_graph.resolve_ig_media(cfg, "", get=get) is None
-    assert get.calls == []                                  # no id -> no HTTP
+    assert get.calls == []  # no id -> no HTTP
 
 
 def test_resolve_ig_media_no_creds_is_none(tmp_path, monkeypatch):
@@ -131,18 +170,34 @@ def test_resolve_ig_media_200_without_id_is_none(tmp_path, monkeypatch):
 
 # ── confirm_post_live: the ONE seam over IG (per-object resolve) + TikTok (oEmbed) ──────────────────────
 
+
 def _ig_post(**kw):
-    base = dict(id="p1", parent_id="c1", account="@markmakmouly", account_id="acc-1",
-                platform=Platform.instagram, caption="", state=PostState.published,
-                media_id="17895695668004550", public_url="https://www.instagram.com/reel/X/")
+    base = dict(
+        id="p1",
+        parent_id="c1",
+        account="@markmakmouly",
+        account_id="acc-1",
+        platform=Platform.instagram,
+        caption="",
+        state=PostState.published,
+        media_id="17895695668004550",
+        public_url="https://www.instagram.com/reel/X/",
+    )
     base.update(kw)
     return Post(**base)
 
 
 def _tt_post(**kw):
-    base = dict(id="p2", parent_id="c2", account="@hrmny-blog", account_id="acc-2",
-                platform=Platform.tiktok, caption="", state=PostState.published,
-                public_url="https://www.tiktok.com/@wahed_bared/video/123")
+    base = dict(
+        id="p2",
+        parent_id="c2",
+        account="@hrmny-blog",
+        account_id="acc-2",
+        platform=Platform.tiktok,
+        caption="",
+        state=PostState.published,
+        public_url="https://www.tiktok.com/@wahed_bared/video/123",
+    )
     base.update(kw)
     return Post(**base)
 
@@ -152,8 +207,19 @@ def test_confirm_post_live_ig_confirmed_with_owner(tmp_path, monkeypatch):
     monkeypatch.setenv("META_IG_USER_ID", "ig-global-1")
     monkeypatch.setenv("META_GRAPH_TOKEN", "tok-global")
     cfg = Config(root=tmp_path)
-    get = _router({"/17895695668004550": _Resp(200, {"id": "17895695668004550",
-        "permalink": "https://p/x", "media_type": "VIDEO", "username": "markmakmouly"})})
+    get = _router(
+        {
+            "/17895695668004550": _Resp(
+                200,
+                {
+                    "id": "17895695668004550",
+                    "permalink": "https://p/x",
+                    "media_type": "VIDEO",
+                    "username": "markmakmouly",
+                },
+            )
+        }
+    )
     out = meta_graph.confirm_post_live(cfg, _ig_post(), get=get)
     assert out == {"confirmed": True, "owner": "markmakmouly"}
 
@@ -196,13 +262,16 @@ def test_confirm_post_live_tiktok_unconfirmed_on_dead_video(tmp_path, monkeypatc
 
 # ── fanops verify-live: READ-ONLY (the ledger is byte-identical after a run) ────────────────────────────
 
+
 def test_verify_live_cli_leaves_ledger_byte_identical(tmp_path, monkeypatch, capsys):
     # 0/N confirmed is not a healthy exit. Ledger stays byte-identical (read-only).
     monkeypatch.delenv("META_IG_USER_ID", raising=False)
     monkeypatch.delenv("META_GRAPH_TOKEN", raising=False)
     from fanops.ledger import Ledger
     from fanops.cli import cmd_verify_live
-    cfg = Config(root=tmp_path); led = Ledger.load(cfg)
+
+    cfg = Config(root=tmp_path)
+    led = Ledger.load(cfg)
     led.add_post(_ig_post())
     led.save()
     before = cfg.ledger_path.read_bytes()
@@ -210,4 +279,4 @@ def test_verify_live_cli_leaves_ledger_byte_identical(tmp_path, monkeypatch, cap
     out = capsys.readouterr().out
     assert "unconfirmed" in out.lower()
     assert rc != 0
-    assert cfg.ledger_path.read_bytes() == before          # NOT ONE byte changed — read-only
+    assert cfg.ledger_path.read_bytes() == before  # NOT ONE byte changed — read-only

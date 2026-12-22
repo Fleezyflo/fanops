@@ -127,8 +127,13 @@ Fixtures are constructed **directly from `instagrapi.exceptions`**, with real `l
 
 ```python
 E.RateLimitError(**{"message": "", "error_type": "rate_limit_error", "status": "fail"})
-E.ChallengeRequired(**{"message": "challenge_required", "status": "fail",
-                       "challenge": {"url": "...", "api_path": "/challenge/", "lock": True}})
+E.ChallengeRequired(
+    **{
+        "message": "challenge_required",
+        "status": "fail",
+        "challenge": {"url": "...", "api_path": "/challenge/", "lock": True},
+    }
+)
 E.LoginRequired(**{"message": "login_required", "status": "fail"})
 E.FeedbackRequired(**{"message": "feedback_required", "feedback_message": "..."})
 E.SentryBlock(**{"message": "", "error_type": "sentry_block"})

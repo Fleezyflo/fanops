@@ -1,4 +1,5 @@
 """Fail-open video shrink for upload caps (Zernio TikTok 413)."""
+
 from __future__ import annotations
 import shutil
 import subprocess
@@ -28,9 +29,28 @@ def maybe_shrink_for_cap(cfg: Config, path: Path, cap: int, *, label: str = "upl
     try:
         for crf in (28, 32, 36, 40):
             out = tmp / f"{path.stem}.crf{crf}.mp4"
-            cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", str(path),
-                   "-c:v", "libx264", "-preset", "fast", "-crf", str(crf),
-                   "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", str(out)]
+            cmd = [
+                "ffmpeg",
+                "-y",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-i",
+                str(path),
+                "-c:v",
+                "libx264",
+                "-preset",
+                "fast",
+                "-crf",
+                str(crf),
+                "-c:a",
+                "aac",
+                "-b:a",
+                "128k",
+                "-movflags",
+                "+faststart",
+                str(out),
+            ]
             try:
                 r = subprocess.run(cmd, capture_output=True, timeout=600)
             except Exception as exc:
@@ -39,26 +59,27 @@ def maybe_shrink_for_cap(cfg: Config, path: Path, cap: int, *, label: str = "upl
             if r.returncode != 0 or not out.exists() or out.stat().st_size == 0:
                 continue
             if out.stat().st_size <= cap:
-                dest = shrink_root / out.name                # promote the winner OUT of the per-call scratch
-                out.replace(dest)                            # atomic same-fs move; deterministic name (retry overwrites)
+                dest = shrink_root / out.name  # promote the winner OUT of the per-call scratch
+                out.replace(dest)  # atomic same-fs move; deterministic name (retry overwrites)
                 log(label, path.stem, "shrink_ok", was=size, now=dest.stat().st_size, crf=crf)
                 return dest
         log(label, path.stem, "shrink_still_oversize", was=size, cap=cap)
         return path
     finally:
-        shutil.rmtree(tmp, ignore_errors=True)               # the scratch NEVER outlives the call (RC-10)
+        shutil.rmtree(tmp, ignore_errors=True)  # the scratch NEVER outlives the call (RC-10)
 
 
 def media_path_for_post(cfg: Config, led, post) -> Path | None:
     """Resolve the on-disk media file a post would upload (render > file media_urls > clip)."""
     from fanops.post.media import resolve_media_path
+
     if post.render_id:
         r = led.renders.get(post.render_id)
         if r and r.path:
             p = resolve_media_path(cfg, r.path, "render")
             if p:
                 return p
-    for u in (post.media_urls or []):
+    for u in post.media_urls or []:
         if u.startswith("file://"):
             stored = u[7:]
         elif u.startswith("http"):
@@ -79,16 +100,20 @@ def media_path_for_post(cfg: Config, led, post) -> Path | None:
 
 def publish_backend_for_post(cfg, post) -> str:
     from fanops.accounts import Accounts
+
     try:
         return Accounts.load(cfg).effective_provider(post.account, post.platform) or cfg.poster_backend or "dryrun"
     except Exception as e:
-        safe = cfg.poster_backend or "dryrun"   # #10: SAFE fallback unchanged — but breadcrumb when the resolve fails so the fallback isn't silent
+        safe = (
+            cfg.poster_backend or "dryrun"
+        )  # #10: SAFE fallback unchanged — but breadcrumb when the resolve fails so the fallback isn't silent
         get_logger(cfg)("publish", getattr(post, "id", "-"), "backend_fallback", backend=safe, err=str(e)[:120])
         return safe
 
 
 def upload_cap_bytes(cfg, post, backend: str) -> int | None:
     from fanops.models import Platform
+
     if post.platform is Platform.tiktok and backend == "zernio":
         return cfg.zernio_max_upload_bytes
     return None
@@ -128,6 +153,7 @@ def apply_shrink_to_post(cfg, led, post, *, backend: str | None = None) -> bool:
 def persist_post_shrink(cfg, snapshot_led, post_id: str) -> None:
     """Persist in-memory shrink (render.path + file:// media_urls) from a lock-free snapshot."""
     from fanops.ledger import Ledger
+
     post = snapshot_led.posts.get(post_id)
     if post is None:
         return

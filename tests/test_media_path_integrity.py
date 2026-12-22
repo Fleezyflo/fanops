@@ -1,12 +1,25 @@
 """R1: media path integrity — resolve stale absolute paths after FANOPS_ROOT move."""
+
 import json
 from pathlib import Path
 import pytest
+
 pytest.importorskip("flask")
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import (Source, Moment, Clip, Post, Render, Platform, PostState, ClipState,
-                            MomentState, RenderState, Fmt)
+from fanops.models import (
+    Source,
+    Moment,
+    Clip,
+    Post,
+    Render,
+    Platform,
+    PostState,
+    ClipState,
+    MomentState,
+    RenderState,
+    Fmt,
+)
 from fanops.post.media import resolve_media_path, ensure_clip_media
 from fanops.post.compress import media_path_for_post
 from fanops.studio.preview_media import preview_media_path
@@ -35,15 +48,41 @@ def _seed_stale_post(cfg: Config, *, post_id: str = "p0", clip_id: str = "c0", r
     stale = _stale_clip_path(cfg, real.name)
     led = Ledger.load(cfg)
     led.add_source(Source(id="s1", source_path=_stale_clip_path(cfg, "src.mp4"), language="en"))
-    led.add_moment(Moment(id="m1", parent_id="s1", content_token="0-7", start=0, end=7, reason="r",
-                          state=MomentState.clipped, hook="H"))
+    led.add_moment(
+        Moment(
+            id="m1",
+            parent_id="s1",
+            content_token="0-7",
+            start=0,
+            end=7,
+            reason="r",
+            state=MomentState.clipped,
+            hook="H",
+        )
+    )
     led.add_clip(Clip(id=clip_id, parent_id="m1", path=stale, aspect=Fmt.r9x16, state=ClipState.rendered))
-    kw = dict(id=post_id, parent_id=clip_id, account="a", account_id="1", platform=Platform.instagram,
-              caption="c", state=PostState.awaiting_approval)
+    kw = dict(
+        id=post_id,
+        parent_id=clip_id,
+        account="a",
+        account_id="1",
+        platform=Platform.instagram,
+        caption="c",
+        state=PostState.awaiting_approval,
+    )
     if render:
         rid = "r1"
-        led.add_render(Render(id=rid, clip_id=clip_id, account="a", surface_key="a|instagram",
-                              hook_text="h", path=stale, state=RenderState.rendered))
+        led.add_render(
+            Render(
+                id=rid,
+                clip_id=clip_id,
+                account="a",
+                surface_key="a|instagram",
+                hook_text="h",
+                path=stale,
+                state=RenderState.rendered,
+            )
+        )
         led.add_post(Post(**kw, render_id=rid, media_urls=[f"file://{stale}"]))
     else:
         led.add_post(Post(**kw, media_urls=[f"file://{stale}"]))
@@ -117,7 +156,8 @@ def test_media_path_for_post_and_flask_serve_stale(tmp_path):
     led = Ledger.load(cfg)
     got = preview_media_path(cfg, led, "p0")
     assert got and Path(got).resolve() == real.resolve()
-    app = create_app(cfg); app.config.update(TESTING=True)
+    app = create_app(cfg)
+    app.config.update(TESTING=True)
     r = app.test_client().get("/media/p0")
     assert r.status_code == 200 and r.data
 
@@ -138,6 +178,7 @@ def _run_paths_rebase(cfg, *, apply=False):
     from argparse import Namespace
     from contextlib import redirect_stdout
     from fanops.paths_rebase import cmd_paths_rebase
+
     buf = io.StringIO()
     with redirect_stdout(buf):
         rc = cmd_paths_rebase(cfg, Namespace(apply=apply))

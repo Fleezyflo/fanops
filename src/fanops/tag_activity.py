@@ -28,6 +28,7 @@ a pass in which every tag tried failed, writes no reading, logs a typed reason, 
 `_hold_length`: a platform that did not answer (`unreachable`) is tried again after `_RETRY_HOLD`, twice as long
 after each retry that fails too, up to `_HOLD`; a refusal, a limit or a changed shape waits `_HOLD`. The next
 successful count clears the hold."""
+
 from __future__ import annotations
 import json
 import os
@@ -50,34 +51,37 @@ from fanops.source_tags_sidecar import _has_catalog, load_source_tag_locks
 from fanops.timeutil import iso_z, parse_iso
 
 ACTIVITY_NAME = "tag_activity.json"
-MAX_AGE = timedelta(days=7)          # "recent", and the re-measure cadence (operator ruling 2026-12-16)
-_RECOUNT_LEAD = timedelta(days=1)    # a fresh reading is counted again this long before it expires
-_FAILED_WAIT = timedelta(days=1)     # a tag whose own count failed is tried again this soon
-_HOLD = timedelta(hours=12)          # a refusing platform is left alone this long (hashtag_refresh cadence)
+MAX_AGE = timedelta(days=7)  # "recent", and the re-measure cadence (operator ruling 2026-12-16)
+_RECOUNT_LEAD = timedelta(days=1)  # a fresh reading is counted again this long before it expires
+_FAILED_WAIT = timedelta(days=1)  # a tag whose own count failed is tried again this soon
+_HOLD = timedelta(hours=12)  # a refusing platform is left alone this long (hashtag_refresh cadence)
 _RETRY_HOLD = timedelta(minutes=30)  # a platform that did not answer is tried again this soon (`_hold_length`)
-_PER_TICK = 4                        # due tags per platform per unattended tick (keeps a tick short)
-_TIKTOK_PACE_S = (1.0, 3.0)          # seconds between TikTok requests (the instagrapi default delay_range)
-_PLATFORMS = ("tiktok", "youtube")   # measured here; instagram is hashtag_refresh's
-NAMES = {"tiktok": "TikTok", "youtube": "YouTube"}   # display names of the platforms measured here
+_PER_TICK = 4  # due tags per platform per unattended tick (keeps a tick short)
+_TIKTOK_PACE_S = (1.0, 3.0)  # seconds between TikTok requests (the instagrapi default delay_range)
+_PLATFORMS = ("tiktok", "youtube")  # measured here; instagram is hashtag_refresh's
+NAMES = {"tiktok": "TikTok", "youtube": "YouTube"}  # display names of the platforms measured here
 # The unit of each platform's `recent_activity` value (the readers below), for display beside the number.
 UNITS = {"instagram": "top-Reel likes (7d)", "tiktok": "tag views", "youtube": "short videos (7d, approx.)"}
 _TIMEOUT_S = 20
 _TIKTOK = "https://www.tiktok.com"
 _YOUTUBE_SEARCH = "https://www.googleapis.com/youtube/v3/search"
-_UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) "
-       "Version/18.0 Safari/605.1.15")
-_sleep = time.sleep                  # indirection so tests stub the pacing (meta_graph idiom)
+_UA = (
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) "
+    "Version/18.0 Safari/605.1.15"
+)
+_sleep = time.sleep  # indirection so tests stub the pacing (meta_graph idiom)
 
 
 class Activity(NamedTuple):
-    value: float | None              # the platform's own recent-activity number; None = unmeasured
-    reason: str | None               # typed reason when value is None
+    value: float | None  # the platform's own recent-activity number; None = unmeasured
+    reason: str | None  # typed reason when value is None
     measured_at: str | None
 
 
 class Unmeasured(Exception):
     """A platform-wide stop. `reason` is a typed token (quota_exhausted, rate_limited, refused, unreachable,
     blocked, shape); `detail` names the platform's own word or status. Neither ever carries a credential."""
+
     def __init__(self, reason: str, detail: str = ""):
         super().__init__(reason)
         self.reason = reason
@@ -143,8 +147,12 @@ def counting_stop(store, plat: str) -> dict | None:
     until, why, streak = _ts(h.get("until")), h.get("reason"), h.get("streak")
     if until is None or not isinstance(why, str) or not why:
         return None
-    return {"until": until, "reason": why, "since": _ts(h.get("since")) or until - _HOLD,
-            "streak": streak if isinstance(streak, int) and streak > 0 else 1}
+    return {
+        "until": until,
+        "reason": why,
+        "since": _ts(h.get("since")) or until - _HOLD,
+        "streak": streak if isinstance(streak, int) and streak > 0 else 1,
+    }
 
 
 def counting_source(store, plat: str) -> dict:
@@ -209,10 +217,10 @@ def _tiktok(rec, now: datetime) -> Activity:
     if not isinstance(rec, dict):
         return Activity(None, "never_measured", None)
     at = rec.get("measured_at") if isinstance(rec.get("measured_at"), str) else None
-    if not _fresh(at, now):                              # no fresh reading: its last count failed, or it expired
+    if not _fresh(at, now):  # no fresh reading: its last count failed, or it expired
         return Activity(None, "count_failed" if isinstance(rec.get("failed"), dict) else "stale", at)
     if rec.get("absent") is True:
-        return Activity(0.0, None, at)                   # TikTok said: no such hashtag
+        return Activity(0.0, None, at)  # TikTok said: no such hashtag
     v = _count(rec.get("views"))
     return Activity(v, None, at) if v is not None else Activity(None, "shape", at)
 
@@ -358,8 +366,12 @@ def _hold(cfg, plat: str, why: str, now: datetime) -> datetime:
         streak = prev["streak"] + 1 if retry else 1
         until = now + _hold_length(why, streak)
         holds = dict(store.get("holds")) if isinstance(store.get("holds"), dict) else {}
-        holds[plat] = {"until": iso_z(until), "reason": why, "since": iso_z(prev["since"] if retry else now),
-                       "streak": streak}
+        holds[plat] = {
+            "until": iso_z(until),
+            "reason": why,
+            "since": iso_z(prev["since"] if retry else now),
+            "streak": streak,
+        }
         store["holds"] = holds
     return until
 
@@ -400,8 +412,11 @@ def _tiktok_get(session, url: str, **kw):
 def _tiktok_bootstrap(session, tag: str) -> None:
     """GET one public tag page so TikTok sets its anonymous cookies on `session` — the sequence proven
     2026-12-16 (page, then detail with those cookies). No login, no account."""
-    _tiktok_get(session, f"{_TIKTOK}/tag/{quote(tag.lstrip('#'))}",
-                headers={"User-Agent": _UA, "Accept-Language": "en-US,en;q=0.9"})
+    _tiktok_get(
+        session,
+        f"{_TIKTOK}/tag/{quote(tag.lstrip('#'))}",
+        headers={"User-Agent": _UA, "Accept-Language": "en-US,en;q=0.9"},
+    )
 
 
 def _tiktok_observe(session, tag: str) -> dict:
@@ -410,14 +425,21 @@ def _tiktok_observe(session, tag: str) -> dict:
     (another statusCode) or an answer for it that is not data (`shape`) is this tag's own failure, `TagUnmeasured`;
     an HTTP refusal, an empty or non-JSON body, or no answer stops the platform (`Unmeasured`)."""
     name = tag.lstrip("#")
-    r = _tiktok_get(session, f"{_TIKTOK}/api/challenge/detail/",
-                    params={"aid": "1988", "challengeName": name},
-                    headers={"User-Agent": _UA, "Accept": "application/json, text/plain, */*",
-                             "Accept-Language": "en-US,en;q=0.9", "Referer": f"{_TIKTOK}/tag/{quote(name)}"})
+    r = _tiktok_get(
+        session,
+        f"{_TIKTOK}/api/challenge/detail/",
+        params={"aid": "1988", "challengeName": name},
+        headers={
+            "User-Agent": _UA,
+            "Accept": "application/json, text/plain, */*",
+            "Accept-Language": "en-US,en;q=0.9",
+            "Referer": f"{_TIKTOK}/tag/{quote(name)}",
+        },
+    )
     try:
         body = r.json()
     except ValueError:
-        raise Unmeasured("blocked", "empty_or_non_json") from None   # TikTok's refusal is an empty 200
+        raise Unmeasured("blocked", "empty_or_non_json") from None  # TikTok's refusal is an empty 200
     if not isinstance(body, dict):
         raise Unmeasured("blocked", "non_object")
     code = body.get("statusCode")
@@ -429,8 +451,8 @@ def _tiktok_observe(session, tag: str) -> dict:
     s2 = info.get("statsV2") if isinstance(info, dict) else None
     videos = _count(s2.get("videoCount")) if isinstance(s2, dict) else None
     views = _count(s2.get("viewCount")) if isinstance(s2, dict) else None
-    if videos is None or views is None:                             # "0 videos, 24 views" is an answer: the value
-        raise TagUnmeasured("shape", "statsV2")                     # is the views (#smollettcase, 21 Dec 2026)
+    if videos is None or views is None:  # "0 videos, 24 views" is an answer: the value
+        raise TagUnmeasured("shape", "statsV2")  # is the views (#smollettcase, 21 Dec 2026)
     return {"videos": videos, "views": views}
 
 
@@ -447,11 +469,21 @@ def _youtube_count(session, tag: str, key: str, now: datetime) -> float:
     """search.list -> pageInfo.totalResults: short videos matching `tag` published in the 7 days before now.
     The key rides `x-goog-api-key` (Google's documented primary method); a `key=` URL leaks into
     exception text and logs."""
-    params = {"part": "snippet", "type": "video", "videoDuration": "short", "maxResults": "1",
-              "publishedAfter": iso_z((now - MAX_AGE).replace(microsecond=0)), "q": tag}
+    params = {
+        "part": "snippet",
+        "type": "video",
+        "videoDuration": "short",
+        "maxResults": "1",
+        "publishedAfter": iso_z((now - MAX_AGE).replace(microsecond=0)),
+        "q": tag,
+    }
     try:
-        r = session.get(_YOUTUBE_SEARCH, params=params, timeout=_TIMEOUT_S,
-                        headers={"x-goog-api-key": key, "Accept": "application/json"})
+        r = session.get(
+            _YOUTUBE_SEARCH,
+            params=params,
+            timeout=_TIMEOUT_S,
+            headers={"x-goog-api-key": key, "Accept": "application/json"},
+        )
     except requests.RequestException as exc:
         raise Unmeasured("unreachable", type(exc).__name__) from None
     try:
@@ -507,8 +539,15 @@ def _measure(cfg, plat: str, store: dict, tags: list[str], *, now, session, limi
                 except TagUnmeasured as miss:
                     failed.append(miss.reason)
                     _record_failure(cfg, plat, tag, miss.reason, now)
-                    log("tag_activity", tag, "unmeasured", level="warning", platform=plat, reason=miss.reason,
-                        detail=miss.detail)
+                    log(
+                        "tag_activity",
+                        tag,
+                        "unmeasured",
+                        level="warning",
+                        platform=plat,
+                        reason=miss.reason,
+                        detail=miss.detail,
+                    )
                     continue
             else:
                 obs = {"videos_7d": _youtube_count(session, tag, key, now)}
@@ -519,8 +558,16 @@ def _measure(cfg, plat: str, store: dict, tags: list[str], *, now, session, limi
             raise Unmeasured(failed[-1], "every_tag_failed")
     except Unmeasured as stop:
         until = _hold(cfg, plat, stop.reason, now)
-        log("tag_activity", plat, "unmeasured", level="error", reason=stop.reason, detail=stop.detail,
-            due=len(due) - measured, until=iso_z(until))
+        log(
+            "tag_activity",
+            plat,
+            "unmeasured",
+            level="error",
+            reason=stop.reason,
+            detail=stop.detail,
+            due=len(due) - measured,
+            until=iso_z(until),
+        )
         return {"measured": measured, "due": len(due), "stopped": stop.reason}
     return {"measured": measured, "due": len(due), "stopped": None}
 
@@ -536,12 +583,13 @@ def measure_activity_if_due(cfg, *, now=None, session=None, limit: int | None = 
             return {}
         store = load_activity(cfg)
         sess = session if session is not None else _new_session()
-        out = {plat: _measure(cfg, plat, store, tags, now=now, session=sess, limit=limit, log=log)
-               for plat in _PLATFORMS}
+        out = {
+            plat: _measure(cfg, plat, store, tags, now=now, session=sess, limit=limit, log=log) for plat in _PLATFORMS
+        }
         if any(r["due"] for r in out.values()):
             log("tag_activity", "-", "pass", **{f"{p}_{k}": v for p, r in out.items() for k, v in r.items()})
         return out
-    except Exception as exc:                                   # noqa: BLE001 — the tick must never die here
+    except Exception as exc:  # noqa: BLE001 — the tick must never die here
         log("tag_activity", "-", "error", level="error", err=type(exc).__name__, detail=str(exc)[:160])
         return {"error": type(exc).__name__}
 

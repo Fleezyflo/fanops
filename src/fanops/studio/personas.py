@@ -4,6 +4,7 @@ hand-edit). A thin operator-facing surface over the A1 core writers (fanops.pers
 link writer (accounts.link_persona); every function returns an ActionResult (ok/error/detail) and
 NEVER raises into a 500, so the htmx panel always renders an inline ✓/✗. Mirrors golive.py exactly:
 validate at the boundary, translate ValueError/KeyError into a one-line error, return a clean result."""
+
 from __future__ import annotations
 
 from fanops.config import Config
@@ -43,28 +44,35 @@ def preview_compose(cfg: Config, form) -> ActionResult:
 
         def _enum(value, allowed, label):
             v = (value or "").strip()
-            if v and v not in allowed: raise ValueError(f"unknown {label}: {v}")
+            if v and v not in allowed:
+                raise ValueError(f"unknown {label}: {v}")
             return v or None
 
         pid = (form.get("id") or "").strip()
         corpus: list = []
         saved = None
-        if pid:                                          # an existing persona keeps its curated corpus (not a form field)
+        if pid:  # an existing persona keeps its curated corpus (not a form field)
             with fail_open("studio.personas.preview_compose"):
                 saved = core.Personas.load(cfg).get(pid)
-                if saved is not None: corpus = list(saved.hashtag_corpus)
+                if saved is not None:
+                    corpus = list(saved.hashtag_corpus)
         policy = [c for c in form.getlist("cut_policy") if c]
         for c in policy:
-            if c not in CUT_POLICY: raise ValueError(f"unknown cut_policy: {c}")
+            if c not in CUT_POLICY:
+                raise ValueError(f"unknown cut_policy: {c}")
         niche_raw = (form.get("niche") or "").strip()
         niche_v = _parse_niche(niche_raw) if niche_raw else (list(saved.niche) if saved and saved.niche else [])
         per = core.Persona(
-            id=(pid or "preview"), voice=form.get("voice", ""), hashtag_corpus=corpus, niche=niche_v,
+            id=(pid or "preview"),
+            voice=form.get("voice", ""),
+            hashtag_corpus=corpus,
+            niche=niche_v,
             content_focus=saved.content_focus if saved else None,
             cut_policy=policy,
             selection_scope=saved.selection_scope if saved else None,
             hook_angle=(form.get("hook_angle") or "").strip() or None,
-            intensity=_enum(form.get("intensity"), INTENSITY, "intensity"))
+            intensity=_enum(form.get("intensity"), INTENSITY, "intensity"),
+        )
     except ValueError as exc:
         return ActionResult(ok=False, error=str(exc))
     except Exception as exc:
@@ -73,19 +81,34 @@ def preview_compose(cfg: Config, form) -> ActionResult:
     return ActionResult(ok=True, detail=persona_directives.compose_breakdown(cfg, per))
 
 
-def create_persona(cfg: Config, name: str, voice: str = "",
-                   content_focus: str = "", cut_policy=None, selection_scope: str = "", hook_angle: str = "",
-                   intensity: str = "", niche: str = "") -> ActionResult:
+def create_persona(
+    cfg: Config,
+    name: str,
+    voice: str = "",
+    content_focus: str = "",
+    cut_policy=None,
+    selection_scope: str = "",
+    hook_angle: str = "",
+    intensity: str = "",
+    niche: str = "",
+) -> ActionResult:
     """Create a NEW persona from the clean levers (voice + content_focus/cut_policy/selection_scope/hook_angle) plus a
     required declared niche. The corpus is curated on the card, genre via Research. Validates a non-blank
     name + niche + each lever value at the A1 write boundary; a duplicate id / unknown lever / blank name
     / empty niche -> a clean one-line error, never a 500. The cut (length) is DERIVED from cut_policy."""
     try:
-        pid = persona_store.add_persona(cfg, name=name, voice=voice,
-                               content_focus=content_focus, cut_policy=cut_policy,
-                               selection_scope=selection_scope, hook_angle=hook_angle,
-                               intensity=intensity, niche=_parse_niche(niche))
-    except ValueError as exc:                            # blank name / empty niche / unknown lean or lever / duplicate id
+        pid = persona_store.add_persona(
+            cfg,
+            name=name,
+            voice=voice,
+            content_focus=content_focus,
+            cut_policy=cut_policy,
+            selection_scope=selection_scope,
+            hook_angle=hook_angle,
+            intensity=intensity,
+            niche=_parse_niche(niche),
+        )
+    except ValueError as exc:  # blank name / empty niche / unknown lean or lever / duplicate id
         return ActionResult(ok=False, error=str(exc))
     except Exception as exc:
         get_logger(cfg)("personas", name, "create_failed", err=str(exc)[:160])
@@ -93,8 +116,16 @@ def create_persona(cfg: Config, name: str, voice: str = "",
     return ActionResult(ok=True, detail={"created": pid})
 
 
-def edit_persona(cfg: Config, pid: str, name: str = "", voice: str = "",
-                 cut_policy=None, hook_angle: str = "", intensity: str = "", niche=_NICHE_OMIT) -> ActionResult:
+def edit_persona(
+    cfg: Config,
+    pid: str,
+    name: str = "",
+    voice: str = "",
+    cut_policy=None,
+    hook_angle: str = "",
+    intensity: str = "",
+    niche=_NICHE_OMIT,
+) -> ActionResult:
     """Save edits to the five Studio knobs (name/voice + cut_policy/intensity/hook_angle/niche).
     The edit form is AUTHORITATIVE for those fields: an unchecked/blank lever CLEARS it. Hidden legacy fields
     (content_focus, selection_scope, etc.) are NOT in the form — update_persona leaves them untouched. The cut
@@ -110,7 +141,7 @@ def edit_persona(cfg: Config, pid: str, name: str = "", voice: str = "",
         persona_store.update_persona(cfg, pid, **upd)
     except KeyError:
         return ActionResult(ok=False, error=f"no such persona: {pid}")
-    except ValueError as exc:                            # unknown lean or lever / blank name
+    except ValueError as exc:  # unknown lean or lever / blank name
         return ActionResult(ok=False, error=str(exc))
     except Exception as exc:
         get_logger(cfg)("personas", pid, "edit_failed", err=str(exc)[:160])

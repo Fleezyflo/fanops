@@ -3,6 +3,7 @@ dryrun<->live switch, casting/lever toggles, and the A/B learning-loop intent fl
 (app, cfg) registers them on the shared app under their ORIGINAL endpoint names (function names unchanged, so
 url_for is byte-identical); create_app calls it. Helpers/constants come from app (fully loaded before create_app
 runs, so importing them here is cycle-free)."""
+
 from __future__ import annotations
 from flask import render_template, request
 from fanops.studio import actions, golive
@@ -13,23 +14,37 @@ from fanops.studio.app import _ALL_PLATFORMS, _LEVER_EFFECTS
 def register_golive_routes(app, cfg):
     @app.get("/golive")
     def golive_view():
-        return render_template("golive.html", status=views_golive.golive_status(cfg), result=None,
-                               all_platforms=_ALL_PLATFORMS, effects=_LEVER_EFFECTS, tab="golive")
+        return render_template(
+            "golive.html",
+            status=views_golive.golive_status(cfg),
+            result=None,
+            all_platforms=_ALL_PLATFORMS,
+            effects=_LEVER_EFFECTS,
+            tab="golive",
+        )
 
     def _golive_panel(result):
         # Re-render the panel with FRESH golive_status after an action (htmx swaps #golive-panel), so the
         # mode banner + readiness checks update in place — mirrors _run_panel. S8: `effects` carries the
         # engine-true _LEVER_EFFECTS so the clip-length bands render from the catalog, never a stale literal.
-        return render_template("_golive_panel.html", status=views_golive.golive_status(cfg), result=result,
-                               all_platforms=_ALL_PLATFORMS, effects=_LEVER_EFFECTS, tab="golive")
+        return render_template(
+            "_golive_panel.html",
+            status=views_golive.golive_status(cfg),
+            result=result,
+            all_platforms=_ALL_PLATFORMS,
+            effects=_LEVER_EFFECTS,
+            tab="golive",
+        )
 
     @app.post("/golive/account/add")
     def do_golive_account_add():
         # Onboard a new account from the UI: handle + platform checkboxes + optional persona -> a new
         # active account appended to accounts.json (no JSON hand-edit), ready to map below.
-        return _golive_panel(golive.add_account(cfg, request.form.get("handle", ""),
-                                                request.form.getlist("platform"),
-                                                request.form.get("persona", "")))
+        return _golive_panel(
+            golive.add_account(
+                cfg, request.form.get("handle", ""), request.form.getlist("platform"), request.form.get("persona", "")
+            )
+        )
 
     @app.post("/golive/casting")
     def do_golive_casting():
@@ -94,9 +109,15 @@ def register_golive_routes(app, cfg):
     def do_golive_account_backend():
         # Zernio slice 4: route ONE (handle, platform) channel to a backend. A LIVE backend is gated
         # (creds + confirm) in the setter — the per-account 'go live'. confirm box -> confirmed=True.
-        return _golive_panel(golive.set_account_backend(
-            cfg, request.form.get("handle", ""), request.form.get("platform", ""),
-            request.form.get("backend", ""), confirmed=request.form.get("confirm") == "1"))
+        return _golive_panel(
+            golive.set_account_backend(
+                cfg,
+                request.form.get("handle", ""),
+                request.form.get("platform", ""),
+                request.form.get("backend", ""),
+                confirmed=request.form.get("confirm") == "1",
+            )
+        )
 
     @app.post("/golive/account/persona")
     def do_golive_account_persona():
@@ -131,9 +152,16 @@ def register_golive_routes(app, cfg):
         # the row's hidden provider__i/id__i/platform__i + the editable handle__i/persona__i carry the data
         # (so adopt never re-discovers). confirm routes the adopted channels to their scheduler (creds-gated
         # in adopt_channels — without it a channel is mapped but unrouted, never publishing).
-        sels = [{"provider": request.form.get(f"provider__{i}", ""), "id": request.form.get(f"id__{i}", ""),
-                 "platform": request.form.get(f"platform__{i}", ""), "handle": request.form.get(f"handle__{i}", ""),
-                 "persona": request.form.get(f"persona__{i}", "")} for i in request.form.getlist("adopt")]
+        sels = [
+            {
+                "provider": request.form.get(f"provider__{i}", ""),
+                "id": request.form.get(f"id__{i}", ""),
+                "platform": request.form.get(f"platform__{i}", ""),
+                "handle": request.form.get(f"handle__{i}", ""),
+                "persona": request.form.get(f"persona__{i}", ""),
+            }
+            for i in request.form.getlist("adopt")
+        ]
         return _golive_panel(golive.adopt_channels(cfg, sels, confirmed=request.form.get("confirm") == "1"))
 
     @app.get("/golive/health")
@@ -141,6 +169,7 @@ def register_golive_routes(app, cfg):
         from fanops.health import SnapshotFreshness, read_dep_snapshot, system_health
         from fanops.health_projectors import project_deps_from_rows
         from fanops.health_types import DepHealth
+
         compact = request.args.get("compact")
         live = request.args.get("refresh") == "1" and not compact
         deps_unknown = None
@@ -158,23 +187,45 @@ def register_golive_routes(app, cfg):
         blocking_deps = [] if deps_unknown else [d for d in health if not d.ok]
         if compact:
             return render_template("_health_pills.html", health=health, deps_unknown=deps_unknown)
-        return render_template("_golive_health.html", health=health,
-                               blocking_deps=blocking_deps, deps_unknown=deps_unknown)
+        return render_template(
+            "_golive_health.html", health=health, blocking_deps=blocking_deps, deps_unknown=deps_unknown
+        )
 
     @app.get("/golive/connect")
     def golive_connect():
-        return render_template("golive_page.html", status=views_golive.golive_status(cfg), result=None,
-                               step="connect", all_platforms=_ALL_PLATFORMS, effects=_LEVER_EFFECTS, tab="golive")
+        return render_template(
+            "golive_page.html",
+            status=views_golive.golive_status(cfg),
+            result=None,
+            step="connect",
+            all_platforms=_ALL_PLATFORMS,
+            effects=_LEVER_EFFECTS,
+            tab="golive",
+        )
 
     @app.get("/golive/accounts")
     def golive_accounts_page():
-        return render_template("golive_page.html", status=views_golive.golive_status(cfg), result=None,
-                               step="accounts", all_platforms=_ALL_PLATFORMS, effects=_LEVER_EFFECTS, tab="golive")
+        return render_template(
+            "golive_page.html",
+            status=views_golive.golive_status(cfg),
+            result=None,
+            step="accounts",
+            all_platforms=_ALL_PLATFORMS,
+            effects=_LEVER_EFFECTS,
+            tab="golive",
+        )
 
     @app.get("/golive/live")
     def golive_live_page():
-        return render_template("golive_page.html", status=views_golive.golive_status(cfg), result=None,
-                               step="live", all_platforms=_ALL_PLATFORMS, effects=_LEVER_EFFECTS, tab="golive")
+        return render_template(
+            "golive_page.html",
+            status=views_golive.golive_status(cfg),
+            result=None,
+            step="live",
+            all_platforms=_ALL_PLATFORMS,
+            effects=_LEVER_EFFECTS,
+            tab="golive",
+        )
 
     @app.post("/golive/map")
     def do_golive_map():
@@ -186,13 +237,15 @@ def register_golive_routes(app, cfg):
             if not k.startswith("map__"):
                 continue
             v = (request.form.get(k) or "").strip()
-            rest = k[len("map__"):]
+            rest = k[len("map__") :]
             if not v or "__" not in rest:
                 continue
             handle, platform = rest.rsplit("__", 1)
             picks.append((handle, platform, v))
         if not picks:
-            return _golive_panel(actions.ActionResult(ok=False, error="enter an integration id for at least one channel"))
+            return _golive_panel(
+                actions.ActionResult(ok=False, error="enter an integration id for at least one channel")
+            )
         errors = [r.error for r in (golive.map_account(cfg, h, p, v) for h, p, v in picks) if not r.ok]
         if errors:
             return _golive_panel(actions.ActionResult(ok=False, error="; ".join(errors)))

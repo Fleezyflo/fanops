@@ -7,6 +7,7 @@ Account.persona_id; the linked persona's voice HYDRATES the account in memory at
 This module is the FOUNDATION — the Persona record + the Personas read-store + the lever vocabularies +
 the id slug. The directive/compose engine and the writers live in sibling modules
 (persona_directives / persona_store / persona_research)."""
+
 from __future__ import annotations
 import json
 import logging
@@ -27,25 +28,29 @@ _log = logging.getLogger("fanops.personas")
 # three can no longer drift. clip_profile/framing reuse the Account validators (bands.PROFILE_NAMES /
 # config.FRAMING_NAMES) so a persona pins the SAME deterministic CUT an account can.
 CONTENT_FOCUS = _lever_vocab("content_focus")
-CUT_POLICY = _lever_vocab("cut_policy")          # MOL-523: the ONE surviving token vocabulary (it derives the cut)
+CUT_POLICY = _lever_vocab("cut_policy")  # MOL-523: the ONE surviving token vocabulary (it derives the cut)
 SELECTION_SCOPE_LEVELS = _lever_vocab("selection_scope")
 HOOK_ANGLES = _lever_vocab("hook_angle")
 INTENSITY = _lever_vocab("intensity")
 
 
 class Persona(BaseModel):
-    id: str                                       # stable slug (the link key on Account.persona_id)
-    name: str = ""                                # operator-facing display name
-    voice: str = ""                               # the persona string the pipeline reads (caption/hook/casting voice)
-    hashtag_corpus: list[str] = Field(default_factory=list)   # leftover unused field (default []). Caption tags are the source lock.
-    niche: list[str] = Field(default_factory=list)   # the persona's DECLARED subject terms; required at writers (add/update_persona refuse empty); per-entry validated at the write boundary, like `name`
+    id: str  # stable slug (the link key on Account.persona_id)
+    name: str = ""  # operator-facing display name
+    voice: str = ""  # the persona string the pipeline reads (caption/hook/casting voice)
+    hashtag_corpus: list[str] = Field(
+        default_factory=list
+    )  # leftover unused field (default []). Caption tags are the source lock.
+    niche: list[str] = Field(
+        default_factory=list
+    )  # the persona's DECLARED subject terms; required at writers (add/update_persona refuse empty); per-entry validated at the write boundary, like `name`
     # Lever engine: explicit per-characteristic DIRECTION that compose_persona_instruction renders into the
     # one instruction the casting/hook/caption prompts read. ADDITIVE — all empty on a legacy persona, so
     # compose returns the bare `voice` (byte-identical). Validated at the write boundary (add/update_persona).
-    content_focus: Optional[str] = None         # editorial focus (free text; formerly CONTENT_FOCUS multi-select)
-    cut_policy: list[str] = Field(default_factory=list) # deterministic cut policy (tokens; MOL-523)
-    selection_scope: Optional[str] = None         # selection constraint (free text; formerly SELECTION_SCOPE_LEVELS)
-    hook_angle: Optional[str] = None              # on-screen hook strategy (free text; formerly HOOK_ANGLES)
+    content_focus: Optional[str] = None  # editorial focus (free text; formerly CONTENT_FOCUS multi-select)
+    cut_policy: list[str] = Field(default_factory=list)  # deterministic cut policy (tokens; MOL-523)
+    selection_scope: Optional[str] = None  # selection constraint (free text; formerly SELECTION_SCOPE_LEVELS)
+    hook_angle: Optional[str] = None  # on-screen hook strategy (free text; formerly HOOK_ANGLES)
     intensity: Optional[str] = None  # peak-filter tier: high|medium|low (INTENSITY); unset → None → no filter
     # M3 (2026-06-27): the per-persona clip_profile/framing PINS were RETIRED — invisible (no editor) + duplicate
     # of the content_focus-DERIVED cut (derive_cut_spec). A persona's cut LENGTH + FRAMING now derive from
@@ -72,15 +77,16 @@ class Personas:
         r = cls(cfg)
         p = cfg.personas_path
         if p.exists():
-            text = p.read_text()                       # an I/O error here is a real problem, not "invalid"
+            text = p.read_text()  # an I/O error here is a real problem, not "invalid"
             try:
-                raw = json.loads(text)                 # a corrupt file (bad JSON) still fails loud
+                raw = json.loads(text)  # a corrupt file (bad JSON) still fails loud
             except Exception as e:
                 raise ControlFileError(f"{p.name} invalid: {_reason(e)}") from e
             # Wrong top-level shape is NOT a per-row typo — fail loud like Accounts.load.
             if not isinstance(raw, dict):
                 raise ControlFileError(
-                    f"{p.name} invalid: top-level must be an object with a 'personas' list, got {type(raw).__name__}")
+                    f"{p.name} invalid: top-level must be an object with a 'personas' list, got {type(raw).__name__}"
+                )
             # Per-ROW leniency (Accounts.load parity): one bad row is skipped + recorded + logged;
             # every other persona still loads. Skips surface via validate() -> doctor.
             for i, x in enumerate(raw.get("personas", [])):
@@ -88,7 +94,7 @@ class Personas:
                     if not isinstance(x, dict):
                         raise TypeError(f"expected object, got {type(x).__name__}")
                     d = dict(x)
-                    d.pop("intake", None)                       # MOL-529: leftover intake keys ignored at load
+                    d.pop("intake", None)  # MOL-529: leftover intake keys ignored at load
                     r.personas.append(Persona(**d))
                 except Exception as e:
                     reason = _reason(e)
@@ -106,12 +112,10 @@ class Personas:
         """Config-integrity problems to surface (doctor/health). A per-row parse skip at load is
         named HERE so a silently-dropped persona cannot vanish without a doctor hint — mirrors
         Accounts.validate's skipped_rows promotion."""
-        return [f"personas.json {s} — malformed, skipped (fix the row in personas.json)"
-                for s in self.skipped_rows]
+        return [f"personas.json {s} — malformed, skipped (fix the row in personas.json)" for s in self.skipped_rows]
 
 
 def _slug(s: str) -> str:
     """A stable id from a name/handle: lowercase, drop a leading '@', non-alphanumerics -> single '-'."""
     s = (s or "").strip().lower().lstrip("@")
     return re.sub(r"[^a-z0-9]+", "-", s).strip("-")
-

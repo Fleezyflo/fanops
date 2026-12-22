@@ -1,4 +1,5 @@
 """L2 daemon keeper: com.fanops.keeper re-asserts main pump via `fanops daemon ensure`."""
+
 from __future__ import annotations
 import os, plistlib, subprocess
 
@@ -9,6 +10,7 @@ from fanops import daemon_siblings
 
 def _fake_launchctl(**spec):
     calls: list[list[str]] = []
+
     def run(cmd, *a, **k):
         calls.append(list(cmd))
         verb = cmd[1] if len(cmd) > 1 else ""
@@ -18,6 +20,7 @@ def _fake_launchctl(**spec):
         else:
             rc, out = spec.get(verb, (0, ""))
         return subprocess.CompletedProcess(cmd, rc, stdout=out, stderr="")
+
     run.calls = calls
     return run
 
@@ -52,12 +55,14 @@ def test_ensure_bootstraps_when_pump_absent(tmp_path, monkeypatch):
     daemon.plist_path().parent.mkdir(parents=True, exist_ok=True)
     daemon.plist_path().write_text(daemon.render_plist(cfg, interval=600))
     fake = _fake_launchctl(bootout=(1, ""), bootstrap=(0, ""), **{main_print: (1, "")})
+
     def run(cmd, *a, **k):
         if len(cmd) > 1 and cmd[1] == "print" and cmd[2] == main_print:
             if any(c[1:3] == ["bootstrap", f"gui/{uid}"] for c in fake.calls):
                 return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
             return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="")
         return fake(cmd, *a, **k)
+
     run.calls = fake.calls
     monkeypatch.setattr(daemon.subprocess, "run", run)
     monkeypatch.setattr(daemon, "_pump_code", lambda _c, _pid: "same")
@@ -171,12 +176,14 @@ def test_ensure_keeper_loaded_bootstraps_when_plist_unloaded(tmp_path, monkeypat
     daemon.keeper_plist_path().parent.mkdir(parents=True, exist_ok=True)
     daemon.keeper_plist_path().write_text(daemon_siblings.render_keeper_plist(cfg))
     fake = _fake_launchctl(bootout=(1, ""), bootstrap=(0, ""), **{keeper_print: (1, "")})
+
     def run(cmd, *a, **k):
         if len(cmd) > 1 and cmd[1] == "print" and cmd[2] == keeper_print:
             if any(c[1:3] == ["bootstrap", f"gui/{uid}"] for c in fake.calls):
                 return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
             return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="")
         return fake(cmd, *a, **k)
+
     run.calls = fake.calls
     monkeypatch.setattr(daemon.subprocess, "run", run)
 

@@ -12,10 +12,11 @@ dim that fails the gate is simply not amplified (never retired as a consequence)
 FAIL-SAFE: any exception is logged once and the ledger CONTENT is left byte-identical. Deterministic: no
 random/hash/wall-clock — reach_mean desc + value-string secondary + lowest-post_id representative, so a
 re-run on the same ledger is idempotent (and amplify's MAX_AMPLIFY_PER_SOURCE budget bounds re-runs)."""
+
 from __future__ import annotations
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.adjust import amplify          # AMPLIFY-ONLY: import amplify, NEVER retire (C1 / D1)
+from fanops.adjust import amplify  # AMPLIFY-ONLY: import amplify, NEVER retire (C1 / D1)
 from fanops.digest import aggregate_by_dim
 from fanops.log import get_logger
 from fanops.models import PostState
@@ -38,17 +39,21 @@ def dim_bias_candidates(led, cfg) -> list[dict]:
     for dim in _P4_DIMS:
         if not p4_unlocked(led, cfg, dim):
             continue
-        agg = aggregate_by_dim(led, dim)                     # {value: {n, reach_sum, reach_mean, ...}}
+        agg = aggregate_by_dim(led, dim)  # {value: {n, reach_sum, reach_mean, ...}}
         leader = comparative_reach_leader(agg, cfg.p4_min_reach_gap)
         if leader is None:
             continue
         leader_value, leader_row = leader
-        reps = sorted(p.id for p in led.posts.values()
-                      if p.state is PostState.analyzed and str(getattr(p, dim, None)) == leader_value)
+        reps = sorted(
+            p.id
+            for p in led.posts.values()
+            if p.state is PostState.analyzed and str(getattr(p, dim, None)) == leader_value
+        )
         if not reps:
             continue
-        out.append({"dim": dim, "winning_value": leader_value, "post_id": reps[0],
-                    "reach_mean": leader_row["reach_mean"]})
+        out.append(
+            {"dim": dim, "winning_value": leader_value, "post_id": reps[0], "reach_mean": leader_row["reach_mean"]}
+        )
     return out
 
 
@@ -59,17 +64,18 @@ def apply_p4_dim_bias(led: Ledger, cfg: Config) -> Ledger:
     FROZEN, logged). FAIL-SAFE: any exception -> log once, NO partial mutation beyond what amplify already
     committed, return led — an autonomous run never sees the raise (mirrors apply_variant_amplify)."""
     if not cfg.p4_dim_bias:
-        return led                                  # kill switch / default OFF -> inert
+        return led  # kill switch / default OFF -> inert
     if not learning_validated(cfg):
         # unfreezes AUTOMATICALLY on the first real non-degraded live metric (track auto-stamps
         # metrics_confirmed) — NOT an operator step.
-        get_logger(cfg)("p4_dim_bias", "-", "skipped_unvalidated",
-                        hint="auto-unfreezes on the first real non-degraded live metric")
+        get_logger(cfg)(
+            "p4_dim_bias", "-", "skipped_unvalidated", hint="auto-unfreezes on the first real non-degraded live metric"
+        )
         return led
     try:
         candidates = dim_bias_candidates(led, cfg)
     except Exception as e:
-        get_logger(cfg)("p4_dim_bias", "-", "error", err=f"candidates: {str(e)[:110]}")   # fail-SAFE
+        get_logger(cfg)("p4_dim_bias", "-", "error", err=f"candidates: {str(e)[:110]}")  # fail-SAFE
         return led
     for cand in candidates:
         # Per-candidate isolation (fail-SAFE, not fail-silent): one dim's amplify failure must NOT abort
@@ -82,9 +88,11 @@ def apply_p4_dim_bias(led: Ledger, cfg: Config) -> Ledger:
                 what = format_top_bias_value(cand["winning_value"], with_framing_suffix=True)
             else:
                 what = f"{cand['dim'].replace('_', ' ')} = '{cand['winning_value']}'"
-            hint = (f"Reach data favors {what} for this artist (highest mean reach across accounts). "
-                    f"Lean toward that creative choice where it fits the source — do not force it.")
-            amplify(led, cfg, [cand["post_id"]], extra_guidance=hint)   # the existing C1-fixed path
+            hint = (
+                f"Reach data favors {what} for this artist (highest mean reach across accounts). "
+                f"Lean toward that creative choice where it fits the source — do not force it."
+            )
+            amplify(led, cfg, [cand["post_id"]], extra_guidance=hint)  # the existing C1-fixed path
         except Exception as e:
             get_logger(cfg)("p4_dim_bias", cand.get("dim", "-"), "error", err=str(e)[:120])
     return led

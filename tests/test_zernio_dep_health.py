@@ -1,5 +1,6 @@
 """OPS-ZERNIO: with creds, zernio_dep_health is a 2xx authenticated GET /accounts?limit=1 (v2's bare base answers
 404). No creds skips. No network."""
+
 import requests
 
 from fanops.config import Config
@@ -30,6 +31,7 @@ def _answer(code, seen=None):
         if seen is not None:
             seen.update(url=url, params=params, timeout=timeout, headers=headers)
         return type("R", (), {"status_code": code})()
+
     return get
 
 
@@ -39,8 +41,12 @@ def test_zernio_dep_health_up_on_2xx(tmp_path, monkeypatch):
     row = zernio_dep_health(_cfg(tmp_path, monkeypatch, key="sk_test"))
     assert row.name == "zernio" and row.ok is True
     assert row.detail == "reachable"
-    assert seen == {"url": "http://zernio.test/v2/accounts", "params": {"limit": 1}, "timeout": 3,
-                    "headers": {"Authorization": "Bearer sk_test"}}
+    assert seen == {
+        "url": "http://zernio.test/v2/accounts",
+        "params": {"limit": 1},
+        "timeout": 3,
+        "headers": {"Authorization": "Bearer sk_test"},
+    }
 
 
 def test_zernio_dep_health_down_on_401(tmp_path, monkeypatch):

@@ -1,4 +1,5 @@
 """Shared metrics-read helpers: redaction, JSON parsing, poster fail reasons."""
+
 from __future__ import annotations
 
 from fanops.errors import redact

@@ -2,6 +2,7 @@
 
 A valid linked persona still hydrates (negative control below). Torn personas.json is
 ControlFileError — not a logged swallow that returns the account registry."""
+
 import json
 import pytest
 from fanops.config import Config
@@ -16,8 +17,18 @@ def _write_accounts(cfg, rows):
 
 def test_hydrate_failopen_logs_breadcrumb_on_corrupt_personas(tmp_path):
     cfg = Config(root=tmp_path)
-    _write_accounts(cfg, [{"handle": "@a", "platforms": ["instagram"], "status": "active",
-                           "persona": "inline voice", "persona_id": "ghost"}])
+    _write_accounts(
+        cfg,
+        [
+            {
+                "handle": "@a",
+                "platforms": ["instagram"],
+                "status": "active",
+                "persona": "inline voice",
+                "persona_id": "ghost",
+            }
+        ],
+    )
     cfg.personas_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.personas_path.write_text("{not valid json")
     with pytest.raises(ControlFileError, match="personas.json"):
@@ -27,9 +38,20 @@ def test_hydrate_failopen_logs_breadcrumb_on_corrupt_personas(tmp_path):
 def test_hydrate_still_applies_when_personas_valid(tmp_path):
     # Negative control: a valid linked persona still overrides the inline voice.
     from fanops import persona_store
+
     cfg = Config(root=tmp_path)
     pid = persona_store.add_persona(cfg, name="P1", voice="curator voice", niche=["hiphop"])
-    _write_accounts(cfg, [{"handle": "@a", "platforms": ["instagram"], "status": "active",
-                           "persona": "stale inline", "persona_id": pid}])
+    _write_accounts(
+        cfg,
+        [
+            {
+                "handle": "@a",
+                "platforms": ["instagram"],
+                "status": "active",
+                "persona": "stale inline",
+                "persona_id": pid,
+            }
+        ],
+    )
     a = Accounts.load(cfg).accounts[0]
     assert a.persona == "curator voice"

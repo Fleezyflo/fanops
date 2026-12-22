@@ -2,6 +2,7 @@
 because this module is only imported LAZILY from the CLI dispatch branch (never at cli.py top), so a
 core no-[studio] install never touches it. Reads use lock-free Ledger.load (atomic os.replace
 guarantees a complete file); writes go through studio.actions (one Ledger.transaction each)."""
+
 from __future__ import annotations
 import logging
 import os
@@ -32,12 +33,16 @@ from fanops.studio.app_request import (
     _ultra_arg,
     _view_arg,
 )
-from fanops.persona_directives import lever_catalog        # the code-derived lever catalog (every option + its real effect)
-from fanops.timeutil import to_local_display, to_local_display_hybrid, to_local_input  # local-time rendering at the web boundary
+from fanops.persona_directives import lever_catalog  # the code-derived lever catalog (every option + its real effect)
+from fanops.timeutil import (
+    to_local_display,
+    to_local_display_hybrid,
+    to_local_input,
+)  # local-time rendering at the web boundary
 
 logger = logging.getLogger(__name__)
 
-_ALL_PLATFORMS = [p.value for p in Platform]    # the add-account form's platform checkboxes (no enum drift)
+_ALL_PLATFORMS = [p.value for p in Platform]  # the add-account form's platform checkboxes (no enum drift)
 # Lever exposure for the Personas tab — ALL sourced from personas.lever_catalog() so the option lists, their
 # effects, and the reference never drift from the engine. `_LEVERS` keeps the macro's keyed option lists,
 # `_LEVER_EFFECTS` maps each option to its engine-true effect (rendered next to the control), `_LEVER_REF` is
@@ -68,10 +73,10 @@ def _parse_gate_form(kind: str, form) -> dict:
         for k in form:
             if not k.startswith("caption__"):
                 continue
-            surface = k[len("caption__"):]
+            surface = k[len("caption__") :]
             cap = (form.get(k) or "").strip()
             if not cap:
-                continue                            # an empty surface caption is simply not submitted
+                continue  # an empty surface caption is simply not submitted
             item = {"surface": surface, "caption": cap}
             for fld in ("language", "hook"):
                 v = (form.get(f"{fld}__{surface}") or "").strip()
@@ -83,10 +88,11 @@ def _parse_gate_form(kind: str, form) -> dict:
         picks = []
         # MOL-109: strict= — three independently-populated form field lists; a desynced submission must
         # surface as a ValueError (handled by do_answer_gate as form validation), never silently truncate.
-        for s, e, r in zip(form.getlist("pick_start"), form.getlist("pick_end"), form.getlist("pick_reason"),
-                           strict=True):
+        for s, e, r in zip(
+            form.getlist("pick_start"), form.getlist("pick_end"), form.getlist("pick_reason"), strict=True
+        ):
             if not (s or e or r):
-                continue                            # skip blank rows
+                continue  # skip blank rows
             picks.append({"start": s, "end": e, "reason": r})
         return {"picks": picks}
     if kind == "moment_hooks":
@@ -100,13 +106,17 @@ def create_app(cfg: Config) -> Flask:
     app = Flask(__name__, template_folder=str(_HERE / "templates"), static_folder=str(_HERE / "static"))
     app.config["TEMPLATES_AUTO_RELOAD"] = True
     app.config["FANOPS_CFG"] = cfg
-    app.config["MAX_CONTENT_LENGTH"] = cfg.upload_max_bytes    # ING-8: configurable upload ceiling (FANOPS_UPLOAD_MAX_MB); Werkzeug 413s an oversize body before the view runs
+    app.config["MAX_CONTENT_LENGTH"] = (
+        cfg.upload_max_bytes
+    )  # ING-8: configurable upload ceiling (FANOPS_UPLOAD_MAX_MB); Werkzeug 413s an oversize body before the view runs
     # Stored times are canonical UTC; render them in the operator's local tz. `localdt` -> friendly display,
     # `localinput` -> the naive-local value an <input type=datetime-local> edits. (Inverse: _time_arg in app_request.)
     # Both return "" on None/absent/garbage, so a display cell reads `{{ t | localdt or '—' }}` (filter binds
     # tighter than `or` in Jinja, so the dash is the fallback for an empty/missing time).
     app.jinja_env.filters["localdt"] = lambda ts: to_local_display(ts, cfg=cfg)
-    app.jinja_env.filters["localdt_hybrid"] = lambda ts: to_local_display_hybrid(ts, cfg=cfg, now=datetime.now(timezone.utc))
+    app.jinja_env.filters["localdt_hybrid"] = lambda ts: to_local_display_hybrid(
+        ts, cfg=cfg, now=datetime.now(timezone.utc)
+    )
     app.jinja_env.filters["localinput"] = lambda ts: to_local_input(ts, cfg=cfg)
     # Face 4: group the editable Review cards by their REAL Batch (Post.batch_id) for collapsible
     # per-batch <details> sections. Pure read-model helper (views), exposed as a filter so the
@@ -128,7 +138,6 @@ def create_app(cfg: Config) -> Flask:
     app.jinja_env.globals["term_def"] = views_common.term_def
     app.jinja_env.filters["operator_error"] = views_posted.operator_error
     app.jinja_env.filters["failure_label"] = views_posted.failure_label
-
 
     @app.context_processor
     def _inject_nav_account():
@@ -154,15 +163,22 @@ def create_app(cfg: Config) -> Flask:
         review_nav = {"view": "account", "focus": 1}
         if acct:
             review_nav["account"] = acct
-        return {"nav_account": acct, "review_nav": review_nav, "compact": _compact_arg(),
-                "active_source": _source_arg(), "active_state": _state_arg(),
-                "active_view": _view_arg(), "ultra": _ultra_arg(),
-                "cast_state": {"casting": cfg.account_casting},
-                "cfg": cfg}
+        return {
+            "nav_account": acct,
+            "review_nav": review_nav,
+            "compact": _compact_arg(),
+            "active_source": _source_arg(),
+            "active_state": _state_arg(),
+            "active_view": _view_arg(),
+            "ultra": _ultra_arg(),
+            "cast_state": {"casting": cfg.account_casting},
+            "cfg": cfg,
+        }
 
     @app.context_processor
     def _inject_system_strip():
         from flask import g
+
         strip = views.build_system_strip(cfg)
         g.fanops_system_strip = strip
         return {"system_strip": strip}
@@ -206,6 +222,7 @@ def create_app(cfg: Config) -> Flask:
             return {}
         from flask import g
         from fanops.errors import ControlFileError
+
         try:
             st = views_home.home_status(cfg)
         except ControlFileError:
@@ -220,16 +237,23 @@ def create_app(cfg: Config) -> Flask:
             np = {"delivery": "failed"}
         elif st.counts.get("inflight", 0) > 0:
             np = {"delivery": "inflight"}
-        return {"spine": views_home.build_spine(counts=st.counts, has_accounts=bool(st.accounts), here=here,
-                                            inflight=st.counts.get("inflight", 0),
-                                            blocked_gates=strip.get("blocked_gates"),
-                                            strip_metrics_unknown=bool(strip.get("strip_metrics_unknown")),
-                                            next_params=np)}
+        return {
+            "spine": views_home.build_spine(
+                counts=st.counts,
+                has_accounts=bool(st.accounts),
+                here=here,
+                inflight=st.counts.get("inflight", 0),
+                blocked_gates=strip.get("blocked_gates"),
+                strip_metrics_unknown=bool(strip.get("strip_metrics_unknown")),
+                next_params=np,
+            )
+        }
 
     @app.get("/healthz")
     def healthz():
         """Liveness: process is up. Doctor / Go-Live keep build_health_report."""
         from flask import jsonify
+
         return jsonify({"ok": True}), 200
 
     @app.get("/_fingerprint")
@@ -238,45 +262,63 @@ def create_app(cfg: Config) -> Flask:
         uses this to verify the resident was successfully cycled onto current code."""
         from flask import jsonify
         from fanops.cli import _running_code_sha
-        return jsonify({
-            "sha": _running_code_sha(cfg),
-            "generation": _GENERATION,
-            "pid": _PID,
-            "start_time": _START_TIME,
-            "label": cfg.root.name
-        })
+
+        return jsonify(
+            {
+                "sha": _running_code_sha(cfg),
+                "generation": _GENERATION,
+                "pid": _PID,
+                "start_time": _START_TIME,
+                "label": cfg.root.name,
+            }
+        )
 
     @app.get("/metrics")
     def metrics():
         """MOL-357: Prometheus text metrics from ledger + HealthReport. Fail-open — never 500."""
         from flask import Response
         from fanops.health_model import render_prometheus_metrics
+
         return Response(render_prometheus_metrics(cfg), mimetype="text/plain; version=0.0.4; charset=utf-8")
 
     from fanops.studio.app_routes_home import register_home_routes
+
     register_home_routes(app, cfg)
 
     from fanops.studio.app_routes_review import register_review_routes
+
     register_review_routes(app, cfg)
 
     from fanops.studio.app_routes_schedule import register_schedule_routes
+
     register_schedule_routes(app, cfg)
 
     from fanops.studio.app_routes_run import register_run_routes
+
     register_run_routes(app, cfg)
 
-    from fanops.studio.app_routes_live import register_live_routes   # MOL-27: the Live library (imported_media)
+    from fanops.studio.app_routes_live import register_live_routes  # MOL-27: the Live library (imported_media)
+
     register_live_routes(app, cfg)
 
     @app.get("/stitches")
     def stitches():
         # M3 approval spine + M4 release: suggestions awaiting approval AND rendered drafts awaiting release.
-        return render_template("stitches.html", plans=views_run.pending_stitches(cfg),
-                               drafts=views_run.pending_stitch_drafts(cfg), tab="stitches")
+        return render_template(
+            "stitches.html",
+            plans=views_run.pending_stitches(cfg),
+            drafts=views_run.pending_stitch_drafts(cfg),
+            tab="stitches",
+        )
 
     def _stitches_panel(res):
-        return render_template("_stitches_panel.html", plans=views_run.pending_stitches(cfg),
-                               drafts=views_run.pending_stitch_drafts(cfg), result=res, tab="stitches")
+        return render_template(
+            "_stitches_panel.html",
+            plans=views_run.pending_stitches(cfg),
+            drafts=views_run.pending_stitch_drafts(cfg),
+            result=res,
+            tab="stitches",
+        )
 
     @app.post("/stitches/approve")
     def do_approve_stitches():
@@ -301,6 +343,7 @@ def create_app(cfg: Config) -> Flask:
         return render_template("_result.html", result=actions.approve_candidate(cfg, eid))
 
     from fanops.studio.app_routes_media import register_media_routes
+
     register_media_routes(app, cfg)
 
     @app.get("/publish")
@@ -308,33 +351,47 @@ def create_app(cfg: Config) -> Flask:
         # Track B: the manual / no-service worklist — queued posts to post by hand, with the clip to
         # download (/media/<post_id>) + the caption to copy + a "Mark posted" button. Capped to a page
         # (the 164-<video>-at-once perf problem); the total stays visible with a show-more link.
-        account = _account_arg(); now = datetime.now(timezone.utc)
-        rows_full = views_run.publish_queue(cfg, now=now)                                 # universe for chips
+        account = _account_arg()
+        now = datetime.now(timezone.utc)
+        rows_full = views_run.publish_queue(cfg, now=now)  # universe for chips
         rows = rows_full if account is None else views_run.publish_queue(cfg, now=now, account=account)
         page = views_common.paginate(rows, _offset_arg())
-        return render_template("publish.html", rows=page.items, page=page, tab="publish",
-                               # R3-followup UI-LIE-FIX: per-channel truth, not the legacy global.
-                               backend=views._publish_mode_label(cfg),
-                               **_row_chips(rows_full, "publish_panel", account))
+        return render_template(
+            "publish.html",
+            rows=page.items,
+            page=page,
+            tab="publish",
+            # R3-followup UI-LIE-FIX: per-channel truth, not the legacy global.
+            backend=views._publish_mode_label(cfg),
+            **_row_chips(rows_full, "publish_panel", account),
+        )
 
     @app.post("/publish/posted/<post_id>")
     def do_mark_posted(post_id):
-        return render_template("_result.html",
-                               result=actions_publish.mark_published(cfg, post_id, request.form.get("url") or None))
+        return render_template(
+            "_result.html", result=actions_publish.mark_published(cfg, post_id, request.form.get("url") or None)
+        )
 
     @app.post("/publish/now/<post_id>")
     def do_publish_now(post_id):
         # Milestone 5 (publish in the UI): ship ONE reviewed post immediately via the same poster path
         # the pipeline uses — dryrun marks it published locally; a live backend posts (same confirm
         # checkbox as the Run actions). Ignores the post's future schedule (the operator clicked ship).
-        return render_template("_result.html",
-                               result=actions_publish.publish_now(cfg, post_id, confirmed=bool(request.form.get("confirm"))))
+        return render_template(
+            "_result.html",
+            result=actions_publish.publish_now(cfg, post_id, confirmed=bool(request.form.get("confirm"))),
+        )
 
     @app.get("/reconcile-strip")
     def reconcile_strip_partial():
-        led = Ledger.load(cfg); acct = _account_arg()
-        return render_template("_reconcile_strip.html", inflight_watch=views_schedule.inflight_watch(led, cfg, account=acct),
-                               nav_account=acct, tab=request.args.get("tab", ""))
+        led = Ledger.load(cfg)
+        acct = _account_arg()
+        return render_template(
+            "_reconcile_strip.html",
+            inflight_watch=views_schedule.inflight_watch(led, cfg, account=acct),
+            nav_account=acct,
+            tab=request.args.get("tab", ""),
+        )
 
     @app.get("/gates")
     def gates():
@@ -350,8 +407,12 @@ def create_app(cfg: Config) -> Flask:
             # MOL-109: length-desynced pick triples (zip strict=True) — a FORM-VALIDATION error, so
             # re-render the result partial with a clear message at HTTP 200 (htmx 2.x drops non-2xx
             # swaps; mirrors the oversize-upload convention). Never a 500, never a silent truncation.
-            return render_template("_result.html", result=actions.ActionResult.failure(
-                "mismatched pick rows: start/end/reason field counts differ — reload the gate and retry"))
+            return render_template(
+                "_result.html",
+                result=actions.ActionResult.failure(
+                    "mismatched pick rows: start/end/reason field counts differ — reload the gate and retry"
+                ),
+            )
         return render_template("_result.html", result=actions.answer_gate(cfg, kind, key, data))
 
     @app.post("/gates/dismiss/<kind>/<key>")
@@ -360,20 +421,21 @@ def create_app(cfg: Config) -> Flask:
 
     # ── A2: the Personas page — personas become editable/addable/connectable in the browser ───────────
     from fanops.studio.app_routes_personas import register_personas_routes
+
     register_personas_routes(app, cfg)
 
-
     from fanops.studio.app_routes_golive import register_golive_routes
-    register_golive_routes(app, cfg)
 
+    register_golive_routes(app, cfg)
 
     # U11: the Hashtags observatory (corpora/store/budget/rotation + the global ban lane). Registered AFTER
     # personas so the corpora rows' "edit →" link (url_for('personas_view')) resolves.
     from fanops.studio.app_routes_hashtags import register_hashtags_routes
+
     register_hashtags_routes(app, cfg)
 
-
     from fanops.errors import ControlFileError
+
     @app.errorhandler(ControlFileError)
     def _control_file_error(e):
         # A malformed accounts.json/ledger.json raised ControlFileError from an unguarded Accounts.load/

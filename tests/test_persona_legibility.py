@@ -6,6 +6,7 @@
 # lever_fields macro the drawer uses); the drawer route/template/JS stay but the card no longer triggers it.
 import json
 import pytest
+
 pytest.importorskip("flask")
 from fanops.config import Config
 from fanops import persona_store
@@ -13,7 +14,9 @@ from fanops import persona_store
 
 def _client(cfg):
     from fanops.studio.app import create_app
-    app = create_app(cfg); app.config.update(TESTING=True)
+
+    app = create_app(cfg)
+    app.config.update(TESTING=True)
     return app.test_client()
 
 
@@ -36,6 +39,7 @@ def test_card_renders_three_zones_in_order(tmp_path):
 def test_zone2_editable_inventory_matches_registry(tmp_path):
     # Zone 2 shows the five Studio knobs: name, voice, cut_policy, intensity, hook_angle, niche.
     from fanops.persona_levers import LEVER_REGISTRY
+
     cfg = Config(root=tmp_path)
     persona_store.add_persona(cfg, name="Curator", voice="champions craft", niche=["hiphop"])
     html = _panel(cfg)
@@ -45,10 +49,14 @@ def test_zone2_editable_inventory_matches_registry(tmp_path):
     editable = [lv["key"] for lv in LEVER_REGISTRY if lv["kind"] in ("multi", "select") and lv["key"] != "clip_profile"]
     for key in editable:
         assert f'name="{key}"' in zone2, f"editable lever {key} missing a control in zone 2"
-    for hidden in ('content_focus', 'selection_scope', 'clip_profile', 'energy', 'tag_lean'):
+    for hidden in ("content_focus", "selection_scope", "clip_profile", "energy", "tag_lean"):
         assert f'name="{hidden}"' not in zone2, f"hidden lever {hidden} must not appear in zone 2"
     zone3 = html.split("Derived — updates itself", 1)[1].split("</article>", 1)[0]
-    assert 'name="selection_scope"' not in zone3 and 'name="hook_angle"' not in zone3 and 'name="content_focus"' not in zone3
+    assert (
+        'name="selection_scope"' not in zone3
+        and 'name="hook_angle"' not in zone3
+        and 'name="content_focus"' not in zone3
+    )
     assert 'name="niche"' not in zone3 and 'name="genre"' not in zone3
 
 
@@ -63,10 +71,15 @@ def test_blank_clears_hint_renders(tmp_path):
 
 def test_personas_page_does_not_render_corpus_as_caption_menu(tmp_path):
     from fanops.hashtags import SIZE_FIELD
+
     cfg = Config(root=tmp_path)
     pid = persona_store.add_persona(cfg, name="P1", voice="v1", niche=["hiphop"])
-    persona_store.apply_auto_corpus(cfg, pid, tags=["#derivedtag", "#barenometa"], meta={
-        "#derivedtag": {SIZE_FIELD: 1500.0, "measured_at": "2026-07-01T00:00:00+00:00", "from": "#hiphop"}})
+    persona_store.apply_auto_corpus(
+        cfg,
+        pid,
+        tags=["#derivedtag", "#barenometa"],
+        meta={"#derivedtag": {SIZE_FIELD: 1500.0, "measured_at": "2026-07-01T00:00:00+00:00", "from": "#hiphop"}},
+    )
     html = _panel(cfg)
     assert 'class="persona-corpus"' not in html
     assert "Lead:" not in html
@@ -78,13 +91,28 @@ def test_edit_one_lever_round_trip(tmp_path):
     # Editing ONE visible knob (hook_angle) via the inline zone-2 form must leave every OTHER on-disk field
     # byte-identical — including hidden legacy fields the form no longer shows.
     cfg = Config(root=tmp_path)
-    pid = persona_store.add_persona(cfg, name="Keep", voice="the voice", niche=["hiphop"],
-                           selection_scope="subject_locked", cut_policy=["punchlines"], hook_angle="curiosity")
+    pid = persona_store.add_persona(
+        cfg,
+        name="Keep",
+        voice="the voice",
+        niche=["hiphop"],
+        selection_scope="subject_locked",
+        cut_policy=["punchlines"],
+        hook_angle="curiosity",
+    )
     persona_store.apply_auto_corpus(cfg, pid, tags=["#keeper"], meta={})
     before = json.loads(cfg.personas_path.read_text())["personas"][0]
-    r = _client(cfg).post("/personas/edit", data={
-        "id": pid, "name": "Keep", "voice": "the voice", "niche": "hiphop",
-        "cut_policy": ["punchlines"], "hook_angle": "fomo"})
+    r = _client(cfg).post(
+        "/personas/edit",
+        data={
+            "id": pid,
+            "name": "Keep",
+            "voice": "the voice",
+            "niche": "hiphop",
+            "cut_policy": ["punchlines"],
+            "hook_angle": "fomo",
+        },
+    )
     assert r.status_code == 200
     after = json.loads(cfg.personas_path.read_text())["personas"][0]
     assert after["hook_angle"] == "fomo"

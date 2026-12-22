@@ -4,6 +4,7 @@
 Mirrors stage_lock / ledger._file_lock: fcntl.flock LOCK_NB on 00_control/.run.lock. The flock is
 the authority; the lockfile body (pid + started ISO) is advisory for status/diagnostics. Released on
 context exit; kernel releases on process death so kill -9 self-heals with no manual rm."""
+
 from __future__ import annotations
 import fcntl, json, logging, os, time
 from contextlib import contextmanager
@@ -80,13 +81,18 @@ def note_stage(cfg: Config, stage: str, unit_id: str) -> None:
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     with fail_open("note_stage", log=_note_stage_log):
         body = _read_body(lock_path)
-        payload: dict = {"pid": body.get("pid", os.getpid()), "stage": stage, "unit": unit_id,
-                         "stage_started": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+        payload: dict = {
+            "pid": body.get("pid", os.getpid()),
+            "stage": stage,
+            "unit": unit_id,
+            "stage_started": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        }
         if body.get("started"):
             payload["started"] = body["started"]
         fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR)
         try:
-            os.ftruncate(fd, 0); os.lseek(fd, 0, os.SEEK_SET)
+            os.ftruncate(fd, 0)
+            os.lseek(fd, 0, os.SEEK_SET)
             os.write(fd, json.dumps(payload).encode())
         finally:
             os.close(fd)
@@ -118,7 +124,8 @@ def run_lease(cfg: Config):
             pid = body.get("pid", "?")
             raise RunBusyError(f"run busy (pid {pid}) — stop it or wait") from err
         started = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        os.ftruncate(fd, 0); os.lseek(fd, 0, os.SEEK_SET)
+        os.ftruncate(fd, 0)
+        os.lseek(fd, 0, os.SEEK_SET)
         os.write(fd, json.dumps({"pid": os.getpid(), "started": started}).encode())
         try:
             yield

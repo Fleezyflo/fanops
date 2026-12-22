@@ -4,6 +4,7 @@ unbacked rows) behind a read-only preview + a typed confirm. register_live_route
 wipe routes; the GET now 301s into the folded /library?view=live lens (U13). create_app calls it. The
 library view is a pure ledger read (the M2 projection / M3 insights fill the data); the wipe is
 snapshot-first + code-gated."""
+
 from __future__ import annotations
 from flask import redirect, render_template, request, url_for
 from fanops.studio import actions_wipe
@@ -15,8 +16,7 @@ def register_live_routes(app, cfg):
         # U13: the wipe POSTs re-render on the FOLDED surface — library.html under the live lens. It carries
         # the same live-library context the /library?view=live GET builds, so htmx swaps the #wipe-panel
         # fragment out of the folded page exactly as before (the standalone live-library page is retired).
-        return render_template("library.html", **live_library_page_context(cfg, preview=preview,
-                                                                           wipe_result=result))
+        return render_template("library.html", **live_library_page_context(cfg, preview=preview, wipe_result=result))
 
     @app.get("/live-library")
     def live_library():
@@ -37,7 +37,8 @@ def register_live_routes(app, cfg):
     def do_wipe_confirm():
         # GATED on the typed word AND the preview token (MOL-71): confirm_wipe checks the word, then re-verifies
         # the token against a fresh preview (preview-ran gate), snapshots first, then executes.
-        res = actions_wipe.confirm_wipe(cfg, typed=request.form.get("confirm_text", ""),
-                                        token=request.form.get("preview_token", ""))
+        res = actions_wipe.confirm_wipe(
+            cfg, typed=request.form.get("confirm_text", ""), token=request.form.get("preview_token", "")
+        )
         # re-render with a fresh preview so the operator sees the now-updated would-remove set (empty on success).
         return _page(preview=actions_wipe.preview_wipe(cfg), result=res)

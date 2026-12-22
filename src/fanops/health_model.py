@@ -15,16 +15,19 @@ _log = logging.getLogger("fanops.health")
 
 def snapshot_daemon_status(cfg: Config, interval: int) -> dict:
     from fanops.health_probes import snapshot_daemon_status as _impl
+
     return _impl(cfg, interval)
 
 
 def deps_from_snapshot(cfg: Config) -> list[DepHealth]:
     from fanops.health_probes import deps_from_snapshot as _impl
+
     return _impl(cfg)
 
 
 def strip_metrics_freshness_check(cfg: Config) -> dict:
     from fanops.health_probes import strip_metrics_freshness_check as _impl
+
     return _impl(cfg)
 
 
@@ -36,6 +39,7 @@ def render_prometheus_metrics(cfg: Config) -> str:
     from fanops.ledger import Ledger
     from fanops.models import PostState
     from fanops.studio.views_review import awaiting_moment_count
+
     lines: list[str] = []
     degraded = False
     led = None
@@ -74,11 +78,17 @@ def render_prometheus_metrics(cfg: Config) -> str:
     return "\n".join(out) + "\n"
 
 
-def build_health_report(cfg: Config, *, get=None, zernio_auth=None,
-                        led=None, list_posts=None, live_get=None,
-                        probe_policy: Literal["live", "observe"] = "live",
-                        daemon_status=None) -> HealthReport:
-
+def build_health_report(
+    cfg: Config,
+    *,
+    get=None,
+    zernio_auth=None,
+    led=None,
+    list_posts=None,
+    live_get=None,
+    probe_policy: Literal["live", "observe"] = "live",
+    daemon_status=None,
+) -> HealthReport:
     """Sole machine-health constructor — doctor checks, deps, field-shape, bounded live confirm.
 
     Operator surfaces project from this report (or thin doctor_report.as_dict); they must not
@@ -92,12 +102,13 @@ def build_health_report(cfg: Config, *, get=None, zernio_auth=None,
     Explicit injectables always win over policy defaults.
     """
     from fanops.doctor import _assemble_doctor_checks, _doctor_notes
+
     if probe_policy == "observe":
         if daemon_status is None:
             daemon_status = snapshot_daemon_status
     checks = _assemble_doctor_checks(
-        cfg, get=get, zernio_auth=zernio_auth,
-        daemon_status=daemon_status, probe_policy=probe_policy)
+        cfg, get=get, zernio_auth=zernio_auth, daemon_status=daemon_status, probe_policy=probe_policy
+    )
     if probe_policy == "observe":
         deps = deps_from_snapshot(cfg)
         fshape = None  # no live analytics sweep on observe

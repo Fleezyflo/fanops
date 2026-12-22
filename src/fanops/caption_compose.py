@@ -1,6 +1,7 @@
 """Posted-caption compose helpers + source lock reads for the caption path. The tags a post ships
 are `tag_line`'s, decided at the claim (`send_decision`); whether it may send now is `send_hold`'s;
 see src/fanops/post/CLAUDE.md."""
+
 from __future__ import annotations
 import hashlib
 import json
@@ -8,19 +9,19 @@ import re
 from typing import NamedTuple
 from fanops.caption_ingest import is_tags_only_caption
 from fanops.config import Config
-from fanops.hashtags import (RECORD_NUM_FIELDS, artist_tag_norms, like_rank_key,
-                             _dedupe_norm, _num, CAPTION_TAG_RE)
+from fanops.hashtags import RECORD_NUM_FIELDS, artist_tag_norms, like_rank_key, _dedupe_norm, _num, CAPTION_TAG_RE
 from fanops.ledger import Ledger
 from fanops.models import ClipState, PostState, _LIVE_POST_STATES, on_screen_hook
 from fanops.tag_line import tag_line
 from fanops.tagging import ARTIST_HANDLE
 
-HOOK_UNBURNED = "hook_unburned"   # the media hold's leading token (Post.error_reason, run.log, Studio)
+HOOK_UNBURNED = "hook_unburned"  # the media hold's leading token (Post.error_reason, run.log, Studio)
 
 
 def _source_lock_record(cfg: Config, src) -> dict | None:
     """Sidecar row for this source, or None. Missing / corrupt sidecar → None."""
     from fanops.source_tags_sidecar import load_source_tag_locks
+
     if src is None:
         return None
     sid = str(getattr(src, "id", "") or "")
@@ -265,10 +266,10 @@ def send_hold(cfg: Config, led: Ledger, post, *, reads=None, now=None, line=None
 
 
 class SendDecision(NamedTuple):
-    text: str                  # vendor text for the post's platform: IG/TT tags last, YouTube tags first
-    tags: list[str]            # `tag_line`'s ranked tags; exactly three when the post may ship
-    reason: str | None         # None when the post may ship, else `send_hold`'s reason
-    entry: dict | None         # the surface entry the sentence binds
+    text: str  # vendor text for the post's platform: IG/TT tags last, YouTube tags first
+    tags: list[str]  # `tag_line`'s ranked tags; exactly three when the post may ship
+    reason: str | None  # None when the post may ship, else `send_hold`'s reason
+    entry: dict | None  # the surface entry the sentence binds
 
 
 def send_decision(cfg: Config, led: Ledger, post, *, reads=None, now=None) -> SendDecision:
@@ -278,8 +279,12 @@ def send_decision(cfg: Config, led: Ledger, post, *, reads=None, now=None) -> Se
     sentence, entry = _posted_sentence(cfg, led, post)
     line = tag_line(cfg, led, post, reads=reads, now=now)
     youtube = _platform_value(post) == "youtube"
-    return SendDecision(compose_posted_caption(sentence, line.tags, youtube=youtube),
-                        list(line.tags), send_hold(cfg, led, post, line=line), entry)
+    return SendDecision(
+        compose_posted_caption(sentence, line.tags, youtube=youtube),
+        list(line.tags),
+        send_hold(cfg, led, post, line=line),
+        entry,
+    )
 
 
 def _youtube_tags(hashtags) -> list[dict]:
@@ -287,11 +292,14 @@ def _youtube_tags(hashtags) -> list[dict]:
     # ~500-character tag budget so a long hashtag list can't fail the whole post. Best-effort SEO, never
     # load-bearing. send_caption shows these labels for a YouTube post.
     out, used = [], 0
-    for h in (hashtags or []):
+    for h in hashtags or []:
         t = (h or "").lstrip("#").strip()
-        if not t or any(t == o["label"] for o in out): continue
-        if used + len(t) > 480: break
-        out.append({"value": t, "label": t}); used += len(t)
+        if not t or any(t == o["label"] for o in out):
+            continue
+        if used + len(t) > 480:
+            break
+        out.append({"value": t, "label": t})
+        used += len(t)
     return out
 
 

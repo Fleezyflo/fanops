@@ -1,5 +1,6 @@
 # src/fanops/responder_policy.py
 """Gate-termination policy for LlmResponder escalation ceiling (MOL-235 / Wave 7)."""
+
 from __future__ import annotations
 
 from typing import Callable, Protocol

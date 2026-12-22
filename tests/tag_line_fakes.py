@@ -5,6 +5,7 @@ it. A test that expects a send calls `qualify` for that post; a test about the h
 Activity is fresh for 7 days from its stamp, so stamp it on the clock the test reads the line at: pass
 `now=` the `publish_due(now=...)` clock (or a moved test clock's start); leave it out when the read is
 on the real clock (publish_post, publish_now, advance, Studio pages)."""
+
 from __future__ import annotations
 import json
 from datetime import datetime, timedelta, timezone
@@ -40,8 +41,11 @@ def name_tags(cfg, led, post, tags, *, catalog=(), named=None, catalog_at=CATALO
     rel, save = _edit(cfg.control / "clip_tag_relevance.json")
     old = rel.get(clip.id) if isinstance(rel.get(clip.id), dict) else {}
     keep = old.get("tags") if old.get("catalog_at") == catalog_at else []
-    rel[clip.id] = {"catalog_at": catalog_at, "judged_at": catalog_at,
-                    "tags": _union(named) if named is not None else _union(keep, tags)}
+    rel[clip.id] = {
+        "catalog_at": catalog_at,
+        "judged_at": catalog_at,
+        "tags": _union(named) if named is not None else _union(keep, tags),
+    }
     save()
 
 
@@ -61,12 +65,16 @@ def measure(cfg, platform, tag, value, *, now=None) -> None:
     plat = str(getattr(platform, "value", platform))
     if plat == "instagram":
         store, save = _edit(cfg.hashtags_path)
-        store[tag] = {"graph_id": f"g_{tag[1:]}", "measured_at": at,
-                      "current_top_reel_like_max_7d": value, "current_top_reel_like_max_7d_at": at}
+        store[tag] = {
+            "graph_id": f"g_{tag[1:]}",
+            "measured_at": at,
+            "current_top_reel_like_max_7d": value,
+            "current_top_reel_like_max_7d_at": at,
+        }
     else:
         store, save = _edit(cfg.control / "tag_activity.json")
         recs = store.setdefault(plat, {})
-        if plat == "tiktok":                                     # one reading: the tag's views are `value`
+        if plat == "tiktok":  # one reading: the tag's views are `value`
             recs[tag] = {"measured_at": at, "videos": 1000, "views": value}
         else:
             recs[tag] = {"measured_at": at, "videos_7d": value}
@@ -91,6 +99,7 @@ def qualify_all(cfg, *, now=None) -> None:
     its platform. For the tests of the publish MECHANISM, whose posts are meant to ship; the tag decision
     itself is tests/test_tag_line.py's."""
     from fanops.ledger import Ledger
+
     led = Ledger.load(cfg)
     for post in led.posts.values():
         clip = led.clips.get(post.parent_id)

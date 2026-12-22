@@ -13,16 +13,27 @@ from fanops.learn_doctor import cmd_learn_doctor
 
 
 def _led_with_shipped(tmp_path, *, sub="s_A", state=PostState.published):
-    cfg = Config(root=tmp_path); led = Ledger.load(cfg)
-    led.add_post(Post(id="p1", parent_id="c", account="a", account_id="1",
-                      platform=Platform.instagram, caption="x", state=state, submission_id=sub, public_url="https://www.instagram.com/p/p1/"))
+    cfg = Config(root=tmp_path)
+    led = Ledger.load(cfg)
+    led.add_post(
+        Post(
+            id="p1",
+            parent_id="c",
+            account="a",
+            account_id="1",
+            platform=Platform.instagram,
+            caption="x",
+            state=state,
+            submission_id=sub,
+            public_url="https://www.instagram.com/p/p1/",
+        )
+    )
     return cfg, led
 
 
 def test_verdict_pass_when_reach_present(tmp_path):
     cfg, led = _led_with_shipped(tmp_path)
-    rows = [{"postSubmissionId": "s_A", "metrics": {"reach": 5000, "likes": 10},
-             "_raw_labels": ["Reach", "Likes"]}]
+    rows = [{"postSubmissionId": "s_A", "metrics": {"reach": 5000, "likes": 10}, "_raw_labels": ["Reach", "Likes"]}]
     rep = field_shape_report(led, cfg, list_posts=lambda w: rows)
     assert rep["verdict"] == "PASS"
     assert rep["reach_present"] is True
@@ -33,8 +44,9 @@ def test_verdict_pass_when_reach_present(tmp_path):
 def test_verdict_fail_when_labels_present_but_no_reach(tmp_path):
     # rows carry real analytics (shares/likes) but NO reach-bearing label -> FAIL, not NO-DATA.
     cfg, led = _led_with_shipped(tmp_path)
-    rows = [{"postSubmissionId": "s_A", "metrics": {"likes": 10, "shares": 2},
-             "_raw_labels": ["Likes", "Shares", "saved"]}]
+    rows = [
+        {"postSubmissionId": "s_A", "metrics": {"likes": 10, "shares": 2}, "_raw_labels": ["Likes", "Shares", "saved"]}
+    ]
     rep = field_shape_report(led, cfg, list_posts=lambda w: rows)
     assert rep["verdict"] == "FAIL"
     assert rep["reach_present"] is False
@@ -43,7 +55,8 @@ def test_verdict_fail_when_labels_present_but_no_reach(tmp_path):
 def test_verdict_no_data_on_zero_posts(tmp_path):
     # No shipped posts -> empty fetch -> NO-DATA (NEVER a vacuous PASS that would unlock learning
     # against unvalidated labels).
-    cfg = Config(root=tmp_path); led = Ledger.load(cfg)
+    cfg = Config(root=tmp_path)
+    led = Ledger.load(cfg)
     rep = field_shape_report(led, cfg, list_posts=lambda w: [])
     assert rep["verdict"] == "NO-DATA"
     assert rep["posts_sampled"] == 0
@@ -67,13 +80,14 @@ def test_reach_pass_with_retention_unmapped(tmp_path):
     rows = [{"postSubmissionId": "s_A", "metrics": {"reach": 9000}, "_raw_labels": ["Reach"]}]
     rep = field_shape_report(led, cfg, list_posts=lambda w: rows)
     assert rep["verdict"] == "PASS"
-    assert rep["unmapped_weight_keys"] == ["retention"]   # only retention now; saves maps -> reported, never gated
+    assert rep["unmapped_weight_keys"] == ["retention"]  # only retention now; saves maps -> reported, never gated
     assert rep["gating_key"] == "reach"
 
 
 def test_cmd_without_zernio_creds_exits_zero_with_guidance(tmp_path):
     # Default (dryrun) backend: no network, no crash, exit 0, clear guidance — never reaches the client.
     import json
+
     cfg = Config(root=tmp_path)
     rc = cmd_learn_doctor(cfg)
     assert rc == 0
@@ -87,7 +101,7 @@ def test_cmd_logs_verdict_without_sidecar(tmp_path, monkeypatch):
     monkeypatch.setenv("FANOPS_POSTER", "zernio")
     monkeypatch.setenv("ZERNIO_API_KEY", "sk-test-doctor")
     cfg, led = _led_with_shipped(tmp_path)
-    led.save()                                          # cmd reloads the ledger from disk
+    led.save()  # cmd reloads the ledger from disk
     rows = [{"postSubmissionId": "s_A", "metrics": {"reach": 4242}, "_raw_labels": ["impressions"]}]
     rc = cmd_learn_doctor(cfg, list_posts=lambda w: rows)
     assert rc == 0
@@ -115,18 +129,23 @@ def test_report_is_read_only_no_ledger_mutation(tmp_path):
     cfg, led = _led_with_shipped(tmp_path)
     rows = [{"postSubmissionId": "s_A", "metrics": {"reach": 5000}, "_raw_labels": ["impressions"]}]
     field_shape_report(led, cfg, list_posts=lambda w: rows)
-    assert led.posts["p1"].state is PostState.published       # NOT analyzed
-    assert led.posts["p1"].metrics == {}                       # no metrics written
+    assert led.posts["p1"].state is PostState.published  # NOT analyzed
+    assert led.posts["p1"].metrics == {}  # no metrics written
 
 
 def test_cmd_propagates_a_real_code_bug(tmp_path, monkeypatch):
     # The catch-all must NOT mask genuine bugs as "analytics fetch failed". A KeyError/TypeError from
     # inside the report logic is a code defect and must surface as a traceback, not a silent exit 0.
     import pytest
+
     monkeypatch.setenv("FANOPS_POSTER", "zernio")
     monkeypatch.setenv("ZERNIO_API_KEY", "sk-x")
-    cfg, led = _led_with_shipped(tmp_path); led.save()
-    def boom(w): raise KeyError("a real bug, not a network failure")
+    cfg, led = _led_with_shipped(tmp_path)
+    led.save()
+
+    def boom(w):
+        raise KeyError("a real bug, not a network failure")
+
     with pytest.raises(KeyError):
         cmd_learn_doctor(cfg, list_posts=boom)
 
@@ -134,10 +153,15 @@ def test_cmd_propagates_a_real_code_bug(tmp_path, monkeypatch):
 def test_cmd_transport_failure_is_not_a_healthy_exit(tmp_path, monkeypatch):
     # A 503 from the list_posts seam is a health-gate failure — must not exit 0.
     import json
+
     monkeypatch.setenv("FANOPS_POSTER", "zernio")
     monkeypatch.setenv("ZERNIO_API_KEY", "sk-x")
-    cfg, led = _led_with_shipped(tmp_path); led.save()
-    def neterr(w): raise RuntimeError("zernio analytics 503: upstream down")
+    cfg, led = _led_with_shipped(tmp_path)
+    led.save()
+
+    def neterr(w):
+        raise RuntimeError("zernio analytics 503: upstream down")
+
     rc = cmd_learn_doctor(cfg, list_posts=neterr)
     assert rc != 0
     recs = [json.loads(line) for line in cfg.log_path.read_text().splitlines()]

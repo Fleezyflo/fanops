@@ -3,6 +3,7 @@
 P1–P4 structural gates. Behavioural coverage for the four verbs stays in test_rearm_refusal /
 test_studio_actions / test_studio_gaps_closure — this file only pins the collapse.
 """
+
 from __future__ import annotations
 
 import ast
@@ -20,8 +21,7 @@ def _funcs():
 
 
 def test_four_public_rearm_entry_points_survive():
-    for name in ("retry_rate_limited_failures", "retry_oversize_failures",
-                 "retry_transient_failures", "recover_posts"):
+    for name in ("retry_rate_limited_failures", "retry_oversize_failures", "retry_transient_failures", "recover_posts"):
         assert hasattr(actions_recover, name) and callable(getattr(actions_recover, name))
 
 
@@ -49,8 +49,11 @@ def test_one_rearm_body_owner():
                     queued_owners.append(name)
     assert queued_owners == ["_rearm_to_queued"], queued_owners
     # four call sites
-    calls = [n for n in ast.walk(_TREE)
-             if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "_rearm_to_queued"]
+    calls = [
+        n
+        for n in ast.walk(_TREE)
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "_rearm_to_queued"
+    ]
     assert len(calls) == 3, f"expected 3 _rearm_to_queued call sites, got {len(calls)}"
 
 

@@ -3,6 +3,7 @@
 AppleScript window/tab management lives in ``ig_hashtag_scrape``; this module is
 the in-tab XHR layer and per-tick Safari opener coordination.
 """
+
 from __future__ import annotations
 
 import json
@@ -18,8 +19,8 @@ _WEB_APP_ID = "936619743392459"
 
 _LAST_REQUEST_MONO: dict[str, float] = {}
 
-_SAFARI_TICK_SLOT: str | None = None   # HT5: one Safari opener per daemon tick (lock OR remesure); `demand` =
-                                       # reserved at tick start for the remesure (hashtag_refresh, U3c)
+_SAFARI_TICK_SLOT: str | None = None  # HT5: one Safari opener per daemon tick (lock OR remesure); `demand` =
+# reserved at tick start for the remesure (hashtag_refresh, U3c)
 
 
 class LoginRequired(Exception):
@@ -89,6 +90,7 @@ def pace_since_last(cfg: Config | None, user: str | None) -> None:
     elif cfg is not None and user:
         from fanops.hashtag_scrape_policy import _account_rec, _load_cooldown_blob
         from fanops.timeutil import parse_iso
+
         raw = _account_rec(_load_cooldown_blob(cfg), user).get("last_request_at")
         if isinstance(raw, str) and raw:
             try:
@@ -116,12 +118,13 @@ def safari_logged_in(user: str) -> bool:
     source and is what Instagram treated as a session kill. A dead session
     still on instagram.com/ fails on the first real tag XHR."""
     from fanops.ig_hashtag_scrape import safari_eval
+
     try:
         raw = safari_eval(
             "(function(){"
             "var u=location.href||'';"
             "if(u.indexOf('accounts/login')>=0)return 'login';"
-            "if(document.querySelector('input[name=\"username\"], input[name=\"password\"]'))"
+            'if(document.querySelector(\'input[name="username"], input[name="password"]\'))'
             "return 'login';"
             "return 'ok';"
             "})()",
@@ -142,18 +145,30 @@ def _body_stop(payload: dict) -> BaseException | None:
     msg = str(payload.get("message") or "")
     err = str(payload.get("error_type") or payload.get("error_title") or "")
     challenge = payload.get("challenge") if isinstance(payload.get("challenge"), dict) else {}
-    blob = " ".join((
-        msg, err,
-        str(payload.get("feedback_message") or ""),
-        str(payload.get("feedback_title") or ""),
-        str(payload.get("checkpoint_url") or ""),
-        str(challenge.get("url") or ""),
-    )).lower()
-    if (payload.get("require_login") is True or payload.get("login_required") is True
-            or payload.get("logout_reason") is not None or "login_required" in blob):
+    blob = " ".join(
+        (
+            msg,
+            err,
+            str(payload.get("feedback_message") or ""),
+            str(payload.get("feedback_title") or ""),
+            str(payload.get("checkpoint_url") or ""),
+            str(challenge.get("url") or ""),
+        )
+    ).lower()
+    if (
+        payload.get("require_login") is True
+        or payload.get("login_required") is True
+        or payload.get("logout_reason") is not None
+        or "login_required" in blob
+    ):
         return LoginRequired("web login_required")
-    if (payload.get("two_factor_info") or "checkpoint" in blob or "challenge_required" in blob
-            or payload.get("checkpoint_url") or challenge.get("url")):
+    if (
+        payload.get("two_factor_info")
+        or "checkpoint" in blob
+        or "challenge_required" in blob
+        or payload.get("checkpoint_url")
+        or challenge.get("url")
+    ):
         return ChallengeRequired("web checkpoint")
     if payload.get("feedback_required") or payload.get("spam") is True or "feedback_required" in blob:
         return FeedbackRequired("web feedback_required")
@@ -181,6 +196,7 @@ def _text_stop(text: str) -> BaseException:
 def safari_xhr(method: str, url: str, body: str | None = None, user: str | None = None) -> str:
     """AppleScript XHR only. No delay, no charge. Callers go through safari_fetch."""
     from fanops.ig_hashtag_scrape import safari_eval
+
     headers = [
         f"xhr.setRequestHeader('X-IG-App-ID', {_WEB_APP_ID!r});",
         "xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest');",
@@ -195,9 +211,7 @@ def safari_xhr(method: str, url: str, body: str | None = None, user: str | None 
     expr = (
         "(function(){"
         "var xhr=new XMLHttpRequest();"
-        f"xhr.open({json.dumps(method)}, {json.dumps(url)}, false);"
-        + "".join(headers)
-        + f"xhr.send({send});"
+        f"xhr.open({json.dumps(method)}, {json.dumps(url)}, false);" + "".join(headers) + f"xhr.send({send});"
         "return JSON.stringify({status:xhr.status,url:xhr.responseURL||'',text:xhr.responseText||''});"
         "})()"
     )
@@ -210,6 +224,7 @@ def safari_xhr(method: str, url: str, body: str | None = None, user: str | None 
 def _gate(cfg: Config | None, user: str | None, now: datetime) -> None:
     """Every Instagram web request (`safari_fetch`, `safari_keyword`) passes this before it is sent."""
     from fanops.hashtag_scrape_policy import _day_room, scrape_user_blocked
+
     if cfg is not None and user:
         # scrape_user_blocked includes day-budget exhaustion (HT3); _day_room is belt-and-suspenders.
         if scrape_user_blocked(cfg, user, now):
@@ -218,10 +233,12 @@ def _gate(cfg: Config | None, user: str | None, now: datetime) -> None:
             raise ScrapeUnavailable("scrape day budget exhausted")
 
 
-def safari_fetch(method: str, url: str, body: str | None = None, user: str | None = None,
-                 cfg: Config | None = None) -> dict:
+def safari_fetch(
+    method: str, url: str, body: str | None = None, user: str | None = None, cfg: Config | None = None
+) -> dict:
     """THE Instagram web request. Delay, count, freeze, then XHR. No bypass."""
     from fanops.hashtag_scrape_policy import _charge_scrape_user
+
     now = datetime.now(timezone.utc)
     _gate(cfg, user, now)
     pace_since_last(cfg, user)
@@ -283,9 +300,9 @@ def safari_fetch(method: str, url: str, body: str | None = None, user: str | Non
 # Instagram's keyword-search page asks its own GraphQL query; FanOps never builds that request (a hand-built one is
 # refused, error 1357054: it needs Instagram's rotating form fields and headers). The hook only records the answer.
 _KEYWORD_QUERY = "PolarisKeywordSearchExplorePageRelayQuery"
-_KEYWORD_WAIT_S = 10.0          # live: the answer lands in about 3 s
+_KEYWORD_WAIT_S = 10.0  # live: the answer lands in about 3 s
 _KEYWORD_POLL_S = 0.5
-_FB_GUARD = "for (;;);"         # Facebook's JSON-hijack prefix on an error body
+_FB_GUARD = "for (;;);"  # Facebook's JSON-hijack prefix on an error body
 
 
 def _keyword_open_js(query: str) -> str:
@@ -309,8 +326,7 @@ def _keyword_open_js(query: str) -> str:
 
 
 def _keyword_read_js(query: str) -> str:
-    return ("(function(){var r=window.__fkw&&window.__fkw[" + json.dumps(query) + "];"
-            "return r?JSON.stringify(r):'';})()")
+    return "(function(){var r=window.__fkw&&window.__fkw[" + json.dumps(query) + "];return r?JSON.stringify(r):'';})()"
 
 
 def _keyword_answer(raw: str) -> tuple[BaseException | None, list[dict]]:
@@ -334,7 +350,7 @@ def _keyword_answer(raw: str) -> tuple[BaseException | None, list[dict]]:
         return ChallengeRequired(f"keyword {status or 'challenge'}"), []
     if text.startswith(_FB_GUARD):
         try:
-            err = json.loads(text[len(_FB_GUARD):]).get("error")
+            err = json.loads(text[len(_FB_GUARD) :]).get("error")
         except (json.JSONDecodeError, AttributeError):
             err = None
         return WebThrottled(f"keyword error {err}"), []
@@ -368,6 +384,7 @@ def safari_keyword(query: str, user: str | None = None, cfg: Config | None = Non
     search found none. Same gate, pace, one charge per query, and stop classes as `safari_fetch`. No bypass."""
     from fanops.hashtag_scrape_policy import _charge_scrape_user
     from fanops.ig_hashtag_scrape import safari_eval
+
     now = datetime.now(timezone.utc)
     _gate(cfg, user, now)
     pace_since_last(cfg, user)

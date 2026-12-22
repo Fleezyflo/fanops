@@ -3,6 +3,7 @@ the LLM now (the manual responder was retired), so autopilot NO LONGER flips an 
 the supervising daemon (mocked launchctl, HOME/platform sandboxed) and reports readiness (dryrun by
 default, no Blotato dependency). set_env_var is the idempotent .env updater still used by the Go-Live
 tab (MUST preserve other keys/secrets); its tests stay here. os.environ mutation is guarded per-test."""
+
 from __future__ import annotations
 import subprocess
 import threading
@@ -18,16 +19,19 @@ from fanops import autopilot, controlio, daemon
 
 def _fake_launchctl(**spec):
     calls: list[list[str]] = []
+
     def run(cmd, *a, **k):
         calls.append(list(cmd))
         verb = cmd[1] if len(cmd) > 1 else ""
         rc, out = spec.get(verb, (0, ""))
         return subprocess.CompletedProcess(cmd, rc, stdout=out, stderr="")
+
     run.calls = calls
     return run
 
 
 # ── set_env_var (idempotent .env updater — still used by the Go-Live tab) ─────────────────────
+
 
 def test_set_env_var_creates_file_when_absent(tmp_path):
     env = tmp_path / ".env"
@@ -71,6 +75,7 @@ def test_set_unset_env_var_lock_busy_raises_oserror(tmp_path, monkeypatch):
     class _Busy:
         def __enter__(self):
             raise LockBusyError("ledger lock busy > 30.0s")
+
         def __exit__(self, *args):
             return False
 
@@ -92,7 +97,7 @@ def test_set_env_var_updates_in_place_no_duplicate(tmp_path):
     body = env.read_text()
     assert "FANOPS_CLIP_PROFILE=song" in body
     assert "cursor" not in body
-    assert body.count("FANOPS_CLIP_PROFILE") == 1            # updated in place, not appended
+    assert body.count("FANOPS_CLIP_PROFILE") == 1  # updated in place, not appended
 
 
 def test_set_env_var_updates_export_prefixed_line(tmp_path):
@@ -103,7 +108,7 @@ def test_set_env_var_updates_export_prefixed_line(tmp_path):
     autopilot.set_env_var(env, "FANOPS_CLIP_PROFILE", "song")
     body = env.read_text()
     assert "export FANOPS_CLIP_PROFILE=song" in body
-    assert body.count("FANOPS_CLIP_PROFILE") == 1            # one line, updated — not a duplicate
+    assert body.count("FANOPS_CLIP_PROFILE") == 1  # one line, updated — not a duplicate
     assert "cursor" not in body
 
 
@@ -111,12 +116,13 @@ def test_set_env_var_rejects_newline_in_value(tmp_path):
     # A value with an embedded newline would inject an arbitrary KEY=VALUE line into .env (could
     # silently overwrite ZERNIO_API_KEY/BLOTATO_API_KEY). Reject it; leave the file untouched.
     import pytest
+
     env = tmp_path / ".env"
     env.write_text("BLOTATO_API_KEY=keep\n")
     with pytest.raises(ValueError):
         autopilot.set_env_var(env, "ZERNIO_API_KEY", "good\nBLOTATO_API_KEY=hijacked")
     body = env.read_text()
-    assert "hijacked" not in body and "BLOTATO_API_KEY=keep" in body     # no partial write
+    assert "hijacked" not in body and "BLOTATO_API_KEY=keep" in body  # no partial write
 
 
 def test_set_env_var_is_atomic_no_tmp_leftover(tmp_path):
@@ -124,7 +130,7 @@ def test_set_env_var_is_atomic_no_tmp_leftover(tmp_path):
     env = tmp_path / ".env"
     autopilot.set_env_var(env, "ZERNIO_API_URL", "https://p.example.com")
     assert env.read_text().strip().endswith("https://p.example.com")
-    assert list(tmp_path.glob("*.tmp")) == []                            # temp file cleaned up
+    assert list(tmp_path.glob("*.tmp")) == []  # temp file cleaned up
 
 
 def test_set_env_var_handles_spaces_and_skips_comment(tmp_path):
@@ -132,9 +138,9 @@ def test_set_env_var_handles_spaces_and_skips_comment(tmp_path):
     env.write_text("# FANOPS_CLIP_PROFILE=commented\nFANOPS_CLIP_PROFILE = talk\n")
     autopilot.set_env_var(env, "FANOPS_CLIP_PROFILE", "song")
     body = env.read_text()
-    assert "# FANOPS_CLIP_PROFILE=commented" in body          # comment preserved, not treated as the key
+    assert "# FANOPS_CLIP_PROFILE=commented" in body  # comment preserved, not treated as the key
     assert "FANOPS_CLIP_PROFILE=song" in body
-    assert "= talk" not in body                              # the real (spaced) assignment was updated
+    assert "= talk" not in body  # the real (spaced) assignment was updated
 
 
 def test_env_rewrite_keeps_keys_written_while_lock_held(tmp_path):
@@ -160,8 +166,8 @@ def test_env_rewrite_keeps_keys_written_while_lock_held(tmp_path):
         with _file_lock(lock_path):
             thread = threading.Thread(target=run)
             thread.start()
-            assert entered.wait(2.0)                          # the call has started
-            assert not returned.wait(1.0)                     # and has not returned while the lock is held
+            assert entered.wait(2.0)  # the call has started
+            assert not returned.wait(1.0)  # and has not returned while the lock is held
             if mutate is not None:
                 mutate()
         thread.join(timeout=5)
@@ -207,6 +213,7 @@ def test_env_rewrite_writes_via_write_text_atomic_inside_lock(tmp_path, monkeypa
 
 # ── autopilot — installs the daemon + reports readiness ──────────
 
+
 def test_autopilot_installs_daemon(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setattr(daemon.sys, "platform", "darwin")
@@ -249,13 +256,15 @@ def test_autopilot_reports_dryrun_and_no_blotato_requirement(tmp_path, monkeypat
 
 # ── CLI wiring ──────────────────────────────────────────────────────────────────────────────
 
+
 def test_main_autopilot_nonzero_when_fixture_unhealthy(tmp_path, monkeypatch, capsys):
     # MOL-965 WP1: exit honesty — incomplete tmp fixture → report_is_healthy false → nonzero.
     # Soft-lie "always 0" retired; healthy-path 0 covered by constructing a healthy report below.
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.chdir(tmp_path)
     from fanops.cli import main
-    assert main(["autopilot", "--no-daemon"]) == 1         # --no-daemon -> host-independent (no launchctl)
+
+    assert main(["autopilot", "--no-daemon"]) == 1  # --no-daemon -> host-independent (no launchctl)
 
 
 def test_main_autopilot_returns_0_when_healthy(tmp_path, monkeypatch, capsys):
@@ -265,6 +274,7 @@ def test_main_autopilot_returns_0_when_healthy(tmp_path, monkeypatch, capsys):
     from fanops import autopilot
     from fanops.doctor import _check
     from fanops.health_types import DepHealth
+
     monkeypatch.setattr(
         autopilot,
         "autopilot",
@@ -278,7 +288,6 @@ def test_main_autopilot_returns_0_when_healthy(tmp_path, monkeypatch, capsys):
         },
     )
     from fanops.cli import main
+
     assert main(["autopilot", "--no-daemon"]) == 0
     assert "dryrun" in capsys.readouterr().out
-
-
