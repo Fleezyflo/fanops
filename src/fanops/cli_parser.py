@@ -341,6 +341,14 @@ def build_parser() -> argparse.ArgumentParser:
         description="re-open one source's tag names: the next tick names it again and re-judges its clips",
     )
     p_renom.add_argument("source_id")
+    p_yt = sub.add_parser("youtube", help="YouTube channels, published through the YouTube Data API")
+    yt_sub = p_yt.add_subparsers(dest="youtube_cmd", required=True)
+    p_ytc = yt_sub.add_parser(
+        "connect",
+        help="connect one account's YouTube channel: opens Google's consent page in the browser",
+        description="connect one account's YouTube channel: opens Google's consent page in the browser",
+    )
+    p_ytc.add_argument("handle")
     p_lever = sub.add_parser("lever", help="persona lever reference docs (generated from the live registry)")
     lever_sub = p_lever.add_subparsers(dest="lever_cmd", required=True)
     lever_sub.add_parser("docs", help="regenerate docs/LEVERS.md + docs/LEVER-THRESHOLDS.md")

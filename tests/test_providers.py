@@ -14,14 +14,15 @@ from fanops.post.providers import PROVIDERS, Provider, get_provider
 
 
 def test_registry_has_every_backend():
-    assert set(PROVIDERS) == {"dryrun", "zernio"}
+    assert set(PROVIDERS) == {"dryrun", "zernio", "youtube"}
     assert all(isinstance(p, Provider) for p in PROVIDERS.values())
 
 
 def test_provider_metadata():
     assert PROVIDERS["zernio"].kind == "hosted" and PROVIDERS["zernio"].creds_env == "ZERNIO_API_KEY"
     assert PROVIDERS["dryrun"].kind == "local" and PROVIDERS["dryrun"].creds_env == ""
-    assert all(p.available for p in PROVIDERS.values())  # nothing stubbed yet (youtube lands in M5)
+    assert PROVIDERS["youtube"].kind == "direct" and PROVIDERS["youtube"].creds_env == "YOUTUBE_CLIENT_ID"
+    assert all(p.available for p in PROVIDERS.values())
 
 
 def test_get_poster_delegates_to_same_classes(tmp_path, monkeypatch):

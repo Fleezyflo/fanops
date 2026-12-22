@@ -451,13 +451,17 @@ def _lock(cfg, sid, tags):
     )
 
 
-def test_youtube_review_matches_payload_and_preview(tmp_path, monkeypatch, mocker):
+def test_youtube_review_matches_payload_and_preview(tmp_path, monkeypatch):
+    from youtube_fakes import SESSION, TOKEN, google, grant, ok
+
     from fanops.caption_compose import _youtube_tags
     from fanops.post.dryrun import write_preview
-    from fanops.post.zernio import ZernioPoster, build_zernio_payload
+    from fanops.post.youtube import YouTubePoster
 
     cfg = Config(root=tmp_path)
     led, sid, clip_id = _lineage(cfg, clip_id="ytclip")
+    video = tmp_path / "ytclip.mp4"
+    video.write_bytes(b"V")
     tags = ["#wave", "#alt"]
     _lock(cfg, sid, tags)
     caption = "They slept on the pocket. #raw"
@@ -476,7 +480,7 @@ def test_youtube_review_matches_payload_and_preview(tmp_path, monkeypatch, mocke
         platform=Platform.youtube,
         caption=caption,
         hashtags=list(tags),
-        media_urls=["https://media.zernio.com/m/m.mp4"],
+        media_urls=[f"file://{video}"],
         created_at="2026-06-01T00:00:00Z",
     )
     led.add_post(post)
@@ -486,35 +490,17 @@ def test_youtube_review_matches_payload_and_preview(tmp_path, monkeypatch, mocke
     surface = _surface(post, persona=None, now=NOW, cfg=cfg, led=led)
     assert surface.caption == "They slept on the pocket." and surface.approve_caption == want
     assert surface.hashtags == labels
-    payload = build_zernio_payload(
-        account_id="yt_intg",
-        platform="youtube",
-        content=surface.approve_caption,
-        media_urls=post.media_urls,
-        scheduled_time=None,
-        title="hook",
-        tags=list(TAGS),
-    )
-    assert payload["content"] == want
-    assert payload["platforms"][0]["platformOptions"]["tags"] == labels == surface.hashtags and "tags" not in payload
     before = (post.state, post.submission_id, post.public_url)
     write_preview(cfg, post, led)
     side = json.loads((cfg.scheduled / f"{post.id}.json").read_text())
     assert side["text"] == want and side["tags"] == labels
     assert "state" not in side and "submission_id" not in side and "public_url" not in side
     assert (post.state, post.submission_id, post.public_url) == before
-    monkeypatch.setenv("ZERNIO_API_KEY", "sk_test")
-    sent = {}
-
-    def _post(url, **kw):
-        sent["body"] = kw.get("json") or {}
-        return _R(202, {"id": "ok", "status": "publishing"})
-
-    mocker.patch("fanops.post.zernio.requests.post", side_effect=_post)
-    ZernioPoster(cfg).publish(led, post.id)
-    wire = sent["body"]
-    assert wire["content"] == want
-    assert wire["platforms"][0]["platformOptions"]["tags"] == labels and "tags" not in wire
+    grant(monkeypatch, "yt_intg")
+    api = google(monkeypatch, TOKEN, SESSION, ok({"id": "video_1"}))
+    YouTubePoster(cfg).publish(led, post.id)
+    snippet = json.loads(api.sent[1][2])["snippet"]
+    assert snippet["description"] == want and snippet["tags"] == labels
 
 
 def test_ig_schedule_queue_and_dryrun_match_posted_text(tmp_path):

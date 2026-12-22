@@ -360,18 +360,34 @@ def test_panel_onboarding_card_live_ready_all_check(tmp_path, monkeypatch):
     assert "✓" in html
 
 
-def test_panel_youtube_checklist_when_no_youtube_discovered(tmp_path, monkeypatch):
+def test_panel_shows_each_youtube_channels_connection_and_its_command(tmp_path, monkeypatch):
+    from youtube_fakes import grant
+
+    cfg = _clean(monkeypatch, tmp_path)  # no Zernio key: YouTube does not wait for one
+    grant(monkeypatch, "UC1")
+    on = {"integrations": {"youtube": "UC1"}, "backends": {"youtube": "youtube"}, "persona": "v"}
+    row = {"account_id": "", "platforms": ["youtube"], "status": "active"}
+    _seed(cfg, [{"handle": "on", **row, **on}, {"handle": "off", **row}])
+    html = " ".join(_client(cfg).get("/golive").get_data(as_text=True).split())
+    assert "✓ on connected" in html
+    assert "○ off not connected — <code>fanops youtube connect off</code>" in html
+    ready = {c.handle: (c.ready, c.first_blocker) for c in views_golive.golive_status(cfg).channels}
+    assert ready["on"] == (True, "")
+    assert ready["off"][0] is False and "`fanops youtube connect off`" in ready["off"][1]
+
+
+def test_discover_never_offers_a_youtube_channel_zernio_holds(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
     monkeypatch.setenv("ZERNIO_API_KEY", "zk")
-    _zernio_offline(monkeypatch)
-    _seed(cfg, [{"handle": "yt", "account_id": "", "platforms": ["youtube"], "status": "active"}])
+    held = [("ig_1", "Mark", "instagram"), ("yt_1", "Moh", "youtube")]
     monkeypatch.setattr(
         golive.zernio,
         "zernio_list_accounts",
-        lambda c: [type("R", (), {"id": "ig_1", "name": "Mark", "platform": "instagram"})()],
+        lambda c: [type("R", (), {"id": i, "name": n, "platform": p})() for i, n, p in held],
     )
-    r = _client(cfg).post("/golive/discover")
-    assert b"youtube-checklist" in r.data
+    found = golive.discover_channels(cfg).detail
+    assert [c.platform for c in found["channels"]] == ["instagram"]
+    assert "fanops youtube connect" in found["notes"][0]
 
 
 def test_panel_persona_tab_link_when_unlinked(tmp_path, monkeypatch):

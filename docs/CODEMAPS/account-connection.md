@@ -1,28 +1,37 @@
 > Rewritten 2026-12-19 — invariants map, not auto-synced. When prose and code disagree, the code is right.
 
-<!-- Generated: 2026-06-21 | Rewritten: 2026-12-19 | Files scanned: config.py, accounts.py, post/zernio.py, post/run.py, studio/golive.py, reconcile_mirror.py, track.py, doctor.py | Full guide: docs/INSTAGRAM_CONNECT.md -->
+<!-- Generated: 2026-06-21 | Rewritten: 2026-12-19 | Files scanned: config.py, accounts.py, post/zernio.py, post/youtube.py, post/run.py, studio/golive.py, reconcile_mirror.py, track.py, doctor.py | Full guide: docs/INSTAGRAM_CONNECT.md -->
 # FanOps Account Connection
 
 How a fan account becomes **publishable**, and what a channel still routed to a retired backend does.
 Plain-language versions: [`../INSTAGRAM_CONNECT.md`](../INSTAGRAM_CONNECT.md),
-[`../YOUTUBE_CONNECT.md`](../YOUTUBE_CONNECT.md). Operator procedure:
-[`../design/zernio-switchover.md`](../design/zernio-switchover.md#what-the-operator-does).
+[`../YOUTUBE_CONNECT.md`](../YOUTUBE_CONNECT.md). Operator procedures:
+[`../design/zernio-switchover.md`](../design/zernio-switchover.md#what-the-operator-does) for Instagram and TikTok,
+[`../../README.md`](../../README.md#connecting-youtube) for YouTube.
 
-## Publishing routes through Zernio ONLY
+## Two live backends, each with its own platforms
 
 ```text
 clip --crosspost--> Post(account_id = accounts.json integrations[platform])
                          |
-                  post/run.py publish --> Zernio account (Zernio holds the token) --> IG / TikTok / YouTube
+                  post/run.py publish --> Zernio account (Zernio holds the token) --> Instagram / TikTok
+                                     \--> YouTube Data API (FanOps holds the token) --> YouTube
 ```
 
-- The only live backend is **Zernio** (`config.py::_LIVE_BACKENDS`); valid backends are `dryrun` and `zernio`
-  (`config.py::_VALID_BACKENDS`). FanOps sends `ZERNIO_API_KEY` and the channel's Zernio account id.
+- `config.py::_BACKEND_PLATFORMS`: **zernio** publishes Instagram and TikTok (`ZERNIO_API_KEY` and the channel's Zernio
+  account id); **youtube** publishes YouTube (the OAuth client in `.env`, and the channel's refresh token in the Keychain).
+- A stored backend that does not publish its platform routes nowhere (`accounts.py::Accounts.effective_provider`).
+  `Accounts.unserved_routes` feeds a doctor WARN and the Go-Live card; it blocks no other channel.
 - `meta_graph.py` (`META_GRAPH_TOKEN`) is **read-only** (Instagram tag activity remesure, `fanops map-media`,
   `fanops verify-live`) — no publish path, not referenced in `post/` or `crosspost.py`. A Meta token that can
   publish does NOT make FanOps publish. Hashtag Layer A measures through Graph Hashtag Search first, then Safari.
 
-## "Connected" = TWO states (publishing needs both)
+## "Connected"
+
+**YouTube** is one step: `fanops youtube connect <handle>` (`post/youtube.py::connect`) stores the refresh token and writes
+`integrations.youtube` = the channel id and `backends.youtube` = `youtube`.
+
+**Instagram and TikTok** are two states, and publishing needs both:
 
 | # | State | Where | Credential? |
 |---|-------|-------|-------------|
@@ -53,7 +62,7 @@ backend (or a backend without an id) ⇒ an unmapped account is structurally unp
 - **is surfaced, not blocking** — it is not a `validate()` problem (that would block every run).
   `accounts.py::Accounts.retired_routes` feeds a doctor WARN and the Go-Live card, both worded by
   `accounts.py::retired_route_note` (the operator steps: connect the account in Zernio, then Go-Live →
-  Discover → Adopt);
+  Discover → Adopt; for YouTube, `fanops youtube connect <handle>`);
 - **clears on Adopt** — Adopt with the confirm ticked rewrites it to `zernio` + the Zernio id.
   `accounts.py::set_backend` refuses a retired backend.
 

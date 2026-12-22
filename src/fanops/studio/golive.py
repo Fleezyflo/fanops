@@ -32,6 +32,7 @@ from datetime import UTC
 
 from fanops import secret_provider
 from fanops.accounts import (
+    YOUTUBE_CONNECT,
     Accounts,
     load_accounts_safe,
     write_integration,
@@ -55,7 +56,7 @@ from fanops.accounts import (
     set_status as _accounts_set_status,
 )
 from fanops.autopilot import set_env_var, unset_env_var
-from fanops.config import _LIVE_BACKENDS, Config
+from fanops.config import _BACKEND_PLATFORMS, _LIVE_BACKENDS, Config
 from fanops.errors import (
     CONTROL_FILE_ERRORS,
     CONTROL_WRITE_ERRORS,
@@ -71,8 +72,6 @@ from fanops.post import zernio
 from fanops.post.zernio import ZERNIO_ERRORS
 from fanops.settings import OPERATOR_FLAGS
 from fanops.studio.actions_common import ActionResult
-
-_PLATFORM_VALUES = frozenset(p.value for p in Platform)  # the platforms FanOps can route (M3)
 
 
 def _dual_write(cfg: Config, key: str, value: str) -> str | None:
@@ -166,7 +165,7 @@ def refresh_zernio_accounts(cfg: Config) -> ActionResult:
 
 def set_account_backend(cfg: Config, handle: str, platform: str, backend: str, confirmed: bool = False) -> ActionResult:
     """Route ONE (handle, platform) channel to a poster BACKEND from the Go-Live tab. Setting it to a LIVE
-    backend (zernio) is a per-account 'go live' — GATED, mirroring go_live: (1) that
+    backend (zernio, youtube) is a per-account 'go live' — GATED, mirroring go_live: (1) that
     backend's creds must be present, (2) an explicit confirm. A blank / 'default' backend CLEARS the
     override (back to the global FANOPS_POSTER) and needs neither. Unknown handle / platform / backend ->
     a clean one-line error, never a 500."""
@@ -176,9 +175,8 @@ def set_account_backend(cfg: Config, handle: str, platform: str, backend: str, c
     bk = (backend or "").strip().lower()
     is_live = bk in _LIVE_BACKENDS
     if is_live:
-        if not cfg.backend_has_creds(bk):  # name the right key per backend
-            need = {"zernio": "ZERNIO_API_KEY"}.get(bk, "the backend's API key")
-            return ActionResult(ok=False, error=f"not ready — connect {bk} first (set {need}).")
+        if not cfg.backend_has_creds(bk):
+            return ActionResult(ok=False, error=f"not ready — connect {bk} first (set {cfg.auth_key_name_for(bk)}).")
         if not confirmed:
             return ActionResult(
                 ok=False,
@@ -440,9 +438,15 @@ def discover_channels(cfg: Config) -> ActionResult:
             notes.append(f"{name}: could not list channels ({str(exc)[:120]})")
             continue
         for r in remote:
-            if r.platform not in _PLATFORM_VALUES:  # M3: a platform FanOps can't model isn't
-                notes.append(f"{name}: skipped {r.name} — unsupported platform {r.platform!r}")
-                continue  # routable -> classify into notes, never adoptable
+            # A platform this provider does not publish for FanOps is a note, never adoptable.
+            if r.platform not in _BACKEND_PLATFORMS[name]:
+                why = (
+                    f"YouTube connects with `{YOUTUBE_CONNECT} <handle>`"
+                    if r.platform == Platform.youtube.value
+                    else f"unsupported platform {r.platform!r}"
+                )
+                notes.append(f"{name}: skipped {r.name} — {why}")
+                continue
             suggested = _norm_handle(r.name)
             match, mapped = _match_channel(accts, r.id, r.platform, suggested)
             channels.append(

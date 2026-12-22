@@ -174,6 +174,8 @@ class Settings(BaseSettings):
     META_IG_USER_ID: str | None = None
     META_GRAPH_URL: str = ""
     YOUTUBE_API_KEY: str | None = None
+    YOUTUBE_CLIENT_ID: str | None = None
+    YOUTUBE_CLIENT_SECRET: str | None = None
     FANOPS_CORPUS_TARGET: int = 80
     FANOPS_HASHTAG_SCRAPE_TRY_CAP: int = 25
     FANOPS_HASHTAG_SCRAPE_COTAG_ENQUEUE: int = 40
@@ -242,6 +244,8 @@ class Settings(BaseSettings):
         "META_GRAPH_TOKEN",
         "META_IG_USER_ID",
         "YOUTUBE_API_KEY",
+        "YOUTUBE_CLIENT_ID",
+        "YOUTUBE_CLIENT_SECRET",
         "FANOPS_IG_SCRAPE_USER",
         "SENTRY_DSN",
         "XDG_CACHE_HOME",
@@ -466,21 +470,11 @@ def _strict_field(name: str, fn, v: object) -> str:
         ) from exc
 
 
-def _is_resolved_secret_key(key: str) -> bool:
-    return key in _BASE_SECRET_KEYS or key.startswith("META_GRAPH_TOKEN__")
-
-
-_BASE_SECRET_KEYS = frozenset({"ZERNIO_API_KEY", "META_GRAPH_TOKEN"})
-
-
 def _enriched_env(raw: dict[str, str]) -> dict[str, str]:
-    from fanops.secret_provider import resolve_secret
+    from fanops.secret_provider import SECRET_KEYS, is_secret_env_key, resolve_secret
 
     out = dict(raw)
-    to_resolve = {k for k in out if _is_resolved_secret_key(k)} | _BASE_SECRET_KEYS
-    for key in to_resolve:
-        if not _is_resolved_secret_key(key):
-            continue
+    for key in {k for k in out if is_secret_env_key(k)} | SECRET_KEYS:
         v = out.get(key)
         env_val = v.strip() if isinstance(v, str) and v.strip() else None
         quiet = env_val is None and key not in raw

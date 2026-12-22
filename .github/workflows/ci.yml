@@ -50,7 +50,7 @@ jobs:
       - name: uv.lock matches pyproject.toml
         run: uv lock --check
       - name: Install from uv.lock
-        run: uv sync --frozen --extra dev --extra framing --extra igscrape --extra studio
+        run: uv sync --frozen --extra dev --extra framing --extra igscrape --extra studio --extra youtube
       - name: Lint (ruff, import-linter, shellcheck, actionlint, biome)
         env:
           SKIP: gitleaks          # the hook reads staged changes, and CI stages none

@@ -101,7 +101,7 @@ with real per-variant lift. Until then it shows an honest empty state — that's
 | Any | `fanops doctor` / Go-Live "4 · Readiness" — it names the exact missing piece |
 | 1 (Connect) | *Zernio auth failed* → re-enter the key · *could not reach Zernio* → try again |
 | 2 (Upload) | only video files are accepted; oversize uploads re-render the panel with a "too large" note |
-| 6 (Adopt) | Discover finds nothing → connect the account in Zernio first ([`design/zernio-switchover.md`](design/zernio-switchover.md#what-the-operator-does)) · a card names a retired route → adopt that channel with the route confirm ticked ([`GOLIVE.md`](GOLIVE.md#a-channel-still-routed-to-a-retired-backend)) |
+| 6 (Adopt) | a YouTube channel is never in Discover → `fanops youtube connect <handle>` ([README](../README.md#connecting-youtube)) · Discover finds nothing → connect the account in Zernio first ([`design/zernio-switchover.md`](design/zernio-switchover.md#what-the-operator-does)) · a card names a retired route → adopt that channel with the route confirm ticked ([`GOLIVE.md`](GOLIVE.md#a-channel-still-routed-to-a-retired-backend)) |
 | 3/4 (Prepare) | no autopilot → the gates wait in the **Gates** tab |
 | 9 (Publish) | preflight refuses a live run with no key — Readiness shows what's unset |
-| 11 (Lift) | empty is normal until the platform reports; come back later · YouTube stats fail with 412 → reconnect YouTube in Zernio and accept the analytics permission |
+| 11 (Lift) | empty is normal until the platform reports; come back later |

@@ -1,14 +1,14 @@
-# Zernio switchover: one hosted backend for publishing and stats
+# Zernio switchover: the hosted backend for Instagram and TikTok
 
 Decided 2026-12-19. Status: built in two units.
-- **Unit `zernio-switchover`:** Zernio publishes and measures Instagram, TikTok and YouTube.
+- **Unit `zernio-switchover`:** Zernio publishes and measures Instagram and TikTok.
 - **Unit `retire-postiz`:** removes Postiz.
 
 ## Decision
 
-[Zernio](https://docs.zernio.com) is FanOps's only publishing and stats backend: Instagram Reels, YouTube Shorts and
-TikTok. Zernio holds every platform's app review and OAuth tokens; FanOps sends an API key and the Zernio account
-ids. The self-hosted Postiz (Docker) is retired.
+[Zernio](https://docs.zernio.com) is FanOps's publishing and stats backend for Instagram Reels and TikTok. Zernio holds both
+platforms' app review and OAuth tokens; FanOps sends an API key and the Zernio account ids. The self-hosted Postiz (Docker)
+is retired. YouTube does not go through Zernio: [YOUTUBE_CONNECT.md](../YOUTUBE_CONNECT.md).
 
 ## Why
 
@@ -20,21 +20,18 @@ ids. The self-hosted Postiz (Docker) is retired.
   the platform's own post id. 404 of the 405 live Instagram reels already carry that id in `Post.media_id` (Postiz's
   release id is the Instagram media id), so their stats continue with no backfill.
 - Cost: usage-based billing, $6 per connected account per month for accounts 1 to 10, with a $12 monthly credit and
-  analytics included. Seven accounts (3 Instagram, 2 TikTok, 2 YouTube) cost $30 a month; five (without the retired
-  YouTube channel) cost $18 ([pricing](https://docs.zernio.com/pricing/social), Dec 2026).
+  analytics included. Five accounts (3 Instagram, 2 TikTok) cost $18 a
+  month ([pricing](https://docs.zernio.com/pricing/social), Dec 2026).
 
 ## What changes in code (unit `zernio-switchover`)
 
-1. **Routing.** `config.py::_BACKEND_PLATFORMS` lists Zernio as serving all three platforms. A channel routes by its
+1. **Routing.** `config.py::_BACKEND_PLATFORMS` lists Zernio as serving Instagram and TikTok. A channel routes by its
    accounts.json `backends` and `integrations`, set from Studio's Go-Live tab (Discover, then Adopt with confirm).
 2. **Payload** (`post/zernio.py::build_zernio_payload`), in Zernio API v2's `platformOptions` (see "Zernio API v2"):
    - **Instagram:** no platform options. One video publishes as a Reel and shares to the feed by default; the three
      tags are in `content`.
-   - **YouTube:** `title`, `visibility: public`, `madeForKids: false` and the three tags (`tags`). `content` is the
-     description, tags first. The title is the moment's hook, else the artist name, cut to 100 characters
-     (`post/zernio.py::_youtube_title`).
    - **TikTok:** privacy and the consent flags (`post/zernio.py::_tiktok_options`).
-3. **The platform's own post id.** Zernio's `platformPostId` becomes `Post.media_id` for Instagram and YouTube, at
+3. **The platform's own post id.** Zernio's `platformPostId` becomes `Post.media_id` for Instagram, at
    publish when the create body carries it (`post/run.py::_NET_POST_FIELDS` keeps it through finalize) and at
    reconcile promotion (`reconcile.py::_MEDIA_ID_PLATFORMS`).
 4. **An unconfirmed Instagram publish stays pending.** Zernio re-sends an Instagram publish it could not confirm (at 30
@@ -53,14 +50,14 @@ ids. The self-hosted Postiz (Docker) is retired.
 7. **Go-Live discovery** names a Zernio account by its `username` (`post/zernio.py::zernio_list_accounts`), so Adopt
    matches the accounts.json handle. v1 accounts have no `name` field; the display name was the fallback before.
 8. **Upload size** (unit `zernio-upload-cap`). Only TikTok keeps the 4 MB ceiling (`post/compress.py::upload_cap_bytes`,
-   `FANOPS_ZERNIO_MAX_UPLOAD_MB`), found live on Zernio's old upload route. Instagram and YouTube upload the render as
+   `FANOPS_ZERNIO_MAX_UPLOAD_MB`), found live on Zernio's old upload route. Instagram uploads the render as
    is: presign accepts up to 5 GB. The uploader applies whatever ceiling the post's publish passes it
    (`post/zernio.py::zernio_upload_media`); before this, it shrank every upload to 4 MB.
 
 ## What changes in code (unit `retire-postiz`)
 
-1. **Backends.** `config.py::_VALID_BACKENDS` is `dryrun` and `zernio`; `config.py::_LIVE_BACKENDS` is `zernio`;
-   `config.py::_RETIRED_BACKENDS` is `postiz`. `FANOPS_POSTER=postiz` is an unknown value: dryrun with a warning,
+1. **Backends.** `config.py::_VALID_BACKENDS` is `dryrun`, `zernio` and `youtube`; `config.py::_LIVE_BACKENDS` is the last
+   two; `config.py::_RETIRED_BACKENDS` is `postiz`. `FANOPS_POSTER=postiz` is an unknown value: dryrun with a warning,
    like any typo.
 2. **A channel still routed to Postiz** (in accounts.json `backends`):
    - It loads and keeps its integration id (`accounts.py::_normalize_row_backends`).
@@ -86,10 +83,10 @@ ids. The self-hosted Postiz (Docker) is retired.
    - The Postiz throttle and R2 mirror are gone. Media uploads are Zernio's presign and PUT only.
    - The 429 half of the publish circuit is gone: Zernio parks a 429 as `needs_reconcile`. The circuit now trips
      only on an unreachable provider (`post/run.py::publish_due`).
-   - `post/publish_requeue.py::_requeue_rate_limited_for_daemon` stays for rate-limited rows already in the ledger.
-     It re-queues them for now.
+   - `post/publish_requeue.py::_requeue_rate_limited_for_daemon` re-queues rate-limited rows after their cool-off: Zernio
+     parks its 429s, so these are YouTube's limits and rows already in the ledger.
 6. **Stats.**
-   - One lift-key set serves every platform (`track.py::_LIFT_KEYS`).
+   - One lift-key set serves every platform but YouTube (`track.py::_LIFT_KEYS`, `_PLATFORM_METRICS`).
    - Doctor's field-shape section reads `post/metrics/zernio_read.py::_ZERNIO_LABEL_MAP` through
      `track.py::_default_list_posts`.
 7. **Learning validation.** The first real, complete live metric writes the `metrics_confirmed` stamp
@@ -107,8 +104,6 @@ With no Postiz stats calls left, the log flood goes too.
    TikTok accounts):
    - **Instagram:** markmakmouly, perca.late and cisumwolfhom, each a Business or Creator account, with "Instagram
      login".
-   - **YouTube:** mohflow. Pick the Google identity that owns the channel and accept the analytics permission;
-     without it, YouTube stats calls fail with 412.
 3. **Adopt them in Studio.** Go-Live, then Discover, then tick each channel and Confirm. This writes `integrations` and
    `backends: zernio` for each.
 Host clean-up, done 2026-12-20:
@@ -132,7 +127,7 @@ Until it is adopted, an accounts.json channel whose `backends` still names `post
 - does not block the other channels (it is not a `validate()` problem);
 - shows on `fanops doctor` as a warning and on its Go-Live card as the note
   "{handle}/{platform} routes to Postiz, which is retired: connect the account in Zernio, then Go-Live → Discover →
-  Adopt".
+  Adopt" (for a YouTube channel: run `fanops youtube connect <handle>`).
 
 Adopting it with the route confirm ticked rewrites it to `zernio` and its Zernio id. Without the confirm only the
 id changes, and the channel still publishes nothing.
@@ -156,7 +151,7 @@ live with read-only calls on 2026-12-20; the publish shapes follow the spec, and
 |---|---|---|
 | Media upload | `POST /media/presign` → PUT | `POST /media/uploads` (with an `Idempotency-Key`) → PUT → `POST /media/uploads/{id}/complete`; `url` replaces `publicUrl` (`post/zernio.py::zernio_upload_media`) |
 | Create | `POST /posts` + `x-request-id`; 201 / 207 / 200 replay | `POST /posts` + `Idempotency-Key`; 202 for a post due now, outcome read later from its legs; no 207 (`post/zernio.py::ZernioPoster`) |
-| Options | `platformSpecificData` (TikTok `tiktokSettings`, snake_case) | `platforms[].platformOptions`, flat camelCase; YouTube tags in `platformOptions.tags` (root `tags` are Zernio labels) |
+| Options | `platformSpecificData` (TikTok `tiktokSettings`, snake_case) | `platforms[].platformOptions`, flat camelCase (root `tags` are Zernio labels) |
 | Errors | per-route bodies | one envelope, `error.{code, details, retryable}`; the duplicate's `existingPostId` is under `error.details` |
 | Post status | `GET /posts/{id}` → `{post}` | `GET /posts/{id}` → the Post; a leg's `username` and `error.message` (`post/metrics/zernio_read.py::ZernioStatusClient`) |
 | Post list | page numbers, `dateFrom` dates | cursor (`nextCursor`, `hasMore`), `fromDate`/`toDate` date-times (`post/metrics/zernio_read.py::zernio_list_posts`) |
@@ -178,14 +173,14 @@ now sent as `Idempotency-Key`, which Zernio keeps 24 h:
 ## Verification
 
 - **Unit tests (CI):**
-  - Instagram and YouTube payloads.
+  - The Instagram payload.
   - The publish that records `media_id`.
   - The unconfirmed-Instagram status.
   - Reconcile keeping the platform id.
   - The stats sweep: one request, paging, unsynced rows, a Postiz-era reel matched by `media_id`.
   - Follower counts from `GET /accounts`.
 - **Live, after the operator's steps:**
-  - The first Instagram and YouTube posts publish.
+  - The first Instagram post publishes.
   - Reconcile records the URL and `media_id`.
   - The next sweep fills metrics for both new posts and Postiz-era reels.
-  - Studio Home shows followers for every channel.
+  - Studio Home shows followers for every Instagram and TikTok channel.

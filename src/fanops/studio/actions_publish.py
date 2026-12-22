@@ -7,7 +7,7 @@ from fanops.config import Config
 from fanops.errors import LEDGER_ERRORS, AuthError, NoStatusBackendError, PosterConfigError, fail_open
 from fanops.ledger import Ledger
 from fanops.log import get_logger
-from fanops.models import ErrorKind, PostState, is_real_submission_id
+from fanops.models import ErrorKind, Platform, PostState, is_real_submission_id
 from fanops.post.zernio import ZERNIO_ERRORS
 from fanops.studio.actions_common import ActionResult
 
@@ -87,10 +87,12 @@ def _studio_publish_guard(cfg: Config, post=None) -> str | None:
     if not cfg.is_live:
         return "Not live — flip Go Live before publishing. Nothing reaches social in dryrun."
     if post is not None:
-        from fanops.accounts import Accounts
+        from fanops.accounts import Accounts, youtube_connect_note
         from fanops.post.run import _post_provider
 
         accts = Accounts.load(cfg)
+        if post.platform is Platform.youtube and not accts.channel_provider_if_ready(post.account, post.platform):
+            return youtube_connect_note(post.account)
         prov = _post_provider(cfg, accts, post)
         if prov == "dryrun":
             return f"{post.account} on {post.platform.value} routes to dryrun — map the channel in Go Live → Accounts."

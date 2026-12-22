@@ -47,7 +47,7 @@ At this point you have a full content pipeline with zero external dependencies. 
 
 ## Path A — Zernio (hosted; publishes AND learns)
 
-The full path: [Zernio](https://docs.zernio.com) publishes your clips to Instagram, TikTok and YouTube **and**
+The full path: [Zernio](https://docs.zernio.com) publishes your clips to Instagram and TikTok **and**
 reads the per-post analytics that drive the learning loop (lift-by-variant, amplify, reconcile). Zernio holds
 each platform's app review and OAuth tokens; FanOps holds only the Zernio API key and each account's Zernio
 id. Billing and cost: [`design/zernio-switchover.md`](design/zernio-switchover.md).

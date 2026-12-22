@@ -41,8 +41,8 @@
     <summary class="step-summary">1 · Connect Zernio
       {%- if status.zernio_key_set %} <span class="step-done">✓ Zernio</span>{% else %} <span class="step-pending">○ not connected</span>{% endif %}</summary>
     <div class="scheduler-zernio">
-      <p class="muted"><strong>Zernio</strong> — the hosted scheduler that publishes and measures <strong>Instagram</strong>,
-        <strong>TikTok</strong> and <strong>YouTube</strong> (Zernio holds each platform's app review and OAuth). Connect
+      <p class="muted"><strong>Zernio</strong> — the hosted scheduler that publishes and measures <strong>Instagram</strong>
+        and <strong>TikTok</strong> (Zernio holds each platform's app review and OAuth). Connect
         your accounts inside Zernio's own dashboard, then paste your Zernio API key here. Key only (hosted) — stored
         write-only, tested, never shown.
         {% if status.zernio_key_set %}<span class="ok">● connected</span>{% else %}<span class="muted">○ not connected</span>{% endif %}</p>
@@ -64,8 +64,8 @@
       <summary class="step-summary">2 · Add an account
         {%- if status.accounts %} <span class="step-done">✓ {{ status.accounts|length }} active</span>{% endif %}</summary>
       <p class="muted">Add a handle and tick the platforms it posts to — no JSON editing. It lands active,
-        then its card below walks you through the rest. (FanOps never logs into the social network; Zernio
-        holds the channel auth.)</p>
+        then its card below walks you through the rest. (FanOps never asks for a social network's password: Zernio
+        signs in Instagram and TikTok, and Google signs in YouTube.)</p>
       <form hx-post="{{ url_for('do_golive_account_add') }}" hx-target="#golive-panel" hx-swap="outerHTML">
         <label>Handle <input type="text" name="handle" placeholder="@newaccount" size="20"></label>
         <span class="platforms">
@@ -99,12 +99,18 @@
       <button type="submit" class="primary">Discover channels (Zernio)</button>
     </form>
     {% set discovered = result.detail.get('channels') if (result and result.detail and result.detail.get('channels') is not none) else none %}
-    {% set yt_wanted = status.accounts|map(attribute='channels')|sum(start=[])|selectattr('platform', 'equalto', 'youtube')|list|length > 0 %}
-    {% set yt_discovered = discovered|selectattr('platform', 'equalto', 'youtube')|list if discovered is not none else [] %}
-    {% if yt_wanted and discovered is not none and yt_discovered|length == 0 %}
-      <div class="youtube-checklist banner" role="note">
-        <strong>YouTube:</strong> your account targets YouTube but Discover found no YouTube channels on the
-        connected scheduler — map a YouTube integration manually in its card below or connect YouTube inside Zernio first.
+    {% set youtube = status.channels|selectattr('platform', 'equalto', 'youtube')|list %}
+    {% if youtube %}
+      <div id="youtube-connect" class="youtube-checklist banner" role="note">
+        <div>
+          <strong>YouTube</strong> publishes through the YouTube API, not Zernio. Connect each channel once, in a terminal
+          on this Mac:
+          <ul>
+            {% for ch in youtube %}
+            <li>{% if ch.creds %}✓ {{ ch.handle }} connected{% else %}○ {{ ch.handle }} not connected — <code>fanops youtube connect {{ ch.handle }}</code>{% endif %}</li>
+            {% endfor %}
+          </ul>
+        </div>
       </div>
     {% endif %}
     {% if discovered is not none %}

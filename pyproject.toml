@@ -76,6 +76,12 @@ keyring = ["keyring>=25.0"]
 igscrape = ["instagrapi>=2.18.12"]
 # The keeper's tool: `fanops.daemon` runs `uv sync` from the production venv. Same version as [tool.uv] required-version.
 deploy = ["uv==0.14.0"]
+# Direct YouTube publishing (fanops.post.youtube): the Data API client and the desktop OAuth flow. OPTIONAL + lazy.
+# Its refresh tokens live in the keyring, so a machine that connects a channel needs [keyring] as well.
+youtube = [
+    "google-api-python-client>=2.204.1",
+    "google-auth-oauthlib>=1.6.0",
+]
 
 [project.scripts]
 fanops = "fanops.cli:main"

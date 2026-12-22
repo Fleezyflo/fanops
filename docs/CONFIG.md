@@ -14,6 +14,7 @@ hardcoded total rots; the `FANOPS_*` name-set here is instead enforced against t
 |-------|----------------|----------------------------------|----------|
 | [asr] | Transcribe (clip path) | Per-source `SourceState.error`; `ToolchainMissingError`; doctor fails faster-whisper | `transcribe.py` module docstring, `transcribe.py::_fw_available`; `doctor.py::_assemble_doctor_checks` |
 | [framing] | `cfg.smart_framing` ON | `_framing_runtime_or_raise` fails loud; OFF → centered crop fail-open | `framing.py` module docstring, `framing.py::_framing_runtime_or_raise`; `pyproject.toml` `[framing]` |
+| [youtube] + [keyring] | A YouTube channel | `fanops youtube connect` cannot run or store the grant; the channel stays not connected | `post/youtube.py`; `secret_provider.py`; `daemon.py::_DEPLOY_EXTRAS` installs both in production |
 | [studio] | `fanops studio` server | `studio.app` imports Flask; `cmd_studio` → `create_app`; missing → `ImportError` | `pyproject.toml:21-22`; `cli.py::cmd_studio` |
 
 ## Bootstrap (process environment only)
@@ -30,9 +31,11 @@ Hand-editing `.env` while a long-lived process runs requires restart; Studio go-
 | Var | Default | Effect | Set |
 |---|---|---|---|
 | `FANOPS_LIVE` | derived | THE dryrun↔live switch (set only through `go_live`, confirm-gated) | S |
-| `FANOPS_POSTER` | `dryrun` | Legacy global poster backend: `dryrun` or `zernio`. Any other value reads as dryrun + a warning. Studio can UNSET (clear) only | .env |
-| `ZERNIO_API_URL` | `https://api.zernio.com/v2` | Zernio API base (Instagram, TikTok, YouTube) | .env |
+| `FANOPS_POSTER` | `dryrun` | Legacy global poster backend: `dryrun`, `zernio` or `youtube`; it only reaches the platforms that backend publishes. Any other value reads as dryrun + a warning. Studio can UNSET (clear) only | .env |
+| `ZERNIO_API_URL` | `https://api.zernio.com/v2` | Zernio API base (Instagram, TikTok) | .env |
 | `ZERNIO_API_KEY` | None | Zernio API key (write-only) | S |
+| `YOUTUBE_CLIENT_ID` | None | The Google OAuth client (Desktop app) every YouTube channel is connected through: `fanops youtube connect <handle>`, after the steps in README.md → Connecting YouTube. Absent -> no YouTube channel publishes | .env |
+| `YOUTUBE_CLIENT_SECRET` | None | That client's secret (never logged) | .env |
 | `FANOPS_ZERNIO_MAX_UPLOAD_MB` | 4 | Zernio upload preflight cap (every Zernio upload) | .env |
 
 ## LLM gates (models)
@@ -151,3 +154,6 @@ scrub the key from `.env`, but **pre-existing plaintext copies are not auto-remo
 stale `KEY=...` lines in `.env` by hand (or re-save via Go-Live, which unsets them). `fanops config` labels
 a keyring-backed secret `keychain` even when a stale `.env`/`os.environ` copy remains. Non-secret config still
 lives in `.env` (owner-only `0600` after every `set_env_var` write).
+
+`fanops youtube connect` stores each channel's refresh token there too, as `YOUTUBE_REFRESH_TOKEN:<channel id>`. It is the only
+copy: a machine without the `[keyring]` extra cannot connect a channel.

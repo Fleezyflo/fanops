@@ -1,6 +1,6 @@
 # FanOps
 
-**MOH FLOW FAN OPS** — an intelligent clip + cross-post engine for fan accounts. FanOps ingests long-form video, picks the best moments, cuts platform-ready clips (per-account length, framing, and hooks), writes captions, and cross-posts to Instagram, TikTok and YouTube (via Zernio). A local web cockpit (**FanOps Studio**) is where you review clips, approve the queue, schedule posts, manage personas, and go live — without touching JSON or env vars by hand.
+**MOH FLOW FAN OPS** — an intelligent clip + cross-post engine for fan accounts. FanOps ingests long-form video, picks the best moments, cuts platform-ready clips (per-account length, framing, and hooks), writes captions, and cross-posts to Instagram and TikTok (via Zernio) and YouTube (via the YouTube Data API). A local web cockpit (**FanOps Studio**) is where you review clips, approve the queue, schedule posts, manage personas, and go live — without touching JSON or env vars by hand.
 
 ## Requirements
 
@@ -21,7 +21,7 @@ Prototype acceptance path — full checklist in **[docs/design/v0.1-ship-route.m
 
 1. **Install** — `python3.12 -m venv .venv && source .venv/bin/activate` then `pip install -e '.[dev,studio,asr,framing]'`
 2. **Doctor** — `fanops doctor` exits 0 (green)
-3. **Studio + Go Live intake (S04)** — `fanops studio --install` → http://127.0.0.1:8787; Go-Live tab: connect Zernio (API key, **Save & test**), then **Discover** → **Adopt** each channel connected in Zernio; channel readiness matrix shows all active channels ready
+3. **Studio + Go Live intake (S04)** — `fanops studio --install` → http://127.0.0.1:8787; Go-Live tab: connect Zernio (API key, **Save & test**), then **Discover** → **Adopt** each channel connected in Zernio, and [connect each YouTube channel](#connecting-youtube); channel readiness matrix shows all active channels ready
 4. **Upload (S02)** — Run tab: Upload video → Ingest inbox (chunked resumable upload)
 5. **Prepare + Review focus (S07)** — Run tab: Prepare everything; Review tab: bare `/review` account-first picker/auto-focus, approve selected
 6. **Schedule → publish** — Go live if not already (confirm checkbox); Schedule tab or Run tab publish with live confirm; post ships to real account
@@ -35,6 +35,41 @@ Learning ships frozen-as-built (gated P4 dims + timing; hashtag judge = live Gra
 
 After the first run: upload → prepare → review/approve → schedule (if needed) → run pass. The Studio **Home** tab shows counts and links to whatever needs attention.
 
+## Connecting YouTube
+
+FanOps publishes to YouTube itself, through the YouTube Data API. Steps 1 to 5 are done once; step 6 once per channel.
+
+1. **Create a project** in the [Google Cloud console](https://console.cloud.google.com/).
+2. **Enable the API:** open the [API Library](https://console.cloud.google.com/apis/library), select
+   **YouTube Data API v3** and click **Enable**.
+3. **Configure the OAuth consent screen** with the user type **External**. Then, on its
+   [Audience](https://console.developers.google.com/auth/audience) page, click **Publish app**: the publishing status must
+   read **In production**. In **Testing**, Google expires every refresh token after 7 days
+   ([Google's rule](https://developers.google.com/identity/protocols/oauth2#expiration)).
+4. **Create the OAuth client:** on the [Clients](https://console.developers.google.com/auth/clients) page click
+   **Create client**, select **Desktop app**, enter a name and click **Create**. Google shows its client ID and client secret.
+5. **Put both in the workspace `.env`** (`~/FanOps/.env` on the production Mac):
+
+   ```bash
+   YOUTUBE_CLIENT_ID=
+   YOUTUBE_CLIENT_SECRET=
+   ```
+
+6. **Connect each YouTube account:** `fanops youtube connect <handle>`. Google's consent page opens in the browser. Pick the
+   Google account and the channel, and allow both permissions. Google first warns that the app is unverified: it is your own
+   project, which Google has not reviewed. FanOps then prints the channel it connected.
+
+A hand-made install needs two more extras for this: `pip install -e '.[youtube,keyring]'`. Production has both.
+
+`fanops doctor` shows one row per YouTube channel. No Google audit is needed: since November 2, 2026, uploads from unverified
+projects are public ([revision history](https://developers.google.com/youtube/v3/revision_history)).
+
+**Quota.** One upload (`videos.insert`) costs 1 unit of a quota of its own: 100 a day per project, reset at midnight Pacific
+Time ([quota costs](https://developers.google.com/youtube/v3/determine_quota_cost)).
+
+**Hashtags.** A YouTube post is held until its three tags are counted on YouTube, which needs `YOUTUBE_API_KEY`: an API key of
+the same project, also in `.env`.
+
 ## Commands (quick reference)
 
 | Command | Purpose |
@@ -44,6 +79,7 @@ After the first run: upload → prepare → review/approve → schedule (if need
 | `fanops run` | One pipeline pass (ingest → clip → crosspost → publish due) |
 | `fanops status` | Ledger backlog counts (not a third healthy definition) |
 | `fanops daemon install` | Hands-off launchd driver (macOS) |
+| `fanops youtube connect <handle>` | Connect one account's YouTube channel ([steps](#connecting-youtube)) |
 
 Full CLI surface: `fanops --help`. Environment variables and defaults: [docs/CONFIG.md](docs/CONFIG.md).
 Machine-health channels: [docs/MACHINE_HEALTH.md](docs/MACHINE_HEALTH.md) (`/healthz` = process-only).
@@ -54,7 +90,8 @@ Machine-health channels: [docs/MACHINE_HEALTH.md](docs/MACHINE_HEALTH.md) (`/hea
 |-----|----------------|
 | [docs/RUNBOOK.md](docs/RUNBOOK.md) | First end-to-end run (canonical operator script) |
 | [docs/GOLIVE.md](docs/GOLIVE.md) | Publishing paths and safety |
-| [docs/design/zernio-switchover.md](docs/design/zernio-switchover.md) | The publishing backend (Zernio) and how to connect accounts to it |
+| [docs/design/zernio-switchover.md](docs/design/zernio-switchover.md) | The Instagram and TikTok backend (Zernio) and how to connect accounts to it |
+| [docs/YOUTUBE_CONNECT.md](docs/YOUTUBE_CONNECT.md) | How FanOps publishes to YouTube, and what happens when an upload fails |
 | [docs/MACHINE_HEALTH.md](docs/MACHINE_HEALTH.md) | Primary = doctor; projections; `/healthz` process-only |
 | [docs/ENFORCEMENT.md](docs/ENFORCEMENT.md) | What actually enforces each rule |
 | [docs/ENGINEERING_STANDARDS.md](docs/ENGINEERING_STANDARDS.md) | Craft guidance (not a gate) |

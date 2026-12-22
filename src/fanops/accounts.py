@@ -19,6 +19,7 @@ from fanops.controlio import control_file_txn, load_raw_list, write_json_atomic 
 from fanops.errors import CONTROL_FILE_ERRORS, ControlFileError
 from fanops.errors import reason as _reason
 from fanops.models import Platform, validate_account_handle
+from fanops.secret_provider import get_secret, youtube_token_key
 
 _log = logging.getLogger("fanops.accounts")
 
@@ -28,6 +29,11 @@ class AccountStatus(StrEnum):
     warming = "warming"
     active = "active"
     retired = "retired"
+
+
+def _serves(backend: str | None, platform: str | None) -> bool:
+    """False only for a known live backend asked about a platform it does not publish."""
+    return platform is None or backend not in _BACKEND_PLATFORMS or platform in _BACKEND_PLATFORMS[backend]
 
 
 def _canonicalize_accounts_raw(raw: dict) -> bool:
@@ -251,8 +257,10 @@ class Accounts:
         backend; a NEW deployment (go_live writes FANOPS_LIVE, not FANOPS_POSTER) has none, so an explicit
         provider is REQUIRED there. Retires with the legacy var. A channel routed to a RETIRED backend is
         None too and never bridges: its stored integration id belongs to that backend, so sending it to the
-        global would mis-target the post (retired_routes surfaces it; Go-Live Adopt re-routes it)."""
-        if self._stored_backend(handle, platform) in _RETIRED_BACKENDS:
+        global would mis-target the post (retired_routes surfaces it; Go-Live Adopt re-routes it). A channel whose
+        stored backend does not publish its platform is None for the same reason (unserved_routes)."""
+        stored = self._stored_backend(handle, platform)
+        if stored in _RETIRED_BACKENDS or not _serves(stored, platform.value if platform else None):
             return None
         explicit = self.resolve_backend(handle, platform)
         if explicit:
@@ -282,8 +290,9 @@ class Accounts:
         """*** THE ONE per-channel capability the publish PRODUCER and the reconcile CONSUMER share (RC-3b). ***
 
         The provider that will BOTH publish AND be reconciled for this (handle, platform): its
-        effective_provider (M3) resolves to a LIVE backend AND that backend's creds are present. None
-        otherwise — no provider, a non-live `dryrun` route, or a live provider with no key.
+        effective_provider (M3) resolves to a LIVE backend AND that backend's creds are present, for YouTube the
+        channel's own refresh token included. None otherwise — no provider, a non-live `dryrun` route, or a live
+        provider with no key.
 
         This is a CONTRACT, not a convenience: a post may enter `submitting` ONLY on a channel this admits,
         because reconcile — the SOLE resolver of `submitting`, gated on `cfg.is_live_backend` — runs ONLY
@@ -293,7 +302,29 @@ class Accounts:
         decision (`backend_has_creds`) lives HERE, once — duplicating it at the producer is exactly the
         divergence RC-3b was."""
         prov = self.effective_provider(handle, platform)
-        return prov if prov and self.cfg.backend_has_creds(prov) else None
+        if not prov or not self.cfg.backend_has_creds(prov):
+            return None
+        return None if prov == "youtube" and not self._has_youtube_token(handle) else prov
+
+    def _has_youtube_token(self, handle: str) -> bool:
+        """True when the keyring holds the refresh token of the YouTube channel this handle is mapped to."""
+        try:
+            channel_id = self.resolve_account_id(handle, Platform.youtube)
+        except KeyError:
+            return False  # not mapped to a channel yet
+        return get_secret(youtube_token_key(channel_id)) is not None
+
+    def unserved_routes(self) -> list[tuple[str, str]]:
+        """(handle, platform) of every channel whose accounts.json backend does not publish that platform, on any
+        account not itself retired. Same rules as retired_routes: it loads, keeps its id, routes nowhere, and is NOT a
+        validate() problem. unserved_route_note words it for the doctor and the Go-Live tab."""
+        return [
+            (a.handle, plat)
+            for a in self.accounts
+            if a.status is not AccountStatus.retired
+            for plat, b in a.backends.items()
+            if not _serves(b, plat)
+        ]
 
     def retired_routes(self) -> list[tuple[str, str]]:
         """(handle, platform) of every channel whose accounts.json backend names a RETIRED backend, on any
@@ -513,12 +544,29 @@ def write_integration(cfg: Config, handle: str, platform: str, integration_id: s
 
 
 RETIRED_ROUTE_FIX = "connect the account in Zernio, then Go-Live → Discover → Adopt"
+YOUTUBE_CONNECT = "fanops youtube connect"
+
+
+def youtube_connect_note(handle: str) -> str:
+    """The ONE operator line for a YouTube channel that cannot publish yet, whatever its stored route says."""
+    return (
+        f"{handle}/youtube not connected: YouTube publishes through the YouTube API — run `{YOUTUBE_CONNECT} {handle}`"
+    )
 
 
 def retired_route_note(handle: str, platform: str) -> str:
     """The ONE operator line for a channel accounts.json routes to a retired backend (Accounts.retired_routes):
     the doctor WARN and the Go-Live tab both print it, so the two surfaces cannot word it differently."""
+    if platform == Platform.youtube.value:
+        return youtube_connect_note(handle)
     return f"{handle}/{platform} routes to Postiz, which is retired: {RETIRED_ROUTE_FIX}"
+
+
+def unserved_route_note(handle: str, platform: str) -> str:
+    """The ONE operator line for a channel in Accounts.unserved_routes, for the doctor WARN and the Go-Live tab."""
+    if platform == Platform.youtube.value:
+        return youtube_connect_note(handle)
+    return f"{handle}/{platform} routes to a backend that does not publish {platform}: {RETIRED_ROUTE_FIX}"
 
 
 def set_backend(cfg: Config, handle: str, platform: str, backend: str) -> str:
@@ -537,6 +585,8 @@ def set_backend(cfg: Config, handle: str, platform: str, backend: str) -> str:
     clearing = backend in ("", "default")
     if not clearing and backend not in _VALID_BACKENDS:
         raise ValueError(f"unknown backend: {backend!r} (valid: {', '.join(sorted(_VALID_BACKENDS))})")
+    if not _serves(backend, platform):
+        raise ValueError(f"{backend} does not publish {platform}")
     p = cfg.accounts_path
     with _accounts_txn(cfg):  # serialize: load INSIDE the lock (no lost update)
         raw, accounts = _load_raw_accounts(p)

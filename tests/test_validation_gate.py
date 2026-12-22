@@ -8,6 +8,7 @@ import pytest
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Platform, Post, PostState
+from fanops.post.metrics.youtube_read import _STATS
 from fanops.post.metrics.zernio_read import _ZERNIO_LABEL_MAP
 from fanops.track import _PLATFORM_METRICS, _missing_high_weight, _shape_proves_learning, pull_metrics, record_metrics
 from fanops.track import _shape_proves_learning as _P
@@ -132,11 +133,11 @@ def test_likes_only_live_metrics_do_not_unfreeze(tmp_path, monkeypatch):
 
 
 def test_capability_map_lockstep_with_read_maps():
-    # MOL-16: capability follows the label map — every platform's metrics come from Zernio, so each shares
-    # _ZERNIO_LABEL_MAP's values. No hand-added keys (Graph-era retention on IG is gone).
+    # MOL-16: capability follows the label map — Zernio's _ZERNIO_LABEL_MAP, and for YouTube the Data API's _STATS.
+    # No hand-added keys (Graph-era retention on IG is gone).
     zernio_keys = frozenset(_ZERNIO_LABEL_MAP.values())
     assert _PLATFORM_METRICS[Platform.instagram] == zernio_keys
-    assert _PLATFORM_METRICS[Platform.youtube] == zernio_keys
+    assert _PLATFORM_METRICS[Platform.youtube] == frozenset(_STATS.values())
     assert _PLATFORM_METRICS[Platform.facebook] == zernio_keys
     assert _PLATFORM_METRICS[Platform.twitter] == zernio_keys
     assert _PLATFORM_METRICS[Platform.tiktok] == zernio_keys
@@ -223,11 +224,12 @@ def test_tiktok_missing_key_list_excludes_retention_but_keeps_saves(tmp_path):
     assert m["lift_missing_keys"] == ["saves"]  # saves listed, retention NOT (platform can't emit it)
 
 
-def test_youtube_treated_like_tiktok_not_held_to_retention():
-    # MOL-16 corollary: youtube is measured via Zernio with retention unavailable — a "not TikTok" check
-    # would wrongly require retention here. reach+saves proves; retention is never a youtube gap.
-    assert _P({"lift_score": 1.0, "reach": 5000, "saves": 40}, platform=Platform.youtube) is True
-    assert _missing_high_weight({"reach": 5000, "saves": 40, "shares": 12}, None, Platform.youtube) == []
+def test_a_youtube_row_has_no_gap_and_no_proof():
+    # The Data API counts views, likes and comments: no primary is ever missing, and none ever proves the shape.
+    row = {"lift_score": 1.0, "views": 5000, "likes": 40, "comments": 3}
+    assert _missing_high_weight(row, None, Platform.youtube) == []
+    assert _P(row, platform=Platform.youtube) is False
+    assert _P(row, weights={"views": 1.0}, platform=Platform.youtube) is True  # tuned to a count it does send
 
 
 def test_ig_retention_flag_off_ig_proves_without_retention():

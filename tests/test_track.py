@@ -332,7 +332,7 @@ def test_pull_default_binding_requires_key(tmp_path, monkeypatch):
             parent_id="c",
             account="a",
             account_id="1",
-            platform=Platform.youtube,
+            platform=Platform.tiktok,
             caption="x",
             state=PostState.published,
             submission_id="s1",
@@ -390,7 +390,7 @@ def _zernio_env(monkeypatch):
     monkeypatch.delenv("BLOTATO_API_KEY", raising=False)
 
 
-def _sweep(sid, analytics, platform="youtube"):
+def _sweep(sid, analytics, platform="tiktok"):
     # One page of Zernio's GET /metrics/posts (v2 getPostMetrics): one row per publication, matched by postId.
     return {
         "data": [{"postId": sid, "platform": platform, "syncStatus": "synced", "metrics": analytics}],
@@ -400,13 +400,13 @@ def _sweep(sid, analytics, platform="youtube"):
 
 
 def _published(pid, sid):
-    # What these verify (id threading, lift compute) is reader-generic; YouTube is one Zernio-read platform.
+    # What these verify (id threading, lift compute) is reader-generic; TikTok is one Zernio-read platform.
     return Post(
         id=pid,
         parent_id="c",
         account="a",
         account_id="1",
-        platform=Platform.youtube,
+        platform=Platform.tiktok,
         caption="x",
         state=PostState.published,
         submission_id=sid,
@@ -587,7 +587,7 @@ def test_pull_metrics_zernio_computes_lift_score(tmp_path, monkeypatch, mocker):
 def _pub_at(led, pid="p1", sub="s_A", pub=_PUB, state=PostState.published, platform=Platform.instagram, **kw):
     # R1: synthetic https permalink satisfies the terminal-with-URL invariant. kw can override
     # if a specific test wants a different URL. `platform` defaults to IG (most callers inject list_posts
-    # so routing is moot); a caller exercising the DEFAULT reader binding passes youtube (Leg 2: IG->Graph).
+    # so routing is moot); a caller exercising the DEFAULT reader binding passes tiktok.
     kw.setdefault("public_url", f"https://www.instagram.com/p/{pid}/")
     led.add_post(
         Post(
@@ -779,7 +779,7 @@ def test_cmd_track_prints_series_and_degraded_summary(tmp_path, monkeypatch, moc
     _zernio_env(monkeypatch)
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
-        _pub_at(led, sub="sid1", platform=Platform.youtube)  # published 2026-01-01 -> well past 4h
+        _pub_at(led, sub="sid1", platform=Platform.tiktok)  # published 2026-01-01 -> well past 4h
     mocker.patch("requests.get", return_value=_R(200, _sweep("sid1", {"shares": 7})))
     cmd_track(cfg, "30d")
     out = capsys.readouterr().out
@@ -801,7 +801,7 @@ def test_cmd_track_threads_analyzed_post_ids_too(tmp_path, monkeypatch, mocker):
                 parent_id="c",
                 account="a",
                 account_id="1",
-                platform=Platform.youtube,
+                platform=Platform.tiktok,
                 caption="x",
                 state=PostState.analyzed,
                 submission_id="sidA",

@@ -75,6 +75,8 @@ _NON_FLAG_LEAKY = (
     "META_GRAPH_URL",
     "FANOPS_GC_KEEP_DAYS",  # content-lifecycle Phase 3: a repo .env value must not leak into the gc-window tests
     "YOUTUBE_API_KEY",  # tag_activity: a leaked key would point a unit test at the live YouTube API
+    "YOUTUBE_CLIENT_ID",  # with the secret, a leaked pair makes every YouTube channel one token from live
+    "YOUTUBE_CLIENT_SECRET",
     "SENTRY_DSN",  # a leaked DSN would send the suite's deliberate failures to the operator's Sentry project
     "FANOPS_CONCURRENT_SOURCES",
     "FANOPS_CONCURRENT_WORKERS",

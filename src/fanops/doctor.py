@@ -14,13 +14,14 @@ import logging
 import shutil
 from datetime import UTC, datetime, timedelta
 
-from fanops.accounts import Accounts, retired_route_note
+from fanops.accounts import Accounts, retired_route_note, unserved_route_note, youtube_connect_note
 from fanops.config import Config
 from fanops.daemon import LAUNCHCTL_ERRORS
 from fanops.errors import CONTROL_FILE_ERRORS, ControlFileError
 from fanops.escalation import EscalationPosture, decide
 from fanops.health_projectors import sending_backend_label
 from fanops.health_types import DepHealth
+from fanops.models import Platform
 from fanops.personas import Personas
 from fanops.post.zernio import ZERNIO_ERRORS
 from fanops.validation_gate import learning_validated
@@ -175,6 +176,26 @@ def _zernio_reach_check(cfg: Config, *, auth=None):
             logging.getLogger("fanops.doctor").debug("zernio reach probe failed: %s", e)
             return _check(lbl, False, f"Zernio probe error ({str(e)[:120]}); see docs/design/zernio-switchover.md.")
         raise
+
+
+def _route_checks(accts: Accounts) -> list[dict]:
+    """One row per active YouTube channel, connected or not, and one per other channel whose stored backend routes
+    nowhere. WARN, never FAIL: every other channel keeps publishing, and validate() (which blocks runs) does not see it."""
+    notes = {(h, p): retired_route_note(h, p) for h, p in accts.retired_routes()}
+    notes |= {(h, p): unserved_route_note(h, p) for h, p in accts.unserved_routes()}
+    connected = []
+    for a in accts.active():
+        if Platform.youtube not in a.platforms:
+            continue
+        if accts.channel_provider_if_ready(a.handle, Platform.youtube):
+            connected.append(_check(f"{a.handle}/youtube connected to the YouTube API", True))
+        else:
+            notes[a.handle, "youtube"] = youtube_connect_note(a.handle)
+    docs = {"youtube": "see README.md, Connecting YouTube"}
+    return connected + [
+        _check(note, severity="warn", hint=docs.get(platform, "see docs/design/zernio-switchover.md"))
+        for (_, platform), note in notes.items()
+    ]
 
 
 _DAEMON_STALE_TICKS = 3  # heartbeat older than this many install intervals == dead pump (mirrors daemon.status)
@@ -901,12 +922,12 @@ def _assemble_doctor_checks(
     try:
         accts = Accounts.load(cfg)
         problems = accts.validate()
-        retired = accts.retired_routes()
+        routes = _route_checks(accts)
     except CONTROL_FILE_ERRORS as e:  # malformed accounts.json -> a check failure, not a crash
         if decide("operator", 0) is EscalationPosture.nonzero:
             logging.getLogger("fanops.doctor").debug("accounts.json validate failed: %s", e)
             problems = [str(e)[:160]]
-            retired = []
+            routes = []
         else:
             raise
     checks.append(
@@ -916,12 +937,7 @@ def _assemble_doctor_checks(
             "; ".join(problems) + " — add accounts + map each channel in the Studio Go-Live tab",
         )
     )
-    # A channel still routed to a retired backend routes nowhere until adopted to Zernio. WARN, never FAIL:
-    # every other channel keeps publishing, and validate() (which blocks runs) deliberately does not see it.
-    for handle, platform in retired:
-        checks.append(
-            _check(retired_route_note(handle, platform), severity="warn", hint="see docs/design/zernio-switchover.md")
-        )
+    checks.extend(routes)
     # personas.json valid — same MOL-79 surface as accounts: per-row skips promote via validate(),
     # corrupt JSON / wrong top-level shape fail the check (never a silent pass).
     try:
