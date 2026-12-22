@@ -126,7 +126,7 @@ def test_never_500_on_source_thumb(tmp_path, monkeypatch):
     cfg, _ = _seed_source(Config(root=tmp_path))
 
     def boom(*a, **k):
-        raise RuntimeError("ffmpeg exploded")
+        raise OSError("ffmpeg exploded")
 
     monkeypatch.setattr(thumb_mod, "make_thumbnail", boom)
     monkeypatch.setattr(thumb_mod, "probe_dimensions", lambda _p: (320, 180, 10.0))

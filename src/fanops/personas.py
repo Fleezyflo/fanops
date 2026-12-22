@@ -80,16 +80,14 @@ class Personas:
         r = cls(cfg)
         p = cfg.personas_path
         if p.exists():
-            text = p.read_text()  # an I/O error here is a real problem, not "invalid"
+            text = p.read_bytes()  # an I/O error here is a real problem, not "invalid"
             try:
-                raw = json.loads(text)  # a corrupt file (bad JSON) still fails loud
-            except Exception as e:
+                raw = json.loads(text)  # a corrupt file (bad JSON, bad encoding) still fails loud
+            except ValueError as e:
                 raise ControlFileError(f"{p.name} invalid: {_reason(e)}") from e
             # Wrong top-level shape is NOT a per-row typo — fail loud like Accounts.load.
-            if not isinstance(raw, dict):
-                raise ControlFileError(
-                    f"{p.name} invalid: top-level must be an object with a 'personas' list, got {type(raw).__name__}"
-                )
+            if not isinstance(raw, dict) or not isinstance(raw.get("personas", []), list):
+                raise ControlFileError(f"{p.name} invalid: top-level must be an object with a 'personas' list")
             # Per-ROW leniency (Accounts.load parity): one bad row is skipped + recorded + logged;
             # every other persona still loads. Skips surface via validate() -> doctor.
             for i, x in enumerate(raw.get("personas", [])):
@@ -99,7 +97,7 @@ class Personas:
                     d = dict(x)
                     d.pop("intake", None)  # MOL-529: leftover intake keys ignored at load
                     r.personas.append(Persona(**d))
-                except Exception as e:
+                except (TypeError, ValueError) as e:
                     reason = _reason(e)
                     r.skipped_rows.append(f"row {i}: {reason}")
                     _log.warning("personas.json %s — malformed, skipped: %s", f"row {i}", reason)

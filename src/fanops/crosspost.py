@@ -299,7 +299,7 @@ def _mint_surface_post(
         from fanops.timing_bias import timing_bias_hour_for
 
         hour_hint = timing_bias_hour_for(led, cfg, surf.account)
-    except Exception as exc:
+    except (OSError, LookupError, TypeError, ValueError) as exc:
         get_logger(cfg)("crosspost", surf.account, "timing_bias_hint_failed", err=str(exc)[:120])
         hour_hint = None
     sched = surface_time(
@@ -359,52 +359,61 @@ def _mint_surface_post(
     return 0
 
 
+def _crosspost_clip(led: Ledger, cfg: Config, clip, surfaces: list, *, base: datetime, date_str: str) -> None:
+    """Mint one captioned clip's posts across the surfaces, then mark it `queued`."""
+    # AUDIT (g): the clip's PLAYABLE duration is its MOMENT window (end - start). Clip has no
+    # .duration field; the seed clip is rendered from [start,end] of the source, so the window
+    # — not the full source length — is the right value. Guard a missing moment defensively
+    # (treat as UNKNOWN -> fail-open, never skip). dur is None/<=0 => unknown.
+    m = led.moments.get(clip.parent_id)
+    clip_dur = realized_clip_seconds(clip, m)
+    # Account-First Studio: resolve the named-batch account target ONCE per clip via the
+    # moment->source lineage (m.parent_id == source id). A non-empty target_accounts HARD-bounds
+    # which surfaces a post is born for (the casting-OFF enforcement path); empty/missing => no skip.
+    src = led.sources.get(m.parent_id) if m is not None else None
+    src_batch = src.batch_id if src is not None else None
+    batch = led.get_batch(src_batch) if src_batch else None
+    tgt = batch.target_accounts if batch else []
+    n_skipped = 0  # T5: per-CLIP tally of batch-target exclusions (reset each clip, never bled across clips)
+    posts_before = len(led.posts)  # c8-f2: detect a clip consumed with ZERO posts born (selection denied all)
+    for i, surf in enumerate(surfaces):
+        n_skipped += _mint_surface_post(
+            led,
+            cfg,
+            clip,
+            m,
+            surf,
+            i,
+            base=base,
+            date_str=date_str,
+            clip_dur=clip_dur,
+            tgt=tgt,
+            src_batch=src_batch,
+        )
+    born = len(led.posts) - posts_before
+    if tgt:  # T5: one structured exclusion summary per batched clip (the ONLY persistent record — excluded
+        # surfaces become no Post). Silent when tgt==[] (unbatched/ALL-sentinel) -> byte-identical fan-out.
+        get_logger(cfg)(
+            "crosspost",
+            clip.id,
+            "batch_target_summary",
+            skipped=n_skipped,
+            kept=len(surfaces) - n_skipped,
+            batch=src_batch,
+        )
+    elif born == 0:  # c8-f2: an UNBATCHED clip consumed to `queued` with NO post born (every surface denied by
+        # selection / cap / render-fail) — the ONLY crosspost-stage record of the silent drop.
+        get_logger(cfg)("crosspost", clip.id, "no_post_born", source=(src.id if src is not None else None))
+    led.set_clip_state(clip.id, ClipState.queued)
+
+
 def crosspost_clips(led: Ledger, cfg: Config, accounts: Accounts, *, base_time: str) -> Ledger:
     base = _parse(base_time)
     date_str = base.date().isoformat()
     surfaces = accounts.surfaces()
     for clip in _seed_clips(led):  # captioned + not held + not retired
-        # AUDIT (g): the clip's PLAYABLE duration is its MOMENT window (end - start). Clip has no
-        # .duration field; the seed clip is rendered from [start,end] of the source, so the window
-        # — not the full source length — is the right value. Guard a missing moment defensively
-        # (treat as UNKNOWN -> fail-open, never skip). dur is None/<=0 => unknown.
-        m = led.moments.get(clip.parent_id)
-        clip_dur = realized_clip_seconds(clip, m)
-        # Account-First Studio: resolve the named-batch account target ONCE per clip via the
-        # moment->source lineage (m.parent_id == source id). A non-empty target_accounts HARD-bounds
-        # which surfaces a post is born for (the casting-OFF enforcement path); empty/missing => no skip.
-        src = led.sources.get(m.parent_id) if m is not None else None
-        src_batch = src.batch_id if src is not None else None
-        tgt = led.get_batch(src_batch).target_accounts if (src_batch and led.get_batch(src_batch)) else []
-        n_skipped = 0  # T5: per-CLIP tally of batch-target exclusions (reset each clip, never bled across clips)
-        posts_before = len(led.posts)  # c8-f2: detect a clip consumed with ZERO posts born (selection denied all)
-        for i, surf in enumerate(surfaces):
-            n_skipped += _mint_surface_post(
-                led,
-                cfg,
-                clip,
-                m,
-                surf,
-                i,
-                base=base,
-                date_str=date_str,
-                clip_dur=clip_dur,
-                tgt=tgt,
-                src_batch=src_batch,
-            )
-        born = len(led.posts) - posts_before
-        if tgt:  # T5: one structured exclusion summary per batched clip (the ONLY persistent record — excluded
-            # surfaces become no Post). Silent when tgt==[] (unbatched/ALL-sentinel) -> byte-identical fan-out.
-            get_logger(cfg)(
-                "crosspost",
-                clip.id,
-                "batch_target_summary",
-                skipped=n_skipped,
-                kept=len(surfaces) - n_skipped,
-                batch=src_batch,
-            )
-        elif born == 0:  # c8-f2: an UNBATCHED clip consumed to `queued` with NO post born (every surface denied by
-            # selection / cap / render-fail) — the ONLY crosspost-stage record of the silent drop.
-            get_logger(cfg)("crosspost", clip.id, "no_post_born", source=(src.id if src is not None else None))
-        led.set_clip_state(clip.id, ClipState.queued)
+        try:
+            _crosspost_clip(led, cfg, clip, surfaces, base=base, date_str=date_str)
+        except Exception as e:  # noqa: BLE001  one clip failing must not stop the rest
+            get_logger(cfg)("crosspost", clip.id, "error", level="error", err=f"{type(e).__name__}: {str(e)[:120]}")
     return led

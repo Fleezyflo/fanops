@@ -35,6 +35,7 @@ adds any supersede/dedupe; no new auto-publish path."""
 from __future__ import annotations
 
 import logging
+import sqlite3
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -46,23 +47,27 @@ from fanops.models import MomentOrigin
 logger = logging.getLogger(__name__)
 
 
-class SnapshotRequired(Exception):
+class WipeRefused(Exception):
+    """The wipe did not run. The class below names why."""
+
+
+class SnapshotRequired(WipeRefused):
     """execute_wipe was called without a verified pre-wipe snapshot — refused (MOL-32 enforced in code)."""
 
 
-class WipeNotConfirmed(Exception):
+class WipeNotConfirmed(WipeRefused):
     """execute_wipe was called without the explicit operator confirm — refused."""
 
 
-class PurgeScopeIncomplete(Exception):
+class PurgeScopeIncomplete(WipeRefused):
     """PurgeScope carries exactly one of {days, origins} — both are required together (MOL-758)."""
 
 
-class PurgeFacetDisagreement(Exception):
+class PurgeFacetDisagreement(WipeRefused):
     """Day-selection and origin-selection disagree — refuse rather than ask the operator to judge (MOL-758)."""
 
 
-class StalePurgePreview(Exception):
+class StalePurgePreview(WipeRefused):
     """execute_purge was handed a token that no longer matches a fresh preview — refused before mutation."""
 
 
@@ -373,15 +378,13 @@ def snapshot_is_restorable(snapshot_path: Path | str, cfg: Config) -> bool:
         src = Path(snapshot_path)
         if not src.exists() or src.suffix == ".json":
             return False
-        import sqlite3
-
         conn = sqlite3.connect(f"file:{src}?mode=ro", uri=True)
         try:
             row = conn.execute("SELECT value FROM ledger_meta WHERE key='schema_version'").fetchone()
             return row is not None
         finally:
             conn.close()
-    except Exception as exc:
+    except (sqlite3.Error, OSError) as exc:
         get_logger(cfg)(
             "ledger_wipe", "-", "snapshot_unrestorable", level="error", err=f"{type(exc).__name__}: {exc}"[:160]
         )
@@ -427,7 +430,7 @@ def execute_wipe(
         manifest_paths = _wipe_file_manifest(led, plan)
         try:
             manifest.write_text("\n".join(manifest_paths) + ("\n" if manifest_paths else ""))
-        except Exception:
+        except OSError:
             logger.warning("wipe file manifest write failed (fail-open, wipe proceeds)", exc_info=True)
         for pid in plan.post_ids:
             led.posts.pop(pid, None)

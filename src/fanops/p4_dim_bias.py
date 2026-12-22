@@ -18,6 +18,7 @@ from __future__ import annotations
 from fanops.adjust import amplify  # AMPLIFY-ONLY: import amplify, NEVER retire (C1 / D1)
 from fanops.config import Config
 from fanops.digest import aggregate_by_dim
+from fanops.errors import RENDER_ERRORS, ControlFileError
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import PostState
@@ -75,7 +76,7 @@ def apply_p4_dim_bias(led: Ledger, cfg: Config) -> Ledger:
         return led
     try:
         candidates = dim_bias_candidates(led, cfg)
-    except Exception as e:
+    except (LookupError, TypeError, ValueError) as e:  # a metrics row of another shape
         get_logger(cfg)("p4_dim_bias", "-", "error", err=f"candidates: {str(e)[:110]}")  # fail-SAFE
         return led
     for cand in candidates:
@@ -94,6 +95,6 @@ def apply_p4_dim_bias(led: Ledger, cfg: Config) -> Ledger:
                 f"Lean toward that creative choice where it fits the source — do not force it."
             )
             amplify(led, cfg, [cand["post_id"]], extra_guidance=hint)  # the existing C1-fixed path
-        except Exception as e:
+        except (ControlFileError, *RENDER_ERRORS) as e:
             get_logger(cfg)("p4_dim_bias", cand.get("dim", "-"), "error", err=str(e)[:120])
     return led

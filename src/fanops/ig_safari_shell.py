@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import random
+import sys
 import time
 from datetime import UTC, datetime
 from urllib.parse import urlsplit
@@ -23,11 +24,15 @@ _SAFARI_TICK_SLOT: str | None = None  # HT5: one Safari opener per daemon tick (
 # reserved at tick start for the remesure (hashtag_refresh, U3c)
 
 
-class LoginRequired(Exception):
+class InstagramStop(Exception):
+    """Instagram refused the request. The class below names how, and scrape_session_dead matches those names."""
+
+
+class LoginRequired(InstagramStop):
     """Named so scrape_session_dead matches the MRO. Page fetch hit login/401/403."""
 
 
-class WebThrottled(Exception):
+class WebThrottled(InstagramStop):
     """HTTP 429. instagrapi: stop the burst, freeze, do not retry in a tight loop."""
 
 
@@ -47,12 +52,20 @@ class SentryBlock(WebThrottled):
     """Named for scrape_session_dead. Instagram sentry_block — IP/session rejected."""
 
 
-class ChallengeRequired(Exception):
+class ChallengeRequired(InstagramStop):
     """Named for scrape_session_dead. Checkpoint in JSON."""
 
 
-class EndpointGone(Exception):
+class EndpointGone(InstagramStop):
     """Named for scrape_session_dead. HTTP 404 with an HTML page: Instagram retired the endpoint. Not a logout."""
+
+
+def scrape_errors() -> tuple[type[Exception], ...]:
+    """What a scrape call raises: no seat, a refusal, Safari or the network failing, or an answer of a shape we do not
+    read. An injected instagrapi client adds that library's own base, which exists only once it is imported."""
+    own = (ScrapeUnavailable, InstagramStop, RuntimeError, OSError, ValueError, TypeError, LookupError, AttributeError)
+    instagrapi = sys.modules.get("instagrapi.exceptions")
+    return (*own, instagrapi.ClientError) if instagrapi else own
 
 
 def reset_safari_tick_slot() -> None:

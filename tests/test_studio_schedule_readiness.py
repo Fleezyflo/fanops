@@ -197,14 +197,13 @@ def test_not_ready_when_shared_clip_file_absent(tmp_path):
     assert ready is False and "disk" in reason.lower()
 
 
-def test_publish_readiness_fail_open(tmp_path):
-    class Weird:
-        pass
+def test_publish_readiness_is_unverified_when_the_file_cannot_be_checked(tmp_path, monkeypatch):
+    def denied(_self):
+        raise PermissionError("denied")
 
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    ready, reason = views_schedule.publish_readiness(led, Weird())  # missing every attr -> never raises
-    assert ready is False and reason == "unverified"
+    led = _led_with(Config(root=tmp_path))
+    monkeypatch.setattr(views_schedule.Path, "exists", denied)
+    assert views_schedule.publish_readiness(led, led.posts["p"]) == (False, "unverified")
 
 
 # ── explain_suggested_time: one plain why-sentence ─────────────────────────────────────────────────

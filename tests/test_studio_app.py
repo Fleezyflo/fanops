@@ -800,3 +800,26 @@ def test_schedule_shift_applies_a_finite_offset(tmp_path):
     out = Ledger.load(cfg).posts
     assert out["p_base"].scheduled_time == _z(NOW + timedelta(hours=5))
     assert out["p_var"].scheduled_time == _z(NOW + timedelta(hours=6))  # 1h spacing preserved
+
+
+def test_an_unexpected_error_in_a_request_is_logged_and_shown(tmp_path, monkeypatch):
+    """A page load answers 500. An htmx swap answers 200, because htmx drops anything else and the operator would see
+    nothing. Neither the page nor the log carries the key."""
+    monkeypatch.setenv("ZERNIO_API_KEY", "zk-secret")
+    from fanops.studio.app import create_app
+
+    cfg = Config(root=tmp_path)
+    app = create_app(cfg)
+
+    def boom():
+        raise KeyError("lineage zk-secret")
+
+    app.add_url_rule("/boom", view_func=boom)
+    page, swap = app.test_client().get("/boom"), app.test_client().get("/boom", headers={"HX-Request": "true"})
+    assert (page.status_code, swap.status_code) == (500, 200)
+    for body in (page.get_data(as_text=True), swap.get_data(as_text=True)):
+        assert "This request failed" in body and "KeyError" in body and "zk-secret" not in body
+    rows = [json.loads(line) for line in cfg.log_path.read_text().splitlines()]
+    failed = [r for r in rows if r["outcome"] == "request_failed"]
+    assert [(r["stage"], r["unit_id"], r["level"]) for r in failed] == [("studio", "/boom", "error")] * 2
+    assert all("zk-secret" not in r["err"] for r in failed)

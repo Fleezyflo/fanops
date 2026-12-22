@@ -534,7 +534,7 @@ def run_dry_run(paths: ReframePaths, *, limit: int | None = None, argv=None, now
             raise  # NEVER swallowed: the one unforgivable failure
         except UnknownFramingOutcome:
             raise  # a new outcome must be classified, not defaulted
-        except Exception as exc:  # one bad clip must not abort the corpus scan
+        except Exception as exc:  # noqa: BLE001  one clip failing must not stop the rest
             get_logger(cfg)("reframe", c.id, "classify_failed", reason=f"{type(exc).__name__}: {str(exc)[:180]}")
             rows.append(
                 {

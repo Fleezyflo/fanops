@@ -6,7 +6,7 @@ import os
 from datetime import datetime
 
 from fanops.config import Config
-from fanops.errors import fail_open
+from fanops.errors import CONTROL_FILE_ERRORS, LEDGER_ERRORS, RENDER_ERRORS, fail_open
 from fanops.ids import _hash, child_id, surface_key
 from fanops.ledger import Ledger
 from fanops.log import get_logger
@@ -97,7 +97,7 @@ def repost_post(cfg: Config, post_id: str, *, skip_if_waiting: bool = False) -> 
                     variation_axis=src.variation_axis,
                 )
             )
-    except Exception as exc:
+    except (*LEDGER_ERRORS, ValueError) as exc:
         get_logger(cfg)("repost", post_id, "repost_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"repost failed: {str(exc)[:160]}")
     return ActionResult(
@@ -351,7 +351,7 @@ def crosspost_to_account(
         return ActionResult(ok=False, error=f"unknown platform: {platform!r}")
     try:
         accts = Accounts.load(cfg)
-    except Exception as exc:
+    except CONTROL_FILE_ERRORS as exc:
         get_logger(cfg)("crosspost", target_account, "accounts_load_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"accounts.json: {str(exc)[:160]}")
     surf = next((s for s in accts.surfaces() if s.account == target_account and s.platform is plat), None)
@@ -424,7 +424,7 @@ def crosspost_to_account(
                     batch_id=src_batch,
                 )
             )
-    except Exception as exc:
+    except (*LEDGER_ERRORS, *RENDER_ERRORS) as exc:
         get_logger(cfg)("crosspost", clip_id, "crosspost_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"cross-post failed: {str(exc)[:160]}")
     return ActionResult(

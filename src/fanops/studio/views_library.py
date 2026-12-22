@@ -130,7 +130,7 @@ def source_progress(cfg: Config) -> dict[str, SourceProgress]:
                 published=stats["published"],
             )
         return out
-    except Exception as exc:
+    except (ControlFileError, OSError, TypeError, ValueError) as exc:
         _log.warning("source_progress fail-open", exc_info=exc)
         return {}
 
@@ -272,7 +272,7 @@ def library_catalog(cfg: Config) -> dict:
         return cat
     except ControlFileError:
         raise
-    except Exception as exc:
+    except (OSError, ValueError) as exc:
         from fanops.log import get_logger
 
         get_logger(cfg)("library_catalog", "-", "error", err=str(exc)[:160])

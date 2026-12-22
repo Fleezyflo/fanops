@@ -6,7 +6,7 @@ EMPTY ROOM arrive at it as the same value, three erasures deep:
 
   * `keyframes._run_grid_extract` — ffmpeg absent, a timeout, `rc != 0`, and `rc == 0` with an empty
     glob ALL collapse to one `[]`.
-  * `framing.detect_window` — `frames == []` and `except Exception` both collapse to one `None`.
+  * `framing.detect_window` — `frames == []` and a failed detection pass both collapse to one `None`.
   * `framing.classify_window` — `_face_count(None)` is 0, so a FAILED detection MANUFACTURES
     `CT_NOPEOPLE`. Its own docstring says it: "Stats None -> no-people".
 

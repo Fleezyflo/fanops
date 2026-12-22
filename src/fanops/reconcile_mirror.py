@@ -9,6 +9,7 @@ import re
 from collections.abc import Callable
 
 from fanops.config import Config
+from fanops.errors import NoStatusBackendError
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import Platform, PostState, is_real_submission_id
@@ -76,7 +77,7 @@ def _poll_backend_for_sid(routing: dict[str, str], sid: str) -> str:
     b = routing.get(sid)
     if b in _POLL_STATUS_BACKENDS:
         return b
-    raise RuntimeError("reconcile: no live status backend (global dryrun / channel has no provider)")
+    raise NoStatusBackendError("reconcile: no live status backend (global dryrun / channel has no provider)")
 
 
 def _default_get_status(cfg: Config, led: Ledger | None = None) -> GetStatus:
@@ -91,7 +92,9 @@ def _default_get_status(cfg: Config, led: Ledger | None = None) -> GetStatus:
         else:
 
             def poll(sid: str) -> dict:
-                raise RuntimeError("reconcile: no live status backend (global dryrun / channel has no provider)")
+                raise NoStatusBackendError(
+                    "reconcile: no live status backend (global dryrun / channel has no provider)"
+                )
 
             return poll
     if len(backends) <= 1:
@@ -129,7 +132,7 @@ def _reconcile_reads(cfg: Config, snapshot: Ledger, log) -> tuple[list, list]:
             continue
         try:
             _poll_backend_for_sid(routing, p.submission_id)
-        except RuntimeError:
+        except NoStatusBackendError:
             log("reconcile", p.id, "skipped: no live provider")
             continue
         if not is_real_submission_id(p.submission_id):

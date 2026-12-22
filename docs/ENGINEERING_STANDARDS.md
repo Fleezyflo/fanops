@@ -104,7 +104,7 @@ this document is corrected.
 
 Owned by real mechanisms (see `docs/ENFORCEMENT.md`) — do not restate:
 - **Fail direction follows consequence** — verdict-producer → more checking; degradable feature → safe default + **surfaced** breadcrumb; correctness prerequisite → closed and loud.
-- **No new silent broad `except`** — the AST swallow ratchet (`tests/test_swallow_ratchet.py`). *Known residual: the ratchet accepts stdlib `logging`, so surfacing remains a review judgment.*
+- **No catch-all `except`** — ruff `BLE001`. A process boundary keeps one, marked `# noqa: BLE001  <boundary>`, and logs through `get_logger` before it continues.
 - **Internal modules route output through the logger, never `print()`** (`tests/test_internal_prints_routed.py`).
 - **A correctness prerequisite refuses loudly** — cv2 (`framing.require_cv2`; proven by the `base-install` job).
 - **Schedule monotonicity asserted at import time.**
@@ -220,8 +220,8 @@ merge-quality authority.
 
 ### STD-OBS-01 — operator-visible events go through `get_logger(cfg)`; stdlib `logging` is for library-internal detail only
 - **Rule:** anything an operator may need to see uses `fanops.log.get_logger(cfg)` — the **surfaced** channel (sanitized single-line JSON → `07_reports/run.log` **and** stderr, `0600`). Module-level stdlib `logging` is acceptable only for detail nobody operates on. **A fail-open breadcrumb on a safety-critical path MUST use the surfaced channel.**
-- **Rationale:** *logging ≠ surfacing.* `src/fanops/` configures **no** stdlib handler anywhere — no `basicConfig`, no `dictConfig`, no `addHandler` — so a stdlib log line's visibility depends entirely on the host. The wipe path's restorability guard (`ledger_wipe.snapshot_is_restorable`) logs its failure to that unconfigured channel: technically logged, practically invisible, on the most destructive path in the system. Logging is not surfacing — that is the exact trap.
-- **Evidence:** `log.py` (the closure: sanitize → JSON → `O_APPEND` + stderr, `0600`); 164 `get_logger` call sites vs 26 stdlib `getLogger` bindings with 0 handler configuration; `ledger_wipe.snapshot_is_restorable` (stdlib `logger.warning`, bare `except Exception`); known residual: the swallow ratchet accepts stdlib `logging`, so surfacing is a review judgment.
+- **Rationale:** *logging ≠ surfacing.* `src/fanops/` configures **no** stdlib handler anywhere — no `basicConfig`, no `dictConfig`, no `addHandler` — so a stdlib log line's visibility depends entirely on the host. Logging is not surfacing — that is the exact trap.
+- **Evidence:** `log.py` (the closure: sanitize → JSON → `O_APPEND` + stderr, `0600`); 164 `get_logger` call sites vs 26 stdlib `getLogger` bindings with 0 handler configuration.
 
 ### STD-OBS-02 — a log level matches blast radius
 - **Rule:** `get_logger(cfg)`'s `level=` is set when an event is a real skip/failure. Do not let a failure ride the `"info"` default.

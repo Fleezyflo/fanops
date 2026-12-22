@@ -26,6 +26,8 @@ Nothing else blocks a merge.
 **`studio smoke (playwright)`** loads `/`, `/review` and `/schedule` in Chromium. A page error, a console error or a
 non-2xx response fails it.
 
+ruff's `BLE001` refuses a catch-all `except`. A process boundary keeps one, marked `# noqa: BLE001  <boundary>`.
+
 The import-linter contract in `pyproject.toml` lets only the CLI and `daemon_studio` import `fanops.studio`, and lists the
 imports that break it today. A new one fails, and so does a listed one that no longer exists.
 
@@ -33,7 +35,6 @@ imports that break it today. A new one fails, and so does a listed one that no l
 
 | Test | Rule |
 |---|---|
-| `tests/test_swallow_ratchet.py` | no new silent `except Exception` |
 | `tests/test_escalation_spine_ratchet.py` | on the unattended progress spine, a broad `except` decides, re-raises, or wraps real work in `fail_open` |
 | `tests/test_ledger_models_forward_compat.py` | no model in `models.py` sets `extra="forbid"` |
 | `tests/test_post_state_sets.py` | every `PostState` member is classified in every state set |

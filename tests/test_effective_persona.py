@@ -98,7 +98,7 @@ def test_drawer_failopen_when_provenance_raises(tmp_path, monkeypatch):
     pid = persona_store.add_persona(cfg, name="Z", voice="x", niche=["hiphop"])
 
     def _boom(*a, **k):
-        raise RuntimeError("prov fail")
+        raise OSError("prov fail")
 
     monkeypatch.setattr(views, "_account_provenance", _boom)
     r = _client(cfg).get(f"/personas/drawer/{pid}")

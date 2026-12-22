@@ -7,11 +7,15 @@ import logging
 from typing import Literal
 
 from fanops.config import Config
+from fanops.errors import LEDGER_ERRORS, ControlFileError, ToolchainMissingError
 from fanops.health_probes import build_field_shape, dep_health_list, heartbeat_stale
 from fanops.health_projectors import _PROM_HELP, _prom_gauge, project_prometheus_health
 from fanops.health_types import DepHealth, HealthReport
 
 _log = logging.getLogger("fanops.health")
+
+# What `build_health_report` raises: an unreadable ledger or control file, a missing tool, or an unreadable value.
+HEALTH_ERRORS = (*LEDGER_ERRORS, ToolchainMissingError, ValueError)
 
 
 def snapshot_daemon_status(cfg: Config, interval: int) -> dict:
@@ -55,13 +59,13 @@ def render_prometheus_metrics(cfg: Config) -> str:
         # work; `fanops_awaiting_moments` below is the clip-sized view of the same worklist and excludes it.
         lines.append(_prom_gauge("fanops_posts_actionable", led.attention_counts()["posts"]))
         lines.append(_prom_gauge("fanops_awaiting_moments", awaiting_moment_count(led)))
-    except Exception as exc:
+    except ControlFileError as exc:
         _log.warning("ledger read failed in /metrics (%s); degrading post gauges", exc)
         degraded = True
     try:
         rep = build_health_report(cfg, led=led)
         lines.extend(project_prometheus_health(rep, heartbeat=heartbeat_stale(cfg)))
-    except Exception as exc:
+    except HEALTH_ERRORS as exc:
         _log.warning("health read failed in /metrics (%s); degrading health gauges", exc)
         degraded = True
     lines.append(_prom_gauge("fanops_metrics_degraded", 1 if degraded else 0))

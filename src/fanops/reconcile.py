@@ -39,10 +39,12 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 from fanops.config import Config
-from fanops.errors import AuthError
+from fanops.errors import AuthError, NoStatusBackendError
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import ErrorKind, Platform, PostState, is_real_submission_id
+from fanops.post.publish_archive import _archive_published
+from fanops.post.zernio import ZERNIO_ERRORS
 from fanops.reconcile_mirror import (
     _RECONCILABLE,
     GetStatus,
@@ -90,7 +92,7 @@ def _tiktok_url_confirmed(
             return True
         get_logger(cfg)("reconcile", post.id, "unverified_identity_parked", reason=reason)
         return False
-    except Exception as exc:
+    except ZERNIO_ERRORS as exc:
         get_logger(cfg)("reconcile", post.id, "tiktok_verify_error", err=str(exc)[:120])
         return False
 
@@ -250,12 +252,7 @@ def _promote_bound_publish(
     upd["publish_hour"], upd["publish_dow"] = _ph, _pd
     led.posts[post.id] = post.model_copy(update=upd)
     led.set_post_state(post.id, PostState.published, error_reason=None)
-    try:
-        from fanops.post.publish_archive import _archive_published
-
-        _archive_published(cfg, led.posts[post.id])
-    except Exception as exc:
-        get_logger(cfg)("reconcile", post.id, "archive_error", err=str(exc)[:120])
+    _archive_published(cfg, led.posts[post.id])
     log("reconcile", post.id, "published", auto_bind=True)
     return True
 
@@ -273,7 +270,7 @@ def _try_auto_bind_verified_candidate(cfg: Config, led: Ledger, post, poll, log,
         from fanops.post.metrics.zernio_read import ZernioStatusClient
 
         body = ZernioStatusClient(cfg).fetch_body(cand)
-    except Exception as exc:
+    except ZERNIO_ERRORS as exc:
         get_logger(cfg)("reconcile", post.id, "auto_bind_fetch_failed", err=str(exc)[:120])
         return False
     from fanops.caption_compose import caption_shown
@@ -313,7 +310,6 @@ def apply_published_resolve(
     p.public_url = url
     if p.platform is not Platform.tiktok:
         now = datetime.now(UTC)
-        log = get_logger(cfg)
         upd = {"public_url": url, "reconcile_candidate_id": None, "ig_confirm_failopen_count": 0}
         if sid and is_real_submission_id(sid):
             upd["submission_id"] = sid
@@ -323,12 +319,7 @@ def apply_published_resolve(
         upd["publish_hour"], upd["publish_dow"] = _ph, _pd
         led.posts[post_id] = p.model_copy(update=upd)
         led.set_post_state(post_id, PostState.published, error_reason=None)
-        try:
-            from fanops.post.publish_archive import _archive_published
-
-            _archive_published(cfg, led.posts[post_id])
-        except Exception as exc:
-            log("resolve", post_id, "archive_error", err=str(exc)[:120])
+        _archive_published(cfg, led.posts[post_id])
         return True, ""
     if not sid or not is_real_submission_id(sid):
         auto_bind_submission_for_post(cfg, led, post_id)
@@ -344,7 +335,6 @@ def apply_published_resolve(
             "reconcile auto-bind will retry when the duplicate candidate verifies"
         )
     now = datetime.now(UTC)
-    log = get_logger(cfg)
     upd = {"public_url": url, "submission_id": sid, "reconcile_candidate_id": None, "ig_confirm_failopen_count": 0}
     if not (p.published_at or "").strip():
         upd["published_at"] = iso_z(now)
@@ -352,12 +342,7 @@ def apply_published_resolve(
     upd["publish_hour"], upd["publish_dow"] = _ph, _pd
     led.posts[post_id] = p.model_copy(update=upd)
     led.set_post_state(post_id, PostState.published, error_reason=None)
-    try:
-        from fanops.post.publish_archive import _archive_published
-
-        _archive_published(cfg, led.posts[post_id])
-    except Exception as exc:
-        log("resolve", post_id, "archive_error", err=str(exc)[:120])
+    _archive_published(cfg, led.posts[post_id])
     return True, ""
 
 
@@ -432,7 +417,7 @@ def _vendor_lookup_candidate_ids(cfg: Config, led: Ledger, post, *, url_hint: st
                     cursor=cursor,
                     limit=_VENDOR_LOOKUP_PAGE_SIZE,
                 )
-            except Exception as exc:
+            except ZERNIO_ERRORS as exc:
                 get_logger(cfg)("reconcile", post.id, "vendor_lookup_list_error", err=str(exc)[:120])
                 break
             for row in rows:
@@ -461,7 +446,7 @@ def _vendor_lookup_candidate_ids(cfg: Config, led: Ledger, post, *, url_hint: st
                     cursor=cursor,
                     limit=_VENDOR_LOOKUP_PAGE_SIZE,
                 )
-            except Exception as exc:
+            except ZERNIO_ERRORS as exc:
                 get_logger(cfg)("reconcile", post.id, "vendor_lookup_list_error", err=str(exc)[:120])
                 break
             for row in rows:
@@ -496,7 +481,7 @@ def _try_vendor_lookup_bind(cfg: Config, led: Ledger, post, log, now: datetime, 
         from fanops.post.metrics.zernio_read import ZernioStatusClient
 
         body = ZernioStatusClient(cfg).fetch_body(sid)
-    except Exception as exc:
+    except ZERNIO_ERRORS as exc:
         get_logger(cfg)("reconcile", post.id, "vendor_lookup_fetch_failed", err=str(exc)[:120])
         return False
     ok, captured = _verified_candidate_publish(cfg, post, sid, body)
@@ -580,7 +565,7 @@ def _enrich_poll_liveness(cfg: Config, post, info: dict) -> None:
             _u, _un = zernio_analytics_url_and_username(cfg, post.submission_id, post.account_id)
             captured_url = _u or captured_url
             reported_username = reported_username or _un
-        except Exception as exc:
+        except ZERNIO_ERRORS as exc:
             get_logger(cfg)("reconcile", post.id, "tiktok_analytics_fallback_error", err=str(exc)[:120])
     liv: dict = {
         "captured_url": captured_url,
@@ -608,11 +593,6 @@ def _parked_age(post, now: datetime):
         return now - parse_iso(post.scheduled_time)
     except (ValueError, TypeError, AttributeError):
         return None
-
-
-def _capture_poll_exc(results: dict, sid: str, exc: BaseException) -> None:
-    """Stash a poll failure for in-lock re-raise; reconcile_posts' per-post except logs it (no double-log here)."""
-    results[sid] = exc
 
 
 def _apply_age_terminal(post, now) -> dict | None:
@@ -910,8 +890,11 @@ def reconcile_due(cfg: Config) -> dict[str, int]:
                 results[p.submission_id] = info
             except AuthError:
                 raise  # bad key (Zernio): every poll fails -> halt
-            except Exception as exc:
-                _capture_poll_exc(results, p.submission_id, exc)  # re-raised in apply -> logged, no write
+            except (*ZERNIO_ERRORS, NoStatusBackendError) as exc:
+                results[p.submission_id] = exc  # re-raised in apply -> logged, no write
+            except Exception as exc:  # noqa: BLE001  one post's poll failing must not stop the rest
+                log("reconcile", p.id, "poll_crashed", level="error", err=f"{type(exc).__name__}: {str(exc)[:160]}")
+                results[p.submission_id] = exc
 
     def cached(sid: str) -> dict:
         r = results.get(sid, {})
@@ -981,7 +964,7 @@ def reconcile_posts(
             raise  # bad key/401: EVERY read will fail -> halt, don't grind.
             # Type-matched on the shared AuthError base (P2) so any
             # backend's 401 halts.
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001  one post's poll failing must not stop the rest
             # A read failure is NOT evidence about the post — it MAY be live. It buys a LOG LINE
             # and nothing else: no state, and no prose into error_reason, which three substring
             # parsers read and which used to carry this as a permanent do-not-look-again latch.
@@ -1033,7 +1016,7 @@ def reconcile_posts(
                             _u, _un = zernio_analytics_url_and_username(cfg, post.submission_id, post.account_id)
                             captured_url = _u or captured_url
                             reported_username = reported_username or _un
-                        except Exception as exc:
+                        except ZERNIO_ERRORS as exc:
                             get_logger(cfg)("reconcile", post.id, "tiktok_analytics_fallback_error", err=str(exc)[:120])
                     safe_cap = safe_public_url(captured_url)
                 if not safe_cap:
@@ -1077,16 +1060,7 @@ def reconcile_posts(
             led.set_post_state(post.id, PostState.published)
             if new_sub is None:  # published but still no real id -> attribution can't bind
                 log("reconcile", post.id, "published_no_real_id")  # first-class: a logged outcome, not silence
-            try:  # CULM-Q3: archive includes reconcile-recovered posts
-                from fanops.post.publish_archive import (
-                    _archive_published,
-                )  # lazy: reconcile must not import the publish stage eagerly
-
-                _archive_published(cfg, led.posts[post.id])
-            except Exception as exc:
-                get_logger(cfg)(
-                    "reconcile", post.id, "archive_error", err=str(exc)[:120]
-                )  # fail-open: never block a recovered publish
+            _archive_published(cfg, led.posts[post.id])  # CULM-Q3: archive includes reconcile-recovered posts
             log("reconcile", post.id, "published")
         elif status == "failed":
             if post.state in (PostState.failed, PostState.error):

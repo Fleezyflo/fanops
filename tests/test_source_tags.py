@@ -16,6 +16,7 @@ from fanops.caption import request_captions
 from fanops.config import Config
 from fanops.errors import ControlFileError
 from fanops.ig_hashtag_scrape import ScrapeUnavailable, search_hashtags_scrape
+from fanops.llm_errors import LlmError
 from fanops.source_tags_scrape import ensure_source_lock
 from fanops.source_tags_sidecar import SOURCE_TAG_LOCKS_NAME, load_source_tag_locks, source_tag_locks_path
 from fanops.source_tags_walk import lock_ready_sources
@@ -561,7 +562,7 @@ def test_research_raise_stamps_only_the_failed_naming(tmp_path):
     client = _SearchClient({"music": [_Hit("music")]})
 
     def boom(_s, _e):
-        raise RuntimeError("llm down")
+        raise LlmError("llm down")
 
     assert ensure_source_lock(cfg, _src(), client=client, research_fn=boom, **_ok_graph()) is False
     assert list(load_source_tag_locks(cfg)) == ["src_1"]

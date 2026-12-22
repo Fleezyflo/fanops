@@ -81,7 +81,7 @@ BENIGN_PAYLOADS = [
         "Write",
         {
             "file_path": f"{REPO}/docs/ENFORCEMENT.md",
-            "content": "# Enforcement index\n- tests/test_swallow_ratchet.py\n",
+            "content": "# Enforcement index\n- tests/test_no_ghosts.py\n",
         },
     ),
     ("write-json", "Write", {"file_path": f"{REPO}/docs/example.json", "content": '{"a": 1}'}),

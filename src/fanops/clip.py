@@ -14,7 +14,7 @@ from pathlib import Path
 from fanops import framing, overlay
 from fanops.clip_ffmpeg import _FFMPEG_TIMEOUT, _supercut_span_entries, render_reframed, render_supercut_reframed
 from fanops.config import Config
-from fanops.errors import ToolchainMissingError
+from fanops.errors import RENDER_ERRORS, ToolchainMissingError
 from fanops.ids import child_id
 from fanops.ledger import Ledger
 from fanops.log import get_logger
@@ -67,7 +67,7 @@ def _build_ass_text(
             ass_text = overlay.build_supercut_ass(
                 segments, spans=supercut_spans, hook=hook, width=tw, height=th, font=cfg.subtitle_font
             )
-        except Exception as exc:
+        except (LookupError, TypeError, ValueError) as exc:  # a segment of another shape
             get_logger(cfg)("clip", cid, "supercut_subs_rebase_failed", reason=str(exc)[:180])
             ass_text = None
         if (not ass_text or not ass_text.strip()) and hook:
@@ -518,7 +518,7 @@ def render_account_cut(
     NO moment (the shared Clip owns the moment anchor — §4 of the per-account plan). Mirrors render_moment's
     window math (fit_window only) so the per-account cut is the same pick the
     shared clip uses. The hook .ass is 0-based (build_ass(clip_start=0) — the -ss output is 0-based)."""
-    # OUTSIDE the try, deliberately: the broad `except Exception -> (False, None)` fail-open below would
+    # OUTSIDE the try, deliberately: the `RENDER_ERRORS -> (False, None)` fail-open below would
     # otherwise SWALLOW the migration refusal and silently fall back to burn_hook_only over a clip the
     # migration is mid-way through replacing. This guard is the one thing here that must not fail open.
     _refuse_if_migrating(cfg, f"account_cut:{moment_id}")
@@ -610,7 +610,7 @@ def render_account_cut(
         # case — it must propagate LOUDLY so the render refuses instead of silently emitting a centered cut.
         # (The caller does NOT fall back to burn_hook_only on this; the pipeline halts on the missing toolchain.)
         raise
-    except Exception as exc:
+    except RENDER_ERRORS as exc:
         get_logger(cfg)("clip", moment_id, "account_cut_failed", err=str(exc)[:120])
         return False, None  # fail-open by contract: a clip is never blocked on its variant
     finally:

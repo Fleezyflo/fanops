@@ -66,7 +66,7 @@ def _doc_from_migrated_raw(cfg: Config, raw: dict) -> dict:
         led.batches = {k: Batch(**v) for k, v in raw.get("batches", {}).items()}
         led.renders = {k: Render(**v) for k, v in raw.get("renders", {}).items()}
         led.imported_media = {k: ImportedMedia(**v) for k, v in raw.get("imported_media", {}).items()}
-    except Exception as e:
+    except (AttributeError, TypeError, ValueError) as e:
         from fanops.errors import reason as _reason
 
         raise ControlFileError(f"{cfg.ledger_path.name} invalid: {_reason(e)}") from e
@@ -112,8 +112,6 @@ def import_json_to_sqlite(cfg: Config) -> bool:
             raise ControlFileError("ledger sqlite import parity check failed")
         dest.parent.mkdir(parents=True, exist_ok=True)
         os.replace(str(tmp), str(dest))
-    except Exception:
-        if tmp.exists():
-            tmp.unlink()
-        raise
+    finally:
+        tmp.unlink(missing_ok=True)  # still there only when the import failed
     return True

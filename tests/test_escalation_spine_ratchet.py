@@ -1,5 +1,5 @@
 # tests/test_escalation_spine_ratchet.py — MOL-961 Wave D: spine broad-except must escalate.
-"""Stricter than test_swallow_ratchet: on the unattended progress spine, log/get_logger alone is NOT enough.
+"""Stricter than ruff BLE001: on the unattended progress spine, a marked boundary that only logs is NOT enough.
 
 Every broad `except Exception` / `BaseException` in the denylist must escalate via at least one of:
   - decide (fanops.escalation) — preferred for progress-critical control-plane outcomes

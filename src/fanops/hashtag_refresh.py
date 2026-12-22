@@ -18,6 +18,7 @@ from datetime import UTC, datetime, timedelta
 
 from fanops.config import Config
 from fanops.controlio import write_json_atomic
+from fanops.errors import CONTROL_FILE_ERRORS, ControlFileError, LockBusyError
 from fanops.hashtag_scrape_policy import (
     _COOLDOWN_NAME,
     _OUTAGE_REMEDY,
@@ -35,7 +36,7 @@ from fanops.hashtag_scrape_policy import (
     scrape_user_blocked,
 )
 from fanops.hashtags import RECORD_NUM_FIELDS, _metric, _norm, _num, _scrape_number, load_measurements, ranked_tags
-from fanops.ig_safari_shell import mark_safari_tick_slot, safari_tick_slot_claimed
+from fanops.ig_safari_shell import mark_safari_tick_slot, safari_tick_slot_claimed, scrape_errors
 from fanops.log import get_logger
 
 _MAX_AGE_DAYS = 90  # a measurement older than this is history, not evidence — pruned on write
@@ -138,7 +139,7 @@ def _posting_persona_ids(cfg: Config) -> set[str]:
         from fanops.accounts import Accounts
 
         return {pid for a in Accounts.load(cfg).active() if (pid := (a.persona_id or "").strip())}
-    except Exception as e:
+    except CONTROL_FILE_ERRORS as e:
         get_logger(cfg)("hashtags", "terms", "accounts_unreadable", err=str(e)[:120])
         return set()
 
@@ -424,7 +425,6 @@ def _refresh_pass(cfg: Config, *, scrape_client=None, now=None, known_names=None
 
     PROGRESS and the STOP SIGNAL are INDEPENDENT (MOL-727): measuring a tag resets the streak, but a
     same-pass platform stop still arms a fresh cooldown from streak 1 for that user."""
-    from fanops.errors import ControlFileError
     from fanops.ig_hashtag_scrape import (
         ScrapeUnavailable,
         measure_and_harvest_scrape,
@@ -549,7 +549,7 @@ def _refresh_pass(cfg: Config, *, scrape_client=None, now=None, known_names=None
                 return ("no_match", tag, None, None, None, {})
             metrics, cotags = measure_and_harvest_scrape(client, tag, now=now)
             return ("ok", tag, hid, media_count, metrics, cotags)
-        except Exception as e:
+        except scrape_errors() as e:
             get_logger(cfg)("hashtags", tag, "unresolved", reason="error", message=str(e), tried=tried)
             return ("error", tag, None, None, None, e)
 
@@ -786,7 +786,7 @@ def _refresh_pass(cfg: Config, *, scrape_client=None, now=None, known_names=None
             scrape_user = getattr(client, "_fanops_scrape_user", None)
         except ScrapeUnavailable as e:
             return ("no_scrape", str(e))
-        except Exception as e:
+        except scrape_errors() as e:
             reason, delay_s = _freeze_for(e)
             cd = _persist_cooldown(cfg, now, reason=reason, delay_s=delay_s, user=scrape_user)
             cooldown = cd
@@ -867,7 +867,7 @@ def _refresh_pass(cfg: Config, *, scrape_client=None, now=None, known_names=None
                 except ScrapeUnavailable as e:
                     last_open_abort = ("no_scrape", str(e))
                     continue
-                except Exception as e:
+                except scrape_errors() as e:
                     reason, delay_s = _freeze_for(e)
                     cd = _persist_cooldown(cfg, now, reason=reason, delay_s=delay_s, user=u)
                     cooldown = cd
@@ -1007,7 +1007,6 @@ def refresh_store_if_due(cfg: Config, *, max_age_s: int = _REFRESH_CADENCE_S, sc
     A skip under a freeze that has outlived the cadence also emits `scrape_outage` at
     `_outage_level` (MOL-794). Manual `fanops hashtags refresh` still runs Layer A via
     `refresh_store` — this tick does not call that path."""
-    from fanops.errors import ControlFileError
     from fanops.ig_hashtag_scrape import scrape_users
 
     graph = _graph_ready(cfg)
@@ -1079,7 +1078,7 @@ def refresh_store_if_due(cfg: Config, *, max_age_s: int = _REFRESH_CADENCE_S, sc
         if not r.get("written"):  # no_scrape/no_progress: preserve, report
             return {"refreshed": False, **r}
         return {"refreshed": True, **r}
-    except Exception as exc:
+    except (*scrape_errors(), ControlFileError, LockBusyError) as exc:
         get_logger(cfg)("hashtags", "-", "refresh_error", err=str(exc)[:160])
         return {"refreshed": False, "reason": f"error: {exc!s}"}
 
@@ -1094,7 +1093,6 @@ def reserve_seat_for_demand(cfg: Config, *, now=None) -> bool:
     first. Only names Instagram has already answered may reserve (`_tick_visit`). Read-only but for the
     slot; one log line when it reserves. A torn control file returns False: the remesure's own read
     reports it."""
-    from fanops.errors import ControlFileError
     from fanops.ig_hashtag_scrape import scrape_users
 
     now = now or datetime.now(UTC)

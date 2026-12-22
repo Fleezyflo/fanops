@@ -8,6 +8,7 @@ import tempfile
 from pathlib import Path
 
 from fanops.config import Config
+from fanops.errors import CONTROL_FILE_ERRORS
 from fanops.log import get_logger
 
 
@@ -55,7 +56,7 @@ def maybe_shrink_for_cap(cfg: Config, path: Path, cap: int, *, label: str = "upl
             ]
             try:
                 r = subprocess.run(cmd, capture_output=True, timeout=600)
-            except Exception as exc:
+            except (OSError, subprocess.SubprocessError) as exc:
                 get_logger(cfg)(label, path.stem, "shrink_failed", err=str(exc)[:120])
                 return path
             if r.returncode != 0 or not out.exists() or out.stat().st_size == 0:
@@ -105,7 +106,7 @@ def publish_backend_for_post(cfg, post) -> str:
 
     try:
         return Accounts.load(cfg).effective_provider(post.account, post.platform) or cfg.poster_backend or "dryrun"
-    except Exception as e:
+    except CONTROL_FILE_ERRORS as e:
         safe = (
             cfg.poster_backend or "dryrun"
         )  # #10: SAFE fallback unchanged — but breadcrumb when the resolve fails so the fallback isn't silent

@@ -9,6 +9,7 @@ from tag_line_fakes import CATALOG_AT, TAGS, measure, name_tags, qualify
 
 from fanops.config import Config
 from fanops.ledger import Ledger
+from fanops.llm_errors import LlmError
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.tag_line import _judge as _real_judge  # bound before the autouse _hermetic_llm stubs it
 from fanops.timeutil import iso_z
@@ -598,9 +599,9 @@ def test_relevance_failure_stamps_only_the_source_and_never_raises(tmp_path):
     _unsent_clips(cfg)
 
     def judge(source, catalog, windows):
-        raise RuntimeError("model down")
+        raise LlmError("model down")
 
-    assert judge_relevance_if_due(cfg, judge_fn=judge, now=NOW) == {"error": "RuntimeError"}
+    assert judge_relevance_if_due(cfg, judge_fn=judge, now=NOW) == {"error": "LlmError"}
     assert load_relevance(cfg) == {"src_1": {"judge_failed_at": iso_z(NOW)}}  # no judgment, only the stamp
 
 
@@ -657,12 +658,12 @@ def test_a_landed_judgment_clears_the_failed_stamp(tmp_path):
     _unsent_clips(cfg)
 
     def broken(source, catalog, windows):
-        raise RuntimeError("model down")
+        raise LlmError("model down")
 
     def judge(source, catalog, windows):
         return {cid: ["#arabrap"] for cid in windows}
 
-    assert judge_relevance_if_due(cfg, judge_fn=broken, now=NOW) == {"error": "RuntimeError"}
+    assert judge_relevance_if_due(cfg, judge_fn=broken, now=NOW) == {"error": "LlmError"}
     later = NOW + RETRY_AFTER + timedelta(minutes=1)
     assert judge_relevance_if_due(cfg, judge_fn=judge, now=later) == {"source": "src_1", "clips": 2}
     assert sorted(load_relevance(cfg)) == ["clip_p0", "clip_p1"]

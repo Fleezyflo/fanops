@@ -25,6 +25,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 from fanops.controlio import write_json_atomic
+from fanops.errors import ToolchainMissingError
 from fanops.hashtags import (
     _dedupe_norm,
     _norm,
@@ -40,7 +41,8 @@ from fanops.ig_hashtag_scrape import (
     scrape_session_dead,
     search_hashtags_scrape,
 )
-from fanops.llm_errors import LlmRateLimitError
+from fanops.ig_safari_shell import scrape_errors
+from fanops.llm_errors import LlmError, LlmRateLimitError
 from fanops.log import get_logger
 from fanops.meta_graph import (
     GraphQuotaExhausted,
@@ -311,7 +313,7 @@ def ensure_source_lock(
             LlmRateLimitError
         ):  # the LLM's rate, quota or login, not this video's: no research_fail (the breaker logged it)
             return False
-        except Exception as exc:
+        except (LlmError, ToolchainMissingError, OSError, ValueError) as exc:
             log("source_tags", sid, "research_fail", level="error", err=type(exc).__name__)
             note_catalog_failed(cfg, sid, datetime.now(UTC))
             return False
@@ -374,7 +376,7 @@ def ensure_source_lock(
         if search_needed and tag and tag not in verified:
             try:
                 hits = search_hashtags_scrape(current, raw)
-            except Exception as exc:
+            except scrape_errors() as exc:
                 if scrape_session_dead(exc) or isinstance(exc, ScrapeUnavailable):
                     log(
                         "source_tags",
@@ -399,7 +401,7 @@ def ensure_source_lock(
         if tag and _scrape_number(measurements.get(tag)) is None:
             try:
                 metrics, _cotags = measure_and_harvest_scrape(current, tag)
-            except Exception as exc:
+            except scrape_errors() as exc:
                 if scrape_session_dead(exc) or isinstance(exc, ScrapeUnavailable):
                     log(
                         "source_tags",

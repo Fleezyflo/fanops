@@ -23,7 +23,15 @@ from fanops.config import Config
 from fanops.controlio import write_json_atomic
 from fanops.crosspost import crosspost_clips, owner_caption_surfaces
 from fanops.digest import write_digest
-from fanops.errors import AuthError, StageBusyError
+from fanops.errors import (
+    LEDGER_ERRORS,
+    RENDER_ERRORS,
+    MigrationLockHeld,
+    NoStatusBackendError,
+    PosterConfigError,
+    StageBusyError,
+    ZernioApiError,
+)
 from fanops.hookscore import log_hook_quality
 from fanops.ids import child_id
 from fanops.ingest import _archive_staged, ingest_staged, stage_inbox_candidates
@@ -41,7 +49,6 @@ from fanops.moments import (
 from fanops.pipeline_run import note_stage
 from fanops.post.run import publish_due
 from fanops.reconcile import reconcile_due
-from fanops.reframe_apply import MigrationLockHeld
 from fanops.responder import _SCHEMA as _RESPONDER_SCHEMA  # the answerable-gate registry; GATE_KINDS derives from it
 from fanops.router import route_moments
 from fanops.signals import detect_signals
@@ -239,7 +246,7 @@ def _stage_source_to_moments(led: Ledger, cfg: Config, accts: Accounts, log) -> 
                 )  # MOL-122: adopt-or-defer; never shell slow ffmpeg under the flock
             if led.sources[s.id].state is SourceState.signalled:
                 led = request_moments(led, cfg, s.id, accounts=accts)  # P4(c): proven-hook STYLE block
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001  one source failing must not stop the rest
             _quarantine(led, s.id, SourceState.error, "source", e, log)
     return led
 
@@ -250,7 +257,7 @@ def _stage_ingest_moments(led: Ledger, cfg: Config, log) -> Ledger:
         if s.state is SourceState.moments_requested:
             try:
                 led = ingest_moments(led, cfg, s.id)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001  one source failing must not stop the rest
                 _quarantine(led, s.id, SourceState.error, "moments", e, log)
     return led
 
@@ -270,7 +277,7 @@ def _stage_moment_hooks(led: Ledger, cfg: Config, accts: Accounts, log) -> Ledge
                 led = ingest_moment_hooks(
                     led, cfg, s.id, accounts=accts
                 )  # AGENT-5: intersect author-echoed handle keys with real accounts
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001  one source failing must not stop the rest
                 _quarantine(led, s.id, SourceState.error, "moment_hooks", e, log)
     return led
 
@@ -336,7 +343,7 @@ def _heal_hookless_clips(led: Ledger, cfg: Config, log) -> Ledger:
         led.clips[c.id] = c
         log("clip", c.id, "hook_rerender_deferred", level="warning", err=type(exc).__name__)
         return led
-    except Exception as exc:  # may follow the encode, so it counts as the attempt
+    except Exception as exc:  # noqa: BLE001  one clip failing must not stop the pass; it counts as the attempt
         rc = None
         log("clip", c.id, "hook_rerender_failed", level="error", err=f"{type(exc).__name__}: {str(exc)[:120]}")
     if rc is not None and rc.state is not ClipState.error and not rc.hook_burn_failed:
@@ -395,7 +402,7 @@ def _stage_render_and_caption(led: Ledger, cfg: Config, accts: Accounts, aspects
                     # by batch target), so every minted post has a caption; a post-captioning RE-DECISION swap is
                     # caught by crosspost's cap-is-None skip. Crosspost stays the SOLE casting-intent gate.
                     led = request_captions(led, cfg, clip.id, owner_caption_surfaces(cfg, m, accts), accounts=accts)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001  one moment failing must not stop the rest
                 _quarantine(led, m.id, MomentState.error, "clip", e, log)
     for sid, n in sorted(waiting.items()):
         log("clip", sid, "render_skipped", level="warning", reason="source_missing", moments=n)
@@ -417,7 +424,7 @@ def _stage_structural_hooks(led: Ledger, cfg: Config, log) -> Ledger:
                 led = ingest_intro_match(led, cfg)
             led = mine_suggestions(led, cfg, log, strategies=strategies)  # ranked, top-N-capped, multi-strategy
             led = render_approved_stitches(led, cfg, strategies=strategies)  # adopts prewarmed mp4s
-        except Exception as e:
+        except RENDER_ERRORS as e:
             get_logger(cfg)("structural_hooks", "-", "error", err=str(e)[:120])
     n = approved_disabled_count(led, enabled=strategies)
     if n:
@@ -455,7 +462,7 @@ def _stage_refresh_caption_requests(led: Ledger, cfg: Config, accts: Accounts, l
         try:
             led = request_captions(led, cfg, c.id, ask, accounts=accts)
             log("captions", c.id, "request_refreshed", surfaces=len(ask), missing=len(ask))
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001  one clip failing must not stop the rest
             get_logger(cfg)("captions", c.id, "refresh_failed", err=str(e)[:120])
     return led
 
@@ -467,24 +474,15 @@ def _stage_ingest_captions(led: Ledger, cfg: Config, log) -> Ledger:
         if c.state is ClipState.captions_requested:
             try:
                 led = ingest_captions(led, cfg, c.id)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001  one clip failing must not stop the rest
                 _quarantine(led, c.id, ClipState.error, "caption", e, log)
     return led
 
 
 def _stage_crosspost(led: Ledger, cfg: Config, accts: Accounts, base_time: str, log) -> Ledger:
-    """AUDIT M2: the volatile crosspost stage runs inside the transaction, wrapped so a raise does NOT
-    abandon the whole pass's in-memory progress before the exit-save. The ONE exception we deliberately let
-    escape is a FATAL AuthError (F52): a bad key fails every post, so halting + rolling back the pass is
-    intended (handled by the CLI run guard). crosspost has no direct backend call today, but if one is ever added
-    a bad key must halt, not be logged-and-continued."""
-    try:
-        return crosspost_clips(led, cfg, accts, base_time=base_time)
-    except AuthError:
-        raise
-    except Exception as e:
-        get_logger(cfg)("crosspost", "-", "error", err=str(e)[:120])
-        return led
+    """Mint the captioned clips' posts. `crosspost_clips` isolates each clip, so one that fails costs neither the rest
+    nor the pass's progress before the exit-save (AUDIT M2)."""
+    return crosspost_clips(led, cfg, accts, base_time=base_time)
 
 
 def _reconcile_safe(cfg: Config, log) -> None:
@@ -498,9 +496,7 @@ def _reconcile_safe(cfg: Config, log) -> None:
     if cfg.is_live_backend:
         try:
             reconcile_due(cfg)
-        except AuthError:
-            raise  # bad key: every poll fails -> halt
-        except Exception as e:  # status API hiccup must not wedge the pass
+        except (*LEDGER_ERRORS, ZernioApiError, NoStatusBackendError) as e:  # an AuthError passes through and halts
             get_logger(cfg)("reconcile", "-", "error", err=str(e)[:120])
 
 
@@ -513,9 +509,7 @@ def _publish_safe(cfg: Config, log) -> bool:
     publish (publish_due sent nothing), so the summary can say so."""
     try:
         return publish_due(cfg, now=None).get("paused", False)
-    except AuthError:
-        raise  # F52: halt the run on a bad key
-    except Exception as e:
+    except (*LEDGER_ERRORS, PosterConfigError) as e:  # an AuthError passes through and halts the run (F52)
         get_logger(cfg)("publish", "-", "error", err=str(e)[:120])
         return False
 
@@ -733,18 +727,12 @@ def advance(cfg: Config, *, base_time: str) -> RunSummary:
         note_stage(cfg, "moment_hooks", "-")
         led = _stage_moment_hooks(led, cfg, accts, log)
         # Task 9 scoreboard: one read-only digest line of hook quality on EVERY pass — independent of any
-        # subsystem flag, so the operator's hook-quality visibility stays on by default. Read-only + fail-open.
-        try:
-            log_hook_quality(led, cfg)
-        except Exception as e:
-            get_logger(cfg)("hookscore", "-", "error", err=str(e)[:120])
+        # subsystem flag, so the operator's hook-quality visibility stays on by default. Read-only.
+        log_hook_quality(led, cfg)
         # M2 structural-hooks router (opt-in, observe-only): classify each decided hook into a hook_strategy
-        # reason BEFORE the render loop. Renders nothing; fail-open. Default OFF -> byte-identical to today.
+        # reason BEFORE the render loop. Renders nothing. Default OFF -> byte-identical to today.
         if cfg.hook_router:
-            try:
-                led = route_moments(led, cfg)
-            except Exception as e:
-                get_logger(cfg)("router", "-", "error", err=str(e)[:120])
+            led = route_moments(led, cfg)
         note_stage(cfg, "render", "-")
         led = _stage_render_and_caption(led, cfg, accts, aspects, log)
         note_stage(cfg, "structural_hooks", "-")

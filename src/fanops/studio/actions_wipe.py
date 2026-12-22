@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from fanops import ledger_wipe
 from fanops.config import Config
+from fanops.errors import LEDGER_ERRORS, ControlFileError
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.studio.actions_common import ActionResult
@@ -29,7 +30,7 @@ def preview_wipe(cfg: Config) -> ActionResult:
     not a 500) — the operator must see the ledger is unreadable, not a silent empty preview."""
     try:
         led = Ledger.load(cfg)
-    except Exception as exc:
+    except ControlFileError as exc:
         get_logger(cfg)("ledger_wipe", "-", "preview_ledger_unreadable", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"ledger unreadable: {str(exc)[:160]}. Run `fanops doctor` first.")
     return ActionResult(ok=True, detail=ledger_wipe.wipe_preview(led))
@@ -65,7 +66,7 @@ def confirm_wipe(cfg: Config, *, typed: str, token: str = "") -> ActionResult:
     # snapshot FIRST (mandatory, verified restorable) — the wipe cannot proceed without it.
     try:
         snap = Ledger.snapshot(cfg)
-    except Exception as exc:
+    except LEDGER_ERRORS as exc:
         get_logger(cfg)("ledger_wipe", "-", "wipe_refused_snapshot_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"could not take the mandatory pre-wipe snapshot: {str(exc)[:160]}")
     if not ledger_wipe.snapshot_is_restorable(snap, cfg):
@@ -73,7 +74,7 @@ def confirm_wipe(cfg: Config, *, typed: str, token: str = "") -> ActionResult:
         return ActionResult(ok=False, error="the pre-wipe snapshot did not verify restorable — refused.")
     try:
         result = ledger_wipe.execute_wipe(cfg, confirmed=True, snapshot_path=snap, plan_ceiling=ceiling)
-    except Exception as exc:
+    except (*LEDGER_ERRORS, ledger_wipe.WipeRefused) as exc:
         get_logger(cfg)("ledger_wipe", "-", "wipe_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"wipe failed (snapshot preserved at {snap}): {str(exc)[:160]}")
     log("ledger_wipe", "-", "wipe_done", snapshot=str(snap), **result["removed"])

@@ -227,7 +227,7 @@ def load_rules(event: Optional[str] = None) -> list[Rule]:
             # Parsing errors - log and continue
             print(f"Warning: Failed to parse {file_path}: {e}", file=sys.stderr)
             continue
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001  one rule file failing must not stop the rest
             # Unexpected errors - log with type details
             print(f"Warning: Unexpected error loading {file_path} ({type(e).__name__}): {e}", file=sys.stderr)
             continue
@@ -262,7 +262,7 @@ def load_rule_file(file_path: str) -> Optional[Rule]:
     except UnicodeDecodeError as e:
         print(f"Error: Invalid encoding in {file_path}: {e}", file=sys.stderr)
         return None
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001  one rule file failing must not stop the rest
         print(f"Error: Unexpected error parsing {file_path} ({type(e).__name__}): {e}", file=sys.stderr)
         return None
 

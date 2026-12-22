@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import subprocess
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -153,28 +154,20 @@ def test_env_rewrite_keeps_keys_written_while_lock_held(tmp_path):
 
     def blocked(fn, mutate=None):
         entered = threading.Event()
-        returned = threading.Event()
-        errors: list[Exception] = []
 
         def run():
             entered.set()
-            try:
-                fn()
-            except Exception as exc:
-                errors.append(exc)
-            finally:
-                returned.set()
+            fn()
 
-        with _file_lock(lock_path):
-            thread = threading.Thread(target=run)
-            thread.start()
-            assert entered.wait(2.0)  # the call has started
-            assert not returned.wait(1.0)  # and has not returned while the lock is held
-            if mutate is not None:
-                mutate()
-        thread.join(timeout=5)
-        assert not thread.is_alive()
-        assert errors == []
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            with _file_lock(lock_path):
+                call = pool.submit(run)
+                assert entered.wait(2.0)  # the call has started
+                with pytest.raises(TimeoutError):
+                    call.result(timeout=1.0)  # and has not returned while the lock is held
+                if mutate is not None:
+                    mutate()
+            call.result(timeout=5)
 
     blocked(
         lambda: autopilot.set_env_var(env, "OTHER", "2"),

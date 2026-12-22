@@ -7,6 +7,8 @@ from typing import ClassVar
 
 from fanops import doctor
 from fanops.config import Config
+from fanops.errors import ControlFileError
+from fanops.ledger import Ledger
 from tests.conftest import _REAL_CLAUDE_LOGIN_STATUS  # bound at collection, before the autouse stub
 
 _KEY = "sk-zernio-LEAK-CANARY-1234567890"  # a recognizable sentinel: must never reach the report  (gitleaks:allow)
@@ -929,7 +931,7 @@ def test_half_live_never_fails_open_to_a_silent_healthy_pass(tmp_path, monkeypat
     monkeypatch.setenv("FANOPS_LIVE", "1")
 
     def _boom(self):
-        raise RuntimeError("route read hiccup")
+        raise ControlFileError("route read hiccup")
 
     monkeypatch.setattr(type(Config(root=tmp_path)), "live_route_exists", property(_boom))
     rep = doctor.doctor_report(Config(root=tmp_path))
@@ -953,6 +955,7 @@ def test_operational_sensors_warn_on_backlog_and_parked_reopen(tmp_path, monkeyp
 
     class _Led:
         sources: ClassVar = {"s1": _Src()}
+        posts: ClassVar = {}
 
     monkeypatch.setattr("fanops.ledger.Ledger.load", classmethod(lambda cls, c: _Led()))
     checks = doctor._operational_sensor_checks(cfg)
@@ -976,7 +979,7 @@ def test_operational_sensor_warns_on_stale_pending_gate(tmp_path, monkeypatch):
     monkeypatch.setattr(daemon, "installed_interval", lambda c: 600)
     monkeypatch.setattr(
         "fanops.ledger.Ledger.load",
-        classmethod(lambda cls, c: (_ for _ in ()).throw(RuntimeError("isolate gate sensor"))),
+        classmethod(lambda cls, c: (_ for _ in ()).throw(ControlFileError("isolate gate sensor"))),
     )
     gate = next((c for c in doctor._operational_sensor_checks(cfg) if "stale agent gates" in c["label"]), None)
     assert gate is not None and gate["ok"] is False and gate.get("severity") == "fail"
@@ -991,7 +994,7 @@ def test_operational_sensor_warns_on_unknown_gate_age(tmp_path, monkeypatch):
     monkeypatch.setattr(daemon, "installed_interval", lambda c: 600)
     monkeypatch.setattr(
         "fanops.ledger.Ledger.load",
-        classmethod(lambda cls, c: (_ for _ in ()).throw(RuntimeError("isolate gate sensor"))),
+        classmethod(lambda cls, c: (_ for _ in ()).throw(ControlFileError("isolate gate sensor"))),
     )
     gate = next((c for c in doctor._operational_sensor_checks(cfg) if "stale agent gates" in c["label"]), None)
     assert gate is not None and gate["ok"] is False and gate.get("severity") == "unknown"
@@ -1023,13 +1026,13 @@ def test_operational_sensor_fails_on_a_scrape_cooldown_sensor_error(tmp_path, mo
     Fails on main: except Exception became fail_open(log=debug) and emitted no row."""
 
     def _boom(cfg, now):
-        raise RuntimeError("sensor blew up")
+        raise ValueError("sensor blew up")
 
     monkeypatch.setattr("fanops.hashtag_scrape_policy._read_active_cooldown", _boom)
     checks = doctor._operational_sensor_checks(Config(root=tmp_path))
     row = next((c for c in checks if c["label"] == "hashtag scrape cooldown sensor readable"), None)
     assert row is not None and row["severity"] == "fail" and row["ok"] is False
-    assert "RuntimeError" in row["hint"] and "sensor blew up" in row["hint"]
+    assert "ValueError" in row["hint"] and "sensor blew up" in row["hint"]
     assert not any(
         c["label"] == "hashtag Layer A not in cooldown" and "scrape stopped" in (c.get("hint") or "") for c in checks
     )
@@ -1042,11 +1045,9 @@ def test_approval_backlog_is_info_note_only_not_a_warn(tmp_path, monkeypatch):
 
     cfg = Config(root=tmp_path)
 
-    class _Led:
-        def state_histogram(self, **k):
-            return {PostState.awaiting_approval: 3}
-
-    monkeypatch.setattr("fanops.ledger.Ledger.load", classmethod(lambda cls, c: _Led()))
+    led = Ledger(cfg)
+    monkeypatch.setattr(led, "state_histogram", lambda **k: {PostState.awaiting_approval: 3})
+    monkeypatch.setattr("fanops.ledger.Ledger.load", classmethod(lambda cls, c: led))
     notes = doctor._doctor_notes(cfg, [])
     assert any("approval backlog" in n.lower() and "3" in n for n in notes)
     # ...and it is NOT emitted as an operational (warn) sensor.
@@ -1359,7 +1360,7 @@ def test_tag_counting_reads_info_while_the_pipeline_is_paused(tmp_path):
 
 def test_tag_counting_sensor_failure_is_an_unknown_row(tmp_path, monkeypatch):
     def torn(_cfg):
-        raise RuntimeError("torn tag file")
+        raise ControlFileError("torn tag file")
 
     monkeypatch.setattr("fanops.tag_line.load_reads", torn)
     row = next(

@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 
 from fanops.audit import write_audit
 from fanops.config import Config
+from fanops.errors import LEDGER_ERRORS, PosterConfigError
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import PostState
@@ -68,7 +69,7 @@ def accept_suggested_account(cfg: Config, handle: str, *, now: datetime | None =
     try:
         with Ledger.transaction(cfg) as led:
             moved = _apply_schedule_for_account(led, cfg, handle, now=now)
-    except Exception as exc:
+    except (*LEDGER_ERRORS, ValueError) as exc:
         get_logger(cfg)("schedule", handle, "accept_suggestions_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"accept suggestions failed: {str(exc)[:160]}")
     return ActionResult(ok=True, detail={"rescheduled": moved, "outcome": "suggestions_accepted", "handle": handle})
@@ -145,7 +146,7 @@ def reschedule_bucket(cfg: Config, *, now: datetime | None = None, handle: str |
             sched = suggest_times_for_batch(cfg, due, now=now, led=led)
             for p in due:
                 p.scheduled_time = sched[p.id]
-    except Exception as exc:
+    except (*LEDGER_ERRORS, ValueError) as exc:
         get_logger(cfg)("schedule", handle or "-", "reschedule_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"reschedule failed: {str(exc)[:160]}")
     # R3/D17: audit which posts moved + the handle scope (None = whole bucket).
@@ -195,7 +196,7 @@ def shift_account_schedule(
                     moved += 1
                 except (ValueError, TypeError):
                     continue
-    except Exception as exc:
+    except (*LEDGER_ERRORS, ValueError) as exc:
         get_logger(cfg)("schedule", handle, "shift_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"shift failed: {str(exc)[:160]}")
     return ActionResult(ok=True, detail={"shifted": moved, "handle": handle, "hours": hours})
@@ -278,7 +279,7 @@ def randomize_account_schedule(
                     slots.append(t)
                     p.scheduled_time = iso_z(t)
                     moved += 1
-    except Exception as exc:
+    except (*LEDGER_ERRORS, ValueError) as exc:
         get_logger(cfg)("schedule", handle or "-", "randomize_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"randomize failed: {str(exc)[:160]}")
     return ActionResult(ok=True, detail={"rescheduled": moved, "handle": handle, "source_id": source_id})
@@ -346,7 +347,7 @@ def publish_due_bucket(
     except AuthError as exc:
         key = Config.auth_key_name_from_error(exc)
         return ActionResult(ok=False, error=f"FATAL auth failure — check {key}: {str(exc)[:160]}")
-    except Exception as exc:
+    except (*LEDGER_ERRORS, PosterConfigError) as exc:
         get_logger(cfg)("publish", handle or "-", "publish_due_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"publish due failed: {str(exc)[:160]}")
     write_audit(

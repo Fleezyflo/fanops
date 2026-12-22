@@ -225,7 +225,8 @@ class LlmResponder:
             self._on_deterministic_fail(
                 cfg, kind, key, rid_before, f"agent gate {kind} toolchain error: {str(e)[:160]}", log
             )
-        except Exception as e:  # MOL-960: burn shared attempt ceiling; MOL-227: do NOT stamp degraded on bare Exception
+        # MOL-960: burn shared attempt ceiling; MOL-227: do NOT stamp degraded on bare Exception
+        except Exception as e:  # noqa: BLE001  one source's gate failing must not stop the rest
             get_logger(cfg)("responder", f"{kind}:{key}", "error", err=str(e)[:160])
             if rid_before is not None:
                 self._failed_rids.add(rid_before)  # an unreadable request has no id to skip

@@ -9,7 +9,7 @@ from fanops.accounts import Accounts
 from fanops.audit import write_audit
 from fanops.caption_compose import send_caption
 from fanops.config import Config
-from fanops.errors import fail_open
+from fanops.errors import LEDGER_ERRORS, RENDER_ERRORS, ControlFileError, HookBurnError, fail_open
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import PLATFORM_MAX_SECONDS, ClipState, Platform, PostState, validate_account_handle
@@ -120,7 +120,7 @@ def _approve_ids_with_render(
             for handle in sorted(approved_accts):
                 _apply_schedule_for_account(led, cfg, handle, now=now)
             audited_ids = [i for i in approved_ids if i in led.posts]  # audit what PROMOTED, not what was offered
-    except Exception as exc:
+    except (*LEDGER_ERRORS, ValueError) as exc:
         get_logger(cfg)("approve", "-", "approve_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"approve failed: {str(exc)[:160]}")
     if approved and audited_ids:
@@ -169,7 +169,7 @@ def _stitch_ids_action(
         with Ledger.transaction(cfg) as led:
             for pid in sel:
                 ledger_fn(led, pid)
-    except Exception as exc:
+    except LEDGER_ERRORS as exc:
         get_logger(cfg)(verb, "-", f"{verb}_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"{verb} failed: {str(exc)[:160]}")
     return ActionResult(ok=True, detail={detail_key: len(sel)})
@@ -204,7 +204,7 @@ def reject_posts(cfg: Config, ids: Sequence[str]) -> ActionResult:
             ]
             for pid in sel:
                 led.reject_post(pid)
-    except Exception as exc:
+    except LEDGER_ERRORS as exc:
         get_logger(cfg)("reject", "-", "reject_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"reject failed: {str(exc)[:160]}")
     if audited_ids:
@@ -219,7 +219,7 @@ def unapprove_post(cfg: Config, post_id: str) -> ActionResult:
             if post_id not in led.posts:
                 return ActionResult(ok=False, error=f"no such post: {post_id}")
             led.unapprove_post(post_id)
-    except Exception as exc:
+    except LEDGER_ERRORS as exc:
         get_logger(cfg)("unapprove", post_id, "unapprove_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"unapprove failed: {str(exc)[:160]}")
     return ActionResult(ok=True, detail={"post_id": post_id})
@@ -236,7 +236,7 @@ def _warm_hooked_render(cfg: Config, moment_id: str, aspect, hook: str) -> bool:
         snap.moments[moment_id] = mom.model_copy(update={"hook": hook, "hook_removed": None})
         render_moment(snap, cfg, moment_id, aspect=aspect)
         return True
-    except Exception as e:
+    except (ControlFileError, *RENDER_ERRORS) as e:
         get_logger(cfg)("approve_with_hook", moment_id, "warm_failed", err=str(e)[:120])
         return False
 
@@ -299,9 +299,9 @@ def approve_with_hook(cfg: Config, clip_id: str, *, now: datetime | None = None)
                 orig = led.clips[clip_id]
                 led, rc = render_moment(led, cfg, clip.parent_id, aspect=clip.aspect)
                 if rc.state is ClipState.error:
-                    raise RuntimeError(rc.error_reason or "clip re-render failed")
+                    raise HookBurnError(rc.error_reason or "clip re-render failed")
                 if rc.hook_burn_failed:
-                    raise RuntimeError("hook burn failed — not shipping clean")
+                    raise HookBurnError("hook burn failed — not shipping clean")
                 led.clips[clip_id] = led.clips[clip_id].model_copy(
                     update={"meta_captions": _inherit_captions(orig.meta_captions)}
                 )
@@ -318,7 +318,7 @@ def approve_with_hook(cfg: Config, clip_id: str, *, now: datetime | None = None)
             # as the bulk engine: rewrite each approved account's full queued set inside this transaction.
             for handle in sorted({led.posts[i].account for i in approved_ids if i in led.posts}):
                 _apply_schedule_for_account(led, cfg, handle, now=now)
-    except Exception as exc:
+    except (*LEDGER_ERRORS, *RENDER_ERRORS, HookBurnError) as exc:
         get_logger(cfg)("approve_with_hook", clip_id, "approve_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"approve-with-hook failed: {str(exc)[:160]}")
     return ActionResult(
@@ -499,7 +499,7 @@ def release_stitches(cfg: Config, ids: Sequence[str]) -> ActionResult:
                     c.meta_captions = _inherit_captions(base.meta_captions)
                 led.set_clip_state(cid, ClipState.captioned)
                 released += 1
-    except Exception as exc:
+    except LEDGER_ERRORS as exc:
         get_logger(cfg)("release_stitches", "-", "release_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"release failed: {str(exc)[:160]}")
     return ActionResult(ok=True, detail={"released": released})

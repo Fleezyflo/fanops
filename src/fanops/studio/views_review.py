@@ -239,22 +239,18 @@ def provenance_chips(surface) -> list[ProvChip]:
     getattr, so any surface works — but the CAUSE phrases come only from SurfacePost's length_cause/framing_cause/
     cast_cause; a surface lacking them (the MatrixCell, or any cause-less shape) yields BARE chips (value, no
     attribution), and an undifferentiated surface mints NO chips at all (the OFF-firewall / legacy shape). No
-    ledger read; NEVER raises (a torn/odd surface degrades to whatever it could derive). Consumed by S4/S7/S8."""
+    ledger read. Consumed by S4/S7/S8."""
     chips: list[ProvChip] = []
-    try:
-        if getattr(surface, "length_label", None):
-            chips.append(ProvChip(surface.length_label, getattr(surface, "length_cause", None), ""))
-        if getattr(surface, "framing", None):
-            chips.append(ProvChip(surface.framing, getattr(surface, "framing_cause", None), ""))
-        if getattr(surface, "is_account_cut", False):
-            chips.append(ProvChip("cut", f"{surface.account}'s own cut", "ok"))
-        if getattr(surface, "hook_source", None) == "shared_fallback":
-            chips.append(ProvChip("shared-hook", "no per-account hook — fell back to shared", "warn"))
-        if getattr(surface, "cast_cause", None):
-            chips.append(ProvChip("cast", surface.cast_cause, ""))
-    except Exception as exc:
-        _log.warning("provenance_chips: partial chips for surface (%s)", exc)
-        return chips
+    if getattr(surface, "length_label", None):
+        chips.append(ProvChip(surface.length_label, getattr(surface, "length_cause", None), ""))
+    if getattr(surface, "framing", None):
+        chips.append(ProvChip(surface.framing, getattr(surface, "framing_cause", None), ""))
+    if getattr(surface, "is_account_cut", False):
+        chips.append(ProvChip("cut", f"{surface.account}'s own cut", "ok"))
+    if getattr(surface, "hook_source", None) == "shared_fallback":
+        chips.append(ProvChip("shared-hook", "no per-account hook — fell back to shared", "warn"))
+    if getattr(surface, "cast_cause", None):
+        chips.append(ProvChip("cast", surface.cast_cause, ""))
     return chips
 
 

@@ -1,8 +1,8 @@
 # tests/test_integration_marker_guard.py — every test under tests/integration/ MUST carry the
 # `integration` marker. The `unit` lane selects `-m "not integration and not slow"`, so an unmarked
 # module here would be SELECTED into that required fast lane and run WITHOUT its real ffmpeg/whisper
-# toolchain (a crash, or worse a false pass). This is a static AST ratchet — like test_swallow_ratchet
-# and test_internal_prints_routed — so it needs no toolchain and runs in the very lane it protects.
+# toolchain (a crash, or worse a false pass). This is a static AST ratchet, so it needs no
+# toolchain and runs in the very lane it protects.
 # It accepts BOTH marking styles present in the tree: module-level `pytestmark = pytest.mark.integration`
 # (scalar or inside a list/tuple), and a per-function decorator `@pytest.mark.integration` or `@<alias>`
 # where `<alias> = pytest.mark.integration` (e.g. test_variation_render.py's `REQUIRE`).

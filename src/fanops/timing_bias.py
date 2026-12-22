@@ -74,12 +74,7 @@ def timing_bias_hour_for(led, cfg, handle: str) -> int | None:
     if win is None:
         return None
     hour = win["publish_hour"]
-    try:
-        window = cfg.account_window(handle)
-    except Exception as exc:
-        get_logger(cfg)("timing_bias", handle, "account_window_failed", err=str(exc)[:120])
-        window = None  # unknown window -> treat as 24h open (fail-open)
-    return hour if _in_window(hour, window) else None
+    return hour if _in_window(hour, cfg.account_window(handle)) else None  # an unknown window is open 24h
 
 
 def apply_timing_bias(led: Ledger, cfg: Config) -> Ledger:
@@ -100,7 +95,7 @@ def apply_timing_bias(led: Ledger, cfg: Config) -> Ledger:
         return led
     try:
         win = timing_bias_winner(led, cfg)
-    except Exception as e:
+    except (LookupError, TypeError, ValueError) as e:  # a metrics row of another shape
         get_logger(cfg)("timing_bias", "-", "error", err=f"winner: {str(e)[:110]}")  # fail-SAFE
         return led
     try:

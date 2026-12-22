@@ -16,11 +16,13 @@ from datetime import UTC, datetime, timedelta
 
 from fanops.accounts import Accounts, retired_route_note
 from fanops.config import Config
-from fanops.errors import ControlFileError, fail_open
+from fanops.daemon import LAUNCHCTL_ERRORS
+from fanops.errors import CONTROL_FILE_ERRORS, ControlFileError
 from fanops.escalation import EscalationPosture, decide
 from fanops.health_projectors import sending_backend_label
 from fanops.health_types import DepHealth
 from fanops.personas import Personas
+from fanops.post.zernio import ZERNIO_ERRORS
 from fanops.validation_gate import learning_validated
 
 
@@ -168,7 +170,7 @@ def _zernio_reach_check(cfg: Config, *, auth=None):
             False,
             "Zernio rejected the API key (401) — check ZERNIO_API_KEY (Studio Go-Live); see docs/design/zernio-switchover.md.",
         )
-    except Exception as e:
+    except ZERNIO_ERRORS as e:
         if decide("operator", 0) is EscalationPosture.nonzero:
             logging.getLogger("fanops.doctor").debug("zernio reach probe failed: %s", e)
             return _check(lbl, False, f"Zernio probe error ({str(e)[:120]}); see docs/design/zernio-switchover.md.")
@@ -218,9 +220,8 @@ def _daemon_liveness_check(cfg: Config, *, status_reader=None) -> dict:
     reader = status_reader or (lambda c, iv: daemon.status(c, interval=iv))
     try:
         st = reader(cfg, interval)
-    except Exception:
-        with fail_open("doctor.daemon status read degrade:", log=logging.getLogger("fanops.doctor").debug):
-            pass
+    except LAUNCHCTL_ERRORS as e:
+        logging.getLogger("fanops.doctor").debug("daemon status read failed: %s", e)
     # Observe snapshot miss/stale → UNKNOWN (required), not "no heartbeat" FAIL lie (MOL-965 WP3).
     snap_fr = st.get("snapshot_freshness")
     if snap_fr and snap_fr != "fresh":
@@ -240,9 +241,8 @@ def _daemon_liveness_check(cfg: Config, *, status_reader=None) -> dict:
         age = st.get("heartbeat_age_s")
         if age is None:
             age = daemon._heartbeat_age_s(cfg)
-    except Exception:
-        with fail_open("doctor.daemon heartbeat age read degrade:", log=logging.getLogger("fanops.doctor").debug):
-            pass
+    except (OSError, ValueError) as e:
+        logging.getLogger("fanops.doctor").debug("daemon heartbeat age read failed: %s", e)
     # (b) past-due backlog — fail-open ledger read; parity filters match publish_due (can_promote + active
     # account + `send_hold`: a held post waits on purpose, it is not a stuck drain + a channel with no
     # provider: publish_due skips it with `no_provider`, so the pump can never drain it)
@@ -293,7 +293,7 @@ def _daemon_liveness_check(cfg: Config, *, status_reader=None) -> dict:
                 continue
             backlog_n += 1
             oldest_h = max(oldest_h, due_age / 3600.0)
-    except Exception as e:
+    except (*CONTROL_FILE_ERRORS, ValueError) as e:
         if decide("observability", 0) is EscalationPosture.degrade:
             logging.getLogger("fanops.doctor").debug("daemon backlog read failed: %s", e)
             backlog_unknown = True
@@ -365,7 +365,7 @@ def _queued_live_destination_check(cfg: Config) -> dict:
             if row is None:
                 continue
             by_handle.setdefault(row.handle, []).append(post.scheduled_time or "")
-    except Exception as e:
+    except CONTROL_FILE_ERRORS as e:
         if decide("observability", 0) is EscalationPosture.degrade:
             logging.getLogger("fanops.doctor").debug("queued destination liveness read failed: %s", e)
             return _check(label, False, "could not read the ledger to assess queued destinations (fail-closed)")
@@ -420,7 +420,7 @@ def _source_files_check(cfg: Config) -> dict:
                 and c.state not in (ClipState.retired, ClipState.error)
             ):
                 hookless[m.parent_id] += 1
-    except Exception as e:
+    except (ControlFileError, OSError) as e:
         if decide("observability", 0) is EscalationPosture.degrade:
             logging.getLogger("fanops.doctor").debug("source file read failed: %s", e)
             return _check(label, False, "could not read the ledger to check source files (fail-closed)")
@@ -459,9 +459,8 @@ def _deploy_code_check(cfg: Config, *, daemon_status=None) -> dict | None:
     st = None
     try:
         st = reader(cfg, interval)
-    except Exception:
-        with fail_open("doctor.deploy status read degrade:", log=logging.getLogger("fanops.doctor").debug):
-            pass
+    except LAUNCHCTL_ERRORS as e:
+        logging.getLogger("fanops.doctor").debug("deploy status read failed: %s", e)
     if not st or not st.get("loaded"):
         return None  # N/A — pump not loaded
     reason = daemon.stale_code_reason(daemon._pump_code(cfg, st.get("pid")), daemon._version_signal(cfg)[0])
@@ -509,7 +508,7 @@ def _doctor_notes(cfg: Config, deps: list[DepHealth]) -> list[str]:
             notes.append(
                 f"approval backlog: {aw} post(s) awaiting your approval in Review (expected — nothing auto-publishes)"
             )
-    except Exception as e:
+    except ControlFileError as e:
         if decide("observability", 0) is EscalationPosture.degrade:
             notes.append(f"approval backlog: could not read ({type(e).__name__})")
         else:
@@ -624,6 +623,10 @@ def _tag_counting_checks(cfg: Config, now: datetime) -> list[dict]:
     return rows
 
 
+# A sensor whose file, ledger or value cannot be read.
+_SENSOR_ERRORS = (*CONTROL_FILE_ERRORS, TypeError, ValueError)
+
+
 def _operational_sensor_checks(cfg: Config) -> list[dict]:
     """Operational sensors for live backlog. Progress-blocking classes emit Severity.FAIL so
     report_is_healthy / doctor exit are NONZERO (MOL-960/MOL-965). Optional Layer A scrape cooldown
@@ -667,7 +670,7 @@ def _operational_sensor_checks(cfg: Config) -> list[dict]:
                             f"stuck; check `fanops status` and that the daemon gates loop is running",
                         )
                     )
-    except Exception as e:
+    except _SENSOR_ERRORS as e:
         if decide("operator", 0) is EscalationPosture.nonzero:
             out.append(
                 _check(
@@ -715,7 +718,7 @@ def _operational_sensor_checks(cfg: Config) -> list[dict]:
                     f"release them in Studio Make",
                 )
             )
-    except Exception as e:
+    except _SENSOR_ERRORS as e:
         if decide("operator", 0) is EscalationPosture.nonzero:
             out.append(
                 _check(
@@ -757,7 +760,7 @@ def _operational_sensor_checks(cfg: Config) -> list[dict]:
                 hint=f"scrape stopped: {e} — {_COOLDOWN_UNREADABLE_REMEDY}",
             )
         )
-    except Exception as e:
+    except _SENSOR_ERRORS as e:
         if decide("operator", 0) is EscalationPosture.nonzero:
             out.append(
                 _check(
@@ -795,7 +798,7 @@ def _operational_sensor_checks(cfg: Config) -> list[dict]:
     #    counting making progress. No row when no unsent post needs a name.
     try:
         out.extend(_tag_counting_checks(cfg, datetime.now(UTC)))
-    except Exception as e:
+    except _SENSOR_ERRORS as e:
         if decide("operator", 0) is EscalationPosture.nonzero:
             out.append(
                 _check(
@@ -899,7 +902,7 @@ def _assemble_doctor_checks(
         accts = Accounts.load(cfg)
         problems = accts.validate()
         retired = accts.retired_routes()
-    except Exception as e:  # malformed accounts.json -> a check failure, not a crash
+    except CONTROL_FILE_ERRORS as e:  # malformed accounts.json -> a check failure, not a crash
         if decide("operator", 0) is EscalationPosture.nonzero:
             logging.getLogger("fanops.doctor").debug("accounts.json validate failed: %s", e)
             problems = [str(e)[:160]]
@@ -923,7 +926,7 @@ def _assemble_doctor_checks(
     # corrupt JSON / wrong top-level shape fail the check (never a silent pass).
     try:
         persona_problems = Personas.load(cfg).validate()
-    except Exception as e:
+    except CONTROL_FILE_ERRORS as e:
         if decide("operator", 0) is EscalationPosture.nonzero:
             logging.getLogger("fanops.doctor").debug("personas.json validate failed: %s", e)
             persona_problems = [str(e)[:160]]
@@ -1059,7 +1062,7 @@ def _brief_ok(cfg: Config) -> bool:
 def _accounts_problems(cfg: Config) -> list[str]:
     try:
         return Accounts.load(cfg).validate()
-    except Exception as e:
+    except CONTROL_FILE_ERRORS as e:
         if decide("operator", 0) is EscalationPosture.nonzero:
             logging.getLogger("fanops.doctor").debug("accounts problems read failed: %s", e)
             return [str(e)[:160]]
@@ -1074,7 +1077,7 @@ def setup_state(cfg: Config) -> str:
         return SetupState.CONFIGURED
     try:
         ready = bool(Accounts.load(cfg).live_ready_channels())
-    except Exception as e:
+    except CONTROL_FILE_ERRORS as e:
         if decide("observability", 0) is EscalationPosture.degrade:
             logging.getLogger("fanops.doctor").debug("setup_state live_ready read failed: %s", e)
             ready = False

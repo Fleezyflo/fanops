@@ -24,6 +24,7 @@ from fanops.agentstep import (
 )
 from fanops.config import Config
 from fanops.control import load_guidance
+from fanops.errors import CONTROL_FILE_ERRORS
 from fanops.hookcheck import is_weak_hook
 from fanops.ids import child_id
 from fanops.keyframes import extract_keyframes
@@ -270,21 +271,10 @@ def _is_num(v) -> bool:
 
 
 def _corpus_hit(text, corpus) -> bool:
-    """True if text contains any corpus term (case-insensitive, '#' stripped). Fail-open."""
-    if not corpus:
-        return False
-    try:
-        hay = str(text or "").lower()
-        for term in corpus:
-            if not term:
-                continue
-            needle = str(term).lstrip("#").lower()
-            if needle and needle in hay:
-                return True
-    except Exception as exc:
-        _log.warning("_corpus_hit: corpus scan failed (%s)", exc)
-        return False
-    return False
+    """True if text contains any corpus term (case-insensitive, '#' stripped)."""
+    hay = str(text or "").lower()
+    needles = (str(term).lstrip("#").lower() for term in corpus or [] if term)
+    return any(needle and needle in hay for needle in needles)
 
 
 def _bounded_transcript(
@@ -355,17 +345,10 @@ def _persona_entry(cfg: Config, a) -> dict:
 
 def _pick_personas(cfg: Config, accounts) -> list[dict]:
     """P4a: ONE assembly point for the per-active-persona FULL spec the pick + downstream gates read.
-    Returns handle+directive+selection_scope+framing+hook_angle+corpus. Empty when casting OFF. Every active account is included (directive-less still get a gate). Fail-open: a bad account row is skipped."""
+    Returns handle+directive+selection_scope+framing+hook_angle+corpus. Empty when casting OFF. Every active account is included (directive-less still get a gate)."""
     if accounts is None or not cfg.account_casting:
         return []
-    out: list[dict] = []
-    for a in accounts.active():
-        try:
-            out.append(_persona_entry(cfg, a))
-        except Exception as exc:
-            get_logger(cfg)("moments", getattr(a, "handle", "-"), "persona_entry_skipped", err=str(exc)[:120])
-            continue
-    return out
+    return [_persona_entry(cfg, a) for a in accounts.active()]
 
 
 def _targeted_active_accounts(led: Ledger, cfg: Config, source_id: str, accounts):
@@ -535,7 +518,7 @@ def _reconcile_valid_picks(led: Ledger, cfg: Config, source_id: str, deduped: li
         from fanops.accounts import Accounts
 
         by_handle = {a.handle: a for a in Accounts.load(cfg).accounts}
-    except Exception as exc:
+    except CONTROL_FILE_ERRORS as exc:
         get_logger(cfg)("source", source_id, "accounts_load_failed", err=str(exc)[:120])
         by_handle = {}
     keep: dict[str, Moment] = {}

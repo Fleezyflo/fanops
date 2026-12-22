@@ -13,6 +13,8 @@ from __future__ import annotations
 import json
 import logging
 import os
+import subprocess
+import sys
 import threading
 from dataclasses import dataclass
 from pathlib import Path
@@ -61,6 +63,18 @@ def _reset_yunet_cache() -> None:
         _CACHED_RUNTIME = None
 
 
+# A strategy that could not take its producer lock, or whose ffmpeg failed.
+_STRATEGY_ERRORS = (StageBusyError, subprocess.SubprocessError)
+
+
+def _cv_errors() -> tuple[type[Exception], ...]:
+    """What OpenCV and NumPy raise on a frame or a window they cannot read. OpenCV's own type exists only once it is
+    imported."""
+    own = (OSError, ValueError, TypeError, LookupError)
+    error = getattr(sys.modules.get("cv2"), "error", None)
+    return (*own, error) if isinstance(error, type) else own
+
+
 def _cv2():
     """The OpenCV module, or None when the [framing] extra isn't installed (caller -> center crop)."""
     try:
@@ -69,7 +83,7 @@ def _cv2():
         return cv2
     except ImportError:
         return None  # the [framing] extra simply isn't installed — the expected OFF state
-    except Exception as exc:  # cv2 present but broken (bad .so / ABI) -> breadcrumb, still centre-crop
+    except (AttributeError, OSError, RuntimeError, SystemError) as exc:  # present but broken (bad .so / ABI)
         _log.warning("_cv2: OpenCV is present but failed to import (%s); centre-cropping", exc)
         return None
 
@@ -100,7 +114,7 @@ def _detector(cv2):
             det = cv2.FaceDetectorYN.create(str(mp), "", (320, 320), _SCORE_THRESH)
             _CACHED_RUNTIME = _FramingRuntime(cv2, det)
             return det
-        except Exception as exc:
+        except (AttributeError, *_cv_errors()) as exc:
             _log.warning("_detector: YuNet detector could not be built (%s); no detection", exc)
             return None  # old cv2 without FaceDetectorYN, or any build error
 
@@ -129,8 +143,7 @@ def _framing_runtime_or_raise(cfg) -> _FramingRuntime:
     cached runtime (FaceDetectorYN.create runs once).
 
     Called ONLY when cfg.smart_framing is ON (clip._resolve_framing); the OFF path never reaches it. NEVER
-    degrades to centered — it refuses. (No bare except that swallows: the create() failure is caught only to
-    RE-RAISE as ToolchainMissingError with a remediation message; test_swallow_ratchet.py has no quarrel.)"""
+    degrades to centered — it refuses: a create() failure becomes a ToolchainMissingError that names the remedy."""
     global _CACHED_RUNTIME
     with _RUNTIME_LOCK:
         if _CACHED_RUNTIME is not None:
@@ -154,7 +167,7 @@ def _framing_runtime_or_raise(cfg) -> _FramingRuntime:
         )
     try:
         detector = _detector(cv2)  # the REAL construction — proves it builds (cached)
-    except Exception as e:  # any create() error -> loud refusal, NOT centered
+    except (AttributeError, RuntimeError, *_cv_errors()) as e:  # any create() error -> loud refusal, NOT centered
         raise ToolchainMissingError(
             "smart framing is ON but the YuNet face detector failed to construct "
             f"(OpenCV/model incompatible: {type(e).__name__}: {e}) — "
@@ -240,7 +253,7 @@ def _detect_faces(cv2, det, img_path: str) -> list[tuple[float, float, float, fl
             except (IndexError, ValueError, TypeError):
                 sc = 0.0  # missing score -> 0 (fail-open)
             out.append((round(cx, 4), round(cy, 4), round(fh, 4), round(ey, 4), sc, round(fw, 4)))
-    except Exception as exc:
+    except _cv_errors() as exc:
         _log.warning("_detect_faces: unreadable/undetectable frame %s (%s)", img_path, exc)
         return out  # a single bad frame never sinks the window
     return out
@@ -339,7 +352,7 @@ def detect_window(cfg, src, *, start: float, end: float, _rt=None, _trace=None) 
                     "fps": _FRAMING_GRID_FPS,
                     "frames": [[list(t) for t in _detect_faces(cv2, det, fp)] for fp in frames],
                 }
-        except Exception as exc:
+        except _cv_errors() as exc:
             _log.warning("detect_window: detection pass failed (%s: %s); centering", type(exc).__name__, str(exc)[:120])
             _rec(_trace, _FE.DETECTOR_RUNTIME_FAILED, exc_type=type(exc).__name__)
             stats = None  # fail-open by contract
@@ -511,7 +524,7 @@ def _mouth_roi(cv2, img, face):
         if x1 - x0 < 4 or y1 - y0 < 4:
             return None
         return cv2.resize(cv2.cvtColor(img[y0:y1, x0:x1], cv2.COLOR_BGR2GRAY), (48, 32))
-    except Exception as exc:
+    except _cv_errors() as exc:
         _log.warning("_mouth_roi: could not crop mouth ROI (%s)", exc)
         return None  # one unreadable frame never sinks the bin (fail-open)
 
@@ -570,7 +583,7 @@ def _track_observe(cv2, det, frames: list[str]) -> list[dict]:
                     if roi is not None:
                         prev_roi[side] = roi
                     per[side] = ((round(cx, 4), round(cy, 4), round(fh, 4), round(ey, 4), round(fw, 4)), motion)
-        except Exception as exc:
+        except _cv_errors() as exc:
             _log.warning("_track_observe: unreadable frame %s (%s)", fp, exc)
             per = {}  # a single bad frame never sinks the window (fail-open)
         obs.append(per)
@@ -729,8 +742,7 @@ def speaker_track(cfg, src, *, start: float, end: float, src_w: int, src_h: int,
             hard = True
         else:
             result = _compute_track(cv2, det, cfg, src, start, end, _trace=_trace)
-    except Exception as exc:
-        # ONE broad handler on purpose: splitting into two typed handlers would add another swallow.
+    except (ToolchainMissingError, *_STRATEGY_ERRORS, *_cv_errors()) as exc:
         # StageBusyError is a producer lock we could not take — an actionable, distinct cause, never a
         # generic strategy blowup. Log first (the _trace record is a no-op when _trace is None).
         _log.warning("speaker_track: %s (%s); static focus", type(exc).__name__, str(exc)[:120])
@@ -855,7 +867,7 @@ def _saliency_centroid(cv2, frames: list[str]):
                 d = np.abs(a - prev)
                 acc = d if acc is None else acc + d
             prev = a
-        except Exception as exc:
+        except _cv_errors() as exc:
             _log.warning("_saliency_centroid: unreadable frame %s (%s)", fp, exc)
             continue  # a bad frame never sinks the window
     if acc is None or float(acc.sum()) <= 0.0:
@@ -920,7 +932,7 @@ def motion_saliency(cfg, src, *, start: float, end: float, _rt=None, _trace=None
     hard = False  # a blowup, or a real "no motion here"?
     try:
         result = _saliency_centroid(cv2, frames) if frames else None
-    except Exception as exc:
+    except _cv_errors() as exc:
         _log.warning("motion_saliency: saliency pass failed (%s: %s); centering", type(exc).__name__, str(exc)[:120])
         _rec(_trace, _FE.DETECTOR_RUNTIME_FAILED, exc_type=type(exc).__name__)
         result = None
@@ -1114,7 +1126,7 @@ def _resolve(cfg, src, cs: float, ce: float, *, _trace=None, capture_failures: b
         if not capture_failures:
             raise  # production: propagation UNCHANGED
         return _unresolved(trace, _FE.STAGE_LOCK_BUSY, (), None)
-    except Exception as exc:
+    except (subprocess.SubprocessError, *_cv_errors()) as exc:
         # A DETECTION-phase escape, before any strategy started. It gets its OWN event: reusing
         # STRATEGY_RAISED here would name a strategy that never ran — a fabricated attribution.
         trace.record(_FE.DETECTION_RAISED, exc_type=type(exc).__name__)
@@ -1136,9 +1148,7 @@ def _resolve(cfg, src, cs: float, ce: float, *, _trace=None, capture_failures: b
         with span:  # __exit__ closes the span on EVERY path
             try:
                 span.set_result(fn())
-            except ToolchainMissingError:
-                raise  # never captured, in either mode
-            except Exception as exc:
+            except (*_STRATEGY_ERRORS, *_cv_errors()) as exc:  # a ToolchainMissingError is captured in neither mode
                 span.set_raised(exc)  # evidence FIRST, while the span is still open
                 if not capture_failures:
                     raise  # production: propagation UNCHANGED

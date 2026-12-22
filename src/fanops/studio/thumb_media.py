@@ -10,6 +10,7 @@ from pathlib import Path
 from flask import Response, send_file
 
 from fanops.discover import make_thumbnail
+from fanops.errors import RENDER_ERRORS, ControlFileError
 from fanops.ledger import Ledger
 from fanops.media_probe import probe_dimensions
 
@@ -68,12 +69,12 @@ def resolve_source_thumb(cfg, source_id: str) -> Response:
             return _serve_cached_jpg(cache)
         try:
             _pw, _ph, dur = probe_dimensions(video)
-        except Exception as exc:
+        except RENDER_ERRORS as exc:
             _log.warning("probe_dimensions failed for source thumb (fail-open): %s", exc)
             dur = None
         at = max(0.5, (dur or 0) * 0.1)
         return _extract_and_serve(video, cache, at_seconds=at)
-    except Exception as exc:
+    except (ControlFileError, *RENDER_ERRORS) as exc:
         _log.warning("thumb source resolve failed: %s", exc)
         return _fallback_response(str(exc)[:120], log=False)
 
@@ -93,6 +94,6 @@ def resolve_clip_thumb(cfg, clip_id: str) -> Response:
         if fresh:
             return _serve_cached_jpg(cache)
         return _extract_and_serve(src, cache, at_seconds=0.0)
-    except Exception as exc:
+    except (ControlFileError, *RENDER_ERRORS) as exc:
         _log.warning("thumb clip resolve failed: %s", exc)
         return _fallback_response(str(exc)[:120], log=False)

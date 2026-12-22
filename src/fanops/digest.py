@@ -10,6 +10,7 @@ from collections import Counter
 
 from fanops.agentstep import pending
 from fanops.config import Config
+from fanops.errors import CONTROL_FILE_ERRORS
 from fanops.ledger import Ledger
 from fanops.models import LIFT_SCORE, Platform, PostState, SourceState
 from fanops.validation_gate import learning_validated  # transfer is VALIDATION-FROZEN -> reflect it in the label
@@ -101,7 +102,7 @@ def gate_state(
             state = "borrowing platform signal"  # only once VALIDATION-FROZEN gate opens (matches caption inject)
         else:
             state = "gathering data"
-    except Exception:
+    except (LookupError, TypeError, ValueError):  # a metrics row of another shape
         logger.warning("variant gate-state degraded to 'gathering data' (fail-open)", exc_info=True)
         state = "gathering data"
     if _cache is not None:
@@ -182,7 +183,7 @@ def _reconcile_lateness(led: Ledger) -> list[str]:
             f"- post `{r['post_id']}` ({r['platform']}): {r['hours_late']}h past schedule"
             for r in pending_lateness(led)
         ]
-    except Exception:
+    except (LookupError, TypeError, ValueError):
         logger.warning("reconcile-lateness digest section degraded (fail-open)", exc_info=True)
         return []
     return ["\n## Late (past schedule, backend has not published)\n" + "\n".join(late) + "\n"] if late else []
@@ -270,7 +271,7 @@ def _variant_amplify(led: Ledger, cfg: Config) -> list[str]:
             alines.append(f"- `{hook or '-'}` ({account}/{platform.value}): {state}")
         if alines:
             return ["\n## Variant amplification (v3 — proven winners → more reach)\n" + "\n".join(alines) + "\n"]
-    except Exception:
+    except (LookupError, TypeError, ValueError):
         logger.warning("variant-amplify digest section degraded (fail-open)", exc_info=True)
     return []
 
@@ -297,7 +298,7 @@ def _reach_by_dim(led: Ledger, cfg: Config) -> list[str]:
                 )
         if dlines:
             return ["\n## Reach by creative dim (P3 — what's earning reach)\n" + "\n".join(dlines) + "\n"]
-    except Exception:
+    except (LookupError, TypeError, ValueError):
         logger.warning("P3 reach-by-dim digest section degraded (fail-open)", exc_info=True)
     return []
 
@@ -343,7 +344,7 @@ def _culmination(led: Ledger, cfg: Config) -> list[str]:
         # noise on a cold ledger — omit it for byte-identical-to-today behaviour).
         if cands or twin is not None:
             return ["\n## Culmination (what the learning loop is biasing)\n" + "\n".join(lines) + "\n"]
-    except Exception:
+    except (LookupError, TypeError, ValueError):
         logger.warning("culmination digest section degraded (fail-open)", exc_info=True)
     return []
 
@@ -399,7 +400,7 @@ def write_digest(led: Ledger, cfg: Config) -> None:
             from fanops.accounts import Accounts
 
             accounts = Accounts.load(cfg)
-        except Exception:
+        except CONTROL_FILE_ERRORS:
             logger.warning("digest accounts load skipped (fail-open)", exc_info=True)
             accounts = None
     # FAIL-OPEN: the digest is a convenience artifact written AFTER the ledger is committed. An OSError

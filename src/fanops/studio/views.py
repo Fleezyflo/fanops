@@ -9,7 +9,8 @@ from dataclasses import dataclass, field
 
 from fanops.accounts import Accounts
 from fanops.config import Config
-from fanops.errors import ControlFileError, fail_open
+from fanops.daemon import LAUNCHCTL_ERRORS
+from fanops.errors import CONTROL_FILE_ERRORS, ControlFileError, fail_open
 from fanops.health_probes import deps_from_snapshot
 from fanops.health_projectors import sending_backend_label
 from fanops.ledger import Ledger
@@ -91,7 +92,7 @@ def _account_provenance(cfg: Config, persona, handles: list) -> list:
                 rows[validate_account_handle(r.get("handle") or "")] = r
             except ValueError:
                 continue
-    except Exception as exc:
+    except (OSError, ValueError, AttributeError) as exc:
         from fanops.log import get_logger
 
         get_logger(cfg)("personas", getattr(persona, "id", "-"), "provenance_error", err=str(exc)[:160])
@@ -137,7 +138,7 @@ def _lever_detail_rows(cfg: Config, persona, manifest_rows: list, catalog: list,
         if xw:
             foc = ", ".join(xw["content_focus"]) if xw["content_focus"] else "—"
             xnote = f"{xw['name']}: {foc} · {xw['hook_angle']} · {xw['selection_scope']} · {xw['intensity']}"
-    except Exception as exc:
+    except (OSError, LookupError, TypeError, ValueError) as exc:
         from fanops.log import get_logger
 
         get_logger(cfg)("personas", getattr(persona, "id", "-"), "crosswalk_error", err=str(exc)[:160])
@@ -171,7 +172,7 @@ def _lever_detail_rows(cfg: Config, persona, manifest_rows: list, catalog: list,
                     "crosswalk_note": xnote if i == 0 else "",
                 }
             )
-        except Exception as exc:
+        except (AttributeError, LookupError, TypeError) as exc:
             from fanops.log import get_logger
 
             get_logger(cfg)(
@@ -231,7 +232,7 @@ def personas_page(cfg: Config, *, led: Ledger | None = None) -> PersonasPage:
         accts = Accounts.load(cfg).accounts
     except ControlFileError:
         raise
-    except Exception as exc:
+    except OSError as exc:
         from fanops.log import get_logger
 
         get_logger(cfg)("personas", "-", "read_error", err=str(exc)[:160])
@@ -264,7 +265,7 @@ def personas_page(cfg: Config, *, led: Ledger | None = None) -> PersonasPage:
         mf = manifest(cfg, p)
         try:
             acct_prov = _account_provenance(cfg, p, by_pid.get(p.id, []))
-        except Exception as exc:
+        except (OSError, TypeError, ValueError) as exc:
             from fanops.log import get_logger
 
             get_logger(cfg)("personas", p.id, "provenance_error", err=str(exc)[:160])
@@ -330,7 +331,7 @@ def build_system_strip(cfg: Config) -> dict:
             recoverable = 0
             errored_first_id = None
             failed = 0
-    except Exception as exc:
+    except (OSError, TypeError, ValueError) as exc:
         get_logger(cfg)("system_strip", "-", "pipeline_status_error", err=str(exc)[:160])
         strip_metrics_unknown = True
         blocked = None
@@ -344,7 +345,7 @@ def build_system_strip(cfg: Config) -> dict:
         from fanops.meta_graph import insights_blocked_signal
 
         insights_blocked = insights_blocked_signal(cfg)
-    except Exception as exc:
+    except (OSError, ValueError) as exc:
         get_logger(cfg)("system_strip", "-", "insights_blocked_error", err=str(exc)[:160])
         insights_blocked = False
     # Tag counting stopped and not clearing on its own (a failed retry, a changed answer shape): tag_activity.json only.
@@ -352,7 +353,7 @@ def build_system_strip(cfg: Config) -> dict:
         from fanops.tag_activity import counting_stopped_signal
 
         counting_stopped = counting_stopped_signal(cfg)
-    except Exception as exc:
+    except (OSError, ValueError) as exc:
         get_logger(cfg)("system_strip", "-", "counting_stopped_error", err=str(exc)[:160])
         counting_stopped = []
     try:
@@ -360,7 +361,7 @@ def build_system_strip(cfg: Config) -> dict:
 
         hl = half_live_state(cfg)
         half_live, half_live_hint = hl.is_half_live, (hl.hint or "")
-    except Exception as exc:
+    except CONTROL_FILE_ERRORS as exc:
         get_logger(cfg)("system_strip", "-", "half_live_error", err=str(exc)[:160])
         half_live, half_live_hint = True, "readiness unavailable — not confirmed LIVE"
     return {
@@ -423,7 +424,7 @@ def daemon_health(cfg: Config) -> dict | None:
         pending_gates = None  # never let a torn agent_io dir 500 the banner
         try:
             pending_gates = pipeline.pending_gate_count(cfg)  # need-aware truth: claude runs ONLY to answer these
-        except Exception as exc:
+        except (OSError, ValueError) as exc:
             logging.getLogger("fanops.studio.views").debug(
                 "studio.views.daemon_health.pending_gates fail-open: %s: %s",
                 type(exc).__name__,
@@ -438,7 +439,7 @@ def daemon_health(cfg: Config) -> dict | None:
         if run_line != "run=idle":
             out["run_line"] = run_line
         return out
-    except Exception as exc:
+    except LAUNCHCTL_ERRORS as exc:
         logging.getLogger("fanops.studio.views").debug(
             "studio.views.daemon_health fail-open: %s: %s", type(exc).__name__, str(exc)[:200], exc_info=True
         )
@@ -468,7 +469,7 @@ def daemon_health_strip(cfg: Config) -> dict | None:
     pending_gates = None
     try:
         pending_gates = pipeline.pending_gate_count(cfg)
-    except Exception as exc:
+    except (OSError, ValueError) as exc:
         logging.getLogger("fanops.studio.views").debug(
             "studio.views.daemon_health_strip.pending_gates fail-open: %s: %s",
             type(exc).__name__,

@@ -17,6 +17,7 @@ import os
 import re
 import secrets
 import shutil
+import sqlite3
 import time
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -482,9 +483,7 @@ def _resolve_store(cfg: Config) -> LedgerStore:
 
         try:
             import_json_to_sqlite(cfg)
-        except ControlFileError:
-            raise
-        except Exception as e:
+        except (sqlite3.Error, OSError, TypeError, ValueError) as e:
             raise ControlFileError(f"{cfg.ledger_path.name} invalid: {_reason(e)}") from e
     return store
 
@@ -525,9 +524,7 @@ class Ledger:
         led = cls(cfg, store=store)
         try:
             raw = store.read_raw()
-        except ControlFileError:
-            raise
-        except Exception as e:
+        except (sqlite3.Error, OSError, TypeError, ValueError) as e:
             raise ControlFileError(f"{cfg.ledger_path.name} invalid: {_reason(e)}") from e
         if raw is not None:
             try:
@@ -556,11 +553,9 @@ class Ledger:
                 led.batches = {k: Batch(**v) for k, v in raw.get("batches", {}).items()}
                 led.renders = {k: Render(**v) for k, v in raw.get("renders", {}).items()}
                 led.imported_media = {k: ImportedMedia(**v) for k, v in raw.get("imported_media", {}).items()}
-            except ControlFileError:
-                raise  # _NewerSchema / _migrate gap: pass through, unreworded
-            except Exception as e:
-                # Malformed JSON or schema-violating field (hand-edit typo). Surface a clear
-                # one-line reason instead of a raw JSONDecodeError/ValidationError traceback.
+            except (AttributeError, LookupError, TypeError, ValueError) as e:
+                # A row, map or migration of the wrong shape. Surface a clear one-line reason instead of a raw
+                # traceback. _NewerSchema and a migration gap are ControlFileErrors already and pass through.
                 raise ControlFileError(f"{cfg.ledger_path.name} invalid: {_reason(e)}") from e
         return led
 

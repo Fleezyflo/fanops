@@ -106,7 +106,7 @@ def _resolve_publish_account_id(accounts: Accounts, post: Post, *, cfg: Config |
     fallback breadcrumbs so the frozen-id use is visible, not silent."""
     try:
         return accounts.resolve_account_id(post.account, post.platform)
-    except Exception as e:
+    except KeyError as e:
         if cfg is not None:  # #10: breadcrumb when the frozen-id fallback fires (safe value None unchanged)
             get_logger(cfg)(
                 "publish",
@@ -393,9 +393,11 @@ def _publish_one(
                         "publish", post_id, "publish_missing_url", backend=backend, submission_id=post.submission_id
                     )
             break  # poster decided (submitted/needs_reconcile/failed) or promoted
-        except Exception as exc:
+        except Exception as exc:  # boundary: one post's send failing must not stop the rest
             if _is_fatal_auth_error(exc):
                 raise  # bad key/401: halt, don't burn the queue (H8)
+            err = f"{type(exc).__name__}: {redact(str(exc), cfg.zernio_api_key)}"
+            get_logger(cfg)("publish", post_id, "send_error", level="warning", attempt=attempt + 1, err=err)
             if _is_transient_publish_error(exc) and attempt < _PUBLISH_TRANSIENT_MAX - 1:
                 _sleep(delay + random.uniform(0, delay * 0.5))
                 delay = min(delay * 2, 8.0)

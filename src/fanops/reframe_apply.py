@@ -51,6 +51,7 @@ from fanops import clip as clipmod
 from fanops import framing, overlay
 from fanops.config import Config
 from fanops.controlio import write_json_atomic
+from fanops.errors import MigrationLockHeld
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.reframe import APPROVED_FRAMING_KEYS, ReframeClass, ReframePaths, snapshot_ledger
@@ -74,12 +75,6 @@ _DECLARED_WRITE_SUFFIXES = (".mp4", ".render.json")
 # hashing the canonical row pins all of them without enumerating fields that could be added later and
 # silently escape the proof.
 _LEDGER_KINDS = ("clips", "moments", "posts", "sources", "renders", "stitch_plans", "batches")
-
-
-class MigrationLockHeld(RuntimeError):
-    """A render was attempted while a reframe migration holds the lock. RAISED, never fail-opened: a
-    concurrent render would race the migration for the same {cid}.mp4 and could publish a half-migrated
-    clip, or overwrite a reframed clip with a centred one. Loud is the only safe behaviour."""
 
 
 class LedgerMutated(RuntimeError):
@@ -868,7 +863,7 @@ def apply_run(
                     "status": "PREIMAGE_MISMATCH",
                     "error": str(exc)[:300],
                 }
-            except Exception as exc:  # one clip must never abort the corpus...
+            except Exception as exc:  # noqa: BLE001  one clip failing must not stop the rest
                 out = {
                     "run_id": run_id,
                     "clip_id": row["clip_id"],

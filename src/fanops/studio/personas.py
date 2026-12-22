@@ -11,7 +11,7 @@ from fanops import persona_directives, persona_store
 from fanops import personas as core
 from fanops.accounts import link_persona as _link_persona
 from fanops.config import Config
-from fanops.errors import fail_open
+from fanops.errors import CONTROL_FILE_ERRORS, CONTROL_WRITE_ERRORS, fail_open
 from fanops.log import get_logger
 from fanops.studio.actions_common import ActionResult
 
@@ -74,7 +74,7 @@ def preview_compose(cfg: Config, form) -> ActionResult:
         )
     except ValueError as exc:
         return ActionResult(ok=False, error=str(exc))
-    except Exception as exc:
+    except CONTROL_FILE_ERRORS as exc:
         get_logger(cfg)("personas", "-", "compose_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"could not compose: {str(exc)[:160]}")
     return ActionResult(ok=True, detail=persona_directives.compose_breakdown(cfg, per))
@@ -109,7 +109,7 @@ def create_persona(
         )
     except ValueError as exc:  # blank name / empty niche / unknown lean or lever / duplicate id
         return ActionResult(ok=False, error=str(exc))
-    except Exception as exc:
+    except CONTROL_WRITE_ERRORS as exc:
         get_logger(cfg)("personas", name, "create_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"could not create persona: {str(exc)[:160]}")
     return ActionResult(ok=True, detail={"created": pid})
@@ -148,7 +148,7 @@ def edit_persona(
         return ActionResult(ok=False, error=f"no such persona: {pid}")
     except ValueError as exc:  # unknown lean or lever / blank name
         return ActionResult(ok=False, error=str(exc))
-    except Exception as exc:
+    except CONTROL_WRITE_ERRORS as exc:
         get_logger(cfg)("personas", pid, "edit_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"could not save {pid}: {str(exc)[:160]}")
     return ActionResult(ok=True, detail={"saved": pid})
@@ -164,7 +164,7 @@ def delete_persona(cfg: Config, pid: str) -> ActionResult:
         persona_store.delete_persona(cfg, pid)
     except KeyError:
         return ActionResult(ok=False, error=f"no such persona: {pid}")
-    except Exception as exc:
+    except (*CONTROL_WRITE_ERRORS, ValueError) as exc:
         get_logger(cfg)("personas", pid, "delete_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"could not delete {pid}: {str(exc)[:160]}")
     return ActionResult(ok=True, detail={"deleted": pid})
@@ -186,7 +186,7 @@ def connect_account(cfg: Config, handle: str, persona_id: str) -> ActionResult:
         _link_persona(cfg, handle, pid)
     except KeyError:
         return ActionResult(ok=False, error=f"no such account: {handle}")
-    except Exception as exc:
+    except (*CONTROL_WRITE_ERRORS, ValueError) as exc:
         get_logger(cfg)("personas", handle, "connect_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"could not connect {handle}: {str(exc)[:160]}")
     return ActionResult(ok=True, detail={"handle": handle, "persona_id": pid or None})
@@ -205,7 +205,7 @@ def set_niche(cfg: Config, pid: str, niche: str = "") -> ActionResult:
         return ActionResult(ok=False, error=f"no such persona: {pid}")
     except ValueError as exc:
         return ActionResult(ok=False, error=str(exc))
-    except Exception as exc:
+    except CONTROL_WRITE_ERRORS as exc:
         get_logger(cfg)("personas", pid, "set_niche_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"could not save the niche: {str(exc)[:160]}")
     return ActionResult(ok=True, detail={"persona": pid, "niche": _parse_niche(niche)})
@@ -216,7 +216,7 @@ def run_migration(cfg: Config) -> ActionResult:
     (idempotent). The bridge from the brief-seeded persona strings to editable, connectable records."""
     try:
         out = persona_store.migrate_from_accounts(cfg)
-    except Exception as exc:
+    except (*CONTROL_WRITE_ERRORS, LookupError, TypeError, ValueError) as exc:
         get_logger(cfg)("personas", "-", "migration_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"migration failed: {str(exc)[:160]}")
     return ActionResult(ok=True, detail=out)

@@ -230,7 +230,7 @@ def test_failed_hook_edit_keeps_the_review_card(tmp_path, monkeypatch):
     _seed(cfg)
 
     def _boom(*_a, **_k):
-        raise RuntimeError("boom")
+        raise OSError("boom")
 
     monkeypatch.setattr("fanops.clip.render_moment", _boom)
     app = create_app(cfg)

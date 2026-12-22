@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from fanops.config import Config
-from fanops.errors import ControlFileError, fail_open
+from fanops.errors import CONTROL_FILE_ERRORS, ControlFileError, fail_open
 from fanops.ledger import Ledger
 from fanops.models import ClipState, PostState
 from fanops.studio.views_common import lineage_maps
@@ -119,7 +119,7 @@ def zero_post_clips(cfg: Config) -> list[dict]:
                     }
                 )
             return out[:5]
-    except Exception as exc:
+    except (ControlFileError, TypeError, ValueError) as exc:
         logging.getLogger("fanops.studio.views_home").debug(
             "studio.views_home.zero_post_clips fail-open: %s: %s", type(exc).__name__, str(exc)[:200], exc_info=True
         )
@@ -203,7 +203,7 @@ def account_work_counts(cfg: Config) -> dict[str, dict]:
                     out[h]["inflight"] = inflight
                 if failed:
                     out[h]["failed"] = failed
-    except Exception as exc:
+    except (ControlFileError, TypeError, ValueError) as exc:
         logging.getLogger("fanops.studio.views_home").debug(
             "studio.views_home.account_work_counts fail-open: %s: %s", type(exc).__name__, str(exc)[:200], exc_info=True
         )
@@ -264,7 +264,7 @@ def home_status(cfg: Config) -> HomeStatus:
         by_account = dict(Counter(p.account for p in led.posts.values()))
     except ControlFileError:
         raise
-    except Exception as exc:  # GET / 200-on-non-control-file is the route owner
+    except (LookupError, TypeError, ValueError) as exc:  # GET / 200-on-non-control-file is the route owner
         from fanops.log import get_logger
 
         get_logger(cfg)("home", "-", "error", err=str(exc)[:160])
@@ -289,36 +289,28 @@ def home_batches(cfg: Config) -> list[HomeBatch]:
     and carries posts_born + a zero-result flag (a non-empty target that birthed NO post — the silent
     crosspost batch_target_skip outcome, surfaced). Newest-first by created_at (None sinks last), tie-broken
     by id. Torn ledger raises ControlFileError. Surfaces the outcome; computes no skip logic."""
-    try:
-        led = Ledger.load(cfg)
-        out = []
-        for b in getattr(led, "batches", {}).values():
-            sources = sum(1 for s in led.sources.values() if getattr(s, "batch_id", None) == b.id)
-            born = sum(1 for p in led.posts.values() if p.batch_id == b.id)
-            is_emptied = sources == 0 and born == 0
-            is_zero_result = sources > 0 and born == 0
-            out.append(
-                HomeBatch(
-                    id=b.id,
-                    name=b.name,
-                    targets=list(b.target_accounts),
-                    state=b.state.value,
-                    created_at=b.created_at,
-                    posts_born=born,
-                    sources_in_batch=sources,
-                    is_emptied=is_emptied,
-                    is_zero_result=is_zero_result,
-                )
+    led = Ledger.load(cfg)
+    out = []
+    for b in getattr(led, "batches", {}).values():
+        sources = sum(1 for s in led.sources.values() if getattr(s, "batch_id", None) == b.id)
+        born = sum(1 for p in led.posts.values() if p.batch_id == b.id)
+        is_emptied = sources == 0 and born == 0
+        is_zero_result = sources > 0 and born == 0
+        out.append(
+            HomeBatch(
+                id=b.id,
+                name=b.name,
+                targets=list(b.target_accounts),
+                state=b.state.value,
+                created_at=b.created_at,
+                posts_born=born,
+                sources_in_batch=sources,
+                is_emptied=is_emptied,
+                is_zero_result=is_zero_result,
             )
-        out.sort(key=lambda h: (h.created_at or "", h.id), reverse=True)
-        return out
-    except ControlFileError:
-        raise
-    except Exception as exc:
-        from fanops.log import get_logger
-
-        get_logger(cfg)("home_batches", "-", "error", err=str(exc)[:160])
-        return []
+        )
+    out.sort(key=lambda h: (h.created_at or "", h.id), reverse=True)
+    return out
 
 
 def load_account_stats(cfg: Config) -> dict[str, dict]:
@@ -329,7 +321,7 @@ def load_account_stats(cfg: Config) -> dict[str, dict]:
             return {}
         raw = json.loads(p.read_text())
         return raw if isinstance(raw, dict) else {}
-    except Exception as exc:
+    except (OSError, ValueError) as exc:
         from fanops.log import get_logger
 
         get_logger(cfg)("home", "-", "account_stats_read_error", err=str(exc)[:120])
@@ -351,7 +343,7 @@ def home_accounts_panel(cfg: Config) -> list[dict]:
         from fanops.personas import Personas
 
         personas = Personas.load(cfg)
-    except Exception as exc:
+    except CONTROL_FILE_ERRORS as exc:
         from fanops.log import get_logger
 
         get_logger(cfg)("home", "-", "personas_load_error", err=str(exc)[:120])
@@ -361,7 +353,7 @@ def home_accounts_panel(cfg: Config) -> list[dict]:
         for p in led.posts.values():
             if p.state in (PostState.published, PostState.analyzed):
                 posted_by[p.account] = posted_by.get(p.account, 0) + 1
-    except Exception as exc:
+    except ControlFileError as exc:
         from fanops.log import get_logger
 
         get_logger(cfg)("home", "-", "posted_total_error", err=str(exc)[:120])
@@ -419,7 +411,7 @@ def home_source_gallery(cfg: Config, *, page: int = 1, per_page: int = 12) -> di
         start = (page - 1) * per_page
         items = rows[start : start + per_page]
         return {"entries": items, "page": page, "pages": pages, "total": total}
-    except Exception as exc:
+    except ControlFileError as exc:
         from fanops.log import get_logger
 
         get_logger(cfg)("home", "-", "source_gallery_error", err=str(exc)[:120])
@@ -463,7 +455,7 @@ def home_week_calendar(cfg: Config) -> dict:
                 continue
         for posts in buckets.values():
             posts.sort(key=lambda x: x["time"])
-    except Exception as exc:
+    except ControlFileError as exc:
         from fanops.log import get_logger
 
         get_logger(cfg)("home", "-", "week_calendar_error", err=str(exc)[:120])

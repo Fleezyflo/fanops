@@ -10,7 +10,9 @@ from datetime import UTC, datetime
 from fanops.accounts import Accounts
 from fanops.config import Config
 from fanops.controlio import write_json_atomic
+from fanops.errors import CONTROL_FILE_ERRORS
 from fanops.log import get_logger
+from fanops.post.zernio import ZERNIO_ERRORS
 
 
 def refresh_account_stats_if_due(cfg: Config, *, max_age_s: int = 43200) -> dict:
@@ -28,7 +30,7 @@ def refresh_account_stats_if_due(cfg: Config, *, max_age_s: int = 43200) -> dict
             try:
                 raw = json.loads(p.read_text())
                 store = raw if isinstance(raw, dict) else {}
-            except Exception as exc:
+            except (OSError, ValueError) as exc:
                 get_logger(cfg)("account_stats", "-", "read_error", err=str(exc)[:120])
                 store = {}
         from fanops.post.zernio import zernio_account_followers
@@ -44,6 +46,6 @@ def refresh_account_stats_if_due(cfg: Config, *, max_age_s: int = 43200) -> dict
         cfg.account_stats_path.parent.mkdir(parents=True, exist_ok=True)
         write_json_atomic(cfg.account_stats_path, store)
         return {"refreshed": True, "updated": updated, "total": len(store)}
-    except Exception as exc:
+    except (*CONTROL_FILE_ERRORS, *ZERNIO_ERRORS, TypeError, ValueError) as exc:
         get_logger(cfg)("account_stats", "-", "refresh_error", err=str(exc)[:120])
         return {"refreshed": False, "reason": f"error: {str(exc)[:120]}"}
