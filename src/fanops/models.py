@@ -575,8 +575,8 @@ class Post(BaseModel):
     # undeclared / non-IG (TikTok: Zernio createPost has no post-type enum).
     error_reason: str | None = None  # Display-only prose. NOTHING classifies from this field (MOL-781).
     error_kind: ErrorKind | None = None  # MOL-781: typed failure kind; written with failed/error via set_post_state
-    daemon_transient_retry: int = 0  # MOL-812: daemon re-queue cycles consumed for failed-transient (no submission_id).
-    # Cap is post/run._DAEMON_TRANSIENT_MAX — never copied into error_reason.
+    daemon_transient_retry: int = 0  # MOL-812: how often a platform limit sent this post back to the queue. It caps no
+    # retry; reconcile._reject_exhausted_husks reads it. Never copied into error_reason.
     send_generation: int = 0  # creates of this incarnation whose Idempotency-Key is burnt: the
     # vendor confirmed it failed (reconcile's `failed` write) or Zernio
     # answered 422 idempotency_key_reused (publish's key_burnt verdict,

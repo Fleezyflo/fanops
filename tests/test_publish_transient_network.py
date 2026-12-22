@@ -302,6 +302,24 @@ def test_requeue_rate_limit_skips_real_submission_id(tmp_path, monkeypatch):
     assert Ledger.load(cfg).posts["real"].state is PostState.failed
 
 
+def test_a_platform_limit_never_uses_up_a_posts_tries(tmp_path, monkeypatch):
+    """A limit says nothing about the post, and YouTube's quota lasts all day: a post refused more often than the retry
+    cap goes back to the queue once its hour has passed, instead of staying `failed` for good."""
+    from datetime import datetime
+
+    from fanops.post.publish_requeue import _DAEMON_TRANSIENT_MAX, _RATE_LIMIT_COOL_OFF
+    from fanops.timeutil import iso_z
+
+    monkeypatch.setenv("FANOPS_POSTER", "zernio")
+    monkeypatch.setenv("ZERNIO_API_KEY", "k")
+    cfg = Config(root=tmp_path)
+    _rate_fail(cfg, "r1", retry=_DAEMON_TRANSIENT_MAX)
+    with Ledger.transaction(cfg) as led:
+        led.posts["r1"].submission_started_at = iso_z(datetime.now(UTC) - 2 * _RATE_LIMIT_COOL_OFF)
+    assert _requeue_rate_limited_for_daemon(cfg, cool_off=_RATE_LIMIT_COOL_OFF) == 1
+    assert Ledger.load(cfg).posts["r1"].state is PostState.queued
+
+
 def test_a_failed_429_is_not_resent_in_its_pass_and_returns_after_the_hour(tmp_path, monkeypatch, mocker):
     """One `fanops run` pass calls publish_due once per advance. Main re-queued a 429 on the next call and
     sent it again on the call after. The daemon requeue now waits out an hour, counted from the claim that

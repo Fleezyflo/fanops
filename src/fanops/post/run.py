@@ -621,7 +621,7 @@ def publish_due(
         return {"paused": True}
     cutoff = _now(now)
     accounts = Accounts.load(cfg)  # one load; per-post provider resolved off it (M3)
-    _requeue_failed_posts(cfg)  # MOL-125: bounded daemon retry for transient (+ legacy 429) failed
+    _requeue_failed_posts(cfg)  # MOL-125: daemon retry for failed transient and rate-limited posts
     led = Ledger.load(cfg)  # lock-free snapshot of the due queue
     due = [post for post in led.posts_in_state(PostState.queued) if _due_or_fail(cfg, post, cutoff)]
     if account:

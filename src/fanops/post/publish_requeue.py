@@ -88,7 +88,8 @@ def _cooling_off(p: Post, now: datetime, cool_off: timedelta | None) -> bool:
 
 def _requeue_rate_limited_for_daemon(cfg: Config, *, cool_off: timedelta | None = None) -> int:
     """Re-queue failed 429 rows (no real id), at most one per account_id per pass, each on the cadence owner's slot.
-    The daemon prep passes `_RATE_LIMIT_COOL_OFF`; the operator's Studio retry passes none and re-queues at once."""
+    The daemon prep passes `_RATE_LIMIT_COOL_OFF`; the operator's Studio retry passes none and re-queues at once.
+    There is no retry cap: a limit says nothing about the post, and YouTube's quota lasts all day."""
     now = datetime.now(UTC)
     led = Ledger.load(cfg)
     by_acct: dict[str, Post] = {}
@@ -98,8 +99,6 @@ def _requeue_rate_limited_for_daemon(cfg: Config, *, cool_off: timedelta | None 
         if getattr(p, "error_kind", None) is not ErrorKind.rate_limit:
             continue
         if _cooling_off(p, now, cool_off):
-            continue
-        if int(getattr(p, "daemon_transient_retry", 0) or 0) >= _DAEMON_TRANSIENT_MAX:
             continue
         if not led.can_promote(p):
             continue
@@ -125,8 +124,6 @@ def _requeue_rate_limited_for_daemon(cfg: Config, *, cool_off: timedelta | None 
                 if not lg.can_promote(cur):
                     continue
                 n = int(getattr(cur, "daemon_transient_retry", 0) or 0) + 1
-                if n > _DAEMON_TRANSIENT_MAX:
-                    continue
                 cur.submission_id = None
                 lg.set_post_state(
                     cur.id, PostState.queued, error_kind=None, error_reason=None, daemon_transient_retry=n
@@ -143,6 +140,6 @@ def _requeue_rate_limited_for_daemon(cfg: Config, *, cool_off: timedelta | None 
 
 
 def _requeue_failed_posts(cfg: Config) -> None:
-    """Daemon prep before publish_due: bounded re-queue for transient and rate-limited failures."""
+    """Daemon prep before publish_due: re-queue transient failures (capped) and rate-limited ones (after their hour)."""
     _requeue_transient_failed_for_daemon(cfg)
     _requeue_rate_limited_for_daemon(cfg, cool_off=_RATE_LIMIT_COOL_OFF)
