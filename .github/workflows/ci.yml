@@ -97,9 +97,7 @@ jobs:
           version-file: pyproject.toml
           enable-cache: true
       - name: Install ffmpeg
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ffmpeg
+        uses: ./.github/actions/ffmpeg
       - name: Install from uv.lock
         run: uv sync --frozen --extra dev --extra framing --extra igscrape --extra studio
       - name: Burn hooks into a clip, and serve a rendered clip from the Studio
@@ -122,8 +120,9 @@ jobs:
           enable-cache: true
       - name: Install from uv.lock
         run: uv sync --frozen --extra dev --extra framing --extra igscrape --extra studio
+      # No --with-deps: the runner image has the libraries Chromium needs, and that flag asks Ubuntu's mirror for fonts.
       - name: Install Chromium
-        run: uv run playwright install --with-deps chromium
+        run: uv run playwright install --only-shell chromium
       - name: Load the main pages in Chromium
         env:
           FANOPS_REQUIRE_STUDIO: "1"

@@ -9,7 +9,7 @@ version: 2
 # SECURITY.md / CODEOWNERS were deliberately NOT added (enterprise checkboxes for a localhost tool).
 updates:
   - package-ecosystem: "github-actions"
-    directory: "/"
+    directories: ["/", "/.github/actions/*"]
     schedule:
       interval: "weekly"
     commit-message:

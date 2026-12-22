@@ -30,9 +30,7 @@ jobs:
           version-file: pyproject.toml
           enable-cache: true
       - name: Install real toolchain (ffmpeg + espeak TTS)
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ffmpeg espeak
+        uses: ./.github/actions/ffmpeg
       - name: Install from uv.lock (asr = demucs/faster-whisper/torch)
         run: uv sync --frozen --extra asr --extra dev --extra framing --extra studio --extra transcribe --extra youtube
       - name: Cache demucs model checkpoints
