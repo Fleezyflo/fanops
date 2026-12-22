@@ -165,3 +165,41 @@ jobs:
             cat base-install.log 2>/dev/null || echo "(the base-install steps produced no output)"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # TEMPORARY. Removed before this lands.
+  control-first-mirror-slow:
+    name: "control: the first mirror is slow"
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Throttle apt, and make sure no cache entry matches
+        run: |
+          printf 'Acquire::http::Dl-Limit "600";\nAcquire::https::Dl-Limit "0";\n' | sudo tee /etc/apt/apt.conf.d/zzz-control
+          echo "# $GITHUB_JOB $GITHUB_RUN_ID" >> .github/actions/ffmpeg/action.yml
+          cat /etc/apt/apt-mirrors.txt
+          ls -A /var/cache/apt/archives
+      - uses: ./.github/actions/ffmpeg
+      - name: The same builds, with libass
+        run: |
+          dpkg-query -W -f '${Package} ${Version} | ${Maintainer}\n' ffmpeg espeak
+          command -v ffmpeg ffprobe espeak
+          ffmpeg -hide_banner -filters | grep -E ' (ass|subtitles) '
+
+  control-every-mirror-slow:
+    name: "control: every mirror is slow"
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Throttle apt, and make sure no cache entry matches
+        run: |
+          printf 'Acquire::http::Dl-Limit "118";\nAcquire::https::Dl-Limit "118";\n' | sudo tee /etc/apt/apt.conf.d/zzz-control
+          echo "# $GITHUB_JOB $GITHUB_RUN_ID" >> .github/actions/ffmpeg/action.yml
+          cat /etc/apt/apt-mirrors.txt
+          ls -A /var/cache/apt/archives
+      - id: install
+        continue-on-error: true
+        uses: ./.github/actions/ffmpeg
+      - name: It gave up before the job's limit
+        run: test "${{ steps.install.outcome }}" = failure
