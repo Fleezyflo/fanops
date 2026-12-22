@@ -74,7 +74,8 @@ keyring = ["keyring>=25.0"]
 # Hashtag Layer A network (instagrapi). OPTIONAL + lazy — without the extra, `fanops hashtags refresh`
 # aborts loudly (written:False / no_scrape); there is no silent Graph fallback.
 igscrape = ["instagrapi>=2.18.12"]
-# The keeper's tool: `fanops.daemon` runs `uv sync` from the production venv. Same version as [tool.uv] required-version.
+# The one uv version: the keeper installs it (`fanops.daemon` runs `uv sync` from the production venv), and CI's setup-uv
+# reads it from uv.lock.
 deploy = ["uv==0.14.0"]
 # Direct YouTube publishing (fanops.post.youtube): the Data API client and the desktop OAuth flow. OPTIONAL + lazy.
 # Its refresh tokens live in the keyring, so a machine that connects a channel needs [keyring] as well.
@@ -91,8 +92,9 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [tool.uv]
-# One uv everywhere: CI (setup-uv reads this), local runs and the keeper (the `deploy` extra).
-required-version = "==0.14.0"
+# A minimum, not the pin: Dependabot locks with the uv it ships and refuses a project that excludes it
+# (dependabot-core#13199). The `deploy` extra pins the version.
+required-version = ">=0.13.7"
 # The platforms this project runs on. Without the list, demucs's Intel-Mac caps (numpy<2, torch<2.3) pick the locked
 # versions for every platform.
 environments = [

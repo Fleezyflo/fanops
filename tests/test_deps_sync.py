@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import subprocess
 import sys
 import tomllib
@@ -24,7 +25,7 @@ def _project() -> dict:
 
 
 def _pin() -> str:
-    return _project()["tool"]["uv"]["required-version"].removeprefix("==")
+    return _project()["project"]["optional-dependencies"]["deploy"][0].removeprefix("uv==")
 
 
 def _runs(monkeypatch, *answers):
@@ -41,8 +42,10 @@ def _runs(monkeypatch, *answers):
     return calls
 
 
-def test_the_two_uv_pins_are_the_same_version():
-    assert _project()["project"]["optional-dependencies"]["deploy"] == [f"uv=={_pin()}"]
+def test_only_the_deploy_extra_pins_uv():
+    """Dependabot locks with the uv it ships, so an exact required-version stops its Python updates."""
+    assert re.fullmatch(r"[\d.]+", _pin())
+    assert "==" not in _project()["tool"]["uv"]["required-version"]
 
 
 def test_the_production_set_names_real_extras_and_never_dev():

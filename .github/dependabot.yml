@@ -14,8 +14,6 @@ updates:
       interval: "weekly"
     commit-message:
       prefix: "chore"
-  # Dependabot locks with the uv it bundles. While that differs from [tool.uv] required-version, its Python updates
-  # fail with tool_version_not_supported (dependabot-core#13199).
   - package-ecosystem: "uv"
     directory: "/"
     schedule:
