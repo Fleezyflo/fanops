@@ -80,20 +80,17 @@ def overall_severity(report: HealthReport) -> Severity:
 
 @dataclass
 class HealthReport:
-    """The single health readout: setup checks, dependency rows, optional learning field-shape."""
+    """The single health readout: setup checks and dependency rows."""
 
     checks: list[dict]
     notes: list[str]
     deps: list[DepHealth] = field(default_factory=list)
-    field_shape: dict | None = None
 
     def as_dict(self) -> dict:
         """Backward-compatible dict (doctor_report consumers). Deps are plain dicts (JSON-safe)."""
         out: dict = {"checks": self.checks, "notes": self.notes}
         if self.deps:
             out["deps"] = [d.as_dict() for d in self.deps]
-        if self.field_shape is not None:
-            out["field_shape"] = self.field_shape
         return out
 
     def to_json_dict(self) -> dict:
@@ -104,7 +101,6 @@ class HealthReport:
             "checks": self.checks,
             "notes": self.notes,
             "deps": [d.as_dict() for d in self.deps],
-            "field_shape": self.field_shape,
         }
 
 

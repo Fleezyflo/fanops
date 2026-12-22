@@ -26,7 +26,7 @@ def register_golive_routes(app, cfg):
 
     def _golive_panel(result):
         # Re-render the panel with FRESH golive_status after an action (htmx swaps #golive-panel), so the
-        # mode banner + readiness checks update in place — mirrors _run_panel. S8: `effects` carries the
+        # mode banner updates in place and the readiness rows load again — mirrors _run_panel. S8: `effects` carries the
         # engine-true _LEVER_EFFECTS so the clip-length bands render from the catalog, never a stale literal.
         return render_template(
             "_golive_panel.html",
@@ -191,6 +191,10 @@ def register_golive_routes(app, cfg):
         return render_template(
             "_golive_health.html", health=health, blocking_deps=blocking_deps, deps_unknown=deps_unknown
         )
+
+    @app.get("/golive/readiness")
+    def golive_readiness():
+        return render_template("_golive_readiness.html", ready=views_golive.golive_readiness(cfg))
 
     @app.get("/golive/connect")
     def golive_connect():

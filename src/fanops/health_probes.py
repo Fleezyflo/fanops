@@ -118,16 +118,16 @@ def heartbeat_stale(cfg: Config, *, interval: int | None = None) -> tuple[float 
     return age, stale, iv
 
 
-def build_field_shape(cfg: Config, *, led=None, list_posts=None) -> dict | None:
+def build_field_shape(cfg: Config) -> dict | None:
     """Learning field-shape verdict — None when not applicable (no zernio key). Fail-open on fetch errors."""
     if not cfg.backend_has_creds("zernio"):
         return None
     from fanops.field_shape import field_shape_report
     from fanops.ledger import Ledger
 
-    led = led or Ledger.load(cfg)
+    led = Ledger.load(cfg)
     try:
-        return field_shape_report(led, cfg, list_posts=list_posts)
+        return field_shape_report(led, cfg)
     except (*ZERNIO_ERRORS, ControlFileError, OSError, ValueError) as exc:
         _log.warning("build_field_shape: field-shape report failed (%s)", exc)
         return None

@@ -168,13 +168,13 @@ def test_project_prometheus_health_gauges():
     assert "fanops_daemon_heartbeat_stale 0" in body
 
 
-def test_golive_status_unhealthy_on_empty_root(tmp_path, monkeypatch):
+def test_golive_readiness_unhealthy_on_empty_root(tmp_path, monkeypatch):
     """Go-Live readiness uses the real constructor — empty root is not doctor-clean."""
     monkeypatch.chdir(tmp_path)
     from fanops.studio import views_golive
 
-    st = views_golive.golive_status(Config(root=tmp_path))
-    assert st.checks and any(not c.get("ok", True) for c in st.checks)
+    checks = views_golive.golive_readiness(Config(root=tmp_path))["checks"]
+    assert checks and any(not c.get("ok", True) for c in checks)
 
 
 def test_build_system_strip_half_live_from_live_flag_without_route(tmp_path, monkeypatch):

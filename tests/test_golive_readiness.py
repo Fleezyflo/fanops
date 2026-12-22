@@ -46,15 +46,6 @@ def _ch(st, handle, platform):
     return next(c for c in st.channels if c.handle == handle and c.platform == platform)
 
 
-def _zernio_offline(monkeypatch):
-    # A ZERNIO_API_KEY arms the doctor's live Zernio probes (the auth read + the dep GET) on every Go-Live
-    # read; stub both so no test reaches the network.
-    from fanops.health_types import DepHealth
-
-    monkeypatch.setattr(golive.zernio, "zernio_check_auth", lambda c: True)
-    monkeypatch.setattr("fanops.health_probes.zernio_dep_health", lambda c: DepHealth("zernio", True, "reachable"))
-
-
 # ---- channel_readiness truth table ----
 def test_readiness_fresh_workspace_no_accounts(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
@@ -76,7 +67,6 @@ def test_readiness_no_scheduler_keys_blocks_first(tmp_path, monkeypatch):
 def test_readiness_unmapped_after_scheduler_connected(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
     monkeypatch.setenv("ZERNIO_API_KEY", "zk")
-    _zernio_offline(monkeypatch)
     _seed(cfg, [{"handle": "ig", "account_id": "", "platforms": ["instagram"], "status": "active"}])
     st = views_golive.golive_status(cfg)
     ch = _ch(st, "ig", "instagram")
@@ -86,7 +76,6 @@ def test_readiness_unmapped_after_scheduler_connected(tmp_path, monkeypatch):
 def test_readiness_integration_without_backend(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
     monkeypatch.setenv("ZERNIO_API_KEY", "zk")
-    _zernio_offline(monkeypatch)
     _seed(
         cfg,
         [
@@ -132,7 +121,6 @@ def test_readiness_retired_postiz_route_when_zernio_connected(tmp_path, monkeypa
 
     cfg = _clean(monkeypatch, tmp_path)
     monkeypatch.setenv("ZERNIO_API_KEY", "zk")
-    _zernio_offline(monkeypatch)
     _seed(
         cfg,
         [
@@ -154,7 +142,6 @@ def test_readiness_retired_postiz_route_when_zernio_connected(tmp_path, monkeypa
 def test_readiness_persona_required_when_casting_on(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
     monkeypatch.setenv("ZERNIO_API_KEY", "zk")
-    _zernio_offline(monkeypatch)
     monkeypatch.setenv("FANOPS_ACCOUNT_CASTING", "1")
     _seed(
         cfg,
@@ -237,7 +224,6 @@ def test_readiness_window_always_true(tmp_path, monkeypatch):
 def test_readiness_mapped_falls_back_to_account_id(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
     monkeypatch.setenv("ZERNIO_API_KEY", "zk")
-    _zernio_offline(monkeypatch)
     _seed(
         cfg,
         [
@@ -334,7 +320,8 @@ def test_panel_onboarding_card_fresh_all_x(tmp_path, monkeypatch):
     _seed(cfg, [{"handle": "ig", "account_id": "", "platforms": ["instagram"], "status": "active"}])
     html = _client(cfg).get("/golive").get_data(as_text=True)
     assert "onboarding-card" in html and "onboarding-ladder" in html
-    assert html.count("✗") >= 5  # mapped/creds/persona etc all fail in the ladder
+    card = html.split('data-handle="ig"', 1)[1].split("</article>", 1)[0]
+    assert "✗ mapped" in card and "✗ creds" in card and "✗ persona" in card
 
 
 def test_panel_onboarding_card_live_ready_all_check(tmp_path, monkeypatch):

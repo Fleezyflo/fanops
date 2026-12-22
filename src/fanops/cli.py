@@ -405,6 +405,14 @@ def cmd_publish_queue(cfg: Config) -> int:
     return 0
 
 
+def _print_health_json(cfg: Config, rep) -> None:
+    """The report as JSON, plus the learning field-shape. That one samples 30 days of Zernio analytics, so it is
+    downloaded here, the only place that shows it."""
+    from fanops.health_probes import build_field_shape
+
+    print(json.dumps({**rep.to_json_dict(), "field_shape": build_field_shape(cfg)}, indent=2))
+
+
 def cmd_health(cfg: Config, args=None) -> int:
     """MOL-299: dependency health from the unified model — human text or --json."""
     from fanops.health_model import build_health_report
@@ -412,7 +420,7 @@ def cmd_health(cfg: Config, args=None) -> int:
 
     rep = build_health_report(cfg)
     if args is not None and getattr(args, "json", False):
-        print(json.dumps(rep.to_json_dict(), indent=2))
+        _print_health_json(cfg, rep)
     else:
         print("fanops health")
         for d in rep.deps:
@@ -450,7 +458,7 @@ def cmd_doctor(cfg: Config, args=None) -> int:
 
     rep = build_health_report(cfg)
     if args is not None and getattr(args, "json", False):
-        print(json.dumps(rep.to_json_dict(), indent=2))
+        _print_health_json(cfg, rep)
         return 0 if report_is_healthy(rep) else 1
     print("fanops doctor")
     from fanops.health_types import Severity, check_severity

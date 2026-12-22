@@ -182,14 +182,9 @@
     <div class="deps-live" hx-get="{{ url_for('do_golive_health') }}" hx-trigger="load" hx-target="this" hx-swap="innerHTML">
       <p class="muted">checking system dependencies…</p>
     </div>
-    <ul class="checks">
-      {% for c in status.checks %}
-        {# each row by its severity (doctor._check): warn ⚠, fail/unknown ✗, info/ok ✓; every non-ok row shows its hint #}
-        {% set sev = c.severity or ('ok' if c.ok else 'fail') %}
-        <li class="{{ 'warn' if sev == 'warn' else ('ok' if sev in ('ok', 'info') else 'err') }}">{{ '⚠' if sev == 'warn' else ('✓' if sev in ('ok', 'info') else '✗') }} {{ c.label }}{% if sev != 'ok' and c.hint %} — <span class="muted">{{ c.hint }}</span>{% endif %}</li>
-      {% endfor %}
-    </ul>
-    {% for n in status.notes %}<p class="muted">{{ n }}</p>{% endfor %}
+    <div hx-get="{{ url_for('golive_readiness') }}" hx-trigger="load" hx-swap="outerHTML">
+      <p class="muted">running readiness checks…</p>
+    </div>
   </section>
 
   <section class="golive-step golive-flip">

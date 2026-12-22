@@ -1,0 +1,10 @@
+{# The readiness rows, htmx-loaded into Go-Live §4 (GET /golive/readiness): their probes ask Zernio, Meta and the
+   claude CLI, so the page opens without them. #}
+<ul class="checks">
+  {% for c in ready.checks %}
+    {# each row by its severity (doctor._check): warn ⚠, fail/unknown ✗, info/ok ✓; every non-ok row shows its hint #}
+    {% set sev = c.severity or ('ok' if c.ok else 'fail') %}
+    <li class="{{ 'warn' if sev == 'warn' else ('ok' if sev in ('ok', 'info') else 'err') }}">{{ '⚠' if sev == 'warn' else ('✓' if sev in ('ok', 'info') else '✗') }} {{ c.label }}{% if sev != 'ok' and c.hint %} — <span class="muted">{{ c.hint }}</span>{% endif %}</li>
+  {% endfor %}
+</ul>
+{% for n in ready.notes %}<p class="muted">{{ n }}</p>{% endfor %}

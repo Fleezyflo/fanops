@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import time
 from datetime import UTC
 from pathlib import Path
 
@@ -46,12 +47,28 @@ def response_path(cfg: Config, kind: str, key: str) -> Path:
     return _dir(cfg) / f"{kind}__{key}.response.json"
 
 
+_IDS: dict[Path, tuple[int, str | None]] = {}  # file -> (its mtime, its request_id)
+
+
+def _request_id(p: Path) -> str | None:
+    """The request_id in a request or response file, parsed once per version of the file: answered gates stay on
+    disk, and `pending` asks for every one of them on every scan. A file written in the last two seconds is always
+    parsed, because a second write that soon can carry the same mtime."""
+    mtime = p.stat().st_mtime_ns
+    if (seen := _IDS.get(p)) is not None and seen[0] == mtime:
+        return seen[1]
+    rid = json.loads(p.read_text()).get("request_id")
+    if time.time_ns() - mtime > 2_000_000_000:
+        _IDS[p] = (mtime, rid)
+    return rid
+
+
 def latest_request_id(cfg: Config, kind: str, key: str) -> str | None:
     p = request_path(cfg, kind, key)
     if not p.exists():
         return None
     try:
-        return json.loads(p.read_text()).get("request_id")
+        return _request_id(p)
     except _UNREADABLE as e:
         # Corrupt/torn request.json: fail-closed (None) but leave ONE breadcrumb, else a stuck gate
         # is indistinguishable from "no request yet".
@@ -203,7 +220,7 @@ def pending(cfg: Config, *, kind: str) -> list[str]:
         ok = False
         if rp.exists():
             try:
-                ok = json.loads(rp.read_text()).get("request_id") == want
+                ok = _request_id(rp) == want
             except _UNREADABLE as e:
                 # Torn/corrupt response.json: keep fail-closed (still pending) but leave ONE
                 # breadcrumb — read_response/latest_request_id both log corruption; pending was the

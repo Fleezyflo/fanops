@@ -8,7 +8,7 @@ from typing import Literal
 
 from fanops.config import Config
 from fanops.errors import LEDGER_ERRORS, ControlFileError, ToolchainMissingError
-from fanops.health_probes import build_field_shape, dep_health_list, heartbeat_stale
+from fanops.health_probes import dep_health_list, heartbeat_stale
 from fanops.health_projectors import _PROM_HELP, _prom_gauge, project_prometheus_health
 from fanops.health_types import DepHealth, HealthReport
 
@@ -47,7 +47,6 @@ def render_prometheus_metrics(cfg: Config) -> str:
 
     lines: list[str] = []
     degraded = False
-    led = None
     try:
         led = Ledger.load(cfg)
         st = led.state_histogram()
@@ -63,7 +62,7 @@ def render_prometheus_metrics(cfg: Config) -> str:
         _log.warning("ledger read failed in /metrics (%s); degrading post gauges", exc)
         degraded = True
     try:
-        rep = build_health_report(cfg, led=led)
+        rep = build_health_report(cfg)
         lines.extend(project_prometheus_health(rep, heartbeat=heartbeat_stale(cfg)))
     except HEALTH_ERRORS as exc:
         _log.warning("health read failed in /metrics (%s); degrading health gauges", exc)
@@ -87,13 +86,11 @@ def build_health_report(
     *,
     get=None,
     zernio_auth=None,
-    led=None,
-    list_posts=None,
     live_get=None,
     probe_policy: Literal["live", "observe"] = "live",
     daemon_status=None,
 ) -> HealthReport:
-    """Sole machine-health constructor — doctor checks, deps, field-shape, bounded live confirm.
+    """Sole machine-health constructor — doctor checks, deps, bounded live confirm.
 
     Operator surfaces project from this report (or thin doctor_report.as_dict); they must not
     assemble a parallel verdict. /healthz and fanops up are not consumers of this constructor.
@@ -114,11 +111,9 @@ def build_health_report(
     )
     if probe_policy == "observe":
         deps = deps_from_snapshot(cfg)
-        fshape = None  # no live analytics sweep on observe
         # WP3: strip metrics TTL is a required observe signal — UNKNOWN → unhealthy.
         checks.append(strip_metrics_freshness_check(cfg))
     else:
         deps = dep_health_list(cfg)
-        fshape = build_field_shape(cfg, led=led, list_posts=list_posts)
     notes = _doctor_notes(cfg, deps)
-    return HealthReport(checks=checks, notes=notes, deps=deps, field_shape=fshape)
+    return HealthReport(checks=checks, notes=notes, deps=deps)

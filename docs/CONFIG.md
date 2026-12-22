@@ -25,7 +25,7 @@ hardcoded total rots; the `FANOPS_*` name-set here is instead enforced against t
 
 Because `FANOPS_ROOT` is shell-only, an interactive shell that never exported it silently roots at `cwd` — a different ledger than the daemon (pinned via its plist `WorkingDirectory`). Any `fanops` CLI command other than `fanops daemon status` exits 2 with an `ERROR:` on stderr when it falls back to `cwd` while an installed daemon is pinned elsewhere (`daemon.root_divergence`); `daemon status` still runs and shows both roots. Export `FANOPS_ROOT` (or `cd` to the workspace) to clear it.
 
-Hand-editing `.env` while a long-lived process runs requires restart; Studio go-live/autopilot dual-writes (`os.environ` + `.env`) remain live without restart.
+The pump re-reads a hand-edited `.env` at every tick, and Studio when its Go-Live page opens; other long-lived processes need a restart. Studio go-live/autopilot dual-writes (`os.environ` + `.env`) are live at once.
 
 ## Publish / live (the dryrun↔live boundary + credentials)
 | Var | Default | Effect | Set |

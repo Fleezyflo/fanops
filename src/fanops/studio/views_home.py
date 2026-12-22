@@ -30,7 +30,7 @@ class HomeStatus:  # Face 2: the GET / status-home read-model (read-only, no sec
     counts: dict  # {sources, batches(int|None on fail-open), awaiting, scheduled, posted}
     accounts: list[
         GoLiveAccount
-    ]  # via the shared golive_accounts helper (NEVER golive_status -> no build_health_report on /)
+    ]  # via the shared golive_accounts helper (NEVER golive_status: it also reads launchd and the gates)
     by_account: dict  # Face 2 fu (D2): per-account post counts for #home-metrics (on-disk facts, never lift)
 
 
@@ -215,7 +215,7 @@ def account_work_counts(cfg: Config) -> dict[str, dict]:
 
 def home_status(cfg: Config) -> HomeStatus:
     """Lock-free read-model for GET / (the status home): connection state per account (via the
-    shared golive_accounts helper — NEVER golive_status, which also runs build_health_report on every load) +
+    shared golive_accounts helper — NEVER golive_status, which also reads launchd and the gates on every load) +
     headline counts + per-account post counts, all from ONE Ledger.load. A torn ledger raises
     ControlFileError (the Home route maps that to HTTP 200; this helper does not re-swallow)."""
     from fanops.studio import views as _views

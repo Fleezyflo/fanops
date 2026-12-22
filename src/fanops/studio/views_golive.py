@@ -7,6 +7,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import UTC
 
+from dotenv import load_dotenv
+
 from fanops.accounts import RETIRED_ROUTE_FIX, YOUTUBE_CONNECT, Accounts, retired_route_note, youtube_connect_note
 from fanops.config import _RETIRED_BACKENDS, Config
 from fanops.errors import CONTROL_FILE_ERRORS
@@ -51,8 +53,6 @@ class GoLiveStatus:
     mode: str
     is_live: bool
     accounts: list[GoLiveAccount]
-    checks: list[dict]
-    notes: list[str]
     zernio_key_set: bool = False  # Zernio slice 4: BOOL only — ZERNIO_API_KEY present (connect-block state)
     learning_validated: bool = False  # cutover.json metrics_confirmed — a real live metric unfroze the loop
     account_casting: bool = (
@@ -328,35 +328,37 @@ def onboarding_account_cards(cfg: Config) -> list[AccountOnboardingCard]:
     return cards
 
 
+def golive_readiness(cfg: Config) -> dict:
+    """The Readiness section's rows: the health report's checks and notes. Its probes ask Zernio, Meta and the claude
+    CLI, so the section loads itself after the page opens; `golive_status` never waits for them."""
+    from fanops.health_model import build_health_report
+    from fanops.health_projectors import project_golive_readiness
+
+    try:
+        return project_golive_readiness(build_health_report(cfg))
+    except HEALTH_ERRORS as exc:  # invariant: the Go-Live tab must never 500 (ecc:python-review)
+        from fanops.log import get_logger  # ECC fix #5: log why readiness is unavailable
+
+        get_logger(cfg)("golive", "-", "doctor_error", err=str(exc)[:160])
+        return {"checks": [], "notes": ["readiness check unavailable"]}
+
+
 def golive_status(cfg: Config) -> GoLiveStatus:
-    """Lock-free read-model for the Go-Live tab: the publish mode (dryrun/live), whether Zernio is
-    configured (zernio_key_set is a BOOL only, the key itself is never exposed), the ACTIVE accounts to map,
-    and doctor readiness via health_model projectors (MOL-965 WP2).
+    """Lock-free read-model for the Go-Live tab, from local state only: the publish mode (dryrun/live), whether
+    Zernio is configured (zernio_key_set is a BOOL only, the key itself is never exposed), and the ACTIVE accounts
+    to map. The health report is `golive_readiness`.
 
     Accounts are listed PER-CHANNEL: each active handle carries one GoLiveChannel per platform, because a
     handle's Instagram and TikTok are DIFFERENT scheduler integrations (M1). Each channel's integration_id is
     the effective current id — the per-platform integrations[platform], else the shared account_id
     fallback, else "" (unmapped). Tolerates a malformed accounts.json (falls back to an empty list) so the
-    tab never 500s. Readiness checks/notes/half-live come from build_health_report → project_golive_readiness
-    (no second doctor assembly, no parallel half-live compute)."""
-    from fanops.health_model import build_health_report
-    from fanops.health_projectors import project_golive_readiness
+    tab never 500s. Half-live is `half_live_state`, the one compute the doctor and the system strip share."""
+    from fanops.health_projectors import half_live_state
     from fanops.studio import views as _views
 
+    load_dotenv(cfg.root / ".env", override=True)  # a key pasted into .env shows here without a restart
     accts = golive_accounts(cfg)  # shared helper (single source of truth for the accounts read-model)
-    try:
-        ready = project_golive_readiness(build_health_report(cfg))
-    except HEALTH_ERRORS as exc:  # invariant: the Go-Live tab must never 500 (ecc:python-review)
-        from fanops.log import get_logger  # ECC fix #5: log why readiness is unavailable
-
-        get_logger(cfg)("golive", "-", "doctor_error", err=str(exc)[:160])
-        # Never fail-open to calm LIVE-looking half_live=False (MOL-965 WP2-fix).
-        ready = {
-            "checks": [],
-            "notes": ["readiness check unavailable"],
-            "half_live": True,
-            "half_live_hint": "readiness unavailable — not confirmed LIVE",
-        }
+    half = half_live_state(cfg)
     from fanops.doctor import setup_next_action, setup_state
     from fanops.pipeline_run import paused as _paused
     from fanops.validation_gate import learning_validated
@@ -365,15 +367,13 @@ def golive_status(cfg: Config) -> GoLiveStatus:
     return GoLiveStatus(
         mode=_views._publish_mode_label(cfg),  # provider-aware (M3); 'dryrun' when not live
         is_live=cfg.is_live,
-        half_live=ready["half_live"],
-        half_live_hint=ready["half_live_hint"],
+        half_live=half.is_half_live,
+        half_live_hint=half.hint,
         zernio_key_set=cfg.zernio_api_key is not None,  # Zernio slice 4: BOOL only (connect-block state)
         accounts=accts,
         channels=chans,
         next_blocker=_next_blocker(chans),
         account_cards=onboarding_account_cards(cfg),  # U12: account-centric cards (display re-projection of channels)
-        checks=ready["checks"],
-        notes=ready["notes"],
         learning_validated=learning_validated(cfg),  # shows whether a real live metric unfroze the loop
         account_casting=cfg.account_casting,  # per-account moment casting toggle state (persona diff)
         clip_profile=cfg.clip_profile,  # clip-length band (talk/song)

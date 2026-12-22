@@ -49,8 +49,8 @@ def _seed_accounts(cfg, accounts):
 
 
 def _zernio_offline(monkeypatch):
-    # A ZERNIO_API_KEY arms the doctor's live Zernio probes (the auth read + the dep GET) on every Go-Live
-    # render; stub both so no test reaches the network.
+    # "Save & test" and the Readiness rows ask Zernio (the auth read + the dep GET); stub both so no test reaches
+    # the network.
     from fanops.health_types import DepHealth
 
     monkeypatch.setattr(golive.zernio, "zernio_check_auth", lambda c: True)
@@ -223,7 +223,6 @@ def test_golive_status_reflects_config_and_per_platform_channels(tmp_path, monke
     cfg = _clean(monkeypatch, tmp_path)
     monkeypatch.setenv("FANOPS_POSTER", "zernio")
     monkeypatch.setenv("ZERNIO_API_KEY", "k")
-    _zernio_offline(monkeypatch)
     _seed_accounts(
         cfg,
         [
@@ -267,32 +266,66 @@ def test_golive_status_tolerates_malformed_accounts(tmp_path, monkeypatch):
 
     st = views_golive_mod.golive_status(cfg)  # must not raise
     assert st.accounts == [] and st.mode == "dryrun"
-    failing = " ".join(f"{c.get('label', '')} {c.get('hint', '')}" for c in (st.checks or []) if not c.get("ok"))
-    assert "accounts.json" in failing
-    body = _client(cfg).get("/golive").get_data(as_text=True)
-    assert "accounts.json" in body
+    body = _client(cfg).get("/golive/readiness").get_data(as_text=True)
+    assert "✗ accounts.json valid" in body
 
 
-def test_golive_status_tolerates_doctor_failure(tmp_path, monkeypatch):
-    # invariant: the Go-Live tab must never 500 — a raising build_health_report falls back without inventing LIVE
+def test_readiness_says_so_when_the_health_report_fails(tmp_path, monkeypatch):
+    # invariant: the Go-Live tab must never 500, and a report that failed must not read as "nothing is wrong"
     cfg = _clean(monkeypatch, tmp_path)
     import fanops.health_model as hm
 
     monkeypatch.setattr(
         hm, "build_health_report", lambda *a, **k: (_ for _ in ()).throw(ControlFileError("doctor broke"))
     )
-    from fanops.studio import views_golive as views_golive_mod
+    r = _client(cfg).get("/golive/readiness")
+    assert r.status_code == 200
+    assert "readiness check unavailable" in r.get_data(as_text=True)
 
-    st = views_golive_mod.golive_status(cfg)  # must not raise
-    assert st.checks == [] and st.mode == "dryrun"
-    assert st.half_live is True  # never fail-open to calm LIVE (MOL-965 WP2-fix)
-    assert "not confirmed LIVE" in st.half_live_hint
+
+def test_golive_opens_without_asking_any_service(tmp_path, monkeypatch):
+    # Zernio, Meta and the claude CLI may take 15 to 30 seconds to answer or time out. Neither opening the page nor
+    # clicking one of its buttons waits for them: the Readiness rows load themselves once the page is open.
+    cfg = _clean(monkeypatch, tmp_path)
+    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
+
+    def asked(*a, **k):
+        raise AssertionError("Go-Live asked an outside service before it opened")
+
+    monkeypatch.setattr("requests.sessions.Session.request", asked)
+    monkeypatch.setattr("fanops.llm.claude_login_status", asked)
+    monkeypatch.setattr("shutil.which", lambda name: f"/bin/{name}")  # claude is installed, so its login is asked for
+    c = _client(cfg)
+    for r in (c.get("/golive"), c.post("/golive/casting", data={"on": "1"})):
+        assert r.status_code == 200
+        assert 'hx-get="/golive/readiness"' in r.get_data(as_text=True)
+
+
+def test_golive_shows_a_hand_edited_env_without_a_restart(tmp_path, monkeypatch):
+    # The operator pastes keys into .env (README, Connecting YouTube) and opens Go-Live to see the channel connected.
+    c = _client(_clean(monkeypatch, tmp_path))
+    assert "✓ Zernio" not in c.get("/golive").get_data(as_text=True)
+    (tmp_path / ".env").write_text("ZERNIO_API_KEY=zk\n")
+    assert "✓ Zernio" in c.get("/golive").get_data(as_text=True)
+
+
+def test_readiness_downloads_no_analytics(tmp_path, monkeypatch):
+    # The learning field-shape samples 30 days of Zernio analytics. Go-Live never shows it.
+    cfg = _clean(monkeypatch, tmp_path)
+    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
+    _zernio_offline(monkeypatch)
+
+    def download(*a, **k):
+        raise AssertionError("Go-Live downloaded analytics it never shows")
+
+    monkeypatch.setattr("fanops.field_shape.field_shape_report", download)
+    body = _client(cfg).get("/golive/readiness").get_data(as_text=True)
+    assert "✓ Zernio backend auth ok" in body and "poster backend:" in body
 
 
 def test_golive_status_never_exposes_key(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
     monkeypatch.setenv("ZERNIO_API_KEY", "TOPSECRET")
-    _zernio_offline(monkeypatch)
     from fanops.studio import views_golive as views_golive_mod
 
     st = views_golive_mod.golive_status(cfg)
@@ -331,10 +364,11 @@ def test_get_golive_renders_banner_without_key(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
     monkeypatch.setenv("ZERNIO_API_KEY", "TOPSECRET")
     _zernio_offline(monkeypatch)
-    r = _client(cfg).get("/golive")
+    c = _client(cfg)
+    r = c.get("/golive")
     assert r.status_code == 200
     assert b"Go Live" in r.data and b"DRYRUN" in r.data
-    assert b"TOPSECRET" not in r.data  # the key VALUE never appears in the HTML
+    assert b"TOPSECRET" not in r.data + c.get("/golive/readiness").data  # the key VALUE never appears in the HTML
 
 
 def test_golive_is_a_guided_wizard_not_a_wall(tmp_path, monkeypatch):
@@ -432,7 +466,6 @@ def test_post_golive_live_route_blocked_unconfigured(tmp_path, monkeypatch):
 def test_post_golive_live_route_success_flips_and_shows_live(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
     monkeypatch.setenv("ZERNIO_API_KEY", "k")
-    _zernio_offline(monkeypatch)
     # R2: validate() requires integrations[p] AND backends[p] paired — pair them.
     _seed_accounts(
         cfg,
@@ -456,7 +489,6 @@ def test_post_golive_live_confirm_requires_exactly_one(tmp_path, monkeypatch):
     # ONLY confirm="1" (the checkbox value) arms live — a crafted confirm="false" must not.
     cfg = _clean(monkeypatch, tmp_path)
     monkeypatch.setenv("ZERNIO_API_KEY", "k")
-    _zernio_offline(monkeypatch)
     _seed_accounts(
         cfg,
         [
@@ -878,7 +910,7 @@ def test_readiness_shows_each_row_by_its_severity_with_its_hint(tmp_path, monkey
         for sev in ("warn", "fail", "unknown", "info", "ok")
     ]
     monkeypatch.setattr(doctor, "_operational_sensor_checks", lambda c: rows)
-    body = _client(cfg).get("/golive").get_data(as_text=True)
+    body = _client(cfg).get("/golive/readiness").get_data(as_text=True)
     assert '⚠ warn row — <span class="muted">warn hint</span>' in body
     assert '✗ fail row — <span class="muted">fail hint</span>' in body
     assert '✗ unknown row — <span class="muted">unknown hint</span>' in body
