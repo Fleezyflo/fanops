@@ -53,9 +53,10 @@ def _status_client_for(cfg: Config, backend: str, led: Ledger | None) -> GetStat
 
 def _reconcilable_routing(cfg: Config, led: Ledger | None, *, states: tuple = _RECONCILABLE) -> dict[str, str]:
     # submission_id -> RESOLVED backend (accounts.json `backends` override -> else the global FANOPS_POSTER)
-    # for every post in `states` that HAS a submission id. `states` defaults to the pollable set; the read
-    # split widens it to `failed`, because a TikTok `failed` post is polled too. Empty when led is None. Accounts load is guarded: a corrupt accounts.json must NOT crash the reconcile
-    # read (publish surfaces it loudly) — degrade to the global backend for every post + log.
+    # for every post in `states`; a post with no submission id is keyed by its own id, so the read split can still
+    # visit it. `states` defaults to the pollable set; the read split widens it to `failed`, because a TikTok
+    # `failed` post is polled too. Empty when led is None. Accounts load is guarded: a corrupt accounts.json must NOT
+    # crash the reconcile read (publish surfaces it loudly) — degrade to the global backend for every post + log.
     if led is None:
         return {}
     from fanops.accounts import load_accounts_safe
@@ -68,9 +69,9 @@ def _reconcilable_routing(cfg: Config, led: Ledger | None, *, states: tuple = _R
     # provider (a retired backend included) is SKIPPED (never dryrun-routed -> never silently stranded
     # against the wrong client).
     return {
-        p.submission_id: prov
+        p.submission_id or p.id: prov
         for p in led.posts.values()
-        if p.state in states and p.submission_id and (prov := accounts.effective_provider(p.account, p.platform))
+        if p.state in states and (prov := accounts.effective_provider(p.account, p.platform))
     }
 
 
@@ -118,8 +119,8 @@ def _reconcile_reads(cfg: Config, snapshot: Ledger, log) -> tuple[list, list]:
     even when fetch is empty. Unpollable is not invisible: a leftover Postiz cuid on a Zernio channel is the
     same miss as `fanops_` — do not GET it; still visit it.
 
-      token_only — unpollable, still visited. A `fanops_` client token, OR a leftover Postiz cuid on a
-                   Zernio channel. NO backend row can ever carry that id, so there is nothing to poll — but
+      token_only — unpollable, still visited. A `fanops_` client token, a pending post with no id (a re-queue
+                   clears the token), OR a leftover Postiz cuid on a Zernio channel. There is nothing to poll — but
                    the post is still VISITED, because the (state, age) escalation is what un-strands it.
       polled     — pending or TikTok `failed` with a REAL submission id that is not a leftover Postiz cuid:
                    the per-post GET /posts/{id}. A resting (published/analyzed) post is out of the surface
@@ -131,15 +132,15 @@ def _reconcile_reads(cfg: Config, snapshot: Ledger, log) -> tuple[list, list]:
     token_only, polled = [], []
     for p in snapshot.posts.values():
         tiktok_failed = p.platform is Platform.tiktok and p.state is PostState.failed
-        if not (p.state in _RECONCILABLE or tiktok_failed) or not p.submission_id:
+        if not (p.state in _RECONCILABLE or (tiktok_failed and p.submission_id)):
             continue
         try:
-            _poll_backend_for_sid(routing, p.submission_id)
+            _poll_backend_for_sid(routing, p.submission_id or p.id)
         except NoStatusBackendError:
             log("reconcile", p.id, "skipped: no live provider")
             continue
         if not is_real_submission_id(p.submission_id):
-            token_only.append(p)  # fanops_ birth token is not a GET key (I4)
+            token_only.append(p)  # neither a fanops_ birth token nor a missing id is a GET key (I4)
         elif _POSTIZ_CUID.match(p.submission_id):
             log("reconcile", p.id, "skipped: postiz id on zernio channel")
             token_only.append(p)  # unpollable, still visited
