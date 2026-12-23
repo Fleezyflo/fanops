@@ -4421,7 +4421,7 @@
   "works": "Runs `apply_variant_amplify` in one transaction: sources whose hook variant keeps winning are asked for more moments.",
   "used": "By hand. The tick has the same step behind the same switch. FANOPS_VARIANT_AMPLIFY is [[toggle:FANOPS_VARIANT_AMPLIFY]].",
   "result": "Nothing while the switch is off.",
-  "useful": "Not today. It is a handle on a step that is off and could not fire anyway: it needs several measured posts per hook, and every hook has been posted once."
+  "useful": "No. It is a handle on a step that is off and could not fire anyway: it needs several measured posts per hook, and every hook is posted once."
  },
  "cli:audit": {
   "hash": "e322fda4d462a8e9b2f0e6aa66482fb57affc79f673ecb852799f7eb8f0aa15b",
@@ -4461,7 +4461,7 @@
   "works": "Writes a fingerprint of the posts table and its evidence files, so that a later run can prove nothing else changed.",
   "used": "By hand, before a canary.",
   "result": "None directly.",
-  "useful": "Not today. It proves one claim about one test run, and the module behind it is one of the larger manual ones."
+  "useful": "No. Every metric pull changes post rows, so on a running system the later comparison reports a difference almost every time."
  },
  "cli:canary cancel": {
   "hash": "f8e149595e17d0f21422b8afb60904a6b43f46ca7e73a54ec4d5c29b3fce92be",
@@ -4469,7 +4469,7 @@
   "works": "Retires a canary post that is still waiting or queued, with a written reason. It refuses once a platform may have accepted it.",
   "used": "By hand.",
   "result": "Prevents a test post from going out by accident.",
-  "useful": "Not today. It goes with the other canary commands."
+  "useful": "No. It goes with the canary commands; see module `fanops.canary`."
  },
  "cli:canary compare": {
   "hash": "f8e149595e17d0f21422b8afb60904a6b43f46ca7e73a54ec4d5c29b3fce92be",
@@ -4477,7 +4477,7 @@
   "works": "Compares the live ledger with a baseline file and exits 1 on any difference.",
   "used": "By hand, after a canary. The daemon changes the ledger every tick, so it has to be paused in between.",
   "result": "None directly.",
-  "useful": "Not today. It only makes sense together with `canary baseline`."
+  "useful": "No. Every metric pull changes post rows, so it reports a difference almost every time."
  },
  "cli:canary discard": {
   "hash": "f8e149595e17d0f21422b8afb60904a6b43f46ca7e73a54ec4d5c29b3fce92be",
@@ -4485,7 +4485,7 @@
   "works": "Retires a canary's source, moment and clip and closes its batch, if no post was made from it.",
   "used": "By hand.",
   "result": "Leaves no test content behind.",
-  "useful": "Not today. It is needed only while canaries are made."
+  "useful": "No. It goes with the canary commands; see module `fanops.canary`."
  },
  "cli:canary prepare": {
   "hash": "f8e149595e17d0f21422b8afb60904a6b43f46ca7e73a54ec4d5c29b3fce92be",
@@ -4493,7 +4493,7 @@
   "works": "Creates one isolated test source, moment, clip and batch for a canary account from a given file and caption. It makes no post and calls no network.",
   "used": "By hand, before a first real send on a new path.",
   "result": "Allows a real publish test without touching a fan account's content.",
-  "useful": "Not today. Real TikTok posts prove that path daily. A canary is still worth having for the first YouTube post, which has not happened yet."
+  "useful": "No. Real TikTok posts prove that path daily. It accepts only an account that posts to TikTok alone, so it cannot try YouTube or Instagram."
  },
  "cli:compose": {
   "hash": "9720e29ef0dfeadad39753a6f5198c522c223f36b0db3f0a8b7089db4fefad05",
@@ -4659,9 +4659,9 @@
   "hash": "ab978e85d532d1671534546c030a60abd75cdd878f397e5247970261f64b9b61",
   "stage": "learning",
   "works": "Reads recent Zernio analytics and reports whether they carry the fields that the lift score needs. The verdict goes to the log.",
-  "used": "By hand. It has to pass before the variant switches are turned on.",
+  "used": "By hand. The learning switches do not wait for it: that gate opens by itself once real numbers arrive.",
   "result": "Stops learning from being switched on with numbers that mean nothing.",
-  "useful": "Yes. It is a cheap check in front of an expensive mistake. Nothing on the daemon runs it, so a later change at Zernio would go unseen."
+  "useful": "No. It looks for the name `reach` and not for its value. TikTok always sends zero, so it answers PASS while rules that rank by reach have nothing to compare. `fanops health --json` prints the same report."
  },
  "cli:lever docs": {
   "hash": "cf23396a00067e3ffde7b776be1fb9e8a14520388d1614f7e07bee85f39ecad5",
@@ -4717,7 +4717,7 @@
   "works": "Counts posts whose clip, moment or source has been retired, by state and by account. It writes nothing.",
   "used": "By hand. The name and wording say that this is only a count.",
   "result": "None directly.",
-  "useful": "Partly. It answered one question about stranded posts. `status` now separates the same two numbers, so it can go."
+  "useful": "No. It answered one question about stranded posts, and `status` separates the same two numbers now."
  },
  "cli:posts recaption": {
   "hash": "36dd89684242ee4cee579a54ee053903941966335e231e77f557d55943573f5f",
@@ -7221,7 +7221,7 @@
   "works": "Checks the buttons that add or remove an account from a moment.",
   "used": "Runs on every pull request. Most of its calls go to `studio.actions_casting`.",
   "result": "None today.",
-  "useful": "Partly. The code is right. The buttons sit in the lanes view, which is empty for finished videos."
+  "useful": "No. The code is right, but the buttons sit in the lanes view, which is empty for finished videos. The file goes with `actions_casting`."
  },
  "module:tests.test_adjust": {
   "hash": "afbf70a6ebac644d8bff59cfbe2b78572b4db5dd00f5129f408c6a98cdbfd02f",
@@ -7293,7 +7293,7 @@
   "works": "Checks the length ranges and how a name leads to one.",
   "used": "Runs on every pull request. Most of its calls go to `bands`.",
   "result": "None directly.",
-  "useful": "Partly. The ranges no longer decide how long a clip is; the picked window does. They survive as a label."
+  "useful": "No. The ranges decide nothing any more. The file goes with `bands`."
  },
  "module:tests.test_batches": {
   "hash": "93a3c721962c9ef18d0a160f1ac5665cf43e77071082eb19d81c760d7dd0014f",
@@ -7485,7 +7485,7 @@
   "works": "Checks that adding titles or an intro to a clip falls back to the clip itself on any error.",
   "used": "Runs on every pull request; its parts with real tools run only at night. Most of its calls go to `compose`.",
   "result": "A failed extra never costs a clip.",
-  "useful": "Not today. The step runs only for intro teasers and for a manual command, and both are out of use."
+  "useful": "No. The step has no way into a post. The file goes with `compose`."
  },
  "module:tests.test_compress": {
   "hash": "d1bc4df5e2892c9d0abd3de9a6049ad63414288453c01f88db6f1ee38c09db5a",
@@ -8077,7 +8077,7 @@
   "works": "Checks the detector for hooks that tell a story in the third person instead of speaking to the viewer.",
   "used": "Runs on every pull request. Most of its calls go to `hookscore`.",
   "result": "None directly.",
-  "useful": "Partly. The detector only counts for a log line; it changes no hook, and no page shows the number."
+  "useful": "No. The number stands only in a log line that nobody acts on. The file goes with `hookscore`."
  },
  "module:tests.test_hydrate_failopen_breadcrumb": {
   "hash": "105e1fac5c10c80d9e68ca456970ad4f4a99332962c498cc6d6cc79b7315c5ee",
@@ -9741,7 +9741,7 @@
   "works": "Checks the option that opens the Studio in a window of its own, with the window library replaced.",
   "used": "Runs on every pull request. Most of its calls go to `cli`.",
   "result": "None.",
-  "useful": "Partly. The option is a convenience beside the browser, and only its start is tested."
+  "useful": "No. A browser tab does the same, and only the start of the option is tested. The file goes with `studio_desktop`."
  },
  "module:tests.test_studio_errored_sources": {
   "hash": "4834555152e9379c98abcb5b8b3c269f6bc4a5eb8e79bcbd5b20a652bd2206a0",
@@ -11755,9 +11755,9 @@
   "hash": "48af5f4d29f42806b329d11660602396c4ccb0f382654b4e906f0564f81a77cc",
   "stage": "caption-tags",
   "works": "The ids Meta gave to tag names, and what Graph measured for them.",
-  "used": "Read and written by the Graph half of the tag refresh.",
+  "used": "Read and written by the tag refresh and by the search for each video's `lock`.",
   "result": "Saves lookups from a small weekly quota.",
-  "useful": "Yes. Meta allows few new names per week, so each id is worth keeping."
+  "useful": "Yes. Meta allows few new names per week, so each id is worth keeping. The number beside it, `graph_metric`, decides nothing."
  },
  "store:00_control/hashtags.json": {
   "hash": "8199cc971b2db776e138fd132662ce5d460d12306634a7ca8d901430852d6212",
@@ -11765,7 +11765,7 @@
   "works": "Like counts and activity of Instagram tags, with the time of each measurement.",
   "used": "Written by the tag refresh, read when tags are chosen and by the Hashtags page.",
   "result": "Decides which Instagram tags may be used.",
-  "useful": "Yes. Some of its names can never be posted, because they are in no video's catalogue."
+  "useful": "Yes. An Instagram post is held unless three of its names have a fresh number here. At most thirty names get one per week."
  },
  "store:00_control/hashtags.lock": {
   "hash": "a1b7a3bd80818a451c2b643244ba1e3035a52b9aa409ad191575fd297180c39d",
@@ -11917,7 +11917,7 @@
   "works": "The lock that keeps the daemon from cutting clips while a bulk recut runs.",
   "used": "Written by the two recut tools, checked before every render.",
   "result": "None directly.",
-  "useful": "Yes. If a recut crashes, a person must remove it, and until then no clip is rendered."
+  "useful": "No. Only the two recut tools need it, and their jobs are done. If one crashes, the file stays, and no clip is rendered until a person deletes it."
  },
  "store:00_control/scrape_chrome/{}/SingletonLock": {
   "hash": "4285ff39ded7520efaca4757c4d422ecbf8306982f0cb03d55af50daef4aa489",
@@ -11930,10 +11930,10 @@
  "store:00_control/source_tag_locks.json": {
   "hash": "c2a93738b353c434e19511870a24db0babd7676d8aebecc9d4f54b41d0297665",
   "stage": "caption-tags",
-  "works": "For each video: the tag names the model proposed, their measurements and the final list.",
+  "works": "For each video: the names the model proposed (the catalogue), their measurements, and the older `lock`.",
   "used": "Written by the source walk, read when tags are chosen and by the Hashtags page.",
   "result": "The names a clip may be tagged with.",
-  "useful": "Yes. No post can be sent without it."
+  "useful": "Yes. No post can be sent without its catalogue. The `lock` in it no longer decides any posted tag."
  },
  "store:00_control/source_tag_locks.json.lock": {
   "hash": "dadaae8341166515ba57473ac43780da1f7b2a24a1de63c383140e4d2555ec8c",
@@ -11962,7 +11962,7 @@
  "store:00_control/tag_activity.json": {
   "hash": "1175a89a6523c3616f7029035001a66852985f9507d823e8b96cd530d1a81f41",
   "stage": "caption-tags",
-  "works": "Recent activity per tag on TikTok and YouTube, with the reason when a tag cannot be measured.",
+  "works": "For each tag TikTok's view count and YouTube's number of new videos, with the reason when a tag cannot be measured.",
   "used": "Written by the activity pass, read when tags are chosen.",
   "result": "Decides which TikTok tags may be used.",
   "useful": "Yes. It is the gate in front of every TikTok post."
@@ -11979,9 +11979,9 @@
   "hash": "d1f7a41bfedcfab20e56aba92adb85e2c215da09dc9f1e2f8e2ffe341e9b076e",
   "stage": "learning",
   "works": "The posting hour with the best reach.",
-  "used": "Written by the timing step, which is off. The scheduler would read it.",
+  "used": "Written by the timing step, which is off.",
   "result": "Nothing today.",
-  "useful": "Not today. It waits for FANOPS_TIMING_BIAS."
+  "useful": "No. Nothing reads it. `crosspost` works the hour out again from the ledger."
  },
  "store:00_control/tuning.json": {
   "hash": "ef9ac4616596cfa5956e0dddb24d04e0823bc6a6ea33557c676c87cae6022e71",
@@ -12589,7 +12589,7 @@
   "works": "The folder of all test runs.",
   "used": "Written and read only by the `canary` commands. The folder does not exist on this system.",
   "result": "None.",
-  "useful": "Not today. It exists only while a canary post is prepared."
+  "useful": "No. It goes with the canary commands; see module `fanops.canary`."
  },
  "store:canary/{}": {
   "hash": "f0dccf11422f6fcbf9bdf1834f90b398585233e6287e5067925fae8fb6e138b1",
@@ -12597,7 +12597,7 @@
   "works": "The folder of one test run.",
   "used": "Written and read only by the `canary` commands. The folder does not exist on this system.",
   "result": "None.",
-  "useful": "Not today. It exists only while a canary post is prepared."
+  "useful": "No. It goes with the canary commands; see module `fanops.canary`."
  },
  "store:canary/{}/canary-run.json": {
   "hash": "b9352b48ee6619c072d4d86bf0470ac327d8f72ab7d2703afbd9ab62ac16b0b0",
@@ -12605,7 +12605,7 @@
   "works": "What a test clip was made from, with the hashes that prove it.",
   "used": "Written and read only by the `canary` commands. The folder does not exist on this system.",
   "result": "None.",
-  "useful": "Not today. It exists only while a canary post is prepared."
+  "useful": "No. It goes with the canary commands; see module `fanops.canary`."
  },
  "store:canary/{}/clip.mp4": {
   "hash": "b9352b48ee6619c072d4d86bf0470ac327d8f72ab7d2703afbd9ab62ac16b0b0",
@@ -12613,7 +12613,7 @@
   "works": "The video file of one isolated test clip.",
   "used": "Written and read only by the `canary` commands. The folder does not exist on this system.",
   "result": "None.",
-  "useful": "Not today. It exists only while a canary post is prepared."
+  "useful": "No. It goes with the canary commands; see module `fanops.canary`."
  },
  "store:canary/{}/media{}": {
   "hash": "b9352b48ee6619c072d4d86bf0470ac327d8f72ab7d2703afbd9ab62ac16b0b0",
@@ -12621,7 +12621,7 @@
   "works": "A copy of the file the operator supplied for the test.",
   "used": "Written and read only by the `canary` commands. The folder does not exist on this system.",
   "result": "None.",
-  "useful": "Not today. It exists only while a canary post is prepared."
+  "useful": "No. It goes with the canary commands; see module `fanops.canary`."
  },
  "store:~/.cache": {
   "hash": "5daf356ceb783bc737f499d03396950641af60860910f20132ab014c80698b10",
@@ -12661,7 +12661,7 @@
   "works": "Asks git for the commit, to write it into a fingerprint.",
   "used": "Only through `canary baseline`.",
   "result": "None.",
-  "useful": "Not today. It goes with the canary commands."
+  "useful": "No. It goes with the canary commands; see module `fanops.canary`."
  },
  "subprocess:fanops.clip_ffmpeg.render_reframed": {
   "hash": "b984b523534370a5e7bc8614276622bfb53a5c6280bc2d38d1398c84fa3c13e5",
@@ -13237,7 +13237,7 @@
   "works": "Finds the posting hour with the best reach and writes it to `timing_bias.json`, which the scheduler can use as a hint.",
   "used": "Behind FANOPS_TIMING_BIAS, which is [[toggle:FANOPS_TIMING_BIAS]].",
   "result": "Nothing today.",
-  "useful": "Not today. It is the simplest of the three learning steps and the cheapest to try: one number, and a schedule that is easy to put back."
+  "useful": "No. The hour it finds is lost: every approval gives all queued posts of the account new times without asking it, and nothing reads its file."
  },
  "tick:apply_variant_amplify": {
   "hash": "66b96796c650cfa7039f68cc0c56f52b05463c6584ca6a43d13762137d8728cb",
@@ -13245,7 +13245,7 @@
   "works": "Keeps a streak per hook variant and account, and asks a source for more moments when one variant keeps winning by a set margin.",
   "used": "Behind FANOPS_VARIANT_AMPLIFY, which is [[toggle:FANOPS_VARIANT_AMPLIFY]]. The streak table holds [[rows:variant_streaks]] rows.",
   "result": "Nothing today.",
-  "useful": "Not today. A winner needs several measured posts with the same hook on one account. Each clip goes out once, so no hook has ever been measured twice and nothing can win."
+  "useful": "No. A winner needs several measured posts with the same hook on one account. Each clip goes out once, so no hook is measured twice and nothing can win."
  },
  "tick:ensure_keeper_loaded": {
   "hash": "feb582ea2e1fd18747bd758a7e369d2e34018a388ce5aa5afcbe562049232436",
@@ -13293,7 +13293,7 @@
   "works": "Walks transcribed sources, newest first, and finishes one source's tag names per pass: the model proposes names, the meters are read, the list is locked.",
   "used": "Every pass, after production. In the log: [[log:source_tags/scrape_unfinished]].",
   "result": "Gives each video the catalogue of names its clips may be tagged with.",
-  "useful": "Yes. A post cannot be sent without three tags from this catalogue."
+  "useful": "Partly. No post can be sent without three names from this catalogue. The search in Safari that follows only builds the `lock`, which decides no posted tag."
  },
  "tick:log_hook_quality": {
   "hash": "59462096242d8e6a9252ac8f0861f14a37956c3a342ffe9ba8c2c2bf80b55187",
@@ -13301,7 +13301,7 @@
   "works": "Scores all hooks in the ledger with fixed rules and writes one summary line to the log.",
   "used": "Every pass. In the log: [[log:hookscore/hook_quality]]. No page or decision reads the figures.",
   "result": "None directly. It measures how many hooks look weak.",
-  "useful": "Partly. The number changes only when hooks do, so a line every pass is mostly noise, and nothing acts on it."
+  "useful": "No. It counts only moments that wait for a missing video file, never the clips that went out, and nothing acts on the line."
  },
  "tick:measure_activity_if_due": {
   "hash": "30c16a93d6739ff3f6f5eadd413ce21a53aa8d22a6010937d125fe7072eae13f",
@@ -13309,7 +13309,7 @@
   "works": "Reads the recent activity of a few due tags per pass on TikTok and YouTube, and records the reason when a tag cannot be measured.",
   "used": "Every pass. Measured: [[log:tag_activity/measured]]; not measurable: [[log:tag_activity/unmeasured]].",
   "result": "Lets a TikTok post go out only with tags that people use now.",
-  "useful": "Yes. It is the gate in front of every TikTok post. YouTube has no key, so nothing is measured there."
+  "useful": "Yes. It is the gate in front of every TikTok post. YouTube's key is [[toggle:YOUTUBE_API_KEY]]; without it nothing is counted there."
  },
  "tick:paused": {
   "hash": "460a3012bda9f3bf1f773d1d78721ce1653b6b6cc785c482072a02cb8f8fd725",
@@ -13349,7 +13349,7 @@
   "works": "At most twice a day, measures Instagram tag names over the Meta Graph API and then through Safari, those that unsent posts need first.",
   "used": "Every pass; most return early. In the log: [[log:hashtags/store_refreshed]], and stopped: [[log:hashtags/store_refresh_aborted]].",
   "result": "Provides the like counts that decide whether an Instagram tag may be used.",
-  "useful": "Yes. Instagram posts are held without it. It depends on a logged-in Safari session, which is its weakest point."
+  "useful": "Partly. Instagram posts are held without it. It gives at most thirty names a number per week, far fewer than the waiting posts could use."
  },
  "tick:reserve_seat_for_demand": {
   "hash": "f5b62fd5f050845f79c51e94a06c965c785d5baa1b4c1b3abe087cc47e16d3e9",
@@ -13461,7 +13461,7 @@
   "works": "Moves the crop towards the upper third when a clip has no framing of its own, so that heads are not cut off.",
   "used": "It is [[toggle:FANOPS_AWARE_REFRAME]], which means off. Subject detection usually decides first.",
   "result": "Nothing today.",
-  "useful": "Not today. It predates subject detection and matters only when no face is found."
+  "useful": "No. It moves the crop only in a video that is taller than 9:16. For any other video, switching it on only cuts the clips again."
  },
  "toggle:FANOPS_BURN_SUBS": {
   "hash": "b6fcceedd10049cea85d5a134a8beaf65c8e112511947215010f1fe7c8bcca6e",
@@ -13533,7 +13533,7 @@
   "works": "How many new names, seen beside a measured tag, may join the queue in one refresh pass.",
   "used": "It is [[toggle:FANOPS_HASHTAG_SCRAPE_COTAG_ENQUEUE]], so the default applies.",
   "result": "Adds names to `hashtags.json` that no post can use.",
-  "useful": "No. Only names from a video's own catalogue are ever posted, and measured extras never enter one. They use up quota that the names a post waits for could have."
+  "useful": "No. It limits the old search for new tags, which only tests still start."
  },
  "toggle:FANOPS_HASHTAG_SCRAPE_DELAY": {
   "hash": "4b7a6c65429d9e0c729285be9901a9ff0b11a7fef9d8860c4ad81046cd759171",
@@ -13645,7 +13645,7 @@
   "works": "How many names of one video are measured in one pass before the walk stops for this tick. It never exceeds the refresh cap.",
   "used": "It is [[toggle:FANOPS_LOCK_TAGS_PER_PASS]], so the default applies. `ensure_source_lock` reads it.",
   "result": "Spreads the work on one video's catalogue over several ticks.",
-  "useful": "Yes. It keeps a new video from spending a day's budget at once."
+  "useful": "Partly. It keeps a new video from spending a day's requests at once. The search it limits only builds the `lock`, which decides no posted tag."
  },
  "toggle:FANOPS_MAX_POSTS_PER_ACCOUNT_PER_DAY": {
   "hash": "c8f5d746bcbd025332d412d176b3f8cd5666fe8df480276c2660e1b6376e9f52",
@@ -13781,7 +13781,7 @@
   "works": "Lets the schedule lean towards the posting hour that reached the most people.",
   "used": "It is [[toggle:FANOPS_TIMING_BIAS]], which means off.",
   "result": "Nothing today.",
-  "useful": "Not today. It is cheap and harmless to try: it moves a time within the account's posting hours and creates or removes nothing."
+  "useful": "No. The hour it finds is lost, because every approval gives all queued posts of the account new times without asking it."
  },
  "toggle:FANOPS_UPLOAD_MAX_MB": {
   "hash": "454658a7ae3ac76d50173405c18259667be7a5ae062e7bd71d0594ae62c8e117",
@@ -13797,7 +13797,7 @@
   "works": "Asks a source for more moments when one of its hooks keeps winning on an account.",
   "used": "It is [[toggle:FANOPS_VARIANT_AMPLIFY]], which means off. A Go-Live button and a command exist for it.",
   "result": "Nothing today.",
-  "useful": "Not today. It needs many measured posts with the same hook, and there has never been a second one."
+  "useful": "No. It needs many measured posts with the same hook, and every hook is posted once."
  },
  "toggle:FANOPS_VARIANT_AMPLIFY_MIN_GAP": {
   "hash": "cd81ca661e5fe97de802f98efaaa3bd2a956603b0eda9c53b4095ef52f3999d2",
@@ -13805,7 +13805,7 @@
   "works": "By how much a hook's average score must lead before it may trigger new moments.",
   "used": "Read only while FANOPS_VARIANT_AMPLIFY is on, which it is not.",
   "result": "Nothing today.",
-  "useful": "Not today. It has never been reached, so its default is a guess."
+  "useful": "No. It is a threshold for a step that can never fire."
  },
  "toggle:FANOPS_VARIANT_AMPLIFY_MIN_POSTS": {
   "hash": "c59f82200797f963a882e27741e5a1fadb39f0937cb394cfb4c86aedd6fb1fbc",
@@ -13813,7 +13813,7 @@
   "works": "How many measured posts a hook needs before it may trigger new moments. The default is eight.",
   "used": "Read only while FANOPS_VARIANT_AMPLIFY is on, which it is not.",
   "result": "Nothing today.",
-  "useful": "Not today. It is one of three thresholds for a step that has never run."
+  "useful": "No. It is a threshold for a step that can never fire."
  },
  "toggle:FANOPS_VARIANT_AMPLIFY_MIN_STREAK": {
   "hash": "eaf8415d71cdea20de5c05ea620a2a01e0f18c3a69ae00a3015951b67a590925",
@@ -13821,7 +13821,7 @@
   "works": "In how many separate batches of new results the same hook must lead before it triggers new moments.",
   "used": "Read by the amplify step, which is off, and by the digest's status section.",
   "result": "Nothing today.",
-  "useful": "Not today. The streak table behind it holds [[rows:variant_streaks]] rows."
+  "useful": "No. The streak table behind it holds [[rows:variant_streaks]] rows, and no streak can form with one post per hook."
  },
  "toggle:FANOPS_VARIANT_LEARNING": {
   "hash": "dff13d8fa52b556ef2edbd18831e54b55d15ea504c9f65b5df895a6409b6c998",
@@ -13853,7 +13853,7 @@
   "works": "Offers an account without winners of its own the hook style that won on other accounts of the same platform.",
   "used": "It is [[toggle:FANOPS_VARIANT_TRANSFER]], which means off. A Go-Live button exists for it.",
   "result": "Nothing today.",
-  "useful": "Not today. It borrows winners, and no account has one."
+  "useful": "No. It borrows winners, and no account can have one."
  },
  "toggle:FANOPS_VARIANT_TRANSFER_MAX_HOOKS": {
   "hash": "31a30b99f2b31f95ccf11aa448e78f67d59f3c7d62dcbde290dcb1e9500fc1d9",
@@ -13861,7 +13861,7 @@
   "works": "How many borrowed styles one caption request may carry.",
   "used": "Read only while FANOPS_VARIANT_TRANSFER is on, which it is not.",
   "result": "Nothing today.",
-  "useful": "Not today. It limits something that has never been sent."
+  "useful": "No. It limits something that can never be sent."
  },
  "toggle:FANOPS_VARIANT_TRANSFER_MIN_DONORS": {
   "hash": "44930efd9a3a1bfe0e8dbcd6ea60f3c943949756430c018b23803265b6809e0b",
@@ -13869,7 +13869,7 @@
   "works": "On how many other accounts a style must have won before it is passed on.",
   "used": "Read only while FANOPS_VARIANT_TRANSFER is on, which it is not.",
   "result": "Nothing today.",
-  "useful": "Not today. On a platform with two accounts there is only one possible donor, so the default can never be met there."
+  "useful": "No. There are no winners to borrow. On a platform with two accounts the default could not be met either."
  },
  "toggle:FANOPS_VARIANT_UCB": {
   "hash": "e30b1f2016e4f607bfd60c834c5a79a60f229bd849363a5e4ce0b2114fa81c59",
@@ -13877,7 +13877,7 @@
   "works": "Replaces the fixed winner rule with a bandit score that also tries hooks with few posts.",
   "used": "It is [[toggle:FANOPS_VARIANT_UCB]], which means off. It has an effect only while FANOPS_VARIANT_LEARNING is on.",
   "result": "Nothing today.",
-  "useful": "Not today. A bandit chooses between arms that can be pulled again. Here each hook is posted once, so there is nothing to choose from."
+  "useful": "No. A bandit chooses between arms that can be pulled again. Here each hook is posted once, so it would only name the hook of the single best post."
  },
  "toggle:FANOPS_VARIANT_UCB_C": {
   "hash": "3cb4746e336863b1fdbd05bb15047e0d5d382c799995adfb5b99cb25747f8f38",
