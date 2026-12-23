@@ -1,0 +1,255 @@
+"""scripts/system_map.py on a small package holding one of each shape a search by name misses, and on the real source."""
+
+import ast
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from scripts import system_map
+
+ROOT = Path(__file__).resolve().parent.parent
+FIXTURE = ROOT / "tests" / "fixtures" / "system_map_pkg"
+RUN = "function:system_map_pkg.pipeline.run"
+TEST_FILE = """import importlib
+
+import pytest
+from shape_fakes import fake
+
+from system_map_pkg.helpers import only_tested
+
+pytestmark = pytest.mark.shapes
+
+
+class StandIn:
+    def json(self):
+        return {}
+
+
+def _answer(ok):
+    if ok:
+
+        class R:
+            code = 200
+
+        return R()
+
+    class R:
+        code = 500
+
+    return R()
+
+
+def test_it():
+    only_tested()
+    fake()
+    StandIn()
+    assert _answer(True).code < _answer(False).code
+
+
+def testcollected_too():
+    import system_map_pkg.helpers as again
+
+    again = importlib.reload(again)
+    again.greeting()
+"""
+
+
+def _git(cwd, *args) -> str:
+    return subprocess.run(["git", "-C", str(cwd), *args], check=True, capture_output=True, text=True).stdout
+
+
+@pytest.fixture(scope="module")
+def repo(tmp_path_factory):
+    """The fixture package as a repository of its own, with one test."""
+    root = tmp_path_factory.mktemp("repo")
+    shutil.copytree(FIXTURE, root / "src" / "system_map_pkg", ignore=shutil.ignore_patterns("__pycache__"))
+    (root / "tests").mkdir()
+    (root / "tests" / "test_shapes.py").write_text(TEST_FILE)
+    (root / "tests" / "shape_fakes.py").write_text("def fake():\n    pass\n")
+    _git(root, "init", "-q")
+    _git(root, "add", "-A")
+    return root
+
+
+@pytest.fixture(scope="module")
+def shapes(repo):
+    return system_map.build(repo)
+
+
+@pytest.mark.parametrize(
+    ("src", "kind", "dst"),
+    [
+        pytest.param(RUN, "calls", "function:system_map_pkg.helpers.f", id="aliased import"),
+        pytest.param(RUN, "calls", "function:system_map_pkg.helpers.lazy_target", id="import inside the function"),
+        pytest.param(RUN, "uses", "constant:system_map_pkg.pipeline.HANDLERS", id="dispatch table read"),
+        pytest.param(
+            "constant:system_map_pkg.pipeline.HANDLERS",
+            "calls",
+            "function:system_map_pkg.helpers.handle_a",
+            id="lambda in a dispatch table",
+        ),
+        pytest.param(RUN, "calls", "function:system_map_pkg.helpers.on_event", id="name put together at run time"),
+        pytest.param(
+            "route:POST /go/<pid>", "calls", "function:system_map_pkg.web.create_app.do_go", id="route to handler"
+        ),
+        pytest.param(
+            "function:system_map_pkg.web.create_app.do_go", "renders", "template:page.html", id="route's template"
+        ),
+        pytest.param("template:page.html", "requests", "route:POST /go/<pid>", id="hx-post through url_for"),
+        pytest.param("template:page.html", "requests", "route:GET /", id="endpoint given to a macro"),
+        pytest.param(
+            "function:system_map_pkg.web.picture_url", "links", "route:GET /picture/<pid>", id="address in an f-string"
+        ),
+        pytest.param("template:page.html", "calls", "function:system_map_pkg.helpers.shout", id="Jinja filter"),
+        pytest.param("cli:go", "calls", "function:system_map_pkg.cli.cmd_go", id="add_parser to handler"),
+        pytest.param("cli:go", "calls", "function:system_map_pkg.cli._positive", id="type= callback"),
+        pytest.param(
+            "test:tests.test_shapes.test_it", "calls", "function:tests.shape_fakes.fake", id="helper beside a test"
+        ),
+        pytest.param(RUN, "mutates", "table:posts", id="map changed inside a transaction"),
+        pytest.param(RUN, "logs", "log:stage/outcome", id="log event"),
+        pytest.param(RUN, "reads", "toggle:FANOPS_X", id="env read"),
+        pytest.param("state:awaiting_approval", "transitions", "state:queued", id="guarded state change"),
+        pytest.param(
+            "function:system_map_pkg.pipeline.approve",
+            "calls",
+            "method:system_map_pkg.ledger.Ledger.size",
+            id="property through getattr",
+        ),
+        pytest.param(
+            "template:page.html", "matches", "method:system_map_pkg.ledger.Post.label", id="property in a template"
+        ),
+        pytest.param(
+            "test:tests.test_shapes.test_it", "calls", "function:system_map_pkg.helpers.only_tested", id="test"
+        ),
+        pytest.param(
+            "test:tests.test_shapes.testcollected_too",
+            "calls",
+            "function:system_map_pkg.helpers.greeting",
+            id="reloaded module",
+        ),
+    ],
+)
+def test_each_shape_gives_its_elements_and_its_edge(shapes, src, kind, dst):
+    assert src in shapes.elements
+    assert dst in shapes.elements
+    assert [e for e in shapes.edges if (e.src, e.kind, e.dst) == (src, kind, dst)]
+
+
+def test_a_call_that_does_not_resolve_is_kept(shapes):
+    assert [e for e in shapes.edges if (e.src, e.kind, e.dst) == (RUN, "unresolved", "cfg.no_such_method")]
+
+
+def test_a_transaction_names_its_function_and_the_maps_it_changes(shapes):
+    (site,) = [t for t in shapes.transactions if t["function"] == RUN]
+    assert (site["call"], site["mutates"]) == ("Ledger.transaction", ["posts"])
+
+
+def test_an_env_name_that_settings_does_not_declare_is_marked(shapes):
+    assert shapes.elements["toggle:FANOPS_X"].facts["declared"] is False
+
+
+@pytest.mark.parametrize(
+    ("name", "verdict"),
+    [
+        ("web.create_app.do_go", "live"),
+        ("helpers.gated", "gated-off"),
+        ("cli.cmd_go", "manual"),
+        ("helpers.greeting", "manual"),
+        ("helpers.only_tested", "test-only"),
+        ("helpers.unreachable", "unreached"),
+    ],
+)
+def test_each_verdict(shapes, name, verdict):
+    assert shapes.elements[f"function:system_map_pkg.{name}"].verdict == verdict
+
+
+@pytest.mark.parametrize("name", ["test:tests.test_shapes.testcollected_too", "constant:tests.test_shapes.pytestmark"])
+def test_what_pytest_reads_by_name_is_not_dead(shapes, name):
+    assert shapes.elements[name].verdict == "test-only"
+
+
+def test_the_code_under_test_calls_the_methods_of_a_stand_in(shapes):
+    assert shapes.elements["method:tests.test_shapes.StandIn.json"].verdict == "test-only"
+
+
+@pytest.mark.parametrize("name", ["R", "R#2"])
+def test_a_name_defined_twice_in_a_function_means_the_nearest_one(shapes, name):
+    assert shapes.elements[f"class:tests.test_shapes._answer.{name}"].verdict == "test-only"
+
+
+def test_a_toggle_that_is_on_opens_what_it_gates(repo, tmp_path):
+    env = tmp_path / ".env"
+    env.write_text("FANOPS_X=1\n")
+    on = system_map.build(repo, system_map.Live(env=env))
+    assert on.elements["function:system_map_pkg.helpers.gated"].verdict == "manual"
+
+
+def _assessments(shapes) -> dict:
+    text = {"stage": "publish", "works": "w", "used": "u", "result": "r", "useful": "yes"}
+    return {e.id: {"hash": e.hash, **text} for e in shapes.assessed()}
+
+
+def _run(repo, tmp_path, table: dict, *extra: str) -> tuple[int, Path]:
+    path, out = tmp_path / "assessments.json", tmp_path / "map.html"
+    path.write_text(json.dumps(table))
+    return system_map.main(["--root", str(repo), "--assessments", str(path), "--out", str(out), *extra]), out
+
+
+def test_a_missing_assessment_fails_and_is_named(repo, shapes, tmp_path, capsys):
+    table = _assessments(shapes)
+    del table["cli:go"]
+    code, _ = _run(repo, tmp_path, table)
+    assert code == 1
+    assert "cli:go" in capsys.readouterr().out.splitlines()
+
+
+def test_an_assessment_of_changed_code_is_stale_and_does_not_fail(repo, shapes, tmp_path, capsys):
+    table = _assessments(shapes)
+    table["cli:go"]["hash"] = "0" * 64
+    code, _ = _run(repo, tmp_path, table)
+    assert code == 0
+    assert "stale: 1" in capsys.readouterr().out
+
+
+def test_the_totals_it_prints_are_those_of_the_page(repo, shapes, tmp_path, capsys):
+    _run(repo, tmp_path, _assessments(shapes))
+    page = system_map.payload(shapes, _assessments(shapes))
+    links = len(page["edges"]) + len(page["loose"])
+    assert f" {len(page['elements']):,} elements, {links:,} edges" in capsys.readouterr().out
+
+
+def test_no_env_value_that_could_be_a_secret_reaches_the_page(repo, shapes, tmp_path):
+    env = tmp_path / ".env"
+    env.write_text("FANOPS_X=1\nZERNIO_API_KEY=sk_leak_a\nCloud_Token=leak_b\nSENTRY_DSN=https://leak_c@sentry.io/1\n")
+    code, out = _run(repo, tmp_path, _assessments(shapes), "--env", str(env))
+    assert code == 0
+    page = out.read_text()
+    assert "ZERNIO_API_KEY" in page
+    assert not [leak for leak in ("leak_a", "leak_b", "leak_c") if leak in page]
+
+
+def test_the_map_of_the_real_source_drops_no_function():
+    """`:(glob)`: git's plain `src/fanops/**/*.py` skips every module that sits directly in src/fanops."""
+    files = _git(ROOT, "ls-files", ":(glob)src/fanops/**/*.py").splitlines()
+    defs = sum(
+        isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
+        for f in files
+        for node in ast.walk(ast.parse((ROOT / f).read_text(encoding="utf-8")))
+    )
+    real = system_map.build(ROOT)
+    assert defs == sum(
+        e.kind in ("function", "method") and e.file.startswith("src/fanops/") for e in real.elements.values()
+    )
+    came, path = real.reach["launchd:com.fanops.run"], ["function:fanops.reconcile.reconcile_posts"]
+    while path[-1] != "launchd:com.fanops.run":
+        path.append(came[path[-1]])
+    data = {"toggle", "log event", "log file", "control file", "data file", "ledger table"}
+    assert not [m for m, by in came.items() if m.startswith("module:") and real.elements[by].kind in data], (
+        "touching a file does not run the module that names it"
+    )
+    assert path[1] == "function:fanops.reconcile.reconcile_due"
+    assert path[-2] == "cli:run"

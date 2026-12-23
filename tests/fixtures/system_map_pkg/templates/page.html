@@ -1,0 +1,4 @@
+{# One button that posts to the route, and one filter. #}
+<button hx-post="{{ url_for('do_go', pid=pid) }}">{{ pid | shout }} {{ post.label }}</button>
+{% macro menu(endpoint, label) %}<a href="{{ url_for(endpoint) }}">{{ label }}</a>{% endmacro %}
+{{ menu('home', 'Home') }}
