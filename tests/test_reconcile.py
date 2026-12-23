@@ -3,13 +3,12 @@
 (ambiguous 5xx/timeout after the body was sent). The ONLY Blotato lookup is
 GET /v2/posts/{postSubmissionId} (verified: returns status in-progress|failed|published|scheduled
 + publicUrl/errorMessage), which REQUIRES the submission id. So reconcile_posts polls only posts
-that HAVE a submission_id; posts without one cannot be looked up via the API and stay parked for
-human reconcile (the digest surfaces them). reconcile_posts:
+that HAVE a submission_id; a post without one is visited, never polled. reconcile_posts:
   - status 'published'   -> PostState.published (+ public_url), so track can later measure it
   - status 'failed'      -> PostState.failed (definitely not live -> safe to re-queue) on PENDING posts
   - 'in-progress'/'scheduled' -> leave pending as-is (not yet resolved), except an aged
     submitted_awaiting_permalink row that still has no https URL (missing-url terminal)
-  - no submission_id      -> skipped (cannot poll; human reconcile)
+  - no real submission_id -> not polled; back to a future slot a day after its last send
   - a TikTok failed + real sid -> still observed: 'scheduled' recovers it to queued; 'published'
     promotes; resting published is never re-decided
 """
@@ -159,7 +158,7 @@ def test_reconcile_leaves_in_progress_parked(tmp_path):
 
 def test_reconcile_skips_posts_without_submission_id(tmp_path):
     # The crux of H4: a submitting/needs_reconcile post with NO submission_id cannot be looked up
-    # (GET requires the id). It must be SKIPPED (left for human reconcile), never guessed.
+    # (GET requires the id). This row does not say when it was sent either, so it stays parked, never guessed.
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
     _post(led, "p4", PostState.needs_reconcile, sub=None)
@@ -1103,7 +1102,7 @@ def test_terminal_ladder_matrix(tmp_path, backend, poll, token, reason, monkeypa
         assert p.state is not PostState.failed
         assert p.submission_id == token  # birth token kept; no vendor id invented
         assert p.error_kind is None
-        assert p.error_reason == "birth token past escalate window: lineage cannot promote"
+        assert p.error_reason == "no vendor id past escalate window: lineage cannot promote"
     elif poll == "published":
         assert polled == [token]
         assert p.state is PostState.published  # the observation RESOLVES it — never discarded
@@ -1310,6 +1309,7 @@ def test_report_terminals_previews_the_escalation_and_the_lateness_and_writes_no
 def test_pending_lateness_lists_only_overdue_pending_posts(tmp_path):
     # MOL-791: lateness is "the backend has not published by the schedule": a pending post past its
     # scheduled_time is late; one scheduled in the future is not, and neither is a resting post.
+    # When it was sent does not matter: Publish now sent both an hour ago.
     from datetime import datetime, timedelta
 
     from fanops.reconcile import pending_lateness
@@ -1317,6 +1317,7 @@ def test_pending_lateness_lists_only_overdue_pending_posts(tmp_path):
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
     stale = (datetime.now(UTC) - timedelta(hours=30)).isoformat()
+    sent = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
     led.add_post(
         Post(
             id="silent",
@@ -1328,6 +1329,7 @@ def test_pending_lateness_lists_only_overdue_pending_posts(tmp_path):
             state=PostState.needs_reconcile,
             submission_id="z_1",
             scheduled_time=stale,
+            submission_started_at=sent,
         )
     )
     led.add_post(
@@ -1341,6 +1343,7 @@ def test_pending_lateness_lists_only_overdue_pending_posts(tmp_path):
             state=PostState.submitting,
             submission_id="z_3",
             scheduled_time=(datetime.now(UTC) + timedelta(hours=3)).isoformat(),
+            submission_started_at=sent,
         )
     )
     led.add_post(
@@ -1427,6 +1430,27 @@ def test_heal_stranded_submitting_no_sid_back_to_queued(tmp_path):
     led.save()
     assert heal_stranded_submitting(cfg) == 1
     assert Ledger.load(cfg).posts["stuck"].state is PostState.needs_reconcile
+
+
+@pytest.mark.parametrize(("claimed_min", "slot_h", "healed"), [(1, -2, 0), (20, 24 * 14, 1)])
+def test_the_heal_grace_counts_from_the_claim(tmp_path, claimed_min, slot_h, healed):
+    # One minute into a Publish now of an overdue post the send is still running: healing it would discard its answer.
+    from datetime import datetime, timedelta
+
+    from fanops.reconcile import heal_stranded_submitting
+
+    cfg = Config(root=tmp_path)
+    led = Ledger.load(cfg)
+    now = datetime(2026, 12, 23, tzinfo=UTC)
+    _post(led, "p", PostState.submitting, sub=None)
+    led.posts["p"] = led.posts["p"].model_copy(
+        update={
+            "submission_started_at": (now - timedelta(minutes=claimed_min)).isoformat(),
+            "scheduled_time": (now + timedelta(hours=slot_h)).isoformat(),
+        }
+    )
+    led.save()
+    assert heal_stranded_submitting(cfg, now=now) == healed
 
 
 def test_heal_submitting_with_real_sid_unchanged(tmp_path):
@@ -2006,6 +2030,31 @@ def test_vendor_lookup_promotes_unique_caption_match(tmp_path, monkeypatch):
     assert p.submission_id == "z_vendor"
 
 
+def test_vendor_lookup_searches_the_days_around_the_send(tmp_path, monkeypatch):
+    # Publish now sent the post two weeks ahead of its slot and the answer was lost. Zernio lists it on the day it was
+    # sent, so that is where to look: a search around the slot finds nothing, and the post would be sent again.
+    from datetime import datetime, timedelta
+
+    from fanops.timeutil import parse_iso
+
+    cfg = Config(root=tmp_path)
+    led = Ledger.load(cfg)
+    _live_lineage(led)
+    cap, sent = "unique caption for vendor lookup test", datetime(2026, 12, 22, 4, tzinfo=UTC)
+    _tiktok_unbound(led, "pv", sub=None, caption=cap, scheduled_time=(sent + timedelta(days=15)).isoformat())
+    led.posts["pv"] = led.posts["pv"].model_copy(update={"submission_started_at": sent.isoformat()})
+    seen = []
+    _zernio_reads(
+        monkeypatch,
+        seen=seen,
+        bodies={"z_vendor": _zernio_published_body()},
+        lists=[{"id": "z_vendor", "content": cap}],
+    )
+    out = reconcile_posts(led, cfg, now=sent + timedelta(hours=25), get_status=lambda sid: {"status": "pending"})
+    assert seen and all(parse_iso(q["fromDate"]) <= sent <= parse_iso(q["toDate"]) for q in seen)
+    assert (out.posts["pv"].state, out.posts["pv"].submission_id) == (PostState.published, "z_vendor")
+
+
 def test_vendor_lookup_search_ignores_rows_that_are_not_this_caption(tmp_path, monkeypatch):
     # One search page can return someone else's post. Only the caption match is admitted.
     from fanops import reconcile as rec_mod
@@ -2377,6 +2426,79 @@ def test_submitting_birth_token_remints_on_the_next_pass(tmp_path):
     assert p.submission_id == "fanops_ps"
     assert p.error_reason is None
     assert parse_iso(p.scheduled_time) > now
+
+
+@pytest.mark.parametrize("sub", [None, "fanops_p"])
+@pytest.mark.parametrize(
+    ("sent_h", "slot_h", "released"),
+    [
+        (25, -25, True),
+        (23, -23, False),
+        (25, 24 * 14, True),  # Publish now, two weeks ahead of its slot
+        (1, -72, False),  # Publish now, three days after its slot
+    ],
+)
+def test_a_post_with_no_vendor_id_is_queued_again_a_day_after_its_send(tmp_path, sub, sent_h, slot_h, released):
+    # A re-queue clears the birth token, so a retried post parks with no id at all. It is released like one that still
+    # has its token, a day after the send: Publish now sends a post outside its slot, so the slot says nothing.
+    from datetime import datetime, timedelta
+
+    from fanops.timeutil import parse_iso
+
+    cfg = Config(root=tmp_path)
+    led = Ledger.load(cfg)
+    _live_lineage(led)
+    now = datetime(2026, 12, 23, tzinfo=UTC)
+    _post(led, "p", PostState.needs_reconcile, sub=sub)
+    led.posts["p"] = led.posts["p"].model_copy(
+        update={
+            "error_reason": "zernio rate_limited_may_be_live: 429 and the retry budget (240s) is spent",
+            "submission_started_at": (now - timedelta(hours=sent_h)).isoformat(),
+            "scheduled_time": (now + timedelta(hours=slot_h)).isoformat(),
+        }
+    )
+    before = led.posts["p"]
+    polled = []
+    led = reconcile_posts(led, cfg, now=now, get_status=lambda sid: polled.append(sid) or {"status": "published"})
+    p = led.posts["p"]
+    assert polled == []
+    if released:
+        assert (p.state, p.error_reason, p.submission_id) == (PostState.queued, None, sub)
+        assert parse_iso(p.scheduled_time) > now and p.scheduled_time != before.scheduled_time
+    else:
+        assert p == before
+
+
+def test_reconcile_due_releases_a_lone_post_with_no_id_and_leaves_a_channel_with_no_provider(tmp_path, monkeypatch):
+    # The post is the only thing in flight, so the pass has nothing to poll and must still visit it. A channel no
+    # provider serves is work not done: its post is not put back in a queue nothing sends.
+    import json
+    from datetime import datetime, timedelta
+
+    _zernio_reads(monkeypatch, bodies={}, lists=[])
+    cfg = _zernio_due_cfg(tmp_path, monkeypatch)
+    rows = json.loads(cfg.accounts_path.read_text())
+    rows["accounts"].append(
+        {
+            "handle": "a",
+            "account_id": "1",
+            "platforms": ["instagram"],
+            "status": "active",
+            "backends": {"instagram": "postiz"},
+        }
+    )
+    cfg.accounts_path.write_text(json.dumps(rows))
+    led = Ledger.load(cfg)
+    _live_lineage(led)
+    sent = (datetime.now(UTC) - timedelta(hours=25)).isoformat()
+    _tiktok_unbound(led, "served", sub=None, scheduled_time=sent)
+    _post(led, "unserved", PostState.needs_reconcile, sub=None)
+    led.posts["unserved"] = led.posts["unserved"].model_copy(update={"scheduled_time": sent})
+    led.save()
+    reconcile_due(cfg)
+    after = Ledger.load(cfg).posts
+    assert after["served"].state is PostState.queued
+    assert after["unserved"].state is PostState.needs_reconcile
 
 
 def test_published_no_url_terminal_after_age_window(tmp_path):

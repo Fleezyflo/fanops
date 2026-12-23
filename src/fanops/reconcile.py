@@ -20,15 +20,15 @@ failed, and lateness is DERIVED from the row and the schedule at read time by th
 into `error_reason`, because a stamp is a decision and this module makes none.
 
 Consequence (the honest boundary): AUDIT H1 (Phase D) stamps EVERY crossposted post with a client
-idempotency token (submission_id="fanops_..."), which is not a real backend id, so such a post is never
-a Zernio GET key, but it IS still visited, so the (state, age) escalation can move a crash-stranded
-`submitting` claim into `needs_reconcile`. A post with genuinely NO submission_id at all (older data) is
-SKIPPED for human reconcile (the digest surfaces it), except one park that is not ambiguous: a 422
-`idempotency_key_reused` created nothing and burnt its key, so `_rearm_burnt_keys` moves it to its next send
-generation, failed/transient, as reconcile's own `failed` write does. A real backend id from an ambiguous-5xx body
-overwrites the token, making that post cleanly auto-reconcilable. We never guess a post's fate — a wrong
-guess either drops a live post (untrackable) or re-queues a live one (double-publish), the exact
-C1/cascade hazards.
+idempotency token (submission_id="fanops_..."), and a re-queue clears it. Neither the token nor a missing id
+is a real backend id, so such a post is never a Zernio GET key, but it IS still visited, so the (state, age)
+escalation can move a crash-stranded `submitting` claim into `needs_reconcile`. Every pass looks for it in Zernio's
+list (TikTok only); a day after its last send, still not found, it goes back to a future cadence slot
+(`_remint_birth_tokens`). One park is not ambiguous: a 422 `idempotency_key_reused` created nothing and burnt its
+key, so `_rearm_burnt_keys` moves it to its next send generation, failed/transient, as reconcile's own `failed`
+write does. A real backend id from an ambiguous-5xx body overwrites the token, making that post cleanly
+auto-reconcilable. Inside that day we never guess a post's fate — a wrong guess either drops a live post
+(untrackable) or re-queues a live one (double-publish), the exact C1/cascade hazards.
 
 A FATAL auth failure (the shared AuthError base) halts the pass. A TRANSPORT failure is a log line and
 nothing else: a failed Zernio poll leaves its post byte-identical. `fanops resolve <id> published --url`
@@ -52,9 +52,9 @@ from fanops.reconcile_mirror import (
     _reconcile_reads,
 )
 from fanops.text import safe_public_url
-from fanops.timeutil import iso_z, parse_iso, publish_buckets
+from fanops.timeutil import iso_z, parse_iso, publish_buckets, schedule_utc
 
-# XC-1: a `submitting` post still un-resolvable this long past its schedule is a crash-stranded CLAIM
+# XC-1: a `submitting` post still un-resolvable this long after its claim is a crash-stranded CLAIM
 # (post/run.py marks submitting + persists BEFORE the network; a mid-network crash leaves it here, and
 # publish_due never re-drives a non-`queued` post). Escalate it to needs_reconcile so the digest's reconcile
 # column owns it instead of a perpetual in-flight-submit. 6h covers any real slow submit; 24h is unambiguous.
@@ -351,8 +351,8 @@ _VENDOR_LOOKUP_PAGE_SIZE = 50
 
 
 def _vendor_lookup_date_window(post) -> tuple[str | None, str | None]:
-    """scheduled_time ± 1 day, else created_at ± 1 day — ISO dates for Zernio's list fromDate/toDate."""
-    raw = (post.scheduled_time or "").strip() or (getattr(post, "created_at", None) or "").strip()
+    """The last send ± 1 day, else scheduled_time, else created_at — ISO dates for Zernio's list fromDate/toDate."""
+    raw = (post.submission_started_at or post.scheduled_time or post.created_at or "").strip()
     if not raw:
         return None, None
     try:
@@ -584,15 +584,11 @@ def _enrich_poll_liveness(cfg: Config, post, info: dict) -> None:
 
 
 def _parked_age(post, now: datetime):
-    """now - scheduled_time for a parked post; None if there's no/invalid schedule (-> no breadcrumb, never a
-    false alarm). The post is submitted when scheduled_time <= now, so this is a sound 'stuck since' proxy.
-    Narrow catch: parse_iso/fromisoformat raises ValueError; bad types raise TypeError/AttributeError."""
-    if not post.scheduled_time:
-        return None
-    try:
-        return now - parse_iso(post.scheduled_time)
-    except (ValueError, TypeError, AttributeError):
-        return None
+    """now - the last send of a parked post; None when the row does not say when (-> no write, never a false alarm).
+    The send is `submission_started_at`, stamped by every claim; a row from before that stamp has only its slot. The
+    slot is not the send: Publish now sends a post weeks ahead of its slot, or days after it."""
+    sent = schedule_utc(post.submission_started_at or post.scheduled_time)
+    return None if sent is None else now - sent
 
 
 def _apply_age_terminal(post, now) -> dict | None:
@@ -653,7 +649,7 @@ def _apply_age_terminal(post, now) -> dict | None:
 # inflight_watch lists only needs_reconcile / submitting / submitted. rejected is absent from
 # that set. _requeue_rate_limited_for_daemon reads failed + rate_limit only, so it will not send
 # a rejected row. One reason each: the next pass does not visit rejected, so it is not rewritten.
-_BIRTH_NOT_PROMOTABLE = "birth token past escalate window: lineage cannot promote"
+_BIRTH_NOT_PROMOTABLE = "no vendor id past escalate window: lineage cannot promote"
 _MISSING_URL_PARK = (
     "publish_missing_url_at_reconcile: backend reports published but no valid "
     "https url captured (M2 safe_public_url rejected it); re-polling next pass"
@@ -724,15 +720,15 @@ def _close_missing_url(led: Ledger, post, now, log) -> None:
 
 
 def _drop_unpromotable_birth(led: Ledger, post, log) -> None:
-    """Aged birth token whose lineage cannot move forward. Not a second send."""
+    """Aged post with no vendor id whose lineage cannot move forward. Not a second send."""
     if is_real_submission_id(post.submission_id):
         return
     led.set_post_state(post.id, PostState.rejected, error_reason=_BIRTH_NOT_PROMOTABLE, error_kind=None)
-    log("reconcile", post.id, "closed: birth token not promotable")
+    log("reconcile", post.id, "closed: no vendor id, not promotable")
 
 
 def _remint_birth_tokens(led: Ledger, cfg: Config, ids: list[str], now: datetime, log) -> None:
-    """Return aged birth tokens to queued on a future cadence slot.
+    """Return aged posts with no vendor id (a birth token, or none at all) to queued on a future cadence slot.
 
     suggest_times_for_batch is the slotting owner publish_due's _reslot_past_grace uses.
     That helper opens its own transaction and only rewrites rows already queued, so the
@@ -773,7 +769,7 @@ def _remint_birth_tokens(led: Ledger, cfg: Config, ids: list[str], now: datetime
             continue
         led.posts[held.id] = held.model_copy(update={"scheduled_time": stamp})
         led.set_post_state(held.id, PostState.queued, error_reason=None, error_kind=None)
-        log("reconcile", held.id, "reminted: birth token -> queued", scheduled_time=stamp)
+        log("reconcile", held.id, "reminted: no vendor id -> queued", scheduled_time=stamp)
 
 
 # ---- REST-gate quarantine sentinel (publish-verify at the transition) ---------------------------------
@@ -935,10 +931,7 @@ def reconcile_posts(
         if p.state in _RECONCILABLE
         or (p.platform is Platform.tiktok and p.state is PostState.failed and is_real_submission_id(p.submission_id))
     ]:
-        if not post.submission_id:
-            log("reconcile", post.id, "skipped: no submission_id")
-            continue  # no id -> cannot be looked up at all -> human reconcile
-        if polled_as is not None and polled_as.get(post.id) != post.submission_id:
+        if polled_as is not None and (post.id not in polled_as or polled_as[post.id] != post.submission_id):
             log("reconcile", post.id, "skipped: stale poll (submission_id changed)")
             continue  # M04: post mutated between read and apply — skip cached row
         if not is_real_submission_id(post.submission_id):
@@ -953,7 +946,8 @@ def reconcile_posts(
                 else:
                     _drop_unpromotable_birth(led, post, log)
             else:
-                log("reconcile", post.id, "skipped: client token is not a backend id")
+                why = "client token is not a backend id" if post.submission_id else "no submission_id"
+                log("reconcile", post.id, f"skipped: {why}")
             continue
         # Per-post resilience (mirrors publish_due, run.py:70-76): one post's poll error must NOT
         # abort the whole pass — uncaught, that raise strands every post LATER in iteration order
@@ -1195,7 +1189,7 @@ def pending_lateness(led: Ledger, now: datetime | None = None) -> list[dict]:
                                  attempt and therefore no backend row to be late against.
       real submission id       — a `fanops_` client token names no backend row; reporting it as late
                                  would be a claim about a backend we cannot have heard from.
-      _parked_age > 0          — the schedule has actually passed (a future post is not late).
+      scheduled_time < now     — the schedule has actually passed (a future post is not late).
 
     Deliberately NO grace window: "past schedule" is the whole test, so a post that parked
     `needs_reconcile` moments ago reports 0h. Inventing a threshold would be this module deciding
@@ -1205,10 +1199,14 @@ def pending_lateness(led: Ledger, now: datetime | None = None) -> list[dict]:
     for post in led.posts.values():
         if post.state not in _RECONCILABLE or not is_real_submission_id(post.submission_id):
             continue
-        age = _parked_age(post, now)
-        if age is None or age.total_seconds() <= 0:
+        due = schedule_utc(post.scheduled_time)
+        if due is None or due >= now:
             continue
         out.append(
-            {"post_id": post.id, "platform": post.platform.value, "hours_late": int(age.total_seconds() // 3600)}
+            {
+                "post_id": post.id,
+                "platform": post.platform.value,
+                "hours_late": int((now - due).total_seconds() // 3600),
+            }
         )
     return out

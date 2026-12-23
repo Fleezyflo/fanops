@@ -9,7 +9,7 @@ import json
 import math
 import re
 from enum import StrEnum
-from typing import Literal
+from typing import Literal, TypeGuard
 
 from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator, model_validator
 
@@ -677,7 +677,7 @@ class Post(BaseModel):
 _POST_TERMINAL_REQUIRES_URL = frozenset({PostState.published, PostState.analyzed})
 
 
-def is_real_submission_id(sid: str | None) -> bool:
+def is_real_submission_id(sid: str | None) -> TypeGuard[str]:
     # CULM-3: a REAL backend post id, NOT the birth client idempotency token (crosspost stamps
     # submission_id="fanops_<hash>" so an ambiguous publish stays pollable). Analytics + status are keyed by
     # the REAL id; a fanops_ token 404s. A published/analyzed post must carry a real id before pull_metrics

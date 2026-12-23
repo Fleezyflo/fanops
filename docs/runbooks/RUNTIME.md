@@ -297,7 +297,7 @@ target id doesn't exist or is in the wrong state — never a traceback. Source:
 
 | Verb | When | What it does |
 |---|---|---|
-| `fanops resolve <post_id> <published\|failed> [--url U]` | a post is stuck in `needs_reconcile`/`submitting` and `fanops reconcile` can't auto-resolve it (the scheduler never returns a terminal status, or the post has no real submission id) — the operator checks the platform by hand | forces the post's state to ground truth. `published` (optionally records the live URL via `--url`) or `failed` (safe to re-queue). The documented human-reconcile escape hatch (audit H1). |
+| `fanops resolve <post_id> <published\|failed> [--url U]` | a post is stuck in `needs_reconcile`/`submitting` and `fanops reconcile` can't auto-resolve it (the scheduler never returns a terminal status), or you do not want to wait the day a post with no real submission id takes to go back in the queue — the operator checks the platform by hand | forces the post's state to ground truth. `published` (optionally records the live URL via `--url`) or `failed` (safe to re-queue). The documented human-reconcile escape hatch (audit H1). |
 | `fanops unhold <clip_id>` | a clip is parked `held` by the brand-risk gate and a human has reviewed/corrected the caption | clears `held`/`held_reason` and resets the clip to `captions_requested` so the next `advance` re-ingests the corrected captions. Replaces the old hand-edit of `ledger.json` (backlog (f), now done). |
 | `fanops retry-source <source_id> [--from-stage auto\|catalogued\|transcribed] [--force]` | a source is quarantined in `error` / `moments_empty`, or a terminal source (`moments_decided`, …) needs a full T0 rewind | **AUTO** (default): an errored source with a good transcript resumes at `transcribed` (re-enters at signals — MOL-121). `--from-stage catalogued` clears `meta["transcribed"]` for a full re-transcribe (but on-disk whisper JSON may still short-circuit adoption). **`--force --from-stage catalogued`** (MOL-471): explicit operator gate — purge transcript/signals/vocals caches, discard `moments` + `moment_hooks` gates, `reconcile_moments` away (respects protected posts), clear transcript/language, rewind to `catalogued`. Refuses terminal sources without `--force` (exit **2**). |
 | `fanops retry-metrics <post_id>` | a `published` post's metrics never landed in a `track` pass | a no-op state confirmation — the post stays `published` so the next `track` re-pulls its metrics. Exits **2** if the post isn't `published` (nothing to re-pull). |
@@ -823,9 +823,10 @@ deferred from the original plan, and surfaced during the build.
   `reconcile_posts` now **contains that per-post poll error** (mirrors `publish_due`): a fatal
   `AuthError` propagates (halt — every poll will 401), any other poll error leaves THAT post
   **parked, never `failed`** (a poll error is not evidence the post failed — it may be live) and the
-  loop continues so later posts still reconcile. The irreducible residue (a post with genuinely no
-  `submission_id` at all) is skipped for **human** reconcile (the digest's "Needs reconcile" section).
-  We never guess a post's fate — a wrong guess would drop a live post or double-publish one.
+  loop continues so later posts still reconcile. A post with no real id (its client token, or nothing once a
+  re-queue cleared the token) is not polled: each pass looks for it in Zernio's list by its text, on TikTok only,
+  and a day after its last send, still not found, it goes back to a future slot
+  (`reconcile.py::_remint_birth_tokens`).
 - **(b) Externalize the tunable lists to config — DONE (tail).** The brand-risk anti-pattern
   lists (`caption._OFFBRAND_EN` / `_OFFBRAND_AR`) and the lift weights (`track._W`) are now
   operator-overridable via the **optional `00_control/tuning.json`** (`cfg.tuning()`) →
