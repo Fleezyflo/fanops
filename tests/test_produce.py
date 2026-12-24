@@ -6,6 +6,7 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Moment, MomentState, Source, SourceState
 from fanops.produce import _produce_one
+from tests.fakes import FakeHost, video_tools
 from tests.fixtures.speech_segments import LOW_LOGPROB, talk_seg
 
 
@@ -109,13 +110,13 @@ def test_produce_retries_asr_when_hook_windows_lack_speech(tmp_path, monkeypatch
     assert (cfg.agent_io / "transcripts" / "src_1.asr_retry").exists()
 
 
-def test_produce_renders_no_decided_moment_whose_source_file_is_missing(tmp_path, monkeypatch, mocker):
+def test_produce_renders_no_decided_moment_whose_source_file_is_missing(tmp_path, mocker):
     """U4a decision 3: the producer warms the same decided moments the render stage renders, so it spawns no
     ffmpeg for them while the source file is missing, and renders them once it is restored."""
     from fanops.log import get_logger
 
-    monkeypatch.setenv("FANOPS_SMART_FRAMING", "0")
-    cfg = Config(root=tmp_path)
+    host = FakeHost(run=video_tools())
+    cfg = Config(tmp_path, env={"FANOPS_SMART_FRAMING": "0", "FANOPS_ISOLATE_VOCALS": "0"}, host=host)
     src = cfg.sources / "src_m.mp4"
     with Ledger.transaction(cfg) as led:
         led.add_source(
@@ -132,26 +133,13 @@ def test_produce_renders_no_decided_moment_whose_source_file_is_missing(tmp_path
         )
         led.add_moment(Moment(id="mom_m", parent_id="src_m", state=MomentState.decided, start=2.0, end=8.0, reason="r"))
 
-    def run(cmd, **kw):
-        if not str(cmd[-1]).startswith("-"):
-            out = Path(cmd[-1])
-            out.parent.mkdir(parents=True, exist_ok=True)
-            out.write_bytes(b"X")
-
-        class R:
-            returncode = 0
-            stderr = ""
-            stdout = ""
-
-        return R()
-
-    spawned = mocker.patch("fanops.clip.subprocess.run", side_effect=run)
+    mocker.patch("subprocess.run", side_effect=lambda argv, **kw: host.run(argv, timeout=kw["timeout"]))
     _produce_one(cfg, "src_m", log=get_logger(cfg))
-    assert spawned.call_count == 0
+    assert host.ran == []
     src.parent.mkdir(parents=True, exist_ok=True)
     src.write_bytes(b"V")
     _produce_one(cfg, "src_m", log=get_logger(cfg))
-    renders = [c.args[0] for c in spawned.call_args_list if str(c.args[0][-1]).endswith(".part.mp4")]
+    renders = [argv for argv in host.ran if argv[0] == "ffmpeg" and argv[-1].endswith(".part.mp4")]
     assert renders and all(str(src) in cmd for cmd in renders)
 
 

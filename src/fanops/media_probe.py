@@ -9,6 +9,7 @@ import subprocess
 from pathlib import Path
 
 from fanops.errors import ToolchainMissingError
+from fanops.host import Host
 
 MEDIA_EXT = {".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi", ".jpg", ".jpeg", ".png", ".heic", ".mp3", ".wav", ".m4a"}
 _PII = re.compile(
@@ -36,17 +37,17 @@ def sha256_of(path: Path) -> str:
 _FFPROBE_TIMEOUT = 30.0
 
 
-def _run_ffprobe(args: list[str]) -> subprocess.CompletedProcess:
+def _run_ffprobe(host: Host, args: list[str]) -> subprocess.CompletedProcess[str]:
     """Run ffprobe, translating a PRE-LAUNCH FileNotFoundError/OSError (ffprobe absent from PATH)
-    into a typed, cli-catchable ToolchainMissingError. `check=False`-style: a nonzero ffprobe
+    into a typed, cli-catchable ToolchainMissingError. A nonzero ffprobe
     RETURNCODE is NOT an error here (callers interpret stdout, defaulting to 0/False) — only the
     binary being ABSENT is. This runs at ingest, OUTSIDE the pipeline's per-unit quarantine, so an
     uncaught raise would crash `fanops advance` with a traceback; the typed error -> clean exit 2."""
     try:
-        return subprocess.run(["ffprobe", *args], capture_output=True, text=True, timeout=_FFPROBE_TIMEOUT)
-    except (FileNotFoundError, OSError) as e:
+        return host.run(["ffprobe", *args], timeout=_FFPROBE_TIMEOUT)
+    except OSError as e:
         raise ToolchainMissingError(
-            f"ffprobe not found on PATH — install ffmpeg (it provides ffprobe) to ingest media ({type(e).__name__})"
+            f"ffprobe not found on PATH — install ffmpeg, which brings it along ({type(e).__name__})"
         ) from e
     except subprocess.TimeoutExpired:
         # PER-FILE hang (corrupt media, stuck mount) — NOT the binary-absent case: raising here
@@ -60,35 +61,35 @@ def _run_ffprobe(args: list[str]) -> subprocess.CompletedProcess:
 _FFPROBE_TIMEOUT_RC = 124
 
 
-def probe_dimensions(path: Path) -> tuple[int, int, float]:
-    """(width, height, duration_seconds) via ffprobe; zeros on failure (ffprobe ABSENT raises
-    ToolchainMissingError — see _run_ffprobe — rather than masquerading as a 0×0 source)."""
+def probe_dimensions(host: Host, path: str | Path) -> tuple[int, int, float]:
+    """(width, height, seconds) of the picture via ffprobe; zeros on failure (ffprobe ABSENT raises
+    ToolchainMissingError — see _run_ffprobe — rather than masquerading as a 0×0 source).
+    The sound can run on after the last picture, so the file's own length counts only where the container does not
+    know the picture's (Matroska)."""
     r = _run_ffprobe(
+        host,
         [
             "-v",
             "error",
             "-select_streams",
             "v:0",
             "-show_entries",
-            "stream=width,height",
+            "stream=width,height,duration",
             "-show_entries",
             "format=duration",
             "-of",
             "default=noprint_wrappers=1:nokey=1",
             str(path),
-        ]
+        ],
     )
-    vals = [x for x in r.stdout.split() if x]
     try:
-        w = int(float(vals[0]))
-        h = int(float(vals[1]))
-        dur = float(vals[2])
-        return w, h, dur
+        w, h, *seconds = [float(x) for x in r.stdout.split() if x != "N/A"]
+        return int(w), int(h), seconds[0]
     except (IndexError, ValueError):
         return 0, 0, 0.0
 
 
-def has_video_stream(path: Path) -> bool | None:
+def has_video_stream(host: Host, path: Path) -> bool | None:
     """True if the file carries a decodable video stream (a still image counts — it has a
     video-type stream). Audio-only files (.wav/.mp3/.m4a with no picture) return False. None when
     ffprobe timed out — the caller must leave the file in the inbox for retry, not archive it as
@@ -100,7 +101,8 @@ def has_video_stream(path: Path) -> bool | None:
     _run_ffprobe) — we must NOT return False on a missing binary, which would silently DROP a
     real video as if it were audio-only."""
     r = _run_ffprobe(
-        ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_type", "-of", "csv=p=0", str(path)]
+        host,
+        ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_type", "-of", "csv=p=0", str(path)],
     )
     if r.returncode == _FFPROBE_TIMEOUT_RC:
         return None

@@ -11,7 +11,9 @@ from pathlib import Path
 
 from fanops import framing
 from fanops.config import Config
+from fanops.errors import WrongLength
 from fanops.host import Host
+from fanops.media_probe import probe_dimensions
 from fanops.reframe_vf import (
     _segments_filter_complex,
     _stack_filter_complex,
@@ -22,6 +24,10 @@ from fanops.reframe_vf import (
 # advance()'s ledger transaction, so an UNBOUNDED hang on a corrupt input held the flock against
 # every other pass and Studio write. 10min covers a multi-minute 1080p re-encode with headroom.
 _FFMPEG_TIMEOUT = 600.0
+
+# How far a clip's picture may be from its window, in seconds. A few frames are normal; the clip of a video that
+# breaks off is seconds short.
+LENGTH_TOLERANCE = 0.5
 
 
 def ffmpeg_clip_cmd(
@@ -193,15 +199,22 @@ def ffmpeg_supercut_cmd(
     return cmd
 
 
-def _finish_publish(r, tmp: str, dst: str):
-    """Publish `tmp` onto `dst` only when this ffmpeg exited 0 and left a non-empty file.
+def _publish(host: Host, r, tmp: str, dst: str, seconds: float) -> bool:
+    """Move `tmp` onto `dst` when this ffmpeg exited 0 and left a file. Raises `WrongLength`, and leaves `dst` alone,
+    when the picture in it is not `seconds` long."""
+    if r.returncode != 0 or not Path(tmp).exists() or Path(tmp).stat().st_size == 0:
+        return False
+    measured = probe_dimensions(host, tmp)[2]
+    if abs(measured - seconds) > LENGTH_TOLERANCE:
+        raise WrongLength(seconds, measured)
+    os.replace(tmp, dst)
+    return True
 
-    rc 0 with an empty or missing temp is not a publish. Return rc 1 so a pre-existing `dst`
-    (a re-render whose new mux wrote nothing) is not adopted as this call's output."""
-    if r.returncode == 0 and Path(tmp).exists() and Path(tmp).stat().st_size > 0:
-        os.replace(tmp, dst)
-        return r
-    if r.returncode == 0:
+
+def _finish_publish(host: Host, r, tmp: str, dst: str, seconds: float):
+    """`_publish` for the last attempt. rc 0 with an empty or missing temp is not a publish. Return rc 1 so a
+    pre-existing `dst` (a re-render whose new mux wrote nothing) is not adopted as this call's output."""
+    if not _publish(host, r, tmp, dst, seconds) and r.returncode == 0:
         r.returncode = 1
     return r
 
@@ -221,7 +234,7 @@ def render_supercut_reframed(
     timeout: float = _FFMPEG_TIMEOUT,
 ):
     """Atomic supercut render (MOL-178). Returns subprocess result; fail-open caller falls back.
-    An empty rc-0 mux is returned as rc 1 and does not replace `dst`."""
+    An empty rc-0 mux is returned as rc 1 and does not replace `dst`. Raises `WrongLength`."""
     tmp = str(dst) + ".part.mp4"
     try:
         cmd = ffmpeg_supercut_cmd(
@@ -236,7 +249,7 @@ def render_supercut_reframed(
             sub_token=extra_vf,
         )
         r = host.run(cmd, timeout=timeout)
-        return _finish_publish(r, tmp, dst)
+        return _finish_publish(host, r, tmp, dst, sum(float(e) - float(s) for s, e in spans))
     finally:
         with contextlib.suppress(OSError):
             os.unlink(tmp)
@@ -322,7 +335,8 @@ def render_reframed(
       1. segment-concat (a real 2-shot track) — each speaker its OWN static, correctly-sized crop, hard cuts;
       2. single-pass ffmpeg crop (single subject / centered) — one static subject-lock (or centered) crop.
     Both are LOCKED-OFF per shot (the crop is constant within a segment) so there is zero jitter. Returns the
-    finished process; FileNotFoundError, OSError and TimeoutExpired reach the caller.
+    finished process; FileNotFoundError, OSError and TimeoutExpired reach the caller, and `WrongLength` when the
+    picture ffmpeg left is not as long as the window.
 
     ATOMIC WRITE (MOL-78): ffmpeg renders to a `<dst>.part.mp4` temp SIBLING of `dst`, and the finished
     output is `os.replace`d onto `dst` ONLY after success (rc==0 + temp exists + size>0). So `dst` is never
@@ -354,8 +368,7 @@ def render_reframed(
                 sub_token=extra_vf,
             )
             r = host.run(stack_cmd, timeout=timeout)
-            if r.returncode == 0 and Path(tmp).exists() and Path(tmp).stat().st_size > 0:
-                os.replace(tmp, dst)  # atomic publish — never a half-written clip at dst
+            if _publish(host, r, tmp, dst, ce - cs):
                 return r
             focus, track, content_type = None, None, None  # stack graph rejected -> centre (fail-open)
         if track and len(track) > 1:
@@ -372,8 +385,7 @@ def render_reframed(
                 sub_token=extra_vf,
             )
             r = host.run(seg_cmd, timeout=timeout)
-            if r.returncode == 0 and Path(tmp).exists() and Path(tmp).stat().st_size > 0:
-                os.replace(tmp, dst)  # atomic publish — never a half-written clip at dst
+            if _publish(host, r, tmp, dst, ce - cs):
                 return r
             # a working ffmpeg rejected the segment graph -> fall through to the single-pass crop (fail-open);
             # the .part is overwritten by the single-pass output below, and swept in finally on any failure.
@@ -393,7 +405,7 @@ def render_reframed(
         )
         r = host.run(cmd, timeout=timeout)
         # rc!=0 / empty / missing temp -> leave dst UNTOUCHED and do not report rc 0.
-        return _finish_publish(r, tmp, dst)
+        return _finish_publish(host, r, tmp, dst, ce - cs)
     finally:
         # sweep the .part on EVERY exit path (success os.replace consumes it; failure/timeout/exception leave
         # it). suppress(OSError) so a sweep hiccup never MASKS a propagating TimeoutExpired/OSError from above.

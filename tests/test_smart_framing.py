@@ -26,7 +26,7 @@ from fanops.ledger import Ledger
 from fanops.models import Moment, MomentState, Source
 from fanops.reframe_vf import _ch0_for, _segments_filter_complex, reframe_filter
 from fanops.render_fingerprint import _render_fingerprint
-from tests.fakes import FakeHost
+from tests.fakes import FakeHost, video_tools
 
 
 @pytest.fixture(autouse=True)
@@ -373,25 +373,20 @@ def test_ch0_for_routes_by_aspect():
     assert _ch0_for("9:16", 0, 0) is None  # unknown dims -> scale-only (fail-open)
 
 
-def _ffmpeg_writes(cmd, **_):
-    Path(cmd[-1]).write_bytes(b"x")
-    return 0
-
-
 def test_render_reframed_uses_segments_for_a_track(tmp_path):
-    host = FakeHost(run={"ffmpeg": _ffmpeg_writes})
+    host = FakeHost(run=video_tools())
     track = [(0.0, 3.0, 0.3, 0.4, 0.2, 0.4), (3.0, 6.0, 0.7, 0.4, 0.2, 0.4)]
     dst = str(tmp_path / "out.mp4")
     r = render_reframed(
         host, "src.mp4", dst, 0.0, 6.0, "9:16", src_w=1920, src_h=1080, track=track, content_type=framing.CT_MULTI
     )
     assert r.returncode == 0
-    (cmd,) = host.ran
+    cmd, _ffprobe = host.ran
     assert "-filter_complex" in cmd  # took the per-segment concat path, not single-pass crop
 
 
 def test_render_reframed_single_pass_without_track(tmp_path):
-    host = FakeHost(run={"ffmpeg": _ffmpeg_writes})
+    host = FakeHost(run=video_tools())
     render_reframed(
         host,
         "src.mp4",
@@ -404,19 +399,20 @@ def test_render_reframed_single_pass_without_track(tmp_path):
         focus=(0.5, 0.45, 0.3, 0.4),
         content_type=framing.CT_SINGLE,
     )
-    (cmd,) = host.ran
+    cmd, _ffprobe = host.ran
     assert "-filter_complex" not in cmd and "-vf" in cmd  # single-pass crop, not concat
 
 
 def test_render_reframed_falls_back_when_segments_rejected(tmp_path):
-    host = FakeHost(run={"ffmpeg": [1, _ffmpeg_writes]})  # a working ffmpeg rejects the segment graph
+    tools = video_tools()
+    host = FakeHost(run={**tools, "ffmpeg": [1, tools["ffmpeg"]]})  # a working ffmpeg rejects the segment graph
     track = [(0.0, 3.0, 0.3, 0.4, 0.2, 0.4), (3.0, 6.0, 0.7, 0.4, 0.2, 0.4)]
     dst = str(tmp_path / "out.mp4")
     r = render_reframed(
         host, "src.mp4", dst, 0.0, 6.0, "9:16", src_w=1920, src_h=1080, track=track, content_type=framing.CT_MULTI
     )
     assert r.returncode == 0  # fell back to single-pass and succeeded (fail-open)
-    segments, single = host.ran
+    segments, single, _ffprobe = host.ran
     assert "-filter_complex" in segments and "-vf" in single
 
 

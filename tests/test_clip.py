@@ -19,6 +19,7 @@ from fanops.render_fingerprint import (
     fingerprint_payload_bytes,
 )
 from fanops.window_math import fit_window
+from tests.fakes import FakeHost, video_tools, writes
 from tests.fixtures.ffmpeg_stderr import STDERR, assert_tail, logged
 from tests.fixtures.speech_segments import LOW_LOGPROB, MUSIC_HALLUC, talk_seg
 
@@ -107,91 +108,75 @@ def test_render_fingerprint_includes_top_bias():
     assert _render_fingerprint("/s.mp4", 0.0, 10.0, "1:1", 1080, 1920, "", top_bias=False) == base  # off == today
 
 
-def test_render_moment_applies_top_bias_when_enabled(tmp_path, mocker, monkeypatch):
-    monkeypatch.setenv("FANOPS_AWARE_REFRAME", "1")
-    monkeypatch.setenv("FANOPS_VISUAL_START", "0")  # isolate from the frame probe
-    monkeypatch.setenv("FANOPS_BURN_SUBS", "0")
-    cfg = Config(root=tmp_path)
+def _seeded(tmp_path, *, run=None, env=None, source=None, **moment):
+    """A Mac whose programs are `run` (by default an ffmpeg that works), and a ledger with one decided moment:
+    seconds 10 to 28 of a wide two-minute video, unless `source` and `moment` say otherwise."""
+    host = FakeHost(run=run or video_tools())
+    cfg = Config(tmp_path, env={"FANOPS_SMART_FRAMING": "0", **(env or {})}, host=host)
     led = Ledger.load(cfg)
-    led.add_source(
-        Source(id="src_1", source_path=str(cfg.sources / "src_1.mp4"), width=1080, height=2400, duration=120.0)
-    )
-    led.add_moment(
-        Moment(
-            id="mom_1", parent_id="src_1", content_token="t", start=10, end=28, reason="r", state=MomentState.decided
-        )
-    )
-    captured = {}
+    video = {"id": "src_1", "source_path": str(cfg.sources / "src_1.mp4"), "width": 1920, "height": 1080}
+    led.add_source(Source(**{**video, "duration": 120.0, **(source or {})}))
+    window = {"id": "mom_1", "parent_id": "src_1", "start": 10, "end": 28, "reason": "r"}
+    led.add_moment(Moment(**{**window, "state": MomentState.decided, **moment}))
+    return cfg, led, host
 
-    def run(cmd, **kw):
-        if not str(cmd[-1]).startswith("-"):
-            captured["cmd"] = cmd
-            out = Path(cmd[-1])
-            out.parent.mkdir(parents=True, exist_ok=True)
-            out.write_bytes(b"CLIP")
 
-        class R:
-            returncode = 0
-            stderr = ""
-            stdout = ""
+def _words(argv, flag):
+    """What follows each `flag` in a command."""
+    return [argv[i + 1] for i, word in enumerate(argv) if word == flag]
 
-        return R()
 
-    mocker.patch("fanops.clip.subprocess.run", side_effect=run)
+def test_render_moment_applies_top_bias_when_enabled(tmp_path):
+    cfg, led, host = _seeded(tmp_path, env={"FANOPS_AWARE_REFRAME": "1"}, source={"width": 1080, "height": 2400})
     render_moment(led, cfg, "mom_1")
-    vf = captured["cmd"][captured["cmd"].index("-vf") + 1]
-    assert "/4" in vf  # the biased crop reached ffmpeg
+    assert "/4" in _vf_of(host.ran[0])  # the biased crop reached ffmpeg
 
 
-def test_render_moment_creates_the_moments_one_clip(tmp_path, mocker):
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    led.add_source(Source(id="src_1", source_path=str(cfg.sources / "src_1.mp4"), width=1920, height=1080))
-    led.add_moment(
-        Moment(
-            id="mom_1", parent_id="src_1", content_token="0-7", start=0, end=7, reason="r", state=MomentState.decided
-        )
-    )
-
-    def fake_run(cmd, **kw):
-        # FLAG last-arg (capability probe) is not an output path — see the b"X" stub above
-        if not str(cmd[-1]).startswith("-"):
-            out = Path(cmd[-1])
-            out.parent.mkdir(parents=True, exist_ok=True)
-            out.write_bytes(b"CLIP")
-
-        class R:
-            returncode = 0
-            stderr = ""
-            stdout = ""
-
-        return R()
-
-    mocker.patch("fanops.clip.subprocess.run", side_effect=fake_run)
+def test_render_moment_creates_the_moments_one_clip(tmp_path):
+    cfg, led, _ = _seeded(tmp_path)
     led, clip = render_moment(led, cfg, "mom_1")
     assert clip.parent_id == "mom_1" and clip.state is ClipState.rendered
     assert list(led.clips) == [clip.id] == [child_id("clip", "mom_1", "9:16")]  # the name every stored clip has
     assert led.moments["mom_1"].state is MomentState.clipped
 
 
-def test_render_moment_records_error_on_ffmpeg_failure(tmp_path, mocker):
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    led.add_source(Source(id="src_1", source_path=str(cfg.sources / "src_1.mp4"), width=1920, height=1080))
-    led.add_moment(
-        Moment(
-            id="mom_1", parent_id="src_1", content_token="0-7", start=0, end=7, reason="r", state=MomentState.decided
-        )
-    )
+RANGES = pytest.mark.parametrize("segments", [[], [(2.0, 8.0), (20.0, 26.0)]], ids=["one range", "two ranges"])
 
-    def fail_run(cmd, **kw):
-        class R:
-            returncode = 1
-            stderr = "boom: no such file"
 
-        return R()  # note: writes NO output file
+@RANGES
+def test_a_short_file_is_not_a_clip(tmp_path, segments):
+    """ffmpeg can exit 0 and leave half a clip, for example of a video file that breaks off."""
+    cfg, led, _ = _seeded(tmp_path, run=video_tools(lambda cut: cut / 2), start=2, end=14, segments=segments)
+    earlier = cfg.clips / f"{child_id('clip', 'mom_1', '9:16')}.mp4"
+    earlier.parent.mkdir(parents=True, exist_ok=True)
+    earlier.write_bytes(b"EARLIER")
+    led, clip = render_moment(led, cfg, "mom_1")
+    assert clip.state is ClipState.error
+    assert clip.error_reason == "length_mismatch: 6.00 s instead of 12.00 s"
+    [line] = logged(cfg, "length_mismatch")
+    assert (line["unit_id"], line["level"], line["expected"], line["measured"]) == (clip.id, "error", "12.00", "6.00")
+    assert earlier.read_bytes() == b"EARLIER"  # the short file replaced nothing
+    assert led.moments["mom_1"].state is MomentState.decided  # the next pass tries again
 
-    mocker.patch("fanops.clip.subprocess.run", side_effect=fail_run)
+
+@RANGES
+def test_a_clip_may_miss_its_window_by_a_few_frames(tmp_path, segments):
+    cfg, led, _ = _seeded(tmp_path, run=video_tools(lambda cut: cut - 0.4), start=2, end=14, segments=segments)
+    led, clip = render_moment(led, cfg, "mom_1")
+    assert clip.state is ClipState.rendered and Path(clip.path).read_text() == "11.600"
+
+
+@RANGES
+def test_without_ffprobe_a_clip_waits(tmp_path, segments):
+    cfg, led, _ = _seeded(tmp_path, run={**video_tools(), "ffprobe": None}, start=2, end=14, segments=segments)
+    led, clip = render_moment(led, cfg, "mom_1")
+    assert clip.state is ClipState.error and clip.error_reason == "toolchain missing: ffprobe"
+    assert led.moments["mom_1"].state is MomentState.decided
+
+
+def test_render_moment_records_error_on_ffmpeg_failure(tmp_path):
+    boom = subprocess.CompletedProcess([], 1, stdout="", stderr="boom: no such file")  # and it writes no file
+    cfg, led, _ = _seeded(tmp_path, run={"ffmpeg": boom})
     led, clip = render_moment(led, cfg, "mom_1")
     assert clip.state is ClipState.error
     assert clip.error_reason == "ffmpeg rc=1"  # the short token; ffmpeg's words go to run.log
@@ -202,22 +187,11 @@ def test_render_moment_records_error_on_ffmpeg_failure(tmp_path, mocker):
     assert led.moments["mom_1"].state is MomentState.decided
 
 
-def test_a_failed_render_logs_its_stderr_tail(tmp_path, mocker, monkeypatch):
+def test_a_failed_render_logs_its_stderr_tail(tmp_path):
     """Before U4a the clip's error_reason held the first 180 characters of stderr (the banner, never the cause)
     and run.log had no line for the failure."""
-    monkeypatch.setenv("FANOPS_VISUAL_START", "0")
-    monkeypatch.setenv("FANOPS_SMART_FRAMING", "0")
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    led.add_source(Source(id="src_1", source_path=str(cfg.sources / "src_1.mp4"), width=1920, height=1080))
-    led.add_moment(
-        Moment(
-            id="mom_1", parent_id="src_1", content_token="0-7", start=0, end=7, reason="r", state=MomentState.decided
-        )
-    )
-    mocker.patch(
-        "fanops.clip.subprocess.run", return_value=subprocess.CompletedProcess([], 254, stdout="", stderr=STDERR)
-    )
+    gone = subprocess.CompletedProcess([], 254, stdout="", stderr=STDERR)
+    cfg, led, _ = _seeded(tmp_path, run={"ffmpeg": gone})
     led, clip = render_moment(led, cfg, "mom_1")
     assert clip.state is ClipState.error and clip.error_reason == "ffmpeg rc=254"
     [line] = logged(cfg, "render_failed")
@@ -226,59 +200,22 @@ def test_a_failed_render_logs_its_stderr_tail(tmp_path, mocker, monkeypatch):
     assert led.moments["mom_1"].state is MomentState.decided
 
 
-def test_render_moment_records_error_on_empty_output(tmp_path, mocker):
-    # ffmpeg RAN (rc=0) but wrote a 0-BYTE mp4 (truncated/failed mux). The SAME file already requires
-    # st_size > 0 at the segment-concat (:447) and warm-skip (:619) paths; the single-pass success check
-    # must too. An empty clip marked `rendered` advances the moment to `clipped` and blows up later in
-    # crosspost media-upload — fail-safe instead: ClipState.error, moment stays `decided` (retriable).
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    led.add_source(Source(id="src_1", source_path=str(cfg.sources / "src_1.mp4"), width=1920, height=1080))
-    led.add_moment(
-        Moment(
-            id="mom_1", parent_id="src_1", content_token="0-7", start=0, end=7, reason="r", state=MomentState.decided
-        )
-    )
-
-    def empty_run(cmd, **kw):
-        if not str(cmd[-1]).startswith("-"):  # render output path -> write a 0-byte file
-            out = Path(cmd[-1])
-            out.parent.mkdir(parents=True, exist_ok=True)
-            out.write_bytes(b"")
-
-        class R:
-            returncode = 0
-            stderr = ""
-            stdout = ""
-
-        return R()
-
-    mocker.patch("fanops.clip.subprocess.run", side_effect=empty_run)
+def test_render_moment_records_error_on_empty_output(tmp_path):
+    # ffmpeg RAN (rc=0) but wrote a 0-BYTE mp4 (truncated/failed mux). An empty clip marked `rendered` advances the
+    # moment to `clipped` and blows up later in crosspost media-upload — fail-safe instead: ClipState.error, moment
+    # stays `decided` (retriable).
+    cfg, led, _ = _seeded(tmp_path, run={"ffmpeg": writes(b"")})
     led, clip = render_moment(led, cfg, "mom_1")
     assert clip.state is ClipState.error
     assert clip.id in led.clips
     assert led.moments["mom_1"].state is MomentState.decided  # empty output is NOT a successful clip
 
 
-def test_render_moment_records_error_when_ffmpeg_absent(tmp_path, mocker):
-    # ffmpeg off PATH -> subprocess.run raises FileNotFoundError BEFORE the process starts
-    # (check=False suppresses a nonzero RETURNCODE, not a pre-launch FileNotFoundError). This
-    # must fail-safe exactly like the nonzero-rc branch: record ClipState.error and leave the
-    # moment at `decided` so the existing re-render path retries when ffmpeg returns — NOT a
-    # raised exception (which the pipeline would quarantine into the terminal MomentState.error).
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    led.add_source(Source(id="src_1", source_path=str(cfg.sources / "src_1.mp4"), width=1920, height=1080))
-    led.add_moment(
-        Moment(
-            id="mom_1", parent_id="src_1", content_token="0-7", start=0, end=7, reason="r", state=MomentState.decided
-        )
-    )
-
-    def absent(cmd, **kw):
-        raise FileNotFoundError(2, "No such file or directory", cmd[0])
-
-    mocker.patch("fanops.clip.subprocess.run", side_effect=absent)
+def test_render_moment_records_error_when_ffmpeg_absent(tmp_path):
+    # ffmpeg off PATH -> the start raises FileNotFoundError. This must fail-safe exactly like the nonzero-rc branch:
+    # record ClipState.error and leave the moment at `decided` so the existing re-render path retries when ffmpeg
+    # returns — NOT a raised exception (which the pipeline would quarantine into the terminal MomentState.error).
+    cfg, led, _ = _seeded(tmp_path, run={"ffmpeg": None})
     led, clip = render_moment(led, cfg, "mom_1")  # must NOT raise
     assert clip.state is ClipState.error
     assert "toolchain missing: ffmpeg" in (clip.error_reason or "")
@@ -298,97 +235,17 @@ def test_ffmpeg_clip_cmd_appends_extra_vf():
     assert _vf_of(plain) == reframe_filter("9:16", 1920, 1080)
 
 
-def test_render_never_burns_transcript_even_with_trusted_segments(tmp_path, mocker, monkeypatch):
-    monkeypatch.setenv("FANOPS_BURN_SUBS", "1")
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    led.add_source(
-        Source(
-            id="src_1",
-            source_path=str(cfg.sources / "src_1.mp4"),
-            width=1920,
-            height=1080,
-            language="en",
-            transcript=[
-                talk_seg("trusted line here", start=0.0, end=3.0),
-                {**MUSIC_HALLUC, "start": 3.0, "end": 6.0, "text": "background noise"},
-            ],
-        )
-    )
-    led.add_moment(
-        Moment(
-            id="mom_1",
-            parent_id="src_1",
-            content_token="0-7",
-            start=0,
-            end=7,
-            reason="r",
-            state=MomentState.decided,
-            hook="",
-        )
-    )
-    captured = {}
-
-    def fake_run(cmd, **kw):
-        captured["cmd"] = cmd
-        if not str(cmd[-1]).startswith("-"):
-            out = Path(cmd[-1])
-            out.parent.mkdir(parents=True, exist_ok=True)
-            out.write_bytes(b"CLIP")
-
-        class R:
-            returncode = 0
-            stderr = ""
-            stdout = ""
-
-        return R()
-
-    mocker.patch("fanops.clip.subprocess.run", side_effect=fake_run)
+def test_render_never_burns_transcript_even_with_trusted_segments(tmp_path):
+    said = [
+        talk_seg("trusted line here", start=0.0, end=3.0),
+        {**MUSIC_HALLUC, "start": 3.0, "end": 6.0, "text": "background noise"},
+    ]
+    burn = {"FANOPS_BURN_SUBS": "1"}
+    cfg, led, host = _seeded(tmp_path, env=burn, source={"transcript": said, "language": "en"}, start=0, end=7, hook="")
     led, clip = render_moment(led, cfg, "mom_1")
     assert clip.state is ClipState.rendered
-    assert "subtitles=" not in _vf_of(captured["cmd"])
+    assert "subtitles=" not in _vf_of(host.ran[0])
     assert not list(cfg.clips.glob("*.ass"))
-
-
-def _render_with_batch_subs(tmp_path, mocker, monkeypatch, *, global_on, batch_burn):
-    """Render one transcript-carrying, HOOKLESS moment whose source belongs to a Batch with
-    burn_subs=batch_burn, while the GLOBAL cfg.burn_subs is global_on. Returns the -vf string +
-    the cfg so callers assert whether the TRANSCRIPT was burned. Hookless so the only on-screen
-    text in play is the transcript — isolating the per-batch override resolution."""
-    if global_on:
-        monkeypatch.delenv("FANOPS_BURN_SUBS", raising=False)  # conftest forces 0; delenv -> default ON
-    else:
-        monkeypatch.setenv("FANOPS_BURN_SUBS", "0")
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    led.add_batch(Batch(id="b_1", name="b", burn_subs=batch_burn))
-    led.add_source(
-        Source(
-            id="src_1",
-            source_path=str(cfg.sources / "src_1.mp4"),
-            width=1920,
-            height=1080,
-            batch_id="b_1",
-            transcript=[talk_seg("hello world", start=0.0, end=3.0)],
-        )
-    )
-    led.add_moment(
-        Moment(
-            id="mom_1",
-            parent_id="src_1",
-            content_token="0-7",
-            start=0,
-            end=7,
-            reason="r",
-            state=MomentState.decided,
-            hook="",
-        )
-    )  # hookless
-    captured = {}
-    mocker.patch("fanops.clip.subprocess.run", side_effect=_fake_run_writing_clip(captured))
-    led, clip = render_moment(led, cfg, "mom_1")
-    assert clip.state is ClipState.rendered
-    return _vf_of(captured["cmd"]), cfg
 
 
 @pytest.mark.parametrize(
@@ -397,135 +254,51 @@ def _render_with_batch_subs(tmp_path, mocker, monkeypatch, *, global_on, batch_b
         # Batch burn_subs=True no longer forces transcript burn — hookless -> clean clip.
         pytest.param(False, True, id="true_does_not_restore_transcript_burn"),
         pytest.param(True, False, id="false_suppresses_transcript"),
+        pytest.param(True, None, id="without a word from the batch"),
     ],
 )
-def test_a_batch_never_burns_the_transcript(tmp_path, mocker, monkeypatch, global_on, batch_burn):
-    vf, cfg = _render_with_batch_subs(tmp_path, mocker, monkeypatch, global_on=global_on, batch_burn=batch_burn)
-    assert "subtitles=" not in vf
-    assert vf == reframe_filter("9:16", 1920, 1080)
+def test_a_batch_never_burns_the_transcript(tmp_path, global_on, batch_burn):
+    """Hookless, so the only on-screen text in play is the transcript."""
+    source = {"batch_id": "b_1", "transcript": [talk_seg("hello world", start=0.0, end=3.0)]}
+    env = {"FANOPS_BURN_SUBS": "1" if global_on else "0"}
+    cfg, led, host = _seeded(tmp_path, env=env, source=source, start=0, end=7, hook="")
+    led.add_batch(Batch(id="b_1", name="b", burn_subs=batch_burn))
+    led, clip = render_moment(led, cfg, "mom_1")
+    assert clip.state is ClipState.rendered
+    assert _vf_of(host.ran[0]) == reframe_filter("9:16", 1920, 1080)
     assert not list(cfg.clips.glob("*.ass"))
 
 
-def test_batch_burn_subs_none_does_not_burn_transcript(tmp_path, mocker, monkeypatch):
-    vf, _ = _render_with_batch_subs(tmp_path, mocker, monkeypatch, global_on=True, batch_burn=None)
-    assert "subtitles=" not in vf
-
-
-def _fake_run_writing_clip(captured):
-    def fake_run(cmd, **kw):
-        captured["cmd"] = cmd
-        if not str(cmd[-1]).startswith("-"):  # FLAG last-arg (capability probe) is not an output path
-            out = Path(cmd[-1])
-            out.parent.mkdir(parents=True, exist_ok=True)
-            out.write_bytes(b"CLIP")
-
-        class R:
-            returncode = 0
-            stderr = ""
-            stdout = ""
-
-        return R()
-
-    return fake_run
-
-
-def test_hook_burn_failed_false_for_clean_clip(tmp_path, mocker, monkeypatch):
+def test_hook_burn_failed_false_for_clean_clip(tmp_path):
     # No hook + subs off -> nothing to burn -> NOT a failure (a clean clip is intentional, not a drop).
-    monkeypatch.setenv("FANOPS_BURN_SUBS", "0")
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    led.add_source(Source(id="src_1", source_path=str(cfg.sources / "src_1.mp4"), width=1920, height=1080))
-    led.add_moment(
-        Moment(
-            id="mom_1",
-            parent_id="src_1",
-            content_token="0-7",
-            start=0,
-            end=7,
-            reason="r",
-            state=MomentState.decided,
-            hook=None,
-        )
-    )
-    mocker.patch("fanops.clip.subprocess.run", side_effect=_fake_run_writing_clip({}))
+    cfg, led, _ = _seeded(tmp_path, env={"FANOPS_BURN_SUBS": "0"})
     led, clip = render_moment(led, cfg, "mom_1")
     assert clip.state is ClipState.rendered and clip.hook_burn_failed is False
 
 
-@pytest.mark.parametrize(
-    "burn_subs",
-    [
-        # No hook -> clean clip even when FANOPS_BURN_SUBS=1 and the source has a transcript.
-        pytest.param("1", id="even_if_burn_subs_on"),
-        # No hook AND transcript captions not burned -> a CLEAN clip: no "subtitles=" in -vf, no .ass.
-        # explicit OFF (same render outcome)
-        # nothing to burn -> clean clip
-        pytest.param("0", id="and_subs_off"),
-    ],
-)
-def test_render_is_clean_without_a_hook(tmp_path, mocker, monkeypatch, burn_subs):
-    monkeypatch.setenv("FANOPS_BURN_SUBS", burn_subs)
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    led.add_source(
-        Source(
-            id="src_1",
-            source_path=str(cfg.sources / "src_1.mp4"),
-            width=1920,
-            height=1080,
-            transcript=[{"start": 0.0, "end": 3.0, "text": "hello world"}],
-        )
-    )
-    led.add_moment(
-        Moment(
-            id="mom_1",
-            parent_id="src_1",
-            content_token="0-7",
-            start=0,
-            end=7,
-            reason="r",
-            state=MomentState.decided,
-            hook=None,
-        )
-    )
-    captured = {}
-    mocker.patch("fanops.clip.subprocess.run", side_effect=_fake_run_writing_clip(captured))
+@pytest.mark.parametrize("burn_subs", ["1", "0"])
+def test_render_is_clean_without_a_hook(tmp_path, burn_subs):
+    # No hook -> a CLEAN clip even with a transcript: no "subtitles=" in -vf, no .ass.
+    said = [{"start": 0.0, "end": 3.0, "text": "hello world"}]
+    cfg, led, host = _seeded(tmp_path, env={"FANOPS_BURN_SUBS": burn_subs}, source={"transcript": said}, start=0, end=7)
     led, clip = render_moment(led, cfg, "mom_1")
     assert clip.state is ClipState.rendered
-    assert "subtitles=" not in _vf_of(captured["cmd"])
+    assert "subtitles=" not in _vf_of(host.ran[0])
     assert not list(cfg.clips.glob("*.ass"))
 
 
-def test_render_skips_ffmpeg_when_warm_artifact_matches(tmp_path, mocker, monkeypatch):
+def test_render_skips_ffmpeg_when_warm_artifact_matches(tmp_path):
     # Phase D: a lock-free pre-warm pass already rendered cid.mp4 + wrote its fingerprint. render_moment
     # must adopt the existing file and SKIP ffmpeg when the intended-render fingerprint matches — this is
     # what keeps the multi-minute transcode out of the ledger lock. It still records the clip + advances
     # the moment, so the in-lock commit pass is fast.
-    monkeypatch.setenv("FANOPS_BURN_SUBS", "0")
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    led.add_source(
-        Source(id="src_1", source_path=str(cfg.sources / "src_1.mp4"), width=1920, height=1080, duration=120.0)
-    )
-    led.add_moment(
-        Moment(
-            id="mom_1",
-            parent_id="src_1",
-            content_token="0-7",
-            start=10,
-            end=28,
-            reason="r",
-            state=MomentState.decided,
-            hook=None,
-        )
-    )
-    mocker.patch("fanops.clip.subprocess.run", side_effect=_fake_run_writing_clip({}))
+    cfg, led, host = _seeded(tmp_path)
     led, clip = render_moment(led, cfg, "mom_1")  # warm: produces mp4 + fingerprint
     assert clip.state is ClipState.rendered
     led.set_moment_state("mom_1", MomentState.decided)  # reset so a 2nd render is attempted
-    spy = mocker.patch("fanops.clip.subprocess.run")
+    host.ran.clear()
     led, clip2 = render_moment(led, cfg, "mom_1")
-    spy.assert_not_called()  # warm artifact reused — no ffmpeg
+    assert host.ran == []  # warm artifact reused — no ffmpeg
     assert clip2.state is ClipState.rendered and led.moments["mom_1"].state is MomentState.clipped
 
 
@@ -541,32 +314,24 @@ def test_reframe_branches_exact():
     assert reframe_filter("16:9", 1920, 1080) == "scale=1920:1080,setsar=1"
 
 
-def test_render_moment_records_error_when_ffmpeg_hangs(tmp_path, mocker):
+def test_render_moment_records_error_when_ffmpeg_hangs(tmp_path):
     # A HUNG ffmpeg (corrupt input, stuck filesystem) is worse than an absent one: render_moment
     # runs INSIDE advance()'s ledger transaction, so an unbounded subprocess held the flock against
     # every other pass and Studio write. The run must carry a hard timeout=, and TimeoutExpired must
     # fail-safe exactly like the absent/nonzero-rc branches: ClipState.error + moment stays
     # `decided` (retriable on re-run), never a raise.
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    led.add_source(Source(id="src_1", source_path=str(cfg.sources / "src_1.mp4"), width=1920, height=1080))
-    led.add_moment(
-        Moment(
-            id="mom_1", parent_id="src_1", content_token="0-7", start=0, end=7, reason="r", state=MomentState.decided
-        )
-    )
-    seen = {}
+    bounds = []
 
-    def hung(cmd, **kw):
-        seen.update(kw)
-        raise subprocess.TimeoutExpired(cmd, kw.get("timeout", 0))
+    def hung(argv, *, timeout, **_):
+        bounds.append(timeout)
+        raise subprocess.TimeoutExpired(argv, timeout)
 
-    mocker.patch("fanops.clip.subprocess.run", side_effect=hung)
+    cfg, led, _ = _seeded(tmp_path, run={"ffmpeg": hung})
     led, clip = render_moment(led, cfg, "mom_1")  # must NOT raise
     assert clip.state is ClipState.error
     assert "timed out" in (clip.error_reason or "")
     assert led.moments["mom_1"].state is MomentState.decided  # retriable, not terminal
-    assert seen.get("timeout") == 600.0  # the bound is actually wired
+    assert bounds == [600.0]  # the bound is actually wired
 
 
 # --- fit_window default is the picked moment (no talk/song/short floor or ceiling) -------------
@@ -596,45 +361,6 @@ def test_fit_window_with_a_band_never_pads(end, duration, lo, hi, fitted_end):
     assert fit_window(10.0, end, duration, lo=lo, hi=hi) == (10.0, fitted_end)
 
 
-def _capture_render(tmp_path, mocker, start, end, *, duration):
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    led.add_source(
-        Source(id="src_1", source_path=str(cfg.sources / "src_1.mp4"), width=1920, height=1080, duration=duration)
-    )
-    led.add_moment(
-        Moment(
-            id="mom_1",
-            parent_id="src_1",
-            content_token="t",
-            start=start,
-            end=end,
-            reason="r",
-            state=MomentState.decided,
-        )
-    )
-    captured = {}
-
-    def fake_run(cmd, **kw):
-        captured["cmd"] = cmd
-        if not str(cmd[-1]).startswith("-"):
-            out = Path(cmd[-1])
-            out.parent.mkdir(parents=True, exist_ok=True)
-            out.write_bytes(b"CLIP")
-
-        class R:
-            returncode = 0
-            stderr = ""
-            stdout = ""
-
-        return R()
-
-    mocker.patch("fanops.clip.subprocess.run", side_effect=fake_run)
-    render_moment(led, cfg, "mom_1")
-    cmd = captured["cmd"]
-    return float(cmd[cmd.index("-ss") + 1]), float(cmd[cmd.index("-to") + 1])  # (seek, output-relative duration)
-
-
 # --- render uses picked window (EOF clamp only — no band grow/trim) ---------------------
 
 
@@ -642,130 +368,48 @@ def _capture_render(tmp_path, mocker, start, end, *, duration):
     ("end", "seconds"),
     [
         # 4s pick stays 4s
-        pytest.param(14.0, 4.0, id="short_pick_unchanged"),
+        pytest.param(14.0, "4.000", id="short_pick_unchanged"),
         # 18s pick already
         # left exactly as picked
-        pytest.param(28.0, 18.0, id="in_band_window"),
+        pytest.param(28.0, "18.000", id="in_band_window"),
     ],
 )
-def test_render_moment_keeps_the_picked_length(tmp_path, mocker, end, seconds):
-    ss, dur = _capture_render(tmp_path, mocker, 10.0, end, duration=120.0)
-    assert ss == 10.0 and dur == seconds
-
-
-def _capture_render_full(tmp_path, mocker, monkeypatch, *, start, end, duration, transcript=None, profile=None):
-    monkeypatch.setenv("FANOPS_BURN_SUBS", "0")  # isolate: no subtitle pass in these cuts
-    if profile:
-        monkeypatch.setenv("FANOPS_CLIP_PROFILE", profile)
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    led.add_source(
-        Source(
-            id="src_1",
-            source_path=str(cfg.sources / "src_1.mp4"),
-            width=1920,
-            height=1080,
-            duration=duration,
-            transcript=transcript,
-        )
-    )
-    led.add_moment(
-        Moment(
-            id="mom_1",
-            parent_id="src_1",
-            content_token="t",
-            start=start,
-            end=end,
-            reason="r",
-            state=MomentState.decided,
-        )
-    )
-    captured = {}
-
-    def fake_run(cmd, **kw):
-        captured["cmd"] = cmd
-        if not str(cmd[-1]).startswith("-"):
-            out = Path(cmd[-1])
-            out.parent.mkdir(parents=True, exist_ok=True)
-            out.write_bytes(b"CLIP")
-
-        class R:
-            returncode = 0
-            stderr = ""
-            stdout = ""
-
-        return R()
-
-    mocker.patch("fanops.clip.subprocess.run", side_effect=fake_run)
+def test_render_moment_keeps_the_picked_length(tmp_path, end, seconds):
+    cfg, led, host = _seeded(tmp_path, start=10.0, end=end)
     render_moment(led, cfg, "mom_1")
-    cmd = captured["cmd"]
-    return float(cmd[cmd.index("-ss") + 1]), float(cmd[cmd.index("-to") + 1])
+    assert _words(host.ran[0], "-ss") == ["10.000"] and _words(host.ran[0], "-to") == [seconds]
 
 
-def test_render_moment_uses_pick_window(tmp_path, mocker, monkeypatch):
-    tr = [talk_seg("a", start=9.3, end=12.0), talk_seg("b", start=25.0, end=28.4)]
-    ss, to = _capture_render_full(
-        tmp_path, mocker, monkeypatch, start=10.0, end=28.0, duration=120.0, transcript=tr
-    )  # 18s in-band pick
-    assert ss == 10.0  # pick, not snap to 9.3
-    assert to == 18.0  # pick span (end - start)
+def test_render_moment_uses_pick_window(tmp_path):
+    said = [talk_seg("a", start=9.3, end=12.0), talk_seg("b", start=25.0, end=28.4)]
+    cfg, led, host = _seeded(tmp_path, source={"transcript": said}, start=10.0, end=28.0)
+    render_moment(led, cfg, "mom_1")
+    assert _words(host.ran[0], "-ss") == ["10.000"]  # pick, not snap to 9.3
+    assert _words(host.ran[0], "-to") == ["18.000"]  # pick span (end - start)
 
 
-def test_render_moment_snap_ignores_junk_boundaries(tmp_path, mocker, monkeypatch):
-    junk = {**LOW_LOGPROB, "start": 9.4, "end": 9.8, "text": "junk start"}
-    good = talk_seg("real speech", start=9.3, end=12.0)
-    good_end = talk_seg("phrase end", start=15.0, end=17.2)
-    junk_end = {**LOW_LOGPROB, "start": 16.0, "end": 16.6, "text": "junk end"}
-    tr = [junk, good, good_end, junk_end]
-    ss, to = _capture_render_full(tmp_path, mocker, monkeypatch, start=10.0, end=16.5, duration=120.0, transcript=tr)
-    assert ss == 10.0  # pick, not trusted snap 9.3
-    assert to == 6.5  # pick span; junk end ignored
+def test_render_moment_snap_ignores_junk_boundaries(tmp_path):
+    said = [
+        {**LOW_LOGPROB, "start": 9.4, "end": 9.8, "text": "junk start"},
+        talk_seg("real speech", start=9.3, end=12.0),
+        talk_seg("phrase end", start=15.0, end=17.2),
+        {**LOW_LOGPROB, "start": 16.0, "end": 16.6, "text": "junk end"},
+    ]
+    cfg, led, host = _seeded(tmp_path, source={"transcript": said}, start=10.0, end=16.5)
+    render_moment(led, cfg, "mom_1")
+    assert _words(host.ran[0], "-ss") == ["10.000"]  # pick, not trusted snap 9.3
+    assert _words(host.ran[0], "-to") == ["6.500"]  # pick span; junk end ignored
 
 
-def test_render_moment_keeps_profile_pick_unchanged(tmp_path, mocker, monkeypatch):
-    _ss, to = _capture_render_full(tmp_path, mocker, monkeypatch, start=10.0, end=24.0, duration=120.0, profile="song")
-    assert to == 14.0
+def test_render_moment_keeps_profile_pick_unchanged(tmp_path):
+    cfg, led, host = _seeded(tmp_path, env={"FANOPS_CLIP_PROFILE": "song"}, start=10.0, end=24.0)
+    render_moment(led, cfg, "mom_1")
+    assert _words(host.ran[0], "-to") == ["14.000"]
 
 
 # --- P1 T1: strongest-frame helper exists; render does not apply it -----------------------------
 # pick_visual_start stays defined (sidecar unit tests below). The cut is the pick; first_frame_kind
 # stays None on the default path.
-
-
-def _run_render_with_probe(captured, *, strong_at=None):
-    """subprocess.run side_effect: signalstats probes (cmd ends with '-') return strong stats at
-    `strong_at` (near-black elsewhere); the render call (cmd ends with the mp4 path) writes a file."""
-
-    def run(cmd, **kw):
-        last = str(cmd[-1])
-        if last == "-":  # signalstats probe
-            t = float(cmd[cmd.index("-ss") + 1])
-            strong = strong_at is not None and abs(t - strong_at) < 1e-3
-
-            class R:
-                returncode = 0
-                stderr = ""
-                stdout = (
-                    "lavfi.signalstats.YMIN=16\nlavfi.signalstats.YAVG=120\nlavfi.signalstats.YMAX=210\n"
-                    if strong
-                    else "lavfi.signalstats.YMIN=0\nlavfi.signalstats.YAVG=3\nlavfi.signalstats.YMAX=5\n"
-                )
-
-            return R()
-        if not last.startswith("-"):  # render output path
-            captured["cmd"] = cmd
-            out = Path(last)
-            out.parent.mkdir(parents=True, exist_ok=True)
-            out.write_bytes(b"CLIP")
-
-        class R2:
-            returncode = 0
-            stderr = ""
-            stdout = ""
-
-        return R2()
-
-    return run
 
 
 # ---- Theme 3: sharpness probe + versioned vstart sidecar (C2/H2 stale-cache trap) ----
@@ -865,278 +509,111 @@ def test_pick_visual_start_adopts_versioned_sidecar(tmp_path, mocker):
     assert new_start == 11.0 and kind == "visual"
 
 
-def test_render_moment_visual_start_does_not_move_cut(tmp_path, mocker, monkeypatch):
-    monkeypatch.delenv("FANOPS_VISUAL_START", raising=False)  # default ON — still not applied
-    monkeypatch.setenv("FANOPS_BURN_SUBS", "0")
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    led.add_source(
-        Source(id="src_1", source_path=str(cfg.sources / "src_1.mp4"), width=1920, height=1080, duration=120.0)
-    )
-    led.add_moment(
-        Moment(
-            id="mom_1", parent_id="src_1", content_token="t", start=10, end=28, reason="r", state=MomentState.decided
-        )
-    )
-    captured = {}
-    mocker.patch("fanops.clip.subprocess.run", side_effect=_run_render_with_probe(captured, strong_at=None))
+def test_render_moment_visual_start_does_not_move_cut(tmp_path):
+    cfg, led, host = _seeded(tmp_path)  # FANOPS_VISUAL_START is ON by default — still not applied
     led, clip = render_moment(led, cfg, "mom_1")
     assert clip.state is ClipState.rendered
     assert clip.first_frame_kind is None
-    cmd = captured["cmd"]
-    assert float(cmd[cmd.index("-ss") + 1]) == 10.0  # pick, not a strong-frame slide
-    assert float(cmd[cmd.index("-to") + 1]) == 18.0
+    [cut] = [argv for argv in host.ran if argv[0] == "ffmpeg"]
+    assert _words(cut, "-ss") == ["10.000"]  # pick, not a strong-frame slide
+    assert _words(cut, "-to") == ["18.000"]
     assert clip.cut_seconds == 18
-    assert "-c:a" in cmd  # audio still encoded -> untouched
+    assert "-c:a" in cut  # audio still encoded -> untouched
 
 
-def test_visual_start_provenance_honest_with_transcript(tmp_path, mocker, monkeypatch):
+def test_visual_start_provenance_honest_with_transcript(tmp_path):
     # visual-start is not applied; rendered start is the pick/fit start and first_frame_kind stays None.
-    monkeypatch.delenv("FANOPS_VISUAL_START", raising=False)
-    monkeypatch.setenv("FANOPS_BURN_SUBS", "0")
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    tr = [talk_seg("a", start=9.3, end=12.0), talk_seg("b", start=25.0, end=28.4)]
-    led.add_source(
-        Source(
-            id="src_1",
-            source_path=str(cfg.sources / "src_1.mp4"),
-            width=1920,
-            height=1080,
-            duration=120.0,
-            transcript=tr,
-        )
-    )
-    led.add_moment(
-        Moment(
-            id="mom_1", parent_id="src_1", content_token="t", start=10, end=28, reason="r", state=MomentState.decided
-        )
-    )
-    captured = {}
-    mocker.patch("fanops.clip.subprocess.run", side_effect=_run_render_with_probe(captured, strong_at=None))
+    said = [talk_seg("a", start=9.3, end=12.0), talk_seg("b", start=25.0, end=28.4)]
+    cfg, led, host = _seeded(tmp_path, source={"transcript": said})
     led, clip = render_moment(led, cfg, "mom_1")
     assert clip.first_frame_kind is None
-    ss = float(captured["cmd"][captured["cmd"].index("-ss") + 1])
-    assert ss == 10.0  # pick/fit start; no snap, no visual slide
+    assert _words(host.ran[0], "-ss") == ["10.000"]  # pick/fit start; no snap, no visual slide
 
 
-def test_render_moment_visual_start_off_does_not_probe(tmp_path, mocker, monkeypatch):
+def test_render_moment_visual_start_off_does_not_probe(tmp_path):
     # FANOPS_VISUAL_START=0 -> no signalstats probe at all, start unchanged, first_frame_kind None.
-    monkeypatch.setenv("FANOPS_VISUAL_START", "0")
-    monkeypatch.setenv(
-        "FANOPS_SMART_FRAMING", "0"
-    )  # isolate visual_start: smart framing is a SEPARATE keyframe prober (default ON, fires when the [framing] extra is present)
-    monkeypatch.setenv("FANOPS_BURN_SUBS", "0")
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    led.add_source(
-        Source(id="src_1", source_path=str(cfg.sources / "src_1.mp4"), width=1920, height=1080, duration=120.0)
-    )
-    led.add_moment(
-        Moment(
-            id="mom_1", parent_id="src_1", content_token="t", start=10, end=28, reason="r", state=MomentState.decided
-        )
-    )
-    calls = []
-
-    def run(cmd, **kw):
-        calls.append(cmd)
-        if not str(cmd[-1]).startswith("-"):
-            out = Path(cmd[-1])
-            out.parent.mkdir(parents=True, exist_ok=True)
-            out.write_bytes(b"CLIP")
-
-        class R:
-            returncode = 0
-            stderr = ""
-            stdout = ""
-
-        return R()
-
-    mocker.patch("fanops.clip.subprocess.run", side_effect=run)
+    cfg, led, host = _seeded(tmp_path, env={"FANOPS_VISUAL_START": "0"})
     led, clip = render_moment(led, cfg, "mom_1")
-    assert not any("signalstats" in str(c) for c in calls)  # feature off -> no probe
+    assert not any("signalstats" in str(argv) for argv in host.ran)  # feature off -> no probe
     assert clip.first_frame_kind is None  # dim not engaged
-    rend = next(c for c in calls if not str(c[-1]).startswith("-"))
-    assert float(rend[rend.index("-ss") + 1]) == 10.0  # band/snap start, unchanged
+    assert _words(host.ran[0], "-ss") == ["10.000"]  # band/snap start, unchanged
 
 
-def test_render_silent_for_legible_hook(tmp_path, mocker, monkeypatch):
-    monkeypatch.setenv("FANOPS_VISUAL_START", "0")
-    monkeypatch.setenv("FANOPS_BURN_SUBS", "0")
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    led.add_source(
-        Source(id="src_1", source_path=str(cfg.sources / "src_1.mp4"), width=1920, height=1080, duration=120.0)
-    )
-    led.add_moment(
-        Moment(
-            id="mom_1",
-            parent_id="src_1",
-            content_token="t",
-            start=10,
-            end=28,
-            reason="r",
-            state=MomentState.decided,
-            hook="wait for the drop",
-        )
-    )
-    mocker.patch("fanops.clip.subprocess.run", side_effect=_fake_run_writing_clip({}))
+def test_render_silent_for_legible_hook(tmp_path):
+    cfg, led, _ = _seeded(tmp_path, hook="wait for the drop")
     led, clip = render_moment(led, cfg, "mom_1")
-    assert clip.state is ClipState.rendered
-    log = cfg.log_path.read_text() if cfg.log_path.exists() else ""
-    assert "hook_legibility" not in log  # a clear hook is silent
+    assert clip.state is ClipState.rendered and not clip.hook_burn_failed
+    assert logged(cfg, "hook_legibility") == []  # a clear hook is silent
 
 
-def test_render_visual_start_does_not_change_fingerprint(tmp_path, mocker, monkeypatch):
+def test_render_visual_start_does_not_change_fingerprint(tmp_path):
     # visual-start is not applied, so two renders of the same pick share a fingerprint
     # and the second adopts the warm mp4 (no re-cut).
-    monkeypatch.delenv("FANOPS_VISUAL_START", raising=False)  # ON — still not applied
-    monkeypatch.setenv("FANOPS_SMART_FRAMING", "0")
-    monkeypatch.setenv("FANOPS_BURN_SUBS", "0")
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    led.add_source(
-        Source(id="src_1", source_path=str(cfg.sources / "src_1.mp4"), width=1920, height=1080, duration=120.0)
-    )
-    led.add_moment(
-        Moment(
-            id="mom_1", parent_id="src_1", content_token="t", start=10, end=28, reason="r", state=MomentState.decided
-        )
-    )
-    cap1 = {}
-    mocker.patch("fanops.clip.subprocess.run", side_effect=_run_render_with_probe(cap1, strong_at=None))
+    cfg, led, host = _seeded(tmp_path)  # FANOPS_VISUAL_START is ON by default — still not applied
     render_moment(led, cfg, "mom_1")
-    ss1 = float(cap1["cmd"][cap1["cmd"].index("-ss") + 1])
-    assert ss1 == 10.0
+    assert _words(host.ran[0], "-ss") == ["10.000"]
     for f in cfg.clips.glob("vstart_*.json"):
         f.unlink()
     led.set_moment_state("mom_1", MomentState.decided)
-    cap2 = {}
-    mocker.patch("fanops.clip.subprocess.run", side_effect=_run_render_with_probe(cap2, strong_at=None))
+    host.ran.clear()
     render_moment(led, cfg, "mom_1")
-    assert "cmd" not in cap2, "same pick window must warm-skip (visual-start does not move the cut)"
+    assert host.ran == [], "same pick window must warm-skip (visual-start does not move the cut)"
 
 
 # ---- MOL-178 (S3): supercut render branch — absolute-seek concat, postable, fail-open ----
 
 
-def _supercut_moment_led(tmp_path, *, segments, duration=120.0, transcript=None, hook=None):
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    led.add_source(
-        Source(
-            id="src_1",
-            source_path=str(cfg.sources / "src_1.mp4"),
-            width=1920,
-            height=1080,
-            duration=duration,
-            transcript=transcript,
-        )
-    )
-    led.add_moment(
-        Moment(
-            id="mom_1",
-            parent_id="src_1",
-            content_token="sc",
-            start=segments[0][0],
-            end=segments[-1][1],
-            reason="supercut",
-            state=MomentState.decided,
-            segments=list(segments),
-            hook=hook,
-        )
-    )
-    return cfg, led
-
-
-def test_supercut_concats_absolute_spans_in_order(tmp_path, mocker, monkeypatch):
-    monkeypatch.setenv("FANOPS_VISUAL_START", "0")
-    monkeypatch.setenv("FANOPS_SMART_FRAMING", "0")
-    monkeypatch.setenv("FANOPS_BURN_SUBS", "0")
+def test_supercut_concats_absolute_spans_in_order(tmp_path):
     spans = [(10.0, 15.0), (30.0, 33.0), (50.0, 52.0)]  # 5 + 3 + 2 = 10s assembled
-    cfg, led = _supercut_moment_led(tmp_path, segments=spans)
-    captured = {}
-    mocker.patch("fanops.clip.subprocess.run", side_effect=_fake_run_writing_clip(captured))
+    cfg, led, host = _seeded(tmp_path, start=10, end=52, segments=spans)
     render_moment(led, cfg, "mom_1")
-    cmd = captured["cmd"]
-    assert "-filter_complex" in cmd
-    sss = [cmd[i + 1] for i, a in enumerate(cmd) if a == "-ss"]
-    assert sss == ["10.000", "30.000", "50.000"]  # ABSOLUTE seeks, source order
-    ts = [cmd[i + 1] for i, a in enumerate(cmd) if a == "-t"]
-    assert ts == ["5.000", "3.000", "2.000"]
-    assert cmd.count("-i") == 3
-    assert "concat=n=3:v=1:a=1" in cmd[cmd.index("-filter_complex") + 1]
+    cut = host.ran[0]
+    assert _words(cut, "-ss") == ["10.000", "30.000", "50.000"]  # ABSOLUTE seeks, source order
+    assert _words(cut, "-t") == ["5.000", "3.000", "2.000"]
+    assert cut.count("-i") == 3
+    assert "concat=n=3:v=1:a=1" in _words(cut, "-filter_complex")[0]
 
 
-def test_supercut_is_postable_and_advances_moment(tmp_path, mocker, monkeypatch):
-    monkeypatch.setenv("FANOPS_VISUAL_START", "0")
-    monkeypatch.setenv("FANOPS_SMART_FRAMING", "0")
-    monkeypatch.setenv("FANOPS_BURN_SUBS", "0")
-    cfg, led = _supercut_moment_led(tmp_path, segments=[(10.0, 15.0), (30.0, 35.0)])
-    mocker.patch("fanops.clip.subprocess.run", side_effect=_fake_run_writing_clip({}))
+def test_supercut_is_postable_and_advances_moment(tmp_path):
+    cfg, led, _ = _seeded(tmp_path, start=10, end=35, segments=[(10.0, 15.0), (30.0, 35.0)])
     led, clip = render_moment(led, cfg, "mom_1")
     assert clip.state is ClipState.rendered  # postable
     assert led.moments["mom_1"].state is MomentState.clipped  # advances the moment
 
 
-def test_supercut_cut_seconds_is_sum_of_spans(tmp_path, mocker, monkeypatch):
-    monkeypatch.setenv("FANOPS_VISUAL_START", "0")
-    monkeypatch.setenv("FANOPS_SMART_FRAMING", "0")
-    monkeypatch.setenv("FANOPS_BURN_SUBS", "0")
-    spans = [(10.0, 15.0), (30.0, 33.5), (50.0, 51.5)]
-    cfg, led = _supercut_moment_led(tmp_path, segments=spans)
-    mocker.patch("fanops.clip.subprocess.run", side_effect=_fake_run_writing_clip({}))
+def test_supercut_cut_seconds_is_sum_of_spans(tmp_path):
+    cfg, led, _ = _seeded(tmp_path, start=10, end=51.5, segments=[(10.0, 15.0), (30.0, 33.5), (50.0, 51.5)])
     _, clip = render_moment(led, cfg, "mom_1")
     assert clip.cut_seconds == round(5.0 + 3.5 + 1.5, 3)
 
 
-def test_supercut_first_frame_kind_none_ok(tmp_path, mocker, monkeypatch):
-    monkeypatch.delenv("FANOPS_VISUAL_START", raising=False)  # visual_start ON by default
-    monkeypatch.setenv("FANOPS_SMART_FRAMING", "0")
-    monkeypatch.setenv("FANOPS_BURN_SUBS", "0")
-    cfg, led = _supercut_moment_led(tmp_path, segments=[(10.0, 22.0), (40.0, 50.0)])
-    mocker.patch("fanops.clip.subprocess.run", side_effect=_fake_run_writing_clip({}))
-    _, clip = render_moment(led, cfg, "mom_1")
-    assert clip.first_frame_kind is None  # visual_start bypassed on supercut
+def test_supercut_first_frame_kind_none_ok(tmp_path):
+    cfg, led, _ = _seeded(tmp_path, start=10, end=50, segments=[(10.0, 22.0), (40.0, 50.0)])
+    _, clip = render_moment(led, cfg, "mom_1")  # FANOPS_VISUAL_START is ON by default
+    assert clip.state is ClipState.rendered and clip.first_frame_kind is None  # visual_start bypassed on supercut
 
 
-def test_supercut_fail_open_to_envelope(tmp_path, mocker, monkeypatch):
-    monkeypatch.setenv("FANOPS_VISUAL_START", "0")
-    monkeypatch.setenv("FANOPS_SMART_FRAMING", "0")
-    monkeypatch.setenv("FANOPS_BURN_SUBS", "0")
-    spans = [(10.0, 14.0), (30.0, 34.0)]
-    cfg, led = _supercut_moment_led(tmp_path, segments=spans, duration=120.0)
-    calls = []
+def test_supercut_fail_open_to_envelope(tmp_path):
+    works = video_tools()["ffmpeg"]
 
-    def run(cmd, **kw):
-        calls.append(cmd)
-        if "-filter_complex" in cmd:
-            return type("R", (), {"returncode": 1, "stderr": "supercut failed", "stdout": ""})()
-        if not str(cmd[-1]).startswith("-"):
-            out = Path(cmd[-1])
-            out.parent.mkdir(parents=True, exist_ok=True)
-            out.write_bytes(b"CLIP")
-        return type("R", (), {"returncode": 0, "stderr": "", "stdout": ""})()
+    def refuses(argv, **kw):
+        return 1 if "-filter_complex" in argv else works(argv, **kw)
 
-    mocker.patch("fanops.clip.subprocess.run", side_effect=run)  # ffmpeg OS edge, not a fanops.* patch
+    run = {**video_tools(), "ffmpeg": refuses}
+    cfg, led, host = _seeded(tmp_path, run=run, start=10, end=34, segments=[(10.0, 14.0), (30.0, 34.0)])
     led, clip = render_moment(led, cfg, "mom_1")
-    assert any("-filter_complex" in c for c in calls)  # supercut tried first
+    assert any("-filter_complex" in argv for argv in host.ran)  # supercut tried first
     # Silent ClipState.rendered after a failed supercut is the hole (THEATRE-FIX-F, expected RED
     # while the envelope fallback is recorded as a successful intended render).
     assert clip.state is ClipState.error
     assert clip.error_reason
 
 
-def test_a_failed_supercut_logs_its_stderr_tail(tmp_path, mocker, monkeypatch):
+def test_a_failed_supercut_logs_its_stderr_tail(tmp_path):
     """Before U4a the supercut's reason carried `out=` and the first 180 characters of stderr, and its
     run.log line carried that same banner head."""
-    monkeypatch.setenv("FANOPS_VISUAL_START", "0")
-    monkeypatch.setenv("FANOPS_SMART_FRAMING", "0")
-    cfg, led = _supercut_moment_led(tmp_path, segments=[(10.0, 14.0), (30.0, 34.0)])
-    mocker.patch(
-        "fanops.clip.subprocess.run", return_value=subprocess.CompletedProcess([], 254, stdout="", stderr=STDERR)
-    )
+    gone = subprocess.CompletedProcess([], 254, stdout="", stderr=STDERR)
+    cfg, led, _ = _seeded(tmp_path, run={"ffmpeg": gone}, start=10, end=34, segments=[(10.0, 14.0), (30.0, 34.0)])
     led, clip = render_moment(led, cfg, "mom_1")
     assert clip.state is ClipState.error and clip.error_reason == "supercut rc=254"
     [line] = logged(cfg, "supercut_failed")
@@ -1144,62 +621,18 @@ def test_a_failed_supercut_logs_its_stderr_tail(tmp_path, mocker, monkeypatch):
     assert_tail(line, "supercut rc=254")
 
 
-def test_single_window_render_byte_identical(tmp_path, mocker, monkeypatch):
-    monkeypatch.setenv("FANOPS_VISUAL_START", "0")
-    monkeypatch.setenv("FANOPS_SMART_FRAMING", "0")
-    monkeypatch.setenv("FANOPS_BURN_SUBS", "0")
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    led.add_source(
-        Source(id="src_1", source_path=str(cfg.sources / "src_1.mp4"), width=1920, height=1080, duration=120.0)
-    )
-    led.add_moment(
-        Moment(
-            id="mom_1",
-            parent_id="src_1",
-            content_token="10-28",
-            start=10,
-            end=28,
-            reason="r",
-            state=MomentState.decided,
-            segments=[],
-        )
-    )
-    captured = {}
-    mocker.patch("fanops.clip.subprocess.run", side_effect=_fake_run_writing_clip(captured))
+def test_single_window_render_byte_identical(tmp_path):
+    cfg, led, host = _seeded(tmp_path, segments=[])
     render_moment(led, cfg, "mom_1")
-    cmd = captured["cmd"]
-    assert "-filter_complex" not in cmd
-    assert float(cmd[cmd.index("-ss") + 1]) == 10.0  # fit_window in-band pick unchanged start
+    assert "-filter_complex" not in host.ran[0]
+    assert _words(host.ran[0], "-ss") == ["10.000"]  # fit_window in-band pick unchanged start
 
 
-def test_native_default_render_has_no_template_overlay(tmp_path, mocker, monkeypatch):
+def test_native_default_render_has_no_template_overlay(tmp_path):
     # P1 T5: the default render is the base REFRAMED clip — no burned template card. vf is exactly the reframe filter.
-    monkeypatch.delenv("FANOPS_VISUAL_START", raising=False)  # ON (default)
-    monkeypatch.setenv("FANOPS_BURN_SUBS", "0")  # transcript captions OFF (explicit)
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    led.add_source(
-        Source(id="src_1", source_path=str(cfg.sources / "src_1.mp4"), width=1920, height=1080, duration=120.0)
-    )
-    led.add_moment(
-        Moment(
-            id="mom_1",
-            parent_id="src_1",
-            content_token="t",
-            start=10,
-            end=28,
-            reason="r",
-            state=MomentState.decided,
-            hook=None,
-        )
-    )
-    captured = {}
-    mocker.patch("fanops.clip.subprocess.run", side_effect=_run_render_with_probe(captured))
+    cfg, led, host = _seeded(tmp_path)
     render_moment(led, cfg, "mom_1")
-    vf = _vf_of(captured["cmd"])
-    assert vf == reframe_filter("9:16", 1920, 1080)  # exactly the reframe — no template/subtitle filter
-    assert "subtitles=" not in vf
+    assert _vf_of(host.ran[0]) == reframe_filter("9:16", 1920, 1080)  # no template/subtitle filter
 
 
 # ---------------------------------------------------------------------------------------------------
@@ -1304,36 +737,12 @@ def test_build_ass_text_none_when_nothing_wanted_and_is_NOT_a_failure(tmp_path, 
     assert text is None and hbf is False
 
 
-def test_render_never_burns_transcript_on_talk_source(tmp_path, mocker, monkeypatch):
+def test_render_never_burns_transcript_on_talk_source(tmp_path):
     """Talk source, no hook, global burn_subs ON: no transcript layer."""
-    monkeypatch.setenv("FANOPS_BURN_SUBS", "1")
-    monkeypatch.setenv("FANOPS_SMART_FRAMING", "0")
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    led.add_source(
-        Source(
-            id="src_1",
-            source_path=str(cfg.sources / "src_1.mp4"),
-            width=1920,
-            height=1080,
-            transcript=[talk_seg("spoken line", start=0.0, end=3.0)],
-        )
-    )
-    led.add_moment(
-        Moment(
-            id="mom_1",
-            parent_id="src_1",
-            content_token="0-7",
-            start=0,
-            end=7,
-            reason="r",
-            state=MomentState.decided,
-            hook="",
-        )
-    )
-    captured = {}
-    mocker.patch("fanops.clip.subprocess.run", side_effect=_fake_run_writing_clip(captured))
+    said = [talk_seg("spoken line", start=0.0, end=3.0)]
+    env = {"FANOPS_BURN_SUBS": "1"}
+    cfg, led, host = _seeded(tmp_path, env=env, source={"transcript": said}, start=0, end=7, hook="")
     led, clip = render_moment(led, cfg, "mom_1")
     assert clip.state is ClipState.rendered
-    assert "subtitles=" not in _vf_of(captured["cmd"])
+    assert "subtitles=" not in _vf_of(host.ran[0])
     assert not list(cfg.clips.glob("*.ass"))

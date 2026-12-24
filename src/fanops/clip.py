@@ -11,6 +11,7 @@ from pathlib import Path
 from fanops import framing, overlay
 from fanops.clip_ffmpeg import _FFMPEG_TIMEOUT, _supercut_span_entries, render_reframed, render_supercut_reframed
 from fanops.config import Config
+from fanops.errors import ToolchainMissingError, WrongLength
 from fanops.ids import child_id
 from fanops.ledger import Ledger
 from fanops.log import get_logger
@@ -48,9 +49,9 @@ def _build_ass_text(
     segments: list = []  # transcript captions never burned (hook-only since PR 994)
     if not hook and not segments:  # no hook -> clean clip (transcript never burned)
         return None, False  # nothing wanted -> not a failure
-    if not overlay.ffmpeg_has_textfilter():
+    if not overlay.ffmpeg_has_textfilter(cfg.host):
         # Text was asked for but the toolchain can't burn it. Don't block the clip — log once and
-        # render plain. (One line per clip; ffmpeg_has_textfilter caches, so the probe runs once.)
+        # render plain. (One line per clip; the probe runs once.)
         get_logger(cfg)(
             "clip", cid, "subs_skipped", reason="ffmpeg lacks the text filter — rendering without subtitles/hook"
         )
@@ -154,6 +155,7 @@ def _source_on_disk(src) -> bool:
     return src is not None and bool(src.source_path) and Path(src.source_path).is_file()
 
 
+_NO_FFPROBE = "toolchain missing: ffprobe"  # without it nothing can say whether a clip is whole
 _STDERR_TAIL = 800  # ffmpeg prints its version banner first and the cause of a failure last
 
 
@@ -164,6 +166,21 @@ def log_render_failure(cfg: Config, unit_id: str, reason: str, stderr, *, outcom
     (a timeout's partial output) or None (ffmpeg never started)."""
     text = stderr.decode("utf-8", "replace") if isinstance(stderr, bytes) else (stderr or "")
     get_logger(cfg)("clip", unit_id, outcome, level="error", reason=reason, stderr_tail=text[-_STDERR_TAIL:])
+
+
+def _failed(led: Ledger, moment_id: str, dst: Path, *, error_reason: str) -> tuple[Ledger, Clip]:
+    """The moment's clip in `error`. The moment stays `decided`, so the next pass tries again: a missing program or a
+    full disk must not park it for good."""
+    clip = Clip(id=dst.stem, parent_id=moment_id, state=ClipState.error, path=str(dst), error_reason=error_reason)
+    led.clips[clip.id] = clip
+    return led, clip
+
+
+def _wrong_length(led: Ledger, cfg: Config, moment_id: str, dst: Path, e: WrongLength) -> tuple[Ledger, Clip]:
+    get_logger(cfg)(
+        "clip", dst.stem, "length_mismatch", level="error", expected=f"{e.expected:.2f}", measured=f"{e.measured:.2f}"
+    )
+    return _failed(led, moment_id, dst, error_reason=str(e))
 
 
 def render_moment(led: Ledger, cfg: Config, moment_id: str) -> tuple[Ledger, Clip]:
@@ -212,8 +229,7 @@ def render_moment(led: Ledger, cfg: Config, moment_id: str) -> tuple[Ledger, Cli
                 led.clips[cid] = clip
                 led.set_moment_state(moment_id, MomentState.clipped)
                 return led, clip
-            sc_ok = False
-            sc_reason = sc_stderr = None
+            sc_reason, sc_stderr = "", None
             try:
                 r = render_supercut_reframed(
                     cfg.host,
@@ -228,13 +244,16 @@ def render_moment(led: Ledger, cfg: Config, moment_id: str) -> tuple[Ledger, Cli
                     extra_vf=extra_vf,
                     timeout=_FFMPEG_TIMEOUT,
                 )
-                sc_ok = r.returncode == 0 and dst.exists() and dst.stat().st_size > 0
-                if not sc_ok:
+                if r.returncode != 0 or not dst.exists() or dst.stat().st_size == 0:
                     sc_reason, sc_stderr = f"supercut rc={r.returncode}", r.stderr
+            except WrongLength as e:
+                return _wrong_length(led, cfg, moment_id, dst, e)
+            except ToolchainMissingError:
+                sc_reason = _NO_FFPROBE
             except (FileNotFoundError, OSError, subprocess.TimeoutExpired) as exc:
                 sc_reason = f"{type(exc).__name__}: supercut render failed"
                 sc_stderr = getattr(exc, "stderr", None)
-            if sc_ok:
+            if not sc_reason:
                 clip = Clip(
                     id=cid,
                     parent_id=moment_id,
@@ -260,9 +279,7 @@ def render_moment(led: Ledger, cfg: Config, moment_id: str) -> tuple[Ledger, Cli
                     pass
                 return led, clip
             log_render_failure(cfg, cid, sc_reason, sc_stderr, outcome="supercut_failed")
-            clip = Clip(id=cid, parent_id=moment_id, state=ClipState.error, path=str(dst), error_reason=sc_reason)
-            led.clips[cid] = clip
-            return led, clip
+            return _failed(led, moment_id, dst, error_reason=sc_reason)
     dur = src.duration or 0.0
     hi = dur if dur > 0 else float("inf")
     cs, ce = fit_window(m.start, m.end, dur, lo=0.0, hi=hi)
@@ -332,6 +349,11 @@ def render_moment(led: Ledger, cfg: Config, moment_id: str) -> tuple[Ledger, Cli
                 content_type=content_type,
                 timeout=_FFMPEG_TIMEOUT,
             )
+        except WrongLength as e:
+            return _wrong_length(led, cfg, moment_id, dst, e)
+        except ToolchainMissingError:
+            log_render_failure(cfg, cid, _NO_FFPROBE, None)
+            return _failed(led, moment_id, dst, error_reason=_NO_FFPROBE)
         except (FileNotFoundError, OSError) as e:
             # ffmpeg ABSENT from PATH (or otherwise unspawnable): subprocess.run raises BEFORE the
             # process starts, so check=False (which only suppresses a nonzero RETURNCODE) does not
@@ -342,18 +364,14 @@ def render_moment(led: Ledger, cfg: Config, moment_id: str) -> tuple[Ledger, Cli
             # it permanently, contradicting this module's fail-safe philosophy.
             reason = f"toolchain missing: ffmpeg ({type(e).__name__})"
             log_render_failure(cfg, cid, reason, None)
-            clip = Clip(id=cid, parent_id=moment_id, state=ClipState.error, path=str(dst), error_reason=reason)
-            led.clips[cid] = clip
-            return led, clip
+            return _failed(led, moment_id, dst, error_reason=reason)
         except subprocess.TimeoutExpired as e:
             # ffmpeg HUNG (corrupt input, stuck filesystem) and was killed at the bound. Same
             # fail-safe shape as the branches above/below: ClipState.error, moment stays `decided`
             # so a re-run retries — an unbounded hang here held the ledger flock forever.
             reason = f"ffmpeg timed out after {_FFMPEG_TIMEOUT:.0f}s"
             log_render_failure(cfg, cid, reason, e.stderr)
-            clip = Clip(id=cid, parent_id=moment_id, state=ClipState.error, path=str(dst), error_reason=reason)
-            led.clips[cid] = clip
-            return led, clip
+            return _failed(led, moment_id, dst, error_reason=reason)
         if r.returncode != 0 or not dst.exists() or dst.stat().st_size == 0:
             # ffmpeg RAN and failed OR produced a 0-byte output (truncated mux at rc=0): record the clip as
             # errored (a dangling/empty path would otherwise masquerade as 'rendered' and blow up later in
@@ -362,9 +380,7 @@ def render_moment(led: Ledger, cfg: Config, moment_id: str) -> tuple[Ledger, Cli
             # The reason is a short token; the cause is at the END of ffmpeg's stderr and goes to run.log.
             reason = f"ffmpeg rc={r.returncode}"
             log_render_failure(cfg, cid, reason, r.stderr)
-            clip = Clip(id=cid, parent_id=moment_id, state=ClipState.error, path=str(dst), error_reason=reason)
-            led.clips[cid] = clip
-            return led, clip
+            return _failed(led, moment_id, dst, error_reason=reason)
         clip = Clip(
             id=cid,
             parent_id=moment_id,

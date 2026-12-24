@@ -7,6 +7,7 @@ from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Source
 from fanops.studio.app import create_app
 from fanops.studio.thumb_media import _TRANSPARENT_GIF
+from tests.fakes import FakeHost
 
 
 def _seed_clip(cfg):
@@ -41,7 +42,7 @@ def _client(cfg):
 
 
 def test_source_thumb_caches_once(tmp_path, monkeypatch):
-    cfg, dur = _seed_source(Config(root=tmp_path))
+    cfg, dur = _seed_source(Config(tmp_path, host=FakeHost(run={"ffprobe": "320\n180\n30.0\n30.0\n"})))
     calls = []
 
     def fake_thumb(path, out_jpg, *, at_seconds=1.0):
@@ -50,7 +51,6 @@ def test_source_thumb_caches_once(tmp_path, monkeypatch):
         return True
 
     monkeypatch.setattr(thumb_mod, "make_thumbnail", fake_thumb)
-    monkeypatch.setattr(thumb_mod, "probe_dimensions", lambda _p: (320, 180, dur))
     c = _client(cfg)
     r1 = c.get("/thumb/source/s1")
     r2 = c.get("/thumb/source/s1")
@@ -121,13 +121,12 @@ def test_clip_unknown_returns_gif_not_500(tmp_path):
 
 
 def test_never_500_on_source_thumb(tmp_path, monkeypatch):
-    cfg, _ = _seed_source(Config(root=tmp_path))
+    cfg, _ = _seed_source(Config(tmp_path, host=FakeHost(run={"ffprobe": "320\n180\n10.0\n10.0\n"})))
 
     def boom(*a, **k):
         raise OSError("ffmpeg exploded")
 
     monkeypatch.setattr(thumb_mod, "make_thumbnail", boom)
-    monkeypatch.setattr(thumb_mod, "probe_dimensions", lambda _p: (320, 180, 10.0))
     r = _client(cfg).get("/thumb/source/s1")
     assert r.status_code == 200
     assert r.data == _TRANSPARENT_GIF

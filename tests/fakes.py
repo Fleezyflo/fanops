@@ -50,6 +50,31 @@ def writes(payload: bytes, code: int = 0) -> Callable[..., int]:
     return run
 
 
+def video_tools(made: Callable[[float], float] = float) -> dict[str, Callable[..., int | str]]:
+    """An ffmpeg and an ffprobe that agree, for `FakeHost(run=video_tools())`. ffmpeg writes the length of the cut it
+    was asked for into the file it leaves, and ffprobe reads it back. `made` turns the length asked for into the length
+    made. A file that ffmpeg did not make is two minutes long, and this ffmpeg can draw text."""
+
+    def ffmpeg(argv: Sequence[str], **_: object) -> int | str:
+        if "-filters" in argv:
+            return " .. subtitles  V->V  Render text subtitles"
+        if argv[-1] == "-":  # it looks or listens, and writes no file
+            return ""
+        flag = "-to" if "-to" in argv else "-t"  # one range, or one length for each range that is joined
+        cut = sum(float(argv[i + 1]) for i, word in enumerate(argv) if word == flag)
+        Path(argv[-1]).write_text(f"{made(cut):.3f}")
+        return 0
+
+    def ffprobe(argv: Sequence[str], **_: object) -> str:
+        if "stream=codec_type" in argv:
+            return "video\n"
+        said = Path(argv[-1]).read_bytes()
+        seconds = said.decode() if said.replace(b".", b"").isdigit() else "120.000"
+        return f"1080\n1920\n{seconds}\n{seconds}\n"
+
+    return {"ffmpeg": ffmpeg, "ffprobe": ffprobe}
+
+
 class FakeHttp(requests.Session):
     """A real session whose network is a table: `{("GET", "https://api.example.com/v2/accounts"): (200, {…})}`.
     The address stands without its query; `sent` holds every request as it would have left."""

@@ -6,21 +6,19 @@ predicate (`on_screen_hook`), so a decision envelope stored as the hook holds no
 
 import json
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 from tag_line_fakes import qualify
 
 from fanops.accounts import Accounts
 from fanops.config import Config
-from fanops.host import Host
 from fanops.ids import child_id
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.stage_lock import stage_lock
 from fanops.timeutil import iso_z
+from tests.fakes import FakeHost, video_tools
 
 NOW = datetime(2026, 12, 16, 12, 0, tzinfo=UTC)
 SENTENCE = "He said it in Damascus first."
@@ -41,9 +39,12 @@ class _R:
         return self._b
 
 
+LIVE = {"FANOPS_POSTER": "zernio", "ZERNIO_API_KEY": "zk"}
+
+
 def _live(monkeypatch):
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
+    for name, value in LIVE.items():
+        monkeypatch.setenv(name, value)
 
 
 def _wire(mocker):
@@ -61,32 +62,20 @@ def _wire(mocker):
     return sent
 
 
-def _ffmpeg(mocker, *, textfilter=True):
-    """ffmpeg over a fake: the `-filters` probe answers with or without a text filter, and a render writes its
-    output. Returns the render commands (the ones writing a `<clip>.part.mp4`)."""
-    renders = []
+def _mac(tmp_path, *, textfilter=True, env=None) -> Config:
+    """A root a render can run in. The crop stays centred (no cv2); ffmpeg can draw text, or it cannot."""
+    tools = video_tools()
 
-    def _run(cmd, **kw):
-        if cmd[0] == "ffmpeg" and "-filters" in cmd:
-            return SimpleNamespace(
-                returncode=0,
-                stderr="",
-                stdout=(" .. subtitles  V->V  Render text subtitles" if textfilter else " .. scale  V->V  Scale"),
-            )
-        if cmd[0] == "ffmpeg" and str(cmd[-1]).endswith(".part.mp4"):
-            renders.append([str(c) for c in cmd])
-            Path(cmd[-1]).write_bytes(b"HOOKED")
-        return SimpleNamespace(returncode=0, stderr="", stdout="")
+    def ffmpeg(argv, **kw):
+        return " .. scale  V->V  Scale" if "-filters" in argv and not textfilter else tools["ffmpeg"](argv, **kw)
 
-    mocker.patch("fanops.clip.subprocess.run", side_effect=_run)
-    return renders
+    host = FakeHost(run={**tools, "ffmpeg": ffmpeg}, now=NOW)
+    return Config(tmp_path, env={"FANOPS_SMART_FRAMING": "0", **(env or {})}, host=host)
 
 
-def _render_cfg(tmp_path, monkeypatch) -> Config:
-    """A root a render can run in: the crop stays centred (no cv2), and the text-filter probe runs fresh."""
-    monkeypatch.setenv("FANOPS_SMART_FRAMING", "0")
-    monkeypatch.setattr("fanops.overlay._TEXTFILTER_CACHE", None)
-    return Config(root=tmp_path)
+def _renders(cfg) -> list[list[str]]:
+    """The commands that cut a clip."""
+    return [argv for argv in cfg.host.ran if argv[0] == "ffmpeg" and argv[-1].endswith(".part.mp4")]
 
 
 def _source_file(tmp_path):
@@ -310,46 +299,43 @@ def test_a_hook_held_post_is_never_read_as_a_failure(tmp_path, monkeypatch, mock
 # ---- the pipeline: never captioned, re-rendered once it can, released after ----
 
 
-def test_a_render_without_its_hook_is_never_captioned(tmp_path, monkeypatch, mocker):
+def test_a_render_without_its_hook_is_never_captioned(tmp_path):
     """ffmpeg without a text filter renders the decided moment hookless. Before U4b both caption stages asked
     for its captions, and the captions minted posts."""
     from fanops.agentstep import request_path
     from fanops.pipeline import _stage_refresh_caption_requests, _stage_render_and_caption
 
-    cfg = _render_cfg(tmp_path, monkeypatch)
+    cfg = _mac(tmp_path, textfilter=False)
     _moment(cfg, state=MomentState.decided, source=_source_file(tmp_path)).save()
-    renders = _ffmpeg(mocker, textfilter=False)
     accts = Accounts.load(cfg)
     with Ledger.transaction(cfg) as led:
         _stage_render_and_caption(led, cfg, accts, get_logger(cfg))
         _stage_refresh_caption_requests(led, cfg, accts, get_logger(cfg))
     clip = Ledger.load(cfg).clips[CID]
-    assert len(renders) == 1 and clip.hook_burn_failed is True and clip.state is ClipState.rendered
+    assert len(_renders(cfg)) == 1 and clip.hook_burn_failed is True and clip.state is ClipState.rendered
     assert not request_path(cfg, "captions", CID).exists()
 
 
-def test_a_clipped_hookless_clip_re_renders_with_its_hook(tmp_path, monkeypatch, mocker):
+def test_a_clipped_hookless_clip_re_renders_with_its_hook(tmp_path):
     """Once its source is on disk and ffmpeg has the text filter, the clip renders again with the hook burned.
     The row keeps its captions, state and holds; its upload cache goes with the old file."""
-    cfg = _render_cfg(tmp_path, monkeypatch)
+    cfg = _mac(tmp_path)
     _seed(cfg, source=_source_file(tmp_path))
-    renders = _ffmpeg(mocker)
     clip = _tick(cfg)
-    assert len(renders) == 1 and any("subtitles=" in arg for arg in renders[0])
+    [cut] = _renders(cfg)
+    assert any("subtitles=" in arg for arg in cut)
     assert clip.hook_burn_failed is False and clip.state is ClipState.queued
     assert clip.meta_captions == CAPTIONS and clip.media_url is None and clip.held is False
     assert "hook_rerendered" in _outcomes(cfg)
 
 
-def test_the_hold_releases_after_a_hooked_render(tmp_path, monkeypatch, mocker):
+def test_the_hold_releases_after_a_hooked_render(tmp_path, mocker):
     from fanops.post.run import publish_due
 
-    _live(monkeypatch)
-    cfg = _render_cfg(tmp_path, monkeypatch)
+    cfg = _mac(tmp_path, env=LIVE)
     _seed(cfg, source=_source_file(tmp_path))
     sent = _wire(mocker)
     assert publish_due(cfg, now=iso_z(NOW))["hook_unburned"] == 1 and sent == []
-    _ffmpeg(mocker)
     _tick(cfg)
     summary = publish_due(cfg, now=iso_z(NOW + timedelta(seconds=30)))
     assert summary["hook_unburned"] == 0 and len(sent) == 1
@@ -357,20 +343,19 @@ def test_the_hold_releases_after_a_hooked_render(tmp_path, monkeypatch, mocker):
 
 
 @pytest.mark.parametrize("on_disk, textfilter", [(False, True), (True, False)])
-def test_no_re_render_without_the_source_or_the_text_filter(tmp_path, monkeypatch, mocker, on_disk, textfilter):
+def test_no_re_render_without_the_source_or_the_text_filter(tmp_path, on_disk, textfilter):
     """The bound before ffmpeg: a missing source file or an ffmpeg without a text filter runs nothing and logs
     nothing, every tick, and the post stays held."""
-    cfg = _render_cfg(tmp_path, monkeypatch)
+    cfg = _mac(tmp_path, textfilter=textfilter)
     _seed(cfg, source=_source_file(tmp_path) if on_disk else tmp_path / "gone.mp4")
-    renders = _ffmpeg(mocker, textfilter=textfilter)
     assert _tick(cfg).hook_burn_failed is True and _tick(cfg).hook_burn_failed is True
-    assert renders == [] and not [o for o in _outcomes(cfg) if o.startswith("hook_rerender")]
+    assert _renders(cfg) == [] and not [o for o in _outcomes(cfg) if o.startswith("hook_rerender")]
 
 
-def test_one_heal_per_tick_soonest_due_first(tmp_path, monkeypatch, mocker):
+def test_one_heal_per_tick_soonest_due_first(tmp_path):
     """The heal encodes under the ledger lock, so one clip per tick: the one whose earliest unsent post is due
     soonest. A restored source with many hookless clips must not hold the lock for all of them at once."""
-    cfg = _render_cfg(tmp_path, monkeypatch)
+    cfg = _mac(tmp_path)
     _seed(cfg, source=_source_file(tmp_path), when=NOW + timedelta(hours=2))
     cid2 = child_id("clip", "mom_2", "9:16")
     with Ledger.transaction(cfg) as led:
@@ -402,84 +387,66 @@ def test_one_heal_per_tick_soonest_due_first(tmp_path, monkeypatch, mocker):
                 scheduled_time=iso_z(NOW + timedelta(hours=1)),
             )
         )
-    renders = _ffmpeg(mocker)
     _tick(cfg)
     clips = Ledger.load(cfg).clips
-    assert len(renders) == 1 and clips[cid2].hook_burn_failed is False and clips[CID].hook_burn_failed is True
+    assert len(_renders(cfg)) == 1 and clips[cid2].hook_burn_failed is False and clips[CID].hook_burn_failed is True
     _tick(cfg)
-    assert len(renders) == 2 and Ledger.load(cfg).clips[CID].hook_burn_failed is False
+    assert len(_renders(cfg)) == 2 and Ledger.load(cfg).clips[CID].hook_burn_failed is False
 
 
-class _Hurried(Host):
-    """This Mac with a clock that jumps ahead instead of waiting."""
-
-    clock = 0.0
-
-    def monotonic(self):
-        return self.clock
-
-    def sleep(self, seconds):
-        self.clock += seconds
-
-
-def test_a_lock_that_refuses_before_ffmpeg_is_tried_again_next_tick(tmp_path, monkeypatch, mocker):
+def test_a_lock_that_refuses_before_ffmpeg_is_tried_again_next_tick(tmp_path):
     """Positive control for the bound: the refusal made before ffmpeg starts records nothing, so the clip is
     tried again on the next tick, and heals once the lock is gone."""
-    _render_cfg(tmp_path, monkeypatch)
-    cfg = Config(root=tmp_path, host=_Hurried())
+    cfg = _mac(tmp_path)
     _seed(cfg, source=_source_file(tmp_path))
-    renders = _ffmpeg(mocker)
     with stage_lock(cfg, stage="render", key=CID):  # another process renders this clip
         assert _tick(cfg).hook_burn_failed is True and _tick(cfg).hook_burn_failed is True
-    assert renders == [] and _outcomes(cfg).count("hook_rerender_deferred") == 2
+    assert _renders(cfg) == [] and _outcomes(cfg).count("hook_rerender_deferred") == 2
     assert not (cfg.control / "hook_rerender.json").exists()
-    assert _tick(cfg).hook_burn_failed is False and len(renders) == 1
+    assert _tick(cfg).hook_burn_failed is False and len(_renders(cfg)) == 1
 
 
 # ---- negative controls ----
 
 
-def test_a_decision_envelope_stored_as_the_hook_wants_no_hook(tmp_path, monkeypatch, mocker):
+def test_a_decision_envelope_stored_as_the_hook_wants_no_hook(tmp_path):
     """A moment whose hook is a raw decision envelope (clip_f79dea3e8414's) ships clean: the renderer reads
     no text from it (`on_screen_hook`). Its clip's stale hook_burn_failed neither holds the post nor drives a
     re-render, so the envelope is never burned. `bool(moment.hook)` would do both."""
     from fanops.caption_compose import send_hold
 
-    cfg = _render_cfg(tmp_path, monkeypatch)
+    cfg = _mac(tmp_path)
     led, post = _seed(cfg, hook=BLOB, source=_source_file(tmp_path))
     assert send_hold(cfg, led, post, now=NOW) is None
-    renders = _ffmpeg(mocker)
-    assert _tick(cfg).hook_burn_failed is True and renders == []
+    assert _tick(cfg).hook_burn_failed is True and _renders(cfg) == []
 
 
-def test_a_re_render_that_comes_back_hookless_is_not_retried(tmp_path, monkeypatch, mocker):
+def test_a_re_render_that_comes_back_hookless_is_not_retried(tmp_path, monkeypatch):
     """ffmpeg has the text filter, yet the burn still fails (here: nothing burnable). The clip is re-rendered
     once and keeps its row; the next tick does not try again. A changed input (the source) re-arms one try."""
     from fanops import overlay
 
-    cfg = _render_cfg(tmp_path, monkeypatch)
+    cfg = _mac(tmp_path)
     _seed(cfg, source=_source_file(tmp_path))
     monkeypatch.setattr(overlay, "build_ass", lambda *a, **k: "")
-    renders = _ffmpeg(mocker)
     clip = _tick(cfg)
-    assert len(renders) == 1 and _outcomes(cfg).count("hook_rerender_failed") == 1
+    assert len(_renders(cfg)) == 1 and _outcomes(cfg).count("hook_rerender_failed") == 1
     assert clip.hook_burn_failed is True and clip.state is ClipState.queued and clip.meta_captions == CAPTIONS
     assert _tick(cfg).hook_burn_failed is True
-    assert len(renders) == 1 and _outcomes(cfg).count("hook_rerender_failed") == 1
+    assert len(_renders(cfg)) == 1 and _outcomes(cfg).count("hook_rerender_failed") == 1
     with Ledger.transaction(cfg) as led:
         led.sources["src_1"] = led.sources["src_1"].model_copy(update={"sha256": "sha_2"})
     _tick(cfg)
     assert _outcomes(cfg).count("hook_rerender_failed") == 2
 
 
-def test_a_raise_after_the_encode_is_one_attempt(tmp_path, monkeypatch, mocker):
+def test_a_raise_after_the_encode_is_one_attempt(tmp_path, monkeypatch):
     """Any raise but the two lock refusals may follow the encode (here: an OSError once ffmpeg has run), so it is
     the attempt for these inputs: the old row stays, and the next tick does not encode again."""
     import fanops.pipeline as pipeline
 
-    cfg = _render_cfg(tmp_path, monkeypatch)
+    cfg = _mac(tmp_path)
     _seed(cfg, source=_source_file(tmp_path))
-    renders = _ffmpeg(mocker)
     encode = pipeline.render_moment
 
     def _encode_then_raise(*a, **k):
@@ -488,7 +455,7 @@ def test_a_raise_after_the_encode_is_one_attempt(tmp_path, monkeypatch, mocker):
 
     monkeypatch.setattr(pipeline, "render_moment", _encode_then_raise)
     clip = _tick(cfg)
-    assert len(renders) == 1 and _outcomes(cfg).count("hook_rerender_failed") == 1
+    assert len(_renders(cfg)) == 1 and _outcomes(cfg).count("hook_rerender_failed") == 1
     assert clip.hook_burn_failed is True and clip.state is ClipState.queued and clip.meta_captions == CAPTIONS
     assert _tick(cfg).hook_burn_failed is True
-    assert len(renders) == 1 and _outcomes(cfg).count("hook_rerender_failed") == 1
+    assert len(_renders(cfg)) == 1 and _outcomes(cfg).count("hook_rerender_failed") == 1

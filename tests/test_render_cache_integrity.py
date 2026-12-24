@@ -15,7 +15,7 @@ from fanops.config import Config
 from fanops.keyframes import _cache_dir_for, _window_cache_key, extract_frames_grid, extract_keyframes
 from fanops.ledger import Ledger
 from fanops.models import ClipState, Moment, MomentState, Source
-from tests.fakes import FakeHost
+from tests.fakes import FakeHost, video_tools
 
 
 @pytest.fixture(autouse=True)
@@ -57,12 +57,12 @@ def test_concurrent_render_moment_runs_one_ffmpeg(tmp_path):
             waiting.set()
             time.sleep(0.01)
 
-    def ffmpeg(argv, **_):
-        waited = waiting.wait(5)
-        Path(argv[-1]).write_bytes(b"CLIP")
-        return 0 if waited else 1
+    tools = video_tools()
 
-    host = TwoAtOnce(run={"ffmpeg": ffmpeg})
+    def ffmpeg(argv, **kw):
+        return tools["ffmpeg"](argv, **kw) if waiting.wait(5) else 1
+
+    host = TwoAtOnce(run={**tools, "ffmpeg": ffmpeg})
     cfg, led = _seed_moment(tmp_path, host)
     clips = []
     both = [threading.Thread(target=lambda: clips.append(render_moment(led, cfg, "mom_1")[1])) for _ in range(2)]
@@ -70,7 +70,7 @@ def test_concurrent_render_moment_runs_one_ffmpeg(tmp_path):
         t.start()
     for t in both:
         t.join(timeout=20)
-    assert len(host.ran) == 1, "the render lock let two ffmpegs start for one clip"
+    assert [argv[0] for argv in host.ran] == ["ffmpeg", "ffprobe"], "the render lock let two ffmpegs start for one clip"
     assert [c.state for c in clips] == [ClipState.rendered] * 2 and clips[0].id == clips[1].id
 
 

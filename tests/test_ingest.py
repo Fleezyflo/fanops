@@ -11,6 +11,7 @@ from fanops.ingest import _archive_dir, download_url, ingest_drops, scan_local, 
 from fanops.ledger import Ledger
 from fanops.media_probe import has_video_stream, is_excluded, probe_dimensions, sha256_of
 from fanops.models import SourceState
+from tests.fakes import FakeHost
 
 
 @pytest.fixture(autouse=True)
@@ -74,15 +75,11 @@ def test_ingest_raises_clean_toolchain_error_when_ffprobe_absent(tmp_path, mocke
         ingest_drops(Ledger.load(cfg), cfg)
 
 
-def test_has_video_stream_raises_clean_toolchain_error_when_ffprobe_absent(tmp_path, mocker):
-    # The guard lives at the subprocess call site, so the lower-level helper raises too (not just
+def test_has_video_stream_raises_clean_toolchain_error_when_ffprobe_absent(tmp_path):
+    # The guard lives where ffprobe starts, so the lower-level helper raises too (not just
     # the ingest_drops loop) — proves there's no unguarded ffprobe path.
-    def absent(cmd, **kw):
-        raise FileNotFoundError(2, "No such file or directory", cmd[0])
-
-    mocker.patch("fanops.media_probe.subprocess.run", side_effect=absent)
     with pytest.raises(ToolchainMissingError, match="ffprobe"):
-        has_video_stream(tmp_path / "a.mp4")
+        has_video_stream(FakeHost(run={"ffprobe": None}), tmp_path / "a.mp4")
 
 
 def test_download_url_raises_clean_toolchain_error_when_ytdlp_absent(tmp_path, mocker):
@@ -100,23 +97,46 @@ def test_download_url_raises_clean_toolchain_error_when_ytdlp_absent(tmp_path, m
         download_url(cfg, "https://example.com/v")
 
 
-def test_probe_timeout_is_per_file_fail_soft(tmp_path, mocker):
+def test_probe_timeout_is_per_file_fail_soft(tmp_path):
     # A PER-FILE ffprobe hang (corrupt media, stuck mount) is NOT the binary-absent case above:
     # ingest_drops runs outside the per-unit quarantine, INSIDE advance()'s transaction, so a raise
     # would abort the whole pass and roll back its committed transitions over one bad file. Bound
     # the probe and fail SOFT per file: probe_dimensions -> zeros (its documented failure shape),
     # has_video_stream -> None; the file stays in the inbox and is retried next pass — bounded
     # every time, never a crash, never a dropped pass.
-    seen = {}
+    bounds = []
 
-    def hung(cmd, **kw):
-        seen.update(kw)
-        raise subprocess.TimeoutExpired(cmd, kw.get("timeout", 0))
+    def hung(argv, *, timeout, **_):
+        bounds.append(timeout)
+        raise subprocess.TimeoutExpired(argv, timeout)
 
-    mocker.patch("fanops.media_probe.subprocess.run", side_effect=hung)
-    assert probe_dimensions(tmp_path / "a.mp4") == (0, 0, 0.0)
-    assert has_video_stream(tmp_path / "a.mp4") is None
-    assert seen.get("timeout") == 30.0  # the bound is actually wired
+    host = FakeHost(run={"ffprobe": hung})
+    assert probe_dimensions(host, tmp_path / "a.mp4") == (0, 0, 0.0)
+    assert has_video_stream(host, tmp_path / "a.mp4") is None
+    assert bounds == [30.0, 30.0]  # the bound is actually wired
+
+
+@pytest.mark.parametrize(
+    ("picture", "seconds"),
+    [
+        pytest.param("59.530", 59.53, id="its sound runs on after the last picture"),
+        pytest.param("N/A", 60.0, id="a container that does not know the length of its picture"),
+    ],
+)
+def test_a_source_is_as_long_as_its_picture(tmp_path, picture, seconds):
+    """Every window is cut inside the source's length. A window behind the last picture shows a frozen one."""
+
+    def ffprobe(argv, **_):
+        if "stream=codec_type" in argv:
+            return "video\n"
+        length = f"{picture}\n" if "stream=width,height,duration" in argv else ""
+        return f"1920\n1080\n{length}60.000\n"  # the last one is the length of the whole file
+
+    cfg = Config(tmp_path, env={"FANOPS_QUEUE_GATE": "0"}, host=FakeHost(run={"ffprobe": ffprobe}))
+    _put(cfg.inbox / "a.mp4", b"V")
+    led, _ = ingest_drops(Ledger.load(cfg), cfg)
+    [source] = led.sources.values()
+    assert (source.width, source.height, source.duration) == (1920, 1080, seconds)
 
 
 def test_stage_inbox_probe_timeout_stays_in_inbox(tmp_path, mocker):
@@ -185,10 +205,8 @@ def test_stage_inbox_audio_only_still_archived(tmp_path, mocker):
         pytest.param("\n", "a.m4a", False, id="still_false_for_audio_only"),
     ],
 )
-def test_has_video_stream_reads_ffprobe_output(tmp_path, mocker, stdout, filename, expected):
-    cp = subprocess.CompletedProcess(["ffprobe"], 0, stdout=stdout, stderr="")
-    mocker.patch("fanops.media_probe.subprocess.run", return_value=cp)
-    assert has_video_stream(tmp_path / filename) is expected
+def test_has_video_stream_reads_ffprobe_output(tmp_path, stdout, filename, expected):
+    assert has_video_stream(FakeHost(run={"ffprobe": stdout}), tmp_path / filename) is expected
 
 
 def test_download_url_is_time_bounded(tmp_path, mocker):
