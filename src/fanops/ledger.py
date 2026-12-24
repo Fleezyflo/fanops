@@ -38,7 +38,6 @@ from fanops.models import (
 from fanops.models import (
     _POST_TERMINAL_REQUIRES_URL,
     Batch,
-    BatchState,
     Clip,
     ClipState,
     ImportedMedia,
@@ -686,8 +685,7 @@ class Ledger:
     # ECC fix #10: immutable update (model_copy + dict reassignment) instead of in-place `.state =`.
     # Aligns with the project's immutable-data rule and is safe if a model is ever frozen; the dict
     # reassignment makes the new object the one every later reader (and serialization) sees.
-    # MOL-779: optional error_reason= expresses the canary compound write (and every other state+reason
-    # stamp). Kw-only + _UNSET so a bare set_*_state(id, st) leaves error_reason untouched; pass
+    # MOL-779: optional error_reason= writes a state and its reason in one step. Kw-only + _UNSET so a bare set_*_state(id, st) leaves error_reason untouched; pass
     # error_reason=None to clear. MOL-781: set_post_state also carries error_kind= the same way.
     # MOL-812: daemon_transient_retry= is the int counter that used to live in an error_reason prefix.
     def set_source_state(self, uid: str, st: SourceState, *, error_reason=_UNSET) -> None:
@@ -723,12 +721,6 @@ class Ledger:
         if daemon_transient_retry is not _UNSET:
             upd["daemon_transient_retry"] = daemon_transient_retry
         self.posts[uid] = self.posts[uid].model_copy(update=upd)
-
-    def set_batch_state(self, uid: str, st: BatchState, *, error_reason=_UNSET) -> None:
-        upd: dict = {"state": st}
-        if error_reason is not _UNSET:
-            upd["error_reason"] = error_reason
-        self.batches[uid] = self.batches[uid].model_copy(update=upd)
 
     # ---- post-approval gate (caller holds the transaction; in-lock guard => contended/wrong-state is a clean no-op) ----
     def approve_post(self, uid: str, *, now_iso: str, suggested_iso: str | None = None) -> None:
@@ -926,11 +918,6 @@ class Ledger:
                 delete_moments += 1
                 delete_clips += clips_deleted
         return {"delete_moments": delete_moments, "delete_clips": delete_clips, "retire_moments": retire_moments}
-
-    # ---- retire (FIX F55 — now observable) ----
-    def retire_clip(self, clip_id: str) -> None:
-        if clip_id in self.clips:
-            self.clips[clip_id] = self.clips[clip_id].model_copy(update={"state": ClipState.retired})  # ECC fix #10
 
     def is_retired_moment(self, moment_id: str) -> bool:
         m = self.moments.get(moment_id)

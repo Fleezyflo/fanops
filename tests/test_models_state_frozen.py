@@ -2,7 +2,7 @@
 """Freeze the `state` field on Source / Moment / Clip / Post.
 
 Pydantic `Field(frozen=True)` makes a direct `.state =` raise. It does NOT block
-`model_copy(update=…)` — that is how Ledger.set_*_state / retire_clip own the write.
+`model_copy(update=…)` — that is how Ledger.set_*_state own the write.
 Whole-model `ConfigDict(frozen=True)` was declined after re-measure: non-state attrs
 still mutate in place across publish/studio; field-level freeze delivers P2 without
 that blast radius.
@@ -81,7 +81,7 @@ def test_ledger_set_state_owners_still_work(tmp_path):
     assert led.moments["mom_1"].state is MomentState.clipped
     assert led.clips["clip_1"].state is ClipState.captioned
     assert led.posts["post_1"].state is PostState.queued
-    led.retire_clip("clip_1")
+    led.set_clip_state("clip_1", ClipState.retired)
     assert led.clips["clip_1"].state is ClipState.retired
 
 

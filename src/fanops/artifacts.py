@@ -216,7 +216,7 @@ def is_transient_error(reason: str | None) -> bool:
     toolchain/corrupt/ceiling. Empty and unmatched reasons fall through to ``True``
     (auto-resume) — deliberate, not a silent-recovery bug.
 
-    Branch order is load-bearing. The live canary
+    Branch order is load-bearing. The real reason
     ``"whisper timed out after 5400s (attempt 3/3)"`` matches both ``"timed out"``
     (transient) and ``"attempt 3/3"`` (non-transient); the ceiling check precedes the
     timeout check so the verdict is non-transient. Do not reorder without updating

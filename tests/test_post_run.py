@@ -897,7 +897,7 @@ def test_publish_due_refuses_a_post_under_retired_lineage(tmp_path, monkeypatch,
             state=MomentState.retired,
         )
     )
-    led.retire_clip("c_clip")  # predicate 1: the CLIP is retired
+    led.set_clip_state("c_clip", ClipState.retired)  # predicate 1: the CLIP is retired
     led.clips["c_mom"].parent_id = "mom_ret"  # predicate 2: the parent MOMENT is retired
     led.clips.pop("c_gone")  # predicate 3: p_gone's parent_id names NO clip row
     _http_media(led, "p_ok", "p_clip", "p_mom", "p_gone")
@@ -1075,7 +1075,7 @@ def test_publish_now_refuses_post_under_retired_lineage(tmp_path, monkeypatch, m
     _write_accounts(cfg, [_acct_row("@a", "active")])
     _queued(led, cfg, pid="p_ok", cid="c_ok", when="2026-06-02T18:00:00Z")
     _queued(led, cfg, pid="p_ret", cid="c_ret", when="2026-06-02T18:00:00Z")
-    led.retire_clip("c_ret")
+    led.set_clip_state("c_ret", ClipState.retired)
     _http_media(led, "p_ok", "p_ret")
     log = _wire_live(mocker)
     qualify_all(cfg)

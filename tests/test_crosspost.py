@@ -238,7 +238,7 @@ def test_crosspost_skips_held_and_retired(tmp_path, mocker):
     assert led.posts == {}
     # retired moment lineage also skipped
     led.clips["clip_1"] = led.clips["clip_1"].model_copy(update={"state": ClipState.captioned})
-    led.retire_clip("clip_1")
+    led.set_clip_state("clip_1", ClipState.retired)
     led = crosspost_clips(led, cfg, Accounts.load(cfg), base_time="2026-06-02T18:00:00Z")
     assert led.posts == {}
 

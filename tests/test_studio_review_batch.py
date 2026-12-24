@@ -212,7 +212,7 @@ def _editable(led, cfg):
     return next(c for c in review_buckets(led, Accounts.load(cfg), cfg, now=NOW) if c.bucket == "editable")
 
 
-def test_header_card_carries_targets_state_created(tmp_path):  # B3
+def test_header_card_carries_targets_created(tmp_path):  # B3
     cfg = Config(root=tmp_path)
     _seed_accounts(cfg, ("a", "b"))
     led = Ledger.load(cfg)
@@ -220,7 +220,7 @@ def test_header_card_carries_targets_state_created(tmp_path):  # B3
     led.add_batch(Batch(id="batch_x", name="Launch", target_accounts=["a"], created_at="2026-06-22T00:00:00Z"))
     _await(led, "p_a", "clip_1", "a", batch_id="batch_x")
     card = _editable(led, cfg)
-    assert card.batch_targets == ["a"] and card.batch_state == "open" and card.batch_created == "2026-06-22T00:00:00Z"
+    assert card.batch_targets == ["a"] and card.batch_created == "2026-06-22T00:00:00Z"
 
 
 def test_header_unbatched_fields_empty(tmp_path):  # B3 byte-identity
@@ -230,12 +230,7 @@ def test_header_unbatched_fields_empty(tmp_path):  # B3 byte-identity
     _lineage(led)
     _await(led, "p_a", "clip_1", "a")
     card = _editable(led, cfg)
-    assert (
-        card.batch_targets == []
-        and card.batch_state is None
-        and card.batch_created is None
-        and card.batch_excluded == 0
-    )
+    assert card.batch_targets == [] and card.batch_created is None and card.batch_excluded == 0
 
 
 def test_excluded_counts_active_accounts_outside_target(tmp_path):  # B4

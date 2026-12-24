@@ -144,8 +144,6 @@ allowed_imports = [
 ]
 # The imports that break the rule today. A new one fails, and so does a line here that matches no import any more.
 ignored_imports = [
-  "fanops.canary -> fanops.studio.actions_common",
-  "fanops.canary_baseline -> fanops.studio.actions_common",
   "fanops.health_model -> fanops.studio.views_review",
   "fanops.init_flow -> fanops.studio.golive",
   "fanops.post.publish_requeue -> fanops.studio.views_common",

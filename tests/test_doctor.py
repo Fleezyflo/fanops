@@ -655,12 +655,13 @@ def test_daemon_backlog_ignores_retired_lineage_past_due(tmp_path):
     from datetime import datetime, timedelta
 
     from fanops.ledger import Ledger
+    from fanops.models import ClipState
 
     PAST = (datetime.now(UTC) - timedelta(hours=6)).isoformat()
     cfg = Config(root=tmp_path)
     _seed_queued_post(cfg, when=PAST)
     led = Ledger.load(cfg)
-    led.retire_clip("c1")
+    led.set_clip_state("c1", ClipState.retired)
     led.save()
     c = doctor._daemon_liveness_check(cfg, status_reader=_fresh_daemon_reader)
     assert c["ok"] is True
@@ -694,6 +695,7 @@ def test_daemon_backlog_hint_includes_queue_breakdown(tmp_path):
     from datetime import datetime, timedelta
 
     from fanops.ledger import Ledger
+    from fanops.models import ClipState
 
     PAST = (datetime.now(UTC) - timedelta(hours=6)).isoformat()
     cfg = Config(root=tmp_path)
@@ -702,7 +704,7 @@ def test_daemon_backlog_hint_includes_queue_breakdown(tmp_path):
     _seed_queued_post(cfg, when=PAST, account="gone", pid="p_parked", cid="c_parked")
     _seed_queued_post(cfg, when=PAST, account="live", pid="p_lineage", cid="c_lineage")
     led = Ledger.load(cfg)
-    led.retire_clip("c_lineage")
+    led.set_clip_state("c_lineage", ClipState.retired)
     led.save()
     c = doctor._daemon_liveness_check(cfg, status_reader=_fresh_daemon_reader)
     assert c["ok"] is False

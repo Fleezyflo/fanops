@@ -98,7 +98,7 @@ def test_missing_ancestor_fails_closed(tmp_path):
 
 
 def test_intrinsic_post_retirement_suppresses(tmp_path):
-    """The canary shape: the lineage is fully live, the POST itself is retired."""
+    """The lineage is fully live, the POST itself is retired."""
     led = _led(tmp_path)
     _moment(led, "mom_live")
     _clip(led, "clip_live", "mom_live")

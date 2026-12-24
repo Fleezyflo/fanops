@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import math as _math
 
 
 def _http_url(s: str) -> str:
@@ -13,28 +12,6 @@ def _http_url(s: str) -> str:
     if not s.startswith(("http://", "https://")):
         raise argparse.ArgumentTypeError(f"url must be http(s)://, got {s[:60]!r}")
     return s
-
-
-def _parse_segments(s: str) -> list:
-    # argparse `type=` callback: a malformed value raises ArgumentTypeError, so argparse exits 2 with a clean
-    # usage message instead of letting float() throw an uncaught traceback. Non-finite bounds (nan/inf) are
-    # rejected HERE so they can never reach the identity-bearing canonical JSON (canary Phase 8).
-    out = []
-    for part in (s or "").split(","):
-        part = part.strip()
-        if not part:
-            continue
-        a, sep, b = part.partition("-")
-        if not sep:
-            raise argparse.ArgumentTypeError(f"segment {part!r} must be 't0-t1' (dash-separated seconds)")
-        try:
-            a_f, b_f = float(a), float(b)
-        except ValueError:
-            raise argparse.ArgumentTypeError(f"segment {part!r} has non-numeric bounds") from None
-        if not (_math.isfinite(a_f) and _math.isfinite(b_f)):
-            raise argparse.ArgumentTypeError(f"segment {part!r} bounds must be finite (no nan/inf)")
-        out.append((a_f, b_f))
-    return out
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -326,32 +303,4 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="skip the daemon freshness kickstart (leave a running daemon on its current code)",
     )
-    p_can = sub.add_parser(
-        "canary", help="isolated single-lineage publish-path probe (prepare/discard/cancel + baseline/compare)"
-    )
-    can_sub = p_can.add_subparsers(dest="canary_cmd", required=True)
-    p_cprep = can_sub.add_parser(
-        "prepare", help="mint ONE isolated canary Source+Moment+Clip+Batch (0 Posts, 0 Renders)"
-    )
-    p_cprep.add_argument("--media", required=True)
-    p_cprep.add_argument("--handle", default="fanops_canary")
-    p_cprep.add_argument("--run-label", default=None)
-    p_cprep.add_argument("--start", required=True)
-    p_cprep.add_argument("--end", default=None)
-    p_cprep.add_argument("--segments", default=None, type=_parse_segments, help='"t0-t1,t2-t3"')
-    p_cprep.add_argument("--caption", required=True)
-    p_cprep.add_argument("--hashtag", action="append", default=[])
-    p_cprep.add_argument("--hook", default=None)
-    p_cprep.add_argument("--plan-only", action="store_true")
-    p_cdisc = can_sub.add_parser("discard", help="pre-mint only: retire the canary lineage, close its batch")
-    p_cdisc.add_argument("run_id")
-    p_ccanc = can_sub.add_parser("cancel", help="retire an awaiting/queued canary Post before any network acceptance")
-    p_ccanc.add_argument("post_id")
-    p_ccanc.add_argument("--reason", required=True)
-    p_cbase = can_sub.add_parser("baseline", help="capture a read-only CANDIDATE multilayer posts baseline")
-    p_cbase.add_argument("--output", required=True)
-    p_ccmp = can_sub.add_parser(
-        "compare", help="compare the live ledger against a baseline manifest (non-zero exit on mismatch)"
-    )
-    p_ccmp.add_argument("--baseline", required=True)
     return parser

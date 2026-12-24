@@ -104,8 +104,6 @@ def dispatch(args, cfg: Config) -> int:
         return cli.cmd_autopilot(cfg, args)
     if args.cmd == "up":
         return cli.cmd_up(cfg, args)
-    if args.cmd == "canary":
-        return cli.cmd_canary(cfg, args)
     if args.cmd == "gc":
         return cli.cmd_gc(cfg, args.keep_days if args.keep_days is not None else cfg.gc_keep_days)
     if args.cmd == "resolve":

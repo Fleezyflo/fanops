@@ -4,7 +4,7 @@ import pytest
 from fanops.batches import create_batch
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Batch, BatchState, batch_id
+from fanops.models import Batch, batch_id
 
 
 def _led(tmp_path):
@@ -14,12 +14,7 @@ def _led(tmp_path):
 def test_batch_defaults():
     b = Batch(id="b1", name="Launch week")
     assert b.target_accounts == []  # [] == ALL-ACTIVE-ACCOUNTS sentinel (== today's fan-out)
-    assert b.state is BatchState.open  # born open
     assert b.created_at is None and b.error_reason is None
-
-
-def test_batch_state_members():
-    assert {s.value for s in BatchState} == {"open", "closed", "error"}
 
 
 def test_batch_id_is_deterministic_and_content_addressed():
@@ -53,7 +48,7 @@ def test_create_batch_normalizes_and_is_idempotent(tmp_path):
 def test_create_batch_empty_target_is_all_sentinel(tmp_path):
     led = _led(tmp_path)
     b = create_batch(led, name="all", target_accounts=[], now_iso="2026-06-21T00:00:00.000001Z")
-    assert b.target_accounts == [] and b.state is BatchState.open
+    assert b.target_accounts == []
 
 
 def test_batches_for_account(tmp_path):
@@ -68,7 +63,7 @@ def test_batches_for_account(tmp_path):
 def test_create_batch_zero_active_target_sets_error_reason(tmp_path):
     # A target naming NO active handle is a diagnosable zero-result batch (crosspost would skip every
     # surface -> 0 posts, silently). Surface it via error_reason; the batch STILL mints (operator may
-    # re-activate the handle later), state stays open — advisory, not fatal.
+    # re-activate the handle later) — advisory, not fatal.
     led = _led(tmp_path)
     b = create_batch(
         led,
@@ -77,7 +72,7 @@ def test_create_batch_zero_active_target_sets_error_reason(tmp_path):
         now_iso="2026-06-21T00:00:00.000001Z",
         active_handles={"markmakmouly"},
     )
-    assert "ghost" in (b.error_reason or "") and b.state is BatchState.open
+    assert "ghost" in (b.error_reason or "")
 
 
 def test_create_batch_active_handles_none_is_byte_identical(tmp_path):

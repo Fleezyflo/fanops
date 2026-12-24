@@ -523,46 +523,6 @@ def cmd_resolve(cfg: Config, args) -> int:
     return 0
 
 
-def cmd_canary(cfg: Config, args) -> int:
-    """Isolated canary tooling — never touches advance/crosspost/publish/reconcile/Zernio/HTTP."""
-    from fanops import canary, canary_baseline
-
-    sub = args.canary_cmd
-    if sub == "prepare":
-        segs = args.segments or None  # already parsed + validated by argparse (type=_parse_segments)
-        res = canary.prepare_canary_lineage(
-            cfg,
-            media_path=args.media,
-            handle=args.handle,
-            run_label=args.run_label,
-            start=args.start,
-            end=args.end,
-            segments=segs,
-            caption=args.caption,
-            hashtags=args.hashtag or [],
-            hook=args.hook,
-            plan_only=args.plan_only,
-        )
-    elif sub == "discard":
-        res = canary.discard_canary(cfg, args.run_id)
-    elif sub == "cancel":
-        res = canary.cancel_canary_post(cfg, args.post_id, reason=args.reason)
-    elif sub == "baseline":
-        res = canary_baseline.capture_canary_baseline(cfg, output=args.output)
-    elif sub == "compare":
-        res = canary_baseline.compare_canary_baseline(cfg, baseline=args.baseline)
-    else:
-        print(f"unknown canary subcommand: {sub!r}", file=sys.stderr)
-        return 2
-    if not res.ok:
-        print(f"canary {sub}: {res.error}", file=sys.stderr)
-        return 2
-    print(json.dumps(res.detail or {}, indent=1, default=str))
-    if sub == "compare" and (res.detail or {}).get("mismatch"):
-        return 1  # non-zero exit on baseline mismatch
-    return 0
-
-
 def cmd_audit(cfg: Config, args) -> int:
     """(R3/D7) `fanops audit tail [-n 20]` — print the last N lines of the operator
     audit log. Read-only; missing log -> 0 with a clear note."""
