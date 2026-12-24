@@ -88,7 +88,6 @@ class EnvVar:
 BoolEnv = Annotated[str, BeforeValidator(_validate_bool_word), EnvVar(bool_word=True)]
 BoolFlag = Annotated[str, BeforeValidator(_validate_bool_word), EnvVar(bool_word=True, studio=True, operator_flag=True)]
 LiveSwitch = Annotated[str, BeforeValidator(_validate_bool_word), EnvVar(bool_word=True, studio=True)]
-StudioStr = Annotated[str, EnvVar(studio=True)]
 StudioOpt = Annotated[str | None, EnvVar(studio=True)]
 BootstrapOpt = Annotated[str | None, EnvVar(kind="bootstrap")]
 ProcessOpt = Annotated[str | None, EnvVar(kind="process")]

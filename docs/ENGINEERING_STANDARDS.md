@@ -162,7 +162,7 @@ Hard rules, mechanically held (see `docs/ENFORCEMENT.md` and `tests/CLAUDE.md`):
 - **Evidence:** the tests build `Config(root=tmp_path)`; `Config(root, env=…)` takes the environment as a value, so no test has to change the process.
 
 ### STD-TEST-04 — a marker is a lane contract, not a label — **[OWNED]**
-- **Rule:** the four markers each map to exactly one CI lane and mean exactly one thing: `integration` (**must** run in the e2e lane — a skip becomes a **failure** under `FANOPS_REQUIRE_E2E=1`), `slow` (cross-face proofs, e2e lane), `ci_hook_regression` (proves the skip→fail hook; excluded from the normal e2e run), `asr` (nightly-only, needs the heavy extra). Every test under `tests/integration/` **must** carry the `integration` marker.
+- **Rule:** the markers each map to exactly one CI lane and mean exactly one thing: `integration` (**must** run in the e2e lane — a skip becomes a **failure** under `FANOPS_REQUIRE_E2E=1`), `ci_hook_regression` (proves the skip→fail hook; excluded from the normal e2e run), `asr` (nightly-only, needs the heavy extra). Every test under `tests/integration/` **must** carry the `integration` marker.
 - **Rationale:** markers are the only thing routing a test to a lane; an unmarked integration test silently runs in the hermetic unit lane and its real-toolchain assertions never execute.
 - **Evidence:** `pyproject.toml [tool.pytest] markers`; `tests/conftest.py` (the `pytest_runtest_makereport` skip→fail hookwrapper); **#666** `test(ci): ratchet — every tests/integration/ test must carry the integration marker` (this closed the previously-unmarked `test_variation_render.py`).
 
@@ -309,12 +309,6 @@ Owned by real mechanisms (`tests/test_secret_provider.py`, `tests/test_secret_wr
 - **A residual is acceptable only** when zero/low-reachability, contained (ideally regression-locked), and documented **with an owner**. *"A deferral is not a discharge."*
 - **Accepted residual over disproportionate change** — measure reachability before forcing a broad fix.
 - **Prefer the smallest correct solution** — over-engineering is rejected on the record.
-
-### Standards-layer residuals (this document's own, registered here)
-
-| ID | Residual | Why accepted | Containment | Owner |
-|---|---|---|---|---|
-| `STD-RESIDUAL-2` | the `slow` marker has no generative criterion (a closed set of named files) | a runtime threshold would be arbitrary; the set is small and reviewed | 4 named files; lane routing is explicit | operator |
 
 ---
 

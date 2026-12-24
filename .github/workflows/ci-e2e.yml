@@ -56,11 +56,6 @@ jobs:
         run: >-
           uv run pytest -q -m "integration and not ci_hook_regression and not asr and not macos_only" -rs
           --durations=25 --durations-min=1.0
-      # The closed-loop proofs marked @pytest.mark.slow. The unit job deselects them, so they run only here.
-      - name: Slow cross-face proofs (hermetic — no real toolchain required)
-        env:
-          FANOPS_REQUIRE_STUDIO: "1"
-        run: uv run pytest -q -m slow --durations=25 --durations-min=1.0
 
   launchd-e2e:
     # The launchd daemon-reload tests the ubuntu job deselects.

@@ -13,6 +13,8 @@ from fanops.ledger import Ledger
 from fanops.models import ClipState, Moment, MomentState, Source
 from tests.fakes import FakeHost, writes
 
+CENTRED = {"FANOPS_SMART_FRAMING": "0"}  # a plain centred crop, cut by one ffmpeg
+
 
 def _muxer_strict_ffmpeg(cmd, **kw):
     """A fake ffmpeg that behaves like the REAL binary w.r.t. the output muxer: it infers the
@@ -36,12 +38,6 @@ def _render(ffmpeg, tmp_path, dst):
     return render_reframed(host, str(tmp_path / "s.mp4"), str(dst), 0.0, 7.0, src_w=1920, src_h=1080)
 
 
-@pytest.fixture(autouse=True)
-def _cv_off(monkeypatch):
-    monkeypatch.setenv("FANOPS_CREATIVE_VARIATION", "0")
-    monkeypatch.setenv("FANOPS_SMART_FRAMING", "0")  # blind centered crop, single-pass path
-
-
 def _seed(cfg):
     led = Ledger.load(cfg)
     led.add_source(
@@ -57,7 +53,7 @@ def _seed(cfg):
 
 # --- RED 1: a subprocess failure that has ALREADY written a partial file must leave NO torn file at dst ---
 def test_partial_write_then_nonzero_leaves_no_file_at_dst(tmp_path):
-    cfg = Config(tmp_path, host=_mac(writes(b"PARTIAL-TORN-MUX", 1)))
+    cfg = Config(tmp_path, env=CENTRED, host=_mac(writes(b"PARTIAL-TORN-MUX", 1)))
     led = _seed(cfg)
 
     # ffmpeg writes a PARTIAL/corrupt payload to its output path, THEN reports failure (rc=1).
@@ -77,7 +73,7 @@ def test_partial_write_then_nonzero_leaves_no_file_at_dst(tmp_path):
 
 # --- RED 2: happy path still lands the COMPLETE file at the exact dst + stamps the fingerprint sidecar ---
 def test_happy_path_lands_complete_file_and_fingerprint(tmp_path):
-    cfg = Config(tmp_path, host=_mac(writes(b"COMPLETE-CLIP-BYTES")))
+    cfg = Config(tmp_path, env=CENTRED, host=_mac(writes(b"COMPLETE-CLIP-BYTES")))
     led = _seed(cfg)
     led, c = render_moment(led, cfg, "mom_1")
     real_dst = cfg.clips / f"{c.id}.mp4"
@@ -143,7 +139,7 @@ def test_empty_rc0_rerender_does_not_adopt_prior_mp4(tmp_path):
     # A re-render whose ffmpeg exits 0 but writes a 0-byte temp must not os.replace, and must not
     # report rc 0. Otherwise the pre-existing dst still has size > 0, render_moment stamps the NEW
     # fingerprint on the OLD bytes, and later passes skip.
-    cfg = Config(tmp_path, host=_mac(writes(b"")))
+    cfg = Config(tmp_path, env=CENTRED, host=_mac(writes(b"")))
     led = _seed(cfg)
     cid = child_id("clip", "mom_1", "9:16")
     dst = cfg.clips / f"{cid}.mp4"

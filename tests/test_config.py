@@ -406,13 +406,9 @@ def test_settings_poster_empty_ok_at_boundary(tmp_path):
     assert Config(tmp_path, env={}).settings.poster_backend() == "dryrun"
 
 
-def test_settings_bool_typo_raises_at_boundary(monkeypatch):
-    from pydantic import ValidationError
-
-    monkeypatch.setenv("FANOPS_SMART_FRAMING", "maybee")
-    with pytest.raises(ValidationError) as ei:
-        _validate_settings()
-    assert "FANOPS_SMART_FRAMING" in str(ei.value)
+def test_settings_bool_typo_raises_at_boundary(tmp_path):
+    with pytest.raises(ControlFileError, match="FANOPS_SMART_FRAMING"):
+        _ = Config(tmp_path, env={"FANOPS_SMART_FRAMING": "maybee"}).settings
 
 
 def test_settings_bool_empty_and_off_words_ok_at_boundary(tmp_path):

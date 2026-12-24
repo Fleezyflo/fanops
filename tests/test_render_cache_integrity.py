@@ -8,8 +8,6 @@ import threading
 import time
 from pathlib import Path
 
-import pytest
-
 from fanops.clip import render_moment
 from fanops.config import Config
 from fanops.keyframes import _cache_dir_for, _window_cache_key, extract_frames_grid, extract_keyframes
@@ -18,14 +16,8 @@ from fanops.models import ClipState, Moment, MomentState, Source
 from tests.fakes import FakeHost, video_tools
 
 
-@pytest.fixture(autouse=True)
-def _hermetic_render_env(monkeypatch):
-    monkeypatch.setenv("FANOPS_CREATIVE_VARIATION", "0")
-    monkeypatch.setenv("FANOPS_SMART_FRAMING", "0")
-
-
 def _seed_moment(tmp_path, host=None):
-    cfg = Config(root=tmp_path, host=host)
+    cfg = Config(tmp_path, env={"FANOPS_SMART_FRAMING": "0"}, host=host)
     led = Ledger.load(cfg)
     led.add_source(
         Source(id="src_1", source_path=str(cfg.sources / "src_1.mp4"), width=1920, height=1080, duration=120.0)

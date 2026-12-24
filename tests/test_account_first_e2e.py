@@ -1,6 +1,6 @@
 # tests/test_account_first_e2e.py — Account-First Studio: the ONE cross-face end-to-end test (E1).
 # Walks a named, account-targeted ingest batch all the way to a queued, strictly-future post for ONLY the
-# targeted account. Slow UNIT (`@pytest.mark.slow` — CI `e2e` job runs it; unit job deselects).
+# targeted account.
 # fully deterministic: time injected at every seam, ffmpeg faked, dryrun-FORCED, stops at `queued` (never publishes).
 #   create_batch -> batch-stamped Source -> moment/captioned clip -> crosspost (batch-target skip, casting
 #   OFF) -> posts born ONLY for the targeted account with Post.batch_id denormalized + awaiting_approval
@@ -8,8 +8,6 @@
 import json
 import subprocess
 from datetime import UTC, datetime
-
-import pytest
 
 from fanops.accounts import Accounts
 from fanops.batches import create_batch
@@ -19,9 +17,6 @@ from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, PostState, Source
 from fanops.studio.actions_approve import approve_posts
 from fanops.timeutil import parse_iso
-
-pytestmark = pytest.mark.slow
-
 
 FIXED = "2026-06-21T00:00:00.000001Z"
 FIXED_DT = datetime(2026, 6, 21, tzinfo=UTC)

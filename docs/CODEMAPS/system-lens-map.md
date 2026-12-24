@@ -278,15 +278,15 @@ id that falls open (`studio/personas.py::delete_persona`).
 
 **Lever/vocabulary machinery + consistency.** One registry `LEVER_REGISTRY` (`persona_levers.py::LEVER_REGISTRY`) is the
 UPSTREAM of three projections: the validation vocabularies (`personas.CONTENT_FOCUS/ENERGY_LEVELS/HOOK_ANGLES`
-= `_lever_vocab(...)` `personas.py::CONTENT_FOCUS`), the compile+derive clause maps
-(`persona_directives._FOCUS_CLAUSE/_ENERGY_CLAUSE/_ANGLE_CLAUSE/_FOCUS_PROFILE/_ENERGY_FRAMING`
+= `_lever_vocab(...)` `personas.py::CONTENT_FOCUS`), the clause maps
+(`persona_directives._FOCUS_CLAUSE/_ENERGY_CLAUSE/_ANGLE_CLAUSE`
 `persona_directives.py::_FOCUS_CLAUSE`), and the operator catalog (`lever_catalog` → `build_catalog`
 `persona_directives.py::lever_catalog`). Coherence is a SEPARATE facet declaration
 `PERSONA_EDITABLE_CHANNELS` (`persona_levers.py::PERSONA_EDITABLE_CHANNELS`) mapping each editable field to the output channel(s) it
 owns, enforced by the "≤1 owner per channel" rule; `compose_breakdown`/`manifest` derive the live "what this
 persona produces" from the SAME resolvers the pipeline runs (`persona_directives.py::compose_breakdown`, `persona_directives.py::manifest`) — so the
 operator view cannot drift from output. Pinned by `tests/test_persona_lever_coherence.py`,
-`test_persona_lever_editor_parity.py`, `test_persona_lever_registry.py`, `test_persona_cut_derivation.py`.
+`test_persona_lever_editor_parity.py`, `test_persona_lever_registry.py`.
 
 ### 3.5 Feedback — does performance flow back into persona fields?
 

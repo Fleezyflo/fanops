@@ -315,6 +315,7 @@ def test_edit_drawer_is_the_clean_five_lever_set(tmp_path):
         'name="energy"',
     ):
         assert gone not in drawer, f"hidden control still in the edit drawer: {gone}"
+    assert "crop" not in drawer  # no persona sets how a clip is cropped
 
 
 def test_niche_lives_in_the_editable_zone(tmp_path):

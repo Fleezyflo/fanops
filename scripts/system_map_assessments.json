@@ -1639,14 +1639,6 @@
   "result": "None directly.",
   "useful": "Yes. These are the fields the count looks at."
  },
- "class:tests.integration.test_publish_track_loop.test_live_published_post_reaches_analyzed._OkPoster": {
-  "hash": "4316c247757954d47f4c3bef397bb84d38ff3d207348180cd1cba78491d7f750",
-  "stage": "metrics",
-  "works": "A provider that accepts the post and returns an id and a link.",
-  "used": "Used by `test_live_published_post_reaches_analyzed`.",
-  "result": "None directly.",
-  "useful": "Partly. The same class stands in `test_post_run`."
- },
  "class:tests.keyring_fake.MemKeyring": {
   "hash": "b07a3758a59450352625cf3c9519b13222901d524b440c64afb4686a6b46c9bc",
   "stage": "config",
@@ -4264,9 +4256,9 @@
   "useful": "Not today. Each search costs much of the free daily quota, so the number of tags per day will be small."
  },
  "job:ci-e2e.yml/e2e": {
-  "hash": "bd2c4ad33add648a8e8a5e2ccb0fcdcb699994c3107f1828ff5ec9cccad74015",
+  "hash": "a10cd0f74e50d4352d0368f660522eecf4ea0fa2400db5ea235cb4eca078c604",
   "stage": "infra-ci",
-  "works": "Installs ffmpeg, espeak and whisper's tiny model, runs every integration test except the launchd and [asr] ones, then the tests marked slow. A skipped integration test counts as a failure.",
+  "works": "Installs ffmpeg, espeak and whisper's tiny model and runs every integration test except the launchd and [asr] ones. A skipped one counts as a failure.",
   "used": "Nightly, on Ubuntu, through `ci-e2e.yml`.",
   "result": "Proves that a spoken video becomes a captioned vertical clip with the real tools.",
   "useful": "Yes. It is the only full run of ingest, transcribe, cut and publish against real binaries."
@@ -4304,10 +4296,10 @@
   "useful": "Yes. It is the only check that runs the page's JavaScript."
  },
  "job:ci.yml/unit": {
-  "hash": "35f678c16f8cf22cb96361c2db08feedce82894b694d6fa15c865d4997e29794",
+  "hash": "40a3703c8f0edbc6fa3c2d52d96dd43222915ecd2686ab05df40a1263981a0a7",
   "stage": "infra-ci",
   "works": "Scans the PR's commits for secrets, checks the lock file, then runs lint, format, types, a vulnerability audit and the whole unit suite in parallel. Last, it proves that a skipped end-to-end test would fail.",
-  "used": "Required to merge. It runs every test that is not marked integration, slow or smoke.",
+  "used": "Required to merge. It runs every test that is not marked integration or smoke.",
   "result": "Catches nearly every regression in the product before it is deployed.",
   "useful": "Yes. It carries almost all of the safety. Its lint, format and type steps repeat what the commit hooks and `make types` do locally, on purpose, since hooks can be skipped."
  },
@@ -4384,7 +4376,7 @@
   "useful": "Yes. It makes a local test run mean the same as CI."
  },
  "make:test": {
-  "hash": "95edd2111ab049a89ff58c26d468b461288a646d40397be4b4e87e7d6708976a",
+  "hash": "e0abab3abe1e564cc014a172a52016994d9278dc103db0b5a2394712b7b67b52",
   "stage": "infra-ci",
   "works": "Runs the unit tests that testmon says the local changes affect. The first run in a checkout runs the whole unit selection once to build that data.",
   "used": "Run before every push. testmon follows Python code only, so template and document tests have to be named by hand.",
@@ -5264,7 +5256,7 @@
   "useful": "Yes. The YouTube channel tokens live only here. `CLAUDE_CODE_OAUTH_TOKEN` is not in `SECRET_KEYS`, so that one stays a plain line in `.env`."
  },
  "module:fanops.settings": {
-  "hash": "260b17c0c0a630da04e259844522f258ae0ee0f010c4a377856a0f16f9a2b0ba",
+  "hash": "92042bd46cee2058913cc0e4e8c806ca64bd5e238a0452b95464948bf42cbc00",
   "stage": "config",
   "works": "Declares every setting once with type, default and marks for the Studio, and checks the environment strictly.",
   "used": "`Config.settings`, `fanops config`, the doctor and the Go-Live switches. Most of the running code still reads the older properties of `config.py`.",
@@ -5919,14 +5911,6 @@
   "result": "The parts work together.",
   "useful": "Yes. It is the only test in which the real speech model and ffmpeg follow each other. `real_transcript_signal` is called only here."
  },
- "module:tests.integration.test_publish_track_loop": {
-  "hash": "b0fdbd6ef29fdd99dbae28e6932de1c41f68233251e4c0f11363779c77ceda95",
-  "stage": "metrics",
-  "works": "Follows a post from sending to its measured result.",
-  "used": "Runs only at night; a failure there blocks nothing.",
-  "result": "The loop closes: what is sent is also measured.",
-  "useful": "Yes. The gap between the two had not been tested anywhere. It needs no real tool, so it could run on every pull request."
- },
  "module:tests.integration.test_studio_real": {
   "hash": "bd911f500c1748a968d679f0f8efe27fc8e887f8ae3577c446428a2b7e162dfd",
   "stage": "review",
@@ -5968,10 +5952,10 @@
   "useful": "Yes. Since a post without three tags is held, every test that expects a send needs it."
  },
  "module:tests.test_account_first_e2e": {
-  "hash": "345dbd37ff60766d0e05270ccbb5daa6272b00657c249a869e4c93e057dbf857",
+  "hash": "3bcae40cba5da097dda2f43ef16d3958493516f605642f8c20c0e5e350113b34",
   "stage": "ingest",
   "works": "Follows a named upload for one account from the video to an approved post with a time.",
-  "used": "Runs only at night; a failure there blocks nothing. Most of its calls go to `batches`.",
+  "used": "Runs on every pull request. Most of its calls go to `batches`.",
   "result": "A video reaches only the accounts it was meant for.",
   "useful": "Yes. It crosses most modules with one story."
  },
@@ -6264,7 +6248,7 @@
   "useful": "Yes. Leftover files used to stay on the disk for ever."
  },
  "module:tests.test_config": {
-  "hash": "5cf83309fc1eca6c58df745eca1b543dfce50d210bf1aceb9dc290cbcdaf6184",
+  "hash": "281fe50fd50f817a5f227fd5a15ef818318cc4c38ed3372594a7001079e32579",
   "stage": "config",
   "works": "Covers most settings: the default, what counts as on, limits, and wrong values. Two configurations must not see each other's.",
   "used": "Runs on every pull request. Most of its calls go to `config`.",
@@ -6896,7 +6880,7 @@
   "useful": "Partly. A setup command is run once in the life of an installation."
  },
  "module:tests.test_integration_marker_guard": {
-  "hash": "095ed1d1787dc91a9f8bf5f8b1628d878a960d3de7bf2799b02849e7641867eb",
+  "hash": "a8b09b3dc971e323e25d886933f56dafa317312411e2945d802a7f52a82da6b3",
   "stage": "infra-ci",
   "works": "Checks that every test with real tools carries its mark.",
   "used": "Runs on every pull request.",
@@ -7352,10 +7336,10 @@
   "useful": "Yes. The same post is sent without the pause, which proves that the pause is what holds it."
  },
  "module:tests.test_per_persona_e2e": {
-  "hash": "753fd3b91b6b6fa71c75eb4cb2164eeaa0d0dfdea5f4f32d8aa64d2b9166ca8b",
+  "hash": "eb15c33c8db8494fb67b232f21391486c99d23919182c35e12d33f5eaf37a46d",
   "stage": "moments",
   "works": "Follows two personas from the choice of moments to posts, and a measured result back to its hook.",
-  "used": "Runs only at night; a failure there blocks nothing. Most of its calls go to `agentstep`.",
+  "used": "Runs on every pull request. Most of its calls go to `agentstep`.",
   "result": "Every account gets its own clips.",
   "useful": "Yes. It covers the closed loop, though learning from it is switched off."
  },
@@ -7816,7 +7800,7 @@
   "useful": "Yes. A few videos of the catalogue show two people sitting apart, and a centred crop would show neither."
  },
  "module:tests.test_render_atomicity": {
-  "hash": "6b706d7c04e651d56c77566d5ace71df286c150972a430848e6cff7c6a0a1836",
+  "hash": "153b2ea9789c903d41bf3a30552f9c908ddf522eb5d8bf3787f0bfe981098ca3",
   "stage": "clip-render",
   "works": "Checks that a broken render never leaves a file or replaces a good one, with a fake and with the real ffmpeg.",
   "used": "Runs on every pull request; its parts with real tools run only at night. Most of its calls go to `clip_ffmpeg`.",
@@ -7824,7 +7808,7 @@
   "useful": "Yes. The fake refuses a wrong file ending, as the real one does."
  },
  "module:tests.test_render_cache_integrity": {
-  "hash": "89f8356c1c0bfa08a0d7c44adc58e44813349a77bcc8246791d2615b58be1987",
+  "hash": "70cf12fceaf5d8b492099ec145f992986951b6311a2b14eb406a2f0d8c14993f",
   "stage": "clip-render",
   "works": "Checks that one clip is rendered once even when two processes ask, and that half-finished stills are not used.",
   "used": "Runs on every pull request. Most of its calls go to `keyframes`.",
@@ -8456,7 +8440,7 @@
   "useful": "No. Nothing opens the panel any more. The saving it tests is covered by `test_studio_personas`."
  },
  "module:tests.test_studio_personas": {
-  "hash": "73f79abcb03ea547dc00e341875c8f2880294a8259613d8d333bbb72f357d7b6",
+  "hash": "33d6e393b1ab56acc9deebcab3c0155f5a7aefc345efc2ff2b328d4d891eab67",
   "stage": "config",
   "works": "Checks the Personas page and its actions: create, change, delete, link, and a clear message for wrong input.",
   "used": "Runs on every pull request. Most of its calls go to `studio.personas`.",
@@ -11776,15 +11760,15 @@
   "useful": "Yes. It costs three lines, and it lets the publishing client be tested without the network."
  },
  "workflow:ci-e2e.yml": {
-  "hash": "c41c16578c3093a3aa8b71f689f00cce5ee1843034999c27f1c01dcbe23932b0",
+  "hash": "aec57ad914f0949ac8d163ff42cc3148a82d1701ee6a3f9eb21abc9648cbbaa2",
   "stage": "infra-ci",
-  "works": "Runs at 04:00 UTC or by hand. One job runs the integration and slow suites on real ffmpeg, whisper and speech synthesis; another runs the launchd tests on a Mac.",
-  "used": "The only place where the integration and slow tests run in full. It never runs on a pull request.",
+  "works": "Runs at 04:00 UTC or by hand. One job runs the integration suite on real ffmpeg, whisper and speech synthesis; another runs the launchd tests on a Mac.",
+  "used": "The only place where the integration tests run in full. It never runs on a pull request.",
   "result": "Shows a day later whether the real tools still make a clip from end to end.",
   "useful": "Partly. It finds breakage that unit tests cannot, but a red run gates nothing, and some of its failures are GitHub having no Mac to give."
  },
  "workflow:ci.yml": {
-  "hash": "d9e6b3a7f40e9f5428575f477eee8b6feba6bab9c02eb091e7266ea51b97641d",
+  "hash": "4eabb826a3e2814b95fe0225ffa72e5a3d038fd1802089d3c80194d7b6727a53",
   "stage": "infra-ci",
   "works": "Runs on every pull request and every push to main. Four parallel jobs: unit, render smoke, studio smoke and an advisory base install. A newer push cancels the run before it.",
   "used": "GitHub requires unit, render smoke and studio smoke before a pull request can merge, and a merge is a deploy.",
@@ -12030,5 +12014,21 @@
   "used": "`clip_ffmpeg` raises it before the file replaces anything, and `clip` puts the clip in `error`. Cuts refused this way: [[log:clip/length_mismatch]].",
   "result": "Half a clip is never posted.",
   "useful": "Yes. A video file that breaks off, for example after an interrupted copy, still says its full length, and ffmpeg cuts what is there without a complaint."
+ },
+ "module:tests.test_publish_track_loop": {
+  "hash": "42d72fd1a4449288b4464e140be036d072cda8581d2bd82241e569352eddfaed",
+  "stage": "metrics",
+  "works": "Follows a post from sending to its measured result.",
+  "used": "Runs on every pull request. Most of its calls go to `run`.",
+  "result": "The loop closes: what is sent is also measured.",
+  "useful": "Yes. No other test follows a post through both steps."
+ },
+ "class:tests.test_publish_track_loop.test_live_published_post_reaches_analyzed._OkPoster": {
+  "hash": "4316c247757954d47f4c3bef397bb84d38ff3d207348180cd1cba78491d7f750",
+  "stage": "metrics",
+  "works": "A provider that accepts the post and returns an id and a link.",
+  "used": "Used by `test_live_published_post_reaches_analyzed`.",
+  "result": "None directly.",
+  "useful": "Partly. The same class stands in `test_post_run`."
  }
 }
