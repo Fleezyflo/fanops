@@ -4,7 +4,7 @@
 
   {% set _next = run_next_step(status) %}
   <ol class="stage-rail" aria-label="Make pipeline stages">
-    <li class="stage-step {% if _next.key in ('add', 'recover') %}is-live{% endif %} {% if status.native_total > 0 %}is-done{% endif %}">
+    <li class="stage-step {% if _next.key in ('add', 'recover') %}is-live{% endif %} {% if status.sources_total > 0 %}is-done{% endif %}">
       <span class="stage-num">01</span><span class="stage-label">Add</span>
     </li>
     <li class="stage-step {% if _next.key == 'queue' %}is-live{% endif %} {% if status.get('held_pending', 0) > 0 or status.get('queue_lines') %}is-done{% endif %}">
@@ -216,7 +216,7 @@
       <span><strong>{{ status.get('sources_recoverable', 0) }}</strong> need attention</span>
       <span><strong>{{ status.get('sources_inventory', 0) }}</strong> in library</span>
       <span><strong>{{ status.holds }}</strong> on hold</span>
-      {% if status.native_total %}<a href="{{ url_for('library') }}" class="muted">View all sources →</a>{% endif %}
+      {% if status.sources_total %}<a href="{{ url_for('library') }}" class="muted">View all sources →</a>{% endif %}
     </div>
 
     <form class="run-primary stage-busy" hx-post="{{ url_for('do_run_prepare') }}" hx-target="#run-panel"
@@ -237,7 +237,6 @@
       <div class="status status-sub">
         <span>Sources<strong>{{ status.sources }}</strong></span>
         {% if status.queue_gate %}<span>Held<strong>{{ status.get('held_pending', 0) }}</strong></span>{% endif %}
-        <span>3rd-party<strong>{{ status.third_party }}</strong></span>
         <span>Posts<strong>{{ status.posts }}</strong></span>
         <span>Held<strong>{{ status.holds }}</strong></span>
         <span>Awaiting<strong>{{ status.get('pending_moments', 0) + status.get('pending_moment_hooks', 0) + status.get('pending_captions', 0) }}</strong></span>

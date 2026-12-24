@@ -25,8 +25,6 @@ from fanops.models import (
     RenderState,
     Source,
     SourceState,
-    StitchPlan,
-    StitchState,
 )
 
 _DOC_KEYS = (
@@ -37,7 +35,6 @@ _DOC_KEYS = (
     "posts",
     "tag_log",
     "variant_streaks",
-    "stitch_plans",
     "batches",
     "renders",
     "imported_media",
@@ -72,7 +69,6 @@ def _populated_ledger(cfg: Config) -> Ledger:
     )
     led.tag_log["acct|clip1"] = "2026-06-01T12:00:00Z"
     led.variant_streaks["acct|instagram"] = {"hook": "h", "fingerprint": "fp", "streak": 2}
-    led.add_stitch_plan(StitchPlan(id="st1", clip_id="clip1", strategy_key="impact_cut", state=StitchState.suggested))
     led.add_batch(Batch(id="bat1", name="Launch", target_accounts=["acct"]))
     led.add_render(
         Render(
@@ -89,11 +85,12 @@ def _populated_ledger(cfg: Config) -> Ledger:
     return led
 
 
-# protocol conformance is owned by
-# test_ledger_store_interface.py::test_sqlite_ledger_store_satisfies_protocol (duplicated here).
+def _stored(cfg: Config) -> dict:
+    """A row in every table, also in the one that the code no longer fills."""
+    return {**_populated_ledger(cfg)._to_doc(), "stitch_plans": {"st1": {"id": "st1", "clip_id": "clip1"}}}
 
 
-def test_full_doc_round_trip_all_ten_maps(tmp_path):
+def test_every_map_survives_a_round_trip(tmp_path):
     cfg = Config(root=tmp_path)
     led = _populated_ledger(cfg)
     doc = led._to_doc()
@@ -101,15 +98,27 @@ def test_full_doc_round_trip_all_ten_maps(tmp_path):
     store = SqliteLedgerStore(cfg)
     with store.lock():
         store.write_raw(doc)
-    got = store.read_raw()
-    assert got == doc
+    assert store.read_raw() == {**doc, "stitch_plans": {}}  # a table that nothing fills any more
     led2 = Ledger.load(cfg, store=store)
     assert led2._to_doc() == doc
     assert led2.sources == led.sources and led2.moments == led.moments
     assert led2.clips == led.clips and led2.posts == led.posts
     assert led2.tag_log == led.tag_log and led2.variant_streaks == led.variant_streaks
-    assert led2.stitch_plans == led.stitch_plans and led2.batches == led.batches
+    assert led2.batches == led.batches
     assert led2.renders == led.renders and led2.imported_media == led.imported_media
+
+
+def test_a_save_leaves_a_table_alone_that_the_code_no_longer_fills(tmp_path):
+    """Dropping a table is a migration's work, which copies the ledger first. Until then its rows stay."""
+    cfg = Config(root=tmp_path)
+    store = SqliteLedgerStore(cfg)
+    row = {"sp1": {"id": "sp1", "clip_id": "clip1"}}
+    with store.lock():
+        store.write_raw({"schema_version": SCHEMA_VERSION, "stitch_plans": row})
+    with Ledger.transaction(cfg) as led:
+        led.add_source(Source(id="src1", source_path="/inbox/a.mp4"))
+    raw = store.read_raw()
+    assert raw["stitch_plans"] == row and set(raw["sources"]) == {"src1"}
 
 
 def test_pragma_journal_mode_is_wal(tmp_path):
@@ -150,7 +159,7 @@ def test_pragma_synchronous_is_full(tmp_path):
 def test_concurrent_reader_sees_committed_while_writer_holds_txn(tmp_path):
     cfg = Config(root=tmp_path)
     store = SqliteLedgerStore(cfg)
-    doc_v1 = _populated_ledger(cfg)._to_doc()
+    doc_v1 = _stored(cfg)
     doc_v2 = dict(doc_v1)
     doc_v2["tag_log"] = {"other|clip": "2026-07-01T00:00:00Z"}
     with store.lock():
@@ -181,7 +190,7 @@ def test_killed_mid_write_recovers_prior_commit(tmp_path):
     outcome. No multiprocessing / fork / os._exit — those contaminate the rest of the suite."""
     cfg = Config(root=tmp_path)
     store = SqliteLedgerStore(cfg)
-    doc_a = _populated_ledger(cfg)._to_doc()
+    doc_a = _stored(cfg)
     with store.lock():
         store.write_raw(doc_a)
     wal = store.db_path.with_name(store.db_path.name + "-wal")
@@ -215,7 +224,7 @@ def test_killed_mid_write_recovers_prior_commit(tmp_path):
 def test_snapshot_restore_round_trip(tmp_path):
     cfg = Config(root=tmp_path)
     store = SqliteLedgerStore(cfg)
-    doc = _populated_ledger(cfg)._to_doc()
+    doc = _stored(cfg)
     snap = cfg.control / "ledger.snapshot.test.sqlite"
     with store.lock():
         store.write_raw(doc)
@@ -229,7 +238,7 @@ def test_snapshot_restore_round_trip(tmp_path):
 def test_restore_clears_wal_sidecars(tmp_path):
     cfg = Config(root=tmp_path)
     store = SqliteLedgerStore(cfg)
-    doc = _populated_ledger(cfg)._to_doc()
+    doc = _stored(cfg)
     snap = cfg.control / "ledger.snapshot.wal.sqlite"
     with store.lock():
         store.write_raw(doc)
@@ -251,7 +260,7 @@ def test_restore_snapshot_serializes_with_transaction(tmp_path):
     it named a flock Ledger.transaction never takes and blessed the data loss.)"""
     cfg = Config(root=tmp_path)
     store = SqliteLedgerStore(cfg)
-    doc = _populated_ledger(cfg)._to_doc()
+    doc = _stored(cfg)
     snap = cfg.control / "ledger.snapshot.race.sqlite"
     with store.lock():
         store.write_raw(doc)
@@ -280,7 +289,7 @@ def test_restore_snapshot_writes_in_place_uncontended(tmp_path):
     cfg = Config(root=tmp_path)
     store = SqliteLedgerStore(cfg)
     with store.lock():
-        store.write_raw(_populated_ledger(cfg)._to_doc())
+        store.write_raw(_stored(cfg))
         snap = cfg.control / "ledger.snapshot.ip.sqlite"
         store.snapshot(snap)
     with Ledger.transaction(cfg) as led:  # mutate the live db AFTER the snapshot
@@ -296,7 +305,7 @@ def test_restore_snapshot_fallback_serializes_with_lock(tmp_path):
     holding the same fcntl domain blocks restore with LockBusyError — restore cannot race writers."""
     cfg = Config(root=tmp_path)
     store = SqliteLedgerStore(cfg)
-    doc = _populated_ledger(cfg)._to_doc()
+    doc = _stored(cfg)
     snap = cfg.control / "ledger.snapshot.fallback-race.sqlite"
     with store.lock():
         store.write_raw(doc)
@@ -325,7 +334,7 @@ def test_restore_snapshot_falls_back_on_corrupt_live_db(tmp_path):
     cfg = Config(root=tmp_path)
     store = SqliteLedgerStore(cfg)
     with store.lock():
-        store.write_raw(_populated_ledger(cfg)._to_doc())
+        store.write_raw(_stored(cfg))
         snap = cfg.control / "ledger.snapshot.corrupt.sqlite"
         store.snapshot(snap)
     cfg.ledger_path.write_bytes(b"this is not a sqlite database")  # corrupt the LIVE db
@@ -338,7 +347,7 @@ def test_read_raw_from_reads_arbitrary_db_and_rejects_non_ledger(tmp_path):
     cfg = Config(root=tmp_path)
     store = SqliteLedgerStore(cfg)
     with store.lock():
-        store.write_raw(_populated_ledger(cfg)._to_doc())
+        store.write_raw(_stored(cfg))
         snap = cfg.control / "ledger.snap.read.sqlite"
         store.snapshot(snap)
     assert set(store.read_raw_from(snap)["sources"]) == {"src1"}  # an arbitrary ledger db

@@ -65,8 +65,7 @@ An unknown source language still nulls the hook.
 
 ## C3 — Clip production & framing
 
-- No genuinely dead functions found — every zero-caller flag in this cluster (`compose.py:_moviepy_prepend_render`, `_moviepy_render`, `_probe`) is a default-parameter-value false positive, confirmed real via the call sites that pass them as `render=`/`probe_duration=` defaults.
-- No unlogged silent swallow found — all ~15 `except Exception` fail-open sites across `clip.py`, `framing.py`, `stitch_render.py`, `compose.py`, `produce.py` log before continuing (contrast with C2's `vocals.py` and C4's `persona_directives.py`, which don't).
+- No unlogged silent swallow found — all ~15 `except Exception` fail-open sites across `clip.py`, `framing.py`, `produce.py` log before continuing (contrast with C2's `vocals.py` and C4's `persona_directives.py`, which don't).
 - Grid extract for one `(source, window)` is one ffmpeg pass. `detect_window`, `_compute_track`, and `motion_saliency` share `framing._FRAMING_GRID_FPS` (`_ASD_FPS`, 9.0) at `_KF_WIDTH`. `tests/test_framing_grid_fusion.py`.
 
 ## C4 — Moments, casting & personas
@@ -139,7 +138,6 @@ An unknown source language still nulls the hook.
 - `views_common.py::accounts_in`, `views_common.py::term_def` — zero-caller flags; `term_def` explicitly documented as a Jinja-macro-only consumer.
 - `studio/views_posted.py::operator_error`, `studio/views_posted.py::bar_pct` — zero-caller flags; plausibly template-only (`bar_pct` almost certainly is), `operator_error` possibly superseded by `failure_label`.
 - `views_review.py` `provenance_chips`, `group_review_by_batch` — zero-caller AST flags; both are live Jinja consumers (`app.jinja_env.globals` / `.filters`). `group_review_by_account_surface` — **REMOVED** (no longer in `src/`).
-- `call_graph.json` lists `fanops.compose._moviepy_render` as a caller of `views_review._card` — almost certainly a name-collision false positive (no plausible reason `compose.py` would call a Studio Review-card builder).
 - **`views.py:build_system_strip`** — runs on every page load; 4 of its 5 internal try/except blocks are silent (no `get_logger` call): `pipeline_status` failure → `blocked=0`; posts-scan failure → `failed=0`; `insights_blocked` failure → `False`; `half_live` computation failure → `False,""`. Sibling read-models earlier in the same file (`asset_catalog`, `golive_accounts`, `home_status`) all log on failure. **The one real legibility gap in C10** — a persistent bug in any of the 5 sub-computations would degrade the nav strip's warning badges invisibly, with no log breadcrumb. (The 5th, `postiz_down`, is silent too but is an acceptable double-guard since `postiz_health_for_banner` is already internally fail-open.)
 - `studio/views_home.py::review_handoff`, `studio/views_home.py::account_work_counts` — undocumented-as-logged `except Exception: pass`, each with a sensible partial-result fallback.
 - ~~`views_posted.py` `lineage_stats` in-place mutation~~ — **CLOSED (MOL-70 parity).** `lineage_stats` and `account_median_deltas` now return new annotated lists via `dataclasses.replace`; fail-open paths log via `logger.warning` and return the input rows unchanged.

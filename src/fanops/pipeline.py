@@ -25,7 +25,6 @@ from fanops.crosspost import crosspost_clips, owner_caption_surfaces
 from fanops.digest import write_digest
 from fanops.errors import (
     LEDGER_ERRORS,
-    RENDER_ERRORS,
     NoStatusBackendError,
     PosterConfigError,
     StageBusyError,
@@ -34,7 +33,6 @@ from fanops.errors import (
 from fanops.hookscore import log_hook_quality
 from fanops.ids import child_id
 from fanops.ingest import _archive_staged, ingest_staged, stage_inbox_candidates
-from fanops.intro_match import ingest_intro_match, request_intro_match
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import PLATFORM_ASPECT, ClipState, Fmt, MomentState, PostState, SourceState, on_screen_hook
@@ -49,24 +47,15 @@ from fanops.pipeline_run import note_stage
 from fanops.post.run import publish_due
 from fanops.reconcile import reconcile_due
 from fanops.responder import _SCHEMA as _RESPONDER_SCHEMA  # the answerable-gate registry; GATE_KINDS derives from it
-from fanops.router import route_moments
 from fanops.signals import detect_signals
 from fanops.source_tags_shortlist import shortlist_source_tags
 from fanops.source_tags_walk import lock_ready_sources
-from fanops.stitch_render import approved_disabled_count, mine_suggestions, render_approved_stitches
 from fanops.timeutil import _aware_utc
 from fanops.transcribe_engine import adopt_transcript_keep_state, transcribe_source
 
 
 def _aspects_for(accts: Accounts) -> set[Fmt]:
     return {PLATFORM_ASPECT.get(s.platform, Fmt.r9x16) for s in accts.surfaces()} or {Fmt.r9x16}
-
-
-def _enabled_strategies(cfg: Config) -> set[str]:
-    """The structural-hook formats turned ON this pass — the per-format gate the producers + render honor
-    (a disabled format produces/renders nothing; its approved plans freeze). Empty set -> the whole block
-    is skipped and behavior is byte-identical to pre-structural-hooks."""
-    return {k for k, on in (("impact_cut", cfg.impact_cut), ("intro_tease", cfg.intro_tease)) if on}
 
 
 def _parse(ts):
@@ -158,8 +147,6 @@ def reconcile_source_progress(led: Ledger, cfg: Config, log) -> Ledger:
     from fanops.artifacts import adopt_warm_artifacts, infer_resume_stage, is_transient_error
 
     for sid, s in list(led.sources.items()):
-        if s.origin_kind == "third_party":
-            continue
         was_resumable = s.state in _RESUMABLE
         err_reason = s.error_reason
         led = adopt_warm_artifacts(led, cfg, sid)
@@ -229,11 +216,8 @@ def _adopt_produce_errors(led: Ledger, results) -> None:
 
 
 def _stage_source_to_moments(led: Ledger, cfg: Config, accts: Accounts, log) -> Ledger:
-    """transcribe -> signals -> request moments, per source, each quarantined. A third-party asset is
-    INERT to clip-production (M1)."""
+    """transcribe -> signals -> request moments, per source, each quarantined."""
     for s in list(led.sources.values()):
-        if s.origin_kind == "third_party":
-            continue  # M1: third-party assets are INERT to clip-production
         try:
             if s.state is SourceState.catalogued:
                 led = transcribe_source(
@@ -406,34 +390,6 @@ def _stage_render_and_caption(led: Ledger, cfg: Config, accts: Accounts, aspects
     for sid, n in sorted(waiting.items()):
         log("clip", sid, "render_skipped", level="warning", reason="source_missing", moments=n)
     return _heal_hookless_clips(led, cfg, log)
-
-
-def _stage_structural_hooks(led: Ledger, cfg: Config, log) -> Ledger:
-    """M4/M5/M6 structural-hooks: after the bare clips render, run the per-format producers + render the
-    operator-approved plans. intro_tease first OPENS its LLM-vision matcher gate (request) + applies any
-    landed pairings (ingest) so mine_suggestions can pair them. Ledger-only mutation here (safe in-lock);
-    the heavy approved-plan RENDER is lock-free in the prewarm pass. Per-format opt-in + fail-open. Both
-    formats OFF -> byte-identical to pre-structural-hooks. A forward-only kill-switch logs (never silently
-    freezes) any approved plan of a now-disabled format."""
-    strategies = _enabled_strategies(cfg)
-    if strategies:
-        try:
-            if cfg.intro_tease:  # M6: the matcher gate (fail-open; no answer -> no plan)
-                led = request_intro_match(led, cfg)
-                led = ingest_intro_match(led, cfg)
-            led = mine_suggestions(led, cfg, log, strategies=strategies)  # ranked, top-N-capped, multi-strategy
-            led = render_approved_stitches(led, cfg, strategies=strategies)  # adopts prewarmed mp4s
-        except RENDER_ERRORS as e:
-            get_logger(cfg)("structural_hooks", "-", "error", err=str(e)[:120])
-    n = approved_disabled_count(led, enabled=strategies)
-    if n:
-        log(
-            "structural_hooks",
-            "-",
-            "warn",
-            err=f"{n} approved plans for disabled formats (feature OFF) — will render when re-enabled",
-        )
-    return led
 
 
 def _stage_refresh_caption_requests(led: Ledger, cfg: Config, accts: Accounts, log) -> Ledger:
@@ -681,7 +637,7 @@ def advance(cfg: Config, *, base_time: str) -> RunSummary:
         led, _ = ingest_staged(led, cfg, staged)
     _archive_staged(cfg, staged)
     # M3: lock-free producer pass — warms transcript JSON, signals sidecar, render mp4 +
-    # fingerprint, stitch mp4 for every catalogued/decided unit. The reduce transaction below
+    # fingerprint for every catalogued/decided unit. The reduce transaction below
     # re-runs the slow stages and they short-circuit on the warm artifacts (M1 + M2 caches).
     # Lock-free; saves nothing; fail-open per source. Results carry missing-transcript errors
     # the reduce transaction stamps onto the real ledger.
@@ -728,14 +684,8 @@ def advance(cfg: Config, *, base_time: str) -> RunSummary:
         # Task 9 scoreboard: one read-only digest line of hook quality on EVERY pass — independent of any
         # subsystem flag, so the operator's hook-quality visibility stays on by default. Read-only.
         log_hook_quality(led, cfg)
-        # M2 structural-hooks router (opt-in, observe-only): classify each decided hook into a hook_strategy
-        # reason BEFORE the render loop. Renders nothing. Default OFF -> byte-identical to today.
-        if cfg.hook_router:
-            led = route_moments(led, cfg)
         note_stage(cfg, "render", "-")
         led = _stage_render_and_caption(led, cfg, accts, aspects, log)
-        note_stage(cfg, "structural_hooks", "-")
-        led = _stage_structural_hooks(led, cfg, log)
         note_stage(cfg, "captions", "-")
         led = _stage_refresh_caption_requests(led, cfg, accts, log)
         note_stage(cfg, "captions", "-")

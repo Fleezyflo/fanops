@@ -166,8 +166,8 @@ def test_post_analyzed_without_url_raises():
 
 
 def test_post_retired_without_url_constructs_ok(tmp_path):
-    """RED: retired is a lifecycle archival terminal — it may legitimately lack a permalink (a queued
-    base post superseded by a stitch never shipped). Only published/analyzed require a URL."""
+    """RED: retired is a lifecycle archival terminal — it may legitimately lack a permalink
+    (it was taken out of use before it was sent). Only published/analyzed require a URL."""
     p = _make_post(PostState.retired, public_url=None)
     assert p.state is PostState.retired
     assert p.public_url is None

@@ -148,15 +148,14 @@ def test_blocked_lift_livelibrary_left_the_rail(tmp_path):
     assert "/live-library" not in hrefs  # Live library folded into /library?view=live
 
 
-def test_show_extras_reveals_footage_and_stitches(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_SHOW_EXTRAS", "1")
-    cfg = Config(root=tmp_path)
+def test_show_extras_reveals_footage(tmp_path):
+    cfg = Config(tmp_path, env={"FANOPS_SHOW_EXTRAS": "1"})
     _seed(cfg)
     html = _client(cfg).get("/").data.decode()
     links = _rail_links(html)
     hrefs = [h for h, _ in links]
-    assert len(links) == 12, f"SHOW_EXTRAS should add Footage+Stitches -> 12, got {len(links)}"
-    assert "/candidates" in hrefs and "/stitches" in hrefs  # the two extras appear under Library
+    assert len(links) == 11, f"SHOW_EXTRAS should add Footage -> 11, got {len(links)}"
+    assert "/candidates" in hrefs  # the extra appears under Library
 
 
 def test_extras_hidden_by_default(tmp_path):
@@ -164,7 +163,7 @@ def test_extras_hidden_by_default(tmp_path):
     _seed(cfg)  # FANOPS_SHOW_EXTRAS unset (conftest strips it) -> default OFF
     html = _client(cfg).get("/").data.decode()
     hrefs = [h for h, _ in _rail_links(html)]
-    assert "/candidates" not in hrefs and "/stitches" not in hrefs
+    assert "/candidates" not in hrefs
 
 
 def test_show_extras_config_default_off(tmp_path, monkeypatch):

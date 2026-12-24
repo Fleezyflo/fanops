@@ -17,7 +17,6 @@ PER-ENTITY DISPOSITION (PRD "Full entity-graph disposition"):
   - moments   : removed if NO kept post lives in the moment's clip closure
   - sources   : removed if NO kept post descends from the source (else it STAYS — the live 1 source stays)
   - renders   : follow their parent clip (removed iff the clip is removed)
-  - stitch_plans : removed iff their clip is removed
   - batches   : removed iff NO kept row (source/post) references the batch
   - tag_log   : entries keyed "account|clip_id" — removed iff the clip is removed
   - variant_streaks : keyed "account|platform" AGGREGATES (no lineage id) — removed iff the account has NO
@@ -102,7 +101,6 @@ class WipePlan:
     clip_ids: set = field(default_factory=set)
     source_ids: set = field(default_factory=set)
     render_ids: set = field(default_factory=set)
-    stitch_plan_ids: set = field(default_factory=set)
     batch_ids: set = field(default_factory=set)
     tag_log_keys: set = field(default_factory=set)
     variant_streak_keys: set = field(default_factory=set)
@@ -194,10 +192,6 @@ def _fill_wipe_closure(led: Ledger, plan: WipePlan, kept_clips: set, kept_moment
     for r in led.renders.values():
         if r.clip_id in plan.clip_ids:
             plan.render_ids.add(r.id)
-    # 7) stitch_plans follow their clip.
-    for st in led.stitch_plans.values():
-        if st.clip_id in plan.clip_ids:
-            plan.stitch_plan_ids.add(st.id)
     # 10) batches: removed iff NO kept row (a surviving source or a kept post) references the batch.
     kept_batches: set = set()
     for s in led.sources.values():
@@ -285,7 +279,6 @@ def wipe_preview(led: Ledger, *, keep_history=True) -> dict:
         "clips": len(plan.clip_ids),
         "sources": len(plan.source_ids),
         "renders": len(plan.render_ids),
-        "stitch_plans": len(plan.stitch_plan_ids),
         "batches": len(plan.batch_ids),
         "tag_log": len(plan.tag_log_keys),
         "variant_streaks": len(plan.variant_streak_keys),
@@ -333,7 +326,6 @@ def _cap_plan(computed: WipePlan, ceiling: WipePlan) -> WipePlan:
         clip_ids=computed.clip_ids & ceiling.clip_ids,
         source_ids=computed.source_ids & ceiling.source_ids,
         render_ids=computed.render_ids & ceiling.render_ids,
-        stitch_plan_ids=computed.stitch_plan_ids & ceiling.stitch_plan_ids,
         batch_ids=computed.batch_ids & ceiling.batch_ids,
         tag_log_keys=computed.tag_log_keys & ceiling.tag_log_keys,
         variant_streak_keys=computed.variant_streak_keys & ceiling.variant_streak_keys,
@@ -351,7 +343,6 @@ def _guard_clip_closure(led: Ledger, plan: WipePlan) -> None:
         return
     plan.clip_ids = safe
     plan.render_ids = {r.id for r in led.renders.values() if r.clip_id in plan.clip_ids}
-    plan.stitch_plan_ids = {st.id for st in led.stitch_plans.values() if st.clip_id in plan.clip_ids}
     plan.tag_log_keys = {k for k in plan.tag_log_keys if (k.split("|", 1)[-1] if "|" in k else "") in plan.clip_ids}
 
 
@@ -442,8 +433,6 @@ def execute_wipe(
             led.sources.pop(sid, None)
         for rid in plan.render_ids:
             led.renders.pop(rid, None)
-        for stid in plan.stitch_plan_ids:
-            led.stitch_plans.pop(stid, None)
         for bid in plan.batch_ids:
             led.batches.pop(bid, None)
         for k in plan.tag_log_keys:
@@ -462,7 +451,6 @@ def execute_wipe(
             "clips": len(plan.clip_ids),
             "sources": len(plan.source_ids),
             "renders": len(plan.render_ids),
-            "stitch_plans": len(plan.stitch_plan_ids),
             "batches": len(plan.batch_ids),
             "tag_log": len(plan.tag_log_keys),
             "variant_streaks": len(plan.variant_streak_keys),
@@ -484,7 +472,6 @@ def _plan_counts(plan: WipePlan) -> dict:
         "clips": len(plan.clip_ids),
         "sources": len(plan.source_ids),
         "renders": len(plan.render_ids),
-        "stitch_plans": len(plan.stitch_plan_ids),
         "batches": len(plan.batch_ids),
         "tag_log": len(plan.tag_log_keys),
         "variant_streaks": len(plan.variant_streak_keys),

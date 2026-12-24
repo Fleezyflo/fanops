@@ -118,22 +118,6 @@ def test_degraded_pre_terminal_sources(tmp_path):
     assert "s_err" in fail and "bad codec" in fail
 
 
-def test_failures_include_stitch_plan_errors(tmp_path):
-    # M3: a stitch_plan in error must surface in the digest's Failures section (operator visibility,
-    # required from this milestone) — not only posts/sources/moments/clips.
-    from fanops.models import StitchPlan, StitchState
-
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    led.add_stitch_plan(
-        StitchPlan(
-            id="sp1", clip_id="c1", strategy_key="impact_cut", state=StitchState.error, error_reason="compose failed"
-        )
-    )
-    md = render_digest(led, cfg)
-    assert "Failures" in md and "sp1" in md and "compose failed" in md
-
-
 def test_lists_pending_agent_steps(tmp_path):
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)

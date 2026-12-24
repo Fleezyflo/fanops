@@ -160,8 +160,6 @@ def lock_ready_sources(
             key=lambda s: (getattr(s, "created_at", None) or "", str(getattr(s, "id", "") or "")), reverse=True
         )
         for source in sources:
-            if getattr(source, "origin_kind", "native") == "third_party":
-                continue
             sid = str(getattr(source, "id", "") or "")
             rec = table.get(sid) if isinstance(table.get(sid), dict) else {}
             if not sid or (_researched(table, sid) and _has_catalog(rec) and not _in_progress(rec)):

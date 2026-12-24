@@ -44,13 +44,6 @@ studio = ["flask>=3.0"]
 # stays pywebview-free; only `pip install -e '.[desktop]'` pulls it. The CLI imports it LAZILY
 # so a no-[desktop] install runs. Window-only — the Flask server is `fanops studio --install`.
 desktop = ["pywebview>=5"]
-# Produced-clip compositing: template cards, text titles and crossfades via MoviePy 2.x (no moviepy.editor). OPTIONAL
-# + lazy like [studio]; fanops.compose copies the base clip when it is absent.
-# The pin is a commit archive: MoviePy's newest release, 2.2.1, caps pillow<12, and upstream commit 97316f37 removes
-# that cap. uv.lock records the archive's sha256 and `uv sync` verifies it; a branch, tag or git+ ref has no hash.
-# `uv lock` does not compare an existing entry with the `#sha256=` fragment, so tests/test_moviepy_pillow12_pin.py does.
-# When a release after 2.2.1 allows Pillow 12, make this `moviepy>=<that version>` and run `uv lock`.
-compose = ["moviepy @ https://github.com/Zulko/moviepy/archive/97316f37f6a8d3843abfb53eba8f3bb0ea46a008.tar.gz#sha256=6bef8575b091f6a7342ed271ff5dba97dbb07255df0a5b81fec38f8248b143d9"]
 # Accurate music transcription (the two biggest ASR-accuracy levers for rap/song): Demucs strips the
 # beat so Whisper reads the lyrics, not the instrumental; faster-whisper runs large-v3 (the proven
 # accuracy winner over turbo) at int8 so it's practical on CPU. OPTIONAL at install (drags torch) —

@@ -4,7 +4,7 @@ instead of guessing top/center. `subject_focus` samples a few frames across a cu
 keyframes extractor — the same EYES the hook author uses), detects the dominant face per frame via OpenCV,
 and returns the MEDIAN normalized centroid (fx, fy) in [0,1]; clip.reframe_filter turns that into a crop
 offset. OpenCV is an OPTIONAL extra (`pip install -e '.[framing]'`) imported LAZILY and FAIL-OPEN exactly
-like fanops.compose / vocals: absent cv2, no detection, a timeout, or any error -> None, and the caller
+like vocals: absent cv2, no detection, a timeout, or any error -> None, and the caller
 crops centered (today's behavior). Detection is DETERMINISTIC per (source, window) so the result is cached
 to a per-source sidecar, mirroring signals.detect_signals — the in-lock commit re-probes nothing."""
 

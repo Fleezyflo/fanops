@@ -1,5 +1,5 @@
 """Make/Run route group for the Studio: the ingestion + pipeline driver (ingest / pull / upload+auto-
-ingest / advance / prepare), the third-party asset library, and the oversize-upload (413) handler.
+ingest / advance / prepare), the Library, and the oversize-upload (413) handler.
 register_run_routes(app, cfg) registers them under their ORIGINAL endpoint names (url_for byte-identical);
 create_app calls it. The 413 errorhandler re-renders the Run panel at HTTP 200 so htmx 2.x swaps it
 (a non-2xx body is dropped); _run_panel is defined before it in the same scope, so the closure resolves."""
@@ -190,7 +190,7 @@ def register_run_routes(app, cfg):
 
     @app.get("/library")
     def library():
-        # M1 asset memory: every Source the system remembers, split native vs third-party. U13: ?view=live
+        # M1 asset memory: every Source the system remembers. U13: ?view=live
         # is the folded Live-library lens (the mirrored-from-IG media, "viewed there, not authored here"),
         # reusing the SAME read-models the retired /live-library page used. No ?view= (or any other value) ->
         # the byte-identical asset catalog.
@@ -219,17 +219,6 @@ def register_run_routes(app, cfg):
         if detail is None:
             abort(404)
         return render_template("_library_source_live.html", detail=detail, tab="library")
-
-    @app.post("/library/upload")
-    def do_thirdparty_upload():
-        # Validate + land third-party assets (peer staging dir), then catalogue them INERT — only if the
-        # save succeeded (a fully-rejected upload surfaces the save error, never a misleading "0 added").
-        res = actions_run.save_thirdparty_uploads(cfg, request.files.getlist("files"))
-        if res.ok:
-            res = actions_run.run_ingest_thirdparty(cfg)
-        return render_template(
-            "_library_panel.html", catalog=views_library.library_catalog(cfg), result=res, tab="library"
-        )
 
     def _library_panel(result=None):
         return render_template(

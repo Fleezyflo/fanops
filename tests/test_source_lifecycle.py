@@ -64,4 +64,4 @@ def test_pipeline_status_finished_shows_zero_in_progress(tmp_path):
     with Ledger.transaction(cfg) as led:
         led.add_source(Source(id="src_done", source_path="/x.mp4", state=SourceState.moments_decided))
     st = views_run.pipeline_status(cfg)
-    assert st["sources"] == 0 and st["sources_inventory"] == 1 and st["native_total"] == 1
+    assert st["sources"] == 0 and st["sources_inventory"] == 1 and st["sources_total"] == 1

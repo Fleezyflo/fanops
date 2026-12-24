@@ -38,12 +38,11 @@
             <li>{{ rail_link('publish_panel','publish','Manual publish') }}</li>
           </ul></li>
         {# U13: Library holds the one asset surface (Live library folded into /library?view=live; Lift
-           folded into Results by U10). Footage + Stitches are power-user extras, revealed by FANOPS_SHOW_EXTRAS. #}
+           folded into Results by U10). Footage is a power-user extra, revealed by FANOPS_SHOW_EXTRAS. #}
         <li class="rail-group"><p class="rail-group-label" id="rg-library">Library</p>
           <ul role="list" aria-labelledby="rg-library">
             <li>{{ rail_link('library','library','Library') }}</li>
             {% if cfg.show_extras %}<li>{{ rail_link('candidates','footage','Footage') }}</li>{% endif %}
-            {% if cfg.show_extras %}<li>{{ rail_link('stitches','stitches','Stitches') }}</li>{% endif %}
           </ul></li>
         <li class="rail-group"><p class="rail-group-label" id="rg-setup">Setup</p>
           <ul role="list" aria-labelledby="rg-setup">

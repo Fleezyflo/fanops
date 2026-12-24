@@ -24,8 +24,6 @@ from fanops.models import (
     Render,
     RenderState,
     Source,
-    StitchPlan,
-    StitchState,
 )
 
 
@@ -89,7 +87,6 @@ def _live_shaped(cfg):
             )
         )
         # entity-graph refs on the UNBACKED subtree (must be swept):
-        led.add_stitch_plan(StitchPlan(id="st_drop", clip_id="c_drop", strategy_key="k", state=StitchState.suggested))
         led.tag_log["a|c_drop"] = "2026-06-01T00:00:00Z"
         # entity-graph refs on the KEPT subtree (must SURVIVE):
         led.tag_log["a|c_keep"] = "2026-06-02T00:00:00Z"
@@ -160,10 +157,9 @@ def test_wipe_keep_guard_keys_on_state_not_live_match(tmp_path):
     assert "p_published" not in plan.post_ids  # live state kept even with empty metrics
 
 
-def test_wipe_removes_batches_stitch_in_closure(tmp_path):
+def test_wipe_removes_tag_times_in_closure(tmp_path):
     led = _live_shaped(Config(root=tmp_path))
     plan = ledger_wipe.compute_wipe_set(led)
-    assert "st_drop" in plan.stitch_plan_ids
     assert "a|c_drop" in plan.tag_log_keys and "a|c_keep" not in plan.tag_log_keys
 
 
@@ -304,7 +300,6 @@ def test_execute_wipe_removes_closure_keeps_history(tmp_path):
     # unbacked closure gone:
     assert "p_drop" not in led.posts and "m_drop" not in led.moments and "c_drop" not in led.clips
     assert "r_drop" not in led.renders
-    assert "st_drop" not in led.stitch_plans
     assert "a|c_drop" not in led.tag_log
     # kept history intact:
     assert "p_keep" in led.posts and "m_keep" in led.moments and "c_keep" in led.clips

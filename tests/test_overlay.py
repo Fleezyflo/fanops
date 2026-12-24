@@ -283,13 +283,6 @@ def test_write_ass_writes_file(tmp_path):
     assert p.read_text().startswith("[Script Info]")
 
 
-# RF5: the verbatim-transcript hook fallback (overlay.derive_hook) was DELETED — it lifted raw third-person
-# transcript as a title, the exact anti-pattern this PRD starves at the source. Its tests are gone with it.
-# INTENDED operator-visible side effect: cmd_compose now defaults its title to the clip's real on-screen
-# hook ONLY (mom.hook); a hookless clip yields title=None -> the "nothing to compose" early-out in cli.py,
-# with no silent transcript substitute. (The hook that IS present is still burned by build_ass, tested below.)
-
-
 def test_burn_hook_only_builds_hook_ass_and_cmd(tmp_path, mocker):
     import fanops.overlay as overlay
 

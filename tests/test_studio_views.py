@@ -1359,7 +1359,6 @@ def _seed_home(cfg):
     )
     led = Ledger.load(cfg)
     _lineage(led)
-    led.add_source(Source(id="src_tp", source_path="/v/tp.mp4", language="en", origin_kind="third_party"))
     led.add_post(
         Post(
             id="p1",
@@ -1406,7 +1405,7 @@ def test_home_status_counts(tmp_path):
     cfg = Config(root=tmp_path)
     _seed_home(cfg)
     st = home_status(cfg)
-    assert st.counts["sources"] == 1  # native only (the third_party src excluded)
+    assert st.counts["sources"] == 1
     assert st.counts["awaiting"] == 1 and st.counts["scheduled"] == 1
     assert st.counts["posted"] == 0  # no https published row; leftover published+dryrun:// cannot rest
     assert st.mode == "dryrun" and st.is_live is False

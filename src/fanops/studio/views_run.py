@@ -1,5 +1,5 @@
 """Run / Make / Gates / Library read-models for the Studio: pipeline status, asset catalog,
-stitch queues, discover candidates, manual publish queue, and agent gate rows. Pure (no HTTP/Flask).
+discover candidates, manual publish queue, and agent gate rows. Pure (no HTTP/Flask).
 Lazy-imports led_for_request and _publish_mode_label from the views facade to avoid circular imports."""
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from fanops.config import Config
 from fanops.errors import ControlFileError
 from fanops.ledger import Ledger
 from fanops.log import get_logger
-from fanops.models import ClipState, PostState, SourceState, StitchState
+from fanops.models import PostState, SourceState
 from fanops.studio.views_review import awaiting_moment_count
 from fanops.tag_line import load_reads
 from fanops.timeutil import parse_iso
@@ -100,7 +100,7 @@ def pipeline_status(cfg: Config) -> dict:
     pending_unbound, queue_lines, held_pending = [], [], 0
     if cfg.queue_gate:
         for sid, s in sorted(led.sources.items()):
-            if s.origin_kind != "native" or s.state is not SourceState.pending:
+            if s.state is not SourceState.pending:
                 continue
             if s.batch_id:
                 held_pending += 1
@@ -115,7 +115,7 @@ def pipeline_status(cfg: Config) -> dict:
                 )
         by_batch: dict[str, list] = {}
         for sid, s in led.sources.items():
-            if s.origin_kind == "native" and s.state is SourceState.pending and s.batch_id:
+            if s.state is SourceState.pending and s.batch_id:
                 by_batch.setdefault(s.batch_id, []).append(sid)
         for bid, sids in sorted(by_batch.items()):
             b = led.get_batch(bid)
@@ -154,7 +154,7 @@ def pipeline_status(cfg: Config) -> dict:
         "sources_recoverable": bl.recoverable,
         "sources_inventory": bl.inventory,
         "sources_held": bl.held,
-        "native_total": bl.actionable + bl.blocked_on_gates + bl.recoverable + bl.inventory + bl.held,
+        "sources_total": bl.actionable + bl.blocked_on_gates + bl.recoverable + bl.inventory + bl.held,
         "pending_unbound": pending_unbound,
         "pending_unbound_count": len(pending_unbound),
         "queue_lines": queue_lines,
@@ -163,7 +163,6 @@ def pipeline_status(cfg: Config) -> dict:
         "queue_gate": cfg.queue_gate,
         "backlog_rows": backlog_rows,
         "run_chip": run_chip,
-        "third_party": sum(1 for s in led.sources.values() if s.origin_kind == "third_party"),
         "clips": len(led.clips),
         "posts": len(led.posts),
         "awaiting": awaiting_moment_count(led),  # S3: ACTIONABLE — MOMENTS (== Home/Review worklist), not raw posts
@@ -226,7 +225,7 @@ def run_next_step(status: dict) -> dict:
         except (TypeError, ValueError):
             return 0
 
-    footage = _n("native_total") + _n("third_party")
+    footage = _n("sources_total")
     gates = _n("pending_moments") + _n("pending_moment_hooks") + _n("pending_captions")
     awaiting = _n("awaiting")
     if footage == 0:
@@ -282,7 +281,7 @@ def run_next_step(status: dict) -> dict:
 
 
 def asset_catalog(cfg: Config) -> dict:
-    """Lock-free read-model for the Library tab (M1): every remembered Source split by origin_kind, with
+    """Lock-free read-model for the Library tab (M1): every remembered Source, with
     just-enough metadata to recognize it. Fail-open — a torn/absent ledger yields empty lists, never a
     500 (the Studio invariant)."""
     try:  # whole body guarded: a torn row must not 500 either
@@ -299,17 +298,12 @@ def asset_catalog(cfg: Config) -> dict:
         rows = [
             {
                 "id": s.id,
-                "origin_kind": s.origin_kind,
                 "state": s.state.value,
                 "bucket": by_id[s.id].bucket if s.id in by_id else "inventory",
                 "wait_line": by_id[s.id].wait_line if s.id in by_id else None,
                 "block_reason": by_id[s.id].block_reason if s.id in by_id else None,
                 "artifacts": by_id[s.id].artifacts if s.id in by_id else None,
-                "retire_preview": (
-                    led.preview_retire_cascade(s.id)
-                    if s.origin_kind == "native" and s.state is not SourceState.retired
-                    else None
-                ),
+                "retire_preview": led.preview_retire_cascade(s.id) if s.state is not SourceState.retired else None,
                 "name": Path(s.source_path).name if s.source_path else s.id,  # P6: human filename, not the opaque id
                 "duration": s.duration,
                 "width": s.width,
@@ -319,8 +313,7 @@ def asset_catalog(cfg: Config) -> dict:
             for s in led.sources.values()
         ]  # RF1: the VISIBLE-degradation channel (probe_failed) -> a Library marker, else a 0×0 source silently renders a mangled clip
         return {
-            "native": [r for r in rows if r["origin_kind"] == "native"],
-            "third_party": [r for r in rows if r["origin_kind"] == "third_party"],
+            "sources": rows,
             "backlog": {
                 "actionable": bl.actionable,
                 "blocked_on_gates": bl.blocked_on_gates,
@@ -332,53 +325,10 @@ def asset_catalog(cfg: Config) -> dict:
     except (ControlFileError, OSError, ValueError) as exc:  # invariant: the Library tab must never 500 — but
         get_logger(cfg)("library", "-", "error", err=str(exc)[:160])
         return {
-            "native": [],
-            "third_party": [],
+            "sources": [],
             "backlog": {"actionable": 0, "blocked_on_gates": 0, "recoverable": 0, "inventory": 0},
             "run_active": False,
         }
-
-
-def pending_stitches(cfg: Config) -> list:
-    """Lock-free read-model for the Stitches tab (M3): the SUGGESTED stitch_plans awaiting operator
-    approval. Fail-open — a torn/absent ledger yields [] (and logs), never a 500 (the Studio invariant)."""
-    try:
-        led = Ledger.load(cfg)
-        rows = [
-            {
-                "id": p.id,
-                "clip_id": p.clip_id,
-                "strategy_key": p.strategy_key,
-                "asset_ids": p.asset_ids,
-                "state": p.state.value,
-                "rank_score": p.rank_score,
-                "rationale": p.rationale,
-            }  # M5: the routine-loop's WHY + fit
-            for p in led.stitch_plans.values()
-            if p.state is StitchState.suggested
-        ]
-        # best-fit first (highest rank_score); a None rank sinks to the bottom; tie -> stable by id
-        rows.sort(key=lambda r: (-(r["rank_score"] or 0.0), r["id"]))
-        return rows
-    except ControlFileError as exc:
-        get_logger(cfg)("stitches", "-", "error", err=str(exc)[:160])
-        return []
-
-
-def pending_stitch_drafts(cfg: Config) -> list:
-    """Lock-free read-model for the Stitches tab (M4): rendered `stitch_draft` clips awaiting the operator's
-    RELEASE (the second gate — approved plans render into these unpostable drafts; releasing one makes it
-    crosspost-eligible). Fail-open — a torn/absent ledger yields [], never a 500 (the Studio invariant)."""
-    try:
-        led = Ledger.load(cfg)
-        return [
-            {"id": c.id, "parent_id": c.parent_id, "aspect": c.aspect.value}
-            for c in led.clips.values()
-            if c.state is ClipState.stitch_draft
-        ]
-    except ControlFileError as exc:
-        get_logger(cfg)("stitches", "-", "error", err=str(exc)[:160])
-        return []
 
 
 def gate_rows(cfg: Config) -> list[dict]:

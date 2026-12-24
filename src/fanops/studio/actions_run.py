@@ -357,7 +357,7 @@ def run_pull(cfg: Config, url: str) -> ActionResult:
     return ActionResult(ok=True, detail={"sources": n, "added": added})
 
 
-def _resolve_upload_dest(inbox: Path, raw: str, allowed_ext: set[str]) -> tuple[str, Path, Path] | tuple[None, str]:
+def _resolve_upload_dest(inbox: Path, raw: str) -> tuple[str, Path, Path] | tuple[None, str]:
     """Path-safety triad for one upload: secure_filename + traversal reject + inbox-bound resolve. Returns
     (name, dest, tmp) on success or (None, skip_reason) on rejection — shared by save_uploads and chunked upload."""
     name = secure_filename(raw)  # strips path, .., unsafe chars; "" if hostile
@@ -365,7 +365,7 @@ def _resolve_upload_dest(inbox: Path, raw: str, allowed_ext: set[str]) -> tuple[
         not name or "/" in raw or "\\" in raw or ".." in raw
     ):  # reject traversal on the RAW name (mirror approve_candidate)
         return None, "unsafe name"
-    if Path(name).suffix.lower() not in allowed_ext:
+    if Path(name).suffix.lower() not in _VIDEO_EXT:
         return None, "unsupported type"
     suffix = Path(name).suffix
     name = Path(name).stem[: 255 - len(suffix) - len(".uploadpart")] + suffix  # keep name + temp-suffix ≤ NAME_MAX
@@ -407,7 +407,7 @@ def upload_init(cfg: Config, filename: str, size: int, sha256: str) -> ActionRes
     dest_root = cfg.inbox
     dest_root.mkdir(parents=True, exist_ok=True)
     inbox = dest_root.resolve()
-    resolved = _resolve_upload_dest(inbox, filename or "", _VIDEO_EXT)
+    resolved = _resolve_upload_dest(inbox, filename or "")
     if resolved[0] is None:
         return ActionResult(ok=False, error=resolved[1])
     if size <= 0 or size > cfg.upload_max_bytes:
@@ -557,8 +557,6 @@ def save_uploads(
     files: Sequence[FileStorage],
     *,
     probe: bool = True,
-    allowed_ext: set[str] | None = None,
-    dest_dir: Path | None = None,
 ) -> ActionResult:
     """Stream operator-uploaded raw video into cfg.inbox so `run_ingest` catalogues it — the browser
     replacement for a Finder drag. Each file is validated (video ext, traversal-safe name), streamed to
@@ -567,18 +565,15 @@ def save_uploads(
     inbox-bound resolve are the path-safety gates; Flask's MAX_CONTENT_LENGTH (set in create_app) refuses
     an oversize body BEFORE this runs. Never 500s — every fallible step yields a skip reason. ok is True
     iff at least one file landed (all-rejected is a failure, not a green no-op)."""
-    if allowed_ext is None:
-        allowed_ext = _VIDEO_EXT  # ECC fix #12: no shared mutable default (module set)
     files = [f for f in (files or []) if getattr(f, "filename", "")]  # drop empty (no-file-chosen) parts
     if not files:
         return ActionResult(ok=False, error="no files selected — choose a video to upload")
     saved, skipped = [], []
-    dest_root = dest_dir or cfg.inbox  # M1: third-party intake lands in a peer staging dir
-    dest_root.mkdir(parents=True, exist_ok=True)
-    inbox = dest_root.resolve()  # the bound everything below is kept within
+    cfg.inbox.mkdir(parents=True, exist_ok=True)
+    inbox = cfg.inbox.resolve()  # the bound everything below is kept within
     for f in files:
         raw = f.filename or ""
-        resolved = _resolve_upload_dest(inbox, raw, allowed_ext)
+        resolved = _resolve_upload_dest(inbox, raw)
         if resolved[0] is None:
             skipped.append((raw, resolved[1]))
             continue
@@ -650,48 +645,6 @@ def save_uploads_and_ingest(
             f"click 'Ingest inbox' to retry): {ing.error}",
         )
     return ActionResult(ok=True, detail=detail)
-
-
-def save_thirdparty_uploads(cfg: Config, files: Sequence[FileStorage]) -> ActionResult:
-    """Land operator-uploaded THIRD-PARTY assets (video OR photo) through the EXACT same validated
-    contract as save_uploads (traversal triad + secure_filename + dir-bound resolve + atomic replace +
-    probe), but into the PEER staging dir cfg.thirdparty_inbox — never the native 01_inbox, so a native
-    ingest pass can't reach and mislabel them — with the photo-inclusive MEDIA_EXT gate."""
-    from fanops.media_probe import MEDIA_EXT
-
-    return save_uploads(cfg, files, allowed_ext=MEDIA_EXT, dest_dir=cfg.thirdparty_inbox)
-
-
-def run_ingest_thirdparty(cfg: Config) -> ActionResult:
-    """Catalogue the third-party staging dir as third_party Sources (inert to clip-production). Mirrors
-    run_ingest (one transaction + write_digest, never a 500). Surfaces the PII-excluded COUNT so a
-    deliberately-uploaded file the ingest name-filter drops is visible to the operator, not silently lost."""
-    from fanops.digest import write_digest
-    from fanops.ingest import _archive_staged, ingest_staged, stage_inbox_candidates
-    from fanops.media_probe import MEDIA_EXT, is_excluded
-
-    staged = (
-        [f for f in cfg.thirdparty_inbox.rglob("*") if f.is_file() and f.suffix.lower() in MEDIA_EXT]
-        if cfg.thirdparty_inbox.exists()
-        else []
-    )
-    excluded = sum(1 for f in staged if is_excluded(f.name))  # deliberate uploads the name-filter drops
-    n = added = 0
-    try:
-        staged = stage_inbox_candidates(cfg, origin="upload", origin_kind="third_party", inbox=cfg.thirdparty_inbox)
-        with Ledger.transaction(cfg) as led:
-            before = sum(1 for s in led.sources.values() if s.origin_kind == "third_party")
-            led, _ = ingest_staged(led, cfg, staged)
-            n = sum(1 for s in led.sources.values() if s.origin_kind == "third_party")
-            added = n - before  # THIS call's delta (sha256 dedup → 0 on a repeat)
-        _archive_staged(cfg, staged)
-        write_digest(Ledger.load(cfg), cfg)
-    except (*LEDGER_ERRORS, *RENDER_ERRORS) as exc:
-        from fanops.log import get_logger
-
-        get_logger(cfg)("run", "-", "thirdparty_ingest_failed", err=str(exc)[:160])
-        return ActionResult(ok=False, error=f"third-party ingest failed: {str(exc)[:160]}")
-    return ActionResult(ok=True, detail={"sources": n, "added": added, "excluded": excluded})
 
 
 def run_advance(cfg: Config, base_time: str | None = None, *, confirmed: bool = True) -> ActionResult:

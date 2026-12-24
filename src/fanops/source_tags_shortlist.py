@@ -176,8 +176,6 @@ def hydrate_locks_from_known(cfg, led) -> int:
     _union_lock_meters(table, measurements)
     n = 0
     for source in getattr(led, "sources", {}).values():
-        if getattr(source, "origin_kind", "native") == "third_party":
-            continue
         sid = str(getattr(source, "id", "") or "")
         if not sid:
             continue

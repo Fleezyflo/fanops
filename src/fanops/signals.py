@@ -50,7 +50,7 @@ def _cap_peaks(peaks: list) -> list:
 
 
 # scdet score is a 0..100 change metric; energy strength is [0,1]. To let them compete in the SAME
-# `score` field (impact_cut._impact_peak) we normalize scene scores into [0,1] — but ONLY in energy
+# `score` field we normalize scene scores into [0,1] — but ONLY in energy
 # mode, so the no-energy fallback stays byte-identical to today (scene raw, speech 0.5).
 _SCENE_SCALE = 100.0
 
@@ -82,7 +82,7 @@ def apply_energy(peaks: list[dict], windows: list[dict]) -> list[dict]:
     """Pure: return a NEW peak list scored on real energy. In ENERGY MODE (windows present) a
     speech_resume peak's `score` becomes the loudness strength of its nearest energy window (with an
     `energy` field), and a scene_cut's `score` is normalized to [0,1] — so audio and scene peaks are
-    COMMENSURABLE in impact_cut's single `score` field. With NO windows the peaks are returned
+    COMMENSURABLE in the one `score` field. With NO windows the peaks are returned
     unchanged (today's behavior: speech 0.5, scene raw) — the enhancement fails soft, never alters."""
     if not windows:
         return [dict(p) for p in peaks]

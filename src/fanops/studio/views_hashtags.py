@@ -87,8 +87,6 @@ def _lock_rows(cfg: Config, led: Ledger) -> list:
     table = load_source_tag_locks(cfg)
     rows: list[LockRow] = []
     for src in led.sources.values():
-        if getattr(src, "origin_kind", "native") == "third_party":
-            continue
         sid = str(getattr(src, "id", "") or "")
         if not sid:
             continue

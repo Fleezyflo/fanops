@@ -70,7 +70,7 @@ def test_footage_no_accounts_also_hides_onboarding(tmp_path):
     cfg = Config(root=tmp_path)
     _accounts(cfg, [])
     with Ledger.transaction(cfg) as led:
-        led.add_source(Source(id="s1", source_path="/v.mp4", origin_kind="native"))
+        led.add_source(Source(id="s1", source_path="/v.mp4"))
     html = _client(cfg).get("/").data.decode()
     assert "Get started" not in html
     assert "spine-next-kicker" in html
@@ -80,7 +80,7 @@ def test_fully_setup_hides_get_started(tmp_path):
     cfg = Config(root=tmp_path)
     _accounts(cfg, [_active()])
     with Ledger.transaction(cfg) as led:
-        led.add_source(Source(id="s1", source_path="/v.mp4", origin_kind="native"))
+        led.add_source(Source(id="s1", source_path="/v.mp4"))
     html = _client(cfg).get("/").data.decode()
     assert "Get started" not in html  # established Home stays lean
 

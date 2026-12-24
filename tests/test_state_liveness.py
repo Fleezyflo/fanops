@@ -102,9 +102,6 @@ EXITS: dict[type[Enum], dict[Enum, list[ExitRef]]] = {
         ClipState.held: [
             ("fanops.studio.actions", "release_held_clip", "held -> captioned (Studio unhold)"),
         ],
-        ClipState.stitch_draft: [
-            ("fanops.studio.actions_approve", "release_stitches", "stitch_draft -> captioned"),
-        ],
         ClipState.rendered: [
             ("fanops.caption", "request_captions", "rendered -> captions_requested"),
             ("fanops.pipeline", "_stage_render_and_caption", "decided-moment render+caption request"),

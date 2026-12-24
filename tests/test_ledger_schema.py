@@ -92,15 +92,13 @@ def test_roundtrip_upgrades_unversioned_on_save(tmp_path):
     assert Ledger.load(cfg)._to_doc()["schema_version"] == SCHEMA_VERSION
 
 
-def test_v1_ledger_migrates_to_current_with_empty_stitch_plans(tmp_path):
+def test_v1_ledger_migrates_to_current(tmp_path):
     assert SCHEMA_VERSION >= 2
     cfg = Config(root=tmp_path)
     _seed(cfg)
     raw = Ledger.load(cfg)._to_doc()
     raw["schema_version"] = 1
-    raw.pop("stitch_plans", None)
-    led = migrated(cfg, raw)
-    assert led.stitch_plans == {} and "s1" in led.sources
+    assert "s1" in migrated(cfg, raw).sources
 
 
 def test_module_docstring_names_every_persisted_map(tmp_path):
@@ -113,14 +111,3 @@ def test_module_docstring_names_every_persisted_map(tmp_path):
     docstring = ledger_mod.__doc__ or ""
     missing = sorted(k for k in persisted if k not in docstring)
     assert not missing, f"module docstring omits persisted map(s): {missing}"
-
-
-def test_stitch_plan_round_trips(tmp_path):
-    from fanops.models import StitchPlan, StitchState
-
-    cfg = Config(root=tmp_path)
-    with Ledger.transaction(cfg) as led:
-        led.stitch_plans["sp1"] = StitchPlan(id="sp1", clip_id="clip_1", strategy_key="impact_cut")
-    led = Ledger.load(cfg)
-    assert "sp1" in led.stitch_plans and led.stitch_plans["sp1"].clip_id == "clip_1"
-    assert led.stitch_plans["sp1"].state is StitchState.suggested

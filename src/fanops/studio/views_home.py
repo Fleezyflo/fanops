@@ -229,7 +229,7 @@ def home_status(cfg: Config) -> HomeStatus:
 
         fb = failure_rollup(led)["buckets"]
         counts = {
-            "sources": sum(1 for s in led.sources.values() if s.origin_kind == "native"),
+            "sources": len(led.sources),
             "batches": len(getattr(led, "batches", {})),
             "awaiting": att["moments"],
             "awaiting_posts": st[PostState.awaiting_approval],
@@ -356,14 +356,12 @@ def home_accounts_panel(cfg: Config) -> list[dict]:
 
 
 def home_source_gallery(cfg: Config, *, page: int = 1, per_page: int = 12) -> dict:
-    """Native sources newest-first with clip counts and thumb URLs."""
+    """Sources newest-first with clip counts and thumb URLs."""
     try:
         led = Ledger.load(cfg)
         moms, clips_bm, _posts_bc = lineage_maps(led)
         rows = []
         for sid, src in led.sources.items():
-            if getattr(src, "origin_kind", None) == "third_party":
-                continue
             moments = moms.get(sid, [])
             clips_n = sum(len(clips_bm.get(m.id, [])) for m in moments)
             title = Path(src.source_path).name if src.source_path else sid

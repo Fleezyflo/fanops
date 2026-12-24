@@ -1,5 +1,5 @@
-# tests/test_studio_approval.py — Studio batch approval actions (checkpoint 1). Mirrors the stitch
-# approval spine (test_studio_stitches.py): multi-select, idempotent, never a 500. Posts born
+# tests/test_studio_approval.py — Studio batch approval actions (checkpoint 1): multi-select,
+# idempotent, never a 500. Posts born
 # awaiting_approval are promoted/rejected here; publish_now stays queued-only (the gate).
 import pytest
 

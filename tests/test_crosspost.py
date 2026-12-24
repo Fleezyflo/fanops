@@ -243,22 +243,6 @@ def test_crosspost_skips_held_and_retired(tmp_path, mocker):
     assert led.posts == {}
 
 
-def test_stitch_draft_clip_is_structurally_unpostable(tmp_path, mocker):
-    # M3 safety spine: a clip born in stitch_draft is UNSELECTABLE by crosspost_clips — it is neither
-    # `captioned` (the selection state) nor in _REUSABLE_CLIP_STATES (the render-reuse allowlist). The
-    # posting query literally cannot reach it until an operator approval transitions it to captioned.
-    from fanops.crosspost import _REUSABLE_CLIP_STATES
-
-    cfg = Config(root=tmp_path)
-    _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
-    led = Ledger.load(cfg)
-    _captioned(led, cfg, mocker)
-    led.clips["clip_1"] = led.clips["clip_1"].model_copy(update={"state": ClipState.stitch_draft})  # born pre-approval
-    led = crosspost_clips(led, cfg, Accounts.load(cfg), base_time="2026-06-02T18:00:00Z")
-    assert led.posts == {}  # ZERO posts (structurally unpostable)
-    assert ClipState.stitch_draft not in _REUSABLE_CLIP_STATES  # never reused as a render target either
-
-
 def test_crosspost_multi_account_fans_out_n_times_m(tmp_path, mocker):
     # N accounts x M platforms = N*M posts, distinct account_ids.
     cfg = Config(root=tmp_path)
@@ -1122,24 +1106,6 @@ def test_cap_old_clip_falls_back_to_envelope(tmp_path, mocker):
     assert not [p for p in led.posts.values() if p.platform.value == "instagram"]
     log = cfg.log_path.read_text() if cfg.log_path.exists() else ""
     assert "over_cap" in log
-
-
-def test_stitch_draft_clip_never_crossposts(tmp_path, mocker):
-    # M4 structural operator-gate: a stitch_draft clip in EVERY pre-release state is absent from the
-    # crosspost selection predicate -> crosspost_clips creates ZERO posts for it (the M3 guarantee, asserted
-    # for an impact-cut-born clip). Only the explicit operator RELEASE (-> captioned) makes it postable.
-    cfg = Config(root=tmp_path)
-    _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
-    led = Ledger.load(cfg)
-    led.add_source(Source(id="src_1", source_path="/s.mp4", width=1920, height=1080))
-    led.add_moment(Moment(id="mom_1", parent_id="src_1", start=0, end=7, reason="r", state=MomentState.clipped))
-    stitch = Clip(
-        id="stitch_x", parent_id="mom_1", path="/stitch_x.mp4", aspect=Fmt.r9x16, state=ClipState.stitch_draft
-    )
-    stitch.meta_captions = {"a/instagram": {"caption": "c", "hashtags": ["#x"]}}  # even WITH captions
-    led.add_clip(stitch)
-    led = crosspost_clips(led, cfg, Accounts.load(cfg), base_time="2026-06-02T18:00:00Z")
-    assert not any(p.parent_id == "stitch_x" for p in led.posts.values())  # structurally unpostable
 
 
 # ---- MOL-816: drop unreachable orphan fail-open on _moment_is_live_target ----

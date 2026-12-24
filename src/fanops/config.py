@@ -73,9 +73,6 @@ _STAGE = {
     "control": "00_control",
     "review": "00_review",
     "inbox": "01_inbox",
-    "thirdparty_inbox": "01_thirdparty_inbox",  # M1: PEER of 01_inbox (NOT under it) — outside the
-    # native ingest_drops rglob, so a third-party staged
-    # asset can never be mislabeled native.
     "sources": "02_sources",
     "clips": "03_clips",
     "agent_io": "04_agent_io",
@@ -266,7 +263,6 @@ class Config:
     control: Path
     review: Path
     inbox: Path
-    thirdparty_inbox: Path
     sources: Path
     clips: Path
     agent_io: Path
@@ -866,30 +862,6 @@ class Config:
         # FANOPS_ACCOUNT_CASTING=0 to restore the legacy fan-to-all path. NB the wired LLM path is UNCAPPED by
         # design (the operator does not want output capped for cost); there is no per-account moment budget.
         return env_bool(self.env.get("FANOPS_ACCOUNT_CASTING"), default=True)
-
-    @property
-    def hook_router(self) -> bool:
-        # M2 structural-hooks router: a read-only Moment classifier (runs BEFORE the render loop) that
-        # records hook_strategy and RENDERS NOTHING. DEFAULT OFF (opt-in): observe-only, so the annotation
-        # is the SOLE delta and feature-off render/post bytes are byte-identical. Only explicit on-words enable it.
-        return env_bool(self.env.get("FANOPS_HOOK_ROUTER"), default=False)
-
-    @property
-    def impact_cut(self) -> bool:
-        # M4 structural-hooks: the impact-cut PRODUCER (suggest plans for router-reserved moments + render
-        # operator-approved plans into stitch_draft clips). Per-format gate, DEFAULT OFF (the PRD risk-row
-        # "impact-cut family disableable"). The router (hook_router) must also be on for moments to be
-        # reserved; with this off the produce path is a no-op (no plans, no stitch renders) -> non-regression.
-        return env_bool(self.env.get("FANOPS_IMPACT_CUT"), default=False)
-
-    @property
-    def intro_tease(self) -> bool:
-        # M6 structural-hooks: the intro-tease PRODUCER (an LLM-vision matcher pairs a clean clip with a
-        # relevant intro asset, then a compose-prepend renders the "wait for it" tease into a stitch_draft).
-        # Per-format gate, DEFAULT OFF (PRD "intro-tease family disableable"). Needs the router on (to reserve
-        # clean_awaiting_strategy:intro_tease moments); the matcher is an agent gate, always answered by the LLM.
-        # With this off there is no matcher gate and no intro_tease plans/renders -> non-regression.
-        return env_bool(self.env.get("FANOPS_INTRO_TEASE"), default=False)
 
     @property
     def variant_learning(self) -> bool:

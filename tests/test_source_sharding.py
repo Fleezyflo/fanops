@@ -125,21 +125,9 @@ def test_parts_inherit_batch_and_origin(tmp_path, mocker, monkeypatch):
     assert len(led.sources) == 2
     for s in led.sources.values():
         assert s.source_origin == "upload"
-        assert s.origin_kind == "native"
         assert s.batch_id == "batch_named"
     shas = {s.sha256 for s in led.sources.values()}
     assert len(shas) == 2
-
-
-def test_third_party_never_sharded(tmp_path, mocker, monkeypatch):
-    monkeypatch.setenv("FANOPS_SOURCE_SHARD_MIN", "1")
-    cfg = Config(root=tmp_path)
-    _put(cfg.inbox / "long.mp4", b"TP")
-    cmds = []
-    _patch_os(mocker, ffprobe=_ffprobe(3600.0), record=cmds)
-    led, _ = ingest_drops(Ledger.load(cfg), cfg, origin_kind="third_party")
-    assert len(led.sources) == 1
-    assert not any(Path(c[0]).name == "ffmpeg" for c in cmds)
 
 
 def test_part_stem_not_re_sharded(tmp_path, mocker, monkeypatch):

@@ -1,7 +1,7 @@
 # tests/test_render_model.py — Stage A of the per-account Render foundation: the Render entity is a
 # first-class, content-addressable per-account artifact under the shared Clip. Render owns the per-account
 # file + hook; Post.render_id is the single authoritative pointer. SCHEMA v5->v6 injects the top-level
-# `renders` map (additive, byte-for-byte the v1->v2 stitch_plans / v4->v5 batches injection — NO row
+# `renders` map (additive, byte-for-byte the v4->v5 batches injection — NO row
 # backfill, the ledger is NEVER wiped). Old ledgers load with renders={} and render_id None.
 from fanops.config import Config
 from fanops.ledger import SCHEMA_VERSION, Ledger

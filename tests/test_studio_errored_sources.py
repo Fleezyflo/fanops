@@ -26,7 +26,6 @@ def _add_errored(cfg, sid="src_1", *, reason="TimeoutExpired: ffmpeg ... timed o
                 state=SourceState.error,
                 error_reason=reason,
                 batch_id="batch_1",
-                origin_kind="native",
                 transcript=[{"start": 0, "end": 1, "text": "hi"}],
                 meta={"transcribed": True},
             )
@@ -67,7 +66,7 @@ def test_strip_reports_errored_source_count(tmp_path, monkeypatch):
 def test_strip_clean_when_no_errored_sources(tmp_path, monkeypatch):
     cfg = _cfg(tmp_path, monkeypatch)
     with Ledger.transaction(cfg) as led:
-        led.add_source(Source(id="ok", source_path="/x/ok.mp4", state=SourceState.transcribed, origin_kind="native"))
+        led.add_source(Source(id="ok", source_path="/x/ok.mp4", state=SourceState.transcribed))
     _seed_strip_metrics(cfg, recoverable_sources=0)
     strip = views.build_system_strip(cfg)
     assert strip["errored_sources"] == 0  # healthy source -> no false alarm
@@ -94,9 +93,7 @@ def test_pipeline_status_includes_moments_empty_as_recoverable(tmp_path, monkeyp
     # moments_empty is the documented re-runnable sibling — it belongs in the same recovery list.
     cfg = _cfg(tmp_path, monkeypatch)
     with Ledger.transaction(cfg) as led:
-        led.add_source(
-            Source(id="empty_1", source_path="/x/e.mp4", state=SourceState.moments_empty, origin_kind="native")
-        )
+        led.add_source(Source(id="empty_1", source_path="/x/e.mp4", state=SourceState.moments_empty))
     ids = [r["id"] for r in views_run.pipeline_status(cfg)["errored"]]
     assert "empty_1" in ids
 

@@ -145,21 +145,6 @@ def _resolve_framing(cfg: Config, src, cs: float, ce: float):
     return framing._resolve(cfg, src, cs, ce).as_tuple()
 
 
-# M4 (impact-cut): a stitched render's validity is DURATION-checked, not size-checked — a short/empty
-# container that passes "size > 0" must still fail. Probe the rendered output's duration via ffprobe;
-# None on any failure (the caller treats an unprobeable stitch as invalid -> error + bare-clip fallback).
-# Module-level so tests can patch it without a real ffprobe (mirrors the subprocess.run patch pattern).
-def _probe_duration(path: str) -> float | None:
-    from fanops.errors import ToolchainMissingError
-    from fanops.media_probe import probe_dimensions  # local: avoid an import cycle at module load
-
-    try:
-        _, _, dur = probe_dimensions(Path(path))
-        return dur or None
-    except (ToolchainMissingError, OSError, ValueError):
-        return None
-
-
 def _moment_top_bias(m, cfg: Config) -> bool:
     if m is not None and m.framing == "top":
         return True
@@ -191,26 +176,15 @@ def render_moment(
     moment_id: str,
     *,
     aspect: Fmt = Fmt.r9x16,
-    cut_window: tuple[float, float] | None = None,
-    clip_id: str | None = None,
-    born_state: ClipState = ClipState.rendered,
 ) -> tuple[Ledger, Clip]:
-    # M4 (impact-cut): when `cut_window` is given, render a STITCH — a new clip with the caller's distinct
-    # `clip_id` (never the content-addressed bare cid, so it can't overwrite the bare clip — the supersede
-    # rule), the peak-derived window verbatim (no band/snap/visual refine — the cut is already decided),
-    # and `born_state` (stitch_draft, structurally unpostable). Its duration is validity-checked post-render.
-    # The DEFAULT path (cut_window is None) is byte-identical to before. is_stitch guards every new branch.
-    is_stitch = cut_window is not None
     m = led.moments[moment_id]
     src = led.sources[m.parent_id]
-    cid = clip_id if is_stitch else child_id("clip", moment_id, aspect.value)  # content-addressed by aspect (bare)
+    cid = child_id("clip", moment_id, aspect.value)  # content-addressed by aspect
     cfg.clips.mkdir(parents=True, exist_ok=True)
     dst = cfg.clips / f"{cid}.mp4"
     first_frame_kind = None
-    spans = list(m.segments) if (m.segments and not is_stitch) else None
-    if is_stitch:
-        cs, ce = float(cut_window[0]), float(cut_window[1])  # the impact-cut window, verbatim
-    elif spans:
+    spans = list(m.segments) if m.segments else None
+    if spans:
         # S3 supercut (MOL-178): bypass fit_window/snap/visual_start; absolute-span concat; postable tail.
         sc_cut_seconds = round(sum(float(e) - float(s) for s, e in spans), 3)
         span_entries, span_ct = _supercut_span_entries(cfg, src, spans)
@@ -239,7 +213,7 @@ def render_moment(
                 clip = Clip(
                     id=cid,
                     parent_id=moment_id,
-                    state=born_state,
+                    state=ClipState.rendered,
                     path=str(dst),
                     aspect=aspect,
                     first_frame_kind=None,
@@ -275,7 +249,7 @@ def render_moment(
                 clip = Clip(
                     id=cid,
                     parent_id=moment_id,
-                    state=born_state,
+                    state=ClipState.rendered,
                     path=str(dst),
                     aspect=aspect,
                     first_frame_kind=None,
@@ -303,13 +277,10 @@ def render_moment(
             )
             led.clips[cid] = clip
             return led, clip
-    if not is_stitch and not spans:
-        dur = src.duration or 0.0
-        hi = dur if dur > 0 else float("inf")
-        cs, ce = fit_window(m.start, m.end, dur, lo=0.0, hi=hi)
-        # pick is the cut — no snap, no visual-start
-    elif is_stitch:
-        pass  # cs/ce already set from cut_window
+    dur = src.duration or 0.0
+    hi = dur if dur > 0 else float("inf")
+    cs, ce = fit_window(m.start, m.end, dur, lo=0.0, hi=hi)
+    # pick is the cut — no snap, no visual-start
     cut_seconds = round(ce - cs, 3)  # P1 provenance (observational; length not varied)
     # Smart framing (default-on, fail-open): the subject's normalized centroid over THIS window slides the
     # crop onto the speaker/action instead of the blind top/center guess. None (no [framing] extra / no
@@ -345,12 +316,11 @@ def render_moment(
         )
         fp_path = cfg.clips / f"{cid}.render.json"
         if dst.exists() and dst.stat().st_size > 0 and _fingerprint_matches(fp_path, fp):
-            # An fp-match means a prior render of THIS exact window already passed (the fp is stamped only
-            # after a successful render + a passing duration check for stitches), so adopt it without re-probing.
+            # An fp-match means a prior render of THIS exact window succeeded (the fp is stamped only then).
             clip = Clip(
                 id=cid,
                 parent_id=moment_id,
-                state=born_state,
+                state=ClipState.rendered,
                 path=str(dst),
                 aspect=aspect,
                 first_frame_kind=first_frame_kind,
@@ -358,8 +328,7 @@ def render_moment(
                 hook_burn_failed=hook_burn_failed,
             )
             led.clips[cid] = clip
-            if not is_stitch:  # a stitch never advances the moment (the bare clip owns it)
-                led.set_moment_state(moment_id, MomentState.clipped)
+            led.set_moment_state(moment_id, MomentState.clipped)
             return led, clip
         try:
             r = render_reframed(
@@ -417,30 +386,10 @@ def render_moment(
             )
             led.clips[cid] = clip
             return led, clip
-        if is_stitch:
-            # Output validity is DURATION-checked, not size-checked (PRD): a short/empty container that
-            # passes "size > 0" must fail. expected = cut_end - cut_start; a render outside DURATION_TOLERANCE
-            # is errored (bare clip already shipped upstream — fail-open + fail-visible), no skip-stamp so a
-            # re-render retries. The moment is left alone (the bare clip owns its state).
-            from fanops.impact_cut import DURATION_TOLERANCE
-
-            expected = round(ce - cs, 3)
-            actual = _probe_duration(str(dst))
-            if actual is None or abs(actual - expected) > DURATION_TOLERANCE:
-                clip = Clip(
-                    id=cid,
-                    parent_id=moment_id,
-                    state=ClipState.error,
-                    path=str(dst),
-                    aspect=aspect,
-                    error_reason=f"duration {actual} vs {expected}",
-                )
-                led.clips[cid] = clip
-                return led, clip
         clip = Clip(
             id=cid,
             parent_id=moment_id,
-            state=born_state,
+            state=ClipState.rendered,
             path=str(dst),
             aspect=aspect,
             first_frame_kind=first_frame_kind,
@@ -451,8 +400,7 @@ def render_moment(
         # render) so a re-render self-heals; setdefault would pin the stale clip. id is unique
         # per (moment, aspect), so the latest successful render is authoritative.
         led.clips[cid] = clip
-        if not is_stitch:  # a stitch never advances the moment (the bare clip owns it)
-            led.set_moment_state(moment_id, MomentState.clipped)
+        led.set_moment_state(moment_id, MomentState.clipped)
         # Stamp the render fingerprint (Phase D) so a later pass — or the in-lock commit after a lock-free
         # pre-warm — can skip re-rendering an identical clip. Best-effort: a write failure just costs a
         # re-render, never a crash. Written ONLY on success, so a failed render never leaves a skip stamp.

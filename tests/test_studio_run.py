@@ -330,7 +330,7 @@ def test_run_panel_pending_is_one_make_button(tmp_path, monkeypatch):
 
 
 def test_run_next_step_pending_unbound_is_make_clips():
-    n = views_run.run_next_step(_st(queue_gate=True, pending_unbound_count=2, native_total=2))
+    n = views_run.run_next_step(_st(queue_gate=True, pending_unbound_count=2, sources_total=2))
     assert n["key"] == "queue" and "Make clips" in n["label"]
     assert "Add to queue" not in n["hint"]
 
@@ -452,8 +452,7 @@ def test_run_advance_route(tmp_path):
 def _st(**over):
     base = {
         "sources": 0,
-        "native_total": 0,
-        "third_party": 0,
+        "sources_total": 0,
         "clips": 0,
         "posts": 0,
         "awaiting": 0,
@@ -466,18 +465,14 @@ def _st(**over):
         "accounts": [],
     }
     base.update(over)
-    if "native_total" not in over:
-        base["native_total"] = base.get("sources", 0)
+    if "sources_total" not in over:
+        base["sources_total"] = base.get("sources", 0)
     return base
 
 
 def test_run_next_step_add_when_no_footage():
     n = views_run.run_next_step(_st())
     assert n["key"] == "add" and isinstance(n["label"], str) and isinstance(n["hint"], str)
-
-
-def test_run_next_step_counts_third_party_as_footage():
-    assert views_run.run_next_step(_st(third_party=1))["key"] == "prepare"  # a link source is footage too -> past 'add'
 
 
 def test_run_next_step_prepare_when_footage_no_output():

@@ -4,7 +4,7 @@
 Replaces the prior `pipeline._prewarm` + `_produce_source` shape. The old shape loaded a
 PRIVATE THROWAWAY Ledger.load(cfg) per worker, mutated it in memory, then discarded it —
 its only valuable output was the on-disk artifacts (transcript JSON, signals sidecar,
-detect sidecar, render mp4 + fingerprint, stitch mp4). Readers reasonably wondered why
+detect sidecar, render mp4 + fingerprint). Readers reasonably wondered why
 the throwaway mutation existed at all; the answer was historical (the in-lock reducer
 re-derived state from the artifacts). M3 names the contract straight: **producers OWN
 artifact writes; the reducer (in `pipeline._stage_*`) OWNS ledger state, derived from
@@ -32,7 +32,6 @@ from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import Fmt, MomentState, SourceState
 from fanops.signals import detect_signals
-from fanops.stitch_render import prewarm_approved_stitches
 from fanops.transcribe_engine import transcribe_source
 
 
@@ -45,13 +44,6 @@ class SourceResult:
 
     source_id: str
     error_reason: str | None = None
-
-
-def _enabled_strategies(cfg: Config) -> set[str]:
-    """The structural-hook formats turned ON this pass — duplicates pipeline._enabled_strategies
-    here so produce stays self-contained (a cycle into pipeline.py would land via the import
-    side-effect of bringing transcribe/signals/clip back in)."""
-    return {k for k, on in (("impact_cut", cfg.impact_cut), ("intro_tease", cfg.intro_tease)) if on}
 
 
 def _prewarm_hook_keyframes(cfg: Config, led: Ledger, source_id: str, *, log) -> None:
@@ -107,8 +99,8 @@ def _produce_one(cfg: Config, source_id: str, aspects: set[Fmt], *, log) -> Sour
         )  # #9: a ledger-load failure HALTS this source's production -> error, not warn (alerting keys on error)
         return SourceResult(source_id, str(e)[:120])
     s = led.sources.get(source_id)
-    if s is None or s.origin_kind == "third_party":
-        return SourceResult(source_id, None)  # gone / inert — nothing to produce
+    if s is None:
+        return SourceResult(source_id, None)  # gone — nothing to produce
     resume_at: str | None = None
     if s.state in (SourceState.error, SourceState.moments_empty):
         resume_at = infer_resume_stage(cfg, led, source_id)
@@ -172,11 +164,7 @@ _PRODUCE_STATES = frozenset(
 def produce_source_ids(led: Ledger) -> list[str]:
     """Native sources the producer may warm: still in a work-remaining state, newest first.
     `moments_decided` inventory is skipped — fingerprint-skipping 1500 clipped moments is not work."""
-    rows = [
-        (s.created_at or "", s.id)
-        for s in led.sources.values()
-        if s.origin_kind != "third_party" and s.state in _PRODUCE_STATES
-    ]
+    rows = [(s.created_at or "", s.id) for s in led.sources.values() if s.state in _PRODUCE_STATES]
     rows.sort(reverse=True)
     return [sid for _, sid in rows]
 
@@ -214,12 +202,4 @@ def run_all(cfg: Config, aspects: set[Fmt], log) -> list[SourceResult]:
                         get_logger(cfg)("produce", "-", "warn", err=f"worker crash: {type(e).__name__}: {str(e)[:120]}")
         else:
             results.extend(_produce_one(cfg, sid, aspects, log=log) for sid in ids)
-    # M4/M6 structural-hooks stitch prewarm: warms operator-approved stitch renders lock-free,
-    # serial (independent of the per-source map). Both formats OFF -> the call is a no-op.
-    strategies = _enabled_strategies(cfg)
-    if strategies:
-        try:
-            prewarm_approved_stitches(led, cfg, log, strategies=strategies)
-        except RENDER_ERRORS as e:
-            get_logger(cfg)("produce", "-", "warn", err=str(e)[:120])
     return results
