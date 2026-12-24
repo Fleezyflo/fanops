@@ -19,8 +19,6 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime
 
-import pytest
-
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
@@ -52,21 +50,6 @@ def test_write_audit_appends_jsonl(tmp_path):
     assert e0["post_ids"] == ["p1", "p2"]
     assert e0["reason"] == "studio_approve_batch"
     assert "ts" in e0 and e0["ts"].endswith("Z"), f"bad ts: {e0.get('ts')!r}"
-
-
-def test_write_audit_io_error_leaves_fail_open_breadcrumb(tmp_path, caplog):
-    """Real I/O fail: the audit log path is a directory. fail_open logs then re-raises —
-    pin the breadcrumb; do not patch fail_open."""
-    import logging
-
-    from fanops.audit import write_audit
-
-    cfg = Config(root=tmp_path)
-    (cfg.control).mkdir(parents=True, exist_ok=True)
-    (cfg.control / "studio_audit.log").mkdir()  # collide: directory where the file should go
-    with caplog.at_level(logging.WARNING, logger="fanops.errors"), pytest.raises(OSError):
-        write_audit(cfg, "approve", ["p1"], reason="test")
-    assert any("audit.write_audit fail-open" in r.message for r in caplog.records)
 
 
 def test_write_audit_preserves_extra_kw(tmp_path):

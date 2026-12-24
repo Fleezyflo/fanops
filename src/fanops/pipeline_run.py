@@ -18,10 +18,11 @@ from pathlib import Path
 
 from fanops.config import Config
 from fanops.controlio import write_text_atomic
-from fanops.errors import RunBusyError, fail_open
+from fanops.errors import RunBusyError
 
 _LOCK_NAME = ".run.lock"
 _PAUSED_NAME = "paused"
+RUN_UNKNOWN = "run=unknown"
 _log = logging.getLogger(__name__)
 _note_stage_warned = False
 
@@ -82,19 +83,20 @@ def _stage_age(body: dict) -> int:
 
 
 def note_stage(cfg: Config, stage: str, unit_id: str) -> None:
-    """Advisory mid-pass heartbeat — writes stage/unit into .run.lock body without holding flock."""
+    """Advisory mid-pass heartbeat — writes stage/unit into .run.lock body without holding flock. The pass goes on
+    without it."""
     lock_path = _lock_path(cfg)
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
-    with fail_open("note_stage", log=_note_stage_log):
-        body = _read_body(lock_path)
-        payload: dict = {
-            "pid": body.get("pid", os.getpid()),
-            "stage": stage,
-            "unit": unit_id,
-            "stage_started": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        }
-        if body.get("started"):
-            payload["started"] = body["started"]
+    body = _read_body(lock_path)
+    payload: dict = {
+        "pid": body.get("pid", os.getpid()),
+        "stage": stage,
+        "unit": unit_id,
+        "stage_started": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+    if body.get("started"):
+        payload["started"] = body["started"]
+    try:
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
         fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR)
         try:
             os.ftruncate(fd, 0)
@@ -102,11 +104,17 @@ def note_stage(cfg: Config, stage: str, unit_id: str) -> None:
             os.write(fd, json.dumps(payload).encode())
         finally:
             os.close(fd)
+    except OSError as exc:
+        _note_stage_log("the stage cannot be written into the run lock: %s", exc)
 
 
 def run_stage_snapshot(cfg: Config) -> dict | None:
-    """{stage, unit, stage_age} when flock held and body carries stage; else None."""
-    if not run_held(cfg):
+    """{stage, unit, stage_age} when flock held and body carries stage; else None, also when the lock cannot be read."""
+    try:
+        if not run_held(cfg):
+            return None
+    except OSError as exc:
+        _log.warning("the run lock cannot be read: %s", exc)
         return None
     body = _read_body(_lock_path(cfg))
     stage = body.get("stage")
@@ -158,25 +166,20 @@ def run_held(cfg: Config) -> bool:
 
 
 def run_status_line(cfg: Config) -> str:
-    """run=idle | run=<pid> age=<s> [stage=<stage>:<unit> stage_age=<s>] — probes flock, reads body."""
-    lock_path = _lock_path(cfg)
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR)
+    """run=idle | run=<pid> age=<s> [stage=<stage>:<unit> stage_age=<s>] | run=unknown when the lock cannot be read."""
     try:
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            fcntl.flock(fd, fcntl.LOCK_UN)
+        if not run_held(cfg):
             return "run=idle"
-        except BlockingIOError:
-            body = _read_body(lock_path)
-            pid = body.get("pid", "?")
-            started = body.get("started")
-            age = _iso_age(started) if started else 0
-            line = f"run={pid} age={age}"
-            stage = body.get("stage")
-            if stage:
-                unit = body.get("unit", "?")
-                line += f" stage={stage}:{unit} stage_age={_stage_age(body)}"
-            return line
-    finally:
-        os.close(fd)
+    except OSError as exc:
+        _log.warning("the run lock cannot be read: %s", exc)
+        return RUN_UNKNOWN
+    body = _read_body(_lock_path(cfg))
+    pid = body.get("pid", "?")
+    started = body.get("started")
+    age = _iso_age(started) if started else 0
+    line = f"run={pid} age={age}"
+    stage = body.get("stage")
+    if stage:
+        unit = body.get("unit", "?")
+        line += f" stage={stage}:{unit} stage_age={_stage_age(body)}"
+    return line

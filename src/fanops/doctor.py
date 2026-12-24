@@ -755,7 +755,7 @@ def _operational_sensor_checks(cfg: Config) -> list[dict]:
     # 5. hashtag-scrape cooldown — optional enrichment; Severity.WARN (non-blocking). Surface WHY Layer A
     #    is frozen with the honest remedy from _OUTAGE_REMEDY when NO healthy peer remains. An unreadable
     #    cooldown file raises ControlFileError: Severity.FAIL with the remedy the tick's scrape_outage logs.
-    #    Any other sensor error is Severity.FAIL (a debug fail_open must not swallow it).
+    #    Any other sensor error is Severity.FAIL (a debug line must not hide it).
     try:
         from fanops.hashtag_scrape_policy import _OUTAGE_REMEDY, _read_active_cooldown
 

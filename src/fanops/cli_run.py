@@ -12,7 +12,7 @@ from datetime import UTC, datetime
 import fanops
 from fanops import daemon
 from fanops.config import Config
-from fanops.errors import AuthError, fail_open
+from fanops.errors import AuthError
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import PostState
@@ -96,8 +96,8 @@ class _CmdRunPassOutcome:
 
 
 def cmd_run_pass(cfg: Config, base_time: str) -> _CmdRunPassOutcome:
-    """One respond+advance converge-then-learn pass. A failure in any step propagates to the tick boundary, `cli._tick`;
-    the steps after the converge loop name themselves on the way out (`fail_open`)."""
+    """One respond+advance converge-then-learn pass. A failure in any step ends the pass at the tick boundary, `cli._tick`,
+    which logs it with the functions it came through."""
     from fanops import cli, timing_bias
     from fanops.ig_safari_shell import reset_safari_tick_slot
     from fanops.pipeline_run import paused, run_lease
@@ -118,8 +118,7 @@ def cmd_run_pass(cfg: Config, base_time: str) -> _CmdRunPassOutcome:
     # the lock walk goes first.
     from fanops.hashtag_refresh import refresh_store_if_due, reserve_seat_for_demand
 
-    with fail_open("cli._run_once demand seat"):
-        reserve_seat_for_demand(cfg)
+    reserve_seat_for_demand(cfg)
     # Unattended: respond to gates, advance, repeat until no progress.
     # ONE responder serves the whole pass (built in round 1): a gate whose attempt failed is not called again
     # in a later round, so its attempt ceiling spans passes, not rounds.
@@ -145,50 +144,43 @@ def cmd_run_pass(cfg: Config, base_time: str) -> _CmdRunPassOutcome:
     # the last four only measure.
     if cfg.is_live_backend:
         try:
-            with fail_open("cli._run_once learn"):
-                learn_pass(cfg)
+            learn_pass(cfg)
         except AuthError as e:
             # A bad or rotated key is actionable, so it is named on stderr. The read path skips; only the WRITE
             # path, publish_due, halts the run.
             learn_skip_stderr = f"learn skipped: auth failure ({type(e).__name__}) — check the API key"
             get_logger(cfg)("learn", "-", "auth_error", err=f"{type(e).__name__}: {str(e)[:120]}")
     if cfg.variant_amplify and cfg.is_live_backend:  # sustained variant winners amplify their source; amplify-only
-        with fail_open("cli._run_once variant_amplify"), Ledger.transaction(cfg) as led:
+        with Ledger.transaction(cfg) as led:
             cli.apply_variant_amplify(led, cfg)
     if cfg.p4_dim_bias and cfg.is_live_backend:  # cross-account reach bias; amplify-only, inert until validated
-        with fail_open("cli._run_once p4_dim_bias"), Ledger.transaction(cfg) as led:
+        with Ledger.transaction(cfg) as led:
             cli.apply_p4_dim_bias(led, cfg)
     if cfg.timing_bias and cfg.is_live_backend:  # publish-hour prior; writes one file, inert until validated
-        with fail_open("cli._run_once timing_bias"), Ledger.transaction(cfg) as led:
+        with Ledger.transaction(cfg) as led:
             timing_bias.apply_timing_bias(led, cfg)
     # Remeasure sidecar names at most once per cadence. A skip or an abort is logged: a missing scrape session must
     # not look like a correctly throttled tick (MOL-525).
-    with fail_open("cli._run_once hashtags refresh"):
-        r = refresh_store_if_due(cfg)
-        if r.get("aborted"):
-            get_logger(cfg)(
-                "hashtags", "-", "store_refresh_aborted", aborted=r.get("aborted"), reason=r.get("reason", "")
-            )
-        elif r.get("refreshed"):
-            get_logger(cfg)("hashtags", "-", "store_refreshed", measured=r.get("measured", 0), total=r.get("total", 0))
-        elif r.get("reason") and r.get("reason") != "fresh":
-            get_logger(cfg)("hashtags", "-", "store_refresh_skipped", reason=r.get("reason", ""))
+    r = refresh_store_if_due(cfg)
+    if r.get("aborted"):
+        get_logger(cfg)("hashtags", "-", "store_refresh_aborted", aborted=r.get("aborted"), reason=r.get("reason", ""))
+    elif r.get("refreshed"):
+        get_logger(cfg)("hashtags", "-", "store_refreshed", measured=r.get("measured", 0), total=r.get("total", 0))
+    elif r.get("reason") and r.get("reason") != "fresh":
+        get_logger(cfg)("hashtags", "-", "store_refresh_skipped", reason=r.get("reason", ""))
     # Recent activity for candidate tags on TikTok and YouTube; Instagram is the remeasure above.
     from fanops.tag_activity import measure_activity_if_due
 
-    with fail_open("cli._run_once tag_activity"):
-        measure_activity_if_due(cfg)
+    measure_activity_if_due(cfg)
     # Which catalog names each unsent clip names: one source per tick, one LLM call.
     from fanops.tag_line import judge_relevance_if_due
 
-    with fail_open("cli._run_once tag_relevance"):
-        judge_relevance_if_due(cfg)
+    judge_relevance_if_due(cfg)
     from fanops.fanops_account_stats import refresh_account_stats_if_due
 
-    with fail_open("cli._run_once account_stats refresh"):
-        r = refresh_account_stats_if_due(cfg)
-        if r.get("refreshed"):
-            get_logger(cfg)("account_stats", "-", "refreshed", updated=r.get("updated", 0), total=r.get("total", 0))
+    r = refresh_account_stats_if_due(cfg)
+    if r.get("refreshed"):
+        get_logger(cfg)("account_stats", "-", "refreshed", updated=r.get("updated", 0), total=r.get("total", 0))
     return _CmdRunPassOutcome(status=s, gates_stderr=gates_stderr, learn_skip_stderr=learn_skip_stderr)
 
 

@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
+import json
 import re
 import subprocess
 import sys
 import tomllib
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from fanops import daemon
-from fanops.cli import main
+from fanops.cli import cmd_daemon, main
 from fanops.config import Config
 
 _ROOT = Path(__file__).resolve().parents[1]
@@ -117,6 +119,16 @@ def test_a_pump_on_current_code_restarts_once_when_its_packages_changed(quiet_pu
     assert main(["daemon", "ensure"]) == 0
     assert capsys.readouterr().out.strip().endswith("action=none")
     assert kicked == [daemon.LABEL, daemon.STUDIO_LABEL]
+
+
+def test_a_failed_keeper_run_leaves_an_error_line(quiet_pump):
+    """launchd runs the keeper with nobody watching: its stderr goes to a file that nothing reads."""
+    cfg = Config(quiet_pump[0].root, env={"FANOPS_AUTO_ADOPT": "maybee"})
+    assert cmd_daemon(cfg, SimpleNamespace(dae_cmd="ensure")) == 2
+    (line,) = [x for x in map(json.loads, cfg.log_path.read_text().splitlines()) if x["stage"] == "daemon"]
+    assert (line["level"], line["unit_id"], line["outcome"]) == ("error", "ensure", "failed") and "maybee" in line[
+        "err"
+    ]
 
 
 def test_a_failed_sync_restarts_nothing(quiet_pump, monkeypatch):

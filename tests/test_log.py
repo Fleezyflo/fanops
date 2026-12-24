@@ -5,7 +5,6 @@ import re
 import pytest
 
 from fanops.config import Config
-from fanops.errors import fail_open
 from fanops.log import configure, get_logger
 from tests.conftest import unhook_run_log
 
@@ -61,18 +60,22 @@ def test_stdlib_warnings_land_in_run_log_in_the_same_shape(tmp_path):
     assert oct(cfg.log_path.stat().st_mode & 0o777) == "0o600"
 
 
-def test_a_fail_open_breadcrumb_carries_its_traceback_on_one_line_without_secrets(tmp_path, monkeypatch):
-    monkeypatch.setenv("ZERNIO_API_KEY", "zk-secret")
-    monkeypatch.setenv("META_GRAPH_TOKEN", "graph-secret")
-    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "claude-secret")
-    cfg = Config(root=tmp_path)
+def test_a_logged_error_carries_its_traceback_on_one_line_without_secrets(tmp_path):
+    keys = {
+        "ZERNIO_API_KEY": "zk-secret",
+        "META_GRAPH_TOKEN": "graph-secret",
+        "CLAUDE_CODE_OAUTH_TOKEN": "claude-secret",
+    }
+    cfg = Config(tmp_path, env=keys)
     configure(cfg)
     url = "https://b.s3.amazonaws.com/v.mp4?X-Amz-Signature=signed-secret&x=1"
-    with pytest.raises(OSError, match="zk-secret"), fail_open("tick.probe"):
+    try:
         raise OSError(f"zk-secret graph-secret claude-secret {url}")
+    except OSError as exc:
+        logging.getLogger("lib.probe").warning("probe failed: %s", exc, exc_info=True)
     (rec,) = _lines(cfg)
     assert list(rec) == ["ts", "level", "stage", "unit_id", "outcome", "msg", "exc"]
-    assert (rec["stage"], rec["outcome"]) == ("fanops.errors", "log") and rec["msg"].startswith("tick.probe fail-open")
+    assert (rec["stage"], rec["outcome"]) == ("lib.probe", "log") and rec["msg"].startswith("probe failed: *** ***")
     assert rec["exc"].startswith("Traceback (most recent call last):") and "OSError: *** *** ***" in rec["exc"]
     assert "-secret" not in cfg.log_path.read_text()
 

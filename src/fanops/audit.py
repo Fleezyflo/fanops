@@ -5,9 +5,9 @@ JSON line per state-changing call to 00_control/studio_audit.log, so an operator
 reconstruct WHO/WHAT/WHEN even after the ledger has moved on (the 5 ghost-publishes
 of 2026-06-29 had no such trail — pinned in R3 PRD).
 
-Contract: write_audit NEVER raises. The action must complete even if the audit write
-fails (audit is observability, never a blocker). Owner-only chmod 0o600 — the audit
-carries action context, not secrets, but the convention matches log.py."""
+The action has already happened when its line is written, so a line that cannot be written is
+logged and changes nothing. Owner-only chmod 0o600 — the audit carries action context, not
+secrets, but the convention matches log.py."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 
 from fanops.config import Config
-from fanops.errors import fail_open
+from fanops.log import get_logger
 
 
 def write_audit(cfg: Config, action: str, post_ids: Sequence[str], *, reason: str, **kw) -> None:
@@ -27,32 +27,34 @@ def write_audit(cfg: Config, action: str, post_ids: Sequence[str], *, reason: st
     Schema: {ts, action, post_ids, reason, **kw}. kw lets callers carry per-action
     context (suggested_iso, rescheduled, url, handle, etc) without growing this API.
 
-    NEVER raises: the caller's action MUST complete even if the audit write fails
-    (disk full, dir-where-file-should-be, perms). The log is a tail-and-grep surface,
-    not load-bearing for correctness."""
-    with fail_open("audit.write_audit"):
+    A file that cannot be written (disk full, a directory in its place, permissions) leaves a warning in run.log."""
+    entry = {
+        "ts": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+        "action": str(action),
+        "post_ids": list(post_ids or []),
+        "reason": str(reason),
+    }
+    for k, v in (kw or {}).items():
+        entry[str(k)] = v
+    path = cfg.control / "studio_audit.log"
+    try:
         cfg.control.mkdir(parents=True, exist_ok=True)
-        entry = {
-            "ts": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
-            "action": str(action),
-            "post_ids": list(post_ids or []),
-            "reason": str(reason),
-        }
-        for k, v in (kw or {}).items():
-            entry[str(k)] = v
-        path = cfg.control / "studio_audit.log"
         with open(path, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(entry, default=str) + "\n")
-        with contextlib.suppress(OSError):
-            os.chmod(path, 0o600)
+    except OSError as exc:
+        get_logger(cfg)(
+            "audit", "-", "write_failed", level="warning", action=action, posts=len(entry["post_ids"]), err=str(exc)
+        )
+        return
+    with contextlib.suppress(OSError):
+        os.chmod(path, 0o600)
 
 
 def read_audit_tail(cfg: Config, n: int = 20) -> list[str]:
     """Return the last N lines of the audit log (raw JSON strings; the caller may
-    json.loads each). Missing log -> empty list. Read-only, never raises."""
+    json.loads each). Missing log -> empty list. Read-only."""
     path = cfg.control / "studio_audit.log"
     if not path.exists():
         return []
-    with fail_open("audit.read_audit_tail"):
-        lines = path.read_text(encoding="utf-8").splitlines()
-        return lines[-n:] if n > 0 else lines
+    lines = path.read_text(encoding="utf-8").splitlines()
+    return lines[-n:] if n > 0 else lines

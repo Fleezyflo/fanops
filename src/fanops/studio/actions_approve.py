@@ -9,7 +9,7 @@ from fanops.accounts import Accounts
 from fanops.audit import write_audit
 from fanops.caption_compose import send_caption
 from fanops.config import Config
-from fanops.errors import LEDGER_ERRORS, RENDER_ERRORS, ControlFileError, HookBurnError, fail_open
+from fanops.errors import LEDGER_ERRORS, RENDER_ERRORS, ControlFileError, HookBurnError
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import PLATFORM_MAX_SECONDS, ClipState, Platform, PostState, validate_account_handle
@@ -128,7 +128,7 @@ def _approve_ids_with_render(
     sched_detail: dict = {}
     if approved and audited_ids:
         sched_detail = {"outcome": "approved_scheduled"}
-        with fail_open("studio.actions_approve._approve_ids_with_render.sched_detail"):
+        try:
             led2 = Ledger.load(cfg)
             times = sorted(
                 t
@@ -143,6 +143,8 @@ def _approve_ids_with_render(
                 "last_time": times[-1] if times else None,
                 "schedule_account": accts[0] if len(accts) == 1 else None,
             }
+        except LEDGER_ERRORS as exc:  # approved and saved; only the line about the times is missing
+            get_logger(cfg)("approve", "-", "times_unreadable", level="warning", err=str(exc)[:160])
     return ActionResult(
         ok=True,
         detail={

@@ -6,7 +6,7 @@ import os
 from datetime import datetime
 
 from fanops.config import Config
-from fanops.errors import CONTROL_FILE_ERRORS, LEDGER_ERRORS, RENDER_ERRORS, fail_open
+from fanops.errors import CONTROL_FILE_ERRORS, LEDGER_ERRORS, RENDER_ERRORS
 from fanops.ids import _hash, child_id, surface_key
 from fanops.ledger import Ledger
 from fanops.log import get_logger
@@ -20,13 +20,16 @@ def _warm_target_aspect(cfg: Config, moment_id: str, aspect) -> None:
     # reuses an existing render OR runs render_moment, which writes cid.mp4 + its fingerprint sidecar with NO
     # flock held. The in-transaction _clip_for_aspect below then hits the fingerprint-skip and mints
     # microseconds-fast instead of running ffmpeg (600s-bound) UNDER the lock — N bulk clips no longer
-    # serialize N renders behind the write lock. FAIL-OPEN: any error here just means the in-lock path renders
-    # as today (never a crash); the snapshot state is discarded — only the on-disk mp4+fp persist, and the
+    # serialize N renders behind the write lock. An error here is logged, and the in-lock path renders
+    # as before; the snapshot state is discarded — only the on-disk mp4+fp persist, and the
     # transaction re-resolves authoritatively.
     from fanops.crosspost import _clip_for_aspect
 
-    with fail_open("studio.actions._warm_target_aspect"):
+    try:
         _clip_for_aspect(Ledger.load(cfg), cfg, moment_id, aspect)
+    except (*LEDGER_ERRORS, *RENDER_ERRORS) as exc:
+        err = f"{type(exc).__name__}: {exc}"
+        get_logger(cfg)("crosspost", moment_id, "prerender_failed", level="warning", err=err[:160])
 
 
 def _waiting_surfaces(led: Ledger, account: str) -> set:

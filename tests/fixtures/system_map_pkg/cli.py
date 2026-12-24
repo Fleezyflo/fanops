@@ -16,7 +16,7 @@ def _positive(raw):
 def cmd_go(args):
     """Greet, then run the pass `--count` times."""
     helpers.greeting()
-    seam.outside(seam.Config())
+    seam.outside(seam.Config("."))
     for pid in range(args.count):
         pipeline.run(None, pid, log=None)
 

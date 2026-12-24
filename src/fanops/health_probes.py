@@ -79,15 +79,10 @@ def daemon_progress(cfg: Config) -> tuple[bool, str | None, dict | None]:
     detection lag (the ceiling MUST exceed the longest legitimate silent gap, or it false-flags a
     working pass). Returns the (alive_mid, line, snap) triple both callers destructure."""
     from fanops import daemon
-    from fanops.errors import fail_open
+    from fanops.pipeline_run import run_stage_snapshot
 
-    snap = None
-    act = None
-    with fail_open("daemon_progress"):
-        from fanops.pipeline_run import run_stage_snapshot
-
-        snap = run_stage_snapshot(cfg)
-        act = daemon._newest_activity_ts(cfg)
+    snap = run_stage_snapshot(cfg)
+    act = daemon._newest_activity_ts(cfg)
     silent_s = (datetime.now(UTC) - act).total_seconds() if act else None
     # ALIVE: the log is fresh (still emitting) — working, however long the current stage runs.
     if silent_s is not None and silent_s < _STAGE_HANG_CEILING_S:

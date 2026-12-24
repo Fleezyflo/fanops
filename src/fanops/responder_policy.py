@@ -8,9 +8,10 @@ from typing import Protocol
 
 from fanops.agentstep import discard_gates_for, latest_request_id, write_response
 from fanops.config import Config
-from fanops.errors import fail_open
+from fanops.errors import LEDGER_ERRORS
 from fanops.escalation import ATTEMPT_CEILING as _GATE_DETERMINISTIC_MAX
 from fanops.gate_keys import gate_source_id as _gate_source_id
+from fanops.log import get_logger
 from fanops.models import SourceState
 
 
@@ -51,20 +52,22 @@ def terminate_moments_gate_failclosed(cfg: Config, kind: str, key: str, reason: 
     to moments already picked."""
     from fanops.ledger import Ledger
 
-    saved = False
-    # Secondary write after TERMINATE posture — fail_open protects ledger I/O only (policy §2.6).
-    with fail_open(f"responder.{kind}:{key} terminate secondary write degrade:"), Ledger.transaction(cfg) as led:
-        sid = _gate_source_id(led, kind, key)
-        src = led.sources.get(sid) if sid else None
-        if src is not None and src.state != SourceState.error:
-            led.set_source_state(
-                sid,
-                SourceState.error,
-                error_reason=(
-                    f"agent gate {kind} failed (deterministic ceiling "
-                    f"{_GATE_DETERMINISTIC_MAX}/{_GATE_DETERMINISTIC_MAX}): {reason}"[:200]
-                ),
-            )
-            saved = True
-    if saved:
-        discard_gates_for(cfg, "moments", sid)  # H07: no moments gate of the flipped source lingers pending
+    flipped = None
+    try:
+        with Ledger.transaction(cfg) as led:
+            sid = _gate_source_id(led, kind, key)
+            if sid and (src := led.sources.get(sid)) is not None and src.state != SourceState.error:
+                led.set_source_state(
+                    sid,
+                    SourceState.error,
+                    error_reason=(
+                        f"agent gate {kind} failed (deterministic ceiling "
+                        f"{_GATE_DETERMINISTIC_MAX}/{_GATE_DETERMINISTIC_MAX}): {reason}"[:200]
+                    ),
+                )
+                flipped = sid
+    except LEDGER_ERRORS as exc:  # the gate stays pending, so the next tick comes back to it
+        err = f"{type(exc).__name__}: {exc}"
+        get_logger(cfg)("responder", f"{kind}:{key}", "terminate_not_saved", level="warning", err=err[:160])
+    if flipped:
+        discard_gates_for(cfg, "moments", flipped)  # H07: no moments gate of the flipped source lingers pending

@@ -11,7 +11,7 @@ from fanops import persona_directives, persona_store
 from fanops import personas as core
 from fanops.accounts import link_persona as _link_persona
 from fanops.config import Config
-from fanops.errors import CONTROL_FILE_ERRORS, CONTROL_WRITE_ERRORS, fail_open
+from fanops.errors import CONTROL_FILE_ERRORS, CONTROL_WRITE_ERRORS
 from fanops.log import get_logger
 from fanops.studio.actions_common import ActionResult
 
@@ -51,10 +51,9 @@ def preview_compose(cfg: Config, form) -> ActionResult:
         corpus: list = []
         saved = None
         if pid:  # an existing persona keeps its curated corpus (not a form field)
-            with fail_open("studio.personas.preview_compose"):
-                saved = core.Personas.load(cfg).get(pid)
-                if saved is not None:
-                    corpus = list(saved.hashtag_corpus)
+            saved = core.Personas.load(cfg).get(pid)
+            if saved is not None:
+                corpus = list(saved.hashtag_corpus)
         policy = [c for c in form.getlist("cut_policy") if c]
         for c in policy:
             if c not in CUT_POLICY:

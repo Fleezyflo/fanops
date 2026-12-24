@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from fanops.accounts import Accounts
 from fanops.config import Config
 from fanops.daemon import LAUNCHCTL_ERRORS
-from fanops.errors import CONTROL_FILE_ERRORS, ControlFileError, fail_open
+from fanops.errors import CONTROL_FILE_ERRORS, ControlFileError
 from fanops.health_probes import deps_from_snapshot
 from fanops.health_projectors import sending_backend_label
 from fanops.ledger import Ledger
@@ -18,15 +18,14 @@ from fanops.ledger import Ledger
 
 def led_for_request(cfg: Config) -> Ledger:
     """One Ledger.load per Studio HTTP request. Outside a request (CLI/tests): load normally."""
-    with fail_open("studio.views.led_for_request"):
-        from flask import g, has_request_context
+    from flask import g, has_request_context
 
-        if has_request_context():
-            led = getattr(g, "fanops_ledger", None)
-            if led is None:
-                led = Ledger.load(cfg)
-                g.fanops_ledger = led
-            return led
+    if has_request_context():
+        led = getattr(g, "fanops_ledger", None)
+        if led is None:
+            led = Ledger.load(cfg)
+            g.fanops_ledger = led
+        return led
     return Ledger.load(cfg)
 
 
@@ -391,10 +390,9 @@ def resolve_account_handle(raw: str, cfg: Config) -> str:
         bare = validate_account_handle(raw)
     except ValueError:
         bare = raw.lstrip("@").lower()
-    with fail_open("studio.views.resolve_account_handle"):
-        for a in Accounts.load(cfg).active():
-            if a.handle == bare:
-                return a.handle
+    for a in Accounts.load(cfg).active():
+        if a.handle == bare:
+            return a.handle
     return raw  # unknown handle — preserve operator input for empty-state copy
 
 
@@ -452,10 +450,12 @@ def daemon_health_strip(cfg: Config) -> dict | None:
     from fanops.health import SnapshotFreshness, read_daemon_strip_snapshot
     from fanops.health_probes import daemon_progress, heartbeat_stale
     from fanops.health_projectors import project_daemon_strip
-    from fanops.pipeline_run import run_status_line
+    from fanops.pipeline_run import RUN_UNKNOWN, run_status_line
 
     sr = read_daemon_strip_snapshot(cfg)
     run_line = run_status_line(cfg)
+    if run_line == RUN_UNKNOWN:
+        return {"verdict": "unknown", "installed": False, "loaded": False, "hint": "the run lock cannot be read"}
     alive_mid, _, _ = daemon_progress(cfg)
     live_activity = bool(alive_mid) or bool(run_line and run_line != "run=idle")
     if sr.freshness in (SnapshotFreshness.MISSING, SnapshotFreshness.UNREADABLE) and not live_activity:

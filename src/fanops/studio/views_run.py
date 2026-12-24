@@ -11,8 +11,9 @@ from pathlib import Path
 from fanops.accounts import Accounts
 from fanops.caption_compose import send_caption, send_hold
 from fanops.config import Config
-from fanops.errors import ControlFileError, fail_open
+from fanops.errors import ControlFileError
 from fanops.ledger import Ledger
+from fanops.log import get_logger
 from fanops.models import ClipState, PostState, SourceState, StitchState
 from fanops.studio.views_review import awaiting_moment_count
 from fanops.tag_line import load_reads
@@ -53,9 +54,10 @@ def publish_queue(cfg: Config, *, now: datetime | None = None, account: str | No
             continue
         reads = reads if reads is not None else load_reads(cfg)  # one read of the tag files for every row
         due = False
-        if p.scheduled_time:
-            with fail_open("studio.views_run.publish_queue"):
-                due = parse_iso(p.scheduled_time) <= now
+        try:
+            due = bool(p.scheduled_time) and parse_iso(p.scheduled_time) <= now
+        except (ValueError, TypeError) as exc:  # no time, or one without a zone
+            get_logger(cfg)("schedule", p.id, "time_unreadable", level="warning", err=str(exc)[:160])
         held = send_hold(cfg, led, p, reads=reads, now=now) if p.state is PostState.queued else None
         rows.append(
             {
@@ -193,23 +195,21 @@ _RECOVERABLE_SOURCE_STATES = (SourceState.error, SourceState.moments_empty)
 
 def errored_sources(led: Ledger) -> list[dict]:
     """MOL-123: the recoverable-source rows for the Run tab — every source in error / moments_empty, with the
-    FULL error_reason (the operator needs the exact failure, not a truncation) + filename + batch. Pure read;
-    fail-open to [] on a torn row so it never 500s the panel."""
+    FULL error_reason (the operator needs the exact failure, not a truncation) + filename + batch. Pure read."""
     out: list[dict] = []
     for s in led.sources.values():
         if s.state not in _RECOVERABLE_SOURCE_STATES:
             continue
-        with fail_open("studio.views_run.errored_sources"):
-            out.append(
-                {
-                    "id": s.id,
-                    "state": s.state.value,
-                    "error_reason": s.error_reason or "",
-                    "batch_id": s.batch_id,
-                    "created_at": s.created_at,
-                    "name": Path(s.source_path).name if s.source_path else s.id,
-                }
-            )
+        out.append(
+            {
+                "id": s.id,
+                "state": s.state.value,
+                "error_reason": s.error_reason or "",
+                "batch_id": s.batch_id,
+                "created_at": s.created_at,
+                "name": Path(s.source_path).name if s.source_path else s.id,
+            }
+        )
     return out
 
 
@@ -330,8 +330,6 @@ def asset_catalog(cfg: Config) -> dict:
             "run_active": run_active,
         }
     except (ControlFileError, OSError, ValueError) as exc:  # invariant: the Library tab must never 500 — but
-        from fanops.log import get_logger  # a read-fail is RECORDED, never silently shown as "empty"
-
         get_logger(cfg)("library", "-", "error", err=str(exc)[:160])
         return {
             "native": [],
@@ -363,8 +361,6 @@ def pending_stitches(cfg: Config) -> list:
         rows.sort(key=lambda r: (-(r["rank_score"] or 0.0), r["id"]))
         return rows
     except ControlFileError as exc:
-        from fanops.log import get_logger
-
         get_logger(cfg)("stitches", "-", "error", err=str(exc)[:160])
         return []
 
@@ -381,8 +377,6 @@ def pending_stitch_drafts(cfg: Config) -> list:
             if c.state is ClipState.stitch_draft
         ]
     except ControlFileError as exc:
-        from fanops.log import get_logger
-
         get_logger(cfg)("stitches", "-", "error", err=str(exc)[:160])
         return []
 
@@ -405,8 +399,6 @@ def gate_rows(cfg: Config) -> list[dict]:
             try:
                 payload = json.loads(request_path(cfg, kind, key).read_text())
             except (OSError, ValueError) as exc:
-                from fanops.log import get_logger
-
                 get_logger(cfg)("gates", key, "request_read_failed", kind=kind, err=str(exc)[:160])
                 continue  # torn/unreadable request file: SKIP it (match the
                 # docstring) rather than render an empty, unanswerable
