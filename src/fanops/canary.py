@@ -125,16 +125,16 @@ def _do_probe(path: Path):
     return probe_dimensions(path)
 
 
-def _do_render_single(src: str, dst: str, cs: float, ce: float, aspect_value: str, *, src_w: int, src_h: int):
+def _do_render_single(host, src: str, dst: str, cs: float, ce: float, aspect_value: str, *, src_w: int, src_h: int):
     from fanops.clip_ffmpeg import render_reframed
 
-    return render_reframed(src, dst, cs, ce, aspect_value, src_w=src_w, src_h=src_h)
+    return render_reframed(host, src, dst, cs, ce, aspect_value, src_w=src_w, src_h=src_h)
 
 
-def _do_render_supercut(src: str, dst: str, spans: list, aspect_value: str, *, src_w: int, src_h: int):
+def _do_render_supercut(host, src: str, dst: str, spans: list, aspect_value: str, *, src_w: int, src_h: int):
     from fanops.clip_ffmpeg import render_supercut_reframed
 
-    return render_supercut_reframed(src, dst, spans, aspect_value, src_w=src_w, src_h=src_h)
+    return render_supercut_reframed(host, src, dst, spans, aspect_value, src_w=src_w, src_h=src_h)
 
 
 _REASON_MAX = 180
@@ -595,11 +595,17 @@ def prepare_canary_lineage(
         try:
             if segs is not None:
                 r = _do_render_supercut(
-                    str(media_dst), str(tmp), [tuple(x) for x in segs], _TARGET_ASPECT.value, src_w=src_w, src_h=src_h
+                    cfg.host,
+                    str(media_dst),
+                    str(tmp),
+                    [tuple(x) for x in segs],
+                    _TARGET_ASPECT.value,
+                    src_w=src_w,
+                    src_h=src_h,
                 )
             else:
                 r = _do_render_single(
-                    str(media_dst), str(tmp), eff_start, end_f, _TARGET_ASPECT.value, src_w=src_w, src_h=src_h
+                    cfg.host, str(media_dst), str(tmp), eff_start, end_f, _TARGET_ASPECT.value, src_w=src_w, src_h=src_h
                 )
         except RENDER_ERRORS as exc:
             tmp.unlink(missing_ok=True)

@@ -83,13 +83,13 @@ def stub_render(monkeypatch):
             return (1080, 1920, calls["realized"])
         return (1080, 1920, calls["src_duration"])  # the source media
 
-    def _single(src, dst, cs, ce, aspect, *, src_w, src_h):
+    def _single(_host, src, dst, cs, ce, aspect, *, src_w, src_h):
         calls["single"] += 1
         calls["realized"] = round(ce - cs, 3)
         Path(dst).write_bytes(b"RENDERED-SINGLE")
         return type("R", (), {"returncode": 0})()
 
-    def _super(src, dst, spans, aspect, *, src_w, src_h):
+    def _super(_host, src, dst, spans, aspect, *, src_w, src_h):
         calls["supercut"] += 1
         calls["realized"] = round(sum(e - s for s, e in spans), 3)
         Path(dst).write_bytes(b"RENDERED-SUPER")
@@ -677,7 +677,7 @@ def test_truncated_empty_render_refused(tmp_path, stub_render, monkeypatch):
     monkeypatch.setattr(
         canary,
         "_do_render_single",
-        lambda src, dst, *a, **k: (Path(dst).write_bytes(b""), type("R", (), {"returncode": 0})())[1],
+        lambda _host, src, dst, *a, **k: (Path(dst).write_bytes(b""), type("R", (), {"returncode": 0})())[1],
     )
     r = _prep(cfg, _media(tmp_path))
     assert not r.ok and "validation" in r.error  # empty file -> strict probe rejects
@@ -1291,10 +1291,10 @@ def test_under_lock_partial_concurrent_lineage_is_refused(tmp_path, stub_render,
     sid = plan.detail["source_id"]
     orig = canary._do_render_single
 
-    def _seed_partial(src, dst, cs, ce, aspect, *, src_w, src_h):
+    def _seed_partial(host, src, dst, cs, ce, aspect, *, src_w, src_h):
         with Ledger.transaction(cfg) as led:
             led.add_source(Source(id=sid, state=SourceState.moments_decided, source_path="/x"))
-        return orig(src, dst, cs, ce, aspect, src_w=src_w, src_h=src_h)
+        return orig(host, src, dst, cs, ce, aspect, src_w=src_w, src_h=src_h)
 
     monkeypatch.setattr(canary, "_do_render_single", _seed_partial)
     r = _prep(cfg, media)

@@ -63,22 +63,6 @@
   "result": "Each clip gets at most one post for each place its owner account has.",
   "useful": "Yes. It is small, and it keeps the right channel id beside the right platform."
  },
- "class:fanops.apply_common.PlanStale": {
-  "hash": "1631b1b6ab55bcb64db39733515100faaca91cbc1d3c258068ff7ccfddf7f19d",
-  "stage": "clip-render",
-  "works": "Raised when a clip, its subtitle file, its post or its state changed after the plan was written, or when a backup does not match.",
-  "used": "`reframe --apply` catches it and skips the clip. In `overlay-reburn` only a failed backup raises it.",
-  "result": "Keeps a recut from overwriting a newer file.",
-  "useful": "No. The check is right, but it belongs to manual tools whose job is done. Each skip also counts as a failure, so a plan with many sent clips stops early."
- },
- "class:fanops.apply_common.RunDirsBase": {
-  "hash": "1a662d76d4ae519129102db61f04ab1642afb442a5f4d33eedaa80b926aef1f5",
-  "stage": "clip-render",
-  "works": "The folder of one run with its backups, staging, journal, plan and summary; `mkdirs` creates the folders.",
-  "used": "Both `RunDirs` classes inherit it, and the shared backup and restore steps take it.",
-  "result": "None for a clip.",
-  "useful": "No. It exists so that two manual tools share code. With one tool, or none, it is not needed."
- },
  "class:fanops.bands.Band": {
   "hash": "9ae53963566b2a2bc00f0120b215fe07bed53ad98e9e5d4e3490e03b70c8ab3c",
   "stage": "clip-render",
@@ -231,14 +215,6 @@
   "result": "Nothing for our own posts. Their numbers come from Zernio.",
   "useful": "No. The one command that can meet it fills a table that no learning step reads, see `ImportedMedia`."
  },
- "class:fanops.errors.MigrationLockHeld": {
-  "hash": "48b9e391cb713fac69ba24a56979446f4c9f2cc1a09b7926be7343ca0744f3ed",
-  "stage": "clip-render",
-  "works": "Raised when a clip is about to be cut while `fanops reframe --apply` or `fanops overlay-reburn` holds `reframe.lock`, and when a second such migration starts.",
-  "used": "`clip._refuse_if_migrating` checks before every render. The tick leaves the clip for a later pass.",
-  "result": "Keeps the daemon from overwriting a clip that a migration is replacing.",
-  "useful": "Yes. The check costs one file lookup. A lock left behind by a crashed migration blocks every render until a person removes it, and that is on purpose."
- },
  "class:fanops.errors.NoStatusBackendError": {
   "hash": "af841d1a96319a20e766dd8c7b8327f6d83ac1c4df68628530977f6a8189300a",
   "stage": "reconcile",
@@ -331,7 +307,7 @@
   "hash": "1675d159f1d1ec1ffc5983f092778f6b772c9eec90301d6a491772ae3aff9db8",
   "stage": "clip-render",
   "works": "The full answer for one window: focus, speaker track and content type, plus the outcome, the cause of a failure, every attempt and every event.",
-  "used": "`_resolve` builds it for each render. `clip._resolve_framing` keeps the first three through `as_tuple`. Only `reframe --dry-run`, typed by hand, reads the rest.",
+  "used": "`_resolve` builds it for each render. `clip._resolve_framing` keeps the first three through `as_tuple`. Only tests read the rest.",
   "result": "The first three place the crop. The other seven fields reach nobody.",
   "useful": "Partly. It knows whether a clip is centred because the room was empty or because detection failed, and the renderer throws that away. One log line in `clip._resolve_framing` would make it worth its size."
  },
@@ -341,7 +317,7 @@
   "works": "Wraps one strategy while it runs, collects what it reported, and closes it as one `StrategyAttempt`. A hard failure outranks a crop that came back.",
   "used": "`_resolve` opens one for each strategy it tries, at most two per rendered window.",
   "result": "One effect on a clip: after a failed speaker search the clip is centred, and the crops for one main person or two people are skipped.",
-  "useful": "Partly. That one distinction is worth keeping; the rest serves the dry run of `reframe`. A comment in `_resolve` says a failed speaker search always raises. It does not: `speaker_track` swallows the error."
+  "useful": "Partly. That one distinction is worth keeping; the rest is read by tests only. A comment in `_resolve` says a failed speaker search always raises. It does not: `speaker_track` swallows the error."
  },
  "class:fanops.framing._FramingRuntime": {
   "hash": "4fc5dd6c87c55be05785240d317930c7b5cd219ab03c09e77bc32dd0c8a9bef9",
@@ -355,7 +331,7 @@
   "hash": "84522065909987b97f859da188e4fdd6b5926a2f08d0104d570e1f60f286f966",
   "stage": "clip-render",
   "works": "One recorded event: its name, the strategy that was running, and a few details. `redact_evidence` drops paths and long texts from the details.",
-  "used": "Every render creates several. `_AttemptSpan` reads name and strategy; only the `reframe` dry run prints the details.",
+  "used": "Every render creates several. `_AttemptSpan` reads name and strategy; nobody reads the details.",
   "result": "None for a clip.",
   "useful": "Partly. Name and strategy are needed to tell failed from empty. The details, with their own filter against leaks, are thrown away with the rest of the answer."
  },
@@ -371,7 +347,7 @@
   "hash": "ec8459c51652ce93767f39eb7cba51a56b1c5fb13950392a0a667bc452c766c0",
   "stage": "clip-render",
   "works": "Eleven final answers for one window, sorted into found, rightly centred and unresolved.",
-  "used": "`_resolve` sets one per render. Only `reframe --dry-run` and tests read it; no log line and no ledger field keeps it.",
+  "used": "`_resolve` sets one per render. Only tests read it; no log line and no ledger field keeps it.",
   "result": "None for a clip.",
   "useful": "Partly. In the stored windows `motion_focus` and `detected_single` lead by far. `music_focus` needs a vocal stem, which no stored video has, and `centered_pip_layout` needs faces without a width, which today's detector never returns."
  },
@@ -381,7 +357,7 @@
   "works": "Names the seven ways to place a crop, from the speaker track to plain centring.",
   "used": "`_resolve` labels each attempt with one, and `_ROUTE` lists which ones a kind of window needs.",
   "result": "None directly. The crop itself is chosen by plain `if` branches.",
-  "useful": "Partly. It keeps the records readable, and nobody reads them outside the `reframe` dry run. `subject_pair`, the stack of two people, is rarely reached, because a speaker track wins whenever one is found."
+  "useful": "Partly. It keeps the records readable, and nobody reads them. `subject_pair`, the stack of two people, is rarely reached, because a speaker track wins whenever one is found."
  },
  "class:fanops.framing_outcomes.FramingTrace": {
   "hash": "2be05246956af7f76d5fc210f95c6ea63664262ba91c91ffadccc8055e3ce6f5",
@@ -418,10 +394,10 @@
  "class:fanops.framing_outcomes.UnknownFramingOutcome": {
   "hash": "cfb86ef55fe0ee6c1f519f2f509fa33cdade21bebdf255da64d4bfa0d11dcd3e",
   "stage": "clip-render",
-  "works": "Raised by `reframe.classify_clip` when an outcome belongs to none of the three groups.",
-  "used": "Only the manual `reframe --dry-run` could raise it. No test does.",
+  "works": "An exception for an outcome that belongs to none of the three groups.",
+  "used": "Nothing raises it.",
   "result": "None.",
-  "useful": "No. It can never be raised: `_partition_or_raise` already stops the program at import when an outcome has no group. Delete it with the check in `classify_clip`."
+  "useful": "No. `_partition_or_raise` already stops the program at import when an outcome has no group. Delete it."
  },
  "class:fanops.health.SnapshotFreshness": {
   "hash": "44d78404f64ac63892f96ea9e4e858dfe4aba5352d7a559febaf7c99953d693d",
@@ -600,7 +576,7 @@
   "useful": "Yes. The order \"commit first, then move\" hangs on it."
  },
  "class:fanops.ledger.Ledger": {
-  "hash": "ab4e9b0b3116ee3aa97dce2d8f26c4ef54e368013c04d2dc0af47c1a25b1fd74",
+  "hash": "ea0b0fcc7779147d3a313673d08fe7e139ba44d747defa95afb17dbf2c38f4d5",
   "stage": "ledger",
   "works": "Ten maps in memory with typed state setters. `approve_post` moves a reviewed post to the queue, `is_suppressed` says whether a lineage is dead, and `reconcile_moments` replaces a source's moments without deleting a protected post.",
   "used": "The tick, the Studio and the commands change it inside `Ledger.transaction`; pages use a `Ledger.load` without the lock. The keeper calls `migrate` through `python -m fanops.ledger migrate`. Migrations in the log: [[log:ledger/migrated]]. Clip files it failed to delete: [[log:ledger/cascade_unlink_failed]].",
@@ -1063,14 +1039,6 @@
   "result": "Nothing now. It would keep a re-cut clip from being made without approval.",
   "useful": "Not today. No plan is made until `FANOPS_HOOK_ROUTER` and `FANOPS_IMPACT_CUT` are both turned on; both default to off."
  },
- "class:fanops.overlay_reburn.RunDirs": {
-  "hash": "d0f4f3bc85f28dc533f4f3054c87c7649738b0ef1d554b2c12dc3af7961e2142",
-  "stage": "clip-render",
-  "works": "The paths of one run under `07_reports/overlay_reburn`: plan, journal, backups, staging and summary.",
-  "used": "`_run_apply_body` makes new ones for each run, by hand only.",
-  "result": "None for a clip.",
-  "useful": "No. It goes with the tool. Each run gets a new id and a new plan, so a run that broke off is never resumed, and the steps in `apply_clip` that finish half-done clips have nothing to find."
- },
  "class:fanops.persona_directives.Directive": {
   "hash": "2d170c8d0288eb4fff00d1279887e01ae1a9bb521840386d54515f609a87ba7a",
   "stage": "moments",
@@ -1246,70 +1214,6 @@
   "used": "`run_all` returns a list of them, and `pipeline._adopt_produce_errors` writes the error on a source that is still `catalogued`.",
   "result": "A failed transcription shows up as a failed source instead of waiting for ever.",
   "useful": "Partly. It is all that leaves the private ledger copy. It carries no attempt count, so the limit of three speech timeouts and the step down to a smaller model never take effect."
- },
- "class:fanops.reframe.Candidate": {
-  "hash": "348f8ee6e86e03aaff720a492715ddca2306928394cbde0e011f4a2ffd2bab48",
-  "stage": "clip-render",
-  "works": "One possible origin of a stored clip: an input for the fingerprint, and the labels of the guesses that lead to it.",
-  "used": "`reframe.reconstruct` and `overlay_reburn.prove_payload` build a few per clip in a manual run.",
-  "result": "None for a clip.",
-  "useful": "No. It serves only the proof step of the two recut tools and goes with them."
- },
- "class:fanops.reframe.ProductionWriteError": {
-  "hash": "8e45cd08117bed0b954b102addefa4f88e9dcf16d8d9ced4c1930d6ffdb9e867",
-  "stage": "clip-render",
-  "works": "Raised by `ReframePaths.assert_write_target` when a dry run would write outside its scratch folder.",
-  "used": "The manual tools `reframe` and `overlay-reburn` check their targets with it. Nothing in the tick or the Studio does.",
-  "result": "None for a clip.",
-  "useful": "No. The guard is sound, but it protects only two tools whose job is done, and it goes with them."
- },
- "class:fanops.reframe.Reconstruction": {
-  "hash": "984b1cfee8b1fead45e1e09eb5128f7318a89083c40d10c2b351aa90c02a298e",
-  "stage": "clip-render",
-  "works": "The answer of the proof step: proven or not, the matching input with its labels, and how many guesses were tried and matched.",
-  "used": "`reconstruct` and `prove_payload` return it to the two `classify_clip` functions in a manual run.",
-  "result": "None for a clip.",
-  "useful": "No. The idea is right, since a hash cannot be read back. But the guesses no longer include the moved starts of the old clips, so the answer is nearly always \"not proven\"."
- },
- "class:fanops.reframe.ReframeClass": {
-  "hash": "09487df9eb63301d07ab3946a18ddbdaadf1b35d9c7047ad1e3979103a6c2549",
-  "stage": "clip-render",
-  "works": "Twelve labels for a clip: four reasons to leave it out, and eight findings such as `eligible`, `already_reframed` or `unreconstructable`.",
-  "used": "`classify_clip` gives one to each clip in a manual dry run. `build_plan` takes the `eligible` ones.",
-  "result": "None today.",
-  "useful": "No. Most of today's clips would come out as `unreconstructable`. And `eligible` ignores posts, while `apply_run` refuses each clip with a queued or sent post, counts it as a failure, and stops when more than a tenth fail."
- },
- "class:fanops.reframe.ReframePaths": {
-  "hash": "a0b4bd4c6c20d5073a7f9a9bc6d8c007baabccd1643e3416e396e90dd45b7ec0",
-  "stage": "clip-render",
-  "works": "Holds the live folder and the scratch folder of a run. Live files are read through methods that return content, and each write is checked against the scratch folder.",
-  "used": "`reframe` and `overlay-reburn` pass it around, by hand only.",
-  "result": "None for a clip.",
-  "useful": "No. It is a clean way to try things on live data, for two tools whose job is done. `read_vstart` feeds a copy that no code reads any more, and `production_clips` hands out the live path that the docstring says nobody gets."
- },
- "class:fanops.reframe_apply.LedgerMutated": {
-  "hash": "c76818d6d438188113b1f6797e3aa739ee8aa001c18cb49225820069e84f115a",
-  "stage": "clip-render",
-  "works": "An exception meant for a ledger that changed during a migration.",
-  "used": "Nothing raises or catches it, in the code or in a test.",
-  "result": "None.",
-  "useful": "No. `apply_run` reports a changed ledger in its summary instead. Delete the class."
- },
- "class:fanops.reframe_apply.MigrationLock": {
-  "hash": "1243bfc32fc0c0d19c654ccb6c50d3a058a6696fd69baef14f44ff177e3e9b51",
-  "stage": "clip-render",
-  "works": "Creates `00_control/reframe.lock` and refuses when the file already exists; `release` deletes it.",
-  "used": "Taken by `reframe --apply`, `reframe --rollback` and `overlay-reburn --apply`, all by hand. The guard in `clip` refuses renders while the file exists.",
-  "result": "No render can mix with a recut run.",
-  "useful": "No. Only the recut tools need it. The docstring says a crashed run frees the lock. It does not: everyone tests whether the file exists, so it must be deleted by hand, and no command does that."
- },
- "class:fanops.reframe_apply.RunDirs": {
-  "hash": "f7b78586f4cdda34c31f995e2fe2c55214b66cb97a0a38fde4ccbd6032a6ab5e",
-  "stage": "clip-render",
-  "works": "The paths of one run under `07_reports/reframe`: plan, journal, backups, staging and summary, plus `review` and `run.json`.",
-  "used": "`apply_run`, `rollback_run`, `run_status` and `cleanup_run`, all by hand.",
-  "result": "None for a clip.",
-  "useful": "No. It goes with the tool. Two of its paths have no use even there: nothing is written into `review`, and nothing writes or reads `run.json`."
  },
  "class:fanops.responder.LlmResponder": {
   "hash": "b97f809b21cec862d0562a8d2a51214d2722dac6cb6495dc8813f4ac7720a375",
@@ -2839,38 +2743,6 @@
   "result": "None directly.",
   "useful": "Partly. It does its job. `subprocess.CompletedProcess` from the standard library is the same thing, and other tests already use it."
  },
- "class:tests.test_overlay_reburn._FakeLed": {
-  "hash": "9714f5dc3d99ccfcefd5b4bcf9e58da451ee5009801e92d9ae045ead1b287c29",
-  "stage": "clip-render",
-  "works": "A ledger with one clip and no posts.",
-  "used": "Used by several tests of its file, such as `test_a_failed_render_logs_its_stderr_tail`.",
-  "result": "None directly.",
-  "useful": "Partly. The real ledger works in a temporary folder and would follow its changes."
- },
- "class:tests.test_overlay_reburn._hermetic_apply.run.R": {
-  "hash": "3a225d377bfbe4831e6083eb8dbd1ff5b1349b86993936b800354bd820225bda",
-  "stage": "clip-render",
-  "works": "Stands in for a finished program: exit code zero and the stream data of a clip.",
-  "used": "Used by `_hermetic_apply`.",
-  "result": "None directly.",
-  "useful": "Partly. It does its job. `subprocess.CompletedProcess` from the standard library is the same thing, and other tests already use it."
- },
- "class:tests.test_overlay_reburn._hermetic_apply.run.R#2": {
-  "hash": "b6406c2a607dd47c1fb879a473c4897a3309888f805c8c1429030a26ce5f4681",
-  "stage": "clip-render",
-  "works": "Stands in for a finished program: a list of ffmpeg filters.",
-  "used": "Used by `_hermetic_apply`.",
-  "result": "None directly.",
-  "useful": "Yes. It names the two filters the code looks for."
- },
- "class:tests.test_overlay_reburn._hermetic_apply.run.R#3": {
-  "hash": "b7ee66e711c34eba84f7c5a10483e728ff9d04a81d473f7c944de401e3b1b0d9",
-  "stage": "clip-render",
-  "works": "Stands in for a finished program: exit code zero and no output.",
-  "used": "Used by `_hermetic_apply`.",
-  "result": "None directly.",
-  "useful": "Partly. It does its job. `subprocess.CompletedProcess` from the standard library is the same thing, and other tests already use it."
- },
  "class:tests.test_pause_holds_publishing._live_root._Poster": {
   "hash": "7c0a5b001a9b843d374ec13570bb8b64ffcaa7fe74743c9b78f31d36be363521",
   "stage": "publish",
@@ -3423,22 +3295,6 @@
   "result": "None directly.",
   "useful": "Partly. It works, but nearly the same class is written out in dozens of test files. One shared helper would do."
  },
- "class:tests.test_reframe_apply._Args": {
-  "hash": "814f32cbc186697365e089e4b781a6c0ac1376c2b24b45f32f3947705bf9238f",
-  "stage": "clip-render",
-  "works": "The options of the command, all unset.",
-  "used": "Used by several tests of its file, such as `test_cli_MUTATION_IS_NEVER_THE_DEFAULT`.",
-  "result": "None directly.",
-  "useful": "Partly. The real parser would give the same and notice a renamed option."
- },
- "class:tests.test_reframe_apply._FakeLed": {
-  "hash": "01cc8e731276020a835dffccd243dacb353b4f3b6e0dc2adabcef98be0a039d5",
-  "stage": "clip-render",
-  "works": "A ledger with one clip.",
-  "used": "Used by several tests of its file, such as `test_a_failed_render_logs_its_stderr_tail`.",
-  "result": "None directly.",
-  "useful": "Partly. The real ledger works in a temporary folder and would follow its changes."
- },
  "class:tests.test_reframe_dominant_host_lock._Src": {
   "hash": "bed6ff337e6216fcbebea7e855834dfd6b70d586d05f9db1762cf688b57e319a",
   "stage": "clip-render",
@@ -3535,22 +3391,6 @@
   "result": "None directly.",
   "useful": "No. It goes with its file."
  },
- "class:tests.test_render_atomicity._muxer_strict_ffmpeg.R": {
-  "hash": "89f7fcb2b21394f74077b7dd469cbdd090fccef333502544ceafab0ee2ea9577",
-  "stage": "clip-render",
-  "works": "Stands in for a finished program: exit code one and ffmpeg's complaint about the file ending.",
-  "used": "Used by `_muxer_strict_ffmpeg`.",
-  "result": "None directly.",
-  "useful": "Partly. It does its job. `subprocess.CompletedProcess` from the standard library is the same thing, and other tests already use it."
- },
- "class:tests.test_render_atomicity._muxer_strict_ffmpeg.R#2": {
-  "hash": "c687d62fc69f93020691ac9f957be7ce0bb1bc8a98d02b737c32eca242eff23e",
-  "stage": "clip-render",
-  "works": "Stands in for a finished program: exit code zero and no output.",
-  "used": "Used by `_muxer_strict_ffmpeg`.",
-  "result": "None directly.",
-  "useful": "Partly. It does its job. `subprocess.CompletedProcess` from the standard library is the same thing, and other tests already use it."
- },
  "class:tests.test_render_atomicity.test_empty_rc0_rerender_does_not_adopt_prior_mp4.empty_ok.R": {
   "hash": "b44b663322f55e49be78fb753ca289a42611ce073139b79154cfb78ce78b2aa1",
   "stage": "clip-render",
@@ -3572,30 +3412,6 @@
   "stage": "clip-render",
   "works": "Stands in for a finished program: exit code one and an error text.",
   "used": "Used by `test_partial_write_then_nonzero_leaves_no_file_at_dst`.",
-  "result": "None directly.",
-  "useful": "Partly. It does its job. `subprocess.CompletedProcess` from the standard library is the same thing, and other tests already use it."
- },
- "class:tests.test_render_atomicity.test_render_reframed_missing_temp_rc0_does_not_replace_prior_dst.no_file.R": {
-  "hash": "fbe5fdfb9c8dfa2d51d83c631acc1bb28fa49efdc87ec9598b40df3048dac579",
-  "stage": "clip-render",
-  "works": "Stands in for a finished program: exit code zero although there is no file.",
-  "used": "Used by `test_render_reframed_missing_temp_rc0_does_not_replace_prior_dst`.",
-  "result": "None directly.",
-  "useful": "Partly. It does its job. `subprocess.CompletedProcess` from the standard library is the same thing, and other tests already use it."
- },
- "class:tests.test_render_atomicity.test_render_reframed_success_lands_at_dst_arg.ok.R": {
-  "hash": "fbe5fdfb9c8dfa2d51d83c631acc1bb28fa49efdc87ec9598b40df3048dac579",
-  "stage": "clip-render",
-  "works": "Stands in for a finished program: exit code zero and no output.",
-  "used": "Used by `test_render_reframed_success_lands_at_dst_arg`.",
-  "result": "None directly.",
-  "useful": "Partly. It does its job. `subprocess.CompletedProcess` from the standard library is the same thing, and other tests already use it."
- },
- "class:tests.test_render_atomicity.test_supercut_empty_rc0_does_not_replace_prior_dst.empty_ok.R": {
-  "hash": "fbe5fdfb9c8dfa2d51d83c631acc1bb28fa49efdc87ec9598b40df3048dac579",
-  "stage": "clip-render",
-  "works": "Stands in for a finished program: exit code zero although the file is empty.",
-  "used": "Used by `test_supercut_empty_rc0_does_not_replace_prior_dst`.",
   "result": "None directly.",
   "useful": "Partly. It does its job. `subprocess.CompletedProcess` from the standard library is the same thing, and other tests already use it."
  },
@@ -3990,14 +3806,6 @@
   "used": "Used by `test_stop_dead_records_scrape_unavailable_text`.",
   "result": "None directly.",
   "useful": "Yes. One class covers both steps."
- },
- "class:tests.test_speech_trust_chain._fake_run_writing_clip.fake_run.R": {
-  "hash": "fbe5fdfb9c8dfa2d51d83c631acc1bb28fa49efdc87ec9598b40df3048dac579",
-  "stage": "transcribe",
-  "works": "Stands in for a finished program: exit code zero and no output.",
-  "used": "Used by `_fake_run_writing_clip`.",
-  "result": "None directly.",
-  "useful": "Partly. It does its job. `subprocess.CompletedProcess` from the standard library is the same thing, and other tests already use it."
  },
  "class:tests.test_stitch_render._ff.fake_run.R": {
   "hash": "f9ed80198e1802e98f7af07347350f3fd793e2817d17e3a72b58a77f65bbee26",
@@ -4655,14 +4463,6 @@
   "result": "Meant to compare posts made by hand with posts made by the system.",
   "useful": "No. The table is empty, one Graph account is configured, learning never reads it, and the Library's live view, which shows it, has hardly ever been opened."
  },
- "cli:overlay-reburn": {
-  "hash": "096f17357b3f24c330e976fd150c3d25644b0f976a9e2f471ead49e30e2fb32e",
-  "stage": "clip-render",
-  "works": "Recuts clips that wait in Review so their hook text is burned in with the current style. `--dry-run` lists them; `--apply` swaps the files with a backup and a journal, under the reframe lock.",
-  "used": "By hand only, for one batch. It keeps its own run folders under `07_reports/overlay_reburn`.",
-  "result": "Clips in the queue got readable hooks without being picked again.",
-  "useful": "No. The batch is done, and the tool can prove only a few of today's clips. It repeats much of `reframe --apply`. Editing a hook in the Studio cuts a single clip anew."
- },
  "cli:p4-bias": {
   "hash": "c584cffc12a705836c6af834f58452489358e3d241edb35880fc2e1e19edaf2d",
   "stage": "learning",
@@ -4750,14 +4550,6 @@
   "used": "By hand. The Posted page shows the same buckets through the same `delivery_audit`.",
   "result": "Shows where posts got stuck, so they can be sent again.",
   "useful": "Partly. It duplicates the page, for use without a browser."
- },
- "cli:reframe": {
-  "hash": "48570b38b211fb19aac58cfb767338353030add003275f94d9e95db70b9dc32d",
-  "stage": "clip-render",
-  "works": "`--dry-run` classifies the framing of every clip on a scratch copy. `--apply` recuts the ones that a reviewed manifest names, with a journal, a lock, resume and rollback.",
-  "used": "By hand only. Its run folders date from the one corpus-wide framing migration, and no scheduled path calls it.",
-  "result": "Improved clips that were already cut, once, after the framing code changed.",
-  "useful": "No. The migration is done, and the tool can prove only clips that were once centred by mistake, which today's clips are not. It is among the largest manual code in the system."
  },
  "cli:repost": {
   "hash": "789ccdff7523f66739c5a3f46488dcfba38809857be9fb93fbf2b54710fd3c9c",
@@ -5359,14 +5151,6 @@
   "result": "An answer to an old question can never land on a new clip.",
   "useful": "Yes. A crash between question and answer costs nothing. Two notes: answered files are never deleted, and every pass looks at all of them; and the docstring promises a `rid_mismatch` log line that no code writes."
  },
- "module:fanops.apply_common": {
-  "hash": "48b35f4a29d28ac0cc4dcbaea74d37b6e84f64163bbe273c85b24cc1f4eeee58",
-  "stage": "clip-render",
-  "works": "The steps both recut tools share: hash a file, make a checked backup, tell from the disk how far a clip got, and restore it.",
-  "used": "Only `reframe_apply` and `overlay_reburn` import it, and both run by hand only.",
-  "result": "None for a clip today.",
-  "useful": "No. Careful code, but for two tools whose one job is done; it goes with them. `rollback_clip` can restore the subtitle files of `overlay-reburn`, yet no command calls it for that tool."
- },
  "module:fanops.artifacts": {
   "hash": "e75d0bd7f921c92ae35812a15337d6c0407e7167fa896c61bad66a9c6cf18ce0",
   "stage": "transcribe",
@@ -5416,7 +5200,7 @@
   "useful": "Partly. The first function is in use. The second runs only with `FANOPS_QUEUE_GATE` off, and that is now [[toggle:FANOPS_QUEUE_GATE]]. The value `burn_subs` is stored and no render reads it."
  },
  "module:fanops.canary": {
-  "hash": "f89eeef8ba94547f9d48f547d7ad52b81f01b4be304baee2354726b19d07074a",
+  "hash": "ea265144810d782e49f360952e70ce4915a2e0cacf3a141c18d51e6efeecb5ce",
   "stage": "canary",
   "works": "`prepare` cuts one clip from a given file and stores source, moment, clip and batch for a reserved TikTok account, without a post. `discard` and `cancel` take it back. Every id is a hash of the input, and every step checks all four rows again.",
   "used": "Only `fanops canary`, typed by hand. The live data shows no trace of a run: no reserved account, folder, row or audit line.",
@@ -5472,7 +5256,7 @@
   "useful": "Yes. Captions and posts ask the same function, so the two cannot disagree about who gets a clip."
  },
  "module:fanops.cli": {
-  "hash": "695106de57a4100e296d95824d611e87005cdc4f1b39c795d3491775d1e860dc",
+  "hash": "d64d789ce868e2329ca4cf2de1ae796ca95d0b60394c2690d8954621a265a488",
   "stage": "daemon-ops",
   "works": "`main` reads the arguments, loads `.env` over the shell and stops if it guessed another data folder than the daemon's; `cli_dispatch` then calls one `cmd_*` function. `cmd_run --loop` is the daemon: `_tick` writes health snapshots, runs one pass, logs a heartbeat and catches every error.",
   "used": "All three launchd agents start here; the other commands are typed by hand. Ticks started, by the log: [[log:run/tick]]. Ticks an error stopped: [[log:run/halted]].",
@@ -5480,7 +5264,7 @@
   "useful": "Partly. The daemon needs it. `health` repeats `doctor`, `retry-metrics` changes nothing, `track --window` is ignored and `_learn_pass` is test-only. An expired claude login stops the pump at its next start, sends included, though a missing claude does not."
  },
  "module:fanops.cli_dispatch": {
-  "hash": "2c5c2de7670cd50de51a30a7ee24c36273b44abf30246c747fbc5e8450f9973e",
+  "hash": "fc054177e1cb4f3921338b3178a67a7065405ba801bfb9c0aae37c64b94767e1",
   "stage": "daemon-ops",
   "works": "One long chain of comparisons that sends a parsed command to its handler in `cli.py`, looked up at call time.",
   "used": "Every `fanops` command passes through it, launchd's included.",
@@ -5488,7 +5272,7 @@
   "useful": "Partly. It repeats every command name of `cli_parser`, so a new command must be added in two places. Letting the parser carry its handler would remove this module."
  },
  "module:fanops.cli_parser": {
-  "hash": "4727422a25b7cb63304437b99901861b3927dbf434f068f15f3dd9d1d40e30bb",
+  "hash": "fd49da01627cab72fa4b126cead8ea7aaf35e1695963aed8951464613abaa61f",
   "stage": "daemon-ops",
   "works": "Builds the argument parser: every command with its options, defaults and checks.",
   "used": "Used by `cli.main` for every call.",
@@ -5504,7 +5288,7 @@
   "useful": "Yes. Nothing unattended happens anywhere else. Its steps share one fate: any error in the metric pull, except a refused key, also skips tag counting, relevance and account numbers. With learning off, winners and losers are ranked only for a log line."
  },
  "module:fanops.clip": {
-  "hash": "73e8bfeb57c029a29b2cdaf920a24141e64cecd715dae3bf752763b83730f220",
+  "hash": "13e175ed3644b95a7452cf90eb0b5b6037ac3791e28d31fcbd733d6bb12ee07e",
   "stage": "clip-render",
   "works": "`render_moment` works out the crop, writes the hook as a subtitle file, and compares a fingerprint with the last render. Only a change starts ffmpeg. A failed cut leaves a clip in `error`; a cut without its hook is marked, and its posts are held.",
   "used": "The tick renders decided moments, the Studio renders after a hook edit. A good render leaves no log line. Cut again because the hook was missing: [[log:clip/hook_rerendered]].",
@@ -5512,10 +5296,10 @@
   "useful": "Partly. Everything depends on it. But a pick with one range is cut as a supercut and loses the speaker track. A new hook on an old clip also moves its start. `render_account_cut`, a fifth of the file, is reached only by tests."
  },
  "module:fanops.clip_ffmpeg": {
-  "hash": "eea7a6b3e8d842d2c086032a55e150842e9a70ead2ce7a959ede5ad8b7e864bd",
+  "hash": "23baf03fbf49251c2d317077d1732e7a81d864fcefb1254064824c60759f806d",
   "stage": "clip-render",
   "works": "Builds the ffmpeg command for a plain cut, a cut per speaker, several ranges joined, or two people stacked. It writes a temporary file and swaps it in only when ffmpeg succeeded and the file is not empty.",
-  "used": "`clip` runs it for every render; the canary and the recut tools use it too.",
+  "used": "`clip` runs it for every render, and the canary uses it too. ffmpeg starts through `cfg.host`.",
   "result": "The mp4 with picture, sound and hook. A half-written file never replaces a good clip.",
   "useful": "Partly. It is needed. But when ffmpeg rejects the stacked or per-speaker cut, a simpler crop is made without a log line. And in a vertical video, a cut per speaker only joins pieces of the same full picture."
  },
@@ -5616,7 +5400,7 @@
   "useful": "Partly. Its checks name real causes. But any open gate fails the report, however fresh, and the `crash-looping` verdict of `daemon.status` is ignored. It loads the ledger six times, and checks Zernio and claude again although `health_probes` does."
  },
  "module:fanops.errors": {
-  "hash": "ba651752dd1e772429d07375b48f91b4eae5865f16aa158ad05698c01299c9bf",
+  "hash": "2e940e8f1e853c6782baf0cf48152751a279de76a5a1399873a6b1a106de0d7b",
   "stage": "health",
   "works": "One exception type for each failure that callers treat differently, tuples that group them (`LEDGER_ERRORS`, `RENDER_ERRORS`), and `redact` and `scrub_signed` to blank out keys.",
   "used": "Almost every module imports it. `cli.main` turns these types into one line and an exit code; the tick and the Studio catch the groups.",
@@ -5667,7 +5451,7 @@
   "hash": "8e0d74ff606a56fe43da060be347977196d0ff00caca6c7af2ae2e26056346fd",
   "stage": "clip-render",
   "works": "Takes nine pictures a second from a cut window and finds faces with the YuNet model. `_resolve` then chooses the crop: one face, a track of who speaks, the presenter of a video call, two people stacked, the centre of movement, or the middle.",
-  "used": "`clip.render_moment` asks it for every render, and so do the recut tools. Findings are kept per video in `04_agent_io/framing`. Its own warnings in the log: [[log:fanops.framing/log]].",
+  "used": "`clip.render_moment` asks it for every render. Findings are kept per video in `04_agent_io/framing`. Its own warnings in the log: [[log:fanops.framing/log]].",
   "result": "Keeps the person in the picture when a wide video becomes a vertical clip. A vertical video is hardly cropped.",
   "useful": "Partly. Wide videos need it, but most stored videos are vertical. The movement crop lands almost in the middle. A face seen in a third to half of the pictures counts as nobody. If taking the pictures fails, the clip is centred without a word."
  },
@@ -5675,7 +5459,7 @@
   "hash": "0a971af33ee591c66374236eb25b7105bc26128ee06ffbf87d226ced192f9ff0",
   "stage": "clip-render",
   "works": "The vocabulary for how a crop was chosen: events, strategies, final outcomes, and records that refuse contradictions. At import it checks that every name belongs to exactly one group.",
-  "used": "`keyframes` and `framing` fill it in during every render. The outcome and its cause are read only by `reframe --dry-run`, typed by hand.",
+  "used": "`keyframes` and `framing` fill it in during every render. Only tests read the outcome and its cause.",
   "result": "Little for a clip: it tells a failed speaker search from one that found nobody.",
   "useful": "Partly. It was written so that a broken tool no longer looks like an empty room, yet the renderer still drops the answer. Log the outcome per clip or cut it down. Its notes that production records nothing are out of date."
  },
@@ -5688,7 +5472,7 @@
   "useful": "Yes. Four callers share one small function instead of four copies."
  },
  "module:fanops.hashtag_refresh": {
-  "hash": "7e921938534fb25113f0978ba2ae797418992b62a0bc9fe90d6a5af377f9e1a0",
+  "hash": "d11587469f79fe2c9c7bf8519737d95bff8a02d1dd57ea58ea560e15c01f0da8",
   "stage": "caption-tags",
   "works": "Measures Instagram tags into `hashtags.json`: first the names waiting posts need, through Meta's search, then one per account and pass in Safari. At most 30 different names in seven days.",
   "used": "The tick calls it, at most twice a day. Handed over to Safari: [[log:hashtags/graph_quota]]. By hand: `refresh`, `scrape-login`.",
@@ -5856,7 +5640,7 @@
   "useful": "No. `learning_validated` has opened on a real metric since, and `fanops health --json` prints the same `field_shape_report`. The docstring of `doctor` still says that this module writes a file, which it does not."
  },
  "module:fanops.ledger": {
-  "hash": "82ceb30e7f5a5b148889201c687fc27d25c3d4e41e4ef8bed1c4c406dc353075",
+  "hash": "f57852691300d2d51c693226b4d8a3aa02a07ecedddaf78703541ba1015ccf4b",
   "stage": "ledger",
   "works": "`Ledger.load` turns every row of `ledger.sqlite` into typed units, and `Ledger.transaction` holds one lock across load, change and save. `Ledger.migrate` brings the file to this code's version. The module also has the approval moves, the cascade deletes, the snapshots and the shared `_file_lock`.",
   "used": "The tick, the Studio and most commands read and write through it. It holds [[rows:posts]] posts, [[rows:clips]] clips and [[rows:moments]] moments.",
@@ -5944,7 +5728,7 @@
   "useful": "Unproven. The rows are written and never used, except that `fanops track` counts the new ones. Keep them only if somebody will draw growth curves: a pull brings totals, never past values."
  },
  "module:fanops.models": {
-  "hash": "5f51d63a0cdb579f08b21054c9cea5f6f3002aaa837bb46f77f56adc6729c177",
+  "hash": "d5c600824b7d81f1585538de8f2a00ed93f9582c202c78eed3d9731109bc9fe5",
   "stage": "ledger",
   "works": "Pydantic models for the ledger's units and for the model's questions and answers, with their state enums. Rules sit in the types: a `published` post needs an https link, and a pick has at most one owner.",
   "used": "Nearly every module imports it, and each ledger load builds every row through it.",
@@ -5974,14 +5758,6 @@
   "used": "Every render with a hook. Clips made without text because that answer was no: [[log:clip/subs_skipped]]. Warnings about long hooks, which no page shows: [[log:clip/hook_legibility]].",
   "result": "The line that should keep a viewer watching.",
   "useful": "Partly. The hook needs it. Only tests reach the word-by-word captions and `burn_hook_only`. An Arabic hook that ends in \"!\" or holds Latin words is drawn in the wrong order, because the style fixes left to right. A wrong \"no\" lasts until a restart."
- },
- "module:fanops.overlay_reburn": {
-  "hash": "6b7cf3409b474a21cc3689c097787ab0b875c2bd8a159e10aaff835381b93bc1",
-  "stage": "clip-render",
-  "works": "Proves how a clip waiting in Review was cropped, renders it again with the same crop and today's hook style, and swaps video, subtitle file and fingerprint. `--apply` first pauses the daemon and takes the reframe lock.",
-  "used": "`fanops overlay-reburn`, typed by hand. Its one run folder shows that it once gave the waiting clips a new hook style.",
-  "result": "Those clips carry the centred hook. Nothing today.",
-  "useful": "No. It can prove only a few of today's clips. It leaves the daemon paused, no command restores its backups, and an ffmpeg timeout slips past its `except`, which names another error. Editing a hook in the Studio renders one clip anew as well."
  },
  "module:fanops.p4_dim_bias": {
   "hash": "7cda4f046206e706ad28ff13c1cf2e39ce81f0d9040c5c9aa0e30b437e042f7d",
@@ -6040,7 +5816,7 @@
   "useful": "Yes. Every persona the tick uses comes through it. `CONTENT_FOCUS`, `SELECTION_SCOPE_LEVELS` and `HOOK_ANGLES` are always empty and only tests look at them; the comment above them describes choices that are free text now."
  },
  "module:fanops.pipeline": {
-  "hash": "0e9eec5ab9a18d712697efc51e164af71667e74bdd4640ecd98de7d3a305dda9",
+  "hash": "892857bb197a8c262c9d10a1e10f0d11b608306d9074f6c5a3a3f3a7e8af1379",
   "stage": "daemon-ops",
   "works": "`advance` is one pass: it takes in the inbox, runs the slow tools, then in one ledger transaction moves each source, moment and clip a step: picks, hooks, renders, captions, new posts. After the commit it publishes, reconciles and writes the digest.",
   "used": "`cli_run` calls it up to ten times per tick; `fanops advance` and the Studio's Run page do too. Today it finds caption work: [[log:captions/request_refreshed]]. Renders skipped because the video file is gone: [[log:clip/render_skipped]].",
@@ -6255,22 +6031,6 @@
   "result": "Each question goes to the provider that sent the post.",
   "useful": "Yes. A post that cannot be asked about is still looked at, so it does not get stuck. The check for ids of the retired provider can go once no row carries one."
  },
- "module:fanops.reframe": {
-  "hash": "b88ffd745a6acfab8e80dac958a767f41a401d0072eb81aa8d8c012af843db75",
-  "stage": "clip-render",
-  "works": "`--dry-run` copies the ledger into a scratch folder, guesses what each clip was rendered from, hashes the guesses and compares them with the clip's stored fingerprint. A match proves that a new crop would change only the framing.",
-  "used": "`fanops reframe`, typed by hand. Its run folders show one migration of the old clips. `overlay_reburn` and `reframe_apply` borrow its helpers.",
-  "result": "Nothing today. It once found the clips whose blind centre crop was replaced.",
-  "useful": "No. That work is done. It can prove only a few of today's clips, because most were cut with a start search that is gone. `attribution` also reports the wrong commit: its fixed line range in `clip.py` holds other code now."
- },
- "module:fanops.reframe_apply": {
-  "hash": "67fce88cdd39f0c88a0c927ec581d69dae65a7f2b571253acbf40a48647e7897",
-  "stage": "clip-render",
-  "works": "`apply_run` takes a frozen plan and, clip by clip, makes a backup, renders into a staging folder, checks length, size and sound, and swaps the file in. A journal allows resume and rollback.",
-  "used": "`fanops reframe --apply`, typed by hand; its run folders show one migration. Each render asks `assert_render_allowed` whether the tool's lock file exists.",
-  "result": "It once replaced blind centre crops of old clips. Nothing today.",
-  "useful": "No. The migration is done. What remains in the daily path is a risk: after a crash `reframe.lock` stays, every render is refused, and the tick then sets each waiting moment to `error`."
- },
  "module:fanops.reframe_vf": {
   "hash": "cf19857439610c368a3a5c1f912f4f75104fc65c281b276a30b419b212b7fed0",
   "stage": "clip-render",
@@ -6283,7 +6043,7 @@
   "hash": "ca84b9bba705d1b21013a43607810239e7dc94dfe6187e17719f233ade41e61a",
   "stage": "clip-render",
   "works": "Hashes what makes a clip look as it does: source path, start, end, format, source size, hook text with its style, and the crop. The hash is stored beside the clip as `<clip>.render.json`.",
-  "used": "`render_moment` compares it before each cut and skips ffmpeg when it matches. The recut tools use it as proof of how a clip was made.",
+  "used": "`render_moment` compares it before each cut and skips ffmpeg when it matches.",
   "result": "The same clip is not encoded twice, and a new hook or crop gives a new file.",
   "useful": "Partly. It saves long encodes. It misses three things: a crop that fell back after an ffmpeg error keeps the hash of the one that failed, encoder settings are not in it, and supercuts carry no version of the zoom rules."
  },
@@ -6376,7 +6136,7 @@
   "useful": "Yes. Whoever reads the transcript goes through it, and the mark is worked out again on each read, so a changed rule reaches old videos too. `real_transcript_signal` is used by tests only."
  },
  "module:fanops.stage_lock": {
-  "hash": "d5cab67d3da2b479179e8817c306c3fd6a0e4d98b8e97e636aebb408ac3fd550",
+  "hash": "ecbd800659ace059b81c6a85d00eea5375bbce73090dba681b386c774a07241e",
   "stage": "daemon-ops",
   "works": "One file lock for each stage and source or clip. A second process waits, then finds the finished file. The system frees the lock when its holder dies, and the wait ends after two hours.",
   "used": "Transcribing, framing, keyframes and clip renders take it, in the tick and in the Studio's edit and approve actions.",
@@ -6824,10 +6584,10 @@
   "useful": "No. It asks `best_hooks` for winners on two accounts, and that function cannot find one on any. It can go, with its switch and its block in the caption prompt."
  },
  "module:fanops.visual_start": {
-  "hash": "8e196676b9d3ddc014d8f78b68196763005e0b8ff9452d7ec95dc92f899ef798",
+  "hash": "6cf2aa0b212d50c1a600b31336df5c5e3c9c40c79d74fa21b14b92a49bcc6de6",
   "stage": "clip-render",
   "works": "`pick_visual_start` would move the start of a cut by up to 1.5 seconds to the best of five pictures, judged by brightness, contrast and sharpness. Each picture costs two ffmpeg calls.",
-  "used": "Only tests call it. `reframe` imports the module for its version number. The switch `FANOPS_VISUAL_START` is [[toggle:FANOPS_VISUAL_START]] and has no effect.",
+  "used": "Only tests call it. The switch `FANOPS_VISUAL_START` is [[toggle:FANOPS_VISUAL_START]] and has no effect.",
   "result": "Nothing for new clips. Many older clips still start where it put them.",
   "useful": "No. The render cuts exactly what the model picked since this search was taken out. Delete it with `frames` and its switch, or bring it back and measure it."
  },
@@ -6840,12 +6600,12 @@
   "useful": "Yes. Its docstring reports garbled song lines that became readable; nothing has measured it since. The time limit is fixed at 30 minutes, while the one for speech recognition grows with the video. A split that takes longer fails and is tried again without a limit."
  },
  "module:fanops.window_math": {
-  "hash": "22868c4dbf4ba9ccd50112d3bfddfa4bac0eda2bc57532f81226c976381032c9",
+  "hash": "86b8f8bbea2bbcf8abe4bf1264278a1c5e8e60ca9f6b7b12e6a094097bb4696c",
   "stage": "clip-render",
   "works": "`fit_window` cuts a picked window off at the end of the video. `realized_clip_seconds` gives the length of the rendered clip, or of the pick when that is not known.",
   "used": "Every render, hook question and caption question calls `fit_window`. `crosspost` and the approval check the length against each platform's limit.",
   "result": "A clip is exactly as long as the model's pick.",
-  "useful": "Partly. Both are needed. But `fit_window` still takes `lo` and `hi` and ignores them, and every caller still works them out. `snap_window` serves only the `reframe` command, to rebuild old cuts."
+  "useful": "Partly. Both are needed. But `fit_window` still takes `lo` and `hi` and ignores them, and every caller still works them out."
  },
  "module:scripts.ci": {
   "hash": "12026983bc395bdb7f257750a41fefa94dd7655697ec85b49710a8bb464943c9",
@@ -7288,7 +7048,7 @@
   "useful": "Yes. Everything had once been planned for the same minute. This file guards the core of the scheduling."
  },
  "module:tests.test_canary_tooling": {
-  "hash": "e468ad9ae1277944d7106c0c42286ba9b65e0de278b3397c7d9edc0186dd71a9",
+  "hash": "1c6202b64b716ab2c22d89ea0059afebe2e32efdbb6646dc697f95c292a17e23",
   "stage": "canary",
   "works": "Checks the tools for a single trial post: one clip, a fixed identity, and refusal of everything unusual.",
   "used": "Runs on every pull request.",
@@ -7304,7 +7064,7 @@
   "useful": "Yes. It is the main test of captions. Its helper `_accts` is used by nothing."
  },
  "module:tests.test_caption_scoping": {
-  "hash": "67d0a8e6873a18c7683cad3673eec8aa598fbeccbf986d7ed5ea269d92d23eb4",
+  "hash": "8d55083e542946c3dcd6bc123154b04b892306d6d110eb23579eba2f1432daa6",
   "stage": "caption-tags",
   "works": "Checks for which accounts a caption is asked, and when a request is out of date.",
   "used": "Runs on every pull request. Most of its calls go to `caption`.",
@@ -7432,7 +7192,7 @@
   "useful": "No. The ledger must never be wiped, so the command and this file should go."
  },
  "module:tests.test_clip": {
-  "hash": "0004e31f75414d315c5a1e80b3b19e601045d89aa8b05d14667d4a18cb566743",
+  "hash": "4b9407663be7feddaedb15da6c335b60fba8dff2feec7a79e06389a6ccf3a5c7",
   "stage": "clip-render",
   "works": "Covers making a clip: the window, the crop, the hook, several parts, errors, and reusing a finished file.",
   "used": "Runs on every pull request. Most of its calls go to `clip`.",
@@ -7992,7 +7752,7 @@
   "useful": "Partly. Loading old data matters. Proving that deleted modules stay deleted does not."
  },
  "module:tests.test_hook_hold": {
-  "hash": "4405bed244e6ffa2726f26acd481c76a17fb8dc30aac21a63b61807ce653ab91",
+  "hash": "d69b86320804cc089bed4e44b4eb4897a480c036ba6951a22678189daa6baf34",
   "stage": "publish",
   "works": "Checks that a clip whose hook was not burned in is held, shown as held, made again and then released.",
   "used": "Runs on every pull request. Most of its calls go to `post.run`.",
@@ -8639,14 +8399,6 @@
   "result": "The hook is readable.",
   "useful": "Yes. A few of the tests cover `burn_hook_only`, which only tests call, and can go."
  },
- "module:tests.test_overlay_reburn": {
-  "hash": "47109341a90d62bc2bc7bc72911b2e29ea023c196ce6bef5c7436cacdca73183",
-  "stage": "clip-render",
-  "works": "Checks the tool that burns only the text of finished clips again, with its backup and its way back.",
-  "used": "Runs on every pull request. Most of its calls go to `overlay_reburn`.",
-  "result": "None today.",
-  "useful": "No. The one batch of this tool is done, and it can prove only a few of today's clips. The file goes with it."
- },
  "module:tests.test_p4_dim_bias": {
   "hash": "14c8e6ef7103b9511d53f31d524e3f14ae108f0ea54a1334703317bc9c30ced8",
   "stage": "learning",
@@ -8880,7 +8632,7 @@
   "useful": "Yes. It proves on a planted example that it notices."
  },
  "module:tests.test_post_state_sets": {
-  "hash": "6d97a524c03d2a3b270261dea45283a34fc5add15fbe8951c0646ce2ee406ebb",
+  "hash": "0f13de01789fa1e84f8b4a1fd73436b413feafff14d09350bb56ecf9631f7c8e",
   "stage": "ledger",
   "works": "Checks that every state of a post belongs to one side of each group, so that a new state cannot be forgotten.",
   "used": "Runs on every pull request.",
@@ -9095,22 +8847,6 @@
   "result": "Results links to the real post.",
   "useful": "Yes. It adds the case of one single pass to the larger file."
  },
- "module:tests.test_reframe": {
-  "hash": "c5306912ba0f634d5f875504a831f3e7cdc837989bcc5c295f52dcd43c25d9e6",
-  "stage": "clip-render",
-  "works": "Checks the tool that finds old clips with a poor crop, and that it writes nothing to live data.",
-  "used": "Runs on every pull request. Most of its calls go to `reframe`.",
-  "result": "None today.",
-  "useful": "No. The checks are thorough, but the tool can prove only clips that were once centred by mistake, and that migration is done. The file goes with it."
- },
- "module:tests.test_reframe_apply": {
-  "hash": "90651641682ecf09ec4b3871fae3ed1c61633febaec5450383b2df48fcb34cf0",
-  "stage": "clip-render",
-  "works": "Checks replacing old clips with better cut ones: a lock, a backup, a check before each step, and the way back.",
-  "used": "Runs on every pull request. Most of its calls go to `apply_common`.",
-  "result": "None today.",
-  "useful": "No. It guards a dangerous manual tool well, and the one job of that tool is done."
- },
  "module:tests.test_reframe_dominant_host_lock": {
   "hash": "7c38267c8415244875b0fb8a0547533622a96c3801d3f6589bf40e9c882db232",
   "stage": "clip-render",
@@ -9160,7 +8896,7 @@
   "useful": "No. Production never makes such cuts. It goes with `render_account_cut`, `render_spec` and `render_moment_file`."
  },
  "module:tests.test_render_atomicity": {
-  "hash": "30fcdfe7dcf4fb33ac5d986a3fbc2bf7c81edeef050d0aa8898776622c5224b9",
+  "hash": "4dfce04f1ddaf2715c7c83941d8ec0795e87b8f7301a2229f4b50035d34850bb",
   "stage": "clip-render",
   "works": "Checks that a broken render never leaves a file or replaces a good one, with a fake and with the real ffmpeg.",
   "used": "Runs on every pull request; its parts with real tools run only at night. Most of its calls go to `clip_ffmpeg`.",
@@ -9440,7 +9176,7 @@
   "useful": "Yes. It is short and proves that nothing is remembered from before."
  },
  "module:tests.test_shipped_provenance": {
-  "hash": "08396073a0d7b9aebc567699fcda847b6e79f00b7d7a6bed63db4eb9b3b7a909",
+  "hash": "fadee947181a36d8e592c89e2fdf26fe160165ea4a79e4697c19e68cfce95a34",
   "stage": "clip-render",
   "works": "Checks a mark that says where a render's hook came from, and loading older ledgers.",
   "used": "Runs on every pull request.",
@@ -9472,7 +9208,7 @@
   "useful": "Yes. Three slow steps in one short file."
  },
  "module:tests.test_smart_framing": {
-  "hash": "ed342348dcb8405c3d4b765b1d9bc09276a2a38f47b41d5ac56a997471af111d",
+  "hash": "7225b3ccfd52d95fe3daf018a084dafba8b22831501080f2e2c39d663f61ef17",
   "stage": "clip-render",
   "works": "Covers the crop: where it sits, how far it zooms, what counts as one person or several, and the ffmpeg filter that results.",
   "used": "Runs on every pull request; its parts with real tools run only at night. Most of its calls go to `framing`.",
@@ -9552,12 +9288,12 @@
   "useful": "Yes. The cases come from real false lines."
  },
  "module:tests.test_speech_trust_chain": {
-  "hash": "2e0fb119f75eeadb7f515a6916ba70fa276cd06cf67b7ccc3b5ad4cab7bb3bbc",
+  "hash": "a74b9a04dc1d943368dd2ef4691687ceeebfe238cb76a761c8f54414296c41f7",
   "stage": "transcribe",
-  "works": "Checks that lines of a transcript that are not trusted neither move a cut nor become text.",
-  "used": "Runs on every pull request. Most of its calls go to `window_math`.",
-  "result": "No cut in the middle of a word that was misheard.",
-  "useful": "Partly. The rule about cuts is live only for clips recut by hand; the ordinary render keeps the picked window."
+  "works": "Checks that speech which is not trusted does not become text on the clip and does not move the cut.",
+  "used": "Runs on every pull request. Most of its calls go to `clip`.",
+  "result": "Invented words of the speech recognition stay out of the picture.",
+  "useful": "Yes. It runs the real render up to the ffmpeg command."
  },
  "module:tests.test_stage_lock": {
   "hash": "13b6605ec70b39815e68183b4008b64f7a5907ae42a474baf25bc7a8ecf5b370",
@@ -11688,7 +11424,7 @@
   "useful": "Yes. An Instagram post is held unless three of its names have a fresh number here. At most thirty names get one per week."
  },
  "store:00_control/hashtags.lock": {
-  "hash": "a1b7a3bd80818a451c2b643244ba1e3035a52b9aa409ad191575fd297180c39d",
+  "hash": "b82dc80d4826d7aeae13a33d378254c554ba8c8a63a0bc7a61aeb16f8b05b939",
   "stage": "caption-tags",
   "works": "The lock for a tag refresh.",
   "used": "Taken without waiting. A second refresh gives up at once.",
@@ -11743,16 +11479,8 @@
   "result": "The whole memory of the system.",
   "useful": "Yes. Losing it would lose the queue and all results. No copy leaves this Mac."
  },
- "store:00_control/ledger.sqlite-shm": {
-  "hash": "bfce2d83347ee87d4f4f2fb20ae214dfd6220c9ad5abc27df3cf64ef026539cd",
-  "stage": "ledger",
-  "works": "SQLite's shared index for the journal.",
-  "used": "Listed by the recut tool as a file that may change during a run.",
-  "result": "None directly.",
-  "useful": "Yes. It is part of the database."
- },
  "store:00_control/ledger.sqlite-wal": {
-  "hash": "bfce2d83347ee87d4f4f2fb20ae214dfd6220c9ad5abc27df3cf64ef026539cd",
+  "hash": "3b9a8a070a319ed77075bb0cee13e67e0ba2a427f3d29f877f717386b4142a07",
   "stage": "ledger",
   "works": "SQLite's own journal beside the ledger.",
   "used": "Removed by `restore` together with the old file.",
@@ -11814,14 +11542,6 @@
   "used": "Written by `fanops purge` in its preview. The plans of the one clean-up are still there.",
   "result": "None.",
   "useful": "No. The command can no longer pick out a part of the posts."
- },
- "store:00_control/reframe.lock": {
-  "hash": "a863a435a54c0b9a20f1e21c4e3397363aecfc14db8f2c8c1879333e20d829f1",
-  "stage": "clip-render",
-  "works": "The lock that keeps the daemon from cutting clips while a bulk recut runs.",
-  "used": "Written by the two recut tools, checked before every render.",
-  "result": "None directly.",
-  "useful": "No. Only the two recut tools need it, and their jobs are done. If one crashes, the file stays, and no clip is rendered until a person deletes it."
  },
  "store:00_control/scrape_chrome/{}/SingletonLock": {
   "hash": "4285ff39ded7520efaca4757c4d422ecbf8306982f0cb03d55af50daef4aa489",
@@ -12011,17 +11731,9 @@
   "hash": "bfb2ac8f4f2c1d318fbe0f7c8a8ad3bd76095ed5559a6a18028267905faaabcb",
   "stage": "clip-render",
   "works": "The folder of all rendered clips.",
-  "used": "Read as a whole by the two recut tools and when a stored path is resolved.",
+  "used": "Read as a whole when a stored path is resolved.",
   "result": "The stock of clips.",
   "useful": "Yes. It is by far the largest folder, and `gc` cannot free the part that was already sent."
- },
- "store:03_clips/vstart_{}.json": {
-  "hash": "3b5a4cfac1056032b91525781d033af8a4b280640b004962549f3548ec869465",
-  "stage": "clip-render",
-  "works": "The opening frame an older version chose for a window.",
-  "used": "Read only by the manual `reframe` tool, to rebuild an old render exactly.",
-  "result": "None.",
-  "useful": "No. New renders do not write it. It matters only if old clips are recut once more."
  },
  "store:03_clips/{}": {
   "hash": "16a36139ace34a0842ccc2b77d75c3f07a01f229f909a4f273f927ceb954c01c",
@@ -12056,7 +11768,7 @@
   "useful": "Yes. It keeps the lists quick."
  },
  "store:03_clips/{}.mp4": {
-  "hash": "4aa596c8e675d12b31668ca206d69cc5480ce1e42d050f1b019edc648e2b5de4",
+  "hash": "d3f38de1c7a4b3ea1601986aeb8d0696ab8efc4e32e5ecef515f4c73524d3f28",
   "stage": "clip-render",
   "works": "The rendered vertical clip.",
   "used": "Written by the render step, sent by the publisher and played in Review.",
@@ -12064,7 +11776,7 @@
   "useful": "Yes. The files of clips that were sent are never removed, so this folder takes most of the disk space."
  },
  "store:03_clips/{}.render.json": {
-  "hash": "4aa596c8e675d12b31668ca206d69cc5480ce1e42d050f1b019edc648e2b5de4",
+  "hash": "d3f38de1c7a4b3ea1601986aeb8d0696ab8efc4e32e5ecef515f4c73524d3f28",
   "stage": "clip-render",
   "works": "The settings a clip was rendered with, as a fingerprint.",
   "used": "Written after a render and compared before the next one.",
@@ -12351,102 +12063,6 @@
   "result": "None directly.",
   "useful": "Partly. `run.log` holds the same events in a better form."
  },
- "store:07_reports/overlay_reburn/{}/backups": {
-  "hash": "cd33b01b98de6e34721918d1c2890684f0638e01cb3d92a0014c35a15780ed03",
-  "stage": "clip-render",
-  "works": "The clips as they were before a recut.",
-  "used": "Written and read only by `overlay-reburn`, which was used for one batch.",
-  "result": "None.",
-  "useful": "No. It belongs to a tool whose one batch is done; see module `fanops.overlay_reburn`."
- },
- "store:07_reports/overlay_reburn/{}/journal.jsonl": {
-  "hash": "cd33b01b98de6e34721918d1c2890684f0638e01cb3d92a0014c35a15780ed03",
-  "stage": "clip-render",
-  "works": "Which clips a run has finished.",
-  "used": "Written and read only by `overlay-reburn`, which was used for one batch.",
-  "result": "None.",
-  "useful": "No. It belongs to a tool whose one batch is done; see module `fanops.overlay_reburn`."
- },
- "store:07_reports/overlay_reburn/{}/plan.json": {
-  "hash": "cd33b01b98de6e34721918d1c2890684f0638e01cb3d92a0014c35a15780ed03",
-  "stage": "clip-render",
-  "works": "What a run will change, for review.",
-  "used": "Written and read only by `overlay-reburn`, which was used for one batch.",
-  "result": "None.",
-  "useful": "No. It belongs to a tool whose one batch is done; see module `fanops.overlay_reburn`."
- },
- "store:07_reports/overlay_reburn/{}/staging": {
-  "hash": "cd33b01b98de6e34721918d1c2890684f0638e01cb3d92a0014c35a15780ed03",
-  "stage": "clip-render",
-  "works": "New files waiting to replace the old ones.",
-  "used": "Written and read only by `overlay-reburn`, which was used for one batch.",
-  "result": "None.",
-  "useful": "No. It belongs to a tool whose one batch is done; see module `fanops.overlay_reburn`."
- },
- "store:07_reports/overlay_reburn/{}/summary.json": {
-  "hash": "cd33b01b98de6e34721918d1c2890684f0638e01cb3d92a0014c35a15780ed03",
-  "stage": "clip-render",
-  "works": "What a run changed.",
-  "used": "Written and read only by `overlay-reburn`, which was used for one batch.",
-  "result": "None.",
-  "useful": "No. It belongs to a tool whose one batch is done; see module `fanops.overlay_reburn`."
- },
- "store:07_reports/reframe/{}/backups": {
-  "hash": "bf5b65d6233a884e1e79dbcc1ad736d7e77f4d12d65e1e48c6331db534571a34",
-  "stage": "clip-render",
-  "works": "The clips as they were before a recut.",
-  "used": "Written and read only by `reframe`, which was used for one framing change of all clips.",
-  "result": "None.",
-  "useful": "No. It belongs to a tool whose one job is done; see module `fanops.reframe`."
- },
- "store:07_reports/reframe/{}/journal.jsonl": {
-  "hash": "bf5b65d6233a884e1e79dbcc1ad736d7e77f4d12d65e1e48c6331db534571a34",
-  "stage": "clip-render",
-  "works": "Which clips a run has finished.",
-  "used": "Written and read only by `reframe`, which was used for one framing change of all clips.",
-  "result": "None.",
-  "useful": "No. It belongs to a tool whose one job is done; see module `fanops.reframe`."
- },
- "store:07_reports/reframe/{}/plan.json": {
-  "hash": "bf5b65d6233a884e1e79dbcc1ad736d7e77f4d12d65e1e48c6331db534571a34",
-  "stage": "clip-render",
-  "works": "Which clips a run will recut, and why.",
-  "used": "Written and read only by `reframe`, which was used for one framing change of all clips.",
-  "result": "None.",
-  "useful": "No. It belongs to a tool whose one job is done; see module `fanops.reframe`."
- },
- "store:07_reports/reframe/{}/review": {
-  "hash": "bf5b65d6233a884e1e79dbcc1ad736d7e77f4d12d65e1e48c6331db534571a34",
-  "stage": "clip-render",
-  "works": "A folder that every run creates and nothing fills.",
-  "used": "`RunDirs` creates it.",
-  "result": "None.",
-  "useful": "No. No picture is ever written into it."
- },
- "store:07_reports/reframe/{}/run.json": {
-  "hash": "bf5b65d6233a884e1e79dbcc1ad736d7e77f4d12d65e1e48c6331db534571a34",
-  "stage": "clip-render",
-  "works": "A file name that the code holds ready.",
-  "used": "Only named, in `RunDirs`.",
-  "result": "None.",
-  "useful": "No. Nothing writes or reads the file."
- },
- "store:07_reports/reframe/{}/staging": {
-  "hash": "bf5b65d6233a884e1e79dbcc1ad736d7e77f4d12d65e1e48c6331db534571a34",
-  "stage": "clip-render",
-  "works": "New files waiting to replace the old ones.",
-  "used": "Written and read only by `reframe`, which was used for one framing change of all clips.",
-  "result": "None.",
-  "useful": "No. It belongs to a tool whose one job is done; see module `fanops.reframe`."
- },
- "store:07_reports/reframe/{}/summary.json": {
-  "hash": "bf5b65d6233a884e1e79dbcc1ad736d7e77f4d12d65e1e48c6331db534571a34",
-  "stage": "clip-render",
-  "works": "What a run changed.",
-  "used": "Written and read only by `reframe`, which was used for one framing change of all clips.",
-  "result": "None.",
-  "useful": "No. It belongs to a tool whose one job is done; see module `fanops.reframe`."
- },
  "store:07_reports/run.log": {
   "hash": "4c341b8d8ca9508c46eef1aea8cdfc9eaae8c48e3cf5dfbd5cdb3968876f3cbc",
   "stage": "health",
@@ -12488,7 +12104,7 @@
   "useful": "No. It goes with the canary commands; see module `fanops.canary`."
  },
  "store:canary/{}/canary-run.json": {
-  "hash": "b9352b48ee6619c072d4d86bf0470ac327d8f72ab7d2703afbd9ab62ac16b0b0",
+  "hash": "d09070016ad6d9bb19ec8e6fd934b3d48c62b7e0912c1fe2db1eadc875d5e125",
   "stage": "canary",
   "works": "What a test clip was made from, with the hashes that prove it.",
   "used": "Written and read only by the `canary` commands. The folder does not exist on this system.",
@@ -12496,7 +12112,7 @@
   "useful": "No. It goes with the canary commands; see module `fanops.canary`."
  },
  "store:canary/{}/clip.mp4": {
-  "hash": "b9352b48ee6619c072d4d86bf0470ac327d8f72ab7d2703afbd9ab62ac16b0b0",
+  "hash": "d09070016ad6d9bb19ec8e6fd934b3d48c62b7e0912c1fe2db1eadc875d5e125",
   "stage": "canary",
   "works": "The video file of one isolated test clip.",
   "used": "Written and read only by the `canary` commands. The folder does not exist on this system.",
@@ -12504,7 +12120,7 @@
   "useful": "No. It goes with the canary commands; see module `fanops.canary`."
  },
  "store:canary/{}/media{}": {
-  "hash": "b9352b48ee6619c072d4d86bf0470ac327d8f72ab7d2703afbd9ab62ac16b0b0",
+  "hash": "d09070016ad6d9bb19ec8e6fd934b3d48c62b7e0912c1fe2db1eadc875d5e125",
   "stage": "canary",
   "works": "A copy of the file the operator supplied for the test.",
   "used": "Written and read only by the `canary` commands. The folder does not exist on this system.",
@@ -12552,7 +12168,7 @@
   "useful": "No. It goes with the canary commands; see module `fanops.canary`."
  },
  "subprocess:fanops.clip_ffmpeg.render_reframed": {
-  "hash": "b984b523534370a5e7bc8614276622bfb53a5c6280bc2d38d1398c84fa3c13e5",
+  "hash": "bb72e0db29bb281a2af929277dff74a4c445a1ce095fcbf787cb10a911aebc8c",
   "stage": "clip-render",
   "works": "Runs ffmpeg to stack two speakers above each other in one vertical clip.",
   "used": "Used for a real two-person shot. If ffmpeg refuses, the centred cut is made instead.",
@@ -12560,7 +12176,7 @@
   "useful": "Yes. A few videos of the catalogue show two people sitting apart, and a centred crop would show neither."
  },
  "subprocess:fanops.clip_ffmpeg.render_reframed#2": {
-  "hash": "b984b523534370a5e7bc8614276622bfb53a5c6280bc2d38d1398c84fa3c13e5",
+  "hash": "bb72e0db29bb281a2af929277dff74a4c445a1ce095fcbf787cb10a911aebc8c",
   "stage": "clip-render",
   "works": "Runs ffmpeg once per part of a clip in which the crop has to change, then joins the parts.",
   "used": "Used when the speaker changes within a clip.",
@@ -12568,7 +12184,7 @@
   "useful": "Yes. The interviews in the catalogue need it."
  },
  "subprocess:fanops.clip_ffmpeg.render_reframed#3": {
-  "hash": "b984b523534370a5e7bc8614276622bfb53a5c6280bc2d38d1398c84fa3c13e5",
+  "hash": "bb72e0db29bb281a2af929277dff74a4c445a1ce095fcbf787cb10a911aebc8c",
   "stage": "clip-render",
   "works": "Runs ffmpeg once to cut, crop, burn the hook and encode a clip.",
   "used": "Every ordinary clip is made by it, during the production step and without the ledger lock.",
@@ -12576,7 +12192,7 @@
   "useful": "Yes. One encode does everything, and a half-written file never replaces a good one."
  },
  "subprocess:fanops.clip_ffmpeg.render_supercut_reframed": {
-  "hash": "b71b2aa6175ebec5acb1c03597c450297e7f578285d34d68214cd709e75b9ed1",
+  "hash": "a2f4e007fbf93d116e9007271ddccdb6a9cb741c482cc7a2eefac09f219698d1",
   "stage": "clip-render",
   "works": "Runs ffmpeg to join several spans of a video into one clip.",
   "used": "Used when a moment has more than one span.",
@@ -12758,30 +12374,6 @@
   "used": "Called before a TikTok clip above the limit is sent.",
   "result": "Larger clips can be published.",
   "useful": "Yes. It costs picture quality on many TikTok clips. If the new API allows larger files, it should go."
- },
- "subprocess:fanops.reframe.attribution._git": {
-  "hash": "d77dd30f9156827e1441bb9ec8231524dcc194c3d3adc3e0d22c7281caa75dda",
-  "stage": "clip-render",
-  "works": "Asks git which framing code made an old clip.",
-  "used": "Only through the manual `reframe` tool.",
-  "result": "None.",
-  "useful": "No. It goes with `reframe`, whose one job is done."
- },
- "subprocess:fanops.reframe_apply.decodes": {
-  "hash": "b7234422c6b9d7104a7f751b6613f52b4a779c3f07ba3fb0414d2514451f92d2",
-  "stage": "clip-render",
-  "works": "Decodes some pictures of a new clip to prove that it plays.",
-  "used": "Only through the manual recut tools.",
-  "result": "A broken recut is not swapped in.",
-  "useful": "No. It goes with the two recut tools. An ordinary render has no such check and could use one."
- },
- "subprocess:fanops.reframe_apply.ffprobe_json": {
-  "hash": "c498d76f31ae5d70a78dae1948b8266a72e26d901b9e4204f87bbc6473a72a72",
-  "stage": "clip-render",
-  "works": "Reads all stream data of a clip before and after a recut.",
-  "used": "Only through the manual `reframe` tool.",
-  "result": "A broken recut is not swapped in.",
-  "useful": "No. It goes with the two recut tools, whose jobs are done."
  },
  "subprocess:fanops.signals._run_ffmpeg": {
   "hash": "db22ad1bc896f5fe85b57137ed1e8db491374e3b1f39f726c9f018c4e28c0b2a",
@@ -13355,7 +12947,7 @@
   "hash": "b6fcceedd10049cea85d5a134a8beaf65c8e112511947215010f1fe7c8bcca6e",
   "stage": "clip-render",
   "works": "Once switched the burned-in transcript on and off. The renderer burns only the hook now and ignores it.",
-  "used": "Only the manual `reframe` tool reads it, to record the settings of an old render.",
+  "used": "Nothing reads it but tests.",
   "result": "None.",
   "useful": "No. Its own comment says that it is ignored. It can go, together with the `burn_subs` argument that every Run route still passes as empty."
  },
@@ -13779,7 +13371,7 @@
   "hash": "58b37f2d5199b1b9320c819bea8db158caf87593cebf0b8980e798a1b6ae0885",
   "stage": "clip-render",
   "works": "Meant to move a cut to the strongest opening frame. The renderer no longer calls `pick_visual_start`.",
-  "used": "Only the manual `reframe` tool reads it, to record the settings of an old render.",
+  "used": "Nothing reads it but tests.",
   "result": "None. New clips start where the pick says.",
   "useful": "No. Its comment still promises a better first frame. Either put the step back into the render or remove the switch."
  },
@@ -14078,5 +13670,21 @@
   "used": "`canary` lists the runs with it. By hand.",
   "result": "None directly.",
   "useful": "No. It goes with the canary commands."
+ },
+ "module:tests.test_pipeline_render": {
+  "hash": "2c41fb9cff90dfe89bba2b9096f30f9b9233c2b4b22f422ab32c74c88aee81ed",
+  "stage": "clip-render",
+  "works": "Runs a whole pass with one decided moment and an ffmpeg from a table. A file named like the old recut lock must not stop the render.",
+  "used": "Runs on every pull request. It drives `pipeline.advance`.",
+  "result": "No forgotten file parks a moment in `error`.",
+  "useful": "Yes. It replaces nothing in the code, so it also proves that the render reaches ffmpeg through `cfg.host`."
+ },
+ "class:tests.test_hook_hold._Hurried": {
+  "hash": "4e35a319932e1884ebb9776c8648e1d427c9f66cd2e09cd55a0b009adb40d129",
+  "stage": "clip-render",
+  "works": "This Mac, with a clock that jumps ahead instead of waiting.",
+  "used": "One test hands it to `Config`, so that the two-hour wait for a busy render is over at once.",
+  "result": "None directly.",
+  "useful": "Yes. The lock is held for real; only the waiting is skipped."
  }
 }

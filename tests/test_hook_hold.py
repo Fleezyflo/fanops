@@ -5,7 +5,6 @@ re-renders it once it can, and the post releases after a hooked render. "Meant t
 predicate (`on_screen_hook`), so a decision envelope stored as the hook holds nothing and burns nothing."""
 
 import json
-from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -15,10 +14,12 @@ from tag_line_fakes import qualify
 
 from fanops.accounts import Accounts
 from fanops.config import Config
+from fanops.host import Host
 from fanops.ids import child_id
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
+from fanops.stage_lock import stage_lock
 from fanops.timeutil import iso_z
 
 NOW = datetime(2026, 12, 16, 12, 0, tzinfo=UTC)
@@ -416,29 +417,26 @@ def test_one_heal_per_tick_soonest_due_first(tmp_path, monkeypatch, mocker):
     assert len(renders) == 2 and Ledger.load(cfg).clips[CID].hook_burn_failed is False
 
 
-@contextmanager
-def _render_locked(cfg, kind):
-    """Another process holds this render: a reframe migration's lock, or the clip's render stage lock."""
-    from fanops import reframe_apply, stage_lock
+class _Hurried(Host):
+    """This Mac with a clock that jumps ahead instead of waiting."""
 
-    with pytest.MonkeyPatch.context() as mp:
-        if kind == "migration":
-            mp.setattr(reframe_apply, "migration_holder", lambda _cfg: {"run_id": "r1", "alive": True})
-            yield
-        else:
-            mp.setattr(stage_lock, "_DEFAULT_STAGE_TIMEOUT", 0.05)
-            with stage_lock.stage_lock(cfg, stage="render", key=CID):
-                yield
+    clock = 0.0
+
+    def monotonic(self):
+        return self.clock
+
+    def sleep(self, seconds):
+        self.clock += seconds
 
 
-@pytest.mark.parametrize("kind", ["migration", "stage"])
-def test_a_lock_that_refuses_before_ffmpeg_is_tried_again_next_tick(tmp_path, monkeypatch, mocker, kind):
-    """Positive control for the bound: the two refusals made before ffmpeg starts record nothing, so the clip is
+def test_a_lock_that_refuses_before_ffmpeg_is_tried_again_next_tick(tmp_path, monkeypatch, mocker):
+    """Positive control for the bound: the refusal made before ffmpeg starts records nothing, so the clip is
     tried again on the next tick, and heals once the lock is gone."""
-    cfg = _render_cfg(tmp_path, monkeypatch)
+    _render_cfg(tmp_path, monkeypatch)
+    cfg = Config(root=tmp_path, host=_Hurried())
     _seed(cfg, source=_source_file(tmp_path))
     renders = _ffmpeg(mocker)
-    with _render_locked(cfg, kind):
+    with stage_lock(cfg, stage="render", key=CID):  # another process renders this clip
         assert _tick(cfg).hook_burn_failed is True and _tick(cfg).hook_burn_failed is True
     assert renders == [] and _outcomes(cfg).count("hook_rerender_deferred") == 2
     assert not (cfg.control / "hook_rerender.json").exists()

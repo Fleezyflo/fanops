@@ -7,11 +7,11 @@ from __future__ import annotations
 
 import contextlib
 import os
-import subprocess
 from pathlib import Path
 
 from fanops import framing
 from fanops.config import Config
+from fanops.host import Host
 from fanops.reframe_vf import (
     _segments_filter_complex,
     _stack_filter_complex,
@@ -207,6 +207,7 @@ def _finish_publish(r, tmp: str, dst: str):
 
 
 def render_supercut_reframed(
+    host: Host,
     src_path: str,
     dst: str,
     spans: list[tuple[float, float]],
@@ -234,7 +235,7 @@ def render_supercut_reframed(
             content_type=content_type,
             sub_token=extra_vf,
         )
-        r = subprocess.run(cmd, check=False, capture_output=True, text=True, timeout=timeout)
+        r = host.run(cmd, timeout=timeout)
         return _finish_publish(r, tmp, dst)
     finally:
         with contextlib.suppress(OSError):
@@ -301,6 +302,7 @@ def ffmpeg_stack_cmd(
 
 
 def render_reframed(
+    host: Host,
     src_path: str,
     dst: str,
     cs: float,
@@ -320,8 +322,7 @@ def render_reframed(
       1. segment-concat (a real 2-shot track) — each speaker its OWN static, correctly-sized crop, hard cuts;
       2. single-pass ffmpeg crop (single subject / centered) — one static subject-lock (or centered) crop.
     Both are LOCKED-OFF per shot (the crop is constant within a segment) so there is zero jitter. Returns the
-    subprocess result for the caller's existing handling; FileNotFoundError/OSError/TimeoutExpired propagate
-    exactly like the single-pass `subprocess.run` they replace.
+    finished process; FileNotFoundError, OSError and TimeoutExpired reach the caller.
 
     ATOMIC WRITE (MOL-78): ffmpeg renders to a `<dst>.part.mp4` temp SIBLING of `dst`, and the finished
     output is `os.replace`d onto `dst` ONLY after success (rc==0 + temp exists + size>0). So `dst` is never
@@ -355,7 +356,7 @@ def render_reframed(
                 content_type=content_type,
                 sub_token=extra_vf,
             )
-            r = subprocess.run(stack_cmd, check=False, capture_output=True, text=True, timeout=timeout)
+            r = host.run(stack_cmd, timeout=timeout)
             if r.returncode == 0 and Path(tmp).exists() and Path(tmp).stat().st_size > 0:
                 os.replace(tmp, dst)  # atomic publish — never a half-written clip at dst
                 return r
@@ -373,7 +374,7 @@ def render_reframed(
                 content_type=content_type,
                 sub_token=extra_vf,
             )
-            r = subprocess.run(seg_cmd, check=False, capture_output=True, text=True, timeout=timeout)
+            r = host.run(seg_cmd, timeout=timeout)
             if r.returncode == 0 and Path(tmp).exists() and Path(tmp).stat().st_size > 0:
                 os.replace(tmp, dst)  # atomic publish — never a half-written clip at dst
                 return r
@@ -393,7 +394,7 @@ def render_reframed(
             track=track,
             content_type=content_type,
         )
-        r = subprocess.run(cmd, check=False, capture_output=True, text=True, timeout=timeout)
+        r = host.run(cmd, timeout=timeout)
         # rc!=0 / empty / missing temp -> leave dst UNTOUCHED and do not report rc 0.
         return _finish_publish(r, tmp, dst)
     finally:

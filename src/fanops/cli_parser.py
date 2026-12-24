@@ -55,42 +55,6 @@ def build_parser() -> argparse.ArgumentParser:
         help="S04: preview which parked posts the (state, age) rule WOULD escalate "
         "submitting->needs_reconcile — reads only, writes nothing (to the log)",
     )
-    p_reframe = sub.add_parser("reframe", help="classify (--dry-run) or migrate (--apply) the clip corpus framing")
-    p_reframe.add_argument(
-        "--dry-run", action="store_true", help="READ-ONLY classification; writes only to a scratch root"
-    )
-    p_reframe.add_argument("--limit", type=int, help="classify at most N clips (a PARTIAL run: go/no-go is suppressed)")
-    p_reframe.add_argument("--scratch", help="scratch root (default: a fresh temp dir). ALL writes land here.")
-    p_reframe.add_argument("--json", action="store_true", help="emit the full manifest as JSON")
-    # ---- MUTATION. Never the default; mutually exclusive with --dry-run; every verb needs an explicit run id.
-    p_reframe.add_argument(
-        "--apply",
-        action="store_true",
-        help="MUTATE: reframe the ELIGIBLE clips of a reviewed full-corpus manifest (needs --manifest)",
-    )
-    p_reframe.add_argument(
-        "--manifest", help="path to the REVIEWED full-corpus dry-run manifest (--apply plans from it)"
-    )
-    p_reframe.add_argument("--run-id", help="the migration run id (immutable; names 07_reports/reframe/<run_id>/)")
-    p_reframe.add_argument("--source", help="restrict --apply to ONE source id (the pilot)")
-    p_reframe.add_argument("--plan-only", action="store_true", help="--apply: write the plan and stop before mutating")
-    p_reframe.add_argument("--status", metavar="RUN_ID", help="what a run actually did, re-read from disk")
-    p_reframe.add_argument("--resume", metavar="RUN_ID", help="resume a run from its immutable plan + journal")
-    p_reframe.add_argument("--rollback", metavar="RUN_ID", help="restore the original bytes (whole run, or --clip)")
-    p_reframe.add_argument("--clip", metavar="CLIP_ID", help="--rollback: restore just this clip")
-    p_reframe.add_argument(
-        "--cleanup", metavar="RUN_ID", help="delete a terminal run's backups (explicit, refused otherwise)"
-    )
-    p_or = sub.add_parser(
-        "overlay-reburn",
-        help="recut awaiting-only Review clips in place (ass-only). Reuses reframe.lock; stale lock = operator unlink. fanops reframe --status will not understand or_ run dirs.",
-    )
-    p_or.add_argument("--dry-run", action="store_true", help="READ-ONLY classify (the default)")
-    p_or.add_argument(
-        "--apply", action="store_true", help="MUTATE: stage-then-replace eligible clips (pauses the pump)"
-    )
-    p_or.add_argument("--limit", type=int, help="classify/apply at most N awaiting clips")
-    p_or.add_argument("--scratch", help="scratch root (default: a fresh temp dir). ALL prove writes land here.")
     p_rec = sub.add_parser("recover", help="delivery recovery read-models")
     rec_sub = p_rec.add_subparsers(dest="recover_cmd", required=True)
     rec_sub.add_parser("audit", help="read-only live/inflight/failed bucket table")

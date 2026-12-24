@@ -9,7 +9,6 @@ import json
 import re
 import shutil
 import subprocess
-import types
 from itertools import pairwise
 from pathlib import Path
 
@@ -23,10 +22,12 @@ from fanops.config import Config
 from fanops.errors import ToolchainMissingError
 from fanops.framing_outcomes import FramingEventType as _FE
 from fanops.framing_outcomes import FramingOutcome as _FO
+from fanops.host import Host
 from fanops.ledger import Ledger
 from fanops.models import Fmt, Moment, MomentState, Source
 from fanops.reframe_vf import _ch0_for, _segments_filter_complex, reframe_filter
 from fanops.render_fingerprint import _render_fingerprint
+from tests.fakes import FakeHost
 
 
 @pytest.fixture(autouse=True)
@@ -373,41 +374,29 @@ def test_ch0_for_routes_by_aspect():
     assert _ch0_for("9:16", 0, 0) is None  # unknown dims -> scale-only (fail-open)
 
 
-def test_render_reframed_uses_segments_for_a_track(monkeypatch):
-    seen = {}
+def _ffmpeg_writes(cmd, **_):
+    Path(cmd[-1]).write_bytes(b"x")
+    return 0
 
-    def fake_run(cmd, **k):
-        seen["cmd"] = cmd
-        from pathlib import Path as _P
 
-        _P(cmd[-1]).write_bytes(b"x")  # pretend ffmpeg wrote the file
-        return types.SimpleNamespace(returncode=0, stderr="")
-
-    monkeypatch.setattr("fanops.clip.subprocess.run", fake_run)
+def test_render_reframed_uses_segments_for_a_track(tmp_path):
+    host = FakeHost(run={"ffmpeg": _ffmpeg_writes})
     track = [(0.0, 3.0, 0.3, 0.4, 0.2, 0.4), (3.0, 6.0, 0.7, 0.4, 0.2, 0.4)]
-    out = str(_tmp_out := __import__("tempfile").mktemp(suffix=".mp4"))
+    dst = str(tmp_path / "out.mp4")
     r = render_reframed(
-        "src.mp4", out, 0.0, 6.0, "9:16", src_w=1920, src_h=1080, track=track, content_type=framing.CT_MULTI
+        host, "src.mp4", dst, 0.0, 6.0, "9:16", src_w=1920, src_h=1080, track=track, content_type=framing.CT_MULTI
     )
     assert r.returncode == 0
-    assert "-filter_complex" in seen["cmd"]  # took the per-segment concat path, not single-pass crop
+    (cmd,) = host.ran
+    assert "-filter_complex" in cmd  # took the per-segment concat path, not single-pass crop
 
 
-def test_render_reframed_single_pass_without_track(monkeypatch):
-    seen = {}
-
-    def fake_run(cmd, **k):
-        seen["cmd"] = cmd
-        from pathlib import Path as _P
-
-        _P(cmd[-1]).write_bytes(b"x")
-        return types.SimpleNamespace(returncode=0, stderr="")
-
-    monkeypatch.setattr("fanops.clip.subprocess.run", fake_run)
-    out = str(__import__("tempfile").mktemp(suffix=".mp4"))
+def test_render_reframed_single_pass_without_track(tmp_path):
+    host = FakeHost(run={"ffmpeg": _ffmpeg_writes})
     render_reframed(
+        host,
         "src.mp4",
-        out,
+        str(tmp_path / "out.mp4"),
         0.0,
         6.0,
         "9:16",
@@ -416,29 +405,20 @@ def test_render_reframed_single_pass_without_track(monkeypatch):
         focus=(0.5, 0.45, 0.3, 0.4),
         content_type=framing.CT_SINGLE,
     )
-    assert "-filter_complex" not in seen["cmd"] and "-vf" in seen["cmd"]  # single-pass crop, not concat
+    (cmd,) = host.ran
+    assert "-filter_complex" not in cmd and "-vf" in cmd  # single-pass crop, not concat
 
 
-def test_render_reframed_falls_back_when_segments_rejected(monkeypatch):
-    calls = []
-
-    def fake_run(cmd, **k):
-        calls.append(cmd)
-        from pathlib import Path as _P
-
-        if "-filter_complex" in cmd:  # segment graph rejected by a working ffmpeg
-            return types.SimpleNamespace(returncode=1, stderr="bad filter")
-        _P(cmd[-1]).write_bytes(b"x")  # single-pass fallback succeeds
-        return types.SimpleNamespace(returncode=0, stderr="")
-
-    monkeypatch.setattr("fanops.clip.subprocess.run", fake_run)
-    out = str(__import__("tempfile").mktemp(suffix=".mp4"))
+def test_render_reframed_falls_back_when_segments_rejected(tmp_path):
+    host = FakeHost(run={"ffmpeg": [1, _ffmpeg_writes]})  # a working ffmpeg rejects the segment graph
     track = [(0.0, 3.0, 0.3, 0.4, 0.2, 0.4), (3.0, 6.0, 0.7, 0.4, 0.2, 0.4)]
+    dst = str(tmp_path / "out.mp4")
     r = render_reframed(
-        "src.mp4", out, 0.0, 6.0, "9:16", src_w=1920, src_h=1080, track=track, content_type=framing.CT_MULTI
+        host, "src.mp4", dst, 0.0, 6.0, "9:16", src_w=1920, src_h=1080, track=track, content_type=framing.CT_MULTI
     )
     assert r.returncode == 0  # fell back to single-pass and succeeded (fail-open)
-    assert len(calls) == 2 and "-filter_complex" in calls[0] and "-vf" in calls[1]
+    segments, single = host.ran
+    assert "-filter_complex" in segments and "-vf" in single
 
 
 # ---------------------------------------------------------------- stable render: static crop + adaptive far zoom ----
@@ -1147,12 +1127,13 @@ def test_segments_concat_real_ffmpeg_holds_fps_duration_audiosync_no_gap_and_sub
     """E4 real-tooling proof (the command-construction test above cannot see this): render the 3-SEGMENT
     concat path through REAL ffmpeg and measure the muxed output. `-fps_mode cfr` must have filled the
     concat filter's per-join PTS gaps, so ALL of: avg_frame_rate matches the source within the validator's
-    _FPS_TOL; duration is exact within _DUR_TOL_S; audio is present, full-length, and coterminous with the
+    0.02; duration is exact within 0.25 s; audio is present, full-length, and coterminous with the
     video (sync); NO join leaves a >1-frame PTS gap; and a burned .ass subtitle authored ENTIRELY AFTER the
     final join displays at its authored timestamps. On the pre-fix command (no cfr) the concat leaves 2-frame
     gaps -> avg_frame_rate sags (~29.83) and max frame delta ~2/fps; this pins the post-fix invariants."""
     from fanops.clip_ffmpeg import render_reframed
-    from fanops.reframe_apply import _DUR_TOL_S, _FPS_TOL
+
+    dur_tol_s, fps_tol = 0.25, 0.02  # a mux can shift the last frame
 
     fps, dur = 30, 6.0
     # SOLID-BLACK source: the ONLY luminance in the output is the burned white subtitle -> a clean, decodable
@@ -1205,6 +1186,7 @@ def test_segments_concat_real_ffmpeg_holds_fps_duration_audiosync_no_gap_and_sub
     track = [(0.0, 2.0, 0.5, 0.5, None, None), (2.0, 4.0, 0.5, 0.5, None, None), (4.0, 6.0, 0.5, 0.5, None, None)]
     dst = tmp_path / "out.mp4"
     r = render_reframed(
+        Host(),
         str(src),
         str(dst),
         0.0,
@@ -1218,20 +1200,18 @@ def test_segments_concat_real_ffmpeg_holds_fps_duration_audiosync_no_gap_and_sub
     )
     assert r.returncode == 0 and dst.exists() and dst.stat().st_size > 0
 
-    # (1) avg_frame_rate within the validator's _FPS_TOL of the source rate — the direct concat-gap symptom.
+    # (1) avg_frame_rate as in the source — the direct concat-gap symptom.
     v = _e4_probe(["-select_streams", "v:0", "-show_entries", "stream=avg_frame_rate,r_frame_rate"], dst)["streams"][0]
     avg = _e4_ratio(v["avg_frame_rate"])
-    assert abs(avg - fps) <= _FPS_TOL, (
-        f"avg_frame_rate {avg} != source {fps} (tol {_FPS_TOL}); concat PTS gaps unfilled"
-    )
-    # (2) duration within the validator's _DUR_TOL_S of the exact clip length.
+    assert abs(avg - fps) <= fps_tol, f"avg_frame_rate {avg} != source {fps}; concat PTS gaps unfilled"
+    # (2) the exact clip length.
     vdur = float(_e4_probe(["-show_entries", "format=duration"], dst)["format"]["duration"])
-    assert abs(vdur - dur) <= _DUR_TOL_S, f"duration {vdur} vs {dur} (tol {_DUR_TOL_S}s)"
+    assert abs(vdur - dur) <= dur_tol_s, f"duration {vdur} vs {dur}"
     # (3) audio present, ~full-length, and coterminous with the video (A/V sync holds after the joins).
     astreams = _e4_probe(["-select_streams", "a:0", "-show_entries", "stream=duration,codec_type"], dst)["streams"]
     assert astreams and astreams[0]["codec_type"] == "audio", "output lost its audio stream"
     adur = float(astreams[0]["duration"])
-    assert abs(adur - dur) <= _DUR_TOL_S and abs(adur - vdur) <= 0.10, f"A/V desync: audio={adur} video={vdur}"
+    assert abs(adur - dur) <= dur_tol_s and abs(adur - vdur) <= 0.10, f"A/V desync: audio={adur} video={vdur}"
     # (4) NO PTS gap at any join: every consecutive video frame delta is ~1 frame; none exceeds 1.5 frames.
     pts = _e4_frame_pts(dst)
     assert len(pts) >= int(dur * fps) - 1, f"only {len(pts)} frames for a {dur}s/{fps}fps clip"

@@ -71,7 +71,6 @@ def test_hook_source_shared_fallback(tmp_path, mocker, monkeypatch):
 
         return R()
 
-    mocker.patch("fanops.clip_ffmpeg.subprocess.run", side_effect=_ffmpeg)
     mocker.patch("fanops.overlay.subprocess.run", side_effect=_ffmpeg)
     plan = render_moment_file(led, cfg, post=post, target_clip=clip, src=src)
     assert plan.hook_source is HookSource.shared_fallback

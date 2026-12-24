@@ -1,4 +1,4 @@
-"""Cut-window math: EOF clamp, transcript snap, and playable-duration helpers."""
+"""Cut-window math: EOF clamp and playable-duration helpers."""
 
 from __future__ import annotations
 
@@ -18,49 +18,6 @@ def realized_clip_seconds(clip: Clip | None, moment) -> float | None:
     if moment is not None:
         return moment.end - moment.start
     return None
-
-
-# How far (seconds) snap_window may move the window start onto a transcript-line start. A small
-# nudge: it polishes mid-word starts; end follows by the same Δ (no length floor).
-_SNAP_MAX_SHIFT_S = 1.5
-
-
-def _nearest(value: float, candidates: list[float], max_shift: float) -> float | None:
-    in_range = [c for c in candidates if abs(c - value) <= max_shift]
-    return min(in_range, key=lambda c: abs(c - value)) if in_range else None
-
-
-def _trusted_transcript(src) -> list[dict]:
-    from fanops.speech_trust import trusted_segments
-
-    return trusted_segments(src.transcript or [], src_lang=getattr(src, "language", None))
-
-
-def snap_window(
-    start: float,
-    end: float,
-    transcript: list[dict] | None,
-    *,
-    duration: float = 0.0,
-    max_shift: float = _SNAP_MAX_SHIFT_S,
-) -> tuple[float, float]:
-    """Nudge start onto a nearby transcript-line start; end follows by the same Δ so the pick span is kept.
-    No transcript / no nearby start → identity. Lines missing a numeric start are skipped. Zero/EOF clip
-    the slid edges (duration<=0 means unprobed -> no EOF clamp); invert after clip restores the original.
-    Pure. Does not independently snap end. Unused on the render/reframe default path (pick is the cut)."""
-    if not transcript:
-        return start, end
-    starts = [ln["start"] for ln in transcript if isinstance(ln.get("start"), (int, float))]
-    ns = _nearest(start, starts, max_shift)
-    if ns is None:
-        return start, end
-    d = ns - start
-    s, e = ns, end + d
-    if s < 0:
-        s = 0.0
-    if duration and e > duration:
-        e = duration
-    return (s, e) if s < e else (start, end)
 
 
 def fit_window(

@@ -26,7 +26,6 @@ from fanops.digest import write_digest
 from fanops.errors import (
     LEDGER_ERRORS,
     RENDER_ERRORS,
-    MigrationLockHeld,
     NoStatusBackendError,
     PosterConfigError,
     StageBusyError,
@@ -312,9 +311,9 @@ def _heal_hookless_clips(led: Ledger, cfg: Config, log) -> Ledger:
     clip id. A hooked render keeps the old row's captions, holds and state (not its upload cache: the file
     changed). Every other outcome is an attempt for these inputs: it keeps the old row (the old file is still
     at its path) and is not tried again until one of `_hook_rerender_inputs` changes. That covers a render
-    that comes back without the hook, a failed render, and any raise except the two refusals made before
-    ffmpeg starts: `MigrationLockHeld` (`_refuse_if_migrating`) and `StageBusyError` (the render stage
-    lock). Those two record nothing, and the clip is tried again next tick."""
+    that comes back without the hook, a failed render, and any raise except the one refusal made before
+    ffmpeg starts: `StageBusyError`, when another process renders this clip. It records nothing, and the clip
+    is tried again next tick."""
     due = []
     for c in led.clips.values():
         if not c.hook_burn_failed or c.state in (ClipState.retired, ClipState.error):
@@ -339,7 +338,7 @@ def _heal_hookless_clips(led: Ledger, cfg: Config, log) -> Ledger:
     before = dict(tried)
     try:
         led, rc = render_moment(led, cfg, c.parent_id, aspect=c.aspect)
-    except (MigrationLockHeld, StageBusyError) as exc:  # refused before ffmpeg starts: next tick tries again
+    except StageBusyError as exc:  # refused before ffmpeg starts: next tick tries again
         led.clips[c.id] = c
         log("clip", c.id, "hook_rerender_deferred", level="warning", err=type(exc).__name__)
         return led

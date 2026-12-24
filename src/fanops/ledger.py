@@ -892,31 +892,6 @@ class Ledger:
     # states in _LIVE_POST_STATES keep their state, because that record is the whole reason preserve exists.
     _UNSHIPPED_POST_STATES = (PostState.awaiting_approval, PostState.queued)
 
-    def post_is_remote_or_publishable(self, post) -> bool:
-        """True when this post is live on a platform, could still publish, or already carries a hosted
-        asset — i.e. re-rendering the clip underneath it would swap the bytes out from under something
-        real. This is the POST-side remote guard, used by the reframe dry-run.
-
-        Deliberately SEPARATE from reframe._clip_has_remote_media (which reads Clip.media_url): a clip and
-        a post cache their uploaded URL in DIFFERENT fields, and conflating them would let one hide the
-        other. Both are reported independently. `queued` is included because it is APPROVED and publishes
-        on the next due sweep — it is not a draft."""
-        if getattr(post, "media_urls", None):
-            return True
-        return post.state in (*self._LIVE_POST_STATES, PostState.queued)
-
-    def post_is_remote_or_publishable_any(self, clip_id: str) -> bool:
-        """The same guard, asked of EVERY post over one clip. The reframe migration re-asserts this in its
-        preimage check, immediately before it swaps a clip's bytes: a post that went live/queued — or that
-        acquired a hosted asset — BETWEEN planning and apply means those bytes are already spoken for, and
-        replacing them would change what a scheduled or published post points at. Any one such post vetoes
-        the clip, which is then SKIPPED (never migrated), not silently reframed."""
-        return any(
-            self.post_is_remote_or_publishable(p)
-            for p in self.posts.values()
-            if getattr(p, "parent_id", None) == clip_id
-        )
-
     def _delete_moment_cascade(self, moment_id: str) -> None:
         survived = False
         for c in self.clips_of(moment_id):

@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import fcntl
 import os
-import time
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -58,19 +57,19 @@ def stage_lock(cfg: Config, *, stage: str, key: str, timeout: float | None = Non
     lock_path = _lock_path_for(cfg, stage=stage, key=key)
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR)
-    start = time.monotonic()
+    start = cfg.host.monotonic()
     try:
         while True:
             try:
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 break
             except BlockingIOError as err:  # held by another LIVE producer
-                if time.monotonic() - start > timeout:
+                if cfg.host.monotonic() - start > timeout:
                     raise StageBusyError(
                         f"stage lock busy > {timeout}s ({stage}/{key}): another fanops producer is "
                         f"running this stage on this source — {lock_path}"
                     ) from err
-                time.sleep(0.1)
+                cfg.host.sleep(0.1)
         try:
             yield
         finally:

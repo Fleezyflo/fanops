@@ -7,34 +7,38 @@ import pytest
 from fanops.clip import render_moment
 from fanops.clip_ffmpeg import render_reframed, render_supercut_reframed
 from fanops.config import Config
+from fanops.host import Host
 from fanops.ids import child_id
 from fanops.ledger import Ledger
 from fanops.models import ClipState, Fmt, Moment, MomentState, Source
+from tests.fakes import FakeHost
 
 
 def _muxer_strict_ffmpeg(cmd, **kw):
     """A fake ffmpeg that behaves like the REAL binary w.r.t. the output muxer: it infers the
     container from the output path's extension, so an output path NOT ending in `.mp4` fails to
-    initialize the muxer — returncode 1, NO file created (exactly the MOL-78 CI failure). A `.mp4`
+    initialize the muxer — exit code 1, NO file created (exactly the MOL-78 CI failure). A `.mp4`
     output writes a nonempty payload and exits 0."""
     out = Path(cmd[-1])
     if out.suffix != ".mp4":
-
-        class R:
-            returncode = 1
-            stderr = f"Error initializing the muxer for {out.name}: Invalid argument"
-            stdout = ""
-
-        return R()  # like real ffmpeg: no output file produced
-    out.parent.mkdir(parents=True, exist_ok=True)
+        return 1
     out.write_bytes(b"MUXED-OK")
+    return 0
 
-    class R:
-        returncode = 0
-        stderr = ""
-        stdout = ""
 
-    return R()
+def _writes(payload):
+    """An ffmpeg that exits 0 and leaves `payload` at its output path."""
+
+    def ffmpeg(cmd, **kw):
+        Path(cmd[-1]).write_bytes(payload)
+        return 0
+
+    return ffmpeg
+
+
+def _render(ffmpeg, tmp_path, dst):
+    host = FakeHost(run={"ffmpeg": ffmpeg})
+    return render_reframed(host, str(tmp_path / "s.mp4"), str(dst), 0.0, 7.0, "9:16", src_w=1920, src_h=1080)
 
 
 @pytest.fixture(autouse=True)
@@ -120,18 +124,15 @@ def test_happy_path_lands_complete_file_and_fingerprint(tmp_path, mocker):
 
 
 # --- RED 3: render_reframed itself — a timeout mid-write must not leave a file at its dst arg + propagate ---
-def test_render_reframed_timeout_sweeps_temp_and_propagates(tmp_path, mocker):
+def test_render_reframed_timeout_sweeps_temp_and_propagates(tmp_path):
     dst = tmp_path / "out.mp4"
 
     def timeout_after_partial(cmd, **kw):
-        out = Path(cmd[-1])
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_bytes(b"HALF")  # partial written before the hang is killed
+        Path(cmd[-1]).write_bytes(b"HALF")  # partial written before the hang is killed
         raise subprocess.TimeoutExpired(cmd, 600.0)
 
-    mocker.patch("fanops.clip.subprocess.run", side_effect=timeout_after_partial)
     with pytest.raises(subprocess.TimeoutExpired):
-        render_reframed(str(tmp_path / "s.mp4"), str(dst), 0.0, 7.0, "9:16", src_w=1920, src_h=1080)
+        _render(timeout_after_partial, tmp_path, dst)
     assert not dst.exists(), "timeout left a torn file at render_reframed's dst"
     # the internal temp keeps a muxer-inferable .mp4 suffix (MOL-78): `<dst>.part.mp4`, not `<dst>.part`.
     assert not (tmp_path / "out.mp4.part.mp4").exists(), "temp not swept on timeout"
@@ -139,23 +140,9 @@ def test_render_reframed_timeout_sweeps_temp_and_propagates(tmp_path, mocker):
 
 
 # --- RED 4: render_reframed success replaces onto the exact dst arg (contract for render_account_cut's tmp) ---
-def test_render_reframed_success_lands_at_dst_arg(tmp_path, mocker):
+def test_render_reframed_success_lands_at_dst_arg(tmp_path):
     dst = tmp_path / "out.mp4.part"  # render_account_cut passes its OWN .part here
-
-    def ok(cmd, **kw):
-        out = Path(cmd[-1])
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_bytes(b"GOOD")
-
-        class R:
-            returncode = 0
-            stderr = ""
-            stdout = ""
-
-        return R()
-
-    mocker.patch("fanops.clip.subprocess.run", side_effect=ok)
-    r = render_reframed(str(tmp_path / "s.mp4"), str(dst), 0.0, 7.0, "9:16", src_w=1920, src_h=1080)
+    r = _render(_writes(b"GOOD"), tmp_path, dst)
     assert r.returncode == 0
     assert dst.exists() and dst.read_bytes() == b"GOOD"  # final content landed at the dst arg verbatim
 
@@ -165,10 +152,9 @@ def test_render_reframed_success_lands_at_dst_arg(tmp_path, mocker):
 # the muxer", produces NO file, rc!=0 -> os.replace never runs -> dst never created. The E2E job caught
 # this (unit tests stubbed ffmpeg and passed). This test uses a muxer-STRICT fake so it reproduces the
 # failure with a mocked subprocess: it must FAIL on the pre-fix `str(dst)+".part"` temp, PASS after.
-def test_render_reframed_temp_keeps_mp4_suffix_for_muxer(tmp_path, mocker):
+def test_render_reframed_temp_keeps_mp4_suffix_for_muxer(tmp_path):
     dst = tmp_path / "out.mp4"
-    mocker.patch("fanops.clip.subprocess.run", side_effect=_muxer_strict_ffmpeg)
-    r = render_reframed(str(tmp_path / "s.mp4"), str(dst), 0.0, 7.0, "9:16", src_w=1920, src_h=1080)
+    r = _render(_muxer_strict_ffmpeg, tmp_path, dst)
     assert r.returncode == 0, "ffmpeg failed to init the muxer -> internal temp did not end in .mp4"
     assert dst.exists() and dst.read_bytes() == b"MUXED-OK"  # os.replace ran because the temp muxed
     assert not (tmp_path / "out.mp4.part.mp4").exists()  # internal temp swept
@@ -180,10 +166,9 @@ def test_render_reframed_temp_keeps_mp4_suffix_for_muxer(tmp_path, mocker):
 # directly to a `.part` path -> muxer failure -> the path could NEVER be produced (silent fail-open).
 # After the fix, render_reframed muxes internally to `<dst>.part.mp4` and os.replaces onto the given
 # dst whatever its extension. Pin that a non-.mp4 dst is still published.
-def test_render_reframed_publishes_non_mp4_dst(tmp_path, mocker):
+def test_render_reframed_publishes_non_mp4_dst(tmp_path):
     dst = tmp_path / "out.mp4.part"  # render_account_cut's tmp (non-.mp4 extension)
-    mocker.patch("fanops.clip.subprocess.run", side_effect=_muxer_strict_ffmpeg)
-    r = render_reframed(str(tmp_path / "s.mp4"), str(dst), 0.0, 7.0, "9:16", src_w=1920, src_h=1080)
+    r = _render(_muxer_strict_ffmpeg, tmp_path, dst)
     assert r.returncode == 0, "muxer-strict ffmpeg refused the output -> internal temp lacked .mp4"
     assert dst.exists() and dst.read_bytes() == b"MUXED-OK"  # published verbatim to the non-.mp4 dst
     assert not (tmp_path / "out.mp4.part.part.mp4").exists()  # internal temp swept
@@ -222,41 +207,20 @@ def test_empty_rc0_rerender_does_not_adopt_prior_mp4(tmp_path, mocker):
     assert led.moments["mom_1"].state is MomentState.decided
 
 
-def test_supercut_empty_rc0_does_not_replace_prior_dst(tmp_path, mocker):
+def test_supercut_empty_rc0_does_not_replace_prior_dst(tmp_path):
     dst = tmp_path / "out.mp4"
     dst.write_bytes(b"PRIOR-GOOD")
-
-    def empty_ok(cmd, **kw):
-        Path(cmd[-1]).write_bytes(b"")
-
-        class R:
-            returncode = 0
-            stderr = ""
-            stdout = ""
-
-        return R()
-
-    mocker.patch("fanops.clip.subprocess.run", side_effect=empty_ok)
-    r = render_supercut_reframed("src.mp4", str(dst), [(1.0, 2.5), (4.0, 6.0)], "9:16", src_w=1920, src_h=1080)
+    host = FakeHost(run={"ffmpeg": _writes(b"")})
+    r = render_supercut_reframed(host, "src.mp4", str(dst), [(1.0, 2.5), (4.0, 6.0)], "9:16", src_w=1920, src_h=1080)
     assert r.returncode == 1
     assert dst.read_bytes() == b"PRIOR-GOOD"
     assert not Path(str(dst) + ".part.mp4").exists()
 
 
-def test_render_reframed_missing_temp_rc0_does_not_replace_prior_dst(tmp_path, mocker):
+def test_render_reframed_missing_temp_rc0_does_not_replace_prior_dst(tmp_path):
     dst = tmp_path / "out.mp4"
     dst.write_bytes(b"PRIOR-GOOD")
-
-    def no_file(cmd, **kw):
-        class R:
-            returncode = 0
-            stderr = ""
-            stdout = ""
-
-        return R()
-
-    mocker.patch("fanops.clip.subprocess.run", side_effect=no_file)
-    r = render_reframed(str(tmp_path / "s.mp4"), str(dst), 0.0, 7.0, "9:16", src_w=1920, src_h=1080)
+    r = _render(0, tmp_path, dst)
     assert r.returncode == 1
     assert dst.read_bytes() == b"PRIOR-GOOD"
 
@@ -293,7 +257,7 @@ def test_render_reframed_real_ffmpeg_lands_nonempty(tmp_path):
         text=True,
     )
     dst = tmp_path / "out.mp4"
-    r = render_reframed(str(src), str(dst), 0.0, 1.0, "9:16", src_w=1920, src_h=1080)
+    r = render_reframed(Host(), str(src), str(dst), 0.0, 1.0, "9:16", src_w=1920, src_h=1080)
     assert r.returncode == 0 and dst.exists() and dst.stat().st_size > 0
     probe = subprocess.run(
         ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=nk=1:nw=1", str(dst)],

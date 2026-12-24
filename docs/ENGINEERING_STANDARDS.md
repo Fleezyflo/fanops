@@ -30,7 +30,7 @@ this document is corrected.
 ### STD-NAME-02 — a closed string set is a `class X(str, Enum)`; module-private tunables are `_UPPER`
 - **Rule:** state machines / closed value sets subclass `(str, Enum)`; module-level tunables are `_UPPER_SNAKE` and private by default; a `UPPER` (public) name means it is deliberately cross-module.
 - **Rationale:** `(str, Enum)` is JSON-serializable for the ledger by construction; private-by-default keeps the cross-module surface visible (`STD-API-01`).
-- **Evidence:** 16/16 enums use `(str, Enum)` (`models.py` SourceState/MomentState/ClipState/PostState/…, `accounts.AccountStatus`, `reframe.ReframeClass`); 335 `_UPPER` vs 88 `UPPER` top-level constants.
+- **Evidence:** every enum uses `(str, Enum)` (`models.py` SourceState/MomentState/ClipState/PostState/…, `accounts.AccountStatus`); 335 `_UPPER` vs 88 `UPPER` top-level constants.
 
 ### STD-NAME-03 — first-party env vars are `FANOPS_*`; persisted ids are `<kind>_<12-hex-sha1>`
 - **Rule:** every first-party env var is `FANOPS_`-prefixed; every persisted id is content-addressed via `ids.py` — never Python's builtin `hash()` (salted per interpreter, PEP 456).
@@ -159,7 +159,7 @@ Hard rules, mechanically held (see `docs/ENFORCEMENT.md` and `tests/CLAUDE.md`):
 ### STD-TEST-03 — workspace isolation is `Config(root=tmp_path)`, never a shared or env-set root — **[OWNED]**
 - **Rule:** every test builds its own `Config(root=tmp_path)`. A test must never mutate `FANOPS_ROOT` to point the suite at a root.
 - **Rationale:** parallel `-n auto` execution makes shared state a flake generator; the env-var form leaks across tests.
-- **Evidence:** 303 test files use `Config(root=tmp_path)`; `tests/test_reframe.py::test_the_runner_never_mutates_FANOPS_ROOT` is a direct regression lock on the antipattern.
+- **Evidence:** the tests build `Config(root=tmp_path)`; `Config(root, env=…)` takes the environment as a value, so no test has to change the process.
 
 ### STD-TEST-04 — a marker is a lane contract, not a label — **[OWNED]**
 - **Rule:** the four markers each map to exactly one CI lane and mean exactly one thing: `integration` (**must** run in the e2e lane — a skip becomes a **failure** under `FANOPS_REQUIRE_E2E=1`), `slow` (cross-face proofs, e2e lane), `ci_hook_regression` (proves the skip→fail hook; excluded from the normal e2e run), `asr` (nightly-only, needs the heavy extra). Every test under `tests/integration/` **must** carry the `integration` marker.

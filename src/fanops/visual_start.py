@@ -10,7 +10,7 @@ from pathlib import Path
 from fanops import frames
 
 # P1 T1 (strongest-frame cut start). How far the entry may shift to land on a stronger frame (a small
-# nudge, like snap_window's max_shift — never invents a length floor), how many candidate frames to probe,
+# nudge that never invents a length floor), how many candidate frames to probe,
 # the per-frame probe bound (keyframes.py idiom), and the minimum move to count as a real visual pick.
 _VSTART_MAX_SHIFT_S = 1.5
 _VSTART_CANDIDATES = 5
