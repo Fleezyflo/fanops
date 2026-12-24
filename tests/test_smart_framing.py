@@ -23,7 +23,7 @@ from fanops.framing_outcomes import FramingEventType as _FE
 from fanops.framing_outcomes import FramingOutcome as _FO
 from fanops.host import Host
 from fanops.ledger import Ledger
-from fanops.models import Fmt, Moment, MomentState, Source
+from fanops.models import Moment, MomentState, Source
 from fanops.reframe_vf import _ch0_for, _segments_filter_complex, reframe_filter
 from fanops.render_fingerprint import _render_fingerprint
 from tests.fakes import FakeHost
@@ -675,7 +675,7 @@ def test_render_moment_refuses_on_constructor_failure(tmp_path, monkeypatch):
     led = _src_moment(cfg)
     _break_yunet_create(monkeypatch, result=None)
     with pytest.raises(ToolchainMissingError):
-        render_moment(led, cfg, "mom_1", aspect=Fmt.r9x16)
+        render_moment(led, cfg, "mom_1")
 
 
 def test_supercut_span_entries_refuses_on_missing_prereq(tmp_path, monkeypatch):

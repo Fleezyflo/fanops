@@ -367,7 +367,7 @@ def test_pipeline_status_counts(tmp_path):
 def test_pipeline_status_awaiting_counts_moments_not_posts(tmp_path):
     # The Make tab's "Next: N ready" must speak the SAME unit as Home/Review (MOMENTS), not the raw awaiting-post
     # count — a clip fans out to many surface posts, so counting posts made Make say "57" next to "Clips ready 17".
-    from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState
+    from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState
 
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
@@ -375,7 +375,7 @@ def test_pipeline_status_awaiting_counts_moments_not_posts(tmp_path):
         led.add_moment(
             Moment(id="m1", parent_id="s1", content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped)
         )
-        led.add_clip(Clip(id="c1", parent_id="m1", path="/c1.mp4", aspect=Fmt.r9x16, state=ClipState.queued))
+        led.add_clip(Clip(id="c1", parent_id="m1", path="/c1.mp4", state=ClipState.queued))
         for i in range(3):  # 3 awaiting SURFACE posts on ONE clip/moment
             led.add_post(
                 Post(

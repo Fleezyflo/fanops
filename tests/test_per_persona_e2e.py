@@ -13,7 +13,6 @@ from fanops.ledger import Ledger
 from fanops.models import (
     Clip,
     ClipState,
-    Fmt,
     Moment,
     MomentDecision,
     MomentHookDecision,
@@ -161,7 +160,6 @@ def test_per_persona_single_owner_e2e_through_crosspost(tmp_path, mocker, monkey
             id=f"clip_{owner}",
             parent_id=m.id,
             path=str(cfg.clips / f"{owner}.mp4"),
-            aspect=Fmt.r9x16,
             state=ClipState.captioned,
         )
         clip.meta_captions = {
@@ -214,7 +212,7 @@ def test_closed_loop_single_owner_lift_round_trip(tmp_path, monkeypatch, mocker)
             affinities=["trust"],
         )
     )
-    clip = Clip(id="clip_trust", parent_id="mom_trust", path=str(base), aspect=Fmt.r9x16, state=ClipState.captioned)
+    clip = Clip(id="clip_trust", parent_id="mom_trust", path=str(base), state=ClipState.captioned)
     clip.meta_captions = {"trust/instagram": {"caption": "owner cap", "hashtags": ["#facts"]}}
     led.add_clip(clip)
     led.save()

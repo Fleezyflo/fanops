@@ -81,9 +81,9 @@ def test_ghost_types_not_importable():
         "MomentCastingDecision",
     ):
         assert not hasattr(models, name)
-    assert not hasattr(importlib.import_module("fanops.casting"), "scoped_caption_surfaces")
-    with pytest.raises(ModuleNotFoundError):
-        importlib.import_module("fanops.casting_bias")
+    for name in ("fanops.casting", "fanops.casting_bias"):
+        with pytest.raises(ModuleNotFoundError):
+            importlib.import_module(name)
 
 
 def test_pipeline_ghosts_absent_outside_studio():

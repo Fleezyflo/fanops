@@ -13,7 +13,6 @@ from fanops.ledger import Ledger
 from fanops.models import (
     Clip,
     ClipState,
-    Fmt,
     Moment,
     MomentState,
     Platform,
@@ -87,7 +86,7 @@ def _seed_personas(cfg, *, hooks=True, two_clips=False):
             hook=("WATCH THE CRAFT" if hooks else None),
         )
     )
-    led.add_clip(Clip(id="clip_1", parent_id="mom_1", path=str(base), aspect=Fmt.r9x16, state=ClipState.queued))
+    led.add_clip(Clip(id="clip_1", parent_id="mom_1", path=str(base), state=ClipState.queued))
     from fanops.source_tags_sidecar import source_tag_locks_path
 
     lock_p = source_tag_locks_path(cfg)
@@ -134,7 +133,7 @@ def _seed_personas(cfg, *, hooks=True, two_clips=False):
                 hook="SECOND CARD",
             )
         )
-        led.add_clip(Clip(id="clip_2", parent_id="mom_2", path=str(base), aspect=Fmt.r9x16, state=ClipState.queued))
+        led.add_clip(Clip(id="clip_2", parent_id="mom_2", path=str(base), state=ClipState.queued))
         led.add_post(
             Post(
                 id="p_two",
@@ -223,7 +222,7 @@ def test_card_shows_per_account_length_and_framing(tmp_path):
             id="mom_1", parent_id="src_1", content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped
         )
     )
-    led.add_clip(Clip(id="clip_1", parent_id="mom_1", path=str(r), aspect=Fmt.r9x16, state=ClipState.queued))
+    led.add_clip(Clip(id="clip_1", parent_id="mom_1", path=str(r), state=ClipState.queued))
     led.add_post(
         Post(
             id="p_long",

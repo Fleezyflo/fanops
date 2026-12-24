@@ -83,7 +83,7 @@ def test_a_page_defines_its_term_once(tmp_path, path, term):
 def test_review_defines_moment_and_surface_at_most_once(tmp_path):
     from datetime import datetime, timedelta
 
-    from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
+    from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 
     now = datetime(2026, 6, 6, 12, 0, tzinfo=UTC)
 
@@ -109,11 +109,7 @@ def test_review_defines_moment_and_surface_at_most_once(tmp_path):
                     state=MomentState.clipped,
                 )
             )
-            led.add_clip(
-                Clip(
-                    id=f"clip_{acct}", parent_id=f"mom_{acct}", path=str(base), aspect=Fmt.r9x16, state=ClipState.queued
-                )
-            )
+            led.add_clip(Clip(id=f"clip_{acct}", parent_id=f"mom_{acct}", path=str(base), state=ClipState.queued))
             led.add_post(
                 Post(
                     id=f"p_{acct}",

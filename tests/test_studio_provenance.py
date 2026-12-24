@@ -72,7 +72,7 @@ def test_surface_stamps_length_cause_via_account_pin(tmp_path):
     cfg = Config(root=tmp_path)
     from fanops.accounts import Account
     from fanops.ledger import Ledger
-    from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
+    from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 
     cfg.clips.mkdir(parents=True, exist_ok=True)
     base = cfg.clips / "b.mp4"
@@ -92,7 +92,7 @@ def test_surface_stamps_length_cause_via_account_pin(tmp_path):
                 affinities=["a"],
             )
         )
-        led.add_clip(Clip(id="c", parent_id="m", path=str(base), aspect=Fmt.r9x16, state=ClipState.queued))
+        led.add_clip(Clip(id="c", parent_id="m", path=str(base), state=ClipState.queued))
         led.add_post(
             Post(
                 id="p",
@@ -122,7 +122,7 @@ def test_surface_stamps_length_cause_via_account_pin(tmp_path):
 
 def _seed_for_cast(cfg, *, affinities):
     from fanops.ledger import Ledger
-    from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
+    from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 
     cfg.clips.mkdir(parents=True, exist_ok=True)
     base = cfg.clips / "b.mp4"
@@ -141,7 +141,7 @@ def _seed_for_cast(cfg, *, affinities):
                 affinities=affinities,
             )
         )
-        led.add_clip(Clip(id="c", parent_id="m", path=str(base), aspect=Fmt.r9x16, state=ClipState.queued))
+        led.add_clip(Clip(id="c", parent_id="m", path=str(base), state=ClipState.queued))
         led.add_post(
             Post(
                 id="p",
@@ -195,7 +195,7 @@ def test_surface_persona_link_names_account_pin(tmp_path):
     cfg = Config(root=tmp_path)
     from fanops.accounts import Account
     from fanops.ledger import Ledger
-    from fanops.models import Clip, ClipState, Fmt, Platform, Post, PostState, Source
+    from fanops.models import Clip, ClipState, Platform, Post, PostState, Source
 
     cfg.clips.mkdir(parents=True, exist_ok=True)
     base = cfg.clips / "b.mp4"
@@ -203,7 +203,7 @@ def test_surface_persona_link_names_account_pin(tmp_path):
     acct = Account(handle="a", account_id="1", persona_id="hype", clip_profile="long")
     with Ledger.transaction(cfg) as led:
         led.add_source(Source(id="s", source_path="/v.mp4"))
-        led.add_clip(Clip(id="c", parent_id="m", path=str(base), aspect=Fmt.r9x16, state=ClipState.queued))
+        led.add_clip(Clip(id="c", parent_id="m", path=str(base), state=ClipState.queued))
         led.add_post(
             Post(
                 id="p",
@@ -231,7 +231,7 @@ def test_surface_mismatched_account_pin_yields_no_attribution(tmp_path):
     cfg = Config(root=tmp_path)
     from fanops.accounts import Account
     from fanops.ledger import Ledger
-    from fanops.models import Clip, ClipState, Fmt, Platform, Post, PostState, Source
+    from fanops.models import Clip, ClipState, Platform, Post, PostState, Source
 
     cfg.clips.mkdir(parents=True, exist_ok=True)
     base = cfg.clips / "b.mp4"
@@ -239,7 +239,7 @@ def test_surface_mismatched_account_pin_yields_no_attribution(tmp_path):
     acct = Account(handle="a", account_id="1", clip_profile="short")  # account pins SHORT; post stamped LONG
     with Ledger.transaction(cfg) as led:
         led.add_source(Source(id="s", source_path="/v.mp4"))
-        led.add_clip(Clip(id="c", parent_id="m", path=str(base), aspect=Fmt.r9x16, state=ClipState.queued))
+        led.add_clip(Clip(id="c", parent_id="m", path=str(base), state=ClipState.queued))
         led.add_post(
             Post(
                 id="p",
@@ -266,7 +266,7 @@ def test_surface_attribution_is_account_when_no_persona(tmp_path):
     cfg = Config(root=tmp_path)
     from fanops.accounts import Account
     from fanops.ledger import Ledger
-    from fanops.models import Clip, ClipState, Fmt, Platform, Post, PostState, Source
+    from fanops.models import Clip, ClipState, Platform, Post, PostState, Source
 
     cfg.clips.mkdir(parents=True, exist_ok=True)
     base = cfg.clips / "b.mp4"
@@ -274,7 +274,7 @@ def test_surface_attribution_is_account_when_no_persona(tmp_path):
     acct = Account(handle="a", account_id="1", clip_profile="short")  # account pin, persona_id None
     with Ledger.transaction(cfg) as led:
         led.add_source(Source(id="s", source_path="/v.mp4"))
-        led.add_clip(Clip(id="c", parent_id="m", path=str(base), aspect=Fmt.r9x16, state=ClipState.queued))
+        led.add_clip(Clip(id="c", parent_id="m", path=str(base), state=ClipState.queued))
         led.add_post(
             Post(
                 id="p",

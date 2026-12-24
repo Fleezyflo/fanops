@@ -7,10 +7,10 @@ import pytest
 pytest.importorskip("flask")
 from datetime import UTC, datetime
 
-from fanops.casting import affinity_admits
 from fanops.config import Config
+from fanops.crosspost import affinity_admits
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Source
+from fanops.models import Clip, ClipState, Moment, MomentState, Source
 
 NOW = datetime(2026, 6, 24, 12, 0, tzinfo=UTC)
 
@@ -61,7 +61,7 @@ def _seed(cfg):
                 affinities=["a"],
             )
         )
-        led.add_clip(Clip(id="c0", parent_id="m0", path=str(base), aspect=Fmt.r9x16, state=ClipState.queued))
+        led.add_clip(Clip(id="c0", parent_id="m0", path=str(base), state=ClipState.queued))
 
 
 def _client(cfg):

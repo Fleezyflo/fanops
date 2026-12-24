@@ -14,7 +14,6 @@ from fanops.models import (
     Batch,
     Clip,
     ClipState,
-    Fmt,
     ImportedMedia,
     Moment,
     MomentState,
@@ -52,7 +51,7 @@ def _populated_ledger(cfg: Config) -> Ledger:
             state=MomentState.decided,
         )
     )
-    led.add_clip(Clip(id="clip1", parent_id="mom1", path="/clips/c.mp4", aspect=Fmt.r9x16, state=ClipState.rendered))
+    led.add_clip(Clip(id="clip1", parent_id="mom1", path="/clips/c.mp4", state=ClipState.rendered))
     led.add_post(
         Post(
             id="post1",

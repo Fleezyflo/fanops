@@ -10,7 +10,7 @@ from __future__ import annotations
 import io
 import json
 import subprocess
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -38,6 +38,16 @@ def _answer(table: dict[Any, Any], key: Any, *call: Any, **details: Any) -> Any:
     if isinstance(answer, BaseException):
         raise answer
     return answer
+
+
+def writes(payload: bytes, code: int = 0) -> Callable[..., int]:
+    """An encoder: it leaves `payload` at its last argument and exits with `code`."""
+
+    def run(argv: Sequence[str], **_: object) -> int:
+        Path(argv[-1]).write_bytes(payload)
+        return code
+
+    return run
 
 
 class FakeHttp(requests.Session):

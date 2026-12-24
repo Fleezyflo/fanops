@@ -6,7 +6,7 @@ import re
 
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.studio import views_common
 from fanops.studio.app import create_app
 
@@ -35,9 +35,7 @@ def _seed(cfg, n_clips=1, *, with_posts=True, state=PostState.queued):
     for i in range(n_clips):
         cid = f"clip_{i}"
         (cdir / f"{cid}.mp4").write_bytes(b"V")
-        led.add_clip(
-            Clip(id=cid, parent_id="m1", path=str(cdir / f"{cid}.mp4"), aspect=Fmt.r9x16, state=ClipState.queued)
-        )
+        led.add_clip(Clip(id=cid, parent_id="m1", path=str(cdir / f"{cid}.mp4"), state=ClipState.queued))
         if with_posts:
             led.add_post(
                 Post(

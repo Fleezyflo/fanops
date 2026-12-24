@@ -8,7 +8,6 @@ from fanops.agentstep import latest_request_id, request_path, response_path
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import (
-    Fmt,
     Moment,
     MomentDecision,
     MomentHookDecision,
@@ -164,7 +163,7 @@ def test_schema_echo_hook_is_not_stored_or_burned(tmp_path):
     led = ingest_moment_hooks(led, cfg, "src_1")
     m = led.moments_of("src_1")[0]
     assert m.state is MomentState.decided and m.hook is None
-    ass, failed = _build_ass_text(led, cfg, m.id, "clip_x", Fmt.r9x16, clip_start=m.start, clip_end=m.end)
+    ass, failed = _build_ass_text(led, cfg, m.id, "clip_x", clip_start=m.start, clip_end=m.end)
     assert ass is None and failed is False
 
 

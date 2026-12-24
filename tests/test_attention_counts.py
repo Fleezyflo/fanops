@@ -19,7 +19,7 @@ from datetime import UTC, datetime
 from fanops.cli import cmd_status
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 
 NOW = datetime(2026, 6, 6, 12, 0, tzinfo=UTC)
 
@@ -63,7 +63,6 @@ def _lineage(led, *, mom_id, clip_id, moment_state=MomentState.clipped, held=Fal
             id=clip_id,
             parent_id=mom_id,
             path=f"/{clip_id}.mp4",
-            aspect=Fmt.r9x16,
             state=ClipState.held if held else ClipState.queued,
             held=held,
             held_reason="brand risk" if held else None,

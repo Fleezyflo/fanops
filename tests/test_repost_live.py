@@ -10,7 +10,7 @@ import pytest
 pytest.importorskip("flask")
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import LIFT_SCORE, Clip, ClipState, Fmt, Moment, Platform, Post, PostState, Source
+from fanops.models import LIFT_SCORE, Clip, ClipState, Moment, Platform, Post, PostState, Source
 from fanops.studio import actions_crosspost
 
 _LIVE = (PostState.published, PostState.analyzed)
@@ -31,7 +31,6 @@ def _seed(cfg, posts):
                         id=clip,
                         parent_id="m1",
                         path=str(cdir / f"{clip}.mp4"),
-                        aspect=Fmt.r9x16,
                         state=ClipState.published,
                     )
                 )

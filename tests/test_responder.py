@@ -1560,7 +1560,7 @@ def test_a_ceiling_flipped_source_is_never_reopened_automatically(tmp_path):
     assert infer_resume_stage(cfg, led, "src_1") == "signalled"  # a resume would start at signalled: the guard bites
     log = get_logger(cfg)
     for _ in range(3):  # three ticks
-        run_all(cfg, set(), log)  # the producer's warm-resume
+        run_all(cfg, log)  # the producer's warm-resume
         with Ledger.transaction(cfg) as led:
             reconcile_source_progress(led, cfg, log)  # the auto-resume at advance's transaction entry
         src = Ledger.load(cfg).sources["src_1"]

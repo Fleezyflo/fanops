@@ -177,7 +177,7 @@ def test_status_surfaces_needs_reconcile(tmp_path, monkeypatch, capsys):
             parent_id="c",
             account="a",
             account_id="1",
-            platform=Platform.twitter,
+            platform=Platform.tiktok,
             caption="x",
             state=PostState.needs_reconcile,
             public_url="https://www.instagram.com/p/prec/",
@@ -271,7 +271,7 @@ def test_reconcile_command_skips_without_key(tmp_path, monkeypatch, capsys):
             parent_id="c",
             account="a",
             account_id="1",
-            platform=Platform.twitter,
+            platform=Platform.tiktok,
             caption="x",
             state=PostState.needs_reconcile,
             submission_id="sub_x",
@@ -1159,7 +1159,7 @@ def test_gc_surfaces_oserror_not_silent(tmp_path, monkeypatch, capsys, mocker):
     monkeypatch.chdir(tmp_path)
     from fanops.config import Config
     from fanops.ledger import Ledger
-    from fanops.models import Clip, ClipState, Fmt
+    from fanops.models import Clip, ClipState
 
     cfg = Config(root=tmp_path)
     clip_file = tmp_path / "old_clip.mp4"
@@ -1168,7 +1168,7 @@ def test_gc_surfaces_oserror_not_silent(tmp_path, monkeypatch, capsys, mocker):
 
     _os.utime(clip_file, (0, 0))  # mtime far in the past -> past the cutoff
     led = Ledger.load(cfg)
-    led.add_clip(Clip(id="c_old", parent_id="m", path=str(clip_file), aspect=Fmt.r9x16, state=ClipState.analyzed))
+    led.add_clip(Clip(id="c_old", parent_id="m", path=str(clip_file), state=ClipState.analyzed))
     led.save()
     mocker.patch("os.remove", side_effect=OSError(13, "Permission denied"))
     rc = main(

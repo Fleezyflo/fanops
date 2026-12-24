@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.studio.views_common import REVIEW_FEED_SLICE
 
 NOW = datetime(2026, 6, 6, 12, 0, tzinfo=UTC)
@@ -60,7 +60,7 @@ def _lineage(led, *, sid, mid, cid, path, batch_id=None):
             hook="HOOK",
         )
     )
-    led.add_clip(Clip(id=cid, parent_id=mid, path=path, aspect=Fmt.r9x16, state=ClipState.captioned))
+    led.add_clip(Clip(id=cid, parent_id=mid, path=path, state=ClipState.captioned))
 
 
 def _await_post(led, pid, cid, account, *, batch_id=None, created_at=None):
@@ -104,7 +104,7 @@ def _seed_many_awaiting(cfg, n=30, *, handle="a", batch_id=None, sid="src_1"):
                     hook=f"H{i}",
                 )
             )
-            led.add_clip(Clip(id=cid, parent_id=mid, path=str(base), aspect=Fmt.r9x16, state=ClipState.captioned))
+            led.add_clip(Clip(id=cid, parent_id=mid, path=str(base), state=ClipState.captioned))
             _await_post(led, f"p_{i}", cid, handle, batch_id=batch_id, created_at=_z(NOW - timedelta(minutes=n - i)))
 
 
@@ -141,7 +141,7 @@ def test_feed_sentinel_preserves_batch_source_state_filters(tmp_path):
                     hook="H",
                 )
             )
-            led.add_clip(Clip(id=cid, parent_id=mid, path=str(base), aspect=Fmt.r9x16, state=ClipState.captioned))
+            led.add_clip(Clip(id=cid, parent_id=mid, path=str(base), state=ClipState.captioned))
             _await_post(led, f"p_bx_{i}", cid, "a", batch_id="bx")
         _await_post(led, "p_other", "cb", "a", batch_id="by")
     html = _client(cfg).get("/review?account=a&batch=bx&source=src_a&state=awaiting").data.decode()

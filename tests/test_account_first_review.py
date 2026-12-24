@@ -18,7 +18,6 @@ from fanops.models import (
     Batch,
     Clip,
     ClipState,
-    Fmt,
     Moment,
     MomentState,
     Platform,
@@ -59,7 +58,7 @@ def _lineage(led, *, cid="clip_1", mid="mom_1", sid="src_1", path="/v/show.mp4",
     led.add_moment(
         Moment(id=mid, parent_id=sid, content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped)
     )
-    led.add_clip(Clip(id=cid, parent_id=mid, path="/c/clip.mp4", aspect=Fmt.r9x16, state=ClipState.queued))
+    led.add_clip(Clip(id=cid, parent_id=mid, path="/c/clip.mp4", state=ClipState.queued))
 
 
 def _await(led, pid, cid, account, *, batch_id=None, hours=3):
@@ -119,7 +118,6 @@ def test_state_arg_unknown_maps_to_none(tmp_path):
             id="clip_held",
             parent_id="m_ed",
             path="/c/h.mp4",
-            aspect=Fmt.r9x16,
             state=ClipState.queued,
             held=True,
             held_reason="risk",
@@ -176,7 +174,6 @@ def test_state_filter_awaiting_keeps_only_editable(tmp_path):
             id="clip_held",
             parent_id="m_ed",
             path="/c/h.mp4",
-            aspect=Fmt.r9x16,
             state=ClipState.queued,
             held=True,
             held_reason="risk",
@@ -198,14 +195,13 @@ def test_review_progress_counts_buckets(tmp_path):
             id="clip_held",
             parent_id="m_ed",
             path="/c/h.mp4",
-            aspect=Fmt.r9x16,
             state=ClipState.queued,
             held=True,
             held_reason="risk",
         )
     )  # held
     led.add_clip(
-        Clip(id="clip_prep", parent_id="m_ed", path="/c/p.mp4", aspect=Fmt.r9x16, state=ClipState.rendered)
+        Clip(id="clip_prep", parent_id="m_ed", path="/c/p.mp4", state=ClipState.rendered)
     )  # prepared (post-less, preparable)
     prog = review_progress(review_buckets(led, Accounts.load(cfg), cfg, now=NOW))
     assert prog["awaiting"] == 1 and prog["held"] == 1 and prog["prepared"] == 1

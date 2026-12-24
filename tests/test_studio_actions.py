@@ -6,11 +6,12 @@ import pytest
 
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, ErrorKind, Fmt, Moment, MomentState, Platform, Post, PostState, Source
+from fanops.models import Clip, ClipState, ErrorKind, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.studio.actions import release_held_clip
 from fanops.studio.actions_common import ActionResult
 from fanops.studio.actions_edit import edit_caption
 from fanops.studio.actions_schedule import reschedule_post, snooze_clip
+from tests.fakes import FakeHost
 
 
 # ---- M4.1: ActionResult is frozen (no accidental post-construction mutation) + ergonomic factories ----
@@ -46,7 +47,7 @@ def _seed(cfg):
             id="mom_1", parent_id="src_1", content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped
         )
     )
-    led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c.mp4", aspect=Fmt.r9x16, state=ClipState.queued))
+    led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c.mp4", state=ClipState.queued))
     led.add_post(
         Post(
             id="p_edit",
@@ -399,7 +400,6 @@ def _seed_held(cfg):
             id="clip_held",
             parent_id="mom_1",
             path="/h.mp4",
-            aspect=Fmt.r9x16,
             state=ClipState.held,
             held=True,
             held_reason="brand risk: slur",
@@ -523,8 +523,8 @@ def test_publish_now_non_auth_error_yields_ok_false_not_raise(tmp_path, monkeypa
 
 
 # ---- content-lifecycle Phase 4: cross-account reuse (crosspost_to_account / crosspost_all_to_account) ----
-def _seed_xacct(cfg, *, accounts=None, ig_caption=True, window=(0.0, 7.0), aspects=(Fmt.r9x16,)):
-    # source + moment + clip(s); accounts.json with the given accounts; an optional IG caption on the clip.
+def _seed_xacct(cfg, *, accounts=None, ig_caption=True, window=(0.0, 7.0), state=ClipState.queued):
+    # source + moment + clip; accounts.json with the given accounts; an optional IG caption on the clip.
     import json
 
     accounts = accounts or [{"handle": "@b", "account_id": "ig_b", "platforms": ["instagram"], "status": "active"}]
@@ -544,13 +544,12 @@ def _seed_xacct(cfg, *, accounts=None, ig_caption=True, window=(0.0, 7.0), aspec
                 state=MomentState.clipped,
             )
         )
-        for i, asp in enumerate(aspects):
-            cpath = cfg.clips / f"c{i}.mp4"
-            cpath.write_bytes(b"\x00")  # real render file — #10 guard checks existence
-            clip = Clip(id=f"clip_{i}", parent_id="mom_1", path=str(cpath), aspect=asp, state=ClipState.queued)
-            if ig_caption and asp is Fmt.r9x16:
-                clip.meta_captions = {"b/instagram": {"caption": "reuse me", "hashtags": ["#x"]}}
-            led.add_clip(clip)
+        cpath = cfg.clips / "c0.mp4"
+        cpath.write_bytes(b"\x00")  # real render file — #10 guard checks existence
+        clip = Clip(id="clip_0", parent_id="mom_1", path=str(cpath), state=state)
+        if ig_caption:
+            clip.meta_captions = {"b/instagram": {"caption": "reuse me", "hashtags": ["#x"]}}
+        led.add_clip(clip)
 
 
 def test_crosspost_to_account_mints_awaiting(tmp_path):
@@ -602,7 +601,7 @@ def test_crosspost_to_account_inherits_clip_batch_lineage(tmp_path):
         )
         cpath = cfg.clips / "c0.mp4"
         cpath.write_bytes(b"\x00")
-        led.add_clip(Clip(id="clip_0", parent_id="mom_1", path=str(cpath), aspect=Fmt.r9x16, state=ClipState.queued))
+        led.add_clip(Clip(id="clip_0", parent_id="mom_1", path=str(cpath), state=ClipState.queued))
     r = crosspost_to_account(cfg, "clip_0", "b", "instagram", now=NOW)
     assert r.ok
     p = Ledger.load(cfg).posts[r.detail["post_id"]]
@@ -649,11 +648,9 @@ def test_approve_moment_approves_all_channels_and_clips_of_one_moment(tmp_path):
                 state=MomentState.clipped,
             )
         )
-        led.add_clip(Clip(id="c1a", parent_id="m1", path="/c1a.mp4", aspect=Fmt.r9x16, state=ClipState.queued))
-        led.add_clip(
-            Clip(id="c1b", parent_id="m1", path="/c1b.mp4", aspect=Fmt.r9x16, state=ClipState.queued)
-        )  # 2nd clip, same moment
-        led.add_clip(Clip(id="c2", parent_id="m2", path="/c2.mp4", aspect=Fmt.r9x16, state=ClipState.queued))
+        led.add_clip(Clip(id="c1a", parent_id="m1", path="/c1a.mp4", state=ClipState.queued))
+        led.add_clip(Clip(id="c1b", parent_id="m1", path="/c1b.mp4", state=ClipState.queued))  # 2nd clip, same moment
+        led.add_clip(Clip(id="c2", parent_id="m2", path="/c2.mp4", state=ClipState.queued))
         led.add_post(
             Post(
                 id="p_a_ig",
@@ -748,7 +745,7 @@ def test_approve_account_platform_scopes_to_one_channel(tmp_path):
                 id="m1", parent_id="src1", content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped
             )
         )
-        led.add_clip(Clip(id="c1", parent_id="m1", path="/c1.mp4", aspect=Fmt.r9x16, state=ClipState.queued))
+        led.add_clip(Clip(id="c1", parent_id="m1", path="/c1.mp4", state=ClipState.queued))
         led.add_post(
             Post(
                 id="p_ig",
@@ -804,7 +801,7 @@ def test_approve_account_no_platform_is_byte_identical(tmp_path):
                 id="m1", parent_id="src1", content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped
             )
         )
-        led.add_clip(Clip(id="c1", parent_id="m1", path="/c1.mp4", aspect=Fmt.r9x16, state=ClipState.queued))
+        led.add_clip(Clip(id="c1", parent_id="m1", path="/c1.mp4", state=ClipState.queued))
         led.add_post(
             Post(
                 id="p_ig",
@@ -893,7 +890,7 @@ def test_crosspost_to_account_repost_freely(tmp_path):
         cfg.clips.mkdir(parents=True, exist_ok=True)
         cpath = cfg.clips / "c.mp4"
         cpath.write_bytes(b"\x00")  # real render file — #10 guard checks existence
-        c = Clip(id="clip_0", parent_id="mom_1", path=str(cpath), aspect=Fmt.r9x16, state=ClipState.queued)
+        c = Clip(id="clip_0", parent_id="mom_1", path=str(cpath), state=ClipState.queued)
         c.meta_captions = {"b/instagram": {"caption": "x", "hashtags": []}}
         led.add_clip(c)
         led.add_post(
@@ -936,24 +933,17 @@ def test_crosspost_to_account_rejects_over_cap(tmp_path):
     assert not Ledger.load(cfg).posts  # nothing minted
 
 
-def test_crosspost_to_account_aspect_correct(tmp_path):
-    # cross-post to a 16:9 surface (twitter) when both a 9:16 and a 16:9 render exist -> the minted post
-    # binds the 16:9 clip + aspect (via _clip_for_aspect), NOT the 9:16 input. No render needed (16:9
-    # reusable). (youtube is now 9:16 Shorts; twitter is the surviving 16:9 surface for this case.)
+@pytest.mark.parametrize("state", [ClipState.error, ClipState.captions_requested])
+def test_crosspost_to_account_refuses_a_clip_that_is_not_ready(tmp_path, state):
+    # Neither is cut again here: a failed clip is the pass's work, and one without its captions gets them there.
     from fanops.studio.actions_crosspost import crosspost_to_account
 
-    cfg = Config(root=tmp_path)
-    _seed_xacct(
-        cfg,
-        accounts=[{"handle": "@b", "account_id": "tw_b", "platforms": ["twitter"], "status": "active"}],
-        ig_caption=False,
-        window=(0.0, 30.0),
-        aspects=(Fmt.r9x16, Fmt.r16x9),
-    )
-    r = crosspost_to_account(cfg, "clip_0", "b", "twitter", now=NOW)  # clip_0 is the 9:16; twitter wants 16:9
-    assert r.ok
-    p = Ledger.load(cfg).posts[r.detail["post_id"]]
-    assert p.aspect is Fmt.r16x9 and p.parent_id == "clip_1"  # bound the 16:9 render, not the 9:16 input
+    cfg = Config(tmp_path, env={}, host=FakeHost())  # no ffmpeg on this Mac: a render would end the test
+    _seed_xacct(cfg, state=state)
+    r = crosspost_to_account(cfg, "clip_0", "b", "instagram", now=NOW)
+    assert not r.ok and r.error == f"clip clip_0 is not ready to cross-post ({state.value})"
+    led = Ledger.load(cfg)
+    assert led.posts == {} and led.clips["clip_0"].state is state and led.clips["clip_0"].meta_captions
 
 
 def test_crosspost_to_account_rejects_unknown_surface_platform_and_held(tmp_path):
@@ -1004,7 +994,7 @@ def test_crosspost_all_to_account_bulk(tmp_path):
             )
             cpath = cfg.clips / f"c{i}.mp4"
             cpath.write_bytes(b"\x00")  # real render file — #10 guard checks existence
-            c = Clip(id=f"clip_{i}", parent_id=f"mom_{i}", path=str(cpath), aspect=Fmt.r9x16, state=ClipState.queued)
+            c = Clip(id=f"clip_{i}", parent_id=f"mom_{i}", path=str(cpath), state=ClipState.queued)
             c.meta_captions = {"b/instagram": {"caption": f"c{i}", "hashtags": []}}
             led.add_clip(c)
             led.add_post(
@@ -1075,7 +1065,6 @@ def test_crosspost_all_skips_missing_render_files(tmp_path):
                     id=f"clip_{i}",
                     parent_id=f"mom_{i}",
                     path=str(cfg.clips / f"gone_{i}.mp4"),
-                    aspect=Fmt.r9x16,
                     state=ClipState.queued,
                 )
             )  # path never written
@@ -1150,7 +1139,7 @@ def _live_lineage(led):
             id="mom_1", parent_id="src_1", content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped
         )
     )
-    led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/clip_1.mp4", aspect=Fmt.r9x16, state=ClipState.captioned))
+    led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/clip_1.mp4", state=ClipState.captioned))
 
 
 def test_recover_posts_retry_requeues_retryable(tmp_path):
@@ -1343,7 +1332,7 @@ def _seed_shift(cfg):
             id="mom_s", parent_id="src_s", content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped
         )
     )
-    led.add_clip(Clip(id="clip_s", parent_id="mom_s", path="/c.mp4", aspect=Fmt.r9x16, state=ClipState.queued))
+    led.add_clip(Clip(id="clip_s", parent_id="mom_s", path="/c.mp4", state=ClipState.queued))
     led.add_post(
         Post(
             id="p_a1",

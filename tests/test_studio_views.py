@@ -12,7 +12,6 @@ from fanops.models import (
     Clip,
     ClipState,
     ErrorKind,
-    Fmt,
     Moment,
     MomentState,
     Platform,
@@ -92,9 +91,7 @@ def _lineage(led):
             state=MomentState.clipped,
         )
     )
-    led.add_clip(
-        Clip(id="clip_1", parent_id="mom_1", path="/clips/clip_1.mp4", aspect=Fmt.r9x16, state=ClipState.queued)
-    )
+    led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/clips/clip_1.mp4", state=ClipState.queued))
 
 
 def test_review_buckets_editable_recent_held(tmp_path):
@@ -110,7 +107,6 @@ def test_review_buckets_editable_recent_held(tmp_path):
             id="clip_held",
             parent_id="mom_1",
             path="/clips/h.mp4",
-            aspect=Fmt.r9x16,
             state=ClipState.held,
             held=True,
             held_reason="brand risk: foo",
@@ -150,7 +146,6 @@ def test_review_buckets_editable_recent_held(tmp_path):
             id="clip_recent",
             parent_id="mom_1",
             path="/clips/clip_recent.mp4",
-            aspect=Fmt.r9x16,
             state=ClipState.published,
         )
     )
@@ -195,11 +190,7 @@ def test_review_buckets_recent_excludes_dryrun_url(tmp_path):
     _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
     led = Ledger.load(cfg)
     _lineage(led)
-    led.add_clip(
-        Clip(
-            id="clip_live", parent_id="mom_1", path="/clips/clip_live.mp4", aspect=Fmt.r9x16, state=ClipState.published
-        )
-    )
+    led.add_clip(Clip(id="clip_live", parent_id="mom_1", path="/clips/clip_live.mp4", state=ClipState.published))
     led.add_post(
         Post(
             id="p_live",
@@ -267,22 +258,19 @@ def test_review_buckets_surfaces_postless_clips_as_prepared(tmp_path):
     _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
     led = Ledger.load(cfg)
     _lineage(led)  # clip_1 = queued, NO posts
-    led.add_clip(
-        Clip(id="clip_cap", parent_id="mom_1", path="/c.mp4", aspect=Fmt.r9x16, state=ClipState.captions_requested)
-    )
+    led.add_clip(Clip(id="clip_cap", parent_id="mom_1", path="/c.mp4", state=ClipState.captions_requested))
     led.add_clip(
         Clip(
             id="clip_held",
             parent_id="mom_1",
             path="/h.mp4",
-            aspect=Fmt.r9x16,
             state=ClipState.held,
             held=True,
             held_reason="brand risk",
         )
     )
-    led.add_clip(Clip(id="clip_retired", parent_id="mom_1", path="/r.mp4", aspect=Fmt.r9x16, state=ClipState.retired))
-    led.add_clip(Clip(id="clip_posted", parent_id="mom_1", path="/p.mp4", aspect=Fmt.r9x16, state=ClipState.queued))
+    led.add_clip(Clip(id="clip_retired", parent_id="mom_1", path="/r.mp4", state=ClipState.retired))
+    led.add_clip(Clip(id="clip_posted", parent_id="mom_1", path="/p.mp4", state=ClipState.queued))
     led.add_post(
         Post(
             id="p1",
@@ -483,7 +471,7 @@ def _lift_post(led, pid, hook, lift, *, degraded=False):
             hook=hook,
         )
     )
-    led.add_clip(Clip(id=cid, parent_id=mid, path=f"/clips/{cid}.mp4", aspect=Fmt.r9x16, state=ClipState.queued))
+    led.add_clip(Clip(id=cid, parent_id=mid, path=f"/clips/{cid}.mp4", state=ClipState.queued))
     m = {"lift_score": lift}
     if degraded:
         m |= {"lift_degraded": True, "lift_missing_keys": ["saves", "retention"]}
@@ -701,9 +689,7 @@ def test_lift_page_renders_delta_arrow_glyphs(tmp_path):
                 hook="SHARED",
             )
         )
-        led.add_clip(
-            Clip(id="clip_1", parent_id="mom_1", path="/clips/clip_1.mp4", aspect=Fmt.r9x16, state=ClipState.queued)
-        )
+        led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/clips/clip_1.mp4", state=ClipState.queued))
         for pid, lift in (("p_lo", 10.0), ("p_mid", 30.0), ("p_hi", 50.0)):
             led.add_post(
                 Post(
@@ -747,9 +733,7 @@ def test_lift_compound_row_demotes_delta_vs_best_when_arrow_shows(tmp_path):
                 hook="SHARED",
             )
         )
-        led.add_clip(
-            Clip(id="clip_1", parent_id="mom_1", path="/clips/clip_1.mp4", aspect=Fmt.r9x16, state=ClipState.queued)
-        )
+        led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/clips/clip_1.mp4", state=ClipState.queued))
         for pid, lift in (("p_lo", 10.0), ("p_mid", 30.0), ("p_hi", 50.0)):
             led.add_post(
                 Post(
@@ -793,13 +777,12 @@ def test_review_counts_tallies_buckets(tmp_path):
             id="clip_held",
             parent_id="mom_1",
             path="/h.mp4",
-            aspect=Fmt.r9x16,
             state=ClipState.held,
             held=True,
             held_reason="brand risk",
         )
     )
-    led.add_clip(Clip(id="clip_edit", parent_id="mom_1", path="/e.mp4", aspect=Fmt.r9x16, state=ClipState.queued))
+    led.add_clip(Clip(id="clip_edit", parent_id="mom_1", path="/e.mp4", state=ClipState.queued))
     led.add_post(
         Post(
             id="p_edit",
@@ -845,7 +828,7 @@ def _lineage_day(led, *, sid, mid, cid, day):
     led.add_moment(
         Moment(id=mid, parent_id=sid, content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped)
     )
-    led.add_clip(Clip(id=cid, parent_id=mid, path=f"/c/{cid}.mp4", aspect=Fmt.r9x16, state=ClipState.queued))
+    led.add_clip(Clip(id=cid, parent_id=mid, path=f"/c/{cid}.mp4", state=ClipState.queued))
 
 
 def _awaiting(led, *, pid, cid, created_at, account="a"):
@@ -910,7 +893,7 @@ def test_review_day_buckets_by_the_card_not_by_its_shared_source(tmp_path):
                 state=MomentState.clipped,
             )
         )
-        led.add_clip(Clip(id=cid, parent_id=mid, path=f"/c/{cid}.mp4", aspect=Fmt.r9x16, state=ClipState.queued))
+        led.add_clip(Clip(id=cid, parent_id=mid, path=f"/c/{cid}.mp4", state=ClipState.queued))
     _awaiting(led, pid="p_first", cid="c_first", created_at="2026-07-13T10:00:00Z")  # minted at ingest
     _awaiting(led, pid="p_later", cid="c_later", created_at="2026-08-01T02:00:00Z")  # minted a later night
     days = {c.clip_id: c.day for c in review_buckets(led, Accounts.load(cfg), cfg, now=NOW) if c.bucket == "editable"}
@@ -970,7 +953,7 @@ def test_review_day_source_fallback_is_marked_and_never_merges_with_a_real_day(t
                 state=MomentState.clipped,
             )
         )
-        led.add_clip(Clip(id=cid, parent_id=mid, path=f"/c/{cid}.mp4", aspect=Fmt.r9x16, state=ClipState.queued))
+        led.add_clip(Clip(id=cid, parent_id=mid, path=f"/c/{cid}.mp4", state=ClipState.queued))
     _awaiting(led, pid="p_stamped", cid="c_stamped", created_at="2026-07-13T10:00:00Z")  # its own mint
     _awaiting(led, pid="p_bare", cid="c_bare", created_at=None)  # nothing of its own
     days = {c.clip_id: c.day for c in review_buckets(led, Accounts.load(cfg), cfg, now=NOW) if c.bucket == "editable"}

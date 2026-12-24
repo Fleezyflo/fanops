@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.studio import actions_schedule, views_common, views_schedule
 
 _NOW = datetime(2099, 6, 15, 12, 0, tzinfo=UTC)
@@ -59,9 +59,7 @@ def _seed(cfg, *, pid="p1", state=PostState.queued, account="a", when=None, sour
                 state=MomentState.clipped,
             )
         )
-        led.add_clip(
-            Clip(id="clip_1", parent_id="mom_1", path="/c/clip_1.mp4", aspect=Fmt.r9x16, state=ClipState.queued)
-        )
+        led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c/clip_1.mp4", state=ClipState.queued))
         led.add_post(
             Post(
                 id=pid,
@@ -104,9 +102,7 @@ def test_schedule_calendar_month_chips_and_account_filter(tmp_path):
                 state=MomentState.clipped,
             )
         )
-        led.add_clip(
-            Clip(id="clip_2", parent_id="mom_2", path="/c/clip_2.mp4", aspect=Fmt.r9x16, state=ClipState.queued)
-        )
+        led.add_clip(Clip(id="clip_2", parent_id="mom_2", path="/c/clip_2.mp4", state=ClipState.queued))
         led.add_post(
             Post(
                 id="p2",
@@ -209,9 +205,7 @@ def test_schedule_bucket_split_by_source(tmp_path):
                 state=MomentState.clipped,
             )
         )
-        led.add_clip(
-            Clip(id="clip_2", parent_id="mom_2", path="/c/clip_2.mp4", aspect=Fmt.r9x16, state=ClipState.queued)
-        )
+        led.add_clip(Clip(id="clip_2", parent_id="mom_2", path="/c/clip_2.mp4", state=ClipState.queued))
         led.add_post(
             Post(
                 id="other_src",
@@ -284,9 +278,7 @@ def test_randomize_account_schedule_seeded_window_gap_source(tmp_path):
                 state=MomentState.clipped,
             )
         )
-        led.add_clip(
-            Clip(id="clip_2", parent_id="mom_2", path="/c/clip_2.mp4", aspect=Fmt.r9x16, state=ClipState.queued)
-        )
+        led.add_clip(Clip(id="clip_2", parent_id="mom_2", path="/c/clip_2.mp4", state=ClipState.queued))
         led.add_post(
             Post(
                 id="p3",

@@ -223,7 +223,7 @@ def test_golive_health_emits_banner_alert_when_a_dependency_is_down(tmp_path, mo
         ],
     )
     from fanops.ledger import Ledger
-    from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
+    from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 
     with Ledger.transaction(cfg) as led:
         led.add_source(Source(id="src_1", source_path="/v/s.mp4", language="en"))
@@ -238,9 +238,7 @@ def test_golive_health_emits_banner_alert_when_a_dependency_is_down(tmp_path, mo
                 state=MomentState.clipped,
             )
         )
-        led.add_clip(
-            Clip(id="clip_1", parent_id="mom_1", path="/c/clip_1.mp4", aspect=Fmt.r9x16, state=ClipState.queued)
-        )
+        led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c/clip_1.mp4", state=ClipState.queued))
         led.add_post(
             Post(
                 id="due_p1",

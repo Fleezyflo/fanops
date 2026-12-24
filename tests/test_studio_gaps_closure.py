@@ -9,7 +9,7 @@ from datetime import UTC
 
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, ErrorKind, Fmt, Moment, MomentState, Platform, Post, PostState, Source
+from fanops.models import Clip, ClipState, ErrorKind, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.studio import actions, actions_recover, views_home
 from fanops.studio.preview_media import media_path_for_post
 
@@ -51,7 +51,7 @@ def _seed_awaiting(cfg, hook="WAIT", source_path="/v.mp4"):
         )
     )
     (cdir / "c0.mp4").write_bytes(b"V" * 100)
-    led.add_clip(Clip(id="c0", parent_id="m1", path=str(cdir / "c0.mp4"), aspect=Fmt.r9x16, state=ClipState.queued))
+    led.add_clip(Clip(id="c0", parent_id="m1", path=str(cdir / "c0.mp4"), state=ClipState.queued))
     led.add_post(
         Post(
             id="p0",
@@ -194,7 +194,7 @@ def test_zero_post_clips_surfaces_orphans(tmp_path):
         Moment(id="m1", parent_id="s1", content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped)
     )
     (cdir / "orph.mp4").write_bytes(b"V")
-    led.add_clip(Clip(id="orph", parent_id="m1", path=str(cdir / "orph.mp4"), aspect=Fmt.r9x16, state=ClipState.queued))
+    led.add_clip(Clip(id="orph", parent_id="m1", path=str(cdir / "orph.mp4"), state=ClipState.queued))
     led.save()
     assert len(views_home.zero_post_clips(cfg)) == 1
 
@@ -212,7 +212,7 @@ def test_home_renders_zero_post_clip_warning(tmp_path):
         Moment(id="m1", parent_id="s1", content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped)
     )
     (cdir / "orph.mp4").write_bytes(b"V")
-    led.add_clip(Clip(id="orph", parent_id="m1", path=str(cdir / "orph.mp4"), aspect=Fmt.r9x16, state=ClipState.queued))
+    led.add_clip(Clip(id="orph", parent_id="m1", path=str(cdir / "orph.mp4"), state=ClipState.queued))
     led.save()
     html = _client(cfg).get("/").data.decode()
     assert "birthed zero posts" in html and "zero-post-line" in html

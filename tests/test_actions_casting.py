@@ -4,8 +4,8 @@
 # single-owner by CONVENTION (the picker), but the operator override may deliberately CO-OWN (the human escape hatch).
 import json
 
-from fanops.casting import affinity_admits
 from fanops.config import Config
+from fanops.crosspost import affinity_admits
 from fanops.ledger import Ledger
 from fanops.models import Moment, MomentState, Source
 from fanops.studio import actions_casting

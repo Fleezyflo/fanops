@@ -4,7 +4,7 @@ from pathlib import Path
 from fanops.clip import render_moment
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import ClipState, Fmt, Moment, MomentState, Source
+from fanops.models import ClipState, Moment, MomentState, Source
 from tests.fakes import FakeHost
 from tests.fixtures.speech_segments import LOW_LOGPROB, talk_seg
 
@@ -56,7 +56,7 @@ def test_talk_window_snap_uses_trusted_only_no_transcript_burn(tmp_path):
             hook="",
         )
     )
-    led, clip = render_moment(led, cfg, "mom_1", aspect=Fmt.r9x16)
+    led, clip = render_moment(led, cfg, "mom_1")
     assert clip.state is ClipState.rendered
     (cmd,) = cfg.host.ran
     assert float(cmd[cmd.index("-ss") + 1]) == 10.0
@@ -97,7 +97,7 @@ def test_junk_speech_is_not_burned_and_the_pick_stands(tmp_path):
             hook="",
         )
     )
-    led, clip = render_moment(led, cfg, "mom_1", aspect=Fmt.r9x16)
+    led, clip = render_moment(led, cfg, "mom_1")
     assert clip.state is ClipState.rendered
     (cmd,) = cfg.host.ran
     assert "subtitles=" not in _vf_of(cmd)  # no hook + hook-only overlay -> no transcript burn

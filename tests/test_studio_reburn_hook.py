@@ -3,7 +3,7 @@ import json
 
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.studio.actions_edit import reburn_hook
 
 FUTURE = "2099-01-01T00:00:00Z"
@@ -40,7 +40,6 @@ def _seed(
             id="clip_1",
             parent_id="mom_1",
             path=str(base),
-            aspect=Fmt.r9x16,
             state=ClipState.captioned,
             meta_captions=(meta or {}),
         )
@@ -95,7 +94,6 @@ def test_reburn_route_swaps_edit_field(tmp_path, monkeypatch):
         id="clip_1",
         parent_id="mom_1",
         path=str(cfg.clips / "clip_1.mp4"),
-        aspect=Fmt.r9x16,
         state=ClipState.rendered,
         hook_burn_failed=True,
     )

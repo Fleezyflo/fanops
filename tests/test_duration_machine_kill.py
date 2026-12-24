@@ -81,11 +81,11 @@ def test_fit_window_sites_eof_clamp_only(tmp_path, mocker, site):
             "fanops.clip.subprocess.run", return_value=type("R", (), {"returncode": 0, "stderr": "", "stdout": ""})()
         )
         mocker.patch("fanops.clip.render_reframed", return_value=type("R", (), {"returncode": 0})())
-        from fanops.models import Fmt, MomentState
+        from fanops.models import MomentState
 
         led.moments["mom_1"] = led.moments["mom_1"].model_copy(update={"state": MomentState.decided})
         with contextlib.suppress(Exception):
-            render_moment(led, cfg, "mom_1", aspect=Fmt.r9x16)
+            render_moment(led, cfg, "mom_1")
         assert spy.called
         kw = spy.call_args.kwargs
         assert kw.get("lo") == 0.0 and kw.get("hi") == 60.0

@@ -86,15 +86,13 @@ def text_for_caption_edit(cfg: Config, led: Ledger, post, textarea: str) -> str:
     return compose_posted_caption(raw, list(post.hashtags or []))
 
 
-def _write_seed_caption(led: Ledger, post, *, caption: str, tags: list[str], clip_id: str | None) -> None:
-    """Write the seed `meta_captions` entry mint reads: sentence, shipped tags, `tag_sources` lock.
+def _write_clip_caption(led: Ledger, post, *, caption: str, tags: list[str]) -> None:
+    """Write the clip's `meta_captions` entry for this post's surface: sentence, shipped tags, `tag_sources` lock.
 
     Key is `account/platform`, or the legacy `@` key when that is the one present.
     Preserves the entry's `hook`, `axis`, `rationale`, and `fallback`.
     """
-    if not clip_id:
-        return
-    clip = led.clips.get(clip_id)
+    clip = led.clips.get(post.parent_id)
     if clip is None:
         return
     from fanops.caption_compose import _surface_keys
@@ -118,7 +116,6 @@ def edit_caption(cfg: Config, post_id: str, caption: str, *, now: datetime | Non
     from fanops.caption_ingest import (
         brand_risk_flag,
     )  # function-local: the ONE off-brand guardrail captions use (no module cycle)
-    from fanops.recaption import _seed_clip_id
     from fanops.studio import actions_common
 
     now = actions_common._now(now)
@@ -140,12 +137,11 @@ def edit_caption(cfg: Config, post_id: str, caption: str, *, now: datetime | Non
         flag = brand_risk_flag(sentence, cfg)
         if flag:
             return ActionResult(ok=False, error=f"caption rejected — {flag}. Edit it to stay on-brand.")
-        clip_id = _seed_clip_id(led, p)
         p.caption = sentence
         if not keep:
             p.hashtags = list(tags)
         stored = list(p.hashtags or [])
-        _write_seed_caption(led, p, caption=sentence, tags=stored, clip_id=clip_id)
+        _write_clip_caption(led, p, caption=sentence, tags=stored)
         _stamp_edited(led, post_id, now)
     return ActionResult(ok=True, detail={"post_id": post_id, "caption": sentence, "hashtags": stored})
 
@@ -259,18 +255,15 @@ def regenerate_caption(
         (item.caption or "").strip(),
         ship_from_lock(picks, lock, artist_name=cfg.artist_name, measurements=meas),
     )
-    from fanops.recaption import _seed_clip_id
-
     with Ledger.transaction(cfg) as led2:  # re-guard + write INSIDE a short transaction
         # fresh now: the model call may have taken ~180s, during which the post could have become
         # imminent/due — re-check against real wall-clock (fail-safe), not the stale entry-time now.
         p2, err2 = _guard_editable_post(led2, post_id, actions_common_mod._now(None))
         if err2:
             return ActionResult(ok=False, error=err2)
-        clip_id = _seed_clip_id(led2, p2)
         p2.caption = new_caption
         p2.hashtags = new_tags
-        _write_seed_caption(led2, p2, caption=new_caption, tags=list(new_tags), clip_id=clip_id)
+        _write_clip_caption(led2, p2, caption=new_caption, tags=list(new_tags))
         _stamp_edited(led2, post_id, now)
     return ActionResult(ok=True, detail={"post_id": post_id, "caption": new_caption, "hashtags": new_tags})
 
@@ -306,7 +299,7 @@ def reburn_hook(
     moment_update = _moment_hook_update(hook, transcript_excerpt)
     snap.moments[mom_id] = mom.model_copy(update=moment_update)
     try:
-        _, rc = render_moment(snap, cfg, mom_id, aspect=clip.aspect)
+        _, rc = render_moment(snap, cfg, mom_id)
     except RENDER_ERRORS as exc:
         get_logger(cfg)("reburn", post_id, "reburn_render_failed", err=str(exc)[:120])
         return ActionResult(ok=False, error=f"re-burn render failed: {str(exc)[:120]}")

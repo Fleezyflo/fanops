@@ -4,8 +4,8 @@ FanOps publishes and measures YouTube through the **YouTube Data API v3**, strai
 channel's OAuth grant; no scheduler is involved. How to connect a channel:
 [README → Connecting YouTube](../README.md#connecting-youtube).
 
-YouTube content ships as **Shorts**: FanOps renders the youtube surface at **9:16** and caps it at
-**180s** (`models.PLATFORM_ASPECT` / `PLATFORM_MAX_SECONDS`). YouTube auto-classifies a vertical
+YouTube content ships as **Shorts**: every clip is **9:16** (`clip.SHAPE`), and one longer than
+**180s** gets no YouTube post (`models.PLATFORM_MAX_SECONDS`). YouTube auto-classifies a vertical
 ≤3-min upload as a Short — FanOps sends no Shorts flag.
 
 ## What "connected" means

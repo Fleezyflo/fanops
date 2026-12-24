@@ -11,7 +11,7 @@ import pytest
 pytest.importorskip("flask")
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.studio import views_schedule
 
 NOW = datetime(2026, 6, 6, 12, 0, tzinfo=UTC)
@@ -56,7 +56,7 @@ def _lineage(led, *, excerpt="the moment everyone is talking about"):
             transcript_excerpt=excerpt,
         )
     )
-    led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c/clip.mp4", aspect=Fmt.r9x16, state=ClipState.queued))
+    led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c/clip.mp4", state=ClipState.queued))
 
 
 def _await(led, pid, account, *, caption="c"):

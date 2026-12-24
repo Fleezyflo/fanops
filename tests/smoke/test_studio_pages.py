@@ -12,7 +12,7 @@ from werkzeug.serving import make_server
 
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.studio.app import create_app
 
 pytestmark = pytest.mark.smoke
@@ -33,11 +33,7 @@ def studio(tmp_path, request):
             id="mom_1", parent_id="src_1", content_token="0-2", start=0, end=2, reason="r", state=MomentState.clipped
         )
     )
-    led.add_clip(
-        Clip(
-            id="clip_1", parent_id="mom_1", path=str(cfg.clips / "clip_1.mp4"), aspect=Fmt.r9x16, state=ClipState.queued
-        )
-    )
+    led.add_clip(Clip(id="clip_1", parent_id="mom_1", path=str(cfg.clips / "clip_1.mp4"), state=ClipState.queued))
     led.add_post(
         Post(
             id="p1",

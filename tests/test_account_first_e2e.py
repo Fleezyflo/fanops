@@ -16,7 +16,7 @@ from fanops.batches import create_batch
 from fanops.config import Config
 from fanops.crosspost import crosspost_clips
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, PostState, Source
+from fanops.models import Clip, ClipState, Moment, MomentState, PostState, Source
 from fanops.studio.actions_approve import approve_posts
 from fanops.timeutil import parse_iso
 
@@ -87,7 +87,7 @@ def test_account_first_batch_to_queued_only_targeted_account(tmp_path, mocker, m
             id="mom_1", parent_id="src_1", content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped
         )
     )
-    clip = Clip(id="clip_1", parent_id="mom_1", path="/clip_1_9x16.mp4", aspect=Fmt.r9x16, state=ClipState.captioned)
+    clip = Clip(id="clip_1", parent_id="mom_1", path="/clip_1_9x16.mp4", state=ClipState.captioned)
     clip.meta_captions = {
         "a/instagram": {"caption": "a", "hashtags": []},
         "b/instagram": {"caption": "b", "hashtags": []},

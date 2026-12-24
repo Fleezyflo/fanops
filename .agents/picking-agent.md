@@ -1,7 +1,7 @@
 # Brief: PICKING
 
 Read `AGENTS.md` then `.agents/_shared-guardrails.md` first (how you work). This file is WHAT you work on: the
-**clip/moment/casting generation core** — `models.py`, `crosspost.py`, `ledger.py`, `casting.py`, `clip.py`,
+**clip/moment/casting generation core** — `models.py`, `crosspost.py`, `ledger.py`, `clip.py`,
 `moments.py`, `prompts.py`.
 
 The orchestrator hands you the next **READY** picking ticket (MOL id) from Linear. Work exactly one at a time.

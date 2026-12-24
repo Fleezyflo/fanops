@@ -48,7 +48,7 @@ def test_produce_warms_errored_source_with_warm_transcript(tmp_path, mocker):
 
     mocker.patch("fanops.signals.subprocess.run", side_effect=fake)
     logs = []
-    _produce_one(cfg, "s1", set(), log=lambda *a, **k: logs.append((a, k)))
+    _produce_one(cfg, "s1", log=lambda *a, **k: logs.append((a, k)))
     assert any("warm_resume" in str(x) for x in logs)
     assert (cfg.agent_io / "signals" / "s1.json").exists()
     assert sig_calls, "signals ffmpeg should run to warm sidecar"
@@ -70,7 +70,7 @@ def test_produce_one_returns_error_when_whisper_fails(tmp_path, mocker):
         return R()
 
     mocker.patch("subprocess.run", side_effect=fake_whisper)
-    res = _produce_one(cfg, "s1", set(), log=lambda *a, **k: None)
+    res = _produce_one(cfg, "s1", log=lambda *a, **k: None)
     assert res.error_reason
     assert Ledger.load(cfg).sources["s1"].state is SourceState.catalogued
 
@@ -105,7 +105,7 @@ def test_produce_retries_asr_when_hook_windows_lack_speech(tmp_path, monkeypatch
     mocker.patch(
         "subprocess.run", side_effect=lambda *a, **k: type("R", (), {"returncode": 1, "stderr": "x", "stdout": ""})()
     )
-    _produce_one(cfg, "src_1", set(), log=lambda *a, **k: None)
+    _produce_one(cfg, "src_1", log=lambda *a, **k: None)
     assert (cfg.agent_io / "transcripts" / "src_1.asr_retry").exists()
 
 
@@ -113,7 +113,6 @@ def test_produce_renders_no_decided_moment_whose_source_file_is_missing(tmp_path
     """U4a decision 3: the producer warms the same decided moments the render stage renders, so it spawns no
     ffmpeg for them while the source file is missing, and renders them once it is restored."""
     from fanops.log import get_logger
-    from fanops.models import Fmt
 
     monkeypatch.setenv("FANOPS_SMART_FRAMING", "0")
     cfg = Config(root=tmp_path)
@@ -147,11 +146,11 @@ def test_produce_renders_no_decided_moment_whose_source_file_is_missing(tmp_path
         return R()
 
     spawned = mocker.patch("fanops.clip.subprocess.run", side_effect=run)
-    _produce_one(cfg, "src_m", {Fmt.r9x16}, log=get_logger(cfg))
+    _produce_one(cfg, "src_m", log=get_logger(cfg))
     assert spawned.call_count == 0
     src.parent.mkdir(parents=True, exist_ok=True)
     src.write_bytes(b"V")
-    _produce_one(cfg, "src_m", {Fmt.r9x16}, log=get_logger(cfg))
+    _produce_one(cfg, "src_m", log=get_logger(cfg))
     renders = [c.args[0] for c in spawned.call_args_list if str(c.args[0][-1]).endswith(".part.mp4")]
     assert renders and all(str(src) in cmd for cmd in renders)
 

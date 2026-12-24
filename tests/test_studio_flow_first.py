@@ -6,7 +6,7 @@ import pytest
 pytest.importorskip("flask")
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.studio import views, views_home
 
 
@@ -40,9 +40,7 @@ def _seed(cfg, n=2):
     for i in range(n):
         cid = f"c{i}"
         (cdir / f"{cid}.mp4").write_bytes(b"V")
-        led.add_clip(
-            Clip(id=cid, parent_id="m1", path=str(cdir / f"{cid}.mp4"), aspect=Fmt.r9x16, state=ClipState.queued)
-        )
+        led.add_clip(Clip(id=cid, parent_id="m1", path=str(cdir / f"{cid}.mp4"), state=ClipState.queued))
         led.add_post(
             Post(
                 id=f"p{i}",
@@ -118,7 +116,7 @@ def test_review_handoff_includes_dominant_batch(tmp_path):
         Moment(id="m1", parent_id="s1", content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped)
     )
     (cdir / "c0.mp4").write_bytes(b"V")
-    led.add_clip(Clip(id="c0", parent_id="m1", path=str(cdir / "c0.mp4"), aspect=Fmt.r9x16, state=ClipState.queued))
+    led.add_clip(Clip(id="c0", parent_id="m1", path=str(cdir / "c0.mp4"), state=ClipState.queued))
     for i, bid in enumerate(["b1", "b1", "b2"]):
         led.add_post(
             Post(

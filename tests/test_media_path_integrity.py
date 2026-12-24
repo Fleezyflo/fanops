@@ -11,7 +11,6 @@ from fanops.ledger import Ledger
 from fanops.models import (
     Clip,
     ClipState,
-    Fmt,
     Moment,
     MomentState,
     Platform,
@@ -59,7 +58,7 @@ def _seed_stale_post(cfg: Config, *, post_id: str = "p0", clip_id: str = "c0"):
             hook="H",
         )
     )
-    led.add_clip(Clip(id=clip_id, parent_id="m1", path=stale, aspect=Fmt.r9x16, state=ClipState.rendered))
+    led.add_clip(Clip(id=clip_id, parent_id="m1", path=stale, state=ClipState.rendered))
     kw = {
         "id": post_id,
         "parent_id": clip_id,

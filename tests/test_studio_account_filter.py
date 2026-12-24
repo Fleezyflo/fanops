@@ -11,7 +11,7 @@ import pytest
 from fanops.accounts import Accounts
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import LIFT_SCORE, Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
+from fanops.models import LIFT_SCORE, Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 
 NOW = datetime(2026, 6, 6, 12, 0, tzinfo=UTC)
 
@@ -38,7 +38,7 @@ def _lineage(led, *, cid="clip_1", mid="mom_1", sid="src_1"):
     led.add_moment(
         Moment(id=mid, parent_id=sid, content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped)
     )
-    led.add_clip(Clip(id=cid, parent_id=mid, path="/c/clip.mp4", aspect=Fmt.r9x16, state=ClipState.queued))
+    led.add_clip(Clip(id=cid, parent_id=mid, path="/c/clip.mp4", state=ClipState.queued))
 
 
 # ---- T1: accounts_in helper (dual row-shape) + Review account filter ----
@@ -341,7 +341,7 @@ def _variant(led, pid, account, hook, lift, *, metrics_extra=None, when="2026-06
                 hook=hook,
             )
         )
-        led.add_clip(Clip(id=cid, parent_id=mid, path="/c/clip.mp4", aspect=Fmt.r9x16, state=ClipState.queued))
+        led.add_clip(Clip(id=cid, parent_id=mid, path="/c/clip.mp4", state=ClipState.queued))
     m = {LIFT_SCORE: lift}
     m.update(metrics_extra or {})
     led.add_post(
@@ -455,9 +455,7 @@ def _seed_two_accounts_all_surfaces(cfg):
                     hook=f"HOOK_{tag}",
                 )
             )
-            led.add_clip(
-                Clip(id=f"clip_{tag}", parent_id=f"mom_{tag}", path=str(base), aspect=Fmt.r9x16, state=ClipState.queued)
-            )
+            led.add_clip(Clip(id=f"clip_{tag}", parent_id=f"mom_{tag}", path=str(base), state=ClipState.queued))
             for n in ("", "2"):  # aw_a + aw_a2 (approve one, the other keeps @a in the universe)
                 led.add_post(
                     Post(
@@ -546,7 +544,7 @@ def test_feed_sentinel_preserves_account_review(tmp_path):
     _lineage(led)
     # > REVIEW_FEED_SLICE awaiting posts on @a so the lazy-load sentinel renders
     for i in range(30):
-        led.add_clip(Clip(id=f"c{i}", parent_id="mom_1", path="/c.mp4", aspect=Fmt.r9x16, state=ClipState.queued))
+        led.add_clip(Clip(id=f"c{i}", parent_id="mom_1", path="/c.mp4", state=ClipState.queued))
         led.add_post(
             Post(
                 id=f"p{i}",

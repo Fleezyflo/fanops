@@ -16,7 +16,7 @@ short-circuits on the artifact the first wrote. Concurrent sources run in a boun
 ThreadPoolExecutor exactly as `_prewarm_concurrent` did — the parallelism story is
 unchanged.
 
-`run_all(cfg, aspects, log)` is the single entry point `pipeline.advance()` calls."""
+`run_all(cfg, log)` is the single entry point `pipeline.advance()` calls."""
 
 from __future__ import annotations
 
@@ -25,12 +25,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from fanops.artifacts import infer_resume_stage
-from fanops.clip import _source_on_disk, render_aspects_for
+from fanops.clip import _source_on_disk, render_moment
 from fanops.config import Config
 from fanops.errors import RENDER_ERRORS, ControlFileError
 from fanops.ledger import Ledger
 from fanops.log import get_logger
-from fanops.models import Fmt, MomentState, SourceState
+from fanops.models import MomentState, SourceState
 from fanops.signals import detect_signals
 from fanops.transcribe_engine import transcribe_source
 
@@ -71,10 +71,10 @@ def _warm_signals(s, resume_at: str | None) -> bool:
     return s.state is SourceState.transcribed or resume_at in ("transcribed", "signalled")
 
 
-def _produce_one(cfg: Config, source_id: str, aspects: set[Fmt], *, log) -> SourceResult:
+def _produce_one(cfg: Config, source_id: str, *, log) -> SourceResult:
     """Body for ONE source's producer pass. Loads a PRIVATE in-memory ledger (NOT the same as
     saving — the reducer pass is the only writer of the on-disk ledger), runs the slow chain
-    (transcribe -> detect_signals -> render_aspects_for) to populate the on-disk artifacts that
+    (transcribe -> detect_signals -> render_moment) to populate the on-disk artifacts that
     the reducer then adopts. The in-memory ledger here is discarded at return; ONLY the
     artifacts survive.
 
@@ -141,7 +141,7 @@ def _produce_one(cfg: Config, source_id: str, aspects: set[Fmt], *, log) -> Sour
             continue  # only THIS source's moments (disjoint paths)
         if m.state is MomentState.decided and on_disk:
             try:
-                led, _ = render_aspects_for(led, cfg, m.id, aspects=aspects)
+                led, _ = render_moment(led, cfg, m.id)
             except Exception as e:  # noqa: BLE001  one moment failing must not stop the rest
                 get_logger(cfg)("produce", m.id, "warn", err=str(e)[:120])
     _prewarm_hook_keyframes(cfg, led, source_id, log=log)
@@ -169,7 +169,7 @@ def produce_source_ids(led: Ledger) -> list[str]:
     return [sid for _, sid in rows]
 
 
-def run_all(cfg: Config, aspects: set[Fmt], log) -> list[SourceResult]:
+def run_all(cfg: Config, log) -> list[SourceResult]:
     """The single lock-free producer entry point pipeline.advance() calls between the short
     ingest transaction and the main reduce transaction. Warms every catalogued / transcribed /
     decided unit's on-disk artifacts so the reducer's in-lock transcribe / signals / render
@@ -194,12 +194,12 @@ def run_all(cfg: Config, aspects: set[Fmt], log) -> list[SourceResult]:
     if ids:
         if cfg.concurrent_sources:
             with ThreadPoolExecutor(max_workers=cfg.concurrent_workers) as ex:
-                futs = [ex.submit(_produce_one, cfg, sid, aspects, log=log) for sid in ids]
+                futs = [ex.submit(_produce_one, cfg, sid, log=log) for sid in ids]
                 for fut in as_completed(futs):
                     try:
                         results.append(fut.result())  # each producer already fail-opens
                     except Exception as e:  # noqa: BLE001  one source failing must not stop the rest
                         get_logger(cfg)("produce", "-", "warn", err=f"worker crash: {type(e).__name__}: {str(e)[:120]}")
         else:
-            results.extend(_produce_one(cfg, sid, aspects, log=log) for sid in ids)
+            results.extend(_produce_one(cfg, sid, log=log) for sid in ids)
     return results

@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, ErrorKind, Fmt, Moment, MomentState, Platform, Post, PostState, Source
+from fanops.models import Clip, ClipState, ErrorKind, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.studio import actions_publish, actions_schedule, views_home, views_schedule
 
 _NOW = datetime(2026, 6, 15, 12, 0, tzinfo=UTC)
@@ -44,9 +44,7 @@ def _seed(cfg, *, pid="p1", state=PostState.awaiting_approval, when=_FUTURE, han
     led.add_moment(
         Moment(id="m1", parent_id="s1", content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped)
     )
-    led.add_clip(
-        Clip(id="clip_1", parent_id="m1", path=str(cdir / "clip_1.mp4"), aspect=Fmt.r9x16, state=ClipState.queued)
-    )
+    led.add_clip(Clip(id="clip_1", parent_id="m1", path=str(cdir / "clip_1.mp4"), state=ClipState.queued))
     led.add_post(
         Post(
             id=pid,
@@ -219,9 +217,7 @@ def test_accept_suggested_spreads_multiple_posts(tmp_path):
     for i in range(2):
         cid = f"c{i}"
         (cdir / f"{cid}.mp4").write_bytes(b"V")
-        led.add_clip(
-            Clip(id=cid, parent_id="m1", path=str(cdir / f"{cid}.mp4"), aspect=Fmt.r9x16, state=ClipState.queued)
-        )
+        led.add_clip(Clip(id=cid, parent_id="m1", path=str(cdir / f"{cid}.mp4"), state=ClipState.queued))
         led.add_post(
             Post(
                 id=f"p{i}",
@@ -270,7 +266,7 @@ def test_account_work_counts_skips_timeless_queued(tmp_path):
         Moment(id="m1", parent_id="s1", content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped)
     )
     (cdir / "c0.mp4").write_bytes(b"V")
-    led.add_clip(Clip(id="c0", parent_id="m1", path=str(cdir / "c0.mp4"), aspect=Fmt.r9x16, state=ClipState.queued))
+    led.add_clip(Clip(id="c0", parent_id="m1", path=str(cdir / "c0.mp4"), state=ClipState.queued))
     led.add_post(
         Post(
             id="p0",
@@ -299,7 +295,7 @@ def test_posted_failure_chip_uses_label(tmp_path):
         Moment(id="m1", parent_id="s1", content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped)
     )
     (cdir / "c0.mp4").write_bytes(b"V")
-    led.add_clip(Clip(id="c0", parent_id="m1", path=str(cdir / "c0.mp4"), aspect=Fmt.r9x16, state=ClipState.queued))
+    led.add_clip(Clip(id="c0", parent_id="m1", path=str(cdir / "c0.mp4"), state=ClipState.queued))
     led.add_post(
         Post(
             id="p0",

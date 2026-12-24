@@ -5,7 +5,7 @@ from fanops.accounts import Accounts
 from fanops.config import Config
 from fanops.crosspost import crosspost_clips
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Post, Source
+from fanops.models import Clip, ClipState, Moment, MomentState, Post, Source
 
 
 def _seed_accounts(cfg, accounts):
@@ -31,24 +31,23 @@ def _seed_clip(led, cfg, *, moment_kw=None, surfaces=("a/instagram",)):
     cfg.clips.mkdir(parents=True, exist_ok=True)
     base = cfg.clips / "clip_1_9x16.mp4"
     base.write_bytes(b"BASE")
-    clip = Clip(id="clip_1", parent_id="mom_1", path=str(base), aspect=Fmt.r9x16, state=ClipState.captioned)
+    clip = Clip(id="clip_1", parent_id="mom_1", path=str(base), state=ClipState.captioned)
     clip.meta_captions = {s: {"caption": f"cap {s}", "hashtags": ["#x"]} for s in surfaces}
     led.add_clip(clip)
 
 
-def _run(cfg, monkeypatch):
-    monkeypatch.setenv("FANOPS_ACCOUNT_CASTING", "0")
+def _run(cfg):
     led = Ledger.load(cfg)
     return crosspost_clips(led, cfg, Accounts.load(cfg), base_time="2026-06-02T18:00:00Z")
 
 
-def test_mint_stamps_moment_profile_no_variant_fields(tmp_path, monkeypatch):
-    cfg = Config(root=tmp_path)
+def test_mint_stamps_moment_profile_no_variant_fields(tmp_path):
+    cfg = Config(tmp_path, env={"FANOPS_ACCOUNT_CASTING": "0"})
     _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
     led = Ledger.load(cfg)
     _seed_clip(led, cfg, moment_kw={"clip_profile": "long", "framing": "top"})
     led.save()
-    led = _run(cfg, monkeypatch)
+    led = _run(cfg)
     p = next(iter(led.posts.values()))
     assert p.clip_profile == "long" and p.top_bias is True
     assert p.media_urls == []

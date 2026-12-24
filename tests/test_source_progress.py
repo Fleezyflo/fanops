@@ -6,7 +6,6 @@ from fanops.ledger import Ledger
 from fanops.models import (
     Clip,
     ClipState,
-    Fmt,
     Moment,
     MomentState,
     Platform,
@@ -43,9 +42,7 @@ def _seed_progress_matrix(tmp_path):
                 state=MomentState.decided,
             )
         )
-        led.add_clip(
-            Clip(id=f"c{i}", parent_id=mid, path=f"/clips/c{i}.mp4", aspect=Fmt.r9x16, state=ClipState.captioned)
-        )
+        led.add_clip(Clip(id=f"c{i}", parent_id=mid, path=f"/clips/c{i}.mp4", state=ClipState.captioned))
     # approved lane: queued, submitted, published (published=1)
     led.add_post(
         Post(
@@ -193,7 +190,7 @@ def test_edit_caption_stamps_edited_at(tmp_path):
             id="mom_1", parent_id="src_1", content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped
         )
     )
-    led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c.mp4", aspect=Fmt.r9x16, state=ClipState.queued))
+    led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c.mp4", state=ClipState.queued))
     led.add_post(
         Post(
             id="p_edit",
@@ -224,7 +221,7 @@ def test_regenerate_caption_stamps_edited_at(tmp_path):
             id="mom_1", parent_id="src_1", content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped
         )
     )
-    led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c.mp4", aspect=Fmt.r9x16, state=ClipState.queued))
+    led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c.mp4", state=ClipState.queued))
     led.add_post(
         Post(
             id="p_edit",

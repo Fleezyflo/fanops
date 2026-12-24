@@ -1,14 +1,13 @@
 # MOL-150 (P9): owner-moment render spec — no variant_hook / creative_variation / per-account re-resolve.
 import json
-from pathlib import Path
 
-import fanops.overlay as overlay
 from fanops.accounts import Accounts
 from fanops.config import Config
 from fanops.crosspost import crosspost_clips
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Post, PostState, Source
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.studio.actions_approve import approve_posts
+from tests.fakes import FakeHost
 
 
 def _seed_accounts(cfg, accounts):
@@ -18,10 +17,6 @@ def _seed_accounts(cfg, accounts):
 
 def _surf(handle):
     return f"{handle.lstrip('@')}/instagram"
-
-
-def _clip_stub():
-    return Clip(id="clip_1", parent_id="mom_1", path="/x.mp4", aspect=Fmt.r9x16, state=ClipState.captioned)
 
 
 def _moment(**kw):
@@ -47,44 +42,13 @@ def _seed_captioned_clip(led, cfg, moment, surfaces=None):
     cfg.clips.mkdir(parents=True, exist_ok=True)
     base = cfg.clips / "clip_1_9x16.mp4"
     base.write_bytes(b"BASE")
-    clip = Clip(id="clip_1", parent_id="mom_1", path=str(base), aspect=Fmt.r9x16, state=ClipState.captioned)
+    clip = Clip(id="clip_1", parent_id="mom_1", path=str(base), state=ClipState.captioned)
     clip.meta_captions = {s: {"caption": f"cap {s}", "hashtags": ["#x"]} for s in surfaces}
     led.add_clip(clip)
 
 
-def _stub_ffmpeg(mocker):
-    overlay._TEXTFILTER_CACHE = None
-    captured: list = []
-
-    def fake_run(cmd, **kw):
-        captured.append(list(cmd))
-        if cmd and cmd[0] == "ffmpeg" and "-filters" in cmd:
-
-            class R:
-                returncode = 0
-                stdout = "Filters:\n"
-                stderr = ""
-
-            return R()
-        if cmd and not str(cmd[-1]).startswith("-"):
-            out = Path(cmd[-1])
-            out.parent.mkdir(parents=True, exist_ok=True)
-            out.write_bytes(b"x")
-
-        class R:
-            returncode = 0
-            stderr = ""
-            stdout = ""
-
-        return R()
-
-    mocker.patch("fanops.clip.subprocess.run", side_effect=fake_run)
-    return captured
-
-
-def test_post_stamp_from_moment_not_account(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_ACCOUNT_CASTING", "0")
-    cfg = Config(root=tmp_path)
+def test_post_stamp_from_moment_not_account(tmp_path):
+    cfg = Config(tmp_path, env={"FANOPS_ACCOUNT_CASTING": "0"})
     _seed_accounts(
         cfg,
         [
@@ -106,9 +70,8 @@ def test_post_stamp_from_moment_not_account(tmp_path, monkeypatch):
     assert p.clip_profile == "long" and p.top_bias is True
 
 
-def test_no_approval_reclip_stamp(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_ACCOUNT_CASTING", "0")
-    cfg = Config(root=tmp_path)
+def test_no_approval_reclip_stamp(tmp_path):
+    cfg = Config(tmp_path, env={"FANOPS_ACCOUNT_CASTING": "0"})
     _seed_accounts(cfg, [{"handle": "a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
     led = Ledger.load(cfg)
     _seed_captioned_clip(led, cfg, _moment(clip_profile="long", framing="top", hook="H"))
@@ -122,8 +85,7 @@ def test_no_approval_reclip_stamp(tmp_path, monkeypatch):
     assert p2.clip_profile == "long" and p2.state is PostState.queued
 
 
-def test_post_has_no_variant_fields(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_ACCOUNT_CASTING", "0")
+def test_post_has_no_variant_fields():
     assert "variant_key" not in Post.model_fields
     assert "variant_hook" not in Post.model_fields
 
@@ -133,18 +95,11 @@ def test_no_creative_variation(tmp_path):
     assert not hasattr(cfg, "creative_variation")
 
 
-def test_moment_renders_once_per_aspect(tmp_path, mocker, monkeypatch):
-    monkeypatch.setenv("FANOPS_ACCOUNT_CASTING", "0")
-    monkeypatch.setenv("FANOPS_SMART_FRAMING", "0")
-    monkeypatch.setenv("FANOPS_VISUAL_START", "0")
-    monkeypatch.setenv("FANOPS_BURN_SUBS", "0")
-    captured = _stub_ffmpeg(mocker)
-    cfg = Config(root=tmp_path)
-    _seed_accounts(cfg, [{"handle": "a", "account_id": "1", "platforms": ["instagram", "twitter"], "status": "active"}])
+def test_all_posts_of_a_moment_are_made_of_its_one_clip(tmp_path):
+    cfg = Config(tmp_path, env={}, host=FakeHost())  # no ffmpeg on this Mac: a render would end the test
+    _seed_accounts(cfg, [{"handle": "a", "account_id": "1", "platforms": list(Platform), "status": "active"}])
     led = Ledger.load(cfg)
-    _seed_captioned_clip(led, cfg, _moment(hook="H"), surfaces=(_surf("a"), f"{_surf('a').split('/')[0]}/twitter"))
-    led.save()
+    _seed_captioned_clip(led, cfg, _moment(hook="H"), surfaces=[f"a/{p}" for p in Platform])
     led = crosspost_clips(led, cfg, Accounts.load(cfg), base_time="2026-06-02T18:00:00Z")
-    encodes = [c for c in captured if c and c[0] == "ffmpeg" and "-i" in c]
-    assert len(encodes) == 1
-    assert any(c.aspect is Fmt.r16x9 for c in led.clips.values())
+    assert {p.platform for p in led.posts.values()} == set(Platform)
+    assert {p.parent_id for p in led.posts.values()} == {"clip_1"} == set(led.clips)

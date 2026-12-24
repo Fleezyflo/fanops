@@ -19,7 +19,7 @@ import pytest
 
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.studio import golive
 from fanops.timeutil import iso_z
 
@@ -76,7 +76,7 @@ def _seed_clip_and_queued_post(cfg: Config, *, post_id: str, scheduled_iso: str)
             id="mom_1", parent_id="src_1", content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped
         )
     )
-    clip = Clip(id="clip_1", parent_id="mom_1", path="/clip_1_9x16.mp4", aspect=Fmt.r9x16, state=ClipState.captioned)
+    clip = Clip(id="clip_1", parent_id="mom_1", path="/clip_1_9x16.mp4", state=ClipState.captioned)
     clip.meta_captions = {"a/instagram": {"caption": "a", "hashtags": []}}
     led.add_clip(clip)
     led.add_post(
@@ -148,7 +148,7 @@ def test_go_live_ignores_unapproved_posts(tmp_path, monkeypatch):
             id="mom_1", parent_id="src_1", content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped
         )
     )
-    clip = Clip(id="clip_1", parent_id="mom_1", path="/clip_1_9x16.mp4", aspect=Fmt.r9x16, state=ClipState.captioned)
+    clip = Clip(id="clip_1", parent_id="mom_1", path="/clip_1_9x16.mp4", state=ClipState.captioned)
     clip.meta_captions = {"a/instagram": {"caption": "a", "hashtags": []}}
     led.add_clip(clip)
     led.add_post(
@@ -204,9 +204,7 @@ def test_go_live_past_due_gate_counts_only_drainable_posts(tmp_path, monkeypatch
             id="mom_ret", parent_id="src_1", content_token="0-7", start=0, end=7, reason="r", state=MomentState.retired
         )
     )
-    clip_ret = Clip(
-        id="clip_ret", parent_id="mom_ret", path="/clip_ret_9x16.mp4", aspect=Fmt.r9x16, state=ClipState.captioned
-    )
+    clip_ret = Clip(id="clip_ret", parent_id="mom_ret", path="/clip_ret_9x16.mp4", state=ClipState.captioned)
     clip_ret.meta_captions = {"a/instagram": {"caption": "a", "hashtags": []}}
     led.add_clip(clip_ret)
     led.add_post(
@@ -234,9 +232,7 @@ def test_go_live_past_due_gate_counts_only_drainable_posts(tmp_path, monkeypatch
             state=MomentState.clipped,
         )
     )
-    clip_plan = Clip(
-        id="clip_plan", parent_id="mom_plan", path="/clip_plan_9x16.mp4", aspect=Fmt.r9x16, state=ClipState.captioned
-    )
+    clip_plan = Clip(id="clip_plan", parent_id="mom_plan", path="/clip_plan_9x16.mp4", state=ClipState.captioned)
     clip_plan.meta_captions = {"b/instagram": {"caption": "b", "hashtags": []}}
     led.add_clip(clip_plan)
     led.add_post(

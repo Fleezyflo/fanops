@@ -11,7 +11,7 @@ from datetime import UTC, datetime, timedelta
 
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 
 NOW = datetime(2026, 6, 24, 12, 0, tzinfo=UTC)
 
@@ -65,9 +65,9 @@ def _seed(cfg):
                 id="m0", parent_id="src0", content_token="0-5", start=0, end=5, reason="old", state=MomentState.clipped
             )
         )
-        led.add_clip(Clip(id="c1", parent_id="m1", path=str(base), aspect=Fmt.r9x16, state=ClipState.queued))
-        led.add_clip(Clip(id="c2", parent_id="m2", path=str(base), aspect=Fmt.r9x16, state=ClipState.queued))
-        led.add_clip(Clip(id="c0", parent_id="m0", path=str(base), aspect=Fmt.r9x16, state=ClipState.queued))
+        led.add_clip(Clip(id="c1", parent_id="m1", path=str(base), state=ClipState.queued))
+        led.add_clip(Clip(id="c2", parent_id="m2", path=str(base), state=ClipState.queued))
+        led.add_clip(Clip(id="c0", parent_id="m0", path=str(base), state=ClipState.queued))
         # m1: @a IG + @b IG cast; @b TikTok UNCAST (no post → "—")
         led.add_post(
             Post(

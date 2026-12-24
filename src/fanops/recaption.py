@@ -6,7 +6,7 @@ queued post — it implements NO caption logic of its own: caption.request_capti
 current source-lock menu + persona by construction) -> responder.answer_pending(kinds=captions, parallel)
 -> caption.ingest_captions (brand-risk, ship_from_lock from the source sidecar —
 recaption reads the lock and does not produce it; pool→pick ships hashtags per surface) -> a short
-transaction syncing each linked post's caption/hashtags from the seed clip's meta_captions.
+transaction syncing each post's caption/hashtags from its clip's meta_captions.
 
 Apply is batched: open all caption gates, answer captions ONLY in a parallel pool (never drain
 moments/hooks), then ingest+sync serially in schedule order. Clip states cycle captions_requested ->
@@ -28,7 +28,6 @@ from datetime import UTC, datetime
 
 from fanops.accounts import Accounts
 from fanops.caption import ingest_captions, request_captions
-from fanops.caption_compose import _caption_clip
 from fanops.config import Config
 from fanops.controlio import write_json_atomic
 from fanops.ledger import Ledger
@@ -64,30 +63,15 @@ def _save_journal(cfg: Config, j: dict) -> None:
     write_json_atomic(_journal_path(cfg), {**j, "ts": iso_z(datetime.now(UTC))})
 
 
-def _seed_clip_id(led: Ledger, post) -> str | None:
-    """The clip whose account/platform entry was minted onto this post.
-
-    Posts hang off the aspect render (`post.parent_id`); captions live on the seed
-    `_seed_clips` minted from. The parent wins when it holds that entry.
-    """
-    clip = led.clips.get(post.parent_id)
-    if clip is None:
-        return None
-    bound = _caption_clip(led, post, clip)
-    return (bound or clip).id
-
-
 def _targets(led: Ledger, account: str | None = None, states: tuple | None = None) -> list[tuple[str, list[str]]]:
-    """[(seed_clip_id, [post_id, ...])] in schedule order (earliest linked post first); posts within
+    """[(clip_id, [post_id, ...])] in schedule order (earliest post first); posts within
     a clip likewise schedule-ordered. Targets = awaiting_approval + queued only, unless `states`
     narrows that set. `account` is an exact handle filter applied BEFORE grouping; None keeps every handle."""
     wanted = _TARGET_STATES if states is None else states
     groups: dict[str, list] = {}
     for p in led.posts.values():
-        if p.state in wanted and (account is None or p.account == account):
-            cid = _seed_clip_id(led, p)
-            if cid is not None:
-                groups.setdefault(cid, []).append(p)
+        if p.state in wanted and (account is None or p.account == account) and p.parent_id in led.clips:
+            groups.setdefault(p.parent_id, []).append(p)
 
     def _pkey(p):
         return p.scheduled_time or p.created_at or "~"
@@ -98,7 +82,7 @@ def _targets(led: Ledger, account: str | None = None, states: tuple | None = Non
 
 
 def _sync_posts(led: Ledger, cfg: Config, clip, post_ids: list[str], now: datetime) -> tuple[int, int]:
-    """Write each linked target post's caption/hashtags from the seed clip's fresh meta_captions.
+    """Write each target post's caption/hashtags from its clip's fresh meta_captions.
     Same key contract as crosspost (`account/platform`, legacy `@`-prefixed fallback). Queued posts
     inside the imminent window are SKIPPED (shipping — same fail-safe as the Studio edit guard).
     Returns (synced, skipped_imminent). Post states are never touched."""
@@ -141,13 +125,13 @@ def run_recaption(
     """Drive the original caption pipeline over the backlog. Dry-run (default) is a pure read.
 
     Apply is THREE phases (not one-clip-at-a-time LLM):
-      1) request_captions for every pending seed clip (ledger only — fast)
+      1) request_captions for every pending clip (ledger only — fast)
       2) ONE captions-only parallel answer_pending (never moments/hooks; forced pool)
       3) ingest+sync+restore in schedule order (serial per clip)
 
     `responder` is injectable for tests (default: configured llm responder).
     `account` filters posts by exact handle before grouping. `states` narrows `_TARGET_STATES`
-    (None keeps awaiting_approval + queued). `limit` is max seed clips
+    (None keeps awaiting_approval + queued). `limit` is max clips
     processed after that filter (and after the journal skip on apply). None keeps today's set."""
     if limit is not None and limit <= 0:
         raise ValueError("limit must be a positive integer")

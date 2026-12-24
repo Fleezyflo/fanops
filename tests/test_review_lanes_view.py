@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 
 NOW = datetime(2026, 6, 24, 12, 0, tzinfo=UTC)
 
@@ -59,7 +59,7 @@ def _seed(cfg):
                 state=MomentState.decided,
             )
         )
-        led.add_clip(Clip(id="c0", parent_id="m0", path=str(base), aspect=Fmt.r9x16, state=ClipState.queued))
+        led.add_clip(Clip(id="c0", parent_id="m0", path=str(base), state=ClipState.queued))
         # P11/MOL-152: @a is cast on m0 via Moment.affinities (the single-owner gate input); @b owns nothing.
         led.moments["m0"].affinities = ["a"]
         led.add_post(

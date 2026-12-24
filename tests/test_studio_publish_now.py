@@ -8,7 +8,7 @@ from tag_line_fakes import qualify_all
 
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.studio import actions_crosspost, actions_publish
 
 FUTURE = "2099-01-01T00:00:00Z"
@@ -23,9 +23,7 @@ def _seed(cfg, *, state=PostState.queued, when=FUTURE, post_type="post"):
     led.add_moment(
         Moment(id="m1", parent_id="s1", content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped)
     )
-    led.add_clip(
-        Clip(id="clip_1", parent_id="m1", path=str(cdir / "clip_1.mp4"), aspect=Fmt.r9x16, state=ClipState.queued)
-    )
+    led.add_clip(Clip(id="clip_1", parent_id="m1", path=str(cdir / "clip_1.mp4"), state=ClipState.queued))
     led.add_post(
         Post(
             id="p1",
@@ -229,7 +227,6 @@ def _seed_cap_reuse(cfg, *, window, cut_seconds):
             id="clip_0",
             parent_id="mom_1",
             path=str(cpath),
-            aspect=Fmt.r9x16,
             state=ClipState.queued,
             cut_seconds=cut_seconds,
         )
@@ -288,7 +285,6 @@ def test_approve_rejects_over_cap_realized(tmp_path):
                 id="clip_1",
                 parent_id="mom_1",
                 path=str(cpath),
-                aspect=Fmt.r9x16,
                 state=ClipState.captioned,
                 cut_seconds=120.0,
             )

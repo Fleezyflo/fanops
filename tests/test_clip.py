@@ -4,11 +4,12 @@ from pathlib import Path
 
 import pytest
 
-from fanops.clip import _build_ass_text, render_aspects_for, render_moment
+from fanops.clip import _build_ass_text, render_moment
 from fanops.clip_ffmpeg import ffmpeg_clip_cmd
 from fanops.config import Config
+from fanops.ids import child_id
 from fanops.ledger import Ledger
-from fanops.models import Batch, ClipState, Fmt, Moment, MomentState, Source
+from fanops.models import Batch, ClipState, Moment, MomentState, Source
 from fanops.reframe_vf import reframe_filter
 from fanops.render_fingerprint import (
     _REFRAME_GEOM_V,
@@ -113,7 +114,7 @@ def test_render_moment_applies_top_bias_when_enabled(tmp_path, mocker, monkeypat
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
     led.add_source(
-        Source(id="src_1", source_path=str(cfg.sources / "src_1.mp4"), width=1080, height=1920, duration=120.0)
+        Source(id="src_1", source_path=str(cfg.sources / "src_1.mp4"), width=1080, height=2400, duration=120.0)
     )
     led.add_moment(
         Moment(
@@ -137,12 +138,12 @@ def test_render_moment_applies_top_bias_when_enabled(tmp_path, mocker, monkeypat
         return R()
 
     mocker.patch("fanops.clip.subprocess.run", side_effect=run)
-    render_moment(led, cfg, "mom_1", aspect=Fmt.r1x1)
+    render_moment(led, cfg, "mom_1")
     vf = captured["cmd"][captured["cmd"].index("-vf") + 1]
-    assert ":0:" in vf and "/4" in vf  # the biased crop reached ffmpeg
+    assert "/4" in vf  # the biased crop reached ffmpeg
 
 
-def test_render_moment_creates_clip_with_aspect(tmp_path, mocker):
+def test_render_moment_creates_the_moments_one_clip(tmp_path, mocker):
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
     led.add_source(Source(id="src_1", source_path=str(cfg.sources / "src_1.mp4"), width=1920, height=1080))
@@ -167,56 +168,10 @@ def test_render_moment_creates_clip_with_aspect(tmp_path, mocker):
         return R()
 
     mocker.patch("fanops.clip.subprocess.run", side_effect=fake_run)
-    led, clip = render_moment(led, cfg, "mom_1", aspect=Fmt.r9x16)
+    led, clip = render_moment(led, cfg, "mom_1")
     assert clip.parent_id == "mom_1" and clip.state is ClipState.rendered
-    assert clip.aspect is Fmt.r9x16 and clip.id in led.clips
+    assert list(led.clips) == [clip.id] == [child_id("clip", "mom_1", "9:16")]  # the name every stored clip has
     assert led.moments["mom_1"].state is MomentState.clipped
-
-
-def test_render_aspects_for_makes_one_clip_per_distinct_aspect(tmp_path, mocker):
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    led.add_source(Source(id="src_1", source_path=str(cfg.sources / "src_1.mp4"), width=1920, height=1080))
-    led.add_moment(
-        Moment(
-            id="mom_1", parent_id="src_1", content_token="0-7", start=0, end=7, reason="r", state=MomentState.decided
-        )
-    )
-
-    def fake_run(cmd, **kw):
-        # a FLAG last-arg (e.g. the `ffmpeg -filters` capability probe) is NOT an output path —
-        # writing it would drop a junk `-filters` file into the repo root on every suite run
-        if not str(cmd[-1]).startswith("-"):
-            out = Path(cmd[-1])
-            out.parent.mkdir(parents=True, exist_ok=True)
-            out.write_bytes(b"X")
-
-        class R:
-            returncode = 0
-            stderr = ""
-            stdout = ""
-
-        return R()
-
-    mocker.patch("fanops.clip.subprocess.run", side_effect=fake_run)
-    led, clips = render_aspects_for(led, cfg, "mom_1", aspects={Fmt.r9x16, Fmt.r16x9})
-    assert {c.aspect for c in clips} == {Fmt.r9x16, Fmt.r16x9}
-    assert len(clips) == 2
-
-
-def test_render_skips_retired_moment(tmp_path, mocker):
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    led.add_source(Source(id="src_1", source_path=str(cfg.sources / "src_1.mp4"), width=1920, height=1080))
-    led.add_moment(
-        Moment(
-            id="mom_1", parent_id="src_1", content_token="0-7", start=0, end=7, reason="r", state=MomentState.retired
-        )
-    )
-    spy = mocker.patch("fanops.clip.subprocess.run")
-    led, clips = render_aspects_for(led, cfg, "mom_1", aspects={Fmt.r9x16})
-    assert clips == []
-    spy.assert_not_called()
 
 
 def test_render_moment_records_error_on_ffmpeg_failure(tmp_path, mocker):
@@ -237,7 +192,7 @@ def test_render_moment_records_error_on_ffmpeg_failure(tmp_path, mocker):
         return R()  # note: writes NO output file
 
     mocker.patch("fanops.clip.subprocess.run", side_effect=fail_run)
-    led, clip = render_moment(led, cfg, "mom_1", aspect=Fmt.r9x16)
+    led, clip = render_moment(led, cfg, "mom_1")
     assert clip.state is ClipState.error
     assert clip.error_reason == "ffmpeg rc=1"  # the short token; ffmpeg's words go to run.log
     [line] = logged(cfg, "render_failed")
@@ -263,7 +218,7 @@ def test_a_failed_render_logs_its_stderr_tail(tmp_path, mocker, monkeypatch):
     mocker.patch(
         "fanops.clip.subprocess.run", return_value=subprocess.CompletedProcess([], 254, stdout="", stderr=STDERR)
     )
-    led, clip = render_moment(led, cfg, "mom_1", aspect=Fmt.r9x16)
+    led, clip = render_moment(led, cfg, "mom_1")
     assert clip.state is ClipState.error and clip.error_reason == "ffmpeg rc=254"
     [line] = logged(cfg, "render_failed")
     assert line["unit_id"] == clip.id
@@ -299,7 +254,7 @@ def test_render_moment_records_error_on_empty_output(tmp_path, mocker):
         return R()
 
     mocker.patch("fanops.clip.subprocess.run", side_effect=empty_run)
-    led, clip = render_moment(led, cfg, "mom_1", aspect=Fmt.r9x16)
+    led, clip = render_moment(led, cfg, "mom_1")
     assert clip.state is ClipState.error
     assert clip.id in led.clips
     assert led.moments["mom_1"].state is MomentState.decided  # empty output is NOT a successful clip
@@ -324,7 +279,7 @@ def test_render_moment_records_error_when_ffmpeg_absent(tmp_path, mocker):
         raise FileNotFoundError(2, "No such file or directory", cmd[0])
 
     mocker.patch("fanops.clip.subprocess.run", side_effect=absent)
-    led, clip = render_moment(led, cfg, "mom_1", aspect=Fmt.r9x16)  # must NOT raise
+    led, clip = render_moment(led, cfg, "mom_1")  # must NOT raise
     assert clip.state is ClipState.error
     assert "toolchain missing: ffmpeg" in (clip.error_reason or "")
     assert clip.id in led.clips
@@ -389,7 +344,7 @@ def test_render_never_burns_transcript_even_with_trusted_segments(tmp_path, mock
         return R()
 
     mocker.patch("fanops.clip.subprocess.run", side_effect=fake_run)
-    led, clip = render_moment(led, cfg, "mom_1", aspect=Fmt.r9x16)
+    led, clip = render_moment(led, cfg, "mom_1")
     assert clip.state is ClipState.rendered
     assert "subtitles=" not in _vf_of(captured["cmd"])
     assert not list(cfg.clips.glob("*.ass"))
@@ -431,7 +386,7 @@ def _render_with_batch_subs(tmp_path, mocker, monkeypatch, *, global_on, batch_b
     )  # hookless
     captured = {}
     mocker.patch("fanops.clip.subprocess.run", side_effect=_fake_run_writing_clip(captured))
-    led, clip = render_moment(led, cfg, "mom_1", aspect=Fmt.r9x16)
+    led, clip = render_moment(led, cfg, "mom_1")
     assert clip.state is ClipState.rendered
     return _vf_of(captured["cmd"]), cfg
 
@@ -493,7 +448,7 @@ def test_hook_burn_failed_false_for_clean_clip(tmp_path, mocker, monkeypatch):
         )
     )
     mocker.patch("fanops.clip.subprocess.run", side_effect=_fake_run_writing_clip({}))
-    led, clip = render_moment(led, cfg, "mom_1", aspect=Fmt.r9x16)
+    led, clip = render_moment(led, cfg, "mom_1")
     assert clip.state is ClipState.rendered and clip.hook_burn_failed is False
 
 
@@ -535,7 +490,7 @@ def test_render_is_clean_without_a_hook(tmp_path, mocker, monkeypatch, burn_subs
     )
     captured = {}
     mocker.patch("fanops.clip.subprocess.run", side_effect=_fake_run_writing_clip(captured))
-    led, clip = render_moment(led, cfg, "mom_1", aspect=Fmt.r9x16)
+    led, clip = render_moment(led, cfg, "mom_1")
     assert clip.state is ClipState.rendered
     assert "subtitles=" not in _vf_of(captured["cmd"])
     assert not list(cfg.clips.glob("*.ass"))
@@ -565,11 +520,11 @@ def test_render_skips_ffmpeg_when_warm_artifact_matches(tmp_path, mocker, monkey
         )
     )
     mocker.patch("fanops.clip.subprocess.run", side_effect=_fake_run_writing_clip({}))
-    led, clip = render_moment(led, cfg, "mom_1", aspect=Fmt.r9x16)  # warm: produces mp4 + fingerprint
+    led, clip = render_moment(led, cfg, "mom_1")  # warm: produces mp4 + fingerprint
     assert clip.state is ClipState.rendered
     led.set_moment_state("mom_1", MomentState.decided)  # reset so a 2nd render is attempted
     spy = mocker.patch("fanops.clip.subprocess.run")
-    led, clip2 = render_moment(led, cfg, "mom_1", aspect=Fmt.r9x16)
+    led, clip2 = render_moment(led, cfg, "mom_1")
     spy.assert_not_called()  # warm artifact reused — no ffmpeg
     assert clip2.state is ClipState.rendered and led.moments["mom_1"].state is MomentState.clipped
 
@@ -607,7 +562,7 @@ def test_render_moment_records_error_when_ffmpeg_hangs(tmp_path, mocker):
         raise subprocess.TimeoutExpired(cmd, kw.get("timeout", 0))
 
     mocker.patch("fanops.clip.subprocess.run", side_effect=hung)
-    led, clip = render_moment(led, cfg, "mom_1", aspect=Fmt.r9x16)  # must NOT raise
+    led, clip = render_moment(led, cfg, "mom_1")  # must NOT raise
     assert clip.state is ClipState.error
     assert "timed out" in (clip.error_reason or "")
     assert led.moments["mom_1"].state is MomentState.decided  # retriable, not terminal
@@ -675,7 +630,7 @@ def _capture_render(tmp_path, mocker, start, end, *, duration):
         return R()
 
     mocker.patch("fanops.clip.subprocess.run", side_effect=fake_run)
-    render_moment(led, cfg, "mom_1", aspect=Fmt.r9x16)
+    render_moment(led, cfg, "mom_1")
     cmd = captured["cmd"]
     return float(cmd[cmd.index("-ss") + 1]), float(cmd[cmd.index("-to") + 1])  # (seek, output-relative duration)
 
@@ -742,7 +697,7 @@ def _capture_render_full(tmp_path, mocker, monkeypatch, *, start, end, duration,
         return R()
 
     mocker.patch("fanops.clip.subprocess.run", side_effect=fake_run)
-    render_moment(led, cfg, "mom_1", aspect=Fmt.r9x16)
+    render_moment(led, cfg, "mom_1")
     cmd = captured["cmd"]
     return float(cmd[cmd.index("-ss") + 1]), float(cmd[cmd.index("-to") + 1])
 
@@ -925,7 +880,7 @@ def test_render_moment_visual_start_does_not_move_cut(tmp_path, mocker, monkeypa
     )
     captured = {}
     mocker.patch("fanops.clip.subprocess.run", side_effect=_run_render_with_probe(captured, strong_at=None))
-    led, clip = render_moment(led, cfg, "mom_1", aspect=Fmt.r9x16)
+    led, clip = render_moment(led, cfg, "mom_1")
     assert clip.state is ClipState.rendered
     assert clip.first_frame_kind is None
     cmd = captured["cmd"]
@@ -959,7 +914,7 @@ def test_visual_start_provenance_honest_with_transcript(tmp_path, mocker, monkey
     )
     captured = {}
     mocker.patch("fanops.clip.subprocess.run", side_effect=_run_render_with_probe(captured, strong_at=None))
-    led, clip = render_moment(led, cfg, "mom_1", aspect=Fmt.r9x16)
+    led, clip = render_moment(led, cfg, "mom_1")
     assert clip.first_frame_kind is None
     ss = float(captured["cmd"][captured["cmd"].index("-ss") + 1])
     assert ss == 10.0  # pick/fit start; no snap, no visual slide
@@ -999,7 +954,7 @@ def test_render_moment_visual_start_off_does_not_probe(tmp_path, mocker, monkeyp
         return R()
 
     mocker.patch("fanops.clip.subprocess.run", side_effect=run)
-    led, clip = render_moment(led, cfg, "mom_1", aspect=Fmt.r9x16)
+    led, clip = render_moment(led, cfg, "mom_1")
     assert not any("signalstats" in str(c) for c in calls)  # feature off -> no probe
     assert clip.first_frame_kind is None  # dim not engaged
     rend = next(c for c in calls if not str(c[-1]).startswith("-"))
@@ -1027,7 +982,7 @@ def test_render_silent_for_legible_hook(tmp_path, mocker, monkeypatch):
         )
     )
     mocker.patch("fanops.clip.subprocess.run", side_effect=_fake_run_writing_clip({}))
-    led, clip = render_moment(led, cfg, "mom_1", aspect=Fmt.r9x16)
+    led, clip = render_moment(led, cfg, "mom_1")
     assert clip.state is ClipState.rendered
     log = cfg.log_path.read_text() if cfg.log_path.exists() else ""
     assert "hook_legibility" not in log  # a clear hook is silent
@@ -1051,7 +1006,7 @@ def test_render_visual_start_does_not_change_fingerprint(tmp_path, mocker, monke
     )
     cap1 = {}
     mocker.patch("fanops.clip.subprocess.run", side_effect=_run_render_with_probe(cap1, strong_at=None))
-    render_moment(led, cfg, "mom_1", aspect=Fmt.r9x16)
+    render_moment(led, cfg, "mom_1")
     ss1 = float(cap1["cmd"][cap1["cmd"].index("-ss") + 1])
     assert ss1 == 10.0
     for f in cfg.clips.glob("vstart_*.json"):
@@ -1059,7 +1014,7 @@ def test_render_visual_start_does_not_change_fingerprint(tmp_path, mocker, monke
     led.set_moment_state("mom_1", MomentState.decided)
     cap2 = {}
     mocker.patch("fanops.clip.subprocess.run", side_effect=_run_render_with_probe(cap2, strong_at=None))
-    render_moment(led, cfg, "mom_1", aspect=Fmt.r9x16)
+    render_moment(led, cfg, "mom_1")
     assert "cmd" not in cap2, "same pick window must warm-skip (visual-start does not move the cut)"
 
 
@@ -1103,7 +1058,7 @@ def test_supercut_concats_absolute_spans_in_order(tmp_path, mocker, monkeypatch)
     cfg, led = _supercut_moment_led(tmp_path, segments=spans)
     captured = {}
     mocker.patch("fanops.clip.subprocess.run", side_effect=_fake_run_writing_clip(captured))
-    render_moment(led, cfg, "mom_1", aspect=Fmt.r9x16)
+    render_moment(led, cfg, "mom_1")
     cmd = captured["cmd"]
     assert "-filter_complex" in cmd
     sss = [cmd[i + 1] for i, a in enumerate(cmd) if a == "-ss"]
@@ -1120,7 +1075,7 @@ def test_supercut_is_postable_and_advances_moment(tmp_path, mocker, monkeypatch)
     monkeypatch.setenv("FANOPS_BURN_SUBS", "0")
     cfg, led = _supercut_moment_led(tmp_path, segments=[(10.0, 15.0), (30.0, 35.0)])
     mocker.patch("fanops.clip.subprocess.run", side_effect=_fake_run_writing_clip({}))
-    led, clip = render_moment(led, cfg, "mom_1", aspect=Fmt.r9x16)
+    led, clip = render_moment(led, cfg, "mom_1")
     assert clip.state is ClipState.rendered  # postable
     assert led.moments["mom_1"].state is MomentState.clipped  # advances the moment
 
@@ -1132,7 +1087,7 @@ def test_supercut_cut_seconds_is_sum_of_spans(tmp_path, mocker, monkeypatch):
     spans = [(10.0, 15.0), (30.0, 33.5), (50.0, 51.5)]
     cfg, led = _supercut_moment_led(tmp_path, segments=spans)
     mocker.patch("fanops.clip.subprocess.run", side_effect=_fake_run_writing_clip({}))
-    _, clip = render_moment(led, cfg, "mom_1", aspect=Fmt.r9x16)
+    _, clip = render_moment(led, cfg, "mom_1")
     assert clip.cut_seconds == round(5.0 + 3.5 + 1.5, 3)
 
 
@@ -1142,7 +1097,7 @@ def test_supercut_first_frame_kind_none_ok(tmp_path, mocker, monkeypatch):
     monkeypatch.setenv("FANOPS_BURN_SUBS", "0")
     cfg, led = _supercut_moment_led(tmp_path, segments=[(10.0, 22.0), (40.0, 50.0)])
     mocker.patch("fanops.clip.subprocess.run", side_effect=_fake_run_writing_clip({}))
-    _, clip = render_moment(led, cfg, "mom_1", aspect=Fmt.r9x16)
+    _, clip = render_moment(led, cfg, "mom_1")
     assert clip.first_frame_kind is None  # visual_start bypassed on supercut
 
 
@@ -1165,7 +1120,7 @@ def test_supercut_fail_open_to_envelope(tmp_path, mocker, monkeypatch):
         return type("R", (), {"returncode": 0, "stderr": "", "stdout": ""})()
 
     mocker.patch("fanops.clip.subprocess.run", side_effect=run)  # ffmpeg OS edge, not a fanops.* patch
-    led, clip = render_moment(led, cfg, "mom_1", aspect=Fmt.r9x16)
+    led, clip = render_moment(led, cfg, "mom_1")
     assert any("-filter_complex" in c for c in calls)  # supercut tried first
     # Silent ClipState.rendered after a failed supercut is the hole (THEATRE-FIX-F, expected RED
     # while the envelope fallback is recorded as a successful intended render).
@@ -1182,7 +1137,7 @@ def test_a_failed_supercut_logs_its_stderr_tail(tmp_path, mocker, monkeypatch):
     mocker.patch(
         "fanops.clip.subprocess.run", return_value=subprocess.CompletedProcess([], 254, stdout="", stderr=STDERR)
     )
-    led, clip = render_moment(led, cfg, "mom_1", aspect=Fmt.r9x16)
+    led, clip = render_moment(led, cfg, "mom_1")
     assert clip.state is ClipState.error and clip.error_reason == "supercut rc=254"
     [line] = logged(cfg, "supercut_failed")
     assert line["unit_id"] == clip.id
@@ -1212,7 +1167,7 @@ def test_single_window_render_byte_identical(tmp_path, mocker, monkeypatch):
     )
     captured = {}
     mocker.patch("fanops.clip.subprocess.run", side_effect=_fake_run_writing_clip(captured))
-    render_moment(led, cfg, "mom_1", aspect=Fmt.r9x16)
+    render_moment(led, cfg, "mom_1")
     cmd = captured["cmd"]
     assert "-filter_complex" not in cmd
     assert float(cmd[cmd.index("-ss") + 1]) == 10.0  # fit_window in-band pick unchanged start
@@ -1241,7 +1196,7 @@ def test_native_default_render_has_no_template_overlay(tmp_path, mocker, monkeyp
     )
     captured = {}
     mocker.patch("fanops.clip.subprocess.run", side_effect=_run_render_with_probe(captured))
-    render_moment(led, cfg, "mom_1", aspect=Fmt.r9x16)
+    render_moment(led, cfg, "mom_1")
     vf = _vf_of(captured["cmd"])
     assert vf == reframe_filter("9:16", 1920, 1080)  # exactly the reframe — no template/subtitle filter
     assert "subtitles=" not in vf
@@ -1345,7 +1300,7 @@ def _ass_corpus(tmp_path, monkeypatch, *, hook=None, transcript=None, burn="1", 
 def test_build_ass_text_none_when_nothing_wanted_and_is_NOT_a_failure(tmp_path, monkeypatch):
     """The (None, False) that leaves a stale {cid}.ass on disk — D6, the trap the dry-run must survive."""
     led, cfg = _ass_corpus(tmp_path, monkeypatch, hook=None, burn="0")
-    text, hbf = _build_ass_text(led, cfg, "mom_1", "c", Fmt.r9x16, clip_start=10.0, clip_end=28.0)
+    text, hbf = _build_ass_text(led, cfg, "mom_1", "c", clip_start=10.0, clip_end=28.0)
     assert text is None and hbf is False
 
 
@@ -1378,7 +1333,7 @@ def test_render_never_burns_transcript_on_talk_source(tmp_path, mocker, monkeypa
     )
     captured = {}
     mocker.patch("fanops.clip.subprocess.run", side_effect=_fake_run_writing_clip(captured))
-    led, clip = render_moment(led, cfg, "mom_1", aspect=Fmt.r9x16)
+    led, clip = render_moment(led, cfg, "mom_1")
     assert clip.state is ClipState.rendered
     assert "subtitles=" not in _vf_of(captured["cmd"])
     assert not list(cfg.clips.glob("*.ass"))

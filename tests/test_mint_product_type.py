@@ -8,7 +8,7 @@ from fanops.accounts import Accounts
 from fanops.config import Config
 from fanops.crosspost import crosspost_clips
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.studio import actions_crosspost
 
 
@@ -30,7 +30,6 @@ def _seed_pipeline(cfg, mocker, *, platforms, captions):
         id="clip_1",
         parent_id="mom_1",
         path="/clip_1_9x16.mp4",
-        aspect=Fmt.r9x16,
         state=ClipState.captioned,
         meta_captions=captions,
     )
@@ -162,7 +161,6 @@ def test_crosspost_to_account_declares_ig_post_and_tiktok_none(tmp_path):
                 id="clip_0",
                 parent_id="mom_1",
                 path=str(cpath),
-                aspect=Fmt.r9x16,
                 state=ClipState.queued,
                 meta_captions={
                     "b/instagram": {"caption": "reuse", "hashtags": ["#x"]},

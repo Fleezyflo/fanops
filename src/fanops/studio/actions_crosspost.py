@@ -6,30 +6,13 @@ import os
 from datetime import datetime
 
 from fanops.config import Config
-from fanops.errors import CONTROL_FILE_ERRORS, LEDGER_ERRORS, RENDER_ERRORS
+from fanops.errors import CONTROL_FILE_ERRORS, LEDGER_ERRORS
 from fanops.ids import _hash, child_id, surface_key
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import LIFT_SCORE, Platform, Post, PostState
 from fanops.studio.actions_common import ActionResult, _now
 from fanops.timeutil import iso_z
-
-
-def _warm_target_aspect(cfg: Config, moment_id: str, aspect) -> None:
-    # #4 lock-free pre-render (mirror pipeline._prewarm): _clip_for_aspect on a THROWAWAY Ledger.load snapshot
-    # reuses an existing render OR runs render_moment, which writes cid.mp4 + its fingerprint sidecar with NO
-    # flock held. The in-transaction _clip_for_aspect below then hits the fingerprint-skip and mints
-    # microseconds-fast instead of running ffmpeg (600s-bound) UNDER the lock — N bulk clips no longer
-    # serialize N renders behind the write lock. An error here is logged, and the in-lock path renders
-    # as before; the snapshot state is discarded — only the on-disk mp4+fp persist, and the
-    # transaction re-resolves authoritatively.
-    from fanops.crosspost import _clip_for_aspect
-
-    try:
-        _clip_for_aspect(Ledger.load(cfg), cfg, moment_id, aspect)
-    except (*LEDGER_ERRORS, *RENDER_ERRORS) as exc:
-        err = f"{type(exc).__name__}: {exc}"
-        get_logger(cfg)("crosspost", moment_id, "prerender_failed", level="warning", err=err[:160])
 
 
 def _waiting_surfaces(led: Ledger, account: str) -> set:
@@ -87,7 +70,6 @@ def repost_post(cfg: Config, post_id: str, *, skip_if_waiting: bool = False) -> 
                     platform=src.platform,
                     caption=src.caption,
                     hashtags=list(src.hashtags or []),
-                    aspect=src.aspect,
                     media_urls=list(src.media_urls or []),
                     scheduled_time=None,
                     created_at=iso_z(_now(None)),  # content-lifecycle: fresh birth day (aware)
@@ -337,15 +319,14 @@ def crosspost_to_account(
     on a NEW (target_account, platform) surface — how a later-onboarded account gets posts for clips that
     already left ClipState.captioned. Honors fan-accounts-repost-freely: NO supersede/dedup beyond the per-
     (clip,surface) content-addressed setdefault; NO one-version-per-moment guard. Does NOT reset clip state and
-    does NOT re-run moments. Aspect-correct (renders/reuses the target aspect via _clip_for_aspect) and
+    does NOT re-run moments. Refuses a clip that is not ready (`_REUSABLE_CLIP_STATES`) or whose file is gone, and is
     duration-capped (PLATFORM_MAX_SECONDS, mirroring crosspost_clips). Caption: the clip's per-surface caption
     if present, else an EMPTY caption + empty hashtags (the operator edits in Review before approving — a
     deliberate softening of the seed-tag fallback, which lives upstream in the caption pipeline, not at mint).
     created_at is wall-clock birth (NOT part of the pid). Enters the standard approval gate, scheduled_time=None.
     One transaction, never a 500."""
     from fanops.accounts import Accounts
-    from fanops.crosspost import _clip_for_aspect
-    from fanops.models import PLATFORM_ASPECT, Fmt
+    from fanops.crosspost import _REUSABLE_CLIP_STATES
 
     now = _now(now)
     try:
@@ -363,10 +344,6 @@ def crosspost_to_account(
             ok=False, error=f"no active surface {target_account}/{platform} — onboard it in Go Live first"
         )
     skey = surface_key(surf.account, surf.platform.value)
-    aspect = PLATFORM_ASPECT.get(plat, Fmt.r9x16)
-    pre = Ledger.load(cfg).clips.get(clip_id)  # #4: lock-free read of the moment id...
-    if pre is not None:
-        _warm_target_aspect(cfg, pre.parent_id, aspect)  # ...so the target aspect renders OUTSIDE the flock
     try:
         with Ledger.transaction(cfg) as led:
             clip = led.clips.get(clip_id)
@@ -374,6 +351,8 @@ def crosspost_to_account(
                 return ActionResult(ok=False, error=f"no such clip: {clip_id}")
             if not led.can_seed(clip):  # the OWNER folds held + retired lineage, and fails CLOSED on a missing moment
                 return ActionResult(ok=False, error=f"clip {clip_id} is held/retired — not eligible for cross-post")
+            if clip.state not in _REUSABLE_CLIP_STATES:
+                return ActionResult(ok=False, error=f"clip {clip_id} is not ready to cross-post ({clip.state.value})")
             m = led.moments.get(clip.parent_id)
             source = led.sources.get(m.parent_id) if m is not None else None
             src_batch = source.batch_id if source is not None else None  # AUDIT M2: inherit the clip's ingest-batch
@@ -385,10 +364,7 @@ def crosspost_to_account(
             if over is not None:
                 clip_dur, max_secs = over
                 return ActionResult(ok=False, error=f"clip duration {clip_dur:.0f}s exceeds {platform} cap {max_secs}s")
-            target_clip = _clip_for_aspect(
-                led, cfg, clip.parent_id, aspect
-            )  # the RIGHT-aspect render (H7); warm -> fingerprint-skip
-            pid = child_id("post", target_clip.id, skey)
+            pid = child_id("post", clip.id, skey)
             if pid in led.posts:  # honest report (H9)
                 return ActionResult(
                     ok=True,
@@ -399,7 +375,7 @@ def crosspost_to_account(
                         "surface": f"{surf.account}/{surf.platform.value}",
                     },
                 )
-            if not (target_clip.path and os.path.exists(target_clip.path)):  # #10: a gc-swept render -> refuse at mint,
+            if not (clip.path and os.path.exists(clip.path)):  # #10: a gc-swept render -> refuse at mint,
                 return ActionResult(
                     ok=False, error=f"clip {clip_id} render missing on disk — re-run the clip before cross-posting"
                 )  # not silently at publish
@@ -411,14 +387,13 @@ def crosspost_to_account(
             led.add_post(
                 Post(
                     id=pid,
-                    parent_id=target_clip.id,
+                    parent_id=clip.id,
                     state=PostState.awaiting_approval,
                     account=surf.account,
                     account_id=surf.account_id,
                     platform=surf.platform,
                     caption=caption,
                     hashtags=hashtags,
-                    aspect=aspect,
                     scheduled_time=None,
                     created_at=iso_z(now),
                     submission_id=f"fanops_{_hash('idemp', pid)}",
@@ -427,7 +402,7 @@ def crosspost_to_account(
                     batch_id=src_batch,
                 )
             )
-    except (*LEDGER_ERRORS, *RENDER_ERRORS) as exc:
+    except LEDGER_ERRORS as exc:
         get_logger(cfg)("crosspost", clip_id, "crosspost_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"cross-post failed: {str(exc)[:160]}")
     return ActionResult(
@@ -449,10 +424,7 @@ def crosspost_all_to_account(
     Honors repost-freely (per-(clip,surface) setdefault is the only dedup, so a re-run is a clean no-op).
     clip_ids is a SET — a multi-platform source_account yields one source post per platform per clip, the set
     collapses them to ONE crosspost_to_account call per clip (correct: fan out once per clip). Reports
-    minted / already_exists / skipped honestly. LATENCY (ECC review): a FIRST fan-out to an aspect that has
-    no existing render makes each clip pay an ffmpeg render (600s-bound) under its own short lock — N clips
-    serialize N renders. Not a deadlock (per-clip lock, released between clips) and mirrors crosspost_clips;
-    the common same-aspect reuse returns instantly. Operator-gated, single-operator Studio."""
+    minted / already_exists / skipped honestly."""
     if source_account == target_account:  # bulk backfill is CROSS-account; same->same is a no-op
         return ActionResult(
             ok=False, error=f"source and target are the same account ({source_account}) — pick a different target"

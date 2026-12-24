@@ -12,7 +12,6 @@ from fanops.ledger import Ledger
 from fanops.models import (
     Clip,
     ClipState,
-    Fmt,
     Moment,
     MomentState,
     Platform,
@@ -52,7 +51,7 @@ def _led_with(cfg, *, clip_state=ClipState.queued, post_over=None, moment_hook=N
         if moment_hook is not None:
             mom_kw["hook"] = moment_hook
         led.add_moment(Moment(**mom_kw))
-        led.add_clip(Clip(id="c", parent_id="m", path=str(base), aspect=Fmt.r9x16, state=clip_state))
+        led.add_clip(Clip(id="c", parent_id="m", path=str(base), state=clip_state))
         po = {
             "id": "p",
             "parent_id": "c",
@@ -197,7 +196,7 @@ def test_not_ready_when_oversize_zernio_tiktok(tmp_path, monkeypatch):
         led.add_moment(
             Moment(id="m", parent_id="s", content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped)
         )
-        led.add_clip(Clip(id="c", parent_id="m", path=str(big), aspect=Fmt.r9x16, state=ClipState.queued))
+        led.add_clip(Clip(id="c", parent_id="m", path=str(big), state=ClipState.queued))
         led.add_post(
             Post(
                 id="p",
@@ -230,7 +229,7 @@ def test_review_surface_carries_oversize_readiness(tmp_path, monkeypatch):
         led.add_moment(
             Moment(id="m", parent_id="s", content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped)
         )
-        led.add_clip(Clip(id="c", parent_id="m", path=str(big), aspect=Fmt.r9x16, state=ClipState.queued))
+        led.add_clip(Clip(id="c", parent_id="m", path=str(big), state=ClipState.queued))
         led.add_post(
             Post(
                 id="p",
