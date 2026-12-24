@@ -62,6 +62,7 @@ def _fake_ensure_run(
     ancestor=True,
     merge_rc=0,
     merge_stderr=None,
+    migrate_rc=0,
 ):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setattr(sys, "platform", "darwin")
@@ -83,6 +84,8 @@ def _fake_ensure_run(
             if verb == "list":
                 return subprocess.CompletedProcess(cmd, 0, stdout=list_out, stderr="")
             return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        if cmd[1:3] == ["-m", "fanops.ledger"]:
+            return subprocess.CompletedProcess(cmd, migrate_rc, stdout="", stderr="")
         return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
     monkeypatch.setattr(daemon.subprocess, "run", run)

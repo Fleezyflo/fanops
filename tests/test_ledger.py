@@ -1,5 +1,4 @@
 # tests/test_ledger.py
-import json
 import os
 import sys
 from datetime import UTC
@@ -9,6 +8,7 @@ import pytest
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, Platform, Post, PostState, Source, SourceState
+from tests.conftest import migrated
 
 
 def test_empty(tmp_path):
@@ -18,7 +18,7 @@ def test_empty(tmp_path):
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX file mode bits")
 def test_ledger_written_owner_only(tmp_path):
-    # audit: ledger.json carries captions/URLs/submission ids (+ now-redacted error reasons) — it must
+    # audit: the ledger carries captions/URLs/submission ids (+ now-redacted error reasons) — it must
     # NOT be group/world-readable at rest. The atomic tmp is chmod'd 0600 before the replace.
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
@@ -267,11 +267,8 @@ def test_variant_streaks_roundtrips_and_defaults_empty(tmp_path):
 
 
 def test_old_ledger_without_variant_streaks_loads(tmp_path):
-    # An older ledger.json that predates v3 has no "variant_streaks" key -> must load as {} (no crash).
-    cfg = Config(root=tmp_path)
-    cfg.legacy_ledger_json_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.legacy_ledger_json_path.write_text(json.dumps({"sources": {}, "moments": {}, "clips": {}, "posts": {}}))
-    led = Ledger.load(cfg)
+    # Rows from before v3 have no "variant_streaks" map -> must load as {} (no crash).
+    led = migrated(Config(root=tmp_path), {"sources": {}, "moments": {}, "clips": {}, "posts": {}})
     assert led.variant_streaks == {}
 
 

@@ -301,7 +301,6 @@ class Config:
         for attr, name in _STAGE.items():
             setattr(self, attr, self.base / name)
         self.ledger_path = self.control / "ledger.sqlite"
-        self.legacy_ledger_json_path = self.control / "ledger.json"  # M1-F break-glass: bridge import only
         self.lock_path = self.control / "ledger.lock"  # INV-07: fcntl domain for SqliteLedgerStore.lock()
         self.digest_path = self.control / "ledger_digest.md"
         self.accounts_path = self.control / "accounts.json"

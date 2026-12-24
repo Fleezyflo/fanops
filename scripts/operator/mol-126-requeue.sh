@@ -6,7 +6,7 @@
 # Media now serves from Cloudflare R2 (FANOPS_MEDIA_PUBLIC_BASE).
 #
 # LIVE PUBLISH — run only on the operator host with FANOPS_LIVE=1, creds, and ledger.
-# Cloud agent VM (2026-07-07): BLOCKED — no .env, no accounts.json, no ledger.json, dryrun only.
+# Cloud agent VM (2026-07-07): BLOCKED — no .env, no accounts.json, no ledger.sqlite, dryrun only.
 set -euo pipefail
 
 POST_IDS=(post_43de48824815 post_d32e79446f80)
@@ -25,8 +25,8 @@ if ! $PY -c "from fanops.config import Config; c=Config(); import sys; sys.exit(
   echo "BLOCKED: FANOPS_LIVE is not set — flip Go Live in Studio first." >&2
   exit 1
 fi
-if ! test -f MohFlow-FanOps/00_control/ledger.json; then
-  echo "BLOCKED: no operator ledger at MohFlow-FanOps/00_control/ledger.json" >&2
+if ! test -f MohFlow-FanOps/00_control/ledger.sqlite; then
+  echo "BLOCKED: no operator ledger at MohFlow-FanOps/00_control/ledger.sqlite" >&2
   exit 1
 fi
 

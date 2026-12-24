@@ -5,8 +5,8 @@ imported_media — plus 2 non-unit scalar/plain-dict maps: tag_log
 ("account|clip_id" -> ISO tag time) and variant_streaks ("account|platform" -> streak dict). Keep this
 inventory in sync with _to_doc() / _save_unlocked (the serialization truth) whenever a map is added/removed.
 Writes are ATOMIC (one BEGIN IMMEDIATE txn over the rows that changed) so the 're-run advance()'
-model cannot corrupt or lose updates. Legacy ledger.json is READ-ONLY break-glass (M1-C bridge import only;
-a pre-flip JSON snapshot is the operator rollback artifact — fanops never writes ledger.json after M1-F).
+model cannot corrupt or lose updates. A file that is gone, or that another version of the code wrote, is refused;
+`Ledger.migrate` alone moves one to this version, and the keeper runs it (`python -m fanops.ledger migrate`).
 Provides reconcile (upsert+cascade) and retire."""
 
 from __future__ import annotations
@@ -18,16 +18,17 @@ import re
 import secrets
 import shutil
 import sqlite3
+import sys
 import time
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Protocol, runtime_checkable
 
 from fanops.config import Config
 from fanops.errors import ControlFileError, LockBusyError
 from fanops.errors import reason as _reason
 from fanops.ids import child_id
+from fanops.ledger_sqlite import LAYOUT_VERSION, SqliteLedgerStore, behind
 from fanops.log import get_logger
 from fanops.models import (
     # MOL-802: the post-side state sets are DEFINED beside PostState. Aliased on
@@ -459,39 +460,10 @@ def _snapshot_restore_control_files(cfg: Config, sqlite_src: Path) -> None:
             raise
 
 
-@runtime_checkable
-class LedgerStore(Protocol):
-    """Persistence primitives behind the Ledger facade (MOL-346)."""
-
-    def read_raw(self) -> dict | None: ...
-    def write_raw(self, doc: dict) -> None: ...
-    @contextmanager
-    def lock(self, timeout: float | None = None): ...
-    def snapshot(self, dest: Path) -> None: ...
-    def restore(self, src: Path) -> None: ...
-
-
-def _resolve_store(cfg: Config) -> LedgerStore:
-    """SqliteLedgerStore only (M1-F). On first open with no DB but a legacy ledger.json, auto-run the M1-C
-    bridge import (idempotent). Production never writes ledger.json — a pre-flip JSON file/snapshot is
-    break-glass only."""
-    from fanops.ledger_sqlite import SqliteLedgerStore
-
-    store = SqliteLedgerStore(cfg)
-    if not store.db_path.exists() and cfg.legacy_ledger_json_path.exists():
-        from fanops.ledger_bridge import import_json_to_sqlite
-
-        try:
-            import_json_to_sqlite(cfg)
-        except (sqlite3.Error, OSError, TypeError, ValueError) as e:
-            raise ControlFileError(f"{cfg.ledger_path.name} invalid: {_reason(e)}") from e
-    return store
-
-
 class Ledger:
-    def __init__(self, cfg: Config, *, store: LedgerStore | None = None):
+    def __init__(self, cfg: Config, *, store: SqliteLedgerStore | None = None):
         self.cfg = cfg
-        self._store = store or _resolve_store(cfg)
+        self._store = store or SqliteLedgerStore(cfg)
         self.sources: dict[str, Source] = {}
         self.moments: dict[str, Moment] = {}
         self.clips: dict[str, Clip] = {}
@@ -519,45 +491,64 @@ class Ledger:
         self._deferred_unlinks: list[str] = []  # M22: cascade clip paths unlinked only after commit
 
     @classmethod
-    def load(cls, cfg: Config, *, store: LedgerStore | None = None) -> Ledger:
-        store = store or _resolve_store(cfg)
+    def load(cls, cfg: Config, *, store: SqliteLedgerStore | None = None) -> Ledger:
         led = cls(cfg, store=store)
         try:
-            raw = store.read_raw()
+            raw = led._store.read_raw()
         except (sqlite3.Error, OSError, TypeError, ValueError) as e:
             raise ControlFileError(f"{cfg.ledger_path.name} invalid: {_reason(e)}") from e
         if raw is not None:
-            try:
-                on_disk = raw.get("schema_version", 0)  # absent key => pre-versioning ledger (v0)
-                if on_disk > SCHEMA_VERSION:
-                    # A ledger written by a NEWER fanops. Loading then saving would silently DROP its
-                    # future fields (pydantic extra="ignore"), corrupting a forward-version state store
-                    # on downgrade. Refuse loudly — raised OUTSIDE the except below so it isn't reworded.
-                    raise _NewerSchema(on_disk)
-                if on_disk < SCHEMA_VERSION:
-                    raw = _migrate(raw, on_disk)
-                raw = _canonicalize_ledger_account_refs(raw)
-                led.sources = {k: Source(**v) for k, v in raw.get("sources", {}).items()}
-                led.moments = {k: Moment(**v) for k, v in raw.get("moments", {}).items()}
-                led.clips = {k: Clip(**v) for k, v in raw.get("clips", {}).items()}
-                # dryrun-boundary M3: the R1 migration-on-read back-fill that healed pre-R1 ghost rows
-                # (state=published + public_url='') by writing 'dryrun://<id>' or parking needs_reconcile
-                # is DELETED. Post-boundary nothing produces a ghost row (a dryrun post halts `queued`,
-                # never terminal-without-url); the 29 legacy rows were pruned outright (M4). A terminal
-                # row with no https url (empty / dryrun:// / non-https) fails the R1 invariant at
-                # Post() below — it cannot load, and _save_unlocked refuses it so it cannot rest.
-                led.posts = {k: Post(**v) for k, v in raw.get("posts", {}).items()}
-                led.tag_log = raw.get("tag_log", {})
-                led.variant_streaks = raw.get("variant_streaks", {})
-                led.stitch_plans = {k: StitchPlan(**v) for k, v in raw.get("stitch_plans", {}).items()}
-                led.batches = {k: Batch(**v) for k, v in raw.get("batches", {}).items()}
-                led.renders = {k: Render(**v) for k, v in raw.get("renders", {}).items()}
-                led.imported_media = {k: ImportedMedia(**v) for k, v in raw.get("imported_media", {}).items()}
-            except (AttributeError, LookupError, TypeError, ValueError) as e:
-                # A row, map or migration of the wrong shape. Surface a clear one-line reason instead of a raw
-                # traceback. _NewerSchema and a migration gap are ControlFileErrors already and pass through.
-                raise ControlFileError(f"{cfg.ledger_path.name} invalid: {_reason(e)}") from e
+            if (on_disk := raw["schema_version"]) < SCHEMA_VERSION:
+                raise behind(f"rows of schema v{on_disk}", f"v{SCHEMA_VERSION}")
+            led._fill(raw)
         return led
+
+    def _fill(self, raw: dict) -> None:
+        """Take over the rows of `raw`, brought to this schema first. One of the wrong shape refuses the ledger, in one line."""
+        try:
+            on_disk = raw.get("schema_version", 0)  # absent key => pre-versioning ledger (v0)
+            if on_disk > SCHEMA_VERSION:
+                # A ledger written by a NEWER fanops. Loading then saving would silently DROP its
+                # future fields (pydantic extra="ignore"), corrupting a forward-version state store
+                # on downgrade. A ControlFileError passes the except below, so it isn't reworded.
+                raise _NewerSchema(on_disk)
+            raw = _canonicalize_ledger_account_refs(_migrate(raw, on_disk))
+            self.sources = {k: Source(**v) for k, v in raw.get("sources", {}).items()}
+            self.moments = {k: Moment(**v) for k, v in raw.get("moments", {}).items()}
+            self.clips = {k: Clip(**v) for k, v in raw.get("clips", {}).items()}
+            # A published or analysed row without an https url fails the R1 invariant at Post(): it cannot load, and
+            # _save_unlocked refuses it so it cannot rest.
+            self.posts = {k: Post(**v) for k, v in raw.get("posts", {}).items()}
+            self.tag_log = raw.get("tag_log", {})
+            self.variant_streaks = raw.get("variant_streaks", {})
+            self.stitch_plans = {k: StitchPlan(**v) for k, v in raw.get("stitch_plans", {}).items()}
+            self.batches = {k: Batch(**v) for k, v in raw.get("batches", {}).items()}
+            self.renders = {k: Render(**v) for k, v in raw.get("renders", {}).items()}
+            self.imported_media = {k: ImportedMedia(**v) for k, v in raw.get("imported_media", {}).items()}
+        except (AttributeError, LookupError, TypeError, ValueError) as e:
+            raise ControlFileError(f"{self.cfg.ledger_path.name} invalid: {_reason(e)}") from e
+
+    @classmethod
+    def migrate(cls, cfg: Config) -> None:
+        """Bring the file to this code's version: a snapshot, then every step in one transaction under the lock. Every row
+        must fit this code's models before anything is written. Nothing happens to a file that is current, or that holds
+        no ledger yet. No other function migrates; the keeper calls this one, in a process that runs the deployed code."""
+        store = SqliteLedgerStore(cfg)
+        done_with = ((LAYOUT_VERSION, 0), need := (LAYOUT_VERSION, SCHEMA_VERSION))
+        if not store.exists() or store.version() in done_with:
+            return
+
+        def upgrade(raw: dict) -> dict:
+            led = cls(cfg, store=store)
+            led._fill(raw)
+            return led._to_doc()
+
+        with store.lock(migrating=True):
+            if (have := store.version()) in done_with:
+                return  # another process did it while this one waited for the lock
+            done = store.migrate(upgrade, _snapshot_dest(cfg, datetime.now(UTC)))
+        old, new = ("{}.{}".format(*v) for v in (have, need))
+        get_logger(cfg)("ledger", "-", "migrated", from_version=old, to_version=new, **done)
 
     @classmethod
     @contextmanager
@@ -574,7 +565,7 @@ class Ledger:
         on-disk ledger keeps the last committed snapshot. Callers wanting to persist progress despite
         a per-unit failure must catch+continue inside the block (mirroring advance()'s per-unit
         quarantine), exactly as they do today; an UNCAUGHT raise rolls back to the prior save."""
-        store = _resolve_store(cfg)
+        store = SqliteLedgerStore(cfg)
         with store.lock(timeout=timeout):
             led = cls.load(cfg, store=store)
             yield led
@@ -630,14 +621,14 @@ class Ledger:
 
     # ---- ledger-rebuild M4 (MOL-32): pre-wipe snapshot + rollback ---------------------------------
     # A snapshot is a SQLite .backup() of ledger.sqlite, named with a UTC timestamp under 00_control
-    # (any snapshot in 00_control stays LOADABLE). Legacy pre-flip ledger.json is break-glass only.
+    # (any snapshot in 00_control stays LOADABLE).
     @classmethod
     def snapshot(cls, cfg: Config, *, now: datetime | None = None) -> Path:
         """Write a timestamped SQLite backup of the live ledger to 00_control and RETURN its path. Taken
         under the ledger lock. A missing ledger.sqlite first materializes an empty ledger so the snapshot
         is always loadable."""
         now = now or datetime.now(UTC)
-        store = _resolve_store(cfg)
+        store = SqliteLedgerStore(cfg)
         if store.read_raw() is None:
             cls.load(cfg, store=store).save()  # materialize an empty (but valid) ledger to snapshot
         dest = _snapshot_dest(cfg, now)  # MOL-75: structurally-unique dest (timestamp + token)
@@ -652,16 +643,19 @@ class Ledger:
         PLACE under the SAME ledger lock Ledger.transaction takes (store.lock() -> BEGIN IMMEDIATE), so a
         restore can NEVER swap the db file out from under an open transaction — the race that let a
         just-committed write vanish with no error (and that the old test asserted was correct). The
-        whole-file replace (store.restore -> os.replace) is retained ONLY as the fallback for a snapshot
-        that is not a readable ledger db, or a LIVE db too corrupt to open — the one case a logical
-        in-place write cannot recover. Also restores accounts.json / personas.json sidecars when present."""
-        store = _resolve_store(cfg)
+        whole-file replace (store.restore -> os.replace) is retained ONLY for a live file that this code cannot
+        write into: lost, corrupt, or of another layout. A file that holds no ledger is refused. Rows of an older
+        schema are migrated. Also restores accounts.json / personas.json sidecars when present."""
+        store = SqliteLedgerStore(cfg)
         src = Path(snapshot_path)
-        doc = store.read_raw_from(src)  # the snapshot's rows (None if missing / not a ledger db)
-        live_readable = (
-            store.read_raw_from(store.db_path) is not None
-        )  # probe (None-not-raise): corrupt/absent live db -> file replace
-        if doc is not None and live_readable:
+        doc = store.read_raw_from(src)
+        if doc is None:
+            raise ControlFileError(f"{src} is no snapshot: it holds no ledger. Nothing was changed")
+        try:
+            in_place = store.read_raw() is not None
+        except (ControlFileError, sqlite3.Error):
+            in_place = False
+        if in_place:
             with store.lock(timeout=timeout):  # serialize with Ledger.transaction (RC-5)
                 store.write_raw(doc)
         else:
@@ -669,6 +663,7 @@ class Ledger:
                 cfg.lock_path, timeout=timeout
             ):  # INV-07: fcntl domain shared — writers nest _file_lock inside store.lock()
                 store.restore(src)
+        cls.migrate(cfg)
         _snapshot_restore_control_files(cfg, src)
 
     # ---- idempotent adds (by id) ----
@@ -1108,3 +1103,16 @@ class Ledger:
 
     def batches_for_account(self, handle: str) -> list[Batch]:
         return [b for b in self.batches.values() if not b.target_accounts or handle in b.target_accounts]
+
+
+def main(argv: list[str]) -> int:
+    """`python -m fanops.ledger migrate`: how the keeper has the deployed code migrate the ledger while it still has the
+    previous code in memory itself."""
+    if argv != ["migrate"]:
+        raise SystemExit("usage: python -m fanops.ledger migrate")
+    Ledger.migrate(Config())
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

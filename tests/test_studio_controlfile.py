@@ -1,4 +1,4 @@
-"""#3 fail-open: a corrupt control file (accounts.json / ledger.json) must degrade to a clear page at
+"""#3 fail-open: a corrupt control file (accounts.json / ledger.sqlite) must degrade to a clear page at
 HTTP 200 on EVERY tab, not a 500. A global @app.errorhandler(ControlFileError) catches the unguarded
 Accounts.load/Ledger.load that any route runs (mirrors the _too_large 200 precedent — htmx 2.x drops
 non-2xx swaps). PROVEN live failure: the stale-Studio 500 this session was exactly this class."""

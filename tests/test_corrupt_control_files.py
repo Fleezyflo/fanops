@@ -8,19 +8,14 @@ import pytest
 from fanops.accounts import Accounts
 from fanops.config import Config
 from fanops.errors import ControlFileError
-from fanops.ledger import Ledger
+from fanops.ledger import SCHEMA_VERSION, Ledger
+from fanops.ledger_sqlite import SqliteLedgerStore
 from fanops.personas import Personas
 
 
 def _write(p, text):
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(text)
-
-
-def _write_legacy_json(cfg, text):
-    _write(cfg.legacy_ledger_json_path, text)
-    if cfg.ledger_path.exists():
-        cfg.ledger_path.unlink()
 
 
 def test_ledger_load_corrupt_json_raises_control_file_error(tmp_path):
@@ -44,7 +39,9 @@ def test_accounts_load_corrupt_json_raises_control_file_error(tmp_path):
 
 def test_ledger_load_schema_violation_raises_control_file_error(tmp_path):
     cfg = Config(root=tmp_path)
-    _write_legacy_json(cfg, json.dumps({"sources": {"src_1": {"source_path": "/x.mp4"}}}))
+    SqliteLedgerStore(cfg).write_raw(
+        {"schema_version": SCHEMA_VERSION, "sources": {"src_1": {"source_path": "/x.mp4"}}}
+    )
     with pytest.raises(ControlFileError) as ei:
         Ledger.load(cfg)
     assert "ledger.sqlite invalid:" in str(ei.value)
@@ -117,7 +114,7 @@ def test_personas_load_wrong_toplevel_shape_raises_control_file_error(tmp_path):
 
 def test_ledger_load_valid_still_works(tmp_path):
     cfg = Config(root=tmp_path)
-    _write_legacy_json(cfg, json.dumps({"sources": {}, "moments": {}, "clips": {}, "posts": {}}))
+    SqliteLedgerStore(cfg).write_raw({"schema_version": SCHEMA_VERSION})
     led = Ledger.load(cfg)
     assert led.sources == {}
 

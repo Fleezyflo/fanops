@@ -90,15 +90,13 @@ def test_ensure_rewrites_stale_plist_when_loaded(tmp_path, monkeypatch):
     iv = 600
     daemon.plist_path().parent.mkdir(parents=True, exist_ok=True)
     stale = plistlib.loads(daemon.render_plist(cfg, interval=iv).encode())
-    stale["ProgramArguments"] = ["/bin/bash", str(cfg.control / "fanops-run.sh")]
+    stale["ProgramArguments"] = ["/bin/bash", str(cfg.control / "an-older-start.sh")]
     daemon.plist_path().write_bytes(plistlib.dumps(stale))
-    (cfg.control / "fanops-run.sh").write_text("#!/bin/bash\n# legacy wrapper\n")
     monkeypatch.setattr(daemon, "_pump_code", lambda _c, _pid: "same")
     monkeypatch.setattr(daemon, "_version_signal", lambda cfg: ("same", "git-head"))
     res = daemon.ensure(cfg)
     pl = plistlib.loads(daemon.plist_path().read_bytes())
     assert pl["ProgramArguments"] == [daemon._fanops_bin(), "run", "--loop", "--interval", str(iv)]
-    assert not (cfg.control / "fanops-run.sh").exists()
     assert res["loaded"] is True
     assert res["action"] == "rewrite_plist"
 

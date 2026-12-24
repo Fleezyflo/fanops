@@ -115,7 +115,7 @@ def test_pull_exits_cleanly_when_ytdlp_hangs(tmp_path, monkeypatch, capsys):
 
 
 def test_corrupt_ledger_exits_cleanly_no_traceback(tmp_path, monkeypatch, capsys):
-    # A hand-edit typo in ledger.json must NOT brick every command with a raw traceback.
+    # A damaged ledger must NOT brick every command with a raw traceback.
     monkeypatch.chdir(tmp_path)
     from fanops.config import Config
 

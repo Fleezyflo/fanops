@@ -964,7 +964,7 @@ def cmd_daemon(cfg: Config, args) -> int:
             return 0
         if act == "stop":
             res = daemon.stop(cfg, remove=args.remove)
-            removed = "  + plist removed (+ legacy wrapper cleaned)" if res.get("removed") else ""
+            removed = "  + plist removed" if res.get("removed") else ""
             if not res["stopped"]:  # W10: reflect a real failure, don't claim success
                 print(
                     f"daemon may still be loaded (label {res['label']}) — run `fanops daemon status`" + removed,
@@ -1100,7 +1100,7 @@ def main(argv: list[str] | None = None) -> int:
 
         return dispatch(args, cfg)
     except ControlFileError as e:
-        # A control file (ledger.json/accounts.json) is malformed — almost always a hand-edit
+        # A control file (ledger.sqlite/accounts.json) is malformed — almost always a hand-edit
         # typo. Print the one-line reason and exit 2 (distinct from the run-halt/usage exit 1)
         # so the operator gets a clear pointer instead of a stack trace.
         print(str(e), file=sys.stderr)
@@ -1399,7 +1399,7 @@ def cmd_advance(cfg: Config, args) -> int:
 
 
 def cmd_unhold(cfg: Config, args) -> int:
-    # RUNTIME backlog (f): clear a brand-risk hold WITHOUT a hand-edit of ledger.json. When a
+    # RUNTIME backlog (f): clear a brand-risk hold WITHOUT a hand-edit of the ledger. When a
     # clip was parked in `held` (held=True, held_reason set) by the brand-risk gate, the
     # operator who has reviewed it forces it back into the caption gate from here. Tight
     # transaction, local-only mutation (no network), like resolve.

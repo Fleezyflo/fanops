@@ -1,18 +1,10 @@
 # tests/test_ledger_drops_account_selections.py — P12 (MOL-154): drop account_selections + selection_facts from the
 # persisted ledger (SCHEMA_VERSION 10→11). Old ledgers upgrade; posts/moments intact; the deleted model symbols
 # are gone. The v8→v9 hop still runs (creates the maps) then v11 drops them — no import error, no selection data survives.
-import json
-
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Platform, Post, PostState
-
-
-def _write(cfg, raw):
-    cfg.legacy_ledger_json_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.legacy_ledger_json_path.write_text(json.dumps(raw))
-    if cfg.ledger_path.exists():
-        cfg.ledger_path.unlink()
+from tests.conftest import migrated
 
 
 def test_migration_v10_to_v11_drops_selections(tmp_path):
@@ -55,8 +47,7 @@ def test_migration_v10_to_v11_drops_selections(tmp_path):
             "as1": {"id": "as1", "source_id": "src_1", "account": "a", "moment_ids": ["m1"], "method": "llm"}
         },
     }
-    _write(cfg, raw)
-    led = Ledger.load(cfg)
+    led = migrated(cfg, raw)
     assert not hasattr(led, "selection_facts")
     assert not hasattr(led, "account_selections")
     assert "m1" in led.moments and led.moments["m1"].affinities == ["a"]
@@ -94,8 +85,7 @@ def test_v8_ledger_upgrades_through_v11(tmp_path):
         "renders": {},
         "selection_facts": {},
     }
-    _write(cfg, raw)
-    led = Ledger.load(cfg)
+    led = migrated(cfg, raw)
     assert led.moments["m1"].affinities == ["a"]
     assert not hasattr(led, "account_selections")
     with Ledger.transaction(cfg):

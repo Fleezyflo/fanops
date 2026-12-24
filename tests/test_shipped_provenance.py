@@ -4,6 +4,7 @@ import json
 from fanops.config import Config
 from fanops.ledger import SCHEMA_VERSION, Ledger
 from fanops.models import Clip, ClipState, Fmt, HookSource, Moment, MomentState, Source
+from tests.conftest import migrated
 
 
 def _accounts(cfg, accts):
@@ -97,11 +98,7 @@ def test_a_ledger_without_render_provenance_migrates_clean(tmp_path):
         "batches": {},
         "stitch_plans": {},
     }
-    cfg.control.mkdir(parents=True, exist_ok=True)
-    cfg.legacy_ledger_json_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.ledger_path.unlink(missing_ok=True)
-    cfg.legacy_ledger_json_path.write_text(json.dumps(raw))
-    led = Ledger.load(cfg)
+    led = migrated(cfg, raw)
     assert led.renders["render_x"].hook_source is HookSource.none
     led.save()
     assert Ledger.load(cfg)._to_doc()["schema_version"] == SCHEMA_VERSION

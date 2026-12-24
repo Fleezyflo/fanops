@@ -179,13 +179,6 @@ def _plist_spec(cfg: Config, interval: int) -> dict:
     return plistlib.loads(render_plist(cfg, interval=interval).encode())
 
 
-def _cleanup_legacy_artifacts(cfg: Config) -> None:
-    """Best-effort removal of pre-direct-exec wrapper + exec-fail marker (keeper migration path)."""
-    with contextlib.suppress(OSError):
-        (cfg.control / "fanops-run.sh").unlink(missing_ok=True)
-        (cfg.control / "daemon-exec-fail.json").unlink(missing_ok=True)
-
-
 def render_plist(cfg: Config, *, interval: int) -> str:
     """The LaunchAgent plist. WorkingDirectory=cfg.root (gotcha 1); EnvironmentVariables carries the
     full PATH+HOME+FANOPS_DAEMON_INTERVAL (gotcha 2). RunAtLoad starts once; KeepAlive restarts on crash
@@ -390,7 +383,6 @@ def install(cfg: Config, *, interval: int) -> dict:
                 f"existing daemon plist WorkingDirectory {wd!r} != {cfg.root!r} — "
                 f"refusing cross-checkout overwrite (stop --remove first)"
             )
-    _cleanup_legacy_artifacts(cfg)
     from fanops.controlio import write_text_atomic
 
     write_text_atomic(pp, render_plist(cfg, interval=interval))
@@ -626,7 +618,6 @@ def ensure(cfg: Config) -> dict:
             write_text_atomic(pp, render_plist(cfg, interval=iv))
             if loaded:
                 _load_plist(pp, LABEL)
-            _cleanup_legacy_artifacts(cfg)
             if action == "none":
                 action = "rewrite_plist"
     deps = ""  # `deps synced` when this call changed site-packages
@@ -650,6 +641,7 @@ def ensure(cfg: Config) -> dict:
         running = _pump_code(cfg, pid)  # SHA THAT process attested; never a predecessor's
         deployed = _version_signal(cfg)[0]  # SHA on disk now
         # A pump this call just bootstrapped already runs disk code and has not attested yet.
+        stale = None
         if was_loaded:
             # STORM GUARD (replaces the deleted execv's baseline re-capture = one kickstart/deploy):
             # a kickstarted pump attests disk code at its first tick, which clears the drift. Until
@@ -682,7 +674,8 @@ def ensure(cfg: Config) -> dict:
                     )
             else:
                 # Every quiet pass, not only on a stale SHA: the process that fast-forwards still runs the
-                # previous commit's sync rule, so the pass after it applies the deployed one.
+                # previous commit's sync rule, so the pass after it applies the deployed one. The ledger likewise:
+                # a pump that launchd started on new code is not stale, and its ledger may still be the old one.
                 sync_ok, deps = _sync_locked_deps()
                 if not sync_ok:
                     _log.warning(
@@ -693,13 +686,17 @@ def ensure(cfg: Config) -> dict:
                         deployed,
                     )
                     deps = ""
-                elif stale or deps:
-                    _launchctl(
-                        "kickstart", "-k", f"gui/{os.getuid()}/{LABEL}", timeout=_KICKSTART_TIMEOUT
-                    )  # cycle the PUMP onto new code / packages
-                    if action == "none":
-                        action = "kickstart_stale_code" if stale else "kickstart_deps"
-        if deps or studio_fingerprint_changed(deployed):
+                else:
+                    _migrate_ledger(cfg)
+                    if stale or deps:
+                        _launchctl(
+                            "kickstart", "-k", f"gui/{os.getuid()}/{LABEL}", timeout=_KICKSTART_TIMEOUT
+                        )  # cycle the PUMP onto new code / packages
+                        if action == "none":
+                            action = "kickstart_stale_code" if stale else "kickstart_deps"
+                    stale = None
+        # The Studio follows the pump. On newer code than the pump it would meet a ledger that is not migrated yet.
+        if not stale and (deps or studio_fingerprint_changed(deployed)):
             _kickstart_studio_if_present(cfg)
             if action == "none":
                 action = "kickstart_studio"
@@ -828,7 +825,6 @@ def stop(cfg: Config, *, remove: bool = False) -> dict:
             plist_path().unlink(missing_ok=True)
         with contextlib.suppress(OSError):
             keeper_plist_path().unlink(missing_ok=True)
-        _cleanup_legacy_artifacts(cfg)
         out["removed"] = True
     return out
 
@@ -1164,6 +1160,20 @@ def _sync_locked_deps() -> tuple[bool, str]:
     return True, "deps synced"
 
 
+def _migrate_ledger(cfg: Config) -> None:
+    """Have the code on disk bring the ledger to its version, before anything restarts on it. That takes a process of its
+    own: after a fast-forward this one still has the previous code in memory. Nothing to do is the usual case."""
+    argv = [sys.executable, "-m", "fanops.ledger", "migrate"]
+    try:
+        # The folder is named: left to find it, the new process would look where it was started.
+        done = cfg.host.run(argv, timeout=600, env={**cfg.env, "FANOPS_ROOT": str(cfg.root)})
+        failed = _tail(done.stderr, 1) or f"exit {done.returncode}" if done.returncode else ""
+    except (OSError, subprocess.TimeoutExpired) as e:
+        failed = type(e).__name__
+    if failed:
+        raise DeployRefused(f"the ledger was not migrated, and nothing was restarted: {failed}")
+
+
 def _git_code(root: Path, *args: str, timeout: float = 60) -> subprocess.CompletedProcess | None:
     """One git call in the code checkout; None when git is missing or times out."""
     try:
@@ -1173,7 +1183,7 @@ def _git_code(root: Path, *args: str, timeout: float = 60) -> subprocess.Complet
 
 
 class DeployRefused(RuntimeError):
-    """The keeper's ff-only deploy did not land. The message names the blocking files."""
+    """The keeper's deploy did not land: the fast-forward names the files in its way, the migration what stopped it."""
 
 
 # The deploy merge runs no git hook: one that writes a tracked file in the production checkout would make
@@ -1295,6 +1305,10 @@ def _plane_daemon(cfg: Config, *, kickstart: bool = True) -> dict:
         }
     sync_note = sync_note or ens.get("deps", "")  # ensure syncs a settled pump's venv, so this check is fresh
     if was_running and kickstart:
+        try:
+            _migrate_ledger(cfg)
+        except DeployRefused as e:
+            return {"plane": "daemon", "ok": False, "skipped": False, "restarted": False, "detail": str(e)}
         since = datetime.now(UTC)
         kr = _launchctl("kickstart", "-k", f"gui/{os.getuid()}/{LABEL}", timeout=_KICKSTART_TIMEOUT)
         if kr.returncode != 0:
