@@ -234,11 +234,11 @@ def test_retire_source_preserves_live_descendants(tmp_path):
     assert led.is_retired_source("src_y")
     assert led.moments["m"].state is MomentState.retired  # kept but suppressed (live descendant)
     assert "c" in led.clips and "p" in led.posts  # the performance record survives
-    assert led.posts["p"].public_url.startswith("https://")  # genuinely live: https permalink, not leftover dryrun://
+    assert led.posts["p"].public_url.startswith("https://")  # genuinely live: https permalink, not leftover file://
 
 
-def test_retire_source_dryrun_url_is_not_live():
-    # leftover dryrun:// must NOT count as published/live — unconstructible at Post(), so it
+def test_retire_source_a_file_url_is_not_live():
+    # leftover file:// must NOT count as published/live — unconstructible at Post(), so it
     # cannot be a live descendant of retire_source. Owner: Post._enforce_published_url_invariant.
     from pydantic import ValidationError
 
@@ -251,7 +251,7 @@ def test_retire_source_dryrun_url_is_not_live():
             platform=Platform.instagram,
             caption="x",
             state=PostState.published,
-            public_url="dryrun://p",
+            public_url="file://p",
         )
 
 

@@ -733,7 +733,7 @@ class ZernioPoster:
         return ReconciliationRequired("retries_exhausted", f"no verdict after {_MAX_RETRIES} attempts — may be live")
 
     def publish(self, led: Ledger, post_id: str) -> Ledger:
-        """Poster protocol — signature UNCHANGED and shared with dryrun (invariant I-11). The SOLE
+        """Poster protocol — the signature every provider shares (invariant I-11). The SOLE
         site mapping a Zernio create result onto the ledger, so each rule ("a 409 is never failed", "a
         candidate is never a submission_id", "a burnt key moves the send generation") has exactly one owner
         to review."""

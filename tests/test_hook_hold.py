@@ -39,12 +39,7 @@ class _R:
         return self._b
 
 
-LIVE = {"FANOPS_POSTER": "zernio", "ZERNIO_API_KEY": "zk"}
-
-
-def _live(monkeypatch):
-    for name, value in LIVE.items():
-        monkeypatch.setenv(name, value)
+LIVE = {"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "zk"}
 
 
 def _wire(mocker):
@@ -181,12 +176,11 @@ def _outcomes(cfg) -> list[str]:
 # ---- the hold: every publish path, every surface ----
 
 
-def test_publish_due_holds_a_post_whose_clip_lost_its_hook(tmp_path, monkeypatch, mocker):
+def test_publish_due_holds_a_post_whose_clip_lost_its_hook(tmp_path, mocker):
     """Its three tags qualify; only the media holds it. Before U4b the hookless file shipped."""
     from fanops.post.run import publish_due
 
-    _live(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
     _seed(cfg)
     sent = _wire(mocker)
     summary = publish_due(cfg, now=iso_z(NOW))
@@ -197,11 +191,10 @@ def test_publish_due_holds_a_post_whose_clip_lost_its_hook(tmp_path, monkeypatch
     assert "hook_unburned" in _outcomes(cfg)
 
 
-def test_the_claim_holds_it_and_tallies_the_hook(tmp_path, monkeypatch, mocker):
+def test_the_claim_holds_it_and_tallies_the_hook(tmp_path, mocker):
     from fanops.post.run import _publish_one
 
-    _live(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
     _seed(cfg)
     sent = _wire(mocker)
     tally = {}
@@ -211,11 +204,10 @@ def test_the_claim_holds_it_and_tallies_the_hook(tmp_path, monkeypatch, mocker):
     assert held.state is PostState.queued and held.error_reason == UNBURNED
 
 
-def test_publish_now_refuses_a_post_whose_clip_lost_its_hook(tmp_path, monkeypatch, mocker):
+def test_publish_now_refuses_a_post_whose_clip_lost_its_hook(tmp_path, mocker):
     from fanops.studio.actions_publish import publish_now
 
-    _live(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
     _seed(cfg, clock=None)
     sent = _wire(mocker)
     res = publish_now(cfg, "p1", confirmed=True)
@@ -223,12 +215,11 @@ def test_publish_now_refuses_a_post_whose_clip_lost_its_hook(tmp_path, monkeypat
     assert sent == [] and Ledger.load(cfg).posts["p1"].state is PostState.queued
 
 
-def test_a_post_under_a_failed_render_is_held(tmp_path, monkeypatch, mocker):
+def test_a_post_under_a_failed_render_is_held(tmp_path, mocker):
     """A failed render replaces the clip row (no hook_burn_failed) while the earlier file stays at its path."""
     from fanops.post.run import publish_due
 
-    _live(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
     _seed(cfg, burn_failed=False, clip_state=ClipState.error)
     sent = _wire(mocker)
     summary = publish_due(cfg, now=iso_z(NOW))
@@ -236,18 +227,16 @@ def test_a_post_under_a_failed_render_is_held(tmp_path, monkeypatch, mocker):
     assert Ledger.load(cfg).posts["p1"].error_reason == f"hook_unburned: {CID} (render failed)"
 
 
-def test_every_surface_shows_the_hook_hold(tmp_path, monkeypatch):
-    """Schedule, Publish due, tag exposure, the publish queue, Review, the dryrun preview, doctor and Go Live
+def test_every_surface_shows_the_hook_hold(tmp_path):
+    """Schedule, Publish due, tag exposure, the publish queue, Review, doctor and Go Live
     all ask `send_hold`: the post is held, sends no tags, and is not due or past-due work."""
     from fanops import doctor
-    from fanops.post.dryrun import write_preview
     from fanops.studio import golive
     from fanops.studio.views_review import _surface
     from fanops.studio.views_run import publish_queue
     from fanops.studio.views_schedule import due_publish_plan, schedule_rows, tag_exposure
 
-    _live(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
     now = datetime.now(UTC)
     led, post = _seed(cfg, when=now - timedelta(hours=6), clock=None)
     row = next(r for r in schedule_rows(led, cfg, now=now) if r.post_id == "p1")
@@ -256,8 +245,6 @@ def test_every_surface_shows_the_hook_hold(tmp_path, monkeypatch):
     assert tag_exposure(led, cfg) == {"a": []}
     assert next(r for r in publish_queue(cfg, now=now) if r["post_id"] == "p1")["held"] == UNBURNED
     assert _surface(post, persona=None, now=now, cfg=cfg, led=led).held == UNBURNED
-    write_preview(cfg, post, led)
-    assert json.loads((cfg.scheduled / "p1.json").read_text())["held"] == UNBURNED
     check = doctor._daemon_liveness_check(
         cfg, status_reader=lambda _c, _i: {"installed": True, "loaded": True, "verdict": "ok", "heartbeat_age_s": 30}
     )
@@ -266,7 +253,7 @@ def test_every_surface_shows_the_hook_hold(tmp_path, monkeypatch):
     assert not res.ok and "past-due" not in res.error and "tick the confirm box" in res.error
 
 
-def test_a_hook_held_post_is_never_read_as_a_failure(tmp_path, monkeypatch, mocker):
+def test_a_hook_held_post_is_never_read_as_a_failure(tmp_path, mocker):
     """The hook hold rides error_reason on a QUEUED post, like the tags hold. No error surface may count it,
     bucket it, retry it or reconcile it."""
     from fanops.post.publish_requeue import _requeue_rate_limited_for_daemon, _requeue_transient_failed_for_daemon
@@ -276,8 +263,7 @@ def test_a_hook_held_post_is_never_read_as_a_failure(tmp_path, monkeypatch, mock
     from fanops.studio.views_posted import classify_post_delivery, posted_library
     from fanops.studio.views_schedule import inflight_watch
 
-    _live(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
     _seed(cfg)
     _wire(mocker)
     publish_due(cfg, now=iso_z(NOW))

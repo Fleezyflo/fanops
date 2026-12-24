@@ -16,7 +16,7 @@ import pytest
 from fanops.config import Config
 from fanops.studio import golive
 
-_ENV_KEYS = ("FANOPS_LIVE", "FANOPS_POSTER", "ZERNIO_API_KEY")
+_ENV_KEYS = ("FANOPS_LIVE", "ZERNIO_API_KEY")
 _ENV_BASELINE = {k: os.environ.get(k) for k in _ENV_KEYS}
 
 

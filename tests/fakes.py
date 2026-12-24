@@ -12,8 +12,10 @@ import json
 import subprocess
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import requests
 from requests.adapters import BaseAdapter
@@ -158,3 +160,73 @@ class FakeHost(Host):
     def sleep(self, seconds: float) -> None:
         self.slept.append(seconds)
         self._now += timedelta(seconds=seconds)
+
+
+class LocalZernio(ThreadingHTTPServer):
+    """Zernio on a port of this Mac, for code that calls `requests` itself. `env` turns publishing on and sends there. It
+    takes uploads and posts and keeps both: `videos` by their public address, `created` in the order they came. Its lists
+    are empty, and a post it is asked about is still on its way. `asked` holds every request, "GET /posts/z1". A test's own
+    answer goes into `answers` under that name: `(status, body)`, or a function that is called while the client waits and
+    hangs up by returning None."""
+
+    def __init__(self) -> None:
+        super().__init__(("127.0.0.1", 0), _ZernioAnswers)
+        self.videos: dict[str, bytes] = {}
+        self.created: list[dict] = []
+        self.asked: list[str] = []
+        self.answers: dict[str, tuple[int, dict] | Callable[[], tuple[int, dict] | None]] = {}
+        self.url = f"http://127.0.0.1:{self.server_port}/v2"
+        self.env = {"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "zk", "ZERNIO_API_URL": self.url}
+
+
+class _ZernioAnswers(BaseHTTPRequestHandler):
+    server: LocalZernio
+
+    def _say(self, status: int, body: dict) -> None:
+        said = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Length", str(len(said)))
+        self.end_headers()
+        self.wfile.write(said)
+
+    def _own_answer(self) -> bool:
+        """Whether the test answers this request itself. Notes the request."""
+        name = f"{self.command} {urlsplit(self.path).path.removeprefix('/v2')}"
+        self.server.asked.append(name)
+        own = self.server.answers.get(name)
+        if own is None:
+            return False
+        said = own() if callable(own) else own
+        if said is not None:
+            self._say(*said)
+        return True
+
+    def do_GET(self) -> None:
+        if self._own_answer():
+            return
+        _, _, sid = self.server.asked[-1].partition("/posts/")
+        self._say(200, {"id": sid, "status": "publishing"} if sid else {"data": [], "pagination": {"hasMore": False}})
+
+    def do_POST(self) -> None:
+        sent = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        zernio, n = self.server, len(self.server.videos)
+        if self._own_answer():
+            return
+        if self.path == "/v2/media/uploads":
+            public = f"https://media.zernio.com/m/{n}.mp4"
+            zernio.videos[public] = b""
+            self._say(200, {"id": f"up{n}", "uploadUrl": f"{zernio.url}/put/{n}", "url": public})
+        elif self.path.endswith("/complete"):
+            self._say(200, {"status": "completed"})
+        else:
+            zernio.created.append(json.loads(sent))
+            self._say(202, {"id": f"z{len(zernio.created)}", "status": "publishing"})
+
+    def do_PUT(self) -> None:
+        sent = self.rfile.read(int(self.headers["Content-Length"]))
+        if not self._own_answer():
+            self.server.videos[f"https://media.zernio.com/m/{self.path.rpartition('/')[2]}.mp4"] = sent
+            self._say(200, {})
+
+    def log_message(self, format: str, *args: object) -> None:
+        pass

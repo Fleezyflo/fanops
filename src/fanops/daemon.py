@@ -12,7 +12,7 @@ Two non-negotiable launchd gotchas drive the design:
 macOS-only by intent (operator is on darwin). install/stop raise a clean RuntimeError off-darwin
 rather than silently no-op'ing; a systemd --user sibling is the natural follow-up (the platform
 guard marks the seam). Every `launchctl` call mirrors ingest._run_ffprobe (timeout + typed
-ToolchainMissingError on absence). Backend stays dryrun by default — this never publishes."""
+ToolchainMissingError on absence). Publishing stays off by default — installing it never publishes."""
 
 from __future__ import annotations
 

@@ -3,7 +3,11 @@ import json
 import pytest
 
 from fanops.cli import main
-from tests.conftest import _REAL_CLAUDE_LOGIN_STATUS  # bound at collection, before the autouse stub
+from tests.conftest import (
+    _REAL_CLAUDE_LOGIN_STATUS,  # bound at collection, before the autouse stub
+    on_zernio,
+    run_cli,
+)
 
 
 def test_hashtags_cli_help_is_safari_sidecar(capsys):
@@ -255,7 +259,7 @@ def test_main_has_track_gc(tmp_path, monkeypatch):
 
 
 def test_reconcile_command_skips_without_key(tmp_path, monkeypatch, capsys):
-    # AUDIT H4: `fanops reconcile` needs a key (no live status source in dryrun) — skip cleanly,
+    # AUDIT H4: `fanops reconcile` needs a key (no status source without one) — skip cleanly,
     # like track, rather than crash.
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("BLOTATO_API_KEY", raising=False)
@@ -286,23 +290,14 @@ def test_reconcile_command_skips_without_key(tmp_path, monkeypatch, capsys):
     assert "reconciled" in out
 
 
-def test_reconcile_command_promotes_published(tmp_path, monkeypatch, capsys, mocker):
-    # End-to-end through the CLI with a stubbed status client: a needs_reconcile post with an id
-    # is promoted to published. (Phase-B-followup: cmd_reconcile now binds the status poller via
-    # _default_get_status and polls OUTSIDE a transaction, then applies inside it — so we stub the
-    # poller seam, which exercises the REAL reconcile_posts through the new transactional path,
-    # a stronger check than the old stub-out-reconcile_posts version.)
-    monkeypatch.chdir(tmp_path)
+def test_reconcile_command_promotes_published(tmp_path, zernio):
     from fanops.config import Config
     from fanops.ledger import Ledger
     from fanops.models import Platform, Post, PostState
 
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "k")
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=zernio.env)
+    on_zernio(cfg, "a/instagram")
     led = Ledger.load(cfg)
-    # Instagram: a platform the global zernio serves, so the channel has a provider to poll (a platform it
-    # does not serve resolves to none and is skipped, like publish).
     led.add_post(
         Post(
             id="p",
@@ -317,18 +312,11 @@ def test_reconcile_command_promotes_published(tmp_path, monkeypatch, capsys, moc
         )
     )
     led.save()
-    # cmd_reconcile now delegates to reconcile.reconcile_due, which binds the poller via
-    # _default_get_status there — patch the seam at its definition site (exercises the REAL
-    # reconcile_due -> reconcile_posts transactional path, network pre-polled outside the lock).
-    import fanops.reconcile as rec
-
-    mocker.patch.object(
-        rec, "_default_get_status", return_value=lambda sid: {"status": "published", "publicUrl": "https://x/p"}
-    )
-    rc = main(["reconcile"])
-    assert rc == 0
-    again = Ledger.load(cfg)
-    assert again.posts["p"].state is PostState.published
+    link = "https://www.instagram.com/p/x/"
+    leg = {"platform": "instagram", "status": "published", "platformPostUrl": link}
+    zernio.answers["GET /posts/sub_x"] = 200, {"id": "sub_x", "status": "published", "platforms": [leg]}
+    assert run_cli(cfg, "reconcile") == 0
+    assert Ledger.load(cfg).posts["p"].state is PostState.published
 
 
 def _promote(led):
@@ -439,14 +427,11 @@ def test_preflight_passes_llm_when_claude_present_no_api_key(tmp_path, monkeypat
     # Correctly-configured live cutover: `claude` ON PATH and logged in on the
     # Claude plan, NO ANTHROPIC_API_KEY, zernio + its key. Must pass — the gate never wants an API key.
     monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
     mocker.patch("shutil.which", return_value="/usr/local/bin/claude")
     from fanops.cli import _check_preflight
     from fanops.config import Config
 
-    assert _check_preflight(Config(root=tmp_path)) == 0
+    assert _check_preflight(Config(tmp_path, env={"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "zk"})) == 0
 
 
 def test_preflight_not_logged_in_is_exit_2(tmp_path, monkeypatch, mocker, capsys):
@@ -584,20 +569,18 @@ def test_a_halted_pass_names_the_functions_it_came_through(tmp_path, capsys):
     assert "cmd_run_pass > " in line["at"] and line["at"].endswith("run_lease")
 
 
-def test_run_prints_heartbeat_with_version(tmp_path, monkeypatch, capsys):
+def test_run_prints_heartbeat_with_version(tmp_path, capsys):
     # B5/E2: every `fanops run` must emit a heartbeat line on stdout carrying the fanops version,
     # so a monitor diffing consecutive lines can distinguish 'alive-but-idle' from 'cron is dead'.
     # Today fanops.__version__ is undefined (AttributeError) and no heartbeat line is printed.
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("FANOPS_POSTER", raising=False)  # dryrun backend
     from fanops.config import Config
 
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env={})
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(
         json.dumps({"accounts": [{"handle": "@x", "account_id": "1", "platforms": ["instagram"], "status": "active"}]})
     )
-    assert main(["run", "--base-time", "2026-06-02T18:00:00Z"]) == 0
+    assert run_cli(cfg, "run", "--base-time", "2026-06-02T18:00:00Z") == 0
     out = capsys.readouterr().out
     import fanops
 
@@ -611,7 +594,7 @@ def _heartbeat_value(out: str) -> str:
     return json.loads(line)["heartbeat"]
 
 
-def test_run_heartbeat_timestamp_changes_between_runs(tmp_path, monkeypatch, capsys):
+def test_run_heartbeat_timestamp_changes_between_runs(tmp_path, capsys):
     # B5/E2 (mutation-proven dead-man's-switch): the heartbeat ts is the load-bearing signal — an
     # external monitor diffing consecutive lines reads 'cron is dead' iff the ts STOPS advancing.
     # The hollow committed test only checks the constant JSON key "heartbeat" is present, which a
@@ -621,19 +604,17 @@ def test_run_heartbeat_timestamp_changes_between_runs(tmp_path, monkeypatch, cap
     # invocations always differ; we also assert each is a parseable ISO timestamp, not a constant.)
     from datetime import datetime
 
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("FANOPS_POSTER", raising=False)  # dryrun backend
     from fanops.config import Config
 
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env={})
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(
         json.dumps({"accounts": [{"handle": "@x", "account_id": "1", "platforms": ["instagram"], "status": "active"}]})
     )
 
-    assert main(["run", "--base-time", "2026-06-02T18:00:00Z"]) == 0
+    assert run_cli(cfg, "run", "--base-time", "2026-06-02T18:00:00Z") == 0
     hb1 = _heartbeat_value(capsys.readouterr().out)
-    assert main(["run", "--base-time", "2026-06-02T18:00:00Z"]) == 0
+    assert run_cli(cfg, "run", "--base-time", "2026-06-02T18:00:00Z") == 0
     hb2 = _heartbeat_value(capsys.readouterr().out)
 
     # both are real ISO timestamps (a frozen constant string would not be monotonic) ...
@@ -1179,27 +1160,31 @@ def test_gc_surfaces_oserror_not_silent(tmp_path, monkeypatch, capsys, mocker):
     assert "gc:" in err and "old_clip.mp4" in err  # the failed removal is surfaced, not silent
 
 
-def test_run_learn_block_logs_auth_error_with_type_name(tmp_path, monkeypatch, mocker):
-    # FIX 10: the learn block's `except Exception as e:` logged everything at one level, so a swallowed
-    # AuthError looked like a transient 5xx. The log entry must include the exception TYPE name so an
-    # auth failure in the learn pass is distinguishable in run.log.
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "k-test")
-    from fanops.errors import ZernioAuthError
-
-    mocker.patch("fanops.cli_run.pull_metrics", side_effect=ZernioAuthError("zernio 401 — bad key"))
+def test_run_learn_block_logs_auth_error_with_type_name(tmp_path, zernio):
+    # FIX 10: a refused key in the learn pass is named in run.log, so it reads as what it is and not as a passing 5xx.
     from fanops.config import Config
+    from fanops.ledger import Ledger
+    from fanops.models import Platform, Post, PostState
 
-    cfg = Config(root=tmp_path)
-    cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(
-        json.dumps({"accounts": [{"handle": "@x", "account_id": "1", "platforms": ["instagram"], "status": "active"}]})
-    )
-    rc = main(["run", "--base-time", "2026-06-02T18:00:00Z"])
-    assert rc == 0  # learn hiccup is swallowed (run stays 0)
-    log = cfg.log_path.read_text() if cfg.log_path.exists() else ""
-    assert "ZernioAuthError" in log  # the type name is in the breadcrumb
+    cfg = Config(tmp_path, env=zernio.env)
+    on_zernio(cfg, "x/instagram", account_id="1")
+    with Ledger.transaction(cfg) as led:
+        led.add_post(
+            Post(
+                id="p",
+                parent_id="c",
+                account="x",
+                account_id="1",
+                platform=Platform.instagram,
+                caption="x",
+                state=PostState.published,
+                submission_id="z1",
+                public_url="https://www.instagram.com/p/x/",
+            )
+        )
+    zernio.answers["GET /metrics/posts"] = 401, {}
+    assert run_cli(cfg, "run", "--base-time", "2026-06-02T18:00:00Z") == 0  # the run goes on
+    assert "ZernioAuthError" in cfg.log_path.read_text()
 
 
 def test_main_hashtags_refresh_writes_the_cache_failopen(tmp_path, monkeypatch, capsys):

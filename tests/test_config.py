@@ -102,49 +102,8 @@ def test_dirs(tmp_path):
     assert c.reports == tmp_path / "MohFlow-FanOps" / "07_reports"
 
 
-def test_poster_default_dryrun(monkeypatch, tmp_path):
-    monkeypatch.delenv("FANOPS_POSTER", raising=False)
-    assert Config(root=tmp_path).poster_backend == "dryrun"
-
-
-def test_poster_env_and_key_trimmed(monkeypatch, tmp_path):
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "  abc123\n")  # surrounding ws only
-    c = Config(root=tmp_path)
-    assert c.poster_backend == "zernio" and c.zernio_api_key == "abc123"
-
-
-def test_poster_backend_known_values_pass_through(monkeypatch, tmp_path):
-    for v in ("dryrun", "zernio"):
-        monkeypatch.setenv("FANOPS_POSTER", v)
-        assert Config(root=tmp_path).poster_backend == v
-
-
-def test_poster_backend_unknown_falls_back_to_dryrun(monkeypatch, tmp_path):
-    # W4: a typo'd backend must resolve to dryrun — get_poster falls back to DryRunPoster for any
-    # unrecognized value, so a typo would otherwise show a LIVE banner while posting NOTHING.
-    monkeypatch.setenv("FANOPS_POSTER", "zernoi")  # typo of "zernio"
-    c = Config(root=tmp_path)
-    monkeypatch.setenv("ZERNIO_API_KEY", "k")
-    assert c.poster_backend == "dryrun"
-    assert c.is_live_backend is False  # so the banner shows dryrun, never a false LIVE
-
-
-def test_retired_poster_value_degrades_like_any_unknown(monkeypatch, tmp_path):
-    # FANOPS_POSTER=postiz names a retired backend: it is just an unknown value now (W4) — dryrun, never
-    # live, never a backend with creds, whatever POSTIZ_API_KEY the .env still carries.
-    monkeypatch.setenv("FANOPS_POSTER", "postiz")
-    monkeypatch.setenv("POSTIZ_API_KEY", "k")
-    monkeypatch.delenv("FANOPS_LIVE", raising=False)
-    c = Config(root=tmp_path)
-    assert c.poster_backend == "dryrun"
-    assert c.is_live is False and c.is_live_backend is False
-    assert c.backend_has_creds("postiz") is False
-
-
-def test_poster_backend_trims_whitespace(monkeypatch, tmp_path):
-    monkeypatch.setenv("FANOPS_POSTER", "  zernio\n")  # a .env value can carry surrounding ws
-    assert Config(root=tmp_path).poster_backend == "zernio"
+def test_zernio_key_is_trimmed(tmp_path):
+    assert Config(tmp_path, env={"ZERNIO_API_KEY": "  abc123\n"}).zernio_api_key == "abc123"
 
 
 def test_llm_model_for_defaults_to_each_calls_tier(monkeypatch, tmp_path):
@@ -153,29 +112,14 @@ def test_llm_model_for_defaults_to_each_calls_tier(monkeypatch, tmp_path):
     assert [c.llm_model_for(k) for k in ("moments", "moment_hooks", "captions")] == ["opus", "opus", "sonnet"]
 
 
-def test_is_live_backend_requires_backend_and_key(monkeypatch, tmp_path):
-    # Stage-6 audit: the "live backend + key" guard gates the learning passes and reconcile at
-    # three sites — one property is its single home so the definition of "live" can't drift.
-    monkeypatch.delenv("FANOPS_POSTER", raising=False)
-    monkeypatch.setenv("ZERNIO_API_KEY", "k")
-    assert Config(root=tmp_path).is_live_backend is False  # dryrun: never live, key or not
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.delenv("ZERNIO_API_KEY", raising=False)
-    assert Config(root=tmp_path).is_live_backend is False  # live backend but NO key
-    monkeypatch.setenv("ZERNIO_API_KEY", "k")
-    assert Config(root=tmp_path).is_live_backend is True
-
-
-def test_is_live_backend_logs_when_registry_unreadable(monkeypatch, tmp_path, caplog):
-    # high: is_live + no global creds falls through to per-channel readiness; a TORN accounts.json
-    # (load_accounts_safe err) froze the learn/reconcile passes by returning False with NO signal — the
-    # operator saw learning frozen and no reason. Keep the fail-safe False, but log WHY.
-    monkeypatch.setenv("FANOPS_LIVE", "1")  # operator intends live
-    monkeypatch.delenv("FANOPS_POSTER", raising=False)  # dryrun global -> no backend creds -> fall through
-    monkeypatch.setattr("fanops.accounts.load_accounts_safe", lambda cfg: (None, "corrupt accounts.json"))
+def test_is_live_backend_logs_when_registry_unreadable(tmp_path, caplog):
+    # A TORN accounts.json once froze the learn and reconcile passes with NO signal: the operator saw learning
+    # frozen and no reason. It is still not live, and the log says WHY.
+    cfg = Config(tmp_path, env={"FANOPS_LIVE": "1"})
+    cfg.accounts_path.parent.mkdir(parents=True)
+    cfg.accounts_path.write_text("{")
     with caplog.at_level(logging.WARNING):
-        live = Config(root=tmp_path).is_live_backend
-    assert live is False  # still fail-safe (not provably live)
+        assert cfg.is_live_backend is False
     assert any("account" in r.getMessage().lower() for r in caplog.records)
 
 
@@ -390,22 +334,6 @@ def test_settings_bad_numeric_names_field_in_validation_error(tmp_path, monkeypa
     assert "FANOPS_CONCURRENT_WORKERS" in str(ei.value)
 
 
-def test_settings_poster_typo_raises_at_boundary(monkeypatch):
-    from pydantic import ValidationError
-
-    monkeypatch.setenv("FANOPS_POSTER", "zernoi")
-    with pytest.raises(ValidationError) as ei:
-        _validate_settings()
-    assert "FANOPS_POSTER" in str(ei.value)
-    monkeypatch.setenv("FANOPS_POSTER", "postiz")  # a retired backend is unrecognized too
-    with pytest.raises(ValidationError):
-        _validate_settings()
-
-
-def test_settings_poster_empty_ok_at_boundary(tmp_path):
-    assert Config(tmp_path, env={}).settings.poster_backend() == "dryrun"
-
-
 def test_settings_bool_typo_raises_at_boundary(tmp_path):
     with pytest.raises(ControlFileError, match="FANOPS_SMART_FRAMING"):
         _ = Config(tmp_path, env={"FANOPS_SMART_FRAMING": "maybee"}).settings
@@ -519,7 +447,7 @@ def test_config_carries_the_host_it_is_given(tmp_path):
 def test_bool_word_is_tri_state_and_keeps_invalid_distinct_from_unset():
     """The shared parser's whole contract. None means "no recognized word" — it is deliberately
     NOT the same fact as "unset", because Config.is_live has to tell those apart (a present-but-
-    misspelled FANOPS_LIVE must fail to dryrun, never fall through to the poster derivation). A
+    misspelled FANOPS_LIVE is off and warns). A
     caller distinguishes them by testing the raw string for blankness BEFORE reading this None."""
     from fanops.config import bool_word
 
@@ -565,17 +493,10 @@ def test_config_and_settings_share_one_boolean_vocabulary(monkeypatch, tmp_path)
 
 
 def test_config_and_settings_share_one_leaf_ownership():
-    """WP1: one _VALID_BACKENDS (Config + Settings + accounts), scrape parsers already single. Identity — a re-declaration in settings would fail `is`."""
-    from fanops import accounts as accounts_mod
+    """WP1: the scrape parsers are single. Identity — a re-declaration in settings would fail `is`."""
     from fanops import settings as settings_mod
-    from fanops.config import (
-        _VALID_BACKENDS,
-        parse_scrape_cap,
-        parse_scrape_delay,
-    )
+    from fanops.config import parse_scrape_cap, parse_scrape_delay
 
-    assert settings_mod._VALID_BACKENDS is _VALID_BACKENDS
-    assert accounts_mod._VALID_BACKENDS is _VALID_BACKENDS
     assert settings_mod.parse_scrape_delay is parse_scrape_delay
     assert settings_mod.parse_scrape_cap is parse_scrape_cap
 

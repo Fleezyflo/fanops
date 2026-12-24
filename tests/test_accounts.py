@@ -602,7 +602,7 @@ def test_remove_account_drops_only_target_preserves_siblings(tmp_path):
     _seed(
         cfg,
         [
-            {"handle": "@TBD-1", "account_id": "dryrun", "platforms": ["instagram"], "status": "active"},
+            {"handle": "@TBD-1", "account_id": "9", "platforms": ["instagram"], "status": "active"},
             {"handle": "@keep", "account_id": "x", "platforms": ["tiktok"], "status": "active", "note": "keep me"},
         ],
     )

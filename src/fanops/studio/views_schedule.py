@@ -68,7 +68,6 @@ class ScheduleRow:
     lane: str = ""  # due | upcoming | inflight | recent — Schedule three-lane bucket
     delivery: str = ""  # classify_post_delivery — unified state-honesty label for badges
     submission_id: str | None = None  # inflight: backend id the reconciler polls
-    backend: str = ""  # per-channel effective provider (not the legacy global)
     error_reason: str | None = None  # inflight/failed: last reconcile or publish error (truncated in UI)
     suggested_time: str | None = None  # P1: ONE deterministic strictly-future suggestion (surface_time
     # index=0), set ONLY for editable rows; read-only past rows carry None.
@@ -174,7 +173,6 @@ def schedule_rows(
         state = p.state.value
         lane = _schedule_lane(p, now)
         editable = p.state is PostState.queued and lane != "inflight" and not imm
-        backend = accts.effective_provider(p.account, p.platform) or cfg.poster_backend or "dryrun"
         row = ScheduleRow(
             post_id=p.id,
             scheduled_time=p.scheduled_time,
@@ -188,7 +186,6 @@ def schedule_rows(
             lane=lane,
             delivery=classify_post_delivery(p),
             submission_id=p.submission_id,
-            backend=backend,
             error_reason=(p.error_reason or "")[:120] or None,
             suggested_time=suggest_time(cfg, p, now=now) if editable else None,
             batch_id=p.batch_id,

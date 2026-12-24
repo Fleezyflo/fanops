@@ -319,8 +319,8 @@ def test_posted_link_is_a_labeled_affordance_not_a_raw_url(tmp_path):
     assert ">https://insta/p_live<" not in html  # the raw URL is NO LONGER the visible link text
 
 
-def test_posted_link_dryrun_row_labels_no_link_not_pending(tmp_path):
-    """published + dryrun:// cannot rest — /posted must not list a dryrun chip next to a live permalink."""
+def test_posted_lists_no_post_with_a_file_url(tmp_path):
+    """published + file:// cannot rest, so /posted has only the live permalink."""
     from pydantic import ValidationError
 
     with pytest.raises(ValidationError):
@@ -333,7 +333,7 @@ def test_posted_link_dryrun_row_labels_no_link_not_pending(tmp_path):
             caption="fire",
             state=PostState.published,
             scheduled_time="2026-06-01T00:00:00Z",
-            public_url="dryrun://p_nourl",
+            public_url="file://p_nourl",
             metrics={LIFT_SCORE: 0.5},
         )
     cfg = Config(root=tmp_path)
@@ -341,7 +341,6 @@ def test_posted_link_dryrun_row_labels_no_link_not_pending(tmp_path):
     html = _client(cfg).get("/posted").data.decode()
     assert "https://insta/p_live" in html
     assert "/posts/repost/p_nourl" not in html
-    assert ">dryrun<" not in html
 
 
 # ── MOL-51: per-row action weights ranked deliberately (U8: repost actions folded into one menu) ──────

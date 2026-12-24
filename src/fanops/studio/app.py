@@ -164,7 +164,7 @@ def create_app(cfg: Config) -> Flask:
         # by default (a non-Review surface / a partial swap with no request args) -> url_for drops them.
         # M5: inject `cfg` globally so templates can read cfg.is_live for the Posted-tab system-mode banner
         # (and any future banner that surfaces system state). Single source of truth — never recomputed
-        # per surface, never out of sync with the running deployment's live/dryrun state.
+        # per surface, never out of sync with whether publishing is on.
         acct = _account_arg()
         review_nav = {"view": "account", "focus": 1}
         if acct:
@@ -338,8 +338,6 @@ def create_app(cfg: Config) -> Flask:
             rows=page.items,
             page=page,
             tab="publish",
-            # R3-followup UI-LIE-FIX: per-channel truth, not the legacy global.
-            backend=views._publish_mode_label(cfg),
             **_row_chips(rows_full, "publish_panel", account),
         )
 
@@ -352,8 +350,7 @@ def create_app(cfg: Config) -> Flask:
     @app.post("/publish/now/<post_id>")
     def do_publish_now(post_id):
         # Milestone 5 (publish in the UI): ship ONE reviewed post immediately via the same poster path
-        # the pipeline uses — dryrun marks it published locally; a live backend posts (same confirm
-        # checkbox as the Run actions). Ignores the post's future schedule (the operator clicked ship).
+        # the pipeline uses (same confirm checkbox as the Run actions). Ignores the post's future schedule (the operator clicked ship).
         return render_template(
             "_result.html",
             result=actions_publish.publish_now(cfg, post_id, confirmed=bool(request.form.get("confirm"))),

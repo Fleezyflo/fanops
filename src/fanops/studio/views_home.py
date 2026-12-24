@@ -39,10 +39,6 @@ class HomeStatus:  # Face 2: the GET / status-home read-model (read-only, no sec
 
 
 def _post_live_today(p, now: datetime) -> bool:
-    from fanops.studio.views_posted import _classify_channel
-
-    if _classify_channel(p.public_url) != "live":
-        return False
     t = p.published_at or p.scheduled_time
     if not t:
         return False
@@ -112,15 +108,8 @@ def metrics_stale_hint(cfg: Config) -> bool:
     """True when live trackable posts exist but most lack analyzed metrics."""
     if not cfg.is_live:
         return False
-    from fanops.studio.views_posted import _classify_channel
-
     led = Ledger.load(cfg)
-    live = [
-        p
-        for p in led.posts.values()
-        if p.state in (PostState.published, PostState.analyzed)
-        and _classify_channel(getattr(p, "public_url", None)) == "live"
-    ]
+    live = led.posts_in_state(PostState.published) + led.posts_in_state(PostState.analyzed)
     if len(live) < 2:
         return False
     thin = sum(1 for p in live if (p.metrics or {}).get("lift_score") is None)
@@ -192,7 +181,7 @@ def home_status(cfg: Config) -> HomeStatus:
     from fanops.studio import views_golive
 
     accounts = views_golive.golive_accounts(cfg)  # once-bound, already fail-open (no build_health_report on /)
-    mode = _views._publish_mode_label(cfg)  # provider-aware (M3); 'dryrun' when not live
+    mode = _views._publish_mode_label(cfg)  # provider-aware (M3); 'off' while publishing is off
     try:
         led = _views.led_for_request(cfg)
         att = led.attention_counts()  # T2.5: the OWNED worklist, loaded ONCE for this view — never per row
@@ -203,14 +192,7 @@ def home_status(cfg: Config) -> HomeStatus:
             for p in led.posts.values()
             if p.state in (PostState.published, PostState.analyzed) and _post_live_today(p, datetime.now(UTC))
         )
-        from fanops.studio.views_posted import _classify_channel
-
-        live_trackable = sum(
-            1
-            for p in led.posts.values()
-            if p.state in (PostState.published, PostState.analyzed)
-            and _classify_channel(getattr(p, "public_url", None)) == "live"
-        )
+        live_trackable = st[PostState.published] + st[PostState.analyzed]
         failed = st[PostState.failed]
         from fanops.studio.views_posted import failure_rollup
 

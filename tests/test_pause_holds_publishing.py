@@ -20,6 +20,7 @@ from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState
 from fanops.pipeline_run import _paused_path, set_paused
 from fanops.timeutil import iso_z
+from tests.conftest import on_zernio
 
 _LIVE_URL = "https://www.instagram.com/reel/AAA/"
 
@@ -28,16 +29,8 @@ def _live_root(tmp_path, monkeypatch):
     """A live Zernio root with one approved post due now and three qualifying tags, every send seam recorded:
     the poster, the media upload and the Studio health probe. Reconcile is recorded and does nothing: it only
     polls posts already submitted, and this file is about the send."""
-    monkeypatch.setenv("FANOPS_LIVE", "1")
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
-    cfg = Config(root=tmp_path)
-    cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(
-        json.dumps(
-            {"accounts": [{"handle": "@a", "account_id": "98432", "platforms": ["instagram"], "status": "active"}]}
-        )
-    )
+    cfg = Config(tmp_path, env={"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "zk"})
+    on_zernio(cfg, "a/instagram", account_id="98432")
     f = cfg.clips / "c1.mp4"
     f.parent.mkdir(parents=True, exist_ok=True)
     f.write_bytes(b"V")

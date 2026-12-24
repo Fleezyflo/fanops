@@ -44,6 +44,7 @@ def _seed(cfg, *, pid="p1", state=PostState.queued, account_id="ig_integ_1", whe
                         "platforms": ["instagram"],
                         "status": "active",
                         "integrations": {"instagram": "ig_integ_1"},
+                        "backends": {"instagram": "zernio"},
                     }
                 ]
             }
@@ -181,11 +182,8 @@ def test_due_publish_plan_ignores_planned_account(tmp_path):
     assert plan.due == 0
 
 
-def test_publish_due_bucket_live_requires_confirm(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_LIVE", "1")
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "sk_test")
-    cfg = Config(root=tmp_path)
+def test_publish_due_bucket_live_requires_confirm(tmp_path):
+    cfg = Config(tmp_path, env={"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "sk_test"})
     past = _z(_NOW - timedelta(hours=1))
     _seed(cfg, pid="p1", when=past)
     qualify_all(cfg)  # U3: due work is a post that sends (real clock: no now)
@@ -203,11 +201,8 @@ class _Probe:
         return self._b
 
 
-def test_publish_due_bucket_blocks_when_zernio_unhealthy(tmp_path, monkeypatch, mocker):
-    monkeypatch.setenv("FANOPS_LIVE", "1")
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
-    cfg = Config(root=tmp_path)
+def test_publish_due_bucket_blocks_when_zernio_unhealthy(tmp_path, mocker):
+    cfg = Config(tmp_path, env={"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "zk"})
     past = _z(_NOW - timedelta(hours=1))
     _seed(cfg, pid="p1", when=past)
     qualify_all(cfg, now=_NOW)  # U3: due work is a post that sends
@@ -226,15 +221,13 @@ def test_schedule_due_lane_badges_due(tmp_path):
     assert "state-queued" not in row
 
 
-def test_schedule_shows_approve_not_ship_and_publish_due(tmp_path, monkeypatch):
-    cfg = Config(root=tmp_path)
+def test_schedule_shows_approve_not_ship_and_publish_due(tmp_path):
+    cfg = Config(tmp_path, env={})
     past = _z(_NOW - timedelta(hours=1))
     _seed(cfg, pid="p1", when=past)
     qualify_all(cfg)  # U3: "Publish due" counts posts that send (real clock)
     html = _client(cfg).get("/schedule").data.decode()
     assert "schedule-guard" in html
-    monkeypatch.setenv("FANOPS_LIVE", "1")
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "k")
+    cfg.env = {"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "k"}
     html_live = _client(cfg).get("/schedule").data.decode()
     assert "Publish due" in html_live

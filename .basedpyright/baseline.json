@@ -198,14 +198,6 @@
                     "endColumn": 14,
                     "lineCount": 1
                 }
-            },
-            {
-                "code": "reportReturnType",
-                "range": {
-                    "startColumn": 15,
-                    "endColumn": 16,
-                    "lineCount": 1
-                }
             }
         ],
         "./src/fanops/daemon.py": [
@@ -820,26 +812,6 @@
                 }
             }
         ],
-        "./src/fanops/post/__init__.py": [
-            {
-                "code": "reportReturnType",
-                "range": {
-                    "startColumn": 15,
-                    "endColumn": 40,
-                    "lineCount": 1
-                }
-            }
-        ],
-        "./src/fanops/post/media.py": [
-            {
-                "code": "reportCallIssue",
-                "range": {
-                    "startColumn": 48,
-                    "endColumn": 51,
-                    "lineCount": 1
-                }
-            }
-        ],
         "./src/fanops/post/metrics/zernio_read.py": [
             {
                 "code": "reportArgumentType",
@@ -1126,22 +1098,6 @@
                 "range": {
                     "startColumn": 11,
                     "endColumn": 18,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportMissingImports",
-                "range": {
-                    "startColumn": 11,
-                    "endColumn": 18,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportMissingImports",
-                "range": {
-                    "startColumn": 11,
-                    "endColumn": 25,
                     "lineCount": 1
                 }
             }

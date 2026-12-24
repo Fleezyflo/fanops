@@ -1,7 +1,7 @@
 """The posted caption is one sentence plus exactly three tags from `tag_line` (U3).
 
 Transcript + scrape client finishes the lock; caption request, ingest and mint store the sentence
-and the caption-time picks. Studio review, dryrun and Zernio content all carry the
+and the caption-time picks. Studio review and Zernio content carry the
 same composed line: the stored sentence, hashes stripped, plus the three tags the clip names that are
 active on the post's platform. The lock and the stored tags never reach the wire.
 """
@@ -118,28 +118,17 @@ def _lineage(cfg, *, sid="src_1", clip_id="seed0", clip_state=ClipState.rendered
     return led, sid, clip_id
 
 
-def _vendor_text(cfg, led, post, monkeypatch, mocker):
-    from fanops.post.dryrun import DryRunPoster
+def _vendor_text(cfg, led, post, zernio):
+    """The text Zernio gets for this post."""
     from fanops.post.zernio import ZernioPoster
 
-    DryRunPoster(cfg).publish(led, post.id)
-    dry = json.loads((cfg.scheduled / f"{post.id}.json").read_text())["text"]
     post.media_urls = ["https://media.zernio.com/m/x.mp4"]
-    monkeypatch.setenv("ZERNIO_API_KEY", "sk_test")
-    sent: list[tuple[str, dict]] = []
-
-    def _post(url, **kw):
-        sent.append((url, kw.get("json") or {}))
-        return _R(202, {"id": "ok", "status": "publishing"})
-
-    mocker.patch("fanops.post.zernio.requests.post", side_effect=_post)
     ZernioPoster(cfg)._create(led.posts[post.id], led)
-    zernio = next(body["content"] for url, body in sent if "zernio" in url)
-    return dry, zernio
+    return zernio.created[-1]["content"]
 
 
-def test_lock_to_vendor_is_one_sentence_and_those_tags(tmp_path, mocker, monkeypatch):
-    cfg = Config(root=tmp_path)
+def test_lock_to_vendor_is_one_sentence_and_those_tags(tmp_path, mocker, zernio):
+    cfg = Config(tmp_path, env=zernio.env)
     _accounts(cfg)
     clip_id = _untagged_clip_id()
     led, sid, clip_id = _lineage(cfg, clip_id=clip_id)
@@ -208,15 +197,14 @@ def test_lock_to_vendor_is_one_sentence_and_those_tags(tmp_path, mocker, monkeyp
     assert surface.approve_caption == want
     assert surface.hashtags == list(TAGS)
     assert [row.tag for row in surface.shipped_tags] == list(TAGS)
-    dry, zernio = _vendor_text(cfg, led, post, monkeypatch, mocker)
-    assert dry == zernio == want
+    assert _vendor_text(cfg, led, post, zernio) == want
     assert not set(shipped) & set(want.split()) and "#offlock" not in want
 
 
-def test_finished_empty_lock_forecasts_the_bare_sentence_and_holds(tmp_path, mocker, monkeypatch):
+def test_finished_empty_lock_forecasts_the_bare_sentence_and_holds(tmp_path, mocker, zernio):
     from fanops.tag_line import tag_line
 
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=zernio.env)
     _accounts(cfg)
     led, sid, clip_id = _lineage(cfg, clip_id=_untagged_clip_id())
     client = _Client({"quiet": [_Hit("quiet")]}, media_by_tag={"#quiet": [_Media(1, "")]})
@@ -248,8 +236,7 @@ def test_finished_empty_lock_forecasts_the_bare_sentence_and_holds(tmp_path, moc
     surface = _surface(post, persona=None, now=NOW, cfg=cfg, led=led)
     assert surface.caption == SENTENCE and surface.approve_caption == SENTENCE
     assert surface.hashtags == [] and surface.tag_sources == {}
-    dry, zernio = _vendor_text(cfg, led, post, monkeypatch, mocker)
-    assert dry == zernio == SENTENCE  # the forecast: no stored hash, no tag
+    assert _vendor_text(cfg, led, post, zernio) == SENTENCE  # the forecast: no stored hash, no tag
     assert "#" not in SENTENCE
     assert tag_line(cfg, led, post).reason.startswith("tags_incomplete: 0/3")  # and the claim would hold it
 
@@ -397,19 +384,6 @@ def _ig_offlock(cfg, *, pid, state, public_url=None, hook=None, seed=False):
     return led, clip_id, post
 
 
-def _zernio_leg(monkeypatch, mocker):
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "sk_test")
-    sent = {}
-
-    def _post(url, **kw):
-        sent["json"] = kw.get("json") or {}
-        return _R(202, {"id": "z_1", "status": "publishing"})
-
-    post_mock = mocker.patch("fanops.post.zernio.requests.post", side_effect=_post)
-    return sent, post_mock
-
-
 def _lock(cfg, sid, tags):
     p = source_tag_locks_path(cfg)
     p.parent.mkdir(parents=True, exist_ok=True)
@@ -422,11 +396,10 @@ def _lock(cfg, sid, tags):
     )
 
 
-def test_youtube_review_matches_payload_and_preview(tmp_path, monkeypatch):
+def test_youtube_review_matches_payload(tmp_path, monkeypatch):
     from youtube_fakes import SESSION, TOKEN, google, grant, ok
 
     from fanops.caption_compose import _youtube_tags
-    from fanops.post.dryrun import write_preview
     from fanops.post.youtube import YouTubePoster
 
     cfg = Config(root=tmp_path)
@@ -461,12 +434,6 @@ def test_youtube_review_matches_payload_and_preview(tmp_path, monkeypatch):
     surface = _surface(post, persona=None, now=NOW, cfg=cfg, led=led)
     assert surface.caption == "They slept on the pocket." and surface.approve_caption == want
     assert surface.hashtags == labels
-    before = (post.state, post.submission_id, post.public_url)
-    write_preview(cfg, post, led)
-    side = json.loads((cfg.scheduled / f"{post.id}.json").read_text())
-    assert side["text"] == want and side["tags"] == labels
-    assert "state" not in side and "submission_id" not in side and "public_url" not in side
-    assert (post.state, post.submission_id, post.public_url) == before
     grant(monkeypatch, "yt_intg")
     api = google(monkeypatch, TOKEN, SESSION, ok({"id": "video_1"}))
     YouTubePoster(cfg).publish(led, post.id)
@@ -474,8 +441,7 @@ def test_youtube_review_matches_payload_and_preview(tmp_path, monkeypatch):
     assert snippet["description"] == want and snippet["tags"] == labels
 
 
-def test_ig_schedule_queue_and_dryrun_match_posted_text(tmp_path):
-    from fanops.post.dryrun import DryRunPoster
+def test_ig_schedule_and_queue_match_posted_text(tmp_path):
     from fanops.studio.views_run import publish_queue
     from fanops.studio.views_schedule import schedule_rows
 
@@ -504,12 +470,6 @@ def test_ig_schedule_queue_and_dryrun_match_posted_text(tmp_path):
     assert next(r for r in rows if r.post_id == post.id).caption == want
     queued = [r for r in publish_queue(cfg, now=NOW) if r["post_id"] == post.id]
     assert queued[0]["caption"] == want
-    DryRunPoster(cfg).publish(led, post.id)
-    body = json.loads((cfg.scheduled / f"{post.id}.json").read_text())
-    assert body["text"] == want and "tags" not in body
-    assert led.posts[post.id].state is PostState.queued
-    assert led.posts[post.id].submission_id is None
-    assert led.posts[post.id].public_url is None
 
 
 def test_edit_composed_box_stores_sentence_and_intersection(tmp_path):
@@ -736,23 +696,20 @@ def test_exposure_counts_the_shipped_line_not_the_stored_tags(tmp_path):
     assert counted == dict.fromkeys(TAGS, 2)  # exposure counts what send_caption ships
 
 
-def test_publish_one_archives_the_send(tmp_path, monkeypatch, mocker):
+def test_publish_one_archives_the_send(tmp_path, zernio):
     from fanops.caption_compose import send_caption
     from fanops.post.run import _publish_one
     from fanops.studio.views_posted import posted_library
 
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=zernio.env)
     led, _clip_id, post = _ig_offlock(
         cfg, pid="p_pub", state=PostState.queued, public_url="https://instagram.com/reel/abc/"
     )
     qualify(cfg, led, post)
     text, send_tags, _entry = send_caption(cfg, led, post)
     assert send_tags == list(TAGS) and "#offlock" not in text and text != post.caption
-    sent, post_mock = _zernio_leg(monkeypatch, mocker)
-    final = _publish_one(cfg, post.id, "zernio")
-    assert final == "published"
-    post_mock.assert_called_once()
-    wire = sent["json"]["content"]
+    assert _publish_one(cfg, post.id, "zernio") == "published"
+    (wire,) = [p["content"] for p in zernio.created]
     assert wire == text
     loaded = Ledger.load(cfg)
     saved = loaded.posts[post.id]

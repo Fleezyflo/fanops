@@ -6,7 +6,6 @@
     {% elif result.detail.outcome is defined %}
       {% if result.detail.outcome == 'live_shipped' %}Shipped live.{% if result.detail.public_url %} <a href="{{ result.detail.public_url }}" target="_blank" rel="noopener">View post ↗</a>{% endif %}
       {% elif result.detail.outcome == 'inflight_submitted' %}Submitted — waiting for link.
-      {% elif result.detail.outcome == 'dryrun_local' %}Nothing published — turn on Go Live first.
       {% elif result.detail.state is defined and result.detail.state == 'published' %}Published.
       {% elif result.detail.published is defined and result.detail.due is defined %}Published {{ result.detail.published }} of {{ result.detail.due }} due.
       {% elif result.detail.outcome == 'failed' and result.detail.state is defined %}Marked failed.

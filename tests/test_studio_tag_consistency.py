@@ -24,7 +24,7 @@ NOTE = (
     "Tags are chosen automatically: 3 per post, named in this clip and active on its platform. "
     "Hashtags typed here are removed."
 )
-_ENV = ("FANOPS_LIVE", "FANOPS_POSTER", "ZERNIO_API_KEY")
+_ENV = ("FANOPS_LIVE", "ZERNIO_API_KEY")
 
 
 @pytest.fixture
@@ -234,25 +234,6 @@ def test_publish_queue_names_why_a_queued_post_is_held(cfg):
     assert (rows["p_held"].get("held") or "").startswith("tags_incomplete: 0/3")
     assert rows["p_ok"].get("held") is None
     assert "tags_incomplete: 0/3" in _client(cfg).get("/publish").data.decode()
-
-
-def test_dryrun_preview_records_why_a_post_is_held(cfg):
-    from fanops.post.dryrun import write_preview
-
-    led = _seed(
-        cfg,
-        [
-            ("p_held", "c1", Platform.instagram, PostState.queued, PAST),
-            ("p_ok", "c2", Platform.instagram, PostState.queued, PAST),
-        ],
-    )
-    qualify(cfg, led, led.posts["p_ok"])
-    for pid in ("p_held", "p_ok"):
-        write_preview(cfg, led.posts[pid], led)
-    held = json.loads((cfg.scheduled / "p_held.json").read_text())
-    sends = json.loads((cfg.scheduled / "p_ok.json").read_text())
-    assert held.get("held", "").startswith("tags_incomplete: 0/3")
-    assert "held" not in sends
 
 
 def test_due_publish_plan_counts_only_posts_that_send(cfg):

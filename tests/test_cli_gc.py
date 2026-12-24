@@ -8,6 +8,7 @@ from fanops.cli import cmd_gc
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import PostState
+from tests.conftest import run_cli
 
 
 @pytest.mark.parametrize(
@@ -24,58 +25,6 @@ def test_gc_exit_code_by_keep_days(tmp_path, keep_days, exit_code):
 
 def test_gc_rejects_negative_keep_days(tmp_path):
     assert cmd_gc(Config(root=tmp_path), -5) == 2
-
-
-# ---- content-lifecycle Phase 3: gc default from cfg.gc_keep_days + 05_scheduled cleanup ----
-def test_gc_cli_default_uses_cfg_keep_days(monkeypatch, tmp_path):
-    # `fanops gc` with NO --keep-days resolves to cfg.gc_keep_days (not the old hardcoded 30).
-    import json
-    import os
-    import time
-
-    from fanops.cli import main
-
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("FANOPS_GC_KEEP_DAYS", "7")
-    cfg = Config(root=tmp_path)
-    Ledger.load(cfg).save()
-    cfg.scheduled.mkdir(parents=True, exist_ok=True)
-    old = cfg.scheduled / "old.json"
-    recent = cfg.scheduled / "recent.json"
-    old.write_text(json.dumps({"x": 1}))
-    recent.write_text(json.dumps({"x": 2}))
-    old_t = time.time() - 10 * 86400
-    rec_t = time.time() - 3 * 86400
-    os.utime(old, (old_t, old_t))
-    os.utime(recent, (rec_t, rec_t))
-    assert main(["gc"]) == 0
-    assert not old.exists() and recent.exists()
-    assert main(["gc", "--keep-days", "2"]) == 0
-    assert not recent.exists()
-
-
-def test_gc_cleans_scheduled_payloads(tmp_path):
-    # content-lifecycle Phase 3: gc removes OLD 05_scheduled/*.json dryrun payloads (older than cutoff),
-    # keeps recent ones, and NEVER touches 06_published/ (the durable archive).
-    import json
-    import os
-    import time
-
-    cfg = Config(root=tmp_path)
-    cfg.scheduled.mkdir(parents=True, exist_ok=True)
-    cfg.published.mkdir(parents=True, exist_ok=True)
-    old = cfg.scheduled / "old.json"
-    old.write_text(json.dumps({"x": 1}))
-    new = cfg.scheduled / "new.json"
-    new.write_text(json.dumps({"x": 2}))
-    keeper = cfg.published / "2026-06-01" / "p.json"
-    keeper.parent.mkdir(parents=True, exist_ok=True)
-    keeper.write_text("{}")
-    old_t = time.time() - 40 * 86400
-    os.utime(old, (old_t, old_t))  # 40 days old -> swept at keep_days=30
-    assert cmd_gc(cfg, 30) == 0
-    assert not old.exists() and new.exists()  # old removed, recent kept
-    assert keeper.exists()  # published archive untouched
 
 
 # ---- T3.9: the clip sweep reclaims by DERIVED disposition, with the live-post pin carried in ----
@@ -193,3 +142,15 @@ def test_gc_leaves_a_live_lineage_alone(tmp_path):
     cfg, f = _gc_fixture(tmp_path, clip_state=ClipState.queued, moment_state=MomentState.clipped)
     assert cmd_gc(cfg, 30) == 0
     assert f.exists()
+
+
+def test_gc_without_keep_days_takes_the_setting(tmp_path):
+    from fanops.models import ClipState, MomentState
+
+    cfg, f = _gc_fixture(tmp_path, clip_state=ClipState.retired, moment_state=MomentState.retired, days_old=10)
+    cfg.env = {"FANOPS_GC_KEEP_DAYS": "14"}
+    assert run_cli(cfg, "gc") == 0
+    assert f.exists()
+    cfg.env = {"FANOPS_GC_KEEP_DAYS": "7"}
+    assert run_cli(cfg, "gc") == 0
+    assert not f.exists()

@@ -14,6 +14,8 @@ from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, 
 from fanops.tag_line import _judge as _real_judge  # bound before the autouse _hermetic_llm stubs it
 from fanops.timeutil import iso_z
 
+LIVE = {"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "zk"}
+
 NOW = datetime(2026, 12, 16, 12, 0, tzinfo=UTC)
 SENTENCE = "He said it in Damascus first."
 _ACCOUNT_ID = {Platform.instagram: "ig_1", Platform.tiktok: "tt_1", Platform.youtube: "yt_1"}
@@ -27,11 +29,6 @@ class _R:
 
     def json(self):
         return self._b
-
-
-def _live(monkeypatch):
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
 
 
 def _wire(mocker):
@@ -125,13 +122,12 @@ def _post(
 # ---- the four negative controls: each is red on the pre-U3 send path ----
 
 
-def test_empty_lock_never_ships_the_stored_hashes(tmp_path, monkeypatch, mocker):
+def test_empty_lock_never_ships_the_stored_hashes(tmp_path, mocker):
     """Before U3 a finished empty lock shipped the stored caption, persona hashes and all."""
     from fanops.caption_compose import send_caption
     from fanops.post.run import publish_due
 
-    _live(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
     _post(cfg, caption="#persona1 #persona2", hashtags=["#persona1", "#persona2"])
     side = cfg.control / "source_tag_locks.json"
     side.parent.mkdir(parents=True, exist_ok=True)
@@ -147,11 +143,10 @@ def test_empty_lock_never_ships_the_stored_hashes(tmp_path, monkeypatch, mocker)
     assert "#persona" not in text and tags == []
 
 
-def test_two_qualifying_tags_hold_the_post_in_its_slot(tmp_path, monkeypatch, mocker):
+def test_two_qualifying_tags_hold_the_post_in_its_slot(tmp_path, mocker):
     from fanops.post.run import publish_due
 
-    _live(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
     when = NOW - timedelta(days=2)  # long past the catch-up grace: a send would be re-slotted
     led, post = _post(cfg, when=when)
     qualify(cfg, led, post, TAGS[:2], now=NOW)
@@ -163,11 +158,10 @@ def test_two_qualifying_tags_hold_the_post_in_its_slot(tmp_path, monkeypatch, mo
     assert held.error_reason == "tags_incomplete: 2/3 (active on instagram; 2 name this clip; too few names)"
 
 
-def test_five_qualifying_tags_ship_the_top_three_and_record_the_send(tmp_path, monkeypatch, mocker):
+def test_five_qualifying_tags_ship_the_top_three_and_record_the_send(tmp_path, mocker):
     from fanops.post.run import publish_due
 
-    _live(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
     led, post = _post(cfg, caption=SENTENCE + " #stale", hashtags=["#stale"])
     qualify(cfg, led, post, ["#t1", "#t2", "#t3", "#t4", "#t5"], values=[10, 50, 30, 40, 20], now=NOW)
     sent = _wire(mocker)
@@ -182,11 +176,10 @@ def test_five_qualifying_tags_ship_the_top_three_and_record_the_send(tmp_path, m
 # ---- the hold: in place, visible, released on its own ----
 
 
-def test_a_held_post_releases_on_its_own_and_the_claim_drops_the_hold_reason(tmp_path, monkeypatch, mocker):
+def test_a_held_post_releases_on_its_own_and_the_claim_drops_the_hold_reason(tmp_path, mocker):
     import fanops.post.run as run
 
-    _live(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
     led, post = _post(cfg)
     qualify(cfg, led, post, TAGS, values=[300, 200, None], now=NOW)  # the third is not measured yet
     seen = {}
@@ -215,11 +208,10 @@ def test_a_held_post_releases_on_its_own_and_the_claim_drops_the_hold_reason(tmp
     assert Ledger.load(cfg).posts["p1"].state is PostState.published
 
 
-def test_names_active_only_on_another_platform_do_not_count(tmp_path, monkeypatch, mocker):
+def test_names_active_only_on_another_platform_do_not_count(tmp_path, mocker):
     from fanops.post.run import publish_due
 
-    _live(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
     led, post = _post(cfg, platform=Platform.tiktok)
     name_tags(cfg, led, post, TAGS)
     for tag in TAGS:
@@ -231,13 +223,12 @@ def test_names_active_only_on_another_platform_do_not_count(tmp_path, monkeypatc
     assert reason == "tags_incomplete: 0/3 (active on tiktok; 3 name this clip; not counted yet)"
 
 
-def test_the_claim_decides_again_with_fresh_reads(tmp_path, monkeypatch, mocker):
+def test_the_claim_decides_again_with_fresh_reads(tmp_path, mocker):
     """A post that qualified when publish_due judged it, but not when it is claimed, is held by the claim."""
     from fanops.accounts import Accounts
     from fanops.post.run import _publish_one
 
-    _live(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
     led, post = _post(cfg)
     qualify(cfg, led, post, TAGS[:2], now=NOW)
     sent = _wire(mocker)
@@ -248,12 +239,11 @@ def test_the_claim_decides_again_with_fresh_reads(tmp_path, monkeypatch, mocker)
     assert held.state is PostState.queued and held.error_reason.startswith("tags_incomplete: 2/3")
 
 
-def test_an_earlier_refusal_keeps_its_reason(tmp_path, monkeypatch, mocker):
+def test_an_earlier_refusal_keeps_its_reason(tmp_path, mocker):
     """A queued post that already carries a real submission id is the claim's to refuse, not the tags'."""
     from fanops.post.run import publish_due
 
-    _live(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
     led, _post_row = _post(cfg)
     led.posts["p1"].submission_id = "z_real_1"
     led.save()
@@ -263,11 +253,10 @@ def test_an_earlier_refusal_keeps_its_reason(tmp_path, monkeypatch, mocker):
     assert sent == [] and saved.error_reason.startswith("publish skipped: already submitted as z_real_1")
 
 
-def test_publish_now_returns_the_hold_reason(tmp_path, monkeypatch, mocker):
+def test_publish_now_returns_the_hold_reason(tmp_path, mocker):
     from fanops.studio.actions_publish import publish_now
 
-    _live(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
     led, post = _post(cfg)
     qualify(cfg, led, post, TAGS[:1])  # measured on the real clock: publish_now reads that clock
     sent = _wire(mocker)
@@ -749,7 +738,7 @@ def test_approve_with_an_unchanged_sentence_is_not_an_edit(tmp_path):
     assert saved.state is PostState.queued and saved.edited_at is None and saved.caption == SENTENCE + " #stale"
 
 
-def test_a_held_post_is_never_read_as_a_failure(tmp_path, monkeypatch, mocker):
+def test_a_held_post_is_never_read_as_a_failure(tmp_path, mocker):
     """Ruling 2: the hold rides error_reason on a QUEUED post. No error surface may count it, bucket it,
     retry it or reconcile it."""
     from fanops.post.publish_requeue import _requeue_rate_limited_for_daemon, _requeue_transient_failed_for_daemon
@@ -759,8 +748,7 @@ def test_a_held_post_is_never_read_as_a_failure(tmp_path, monkeypatch, mocker):
     from fanops.studio.views_posted import classify_post_delivery, posted_library
     from fanops.studio.views_schedule import inflight_watch
 
-    _live(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
     _post(cfg)
     _wire(mocker)
     publish_due(cfg, now=iso_z(NOW))

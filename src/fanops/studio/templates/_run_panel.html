@@ -154,7 +154,7 @@
           {% endfor %}
         </fieldset>
       {% endif %}
-      {% if status.backend != 'dryrun' %}
+      {% if cfg.is_live %}
         <label class="confirm danger">⚠ <input type="checkbox" name="confirm" value="1">
           publish to REAL accounts (mode: {{ status.backend }})</label>
       {% endif %}
@@ -184,7 +184,7 @@
         <form hx-post="{{ url_for('do_release_reopens') }}" hx-target="#run-panel" hx-swap="outerHTML"
               hx-disabled-elt="find button[type=submit]" hx-indicator="this" class="stage-form-inline stage-busy">
           <input type="hidden" name="source_ids" value="{{ row.id }}">
-          {% if status.backend != 'dryrun' %}
+          {% if cfg.is_live %}
             <label class="confirm danger">⚠ <input type="checkbox" name="confirm" value="1"> confirm</label>
           {% endif %}
           <button type="submit" data-busy-label="Releasing…">Release</button>
@@ -221,7 +221,7 @@
 
     <form class="run-primary stage-busy" hx-post="{{ url_for('do_run_prepare') }}" hx-target="#run-panel"
           hx-swap="outerHTML" hx-disabled-elt="find button[type=submit]" hx-indicator="this">
-      {% if status.backend != 'dryrun' %}
+      {% if cfg.is_live %}
         <label class="confirm danger">⚠ <input type="checkbox" name="confirm" value="1">
           publish to REAL accounts (mode: {{ status.backend }})</label>
       {% endif %}
@@ -250,7 +250,7 @@
       {% endif %}
       <form hx-post="{{ url_for('do_run_advance') }}" hx-target="#run-panel" hx-swap="outerHTML"
             hx-disabled-elt="find button[type=submit]" hx-indicator="this" class="stage-busy">
-        {% if status.backend != 'dryrun' %}
+        {% if cfg.is_live %}
           <label class="confirm danger">⚠ <input type="checkbox" name="confirm" value="1">
             publish to REAL accounts (mode: {{ status.backend }})</label>
         {% endif %}

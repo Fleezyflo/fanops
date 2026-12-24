@@ -95,13 +95,11 @@ def test_approve_shows_schedule_outcome(tmp_path):
     assert Ledger.load(cfg).posts["p1"].state is PostState.queued
 
 
-def test_publish_now_blocked_when_not_live(tmp_path, monkeypatch):
-    monkeypatch.delenv("FANOPS_LIVE", raising=False)
-    monkeypatch.delenv("FANOPS_POSTER", raising=False)
-    cfg = Config(root=tmp_path)
+def test_publish_now_blocked_when_not_live(tmp_path):
+    cfg = Config(tmp_path, env={})
     _seed(cfg, state=PostState.queued)
     res = actions_publish.publish_now(cfg, "p1")
-    assert not res.ok and "not live" in res.error.lower()
+    assert not res.ok and "publishing is off" in res.error.lower()
 
 
 def test_publish_due_blocked_when_not_live(tmp_path, monkeypatch):
@@ -112,7 +110,7 @@ def test_publish_due_blocked_when_not_live(tmp_path, monkeypatch):
 
     qualify_all(cfg)  # U3: due work is a post that sends; this one would
     res = actions_schedule.publish_due_bucket(cfg, confirmed=True)
-    assert not res.ok and "not live" in res.error.lower()
+    assert not res.ok and "publishing is off" in res.error.lower()
 
 
 def test_schedule_cockpit_shows_next_slot(tmp_path):
@@ -176,9 +174,8 @@ def test_session_bar_links_inflight(tmp_path):
     assert "waiting for link" in html.lower() and "delivery=inflight" in html
 
 
-def test_schedule_dryrun_guard_banner(tmp_path, monkeypatch):
-    monkeypatch.delenv("FANOPS_LIVE", raising=False)
-    cfg = Config(root=tmp_path)
+def test_schedule_says_when_publishing_is_off(tmp_path):
+    cfg = Config(tmp_path, env={})
     _accounts(cfg)
     _seed(cfg, state=PostState.queued, when=_FUTURE)
     html = _client(cfg).get("/schedule?account=@a").data.decode()
@@ -187,9 +184,8 @@ def test_schedule_dryrun_guard_banner(tmp_path, monkeypatch):
     assert "Publishing is off" in guard
 
 
-def test_publish_page_dryrun_guard_banner(tmp_path, monkeypatch):
-    monkeypatch.delenv("FANOPS_LIVE", raising=False)
-    cfg = Config(root=tmp_path)
+def test_publish_page_says_when_publishing_is_off(tmp_path):
+    cfg = Config(tmp_path, env={})
     _accounts(cfg)
     _seed(cfg, state=PostState.queued, when=_FUTURE)
     html = _client(cfg).get("/publish").data.decode()

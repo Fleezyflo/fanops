@@ -21,7 +21,6 @@ from fanops.models import ErrorKind, Post, PostState, is_real_submission_id
 from fanops.post import get_media_uploader, get_poster
 from fanops.post.media import _media_cache_hit, ensure_clip_media
 from fanops.post.publish_archive import _archive_published
-from fanops.post.publish_dryrun import _handle_dryrun_boundary
 from fanops.post.publish_errors import _is_fatal_auth_error, _is_transient_publish_error
 from fanops.post.publish_requeue import _requeue_failed_posts
 from fanops.text import safe_public_url
@@ -78,18 +77,6 @@ _NET_POST_FIELDS = (
 _sleep = time.sleep
 
 
-def _post_provider(cfg: Config, accounts: Accounts, post: Post) -> str | None:
-    """The provider to publish THIS post (M3 — provider is per-channel, live is global). `dryrun` when the
-    system is NOT live (cfg.is_live False -> write payloads, post NOTHING; the global on/off switch governs
-    ALL channels, even one with an explicit provider — so dryrun can never be bypassed by a per-channel
-    override). When live: the channel's effective provider (explicit accounts.json provider, else the
-    legacy-global bridge). None when live but the channel has NO provider -> publish SKIPS it with a
-    breadcrumb (never global-defaults a new deployment, never marks it failed)."""
-    if not cfg.is_live:
-        return "dryrun"
-    return accounts.effective_provider(post.account, post.platform)
-
-
 def _resolve_publish_account_id(accounts: Accounts, post: Post, *, cfg: Config | None = None) -> str | None:
     """The CURRENT poster/integration id for this post's channel, re-resolved at publish time so a Go-Live
     integration REMAP since crosspost reaches the post (account_id is otherwise frozen onto the post at
@@ -128,9 +115,9 @@ def _ensure_media(led: Ledger, cfg: Config, post: Post, backend: str) -> None:
     post.media_urls = [get_media_uploader(cfg, backend)(cfg, path)]
 
 
-def _missing_integration_id(backend: str, account_id: str | None, post: Post) -> bool:
-    """CULM-1: a live backend with no integration id would POST to no account — never POST."""
-    return backend != "dryrun" and not ((account_id or post.account_id or "").strip())
+def _missing_integration_id(account_id: str | None, post: Post) -> bool:
+    """CULM-1: a send with no integration id would POST to no account — never POST."""
+    return not ((account_id or post.account_id or "").strip())
 
 
 def _unclaim_no_integration(cfg: Config, post_id: str, post: Post, *, unclaim: bool) -> None:
@@ -178,7 +165,7 @@ def _publish_one(
       if not claimable)."""
     # Pre-claim guard (CULM-1): same gate as publish_due — never claim a post we can't address.
     pre = Ledger.load(cfg).posts.get(post_id)
-    if pre is not None and pre.state is PostState.queued and _missing_integration_id(backend, account_id, pre):
+    if pre is not None and pre.state is PostState.queued and _missing_integration_id(account_id, pre):
         _unclaim_no_integration(cfg, post_id, pre, unclaim=False)
         _note_queued_skip(cfg, pre, f"publish skipped: no {backend} integration id for this channel")
         if _tally is not None:
@@ -273,6 +260,7 @@ def _publish_one(
                     _tally[kind] = _tally.get(kind, 0) + 1
                 return None  # held, not claimed — re-decided next tick
             post.sent_content = decision.text
+        poster = get_poster(cfg, backend)  # before the post is claimed: a refusal leaves it queued
         # MOL-709: anchor the outbound ATTEMPT to a durable day, in the SAME txn as the claim, so a daily
         # volume ceiling can count in-flight posts (state alone carries no day). Re-stamped every claim —
         # see the field comment in models.py. NOT in _NET_POST_FIELDS: claim-determined, not network-
@@ -289,7 +277,7 @@ def _publish_one(
     if account_id and account_id != post.account_id:  # #1: a Go-Live integration REMAP since crosspost
         get_logger(cfg)("publish", post_id, "account_id_refreshed", was=post.account_id, new=account_id)
         post.account_id = account_id  # send the CURRENT integration id, not the frozen one
-    if _missing_integration_id(backend, None, post):
+    if _missing_integration_id(None, post):
         # CULM-1: defensive post-claim — id cleared under us or publish_post skipped the pre-claim tally.
         _unclaim_no_integration(cfg, post_id, post, unclaim=True)
         if _tally is not None:
@@ -306,7 +294,6 @@ def _publish_one(
         if _tally is not None:
             _tally["skip_resubmit_existing_id"] = _tally.get("skip_resubmit_existing_id", 0) + 1
         return None
-    poster = get_poster(cfg, backend)  # per-account backend (slice 2), default = global
     delay = 0.5
     for attempt in range(_PUBLISH_TRANSIENT_MAX):
         try:
@@ -315,8 +302,8 @@ def _publish_one(
             post = led.posts[post_id]
             if post.state is PostState.submitted:
                 # R1/D2: submitted → published only on a real https permalink (`safe_public_url`).
-                # Leftover dryrun:// (or any non-https value) is not a permalink — a Zernio 201
-                # without one MUST park needs_reconcile. Do not rest the leftover as public_url.
+                # Any other value is not a permalink — a Zernio 201 without one MUST park
+                # needs_reconcile. Do not rest it as public_url.
                 permalink = safe_public_url(post.public_url)
                 if permalink:
                     post.public_url = permalink
@@ -488,7 +475,7 @@ def _hold_due_sends(cfg: Config, led: Ledger, accounts: Accounts, due: list[Post
     """The due sends the claim would hold, {post id: reason} (`send_hold`: the clip lacks the hook it was
     meant to burn, or fewer than three tags name the clip and are active on its platform). Judged before the
     re-slot, so a held post keeps its slot and is not respread. The reason lands as error_reason (state stays
-    queued) in ONE transaction, only where it changed. A post an earlier guard refuses (no provider, dryrun,
+    queued) in ONE transaction, only where it changed. A post an earlier guard refuses (no provider,
     no integration id, channel not live-ready, a real submission id) is not judged here: it reaches that
     guard and keeps that reason."""
     from fanops.caption_compose import send_hold
@@ -497,8 +484,7 @@ def _hold_due_sends(cfg: Config, led: Ledger, accounts: Accounts, due: list[Post
     sends = [
         p
         for p in due
-        if (backend := _post_provider(cfg, accounts, p)) not in (None, "dryrun")
-        and not _missing_integration_id(backend, _resolve_publish_account_id(accounts, p), p)
+        if not _missing_integration_id(_resolve_publish_account_id(accounts, p), p)
         and accounts.channel_provider_if_ready(p.account, p.platform) is not None
         and not is_real_submission_id(p.submission_id)
     ]
@@ -534,14 +520,19 @@ def publish_due(
     (halt the queue, H8). Rows past the doctor's grace window are re-slotted through
     `suggest_times_for_batch` and are not sent on this tick. Returns a small summary.
     While the operator pause is on (`fanops pause`) it claims, uploads and sends nothing: one
-    `publish paused` line and {"paused": True}. Every caller inherits the hold: `advance` from the CLI
-    and Studio Run, and the Studio's Publish all due."""
+    `publish paused` line and {"paused": True}. The same while publishing is off (`Config.is_live`): one
+    `publish not_live` line with the number of due posts, and {"not_live": True}. Every caller inherits the hold:
+    `advance` from the CLI and Studio Run, and the Studio's Publish all due."""
     from fanops.pipeline_run import _paused_path, paused
 
     if paused(cfg):
         get_logger(cfg)("publish", "-", "paused", marker=str(_paused_path(cfg)))
         return {"paused": True}
     cutoff = _now(now)
+    if not cfg.is_live:
+        waiting = sum(is_scheduled_due(p, cutoff) for p in Ledger.load(cfg).posts_in_state(PostState.queued))
+        get_logger(cfg)("publish", "-", "not_live", due=waiting)
+        return {"not_live": True}
     accounts = Accounts.load(cfg)  # one load; per-post provider resolved off it (M3)
     _requeue_failed_posts(cfg)  # MOL-125: daemon retry for failed transient and rate-limited posts
     led = Ledger.load(cfg)  # lock-free snapshot of the due queue
@@ -584,20 +575,18 @@ def publish_due(
     held = _hold_due_sends(cfg, led, accounts, due, now=cutoff)
     due = [p for p in due if p.id not in held]
     # Past the doctor's grace (two ticks): re-slot through the existing cadence owner and do not send
-    # them on this tick. A pump that was down must not dump the backlog in one pass. Dryrun and
-    # no-provider rows are not sends. Retired lineage and non-active handles were already removed.
+    # them on this tick. A pump that was down must not dump the backlog in one pass. Rows without a
+    # provider are not sends. Retired lineage and non-active handles were already removed.
     # The re-slot runs after this tick's sends, so the cadence owner sees their claims.
     grace_s = _catch_up_grace_s(cfg)
     stale = [
-        p
-        for p in due
-        if _past_publish_grace(p, cutoff, grace_s) and _post_provider(cfg, accounts, p) not in (None, "dryrun")
+        p for p in due if _past_publish_grace(p, cutoff, grace_s) and accounts.effective_provider(p.account, p.platform)
     ]
     if stale:
         stale_ids = {p.id for p in stale}
         due = [p for p in due if p.id not in stale_ids]
     log = get_logger(cfg)
-    published = no_provider = no_integration_id = not_distributed = skipped_existing_id = not_live_ready = 0
+    published = no_provider = no_integration_id = skipped_existing_id = not_live_ready = 0
     skipped_not_active = len(parked_not_active)
     from fanops.caption_compose import HOOK_UNBURNED
     from fanops.tag_line import TAGS_INCOMPLETE
@@ -608,17 +597,12 @@ def publish_due(
     tripped: set[str] = set()  # providers found unreachable this pass
     unprovided: dict[tuple[str, str], int] = {}  # (account, platform) -> due posts with no provider
     for post in due:
-        provider = _post_provider(cfg, accounts, post)
-        if provider is None:  # live but the channel has no provider -> skip, leave queued
+        provider = accounts.effective_provider(post.account, post.platform)
+        if provider is None:  # the channel has no provider -> skip, leave queued
             no_provider += 1
             channel = (post.account, post.platform.value)
             unprovided[channel] = unprovided.get(channel, 0) + 1
             _note_queued_skip(cfg, post, "publish skipped: live, but this channel has no provider")
-            continue
-        if provider == "dryrun":  # dryrun-boundary (Finding #1): NOT live -> no real backend to
-            not_distributed += 1  # distribute to — preview sidecar only, post stays `queued`
-            _handle_dryrun_boundary(cfg, post)
-            _note_queued_skip(cfg, post, "publish skipped: dryrun (not live) — preview written, nothing sent")
             continue
         acct_id = _resolve_publish_account_id(accounts, post, cfg=cfg)  # #10: cfg breadcrumbs a frozen-id fallback
         if provider in tripped:
@@ -649,7 +633,6 @@ def publish_due(
         "published": published,
         "no_provider": no_provider,
         "no_integration_id": no_integration_id,
-        "not_distributed": not_distributed,
         "skipped_existing_id": skipped_existing_id,
         "not_live_ready": not_live_ready,
         "skipped_retired_lineage": len(stranded),
@@ -664,24 +647,25 @@ def publish_post(cfg: Config, post_id: str) -> str | None:
     Studio. Same per-post claim->network->finalize path as publish_due but with NO due-gate and scoped
     to a single post. A missing/non-queued post is a no-op (returns None). A FATAL AuthError propagates
     (halt), matching publish_due. Returns the final post-state value (e.g. 'published'/'failed') or
-    None when nothing was claimable. While the operator pause is on nothing is claimable: it logs
-    `publish paused` with the marker path and returns None before any claim, upload or network call."""
+    None when nothing was claimable. While the operator pause is on, or publishing is off, nothing is claimable: it logs
+    `publish paused` with the marker path, or `publish not_live`, and returns None before any claim, upload or network
+    call."""
     from fanops.pipeline_run import _paused_path, paused
 
     if paused(cfg):
         get_logger(cfg)("publish", post_id, "paused", marker=str(_paused_path(cfg)))
         return None
+    if not cfg.is_live:
+        get_logger(cfg)("publish", post_id, "not_live")
+        return None
     post = Ledger.load(cfg).posts.get(post_id)  # resolve the per-channel provider for this one post
     if post is None:
         return None  # no such post -> nothing to claim
     accounts = Accounts.load(cfg)  # resolve the per-channel provider + current integration id
-    provider = _post_provider(cfg, accounts, post)
-    if provider is None:  # live but the channel has no provider -> can't publish
+    provider = accounts.effective_provider(post.account, post.platform)
+    if provider is None:  # the channel has no provider -> can't publish
         get_logger(cfg)("publish", post_id, "no_provider", account=post.account, platform=post.platform.value)
         return None
-    if provider == "dryrun":  # dryrun-boundary (M2): NOT live -> preview only, stay `queued`
-        _handle_dryrun_boundary(cfg, post, post_id=post_id)
-        return PostState.queued.value
     return _publish_one(
         cfg,
         post_id,

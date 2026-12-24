@@ -32,13 +32,14 @@ cfg = Config(tmp_path, env={"FANOPS_LIVE": "1"}, host=FakeHost(run={"ffprobe": "
 
 `env` stands in for the process environment in everything read through that `Config`. `FakeHost` (`tests/fakes.py`) answers
 from its tables, refuses every program and request the test did not declare, and its clock moves only when the code sleeps.
-A module that still calls `subprocess`, `requests` or `time` itself is not reached this way.
+A module that still calls `subprocess`, `requests` or `time` itself is not reached this way. The clients of Zernio are such
+modules: the fixture `zernio` is a small Zernio on a local port, and `Config(tmp_path, env=zernio.env)` sends there.
 
 ## The os.environ leak gotcha (bites new-flag/new-credential tests)
 
 `conftest.py` strips a `_LEAKY_ENV` allowlist (`conftest.py::_LEAKY_ENV`) before every test via the autouse `_hermetic_publish_env`
 fixture (`conftest.py::_hermetic_publish_env`), because a test that calls `load_dotenv` pulls the OPERATOR's live repo `.env`
-(`FANOPS_POSTER=zernio`, a real `ZERNIO_API_KEY`, default-ON flags like `FANOPS_CREATIVE_VARIATION=1`) into
+(`FANOPS_LIVE=1`, a real `ZERNIO_API_KEY`, default-ON flags like `FANOPS_CREATIVE_VARIATION=1`) into
 `os.environ` — and `load_dotenv` does NOT override an already-set var, so a leaked value would silently make the
 test assert against the operator's config instead of the CODE default.
 

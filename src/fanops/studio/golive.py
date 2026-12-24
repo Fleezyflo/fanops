@@ -1,6 +1,6 @@
-"""Studio "Go Live" actions (review-first milestone 5, operator-gated half): turn FanOps from dryrun
-into real publishing via Zernio ENTIRELY in the browser — connect the Zernio API key, adopt each
-account's channels (Discover -> Adopt), and flip dryrun<->live behind an explicit confirm — so a
+"""Studio "Go Live" actions (review-first milestone 5, operator-gated half): turn publishing on
+ENTIRELY in the browser — connect the Zernio API key, adopt each account's channels
+(Discover -> Adopt), and switch publishing on behind an explicit confirm — so a
 non-technical operator never touches env vars, the CLI, or accounts.json. Kept OUT of the already-large
 actions.py; imported by app.py. Reuses the live poster (post.zernio), durable config writes
 (autopilot.set_env_var), readiness (doctor), and the atomic accounts writer — this module is only the
@@ -11,7 +11,7 @@ THREE load-bearing invariants:
      (so THIS running Studio reflects it immediately; load_dotenv runs once at process startup via
      cli.main, but the properties read os.getenv live). Writing only .env would silently not take
      effect until a restart.
-  2. go_live is the ONLY setter of FANOPS_LIVE=1 (the global live/dryrun switch — NOT a backend pick;
+  2. go_live is the ONLY setter of FANOPS_LIVE=1 (the one switch for publishing — NOT a backend pick;
      the publish provider is per-channel, M3), gated on ≥1 active channel having a provider whose creds
      are present + an explicit confirm — so a stray POST can never flip the system live. go_dryrun (the
      safe direction, writes FANOPS_LIVE=0) needs no confirm.
@@ -22,7 +22,6 @@ from __future__ import annotations
 
 import os
 import re
-from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
 if TYPE_CHECKING:
@@ -56,7 +55,7 @@ from fanops.accounts import (
     set_status as _accounts_set_status,
 )
 from fanops.autopilot import set_env_var, unset_env_var
-from fanops.config import _BACKEND_PLATFORMS, _LIVE_BACKENDS, Config
+from fanops.config import _BACKEND_PLATFORMS, Config
 from fanops.errors import (
     CONTROL_FILE_ERRORS,
     CONTROL_WRITE_ERRORS,
@@ -95,32 +94,6 @@ def _dual_write(cfg: Config, key: str, value: str) -> str | None:
         except (OSError, ValueError) as exc:
             return f"could not write {key} to .env: {str(exc)[:140]}"
     os.environ[key] = value
-    return None
-
-
-def _dual_unset(cfg: Config, key: str) -> str | None:
-    """Remove KEY durably AND from os.environ (this process). Secrets: keyring + legacy .env scrub."""
-    if secret_provider.is_secret_env_key(key):
-        secret_provider.delete_secret(key)
-    try:
-        unset_env_var(cfg.root / ".env", key)
-    except OSError as exc:
-        return f"could not unset {key} from .env: {str(exc)[:140]}"
-    os.environ.pop(key, None)
-    return None
-
-
-def _dotenv_assignment(env_path: Path, key: str) -> str | None:
-    """Read KEY's value from a .env file (ignores comments). None when absent."""
-    if not env_path.exists():
-        return None
-    for ln in env_path.read_text().splitlines():
-        stripped = ln.lstrip()
-        raw_key = ln.split("=", 1)[0].strip()
-        had_export = raw_key.startswith("export ")
-        bare_key = raw_key[len("export ") :].strip() if had_export else raw_key
-        if stripped and not stripped.startswith("#") and bare_key == key:
-            return ln.split("=", 1)[1].strip() if "=" in ln else ""
     return None
 
 
@@ -164,17 +137,15 @@ def refresh_zernio_accounts(cfg: Config) -> ActionResult:
 
 
 def set_account_backend(cfg: Config, handle: str, platform: str, backend: str, confirmed: bool = False) -> ActionResult:
-    """Route ONE (handle, platform) channel to a poster BACKEND from the Go-Live tab. Setting it to a LIVE
-    backend (zernio, youtube) is a per-account 'go live' — GATED, mirroring go_live: (1) that
-    backend's creds must be present, (2) an explicit confirm. A blank / 'default' backend CLEARS the
-    override (back to the global FANOPS_POSTER) and needs neither. Unknown handle / platform / backend ->
+    """Name the backend that publishes ONE (handle, platform) channel, from the Go-Live tab. It is a per-account
+    'go live' — GATED, mirroring go_live: (1) that backend's creds must be present, (2) an explicit confirm. A blank
+    backend CLEARS it (nothing publishes the channel then) and needs neither. Unknown handle / platform / backend ->
     a clean one-line error, never a 500."""
     handle = (handle or "").strip()
     if not handle:
         return ActionResult(ok=False, error="no account selected")
     bk = (backend or "").strip().lower()
-    is_live = bk in _LIVE_BACKENDS
-    if is_live:
+    if bk in _BACKEND_PLATFORMS:
         if not cfg.backend_has_creds(bk):
             return ActionResult(ok=False, error=f"not ready — connect {bk} first (set {cfg.auth_key_name_for(bk)}).")
         if not confirmed:
@@ -201,7 +172,7 @@ def set_account_backend(cfg: Config, handle: str, platform: str, backend: str, c
     except CONTROL_WRITE_ERRORS as exc:
         get_logger(cfg)("golive", handle, "route_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"could not route {handle}: {str(exc)[:160]}")
-    return ActionResult(ok=True, detail={"handle": handle, "platform": platform, "backend": bk or "default"})
+    return ActionResult(ok=True, detail={"handle": handle, "platform": platform, "backend": bk or "none"})
 
 
 def add_account(cfg: Config, handle: str, platforms: list, persona: str = "") -> ActionResult:
@@ -245,7 +216,7 @@ def set_flag(cfg: Config, key: str, on: bool) -> ActionResult:
 def set_account_casting(cfg: Config, on: bool) -> ActionResult:
     """Toggle per-account moment casting (FANOPS_ACCOUNT_CASTING) from the Go-Live tab — ON casts each account
     its OWN LLM-selected moments (default OFF = every moment fans to all accounts). Dual-written so it takes
-    effect immediately AND persists. Works in dryrun OR live (it changes which posts are BORN, not whether they
+    effect immediately AND persists, whether publishing is on or off (it changes which posts are BORN, not whether they
     publish). No secret -> no key-leak surface. A durable-write failure -> clean error."""
     return set_flag(cfg, "FANOPS_ACCOUNT_CASTING", on)
 
@@ -454,7 +425,7 @@ def adopt_channels(cfg: Config, selections: list, confirmed: bool = False) -> Ac
             write_integration(cfg, handle, platform, cid)
             adopted += 1
             row = {"handle": handle, "platform": platform, "provider": provider, "ok": True, "routed": False}
-            if provider in _LIVE_BACKENDS and confirmed and cfg.backend_has_creds(provider):
+            if provider in _BACKEND_PLATFORMS and confirmed and cfg.backend_has_creds(provider):
                 _accounts_set_backend(
                     cfg, handle, platform, provider
                 )  # route this channel to its provider (live-capable)
@@ -463,7 +434,7 @@ def adopt_channels(cfg: Config, selections: list, confirmed: bool = False) -> Ac
             else:  # M2: name WHY a mapped channel didn't route
                 row["routing_skipped"] = (
                     "not live-capable"
-                    if provider not in _LIVE_BACKENDS
+                    if provider not in _BACKEND_PLATFORMS
                     else "confirm not ticked"
                     if not confirmed
                     else f"{provider} not connected"
@@ -546,14 +517,13 @@ def go_live(cfg: Config, confirmed: bool = False, *, now: datetime | None = None
     """Flip the GLOBAL switch to LIVE (FANOPS_LIVE=1) — the operator's yes/no, NOT a backend pick: each
     channel publishes via its own provider (M3). The ONLY setter of FANOPS_LIVE=1. Gated, in order:
     (1) accounts.json valid (malformed/empty-id accounts -> clean error, not 500), (2) ≥1 ACTIVE channel
-    has a provider whose creds are present (explicit accounts.json provider, else the legacy FANOPS_POSTER
-    bridge) — flipping live with zero publishable channels would post nothing, so it's refused with a
+    has a provider whose creds are present — flipping live with zero publishable channels would post
+    nothing, so it's refused with a
     fix-it message, (3) M6 past-due backlog gate: NO queued post may have a scheduled_time <= `now` —
     otherwise the daemon's first live tick would machine-gun the backlog (PRD risk pinned), (4) an
-    explicit confirm (the final human gate). Any failing gate leaves the system on dryrun, ATOMICALLY
+    explicit confirm (the final human gate). Any failing gate leaves publishing off, ATOMICALLY
     (.env + os.environ both unchanged). On success the switch is dual-written so it takes effect
-    immediately AND survives a restart. Does NOT write FANOPS_POSTER — the per-channel provider is the
-    source of truth. `now` is INJECTED (default: utc now) so tests can drive the past-due gate
+    immediately AND survives a restart. `now` is INJECTED (default: utc now) so tests can drive the past-due gate
     deterministically; mirrors actions._now / approve_posts."""
     try:
         accounts = Accounts.load(cfg)
@@ -623,43 +593,13 @@ def go_live(cfg: Config, confirmed: bool = False, *, now: datetime | None = None
     err = _dual_write(cfg, "FANOPS_LIVE", "1")
     if err:
         return ActionResult(ok=False, error=err)
-    # Going LIVE is the PUBLISH switch, orthogonal to the answer path: gates are always answered by the
-    # LLM, and publishing stays gated behind Review regardless.
-    # M3c: scrape stale FANOPS_POSTER=dryrun — .env.example seeds it; pre-M3b go_dryrun wrote it;
-    # M3b go_live never updated it. Studio dual-writes os.environ immediately; the resident daemon
-    # loop reloads .env each tick (load_dotenv override=True). One-shot CLI/Studio restarts also
-    # reload at process entry (cli.main). Operators saw LIVE=1 + POSTER=dryrun and thought the flip
-    # reverted. Per-channel backends are the publish truth; an explicit dryrun global is misleading.
-    _poster_disk = (_dotenv_assignment(cfg.root / ".env", "FANOPS_POSTER") or "").strip().lower()
-    _poster_live = cfg.poster_backend_raw.lower()
-    if "dryrun" in (_poster_disk, _poster_live) and (err := _dual_unset(cfg, "FANOPS_POSTER")):
-        return ActionResult(ok=False, error=err)
-    # M1: a live-ready channel that resolves ONLY via the legacy FANOPS_POSTER bridge (no explicit
-    # `backends`) goes dark the instant FANOPS_POSTER is unset — name them so the operator can pin the
-    # provider explicitly (route the channel in the Go-Live tab; that persists `backends[platform]`).
-    bridge_only = sorted({h for (h, p, _prov) in ready if accounts.resolve_backend(h, Platform(p)) is None})
-    detail = {"live": True, "mode": "live", "ready": len(ready)}
-    # D12: go_live NEVER writes FANOPS_POSTER — per-channel accounts.json routing is the source of truth.
-    # The operator who reads .env sees FANOPS_POSTER=dryrun (or absent) after a successful flip and panics
-    # that the flip reverted. Say so on the success surface: FANOPS_POSTER is a legacy bridge, not the
-    # switch. (The docstring already explains it; the OPERATOR doesn't read docstrings — the UI does.)
-    detail["routing_source"] = (
-        "your channels publish via per-channel accounts.json routing — FANOPS_POSTER "
-        "is a legacy bridge only, NOT the live switch, so it's intentionally left as-is."
-    )
-    if bridge_only:
-        detail["bridge_only_warning"] = (
-            "publishes only via the legacy FANOPS_POSTER bridge (goes dark if "
-            "it's unset) — pin a provider for: " + ", ".join(bridge_only)
-        )
-    return ActionResult(ok=True, detail=detail)
+    return ActionResult(ok=True, detail={"live": True, "mode": "live", "ready": len(ready)})
 
 
 def go_dryrun(cfg: Config) -> ActionResult:
-    """Flip the GLOBAL switch back to dryrun (FANOPS_LIVE=0 — writes payloads, posts nothing) — the SAFE
-    direction, always allowed, no confirm. Dual-written so it takes effect immediately and persists. Does
-    NOT touch FANOPS_POSTER or any per-channel provider — only the global live/dryrun state."""
+    """Stop publishing (FANOPS_LIVE=0) — the SAFE direction, always allowed, no confirm. Dual-written so it takes
+    effect immediately and persists. No channel's provider changes."""
     err = _dual_write(cfg, "FANOPS_LIVE", "0")
     if err:
         return ActionResult(ok=False, error=err)
-    return ActionResult(ok=True, detail={"live": False, "mode": "dryrun"})
+    return ActionResult(ok=True, detail={"live": False, "mode": "off"})

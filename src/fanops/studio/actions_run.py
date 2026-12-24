@@ -641,8 +641,8 @@ def run_advance(cfg: Config, base_time: str | None = None, *, confirmed: bool = 
     _check_accounts: an empty account_id must never reach the backend). base_time defaults to now, so a
     Studio-triggered pass schedules across today; any advance error (incl. a live auth failure) is
     surfaced cleanly, never a 500. On a LIVE backend a pass PUBLISHES to real accounts, so the Studio
-    button must pass confirmed=True (the route derives it from a confirm checkbox); dryrun publishes
-    nothing and needs no confirm."""
+    button must pass confirmed=True (the route derives it from a confirm checkbox); while publishing is off
+    a pass sends nothing and needs no confirm."""
     from fanops.accounts import Accounts
     from fanops.pipeline import advance
 
@@ -674,11 +674,8 @@ def run_advance(cfg: Config, base_time: str | None = None, *, confirmed: bool = 
     except AuthError as exc:
         # F52 parity: a bad/missing key fails EVERY post — advance's own transaction already rolled
         # back (it saves only on clean exit), but surface the FATAL severity, not a soft "failed".
-        # UI-LIE-FIX: a multi-backend deployment can fail auth on either side; surface the FIRST
-        # live-ready provider's key (advance iterates accounts in deterministic order, so the first
-        # failure is the first provider). Falls back to FANOPS_POSTER if no live channel exists.
-        # UI-LIE-FIX: derive the auth-key name from the EXCEPTION CLASS, not a backend guess.
-        # The error type IS the truth (ZernioAuthError -> ZERNIO_API_KEY, etc).
+        # The auth-key name comes from the EXCEPTION CLASS, not a backend guess: the error type IS the
+        # truth (ZernioAuthError -> ZERNIO_API_KEY, etc).
         key = Config.auth_key_name_from_error(exc)
         return ActionResult(ok=False, error=f"FATAL auth failure — check {key}: {str(exc)[:160]}")
     except (*LEDGER_ERRORS, *RENDER_ERRORS) as exc:

@@ -83,7 +83,7 @@ def test_approve_posts_repeat_does_not_respread(tmp_path):
                 caption="queued",
                 state=PostState.queued,
                 scheduled_time="2099-06-01T00:00:00Z",
-                public_url="dryrun://q1",
+                public_url="file://q1",
             )
         )
     r1 = actions_approve.approve_posts(cfg, ["p1"], now=_NOW)

@@ -7,7 +7,7 @@ operation and reports readiness:
   2. Return a readiness report (reused from `doctor`) so the operator sees what — if anything — is
      left for go-live (including that the LLM CLI is present on PATH).
 
-dryrun by default (produces fully-scheduled posts, publishes NOTHING). Going live is a
+Publishing is off by default (posts are made and scheduled, NOTHING is sent). Going live is a
 SEPARATE, deliberate step via Zernio or the manual publish-queue — never assumed here.
 This module wires autonomy of the per-clip WORK; it never publishes and never edits the ledger."""
 
@@ -113,8 +113,6 @@ def autopilot(cfg: Config, *, interval: int, install_daemon: bool = True) -> dic
         daemon_note = "daemon install skipped (--no-daemon)"
 
     return {
-        # UI-LIE-FIX: per-channel truth (M3), not the legacy global. The autopilot summary is shown
-        # to the operator; lying about the publish mode here was the same bug as the Studio status.
         "backend": cfg.effective_publish_mode(),
         "checks": report["checks"],
         "notes": report["notes"],

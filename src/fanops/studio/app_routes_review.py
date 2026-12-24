@@ -168,7 +168,6 @@ def register_review_routes(app, cfg):
             ultra=ultra,
             active_view=view,
             awaiting_by_account=awaiting_by_account,
-            backend=cfg.poster_backend,
             counts=counts,
             awaiting_total=full_counts["awaiting"],
             active_batch=batch,
@@ -261,9 +260,7 @@ def register_review_routes(app, cfg):
             return render_template(
                 "_result.html", result=actions.ActionResult(ok=False, error=f"post vanished: {post_id}")
             )
-        return render_template(
-            "_surface_edit.html", s=s, regen_note=regen_note, reburn_note=reburn_note, backend=cfg.poster_backend
-        )
+        return render_template("_surface_edit.html", s=s, regen_note=regen_note, reburn_note=reburn_note)
 
     @app.get("/review/live")
     def review_live():

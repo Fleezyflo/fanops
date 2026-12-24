@@ -5,7 +5,7 @@
   {% with sources=source_chips, chip_route='posted', active=active %}{% include "_source_filter.html" %}{% endwith %}
   {% include "_publish_outcome.html" %}
   <nav class="delivery-tabs" aria-label="Delivery filter">
-    {% for d, label in [('all','All'),('live','Live'),('inflight','In flight'),('dryrun','Dryrun local'),('failed','Failed')] %}
+    {% for d, label in [('all','All'),('live','Live'),('inflight','In flight'),('failed','Failed')] %}
     <a class="button{{ ' active' if (active_delivery or '') == d else '' }}" href="{{ url_for('posted', delivery=(d or none), account=active, batch=active_batch|default(none), source=active_source|default(none)) }}">{{ label }}</a>
     {% endfor %}
   </nav>
@@ -53,14 +53,14 @@
           {% else %}<span><span class="lift-num">{{ '{:,.0f}'.format(r.views) if r.views is not none else '—' }}</span> view{{ '' if r.views == 1 else 's' }}{% if r.avg_watch_ms %} · {{ '%.1f'|format(r.avg_watch_ms / 1000) }} s average watch{% endif %}{% if r.completion_pct %} · {{ '%.0f'|format(r.completion_pct) }}% watched to the end{% endif %}</span>{% endif %}
           {% if r.posted_via == 'live' and r.public_url %}<a class="live-link" href="{{ r.public_url }}" target="_blank" rel="noopener">View on {{ r.platform }} ↗</a>
           {% elif r.posted_via == 'inflight' %}<span class="muted">{{ r.inflight_headline }}</span>{% if r.error_reason %} · <span class="err">{{ r.error_reason | operator_error }}</span>{% endif %}
-          {% elif r.posted_via == 'dryrun' %}<span class="muted">no link</span>{% elif r.posted_via not in ('failed',) %}<span class="muted">no live link</span>{% endif %}
+          {% endif %}
         </div>
         {% if r.posted_via not in ('failed',) %}
         <details class="posted-metrics-detail"><summary class="ghost">Metrics</summary>{# MOL-51: disclosure toggle → tertiary ghost (same family as MOL-44's demoted toggles) #}
           <span>Saves {{ metric(r.saves, peaks.saves) }} · Shares {{ metric(r.shares, peaks.shares) }} · Ret {{ metric(r.retention, peaks.retention) }} · Reach {{ metric(r.reach, peaks.reach) }} {{ lineage(r) }}</span>
         </details>
         {% endif %}
-        {% if r.posted_via in ('live', 'dryrun') and not r.is_archived %}
+        {% if r.posted_via == 'live' and not r.is_archived %}
         {# U8: one <details> menu replaces the per-row Post-again form + manual Crosspost text form. Same account
            uses do_repost_post (epoch id); cross-account uses do_repost_others (thin composer over crosspost). #}
         <details class="row-actions posted-repost-menu">

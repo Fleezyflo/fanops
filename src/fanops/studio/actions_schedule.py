@@ -289,7 +289,6 @@ def _due_bucket_health(cfg: Config, *, handle: str | None, batch: str | None, no
     """Probe each live backend this bucket would submit to. publish_now passes its post into
     `_studio_publish_guard`; this bucket used to call the guard with no post, so the probe never ran."""
     from fanops.accounts import Accounts
-    from fanops.post.run import _post_provider
     from fanops.studio.actions_publish import _studio_publish_guard
 
     led = Ledger.load(cfg)
@@ -306,7 +305,7 @@ def _due_bucket_health(cfg: Config, *, handle: str | None, batch: str | None, no
             continue
         if accounts.non_active_row(post.account) is not None:
             continue
-        prov = _post_provider(cfg, accounts, post)
+        prov = accounts.effective_provider(post.account, post.platform)
         if prov != "zernio" or prov in seen:
             continue
         seen.add(prov)

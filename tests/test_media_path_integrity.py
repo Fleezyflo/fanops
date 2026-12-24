@@ -128,12 +128,11 @@ def test_media_path_for_post_and_flask_serve_stale(tmp_path):
     assert r.status_code == 200 and r.data
 
 
-def test_ensure_clip_media_dryrun_stale_path(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_POSTER", "dryrun")
-    cfg = Config(root=tmp_path)
+def test_ensure_clip_media_finds_a_moved_file(tmp_path):
+    cfg = Config(tmp_path, env={})
     real, _stale = _seed_stale_post(cfg)
     led = Ledger.load(cfg)
-    url = ensure_clip_media(led, cfg, "c0")
+    url = ensure_clip_media(led, cfg, "c0", "youtube")
     assert url.startswith("file://")
     assert Path(url[7:]).resolve() == real.resolve()
 

@@ -80,10 +80,6 @@ def register_schedule_routes(app, cfg):
             auto_ship=views.schedule_auto_ship(cfg),
             result=result,
             tab="schedule",
-            # R3-followup UI-LIE-FIX: the per-channel truth, NOT the legacy global. On a
-            # live deployment with per-channel routing cfg.poster_backend reads 'dryrun'
-            # (the bridge fallback), printing 'dryrun' on a system that's actually live.
-            backend=views._publish_mode_label(cfg),
             **_row_chips(rows_full, "schedule", account),
         )
 

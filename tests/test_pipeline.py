@@ -10,8 +10,11 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import PostState, Source, SourceState
 from fanops.pipeline import advance
+from tests.conftest import on_zernio
 from tests.fakes import FakeHost, video_tools
 from tests.fixtures.speech_segments import talk_seg
+
+OFF = {"FANOPS_QUEUE_GATE": "0", "FANOPS_SMART_FRAMING": "0", "FANOPS_ISOLATE_VOCALS": "0"}
 
 
 @pytest.fixture(autouse=True)
@@ -94,19 +97,10 @@ def _ff(mocker):
     mocker.patch("subprocess.run", side_effect=fake)  # one global: every module shells the same subprocess.run
 
 
-class _Http:
-    status_code = 200
-    text = '{"posts":[]}'
-
-    def json(self):
-        return {"posts": []}
-
-
-def test_advance_stops_at_gate_then_continues(tmp_path, monkeypatch, mocker):
-    # dryrun-boundary: posts are born awaiting_approval; after operator approve they may be due, but
-    # dryrun never reaches PostState.published (preview sidecar only). Walk the real gates + ledger.
-    monkeypatch.delenv("FANOPS_POSTER", raising=False)
-    cfg = Config(root=tmp_path)
+def test_advance_stops_at_gate_then_continues(tmp_path, mocker):
+    # Posts are born awaiting_approval; once the operator approves them they are due, but with publishing off
+    # none reaches PostState.published. Walk the real gates + ledger.
+    cfg = Config(tmp_path, env=OFF)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(
         json.dumps(
@@ -181,7 +175,6 @@ def test_advance_stops_at_gate_then_continues(tmp_path, monkeypatch, mocker):
 
     s = advance(cfg, base_time="2020-01-01T00:00:00Z")
     assert s["posts"] == 2 and s["published"] == 0
-    assert len(list(cfg.scheduled.glob("*.json"))) == 0
     assert "needs_reconcile" in s
 
     with Ledger.transaction(cfg) as led:
@@ -193,7 +186,6 @@ def test_advance_stops_at_gate_then_continues(tmp_path, monkeypatch, mocker):
     assert all(p.state is not PostState.awaiting_approval for p in led.posts.values())
     assert all(p.state is not PostState.published for p in led.posts.values())
     assert s["published"] == 0
-    assert list(cfg.scheduled.glob("*.json"))
 
 
 def test_advance_summary_counts_hook_burn_failed(tmp_path):
@@ -211,8 +203,7 @@ def test_advance_summary_counts_hook_burn_failed(tmp_path):
 
 
 def test_signals_toolchain_absent_is_quarantined_not_a_crash(tmp_path, monkeypatch, mocker):
-    monkeypatch.delenv("FANOPS_POSTER", raising=False)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=OFF)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(
         json.dumps({"accounts": [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}]})
@@ -247,9 +238,8 @@ def test_signals_toolchain_absent_is_quarantined_not_a_crash(tmp_path, monkeypat
     assert s["errors"] >= 1
 
 
-def test_one_bad_source_does_not_wedge_the_pass(tmp_path, monkeypatch, mocker):
-    monkeypatch.delenv("FANOPS_POSTER", raising=False)
-    cfg = Config(root=tmp_path)
+def test_one_bad_source_does_not_wedge_the_pass(tmp_path, mocker):
+    cfg = Config(tmp_path, env=OFF)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(
         json.dumps({"accounts": [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}]})
@@ -310,9 +300,8 @@ def test_one_bad_source_does_not_wedge_the_pass(tmp_path, monkeypatch, mocker):
     assert any(v in states for v in ("moments_requested", "signalled", "transcribed"))
 
 
-def test_advance_auto_resumes_error_source_with_warm_transcript(tmp_path, monkeypatch, mocker):
-    monkeypatch.delenv("FANOPS_POSTER", raising=False)
-    cfg = Config(root=tmp_path)
+def test_advance_auto_resumes_error_source_with_warm_transcript(tmp_path, mocker):
+    cfg = Config(tmp_path, env=OFF)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(
         json.dumps({"accounts": [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}]})
@@ -389,13 +378,12 @@ def test_advance_auto_resumes_error_source_with_warm_transcript(tmp_path, monkey
     assert s2.state.value in ("transcribed", "signalled", "moments_requested")
 
 
-def test_advance_reports_run_delta_and_last_post_age(tmp_path, monkeypatch):
+def test_advance_reports_run_delta_and_last_post_age(tmp_path):
     from datetime import datetime, timedelta
 
     from fanops.models import Platform, Post, PostState
 
-    monkeypatch.delenv("FANOPS_POSTER", raising=False)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=OFF)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(
         json.dumps({"accounts": [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}]})
@@ -425,11 +413,10 @@ def test_advance_reports_run_delta_and_last_post_age(tmp_path, monkeypatch):
     assert 4.5 < s["last_published_age_hours"] < 5.6
 
 
-def test_advance_last_post_age_is_none_when_scheduled_time_absent(tmp_path, monkeypatch):
+def test_advance_last_post_age_is_none_when_scheduled_time_absent(tmp_path):
     from fanops.models import Platform, Post, PostState
 
-    monkeypatch.delenv("FANOPS_POSTER", raising=False)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=OFF)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(
         json.dumps({"accounts": [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}]})
@@ -471,35 +458,29 @@ def _needs_reconcile_post():
     )
 
 
-def test_zernio_without_key_is_not_live_backend(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.delenv("ZERNIO_API_KEY", raising=False)
-    monkeypatch.delenv("BLOTATO_API_KEY", raising=False)
-    assert Config(root=tmp_path).is_live_backend is False
+def test_zernio_without_key_is_not_live_backend(tmp_path):
+    assert Config(tmp_path, env={"FANOPS_LIVE": "1"}).is_live_backend is False
 
 
-def test_advance_dryrun_never_reconciles(tmp_path, monkeypatch, mocker):
-    monkeypatch.setenv("FANOPS_POSTER", "dryrun")
-    cfg = Config(root=tmp_path)
+def test_advance_never_reconciles_while_publishing_is_off(tmp_path, zernio):
+    cfg = Config(tmp_path, env={**OFF, **zernio.env, "FANOPS_LIVE": "0"})
+    on_zernio(cfg, "a/instagram")
     led = Ledger.load(cfg)
     led.add_post(_needs_reconcile_post())
     led.save()
-    spy = mocker.patch("fanops.post.metrics.zernio_read.requests.get", return_value=_Http())
     advance(cfg, base_time="2026-06-02T18:00:00Z")
-    assert not spy.called
+    assert zernio.asked == []
     assert Ledger.load(cfg).posts["p"].state is PostState.needs_reconcile
 
 
-def test_advance_zernio_backend_still_calls_reconciler(tmp_path, monkeypatch, mocker):
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "k")
-    cfg = Config(root=tmp_path)
+def test_advance_zernio_backend_still_calls_reconciler(tmp_path, zernio):
+    cfg = Config(tmp_path, env={**OFF, **zernio.env})
+    on_zernio(cfg, "a/instagram")
     led = Ledger.load(cfg)
     led.add_post(_needs_reconcile_post())
     led.save()
-    spy = mocker.patch("fanops.post.metrics.zernio_read.requests.get", return_value=_Http())
     advance(cfg, base_time="2026-06-02T18:00:00Z")
-    assert spy.called
+    assert f"GET /posts/{led.posts['p'].submission_id}" in zernio.asked
     assert Ledger.load(cfg).posts["p"].state is PostState.needs_reconcile
 
 
@@ -512,9 +493,8 @@ def _accts_one(cfg):
     )
 
 
-def test_discovered_source_is_inert(tmp_path, monkeypatch):
-    monkeypatch.delenv("FANOPS_POSTER", raising=False)
-    cfg = Config(root=tmp_path)
+def test_discovered_source_is_inert(tmp_path):
+    cfg = Config(tmp_path, env=OFF)
     _accts_one(cfg)
     with Ledger.transaction(cfg) as led:
         led.add_source(

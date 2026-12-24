@@ -11,6 +11,7 @@ from fanops.studio.actions import release_held_clip
 from fanops.studio.actions_common import ActionResult
 from fanops.studio.actions_edit import edit_caption
 from fanops.studio.actions_schedule import reschedule_post, snooze_clip
+from tests.conftest import on_zernio
 from tests.fakes import FakeHost
 
 
@@ -459,33 +460,12 @@ def test_release_held_clip_preserves_existing_posts(tmp_path):
 
 
 # ---- FIX 2: publish_now must not let a NON-auth exception from publish_post escape as a Flask 500 ----
-def test_publish_now_non_auth_error_yields_ok_false_not_raise(tmp_path, monkeypatch, mocker):
-    import json
-
+def test_publish_now_non_auth_error_yields_ok_false_not_raise(tmp_path, zernio):
     from fanops.studio.actions_publish import publish_now
 
-    monkeypatch.setenv("FANOPS_LIVE", "1")
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=zernio.env)
     _seed(cfg)
-    cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(
-        json.dumps(
-            {
-                "accounts": [
-                    {
-                        "handle": "a",
-                        "account_id": "1",
-                        "platforms": ["instagram"],
-                        "status": "active",
-                        "integrations": {"instagram": "1"},
-                        "backends": {"instagram": "zernio"},
-                    }
-                ]
-            }
-        )
-    )
+    on_zernio(cfg, "a/instagram", account_id="1")
     led = Ledger.load(cfg)
     cpath = cfg.clips / "clip_1.mp4"
     cfg.clips.mkdir(parents=True, exist_ok=True)
@@ -497,26 +477,7 @@ def test_publish_now_non_auth_error_yields_ok_false_not_raise(tmp_path, monkeypa
 
     qualify_all(cfg)  # U3: shippable, so the send itself raises (not the hold)
 
-    class _R:
-        def __init__(self, code, body=None, text=""):
-            self.status_code = code
-            self._b = body if body is not None else {}
-            self.text = text
-
-        def json(self):
-            return self._b
-
-    mocker.patch(
-        "fanops.post.zernio.requests.get",
-        return_value=_R(
-            200,
-            {
-                "data": [{"id": "1", "platform": "instagram", "username": "ig"}],
-                "pagination": {"nextCursor": None, "hasMore": False},
-            },
-        ),
-    )
-    mocker.patch("fanops.post.zernio.requests.post", side_effect=RuntimeError("media upload boom"))
+    zernio.answers["POST /media/uploads"] = 500, {}
     res = publish_now(cfg, "p_edit")
     assert res.ok is False  # surfaced cleanly, not a raise (500)
     assert Ledger.load(cfg).posts["p_edit"].state is not PostState.published
@@ -1105,12 +1066,6 @@ def test_crosspost_common_path_never_renders(tmp_path, monkeypatch):
     r = crosspost_to_account(cfg, "clip_0", "b", "instagram", now=NOW)
     assert r.ok and r.detail["already_exists"] is False
     assert "ffmpeg" not in bins
-
-
-# dryrun-boundary M3: test_publish_now_live_dryrun_url_rejected DELETED. It pinned the "LIVE publish
-# accidentally produced a dryrun:// url -> reject" guard, which M3 removed — post-boundary nothing writes
-# a dryrun:// url and a dryrun provider is boundary-skipped before _publish_one, so a published row with
-# a dryrun:// url is unconstructable. The guarded-against state can no longer exist.
 
 
 # ---- Sprint 1: recover_posts (failed-tab bulk recovery) ----

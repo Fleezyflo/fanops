@@ -25,6 +25,8 @@ from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, 
 from fanops.studio.actions_approve import approve_posts
 from fanops.timeutil import iso_z, parse_iso
 
+SETTINGS = {"FANOPS_CREATIVE_VARIATION": "0"}
+
 FIXED_DT = datetime(2026, 6, 29, 12, 0, 0, tzinfo=UTC)
 FIXED_ISO = iso_z(FIXED_DT)
 
@@ -92,15 +94,13 @@ def _born_posts(led: Ledger, clip: Clip, *, n_per_account: int = 3, stale_iso: s
     return ids
 
 
-def test_bulk_approve_n_stale_posts_get_n_distinct_times(tmp_path, monkeypatch):
+def test_bulk_approve_n_stale_posts_get_n_distinct_times(tmp_path):
     """RED: select N=6 awaiting_approval posts (3 per account, two accounts, same clip+platform)
     with stale scheduled_time = yesterday. Approve in ONE batch. The 6 resulting scheduled_time
     values MUST be pairwise distinct. Today they collapse to identical iso_z(now+1s) because
     suggest_time short-circuits the seed%50==0 && jitter==0 case to a single deterministic value
     AND _approve_ids_with_render passes the same `now` to every post."""
-    monkeypatch.setenv("FANOPS_POSTER", "dryrun")
-    monkeypatch.setenv("FANOPS_CREATIVE_VARIATION", "0")  # isolate scheduling from the render path
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=SETTINGS)
     _seed_accounts(cfg)
     led = Ledger.load(cfg)
     clip = _seed_clip(led)
@@ -123,13 +123,11 @@ def test_bulk_approve_n_stale_posts_get_n_distinct_times(tmp_path, monkeypatch):
         assert parse_iso(t) > FIXED_DT, f"non-future approve time {t} <= {FIXED_ISO}"
 
 
-def test_bulk_approve_respects_per_account_cadence(tmp_path, monkeypatch):
+def test_bulk_approve_respects_per_account_cadence(tmp_path):
     """RED: within ONE account's slice of the batch, consecutive approved times must be ≥ 30 min
     apart. Today they all collapse to the same minute or land within 1-2 seconds of each other —
     machine-gun cadence the moment publish_due picks them up."""
-    monkeypatch.setenv("FANOPS_POSTER", "dryrun")
-    monkeypatch.setenv("FANOPS_CREATIVE_VARIATION", "0")
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=SETTINGS)
     _seed_accounts(cfg)
     led = Ledger.load(cfg)
     clip = _seed_clip(led)
@@ -154,14 +152,12 @@ def test_bulk_approve_respects_per_account_cadence(tmp_path, monkeypatch):
         )
 
 
-def test_bulk_approve_mixed_account_batch_monotonic_per_account(tmp_path, monkeypatch):
+def test_bulk_approve_mixed_account_batch_monotonic_per_account(tmp_path):
     """CHARACTERIZATION (M4 REFACTOR): in a MIXED-ACCOUNT batch, each account's times — taken in
     isolation — are strictly monotonic. The cumulative walk makes the bad path
     (`STEP - (JITTER_MAX-1)` floor dip) unconstructable; this test pins that the property holds when
     accounts interleave in the input order."""
-    monkeypatch.setenv("FANOPS_POSTER", "dryrun")
-    monkeypatch.setenv("FANOPS_CREATIVE_VARIATION", "0")
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=SETTINGS)
     _seed_accounts(cfg)
     led = Ledger.load(cfg)
     clip = _seed_clip(led)
@@ -227,10 +223,9 @@ def _per_day(days) -> list[int]:
     return [counts[d] for d in sorted(counts)]
 
 
-def test_batch_spread_default_caps_two_per_local_day(tmp_path, monkeypatch):
+def test_batch_spread_default_caps_two_per_local_day(tmp_path):
     """106 posts still all get slots; default cap is 2 per operator-local day (spam-flag floor)."""
-    monkeypatch.setenv("FANOPS_POSTER", "dryrun")
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env={})
     _seed_accounts(cfg)
     assert cfg.max_posts_per_account_per_day == 2
     from fanops.studio.views_common import suggest_times_for_batch
@@ -243,11 +238,10 @@ def test_batch_spread_default_caps_two_per_local_day(tmp_path, monkeypatch):
     assert len(per_day) >= 53, f"106 posts at 2/day must span many days: {len(per_day)}"
 
 
-def test_batch_spread_keeps_gap_distinctness_and_account_isolation(tmp_path, monkeypatch):
+def test_batch_spread_keeps_gap_distinctness_and_account_isolation(tmp_path):
     """Consecutive per-account gaps stay >= STEP, timestamps stay pairwise distinct, and two accounts
     allocate independently."""
-    monkeypatch.setenv("FANOPS_POSTER", "dryrun")
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env={})
     _seed_accounts(cfg)
     from fanops.studio.views_common import suggest_times_for_batch
 
@@ -263,14 +257,11 @@ def test_batch_spread_keeps_gap_distinctness_and_account_isolation(tmp_path, mon
         )
 
 
-def test_batch_spread_cap_zero_may_exceed_three_on_one_operator_local_day(tmp_path, monkeypatch):
+def test_batch_spread_cap_zero_may_exceed_three_on_one_operator_local_day(tmp_path):
     """Escape hatch: FANOPS_MAX_POSTS_PER_ACCOUNT_PER_DAY=0 restores unlimited-per-day."""
-    monkeypatch.setenv("FANOPS_POSTER", "dryrun")
-    monkeypatch.setenv("FANOPS_OPERATOR_TZ", "Asia/Dubai")  # UTC+4, no DST
-    monkeypatch.setenv("FANOPS_MAX_POSTS_PER_ACCOUNT_PER_DAY", "0")
     from zoneinfo import ZoneInfo
 
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env={"FANOPS_OPERATOR_TZ": "Asia/Dubai", "FANOPS_MAX_POSTS_PER_ACCOUNT_PER_DAY": "0"})
     _seed_accounts(cfg)
     assert cfg.max_posts_per_account_per_day == 0
     from fanops.studio.views_common import suggest_times_for_batch
@@ -282,12 +273,10 @@ def test_batch_spread_cap_zero_may_exceed_three_on_one_operator_local_day(tmp_pa
     assert max(_per_day(local_days)) > 3, f"cap=0 should exceed 3/day: {sorted(sched.values())}"
 
 
-def test_second_batch_may_land_same_operator_local_day(tmp_path, monkeypatch):
+def test_second_batch_may_land_same_operator_local_day(tmp_path):
     """Approving another batch when posts already sit on today does not force a next-day spill
     when the daily cap is off. (Default cap=2 is covered elsewhere.)"""
-    monkeypatch.setenv("FANOPS_POSTER", "dryrun")
-    monkeypatch.setenv("FANOPS_MAX_POSTS_PER_ACCOUNT_PER_DAY", "0")
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env={"FANOPS_MAX_POSTS_PER_ACCOUNT_PER_DAY": "0"})
     _seed_accounts(cfg)
     from fanops.studio.views_common import suggest_times_for_batch
 
@@ -316,12 +305,10 @@ def test_second_batch_may_land_same_operator_local_day(tmp_path, monkeypatch):
     assert len(sched) == 4
 
 
-def test_window_overflow_does_not_stack_at_open(tmp_path, monkeypatch):
+def test_window_overflow_does_not_stack_at_open(tmp_path):
     """Re-spread / batch overflow with daily_window: _roll_into_window snaps candidates to local open
     (09:00). Cursor must sync to that rolled `t` or overflow slots collapse onto the same 09:00:00."""
-    monkeypatch.setenv("FANOPS_POSTER", "dryrun")
-    monkeypatch.setenv("FANOPS_OPERATOR_TZ", "Asia/Dubai")
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env={"FANOPS_OPERATOR_TZ": "Asia/Dubai"})
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(
         json.dumps(
@@ -367,13 +354,11 @@ def test_window_overflow_does_not_stack_at_open(tmp_path, monkeypatch):
     assert hm.get("09:00:00", 0) <= 1, f"overflow pile: {hm}"
 
 
-def test_multi_account_overflow_opens_are_not_lockstep(tmp_path, monkeypatch):
+def test_multi_account_overflow_opens_are_not_lockstep(tmp_path):
     """Cross-account: per-account anchors must survive _roll_into_window. Zeroing open to :00 made
     every handle share the identical 09:00:00 on overflow days (operator: 'every account posting
     at the same second')."""
-    monkeypatch.setenv("FANOPS_POSTER", "dryrun")
-    monkeypatch.setenv("FANOPS_OPERATOR_TZ", "America/New_York")
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env={"FANOPS_OPERATOR_TZ": "America/New_York"})
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(
         json.dumps(
@@ -436,12 +421,9 @@ def test_multi_account_overflow_opens_are_not_lockstep(tmp_path, monkeypatch):
     assert len(stamps) >= 2, f"all accounts opened lockstep: {opens}"
 
 
-def test_same_day_consecutive_gaps_at_most_six_hours(tmp_path, monkeypatch):
+def test_same_day_consecutive_gaps_at_most_six_hours(tmp_path):
     """Operator: no more than nine hours between consecutive same-account posts on a day."""
-    monkeypatch.setenv("FANOPS_POSTER", "dryrun")
-    monkeypatch.setenv("FANOPS_OPERATOR_TZ", "America/New_York")
-    monkeypatch.setenv("FANOPS_REALISTIC_CADENCE", "1")
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env={"FANOPS_OPERATOR_TZ": "America/New_York", "FANOPS_REALISTIC_CADENCE": "1"})
     _seed_accounts(cfg)
     from zoneinfo import ZoneInfo
 
@@ -457,11 +439,9 @@ def test_same_day_consecutive_gaps_at_most_six_hours(tmp_path, monkeypatch):
     assert all(d.date() == dts[0].date() for d in dts), "2 posts at 2/day must fit one local day"
 
 
-def test_a_second_bulk_approve_still_respects_daily_cap(tmp_path, monkeypatch):
+def test_a_second_bulk_approve_still_respects_daily_cap(tmp_path):
     """Approving ten posts, then ten more: respread of the union still caps at 2/local day."""
-    monkeypatch.setenv("FANOPS_POSTER", "dryrun")
-    monkeypatch.setenv("FANOPS_CREATIVE_VARIATION", "0")
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=SETTINGS)
     _seed_accounts(cfg)
     led = Ledger.load(cfg)
     clip = _seed_clip(led)
@@ -517,13 +497,11 @@ def _assert_account_spread(cfg, ids, *, min_gap_min: int) -> None:
         )
 
 
-def test_bulk_approve_spread_wins_over_identical_futures(tmp_path, monkeypatch):
+def test_bulk_approve_spread_wins_over_identical_futures(tmp_path):
     """MOL-869: approve N posts on one account that share the SAME future mint time. Ledger.approve_post
     keeps those futures (lockstep); the post-promote suggest_times_for_batch pass must overwrite so the
     queued set is pairwise-distinct with gaps >= 30m (realistic off)."""
-    monkeypatch.setenv("FANOPS_POSTER", "dryrun")
-    monkeypatch.setenv("FANOPS_CREATIVE_VARIATION", "0")
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=SETTINGS)
     _seed_accounts(cfg)
     led = Ledger.load(cfg)
     clip = _seed_clip(led)
@@ -552,12 +530,9 @@ def test_bulk_approve_spread_wins_over_identical_futures(tmp_path, monkeypatch):
     _assert_account_spread(cfg, ids, min_gap_min=MIN_PER_ACCOUNT_GAP_MIN)
 
 
-def test_bulk_approve_spread_wins_realistic_cadence(tmp_path, monkeypatch):
+def test_bulk_approve_spread_wins_realistic_cadence(tmp_path):
     """MOL-869: same identical-future lockstep, with FANOPS_REALISTIC_CADENCE on — gaps >= 120m."""
-    monkeypatch.setenv("FANOPS_POSTER", "dryrun")
-    monkeypatch.setenv("FANOPS_CREATIVE_VARIATION", "0")
-    monkeypatch.setenv("FANOPS_REALISTIC_CADENCE", "1")
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env={"FANOPS_CREATIVE_VARIATION": "0", "FANOPS_REALISTIC_CADENCE": "1"})
     _seed_accounts(cfg)
     led = Ledger.load(cfg)
     clip = _seed_clip(led)

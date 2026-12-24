@@ -83,7 +83,7 @@ class PosterConfigError(RuntimeError):
 
 
 class NoStatusBackendError(RuntimeError):
-    """No live provider can answer a status poll: global dryrun, or a channel with no provider."""
+    """No provider can answer a status poll: the channel has none."""
 
 
 class ToolchainMissingError(Exception):

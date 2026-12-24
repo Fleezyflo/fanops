@@ -1,8 +1,8 @@
 # tests/test_studio_golive_zernio.py — Zernio slice 4: connect Zernio + per-account backend routing
 # ENTIRELY in the Go-Live tab. set_zernio_config (key-only, hosted) dual-writes + tests; set_account_backend
 # routes a channel to a backend, GATED for a live backend (creds present + confirm — the per-account
-# "go live" gate, mirroring go_live). Env isolation: the autouse fixture restores ZERNIO_API_KEY +
-# FANOPS_POSTER to baseline (the os.environ-leak guard) so a write never leaks into a later test.
+# "go live" gate, mirroring go_live). Env isolation: the autouse fixture restores ZERNIO_API_KEY to baseline
+# (the os.environ-leak guard) so a write never leaks into a later test.
 import json
 import os
 
@@ -14,7 +14,7 @@ from fanops.errors import ZernioAuthError
 from fanops.studio import golive, views_golive
 from tests.keyring_fake import install_mem_keyring
 
-_KEYS = ("ZERNIO_API_KEY", "FANOPS_POSTER")
+_KEYS = ("ZERNIO_API_KEY",)
 _BASELINE = {k: os.environ.get(k) for k in _KEYS}
 
 
@@ -122,10 +122,10 @@ def test_set_account_backend_live_writes_with_creds_and_confirm(tmp_path, monkey
     from fanops.accounts import Accounts
     from fanops.models import Platform
 
-    assert Accounts.load(cfg).resolve_backend("tk", Platform.tiktok) == "zernio"
+    assert Accounts.load(cfg).effective_provider("tk", Platform.tiktok) == "zernio"
 
 
-def test_set_account_backend_default_clears_no_confirm(tmp_path, monkeypatch):
+def test_set_account_backend_blank_clears_no_confirm(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
     _seed(
         cfg,
@@ -139,12 +139,12 @@ def test_set_account_backend_default_clears_no_confirm(tmp_path, monkeypatch):
             }
         ],
     )
-    res = golive.set_account_backend(cfg, "tk", "tiktok", "default", confirmed=False)  # clearing needs no confirm
+    res = golive.set_account_backend(cfg, "tk", "tiktok", "", confirmed=False)  # clearing needs no confirm
     assert res.ok is True
     from fanops.accounts import Accounts
     from fanops.models import Platform
 
-    assert Accounts.load(cfg).resolve_backend("tk", Platform.tiktok) is None
+    assert Accounts.load(cfg).effective_provider("tk", Platform.tiktok) is None
 
 
 def test_set_account_backend_unknown_handle_clean(tmp_path, monkeypatch):

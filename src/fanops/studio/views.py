@@ -292,7 +292,7 @@ def _publish_mode_label(cfg: Config) -> str:
 
 
 def build_system_strip(cfg: Config) -> dict:
-    """Global system strip read-model: LIVE/DRYRUN mode + blocked gate count + failed-post alert. Health dots lazy-load via htmx."""
+    """Global system strip read-model: whether publishing is on + blocked gate count + failed-post alert. Health dots lazy-load via htmx."""
     from fanops.health import SnapshotFreshness, read_strip_metrics
     from fanops.log import get_logger  # a strip sub-read failure is RECORDED, never a silently-zeroed badge
 

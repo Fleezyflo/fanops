@@ -43,18 +43,6 @@ def _keyring_errors() -> tuple[type[Exception], ...]:
     return (errors.KeyringError, OSError, RuntimeError) if errors else (OSError, RuntimeError)
 
 
-def _keyring_delete_password(service: str, username: str) -> None:
-    import keyring
-    import keyring.errors
-
-    try:
-        keyring.delete_password(service, username)
-    except keyring.errors.PasswordDeleteError:
-        pass  # absent entry is fine (idempotent unset)
-    except _keyring_errors() as exc:
-        _log.warning("_keyring_delete_password: delete failed for %s (%s)", username, exc)
-
-
 def get_secret(env_key: str, *, quiet: bool = False) -> str | None:
     """Return the trimmed keyring value for `env_key`, or None when absent/unavailable."""
     try:
@@ -112,11 +100,3 @@ def set_secret(env_key: str, value: str) -> None:
         raise OSError(f"wrote {env_key} to keyring but could not verify it read back: {exc}") from exc
     if readback is None or readback.strip() != value.strip():
         raise OSError(f"wrote {env_key} to keyring but the value did not round-trip (backend dropped it)")
-
-
-def delete_secret(env_key: str) -> None:
-    """Remove `env_key` from the OS keyring. No-op when absent or keyring unavailable."""
-    try:
-        _keyring_delete_password(_SERVICE, env_key)
-    except (ImportError, *_keyring_errors()) as exc:
-        _log.warning("keyring delete unavailable for %s (ignored): %s", env_key, exc)

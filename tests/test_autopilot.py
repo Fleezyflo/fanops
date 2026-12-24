@@ -1,7 +1,6 @@
 """Tests for `fanops autopilot` — the one-command 'make me autonomous' verb. Gates are answered ONLY by
 the LLM now (the manual responder was retired), so autopilot NO LONGER flips an AI switch: it installs
-the supervising daemon (mocked launchctl, HOME/platform sandboxed) and reports readiness (dryrun by
-default, no Blotato dependency). set_env_var is the idempotent .env updater still used by the Go-Live
+the supervising daemon (mocked launchctl, HOME/platform sandboxed) and reports readiness. set_env_var is the idempotent .env updater still used by the Go-Live
 tab (MUST preserve other keys/secrets); its tests stay here. os.environ mutation is guarded per-test."""
 
 from __future__ import annotations
@@ -238,14 +237,10 @@ def test_autopilot_off_darwin_skips_daemon(tmp_path, monkeypatch):
     assert res["daemon_note"] and "macOS" in res["daemon_note"]
 
 
-def test_autopilot_reports_dryrun_and_no_blotato_requirement(tmp_path, monkeypatch):
-    # No Blotato: in dryrun the readiness report must NOT demand a BLOTATO_API_KEY.
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.delenv("FANOPS_POSTER", raising=False)
-    cfg = Config(root=tmp_path)
+def test_autopilot_reports_that_publishing_is_off(tmp_path):
+    cfg = Config(tmp_path, env={"HOME": str(tmp_path)})
     res = autopilot.autopilot(cfg, interval=600, install_daemon=False)
-    assert res["backend"] == "dryrun"
-    assert not any("BLOTATO" in c["label"].upper() for c in res["checks"])
+    assert res["backend"] == "off"
 
 
 # ── CLI wiring ──────────────────────────────────────────────────────────────────────────────
@@ -273,7 +268,7 @@ def test_main_autopilot_returns_0_when_healthy(tmp_path, monkeypatch, capsys):
         autopilot,
         "autopilot",
         lambda cfg, interval, install_daemon=True: {
-            "backend": "dryrun",
+            "backend": "off",
             "checks": [_check("ok", True)],
             "notes": [],
             "deps": [DepHealth("docker", True, "up")],
@@ -284,4 +279,4 @@ def test_main_autopilot_returns_0_when_healthy(tmp_path, monkeypatch, capsys):
     from fanops.cli import main
 
     assert main(["autopilot", "--no-daemon"]) == 0
-    assert "dryrun" in capsys.readouterr().out
+    assert "publishing -> off" in capsys.readouterr().out

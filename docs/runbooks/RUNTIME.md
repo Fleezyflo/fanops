@@ -34,8 +34,7 @@ Environment variables (read at runtime from `.env`, see `src/fanops/config.py`):
 
 | Var | Values | Effect |
 |---|---|---|
-| `FANOPS_POSTER` | `dryrun` (default) \| `zernio` \| `youtube` | Legacy global publish backend hint. **Per-channel routing in `accounts.json` is the source of truth** — set backends in the Studio Go-Live tab. `dryrun` never hits the network. Any other value reads as `dryrun` with a warning. |
-| `FANOPS_LIVE` | `0` (default) \| `1` | Global live/dryrun switch. Set **only** via Studio Go-Live (`golive.go_live`). When unset/`0`, every publish path halts at the dryrun boundary even if a channel is routed live. |
+| `FANOPS_LIVE` | `0` (default) \| `1` | The publish switch. Set **only** via Studio Go-Live (`golive.go_live`). While it is unset or `0` nothing is sent, even if a channel has a provider: each pass logs `publish/not_live` with the number of due posts. |
 | `ZERNIO_API_KEY` | string | Zernio API key. Required when any channel routes to `zernio` (Instagram, TikTok). |
 | `YOUTUBE_CLIENT_ID`, `YOUTUBE_CLIENT_SECRET` | string | The Google OAuth client. Required when any channel routes to `youtube`; each channel also needs `fanops youtube connect <handle>` ([README](../../README.md#connecting-youtube)). |
 | `claude` (CLI, logged in) | — | Required. Claude Code is the only gate binary, on the operator's Claude plan: a `claude auth login` with their Claude account, or a `claude setup-token` token in `CLAUDE_CODE_OAUTH_TOKEN` — **no `ANTHROPIC_API_KEY`**. Never `--bare`: it reads only an API key, never that login. `claude` absent ⇒ a failing dependency row (LLM stages stop; publish and reconcile still run); logged out, or signed in a way that bills the Anthropic API or a cloud provider ⇒ `advance`/`run` exit 2. |
@@ -69,7 +68,7 @@ autonomous run — it logs a warning and falls back to all defaults.
 `fanops advance` and `fanops run` call `_check_preflight(cfg)` (`src/fanops/cli.py`) **before**
 doing any work, right after `_check_accounts`. It **refuses to run (exit 2, one-line message to
 stderr, no traceback)** for the env mismatches that would otherwise make the pipeline do
-credentialless *nothing* — the #1 cutover trap (LLM-CLI login, Zernio). When `claude`
+credentialless *nothing* — the #1 cutover trap (LLM-CLI login). When `claude`
 (`cfg.llm_cli_binary`) is on PATH, preflight
 requires its login probe, `claude auth status --json` (no tokens spent), to pass:
 
@@ -80,11 +79,9 @@ requires its login probe, `claude auth status --json` (no tokens spent), to pass
   `claude auth login` with your Claude account; for unattended runs, see setup step 5. A missing `claude`
   binary is not this refusal: it is a failing dependency row — LLM stages stop, publish and reconcile
   still run.
-- **Any channel routed to `zernio` but `ZERNIO_API_KEY` unset** — publishing would fail auth.
 
-The **default `dryrun` + `manual` config (no keys) trips neither and passes cleanly (exit 0)**,
-so the offline pipeline is unaffected. This is a *safety* feature: a misconfigured live cutover
-now fails loudly and immediately rather than running green-but-empty until a monitor notices.
+A missing provider key is not this refusal either: a channel without one sends nothing, and each of its posts stays
+`queued` and names the missing credentials (`post/run.py::_publish_one`).
 
 ---
 
@@ -538,17 +535,16 @@ claude path is used only when no model is injected.
 
 Instagram Reels and TikTok publish through **Zernio** (hosted — `docs/design/zernio-switchover.md`). YouTube Shorts publish
 through the **YouTube Data API**, from this Mac (`docs/YOUTUBE_CONNECT.md`). The earlier self-hosted scheduler and the Blotato
-`rest`/`mcp` backends were removed — valid `FANOPS_POSTER` values are `dryrun | zernio | youtube`.
+`rest`/`mcp` backends were removed.
 
-**Per-channel routing in `accounts.json` is the source of truth** (set in Studio Go-Live). The global
-`FANOPS_POSTER` env var is a legacy bridge only.
+**A channel's provider is its `backends` entry in `accounts.json`** (set in Studio Go-Live). There is no global one.
 
 - **Zernio** — `ZERNIO_API_KEY`; each channel connected in Zernio and adopted in Go-Live routes to the Zernio
   backend.
 - **YouTube** — `YOUTUBE_CLIENT_ID` and `YOUTUBE_CLIENT_SECRET`; `fanops youtube connect <handle>` routes the channel. Its
   metrics are the API's views, likes and comments.
 - **A channel still routed to a retired backend** loads and keeps its integration id but routes nowhere: its
-  posts stay `queued`, its metrics are skipped, and `FANOPS_POSTER` never bridges it. `fanops doctor` warns and
+  posts stay `queued` and its metrics are skipped. `fanops doctor` warns and
   Go-Live names it until it is adopted to Zernio (`docs/GOLIVE.md`, *A channel still routed to a retired
   backend*).
 - **Metrics** — one Zernio analytics sweep per pass reads every Zernio-routed post, matched by Zernio's post id or
@@ -557,8 +553,8 @@ through the **YouTube Data API**, from this Mac (`docs/YOUTUBE_CONNECT.md`). The
 
 Setup walkthrough: `docs/GOLIVE.md` (choose a path) and `docs/RUNBOOK.md` (linear first run).
 
-A host that ran the retired self-hosted backend has a one-time clean-up (launchd agents, `.env` lines, the
-`FANOPS_POSTER` value): `docs/design/zernio-switchover.md`, *What the operator does*, step 4.
+A host that ran the retired self-hosted backend has a one-time clean-up (launchd agents, `.env` lines):
+`docs/design/zernio-switchover.md`, *What the operator does*, step 4.
 
 ---
 
@@ -589,7 +585,7 @@ is a product change, never a "cleanup".
 | Gate | Where enforced | Why it stays human |
 |---|---|---|
 | **Review → approve** | `ledger.approve_post` — the ONLY promotion `awaiting_approval → queued`; publish paths iterate `queued` only. Bulk approve adds a batch confirm above `actions_approve.BULK_APPROVE_CONFIRM_AT` (15). | Approval is the single structural barrier to a live post. Approved ≠ live; nothing auto-promotes. |
-| **Go live** | `golive.go_live(confirmed=True)` — accounts-valid → ≥1 live-ready channel → backlog check → explicit confirm → `_dual_write("FANOPS_LIVE", …)`. `go_dryrun` (safe direction) needs no confirm. | The dryrun↔live flip is the blast-radius switch; a stray POST must never flip it. |
+| **Go live** | `golive.go_live(confirmed=True)` — accounts-valid → ≥1 live-ready channel → backlog check → explicit confirm → `_dual_write("FANOPS_LIVE", …)`. `go_dryrun` (safe direction) needs no confirm. | It decides whether anything is sent; a stray POST must never flip it. |
 | **Route a channel live** | `golive.set_account_backend(confirmed=True)` (creds present + confirm); `golive.adopt_channels(confirmed=True)`. | Each maps a REAL account to a live provider — creds alone are not consent. |
 | **Wipe ledger** | `actions_wipe.confirm_wipe` — typed `CONFIRM_WORD = "REMOVE"` → mandatory snapshot → `snapshot_is_restorable` → `execute_wipe` (re-checks confirm). | Ledger state is production data; a typed word + restorable snapshot is the floor. |
 | **Hashtag scrape login** | Log in to Instagram in the account's Safari profile window ("mark", "Personal", "perca"), then `fanops hashtags scrape-login` → `cmd_hashtags_scrape_login`: the Safari seat check. Per scrape user it seats the profile (`ensure_scrape_safari`, reopening a closed window from Safari's File menu) and reads `safari_logged_in` (tab location + DOM, no Instagram API request); a logged-in account's auth hold clears. No instagrapi, no password. Lock produce and remesure measure through the same Safari tab (`ig_web_scrape.open_web_session`). | Instagram refuses instagrapi sessions for these accounts; the Safari profile is the only seat that holds. Reloading a tab already on instagram.com kills the session, so nothing reloads it. |
@@ -608,7 +604,7 @@ design goal is **honest surfacing** (a loud doctor check / logged breadcrumb), N
 
 | Wedge | Surfaced by | Operator fix |
 |---|---|---|
-| **Half-live / one-valid-channel** (banner says LIVE, every publish halts in `queued`) | doctor check *"live route exists (FANOPS_LIVE=1 actually publishes)"* (`is_live and not live_route_exists`); a route-read hiccup logs a `half_live_error` breadcrumb rather than a silent pass. | Route a channel to a provider with creds in Go-Live, or `fanops` back to dryrun. |
+| **Half-live / one-valid-channel** (banner says LIVE, every publish halts in `queued`) | doctor check *"live route exists (FANOPS_LIVE=1 actually publishes)"* (`is_live and not live_route_exists`); a route-read hiccup logs a `half_live_error` breadcrumb rather than a silent pass. | Give a channel a provider with a key in Go-Live, or stop publishing there. |
 | **`FANOPS_ROOT` shell vs daemon plist divergence** (CLI roots at cwd, daemon pinned elsewhere → two ledgers) | `daemon.root_divergence` → `ERROR` + exit 2 on every verb except `fanops daemon status` (which prints both roots). See `docs/CONFIG.md` (Bootstrap). | Export `FANOPS_ROOT` (or `cd` to the workspace) so shell and daemon share one ledger. |
 | **Credentials soft-stall** (creds present but dead/logged-out → keeps running, ships/verifies nothing, no crash) | doctor checks *"`claude` on PATH"* (logged-in responder), *"Zernio backend auth ok"*; at runtime the heartbeat's `published_in_run == 0` across N runs + a `run/gates_blocked` line in each. | Re-auth the named surface (`claude auth login`, fix the key) — grep `run.log` for repeated `Not logged in`. |
 | **Daemon stale heartbeat** (pump dead/stopped → approved posts silently never send) | doctor check *"publish daemon alive + queue draining (heartbeat + past-due backlog)"* (`_daemon_liveness_check`; FAIL-CLOSED when the heartbeat is absent or older than 3× the tick, or queued posts are past-due). | Restart the pump (`fanops daemon install` / `fanops daemon status`). |
@@ -642,7 +638,6 @@ cannot be automated (real accounts, Zernio connections, and secrets). Run the st
 
 ```bash
 cp .env.example .env
-# FANOPS_POSTER=dryrun   # legacy hint; per-channel backends are set in Go-Live
 ```
 
 **5. Ensure `claude` is logged in on the host** *(required for the autonomous LLM responder)* —
@@ -671,7 +666,7 @@ claude auth status                        # smoke: authMethod claude.ai = your C
    ──────────────────────────────────────────────────────────────────────────────
    *Everything below is already built — these are verification + scheduling steps.*
 
-**6. Run `fanops doctor` and a dryrun pipeline pass** — confirm toolchain + accounts readiness
+**6. Run `fanops doctor` and a pipeline pass with publishing off** — confirm toolchain + accounts readiness
    before going live in Studio (Go-Live → readiness checks). The Zernio key is tested when
    you Save & test in the Go-Live tab. The doctor screen requires the ASR engine
    (`faster-whisper`, the `[asr]` extra). Transcribe refuses without it; there is no whisper CLI
@@ -680,7 +675,7 @@ claude auth status                        # smoke: authMethod claude.ai = your C
 ```bash
 python3.12 -m venv .venv && .venv/bin/pip install -e '.[asr]'
 fanops doctor
-fanops run    # dryrun default — schedules payloads, posts nothing
+fanops run    # publishing is off by default — makes and schedules posts, sends nothing
 ```
    Resolve any readiness failures **before** flipping live in Studio.
 

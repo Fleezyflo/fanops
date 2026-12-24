@@ -48,11 +48,13 @@ def test_posted_archive_rows_reads_fixture(tmp_path):
     assert r.posted_via == "live" and r.is_archived is True
 
 
-def test_posted_archive_rows_dryrun_url(tmp_path):
+def test_posted_archive_leaves_out_a_record_without_a_link(tmp_path):
+    """A rehearsal of 29 June 2026 left records of posts that never went out: no link, no id at Zernio."""
     cfg = Config(root=tmp_path)
-    _archive_fixture(cfg, post_id="p2", public_url="dryrun://p2")
-    r = views_posted.posted_archive_rows(cfg)[0]
-    assert r.posted_via == "dryrun"
+    _archive_fixture(cfg, post_id="p1")
+    _archive_fixture(cfg, post_id="p2", public_url="")
+    _archive_fixture(cfg, post_id="p3", public_url=None)
+    assert [(r.post_id, r.posted_via) for r in views_posted.posted_archive_rows(cfg)] == [("p1", "live")]
 
 
 def test_posted_archive_rows_dedupes_ledger(tmp_path):

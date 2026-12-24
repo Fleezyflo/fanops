@@ -84,7 +84,7 @@ def test_posted_library_newest_first(tmp_path):
     assert [r.post_id for r in rows][:2] == ["new", "old"]
 
 
-def test_posted_library_excludes_dryrun_url(tmp_path):
+def test_posted_library_excludes_a_file_url(tmp_path):
     from pydantic import ValidationError
 
     cfg = Config(root=tmp_path)
@@ -99,7 +99,7 @@ def test_posted_library_excludes_dryrun_url(tmp_path):
             caption="y",
             state=PostState.published,
             scheduled_time="2026-06-01T00:00:00Z",
-            public_url="dryrun://p_dry",
+            public_url="file://p_dry",
         )
     ids = {r.post_id for r in views_posted.posted_library(Ledger.load(cfg), cfg)}
     assert "p_live" in ids and "p_dry" not in ids

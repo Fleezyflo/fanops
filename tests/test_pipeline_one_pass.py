@@ -95,11 +95,9 @@ def test_transcribe_short_circuits_on_existing_json(tmp_path, mocker, monkeypatc
     assert led.sources["src_warm"].state is SourceState.transcribed
 
 
-def test_main_reduce_txn_is_short(tmp_path, monkeypatch, mocker):
+def test_main_reduce_txn_is_short(tmp_path, mocker):
     """Warm transcript + signals sidecar: advance must not spawn whisper or ffmpeg signal passes."""
-    monkeypatch.delenv("FANOPS_POSTER", raising=False)
-    monkeypatch.setenv("FANOPS_ISOLATE_VOCALS", "0")
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env={"FANOPS_ISOLATE_VOCALS": "0"})
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(
         json.dumps({"accounts": [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}]})

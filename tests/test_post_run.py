@@ -8,6 +8,9 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, ErrorKind, Moment, MomentState, Platform, Post, PostState
 from fanops.post.run import publish_due as _publish_due
+from tests.conftest import on_zernio
+
+LIVE = {"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "zk"}
 
 
 def publish_due(cfg, **kw):
@@ -55,27 +58,22 @@ def _queued(led, cfg, pid="p1", cid="clip_1", when="2026-06-02T18:00:00Z", accou
             created_at=_BIRTH,
             scheduled_time=when,
             state=PostState.queued,
-            public_url="dryrun://98432",
+            public_url="file://98432",
         )
     )
     led.save()  # persist so the self-loading publish_due sees it
+    if not cfg.accounts_path.exists():
+        on_zernio(cfg, f"{account}/instagram")
 
 
-# dryrun-boundary (fix/dryrun-boundary-m1): publish_due now SKIPS a dryrun post (system NOT live) — it stays
-# `queued`, never `published` (dryrun must never enter the distribution rail / mint a phantom-published row).
 # Tests that exercise a general PUBLISH MECHANISM (published_at stamp, 06_published archive, only-due,
 # idempotency) drive the real Zernio poster over a `requests` double. A 202 WITH a permalink is the honest
-# way to reach published. A 202 WITHOUT a permalink leaves leftover dryrun:// on the row — that must NOT
+# way to reach published. A 202 WITHOUT a permalink leaves leftover file:// on the row — that must NOT
 # become published (expected-red pin). Zernio refuses to POST a post with no created_at (its Idempotency-Key
 # needs one), so every post here that reaches the create carries _BIRTH, as every production mint does.
 _LIVE_PERMALINK = "https://www.instagram.com/reel/AAA/"
 _ZERNIO_MEDIA = "https://media.zernio.com/m/v.mp4"
 _UPLOAD_SLOT = {"id": "up_1", "uploadUrl": "https://signed.example/u", "url": _ZERNIO_MEDIA, "expiresIn": 3600}
-
-
-def _live(monkeypatch):
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
 
 
 def _stub_ok_poster(mocker, cfg):
@@ -116,7 +114,7 @@ def _wire_vendor(mocker, *, on_post=None, on_upload=None, permalink=None):
     """Vendor-edge HTTP double on the `requests` library — not a fanops.* patch. An upload is the Zernio v2
     POST /media/uploads (then a signed PUT, then POST /media/uploads/{id}/complete); every other POST is the create.
 
-    permalink=None: 202 with id only (leftover dryrun:// is not a permalink — expected-red).
+    permalink=None: 202 with id only (leftover file:// is not a permalink — expected-red).
     permalink=https: honest live POST — the Post's leg carries platformPostUrl; _publish_one may promote
     submitted→published."""
     log = {"post_urls": [], "uploads": 0, "jsons": []}
@@ -155,7 +153,7 @@ def _posted(log):
 def _assert_not_published(*posts):
     for p in posts:
         assert p.state is not PostState.published, (
-            f"{p.id} leftover dryrun:// must not become published (state={p.state} url={p.public_url!r})"
+            f"{p.id} leftover file:// must not become published (state={p.state} url={p.public_url!r})"
         )
 
 
@@ -171,9 +169,8 @@ def test_is_fatal_auth_error_matches_by_type_not_substring():
     assert _is_fatal_auth_error(RuntimeError("ZERNIO_API_KEY missing")) is False  # substring, not the type
 
 
-def test_publishes_only_due_posts(tmp_path, monkeypatch, mocker):
-    _live(monkeypatch)  # live backend so a due post actually enters the rail
-    cfg = Config(root=tmp_path)
+def test_publishes_only_due_posts(tmp_path, mocker):
+    cfg = Config(tmp_path, env=LIVE)
     led = Ledger.load(cfg)
     _queued(led, cfg, pid="due", cid="c_due", when="2026-06-02T18:00:00Z")  # past => due
     _queued(led, cfg, pid="future", cid="c_future", when="2999-01-01T00:00:00Z")  # not due
@@ -185,15 +182,14 @@ def test_publishes_only_due_posts(tmp_path, monkeypatch, mocker):
     assert led.posts["future"].state is PostState.queued  # held back (FIX F12)
 
 
-def test_publish_stamps_published_at(tmp_path, monkeypatch, mocker):
+def test_publish_stamps_published_at(tmp_path, mocker):
     # content-lifecycle Phase 2: the submitted->published transition stamps a TRUE publish time (aware).
     # approve_post must NOT touch it (published_at is immutable after the stamp).
     from datetime import datetime
 
     from fanops.timeutil import iso_z, parse_iso
 
-    _live(monkeypatch)  # live backend so the post reaches the published stamp
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
     led = Ledger.load(cfg)
     _queued(led, cfg, pid="pp", cid="c_pp", when="2026-06-02T18:00:00Z")
     _http_media(led, "pp")
@@ -208,15 +204,14 @@ def test_publish_stamps_published_at(tmp_path, monkeypatch, mocker):
     assert led.posts["pp"].published_at == before  # untouched by approve
 
 
-def test_publish_writes_06_published_archive(tmp_path, monkeypatch, mocker):
+def test_publish_writes_06_published_archive(tmp_path, mocker):
     # content-lifecycle Phase 3: a published post writes 06_published/<day>/<id>.json with expected fields;
     # the day == the post's published_at day.
     import json
 
     from fanops.timeutil import parse_iso
 
-    _live(monkeypatch)  # live backend so the publish (and its archive) fires
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
     led = Ledger.load(cfg)
     _queued(led, cfg, pid="pa", cid="c_pa", when="2026-06-02T18:00:00Z")
     _http_media(led, "pa")
@@ -233,12 +228,11 @@ def test_publish_writes_06_published_archive(tmp_path, monkeypatch, mocker):
     )  # the network-phase post carried real fields
 
 
-def test_archive_fail_open_when_published_dir_is_a_file(tmp_path, monkeypatch, mocker):
+def test_archive_fail_open_when_published_dir_is_a_file(tmp_path, mocker):
     # A record-write failure must NOT strand the live post: it still reaches published (archive swallowed)
     # AND the failure is LOGGED — fail-open with a breadcrumb, never a silent swallow. Drive the fault via
     # a real unwritable archive path (06_published is a file), not a fanops.* writer patch.
-    _live(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
     led = Ledger.load(cfg)
     _queued(led, cfg, pid="pw", cid="c_pw", when="2026-06-02T18:00:00Z")
     _http_media(led, "pw")
@@ -250,11 +244,10 @@ def test_archive_fail_open_when_published_dir_is_a_file(tmp_path, monkeypatch, m
     assert "archive_error" in cfg.log_path.read_text()
 
 
-def test_publish_uploads_clip_media_once_across_posts_live(tmp_path, monkeypatch, mocker):
-    # F44: two posts on ONE clip must trigger EXACTLY ONE real upload. Leftover dryrun:// plus a
+def test_publish_uploads_clip_media_once_across_posts_live(tmp_path, mocker):
+    # F44: two posts on ONE clip must trigger EXACTLY ONE real upload. Leftover file:// plus a
     # poster that only acknowledges submitted (Zernio 201, no permalink) must not become published.
-    _live(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
     led = Ledger.load(cfg)
     _queued(led, cfg, pid="p1", cid="shared", when="2026-06-02T18:00:00Z")
     _queued(led, cfg, pid="p2", cid="shared", when="2026-06-02T18:00:00Z")
@@ -266,9 +259,8 @@ def test_publish_uploads_clip_media_once_across_posts_live(tmp_path, monkeypatch
     assert led.posts["p1"].media_urls == led.posts["p2"].media_urls == [_ZERNIO_MEDIA]
 
 
-def test_publish_idempotent_skips_already_submitted(tmp_path, monkeypatch, mocker):
-    _live(monkeypatch)  # live backend so the 1st pass actually publishes
-    cfg = Config(root=tmp_path)
+def test_publish_idempotent_skips_already_submitted(tmp_path, mocker):
+    cfg = Config(tmp_path, env=LIVE)
     led = Ledger.load(cfg)
     _queued(led, cfg, when="2026-06-02T18:00:00Z")
     _http_media(led, "p1")
@@ -278,10 +270,9 @@ def test_publish_idempotent_skips_already_submitted(tmp_path, monkeypatch, mocke
     assert Ledger.load(cfg).posts["p1"].state is PostState.published
 
 
-def test_publish_failed_poster_marks_failed_durable(tmp_path, monkeypatch, mocker):
+def test_publish_failed_poster_marks_failed_durable(tmp_path, mocker):
     # A 422 from Zernio -> post.state failed (not analyzed, not published), durable.
-    _live(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
     led = Ledger.load(cfg)
     _queued(led, cfg, pid="pf", cid="c_pf", when="2026-06-02T18:00:00Z")
     _http_media(led, "pf")
@@ -291,12 +282,11 @@ def test_publish_failed_poster_marks_failed_durable(tmp_path, monkeypatch, mocke
     assert led2.posts["pf"].state is PostState.failed
 
 
-def test_publish_failure_redacts_api_key_from_error_reason(tmp_path, monkeypatch, mocker):
+def test_publish_failure_redacts_api_key_from_error_reason(tmp_path, mocker):
     # opsec follow-up: a network/library exception text can embed the presented key; it must be SCRUBBED
     # before it lands in the durable error_reason (defense-in-depth; mirrors _safe on response bodies).
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "SUPERSECRETKEY")
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env={"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "SUPERSECRETKEY"})
+    on_zernio(cfg, "a/instagram")
     led = Ledger.load(cfg)
     f = cfg.clips / "c_k.mp4"
     f.parent.mkdir(parents=True, exist_ok=True)
@@ -315,7 +305,7 @@ def test_publish_failure_redacts_api_key_from_error_reason(tmp_path, monkeypatch
             created_at=_BIRTH,
             scheduled_time="2026-06-02T18:00:00Z",
             state=PostState.queued,
-            public_url="dryrun://pk",
+            public_url="file://pk",
         )
     )
     led.save()
@@ -331,11 +321,11 @@ def test_publish_failure_redacts_api_key_from_error_reason(tmp_path, monkeypatch
     assert "***" in er and "503" in er  # redaction marker present; the diagnostic detail survives
 
 
-def test_publish_no_schedule_parks_not_publishes(tmp_path, monkeypatch):
+def test_publish_no_schedule_parks_not_publishes(tmp_path, mocker):
     # CULM-4: a queued post with NO scheduled_time must NOT auto-publish via publish_due (no-auto-publish
     # defense-in-depth) — it parks (stays queued). publish_post (manual Publish-now) still ships a timeless post.
-    monkeypatch.delenv("FANOPS_POSTER", raising=False)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
+    on_zernio(cfg, "a/instagram")
     led = Ledger.load(cfg)
     f = cfg.clips / "c_ns.mp4"
     f.parent.mkdir(parents=True, exist_ok=True)
@@ -355,18 +345,19 @@ def test_publish_no_schedule_parks_not_publishes(tmp_path, monkeypatch):
         )
     )  # no scheduled_time
     led.save()
+    log = _wire_vendor(mocker)
     publish_due(cfg, now="2026-06-02T18:00:00Z")
     assert Ledger.load(cfg).posts["pns"].state is PostState.queued  # CULM-4: parked, never auto-published
+    assert log["post_urls"] == []
 
 
-def test_publish_refreshes_account_id_from_current_mapping(tmp_path, monkeypatch, mocker):
+def test_publish_refreshes_account_id_from_current_mapping(tmp_path, mocker):
     # #1 resolve-at-publish: account_id is FROZEN onto the post at crosspost; a later Go-Live integration
     # REMAP must still reach the post — publish re-resolves the CURRENT integration id before sending,
     # rather than shipping the stale frozen id (which the backend would reject / route wrong).
     import json
 
-    _live(monkeypatch)  # dryrun-boundary: live env so the post enters the rail
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
     led = Ledger.load(cfg)  # (the account_id-refresh only happens on a real backend)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(
@@ -378,6 +369,7 @@ def test_publish_refreshes_account_id_from_current_mapping(tmp_path, monkeypatch
                         "account_id": "",
                         "platforms": ["instagram"],
                         "status": "active",
+                        "backends": {"instagram": "zernio"},
                         "integrations": {"instagram": "NEW_IG_ID"},
                     }
                 ]
@@ -402,7 +394,7 @@ def test_publish_refreshes_account_id_from_current_mapping(tmp_path, monkeypatch
             media_urls=["https://h/v.mp4"],  # http -> no live upload
             scheduled_time="2026-06-02T18:00:00Z",
             state=PostState.queued,
-            public_url="dryrun://pa",
+            public_url="file://pa",
         )
     )
     led.save()
@@ -413,10 +405,10 @@ def test_publish_refreshes_account_id_from_current_mapping(tmp_path, monkeypatch
     assert Ledger.load(cfg).posts["pa"].account_id == "NEW_IG_ID"  # and persisted for the Posted record
 
 
-def test_publish_does_not_redrive_submitting_post(tmp_path, monkeypatch, mocker):
+def test_publish_does_not_redrive_submitting_post(tmp_path, mocker):
     # F11 crash-sim regression lock: a post stranded in 'submitting' is NOT re-published.
-    monkeypatch.delenv("FANOPS_POSTER", raising=False)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
+    on_zernio(cfg, "a/instagram")
     led = Ledger.load(cfg)
     f = cfg.clips / "c_sub.mp4"
     f.parent.mkdir(parents=True, exist_ok=True)
@@ -443,10 +435,10 @@ def test_publish_does_not_redrive_submitting_post(tmp_path, monkeypatch, mocker)
     assert _posted(log) == []  # no vendor POST either
 
 
-def test_publish_one_bad_upload_does_not_block_others(tmp_path, monkeypatch, mocker):
+def test_publish_one_bad_upload_does_not_block_others(tmp_path, mocker):
     # HTTP 503 is transient but not vendor_unreachable: pa stays queued; pb still publishes.
-    _live(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
+    on_zernio(cfg, "a/instagram")
     led = Ledger.load(cfg)
     for pid, cid in [("pa", "c_a"), ("pb", "c_b")]:
         f = cfg.clips / f"{cid}.mp4"
@@ -466,7 +458,7 @@ def test_publish_one_bad_upload_does_not_block_others(tmp_path, monkeypatch, moc
                 created_at=_BIRTH,
                 scheduled_time="2026-06-02T18:00:00Z",
                 state=PostState.queued,
-                public_url="dryrun://1",
+                public_url="file://1",
             )
         )
     led.clips["c_b"].media_url = "https://media.zernio.com/m/ok.mp4"
@@ -480,12 +472,12 @@ def test_publish_one_bad_upload_does_not_block_others(tmp_path, monkeypatch, moc
     assert led.posts["pb"].state is PostState.published
 
 
-def test_publish_due_connection_error_trips_provider_circuit(tmp_path, monkeypatch, mocker):
+def test_publish_due_connection_error_trips_provider_circuit(tmp_path, mocker):
     # Never-sent ConnectionError trips (provider, "*"): first stays queued; second is never claimed.
     import requests as _rq
 
-    _live(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
+    on_zernio(cfg, "a/instagram")
     led = Ledger.load(cfg)
     _queued(led, cfg, pid="pa", cid="c_a", when="2026-06-02T18:00:00Z")
     _queued(led, cfg, pid="pb", cid="c_b", when="2026-06-02T18:00:00Z")
@@ -507,11 +499,11 @@ def test_publish_due_connection_error_trips_provider_circuit(tmp_path, monkeypat
     assert "skip_unreachable_circuit" in log
 
 
-def test_publish_needs_reconcile_does_not_halt_loop(tmp_path, monkeypatch, mocker):
+def test_publish_needs_reconcile_does_not_halt_loop(tmp_path, mocker):
     # AUDIT C1: a 5xx park is not an exception — the rest of the due queue still runs. Leftover
-    # dryrun:// on the healthy post is not a permalink.
-    _live(monkeypatch)
-    cfg = Config(root=tmp_path)
+    # file:// on the healthy post is not a permalink.
+    cfg = Config(tmp_path, env=LIVE)
+    on_zernio(cfg, "a/instagram")
     led = Ledger.load(cfg)
     for pid, cid in [("prec", "c_rec"), ("pok", "c_ok")]:
         f = cfg.clips / f"{cid}.mp4"
@@ -532,7 +524,7 @@ def test_publish_needs_reconcile_does_not_halt_loop(tmp_path, monkeypatch, mocke
                 media_urls=["https://media.zernio.com/m/ok.mp4"],
                 scheduled_time="2026-06-02T18:00:00Z",
                 state=PostState.queued,
-                public_url="dryrun://1",
+                public_url="file://1",
             )
         )
     led.save()
@@ -551,15 +543,14 @@ def test_publish_needs_reconcile_does_not_halt_loop(tmp_path, monkeypatch, mocke
     _assert_not_published(led2.posts["pok"])
 
 
-def test_publish_auth_error_halts_run(tmp_path, monkeypatch, mocker):
+def test_publish_auth_error_halts_run(tmp_path, mocker):
     # AUDIT H8: a fatal auth failure must HALT (raise), not mark one post failed and grind on.
     # The trigger is now the TYPE (ZernioAuthError), not a substring in the message — so it fires
     # even when the message doesn't literally contain "401" (fixes the F52 under-fire).
     from fanops.errors import ZernioAuthError
 
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "badkey")
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env={"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "badkey"})
+    on_zernio(cfg, "a/instagram")
     led = Ledger.load(cfg)
     f = cfg.clips / "c_auth.mp4"
     f.parent.mkdir(parents=True, exist_ok=True)
@@ -578,7 +569,7 @@ def test_publish_auth_error_halts_run(tmp_path, monkeypatch, mocker):
             created_at=_BIRTH,
             scheduled_time="2026-06-02T18:00:00Z",
             state=PostState.queued,
-            public_url="dryrun://pauth",
+            public_url="file://pauth",
         )
     )
     led.save()
@@ -590,11 +581,11 @@ def test_publish_auth_error_halts_run(tmp_path, monkeypatch, mocker):
         publish_due(cfg, now="2026-06-02T18:00:00Z")
 
 
-def test_publish_non_auth_error_with_401_in_text_does_not_halt(tmp_path, monkeypatch, mocker):
+def test_publish_non_auth_error_with_401_in_text_does_not_halt(tmp_path, mocker):
     # AUDIT H8 over-fire: a NON-auth error whose message merely CONTAINS "401" must NOT halt the
-    # queue. Leftover dryrun:// on the healthy post is not a permalink.
-    _live(monkeypatch)
-    cfg = Config(root=tmp_path)
+    # queue. Leftover file:// on the healthy post is not a permalink.
+    cfg = Config(tmp_path, env=LIVE)
+    on_zernio(cfg, "a/instagram")
     led = Ledger.load(cfg)
     for pid, cid in [("pbad", "c_bad"), ("pok", "c_ok2")]:
         f = cfg.clips / f"{cid}.mp4"
@@ -615,7 +606,7 @@ def test_publish_non_auth_error_with_401_in_text_does_not_halt(tmp_path, monkeyp
                 media_urls=["https://media.zernio.com/m/ok.mp4"],
                 scheduled_time="2026-06-02T18:00:00Z",
                 state=PostState.queued,
-                public_url="dryrun://1",
+                public_url="file://1",
             )
         )
     led.save()
@@ -632,13 +623,12 @@ def test_publish_non_auth_error_with_401_in_text_does_not_halt(tmp_path, monkeyp
     _assert_not_published(led.posts["pok"])
 
 
-def test_publish_due_no_deadlock_self_manages_its_lock(tmp_path, monkeypatch, mocker):
+def test_publish_due_no_deadlock_self_manages_its_lock(tmp_path, mocker):
     # publish-out-of-lock: publish_due owns its locking (per-post claim/finalize transactions) and is
     # called STANDALONE — never inside a caller-held Ledger.transaction (advance/publish_now both moved
     # the publish OUT of their lock). A normal call must acquire/release cleanly and complete (no hang).
-    # dryrun-boundary: run LIVE (with a stubbed poster) so the post actually publishes through the rail.
-    _live(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
+    on_zernio(cfg, "a/instagram")
     led = Ledger.load(cfg)
     f = cfg.clips / "c1.mp4"
     f.parent.mkdir(parents=True, exist_ok=True)
@@ -658,7 +648,7 @@ def test_publish_due_no_deadlock_self_manages_its_lock(tmp_path, monkeypatch, mo
             state=PostState.queued,
             media_urls=["https://h/v.mp4"],
             scheduled_time="2020-01-02T00:00:00Z",
-            public_url="dryrun://p1",
+            public_url="file://p1",
         )
     )
     led.save()
@@ -667,10 +657,10 @@ def test_publish_due_no_deadlock_self_manages_its_lock(tmp_path, monkeypatch, mo
     assert Ledger.load(cfg).posts["p1"].state is PostState.published
 
 
-def test_publish_due_malformed_scheduled_time_is_per_post_failure_not_escape(tmp_path, monkeypatch):
+def test_publish_due_malformed_scheduled_time_is_per_post_failure_not_escape(tmp_path, mocker):
     # M07: parseable naive past is due (canonical UTC); only truly unparseable times fail the post.
-    monkeypatch.delenv("FANOPS_POSTER", raising=False)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
+    on_zernio(cfg, "a/instagram")
     led = Ledger.load(cfg)
     f = cfg.clips / "c1.mp4"
     f.parent.mkdir(parents=True, exist_ok=True)
@@ -686,21 +676,21 @@ def test_publish_due_malformed_scheduled_time_is_per_post_failure_not_escape(tmp
             platform=Platform.instagram,
             caption="x",
             state=PostState.queued,
-            scheduled_time="2026-06-01 09:00",
-            public_url="https://www.instagram.com/p/bad/",
+            scheduled_time="2026-06-01 23:59",
+            created_at="2026-06-01T00:00:00Z",
         )
     )  # naive but parseable -> due when past
     led.save()
+    log = _wire_vendor(mocker)
     publish_due(cfg, now="2026-06-02T00:00:00Z")  # must NOT raise
-    led = Ledger.load(cfg)
-    assert led.posts["bad"].state is not PostState.failed
-    assert led.posts["bad"].state is PostState.queued  # dryrun: not distributed, stays queued
+    assert Ledger.load(cfg).posts["bad"].state is not PostState.failed
+    assert len(_posted(log)) == 1
 
 
-def test_publish_due_garbage_scheduled_time_does_not_escape(tmp_path, monkeypatch):
+def test_publish_due_garbage_scheduled_time_does_not_escape(tmp_path):
     # Same root cause, unparseable (ValueError) variant.
-    monkeypatch.delenv("FANOPS_POSTER", raising=False)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
+    on_zernio(cfg, "a/instagram")
     led = Ledger.load(cfg)
     f = cfg.clips / "c2.mp4"
     f.parent.mkdir(parents=True, exist_ok=True)
@@ -725,12 +715,11 @@ def test_publish_due_garbage_scheduled_time_does_not_escape(tmp_path, monkeypatc
     assert Ledger.load(cfg).posts["garbage"].state is PostState.failed
 
 
-def test_publish_uploads_the_clip_again_when_the_posts_address_is_old(tmp_path, monkeypatch, mocker):
+def test_publish_uploads_the_clip_again_when_the_posts_address_is_old(tmp_path, mocker):
     # The post still carries the address of an earlier attempt, and Zernio deletes what lies under /temp/.
-    # Leftover dryrun:// is not a permalink.
-    _live(monkeypatch)
-    monkeypatch.setenv("FANOPS_LIVE", "1")
-    cfg = Config(root=tmp_path)
+    # Leftover file:// is not a permalink.
+    cfg = Config(tmp_path, env=LIVE)
+    on_zernio(cfg, "a/instagram")
     led = Ledger.load(cfg)
     video = cfg.clips / "clip_1.mp4"
     video.parent.mkdir(parents=True, exist_ok=True)
@@ -750,7 +739,7 @@ def test_publish_uploads_the_clip_again_when_the_posts_address_is_old(tmp_path, 
             scheduled_time="2026-06-02T18:00:00Z",
             state=PostState.queued,
             media_urls=["https://media.zernio.com/temp/old.mp4"],
-            public_url="dryrun://pv",
+            public_url="file://pv",
         )
     )
     led.save()
@@ -838,9 +827,8 @@ def _quota_now():
     return iso_z(datetime.now(UTC))
 
 
-def test_publish_due_publishes_fourth_post_same_local_day(tmp_path, monkeypatch, mocker):
-    _live(monkeypatch)
-    cfg = Config(root=tmp_path)
+def test_publish_due_publishes_fourth_post_same_local_day(tmp_path, mocker):
+    cfg = Config(tmp_path, env=LIVE)
     led = Ledger.load(cfg)
     now = _quota_now()  # due now: within grace, so the send path still has no daily cap
     for i in range(4):
@@ -853,9 +841,8 @@ def test_publish_due_publishes_fourth_post_same_local_day(tmp_path, monkeypatch,
     assert all(Ledger.load(cfg).posts[f"q{i}"].state is PostState.published for i in range(4))
 
 
-def test_publish_due_second_pass_still_publishes_without_daily_quota(tmp_path, monkeypatch, mocker):
-    _live(monkeypatch)
-    cfg = Config(root=tmp_path)
+def test_publish_due_second_pass_still_publishes_without_daily_quota(tmp_path, mocker):
+    cfg = Config(tmp_path, env=LIVE)
     led = Ledger.load(cfg)
     now = _quota_now()
     for i in range(8):
@@ -869,7 +856,7 @@ def test_publish_due_second_pass_still_publishes_without_daily_quota(tmp_path, m
     assert sum(1 for p in Ledger.load(cfg).posts.values() if p.state is PostState.published) == 8
 
 
-def test_publish_due_refuses_a_post_under_retired_lineage(tmp_path, monkeypatch, mocker):
+def test_publish_due_refuses_a_post_under_retired_lineage(tmp_path, mocker):
     # THE publish-side lineage guard, now asking `Ledger.can_promote` (the owner) instead of hand-copying the
     # predicate. review_buckets, approve_account/approve_batch, single approve and crosspost refuse a
     # retired-lineage post too; publish_due is the only one of them that reaches a real platform. An approval
@@ -879,8 +866,7 @@ def test_publish_due_refuses_a_post_under_retired_lineage(tmp_path, monkeypatch,
     # test either. The MISSING-CLIP case is class closure, not a live repro: _delete_moment_cascade refuses to
     # pop a clip while a protected post hangs off it, so no live row reaches that shape — but the old hand-copy
     # (`c is not None and ...`) would have SHIPPED one, and can_promote fails CLOSED on it.
-    _live(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
     led = Ledger.load(cfg)
     now = _quota_now()
     for pid, cid in (("p_ok", "c_ok"), ("p_clip", "c_clip"), ("p_mom", "c_mom"), ("p_gone", "c_gone")):
@@ -930,13 +916,12 @@ def _write_accounts(cfg, rows):
     cfg.accounts_path.write_text(json.dumps({"accounts": rows}))
 
 
-def test_remove_account_unapproves_queued_so_publish_due_does_not_send(tmp_path, monkeypatch, mocker):
+def test_remove_account_unapproves_queued_so_publish_due_does_not_send(tmp_path, mocker):
     """Removing an active account must unapprove its queued posts. A missing registry row does not
     block publish_due, so leaving them queued still ships."""
     from fanops.accounts import remove_account
 
-    _live(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
     led = Ledger.load(cfg)
     _write_accounts(cfg, [_acct_row("@a", "active")])
     _queued(led, cfg, pid="p_rm", cid="c_rm", when="2026-06-02T18:00:00Z")
@@ -952,10 +937,9 @@ def test_remove_account_unapproves_queued_so_publish_due_does_not_send(tmp_path,
     assert Ledger.load(cfg).posts["p_rm"].state is PostState.awaiting_approval
 
 
-def test_publish_due_planned_live_creds_stay_queued(tmp_path, monkeypatch, mocker):
+def test_publish_due_planned_live_creds_stay_queued(tmp_path, mocker):
     # F6-T: queued + planned + live Zernio creds → skip, left queued. Poster must not run.
-    _live(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
     led = Ledger.load(cfg)
     _write_accounts(cfg, [_acct_row("@a", "planned")])
     _queued(led, cfg, pid="p_plan", cid="c_plan", when="2026-06-02T18:00:00Z")
@@ -970,10 +954,9 @@ def test_publish_due_planned_live_creds_stay_queued(tmp_path, monkeypatch, mocke
     assert _posted(log) == []  # all-dead due list must not POST
 
 
-def test_publish_due_active_handle_still_ships(tmp_path, monkeypatch, mocker):
+def test_publish_due_active_handle_still_ships(tmp_path, mocker):
     # F6-T sibling: same fixture with status=active still ships (happy path with an explicit row).
-    _live(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
     led = Ledger.load(cfg)
     _write_accounts(cfg, [_acct_row("@a", "active")])
     now = _quota_now()
@@ -986,10 +969,9 @@ def test_publish_due_active_handle_still_ships(tmp_path, monkeypatch, mocker):
     assert Ledger.load(cfg).posts["p_ok"].state is PostState.published
 
 
-def test_publish_due_mixed_planned_and_active(tmp_path, monkeypatch, mocker):
+def test_publish_due_mixed_planned_and_active(tmp_path, mocker):
     # F6-T: one planned + one active in the same pass → only the active handle publishes.
-    _live(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
     led = Ledger.load(cfg)
     _write_accounts(cfg, [_acct_row("@dead", "planned"), _acct_row("@live", "active")])
     now = _quota_now()
@@ -1006,10 +988,9 @@ def test_publish_due_mixed_planned_and_active(tmp_path, monkeypatch, mocker):
     assert "skip_account_not_active" in cfg.log_path.read_text()
 
 
-def test_publish_due_warming_and_retired_stay_queued(tmp_path, monkeypatch, mocker):
+def test_publish_due_warming_and_retired_stay_queued(tmp_path, mocker):
     # F6-I: still skip warming / retired when a row exists (same path as planned).
-    _live(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
     led = Ledger.load(cfg)
     _write_accounts(cfg, [_acct_row("@warm", "warming"), _acct_row("@gone", "retired")])
     _queued(led, cfg, pid="p_warm", cid="c_warm", when="2026-06-02T18:00:00Z", account="warm")
@@ -1023,9 +1004,8 @@ def test_publish_due_warming_and_retired_stay_queued(tmp_path, monkeypatch, mock
     assert _posted(log) == []
 
 
-def test_publish_due_planned_logs_once_per_account(tmp_path, monkeypatch, mocker):
-    _live(monkeypatch)
-    cfg = Config(root=tmp_path)
+def test_publish_due_planned_logs_once_per_account(tmp_path, mocker):
+    cfg = Config(tmp_path, env=LIVE)
     led = Ledger.load(cfg)
     _write_accounts(cfg, [_acct_row("@a", "planned")])
     _queued(led, cfg, pid="p1", cid="c1", when="2026-06-02T18:00:00Z")
@@ -1044,12 +1024,11 @@ def test_publish_due_planned_logs_once_per_account(tmp_path, monkeypatch, mocker
     assert _posted(log) == []
 
 
-def test_publish_post_planned_does_not_claim(tmp_path, monkeypatch, mocker):
+def test_publish_post_planned_does_not_claim(tmp_path, mocker):
     # F6-T: Studio Publish-now inherits the claim guard via _publish_one.
     from fanops.post.run import publish_post
 
-    _live(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
     led = Ledger.load(cfg)
     _write_accounts(cfg, [_acct_row("@a", "planned")])
     _queued(led, cfg, pid="p_now", cid="c_now", when="2026-06-02T18:00:00Z")
@@ -1063,12 +1042,11 @@ def test_publish_post_planned_does_not_claim(tmp_path, monkeypatch, mocker):
     assert _posted(log) == []
 
 
-def test_publish_now_refuses_post_under_retired_lineage(tmp_path, monkeypatch, mocker):
+def test_publish_now_refuses_post_under_retired_lineage(tmp_path, mocker):
     """Publish now claims through _publish_one. A retired lineage must not be sent."""
     from fanops.post.run import publish_post
 
-    _live(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
     led = Ledger.load(cfg)
     _write_accounts(cfg, [_acct_row("@a", "active")])
     _queued(led, cfg, pid="p_ok", cid="c_ok", when="2026-06-02T18:00:00Z")
@@ -1091,35 +1069,20 @@ _NO_PROVIDER_ROW = {"handle": "@a", "account_id": "98432", "platforms": ["instag
 
 
 @pytest.mark.parametrize(
-    "live,zernio_key,rows,reason",
+    "env,rows,reason",
     [
+        (LIVE, [_NO_PROVIDER_ROW], "publish skipped: live, but this channel has no provider"),
         (
-            False,
-            False,
-            [_acct_row("@a", "active")],
-            "publish skipped: dryrun (not live) — preview written, nothing sent",
-        ),
-        (True, True, [_NO_PROVIDER_ROW], "publish skipped: live, but this channel has no provider"),
-        (
-            True,
-            False,
+            {"FANOPS_LIVE": "1"},
             [_acct_row("@a", "active")],
             "publish skipped: zernio channel not live-ready (provider credentials missing)",
         ),
     ],
 )
-def test_publish_due_drainable_skip_persists_error_reason(
-    tmp_path, monkeypatch, mocker, live, zernio_key, rows, reason
-):
+def test_publish_due_drainable_skip_persists_error_reason(tmp_path, mocker, env, rows, reason):
     """A drainable row (queued, past due, live lineage, active account) that publish_due leaves queued
     carries the skip cause on the ledger row; state and error_kind are unchanged."""
-    for k in ("FANOPS_LIVE", "FANOPS_POSTER", "ZERNIO_API_KEY"):
-        monkeypatch.delenv(k, raising=False)
-    if live:
-        monkeypatch.setenv("FANOPS_LIVE", "1")
-    if zernio_key:
-        monkeypatch.setenv("ZERNIO_API_KEY", "zk")
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=env)
     led = Ledger.load(cfg)
     _write_accounts(cfg, rows)
     _queued(led, cfg, pid="d1", cid="c_d1", when="2026-06-02T18:00:00Z")
@@ -1131,11 +1094,9 @@ def test_publish_due_drainable_skip_persists_error_reason(
     assert _posted(log) == []
 
 
-def test_publish_due_existing_submission_id_persists_error_reason(tmp_path, monkeypatch, mocker):
+def test_publish_due_existing_submission_id_persists_error_reason(tmp_path, mocker):
     """A queued row already holding a real vendor id is refused at the claim and says why."""
-    _live(monkeypatch)
-    monkeypatch.setenv("FANOPS_LIVE", "1")
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
     led = Ledger.load(cfg)
     _queued(led, cfg, pid="s1", cid="c_s1", when="2026-06-02T18:00:00Z")
     led.posts["s1"].submission_id = "cmsqdnb8w000dm8830i89gla4"
@@ -1150,11 +1111,9 @@ def test_publish_due_existing_submission_id_persists_error_reason(tmp_path, monk
     assert _posted(log) == []
 
 
-def test_ensure_media_reuploads_foreign_https(tmp_path, monkeypatch, mocker):
+def test_ensure_media_reuploads_foreign_https(tmp_path, mocker):
     # A legacy "id|https://<other host>" cached URL is never sent to Zernio: the local file is re-uploaded.
-    _live(monkeypatch)
-    monkeypatch.setenv("FANOPS_LIVE", "1")
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
     led = Ledger.load(cfg)
     _queued(led, cfg, pid="m1", cid="c_m1", when="2026-06-02T18:00:00Z")
     led.posts["m1"].media_urls = [
@@ -1171,15 +1130,12 @@ def test_ensure_media_reuploads_foreign_https(tmp_path, monkeypatch, mocker):
     assert log["uploads"] == 1
 
 
-def test_ensure_media_reuploads_zernio_temp_https(tmp_path, monkeypatch, mocker):
-    _live(monkeypatch)
-    monkeypatch.setenv("FANOPS_LIVE", "1")
-    cfg = Config(root=tmp_path)
+def test_ensure_media_reuploads_zernio_temp_https(tmp_path, mocker):
+    cfg = Config(tmp_path, env=LIVE)
     led = Ledger.load(cfg)
     _queued(led, cfg, pid="m1", cid="c_m1", when="2026-06-02T18:00:00Z")
     led.posts["m1"].media_urls = ["https://storage.zernio.com/temp/1752_abc_v.mp4?X-Amz-Algorithm=AWS4-HMAC-SHA256"]
     led.save()
-    monkeypatch.setenv("ZERNIO_API_KEY", "sk_test")
 
     def _zpost(url, **kw):
         if "/media/uploads" in str(url):  # the slot, then its /complete
@@ -1199,10 +1155,9 @@ def test_ensure_media_reuploads_zernio_temp_https(tmp_path, monkeypatch, mocker)
     assert "media.zernio.com/m/" in led.posts["m1"].media_urls[0]
 
 
-def test_finalize_overwrites_legacy_invalid_clip_cache(tmp_path, monkeypatch, mocker):
+def test_finalize_overwrites_legacy_invalid_clip_cache(tmp_path, mocker):
     """Pre-fix ledgers may carry poison clip.media_url; finalize must replace it with a cacheable upload."""
-    _live(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
     led = Ledger.load(cfg)
     _queued(led, cfg, pid="m1", cid="c_m1", when="2026-06-02T18:00:00Z")
     stale = "https://storage.zernio.com/temp/1752_abc_v.mp4"
@@ -1216,10 +1171,9 @@ def test_finalize_overwrites_legacy_invalid_clip_cache(tmp_path, monkeypatch, mo
     assert led.clips["c_m1"].media_url == _ZERNIO_MEDIA
 
 
-def test_publish_one_clears_error_reason_on_success(tmp_path, monkeypatch, mocker):
+def test_publish_one_clears_error_reason_on_success(tmp_path, mocker):
     """Successful publish must clear failure latches left on a queued row (ledger owner via set_post_state)."""
-    _live(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
     led = Ledger.load(cfg)
     _queued(led, cfg, pid="m1", cid="c_m1", when="2026-06-02T18:00:00Z")
     led.posts["m1"] = led.posts["m1"].model_copy(
@@ -1234,27 +1188,26 @@ def test_publish_one_clears_error_reason_on_success(tmp_path, monkeypatch, mocke
     assert p.error_kind is None
 
 
-def test_publish_due_no_account_row_does_not_apply_guard(tmp_path, monkeypatch, mocker):
-    # F6-I PIN: missing / unknown handle → do not apply this guard (empty-registry parity).
-    _live(monkeypatch)
-    cfg = Config(root=tmp_path)
+def test_publish_due_leaves_a_post_without_an_account_row_queued(tmp_path, mocker):
+    # An account that is not in accounts.json has no provider: that is what holds the post, not its status.
+    cfg = Config(tmp_path, env=LIVE)
     led = Ledger.load(cfg)
     _write_accounts(cfg, [_acct_row("@other", "planned")])  # a row exists, but not for this post's handle
     now = _quota_now()
     _queued(led, cfg, pid="p_unk", cid="c_unk", when=now, account="a")
     _http_media(led, "p_unk")
-    _wire_live(mocker)
+    log = _wire_live(mocker)
     summary = publish_due(cfg, now=now)
-    assert summary["published"] == 1 and summary["skipped_not_active"] == 0
-    assert Ledger.load(cfg).posts["p_unk"].state is PostState.published
+    assert summary["no_provider"] == 1 and summary["skipped_not_active"] == 0
+    assert Ledger.load(cfg).posts["p_unk"].state is PostState.queued
+    assert _posted(log) == []
 
 
-def test_publish_one_accounts_none_skips_status_guard(tmp_path, monkeypatch, mocker):
+def test_publish_one_accounts_none_skips_status_guard(tmp_path, mocker):
     # F6-I PIN: accounts is None (internal test callers) must not apply the status check.
     from fanops.post.run import _publish_one
 
-    _live(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
     led = Ledger.load(cfg)
     _write_accounts(cfg, [_acct_row("@a", "planned")])
     _queued(led, cfg, pid="p_int", cid="c_int", when="2026-06-02T18:00:00Z")

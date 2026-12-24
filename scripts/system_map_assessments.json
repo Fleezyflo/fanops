@@ -32,7 +32,7 @@
   "useful": "Partly. Same as its module."
  },
  "class:fanops.accounts.Account": {
-  "hash": "dd537186a302bae361a94dd8f242e370f191954a657cde2eefa33cb384806e5c",
+  "hash": "f20262565a263229009ef8fa0e32ab3f67244fd86135827d90b20b00c6ec0494",
   "stage": "config",
   "works": "One row of `accounts.json`: handle, platforms, status, persona link, and the channel id and service for each platform.",
   "used": "`Accounts.load` builds one per row. Moments, crosspost and publish read it, and the Studio shows which value came from where.",
@@ -48,10 +48,10 @@
   "useful": "Partly. `warming` has no rule of its own. Typing `retired` by hand skips `unapprove_queued_for_account`, so that account's approved posts stay queued and every tick skips them again."
  },
  "class:fanops.accounts.Accounts": {
-  "hash": "4985806141a3de681b4831c51ea49fa104a1a6e5e947995be4d8ec098319e8c8",
+  "hash": "b30083828758701ec5be869b888516e9891fb16c4e9ac6dc4bded511a873a317",
   "stage": "config",
   "works": "The loaded registry. `effective_provider` names the service for a channel, `channel_provider_if_ready` also checks its credentials, `live_ready_channels` lists what would really publish, and `validate` words the problems.",
-  "used": "Publish, reconcile, metrics, doctor and the Go-Live tab ask it. Its old fallback needs `FANOPS_POSTER` to name a live service, and that toggle is [[toggle:FANOPS_POSTER]].",
+  "used": "Publish, reconcile, metrics, doctor and the Go-Live tab ask it.",
   "result": "Sends each post through the right service, and leaves a post without one in the queue.",
   "useful": "Yes. Publishing and reconcile share one readiness check, so nothing is sent on a channel that nobody would check afterwards."
  },
@@ -80,7 +80,7 @@
   "useful": "Partly. It works, but the logger already copies `run/gates_blocked` and `learn/auth_error` to stderr, so both sentences say it a second time. Returning the summary alone would do."
  },
  "class:fanops.config.Config": {
-  "hash": "381e77ac40427d42c349170891bab2bfaa9acd0509f1f32f114d248bb00d4237",
+  "hash": "c574aac14952ce156aab0802c3cde738884d7532397c047c9736dfefba6cdad6",
   "stage": "config",
   "works": "The object that carries those paths and properties, the environment they are read from, the parsed `settings` and the `host`. Its root comes from an argument, FANOPS_ROOT or the current folder.",
   "used": "Made at the start of every command, tick and request.",
@@ -176,7 +176,7 @@
   "useful": "No. The one command that can meet it fills a table that only one unused page reads, see `ImportedMedia`."
  },
  "class:fanops.errors.NoStatusBackendError": {
-  "hash": "af841d1a96319a20e766dd8c7b8327f6d83ac1c4df68628530977f6a8189300a",
+  "hash": "e2c4796578ce2a1505daec8edcd2b0e79745f93048ea2259bf5315ca21602757",
   "stage": "reconcile",
   "works": "Raised when a post's channel has no live service that could say what happened to the post.",
   "used": "`reconcile_mirror._reconcile_reads` catches it, logs `skipped: no live provider` and goes on. The tick and the Studio catch it when no channel at all can be asked.",
@@ -186,10 +186,10 @@
  "class:fanops.errors.PosterConfigError": {
   "hash": "34cc86a363bde33af48907016753877b95a434dd1547d3fc9de79986836c1c0e",
   "stage": "publish",
-  "works": "Raised by `get_poster` or `get_media_uploader` when a live system is about to fake a publish, because the channel names no real service.",
+  "works": "Raised by `get_poster` while publishing is off, and by the provider table for a name that is not in it.",
   "used": "The tick's `_publish_safe` logs it, and the Studio's publish actions show it.",
-  "result": "A dry run can never be recorded as a real post.",
-  "useful": "Yes. It is the second of two guards. `_post_provider` should stop the case first, but fake `published` rows did happen before this one existed."
+  "result": "Nothing is sent while the switch is off, and the post stays in the queue.",
+  "useful": "Yes. It is the second of two guards. `publish_due` and `publish_post` stop first, but fake `published` rows did happen before this one existed."
  },
  "class:fanops.errors.RunBusyError": {
   "hash": "6df2f1009d313904f26ec25e7b5c4923ef6b1f49de3ca6159536304b53252e81",
@@ -896,7 +896,7 @@
   "useful": "Yes. Every one of them has a service that publishes it."
  },
  "class:fanops.models.Post": {
-  "hash": "00c75d6e7266d827f0b15c3a0f2537ba377a5cd94095fc2408647fe7c1421e67",
+  "hash": "cf354f11120fa6d249fc005a56192091c3aac1ed91ef84b058398e8c92dbf8d0",
   "stage": "ledger",
   "works": "One clip on one account and platform: caption, time, state, the service's id, the public link and the metrics over time. A validator refuses `published` without an https link.",
   "used": "Crosspost and the Studio's repost actions create it. Publish, reconcile and metrics fill it in. The ledger holds [[rows:posts]] of them.",
@@ -995,17 +995,9 @@
   "hash": "01c160c8c09061eae45ccf3d6b1ff8d6ca58c85fea8d9ba6ebbeb1cec6a3aec9",
   "stage": "publish",
   "works": "A typing `Protocol` with one method: `publish(led, post_id)`, which returns the ledger.",
-  "used": "Zernio, YouTube and the dry run fulfil it, and `post.run` calls it.",
+  "used": "Zernio and YouTube fulfil it, and `post.run` calls it.",
   "result": "The publish loop does not need to know which provider it talks to.",
-  "useful": "Yes. Three senders share one loop."
- },
- "class:fanops.post.dryrun.DryRunPoster": {
-  "hash": "c299ed773bc04e5c73e4bfa13b5bb206b56fd3fee615e5a540af2cffe489c0b2",
-  "stage": "publish",
-  "works": "A provider whose `publish` only writes the preview.",
-  "used": "Only tests call its `publish`. `publish_due` handles a dry run before it builds a provider, and `get_poster` refuses this one on a live system.",
-  "result": "Nothing.",
-  "useful": "No. Its docstring says as much. The table of providers and `get_poster` still name it."
+  "useful": "Yes. Two senders share one loop."
  },
  "class:fanops.post.metrics.youtube_read.YouTubeMetricsClient": {
   "hash": "522ab53ae481bfd1a617d487ddb3cf5b194362436fa543f3dc53d923c76e2b1d",
@@ -1040,12 +1032,12 @@
   "useful": "Yes. The cautious default is what keeps a live post from being sent again."
  },
  "class:fanops.post.providers.Provider": {
-  "hash": "4d4f48feff162e4c0cf76c425638bbee07a486b022db9aab990f021b006ede95",
+  "hash": "0def239264693694f654a22e72f9640677367a9c6b72921c3643a2dc46384822",
   "stage": "publish",
-  "works": "One line of that table: name, kind, the name of its key, and the two functions.",
-  "used": "Three exist: `zernio`, `youtube` and `dryrun`.",
+  "works": "One line of that table: the kind, and the two functions.",
+  "used": "Two exist: `zernio` and `youtube`.",
   "result": "Keeps what belongs to a provider in one place.",
-  "useful": "Partly. `name`, `kind` and the two functions are used. The other fields are not."
+  "useful": "Yes. It has only the three fields the send needs."
  },
  "class:fanops.post.youtube.YouTubePoster": {
   "hash": "4b5ff6a78234b638ed4f15db604e8ddc23d68294bed9bd84abfea30cd25a37e9",
@@ -1064,7 +1056,7 @@
   "useful": "Yes. The id is what every send is addressed to."
  },
  "class:fanops.post.zernio.ZernioPoster": {
-  "hash": "08bb11d482518041a01d6a8c2d1c8c6375233e9e532a276d035a36df8c5bc68e",
+  "hash": "766b8534afcb7e25865e5ed5b620d6d8683f018a48a7a375e8f588bbe60b3398",
   "stage": "publish",
   "works": "Sends one post and sorts the answer into three outcomes: created, unclear or refused. It retries limits and lost connections for up to four minutes under the same key. Only a refusal may be sent again later.",
   "used": "`post.run` builds one per send.",
@@ -1128,7 +1120,7 @@
   "useful": "Yes. It ended the hand-kept copies of the same lists."
  },
  "class:fanops.settings.Settings": {
-  "hash": "c492c3328c903c528913f78fd1affb7cd01f43e91dd7eb1ae75ca5989cb963e3",
+  "hash": "09bd8143e639fd75d3bdadda141b6fc955c2154fc678782c58cdcca304d85c9b",
   "stage": "config",
   "works": "One field per setting. Each field's check turns a bad value into a clear message.",
   "used": "Built by `Config.settings`, the doctor and `fanops config`.",
@@ -1208,7 +1200,7 @@
   "useful": "Yes. Sharing it keeps the two pages from disagreeing."
  },
  "class:fanops.studio.views_golive.GoLiveChannel": {
-  "hash": "457a97e37985b98eaa13ea965533fb62af77ddf27d0f846631ab6e9aa1e28133",
+  "hash": "3d63d9b09ac68fe732b9d264878efe5ab1cff6c5aceca26732b6f9cfa15fc3ea",
   "stage": "config",
   "works": "One account and platform with its channel id and provider.",
   "used": "Built for each active account.",
@@ -1216,7 +1208,7 @@
   "useful": "Yes. Accounts have different ids per platform, and this shows them."
  },
  "class:fanops.studio.views_golive.GoLiveStatus": {
-  "hash": "d8e9f80e1a60053c17376bfd6d50eddc5e48bb062a0a5fb0d220cbb919725c18",
+  "hash": "f76d01b825ff7b34e39efb6985c50847bdea2a5d1554484ca07fb2110be3c3de",
   "stage": "config",
   "works": "Everything the setup page shows in one object: mode, key, accounts, daemon, switches and the next step.",
   "used": "Built on every visit to Go-Live.",
@@ -1312,7 +1304,7 @@
   "useful": "Yes. It says once that many scores are partial, instead of marking every row."
  },
  "class:fanops.studio.views_posted.PostedRow": {
-  "hash": "f9440d4c913a9c9b52954ab117ffd3ff0820385bf6b0bcad1345caf7bf247b1a",
+  "hash": "529cfa41734dffb191f092ba6b7c57ef59c83a231b9c1b8630f15ec1fa50c80e",
   "stage": "metrics",
   "works": "One sent post: link, times, numbers, hook, batch and how it compares with posts of the same clip.",
   "used": "Built for each row of Results.",
@@ -1456,7 +1448,7 @@
   "useful": "Yes. Posts in flight are visible beside the plan."
  },
  "class:fanops.studio.views_schedule.ScheduleRow": {
-  "hash": "579a159ee75f441c9353d0cc363ddb920f12c0f360a99bfdd78720e0b94d0427",
+  "hash": "35bdba7920c16abc4f25cbfa3198702df722271325a7f5b77859281cc94d30e8",
   "stage": "schedule",
   "works": "One approved post: time, account, channel, caption, hook, provider, and the reason when it will not be sent.",
   "used": "Built for each row of Schedule.",
@@ -1640,12 +1632,12 @@
   "useful": "Yes. These are the fields the count looks at."
  },
  "class:tests.keyring_fake.MemKeyring": {
-  "hash": "b07a3758a59450352625cf3c9519b13222901d524b440c64afb4686a6b46c9bc",
+  "hash": "819b69a1a86a96b2fb54301f2a981e1ddd0b6597d874fdd6efeaf9b6224b799f",
   "stage": "config",
-  "works": "Stores, reads and deletes keys in a dictionary.",
+  "works": "Stores and reads keys in a dictionary.",
   "used": "Used by several tests of its file, such as `MemKeyring`.",
   "result": "None directly.",
-  "useful": "Yes. It has the three methods of the real library."
+  "useful": "Yes. It has the two methods of the real library that the code uses."
  },
  "class:tests.test_account_first_e2e._fake_ffmpeg.fake_run.R": {
   "hash": "fbe5fdfb9c8dfa2d51d83c631acc1bb28fa49efdc87ec9598b40df3048dac579",
@@ -2399,22 +2391,6 @@
   "result": "None directly.",
   "useful": "Yes. It is eight lines and behaves like Flask's form where the code needs it."
  },
- "class:tests.test_phantom_publish_cleanup.test_reconcile_stamps_published_at_on_promote._OE": {
-  "hash": "6d8ad335e062e3a033d6a0fe60030df8f5e0d3430ab00c0a780030e92f3dc6ce",
-  "stage": "reconcile",
-  "works": "Stands in for an HTTP answer with a status and a JSON body.",
-  "used": "Used by `test_reconcile_stamps_published_at_on_promote`.",
-  "result": "None directly.",
-  "useful": "Partly. It works, but nearly the same class is written out in dozens of test files. One shared helper would do."
- },
- "class:tests.test_pipeline._Http": {
-  "hash": "c043a1b7266ed01ee67e38133e34caa28d54310dcde8556187ebbfdae85f206c",
-  "stage": "daemon-ops",
-  "works": "Stands in for an HTTP answer with status 200 and an empty list of posts.",
-  "used": "Used by `test_advance_dryrun_never_reconciles` and `test_advance_zernio_backend_still_calls_reconciler`.",
-  "result": "None directly.",
-  "useful": "Partly. It works, but nearly the same class is written out in dozens of test files. One shared helper would do."
- },
  "class:tests.test_pipeline._ff.fake.R": {
   "hash": "811fecf6d5b4312f76609e424b9d9947ed06a44f56147e54432b416006ec384d",
   "stage": "daemon-ops",
@@ -2615,14 +2591,6 @@
   "result": "None directly.",
   "useful": "Partly. It does its job. `subprocess.CompletedProcess` from the standard library is the same thing, and other tests already use it."
  },
- "class:tests.test_pipeline_prewarm.test_crash_mid_render_commits_no_clipped_state.fail_run.R": {
-  "hash": "b87d785a1496d49bb22eb34ffc95435ec5df5e3b811db27f73e600761c1fa87c",
-  "stage": "daemon-ops",
-  "works": "Stands in for a finished program: exit code one and an error text.",
-  "used": "Used by `test_crash_mid_render_commits_no_clipped_state`.",
-  "result": "None directly.",
-  "useful": "Partly. It does its job. `subprocess.CompletedProcess` from the standard library is the same thing, and other tests already use it."
- },
  "class:tests.test_post_approval.test_publish_due_fires_approved_queued._OkPoster": {
   "hash": "f2bc9461bd3cc31baa2fb4612cb435e39e8f10c301e2edefb814315d9105c9f2",
   "stage": "review",
@@ -2630,14 +2598,6 @@
   "used": "Used by `test_publish_due_fires_approved_queued`.",
   "result": "None directly.",
   "useful": "Partly. The same class stands in `test_post_run` and other files."
- },
- "class:tests.test_post_routing._R": {
-  "hash": "7758b87147924cb621b3b5bd450d5f40f55d0c5ced672c8e6c3162fb508f7a98",
-  "stage": "publish",
-  "works": "Stands in for an HTTP answer with a status, a body and a text.",
-  "used": "Used by `test_publish_due_no_overrides_uses_global` and `test_publish_due_routes_per_account`.",
-  "result": "None directly.",
-  "useful": "Partly. It works, but nearly the same class is written out in dozens of test files. One shared helper would do."
  },
  "class:tests.test_post_run._R": {
   "hash": "7758b87147924cb621b3b5bd450d5f40f55d0c5ced672c8e6c3162fb508f7a98",
@@ -2751,14 +2711,6 @@
   "result": "None directly.",
   "useful": "Yes. Times can be compared exactly."
  },
- "class:tests.test_publish_lockfree.test_advance_publishes_with_network_outside_the_lock._LockProbePoster": {
-  "hash": "d651c8db72323ef6b4f33e5fb95615ed3841a8c8ae1de049f5e10ffeecf35a52",
-  "stage": "publish",
-  "works": "A provider that tries to take the ledger lock while it sends.",
-  "used": "Used by `test_advance_publishes_with_network_outside_the_lock`.",
-  "result": "None directly.",
-  "useful": "Yes. It is the proof itself."
- },
  "class:tests.test_publish_post._R": {
   "hash": "7758b87147924cb621b3b5bd450d5f40f55d0c5ced672c8e6c3162fb508f7a98",
   "stage": "publish",
@@ -2807,22 +2759,6 @@
   "result": "None directly.",
   "useful": "Partly. It works, but nearly the same class is written out in dozens of test files. One shared helper would do."
  },
- "class:tests.test_publish_transient_retry.test_zernio_401_fails_not_retried._R": {
-  "hash": "a07088c68bc287313f9059571cbf33e3398156fef59c56562819edc2a5a8cf7f",
-  "stage": "publish",
-  "works": "Stands in for an HTTP answer with status 401.",
-  "used": "Used by `test_zernio_401_fails_not_retried`.",
-  "result": "None directly.",
-  "useful": "Partly. It works, but nearly the same class is written out in dozens of test files. One shared helper would do."
- },
- "class:tests.test_published_state_invariant.test_publish_one_parks_post_without_url_in_needs_reconcile._R": {
-  "hash": "1cf39c4d448831eb7eff13d12419f35f3511843a9c1ec6c9e778355113182b3e",
-  "stage": "ledger",
-  "works": "Stands in for an HTTP answer with a status, a body and a text.",
-  "used": "Used by `test_publish_one_parks_post_without_url_in_needs_reconcile`.",
-  "result": "None directly.",
-  "useful": "Partly. It works, but nearly the same class is written out in dozens of test files. One shared helper would do."
- },
  "class:tests.test_queue_gate._toolchain.fake.R": {
   "hash": "b4a3def5053af5ffc940af5c9a115e186d75ff981a6cc2c3e6aa76e54200dcaf",
   "stage": "ingest",
@@ -2862,22 +2798,6 @@
   "used": "Used by several tests of its file, such as `test_account_filter_does_not_walk_other_handles`.",
   "result": "None directly.",
   "useful": "Yes. It goes through the same files as the real one."
- },
- "class:tests.test_reconcile_dryrun._R": {
-  "hash": "98896df0eed4bd658d8bb197d4885cb67dc0f282241e4e3cda213580391d856a",
-  "stage": "reconcile",
-  "works": "Stands in for an HTTP answer with a status and a JSON body.",
-  "used": "Used by `test_reconcile_due_routes_zernio_when_global_dryrun` and `test_reconcile_inflight_live_dryrun_global_zernio`.",
-  "result": "None directly.",
-  "useful": "Partly. It works, but nearly the same class is written out in dozens of test files. One shared helper would do."
- },
- "class:tests.test_reconcile_lockfree._R": {
-  "hash": "4f58b32196994e0880274627dc1e836c315ba69d7b68c58f5acaa23858e599ae",
-  "stage": "reconcile",
-  "works": "Stands in for an HTTP answer with a status, a body, a text and headers.",
-  "used": "Used by `test_advance_reconciles_with_polls_outside_the_lock`.",
-  "result": "None directly.",
-  "useful": "Partly. It works, but nearly the same class is written out in dozens of test files. One shared helper would do."
  },
  "class:tests.test_reconcile_permalinks._R": {
   "hash": "4f58b32196994e0880274627dc1e836c315ba69d7b68c58f5acaa23858e599ae",
@@ -3008,7 +2928,7 @@
   "useful": "Yes. It is the failure the read-back exists for."
  },
  "class:tests.test_secret_write_routing.test_dual_write_does_not_scrub_env_when_keyring_write_vanishes._DropKeyring": {
-  "hash": "7507d3d35de89aa9b79d064b7a73eff2990261366dc3f3de9627950068d67bf2",
+  "hash": "fdc34c7b7467591abd8228455ea4582c3301defaa92c36355d04e26d017b6202",
   "stage": "config",
   "works": "A keyring that takes a key and forgets it.",
   "used": "Used by `test_dual_write_does_not_scrub_env_when_keyring_write_vanishes`.",
@@ -3287,14 +3207,6 @@
   "result": "None directly.",
   "useful": "No. It serves `accounts_in`, which only this test calls."
  },
- "class:tests.test_studio_actions.test_publish_now_non_auth_error_yields_ok_false_not_raise._R": {
-  "hash": "3fb74917ca265e6057ed61e557c5057e861d11567d27bd9e2a9a5a7d8a1cc5f8",
-  "stage": "schedule",
-  "works": "Stands in for an HTTP answer with a status, a body and a text.",
-  "used": "Used by `test_publish_now_non_auth_error_yields_ok_false_not_raise`.",
-  "result": "None directly.",
-  "useful": "Partly. It works, but nearly the same class is written out in dozens of test files. One shared helper would do."
- },
  "class:tests.test_studio_golive_discover._R": {
   "hash": "7bcb81697055b3a1583e51e1b95aeec72e76baf6fe88b4846fba1b9b6be3c1ba",
   "stage": "config",
@@ -3326,14 +3238,6 @@
   "used": "Used by `_stub_port`.",
   "result": "None directly.",
   "useful": "Yes. It only stands for a port that answers."
- },
- "class:tests.test_studio_publish_now._R": {
-  "hash": "dccc8cadc161737d3c11278bd630f725cc92d4da1f47dc482d295d0972e7bbbb",
-  "stage": "publish",
-  "works": "Stands in for an HTTP answer with a status, a body and a text.",
-  "used": "Used by several tests of its file, such as `test_publish_guard_passes_when_zernio_probe_healthy`.",
-  "result": "None directly.",
-  "useful": "Partly. It works, but nearly the same class is written out in dozens of test files. One shared helper would do."
  },
  "class:tests.test_studio_schedule_cockpit._Probe": {
   "hash": "a989b2d539d661b39fe2317c743ce9cab1d6f3e55fe056e1118e03fef7dc90b9",
@@ -3452,14 +3356,6 @@
   "stage": "reconcile",
   "works": "Stands in for an HTTP answer with a status and a JSON body.",
   "used": "Used by `test_tiktok_real_id_and_url_rests_when_oembed_verifies`.",
-  "result": "None directly.",
-  "useful": "Partly. It works, but nearly the same class is written out in dozens of test files. One shared helper would do."
- },
- "class:tests.test_verify_truth.test_tiktok_real_id_but_no_url_quarantines._OE": {
-  "hash": "6d8ad335e062e3a033d6a0fe60030df8f5e0d3430ab00c0a780030e92f3dc6ce",
-  "stage": "reconcile",
-  "works": "Stands in for an HTTP answer with a status and a JSON body.",
-  "used": "Used by `test_tiktok_real_id_but_no_url_quarantines`.",
   "result": "None directly.",
   "useful": "Partly. It works, but nearly the same class is written out in dozens of test files. One shared helper would do."
  },
@@ -3608,7 +3504,7 @@
   "useful": "Yes. It is the only reader of the audit trail."
  },
  "cli:autopilot": {
-  "hash": "6b2999190a87a7a139e7ca6ba15f3f6323051e91a4a8fe6bb325fe01e1ad0408",
+  "hash": "54f2895f31f0dbac67a8fc5ff2de6f163c7aa11b9cea62c759761d9eade4b041",
   "stage": "daemon-ops",
   "works": "Installs the daemon, runs the doctor and prints what still needs a person.",
   "used": "By hand, meant for the first setup.",
@@ -3688,9 +3584,9 @@
   "useful": "Yes. It is the first thing to run when nothing comes out."
  },
  "cli:gc": {
-  "hash": "3e59e1c0536706777a17a515d2faf256e343cf5d94cddd9692ce3a46e15c0996",
+  "hash": "774778f6cc8354d84a1ecb9fab61f35bd445d91633e157750af98b1c4359979c",
   "stage": "ledger",
-  "works": "Deletes files older than `--keep-days`: clips that are retired and not live, and old dry-run payloads. Ledger rows stay.",
+  "works": "Deletes the files of retired clips older than `--keep-days` that no sent post points to. Ledger rows stay.",
   "used": "By hand only, by design. It refuses fewer than one day.",
   "result": "Frees disk space for new renders.",
   "useful": "Partly. It should also free the files of clips that were sent, but it looks for a clip state that nothing sets. Those files are never removed, and they take most of the space."
@@ -3848,7 +3744,7 @@
   "useful": "No. It compares the days with where each moment came from, and nothing records that any more, so it can no longer pick out a part of the posts. Its one clean-up is done."
  },
  "cli:reconcile": {
-  "hash": "1543c08583e7fb1fef10baf03c40a227556ebb38c07772ed592b191c32642962",
+  "hash": "5dc61820867ddda98648882d759788c0b76b71bca88f64ca491bff25265cd5dc",
   "stage": "reconcile",
   "works": "Asks Zernio about every post whose fate is unknown, without the lock, then applies the answers in one transaction. `--report-terminals` only logs what would be given up on.",
   "used": "By hand. The tick runs the same `reconcile_due`. Published through this path: [[log:reconcile/published]].",
@@ -3872,7 +3768,7 @@
   "useful": "Yes. It is how a live TikTok post gets correct tags, because TikTok does not allow old posts to be edited."
  },
  "cli:resolve": {
-  "hash": "d60cd57b295add9d2ba9be742dc32851ea1a4718226888a68bf3f933709abf5f",
+  "hash": "28fcac6e718fddf7080ebbb23434baf1f5c1052ec721a7350045684cbc6dc6d6",
   "stage": "reconcile",
   "works": "Forces one post to published (a link is required) or failed. A published resolve goes through `reconcile.apply_published_resolve`, so the post gets its id, date and archive entry.",
   "used": "By hand, after looking at the platform. The Posted page has the same action.",
@@ -4128,7 +4024,7 @@
   "useful": "Yes. It works where the official API ends. It also depends on a login that expires and on pages Instagram can change any day."
  },
  "http:fanops.log.init_sentry": {
-  "hash": "887e866b67ba11d82de3730e327206da21acf43fd0173a6d9e814ec6105e676b",
+  "hash": "c73b4bc8c2ddb144c83af62745b8e80b7c75d340fa6383a83e1505a521cfe304",
   "stage": "health",
   "works": "Sets up Sentry's reporting for the daemon and the Studio when an address is given.",
   "used": "Called at start. SENTRY_DSN is [[toggle:SENTRY_DSN]].",
@@ -4440,7 +4336,7 @@
   "useful": "Yes. It is the only speech engine. Its docstring is out of date: `medium` is no longer the default model, and there is no older whisper command to fall back to."
  },
  "module:fanops.accounts": {
-  "hash": "f9e373390aafa02c8a45d9ed884e980c2f0ac07896e13fdcc1f971dc039abf48",
+  "hash": "4f69fa10a99ce94bb45124302dea7775e5db88e3d145f132d619851d8d6f0130",
   "stage": "config",
   "works": "`Accounts.load` reads `accounts.json` row by row, skips a malformed row with a warning, and copies voice and levers from the linked persona. The setters rewrite the raw JSON under `accounts.lock`.",
   "used": "The tick takes the posting surfaces from it, publishing asks it for each channel's service, and the Go-Live and Personas tabs edit it. Skipped rows in the log: [[log:fanops.accounts/log]].",
@@ -4488,7 +4384,7 @@
   "useful": "Partly. Caption edits, reposts, single moves, the shuffle of an account's times and the Studio wipe leave no line."
  },
  "module:fanops.autopilot": {
-  "hash": "23304c091c3a0f0599c84886da7431c38f84486ab6438e3165d407a432c6fa24",
+  "hash": "76a3b0f60b3e824706d261183846600cd3936c5652bac5df25bb271578938633",
   "stage": "daemon-ops",
   "works": "`set_env_var` and `unset_env_var` rewrite one line of `.env` under a lock and leave the other lines alone. `autopilot` installs the daemon and returns the doctor report.",
   "used": "The Go-Live tab saves every toggle through `golive._dual_write`, which calls the two `.env` functions. `autopilot` runs only when somebody types `fanops autopilot`.",
@@ -4528,7 +4424,7 @@
   "useful": "Yes. The word lists can be replaced in `tuning.json`. Of the five values `_request_surfaces` returns, the intake uses two."
  },
  "module:fanops.cli": {
-  "hash": "b8151a274bba13fe0b7aad7bb910fc573c23a6c92d55037749442eb55c0a8525",
+  "hash": "aeb55640d7aa192c34c6e1048b70f30aa38d123e380f4355f53218bc87dfbdb8",
   "stage": "daemon-ops",
   "works": "`main` reads the arguments, loads `.env` over the shell and stops if it guessed another data folder than the daemon's; `cli_dispatch` then calls one `cmd_*` function. `cmd_run --loop` is the daemon: `_tick` writes health snapshots, runs one pass, logs a heartbeat and catches every error.",
   "used": "All three launchd agents start here; the other commands are typed by hand. Ticks started, by the log: [[log:run/tick]]. Ticks an error stopped: [[log:run/halted]].",
@@ -4576,7 +4472,7 @@
   "useful": "Partly. It is needed. But when ffmpeg rejects the stacked or per-speaker cut, a simpler crop is made without a log line. And in a vertical video, a cut per speaker only joins pieces of the same full picture."
  },
  "module:fanops.config": {
-  "hash": "fa933320fe1d7d3e8e0297bfcd35a5c52e9d1aa23ade105fb69d33f1bbb2d22e",
+  "hash": "ce4f223fd05821dfe61df5992aaba993b39f983698ed959a44ed34847e2e0c81",
   "stage": "config",
   "works": "Holds every path of the data folder and one property per setting, read fresh from `Config.env` at each access.",
   "used": "Imported by almost every module. The daemon loads `.env` again in each tick, so a change applies without a restart.",
@@ -4616,7 +4512,7 @@
   "useful": "Yes. Two weak spots: a channel without a caption is skipped for good, because the clip is marked `queued` anyway; and hardly any post gets the artist mention."
  },
  "module:fanops.daemon": {
-  "hash": "5fd8d820025b1fa4d5edc429ed3cf4a9788f611188c15b7ae8280206a7265e7a",
+  "hash": "f832d861c0bd32855cd117be2d6a98927dc2b6b940f1f816aab64357ef9d5072",
   "stage": "daemon-ops",
   "works": "Writes and loads the launchd jobs. `ensure` reloads a missing job, fast-forwards the code to `origin/main`, syncs packages, has the ledger migrated, restarts a process that runs old code and trims three large logs. `status` judges whether the daemon is alive.",
   "used": "launchd keeps `fanops run --loop` running and starts `fanops daemon ensure` every 120 seconds. Home, doctor and health read `status`. Warnings in the log: [[log:fanops.daemon/log]].",
@@ -4648,7 +4544,7 @@
   "useful": "Partly. The thumbnails are in use, the review folder is not. It would also lose a video: when two approved originals have the same file name, `intake` copies the first and marks the second as done."
  },
  "module:fanops.doctor": {
-  "hash": "f201472aa15cff4df38c30cb48ba944862b52e94d1b3402bd4b029a1d3483bbe",
+  "hash": "4f8fe4f4a42864ad6723a451ed5bd03d4efa6ac0f01c0d356d03cc9e1389ec63",
   "stage": "health",
   "works": "Makes some two dozen checks, each with a severity and a hint: tools, claude login, brief, accounts, keys, pump, queue, source files, tag counts. `setup_state` and `setup_next_action` name the operator's next step: a system that can send is ready, and live once publishing is on.",
   "used": "`fanops doctor`, `health`, `init`, `autopilot` and the Go-Live readiness list show them. The send loop takes its overdue window, `backlog_grace_s`, from here too.",
@@ -4656,7 +4552,7 @@
   "useful": "Partly. Its checks name real causes. But any open gate fails the report, however fresh, and the `crash-looping` verdict of `daemon.status` is ignored. It loads the ledger six times, and checks Zernio and claude again although `health_probes` does."
  },
  "module:fanops.errors": {
-  "hash": "766e62f1107b73c7f84e633baca69e6c9ff045f4f3610ceb6d7c7c6691110142",
+  "hash": "920251fe62b00fb8092d7c01f7e83cccd103a34d27bc31b6b61ee6588afad381",
   "stage": "health",
   "works": "One exception type for each failure that callers treat differently, tuples that group them (`LEDGER_ERRORS`, `RENDER_ERRORS`), and `redact` and `scrub_signed` to blank out keys.",
   "used": "Almost every module imports it. `cli.main` turns these types into one line and an exit code; the tick and the Studio catch the groups.",
@@ -4760,7 +4656,7 @@
   "useful": "Partly. `daemon_progress` counts a log line from any process as the pump's, so a busy Studio can keep a dead pump `alive` on Home. `daemon_liveness_check` has no caller, and two snapshot readers are test-only."
  },
  "module:fanops.health_projectors": {
-  "hash": "4a413eb11c8ab2ec649db83d93bca6647a94c0b5a683e52596b9a5b0ce10ccfe",
+  "hash": "3ac90acc6bdc4d972828db192ba49eb23bcbf550a121a69966af57ebba916626",
   "stage": "health",
   "works": "Small functions that turn a report or snapshot into what a page shows. `half_live_state` finds a live switch without a route, `project_daemon_strip` writes the Home banner's verdict, `sending_backend_label` names the sending provider.",
   "used": "The strip on every Studio page, the Home banner, the Go-Live page and the doctor call these three.",
@@ -4904,7 +4800,7 @@
   "useful": "Not today. It waits for an answer that ignores the schema. Its docstring still speaks of a Cursor transport, which is gone."
  },
  "module:fanops.log": {
-  "hash": "53c75aab3ba13fd2d52bf2642c01b5d18786c88ebc462371537420789bfbe528",
+  "hash": "3da3dcedba27541d897be95d0081bc765cfd53ba47c45c61047a094e540cbf64",
   "stage": "health",
   "works": "`get_logger` adds one JSON line per event to `run.log` and repeats it on stderr. `configure` sends library warnings to the same file, `scrubber` blanks out keys, and `init_sentry` reports crashes to Sentry when an address is set.",
   "used": "Every stage logs through it. Doctor, the heartbeat check, the keeper and this map read the file. Sentry needs `SENTRY_DSN`, which is [[toggle:SENTRY_DSN]].",
@@ -4936,7 +4832,7 @@
   "useful": "Unproven. The rows are written and never used, except that `fanops track` counts the new ones. Keep them only if somebody will draw growth curves: a pull brings totals, never past values."
  },
  "module:fanops.models": {
-  "hash": "2e2e905ca5afb0e25cb8c173cf000f0b4c9f3883a0a7917d4cb43e752518ba0f",
+  "hash": "0477267f659761a149d8c81466667aee638bef6d2cbb704f6150ffda71fb317d",
   "stage": "ledger",
   "works": "Pydantic models for the ledger's units and for the model's questions and answers, with their state enums. Rules sit in the types: a `published` post needs an https link, and a pick has at most one owner.",
   "used": "Nearly every module imports it, and each ledger load builds every row through it.",
@@ -5008,7 +4904,7 @@
   "useful": "Yes. Every persona the tick uses comes through it. `CONTENT_FOCUS`, `SELECTION_SCOPE_LEVELS` and `HOOK_ANGLES` are always empty and only tests look at them; the comment above them describes choices that are free text now."
  },
  "module:fanops.pipeline": {
-  "hash": "ff010d737a9ca294e5e53664d317727452a0c4d1d3b7e860e36230d0c18bfef1",
+  "hash": "6827c7178a7de704cc8fdc59080145c8945b8d969c8ff37403b5610cccf3f40f",
   "stage": "daemon-ops",
   "works": "`advance` is one pass: it takes in the inbox, runs the slow tools, then in one ledger transaction moves each source, moment and clip a step: picks, hooks, renders, captions, new posts. After the commit it publishes and reconciles.",
   "used": "`cli_run` calls it up to ten times per tick; `fanops advance` and the Studio's Run page do too. Today it finds caption work: [[log:captions/request_refreshed]]. Renders skipped because the video file is gone: [[log:clip/render_skipped]].",
@@ -5032,31 +4928,23 @@
   "useful": "Yes. All surfaces count videos through it."
  },
  "module:fanops.post": {
-  "hash": "c0eac20e3522b1effb45c2b1108aa5edc482a60574baed506356998062c44e4a",
+  "hash": "94ec81fe57fbea80ee58fe73809130bf534b86f0fe648ee5291370ca592b6d4c",
   "stage": "publish",
-  "works": "`get_poster` and `get_media_uploader` return the provider's sender and uploader. On a live system both refuse the dry-run provider and an unknown one.",
-  "used": "`post.run` calls them for every send.",
-  "result": "A live system never pretends to have sent something.",
+  "works": "`get_poster` and `get_media_uploader` return the provider's sender and uploader. `get_poster` refuses while publishing is off.",
+  "used": "`post.run` calls them for every send, and asks for the sender before it claims the post.",
+  "result": "Nothing is sent by accident, and nothing counts as sent without a send.",
   "useful": "Yes. The refusal is there because rows had been marked as published without a send."
  },
  "module:fanops.post.compress": {
-  "hash": "4e2e7b9dbc948df79ef98914ad36bde91c5147908b79f906162c63be89ff55a4",
+  "hash": "93edbd651938817382dc612c4cbc07b27d352b01e1420da97054c0b4d50dc924",
   "stage": "publish",
   "works": "Names the video of a post, which is its clip's file, and says whether it fits the service's upload limit. A TikTok clip above it is encoded again with rising compression until it fits; the copy lies in `04_agent_io`.",
   "used": "Before a TikTok upload and in the Studio's recovery. Clips made smaller: [[log:*/shrink_ok]].",
   "result": "Clips over the limit still reach TikTok.",
   "useful": "Partly. It works. It never looks for a copy it made before, so Publish now encodes the same clip twice, and the copies are never deleted."
  },
- "module:fanops.post.dryrun": {
-  "hash": "e9f5b478df28766cc874193fe6c5f0d2afd2eccf0c934b423def4eac6d1ac66e",
-  "stage": "publish",
-  "works": "`write_preview` writes what would be sent into `05_scheduled`: text, media, time, and the reason if the post would be held.",
-  "used": "`publish_dryrun` calls it while `FANOPS_LIVE` is off; it is [[toggle:FANOPS_LIVE]].",
-  "result": "Nothing on a live system.",
-  "useful": "Not today. It is for trying out a new installation. `DryRunPoster` in the same file is not needed for that."
- },
  "module:fanops.post.media": {
-  "hash": "d347138f405ef1d1a5af6abc271faae9bb00462d88468793a075319d6c8b39c0",
+  "hash": "e26b8bc9ff2448c4a196c78d7ee7e05030b7c5555760a9dfc7cf30c602b43a32",
   "stage": "publish",
   "works": "`ensure_clip_media` uploads a clip once and remembers the address on the clip. For a clip above TikTok's limit it uploads a smaller copy instead, whose address it does not keep. `resolve_media_path` finds a file again after the data folder has moved.",
   "used": "Every send, and the Studio for each video and thumbnail it shows.",
@@ -5096,12 +4984,12 @@
   "useful": "Yes. It still accepts many shapes of the first interface, which nothing calls any more; that could go. `zernio_permalink_from_analytics` is test-only."
  },
  "module:fanops.post.providers": {
-  "hash": "9aadda8d8ffb6c2d0a02e126c9d68b29e475bdade674b00fd3c1054da68836b7",
+  "hash": "a620e81b7a265ab06b9ad45c2d29b97179bc50026c0764d596435e2791062be7",
   "stage": "publish",
-  "works": "A table of the three providers with a function each for sender and uploader, imported only when needed. `is_direct` says who uploads the file himself.",
+  "works": "A table of the two providers with a function each for sender and uploader, imported only when needed. `is_direct` says who uploads the file himself.",
   "used": "`post`, `post.media` and `post.run` look providers up in it.",
-  "result": "A new provider is one new line.",
-  "useful": "Partly. The table is right. `available`, `creds_env` and `has_creds` are read by tests only, and `get_provider` ignores the settings it is given."
+  "result": "A new provider is one new line, and an unknown name is refused.",
+  "useful": "Yes. Nothing else needs to know which providers there are."
  },
  "module:fanops.post.publish_archive": {
   "hash": "52ef5614a504108ed4f63bb2cb734efe2e4ce5d9d65ea9f23f0bcd7bb78b3561",
@@ -5110,14 +4998,6 @@
   "used": "`post.run` and `reconcile` call it when a post is confirmed. The Results page adds the records whose post is gone from the ledger.",
   "result": "A history of what went out that does not depend on the ledger.",
   "useful": "Yes. It holds posts the ledger no longer has. One waste: it loads the whole ledger again for each record."
- },
- "module:fanops.post.publish_dryrun": {
-  "hash": "c0a05d42845cdc2123fbb96a06505df0f0e865d2f8c731405c58c6114e2b3e30",
-  "stage": "publish",
-  "works": "One function: write the preview, log that nothing was sent, leave the post in the queue.",
-  "used": "`post.run` calls it while the system is not live. Cases in the log: [[log:publish/dryrun_not_distributed]].",
-  "result": "Nothing on a live system.",
-  "useful": "Not today. The system is live. As one short function with one caller it could stand in `post.run`."
  },
  "module:fanops.post.publish_errors": {
   "hash": "41e40206985147fe2b35d7bde597ecc11736a533339f557f41a319179b41ffb0",
@@ -5136,9 +5016,9 @@
   "useful": "Yes. Because the times come from the common spread, a failure no longer ends in a burst of posts."
  },
  "module:fanops.post.run": {
-  "hash": "6e6c6ceb04bd6d9cd55e68b3a1e31d548c41e71c91cd7eaabf376d66fe939915",
+  "hash": "69c7563f9d388ff7497624d261c77aff1f27b0512ede322fc6076c78102018e3",
   "stage": "publish",
-  "works": "`publish_due` takes the approved posts whose time has come, drops those that may not go out, and sends the rest one by one: claim in a short transaction, send without a lock, store the outcome. Posts that are long overdue get a new time instead.",
+  "works": "`publish_due` takes the approved posts whose time has come, drops those that may not go out, and sends the rest one by one: claim in a short transaction, send without a lock, store the outcome. Posts that are long overdue get a new time instead. While publishing is off it only logs how many are due.",
   "used": "Every tick and the Studio's publish buttons. Channels passed over for lack of a provider: [[log:publish/no_provider]]. Overdue posts moved: [[log:publish/catch_up_respread]].",
   "result": "Approved posts go out at their time, and no post goes out twice.",
   "useful": "Yes. It is the heart of publishing. Two notes: each normal TikTok send is logged as `publish_missing_url`, which reads like an error; and one refused login stops the run for every provider."
@@ -5152,7 +5032,7 @@
   "useful": "Not today. It waits for the first `fanops youtube connect`. Before that, decide one thing: a permission that Google withdraws on one channel stops the whole publish run, TikTok included."
  },
  "module:fanops.post.zernio": {
-  "hash": "a8407cb0f2204fbadebc5269dff7a4aa1bea27bc9176ea853349f22861dc44cf",
+  "hash": "0369d996e132f77eb77630ab6c1398ccb9d7d26cb5493b2cdb59961e9dbd61b9",
   "stage": "publish",
   "works": "The client for Zernio's API v2: it uploads the file in three steps, creates the post under a key that makes a repeat harmless, lists the accounts and checks the login. Every error text is cleaned of keys and signed links.",
   "used": "Every TikTok send, the Go-Live page, the health checks and the follower counts. Sends Zernio accepted: [[log:publish/publish_missing_url]].",
@@ -5160,7 +5040,7 @@
   "useful": "Yes. The retry rules are written down next to the code. The text about the key is out of date in one place: `crosspost` no longer makes a post a second time under the same id. `scheduled_time` is passed in and never used."
  },
  "module:fanops.post.zernio_outcome": {
-  "hash": "67bf0e44279c82d15a8da1c621c27549050e9617bee3f863b010d1205d5d9399",
+  "hash": "db0f81527ec29635b0040b3ebfb266f852c96e1df914eb5d88b83ce18947e8ad",
   "stage": "publish",
   "works": "Three small classes for the outcome of one send: created, unclear, refused.",
   "used": "Only `post.zernio` uses them.",
@@ -5200,7 +5080,7 @@
   "useful": "Yes. The tick never rewrites a caption that exists, so this is the only way for many posts. It goes to some length to keep `crosspost` from making rejected posts again, which `crosspost` no longer does."
  },
  "module:fanops.reconcile": {
-  "hash": "2203181d05cbb98c3cc3db230372956e3641d2cec35dc27e03269ca2fe4d8d36",
+  "hash": "58870cdcca2193739010ad6cf11820282f4aae8238cfca98e0eb2fc12bb2c226",
   "stage": "reconcile",
   "works": "Asks the provider what became of each open post and stores the answer: published with a checked link, failed, or still open. A post without a provider id is searched in Zernio's list by its text, and after a day it goes back into the queue.",
   "used": "Every tick, `fanops reconcile` and the Studio's button run `reconcile_due`. Posts it confirmed: [[log:reconcile/published]]. Searches without a hit: [[log:reconcile/vendor_lookup_no_match]].",
@@ -5208,7 +5088,7 @@
   "useful": "Yes. But the search in Zernio's list runs while the ledger is locked, although the docstring says no read does. Two repairs for rows of past incidents run in every pass, and the branch for an answer without `liveness` is reached by tests only."
  },
  "module:fanops.reconcile_mirror": {
-  "hash": "c2e7dffd3c8af2431cbd597ef3f4399000670ae28b0c264a3be2c1a86266aef3",
+  "hash": "8af6a1beae32f6f21b62b2a48fc980c11c27249ad01b50cdcf4c8b1e90cd367f",
   "stage": "reconcile",
   "works": "Sorts the open posts into those a provider can be asked about and those it cannot, because they carry only our own token or an id of a retired provider. It builds the function that asks Zernio or YouTube.",
   "used": "Only `reconcile` uses it, in every pass. Posts skipped for lack of a provider: [[log:reconcile/skipped: no live provider]].",
@@ -5248,7 +5128,7 @@
   "useful": "Partly. It does that for picks and captions; an empty hook answer is undone by the next pass. All its functions have one caller, so they could stand in `responder`."
  },
  "module:fanops.secret_provider": {
-  "hash": "0f4c3c73cabe84cd5b919da0776c20477719c79fb887fd72a56fd7e5b3e409ed",
+  "hash": "dbedc9289b27c9f3b92700610467aaf665808a01c850a0431350a94b346c0c06",
   "stage": "config",
   "works": "Reads a secret from the system keyring first and falls back to `.env`. `set_secret` writes to the keyring and reads the value back before it reports success.",
   "used": "`Config` asks it for the Zernio, Meta and YouTube keys, and the Go-Live tab saves keys through it. Keyring warnings in the log: [[log:fanops.secret_provider/log]].",
@@ -5256,12 +5136,12 @@
   "useful": "Yes. The YouTube channel tokens live only here. `CLAUDE_CODE_OAUTH_TOKEN` is not in `SECRET_KEYS`, so that one stays a plain line in `.env`."
  },
  "module:fanops.settings": {
-  "hash": "92042bd46cee2058913cc0e4e8c806ca64bd5e238a0452b95464948bf42cbc00",
+  "hash": "64a5b5fdff8a77eb1537599d591bd79e6e0387c22ad7b430807da5666906d2f2",
   "stage": "config",
   "works": "Declares every setting once with type, default and marks for the Studio, and checks the environment strictly.",
   "used": "`Config.settings`, `fanops config`, the doctor and the Go-Live switches. Most of the running code still reads the older properties of `config.py`.",
   "result": "None directly. It names a misspelled setting before it does harm.",
-  "useful": "Yes. Defaults are still stated twice, here and in `config.py`. The type for the provider also lacks YouTube, and `_coerce_from_errors` is called by nothing."
+  "useful": "Yes. Defaults are still stated twice, here and in `config.py`."
  },
  "module:fanops.signals": {
   "hash": "878a483e9cc0fbcb9df69043f90796bdf1682de08acab6a6a5791e17666931b6",
@@ -5336,7 +5216,7 @@
   "useful": "Yes. It is three lines."
  },
  "module:fanops.studio.actions": {
-  "hash": "05d1b0d3ae18d2c0e10d36a893cf83e890746155d2a5665b6a351b874e700304",
+  "hash": "f5b800f3fa555599874262fa35e51d48fe6c4bf482ba38e1c777f0fa281ed0a6",
   "stage": "studio",
   "works": "A mixed set of button actions: approve a found video, answer or dismiss an open question, pull metrics, restore a hook, and resume, retire or promote a video. Each is one ledger transaction.",
   "used": "The Candidates, Gates, Library and Run pages. The access log shows no use of any of these buttons.",
@@ -5384,7 +5264,7 @@
   "useful": "Partly. The caption edit is needed. A good part of the module sorts hashtags that are never sent. The copy of the hook question has drifted from the one in `moments`: it includes speech from the gaps of a joined clip."
  },
  "module:fanops.studio.actions_publish": {
-  "hash": "eec58c8d79f7bb7571546629e77a6adee90059a085f4f9eeda26140b8390d4c3",
+  "hash": "945269572a0f41545e1469e14920ff949e2ab6c97479c3c3168312cdaf2348b1",
   "stage": "publish",
   "works": "Sends one post at once after checking the pause, the live switch, the channel, Zernio's login and the file size. It also asks about open posts and marks a post as posted by hand.",
   "used": "Publish now and the check for links have both been used.",
@@ -5400,7 +5280,7 @@
   "useful": "Yes. `recover_posts` and `resolve_post` are what is used. Beside them stand three more retry functions: two behind addresses without a button, and `retry_transient_failures`, which nothing calls."
  },
  "module:fanops.studio.actions_run": {
-  "hash": "13addb96b9cb8ce5ed50c17b1934a54cb20c9c0e7cc405dc3506ab486a315cc6",
+  "hash": "3dfa3d9cd501337b41aa1c2448c495d764f918d9591c624ba02e1f425602086e",
   "stage": "ingest",
   "works": "Takes uploads in, whole or in pieces, sorts new videos into a named batch, and starts the work on them. Make clips runs up to ten rounds of questions and passes within one request.",
   "used": "The Run page. The operator has used the upload, the batch and Make clips for the last videos.",
@@ -5408,7 +5288,7 @@
   "useful": "Partly. The path in use is sound. Pulling an address, the parked re-opens and the intake without the queue gate are unused. A finished upload is read into memory as a whole to check it, up to the limit of two gigabytes."
  },
  "module:fanops.studio.actions_schedule": {
-  "hash": "6ca0d80e4b544388211c7f6c0151765c2d3753134b08a557260a9329efca08b8",
+  "hash": "df3080cc64e155f8768635529b89fcc2ac83f637ae1031ae8d7ec4cd82664f3c",
   "stage": "schedule",
   "works": "Changes the times of queued posts: one post, one account by some hours, a new spread for all, a random spread, or a year later. Publish all due sends what is waiting.",
   "used": "The Schedule page. A new spread and moving one post are used; the others were used once or never.",
@@ -5432,7 +5312,7 @@
   "useful": "No. The first rule of the system is that the ledger is never wiped. The guards are good, and not having the button is better."
  },
  "module:fanops.studio.app": {
-  "hash": "588c820b658fbfca3d4e44e3db67b6371abb3305628696e4d847e817ddcd2d1a",
+  "hash": "3bef3a9b696a616e25b884f2a6018627645929981614b48a9e2b148fcf151a24",
   "stage": "studio",
   "works": "Builds the Flask app: filters, the values every page gets, the error pages and a dozen routes of its own.",
   "used": "launchd keeps one process of it running. Every page passes through its context functions, which load the ledger for counts.",
@@ -5448,7 +5328,7 @@
   "useful": "Yes. Bad values fall back instead of failing. `_focus_idx_arg` is called by nothing."
  },
  "module:fanops.studio.app_routes_golive": {
-  "hash": "385ecb72ca040fe6aa17facb88304e8c325598d460ca865449c812713faea1cb",
+  "hash": "74240a561cdc6bb11fc9760c211d97e666ddcda9ee4facd91a202e93fb135418",
   "stage": "config",
   "works": "The setup routes: accounts, provider, channels, daemon, the learning switch, readiness and the live switch.",
   "used": "Registered at start. The pages are opened regularly; most of its buttons were never pressed.",
@@ -5496,7 +5376,7 @@
   "useful": "Partly. The side panel, the niche form and the migration can go."
  },
  "module:fanops.studio.app_routes_review": {
-  "hash": "f6b9f2839eb98825f44fcf7b0ceaa1e818bf06ab08ed593cd8f5711709f6169a",
+  "hash": "00171ae1d5d24eec69b2327824c37e444926a38562ce73f8cb665a7f6afa8acc",
   "stage": "review",
   "works": "The approval queue and every action on a waiting post.",
   "used": "Registered at start. Approving, rejecting and approving with edits are what the operator uses.",
@@ -5512,7 +5392,7 @@
   "useful": "Partly. Three routes of the old queue and one for metrics have no button any more."
  },
  "module:fanops.studio.app_routes_schedule": {
-  "hash": "b8996e1e41e51a872574c8cd5eee73c2aeadc045e49d52fbbc169e92a4d86d02",
+  "hash": "d2590336fedb14d526e2250cee90b42ab9aa40cf635107bfaceace6b74a1daab",
   "stage": "schedule",
   "works": "The Schedule and Results pages with their actions.",
   "used": "Registered at start. These are the two most used pages.",
@@ -5520,7 +5400,7 @@
   "useful": "Yes. The controls for a new spread, a single move and recovery are in real use. Three other ways to set times are not."
  },
  "module:fanops.studio.golive": {
-  "hash": "108632a0554f3e11bf9af6e11146b980e216ef903628cd5b06f31cfc46088e62",
+  "hash": "e995ef1aae9380cab5fedc3c1a3d3523acbb4eeb276046f98d8b4889c186d38a",
   "stage": "config",
   "works": "The actions behind the setup page. A value is written to `.env` or the keyring and to the running process at once. `go_live` checks four things before it turns publishing on.",
   "used": "Called only by the Go-Live routes and `init`.",
@@ -5552,7 +5432,7 @@
   "useful": "Yes. Its path check is a second copy of the one in `app_request`."
  },
  "module:fanops.studio.views": {
-  "hash": "617c03b1fd42d2ee461eef07d675fccfa2c2e4632e3e9f5d8d992e2bb12f3ce2",
+  "hash": "37fb7e2d1b6576671ea81696bf07ccf6defe200111160ee7467b1b50d9c4f617",
   "stage": "studio",
   "works": "What several pages share: the ledger of a request, the status strip, the daemon banner, account names and the Personas page.",
   "used": "Used by every page.",
@@ -5568,7 +5448,7 @@
   "useful": "Yes. The spread is core logic and lives in a view module, which is why the publisher has to import the Studio. It belongs in a scheduling module."
  },
  "module:fanops.studio.views_golive": {
-  "hash": "f74b57c04381ad03a5e4c4216e98ad332d3eab51066de932652037528afb2ef2",
+  "hash": "cf305673d75641e55d647804813cbb8d9e5d15920b8660da05d093dbbc93ad14",
   "stage": "config",
   "works": "What the setup page shows: each channel with its provider, id, persona and the first thing that blocks it.",
   "used": "Called by the Go-Live routes and by Home.",
@@ -5584,7 +5464,7 @@
   "useful": "Partly. It shows the names and the Instagram numbers, not the TikTok activity that decides about most posts, nor which posts wait for which tag."
  },
  "module:fanops.studio.views_home": {
-  "hash": "c8b93ba552b45b4b9df70a8192c8a9c7a081af6a8c8e2972372427ad688eace8",
+  "hash": "56452634efb91a58d0efca59264f40f35feb9a8dfa2273256dcbbac876c08367",
   "stage": "studio",
   "works": "What Home shows: accounts, gallery, the coming week, the counts, and the bar of four steps with the next action.",
   "used": "Called by Home and by the bar on every work page.",
@@ -5608,7 +5488,7 @@
   "useful": "No. The table behind it is empty."
  },
  "module:fanops.studio.views_posted": {
-  "hash": "085cf1c59ee19f04a6e2d598fe4c10afe3c8bbcf456e711ed0ce8a59e5ab70b4",
+  "hash": "8c90d395fde7e3934a4fa13ac174c5ba3fb135f4c6a65128d8f97caffa13a6ec",
   "stage": "metrics",
   "works": "What Results shows: sent and failed posts, the causes of failures, and the score per hook.",
   "used": "Called by the most used page and by `recover audit`.",
@@ -5624,7 +5504,7 @@
   "useful": "Partly. The feed is good. Lanes list only moments that are not rendered yet, so that view is practically empty."
  },
  "module:fanops.studio.views_run": {
-  "hash": "196a3a3265f3349b5b71b8a25e9e1c49550ce8c3d5e8b44af87adc84d246fc52",
+  "hash": "4b3d5e9a75ea496f420cb62be0dbe36b59af693ca57be0590d7599005f44b761",
   "stage": "ingest",
   "works": "What the Run page, the Gates page, the Footage page and Manual publish show, and the one next step.",
   "used": "Called by those routes, and every five seconds while the Run page is open.",
@@ -5632,7 +5512,7 @@
   "useful": "Yes. The next step in one sentence is good. Parts of it serve pages nobody opens."
  },
  "module:fanops.studio.views_schedule": {
-  "hash": "4c53050956f352ee2933575d71b51e12c240682f6d6d35ecbfdc3c9e61a560fe",
+  "hash": "e00e8e3769bd8bf0c912f9311d9e323d4b27db66c92b4c741174a68e9118d68c",
   "stage": "schedule",
   "works": "What Schedule shows: the calendar, the rows per account, what holds each post and posts without a result.",
   "used": "Called by the Schedule page and the strip of open sends.",
@@ -5688,7 +5568,7 @@
   "useful": "Yes. Stored times are UTC, and the conversion lives here. The branch for a Python without `zoneinfo` can never run on the Python version this project needs."
  },
  "module:fanops.track": {
-  "hash": "d89f81f3e0a1da8fb0dcd352c4084bf54a460213a9afac702aa085e4757dd011",
+  "hash": "c8e7cad2bda58883559b53e92cb1d48d2f79eb2604fe48fb1364a5a5322280c7",
   "stage": "metrics",
   "works": "`pull_metrics` reads the numbers of every published post from its provider, matches them by submission id, stores the newest and adds a weighted `lift_score`. Saves, shares and reach survive an answer that leaves them out.",
   "used": "`cli_run.learn_pass` runs it on every tick that is not paused. Pulls that ended: [[log:learn/amplify_skipped]]. `fanops track` and the Studio's pull button call it too.",
@@ -5808,7 +5688,7 @@
   "useful": "Yes. It is shaped after measured output, and one place serves all files."
  },
  "module:tests.conftest": {
-  "hash": "053ca506020bd82ea21da6a3eae2e676311e2a7c6b8e1142a30e5d8c21bf735b",
+  "hash": "51f811389b6f313db2e744803b99c1297e282cc6c65d5312b67f6b09a456b577",
   "stage": "infra-ci",
   "works": "Prepares every test: takes away the operator's settings and keys, gives it an empty home folder, and replaces the model and the waiting times.",
   "used": "Loaded by pytest before every test. Some files also import helpers from it.",
@@ -5904,7 +5784,7 @@
   "useful": "No. The command `discover` is not used, and the code behind it can go together with this."
  },
  "module:tests.integration.test_e2e_real": {
-  "hash": "7dbc32b5d77b9e79da5cdc2e81e2a04787e02fe2d3a3b5ce62996096d41424f7",
+  "hash": "895d5b5b39b2c785a2978a0fc6998876a334d5ed02d2a33a625891936254fef3",
   "stage": "transcribe",
   "works": "Runs one video through the real tools: transcription, a moment, and a rendered clip.",
   "used": "Runs only at night; a failure there blocks nothing. Most of its calls go to `agentstep`.",
@@ -5928,7 +5808,7 @@
   "useful": "Yes. It is the only required check in which a real ffmpeg burns a hook."
  },
  "module:tests.keyring_fake": {
-  "hash": "4c3f3ed767ca57bb1a8179af4b562a6d584a3645b2bc0fe81d1c47d9505b19a0",
+  "hash": "42400f10a7026f1796de6605448771a951cb4a9cc5b8e86b5d41d8b3eff5e078",
   "stage": "config",
   "works": "A keyring kept in memory.",
   "used": "Imported by many test files, such as `test_config_verb`.",
@@ -5952,7 +5832,7 @@
   "useful": "Yes. Since a post without three tags is held, every test that expects a send needs it."
  },
  "module:tests.test_account_first_e2e": {
-  "hash": "3bcae40cba5da097dda2f43ef16d3958493516f605642f8c20c0e5e350113b34",
+  "hash": "020a0decf1ac4be574a52051b49c4a9216e97a3c5d93324a5a50ccc770344dac",
   "stage": "ingest",
   "works": "Follows a named upload for one account from the video to an approved post with a time.",
   "used": "Runs on every pull request. Most of its calls go to `batches`.",
@@ -5976,7 +5856,7 @@
   "useful": "Yes. One test reads source code to prove that old repairs are gone, and that part can go."
  },
  "module:tests.test_accounts": {
-  "hash": "8cf5100c8502380a3327288e0695209ffccc634059d90c8411101c1f19ff35f7",
+  "hash": "0959d58e7f520c771b203e7a5e1736a56ed97258c09f16197b4ad7120a951816",
   "stage": "config",
   "works": "Covers the account registry: which channels are active, their ids per platform, duplicates, and what makes the file invalid.",
   "used": "Runs on every pull request. Most of its calls go to `accounts`.",
@@ -5984,7 +5864,7 @@
   "useful": "Yes. A wrong channel id would publish on another account, so this is one of the files that matter most."
  },
  "module:tests.test_accounts_backend_normalize": {
-  "hash": "e8055ddaa3d76165bf69897fac1946e56e55037b8574b2374ce3279786b83a8f",
+  "hash": "e7afd030c3878285f278017af0fd8c9bfc46052db5236383f3704c60d6c244e2",
   "stage": "config",
   "works": "Checks that a provider name in the accounts file is cleaned once and reported when it is unknown or retired.",
   "used": "Runs on every pull request. Most of its calls go to `accounts`.",
@@ -6000,7 +5880,7 @@
   "useful": "Yes. The file is also edited by hand."
  },
  "module:tests.test_accounts_routing_coconstraint": {
-  "hash": "42c9a6002fce5b514688db08016c42c665deb5acdaa667d1cd29f2cc3dc9fd22",
+  "hash": "ee95b2384ef3f1590a8196f7dd45d87d162fb3b81f6260a86d05e828bebebf3f",
   "stage": "config",
   "works": "Checks that a channel with an id but no provider is reported, and that going live is refused then.",
   "used": "Runs on every pull request. Most of its calls go to `accounts`.",
@@ -6064,7 +5944,7 @@
   "useful": "Yes. It is fast and exact, and it would not notice a new ffmpeg output format."
  },
  "module:tests.test_audit_trail": {
-  "hash": "a373b3426036761ae2af3e178299a3882c08d9e520be7eabdd4a1e3cb8f25eef",
+  "hash": "d35d84ffe4fe57922eec3cde1f4328b79488174b6c42ff699e1e3918ffcca0f4",
   "stage": "health",
   "works": "Checks that approving, rejecting, moving and sending leave a line saying who did what, and that failed actions leave none.",
   "used": "Runs on every pull request. Most of its calls go to `audit`.",
@@ -6072,7 +5952,7 @@
   "useful": "Yes. It comes from an incident nobody could explain."
  },
  "module:tests.test_autopilot": {
-  "hash": "f0ac38a4229154add00514caec00605a558612feb2a32223796592568a22ee6e",
+  "hash": "65ec758fdb57938c08b96bc05eb09473bec79b1610c6afcab2183c2d2f491961",
   "stage": "daemon-ops",
   "works": "Checks how single lines of `.env` are changed safely, and that `autopilot` installs the daemon.",
   "used": "Runs on every pull request. Most of its calls go to `autopilot`.",
@@ -6096,7 +5976,7 @@
   "useful": "Partly. The keeper does most of this by itself now, and the command is needed only after a full stop."
  },
  "module:tests.test_bulk_approve_spread": {
-  "hash": "aa34779d5b239caf3d9d4b325df6a0020615876cc66110af1d59fbdfbdbcd01a",
+  "hash": "c1c9a095a0d21a69e825ee351adeed1e8b43487279198b3ec634cae784515ffd",
   "stage": "schedule",
   "works": "Checks that approving many posts gives each its own time, within the hours and the daily limit of its account.",
   "used": "Runs on every pull request. Most of its calls go to `studio.views_common`.",
@@ -6144,12 +6024,12 @@
   "useful": "Yes. A few checks for removed functions are left in it; they have done their job and can go."
  },
  "module:tests.test_channel_provider": {
-  "hash": "1c2a75ace4cf55438990e567242dc6ed22e2c11387f13f7472a5216772829dd6",
+  "hash": "e9de9aa21ea163e16d4ef6eef9c5159e09773dcc072ebce78ccaaa3b54ecf40a",
   "stage": "config",
   "works": "Checks which provider a channel uses, and that everything asks the same function.",
   "used": "Runs on every pull request. Most of its calls go to `accounts`.",
   "result": "Every post takes the way its channel is set to.",
-  "useful": "Yes. The older global setting makes up part of it and could go with that setting."
+  "useful": "Yes. Publishing, reconcile and the pages all follow this one answer."
  },
  "module:tests.test_ci_asr_hf_prewarm": {
   "hash": "089086ad668d7a4798df6cd95997fedb5c6c01fddb9d8bba1fd5d03cd5a48179",
@@ -6184,7 +6064,7 @@
   "useful": "Yes. Cursor runs the same hooks and would misread the answer."
  },
  "module:tests.test_cli": {
-  "hash": "2eafba79c2f1191b716146f395f5b53f6237b18cd015c25de1a617c3045c8b53",
+  "hash": "cd5ee54fcca6e29df514443324260040ef322e38437761e21a1bfaf1c6207b64",
   "stage": "daemon-ops",
   "works": "Covers the commands as a user types them: messages, exit codes, damaged files, and the halting of a run.",
   "used": "Runs on every pull request. Most of its calls go to `cli`.",
@@ -6192,7 +6072,7 @@
   "useful": "Yes. It goes through the real entry point."
  },
  "module:tests.test_cli_gc": {
-  "hash": "125f923bbb19b426f5720e56f479ae31d5edd729ad00cf2e6ee791288d0d919b",
+  "hash": "61471960f2d4aefb7656e20875e23ddf9a8e75675d819a73c41676264714e7b9",
   "stage": "ledger",
   "works": "Checks cleaning up old files: at least one day, and never a file that a sent post points to.",
   "used": "Runs on every pull request. Most of its calls go to `cli`.",
@@ -6216,7 +6096,7 @@
   "useful": "Yes. The action removes unsent clips together with their files."
  },
  "module:tests.test_cli_transactional": {
-  "hash": "ca5456cc25474243d645df1894f714c0303de0f1c7a42a19d176a5f4368fb1ad",
+  "hash": "7436dfac987c355ab7b479e46b358dbfd8a33712e6ecb9147f2e755b405dfddf",
   "stage": "ledger",
   "works": "Checks that commands store their result and keep slow network calls outside the ledger lock.",
   "used": "Runs on every pull request. Most of its calls go to `cli`.",
@@ -6240,7 +6120,7 @@
   "useful": "Yes. It is the main test of the render. One test writes out the whole ffmpeg command for a vertical video."
  },
  "module:tests.test_compress": {
-  "hash": "a835930897154dcf424b61056206fa68f77cc1c9c293e3233b4f60a26432a351",
+  "hash": "b1ef0c43a7378e65a19d42cc975add100884c308a1ea63200ff7bfc81607efb2",
   "stage": "publish",
   "works": "Checks which file a post sends, when it is made smaller before sending, and that nothing is left over from that.",
   "used": "Runs on every pull request. Most of its calls go to `post.compress`.",
@@ -6248,7 +6128,7 @@
   "useful": "Yes. Leftover files used to stay on the disk for ever."
  },
  "module:tests.test_config": {
-  "hash": "281fe50fd50f817a5f227fd5a15ef818318cc4c38ed3372594a7001079e32579",
+  "hash": "2baf66973169c72a9fd02aeb0bfce768bb1a91d0fb86f04d3c5f511c15632580",
   "stage": "config",
   "works": "Covers most settings: the default, what counts as on, limits, and wrong values. Two configurations must not see each other's.",
   "used": "Runs on every pull request. Most of its calls go to `config`.",
@@ -6448,36 +6328,12 @@
   "useful": "Yes. It replaced eleven hand-made copies of the rule. `is_retired_moment` is called only by tests."
  },
  "module:tests.test_doctor": {
-  "hash": "13d0a0e5dbd0d952d02c6aee98401cabeb0e65fcceaabfa1eb1c79874702dca2",
+  "hash": "b3e5c9b3cb5b9954e1b9c21b28e0dc8fcd044b21d4640ccc646b68ed3f642b3a",
   "stage": "health",
   "works": "Covers the checks of the doctor one by one, with the outside world replaced.",
   "used": "Runs on every pull request. Most of its calls go to `doctor`.",
   "result": "The operator reads the true cause first.",
   "useful": "Yes. It is large because the doctor is, and many tests pin the exact wording of a hint."
- },
- "module:tests.test_dryrun": {
-  "hash": "2c17418d12ac45e87493438c64d4be8f8fa2633d6f96c5a6d22bedb8b67e80aa",
-  "stage": "publish",
-  "works": "Checks that a dry run writes a preview with the real text and never an id or a link.",
-  "used": "Runs on every pull request. Most of its calls go to `post.dryrun`.",
-  "result": "A preview shows exactly what would be sent.",
-  "useful": "Yes. It is short and uses the same text function as a real send."
- },
- "module:tests.test_dryrun_boundary": {
-  "hash": "ad81e7bf0b4de5da338af76ca7eeb4abde559006ffe6c8fc37b2412250f7933c",
-  "stage": "publish",
-  "works": "Checks that nothing is sent, uploaded or marked as sent while the live switch is off.",
-  "used": "Runs on every pull request. Most of its calls go to `post.run`.",
-  "result": "No post goes out by accident.",
-  "useful": "Yes. It guards the hardest rule of the system from end to end."
- },
- "module:tests.test_dryrun_scaffolding_gone": {
-  "hash": "ddd616fa8f82fca52db6fd12a16a9e30052476a32912b7f190adc0f1abd0dc62",
-  "stage": "infra-ci",
-  "works": "Checks that removed repair commands stay away.",
-  "used": "Runs on every pull request. Most of its calls go to `studio.views_posted`.",
-  "result": "None.",
-  "useful": "No. It guards the absence of deleted code. One of its tests checks a label and would fit elsewhere."
  },
  "module:tests.test_due_time_gates": {
   "hash": "1bec68fd6eabe9dfa82738c36dd10087b98e29290bbd5551493420eab3e59396",
@@ -6608,7 +6464,7 @@
   "useful": "Yes. One kind had been invisible before."
  },
  "module:tests.test_golive_discover": {
-  "hash": "d6ba9dd44aefead3ebde06e0847612b85b55585da44fd7cf52f9ac98269e6da9",
+  "hash": "53509871760df9c54ac6aacb95a29f2a7c8c9fde1dce66f0593145176e7eb07b",
   "stage": "config",
   "works": "Checks that Discover lists the provider's channels and that Adopt creates or fills in accounts without overwriting anything.",
   "used": "Runs on every pull request. Most of its calls go to `studio.golive`.",
@@ -6616,15 +6472,15 @@
   "useful": "Yes. These are the buttons the operator really uses on the setup page."
  },
  "module:tests.test_golive_env_persist": {
-  "hash": "cd7e41ac8520c82d5e88c7ff663a73d8654477dc2e22a360de5efa187075c776",
+  "hash": "f97e50b66cd9adcb29541ee172c49636306f231a680ff137dda210ae8e6d82c4",
   "stage": "config",
-  "works": "Checks that the live switch survives a restart and that an old provider line does not undo it.",
+  "works": "Checks that the live switch survives a restart, and that turning it changes no other line of `.env`.",
   "used": "Runs on every pull request. Most of its calls go to `studio.golive`.",
   "result": "Publishing does not stop by itself after a restart.",
   "useful": "Yes. It comes from a real failure."
  },
  "module:tests.test_golive_live_switch": {
-  "hash": "6959968076c1a8f2067c22e3dcf3029209e377bde76de49cbf8bfb145ad27797",
+  "hash": "a3b34d11363b27c704bc7fb461e13f996c69991c1b87897ce1bb89d209e6dd94",
   "stage": "config",
   "works": "Checks the conditions for turning publishing on and off, and that only the live switch is written.",
   "used": "Runs on every pull request. Most of its calls go to `studio.golive`.",
@@ -6632,7 +6488,7 @@
   "useful": "Yes. It guards the most consequential button of the page."
  },
  "module:tests.test_golive_past_due_gate": {
-  "hash": "cd8b04ae6e09e041cf0c0d1a31eacaba2e4b864053a14ebbfccc20e349aa5a09",
+  "hash": "05e8563ba401b568cb57871c13d53487708ff399d99f1bf0790554de4e07dc38",
   "stage": "config",
   "works": "Checks that going live is refused while approved posts are overdue.",
   "used": "Runs on every pull request. Most of its calls go to `studio.golive`.",
@@ -6640,7 +6496,7 @@
   "useful": "Yes. Its constant `FIXED_ISO` is used by nothing."
  },
  "module:tests.test_golive_readiness": {
-  "hash": "2848369d6fd36fc46ed33e13c839065cf5f899d6b8df3333295873b09086007d",
+  "hash": "4e5714cebd638ed79a78f74633ea376c315d052a67c59905906ad44ac9e4da6f",
   "stage": "config",
   "works": "Checks the table that says per channel what is still missing, and that it agrees with the live switch.",
   "used": "Runs on every pull request. Most of its calls go to `accounts`.",
@@ -6712,7 +6568,7 @@
   "useful": "Yes. It also proves that opening a page never starts a probe."
  },
  "module:tests.test_health_json": {
-  "hash": "2905905aab911367a998f5152c3201d2c25c784b8e8a28eec83bf9af3e1d871b",
+  "hash": "6388355325100bfb03ab1b0202323e9c766103340ee44633749a71c243d5bf51",
   "stage": "health",
   "works": "Checks the machine-readable health answer, its exit code, and that an empty folder is not healthy.",
   "used": "Runs on every pull request. Most of its calls go to `health_types`.",
@@ -6752,7 +6608,7 @@
   "useful": "Partly. Loading old data matters. Proving that deleted modules stay deleted does not."
  },
  "module:tests.test_hook_hold": {
-  "hash": "009877b284d9be3d738e05fb1b4f27f79c50c3a17e9763e910ffefe8b44b5f88",
+  "hash": "b908f3626e2dcaa1d352dee1b7ca32c68f6e02b5281091fcd9f2e1b542316ede",
   "stage": "publish",
   "works": "Checks that a clip whose hook was not burned in is held, shown as held, made again and then released.",
   "used": "Runs on every pull request. Most of its calls go to `post.run`.",
@@ -6920,7 +6776,7 @@
   "useful": "Yes. Three steps ask for the same stills."
  },
  "module:tests.test_ledger": {
-  "hash": "d45bb6120c2988481567697513063712dbe27f0995cbcd31d2e151b1faaf9090",
+  "hash": "5b37e43869ee07742810d3a7b782fa2218b97d387e8760686ab38e7a62757859",
   "stage": "ledger",
   "works": "Covers the ledger: loading, saving, adding once, changing moments, and what is deleted along with them.",
   "used": "Runs on every pull request.",
@@ -6952,7 +6808,7 @@
   "useful": "Yes. It uses real processes."
  },
  "module:tests.test_ledger_migration": {
-  "hash": "0c7688ef6d0b791329bb1e2b25f76348f4549aa13d71ad5348c2112ed97be37a",
+  "hash": "7bb802fff6a5c8328e35e987ce28d16c8629eb8c7a3e9727ce4a3e9f86757263",
   "stage": "ledger",
   "works": "Checks upgrading the ledger through all versions without losing a row.",
   "used": "Runs on every pull request. Most of its calls go to `ledger`.",
@@ -7032,7 +6888,7 @@
   "useful": "Yes. The pages are made from the code, so they cannot drift."
  },
  "module:tests.test_live_route_trust_boundary": {
-  "hash": "9ba03ac346f49b51f4ee61e06f7027fb38f97c8baffe5b06e87c876550459811",
+  "hash": "fab5c313ce90adae21d3eff1231639b157a470d9d965b2adc1379e42f4640f47",
   "stage": "config",
   "works": "Checks that the page warns when the switch is on and no channel can publish.",
   "used": "Runs on every pull request. Most of its calls go to `studio.views`.",
@@ -7040,9 +6896,9 @@
   "useful": "Yes. That state is real for the Instagram channels today."
  },
  "module:tests.test_live_switch": {
-  "hash": "b89033e5e7bbf6b659bdbff8819869bc671711d595e1b7c4b64d1a8a09f213fd",
+  "hash": "942e7f3f191a203fa39a20dcdc803e09efca4d12af1472d32f0cc394c26a5b73",
   "stage": "config",
-  "works": "Checks what counts as live: the switch, its spellings, and the older provider setting.",
+  "works": "Checks what counts as on: the switch and its spellings, and nothing else, not even a key and a channel.",
   "used": "Runs on every pull request.",
   "result": "Nothing is published while the switch is off.",
   "useful": "Yes. It guards the second half of the rule against publishing by accident."
@@ -7088,7 +6944,7 @@
   "useful": "Yes. A part of it goes through `project_strip_health` and the `observe` mode, which only tests use."
  },
  "module:tests.test_machine_health_projectors": {
-  "hash": "229f60ca28837583c56881afff0bce9aa8dec3040e8216e637bd516c763ebb12",
+  "hash": "d86d93cda541a7afbf6ab2a31938c8d4d7e4cbe08684ee5109ae41c55d0f19da",
   "stage": "health",
   "works": "Checks the small functions that turn one report into what each page shows.",
   "used": "Runs on every pull request. Most of its calls go to `health_projectors`.",
@@ -7112,7 +6968,7 @@
   "useful": "Yes. The step behind it is off today, and this is what holds it when it is on."
  },
  "module:tests.test_media": {
-  "hash": "1b2bcdb32bd1dc451c3313548af68741c51bf5425e74be4b7d4667eaa1391054",
+  "hash": "f58ab67cb300f1ca351d783607de0185f20ce1b6952ce81448912507b29bb3f6",
   "stage": "publish",
   "works": "Checks uploading a clip once and never using a temporary address again.",
   "used": "Runs on every pull request. Most of its calls go to `post.media`.",
@@ -7128,7 +6984,7 @@
   "useful": "Partly. Only the command `map-media` uses the listing, and its table is empty."
  },
  "module:tests.test_media_path_integrity": {
-  "hash": "7927458b5f1b35ddc294f474ed881bebff3f8c8f8fe7ea902af6024993111459",
+  "hash": "86077239b2c29a296ffaa77a09f518f745418dae52968001acdf727a3758886a",
   "stage": "publish",
   "works": "Checks that a stored path is found again after the data folder has moved.",
   "used": "Runs on every pull request. Most of its calls go to `studio.preview_media`.",
@@ -7280,7 +7136,7 @@
   "useful": "Partly. It guards the absence of old ideas. Reviews do that as well, and the list only grows."
  },
  "module:tests.test_onboarding_cards": {
-  "hash": "9c602289ed0be980872dde629626cda3e61ad2fd07c702a81fad525a62dc5f97",
+  "hash": "e5c88fa68105ffff1ec5055195e2549dd9d94dc7411eec58d82c0ebb687519dd",
   "stage": "config",
   "works": "Checks the cards that show one account's channels and its next step.",
   "used": "Runs on every pull request. Most of its calls go to `studio.views_golive`.",
@@ -7312,7 +7168,7 @@
   "useful": "Yes. A brake has to work the first time it is needed."
  },
  "module:tests.test_operator_timezone_cadence_window": {
-  "hash": "3fcaec1f4316e80240280e755dc47286d1a43d4e38697a7c0039d7b643814f12",
+  "hash": "829b83474e4e3158549bcbdbf649a7103ad3b8e7853f2b112c88fe78322b0038",
   "stage": "schedule",
   "works": "Checks that times are shown and typed in the operator's time zone, the spacing of posts, and posting hours per account.",
   "used": "Runs on every pull request. Most of its calls go to `studio.actions_schedule`.",
@@ -7328,7 +7184,7 @@
   "useful": "Yes. The hook is on every clip, and a wrong size or place would be seen by every viewer."
  },
  "module:tests.test_pause_holds_publishing": {
-  "hash": "69a9fccdb583e3bd90818983724e983bf536c09363129ef4fad1bcf1d4b525fa",
+  "hash": "f7f07eb8f0d9ecb4c91fb7f32a4092526a38068597ef99a29c418fa948caddb9",
   "stage": "publish",
   "works": "Checks that a pause stops every way of sending: the tick, Publish now and Publish all due.",
   "used": "Runs on every pull request. Most of its calls go to `pipeline_run`.",
@@ -7336,7 +7192,7 @@
   "useful": "Yes. The same post is sent without the pause, which proves that the pause is what holds it."
  },
  "module:tests.test_per_persona_e2e": {
-  "hash": "eb15c33c8db8494fb67b232f21391486c99d23919182c35e12d33f5eaf37a46d",
+  "hash": "92913d7dc4fed119f7f1c10caf4ec0e6b3d5634360b161210fb5c5849d131a11",
   "stage": "moments",
   "works": "Follows two personas from the choice of moments to posts, and a measured result back to its hook.",
   "used": "Runs on every pull request. Most of its calls go to `agentstep`.",
@@ -7448,7 +7304,7 @@
   "useful": "Yes. It is the twin of `test_accounts_malformed_row`."
  },
  "module:tests.test_phantom_publish_cleanup": {
-  "hash": "8f6b832aa3072eef16618ce51a7817512c68a6f3daad0fa1abe621d90410bc3e",
+  "hash": "b35c73b4faf0cbe0318ec3cc4579d8d92990fb265d39e86612098dbecf95afd9",
   "stage": "reconcile",
   "works": "Checks that a post confirmed later gets the time at which it was published.",
   "used": "Runs on every pull request.",
@@ -7456,7 +7312,7 @@
   "useful": "Partly. It is one test left over from a larger file and would fit in `test_reconcile`."
  },
  "module:tests.test_pipeline": {
-  "hash": "87fb4d83eef5c50e2af54d0b400fc6128c3fd81c508e3a2756091cd7fbf97446",
+  "hash": "97cb94a2a7a9f4c1f396007052ef637b009f0cb3fcffaa46eafe91758e3f1a7b",
   "stage": "daemon-ops",
   "works": "Covers a whole pass: stopping at a request, going on, one bad video, picking up after an error, and the summary.",
   "used": "Runs on every pull request. Most of its calls go to `pipeline`.",
@@ -7464,7 +7320,7 @@
   "useful": "Yes. It is the test closest to what the daemon does."
  },
  "module:tests.test_pipeline_concurrent": {
-  "hash": "b03e29f515c02e6ce36b70d5ff67e9250e7eae16fea57629871b86033f5d7e44",
+  "hash": "b6cd6087264dca8beb34204d8d34fd96fbd8b1246e3d4da59de6297307f88f2a",
   "stage": "daemon-ops",
   "works": "Checks that working on several videos at once gives the same result as one after the other.",
   "used": "Runs on every pull request. Most of its calls go to `pipeline`.",
@@ -7472,7 +7328,7 @@
   "useful": "Not today. The switch is off. It compares end results, which is the right way to test this."
  },
  "module:tests.test_pipeline_one_pass": {
-  "hash": "24384aa8442103b4bec85a183217769739c30673797677933054d9b2d08ac77b",
+  "hash": "48b57e66308891c1a00dd2343f8bf0dd4cc822a9ecf2912a7ad02aadc743786b",
   "stage": "daemon-ops",
   "works": "Checks that slow steps run once and outside the ledger lock.",
   "used": "Runs on every pull request. Most of its calls go to `transcribe_engine`.",
@@ -7480,7 +7336,7 @@
   "useful": "Yes. The third test is named after a short lock and only checks that no slow program was started."
  },
  "module:tests.test_pipeline_prewarm": {
-  "hash": "24c4ed045aa76af06d2772a709780d8594466a07f020c1117280bd82fdea4eeb",
+  "hash": "772e679e03d31a8c0ea7b29ea3df31db632bea2f6cc6d2d601da6931bb0fdbcf",
   "stage": "daemon-ops",
   "works": "Checks that no lock is held while a clip is rendered, and that a crash leaves no half-finished state.",
   "used": "Runs on every pull request. Most of its calls go to `pipeline`.",
@@ -7512,7 +7368,7 @@
   "useful": "Yes. It is about effects, not about seconds, so it cannot fail by chance."
  },
  "module:tests.test_post_approval": {
-  "hash": "afd704ed5d5eb098644bb723c5ece81f78f0a7d1d28977b281860972bc8dbc2b",
+  "hash": "40aa1ca360259f2a4b573127217f0e8be374293e9b5dc590bcd315bedc127591",
   "stage": "review",
   "works": "Checks that a post starts as waiting, that only approval queues it, and that nothing else is ever sent.",
   "used": "Runs on every pull request.",
@@ -7520,15 +7376,15 @@
   "useful": "Yes. It guards the first rule of the system."
  },
  "module:tests.test_post_routing": {
-  "hash": "1955ac0ea911abd7bce804288fd843590d7626bcb81e324d76d1f7a8d57b3156",
+  "hash": "2723b518831518d497be9b7bb5198a7e3cfb6d41f7aab46329004b5426cd7989",
   "stage": "publish",
   "works": "Checks that each channel is sent through its own provider in one run.",
   "used": "Runs on every pull request. Most of its calls go to `accounts`.",
-  "result": "A dry run for one channel does not stop the others.",
+  "result": "A channel without a provider does not stop the others.",
   "useful": "Yes. It guards the way every post takes."
  },
  "module:tests.test_post_run": {
-  "hash": "a89185c037796fd796a5419e6d6bf676c0d94dd022d2feb44da1023dbaced8bd",
+  "hash": "4e87b511ee98f14b759c63e98dce21ad0b30fe25f1abf4fda3b1781a447d9913",
   "stage": "publish",
   "works": "Covers sending: which posts are due, uploading once, failures, a refused key, times, the archive and what is stored.",
   "used": "Runs on every pull request.",
@@ -7560,7 +7416,7 @@
   "useful": "Yes. It is short, and old snapshots need it."
  },
  "module:tests.test_posted_archive": {
-  "hash": "00116afb34f6335186d01dd94ef054bf701bf5973baed90bfa00fe31366d7b79",
+  "hash": "b8077dfe6acdc27c8db7eb3867cd4df9d1b286ae71ed8a70881f570bac2e0de4",
   "stage": "metrics",
   "works": "Checks that sent clips known only to the archive folder are listed on Results, without doubling the posts of the ledger.",
   "used": "Runs on every pull request. Most of its calls go to `studio.views_posted`.",
@@ -7568,20 +7424,12 @@
   "useful": "Yes. The first months of posts exist only in that folder."
  },
  "module:tests.test_posted_caption_chain": {
-  "hash": "d0bff92ab7e9b6ff70c1f8670da230dcc428f18d05ec09927f25b604a58ca194",
+  "hash": "01b19887f001aa6c42181aefdd6d5d48d23e2c75cf486f040c170a2067cf64ba",
   "stage": "caption-tags",
   "works": "Follows a caption from the transcript to the text the provider gets: one sentence and exactly three tags, the same on every page.",
   "used": "Runs on every pull request. Most of its calls go to `studio.views_review`.",
   "result": "What the operator reads is what is posted.",
   "useful": "Yes. It is the best proof of the caption rule, from end to end."
- },
- "module:tests.test_posted_label_dryrun_vs_live": {
-  "hash": "631b98e3fb40178fb886c14d6051dfdce64e1e7a84a9c7b8bc75e8a7893b4f23",
-  "stage": "metrics",
-  "works": "Checks that a post from a dry run never appears on Results.",
-  "used": "Runs on every pull request.",
-  "result": "Results shows only real posts.",
-  "useful": "Partly. It is one test in a file of its own, and two of its constants are used by nothing."
  },
  "module:tests.test_produce": {
   "hash": "7ffe1ca33236ff06ff1fc6221df1b31f63d827dc1746a66d9847307fdf7c3704",
@@ -7608,12 +7456,12 @@
   "useful": "Yes. It is two short tests for old data."
  },
  "module:tests.test_providers": {
-  "hash": "7f1266e6d098b5c9bcac34576286933e179f700327b2e0df728116f406129999",
+  "hash": "f464acd31fa10fbeb712b0f0c0980abb1403fecaf0bf137f69ae93e7b91dd26c",
   "stage": "publish",
-  "works": "Checks the list of providers and what an unknown name leads to, live and not live.",
+  "works": "Checks the table of providers, and that a name that is not in it is refused.",
   "used": "Runs on every pull request. Most of its calls go to `post.providers`.",
   "result": "A wrong name never sends anything.",
-  "useful": "Yes. `Provider.has_creds` is called only here."
+  "useful": "Yes. It is short and uses the real senders."
  },
  "module:tests.test_public_url_guard": {
   "hash": "8938d686188af7e88870aa2db10db18ec90610f834dfcf171e9b2a8baac23743",
@@ -7624,7 +7472,7 @@
   "useful": "Yes. It also protects a good link from being replaced by a bad one."
  },
  "module:tests.test_publish_and_reconcile_share_a_capability": {
-  "hash": "3a0f6c2ee2c1dc2a5295678964c15ed4624a137f8ba89454ecc4957cbf9a05b9",
+  "hash": "fba210833d46853e4d51f701513ad6a5c51a88cd7779815878da01262977890c",
   "stage": "publish",
   "works": "Checks that a post is sent only when its result can be asked for later.",
   "used": "Runs on every pull request. Most of its calls go to `accounts`.",
@@ -7632,7 +7480,7 @@
   "useful": "Yes. It tries every combination of switch, provider and key."
  },
  "module:tests.test_publish_at_most_once_when_due": {
-  "hash": "7904b78e4b649cc33378748b3d30a246294e5a3abaf4f901ca8315bbeeffd4ef",
+  "hash": "d85ca73ede8327b9c0a7efb2ea6f0287fe0610a0c915f94189bb73dc5072f800",
   "stage": "publish",
   "works": "Checks that a lost answer never leads to a second send, and that a post goes out only when it is due.",
   "used": "Runs on every pull request.",
@@ -7640,7 +7488,7 @@
   "useful": "Yes. These are the cases that only happen in production."
  },
  "module:tests.test_publish_catch_up": {
-  "hash": "a1b8cd8959c505ddbafb729cff634951fa159d2825e88b84601f310dc485657e",
+  "hash": "f7c4198a38dcbccaf1e3f1c55d6275da3e6baccced16244a6e5cabd5a01515e9",
   "stage": "schedule",
   "works": "Checks that posts whose time has long passed get a new time instead of being sent in one burst.",
   "used": "Runs on every pull request. Most of its calls go to `doctor`.",
@@ -7648,7 +7496,7 @@
   "useful": "Yes. The Mac is often asleep, so late posts are normal."
  },
  "module:tests.test_publish_lockfree": {
-  "hash": "4feee2e4223ad19357f236c4eb5e408d459e1c8dfaaeb4b9b3065668cbec69df",
+  "hash": "9f8756444bc8911489cd8c96c2ee4466dae31ffdaab073879a242126be26f5fb",
   "stage": "publish",
   "works": "Checks that sending happens outside the ledger lock.",
   "used": "Runs on every pull request.",
@@ -7656,7 +7504,7 @@
   "useful": "Yes. The fake provider asks for the lock itself."
  },
  "module:tests.test_publish_post": {
-  "hash": "c085f99f6417c26d6cc4d96781b766f7fac12603f6a3d3e7b5e2c3abbaff815b",
+  "hash": "6f0837de4407c7854511cfaed312329c73299afaffc588e5440dfe2241a6e745",
   "stage": "publish",
   "works": "Checks Publish now: only this post, also before its time, and never one that is not approved.",
   "used": "Runs on every pull request.",
@@ -7672,7 +7520,7 @@
   "useful": "Partly. It also pins the rule that defeats the button: a post without a provider's id cannot be marked, and a post made by hand has none."
  },
  "module:tests.test_publish_transient_network": {
-  "hash": "3dec22b54c9b1679380904f383b076d6703033045f073023baac9ea975ad1a44",
+  "hash": "47319fad9c1388963fdc44f5795f74605462971980c7e4a66ca848cac7948db3",
   "stage": "publish",
   "works": "Checks which failures are tried again: name lookups, timeouts and rate limits, with a limit per channel.",
   "used": "Runs on every pull request.",
@@ -7680,7 +7528,7 @@
   "useful": "Yes. It also proves that a refused post is not tried for ever."
  },
  "module:tests.test_publish_transient_retry": {
-  "hash": "a69c0dd8e695a6d11a7cb811f01f1df8865575c5cbdfcaf8b37fed9a8dee3563",
+  "hash": "7e0fa402877c00affac61498f6c039411d2727d6a145d5e84de0395bcee299d1",
   "stage": "publish",
   "works": "Checks which failed sends are tried again and which end at once, and that a post with an id is never sent again.",
   "used": "Runs on every pull request. Most of its calls go to `post.publish_errors`.",
@@ -7688,7 +7536,7 @@
   "useful": "Yes. It overlaps with `test_publish_transient_network`, which is the newer and larger file on the subject."
  },
  "module:tests.test_published_state_invariant": {
-  "hash": "6ec0d6d028dd47d1ad5778cae67038f732b7ef7fcf7ed8c64f0bb4d07c032820",
+  "hash": "9e39b1ef8c70876612e80e02a2c33f1016cf5437d85dadd528db36465822bf93",
   "stage": "ledger",
   "works": "Checks that a post counts as published only with a real https link.",
   "used": "Runs on every pull request.",
@@ -7728,23 +7576,15 @@
   "useful": "Yes. The command has been used on the live backlog."
  },
  "module:tests.test_reconcile": {
-  "hash": "48b7e878e17d0f376c07d247d2d174545a780ce1c8fa29d104c776cdb3155842",
+  "hash": "2a4700273f94649d33a6167c3931f39c023977b1b44380c312f3240fa6bf1a88",
   "stage": "reconcile",
   "works": "Covers finding out what became of a sent post: published, failed, unknown, limits, links, and nothing changed without proof.",
   "used": "Runs on every pull request. Most of its calls go to `reconcile`.",
   "result": "No post is lost, and none is sent twice.",
   "useful": "Yes. It is one of the largest files and guards the hardest part. Some of its text still speaks of a provider that is gone."
  },
- "module:tests.test_reconcile_dryrun": {
-  "hash": "154c37b5df218a140cfe210d791499c8bb896273782f7ec75644b87384868c0e",
-  "stage": "reconcile",
-  "works": "Checks that nothing is asked while the live switch is off, and that a post without a provider is parked.",
-  "used": "Runs on every pull request. Most of its calls go to `reconcile`.",
-  "result": "None directly.",
-  "useful": "Partly. Its text still speaks of Blotato, a provider that is no longer in the code."
- },
  "module:tests.test_reconcile_lockfree": {
-  "hash": "d35a71b0e1088dc567a2822399b12eb9c1d6cac1b826581be336fb82ab55dcc2",
+  "hash": "11accee3400c460c64524ade15202813285d3278319ba2114b29bd068e185d56",
   "stage": "reconcile",
   "works": "Checks that the questions to the provider are asked outside the ledger lock.",
   "used": "Runs on every pull request.",
@@ -7752,7 +7592,7 @@
   "useful": "Yes. It asks for the lock from inside the fake answer."
  },
  "module:tests.test_reconcile_permalinks": {
-  "hash": "996064146d00a2408fca5db0bbcd8d656e34145b68d1b0142bf3100dc196f380",
+  "hash": "ce6a8ed719e03a33a637195020130188b84751b5490434429b9b86b86f42ff74",
   "stage": "reconcile",
   "works": "Checks that a link is stored in the same pass, kept when a later check fails, and never invented.",
   "used": "Runs on every pull request.",
@@ -7880,7 +7720,7 @@
   "useful": "Yes. It is short."
  },
  "module:tests.test_reschedule_per_account_pastdue": {
-  "hash": "205dcc7b4620d53c3a0ad894c466c463b82ccb44a6e1b41814b3a93b0f4328ae",
+  "hash": "35f2bf4a0f5e4f9b737018ae9ad30129798155b0d6ca2696d8892fb9162690d8",
   "stage": "schedule",
   "works": "Checks that a new spread also moves posts whose time has passed, and leaves alone those about to go out.",
   "used": "Runs on every pull request. Most of its calls go to `studio.actions_schedule`.",
@@ -7904,7 +7744,7 @@
   "useful": "Not today. The switch is off."
  },
  "module:tests.test_results_page": {
-  "hash": "5d9434d43e1468e1271535f36ec754deb3e5bed63e25c56837c03aab51fb7009",
+  "hash": "ffad5f6e711804d664a3eba39071515eeb973bc6e9d3cb60b9979dbd8125ff28",
   "stage": "metrics",
   "works": "Checks the Results page: its list, its scores and the legend, and the old address that leads there.",
   "used": "Runs on every pull request. Most of its calls go to `studio.views_posted`.",
@@ -7920,7 +7760,7 @@
   "useful": "Yes. The first error stops the run, which protects the account."
  },
  "module:tests.test_review_count_agreement": {
-  "hash": "6b579088fb850c94a845a848d6745deeb95ec684b7820fd4d2048b6f1fb47812",
+  "hash": "8d24b4a8f738d64a05fedb8d6b14cb2c11151fe092e8713604adb56efa5cc56a",
   "stage": "review",
   "works": "Checks that all numbers on the Review page count the same posts, with and without a filter.",
   "used": "Runs on every pull request. Most of its calls go to the Studio.",
@@ -7984,7 +7824,7 @@
   "useful": "Yes. It covers the page as it is used."
  },
  "module:tests.test_review_selection_scope": {
-  "hash": "9dd992cb59773f8dc37e076107c509928db5b9f72e44a50e564f46173e893167",
+  "hash": "798bb8965bbe4a73d414933adcc3e5d25fd04039b19a9415c9b27a25f3abe8cb",
   "stage": "review",
   "works": "Checks that the owners of all moments are looked up once per page.",
   "used": "Runs on every pull request. Most of its calls go to `studio.views_review`.",
@@ -8008,7 +7848,7 @@
   "useful": "Yes. Studio and daemon do meet in practice."
  },
  "module:tests.test_run_loop": {
-  "hash": "3ce49366369468afca6edebedcb9293bfbc53c400abce04e0843f5dcf75cbfcb",
+  "hash": "01fda788d2686f7940b24b629fe954bbd7c9b17ad3f64984e766afc25c856734",
   "stage": "daemon-ops",
   "works": "Checks the endless loop: the interval, the order in a tick, and that one failing clip does not stop the rest.",
   "used": "Runs on every pull request. Most of its calls go to `cli`.",
@@ -8032,7 +7872,7 @@
   "useful": "Yes. A write is read back, and the test proves that a lost write is noticed."
  },
  "module:tests.test_secret_write_routing": {
-  "hash": "ea8bc762263d09939d0f2cd578d1a21d4b58a31bb0c67af38553a3dd80cf4ca4",
+  "hash": "45fe283f496e822dd6daa4de4bdb06d0a2ff52abb82575e729455027b24a7016",
   "stage": "config",
   "works": "Checks that a key goes to the keyring and never to `.env`, and stays where it was when the keyring fails.",
   "used": "Runs on every pull request. Most of its calls go to `secret_provider`.",
@@ -8048,7 +7888,7 @@
   "useful": "Yes. It is the most important file about deploys."
  },
  "module:tests.test_sentry": {
-  "hash": "bdfd9a20aaa768630bc0572f09e4d4b7e0a30784818df9fff3208a44c4a38bdb",
+  "hash": "a0b41b89a88d2440fc612a445d0450cfa2d7f0df403c7b4bf70e2d016a292330",
   "stage": "health",
   "works": "Checks that errors would be sent without keys, addresses or cookies, and that nothing is sent without an address.",
   "used": "Runs on every pull request. Most of its calls go to `log`.",
@@ -8080,7 +7920,7 @@
   "useful": "Yes. Guides go out of date without anybody noticing, and this one is read before every change to captions."
  },
  "module:tests.test_slow_work_outside_the_ledger_lock": {
-  "hash": "dc9e5ed824fc5d50a5bd41a031c8bdc99ff83090f75db7717f637fd92d714898",
+  "hash": "9a79c6cf0eb696777689b58a33dd89c3e9d6a8ee9f75e01a96255111975c46e4",
   "stage": "ledger",
   "works": "Checks that transcription, copying of videos and live checks run without the ledger lock.",
   "used": "Runs on every pull request. Most of its calls go to `ingest`.",
@@ -8144,7 +7984,7 @@
   "useful": "Yes. `lock_from_shortlist` is called only here and can go with its tests."
  },
  "module:tests.test_source_tags": {
-  "hash": "95a2d997c2c8db79281760d00e2ee9e71881533e8e5954980e44d6ab82ab9ade",
+  "hash": "b2bf711e9f5294a59616640375f50f742edd85a8f45f583f8c4307b9aaa7d7fd",
   "stage": "caption-tags",
   "works": "Covers finding a video's tag names: suggestions by the model, search, measuring, stopping and going on later.",
   "used": "Runs on every pull request. Most of its calls go to `source_tags_sidecar`.",
@@ -8200,7 +8040,7 @@
   "useful": "Yes. The rule is central. The part about the census command can go with that command."
  },
  "module:tests.test_studio_a11y": {
-  "hash": "9122299fde84c92b7fa773600123de139b4295a4e66cab0bb088e1a0186c902b",
+  "hash": "7a027c87babb962d3d2b5e8871a26664386e473a5d85b07bd34f3406bbcc16f0",
   "stage": "studio",
   "works": "Reads the style sheet and pages and checks contrast, labels, focus rings, that a transcript line can be reached with the keyboard, and many single style rules.",
   "used": "Runs on every pull request. Most of its calls go to `studio.app`.",
@@ -8224,7 +8064,7 @@
   "useful": "Partly. It overlaps with `test_studio_account_filter` and `test_studio_global_toggle`."
  },
  "module:tests.test_studio_actions": {
-  "hash": "a161cda0e23bc5ff3dac66722d05e208dbb45c92162628e50de2571a37949850",
+  "hash": "abdb5da045df581ebad9803b8d71d19de549e6ec695df0e0fdedecb9d2ea74a1",
   "stage": "schedule",
   "works": "Covers the actions behind the buttons: times, sending, editing, hooks and sending back, with every refusal.",
   "used": "Runs on every pull request.",
@@ -8240,7 +8080,7 @@
   "useful": "Yes. It checks answers of the server. What the browser does with them is left to one small test."
  },
  "module:tests.test_studio_approval": {
-  "hash": "36f4ba52f954d663824366af9fa159da0683a931d221370587d599e4a5152ec3",
+  "hash": "67a43f009936c49f2b6f13c914bee5d82bdc98a29d4d1b77e540ad5d12f4c29f",
   "stage": "review",
   "works": "Covers approving and rejecting: single posts, groups, repeated clicks, and the page afterwards. The limit on a clip's length is asked through two of the ways to approve.",
   "used": "Runs on every pull request. Most of its calls go to the Studio.",
@@ -8320,7 +8160,7 @@
   "useful": "Yes. It is short. It overlaps with `test_studio_account_session`."
  },
  "module:tests.test_studio_golive": {
-  "hash": "5a87e9981cf4f0ae3089301ccde58d15584daccfc34c58dfaeb6830626b35d50",
+  "hash": "896811f8eef171e6d3dc539da08daf9c015649fe47a16b7bff9e20a7d7c4212e",
   "stage": "config",
   "works": "Covers the setup page: accounts, ids, posting hours, switches, and going live or back, with every refusal.",
   "used": "Runs on every pull request. Most of its calls go to `studio.golive`.",
@@ -8328,7 +8168,7 @@
   "useful": "Yes. It checks that a change is written to disk and active at once."
  },
  "module:tests.test_studio_golive_discover": {
-  "hash": "e35ace9bdf2e1daaf0408168f9f71e865d4dc74810c4137923afece3e97f1cf8",
+  "hash": "ccd6b06ab1eee322445bebe0d15da8f4ff48b7bab50107ee5d865fdd8b733c49",
   "stage": "config",
   "works": "Checks the routes behind Discover and Adopt, and the strip with the state of Zernio.",
   "used": "Runs on every pull request. Most of its calls go to the Studio.",
@@ -8336,7 +8176,7 @@
   "useful": "Yes. These are the buttons really used on that page."
  },
  "module:tests.test_studio_golive_zernio": {
-  "hash": "e0e516520ed6cdba176c3c29d47bebc9f9620612bc4b5e00a07283f442317929",
+  "hash": "fe87f2d91555a0c44f3065ca166e97cfeae77fbffafe554c5acf92d1eb4597b2",
   "stage": "config",
   "works": "Checks storing Zernio's key and choosing the provider of a channel, with confirmation.",
   "used": "Runs on every pull request. Most of its calls go to `studio.golive`.",
@@ -8344,7 +8184,7 @@
   "useful": "Yes. `refresh_zernio_accounts` is called only here."
  },
  "module:tests.test_studio_home_onboarding": {
-  "hash": "b0651f326330886e22051359961ba4d8a0e116a5b65d95cd01b5d0caca0da56b",
+  "hash": "3b5c1f62a786d62428964566d841f6d687d990c6f4531486833f6e3c578b6dce",
   "stage": "studio",
   "works": "Checks what Home shows at the very start and that later only one next step is offered.",
   "used": "Runs on every pull request. Most of its calls go to the Studio.",
@@ -8408,7 +8248,7 @@
   "useful": "No. The table behind the view is empty, and the view can go with these tests."
  },
  "module:tests.test_studio_loop_closure": {
-  "hash": "4311bfeac1fcfa807b8166f56fa832c446ca714870a6f0f5a4cb499a982bf2fc",
+  "hash": "a36587dbfcf767514cdf32b4cd233d64fdd2e6811e5995bd26e60e7483e3e779",
   "stage": "reconcile",
   "works": "Checks deciding by hand what became of a post, reading metrics by button, and guards for large actions.",
   "used": "Runs on every pull request. Most of its calls go to `studio.actions_recover`.",
@@ -8424,7 +8264,7 @@
   "useful": "Partly. It repeats much of `test_nav_consolidation`."
  },
  "module:tests.test_studio_ops_flow": {
-  "hash": "91e2928ffd2a3a5a6d10e0c148a3afaa342fe795eb68415bac5245e99cefbdff",
+  "hash": "0c216713d48bc24dec3c754a196811c6670c0c1ac5e79180f048987b58542c91",
   "stage": "studio",
   "works": "A collection: where approving leads, when sending is refused, the next slot, and the strip of open sends.",
   "used": "Runs on every pull request.",
@@ -8448,7 +8288,7 @@
   "useful": "Yes. It goes through real forms and a real file."
  },
  "module:tests.test_studio_posted": {
-  "hash": "3d4ed1baa104aaff11ff63902c146d21d8e5815a12cd25ebfcb972d4a961cc78",
+  "hash": "d1a906aa12647832dd483cf9162d2ce3f287219061a1015861d8cc9572019b74",
   "stage": "metrics",
   "works": "Checks the list of sent posts and Post again, which makes a new post that waits.",
   "used": "Runs on every pull request. Most of its calls go to `studio.actions_crosspost`.",
@@ -8456,7 +8296,7 @@
   "useful": "Yes. It guards the second of the three places where a post is created."
  },
  "module:tests.test_studio_posted_results": {
-  "hash": "7822678f4ab704e46a66ab4f715348697d78d4fde69b6b52565ac76493fd6fbb",
+  "hash": "e4243b11caa51393a2ba04412eb642ce451dd0e45d1a9e8636d2a23fc29c94a2",
   "stage": "metrics",
   "works": "Checks comparing posts of the same clip with each other and drawing the bars on Results.",
   "used": "Runs on every pull request. Most of its calls go to `studio.views_posted`.",
@@ -8464,7 +8304,7 @@
   "useful": "Partly. Each clip has one live post, so there is almost never a second one to compare with."
  },
  "module:tests.test_studio_poster_grid": {
-  "hash": "8ba890985a1a0c1ea92f201744d887c0a25b4640cb26c3cd50ef3324b58f8591",
+  "hash": "35c21f7525c9e1afd7bb3b14259baef1bb9492640788f478f04e6a848be6908f",
   "stage": "studio",
   "works": "Checks that every player shows a picture before it plays, and that long lists are cut with a visible count.",
   "used": "Runs on every pull request. Most of its calls go to the Studio.",
@@ -8472,7 +8312,7 @@
   "useful": "Yes. Black boxes and endless pages had both been real faults. The checks of the Manual publish page matter less."
  },
  "module:tests.test_studio_publish_now": {
-  "hash": "8a2f0533dba9cf4baa8a46efad6767febb5c7a17743e5b4790c2c40e0e6c01a8",
+  "hash": "46f02d0f9332eab54e0211e907b11c5e1ae48715c7ca9040b4a82978bacce082",
   "stage": "publish",
   "works": "Checks sending one post at once from the Studio: only approved, confirmed, live, and with Zernio up.",
   "used": "Runs on every pull request. Most of its calls go to `studio.actions_publish`.",
@@ -8480,7 +8320,7 @@
   "useful": "Yes. It guards the only button that sends something right away."
  },
  "module:tests.test_studio_publishing_batch": {
-  "hash": "bad9bbaf25512f9fa07be25efe5474d4e16109ff397aa5d4f44856b531792886",
+  "hash": "c7dcc6c00a08bbcf0c9c039cb95b00a9c8a361c8ebe60773d39022256a351d36",
   "stage": "metrics",
   "works": "Checks the filter by upload, the label per row, and splitting long lists into pages.",
   "used": "Runs on every pull request. Most of its calls go to the Studio.",
@@ -8504,7 +8344,7 @@
   "useful": "Partly. It is right, and by the Studio's access log nobody has ever pressed the button."
  },
  "module:tests.test_studio_regenerate_hook": {
-  "hash": "aec7babc1c6afb163259752fcd962541000cb5e561a6b4958432fb47090e5b07",
+  "hash": "ddceed8563467c90d0f28a7d70ccd11d2a7c7fb32b7255053238451688fedaa1",
   "stage": "moments",
   "works": "Checks asking the model for a new hook with pictures, and that a weak or foreign one is refused.",
   "used": "Runs on every pull request. Most of its calls go to `studio.actions_edit`.",
@@ -8568,7 +8408,7 @@
   "useful": "Partly. It covers the older cards. The feed is covered by `test_review_rebuild`."
  },
  "module:tests.test_studio_run": {
-  "hash": "db7fbe0526c3e704ccbec38c0195b99e4f0804f46e998135788cf7dae08359a8",
+  "hash": "7201d8ad90b1d0a70fdeffede4c5b5bd1a41b6b8bc3b99077bd909d6acdeb7e3",
   "stage": "ingest",
   "works": "Checks the actions of the Run page: ingest, link, batch, Make clips, and the hint for the next step.",
   "used": "Runs on every pull request. Most of its calls go to `studio.actions_run`.",
@@ -8576,7 +8416,7 @@
   "useful": "Yes. These are the actions the operator starts most work with."
  },
  "module:tests.test_studio_schedule_cockpit": {
-  "hash": "9e3966851c0197d2c470c6a43601a6ec28c15f0488f9a84c76340d33a11b2bc1",
+  "hash": "a8d82adb09a7918124b3b78d9eb15876e8a305161c3a79a3dcbe979e679be9c1",
   "stage": "schedule",
   "works": "Checks the Schedule page: moving a post, a new spread for all, sending back, and refusing to send while Zernio is down.",
   "used": "Runs on every pull request. Most of its calls go to the Studio.",
@@ -8600,7 +8440,7 @@
   "useful": "Partly. The first test reads JavaScript as text. The browser test would be the right place for it."
  },
  "module:tests.test_studio_tag_consistency": {
-  "hash": "7c0ae52d39b6ea15bc09e9b0eac2a25636fb3dc4e7a864d09f2e1135eb9ddbd0",
+  "hash": "2656516d35efd37dd63061b58d2bda9d1be99bd42c3699c523224ac1dc1ed76c",
   "stage": "caption-tags",
   "works": "Checks that every page shows the three tags that will be sent, with their numbers, or the reason why a post is held.",
   "used": "Runs on every pull request. Most of its calls go to the Studio.",
@@ -8632,7 +8472,7 @@
   "useful": "Yes. It is input from outside, and the path checks are tested hard."
  },
  "module:tests.test_studio_views": {
-  "hash": "15ba9faa8bea1cb19fa92b6a63f4af5a9bc9c751ed3610d5d1e9591e932a8be0",
+  "hash": "b617cade7a63d29acc57fc8b772ce9411c7af9a5bf8753b09a6d659120775d45",
   "stage": "studio",
   "works": "Covers what the pages compute: groups on Review, rows on Schedule and Results, previews, and broken data.",
   "used": "Runs on every pull request. Most of its calls go to `accounts`.",
@@ -8640,7 +8480,7 @@
   "useful": "Yes. It is the widest test of the Studio's read side."
  },
  "module:tests.test_studio_wipe": {
-  "hash": "5776fc2e9cdabf90fc0a796a81efaa9eea0a3388b7012f08672bac90242c8aa3",
+  "hash": "bc39ac443a9b7a73f094291bb9c13219aa20d790b9c69c4894d7b5b486d57320",
   "stage": "ledger",
   "works": "Checks the wipe from the Studio: preview, typed word, token and snapshot.",
   "used": "Runs on every pull request. Most of its calls go to `studio.actions_wipe`.",
@@ -8672,7 +8512,7 @@
   "useful": "Yes. Every TikTok post waits for this number. The answers are modelled on real ones from TikTok."
  },
  "module:tests.test_tag_line": {
-  "hash": "c0e3485535c41bd9b451fbedc828b4e26822b70a91338747f9994952e86d0462",
+  "hash": "73bb12a07234f560f1fdef96adb45c8254d7ec6c07a6a2438e525c4f1ae0b551",
   "stage": "caption-tags",
   "works": "Covers the rule of three tags: named by the clip, active on the platform, best first, and otherwise the post is held.",
   "used": "Runs on every pull request. Most of its calls go to `tag_line`.",
@@ -8736,7 +8576,7 @@
   "useful": "Partly. ruff checks the same rule for the whole code."
  },
  "module:tests.test_track": {
-  "hash": "e1b3aa552092e55ec4b51b0a1eec90c1cffbbcfaa4a6bfcaa28bd7c2f1db29ad",
+  "hash": "c8eeb2d61d2aac4cac9666829311712812ab33e39e1d75fc23584d1914505721",
   "stage": "metrics",
   "works": "Covers reading results: the score, which numbers count, which ones a platform can send at all, missing ones, the history, and failures.",
   "used": "Runs on every pull request. Most of its calls go to `track`.",
@@ -8784,28 +8624,20 @@
   "useful": "Yes. One had been tried in vain on every pass."
  },
  "module:tests.test_truth_surfaces": {
-  "hash": "679eb99f3a2e8090d3c838c321f67248a5e510a10f9b23224276a67c54ef8a1f",
+  "hash": "94991dd8a1f92f78b8fd80a3d34472381cc6de6a7468ea960652e48a3d347d0f",
   "stage": "studio",
   "works": "Checks that the Run page says idle when nothing runs, and the totals on Review.",
   "used": "Runs on every pull request. Most of its calls go to `pipeline_run`.",
   "result": "None directly.",
   "useful": "Yes. It is short and compares a page with a real lock file."
  },
- "module:tests.test_ui_publish_mode_label_truth": {
-  "hash": "1483299622dd73fd60bf6f867218cdb4e1c62c46f888e417aea64da723c03e5e",
-  "stage": "studio",
-  "works": "Checks that the status names the real provider of each channel.",
-  "used": "Runs on every pull request. Most of its calls go to `studio.views_run`.",
-  "result": "The operator does not read \"dry run\" while posts go out.",
-  "useful": "Yes. It overlaps with `test_ui_publish_truth_root`, and one file would do."
- },
  "module:tests.test_ui_publish_truth_root": {
-  "hash": "8345902329ff0667a8c08cc941a34833989478fe60b3467ee56b78ad4065044e",
+  "hash": "04d97931e9cb7080b0884e25ebb193f1e1e12be7fa7496bc096ab9e3e3f128f5",
   "stage": "studio",
-  "works": "Checks the same truth in all places that name the provider: status, autopilot, and the refusal of Publish now.",
-  "used": "Runs on every pull request. Most of its calls go to `cli`.",
+  "works": "Checks that every place that names the provider names the real one: status, autopilot, the Run page, and the refusal of Publish now.",
+  "used": "Runs on every pull request.",
   "result": "The operator reads the real state everywhere.",
-  "useful": "Yes. It is the broader of the two files on this subject."
+  "useful": "Yes. These places once read \"dry run\" while posts went out."
  },
  "module:tests.test_upload_chunked": {
   "hash": "b49ec1dad34a28a31c135bd550ef9ccb690d5be1177ac1e5e131c381182db1aa",
@@ -8832,7 +8664,7 @@
   "useful": "Partly. The TikTok half guards live code. The Instagram half runs only by command."
  },
  "module:tests.test_verify_truth": {
-  "hash": "0242578925e2289a56d0cfe858a5e0def5eaa2ed8447f7dc02001aa4dd4a671c",
+  "hash": "27a8fac763b3e5e0ea123c29d94054e796e869aa865a396b500cea8093cf0317",
   "stage": "reconcile",
   "works": "Checks that a post counts as published only when its platform confirms it: Instagram by the provider, TikTok by its public page.",
   "used": "Runs on every pull request. Most of its calls go to `reconcile`.",
@@ -8864,7 +8696,7 @@
   "useful": "Yes. Every failure ends in a clear refusal."
  },
  "module:tests.test_youtube_publish": {
-  "hash": "cfceae165f7c5afd5283a4176f283c152ccd2104a6e2ac1439a1922e066c3498",
+  "hash": "dd47fde5a1ca8c41bc5552572db4b0c31f7ecdb689c68560997eef2ba2c7b170",
   "stage": "publish",
   "works": "Covers YouTube with Google's own library and scripted answers: upload, state, numbers and the consent of a channel.",
   "used": "Runs on every pull request. Most of its calls go to `accounts`.",
@@ -8872,7 +8704,7 @@
   "useful": "Yes. No channel is connected yet, and this is what makes the first one a small step."
  },
  "module:tests.test_zernio": {
-  "hash": "9fda3d035a718ba77ba1532b3b6f65023cd392c717e2087094816e497a9935ad",
+  "hash": "c451c4b4d26a1f1f909d2d5727d5b687799916371d7067a778a57affd37a9af7",
   "stage": "publish",
   "works": "Checks one send through Zernio: the form of the request, the answer, a refused key, and a missing id.",
   "used": "Runs on every pull request. Most of its calls go to `post.zernio`.",
@@ -8888,7 +8720,7 @@
   "useful": "Yes. It pins the address: the new API answers with an error on the bare one."
  },
  "module:tests.test_zernio_idempotency": {
-  "hash": "b37b72ade55575642ee3f769e681d8177f18a0916d4e4505878dd8949f90d646",
+  "hash": "bd7e7942f55cb23adbc9784a7774332995a5aaa62d143624f2247e4b80d90c74",
   "stage": "publish",
   "works": "Covers sending to Zernio twice with the same key: lost answers, limits, crashes, and every kind of error.",
   "used": "Runs on every pull request. Most of its calls go to `post.zernio`.",
@@ -8896,7 +8728,7 @@
   "useful": "Yes. It counts the real number of sends in every case. It is the strongest file of the suite."
  },
  "module:tests.test_zernio_metrics": {
-  "hash": "99646d437ec8c8cfb8da082df9eaa5d2b393a817b9689d7b41cf0343d99f5b1e",
+  "hash": "97df02b7ca21c0c2e6ddca446ec6015ca8c01c12c1570a7c3a5c5445a81aa908",
   "stage": "metrics",
   "works": "Covers reading from Zernio: numbers under many names, pages, states, links and the check with TikTok.",
   "used": "Runs on every pull request. Most of its calls go to `post.metrics.zernio_read`.",
@@ -8904,7 +8736,7 @@
   "useful": "Yes. `zernio_permalink_from_analytics` is called only by tests."
  },
  "module:tests.test_zernio_presign": {
-  "hash": "6138e3258bbbabc1fd7f84638a674a0786aec669c8c8e1c01891694b07823721",
+  "hash": "dc3465d6b79b230ec9b3fcbf61448e0a92f3eb62d07274e664db70dd6509d627",
   "stage": "publish",
   "works": "Covers the upload to Zernio step by step: address, file, confirmation, errors, and that no secret or signed address leaks.",
   "used": "Runs on every pull request. Most of its calls go to `post.zernio`.",
@@ -9168,7 +9000,7 @@
   "useful": "Yes. It is the only place where outcomes are visible. Most posts show almost no views, which is the most important fact in the system."
  },
  "route:GET /publish": {
-  "hash": "d2b938a1047edec017cffb585702dfde1917694e8f7be4af69a2d5563f0ba0c0",
+  "hash": "1f2cba9272e011b7f344aea0afd87372de4b7cedbfdd81a0ed9f4733c3b9a95c",
   "stage": "publish",
   "works": "Lists queued posts for posting by hand, with the clip to download and the caption to copy.",
   "used": "In the menu as Manual publish, and opened now and then.",
@@ -9338,7 +9170,7 @@
  "route:POST /golive/account/backend": {
   "hash": "4fcf409a535892b38ea9f1fa9f3c1a2c9197899b01c6838c99e6b7f94023cfcb",
   "stage": "publish",
-  "works": "Chooses which provider publishes one channel. A live provider needs a confirmation and a key.",
+  "works": "Chooses which provider publishes one channel, or none. Naming one needs a confirmation, its key and the channel's id.",
   "used": "Control on each account card of the Go-Live page. The Studio's access log, kept since July 2026, shows no use of it.",
   "result": "Decides whether a channel publishes at all.",
   "useful": "Partly. Adopt sets the same field together with the channel's id, and that is the usual way."
@@ -9384,7 +9216,7 @@
   "useful": "Yes. The queued Instagram posts wait for exactly this step."
  },
  "route:POST /golive/casting": {
-  "hash": "42568cc160789db26fcd22f143c3bcc85089db6d4799d99df8176dae9d58e590",
+  "hash": "877b21802c139e350696563fcda9ffeab4f59d224e87443f89ab2688c7f17079",
   "stage": "moments",
   "works": "Turns FANOPS_ACCOUNT_CASTING on or off in `.env`.",
   "used": "Button on the Go-Live page. The Studio's access log, kept since July 2026, shows no use of it.",
@@ -9436,7 +9268,7 @@
   "stage": "publish",
   "works": "Turns real publishing on, if the accounts are valid, a channel is ready, the overdue posts are acknowledged and the box is ticked.",
   "used": "Button on the Go-Live page. The system is live, and the access log shows no use since it began.",
-  "result": "The one step from rehearsal to real posts.",
+  "result": "The one step from preparing posts to sending them.",
   "useful": "Yes. It is the only code that may turn publishing on, and it checks four things first."
  },
  "route:POST /golive/map": {
@@ -9720,7 +9552,7 @@
   "useful": "No. The Schedule page has its own route for the same action, and that one is used."
  },
  "route:POST /publish/now/<post_id>": {
-  "hash": "cb6838ef993d11349c08e424b42053f99246451dcc46a1a66a408b084b50e264",
+  "hash": "c96e27c1e3c4b923ff7f81f0130c736beba543fca1f9206c7f7eb35e5b177ec1",
   "stage": "publish",
   "works": "Sends one queued post at once through the daemon's own publish path, after a confirmation, whatever its planned time.",
   "used": "Button on the Manual publish page. It has been used on a live post.",
@@ -10615,22 +10447,6 @@
   "result": "The file that TikTok receives.",
   "useful": "Yes. The copies stay for good, and `gc` does not know them."
  },
- "store:05_scheduled": {
-  "hash": "bfb2ac8f4f2c1d318fbe0f7c8a8ad3bd76095ed5559a6a18028267905faaabcb",
-  "stage": "publish",
-  "works": "The folder of those previews.",
-  "used": "Read by `gc`. Nothing has been added since the system went live.",
-  "result": "None.",
-  "useful": "Partly. It serves rehearsals only."
- },
- "store:05_scheduled/{}.json": {
-  "hash": "08ac80f97cff0f04120944cae70c6207458dc3c49350125dc1cb497f51ccffa7",
-  "stage": "publish",
-  "works": "The exact text, media and time of a post that would have been sent, plus the reason if it would have been held.",
-  "used": "Written by the dry-run publisher.",
-  "result": "Shows what would go out before going live.",
-  "useful": "Partly. It is useful on a new system. This one is live."
- },
  "store:06_published": {
   "hash": "bfb2ac8f4f2c1d318fbe0f7c8a8ad3bd76095ed5559a6a18028267905faaabcb",
   "stage": "publish",
@@ -11160,7 +10976,7 @@
   "useful": "Yes. Today it sends to TikTok only: the queued Instagram and YouTube posts have no connected provider and are passed over in every tick."
  },
  "tick:_reconcile_safe": {
-  "hash": "2b78b1045346897913a4c292308937f65c362b6bf92682dfd6adf42fdf4240ea",
+  "hash": "1b27c281a535993256acac1e7094bc2206a35681b4750266798892a8f40d5d84",
   "stage": "reconcile",
   "works": "Asks each backend about posts whose fate is open, without the lock, then applies the answers in one transaction.",
   "used": "Every pass, after publishing, so that a post sent in this tick can get its link in the same tick. In the log: [[log:reconcile/published]].",
@@ -11530,7 +11346,7 @@
  "toggle:FANOPS_LIVE": {
   "hash": "e7f4dce8c2e45ac12f7878edca5fa62b09e033ca70fd7bd4deebe15468e56987",
   "stage": "publish",
-  "works": "The master switch between dry run and real posting. A misspelled value counts as not live. A blank one is derived from FANOPS_POSTER.",
+  "works": "The one switch that decides whether posts are sent. An empty or misspelled value counts as off.",
   "used": "It is [[toggle:FANOPS_LIVE]]. Only `golive.go_live` turns it on. Publishing, reconciling, the learning pass and the status banner read it.",
   "result": "With it off, nothing reaches any platform.",
   "useful": "Yes. One variable decides whether the outside world sees anything, and a typo fails to the safe side."
@@ -11566,14 +11382,6 @@
   "used": "Set in `.env`. `timeutil` is its reader, for every page and every schedule.",
   "result": "Posts go out in the intended hours of the day, not in the server's.",
   "useful": "Yes. A wrong value here moves every post."
- },
- "toggle:FANOPS_POSTER": {
-  "hash": "eefb3db79dbfaff943b7ffcc7b7da7ebbb80e8307635693f2feb81d47c67d1c7",
-  "stage": "config",
-  "works": "The old single switch for the publishing provider. Empty or unknown means dry run. Each channel now names its own provider in `accounts.json`.",
-  "used": "It is [[toggle:FANOPS_POSTER]]. It is still read as a fallback for channels without a provider, and to derive live mode when FANOPS_LIVE is empty.",
-  "result": "None today, because routing comes from the accounts file.",
-  "useful": "No. It bridges to a setup that no longer exists here. Removing it takes one branch out of every routing decision and out of the half-live checks."
  },
  "toggle:FANOPS_PUBLISH_LEAD_MINUTES": {
   "hash": "07cc9b7677cffc29174dea6ec56827ea2b6e3dbd6d709879ec82826588f95809",
@@ -11800,9 +11608,9 @@
   "useful": "Yes. A program that is killed at its limit leaves one line with its name, and never its arguments."
  },
  "module:tests.fakes": {
-  "hash": "212c2010e58ace1c2c0f0eac2f40f4ecc799beed56026123890f137951533a3e",
+  "hash": "491bc6d77a57cdabb72dae8e3884ffb91e498dab334f3c87e588363bc00393e8",
   "stage": "infra-ci",
-  "works": "Stand-ins for `Host` and its session that answer from a table; `writes`, an encoder that leaves given bytes; `video_tools`, an ffmpeg and an ffprobe that agree about the length of a cut.",
+  "works": "Stand-ins for `Host` and its session that answer from a table; `writes`, an encoder that leaves given bytes; `video_tools`, an ffmpeg and an ffprobe that agree about the length of a cut; and `LocalZernio`, a small Zernio on a local port.",
   "used": "Any test that hands `Config` a host of its own.",
   "result": "None directly.",
   "useful": "Yes. A call that the test did not declare fails the test, so a green run also shows what the code leaves alone."
@@ -11944,7 +11752,7 @@
   "useful": "Yes. The newest copy is not always a snapshot by name."
  },
  "module:tests.test_pipeline_render": {
-  "hash": "ae1d88c967d3c6231eb586f0a4491731a252c9201206570497b06f2af0c5b59f",
+  "hash": "b3644c83a4d15f0b51ddf3853c6940dceb7684a7d4f2bbd703b24562f24ac07f",
   "stage": "clip-render",
   "works": "Runs a whole pass with one decided moment and an ffmpeg from a table. A file named like the old recut lock must not stop the render, and three switches of formats that are gone must change nothing.",
   "used": "Runs on every pull request. It drives `pipeline.advance`.",
@@ -11968,28 +11776,12 @@
   "useful": "Yes. A command that should be gone, or one that nobody announced, fails it."
  },
  "module:tests.test_publish_media": {
-  "hash": "6151de913aad9bd42e721f5475ad60644f24bbab5b6d2c61721c061833d1c7ae",
+  "hash": "071f8786b523a113d66eb85b29b0def0912902bf373091a85a5ecfd8afce92b9",
   "stage": "publish",
   "works": "Runs `publish_due` whole against a small Zernio on a local port, with one clip that is due on TikTok and Instagram, and compares the videos that arrive.",
   "used": "Runs on every pull request.",
   "result": "Fails when a clip is uploaded twice, when an old address is sent again, or when Instagram gets TikTok's smaller copy.",
   "useful": "Yes. It drives the real sender and the real poster and replaces neither."
- },
- "class:tests.test_publish_media._Zernio": {
-  "hash": "1d88a9f20d39fdb10ef01b01f931777173e52981530bcbaea30b37c0578a0ea8",
-  "stage": "publish",
-  "works": "A web server on a free local port that keeps the uploaded videos by address and the posts in the order they came.",
-  "used": "Each test of the file starts one.",
-  "result": "The tests see what a service would have received.",
-  "useful": "Yes. It answers the three calls of an upload and the one that makes a post."
- },
- "class:tests.test_publish_media._Answers": {
-  "hash": "02790da789b092051df6da6343fc7330b39022aba27ea8a664a2cd32a3a45f13",
-  "stage": "publish",
-  "works": "Answers the four calls `ZernioPoster` and its uploader make, with the fields Zernio's API v2 returns.",
-  "used": "`_Zernio` hands each request to it.",
-  "result": "The real client code runs up to the network.",
-  "useful": "Yes. Nothing between `publish_due` and the socket is replaced."
  },
  "class:tests.test_publish_post.test_a_clip_is_uploaded_once_across_two_publishes._R": {
   "hash": "1cf39c4d448831eb7eff13d12419f35f3511843a9c1ec6c9e778355113182b3e",
@@ -12016,7 +11808,7 @@
   "useful": "Yes. A video file that breaks off, for example after an interrupted copy, still says its full length, and ffmpeg cuts what is there without a complaint."
  },
  "module:tests.test_publish_track_loop": {
-  "hash": "42d72fd1a4449288b4464e140be036d072cda8581d2bd82241e569352eddfaed",
+  "hash": "99271136e247b269fe2834c06a7dab97b45f556a4a0acd4fa896052a58262cd2",
   "stage": "metrics",
   "works": "Follows a post from sending to its measured result.",
   "used": "Runs on every pull request. Most of its calls go to `run`.",
@@ -12030,5 +11822,37 @@
   "used": "Used by `test_live_published_post_reaches_analyzed`.",
   "result": "None directly.",
   "useful": "Partly. The same class stands in `test_post_run`."
+ },
+ "class:tests.fakes.LocalZernio": {
+  "hash": "27287a7812aac7ca44e7899a2363c991980677a635761326f32283e67b051e05",
+  "stage": "publish",
+  "works": "A web server on a free local port that keeps every request, the uploaded videos by address, and the posts in the order they came. A test can give its own answer to any request, or hang up.",
+  "used": "The fixture `zernio` starts one for a test that sends, asks about a post or reads results.",
+  "result": "The tests see what a service would have received, or that it received nothing.",
+  "useful": "Yes. The code under test is the real client, down to the socket, and the answer can check whether the ledger is locked meanwhile."
+ },
+ "class:tests.fakes._ZernioAnswers": {
+  "hash": "cf44eacbd7d19f0999f56297fdf0a989e3892b1f2030c0c66c55bf4599b71508",
+  "stage": "publish",
+  "works": "Answers the calls of `ZernioPoster`, its uploader and the readers with the fields Zernio's API v2 returns, or with the test's own answer.",
+  "used": "`LocalZernio` hands each request to it.",
+  "result": "The real client code runs up to the network.",
+  "useful": "Yes. Nothing between the caller and the socket is replaced."
+ },
+ "module:tests.test_publish_live_switch": {
+  "hash": "6874007c4e5d90c68e0554c65717b525ce614d290f642b2840e86b5be92281f6",
+  "stage": "publish",
+  "works": "Runs a whole pass and Publish now with everything ready except the switch, and turns the switch on afterwards. It also turns it off in the middle of a pass.",
+  "used": "Runs on every pull request.",
+  "result": "Fails when anything is asked of Zernio while publishing is off, or when a post changes or gets stuck because of it.",
+  "useful": "Yes. It guards the hardest rule of the system from end to end, on the real sender."
+ },
+ "module:tests.test_ship_route": {
+  "hash": "92279e9de115330ae7fefa5cd0f235f125dd0e2b4242b89546c4f309bc125f84",
+  "stage": "publish",
+  "works": "Walks one account and one post through the steps of the setup guide while publishing is off: readiness, approval, the due pass and what the pages say.",
+  "used": "Runs on every pull request.",
+  "result": "A new installation can be tried out without sending anything.",
+  "useful": "Yes. It is the only test that takes these steps in one go."
  }
 }

@@ -134,7 +134,7 @@ def init_sentry(cfg: Config, *, flask: bool = False) -> None:
 
     sentry_sdk.init(
         dsn=cfg.sentry_dsn,
-        environment="live" if cfg.is_live else "dryrun",
+        environment="live" if cfg.is_live else "off",
         release=running_code_sha(cfg),
         traces_sample_rate=0,
         trace_propagation_targets=[],  # no Sentry headers on requests to Zernio, Instagram or a signed upload URL

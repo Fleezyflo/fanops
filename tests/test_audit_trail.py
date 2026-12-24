@@ -2,7 +2,7 @@
 
 PRD Evidence: this session, 5 posts went from `awaiting_approval` to `published` in 25
 seconds and produced ghost rows (state=published, public_url=''). The only durable
-record was the `published_at` timestamp on each post and 5 sidecar JSONs in 05_scheduled/.
+record was the `published_at` timestamp on each post.
 No trace of WHICH Studio endpoint fired, WHICH operator batch the posts shared, OR
 WHEN the bulk-revert (also done by hand this session) ran. The ledger records the
 OUTCOME state but not the operator action that triggered the transition.
@@ -85,7 +85,7 @@ def _seed_queued_post(
 
     if public_url is None:
         public_url = (
-            f"https://www.instagram.com/p/{post_id}/" if state in _POST_TERMINAL_REQUIRES_URL else f"dryrun://{post_id}"
+            f"https://www.instagram.com/p/{post_id}/" if state in _POST_TERMINAL_REQUIRES_URL else f"file://{post_id}"
         )
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(
@@ -130,38 +130,28 @@ def _seed_queued_post(
     return post_id
 
 
-def test_publish_now_writes_audit_entry(tmp_path, monkeypatch, mocker):
+def test_publish_now_writes_audit_entry(tmp_path, zernio):
     """R3/D17: a successful publish_now MUST leave an audit breadcrumb naming the
     post id. The 5 ghost-publishes had no such trace."""
-    monkeypatch.setenv("FANOPS_LIVE", "1")
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    cfg = Config(root=tmp_path)
-    _seed_queued_post(cfg, "p1")
     from tag_line_fakes import qualify_all
 
-    qualify_all(cfg)  # U3: the post carries a complete tag line, so it is not held
-
-    def _fake_publish(_cfg, pid):
-        led = Ledger.load(_cfg)
-        led.posts[pid] = led.posts[pid].model_copy(update={"state": PostState.published})
-        led.posts[pid].public_url = "https://www.instagram.com/p/audit/"
-        led.save()
-        return "published"
-
-    mocker.patch(
-        "fanops.post.zernio.zernio_check_auth", return_value=True
-    )  # T10: probe healthy -> reach the audit-writing success path
-    mocker.patch("fanops.post.run.publish_post", side_effect=_fake_publish)
     from fanops.studio.actions_publish import publish_now
+
+    cfg = Config(tmp_path, env=zernio.env)
+    _seed_queued_post(cfg, "p1")
+    video = cfg.clips / "c1.mp4"
+    video.parent.mkdir(parents=True, exist_ok=True)
+    video.write_bytes(b"V")
+    with Ledger.transaction(cfg) as led:
+        led.clips["c1"].path = str(video)
+        led.posts["p1"].created_at = _NOW_ISO
+    qualify_all(cfg)  # U3: the post carries a complete tag line, so it is not held
 
     res = publish_now(cfg, "p1", confirmed=True)
     assert res.ok, f"publish_now failed: {res}"
-    audit_path = cfg.control / "studio_audit.log"
-    assert audit_path.exists(), "no audit log written by publish_now"
-    entries = [json.loads(line) for line in audit_path.read_text().splitlines()]
-    pn = [e for e in entries if e["action"] == "publish_now"]
-    assert pn, f"no publish_now audit entry: {entries}"
-    assert "p1" in pn[0]["post_ids"]
+    assert len(zernio.created) == 1
+    entries = [json.loads(line) for line in (cfg.control / "studio_audit.log").read_text().splitlines()]
+    assert [e["post_ids"] for e in entries if e["action"] == "publish_now"] == [["p1"]]
 
 
 def test_mark_published_writes_audit_entry(tmp_path):
@@ -183,12 +173,11 @@ def test_mark_published_writes_audit_entry(tmp_path):
     assert "instagram.com" in (mp[0].get("url") or "")
 
 
-def test_approve_posts_writes_audit_entry(tmp_path, monkeypatch):
+def test_approve_posts_writes_audit_entry(tmp_path):
     """R3/D17: a batch approve writes ONE audit entry naming EVERY post promoted —
     not one entry per post (chatty), not zero (silent). The 5 ghost batch shared
     `batch_id=batch_c59d718170ea`; this gives the operator that batch back."""
-    monkeypatch.setenv("FANOPS_POSTER", "dryrun")
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env={})
     _seed_queued_post(cfg, "p1", state=PostState.awaiting_approval)
     _seed_queued_post(cfg, "p2", state=PostState.awaiting_approval, public_url="https://www.instagram.com/p/p2/")
     from fanops.studio.actions_approve import approve_posts
@@ -201,13 +190,12 @@ def test_approve_posts_writes_audit_entry(tmp_path, monkeypatch):
     assert sorted(ap[0]["post_ids"]) == ["p1", "p2"], f"batch entry missing one or both post ids: {ap[0]['post_ids']}"
 
 
-def test_reject_posts_writes_audit_entry(tmp_path, monkeypatch):
+def test_reject_posts_writes_audit_entry(tmp_path):
     """MOL-799: a batch reject is a state-changing action and MUST leave the same
     breadcrumb its approve sibling does — ONE entry naming every post discarded.
     With no entry, "the operator never rejected anything" and "every rejection was
     silently re-minted" are indistinguishable from the stored state."""
-    monkeypatch.setenv("FANOPS_POSTER", "dryrun")
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env={})
     _seed_queued_post(cfg, "p1", state=PostState.awaiting_approval)
     _seed_queued_post(cfg, "p2", state=PostState.awaiting_approval, public_url="https://www.instagram.com/p/p2/")
     from fanops.studio.actions_approve import reject_posts
@@ -222,13 +210,12 @@ def test_reject_posts_writes_audit_entry(tmp_path, monkeypatch):
     assert rj[0].get("rejected") == 2
 
 
-def test_reject_posts_audits_only_what_it_discarded(tmp_path, monkeypatch):
+def test_reject_posts_audits_only_what_it_discarded(tmp_path):
     """MOL-799 firewall: Ledger.reject_post no-ops on a post that is not
     awaiting_approval, so a queued or unknown id in the selection must NOT appear in
     the audit — an entry naming a post that never moved restores exactly the
     unmeasurability the entry exists to remove. Nothing eligible -> no line at all."""
-    monkeypatch.setenv("FANOPS_POSTER", "dryrun")
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env={})
     _seed_queued_post(cfg, "p1", state=PostState.awaiting_approval)
     _seed_queued_post(cfg, "p2", state=PostState.queued, public_url="https://www.instagram.com/p/p2/")
     from fanops.studio.actions_approve import reject_posts
@@ -245,11 +232,10 @@ def test_reject_posts_audits_only_what_it_discarded(tmp_path, monkeypatch):
     )
 
 
-def test_reschedule_bucket_writes_audit_entry(tmp_path, monkeypatch):
+def test_reschedule_bucket_writes_audit_entry(tmp_path):
     """R3/D17: a respread is a state-changing action — the schedule MOVED on N
     posts. The audit names WHICH posts moved + the cadence trigger."""
-    monkeypatch.setenv("FANOPS_POSTER", "dryrun")
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env={})
     _seed_queued_post(cfg, "p1", scheduled_iso=iso_z(_NOW.replace(year=2020)))
     _seed_queued_post(
         cfg, "p2", scheduled_iso=iso_z(_NOW.replace(year=2020)), public_url="https://www.instagram.com/p/p2/"

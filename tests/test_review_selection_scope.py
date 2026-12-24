@@ -70,7 +70,7 @@ def _seed(cfg, *, moments=3, unrelated_sources=0, unrelated_moments_each=0):
                     platform=Platform.instagram,
                     caption="A",
                     state=PostState.awaiting_approval,
-                    public_url=f"dryrun://p_a_{i}",
+                    public_url=f"file://p_a_{i}",
                 )
             )
             led.add_post(
@@ -82,7 +82,7 @@ def _seed(cfg, *, moments=3, unrelated_sources=0, unrelated_moments_each=0):
                     platform=Platform.instagram,
                     caption="B",
                     state=PostState.awaiting_approval,
-                    public_url=f"dryrun://p_b_{i}",
+                    public_url=f"file://p_b_{i}",
                 )
             )
         # unrelated ledger history — the whole-map scan the scoped index must never grow with.

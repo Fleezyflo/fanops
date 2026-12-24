@@ -584,16 +584,13 @@ def test_base_confirm_stays_quiet_warn_no_danger_fill():
     )
 
 
-def _run_html_live(cfg, monkeypatch):
-    # Render /run with a real live switch so BOTH confirm forms are emitted (the live-arming state).
-    monkeypatch.setenv("FANOPS_LIVE", "1")
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
-    return _html(cfg, "/run")
+def _run_html_live(tmp_path):
+    # Render /run with publishing on so BOTH confirm forms are emitted (the live-arming state).
+    return _html(Config(tmp_path, env={"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "zk"}), "/run")
 
 
 def test_run_panel_both_arming_confirms_carry_danger_class(tmp_path, monkeypatch):
-    h = _run_html_live(Config(root=tmp_path), monkeypatch)
+    h = _run_html_live(tmp_path)
     # Both live-arming checkboxes are rendered when the backend is live...
     assert h.count("publish to REAL accounts") == 2, (
         "expected both /run arming confirms (Make clips + Run one pipeline step) when live"
@@ -1307,7 +1304,7 @@ def test_no_raw_dark_theme_surface_literal_family_survives():
 # ~99% L ground the bright hues FAIL WCAG AA. Re-derived to the T-01 light-hue band (~46-52% L, chroma/hue
 # preserved) so text clears 4.5:1 on --surface-1 AND --surface-2; the decorative accent stripe still reads as a
 # mid-tone colored bar. No ticket claimed this block — orchestrator judgment call, noted in the PR.
-_T18_STATE_TEXT_HUES = ["state-live", "state-inflight", "state-dryrun", "state-failed", "state-queued"]
+_T18_STATE_TEXT_HUES = ["state-live", "state-inflight", "state-failed", "state-queued"]
 
 
 def test_state_tokens_clear_wcag_aa_as_text_on_light_surfaces():

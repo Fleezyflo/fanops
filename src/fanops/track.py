@@ -26,9 +26,7 @@ from fanops.timeutil import iso_z
 
 
 def _metrics_trackable(cfg: Config, sid: str | None) -> bool:
-    # dryrun-boundary M2: only a REAL backend id is trackable. The old `dryrun_` money-loop branch is
-    # gone — post-M1 a dryrun post halts `queued` and never reaches a distribution state, so it is never
-    # in the pollable set here anyway; there is no dryrun learning loop left to feed.
+    # Only a REAL backend id is trackable.
     return bool(sid) and is_real_submission_id(sid)
 
 
@@ -242,9 +240,8 @@ def _metrics_client_for(
     # One backend's metrics fetcher. zernio sweeps its analytics once and matches each row to these ids
     # (Zernio post ids and platform post ids), from `since` (the oldest post's day). youtube asks for the video of
     # each of `posts`, with its channel's own grant.
-    # An unknown backend FAILS CLOSED + legibly (mirrors #251-#263): a stale FANOPS_POSTER already
-    # degrades to dryrun at cfg (W4), so an unrecognized backend reaching here is a real routing bug,
-    # not a silent fallback. Lazy imports keep requests/zernio off the dryrun/core path.
+    # An unknown backend FAILS CLOSED + legibly (mirrors #251-#263): it is a real routing bug, not a silent fallback.
+    # Lazy imports keep requests/zernio off the core path.
     if backend == "zernio":
         from fanops.post.metrics.zernio_read import ZernioMetricsClient
 
@@ -256,32 +253,23 @@ def _metrics_client_for(
     raise ValueError(f"unknown backend {backend!r}: no metrics client (expected zernio or youtube)")
 
 
-def _default_list_posts(
-    cfg: Config, *, submission_ids: list[str] | None = None, posts: list | None = None
-) -> ListPosts:
-    # Backend-polymorphic. `posts` (per-post routing): group the pollable posts by RESOLVED backend
-    # (an accounts.json `backends` override -> else the global FANOPS_POSTER) and fetch each group from its
+def _default_list_posts(cfg: Config, *, posts: list) -> ListPosts:
+    # Group the pollable posts by the provider of their channel (accounts.json `backends`) and fetch each group from its
     # own client, concatenating the rows. A post on a channel routed nowhere (no provider, or a retired
-    # backend) is not fetched at all. When every post resolves to the global backend (no overrides), this is
-    # byte-identical to a single client. `submission_ids` (back-compat / a true single-backend deployment): ALL ids -> the global
-    # backend's client (UNCHANGED). Lazy imports keep deps off the dryrun/core path.
-    if posts is None:
-        return _metrics_client_for(cfg, cfg.poster_backend, submission_ids)
+    # backend) is not fetched at all, and none is while accounts.json cannot be read.
     from fanops.accounts import load_accounts_safe
 
     accounts, err = load_accounts_safe(cfg)
     if err:
-        get_logger(cfg)("backend_route", "accounts", "load_failed_global_fallback", err=err)
+        get_logger(cfg)("backend_route", "accounts", "load_failed", err=err)
     groups: dict[str, list[str]] = {}
     oldest: str | None = None
     for p in posts:
         if not p.submission_id:
             continue
-        backend = accounts.effective_provider(
-            p.account, p.platform
-        )  # H1: per-channel provider, NOT the global fallback
+        backend = accounts.effective_provider(p.account, p.platform)
         if backend is None:
-            continue  # no provider -> don't dryrun-default a live post's metrics
+            continue
         keys = groups.setdefault(backend, [])
         keys.append(p.submission_id)
         if backend == "zernio":

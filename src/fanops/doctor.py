@@ -278,7 +278,6 @@ def _daemon_liveness_check(cfg: Config, *, status_reader=None) -> dict:
         from fanops.caption_compose import send_hold
         from fanops.ledger import Ledger
         from fanops.models import PostState
-        from fanops.post.run import _post_provider
         from fanops.tag_line import load_reads
         from fanops.timeutil import is_due_or_past, parse_iso
 
@@ -307,7 +306,7 @@ def _daemon_liveness_check(cfg: Config, *, status_reader=None) -> dict:
             if send_hold(cfg, led, p, reads=reads, now=now) is not None:
                 held += 1
                 continue
-            if _post_provider(cfg, accounts, p) is None:
+            if accounts.effective_provider(p.account, p.platform) is None:
                 unprovided += 1
                 continue
             backlog_n += 1
@@ -493,8 +492,7 @@ def _deploy_code_check(cfg: Config, *, daemon_status=None) -> dict | None:
 def _doctor_notes(cfg: Config, deps: list[DepHealth]) -> list[str]:
     notes: list[str] = []
     notes.append(
-        f"poster backend: {sending_backend_label(cfg, deps)}"
-        + (" (dryrun — writes payloads, posts nothing)" if not cfg.is_live else " (LIVE)")
+        f"publishing: {sending_backend_label(cfg, deps)}" + (" (LIVE)" if cfg.is_live else " (nothing is sent)")
     )
     try:
         n = len(list(cfg.review.glob("*.jpg"))) if cfg.review.exists() else 0
@@ -954,12 +952,7 @@ def _assemble_doctor_checks(
             _check(
                 HALF_LIVE_CHECK_LABEL,
                 not hl.is_half_live,
-                hl.hint
-                or (
-                    "LIVE flag set but nothing routes live — FANOPS_POSTER is a legacy bridge, not "
-                    "the switch. Route a channel to a provider with creds (Studio Go-Live tab), or "
-                    "`fanops` back to dryrun. Every publish stays stuck in `queued` until then."
-                ),
+                hl.hint,
             )
         )
 

@@ -1,5 +1,5 @@
 """A post's file is its clip's file. `ensure_clip_media` uploads it once per clip and keeps the address on the Clip.
-dryrun returns file:// so the pipeline runs offline. The upload itself is the backend's, via get_media_uploader."""
+The upload itself is the backend's, via get_media_uploader."""
 
 from __future__ import annotations
 
@@ -30,18 +30,12 @@ def resolve_media_path(cfg: Config, stored: str | None) -> Path | None:
     return None
 
 
-def dryrun_media_url(path: Path) -> str:
-    return f"file://{Path(path).resolve()}"
-
-
 def _media_cache_hit(url: str, backend: str) -> bool:
     """True when a clip's cached media_url is safe to reuse for THIS publish backend."""
     if not url:
         return False
     from fanops.post.providers import is_direct  # lazy: the post/__init__ <-> media import cycle
 
-    if backend == "dryrun":
-        return url.startswith("file://")
     if is_direct(backend):
         return url.startswith("file://") and Path(url.removeprefix("file://")).is_file()
     if url.startswith("file://"):
@@ -61,25 +55,21 @@ def _media_cache_hit(url: str, backend: str) -> bool:
     return url.startswith("http")
 
 
-def ensure_clip_media(
-    led: Ledger, cfg: Config, clip_id: str, backend: str | None = None, *, cap: int | None = None
-) -> str:
+def ensure_clip_media(led: Ledger, cfg: Config, clip_id: str, backend: str, *, cap: int | None = None) -> str:
     """Upload the clip's file once; cache the public URL on the Clip and reuse it. `cap` is the post's upload ceiling
     (`compress.upload_cap_bytes`), None for none: under it a larger file goes out as a smaller copy. The address of a
     copy is not cached, because the next post may take the whole file."""
     clip = led.clips[clip_id]
-    b = backend or cfg.poster_backend
     path = resolve_media_path(cfg, clip.path)
     whole = cap is None or (path is not None and path.stat().st_size <= cap)
-    if whole and clip.media_url and _media_cache_hit(clip.media_url, b):
+    if whole and clip.media_url and _media_cache_hit(clip.media_url, backend):
         return clip.media_url
     if path is None:
         raise ValueError(f"clip {clip_id} has no video file to upload")
-    # Backend-dispatched (dryrun -> file://, zernio -> Zernio upload).
     # Lazy import avoids a post/__init__ <-> media import cycle.
     from fanops.post import get_media_uploader
 
-    url = get_media_uploader(cfg, b)(cfg, path, cap=cap)
-    if whole and _media_cache_hit(url, b):
+    url = get_media_uploader(cfg, backend)(cfg, path, cap=cap)
+    if whole and _media_cache_hit(url, backend):
         clip.media_url = url
     return url

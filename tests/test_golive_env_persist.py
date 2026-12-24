@@ -1,9 +1,4 @@
-"""go_live must persist FANOPS_LIVE across reloads and must not leave a stale FANOPS_POSTER=dryrun
-line that load_dotenv(override=True) re-injects on process startup (cli.main).
-
-Regression: M3b go_live writes FANOPS_LIVE=1 only; .env.example seeds FANOPS_POSTER=dryrun; the
-pre-M3b go_dryrun wrote FANOPS_POSTER=dryrun. Operators see LIVE=1 + POSTER=dryrun and think the
-flip reverted."""
+"""`go_live` and `go_dryrun` write the switch into `.env`, so it outlives this process, and touch no other line."""
 
 from __future__ import annotations
 
@@ -16,7 +11,7 @@ from fanops.config import Config
 from fanops.studio import golive
 from tests.keyring_fake import install_mem_keyring
 
-_KEYS = ("FANOPS_LIVE", "FANOPS_POSTER", "ZERNIO_API_KEY")
+_KEYS = ("FANOPS_LIVE", "ZERNIO_API_KEY")
 _BASELINE = {k: os.environ.get(k) for k in _KEYS}
 
 
@@ -54,20 +49,6 @@ def _seed_live_ready(cfg: Config):
     )
 
 
-def test_go_live_clears_stale_fanops_poster_dryrun(tmp_path, monkeypatch):
-    """A .env.example FANOPS_POSTER=dryrun must not survive a successful go_live."""
-    cfg = _clean(monkeypatch, tmp_path)
-    (tmp_path / ".env").write_text("FANOPS_POSTER=dryrun\nZERNIO_API_KEY=k\n")
-    monkeypatch.setenv("ZERNIO_API_KEY", "k")
-    _seed_live_ready(cfg)
-    res = golive.go_live(cfg, confirmed=True)
-    assert res.ok is True
-    body = (tmp_path / ".env").read_text()
-    assert "FANOPS_LIVE=1" in body
-    assert "FANOPS_POSTER=dryrun" not in body
-    assert os.environ.get("FANOPS_POSTER") in (None, "")
-
-
 def test_go_live_persists_fanops_live_across_config_reload(tmp_path, monkeypatch):
     """Simulate Studio restart / daemon tick: a fresh Config() must still read live."""
     cfg = _clean(monkeypatch, tmp_path)
@@ -93,14 +74,8 @@ def test_set_zernio_config_after_go_live_does_not_clobber_fanops_live(tmp_path, 
     assert Config(root=tmp_path).is_live is True
 
 
-def test_go_dryrun_does_not_write_fanops_poster_dryrun(tmp_path, monkeypatch):
-    """go_dryrun must only flip FANOPS_LIVE=0 — never re-seed FANOPS_POSTER=dryrun (pre-M3b bug)."""
-    cfg = _clean(monkeypatch, tmp_path)
-    (tmp_path / ".env").write_text("FANOPS_LIVE=1\nFANOPS_POSTER=zernio\nZERNIO_API_KEY=k\n")
-    monkeypatch.setenv("FANOPS_LIVE", "1")
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
+def test_go_dryrun_changes_only_the_switch(tmp_path):
+    cfg = Config(tmp_path, env={"FANOPS_LIVE": "1"})
+    (tmp_path / ".env").write_text("FANOPS_LIVE=1\nZERNIO_API_KEY=k\n")
     assert golive.go_dryrun(cfg).ok is True
-    body = (tmp_path / ".env").read_text()
-    assert "FANOPS_LIVE=0" in body
-    assert "FANOPS_POSTER=dryrun" not in body
-    assert "FANOPS_POSTER=zernio" in body
+    assert sorted((tmp_path / ".env").read_text().split()) == ["FANOPS_LIVE=0", "ZERNIO_API_KEY=k"]

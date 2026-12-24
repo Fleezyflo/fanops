@@ -1,8 +1,4 @@
-"""Reconcile promotes a needs_reconcile row to published WITH a published_at stamp.
-
-(dryrun-boundary M3 deleted the phantom-publish DETECTOR + revert action + their tests — the phantom
-`published` class is now unconstructable. The one test that outlived them is this reconcile-promotion
-characterization: it's about reconcile stamping published_at, not about the deleted scaffolding.)"""
+"""Reconcile promotes a needs_reconcile row to published WITH a published_at stamp."""
 
 from __future__ import annotations
 
@@ -60,36 +56,10 @@ def _seed(
     led.save()
 
 
-def test_reconcile_stamps_published_at_on_promote(tmp_path, monkeypatch, mocker):
-    # T-VERIFY: a TikTok post rests published only when its url oEmbed-verifies to the ZERNIO-REPORTED tiktok
-    # username (surfaced in the status dict as tiktokUsername) — the real username the post published to, NOT the
-    # internal handle. Here Zernio reports "tt" and the live oEmbed author is "tt" -> they agree -> promote.
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "sk_test")
-
-    class _OE:
-        def __init__(s, c, b):
-            s.status_code = c
-            s._b = b
-            s.text = str(b)
-
-        def json(s):
-            return s._b
-
-    mocker.patch(
-        "requests.get", return_value=_OE(200, {"author_unique_id": "tt", "author_url": "https://www.tiktok.com/@tt"})
-    )
-    cfg = Config(root=tmp_path)
-    _seed(cfg, "p1", state=PostState.needs_reconcile, published_at=None, public_url="")
-    led = reconcile_posts(
-        Ledger.load(cfg),
-        cfg,
-        get_status=lambda sid: {
-            "status": "published",
-            "publicUrl": "https://www.tiktok.com/@tt/video/9",
-            "tiktokUsername": "tt",
-        },
-    )
-    p = led.posts["p1"]
+def test_reconcile_stamps_published_at_on_promote(tmp_path):
+    cfg = Config(tmp_path, env={})
+    _seed(cfg, "p1", state=PostState.needs_reconcile, platform=Platform.instagram, published_at=None, public_url="")
+    said = {"status": "published", "publicUrl": "https://www.instagram.com/reel/AAA/"}
+    p = reconcile_posts(Ledger.load(cfg), cfg, get_status=lambda sid: said).posts["p1"]
     assert p.state is PostState.published
     assert p.published_at and p.published_at.endswith("Z")

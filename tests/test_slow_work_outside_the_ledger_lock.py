@@ -1,6 +1,7 @@
 """B04 lock-probe tests: H10 transcribe, M05 ingest stage, M04 reconcile liveness."""
 
 import contextlib
+from functools import partial
 from types import SimpleNamespace
 
 from fanops.config import Config
@@ -8,7 +9,7 @@ from fanops.errors import ToolchainMissingError
 from fanops.ledger import Ledger
 from fanops.models import Platform, Post, PostState, Source, SourceState
 from fanops.reconcile import reconcile_due
-from tests.conftest import ledger_lock_is_free
+from tests.conftest import ledger_lock_is_free, on_zernio
 
 
 def test_transcribe_cold_cache_never_shells_in_lock(tmp_path, mocker, monkeypatch):
@@ -63,12 +64,10 @@ def test_ingest_stage_hash_copy_lock_free_and_dedup(tmp_path, monkeypatch, mocke
     assert len(Ledger.load(cfg).sources) == 1
 
 
-def test_reconcile_liveness_branches_lock_free_and_applied(tmp_path, monkeypatch, mocker):
+def test_reconcile_liveness_branches_lock_free_and_applied(tmp_path, zernio):
     """M04: liveness enrichment runs lock-free; IG rests on Zernio's confirmation only."""
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "k")
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=zernio.env)
+    on_zernio(cfg, "cred/instagram")
     led = Ledger.load(cfg)
     for pid in ("ig_rest", "ig_park", "ig_failopen"):
         led.add_post(
@@ -85,17 +84,17 @@ def test_reconcile_liveness_branches_lock_free_and_applied(tmp_path, monkeypatch
             )
         )
     led.save()
-    seen = {"lock_free": []}
+    free = []
 
-    def fake_get(url, **_k):
-        seen["lock_free"].append(ledger_lock_is_free(cfg))
-        pid = str(url).rstrip("/").rsplit("/", 1)[-1]
-        body = {"status": "published", "url": f"https://instagram.com/p/{pid[-1]}"}
-        return SimpleNamespace(status_code=200, text="{}", json=lambda: body)
+    def published(pid):
+        free.append(ledger_lock_is_free(cfg))
+        leg = {"platform": "instagram", "status": "published", "platformPostUrl": f"https://instagram.com/p/{pid}"}
+        return 200, {"id": f"sub_{pid}", "status": "published", "platforms": [leg]}
 
-    mocker.patch("fanops.post.metrics.zernio_read.requests.get", side_effect=fake_get)
+    for pid in ("ig_rest", "ig_park", "ig_failopen"):
+        zernio.answers[f"GET /posts/sub_{pid}"] = partial(published, pid)
     reconcile_due(cfg)
-    assert seen["lock_free"] and all(seen["lock_free"])
+    assert free == [True] * 3
     again = Ledger.load(cfg)
     for pid in ("ig_rest", "ig_park", "ig_failopen"):
         assert again.posts[pid].state is PostState.published

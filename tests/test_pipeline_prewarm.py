@@ -12,6 +12,8 @@ from fanops.models import Moment, MomentState, Source, SourceState
 from fanops.pipeline import advance
 from tests.fakes import FakeHost, video_tools
 
+SETTINGS = {"FANOPS_HOOK_EDITOR": "off", "FANOPS_ISOLATE_VOCALS": "0"}
+
 
 def _accts(cfg):
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
@@ -52,9 +54,7 @@ def _seed_renderable(cfg):
     led.save()
 
 
-def test_render_subprocess_runs_with_no_ledger_lock_held(tmp_path, monkeypatch, mocker):
-    monkeypatch.delenv("FANOPS_POSTER", raising=False)
-    monkeypatch.setenv("FANOPS_HOOK_EDITOR", "off")
+def test_render_subprocess_runs_with_no_ledger_lock_held(tmp_path):
     tools = video_tools()
     acquired = {"ok": False}
 
@@ -68,30 +68,20 @@ def test_render_subprocess_runs_with_no_ledger_lock_held(tmp_path, monkeypatch, 
         return tools["ffmpeg"](argv, **kw)
 
     host = FakeHost(run={**tools, "ffmpeg": ffmpeg})
-    cfg = Config(tmp_path, host=host)
+    cfg = Config(tmp_path, host=host, env=SETTINGS)
     _accts(cfg)
     _seed_renderable(cfg)
-    mocker.patch("subprocess.run", side_effect=lambda argv, **kw: host.run(argv, timeout=kw["timeout"]))
     advance(cfg, base_time="2026-06-02T18:00:00Z")
     assert acquired["ok"], "render ran while the ledger lock was held — Phase D starvation regression"
 
 
-def test_crash_mid_render_commits_no_clipped_state(tmp_path, monkeypatch, mocker):
-    monkeypatch.delenv("FANOPS_POSTER", raising=False)
-    monkeypatch.setenv("FANOPS_HOOK_EDITOR", "off")
-    cfg = Config(root=tmp_path)
+def test_crash_mid_render_commits_no_clipped_state(tmp_path):
+    host = FakeHost(run={**video_tools(), "ffmpeg": 1})
+    cfg = Config(tmp_path, env=SETTINGS, host=host)
     _accts(cfg)
     _seed_renderable(cfg)
-
-    def fail_run(cmd, **kw):
-        class R:
-            returncode = 1
-            stderr = "boom: corrupt input"
-
-        return R()
-
-    mocker.patch("fanops.clip.subprocess.run", side_effect=fail_run)
     advance(cfg, base_time="2026-06-02T18:00:00Z")
+    assert "ffmpeg" in [argv[0] for argv in host.ran]
     saved = Ledger.load(cfg)
     assert saved.moments["mom_1"].state is MomentState.decided
     assert not any(c.state.value == "rendered" for c in saved.clips.values())

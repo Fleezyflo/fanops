@@ -153,8 +153,8 @@ def test_batches_disclosure_not_on_home(tmp_path):
 
 # ── per-account posted total on account tiles ──────────────────────────────────────────────────────
 def test_inline_per_account_post_count(tmp_path):
-    # published+dryrun:// cannot rest (R1); pin the constructible mix: https published may count,
-    # leftover dryrun:// on a non-terminal row must not, and the ghost constructor still refuses.
+    # published+file:// cannot rest (R1); pin the constructible mix: https published may count,
+    # leftover file:// on a non-terminal row must not, and the ghost constructor still refuses.
     from pydantic import ValidationError
 
     cfg = Config(root=tmp_path)
@@ -182,12 +182,12 @@ def test_inline_per_account_post_count(tmp_path):
                 platform=Platform.instagram,
                 caption="dry",
                 state=PostState.queued,
-                public_url="dryrun://p_dry",
+                public_url="file://p_dry",
             )
         )
     html = _client(cfg).get("/").data.decode()
     assert "home-acct-tile" in html
-    assert "2 posted" not in html  # dryrun:// must not count as shipped
+    assert "2 posted" not in html  # file:// must not count as shipped
     assert "1 posted" in html  # https published may
     with pytest.raises(ValidationError):
         Post(
@@ -198,7 +198,7 @@ def test_inline_per_account_post_count(tmp_path):
             platform=Platform.instagram,
             caption="x",
             state=PostState.published,
-            public_url="dryrun://p1",
+            public_url="file://p1",
         )
 
 

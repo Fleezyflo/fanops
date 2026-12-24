@@ -33,7 +33,7 @@ def mark_published(cfg: Config, post_id: str, url: str | None = None) -> ActionR
 
     R1/D9: `url` is now REQUIRED (non-empty after strip). Saying "I posted by hand" MEANS the
     operator has a permalink they can paste — refusing the action without one closes the third door
-    onto the ghost-row class (alongside D1: DryRunPoster, D2: _publish_one). Without this check the
+    onto the ghost-row class (alongside D2: _publish_one). Without this check the
     same operator-driven path produced Post(state=published, public_url='') — a row that says
     SHIPPED but the Posted tub can't render.
 
@@ -74,28 +74,24 @@ def mark_published(cfg: Config, post_id: str, url: str | None = None) -> ActionR
 
 
 def _studio_publish_guard(cfg: Config, post=None) -> str | None:
-    """Studio publish actions must not silently dryrun when the operator expects live — and must not submit
-    into a DEAD backend. T10: once the per-post provider is resolved, exercise that provider's REAL health
-    (Zernio auth can lapse while the host answers) and FAIL FAST with an ops pointer BEFORE the poster runs,
-    instead of submitting-then-parking the
-    post in needs_reconcile. FAIL CLOSED: an unhealthy probe / failed auth blocks. The probe never echoes a key.
+    """Studio publish actions say when publishing is off — and must not submit into a DEAD backend. T10: once the
+    per-post provider is resolved, exercise that provider's REAL health (Zernio auth can lapse while the host answers)
+    and FAIL FAST with an ops pointer BEFORE the poster runs, instead of submitting-then-parking the post in
+    needs_reconcile. FAIL CLOSED: an unhealthy probe / failed auth blocks. The probe never echoes a key.
     The operator pause refuses first, naming its marker: a paused click probes, shrinks and sends nothing."""
     from fanops.pipeline_run import _paused_path, paused
 
     if paused(cfg):
         return f"Publishing is paused ({_paused_path(cfg)}) — resume to send."
     if not cfg.is_live:
-        return "Not live — flip Go Live before publishing. Nothing reaches social in dryrun."
+        return "Publishing is off — nothing is sent until you go live."
     if post is not None:
         from fanops.accounts import Accounts, youtube_connect_note
-        from fanops.post.run import _post_provider
 
         accts = Accounts.load(cfg)
         if post.platform is Platform.youtube and not accts.channel_provider_if_ready(post.account, post.platform):
             return youtube_connect_note(post.account)
-        prov = _post_provider(cfg, accts, post)
-        if prov == "dryrun":
-            return f"{post.account} on {post.platform.value} routes to dryrun — map the channel in Go Live → Accounts."
+        prov = accts.effective_provider(post.account, post.platform)
         if prov is None:
             return f"{post.account} on {post.platform.value} is not mapped — connect the channel in Go Live."
         if prov == "zernio":
@@ -153,16 +149,14 @@ def reconcile_inflight(cfg: Config) -> ActionResult:
 
 def publish_now(cfg: Config, post_id: str, *, confirmed: bool = True) -> ActionResult:
     """Ship ONE reviewed post IMMEDIATELY from the Studio (milestone 5: publish in the UI) via the
-    SAME poster path the pipeline uses (post.run.publish_post) — a real post on a live backend, a
-    dryrun no-op->published locally — IGNORING the post's (future) schedule, so the occasional-batch
-    operator can review then ship without waiting for the schedule or touching the CLI. Same
-    live-publish confirm + fatal-auth surfacing as run_advance; queued-only; scoped to THIS post
-    (other scheduled posts are untouched). Distinct from mark_published (Track B: 'I posted by hand')
-    — this actually drives the poster."""
+    SAME poster path the pipeline uses (post.run.publish_post) — IGNORING the post's (future) schedule,
+    so the occasional-batch operator can review then ship without waiting for the schedule or touching
+    the CLI. Same live-publish confirm + fatal-auth surfacing as run_advance; queued-only; scoped to
+    THIS post (other scheduled posts are untouched). Distinct from mark_published (Track B: 'I posted by
+    hand') — this actually drives the poster."""
     from fanops.post.run import publish_post
 
     if cfg.is_live and not confirmed:
-        # UI-LIE-FIX: per-channel truth, not the legacy global.
         return ActionResult(
             ok=False,
             error=f"LIVE backend ({cfg.effective_publish_mode()}): this "
@@ -198,9 +192,8 @@ def publish_now(cfg: Config, post_id: str, *, confirmed: bool = True) -> ActionR
         # holds the flock across the publish round-trip, so a concurrent daemon pass isn't starved.
         state = publish_post(cfg, post_id)
     except AuthError as exc:
-        # UI-LIE-FIX: the auth-key name comes from the EXCEPTION CLASS, not a backend guess
-        # (ZernioAuthError -> ZERNIO_API_KEY, etc). This is unambiguous: the backend that raised
-        # owns the key. Replaces the old ternary on `cfg.poster_backend` that lied on per-channel deployments.
+        # The auth-key name comes from the EXCEPTION CLASS, not a backend guess (ZernioAuthError ->
+        # ZERNIO_API_KEY, etc). This is unambiguous: the backend that raised owns the key.
         key = Config.auth_key_name_from_error(exc)
         return ActionResult(ok=False, error=f"FATAL auth failure — check {key}: {str(exc)[:160]}")
     except (*LEDGER_ERRORS, PosterConfigError, ValueError) as exc:
@@ -214,15 +207,7 @@ def publish_now(cfg: Config, post_id: str, *, confirmed: bool = True) -> ActionR
     # the claim) — tell the operator to retry rather than print a confusing "post is None".
     if state in ("published", "needs_reconcile", "submitted"):
         pub = Ledger.load(cfg).posts.get(post_id)
-        # dryrun-boundary M3: the "LIVE publish accidentally ran dryrun -> dryrun:// url" guard is gone —
-        # nothing writes a dryrun:// url any more, and a dryrun provider is boundary-skipped before it can
-        # reach _publish_one on a live system. The row can't be constructed, so there's nothing to catch.
-        from fanops.studio.views_posted import classify_post_delivery
-
-        delivery = classify_post_delivery(pub) if pub else "dryrun"
-        outcome = {"live": "live_shipped", "inflight": "inflight_submitted", "dryrun": "dryrun_local"}.get(
-            delivery, "live_shipped"
-        )
+        outcome = "live_shipped" if state == "published" else "inflight_submitted"
         write_audit(cfg, "publish_now", [post_id], reason="studio_publish_now", backend=cfg.effective_publish_mode())
         return ActionResult(
             ok=True,

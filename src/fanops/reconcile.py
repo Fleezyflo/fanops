@@ -31,7 +31,7 @@ auto-reconcilable. Inside that day we never guess a post's fate — a wrong gues
 
 A FATAL auth failure (the shared AuthError base) halts the pass. A TRANSPORT failure is a log line and
 nothing else: a failed Zernio poll leaves its post byte-identical. `fanops resolve <id> published --url`
-stays the manual route for a post the backend never surfaces. dryrun never reaches here (gated upstream)."""
+stays the manual route for a post the backend never surfaces. Nothing reaches here while publishing is off (gated upstream)."""
 
 from __future__ import annotations
 
@@ -868,7 +868,7 @@ def reconcile_due(cfg: Config) -> dict[str, int]:
     polled_as: dict[str, str] = {p.id: p.submission_id for p in token_only}  # post_id -> sid at read time (stale guard)
     results: dict[str, object] = {}  # sid -> info dict OR captured Exception
     if polled:
-        poll = _default_get_status(cfg, snapshot)  # only built when Zernio work exists; never dryrun
+        poll = _default_get_status(cfg, snapshot)  # only built when Zernio work exists
         for p in polled:
             polled_as[p.id] = p.submission_id
             try:

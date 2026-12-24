@@ -9,6 +9,9 @@ from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState
 from fanops.post.run import publish_due as _publish_due
 from fanops.timeutil import schedule_utc
+from tests.conftest import on_zernio
+
+LIVE = {"ZERNIO_API_KEY": "sk_test", "FANOPS_LIVE": "1"}
 
 
 def publish_due(cfg, **kw):
@@ -27,12 +30,6 @@ class _R:
 
     def json(self):
         return self._b
-
-
-def _live_zernio(monkeypatch):
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "sk_test")
-    monkeypatch.setenv("FANOPS_LIVE", "1")
 
 
 def _seed_queued(cfg, pid="p1", cid="c1", *, sched="2020-01-01T00:00:00Z", sub=None):
@@ -63,7 +60,7 @@ def _seed_queued(cfg, pid="p1", cid="c1", *, sched="2020-01-01T00:00:00Z", sub=N
                 post_type="post",
                 created_at="2026-07-16T13:31:00Z",
                 media_urls=["https://cdn/v.mp4"],
-                public_url="dryrun://p1",
+                public_url="file://p1",
                 submission_id=sub,
             )
         )
@@ -82,11 +79,10 @@ def _zernio_http(mocker):
 
 
 # ---- H01: Zernio ConnectionError parks immediately; ConnectTimeout retries ----
-def test_zernio_connection_error_single_attempt_parks_needs_reconcile(tmp_path, monkeypatch, mocker):
+def test_zernio_connection_error_single_attempt_parks_needs_reconcile(tmp_path, mocker):
     from fanops.post.zernio import ZernioPoster
 
-    _live_zernio(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
     _seed_queued(cfg)
     with Ledger.transaction(cfg) as lg:
         lg.posts["p1"] = lg.posts["p1"].model_copy(update={"state": PostState.submitting})
@@ -104,11 +100,10 @@ def test_zernio_connection_error_single_attempt_parks_needs_reconcile(tmp_path, 
     assert calls["n"] == 1
 
 
-def test_zernio_connect_timeout_retries_then_succeeds(tmp_path, monkeypatch, mocker):
+def test_zernio_connect_timeout_retries_then_succeeds(tmp_path, mocker):
     from fanops.post.zernio import _MAX_RETRIES, ZernioPoster
 
-    _live_zernio(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
     _seed_queued(cfg)
     with Ledger.transaction(cfg) as lg:
         lg.posts["p1"] = lg.posts["p1"].model_copy(update={"state": PostState.submitting})
@@ -156,12 +151,11 @@ def test_heal_stranded_submitting_parks_needs_reconcile(tmp_path):
     assert "ambiguous" in (p.error_reason or "").lower() or "may be live" in (p.error_reason or "").lower()
 
 
-def test_publish_due_skips_healed_needs_reconcile_post(tmp_path, monkeypatch, mocker):
+def test_publish_due_skips_healed_needs_reconcile_post(tmp_path, mocker):
     from fanops.reconcile import heal_stranded_submitting
     from fanops.timeutil import iso_z
 
-    _live_zernio(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
     old = iso_z(datetime.now(UTC) - timedelta(hours=2))
     f = cfg.clips / "c.mp4"
     f.parent.mkdir(parents=True, exist_ok=True)
@@ -203,10 +197,10 @@ def test_schedule_utc_naive_is_canonical_utc():
     assert dt.hour == 9
 
 
-def test_publish_due_naive_past_publishes(tmp_path, monkeypatch, mocker):
-    # A due naive schedule must enter the real publish path. Leftover dryrun:// is not a permalink.
-    _live_zernio(monkeypatch)
-    cfg = Config(root=tmp_path)
+def test_publish_due_naive_past_publishes(tmp_path, mocker):
+    # A due naive schedule must enter the real publish path. Leftover file:// is not a permalink.
+    cfg = Config(tmp_path, env=LIVE)
+    on_zernio(cfg, "a/instagram")
     _seed_queued(cfg, sched="2026-06-01 23:59")  # one minute past, inside the doctor grace window
     log = _zernio_http(mocker)
     publish_due(cfg, now="2026-06-02T00:00:00Z")
@@ -216,32 +210,19 @@ def test_publish_due_naive_past_publishes(tmp_path, monkeypatch, mocker):
     assert p.state is not PostState.published
 
 
-def test_publish_due_naive_future_stays_queued(tmp_path, monkeypatch, mocker):
-    monkeypatch.delenv("FANOPS_POSTER", raising=False)
-    cfg = Config(root=tmp_path)
+def test_publish_due_naive_future_stays_queued(tmp_path, zernio):
+    cfg = Config(tmp_path, env=zernio.env)
+    on_zernio(cfg, "a/instagram")
     _seed_queued(cfg, sched="2099-06-01 09:00")
-    sent = {"n": 0}
-
-    def boom(url, **kw):
-        sent["n"] += 1
-        raise AssertionError(f"future post must not POST: {url}")
-
-    mocker.patch("requests.post", side_effect=boom)
-    mocker.patch("requests.get", side_effect=boom)
     publish_due(cfg, now="2026-06-02T00:00:00Z")
-    p = Ledger.load(cfg).posts["p1"]
-    assert sent["n"] == 0
-    assert p.state is PostState.queued
-    assert p.state is not PostState.failed
-    assert p.state is not PostState.published
+    assert zernio.asked == []
+    assert Ledger.load(cfg).posts["p1"].state is PostState.queued
 
 
 # ---- M09: a cached URL Zernio cannot use is a cache miss ----
-def test_media_cache_zernio_rejects_legacy_composite_and_localhost(tmp_path, monkeypatch, mocker):
+def test_media_cache_zernio_rejects_legacy_composite_and_localhost(tmp_path, mocker):
     # "img1|https://…" is the retired backend's upload cache format, still on old clip rows.
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "sk")
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env={"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "sk"})
     led = Ledger.load(cfg)
     f = cfg.clips / "c.mp4"
     f.parent.mkdir(parents=True, exist_ok=True)

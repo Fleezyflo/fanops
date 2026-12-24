@@ -8,6 +8,7 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState
 from fanops.timeutil import iso_z
+from tests.conftest import on_zernio
 
 _NOW = datetime(2026, 1, 1, tzinfo=UTC)
 _PAST = "2020-01-01T00:00:00Z"
@@ -123,11 +124,12 @@ def test_unapprove_post_only_from_queued(tmp_path):
 
 
 # ---- Task 4: the publish gate ----
-def test_publish_due_ignores_awaiting_approval(tmp_path):
-    # The whole point: a due-by-schedule but UNAPPROVED post must never be submitted.
+def test_publish_due_ignores_awaiting_approval(tmp_path, zernio):
+    # The whole point: a due-by-schedule but UNAPPROVED post must never be submitted, with everything else in place.
     from fanops.post.run import publish_due
 
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=zernio.env)
+    on_zernio(cfg, "a/instagram")
     with Ledger.transaction(cfg) as led:
         # Materialize `m1`: the clip named it but the row was never added. Harmless while the publish guard
         # failed OPEN on a missing ancestor; publish_due now asks Ledger.can_promote, which fails CLOSED, and
@@ -137,23 +139,18 @@ def test_publish_due_ignores_awaiting_approval(tmp_path):
         )
         led.add_clip(Clip(id="c1", parent_id="m1", path=str(cfg.clips / "c1.mp4"), state=ClipState.queued))
         led.add_post(_post(when=_PAST))  # past schedule, awaiting approval
-    publish_due(cfg, now=iso_z(_NOW))
+    assert publish_due(cfg, now=iso_z(_NOW))["due"] == 0
     p = Ledger.load(cfg).posts["p1"]
     assert p.state is PostState.awaiting_approval  # untouched
-    assert not (cfg.scheduled / "p1.json").exists()  # dryrun wrote nothing
+    assert zernio.asked == []
 
 
-def test_publish_due_fires_approved_queued(tmp_path, monkeypatch, mocker):
-    # Control: once approved (queued) and due, the same post DOES publish. dryrun-boundary: a dryrun post no
-    # longer reaches `published` (it's held at the distribution seam), so this control now runs on a genuinely
-    # LIVE backend (zernio) with a stubbed poster — the submitted->published promotion in run.py then fires and
-    # the terminal state is published. (The approval GATE itself — unapproved never publishes — is pinned by
-    # test_publish_due_ignores_awaiting_approval above and is boundary-independent.)
+def test_publish_due_fires_approved_queued(tmp_path, mocker):
+    # Control: once approved (queued) and due, the same post DOES publish.
     from fanops.post.run import publish_due
 
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env={"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "zk"})
+    on_zernio(cfg, "a/instagram")
     with Ledger.transaction(cfg) as led:
         # Materialize `m1`: the clip named it but the row was never added. Harmless while the publish guard
         # failed OPEN on a missing ancestor; publish_due now asks Ledger.can_promote, which fails CLOSED, and

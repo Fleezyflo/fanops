@@ -1,7 +1,9 @@
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState
-from fanops.post.media import dryrun_media_url, ensure_clip_media
+from fanops.post.media import ensure_clip_media
+
+LIVE = {"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "sk_test"}
 
 
 class _R:
@@ -14,18 +16,10 @@ class _R:
         return s._b
 
 
-def test_dryrun_url(tmp_path):
-    f = tmp_path / "v.mp4"
-    f.write_bytes(b"V")
-    assert dryrun_media_url(f).startswith("file://") and "v.mp4" in dryrun_media_url(f)
-
-
-def test_ensure_clip_media_uploads_once(tmp_path, monkeypatch, mocker):
+def test_ensure_clip_media_uploads_once(tmp_path, mocker):
     # FIX F44: two calls off one clip -> ONE Zernio upload (slot + signed PUT + complete); the URL is cached on the clip
     # and survives Ledger.save/load. Mock only the HTTP edge (requests.post / requests.put), not get_media_uploader.
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "sk_test")
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
     led = Ledger.load(cfg)
     f = cfg.clips / "clip_1.mp4"
     f.parent.mkdir(parents=True, exist_ok=True)
@@ -44,26 +38,13 @@ def test_ensure_clip_media_uploads_once(tmp_path, monkeypatch, mocker):
 
     mocker.patch("requests.post", side_effect=_post)
     mocker.patch("requests.put", side_effect=_put)
-    u1 = ensure_clip_media(led, cfg, "clip_1")
+    u1 = ensure_clip_media(led, cfg, "clip_1", "zernio")
     led.save()
-    u2 = ensure_clip_media(Ledger.load(cfg), cfg, "clip_1")
+    u2 = ensure_clip_media(Ledger.load(cfg), cfg, "clip_1", "zernio")
     assert u1 == u2 == public
     assert len(posts) == 2 and posts[0].endswith("/media/uploads") and posts[1].endswith("/media/uploads/up_1/complete")
     assert puts == ["https://signed.example/u"]
     assert Ledger.load(cfg).clips["clip_1"].media_url == u1
-
-
-def test_ensure_clip_media_dryrun_branch_returns_file_url(tmp_path, monkeypatch):
-    # The dryrun branch of ensure_clip_media (poster_backend==dryrun) returns a file:// url and caches it.
-    monkeypatch.setenv("FANOPS_POSTER", "dryrun")
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    f = cfg.clips / "clip_d.mp4"
-    f.parent.mkdir(parents=True, exist_ok=True)
-    f.write_bytes(b"V")
-    led.add_clip(Clip(id="clip_d", parent_id="m", path=str(f), state=ClipState.queued))
-    u = ensure_clip_media(led, cfg, "clip_d")
-    assert u.startswith("file://") and led.clips["clip_d"].media_url == u
 
 
 def test_media_cache_hit_zernio_temp_not_reused():
@@ -86,10 +67,8 @@ def test_media_cache_hit_zernio_rejects_a_legacy_id_pipe_url():
     assert _media_cache_hit("id|https://cdn.example/v.mp4", "zernio") is False
 
 
-def _zernio_clip(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "sk_test")
-    cfg = Config(root=tmp_path)
+def _zernio_clip(tmp_path):
+    cfg = Config(tmp_path, env=LIVE)
     led = Ledger.load(cfg)
     f = cfg.clips / "clip_1.mp4"
     f.parent.mkdir(parents=True, exist_ok=True)
@@ -98,8 +77,8 @@ def _zernio_clip(tmp_path, monkeypatch):
     return cfg, led
 
 
-def test_ensure_clip_media_does_not_persist_zernio_temp(tmp_path, monkeypatch, mocker):
-    cfg, led = _zernio_clip(tmp_path, monkeypatch)
+def test_ensure_clip_media_does_not_persist_zernio_temp(tmp_path, mocker):
+    cfg, led = _zernio_clip(tmp_path)
     temp = "https://storage.zernio.com/temp/1752_abc_v.mp4?X-Amz-Algorithm=AWS4-HMAC-SHA256"
 
     def _zpost(url, **kw):
@@ -109,13 +88,13 @@ def test_ensure_clip_media_does_not_persist_zernio_temp(tmp_path, monkeypatch, m
 
     mocker.patch("requests.post", side_effect=_zpost)
     mocker.patch("requests.put", return_value=_R(200, {}))
-    u = ensure_clip_media(led, cfg, "clip_1", backend="zernio")
+    u = ensure_clip_media(led, cfg, "clip_1", "zernio")
     assert u == temp
     assert led.clips["clip_1"].media_url is None
 
 
-def test_ensure_clip_media_does_not_persist_zernio_signed_url(tmp_path, monkeypatch, mocker):
-    cfg, led = _zernio_clip(tmp_path, monkeypatch)
+def test_ensure_clip_media_does_not_persist_zernio_signed_url(tmp_path, mocker):
+    cfg, led = _zernio_clip(tmp_path)
     signed = "https://media.zernio.com/m/1752_abc_v.mp4?X-Amz-Signature=abc"
 
     def _zpost(url, **kw):
@@ -125,6 +104,6 @@ def test_ensure_clip_media_does_not_persist_zernio_signed_url(tmp_path, monkeypa
 
     mocker.patch("requests.post", side_effect=_zpost)
     mocker.patch("requests.put", return_value=_R(200, {}))
-    u = ensure_clip_media(led, cfg, "clip_1", backend="zernio")
+    u = ensure_clip_media(led, cfg, "clip_1", "zernio")
     assert u == signed
     assert led.clips["clip_1"].media_url is None

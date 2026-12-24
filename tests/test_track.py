@@ -8,6 +8,9 @@ from fanops.post.metrics.youtube_read import _STATS
 from fanops.post.metrics.zernio_read import _ZERNIO_LABEL_MAP
 from fanops.timeutil import iso_z
 from fanops.track import _PLATFORM_METRICS, _missing_high_weight, lift_score, pull_metrics, record_metrics
+from tests.conftest import on_zernio
+
+LIVE = {"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "zk"}
 
 _PUB = datetime(2026, 1, 1, 0, 0, 0, tzinfo=UTC)
 
@@ -297,17 +300,14 @@ def test_pull_leaves_unmatched_published_post(tmp_path):
     assert "lift_score" not in led.posts["pmiss"].metrics
 
 
-def test_pull_default_binding_requires_key(tmp_path, monkeypatch):
+def test_pull_default_binding_requires_key(tmp_path):
     # The default (non-injected) path actually wires ZernioMetricsClient, which needs a key. Slice-5: the
     # per-post router builds a client ONLY for backends that have pollable posts, so the key is demanded
     # when there IS something to fetch (a published post) — the real contract, not an empty-ledger no-op.
-    # H1: the no-override channel resolves via effective_provider, so it needs a LIVE legacy global to
-    # bridge to zernio — a dryrun global would now correctly SKIP the post (no client, no key).
     from fanops.errors import ZernioAuthError
 
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.delenv("ZERNIO_API_KEY", raising=False)  # KEY absent -> the key is what's demanded
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env={"FANOPS_LIVE": "1"})
+    on_zernio(cfg, "a/instagram", "a/tiktok")
     led = Ledger.load(cfg)
     led.add_post(
         Post(
@@ -367,12 +367,6 @@ class _R:  # FileStorage-free fake response (mirrors test_metrics._R)
         return s._b
 
 
-def _zernio_env(monkeypatch):
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
-    monkeypatch.delenv("BLOTATO_API_KEY", raising=False)
-
-
 def _sweep(sid, analytics, platform="tiktok"):
     # One page of Zernio's GET /metrics/posts (v2 getPostMetrics): one row per publication, matched by postId.
     return {
@@ -397,33 +391,21 @@ def _published(pid, sid):
     )
 
 
-def test_default_list_posts_zernio_backend_sweeps_for_ids(tmp_path, monkeypatch, mocker):
+def test_default_list_posts_zernio_no_ids_yields_empty(tmp_path, mocker):
     from fanops.track import _default_list_posts
 
-    _zernio_env(monkeypatch)
-    cfg = Config(root=tmp_path)
-    spy = mocker.patch("requests.get", return_value=_R(200, _sweep("sid1", {"shares": 4})))
-    rows = list(_default_list_posts(cfg, submission_ids=["sid1"])("30d"))
-    assert rows == [{"postSubmissionId": "sid1", "metrics": {"shares": 4.0}}]
-    assert spy.call_args[0][0].rstrip("/").endswith("/metrics/posts")  # one list sweep, never a read per post
-
-
-def test_default_list_posts_zernio_no_ids_yields_empty(tmp_path, monkeypatch, mocker):
-    from fanops.track import _default_list_posts
-
-    _zernio_env(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
     spy = mocker.patch("requests.get")
-    assert list(_default_list_posts(cfg)("30d")) == []  # positional → submission_ids=None → [] no-op
+    assert list(_default_list_posts(cfg, posts=[])("30d")) == []
     spy.assert_not_called()
 
 
-def test_default_list_posts_routes_ig_to_zernio(tmp_path, monkeypatch, mocker):
+def test_default_list_posts_routes_ig_to_zernio(tmp_path, mocker):
     # IG metrics route through the Zernio sweep like every other platform (retention unavailable there).
     from fanops.track import _default_list_posts
 
-    _zernio_env(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
+    on_zernio(cfg, "a/instagram", "a/tiktok")
     igp = Post(
         id="ig1",
         parent_id="c",
@@ -444,13 +426,12 @@ def test_default_list_posts_routes_ig_to_zernio(tmp_path, monkeypatch, mocker):
     assert "graph.facebook" not in url
 
 
-def test_default_list_posts_skips_a_retired_route(tmp_path, monkeypatch, mocker):
+def test_default_list_posts_skips_a_retired_route(tmp_path, mocker):
     # A channel accounts.json still routes to the retired backend routes nowhere: its posts are not fetched at
-    # all (no client, no request), and FANOPS_POSTER=zernio never bridges them.
+    # all (no client, no request).
     from fanops.track import _default_list_posts
 
-    _zernio_env(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
     cfg.control.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(
         json.dumps(
@@ -484,13 +465,12 @@ def test_default_list_posts_skips_a_retired_route(tmp_path, monkeypatch, mocker)
     spy.assert_not_called()
 
 
-def test_default_list_posts_tiktok_still_routes_to_zernio(tmp_path, monkeypatch, mocker):
+def test_default_list_posts_tiktok_still_routes_to_zernio(tmp_path, zernio):
     # Non-IG is UNCHANGED: a TikTok post still routes to its zernio metrics reader, never to Graph.
     from fanops.track import _default_list_posts
 
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=zernio.env)
+    on_zernio(cfg, "a/instagram", "a/tiktok")
     tk = Post(
         id="tk1",
         parent_id="c",
@@ -502,22 +482,15 @@ def test_default_list_posts_tiktok_still_routes_to_zernio(tmp_path, monkeypatch,
         submission_id="s_tk",
         public_url="https://www.instagram.com/p/c/",
     )
-    sweep = _sweep("s_tk", {"reach": 5}, "tiktok")
-    spy = mocker.patch("requests.get", return_value=_R(200, sweep))
+    zernio.answers["GET /metrics/posts"] = 200, _sweep("s_tk", {"reach": 5}, "tiktok")
     rows = list(_default_list_posts(cfg, posts=[tk])("30d"))
-    assert len(rows) == 1 and rows[0]["postSubmissionId"] == "s_tk"
-    assert rows[0]["metrics"]["reach"] == 5
-    url = spy.call_args[0][0]
-    assert url.rstrip("/").endswith("/metrics/posts")
-    assert "postId" not in spy.call_args.kwargs.get("params", {})  # one list sweep, never a read per post
-    assert "/metrics/posts/" not in url
-    assert "graph.facebook" not in url
+    assert [(r["postSubmissionId"], r["metrics"]["reach"]) for r in rows] == [("s_tk", 5)]
+    assert zernio.asked == ["GET /metrics/posts"]  # one list sweep, never a read per post
 
 
 def test_metrics_client_unknown_backend_fails_closed(tmp_path):
     # Blotato removed: the else-branch that returned BlotatoMetricsClient now RAISES (fail-closed + legible,
-    # mirrors #251-#263) — an unknown backend must never silently construct a client. A stale FANOPS_POSTER=rest
-    # already degrades to dryrun at cfg (W4), so this raise is reachable only via a direct unknown backend.
+    # mirrors #251-#263) — an unknown backend must never silently construct a client.
     import pytest
 
     from fanops.track import _metrics_client_for
@@ -526,13 +499,13 @@ def test_metrics_client_unknown_backend_fails_closed(tmp_path):
         _metrics_client_for(Config(root=tmp_path), "rest", ["ignored"])
 
 
-def test_cmd_track_zernio_threads_published_ids(tmp_path, monkeypatch, mocker):
+def test_cmd_track_zernio_threads_published_ids(tmp_path, mocker):
     # 3a: cmd_track must snapshot the ledger's published ids and thread them into the zernio client —
     # WITHOUT this, it builds keys=None → fetches [] → the post is never matched (silent regression).
     from fanops.cli import cmd_track
 
-    _zernio_env(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
+    on_zernio(cfg, "a/instagram", "a/tiktok")
     with Ledger.transaction(cfg) as led:
         led.add_post(_published("p1", "sid1"))
     spy = mocker.patch("requests.get", return_value=_R(200, _sweep("sid1", {"shares": 7})))
@@ -541,10 +514,10 @@ def test_cmd_track_zernio_threads_published_ids(tmp_path, monkeypatch, mocker):
     assert Ledger.load(cfg).posts["p1"].state is PostState.analyzed
 
 
-def test_pull_metrics_no_list_posts_zernio_fetches_published_ids(tmp_path, monkeypatch, mocker):
+def test_pull_metrics_no_list_posts_zernio_fetches_published_ids(tmp_path, mocker):
     # 3b: the no-list_posts learn-pass caller must also thread ids, else the zernio client fetches [].
-    _zernio_env(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
+    on_zernio(cfg, "a/instagram", "a/tiktok")
     led = Ledger.load(cfg)
     led.add_post(_published("p1", "sid1"))
     spy = mocker.patch("requests.get", return_value=_R(200, _sweep("sid1", {"shares": 9})))
@@ -554,9 +527,9 @@ def test_pull_metrics_no_list_posts_zernio_fetches_published_ids(tmp_path, monke
 
 
 # ---- M2 Task 6: the full chain — a Zernio analytics row → analyzed + EXACT weighted lift_score ----
-def test_pull_metrics_zernio_computes_lift_score(tmp_path, monkeypatch, mocker):
-    _zernio_env(monkeypatch)
-    cfg = Config(root=tmp_path)
+def test_pull_metrics_zernio_computes_lift_score(tmp_path, mocker):
+    cfg = Config(tmp_path, env=LIVE)
+    on_zernio(cfg, "a/instagram", "a/tiktok")
     led = Ledger.load(cfg)
     led.add_post(_published("p1", "sid1"))
     mocker.patch("requests.get", return_value=_R(200, _sweep("sid1", {"likes": 2, "shares": 5, "reach": 1000})))
@@ -754,13 +727,13 @@ def test_pull_partial_row_carries_lift_degraded(tmp_path):
     assert row["lift_missing_keys"] == ["saves"]  # retention is not an IG capability gap
 
 
-def test_cmd_track_prints_series_and_degraded_summary(tmp_path, monkeypatch, mocker, capsys):
+def test_cmd_track_prints_series_and_degraded_summary(tmp_path, mocker, capsys):
     # cmd_track summarizes the pass: series rows ADDED and how many were degraded. A shares-only row
     # on a >4h-old post adds exactly one degraded row.
     from fanops.cli import cmd_track
 
-    _zernio_env(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
+    on_zernio(cfg, "a/instagram", "a/tiktok")
     with Ledger.transaction(cfg) as led:
         _pub_at(led, sub="sid1", platform=Platform.tiktok)  # published 2026-01-01 -> well past 4h
     mocker.patch("requests.get", return_value=_R(200, _sweep("sid1", {"shares": 7})))
@@ -769,14 +742,14 @@ def test_cmd_track_prints_series_and_degraded_summary(tmp_path, monkeypatch, moc
     assert "series_rows+=1" in out and "degraded=1" in out
 
 
-def test_cmd_track_threads_analyzed_post_ids_too(tmp_path, monkeypatch, mocker):
+def test_cmd_track_threads_analyzed_post_ids_too(tmp_path, mocker):
     # P3 widened the published-id snapshot to published|analyzed so an analyzed post keeps being
     # re-polled (its series accumulates later offsets through the year). Pin that an ANALYZED post's
     # submission_id is threaded into the Zernio sweep's match keys, not silently dropped (review completeness).
     from fanops.cli import cmd_track
 
-    _zernio_env(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
+    on_zernio(cfg, "a/instagram", "a/tiktok")
     with Ledger.transaction(cfg) as led:
         led.add_post(
             Post(

@@ -55,8 +55,8 @@ backend (or a backend without an id) ⇒ an unmapped account is structurally unp
 
 - **loads** — kept verbatim by `accounts.py::_normalize_row_backends` (not a typo, not dropped), with its
   integration id;
-- **routes nowhere** — `accounts.py::Accounts.resolve_backend` and `Accounts.effective_provider` return None
-  and never bridge to `FANOPS_POSTER` (the id belongs to the retired backend). Its posts stay `queued`,
+- **routes nowhere** — `accounts.py::Accounts.effective_provider` returns None
+  (the id belongs to the retired backend). Its posts stay `queued`,
   reconcile skips them (`reconcile_mirror.py::_reconcilable_routing`), and `track.py::_default_list_posts`
   fetches no metrics for them;
 - **is surfaced, not blocking** — it is not a `validate()` problem (that would block every run).

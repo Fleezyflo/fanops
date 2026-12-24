@@ -5,7 +5,7 @@ import logging
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Annotated, Literal
+from typing import Annotated
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, ValidationError, field_validator
 
@@ -13,7 +13,6 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, ValidationError, fi
 # keep its own `_ON`/`_OFF` copy, so the declaration boundary and the runtime read path could disagree
 # about what "on" means without either side being wrong on its own terms.
 from fanops.config import (
-    _VALID_BACKENDS,
     bool_word,
     env_bool,
     parse_scrape_cap,
@@ -22,9 +21,7 @@ from fanops.config import (
 
 _log = logging.getLogger("fanops.settings")
 
-PosterBackend = Literal["dryrun", "zernio"]
 _STRIP_STR_FIELDS = (
-    "FANOPS_POSTER",
     "FANOPS_LIVE",
     "FANOPS_LLM_MODEL",
     "FANOPS_ARTIST_NAME",
@@ -93,23 +90,6 @@ BootstrapOpt = Annotated[str | None, EnvVar(kind="bootstrap")]
 ProcessOpt = Annotated[str | None, EnvVar(kind="process")]
 
 
-def _validate_poster(v: object) -> str:
-    if v is None:
-        return ""
-    return str(v).strip()
-
-
-def _strict_validate_poster(v: object) -> str:
-    if v is None:
-        return ""
-    s = str(v).strip()
-    if not s:
-        return ""
-    if s not in _VALID_BACKENDS:
-        raise ValueError(f"unrecognized FANOPS_POSTER={s!r}; valid: {', '.join(sorted(_VALID_BACKENDS))}")
-    return s
-
-
 def _strict_validate_scrape_delay(v: object) -> str:
     if v is None:
         return ""
@@ -155,7 +135,6 @@ class Settings(BaseModel):
 
     model_config = ConfigDict(extra="ignore")
 
-    FANOPS_POSTER: str = ""
     FANOPS_LIVE: LiveSwitch = ""
     ZERNIO_API_URL: str = ""
     ZERNIO_API_KEY: StudioOpt = None
@@ -300,25 +279,9 @@ class Settings(BaseModel):
             return ""
         return str(v).strip()
 
-    @field_validator("FANOPS_POSTER", mode="before")
-    @classmethod
-    def _poster(cls, v):
-        return _validate_poster(v)
-
     # The bool-word check that used to live here as `@field_validator(*_BOOL_ENV_FIELDS)` now rides on
     # the `BoolEnv`/`BoolFlag`/`LiveSwitch` annotations themselves, so declaring a field bool and
     # validating it bool are the same act — a name can no longer be in one and missing from the other.
-
-    def poster_backend(self) -> PosterBackend:
-        v = (self.FANOPS_POSTER or "").strip()
-        if not v:
-            return "dryrun"
-        if v not in _VALID_BACKENDS:
-            _log.warning(
-                "ignoring unknown FANOPS_POSTER=%r (using dryrun); valid: %s", v, ", ".join(sorted(_VALID_BACKENDS))
-            )
-            return "dryrun"
-        return v  # type: ignore[return-value]
 
     def opt_on(self, raw: str, *, default: bool) -> bool:
         # Delegates to the shared parser. The local copy this replaced read an UNRECOGNIZED word as
@@ -332,8 +295,6 @@ class Settings(BaseModel):
         raw = dict(env if env is not None else os.environ)
         enriched = _enriched_env(raw)
         data = dict(enriched)
-        if v := data.get("FANOPS_POSTER"):
-            data["FANOPS_POSTER"] = _strict_field("FANOPS_POSTER", _strict_validate_poster, v)
         if v := data.get("FANOPS_HASHTAG_SCRAPE_DELAY"):
             data["FANOPS_HASHTAG_SCRAPE_DELAY"] = _strict_field(
                 "FANOPS_HASHTAG_SCRAPE_DELAY", _strict_validate_scrape_delay, v

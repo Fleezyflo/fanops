@@ -27,11 +27,10 @@ Because `FANOPS_ROOT` is shell-only, an interactive shell that never exported it
 
 The pump re-reads a hand-edited `.env` at every tick, and Studio when its Go-Live page opens; other long-lived processes need a restart. Studio go-live/autopilot dual-writes (`os.environ` + `.env`) are live at once.
 
-## Publish / live (the dryrun↔live boundary + credentials)
+## Publish / live (the switch + credentials)
 | Var | Default | Effect | Set |
 |---|---|---|---|
-| `FANOPS_LIVE` | derived | THE dryrun↔live switch (set only through `go_live`, confirm-gated) | S |
-| `FANOPS_POSTER` | `dryrun` | Legacy global poster backend: `dryrun`, `zernio` or `youtube`; it only reaches the platforms that backend publishes. Any other value reads as dryrun + a warning. Studio can UNSET (clear) only | .env |
+| `FANOPS_LIVE` | off | THE publish switch: while it is off nothing is sent (`publish/not_live`); an unknown word is off, with a warning. Set only through `go_live`, confirm-gated | S |
 | `ZERNIO_API_URL` | `https://api.zernio.com/v2` | Zernio API base (Instagram, TikTok) | .env |
 | `ZERNIO_API_KEY` | None | Zernio API key (write-only) | S |
 | `YOUTUBE_CLIENT_ID` | None | The Google OAuth client (Desktop app) every YouTube channel is connected through: `fanops youtube connect <handle>`, after the steps in README.md → Connecting YouTube. Absent -> no YouTube channel publishes | .env |

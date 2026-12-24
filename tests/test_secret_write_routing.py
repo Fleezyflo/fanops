@@ -96,10 +96,6 @@ def test_dual_write_does_not_scrub_env_when_keyring_write_vanishes(tmp_path, mon
         def get_password(service, username):
             return None  # ...but drops it
 
-        @staticmethod
-        def delete_password(service, username):
-            return None
-
     import importlib
     import sys
 

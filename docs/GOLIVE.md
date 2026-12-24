@@ -1,6 +1,6 @@
 # FanOps — Go-Live Runbook
 
-How to take FanOps from the offline `dryrun` default to actually publishing. Pick **one** of two
+How to take FanOps from its default, where nothing is sent, to actually publishing. Pick **one** of two
 publishing paths. Everything before the publish step is identical and runs offline with no account,
 key, or service.
 
@@ -37,7 +37,7 @@ fanops advance        # transcribe → moments gate
 fanops respond        # (llm responder) or answer the moments gate in Studio → Gates
 fanops advance        # render clips → captions gate
 fanops respond        # answer captions
-fanops advance        # crosspost → queue; in dryrun this writes payloads, posts NOTHING
+fanops advance        # crosspost → queue; while publishing is off this posts NOTHING
 ```
 
 Finished clips are real `.mp4`s in `MohFlow-FanOps/03_clips/` and visible in **Studio → Review**.
@@ -71,7 +71,7 @@ The full cold walkthrough is [`RUNBOOK.md`](RUNBOOK.md).
 
 **Go autonomous (optional):** `fanops autopilot` enables the `llm` responder durably (the pipeline
 answers its own moment/caption gates) **and** installs the supervising launchd daemon (every 10m,
-survives logout, restarts on crash). It is dryrun-safe — it only publishes once you've gone live above.
+survives logout, restarts on crash). It only publishes once you've gone live above.
 The pieces by hand: `fanops daemon install --interval 10m` / `fanops daemon status` / `fanops daemon stop`.
 
 That launchd loop is **the** autonomous publish+reconcile trigger: each fire's `fanops run` publishes
@@ -83,8 +83,8 @@ platform's own post id) or `failed`. Without the daemon installed, a due post fi
 ### A channel still routed to a retired backend
 
 A channel whose `backends` names a retired backend (`config.py::_RETIRED_BACKENDS`) loads and keeps its
-integration id, but routes nowhere: its posts stay `queued`, its metrics are skipped, and `FANOPS_POSTER`
-never bridges it. It does not block the other channels. `fanops doctor` warns and its Go-Live card names the
+integration id, but routes nowhere: its posts stay `queued` and its metrics are skipped.
+It does not block the other channels. `fanops doctor` warns and its Go-Live card names the
 fix (`accounts.py::retired_route_note`). Adopting the channel (Path A step 3, route confirm ticked) rewrites it
 to `zernio` and its Zernio id; `accounts.py::set_backend` refuses a retired backend. Details:
 [`design/zernio-switchover.md`](design/zernio-switchover.md#a-channel-still-routed-to-the-retired-backend).
@@ -99,7 +99,7 @@ no learning loop by definition.
 - Or CLI: `fanops publish-queue` lists the worklist; post each by hand, then
   `fanops resolve <post_id> published --url <permalink> --submission-id <real-id>`.
 
-Stays in `dryrun` (`FANOPS_POSTER=dryrun`) — nothing is ever transmitted automatically.
+Leave publishing off: nothing is ever transmitted automatically.
 
 ---
 
@@ -115,11 +115,11 @@ the platform reports).
 
 ## Rollback / safety
 
-- The default `dryrun` backend transmits nothing — exercise the entire flow offline first. An
-  unknown/typo'd `FANOPS_POSTER` falls back to dryrun (never a false LIVE banner).
-- `advance`/`run` refuse to start (exit 2) if the env would publish credentialless nothing (preflight).
-- **Back to dryrun anytime:** Go-Live → **Back to dryrun (stop publishing)** — the safe direction, no
-  confirm needed.
+- Publishing is off by default and then transmits nothing — exercise the entire flow first. A misspelled
+  `FANOPS_LIVE` is off too (never a false LIVE banner).
+- `advance`/`run` refuse to start (exit 2) while `claude` is not signed in on your Claude plan (preflight). A channel
+  whose provider has no key sends nothing: its posts stay `queued` and say why.
+- **Stop anytime:** Go-Live → **Stop publishing** — the safe direction, no confirm needed.
 - Every publish is crash-safe (submit intent persisted before the network call) and never blind-retries
   an ambiguous failure (no double-post).
 

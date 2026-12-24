@@ -97,5 +97,5 @@ with real numbers per clip. Until then it shows an honest empty state — that's
 | 2 (Upload) | only video files are accepted; oversize uploads re-render the panel with a "too large" note |
 | 6 (Adopt) | a YouTube channel is never in Discover → `fanops youtube connect <handle>` ([README](../README.md#connecting-youtube)) · Discover finds nothing → connect the account in Zernio first ([`design/zernio-switchover.md`](design/zernio-switchover.md#what-the-operator-does)) · a card names a retired route → adopt that channel with the route confirm ticked ([`GOLIVE.md`](GOLIVE.md#a-channel-still-routed-to-a-retired-backend)) |
 | 3/4 (Prepare) | no autopilot → the gates wait in the **Gates** tab |
-| 9 (Publish) | preflight refuses a live run with no key — Readiness shows what's unset |
+| 9 (Publish) | a channel whose provider has no key sends nothing; its posts stay queued and say so — Readiness shows what's unset |
 | 10 (Results) | empty is normal until the platform reports; come back later |

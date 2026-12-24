@@ -184,7 +184,7 @@ def test_real_transcript_drives_moment_and_real_clip_renders(tmp_path, monkeypat
     )
     assert "1080,1920" in out.stdout.replace(" ", "")
 
-    # answer captions for both surfaces, publish in dryrun (past base => due)
+    # answer captions for both surfaces; publishing is off (past base => due)
     clip_id = clip.id
     rid2 = latest_request_id(cfg, "captions", clip_id)
     response_path(cfg, "captions", clip_id).write_text(
@@ -199,16 +199,13 @@ def test_real_transcript_drives_moment_and_real_clip_renders(tmp_path, monkeypat
     s = advance(cfg, base_time="2020-01-01T00:00:00Z")
     # post-approval gate: the 2 posts are born awaiting_approval -> an unattended advance publishes none.
     assert s["posts"] == 2 and s["published"] == 0
-    # operator approves both. dryrun-boundary (M1): a dryrun (not-live) post is built + approved +
-    # scheduled but NEVER enters distribution — so the next pass publishes NOTHING and both posts stay
-    # `queued` (held at the processing<->distribution seam), never a phantom `published` row. This golden
-    # path proves the full real-toolchain pipeline UP TO the boundary; the live publish rail is covered by
-    # the live publish/track integration tests.
+    # operator approves both. Publishing is off, so the next pass sends NOTHING and both posts stay `queued`.
+    # This golden path proves the full real-toolchain pipeline up to the send.
     with Ledger.transaction(cfg) as led:
         for pid in list(led.posts):
             led.approve_post(pid, now_iso="2020-01-01T00:00:00Z")
     s = advance(cfg, base_time="2020-01-01T00:00:00Z")
     assert s["published"] == 0
     led = Ledger.load(cfg)
-    assert all(p.state is PostState.queued for p in led.posts.values())  # held at the boundary, not distributed
-    assert not any((p.public_url or "").startswith("dryrun://") for p in led.posts.values())  # no phantom url
+    assert all(p.state is PostState.queued for p in led.posts.values())  # nothing was sent
+    assert not any((p.public_url or "").startswith("file://") for p in led.posts.values())  # no phantom url

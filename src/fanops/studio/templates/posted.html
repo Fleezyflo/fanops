@@ -6,9 +6,9 @@
 {% block title %}Results{% endblock %}
 {% block body %}
   <h2>Results</h2>
-  <div class="mode-banner mode-{{ 'live' if cfg.is_live else 'dryrun' }}" data-testid="posted-mode-banner"
+  <div class="mode-banner mode-{{ 'live' if cfg.is_live else 'off' }}" data-testid="posted-mode-banner"
        role="status" aria-live="polite">
-    {% if cfg.is_live %}<strong>System mode: live</strong> — posts that ship reach the real platforms.{% else %}<strong>System mode: dryrun</strong> — nothing reaches the platforms. Flip live from <a href="{{ url_for('golive_connect') }}">Go Live</a>.{% endif %}
+    {% if cfg.is_live %}<strong>System mode: live</strong> — posts that ship reach the real platforms.{% else %}<strong>System mode: off</strong> — nothing reaches the platforms. Turn publishing on in <a href="{{ url_for('golive_connect') }}">Go Live</a>.{% endif %}
   </div>
   <p class="muted">Everything that has shipped — its live link and lift by variant{{ term('variant') }}. <strong>Post again ▾</strong> re-enters Review (same or other accounts).</p>
   {% include "_posted_panel.html" %}

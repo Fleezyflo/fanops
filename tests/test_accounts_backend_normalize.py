@@ -1,8 +1,6 @@
 """RC-3 (S02): a per-channel backend VALUE in accounts.json is normalized at the ONE load boundary and
-skip-and-flagged when unknown, so a hand-edit typo can never reach the six downstream resolvers that
-each mishandle an unknown differently (get_poster silently DryRuns on a LIVE system, get_media_uploader
-silently file://s it, others pass the raw string through). set_backend was the sole normalizer and it
-guards only the Studio/CLI write path; the hand-edited file (the documented operator channel) bypassed
+skip-and-flagged when unknown, so a hand-edit typo never reaches a resolver behind it. set_backend was the
+sole normalizer and it guards only the Studio/CLI write path; the hand-edited file (the documented operator channel) bypassed
 it entirely. Fix mirrors the sibling skipped_rows leniency (test_accounts_malformed_row).
 
 A RETIRED backend ("postiz", docs/design/zernio-switchover.md) is neither valid nor malformed: the live
@@ -130,15 +128,11 @@ def test_retired_backend_is_not_a_validate_problem(tmp_path):
     assert Accounts.load(cfg).validate() == []
 
 
-def test_retired_backend_resolves_to_no_provider(tmp_path, monkeypatch):
-    # No provider -> the publish layer skips the post (it stays queued) and metrics skip it. FANOPS_POSTER=zernio
-    # must NOT bridge it either: its integration id belongs to the retired backend, so Zernio would mis-target it.
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
-    cfg = Config(root=tmp_path)
+def test_retired_backend_resolves_to_no_provider(tmp_path):
+    # No provider -> the publish layer skips the post (it stays queued) and metrics skip it.
+    cfg = Config(tmp_path, env={"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "zk"})
     _retired(cfg)
     accts = Accounts.load(cfg)
-    assert accts.resolve_backend("perca.late", Platform.instagram) is None
     assert accts.effective_provider("perca.late", Platform.instagram) is None
     assert accts.channel_provider_if_ready("perca.late", Platform.instagram) is None
     assert accts.effective_provider("tk", Platform.tiktok) == "zernio"  # the other channel is untouched
