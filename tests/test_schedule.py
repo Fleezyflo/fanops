@@ -68,7 +68,7 @@ def test_an_approval_moves_no_other_post(tmp_path):
 def test_a_time_set_by_hand_survives_an_approval(tmp_path):
     """Its own, when it was set before the approval, and every later one of the account."""
     cfg = _cfg(tmp_path, mine=(WAITING, None), other=(WAITING, None))
-    _press(cfg, "/schedule/move/mine", new_time="2099-07-01T09:30")
+    assert "Moved to 2099-07-01 09:30 EDT." in _press(cfg, "/schedule/move/mine", new_time="2099-07-01T09:30")
     at = _times(cfg)["mine"]
     assert parse_iso(at) == datetime(2099, 7, 1, 13, 30, tzinfo=UTC)  # typed on the operator's clock
     (line,) = _lines(cfg, "moved")
@@ -149,7 +149,7 @@ def test_a_slot_that_passed_without_its_post_takes_no_place(tmp_path):
 
 def test_a_new_spread_says_so_for_each_post(tmp_path):
     cfg = _cfg(tmp_path, p=(QUEUED, "2026-01-01T00:00:00Z"), q=(QUEUED, "2099-06-06T12:00:00Z"), r=(WAITING, None))
-    _press(cfg, "/schedule/respread")
+    assert "Rescheduled 2 posts." in _press(cfg, "/schedule/respread")
     times = _times(cfg)
     assert {r["unit_id"]: (r["time"], r["by"]) for r in _lines(cfg, "slot")} == {
         "p": (times["p"], "respread"),

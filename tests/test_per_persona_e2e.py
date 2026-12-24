@@ -30,7 +30,6 @@ from fanops.timeutil import parse_iso
 from fanops.track import pull_metrics
 from tests.test_persona_fixtures import ensure_archetype_personas
 
-FIXED = "2026-06-21T00:00:00.000001Z"
 FIXED_DT = datetime(2026, 6, 21, tzinfo=UTC)
 
 

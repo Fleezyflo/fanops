@@ -663,26 +663,6 @@ def test_approve_as_is_route_approves_clean(tmp_path):
     assert led.moments["mom_1"].hook is None  # shipped clean — not restored
 
 
-# ---- P1: suggest/clear UI controls + the stale-input swap fix ----
-def _seed_awaiting(cfg, tmp_path, *, pid="p_aw"):
-    # an awaiting_approval post on the SAME clip as _seed, so /review shows it in the editable bucket.
-    _seed(cfg, tmp_path)
-    led = Ledger.load(cfg)
-    led.add_post(
-        Post(
-            id=pid,
-            parent_id="clip_1",
-            account="a",
-            account_id="1",
-            platform=Platform.instagram,
-            caption="AWAIT",
-            state=PostState.awaiting_approval,
-            scheduled_time=_z(NOW + timedelta(hours=5)),
-        )
-    )
-    led.save()
-
-
 def test_schedule_offers_a_time_and_the_way_back_to_review(tmp_path):
     cfg = Config(root=tmp_path)
     _seed(cfg, tmp_path)  # p_base/p_var are queued + editable

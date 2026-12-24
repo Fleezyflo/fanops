@@ -1165,7 +1165,6 @@ def test_review_card_surfaces_removed_hook(tmp_path):
     assert ed.hook_removed == "made it and lost everything"
 
 
-# ---- P1: suggest_time helper + suggested_time on read-models (per-account operator scheduling) ----
 def _post(account="a", platform=Platform.instagram, parent_id="clip_1"):
     return Post(
         id="p",

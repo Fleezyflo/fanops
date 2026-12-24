@@ -2775,14 +2775,6 @@
   "result": "None directly.",
   "useful": "Yes. It only stands for a port that answers."
  },
- "class:tests.test_studio_schedule_cockpit._Probe": {
-  "hash": "a989b2d539d661b39fe2317c743ce9cab1d6f3e55fe056e1118e03fef7dc90b9",
-  "stage": "schedule",
-  "works": "Stands in for an HTTP answer with a status, a body and a text.",
-  "used": "Used by `test_publish_due_bucket_blocks_when_zernio_unhealthy`.",
-  "result": "None directly.",
-  "useful": "Partly. It works, but nearly the same class is written out in dozens of test files. One shared helper would do."
- },
  "class:tests.test_studio_upload._Up": {
   "hash": "189f1180ec6505cde0c6f7eaa6fa921276add008d069e019d1a1182f0bec2b66",
   "stage": "ingest",
@@ -5288,7 +5280,7 @@
   "useful": "Yes. Since a post without three tags is held, every test that expects a send needs it."
  },
  "module:tests.test_account_first_e2e": {
-  "hash": "f93c9b8bd188ccd495a5e757ddf2078592e98492f7b385851b71c688c2562118",
+  "hash": "6cca6bfcaea5501fa15edc9a8ae3d47da06c8035835d2c9deaf083e3d8d8f5cf",
   "stage": "ingest",
   "works": "Follows a named upload for one account from the video to an approved post with a time.",
   "used": "Runs on every pull request. Most of its calls go to `batches`.",
@@ -6600,7 +6592,7 @@
   "useful": "Yes. The same post is sent without the pause, which proves that the pause is what holds it."
  },
  "module:tests.test_per_persona_e2e": {
-  "hash": "ec70e79a5c5bf14af948bca47a7b31ebf9be6be9394f494011dc975e673732c4",
+  "hash": "df0ab350c59478e64c4492cfdc4b85ceef28d1490f6f63fd6493ab01c7b61982",
   "stage": "moments",
   "works": "Follows two personas from the choice of moments to posts, and a measured result back to its hook.",
   "used": "Runs on every pull request. Most of its calls go to `agentstep`.",
@@ -7104,7 +7096,7 @@
   "useful": "Yes. An AI session takes its result as proof that it is done. `has_conflict_markers` is called only here."
  },
  "module:tests.test_repost_anywhere": {
-  "hash": "0c922e959f3c34a2e83cb68440d944ca26518b2bb85c3b26988f7b99607bb7ac",
+  "hash": "087b7b9ec783240bac291141a6208da0ee736abe2231dbb52c7f3838b0a5c486",
   "stage": "publish",
   "works": "Checks sending a clip again, on the same account or on others, always as a new post that waits for approval.",
   "used": "Runs on every pull request. Most of its calls go to the Studio.",
@@ -7456,7 +7448,7 @@
   "useful": "Partly. It overlaps with `test_studio_account_filter` and `test_studio_global_toggle`."
  },
  "module:tests.test_studio_actions": {
-  "hash": "51afc38b5e8137171c2d1d016f8bfc8d6473d3b10c0d74a7ccb6581df936931a",
+  "hash": "de57f17eb10332efc41fad3ca4d31ee569245ee6ffdf23ba1a9e48dccbe9c78e",
   "stage": "schedule",
   "works": "Covers the actions behind the buttons: times, sending, editing, hooks and sending back, with every refusal.",
   "used": "Runs on every pull request.",
@@ -7464,7 +7456,7 @@
   "useful": "Yes. It is the widest test of the Studio's write side."
  },
  "module:tests.test_studio_app": {
-  "hash": "e6d9bfd118adf010197c1cc28781bb783c827a7f49093be8c62124c039d56f23",
+  "hash": "ca197edd007ae7a247a5fe427ae2e8f803011b8c2bb19fa403e8a67657febff6",
   "stage": "studio",
   "works": "Opens every page and many states of it: empty, broken, daemon off, unknown ids, files that are missing.",
   "used": "Runs on every pull request. Most of its calls go to the Studio.",
@@ -7656,7 +7648,7 @@
   "useful": "Partly. It repeats much of `test_nav_consolidation`."
  },
  "module:tests.test_studio_ops_flow": {
-  "hash": "716c6759dd0e3982a52912139cb0acbc772b5e5ee99e508660749179893519dd",
+  "hash": "bd3c49d93ef44e51cdea731cddf3788bfeb0e45053c08f69f65a36dd4b835eaf",
   "stage": "studio",
   "works": "A collection: where approving leads, when sending is refused, the next slot, and the strip of open sends.",
   "used": "Runs on every pull request.",
@@ -7808,7 +7800,7 @@
   "useful": "Yes. These are the actions the operator starts most work with."
  },
  "module:tests.test_studio_schedule_cockpit": {
-  "hash": "f9839c0c01bb25f74169ffad93e7ba24642feedab5e1e2864e67f48e66c87788",
+  "hash": "3f3c82cfa6420406298d7bda3ddcacb34cb590d3a92e8b5502289a19e32edd08",
   "stage": "schedule",
   "works": "Checks the Schedule page: moving a post, a new spread for all, sending back, and refusing to send while Zernio is down.",
   "used": "Runs on every pull request. Most of its calls go to the Studio.",
@@ -7864,7 +7856,7 @@
   "useful": "Yes. It is input from outside, and the path checks are tested hard."
  },
  "module:tests.test_studio_views": {
-  "hash": "c51249b05467efa10aa1bdb518abdb4da994fdf1f4b240b69f6afc3ceac6c96d",
+  "hash": "51cb045bb7d9e411872373d716776b2095ca946176e8915d88a82a6c2a591b03",
   "stage": "studio",
   "works": "Covers what the pages compute: groups on Review, rows on Schedule and Results, previews, and broken data.",
   "used": "Runs on every pull request. Most of its calls go to `accounts`.",
@@ -11208,7 +11200,7 @@
   "useful": "Yes. Whoever puts a post into the queue takes the time from here, so gap and daily limit hold on every way in."
  },
  "module:tests.test_schedule": {
-  "hash": "eae6d8d626aa876cab5279d1c95c313c6d86e3bf9a247f95f0ee36b0c57e03db",
+  "hash": "6971c583f278e80b392b5489ef702c898b2fe984c23dbda251d2a7d9f9792e9b",
   "stage": "schedule",
   "works": "Checks through the pages' own addresses who gets a time and who keeps one: an approval moves no other post, a time set by hand stays, a new post has none. And that gap and daily limit hold around what the account has sent and queued.",
   "used": "Runs on every pull request. Most of its calls go to `schedule` and the Studio.",

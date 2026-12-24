@@ -4,14 +4,12 @@ import json
 import pytest
 
 pytest.importorskip("flask")
-from datetime import UTC, datetime
 
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, ErrorKind, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.studio import actions_publish, views_home
 
-_NOW = datetime(2026, 6, 15, 12, 0, tzinfo=UTC)
 _FUTURE = "2099-06-06T12:00:00Z"
 _PAST = "2020-06-06T12:00:00Z"
 

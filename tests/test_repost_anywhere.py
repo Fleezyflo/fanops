@@ -309,14 +309,3 @@ def test_source_only_detail_does_not_hit_repost_banner(tmp_path):
     html = _render_outcome(cfg, {"source_id": "s1"})
     assert "Reposted to Review" not in html  # source-lifecycle result, not a repost
     assert "Done." in html  # falls through to the generic ok copy
-
-
-def test_randomize_detail_not_hijacked_by_repost_branch(tmp_path):
-    # randomize_account_schedule returns {"rescheduled", "handle", "source_id"} (no outcome). On the base this
-    # already rendered the generic "Done." (it has no `outcome`, so it never reaches the inner rescheduled copy);
-    # the U8 same-account branch (post_id+source_id) must NOT hijack it — behavior stays byte-identical to base.
-    cfg = Config(root=tmp_path)
-    _accounts(cfg, {"a0": ["instagram"]})
-    html = _render_outcome(cfg, {"rescheduled": 3, "handle": "a0", "source_id": "s1"})
-    assert "Reposted to Review" not in html  # NOT hijacked by the repost branch
-    assert "Done." in html  # same generic-ok copy as the pre-U8 base

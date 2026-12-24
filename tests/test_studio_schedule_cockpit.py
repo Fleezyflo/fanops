@@ -169,16 +169,6 @@ def test_schedule_move_route_reschedules_and_rerenders_panel(tmp_path):
     assert b"09:00" in r.data
 
 
-class _Probe:
-    def __init__(self, code, body=None, text=""):
-        self.status_code = code
-        self._b = body if body is not None else {}
-        self.text = text
-
-    def json(self):
-        return self._b
-
-
 def test_schedule_due_lane_badges_due(tmp_path):
     cfg = Config(root=tmp_path)
     _seed(cfg, pid="p1", when=_z(_NOW - timedelta(hours=1)))

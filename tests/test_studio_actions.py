@@ -237,7 +237,7 @@ def test_reschedule_uses_operator_local_days_without_cap_refusal(tmp_path, monke
     assert res.ok is True
 
 
-# ---- P1: clear_time (atomic unapprove-then-clear for queued) ----
+# ---- P1: a waiting post ----
 def _seed_awaiting(cfg):
     led = Ledger.load(cfg)
     led.add_post(
