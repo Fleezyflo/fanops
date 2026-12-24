@@ -248,7 +248,7 @@ def _promote_bound_publish(
         upd["published_at"] = iso_z(now)
     led.posts[post.id] = post.model_copy(update=upd)
     led.set_post_state(post.id, PostState.published, error_reason=None)
-    _archive_published(cfg, led.posts[post.id])
+    _archive_published(cfg, led, led.posts[post.id])
     log("reconcile", post.id, "published", auto_bind=True)
     return True
 
@@ -313,7 +313,7 @@ def apply_published_resolve(
             upd["published_at"] = iso_z(now)
         led.posts[post_id] = p.model_copy(update=upd)
         led.set_post_state(post_id, PostState.published, error_reason=None)
-        _archive_published(cfg, led.posts[post_id])
+        _archive_published(cfg, led, led.posts[post_id])
         return True, ""
     if not sid or not is_real_submission_id(sid):
         auto_bind_submission_for_post(cfg, led, post_id)
@@ -334,7 +334,7 @@ def apply_published_resolve(
         upd["published_at"] = iso_z(now)
     led.posts[post_id] = p.model_copy(update=upd)
     led.set_post_state(post_id, PostState.published, error_reason=None)
-    _archive_published(cfg, led.posts[post_id])
+    _archive_published(cfg, led, led.posts[post_id])
     return True, ""
 
 
@@ -1041,7 +1041,7 @@ def reconcile_posts(
             led.set_post_state(post.id, PostState.published)
             if new_sub is None:  # published but still no real id -> attribution can't bind
                 log("reconcile", post.id, "published_no_real_id")  # first-class: a logged outcome, not silence
-            _archive_published(cfg, led.posts[post.id])  # CULM-Q3: archive includes reconcile-recovered posts
+            _archive_published(cfg, led, led.posts[post.id])  # CULM-Q3: archive includes reconcile-recovered posts
             log("reconcile", post.id, "published")
         elif status == "failed":
             if post.state in (PostState.failed, PostState.error):

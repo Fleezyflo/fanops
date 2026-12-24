@@ -182,7 +182,7 @@ def _seed_cap_reuse(cfg, *, window, cut_seconds):
             state=ClipState.queued,
             cut_seconds=cut_seconds,
         )
-        clip.meta_captions = {"b/instagram": {"caption": "reuse me", "hashtags": ["#x"]}}
+        clip.meta_captions = {"b/instagram": {"caption": "reuse me"}}
         led.add_clip(clip)
 
 

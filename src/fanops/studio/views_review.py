@@ -102,9 +102,6 @@ class SurfacePost:
     day: str | None = None  # Phase 4 pivot: the owning card's day LABEL (ReviewCard.day — see
     # _card_day), set only on the account-pivot flat rows for the running
     # day header. None elsewhere.
-    tag_sources: dict = field(default_factory=dict)  # {tag: source} for the tags this surface will send.
-    # Ingest writes "lock". {} when the entry has none
-    # -> the chip row does not render.
     thumb_url: str | None = None  # lazy preview poster for the account-pivot row (/clip-thumb/{clip_id})
     ready: bool | None = None  # publish_readiness advisory (editable surfaces only)
     ready_reason: str | None = None  # WHY not ready (oversize cap, hook drift, …)
@@ -230,24 +227,6 @@ def _cast_cause(led: Ledger, post, affinities) -> str | None:
     return None
 
 
-def _send_tag_sources(tags, entry, *, youtube: bool) -> dict:
-    """Sources for the chips `send_caption` will send. Keys are those tags; each value is `lock`.
-
-    Use the entry's stored source when it is already `lock` (including a `#tag` key for a bare
-    YouTube label). Do not invent a source for an IG/TT tag the entry does not carry. YouTube
-    labels are the chips, so each label that will be sent is `lock` and the row matches the tags.
-    """
-    raw = entry.get("tag_sources") if isinstance(entry, dict) else None
-    if not isinstance(raw, dict):
-        raw = {}
-    out = {}
-    for t in tags:
-        hashed = f"#{t}" if isinstance(t, str) and not t.startswith("#") else t
-        if raw.get(t) == "lock" or raw.get(hashed) == "lock" or youtube or t in raw:
-            out[t] = "lock"
-    return out
-
-
 def _operator_hook(mom) -> str | None:
     if mom is None:
         return None
@@ -319,12 +298,11 @@ def _surface(post, *, persona, now: datetime, cfg: Config, led: Ledger, affiniti
 
     # Chips, hashtags, and approve_caption are what send_caption will send, decided over the same reads
     # and clock as the hold, so each chip shows the number tag_line ranked it by (in its platform's unit).
-    # The operator caption is the sentence (_lineage_bits / Post.caption, or the
-    # seed sentence when the post line is tags-only) — not the composed wire, on every platform.
+    # The operator caption is the sentence (Post.caption, or the clip's own sentence when the
+    # post line is tags-only) — not the composed wire, on every platform.
     reads = reads if reads is not None else _reads(cfg)
-    _text, _tags, _entry = send_caption(cfg, led, post, reads=reads, now=now)
+    _text, _tags = send_caption(cfg, led, post, reads=reads, now=now)
     _display = split_posted_caption(_text)[0]
-    tag_sources = _send_tag_sources(_tags, _entry, youtube=post.platform.value == "youtube")
     _plat = post.platform.value
     shipped_tags = [
         TagMetric(
@@ -365,7 +343,6 @@ def _surface(post, *, persona, now: datetime, cfg: Config, led: Ledger, affiniti
         preview_media_url=_preview_media,
         length_label=f"{seconds:.0f}s" if seconds else None,
         cast_cause=cast_cause,
-        tag_sources=tag_sources,
         thumb_url=f"/clip-thumb/{post.parent_id}",
         ready=ready,
         ready_reason=ready_reason,

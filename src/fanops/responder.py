@@ -62,21 +62,13 @@ def screen_model_text(obj):
         hook = sanitize_generated_text(h) if h else None
         return obj.model_copy(update={"hook": hook})
     if isinstance(obj, CaptionSet):
-        items = [
-            item.model_copy(
-                update={
-                    "caption": sanitize_generated_text(item.caption) or "",
-                    "hashtags": [sanitize_generated_text(t) or "" for t in (item.hashtags or [])],
-                }
-            )
-            for item in obj.items
-        ]
+        items = [item.model_copy(update={"caption": sanitize_generated_text(item.caption) or ""}) for item in obj.items]
         return obj.model_copy(update={"items": items})
     return obj
 
 
 # Agent gates: `moments` (M1b pass 1 — pick the WINDOWS, sees whole-source frames), `moment_hooks` (pass 2 —
-# the vision hook AUTHOR, sees the PICKED WINDOW's frames), and `captions` (sentence + lock tags, sees that
+# the vision hook AUTHOR, sees the PICKED WINDOW's frames), and `captions` (the sentence, sees that
 # same window's frames). These gates attach `frames` as images. (The moment_casting per-account SELECTION
 # gate was removed in P11/MOL-152.)
 _SCHEMA = {"moments": MomentDecision, "moment_hooks": MomentHookDecision, "captions": CaptionSet}

@@ -24,7 +24,6 @@ from fanops.studio import (
     views_common,
     views_review,
 )
-from fanops.studio.actions_edit import text_for_caption_edit
 from fanops.studio.app_request import (
     _account_all_arg,
     _account_arg,
@@ -408,12 +407,7 @@ def register_review_routes(app, cfg):
 
     @app.post("/caption/<post_id>")
     def do_caption(post_id):
-        raw = request.form.get("caption", "")
-        led = Ledger.load(cfg)
-        post = led.posts.get(post_id)
-        if post is not None:
-            raw = text_for_caption_edit(cfg, led, post, raw)
-        result = actions_edit.edit_caption(cfg, post_id, raw)
+        result = actions_edit.edit_caption(cfg, post_id, request.form.get("caption", ""))
         if _focus_arg():
             return _review_panel(result=result)
         return render_template("_result.html", result=result)

@@ -61,7 +61,7 @@ def _seed_minimal_ledger(cfg: Config) -> Clip:
         )
     )
     clip = Clip(id="clip_1", parent_id="mom_1", path="/clip_1_9x16.mp4", state=ClipState.captioned)
-    clip.meta_captions = {"a/instagram": {"caption": "c", "hashtags": []}}
+    clip.meta_captions = {"a/instagram": {"caption": "c"}}
     led.add_clip(clip)
     led.save()  # PERSIST. Without this the source/moment/clip died with this local instance and every
     return clip  # caller's own `led.save()` wrote a post whose parent clip row did not exist.

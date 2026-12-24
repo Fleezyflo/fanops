@@ -64,9 +64,9 @@
   "useful": "Yes. It is small, and it keeps the right channel id beside the right platform."
  },
  "class:fanops.caption_compose.SendDecision": {
-  "hash": "7ee56b82fea9e7da809afb6f3f40a2b72e342c2a8355e9dce5a3b189e4922eb9",
+  "hash": "06b42d746856566f0c52551af3fa9ea148b82c62522839f74921ee7f079c58bc",
   "stage": "caption-tags",
-  "works": "Text, tags, the reason for a hold, and the caption entry it came from.",
+  "works": "Text, tags, and the reason for a hold.",
   "used": "`send_decision` returns it to the claim, the pages and `retag_live_posts`.",
   "result": "The claim stores exactly this text on the post before it sends.",
   "useful": "Yes. Decision and send cannot drift apart."
@@ -768,12 +768,12 @@
   "useful": "Yes. This is how the operator aims a video at chosen accounts. `burn_subs` stays only so old rows load."
  },
  "class:fanops.models.CaptionItem": {
-  "hash": "62e85a54cd3533bdc87314de37fac48084382e6d7c5e6236654d4520e9cab62e",
+  "hash": "fe60245d7c7eecb0a9f0957e88507fdf5055c084cf45d8555f330ad646225f73",
   "stage": "caption-tags",
-  "works": "One caption for one account and platform: the sentence, a list of hashtags and the language the model says it wrote in.",
+  "works": "One caption for one account and platform: the sentence and the language the model says it wrote in.",
   "used": "`caption.ingest_captions` compares the language with the video's, screens the text for brand risk and stores it on the clip.",
   "result": "Becomes the sentence under the post.",
-  "useful": "Partly. The sentence ships. The hashtags do not: `tag_line` picks the three posted tags when a post is sent, so the model's own tags only fill a stored field."
+  "useful": "Yes. It holds what the post needs and nothing else; `tag_line` finds the three hashtags when the post goes out."
  },
  "class:fanops.models.CaptionRequest": {
   "hash": "b92b12b60bb7d5a2bc76f2822f7fccbe2265d696bcefbda9bbd31b377d28613f",
@@ -792,7 +792,7 @@
   "useful": "Yes. A caption that is missing, or written for a surface nobody asked for, puts the clip on hold instead of letting it post without text."
  },
  "class:fanops.models.Clip": {
-  "hash": "3b5323ff873954016f34be5393aa1bbf2bd629904128301da4aec6552b232828",
+  "hash": "75a9b95f10489877652fbb38023d003dbeb63e6b9085792212454cdab9e68cbc",
   "stage": "ledger",
   "works": "One rendered mp4 of a moment: path, state, the captions per account and platform, the cached upload link, and `hook_burn_failed` when the hook is missing from the picture.",
   "used": "`clip.render_moment` creates it. Captions, crosspost, publish and the Studio preview read it. The ledger holds [[rows:clips]] of them.",
@@ -896,12 +896,12 @@
   "useful": "Yes. Every one of them has a service that publishes it."
  },
  "class:fanops.models.Post": {
-  "hash": "cf354f11120fa6d249fc005a56192091c3aac1ed91ef84b058398e8c92dbf8d0",
+  "hash": "562a3d669f1b2555b277773d5320ab434ab5cf27e1eca32d9f4ba593cf06cf00",
   "stage": "ledger",
   "works": "One clip on one account and platform: caption, time, state, the service's id, the public link and the metrics over time. A validator refuses `published` without an https link.",
   "used": "Crosspost and the Studio's repost actions create it. Publish, reconcile and metrics fill it in. The ledger holds [[rows:posts]] of them.",
   "result": "The unit that is approved, published and measured.",
-  "useful": "Yes. Publishing and results both work on it. `postiz_state`, `ig_confirm_failopen_count`, `first_frame_kind`, `clip_profile`, `top_bias`, `publish_hour` and `publish_dow` stay only so old rows load."
+  "useful": "Yes. Publishing and results both work on it. `hashtags`, `postiz_state`, `ig_confirm_failopen_count`, `first_frame_kind`, `clip_profile`, `top_bias`, `publish_hour` and `publish_dow` stay only so old rows load."
  },
  "class:fanops.models.PostState": {
   "hash": "95a437c1519a3f26756fda52a3300ab4970f43106cf7b0dc56ac737672edeaf1",
@@ -1376,7 +1376,7 @@
   "useful": "Yes. The reason for the pick is on it, which is what one needs to judge the pick."
  },
  "class:fanops.studio.views_review.SurfacePost": {
-  "hash": "779b968eeb736520e4ed4d331ddf0775617011cca84dfdfd72a97bdf40eb9d49",
+  "hash": "2a5fd9b1b318fa807c3180968eca57ce814686544d24eaf1d102beeb5a4ada28",
   "stage": "review",
   "works": "One waiting post as Review shows it: text, tags, time, player, hook, and why it was made this way.",
   "used": "Built for every post on a card or in the feed.",
@@ -2631,30 +2631,6 @@
   "result": "None directly.",
   "useful": "Yes. It shows that the guard works."
  },
- "class:tests.test_posted_caption_chain._Client": {
-  "hash": "11e9d7dd081a978426ed73a0ef590d22f0c10df9d400093021128a813f72a669",
-  "stage": "caption-tags",
-  "works": "The shared fake client with fixed search results.",
-  "used": "Used by `test_finished_empty_lock_forecasts_the_bare_sentence_and_holds` and `test_lock_to_vendor_is_one_sentence_and_those_tags`.",
-  "result": "None directly.",
-  "useful": "Yes. It builds on the shared one instead of copying it."
- },
- "class:tests.test_posted_caption_chain._Hit": {
-  "hash": "289616a5f5fb1006c2731e69a4ad761df59ad30b0b78d779d85f80d3d7d48414",
-  "stage": "caption-tags",
-  "works": "A search hit with only a name.",
-  "used": "Used by `test_finished_empty_lock_forecasts_the_bare_sentence_and_holds` and `test_lock_to_vendor_is_one_sentence_and_those_tags`.",
-  "result": "None directly.",
-  "useful": "Yes. It is one field."
- },
- "class:tests.test_posted_caption_chain._R": {
-  "hash": "d7e745e805182210a89faab6566e7900bcb5338d2c33a695caba4e7e7a059d68",
-  "stage": "caption-tags",
-  "works": "Stands in for an HTTP answer with a status and a JSON body.",
-  "used": "Used by `_vendor_text` and `_zernio_leg`.",
-  "result": "None directly.",
-  "useful": "Partly. It works, but nearly the same class is written out in dozens of test files. One shared helper would do."
- },
  "class:tests.test_produce.test_produce_one_returns_error_when_whisper_fails.fake_whisper.R": {
   "hash": "6af3a18f82438fec462a5a209c867f668b1fc26348c5812b4c59a800de2ac452",
   "stage": "clip-render",
@@ -2792,9 +2768,9 @@
   "useful": "Partly. It does its job. `subprocess.CompletedProcess` from the standard library is the same thing, and other tests already use it."
  },
  "class:tests.test_recaption._FakeResponder": {
-  "hash": "ee55dd3112838fb39e034517205dae103276f11155b9060b6da10787bc861fae",
+  "hash": "ee380fc97c89eadd8def5e393068204b5991571d279d2343861c68491ada4d7d",
   "stage": "caption-tags",
-  "works": "A responder that answers each caption request with fixed tags.",
+  "works": "A responder that answers each caption request with a fixed sentence.",
   "used": "Used by several tests of its file, such as `test_account_filter_does_not_walk_other_handles`.",
   "result": "None directly.",
   "useful": "Yes. It goes through the same files as the real one."
@@ -4400,15 +4376,15 @@
   "useful": "Partly. The first function is in use. The second runs only with `FANOPS_QUEUE_GATE` off, and that is now [[toggle:FANOPS_QUEUE_GATE]]."
  },
  "module:fanops.caption": {
-  "hash": "4f21fa84b37a2070a336bd349918cce42a75dcfecb61c5a0c046dbc835bee571",
+  "hash": "05eb92640d16f74624af193ec2a7e2693f47da6601c59fbd5a9fbf881272d95a",
   "stage": "caption-tags",
   "works": "`request_captions` writes one question per clip: the pick's reason, what is said, stills, the voice of each account. `ingest_captions` checks each answer for language, tone and missing accounts, stores it on the clip, or holds the clip with a reason.",
   "used": "The tick asks for every account and platform that has no caption yet: [[log:captions/request_refreshed]].",
   "result": "The sentence above the tags in every post.",
-  "useful": "Yes. Two leftovers: it still asks for hashtags and stores them, although `tag_line` alone decides the posted ones; and a missing answer for one account is stored under the reason `caption_missing_language`, which names something else."
+  "useful": "Yes. One leftover: a missing answer for one account is stored under the reason `caption_missing_language`, which names something else."
  },
  "module:fanops.caption_compose": {
-  "hash": "b68512699388fd312b063969cd37481ff199c83d6808e51e2ed73c9f504fbb18",
+  "hash": "2516eaec0df487f8007b0c55a1c4e9d770e92d47036fce1afb00e946f461f154",
   "stage": "caption-tags",
   "works": "Puts sentence and tags together, tags last or, for YouTube, first. `send_hold` says whether a post may go out: its hook must be in the video and its three tags complete. `caption_shown` returns what was really sent.",
   "used": "The claim in `post.run`, the senders, the search in `reconcile`, and every page that shows a post.",
@@ -4416,12 +4392,12 @@
   "useful": "Yes. It is the one answer to \"may this go out, and with which text\". Every hashtag stored in an old caption is removed on the way."
  },
  "module:fanops.caption_ingest": {
-  "hash": "6d42188b087431c03f81a4483a24895e0f3817504088d70f98792ee5407c323d",
+  "hash": "51a5e0c46d06b6457d3940c8b25d6f3d618ed89589b2f8937e3ef4d5453ae021",
   "stage": "caption-tags",
   "works": "Small checks for captions: words that sound like begging or like a label, captions that are only hashtags, the base form of a language, and reading back what was asked.",
   "used": "`caption`, `caption_compose`, `moments` and the caption editor.",
   "result": "No caption begs, and none is empty of words.",
-  "useful": "Yes. The word lists can be replaced in `tuning.json`. Of the five values `_request_surfaces` returns, the intake uses two."
+  "useful": "Yes. The word lists can be replaced in `tuning.json`."
  },
  "module:fanops.cli": {
   "hash": "aeb55640d7aa192c34c6e1048b70f30aa38d123e380f4355f53218bc87dfbdb8",
@@ -4504,7 +4480,7 @@
   "useful": "Yes. Two of its functions, `write_bytes_atomic` and `load_validated`, have only test callers. The docstring still describes the ledger's old JSON writer."
  },
  "module:fanops.crosspost": {
-  "hash": "c738bfdc9e79c3539eb5225173f0523cd414a1380d3b7cd0c2b335e2b48bdbb8",
+  "hash": "041402c360fc51c6b3e6c7d4aa16f0d319cf843d8611b3c8789763f753efc653",
   "stage": "review",
   "works": "For each captioned clip, `crosspost_clips` makes one post per account and platform that owns the clip's moment (`affinity_admits`), in the state `awaiting_approval`. The id comes from clip and channel, so a second pass makes nothing twice. A clip longer than the platform allows is skipped.",
   "used": "The pass calls it after the captions. Channels it passed over: [[log:crosspost/skipped_surface]]. The caption request asks it which accounts a clip is for; the Studio takes its suggested times and its rule which clips are ready from here.",
@@ -4624,12 +4600,12 @@
   "useful": "Yes. The requests run in the logins of the fan accounts themselves, so a lock would cost a channel. One docstring still says that the daily count blocks nothing; it does."
  },
  "module:fanops.hashtags": {
-  "hash": "4394d66441c7f030ce8cd60e01d4d0aa9d73b4aa63abea9fb6d29d7cc8ee44d6",
+  "hash": "fac62af8201ec6a5adda8b6718fa9758350b6c1f3f4cf6a68a4629973af6453f",
   "stage": "caption-tags",
   "works": "The basics for tags: one way of writing a tag, the reader of `hashtags.json`, orders by likes or by size, and a check that refuses nonsense.",
-  "used": "Nearly every tag module, the captions, the personas and the hashtag page.",
+  "used": "The tag modules, the personas and the hashtag page.",
   "result": "A tag is written and compared the same way everywhere.",
-  "useful": "Partly. `norm_tag`, `load_measurements` and `tag_defect` are needed. `ship_from_lock` and the locks it reads choose tags that are stored and never posted. `lock_from_shortlist` is test-only, `_rank_field` is dead."
+  "useful": "Partly. `norm_tag`, `load_measurements` and `tag_defect` are needed. The locks it reads choose tags that are never posted. `lock_from_shortlist` is test-only, `_rank_field` is dead."
  },
  "module:fanops.health": {
   "hash": "8a5dfe8af012565adfbfe38712a3091fc7fd37c8e56d056311cc87b7058d6b03",
@@ -4832,7 +4808,7 @@
   "useful": "Unproven. The rows are written and never used, except that `fanops track` counts the new ones. Keep them only if somebody will draw growth curves: a pull brings totals, never past values."
  },
  "module:fanops.models": {
-  "hash": "0477267f659761a149d8c81466667aee638bef6d2cbb704f6150ffda71fb317d",
+  "hash": "b76f6ec32d9507fdd3df267e86a4e69a781a9061c48713475efd51d43e305373",
   "stage": "ledger",
   "works": "Pydantic models for the ledger's units and for the model's questions and answers, with their state enums. Rules sit in the types: a `published` post needs an https link, and a pick has at most one owner.",
   "used": "Nearly every module imports it, and each ledger load builds every row through it.",
@@ -4864,7 +4840,7 @@
   "useful": "Not today. It waits for the data folder to move, and is needed then, because rendering uses the stored paths as they are. Run it after the old folder is gone: while a file still exists there, its path stays."
  },
  "module:fanops.persona_directives": {
-  "hash": "2320b7247b9b10cb987cb1bb57f111885f5d6ffeb0beca8f7050734beb96aba3",
+  "hash": "6701fb422570842b11ddcd159b3cb52348160e5a0363f4ea7702df2ebe6ef1a5",
   "stage": "moments",
   "works": "Turns a persona's fields into the texts for picks, hooks and captions, and builds the explanation on the Personas page.",
   "used": "Each caption request takes the account's voice from it: [[log:captions/request_refreshed]]. A new video takes the pick rule too. The page shows `compose_breakdown` and `manifest`.",
@@ -4880,7 +4856,7 @@
   "useful": "Partly. One table instead of copies is right, but it misleads: `hook_angle` is said to steer the hook, which it does not. `INTENSITY_TIERS` and `all_channels` have no use."
  },
  "module:fanops.persona_research": {
-  "hash": "348797d12867e7c0e54eff2485c2cf0720fef6ddcdeca908f3c904aa3b4ed8a5",
+  "hash": "4ac0745a6c6fd3900f64a6b0b7813f00a8295cbee972c57404da75a59718172c",
   "stage": "config",
   "works": "`niche_terms` cleans a persona's niche words into the form of a tag.",
   "used": "The Personas page shows them. The only other reader is the hashtag harvest in `refresh_store`, and only tests call that.",
@@ -4896,7 +4872,7 @@
   "useful": "Partly. The writers do their job. They insist on a `niche`, which no running code uses. `ensure_baked_personas`, `apply_auto_corpus` and `_CORPUS_CAP` are for tests only."
  },
  "module:fanops.personas": {
-  "hash": "acb4180c4926a157c01676b4ef8299e3c6036a1b0154c410f009a12c2b977e09",
+  "hash": "10fc81eb5b7137f853f64624f91a822f5f6d00af119a2023ee792683b4c1b687",
   "stage": "config",
   "works": "Reads `personas.json` into `Persona` records. A bad row is skipped, kept in `skipped_rows` and logged; a broken file raises `ControlFileError`.",
   "used": "`Accounts.load` copies the fields of each linked persona onto its account, so every pass reads it. `doctor` reports skipped rows.",
@@ -4992,12 +4968,12 @@
   "useful": "Yes. Nothing else needs to know which providers there are."
  },
  "module:fanops.post.publish_archive": {
-  "hash": "52ef5614a504108ed4f63bb2cb734efe2e4ce5d9d65ea9f23f0bcd7bb78b3561",
+  "hash": "713459f0848c00e5b4183f6b8c871503e21e8287b69b32b8c4f9767eb2a2f434",
   "stage": "publish",
   "works": "Writes one JSON file per published post into a folder for its day: text, tags, hook, link and times. A failure is logged and never stops the post.",
   "used": "`post.run` and `reconcile` call it when a post is confirmed. The Results page adds the records whose post is gone from the ledger.",
   "result": "A history of what went out that does not depend on the ledger.",
-  "useful": "Yes. It holds posts the ledger no longer has. One waste: it loads the whole ledger again for each record."
+  "useful": "Yes. It holds posts the ledger no longer has."
  },
  "module:fanops.post.publish_errors": {
   "hash": "41e40206985147fe2b35d7bde597ecc11736a533339f557f41a319179b41ffb0",
@@ -5016,7 +4992,7 @@
   "useful": "Yes. Because the times come from the common spread, a failure no longer ends in a burst of posts."
  },
  "module:fanops.post.run": {
-  "hash": "69c7563f9d388ff7497624d261c77aff1f27b0512ede322fc6076c78102018e3",
+  "hash": "8e064f28c9379db5c24a271beeab7802a8d9eed62def3c118e43b028b451b23b",
   "stage": "publish",
   "works": "`publish_due` takes the approved posts whose time has come, drops those that may not go out, and sends the rest one by one: claim in a short transaction, send without a lock, store the outcome. Posts that are long overdue get a new time instead. While publishing is off it only logs how many are due.",
   "used": "Every tick and the Studio's publish buttons. Channels passed over for lack of a provider: [[log:publish/no_provider]]. Overdue posts moved: [[log:publish/catch_up_respread]].",
@@ -5064,15 +5040,15 @@
   "useful": "Partly. Both texts work. They ignore part of what they are given: `hook_angle`, `clip_profile`, `signal_score`. The branch for several accounts can never run. And the hook text does not say what gets a hook thrown away: a repeat, a shared opening, the wrong script."
  },
  "module:fanops.prompts_caption": {
-  "hash": "58c017343605f838b91a4bd17ecc73b86fac63dfc02d6b8bda317b6ebf5e0442",
+  "hash": "1850210d049bb857826690fc8a88338ccc01745303c2055ebafd1158e4d45225",
   "stage": "caption-tags",
   "works": "The text of the caption question: write as a fan in the third person, one sentence per account, in the video's language, in the account's voice, from the stills and the words of this clip.",
   "used": "The responder for each open caption question, and the button for a new caption.",
   "result": "Sets the tone of every post.",
-  "useful": "Partly. The part about the sentence is good. The larger part explains how to choose hashtags by their numbers, and those picks are never posted. Taking it out makes every question shorter and leaves the model one job."
+  "useful": "Yes. The question is short and leaves the model one job."
  },
  "module:fanops.recaption": {
-  "hash": "ec893f0ff69d01edbaf98cd8f4d79a48af7fcf6416d2308e0b87cc53e03244e1",
+  "hash": "23d3a7968ddbcb304aad69dec24e35bcb9f454f5acdc967c06beddac039a8427",
   "stage": "caption-tags",
   "works": "`fanops posts recaption` asks for new captions for all waiting posts, answers them with several model calls at once, and writes them back in the order of the schedule. A journal lets it go on after a stop.",
   "used": "By hand. Clips done this way: [[log:recaption/recaptioned]].",
@@ -5080,7 +5056,7 @@
   "useful": "Yes. The tick never rewrites a caption that exists, so this is the only way for many posts. It goes to some length to keep `crosspost` from making rejected posts again, which `crosspost` no longer does."
  },
  "module:fanops.reconcile": {
-  "hash": "58870cdcca2193739010ad6cf11820282f4aae8238cfca98e0eb2fc12bb2c226",
+  "hash": "dc57785663a931b699256c1f634947159cd3b004e25f0d56c8a17859d1dd319c",
   "stage": "reconcile",
   "works": "Asks the provider what became of each open post and stores the answer: published with a checked link, failed, or still open. A post without a provider id is searched in Zernio's list by its text, and after a day it goes back into the queue.",
   "used": "Every tick, `fanops reconcile` and the Studio's button run `reconcile_due`. Posts it confirmed: [[log:reconcile/published]]. Searches without a hit: [[log:reconcile/vendor_lookup_no_match]].",
@@ -5112,7 +5088,7 @@
   "useful": "Partly. It saves long encodes. It misses three things: a crop that fell back after an ffmpeg error keeps the hash of the one that failed, encoder settings are not in it, and supercuts carry no version of the zoom rules."
  },
  "module:fanops.responder": {
-  "hash": "d1799eeef360a0c8ce019c8760cbd229a8962e9f885453ee52d60763eb73bbe0",
+  "hash": "8097832bb01c72179639e1cbf0bae01c2c546f1e39b1a785d6e60c6133ec6493",
   "stage": "daemon-ops",
   "works": "Takes each open question, builds its prompt, calls the model, checks the answer against the pydantic model, cleans the text and writes the answer file. A question that fails stays open and the others go on.",
   "used": "The run loop, `fanops respond`, the recaption command and the Studio's Make clips use it. Answers: [[log:llm/call]]. Answers it refused: [[log:responder/invalid]].",
@@ -5224,7 +5200,7 @@
   "useful": "Partly. Resume and Retire are worth keeping. Approving a found video, promoting one and restoring a hook lead nowhere today, and the metrics button has lost its place on the page."
  },
  "module:fanops.studio.actions_approve": {
-  "hash": "568084e37e4bbe145dca75542a5f10d0e3814f952d3bf1549d24be2754b54196",
+  "hash": "184a247593da886e6b6a1c0e23724b4ef06a75bf256f4badd0149a8f62c44e31",
   "stage": "review",
   "works": "Moves waiting posts into the queue after three checks: the clip's video is not retired, the account is active, the clip is not too long. Then it gives every queued post of that account a new time.",
   "used": "All approve and reject buttons. Of the seven ways to approve, the access log shows four in use, two of them once or twice.",
@@ -5248,7 +5224,7 @@
   "useful": "Yes. It is small and keeps the modules from importing each other."
  },
  "module:fanops.studio.actions_crosspost": {
-  "hash": "672835be555be9a40da5379f568984d87c3a1d48aec4f5cddc901f8c378ae42c",
+  "hash": "0c1ae5060629c233478ae48a4f94668ceb2993c088fc9ddb91377cef2ba85ff5",
   "stage": "publish",
   "works": "Makes new posts from clips that exist: the same account again, another account, or all clips of an account. Each starts as a post waiting for approval. A clip that failed or still waits for its captions is refused. `retag_live_posts` changes the text of posts on Instagram.",
   "used": "`fanops repost` made most of the posts that wait today. The access log shows none of the buttons used.",
@@ -5256,12 +5232,12 @@
   "useful": "Partly. The bulk re-post does its job. The buttons for other accounts have never been used, and `retag_live_posts` waits for the first posts on Instagram."
  },
  "module:fanops.studio.actions_edit": {
-  "hash": "45b56c19b2779c03f9665ef7015494233f6f4bc0ec4ffa3d7f296d6cbc1b6815",
+  "hash": "22a9fd784446a3f48f001a56c445464905f5a0a1c2d1447d6fc1c6be5899839f",
   "stage": "review",
   "works": "Changes the caption or the hook of a post that has not gone out, by hand or by asking the model again. A new hook renders the clip again without holding the ledger lock.",
   "used": "Approve in the feed saves a changed caption with it. The separate buttons for saving a caption, asking for a new one, a new hook and a new render have never been used.",
   "result": "The operator can correct a sentence before it goes out.",
-  "useful": "Partly. The caption edit is needed. A good part of the module sorts hashtags that are never sent. The copy of the hook question has drifted from the one in `moments`: it includes speech from the gaps of a joined clip."
+  "useful": "Partly. The caption edit is needed. The copy of the hook question has drifted from the one in `moments`: it includes speech from the gaps of a joined clip."
  },
  "module:fanops.studio.actions_publish": {
   "hash": "945269572a0f41545e1469e14920ff949e2ab6c97479c3c3168312cdaf2348b1",
@@ -5376,7 +5352,7 @@
   "useful": "Partly. The side panel, the niche form and the migration can go."
  },
  "module:fanops.studio.app_routes_review": {
-  "hash": "00171ae1d5d24eec69b2327824c37e444926a38562ce73f8cb665a7f6afa8acc",
+  "hash": "67bf646d2fe8b787cc61fade7b83b139967f1d99efb33d440961837735a7eb90",
   "stage": "review",
   "works": "The approval queue and every action on a waiting post.",
   "used": "Registered at start. Approving, rejecting and approving with edits are what the operator uses.",
@@ -5496,7 +5472,7 @@
   "useful": "Partly. The list and the failure causes are solid. The scores of all accounts stand in one list, and accounts differ far more than their clips do."
  },
  "module:fanops.studio.views_review": {
-  "hash": "195731e85ca25056fa874f847381446bdf01603bc3ce67956aea20cb6e6f97d2",
+  "hash": "ddd507d35dc96dcc91cec4df356a56d5c51d8f2f1f617a65424f9df3df5836f8",
   "stage": "review",
   "works": "Builds the cards, feed, lanes and grid of the Review page, with tags, reasons and counts.",
   "used": "Called by every Review route. The feed per account is what the operator uses.",
@@ -5512,7 +5488,7 @@
   "useful": "Yes. The next step in one sentence is good. Parts of it serve pages nobody opens."
  },
  "module:fanops.studio.views_schedule": {
-  "hash": "e00e8e3769bd8bf0c912f9311d9e323d4b27db66c92b4c741174a68e9118d68c",
+  "hash": "984867cae3078c8733976ad0684b028db3681d4507429849fa72ce04da29feb1",
   "stage": "schedule",
   "works": "What Schedule shows: the calendar, the rows per account, what holds each post and posts without a result.",
   "used": "Called by the Schedule page and the strip of open sends.",
@@ -5832,7 +5808,7 @@
   "useful": "Yes. Since a post without three tags is held, every test that expects a send needs it."
  },
  "module:tests.test_account_first_e2e": {
-  "hash": "020a0decf1ac4be574a52051b49c4a9216e97a3c5d93324a5a50ccc770344dac",
+  "hash": "3d7dc13dbedaebea9ba8ba514791bab3d6e4f38560652b5e6d9c02eb6d40e29e",
   "stage": "ingest",
   "works": "Follows a named upload for one account from the video to an approved post with a time.",
   "used": "Runs on every pull request. Most of its calls go to `batches`.",
@@ -5944,7 +5920,7 @@
   "useful": "Yes. It is fast and exact, and it would not notice a new ffmpeg output format."
  },
  "module:tests.test_audit_trail": {
-  "hash": "d35d84ffe4fe57922eec3cde1f4328b79488174b6c42ff699e1e3918ffcca0f4",
+  "hash": "c59002eee48acac7e815345fb9086fd61f1fb6f7119fe32d739dabd0d605d2ca",
   "stage": "health",
   "works": "Checks that approving, rejecting, moving and sending leave a line saying who did what, and that failed actions leave none.",
   "used": "Runs on every pull request. Most of its calls go to `audit`.",
@@ -5976,7 +5952,7 @@
   "useful": "Partly. The keeper does most of this by itself now, and the command is needed only after a full stop."
  },
  "module:tests.test_bulk_approve_spread": {
-  "hash": "c1c9a095a0d21a69e825ee351adeed1e8b43487279198b3ec634cae784515ffd",
+  "hash": "c86daef219e6b38fc75f9d19b4c50e1dfbfdf106a10ce5dc8f4399d570f8b288",
   "stage": "schedule",
   "works": "Checks that approving many posts gives each its own time, within the hours and the daily limit of its account.",
   "used": "Runs on every pull request. Most of its calls go to `studio.views_common`.",
@@ -5984,15 +5960,15 @@
   "useful": "Yes. Everything had once been planned for the same minute. This file guards the core of the scheduling."
  },
  "module:tests.test_caption": {
-  "hash": "e2201bb9ea66f69cec1732bfb29dfe7940abfba926a5c811f762fb4e7b3dc70b",
+  "hash": "16d65a34ee862c20699163f76421233941ba1f3360047a630c4355590de3d1d1",
   "stage": "caption-tags",
-  "works": "Covers captions: the request, the answer, forbidden words, languages, tags, and what happens when a part is missing.",
+  "works": "Covers captions: the request, the answer, forbidden words, languages, and what happens when a part is missing.",
   "used": "Runs on every pull request. Most of its calls go to `caption`.",
   "result": "Every clip gets a sentence that fits it.",
-  "useful": "Yes. It is the main test of captions. Its helper `_accts` is used by nothing."
+  "useful": "Yes. It is the main test of captions."
  },
  "module:tests.test_caption_scoping": {
-  "hash": "7ed1f27f5af1e4b361511410b184afd4d9066cdfb04a3e683f2b90638273f77c",
+  "hash": "0d7845cb14eea5d3504db90e5a5e99894fd39625c4d15fb0cee2625f5dc741f9",
   "stage": "caption-tags",
   "works": "Checks for which accounts a caption is asked, and when a request is out of date.",
   "used": "Runs on every pull request. Most of its calls go to `caption`.",
@@ -6000,10 +5976,10 @@
   "useful": "Yes. Some of its test names lack an underscore, which looks like a slip of a rename."
  },
  "module:tests.test_captions_scoped_to_owner": {
-  "hash": "8a390e61a83e0ec62bab06dee19a52e930754a80b0cb0cbc69ee519bbee3ebc8",
+  "hash": "179f6c5e588f46dfbd4298a143cc998da598091ed859d20a3ff4839408e522b1",
   "stage": "caption-tags",
   "works": "Checks with one run that a clip gets captions only for its owner's platforms.",
-  "used": "Runs on every pull request. Most of its calls go to `source_tags_sidecar`.",
+  "used": "Runs on every pull request. Most of its calls go to `pipeline`.",
   "result": "No caption for the wrong account.",
   "useful": "Partly. `test_caption_scoping` covers the same rule in more detail."
  },
@@ -6176,7 +6152,7 @@
   "useful": "Yes. It guards against a silent loss of everything."
  },
  "module:tests.test_crosspost": {
-  "hash": "d85b77b98ae78024c9eaf79dae1daea663d001775be2d21d7703834d2d279343",
+  "hash": "9377128beba81c2203cdd32e31cde54fd489662115cf529a2c653e72da4f8074",
   "stage": "schedule",
   "works": "Checks how a finished clip becomes posts: account, platform, time, and no second post for the same clip.",
   "used": "Runs on every pull request. Most of its calls go to `accounts`.",
@@ -6408,7 +6384,7 @@
   "useful": "Yes. Each function that goes on after an error has to say so here."
  },
  "module:tests.test_fanops_hashtags": {
-  "hash": "036eee4134b8b74ab924ddecccae934c95452fa5131637d5415b973826b42090",
+  "hash": "8fe9e620fb3eedbe085f415ad71a5c275a68612fa6f3e7cd4628290bce42894c",
   "stage": "caption-tags",
   "works": "Covers the tag measurements: which names are due, what is stored, crashes in the middle, refusals by Instagram and the waiting times after them.",
   "used": "Runs on every pull request. Most of its calls go to `hashtag_refresh`.",
@@ -6488,7 +6464,7 @@
   "useful": "Yes. It guards the most consequential button of the page."
  },
  "module:tests.test_golive_past_due_gate": {
-  "hash": "05e8563ba401b568cb57871c13d53487708ff399d99f1bf0790554de4e07dc38",
+  "hash": "da44af090ab9512bc6192f64eb8d30951ecd3bb17c95bc44d6ec14fd8d6ee4ec",
   "stage": "config",
   "works": "Checks that going live is refused while approved posts are overdue.",
   "used": "Runs on every pull request. Most of its calls go to `studio.golive`.",
@@ -6552,11 +6528,11 @@
   "useful": "No. Delete it."
  },
  "module:tests.test_hashtags": {
-  "hash": "95ef32beb39873ab054cd00df7aa0d179f88de71a15c541d40feec0a8cb451ec",
+  "hash": "bd62f9195bba3dd546e770eb16a69268b9abb10dadf8518f6abab4d45dcf7c67",
   "stage": "caption-tags",
-  "works": "Checks reading the stored tag numbers, broken entries, and that only a video's own names pass.",
+  "works": "Checks reading the stored tag numbers, broken entries, and the order by likes.",
   "used": "Runs on every pull request. Most of its calls go to `hashtags`.",
-  "result": "A wrong tag never gets under a clip.",
+  "result": "A broken entry never counts as a number.",
   "useful": "Yes. The constant `STORE` is left over."
  },
  "module:tests.test_health": {
@@ -6608,7 +6584,7 @@
   "useful": "Partly. Loading old data matters. Proving that deleted modules stay deleted does not."
  },
  "module:tests.test_hook_hold": {
-  "hash": "b908f3626e2dcaa1d352dee1b7ca32c68f6e02b5281091fcd9f2e1b542316ede",
+  "hash": "bdad045e7fb1d35f14a79fd8906420c840e5b35d8d58d0d875275d6b89742df8",
   "stage": "publish",
   "works": "Checks that a clip whose hook was not burned in is held, shown as held, made again and then released.",
   "used": "Runs on every pull request. Most of its calls go to `post.run`.",
@@ -7048,7 +7024,7 @@
   "useful": "Partly. It is exact. The history it plans is stored and read by nothing."
  },
  "module:tests.test_mint_product_type": {
-  "hash": "7612fadb4642ce78a6ccf67b14a11926805f3b97aa043c9004d12937b31be118",
+  "hash": "ba4a7257cdff7c62ae501e3b123eb907292b255c3beac75de90b0dc6236562d9",
   "stage": "publish",
   "works": "Checks the kind of post that each of the three places sets for Instagram and TikTok.",
   "used": "Runs on every pull request.",
@@ -7056,7 +7032,7 @@
   "useful": "Yes. It keeps the three places in agreement."
  },
  "module:tests.test_models": {
-  "hash": "e8c64f2ff32170e4a0f1a9aeac9310fddcb0b43375d408e4f07820e51bf1eeb8",
+  "hash": "51a8ac7d459e0f7aab3a30fb7966918da3dbe8d8e13041cc01baf2b1a768b6c8",
   "stage": "ledger",
   "works": "Covers the data models: defaults, ids, required fields, and which hooks are dropped as nonsense.",
   "used": "Runs on every pull request.",
@@ -7088,7 +7064,7 @@
   "useful": "Partly. Nothing ever writes an origin, so the field says unknown for every moment."
  },
  "module:tests.test_moment_owns_the_hook": {
-  "hash": "226d4f4194aa4ec096f1e4c81abd0a8374f9d03b459eb85fb7ea23c0bd3a14a1",
+  "hash": "d441fdd8f6eb0fba16e213303adae3ea809b9777a3e3b7659ac52cd5317b7158",
   "stage": "moments",
   "works": "Checks that a clip's hook is stored on the moment and that old ledgers still load.",
   "used": "Runs on every pull request. Most of its calls go to `accounts`.",
@@ -7168,7 +7144,7 @@
   "useful": "Yes. A brake has to work the first time it is needed."
  },
  "module:tests.test_operator_timezone_cadence_window": {
-  "hash": "829b83474e4e3158549bcbdbf649a7103ad3b8e7853f2b112c88fe78322b0038",
+  "hash": "40fa07a11dcaa6f934b4798a8e5db22fcfc4af1e4aa9ce594f55321cac046a8f",
   "stage": "schedule",
   "works": "Checks that times are shown and typed in the operator's time zone, the spacing of posts, and posting hours per account.",
   "used": "Runs on every pull request. Most of its calls go to `studio.actions_schedule`.",
@@ -7192,7 +7168,7 @@
   "useful": "Yes. The same post is sent without the pause, which proves that the pause is what holds it."
  },
  "module:tests.test_per_persona_e2e": {
-  "hash": "92913d7dc4fed119f7f1c10caf4ec0e6b3d5634360b161210fb5c5849d131a11",
+  "hash": "4513cb8460cfdca9ecfc314095fab3c1164d5bc3c9ae899f2a0e7d0f433a5b21",
   "stage": "moments",
   "works": "Follows two personas from the choice of moments to posts, and a measured result back to its hook.",
   "used": "Runs on every pull request. Most of its calls go to `agentstep`.",
@@ -7200,12 +7176,12 @@
   "useful": "Yes. It covers the closed loop, though learning from it is switched off."
  },
  "module:tests.test_persona_corpus": {
-  "hash": "6ee7d0fecd9ecd149f3fa20588a619a02d80841d4f501bee11e6b7924b21f750",
+  "hash": "012e711e5fefe7d4941233384d5f1803a31e33de0a71053f4cd8237aca5035c0",
   "stage": "caption-tags",
-  "works": "Checks that tags come from the video and not from a persona's own list.",
-  "used": "Runs on every pull request. Most of its calls go to `agentstep`.",
-  "result": "Tags fit the clip.",
-  "useful": "Yes. The persona's list is a leftover field, and the tests about it can go together with it."
+  "works": "Checks that a persona's old list of tags still loads and steers nothing.",
+  "used": "Runs on every pull request. Most of its calls go to `accounts`.",
+  "result": "Old persona files keep loading.",
+  "useful": "Partly. The persona's list is a leftover field, and these tests can go together with it."
  },
  "module:tests.test_persona_directives": {
   "hash": "ae715a965fdca0e19a82c7f38c8c6e129a9efb82012a884c3a2cceac3164c94a",
@@ -7312,7 +7288,7 @@
   "useful": "Partly. It is one test left over from a larger file and would fit in `test_reconcile`."
  },
  "module:tests.test_pipeline": {
-  "hash": "97cb94a2a7a9f4c1f396007052ef637b009f0cb3fcffaa46eafe91758e3f1a7b",
+  "hash": "e4063d1ffc62dd515b3a2fa4fc06c9f2221f00c53a55f57a98636b2193d8cc5e",
   "stage": "daemon-ops",
   "works": "Covers a whole pass: stopping at a request, going on, one bad video, picking up after an error, and the summary.",
   "used": "Runs on every pull request. Most of its calls go to `pipeline`.",
@@ -7384,7 +7360,7 @@
   "useful": "Yes. It guards the way every post takes."
  },
  "module:tests.test_post_run": {
-  "hash": "4e87b511ee98f14b759c63e98dce21ad0b30fe25f1abf4fda3b1781a447d9913",
+  "hash": "039582d36940c001f9d0ef25ba332a8b09dea28c383ede090901e5d4b2bf6904",
   "stage": "publish",
   "works": "Covers sending: which posts are due, uploading once, failures, a refused key, times, the archive and what is stored.",
   "used": "Runs on every pull request.",
@@ -7424,9 +7400,9 @@
   "useful": "Yes. The first months of posts exist only in that folder."
  },
  "module:tests.test_posted_caption_chain": {
-  "hash": "01b19887f001aa6c42181aefdd6d5d48d23e2c75cf486f040c170a2067cf64ba",
+  "hash": "d59547a30fc481d76acb9685f010f849d397d8f6433c936d3f26077517456209",
   "stage": "caption-tags",
-  "works": "Follows a caption from the transcript to the text the provider gets: one sentence and exactly three tags, the same on every page.",
+  "works": "Follows a caption from the question to the text the provider gets: one sentence and exactly three tags, the same on every page.",
   "used": "Runs on every pull request. Most of its calls go to `studio.views_review`.",
   "result": "What the operator reads is what is posted.",
   "useful": "Yes. It is the best proof of the caption rule, from end to end."
@@ -7440,7 +7416,7 @@
   "useful": "Yes. It keeps a missing file from failing every pass."
  },
  "module:tests.test_prompts": {
-  "hash": "c3832185286f8f8335060d2245d5f6e619f9b2a334bc7e675b0983851a7168bd",
+  "hash": "4c66195fb85d8488c04267e8e7f5cb7e504d49d515a5d1de2ace6b3aab6186e9",
   "stage": "moments",
   "works": "Covers the texts sent to the model: what must be in them, what must not, and the form of the answer.",
   "used": "Runs on every pull request. Most of its calls go to `prompts`.",
@@ -7536,7 +7512,7 @@
   "useful": "Yes. It overlaps with `test_publish_transient_network`, which is the newer and larger file on the subject."
  },
  "module:tests.test_published_state_invariant": {
-  "hash": "9e39b1ef8c70876612e80e02a2c33f1016cf5437d85dadd528db36465822bf93",
+  "hash": "0f1bbf91d3f6dfdf2ee5c7f282909022140ceb3e4e8dd06c863d4ce1a434a41b",
   "stage": "ledger",
   "works": "Checks that a post counts as published only with a real https link.",
   "used": "Runs on every pull request.",
@@ -7568,7 +7544,7 @@
   "useful": "Yes. Before, such a post vanished without a word."
  },
  "module:tests.test_recaption": {
-  "hash": "717e2e14bf961e3e0801dcdb0efff4ab6dcfa70b809d6c67fbaf03c9eb30d9a2",
+  "hash": "f9b75d7164cb71e735942325b47b5f5225cf90638805064bcdc10b1ca345e012",
   "stage": "caption-tags",
   "works": "Checks writing captions anew for posts that already exist: a preview, a limit, and no change for posts about to go out.",
   "used": "Runs on every pull request. Most of its calls go to `recaption`.",
@@ -7656,7 +7632,7 @@
   "useful": "Yes. One test searches the source text for a forbidden call, which is a weak kind of proof."
  },
  "module:tests.test_render_from_moment_spec": {
-  "hash": "c60fb169174c8ddaecb46d6cbbe280be091007a89c0ecd2edb090dae53bbba64",
+  "hash": "bec482545297461fe13dad6101df89c2f885daab76cf1843c928d9643f41520e",
   "stage": "clip-render",
   "works": "Checks that a clip is cut from its moment and that posts carry no own hook.",
   "used": "Runs on every pull request. Most of its calls go to `accounts`.",
@@ -7664,7 +7640,7 @@
   "useful": "Yes. The rule is live."
  },
  "module:tests.test_render_mint": {
-  "hash": "9ce13ff2cc34797a27b506270f8a735ef6bfe1c2c42546b3767223d2012b920d",
+  "hash": "b658b1aeca15c6e0283dbc179b738db139cee45df325b82def016ef039482fba",
   "stage": "schedule",
   "works": "Checks that a new post has no hosted address yet and no leftover fields of the old variants.",
   "used": "Runs on every pull request. Most of its calls go to `crosspost`.",
@@ -7672,7 +7648,7 @@
   "useful": "Partly. It is one small test, and most of what it says is that something is gone."
  },
  "module:tests.test_render_on_approval": {
-  "hash": "2d192802924d2491b877db809a2864401c3c3f2c4aeac0009d52c35335c49f4a",
+  "hash": "bb641958be90ad4f548148b4bd39b99c19fe9e496765213c571eea0d68a253c9",
   "stage": "review",
   "works": "Checks that approving a post only queues it and never starts a render.",
   "used": "Runs on every pull request. Most of its calls go to `accounts`.",
@@ -7680,7 +7656,7 @@
   "useful": "Yes. It is one test for a rule that had been different before."
  },
  "module:tests.test_render_stage_e": {
-  "hash": "aa0b09c6c1497896dffc6f678884932895c78fe6f28dffe7f45b2a8640c86e0e",
+  "hash": "6c58d075406e25125ebf76d5b9d1dd8f45c479d94dac3bf883a12e617e001e70",
   "stage": "clip-render",
   "works": "Checks that Schedule and Results show the hook of each post and that the archive keeps it with the file that was sent.",
   "used": "Runs on every pull request.",
@@ -7720,7 +7696,7 @@
   "useful": "Yes. It is short."
  },
  "module:tests.test_reschedule_per_account_pastdue": {
-  "hash": "35f2bf4a0f5e4f9b737018ae9ad30129798155b0d6ca2696d8892fb9162690d8",
+  "hash": "7857768bb2a85d3740b8362246c2ff5465cac89f6066931b08e1e919d8567cf6",
   "stage": "schedule",
   "works": "Checks that a new spread also moves posts whose time has passed, and leaves alone those about to go out.",
   "used": "Runs on every pull request. Most of its calls go to `studio.actions_schedule`.",
@@ -7736,7 +7712,7 @@
   "useful": "Yes. It is the main test of the only way content comes in."
  },
  "module:tests.test_responder_concurrent": {
-  "hash": "75c13fc4f4aaa4c510961eed7ef5cc81fe2654616583395121f038f740b99df6",
+  "hash": "bfdb2facd05d697e06a8561f7f954b03b0358e200c0a93107b820d5f01529de9",
   "stage": "moments",
   "works": "Checks that answering several requests at once gives the same answers as one after the other.",
   "used": "Runs on every pull request. Most of its calls go to `agentstep`.",
@@ -7952,7 +7928,7 @@
   "useful": "Partly. Taking out is live. Promoting is dead, because no video is ever in the state `discovered`."
  },
  "module:tests.test_source_progress": {
-  "hash": "2c9b5f9f7e8ee1f9dd10780798b8f9dcad4a3748cc969df0e25705856c4a5b86",
+  "hash": "ff719a8db116e3ac53caade10e57d59faad2d91268068ccfdf8d6228a20af9f2",
   "stage": "ingest",
   "works": "Checks counts per video, and the time stamp of an edited caption.",
   "used": "Runs on every pull request.",
@@ -7976,7 +7952,7 @@
   "useful": "Unproven. The threshold has never been reached by a video of this catalogue."
  },
  "module:tests.test_source_tag_lock": {
-  "hash": "30ce22db87f97be70f852a91e5431e2cfbf3a1ec2e86b09102510c311637106a",
+  "hash": "459b647d2bac88f3d5230cb40aa8941bce3f04d07a335d9ca0c2fe0f7999fad5",
   "stage": "caption-tags",
   "works": "Checks how a video's names are chosen and ranked by recent Instagram likes, twelve at most.",
   "used": "Runs on every pull request. Most of its calls go to `hashtags`.",
@@ -7984,7 +7960,7 @@
   "useful": "Yes. `lock_from_shortlist` is called only here and can go with its tests."
  },
  "module:tests.test_source_tags": {
-  "hash": "b2bf711e9f5294a59616640375f50f742edd85a8f45f583f8c4307b9aaa7d7fd",
+  "hash": "174ad93bb03a634e83c8c18a17303a6d10b6d37147e6cbab2ce12539a9255feb",
   "stage": "caption-tags",
   "works": "Covers finding a video's tag names: suggestions by the model, search, measuring, stopping and going on later.",
   "used": "Runs on every pull request. Most of its calls go to `source_tags_sidecar`.",
@@ -8064,7 +8040,7 @@
   "useful": "Partly. It overlaps with `test_studio_account_filter` and `test_studio_global_toggle`."
  },
  "module:tests.test_studio_actions": {
-  "hash": "abdb5da045df581ebad9803b8d71d19de549e6ec695df0e0fdedecb9d2ea74a1",
+  "hash": "41c9303565565c3b70ad6f36e2fc150218c9e5328e5235b24d34047ff21c42a2",
   "stage": "schedule",
   "works": "Covers the actions behind the buttons: times, sending, editing, hooks and sending back, with every refusal.",
   "used": "Runs on every pull request.",
@@ -8072,7 +8048,7 @@
   "useful": "Yes. It is the widest test of the Studio's write side."
  },
  "module:tests.test_studio_app": {
-  "hash": "795b33a854a58d875f0adcad2d67f0edbf69f75fa29ec616887c907ca3784900",
+  "hash": "cff9c8fb790a5960276d4f26db67afa2c87403f26ae3b2f58bce1aed94e24600",
   "stage": "studio",
   "works": "Opens every page and many states of it: empty, broken, daemon off, unknown ids, files that are missing.",
   "used": "Runs on every pull request. Most of its calls go to the Studio.",
@@ -8312,7 +8288,7 @@
   "useful": "Yes. Black boxes and endless pages had both been real faults. The checks of the Manual publish page matter less."
  },
  "module:tests.test_studio_publish_now": {
-  "hash": "46f02d0f9332eab54e0211e907b11c5e1ae48715c7ca9040b4a82978bacce082",
+  "hash": "b2534518a10e052982f84c718c5eaad7ab9b0d4872ce3c658c561e83ba329163",
   "stage": "publish",
   "works": "Checks sending one post at once from the Studio: only approved, confirmed, live, and with Zernio up.",
   "used": "Runs on every pull request. Most of its calls go to `studio.actions_publish`.",
@@ -8336,7 +8312,7 @@
   "useful": "Yes. Approving with edits goes through it, and the clip and its text never disagree afterwards."
  },
  "module:tests.test_studio_regenerate": {
-  "hash": "f59e8df8a02467bcd7492ecde60f0b67ea735ac95d6af2e2d1b6c20c098b9219",
+  "hash": "4e85423bb7c83fb20055339d7740c219a8224902ef602a02cb3e50b829b1d3d8",
   "stage": "caption-tags",
   "works": "Checks asking the model for a new caption for one post, with the operator's hint and the same checks as always.",
   "used": "Runs on every pull request. Most of its calls go to `studio.actions_edit`.",
@@ -8512,7 +8488,7 @@
   "useful": "Yes. Every TikTok post waits for this number. The answers are modelled on real ones from TikTok."
  },
  "module:tests.test_tag_line": {
-  "hash": "73bb12a07234f560f1fdef96adb45c8254d7ec6c07a6a2438e525c4f1ae0b551",
+  "hash": "53a05cd8a48af8e825e76dec4d192e079677e4a13b7532a0db3643dcf2f8f7ef",
   "stage": "caption-tags",
   "works": "Covers the rule of three tags: named by the clip, active on the platform, best first, and otherwise the post is held.",
   "used": "Runs on every pull request. Most of its calls go to `tag_line`.",
@@ -8646,14 +8622,6 @@
   "used": "Runs on every pull request. Most of its calls go to `studio.actions_run`.",
   "result": "A large video survives a break in the connection.",
   "useful": "Yes. Videos here are large. It includes hostile names."
- },
- "module:tests.test_variations_gate": {
-  "hash": "0830eacc1c502e0a7927d5044e6546ee2f5c7b330f7a1b6c09dfd06a35acb1e9",
-  "stage": "caption-tags",
-  "works": "Checks that captions no longer carry fields from the time of hook variants, and that old answers still load.",
-  "used": "Runs on every pull request. Most of its calls go to `source_tags_sidecar`.",
-  "result": "None directly.",
-  "useful": "Partly. It guards the absence of removed fields."
  },
  "module:tests.test_verify_live": {
   "hash": "07d2a53c01597c3126fe2b71c1054aaa30f872ad212faf242d89481dbf54d85d",
@@ -9112,7 +9080,7 @@
   "useful": "No. It is the last step of a path nobody uses."
  },
  "route:POST /caption/<post_id>": {
-  "hash": "028f565f07a20514b317c803ea5dd6c3289c382553fb9a207d25493098214353",
+  "hash": "38854c8bc6bd42f9b21c47c54b9eb9906eb7e5141c7b927fbbdba3e89b64498d",
   "stage": "caption-tags",
   "works": "Saves a caption typed by hand, after the brand check.",
   "used": "Form in the card's editor. The Studio's access log, kept since July 2026, shows no use of it.",
@@ -10456,7 +10424,7 @@
   "useful": "Yes. It is plain text, and it is the only history that does not depend on the ledger."
  },
  "store:06_published/{}": {
-  "hash": "7f601c5959bb4f5782f27a0913bf8f71280de9d1f627b38b70c818eb7f6f1b2a",
+  "hash": "fd7de9155a393b3e93f39b8712460de09c33cd4d3074cf146cc29311fb25aaa6",
   "stage": "publish",
   "works": "The records of one day.",
   "used": "Read by the Results page.",
@@ -10464,7 +10432,7 @@
   "useful": "Yes. Same as its folder."
  },
  "store:06_published/{}/{}.json": {
-  "hash": "7f601c5959bb4f5782f27a0913bf8f71280de9d1f627b38b70c818eb7f6f1b2a",
+  "hash": "fd7de9155a393b3e93f39b8712460de09c33cd4d3074cf146cc29311fb25aaa6",
   "stage": "publish",
   "works": "What was sent: caption, tags, hook, link and times.",
   "used": "Written when a post is confirmed as published, and again when its link arrives.",
@@ -11760,7 +11728,7 @@
   "useful": "Yes. It replaces nothing in the code, so it also proves that the render reaches ffmpeg through `cfg.host`."
  },
  "module:tests.test_cli_run": {
-  "hash": "a2c690b3a9c8decbcf411a757cd6e33c36282df920dc43557ef9611fcf6ce981",
+  "hash": "b241568254323a1ca9d8f33367281563339aabc64fa0f439390cb2df4c39d210",
   "stage": "daemon-ops",
   "works": "Runs one whole pass of the pump on a folder with one live account and one measured post, and compares every line it logs with a list.",
   "used": "Runs on every pull request. It drives `cli_run.cmd_run_pass`.",

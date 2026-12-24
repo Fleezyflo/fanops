@@ -18,22 +18,16 @@ and releases on its own. The stored `Post.caption`'s hashes and `Post.hashtags`
 never ship — there is no fallback (`src/fanops/post/CLAUDE.md`). No AR floor, no
 mega slot, no store ∪ corpus, no 80-pile, no `vet_hashtags` on the posted line.
 
-The source lock below is the Instagram measurement shortlist (and the caption
-prompt's `hashtag_store`); it is not the posted line.
+The source lock below is the Instagram measurement shortlist; it is not the posted line, and
+the caption question knows nothing of it: that question asks for the sentence alone.
 
 Lock membership is a positive `current_top_reel_like_max_7d` (the 7-day top Reel
 like max, the number Instagram's posted line ranks by), order is `like_rank_key`, cap 12
-(`hashtags.lock_from_pile`). The caption menu is that lock minus the artist-name
-tag (`artist_tag_norms`), still in `like_rank_key` order. The choose-key is
-`current_top_reel_like_max_7d`; the tie is `like_count`. `current_top_reel_like_max_7d`
-then `like_count` ranks the tags that fit this window, the same order as `like_rank_key`.
-It does not assign the highest `current_top_reel_like_max_7d` tags to every window.
-`media_count` is a post
+(`hashtags.lock_from_pile`). `media_count` is a post
 count on the row. `lock_from_shortlist` does not stamp the stored lock.
 
 Studio `/hashtags` shows source locks (full cap-12 list) and a like-ranked
-measurement cache. It does not show persona corpora as a caption menu.
-`fanops hashtags discover` reports source locks.
+measurement cache. `fanops hashtags discover` reports source locks.
 
 Metric honesty for measurement rows: visibility is **only** Instagram fields
 stored on the tag — never an invented blended `reach`. Persisted record shape is
@@ -51,11 +45,6 @@ scrape (`ig_web_scrape`: Instagram's keyword search, `ig_safari_shell.safari_key
 (`researched_at` + `lock`). Graph may cache/confirm a `graph_metric`; Graph
 never vetoes membership, never reorders the lock, and never withholds
 `researched_at`. Empty `lock: []` means scrape finished with zero admits.
-
-Caption surfaces read that lock, minus the artist-name tag and ordered by
-`like_rank_key`, as `hashtag_store` (same list every surface of that source).
-The numbers on the row are that lock row's measurements. Never the persona
-store ∪ corpus.
 
 ## Tick — sidecar remesure (not persona discovery)
 
@@ -155,9 +144,6 @@ stamps the composed text on `Post.sent_content`, which is what the vendor sends.
 - Placement = after the sentence on Instagram / TikTok, first on YouTube (+ `snippet.tags`)
 - No floors, no backfill, no mega / AR composition, no fallback to stored tags
 
-`hashtags.ship_from_lock` (picks ∩ lock, cap 4) is caption-time only: ingest writes it
-onto the minted row's `meta_captions` / `Post.hashtags`. It does not reach the wire.
-
 ## Layer B — deleted
 
 `vet_hashtags`, `derive_corpus`, `hashtag_vocab.py`, and `tag_outcomes.py` are
@@ -187,7 +173,7 @@ Public imports stay on `fanops_hashtags` (thin facade); implementation:
 |---|---|
 | the posted line (`tag_line`) + clip relevance (`judge_relevance_if_due`) | `src/fanops/tag_line.py` |
 | send decision + vendor text (`send_decision`, `posted_text_for`) | `src/fanops/caption_compose.py` |
-| caption-time picks (`ship_from_lock`) + lock menu helpers | `src/fanops/hashtags.py` |
+| how a tag is written, the lock and the measurement cache | `src/fanops/hashtags.py` |
 | caption ingest / compose | `src/fanops/caption.py` |
 | per-source lock producer | `src/fanops/source_tags_scrape.py` |
 | Safari session + tag API (`open_web_session`, `IgWebSession`) | `src/fanops/ig_web_scrape.py` |
@@ -218,7 +204,7 @@ Public imports stay on `fanops_hashtags` (thin facade); implementation:
 
 `tests/test_source_tag_lock.py` / `test_source_tags.py` (lock produce),
 `test_tag_line.py` (the posted line, holds, relevance, renominate),
-`test_caption.py` (compose + caption-time `ship_from_lock`), `test_hashtags.py` (helpers + legacy
-`vet_hashtags`), `test_skill_drift.py` (skill honesty),
+`test_caption.py` and `test_posted_caption_chain.py` (the sentence, from the question to the vendor),
+`test_hashtags.py` (helpers), `test_skill_drift.py` (skill honesty),
 `test_fanops_hashtags.py` (tick remesure), `test_ig_web_scrape.py` (Safari keyword search + XHR),
 `test_hashtag_attribution_severance.py` (severance invariant).

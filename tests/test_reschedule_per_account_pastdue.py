@@ -51,8 +51,8 @@ def _seed_clip(led: Ledger) -> Clip:
     )
     clip = Clip(id="clip_1", parent_id="mom_1", path="/clip_1_9x16.mp4", state=ClipState.captioned)
     clip.meta_captions = {
-        "a/instagram": {"caption": "a", "hashtags": []},
-        "b/instagram": {"caption": "b", "hashtags": []},
+        "a/instagram": {"caption": "a"},
+        "b/instagram": {"caption": "b"},
     }
     led.add_clip(clip)
     return clip

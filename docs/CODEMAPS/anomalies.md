@@ -42,7 +42,6 @@ An unknown source language still nulls the hook.
 `doctor._deploy_code_check` fails when a loaded pump is missing a SHA.
 `source_tags_scrape.ensure_source_lock` writes a pass that is only exact misses.
 `ledger_wipe.snapshot_is_restorable` logs outcome `snapshot_unrestorable`.
-`hashtags.ship_from_lock` is picks intersect the lock, with no floors and no backfill.
 `health_probes.zernio_dep_health` treats a non-2xx response as down.
 
 ## C1 — Core data model & persistence
@@ -78,7 +77,7 @@ An unknown source language still nulls the hook.
 - `persona_levers.py` `is_exempt` (since removed) — dead code, zero callers (confirmed by sweep).
 - `persona_levers.py` `channels` (since removed) — dead code, zero callers; own docstring claim ("the M4 manifest reads it") is inaccurate — `manifest` actually calls `channels_of`.
 - `casting.py` `_record_fact` (since removed) — `except Exception: pass`. Deliberate best-effort audit-trail write ("must never lose the casting"), documented.
-- `persona_directives.persona_facts` returns `persona_terms` (`niche` bodies) and does not catch. `lead_tags` is `[]`. The 2026-07-11 note of `except Exception: store = None` does not match this tree. Caption hashtags are `hashtags.ship_from_lock`.
+- `persona_directives.persona_facts` returns `persona_terms` (`niche` bodies) and does not catch. `lead_tags` is `[]`. The 2026-07-11 note of `except Exception: store = None` does not match this tree. Posted hashtags are `tag_line`'s.
 - `persona_research.py` `discover_corpus` (since removed) — `except Exception: cands = []`. Documented fail-open.
 - `accounts.py::_hydrate_from_personas` — `except Exception: return`. Documented fail-open, leaves inline values untouched.
 - Retired-field documentation trap: `persona_directives.py`/`persona_levers.py` still reference 6 fields deliberately removed from `Persona`/`Account` in M3/M3e (`tag_lean`, per-persona `clip_profile`/`framing` pins, 3 freeform directive overrides). A reader grepping "casting_directive" alone could conflate the retired field override with the live compiler function.

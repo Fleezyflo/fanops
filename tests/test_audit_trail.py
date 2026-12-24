@@ -110,7 +110,7 @@ def _seed_queued_post(
         Moment(id="m1", parent_id="s1", content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped)
     )
     clip = Clip(id="c1", parent_id="m1", path="/c1.mp4", state=ClipState.captioned)
-    clip.meta_captions = {"a/instagram": {"caption": "x", "hashtags": []}}
+    clip.meta_captions = {"a/instagram": {"caption": "x"}}
     led.add_clip(clip)
     led.add_post(
         Post(

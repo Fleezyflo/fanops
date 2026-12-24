@@ -86,8 +86,8 @@ def test_crosspost_uses_m_hook(tmp_path, monkeypatch):
                 "aspect": "9:16",
                 "state": "captioned",
                 "meta_captions": {
-                    "a/instagram": {"caption": "A", "hashtags": []},
-                    "b/instagram": {"caption": "B", "hashtags": []},
+                    "a/instagram": {"caption": "A"},
+                    "b/instagram": {"caption": "B"},
                 },
             }
         },

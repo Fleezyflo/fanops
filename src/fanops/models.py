@@ -460,7 +460,7 @@ class Clip(BaseModel):
     held_reason: str | None = None
     tagged_artist: bool = False
     media_url: str | None = None  # FIX F44 — cached hosted URL, uploaded once
-    meta_captions: dict = Field(default_factory=dict)  # surface -> {caption, hashtags}
+    meta_captions: dict = Field(default_factory=dict)  # surface -> {caption}
     error_reason: str | None = None
     hook_burn_failed: bool = False  # V2 M1/F9: a hook was WANTED but couldn't burn (ffmpeg
     # lacks the text filter, or build_ass yielded empty) — the
@@ -479,7 +479,7 @@ class Post(BaseModel):
     account_id: str  # hosted-backend id (FIX F06)
     platform: Platform
     caption: str
-    hashtags: list[str] = Field(default_factory=list)
+    hashtags: list[str] = Field(default_factory=list)  # old picks: nothing writes or reads them, `tag_line` decides
     sent_content: str | None = None  # exact vendor `content` from the last send, stamped
     # before the request. None until a publish attempt.
     # Old ledgers load as None (no migration).
@@ -819,13 +819,9 @@ class CaptionRequest(BaseModel):
 class CaptionItem(BaseModel):
     surface: str
     caption: str
-    hashtags: list[str] = Field(default_factory=list)
     language: str | None = None  # AUDIT H5: the LLM declares the caption's language
-    # AGENT-7: hook/axis/rationale were REMOVED — the caption gate is hashtags-only (the frame-seeing moment
-    # gate owns the on-screen hook via m.hook), so these were never read and only widened the LLM --json-schema,
-    # tempting the model to author a hook here. The DORMANT variant A/B machinery's persisted side lives on the
-    # stored meta_captions entry (_caption_entry hook/axis keys, read by crosspost) and
-    # is untouched. Old on-disk responses carrying these keys still parse (pydantic extra="ignore").
+    # The sentence and nothing else: the moment gate owns the on-screen hook (m.hook), and `tag_line` the tags. An answer
+    # on disk that carries more still parses (pydantic extra="ignore").
 
 
 class CaptionSet(BaseModel):

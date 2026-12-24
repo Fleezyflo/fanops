@@ -77,7 +77,7 @@ def _seed_clip_and_queued_post(cfg: Config, *, post_id: str, scheduled_iso: str)
         )
     )
     clip = Clip(id="clip_1", parent_id="mom_1", path="/clip_1_9x16.mp4", state=ClipState.captioned)
-    clip.meta_captions = {"a/instagram": {"caption": "a", "hashtags": []}}
+    clip.meta_captions = {"a/instagram": {"caption": "a"}}
     led.add_clip(clip)
     led.add_post(
         Post(
@@ -149,7 +149,7 @@ def test_go_live_ignores_unapproved_posts(tmp_path, monkeypatch):
         )
     )
     clip = Clip(id="clip_1", parent_id="mom_1", path="/clip_1_9x16.mp4", state=ClipState.captioned)
-    clip.meta_captions = {"a/instagram": {"caption": "a", "hashtags": []}}
+    clip.meta_captions = {"a/instagram": {"caption": "a"}}
     led.add_clip(clip)
     led.add_post(
         Post(
@@ -205,7 +205,7 @@ def test_go_live_past_due_gate_counts_only_drainable_posts(tmp_path, monkeypatch
         )
     )
     clip_ret = Clip(id="clip_ret", parent_id="mom_ret", path="/clip_ret_9x16.mp4", state=ClipState.captioned)
-    clip_ret.meta_captions = {"a/instagram": {"caption": "a", "hashtags": []}}
+    clip_ret.meta_captions = {"a/instagram": {"caption": "a"}}
     led.add_clip(clip_ret)
     led.add_post(
         Post(
@@ -233,7 +233,7 @@ def test_go_live_past_due_gate_counts_only_drainable_posts(tmp_path, monkeypatch
         )
     )
     clip_plan = Clip(id="clip_plan", parent_id="mom_plan", path="/clip_plan_9x16.mp4", state=ClipState.captioned)
-    clip_plan.meta_captions = {"b/instagram": {"caption": "b", "hashtags": []}}
+    clip_plan.meta_captions = {"b/instagram": {"caption": "b"}}
     led.add_clip(clip_plan)
     led.add_post(
         Post(

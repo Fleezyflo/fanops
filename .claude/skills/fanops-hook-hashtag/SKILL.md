@@ -98,10 +98,11 @@ TikTok, before it on YouTube (YouTube shows the first tags above the title). You
 the vendor sends exactly that (`posted_text_for`).
 
 A post minted with a tags-only caption takes its sentence from its clip's surface entry
-(`_posted_sentence`). The entry's hashtag picks and the source lock never decide that
-sentence, and the tick never rewrites an existing entry: `_stage_refresh_caption_requests`
-asks only for surfaces with no entry. The sentence Review shows at approval is the one
-that ships.
+(`_posted_sentence`), and the tick never rewrites an existing entry:
+`_stage_refresh_caption_requests` asks only for surfaces with no entry. The sentence Review
+shows at approval is the one that ships.
+
+The caption question asks for the sentence alone. No caption, edit or mint stores a tag.
 
 On-screen hook stays the moment gate (`m.hook`). Do not add a caption-item `hook`
 field. Do not recaption the queue from `moment.hook`.
@@ -118,9 +119,7 @@ field. Do not recaption the queue from `moment.hook`.
 - no mega / relevance / discovery-slot recipe
 
 The source lock (`lock_from_pile`: positive `current_top_reel_like_max_7d`, `like_rank_key`, cap 12) is
-the Instagram measurement shortlist the caption prompt still sees as `hashtag_store`,
-and `ship_from_lock` still writes caption-time picks ∩ lock onto the minted row.
-Neither is the posted line. `media_count` / `size_band` / `size_rank_key` may order
+the Instagram measurement shortlist, not the posted line. `media_count` / `size_band` / `size_rank_key` may order
 cache chips; they are not the posted line either. **Never** the persona 80-pile
 (`_per_account_hashtag_stores` / `_aligned_pool`) or store ∪ corpus.
 
@@ -159,11 +158,8 @@ Authority: `docs/CODEMAPS/hashtag-lifecycle.md`. Summary:
 - [tag_activity.py](../../../src/fanops/tag_activity.py) — `recent_activity` per platform.
 - [caption_compose.py](../../../src/fanops/caption_compose.py) — `send_decision` / `posted_text_for` /
   `compose_posted_caption` (the vendor text).
-- [hashtags.py](../../../src/fanops/hashtags.py) — `ship_from_lock` (caption-time picks ∩ lock on the minted row).
-- [caption.py](../../../src/fanops/caption.py) — ingest calls `ship_from_lock`
-  against the source lock.
-- [prompts.py](../../../src/fanops/prompts.py) `caption_prompt` — per-surface
-  `hashtag_store` is the source lock.
+- [prompts_caption.py](../../../src/fanops/prompts_caption.py) `caption_prompt` — one sentence per surface, no tags.
+- [caption.py](../../../src/fanops/caption.py) — asks for it and stores it.
 - [persona_research.py](../../../src/fanops/persona_research.py) — niche terms only; not the posted line.
 - [ig_web_scrape.py](../../../src/fanops/ig_web_scrape.py) — Instagram keyword search in each account's Safari
   window (`safari_keyword`) for lock + remesure.

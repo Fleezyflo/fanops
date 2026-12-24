@@ -1,10 +1,6 @@
 # src/fanops/hashtags.py
-"""Hashtag helpers — caption-time picks + measurement cache.
-
-Caption-time picks: `ship_from_lock` — picks ∩ source lock, artist norms dropped, cap 4,
-then `like_rank_key`, written onto the minted row. No AR floor, no mega slot, no store ∪
-corpus, no backfill. The POSTED line is not this: it is `tag_line.tag_line` (exactly 3).
-"""
+"""Hashtag helpers: how a tag is written, the source lock and the measurement cache. The POSTED line is
+`tag_line.tag_line` (exactly 3)."""
 
 from __future__ import annotations
 
@@ -236,28 +232,6 @@ def lock_from_shortlist(names, measurements, n=12) -> list[str]:
         out.append(name)
         if len(out) >= n:
             break
-    return out
-
-
-def ship_from_lock(picks, lock, n=4, *, artist_name: str | None = None, measurements=None) -> list[str]:
-    """Caption-time picks: picks ∩ lock, cap n, drop artist norms, then `like_rank_key`.
-
-    The cap walks the picks. Artist norms (`artist_tag_norms`) are dropped from
-    that capped list. Survivors are ordered by `like_rank_key` on `measurements`
-    (the lock row). A missing record is the zero key. Empty lock → [].
-    No floors, no backfill.
-    """
-    allowed = set(_dedupe_norm(lock))
-    out: list[str] = []
-    for t in _dedupe_norm(picks):
-        if t in allowed:
-            out.append(t)
-        if len(out) >= n:
-            break
-    banned = artist_tag_norms(artist_name)
-    out = [t for t in out if t not in banned]
-    recs = measurements if isinstance(measurements, dict) else {}
-    out.sort(key=lambda t: like_rank_key(t, recs.get(t)))
     return out
 
 

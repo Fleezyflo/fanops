@@ -84,7 +84,7 @@ def test_kinds_filter_skips_other_gates(tmp_path, monkeypatch):
     def model(kind, payload):
         seen.append(kind)
         if kind == "captions":
-            return {"items": [{"surface": "a/instagram", "caption": "x", "language": "en", "hashtags": []}]}
+            return {"items": [{"surface": "a/instagram", "caption": "x", "language": "en"}]}
         return {"source_id": payload["source_id"], "picks": [{"start": 1.0, "end": 4.0, "reason": "x"}]}
 
     n = LlmResponder(cfg, model=model).answer_pending(cfg, kinds=("captions",), parallel=True)

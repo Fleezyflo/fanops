@@ -17,7 +17,7 @@ def _one_measured_post(cfg: Config) -> None:
                 id="m1", parent_id="s1", content_token="14-21", start=14, end=21, reason="r", state=MomentState.clipped
             )
         )
-        caption = {"a/tiktok": {"caption": "x", "hashtags": []}}
+        caption = {"a/tiktok": {"caption": "x"}}
         led.add_clip(Clip(id="c1", parent_id="m1", path="/c.mp4", state=ClipState.queued, meta_captions=caption))
         led.add_post(
             Post(

@@ -57,7 +57,7 @@ def _model(caption="A FRESH TAKE", hashtags=None, surface="a/instagram"):
     """A fake caption model: returns a CaptionSet-shaped dict for the post's surface (no network)."""
 
     def m(prompt, schema):
-        return {"items": [{"surface": surface, "caption": caption, "hashtags": hashtags or [], "language": "en"}]}
+        return {"items": [{"surface": surface, "caption": caption, "language": "en"}]}
 
     return m
 
@@ -101,67 +101,6 @@ def test_regenerate_rejects_offbrand_without_persisting(tmp_path):
     res = regenerate_caption(cfg, "p_edit", "", model=_model("check the link in bio"), now=NOW)
     assert res.ok is False and "brand" in (res.error or "").lower()
     assert Ledger.load(cfg).posts["p_edit"].caption == "CLEAN"  # unchanged — no guardrail bypass
-
-
-def test_regenerate_payload_carries_corpus_and_vet_keeps_it(tmp_path):
-    # HV1-PR3: regen prompt/vet use the source lock, not the account corpus / 80-pile.
-    import json as _json
-
-    from fanops.source_tags_sidecar import source_tag_locks_path
-
-    cfg = Config(root=tmp_path)
-    cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(
-        _json.dumps(
-            {
-                "accounts": [
-                    {
-                        "handle": "a",
-                        "platforms": ["instagram"],
-                        "status": "active",
-                        "hashtag_corpus": ["#alphacorpus", "#betacorpus"],
-                    }
-                ]
-            }
-        )
-    )
-    lock_path = source_tag_locks_path(cfg)
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
-    lock_path.write_text(
-        _json.dumps(
-            {
-                "src_1": {
-                    "pile": ["#locktag", "#alphacorpus"],
-                    "lock": ["#locktag"],
-                    "researched_at": "2026-08-17T00:00:00Z",
-                },
-            }
-        )
-    )
-    _seed(cfg)
-    seen = {}
-
-    def m(prompt, schema):
-        seen["prompt"] = prompt
-        return {
-            "items": [
-                {
-                    "surface": "a/instagram",
-                    "caption": "x",
-                    "language": "en",
-                    "hashtags": ["#locktag", "#alphacorpus", "#j1", "#j2", "#j3"],
-                }
-            ]
-        }
-
-    res = regenerate_caption(cfg, "p_edit", "", model=m, now=NOW)
-    assert res.ok is True
-    assert "#locktag" in seen["prompt"]
-    assert "UNION" not in seen["prompt"]
-    p = Ledger.load(cfg).posts["p_edit"]
-    assert "#locktag" in p.hashtags and len(p.hashtags) <= 4
-    assert "#alphacorpus" not in p.hashtags
-    assert not any(t.startswith("#j") for t in p.hashtags)
 
 
 def test_regenerate_guards_non_queued(tmp_path):
@@ -212,7 +151,7 @@ def test_regenerate_picks_exact_surface_among_many(tmp_path):
         return {
             "items": [
                 {"surface": "b/youtube", "caption": "check the link in bio", "language": "en"},
-                {"surface": "a/instagram", "caption": "RIGHT", "hashtags": ["#hiphop"], "language": "en"},
+                {"surface": "a/instagram", "caption": "RIGHT", "language": "en"},
             ]
         }
 
@@ -227,7 +166,7 @@ def test_regenerate_accepts_lone_item_on_surface_mismatch(tmp_path):
     _seed(cfg)
 
     def m(prompt, schema):
-        return {"items": [{"surface": "wrong/label", "caption": "LONE", "hashtags": ["#hiphop"], "language": "en"}]}
+        return {"items": [{"surface": "wrong/label", "caption": "LONE", "language": "en"}]}
 
     res = regenerate_caption(cfg, "p_edit", "", model=m, now=NOW)
     assert res.ok is True and res.detail["caption"] == "LONE"
@@ -279,61 +218,6 @@ def test_review_card_renders_regenerate_button(tmp_path):
 
 
 # --- MOL-512 (C-2): regenerate vets from the account's persona aligned pool -------------------
-
-
-def test_regenerate_vets_from_persona_aligned_store_not_global(tmp_path):
-    """HV1-PR3: regen vets the source lock, not the persona aligned pool or global cache."""
-    import json as _json
-
-    from fanops.source_tags_sidecar import source_tag_locks_path
-
-    cfg = Config(root=tmp_path)
-    now = datetime.now(UTC).isoformat()
-    cfg.hashtags_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.hashtags_path.write_text(
-        _json.dumps(
-            {
-                "#hiphop": {"graph_id": "1", "like_count": 100, "measured_at": now, "media_count": 50_000.0},
-                "#detroitrap": {
-                    "graph_id": "2",
-                    "like_count": 900,
-                    "measured_at": now,
-                    "media_count": 50_000.0,
-                    "from": {"#hiphop": 2},
-                },
-                "#podcast": {"graph_id": "3", "like_count": 200, "measured_at": now, "media_count": 50_000.0},
-                "#interview": {
-                    "graph_id": "4",
-                    "like_count": 800,
-                    "measured_at": now,
-                    "media_count": 50_000.0,
-                    "from": {"#podcast": 2},
-                },
-                "#globalwinner": {"graph_id": "5", "like_count": 9999, "measured_at": now, "media_count": 50_000.0},
-            }
-        )
-    )
-    lock_path = source_tag_locks_path(cfg)
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
-    lock_path.write_text(
-        _json.dumps(
-            {
-                "src_1": {
-                    "pile": ["#detroitrap", "#interview"],
-                    "lock": ["#detroitrap"],
-                    "researched_at": "2026-08-17T00:00:00Z",
-                },
-            }
-        )
-    )
-    _seed(cfg)
-    res = regenerate_caption(
-        cfg, "p_edit", "", model=_model("x", ["#detroitrap", "#interview", "#globalwinner", "#podcast"]), now=NOW
-    )
-    assert res.ok is True
-    tags = Ledger.load(cfg).posts["p_edit"].hashtags
-    assert "#detroitrap" in tags
-    assert "#interview" not in tags and "#podcast" not in tags and "#globalwinner" not in tags
 
 
 def test_regenerate_waits_on_a_tripped_breaker(tmp_path, mocker):

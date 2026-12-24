@@ -69,7 +69,6 @@ def repost_post(cfg: Config, post_id: str, *, skip_if_waiting: bool = False) -> 
                     account_id=src.account_id,
                     platform=src.platform,
                     caption=src.caption,
-                    hashtags=list(src.hashtags or []),
                     media_urls=list(src.media_urls or []),
                     scheduled_time=None,
                     created_at=iso_z(_now(None)),  # content-lifecycle: fresh birth day (aware)
@@ -379,7 +378,6 @@ def crosspost_to_account(
                 )  # not silently at publish
             cap = clip.meta_captions.get(f"{surf.account}/{surf.platform.value}")
             caption = cap["caption"] if isinstance(cap, dict) and cap.get("caption") else ""
-            hashtags = list(cap.get("hashtags", [])) if isinstance(cap, dict) else []
             # DECLARE post_type ("post" for IG); never copy a source post's field.
             # TikTok: None — Zernio OpenAPI createPost has no post-type enum.
             led.add_post(
@@ -391,7 +389,6 @@ def crosspost_to_account(
                     account_id=surf.account_id,
                     platform=surf.platform,
                     caption=caption,
-                    hashtags=hashtags,
                     scheduled_time=None,
                     created_at=iso_z(now),
                     submission_id=f"fanops_{_hash('idemp', pid)}",

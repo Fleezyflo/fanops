@@ -24,34 +24,11 @@ from fanops.models import (
     Source,
 )
 from fanops.recaption import _journal_path, run_recaption
-from fanops.source_tags_sidecar import source_tag_locks_path
 from fanops.timeutil import iso_z
 
 NOW = datetime(2026, 7, 25, 12, 0, tzinfo=UTC)
 FUTURE = "2099-01-01T00:00:00Z"
-_OLD_ENTRY = {
-    "caption": "#old",
-    "hashtags": ["#old"],
-    "hashtags_raw": [],
-    "hook": None,
-    "axis": None,
-    "rationale": None,
-    "tag_sources": {},
-}
-
-
-def _completed_lock(cfg, sid="src_1", lock=()):
-    p = source_tag_locks_path(cfg)
-    if p.exists():
-        return
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(
-        json.dumps(
-            {
-                sid: {"pile": list(lock), "lock": list(lock), "researched_at": "2026-08-17T00:00:00Z"},
-            }
-        )
-    )
+_OLD_ENTRY = {"caption": "#old"}
 
 
 def _seed(cfg, *, clip_state=ClipState.queued, post_state=PostState.awaiting_approval, lang="en", sched=FUTURE):
@@ -108,15 +85,13 @@ def _seed(cfg, *, clip_state=ClipState.queued, post_state=PostState.awaiting_app
         )
     )
     led.save()
-    _completed_lock(cfg)
     return led
 
 
 class _FakeResponder:
     """Answers pending caption gates like the real sequential responder — but from canned tags."""
 
-    def __init__(self, hashtags=("#alpha", "#hiphop"), language="en"):
-        self.hashtags = list(hashtags)
+    def __init__(self, language="en"):
         self.language = language
         self.calls = 0
         self.last_kinds = None
@@ -129,7 +104,7 @@ class _FakeResponder:
         for key in pending(cfg, kind="captions"):
             req = json.loads(request_path(cfg, "captions", key).read_text())
             items = [
-                CaptionItem(surface=s["surface"], caption="fresh", language=self.language, hashtags=list(self.hashtags))
+                CaptionItem(surface=s["surface"], caption="fresh", language=self.language)
                 for s in req.get("surfaces", [])
             ]
             response_path(cfg, "captions", key).write_text(
@@ -178,55 +153,17 @@ def test_dry_run_lists_targets_and_writes_nothing(tmp_path):
 def test_apply_syncs_posts_and_restores_clip_state(tmp_path):
     cfg = Config(root=tmp_path)
     _seed(cfg)
-    cfg.hashtags_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.hashtags_path.write_text(
-        json.dumps(
-            {
-                "#slept": {
-                    "graph_id": "g1",
-                    "play_count": 100,
-                    "media_count": 5000.0,
-                    "measured_at": "2026-07-01T00:00:00+00:00",
-                },
-                "#hiphop": {
-                    "graph_id": "g2",
-                    "play_count": 50,
-                    "media_count": 100.0,
-                    "measured_at": "2026-07-01T00:00:00+00:00",
-                },
-            }
-        )
-    )
-    lock_p = source_tag_locks_path(cfg)
-    lock_p.parent.mkdir(parents=True, exist_ok=True)
-    lock_p.write_text(
-        json.dumps(
-            {
-                "src_1": {
-                    "pile": ["#slept", "#hiphop"],
-                    "lock": ["#slept", "#hiphop"],
-                    "researched_at": "2026-08-17T00:00:00Z",
-                },
-            }
-        )
-    )
-    fake = _FakeResponder(hashtags=["#slept", "#junkjunkjunk", "#hiphop"])
+    fake = _FakeResponder()
     s = run_recaption(cfg, apply=True, responder=fake, now=NOW)
     assert s["done"] == 1 and s["synced"] == 1 and fake.calls == 1
     led = Ledger.load(cfg)
     p = led.posts["p1"]
-    assert p.caption == "fresh" and 0 < len(p.hashtags) <= 4  # model sentence, tags stay the vetted array
-    assert "#slept" in p.hashtags  # lock member survives the vet
-    assert "#junkjunkjunk" not in p.hashtags  # junk cannot reach a post
-    text = posted_text_for(cfg, led, p)
-    assert text == "fresh"  # U3: stored picks never ship; the line is tag_line's
-    assert "#junkjunkjunk" not in text
+    assert p.caption == "fresh" and posted_text_for(cfg, led, p) == "fresh"
     assert p.state is PostState.awaiting_approval  # approval lifecycle untouched
     assert p.edited_at
     clip = led.clips["clip_1"]
     assert clip.state is ClipState.queued  # RESTORED — never left `captioned`
-    assert clip.meta_captions["a/instagram"]["hashtags"]
-    assert "#slept" in clip.meta_captions["a/instagram"]["hashtags"]
+    assert clip.meta_captions["a/instagram"] == {"caption": "fresh"}
     assert "clip_1" in json.loads(_journal_path(cfg).read_text())["done"]
 
 
@@ -347,7 +284,6 @@ def test_limit_caps_seed_clips_at_20(tmp_path):
     for i in range(25):
         _add_clip_post(led, i=i)
     led.save()
-    _completed_lock(cfg)
     dry = run_recaption(cfg, apply=False, now=NOW, limit=20)
     assert dry["clips"] == 20 and not request_path(cfg, "captions", "clip_0").exists()
     fake = _FakeResponder()
@@ -375,7 +311,6 @@ def test_states_filter_leaves_queued_seeds_out(tmp_path):
     _add_clip_post(led, i=0, account="a", state=PostState.awaiting_approval)
     _add_clip_post(led, i=1, account="a", state=PostState.queued)
     led.save()
-    _completed_lock(cfg)
     fake = _FakeResponder()
     s = run_recaption(cfg, apply=True, responder=fake, now=NOW, states=(PostState.awaiting_approval,))
     assert s["clips"] == 1 and fake.calls == 1 and s["done"] == 1
@@ -394,7 +329,6 @@ def test_account_filter_does_not_walk_other_handles(tmp_path):
     _add_clip_post(led, i=0, account="a")
     _add_clip_post(led, i=1, account="b")
     led.save()
-    _completed_lock(cfg)
     miss = run_recaption(cfg, apply=False, now=NOW, account="missing")
     assert miss["clips"] == 0 and miss["posts"] == 0  # unknown handle: list 0, do not crash
     fake = _FakeResponder()

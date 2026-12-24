@@ -163,7 +163,7 @@ def test_moment_request_carries_request_id():
 def test_caption_set_roundtrip():
     cs = CaptionSet(
         request_id="rc1",
-        items=[CaptionItem(surface="a/instagram", caption="no warning. just impact.", hashtags=["#mohflow"])],
+        items=[CaptionItem(surface="a/instagram", caption="no warning. just impact.")],
     )
     assert cs.items[0].surface == "a/instagram" and cs.request_id == "rc1"
 

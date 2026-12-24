@@ -394,7 +394,7 @@ def _publish_one(
     # write can NEVER roll back the just-committed publish. The network-phase `post` carries every field
     # the archive reads (loaded from disk) PLUS the network mutations. Fires only on a confirmed publish.
     if final_state is PostState.published:
-        _archive_published(cfg, post)
+        _archive_published(cfg, led, post)
     return final_state.value if final_state else None
 
 
