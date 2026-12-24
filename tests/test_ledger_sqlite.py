@@ -9,7 +9,7 @@ import pytest
 
 import fanops.ledger_sqlite as ledger_sqlite
 from fanops.config import Config
-from fanops.errors import ControlFileError, LockBusyError
+from fanops.errors import ControlFileError
 from fanops.ledger import SCHEMA_VERSION, Ledger, _file_lock
 from fanops.ledger_sqlite import SqliteLedgerStore
 from tests.test_ledger_sqlite_store import _populated_ledger
@@ -178,25 +178,16 @@ def test_a_newer_layout_is_refused(tmp_path, doc):
         Ledger.load(cfg)
 
 
-def test_the_move_waits_for_the_ledger_lock(tmp_path, doc, monkeypatch):
-    monkeypatch.setattr(ledger_sqlite, "_DEFAULT_LOCK_TIMEOUT", 0.3)
+def test_the_move_waits_for_the_ledger_lock(tmp_path, doc):
+    """A pass that is writing finishes first."""
     cfg = Config(root=tmp_path)
     _write_v0(cfg.ledger_path, doc)
-    held, release = threading.Event(), threading.Event()
-
-    def writer():
-        with _file_lock(cfg.lock_path):
-            held.set()
-            release.wait(5)
-
-    t = threading.Thread(target=writer)
-    t.start()
-    assert held.wait(5)
-    with pytest.raises(LockBusyError):
-        Ledger.migrate(cfg)
-    release.set()
-    t.join(5)
-    Ledger.migrate(cfg)
+    move = threading.Thread(target=Ledger.migrate, args=(cfg,))
+    with _file_lock(cfg.lock_path):
+        move.start()
+        move.join(0.3)
+        assert move.is_alive() and _query(cfg.ledger_path, "PRAGMA user_version") == [(0,)]
+    move.join(10)
     assert Ledger.load(cfg)._to_doc() == doc
 
 

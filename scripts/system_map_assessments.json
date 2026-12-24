@@ -616,7 +616,7 @@
   "useful": "Yes. The models ignore fields they do not know, so without it one save from older code would quietly erase the newer fields from every row."
  },
  "class:fanops.ledger_sqlite.SqliteLedgerStore": {
-  "hash": "13d171bb89ba37e4155a2762f492bd0b56449b23350cdeea8968f6574b62ae03",
+  "hash": "8ab5bf666dd9595a3514be643e955c546977ad7c63996d2c8932daed6d9a3b4d",
   "stage": "ledger",
   "works": "`exists` refuses a folder that has lost its ledger. `lock` takes the file lock, then `BEGIN IMMEDIATE`, and commits or rolls back on exit. `read_raw` returns the whole document, `write_raw` stores the rows that differ, `snapshot` makes an SQLite backup, and `migrate` runs the pending steps after one.",
   "used": "Every `Ledger` holds one. `restore` runs only when somebody types `fanops restore`.",
@@ -5864,7 +5864,7 @@
   "useful": "Yes. Nothing works without it. Seven `Ledger` methods, `rebuild_catalog` among them, have no caller outside tests and can go. The docstring calls the file git-versioned, but the data folder is gitignored."
  },
  "module:fanops.ledger_sqlite": {
-  "hash": "45db2c3ff08c5a83ca96eee4cf7bb9c67ac05ca34aa82f2b09d43d3a5b22a88e",
+  "hash": "2dced55dcd4f9a1101655bb404b9ec4a8076cb527a1b939ca33b64ef659b8353",
   "stage": "ledger",
   "works": "Keeps one table per ledger map, each row as JSON, in WAL mode. A save compares all rows and writes those that changed. `PRAGMA user_version` tracks the layout. A file that is gone or of another version is refused.",
   "used": "`Ledger` opens it for every load and save. A missing ledger in the log: [[log:ledger/missing]].",
@@ -8288,7 +8288,7 @@
   "useful": "Yes. These files had been lost before while the ledger was safe."
  },
  "module:tests.test_ledger_sqlite": {
-  "hash": "2ad5ddf47afb278918fb0b90a6c423720497bcf7dc72a3e982b6c3f651f9b9be",
+  "hash": "492bd7dbc207716ef10f24e64a118ee99378dc5ab64640fcd5723a56510ea861",
   "stage": "ledger",
   "works": "Checks the present layout with one table per kind, the move to it, and that only changed rows are written.",
   "used": "Runs on every pull request. Most of its calls go to `ledger_sqlite`.",
@@ -14032,7 +14032,7 @@
   "useful": "Yes. Both pages failed before December 2026."
  },
  "module:tests.test_keeper_migrates": {
-  "hash": "2036ef77a000861dba0a2acfb3fedb28edee63cd66a6b224d54f1facdc8fcdcd",
+  "hash": "e2cfeab60962eef99afe141cb15b84e0aeda461a9d383f08cfe7d453eb83ce91",
   "stage": "daemon-ops",
   "works": "Gives a second copy of the code one more migration step and runs the keeper's command on a scratch ledger. Checks the order of merge, migration and restart, and that a failed migration restarts nothing.",
   "used": "Runs on every pull request. Most of its calls go to `daemon`.",
@@ -14040,7 +14040,7 @@
   "useful": "Yes. It starts the real command in a real process."
  },
  "module:tests.test_ledger_missing": {
-  "hash": "fbb63b0a1efb3933d3b6fd5d135c4f27c2948e1922e0f3af26a2f232b4546768",
+  "hash": "47152d5e8d4c500292246812530ff94cab2aca8be5f24bcf70fbe03632cf65c5",
   "stage": "ledger",
   "works": "Takes the ledger away in several ways and opens it: each time it must be refused, with the newest copy named, and nothing may be created. A new installation must still start empty.",
   "used": "Runs on every pull request. Most of its calls go to `ledger`.",
@@ -14064,7 +14064,7 @@
   "useful": "Yes. Only the names are read."
  },
  "store:00_control/ledger.{}.sqlite": {
-  "hash": "ca76864f2373cb26e92892cdf56f36a22273e6f2140d6d03e3f910e85dc77b6f",
+  "hash": "4ebfe43746bac5c849c6f558c9b0d573ed77febcdbce0bd660e08031e8435339",
   "stage": "ledger",
   "works": "Any copy of the ledger beside it: snapshots, and the copies that earlier migrations made under other names.",
   "used": "Read when `ledger.sqlite` is missing, to name the newest one that can be restored.",

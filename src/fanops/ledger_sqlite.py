@@ -8,6 +8,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import shlex
 import sqlite3
 import sys
 from collections.abc import Callable
@@ -91,7 +92,7 @@ def behind(have: str, need: str) -> ControlFileError:
     """An older file is refused, not converted on the way: code from an unfinished branch would convert the live one."""
     return ControlFileError(
         f"ledger.sqlite has {have} and this code needs {need}. The keeper migrates the ledger when it deploys. By hand: "
-        f"{sys.executable} -m fanops.ledger migrate"
+        + shlex.join([sys.executable, "-m", "fanops.ledger", "migrate"])
     )
 
 
@@ -133,8 +134,8 @@ class SqliteLedgerStore:
         get_logger(self.cfg)("ledger", "-", "missing", level="error", copy=copy.name if copy else "none")
         if copy:
             day = datetime.fromtimestamp(copy.stat().st_mtime, tz=UTC).date()
-            way_back = f"The newest copy is {copy.name}, from {day}. To bring it back: {Path(sys.executable).parent}/"
-            way_back += f"fanops restore '{copy}'"
+            command = shlex.join([str(Path(sys.executable).with_name("fanops")), "restore", str(copy)])
+            way_back = f"The newest copy is {copy.name}, from {day}. To bring it back: {command}"
         else:
             way_back = (
                 "No copy of it is there. To start with an empty one, move the other ledger.* files out of the folder"

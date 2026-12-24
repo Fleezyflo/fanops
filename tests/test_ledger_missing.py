@@ -2,6 +2,7 @@
 
 import json
 import os
+import shlex
 import sqlite3
 from pathlib import Path
 from types import SimpleNamespace
@@ -22,6 +23,12 @@ def _with_one_video(root: Path) -> Config:
     return cfg
 
 
+def _command_in(refused: ControlFileError) -> list[str]:
+    """The command the message gives, as a shell reads it. The program is named with its folder, and folders have spaces."""
+    program, *words = shlex.split(str(refused).partition("To bring it back: ")[2])
+    return [Path(program).name, *words]
+
+
 def _write(cfg: Config) -> None:
     with Ledger.transaction(cfg):
         pass
@@ -36,7 +43,7 @@ def test_a_missing_database_is_refused(tmp_path):
     for opening in (Ledger.load, _write, Ledger.snapshot, Ledger.migrate):
         with pytest.raises(ControlFileError, match=r"ledger\.sqlite is missing") as refused:
             opening(cfg)
-        assert snapshot.name in str(refused.value) and "fanops restore" in str(refused.value)
+        assert _command_in(refused.value) == ["fanops", "restore", str(snapshot)]
         assert not list(cfg.control.glob("ledger.sqlite*"))
     lines = [x for x in map(json.loads, cfg.log_path.read_text().splitlines()) if x["outcome"] == "missing"]
     assert [(x["stage"], x["level"], x["copy"]) for x in lines] == [("ledger", "error", snapshot.name)] * 4
@@ -45,8 +52,12 @@ def test_a_missing_database_is_refused(tmp_path):
 def test_the_named_command_brings_the_ledger_back(tmp_path):
     cfg = _with_one_video(tmp_path)
     snapshot = Ledger.snapshot(cfg)
+    assert snapshot.exists()
     cfg.ledger_path.unlink()
-    assert cmd_restore(cfg, SimpleNamespace(snapshot_path=str(snapshot))) == 0
+    with pytest.raises(ControlFileError) as refused:
+        Ledger.load(cfg)
+    *_, path = _command_in(refused.value)
+    assert cmd_restore(cfg, SimpleNamespace(snapshot_path=path)) == 0
     assert set(Ledger.load(cfg).sources) == {"s"}
 
 

@@ -93,7 +93,6 @@ def test_nothing_restarts_when_the_migration_fails(tmp_path, monkeypatch):
 def test_a_pump_on_the_deployed_code_gets_its_ledger_migrated_too(tmp_path, monkeypatch):
     """The Mac went down between the merge and the migration. The pump started on the new code, so it is not stale."""
     cfg, calls, _uid = _fake_ensure_run(monkeypatch, tmp_path, list_out='\t"PID" = 4321;\n', ps_etime="27:46:39\n")
-    monkeypatch.setenv("FANOPS_AUTO_ADOPT", "1")
     _attest(cfg, _deployed_sha() or "")
     daemon.ensure(cfg)
     assert _MIGRATE in calls and not [c for c in calls if "kickstart" in c]
