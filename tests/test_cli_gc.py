@@ -82,7 +82,7 @@ def test_gc_cleans_scheduled_payloads(tmp_path):
 # gc used to key on the STORED clip label. With the write-time copy-down gone, a clip under a retired
 # moment reads `queued` forever, so its file would be permanently unreclaimable — hence Ledger.is_suppressed.
 # The pin is _LIVE_POST_STATES only (may-be-on-platform). MOL-818: failed/error deliberately do NOT pin —
-# oversize shrink cannot reach a suppressed clip's file (_refuse_retired before apply_shrink_to_post).
+# oversize shrink cannot reach a suppressed clip's file (_refuse_retired before fits_cap).
 def _gc_fixture(tmp_path, *, clip_state, moment_state, post_state=None, days_old=60):
     """One suppressed-or-live lineage with one on-disk clip file older than the cutoff. Returns (cfg, file)."""
     import os

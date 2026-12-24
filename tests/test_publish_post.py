@@ -195,20 +195,16 @@ def test_timeless_queued_post_does_not_auto_publish(tmp_path, monkeypatch):
     assert Ledger.load(cfg).posts["p1"].state is PostState.queued  # parked, never published
 
 
-def test_variant_render_uploaded_once_across_two_publishes(tmp_path, monkeypatch, mocker):
-    # CULM-2: a per-account render's file must be uploaded at most ONCE (cached on Render.media_url).
+def test_a_clip_is_uploaded_once_across_two_publishes(tmp_path, monkeypatch, mocker):
+    # The clip's file is uploaded at most ONCE: the ledger keeps its address on the Clip.
     # Leftover dryrun:// is not a permalink.
-    from fanops.models import Render
-
     monkeypatch.setenv("FANOPS_POSTER", "zernio")
     monkeypatch.setenv("ZERNIO_API_KEY", "k")
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
-    rid = "render_x"
     vf = cfg.clips / "v.mp4"
     vf.parent.mkdir(parents=True, exist_ok=True)
     vf.write_bytes(b"V")
-    led.add_render(Render(id=rid, clip_id="c1", account="a", surface_key="a|instagram", path=str(vf)))
     _mom1(led)
     led.add_clip(Clip(id="c1", parent_id="mom_1", path=str(vf), state=ClipState.queued))
     led.add_post(
@@ -223,8 +219,6 @@ def test_variant_render_uploaded_once_across_two_publishes(tmp_path, monkeypatch
             state=PostState.queued,
             scheduled_time="2000-01-01T00:00:00Z",
             created_at="2026-06-01T00:00:00Z",
-            render_id=rid,
-            media_urls=[f"file://{vf}"],
             public_url="dryrun://p1",
         )
     )
@@ -256,10 +250,9 @@ def test_variant_render_uploaded_once_across_two_publishes(tmp_path, monkeypatch
     out = publish_post(cfg, "p1")
     assert out != "published"
     assert Ledger.load(cfg).posts["p1"].state is not PostState.published
-    assert Ledger.load(cfg).renders[rid].media_url == "https://media.zernio.com/m/v.mp4"
+    assert Ledger.load(cfg).clips["c1"].media_url == "https://media.zernio.com/m/v.mp4"
     with Ledger.transaction(cfg) as lg:
         lg.posts["p1"] = lg.posts["p1"].model_copy(update={"state": PostState.queued, "submission_id": None})
-        lg.posts["p1"].media_urls = [f"file://{vf}"]
     publish_post(cfg, "p1")
     assert uploads["n"] == 1
 

@@ -1,11 +1,7 @@
-# tests/test_render_stage_e.py — Stage E of the Render foundation: (1) Schedule + Posted read-models
-# carry variant_hook (the Render.hook_text mirror) so the operator SEES which hook each account got and
-# can correlate hook->lift; (2) the durable archive records the per-account render identity (render_id +
-# hook + file) so "what shipped for @a" survives a swept Render / lost ledger; (3) GC reclaims a Render's
-# file once NO post references it (reburn-orphan / deleted post), mirroring the clip sweep.
+# tests/test_render_stage_e.py — (1) Schedule + Posted read-models carry variant_hook so the operator SEES which
+# hook each account got and can correlate hook->lift; (2) the durable archive records the hook and the file, so
+# "what shipped for @a" survives a lost ledger.
 import json
-import os
-import time
 from datetime import UTC, datetime
 
 import pytest
@@ -21,8 +17,6 @@ from fanops.models import (
     Platform,
     Post,
     PostState,
-    Render,
-    RenderState,
     Source,
 )
 
@@ -65,7 +59,6 @@ def test_schedule_row_carries_variant_hook(tmp_path):
             caption="c",
             state=PostState.queued,
             scheduled_time=FUTURE,
-            render_id="render_x",
             public_url="https://www.instagram.com/p/p1/",
         )
     )
@@ -97,8 +90,8 @@ def test_posted_row_carries_variant_hook(tmp_path):
     assert rows and rows[0].variant_hook == "the smile gives it away"
 
 
-# ---- E2: the durable archive records the render identity ----
-def test_archive_records_render_identity(tmp_path):
+# ---- E2: the durable archive records what was sent ----
+def test_archive_records_the_hook_and_the_file(tmp_path):
     from fanops.post.publish_archive import _archive_published
 
     cfg = Config(root=tmp_path)
@@ -113,64 +106,13 @@ def test_archive_records_render_identity(tmp_path):
         caption="c",
         state=PostState.published,
         published_at="2026-06-05T10:00:00Z",
-        render_id="render_x",
-        media_urls=["file:///clips/batch/src/render_x.9x16.mp4"],
+        media_urls=["file:///clips/clip_1.mp4"],
         public_url="https://www.instagram.com/p/x/",
     )
     _archive_published(cfg, p)
     rec = json.loads((cfg.published / "2026-06-05" / "p_pub.json").read_text())
-    assert rec["render_id"] == "render_x"
     assert rec["hook"] == "he wrote this for one person"
-    assert rec["media"] == "file:///clips/batch/src/render_x.9x16.mp4"
-
-
-# ---- E3: GC reclaims an UNREFERENCED render's file; spares a referenced one ----
-def test_gc_sweeps_unreferenced_render_keeps_referenced(tmp_path):
-    from fanops.cli import cmd_gc
-
-    cfg = Config(root=tmp_path)
-    cfg.clips.mkdir(parents=True, exist_ok=True)
-    orphan = cfg.clips / "render_orphan.mp4"
-    orphan.write_bytes(b"O")
-    kept = cfg.clips / "render_kept.mp4"
-    kept.write_bytes(b"K")
-    old = time.time() - 40 * 86400
-    os.utime(orphan, (old, old))
-    os.utime(kept, (old, old))  # both old enough to age out
-    led = _base(cfg)
-    led.add_render(
-        Render(
-            id="render_orphan",
-            clip_id="clip_1",
-            account="a",
-            surface_key="k",
-            path=str(orphan),
-            state=RenderState.rendered,
-        )
-    )
-    led.add_render(
-        Render(
-            id="render_kept", clip_id="clip_1", account="a", surface_key="k", path=str(kept), state=RenderState.rendered
-        )
-    )
-    # only render_kept is referenced by a live post; render_orphan is a reburn leftover
-    led.add_post(
-        Post(
-            id="p1",
-            parent_id="clip_1",
-            account="a",
-            account_id="1",
-            platform=Platform.instagram,
-            caption="c",
-            state=PostState.queued,
-            render_id="render_kept",
-            public_url="https://www.instagram.com/p/p1/",
-        )
-    )
-    led.save()
-    cmd_gc(cfg, 30)
-    assert not orphan.exists()  # unreferenced + old -> reclaimed
-    assert kept.exists()  # a live post still serves it -> spared
+    assert rec["media"] == "file:///clips/clip_1.mp4"
 
 
 # ---- E1 (UI): the rendered Schedule panel shows the per-account hook ----

@@ -10,7 +10,7 @@ from enum import Enum
 
 import pytest
 
-from fanops.models import ClipState, MomentState, PostState, RenderState, SourceState
+from fanops.models import ClipState, MomentState, PostState, SourceState
 
 ExitRef = tuple[str, str, str]  # (module, symbol, note)
 
@@ -40,7 +40,6 @@ TERMINAL: dict[type[Enum], frozenset[Enum]] = {
         )
     ),
     # Reserved artifact pointer (CULM-9): no advancer exists, so every member is terminal until one is wired.
-    RenderState: frozenset(RenderState),
 }
 
 EXITS: dict[type[Enum], dict[Enum, list[ExitRef]]] = {
@@ -150,7 +149,6 @@ EXITS: dict[type[Enum], dict[Enum, list[ExitRef]]] = {
             ("fanops.reconcile", "reconcile_due", "due reconcile pass"),
         ],
     },
-    RenderState: {},
 }
 
 GLOBAL_UNWEDGERS: list[ExitRef] = [
@@ -172,7 +170,7 @@ CLI_VERBS: dict[str, str] = {
     "promote-source": "SourceState.discovered",
 }
 
-_CONTRACT_ENUMS = (SourceState, MomentState, ClipState, PostState, RenderState)
+_CONTRACT_ENUMS = (SourceState, MomentState, ClipState, PostState)
 
 
 def _resolve(mod: str, sym: str):

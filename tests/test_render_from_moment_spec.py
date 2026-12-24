@@ -5,7 +5,7 @@ from pathlib import Path
 import fanops.overlay as overlay
 from fanops.accounts import Accounts
 from fanops.config import Config
-from fanops.crosspost import crosspost_clips, render_spec
+from fanops.crosspost import crosspost_clips
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Post, PostState, Source
 from fanops.studio.actions_approve import approve_posts
@@ -82,17 +82,6 @@ def _stub_ffmpeg(mocker):
     return captured
 
 
-def test_render_reads_moment_cut_spec(tmp_path):
-    cfg = Config(root=tmp_path)
-    m = _moment(clip_profile="long", framing="top")
-    clip = _clip_stub()
-    _rid, wants_cut, profile, top_bias = render_spec(cfg, clip=clip, hook="H", moment=m)
-    assert wants_cut is True and profile == "long" and top_bias is True
-    m2 = _moment(clip_profile=cfg.clip_profile, framing="center")
-    _, wants2, prof2, top2 = render_spec(cfg, clip=clip, hook="H", moment=m2)
-    assert wants2 is True and prof2 == cfg.clip_profile and top2 is False
-
-
 def test_post_stamp_from_moment_not_account(tmp_path, monkeypatch):
     monkeypatch.setenv("FANOPS_ACCOUNT_CASTING", "0")
     cfg = Config(root=tmp_path)
@@ -159,22 +148,3 @@ def test_moment_renders_once_per_aspect(tmp_path, mocker, monkeypatch):
     encodes = [c for c in captured if c and c[0] == "ffmpeg" and "-i" in c]
     assert len(encodes) == 1
     assert any(c.aspect is Fmt.r16x9 for c in led.clips.values())
-
-
-def test_supercut_branch_survives_render_fork_deletion(tmp_path, mocker, monkeypatch):
-    from fanops import clip as clipmod
-
-    monkeypatch.setenv("FANOPS_SMART_FRAMING", "0")
-    monkeypatch.setenv("FANOPS_VISUAL_START", "0")
-    monkeypatch.setenv("FANOPS_BURN_SUBS", "0")
-    _stub_ffmpeg(mocker)
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    led.add_source(Source(id="src_1", source_path="/s.mp4", width=1080, height=1920, duration=120.0))
-    led.add_moment(_moment(segments=[(0.0, 3.0), (10.0, 13.0)], hook="SUPER", start=0, end=13))
-    out = tmp_path / "out.mp4"
-    ok, realized = clipmod.render_account_cut(
-        led, cfg, "mom_1", aspect=Fmt.r9x16, profile="talk", hook="SUPER", out_path=str(out), top_bias=False
-    )
-    assert ok is True and realized == 6.0
-    assert out.exists()

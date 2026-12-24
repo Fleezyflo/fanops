@@ -139,9 +139,9 @@ def test_render_reframed_timeout_sweeps_temp_and_propagates(tmp_path):
     assert not (tmp_path / "out.mp4.part").exists()
 
 
-# --- RED 4: render_reframed success replaces onto the exact dst arg (contract for render_account_cut's tmp) ---
+# --- RED 4: render_reframed success replaces onto the exact dst arg ---
 def test_render_reframed_success_lands_at_dst_arg(tmp_path):
-    dst = tmp_path / "out.mp4.part"  # render_account_cut passes its OWN .part here
+    dst = tmp_path / "out.mp4.part"
     r = _render(_writes(b"GOOD"), tmp_path, dst)
     assert r.returncode == 0
     assert dst.exists() and dst.read_bytes() == b"GOOD"  # final content landed at the dst arg verbatim
@@ -161,13 +161,12 @@ def test_render_reframed_temp_keeps_mp4_suffix_for_muxer(tmp_path):
     assert not (tmp_path / "out.mp4.part").exists()
 
 
-# --- RED 6 (render_account_cut heal): a non-.mp4 dst still publishes through render_reframed ---
-# render_account_cut passes its OWN `<out>.part` as render_reframed's dst arg. Pre-fix, ffmpeg wrote
-# directly to a `.part` path -> muxer failure -> the path could NEVER be produced (silent fail-open).
+# --- RED 6: a non-.mp4 dst still publishes through render_reframed ---
+# Pre-fix, ffmpeg wrote directly to a `.part` path -> muxer failure -> the path could NEVER be produced (silent fail-open).
 # After the fix, render_reframed muxes internally to `<dst>.part.mp4` and os.replaces onto the given
 # dst whatever its extension. Pin that a non-.mp4 dst is still published.
 def test_render_reframed_publishes_non_mp4_dst(tmp_path):
-    dst = tmp_path / "out.mp4.part"  # render_account_cut's tmp (non-.mp4 extension)
+    dst = tmp_path / "out.mp4.part"  # a non-.mp4 extension
     r = _render(_muxer_strict_ffmpeg, tmp_path, dst)
     assert r.returncode == 0, "muxer-strict ffmpeg refused the output -> internal temp lacked .mp4"
     assert dst.exists() and dst.read_bytes() == b"MUXED-OK"  # published verbatim to the non-.mp4 dst

@@ -68,7 +68,6 @@ def test_approve_queues_without_render_warm(tmp_path, monkeypatch):
     led2 = Ledger.load(cfg)
     assert led2.posts[pid].state is PostState.queued
     assert led2.posts[pid].clip_profile == "long"
-    assert led2.renders == {}
 
 
 def test_approve_preserves_mint_clip_profile(tmp_path, monkeypatch):

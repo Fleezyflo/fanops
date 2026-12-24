@@ -57,7 +57,7 @@ def test_fit_window_default_has_no_talk_floor():
     assert fit_window(10.0, 40.0, 120.0) == (10.0, 40.0)
 
 
-@pytest.mark.parametrize("site", ["render_moment", "render_account_cut", "request_moment_hooks"])
+@pytest.mark.parametrize("site", ["render_moment", "request_moment_hooks"])
 def test_fit_window_sites_eof_clamp_only(tmp_path, mocker, site):
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
@@ -87,16 +87,6 @@ def test_fit_window_sites_eof_clamp_only(tmp_path, mocker, site):
         with contextlib.suppress(Exception):
             render_moment(led, cfg, "mom_1", aspect=Fmt.r9x16)
         assert spy.called
-        kw = spy.call_args.kwargs
-        assert kw.get("lo") == 0.0 and kw.get("hi") == 60.0
-    elif site == "render_account_cut":
-        from fanops.clip import render_account_cut
-        from fanops.models import Fmt
-
-        mocker.patch("fanops.clip.render_reframed", return_value=type("R", (), {"returncode": 0})())
-        render_account_cut(
-            led, cfg, "mom_1", aspect=Fmt.r9x16, profile="talk", hook="H", out_path=str(tmp_path / "out.mp4")
-        )
         kw = spy.call_args.kwargs
         assert kw.get("lo") == 0.0 and kw.get("hi") == 60.0
     else:

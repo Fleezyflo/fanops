@@ -22,8 +22,6 @@ from fanops.models import (
     Platform,
     Post,
     PostState,
-    Render,
-    RenderState,
     Source,
 )
 from fanops.studio import views_review
@@ -172,18 +170,6 @@ def _seed_persona_cut(cfg):
             )
         )
         led.add_clip(Clip(id="c", parent_id="m", path=str(r), aspect=Fmt.r9x16, state=ClipState.queued))
-        led.add_render(
-            Render(
-                id="r1",
-                clip_id="c",
-                account="long",
-                surface_key="long/instagram",
-                hook_text="H",
-                path=str(r),
-                state=RenderState.rendered,
-                is_account_cut=True,
-            )
-        )
         led.add_post(
             Post(
                 id="p",
@@ -193,7 +179,6 @@ def _seed_persona_cut(cfg):
                 platform=Platform.instagram,
                 caption="c",
                 state=PostState.awaiting_approval,
-                render_id="r1",
                 clip_profile="long",
                 public_url="https://www.instagram.com/p/p/",
             )
@@ -303,117 +288,3 @@ def test_off_with_pin_shows_cause_additively(tmp_path, monkeypatch):
     html = _client(cfg).get("/review?view=list").data.decode()
     assert "28–45s" in html  # the length chip is still visible (existing behavior)
     assert "a long" in html and 'class="cause"' in html  # S4's additive attribution: the account pins long
-    assert "shared-cut" not in html  # but no per-account-cut WARN under OFF (firewall holds)
-
-
-def _seed_recent_no_cut(cfg):
-    cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(
-        json.dumps(
-            {
-                "accounts": [
-                    {
-                        "handle": "@a",
-                        "account_id": "1",
-                        "platforms": ["instagram"],
-                        "status": "active",
-                        "clip_profile": "long",
-                    }
-                ]
-            }
-        )
-    )
-    cfg.clips.mkdir(parents=True, exist_ok=True)
-    base = cfg.clips / "b.mp4"
-    base.write_bytes(b"\x00ftypmp42")
-    with Ledger.transaction(cfg) as led:
-        led.add_source(Source(id="s", source_path="/v.mp4"))
-        led.add_moment(
-            Moment(id="m", parent_id="s", content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped)
-        )
-        led.add_clip(Clip(id="c", parent_id="m", path=str(base), aspect=Fmt.r9x16, state=ClipState.queued))
-        led.add_post(
-            Post(
-                id="p",
-                parent_id="c",
-                account="a",
-                account_id="1",
-                platform=Platform.instagram,
-                caption="x",
-                state=PostState.published,
-                clip_profile="long",
-                scheduled_time=datetime.now(UTC).isoformat(),
-                public_url="https://www.instagram.com/p/p/",
-            )
-        )  # recent-bucket card: seed relative to REAL now (the /review route uses datetime.now), not the fixed NOW — else it ages out of RECENT_WINDOW_HOURS and the test time-bombs
-
-
-def test_shared_cut_warn_suppressed_off_the_editable_worklist(tmp_path):
-    # audit HIGH: a SHIPPED (recent) card with no per-account cut, creative_variation ON. The ⚠ shared-cut WARN is
-    # an editable-worklist signal (act before approval) — it must NOT appear on a recent card you can't change.
-    cfg = Config(root=tmp_path)
-    _seed_recent_no_cut(cfg)  # creative_variation defaults ON
-    html = _client(cfg).get("/review").data.decode()
-    assert "28–45s" in html  # the recent card's length chip still renders
-    assert "shared-cut" not in html  # the bucket gate suppresses the actionable warn here
-
-
-def _seed_editable_no_cut(cfg):
-    cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(
-        json.dumps(
-            {
-                "accounts": [
-                    {
-                        "handle": "@a",
-                        "account_id": "1",
-                        "platforms": ["instagram"],
-                        "status": "active",
-                        "clip_profile": "long",
-                    }
-                ]
-            }
-        )
-    )
-    cfg.clips.mkdir(parents=True, exist_ok=True)
-    base = cfg.clips / "b.mp4"
-    base.write_bytes(b"\x00ftypmp42")
-    with Ledger.transaction(cfg) as led:
-        led.add_source(Source(id="s", source_path="/v.mp4"))
-        led.add_moment(
-            Moment(id="m", parent_id="s", content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped)
-        )
-        led.add_clip(Clip(id="c", parent_id="m", path=str(base), aspect=Fmt.r9x16, state=ClipState.queued))
-        led.add_post(
-            Post(
-                id="p",
-                parent_id="c",
-                account="a",
-                account_id="1",
-                platform=Platform.instagram,
-                caption="x",
-                state=PostState.awaiting_approval,
-                clip_profile="long",
-                public_url="https://www.instagram.com/p/p/",
-            )
-        )
-
-
-def test_shared_cut_warn_suppressed_without_creative_variation_flag(tmp_path):
-    # P9: creative_variation is hardcoded False in Studio — shared-cut warn never fires on editable cards.
-    cfg = Config(root=tmp_path)
-    _seed_editable_no_cut(cfg)
-    html = _client(cfg).get("/review?view=list").data.decode()
-    assert "28–45s" in html
-    assert "shared-cut" not in html
-
-
-def test_pivot_off_firewall_no_shared_cut_warn(tmp_path, monkeypatch):
-    # audit LOW: the account-pivot (?view=account) hand-rolled shared-cut chip lacked the creative_variation gate,
-    # so under OFF every non-cut surface wrongly warned. S4 gates it — under OFF the warn is absent.
-    monkeypatch.setenv("FANOPS_CREATIVE_VARIATION", "0")
-    monkeypatch.setenv("FANOPS_ACCOUNT_CASTING", "0")
-    cfg = Config(root=tmp_path)
-    _seed_editable_no_cut(cfg)
-    html = _client(cfg).get("/review?view=account&account=@a").data.decode()
-    assert "shared-cut" not in html  # a shared cut under OFF is expected, never a warning

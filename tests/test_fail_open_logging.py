@@ -101,31 +101,20 @@ def test_persona_facts_does_not_read_measurement_cache(tmp_path, monkeypatch):
     assert facts["lead_tags"] == []
 
 
-# (site 4 — meta_graph._read_queries, the local hashtag budget reader — is GONE with the budget fiction.)
-# ── 5. studio/preview_media — returns None when no artifact exists (P9: no render ladder) ──
+# ── 5. studio/preview_media — returns None when the clip has no file ──
 def test_preview_media_returns_none_when_no_artifact(tmp_path):
+    from fanops.ledger import Ledger
+    from fanops.models import Clip, Platform, Post
     from fanops.studio import preview_media
 
     cfg = Config(root=tmp_path)
-
-    class _Clip:
-        id = "clip-1"
-        parent_id = "mom-1"
-        path = None
-
-    class _Post:
-        render_id = None
-        parent_id = "clip-1"
-        account = "handle"
-        media_urls: ClassVar = []
-
-    class _Led:
-        posts: ClassVar = {"post-1": _Post()}
-        renders: ClassVar = {}
-        clips: ClassVar = {"clip-1": _Clip()}
-
-    result = preview_media.preview_media_path(cfg, _Led(), "post-1")
-    assert result is None
+    led = Ledger.load(cfg)
+    led.add_clip(Clip(id="clip-1", parent_id="mom-1", path=""))
+    led.add_post(
+        Post(id="p1", parent_id="clip-1", account="a", account_id="1", platform=Platform.instagram, caption="c")
+    )
+    assert preview_media.media_path_for_post(cfg, led, "p1") is None
+    assert preview_media.media_path_for_post(cfg, led, "nobody") is None
 
 
 # ── 7. studio/app_request._account_arg — torn accounts.json must fail closed, not return raw ──

@@ -9,11 +9,11 @@ from fanops.accounts import Accounts
 from fanops.audit import write_audit
 from fanops.caption_compose import send_caption
 from fanops.config import Config
-from fanops.errors import LEDGER_ERRORS, RENDER_ERRORS, ControlFileError, HookBurnError
+from fanops.errors import LEDGER_ERRORS
 from fanops.ledger import Ledger
 from fanops.log import get_logger
-from fanops.models import PLATFORM_MAX_SECONDS, ClipState, Platform, PostState, validate_account_handle
-from fanops.studio.actions_common import ActionResult, _inherit_captions, _normalize_ids, _now
+from fanops.models import PLATFORM_MAX_SECONDS, Platform, PostState, validate_account_handle
+from fanops.studio.actions_common import ActionResult, _normalize_ids, _now
 from fanops.studio.views_common import suggest_time, suggest_times_for_batch
 from fanops.timeutil import iso_z
 
@@ -47,9 +47,8 @@ def _clip_over_cap(cfg: Config, led: Ledger, clip, platform) -> tuple[float, int
 def _over_cap_refusal(cfg: Config, led: Ledger, post) -> str | None:
     """THE platform-duration gate on the approve side — sole owner of the `cut_over_cap` refusal, asked by
     every approve route. Returns the operator reason (stamped on the post and logged) when the post's
-    realized cut exceeds its platform ceiling, else None. `approve_with_hook` used to carry no cap check at
-    all, so the same post on the same ledger was admissible or not purely by which button the operator
-    pressed (MOL-832); a second hand-written copy of the predicate is how that gap opened."""
+    realized cut exceeds its platform ceiling, else None. A second hand-written copy of this predicate once
+    let one button approve what the other refused (MOL-832)."""
     clip = led.clips.get(post.parent_id)
     if clip is None:
         return None
@@ -150,7 +149,6 @@ def _approve_ids_with_render(
         detail={
             **detail,
             "approved": approved,
-            "render_pending": 0,
             "skipped_retired": skipped_retired,
             "skipped_not_active": skipped_not_active,
             "not_active_status": ", ".join(sorted(not_active_seen)),
@@ -211,115 +209,6 @@ def unapprove_post(cfg: Config, post_id: str) -> ActionResult:
         get_logger(cfg)("unapprove", post_id, "unapprove_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"unapprove failed: {str(exc)[:160]}")
     return ActionResult(ok=True, detail={"post_id": post_id})
-
-
-def _warm_hooked_render(cfg: Config, moment_id: str, aspect, hook: str) -> bool:
-    from fanops.clip import render_moment
-
-    try:
-        snap = Ledger.load(cfg)
-        mom = snap.moments.get(moment_id)
-        if mom is None:
-            return True
-        snap.moments[moment_id] = mom.model_copy(update={"hook": hook, "hook_removed": None})
-        render_moment(snap, cfg, moment_id, aspect=aspect)
-        return True
-    except (ControlFileError, *RENDER_ERRORS) as e:
-        get_logger(cfg)("approve_with_hook", moment_id, "warm_failed", err=str(e)[:120])
-        return False
-
-
-def approve_with_hook(cfg: Config, clip_id: str, *, now: datetime | None = None) -> ActionResult:
-    """Moment-restore approve. Review no longer offers this — the variation flag is a ghost
-    (per-surface hooks own the burn). POST route remains; do not re-gate on a removed env var."""
-    from fanops.clip import render_moment
-
-    now = _now(now)
-    now_iso = iso_z(now)
-    snap = Ledger.load(cfg)
-    c0 = snap.clips.get(clip_id)
-    if c0 is None:
-        return ActionResult(ok=False, error=f"no such clip: {clip_id}")
-    m0 = snap.moments.get(c0.parent_id)
-    removed = m0.hook_removed if m0 is not None else None
-    if removed and not _warm_hooked_render(cfg, c0.parent_id, c0.aspect, removed):
-        return ActionResult(ok=False, error="couldn't pre-render the hooked clip off the lock — retry approve")
-    approved = 0
-    cut_over_cap = 0
-    skipped_not_active = 0
-    not_active_seen: set[str] = set()
-    try:
-        with Ledger.transaction(cfg) as led:
-            clip = led.clips.get(clip_id)
-            if clip is None:
-                return ActionResult(ok=False, error=f"no such clip: {clip_id}")
-            # Same guard as the bulk engine, asked of the OWNER. NOT `can_seed`: this route has never refused a
-            # HELD clip and must not start — `is_suppressed` reads lineage only.
-            if led.is_suppressed(clip):
-                return ActionResult(
-                    ok=False, error=f"clip {clip_id} is retired — not eligible for approval"
-                )  # loud here (one clip)
-            # T2.5: the owned worklist, filtered to this clip. Identical set to the old hand-rolled scan — the
-            # `is_suppressed(clip)` guard three lines up already proved this lineage live, so `can_promote`
-            # admits every awaiting post under it — but the predicate now has ONE author.
-            ids = [p.id for p in led.review_posts() if p.parent_id == clip_id]
-            # Same non-active skip as _approve_ids_with_render, before the cap stamp and the hook restore.
-            accounts = Accounts.load(cfg)
-            eligible: list[str] = []
-            for pid in ids:
-                post = led.posts[pid]
-                row = accounts.non_active_row(post.account)
-                if row is not None:
-                    skipped_not_active += 1
-                    not_active_seen.add(row.status.value)
-                    get_logger(cfg)("approve", pid, "skipped_not_active", account=post.account, status=row.status.value)
-                    continue
-                eligible.append(pid)
-            # The SAME cap the bulk engine enforces, from the SAME owner — a per-POST verdict, because one
-            # clip's surfaces can straddle two platform ceilings. Asked BEFORE the restore so a fully-dropped
-            # clip neither re-cuts nor spends its `hook_removed`, and counted so the refusal reaches the operator.
-            admitted = [pid for pid in eligible if _over_cap_refusal(cfg, led, led.posts[pid]) is None]
-            cut_over_cap = len(eligible) - len(admitted)
-            mom = led.moments.get(clip.parent_id)
-            restored = mom.hook_removed if mom is not None else None
-            if admitted and restored:
-                led.moments[clip.parent_id] = mom.model_copy(update={"hook": restored, "hook_removed": None})
-                orig = led.clips[clip_id]
-                led, rc = render_moment(led, cfg, clip.parent_id, aspect=clip.aspect)
-                if rc.state is ClipState.error:
-                    raise HookBurnError(rc.error_reason or "clip re-render failed")
-                if rc.hook_burn_failed:
-                    raise HookBurnError("hook burn failed — not shipping clean")
-                led.clips[clip_id] = led.clips[clip_id].model_copy(
-                    update={"meta_captions": _inherit_captions(orig.meta_captions)}
-                )
-                led.set_clip_state(clip_id, orig.state)
-            batch_posts = [led.posts[pid] for pid in admitted if pid in led.posts]
-            sched = suggest_times_for_batch(cfg, batch_posts, now=now, led=led)
-            approved_ids: list[str] = []
-            for pid in admitted:
-                sugg = sched.get(pid)
-                led.approve_post(pid, now_iso=now_iso, suggested_iso=sugg)
-                approved += 1
-                approved_ids.append(pid)
-            # approve_post keeps still-future mint times, so identical futures lockstep. Same respread
-            # as the bulk engine: rewrite each approved account's full queued set inside this transaction.
-            for handle in sorted({led.posts[i].account for i in approved_ids if i in led.posts}):
-                _apply_schedule_for_account(led, cfg, handle, now=now)
-    except (*LEDGER_ERRORS, *RENDER_ERRORS, HookBurnError) as exc:
-        get_logger(cfg)("approve_with_hook", clip_id, "approve_failed", err=str(exc)[:160])
-        return ActionResult(ok=False, error=f"approve-with-hook failed: {str(exc)[:160]}")
-    return ActionResult(
-        ok=True,
-        detail={
-            "approved": approved,
-            "clip_id": clip_id,
-            "hook": bool(removed),
-            "cut_over_cap": cut_over_cap,
-            "skipped_not_active": skipped_not_active,
-            "not_active_status": ", ".join(sorted(not_active_seen)),
-        },
-    )
 
 
 def _approve_matching(
@@ -447,7 +336,4 @@ def approve_with_edits(
 
 
 def approve_as_is(cfg: Config, clip_id: str, *, now: datetime | None = None) -> ActionResult:
-    r = approve_clip(cfg, clip_id, now=now)
-    if not r.ok:
-        return r
-    return ActionResult(ok=True, detail={**r.detail, "hook": False})
+    return approve_clip(cfg, clip_id, now=now)

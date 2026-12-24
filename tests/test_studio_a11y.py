@@ -431,7 +431,7 @@ def test_review_view_toggle_links_are_ghost():
 
 
 # ── MOL-43: degraded-quality chips must lose to the primary action; destructive action must be present ──
-# The shared-fallback chips (shared-cut / shared-hook / fix-clip) are INTENTIONAL but routine metadata:
+# The degraded-quality chips (fix-clip / fans-to-all) are INTENTIONAL but routine metadata:
 # Tier 3 — an OUTLINED, muted pill that never out-shouts an action button. They must NOT keep the
 # saturated --warn border+text they had (which made 2-3 of them the loudest thing on the card).
 # The zero_cast chip is a real "posts nothing" alert (Tier 2 — SOLID fill on --danger + --danger-ink),
@@ -439,7 +439,7 @@ def test_review_view_toggle_links_are_ghost():
 
 
 def test_warn_chip_family_demoted_to_tier3():
-    # .chip.warn is the ROUTINE degraded-quality family (shared-cut / shared-hook / fix-clip / fans-to-all).
+    # .chip.warn is the ROUTINE degraded-quality family (fix-clip / fans-to-all).
     # It must NOT keep the saturated --warn border+text that made 2-3 stacked chips the loudest thing on a
     # card. Tier 3 = a MUTED outline + muted text: border --line-bright, text --muted (never --warn).
     css = _CSS.read_text()

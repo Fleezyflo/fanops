@@ -9,7 +9,6 @@ from __future__ import annotations
 import random
 import time
 from datetime import UTC, datetime
-from pathlib import Path
 
 import requests
 
@@ -112,72 +111,21 @@ def _resolve_publish_account_id(accounts: Accounts, post: Post, *, cfg: Config |
         return None
 
 
-def _local_media_path(led: Ledger, post: Post) -> Path | None:
-    """Resolve the on-disk clip/render file for a post when a cached https URL must be re-uploaded."""
-    path = None
-    if post.render_id:
-        r = led.get_render(post.render_id)
-        if r is not None and getattr(r, "path", None):
-            path = Path(r.path)
-    if path is None:
-        clip = led.clips.get(post.parent_id)
-        if clip is not None and clip.path:
-            path = Path(clip.path)
-    return path
-
-
 def _ensure_media(led: Ledger, cfg: Config, post: Post, backend: str) -> None:
-    """Resolve post.media_urls to network-fetchable URLs (FIX F44 cache on the Clip). In-memory only;
-    runs in the LOCK-FREE network phase. `backend` is the POST's resolved backend (per-account routing),
-    not the global — so a Zernio-routed variant uploads to Zernio whatever the global says."""
-    from fanops.post.compress import apply_shrink_to_post, media_path_for_post, upload_cap_bytes
+    """Put the clip's file where `backend` can fetch it, and its address on the post. Whatever address the post carried is
+    from an earlier attempt and may have expired. In-memory only; runs without the ledger lock."""
+    from fanops.post.compress import media_path_for_post, upload_cap_bytes
     from fanops.post.providers import is_direct
 
-    if is_direct(backend):
-        # The poster uploads the file itself: the post's variant render, else its clip. Nothing is cached on the Clip or
-        # the Render, whose media_url belongs to the hosted backend.
-        path = media_path_for_post(cfg, led, post)
-        if path is None:
-            raise ValueError(f"{post.platform.value} post {post.id} has no video file to upload")
-        post.media_urls = [get_media_uploader(cfg, backend)(cfg, path)]
-        return
-    cap = upload_cap_bytes(cfg, post, backend)  # TikTok's ceiling; Instagram uploads full size
-    if cap is not None:
-        apply_shrink_to_post(cfg, led, post, backend=backend)
-    if not post.media_urls:
+    if not is_direct(backend):
+        cap = upload_cap_bytes(cfg, post, backend)  # TikTok's ceiling; Instagram uploads full size
         post.media_urls = [ensure_clip_media(led, cfg, post.parent_id, backend, cap=cap)]
-    elif backend != "dryrun":
-        # AUDIT (stage-6 HIGH): a variant post is BORN with media_urls=["file://<variant render>"]
-        # (crosspost.py stamps the per-account hook-burned file). Pre-stamped media used to skip the
-        # upload and ship the LOCAL path to the hosted backend, which cannot fetch it — every live variant post
-        # died. Upload the variant FILE itself, NOT ensure_clip_media (the clip cache holds the
-        # parent's BASE render — using it would drop the burned hook). dryrun keeps file:// (offline).
-        from fanops.post.media import ensure_render_media
-
-        new = []
-        for u in post.media_urls:
-            if u.startswith("file://") and post.render_id:
-                new.append(
-                    ensure_render_media(led, cfg, post.render_id, u.removeprefix("file://"), backend, cap=cap)
-                )  # CULM-2: once per render
-            elif u.startswith("file://"):
-                new.append(get_media_uploader(cfg, backend)(cfg, Path(u.removeprefix("file://")), cap=cap))
-            elif backend == "zernio":
-                from fanops.post.media import _media_cache_hit
-
-                if _media_cache_hit(u, "zernio"):
-                    new.append(u)
-                    continue
-                path = _local_media_path(led, post)
-                if path is None or not path.is_file():
-                    raise ValueError(
-                        f"{post.platform.value} post {post.id} media URL is not cacheable for Zernio "
-                        f"and no local file remains to re-upload"
-                    )
-                new.append(get_media_uploader(cfg, backend)(cfg, path, cap=cap))
-            else:
-                new.append(u)
-        post.media_urls = new
+        return
+    # The poster uploads the file itself. Nothing is cached: the Clip's media_url belongs to the hosted backend.
+    path = media_path_for_post(cfg, led, post)
+    if path is None:
+        raise ValueError(f"{post.platform.value} post {post.id} has no video file to upload")
+    post.media_urls = [get_media_uploader(cfg, backend)(cfg, path)]
 
 
 def _missing_integration_id(backend: str, account_id: str | None, post: Post) -> bool:
@@ -430,9 +378,6 @@ def _publish_one(
     net = {f: getattr(post, f) for f in _NET_POST_FIELDS}
     clip = led.clips.get(post.parent_id)
     clip_media = clip.media_url if clip is not None else None  # carry the F44 upload cache forward
-    render = led.get_render(post.render_id) if post.render_id else None
-    render_media = render.media_url if render is not None else None  # CULM-2: persist the once-per-render upload
-    render_path = render.path if render is not None else None  # shrink may update render.path pre-upload
     final_state = net["state"]
     # ---- FINALIZE ----
     with Ledger.transaction(cfg) as led:
@@ -458,18 +403,6 @@ def _publish_one(
             and not (c.media_url and _media_cache_hit(c.media_url, backend))
         ):
             c.media_url = clip_media  # persist/replace once-per-clip upload (FIX F44)
-        r = led.get_render(p.render_id) if p.render_id else None
-        if (
-            r is not None
-            and render_media
-            and _media_cache_hit(render_media, backend)
-            and not (r.media_url and _media_cache_hit(r.media_url, backend))
-        ):
-            r.media_url = render_media  # CULM-2: persist/replace once-per-render upload
-        if p.render_id and render_path:
-            r2 = led.get_render(p.render_id)
-            if r2 is not None and r2.path != render_path:
-                led.renders[p.render_id] = r2.model_copy(update={"path": render_path})
     # content-lifecycle Phase 3: fail-open day-bucketed record, OUTSIDE the finalize txn so an archive
     # write can NEVER roll back the just-committed publish. The network-phase `post` carries every field
     # the archive reads (loaded from disk) PLUS the network mutations. Fires only on a confirmed publish.

@@ -9,14 +9,13 @@ A KEPT post is one that carries HISTORY — `analyzed` state OR non-empty metric
 POST STATE/history, NEVER on a live-match: `META_IG_USER_ID` is a single-handle credential while shipped
 history spans multiple handles, so under a single-credential probe 6 of 7 real shipped posts look
 "unbacked" — a live-match guard would wipe real history. The keep-set is TRANSITIVE: a kept post's ancestor
-chain (its clip, that clip's moment, the source) and its renders are EXCLUDED from removal.
+chain (its clip, that clip's moment, the source) is EXCLUDED from removal.
 
 PER-ENTITY DISPOSITION (PRD "Full entity-graph disposition"):
   - posts     : removed if not kept
   - clips     : removed if NO kept post hangs off the clip
   - moments   : removed if NO kept post lives in the moment's clip closure
   - sources   : removed if NO kept post descends from the source (else it STAYS — the live 1 source stays)
-  - renders   : follow their parent clip (removed iff the clip is removed)
   - batches   : removed iff NO kept row (source/post) references the batch
   - tag_log   : entries keyed "account|clip_id" — removed iff the clip is removed
   - variant_streaks : keyed "account|platform" AGGREGATES (no lineage id) — removed iff the account has NO
@@ -100,7 +99,6 @@ class WipePlan:
     moment_ids: set = field(default_factory=set)
     clip_ids: set = field(default_factory=set)
     source_ids: set = field(default_factory=set)
-    render_ids: set = field(default_factory=set)
     batch_ids: set = field(default_factory=set)
     tag_log_keys: set = field(default_factory=set)
     variant_streak_keys: set = field(default_factory=set)
@@ -188,10 +186,6 @@ def _fill_wipe_closure(led: Ledger, plan: WipePlan, kept_clips: set, kept_moment
     for s in led.sources.values():
         if s.id not in kept_sources:
             plan.source_ids.add(s.id)
-    # 6) renders follow their parent clip.
-    for r in led.renders.values():
-        if r.clip_id in plan.clip_ids:
-            plan.render_ids.add(r.id)
     # 10) batches: removed iff NO kept row (a surviving source or a kept post) references the batch.
     kept_batches: set = set()
     for s in led.sources.values():
@@ -222,7 +216,7 @@ def compute_wipe_set(
     led: Ledger, *, keep_history=True, scope: PurgeScope | None = None, force_live: frozenset[str] = frozenset()
 ) -> WipePlan:
     """Derive the transitive-complement wipe set. Pure over the ledger (no I/O, no mutation). The keep-set
-    is computed FIRST (kept posts + their ancestor chain + their renders); everything reachable-but-unkept
+    is computed FIRST (kept posts + their ancestor chain); everything reachable-but-unkept
     falls into the plan. A source/clip/moment survives iff ANY kept post lives in its descendant closure.
 
     `scope=None` (default) is the GLOBAL wipe — keep rule is `_is_kept_post` (byte-identical to pre-MOL-758).
@@ -278,7 +272,6 @@ def wipe_preview(led: Ledger, *, keep_history=True) -> dict:
         "moments": len(plan.moment_ids),
         "clips": len(plan.clip_ids),
         "sources": len(plan.source_ids),
-        "renders": len(plan.render_ids),
         "batches": len(plan.batch_ids),
         "tag_log": len(plan.tag_log_keys),
         "variant_streaks": len(plan.variant_streak_keys),
@@ -325,7 +318,6 @@ def _cap_plan(computed: WipePlan, ceiling: WipePlan) -> WipePlan:
         moment_ids=computed.moment_ids & ceiling.moment_ids,
         clip_ids=computed.clip_ids & ceiling.clip_ids,
         source_ids=computed.source_ids & ceiling.source_ids,
-        render_ids=computed.render_ids & ceiling.render_ids,
         batch_ids=computed.batch_ids & ceiling.batch_ids,
         tag_log_keys=computed.tag_log_keys & ceiling.tag_log_keys,
         variant_streak_keys=computed.variant_streak_keys & ceiling.variant_streak_keys,
@@ -342,21 +334,16 @@ def _guard_clip_closure(led: Ledger, plan: WipePlan) -> None:
     if safe == plan.clip_ids:
         return
     plan.clip_ids = safe
-    plan.render_ids = {r.id for r in led.renders.values() if r.clip_id in plan.clip_ids}
     plan.tag_log_keys = {k for k in plan.tag_log_keys if (k.split("|", 1)[-1] if "|" in k else "") in plan.clip_ids}
 
 
 def _wipe_file_manifest(led: Ledger, plan: WipePlan) -> list[str]:
-    """Unique non-empty clip/render paths slated for removal (L19 manifest input)."""
+    """Unique non-empty clip paths slated for removal (L19 manifest input)."""
     paths: set[str] = set()
     for cid in plan.clip_ids:
         c = led.clips.get(cid)
         if c and c.path:
             paths.add(c.path)
-    for rid in plan.render_ids:
-        r = led.renders.get(rid)
-        if r and r.path:
-            paths.add(r.path)
     return sorted(paths)
 
 
@@ -402,7 +389,7 @@ def execute_wipe(
     Reversible: Ledger.restore_snapshot(cfg, snapshot_path) brings back only rows present in the snapshot.
 
     `delete_media=False` (default) preserves the global wipe's behaviour: the `.files.txt` manifest is written
-    and no file is unlinked. The purge path passes `True` so removed clip/render paths ride
+    and no file is unlinked. The purge path passes `True` so removed clip paths ride
     `led._deferred_unlinks` and drain post-commit (a rolled-back transaction unlinks nothing)."""
     if not confirmed:
         raise WipeNotConfirmed("the wipe requires an explicit operator confirm")
@@ -431,8 +418,6 @@ def execute_wipe(
             led.moments.pop(mid, None)
         for sid in plan.source_ids:
             led.sources.pop(sid, None)
-        for rid in plan.render_ids:
-            led.renders.pop(rid, None)
         for bid in plan.batch_ids:
             led.batches.pop(bid, None)
         for k in plan.tag_log_keys:
@@ -450,7 +435,6 @@ def execute_wipe(
             "moments": len(plan.moment_ids),
             "clips": len(plan.clip_ids),
             "sources": len(plan.source_ids),
-            "renders": len(plan.render_ids),
             "batches": len(plan.batch_ids),
             "tag_log": len(plan.tag_log_keys),
             "variant_streaks": len(plan.variant_streak_keys),
@@ -471,7 +455,6 @@ def _plan_counts(plan: WipePlan) -> dict:
         "moments": len(plan.moment_ids),
         "clips": len(plan.clip_ids),
         "sources": len(plan.source_ids),
-        "renders": len(plan.render_ids),
         "batches": len(plan.batch_ids),
         "tag_log": len(plan.tag_log_keys),
         "variant_streaks": len(plan.variant_streak_keys),
@@ -506,7 +489,7 @@ def execute_purge(
     plan_ceiling: WipePlan | None = None,
     token: str = "",
 ) -> dict:
-    """Scoped purge: snapshot-gated, deletes rows AND clip/render media via `_deferred_unlinks`.
+    """Scoped purge: snapshot-gated, deletes rows AND clip media via `_deferred_unlinks`.
     Recomputes a fresh preview; a non-empty `token` that does not match is refused BEFORE any snapshot
     check or removal (stale-preview gate). Source files are never touched."""
     if not confirmed:

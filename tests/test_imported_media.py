@@ -115,4 +115,3 @@ def test_v9_migration_preserves_all_other_maps(tmp_path):
     raw.pop("imported_media", None)  # simulate a v9 ledger
     led = migrated(cfg, raw)
     assert led.imported_media == {} and "s1" in led.sources
-    assert led.renders == {}

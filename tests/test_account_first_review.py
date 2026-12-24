@@ -1,7 +1,7 @@
 # tests/test_account_first_review.py — Phase 4: Account-First Review & approval at scale. Adds a source/state
 # filter + per-account/per-batch progress counts, SCOPE-STABLE htmx mutations (offset rides the URL so an
 # approve on page N re-renders page N), an account-first PIVOT view (?view=account) with a true ultra-compact
-# (zero-<video>) mode + fallback badges (⚠ shared-cut / ⚠ shared-hook, read Phase-3 Render provenance fail-open),
+# (zero-<video>) mode,
 # and account×batch×source scoped bulk approve. Read-model + routes + templates only; no schema/migration; the
 # moment-first view + every existing approve action stay byte-identical; htmx mutations stay HTTP 200; no
 # auto-publish (posts stay awaiting_approval). Mirrors the seed harness in test_studio_review_batch.py /
@@ -19,13 +19,11 @@ from fanops.models import (
     Clip,
     ClipState,
     Fmt,
-    HookSource,
     Moment,
     MomentState,
     Platform,
     Post,
     PostState,
-    Render,
     Source,
 )
 from fanops.studio.views_review import (
@@ -64,7 +62,7 @@ def _lineage(led, *, cid="clip_1", mid="mom_1", sid="src_1", path="/v/show.mp4",
     led.add_clip(Clip(id=cid, parent_id=mid, path="/c/clip.mp4", aspect=Fmt.r9x16, state=ClipState.queued))
 
 
-def _await(led, pid, cid, account, *, batch_id=None, render_id=None, hours=3):
+def _await(led, pid, cid, account, *, batch_id=None, hours=3):
     led.add_post(
         Post(
             id=pid,
@@ -75,7 +73,6 @@ def _await(led, pid, cid, account, *, batch_id=None, render_id=None, hours=3):
             caption="c",
             state=PostState.awaiting_approval,
             batch_id=batch_id,
-            render_id=render_id,
             scheduled_time=_z(NOW + timedelta(hours=hours)),
         )
     )
@@ -251,42 +248,6 @@ def test_source_universe_lists_distinct_sources(tmp_path):
     uni = source_universe(cards)
     assert {k for k, _ in uni} == {"s_1", "s_2"}  # keyed on the stable source id
     assert dict(uni)["s_1"] == "show1.mp4"  # labelled by basename
-
-
-# ============================ Task 6 — fallback badges, fail-open ============================
-def test_surface_shared_hook_badge_when_field_set(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed_accounts(cfg)
-    led = Ledger.load(cfg)
-    _lineage(led)
-    # a render that FELL BACK to the shared moment hook -> hook_source=shared_fallback -> the ⚠ shared-hook signal
-    r = Render(
-        id="r1",
-        clip_id="clip_1",
-        account="a",
-        surface_key="a|instagram",
-        hook_text="shared",
-        path="/c/r1.mp4",
-        is_account_cut=False,
-        hook_source=HookSource.shared_fallback,
-    )
-    led.add_render(r)
-    _await(led, "p_a", "clip_1", "a", render_id="r1")
-    card = next(c for c in review_buckets(led, Accounts.load(cfg), cfg, now=NOW) if c.bucket == "editable")
-    s = card.surfaces[0]
-    assert s.hook_source == "shared_fallback"  # P3 provenance surfaced on the SurfacePost
-    assert s.is_account_cut is False  # shared cut -> the ⚠ shared-cut signal
-
-
-def test_surface_no_render_is_fail_open(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed_accounts(cfg)
-    led = Ledger.load(cfg)
-    _lineage(led)
-    _await(led, "p_a", "clip_1", "a")  # no render_id -> no Render
-    card = next(c for c in review_buckets(led, Accounts.load(cfg), cfg, now=NOW) if c.bucket == "editable")
-    s = card.surfaces[0]
-    assert s.hook_source is None and s.is_account_cut is False  # absent provenance -> dark, no error
 
 
 # ============================ Task 8 — scoped bulk approve (account × batch × source) ============================

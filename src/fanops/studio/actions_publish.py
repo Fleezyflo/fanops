@@ -119,7 +119,7 @@ def _studio_publish_guard(cfg: Config, post=None) -> str | None:
 def preflight_publish_media(cfg: Config, post, led=None) -> str | None:
     """Return an error string when local media exceeds backend caps (fail BEFORE network). Shrinks when possible."""
     from fanops.post.compress import (
-        apply_shrink_to_post,
+        fits_cap,
         media_path_for_post,
         publish_backend_for_post,
         upload_cap_bytes,
@@ -130,7 +130,7 @@ def preflight_publish_media(cfg: Config, post, led=None) -> str | None:
     cap = upload_cap_bytes(cfg, post, backend)
     if cap is None:
         return None
-    if apply_shrink_to_post(cfg, led, post, backend=backend):
+    if fits_cap(cfg, led, post, backend=backend):
         return None
     path = media_path_for_post(cfg, led, post)
     size = path.stat().st_size if path else 0
@@ -193,9 +193,6 @@ def publish_now(cfg: Config, post_id: str, *, confirmed: bool = True) -> ActionR
         except LEDGER_ERRORS as exc:  # the post stays queued; the operator still learns why it was not sent
             get_logger(cfg)("publish", post_id, "preflight_not_saved", level="warning", err=str(exc)[:160])
         return ActionResult(ok=False, error=pf)
-    from fanops.post.compress import persist_post_shrink
-
-    persist_post_shrink(cfg, led, post_id)
     try:
         # network runs OUTSIDE the ledger lock (per-post claim->network->finalize) — the Studio no longer
         # holds the flock across the publish round-trip, so a concurrent daemon pass isn't starved.

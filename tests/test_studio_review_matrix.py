@@ -1,7 +1,7 @@
 # tests/test_studio_review_matrix.py — Slice 2 (moment×account matrix). Unit tests for the data layer.
 # Seeds the ADVERSARIAL shapes the fortification flagged: cast derived from POST EXISTENCE (not live
 # affinities), a handle on TWO platforms → TWO channel columns, a repost stacking on one channel
-# (multiplicity + deterministic lead), and a post with render_id=None (cell still renders).
+# (multiplicity + deterministic lead).
 import json
 
 import pytest
@@ -80,7 +80,6 @@ def _seed(cfg):
             platform=Platform.instagram,
             caption="A",
             state=PostState.awaiting_approval,
-            render_id="r_a",
             public_url="https://www.instagram.com/p/p_m1_a/",
         )
     )
@@ -122,7 +121,7 @@ def _seed(cfg):
             created_at=_z(NOW + timedelta(hours=1)),
         )
     )
-    # m2: @b on BOTH platforms → two separate channel columns; the IG one has render_id=None (cell still renders).
+    # m2: @b on BOTH platforms → two separate channel columns.
     led.add_post(
         Post(
             id="p_m2_b_ig",
@@ -132,7 +131,6 @@ def _seed(cfg):
             platform=Platform.instagram,
             caption="Big",
             state=PostState.awaiting_approval,
-            render_id=None,
             public_url="https://www.instagram.com/p/p_m2_b_ig/",
         )
     )
@@ -210,16 +208,6 @@ def test_repost_multiplicity_lead_is_most_recent(tmp_path):
     cell = row_m2.cells[a_ig]
     assert cell.multiplicity == 2 and set(cell.post_ids) == {"p_m2_a", "p_m2_a_repost_999"}
     assert cell.lead_post_id == "p_m2_a_repost_999"  # awaiting + later created_at wins
-
-
-def test_render_id_none_cell_still_renders(tmp_path):
-    cfg = _cfg(tmp_path)
-    _seed(cfg)
-    mv = _matrix(cfg)
-    row_m2 = next(r for r in mv.rows if r.moment_id == "m2")
-    b_ig = next(k for k, h, pf in mv.columns if h == "b" and pf == "instagram")
-    cell = row_m2.cells[b_ig]
-    assert cell is not None and cell.is_account_cut is False  # no Render → not an account cut, but cell exists
 
 
 def test_empty_source_short_circuits(tmp_path):

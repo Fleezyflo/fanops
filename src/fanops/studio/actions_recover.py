@@ -18,7 +18,7 @@ def _refuse_retired(cfg: Config, led: Ledger, p) -> bool:
     is the SOLE caller here, never a hand-copied lineage walk. Refuse BEFORE the write (a re-armed retired
     post used to be silently un-done by the per-tick sweep 600s later); every refusal is logged, never
     swallowed. A BACKWARD move (recover_posts `discard`) is NOT gated — it re-arms nothing.
-    MOL-818: both failed/error oversize paths call this BEFORE apply_shrink_to_post, so a suppressed
+    MOL-818: both failed/error oversize paths call this BEFORE `fits_cap`, so a suppressed
     clip's file is unreachable by shrink — cmd_gc may reclaim it without orphaning a live retry."""
     if led.can_promote(p):
         return False
@@ -38,10 +38,10 @@ def _rearm_to_queued(led: Ledger, pid: str) -> None:
 
 def _apply_oversize_shrink(cfg: Config, led: Ledger, p) -> bool:
     """Shrink local media under the publish cap. Returns True when within cap after shrink."""
-    from fanops.post.compress import apply_shrink_to_post, publish_backend_for_post
+    from fanops.post.compress import fits_cap, publish_backend_for_post
 
     backend = publish_backend_for_post(cfg, p)
-    return apply_shrink_to_post(cfg, led, p, backend=backend)
+    return fits_cap(cfg, led, p, backend=backend)
 
 
 def _strip_remote_media_urls(p) -> None:
@@ -253,7 +253,7 @@ def retry_oversize_failures(cfg: Config, *, reason: str = "studio_retry_oversize
                     continue
                 if _refuse_retired(
                     cfg, led, p
-                ):  # BEFORE the shrink: apply_shrink_to_post transcodes and rewrites media_urls + the render row, so guarding after it would commit a write on a REFUSED re-arm
+                ):  # BEFORE the shrink, which encodes the file: a refused re-arm must cost nothing
                     skipped_retired.append(pid)
                     continue
                 if not _shrink_oversize_for_retry(cfg, led, p):

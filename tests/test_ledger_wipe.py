@@ -21,8 +21,6 @@ from fanops.models import (
     Platform,
     Post,
     PostState,
-    Render,
-    RenderState,
     Source,
 )
 
@@ -36,17 +34,6 @@ def _live_shaped(cfg):
         # --- KEPT subtree: analyzed post with history (this is the "backed" one) ---
         led.add_moment(Moment(id="m_keep", parent_id="s1", content_token="K", start=0, end=3, reason="k"))
         led.add_clip(Clip(id="c_keep", parent_id="m_keep", path="/c_keep.mp4", state=ClipState.analyzed))
-        led.add_render(
-            Render(
-                id="r_keep",
-                clip_id="c_keep",
-                account="a",
-                surface_key="instagram",
-                path="/r_keep.mp4",
-                state=RenderState.analyzed,
-                source_id="s1",
-            )
-        )
         led.add_post(
             Post(
                 id="p_keep",
@@ -63,17 +50,6 @@ def _live_shaped(cfg):
         # --- UNBACKED subtree: awaiting_approval never-shipped, off a DIFFERENT moment/clip ---
         led.add_moment(Moment(id="m_drop", parent_id="s1", content_token="D", start=4, end=7, reason="d"))
         led.add_clip(Clip(id="c_drop", parent_id="m_drop", path="/c_drop.mp4", state=ClipState.rendered))
-        led.add_render(
-            Render(
-                id="r_drop",
-                clip_id="c_drop",
-                account="a",
-                surface_key="instagram",
-                path="/r_drop.mp4",
-                state=RenderState.rendered,
-                source_id="s1",
-            )
-        )
         led.add_post(
             Post(
                 id="p_drop",
@@ -100,17 +76,15 @@ def test_wipe_set_removes_only_unbacked_closure(tmp_path):
     assert plan.post_ids == {"p_drop"}  # only the never-shipped post
     assert plan.moment_ids == {"m_drop"}  # only the moment whose closure has no kept post
     assert plan.clip_ids == {"c_drop"}
-    assert plan.render_ids == {"r_drop"}
 
 
 def test_wipe_keeps_analyzed_post_ancestor_chain(tmp_path):
-    # THE guarantee: the kept post + its clip + its moment + the source + its render ALL survive.
+    # THE guarantee: the kept post + its clip + its moment + the source ALL survive.
     led = _live_shaped(Config(root=tmp_path))
     plan = ledger_wipe.compute_wipe_set(led)
     for kept in ("p_keep",):
         assert kept not in plan.post_ids
     assert "m_keep" not in plan.moment_ids and "c_keep" not in plan.clip_ids
-    assert "r_keep" not in plan.render_ids
     assert "s1" not in plan.source_ids  # the source stays (a kept post descends from it)
 
 
@@ -190,7 +164,7 @@ def test_preview_counts_match_plan(tmp_path):
     led = _live_shaped(Config(root=tmp_path))
     prev = ledger_wipe.wipe_preview(led)
     assert prev["counts"]["posts"] == 1 and prev["counts"]["moments"] == 1
-    assert prev["counts"]["clips"] == 1 and prev["counts"]["renders"] == 1
+    assert prev["counts"]["clips"] == 1
     assert set(prev["post_ids"]) == {"p_drop"}
     assert prev["kept_posts"] == 1  # the analyzed post is reported as kept
 
@@ -299,11 +273,10 @@ def test_execute_wipe_removes_closure_keeps_history(tmp_path):
     led = Ledger.load(cfg)
     # unbacked closure gone:
     assert "p_drop" not in led.posts and "m_drop" not in led.moments and "c_drop" not in led.clips
-    assert "r_drop" not in led.renders
     assert "a|c_drop" not in led.tag_log
     # kept history intact:
     assert "p_keep" in led.posts and "m_keep" in led.moments and "c_keep" in led.clips
-    assert "r_keep" in led.renders and "s1" in led.sources
+    assert "s1" in led.sources
     assert "a|c_keep" in led.tag_log
     assert result["removed"]["posts"] == 1
 
@@ -380,8 +353,7 @@ def test_execute_wipe_writes_file_manifest(tmp_path):
     manifest = __import__("pathlib").Path(result["manifest"])
     assert manifest.exists()
     lines = [ln for ln in manifest.read_text().splitlines() if ln]
-    assert "/c_drop.mp4" in lines and "/r_drop.mp4" in lines
-    assert "/c_keep.mp4" not in lines and "/r_keep.mp4" not in lines
+    assert lines == ["/c_drop.mp4"]
 
 
 # ---- M22: cascade file unlinks defer until commit (abort rolls back rows AND files) ----

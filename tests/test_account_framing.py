@@ -1,9 +1,7 @@
 # tests/test_account_framing.py — M2c: per-account FRAMING (Account.framing + Config.resolve_top_bias
-# + the add_account framing write path), wired into the per-account render CUT. An account can pin its vertical
-# crop bias ("top" = head-safe upper-third, "center" = default) independent of the GLOBAL aware_reframe;
-# when the resolved framing differs from the global, the account's Render becomes a real per-account CUT
-# (its own framing) — content-addressed with a frame tag so two accounts sharing one hook+band but a
-# different crop never collide on one file. An account inheriting the global framing is byte-identical.
+# + the add_account framing write path). An account can pin its vertical crop bias ("top" = head-safe
+# upper-third, "center" = default) independent of the GLOBAL aware_reframe. An account inheriting the global
+# framing is byte-identical.
 import json
 
 import pytest
@@ -176,23 +174,6 @@ def test_moment_framing_decides_top_bias_over_the_global(tmp_path, monkeypatch, 
     assert next(iter(led.posts.values())).top_bias is top_bias
 
 
-def test_render_spec_distinct_framing_ids(tmp_path):
-    from fanops.crosspost import render_spec
-
-    cfg = Config(root=tmp_path)
-    clip = Clip(id="clip_1", parent_id="mom_1", path="/x.mp4", aspect=Fmt.r9x16, state=ClipState.captioned)
-    rid_top, _, _, tb_top = render_spec(
-        cfg, clip=clip, hook="SAME", moment=Moment(id="mom_1", parent_id="s", start=0, end=7, reason="r", framing="top")
-    )
-    rid_ctr, _, _, tb_ctr = render_spec(
-        cfg,
-        clip=clip,
-        hook="SAME",
-        moment=Moment(id="mom_1", parent_id="s", start=0, end=7, reason="r", framing="center"),
-    )
-    assert rid_top != rid_ctr and tb_top is True and tb_ctr is False
-
-
 def test_moment_profile_long_stamped_on_post(tmp_path):
     cfg = Config(root=tmp_path)
     _seed(
@@ -203,23 +184,3 @@ def test_moment_profile_long_stamped_on_post(tmp_path):
     led.save()
     led = _run(cfg)
     assert next(iter(led.posts.values())).clip_profile == "long"
-
-
-def test_render_spec_band_and_framing_compose(tmp_path):
-    from fanops.crosspost import render_spec
-
-    cfg = Config(root=tmp_path)
-    clip = Clip(id="clip_1", parent_id="mom_1", path="/x.mp4", aspect=Fmt.r9x16, state=ClipState.captioned)
-    rid_long = render_spec(
-        cfg,
-        clip=clip,
-        hook="SAME",
-        moment=Moment(id="m1", parent_id="s", start=0, end=7, reason="r", clip_profile="long", framing="top"),
-    )[0]
-    rid_talk = render_spec(
-        cfg,
-        clip=clip,
-        hook="SAME",
-        moment=Moment(id="m2", parent_id="s", start=0, end=7, reason="r", clip_profile="talk", framing="top"),
-    )[0]
-    assert rid_long == rid_talk

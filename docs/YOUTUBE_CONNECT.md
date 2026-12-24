@@ -34,7 +34,7 @@ One resumable `videos.insert` per post (`post/youtube.py::YouTubePoster`):
 | `snippet.categoryId` | `24` |
 | `status.privacyStatus` | `public` |
 | `status.selfDeclaredMadeForKids` | `false` |
-| the file | the post's own variant render, else its clip, as rendered |
+| the file | the post's clip, as rendered |
 
 ## What happens next
 

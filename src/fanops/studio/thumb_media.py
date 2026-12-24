@@ -58,7 +58,7 @@ def resolve_source_thumb(cfg, source_id: str) -> Response:
         from fanops.post.media import resolve_media_path
 
         raw = src_row.source_path
-        resolved = resolve_media_path(cfg, raw, "source")
+        resolved = resolve_media_path(cfg, raw)
         video = _bounded(cfg, str(resolved) if resolved else None)
         if video is None or not video.exists():
             return _fallback_response(f"no video for source {source_id}")

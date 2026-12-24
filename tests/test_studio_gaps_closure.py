@@ -11,7 +11,7 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, ErrorKind, Fmt, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.studio import actions, actions_recover, views_home
-from fanops.studio.preview_media import preview_media_path
+from fanops.studio.preview_media import media_path_for_post
 
 
 def _accounts(cfg):
@@ -95,7 +95,7 @@ def test_preview_media_returns_playable_path(tmp_path):
     _accounts(cfg)
     _seed_awaiting(cfg, hook="HOOK")
     led = Ledger.load(cfg)
-    path = preview_media_path(cfg, led, "p0")
+    path = media_path_for_post(cfg, led, "p0")
     assert path and Path(path).exists()
 
 

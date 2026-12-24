@@ -49,7 +49,7 @@ def _query(path, sql: str) -> list[tuple]:
 
 
 def _held(cfg: Config) -> dict:
-    """What the ledger holds, read through the models; the table that the code no longer fills comes from the store."""
+    """What the ledger holds, read through the models; the tables that the code no longer fills come from the store."""
     return {**SqliteLedgerStore(cfg).read_raw(), **Ledger.load(cfg)._to_doc()}
 
 
@@ -213,9 +213,9 @@ def test_a_removed_row_is_gone_after_save(tmp_path, doc, writes):
     Ledger.migrate(cfg)
     writes.clear()
     with Ledger.transaction(cfg) as led:
-        del led.renders["r1"]
+        del led.batches["bat1"]
     assert sum(writes) == 1
-    assert Ledger.load(cfg).renders == {} and set(Ledger.load(cfg).posts) == {"post1"}
+    assert Ledger.load(cfg).batches == {} and set(Ledger.load(cfg).posts) == {"post1"}
 
 
 def test_restoring_a_v0_snapshot_leaves_exactly_its_rows(tmp_path, doc, writes):

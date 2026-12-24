@@ -2,8 +2,8 @@
 # extra="ignore" (they set no extra=...), so an OLDER binary can load a ledger written by a NEWER schema —
 # unknown fields are silently dropped, never a crash. This pins that forward-compat contract: a regression to
 # extra="forbid" (or a pydantic-default change) would turn a forward-rolled ledger into a hard load error and
-# this test would catch it. Covers a plain model AND the frozen-config model (frozen must not drop the default).
-from fanops.models import Render, RenderState, Source
+# this test would catch it. Covers a plain model AND one with a frozen field (frozen must not drop the default).
+from fanops.models import Clip, Source
 
 
 def test_unknown_field_is_ignored(tmp_path):
@@ -13,16 +13,8 @@ def test_unknown_field_is_ignored(tmp_path):
     assert s.id == "s1" and s.source_path == "/x.mp4"  # the known fields still parse
 
 
-def test_frozen_config_model_also_ignores_unknown_fields():
-    # Render sets no extra= — so it must still inherit extra="ignore" even when frozen fields are present.
-    r = Render(
-        id="r1",
-        clip_id="c1",
-        account="a",
-        surface_key="a\x1finstagram",
-        path="/r.mp4",
-        state=RenderState.rendered,
-        brand_new_key=123,
-    )
-    assert not hasattr(r, "brand_new_key")
-    assert r.account == "a" and r.clip_id == "c1"
+def test_a_model_with_a_frozen_field_also_ignores_unknown_fields():
+    # Clip.state is frozen; the default must hold there too. `render_id` is a field that rows from 2026 still carry.
+    c = Clip(id="c1", parent_id="m1", path="/c.mp4", render_id="r1")
+    assert not hasattr(c, "render_id")
+    assert c.parent_id == "m1" and c.path == "/c.mp4"

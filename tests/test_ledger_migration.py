@@ -116,7 +116,6 @@ def test_migration_v0_to_v5_full_chain(tmp_path):
     }
     led = migrated(cfg, raw)
     assert led.batches == {}  # step-5 injection (empty batches map)
-    assert led.renders == {}  # step-6 injection (empty renders map)
     assert "src_cccccccccccc" in led.sources and led.sources["src_cccccccccccc"].created_at
     assert led.posts["p1"].created_at
     assert led.posts["p1"].metrics_series == []  # no metrics -> no legacy row
@@ -368,7 +367,6 @@ def test_migration_v4_to_v5_injects_empty_batches(tmp_path):
     led = migrated(cfg, raw)
     assert led.batches == {}  # injected empty
     assert set(led.posts) == {"pa"} and led.posts["pa"].batch_id is None  # row survives; batch_id default None
-    assert led.renders == {}  # v5->v6 step injects the empty renders map
     with Ledger.transaction(cfg):
         pass
     assert Ledger.load(cfg)._to_doc()["schema_version"] == SCHEMA_VERSION

@@ -86,10 +86,6 @@ class NoStatusBackendError(RuntimeError):
     """No live provider can answer a status poll: global dryrun, or a channel with no provider."""
 
 
-class HookBurnError(RuntimeError):
-    """The clip did not re-render with the hook the operator approved."""
-
-
 class ToolchainMissingError(Exception):
     """A required media binary (ffprobe/ffmpeg/whisper) is absent from PATH at a point where the
     work CANNOT be deferred to a per-unit error state — specifically ingest (`ingest_drops` runs

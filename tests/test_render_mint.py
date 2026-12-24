@@ -3,7 +3,7 @@ import json
 
 from fanops.accounts import Accounts
 from fanops.config import Config
-from fanops.crosspost import crosspost_clips, render_spec
+from fanops.crosspost import crosspost_clips
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Post, Source
 
@@ -51,46 +51,5 @@ def test_mint_stamps_moment_profile_no_variant_fields(tmp_path, monkeypatch):
     led = _run(cfg, monkeypatch)
     p = next(iter(led.posts.values()))
     assert p.clip_profile == "long" and p.top_bias is True
-    assert p.render_id is None and p.media_urls == []
+    assert p.media_urls == []
     assert "variant_key" not in Post.model_fields and "variant_hook" not in Post.model_fields
-
-
-def test_render_spec_wants_cut_for_any_hook(tmp_path):
-    cfg = Config(root=tmp_path)
-    clip = Clip(id="clip_1", parent_id="mom_1", path="/x.mp4", aspect=Fmt.r9x16)
-    m = Moment(
-        id="mom_1",
-        parent_id="src_1",
-        content_token="0-7",
-        start=0,
-        end=7,
-        reason="r",
-        state=MomentState.clipped,
-        hook="H",
-        clip_profile=cfg.clip_profile,
-        framing="center",
-    )
-    _, wants, prof, top = render_spec(cfg, clip=clip, hook="H", moment=m)
-    assert wants is True and prof == cfg.clip_profile and top is False
-
-
-def test_render_spec_same_id_for_same_moment_spec(tmp_path):
-    from fanops.ids import child_id
-
-    cfg = Config(root=tmp_path)
-    clip = Clip(id="clip_1", parent_id="mom_1", path="/c.mp4", aspect=Fmt.r9x16)
-    m = Moment(
-        id="mom_1",
-        parent_id="src_1",
-        content_token="0-7",
-        start=0,
-        end=7,
-        reason="r",
-        state=MomentState.clipped,
-        hook="watch this",
-        clip_profile="talk",
-        framing="top",
-    )
-    rid_a, *_ = render_spec(cfg, clip=clip, hook="watch this", moment=m)
-    rid_b, *_ = render_spec(cfg, clip=clip, hook="watch this", moment=m)
-    assert rid_a == rid_b == child_id("render", "clip_1", "watch this\x1fframe:top")

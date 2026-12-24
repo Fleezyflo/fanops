@@ -47,7 +47,7 @@ def register_media_routes(app, cfg):
 
         clip = Ledger.load(cfg).clips.get(clip_id)
         raw = clip.path if clip else None
-        resolved = resolve_media_path(cfg, raw, "clip") if raw else None
+        resolved = resolve_media_path(cfg, raw) if raw else None
         path = _bounded(cfg, str(resolved) if resolved else None)
         if not path or not os.path.exists(path):
             abort(404)
@@ -61,7 +61,7 @@ def register_media_routes(app, cfg):
         from fanops.post.media import resolve_media_path
 
         raw = src.source_path if src else None
-        resolved = resolve_media_path(cfg, raw, "source") if raw else None
+        resolved = resolve_media_path(cfg, raw) if raw else None
         path = _bounded(cfg, str(resolved) if resolved else None)
         if not path or not os.path.exists(path):
             abort(404)

@@ -24,8 +24,12 @@ def _lineage(led, *cids):
     led.add_moment(
         Moment(id="m", parent_id="src_1", start=0.0, end=5.0, reason="worth posting", state=MomentState.clipped)
     )
-    for cid in cids:
-        led.add_clip(Clip(id=cid, parent_id="m", path=f"/{cid}.mp4", state=ClipState.queued))
+    for cid in cids:  # uploaded already
+        video = led.cfg.clips / f"{cid}.mp4"
+        video.parent.mkdir(parents=True, exist_ok=True)
+        video.write_bytes(b"V")
+        hosted = "https://media.zernio.com/m/v.mp4"
+        led.add_clip(Clip(id=cid, parent_id="m", path=str(video), state=ClipState.queued, media_url=hosted))
 
 
 def _accounts_json(tmp_path, rows):
@@ -202,7 +206,6 @@ def test_publish_due_routes_per_account(tmp_path, monkeypatch, mocker):
                 caption="ig-cap",
                 state=PostState.queued,
                 post_type="post",
-                media_urls=["https://x/ig.mp4"],
                 scheduled_time=iso_z(datetime.now(UTC)),
                 public_url="dryrun://pig",
             )
@@ -217,7 +220,6 @@ def test_publish_due_routes_per_account(tmp_path, monkeypatch, mocker):
                 caption="tk-cap",
                 state=PostState.queued,
                 created_at="2026-07-16T13:31:00Z",
-                media_urls=["https://x/tk.mp4"],
                 scheduled_time=iso_z(datetime.now(UTC)),
                 public_url="dryrun://ptk",
             )
@@ -261,7 +263,6 @@ def test_publish_due_no_overrides_uses_global(tmp_path, monkeypatch, mocker):
                 state=PostState.queued,
                 post_type="post",
                 created_at="2026-07-16T13:31:00Z",
-                media_urls=["https://x/ig.mp4"],
                 scheduled_time=iso_z(datetime.now(UTC)),
                 public_url="dryrun://pig",
             )

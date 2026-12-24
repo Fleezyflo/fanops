@@ -333,11 +333,8 @@ def render_reframed(
     a muxer-inferable `.mp4` suffix: `ffmpeg_clip_cmd`/`ffmpeg_segments_cmd` pass no `-f mp4`, so ffmpeg
     picks the container from the OUTPUT EXTENSION alone — a bare `.part` temp fails "Error initializing the
     muxer" and produces NO file (rc!=0), so os.replace would never run and `dst` would never be created
-    (the MOL-78 CI E2E failure; the unit tests missed it because they stubbed ffmpeg). This also heals
-    render_account_cut, which passes its OWN `<out>.part` as `dst` here: we render to `<dst>.part.mp4`
-    (muxes fine) and publish to `dst` whatever ITS extension. The temp is swept on EVERY exit path —
-    success, fail-through, or a raised exception — in the finally. Mirrors render_account_cut's proven
-    atomic+os.replace pattern in clip.py (and overlay.burn_hook_only)."""
+    (the MOL-78 CI E2E failure; the unit tests missed it because they stubbed ffmpeg). The temp is swept on EVERY exit path —
+    success, fail-through, or a raised exception — in the finally."""
     tmp = str(dst) + ".part.mp4"  # keep a muxer-inferable .mp4 suffix (see ATOMIC WRITE)
     try:
         if content_type == framing.RENDER_STACK_PAIR and focus and len(focus) >= 10:
