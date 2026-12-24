@@ -105,8 +105,7 @@ def render_levers(cfg: Config) -> str:  # cfg reserved for future persona-aware 
             parts.append(
                 f"\n## {key} (stage: {lv['stage']})\n\n"
                 f"**Does:** {lv['does']}\n\n"
-                "Declared territory (`Persona.niche`) is identity, not the caption menu. "
-                "`persona_research.niche_terms` returns niche only. Posted tags are "
+                "Declared territory (`Persona.niche`) is identity, not the caption menu. Posted tags are "
                 "`tag_line` (exactly 3 catalog names the clip names, active on the post's platform).\n"
             )
             continue

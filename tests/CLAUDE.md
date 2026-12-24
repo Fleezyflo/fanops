@@ -35,6 +35,13 @@ from its tables, refuses every program and request the test did not declare, and
 A module that still calls `subprocess`, `requests` or `time` itself is not reached this way. The clients of Zernio are such
 modules: the fixture `zernio` is a small Zernio on a local port, and `Config(tmp_path, env=zernio.env)` sends there.
 
+Stand-ins for what sits behind a program or a request, each with answers in the real shape:
+
+- `claude_fakes.py`: what `claude -p` prints, for `FakeHost(run={"claude": answer(…)})`.
+- `instagram_fakes.py`: `Safari` for `run={"osascript": …}`, a login's profile window with Instagram's page in it, and
+  `Meta` for `http=`, the Hashtag Search with its 30 names in seven days.
+- `tag_line_fakes.py`: the files that give a post its three tags, for every test that expects a send.
+
 ## The os.environ leak gotcha (bites new-flag/new-credential tests)
 
 `conftest.py` strips a `_LEAKY_ENV` allowlist (`conftest.py::_LEAKY_ENV`) before every test via the autouse `_hermetic_publish_env`

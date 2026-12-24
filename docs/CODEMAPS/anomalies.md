@@ -40,7 +40,6 @@ An unknown source language still nulls the hook.
 `clip_ffmpeg._finish_publish` does not publish an empty rc-0 temp over the previous mp4.
 `actions_wipe.confirm_wipe` refuses a missing or stale preview token.
 `doctor._deploy_code_check` fails when a loaded pump is missing a SHA.
-`source_tags_scrape.ensure_source_lock` writes a pass that is only exact misses.
 `ledger_wipe.snapshot_is_restorable` logs outcome `snapshot_unrestorable`.
 `health_probes.zernio_dep_health` treats a non-2xx response as down.
 
@@ -77,7 +76,7 @@ An unknown source language still nulls the hook.
 - `persona_levers.py` `is_exempt` (since removed) — dead code, zero callers (confirmed by sweep).
 - `persona_levers.py` `channels` (since removed) — dead code, zero callers; own docstring claim ("the M4 manifest reads it") is inaccurate — `manifest` actually calls `channels_of`.
 - `casting.py` `_record_fact` (since removed) — `except Exception: pass`. Deliberate best-effort audit-trail write ("must never lose the casting"), documented.
-- `persona_directives.persona_facts` returns `persona_terms` (`niche` bodies) and does not catch. `lead_tags` is `[]`. The 2026-07-11 note of `except Exception: store = None` does not match this tree. Posted hashtags are `tag_line`'s.
+- `persona_directives.persona_facts` returns the declared `niche` and does not catch. `lead_tags` is `[]`. The 2026-07-11 note of `except Exception: store = None` does not match this tree. Posted hashtags are `tag_line`'s.
 - `persona_research.py` `discover_corpus` (since removed) — `except Exception: cands = []`. Documented fail-open.
 - `accounts.py::_hydrate_from_personas` — `except Exception: return`. Documented fail-open, leaves inline values untouched.
 - Retired-field documentation trap: `persona_directives.py`/`persona_levers.py` still reference 6 fields deliberately removed from `Persona`/`Account` in M3/M3e (`tag_lean`, per-persona `clip_profile`/`framing` pins, 3 freeform directive overrides). A reader grepping "casting_directive" alone could conflate the retired field override with the live compiler function.
@@ -88,7 +87,7 @@ An unknown source language still nulls the hook.
 - `llm.py::claude_json` — flagged zero-caller by the call graph; **false positive**, actually called via `studio/actions_edit.py::regenerate_caption` (`from fanops.llm import claude_json; model = claude_json`), a name-alias the graph missed.
 - `prompts.py::moment_pick_prompt`, `prompts.py::moment_hook_prompt`, `prompts_caption.py::caption_prompt` — all flagged zero-caller; false positives, invoked via `responder.py`'s `_PROMPT[kind](payload)` dict-dispatch. (`moment_casting_prompt` removed P11.)
 - `hashtags.py` `vet_hashtags` (since removed) reserved-floor logic evaluates against `kept[:max_tags]` (the cap window) rather than the full `kept` list — deliberate per inline comment, but subtle enough that a naive re-implementation could silently break the floor guarantee. Design note, not a bug.
-- 9 `except Exception` sites across `caption.py`, `fanops_hashtags.py`, `llm.py` — all either log, return a documented fail-open sentinel, or re-raise a typed error. None silent.
+- 9 `except Exception` sites across `caption.py`, `fanops_hashtags.py` (since removed), `llm.py` — all either log, return a documented fail-open sentinel, or re-raise a typed error. None silent.
 
 ## C6 — Crosspost, publish & post
 
@@ -151,7 +150,7 @@ after an alias-and-lazy-import sweep — see the note below the table).
 
 **C1 re-verification deltas (2026-07-14), not yet propagated into the whole-doc totals above (C2–C10 unverified):** the "Unlogged silent exception swallows: 9" total counted `ledger_wipe.py::snapshot_is_restorable` — it now logs (`ledger_wipe.py::snapshot_is_restorable`), but via **stdlib `logging`, not the surfaced `get_logger`/`run.log` stream**, so by this file's own `logging ≠ surfacing` axis it is not truly "0" — reclassify as **logged-but-mis-surfaced**, not resolved. The "dead code" and "documentation staleness" rows each counted a C1 entry that is now false/fixed (`RenderState`, since removed; `ledger.py` docstring is accurate). Treat the table as a 2026-07-11 snapshot; only C1 has been re-verified.
 
-**Cross-cluster fix-QUALITY spot-check (2026-07-14) — separate from staleness: does a "now logs" fix log the LEAST-DEFECTIVE way?** Four previously-flagged silent sites were re-read against a 3-part bar (surfaced channel? catch only the real failure? level alerting sees?). Result is uneven, and inversely to risk: **`build_system_strip` (C10 `views.py::build_system_strip`) — well-fixed** (all 5 sub-reads log via `get_logger`, documented MOL-123). **`meta_graph._read_queries` (C7, since removed) — best** (surfaced + NARROW catch `(OSError, JSONDecodeError, ValueError, TypeError)`). **`persona_directives.persona_facts` — the catch is gone** (returns `persona_terms`, does not catch). **`ledger_wipe.snapshot_is_restorable` (C1, `ledger_wipe.py::snapshot_is_restorable`) — WEAKEST, on the most dangerous path** (stdlib not surfaced; bare `except Exception`; `warning` on a wipe-guard). The pattern: cosmetic paths got the cleanest fixes, the destructive-wipe path got the sloppiest. C2/C3/C5/C6/C8/C9 fix-quality NOT yet audited.
+**Cross-cluster fix-QUALITY spot-check (2026-07-14) — separate from staleness: does a "now logs" fix log the LEAST-DEFECTIVE way?** Four previously-flagged silent sites were re-read against a 3-part bar (surfaced channel? catch only the real failure? level alerting sees?). Result is uneven, and inversely to risk: **`build_system_strip` (C10 `views.py::build_system_strip`) — well-fixed** (all 5 sub-reads log via `get_logger`, documented MOL-123). **`meta_graph._read_queries` (C7, since removed) — best** (surfaced + NARROW catch `(OSError, JSONDecodeError, ValueError, TypeError)`). **`persona_directives.persona_facts` — the catch is gone** (returns the declared niche, does not catch). **`ledger_wipe.snapshot_is_restorable` (C1, `ledger_wipe.py::snapshot_is_restorable`) — WEAKEST, on the most dangerous path** (stdlib not surfaced; bare `except Exception`; `warning` on a wipe-guard). The pattern: cosmetic paths got the cleanest fixes, the destructive-wipe path got the sloppiest. C2/C3/C5/C6/C8/C9 fix-quality NOT yet audited.
 
 **Validation correction (2026-07-03):** the deterministic call graph is name-based and cannot
 resolve aliased imports (`from x import f as _y` then `_y(...)`) or lazy in-function imports. The

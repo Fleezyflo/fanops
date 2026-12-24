@@ -1001,11 +1001,15 @@ class Ledger:
 
 
 def main(argv: list[str]) -> int:
-    """`python -m fanops.ledger migrate`: how the keeper has the deployed code migrate the ledger while it still has the
-    previous code in memory itself."""
+    """`python -m fanops.ledger migrate`: how the keeper has the deployed code migrate the ledger, and the names of the
+    videos beside it, while it still has the previous code in memory itself."""
+    from fanops.source_tags_sidecar import convert_locks
+
     if argv != ["migrate"]:
         raise SystemExit("usage: python -m fanops.ledger migrate")
-    Ledger.migrate(Config())
+    cfg = Config()
+    Ledger.migrate(cfg)
+    convert_locks(cfg)
     return 0
 
 

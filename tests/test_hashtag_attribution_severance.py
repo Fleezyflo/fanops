@@ -1,7 +1,7 @@
 # tests/test_hashtag_attribution_severance.py
 """INVARIANT (operator 2026-06-27): a hashtag is NEVER an attributed or learned dimension. A post's success
 or failure attributes to the HOOK, the CLIP, and the ACCOUNT developed in the stitch — never to its hashtags.
-Hashtags are judged ONLY by live Instagram reach (fanops_hashtags.refresh_store / instagrapi), a path that reads no ledger
+Hashtags are judged ONLY by the platforms' own numbers (hashtag_refresh, tag_activity), a path that reads no ledger
 and no post. These tests RED-fail if anyone reintroduces a hashtag term into the lift/learning weights, makes
 lift_score depend on hashtags, or wires a learning module to read a post's hashtags to score/rank/weight it."""
 
@@ -31,8 +31,8 @@ def test_lift_score_is_independent_of_hashtags():
 
 def test_no_learning_module_attributes_a_post_outcome_to_hashtags():
     # SOURCE GUARD: the deleted own-reach attribution must never return, and no learning/scoring module may
-    # read a post's `.hashtags` to score/rank/weight it. (The Graph-reach judge lives in fanops_hashtags, not
-    # here, and reads no post.)
+    # read a post's `.hashtags` to score/rank/weight it. (What a tag is worth is measured in hashtag_refresh and
+    # tag_activity, which read no post.)
     src = Path(__file__).resolve().parents[1] / "src" / "fanops"
     for name in _LEARNING_MODULES:
         text = (src / name).read_text()

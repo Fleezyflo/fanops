@@ -3,6 +3,8 @@
 Durable record of a **live-data migration**. The diagnosis lived only in gitignored `.reports/`; the
 architecture is ADR-0104, and this is the operational half: what ran, what changed on disk, and how to undo
 it. Kept in `docs/` deliberately — the machine that holds `.reports/` is not the machine that needs this.
+The modules and the `hashtags refresh` command it names are gone since December 2026; tags work as
+[`hashtag-lifecycle.md`](hashtag-lifecycle.md) says.
 
 ## What was wrong
 

@@ -389,7 +389,7 @@ def _hydrate_from_personas(accts: Accounts, cfg: Config) -> None:
             continue  # no link + no voice match -> inline values stand
         if per.voice:
             acc.persona = per.voice  # the persona owns the voice (empty voice -> keep inline)
-        acc.hashtag_corpus = list(per.hashtag_corpus)  # leftover field copy; caption tags are the source lock
+        acc.hashtag_corpus = list(per.hashtag_corpus)  # leftover field copy; posted tags are `tag_line`'s
         # Lever engine: the persona owns each lever (empty -> compose ignores it).
         acc.content_focus = per.content_focus  # MOL-523: free text, not a token list
         acc.cut_policy = list(per.cut_policy or [])  # ...the tokens moved here
@@ -560,7 +560,7 @@ def add_account(
     handle. New accounts default to status=active (so they appear in the mapping list at once);
     account_id stays empty — the per-platform ids are set afterward via write_integration /
     the mapping UI. Returns the handle; raises ValueError on bad input. (M3: tag_lean retired — a linked
-    Posted hashtags are the source lock, not persona hashtag_corpus.)"""
+    Posted hashtags are `tag_line`'s, not persona hashtag_corpus.)"""
     handle = validate_account_handle(handle)
     plats = [getattr(x, "value", x) for x in platforms]  # accept Platform enums or value strings
     valid = {pf.value for pf in Platform}

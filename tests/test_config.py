@@ -493,12 +493,11 @@ def test_config_and_settings_share_one_boolean_vocabulary(monkeypatch, tmp_path)
 
 
 def test_config_and_settings_share_one_leaf_ownership():
-    """WP1: the scrape parsers are single. Identity — a re-declaration in settings would fail `is`."""
+    """WP1: the pause parser is single. Identity — a re-declaration in settings would fail `is`."""
     from fanops import settings as settings_mod
-    from fanops.config import parse_scrape_cap, parse_scrape_delay
+    from fanops.config import parse_scrape_delay
 
     assert settings_mod.parse_scrape_delay is parse_scrape_delay
-    assert settings_mod.parse_scrape_cap is parse_scrape_cap
 
 
 @pytest.mark.parametrize(("raw", "want"), ((None, None), ("", None), ("   ", None), (" x ", "x")))
@@ -518,7 +517,7 @@ def test_xdg_cache_home_config_settings_agree(tmp_path, raw, want):
     assert cfg.whisper_cache_root == (Path(want) if want else Path.home() / ".cache") / "whisper"
 
 
-# ---- Wave 3: shared scrape-delay / scrape-cap parsers (one rule, two boundaries) ----
+# ---- Wave 3: the shared scrape-delay parser (one rule, two boundaries) ----
 
 
 def test_parse_scrape_delay_contract():
@@ -537,22 +536,8 @@ def test_parse_scrape_delay_contract():
             parse_scrape_delay(bad)
 
 
-def test_parse_scrape_cap_contract():
-    """The integer-knob parser (try-cap / co-tag / parallel). Unset/blank -> default; below floor clamps
-    to default (a valid re-normalized operator choice); a good value passes; a non-int RAISES."""
-    from fanops.config import parse_scrape_cap
-
-    assert parse_scrape_cap(None, default=25, floor=1) == 25
-    assert parse_scrape_cap("  ", default=25, floor=1) == 25
-    assert parse_scrape_cap("0", default=25, floor=1) == 25  # sub-floor clamps to default
-    assert parse_scrape_cap("50", default=25, floor=1) == 50
-    assert parse_scrape_cap("0", default=40, floor=0) == 0  # floor=0 keeps an explicit 0
-    with pytest.raises(ValueError):
-        parse_scrape_cap("lots", default=25, floor=1)
-
-
 def test_scrape_delay_bad_raises_at_settings_validate_but_runtime_fails_open(monkeypatch, caplog, tmp_path):
-    """The two boundaries in one test: doctor's strict path RAISES on a malformed delay, while the Layer A
+    """The two boundaries in one test: doctor's strict path RAISES on a malformed delay, while the
     runtime reader catches it, breadcrumbs, and keeps the default pacing (a fat-fingered env must never
     silently remove the pacing that the 2026-07-29 account lock proved is load-bearing)."""
     from pydantic import ValidationError
@@ -566,21 +551,6 @@ def test_scrape_delay_bad_raises_at_settings_validate_but_runtime_fails_open(mon
     with caplog.at_level(logging.WARNING):
         assert Config(root=tmp_path).hashtag_scrape_delay == list(_SCRAPE_DELAY_DEFAULT)  # runtime fails OPEN
     assert any("FANOPS_HASHTAG_SCRAPE_DELAY" in r.getMessage() for r in caplog.records)
-
-
-def test_scrape_try_cap_noninteger_raises_at_settings_but_runtime_fails_open(monkeypatch):
-    """A non-integer try-cap raises at the strict boundary (doctor) yet the runtime reader keeps its
-    module default — the strict copy is no longer cosmetic, both route through parse_scrape_cap."""
-    from pydantic import ValidationError
-
-    from fanops import config as config_mod
-    from fanops import hashtag_refresh
-
-    monkeypatch.setenv("FANOPS_HASHTAG_SCRAPE_TRY_CAP", "notanint")
-    with pytest.raises(ValidationError) as ei:
-        _validate_settings()
-    assert "FANOPS_HASHTAG_SCRAPE_TRY_CAP" in str(ei.value)
-    assert hashtag_refresh._scrape_try_cap() == config_mod._SCRAPE_TRY_CAP_DEFAULT
 
 
 def test_auto_adopt_is_registered_boolenv(tmp_path):
@@ -603,10 +573,9 @@ def test_auto_adopt_is_registered_boolenv(tmp_path):
 
 
 def test_layer_a_daemon_llm_product_flags_go_through_config():
-    """WP2: Layer A / daemon / llm must not getenv product knobs that Config now owns."""
+    """WP2: the Instagram pause / daemon / llm must not getenv product knobs that Config now owns."""
     import inspect
 
-    from fanops import hashtag_refresh as hashtag_refresh_mod
     from fanops import ig_safari_shell
     from fanops.daemon import ensure
     from fanops.llm import claude_json_meta
@@ -614,13 +583,6 @@ def test_layer_a_daemon_llm_product_flags_go_through_config():
     delay_src = inspect.getsource(ig_safari_shell.pace_since_last)
     assert "hashtag_scrape_delay" in delay_src
     assert "os.getenv" not in delay_src
-    for fn, prop in (
-        (hashtag_refresh_mod._scrape_try_cap, "hashtag_scrape_try_cap"),
-        (hashtag_refresh_mod._scrape_cotag_enqueue_cap, "hashtag_scrape_cotag_enqueue"),
-        (hashtag_refresh_mod._scrape_parallel, "hashtag_scrape_parallel"),
-    ):
-        src = inspect.getsource(fn)
-        assert prop in src and "os.getenv" not in src
     ensure_src = inspect.getsource(ensure)
     assert "cfg.auto_adopt" in ensure_src
     assert 'os.getenv("FANOPS_AUTO_ADOPT")' not in ensure_src
@@ -628,33 +590,11 @@ def test_layer_a_daemon_llm_product_flags_go_through_config():
     assert 'os.getenv("FANOPS_LLM_MODEL")' not in llm_src
 
 
-def test_config_scrape_knobs_runtime_fail_open(monkeypatch, tmp_path, caplog):
-    """Config is the runtime door: documented defaults, env override, fail-open on junk (doctor still raises)."""
-    import logging
+def test_config_scrape_knobs_runtime_fail_open(tmp_path):
+    """Config is the runtime door: the documented pause, the operator's own, and the documented one again on junk
+    (doctor still raises)."""
+    from fanops.config import _SCRAPE_DELAY_DEFAULT
 
-    from fanops.config import _SCRAPE_COTAG_ENQUEUE_DEFAULT, _SCRAPE_DELAY_DEFAULT, _SCRAPE_TRY_CAP_DEFAULT
-
-    c = Config(root=tmp_path)
-    monkeypatch.delenv("FANOPS_HASHTAG_SCRAPE_DELAY", raising=False)
-    monkeypatch.delenv("FANOPS_HASHTAG_SCRAPE_TRY_CAP", raising=False)
-    monkeypatch.delenv("FANOPS_HASHTAG_SCRAPE_COTAG_ENQUEUE", raising=False)
-    monkeypatch.delenv("FANOPS_HASHTAG_SCRAPE_PARALLEL", raising=False)
-    monkeypatch.delenv("FANOPS_AUTO_ADOPT", raising=False)
-    assert c.hashtag_scrape_delay == list(_SCRAPE_DELAY_DEFAULT)
-    assert c.hashtag_scrape_try_cap == _SCRAPE_TRY_CAP_DEFAULT
-    assert c.hashtag_scrape_cotag_enqueue == _SCRAPE_COTAG_ENQUEUE_DEFAULT
-    assert c.hashtag_scrape_parallel == 1
-    assert c.auto_adopt is True
-    monkeypatch.setenv("FANOPS_HASHTAG_SCRAPE_DELAY", "2,5")
-    monkeypatch.setenv("FANOPS_HASHTAG_SCRAPE_TRY_CAP", "50")
-    monkeypatch.setenv("FANOPS_HASHTAG_SCRAPE_COTAG_ENQUEUE", "7")
-    monkeypatch.setenv("FANOPS_HASHTAG_SCRAPE_PARALLEL", "3")
-    assert c.hashtag_scrape_delay == [2.0, 5.0]
-    assert c.hashtag_scrape_try_cap == 50
-    assert c.hashtag_scrape_cotag_enqueue == 7
-    assert c.hashtag_scrape_parallel == 3
-    monkeypatch.setenv("FANOPS_HASHTAG_SCRAPE_DELAY", "5,2")
-    with caplog.at_level(logging.WARNING):
-        assert c.hashtag_scrape_delay == list(_SCRAPE_DELAY_DEFAULT)
-    monkeypatch.setenv("FANOPS_HASHTAG_SCRAPE_TRY_CAP", "notanint")
-    assert c.hashtag_scrape_try_cap == _SCRAPE_TRY_CAP_DEFAULT
+    for said, want in ((None, list(_SCRAPE_DELAY_DEFAULT)), ("2,5", [2.0, 5.0]), ("5,2", list(_SCRAPE_DELAY_DEFAULT))):
+        cfg = Config(tmp_path, env={} if said is None else {"FANOPS_HASHTAG_SCRAPE_DELAY": said})
+        assert cfg.hashtag_scrape_delay == want

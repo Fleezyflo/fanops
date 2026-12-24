@@ -254,7 +254,7 @@ def test_persona_facts_resolve_from_real_resolvers(tmp_path):
 
     cfg = Config(root=tmp_path)
     f = persona_facts(cfg, Persona(id="p", cut_policy=["punchlines", "emotional"], hashtag_corpus=["#myscene"]))
-    assert f["lead_tags"] == []  # caption tags are the source lock, not persona compile
+    assert f["lead_tags"] == []  # posted tags are `tag_line`'s, not persona compile
 
 
 def test_personas_page_exposes_facts(tmp_path):

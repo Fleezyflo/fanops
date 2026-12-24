@@ -234,22 +234,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_prb.add_argument(
         "--apply", action="store_true", help="snapshot + rewrite ledger/manifests (default: dry-run counts only)"
     )
-    p_hash = sub.add_parser("hashtags", help="source-lock measurement cache (each account's Safari profile)")
+    p_hash = sub.add_parser("hashtags", help="the names of each video and their recent activity")
     hash_sub = p_hash.add_subparsers(dest="hashtags_cmd", required=True)
-    hash_sub.add_parser(
-        "refresh",
-        help="remesure sidecar pile and lock names now through each account's Safari profile",
-        description="remesure sidecar pile and lock names now through each account's Safari profile",
-    )
     hash_sub.add_parser(
         "scrape-login",
         help="check each account's Safari Instagram login and clear its auth hold",
         description="check each account's Safari Instagram login and clear its auth hold",
-    )
-    hash_sub.add_parser(
-        "discover",
-        help="report each source lock (read-only, zero network)",
-        description="report each source lock (read-only, zero network)",
     )
     hash_sub.add_parser(
         "activity",

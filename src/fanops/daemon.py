@@ -1099,7 +1099,7 @@ def _plane_git(cfg: Config) -> dict:
 
 
 # What production installs. `uv sync` is exact: it removes every package these extras do not need.
-_DEPLOY_EXTRAS = ("deploy", "studio", "framing", "igscrape", "asr", "youtube", "keyring")
+_DEPLOY_EXTRAS = ("deploy", "studio", "framing", "asr", "youtube", "keyring")
 
 
 def _code_checkout_root() -> Path | None:

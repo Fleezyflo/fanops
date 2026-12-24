@@ -50,24 +50,16 @@ def dispatch(args, cfg: Config) -> int:
 
         return cmd_paths_rebase(cfg, args)
     if args.cmd == "hashtags":
-        if args.hashtags_cmd == "refresh":
-            from fanops.hashtag_refresh import cmd_hashtags_refresh  # lazy: keeps it off the hot path
-
-            return cmd_hashtags_refresh(cfg)
         if args.hashtags_cmd == "scrape-login":
-            from fanops.hashtag_refresh import cmd_hashtags_scrape_login
+            from fanops.hashtag_refresh import cmd_hashtags_scrape_login  # lazy: keeps it off the hot path
 
             return cmd_hashtags_scrape_login(cfg)
-        if args.hashtags_cmd == "discover":
-            from fanops.fanops_hashtags import cmd_hashtags_discover  # lazy: keeps it off the hot path
-
-            return cmd_hashtags_discover(cfg)
         if args.hashtags_cmd == "activity":
             from fanops.tag_activity import cmd_hashtags_activity  # lazy: keeps it off the hot path
 
             return cmd_hashtags_activity(cfg)
         if args.hashtags_cmd == "renominate":
-            from fanops.fanops_hashtags import cmd_hashtags_renominate  # lazy: keeps it off the hot path
+            from fanops.source_tags_shortlist import cmd_hashtags_renominate  # lazy: keeps it off the hot path
 
             return cmd_hashtags_renominate(cfg, args.source_id)
         return 2

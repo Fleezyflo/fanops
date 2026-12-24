@@ -122,7 +122,6 @@ def test_reburn_route_swaps_edit_field(tmp_path, monkeypatch):
 
 
 def test_card_and_compact_include_hook_textarea(tmp_path):
-    from fanops.source_tags_sidecar import source_tag_locks_path
     from fanops.studio.app import create_app
 
     cfg = Config(root=tmp_path)
@@ -141,25 +140,6 @@ def test_card_and_compact_include_hook_textarea(tmp_path):
     led.posts["p_edit"].caption = "The pocket stays."
     led.posts["p_edit"].hashtags = ["#keep", "#low"]
     led.save()
-    meas = {
-        "#keep": {"play_count": 10.0, "current_top_reel_play_max_7d": 1.0},
-        "#low": {"play_count": 3.0, "current_top_reel_play_max_7d": 1.0},
-    }
-    lock = ["#keep", "#low"]
-    path = source_tag_locks_path(cfg)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps(
-            {
-                "src_1": {
-                    "pile": lock,
-                    "lock": lock,
-                    "researched_at": "2026-08-17T00:00:00Z",
-                    "measurements": meas,
-                }
-            }
-        )
-    )
     from tag_line_fakes import qualify
 
     qualify(cfg, led, led.posts["p_edit"], ["#keep", "#low", "#third"])  # U3: the tag row is the shipped line

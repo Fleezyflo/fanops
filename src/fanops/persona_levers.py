@@ -104,7 +104,7 @@ LEVER_REGISTRY = [
 # guard reasons about PERSONA MODEL FIELDS. So
 # EDITABILITY here is defined as "the persona save route persists this field" — kept honest by the behavioral
 # editor-parity test — NOT by catalog-key presence.
-# Identity + leftover unused state. `hashtag_corpus` is not a lever: caption tags are the source lock.
+# Identity + leftover unused state. `hashtag_corpus` is not a lever: posted tags are `tag_line`'s.
 PERSONA_FIELD_EXEMPT = frozenset({"id", "name", "hashtag_corpus"})
 
 # The EDITABLE coherent levers: model field -> the output CHANNEL(s) it owns. Distinctness rule = "<=1 owner per
@@ -117,7 +117,7 @@ PERSONA_EDITABLE_CHANNELS = {
     "intensity": ("peak-filter",),
     "selection_scope": ("casting-selection-scope",),
     "hook_angle": ("hook-angle",),
-    # niche owns the hashtags editor channel — niche_terms returns niche ONLY (MOL-637).
+    # niche owns the hashtags editor channel.
     "niche": ("hashtags",),
 }
 

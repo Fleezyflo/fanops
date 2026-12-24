@@ -27,7 +27,7 @@ def _baked_path() -> Path:
 
 def _persona_dict(p) -> dict:
     """Serialize a Persona (or baked record) to the personas.json row shape. `hashtag_corpus` is empty on
-    a fresh record by construction — it is a DERIVED value that Layer B fills from platform evidence."""
+    a fresh record by construction: nothing derives one any more."""
     return {
         "id": p.id,
         "name": p.name or "",

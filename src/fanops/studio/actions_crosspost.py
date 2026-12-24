@@ -164,7 +164,7 @@ def retag_live_posts(
     caps the posts retagged."""
     from fanops.caption_compose import send_decision
     from fanops.ig_hashtag_scrape import ScrapeUnavailable
-    from fanops.ig_safari_shell import ChallengeRequired, LoginRequired, WebThrottled
+    from fanops.ig_safari_shell import InstagramStop
     from fanops.ig_web_scrape import media_pk_from_url, open_web_session
     from fanops.tag_line import load_reads, tag_line
 
@@ -225,7 +225,7 @@ def retag_live_posts(
             continue
         try:
             session.edit_caption(pk, d.text)
-        except (ScrapeUnavailable, LoginRequired, ChallengeRequired, WebThrottled, RuntimeError, OSError) as exc:
+        except (ScrapeUnavailable, InstagramStop, RuntimeError) as exc:
             stopped = {"post_id": p.id, "error": f"{type(exc).__name__}: {str(exc)[:160]}"}
             log("retag", p.id, "stopped", level="warning", account=account, err=stopped["error"])
             break

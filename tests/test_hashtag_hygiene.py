@@ -12,7 +12,7 @@
 # ban list remains the explicit veto.
 import pytest
 
-from fanops.hashtags import is_curatable, norm_tag, tag_defect
+from fanops.hashtags import norm_tag, tag_defect
 
 _FYP = "#fypppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp"  # 73 p's — was live + shipping
 
@@ -36,7 +36,6 @@ def test_structural_junk_is_refused_with_a_reason(tag, why):
     d = tag_defect(tag)
     assert d, f"{tag} ({why}) must be refused"
     assert isinstance(d, str) and d.strip(), "a refusal must say WHY — an unexplained refusal is unreviewable"
-    assert is_curatable(tag) is False
 
 
 @pytest.mark.parametrize(
@@ -79,10 +78,6 @@ def test_keysmash_beats_length_in_the_reason_string():
     # `#fypppp…` is both over-long AND a keysmash; the reason is operator-facing, so the most precise
     # true statement must win.
     assert "keysmash" in tag_defect(_FYP)
-
-
-def test_structurally_junk_tag_is_not_curatable():
-    assert not is_curatable(_FYP)
 
 
 @pytest.mark.parametrize(

@@ -6,7 +6,7 @@ Account.persona_id; the linked persona's voice HYDRATES the account in memory at
 
 This module is the FOUNDATION — the Persona record + the Personas read-store + the lever vocabularies +
 the id slug. The directive/compose engine and the writers live in sibling modules
-(persona_directives / persona_store / persona_research)."""
+(persona_directives / persona_store)."""
 
 from __future__ import annotations
 
@@ -42,7 +42,7 @@ class Persona(BaseModel):
     voice: str = ""  # the persona string the pipeline reads (caption/hook/casting voice)
     hashtag_corpus: list[str] = Field(
         default_factory=list
-    )  # leftover unused field (default []). Caption tags are the source lock.
+    )  # leftover unused field (default []). Posted tags are `tag_line`'s.
     niche: list[str] = Field(
         default_factory=list
     )  # the persona's DECLARED subject terms; required at writers (add/update_persona refuse empty); per-entry validated at the write boundary, like `name`

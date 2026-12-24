@@ -38,6 +38,7 @@ from pathlib import Path
 from fanops.config import resolve_llm_model
 from fanops.controlio import control_file_txn, write_json_atomic
 from fanops.errors import ToolchainMissingError
+from fanops.host import Host
 from fanops.llm_errors import (
     LlmAuthError,
     LlmCallHeldError,
@@ -271,7 +272,9 @@ def claude_json_meta(prompt, schema, *, cfg, timeout=300.0, images=None, model=N
     pin = resolve_llm_model(cfg.env, model)
     refused = False
     try:
-        return _claude_json_meta(prompt, schema, timeout=timeout, images=images, model=pin, read_root=read_root)
+        return _claude_json_meta(
+            cfg.host, prompt, schema, timeout=timeout, images=images, model=pin, read_root=read_root
+        )
     except LlmRateLimitError as e:
         refused = True
         _breaker_trip(cfg, datetime.now(UTC), str(e), login=isinstance(e, LlmAuthError))
@@ -415,6 +418,7 @@ def _login_refused(said: str, status) -> bool:
 
 
 def _claude_json_meta(
+    host: Host,
     prompt: str,
     schema: dict,
     *,
@@ -438,16 +442,7 @@ def _claude_json_meta(
             delay = _RL_BASE_DELAY
             for attempt in range(_MAX_RL_RETRIES + 1):
                 try:
-                    r = subprocess.run(
-                        cmd,
-                        input=message,
-                        check=False,
-                        capture_output=True,
-                        text=True,
-                        timeout=timeout,
-                        cwd=tmpdir,
-                        env=_claude_env(),
-                    )
+                    r = host.run(cmd, input=message, timeout=timeout, cwd=tmpdir, env=_claude_env())
                 except FileNotFoundError as e:
                     raise ToolchainMissingError(
                         f"claude not found on PATH — install Claude Code ({type(e).__name__})"

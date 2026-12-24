@@ -72,7 +72,7 @@ jobs:
           version-file: uv.lock
           enable-cache: true
       - name: Install from uv.lock
-        run: uv sync --frozen --extra dev --extra framing --extra igscrape --extra studio --extra youtube
+        run: uv sync --frozen --extra dev --extra framing --extra studio --extra youtube
       - name: Integration suite — launchd lifecycle (macos_only)
         env:
           FANOPS_REQUIRE_E2E: "1"

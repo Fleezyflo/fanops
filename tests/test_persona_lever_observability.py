@@ -64,7 +64,7 @@ def test_manifest_is_derived_no_drift(tmp_path):
     )
     d = compose_breakdown(cfg, p)
     m = {row["key"]: row for row in manifest(cfg, p)}
-    assert m["niche"]["produces"] == d["tags"]["terms"]  # the niche == the terms Layer A searches on
+    assert m["niche"]["produces"] == d["tags"]["terms"]  # the declared niche
     assert m["cut_policy"]["produces"] in d["casting"]["text"]  # the kinds of moment, as the pick prompt says them
     assert m["hook_angle"]["produces"] == d["hook"]["text"]  # the compiled hook directive
 

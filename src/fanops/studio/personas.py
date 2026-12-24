@@ -191,9 +191,8 @@ def connect_account(cfg: Config, handle: str, persona_id: str) -> ActionResult:
 
 
 def set_niche(cfg: Config, pid: str, niche: str = "") -> ActionResult:
-    """Save territory seed tags — `Persona.niche`. The ONLY Layer A search root (MOL-637); the next pass
-    searches on these, so this is the operator's most direct lever over which hashtags get discovered and
-    measured for this persona. Parse is comma/newline only; store validation refuses defective entries."""
+    """Save the persona's declared territory, `Persona.niche`. No hashtag comes from it: each video is named from its
+    own transcript. Parse is comma/newline only; store validation refuses defective entries."""
     pid = (pid or "").strip()
     if not pid:
         return ActionResult(ok=False, error="no persona selected")

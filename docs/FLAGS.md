@@ -1,7 +1,7 @@
 # FanOps improvement-flag registry
 
 Per-account differentiation ships **ON by default** — it is the system's purpose, not an opt-in.
-Hashtag ticks remesure known sidecar names; they do not discover a persona corpus. Each flag keeps a
+Each flag keeps a
 **legacy OFF code path** (an operator escape hatch) guarded by an env var and pinned by a **firewall
 test** that proves the OFF behavior stays correct. This page is the single source of truth for what
 each flag does, how to disable it, and which test guards its OFF contract.

@@ -100,7 +100,7 @@ def _yt_err(status, word):
 
 
 def _sidecar(cfg, rows: dict):
-    p = cfg.control / "source_tag_locks.json"
+    p = cfg.control / "tag_catalogue.json"
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(json.dumps(rows))
 
@@ -113,7 +113,7 @@ def _logs(cfg):
     return [json.loads(ln) for ln in cfg.log_path.read_text().splitlines()] if cfg.log_path.exists() else []
 
 
-# ── Instagram (the carried-max negative control lives in test_fanops_hashtags.py) ─────────────────────────
+# ── Instagram ─────────────────────────────────────────────────────────────────────────────────────────────────
 def test_instagram_unmeasured_reasons_are_typed():
     fresh, old = iso_z(T0 - timedelta(days=1)), iso_z(T0 - timedelta(days=8))
     ms = {

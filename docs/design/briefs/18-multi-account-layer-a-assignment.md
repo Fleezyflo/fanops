@@ -1,3 +1,5 @@
+> **Retired.** The pass it describes was replaced in December 2026 by `hashtag_refresh.measure_instagram`: one name for each login per tick. See `docs/CODEMAPS/hashtag-lifecycle.md`.
+
 # Layer A multi-account assignment
 
 **Status:** implementing on `ci/mol-900-refresh-pass-ready-user-walk`  

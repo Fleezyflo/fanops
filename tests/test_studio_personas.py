@@ -11,7 +11,6 @@ from fanops import persona_store
 from fanops import personas as core
 from fanops.accounts import Accounts
 from fanops.config import Config
-from fanops.hashtags import METRIC_FIELD, SIZE_FIELD
 from fanops.studio import personas as sp
 from fanops.studio import views
 
@@ -92,8 +91,7 @@ def test_delete_unknown_persona_is_clean_error(tmp_path):
 
 
 def test_set_niche_saves_the_declared_terms(tmp_path):
-    # `Persona.niche` is the declared subject list niche_terms will search on — the operator's most
-    # direct lever over which hashtags get discovered and measured. Comma/newline split; an inner space
+    # `Persona.niche` is the declared subject list. Comma/newline split; an inner space
     # is ONE entry and is refused at the store with the tag_defect string (no silent join/split).
     cfg = Config(root=tmp_path)
     pid = persona_store.add_persona(cfg, name="Z", niche=["hiphop"])
@@ -170,25 +168,6 @@ def test_run_migration_action(tmp_path):
 # --- read-model --------------------------------------------------------------------------------
 
 
-def _cache(cfg, values):
-    """The platform measurement cache in its real shape. `values` are tag SIZES (`media_count`) — the
-    primary rank since MOL-692 — plus a legacy median so the row also reads as measured."""
-    cfg.hashtags_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.hashtags_path.write_text(
-        json.dumps(
-            {
-                t: {
-                    "graph_id": "id-" + t.lstrip("#"),
-                    SIZE_FIELD: float(v),
-                    METRIC_FIELD: 1.0,
-                    "measured_at": "2026-07-20T00:00:00+00:00",
-                }
-                for t, v in values.items()
-            }
-        )
-    )
-
-
 def test_personas_page_read_model(tmp_path):
     cfg = Config(root=tmp_path)
     pid = persona_store.add_persona(cfg, name="P1", voice="v1", niche=["hiphop"])
@@ -207,55 +186,14 @@ def test_personas_page_read_model(tmp_path):
     assert links["a"] == pid and links["b"] is None
 
 
-def test_personas_page_surfaces_the_platform_metric(tmp_path):
-    # The card's number + ★ come from the platform MEASUREMENT CACHE, never own-post reach, and it is
-    # Instagram's own media_count (tag SIZE, MOL-692) — not a "reach" figure we computed.
+def test_personas_page_shows_no_hashtags_as_a_menu(tmp_path):
+    """Posted tags are each post's `tag_line` three. The page renders no list of tags, and no star beside one."""
     cfg = Config(root=tmp_path)
     pid = persona_store.add_persona(cfg, name="P1", voice="v1", niche=["hiphop"])
     persona_store.apply_auto_corpus(cfg, pid, tags=["#detroitrap"], meta={})
-    _cache(cfg, {"#detroitrap": 4200, "#hiphop": 900})
-    card = next(c for c in views.personas_page(cfg).personas if c.id == pid)
-    assert "#detroitrap" in card.reach_tags  # measured -> flagged most-active (★)
-    assert card.reach_means.get("#detroitrap") == 4200.0  # verbatim media_count, surfaced honestly
-
-
-def test_personas_page_star_is_gated_on_a_real_measurement(tmp_path):
-    # The ★ asserts a live-platform fact: a corpus tag the cache has no record for does NOT star, and a
-    # LEGACY record (the invented likes+comments sum under a `reach` key) is not a measurement either.
-    cfg = Config(root=tmp_path)
-    pid = persona_store.add_persona(cfg, name="P1", voice="v1", niche=["hiphop"])
-    persona_store.apply_auto_corpus(cfg, pid, tags=["#detroitrap"], meta={})
-    cfg.hashtags_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.hashtags_path.write_text(
-        json.dumps(
-            {"#detroitrap": {"graph_id": "id-detroitrap", "reach": 4200, "measured_at": "2026-07-20T00:00:00+00:00"}}
-        )
-    )
-    card = next(c for c in views.personas_page(cfg).personas if c.id == pid)
-    assert card.reach_tags == []  # no platform field -> unmeasured -> no ★
     html = _client(cfg).get("/personas").get_data(as_text=True)
-    # Posted tags are the source lock. Personas HTML must not render corpus chips as a caption menu.
     assert "★" not in html
     assert 'class="persona-corpus"' not in html
-
-
-def test_personas_page_star_only_on_measured_tags(tmp_path):
-    # with the cache covering SOME corpus tags, ONLY the measured ones star.
-    cfg = Config(root=tmp_path)
-    pid = persona_store.add_persona(cfg, name="P1", voice="v1", niche=["hiphop"])
-    persona_store.apply_auto_corpus(cfg, pid, tags=["#detroitrap", "#hiphop"], meta={})
-    _cache(cfg, {"#detroitrap": 4200})
-    card = next(c for c in views.personas_page(cfg).personas if c.id == pid)
-    assert card.reach_tags == ["#detroitrap"]  # #hiphop is in the corpus but unmeasured
-
-
-def test_personas_page_no_cache_no_stars(tmp_path):
-    # no cache at all -> no measurements -> no ★ (pins the existing fail-open).
-    cfg = Config(root=tmp_path)
-    pid = persona_store.add_persona(cfg, name="P1", voice="v1", niche=["hiphop"])
-    persona_store.apply_auto_corpus(cfg, pid, tags=["#detroitrap"], meta={})
-    card = next(c for c in views.personas_page(cfg).personas if c.id == pid)
-    assert card.reach_tags == []
 
 
 def test_personas_page_renders_no_retired_block(tmp_path):

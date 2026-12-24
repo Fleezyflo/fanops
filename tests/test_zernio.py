@@ -111,11 +111,9 @@ def test_payload_omits_media_when_none():
 
 
 def test_zernio_content_is_posted_text_for(tmp_path, mocker):
-    import json
 
     from fanops.caption_compose import posted_text_for
     from fanops.models import Clip, ClipState, Moment, MomentState, Source
-    from fanops.source_tags_sidecar import source_tag_locks_path
 
     cfg = _cfg(tmp_path)
     led = Ledger.load(cfg)
@@ -126,24 +124,11 @@ def test_zernio_content_is_posted_text_for(tmp_path, mocker):
         )
     )
     led.add_clip(Clip(id="c1", parent_id="mom_1", path="/c.mp4", state=ClipState.rendered))
-    p = source_tag_locks_path(cfg)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(
-        json.dumps(
-            {
-                "src_1": {
-                    "pile": ["#keep", "#also"],
-                    "lock": ["#keep", "#also"],
-                    "researched_at": "2026-08-17T00:00:00Z",
-                },
-            }
-        )
-    )
     post = _post()
     post.caption = "hello there #invented"
     post.hashtags = ["#keep", "#invented"]
     led.add_post(post)
-    qualify(cfg, led, post)  # U3: the line is tag_line's three, never the lock's or the post's
+    qualify(cfg, led, post)  # U3: the line is tag_line's three, never the post's
     want = posted_text_for(cfg, led, led.posts["p1"])
     assert want == "hello there\n" + line()
     cap = {}

@@ -12,16 +12,6 @@ def _log_records(cfg: Config) -> list[dict]:
     return [json.loads(line) for line in cfg.log_path.read_text().splitlines() if line.strip()]
 
 
-def test_hashtags_refresh_aborted_logs_structured(tmp_path, monkeypatch):
-    from fanops.hashtag_refresh import cmd_hashtags_refresh
-
-    monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u")
-    cfg = Config(root=tmp_path)
-    assert cmd_hashtags_refresh(cfg) == 2
-    recs = _log_records(cfg)
-    assert any(r["stage"] == "hashtags" and r["outcome"] == "refresh_aborted" and r["level"] == "error" for r in recs)
-
-
 def test_ledger_cascade_unlink_failure_logs(tmp_path, monkeypatch):
     from fanops.ledger import Ledger
     from fanops.models import Clip, ClipState, Moment, Platform, Post, PostState, Source

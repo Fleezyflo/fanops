@@ -1,4 +1,4 @@
-> **Not the ship path.** Posted tags are lock ∩ model picks (`ship_from_lock`). This brief describes the retired `vet_hashtags` + corpus menu. See `docs/CODEMAPS/hashtag-lifecycle.md`.
+> **Retired.** No model picks a posted tag any more: `tag_line` decides the three. This brief describes the deleted `vet_hashtags` + corpus menu. See `docs/CODEMAPS/hashtag-lifecycle.md`.
 
 # Brief — Hashtag model diversity
 

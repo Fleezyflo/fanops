@@ -1,3 +1,5 @@
+> **Retired.** The source lock, its files and the commands below were deleted in December 2026. Nothing here can be run. See `docs/CODEMAPS/hashtag-lifecycle.md`.
+
 # Hashtag pool→pick operator gate (G10 / WP7)
 
 **Ticket:** hashtag-pool-pick-e2e · **Gate:** G10  

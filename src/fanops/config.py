@@ -195,20 +195,11 @@ def env_bool(raw: str | None, *, default: bool) -> bool:
     return parsed
 
 
-# The hashtag Layer A scrape knobs are declared ONCE here so the RUNTIME read path
-# (ig_hashtag_scrape / fanops_hashtags) and the STRICT boundary (Settings.strict_validate -> doctor)
-# apply the SAME rule to the SAME env var — the field on `Settings` used to be a cosmetic copy that
-# validated a value the pass never actually read through. A malformed knob now fails LOUD at the
-# doctor boundary while the unattended run keeps its documented default (fail-open-with-breadcrumb).
-_SCRAPE_DELAY_DEFAULT = (1.0, 3.0)  # instagrapi delay_range seconds (MOL-698); the pacing that survives a typo
-_SCRAPE_TRY_CAP_DEFAULT = 25
-_SCRAPE_COTAG_ENQUEUE_DEFAULT = 40
-_SCRAPE_PARALLEL_DEFAULT = 1
-_LOCK_TAGS_PER_PASS_DEFAULT = 4
+_SCRAPE_DELAY_DEFAULT = (1.0, 3.0)  # seconds between two requests of one Instagram login; survives a typo
 
 
 def parse_scrape_delay(raw: str | None) -> list[float] | None:
-    """FANOPS_HASHTAG_SCRAPE_DELAY -> instagrapi `delay_range` [lo, hi] seconds, or None to DISABLE
+    """FANOPS_HASHTAG_SCRAPE_DELAY -> the pause between two requests as [lo, hi] seconds, or None to DISABLE
     pacing ("0"). Unset/blank -> the default pair. RAISES ValueError on any malformed value (wrong
     arity, non-numeric, negative, inverted) so the strict boundary (Settings.strict_validate) surfaces
     it in doctor — the runtime reader catches that and keeps the default so a fat-fingered env can never
@@ -225,18 +216,6 @@ def parse_scrape_delay(raw: str | None) -> list[float] | None:
     if len(vals) != 2 or vals[0] < 0 or vals[1] < vals[0]:
         raise ValueError(f'invalid FANOPS_HASHTAG_SCRAPE_DELAY={raw!r}; want "lo,hi" with 0<=lo<=hi, or 0 to disable')
     return vals
-
-
-def parse_scrape_cap(raw: str | None, *, default: int, floor: int) -> int:
-    """Parse a hashtag-scrape integer knob (try-cap / co-tag enqueue / parallel). Unset/blank -> `default`;
-    a value below `floor` clamps to `default` (a small cap is a valid operator choice, just re-normalized).
-    RAISES ValueError on a non-integer — the strict boundary raises it through (doctor surfaces the typo),
-    the runtime reader catches it and keeps its default. THE one rule both paths share, so the `Settings`
-    field is no longer a cosmetic copy of a separately-written runtime parser."""
-    if raw is None or (isinstance(raw, str) and not str(raw).strip()):
-        return default
-    v = int(raw)  # ValueError on a non-int: raised through by Settings, caught (fail-open) by the runtime reader
-    return v if v >= floor else default
 
 
 class Config:
@@ -293,7 +272,7 @@ class Config:
         self.tuning_path = self.control / "tuning.json"
         self.hashtags_path = (
             self.control / "hashtags.json"
-        )  # platform cache {tag: {graph_id, play_count?, like_count?, media_count?, measured_at, from}}; absent -> selection ships short
+        )  # what Instagram said about each name (`hashtags.load_measurements`)
         self.account_stats_path = (
             self.control / "account_stats.json"
         )  # U3: throttled IG follower snapshot per handle; absent -> empty
@@ -441,9 +420,8 @@ class Config:
     @property
     def meta_graph_token(self) -> str | None:
         # Meta Graph API access token (IG Business). WRITE-ONLY — never logged/echoed (mirrors
-        # zernio_api_key); meta_graph sends it as the access_token param. Used by IG insights /
-        # media verification — NOT by hashtag Layer A refresh anymore (that path is each account's Safari
-        # profile; Graph hashtag helpers stay in meta_graph for later).
+        # zernio_api_key); meta_graph sends it as the access_token param. Used by IG insights, media
+        # verification and the measuring of hashtags (`hashtag_refresh`).
         from fanops.secret_provider import resolve_secret
 
         v = self.env.get("META_GRAPH_TOKEN")
@@ -452,20 +430,19 @@ class Config:
 
     @property
     def meta_ig_user_id(self) -> str | None:
-        # The IG Business account id that ig_hashtag_search requires as `user_id`. Absent -> no trends.
-        # (Hashtag Layer A refresh no longer calls this path — deferred.)
+        # The IG Business account id that Meta's Hashtag Search requires. Absent -> Safari alone measures.
         v = self.env.get("META_IG_USER_ID")
         return v.strip() if v and v.strip() else None
 
     @property
     def ig_scrape_user(self) -> str | None:
-        # Instagram accounts hashtag Layer A measures through, each in its own Safari profile. Not a secret.
+        # Instagram logins that measure hashtags, each in its own Safari profile. Not a secret.
         v = self.env.get("FANOPS_IG_SCRAPE_USER")
         return v.strip() if v and v.strip() else None
 
     @property
     def hashtag_scrape_delay(self) -> list[float] | None:
-        # FANOPS_HASHTAG_SCRAPE_DELAY → instagrapi delay_range. Runtime fail-open: malformed keeps
+        # The pause between two requests of one login. Runtime fail-open: malformed keeps
         # default pacing (doctor raises via parse_scrape_delay / Settings.strict_validate).
         try:
             return parse_scrape_delay(self.env.get("FANOPS_HASHTAG_SCRAPE_DELAY"))
@@ -474,43 +451,6 @@ class Config:
                 "ignoring FANOPS_HASHTAG_SCRAPE_DELAY (%s); keeping default pacing %s", e, list(_SCRAPE_DELAY_DEFAULT)
             )
             return list(_SCRAPE_DELAY_DEFAULT)
-
-    @property
-    def hashtag_scrape_try_cap(self) -> int:
-        try:
-            return parse_scrape_cap(
-                self.env.get("FANOPS_HASHTAG_SCRAPE_TRY_CAP"), default=_SCRAPE_TRY_CAP_DEFAULT, floor=1
-            )
-        except ValueError:
-            return _SCRAPE_TRY_CAP_DEFAULT
-
-    @property
-    def hashtag_scrape_cotag_enqueue(self) -> int:
-        try:
-            return parse_scrape_cap(
-                self.env.get("FANOPS_HASHTAG_SCRAPE_COTAG_ENQUEUE"), default=_SCRAPE_COTAG_ENQUEUE_DEFAULT, floor=0
-            )
-        except ValueError:
-            return _SCRAPE_COTAG_ENQUEUE_DEFAULT
-
-    @property
-    def hashtag_scrape_parallel(self) -> int:
-        try:
-            return parse_scrape_cap(
-                self.env.get("FANOPS_HASHTAG_SCRAPE_PARALLEL"), default=_SCRAPE_PARALLEL_DEFAULT, floor=1
-            )
-        except ValueError:
-            return _SCRAPE_PARALLEL_DEFAULT
-
-    @property
-    def lock_tags_per_pass(self) -> int:
-        try:
-            raw = parse_scrape_cap(
-                self.env.get("FANOPS_LOCK_TAGS_PER_PASS"), default=_LOCK_TAGS_PER_PASS_DEFAULT, floor=1
-            )
-        except ValueError:
-            raw = _LOCK_TAGS_PER_PASS_DEFAULT
-        return min(raw, self.hashtag_scrape_try_cap)
 
     @property
     def auto_adopt(self) -> bool:
