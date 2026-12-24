@@ -5,18 +5,13 @@ from fanops.clip import render_moment
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import ClipState, Moment, MomentState, Source
-from tests.fakes import FakeHost
+from tests.fakes import FakeHost, video_tools
 from tests.fixtures.speech_segments import LOW_LOGPROB, talk_seg
 
 
 def _mac(tmp_path):
     """A Mac whose ffmpeg writes the file it is asked for; `cfg.host.ran` holds the commands."""
-
-    def ffmpeg(cmd, **_):
-        Path(cmd[-1]).write_bytes(b"CLIP")
-        return 0
-
-    return Config(tmp_path, env={"FANOPS_SMART_FRAMING": "0"}, host=FakeHost(run={"ffmpeg": ffmpeg}))
+    return Config(tmp_path, env={"FANOPS_SMART_FRAMING": "0"}, host=FakeHost(run=video_tools()))
 
 
 def _vf_of(cmd):
@@ -58,7 +53,7 @@ def test_talk_window_snap_uses_trusted_only_no_transcript_burn(tmp_path):
     )
     led, clip = render_moment(led, cfg, "mom_1")
     assert clip.state is ClipState.rendered
-    (cmd,) = cfg.host.ran
+    cmd, _ffprobe = cfg.host.ran
     assert float(cmd[cmd.index("-ss") + 1]) == 10.0
     assert float(cmd[cmd.index("-to") + 1]) == 6.5  # pick, not 9.3; not ss+to == 17.2
     assert "subtitles=" not in _vf_of(cmd)
@@ -99,7 +94,7 @@ def test_junk_speech_is_not_burned_and_the_pick_stands(tmp_path):
     )
     led, clip = render_moment(led, cfg, "mom_1")
     assert clip.state is ClipState.rendered
-    (cmd,) = cfg.host.ran
+    cmd, _ffprobe = cfg.host.ran
     assert "subtitles=" not in _vf_of(cmd)  # no hook + hook-only overlay -> no transcript burn
     assert float(cmd[cmd.index("-ss") + 1]) == 10.0  # render follows the pick
     assert float(cmd[cmd.index("-to") + 1]) == 12.0

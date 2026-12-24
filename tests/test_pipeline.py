@@ -10,7 +10,7 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import PostState, Source, SourceState
 from fanops.pipeline import advance
-from tests.fakes import FakeHost
+from tests.fakes import FakeHost, video_tools
 from tests.fixtures.speech_segments import talk_seg
 
 
@@ -33,6 +33,8 @@ def _is_asr(cmd):
 
 
 def _ff(mocker):
+    tools = video_tools()
+
     def fake(cmd, **kw):
         joined = " ".join(str(c) for c in cmd)
         if _is_asr(cmd):
@@ -65,7 +67,7 @@ def _ff(mocker):
             class R:
                 returncode = 0
                 stderr = ""
-                stdout = "video" if "codec_type" in joined else "1920\n1080\n20.0\n"
+                stdout = tools["ffprobe"](cmd)
 
             return R()
         if "-filters" in cmd:  # the text-filter probe: this ffmpeg can burn the hook
@@ -79,9 +81,8 @@ def _ff(mocker):
         # a FLAG last-arg (e.g. the `ffmpeg -filters` capability probe) is NOT an output path —
         # writing it would drop a junk `-filters` file into the repo root on every suite run
         if not str(cmd[-1]).startswith("-"):
-            out = Path(cmd[-1])
-            out.parent.mkdir(parents=True, exist_ok=True)
-            out.write_bytes(b"X")
+            Path(cmd[-1]).parent.mkdir(parents=True, exist_ok=True)
+            tools["ffmpeg"](cmd)
 
         class R:
             returncode = 0
@@ -105,7 +106,6 @@ def test_advance_stops_at_gate_then_continues(tmp_path, monkeypatch, mocker):
     # dryrun-boundary: posts are born awaiting_approval; after operator approve they may be due, but
     # dryrun never reaches PostState.published (preview sidecar only). Walk the real gates + ledger.
     monkeypatch.delenv("FANOPS_POSTER", raising=False)
-    monkeypatch.setattr("fanops.overlay._TEXTFILTER_CACHE", None)  # probe afresh: a hookless clip is never captioned
     cfg = Config(root=tmp_path)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(
@@ -719,25 +719,6 @@ def _decided_on_missing_source(cfg, *, state=SourceState.moments_decided):
     return src
 
 
-def _writing_ffmpeg(mocker):
-    """ffmpeg over a fake that writes the output it is asked for. Returns the mock."""
-
-    def run(cmd, **kw):
-        if not str(cmd[-1]).startswith("-"):
-            out = Path(cmd[-1])
-            out.parent.mkdir(parents=True, exist_ok=True)
-            out.write_bytes(b"X")
-
-        class R:
-            returncode = 0
-            stderr = ""
-            stdout = ""
-
-        return R()
-
-    return mocker.patch("fanops.clip.subprocess.run", side_effect=run)
-
-
 @pytest.mark.parametrize("stage", ["the pass", "the producer"])
 def test_a_retired_video_is_not_rendered(tmp_path, stage):
     """Retiring a video takes its undecided and uncut moments along. Neither place that renders moments finds one to
@@ -762,7 +743,7 @@ def test_a_retired_video_is_not_rendered(tmp_path, stage):
     assert [r["outcome"] for r in said if r["stage"] in ("clip", "produce")] == []
 
 
-def test_a_decided_moment_whose_source_file_is_missing_waits_until_the_file_returns(tmp_path, mocker):
+def test_a_decided_moment_whose_source_file_is_missing_waits_until_the_file_returns(tmp_path):
     """Before U4a every tick spawned ffmpeg for each decided moment of a missing source file, and each run
     failed (rc=254) into an error clip. Now the render stage spawns nothing for them and logs one warning per
     source per tick saying how many moments wait. They stay decided, so the tick after the file is restored
@@ -772,10 +753,10 @@ def test_a_decided_moment_whose_source_file_is_missing_waits_until_the_file_retu
     from fanops.models import MomentState
     from fanops.pipeline import _stage_render_and_caption
 
-    cfg = Config(root=tmp_path)
+    host = FakeHost(run=video_tools())
+    cfg = Config(tmp_path, env={"FANOPS_SMART_FRAMING": "0"}, host=host)
     _accts_one(cfg)
     src = _decided_on_missing_source(cfg)
-    run = _writing_ffmpeg(mocker)
 
     def tick():
         with Ledger.transaction(cfg) as led:
@@ -791,7 +772,7 @@ def test_a_decided_moment_whose_source_file_is_missing_waits_until_the_file_retu
 
     for ticks in (1, 2):
         led = tick()
-        assert run.call_count == 0 and led.clips == {}
+        assert host.ran == [] and led.clips == {}
         assert all(m.state is MomentState.decided for m in led.moments.values())
         assert skipped() == [("clip", "src_m", "warning", "source_missing", "2")] * ticks
     _put(src, b"V")

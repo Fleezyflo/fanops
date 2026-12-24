@@ -1,6 +1,5 @@
-"""Burned-in subtitles: build a styled ASS (libass) subtitle file for a clip, plus a cached
-ffmpeg text-filter capability probe. PURE functions — no clip.py / ledger dependency, so they
-are independently testable and reusable by the clip renderer.
+"""Burned-in subtitles: build a styled ASS (libass) subtitle file for a clip, and ask ffmpeg whether it
+can burn one. No clip.py / ledger dependency.
 
 build_ass() takes SOURCE-time segments ([{start,end,text}], the source transcript) and the clip
 window [clip_start, clip_end] in source time. Each segment is REBASED into clip time and any
@@ -10,8 +9,7 @@ white + black outline for legibility) and a punchier HOOK (centered Alignment 5,
 string is given, ONE hook Dialogue spanning the clip's first min(2.5, clip_len) seconds.
 
 subtitles_vf() returns the ffmpeg `-vf` token that burns the .ass (the caller chains it after the
-reframe with a comma). ffmpeg_has_textfilter() probes `ffmpeg -filters` ONCE and caches the
-result so repeated clip renders don't re-spawn ffmpeg; it never raises if ffmpeg is absent.
+reframe with a comma). ffmpeg_has_textfilter() asks `ffmpeg -filters` once per host.
 """
 
 from __future__ import annotations
@@ -19,6 +17,8 @@ from __future__ import annotations
 import math
 import subprocess
 from pathlib import Path
+
+from fanops.host import Host
 
 # ASS colours are &HAABBGGRR (alpha+BGR, hex). White text + heavy black outline reads on ANY footage
 # without a coloured box — the old amber-on-scrim hook card looked like a template (AI slop), so the
@@ -37,11 +37,6 @@ _HOOK_FADE_MS = 200
 _CAPTION_MAX_WORDS = 3
 _CAP_FADE_IN_MS = 100
 _CAP_FADE_OUT_MS = 60
-
-# Cached result of the ffmpeg text-filter probe. None = not yet probed; once probed it holds the
-# bool so repeated clip renders reuse it instead of re-spawning ffmpeg (a per-render cost we pay
-# for nothing — the filter set doesn't change within a process). Reset in tests via this name.
-_TEXTFILTER_CACHE: bool | None = None
 
 
 def _fmt_ts(seconds: float) -> str:
@@ -339,22 +334,16 @@ def subtitles_vf(ass_path) -> str:
 _PROBE_TIMEOUT = 30.0
 
 
-def ffmpeg_has_textfilter() -> bool:
-    """True iff this ffmpeg can burn text (the 'subtitles'/'ass' or 'drawtext' filter is present).
-    Probes `ffmpeg -hide_banner -filters` ONCE and caches the result in a module global so
-    repeated clip renders don't re-spawn ffmpeg. Never raises: if ffmpeg is absent/unspawnable
-    (subprocess.run raises FileNotFoundError/OSError before the process starts), HUNG past the
-    probe bound, or the probe fails, returns False (the caller then skips burning subtitles
-    rather than crashing)."""
-    global _TEXTFILTER_CACHE
-    if _TEXTFILTER_CACHE is not None:
-        return _TEXTFILTER_CACHE
-    try:
-        r = subprocess.run(
-            ["ffmpeg", "-hide_banner", "-filters"], check=False, capture_output=True, text=True, timeout=_PROBE_TIMEOUT
-        )
-        out = (r.stdout or "") + (r.stderr or "")
-        _TEXTFILTER_CACHE = ("subtitles" in out) or ("drawtext" in out)
-    except (FileNotFoundError, OSError, subprocess.TimeoutExpired):
-        _TEXTFILTER_CACHE = False
-    return _TEXTFILTER_CACHE
+def ffmpeg_has_textfilter(host: Host) -> bool:
+    """Can this Mac's ffmpeg burn text (a 'subtitles', 'ass' or 'drawtext' filter)? It is asked once. Without an
+    answer (no ffmpeg, a crash, a hang) it cannot, and the next clip asks again: the caller renders without text
+    rather than not at all."""
+    if host.draws_text is None:
+        try:
+            r = host.run(["ffmpeg", "-hide_banner", "-filters"], timeout=_PROBE_TIMEOUT)
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        if r.returncode != 0:
+            return False
+        host.draws_text = "subtitles" in r.stdout or "drawtext" in r.stdout
+    return host.draws_text

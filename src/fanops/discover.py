@@ -41,13 +41,13 @@ def _load_json(path: Path, default):
         raise ControlFileError(f"{path.name} invalid: {type(e).__name__}: {str(e)[:120]}") from e
 
 
-def candidate_meta(path: Path) -> dict:
+def candidate_meta(cfg: Config, path: Path) -> dict:
     """Cheap metadata for one candidate: bytes + mtime always (from os.stat); width/height/duration
     via ffprobe (fail-soft — if ffprobe chokes, return them None so the candidate is still listed)."""
     st = os.stat(path)
     w = h = dur = None
     try:
-        pw, ph, pdur = probe_dimensions(path)
+        pw, ph, pdur = probe_dimensions(cfg.host, path)
         w, h, dur = (pw or None), (ph or None), (pdur or None)
     except ToolchainMissingError:
         # ECC fix #7: ffprobe ABSENT was swallowed silently — discovery then succeeded with null
@@ -118,7 +118,7 @@ def discover(cfg: Config, roots: list[Path]) -> dict:
         if led.already_seen(sha256=digest) or eid in manifest:
             skipped += 1
             continue
-        meta = candidate_meta(p)
+        meta = candidate_meta(cfg, p)
         thumb = cfg.review / f"{eid}.jpg"
         make_thumbnail(p, thumb)  # fail-open: entry still listed if no thumb
         manifest[eid] = {"source_path": str(p), "sha256": digest, **meta}

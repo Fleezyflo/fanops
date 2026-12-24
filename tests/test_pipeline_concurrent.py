@@ -10,6 +10,7 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Moment, MomentState, Source, SourceState
 from fanops.pipeline import advance
+from tests.fakes import video_tools
 
 
 def _put(p, b):
@@ -25,6 +26,8 @@ def _accts(cfg):
 
 
 def _ff(mocker, *, fail_src_substr=None):
+    tools = video_tools()
+
     def fake(cmd, **kw):
         joined = " ".join(str(c) for c in cmd)
         if cmd[0] == "whisper" or "fanops._fwrun" in cmd:
@@ -57,7 +60,7 @@ def _ff(mocker, *, fail_src_substr=None):
             class R:
                 returncode = 0
                 stderr = ""
-                stdout = "video" if "codec_type" in joined else "1920\n1080\n20.0\n"
+                stdout = tools["ffprobe"](cmd)
 
             return R()
         if cmd[0] == "ffmpeg" and not str(cmd[-1]).startswith("-"):
@@ -69,9 +72,8 @@ def _ff(mocker, *, fail_src_substr=None):
                     stdout = ""
 
                 return R()
-            out = Path(cmd[-1])
-            out.parent.mkdir(parents=True, exist_ok=True)
-            out.write_bytes(b"X")
+            Path(cmd[-1]).parent.mkdir(parents=True, exist_ok=True)
+            tools["ffmpeg"](cmd)
 
             class R:
                 returncode = 0

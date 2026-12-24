@@ -24,9 +24,11 @@ import pytest
 
 from fanops import clip, clip_ffmpeg, framing, reframe_vf
 from fanops.config import Config
+from fanops.errors import WrongLength
 from fanops.framing_outcomes import FramingOutcome as _FO
 from fanops.framing_outcomes import FramingStrategy as _FS
 from fanops.framing_outcomes import StrategyState
+from tests.fakes import FakeHost, video_tools
 from tests.fixtures.speech_segments import talk_seg
 
 
@@ -179,6 +181,26 @@ def test_stack_cmd_maps_video_and_optional_audio():
     assert "-filter_complex" in cmd and cmd[cmd.index("-map") + 1] == "[vout]"
     assert "0:a?" in cmd  # audio optional -> a video-only source never fails the map
     assert "5.000" in cmd  # -to is a DURATION (ce-cs), the fast-seek contract
+
+
+_TWO_SPEAKERS = [(0.0, 3.0, 0.3, 0.4, 0.2, 0.4), (3.0, 6.0, 0.7, 0.4, 0.2, 0.4)]
+
+
+@pytest.mark.parametrize(
+    "way",
+    [
+        pytest.param({"focus": _pair_focus(), "content_type": framing.RENDER_STACK_PAIR}, id="stacked"),
+        pytest.param({"track": _TWO_SPEAKERS, "content_type": framing.CT_MULTI}, id="speaker by speaker"),
+        pytest.param({}, id="one crop"),
+    ],
+)
+def test_every_way_of_cutting_is_measured(tmp_path, way):
+    clip_file = tmp_path / "clip.mp4"
+    host = FakeHost(run=video_tools(lambda cut: cut / 2))
+    with pytest.raises(WrongLength, match=r"3\.00 s instead of 6\.00 s"):
+        clip_ffmpeg.render_reframed(host, "s.mp4", str(clip_file), 4.0, 10.0, "9:16", src_w=1920, src_h=1080, **way)
+    assert [argv[0] for argv in host.ran] == ["ffmpeg", "ffprobe"]  # no second try hides it
+    assert not clip_file.exists()
 
 
 # ---- fingerprint: EXACTLY the pair clips re-render; every other clip is byte-identical ----

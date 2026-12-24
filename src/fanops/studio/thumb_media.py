@@ -68,7 +68,7 @@ def resolve_source_thumb(cfg, source_id: str) -> Response:
         if cache.exists() and cache.stat().st_size > 0:
             return _serve_cached_jpg(cache)
         try:
-            _pw, _ph, dur = probe_dimensions(video)
+            _pw, _ph, dur = probe_dimensions(cfg.host, video)
         except RENDER_ERRORS as exc:
             _log.warning("probe_dimensions failed for source thumb (fail-open): %s", exc)
             dur = None

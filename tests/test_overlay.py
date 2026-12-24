@@ -1,9 +1,9 @@
-"""Tests for fanops.overlay — transcript->ASS builder + cached ffmpeg text-filter probe.
+"""Tests for fanops.overlay — transcript->ASS builder + the question whether ffmpeg can draw text.
 
 The builder is a PURE function (no clip.py / ledger dependency): given source-time segments and
 a clip window, it rebases each segment into clip time, drops non-overlapping ones, and emits a
 styled ASS file (subtitle style bottom-third, optional hook centered Alignment 5). The path-escaping helper
-and the cached capability probe are likewise standalone so a clip render probes ffmpeg once.
+and the question to ffmpeg are likewise standalone.
 """
 
 from __future__ import annotations
@@ -14,16 +14,7 @@ import pytest
 
 import fanops.overlay as overlay
 from fanops.overlay import build_ass, ffmpeg_has_textfilter, subtitles_vf, write_ass
-
-
-@pytest.fixture(autouse=True)
-def _clean_textfilter_cache():
-    # The probe caches in a module global (overlay._TEXTFILTER_CACHE). Hand-resetting it inside
-    # each test was fragile: one forgotten reset leaks a True/False into whichever overlay test
-    # runs next (order-dependent flakiness) — stage-6 audit. Reset around EVERY test in this file.
-    overlay._TEXTFILTER_CACHE = None
-    yield
-    overlay._TEXTFILTER_CACHE = None
+from tests.fakes import FakeHost, video_tools
 
 
 def _dialogues(ass_text: str) -> list[str]:
@@ -232,47 +223,25 @@ def test_subtitles_vf_escapes_single_quote_in_path():
     assert "it'" not in vf.replace("'\\''", "")  # no unescaped quote leaks through
 
 
-def test_ffmpeg_has_textfilter_is_cached(monkeypatch):
-    calls = {"n": 0}
-
-    class _R:  # mirrors subprocess.CompletedProcess(capture_output)
-        stdout = "Filters:\n subtitles  ...\n drawtext  ...\n"
-        stderr = ""
-        returncode = 0
-
-    def _counting_run(*a, **kw):
-        calls["n"] += 1
-        return _R()
-
-    monkeypatch.setattr(overlay.subprocess, "run", _counting_run)
-    first = ffmpeg_has_textfilter()
-    second = ffmpeg_has_textfilter()
-    assert first is True and second is True
-    assert calls["n"] <= 1  # cached: probe runs at most ONCE
+def test_ffmpeg_has_textfilter_is_cached():
+    host = FakeHost(run=video_tools())
+    assert ffmpeg_has_textfilter(host) and ffmpeg_has_textfilter(host)
+    assert len(host.ran) == 1  # a render does not start ffmpeg twice
+    assert not ffmpeg_has_textfilter(FakeHost(run={"ffmpeg": " .. scale  V->V  Scale"}))  # another Mac, its own answer
 
 
-def test_ffmpeg_has_textfilter_absent_does_not_raise(monkeypatch):
-    # ffmpeg off PATH: subprocess.run raises FileNotFoundError BEFORE the process starts. The
-    # probe must swallow it and return False (a clip render then simply skips burning subtitles)
-    # rather than crash an autonomous run.
-
-    def _absent(*a, **kw):
-        raise FileNotFoundError(2, "No such file or directory", "ffmpeg")
-
-    monkeypatch.setattr(overlay.subprocess, "run", _absent)
-    assert ffmpeg_has_textfilter() is False
+def _hung(argv, *, timeout, **_):
+    raise subprocess.TimeoutExpired(argv, timeout)
 
 
-def test_ffmpeg_has_textfilter_timeout_does_not_raise(monkeypatch):
-    # `ffmpeg -filters` is instant on a healthy install; a HANG means a broken one. The probe is
-    # time-bounded and must swallow TimeoutExpired exactly like ffmpeg-absent — return False
-    # (renders skip burning subtitles) rather than crash an autonomous run.
-
-    def _hung(cmd, **kw):
-        raise subprocess.TimeoutExpired(cmd, kw.get("timeout", 0))
-
-    monkeypatch.setattr(overlay.subprocess, "run", _hung)
-    assert ffmpeg_has_textfilter() is False
+@pytest.mark.parametrize("ffmpeg", [None, 1, _hung], ids=["not installed", "broken", "hangs"])
+def test_without_an_answer_a_clip_has_no_text_and_the_next_clip_asks_again(ffmpeg):
+    """A clip without its hook is better than a pass that breaks off, and one hang must not leave every later clip of
+    a process that runs for days without its hook."""
+    host = FakeHost(run={"ffmpeg": ffmpeg})
+    assert ffmpeg_has_textfilter(host) is False
+    host.programs = dict(video_tools())
+    assert ffmpeg_has_textfilter(host) is True
 
 
 def test_write_ass_writes_file(tmp_path):

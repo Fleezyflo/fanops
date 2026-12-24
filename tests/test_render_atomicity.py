@@ -26,8 +26,13 @@ def _muxer_strict_ffmpeg(cmd, **kw):
     return 0
 
 
+def _mac(ffmpeg):
+    """A Mac with this ffmpeg. Its ffprobe finds seven seconds, the length of every cut in this file."""
+    return FakeHost(run={"ffmpeg": ffmpeg, "ffprobe": "1080\n1920\n7.0\n7.0\n"})
+
+
 def _render(ffmpeg, tmp_path, dst):
-    host = FakeHost(run={"ffmpeg": ffmpeg})
+    host = _mac(ffmpeg)
     return render_reframed(host, str(tmp_path / "s.mp4"), str(dst), 0.0, 7.0, "9:16", src_w=1920, src_h=1080)
 
 
@@ -54,7 +59,7 @@ def _seed(cfg):
 
 # --- RED 1: a subprocess failure that has ALREADY written a partial file must leave NO torn file at dst ---
 def test_partial_write_then_nonzero_leaves_no_file_at_dst(tmp_path):
-    cfg = Config(tmp_path, host=FakeHost(run={"ffmpeg": writes(b"PARTIAL-TORN-MUX", 1)}))
+    cfg = Config(tmp_path, host=_mac(writes(b"PARTIAL-TORN-MUX", 1)))
     led = _seed(cfg)
 
     # ffmpeg writes a PARTIAL/corrupt payload to its output path, THEN reports failure (rc=1).
@@ -74,7 +79,7 @@ def test_partial_write_then_nonzero_leaves_no_file_at_dst(tmp_path):
 
 # --- RED 2: happy path still lands the COMPLETE file at the exact dst + stamps the fingerprint sidecar ---
 def test_happy_path_lands_complete_file_and_fingerprint(tmp_path):
-    cfg = Config(tmp_path, host=FakeHost(run={"ffmpeg": writes(b"COMPLETE-CLIP-BYTES")}))
+    cfg = Config(tmp_path, host=_mac(writes(b"COMPLETE-CLIP-BYTES")))
     led = _seed(cfg)
     led, c = render_moment(led, cfg, "mom_1")
     real_dst = cfg.clips / f"{c.id}.mp4"
@@ -140,7 +145,7 @@ def test_empty_rc0_rerender_does_not_adopt_prior_mp4(tmp_path):
     # A re-render whose ffmpeg exits 0 but writes a 0-byte temp must not os.replace, and must not
     # report rc 0. Otherwise the pre-existing dst still has size > 0, render_moment stamps the NEW
     # fingerprint on the OLD bytes, and later passes skip.
-    cfg = Config(tmp_path, host=FakeHost(run={"ffmpeg": writes(b"")}))
+    cfg = Config(tmp_path, host=_mac(writes(b"")))
     led = _seed(cfg)
     cid = child_id("clip", "mom_1", "9:16")
     dst = cfg.clips / f"{cid}.mp4"
@@ -158,7 +163,7 @@ def test_empty_rc0_rerender_does_not_adopt_prior_mp4(tmp_path):
 def test_supercut_empty_rc0_does_not_replace_prior_dst(tmp_path):
     dst = tmp_path / "out.mp4"
     dst.write_bytes(b"PRIOR-GOOD")
-    host = FakeHost(run={"ffmpeg": writes(b"")})
+    host = _mac(writes(b""))
     r = render_supercut_reframed(host, "src.mp4", str(dst), [(1.0, 2.5), (4.0, 6.0)], "9:16", src_w=1920, src_h=1080)
     assert r.returncode == 1
     assert dst.read_bytes() == b"PRIOR-GOOD"

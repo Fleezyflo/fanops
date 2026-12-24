@@ -237,7 +237,7 @@ def detect_signals(led: Ledger, cfg: Config, source_id: str, *, in_lock: bool = 
     peaks = _cap_peaks(peaks)  # AGENT-2/ASSET-8: bound the persisted + prompted peak set
     src.signal_peaks = peaks
     if not src.duration:  # FIX F76/F85 — guarantee duration here too
-        _, _, dur = probe_dimensions(src.source_path)
+        _, _, dur = probe_dimensions(cfg.host, src.source_path)
         src.duration = dur or src.duration
     led.set_source_state(source_id, SourceState.signalled)
     # persist the sidecar so the in-lock commit pass skips the ffmpeg passes (Phase D). Best-effort:

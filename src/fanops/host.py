@@ -21,6 +21,7 @@ _log = logging.getLogger(__name__)
 
 class Host:
     platform: str = sys.platform
+    draws_text: bool | None = None  # `overlay.ffmpeg_has_textfilter` keeps ffmpeg's answer here
 
     def run(
         self,

@@ -100,7 +100,7 @@ def _stem_is_shard_part(stem: str) -> bool:
 
 def shard_file(cfg: Config, f: Path, points: list[float]) -> list[Path] | None:
     """Stream-copy `f` into inbox part files beside it. None on any segment failure (parts cleaned up)."""
-    _w, _h, dur = probe_dimensions(f)
+    _w, _h, dur = probe_dimensions(cfg.host, f)
     duration = dur or 0.0
     bounds = [0.0, *sorted(points), duration]
     parts: list[Path] = []

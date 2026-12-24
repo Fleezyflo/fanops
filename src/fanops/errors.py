@@ -102,6 +102,14 @@ class ToolchainMissingError(Exception):
     path and the hermetic unit job (cv2 absent by design) never trigger it."""
 
 
+class WrongLength(Exception):
+    """ffmpeg exited 0, but the picture of the clip it left is not as long as the cut."""
+
+    def __init__(self, expected: float, measured: float) -> None:
+        super().__init__(f"length_mismatch: {measured:.2f} s instead of {expected:.2f} s")
+        self.expected, self.measured = expected, measured
+
+
 class DownloadError(Exception):
     """yt-dlp RAN but exited non-zero (dead/geoblocked/format-gone URL, network refusal). Distinct
     from ToolchainMissingError (binary absent from PATH) and subprocess.TimeoutExpired (hung past the

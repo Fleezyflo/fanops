@@ -4,13 +4,13 @@ the ledger lock. advance() ingests in a short transaction, warms the slow artifa
 commits state under the main transaction. A crash mid-render commits no partial clipped state."""
 
 import json
-from pathlib import Path
 
 from fanops.config import Config
 from fanops.errors import LockBusyError
 from fanops.ledger import Ledger
 from fanops.models import Moment, MomentState, Source, SourceState
 from fanops.pipeline import advance
+from tests.fakes import FakeHost, video_tools
 
 
 def _accts(cfg):
@@ -55,31 +55,23 @@ def _seed_renderable(cfg):
 def test_render_subprocess_runs_with_no_ledger_lock_held(tmp_path, monkeypatch, mocker):
     monkeypatch.delenv("FANOPS_POSTER", raising=False)
     monkeypatch.setenv("FANOPS_HOOK_EDITOR", "off")
-    cfg = Config(root=tmp_path)
-    _accts(cfg)
-    _seed_renderable(cfg)
+    tools = video_tools()
     acquired = {"ok": False}
 
-    def render_run(cmd, **kw):
-        if str(cmd[-1]).endswith(".part.mp4"):  # the render; frame grabs write .jpg
+    def ffmpeg(argv, **kw):
+        if argv[-1].endswith(".part.mp4"):  # the render; frame grabs write .jpg
             try:
                 with Ledger.transaction(cfg, timeout=2.0):
                     acquired["ok"] = True
             except LockBusyError:
                 acquired["ok"] = False
-        if not str(cmd[-1]).startswith("-"):
-            out = Path(cmd[-1])
-            out.parent.mkdir(parents=True, exist_ok=True)
-            out.write_bytes(b"CLIP")
+        return tools["ffmpeg"](argv, **kw)
 
-        class R:
-            returncode = 0
-            stderr = ""
-            stdout = ""
-
-        return R()
-
-    mocker.patch("fanops.clip.subprocess.run", side_effect=render_run)
+    host = FakeHost(run={**tools, "ffmpeg": ffmpeg})
+    cfg = Config(tmp_path, host=host)
+    _accts(cfg)
+    _seed_renderable(cfg)
+    mocker.patch("subprocess.run", side_effect=lambda argv, **kw: host.run(argv, timeout=kw["timeout"]))
     advance(cfg, base_time="2026-06-02T18:00:00Z")
     assert acquired["ok"], "render ran while the ledger lock was held — Phase D starvation regression"
 

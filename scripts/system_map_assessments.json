@@ -1687,14 +1687,6 @@
   "result": "None directly.",
   "useful": "Partly. It does its job. `subprocess.CompletedProcess` from the standard library is the same thing, and other tests already use it."
  },
- "class:tests.test_captions_scoped_to_owner._fake_ffmpeg.fake_run.R": {
-  "hash": "fbe5fdfb9c8dfa2d51d83c631acc1bb28fa49efdc87ec9598b40df3048dac579",
-  "stage": "caption-tags",
-  "works": "Stands in for a finished program: exit code zero and no output.",
-  "used": "Used by `_fake_ffmpeg`.",
-  "result": "None directly.",
-  "useful": "Partly. It does its job. `subprocess.CompletedProcess` from the standard library is the same thing, and other tests already use it."
- },
  "class:tests.test_channel_provider.test_metrics_routing_uses_effective_provider_skips_none._Resp": {
   "hash": "31e40fb4039da2018ca0484f259971d7a8400346bd49f7cd2e10bc23fb4fd8a1",
   "stage": "config",
@@ -1727,46 +1719,6 @@
   "result": "None directly.",
   "useful": "Partly. It works, but nearly the same class is written out in dozens of test files. One shared helper would do."
  },
- "class:tests.test_clip._capture_render.fake_run.R": {
-  "hash": "fbe5fdfb9c8dfa2d51d83c631acc1bb28fa49efdc87ec9598b40df3048dac579",
-  "stage": "clip-render",
-  "works": "Stands in for a finished program: exit code zero and no output.",
-  "used": "Used by `_capture_render`.",
-  "result": "None directly.",
-  "useful": "Partly. It does its job. `subprocess.CompletedProcess` from the standard library is the same thing, and other tests already use it."
- },
- "class:tests.test_clip._capture_render_full.fake_run.R": {
-  "hash": "fbe5fdfb9c8dfa2d51d83c631acc1bb28fa49efdc87ec9598b40df3048dac579",
-  "stage": "clip-render",
-  "works": "Stands in for a finished program: exit code zero and no output.",
-  "used": "Used by `_capture_render_full`.",
-  "result": "None directly.",
-  "useful": "Partly. It does its job. `subprocess.CompletedProcess` from the standard library is the same thing, and other tests already use it."
- },
- "class:tests.test_clip._fake_run_writing_clip.fake_run.R": {
-  "hash": "fbe5fdfb9c8dfa2d51d83c631acc1bb28fa49efdc87ec9598b40df3048dac579",
-  "stage": "clip-render",
-  "works": "Stands in for a finished program: exit code zero and no output.",
-  "used": "Used by `_fake_run_writing_clip`.",
-  "result": "None directly.",
-  "useful": "Partly. It does its job. `subprocess.CompletedProcess` from the standard library is the same thing, and other tests already use it."
- },
- "class:tests.test_clip._run_render_with_probe.run.R": {
-  "hash": "386ea1d6025843e3d862709ee91c4e2510b6e75cdcb97a3892ef695a62ce23d0",
-  "stage": "clip-render",
-  "works": "Stands in for a finished program: ffmpeg's output about brightness.",
-  "used": "Used by `_run_render_with_probe`.",
-  "result": "None directly.",
-  "useful": "Partly. Its output is read only by the dropped search for the first picture."
- },
- "class:tests.test_clip._run_render_with_probe.run.R2": {
-  "hash": "39a1bafbcd4829636184ded6273e94e3fef527a61addf6e96ab0fe4e96c741b6",
-  "stage": "clip-render",
-  "works": "Stands in for a finished program: exit code zero and no output.",
-  "used": "Used by `_run_render_with_probe`.",
-  "result": "None directly.",
-  "useful": "Partly. It does its job. `subprocess.CompletedProcess` from the standard library is the same thing, and other tests already use it."
- },
  "class:tests.test_clip.test_pick_visual_start_rejects_stale_unversioned_sidecar.run.R": {
   "hash": "1d065a8dec11950a97f03ddb577af723bca924853af5e96dabb54a4796d3c4d2",
   "stage": "clip-render",
@@ -1790,46 +1742,6 @@
   "used": "Used by `test_probe_frame_strength_sharpness_is_fail_open`.",
   "result": "None directly.",
   "useful": "No. It serves `_probe_frame_strength`, which only tests call."
- },
- "class:tests.test_clip.test_render_moment_applies_top_bias_when_enabled.run.R": {
-  "hash": "fbe5fdfb9c8dfa2d51d83c631acc1bb28fa49efdc87ec9598b40df3048dac579",
-  "stage": "clip-render",
-  "works": "Stands in for a finished program: exit code zero and no output.",
-  "used": "Used by `test_render_moment_applies_top_bias_when_enabled`.",
-  "result": "None directly.",
-  "useful": "Partly. It does its job. `subprocess.CompletedProcess` from the standard library is the same thing, and other tests already use it."
- },
- "class:tests.test_clip.test_render_moment_records_error_on_empty_output.empty_run.R": {
-  "hash": "fbe5fdfb9c8dfa2d51d83c631acc1bb28fa49efdc87ec9598b40df3048dac579",
-  "stage": "clip-render",
-  "works": "Stands in for a finished program: exit code zero and no output.",
-  "used": "Used by `test_render_moment_records_error_on_empty_output`.",
-  "result": "None directly.",
-  "useful": "Partly. It does its job. `subprocess.CompletedProcess` from the standard library is the same thing, and other tests already use it."
- },
- "class:tests.test_clip.test_render_moment_records_error_on_ffmpeg_failure.fail_run.R": {
-  "hash": "1df57ea3cca0a70c64b4cf8756dcbafc694654e81d935c8c3262e16cba12a06b",
-  "stage": "clip-render",
-  "works": "Stands in for a finished program: exit code one and an error text.",
-  "used": "Used by `test_render_moment_records_error_on_ffmpeg_failure`.",
-  "result": "None directly.",
-  "useful": "Partly. It does its job. `subprocess.CompletedProcess` from the standard library is the same thing, and other tests already use it."
- },
- "class:tests.test_clip.test_render_moment_visual_start_off_does_not_probe.run.R": {
-  "hash": "fbe5fdfb9c8dfa2d51d83c631acc1bb28fa49efdc87ec9598b40df3048dac579",
-  "stage": "clip-render",
-  "works": "Stands in for a finished program: exit code zero and no output.",
-  "used": "Used by `test_render_moment_visual_start_off_does_not_probe`.",
-  "result": "None directly.",
-  "useful": "Partly. It does its job. `subprocess.CompletedProcess` from the standard library is the same thing, and other tests already use it."
- },
- "class:tests.test_clip.test_render_never_burns_transcript_even_with_trusted_segments.fake_run.R": {
-  "hash": "fbe5fdfb9c8dfa2d51d83c631acc1bb28fa49efdc87ec9598b40df3048dac579",
-  "stage": "clip-render",
-  "works": "Stands in for a finished program: exit code zero and no output.",
-  "used": "Used by `test_render_never_burns_transcript_even_with_trusted_segments`.",
-  "result": "None directly.",
-  "useful": "Partly. It does its job. `subprocess.CompletedProcess` from the standard library is the same thing, and other tests already use it."
  },
  "class:tests.test_controlio._TuningOverrides": {
   "hash": "377d9fc1c1e1b0abf40817ce0fa73f66bbe48b9c94bc1a0972e7699476f5ffd0",
@@ -2495,14 +2407,6 @@
   "result": "None directly.",
   "useful": "Partly. It does its job. `subprocess.CompletedProcess` from the standard library is the same thing, and other tests already use it."
  },
- "class:tests.test_overlay.test_ffmpeg_has_textfilter_is_cached._R": {
-  "hash": "8f33547622182ec910e8ac53ebc7d2520ca63d9fd23983ed04132d94e469c9a3",
-  "stage": "clip-render",
-  "works": "Stands in for a finished program: a list of ffmpeg filters.",
-  "used": "Used by `test_ffmpeg_has_textfilter_is_cached`.",
-  "result": "None directly.",
-  "useful": "Partly. It does its job. `subprocess.CompletedProcess` from the standard library is the same thing, and other tests already use it."
- },
  "class:tests.test_pause_holds_publishing._live_root._Poster": {
   "hash": "7c0a5b001a9b843d374ec13570bb8b64ffcaa7fe74743c9b78f31d36be363521",
   "stage": "publish",
@@ -2568,7 +2472,7 @@
   "useful": "Yes. The text has the form ffmpeg writes."
  },
  "class:tests.test_pipeline._ff.fake.R#3": {
-  "hash": "a24a8fece7730b5c4dd6f285343267fdd1e9bfd79c80d01487cdbb7181acd7cb",
+  "hash": "be35d5ab3acb0bfb4e32bfdfb29e9aa4625ed5b97a2c9689842183ef1a3952d3",
   "stage": "daemon-ops",
   "works": "Stands in for a finished program: the kind, size and length of a video.",
   "used": "Used by `_ff`.",
@@ -2588,14 +2492,6 @@
   "stage": "daemon-ops",
   "works": "Stands in for a finished program: exit code zero and no output.",
   "used": "Used by `_ff`.",
-  "result": "None directly.",
-  "useful": "Partly. It does its job. `subprocess.CompletedProcess` from the standard library is the same thing, and other tests already use it."
- },
- "class:tests.test_pipeline._writing_ffmpeg.run.R": {
-  "hash": "fbe5fdfb9c8dfa2d51d83c631acc1bb28fa49efdc87ec9598b40df3048dac579",
-  "stage": "daemon-ops",
-  "works": "Stands in for a finished program: exit code zero and no output.",
-  "used": "Used by `_writing_ffmpeg`.",
   "result": "None directly.",
   "useful": "Partly. It does its job. `subprocess.CompletedProcess` from the standard library is the same thing, and other tests already use it."
  },
@@ -2704,7 +2600,7 @@
   "useful": "Partly. It does its job. `subprocess.CompletedProcess` from the standard library is the same thing, and other tests already use it."
  },
  "class:tests.test_pipeline_concurrent._ff.fake.R#3": {
-  "hash": "a24a8fece7730b5c4dd6f285343267fdd1e9bfd79c80d01487cdbb7181acd7cb",
+  "hash": "be35d5ab3acb0bfb4e32bfdfb29e9aa4625ed5b97a2c9689842183ef1a3952d3",
   "stage": "daemon-ops",
   "works": "Stands in for a finished program: the kind, size and length of a video.",
   "used": "Used by `_ff`.",
@@ -2764,14 +2660,6 @@
   "stage": "daemon-ops",
   "works": "Stands in for a finished program: exit code one and an error text.",
   "used": "Used by `test_crash_mid_render_commits_no_clipped_state`.",
-  "result": "None directly.",
-  "useful": "Partly. It does its job. `subprocess.CompletedProcess` from the standard library is the same thing, and other tests already use it."
- },
- "class:tests.test_pipeline_prewarm.test_render_subprocess_runs_with_no_ledger_lock_held.render_run.R": {
-  "hash": "fbe5fdfb9c8dfa2d51d83c631acc1bb28fa49efdc87ec9598b40df3048dac579",
-  "stage": "daemon-ops",
-  "works": "Stands in for a finished program: exit code zero and no output.",
-  "used": "Used by `test_render_subprocess_runs_with_no_ledger_lock_held`.",
   "result": "None directly.",
   "useful": "Partly. It does its job. `subprocess.CompletedProcess` from the standard library is the same thing, and other tests already use it."
  },
@@ -2852,14 +2740,6 @@
   "stage": "clip-render",
   "works": "Stands in for a finished program: exit code one and an error text.",
   "used": "Used by `test_produce_one_returns_error_when_whisper_fails`.",
-  "result": "None directly.",
-  "useful": "Partly. It does its job. `subprocess.CompletedProcess` from the standard library is the same thing, and other tests already use it."
- },
- "class:tests.test_produce.test_produce_renders_no_decided_moment_whose_source_file_is_missing.run.R": {
-  "hash": "fbe5fdfb9c8dfa2d51d83c631acc1bb28fa49efdc87ec9598b40df3048dac579",
-  "stage": "clip-render",
-  "works": "Stands in for a finished program: exit code zero and no output.",
-  "used": "Used by `test_produce_renders_no_decided_moment_whose_source_file_is_missing`.",
   "result": "None directly.",
   "useful": "Partly. It does its job. `subprocess.CompletedProcess` from the standard library is the same thing, and other tests already use it."
  },
@@ -4768,19 +4648,19 @@
   "useful": "Yes. Nothing unattended happens anywhere else. Its steps share one fate: any error in the metric pull, except a refused key, also skips tag counting, relevance and account numbers. While the one learning step is off, winners are ranked only for a log line."
  },
  "module:fanops.clip": {
-  "hash": "37e2542f92e1084047a58f349420a7aaad42bbdd9e09f0ba06c59269a03e8a3e",
+  "hash": "df430b661738584c181800e9a6b31a2d90793c71391b9f98d2650ebdc16fb60f",
   "stage": "clip-render",
-  "works": "`render_moment` makes the one 9:16 clip of a moment: it works out the crop, writes the hook as a subtitle file, and compares a fingerprint with the last render. Only a change starts ffmpeg. A failed cut leaves a clip in `error`; a cut without its hook is marked, and its posts are held.",
+  "works": "`render_moment` makes the one 9:16 clip of a moment: it works out the crop, writes the hook as a subtitle file, and compares a fingerprint with the last render. Only a change starts ffmpeg. A cut that fails, or whose picture is not as long as its window, leaves a clip in `error`; a cut without its hook is marked, and its posts are held.",
   "used": "The tick renders decided moments, the Studio renders after a hook edit. A good render leaves no log line. Cut again because the hook was missing: [[log:clip/hook_rerendered]].",
   "result": "Makes every clip file that is posted.",
   "useful": "Partly. Everything depends on it. But a pick with one range is cut as a supercut and loses the speaker track. A new hook on an old clip also moves its start."
  },
  "module:fanops.clip_ffmpeg": {
-  "hash": "496f65595ffa53c27e0951a46126002c5cd2da0b9eb154872a4b026ca6186c04",
+  "hash": "64e81df7ed6ed4bf371a0ffe0eaebff414cc884c54dad5aaa01095c591bb2db4",
   "stage": "clip-render",
-  "works": "Builds the ffmpeg command for a plain cut, a cut per speaker, several ranges joined, or two people stacked. It writes a temporary file and swaps it in only when ffmpeg succeeded and the file is not empty.",
-  "used": "`clip` runs it for every render. ffmpeg starts through `cfg.host`.",
-  "result": "The mp4 with picture, sound and hook. A half-written file never replaces a good clip.",
+  "works": "Builds the ffmpeg command for a plain cut, a cut per speaker, several ranges joined, or two people stacked. It writes a temporary file and swaps it in only when ffmpeg succeeded and the picture in it is as long as the cut.",
+  "used": "`clip` runs it for every render. ffmpeg and ffprobe start through `cfg.host`.",
+  "result": "The mp4 with picture, sound and hook. A half-written or half-long file never replaces a good clip.",
   "useful": "Partly. It is needed. But when ffmpeg rejects the stacked or per-speaker cut, a simpler crop is made without a log line. And in a vertical video, a cut per speaker only joins pieces of the same full picture."
  },
  "module:fanops.config": {
@@ -4848,7 +4728,7 @@
   "useful": "Yes. The operator works on the page it keeps alive. `_studio_fingerprint_matches` has no caller and can go."
  },
  "module:fanops.discover": {
-  "hash": "3ef2c2e7b5ed192b66c48a5a7f0cf9b00c97d35d4149da99f4615f8a16842123",
+  "hash": "4ad57653af9334f337c5acaa6dae63bb71bcb2ed9d6406b22e7782bca1f5bf5e",
   "stage": "ingest",
   "works": "`discover` lists the videos of a folder in `00_review`, each with a thumbnail; `intake` copies the originals of approved thumbnails into the inbox. `make_thumbnail` takes one frame with ffmpeg.",
   "used": "`make_thumbnail` makes the pictures of the Studio's Library page. The review folder needs `fanops discover` by hand, and the access log shows no visit to the Candidates page.",
@@ -4864,7 +4744,7 @@
   "useful": "Partly. Its checks name real causes. But any open gate fails the report, however fresh, and the `crash-looping` verdict of `daemon.status` is ignored. It loads the ledger six times, and checks Zernio and claude again although `health_probes` does."
  },
  "module:fanops.errors": {
-  "hash": "8ba3bcd509deee01c49691d3948892d9181c33252d3c8b491461f1a4ed3d2c8a",
+  "hash": "766e62f1107b73c7f84e633baca69e6c9ff045f4f3610ceb6d7c7c6691110142",
   "stage": "health",
   "works": "One exception type for each failure that callers treat differently, tuples that group them (`LEDGER_ERRORS`, `RENDER_ERRORS`), and `redact` and `scrub_signed` to blank out keys.",
   "used": "Almost every module imports it. `cli.main` turns these types into one line and an exit code; the tick and the Studio catch the groups.",
@@ -5032,7 +4912,7 @@
   "useful": "Yes. It is the only way to change the caption of a live Instagram post. Its shape still copies a library that no longer does the work; see `IgWebSession`."
  },
  "module:fanops.ingest": {
-  "hash": "4b0f49ca4138c6f7a55cb9925b88d5841e149e57bfe3e7ac666ac7e384005798",
+  "hash": "0a8a36a259a740540568acbf953154aed87fe7f53a21b7983714778967136743",
   "stage": "ingest",
   "works": "`stage_inbox_candidates` hashes, copies and probes each file in `01_inbox` without a lock. `ingest_staged` then adds the `Source` rows in a short transaction, held as `pending` while the queue gate is on, and the file moves to `.ingested`.",
   "used": "Each pass scans the inbox and finds nothing, since no new video arrives. The Studio's upload and `fanops ingest` and `pull` use the same functions. Videos known: [[rows:sources]].",
@@ -5040,7 +4920,7 @@
   "useful": "Yes. It is the only way in. One trap: a video still being copied into the inbox can read as \"no video stream\"; it is then moved to `.ingested` and never used. In a tick only the log line `ingest/skipped` tells."
  },
  "module:fanops.ingest_shard": {
-  "hash": "674c7812d94d3b4dfeddf15951081fdcfcad760f2c0dec73c16a87cd43066829",
+  "hash": "571628f48550f02880f08983d6d0a1869489cec40f80a7410186a78a382dda48",
   "stage": "ingest",
   "works": "Cuts a long video into parts of about 25 minutes without encoding. `shard_points` moves each cut to the longest pause within 90 seconds, and `shard_file` copies the streams into files ending in `-p01`, `-p02`.",
   "used": "`stage_inbox_candidates` calls it for a video longer than `FANOPS_SOURCE_SHARD_MIN` minutes, 45 unless it is set.",
@@ -5128,10 +5008,10 @@
   "useful": "Yes. The daemon is judged alive or stuck from this file. The file is never rotated, so it only grows, and the three logs the keeper trims do not include it."
  },
  "module:fanops.media_probe": {
-  "hash": "d74d46bbb17a28a64b39d303b3409696ab20c9571dfd8cd919b8228dfd7ed3da",
+  "hash": "7824c6edd4ddc978a05c963f66aa3cbe0c8beec73a52f80e3b10dc8e1569966c",
   "stage": "ingest",
-  "works": "Shared helpers: allowed file types, a name filter for private papers such as passports, a file hash, and ffprobe calls for size, length and \"has a picture\". A probe is given up after 30 seconds.",
-  "used": "Each new video passes all of them in `ingest`. The signal step and the Studio's previews use `probe_dimensions`.",
+  "works": "Shared helpers: allowed file types, a name filter for private papers such as passports, a file hash, and ffprobe calls for size, length and \"has a picture\". The length is the picture's, because the sound can run on after it. A probe is given up after 30 seconds.",
+  "used": "Each new video passes all of them in `ingest`. The signal step and the Studio's previews use `probe_dimensions`, and every cut is measured with it before it counts as a clip.",
   "result": "Only real videos come in, with the size from which the crop is computed.",
   "useful": "Yes. Two traps. The name filter matches inside words, so a song called \"Taxi\" or \"Bankroll\" is put aside. And the rotation flag of phone videos is not read, so an upright phone video would be cropped as a wide one."
  },
@@ -5168,12 +5048,12 @@
   "useful": "Partly. Every clip comes from it. But most rejected picks leave no reason in the log, a video without trusted speech can never get a pick, and an empty hook answer is asked again in every pass. The log shows one video asked over a hundred times in three days."
  },
  "module:fanops.overlay": {
-  "hash": "4b05d5b52c9b0430d9abc25687fe8b4fac1f89cc18d57d661c92aa5ec8ac8264",
+  "hash": "7f3d2ffb76336812640bcb438dcffe5209ca1c4668611b0b029277edeb700896",
   "stage": "clip-render",
-  "works": "Writes the hook as one centred line for the first 2.5 seconds, white with a black edge, sized to fit two lines. Once per process it asks ffmpeg whether it can draw text.",
+  "works": "Writes the hook as one centred line for the first 2.5 seconds, white with a black edge, sized to fit two lines. Once per process it asks ffmpeg whether it can draw text; without an answer the next clip asks again.",
   "used": "Every render with a hook. Clips made without text because that answer was no: [[log:clip/subs_skipped]]. Warnings about long hooks, which no page shows: [[log:clip/hook_legibility]].",
   "result": "The line that should keep a viewer watching.",
-  "useful": "Partly. The hook needs it. Only tests reach the word-by-word captions. An Arabic hook that ends in \"!\" or holds Latin words is drawn in the wrong order, because the style fixes left to right. A wrong \"no\" lasts until a restart."
+  "useful": "Partly. The hook needs it. Only tests reach the word-by-word captions. An Arabic hook that ends in \"!\" or holds Latin words is drawn in the wrong order, because the style fixes left to right."
  },
  "module:fanops.paths_rebase": {
   "hash": "be83c53343693b1d7ef2688ed7b347673ee555ee4602b1818664b58690c1d79a",
@@ -5224,7 +5104,7 @@
   "useful": "Yes. Every persona the tick uses comes through it. `CONTENT_FOCUS`, `SELECTION_SCOPE_LEVELS` and `HOOK_ANGLES` are always empty and only tests look at them; the comment above them describes choices that are free text now."
  },
  "module:fanops.pipeline": {
-  "hash": "fa6fece48f21f2e9ca8dcb0d44f302cf0882140fa33cba139c2247e8880eb02d",
+  "hash": "ff010d737a9ca294e5e53664d317727452a0c4d1d3b7e860e36230d0c18bfef1",
   "stage": "daemon-ops",
   "works": "`advance` is one pass: it takes in the inbox, runs the slow tools, then in one ledger transaction moves each source, moment and clip a step: picks, hooks, renders, captions, new posts. After the commit it publishes and reconciles.",
   "used": "`cli_run` calls it up to ten times per tick; `fanops advance` and the Studio's Run page do too. Today it finds caption work: [[log:captions/request_refreshed]]. Renders skipped because the video file is gone: [[log:clip/render_skipped]].",
@@ -5480,7 +5360,7 @@
   "useful": "Yes. Defaults are still stated twice, here and in `config.py`. The type for the provider also lacks YouTube, and `_coerce_from_errors` is called by nothing."
  },
  "module:fanops.signals": {
-  "hash": "5be31062b650a70261b4623c2144d5c5f0d0b5523e22340751865f38e32d832c",
+  "hash": "878a483e9cc0fbcb9df69043f90796bdf1682de08acab6a6a5791e17666931b6",
   "stage": "moments",
   "works": "Three ffmpeg passes per source find where sound returns after silence, where the picture cuts, and how loud it is. The result is a file with at most 400 scored peaks. `filter_peaks_by_intensity` thins the list by a persona's setting.",
   "used": "`produce.run_all` makes the file for each new video and the pass reads it. The peaks go into the questions for picks and hooks.",
@@ -5616,7 +5496,7 @@
   "useful": "Yes. `recover_posts` and `resolve_post` are what is used. Beside them stand three more retry functions: two behind addresses without a button, and `retry_transient_failures`, which nothing calls."
  },
  "module:fanops.studio.actions_run": {
-  "hash": "cd3579a22af84aa67d0923124f4bb702a3ce1adf3619fe59dac29f5688a9dc58",
+  "hash": "0293d091624dddc32f112d77ac325e7e4abc41c2697f240eb33c631087eb4d9a",
   "stage": "ingest",
   "works": "Takes uploads in, whole or in pieces, sorts new videos into a named batch, and starts the work on them. Make clips runs up to ten rounds of questions and passes within one request.",
   "used": "The Run page. The operator has used the upload, the batch and Make clips for the last videos.",
@@ -5760,7 +5640,7 @@
   "useful": "Yes. It only turns a post id into the question that `post.compress` answers."
  },
  "module:fanops.studio.thumb_media": {
-  "hash": "d506ddbc94bd0442796db1dba3aec43b5e789884615e86d264c48096df7b8f0b",
+  "hash": "d2e4b822489be379d99d8bb50d8b0ae95e84d1f4f4dc257813edead71800edcf",
   "stage": "studio",
   "works": "Cuts a still from a video or clip, keeps it on disk and sends it. On any failure it sends an empty picture.",
   "used": "Called by the thumbnail routes.",
@@ -6152,11 +6032,11 @@
   "useful": "Yes. A wrong video format looks fine in every other test."
  },
  "module:tests.integration.test_variation_render": {
-  "hash": "9c153e18cefa8a256f5b1090dddb3f96d4adb9558f27d4a987480d329f291d3c",
+  "hash": "26d03ec71df5a164ec20d7876842431a525e68fa2111e14fc16be650feea2ee5",
   "stage": "clip-render",
-  "works": "Renders two moments with different hooks and one without a hook with the real ffmpeg, and checks that the three pictures differ and, where tesseract is installed, that the hook can be read.",
+  "works": "Renders two moments with different hooks and one without a hook with the real ffmpeg, and checks that the three pictures differ and, where tesseract is installed, that the hook can be read. A second test cuts a video file that breaks off halfway: it must give no clip.",
   "used": "Runs on every pull request with real ffmpeg, and every night. Most of its calls go to `clip`.",
-  "result": "A hook that ffmpeg cannot burn stops a pull request.",
+  "result": "A hook that ffmpeg cannot burn, or half a clip that passes for a whole one, stops a pull request.",
   "useful": "Yes. It is the only required check in which a real ffmpeg burns a hook."
  },
  "module:tests.keyring_fake": {
@@ -6368,7 +6248,7 @@
   "useful": "Yes. Some of its test names lack an underscore, which looks like a slip of a rename."
  },
  "module:tests.test_captions_scoped_to_owner": {
-  "hash": "a4bc90bcddcc018f9195178bc7cd2247cc53df7479468ce4846e9a60da1ec772",
+  "hash": "8a390e61a83e0ec62bab06dee19a52e930754a80b0cb0cbc69ee519bbee3ebc8",
   "stage": "caption-tags",
   "works": "Checks with one run that a clip gets captions only for its owner's platforms.",
   "used": "Runs on every pull request. Most of its calls go to `source_tags_sidecar`.",
@@ -6480,9 +6360,9 @@
   "useful": "No. The ledger must never be wiped, so the command and this file should go."
  },
  "module:tests.test_clip": {
-  "hash": "ec2726315f9472b79760c8fd5afe59e48a7d4b35bed9fb7feb2cf2e3a56dc233",
+  "hash": "3e9d68ea6e1e32b3b3606f401b55bb2f4b0c22a9f4343d681d76f46d7e105127",
   "stage": "clip-render",
-  "works": "Covers making a clip: the window, the crop, the hook, several parts, errors, and reusing a finished file.",
+  "works": "Covers making a clip: the window, the crop, the hook, several parts, errors, a cut that is too short, and reusing a finished file.",
   "used": "Runs on every pull request. Most of its calls go to `clip`.",
   "result": "The clip shows the right seconds.",
   "useful": "Yes. It is the main test of the render. The tests of the first picture (`pick_visual_start`) cover code that production has dropped."
@@ -6680,7 +6560,7 @@
   "useful": "Yes. It also protects a running pass from having its packages changed."
  },
  "module:tests.test_discover": {
-  "hash": "4be34d6ef57e5ef7aaa5de139d53dd6b5dbf302910a1f58ddf59071252ed82d7",
+  "hash": "2c574698769bdb024a3ca3c0c91ef08b1015144373ba5dfb03912eea76246acc",
   "stage": "ingest",
   "works": "Checks finding videos in a folder, their stills, and copying approved ones.",
   "used": "Runs on every pull request. Most of its calls go to `discover`.",
@@ -7016,7 +6896,7 @@
   "useful": "Partly. Loading old data matters. Proving that deleted modules stay deleted does not."
  },
  "module:tests.test_hook_hold": {
-  "hash": "7059624af45c4e460c8ff0802f22be7a9a73a160997efd6fb5e360ad7e52b1f9",
+  "hash": "009877b284d9be3d738e05fb1b4f27f79c50c3a17e9763e910ffefe8b44b5f88",
   "stage": "publish",
   "works": "Checks that a clip whose hook was not burned in is held, shown as held, made again and then released.",
   "used": "Runs on every pull request. Most of its calls go to `post.run`.",
@@ -7112,9 +6992,9 @@
   "useful": "No. Only the command `map-media` does it, and the table is empty."
  },
  "module:tests.test_ingest": {
-  "hash": "12e3b9f6a4d06d64111f126014f6121112a5ac5fc3bb91bcd795556bbddc25c9",
+  "hash": "719144249ddb1590fcfc738161e8e7412e3b57afd27fca709f55d095a929c462",
   "stage": "ingest",
-  "works": "Checks taking in videos: links in the folder, sound without picture, broken files, copies, and missing tools.",
+  "works": "Checks taking in videos: links in the folder, sound without picture, sound that runs on after the picture, broken files, copies, and missing tools.",
   "used": "Runs on every pull request. Most of its calls go to `ingest`.",
   "result": "A bad file is refused and named.",
   "useful": "Partly. The checks themselves are live. Many of them enter through `ingest_drops`, which production has replaced by a two-step way."
@@ -7584,9 +7464,9 @@
   "useful": "Yes. A mistake here moves every post by hours."
  },
  "module:tests.test_overlay": {
-  "hash": "c248bb38e28c4951139bde08b479ab32751ec658e3d17296dc5a9e4ddd1b7a24",
+  "hash": "739dd694cad14922fe4680e3cb766ed6abeaffc66f660c6ce10beca1f5905e91",
   "stage": "clip-render",
-  "works": "Checks the text in the clip: position, size, line breaks, fading, and whether ffmpeg can draw it at all.",
+  "works": "Checks the text in the clip: position, size, line breaks, fading, and that ffmpeg is asked once whether it can draw it.",
   "used": "Runs on every pull request. Most of its calls go to `overlay`.",
   "result": "The hook is readable.",
   "useful": "Yes. The hook is on every clip, and a wrong size or place would be seen by every viewer."
@@ -7728,7 +7608,7 @@
   "useful": "Partly. It is one test left over from a larger file and would fit in `test_reconcile`."
  },
  "module:tests.test_pipeline": {
-  "hash": "b5c03af11de3605fa7c47f830797418bb1ed6ac155e82f0a87ff6d8f11d37ab5",
+  "hash": "87fb4d83eef5c50e2af54d0b400fc6128c3fd81c508e3a2756091cd7fbf97446",
   "stage": "daemon-ops",
   "works": "Covers a whole pass: stopping at a request, going on, one bad video, picking up after an error, and the summary.",
   "used": "Runs on every pull request. Most of its calls go to `pipeline`.",
@@ -7736,7 +7616,7 @@
   "useful": "Yes. It is the test closest to what the daemon does."
  },
  "module:tests.test_pipeline_concurrent": {
-  "hash": "5508840b1da7d43434baca3e2865b5f87e53de7b4c530263911dd6121f2f5972",
+  "hash": "b03e29f515c02e6ce36b70d5ff67e9250e7eae16fea57629871b86033f5d7e44",
   "stage": "daemon-ops",
   "works": "Checks that working on several videos at once gives the same result as one after the other.",
   "used": "Runs on every pull request. Most of its calls go to `pipeline`.",
@@ -7752,7 +7632,7 @@
   "useful": "Yes. The third test is named after a short lock and only checks that no slow program was started."
  },
  "module:tests.test_pipeline_prewarm": {
-  "hash": "9a917c9c24940a7ed817344fa8f53fbb7a9da9fb8bb3627b77db4a261b2ebe52",
+  "hash": "24c4ed045aa76af06d2772a709780d8594466a07f020c1117280bd82fdea4eeb",
   "stage": "daemon-ops",
   "works": "Checks that no lock is held while a clip is rendered, and that a crash leaves no half-finished state.",
   "used": "Runs on every pull request. Most of its calls go to `pipeline`.",
@@ -7856,7 +7736,7 @@
   "useful": "Partly. It is one test in a file of its own, and two of its constants are used by nothing."
  },
  "module:tests.test_produce": {
-  "hash": "6dc61bbe137ff810da372beaf69c362abff819baacc7d3685ae2273a2cfecc3b",
+  "hash": "7ffe1ca33236ff06ff1fc6221df1b31f63d827dc1746a66d9847307fdf7c3704",
   "stage": "clip-render",
   "works": "Checks the slow work before a pass: transcribing again after an error, missing files, and which videos come first.",
   "used": "Runs on every pull request. Most of its calls go to `produce`.",
@@ -8064,15 +7944,15 @@
   "useful": "Yes. Several videos of the catalogue have this layout."
  },
  "module:tests.test_reframe_two_shot_stack": {
-  "hash": "16bed2f1cd678fc96c3cc87b31401b294895f23c49d8e2ab2e1c4c24e82a89ca",
+  "hash": "6cfc248a75bffd1a2b7810a045023477537a25d4ba8dd3796ad355f4b0be4241",
   "stage": "clip-render",
-  "works": "Checks that two people sitting apart are stacked in the picture, and that others are not.",
+  "works": "Checks that two people sitting apart are stacked in the picture, and that others are not. One test measures all three ways of cutting: stacked, speaker by speaker, one crop.",
   "used": "Runs on every pull request. Most of its calls go to `framing`.",
   "result": "Both people stay visible instead of the table between them.",
   "useful": "Yes. A few videos of the catalogue show two people sitting apart, and a centred crop would show neither."
  },
  "module:tests.test_render_atomicity": {
-  "hash": "fd0d06cf651e400cae46845bef897bafd4ddce7839e28d83d433f11ada4dc6a7",
+  "hash": "35a6a24626959f8d9d256c373f31d1daa6eaed36f5e6f993b4397fd1e80d1d71",
   "stage": "clip-render",
   "works": "Checks that a broken render never leaves a file or replaces a good one, with a fake and with the real ffmpeg.",
   "used": "Runs on every pull request; its parts with real tools run only at night. Most of its calls go to `clip_ffmpeg`.",
@@ -8080,7 +7960,7 @@
   "useful": "Yes. The fake refuses a wrong file ending, as the real one does."
  },
  "module:tests.test_render_cache_integrity": {
-  "hash": "27803119f256750504d1ada8fbbb760fcf01a7c799376074f8afb410962b366d",
+  "hash": "034d52759dd305d092de8ea25bc8c1c5460c8c2df08e8e025ba4b1c86ce24092",
   "stage": "clip-render",
   "works": "Checks that one clip is rendered once even when two processes ask, and that half-finished stills are not used.",
   "used": "Runs on every pull request. Most of its calls go to `keyframes`.",
@@ -8360,7 +8240,7 @@
   "useful": "Yes. Three slow steps in one short file."
  },
  "module:tests.test_smart_framing": {
-  "hash": "3c5f81da0b586510223ace6c51590afb0a30a445d46b97a062981230c655180c",
+  "hash": "e86238802be137f66e69db9a408e08054086cf1baf8fd0ec0b183d16f4a8b736",
   "stage": "clip-render",
   "works": "Covers the crop: where it sits, how far it zooms, what counts as one person or several, and the ffmpeg filter that results.",
   "used": "Runs on every pull request; its parts with real tools run only at night. Most of its calls go to `framing`.",
@@ -8440,7 +8320,7 @@
   "useful": "Yes. The cases come from real false lines."
  },
  "module:tests.test_speech_trust_chain": {
-  "hash": "afc5226291402898c3a502dfe6c40a29a5cf4985d99f1f513033605cc6d449f6",
+  "hash": "77700260ff01341137457baf325f26e67875297dd0f30bed0ec0781ffd157b1f",
   "stage": "transcribe",
   "works": "Checks that speech which is not trusted does not become text on the clip and does not move the cut.",
   "used": "Runs on every pull request. Most of its calls go to `clip`.",
@@ -8984,7 +8864,7 @@
   "useful": "Yes. Arabic text is checked to stay untouched."
  },
  "module:tests.test_thumb_routes": {
-  "hash": "2113f59552c793270301749a89af4a484def0485a918022f89491a85c36615c4",
+  "hash": "7ec7d6fc251dcf91db5940f28b9a3955b5b9892dac4c15d22cd7f50113533a52",
   "stage": "studio",
   "works": "Checks the still pictures of videos and clips, their cache and wrong ids.",
   "used": "Runs on every pull request. Most of its calls go to the Studio.",
@@ -10584,7 +10464,7 @@
   "useful": "No. It goes with `discover` and `intake`."
  },
  "store:00_review/approved": {
-  "hash": "17ece893d9205809a4b69785674f51222352d105d79164e46c05bc7283ad2314",
+  "hash": "e4dff873632e013dd399170049ac098ec2eeed0dd41d476ab06494216a119946",
   "stage": "ingest",
   "works": "Where approved thumbnails are moved.",
   "used": "Read by `intake`.",
@@ -10608,7 +10488,7 @@
   "useful": "No. It goes with `discover` and `intake`."
  },
  "store:00_review/manifest.json": {
-  "hash": "17ece893d9205809a4b69785674f51222352d105d79164e46c05bc7283ad2314",
+  "hash": "e4dff873632e013dd399170049ac098ec2eeed0dd41d476ab06494216a119946",
   "stage": "ingest",
   "works": "Which original file each thumbnail stands for.",
   "used": "Written by `discover`, read by `intake` and the Footage page.",
@@ -10616,7 +10496,7 @@
   "useful": "No. It goes with `discover` and `intake`."
  },
  "store:00_review/{}.jpg": {
-  "hash": "17ece893d9205809a4b69785674f51222352d105d79164e46c05bc7283ad2314",
+  "hash": "e4dff873632e013dd399170049ac098ec2eeed0dd41d476ab06494216a119946",
   "stage": "ingest",
   "works": "The thumbnail of one found video.",
   "used": "Written by `discover`, moved when it is approved.",
@@ -10664,7 +10544,7 @@
   "useful": "Yes. Every clip can be cut again from here."
  },
  "store:02_sources/{}": {
-  "hash": "66ef5d588ba6ec5408728cfc6e4d96a9092319667eb04a1d859fa1e1fe997524",
+  "hash": "152f627f6839e4f67e91914d7597d213836ff2f81028fac95f790a2b921fb8b5",
   "stage": "ingest",
   "works": "One video under its content id.",
   "used": "Copied in by the ingest step, and read by transcription, framing, render and the player.",
@@ -10696,7 +10576,7 @@
   "useful": "Yes. It keeps the lists quick."
  },
  "store:03_clips/{}.mp4": {
-  "hash": "21ee84153565ecf3904ee9992b60f20d12c414116b885bb15f0969eb9fea3000",
+  "hash": "81ee7e59c48e15c0171fe17b5f800ae5dab03996c8ad078a43e345042141ba9b",
   "stage": "clip-render",
   "works": "The rendered vertical clip.",
   "used": "Written by the render step, sent by the publisher and played in Review.",
@@ -10704,7 +10584,7 @@
   "useful": "Yes. The files of clips that were sent are never removed, so this folder takes most of the disk space."
  },
  "store:03_clips/{}.render.json": {
-  "hash": "21ee84153565ecf3904ee9992b60f20d12c414116b885bb15f0969eb9fea3000",
+  "hash": "81ee7e59c48e15c0171fe17b5f800ae5dab03996c8ad078a43e345042141ba9b",
   "stage": "clip-render",
   "works": "The settings a clip was rendered with, as a fingerprint.",
   "used": "Written after a render and compared before the next one.",
@@ -10856,7 +10736,7 @@
   "useful": "Yes. It is small and saves a full pass over the video."
  },
  "store:04_agent_io/thumbs/{}.jpg": {
-  "hash": "4c581a6b85dfd086982834682e7b52ab7daee4ddc6da454e89db76706bce996d",
+  "hash": "629ee917018fd91f27baf26786a287d5fd15e1a69731bbbd7dff8010ef4280f5",
   "stage": "studio",
   "works": "A still of a video.",
   "used": "Made the first time the gallery shows it.",
@@ -11032,7 +10912,7 @@
   "useful": "Yes. Same as the entry of the pipeline."
  },
  "subprocess:fanops.clip_ffmpeg.render_reframed": {
-  "hash": "75e4071d142cad3941cce4d6932206653b01e935b9b2f8263a85dc9061f26dda",
+  "hash": "7309069a2ec4bda39c4c62cfdca9d03da77378e39f639120d5d8d81b31affc0a",
   "stage": "clip-render",
   "works": "Runs ffmpeg to stack two speakers above each other in one vertical clip.",
   "used": "Used for a real two-person shot. If ffmpeg refuses, the centred cut is made instead.",
@@ -11040,7 +10920,7 @@
   "useful": "Yes. A few videos of the catalogue show two people sitting apart, and a centred crop would show neither."
  },
  "subprocess:fanops.clip_ffmpeg.render_reframed#2": {
-  "hash": "75e4071d142cad3941cce4d6932206653b01e935b9b2f8263a85dc9061f26dda",
+  "hash": "7309069a2ec4bda39c4c62cfdca9d03da77378e39f639120d5d8d81b31affc0a",
   "stage": "clip-render",
   "works": "Runs ffmpeg once per part of a clip in which the crop has to change, then joins the parts.",
   "used": "Used when the speaker changes within a clip.",
@@ -11048,7 +10928,7 @@
   "useful": "Yes. The interviews in the catalogue need it."
  },
  "subprocess:fanops.clip_ffmpeg.render_reframed#3": {
-  "hash": "75e4071d142cad3941cce4d6932206653b01e935b9b2f8263a85dc9061f26dda",
+  "hash": "7309069a2ec4bda39c4c62cfdca9d03da77378e39f639120d5d8d81b31affc0a",
   "stage": "clip-render",
   "works": "Runs ffmpeg once to cut, crop, burn the hook and encode a clip.",
   "used": "Every ordinary clip is made by it, during the production step and without the ledger lock.",
@@ -11056,7 +10936,7 @@
   "useful": "Yes. One encode does everything, and a half-written file never replaces a good one."
  },
  "subprocess:fanops.clip_ffmpeg.render_supercut_reframed": {
-  "hash": "a2f4e007fbf93d116e9007271ddccdb6a9cb741c482cc7a2eefac09f219698d1",
+  "hash": "81594b6a68964db41194b03d91b8106dd891339436db69aad03cefc1fce53f3e",
   "stage": "clip-render",
   "works": "Runs ffmpeg to join several spans of a video into one clip.",
   "used": "Used when a moment has more than one span.",
@@ -11208,15 +11088,15 @@
   "useful": "Yes. It is quick and saves many misleading errors."
  },
  "subprocess:fanops.media_probe._run_ffprobe": {
-  "hash": "5f1686dcb384eb620f98a6a0d4f3a26621a7fe6ab5a29fbd49bc9f66e11b4d6e",
+  "hash": "3882c9142675c53f0d2bd00722d1235bcf8db679248035d39d960342b6d847fa",
   "stage": "ingest",
   "works": "Runs ffprobe to read size, length and streams of a file.",
-  "used": "For every new file and before many renders.",
-  "result": "Wrong files are refused at the door.",
+  "used": "For every new file and after every cut.",
+  "result": "Wrong files are refused at the door, and half a clip before it counts as one.",
   "useful": "Yes. It takes less than a second, and it is limited to thirty."
  },
  "subprocess:fanops.overlay.ffmpeg_has_textfilter": {
-  "hash": "5fc1fda113c3ffb56175b9dbe6d1e052daeb7f566540fa5f9531120088d9ca3b",
+  "hash": "4170921aee146e0c45dbe9e69327e5c46365d91732af87c34eb24ad00856e5ee",
   "stage": "clip-render",
   "works": "Asks ffmpeg once per process whether it can draw text.",
   "used": "Checked before every render with a hook.",
@@ -11664,7 +11544,7 @@
   "useful": "Yes. The Studio and the daemon would otherwise collide."
  },
  "tick:stage_inbox_candidates": {
-  "hash": "20d66be7838ace1db1602cc643435396a3d9cff5e620ac509f19486c3969a07f",
+  "hash": "1ad4d0a2705a1cdea6a5a23cc3e7b0e9ec891679a33b3219656d0da148932fd5",
   "stage": "ingest",
   "works": "Scans `01_inbox`, then hashes, copies and probes each new file without the ledger lock.",
   "used": "Start of every pipeline pass, usually on an empty inbox. The newest video in the ledger is months older than the newest post.",
@@ -12120,7 +12000,7 @@
   "useful": "Partly. The check matters, since production transcribes with these packages, but a red run stops nothing and it has stayed red for several nights in a row. It would be safer as a second job of `ci-e2e.yml`, with one place to look."
  },
  "module:fanops.host": {
-  "hash": "6e3b8420cdbf81b5c6feffe9c26999d128ea9f5396d0f9cc6e8ecd5938ab36de",
+  "hash": "9a7dc4d4c7124a6a533adffeb0fe06f5b94a288a1f02c56fad0290342ea47e98",
   "stage": "config",
   "works": "One class, `Host`, for everything outside this process: starting programs, making requests, reading the clock, pausing, naming the platform.",
   "used": "`Config` makes one and carries it as `cfg.host`. The code that still starts programs or makes requests by itself moves over to it step by step.",
@@ -12128,17 +12008,17 @@
   "useful": "Yes. Code that takes `cfg` needs nothing replaced to be tested."
  },
  "class:fanops.host.Host": {
-  "hash": "7a8e4b5f7c522fe286bb9801cf55471255a3307d5ca5ec997b8749ae3531ea21",
+  "hash": "9165cb0bde8bc3ad3124a294bf04424233048e7e4fe655e2baa8a3b72280aada",
   "stage": "config",
-  "works": "`run` starts a program with a time limit and returns its exit code and text. `http` is a session that opens a new connection for each request. `now`, `monotonic` and `sleep` are the clock.",
+  "works": "`run` starts a program with a time limit and returns its exit code and text. `http` is a session that opens a new connection for each request. `now`, `monotonic` and `sleep` are the clock. `draws_text` keeps ffmpeg's answer whether it can draw text.",
   "used": "One per `Config`.",
   "result": "None directly.",
   "useful": "Yes. A program that is killed at its limit leaves one line with its name, and never its arguments."
  },
  "module:tests.fakes": {
-  "hash": "c9969b0ed1936533f5ac5e550154bd179f8e1db3dd1ffa0b44b2a8eb0f9fafbc",
+  "hash": "212c2010e58ace1c2c0f0eac2f40f4ecc799beed56026123890f137951533a3e",
   "stage": "infra-ci",
-  "works": "Stand-ins for `Host` and its session that answer from a table, and `writes`, an encoder that leaves given bytes.",
+  "works": "Stand-ins for `Host` and its session that answer from a table; `writes`, an encoder that leaves given bytes; `video_tools`, an ffmpeg and an ffprobe that agree about the length of a cut.",
   "used": "Any test that hands `Config` a host of its own.",
   "result": "None directly.",
   "useful": "Yes. A call that the test did not declare fails the test, so a green run also shows what the code leaves alone."
@@ -12280,20 +12160,12 @@
   "useful": "Yes. The newest copy is not always a snapshot by name."
  },
  "module:tests.test_pipeline_render": {
-  "hash": "b662f981a973273fc57348676e6d5d140d1fa9f0bc313e2071b6eeeae511988c",
+  "hash": "ae1d88c967d3c6231eb586f0a4491731a252c9201206570497b06f2af0c5b59f",
   "stage": "clip-render",
   "works": "Runs a whole pass with one decided moment and an ffmpeg from a table. A file named like the old recut lock must not stop the render, and three switches of formats that are gone must change nothing.",
   "used": "Runs on every pull request. It drives `pipeline.advance`.",
   "result": "No forgotten file or setting changes what a pass does.",
   "useful": "Yes. It replaces nothing in the code, so it also proves that the render reaches ffmpeg through `cfg.host`."
- },
- "class:tests.test_hook_hold._Hurried": {
-  "hash": "4e35a319932e1884ebb9776c8648e1d427c9f66cd2e09cd55a0b009adb40d129",
-  "stage": "clip-render",
-  "works": "This Mac, with a clock that jumps ahead instead of waiting.",
-  "used": "One test hands it to `Config`, so that the two-hour wait for a busy render is over at once.",
-  "result": "None directly.",
-  "useful": "Yes. The lock is held for real; only the waiting is skipped."
  },
  "module:tests.test_cli_run": {
   "hash": "a2c690b3a9c8decbcf411a757cd6e33c36282df920dc43557ef9611fcf6ce981",
@@ -12343,14 +12215,6 @@
   "result": "None directly.",
   "useful": "Partly. It works, but nearly the same class is written out in dozens of test files. One shared helper would do."
  },
- "class:tests.test_clip.test_render_moment_creates_the_moments_one_clip.fake_run.R": {
-  "hash": "fbe5fdfb9c8dfa2d51d83c631acc1bb28fa49efdc87ec9598b40df3048dac579",
-  "stage": "clip-render",
-  "works": "Stands in for the result of a program: exit code 0 and no output.",
-  "used": "Used by `test_render_moment_creates_the_moments_one_clip`.",
-  "result": "None directly.",
-  "useful": "Partly. It works, but nearly the same class is written out in dozens of test files. `tests/fakes.py` has one that serves them all."
- },
  "class:tests.test_render_cache_integrity.test_concurrent_render_moment_runs_one_ffmpeg.TwoAtOnce": {
   "hash": "1bc643f2f81d3b20e9b31e774681e2e7164814f89058135a12f51eec5bde4820",
   "stage": "clip-render",
@@ -12358,5 +12222,13 @@
   "used": "Used by `test_concurrent_render_moment_runs_one_ffmpeg`.",
   "result": "None directly.",
   "useful": "Yes. The first ffmpeg ends only after the second render has started to wait, so the test does not depend on how fast the computer is."
+ },
+ "class:fanops.errors.WrongLength": {
+  "hash": "c8fadd8d26ca1c80c7c46a233d388369ba617fa5a080105f6849bf73d27fea0e",
+  "stage": "clip-render",
+  "works": "Raised when ffmpeg reports success but the picture in the file is more than half a second shorter or longer than the cut.",
+  "used": "`clip_ffmpeg` raises it before the file replaces anything, and `clip` puts the clip in `error`. Cuts refused this way: [[log:clip/length_mismatch]].",
+  "result": "Half a clip is never posted.",
+  "useful": "Yes. A video file that breaks off, for example after an interrupted copy, still says its full length, and ffmpeg cuts what is there without a complaint."
  }
 }

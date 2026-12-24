@@ -8,13 +8,7 @@ from fanops.ledger import Ledger
 from fanops.ledger_sqlite import SqliteLedgerStore
 from fanops.models import ClipState, Moment, MomentState, Source, SourceState
 from fanops.pipeline import advance
-from tests.fakes import FakeHost
-
-
-def _ffmpeg(argv, **_):
-    """Every render writes its last argument."""
-    Path(argv[-1]).write_bytes(b"a clip")
-    return ""
+from tests.fakes import FakeHost, video_tools
 
 
 def _one_decided_moment(cfg, **source):
@@ -41,7 +35,7 @@ def _one_decided_moment(cfg, **source):
 
 
 def test_a_stray_lock_file_does_not_stop_a_render(tmp_path):
-    cfg = Config(tmp_path, env={"FANOPS_SMART_FRAMING": "0"}, host=FakeHost(run={"ffmpeg": _ffmpeg}))
+    cfg = Config(tmp_path, env={"FANOPS_SMART_FRAMING": "0"}, host=FakeHost(run=video_tools()))
     _one_decided_moment(cfg)
     (cfg.control / "reframe.lock").write_text('{"pid": 1, "run_id": "rf_1"}')
 
@@ -49,7 +43,7 @@ def test_a_stray_lock_file_does_not_stop_a_render(tmp_path):
 
     led = Ledger.load(cfg)
     (clip,) = led.clips.values()
-    assert Path(clip.path).read_bytes() == b"a clip"
+    assert Path(clip.path).read_text() == "7.000"  # what this ffmpeg writes for seven seconds
     assert clip.state is ClipState.captions_requested  # rendered, and one step further in the same pass
     assert led.moments["mom_1"].state is MomentState.clipped
 
@@ -58,7 +52,7 @@ def test_a_pass_has_no_structural_stage(tmp_path):
     """Three switches of formats that never made a clip may still stand in an `.env`. With them a pass goes through
     the same steps, suggests nothing, asks only for the caption, and cuts one clip."""
     switches = {"FANOPS_HOOK_ROUTER": "1", "FANOPS_IMPACT_CUT": "1", "FANOPS_INTRO_TEASE": "1"}
-    host = FakeHost(run={"ffmpeg": _ffmpeg})
+    host = FakeHost(run=video_tools())
     cfg = Config(tmp_path, env={"FANOPS_SMART_FRAMING": "0", **switches}, host=host)
     _one_decided_moment(cfg, signal_peaks=[{"t": 5.0, "score": 0.9}])
 
@@ -69,6 +63,6 @@ def test_a_pass_has_no_structural_stage(tmp_path):
         ("source_tags", "no_transcript"),
         ("source", "hook_window_frames_empty"),
     ]
-    assert len(host.ran) == len(Ledger.load(cfg).clips) == 1
+    assert [argv[0] for argv in host.ran] == ["ffmpeg", "ffprobe"] and len(Ledger.load(cfg).clips) == 1
     assert SqliteLedgerStore(cfg).read_raw()["stitch_plans"] == {}
     assert [p.name.split("__")[0] for p in (cfg.agent_io / "requests").iterdir()] == ["captions"]

@@ -130,7 +130,7 @@ def _reprobe_degraded(led: Ledger, cfg: Config) -> None:
         p = Path(s.source_path)
         if not p.exists():
             continue
-        w, h, dur = probe_dimensions(p)
+        w, h, dur = probe_dimensions(cfg.host, p)
         if w and h:  # the probe recovered
             led.sources[sid] = s.model_copy(
                 update={"width": w, "height": h, "duration": dur or None, "degraded_reason": None}
@@ -168,7 +168,7 @@ def _stage_candidate(cfg: Config, f: Path, *, origin: str, batch_id: str | None)
     dest = cfg.sources / f"{sid}{f.suffix.lower()}"
     if not dest.exists() and not _copy_in(cfg, f, dest):
         return None
-    w, h, dur = probe_dimensions(dest)
+    w, h, dur = probe_dimensions(cfg.host, dest)
     degraded = "probe_failed" if (w == 0 or h == 0) else None
     return StagedCandidate(
         inbox_path=f,
@@ -265,7 +265,7 @@ def stage_inbox_candidates(
             get_logger(cfg)("ingest", f.name, "skipped", why="still_image")
             archive_paths.append(f)
             continue
-        probe = has_video_stream(f)
+        probe = has_video_stream(cfg.host, f)
         if probe is None:
             counts.skipped += 1
             get_logger(cfg)("ingest", f.name, "skipped", why="probe_unavailable")
@@ -278,7 +278,7 @@ def stage_inbox_candidates(
         file_origin = origin if (origin_paths is None or f.resolve() in origin_paths) else "drop"
         degraded_override: str | None = None
         shard_min_s = cfg.source_shard_min * 60
-        _pw, _ph, dur = probe_dimensions(f)
+        _pw, _ph, dur = probe_dimensions(cfg.host, f)
         if cfg.source_shard_min > 0 and not _stem_is_shard_part(f.stem) and dur and dur > shard_min_s:
             points = shard_points(f, dur)
             parts = shard_file(cfg, f, points)

@@ -511,7 +511,7 @@ def upload_finalize(
         from fanops.media_probe import has_video_stream  # local import so a test's mocker.patch is seen
 
         try:
-            probe = has_video_stream(tmp)
+            probe = has_video_stream(cfg.host, tmp)
             if probe is None:
                 return ActionResult(ok=False, error="probe unavailable — retry")
             if not probe:
@@ -578,7 +578,7 @@ def save_uploads(
                 from fanops.media_probe import has_video_stream  # local import so a test's mocker.patch is seen
 
                 try:
-                    has_video = has_video_stream(tmp)
+                    has_video = has_video_stream(cfg.host, tmp)
                     if has_video is None:
                         skipped.append((raw, "probe unavailable — retry"))
                         continue

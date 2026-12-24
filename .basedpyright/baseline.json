@@ -206,16 +206,6 @@
                 }
             }
         ],
-        "./src/fanops/clip.py": [
-            {
-                "code": "reportArgumentType",
-                "range": {
-                    "startColumn": 41,
-                    "endColumn": 50,
-                    "lineCount": 1
-                }
-            }
-        ],
         "./src/fanops/config.py": [
             {
                 "code": "reportReturnType",
@@ -1202,16 +1192,6 @@
                 "range": {
                     "startColumn": 19,
                     "endColumn": 20,
-                    "lineCount": 1
-                }
-            }
-        ],
-        "./src/fanops/signals.py": [
-            {
-                "code": "reportArgumentType",
-                "range": {
-                    "startColumn": 37,
-                    "endColumn": 52,
                     "lineCount": 1
                 }
             }

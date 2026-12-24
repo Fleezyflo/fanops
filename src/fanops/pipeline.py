@@ -264,7 +264,7 @@ HOOK_RERENDER_NAME = "hook_rerender.json"  # {clip id: inputs digest of its last
 def _hook_rerender_inputs(cfg: Config, src, hook: str) -> str:
     """What decides whether a re-render burns `hook`: the source bytes, the text-filter probe, the hook text
     and the font. A self-heal is tried once per value of this digest."""
-    raw = json.dumps([src.sha256, overlay.ffmpeg_has_textfilter(), hook, cfg.subtitle_font])
+    raw = json.dumps([src.sha256, overlay.ffmpeg_has_textfilter(cfg.host), hook, cfg.subtitle_font])
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
@@ -301,7 +301,7 @@ def _heal_hookless_clips(led: Ledger, cfg: Config, log) -> Ledger:
         hook, src = on_screen_hook(m.hook), led.sources.get(m.parent_id)
         if hook and _source_on_disk(src):
             due.append((c, src, hook))
-    if not due or not overlay.ffmpeg_has_textfilter():
+    if not due or not overlay.ffmpeg_has_textfilter(cfg.host):
         return led
     tried = _hook_rerenders(cfg, log)
     todo = [(c, inputs) for c, src, hook in due if tried.get(c.id) != (inputs := _hook_rerender_inputs(cfg, src, hook))]

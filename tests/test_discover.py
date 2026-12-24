@@ -3,6 +3,8 @@ import subprocess
 from pathlib import Path
 
 import fanops.discover as discover
+from fanops.config import Config
+from tests.fakes import FakeHost
 
 
 def _put(p, b=b"V"):
@@ -48,37 +50,30 @@ def _patch_os(mocker, *, ffprobe=None, ffmpeg=None):
     return mocker.patch("subprocess.run", side_effect=run)
 
 
-def test_candidate_meta_uses_cheap_probe_only(tmp_path, mocker):
+def test_candidate_meta_uses_cheap_probe_only(tmp_path):
     f = tmp_path / "a.mp4"
     _put(f, b"VIDEO")
-    _patch_os(mocker, ffprobe=_ffprobe_ok(1080, 1920, 12.5))
-    m = discover.candidate_meta(f)
+    m = discover.candidate_meta(Config(tmp_path, host=FakeHost(run={"ffprobe": "1080\n1920\n12.5\n12.5\n"})), f)
     assert m["bytes"] == 5 and m["width"] == 1080 and m["height"] == 1920 and m["duration"] == 12.5
     assert "mtime" in m
 
 
-def test_candidate_meta_fail_soft_when_probe_fails(tmp_path, mocker):
+def test_candidate_meta_fail_soft_when_probe_fails(tmp_path):
     # Empty/garbled ffprobe stdout is zeros inside probe_dimensions, then None on the candidate —
     # the file is still listed. Do not patch probe_dimensions to raise; that path is not the OS edge.
     f = tmp_path / "a.mp4"
     _put(f)
-    mocker.patch("subprocess.run", return_value=_Proc(stdout=""))
-    m = discover.candidate_meta(f)
+    m = discover.candidate_meta(Config(tmp_path, host=FakeHost(run={"ffprobe": ""})), f)
     assert m["bytes"] > 0 and m["duration"] is None and m["width"] is None
 
 
-def test_candidate_meta_logs_when_ffprobe_absent(tmp_path, mocker, caplog):
+def test_candidate_meta_logs_when_ffprobe_absent(tmp_path, caplog):
     import logging
 
     f = tmp_path / "a.mp4"
     _put(f)
-
-    def absent(cmd, **kw):
-        raise FileNotFoundError(2, "No such file or directory", "ffprobe")
-
-    mocker.patch("subprocess.run", side_effect=absent)
     with caplog.at_level(logging.WARNING, logger="fanops.discover"):
-        m = discover.candidate_meta(f)
+        m = discover.candidate_meta(Config(tmp_path, host=FakeHost(run={"ffprobe": None})), f)
     assert m["width"] is None and m["bytes"] > 0
     assert any("ffprobe absent" in r.getMessage() and str(f) in r.getMessage() for r in caplog.records)
 
