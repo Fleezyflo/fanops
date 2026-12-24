@@ -37,8 +37,6 @@ _PIPELINE_GHOSTS = [
     "HookSource.per_account",
 ]
 
-_KEEP = {"degraded_reason", "render_account_cut", "account_render_spec", "render_account_file", "is_account_cut"}
-
 
 def _strip_docstrings(source: str) -> str:
     tree = ast.parse(source)
@@ -61,7 +59,7 @@ def _py_files(*, exclude_studio: bool = False):
 
 
 def _find_ghosts(text: str, ghosts: list[str]) -> list[str]:
-    return [g for g in ghosts if g not in _KEEP and g in text]
+    return [g for g in ghosts if g in text]
 
 
 def test_model_fields_have_no_hooks_by_persona():

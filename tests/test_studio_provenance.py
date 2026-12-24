@@ -1,6 +1,6 @@
 # tests/test_studio_provenance.py — S2: the reusable PROVENANCE primitive. Review already shows WHAT a value is
-# (28–45s, center, cut, shared-hook); it never shows WHY. provenance_chips() turns a surface into ordered
-# "value ← cause" chips (length←persona/account, framing←account, cut/shared-cut, shared-hook, cast←picked-for),
+# (28–45s, center); it never shows WHY. provenance_chips() turns a surface into ordered
+# "value ← cause" chips (length←persona/account, framing←account, cast←picked-for),
 # rendered by the _prov.html cause_chip macro. Pure projection: [] on an undifferentiated surface (OFF firewall),
 # never a ledger read, never raises. S4/S7/S8 CONSUME it; this slice ships the macro+helper+fields+tests only.
 from datetime import UTC, datetime
@@ -55,21 +55,6 @@ def test_length_chip_bare_when_global_inherited():
 def test_framing_chip_carries_account_cause():
     chips = views_review.provenance_chips(_sp(framing="center", framing_cause="@a center"))
     assert chips[0].value == "center" and chips[0].cause == "@a center"
-
-
-def test_cut_chip_is_ok_tone():
-    c = next(x for x in views_review.provenance_chips(_sp(is_account_cut=True)) if x.value == "cut")
-    assert c.tone == "ok" and "own cut" in c.cause
-
-
-def test_shared_cut_warn_never_emitted():
-    chips = views_review.provenance_chips(_sp(is_account_cut=False))
-    assert not any(x.value == "shared-cut" for x in chips)  # shared-cut warn removed with per-account hooks toggle
-
-
-def test_shared_hook_chip_is_warn():
-    c = next(x for x in views_review.provenance_chips(_sp(hook_source="shared_fallback")) if x.value == "shared-hook")
-    assert c.tone == "warn" and "fell back" in c.cause
 
 
 def test_cast_chip_only_when_cause_present():

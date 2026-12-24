@@ -860,14 +860,6 @@
             {
                 "code": "reportCallIssue",
                 "range": {
-                    "startColumn": 54,
-                    "endColumn": 57,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportCallIssue",
-                "range": {
                     "startColumn": 48,
                     "endColumn": 51,
                     "lineCount": 1
@@ -946,24 +938,6 @@
                 "range": {
                     "startColumn": 47,
                     "endColumn": 50,
-                    "lineCount": 1
-                }
-            }
-        ],
-        "./src/fanops/post/run.py": [
-            {
-                "code": "reportCallIssue",
-                "range": {
-                    "startColumn": 98,
-                    "endColumn": 101,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportCallIssue",
-                "range": {
-                    "startColumn": 71,
-                    "endColumn": 74,
                     "lineCount": 1
                 }
             }
@@ -1426,14 +1400,6 @@
                 }
             },
             {
-                "code": "reportOptionalMemberAccess",
-                "range": {
-                    "startColumn": 50,
-                    "endColumn": 60,
-                    "lineCount": 1
-                }
-            },
-            {
                 "code": "reportOptionalCall",
                 "range": {
                     "startColumn": 87,
@@ -1462,14 +1428,6 @@
                 "range": {
                     "startColumn": 27,
                     "endColumn": 36,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportGeneralTypeIssues",
-                "range": {
-                    "startColumn": 41,
-                    "endColumn": 51,
                     "lineCount": 1
                 }
             }

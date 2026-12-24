@@ -11,10 +11,12 @@ import json
 
 import pytest
 
+from fanops.accounts import add_account, set_backend
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, ErrorKind, Fmt, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.studio import actions_recover
+from tests.fakes import FakeHost
 
 _RATE_LIMIT = "429 rate limited"
 _OVERSIZE = "zernio upload 413 entity too large"
@@ -160,15 +162,19 @@ def test_stored_retired_post_is_not_revertible(tmp_path):
 
 
 def test_retry_oversize_does_not_transcode_a_refused_post(tmp_path):
-    """The guard sits BEFORE the shrink, not before the state write: `apply_shrink_to_post` transcodes and
-    rewrites `media_urls` + the render row, so guarding after it would commit a write on a REFUSED re-arm."""
-    cfg = Config(root=tmp_path)
+    """The guard sits BEFORE the shrink: a refused re-arm must not cost an encode. This Mac has no ffmpeg, so a
+    call to it ends the test."""
+    cfg = Config(tmp_path, env={"ZERNIO_API_KEY": "k"}, host=FakeHost())
+    add_account(cfg, "a", [Platform.tiktok], status="active")
+    set_backend(cfg, "a", "tiktok", "zernio")
+    big = tmp_path / "big.mp4"
+    big.write_bytes(b"Z" * 5_000_000)
     led = Ledger.load(cfg)
     _chain(led, "dead", retire="clip", error_reason=_OVERSIZE, error_kind=ErrorKind.oversize)
-    led.posts["dead"].media_urls = ["file:///orig.mp4"]
+    led.clips["c_dead"].path = str(big)
+    led.posts["dead"].platform = Platform.tiktok
     led.save()
     res = actions_recover.retry_oversize_failures(cfg)
     assert res.ok and res.detail["skipped_retired"] == 1 and res.detail["retried"] == 0
     after = Ledger.load(cfg).posts["dead"]
-    assert after.state is PostState.failed and after.media_urls == ["file:///orig.mp4"]
-    assert after.error_reason == _OVERSIZE
+    assert after.state is PostState.failed and after.error_reason == _OVERSIZE

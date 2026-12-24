@@ -16,7 +16,6 @@ import pytest
 
 import fanops.clip as clipmod
 from fanops import framing, reframe_vf
-from fanops.clip import render_account_cut
 from fanops.clip_ffmpeg import ffmpeg_segments_cmd, ffmpeg_supercut_cmd, render_reframed
 from fanops.config import Config
 from fanops.errors import ToolchainMissingError
@@ -679,17 +678,6 @@ def test_render_moment_refuses_on_constructor_failure(tmp_path, monkeypatch):
         render_moment(led, cfg, "mom_1", aspect=Fmt.r9x16)
 
 
-def test_render_account_cut_refuses_on_constructor_failure(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_VISUAL_START", "0")
-    cfg = Config(root=tmp_path)
-    led = _src_moment(cfg)
-    _break_yunet_create(monkeypatch, result=None)
-    with pytest.raises(ToolchainMissingError):
-        render_account_cut(
-            led, cfg, "mom_1", aspect=Fmt.r9x16, profile="talk", hook="", out_path=str(cfg.clips / "acct.mp4")
-        )
-
-
 def test_supercut_span_entries_refuses_on_missing_prereq(tmp_path, monkeypatch):
     from fanops.clip_ffmpeg import _supercut_span_entries
 
@@ -765,42 +753,6 @@ def _src_moment(cfg, *, start=10, end=14, dur=120.0):
         )
     )
     return led
-
-
-def _capturing_run(captured):
-    def run(cmd, **kw):
-        if not str(cmd[-1]).startswith("-"):
-            captured["cmd"] = cmd
-            out = Path(cmd[-1])
-            out.parent.mkdir(parents=True, exist_ok=True)
-            out.write_bytes(b"CUT")
-
-        class R:
-            returncode = 0
-            stderr = ""
-            stdout = ""
-
-        return R()
-
-    return run
-
-
-def _vf_of(cmd):
-    return cmd[cmd.index("-vf") + 1]
-
-
-def test_account_cut_off_flag_is_centered(tmp_path, mocker, monkeypatch):
-    monkeypatch.setenv("FANOPS_VISUAL_START", "0")
-    monkeypatch.setenv("FANOPS_SMART_FRAMING", "0")  # flag OFF -> focus never resolved
-    monkeypatch.setenv("FANOPS_BURN_SUBS", "0")
-    cfg = Config(root=tmp_path)
-    led = _src_moment(cfg)
-    captured = {}
-    mocker.patch("fanops.clip.subprocess.run", side_effect=_capturing_run(captured))
-    ok, _ = render_account_cut(
-        led, cfg, "mom_1", aspect=Fmt.r9x16, profile="talk", hook="", out_path=str(cfg.clips / "acct.mp4")
-    )
-    assert ok and _vf_of(captured["cmd"]) == "crop=ih*1080/1920:ih,scale=1080:1920,setsar=1"  # centered, no offset
 
 
 def test_sidecar_loaders_reject_nondict_windows(tmp_path):

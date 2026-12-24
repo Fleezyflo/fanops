@@ -124,7 +124,13 @@ def _post(pid="post_x", acct_id="acc_abc", platform=Platform.tiktok, created_at=
 
 
 def _led(cfg, post):
+    """A ledger with `post` and its clip, which is uploaded already."""
+    video = cfg.clips / "c1.mp4"
+    video.parent.mkdir(parents=True, exist_ok=True)
+    video.write_bytes(b"V")
+    hosted = "https://media.zernio.com/m/v.mp4"
     led = Ledger.load(cfg)
+    led.add_clip(Clip(id="c1", parent_id="mom_1", path=str(video), state=ClipState.queued, media_url=hosted))
     led.add_post(post)
     return led
 
@@ -555,7 +561,15 @@ def test_35_connecttimeout_past_the_deadline_with_nothing_sent_stays_queued(tmp_
     f.parent.mkdir(parents=True, exist_ok=True)
     f.write_bytes(b"V")
     with Ledger.transaction(cfg) as led:
-        led.add_clip(Clip(id="c1", parent_id="mom_1", path=str(f), state=ClipState.queued))
+        led.add_clip(
+            Clip(
+                id="c1",
+                parent_id="mom_1",
+                path=str(f),
+                state=ClipState.queued,
+                media_url="https://media.zernio.com/m/v.mp4",
+            )
+        )
         led.add_post(
             Post(
                 id="post_x",
@@ -566,7 +580,6 @@ def test_35_connecttimeout_past_the_deadline_with_nothing_sent_stays_queued(tmp_
                 caption="fire",
                 state=PostState.queued,
                 created_at=_BIRTH,
-                media_urls=["https://media.zernio.com/x.mp4"],
                 scheduled_time="2020-01-01T00:00:00Z",
                 public_url="dryrun://p1",
             )

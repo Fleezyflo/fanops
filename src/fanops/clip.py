@@ -5,16 +5,13 @@ render_aspects_for renders one clip per distinct aspect the active platforms nee
 
 from __future__ import annotations
 
-import contextlib
 import json
-import os
 import subprocess
 from pathlib import Path
 
 from fanops import framing, overlay
 from fanops.clip_ffmpeg import _FFMPEG_TIMEOUT, _supercut_span_entries, render_reframed, render_supercut_reframed
 from fanops.config import Config
-from fanops.errors import RENDER_ERRORS, ToolchainMissingError
 from fanops.ids import child_id
 from fanops.ledger import Ledger
 from fanops.log import get_logger
@@ -103,9 +100,7 @@ def _subtitles_vf(
     """Build the burned-on-screen-text `-vf` fragment for this clip, or return None (reframe only).
     FAIL-OPEN by contract: a clip is NEVER blocked on its text. Two independent layers:
       • the RETENTION HOOK (m.hook) — the default on-screen text, a curiosity-gap line that drives
-        watch-through (NOT a transcript). Burned whenever the moment has a hook. SUPPRESSED here when
-        a per-account burn_hook_only pass burns a per-surface hook, and
-        burning the moment hook too would STACK two hooks on one clip.
+        watch-through (NOT a transcript). Burned whenever the moment has a hook.
       • the TRANSCRIPT captions — never burned (hook-only overlay since PR 994). The retention hook
         still burns regardless.
     Returns (vf_fragment_or_None, hook_burn_failed). hook_burn_failed is True when on-screen text WAS
@@ -139,8 +134,8 @@ def _resolve_framing(cfg: Config, src, cs: float, ce: float):
         return None, None, None
     # The routing moved to framing._resolve: SAME calls, SAME order, SAME 3-tuple — plus the diagnostics
     # (which strategy ran, which failed, and WHY) this function used to throw away. capture_failures
-    # DEFAULTS TO FALSE, so every exception still propagates byte-for-byte and render_moment /
-    # render_account_cut keep their handlers verbatim. A flipped default would silently convert
+    # DEFAULTS TO FALSE, so every exception still propagates byte-for-byte and render_moment
+    # keeps its handlers verbatim. A flipped default would silently convert
     # production fail-loud into fail-open; test_framing_outcomes pins it.
     return framing._resolve(cfg, src, cs, ce).as_tuple()
 
@@ -426,126 +421,3 @@ def render_aspects_for(led: Ledger, cfg: Config, moment_id: str, *, aspects: set
         led, clip = render_moment(led, cfg, moment_id, aspect=asp)
         out.append(clip)
     return led, out
-
-
-def render_account_cut(
-    led: Ledger,
-    cfg: Config,
-    moment_id: str,
-    *,
-    aspect: Fmt,
-    profile: str,
-    hook: str,
-    out_path: str,
-    top_bias: bool = False,
-) -> tuple[bool, float | None]:
-    """M2: an override account's OWN per-account CUT. Same picked window as the shared clip (EOF
-    clamp only — no length floor) and burn `hook` (top-third) in ONE ffmpeg pass, written
-    ATOMICALLY to out_path. Returns (True, realized_seconds=ce-cs) on success, (False, None) FAIL-OPEN (any
-    ffmpeg/parse failure) — the caller then falls back to burn_hook_only on the shared clip, so the
-    Render.path file always exists (P3: the realized seconds is recorded on Render.cut_seconds). Unlike
-    render_moment this writes to an ARBITRARY path with a SPECIFIC hook, mints NO Clip, and advances
-    NO moment (the shared Clip owns the moment anchor — §4 of the per-account plan). Mirrors render_moment's
-    window math (fit_window only) so the per-account cut is the same pick the
-    shared clip uses. The hook .ass is 0-based (build_ass(clip_start=0) — the -ss output is 0-based)."""
-    ass_path = None
-    tmp = str(out_path) + ".part"
-    try:
-        m = led.moments[moment_id]
-        src = led.sources[m.parent_id]
-        tw, th = _TARGETS[aspect.value]
-        extra_vf = None
-        r = None
-        if m.segments:
-            spans = list(m.segments)
-            realized = sum(float(e) - float(s) for s, e in spans)
-            span_entries, span_ct = _supercut_span_entries(cfg, src, spans)
-            if (hook or "").strip() and overlay.ffmpeg_has_textfilter():
-                ass_text = overlay.build_supercut_ass(
-                    [], spans=spans, hook=hook, width=tw, height=th, font=cfg.subtitle_font
-                )
-                if ass_text and ass_text.strip():
-                    ass_path = str(Path(out_path).with_suffix(".ass"))
-                    overlay.write_ass(ass_text, ass_path)
-                    extra_vf = overlay.subtitles_vf(ass_path)
-
-            def _run_render():
-                return render_supercut_reframed(
-                    cfg.host,
-                    src.source_path,
-                    tmp,
-                    spans,
-                    aspect.value,
-                    src_w=src.width or 0,
-                    src_h=src.height or 0,
-                    span_entries=span_entries,
-                    content_type=span_ct,
-                    extra_vf=extra_vf,
-                    timeout=_FFMPEG_TIMEOUT,
-                )
-        else:
-            dur = src.duration or 0.0
-            hi = dur if dur > 0 else float("inf")
-            cs, ce = fit_window(m.start, m.end, dur, lo=0.0, hi=hi)
-            # pick is the cut — no snap, no visual-start
-            realized = ce - cs  # P3: the account cut's REALIZED window length
-            focus, track, content_type = _resolve_framing(
-                cfg, src, cs, ce
-            )  # content-adaptive crop (fail-open -> centered)
-            if (hook or "").strip() and overlay.ffmpeg_has_textfilter():
-                # hook-only .ass, 0-based over the cut output's first min(2.5, len) seconds (build_ass uses
-                # clip_start/clip_end only for clip_len; the HOOK event is emitted at t=0 regardless).
-                ass_text = overlay.build_ass(
-                    [], hook=hook, clip_start=0.0, clip_end=ce - cs, width=tw, height=th, font=cfg.subtitle_font
-                )
-                if ass_text and ass_text.strip():
-                    ass_path = str(Path(out_path).with_suffix(".ass"))
-                    overlay.write_ass(ass_text, ass_path)
-                    extra_vf = overlay.subtitles_vf(ass_path)
-
-            def _run_render():
-                return render_reframed(
-                    cfg.host,
-                    src.source_path,
-                    tmp,
-                    cs,
-                    ce,
-                    aspect.value,
-                    src_w=src.width or 0,
-                    src_h=src.height or 0,
-                    extra_vf=extra_vf,
-                    top_bias=top_bias,
-                    focus=focus,
-                    track=track,
-                    content_type=content_type,
-                    timeout=_FFMPEG_TIMEOUT,
-                )
-
-        from fanops.stage_lock import stage_lock
-
-        with stage_lock(cfg, stage="render", key=Path(out_path).stem):
-            try:
-                r = _run_render()
-            except (FileNotFoundError, OSError, subprocess.TimeoutExpired):
-                return False, None
-            if r.returncode != 0 or not Path(tmp).exists():
-                return False, None  # ffmpeg failed -> fail-open (tmp swept in finally)
-            Path(out_path).parent.mkdir(parents=True, exist_ok=True)
-            os.replace(tmp, out_path)  # atomic publish — never a half-written per-account file
-        return True, realized
-    except ToolchainMissingError:
-        # A BROKEN PREREQUISITE (smart_framing ON + cv2/detector unavailable) is NOT a per-variant fail-open
-        # case — it must propagate LOUDLY so the render refuses instead of silently emitting a centered cut.
-        # (The caller does NOT fall back to burn_hook_only on this; the pipeline halts on the missing toolchain.)
-        raise
-    except RENDER_ERRORS as exc:
-        get_logger(cfg)("clip", moment_id, "account_cut_failed", err=str(exc)[:120])
-        return False, None  # fail-open by contract: a clip is never blocked on its variant
-    finally:
-        # sweep BOTH render artifacts on EVERY exit path (success, fail-open return, or a raise before the
-        # subprocess) — the .ass is never an output, and the .part is consumed by os.replace on success (its
-        # unlink then no-ops) but survives every failure. Mirrors overlay.burn_hook_only's atomic-temp finally.
-        for _p in (ass_path, tmp):
-            if _p:
-                with contextlib.suppress(OSError):
-                    os.unlink(_p)

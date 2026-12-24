@@ -1,72 +1,55 @@
+"""The real ffmpeg burns a moment's hook into its clip. The required CI job `render smoke` runs this."""
+
 import shutil
 import subprocess
+from pathlib import Path
 
 import pytest
 
-import fanops.overlay as overlay
+from fanops import overlay
+from fanops.clip import render_moment
+from fanops.config import Config
+from fanops.ledger import Ledger
+from fanops.models import ClipState, Moment, MomentState, Source
 
-REQUIRE = pytest.mark.integration
+FFMPEG = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y"]
 
 
-@REQUIRE
-def test_two_accounts_get_distinct_burned_hooks(tmp_path):
+@pytest.mark.integration
+def test_every_clip_carries_the_hook_of_its_own_moment(tmp_path):
     if not overlay.ffmpeg_has_textfilter():
-        pytest.skip("ffmpeg lacks text filters (libass) — burned-hook variation not provable here")
-    # a real base clip
-    base = tmp_path / "base.mp4"
-    subprocess.run(
-        [
-            "ffmpeg",
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-f",
-            "lavfi",
-            "-i",
-            "color=c=navy:s=720x1280:d=4",
-            "-f",
-            "lavfi",
-            "-i",
-            "sine=frequency=300:d=4",
-            "-shortest",
-            str(base),
-            "-y",
-        ],
-        check=True,
-    )
-    out_a = tmp_path / "a.mp4"
-    out_b = tmp_path / "b.mp4"
-    ok_a = overlay.burn_hook_only(str(base), str(out_a), "HOOK ALPHA", width=720, height=1280)
-    ok_b = overlay.burn_hook_only(str(base), str(out_b), "HOOK BETA", width=720, height=1280)
-    assert ok_a and ok_b and out_a.exists() and out_b.exists()
-    # the two per-account files DIFFER from each other and from the base (different burned text)
-    assert out_a.read_bytes() != out_b.read_bytes()
-    assert out_a.stat().st_size != base.stat().st_size
-    # OCR proof if tesseract is available (else the differ proof above stands).
-    # The hook renders as amber-on-navy (human-legible, verified by eye); tesseract cannot segment
-    # amber/navy directly, so the frame is flattened to grayscale (`format=gray`) first — the amber
-    # text becomes a bright gray the OCR reads cleanly. This only makes the (already-correct) burned
-    # text legible to tesseract; it does not weaken the "ALPHA is burned in" assertion.
+        pytest.skip("ffmpeg lacks text filters (libass) — a burned hook is not provable here")
+    cfg = Config(tmp_path, env={"FANOPS_SMART_FRAMING": "0"})
+    video = cfg.sources / "base.mp4"
+    video.parent.mkdir(parents=True, exist_ok=True)
+    picture, sound = "color=c=navy:s=720x1280:d=4", "sine=frequency=300:d=4"
+    subprocess.run([*FFMPEG, "-f", "lavfi", "-i", picture, "-f", "lavfi", "-i", sound, "-shortest", video], check=True)
+    led = Ledger.load(cfg)
+    led.add_source(Source(id="s1", source_path=str(video), duration=4.0, width=720, height=1280))
+    files = {}
+    for i, hook in enumerate(["HOOK ALPHA", "HOOK BETA", None]):
+        led.add_moment(
+            Moment(
+                id=f"m{i}",
+                parent_id="s1",
+                content_token=f"0-4-{i}",
+                start=0,
+                end=4,
+                reason="r",
+                state=MomentState.decided,
+                hook=hook,
+            )
+        )
+        led, clip = render_moment(led, cfg, f"m{i}")
+        assert clip.state is ClipState.rendered and not clip.hook_burn_failed
+        files[hook] = clip.path
+    assert len({Path(f).read_bytes() for f in files.values()}) == 3  # two hooks and no hook: three different pictures
+    # The hook renders as amber on navy, which tesseract cannot segment; `format=gray` makes the amber a bright gray.
     if shutil.which("tesseract"):
-        fa = tmp_path / "fa.png"
+        frame = tmp_path / "frame.png"
         subprocess.run(
-            [
-                "ffmpeg",
-                "-hide_banner",
-                "-loglevel",
-                "error",
-                "-ss",
-                "1.0",
-                "-i",
-                str(out_a),
-                "-frames:v",
-                "1",
-                "-vf",
-                "format=gray",
-                str(fa),
-                "-y",
-            ],
+            [*FFMPEG, "-ss", "1.0", "-i", files["HOOK ALPHA"], "-frames:v", "1", "-vf", "format=gray", frame],
             check=True,
         )
-        txt = subprocess.run(["tesseract", str(fa), "-", "--psm", "6"], capture_output=True, text=True).stdout.upper()
-        assert "ALPHA" in txt
+        read = subprocess.run(["tesseract", frame, "-", "--psm", "6"], capture_output=True, text=True).stdout.upper()
+        assert "ALPHA" in read

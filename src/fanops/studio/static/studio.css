@@ -722,16 +722,13 @@ button.ghost, .button.ghost { background:transparent; border-color:transparent; 
 .cell-hook:hover, .cell-hook:focus-visible { color:var(--accent-bright); text-decoration:underline; }
 .cell-meta { display:flex; flex-wrap:wrap; gap:.25rem; margin-top:.4rem; }
 .cell-meta .chip { font-size:var(--t-eyebrow); padding:.05rem .4rem; }
-.chip.cut { color:var(--ok); border-color:var(--ok); }
-.surface-spec .chip.cut { border-color:var(--line-bright); color:var(--ink); font-weight:600; }   /* MOL-41: static spec chip — emphasis via weight, not accent (accent reads as clickable) */
 button:disabled:hover, .button:disabled:hover { background:var(--surface-2); border-color:var(--line); color:var(--muted); transform:none; box-shadow:none; }   /* MOL-52: a disabled control never lifts on hover */
 .account-chips .button.active { background:var(--accent-dim); border-color:var(--accent); color:var(--ink); }
 button.ghost:hover, .button.ghost:hover { color:var(--ink); background:transparent; border-color:transparent; box-shadow:none; transform:none; }   /* MOL-44: tertiary hover — text resolves to --ink, still no chrome */
-.chip.shared { color:var(--faint); }
 .chip.mult { color:var(--ink); border-color:var(--line-bright); }   /* MOL-41: static multi-account chip — accent read as clickable */
 /* Provenance chips (S2) — "value ← why": tone maps to existing colour tokens; .cause is the muted WHY phrase. */
 .chip.ok { color:var(--ok); border-color:var(--ok); }
-/* MOL-43: .chip.warn is the ROUTINE degraded-quality family (shared-cut / shared-hook / fix-clip / fans-to-all) —
+/* MOL-43: .chip.warn is the ROUTINE degraded-quality family (fix-clip / fans-to-all) —
    every live consumer is intentional metadata, none an alert. Demoted to Tier 3 (ladder §top): MUTED outline +
    muted text, so 2-3 stacked warn chips no longer out-shout the action buttons. A warn-hued leading ⚠ glyph keeps
    the notice legible without the saturated border+text it used to carry. (Was: color/border both var(--warn).) */

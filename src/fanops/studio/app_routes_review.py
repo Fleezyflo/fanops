@@ -314,10 +314,6 @@ def register_review_routes(app, cfg):
             actions_approve.approve_with_edits(cfg, post_id, caption=request.form.get("caption", ""), hook=hook)
         )
 
-    @app.post("/posts/approve-with-hook/<clip_id>")
-    def do_approve_with_hook(clip_id):
-        return _review_panel(actions_approve.approve_with_hook(cfg, clip_id))
-
     @app.post("/posts/approve-as-is/<clip_id>")
     def do_approve_as_is(clip_id):
         return _review_panel(actions_approve.approve_as_is(cfg, clip_id))

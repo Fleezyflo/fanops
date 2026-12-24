@@ -10,79 +10,58 @@ from fanops.ledger import Ledger
 from fanops.post.media import resolve_media_path
 
 
-def _manifest_kind(artifact: str, stage: str) -> str:
-    norm = artifact.replace("\\", "/")
-    if "02_sources" in norm:
-        return "source"
-    if "03_clips" in norm:
-        return "render"
-    if stage == "clip":
-        return "clip"
-    return "source"
-
-
-def _rebase_value(cfg: Config, stored: str | None, kind: str) -> str | None:
+def _rebase_value(cfg: Config, stored: str | None) -> str | None:
     if not stored:
         return None
-    resolved = resolve_media_path(cfg, stored, kind)
+    resolved = resolve_media_path(cfg, stored)
     if resolved and str(resolved) != stored:
         return str(resolved)
     return None
 
 
-def _rebase_media_url(cfg: Config, url: str, kind: str) -> str | None:
+def _rebase_media_url(cfg: Config, url: str) -> str | None:
     if not url or url.startswith(("http://", "https://")):
         return None
     stored = url[7:] if url.startswith("file://") else url
-    new = _rebase_value(cfg, stored, kind)
+    new = _rebase_value(cfg, stored)
     if not new:
         return None
     return f"file://{new}" if url.startswith("file://") else new
 
 
 def _scan_ledger(cfg: Config, led: Ledger) -> dict[str, int]:
-    counts = {"sources": 0, "clips": 0, "renders": 0, "posts": 0}
+    counts = {"sources": 0, "clips": 0, "posts": 0}
     for s in led.sources.values():
-        if _rebase_value(cfg, s.source_path, "source"):
+        if _rebase_value(cfg, s.source_path):
             counts["sources"] += 1
     for c in led.clips.values():
-        if _rebase_value(cfg, c.path, "clip"):
+        if _rebase_value(cfg, c.path):
             counts["clips"] += 1
-    for r in led.renders.values():
-        if _rebase_value(cfg, r.path, "render"):
-            counts["renders"] += 1
     for p in led.posts.values():
-        kind = "render" if p.render_id else "clip"
         for u in p.media_urls or []:
-            if _rebase_media_url(cfg, u, kind):
+            if _rebase_media_url(cfg, u):
                 counts["posts"] += 1
                 break
     return counts
 
 
 def _apply_ledger(cfg: Config, led: Ledger) -> dict[str, int]:
-    counts = {"sources": 0, "clips": 0, "renders": 0, "posts": 0}
+    counts = {"sources": 0, "clips": 0, "posts": 0}
     for sid, s in list(led.sources.items()):
-        new = _rebase_value(cfg, s.source_path, "source")
+        new = _rebase_value(cfg, s.source_path)
         if new:
             led.sources[sid] = s.model_copy(update={"source_path": new})
             counts["sources"] += 1
     for cid, c in list(led.clips.items()):
-        new = _rebase_value(cfg, c.path, "clip")
+        new = _rebase_value(cfg, c.path)
         if new:
             led.clips[cid] = c.model_copy(update={"path": new})
             counts["clips"] += 1
-    for rid, r in list(led.renders.items()):
-        new = _rebase_value(cfg, r.path, "render")
-        if new:
-            led.renders[rid] = r.model_copy(update={"path": new})
-            counts["renders"] += 1
     for pid, p in list(led.posts.items()):
-        kind = "render" if p.render_id else "clip"
         urls = list(p.media_urls or [])
         changed = False
         for i, u in enumerate(urls):
-            new = _rebase_media_url(cfg, u, kind)
+            new = _rebase_media_url(cfg, u)
             if new:
                 urls[i] = new
                 changed = True
@@ -103,13 +82,13 @@ def _scan_manifests(cfg: Config) -> int:
         except (OSError, json.JSONDecodeError):
             continue
         stages = d.get("stages") or {}
-        for stage, info in stages.items():
+        for info in stages.values():
             if not isinstance(info, dict):
                 continue
             art = info.get("artifact")
             if not art or not Path(art).is_absolute():
                 continue
-            if _rebase_value(cfg, art, _manifest_kind(art, stage)):
+            if _rebase_value(cfg, art):
                 n += 1
     return n
 
@@ -126,13 +105,13 @@ def _apply_manifests(cfg: Config) -> int:
             continue
         stages = d.get("stages") or {}
         dirty = False
-        for stage, info in stages.items():
+        for info in stages.values():
             if not isinstance(info, dict):
                 continue
             art = info.get("artifact")
             if not art or not Path(art).is_absolute():
                 continue
-            new = _rebase_value(cfg, art, _manifest_kind(art, stage))
+            new = _rebase_value(cfg, art)
             if new:
                 info["artifact"] = new
                 dirty = True
@@ -161,6 +140,6 @@ def paths_rebase_report(cfg: Config, *, apply: bool) -> dict[str, int]:
 
 def cmd_paths_rebase(cfg: Config, args) -> int:
     counts = paths_rebase_report(cfg, apply=bool(args.apply))
-    for k in ("sources", "clips", "renders", "posts", "manifests", "total"):
+    for k in ("sources", "clips", "posts", "manifests", "total"):
         print(f"{k}: {counts.get(k, 0)}")
     return 0

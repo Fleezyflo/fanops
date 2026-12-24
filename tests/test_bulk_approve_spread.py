@@ -22,7 +22,7 @@ from itertools import pairwise
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
-from fanops.studio.actions_approve import approve_posts, approve_with_hook
+from fanops.studio.actions_approve import approve_posts
 from fanops.timeutil import iso_z, parse_iso
 
 FIXED_DT = datetime(2026, 6, 29, 12, 0, 0, tzinfo=UTC)
@@ -549,39 +549,6 @@ def test_bulk_approve_spread_wins_over_identical_futures(tmp_path, monkeypatch):
     led.save()
 
     assert approve_posts(cfg, ids, now=FIXED_DT).ok is True
-    _assert_account_spread(cfg, ids, min_gap_min=MIN_PER_ACCOUNT_GAP_MIN)
-
-
-def test_approve_with_hook_spread_wins_over_identical_futures(tmp_path, monkeypatch):
-    """Same lockstep fixture as bulk approve: still-future mint times must be respread."""
-    monkeypatch.setenv("FANOPS_POSTER", "dryrun")
-    monkeypatch.setenv("FANOPS_CREATIVE_VARIATION", "0")
-    cfg = Config(root=tmp_path)
-    _seed_accounts(cfg)
-    led = Ledger.load(cfg)
-    clip = _seed_clip(led)
-    future_iso = iso_z(FIXED_DT + timedelta(hours=12))
-    ids = []
-    for k in range(4):
-        pid = f"p_hook_{k}"
-        led.add_post(
-            Post(
-                id=pid,
-                parent_id=clip.id,
-                account="a",
-                account_id="ia",
-                platform=Platform.instagram,
-                caption="a",
-                state=PostState.awaiting_approval,
-                scheduled_time=future_iso,
-                media_urls=["file:///clip_1_9x16.mp4"],
-                public_url="https://www.instagram.com/p/sweep/",
-            )
-        )
-        ids.append(pid)
-    led.save()
-
-    assert approve_with_hook(cfg, clip.id, now=FIXED_DT).ok is True
     _assert_account_spread(cfg, ids, min_gap_min=MIN_PER_ACCOUNT_GAP_MIN)
 
 

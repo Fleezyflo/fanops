@@ -417,10 +417,10 @@ def _ig_offlock(cfg, *, pid, state, public_url=None, hook=None, seed=False):
         state=state,
         post_type="post",
         public_url=public_url,
-        media_urls=["https://media.zernio.com/m/x.mp4"],
         created_at="2026-06-01T00:00:00Z",
         scheduled_time="2026-06-02T18:00:00Z",
     )
+    led.clips[clip_id].media_url = "https://media.zernio.com/m/x.mp4"
     led.add_post(post)
     led.save()
     return led, clip_id, post

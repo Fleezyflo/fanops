@@ -46,7 +46,7 @@ construction (`_framing_runtime_or_raise`), and `render_account_cut` no longer s
 `subject_focus` / `motion_saliency`, which reuse `_rt.detector` (or `_rt.cv2` for saliency). A genuine
 detection miss still returns `(None,None,None)` centered; a broken prerequisite never reaches that path.
 
-**Production defect this exposed and fixed:** `clip.render_account_cut`'s outer
+**Production defect this exposed and fixed:** `clip.render_account_cut`'s (since removed) outer
 `except Exception: return False, None` was SWALLOWING the prerequisite refusal into a centered fail-open. It
 now `except ToolchainMissingError: raise` before the broad catch (only ffmpeg/parse failures fail open).
 `render_moment` and `_supercut_span_entries` already propagate.

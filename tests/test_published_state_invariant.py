@@ -299,6 +299,7 @@ def test_publish_one_parks_post_without_url_in_needs_reconcile(tmp_path, monkeyp
     f.write_bytes(b"V")
     led = Ledger.load(cfg)  # ...so load AFTER it, or this save drops the clip again
     led.clips[clip.id].path = str(f)
+    led.clips[clip.id].media_url = "https://media.zernio.com/m/x.mp4"
     led.add_post(
         Post(
             id="post_g",
@@ -310,7 +311,6 @@ def test_publish_one_parks_post_without_url_in_needs_reconcile(tmp_path, monkeyp
             state=PostState.queued,
             post_type="post",
             created_at="2026-06-01T00:00:00Z",
-            media_urls=["https://media.zernio.com/m/x.mp4"],
         )
     )
     led.save()

@@ -19,8 +19,6 @@ from fanops.models import (
     Platform,
     Post,
     PostState,
-    Render,
-    RenderState,
     Source,
 )
 
@@ -195,9 +193,8 @@ def test_per_account_column_a11y(tmp_path):
     assert 'aria-label="markmakmouly instagram' in html and 'aria-label="perca.late instagram' in html
 
 
-def test_card_shows_per_account_length_cut_and_framing(tmp_path):
-    # M3a: the operator SEES the per-account differentiation — clip LENGTH band, a CUT marker for a genuine
-    # per-account cut, and the pinned FRAMING — rendered on the surface in the Review HTML.
+def test_card_shows_per_account_length_and_framing(tmp_path):
+    # M3a: the operator SEES the clip LENGTH band and the pinned FRAMING on the surface in the Review HTML.
     cfg = Config(root=tmp_path)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(
@@ -227,18 +224,6 @@ def test_card_shows_per_account_length_cut_and_framing(tmp_path):
         )
     )
     led.add_clip(Clip(id="clip_1", parent_id="mom_1", path=str(r), aspect=Fmt.r9x16, state=ClipState.queued))
-    led.add_render(
-        Render(
-            id="r1",
-            clip_id="clip_1",
-            account="long",
-            surface_key="long/instagram",
-            hook_text="H",
-            path=str(r),
-            state=RenderState.rendered,
-            is_account_cut=True,
-        )
-    )
     led.add_post(
         Post(
             id="p_long",
@@ -248,7 +233,6 @@ def test_card_shows_per_account_length_cut_and_framing(tmp_path):
             platform=Platform.instagram,
             caption="c",
             state=PostState.awaiting_approval,
-            render_id="r1",
             clip_profile="long",
             scheduled_time=_z(NOW + timedelta(hours=5)),
         )
@@ -258,5 +242,4 @@ def test_card_shows_per_account_length_cut_and_framing(tmp_path):
     # S4: the surface-spec now renders via the shared _prov cause_chip macro — each chip carries its WHY.
     assert "28–45s" in html  # the long band length label (value)
     assert "long long" in html  # length cause — the account pins long
-    assert "long&#39;s own cut" in html  # the cut chip's cause (genuine per-account render)
     assert ">top " in html and "long top" in html  # framing chip value + its cause

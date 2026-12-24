@@ -44,7 +44,15 @@ def _seed_queued(cfg, pid="p1", cid="c1"):
         led.add_moment(
             Moment(id="mom_1", parent_id="src_1", start=0.0, end=7.0, reason="worth posting", state=MomentState.clipped)
         )
-        led.add_clip(Clip(id=cid, parent_id="mom_1", path=str(f), state=ClipState.queued))
+        led.add_clip(
+            Clip(
+                id=cid,
+                parent_id="mom_1",
+                path=str(f),
+                state=ClipState.queued,
+                media_url="https://media.zernio.com/m/v.mp4",
+            )
+        )
         led.add_post(
             Post(
                 id=pid,
@@ -57,7 +65,6 @@ def _seed_queued(cfg, pid="p1", cid="c1"):
                 state=PostState.queued,
                 post_type="post",
                 created_at="2026-07-16T13:31:00Z",
-                media_urls=["https://cdn/v.mp4"],
             )
         )
 

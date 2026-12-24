@@ -1,6 +1,6 @@
 # src/fanops/ledger.py
 """Single source of truth: SQLite/WAL ledger at 00_control/ledger.sqlite (SCHEMA_VERSION-stamped), git-versioned.
-Persists 7 id->unit (model) maps — sources, moments, clips, posts, batches, renders, imported_media — plus 2 non-unit scalar/plain-dict maps: tag_log
+Persists 6 id->unit (model) maps — sources, moments, clips, posts, batches, imported_media — plus 2 non-unit scalar/plain-dict maps: tag_log
 ("account|clip_id" -> ISO tag time) and variant_streaks ("account|platform" -> streak dict). Keep this
 inventory in sync with _to_doc() / _save_unlocked (the serialization truth) whenever a map is added/removed.
 Writes are ATOMIC (one BEGIN IMMEDIATE txn over the rows that changed) so the 're-run advance()'
@@ -45,7 +45,6 @@ from fanops.models import (
     MomentState,
     Post,
     PostState,
-    Render,
     Source,
     SourceState,
     validate_account_handle,
@@ -275,15 +274,11 @@ SCHEMA_VERSION = 12
 # v3 -> v4 (P3): back-fill a single 'legacy' metrics_series row for posts that already carry metrics.
 # v4 -> v5 (Account-First Studio): inject the new top-level batches map (additive; batch_id rides the
 # pydantic default on Source/Post, so NO row backfill — byte-for-byte the v1->v2 stitch_plans injection).
-# v5 -> v6 (per-account Render foundation): inject the new top-level renders map (additive; render_id rides
-# the pydantic default on Post, so NO row backfill — same injection shape). The Render entity is the
-# per-account shippable artifact; old ledgers load with renders={} and render_id None (byte-identical).
+# v5 -> v6: inject the top-level renders map. Nothing fills or reads it any more.
 # v6 -> v7 (M4 filing/naming/tracking): inject the new top-level selection_facts map (additive; the durable
 # audit record of WHICH account got WHICH moment and WHY — Moment.affinities is non-durable). NO row backfill
 # (nothing wrote facts pre-v7); old ledgers load with selection_facts={} — same injection shape as v5/v6.
-# v7 -> v8 (P3 shipped-provenance): the 2 new Render scalars (hook_source, cut_seconds) ride pydantic defaults
-# on the Render model — NO top-level map to inject, NO row backfill. IDENTITY stamp (the v0->v1 baseline shape);
-# registered so _migrate's hop-chain has no gap. Old renders load with hook_source=none / cut_seconds=None.
+# v7 -> v8: IDENTITY stamp (the v0->v1 baseline shape), registered so _migrate's hop-chain has no gap.
 # v8 -> v9 (RF1 account-first differentiation): inject the new top-level account_selections map (additive; the
 # durable, account-owned crosspost-gate input — (source, account) -> moment_ids + method, replacing the
 # non-durable Moment.affinities filter-tag). NO row backfill in Task 1 (scaffold); the decided default for
@@ -471,9 +466,6 @@ class Ledger:
         self.variant_streaks: dict[str, dict] = {}  # "account|platform" -> streak dict; nothing writes it any more
         self.batches: dict[str, Batch] = {}  # Account-First Studio: named, account-targeted ingest groups
         # (5th id->unit map; additive). Empty until a named ingest mints one.
-        self.renders: dict[str, Render] = {}  # per-account Render foundation: the per-account shippable artifacts
-        # (6th id->unit map; additive). Empty until crosspost mints one.
-        # Content-addressed by (clip_id, hook_text).
         self.imported_media: dict[str, ImportedMedia] = {}  # ledger-rebuild: live IG posts PROBED from the platform
         # with NO clip lineage (9th id->unit map; additive). Keyed by the Graph
         # media_id (the natural key). Empty until the projection imports one (M2);
@@ -512,7 +504,6 @@ class Ledger:
             self.tag_log = raw.get("tag_log", {})
             self.variant_streaks = raw.get("variant_streaks", {})
             self.batches = {k: Batch(**v) for k, v in raw.get("batches", {}).items()}
-            self.renders = {k: Render(**v) for k, v in raw.get("renders", {}).items()}
             self.imported_media = {k: ImportedMedia(**v) for k, v in raw.get("imported_media", {}).items()}
         except (AttributeError, LookupError, TypeError, ValueError) as e:
             raise ControlFileError(f"{self.cfg.ledger_path.name} invalid: {_reason(e)}") from e
@@ -571,7 +562,6 @@ class Ledger:
             "tag_log": self.tag_log,
             "variant_streaks": self.variant_streaks,
             "batches": {k: v.model_dump() for k, v in self.batches.items()},
-            "renders": {k: v.model_dump() for k, v in self.renders.items()},
             "imported_media": {k: v.model_dump() for k, v in self.imported_media.items()},
         }
 
@@ -667,15 +657,9 @@ class Ledger:
     def add_post(self, p: Post) -> None:
         self.posts.setdefault(p.id, p)
 
-    def add_render(self, r: Render) -> None:
-        self.renders.setdefault(r.id, r)  # first-write-wins (content-addressed dedup)
-
-    def get_render(self, rid: str):
-        return self.renders.get(rid)
-
     def add_imported_media(self, im: ImportedMedia) -> None:
         self.imported_media[im.media_id] = (
-            im  # ledger-rebuild: UPSERT by media_id — a live re-pull carries fresher metrics that WIN (latest snapshot; NOT render's first-write dedup)
+            im  # ledger-rebuild: UPSERT by media_id — a live re-pull carries fresher metrics that WIN (latest snapshot)
         )
 
     def get_imported_media(self, media_id: str):
@@ -795,10 +779,6 @@ class Ledger:
     def posts_of_account(self, handle: str) -> list[Post]:
         return [p for p in self.posts.values() if p.account == handle]
 
-    # NB: a per-account `renders_of_account` was removed (audit) — it had ZERO production callers and
-    # under-reported a render shared via cross-account REUSE (a reused render keeps its origin `account`,
-    # so a naive `r.account == handle` scan misses it). Re-add a CORRECT (surface-keyed) version if a
-    # consumer ever needs it; don't resurrect the buggy scan.
     def review_posts(self) -> list[Post]:
         """The ONE definition of "needs the operator": an awaiting_approval post whose lineage is still live
         (`can_promote`). No other condition. Every operator-facing surface consumes this — a raw

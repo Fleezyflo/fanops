@@ -28,7 +28,16 @@ def _persist_queued(cfg, pid="p1", cid="c1", when="2020-01-01T00:00:00Z"):
         led.add_moment(
             Moment(id="mom_1", parent_id="src_1", start=0.0, end=7.0, reason="worth posting", state=MomentState.clipped)
         )
-        led.add_clip(Clip(id=cid, parent_id="mom_1", path=str(f), state=ClipState.queued))
+        # Uploaded already: this test proves the LOCK property, not the uploader.
+        led.add_clip(
+            Clip(
+                id=cid,
+                parent_id="mom_1",
+                path=str(f),
+                state=ClipState.queued,
+                media_url="https://media.zernio.com/m/v.mp4",
+            )
+        )
         led.add_post(
             Post(
                 id=pid,
@@ -37,9 +46,6 @@ def _persist_queued(cfg, pid="p1", cid="c1", when="2020-01-01T00:00:00Z"):
                 account_id="98432",
                 platform=Platform.instagram,
                 caption="ship it",
-                # already-http media -> _ensure_media passes it through (no live upload to
-                # Zernio); the test proves the LOCK property, not the uploader.
-                media_urls=["https://h/v.mp4"],
                 scheduled_time=when,
                 state=PostState.queued,
                 public_url="https://www.instagram.com/reel/AAA/",

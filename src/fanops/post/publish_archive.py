@@ -61,7 +61,6 @@ def _archive_published(cfg: Config, post: Post) -> None:
             "scheduled_time": post.scheduled_time,
             "created_at": post.created_at,
             "published_at": post.published_at,
-            "render_id": post.render_id,
             "hook": hook,
             "media": (post.media_urls[0] if post.media_urls else None),
         }

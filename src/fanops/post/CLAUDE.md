@@ -50,6 +50,9 @@ reason's leading token (`tests/test_hook_hold.py`).
 No recaption from `moment.hook`. No HOLD of already-minted rows (`ingest_captions`
 tags-only HOLD is ingest, not send).
 
+**Media — one file.** A post's video is its clip's file. `_ensure_media` uploads it once per clip and puts the address on the
+post; an address the post still carries from an earlier attempt is not used (`tests/test_publish_media.py`).
+
 **Media — Zernio `mediaItems`.** `build_zernio_payload` raises `ValueError` matching `no media` when
 `media_urls` is empty (`test_payload_omits_media_when_none`). Queued rows are `media_urls=[]` until
 `_ensure_media`. `_publish_one` maps that `ValueError` to `failed`/`bad_payload`. A 400 is already
@@ -57,8 +60,7 @@ tags-only HOLD is ingest, not send).
 in `platforms[].platformOptions`, flat camelCase (`zernio.py::_tiktok_options`); v1's nested `tiktokSettings` answers 400.
 
 **Media — YouTube.** A direct provider (`providers.py::is_direct`) uploads the local file itself: `_ensure_media` sets
-`post.media_urls` to the `file://` of the post's own render, else its clip, and never writes `Clip.media_url` or
-`Render.media_url`, which cache Zernio's uploads.
+`post.media_urls` to the `file://` of the post's clip and never writes `Clip.media_url`, which caches Zernio's upload.
 
 ## Publish handshake (`_publish_one`, `run.py::_publish_one`)
 
@@ -132,8 +134,7 @@ protocol (`publish(led, post_id) -> Ledger`). `dryrun.py` does not import them, 
   `DryRunPoster` when live (`post/__init__.py::get_poster`). These are NOT in `providers.py`.
 - **`providers.py` is a false dead-code source.** It resolves backends via lazy in-function import lambdas
   (`providers.py::_zernio_poster`, `providers.py::_youtube_poster`, `providers.py::_dryrun_poster`, and the uploaders `providers.py::_zernio_uploader`, `providers.py::_local_file`, `providers.py::_dryrun_uploader`). The
-  name-based call graph flags every one "zero callers" — all FALSE POSITIVES. Same for
-  `post/compress.persist_post_shrink` (lazy-imported in `studio/actions_publish.py::publish_now`). Never declare a `post/` function
+  name-based call graph flags every one "zero callers" — all FALSE POSITIVES. Never declare a `post/` function
   dead without grepping for its lazy-import site. `DryRunPoster.publish` is effectively unreached post-M1 but is
   RETAINED as the `Poster`-protocol fallback — keep it.
 

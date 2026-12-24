@@ -88,20 +88,12 @@
   "useful": "Partly. It works, but the logger already copies `run/gates_blocked` and `learn/auth_error` to stderr, so both sentences say it a second time. Returning the summary alone would do."
  },
  "class:fanops.config.Config": {
-  "hash": "977c45fde6dab431ec9b0a2e2f505fa63a80f3d6fb90ceaccbec2188fe0837ce",
+  "hash": "76ecac76b69e1d239fc268af2dbad1f78d0724208264822102b539519b695c38",
   "stage": "config",
   "works": "The object that carries those paths and properties, the environment they are read from, the parsed `settings` and the `host`. Its root comes from an argument, FANOPS_ROOT or the current folder.",
   "used": "Made at the start of every command, tick and request.",
   "result": "Every path and switch goes through it.",
   "useful": "Yes. It has grown to well over a thousand lines, half of them the history of each switch. That history hides which switches still do something."
- },
- "class:fanops.crosspost.RenderPlan": {
-  "hash": "4c387ab2059cd46d5f458cbd77e8264fa0f484b3e9bc40e607172dd6205b8e6c",
-  "stage": "clip-render",
-  "works": "The outcome of rendering a file for one account: its id, path, length and where the hook came from.",
-  "used": "Only `render_moment_file` returns it, and only tests call that.",
-  "result": "Nothing.",
-  "useful": "No. Approval no longer renders anything. It can go together with `render_moment_file` and `render_spec`."
  },
  "class:fanops.daemon.DeployRefused": {
   "hash": "cd7bb0f8aba51d1def8d0c424bb4001f95e09422172ce817c2034716a2da9b08",
@@ -174,14 +166,6 @@
   "used": "`ingest.download_url` raises it. `fanops pull` exits with code 2, and the link form on the Run page shows the reason.",
   "result": "A dead link says so instead of looking like an empty inbox.",
   "useful": "Yes. Before it, a failed download ended as `pulled -> 0 sources`, which reads like success."
- },
- "class:fanops.errors.HookBurnError": {
-  "hash": "b3cd7b605db6ccdea9e5098f22e63f430a7069b9691519945224863bf31567ed",
-  "stage": "review",
-  "works": "Raised when an approval that restores a removed hook re-renders the clip, and the render fails or comes back without the hook. The approval is rolled back.",
-  "used": "`actions_approve.approve_with_hook` raises and catches it, behind the route `/posts/approve-with-hook/<clip_id>`. No page links to that route.",
-  "result": "Nothing. The Review page stopped offering this approval.",
-  "useful": "No. The docstring of `approve_with_hook` says so itself. The route, the function and this type can go together."
  },
  "class:fanops.errors.LockBusyError": {
   "hash": "6dd01669cdfc962509ffed15e8b6877021a4521d0c52916c72ec93992728abcf",
@@ -560,12 +544,12 @@
   "useful": "Yes. The order \"commit first, then move\" hangs on it."
  },
  "class:fanops.ledger.Ledger": {
-  "hash": "04272e93904dbc4e64fac01cb2557127b9907a12b0d54a3ddd1c7f51c5914fd3",
+  "hash": "e6e19862a775fed9ad9e2a4e31c52455a13fb809f4585a65463a530f57f2448a",
   "stage": "ledger",
-  "works": "Nine maps in memory with typed state setters. `approve_post` moves a reviewed post to the queue, `is_suppressed` says whether a lineage is dead, and `reconcile_moments` replaces a source's moments without deleting a protected post.",
+  "works": "Eight maps in memory with typed state setters. `approve_post` moves a reviewed post to the queue, `is_suppressed` says whether a lineage is dead, and `reconcile_moments` replaces a source's moments without deleting a protected post.",
   "used": "The tick, the Studio and the commands change it inside `Ledger.transaction`; pages use a `Ledger.load` without the lock. The keeper calls `migrate` through `python -m fanops.ledger migrate`. Migrations in the log: [[log:ledger/migrated]]. Clip files it failed to delete: [[log:ledger/cascade_unlink_failed]].",
   "result": "Keeps approved and published posts safe when a source is decided again, and keeps unapproved posts out of publishing.",
-  "useful": "Yes. Every stage depends on it. Its weak spot is cost: each load and each save handles every row, so both slow down as the history grows. No caller outside tests: `add_render`, `get_imported_media`, `posts_of_account`, `is_retired_moment`, `is_retired_source`, `rebuild_catalog`, `batches_for_account`. Nothing writes `variant_streaks` any more."
+  "useful": "Yes. Every stage depends on it. Its weak spot is cost: each load and each save handles every row, so both slow down as the history grows. No caller outside tests: `get_imported_media`, `posts_of_account`, `is_retired_moment`, `is_retired_source`, `rebuild_catalog`, `batches_for_account`. Nothing writes `variant_streaks` any more."
  },
  "class:fanops.ledger._NewerSchema": {
   "hash": "8946f9d4a96e8fd4f7ce5fcd145e988bd52bb3cd830f1f22ea1850af28439fc8",
@@ -632,7 +616,7 @@
   "useful": "Partly. It only guards against a future caller that forgets to ask. The real confirm is the typed word in the Studio or the long flag on the command."
  },
  "class:fanops.ledger_wipe.WipePlan": {
-  "hash": "9a0c8a1e0aa2031e5dc3b5fdd6255f7b6e2512b041427740dda7243492960518",
+  "hash": "dae497a520a6397d51626dc77c0f88857c3e9f877101c4b64a7252ecc169a64b",
   "stage": "ledger",
   "works": "The sets of ids a wipe would remove, one per ledger map, plus the posts it keeps. It is computed from the ledger and writes nothing.",
   "used": "The preview counts it, `execute_wipe` deletes by it, and `_cap_plan` keeps the delete inside the plan the operator saw.",
@@ -847,14 +831,6 @@
   "result": "Clips fill a phone screen.",
   "useful": "Partly. Only `9:16` can reach a published post. The other two serve Facebook and Twitter, which no service publishes."
  },
- "class:fanops.models.HookSource": {
-  "hash": "5621e33e3b5fe51fa16a5c62fd8026bd2139e96b5c69abea4c04e30352d56c70",
-  "stage": "clip-render",
-  "works": "Three labels for where a render's hook came from: `per_account`, `shared_fallback` or `none`.",
-  "used": "It is a field of `Render`. Only `crosspost.render_moment_file` sets it, and only tests call that function.",
-  "result": "Nothing.",
-  "useful": "No. `per_account` belongs to a hook map that is gone, and no production code creates the `Render` that would carry a label."
- },
  "class:fanops.models.ImportedMedia": {
   "hash": "62e2b391232e4dab672b86f91a2edbd7d59dfb0ee8c02329730b8bd501c8a4fc",
   "stage": "metrics",
@@ -936,12 +912,12 @@
   "useful": "Partly. No service publishes `facebook` or `twitter` (`config._BACKEND_PLATFORMS`), yet the Go-Live form for a new account still offers both."
  },
  "class:fanops.models.Post": {
-  "hash": "6b7b1f4cc15fbf192e91254673efbf3e291f0da48f7733364e29ee32b4017a83",
+  "hash": "bd6370a8fa91d771a9fff4f824a201e4536903e1394b3a74979512197f6994c0",
   "stage": "ledger",
   "works": "One clip on one account and platform: caption, time, state, the service's id, the public link and the metrics over time. A validator refuses `published` without an https link.",
   "used": "Crosspost and the Studio's repost actions create it. Publish, reconcile and metrics fill it in. The ledger holds [[rows:posts]] of them.",
   "result": "The unit that is approved, published and measured.",
-  "useful": "Yes. Publishing and results both work on it. `postiz_state`, `ig_confirm_failopen_count`, `publish_hour` and `publish_dow` stay only so old rows load, and `render_id` is empty on every new post."
+  "useful": "Yes. Publishing and results both work on it. `postiz_state`, `ig_confirm_failopen_count`, `publish_hour` and `publish_dow` stay only so old rows load."
  },
  "class:fanops.models.PostState": {
   "hash": "95a437c1519a3f26756fda52a3300ab4970f43106cf7b0dc56ac737672edeaf1",
@@ -950,22 +926,6 @@
   "used": "Publishing takes only `queued` posts. Awaiting approval: [[rows:posts.awaiting_approval]]; queued: [[rows:posts.queued]]; analyzed: [[rows:posts.analyzed]].",
   "result": "Nothing is published without approval, and an unclear send is checked before it is sent again.",
   "useful": "Yes. Publishing rests on it. `error` has readers and no writer. `retired` is set only by hand now, through `fanops resolve`."
- },
- "class:fanops.models.Render": {
-  "hash": "af1fc03d4cb3680e2d97bfdd3bc59ca519a2eb9f4b15f896dc8fa30e8a22162a",
-  "stage": "clip-render",
-  "works": "A per-account video file with its own hook, path, upload link and state, meant to be the thing an account ships.",
-  "used": "The ledger loads the table, which holds [[rows:renders]] rows. `Ledger.add_render` has only test callers, and crosspost creates every post with `render_id` None.",
-  "result": "Nothing. Posts ship the shared `Clip`.",
-  "useful": "No. The branches for it in publish, compress, readiness, `gc` and the wipe have no row to work on, and can go with it."
- },
- "class:fanops.models.RenderState": {
-  "hash": "9cd462fedddb4cce98974888de2a112469ccdb6e250c996328e86d59bdbbded7",
-  "stage": "clip-render",
-  "works": "Five states for a per-account `Render`. A render is born `rendered`, and nothing moves it on.",
-  "used": "Only `views_schedule.publish_readiness` reads it, for a post that has a `render_id`, and no new post gets one.",
-  "result": "Nothing.",
-  "useful": "No. Its own comment says no driver advances it, and no production code creates a `Render`."
  },
  "class:fanops.models.Source": {
   "hash": "8a226f209f05ff63f4c81de286c94e40503e7728dd12a103ec2f4ae52a89c743",
@@ -1368,7 +1328,7 @@
   "useful": "Yes. It says once that many scores are partial, instead of marking every row."
  },
  "class:fanops.studio.views_posted.PostedRow": {
-  "hash": "3dede9688acdbc2612196faeeb0178ad97544fa642135fc74bf45b7784ade630",
+  "hash": "f9440d4c913a9c9b52954ab117ffd3ff0820385bf6b0bcad1345caf7bf247b1a",
   "stage": "metrics",
   "works": "One sent post: link, times, numbers, hook, batch and how it compares with posts of the same clip.",
   "used": "Built for each row of Results.",
@@ -1400,7 +1360,7 @@
   "useful": "No. Either include rendered moments or remove the view together with its four routes."
  },
  "class:fanops.studio.views_review.MatrixCell": {
-  "hash": "0a7c9ad0cc90e66c6ccc70eac3fde4c0d8acf0ab416e13720aeb30b4d4c3d00d",
+  "hash": "1f16247270732819e1852cb7881398178ad3aed6ad711d7d9151115f199382b3",
   "stage": "review",
   "works": "One moment on one account and platform: its posts, state, hook and player.",
   "used": "Built for the grid view.",
@@ -1440,12 +1400,12 @@
   "useful": "Yes. The reason for the pick is on it, which is what one needs to judge the pick."
  },
  "class:fanops.studio.views_review.SurfacePost": {
-  "hash": "39679f22491f706d38e9258add45a84a517c4b819a10865056ea64777e1d067f",
+  "hash": "fcf0fc3d977ab51359989edfca52d4477c923c5788155cf952318b8c783ae2ad",
   "stage": "review",
   "works": "One waiting post as Review shows it: text, tags, time, player, hook, and why it was made this way.",
   "used": "Built for every post on a card or in the feed.",
   "result": "What the operator judges by.",
-  "useful": "Partly. `length_label` is wrong for most posts, and the fields about an account's own cut are never filled."
+  "useful": "Partly. `length_label` is wrong for most posts."
  },
  "class:fanops.studio.views_review.TagMetric": {
   "hash": "f279b41946d13b233d3df62ed582a2b8a147ac6c370f78e71beaecfdb225d1c5",
@@ -1512,7 +1472,7 @@
   "useful": "Yes. Posts in flight are visible beside the plan."
  },
  "class:fanops.studio.views_schedule.ScheduleRow": {
-  "hash": "3c3bbcba4c70d288eb2bfe42b4f8fa7ce6ceeb01d59df0e1072ca2c24b8e301a",
+  "hash": "579a159ee75f441c9353d0cc363ddb920f12c0f360a99bfdd78720e0b94d0427",
   "stage": "schedule",
   "works": "One approved post: time, account, channel, caption, hook, provider, and the reason when it will not be sent.",
   "used": "Built for each row of Schedule.",
@@ -2038,30 +1998,6 @@
   "used": "Used by `test_persona_facts_does_not_read_measurement_cache`.",
   "result": "None directly.",
   "useful": "Partly. It lists fields by hand, so a new field of the real persona would go unnoticed."
- },
- "class:tests.test_fail_open_logging.test_preview_media_returns_none_when_no_artifact._Clip": {
-  "hash": "7205da3fe50ca55aa7f24c7b4649dc22664daed18aff4970d7afef0d65c8c80a",
-  "stage": "health",
-  "works": "A clip without a file.",
-  "used": "Used by `test_preview_media_returns_none_when_no_artifact`.",
-  "result": "None directly.",
-  "useful": "Partly. The real model is as easy to build and would follow its changes."
- },
- "class:tests.test_fail_open_logging.test_preview_media_returns_none_when_no_artifact._Led": {
-  "hash": "4ae84a23665516c5b9fd4c59c9dfb4aef969c69addf42c3bcec34caaf1e90c95",
-  "stage": "health",
-  "works": "A ledger holding that clip and post.",
-  "used": "Used by `test_preview_media_returns_none_when_no_artifact`.",
-  "result": "None directly.",
-  "useful": "Partly. It serves a function that only tests call."
- },
- "class:tests.test_fail_open_logging.test_preview_media_returns_none_when_no_artifact._Post": {
-  "hash": "49f40962fd99242d1a2896fab3d32da773a253228b76ff9137f9cd7ba5ebf54d",
-  "stage": "health",
-  "works": "A post without a stored file.",
-  "used": "Used by `test_preview_media_returns_none_when_no_artifact`.",
-  "result": "None directly.",
-  "useful": "Partly. The real model is as easy to build."
  },
  "class:tests.test_fanops_hashtags.test_partial_progress_then_login_required_still_arms_a_cooldown._DeadAfterFirst": {
   "hash": "94c9458569dca898b0c0abe984e7143744580da514761d5ea9a7444a4d368412",
@@ -2591,54 +2527,6 @@
   "result": "None directly.",
   "useful": "Partly. It does its job. `subprocess.CompletedProcess` from the standard library is the same thing, and other tests already use it."
  },
- "class:tests.test_overlay.test_burn_hook_only_atomic_no_partial_on_crash.boom.R": {
-  "hash": "cc6dcec18847cf99c31552abeb8753036a9529dd6e6c9579ea5a5cb19ca06584",
-  "stage": "clip-render",
-  "works": "Stands in for a finished program: a list of ffmpeg filters.",
-  "used": "Used by `test_burn_hook_only_atomic_no_partial_on_crash`.",
-  "result": "None directly.",
-  "useful": "No. It serves `burn_hook_only`, which only tests call."
- },
- "class:tests.test_overlay.test_burn_hook_only_builds_hook_ass_and_cmd.fake_run.R": {
-  "hash": "e8c8fccb2a1ff2e5bffec95e29902b161de5bb60d564b2ee22eb669b11f18292",
-  "stage": "clip-render",
-  "works": "Stands in for a finished program: a list of ffmpeg filters.",
-  "used": "Used by `test_burn_hook_only_builds_hook_ass_and_cmd`.",
-  "result": "None directly.",
-  "useful": "No. It serves `burn_hook_only`, which only tests call."
- },
- "class:tests.test_overlay.test_burn_hook_only_builds_hook_ass_and_cmd.fake_run.R#2": {
-  "hash": "d20433d20f0087f8db0b016a43afc1b353cba176a16e34dc749a90cf50fa9abd",
-  "stage": "clip-render",
-  "works": "Stands in for a finished program: exit code zero and no output.",
-  "used": "Used by `test_burn_hook_only_builds_hook_ass_and_cmd`.",
-  "result": "None directly.",
-  "useful": "No. It serves `burn_hook_only`, which only tests call."
- },
- "class:tests.test_overlay.test_burn_hook_only_failopen_on_timeout.hung.R": {
-  "hash": "cc6dcec18847cf99c31552abeb8753036a9529dd6e6c9579ea5a5cb19ca06584",
-  "stage": "clip-render",
-  "works": "Stands in for a finished program: a list of ffmpeg filters.",
-  "used": "Used by `test_burn_hook_only_failopen_on_timeout`.",
-  "result": "None directly.",
-  "useful": "No. It serves `burn_hook_only`, which only tests call."
- },
- "class:tests.test_overlay.test_burn_hook_only_failopen_when_no_textfilter.fake_run.R": {
-  "hash": "c712ad3d2a9771b373a0e305d993808fc11dc8d4d8b9fc325c1802941ea2c504",
-  "stage": "clip-render",
-  "works": "Stands in for a finished program: a list without the text filter.",
-  "used": "Used by `test_burn_hook_only_failopen_when_no_textfilter`.",
-  "result": "None directly.",
-  "useful": "No. It serves `burn_hook_only`, which only tests call."
- },
- "class:tests.test_overlay.test_burn_hook_only_failopen_when_no_textfilter.fake_run.R#2": {
-  "hash": "3c0cc404bdd9915bf6be346c0d1055aff8c4fec4cb3c743ac670ffff3ae4b0e6",
-  "stage": "clip-render",
-  "works": "Stands in for a finished program: exit code zero and no output.",
-  "used": "Used by `test_burn_hook_only_failopen_when_no_textfilter`.",
-  "result": "None directly.",
-  "useful": "No. It serves `burn_hook_only`, which only tests call."
- },
  "class:tests.test_overlay.test_ffmpeg_has_textfilter_is_cached._R": {
   "hash": "8f33547622182ec910e8ac53ebc7d2520ca63d9fd23983ed04132d94e469c9a3",
   "stage": "clip-render",
@@ -3087,14 +2975,6 @@
   "result": "None directly.",
   "useful": "Yes. It is one method."
  },
- "class:tests.test_publish_post.test_variant_render_uploaded_once_across_two_publishes._R": {
-  "hash": "1cf39c4d448831eb7eff13d12419f35f3511843a9c1ec6c9e778355113182b3e",
-  "stage": "publish",
-  "works": "Stands in for an HTTP answer with a status, a body and a text.",
-  "used": "Used by `test_variant_render_uploaded_once_across_two_publishes`.",
-  "result": "None directly.",
-  "useful": "No. It repeats the class at the top of the same file, for a kind of render that production never makes."
- },
  "class:tests.test_publish_transient_network._R": {
   "hash": "7758b87147924cb621b3b5bd450d5f40f55d0c5ced672c8e6c3162fb508f7a98",
   "stage": "publish",
@@ -3238,62 +3118,6 @@
   "used": "Used by several tests of its file, such as `test_a_dominant_host_without_a_track_is_never_reclassified_as_a_pair`.",
   "result": "None directly.",
   "useful": "Partly. The same class stands in several framing test files."
- },
- "class:tests.test_render_account_cut._capturing_run.run.R": {
-  "hash": "05280876f89f4f2828da260f328997db31bf25d1828ff13d3325185c79549b83",
-  "stage": "clip-render",
-  "works": "Stands in for a finished program: a list of ffmpeg filters.",
-  "used": "Used by `_capturing_run`.",
-  "result": "None directly.",
-  "useful": "No. It goes with its file."
- },
- "class:tests.test_render_account_cut._capturing_run.run.R#2": {
-  "hash": "fbe5fdfb9c8dfa2d51d83c631acc1bb28fa49efdc87ec9598b40df3048dac579",
-  "stage": "clip-render",
-  "works": "Stands in for a finished program: exit code zero and no output.",
-  "used": "Used by `_capturing_run`.",
-  "result": "None directly.",
-  "useful": "No. It goes with its file."
- },
- "class:tests.test_render_account_cut.test_cut_fail_open_on_nonzero_rc.bad_run.R": {
-  "hash": "cc6dcec18847cf99c31552abeb8753036a9529dd6e6c9579ea5a5cb19ca06584",
-  "stage": "clip-render",
-  "works": "Stands in for a finished program: a list of ffmpeg filters.",
-  "used": "Used by `test_cut_fail_open_on_nonzero_rc`.",
-  "result": "None directly.",
-  "useful": "No. It goes with its file."
- },
- "class:tests.test_render_account_cut.test_cut_fail_open_on_nonzero_rc.bad_run.R#2": {
-  "hash": "6af3a18f82438fec462a5a209c867f668b1fc26348c5812b4c59a800de2ac452",
-  "stage": "clip-render",
-  "works": "Stands in for a finished program: exit code one and an error text.",
-  "used": "Used by `test_cut_fail_open_on_nonzero_rc`.",
-  "result": "None directly.",
-  "useful": "No. It goes with its file."
- },
- "class:tests.test_render_account_cut.test_render_moment_file_fail_open_burn.run.R": {
-  "hash": "cc6dcec18847cf99c31552abeb8753036a9529dd6e6c9579ea5a5cb19ca06584",
-  "stage": "clip-render",
-  "works": "Stands in for a finished program: a list of ffmpeg filters.",
-  "used": "Used by `test_render_moment_file_fail_open_burn`.",
-  "result": "None directly.",
-  "useful": "No. It goes with its file."
- },
- "class:tests.test_render_account_cut.test_render_moment_file_fail_open_burn.run.R#2": {
-  "hash": "ce32a7465737733964ce1a65f94a24dd01fc579e4caa3d3aeb95c6ce98124c73",
-  "stage": "clip-render",
-  "works": "Stands in for a finished program: exit code one and an error text.",
-  "used": "Used by `test_render_moment_file_fail_open_burn`.",
-  "result": "None directly.",
-  "useful": "No. It goes with its file."
- },
- "class:tests.test_render_account_cut.test_render_moment_file_fail_open_burn.run.R#3": {
-  "hash": "fbe5fdfb9c8dfa2d51d83c631acc1bb28fa49efdc87ec9598b40df3048dac579",
-  "stage": "clip-render",
-  "works": "Stands in for a finished program: exit code zero and no output.",
-  "used": "Used by `test_render_moment_file_fail_open_burn`.",
-  "result": "None directly.",
-  "useful": "No. It goes with its file."
  },
  "class:tests.test_render_atomicity.test_empty_rc0_rerender_does_not_adopt_prior_mp4.empty_ok.R": {
   "hash": "b44b663322f55e49be78fb753ca289a42611ce073139b79154cfb78ce78b2aa1",
@@ -3439,14 +3263,6 @@
   "result": "None directly.",
   "useful": "Yes. It uses the real Sentry library up to the last step."
  },
- "class:tests.test_shipped_provenance.test_hook_source_shared_fallback._ffmpeg.R": {
-  "hash": "1d9897a8efc2b0b8e93eac46dca6f9b2d18f206178b9d093b9e1145ee7c66a6a",
-  "stage": "clip-render",
-  "works": "Stands in for a finished program: a list of ffmpeg filters.",
-  "used": "Used by `test_hook_source_shared_fallback`.",
-  "result": "None directly.",
-  "useful": "No. It goes with its file."
- },
  "class:tests.test_signals._energy_fake_run.R": {
   "hash": "e1a902a807026ca88e89e30a857706cbffad666766b118ab53d13ec9f7a413e4",
   "stage": "moments",
@@ -3492,14 +3308,6 @@
   "stage": "moments",
   "works": "Stands in for a finished program: ffmpeg's output about silences or cuts.",
   "used": "Used by `test_detect_signals_writes_sidecar_for_the_commit_pass`.",
-  "result": "None directly.",
-  "useful": "Partly. It does its job. `subprocess.CompletedProcess` from the standard library is the same thing, and other tests already use it."
- },
- "class:tests.test_smart_framing._capturing_run.run.R": {
-  "hash": "fbe5fdfb9c8dfa2d51d83c631acc1bb28fa49efdc87ec9598b40df3048dac579",
-  "stage": "clip-render",
-  "works": "Stands in for a finished program: exit code zero and no output.",
-  "used": "Used by `_capturing_run`.",
   "result": "None directly.",
   "useful": "Partly. It does its job. `subprocess.CompletedProcess` from the standard library is the same thing, and other tests already use it."
  },
@@ -4160,9 +3968,9 @@
   "useful": "Yes. It is the first thing to run when nothing comes out."
  },
  "cli:gc": {
-  "hash": "c032a268d5a13a16c046286d4fcd973f72df4d2372deb8dbe71dc5a973f22bfe",
+  "hash": "3e59e1c0536706777a17a515d2faf256e343cf5d94cddd9692ce3a46e15c0996",
   "stage": "ledger",
-  "works": "Deletes files older than `--keep-days`: clips that are retired and not live, unreferenced account renders and old dry-run payloads. Ledger rows stay.",
+  "works": "Deletes files older than `--keep-days`: clips that are retired and not live, and old dry-run payloads. Ledger rows stay.",
   "used": "By hand only, by design. It refuses fewer than one day.",
   "result": "Frees disk space for new renders.",
   "useful": "Partly. It should also free the files of clips that were sent, but it looks for a clip state that nothing sets. Those files are never removed, and they take most of the space."
@@ -4256,7 +4064,7 @@
   "useful": "No. The table is empty, one Graph account is configured, learning never reads it, and the Library's live view, which shows it, has hardly ever been opened."
  },
  "cli:paths-rebase": {
-  "hash": "9e4020215e4b43c8e5ca94b7ddea36148898dfd93e0a39cddc7a16f9b36ea6d6",
+  "hash": "6c630f51be3204c9c3008e6f0e4fa60487d3092e994442e9afb027f9eefb1bce",
   "stage": "ledger",
   "works": "Counts, and with `--apply` rewrites, absolute media paths in the ledger that point at an old data folder.",
   "used": "By hand, after the data folder was moved. No test calls the command.",
@@ -5016,7 +4824,7 @@
   "useful": "Yes. Captions and posts ask the same function, so the two cannot disagree about who gets a clip."
  },
  "module:fanops.cli": {
-  "hash": "1db7faf5f0543325be247f81843108ff0518e2938e238ec3ee9abe077c5aa254",
+  "hash": "b8151a274bba13fe0b7aad7bb910fc573c23a6c92d55037749442eb55c0a8525",
   "stage": "daemon-ops",
   "works": "`main` reads the arguments, loads `.env` over the shell and stops if it guessed another data folder than the daemon's; `cli_dispatch` then calls one `cmd_*` function. `cmd_run --loop` is the daemon: `_tick` writes health snapshots, runs one pass, logs a heartbeat and catches every error.",
   "used": "All three launchd agents start here; the other commands are typed by hand. Ticks started, by the log: [[log:run/tick]]. Ticks an error stopped: [[log:run/halted]].",
@@ -5048,15 +4856,15 @@
   "useful": "Yes. Nothing unattended happens anywhere else. Its steps share one fate: any error in the metric pull, except a refused key, also skips tag counting, relevance and account numbers. While the one learning step is off, winners are ranked only for a log line."
  },
  "module:fanops.clip": {
-  "hash": "e56279a60b4c86785888bcbcd2d6bc9b48a2faef8e00a87cd5fbc3197ab8e2da",
+  "hash": "7030613f346f469af046fecc2ae3a7cf6b3424dca6e5bdfb464c3ad964842116",
   "stage": "clip-render",
   "works": "`render_moment` works out the crop, writes the hook as a subtitle file, and compares a fingerprint with the last render. Only a change starts ffmpeg. A failed cut leaves a clip in `error`; a cut without its hook is marked, and its posts are held.",
   "used": "The tick renders decided moments, the Studio renders after a hook edit. A good render leaves no log line. Cut again because the hook was missing: [[log:clip/hook_rerendered]].",
   "result": "Makes every clip file that is posted.",
-  "useful": "Partly. Everything depends on it. But a pick with one range is cut as a supercut and loses the speaker track. A new hook on an old clip also moves its start. `render_account_cut`, a fifth of the file, is reached only by tests."
+  "useful": "Partly. Everything depends on it. But a pick with one range is cut as a supercut and loses the speaker track. A new hook on an old clip also moves its start."
  },
  "module:fanops.clip_ffmpeg": {
-  "hash": "23baf03fbf49251c2d317077d1732e7a81d864fcefb1254064824c60759f806d",
+  "hash": "496f65595ffa53c27e0951a46126002c5cd2da0b9eb154872a4b026ca6186c04",
   "stage": "clip-render",
   "works": "Builds the ffmpeg command for a plain cut, a cut per speaker, several ranges joined, or two people stacked. It writes a temporary file and swaps it in only when ffmpeg succeeded and the file is not empty.",
   "used": "`clip` runs it for every render. ffmpeg starts through `cfg.host`.",
@@ -5064,7 +4872,7 @@
   "useful": "Partly. It is needed. But when ffmpeg rejects the stacked or per-speaker cut, a simpler crop is made without a log line. And in a vertical video, a cut per speaker only joins pieces of the same full picture."
  },
  "module:fanops.config": {
-  "hash": "db7b055b80c8b45746ea5da409e1d1320a3153257442f3d138ce128d4590690e",
+  "hash": "66e4d900a9999517a592618ae853f4ae3a3cd42880e67907d1d4e0869ff6f96d",
   "stage": "config",
   "works": "Holds every path of the data folder and one property per setting, read fresh from `Config.env` at each access. It also resolves accounts into provider, clip length and framing.",
   "used": "Imported by almost every module. The daemon loads `.env` again in each tick, so a change applies without a restart.",
@@ -5096,12 +4904,12 @@
   "useful": "Yes. Two of its functions, `write_bytes_atomic` and `load_validated`, have only test callers. The docstring still describes the ledger's old JSON writer."
  },
  "module:fanops.crosspost": {
-  "hash": "610f0c77dd7fa3c819ba11d81cf530f8071f9b4fa40c6742dc6356522e5b6c3b",
+  "hash": "52ed260aaaeeb002797136bbdec551c66127be33d1eb4c4cc433d691f0d4d3d6",
   "stage": "review",
   "works": "For each captioned clip, `crosspost_clips` makes one post per account and platform that owns the clip's moment, in the state `awaiting_approval`. The id comes from clip and channel, so a second pass makes nothing twice. A clip longer than the platform allows is skipped.",
   "used": "The pass calls it after the captions. Channels it passed over: [[log:crosspost/skipped_surface]]. The Studio's cross-posting borrows `_clip_for_aspect`, and the plan code borrows `surface_time`.",
   "result": "Turns a finished clip into something the operator can approve.",
-  "useful": "Yes. Three weak spots: a channel without a caption is skipped for good, because the clip is marked `queued` anyway; hardly any post gets the artist mention; and `render_spec`, `RenderPlan` and `render_moment_file` serve renders per account, which only tests make."
+  "useful": "Yes. Two weak spots: a channel without a caption is skipped for good, because the clip is marked `queued` anyway; and hardly any post gets the artist mention."
  },
  "module:fanops.daemon": {
   "hash": "5fd8d820025b1fa4d5edc429ed3cf4a9788f611188c15b7ae8280206a7265e7a",
@@ -5144,7 +4952,7 @@
   "useful": "Partly. Its checks name real causes. But any open gate fails the report, however fresh, and the `crash-looping` verdict of `daemon.status` is ignored. It loads the ledger six times, and checks Zernio and claude again although `health_probes` does."
  },
  "module:fanops.errors": {
-  "hash": "2e940e8f1e853c6782baf0cf48152751a279de76a5a1399873a6b1a106de0d7b",
+  "hash": "8ba3bcd509deee01c49691d3948892d9181c33252d3c8b491461f1a4ed3d2c8a",
   "stage": "health",
   "works": "One exception type for each failure that callers treat differently, tuples that group them (`LEDGER_ERRORS`, `RENDER_ERRORS`), and `redact` and `scrub_signed` to blank out keys.",
   "used": "Almost every module imports it. `cli.main` turns these types into one line and an exit code; the tick and the Studio catch the groups.",
@@ -5184,7 +4992,7 @@
   "useful": "No. The search for a better first picture is no longer part of a render. Delete both modules together."
  },
  "module:fanops.framing": {
-  "hash": "e59ee1d0c751c2e73f5eda4f2a194825e703710ce1e89aee9778d81dc49bb40c",
+  "hash": "708066a8a138daac5932880797eadbc785c856107d4eab7636522d9c52f23abe",
   "stage": "clip-render",
   "works": "Takes nine pictures a second from a cut window and finds faces with the YuNet model. `_resolve` then chooses the crop: one face, a track of who speaks, the presenter of a video call, two people stacked, the centre of movement, or the middle.",
   "used": "`clip.render_moment` asks it for every render. Findings are kept per video in `04_agent_io/framing`. Its own warnings in the log: [[log:fanops.framing/log]].",
@@ -5344,12 +5152,12 @@
   "useful": "Partly. The model needs the stills. But they are made again for every question, while the ledger is locked, and the early run in `produce` saves nothing, because only the grid has a cache."
  },
  "module:fanops.ledger": {
-  "hash": "2b69cef154fb1b551ed2b32dda218b598bc5aeb9eb9dae5a00eb2d36939420c7",
+  "hash": "0c3dc8cff1da45ba93ef84fd4223c649865328d50ae2d02448006464e4daf382",
   "stage": "ledger",
   "works": "`Ledger.load` turns every row of `ledger.sqlite` into typed units, and `Ledger.transaction` holds one lock across load, change and save. `Ledger.migrate` brings the file to this code's version. The module also has the approval moves, the cascade deletes, the snapshots and the shared `_file_lock`.",
   "used": "The tick, the Studio and most commands read and write through it. It holds [[rows:posts]] posts, [[rows:clips]] clips and [[rows:moments]] moments.",
   "result": "Remembers which clips exist, what the operator approved and what was published, so each tick continues where the last one stopped.",
-  "useful": "Yes. Nothing works without it. Seven `Ledger` methods, `rebuild_catalog` among them, have no caller outside tests and can go. The docstring calls the file git-versioned, but the data folder is gitignored."
+  "useful": "Yes. Nothing works without it. Six `Ledger` methods, `rebuild_catalog` among them, have no caller outside tests and can go. The docstring calls the file git-versioned, but the data folder is gitignored."
  },
  "module:fanops.ledger_sqlite": {
   "hash": "83e397a99c85ad42e82bbdebba47f2b0d4a35005fa1b2e5c577ba1b77d1748da",
@@ -5360,7 +5168,7 @@
   "useful": "Yes. It is the only ledger store. Its generated columns and five indexes have no reader yet, because every load still reads whole tables. Nothing cleans up old snapshots."
  },
  "module:fanops.ledger_wipe": {
-  "hash": "c0ce276afa5756f713d6f17c2d828e7245a8276d7b4e56f811019be9a74b1ed2",
+  "hash": "3ca1650ed2546a10e225070b4080b12071d7f0ae00fb2f8995d182a814d58fc3",
   "stage": "ledger",
   "works": "Works out which rows hang under no kept post and deletes them in one transaction, after a verified snapshot and a confirm. `purge` narrows this to some days and one moment origin, and also deletes the media files.",
   "used": "The Studio's Library page offers the wipe, and `fanops wipe` and `fanops purge` are typed by hand. No tick calls it. Refused snapshots in the log: [[log:ledger_wipe/snapshot_unrestorable]].",
@@ -5432,12 +5240,12 @@
   "useful": "Unproven. The rows are written and never used, except that `fanops track` counts the new ones. Keep them only if somebody will draw growth curves: a pull brings totals, never past values."
  },
  "module:fanops.models": {
-  "hash": "1efa12364270b9801c996f92d02eea7e975cbc892963eff25ca927ed89ab0516",
+  "hash": "94ae6e0f60bc2b9fc514bb0a60d5c16bb802adecd949ffdba51676089fe3cd25",
   "stage": "ledger",
   "works": "Pydantic models for the ledger's units and for the model's questions and answers, with their state enums. Rules sit in the types: a `published` post needs an https link, and a pick has at most one owner.",
   "used": "Nearly every module imports it, and each ledger load builds every row through it.",
   "result": "A row or a model answer that breaks a rule is refused before it can become a clip or a post.",
-  "useful": "Yes. Nothing in production needs these parts of it: `Render`, `RenderState`, `HookSource`, `CaptionRequest`, `normalize_account_handle`, `realized_seconds` and `source_display_title`."
+  "useful": "Yes. Nothing in production needs these parts of it: `CaptionRequest`, `normalize_account_handle`, `realized_seconds` and `source_display_title`."
  },
  "module:fanops.moments": {
   "hash": "716eaf8f14e35ae7d3679c8eddf2ffe265d515f04c9515eabebcedd9c256e4f7",
@@ -5448,17 +5256,17 @@
   "useful": "Partly. Every clip comes from it. But most rejected picks leave no reason in the log, a video without trusted speech can never get a pick, and an empty hook answer is asked again in every pass. The log shows one video asked over a hundred times in three days."
  },
  "module:fanops.overlay": {
-  "hash": "263e03867353dfe844d9155bd880a4696cd164523106e5f51e60019ef33fd727",
+  "hash": "4b05d5b52c9b0430d9abc25687fe8b4fac1f89cc18d57d661c92aa5ec8ac8264",
   "stage": "clip-render",
   "works": "Writes the hook as one centred line for the first 2.5 seconds, white with a black edge, sized to fit two lines. Once per process it asks ffmpeg whether it can draw text.",
   "used": "Every render with a hook. Clips made without text because that answer was no: [[log:clip/subs_skipped]]. Warnings about long hooks, which no page shows: [[log:clip/hook_legibility]].",
   "result": "The line that should keep a viewer watching.",
-  "useful": "Partly. The hook needs it. Only tests reach the word-by-word captions and `burn_hook_only`. An Arabic hook that ends in \"!\" or holds Latin words is drawn in the wrong order, because the style fixes left to right. A wrong \"no\" lasts until a restart."
+  "useful": "Partly. The hook needs it. Only tests reach the word-by-word captions. An Arabic hook that ends in \"!\" or holds Latin words is drawn in the wrong order, because the style fixes left to right. A wrong \"no\" lasts until a restart."
  },
  "module:fanops.paths_rebase": {
-  "hash": "6524d61a7422e4c3065d2ee93edf2f372ddd99887c29a724ea9f0d98e22fcdb0",
+  "hash": "be83c53343693b1d7ef2688ed7b347673ee555ee4602b1818664b58690c1d79a",
   "stage": "ledger",
-  "works": "Goes through sources, clips, renders, posts and manifest files and rewrites each stored path whose file now lies in the current data folder. Without `--apply` it only counts; with it, it takes a snapshot first.",
+  "works": "Goes through sources, clips, posts and manifest files and rewrites each stored path whose file now lies in the current data folder. Without `--apply` it only counts; with it, it takes a snapshot first.",
   "used": "Only `fanops paths-rebase`, typed by hand after a move of the data folder. Four tests cover it.",
   "result": "Nothing today. After a move it lets old sources render again.",
   "useful": "Not today. It waits for the data folder to move, and is needed then, because rendering uses the stored paths as they are. Run it after the old folder is gone: while a file still exists there, its path stays."
@@ -5536,12 +5344,12 @@
   "useful": "Yes. The refusal is there because rows had been marked as published without a send."
  },
  "module:fanops.post.compress": {
-  "hash": "d56e3f0a1527a2f31c3df1348864700c24c62807a99b252231a247012ab4357a",
+  "hash": "4e2e7b9dbc948df79ef98914ad36bde91c5147908b79f906162c63be89ff55a4",
   "stage": "publish",
-  "works": "Encodes a clip again with rising compression until it fits the upload limit for TikTok, and keeps the result in `04_agent_io`.",
+  "works": "Names the video of a post, which is its clip's file, and says whether it fits the service's upload limit. A TikTok clip above it is encoded again with rising compression until it fits; the copy lies in `04_agent_io`.",
   "used": "Before a TikTok upload and in the Studio's recovery. Clips made smaller: [[log:*/shrink_ok]].",
   "result": "Clips over the limit still reach TikTok.",
-  "useful": "Partly. It works. It never looks for a copy it made before, so Publish now encodes the same clip twice. The copies are never deleted. And `persist_post_shrink` does nothing for a post without `render_id`, which is every post."
+  "useful": "Partly. It works. It never looks for a copy it made before, so Publish now encodes the same clip twice, and the copies are never deleted."
  },
  "module:fanops.post.dryrun": {
   "hash": "e9f5b478df28766cc874193fe6c5f0d2afd2eccf0c934b423def4eac6d1ac66e",
@@ -5552,12 +5360,12 @@
   "useful": "Not today. It is for trying out a new installation. `DryRunPoster` in the same file is not needed for that."
  },
  "module:fanops.post.media": {
-  "hash": "0c4d45e0aba46b0146eb9cfe57e6aeb48355624b24859a88dbcb2ed7903a5d11",
+  "hash": "d347138f405ef1d1a5af6abc271faae9bb00462d88468793a075319d6c8b39c0",
   "stage": "publish",
-  "works": "Uploads a clip once and remembers the address on the clip. `resolve_media_path` finds a file again after the data folder has moved.",
+  "works": "`ensure_clip_media` uploads a clip once and remembers the address on the clip. For a clip above TikTok's limit it uploads a smaller copy instead, whose address it does not keep. `resolve_media_path` finds a file again after the data folder has moved.",
   "used": "Every send, and the Studio for each video and thumbnail it shows.",
-  "result": "Two posts of one clip need one upload.",
-  "useful": "Yes. `ensure_render_media` and the search for renders serve files per account, which nothing makes. A clip that had to be compressed skips the memory and is uploaded each time."
+  "result": "Two posts of one clip need one upload, and Instagram never gets the smaller copy.",
+  "useful": "Yes. A clip above the limit is made smaller and uploaded again for each TikTok post."
  },
  "module:fanops.post.metrics": {
   "hash": "cb4c20e597288b0b7932ee64376cc91908c85a6b68febc37441b7c51d9be3f3c",
@@ -5600,7 +5408,7 @@
   "useful": "Partly. The table is right. `available`, `creds_env` and `has_creds` are read by tests only, and `get_provider` ignores the settings it is given."
  },
  "module:fanops.post.publish_archive": {
-  "hash": "5ac1ce902771f99b50b87117c8bffd7962f87600165dca1ff913dc776ead5981",
+  "hash": "52ef5614a504108ed4f63bb2cb734efe2e4ce5d9d65ea9f23f0bcd7bb78b3561",
   "stage": "publish",
   "works": "Writes one JSON file per published post into a folder for its day: text, tags, hook, link and times. A failure is logged and never stops the post.",
   "used": "`post.run` and `reconcile` call it when a post is confirmed. The Results page adds the records whose post is gone from the ledger.",
@@ -5632,12 +5440,12 @@
   "useful": "Yes. Because the times come from the common spread, a failure no longer ends in a burst of posts."
  },
  "module:fanops.post.run": {
-  "hash": "0a120b94b378f0d30c21ffbcf677bc669866494d4f0ca2a4305060bab897ec30",
+  "hash": "6e6c6ceb04bd6d9cd55e68b3a1e31d548c41e71c91cd7eaabf376d66fe939915",
   "stage": "publish",
   "works": "`publish_due` takes the approved posts whose time has come, drops those that may not go out, and sends the rest one by one: claim in a short transaction, send without a lock, store the outcome. Posts that are long overdue get a new time instead.",
   "used": "Every tick and the Studio's publish buttons. Channels passed over for lack of a provider: [[log:publish/no_provider]]. Overdue posts moved: [[log:publish/catch_up_respread]].",
   "result": "Approved posts go out at their time, and no post goes out twice.",
-  "useful": "Yes. It is the heart of publishing. Three notes: each normal TikTok send is logged as `publish_missing_url`, which reads like an error; one refused login stops the run for every provider; and the branches for `render_id` serve posts nobody makes."
+  "useful": "Yes. It is the heart of publishing. Two notes: each normal TikTok send is logged as `publish_missing_url`, which reads like an error; and one refused login stops the run for every provider."
  },
  "module:fanops.post.youtube": {
   "hash": "3302951098f8faa6acaeb0390abb38f25ca87760f4c882dfdd58e4c80f6a9419",
@@ -5840,12 +5648,12 @@
   "useful": "Partly. Resume and Retire are worth keeping. Approving a found video, promoting one and restoring a hook lead nowhere today, and the metrics button has lost its place on the page."
  },
  "module:fanops.studio.actions_approve": {
-  "hash": "9cbd64aa7dee7154637c16386bd989b37bf3ad198c852ab42acf5542b3b3a2e7",
+  "hash": "568084e37e4bbe145dca75542a5f10d0e3814f952d3bf1549d24be2754b54196",
   "stage": "review",
   "works": "Moves waiting posts into the queue after three checks: the clip's video is not retired, the account is active, the clip is not too long. Then it gives every queued post of that account a new time.",
-  "used": "All approve and reject buttons. Of eight ways to approve, the access log shows four in use, two of them once or twice.",
+  "used": "All approve and reject buttons. Of the seven ways to approve, the access log shows four in use, two of them once or twice.",
   "result": "Nothing goes out without passing through here.",
-  "useful": "Partly. The checks are right and in one place. Two problems: a time the operator has set by hand is overwritten by the next approval for that account, and the ways with a hook, as is and per moment have no use."
+  "useful": "Partly. The checks are right and in one place. Two problems: a time the operator has set by hand is overwritten by the next approval for that account, and the ways as is and per moment have no use."
  },
  "module:fanops.studio.actions_casting": {
   "hash": "81a79a482dd1398994d0b4fa9ed0e4873b5d0d4ac59254c0389e3f7fb94bf490",
@@ -5856,12 +5664,12 @@
   "useful": "No. The lanes view lists only moments that are not rendered yet, so the buttons are there for a few minutes at most. Taking away the last account opens the moment to all accounts, which is easy to miss."
  },
  "module:fanops.studio.actions_common": {
-  "hash": "9e4cf99d59c96cfcb633e509ddde8a8a2940af9f4f855603f872604c94c7664d",
+  "hash": "f119d14ad1c65384c12631af62b24f475c6bad097fa545b92671c11ab994d943",
   "stage": "studio",
   "works": "The result type of all actions, a clock that tests can set, and a deep copy of captions.",
   "used": "Every action module imports it.",
   "result": "Nothing for a clip.",
-  "useful": "Yes. It is small and keeps the modules from importing each other. `RENDER_PENDING_REASON` is a leftover: Review still looks for this text on a post, and nothing writes it any more."
+  "useful": "Yes. It is small and keeps the modules from importing each other."
  },
  "module:fanops.studio.actions_crosspost": {
   "hash": "9e7039e9db2931edc34228395780b66419a201428baa2006a8c4ef3bf424e8d1",
@@ -5880,7 +5688,7 @@
   "useful": "Partly. The caption edit is needed. A good part of the module sorts hashtags that are never sent. The copy of the hook question has drifted from the one in `moments`: it includes speech from the gaps of a joined clip."
  },
  "module:fanops.studio.actions_publish": {
-  "hash": "2587ea82ba922e8033339d1002231fdbb115fbadadfdf658059a1357f38f6fb3",
+  "hash": "eec58c8d79f7bb7571546629e77a6adee90059a085f4f9eeda26140b8390d4c3",
   "stage": "publish",
   "works": "Sends one post at once after checking the pause, the live switch, the channel, Zernio's login and the file size. It also asks about open posts and marks a post as posted by hand.",
   "used": "Publish now and the check for links have both been used.",
@@ -5888,7 +5696,7 @@
   "useful": "Partly. Both buttons in use are right. `mark_published` misses its purpose: it demands a provider's id, and a post that was posted by hand never has one, so it refuses exactly those."
  },
  "module:fanops.studio.actions_recover": {
-  "hash": "040b47296d9a37c93d0965df5dbf77658533ee89381027e34759a7e889a95b98",
+  "hash": "cb1137944cea54782dc8c2631ca538f5089280173beb08828d9e6f40fc07958f",
   "stage": "reconcile",
   "works": "Puts failed posts back into the queue, sends posts back to Review, or stores what the operator says became of a post. A post whose video is retired is never put back.",
   "used": "The recovery buttons on the Results page are among the most used. `fanops bulk-send-to-review` calls it too.",
@@ -5976,7 +5784,7 @@
   "useful": "No. The whole module can go: the page is folded into the Library, and a wipe must never happen."
  },
  "module:fanops.studio.app_routes_media": {
-  "hash": "9fc7ec16580d8edb37659906354f5b6f1772323e8ef5e154d9bc88461ab46825",
+  "hash": "4fabe4e89406c32c0b093cb2f2c7ff7a3350f23c232cf53230295770c3e42717",
   "stage": "review",
   "works": "Sends videos, stills and thumbnails, after checking that each path stays inside the data folder.",
   "used": "Registered at start, and used by Review, Library, Schedule and Home.",
@@ -5992,12 +5800,12 @@
   "useful": "Partly. The side panel, the niche form and the migration can go."
  },
  "module:fanops.studio.app_routes_review": {
-  "hash": "434ba3980647f4b6407a72620bb5d3b5b0772c22888992b59bf64975a048038d",
+  "hash": "f6b9f2839eb98825f44fcf7b0ceaa1e818bf06ab08ed593cd8f5711709f6169a",
   "stage": "review",
   "works": "The approval queue and every action on a waiting post.",
   "used": "Registered at start. Approving, rejecting and approving with edits are what the operator uses.",
   "result": "No post goes out without it.",
-  "useful": "Partly. It has nine ways to approve and three to set a time. Those that were never used make each change to the page slower."
+  "useful": "Partly. It has eight ways to approve and three to set a time. Those that were never used make each change to the page slower."
  },
  "module:fanops.studio.app_routes_run": {
   "hash": "aef04fd6c3a78f0e98d036338dfc647cc1295ad571cb527ad1225b52b7da4501",
@@ -6032,15 +5840,15 @@
   "useful": "Yes. A blank field clears a lever, while a blank niche is refused, which a user has to know."
  },
  "module:fanops.studio.preview_media": {
-  "hash": "de85aa730eb6e0b7a0ea436b8222b9fca78c30f65a117553a3e852383b9898dd",
+  "hash": "a0bae216c3644a1ebf21c217e3ff471edc6a3fc34a3800cc7a34fea111b1011f",
   "stage": "review",
-  "works": "Finds the video file to play for a post: its own render, else its stored file, else the clip.",
+  "works": "Finds the video file to play for a post: its clip's file, the same that is sent.",
   "used": "Called by the player route and by the check whether a hook is burned in.",
   "result": "The operator sees the right file.",
-  "useful": "Yes. Its first branch, for per-account renders, never applies. The second name `preview_media_path` is used only by tests."
+  "useful": "Yes. It only turns a post id into the question that `post.compress` answers."
  },
  "module:fanops.studio.thumb_media": {
-  "hash": "68747d6f4b475a7d12286510f3cc5b02e75188546ab7f5aac058fdf06f4b804b",
+  "hash": "d506ddbc94bd0442796db1dba3aec43b5e789884615e86d264c48096df7b8f0b",
   "stage": "studio",
   "works": "Cuts a still from a video or clip, keeps it on disk and sends it. On any failure it sends an empty picture.",
   "used": "Called by the thumbnail routes.",
@@ -6104,7 +5912,7 @@
   "useful": "No. The table behind it is empty."
  },
  "module:fanops.studio.views_posted": {
-  "hash": "4a07fed3bd308d8fad117f7731cc0aa612153a4ecb2ff8d7852524b891419182",
+  "hash": "085cf1c59ee19f04a6e2d598fe4c10afe3c8bbcf456e711ed0ce8a59e5ab70b4",
   "stage": "metrics",
   "works": "What Results shows: sent and failed posts, the causes of failures, and the score per hook.",
   "used": "Called by the most used page and by `recover audit`.",
@@ -6112,7 +5920,7 @@
   "useful": "Partly. The list and the failure causes are solid. The scores of all accounts stand in one list, and accounts differ far more than their clips do."
  },
  "module:fanops.studio.views_review": {
-  "hash": "0cd97b6e91d0455eb21c31c40f3f8d6fa4dec17f4c7a66670f0819e4c7ca236e",
+  "hash": "bd149423400e38286ee40c1a4fd4d639faa4210607bf8f490d552f5683b6a443",
   "stage": "review",
   "works": "Builds the cards, feed, lanes and grid of the Review page, with tags, reasons and counts.",
   "used": "Called by every Review route. The feed per account is what the operator uses.",
@@ -6128,7 +5936,7 @@
   "useful": "Yes. The next step in one sentence is good. Parts of it serve pages nobody opens."
  },
  "module:fanops.studio.views_schedule": {
-  "hash": "cf3aff8846f318509803ea72b237a34be7b907d9d4e8989d0580054a877dcb66",
+  "hash": "4c53050956f352ee2933575d71b51e12c240682f6d6d35ecbfdc3c9e61a560fe",
   "stage": "schedule",
   "works": "What Schedule shows: the calendar, the rows per account, what holds each post and posts without a result.",
   "used": "Called by the Schedule page and the strip of open sends.",
@@ -6432,12 +6240,12 @@
   "useful": "Yes. A wrong video format looks fine in every other test."
  },
  "module:tests.integration.test_variation_render": {
-  "hash": "255a42e9d6d9c626ca865ab8964dda27f9ab6a37af89e1110a2cd8e513c3936b",
+  "hash": "9c153e18cefa8a256f5b1090dddb3f96d4adb9558f27d4a987480d329f291d3c",
   "stage": "clip-render",
-  "works": "Burns two different hooks into copies of one clip with the real ffmpeg.",
-  "used": "Runs on every pull request with real ffmpeg, and every night. Most of its calls go to `overlay`.",
-  "result": "None.",
-  "useful": "No. `burn_hook_only` is called only by tests."
+  "works": "Renders two moments with different hooks and one without a hook with the real ffmpeg, and checks that the three pictures differ and, where tesseract is installed, that the hook can be read.",
+  "used": "Runs on every pull request with real ffmpeg, and every night. Most of its calls go to `clip`.",
+  "result": "A hook that ffmpeg cannot burn stops a pull request.",
+  "useful": "Yes. It is the only required check in which a real ffmpeg burns a hook."
  },
  "module:tests.keyring_fake": {
   "hash": "4c3f3ed767ca57bb1a8179af4b562a6d584a3645b2bc0fe81d1c47d9505b19a0",
@@ -6472,20 +6280,20 @@
   "useful": "Yes. It crosses most modules with one story."
  },
  "module:tests.test_account_first_review": {
-  "hash": "72fa6d64bc135bc6ebf03312a648b13a924bc73d07cf977aa09fc99f19b51bd6",
+  "hash": "2d1bd7f2e9211b90e221a65e95d8d438f9aa332c2777f600dafd8c4a3f724d36",
   "stage": "review",
   "works": "Checks the filters of Review by account, video and state, and that a page keeps its place after an action.",
   "used": "Runs on every pull request. Most of its calls go to `accounts`.",
   "result": "Approving in large numbers stays orderly.",
-  "useful": "Partly. The filters are used. `account_pivot_rows` is called only here, and the mark for a shared hook reads a `Render`, which production never creates."
+  "useful": "Partly. The filters are used. `account_pivot_rows` is called only here."
  },
  "module:tests.test_account_framing": {
-  "hash": "25c49857ce9b012bebb06cf52a3fd4a1799ac4617bb1fdeb008717700df3ba7a",
+  "hash": "8e23847fbc2ba808c09338ec570df5a9b57921d90eebe269429e09b19e63523d",
   "stage": "clip-render",
   "works": "Checks how an account's framing decides whether the crop sits at the top or in the centre.",
   "used": "Runs on every pull request. Most of its calls go to `accounts`.",
   "result": "Heads are not cut off.",
-  "useful": "Partly. The rule is live. The tests about a render per account (`crosspost.render_spec`) cover code that production never calls."
+  "useful": "Yes. The rule is live, and the operator sets it per account."
  },
  "module:tests.test_account_handle_canonical": {
   "hash": "d00dcca7a6eed898b5c8a833433255418132a131041efd094d6b289924b8dbe2",
@@ -6624,7 +6432,7 @@
   "useful": "Partly. The keeper does most of this by itself now, and the command is needed only after a full stop."
  },
  "module:tests.test_bulk_approve_spread": {
-  "hash": "7367e7338a30f7734ac1a1eea7f5ae6af890a3d450db16e4f43310de5b321170",
+  "hash": "ea1dc81a8f0a78bb7bcc3f64e60f6198dca96467b26ffa5d261ebfb851aed0d3",
   "stage": "schedule",
   "works": "Checks that approving many posts gives each its own time, within the hours and the daily limit of its account.",
   "used": "Runs on every pull request. Most of its calls go to `studio.views_common`.",
@@ -6720,7 +6528,7 @@
   "useful": "Yes. It goes through the real entry point."
  },
  "module:tests.test_cli_gc": {
-  "hash": "9b43ae658ead92cb76c4ce1b1a3b76261792ae5b3995a6fcb2c654b4bd59075d",
+  "hash": "125f923bbb19b426f5720e56f479ae31d5edd729ad00cf2e6ee791288d0d919b",
   "stage": "ledger",
   "works": "Checks cleaning up old files: at least one day, and never a file that a sent post points to.",
   "used": "Runs on every pull request. Most of its calls go to `cli`.",
@@ -6776,9 +6584,9 @@
   "useful": "Partly. The label decides nothing about a clip any more, and `set_clip_profile` is called only here."
  },
  "module:tests.test_compress": {
-  "hash": "d1bc4df5e2892c9d0abd3de9a6049ad63414288453c01f88db6f1ee38c09db5a",
+  "hash": "a7e42495ff6cb4ab830d2c46dd40e3fd8b4f8de9905fdf8ad85fd3b3770530f3",
   "stage": "publish",
-  "works": "Checks when a video is made smaller before sending, and that the smaller file is stored and cleaned up.",
+  "works": "Checks which file a post sends, when it is made smaller before sending, and that nothing is left over from that.",
   "used": "Runs on every pull request. Most of its calls go to `post.compress`.",
   "result": "TikTok accepts the file.",
   "useful": "Yes. Leftover files used to stay on the disk for ever."
@@ -6832,7 +6640,7 @@
   "useful": "Yes. It guards against a silent loss of everything."
  },
  "module:tests.test_crosspost": {
-  "hash": "b9cda0e24fabbebf7e5bace770c1ba5c3489afc1ae07b56747e3fd59bf178c13",
+  "hash": "e06a7e3e4cfa803288bba8c8c337befaa01c42cd601187109a18115c1cce5ef6",
   "stage": "schedule",
   "works": "Checks how a finished clip becomes posts: account, platform, time, aspect, and no second post for the same clip.",
   "used": "Runs on every pull request. Most of its calls go to `accounts`.",
@@ -6976,7 +6784,7 @@
   "useful": "Partly. It is one line about one word, and every live moment shows that word."
  },
  "module:tests.test_disposition": {
-  "hash": "d1aabdcd9ce974d09e5a7144794833ee698729d0cd6de1876f9e3795874e44f7",
+  "hash": "de212a9257f744b2b38216ebb9469f66f330470d515e6541b92bdc04aafa1859",
   "stage": "ledger",
   "works": "Checks the rule that decides whether a post, clip or moment is out of play because of what it belongs to.",
   "used": "Runs on every pull request.",
@@ -7024,7 +6832,7 @@
   "useful": "Yes. One rule for all places that ask the question."
  },
  "module:tests.test_duration_machine_kill": {
-  "hash": "0b246f2107cf666e3cbabe1d44b588e15aa0660a48147f527be508147a1afc80",
+  "hash": "3dec3b33579d96677c2c3cd3d656aeb1531a96aacd270eadbf835b98cd5c4ee6",
   "stage": "moments",
   "works": "Checks that no rule about seconds shapes a clip: neither the prompt, nor the window, nor the ingest.",
   "used": "Runs on every pull request. Most of its calls go to `accounts`.",
@@ -7080,12 +6888,12 @@
   "useful": "Yes. A script around the commands can rely on them."
  },
  "module:tests.test_fail_open_logging": {
-  "hash": "ee8ae4fb9401c21642c14539c976b43fdac1300eb36aad671813e62a57668937",
+  "hash": "69e6e8d3654399ceb31998a246d432b3ea4fc67f17ed07a756dc5d755c49be6c",
   "stage": "health",
   "works": "Goes through functions that continue after an error and checks that each one logs it first, or raises.",
   "used": "Runs on every pull request. Most of its calls go to `studio.preview_media`.",
   "result": "A quiet failure leaves a trace.",
-  "useful": "Yes. One case covers `preview_media_path`, which only tests call."
+  "useful": "Yes. Each function that goes on after an error has to say so here."
  },
  "module:tests.test_fanops_hashtags": {
   "hash": "036eee4134b8b74ab924ddecccae934c95452fa5131637d5415b973826b42090",
@@ -7120,7 +6928,7 @@
   "useful": "Yes. It counts real calls, which is what matters here."
  },
  "module:tests.test_framing_outcomes": {
-  "hash": "da47a70fcc6dbfb3298c2dcb82f698aae3e372a85a9507080ccd1900577006c3",
+  "hash": "5756f5f2a058ba68feadfad243e424c8e65f9cea662021473cada8ea117c16bb",
   "stage": "clip-render",
   "works": "Compares the framing with recorded results of the older version, and checks that every centred crop has a stated reason.",
   "used": "Runs on every pull request. Most of its calls go to `framing_outcomes`.",
@@ -7376,7 +7184,7 @@
   "useful": "No. The table is empty. It goes with `pull_imported_insights` and `map-media`."
  },
  "module:tests.test_imported_media": {
-  "hash": "3f2f3aac270e51223fac79e60e576ec95d814514f684e3992af9d94a5845ab11",
+  "hash": "2e2a00f0a9f37e4c5b64c537cda5add92a2e5e11f5a1833a84c714aeb9484093",
   "stage": "ledger",
   "works": "Checks the table for posts that FanOps did not make, and the change of the ledger that added it.",
   "used": "Runs on every pull request. Most of its calls go to `ledger`.",
@@ -7496,7 +7304,7 @@
   "useful": "Yes. It uses real processes."
  },
  "module:tests.test_ledger_migration": {
-  "hash": "851133c4cb5e2fcd586b29365dd0386fa6492bc1cc7c38f1be11d7026b05eab3",
+  "hash": "0c7688ef6d0b791329bb1e2b25f76348f4549aa13d71ad5348c2112ed97be37a",
   "stage": "ledger",
   "works": "Checks upgrading the ledger through all versions without losing a row.",
   "used": "Runs on every pull request. Most of its calls go to `ledger`.",
@@ -7536,7 +7344,7 @@
   "useful": "Yes. These files had been lost before while the ledger was safe."
  },
  "module:tests.test_ledger_sqlite": {
-  "hash": "1eedd3f046ab2c8c37fbc50039641b0215f87ec74b2ea68d6b340d72ecbcd0f2",
+  "hash": "6a6042652fd67920c9a9b8f58c88fdbe955024057019ebd37426927c5b0264aa",
   "stage": "ledger",
   "works": "Checks the present layout with one table per kind, the move to it, and that only changed rows are written.",
   "used": "Runs on every pull request. Most of its calls go to `ledger_sqlite`.",
@@ -7544,7 +7352,7 @@
   "useful": "Yes. It counts written rows and tries every way the move can fail."
  },
  "module:tests.test_ledger_sqlite_store": {
-  "hash": "1111a0918b60d4ef6b2f7dfa702e3ac432ffb980679eaf483d7afed98088857e",
+  "hash": "9abd8a374268d14fdc309701098be633b2fd4da1f1783f1069b54d64dc357b54",
   "stage": "ledger",
   "works": "Checks the database itself: reading while another process writes, a killed writer, restoring a snapshot, and that a save leaves the rows of a table alone that the code no longer fills.",
   "used": "Runs on every pull request. Most of its calls go to `ledger_sqlite`.",
@@ -7552,7 +7360,7 @@
   "useful": "Yes. It rebuilds what a crash in the middle of a write leaves on the disk, and opens that."
  },
  "module:tests.test_ledger_wipe": {
-  "hash": "9d7a0fd14b4449cec7d761edf274d3591f8ca64d9c745f438edff9d9cea8506d",
+  "hash": "b2d7e838f1a82cdf82e4ced2e2c6a951c9491a99cb059083b3b92148c48682b8",
   "stage": "ledger",
   "works": "Checks the wipe: what it would remove, its confirmations, and above all the snapshot before it.",
   "used": "Runs on every pull request. Most of its calls go to `ledger_wipe`.",
@@ -7672,12 +7480,12 @@
   "useful": "Partly. Only the command `map-media` uses the listing, and its table is empty."
  },
  "module:tests.test_media_path_integrity": {
-  "hash": "056f904ca7123fc0c9b01260649f8556059c83c299e32690af0a217f36f2f51c",
+  "hash": "bee28b3b96cd3a2d1c55ef8d7cb63d54664d2f5520e5d22a09a630fff3a9c0f7",
   "stage": "publish",
   "works": "Checks that a stored path is found again after the data folder has moved.",
   "used": "Runs on every pull request. Most of its calls go to `studio.preview_media`.",
   "result": "Clips stay playable and sendable after a move.",
-  "useful": "Yes. Paths are stored in full, so this repair is needed. One test covers `add_render`, which nothing else uses."
+  "useful": "Yes. Paths are stored in full, so this repair is needed."
  },
  "module:tests.test_meta_account_creds": {
   "hash": "23ea8f724d7e9b2bfe2192e2f728e6ef48729172531db9eb5ac43b5b1b925790",
@@ -7752,7 +7560,7 @@
   "useful": "Yes. `realized_seconds` is called only by tests. One field still carries the name of a retired provider, because old rows have it."
  },
  "module:tests.test_models_extra_ignore": {
-  "hash": "aa9ef5571e4d4c6965a066296491abe975eec9d8c2d0aeddd6b510b4d3b20e0a",
+  "hash": "c34af52d408b8d9da7748ab3f5421baad6e9b55eb3c506bba455bf93fc599145",
   "stage": "ledger",
   "works": "Checks that older code ignores fields it does not know.",
   "used": "Runs on every pull request.",
@@ -7816,7 +7624,7 @@
   "useful": "Yes. It is short and guards cost."
  },
  "module:tests.test_no_ghosts": {
-  "hash": "21a5c75242c656a7d4e20f720900b7a33bda78831aa1c2c2d022208a38055cf6",
+  "hash": "d86e5ec6ac5a2519899421e74289e503aa73f699ccd12ddc0bad8867d19fcb3c",
   "stage": "infra-ci",
   "works": "Searches the code for names that were removed.",
   "used": "Runs on every pull request. Most of its calls go to `prompts`.",
@@ -7864,12 +7672,12 @@
   "useful": "Yes. A mistake here moves every post by hours."
  },
  "module:tests.test_overlay": {
-  "hash": "ac517ce0f8b4de62976940e70cbb27329456c6a029668d37e06e8400842788d0",
+  "hash": "c248bb38e28c4951139bde08b479ab32751ec658e3d17296dc5a9e4ddd1b7a24",
   "stage": "clip-render",
   "works": "Checks the text in the clip: position, size, line breaks, fading, and whether ffmpeg can draw it at all.",
   "used": "Runs on every pull request. Most of its calls go to `overlay`.",
   "result": "The hook is readable.",
-  "useful": "Yes. A few of the tests cover `burn_hook_only`, which only tests call, and can go."
+  "useful": "Yes. The hook is on every clip, and a wrong size or place would be seen by every viewer."
  },
  "module:tests.test_pause_holds_publishing": {
   "hash": "69a9fccdb583e3bd90818983724e983bf536c09363129ef4fad1bcf1d4b525fa",
@@ -8064,7 +7872,7 @@
   "useful": "Yes. It is about effects, not about seconds, so it cannot fail by chance."
  },
  "module:tests.test_post_approval": {
-  "hash": "ae98dfadded608fcc5a2632c1411e479087b4790baba6dbafddb6896c7bdaab2",
+  "hash": "afd704ed5d5eb098644bb723c5ece81f78f0a7d1d28977b281860972bc8dbc2b",
   "stage": "review",
   "works": "Checks that a post starts as waiting, that only approval queues it, and that nothing else is ever sent.",
   "used": "Runs on every pull request.",
@@ -8072,7 +7880,7 @@
   "useful": "Yes. It guards the first rule of the system."
  },
  "module:tests.test_post_routing": {
-  "hash": "3091d813b2e060656c434aff6cb2d02cf4d9eb080f0610963669548c19b3e45c",
+  "hash": "1955ac0ea911abd7bce804288fd843590d7626bcb81e324d76d1f7a8d57b3156",
   "stage": "publish",
   "works": "Checks that each channel is sent through its own provider in one run.",
   "used": "Runs on every pull request. Most of its calls go to `accounts`.",
@@ -8080,7 +7888,7 @@
   "useful": "Yes. It guards the way every post takes."
  },
  "module:tests.test_post_run": {
-  "hash": "599219dc4fc458184f0c2bd3f0e3fceec143f6d9d491c495307f179fd533a17b",
+  "hash": "a89185c037796fd796a5419e6d6bf676c0d94dd022d2feb44da1023dbaced8bd",
   "stage": "publish",
   "works": "Covers sending: which posts are due, uploading once, failures, a refused key, times, the archive and what is stored.",
   "used": "Runs on every pull request.",
@@ -8120,7 +7928,7 @@
   "useful": "Yes. The first months of posts exist only in that folder."
  },
  "module:tests.test_posted_caption_chain": {
-  "hash": "cd3e4a5450040af1c5dceb88ae6c148bdc39607f22295a82d4e4ca76a1b4837b",
+  "hash": "49bf5c270f30d02f799d10395ced52caca28d334a929217f2a7b7c59aa6f0edf",
   "stage": "caption-tags",
   "works": "Follows a caption from the transcript to the text the provider gets: one sentence and exactly three tags, the same on every page.",
   "used": "Runs on every pull request. Most of its calls go to `studio.views_review`.",
@@ -8200,7 +8008,7 @@
   "useful": "Yes. The Mac is often asleep, so late posts are normal."
  },
  "module:tests.test_publish_lockfree": {
-  "hash": "ce588cc0be6325c8b7e31c907c4828a614132f002242c0ffe46123661a7de377",
+  "hash": "4feee2e4223ad19357f236c4eb5e408d459e1c8dfaaeb4b9b3065668cbec69df",
   "stage": "publish",
   "works": "Checks that sending happens outside the ledger lock.",
   "used": "Runs on every pull request.",
@@ -8208,7 +8016,7 @@
   "useful": "Yes. The fake provider asks for the lock itself."
  },
  "module:tests.test_publish_post": {
-  "hash": "c01ff29d6f1a91c689845336fb51df0b55ba816c2caa1f6565ff219384f08ae7",
+  "hash": "3b4878e1f19b00aae130a9473fbb5af8aaf5a9a2e2f73f1a918a57276d19da28",
   "stage": "publish",
   "works": "Checks Publish now: only this post, also before its time, and never one that is not approved.",
   "used": "Runs on every pull request.",
@@ -8224,7 +8032,7 @@
   "useful": "Partly. It also pins the rule that defeats the button: a post without a provider's id cannot be marked, and a post made by hand has none."
  },
  "module:tests.test_publish_transient_network": {
-  "hash": "04822a10a4329ac1196303849b5e57af9af11128386110cf6a443ff3a7c82dc4",
+  "hash": "3dec22b54c9b1679380904f383b076d6703033045f073023baac9ea975ad1a44",
   "stage": "publish",
   "works": "Checks which failures are tried again: name lookups, timeouts and rate limits, with a limit per channel.",
   "used": "Runs on every pull request.",
@@ -8240,7 +8048,7 @@
   "useful": "Yes. It overlaps with `test_publish_transient_network`, which is the newer and larger file on the subject."
  },
  "module:tests.test_published_state_invariant": {
-  "hash": "641b848403348c83d8e140ad828fa30fa574b98ff3162c0944b1daa757b8bc58",
+  "hash": "a410c2f4e8630e216f1cc34831cfc6b7f16140eba0c3a83f98553d454698fb3f",
   "stage": "ledger",
   "works": "Checks that a post counts as published only with a real https link.",
   "used": "Runs on every pull request.",
@@ -8264,7 +8072,7 @@
   "useful": "Partly. The gate itself is live. Binding and releasing in steps belongs to buttons that are gone; Make clips does it in one go."
  },
  "module:tests.test_rearm_refusal": {
-  "hash": "d924e31e1f740cf698185132fd402a2f32115821d2b477ab7b3736f7dac19be1",
+  "hash": "9b7587c01d4a98a735031fbe9cc14c5801626a613ef886398597c81ba03f4aed",
   "stage": "ledger",
   "works": "Checks that five actions refuse to bring back a post whose clip was removed.",
   "used": "Runs on every pull request. Most of its calls go to `studio.actions_recover`.",
@@ -8304,7 +8112,7 @@
   "useful": "Yes. It asks for the lock from inside the fake answer."
  },
  "module:tests.test_reconcile_permalinks": {
-  "hash": "5666d24a65898d5e6a56bb0385f7ec25a5f428f7ee4541ba582afc71cee97380",
+  "hash": "996064146d00a2408fca5db0bbcd8d656e34145b68d1b0142bf3100dc196f380",
   "stage": "reconcile",
   "works": "Checks that a link is stored in the same pass, kept when a later check fails, and never invented.",
   "used": "Runs on every pull request.",
@@ -8351,16 +8159,8 @@
   "result": "Both people stay visible instead of the table between them.",
   "useful": "Yes. A few videos of the catalogue show two people sitting apart, and a centred crop would show neither."
  },
- "module:tests.test_render_account_cut": {
-  "hash": "bc67de20d2a9d165bf250444eb3962b641f33cdf39394bc01d1c1ea4c8dc18d4",
-  "stage": "clip-render",
-  "works": "Checks cutting one moment differently for each account.",
-  "used": "Runs on every pull request. Most of its calls go to `clip`.",
-  "result": "None.",
-  "useful": "No. Production never makes such cuts. It goes with `render_account_cut`, `render_spec` and `render_moment_file`."
- },
  "module:tests.test_render_atomicity": {
-  "hash": "4dfce04f1ddaf2715c7c83941d8ec0795e87b8f7301a2229f4b50035d34850bb",
+  "hash": "4c1fcfcd7e7ffc42eb6101d8a7e2baf20f61c4b1885db6d5a574315338e4a5e2",
   "stage": "clip-render",
   "works": "Checks that a broken render never leaves a file or replaces a good one, with a fake and with the real ffmpeg.",
   "used": "Runs on every pull request; its parts with real tools run only at night. Most of its calls go to `clip_ffmpeg`.",
@@ -8376,31 +8176,23 @@
   "useful": "Yes. One test searches the source text for a forbidden call, which is a weak kind of proof."
  },
  "module:tests.test_render_from_moment_spec": {
-  "hash": "8a58ab75c002cd3d404184530cec55aed79b1a0d04fb7a165a92735d512f09c4",
+  "hash": "95f251d52fd7634871bfbc1ae0d58b1c2e375985a9c8a9beb5837058786d3995",
   "stage": "clip-render",
-  "works": "Checks that a clip is cut from its moment, once per aspect, and that posts carry no own hook.",
+  "works": "Checks that a clip is cut from its moment and that posts carry no own hook.",
   "used": "Runs on every pull request. Most of its calls go to `accounts`.",
   "result": "One clip per moment.",
-  "useful": "Partly. The rule is live. A part of it goes through `render_spec` and `render_account_cut`, which production never calls."
+  "useful": "Yes. The rule is live."
  },
  "module:tests.test_render_mint": {
-  "hash": "9ec4e1a45ce6fc962c253e97543911bce343f1059eaece2624d806d66db74235",
+  "hash": "0f09bebefc6cc753e84d2f8ee34bf758315568f90d2cba13ccbd17569482ae1b",
   "stage": "schedule",
   "works": "Checks that a new post takes its length label and framing from the moment.",
   "used": "Runs on every pull request. Most of its calls go to `crosspost`.",
   "result": "None directly.",
-  "useful": "Partly. Stamping the post is live. Two of the tests are about `render_spec`, which production never calls."
- },
- "module:tests.test_render_model": {
-  "hash": "b3f6e4a66725fd84ebfb86392e1344ad389c6fd4fb16a11da12b614be1f0e12a",
-  "stage": "ledger",
-  "works": "Checks the table for renders per account and the ledger step that added it.",
-  "used": "Runs on every pull request. Most of its calls go to `ledger`.",
-  "result": "None.",
-  "useful": "No. The table is empty, and only tests add a row. The step for old ledgers is the one part still needed."
+  "useful": "Yes. Stamping the post is live."
  },
  "module:tests.test_render_on_approval": {
-  "hash": "45b0283f2cfef9df0ea148528877a7dfb1d57ea697332a20b0b1d462c75b9b60",
+  "hash": "1f1940352ad28cb72d973375644879a9e626a9bdf451b2ebcb3dd1128128b7d7",
   "stage": "review",
   "works": "Checks that approving a post only queues it and never starts a render.",
   "used": "Runs on every pull request. Most of its calls go to `accounts`.",
@@ -8408,12 +8200,12 @@
   "useful": "Yes. It is two tests for a rule that had been different before."
  },
  "module:tests.test_render_stage_e": {
-  "hash": "16dab029d3c0aa91e232c42d0ff73cdd69ce4c36166444d934819a58656a9bad",
+  "hash": "d56925a8ed363b37282f526fa5c7206e694d0ee6c99cee6e57d55a416730fda5",
   "stage": "clip-render",
-  "works": "Checks that Schedule and Results show the hook of each post, that the archive keeps it, and cleaning up old renders.",
+  "works": "Checks that Schedule and Results show the hook of each post and that the archive keeps it with the file that was sent.",
   "used": "Runs on every pull request.",
   "result": "The operator sees which hook a post carries.",
-  "useful": "Partly. Showing the hook is used. The rest is about renders per account, which are never made."
+  "useful": "Yes. Both pages show the hook, and the archive is what remains when a post leaves the ledger."
  },
  "module:tests.test_repo_sweep": {
   "hash": "53d7dea06a3a5edbc773d40dce19df5c2374e072ebc385902edacbb2245b7dbe",
@@ -8631,14 +8423,6 @@
   "result": "None directly.",
   "useful": "Yes. It is short and proves that nothing is remembered from before."
  },
- "module:tests.test_shipped_provenance": {
-  "hash": "fadee947181a36d8e592c89e2fdf26fe160165ea4a79e4697c19e68cfce95a34",
-  "stage": "clip-render",
-  "works": "Checks a mark that says where a render's hook came from, and loading older ledgers.",
-  "used": "Runs on every pull request.",
-  "result": "None.",
-  "useful": "No. The mark belongs to renders per account. Its helper `_accounts` is used by nothing either."
- },
  "module:tests.test_signals": {
   "hash": "430712f3f88e2a9e3b2486b3b94480be16f12fea053d8581a096ae5fd8d2b8d6",
   "stage": "moments",
@@ -8664,12 +8448,12 @@
   "useful": "Yes. Three slow steps in one short file."
  },
  "module:tests.test_smart_framing": {
-  "hash": "7225b3ccfd52d95fe3daf018a084dafba8b22831501080f2e2c39d663f61ef17",
+  "hash": "76174f2678616756e056efcfe9ae341036f8a031590fe732921e3d9fd9e76904",
   "stage": "clip-render",
   "works": "Covers the crop: where it sits, how far it zooms, what counts as one person or several, and the ffmpeg filter that results.",
   "used": "Runs on every pull request; its parts with real tools run only at night. Most of its calls go to `framing`.",
   "result": "People are in the picture, in every clip.",
-  "useful": "Yes. It is large and close to the ground. The parts about a render per account can go."
+  "useful": "Yes. It is large and close to the ground."
  },
  "module:tests.test_source_done_predicate": {
   "hash": "fb5ae4dc44e6c02956e72a0ae3501da20c385d4d9394d69fd773871705ec4f6a",
@@ -8760,7 +8544,7 @@
   "useful": "Yes. It uses real files and processes."
  },
  "module:tests.test_state_liveness": {
-  "hash": "53c70824b1ce9854ee43b29aee46ac31b42a6ebccdf8ad8c8a58d4b06c71a7da",
+  "hash": "1b92af140bc3c24198f5bbb7d6e6a90b915f4291ad9366515257fd830658f9b5",
   "stage": "daemon-ops",
   "works": "Lists every state with the code that leads out of it, and checks that this code exists.",
   "used": "Runs on every pull request. Most of its calls go to `pipeline`.",
@@ -8768,7 +8552,7 @@
   "useful": "Yes. The list is the best short description of how states change."
  },
  "module:tests.test_stranded_posts": {
-  "hash": "f9c53ec594ca31997255d28ee16e80e3fca9a9fe15409dae0480f7fd838c7e8f",
+  "hash": "a26ff26c175398c526f4c62962d72143d2b125e83a2213643f13cae412f30424",
   "stage": "ledger",
   "works": "Checks that posts under a removed clip or moment are neither shown, counted, approved nor sent.",
   "used": "Runs on every pull request.",
@@ -8776,7 +8560,7 @@
   "useful": "Yes. The rule is central. The part about the census command can go with that command."
  },
  "module:tests.test_studio_a11y": {
-  "hash": "bc0e61164a2ceafdcf450bc5ea955e918b9473e64824526d62c180ea78f131c1",
+  "hash": "9122299fde84c92b7fa773600123de139b4295a4e66cab0bb088e1a0186c902b",
   "stage": "studio",
   "works": "Reads the style sheet and pages and checks contrast, labels, focus rings, that a transcript line can be reached with the keyboard, and many single style rules.",
   "used": "Runs on every pull request. Most of its calls go to `studio.app`.",
@@ -8800,7 +8584,7 @@
   "useful": "Partly. It overlaps with `test_studio_account_filter` and `test_studio_global_toggle`."
  },
  "module:tests.test_studio_actions": {
-  "hash": "0e903ecb969ca1b2e56ccb8dc92ac391b9d75185f0ceb996d4a4a549a2f79089",
+  "hash": "642f3d1108813a6f3f3ae5ebeeb155b4e88a27d3d6cba6497bd3cb9f44f6d4f3",
   "stage": "schedule",
   "works": "Covers the actions behind the buttons: times, sending, editing, hooks and sending back, with every refusal.",
   "used": "Runs on every pull request.",
@@ -8808,7 +8592,7 @@
   "useful": "Yes. It is the widest test of the Studio's write side."
  },
  "module:tests.test_studio_app": {
-  "hash": "13f645a2265530efb53d2b8d640be27d0b8a3222c0bab35f35de1ae069afaef6",
+  "hash": "d383816cf4b0455e0c09ffab3bc8df2b8790a61ce34c315022a2f04893c7cf53",
   "stage": "studio",
   "works": "Opens every page and many states of it: empty, broken, daemon off, unknown ids, files that are missing.",
   "used": "Runs on every pull request. Most of its calls go to the Studio.",
@@ -8816,20 +8600,12 @@
   "useful": "Yes. It checks answers of the server. What the browser does with them is left to one small test."
  },
  "module:tests.test_studio_approval": {
-  "hash": "75da0a9cdc53dfb5438226d71c8345b55e9dc5abc02888fdd6a2d1f9476d2b9b",
+  "hash": "01a0ade9f7b8b135daa1e599c8d7c7d48fcaf22520e726feee66464e8bac316e",
   "stage": "review",
-  "works": "Covers approving and rejecting: single posts, groups, repeated clicks, and the page afterwards.",
+  "works": "Covers approving and rejecting: single posts, groups, repeated clicks, and the page afterwards. The limit on a clip's length is asked through two of the ways to approve.",
   "used": "Runs on every pull request. Most of its calls go to the Studio.",
   "result": "Nothing goes out without approval, and nothing is approved twice.",
   "useful": "Yes. It guards the step that decides about every post."
- },
- "module:tests.test_studio_approve_hook": {
-  "hash": "114cc71fe9ba489ccf16a7feea0feb16297651ab8dc384d3bed8220f2b942080",
-  "stage": "review",
-  "works": "Checks approving a clip with its removed hook brought back, or as it is.",
-  "used": "Runs on every pull request. Most of its calls go to `studio.actions_approve`.",
-  "result": "None directly.",
-  "useful": "Partly. The code is right, and neither route has a button any more."
  },
  "module:tests.test_studio_bulk_disabled": {
   "hash": "af23960b956efe62a09e3be03de6f44d552ba49eb2ca3acb38390eae6c68b809",
@@ -8880,7 +8656,7 @@
   "useful": "Partly. It pins links and labels. The strip that says whether posts go out by themselves is the useful part."
  },
  "module:tests.test_studio_gaps_closure": {
-  "hash": "0792fb69f631ae9df40dbda35a7afc915dcf62455b3a1ac04645b455199e7463",
+  "hash": "328abe34dc305cb9d7389b65183793d7cae2786b9c49a6034d7b57d7ea099609",
   "stage": "studio",
   "works": "A collection: previews, links to one card, trying again after a rate limit, and clips without posts.",
   "used": "Runs on every pull request.",
@@ -9056,9 +8832,9 @@
   "useful": "Yes. Black boxes and endless pages had both been real faults. The checks of the Manual publish page matter less."
  },
  "module:tests.test_studio_provenance": {
-  "hash": "8401c7e64ddfa7e7a0acacb1e9fbbed0c6e774de96f9f743f24b39cc196c03c4",
+  "hash": "71b83997c6d74cfcf651a7e962a08744efaa7e797fcdb38d0e87da023b6ea4e1",
   "stage": "review",
-  "works": "Checks the small labels that say why a clip is long, framed or shared as it is.",
+  "works": "Checks the small labels that say why a clip is long, how it is framed and for whom it was picked.",
   "used": "Runs on every pull request. Most of its calls go to `studio.views_review`.",
   "result": "None directly.",
   "useful": "Partly. With one account per clip most of these causes cannot occur. The length label itself is not the clip's length."
@@ -9103,14 +8879,6 @@
   "result": "A weak hook can be replaced.",
   "useful": "Partly. It applies the same rules as the first hook. By the Studio's access log nobody has ever pressed the button."
  },
- "module:tests.test_studio_render_serve": {
-  "hash": "df3d68795eb3635e619ef0b614fd6f9155f66a4c614b1febc0dbb9e342292a6e",
-  "stage": "review",
-  "works": "Checks which file the player gets when a post has a render of its own.",
-  "used": "Runs on every pull request. Most of its calls go to the Studio.",
-  "result": "None.",
-  "useful": "No. No post has one. `test_studio_app` covers the ordinary case."
- },
  "module:tests.test_studio_retire_reupload": {
   "hash": "070eb95f7e93ce45ee556e1e0c5e49a2990c4209620dc4d02ea39d970489600a",
   "stage": "ingest",
@@ -9136,7 +8904,7 @@
   "useful": "Yes. It pins the facts one needs for a decision."
  },
  "module:tests.test_studio_review_legibility": {
-  "hash": "c4f7f571ed7e405a82b8520dcd385c047f11973265127a28f543cc9965fb7d7d",
+  "hash": "b29d49d610c3b9670589c0b466b1a8b39886b0d424e1f726b9621324b19ea491",
   "stage": "review",
   "works": "Checks the reasons on Review: left-out accounts by name, and why a cell of the grid is empty.",
   "used": "Runs on every pull request. Most of its calls go to the Studio.",
@@ -9144,7 +8912,7 @@
   "useful": "Partly. Half of it explains empty cells of a grid nobody needs."
  },
  "module:tests.test_studio_review_matrix": {
-  "hash": "58bfe32e688bce6635bbdfc7c11021a3dbab7d72998716e0006985ada39fd5a5",
+  "hash": "d9d96d1ee39f353b35aee9de476db4c83b4fea5c4cb94b699d1458141d00f2aa",
   "stage": "review",
   "works": "Checks the grid of moments and accounts: rows, columns, and several posts in one cell.",
   "used": "Runs on every pull request.",
@@ -9160,7 +8928,7 @@
   "useful": "Partly. Approving by row or column has no use while a clip has one owner."
  },
  "module:tests.test_studio_review_preview": {
-  "hash": "55d063adfd953c20c08951355b36651b99b1cd54c7af17dd5fc6e7ec2cf74fb7",
+  "hash": "310ba636350ac66e4e088090553c2bbca2f3b1a60400261cf86607f430efc207",
   "stage": "review",
   "works": "Checks that a card shows the clip beside the hook and caption of each account.",
   "used": "Runs on every pull request. Most of its calls go to the Studio.",
@@ -9184,12 +8952,12 @@
   "useful": "Yes. These controls are used."
  },
  "module:tests.test_studio_schedule_readiness": {
-  "hash": "0a211a7ceed203752fb7dda680b20c12aa49e0e569811f3b9aa2e95cf410f99a",
+  "hash": "80debcc0ee75a7c391a4d54cd41b040dbafa6baf3ea06dde235166539403a569",
   "stage": "schedule",
-  "works": "Checks the reasons why a post on Schedule cannot be sent: no file, wrong hook, not finished.",
+  "works": "Checks the reasons why a post on Schedule cannot be sent: its clip is missing, failed, or has no file.",
   "used": "Runs on every pull request. Most of its calls go to `studio.views_schedule`.",
   "result": "The operator sees in advance what will not go out.",
-  "useful": "Yes. A part of it is about renders per account and can go."
+  "useful": "Yes. The page would otherwise promise a send that must fail."
  },
  "module:tests.test_studio_swap_and_paging": {
   "hash": "25a3e4ec4f75472e825ecd965a39b8ae472ae69148244b660cc884985389f5d6",
@@ -9232,7 +9000,7 @@
   "useful": "Yes. It is input from outside, and the path checks are tested hard."
  },
  "module:tests.test_studio_views": {
-  "hash": "9d09cf9897b549df23a5229ad44b85f5c2568da2ab4fed00538762102eca90bb",
+  "hash": "82a5a9a7d10b8be9bff0466d29e105c7c8f3732a0a990df14310a0ea58b77037",
   "stage": "studio",
   "works": "Covers what the pages compute: groups on Review, rows on Schedule and Results, previews, and broken data.",
   "used": "Runs on every pull request. Most of its calls go to `accounts`.",
@@ -9272,7 +9040,7 @@
   "useful": "Yes. Every TikTok post waits for this number. The answers are modelled on real ones from TikTok."
  },
  "module:tests.test_tag_line": {
-  "hash": "13d671e029ad6d9554bfeb13677bb5dcca786bd2a3e52d5acd97d910a27e3d43",
+  "hash": "c0e3485535c41bd9b451fbedc828b4e26822b70a91338747f9994952e86d0462",
   "stage": "caption-tags",
   "works": "Covers the rule of three tags: named by the clip, active on the platform, best first, and otherwise the post is held.",
   "used": "Runs on every pull request. Most of its calls go to `tag_line`.",
@@ -9472,7 +9240,7 @@
   "useful": "Yes. Every failure ends in a clear refusal."
  },
  "module:tests.test_youtube_publish": {
-  "hash": "97a359df2db1e5f1b00e459fde15a9c1c2d0894c13487c6fdb6cdf00e5932244",
+  "hash": "a20d6c3b7c97c62055d8a02c469ce06269c64735522414ca3f4c20a86866ba08",
   "stage": "publish",
   "works": "Covers YouTube with Google's own library and scripted answers: upload, state, numbers and the consent of a channel.",
   "used": "Runs on every pull request. Most of its calls go to `accounts`.",
@@ -9496,7 +9264,7 @@
   "useful": "Yes. It pins the address: the new API answers with an error on the bare one."
  },
  "module:tests.test_zernio_idempotency": {
-  "hash": "54b895f3353f217b2493ea5de297012fdc5a8fbd2bbdd3b37504d72e0a1b5e3c",
+  "hash": "b37b72ade55575642ee3f769e681d8177f18a0916d4e4505878dd8949f90d646",
   "stage": "publish",
   "works": "Covers sending to Zernio twice with the same key: lost answers, limits, crashes, and every kind of error.",
   "used": "Runs on every pull request. Most of its calls go to `post.zernio`.",
@@ -9576,7 +9344,7 @@
   "useful": "Yes. It is on every list of posts."
  },
  "route:GET /clips/<clip_id>": {
-  "hash": "09b508b9af435d3d9f15f8bf2a9feccbb8621b563b29624209f3ce7874d95efd",
+  "hash": "37632e4225e48d649e267bf14cbde4ababa4ed6ca4f09119d02ceaaf159e5d0a",
   "stage": "review",
   "works": "Sends a clip's video file.",
   "used": "The players on the Review page's cards, lanes and grid. Used often in earlier months.",
@@ -9738,7 +9506,7 @@
  "route:GET /media/<post_id>": {
   "hash": "a4c446a5619586dceff065812c85e43549941a52f1179500b941601504aa30d3",
   "stage": "review",
-  "works": "Sends a post's video file: its own render, else its stored file, else the clip.",
+  "works": "Sends a post's video file: its clip's file, the same that is sent.",
   "used": "The player of a post in Review and the download on Manual publish. Used often in earlier months.",
   "result": "The operator can watch what will be posted.",
   "useful": "Yes. Nobody should approve a clip without seeing it."
@@ -9856,7 +9624,7 @@
   "useful": "Yes. It is where a planned week can be judged and changed."
  },
  "route:GET /source-media/<source_id>": {
-  "hash": "b0daa4ebc43f492de3414aea1bad558446581a04e2aae39e7245eb1d7938e3a7",
+  "hash": "59af3a91d4e31ba231c3c235baa89d6921fee3b2a22dff93e3064c8f89289a9a",
   "stage": "review",
   "works": "Sends the original video of a source.",
   "used": "The player on a video's own Library page. Used often in earlier months.",
@@ -10262,14 +10030,6 @@
   "used": "Form on a post in the account feed. Used in earlier months.",
   "result": "A good clip with a weak line can still go out.",
   "useful": "Yes. It is how the operator corrects the model's text in practice."
- },
- "route:POST /posts/approve-with-hook/<clip_id>": {
-  "hash": "d65400c27ef49b3b8b3cc3291d734b02a3267423f8c6397c40823bdaa76d0e53",
-  "stage": "review",
-  "works": "Puts back a hook that a check had removed, renders the clip again and approves it.",
-  "used": "No page links to it, and the Studio's access log, kept since July 2026, shows no request.",
-  "result": "None.",
-  "useful": "No. Its own comment says that Review no longer offers it. The route and its long action can go."
  },
  "route:POST /posts/crosspost-all": {
   "hash": "6e6328c1e54614d8659d88178fd3bd622ac29461b188499122105dde68384ba8",
@@ -10999,16 +10759,8 @@
   "result": "The raw material of its clips.",
   "useful": "Yes. The name comes from the content, so the same video is never taken in twice."
  },
- "store:03_clips": {
-  "hash": "bfb2ac8f4f2c1d318fbe0f7c8a8ad3bd76095ed5559a6a18028267905faaabcb",
-  "stage": "clip-render",
-  "works": "The folder of all rendered clips.",
-  "used": "Read as a whole when a stored path is resolved.",
-  "result": "The stock of clips.",
-  "useful": "Yes. It is by far the largest folder, and `gc` cannot free the part that was already sent."
- },
  "store:03_clips/{}": {
-  "hash": "16a36139ace34a0842ccc2b77d75c3f07a01f229f909a4f273f927ceb954c01c",
+  "hash": "0b8c17500e6f5c209a6db48f88d7f60e6f3df14f0e939eada157d706a28eec8b",
   "stage": "clip-render",
   "works": "Any clip file, as the code that sends or shows it finds it.",
   "used": "Publishing, compression and the Studio's media routes resolve a stored path to it.",
@@ -11016,7 +10768,7 @@
   "useful": "Yes. It still finds a clip after the data folder has moved."
  },
  "store:03_clips/{}.ass": {
-  "hash": "ab2bf7fed33960ed646c08dda70e260b6d9a6bc6489bdb4efe67b8e62eb7f403",
+  "hash": "304d44693e1bd71fd721bacf4472b9681a182a926b2254eb1551f76f3eae2ea7",
   "stage": "clip-render",
   "works": "The hook as a subtitle file that ffmpeg burns into the picture.",
   "used": "Written before each render, and read again to see whether a render is still current.",
@@ -11046,14 +10798,6 @@
   "used": "Written after a render and compared before the next one.",
   "result": "A clip is cut again only when something about it changed.",
   "useful": "Yes. It makes a restart cheap: hundreds of clips are checked instead of rendered."
- },
- "store:03_clips/{}/{}/{}.mp4": {
-  "hash": "16a36139ace34a0842ccc2b77d75c3f07a01f229f909a4f273f927ceb954c01c",
-  "stage": "clip-render",
-  "works": "Where a clip rendered for one account only would lie.",
-  "used": "Only tests write there.",
-  "result": "Nothing.",
-  "useful": "No. It belongs to the per-account renders that production never makes."
  },
  "store:04_agent_io/.locks/{}/{}.lock": {
   "hash": "0541cc2c31d9d9f5ab6c801f99497619357d174e60e9d60d7d8c4ace02520b00",
@@ -11200,7 +10944,7 @@
   "useful": "Yes. It is small and saves a full pass over the video."
  },
  "store:04_agent_io/thumbs/{}.jpg": {
-  "hash": "a769380f2f6c4e86152433fb0923fe7e3763125365ab09dbc90ece1d1c154647",
+  "hash": "4c581a6b85dfd086982834682e7b52ab7daee4ddc6da454e89db76706bce996d",
   "stage": "studio",
   "works": "A still of a video.",
   "used": "Made the first time the gallery shows it.",
@@ -11240,10 +10984,10 @@
   "useful": "Yes. Separating again would take many minutes. The folder is large, and old files are never removed."
  },
  "store:04_agent_io/{}.crf{}.mp4": {
-  "hash": "aead48fcebc33d9cc68ddbcb51e3cc29a5929868b549fc73512ff9971aeb4cb5",
+  "hash": "e95d054acf5ac225620d359c398b1e4c3e9f3e52f28089f4e4e8f35affef8536",
   "stage": "publish",
   "works": "A smaller copy of a clip that was over the upload limit.",
-  "used": "Written by `post.compress` before a TikTok post is sent. Nothing removes it afterwards.",
+  "used": "Written by `post.compress` before a TikTok post is sent and when an approval checks the size. Nothing removes it afterwards.",
   "result": "The file that TikTok receives.",
   "useful": "Yes. The copies stay for good, and `gc` does not know them."
  },
@@ -11272,7 +11016,7 @@
   "useful": "Yes. It is plain text, and it is the only history that does not depend on the ledger."
  },
  "store:06_published/{}": {
-  "hash": "c2b16b926e8567497ddf71197a58dd582edf5f123b32056d4cb6f65fe4cc871f",
+  "hash": "7f601c5959bb4f5782f27a0913bf8f71280de9d1f627b38b70c818eb7f6f1b2a",
   "stage": "publish",
   "works": "The records of one day.",
   "used": "Read by the Results page.",
@@ -11280,7 +11024,7 @@
   "useful": "Yes. Same as its folder."
  },
  "store:06_published/{}/{}.json": {
-  "hash": "c2b16b926e8567497ddf71197a58dd582edf5f123b32056d4cb6f65fe4cc871f",
+  "hash": "7f601c5959bb4f5782f27a0913bf8f71280de9d1f627b38b70c818eb7f6f1b2a",
   "stage": "publish",
   "works": "What was sent: caption, tags, hook, link and times.",
   "used": "Written when a post is confirmed as published, and again when its link arrives.",
@@ -11376,7 +11120,7 @@
   "useful": "Yes. Same as the entry of the pipeline."
  },
  "subprocess:fanops.clip_ffmpeg.render_reframed": {
-  "hash": "bb72e0db29bb281a2af929277dff74a4c445a1ce095fcbf787cb10a911aebc8c",
+  "hash": "75e4071d142cad3941cce4d6932206653b01e935b9b2f8263a85dc9061f26dda",
   "stage": "clip-render",
   "works": "Runs ffmpeg to stack two speakers above each other in one vertical clip.",
   "used": "Used for a real two-person shot. If ffmpeg refuses, the centred cut is made instead.",
@@ -11384,7 +11128,7 @@
   "useful": "Yes. A few videos of the catalogue show two people sitting apart, and a centred crop would show neither."
  },
  "subprocess:fanops.clip_ffmpeg.render_reframed#2": {
-  "hash": "bb72e0db29bb281a2af929277dff74a4c445a1ce095fcbf787cb10a911aebc8c",
+  "hash": "75e4071d142cad3941cce4d6932206653b01e935b9b2f8263a85dc9061f26dda",
   "stage": "clip-render",
   "works": "Runs ffmpeg once per part of a clip in which the crop has to change, then joins the parts.",
   "used": "Used when the speaker changes within a clip.",
@@ -11392,7 +11136,7 @@
   "useful": "Yes. The interviews in the catalogue need it."
  },
  "subprocess:fanops.clip_ffmpeg.render_reframed#3": {
-  "hash": "bb72e0db29bb281a2af929277dff74a4c445a1ce095fcbf787cb10a911aebc8c",
+  "hash": "75e4071d142cad3941cce4d6932206653b01e935b9b2f8263a85dc9061f26dda",
   "stage": "clip-render",
   "works": "Runs ffmpeg once to cut, crop, burn the hook and encode a clip.",
   "used": "Every ordinary clip is made by it, during the production step and without the ledger lock.",
@@ -11559,14 +11303,6 @@
   "result": "Wrong files are refused at the door.",
   "useful": "Yes. It takes less than a second, and it is limited to thirty."
  },
- "subprocess:fanops.overlay.burn_hook_only": {
-  "hash": "ad7ac1516655f0d411d3409696e547c2e70d30ee7c2a0b753840bebebb9d2717",
-  "stage": "clip-render",
-  "works": "Runs ffmpeg to burn a hook into a copy of a finished clip.",
-  "used": "Only tests reach it.",
-  "result": "None.",
-  "useful": "No. It belongs to the renders per account, which production never makes."
- },
  "subprocess:fanops.overlay.ffmpeg_has_textfilter": {
   "hash": "5fc1fda113c3ffb56175b9dbe6d1e052daeb7f566540fa5f9531120088d9ca3b",
   "stage": "clip-render",
@@ -11576,7 +11312,7 @@
   "useful": "Yes. One ffmpeg build without that filter would drop every hook silently."
  },
  "subprocess:fanops.post.compress.maybe_shrink_for_cap": {
-  "hash": "aead48fcebc33d9cc68ddbcb51e3cc29a5929868b549fc73512ff9971aeb4cb5",
+  "hash": "e95d054acf5ac225620d359c398b1e4c3e9f3e52f28089f4e4e8f35affef8536",
   "stage": "publish",
   "works": "Runs ffmpeg with stronger compression, step by step, until the file is below the upload limit.",
   "used": "Called before a TikTok clip above the limit is sent.",
@@ -11750,14 +11486,6 @@
   "used": "The most read table. It holds [[rows:posts]] rows, [[rows:posts.queued]] of them queued and [[rows:posts.awaiting_approval]] waiting for approval.",
   "result": "The record of what went out and what it achieved.",
   "useful": "Yes. It is the memory that any learning has to start from."
- },
- "table:renders": {
-  "hash": "77e86eda70b4bfbf8f89a7bf58a50da02d6a8f981fd63a601688853a3fa5766f",
-  "stage": "clip-render",
-  "works": "Files rendered for one account only, with a hook of their own.",
-  "used": "Only tests add a row. It holds [[rows:renders]] rows, and publish, compress and `gc` still look for one.",
-  "result": "Nothing.",
-  "useful": "No. Each clip belongs to one account now, so the clip is already the account's own file."
  },
  "table:sources": {
   "hash": "de6aff599a9a167833cf9033d6b75609a0bbd5ab0afa8186d1c974e58025218f",
@@ -12670,5 +12398,37 @@
   "used": "Runs on every pull request. It drives `cli_parser.build_parser`.",
   "result": "None directly.",
   "useful": "Yes. A command that should be gone, or one that nobody announced, fails it."
+ },
+ "module:tests.test_publish_media": {
+  "hash": "15a9b90fc8cb23e168a713e1cb25d38377fae2ffd7ac2d46803c0045e7fc37b3",
+  "stage": "publish",
+  "works": "Runs `publish_due` whole against a small Zernio on a local port, with one clip that is due on TikTok and Instagram, and compares the videos that arrive.",
+  "used": "Runs on every pull request.",
+  "result": "Fails when a clip is uploaded twice, when an old address is sent again, or when Instagram gets TikTok's smaller copy.",
+  "useful": "Yes. It drives the real sender and the real poster and replaces neither."
+ },
+ "class:tests.test_publish_media._Zernio": {
+  "hash": "1d88a9f20d39fdb10ef01b01f931777173e52981530bcbaea30b37c0578a0ea8",
+  "stage": "publish",
+  "works": "A web server on a free local port that keeps the uploaded videos by address and the posts in the order they came.",
+  "used": "Each test of the file starts one.",
+  "result": "The tests see what a service would have received.",
+  "useful": "Yes. It answers the three calls of an upload and the one that makes a post."
+ },
+ "class:tests.test_publish_media._Answers": {
+  "hash": "02790da789b092051df6da6343fc7330b39022aba27ea8a664a2cd32a3a45f13",
+  "stage": "publish",
+  "works": "Answers the four calls `ZernioPoster` and its uploader make, with the fields Zernio's API v2 returns.",
+  "used": "`_Zernio` hands each request to it.",
+  "result": "The real client code runs up to the network.",
+  "useful": "Yes. Nothing between `publish_due` and the socket is replaced."
+ },
+ "class:tests.test_publish_post.test_a_clip_is_uploaded_once_across_two_publishes._R": {
+  "hash": "1cf39c4d448831eb7eff13d12419f35f3511843a9c1ec6c9e778355113182b3e",
+  "stage": "publish",
+  "works": "Stands in for an HTTP answer with a status, a body and a text.",
+  "used": "Used by `test_a_clip_is_uploaded_once_across_two_publishes`.",
+  "result": "None directly.",
+  "useful": "Partly. It works, but nearly the same class is written out in dozens of test files. One shared helper would do."
  }
 }

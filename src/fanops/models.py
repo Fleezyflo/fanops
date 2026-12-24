@@ -180,23 +180,6 @@ _NO_SOURCE_WORK_CLIP = frozenset(
 )  # dead / quarantined
 
 
-class RenderState(StrEnum):
-    # Per-account Render lifecycle. CULM-9 (decided 2026-06: RESERVE, not wire): a Render is BORN `rendered`
-    # and NO driver advances it today — nothing moves it to queued/published/analyzed, and no GC retires it
-    # (the Post carries the publish/analyze arc; the Render is just the artifact pointer). The members are
-    # KEPT (not dropped) because views_schedule._SHIPPABLE_RENDER reads the enum by name (queued/published/
-    # analyzed count as shippable; only `retired` would gate) — so the reader's guard is currently a no-op
-    # (a render is always `rendered`), an HONEST reserved-for-future-lifecycle surface, NOT an active arc.
-    # Wiring an advancer + a retire-GC is a deferred lifecycle decision (YAGNI — don't build a speculative
-    # GC for an enum). Pinned by test_render_model. Distinct enum (not ClipState) so the per-account
-    # artifact never entangles with the shared substrate Clip's caption states.
-    rendered = "rendered"
-    queued = "queued"
-    published = "published"
-    analyzed = "analyzed"
-    retired = "retired"
-
-
 class ErrorKind(StrEnum):
     # MOL-781: typed failure kind written ONCE at the failure site. Readers (Studio recovery, daemon
     # re-queue) consume this field — never substring-scan error_reason. Optional/default None on Post so
@@ -572,7 +555,6 @@ class Post(BaseModel):
     # snapshot (byte-identical back-compat: every existing reader stays on it). An old ledger row lacking
     # this key defaults to [] (Pydantic default_factory; independent of extra="ignore").
     metrics_series: list[dict] = Field(default_factory=list)
-    render_id: str | None = None  # optional Render pointer; None -> serve Clip.path
     # How the clip was made (one writer = crosspost). All None on old ledgers and when it is not known.
     first_frame_kind: str | None = None  # "visual" | "transcript" — how the opening frame was chosen
     clip_profile: str | None = None  # song | talk — the per-video-type group ("hook for which video type")
@@ -665,48 +647,6 @@ def is_real_submission_id(sid: str | None) -> TypeGuard[str]:
     if not sid:
         return False
     return not sid.startswith("fanops_")
-
-
-class HookSource(StrEnum):
-    per_account = "per_account"  # legacy provenance label (pre-P9 per-handle map); retained for old Render rows
-    shared_fallback = "shared_fallback"  # the owner moment's on-screen hook (m.hook)
-    none = "none"  # no hook at all (hookless clip)
-
-
-class Render(BaseModel):
-    # The per-account SHIPPABLE artifact — a first-class child of the shared substrate Clip (the audit
-    # foundation: nothing owned the per-account render, so "which file does @a ship" was smeared across
-    # Post.parent_id + Post.media_urls + a loose orphan mp4, and the serve route GUESSED). A Render owns:
-    # the rendered bytes (`path`), the burned on-screen hook (`hook_text` — THE single home; Post.variant_hook
-    # is a read-only mirror), the upload cache (`media_url`, FIX-F44 parity), its lifecycle (`state`), and its
-    # lineage (`batch_id`/`source_id`, for batch-scoped filing + the durable archive). CONTENT-ADDRESSED by
-    # (clip, hook, framing): two surfaces with the SAME spec compute the same id -> ONE render, ONE file
-    # (the anti-explosion dedup). A hookless surface has Post.render_id None
-    # and serves the shared Clip.path. Captions are NOT here — they stay surface-keyed on the shared Clip
-    # (the caption pipeline is intentionally untouched).
-    id: str  # child_id("render", clip_id, hook[\x1fframe:x]) — see crosspost.render_spec
-    clip_id: str  # parent shared Clip (the substrate this render burned onto)
-    account: str  # the handle this render belongs to (UI attribution)
-    surface_key: str  # surface_key(account, platform) — UI attribution / grouping
-    hook_text: str | None = None  # THE single source of truth for the per-account on-screen hook
-    path: str  # the rendered mp4 (filed under clips/{batch}/{source}/…)
-    media_url: str | None = None  # per-render cached upload URL (FIX-F44 parity; uploaded once)
-    state: RenderState = RenderState.rendered
-    batch_id: str | None = None  # denormalized from the source at mint (filing + archive lineage)
-    source_id: str | None = None  # denormalized from the moment's source at mint (filing path)
-    is_account_cut: bool = False  # M2: True iff this render is a REAL per-account CUT at the
-    # account's own length band (render_account_cut succeeded), vs a
-    # hook burned onto the global-band shared clip. The truthful
-    # source for Post.clip_profile provenance + the M3/M4 "this is a
-    # per-account 28-45s cut" UI label. Additive (False on every
-    # legacy render — they reload fine, no migration).
-    hook_source: HookSource = HookSource.none  # P3: was this account's on-screen hook its OWN (per_account) or a
-    # shared-moment fallback (shared_fallback)? crosspost's own_hook-vs-shared
-    # resolution computed this then DISCARDED it (Post.variant_hook is None in BOTH
-    # the fallback and the no-hook case). Additive; legacy renders -> none.
-    cut_seconds: float | None = None  # P3: the REALIZED seconds (ce-cs) of THIS account's cut (clip.py:449),
-    # vs Clip.cut_seconds (the shared window) / the band-NAME label. None
-    # when not a real account cut (failed cut or shared burn).
 
 
 _ACCOUNT_HANDLE_RE = re.compile(r"^[a-z0-9._-]+$")

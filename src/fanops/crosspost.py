@@ -8,13 +8,11 @@ from __future__ import annotations
 
 import hashlib
 import random
-from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from fanops import overlay
 from fanops.accounts import Accounts
 from fanops.casting import affinity_admits  # P8: crosspost gate = affinity check only (no casting defer/repair)
-from fanops.clip import render_account_cut, render_moment
+from fanops.clip import render_moment
 from fanops.config import Config
 from fanops.ids import _hash, child_id, surface_key
 from fanops.ledger import Ledger
@@ -24,7 +22,6 @@ from fanops.models import (
     PLATFORM_MAX_SECONDS,
     ClipState,
     Fmt,
-    HookSource,
     MomentState,
     Platform,
     Post,
@@ -131,70 +128,6 @@ def _top_bias_from_framing(framing: str | None, cfg: Config) -> bool:
     return cfg.aware_reframe
 
 
-def render_spec(cfg: Config, *, clip, hook: str, moment):
-    """Owner-moment render IDENTITY + cut decision. wants_cut = bool(hook). Length is the pick — no band tag."""
-    profile = (moment.clip_profile if moment is not None else None) or cfg.clip_profile
-    top_bias = _top_bias_from_framing(moment.framing if moment is not None else None, cfg)
-    wants_cut = bool(hook)
-    tag = [hook] if hook else []
-    if wants_cut:
-        tag.append(f"frame:{'top' if top_bias else 'center'}")
-    return child_id("render", clip.id, "\x1f".join(tag)), wants_cut, profile, top_bias
-
-
-@dataclass
-class RenderPlan:
-    """The result of rendering ONE per-account burned file (pure render-to-disk, NO ledger write) — adopted
-    into a Render by the approve actions. render_id is content-addressed; produced=True ONLY when a real
-    per-account CUT succeeded (else the shared-clip burn fallback wrote vpath); realized is the cut's seconds
-    (None unless a cut). vpath ALWAYS exists once render_moment_file returns (cut OR burn OR fail-open)."""
-
-    render_id: str
-    vpath: str
-    produced: bool
-    realized: float | None
-    profile: str
-    hook_source: HookSource
-    batch_id: str | None
-    source_id: str | None
-
-
-_ASPECT_WH = {Fmt.r9x16: (1080, 1920), Fmt.r1x1: (1080, 1080), Fmt.r16x9: (1920, 1080)}
-
-
-def render_moment_file(led: Ledger, cfg: Config, *, post, target_clip, src, caller: str = "approve") -> RenderPlan:
-    """Render (burn) the owner-moment file for m.hook. PURE render-to-disk."""
-    mom = led.moments.get(target_clip.parent_id)
-    hook = (mom.hook or "").strip() if mom is not None else ""
-    aspect = target_clip.aspect
-    rid, wants_cut, profile, top_bias = render_spec(cfg, clip=target_clip, hook=hook, moment=mom)
-    hook_source = HookSource.shared_fallback if hook else HookSource.none
-    batch_id = src.batch_id if src is not None else None
-    source_id = src.id if src is not None else None
-    vpath = cfg.render_path(batch_id, source_id, rid, aspect)
-    tw, th = _ASPECT_WH.get(aspect, (1080, 1920))
-    surface = f"{post.account}/{post.platform.value}"
-    produced, realized = False, None
-    if wants_cut:  # a real per-account CUT: the account's own length AND framing
-        produced, realized = render_account_cut(
-            led,
-            cfg,
-            target_clip.parent_id,
-            aspect=aspect,
-            profile=profile,
-            hook=hook,
-            out_path=vpath,
-            top_bias=top_bias,
-        )
-        if not produced:  # the cut failed -> fall back to the global-length shared burn
-            get_logger(cfg)(caller, target_clip.id, "account_cut_failed", surface=surface, profile=profile)
-    if not produced:  # default band/frame OR a failed cut -> shared-clip burn
-        burned = overlay.burn_hook_only(target_clip.path, vpath, hook, width=tw, height=th, font=cfg.subtitle_font)
-        if not burned:  # a hookless ship leaves the SAME breadcrumb the mint used to
-            get_logger(cfg)(caller, target_clip.id, "hook_burn_failed", surface=surface)
-    return RenderPlan(rid, vpath, produced, realized, profile, hook_source, batch_id, source_id)
-
-
 def _moment_is_live_target(m) -> bool:
     """MOM-1: a captioned clip may seed a post only while its moment is a live render target (`decided`/
     `clipped`). A re-pick resets a moment to `picked` (and `error`/`retired` are dead) — its surviving captioned
@@ -289,8 +222,6 @@ def _mint_surface_post(
     )
     if decide_tag(led, account=surf.account, clip_id=clip.id, when=_parse(sched)):
         caption = f"{caption}\n{ARTIST_HANDLE}"
-    render_id = None
-    media_urls = []
     # Any existing row blocks a new create under this pid, including rejected and failed.
     # Popping those and re-adding stamps a fresh created_at, which is a new Zernio create.
     # Operator remint is studio repost_post (a new id), not this path.
@@ -315,13 +246,11 @@ def _mint_surface_post(
             aspect=aspect,
             scheduled_time=sched,
             created_at=iso_z(datetime.now(UTC)),  # wall-clock BIRTH (NOT in the pid)
-            media_urls=media_urls,
             post_type=("post" if surf.platform is Platform.instagram else None),
             # AUDIT H1: stamp a stable, content-addressed CLIENT idempotency token at birth so
             # an ambiguous publish is ALWAYS pollable (a real backend id overwrites it on
             # publish). pid is content-addressed -> a re-run computes the identical token.
             submission_id=f"fanops_{_hash('idemp', pid)}",
-            render_id=render_id,
             first_frame_kind=target_clip.first_frame_kind,
             cut_seconds=target_clip.cut_seconds,
             clip_profile=(m.clip_profile if m is not None else None) or cfg.clip_profile,

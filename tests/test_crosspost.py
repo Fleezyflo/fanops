@@ -866,8 +866,8 @@ def test_crosspost_mints_post_without_variant_fields(tmp_path, monkeypatch):
 
     led = crosspost_clips(led, cfg, accts, base_time="2026-06-02T18:00:00Z")
     p = next(iter(led.posts.values()))
-    assert p.render_id is None and p.media_urls == []
-    assert "variant_hook" not in Post.model_fields
+    assert p.media_urls == []
+    assert not {"variant_hook", "render_id"} & set(Post.model_fields)
 
 
 def test_surface_time_lead_zero_is_byte_identical_to_no_lead():

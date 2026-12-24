@@ -55,7 +55,7 @@ def maybe_shrink_for_cap(cfg: Config, path: Path, cap: int, *, label: str = "upl
                 str(out),
             ]
             try:
-                r = subprocess.run(cmd, capture_output=True, timeout=600)
+                r = cfg.host.run(cmd, timeout=600)
             except (OSError, subprocess.SubprocessError) as exc:
                 get_logger(cfg)(label, path.stem, "shrink_failed", err=str(exc)[:120])
                 return path
@@ -73,32 +73,11 @@ def maybe_shrink_for_cap(cfg: Config, path: Path, cap: int, *, label: str = "upl
 
 
 def media_path_for_post(cfg: Config, led, post) -> Path | None:
-    """Resolve the on-disk media file a post would upload (render > file media_urls > clip)."""
+    """The file a post sends: its clip's. None when it is not on disk."""
     from fanops.post.media import resolve_media_path
 
-    if post.render_id:
-        r = led.renders.get(post.render_id)
-        if r and r.path:
-            p = resolve_media_path(cfg, r.path, "render")
-            if p:
-                return p
-    for u in post.media_urls or []:
-        if u.startswith("file://"):
-            stored = u[7:]
-        elif u.startswith("http"):
-            continue
-        else:
-            stored = u
-        kind = "render" if post.render_id else "clip"
-        p = resolve_media_path(cfg, stored, kind)
-        if p:
-            return p
-    clip = led.clips.get(post.parent_id) if post.parent_id else None
-    if clip and clip.path:
-        p = resolve_media_path(cfg, clip.path, "clip")
-        if p:
-            return p
-    return None
+    clip = led.clips.get(post.parent_id)
+    return resolve_media_path(cfg, clip.path) if clip is not None else None
 
 
 def publish_backend_for_post(cfg, post) -> str:
@@ -122,8 +101,8 @@ def upload_cap_bytes(cfg, post, backend: str) -> int | None:
     return None
 
 
-def apply_shrink_to_post(cfg, led, post, *, backend: str | None = None) -> bool:
-    """Shrink local media under the publish cap; persist path on render + file:// media_urls. True if within cap."""
+def fits_cap(cfg, led, post, *, backend: str | None = None) -> bool:
+    """True when the post's file can go out under its service's limit, if need be as a smaller copy."""
     backend = backend or publish_backend_for_post(cfg, post)
     cap = upload_cap_bytes(cfg, post, backend)
     if cap is None:
@@ -142,32 +121,4 @@ def apply_shrink_to_post(cfg, led, post, *, backend: str | None = None) -> bool:
         new_size = shrunk.stat().st_size
     except OSError:
         return False
-    if new_size > cap:
-        return False
-    if shrunk != path:
-        if post.render_id:
-            r = led.renders.get(post.render_id)
-            if r is not None:
-                led.renders[post.render_id] = r.model_copy(update={"path": str(shrunk)})
-        post.media_urls = [f"file://{shrunk.resolve()}"]
-    return True
-
-
-def persist_post_shrink(cfg, snapshot_led, post_id: str) -> None:
-    """Persist in-memory shrink (render.path + file:// media_urls) from a lock-free snapshot."""
-    from fanops.ledger import Ledger
-
-    post = snapshot_led.posts.get(post_id)
-    if post is None:
-        return
-    with Ledger.transaction(cfg) as led:
-        p = led.posts.get(post_id)
-        if p is None:
-            return
-        if post.render_id:
-            rs = snapshot_led.renders.get(post.render_id)
-            r = led.renders.get(post.render_id)
-            if rs and r and rs.path and rs.path != r.path:
-                led.renders[post.render_id] = r.model_copy(update={"path": rs.path})
-                if post.media_urls:
-                    p.media_urls = list(post.media_urls)
+    return new_size <= cap

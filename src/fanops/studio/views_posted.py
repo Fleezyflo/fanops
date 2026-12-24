@@ -45,8 +45,7 @@ class PostedRow:
     reach: float | None = None
     batch_id: str | None = None  # Face 5: denormalized Post.batch_id (None == ungrouped)
     batch_title: str | None = None  # Batch.name via led.get_batch (None when unbatched/dangling)
-    variant_hook: str | None = None  # Render foundation: the per-account on-screen hook (mirror of
-    # Render.hook_text) so lift can be traced back to WHICH hook shipped
+    variant_hook: str | None = None  # the on-screen hook, so lift can be traced back to WHICH hook shipped
     # S6 lineage: additive, default-None, stamped by lineage_stats AFTER the rows are built (no extra I/O).
     sibling_count: int | None = None  # how many shipped rows share this clip_id (the repost/crosspost lineage)
     rank: int | None = None  # competition rank by lift within the lineage (1 = winner; ties share 1)

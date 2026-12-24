@@ -96,7 +96,9 @@ def _stub_ok_poster(mocker, cfg):
 
 def _http_media(led, *pids):
     for pid in pids:
-        led.posts[pid].media_urls = ["https://h/v.mp4"]  # already-http -> passes through, no live upload
+        clip = led.clips.get(led.posts[pid].parent_id)
+        if clip is not None:
+            clip.media_url = "https://media.zernio.com/m/v.mp4"  # uploaded already, so no upload here
     led.save()
 
 
@@ -467,7 +469,7 @@ def test_publish_one_bad_upload_does_not_block_others(tmp_path, monkeypatch, moc
                 public_url="dryrun://1",
             )
         )
-    led.posts["pb"].media_urls = ["https://media.zernio.com/m/ok.mp4"]
+    led.clips["c_b"].media_url = "https://media.zernio.com/m/ok.mp4"
     led.save()
     _wire_live(mocker, on_upload=lambda url, **kw: _R(503, {}, text="server down"))
     publish_due(cfg, now="2026-06-02T18:00:00Z")
@@ -723,21 +725,18 @@ def test_publish_due_garbage_scheduled_time_does_not_escape(tmp_path, monkeypatc
     assert Ledger.load(cfg).posts["garbage"].state is PostState.failed
 
 
-def test_publish_uploads_variant_file_media_on_live_backend(tmp_path, monkeypatch, mocker):
-    # A variant post is born with media_urls=["file://<variant>"]. Live publish must upload THAT file,
-    # not the parent clip. Leftover dryrun:// is not a permalink.
-    from fanops.models import Render
-
+def test_publish_uploads_the_clip_again_when_the_posts_address_is_old(tmp_path, monkeypatch, mocker):
+    # The post still carries the address of an earlier attempt, and Zernio deletes what lies under /temp/.
+    # Leftover dryrun:// is not a permalink.
     _live(monkeypatch)
     monkeypatch.setenv("FANOPS_LIVE", "1")
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
-    vfile = cfg.clips / "clip_1_vhash.mp4"
-    vfile.parent.mkdir(parents=True, exist_ok=True)
-    vfile.write_bytes(b"V")
+    video = cfg.clips / "clip_1.mp4"
+    video.parent.mkdir(parents=True, exist_ok=True)
+    video.write_bytes(b"V")
     _mom1(led)
-    led.add_clip(Clip(id="clip_1", parent_id="mom_1", path=str(cfg.clips / "clip_1.mp4"), state=ClipState.queued))
-    led.add_render(Render(id="r_v", clip_id="clip_1", account="a", surface_key="a|instagram", path=str(vfile)))
+    led.add_clip(Clip(id="clip_1", parent_id="mom_1", path=str(video), state=ClipState.queued))
     led.add_post(
         Post(
             id="pv",
@@ -749,9 +748,8 @@ def test_publish_uploads_variant_file_media_on_live_backend(tmp_path, monkeypatc
             post_type="post",
             created_at=_BIRTH,
             scheduled_time="2026-06-02T18:00:00Z",
-            render_id="r_v",
             state=PostState.queued,
-            media_urls=[f"file://{vfile}"],
+            media_urls=["https://media.zernio.com/temp/old.mp4"],
             public_url="dryrun://pv",
         )
     )
@@ -765,7 +763,7 @@ def test_publish_uploads_variant_file_media_on_live_backend(tmp_path, monkeypatc
     _wire_vendor(mocker, on_upload=on_upload)
     publish_due(cfg, now="2026-06-02T18:00:00Z")
     led = Ledger.load(cfg)
-    assert uploaded == ["clip_1_vhash.mp4"]
+    assert uploaded == ["clip_1.mp4"]
     assert led.posts["pv"].media_urls == [_ZERNIO_MEDIA]
     _assert_not_published(led.posts["pv"])
 

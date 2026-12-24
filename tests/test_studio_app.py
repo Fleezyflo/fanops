@@ -256,18 +256,12 @@ def test_home_no_zero_result_for_matched_batch(tmp_path):
     assert b'data-warn="zero-result"' not in _client(cfg).get("/").data  # matched target -> no false alarm
 
 
-def test_media_serves_variant_when_present(tmp_path):
-    cfg = Config(root=tmp_path)
-    _base, variant = _seed(cfg, tmp_path)
-    r = _client(cfg).get("/media/p_var")
-    assert r.status_code == 200 and r.data == variant.read_bytes()  # variant file, not base
-
-
-def test_media_falls_back_to_base_clip(tmp_path):
+def test_media_serves_the_clips_file_whatever_address_the_post_carries(tmp_path):
     cfg = Config(root=tmp_path)
     base, _variant = _seed(cfg, tmp_path)
-    r = _client(cfg).get("/media/p_base")
-    assert r.status_code == 200 and r.data == base.read_bytes()
+    for post in ("p_base", "p_var"):
+        r = _client(cfg).get(f"/media/{post}")
+        assert r.status_code == 200 and r.data == base.read_bytes()
 
 
 def test_media_404_unknown_post(tmp_path):
@@ -296,8 +290,8 @@ def test_media_refuses_paths_outside_data_tree(tmp_path):
 
 def test_media_404_missing_file(tmp_path):
     cfg = Config(root=tmp_path)
-    _base, variant = _seed(cfg, tmp_path)
-    variant.unlink()  # stale path
+    base, _variant = _seed(cfg, tmp_path)
+    base.unlink()  # stale path
     assert _client(cfg).get("/media/p_var").status_code == 404
 
 

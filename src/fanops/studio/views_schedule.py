@@ -14,7 +14,7 @@ from fanops.caption_compose import send_caption, send_hold
 from fanops.config import Config
 from fanops.errors import ControlFileError
 from fanops.ledger import Ledger
-from fanops.models import PostState, RenderState
+from fanops.models import PostState
 from fanops.studio.views_common import (
     RECENT_WINDOW_HOURS,
     _batch_title,
@@ -76,56 +76,33 @@ class ScheduleRow:
     batch_title: str | None = None  # Batch.name via led.get_batch (None when unbatched/dangling)
     caption: str = ""  # P5: the post's caption, shown as a Schedule column so the
     # operator reads WHAT each scheduled row ships without opening it
-    variant_hook: str | None = None  # Render foundation: the per-account on-screen hook (mirror of
-    # Render.hook_text) so the operator SEES which hook each account ships
+    variant_hook: str | None = None  # the on-screen hook, so the operator SEES which hook each account ships
     # S5: advisory publish-readiness + the suggested-time rationale, set ONLY on editable rows (read-only past
     # rows carry None). NEVER gates publish — a warn is information, the operator can still ship.
     ready: bool | None = None  # True = the shippable artifact exists + coheres; False = a reason below
-    ready_reason: str | None = None  # WHY (e.g. "ready — its own cut" | "hook drift …" | "render not finished")
+    ready_reason: str | None = None  # WHY (e.g. "ready" | "clip file missing from disk")
     why_suggested: str | None = None  # one plain sentence explaining the suggested time (account/platform/lead)
     bad_schedule: bool = False  # read-only: scheduled_time present but unparseable (M07 chip)
     inflight_headline: str = ""  # inflight lane: token-provenance copy, not a hardcoded waiting-for-link
     blocked_reason: str | None = None  # queued, not sent: non-active account (until Go Live) or `send_hold`
 
 
-# non-terminal render states a shippable artifact can be in (mirrors crosspost._REUSABLE_CLIP_STATES philosophy;
-# `queued` is currently dead but allowed so a future staged-render path can't trip a false warn — never `retired`).
-_SHIPPABLE_RENDER = (RenderState.rendered, RenderState.queued, RenderState.published, RenderState.analyzed)
-
-
 def publish_readiness(led: Ledger, post, cfg: Config | None = None) -> tuple[bool, str]:
     """S5: ADVISORY (ready, reason) for a single post, from already-loaded objects — NEVER a ledger write, NEVER
-    a publish gate. A post with a render ships that render: it must exist, be shippable, its file must be on disk,
-    and its BURNED hook must match the hook the operator sees (else 'drift'). A post with no render ships the
-    shared clip: it must exist, be in a reusable state (the SAME allowlist crosspost ships from — single source of
-    truth), and have its file on disk. A file or accounts registry that cannot be read -> (False, 'unverified')."""
+    a publish gate. A post ships its clip: it must exist, be in a reusable state (the SAME allowlist crosspost ships
+    from — single source of truth), and have its file on disk. A file or accounts registry that cannot be read ->
+    (False, 'unverified')."""
     try:
-        rid = post.render_id
-        if rid:
-            r = led.renders.get(rid)
-            if r is None:
-                return (False, "render record missing")
-            if r.state not in _SHIPPABLE_RENDER:
-                return (False, "render not finished")
-            if not (r.path and Path(r.path).exists()):
-                return (False, "render file missing from disk")
-            m = led.moments.get(led.clips[post.parent_id].parent_id) if post.parent_id in led.clips else None
-            shown_hook = (m.hook or "").strip() if m is not None else ""
-            if rid and (r.hook_text or "") != shown_hook:
-                return (False, "hook drift — the burned hook differs from the one shown")
-            ready, reason = True, "ready — its own cut"
-        else:
-            from fanops.crosspost import _REUSABLE_CLIP_STATES
+        from fanops.crosspost import _REUSABLE_CLIP_STATES
 
-            clip = led.clips.get(post.parent_id) if post.parent_id else None
-            if clip is None:
-                return (False, "source clip missing")
-            if clip.state not in _REUSABLE_CLIP_STATES:
-                return (False, f"clip not shippable ({clip.state.value})")
-            if not (clip.path and Path(clip.path).exists()):
-                return (False, "clip file missing from disk")
-            ready, reason = True, "ready — shared clip"
-        if cfg is not None and ready:
+        clip = led.clips.get(post.parent_id) if post.parent_id else None
+        if clip is None:
+            return (False, "source clip missing")
+        if clip.state not in _REUSABLE_CLIP_STATES:
+            return (False, f"clip not shippable ({clip.state.value})")
+        if not (clip.path and Path(clip.path).exists()):
+            return (False, "clip file missing from disk")
+        if cfg is not None:
             from fanops.post.compress import media_path_for_post, publish_backend_for_post, upload_cap_bytes
 
             backend = publish_backend_for_post(cfg, post)
@@ -141,7 +118,7 @@ def publish_readiness(led: Ledger, post, cfg: Config | None = None) -> tuple[boo
                         mb = max(1, sz // (1024 * 1024))
                         cap_mb = max(1, cap // (1024 * 1024))
                         return (False, f"too large ({mb} MB > {cap_mb} MB cap) — auto-shrink on ship")
-        return (ready, reason)
+        return (True, "ready")
     except (ControlFileError, OSError) as exc:
         logger.warning("publish readiness check failed (unverified): %s", exc)
         return (False, "unverified")

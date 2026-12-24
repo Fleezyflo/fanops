@@ -1,7 +1,6 @@
 # tests/test_studio_schedule_readiness.py — S5: make the Schedule honest. "Publish now" gave no signal the
-# artifact actually exists/coheres, and the suggested time was printed with no rationale. publish_readiness()
-# is a pure (ready, reason) over already-loaded objects (a real per-account render that's shippable + its burned
-# hook matches the shown one, ELSE a reusable shared clip; torn lineage -> not ready); explain_suggested_time()
+# clip actually exists, and the suggested time was printed with no rationale. publish_readiness()
+# is a pure (ready, reason) over already-loaded objects (a reusable clip with its file; torn lineage -> not ready); explain_suggested_time()
 # is one plain sentence naming the account/platform/lead. Both ADVISORY — neither ever gates publish.
 from datetime import UTC, datetime, timedelta
 
@@ -19,8 +18,6 @@ from fanops.models import (
     Platform,
     Post,
     PostState,
-    Render,
-    RenderState,
     Source,
 )
 from fanops.studio import views_schedule
@@ -37,7 +34,7 @@ def _client(cfg):
     return app.test_client()
 
 
-def _led_with(cfg, *, render=None, clip_state=ClipState.queued, post_over=None, moment_hook=None):
+def _led_with(cfg, *, clip_state=ClipState.queued, post_over=None, moment_hook=None):
     cfg.clips.mkdir(parents=True, exist_ok=True)
     base = cfg.clips / "b.mp4"
     base.write_bytes(b"\x00ftypmp42")
@@ -56,8 +53,6 @@ def _led_with(cfg, *, render=None, clip_state=ClipState.queued, post_over=None, 
             mom_kw["hook"] = moment_hook
         led.add_moment(Moment(**mom_kw))
         led.add_clip(Clip(id="c", parent_id="m", path=str(base), aspect=Fmt.r9x16, state=clip_state))
-        if render is not None:
-            led.add_render(render)
         po = {
             "id": "p",
             "parent_id": "c",
@@ -79,79 +74,26 @@ def _led_with(cfg, *, render=None, clip_state=ClipState.queued, post_over=None, 
     return Ledger.load(cfg)
 
 
-# ── publish_readiness: (ready, reason) ─────────────────────────────────────────────────────────────
-def test_ready_when_render_shippable_and_hook_matches(tmp_path):
+def test_ready_when_clip_reusable(tmp_path):
     cfg = Config(root=tmp_path)
-    r = Render(
-        id="r1",
-        clip_id="c",
-        account="a",
-        surface_key="a/instagram",
-        hook_text="H",
-        path=str(cfg.clips / "b.mp4"),
-        state=RenderState.rendered,
-        is_account_cut=True,
-    )
-    led = _led_with(cfg, render=r, post_over={"render_id": "r1"}, moment_hook="H")
-    ready, reason = views_schedule.publish_readiness(led, led.posts["p"])
-    assert ready is True and "cut" in reason
-
-
-def test_ready_when_no_render_but_clip_reusable(tmp_path):
-    cfg = Config(root=tmp_path)
-    led = _led_with(cfg, clip_state=ClipState.queued)  # no render_id -> shared clip path
-    ready, reason = views_schedule.publish_readiness(led, led.posts["p"])
-    assert ready is True and "shared" in reason
-
-
-def test_not_ready_when_render_record_missing(tmp_path):
-    cfg = Config(root=tmp_path)
-    led = _led_with(cfg, post_over={"render_id": "ghost"})  # render_id points at nothing
-    ready, reason = views_schedule.publish_readiness(led, led.posts["p"])
-    assert ready is False and "render" in reason.lower()
-
-
-def test_not_ready_when_render_not_finished(tmp_path):
-    cfg = Config(root=tmp_path)
-    r = Render(
-        id="r1",
-        clip_id="c",
-        account="a",
-        surface_key="a/instagram",
-        hook_text="H",
-        path=str(cfg.clips / "b.mp4"),
-        state=RenderState.retired,
-    )
-    led = _led_with(cfg, render=r, post_over={"render_id": "r1"}, moment_hook="H")
-    ready, reason = views_schedule.publish_readiness(led, led.posts["p"])
-    assert ready is False and reason == "render not finished"
+    led = _led_with(cfg, clip_state=ClipState.queued)
+    assert views_schedule.publish_readiness(led, led.posts["p"]) == (True, "ready")
 
 
 @pytest.mark.parametrize(
-    ("burned", "filename", "shown", "said"),
+    ("clip_state", "on_disk", "said"),
     [
-        pytest.param("BURNED", "b.mp4", "SHOWN", "drift", id="on_hook_drift"),
-        # audit LOW: the chip must not say "ready" when the artifact file is gone — the publish would fail
-        # downstream
-        # no such file
-        pytest.param("H", "GONE.mp4", "H", "disk", id="when_render_file_absent"),
+        pytest.param(ClipState.error, True, "clip not shippable (error)", id="the render failed"),
+        # audit LOW: the chip must not say "ready" when the file is gone — the publish would fail downstream
+        pytest.param(ClipState.queued, False, "clip file missing from disk", id="the file is gone"),
     ],
 )
-def test_not_ready_names_its_reason(tmp_path, burned, filename, shown, said):
+def test_not_ready_names_its_reason(tmp_path, clip_state, on_disk, said):
     cfg = Config(root=tmp_path)
-    r = Render(
-        id="r1",
-        clip_id="c",
-        account="a",
-        surface_key="a/instagram",
-        hook_text=burned,
-        path=str(cfg.clips / filename),
-        state=RenderState.rendered,
-        is_account_cut=True,
-    )
-    led = _led_with(cfg, render=r, post_over={"render_id": "r1"}, moment_hook=shown)
-    ready, reason = views_schedule.publish_readiness(led, led.posts["p"])
-    assert ready is False and said in reason.lower()
+    led = _led_with(cfg, clip_state=clip_state)
+    if not on_disk:
+        (cfg.clips / "b.mp4").unlink()
+    assert views_schedule.publish_readiness(led, led.posts["p"]) == (False, said)
 
 
 def test_not_ready_when_clip_not_shippable(tmp_path):
@@ -159,24 +101,6 @@ def test_not_ready_when_clip_not_shippable(tmp_path):
     led = _led_with(cfg, clip_state=ClipState.held)  # held clip is not reusable
     ready, reason = views_schedule.publish_readiness(led, led.posts["p"])
     assert ready is False and "held" in reason and "not shippable" in reason
-
-
-def test_ready_when_render_is_queued_state(tmp_path):
-    # audit LOW: RenderState.queued is a legit pre-ship state (mirrors ClipState.queued) -> shippable, not a warn
-    cfg = Config(root=tmp_path)
-    r = Render(
-        id="r1",
-        clip_id="c",
-        account="a",
-        surface_key="a/instagram",
-        hook_text="H",
-        path=str(cfg.clips / "b.mp4"),
-        state=RenderState.queued,
-        is_account_cut=True,
-    )
-    led = _led_with(cfg, render=r, post_over={"render_id": "r1"}, moment_hook="H")
-    ready, _ = views_schedule.publish_readiness(led, led.posts["p"])
-    assert ready is True
 
 
 def test_not_ready_when_shared_clip_file_absent(tmp_path):
@@ -252,12 +176,10 @@ def test_cv_off_row_is_ready_not_warn(tmp_path, monkeypatch):
     monkeypatch.setenv("FANOPS_CREATIVE_VARIATION", "0")
     monkeypatch.setenv("FANOPS_ACCOUNT_CASTING", "0")
     cfg = Config(root=tmp_path)
-    led = _led_with(
-        cfg, clip_state=ClipState.queued, post_over={"scheduled_time": FUTURE}
-    )  # CV OFF -> shared clip -> READY
+    led = _led_with(cfg, clip_state=ClipState.queued, post_over={"scheduled_time": FUTURE})
     rows = views_schedule.schedule_rows(led, cfg, now=NOW)
     row = next(r for r in rows if r.post_id == "p")
-    assert row.ready is True  # a shared clip is the expected OFF artifact
+    assert row.ready is True
 
 
 def test_not_ready_when_oversize_zernio_tiktok(tmp_path, monkeypatch):

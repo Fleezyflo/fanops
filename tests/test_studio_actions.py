@@ -1277,7 +1277,8 @@ def test_retry_oversize_failures_requeues_when_shrink_ok(tmp_path, monkeypatch):
     led = Ledger.load(cfg)
     _live_lineage(led)
     vid = tmp_path / "big.mp4"
-    vid.write_bytes(b"Z" * 100)  # under the 4 MB cap — real apply_shrink_to_post is a no-op True
+    vid.write_bytes(b"Z" * 100)  # under the 4 MB cap, so nothing needs a smaller copy
+    led.clips["clip_1"].path = str(vid)
     led.add_post(
         Post(
             id="big",
@@ -1289,7 +1290,6 @@ def test_retry_oversize_failures_requeues_when_shrink_ok(tmp_path, monkeypatch):
             state=PostState.failed,
             error_reason="zernio upload 413 entity too large",
             error_kind=ErrorKind.oversize,
-            media_urls=[f"file://{vid}"],
         )
     )
     led.save()

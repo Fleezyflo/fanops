@@ -24,7 +24,6 @@ from fanops.models import (
     Platform,
     Post,
     PostState,
-    Render,
     Source,
 )
 from fanops.post.run import publish_due
@@ -195,22 +194,13 @@ def test_a_publish_uploads_the_clip_and_waits_for_youtube_to_process_it(tmp_path
     assert led.clips["clip_p1"].media_url == HOSTED  # the Zernio upload cache is not YouTube's to touch
 
 
-def test_a_variant_post_uploads_its_own_render(tmp_path, monkeypatch):
+def test_a_youtube_send_uploads_the_clips_file_and_leaves_its_hosted_address(tmp_path, monkeypatch):
     cfg = _live(tmp_path, monkeypatch)
-    render = cfg.clips / "variant.mp4"
-    render.parent.mkdir(parents=True, exist_ok=True)
-    render.write_bytes(b"the variant")
-    _post(cfg, render_id="r1", media_urls=[f"file://{render}"])
-    with Ledger.transaction(cfg) as led:
-        led.add_render(
-            Render(
-                id="r1", clip_id="clip_p1", account="yt", surface_key="yt/youtube", path=str(render), media_url=HOSTED
-            )
-        )
+    _post(cfg, media_urls=[HOSTED])
     api = google(monkeypatch, TOKEN, SESSION, ok({"id": "video_1"}))
     led = _publish(cfg)
-    assert api.sent[-1][2] == b"the variant"
-    assert led.get_render("r1").media_url == HOSTED
+    assert api.sent[-1][2] == b"clip of p1"
+    assert led.clips["clip_p1"].media_url == HOSTED
 
 
 def test_only_a_direct_provider_reads_a_local_file_as_its_media(tmp_path):

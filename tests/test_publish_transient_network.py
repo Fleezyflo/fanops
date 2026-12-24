@@ -36,7 +36,6 @@ def _queued(cfg, pid="p1", cid="c1", *, sub=None):
                 caption="c",
                 scheduled_time="2020-01-01T00:00:00Z",
                 state=PostState.queued,
-                media_urls=["https://cdn/v.mp4"],
                 public_url="dryrun://p1",
                 submission_id=sub,
             )
@@ -116,7 +115,6 @@ def test_transient_pre_send_not_failed_on_first_failure(tmp_path, monkeypatch, m
     cfg = Config(root=tmp_path)
     _queued(cfg)
     with Ledger.transaction(cfg) as led:
-        led.posts["p1"].media_urls = []
         led.posts["p1"].created_at = "2026-07-16T13:31:00Z"
     n = {"presign": 0}
 
@@ -152,7 +150,6 @@ def test_transient_pre_send_exhausted_stays_queued(tmp_path, monkeypatch, mocker
     cfg = Config(root=tmp_path)
     _queued(cfg)
     with Ledger.transaction(cfg) as led:
-        led.posts["p1"].media_urls = []
         led.posts["p1"].created_at = "2026-07-16T13:31:00Z"
 
     def _post(url, **kw):
@@ -174,7 +171,6 @@ def test_permanent_4xx_still_fails_immediately(tmp_path, monkeypatch, mocker):
     _queued(cfg)
     calls = {"n": 0}
     with Ledger.transaction(cfg) as led:
-        led.posts["p1"].media_urls = []
         led.posts["p1"].created_at = "2026-07-16T13:31:00Z"
 
     def boom(url, **kw):
@@ -363,7 +359,15 @@ def test_a_failed_429_is_not_resent_in_its_pass_and_returns_after_the_hour(tmp_p
                 state=MomentState.clipped,
             )
         )
-        led.add_clip(Clip(id="c1", parent_id="mom_1", path=str(f), state=ClipState.queued))
+        led.add_clip(
+            Clip(
+                id="c1",
+                parent_id="mom_1",
+                path=str(f),
+                state=ClipState.queued,
+                media_url="https://media.zernio.com/m/v.mp4",
+            )
+        )
         led.add_post(
             Post(
                 id="p1",
@@ -379,7 +383,6 @@ def test_a_failed_429_is_not_resent_in_its_pass_and_returns_after_the_hour(tmp_p
                 error_reason="429 (body withheld)",
                 submission_started_at=iso_z(t0),  # the claim that took the 429
                 scheduled_time=iso_z(t0),
-                media_urls=["https://h/v.mp4"],
             )
         )
     from tag_line_fakes import qualify

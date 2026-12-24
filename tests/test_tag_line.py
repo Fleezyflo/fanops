@@ -101,7 +101,8 @@ def _post(
             transcript_excerpt=SENTENCE,
         )
     )
-    led.add_clip(Clip(id=cid, parent_id=f"mom_{pid}", path=str(f), state=ClipState.queued))
+    hosted = "https://media.zernio.com/m/v.mp4"
+    led.add_clip(Clip(id=cid, parent_id=f"mom_{pid}", path=str(f), state=ClipState.queued, media_url=hosted))
     led.add_post(
         Post(
             id=pid,
@@ -115,7 +116,6 @@ def _post(
             created_at=iso_z(NOW - timedelta(days=1)),
             post_type=None if platform is Platform.youtube else "post",
             scheduled_time=iso_z(when or NOW - timedelta(seconds=60)),
-            media_urls=["https://h/v.mp4"],
         )
     )
     led.save()

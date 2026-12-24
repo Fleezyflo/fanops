@@ -339,18 +339,6 @@ class Config:
                 raise ControlFileError(f"settings invalid: {said}") from e
         return self._parsed[1]
 
-    def render_path(self, batch_id, source_id, render_id: str, aspect) -> str:
-        """Per-account Render file location. Hierarchical under clips/ by (batch, source) so every
-        ingest BATCH has its own space and the renders are auditable on disk by lineage (the operator's
-        'name/file/track all these things properly'); deterministic (same inputs -> same path) and ALWAYS
-        under self.base, so the Studio _bounded serve check passes. Creates the subtree (mirrors the
-        render_moment mkdir). aspect ('9:16') is colon-sanitized for the filename; the render_id is already
-        aspect-specific via its parent clip, so the suffix is a human-scan aid, not the uniqueness."""
-        a = str(getattr(aspect, "value", aspect)).replace(":", "x")
-        sub = self.clips / (batch_id or "unbatched") / (source_id or "nosrc")
-        sub.mkdir(parents=True, exist_ok=True)
-        return str(sub / f"{render_id}.{a}.mp4")
-
     def tuning(self) -> dict:
         """Operator overrides for the HOLD gate + optimization target, read from the OPTIONAL
         00_control/tuning.json (audit b). Shape:
@@ -700,8 +688,7 @@ class Config:
         """Whether THIS account's render CUT biases the vertical crop toward the upper third (head-safe) —
         its own Account.framing when pinned ("top" -> True, "center" -> False), else the GLOBAL aware_reframe
         (FANOPS_AWARE_REFRAME). The M2 per-account FRAMING seam: an account pins its crop independent of the
-        single global knob (so @top ships head-safe while the rest inherit the default), and a render whose
-        framing differs from the global is cut as its OWN per-account file. Duck-typed (reads `account.framing`)
+        single global knob (so @top ships head-safe while the rest inherit the default). Duck-typed (reads `account.framing`)
         so config never imports accounts — that would be a cycle (accounts imports config). A None account, a
         None/blank/unknown framing -> the global aware_reframe (validate-or-default; byte-identical to today)."""
         fr = getattr(account, "framing", None)

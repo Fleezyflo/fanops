@@ -18,8 +18,6 @@ from fanops.ledger import Ledger
 from fanops.models import MomentState, PostState, display_origin  # MOL-808: permanent field display beside MomentOrigin
 from fanops.persona_directives import casting_directive
 from fanops.post.media import resolve_media_path
-from fanops.studio.actions_common import RENDER_PENDING_REASON
-from fanops.studio.preview_media import media_path_for_post
 from fanops.studio.views_common import (
     PREPARABLE_STATES,
     RECENT_WINDOW_HOURS,
@@ -98,20 +96,12 @@ class SurfacePost:
     hook_preburn: bool = False  # operator hook set, shared clip preview has no successful burn
     preview_media_url: str | None = None  # awaiting feed player: /clips/{id}?v=… (shared moment clip)
     persona_hook_removed: str | None = None  # Moment.hook_removed — guard killed the moment hook
-    variant_hook: str | None = None  # persona-differentiation: the per-account on-screen hook burned into
-    # this surface's media (crosspost burn_hook_only).
+    variant_hook: str | None = None  # the on-screen hook burned into this surface's clip
     # M3a — "review at scale": surface the per-account differentiation so the operator SEES it on the card.
     length_label: str | None = None  # the clip LENGTH band as seconds, e.g. "28–45s", from Post.clip_profile
     # (M2b/M2c stamp). None when no profile (legacy/absent).
-    is_account_cut: bool = False  # True iff this surface's Render is a REAL per-account CUT (its own band/
-    # framing) — vs a hook-stamped shared clip. Read from Render.is_account_cut.
     framing: str | None = None  # the account's PINNED vertical crop ("top"/"center"), or None when it
     # inherits the global. Shows the operator's deliberate per-account choice.
-    # Phase 4 (pivot fallback badges): the per-account differentiation TRUTH, read FAIL-OPEN from the Render so a
-    # surface that silently fell back to a shared cut/hook is flagged ⚠. is_account_cut (above) is the shared-cut
-    # signal; hook_source is the shared-hook signal — its value is the HookSource enum string ("shared_fallback"
-    # under a shared-hook fallback, "per_account" for its own, "none"/None when no hook / no Render).
-    hook_source: str | None = None  # Render.hook_source.value (P3); None when no Render (fail-open dark badge).
     # S2 provenance: the CAUSE of each derived value, stamped in _surface from the account/persona/affinities. Default
     # None → provenance_chips emits the value BARE (the OFF-firewall / legacy shape mints no attribution at all).
     length_cause: str | None = None  # why this length ("persona long" | "@a long"); None = inherited global
@@ -244,10 +234,6 @@ def provenance_chips(surface) -> list[ProvChip]:
         chips.append(ProvChip(surface.length_label, getattr(surface, "length_cause", None), ""))
     if getattr(surface, "framing", None):
         chips.append(ProvChip(surface.framing, getattr(surface, "framing_cause", None), ""))
-    if getattr(surface, "is_account_cut", False):
-        chips.append(ProvChip("cut", f"{surface.account}'s own cut", "ok"))
-    if getattr(surface, "hook_source", None) == "shared_fallback":
-        chips.append(ProvChip("shared-hook", "no per-account hook — fell back to shared", "warn"))
     if getattr(surface, "cast_cause", None):
         chips.append(ProvChip("cast", surface.cast_cause, ""))
     return chips
@@ -295,49 +281,16 @@ def _operator_hook(mom) -> str | None:
 def _resolved_clip_path(cfg: Config, clip) -> str | None:
     if clip is None or not clip.path:
         return None
-    resolved = resolve_media_path(cfg, clip.path, "clip")
+    resolved = resolve_media_path(cfg, clip.path)
     return str(resolved) if resolved else None
 
 
-def _same_path(left: str | None, right: str | None) -> bool:
-    if not left or not right:
-        return False
-    try:
-        return Path(left).resolve() == Path(right).resolve()
-    except OSError:
-        return left == right
-
-
-def _served_preview_is_hookless_base(cfg: Config, led: Ledger, post, clip) -> bool:
-    """True when `/clips/` is still the unburned base.
-
-    `preview_media.media_path_for_post` falls through to `clip.path` when the post
-    has no render and no local media_urls, and that fall-through is the hookless
-    base. A successful burn is written into that same file and clears
-    `hook_burn_failed`, so the fall-through is the burned mp4. Missing file, or
-    the resolver sitting on that base while the burn flag is set, is hookless.
-    """
-    if clip is None:
-        return True
-    base = _resolved_clip_path(cfg, clip)
-    if base is None:
-        return True
-    if post is None:
-        return bool(clip.hook_burn_failed)
-    served = media_path_for_post(cfg, led, post.id)
-    on_base = served is None or _same_path(served, base)
-    if not on_base:
-        return False
-    return bool(clip.hook_burn_failed)
-
-
-def _hook_preburn(cfg: Config, led: Ledger, post, clip, hook: str | None) -> bool:
-    """Draw the operator hook when it is non-empty and the shared clip has no successful burn."""
+def _hook_preburn(cfg: Config, clip, hook: str | None) -> bool:
+    """Draw the operator hook over the preview when it is non-empty and the clip's file does not carry it: there is no
+    clip or no file, or the burn failed."""
     if not (hook or "").strip():
         return False
-    if clip is None or clip.hook_burn_failed:
-        return True
-    return _served_preview_is_hookless_base(cfg, led, post, clip)
+    return clip is None or clip.hook_burn_failed or _resolved_clip_path(cfg, clip) is None
 
 
 def _preview_cache_key(cfg: Config, led: Ledger, clip) -> str:
@@ -380,9 +333,6 @@ def _surface(
     awaiting = post.state is PostState.awaiting_approval
     imm = False if awaiting else _imminent(post.scheduled_time, now)
     editable = awaiting or (state == PostState.queued.value and not imm)
-    # M3a: the per-account differentiation, surfaced. is_account_cut is the TRUTH on the Render (a failed cut
-    # fell back to a shared burn and stays False); framing is the account's own pinned crop (None = inherits global).
-    r = led.renders.get(post.render_id) if post.render_id else None
     # S2 provenance: NAME the cause of each derived value (pure, from the already-passed acct/affinities). length
     # attributes to the persona when the account is persona-linked, else the account's own pin, else None (global
     # inherited → value renders bare). framing names the account's pin. cast names the moment's pick for this account.
@@ -443,15 +393,10 @@ def _surface(
         suggested_time=suggest_time(cfg, post, now=now) if editable else None,
         variant_hook=_mom_hook,
         persona_hook_removed=_phr,
-        hook_preburn=_hook_preburn(cfg, led, post, _clip, _mom_hook),
+        hook_preburn=_hook_preburn(cfg, _clip, _mom_hook),
         preview_media_url=_preview_media,
         length_label=_length_label(post.clip_profile),
-        is_account_cut=bool(r and r.is_account_cut),
         framing=(getattr(acct, "framing", None) or None),
-        # Phase 4: read Render.hook_source FAIL-OPEN (P3 provenance). A HookSource enum -> its .value string;
-        # absent/None Render -> None (the ⚠ shared-hook badge stays dark, byte-identical). getattr-guarded so a
-        # legacy Render with no hook_source field never raises.
-        hook_source=(getattr(getattr(r, "hook_source", None), "value", None) if r else None),
         length_cause=length_cause,
         framing_cause=framing_cause,
         cast_cause=cast_cause,
@@ -542,7 +487,7 @@ def _card(
         moment_hook=hook_text,
         hook_burn_failed=bool(clip.hook_burn_failed),
         preview_cache_key=cache_key,
-        hook_preburn=_hook_preburn(cfg, led, posts[0] if posts else None, clip, hook_text),
+        hook_preburn=_hook_preburn(cfg, clip, hook_text),
     )
 
 
@@ -598,15 +543,11 @@ class MatrixCell:
     hook: str | None
     length_label: str | None
     framing: str | None
-    is_account_cut: bool
-    hook_source: str | None
     preview_url: str
     thumb_url: str
     multiplicity: int
     length_cause: str | None = None  # S4: WHY this length (persona/account), shown as the chip's hover title
     framing_cause: str | None = None  # S4: WHY this framing (the account's pin), as the chip's hover title
-    render_pending: bool = False  # #4: an approve was attempted but the per-account render couldn't be
-    # made off-lock (warm-miss) — the cell shows a 'render pending' flag
 
 
 @dataclass
@@ -679,8 +620,7 @@ def review_matrix(
     led: Ledger, accounts: Accounts, cfg: Config, *, source_id: str, now: datetime, state: str | None = None
 ) -> MatrixView:
     """Per-source grid built from ONE-PASS bucket maps (O(M+C+P), never the nested-accessor quadratic).
-    Reuses _surface() for the hook/length/framing/is_account_cut/hook_source truth (which already guards
-    render_id=None). A 0-moment source short-circuits to an empty view (the guided empty state)."""
+    Reuses _surface() for the hook/length/framing truth. A 0-moment source short-circuits to an empty view (the guided empty state)."""
     src = led.sources.get(source_id)
     moments = sorted([m for m in led.moments.values() if m.parent_id == source_id], key=lambda m: m.start)
     if not moments:
@@ -739,15 +679,12 @@ def review_matrix(
                 hook=sp.variant_hook,
                 length_label=sp.length_label,
                 framing=sp.framing,
-                is_account_cut=sp.is_account_cut,
-                hook_source=sp.hook_source,
                 preview_url=f"/clips/{lead.parent_id}",
                 thumb_url=f"/clip-thumb/{lead.parent_id}",
                 multiplicity=len(plist),
                 length_cause=sp.length_cause,
                 framing_cause=sp.framing_cause,
-                render_pending=(lead.error_reason == RENDER_PENDING_REASON),
-            )  # #4: warm-miss flag
+            )
         rows.append(
             MatrixRow(
                 moment_id=m.id,

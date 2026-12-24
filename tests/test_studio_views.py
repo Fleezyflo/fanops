@@ -18,8 +18,6 @@ from fanops.models import (
     Platform,
     Post,
     PostState,
-    Render,
-    RenderState,
     Source,
 )
 from fanops.models import PostState as PS
@@ -1582,10 +1580,10 @@ def test_golive_accounts_parity_with_golive_status(tmp_path):
     assert golive_accounts(cfg) == golive_status(cfg).accounts  # shared helper = single source of truth
 
 
-# ---------------------------------------------------------------- M3a: per-account length/cut/framing on the card ----
-def test_review_surface_carries_per_account_length_cut_and_framing(tmp_path):
-    # M3a "review at scale": each Review surface shows the account's clip LENGTH band, whether it is a real
-    # per-account CUT (M2b/M2c), and its pinned FRAMING — so the operator SEES the per-account differentiation.
+# ---------------------------------------------------------------- M3a: per-account length/framing on the card ----
+def test_review_surface_carries_per_account_length_and_framing(tmp_path):
+    # M3a "review at scale": each Review surface shows the account's clip LENGTH band, and its
+    # pinned FRAMING — so the operator SEES the per-account differentiation.
     cfg = Config(root=tmp_path)
     _seed_accounts(
         cfg,
@@ -1603,19 +1601,7 @@ def test_review_surface_carries_per_account_length_cut_and_framing(tmp_path):
     )
     led = Ledger.load(cfg)
     _lineage(led)
-    # @long: a REAL per-account cut (render is_account_cut=True), post stamped its own length profile
-    led.add_render(
-        Render(
-            id="r_long",
-            clip_id="clip_1",
-            account="long",
-            surface_key="long/instagram",
-            hook_text="H",
-            path="/clips/r_long.mp4",
-            state=RenderState.rendered,
-            is_account_cut=True,
-        )
-    )
+    # @long: post stamped its own length profile
     led.add_post(
         Post(
             id="p_long",
@@ -1625,12 +1611,11 @@ def test_review_surface_carries_per_account_length_cut_and_framing(tmp_path):
             platform=Platform.instagram,
             caption="c",
             state=PostState.awaiting_approval,
-            render_id="r_long",
             clip_profile="long",
             scheduled_time=_z(NOW + timedelta(hours=3)),
         )
     )
-    # @a: no render (shared-clip burn), the GLOBAL length, no pinned framing
+    # @a: the GLOBAL length, no pinned framing
     led.add_post(
         Post(
             id="p_a",
@@ -1647,10 +1632,8 @@ def test_review_surface_carries_per_account_length_cut_and_framing(tmp_path):
     cards = review_buckets(led, Accounts.load(cfg), cfg, now=NOW)
     sp = {s.post_id: s for c in cards for s in c.surfaces}
     assert sp["p_long"].length_label == "28–45s"  # long band, en dash + 's' (mirrors moment_window)
-    assert sp["p_long"].is_account_cut is True  # the render records a genuine per-account cut
     assert sp["p_long"].framing == "top"  # the account's pinned crop, surfaced for the operator
     assert sp["p_a"].length_label == "12–22s"  # global talk band
-    assert sp["p_a"].is_account_cut is False  # shared-clip burn, not a per-account cut
     assert sp["p_a"].framing is None  # no pinned framing -> nothing shown
 
 
@@ -1675,7 +1658,7 @@ def test_review_surface_length_label_absent_when_no_profile(tmp_path):
     )
     cards = review_buckets(led, Accounts.load(cfg), cfg, now=NOW)
     sp = next(s for c in cards for s in c.surfaces if s.post_id == "p_x")
-    assert sp.length_label is None and sp.is_account_cut is False
+    assert sp.length_label is None
 
 
 def test_review_surface_caption_is_sentence_wire_is_posted_text(tmp_path):

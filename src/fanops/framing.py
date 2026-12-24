@@ -1092,8 +1092,7 @@ def _resolve(cfg, src, cs: float, ce: float, *, _trace=None, capture_failures: b
     clip._resolve_framing lets escape today:
 
       * `capture_failures=False` (THE DEFAULT — the production path). Every exception propagates
-        byte-for-byte as before. render_moment (no handler) and render_account_cut
-        (ToolchainMissingError -> raise; other Exception -> fail-open) keep their handlers verbatim.
+        byte-for-byte as before; render_moment has no handler for it.
         A flipped default would silently convert production fail-loud into fail-open.
       * `capture_failures=True` (the read-only dry-run). A strategy exception becomes STRATEGY_RAISED /
         STAGE_LOCK_BUSY and the clip becomes UNRESOLVED, so one bad clip cannot abort a corpus scan.

@@ -208,23 +208,3 @@ def test_every_read_site_fails_closed_on_a_missing_clip_row(tmp_path):
     assert again.posts["p_ok"].state is PostState.queued
     assert again.posts["p_orphan"].state is PostState.awaiting_approval  # never promoted
     assert awaiting_moment_count(again) == 0  # p_ok is queued now; the orphan was never worklist
-
-
-def test_approve_with_hook_still_allows_a_held_clip(tmp_path):
-    """Negative control for the `is_suppressed`-not-`can_seed` choice. `approve_with_hook` has never
-    refused a HELD clip — a hold gates MINTING, not the operator's own approval of work already minted.
-    Swapping this site to `can_seed` would have folded `held` in and silently widened the refusal."""
-    from fanops.studio.actions_approve import approve_with_hook
-
-    cfg = Config(root=tmp_path)
-    _seed_accounts(cfg)
-    with Ledger.transaction(cfg) as led:
-        led.add_source(Source(id="src_1", source_path="/v.mp4", language="en"))
-        _moment(led, "mom_live")
-        _clip(led, "clip_held", "mom_live", state=ClipState.held, held=True)
-        _post(led, "p_held", "clip_held")
-
-    res = approve_with_hook(cfg, "clip_held", now=NOW)
-
-    assert res.ok and res.detail["approved"] == 1
-    assert Ledger.load(cfg).posts["p_held"].state is PostState.queued
