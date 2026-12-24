@@ -25,7 +25,7 @@ from fanops.models import (
 from fanops.models import PostState as PS
 from fanops.studio.views_common import IMMINENT_THRESHOLD_MINUTES, _imminent
 from fanops.studio.views_golive import golive_accounts, golive_status
-from fanops.studio.views_home import build_spine, home_batches, home_status
+from fanops.studio.views_home import build_spine, home_status
 from fanops.studio.views_posted import (
     LiftRow,
     account_median_deltas,
@@ -1322,7 +1322,7 @@ def test_build_spine_caught_up_only_when_live_trackable_and_clean():
     assert "caught up" in spine.next_label.lower()
 
 
-# ---- Face 2: home_status / golive_accounts / home_batches (status home + batch entry + per-account metrics) ----
+# ---- Face 2: home_status / golive_accounts (status home + per-account metrics) ----
 
 
 def _seed_home(cfg):
@@ -1580,68 +1580,6 @@ def test_golive_accounts_parity_with_golive_status(tmp_path):
     cfg = Config(root=tmp_path)
     _seed_home(cfg)
     assert golive_accounts(cfg) == golive_status(cfg).accounts  # shared helper = single source of truth
-
-
-def test_home_batches_counts_posts_born(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
-    led = Ledger.load(cfg)
-    _lineage(led)
-    b = create_batch(led, name="Launch", target_accounts=["a"], now_iso="2026-06-22T00:00:00.000001Z")
-    led.add_post(
-        Post(
-            id="pb",
-            parent_id="clip_1",
-            account="a",
-            account_id="1",
-            platform=Platform.instagram,
-            caption="x",
-            state=PostState.awaiting_approval,
-            batch_id=b.id,
-            public_url="https://www.instagram.com/p/pb/",
-        )
-    )
-    led.save()
-    hb = home_batches(cfg)
-    assert len(hb) == 1 and hb[0].posts_born == 1 and hb[0].is_zero_result is False
-
-
-def test_home_batches_flags_zero_result(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
-    led = Ledger.load(cfg)
-    ghost = create_batch(led, name="Ghost", target_accounts=["ghost"], now_iso="2026-06-22T00:00:00.000001Z")
-    led.add_source(
-        Source(id="s_ghost", source_path="/v.mp4", batch_id=ghost.id)
-    )  # sources > 0, 0 posts -> true zero-result
-    create_batch(led, name="All", target_accounts=[], now_iso="2026-06-22T00:00:00.000002Z")
-    led.save()  # [] ALL-sentinel
-    by_name = {h.name: h for h in home_batches(cfg)}
-    assert by_name["Ghost"].is_zero_result is True and by_name["Ghost"].is_emptied is False
-    assert by_name["Ghost"].sources_in_batch == 1
-    assert by_name["All"].is_zero_result is False
-
-
-def test_home_batches_flags_emptied_shell(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
-    led = Ledger.load(cfg)
-    create_batch(
-        led, name="Shell", target_accounts=["ghost"], now_iso="2026-06-22T00:00:00.000001Z"
-    )  # batch only, 0 sources
-    led.save()
-    hb = home_batches(cfg)[0]
-    assert hb.is_emptied is True and hb.is_zero_result is False and hb.sources_in_batch == 0
-
-
-def test_home_batches_fail_open(tmp_path):
-    from fanops.errors import ControlFileError
-
-    cfg = Config(root=tmp_path)
-    cfg.ledger_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.ledger_path.write_bytes(b"not-a-sqlite-database")
-    with pytest.raises(ControlFileError):
-        home_batches(cfg)
 
 
 # ---------------------------------------------------------------- M3a: per-account length/cut/framing on the card ----

@@ -729,18 +729,11 @@ def validate_account_handle(handle: str) -> str:
     return h
 
 
-# ---- Account-First Studio: the Batch entity — a named, account-targeted ingest grouping ----
-class BatchState(StrEnum):
-    open = "open"
-    closed = "closed"
-    error = "error"  # born open; this build only ever sets open
-
-
 class Batch(BaseModel):
     id: str  # content-addressed (batch_id) — the durable key
     name: str  # operator label, required non-blank (validated in create_batch)
-    target_accounts: list[str] = Field(default_factory=list)  # [] == ALL-ACTIVE-ACCOUNTS sentinel; else exact HANDLES
-    state: BatchState = BatchState.open  # (Account.handle == Surface.account == Post.account)
+    # [] == ALL-ACTIVE-ACCOUNTS sentinel; else exact HANDLES (Account.handle == Surface.account == Post.account)
+    target_accounts: list[str] = Field(default_factory=list)
     created_at: str | None = None  # ISO-8601 UTC birth (microsecond); None on a hand-built Batch
     error_reason: str | None = None
     burn_subs: bool | None = None  # per-batch subtitle override: None => use global cfg.burn_subs;

@@ -36,7 +36,7 @@ import yaml
 HERE = Path(__file__).resolve().parent
 STAGES = (
     "ingest", "transcribe", "moments", "clip-render", "caption-tags", "review", "schedule", "publish", "reconcile", "metrics",
-    "learning", "studio", "daemon-ops", "health", "config", "ledger", "canary", "infra-ci",
+    "learning", "studio", "daemon-ops", "health", "config", "ledger", "infra-ci",
 )  # fmt: skip
 VERDICTS = ("live", "gated-off", "manual", "test-only", "unreached")
 # Kinds whose elements carry a written assessment, by the group the brief names them under.

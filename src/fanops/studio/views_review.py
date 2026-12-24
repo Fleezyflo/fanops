@@ -166,7 +166,6 @@ class ReviewCard:
     batch_title: str | None = None  # the Batch.name (led.get_batch(batch_id).name); None when unbatched.
     # Face 4 follow-up — batch legibility (all default-safe; unbatched/empty -> byte-identical render):
     batch_targets: list[str] = field(default_factory=list)  # B3: Batch.target_accounts ([] == ALL / Ungrouped)
-    batch_state: str | None = None  # B3: Batch.state.value (None when unbatched/stale)
     batch_created: str | None = None  # B3: Batch.created_at (None -> rendered '—')
     batch_excluded: int = 0  # B4: active accounts NOT in a non-empty target (0 == ALL/none excluded)
     batch_excluded_names: list[str] = field(default_factory=list)  # S4: the NAMED excluded handles (sorted) —
@@ -534,7 +533,6 @@ def _card(
         batch_id=bid,
         batch_title=(b.name if b is not None else None),
         batch_targets=tgts,
-        batch_state=(b.state.value if b is not None else None),
         batch_created=(b.created_at if b is not None else None),
         batch_excluded=excluded,
         batch_excluded_names=excluded_names,

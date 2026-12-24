@@ -16,7 +16,7 @@ from fanops.batches import create_batch
 from fanops.config import Config
 from fanops.crosspost import crosspost_clips
 from fanops.ledger import Ledger
-from fanops.models import BatchState, Clip, ClipState, Fmt, Moment, MomentState, PostState, Source
+from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, PostState, Source
 from fanops.studio.actions_approve import approve_posts
 from fanops.timeutil import parse_iso
 
@@ -78,7 +78,7 @@ def test_account_first_batch_to_queued_only_targeted_account(tmp_path, mocker, m
     # 1) a named batch targeting ONLY @a (the lever: this ingest is for @a, not "everything for everything")
     led = Ledger.load(cfg)
     b = create_batch(led, name="Launch", target_accounts=["a"], now_iso=FIXED)
-    assert led.get_batch(b.id) is b and b.target_accounts == ["a"] and b.state is BatchState.open
+    assert led.get_batch(b.id) is b and b.target_accounts == ["a"]
 
     # 2) batch-stamped source -> moment -> captioned clip (BOTH @a and @b captions, so @b is a REAL surface)
     led.add_source(Source(id="src_1", source_path="/s.mp4", width=1920, height=1080, batch_id=b.id))

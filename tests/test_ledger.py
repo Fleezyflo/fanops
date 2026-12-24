@@ -131,7 +131,7 @@ def test_retired_lineage_is_queryable(tmp_path):
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
     led.add_clip(Clip(id="c1", parent_id="m1", path="/c"))
-    led.retire_clip("c1")
+    led.set_clip_state("c1", ClipState.retired)
     assert led.clips["c1"].state is ClipState.retired
 
 

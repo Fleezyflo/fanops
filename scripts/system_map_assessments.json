@@ -71,14 +71,6 @@
   "result": "None for a clip.",
   "useful": "No. No code cuts or checks a pick by these numbers. Show the clip's real length, `cut_seconds`, and drop the class."
  },
- "class:fanops.canary._Refuse": {
-  "hash": "7515a58d18265ab88abbc4596947a4ba6e0fb75dba1bef47643b0c3a9effdab6",
-  "stage": "canary",
-  "works": "An exception raised inside a ledger transaction when a condition fails. The transaction then saves nothing, and the caller returns the text as its refusal.",
-  "used": "Only `prepare_canary_lineage`, `discard_canary` and `cancel_canary_post` raise and catch it.",
-  "result": "Nothing.",
-  "useful": "No. It does its job, but only for the canary, which nothing needs. It goes with that module."
- },
  "class:fanops.caption_compose.SendDecision": {
   "hash": "7ee56b82fea9e7da809afb6f3f40a2b72e342c2a8355e9dce5a3b189e4922eb9",
   "stage": "caption-tags",
@@ -568,7 +560,7 @@
   "useful": "Yes. The order \"commit first, then move\" hangs on it."
  },
  "class:fanops.ledger.Ledger": {
-  "hash": "32d8bc7f4cf61393146e84c882f9270e5ca64709f074404f907bd63be18af46c",
+  "hash": "04272e93904dbc4e64fac01cb2557127b9907a12b0d54a3ddd1c7f51c5914fd3",
   "stage": "ledger",
   "works": "Nine maps in memory with typed state setters. `approve_post` moves a reviewed post to the queue, `is_suppressed` says whether a lineage is dead, and `reconcile_moments` replaces a source's moments without deleting a protected post.",
   "used": "The tick, the Studio and the commands change it inside `Ledger.transaction`; pages use a `Ledger.load` without the lock. The keeper calls `migrate` through `python -m fanops.ledger migrate`. Migrations in the log: [[log:ledger/migrated]]. Clip files it failed to delete: [[log:ledger/cascade_unlink_failed]].",
@@ -792,20 +784,12 @@
   "useful": "Partly. It solves a real delay. Its comment says that the swap concerns this connection only; while a request runs, it holds for the whole process."
  },
  "class:fanops.models.Batch": {
-  "hash": "e512272fda9efd8dcfd8683cf6d0ddb065538d6cafeedd8db06375a0ba0d03dd",
+  "hash": "c49593aee5aa3a496951b282cc302968becd3441fceb87200931ae78dafa84a5",
   "stage": "schedule",
   "works": "A named group of sources with a list of target accounts. An empty list means every active account.",
   "used": "The Studio's Run tab creates one for the videos the operator selects. Crosspost and the pick requests skip accounts outside the list. The ledger holds [[rows:batches]] of them.",
   "result": "Decides which fan accounts a set of videos is made for.",
   "useful": "Yes. This is how the operator aims a video at chosen accounts. `burn_subs` is ignored when a clip is rendered, as `Config.burn_subs` says."
- },
- "class:fanops.models.BatchState": {
-  "hash": "6de38fc7aace6dcb26e373a4439d5f0e237f7f9b8ad0169956b3a04302e8361f",
-  "stage": "schedule",
-  "works": "`open`, `closed` or `error` for a named group of sources.",
-  "used": "Every batch is born `open`. Only the canary commands test the state or close a batch, and no page prints it.",
-  "result": "Nothing for a clip.",
-  "useful": "Partly. The canary's cleanup needs `closed`. `error` has no writer, and on a normal batch the state never changes."
  },
  "class:fanops.models.CaptionItem": {
   "hash": "62e85a54cd3533bdc87314de37fac48084382e6d7c5e6236654d4520e9cab62e",
@@ -965,7 +949,7 @@
   "works": "Eleven states. A post is born `awaiting_approval`, becomes `queued` on approval and `submitting` during the send. It waits in `needs_reconcile` while the outcome is unclear, then turns `published` and `analyzed`.",
   "used": "Publishing takes only `queued` posts. Awaiting approval: [[rows:posts.awaiting_approval]]; queued: [[rows:posts.queued]]; analyzed: [[rows:posts.analyzed]].",
   "result": "Nothing is published without approval, and an unclear send is checked before it is sent again.",
-  "useful": "Yes. Publishing rests on it. `error` has readers and no writer. `retired` is set only by hand now, through `fanops resolve` or the canary."
+  "useful": "Yes. Publishing rests on it. `error` has readers and no writer. `retired` is set only by hand now, through `fanops resolve`."
  },
  "class:fanops.models.Render": {
   "hash": "af1fc03d4cb3680e2d97bfdd3bc59ca519a2eb9f4b15f896dc8fa30e8a22162a",
@@ -1019,7 +1003,7 @@
   "hash": "9c173bd2ca1d41db5bd7b14446cad0e65c4810c4085047c8c6f174c301255d2c",
   "stage": "config",
   "works": "The loaded list, with `get` by id, `all`, and `validate` for the rows that were skipped.",
-  "used": "`accounts`, `doctor`, the canary command and the Studio's Home and Personas pages load it.",
+  "used": "`accounts`, `doctor` and the Studio's Home and Personas pages load it.",
   "result": "Nothing by itself; it hands out the records.",
   "useful": "Yes. A typing mistake in the file costs one persona and not all of them, and `doctor` names the row."
  },
@@ -1319,14 +1303,6 @@
   "result": "None directly.",
   "useful": "Yes. It says when the numbers are old."
  },
- "class:fanops.studio.views_home.HomeBatch": {
-  "hash": "6118aeb052748eca75f5a66d8e2e6c0b1825ba1a4738b1166e581fcd85af5505",
-  "stage": "studio",
-  "works": "One batch with its accounts and how many posts came out of it.",
-  "used": "Only tests build it.",
-  "result": "None.",
-  "useful": "No. The batch list left the page. The class and `home_batches` can go."
- },
  "class:fanops.studio.views_home.HomeStatus": {
   "hash": "2f0b5623533c6c229bfd6df506a67ebf5d7b1c36c6a7cbc59ac1e0be5df799e1",
   "stage": "studio",
@@ -1456,7 +1432,7 @@
   "useful": "Partly. With one account per clip and no own cuts, few causes are left to show."
  },
  "class:fanops.studio.views_review.ReviewCard": {
-  "hash": "4ef69ec5e1225e7a0c7c2a30c78c7e2d6e6400f2a73018770e85684c749d87ec",
+  "hash": "399ee42beda96c6bd054e1450103b983e338fd31f2fa4937f41d79143713164a",
   "stage": "review",
   "works": "One clip with its window, reason, transcript part and all its waiting posts.",
   "used": "Built for the card view.",
@@ -4119,46 +4095,6 @@
   "result": "Takes back posts that were approved or closed by mistake.",
   "useful": "Yes. It undoes a wrong bulk action without touching the ledger by hand."
  },
- "cli:canary baseline": {
-  "hash": "f8e149595e17d0f21422b8afb60904a6b43f46ca7e73a54ec4d5c29b3fce92be",
-  "stage": "canary",
-  "works": "Writes a fingerprint of the posts table and its evidence files, so that a later run can prove nothing else changed.",
-  "used": "By hand, before a canary.",
-  "result": "None directly.",
-  "useful": "No. Every metric pull changes post rows, so on a running system the later comparison reports a difference almost every time."
- },
- "cli:canary cancel": {
-  "hash": "f8e149595e17d0f21422b8afb60904a6b43f46ca7e73a54ec4d5c29b3fce92be",
-  "stage": "canary",
-  "works": "Retires a canary post that is still waiting or queued, with a written reason. It refuses once a platform may have accepted it.",
-  "used": "By hand.",
-  "result": "Prevents a test post from going out by accident.",
-  "useful": "No. It goes with the canary commands; see module `fanops.canary`."
- },
- "cli:canary compare": {
-  "hash": "f8e149595e17d0f21422b8afb60904a6b43f46ca7e73a54ec4d5c29b3fce92be",
-  "stage": "canary",
-  "works": "Compares the live ledger with a baseline file and exits 1 on any difference.",
-  "used": "By hand, after a canary. The daemon changes the ledger every tick, so it has to be paused in between.",
-  "result": "None directly.",
-  "useful": "No. Every metric pull changes post rows, so it reports a difference almost every time."
- },
- "cli:canary discard": {
-  "hash": "f8e149595e17d0f21422b8afb60904a6b43f46ca7e73a54ec4d5c29b3fce92be",
-  "stage": "canary",
-  "works": "Retires a canary's source, moment and clip and closes its batch, if no post was made from it.",
-  "used": "By hand.",
-  "result": "Leaves no test content behind.",
-  "useful": "No. It goes with the canary commands; see module `fanops.canary`."
- },
- "cli:canary prepare": {
-  "hash": "f8e149595e17d0f21422b8afb60904a6b43f46ca7e73a54ec4d5c29b3fce92be",
-  "stage": "canary",
-  "works": "Creates one isolated test source, moment, clip and batch for a canary account from a given file and caption. It makes no post and calls no network.",
-  "used": "By hand, before a first real send on a new path.",
-  "result": "Allows a real publish test without touching a fan account's content.",
-  "useful": "No. Real TikTok posts prove that path daily. It accepts only an account that posts to TikTok alone, so it cannot try YouTube or Instagram."
- },
  "cli:config": {
   "hash": "b73fa5f1dea28d681645bb02b12302d54038829ca97fab337fb692599bd5bb5f",
   "stage": "config",
@@ -4552,12 +4488,12 @@
   "useful": "Not today. The whole direct YouTube path waits for the operator to create the Google client and run this."
  },
  "contract:Only the CLI and daemon_studio import the Studio": {
-  "hash": "584730341ee71dffe93f504dbb665b636f17b2ef0ee95d7d8c358b7792195d28",
+  "hash": "69078fe4218b631feaeb3bf185bc1f60ebe5afa0031f80193640a65b301acac6",
   "stage": "infra-ci",
   "works": "A forbidden-import rule: no module of `fanops` may import `fanops.studio`, except five named entry modules. Existing breaks are listed one by one, and a listed one that disappears also fails.",
   "used": "Checked by the import-linter hook on commit and in CI. The Contracts view lists every import it judges.",
   "result": "None directly. It is meant to keep the publishing loop independent of the web page.",
-  "useful": "Partly. Publishing, reconciling, the canary and recaptioning still import Studio modules, mostly `views_common`. Moving those shared functions out of `studio` would make the rule true instead of excused."
+  "useful": "Partly. Publishing, reconciling and recaptioning still import Studio modules, mostly `views_common`. Moving those shared functions out of `studio` would make the rule true instead of excused."
  },
  "hook:actionlint": {
   "hash": "c6cd038b72c365236d0e98c15f80f37f5ca7aa130d4a654e14a035d1b5fa408a",
@@ -5000,7 +4936,7 @@
   "useful": "Yes. A crash between question and answer costs nothing. Two notes: answered files are never deleted, and every pass looks at all of them; and the docstring promises a `rid_mismatch` log line that no code writes."
  },
  "module:fanops.artifacts": {
-  "hash": "e75d0bd7f921c92ae35812a15337d6c0407e7167fa896c61bad66a9c6cf18ce0",
+  "hash": "16fdc36c64e612f3d9fb7105c09b5f56d3abcfc74e2ec54c285bbf215277be53",
   "stage": "transcribe",
   "works": "Keeps a small JSON file per source with the finished stages, and works out from the files on disk where a failed source can resume. `is_transient_error` reads the error text to decide whether it may resume by itself.",
   "used": "The pass checks every source with it, and the Library page shows the stage times. Sources that resumed by themselves: [[log:pipeline/auto_resume]].",
@@ -5019,7 +4955,7 @@
   "hash": "dc34b87f03c9cf06aa1d732aa036042c82d6a9c873fbc364a7900ad41be3b6b3",
   "stage": "studio",
   "works": "`write_audit` adds one JSON line per operator action to `studio_audit.log`: time, action, post ids and reason. A line that cannot be written leaves a warning in `run.log`. `read_audit_tail` returns the last lines.",
-  "used": "Approvals, rejections, bulk reschedules, publish-now and recovery in the Studio write to it, and so do `purge`, `retire-source` and the canary. `fanops audit tail` prints it.",
+  "used": "Approvals, rejections, bulk reschedules, publish-now and recovery in the Studio write to it, and so do `purge` and `retire-source`. `fanops audit tail` prints it.",
   "result": "Changes no clip. It shows which action moved a post, where the ledger only shows the outcome.",
   "useful": "Partly. Caption edits, reposts, single moves, the shuffle of an account's times and the Studio wipe leave no line."
  },
@@ -5046,30 +4982,6 @@
   "used": "The queue on the Studio's Run page makes a batch when the operator sends held videos on. Batches in the ledger: [[rows:batches]].",
   "result": "Decides which accounts may get clips from a video.",
   "useful": "Partly. The first function is in use. The second runs only with `FANOPS_QUEUE_GATE` off, and that is now [[toggle:FANOPS_QUEUE_GATE]]. The value `burn_subs` is stored and no render reads it."
- },
- "module:fanops.canary": {
-  "hash": "ea265144810d782e49f360952e70ce4915a2e0cacf3a141c18d51e6efeecb5ce",
-  "stage": "canary",
-  "works": "`prepare` cuts one clip from a given file and stores source, moment, clip and batch for a reserved TikTok account, without a post. `discard` and `cancel` take it back. Every id is a hash of the input, and every step checks all four rows again.",
-  "used": "Only `fanops canary`, typed by hand. The live data shows no trace of a run: no reserved account, folder, row or audit line.",
-  "result": "Nothing. It was built to try one send in isolation before real ones.",
-  "useful": "No. Real posts have proven the TikTok path since, and it cannot try Instagram or YouTube. Its post could not leave today anyway: the source has no transcript, so it gets no tags, and `send_hold` holds it."
- },
- "module:fanops.canary_baseline": {
-  "hash": "c528cb369ca77e25b58824fdd9b360576dda7ea4187394b3a42b1766d80ae42b",
-  "stage": "canary",
-  "works": "`capture_canary_baseline` writes a hash of every post and of most of its fields to a file. `compare_canary_baseline` checks that file's exact shape and lists every post that changed since.",
-  "used": "Only `fanops canary baseline` and `canary compare`, typed by hand. `canary` also borrows `_sep_digest`.",
-  "result": "Nothing. It was meant to show that a canary touched no other post.",
-  "useful": "No. Each metric pull changes post rows, so on a running system `compare` reports a mismatch almost every time. It still carries the ids of four posts from an old incident."
- },
- "module:fanops.canary_identity": {
-  "hash": "381d2fbb23658b870fdadb7a20892e5d2c428614a89707ddc38c01c471cea382",
-  "stage": "canary",
-  "works": "Derives a canary's run id and row ids from one canonical JSON text, holds the rule for valid start, end and segment times, and keeps every path inside the run's folder.",
-  "used": "Only `canary` and `canary_baseline` import it.",
-  "result": "Nothing.",
-  "useful": "No. Nothing outside the canary uses its helpers. The three modules, nearly 1,900 lines, can go together with the `canary` commands and `tests/test_canary_tooling.py`."
  },
  "module:fanops.caption": {
   "hash": "e9b1ee83e04600f3a24aa2cf3eee9d22fe7c2433f5269e150325015d16f7b8d8",
@@ -5104,7 +5016,7 @@
   "useful": "Yes. Captions and posts ask the same function, so the two cannot disagree about who gets a clip."
  },
  "module:fanops.cli": {
-  "hash": "448b14a5a172c9e8f245a6fc8d4cfd7c0a37f409049159d7647e700c77940360",
+  "hash": "1db7faf5f0543325be247f81843108ff0518e2938e238ec3ee9abe077c5aa254",
   "stage": "daemon-ops",
   "works": "`main` reads the arguments, loads `.env` over the shell and stops if it guessed another data folder than the daemon's; `cli_dispatch` then calls one `cmd_*` function. `cmd_run --loop` is the daemon: `_tick` writes health snapshots, runs one pass, logs a heartbeat and catches every error.",
   "used": "All three launchd agents start here; the other commands are typed by hand. Ticks started, by the log: [[log:run/tick]]. Ticks an error stopped: [[log:run/halted]].",
@@ -5112,7 +5024,7 @@
   "useful": "Partly. The daemon needs it. `health` repeats `doctor`, `retry-metrics` changes nothing and `track --window` is ignored. An expired claude login stops the pump at its next start, sends included, though a missing claude does not."
  },
  "module:fanops.cli_dispatch": {
-  "hash": "a4a8426aedf8908db63b46989070963e1d315a7c1636cc322ce9f7ab73de8142",
+  "hash": "edd8d22c29874f07a58ed6568ac2522d28a699ea22dcbf5f3094d5ad849fd365",
   "stage": "daemon-ops",
   "works": "One long chain of comparisons that sends a parsed command to its handler in `cli.py`, looked up at call time.",
   "used": "Every `fanops` command passes through it, launchd's included.",
@@ -5120,7 +5032,7 @@
   "useful": "Partly. It repeats every command name of `cli_parser`, so a new command must be added in two places. Letting the parser carry its handler would remove this module."
  },
  "module:fanops.cli_parser": {
-  "hash": "90d96cd660aa108bd037706e260f88287f7673142028d496abc84a2e843d25e1",
+  "hash": "8524382cc88bcbea3d52c68c752e0ea6dae223facd98e8e20bfb5b05227ab069",
   "stage": "daemon-ops",
   "works": "Builds the argument parser: every command with its options, defaults and checks.",
   "used": "Used by `cli.main` for every call.",
@@ -5147,7 +5059,7 @@
   "hash": "23baf03fbf49251c2d317077d1732e7a81d864fcefb1254064824c60759f806d",
   "stage": "clip-render",
   "works": "Builds the ffmpeg command for a plain cut, a cut per speaker, several ranges joined, or two people stacked. It writes a temporary file and swaps it in only when ffmpeg succeeded and the file is not empty.",
-  "used": "`clip` runs it for every render, and the canary uses it too. ffmpeg starts through `cfg.host`.",
+  "used": "`clip` runs it for every render. ffmpeg starts through `cfg.host`.",
   "result": "The mp4 with picture, sound and hook. A half-written file never replaces a good clip.",
   "useful": "Partly. It is needed. But when ffmpeg rejects the stacked or per-speaker cut, a simpler crop is made without a log line. And in a vertical video, a cut per speaker only joins pieces of the same full picture."
  },
@@ -5432,7 +5344,7 @@
   "useful": "Partly. The model needs the stills. But they are made again for every question, while the ledger is locked, and the early run in `produce` saves nothing, because only the grid has a cache."
  },
  "module:fanops.ledger": {
-  "hash": "42e72f20d6bb815938e0b25b84a756f71edd38c881d3cbe5025281f91e179a0b",
+  "hash": "2b69cef154fb1b551ed2b32dda218b598bc5aeb9eb9dae5a00eb2d36939420c7",
   "stage": "ledger",
   "works": "`Ledger.load` turns every row of `ledger.sqlite` into typed units, and `Ledger.transaction` holds one lock across load, change and save. `Ledger.migrate` brings the file to this code's version. The module also has the approval moves, the cascade deletes, the snapshots and the shared `_file_lock`.",
   "used": "The tick, the Studio and most commands read and write through it. It holds [[rows:posts]] posts, [[rows:clips]] clips and [[rows:moments]] moments.",
@@ -5499,7 +5411,7 @@
   "hash": "d74d46bbb17a28a64b39d303b3409696ab20c9571dfd8cd919b8228dfd7ed3da",
   "stage": "ingest",
   "works": "Shared helpers: allowed file types, a name filter for private papers such as passports, a file hash, and ffprobe calls for size, length and \"has a picture\". A probe is given up after 30 seconds.",
-  "used": "Each new video passes all of them in `ingest`. The signal step, the Studio's previews and the canary use `probe_dimensions`.",
+  "used": "Each new video passes all of them in `ingest`. The signal step and the Studio's previews use `probe_dimensions`.",
   "result": "Only real videos come in, with the size from which the crop is computed.",
   "useful": "Yes. Two traps. The name filter matches inside words, so a song called \"Taxi\" or \"Bankroll\" is put aside. And the rotation flag of phone videos is not read, so an upright phone video would be cropped as a wide one."
  },
@@ -5520,7 +5432,7 @@
   "useful": "Unproven. The rows are written and never used, except that `fanops track` counts the new ones. Keep them only if somebody will draw growth curves: a pull brings totals, never past values."
  },
  "module:fanops.models": {
-  "hash": "aefe6b1a53de98b0263e63f317464c12540bc4ee3259d51cb33e8a67b26c8a2d",
+  "hash": "1efa12364270b9801c996f92d02eea7e975cbc892963eff25ca927ed89ab0516",
   "stage": "ledger",
   "works": "Pydantic models for the ledger's units and for the model's questions and answers, with their state enums. Rules sit in the types: a `published` post needs an https link, and a pick has at most one owner.",
   "used": "Nearly every module imports it, and each ledger load builds every row through it.",
@@ -5947,7 +5859,7 @@
   "hash": "9e4cf99d59c96cfcb633e509ddde8a8a2940af9f4f855603f872604c94c7664d",
   "stage": "studio",
   "works": "The result type of all actions, a clock that tests can set, and a deep copy of captions.",
-  "used": "Every action module and the canary imports it.",
+  "used": "Every action module imports it.",
   "result": "Nothing for a clip.",
   "useful": "Yes. It is small and keeps the modules from importing each other. `RENDER_PENDING_REASON` is a leftover: Review still looks for this text on a post, and nothing writes it any more."
  },
@@ -6168,12 +6080,12 @@
   "useful": "Partly. It shows the names and the Instagram numbers, not the TikTok activity that decides about most posts, nor which posts wait for which tag."
  },
  "module:fanops.studio.views_home": {
-  "hash": "316c63993c2f58606d2b205ea9919af42229c1dc7cd07221137eda2981d11e5c",
+  "hash": "c8b93ba552b45b4b9df70a8192c8a9c7a081af6a8c8e2972372427ad688eace8",
   "stage": "studio",
   "works": "What Home shows: accounts, gallery, the coming week, the counts, and the bar of four steps with the next action.",
   "used": "Called by Home and by the bar on every work page.",
   "result": "The operator knows what to do next.",
-  "useful": "Yes. `home_batches` and its class are used only by tests. Most counts load the whole ledger again."
+  "useful": "Yes. Most counts load the whole ledger again."
  },
  "module:fanops.studio.views_library": {
   "hash": "0c72ede6463d53fd5e3318f00e35a151e4abae6f508aaf313bdc70d50f8cb341",
@@ -6200,7 +6112,7 @@
   "useful": "Partly. The list and the failure causes are solid. The scores of all accounts stand in one list, and accounts differ far more than their clips do."
  },
  "module:fanops.studio.views_review": {
-  "hash": "886c4700e4f84cd69a8b1cc68ad5d87ed7966d3a27101672be0b29a21a6d4186",
+  "hash": "0cd97b6e91d0455eb21c31c40f3f8d6fa4dec17f4c7a66670f0819e4c7ca236e",
   "stage": "review",
   "works": "Builds the cards, feed, lanes and grid of the Review page, with tags, reasons and counts.",
   "used": "Called by every Review route. The feed per account is what the operator uses.",
@@ -6376,7 +6288,7 @@
   "useful": "Yes. It gives an agent a fixed definition of done instead of its own opinion."
  },
  "module:scripts.system_map": {
-  "hash": "cc7dfebbb1d044a603ae06687fdb4ba46c587c3ad8d8003b2c9c42bdfa77794b",
+  "hash": "6285a1e01dee23fb5ac8c5a17ff8b406abdc7d682797a7c912d89c55f1cc3baa",
   "stage": "infra-ci",
   "works": "Reads every tracked file with `ast` or as text, never importing `fanops`, and follows each call, import, route, template, toggle and file. From every entry point it searches what can be reached with today's toggles. It writes one HTML page with the data inside.",
   "used": "By hand, with the run log, the ledger, `.env` and the launchd files as read-only inputs. Nothing runs it by itself.",
@@ -6411,7 +6323,7 @@
   "hash": "b89cf8ac47e351c50355ca28162ece23ff55efb08d5da2db09638688cffd9417",
   "stage": "clip-render",
   "works": "Holds one real error output of ffmpeg.",
-  "used": "Imported by many test files, such as `test_canary_tooling`.",
+  "used": "Imported by `test_clip`.",
   "result": "None.",
   "useful": "Yes. It shows that the cause stands at the end, after a long banner."
  },
@@ -6552,7 +6464,7 @@
   "useful": "Yes. Since a post without three tags is held, every test that expects a send needs it."
  },
  "module:tests.test_account_first_e2e": {
-  "hash": "8fb360d17f44634622739fbadcaea3a505fb40541fff0dd4b412c59d300232a2",
+  "hash": "58302020d687eea0905351bf1d24219a5c13f836ddee4b87cc546ff5fe206594",
   "stage": "ingest",
   "works": "Follows a named upload for one account from the video to an approved post with a time.",
   "used": "Runs only at night; a failure there blocks nothing. Most of its calls go to `batches`.",
@@ -6696,7 +6608,7 @@
   "useful": "No. The ranges decide nothing any more. The file goes with `bands`."
  },
  "module:tests.test_batches": {
-  "hash": "bd233751fd9998008155dccdd439a0178668096726c89e2fb06f26978be60ad1",
+  "hash": "caf0b76daf8137abacf9da9d9408871aa2c330ea127812925109923d8bdc68fb",
   "stage": "ingest",
   "works": "Checks the id of a batch, its target accounts and what happens with an empty target.",
   "used": "Runs on every pull request. Most of its calls go to `batches`.",
@@ -6718,14 +6630,6 @@
   "used": "Runs on every pull request. Most of its calls go to `studio.views_common`.",
   "result": "Posts go out spread over days.",
   "useful": "Yes. Everything had once been planned for the same minute. This file guards the core of the scheduling."
- },
- "module:tests.test_canary_tooling": {
-  "hash": "1c6202b64b716ab2c22d89ea0059afebe2e32efdbb6646dc697f95c292a17e23",
-  "stage": "canary",
-  "works": "Checks the tools for a single trial post: one clip, a fixed identity, and refusal of everything unusual.",
-  "used": "Runs on every pull request.",
-  "result": "None.",
-  "useful": "No. The trial is over, since real posts have shown that sending works. It is one of the largest test files and goes with the canary modules."
  },
  "module:tests.test_caption": {
   "hash": "389317a3fcdb9d0f97b2505560664bd22d1abae2afa040218a65fe893712b4a6",
@@ -6928,7 +6832,7 @@
   "useful": "Yes. It guards against a silent loss of everything."
  },
  "module:tests.test_crosspost": {
-  "hash": "0849b8317cae5da1733d3bca7655536f1c9935d8143dcc51dd7287ad93ee1388",
+  "hash": "b9cda0e24fabbebf7e5bace770c1ba5c3489afc1ae07b56747e3fd59bf178c13",
   "stage": "schedule",
   "works": "Checks how a finished clip becomes posts: account, platform, time, aspect, and no second post for the same clip.",
   "used": "Runs on every pull request. Most of its calls go to `accounts`.",
@@ -7072,7 +6976,7 @@
   "useful": "Partly. It is one line about one word, and every live moment shows that word."
  },
  "module:tests.test_disposition": {
-  "hash": "5922007a9b7fc32c68abf290dd0e4cdb0bb3d649df4f0026317dbee077f78962",
+  "hash": "d1aabdcd9ce974d09e5a7144794833ee698729d0cd6de1876f9e3795874e44f7",
   "stage": "ledger",
   "works": "Checks the rule that decides whether a post, clip or moment is out of play because of what it belongs to.",
   "used": "Runs on every pull request.",
@@ -7080,7 +6984,7 @@
   "useful": "Yes. It replaced eleven hand-made copies of the rule. `is_retired_moment` is called only by tests."
  },
  "module:tests.test_doctor": {
-  "hash": "730644e68c1f944971774509578b1e40f153c8665c210861308f255fa9564168",
+  "hash": "44603eb0ac9d1730c21548ab6b5a80034c54ae1cb7c47f1fb61f3135a912e1fa",
   "stage": "health",
   "works": "Covers the checks of the doctor one by one, with the outside world replaced.",
   "used": "Runs on every pull request. Most of its calls go to `doctor`.",
@@ -7560,7 +7464,7 @@
   "useful": "Yes. Three steps ask for the same stills."
  },
  "module:tests.test_ledger": {
-  "hash": "2745be3a13ef1c3f9c0be463abf228299aed43b005e327c8d81b736b26c844d0",
+  "hash": "d45bb6120c2988481567697513063712dbe27f0995cbcd31d2e151b1faaf9090",
   "stage": "ledger",
   "works": "Covers the ledger: loading, saving, adding once, changing moments, and what is deleted along with them.",
   "used": "Runs on every pull request.",
@@ -7608,7 +7512,7 @@
   "useful": "Yes. It covers all models and proves that the check can fail."
  },
  "module:tests.test_ledger_purge": {
-  "hash": "01288b223d79c97caed38a11631a3085b9089fc8b8c033c0519adc0cad867680",
+  "hash": "44d9fc7f8336b4135083f0495cf5f8464052455d9c486ccfbed14d3edabc7964",
   "stage": "ledger",
   "works": "Checks removing posts of chosen days and origins, with a preview and a snapshot.",
   "used": "Runs on every pull request. Most of its calls go to `ledger_wipe`.",
@@ -7856,7 +7760,7 @@
   "useful": "Yes. `test_ledger_models_forward_compat` checks the same rule for all models, so this file could go."
  },
  "module:tests.test_models_state_frozen": {
-  "hash": "17b094c42c7d0fd8c047335668425a0510514525a269fa79a6e2ddc811628c1a",
+  "hash": "50f318328128799ba9818e591a84e10e98d0694f5b134d1166cabd2a6c4f4b36",
   "stage": "ledger",
   "works": "Checks that the state of a video, moment, clip or post can be changed only through the ledger.",
   "used": "Runs on every pull request.",
@@ -8176,7 +8080,7 @@
   "useful": "Yes. It guards the way every post takes."
  },
  "module:tests.test_post_run": {
-  "hash": "2157dc287579160ec40fccad60ebff524e5e665a9c086aaf583f176b5732035f",
+  "hash": "599219dc4fc458184f0c2bd3f0e3fceec143f6d9d491c495307f179fd533a17b",
   "stage": "publish",
   "works": "Covers sending: which posts are due, uploading once, failures, a refused key, times, the archive and what is stored.",
   "used": "Runs on every pull request.",
@@ -8864,7 +8768,7 @@
   "useful": "Yes. The list is the best short description of how states change."
  },
  "module:tests.test_stranded_posts": {
-  "hash": "b20c80bd1b693118736c8ae39fd1e2aab9413d1d7c2c1531b5bf53798fa3ce88",
+  "hash": "f9c53ec594ca31997255d28ee16e80e3fca9a9fe15409dae0480f7fd838c7e8f",
   "stage": "ledger",
   "works": "Checks that posts under a removed clip or moment are neither shown, counted, approved nor sent.",
   "used": "Runs on every pull request.",
@@ -9216,7 +9120,7 @@
   "useful": "Yes. It comes from a real incident."
  },
  "module:tests.test_studio_review_batch": {
-  "hash": "4d16362ebcffc4415c118cca3f86de8f45269487bdf457f02c58506e520ccc81",
+  "hash": "e494aa70b759299b10cdc8a11c157043bc589e91865822ec3cb8c47e056ce319",
   "stage": "review",
   "works": "Checks grouping the Review cards by upload and never showing a clip twice.",
   "used": "Runs on every pull request. Most of its calls go to `studio.views_review`.",
@@ -9328,12 +9232,12 @@
   "useful": "Yes. It is input from outside, and the path checks are tested hard."
  },
  "module:tests.test_studio_views": {
-  "hash": "3e37786c07f811929d4b0fcfd4b69986e7ea34a87220ee70dd90bce0a7cbb995",
+  "hash": "9d09cf9897b549df23a5229ad44b85f5c2568da2ab4fed00538762102eca90bb",
   "stage": "studio",
   "works": "Covers what the pages compute: groups on Review, rows on Schedule and Results, previews, and broken data.",
   "used": "Runs on every pull request. Most of its calls go to `accounts`.",
   "result": "The pages tell the truth about each post.",
-  "useful": "Yes. It is the widest test of the Studio's read side. `home_batches` is called only here."
+  "useful": "Yes. It is the widest test of the Studio's read side."
  },
  "module:tests.test_studio_wipe": {
   "hash": "5776fc2e9cdabf90fc0a796a81efaa9eea0a3388b7012f08672bac90242c8aa3",
@@ -11439,46 +11343,6 @@
   "result": "None directly.",
   "useful": "Partly. It holds almost nothing."
  },
- "store:canary": {
-  "hash": "3d822f4c6ebe41cb76a89098f7cd6fd2d605e3db457d79aa88fb476ad4b0f77d",
-  "stage": "canary",
-  "works": "The folder of all test runs.",
-  "used": "Written and read only by the `canary` commands. The folder does not exist on this system.",
-  "result": "None.",
-  "useful": "No. It goes with the canary commands; see module `fanops.canary`."
- },
- "store:canary/{}": {
-  "hash": "f0dccf11422f6fcbf9bdf1834f90b398585233e6287e5067925fae8fb6e138b1",
-  "stage": "canary",
-  "works": "The folder of one test run.",
-  "used": "Written and read only by the `canary` commands. The folder does not exist on this system.",
-  "result": "None.",
-  "useful": "No. It goes with the canary commands; see module `fanops.canary`."
- },
- "store:canary/{}/canary-run.json": {
-  "hash": "d09070016ad6d9bb19ec8e6fd934b3d48c62b7e0912c1fe2db1eadc875d5e125",
-  "stage": "canary",
-  "works": "What a test clip was made from, with the hashes that prove it.",
-  "used": "Written and read only by the `canary` commands. The folder does not exist on this system.",
-  "result": "None.",
-  "useful": "No. It goes with the canary commands; see module `fanops.canary`."
- },
- "store:canary/{}/clip.mp4": {
-  "hash": "d09070016ad6d9bb19ec8e6fd934b3d48c62b7e0912c1fe2db1eadc875d5e125",
-  "stage": "canary",
-  "works": "The video file of one isolated test clip.",
-  "used": "Written and read only by the `canary` commands. The folder does not exist on this system.",
-  "result": "None.",
-  "useful": "No. It goes with the canary commands; see module `fanops.canary`."
- },
- "store:canary/{}/media{}": {
-  "hash": "d09070016ad6d9bb19ec8e6fd934b3d48c62b7e0912c1fe2db1eadc875d5e125",
-  "stage": "canary",
-  "works": "A copy of the file the operator supplied for the test.",
-  "used": "Written and read only by the `canary` commands. The folder does not exist on this system.",
-  "result": "None.",
-  "useful": "No. It goes with the canary commands; see module `fanops.canary`."
- },
  "store:~/.cache": {
   "hash": "a4890432a0f4c5bed49e96232687d7331ab587ca0700d2e161d9efea760280e8",
   "stage": "transcribe",
@@ -11510,14 +11374,6 @@
   "used": "Written by their installers and read by `daemon status`.",
   "result": "Keeps the page and the deploys alive.",
   "useful": "Yes. Same as the entry of the pipeline."
- },
- "subprocess:fanops.canary_baseline._repo_commit": {
-  "hash": "b594a8ca692f5a881834d8665d2a68aaed96a0c094f1b8e34c9037ed437da503",
-  "stage": "canary",
-  "works": "Asks git for the commit, to write it into a fingerprint.",
-  "used": "Only through `canary baseline`.",
-  "result": "None.",
-  "useful": "No. It goes with the canary commands; see module `fanops.canary`."
  },
  "subprocess:fanops.clip_ffmpeg.render_reframed": {
   "hash": "bb72e0db29bb281a2af929277dff74a4c445a1ce095fcbf787cb10a911aebc8c",
@@ -11875,9 +11731,9 @@
   "hash": "a632884f194a943cdb7a8ff2985d3cafb29d55eabda04fa6273768b6164bd091",
   "stage": "ledger",
   "works": "A read-only view that shows all ledger tables in the shape of the single table they replaced.",
-  "used": "Read only by the canary's fingerprint code. The migration also looks for it.",
+  "used": "No code reads it. The migration that made it looks whether it is there.",
   "result": "None.",
-  "useful": "Partly. It lets old readers go on working. Once the canary code reads the new tables or is removed, it can go."
+  "useful": "No. Its last reader is gone, so it can go with the next store layout."
  },
  "table:moments": {
   "hash": "644aeb35497250a5d19304bcc551c5f08837c00a4487c9e111cdc9c3eb577ac9",
@@ -12783,14 +12639,6 @@
   "result": "The error says how to get the ledger back.",
   "useful": "Yes. The newest copy is not always a snapshot by name."
  },
- "store:canary/canary_{}/canary-run.json": {
-  "hash": "f81249e7c22deb9bba005dea88791bc7236095540a6a374636eb2f0ba2cae066",
-  "stage": "canary",
-  "works": "The record of one canary run, found by its folder's name.",
-  "used": "`canary` lists the runs with it. By hand.",
-  "result": "None directly.",
-  "useful": "No. It goes with the canary commands."
- },
  "module:tests.test_pipeline_render": {
   "hash": "b662f981a973273fc57348676e6d5d140d1fa9f0bc313e2071b6eeeae511988c",
   "stage": "clip-render",
@@ -12814,5 +12662,13 @@
   "used": "Runs on every pull request. It drives `cli_run.cmd_run_pass`.",
   "result": "A step that nobody ordered shows up at once.",
   "useful": "Yes. It replaces nothing in the code, and it fails for any new step, also one that only writes a log line."
+ },
+ "module:tests.test_cli_parser": {
+  "hash": "e643cea204dc53e3ff6d2a0a81793fa424068bc55871965f6a348a21c0408429",
+  "stage": "daemon-ops",
+  "works": "Reads the help of `fanops` and of every group of commands, and compares the names with a written list.",
+  "used": "Runs on every pull request. It drives `cli_parser.build_parser`.",
+  "result": "None directly.",
+  "useful": "Yes. A command that should be gone, or one that nobody announced, fails it."
  }
 }

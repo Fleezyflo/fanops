@@ -49,7 +49,7 @@
       {% elif key == 'editable' %}
         {% for batch_id, batch_title, bcards in group | group_review_by_batch %}
         <details class="batch" open>
-          <summary>{{ batch_title }} ({{ bcards|length }}){% if batch_id and bcards[0].batch_targets %} <span class="muted batch-targets">→ {{ bcards[0].batch_targets|join(', ') }}</span>{% endif %}{% if batch_id and bcards[0].batch_state %} <span class="muted">· {{ bcards[0].batch_state }}</span>{% endif %}{% if batch_id %} <span class="muted">· {{ bcards[0].batch_created or '—' }}</span>{% endif %}</summary>
+          <summary>{{ batch_title }} ({{ bcards|length }}){% if batch_id and bcards[0].batch_targets %} <span class="muted batch-targets">→ {{ bcards[0].batch_targets|join(', ') }}</span>{% endif %}{% if batch_id %} <span class="muted">· {{ bcards[0].batch_created or '—' }}</span>{% endif %}</summary>
           {% if batch_id and key == 'editable' %}<div class="batch-actions meta">
             <button type="button" class="ghost" data-review-action="select-batch" data-batch-id="{{ batch_id }}">Select batch</button>
             <button type="button" hx-post="{{ url_for('do_approve_batch', batch_id=batch_id, account=active, source=active_source|default(none), view=active_view|default(none), compact=compact_param, offset=page.offset) }}" hx-target="#review-body" hx-swap="outerHTML">Approve batch</button>

@@ -152,7 +152,7 @@ def test_approve_clip_skips_a_retired_clip(tmp_path):
     _seed_accounts(cfg)
     with Ledger.transaction(cfg) as led:
         _lineage(led, mom_id="mom_c", clip_id="clip_c")
-        led.retire_clip("clip_c")  # clip retired, moment still clipped
+        led.set_clip_state("clip_c", ClipState.retired)  # clip retired, moment still clipped
         led.add_post(_post("p_c", "clip_c", PostState.awaiting_approval))
 
     res = approve_clip(cfg, "clip_c", now=NOW)
@@ -316,7 +316,7 @@ def test_awaiting_headline_equals_the_review_worklist_with_retired_lineage(tmp_p
     _lineage(led, mom_id="mom_1", clip_id="clip_1")
     _lineage(led, mom_id="mom_2", clip_id="clip_2", moment_state=MomentState.retired)
     _lineage(led, mom_id="mom_3", clip_id="clip_3")
-    led.retire_clip("clip_3")
+    led.set_clip_state("clip_3", ClipState.retired)
     led.add_clip(
         Clip(
             id="clip_held",

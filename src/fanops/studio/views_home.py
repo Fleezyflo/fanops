@@ -38,19 +38,6 @@ class HomeStatus:  # Face 2: the GET / status-home read-model (read-only, no sec
     by_account: dict  # Face 2 fu (D2): per-account post counts for #home-metrics (on-disk facts, never lift)
 
 
-@dataclass
-class HomeBatch:  # Face 2 fu: one batch row for the Home entry point (deep-links ?batch=<id>)
-    id: str
-    name: str
-    targets: list[str]
-    state: str
-    created_at: str | None
-    posts_born: int
-    sources_in_batch: int = 0
-    is_emptied: bool = False  # 0 sources AND 0 posts — post-reset shell, not a silent-fail run
-    is_zero_result: bool = False  # sources > 0 AND 0 posts — a run that birthed nothing
-
-
 def _post_live_today(p, now: datetime) -> bool:
     from fanops.studio.views_posted import _classify_channel
 
@@ -261,35 +248,6 @@ def home_status(cfg: Config) -> HomeStatus:
         }
         by_account = {}
     return HomeStatus(mode=mode, is_live=cfg.is_live, counts=counts, accounts=accounts, by_account=by_account)
-
-
-def home_batches(cfg: Config) -> list[HomeBatch]:
-    """Lock-free batch list for the Home entry point — each row deep-links ?batch=<id> into Review
-    and carries posts_born + a zero-result flag (a non-empty target that birthed NO post — the silent
-    crosspost batch_target_skip outcome, surfaced). Newest-first by created_at (None sinks last), tie-broken
-    by id. Torn ledger raises ControlFileError. Surfaces the outcome; computes no skip logic."""
-    led = Ledger.load(cfg)
-    out = []
-    for b in getattr(led, "batches", {}).values():
-        sources = sum(1 for s in led.sources.values() if getattr(s, "batch_id", None) == b.id)
-        born = sum(1 for p in led.posts.values() if p.batch_id == b.id)
-        is_emptied = sources == 0 and born == 0
-        is_zero_result = sources > 0 and born == 0
-        out.append(
-            HomeBatch(
-                id=b.id,
-                name=b.name,
-                targets=list(b.target_accounts),
-                state=b.state.value,
-                created_at=b.created_at,
-                posts_born=born,
-                sources_in_batch=sources,
-                is_emptied=is_emptied,
-                is_zero_result=is_zero_result,
-            )
-        )
-    out.sort(key=lambda h: (h.created_at or "", h.id), reverse=True)
-    return out
 
 
 def load_account_stats(cfg: Config) -> dict[str, dict]:

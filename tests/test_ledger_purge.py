@@ -8,7 +8,6 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import (
     Batch,
-    BatchState,
     Clip,
     ClipState,
     Moment,
@@ -298,7 +297,7 @@ def test_stale_token_refused_before_mutation(tmp_path):
 def test_batch_shared_by_in_and_out_of_scope_survives(tmp_path):
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
-        led.add_batch(Batch(id="batch_shared", name="shared", target_accounts=["a"], state=BatchState.open))
+        led.add_batch(Batch(id="batch_shared", name="shared", target_accounts=["a"]))
         _lineage(
             led,
             sid="s1",
