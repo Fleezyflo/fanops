@@ -58,9 +58,7 @@ def _what_a_pass_says(tmp_path, *, live: str) -> list[tuple[str, str]]:
 
 def test_a_pass_logs_only_steps_that_exist(tmp_path):
     assert _what_a_pass_says(tmp_path, live="1") == [
-        ("source_tags", "no_transcript"),
         ("learn", "amplify_skipped"),
-        ("hashtags", "store_refresh_skipped"),
     ]
 
 

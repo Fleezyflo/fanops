@@ -129,7 +129,7 @@ def test_empty_lock_never_ships_the_stored_hashes(tmp_path, mocker):
 
     cfg = Config(tmp_path, env=LIVE)
     _post(cfg, caption="#persona1 #persona2", hashtags=["#persona1", "#persona2"])
-    side = cfg.control / "source_tag_locks.json"
+    side = cfg.control / "tag_catalogue.json"
     side.parent.mkdir(parents=True, exist_ok=True)
     side.write_text(json.dumps({"src_1": {"pile": [], "lock": [], "researched_at": "2026-08-17T00:00:00Z"}}))
     sent = _wire(mocker)
@@ -202,7 +202,7 @@ def test_a_held_post_releases_on_its_own_and_the_claim_drops_the_hold_reason(tmp
     held = Ledger.load(cfg).posts["p1"]
     assert not seen and held.state is PostState.queued
     assert held.error_reason == "tags_incomplete: 2/3 (active on instagram; 3 name this clip; not counted yet)"
-    measure(cfg, Platform.instagram, TAGS[2], 100, now=NOW)  # the next remesure lands
+    measure(cfg, Platform.instagram, TAGS[2], 100, now=NOW)  # the next measurement lands
     run.publish_due(cfg, now=iso_z(NOW + timedelta(seconds=30)))
     assert seen == {"state": PostState.submitting, "reason": None, "sent": SENTENCE + "\n" + " ".join(TAGS)}
     assert Ledger.load(cfg).posts["p1"].state is PostState.published
@@ -468,7 +468,7 @@ def test_tag_line_reads_no_post_outcome():
 def _unsent_clips(cfg, n=2):
     for i in range(n):
         _post(cfg, pid=f"p{i}", when=NOW + timedelta(hours=i + 1), state=PostState.awaiting_approval)
-    side = cfg.control / "source_tag_locks.json"
+    side = cfg.control / "tag_catalogue.json"
     side.parent.mkdir(parents=True, exist_ok=True)
     side.write_text(json.dumps({"src_1": {"catalog": ["#mohflow", "#arabrap", "#damascus"], "catalog_at": CATALOG_AT}}))
 
@@ -491,7 +491,7 @@ def test_relevance_is_judged_once_per_clip_and_renominate_reopens_it(tmp_path, m
     assert judge_relevance_if_due(cfg, judge_fn=judge, now=NOW) == {}  # cached: no second call
     assert len(calls) == 1
     assert clear_catalog_at(cfg, "src_1") is True
-    side = cfg.control / "source_tag_locks.json"
+    side = cfg.control / "tag_catalogue.json"
     row = json.loads(side.read_text())["src_1"]
     assert "catalog_at" not in row and row["catalog"]  # the walk names it again
     row["catalog_at"] = "2026-12-20T00:00:00Z"
@@ -583,7 +583,7 @@ def _two_sources(cfg):
     """src_a's unsent post is due first, src_b's an hour later: both catalogued, neither judged."""
     _post(cfg, pid="pa", sid="src_a", when=NOW + timedelta(hours=1), state=PostState.awaiting_approval)
     _post(cfg, pid="pb", sid="src_b", when=NOW + timedelta(hours=2), state=PostState.awaiting_approval)
-    side = cfg.control / "source_tag_locks.json"
+    side = cfg.control / "tag_catalogue.json"
     side.parent.mkdir(parents=True, exist_ok=True)
     row = {"catalog": ["#arabrap", "#damascus"], "catalog_at": CATALOG_AT}
     side.write_text(json.dumps({"src_a": row, "src_b": row}))
@@ -697,7 +697,7 @@ def test_renominate_verb_reopens_one_source(tmp_path, monkeypatch):
 
     monkeypatch.setenv("FANOPS_ROOT", str(tmp_path))
     cfg = Config(root=tmp_path)
-    side = cfg.control / "source_tag_locks.json"
+    side = cfg.control / "tag_catalogue.json"
     side.parent.mkdir(parents=True, exist_ok=True)
     side.write_text(json.dumps({"src_1": {"catalog": ["#arabrap"], "catalog_at": CATALOG_AT, "lock": []}}))
     assert main(["hashtags", "renominate", "src_1"]) == 0
@@ -767,7 +767,7 @@ def test_a_held_post_is_never_read_as_a_failure(tmp_path, mocker):
     assert (after.state, after.error_reason, after.error_kind) == (held.state, held.error_reason, None)
 
 
-# ---- demand: what the Instagram remesure keeps fresh (Unit: ig-tag-freshness) ----
+# ---- demand: what is measured on Instagram ----
 
 
 def test_demand_counts_the_unsent_posts_on_one_platform(tmp_path):

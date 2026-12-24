@@ -1576,25 +1576,11 @@ def test_the_card_says_how_long_the_clip_is(tmp_path):
 
 def test_review_surface_caption_is_sentence_wire_is_posted_text(tmp_path):
     from fanops.caption_compose import posted_text_for
-    from fanops.source_tags_sidecar import source_tag_locks_path
     from fanops.studio.views_review import _surface
 
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
     _lineage(led)
-    p = source_tag_locks_path(cfg)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(
-        json.dumps(
-            {
-                "src_1": {
-                    "pile": ["#keep", "#also"],
-                    "lock": ["#keep", "#also"],
-                    "researched_at": "2026-08-17T00:00:00Z",
-                },
-            }
-        )
-    )
     post = Post(
         id="p_ship",
         parent_id="clip_1",
@@ -1609,7 +1595,7 @@ def test_review_surface_caption_is_sentence_wire_is_posted_text(tmp_path):
     led.add_post(post)
     from tag_line_fakes import TAGS, line, qualify
 
-    qualify(cfg, led, post)  # U3: the wire's tags are tag_line's three, not the lock's
+    qualify(cfg, led, post)  # U3: the wire's tags are tag_line's three
     s = _surface(post, persona=None, now=NOW, cfg=cfg, led=led)
     want = posted_text_for(cfg, led, post)
     assert want == "hello there\n" + line()

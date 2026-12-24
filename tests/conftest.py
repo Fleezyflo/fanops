@@ -79,9 +79,9 @@ def migrated(cfg, raw: dict) -> Ledger:
 # silently flip the critic OFF for every test that doesn't set it explicitly. Stripping it makes each test see the CODE default; opt-out tests set it via
 # monkeypatch and get clean teardown.
 # META_GRAPH_TOKEN/META_IG_USER_ID/META_GRAPH_URL ride along (insights / deferred Graph hashtag).
-# FANOPS_IG_SCRAPE_USER/PASSWORD ride along: a scrape login leaking into the session makes
-# refresh_store open a REAL instagrapi client (network/login, flaky/CI-breaking).
-# Stripping them makes every test see the no-scrape abort path; measurement tests inject scrape_client.
+# FANOPS_IG_SCRAPE_USER rides along: a login leaking into the session makes
+# a test measure through the operator's own logins.
+# Stripping it leaves every test without a login; a test about one names it in `Config(root, env=…)`.
 # FANOPS_CONCURRENT_SOURCES/FANOPS_CONCURRENT_WORKERS ride along (parallel-source pipeline): the
 # concurrency flag DEFAULTS OFF (the byte-identical contract), so an operator's repo .env carrying
 # =1 leaking into the session would silently flip every test onto the pooled path (and the worker
@@ -103,8 +103,6 @@ _NON_FLAG_LEAKY = (
     "META_GRAPH_TOKEN",
     "META_IG_USER_ID",
     "FANOPS_CORPUS_TARGET",
-    "FANOPS_HASHTAG_SCRAPE_TRY_CAP",
-    "FANOPS_HASHTAG_SCRAPE_COTAG_ENQUEUE",
     "FANOPS_IG_SCRAPE_USER",
     "META_GRAPH_URL",
     "FANOPS_GC_KEEP_DAYS",  # content-lifecycle Phase 3: a repo .env value must not leak into the gc-window tests
@@ -201,16 +199,6 @@ def _hermetic_run_log():
 
 
 @pytest.fixture(autouse=True)
-def _hermetic_safari_tick_slot():
-    """HT5: module-global tick slot must not leak across parallel tests."""
-    from fanops.ig_safari_shell import reset_safari_tick_slot
-
-    reset_safari_tick_slot()
-    yield
-    reset_safari_tick_slot()
-
-
-@pytest.fixture(autouse=True)
 def _hermetic_publish_env():
     # `saved` covers the force-set var below too: it is a registered bool flag, so BOOL_ENV_FIELDS
     # puts it in _LEAKY_ENV and the restore loop puts the operator's real value back.
@@ -247,9 +235,7 @@ def _hermetic_llm(monkeypatch):
     back to return None for the binary. `_which` pretends `claude` is on PATH, so the claude_login_status
     probe is also stubbed signed in on the plan (claude.ai, no end date) — otherwise a doctor/preflight test that
     forgets to mock the probe would shell the live CLI. Tests that must inspect the real probe import
-    `_REAL_CLAUDE_LOGIN_STATUS` and mock `fanops.llm.subprocess.run`. (3) `advance` passes the tag nominator
-    (fanops.pipeline.shortlist_source_tags), which runs without a scrape seat, so it raises the same
-    transient error; a test that needs the real nominator in `advance` sets it back. (4) the run loop's
+    `_REAL_CLAUDE_LOGIN_STATUS` and mock `fanops.llm.subprocess.run`. (3) the run loop's
     clip-relevance judge (fanops.tag_line._judge) raises the same way; a test injects `judge_fn`."""
     import shutil
 
@@ -271,7 +257,6 @@ def _hermetic_llm(monkeypatch):
         raise RuntimeError("hermetic unit suite: no live LLM (inject a model, or patch claude_json_meta)")
 
     monkeypatch.setattr("fanops.responder.claude_json_meta", _no_llm)
-    monkeypatch.setattr("fanops.pipeline.shortlist_source_tags", _no_llm)
     monkeypatch.setattr("fanops.tag_line._judge", _no_llm)
 
 

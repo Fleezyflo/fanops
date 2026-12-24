@@ -271,7 +271,7 @@ def produces_summary(breakdown: dict) -> list[str]:
     """S7 — the operator-facing "what this persona PRODUCES" lead: an ordered clause list distilled from the
     SAME compose_breakdown detail (parity-guaranteed — no second resolver, so it can't drift from what the
     pipeline runs), e.g. ['curiosity hooks']. Each clause is shown ONLY for a deliberately-
-    configured dimension: an unset angle and hashtags (the source lock, not a persona
+    configured dimension: an unset angle and hashtags (`tag_line`'s, not a persona
     compile) are SILENT — so an unconfigured persona yields []. Pure; reads only the passed dict, never the disk."""
     out: list[str] = []
     angle = (breakdown.get("hook") or {}).get("angle")
@@ -281,8 +281,6 @@ def produces_summary(breakdown: dict) -> list[str]:
 
 
 def persona_facts(cfg: Config, p) -> dict:
-    """Transparency read: niche terms. Posted hashtags are `tag_line`'s, not a persona compile output —
+    """Transparency read: the declared niche. Posted hashtags are `tag_line`'s, not a persona compile output —
     `lead_tags` is always []."""
-    from fanops.persona_research import niche_terms
-
-    return {"lead_tags": [], "terms": niche_terms(p)}
+    return {"lead_tags": [], "terms": list(getattr(p, "niche", None) or [])}

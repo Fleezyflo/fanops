@@ -1,9 +1,9 @@
-# tests/test_hashtag_page.py — Hashtags page: source locks and the play-ranked cache.
+# tests/test_hashtag_page.py — Hashtags page: the names of each video and their numbers on Instagram.
 # GET is network-inert. Ban list deleted (MOL-515). Mirrors test_studio_app.py's client fixture.
 import json
-from datetime import UTC, datetime
 
 import pytest
+from fakes import FakeHost
 
 pytest.importorskip("flask")  # the Studio web UI is an optional extra ([studio]); skip cleanly when Flask is absent
 
@@ -11,7 +11,7 @@ from fanops import hashtags as hashtags_mod
 from fanops import persona_directives, persona_store
 from fanops import personas as core
 from fanops.config import Config
-from fanops.hashtags import LOCK_FIELD, METRIC_FIELD, SIZE_FIELD, TREND_FIELD
+from fanops.hashtags import LIKES
 from fanops.ledger import Ledger
 from fanops.models import Source
 from fanops.studio import views_hashtags
@@ -47,165 +47,68 @@ def test_ban_routes_and_studio_module_are_gone(tmp_path):
     assert importlib.util.find_spec("fanops.studio.hashtags") is None
 
 
-# ── acceptance #1: GET renders the two sections with ZERO network calls ───────────────────────
+AT = "2026-07-20T00:00:00+00:00"
 
 
-def test_page_get_is_network_inert(tmp_path, monkeypatch):
-    cfg = Config(root=tmp_path)
-    persona_store.add_persona(cfg, name="Blogger", niche=["hiphop"])  # so section 1 has a row
-    # Any Graph call would go through requests.get — make it a hard failure if the GET touches the network.
-    import requests
-
-    def _boom(*a, **k):
-        raise AssertionError("GET /hashtags must be network-inert — no Graph call allowed")
-
-    monkeypatch.setattr(requests, "get", _boom)
-    r = _client(cfg).get("/hashtags")
-    assert r.status_code == 200
-    html = r.data.decode()
-    for needle in ("Source locks", "Measurement cache"):
-        assert needle in html
-    assert "Corpora at a glance" not in html
-    assert "corpus leads" not in html
-    assert "Lead:" not in html
-    assert "Ban lane" not in html
-    assert "/hashtags/ban" not in html
+def _store(path, table):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(table if isinstance(table, str) else json.dumps(table))
 
 
-# ── acceptance #4: the cache's three states, fail-open ──────────────────────────────────────────
-
-
-def test_corrupt_cache_is_unreadable_and_the_page_still_renders(tmp_path):
-    cfg = Config(root=tmp_path)
-    cfg.hashtags_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.hashtags_path.write_text("NOT JSON {")
-    status = views_hashtags._store_status(cfg)
-    assert status.state == "unreadable"
-    assert status.tags == [] and status.age is None  # no invented numbers on an unreadable file
-    r = _client(cfg).get("/hashtags")
-    assert r.status_code == 200
-    html = r.data.decode()
-    panel = html.split('id="hashtags-panel"', 1)[1]
-    assert "cache unreadable" in panel
-    assert "could not be parsed" in panel
-
-
-def test_absent_cache_is_empty_not_a_frozen_floor(tmp_path):
-    cfg = Config(root=tmp_path)
-    status = views_hashtags._store_status(cfg)
-    assert status.state == "empty" and status.tags == []
-
-
-def test_ok_cache_ranks_chips_by_reel_likes(tmp_path):
-    cfg = Config(root=tmp_path)
-    at = "2026-07-20T00:00:00+00:00"
-    # media_count DESC would be #folder then #hot, and so would plays; like_rank_key must put #hot first.
-    cfg.hashtags_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.hashtags_path.write_text(
-        json.dumps(
-            {
-                "#folder": {
-                    "graph_id": "id-folder",
-                    SIZE_FIELD: 900.0,
-                    METRIC_FIELD: 900.0,
-                    LOCK_FIELD: 10.0,
-                    "measured_at": at,
-                },
-                "#hot": {
-                    "graph_id": "id-hot",
-                    SIZE_FIELD: 10.0,
-                    METRIC_FIELD: 10.0,
-                    LOCK_FIELD: 900.0,
-                    "measured_at": at,
-                },
-            }
-        )
-    )
-    status = views_hashtags._store_status(cfg)
-    assert status.state == "ok"
-    assert SIZE_FIELD in status.size_label and TREND_FIELD in status.trend_label
-    assert not hasattr(status, "metric_field")
-    assert [r["tag"] for r in status.tags] == ["#hot", "#folder"]
-    assert all("banned" not in r for r in status.tags)
-    assert status.oldest == at and status.age
-
-
-def test_lock_rows_ready_missing_and_in_progress(tmp_path):
-    cfg = Config(root=tmp_path)
+def test_the_page_lists_each_video_with_its_names_and_asks_nobody(tmp_path):
+    cfg = Config(tmp_path, env={}, host=FakeHost())  # any request or program would end the test
     led = Ledger.load(cfg)
-    led.add_source(Source(id="src_ready", source_path=str(tmp_path / "a.mp4"), title="ready vid"))
-    led.add_source(Source(id="src_empty", source_path=str(tmp_path / "b.mp4"), title="empty vid"))
-    led.add_source(Source(id="src_wait", source_path=str(tmp_path / "c.mp4"), title="wait vid"))
-    led.add_source(Source(id="src_gone", source_path=str(tmp_path / "d.mp4"), title="gone vid"))
+    for sid, title in (("s1", "ready vid"), ("s2", "silent vid"), ("s3", None)):
+        led.add_source(Source(id=sid, source_path=f"/{sid}.mp4", title=title))
     led.save()
-    from fanops.source_tags_sidecar import source_tag_locks_path
-
-    p = source_tag_locks_path(cfg)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(
-        json.dumps(
-            {
-                "src_ready": {"pile": ["#a"], "lock": ["#a"], "researched_at": "2026-08-19T00:00:00Z"},
-                "src_empty": {"pile": ["#z"], "lock": [], "researched_at": "2026-08-19T00:00:00Z"},
-                "src_wait": {"pile": ["#w"], "verified": ["#w"], "remaining": ["#w"], "lock": []},
-            }
-        )
-    )
+    names = [f"#t{i:02d}" for i in range(12)]
+    rows = {"s1": {"catalog": names, "catalog_at": AT}, "s2": {"catalog": [], "catalog_at": AT}}
+    _store(cfg.control / "tag_catalogue.json", {**rows, "s3": {"catalog_failed_at": AT}})
     page = views_hashtags.hashtags_page(cfg, led=led)
-    by = {r.sid: r for r in page.locks}
-    assert page.lock_total == 4 and page.lock_ready == 2
-    assert by["src_ready"].state == "ready" and by["src_ready"].tags == ["#a"]
-    assert by["src_empty"].state == "empty" and by["src_empty"].n == 0
-    assert by["src_wait"].state == "in_progress"
-    assert by["src_gone"].state == "missing"
-    html = _client(cfg).get("/hashtags").data.decode()
-    assert "Source locks" in html and "2 of 4 sources" in html
-    assert "Corpora at a glance" not in html
-    assert not hasattr(page, "corpora")
-    assert not hasattr(views_hashtags, "_corpora_rows")
-    assert not hasattr(views_hashtags, "CorpusRow")
+    assert [(v.title, v.at, v.tags) for v in page.videos] == [
+        ("ready vid", AT, names),
+        ("silent vid", AT, []),
+        ("s3", None, []),
+    ]
+    r = _client(cfg).get("/hashtags")
+    html = r.data.decode()
+    assert r.status_code == 200 and "2 of 3 videos have their names" in html and "not yet" in html
+    assert all(name in html for name in names)
 
 
-def test_lock_row_shows_all_twelve(tmp_path):
+def test_the_page_shows_the_most_liked_name_first(tmp_path):
     cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    led.add_source(Source(id="src_full", source_path=str(tmp_path / "a.mp4"), title="full lock"))
-    led.save()
-    lock = [f"#t{i:02d}" for i in range(12)]
-    from fanops.source_tags_sidecar import source_tag_locks_path
-
-    p = source_tag_locks_path(cfg)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(
-        json.dumps(
-            {
-                "src_full": {"pile": lock, "lock": lock, "researched_at": "2026-08-19T00:00:00Z"},
-            }
-        )
-    )
-    page = views_hashtags.hashtags_page(cfg, led=led)
-    row = next(r for r in page.locks if r.sid == "src_full")
-    assert row.tags == lock and row.n == 12
+    known = {
+        "#quiet": {"measured_at": AT},
+        "#some": {"measured_at": AT, LIKES: 10.0},
+        "#hot": {"measured_at": AT, LIKES: 900.0},
+    }
+    _store(cfg.hashtags_path, known)
+    page = views_hashtags.hashtags_page(cfg, led=Ledger.load(cfg))
+    assert [(n["tag"], n["likes"]) for n in page.numbers] == [("#hot", 900.0), ("#some", 10.0), ("#quiet", None)]
     html = _client(cfg).get("/hashtags").data.decode()
-    for t in lock:
-        assert t in html
+    assert "900 likes" in html and "no recent Reel" in html and "3 names measured" in html
+
+
+@pytest.mark.parametrize("name", ["hashtags.json", "tag_catalogue.json"])
+def test_a_torn_file_is_named_on_the_page(tmp_path, name):
+    cfg = Config(root=tmp_path)
+    _store(cfg.control / name, "NOT JSON {")
+    r = _client(cfg).get("/hashtags")
+    assert r.status_code == 200 and f"{name} invalid" in r.data.decode()
+    assert "store_unreadable" in cfg.log_path.read_text()
+
+
+def test_an_empty_root_has_an_empty_page(tmp_path):
+    html = _client(Config(root=tmp_path)).get("/hashtags").data.decode()
+    assert "No videos yet" in html and "no measurements yet" in html
 
 
 def test_persona_facts_lead_tags_are_empty(tmp_path):
     """Caption hashtags are each post's tag_line three — persona_facts must not present corpus leads as the menu."""
     cfg = Config(root=tmp_path)
     pid = persona_store.add_persona(cfg, name="Hip", voice="va", niche=["hiphop"], id="pa")
-    now = datetime.now(UTC).isoformat()
-    cfg.hashtags_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.hashtags_path.write_text(
-        json.dumps(
-            {
-                "#hiphop": {"graph_id": "1", METRIC_FIELD: 100.0, "measured_at": now},
-                "#detroitrap": {"graph_id": "2", METRIC_FIELD: 900.0, "measured_at": now, "from": {"#hiphop": 2}},
-                "#globalwinner": {"graph_id": "3", METRIC_FIELD: 9999.0, "measured_at": now},
-            }
-        )
-    )
+    _store(cfg.hashtags_path, {"#globalwinner": {"measured_at": AT, LIKES: 9999.0}})
     per = core.Personas.load(cfg).get(pid)
     facts = persona_directives.persona_facts(cfg, per)
     assert facts["lead_tags"] == []

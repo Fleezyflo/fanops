@@ -15,7 +15,6 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, ValidationError, fi
 from fanops.config import (
     bool_word,
     env_bool,
-    parse_scrape_cap,
     parse_scrape_delay,
 )
 
@@ -145,10 +144,6 @@ class Settings(BaseModel):
     YOUTUBE_CLIENT_ID: str | None = None
     YOUTUBE_CLIENT_SECRET: str | None = None
     FANOPS_CORPUS_TARGET: int = 80
-    FANOPS_HASHTAG_SCRAPE_TRY_CAP: int = 25
-    FANOPS_HASHTAG_SCRAPE_COTAG_ENQUEUE: int = 40
-    FANOPS_HASHTAG_SCRAPE_PARALLEL: int = 1
-    FANOPS_LOCK_TAGS_PER_PASS: int = 4
     FANOPS_HASHTAG_SCRAPE_DELAY: str = ""
     # Comma-separated usernames OK (MOL-857); _opt_str strips edges, keeps commas.
     FANOPS_IG_SCRAPE_USER: str | None = None
@@ -204,26 +199,6 @@ class Settings(BaseModel):
     def _corpus_target(cls, v):
         iv = _parse_int(v, 80)
         return iv if iv >= 1 else 80
-
-    @field_validator("FANOPS_HASHTAG_SCRAPE_TRY_CAP", mode="before")
-    @classmethod
-    def _scrape_try_cap(cls, v):
-        return parse_scrape_cap(v, default=25, floor=1)
-
-    @field_validator("FANOPS_HASHTAG_SCRAPE_COTAG_ENQUEUE", mode="before")
-    @classmethod
-    def _scrape_cotag_cap(cls, v):
-        return parse_scrape_cap(v, default=40, floor=0)
-
-    @field_validator("FANOPS_HASHTAG_SCRAPE_PARALLEL", mode="before")
-    @classmethod
-    def _scrape_parallel(cls, v):
-        return parse_scrape_cap(v, default=1, floor=1)
-
-    @field_validator("FANOPS_LOCK_TAGS_PER_PASS", mode="before")
-    @classmethod
-    def _lock_tags_per_pass(cls, v):
-        return parse_scrape_cap(v, default=4, floor=1)
 
     @field_validator("FANOPS_GC_KEEP_DAYS", mode="before")
     @classmethod

@@ -2,8 +2,8 @@
 """The tag line a post ships with: exactly three tags, each naming something in the post's clip and
 each showing measured recent activity on the post's own platform. A post with fewer is held.
 
-  candidates  the source row's `catalog` (the nominator's names; `catalog_at` set), artist-name tags
-              removed. A row without `catalog_at` has no candidates yet.
+  candidates  the video's `catalog` (the nominator's names; `catalog_at` set), artist-name tags
+              removed. A video without `catalog_at` has no candidates yet.
   relevance   which candidates name something in THIS clip. Judged once per clip, one LLM call per
               source (`judge_relevance_if_due`), cached in 00_control/clip_tag_relevance.json against
               the catalog's `catalog_at`; a new catalog makes the cached judgment stale. A source whose
@@ -12,8 +12,8 @@ each showing measured recent activity on the post's own platform. A post with fe
               platform, so one line only ever compares one platform's numbers.
   rank        by that number, highest first; the first three ship.
   hold        fewer than three: the post is held, its reason naming one stable cause (`_cause`).
-  demand      how many unsent posts on a platform carry each relevant name (`demand`): what that
-              platform's measurement keeps fresh, most-carried first (`hashtag_refresh`).
+  demand      the relevant names of the unsent posts on a platform, the next slot's first (`demand`): what
+              `hashtag_refresh` measures on Instagram.
 
 A tag's worth is the platform's own number, never a post that carried it (attribution severance)."""
 
@@ -21,10 +21,10 @@ from __future__ import annotations
 
 import json
 import sys
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 from fanops.controlio import control_file_txn, write_json_atomic
 from fanops.errors import ControlFileError, LockBusyError, ToolchainMissingError
@@ -32,7 +32,7 @@ from fanops.errors import reason as _reason
 from fanops.hashtags import _dedupe_norm, artist_tag_norms, load_measurements
 from fanops.llm_errors import LlmCallHeldError, LlmError, LlmRateLimitError
 from fanops.log import get_logger
-from fanops.source_tags_sidecar import _has_catalog, load_source_tag_locks, retry_due
+from fanops.source_tags_sidecar import _has_catalog, load_catalog, retry_due
 from fanops.tag_activity import Activity, counting_source, counting_stop, load_activity, recent_activity
 from fanops.timeutil import iso_z
 
@@ -66,7 +66,7 @@ _JUDGE_SCHEMA = {
 
 
 class Reads(NamedTuple):
-    locks: dict  # source_tag_locks.json: catalog + catalog_at per source
+    catalogue: dict  # tag_catalogue.json: catalog + catalog_at per source
     relevance: dict  # clip_tag_relevance.json: the judged names per clip
     store: dict  # tag_activity.json: TikTok and YouTube readings
     measurements: dict  # hashtags.json: Instagram readings
@@ -84,7 +84,7 @@ def relevance_path(cfg) -> Path:
 
 def load_relevance(cfg) -> dict:
     """Read the cache. Missing file -> {}. Torn JSON or a non-object raises ControlFileError: a torn
-    cache must not read as "nothing judged" any more than a torn sidecar reads as empty."""
+    cache must not read as "nothing judged"."""
     p = relevance_path(cfg)
     if not p.exists():
         return {}
@@ -99,7 +99,7 @@ def load_relevance(cfg) -> dict:
 
 def load_reads(cfg) -> Reads:
     """Every file `tag_line` reads, loaded once. Load per batch; the readers raise on a torn file."""
-    return Reads(load_source_tag_locks(cfg), load_relevance(cfg), load_activity(cfg), load_measurements(cfg))
+    return Reads(load_catalog(cfg), load_relevance(cfg), load_activity(cfg), load_measurements(cfg))
 
 
 def _held(n: int, why: str) -> str:
@@ -124,12 +124,12 @@ def _cause(plat: str, store: dict, short: list[Activity]) -> str:
     return next((words for reason, words in _CAUSES if reason in unread), min(unread))
 
 
-def _relevant(cfg, led, post, locks: dict, relevance: dict) -> tuple[list[str], str | None]:
+def _relevant(cfg, led, post, catalogue: dict, relevance: dict) -> tuple[list[str], str | None]:
     """The catalog names judged to name something in this post's clip, artist-name tags removed, or why
-    there are none yet. The one candidate set: `tag_line` ranks it, `demand` counts it."""
+    there are none yet. The one candidate set: `tag_line` ranks it, `demand` has it measured."""
     clip = led.clips.get(getattr(post, "parent_id", None))
     moment = led.moments.get(clip.parent_id) if clip is not None else None
-    row = locks.get(moment.parent_id) if moment is not None else None
+    row = catalogue.get(moment.parent_id) if moment is not None else None
     if not _has_catalog(row):
         return [], "no catalog for this video yet"
     rec = relevance.get(clip.id)
@@ -146,7 +146,7 @@ def tag_line(cfg, led, post, *, reads: Reads | None = None, now: datetime | None
     now = now or datetime.now(UTC)
     if now.tzinfo is None:
         now = now.replace(tzinfo=UTC)  # naive = canonical UTC (the run.py convention)
-    relevant, why = _relevant(cfg, led, post, reads.locks, reads.relevance)
+    relevant, why = _relevant(cfg, led, post, reads.catalogue, reads.relevance)
     if why is not None:
         return TagLine([], _held(0, why))
     plat = str(getattr(post.platform, "value", post.platform))
@@ -166,19 +166,35 @@ def tag_line(cfg, led, post, *, reads: Reads | None = None, now: datetime | None
     return TagLine(tags, None)
 
 
-def demand(cfg, led, platform, *, locks: dict | None = None, relevance: dict | None = None) -> dict[str, int]:
-    """How many unsent posts on `platform` can ship each tag: every `queued` / `awaiting_approval` post
-    counts once for each name `_relevant` gives it. Reads post state and lineage only: no activity, and
-    nothing a post did once it shipped."""
-    locks = load_source_tag_locks(cfg) if locks is None else locks
-    relevance = load_relevance(cfg) if relevance is None else relevance
+def demand(cfg, led, platform) -> dict[str, int]:
+    """How many unsent posts on `platform` can ship each tag, in the order of their slots: every `queued` /
+    `awaiting_approval` post counts once for each name `_relevant` gives it. Reads post state and lineage only:
+    no activity, and nothing a post did once it shipped."""
+    catalogue, relevance = load_catalog(cfg), load_relevance(cfg)
     plat = str(getattr(platform, "value", platform))
     out: dict[str, int] = {}
-    for p in led.posts.values():
+    for p in sorted(led.posts.values(), key=lambda p: (p.scheduled_time or "~", p.id)):  # one without a slot comes last
         if p.state.value in _UNSENT and str(getattr(p.platform, "value", p.platform)) == plat:
-            for t in _relevant(cfg, led, p, locks, relevance)[0]:
+            for t in _relevant(cfg, led, p, catalogue, relevance)[0]:
                 out[t] = out.get(t, 0) + 1
     return out
+
+
+def log_waiting(cfg) -> None:
+    """The run loop's last word on tags: for each platform the posts due within seven days (`<platform>_due`), and how
+    many of them have no three tags yet (`<platform>`)."""
+    from fanops.ledger import Ledger
+
+    led, reads, now = Ledger.load(cfg), load_reads(cfg), cfg.host.now()
+    week = iso_z(now + timedelta(days=7))
+    counts: dict[str, Any] = {}
+    for p in led.posts.values():
+        if p.state.value in _UNSENT and p.scheduled_time and p.scheduled_time <= week:
+            plat, held = p.platform.value, tag_line(cfg, led, p, reads=reads, now=now).reason is not None
+            counts[plat] = counts.get(plat, 0) + held
+            counts[f"{plat}_due"] = counts.get(f"{plat}_due", 0) + 1
+    if counts:
+        get_logger(cfg)("tags", "-", "waiting", **counts)
 
 
 def _judge(source, catalog: list[str], windows: dict[str, str], *, cfg) -> dict[str, list[str]]:
@@ -268,7 +284,7 @@ def judge_relevance_if_due(cfg, *, judge_fn=None, now: datetime | None = None) -
 
         now = now or datetime.now(UTC)
         led = Ledger.load(cfg)
-        locks = load_source_tag_locks(cfg)
+        catalogue = load_catalog(cfg)
         cache = load_relevance(cfg)
         due: dict[str, tuple[str, list[str]]] = {}
         for p in led.posts.values():
@@ -277,7 +293,7 @@ def judge_relevance_if_due(cfg, *, judge_fn=None, now: datetime | None = None) -
             clip = led.clips.get(p.parent_id)
             moment = led.moments.get(clip.parent_id) if clip is not None else None
             sid = moment.parent_id if moment is not None else ""
-            row = locks.get(sid)
+            row = catalogue.get(sid)
             if not _has_catalog(row):
                 continue
             failed = cache.get(sid)
@@ -293,7 +309,7 @@ def judge_relevance_if_due(cfg, *, judge_fn=None, now: datetime | None = None) -
         if not due:
             return {}
         sid = min(due, key=lambda s: (due[s][0], s))
-        row = locks[sid]
+        row = catalogue[sid]
         banned = artist_tag_norms(getattr(cfg, "artist_name", None))
         catalog = [t for t in _dedupe_norm(row["catalog"]) if t not in banned]
         clip_ids = sorted(due[sid][1])

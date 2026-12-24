@@ -13,10 +13,20 @@ from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from functools import cached_property
 from pathlib import Path
+from typing import Any
 
 import requests
+from requests.adapters import HTTPAdapter
 
 _log = logging.getLogger(__name__)
+
+
+class _IPv4Only(HTTPAdapter):
+    """Reaches a server over IPv4 alone. A Mac without a working IPv6 route waits about 20 s for it on every connection."""
+
+    def init_poolmanager(self, *args: Any, **kwargs: Any) -> None:
+        # Bound to an IPv4 address, a socket for an IPv6 one cannot be made, so the next address is tried at once.
+        super().init_poolmanager(*args, source_address=("0.0.0.0", 0), **kwargs)
 
 
 class Host:
@@ -69,4 +79,5 @@ class Host:
         session = requests.Session()
         # On a kept connection that the server has dropped meanwhile, a send fails without saying whether it arrived.
         session.headers["Connection"] = "close"
+        session.mount("https://graph.facebook.com", _IPv4Only())
         return session

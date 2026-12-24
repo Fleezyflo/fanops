@@ -4,11 +4,6 @@
 import re
 from pathlib import Path
 
-from fanops.hashtags import (
-    INT32_MEDIA_COUNT,
-    MEGA_MEDIA_FLOOR,
-    MID_MEDIA_FLOOR,
-)
 from fanops.prompts import _hook_spec
 from fanops.tag_activity import MAX_AGE
 from fanops.tag_line import TAGS_INCOMPLETE, TAGS_PER_POST
@@ -18,12 +13,6 @@ _SKILL = Path(__file__).resolve().parents[1] / ".claude" / "skills" / "fanops-ho
 # Load-bearing phrases of prompts._hook_spec. The skill DRIFT-GUARD:patterns
 # block must list exactly these, and each must appear lowercased in _hook_spec.
 _PATTERNS = ["keep the viewer watching"]
-
-_COMPOSITION = {
-    "MEGA_MEDIA_FLOOR": int(MEGA_MEDIA_FLOOR),
-    "MID_MEDIA_FLOOR": int(MID_MEDIA_FLOOR),
-    "INT32_MEDIA_COUNT": int(INT32_MEDIA_COUNT),
-}
 
 _SHIP = {
     "TAGS_PER_POST": str(TAGS_PER_POST),
@@ -79,20 +68,12 @@ def _guard_pairs(name: str) -> dict[str, str]:
     return out
 
 
-def _composition_constants() -> dict[str, int]:
-    return {k: int(v.replace("_", "")) for k, v in _guard_pairs("composition").items()}
-
-
 def test_skill_hook_patterns_match_code():
     spec = _hook_spec().lower()
     documented = {ln.strip().lower() for ln in _guard_block("patterns").splitlines() if ln.strip()}
     assert documented == set(_PATTERNS)  # doc lists exactly the canonical patterns
     for p in _PATTERNS:
         assert p in spec  # ...and every one actually appears in the code spec
-
-
-def test_skill_composition_constants_match_code():
-    assert _composition_constants() == _COMPOSITION
 
 
 def test_skill_ship_constants_match_code():
@@ -111,11 +92,8 @@ def test_skill_part2_is_tag_line_not_lock_intersection():
     assert "artist-name" in part2
     assert "no** fallback" in part2  # stored hashtags / caption hashes never ship
     assert "sent_content" in part2  # the claim's decision is what the vendor sends
-    assert "80-pile" in part2 or "_per_account_hashtag_stores" in part2
-    assert "store ∪ corpus" in part2 or "store u corpus" in part2  # named as NOT the posted line
     assert re.search(r"\bno\b.*\bar region floor\b", part2)
     assert re.search(r"\bno\b.*\bmega", part2)
-    assert "vet_hashtags" in part2 and "deleted" in part2
     assert not re.search(r"3\s*[–-]\s*4", part2)
     assert "cap 4" not in part2
 
@@ -147,10 +125,9 @@ def test_skill_operator_rule3_is_clip_named_and_platform_active():
     assert "judge_relevance_if_due" in rule3 and "clip_tag_relevance.json" in rule3
     assert "recent_activity" in rule3
     assert "artist-name" in rule3.lower()
-    assert "80-pile" in rule3 or "store ∪ corpus" in rule3 or "store u corpus" in rule3
+    assert "never a persona's list" in rule3
     assert "renominate" in rule3
     assert "VETTED" in rule3 and re.search(r"no `?VETTED", rule3)
     assert re.search(r"no semantic ban", flat, re.I)
-    assert "size_rank_key" not in rule3
     assert re.search(r"no AR floor|no ar floor", rule3, re.I)
     assert re.search(r"no mega", rule3, re.I)

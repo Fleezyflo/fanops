@@ -1,6 +1,6 @@
 # src/fanops/meta_graph.py
-"""A thin, READ-ONLY Meta Graph client. Used by metrics/insights paths and by the Instagram hashtag remeasure
-(`hashtag_refresh`: `resolve_hashtag` + `top_reel_likes`, Meta's Hashtag Search). Never on the publish path.
+"""A thin, READ-ONLY Meta Graph client. Used by metrics/insights paths and by the measuring of Instagram's hashtags
+(`hashtag_refresh`: `recently_searched`, `resolve_hashtag`, `top_reel_likes`). Never on the publish path.
 Design rules:
 
   Hashtag LOOKUPS never swallow Meta's answer. Throttle codes (4/17/32/613) raise `GraphThrottled`
@@ -12,8 +12,8 @@ Design rules:
   post/metrics.py).
 
   This module does not meter a local allowance (a previous hard-capped local meter was deleted for
-  cause — it starved the store while Meta was still serving searches). Callers cache node ids so
-  `ig_hashtag_search` funds novel names only; Meta's own 18/2207034 is classified here so they stop
+  cause — it starved the store while Meta was still serving searches). Meta itself names the hashtags that
+  count now (`recently_searched`), and its own 18/2207034 is classified here so callers stop
   instead of hammering. Throttle codes are absorbed with a jittered backoff and, if they persist, end
   the pass with whatever evidence accrued.
 
@@ -27,52 +27,15 @@ from __future__ import annotations
 import json
 import random
 import re
-import socket
-import time
 from datetime import UTC, datetime, timedelta
-from statistics import median
 from typing import NamedTuple
 
 import requests
-from requests.adapters import HTTPAdapter
 
 from fanops.config import Config
 from fanops.errors import MetaInsightsScopeError, redact
-from fanops.hashtags import CAPTION_TAG_RE, HARVEST_CAP, _norm
+from fanops.hashtags import _num, norm_tag
 from fanops.log import get_logger
-
-
-# Force AF_INET for Graph HTTP only — macOS often blackholes AAAA for graph.facebook.com (~20s then
-# IPv4 fallback). Scoped to this Session/adapter; do NOT patch process-wide (daemon also talks Zernio).
-class _IPv4HTTPAdapter(HTTPAdapter):
-    def send(self, request, stream=False, timeout=None, verify=True, cert=None, proxies=None):
-        import urllib3.util.connection as uc
-
-        orig = uc.allowed_gai_family
-        try:
-            uc.allowed_gai_family = lambda: socket.AF_INET
-            return super().send(request, stream=stream, timeout=timeout, verify=verify, cert=cert, proxies=proxies)
-        finally:
-            uc.allowed_gai_family = orig
-
-
-_IPV4_SESSION: requests.Session | None = None
-
-
-def _ipv4_session() -> requests.Session:
-    global _IPV4_SESSION
-    if _IPV4_SESSION is None:
-        s = requests.Session()
-        a = _IPv4HTTPAdapter()
-        s.mount("https://", a)
-        s.mount("http://", a)
-        _IPV4_SESSION = s
-    return _IPV4_SESSION
-
-
-def _default_get(url, **kw):
-    """Default Graph transport: Session whose adapter resolves AF_INET only (IPv6 blackhole tax)."""
-    return _ipv4_session().get(url, **kw)
 
 
 # ---- Per-account Meta credential resolution (the audit's per-handle-creds gap) --------------------------
@@ -128,8 +91,8 @@ def _graph_get(cfg: Config, path: str, params: dict, *, get=None, token: str | N
     """Read-only Graph GET -> parsed JSON dict, or None on ANY failure (fail-soft enhancement). The
     token rides in the `access_token` param; it is never placed in a logged string. `token` overrides the
     global cfg.meta_graph_token (per-account creds threading); None keeps the global (byte-identical).
-    Default transport is IPv4-only (_default_get) — macOS IPv6 blackhole to graph.facebook.com."""
-    get = get or _default_get
+    The host reaches Meta over IPv4 alone (`host._IPv4Only`)."""
+    get = get or cfg.host.http.get
     try:
         resp = get(
             f"{cfg.meta_graph_url}/{path}",
@@ -154,7 +117,7 @@ class GraphThrottled(Exception):
 
 class GraphQuotaExhausted(Exception):
     """Meta Hashtag Search unique-ID quota: code 18 / subcode 2207034. Durable — not a throttle.
-    Do not retry this tick; cache the IDs already spent and resume remaining names later."""
+    Do not retry this tick."""
 
     def __init__(self, path: str, *, code=None, subcode=None, type=None, message: str = ""):
         self.path = path
@@ -196,7 +159,6 @@ _QUOTA_CODE = 18  # Hashtag Search unique-ID quota (with _QUOTA_SUBCODE)
 _QUOTA_SUBCODE = 2207034
 _MAX_RL_RETRIES = 3  # total attempts = retries + 1 (mirrors llm.py's ladder)
 _RL_BASE_DELAY = 2.0  # seconds; doubled per attempt + jittered
-_sleep = time.sleep  # indirection so tests can stub the backoff wait
 
 
 def _error_code(body) -> int | None:
@@ -262,7 +224,7 @@ def _hashtag_get(cfg: Config, path: str, params: dict, *, get=None):
     (no retry). Raises GraphRefused for any other Meta error object — the caller MUST see Meta's
     code/subcode/message. Raises GraphUnreachable on transport / non-JSON. The token rides the
     `access_token` param and never enters a logged or exception string."""
-    get = get or _default_get
+    get = get or cfg.host.http.get
     delay = _RL_BASE_DELAY
     for attempt in range(_MAX_RL_RETRIES + 1):
         try:
@@ -288,81 +250,35 @@ def _hashtag_get(cfg: Config, path: str, params: dict, *, get=None):
         if _error_code(body) not in _THROTTLE_CODES:
             raise _refused_from_body(path, body)  # Meta's own words — never swallow to None
         if attempt < _MAX_RL_RETRIES:
-            _sleep(delay + random.uniform(0, delay))  # jitter so retries don't land in lockstep
+            cfg.host.sleep(delay + random.uniform(0, delay))  # jitter so retries don't land in lockstep
             delay *= 2
     raise GraphThrottled(f"Meta throttled {path} after {_MAX_RL_RETRIES} retries")
 
 
-def resolve_hashtag(cfg: Config, tag: str, *, get=None) -> str | None:
+def recently_searched(cfg: Config) -> dict[str, str]:
+    """The hashtags that count now, {'#tag': its id}: Meta answers for 30 different ones in any seven days, and asking
+    again about one of these neither counts nor prolongs its week. Raises what `_hashtag_get` raises."""
+    path = f"{cfg.meta_ig_user_id}/recently_searched_hashtags"
+    body = _hashtag_get(cfg, path, {"fields": "id,name", "limit": "30"})
+    return {norm_tag(row["name"]): row["id"] for row in body.get("data") or [] if row.get("name")}
+
+
+def resolve_hashtag(cfg: Config, tag: str) -> str | None:
     """Resolve '#tag' to its Graph hashtag-node id via ig_hashtag_search (`q` carries no leading '#').
 
     Returns None ONLY when Meta answered and there is no such hashtag (HTTP 200, empty `data`).
     Raises GraphQuotaExhausted / GraphRefused / GraphUnreachable / GraphThrottled for every other
     failure — a bare None must never mean "Meta errored" or "the socket dropped".
 
-    Node ids are STABLE and global, which is why callers cache them: a tag we have already resolved never
-    spends another search, so the search endpoint funds novel discovery only.
-
     Meta permissions (docs/instagram-platform/.../hashtag-search): instagram_basic is REQUIRED but NOT
     sufficient on its own — the separate 'Instagram Public Content Access' FEATURE (its OWN App Review
     submission, distinct from the permission) is ALSO mandatory. An operator granting only instagram_basic
     hits an opaque rejection; the missing piece is that App Review feature, not another scope."""
-    if not (cfg.meta_graph_token and cfg.meta_ig_user_id):
-        return None
-    q = _norm(tag).lstrip("#")
-    if not q:
-        return None
-    body = _hashtag_get(cfg, "ig_hashtag_search", {"user_id": cfg.meta_ig_user_id, "q": q}, get=get)
-    data = body.get("data") if isinstance(body, dict) else None
-    if not isinstance(data, list) or not data or not isinstance(data[0], dict):
-        return None
-    hid = data[0].get("id")
-    return hid if isinstance(hid, str) and hid else None
+    query = {"user_id": cfg.meta_ig_user_id, "q": norm_tag(tag).lstrip("#")}
+    data = _hashtag_get(cfg, "ig_hashtag_search", query).get("data")
+    return data[0]["id"] if data else None
 
 
-def measure_and_harvest(cfg: Config, hid: str, *, get=None) -> tuple[float | None, dict[str, int]]:
-    """ONE `top_media` fetch serving BOTH jobs — the measurement and the discovery harvest.
-
-    metric  = the FIRST item in Meta's own top_media ordering that carries play_count or like_count (play preferred). Meta
-              ranks the media and Meta supplies the number; this selects, it never computes. An item with
-              likes hidden is SKIPPED rather than read as zero (probed live: real top media do hide them).
-              No item carries one -> None -> the tag is UNMEASURED, and unmeasured is inadmissible.
-    harvest = every hashtag those same captions carry (`_TAG_RE`), tallied. Co-occurrence is the only
-              Graph-native way to DISCOVER tags nobody has named — IG has no trending-by-topic endpoint —
-              and it is also where versatility comes from: the posts winning in a niche right now carry
-              both the niche tags and the broad ones.
-
-    Raises GraphThrottled / GraphQuotaExhausted / GraphRefused / GraphUnreachable. A 200 with empty `data` is unmeasured
-    `(None, {})` — that is Meta answering, not Meta failing."""
-    # Ask for both visibility fields; prefer play_count then like_count (same compass as scrape Layer A).
-    body = _hashtag_get(
-        cfg, f"{hid}/top_media", {"user_id": cfg.meta_ig_user_id, "fields": "caption,play_count,like_count"}, get=get
-    )
-    data = body.get("data") if isinstance(body, dict) else None
-    if not isinstance(data, list):
-        return None, {}
-    metric: float | None = None
-    cotags: dict[str, int] = {}
-    for m in data:
-        if not isinstance(m, dict):
-            continue
-        if metric is None:
-            for fk in ("play_count", "like_count"):
-                v = m.get(fk)
-                if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0:
-                    metric = float(v)
-                    break
-        for raw in CAPTION_TAG_RE.findall(m.get("caption") or ""):
-            t = _norm(raw)
-            if not t:
-                continue
-            if t not in cotags and len(cotags) >= HARVEST_CAP:
-                continue  # cap DISTINCT co-tags (untrusted-UGC guard)
-            cotags[t] = cotags.get(t, 0) + 1
-    return metric, cotags
-
-
-_TOP_MEDIA_FIELDS = "caption,like_count,comments_count,media_product_type,timestamp"
 _REEL_DAYS = 7  # a Reel older than this is history, not current activity
 
 
@@ -374,25 +290,18 @@ def _graph_time(raw) -> datetime | None:
         return None
 
 
-def top_reel_likes(cfg: Config, hid: str, *, now: datetime, get=None) -> tuple[float | None, float | None]:
-    """ONE `{hid}/top_media` fetch -> (median `like_count` over the items that show one, the highest `like_count`
-    among items Meta types `REELS` and dates inside 7 days of `now`). Every number is Meta's own. An item with
-    likes hidden carries no `like_count` and is skipped, never read as 0. No item showing likes -> (None, None);
-    no recent Reel showing likes -> (median, None). Raises what `_hashtag_get` raises."""
-    body = _hashtag_get(cfg, f"{hid}/top_media", {"user_id": cfg.meta_ig_user_id, "fields": _TOP_MEDIA_FIELDS}, get=get)
-    data = body.get("data") if isinstance(body, dict) else None
+def top_reel_likes(cfg: Config, hid: str, *, now: datetime) -> float | None:
+    """ONE `{hid}/top_media` fetch -> the highest `like_count` among the items Meta types `REELS` and dates inside
+    7 days of `now`, or None. An item with likes hidden carries no `like_count` and is skipped, never read as 0.
+    Raises what `_hashtag_get` raises."""
+    fields = {"user_id": cfg.meta_ig_user_id, "fields": "like_count,media_product_type,timestamp"}
     cutoff = now - timedelta(days=_REEL_DAYS)
     likes: list[float] = []
-    reels: list[float] = []
-    for m in data if isinstance(data, list) else []:
-        v = m.get("like_count") if isinstance(m, dict) else None
-        if isinstance(v, bool) or not isinstance(v, (int, float)) or v < 0:
-            continue
-        likes.append(float(v))
+    for m in _hashtag_get(cfg, f"{hid}/top_media", fields).get("data") or []:
         at = _graph_time(m.get("timestamp"))
         if m.get("media_product_type") == "REELS" and at is not None and at >= cutoff:
-            reels.append(float(v))
-    return (float(median(likes)) if likes else None), (max(reels) if reels else None)
+            likes.append(_num(m.get("like_count")) or 0.0)
+    return max(likes, default=0) or None
 
 
 def check_graph_token(cfg: Config, *, get=None) -> None:
@@ -631,7 +540,7 @@ def media_insights(cfg: Config, media_id: str, product_type: str | None, *, get=
         # resolves its product_type next reconcile pass, then lands real metrics. NO request is ever built.
         get_logger(cfg)("graph_insights", str(media_id), "unresolved_type_skip", product_type=str(product_type))
         return None
-    get = get or _default_get
+    get = get or cfg.host.http.get
     try:
         resp = get(
             f"{cfg.meta_graph_url}/{media_id}/insights",

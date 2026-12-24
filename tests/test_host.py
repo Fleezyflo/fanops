@@ -5,12 +5,13 @@ import subprocess
 import threading
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from socket import AF_INET, AF_INET6
 
 import pytest
 import requests
 
 from fanops.config import Config
-from fanops.host import Host
+from fanops.host import Host, _IPv4Only
 from fanops.log import configure
 from tests.fakes import FakeHost, Undeclared
 
@@ -47,6 +48,36 @@ def test_run_kills_at_the_limit(tmp_path):
     (line,) = [json.loads(x) for x in cfg.log_path.read_text().splitlines()]
     assert (line["level"], line["stage"], line["unit_id"], line["outcome"]) == ("warning", "host", "sleep", "timeout")
     assert "0.2" in line["msg"] and "30" not in cfg.log_path.read_text().replace(line["ts"], "")
+
+
+def test_meta_is_reached_over_ipv4_alone():
+    """A Mac without a working IPv6 route loses about 20 s on every connection that tries it first. Here the same port
+    answers under both families, and "localhost" names both on a Mac."""
+    reached = []
+
+    class Answers(BaseHTTPRequestHandler):
+        def do_GET(self):
+            reached.append(self.server.address_family)
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, *_):
+            pass
+
+    class OverIPv6(HTTPServer):
+        address_family = AF_INET6
+
+    session = Host().http
+    assert isinstance(session.get_adapter("https://graph.facebook.com/v21.0/me"), _IPv4Only)
+    assert not isinstance(session.get_adapter("https://zernio.com/api"), _IPv4Only)
+    with OverIPv6(("::1", 0), Answers) as six, HTTPServer(("127.0.0.1", six.server_port), Answers) as four:
+        for server in (six, four):
+            threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
+        session.mount("http://localhost", _IPv4Only())
+        assert session.get(f"http://localhost:{six.server_port}/", timeout=5).status_code == 200
+        for server in (six, four):
+            server.shutdown()
+    assert reached == [AF_INET]
 
 
 def test_a_missing_program_is_an_os_error():

@@ -33,8 +33,6 @@ discover
 doctor
 gc
 hashtags activity
-hashtags discover
-hashtags refresh
 hashtags renominate
 hashtags scrape-login
 health

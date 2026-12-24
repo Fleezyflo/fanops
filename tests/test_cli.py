@@ -11,35 +11,14 @@ from tests.conftest import (
 
 
 def test_hashtags_cli_help_is_safari_sidecar(capsys):
-    """Hashtags help names each account's Safari profile — never instagrapi, a password, or Chrome."""
-    with pytest.raises(SystemExit) as e:
-        main(["hashtags", "--help"])
-    assert e.value.code == 0
-    out = capsys.readouterr().out
-    assert "safari" in out.lower()
-    assert "instagrapi" not in out.lower() and "envelope" not in out.lower()
-    assert "chrome" not in out.lower()
-    assert "harvest" not in out.lower()
-    with pytest.raises(SystemExit) as e:
-        main(["hashtags", "refresh", "--help"])
-    assert e.value.code == 0
-    refresh = capsys.readouterr().out
-    assert "Safari" in refresh
-    assert "instagrapi" not in refresh.lower()
-    assert "harvest" not in refresh.lower()
+    """The login check names each account's Safari profile — never a password, or Chrome."""
     with pytest.raises(SystemExit) as e:
         main(["hashtags", "scrape-login", "--help"])
     assert e.value.code == 0
     login = capsys.readouterr().out
     assert "Safari" in login
     assert "Chrome" not in login
-    assert "instagrapi" not in login.lower() and "password" not in login.lower()
-    with pytest.raises(SystemExit) as e:
-        main(["hashtags", "discover", "--help"])
-    assert e.value.code == 0
-    disc = capsys.readouterr().out
-    assert "persona" not in disc.lower() or "lock" in disc.lower()
-    assert "lock" in disc.lower()
+    assert "password" not in login.lower()
 
 
 def test_hashtags_activity_help_names_both_platforms(capsys):
@@ -1185,27 +1164,3 @@ def test_run_learn_block_logs_auth_error_with_type_name(tmp_path, zernio):
     zernio.answers["GET /metrics/posts"] = 401, {}
     assert run_cli(cfg, "run", "--base-time", "2026-06-02T18:00:00Z") == 0  # the run goes on
     assert "ZernioAuthError" in cfg.log_path.read_text()
-
-
-def test_main_hashtags_refresh_writes_the_cache_failopen(tmp_path, monkeypatch, capsys):
-    # Without scrape session Layer A aborts loudly (exit 2) and leaves the cache untouched.
-    from fanops.config import Config
-
-    monkeypatch.delenv("FANOPS_IG_SCRAPE_USER", raising=False)
-    monkeypatch.chdir(tmp_path)
-    assert main(["hashtags", "refresh"]) == 2
-    log = Config(root=tmp_path).log_path.read_text().lower()
-    compact = log.replace(" ", "")
-    assert "refresh_aborted" in compact or "no_scrape" in compact or "aborted" in compact
-    assert not (tmp_path / "MohFlow-FanOps" / "00_control" / "hashtags.json").exists()
-
-
-def test_main_hashtags_verbs_are_refresh_and_discover_only(tmp_path, monkeypatch, capsys):
-    # The one-shot `hashtags migrate` verb (the corpus-hygiene sweep) is GONE with the curated corpus it
-    # rewrote — argparse must REJECT it rather than silently accept an unknown subcommand.
-    import pytest
-
-    monkeypatch.chdir(tmp_path)
-    with pytest.raises(SystemExit) as ei:
-        main(["hashtags", "migrate"])
-    assert ei.value.code == 2  # argparse "invalid choice", not a silent no-op

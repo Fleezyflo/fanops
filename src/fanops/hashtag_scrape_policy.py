@@ -1,56 +1,51 @@
 # src/fanops/hashtag_scrape_policy.py
-"""Instagram hashtag scrape policy: cooldown ladder, UTC day budget, freeze/auth-death, peer selection."""
+"""When an Instagram login may be asked: its count for the day, and how long it waits after Instagram refused it.
+
+One file holds both, `00_control/.hashtag_scrape_cooldown.json`: {accounts: {login: {day, used, last_request_at,
+updated_at, and after a refusal reason, streak, until}}}. Nothing here sleeps."""
 
 from __future__ import annotations
 
+import json
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 
 from fanops.config import Config
-from fanops.controlio import write_json_atomic
+from fanops.controlio import control_file_txn, write_json_atomic
+from fanops.errors import ControlFileError
+from fanops.errors import reason as _reason
+from fanops.ig_hashtag_scrape import scrape_users
+from fanops.timeutil import parse_iso
 
-_COOLDOWN_NAME = ".hashtag_scrape_cooldown.json"  # Instagram platform-stop backoff (MOL-695); never sleep
+_COOLDOWN_NAME = ".hashtag_scrape_cooldown.json"
 _COOLDOWN_DELAYS_S = (30 * 60, 60 * 60, 2 * 60 * 60, 6 * 60 * 60)  # streak 1..N → 30m, 1h, 2h, 6h cap
-_CHECKPOINT_DELAY_S = 12 * 60 * 60  # legacy flat delay; auth death no longer uses this (HT3)
-# Auth death (login / challenge cousins): indefinite hold until scrape-login — never the 30m→6h ladder.
+_SCRAPE_DAY_BUDGET = 40  # requests per login and UTC day
+# Logged out, or asked to confirm something: only the operator ends it, with `fanops hashtags scrape-login`.
 _AUTH_DEATH_REASON = "auth_death"
-_AUTH_DEATH_DELAY_S = 100 * 365 * 24 * 3600  # far future until; scrape-login is the only clear
-_AUTH_DEATH_NAMES = frozenset(
-    {
-        "LoginRequired",
-        "ClientLoginRequired",
-        "ClientUnauthorizedError",
-        "ChallengeError",
-        "ChallengeRequired",
-        "CaptchaChallengeRequired",
-    }
-)
-_AUTH_HOLD_REASONS = frozenset(
-    {
-        _AUTH_DEATH_REASON,
-        "operator_hold",
-        "checkpoint",
-        "LoginRequired",
-        "ClientLoginRequired",
-        "ClientUnauthorizedError",
-        "ChallengeRequired",
-        "ChallengeError",
-        "CaptchaChallengeRequired",
-        "login_required",
-    }
-)
-# MOL-858 nests budget+freeze under accounts[user].
-_SCRAPE_DAY_BUDGET = 40  # request-units per UTC day per scrape account (accounts[user].used)
 
-_DEFAULT_OUTAGE_CADENCE_S = 12 * 60 * 60  # matches fanops_hashtags._REFRESH_CADENCE_S
+_OUTAGE_REMEDY = {  # by the record's reason, for the doctor
+    _AUTH_DEATH_REASON: (
+        "Instagram refused the account in Safari — log in to Instagram in that account's Safari "
+        "profile window, then run fanops hashtags scrape-login"
+    ),
+    "WebThrottled": "Instagram is rate-limiting; it ends on its own, no operator action does",
+    "NoAnswer": "Instagram's search page gave no result; the next try follows on its own",
+    "EndpointGone": (
+        "Instagram retired this web endpoint (HTTP 404 page) — the account is still logged in; "
+        "logging in again changes nothing"
+    ),
+    "budget": "today's requests for this login are used up; the next UTC day has new ones",
+}
+# A torn file makes every read here raise ControlFileError: no login is asked, and no wait clears it.
+_COOLDOWN_UNREADABLE_REMEDY = (
+    "repair 00_control/" + _COOLDOWN_NAME + " to a JSON object (only the account records "
+    "you restore survive) or delete it (every scrape account's auth hold, backoff and "
+    "UTC-day request count is forgotten); fanops hashtags scrape-login does not clear it"
+)
 
 
 def _cooldown_path(cfg: Config):
     return cfg.control / _COOLDOWN_NAME
-
-
-def _cooldown_delay_s(streak: int) -> int:
-    i = min(max(int(streak), 1), len(_COOLDOWN_DELAYS_S)) - 1
-    return _COOLDOWN_DELAYS_S[i]
 
 
 def _load_cooldown_blob(cfg: Config) -> dict:
@@ -58,420 +53,98 @@ def _load_cooldown_blob(cfg: Config) -> dict:
     p = _cooldown_path(cfg)
     if not p.exists():
         return {}
-    from fanops.errors import ControlFileError
-    from fanops.errors import reason as _reason
-
     try:
-        import json
-
         raw = json.loads(p.read_text())
-    except (OSError, ValueError, TypeError) as e:
+    except (OSError, ValueError) as e:
         raise ControlFileError(f"{p.name} invalid: {_reason(e)}") from e
     if not isinstance(raw, dict):
         raise ControlFileError(f"{p.name} invalid: top-level must be an object, got {type(raw).__name__}")
+    if not isinstance(raw.get("accounts", {}), dict):
+        raise ControlFileError(f"{p.name} invalid: accounts must be an object")
     return raw
 
 
-def _utc_day(now: datetime) -> str:
-    return now.astimezone(UTC).date().isoformat()
+def _account_rec(blob: dict, user: str) -> dict:
+    rec = blob.get("accounts", {}).get(user)
+    return rec if isinstance(rec, dict) else {}
 
 
 def _is_auth_hold(rec: dict) -> bool:
-    """True when reason is auth death / operator hold — scrape-login clears; clock never does."""
-    return isinstance(rec, dict) and rec.get("reason") in _AUTH_HOLD_REASONS
+    return rec.get("reason") == _AUTH_DEATH_REASON
 
 
 def _day_used(rec: dict, now: datetime) -> int:
-    today = _utc_day(now)
-    if rec.get("day") == today and isinstance(rec.get("used"), (int, float)):
-        return max(int(rec["used"]), 0)
-    return 0
+    return int(rec.get("used") or 0) if rec.get("day") == now.astimezone(UTC).date().isoformat() else 0
 
 
 def _block_view_for_rec(rec: dict, now: datetime) -> dict | None:
-    """Block view for auth hold, live freeze, or day-budget exhaustion; else None (healthy)."""
-    if not isinstance(rec, dict):
-        return None
+    """Why this login cannot be asked now, {reason, until}, or None. `until` is None where no time ends it."""
     if _is_auth_hold(rec):
-        return dict(rec)
+        return {"reason": _AUTH_DEATH_REASON, "until": None}
     until = rec.get("until")
-    try:
-        ts = datetime.fromisoformat(until) if isinstance(until, str) else None
-    except ValueError:
-        ts = None
-    if ts is not None:
-        if ts.tzinfo is None:
-            ts = ts.replace(tzinfo=UTC)
-        if now < ts:
-            return dict(rec)
-    used = _day_used(rec, now)
-    if used >= _SCRAPE_DAY_BUDGET:
-        reset = datetime.combine(now.astimezone(UTC).date() + timedelta(days=1), datetime.min.time(), tzinfo=UTC)
-        view = {"reason": "budget", "day": _utc_day(now), "used": used, "until": reset.isoformat()}
-        if isinstance(rec.get("streak"), (int, float)):
-            view["streak"] = int(rec["streak"])
-        return view
+    if until and now < parse_iso(until):
+        return {"reason": rec.get("reason"), "until": until}
+    if _day_used(rec, now) >= _SCRAPE_DAY_BUDGET:
+        tomorrow = now.astimezone(UTC).replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
+        return {"reason": "budget", "until": tomorrow.isoformat()}
     return None
 
 
-def _account_rec(blob: dict, user: str) -> dict:
-    """accounts[user] when present; else legacy top-level fields when accounts{} is still empty."""
-    accounts = blob.get("accounts") if isinstance(blob.get("accounts"), dict) else {}
-    rec = accounts.get(user)
-    if isinstance(rec, dict):
-        return rec
-    if accounts:
-        return {}
-    # Pre-MOL-858 global blob — treat as this user's state until nested writes replace it.
-    if any(k in blob for k in ("until", "streak", "reason", "day", "used")):
-        return {k: blob[k] for k in ("until", "streak", "reason", "day", "used", "updated_at") if k in blob}
-    return {}
-
-
-def _scrub_expired_accounts(blob: dict, now: datetime) -> bool:
-    """Drop until/reason once the clock has passed. Auth holds never auto-clear (HT3)."""
-    accounts = blob.get("accounts") if isinstance(blob, dict) else None
-    if not isinstance(accounts, dict):
-        return False
-    changed = False
-    for rec in accounts.values():
-        if not isinstance(rec, dict) or rec.get("until") is None:
-            continue
-        if _is_auth_hold(rec):
-            continue
-        if _is_frozen(rec, now):
-            continue
-        for k in ("until", "reason"):
-            if k in rec:
-                rec.pop(k, None)
-                changed = True
-    return changed
-
-
-def _is_frozen(rec: dict, now: datetime) -> bool:
-    """True on auth hold or future until. Budget is not a freeze."""
-    if not isinstance(rec, dict):
-        return False
-    if _is_auth_hold(rec):
-        return True
-    until = rec.get("until")
-    try:
-        ts = datetime.fromisoformat(until) if isinstance(until, str) else None
-    except ValueError:
-        return False
-    if ts is None:
-        return False
-    if ts.tzinfo is None:
-        ts = ts.replace(tzinfo=UTC)
-    return now < ts
-
-
-def scrape_user_blocked(cfg: Config, user: str, now: datetime | None = None) -> bool:
-    """True when frozen, auth-held, or day-budget-exhausted (`_day_room` ≤ 0). Fails closed: an
-    unreadable cooldown file raises ControlFileError."""
-    now = now or datetime.now(UTC)
+def scrape_user_blocked(cfg: Config, user: str, now: datetime) -> bool:
+    """True while this login has to wait. An unreadable cooldown file raises ControlFileError."""
     return _block_view_for_rec(_account_rec(_load_cooldown_blob(cfg), user), now) is not None
 
 
-def _healthy_scrape_users(cfg: Config, now: datetime, *, require_budget_room: bool = True) -> list[str]:
-    """Healthy scrape peers, LRU-oldest accounts[user].updated_at first; env order tiebreak.
-
-    Health is the cooldown record alone: the seat is the account's Safari profile, which leaves nothing on disk.
-    `require_budget_room=False` skips only a live freeze / auth hold — not day budget.
-    """
-    from fanops.ig_hashtag_scrape import scrape_users
-
-    users = scrape_users(cfg)
+def _healthy_scrape_users(cfg: Config, now: datetime) -> list[str]:
+    """The logins that may be asked now, the one that waited longest first; the order of the setting breaks a tie."""
     blob = _load_cooldown_blob(cfg)
-    if _scrub_expired_accounts(blob, now):
-        try:
-            cfg.control.mkdir(parents=True, exist_ok=True)
-            write_json_atomic(_cooldown_path(cfg), blob)
-        except OSError:
-            pass
-    eligible: list[str] = []
-    for user in users:
-        rec = _account_rec(blob, user)
-        if require_budget_room:
-            if scrape_user_blocked(cfg, user, now):
-                continue
-        elif _is_frozen(rec, now):
-            continue
-        eligible.append(user)
-
-    def _lru_key(user: str) -> tuple[str, int]:
-        at = _account_rec(blob, user).get("updated_at")
-        stamp = at if isinstance(at, str) else ""
-        return (stamp, users.index(user))
-
-    return sorted(eligible, key=_lru_key)
-
-
-def _pick_healthy_scrape_user(cfg: Config, now: datetime) -> str | None:
-    """LRU-oldest healthy scrape peer, or None."""
-    peers = _healthy_scrape_users(cfg, now)
-    return peers[0] if peers else None
-
-
-def _day_room(cfg: Config, user: str | None = None, now: datetime | None = None) -> int:
-    """Remaining UTC-day request-units for this scrape identity. Lock and remesure share this."""
-    now = now or datetime.now(UTC)
-    blob = _load_cooldown_blob(cfg)
-    if user:
-        rec = _account_rec(blob, user)
-    elif isinstance(blob.get("accounts"), dict) and blob["accounts"]:
-        rec = {}
-    else:
-        rec = {k: blob[k] for k in ("day", "used") if k in blob}
-    today = _utc_day(now)
-    used = int(rec["used"]) if rec.get("day") == today and isinstance(rec.get("used"), (int, float)) else 0
-    return max(0, _SCRAPE_DAY_BUDGET - max(used, 0))
-
-
-def _user_attempt_room(cfg: Config, *, already: int = 0) -> int:
-    """try_cap minus tags already walked this pass. Wire spend is per XHR (delay_range)."""
-    return max(0, cfg.hashtag_scrape_try_cap - max(int(already), 0))
-
-
-def _charge_scrape_user(
-    cfg: Config, user: str | None, n: int, *, now=None, stop_exc: BaseException | None = None
-) -> dict | None:
-    """Charge +n live requests onto accounts[user].used (legacy blob when user is None)."""
-    now = now or datetime.now(UTC)
-    n = max(int(n), 0)
-    if stop_exc is not None:
-        reason, delay_s = _freeze_for(stop_exc)
-        return _persist_cooldown(cfg, now, reason=reason, delay_s=delay_s, used_delta=n, user=user)
-    if n > 0:
-        _clear_cooldown(cfg, now=now, used_delta=n, user=user)
-    return None
+    free = [u for u in scrape_users(cfg) if _block_view_for_rec(_account_rec(blob, u), now) is None]
+    return sorted(free, key=lambda u: _account_rec(blob, u).get("updated_at") or "")
 
 
 def _read_active_cooldown(cfg: Config, now: datetime) -> dict | None:
-    """Return a blocking cooldown view only when NO healthy scrape peer remains.
-
-    Per-account freeze lives under accounts[user]={until,streak,reason,day,used}. A single
-    dead account must not idle the tick while a peer can still scrape. used is an XHR
-    counter, not a skip gate. With no scrape-user list, fall back to the top-level until
-    freeze. Corrupt / unreadable raises ControlFileError (refresh refuses). Never sleeps."""
-    raw = _load_cooldown_blob(cfg)
-    if not raw:
+    """Why no login can be asked, {reason, until}, or None while one can. The login that is free soonest speaks for all."""
+    blob = _load_cooldown_blob(cfg)
+    views = [_block_view_for_rec(_account_rec(blob, u), now) for u in scrape_users(cfg)]
+    held = [v for v in views if v is not None]
+    if not held or len(held) < len(views):
         return None
-    from fanops.ig_hashtag_scrape import scrape_users
-
-    users = scrape_users(cfg)
-    if users:
-        # Healthy = not frozen, not auth-held, day budget left.
-        if _pick_healthy_scrape_user(cfg, now) is not None:
-            return None
-        # No under-budget peer. An unfrozen peer at the day cap is budget, not the first
-        # frozen peer's LoginRequired — that label idled the fleet while perca.late still answered.
-        budget_view = None
-        frozen_view = None
-        for user in users:
-            rec = _account_rec(raw, user)
-            view = _block_view_for_rec(rec, now)
-            if not _is_frozen(rec, now):
-                if view is not None and budget_view is None:
-                    budget_view = view
-            elif view is not None and frozen_view is None:
-                frozen_view = view
-        return budget_view or frozen_view
-    return _block_view_for_rec(raw, now)
+    return min(held, key=lambda v: v["until"] or "~")
 
 
-def _persist_cooldown(
-    cfg: Config,
-    now: datetime,
-    *,
-    reason: str = "throttle",
-    delay_s: int | None = None,
-    used_delta: int = 0,
-    user: str | None = None,
-) -> dict:
-    """Arm the read-and-skip freeze that refresh_store_if_due checks BEFORE opening scrape: bump the
-    consecutive streak and write `until` from the ladder (30m→1h→2h→6h cap), or from `delay_s` when the
-    failure is auth death / not a rate limit (HT3 indefinite hold; MOL-699).
-
-    When `user` is set (MOL-858), nest under accounts[user]={until,streak,reason,day,used} so a peer
-    can keep scraping. Without `user`, keep the legacy top-level shape (day/used/accounts) for
-    injected-client tests and single-budget callers."""
-    p = _cooldown_path(cfg)
-    today = _utc_day(now)
-    prev = _load_cooldown_blob(cfg)
-    accounts: dict = dict(prev["accounts"]) if isinstance(prev.get("accounts"), dict) else {}
-    # Drop non-dict junk entries so a corrupt accounts value cannot poison the write.
-    accounts = {k: dict(v) for k, v in accounts.items() if isinstance(k, str) and isinstance(v, dict)}
-    if user:
-        rec = _account_rec(prev, user)
-        streak = int(rec["streak"]) if isinstance(rec.get("streak"), (int, float)) else 0
-        used = int(rec["used"]) if rec.get("day") == today and isinstance(rec.get("used"), (int, float)) else 0
-        streak = max(streak, 0) + 1
-        used = max(used, 0) + max(int(used_delta), 0)
-        delay = _cooldown_delay_s(streak) if delay_s is None else int(delay_s)
-        until = (now + timedelta(seconds=delay)).isoformat()
-        accounts[user] = {
-            "streak": streak,
-            "until": until,
-            "updated_at": now.isoformat(),
-            "last_request_at": now.isoformat(),
-            "reason": reason,
-            "day": today,
-            "used": used,
-        }
-        # Per-account write: strip legacy top-level freeze so one dead user cannot global-block.
-        blob = {"accounts": accounts, "updated_at": now.isoformat()}
-        cfg.control.mkdir(parents=True, exist_ok=True)
-        write_json_atomic(p, blob)
-        return accounts[user]
-    streak = int(prev["streak"]) if isinstance(prev.get("streak"), (int, float)) else 0
-    used = int(prev["used"]) if prev.get("day") == today and isinstance(prev.get("used"), (int, float)) else 0
-    streak = max(streak, 0) + 1
-    used = max(used, 0) + max(int(used_delta), 0)
-    delay = _cooldown_delay_s(streak) if delay_s is None else int(delay_s)
-    until = (now + timedelta(seconds=delay)).isoformat()
-    blob = {
-        "streak": streak,
-        "until": until,
-        "updated_at": now.isoformat(),
-        "reason": reason,
-        "day": today,
-        "used": used,
-        "accounts": accounts,
-    }
-    cfg.control.mkdir(parents=True, exist_ok=True)
-    write_json_atomic(p, blob)
-    return blob
+@contextmanager
+def _edit(cfg: Config, user: str):
+    """Read-modify-write one login's record under the file's lock."""
+    with control_file_txn(cfg.control / (_COOLDOWN_NAME + ".lock"), mkdir_parent=True):
+        blob = _load_cooldown_blob(cfg)
+        rec = dict(_account_rec(blob, user))
+        yield rec
+        write_json_atomic(_cooldown_path(cfg), {"accounts": {**blob.get("accounts", {}), user: rec}})
 
 
-def _clear_cooldown(cfg: Config, *, now: datetime | None = None, used_delta: int = 0, user: str | None = None) -> None:
-    """Clear streak/until/reason. Preserve day/used so a clean success cannot wipe the UTC day
-    budget (MOL-854). When `user` is set (MOL-858), clear THAT account's freeze only — peers keep
-    theirs. Operator scrape-login lands here per successful user. When `now` is given, `used_delta`
-    request-units are charged to today's budget before the streak fields drop."""
-    p = _cooldown_path(cfg)
-    prev = _load_cooldown_blob(cfg)
-    accounts: dict = dict(prev["accounts"]) if isinstance(prev.get("accounts"), dict) else {}
-    accounts = {k: dict(v) for k, v in accounts.items() if isinstance(k, str) and isinstance(v, dict)}
-    if user:
-        rec = dict(_account_rec(prev, user))
-        today = _utc_day(now) if now is not None else (rec.get("day") if isinstance(rec.get("day"), str) else None)
-        used = 0
-        if today is not None and rec.get("day") == today and isinstance(rec.get("used"), (int, float)):
-            used = int(rec["used"])
-        if now is not None:
-            today = _utc_day(now)
-            used = max(used, 0) + max(int(used_delta), 0)
-        kept_rec: dict = {}
-        if today is not None:
-            kept_rec["day"] = today
-            kept_rec["used"] = max(used, 0)
-        # Keep/bump per-account updated_at — do not wipe what _persist_cooldown wrote.
-        if now is not None:
-            kept_rec["updated_at"] = now.isoformat()
-            kept_rec["last_request_at"] = now.isoformat()
-        elif isinstance(rec.get("updated_at"), str) and rec["updated_at"]:
-            kept_rec["updated_at"] = rec["updated_at"]
-            if isinstance(rec.get("last_request_at"), str) and rec["last_request_at"]:
-                kept_rec["last_request_at"] = rec["last_request_at"]
-        accounts[user] = kept_rec
-        # Drop legacy top-level freeze keys; keep peer accounts.
-        blob: dict = {"accounts": accounts}
-        if now is not None:
-            blob["updated_at"] = now.isoformat()
-        try:
-            cfg.control.mkdir(parents=True, exist_ok=True)
-            write_json_atomic(p, blob)
-        except OSError:
-            pass
-        return
-    today = None
-    used = 0
-    if now is not None:
-        today = _utc_day(now)
-        if prev.get("day") == today and isinstance(prev.get("used"), (int, float)):
-            used = int(prev["used"])
-        used = max(used, 0) + max(int(used_delta), 0)
-    elif isinstance(prev.get("day"), str):
-        today = prev["day"]
-        if isinstance(prev.get("used"), (int, float)):
-            used = int(prev["used"])
-    kept: dict = {}
-    if today is not None:
-        kept["day"] = today
-        kept["used"] = max(used, 0)
-        kept["accounts"] = accounts
-    elif accounts:
-        kept["accounts"] = accounts
-    try:
-        if kept:
-            cfg.control.mkdir(parents=True, exist_ok=True)
-            write_json_atomic(p, kept)
-        elif p.exists():
-            p.unlink()
-    except OSError:
-        pass
+def _charge_scrape_user(cfg: Config, user: str, stop: Exception | None = None) -> None:
+    """Count one request that was just answered. A refusal (`stop`) also makes the login wait: until the operator logs in
+    again after `LoginRequired` or `ChallengeRequired`, else 30 min, 1 h, 2 h, then 6 h for each one in a row."""
+    now = cfg.host.now()
+    with _edit(cfg, user) as rec:
+        rec.update(used=_day_used(rec, now) + 1, day=now.astimezone(UTC).date().isoformat())
+        rec.update(last_request_at=now.isoformat(), updated_at=now.isoformat())
+        streak = int(rec.pop("streak", 0) or 0)
+        for key in ("reason", "until"):
+            rec.pop(key, None)
+        if stop is None:
+            return
+        kind = type(stop).__name__
+        rec["streak"] = streak + 1
+        if kind in ("LoginRequired", "ChallengeRequired"):
+            rec["reason"] = _AUTH_DEATH_REASON
+        else:
+            wait = _COOLDOWN_DELAYS_S[min(streak, len(_COOLDOWN_DELAYS_S) - 1)]
+            rec.update(reason=kind, until=(now + timedelta(seconds=wait)).isoformat())
 
 
-_OUTAGE_REMEDY = {  # class-name keys post-909; login_required/throttle = legacy blob aliases
-    "auth_death": (
-        "Instagram refused the account in Safari — log in to Instagram in that account's Safari "
-        "profile window, then run fanops hashtags scrape-login"
-    ),
-    "operator_hold": "operator hold — run fanops hashtags scrape-login when ready to resume",
-    "LoginRequired": (
-        "log in to Instagram in that account's Safari profile window, then run fanops hashtags scrape-login"
-    ),
-    "login_required": (
-        "log in to Instagram in that account's Safari profile window, then run fanops hashtags scrape-login"
-    ),
-    "checkpoint": "verify in the Instagram app, then run fanops hashtags scrape-login",
-    "RateLimitError": "Instagram is rate-limiting; the ladder clears it, no operator action does",
-    "PleaseWaitFewMinutes": "Instagram is rate-limiting; the ladder clears it, no operator action does",
-    "FeedbackRequired": "Instagram blocked the action; the ladder clears it, no operator action does",
-    "WebThrottled": "Instagram is rate-limiting; the ladder clears it, no operator action does",
-    "SentryBlock": "Instagram blocked this IP/session; the ladder clears it, inspect in the app",
-    "throttle": "Instagram is rate-limiting; the ladder clears it, no operator action does",
-    "endpoint_gone": (
-        "Instagram retired this web endpoint (HTTP 404 page) — the account is still logged in; "
-        "the ladder retries it, logging in again changes nothing"
-    ),
-    "budget": "local UTC day scrape budget exhausted; waits for next UTC day",
-}
-
-
-def _freeze_for(exc: BaseException) -> tuple[str, int | None]:
-    """Map a platform stop onto (cooldown reason, optional flat delay_s).
-
-    Auth death (LoginRequired / Challenge* cousins) → indefinite `auth_death` until scrape-login —
-    never the 30m→6h ladder. A retired endpoint (EndpointGone, HTTP 404 page) is `endpoint_gone` on the
-    ladder: the account is still logged in. Everything else labels with its class name and rides the ladder.
-    """
-    name = type(exc).__name__
-    mro = {c.__name__ for c in type(exc).__mro__}
-    if mro & _AUTH_DEATH_NAMES or "Challenge" in name:
-        return (_AUTH_DEATH_REASON, _AUTH_DEATH_DELAY_S)
-    if "EndpointGone" in mro:
-        return ("endpoint_gone", None)
-    return (name, None)
-
-
-def _outage_level(streak, stalled_s: float | None, cadence_s: float = _DEFAULT_OUTAGE_CADENCE_S) -> str:
-    """How loud an ONGOING scrape freeze is, derived from state ALREADY on disk: the cooldown `streak`
-    and the age of `last_complete_pass`. One skipped tick is routine (`info`); a freeze that has outlived
-    its own refresh cadence is a `warning`; one that has outlived it twice over — or whose streak has
-    reached the ladder cap, where the backoff stopped decaying and is merely repeating — is an `error`.
-
-    This ends the severity INVERSION (MOL-794): arming logged `error` while the daily CONSEQUENCE logged
-    `info`, so a five-day outage got quieter the longer it lasted. Severity now only ever rises with the
-    outage; nothing here lowers a level a caller already hard-codes."""
-    try:
-        s = int(streak)
-    except (TypeError, ValueError):  # absent/garbage streak: judge on stall alone
-        s = 0
-    age = stalled_s if isinstance(stalled_s, (int, float)) else None
-    if s >= len(_COOLDOWN_DELAYS_S) or (age is not None and age >= 2 * cadence_s):
-        return "error"
-    if s >= 2 or (age is not None and age >= cadence_s):
-        return "warning"
-    return "info"
+def _clear_cooldown(cfg: Config, user: str) -> None:
+    """The operator logged in again: this login may be asked, and its count for the day stays."""
+    with _edit(cfg, user) as rec:
+        for key in ("reason", "until", "streak"):
+            rec.pop(key, None)

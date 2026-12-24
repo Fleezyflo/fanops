@@ -812,45 +812,40 @@ def _fake_launchctl_daemon(**spec):
     return run
 
 
-# --- Hashtag Layer A Safari seat ---
+# --- the Instagram logins in Safari ---
 def test_doctor_hashtag_scrape_check_is_na_without_a_scrape_user(tmp_path, monkeypatch):
     """MOL-965: FANOPS_IG_SCRAPE_USER unset is N/A (omitted) — never ok=True pretend PASS. Listed and not held
     is a PASS: the seat is the account's Safari profile, which leaves no file to look for."""
     monkeypatch.delenv("FANOPS_IG_SCRAPE_USER", raising=False)
     cfg = Config(root=tmp_path)
     rep = doctor.doctor_report(cfg)
-    assert not any("hashtag Layer A scrape" in c["label"] for c in rep["checks"])
+    assert not any("Instagram logins in Safari" in c["label"] for c in rep["checks"])
     assert doctor._hashtag_scrape_check(cfg) is None
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u")
     row = doctor._hashtag_scrape_check(Config(root=tmp_path))
     assert row["ok"] is True and row["hint"] == ""
 
 
-def test_doctor_hashtag_scrape_check_fails_when_every_safari_seat_is_refused(tmp_path, monkeypatch):
-    """NEGATIVE CONTROL. Dec 19: doctor PASSed "scrape session present" while every tick logged LoginRequired,
-    because it judged an instagrapi envelope file. The tick records Instagram's refusal as an auth hold on the
-    account; the doctor judges EVERY scrape user by that hold — with no envelope file anywhere — FAILs when all
-    are held, WARNs when some are, names the Safari window as the fix, and calls nothing (HT3)."""
-    from datetime import datetime
+def test_doctor_hashtag_scrape_check_fails_when_every_safari_seat_is_refused(tmp_path):
+    """NEGATIVE CONTROL. Dec 19: doctor PASSed "scrape session present" while every tick logged LoginRequired. The
+    tick records Instagram's refusal as an auth hold on the account; the doctor judges EVERY scrape user by that
+    hold, FAILs when all are held, WARNs when some are, names the Safari window as the fix, and calls nothing (HT3)."""
+    from fanops.hashtag_scrape_policy import _charge_scrape_user
+    from fanops.ig_safari_shell import LoginRequired
 
-    from fanops.hashtag_scrape_policy import _AUTH_DEATH_DELAY_S, _AUTH_DEATH_REASON, _persist_cooldown
-
-    monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "a,b")
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env={"FANOPS_IG_SCRAPE_USER": "a,b"})
     assert doctor._hashtag_scrape_check(cfg)["severity"] == "ok"
-    now = datetime.now(UTC)
-    _persist_cooldown(cfg, now, reason=_AUTH_DEATH_REASON, delay_s=_AUTH_DEATH_DELAY_S, user="a")
+    _charge_scrape_user(cfg, "a", LoginRequired("web 200"))
     row = doctor._hashtag_scrape_check(cfg)
     assert row["severity"] == "warn"
     assert row["hint"] == (
         "Instagram refused a in Safari — log in to Instagram in that account's Safari profile "
         "window, then run fanops hashtags scrape-login"
     )
-    _persist_cooldown(cfg, now, reason=_AUTH_DEATH_REASON, delay_s=_AUTH_DEATH_DELAY_S, user="b")
+    _charge_scrape_user(cfg, "b", LoginRequired("web 200"))
     row = doctor._hashtag_scrape_check(cfg)
     assert row["severity"] == "fail" and row["ok"] is False
     assert row["hint"].startswith("Instagram refused a, b in Safari")
-    assert not list(cfg.control.glob("ig_scrape_session*.json"))
 
 
 def test_doctor_hashtag_scrape_check_fails_an_unreadable_cooldown_file(tmp_path, monkeypatch):
@@ -869,18 +864,18 @@ def test_doctor_hashtag_scrape_check_source_has_no_live_probe():
     import inspect
 
     src = inspect.getsource(doctor._hashtag_scrape_check)
-    for banned in ("resolve_hashtag_scrape", "open_web_session", "ensure_scrape_safari", "safari_", "probe("):
+    for banned in ("open_web_session", "ensure_scrape_safari", "safari_", "probe("):
         assert banned not in src
     assert "_is_auth_hold" in src
 
 
 def test_doctor_ast_never_references_persist_or_freeze():
-    """CPDP-WP4: doctor.py must not Name/ImportFrom/alias `_persist_cooldown` or `_freeze_for`."""
+    """CPDP-WP4: doctor.py must not Name/ImportFrom/alias what writes a login's wait."""
     import ast
     from pathlib import Path
 
     tree = ast.parse((Path(__file__).resolve().parents[1] / "src" / "fanops" / "doctor.py").read_text())
-    banned = {"_persist_cooldown", "_freeze_for"}
+    banned = {"_charge_scrape_user", "_clear_cooldown"}
     hits = []
     for n in ast.walk(tree):
         if isinstance(n, ast.Name) and n.id in banned:
@@ -985,7 +980,7 @@ def test_operational_sensor_warns_on_unknown_gate_age(tmp_path, monkeypatch):
 
 
 def test_operational_sensor_fails_on_an_unreadable_scrape_cooldown(tmp_path):
-    """A non-object .hashtag_scrape_cooldown.json makes every Layer A policy read raise, so nothing scrapes
+    """A non-object .hashtag_scrape_cooldown.json makes every policy read raise, so nothing scrapes
     until the operator acts: doctor shows a FAIL row naming the file, the cause and a remedy that clears it
     (deleting the file removes the row). Fails on main: the cooldown sensor swallowed the ControlFileError
     and emitted no row at all."""
@@ -995,13 +990,28 @@ def test_operational_sensor_fails_on_an_unreadable_scrape_cooldown(tmp_path):
     p = _cooldown_path(cfg)
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text("[]")
-    row = next((c for c in doctor._operational_sensor_checks(cfg) if "Layer A" in c["label"]), None)
+    row = next((c for c in doctor._operational_sensor_checks(cfg) if "Instagram login" in c["label"]), None)
     assert row is not None and row["severity"] == "fail" and row["ok"] is False
     assert ".hashtag_scrape_cooldown.json invalid: top-level must be an object, got list" in row["hint"]
     assert "delete it" in row["hint"] and "auth hold" in row["hint"] and "UTC-day request count" in row["hint"]
     assert "scrape-login does not clear it" in row["hint"]
     p.unlink()  # the remedy
-    assert not any("Layer A" in c["label"] for c in doctor._operational_sensor_checks(cfg))
+    assert not any("Instagram login" in c["label"] for c in doctor._operational_sensor_checks(cfg))
+
+
+def test_the_doctor_says_when_a_login_can_be_asked_again(tmp_path):
+    """No login is left: the row names the reason, when it ends, and what the operator can do, or that nothing helps."""
+    from fanops.hashtag_scrape_policy import _charge_scrape_user
+    from fanops.ig_safari_shell import LoginRequired, WebThrottled
+
+    cfg = Config(tmp_path, env={"FANOPS_IG_SCRAPE_USER": "a"})
+    for stop, words in (
+        (WebThrottled("please wait"), ("WebThrottled) until ", "no operator action does")),
+        (LoginRequired("web 200"), ("auth_death) — ", "log in to Instagram")),
+    ):
+        _charge_scrape_user(cfg, "a", stop)
+        (row,) = [c for c in doctor._operational_sensor_checks(cfg) if "Instagram login" in c["label"]]
+        assert row["severity"] == "warn" and all(w in row["hint"] for w in words)
 
 
 def test_operational_sensor_fails_on_a_scrape_cooldown_sensor_error(tmp_path, monkeypatch):
@@ -1016,9 +1026,7 @@ def test_operational_sensor_fails_on_a_scrape_cooldown_sensor_error(tmp_path, mo
     row = next((c for c in checks if c["label"] == "hashtag scrape cooldown sensor readable"), None)
     assert row is not None and row["severity"] == "fail" and row["ok"] is False
     assert "ValueError" in row["hint"] and "sensor blew up" in row["hint"]
-    assert not any(
-        c["label"] == "hashtag Layer A not in cooldown" and "scrape stopped" in (c.get("hint") or "") for c in checks
-    )
+    assert not any("Instagram login" in c["label"] for c in checks)
 
 
 def test_approval_backlog_is_info_note_only_not_a_warn(tmp_path, monkeypatch):
@@ -1346,3 +1354,39 @@ def test_tag_counting_sensor_failure_is_an_unknown_row(tmp_path, monkeypatch):
         if c["label"] == "tag counting sensor readable"
     )
     assert row["severity"] == "unknown" and row["ok"] is False and "torn tag file" in row["hint"]
+
+
+# ---- Instagram's tags through Meta ----
+
+
+def test_the_doctor_asks_meta_about_the_current_token(tmp_path):
+    """NEGATIVE CONTROL. The doctor row is Meta's answer about the CURRENT token, asked now with one GET /me (no
+    hashtag quota), never a stored verdict: a refusal FAILs with Meta's words and never the token; the moment
+    Meta accepts the token the row passes; an unreachable Meta WARNs; observe mode asks nothing."""
+    import requests
+    from fakes import FakeHost
+    from instagram_fakes import GRAPH, TOKEN, Meta
+
+    said = f"Error validating access token {TOKEN}: Session has expired on 20-Aug-26."
+    expired = {"error": {"code": 190, "error_subcode": 463, "type": "OAuthException", "message": said}}
+    lost = requests.exceptions.ConnectionError(f"Max retries exceeded with url: /me?access_token={TOKEN}")
+
+    def row(answer, **how):
+        host = FakeHost(http={("GET", f"{GRAPH}/me"): answer} if answer else {})
+        return doctor._instagram_graph_check(Config(tmp_path, env=Meta.env, host=host), **how)
+
+    refused = row((400, expired))
+    assert refused["severity"] == "fail" and "Session has expired" in refused["hint"]
+    assert refused["hint"].startswith("META_GRAPH_TOKEN expired — paste a new long-lived token into ~/FanOps/.env")
+    assert row((200, {"id": "1"}))["severity"] == "ok"
+    unreachable = row(lost)
+    assert unreachable["severity"] == "warn"
+    assert TOKEN not in json.dumps([refused, unreachable])
+    assert row(None, probe_policy="observe") is None  # any request would end the test
+
+
+def test_doctor_graph_row_warns_without_credentials_and_is_na_without_any_instagram_source(tmp_path):
+    assert doctor._instagram_graph_check(Config(tmp_path, env={})) is None
+    row = doctor._instagram_graph_check(Config(tmp_path, env={"FANOPS_IG_SCRAPE_USER": "u"}))
+    assert row["severity"] == "warn" and "META_GRAPH_TOKEN and META_IG_USER_ID unset" in row["hint"]
+    assert "40 names a day" in row["hint"]

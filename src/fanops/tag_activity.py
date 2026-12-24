@@ -5,11 +5,10 @@
 platform?" with the platform's own number, or `value=None` plus a typed reason. None is UNMEASURED,
 never zero activity: 0.0 appears only where the platform itself stated a zero.
 
-  instagram  hashtags.json (Layer A remesure, `hashtag_refresh`, Meta Graph Hashtag Search `top_media` first):
-             the max likes among Top-sample Reels dated inside 7 days (`current_top_reel_like_max_7d`),
-             counted only while `current_top_reel_like_max_7d_at` is under 7 days old. Likes, not plays:
-             Meta serves no plays on a hashtag's top media. A Reel-less sample proves nothing (MOL-691), so
-             Instagram never yields 0.0.
+  instagram  hashtags.json (`hashtag_refresh.measure_instagram`): the most likes of a Reel posted under the name in
+             the last 7 days (`current_top_reel_like_max_7d`), counted only while
+             `current_top_reel_like_max_7d_at` is under 7 days old. Likes, not plays: Meta serves no plays on a
+             hashtag's top media. A Reel-less sample proves nothing (MOL-691), so Instagram never yields 0.0.
   youtube    YouTube Data API v3 `search.list` (type=video, videoDuration=short, publishedAfter=now-7d,
              q="#tag"): `pageInfo.totalResults`, which Google documents as an approximation capped at
              1,000,000. The key rides the `x-goog-api-key` header only, never a URL.
@@ -47,9 +46,9 @@ import requests
 from fanops.controlio import control_file_txn, write_json_atomic
 from fanops.errors import ControlFileError, LockBusyError
 from fanops.errors import reason as _reason
-from fanops.hashtags import _dedupe_norm, _num, artist_tag_norms, norm_tag
+from fanops.hashtags import LIKES, LIKES_AT, _dedupe_norm, _num, artist_tag_norms, norm_tag
 from fanops.log import get_logger
-from fanops.source_tags_sidecar import _has_catalog, load_source_tag_locks
+from fanops.source_tags_sidecar import _has_catalog, load_catalog
 from fanops.timeutil import iso_z, parse_iso
 
 ACTIVITY_NAME = "tag_activity.json"
@@ -59,7 +58,7 @@ _FAILED_WAIT = timedelta(days=1)  # a tag whose own count failed is tried again 
 _HOLD = timedelta(hours=12)  # a refusing platform is left alone this long (hashtag_refresh cadence)
 _RETRY_HOLD = timedelta(minutes=30)  # a platform that did not answer is tried again this soon (`_hold_length`)
 _PER_TICK = 4  # due tags per platform per unattended tick (keeps a tick short)
-_TIKTOK_PACE_S = (1.0, 3.0)  # seconds between TikTok requests (the instagrapi default delay_range)
+_TIKTOK_PACE_S = (1.0, 3.0)  # seconds between two TikTok requests
 _PLATFORMS = ("tiktok", "youtube")  # measured here; instagram is hashtag_refresh's
 NAMES = {"tiktok": "TikTok", "youtube": "YouTube"}  # display names of the platforms measured here
 # The unit of each platform's `recent_activity` value (the readers below), for display beside the number.
@@ -95,7 +94,7 @@ class TagUnmeasured(Unmeasured):
 
 
 def activity_path(cfg) -> Path:
-    """Store path; mirrors source_tag_locks_path."""
+    """Where the counts are kept."""
     return cfg.control / ACTIVITY_NAME
 
 
@@ -194,9 +193,9 @@ def _instagram(rec, now: datetime) -> Activity:
         return Activity(None, "never_measured", None)
     at = rec.get("measured_at") if isinstance(rec.get("measured_at"), str) else None
     if not _fresh(at, now):
-        return Activity(None, "stale", at)
-    v = _num(rec.get("current_top_reel_like_max_7d"))
-    v_at = rec.get("current_top_reel_like_max_7d_at")
+        return Activity(None, "count_failed" if isinstance(rec.get("failed"), dict) else "stale", at)
+    v = _num(rec.get(LIKES))
+    v_at = rec.get(LIKES_AT)
     if v is not None and v > 0:
         if not isinstance(v_at, str) or not v_at:
             return Activity(None, "undated", at)
@@ -245,9 +244,9 @@ def recent_activity(platform, tag, *, store: dict, measurements: dict, now: date
 
 
 def candidate_tags(cfg) -> list[str]:
-    """Clip-named candidates: the `catalog` of every sidecar row that has `catalog_at` (the nominator's
-    output), artist-name tags removed, first-seen order. Legacy slogan piles carry no catalog_at."""
-    table = load_source_tag_locks(cfg)
+    """Clip-named candidates: the `catalog` of every video that has `catalog_at` (the nominator's
+    output), artist-name tags removed, first-seen order."""
+    table = load_catalog(cfg)
     banned = artist_tag_norms(cfg.artist_name)
     out: list[str] = []
     seen: set[str] = set()
@@ -262,9 +261,9 @@ def candidate_tags(cfg) -> list[str]:
     return out
 
 
-def _is_due(plat: str, rec, now: datetime) -> bool:
-    """THE re-measure predicate: `_due` selects with it; `_record` and `_record_failure` re-check with it under
-    the lock. Due with no record, or once its reading is within `_RECOUNT_LEAD` of expiring, so a healthy tag is
+def _is_due(rec, now: datetime) -> bool:
+    """THE re-measure predicate, on every platform: `_due` and `hashtag_refresh` select with it; `_record` and
+    `_record_failure` re-check with it under the lock. Due with no record, or once its reading is within `_RECOUNT_LEAD` of expiring, so a healthy tag is
     counted again while its reading still counts and never reads stale. A tag whose last count failed waits
     `_FAILED_WAIT` (`failed.at`), so one bad tag is never retried first on every pass."""
     if not isinstance(rec, dict):
@@ -290,7 +289,7 @@ def count_summary(plat: str, names, *, store: dict, now: datetime) -> dict:
         at = _ts(rec.get("measured_at")) if isinstance(rec, dict) else None
         if read.value is not None:
             out["fresh" if read.value > 0 else "zero"] += 1
-        elif _is_due(plat, rec, now):
+        elif _is_due(rec, now):
             out["due"] += 1
         else:
             out["failed"] += 1
@@ -305,8 +304,9 @@ def count_summary(plat: str, names, *, store: dict, now: datetime) -> dict:
 
 def _due(store: dict, plat: str, tags: list[str], now: datetime) -> list[str]:
     """The tags `_is_due` names: never-measured first (candidate order), then oldest measurement first."""
-    recs = store.get(plat) if isinstance(store.get(plat), dict) else {}
-    due = [t for t in tags if _is_due(plat, recs.get(t), now)]
+    stored = store.get(plat)
+    recs = stored if isinstance(stored, dict) else {}
+    due = [t for t in tags if _is_due(recs.get(t), now)]
     never = [t for t in due if not isinstance(recs.get(t), dict)]
     measured = [t for t in due if isinstance(recs.get(t), dict)]
     oldest = datetime.min.replace(tzinfo=UTC)
@@ -331,7 +331,7 @@ def _record(cfg, plat: str, tag: str, obs: dict, now: datetime) -> bool:
     with _edit(cfg) as store:
         recs = dict(store.get(plat)) if isinstance(store.get(plat), dict) else {}
         prev = recs.get(tag)
-        if not _is_due(plat, prev, now):
+        if not _is_due(prev, now):
             return False
         recs[tag] = {"measured_at": iso_z(now), **obs}
         store[plat] = recs
@@ -348,7 +348,7 @@ def _record_failure(cfg, plat: str, tag: str, reason: str, now: datetime) -> Non
     with _edit(cfg) as store:
         recs = dict(store.get(plat)) if isinstance(store.get(plat), dict) else {}
         prev = recs.get(tag)
-        if _is_due(plat, prev, now):
+        if _is_due(prev, now):
             recs[tag] = {**(prev if isinstance(prev, dict) else {}), "failed": {"reason": reason, "at": iso_z(now)}}
             store[plat] = recs
 

@@ -80,7 +80,7 @@
   "useful": "Partly. It works, but the logger already copies `run/gates_blocked` and `learn/auth_error` to stderr, so both sentences say it a second time. Returning the summary alone would do."
  },
  "class:fanops.config.Config": {
-  "hash": "c574aac14952ce156aab0802c3cde738884d7532397c047c9736dfefba6cdad6",
+  "hash": "b3977312da891c3ad840e7833622ef7fd6cfdd9aa02868d0e488e7176ee786a4",
   "stage": "config",
   "works": "The object that carries those paths and properties, the environment they are read from, the parsed `settings` and the `host`. Its root comes from an argument, FANOPS_ROOT or the current folder.",
   "used": "Made at the start of every command, tick and request.",
@@ -408,15 +408,15 @@
   "useful": "Yes. Exit codes and page marks rest on it, and `unknown` keeps a failed probe from passing as fine."
  },
  "class:fanops.ig_hashtag_scrape.ScrapeUnavailable": {
-  "hash": "bd4e6528a3cb7c6bcf91c89796b1d3ae34e6da5663a2b63ffc1daed24c66cc11",
+  "hash": "cf700073c5d099b2dc259037cd504f9fcfea3d4c910a5717976ba0dfc102ba69",
   "stage": "caption-tags",
-  "works": "Raised when FanOps itself has no Instagram window to use: no account is listed, Safari refuses, or the account is on hold or out of its daily requests.",
-  "used": "The Safari functions raise it. The lock walk, the measurement and `retag-live` catch it.",
+  "works": "Raised when a login cannot be used from here: it is not listed, its Safari window does not answer, or it has to wait.",
+  "used": "The Safari functions raise it. The measurement, `scrape-login` and `retag-live` catch it.",
   "result": "None directly.",
   "useful": "Yes. It keeps a closed window apart from a refusal by Instagram, which would put the account on hold."
  },
  "class:fanops.ig_safari_shell.ChallengeRequired": {
-  "hash": "ab4c57dc45224b129fd73ab7f0cbad735bbd578b84ecc6b4c993137faeb0d50e",
+  "hash": "4b93d2f0d7f633f05e25ac0962b861daa0b761595e378c1ea5473073542a50dd",
   "stage": "caption-tags",
   "works": "Instagram wants the owner of the account to confirm who they are.",
   "used": "Raised when a request lands on the challenge page or the answer asks for a check. The account is then held until `fanops hashtags scrape-login` succeeds.",
@@ -424,92 +424,44 @@
   "useful": "Yes. Asking on at this point puts the fan account itself at risk."
  },
  "class:fanops.ig_safari_shell.EndpointGone": {
-  "hash": "800985d65c6f8fffb502c62b402f3c564a2cbfcb8e5468401e62e3f413df846c",
+  "hash": "4ecd338525f1da674636d3236af63bec7055f89b110cbd99b6cf046c4ab1b986",
   "stage": "caption-tags",
   "works": "Instagram answered 404 with a page: this address no longer exists. The account is still logged in.",
-  "used": "Only `safari_fetch` raises it, and that runs only when captions of live posts are changed.",
+  "used": "Raised by the tag search and the caption change. The login pauses, and the line in the log is an error.",
   "result": "A removed address is not taken for a logout.",
-  "useful": "Yes. Removed tag addresses were once read as logouts, and logging in again changed nothing. The tag search no longer has such an address, so only the caption change can still meet it."
- },
- "class:fanops.ig_safari_shell.FeedbackRequired": {
-  "hash": "2aeb6d205ef61d21c7b809efaa4e330722c24ba8d7e8c7981442b87b8d23136d",
-  "stage": "caption-tags",
-  "works": "A kind of `WebThrottled`: Instagram blocked the action itself.",
-  "used": "Chosen by words in the answer. The account pauses as for `WebThrottled`.",
-  "result": "None beyond the pause.",
-  "useful": "Partly. Nothing treats it differently from its parent; only the name in the log differs. See `PleaseWaitFewMinutes`."
+  "useful": "Yes. Removed tag addresses were once read as logouts, and logging in again changed nothing."
  },
  "class:fanops.ig_safari_shell.InstagramStop": {
-  "hash": "18d95708123a702de0bcc3ca812a4bd34cacf40120fd1488a541d044e2ce29d7",
+  "hash": "98903a94521e741c5b24a21f588c6f94b769f1b124ddc947b6cf03945ebee7d6",
   "stage": "caption-tags",
-  "works": "The common base of all refusals by Instagram. The name of the subclass says which kind it was.",
-  "used": "`scrape_errors` lists it, so every caller catches all kinds at once.",
+  "works": "The common base of all stops by Instagram. The name of the subclass says which kind it was.",
+  "used": "The measurement and `retag-live` catch it, and the policy stores the subclass's name as the reason of the wait.",
   "result": "None directly.",
-  "useful": "Yes. One `except` covers every refusal."
+  "useful": "Yes. One `except` covers every stop."
  },
  "class:fanops.ig_safari_shell.LoginRequired": {
-  "hash": "3ca7ecf74b50164855277979adae5d808d3364277017024ec351cdd52a0d5045",
+  "hash": "dcf37db32f580b51a66316086a8977d0df9cf4a77899aef00f564f315c92ea1b",
   "stage": "caption-tags",
   "works": "Instagram sent the request to its login page, or its answer says that a login is needed.",
   "used": "Raised by the tag search and by the caption change. The policy then holds the account until `fanops hashtags scrape-login` succeeds.",
   "result": "A logged-out account is not asked again and again.",
   "useful": "Yes. Together with `ChallengeRequired` it is the only stop that waits for the operator. All others end by themselves."
  },
- "class:fanops.ig_safari_shell.PleaseWaitFewMinutes": {
-  "hash": "d0e6132297b13c376ee59ed1bb43f7940b342d70def068cbc75f9d384fd2b191",
-  "stage": "caption-tags",
-  "works": "A kind of `WebThrottled`: the answer says to wait a few minutes.",
-  "used": "`_body_stop` and `_text_stop` choose it by words in the answer. The account pauses as for `WebThrottled`.",
-  "result": "None beyond the pause.",
-  "useful": "Partly. Only its name differs from the parent, in the log and in one table of remedies. The same holds for `FeedbackRequired`, `RateLimitError` and `SentryBlock`: one class with a reason text would do for all four."
- },
- "class:fanops.ig_safari_shell.RateLimitError": {
-  "hash": "6891474ab4f0ce733b9ddaa6636ff94e7f04d2921b916428c14a22c87f070306",
-  "stage": "caption-tags",
-  "works": "A kind of `WebThrottled`: the answer carries Instagram's own rate-limit error.",
-  "used": "`_body_stop` chooses it. The account pauses as for `WebThrottled`.",
-  "result": "None beyond the pause.",
-  "useful": "Partly. Nothing treats it differently from its parent; only the name in the log differs. See `PleaseWaitFewMinutes`."
- },
- "class:fanops.ig_safari_shell.SentryBlock": {
-  "hash": "9bb4d24101ff25b4a2db5a54cb79b04d8c3b1f6b036807435d3c001178c566bc",
-  "stage": "caption-tags",
-  "works": "A kind of `WebThrottled`: Instagram's protection rejected the address or the session.",
-  "used": "`_body_stop` chooses it. The account pauses as for `WebThrottled`, and the remedy text sends the operator to the app.",
-  "result": "None beyond the pause.",
-  "useful": "Partly. It is the most serious of the four kinds and still gets only the usual pause. Give it a longer hold, or fold it into its parent."
- },
  "class:fanops.ig_safari_shell.WebThrottled": {
-  "hash": "ce7cda43d54bb65c9c7aab1e0260ff5a5de562366bcc97a8a108f0b2b2654513",
+  "hash": "e920c2c5369fdc42f0652753709c3bdff64e77046e242662ba2dd00af9618ef9",
   "stage": "caption-tags",
-  "works": "Instagram slowed the account down: answer 429, an error, an answer that is not JSON, or no answer at all.",
-  "used": "Raised by the tag search and the caption change. The account then pauses for 30 minutes, and longer with each repeat, up to six hours.",
+  "works": "Instagram tells the login to wait: answer 429, another error code, or one of its messages, such as \"please wait a few minutes\".",
+  "used": "Raised by the tag search and the caption change. The login then pauses for 30 minutes, and longer with each repeat, up to six hours.",
   "result": "Requests stop before Instagram locks the account.",
-  "useful": "Yes. Every unclear answer lands here, so doubt means a pause and never a false logout."
+  "useful": "Yes. Asking on after such an answer is what gets an account locked."
  },
  "class:fanops.ig_web_scrape.IgWebSession": {
-  "hash": "d8f66c552a30a4583923cc63bb53818526a1f7be1e1d7cd0a828d7aa752e034f",
+  "hash": "7000b889e477f140feb363ef70d517f840ecef9b12f8f112401176fee76dcee6",
   "stage": "caption-tags",
-  "works": "Offers three calls for a tag (search, info, top posts), all answered by one keyword search per name, and one call that replaces the caption of a live post.",
-  "used": "The lock walk and the measurement use the tag calls, `retag-live` the caption call.",
+  "works": "Two calls: the most likes of a Reel from the last seven days that a search for a name finds, and replacing the caption of a live post.",
+  "used": "The measurement uses the first, `retag-live` the second.",
   "result": "Like counts for Instagram tags, and better tags on posts that are already live.",
-  "useful": "Partly. It imitates the client of a library that no longer does the work, so one search is dressed up as three calls. One function that returns the found posts would do."
- },
- "class:fanops.ig_web_scrape._Hit": {
-  "hash": "69643645217dcadfc58171c8f4a9cd8804d15994eb418cf6056d9d4effc7bdce",
-  "stage": "caption-tags",
-  "works": "One found tag. Its id is the tag's own name, and the number of its posts is always empty.",
-  "used": "`IgWebSession` builds it for its search and info calls.",
-  "result": "None directly.",
-  "useful": "Partly. It exists because the old library returned such an object. It can go together with the imitation of that library."
- },
- "class:fanops.ig_web_scrape._Media": {
-  "hash": "995490da96dc04fd1d99650f9fc7bb1ac570e5168e1801f41b8bd4d12745eb9a",
-  "stage": "caption-tags",
-  "works": "One post from the keyword search: likes, kind, caption, time. If the owner hides the likes, they count as unknown, whatever number is sent.",
-  "used": "`measure_and_harvest_scrape` reads the likes and the time.",
-  "result": "The numbers that decide which Instagram tags count as active.",
-  "useful": "Yes. The rule for hidden likes keeps false numbers out."
+  "useful": "Yes. It holds nothing but the settings and the login."
  },
  "class:fanops.ingest.IngestCounts": {
   "hash": "5e53eb963711b1477c63d822491c2c951d021c77791372105f6f2d1019f515df",
@@ -712,10 +664,10 @@
   "useful": "Yes. The keeper finds the running commit and the last heartbeat by these fields, and this map counts its events by them."
  },
  "class:fanops.meta_graph.GraphQuotaExhausted": {
-  "hash": "2407cac83e79ba4c3700033737f894726245c961f4680b37457a568906148b70",
+  "hash": "d8cf23e1553be8dc5b6a148d45f03c4354d2edc1b91657d71221964aafbe36d3",
   "stage": "caption-tags",
   "works": "Meta says that the 30 different hashtags one account may search for in seven days are used up.",
-  "used": "The measurement hands the rest to Safari, and the lock walk stops asking Meta. Seen by the measurement: [[log:hashtags/graph_quota]].",
+  "used": "The measurement hands the rest to Safari. It asks Meta first which names count, so it hardly ever gets here. All stops of Meta: [[log:tags/meta_stopped]].",
   "result": "Measuring goes on another way.",
   "useful": "Yes. No pause helps against this limit, so it must not be treated like \"too many requests\"."
  },
@@ -723,7 +675,7 @@
   "hash": "2e1b304ba75fa0efa4a1e5e127462d20ba8f5a725e2aa453bf317ddbbe85953c",
   "stage": "caption-tags",
   "works": "Meta answered with an error of its own; the class carries its code and text. Code 190 means that the token is no longer valid.",
-  "used": "The measurement skips the one name, or hands everything to Safari when the token is dead. `doctor` shows it.",
+  "used": "Code 100 is about one name, which then goes to Safari. Any other code hands everything to Safari and leaves an error in the log. `doctor` shows a dead token.",
   "result": "A dead token shows up in the log and in `doctor`.",
   "useful": "Yes. \"Refused\" and \"there is no such hashtag\" stay two different answers."
  },
@@ -731,15 +683,15 @@
   "hash": "32583d6aa56bea7f70a25839b699ae84e28eef4d636763595602f9913f16a41c",
   "stage": "caption-tags",
   "works": "Meta still says \"too many requests\" after three more tries with growing pauses.",
-  "used": "The measurement keeps what it has and ends its pass. Passes ended this way or by `GraphUnreachable`: [[log:hashtags/graph_stop]].",
+  "used": "The measurement keeps what it has and Safari takes the rest. All stops of Meta: [[log:tags/meta_stopped]].",
   "result": "Numbers measured so far are kept.",
-  "useful": "Yes. The pass ends instead of asking on, and the next tick starts where it stopped."
+  "useful": "Yes. Meta is left alone until the next tick, and the measuring goes on."
  },
  "class:fanops.meta_graph.GraphUnreachable": {
   "hash": "af5f49f665f21d5f3e759f44945279860f653d66448d5080b793d1b80c0613cf",
   "stage": "caption-tags",
   "works": "No usable answer from Meta: no connection, or an answer that is not JSON. The token is removed from the text.",
-  "used": "The measurement ends its pass, and `doctor` reports it.",
+  "used": "The measurement hands the rest to Safari, and `doctor` reports it.",
   "result": "A lost connection never counts as \"there is no such hashtag\".",
   "useful": "Yes. The next tick simply tries again."
  },
@@ -750,14 +702,6 @@
   "used": "`resolve_meta_creds` returns it, for numbers of posts FanOps did not make and for `fanops verify-live`. Both run by hand.",
   "result": "None today.",
   "useful": "Not today. It waits for accounts with a token of their own. As long as there is one common token, only the user id can differ."
- },
- "class:fanops.meta_graph._IPv4HTTPAdapter": {
-  "hash": "9f4d69df692e9d54817dfa40ed01283406829c0c36ef49e29321db676a9c56e2",
-  "stage": "caption-tags",
-  "works": "Makes requests to Meta use IPv4 only, by swapping a function of the network library while the request runs.",
-  "used": "Every request to Meta goes through it.",
-  "result": "Meta answers at once, instead of after about 20 seconds on a Mac whose IPv6 route is dead.",
-  "useful": "Partly. It solves a real delay. Its comment says that the swap concerns this connection only; while a request runs, it holds for the whole process."
  },
  "class:fanops.models.Batch": {
   "hash": "597b440c32873199ae0ad2a825031b941d05a7a4ae6f83066cefe6d795d8b16e",
@@ -936,7 +880,7 @@
   "useful": "Partly. `mechanism_lean`, the hook angle, goes into the request file and no prompt reads it. `demos` and `ban_additions` are always empty, because no persona and no account has such a field."
  },
  "class:fanops.personas.Persona": {
-  "hash": "a165e4b906ae25efc72a0b6fa8e2032939d62c3df0a8eeae59cbcd49f5dbd9df",
+  "hash": "e16fccc27fea7e11c4f9317ca64417e5e0dc99d05ca07d9be917da6206a92411",
   "stage": "config",
   "works": "One persona: id, name, voice, focus, `cut_policy`, scope, hook angle, intensity, niche, and an old list of tags.",
   "used": "Loaded from `personas.json` and copied onto the linked accounts at every load.",
@@ -1120,7 +1064,7 @@
   "useful": "Yes. It ended the hand-kept copies of the same lists."
  },
  "class:fanops.settings.Settings": {
-  "hash": "09bd8143e639fd75d3bdadda141b6fc955c2154fc678782c58cdcca304d85c9b",
+  "hash": "42bb654258268075bd07b7df92b3447c7c73d7d2a61cb9fd974743e4b723ab5f",
   "stage": "config",
   "works": "One field per setting. Each field's check turns a bad value into a clear message.",
   "used": "Built by `Config.settings`, the doctor and `fanops config`.",
@@ -1152,12 +1096,12 @@
   "useful": "Yes. It is two fields."
  },
  "class:fanops.studio.views.PersonaCard": {
-  "hash": "8e68cd7b85112d55e9f0e40331749af464a96057e18b6199882a1e23f63d9ccc",
+  "hash": "a01bdde319bb98acf0f752388d2ab10e142fc21ad032f376e610a1cd1d7fbddc",
   "stage": "config",
   "works": "One persona as the page shows it: its fields, linked accounts and the exact words the model will read.",
   "used": "Built by `personas_page` for each persona.",
   "result": "Shows what a lever does.",
-  "useful": "Partly. Showing the compiled words is useful. Five of its fields are leftovers of the old tag lists and always empty or unused."
+  "useful": "Partly. Showing the compiled words is useful. Four of its fields are leftovers of the old tag lists and always empty or unused."
  },
  "class:fanops.studio.views.PersonasPage": {
   "hash": "ae31da584ac7a2c8af54121a2490af33020a2a4736f649fdf7ec081b83588a71",
@@ -1216,28 +1160,12 @@
   "useful": "Partly. `llm_cli_binary` is carried along and decides nothing."
  },
  "class:fanops.studio.views_hashtags.HashtagsPage": {
-  "hash": "0ef15a8b16deea7fd21e10f508076082a8b8527356ada0db20fa862264c07405",
+  "hash": "1edefeec9ca264a210ab3bc9210ddc152e1e0a8722266803579957bca5434fc0",
   "stage": "caption-tags",
-  "works": "The page's two lists and the count of finished videos.",
+  "works": "The page's two lists, or the reason why a file could not be read.",
   "used": "Returned by `hashtags_page`.",
   "result": "None directly.",
   "useful": "Yes. It is a plain container."
- },
- "class:fanops.studio.views_hashtags.LockRow": {
-  "hash": "4acc2801891191098c07bb1191c7c89d9be7f46b3ed78fb70c8f1cf3506a6bc6",
-  "stage": "caption-tags",
-  "works": "One video with its tag names and how far they are: ready, empty, in progress or missing.",
-  "used": "Built for each of the artist's videos.",
-  "result": "None directly.",
-  "useful": "Yes. An empty list and an unfinished one look different, which matters here."
- },
- "class:fanops.studio.views_hashtags.StoreStatus": {
-  "hash": "2f84930a1d48ef48487a0da390f86c2ee9771eb2f48b62bd55fd9992f9d289fb",
-  "stage": "caption-tags",
-  "works": "The state and age of the stored measurements, and the measured names by likes.",
-  "used": "Built once per page.",
-  "result": "None directly.",
-  "useful": "Yes. It says when the numbers are old."
  },
  "class:fanops.studio.views_home.HomeStatus": {
   "hash": "2f0b5623533c6c229bfd6df506a67ebf5d7b1c36c6a7cbc59ac1e0be5df799e1",
@@ -1480,9 +1408,9 @@
   "useful": "Yes. The fixed words let the log, `doctor` and the pages say the same thing."
  },
  "class:fanops.tag_line.Reads": {
-  "hash": "31310f6d28edb7b728472cb327e5bdb72531e08c2ac405d78a3c5290f740a7f1",
+  "hash": "e4539f35e5fca3dae24def6af03682a5aa03243620d49b5d65499e1614d3d2aa",
   "stage": "caption-tags",
-  "works": "The four files the decision needs, loaded once: catalogues, judgements per clip, activity on TikTok and YouTube, and activity on Instagram.",
+  "works": "The four files the decision needs, loaded once: names of the videos, judgements per clip, activity on TikTok and YouTube, and activity on Instagram.",
   "used": "`load_reads` fills it. The publish pass, Review and Schedule load it once for all their posts.",
   "result": "The same numbers decide for every post of a pass.",
   "useful": "Yes. Without it each post would read four files again."
@@ -1606,30 +1534,6 @@
   "used": "Read as text by `test_system_map`; nothing imports it.",
   "result": "None directly.",
   "useful": "Yes. One change between them is what the map must find."
- },
- "class:tests.hashtag_scrape_fakes._FakeClient": {
-  "hash": "7e4ad8aac9663406a30e539ed443ca22a67e8a4a3bda2c8408901670d4ddd57f",
-  "stage": "caption-tags",
-  "works": "A client with prepared posts per tag that can refuse or slow down.",
-  "used": "Used by several tests of its file, such as `_Client`.",
-  "result": "None directly.",
-  "useful": "Yes. It has the methods of the live Safari session. What Safari really returns is covered in `test_ig_web_scrape`."
- },
- "class:tests.hashtag_scrape_fakes._Hashtag": {
-  "hash": "36085c0be7c7c1b0606e52f5ea8be1e5e2890db844b7088d3b487bc4f6f34b71",
-  "stage": "caption-tags",
-  "works": "A tag with an id and a count.",
-  "used": "Used by `_FakeClient`.",
-  "result": "None directly.",
-  "useful": "Yes. It is two fields."
- },
- "class:tests.hashtag_scrape_fakes._Media": {
-  "hash": "28f95ef0c1edd95a513434616090df303f25918af7160f8060064e2e8ef408c0",
-  "stage": "caption-tags",
-  "works": "A post with likes, plays, a kind and a time.",
-  "used": "Used by several tests of its file, such as `_FakeClient`.",
-  "result": "None directly.",
-  "useful": "Yes. These are the fields the count looks at."
  },
  "class:tests.keyring_fake.MemKeyring": {
   "hash": "819b69a1a86a96b2fb54301f2a981e1ddd0b6597d874fdd6efeaf9b6224b799f",
@@ -1831,54 +1735,6 @@
   "result": "None directly.",
   "useful": "Partly. It lists fields by hand, so a new field of the real persona would go unnoticed."
  },
- "class:tests.test_fanops_hashtags.test_partial_progress_then_login_required_still_arms_a_cooldown._DeadAfterFirst": {
-  "hash": "94c9458569dca898b0c0abe984e7143744580da514761d5ea9a7444a4d368412",
-  "stage": "caption-tags",
-  "works": "A client that loses its login after the first tag.",
-  "used": "Used by `test_partial_progress_then_login_required_still_arms_a_cooldown`.",
-  "result": "None directly.",
-  "useful": "Partly. The rule matters and the method is live. The error class comes from the old library."
- },
- "class:tests.test_fanops_hashtags.test_per_account_throttle_persists_under_accounts_user._Partial": {
-  "hash": "fae65b762dffc0f3194d312c0f024d608329035bbe1461b6139f4b60bcb3d74d",
-  "stage": "caption-tags",
-  "works": "A client that is slowed down partway.",
-  "used": "Used by `test_per_account_throttle_persists_under_accounts_user`.",
-  "result": "None directly.",
-  "useful": "Partly. Its methods for logging in belong to the old library and are called by nothing in the code."
- },
- "class:tests.test_fanops_hashtags.test_per_account_throttle_persists_under_accounts_user._Partial.hashtag_info._Info": {
-  "hash": "8d99bc397c4c8ea4c54b5b1d090e7df07ed0561e5d994d17bb2c7894d10f617b",
-  "stage": "caption-tags",
-  "works": "The answer about one tag: an id and a count.",
-  "used": "Used by `test_per_account_throttle_persists_under_accounts_user`.",
-  "result": "None directly.",
-  "useful": "Yes. It is two fields, as the Safari session returns them."
- },
- "class:tests.test_fanops_hashtags.test_refresh_pass_head_throttle_peer_continues._HeadThenPeer": {
-  "hash": "ee2d2b0825203e3de17c03e011fb35d4b55f2cfb937742e34c66cd6bc889bf98",
-  "stage": "caption-tags",
-  "works": "A client where the first account is refused and the second works.",
-  "used": "Used by `test_refresh_pass_head_throttle_peer_continues`.",
-  "result": "None directly.",
-  "useful": "Yes. The rule is live: one refused account must not stop the others."
- },
- "class:tests.test_fanops_hashtags.test_refresh_pass_head_throttle_peer_continues._HeadThenPeer.hashtag_info._Info": {
-  "hash": "8d99bc397c4c8ea4c54b5b1d090e7df07ed0561e5d994d17bb2c7894d10f617b",
-  "stage": "caption-tags",
-  "works": "The answer about one tag: an id and a count.",
-  "used": "Used by `test_refresh_pass_head_throttle_peer_continues`.",
-  "result": "None directly.",
-  "useful": "Partly. It is the same small class a second time in the file."
- },
- "class:tests.test_fanops_hashtags.test_refresh_store_checkpoint_is_its_own_abort._Dead": {
-  "hash": "f5371bd9db7f2a20f3d3901604093638571c75924d4f314fedd2e538b0f442ac",
-  "stage": "caption-tags",
-  "works": "A client that Instagram asks for a challenge.",
-  "used": "Used by `test_refresh_store_checkpoint_is_its_own_abort`.",
-  "result": "None directly.",
-  "useful": "Partly. The method is one the Safari session offers. The error comes from the old library `instagrapi`, not from the session."
- },
  "class:tests.test_framing_grid_fusion._CV2": {
   "hash": "18e06a93dead56fe854bb33423302b213a5dcde420e90059c2879a513d5b6c2c",
   "stage": "clip-render",
@@ -1974,110 +1830,6 @@
   "used": "Used by `_wire`.",
   "result": "None directly.",
   "useful": "Partly. It works, but nearly the same class is written out in dozens of test files. One shared helper would do."
- },
- "class:tests.test_ig_graph_activity._Resp": {
-  "hash": "ec5c2404511604639d9caa001aefb25bf2146fa16e55b59ebc4c1f3468908eaf",
-  "stage": "caption-tags",
-  "works": "An HTTP answer with a status and a body.",
-  "used": "Used by several tests of its file, such as `_graph`.",
-  "result": "None directly.",
-  "useful": "Partly. The same small class exists in several test files, for instance `test_verify_live`."
- },
- "class:tests.test_ig_hashtag_scrape.test_resolve_passes_platform_refuse_through.ClientNotFoundError": {
-  "hash": "53055195dc38d4f73208641afe36ae31260aca22e8b17a6824c34ca141f25f6b",
-  "stage": "caption-tags",
-  "works": "An error for a tag that does not exist.",
-  "used": "Used by `test_resolve_passes_platform_refuse_through`.",
-  "result": "None directly.",
-  "useful": "Partly. The name comes from the old library, which is no longer in use."
- },
- "class:tests.test_ig_hashtag_scrape.test_resolve_passes_platform_throttle_through.PleaseWaitFewMinutes": {
-  "hash": "10c2107539aa916f45b67ea03e3fe101176eaea7e69c6e3331106e1930ceca9f",
-  "stage": "caption-tags",
-  "works": "An error with the name the old Instagram library used.",
-  "used": "Used by `test_resolve_passes_platform_throttle_through`.",
-  "result": "None directly.",
-  "useful": "Partly. The code has a class of the same name that could be raised instead."
- },
- "class:tests.test_ig_hashtag_scrape.test_search_hashtags_feedback_required_does_not_fail_open.FeedbackRequired": {
-  "hash": "175ca89bac423b9e9f5a28002e0e4f869918938f27729ddd610f04f22bb270be",
-  "stage": "caption-tags",
-  "works": "An error with the name the old Instagram library used.",
-  "used": "Used by `test_search_hashtags_feedback_required_does_not_fail_open`.",
-  "result": "None directly.",
-  "useful": "Partly. The code recognises errors by name. Its own class `ig_safari_shell.FeedbackRequired` would be closer to the real case."
- },
- "class:tests.test_ig_hashtag_scrape.test_search_hashtags_feedback_required_does_not_fail_open._C": {
-  "hash": "724f35479562ff0327d9d47be1c6b6f27acf8e0f3c0911eb08e1ce3a71ff8e6b",
-  "stage": "caption-tags",
-  "works": "A client whose search is refused.",
-  "used": "Used by `test_search_hashtags_feedback_required_does_not_fail_open`.",
-  "result": "None directly.",
-  "useful": "Yes. It is one method."
- },
- "class:tests.test_ig_hashtag_scrape.test_search_hashtags_rate_limit_does_not_fail_open.RateLimitError": {
-  "hash": "40e769772f041a03a0253a599d55fecb712d231a5ad39c93e443664d65c0b24e",
-  "stage": "caption-tags",
-  "works": "An error with the name the old Instagram library used.",
-  "used": "Used by `test_search_hashtags_rate_limit_does_not_fail_open`.",
-  "result": "None directly.",
-  "useful": "Partly. `ig_safari_shell.RateLimitError` exists and would be closer to the real case."
- },
- "class:tests.test_ig_hashtag_scrape.test_search_hashtags_rate_limit_does_not_fail_open._C": {
-  "hash": "22e009ff6bf3f8be6363a343cc939bad17187a968eb4704a84e542474f24f359",
-  "stage": "caption-tags",
-  "works": "A client whose search is slowed down.",
-  "used": "Used by `test_search_hashtags_rate_limit_does_not_fail_open`.",
-  "result": "None directly.",
-  "useful": "Yes. It is one method."
- },
- "class:tests.test_ig_hashtag_scrape.test_search_hashtags_scrape_client_error_raises._Boom": {
-  "hash": "0ce5340075d5b42ccef416a4cf69db62175dc15de3835fecfbe450cf00cd3149",
-  "stage": "caption-tags",
-  "works": "A client whose search fails for another reason.",
-  "used": "Used by `test_search_hashtags_scrape_client_error_raises`.",
-  "result": "None directly.",
-  "useful": "Yes. It proves that an unknown error is not taken for an empty answer."
- },
- "class:tests.test_ig_hashtag_scrape.test_search_hashtags_scrape_maps_incomplete_hits._C": {
-  "hash": "c90343c0e4e519304fbe6a04bf327489a550a86e64c81a2b9e6a31243b9d61fb",
-  "stage": "caption-tags",
-  "works": "A client that returns four such hits.",
-  "used": "Used by `test_search_hashtags_scrape_maps_incomplete_hits`.",
-  "result": "None directly.",
-  "useful": "Yes. It also checks the word that is searched."
- },
- "class:tests.test_ig_hashtag_scrape.test_search_hashtags_scrape_maps_incomplete_hits._Hit": {
-  "hash": "f2af82c2efa1200a43b36a061d5026a8dfb745c0e5ae74b86874eeda7ec67444",
-  "stage": "caption-tags",
-  "works": "A search hit whose id or count may be missing.",
-  "used": "Used by `test_search_hashtags_scrape_maps_incomplete_hits`.",
-  "result": "None directly.",
-  "useful": "Yes. The missing fields are the point of the test."
- },
- "class:tests.test_ig_hashtag_scrape.test_search_hashtags_scrape_unavailable_does_not_fail_open._C": {
-  "hash": "f3a6f2d340e049f4dff3a0462503d5d2c6c5deba7352f4a6821c41d6b7c56893",
-  "stage": "caption-tags",
-  "works": "A client without a usable Safari window.",
-  "used": "Used by `test_search_hashtags_scrape_unavailable_does_not_fail_open`.",
-  "result": "None directly.",
-  "useful": "Yes. It raises the real error class."
- },
- "class:tests.test_ig_web_scrape._FakeSafari": {
-  "hash": "eaba3552b194e47faea1f0494bc3fd84ae63f523538cec9d1331b849cdbf1d22",
-  "stage": "caption-tags",
-  "works": "Imitates Safari's windows and tabs and runs the logic of the script on them.",
-  "used": "Used by several tests of its file, such as `test_open_web_session_keeps_osascripts_refusal`.",
-  "result": "None directly.",
-  "useful": "Yes. It is long for a stand-in and follows the script's rules, so the tests check behaviour and not text."
- },
- "class:tests.test_ig_web_scrape._KeywordTab": {
-  "hash": "2832571525414fb4694b6422b38503d754f39548f4e3abace5b3af5f8746729d",
-  "stage": "caption-tags",
-  "works": "A page that returns recorded answers for a search word.",
-  "used": "Used by several tests of its file, such as `_assert_keyword_stop`.",
-  "result": "None directly.",
-  "useful": "Yes. It can also answer late, as the real page does."
  },
  "class:tests.test_imported_insights._Resp": {
   "hash": "d39cc1f7c9be82b4509036047337b9a20a5a820e8b93f97b6ec2361819994fc7",
@@ -2326,14 +2078,6 @@
   "used": "Used by several tests of its file, such as `_router`.",
   "result": "None directly.",
   "useful": "Partly. The same class is in `test_verify_live`."
- },
- "class:tests.test_meta_graph._Resp": {
-  "hash": "d39cc1f7c9be82b4509036047337b9a20a5a820e8b93f97b6ec2361819994fc7",
-  "stage": "caption-tags",
-  "works": "Stands in for an HTTP answer with a status and a JSON body.",
-  "used": "Used by several tests of its file, such as `_router`.",
-  "result": "None directly.",
-  "useful": "Partly. It works, but nearly the same class is written out in dozens of test files. One shared helper would do."
  },
  "class:tests.test_mint_product_type._seed_pipeline.fake_run.R": {
   "hash": "fbe5fdfb9c8dfa2d51d83c631acc1bb28fa49efdc87ec9598b40df3048dac579",
@@ -2840,7 +2584,7 @@
   "useful": "Partly. It does its job. `subprocess.CompletedProcess` from the standard library is the same thing, and other tests already use it."
  },
  "class:tests.test_retag_live._Session": {
-  "hash": "fc9d6f9748efc3632f8901b2516ea2f764e1dd37fb32c6a374813a2b11e74c3c",
+  "hash": "b59c815ec5f29fc37fe93f591ff511235fc18466963127d5f7391d96cdab3d39",
   "stage": "caption-tags",
   "works": "An Instagram session that remembers each edit and can fail at a chosen one.",
   "used": "Used by several tests of its file, such as `test_a_held_post_is_never_touched`.",
@@ -2998,182 +2742,6 @@
   "used": "Used by `_ffmpeg_shard` and `_ffprobe`.",
   "result": "None directly.",
   "useful": "Partly. `subprocess.CompletedProcess` is the same thing."
- },
- "class:tests.test_source_tags._Hit": {
-  "hash": "89c783cda1005544b16a7acc95e6af33bdfec7f39366b806b13bb29ac4d7fdb9",
-  "stage": "caption-tags",
-  "works": "A search hit with a name, an id and a count.",
-  "used": "Used by several tests of its file, such as `_tick`.",
-  "result": "None directly.",
-  "useful": "Partly. `test_ig_hashtag_scrape` and `test_posted_caption_chain` have their own."
- },
- "class:tests.test_source_tags._SearchClient": {
-  "hash": "fa96a1221a021eea740897a6bf5a89d1ada5c91900b080b3f0fcdab9b764f829",
-  "stage": "caption-tags",
-  "works": "The shared fake client with fixed search results.",
-  "used": "Used by several tests of its file, such as `_tick`.",
-  "result": "None directly.",
-  "useful": "Yes. It builds on the shared one and remembers what was asked."
- },
- "class:tests.test_source_tags.test_ensure_source_lock_all_dead_keeps_only_the_catalog._Dead": {
-  "hash": "e12e730dc14860faba6efbcda03fc3a8eebd3f0bb17616ef224bc933fe6d19c0",
-  "stage": "caption-tags",
-  "works": "A client that has lost its login.",
-  "used": "Used by `test_ensure_source_lock_all_dead_keeps_only_the_catalog`.",
-  "result": "None directly.",
-  "useful": "Partly. It is the third copy of three lines in this file."
- },
- "class:tests.test_source_tags.test_ensure_source_lock_does_not_clobber_a_stamp_during_scrape._Plant": {
-  "hash": "ed565faa9c0be4556d575a03237950669a023aae713b1a168cc66ffc0631db69",
-  "stage": "caption-tags",
-  "works": "A client that writes another video's row while it is asked.",
-  "used": "Used by `test_ensure_source_lock_does_not_clobber_a_stamp_during_scrape`.",
-  "result": "None directly.",
-  "useful": "Yes. It provokes a real race without threads."
- },
- "class:tests.test_source_tags.test_ensure_source_lock_login_required_stops_the_tick._Dead": {
-  "hash": "e12e730dc14860faba6efbcda03fc3a8eebd3f0bb17616ef224bc933fe6d19c0",
-  "stage": "caption-tags",
-  "works": "A client that has lost its login.",
-  "used": "Used by `test_ensure_source_lock_login_required_stops_the_tick`.",
-  "result": "None directly.",
-  "useful": "Yes. It raises the real error class."
- },
- "class:tests.test_source_tags.test_ensure_source_lock_scrape_unavailable_stops_the_tick._Dead": {
-  "hash": "8c1f774b045b81791816b28ab6dea00dc2c195453183b683d552617af7878237",
-  "stage": "caption-tags",
-  "works": "A client without a usable Safari window.",
-  "used": "Used by `test_ensure_source_lock_scrape_unavailable_stops_the_tick`.",
-  "result": "None directly.",
-  "useful": "Yes. It raises the real error class."
- },
- "class:tests.test_source_tags.test_lock_ready_measure_fail_resumes_across_ticks._Client": {
-  "hash": "9720e478fb345424e92b1b4eae507145b300b6054bd1d6896bf544690981d3a8",
-  "stage": "caption-tags",
-  "works": "A client whose measuring fails in the first tick only.",
-  "used": "Used by `test_lock_ready_measure_fail_resumes_across_ticks`.",
-  "result": "None directly.",
-  "useful": "Yes. It covers the second half of the same case."
- },
- "class:tests.test_source_tags.test_lock_ready_search_fail_resumes_across_ticks._Client": {
-  "hash": "7fa7570539747c1cb9771a4be7e0dccecfb721792ea49dcb353d9e708d2dcd85",
-  "stage": "caption-tags",
-  "works": "A client whose search fails in the first tick only.",
-  "used": "Used by `test_lock_ready_search_fail_resumes_across_ticks`.",
-  "result": "None directly.",
-  "useful": "Yes. It shows that the second tick goes on where the first stopped."
- },
- "class:tests.test_source_tags.test_measure_runtime_error_keeps_name_pending._Client": {
-  "hash": "9720e478fb345424e92b1b4eae507145b300b6054bd1d6896bf544690981d3a8",
-  "stage": "caption-tags",
-  "works": "A client whose measuring fails once.",
-  "used": "Used by `test_measure_runtime_error_keeps_name_pending`.",
-  "result": "None directly.",
-  "useful": "Yes. It covers the second half of the same case."
- },
- "class:tests.test_source_tags.test_nomination_and_stamp_in_one_call_keep_the_nominated_catalog._Watch": {
-  "hash": "8e4b19e2096642890a70c9185635b7cb3efb2e4bd899f8191db55809fcd85988",
-  "stage": "caption-tags",
-  "works": "A client that looks at the stored file in the middle of the work.",
-  "used": "Used by `test_nomination_and_stamp_in_one_call_keep_the_nominated_catalog`.",
-  "result": "None directly.",
-  "useful": "Yes. The state in between cannot be seen any other way."
- },
- "class:tests.test_source_tags.test_search_hashtags_scrape_maps_incomplete_hits._C": {
-  "hash": "c90343c0e4e519304fbe6a04bf327489a550a86e64c81a2b9e6a31243b9d61fb",
-  "stage": "caption-tags",
-  "works": "A client that returns four incomplete hits.",
-  "used": "Used by `test_search_hashtags_scrape_maps_incomplete_hits`.",
-  "result": "None directly.",
-  "useful": "No. The same test and class stand in `test_ig_hashtag_scrape`."
- },
- "class:tests.test_source_tags.test_search_hashtags_scrape_reraises_challenge_subclass.ChallengeError": {
-  "hash": "e612322b56ec21b3fa88a522051ee625231ac83ee3fb4aae15dbc9487f6d5139",
-  "stage": "caption-tags",
-  "works": "A made-up parent class for a refusal.",
-  "used": "Used by `test_search_hashtags_scrape_reraises_challenge_subclass`.",
-  "result": "None directly.",
-  "useful": "Partly. It imitates the class tree of the old library."
- },
- "class:tests.test_source_tags.test_search_hashtags_scrape_reraises_challenge_subclass.ChallengeRedirection": {
-  "hash": "ea96d745a84f2491da5fd8c0a1dec307afb2a51209ea02b65f6f30921a863d5c",
-  "stage": "caption-tags",
-  "works": "A made-up refusal that is known only through its parent.",
-  "used": "Used by `test_search_hashtags_scrape_reraises_challenge_subclass`.",
-  "result": "None directly.",
-  "useful": "Partly. It imitates the class tree of the old library."
- },
- "class:tests.test_source_tags.test_search_hashtags_scrape_reraises_challenge_subclass._Dead": {
-  "hash": "82f8509e654523fd8d1de9bb451bf0d21519d53af4edc7cd42148530158406d7",
-  "stage": "caption-tags",
-  "works": "A client that meets such a refusal.",
-  "used": "Used by `test_search_hashtags_scrape_reraises_challenge_subclass`.",
-  "result": "None directly.",
-  "useful": "Partly. It belongs to the case above."
- },
- "class:tests.test_source_tags.test_search_hashtags_scrape_reraises_login_required._Dead": {
-  "hash": "e12e730dc14860faba6efbcda03fc3a8eebd3f0bb17616ef224bc933fe6d19c0",
-  "stage": "caption-tags",
-  "works": "A client that has lost its login.",
-  "used": "Used by `test_search_hashtags_scrape_reraises_login_required`.",
-  "result": "None directly.",
-  "useful": "Yes. It raises the real error class."
- },
- "class:tests.test_source_tags.test_search_runtime_error_leaves_name_for_later_play_count._Client": {
-  "hash": "7fa7570539747c1cb9771a4be7e0dccecfb721792ea49dcb353d9e708d2dcd85",
-  "stage": "caption-tags",
-  "works": "A client whose search fails for one name.",
-  "used": "Used by `test_search_runtime_error_leaves_name_for_later_play_count`.",
-  "result": "None directly.",
-  "useful": "Yes. It fails once and works afterwards, as a real one does."
- },
- "class:tests.test_source_tags.test_shortlist_names_candidates_from_title_and_transcript.R": {
-  "hash": "d8eb0bd139100b76cce571560f496681c82620c51d46ad18aac2f3d2a1c454bd",
-  "stage": "caption-tags",
-  "works": "Stands in for a finished program: an answer of the model with names.",
-  "used": "Used by `test_shortlist_names_candidates_from_title_and_transcript`.",
-  "result": "None directly.",
-  "useful": "Partly. It does its job. `subprocess.CompletedProcess` from the standard library is the same thing, and other tests already use it."
- },
- "class:tests.test_source_tags.test_shortlist_names_feed_exact_search.R": {
-  "hash": "ac2a34adeca5e23f70f7b0258fea833115745c9e5c7a4d3f894267a810538c1e",
-  "stage": "caption-tags",
-  "works": "Stands in for a finished program: an answer of the model with one name.",
-  "used": "Used by `test_shortlist_names_feed_exact_search`.",
-  "result": "None directly.",
-  "useful": "Partly. It does its job. `subprocess.CompletedProcess` from the standard library is the same thing, and other tests already use it."
- },
- "class:tests.test_source_tags.test_shortlist_reply_without_names_is_not_an_answer.R": {
-  "hash": "0259093daa5ee575ad1cd2547db87db05435d9ca747c3bc50ab0ad90edac8522",
-  "stage": "caption-tags",
-  "works": "Stands in for a finished program: an answer of the model without names.",
-  "used": "Used by `test_shortlist_reply_without_names_is_not_an_answer`.",
-  "result": "None directly.",
-  "useful": "Partly. It does its job. `subprocess.CompletedProcess` from the standard library is the same thing, and other tests already use it."
- },
- "class:tests.test_source_tags.test_stamp_refuses_when_scrape_leaves_the_sidecar_corrupt._Tear": {
-  "hash": "315dd345afce7aefe95c9a6db4bd22cd3dd054c4fc40caedc357e1c26c3b4b79",
-  "stage": "caption-tags",
-  "works": "A client that damages the stored file while it is asked.",
-  "used": "Used by `test_stamp_refuses_when_scrape_leaves_the_sidecar_corrupt`.",
-  "result": "None directly.",
-  "useful": "Yes. It provokes a case that cannot be waited for."
- },
- "class:tests.test_source_tags.test_stop_dead_keeps_platform_text_out_of_the_log._Dead": {
-  "hash": "ba5831a17ddbab29e122106cee22ed667c553c7f8b2581ef488ce610363c863e",
-  "stage": "caption-tags",
-  "works": "A client whose error carries text from the platform.",
-  "used": "Used by `test_stop_dead_keeps_platform_text_out_of_the_log`.",
-  "result": "None directly.",
-  "useful": "Yes. It proves that this text does not reach the log."
- },
- "class:tests.test_source_tags.test_stop_dead_records_scrape_unavailable_text._Refuses": {
-  "hash": "dd230450c54857a4705817134ad2f8ea8a66d6627bc283f4c6b76ca509605fb4",
-  "stage": "caption-tags",
-  "works": "A client that is refused at the step the test names.",
-  "used": "Used by `test_stop_dead_records_scrape_unavailable_text`.",
-  "result": "None directly.",
-  "useful": "Yes. One class covers both steps."
  },
  "class:tests.test_studio_account_filter.test_accounts_in_handles_dicts_and_dataclasses._Row": {
   "hash": "065a7a8c83d5259ac64b116357ae2846aa47779a9a64f405c474881c770c9f5b",
@@ -3575,24 +3143,8 @@
   "result": "Posts that wait for three measured tags become sendable sooner.",
   "useful": "Yes. Posts are held until their tags are measured, and this clears a backlog in one go."
  },
- "cli:hashtags discover": {
-  "hash": "bccd1cba3ddbbca8d48de1f47e1b9749af40281f736e1a8766e2f2fbf15347eb",
-  "stage": "caption-tags",
-  "works": "Logs each source's locked tag names and whether they are ready. It writes nothing and calls nobody.",
-  "used": "By hand. The Hashtags page shows the same table in full.",
-  "result": "None directly.",
-  "useful": "Partly. The page replaced it. Its log line is all that remains."
- },
- "cli:hashtags refresh": {
-  "hash": "77ba0dcd9f5d4e0745c2b8c36ec8ba15000ec7be95b545e881ca15a720ef1a97",
-  "stage": "caption-tags",
-  "works": "Measures the names the tick would measure next, first over the Meta Graph API and then through Safari, and writes `hashtags.json`. Every reason to stop is logged.",
-  "used": "By hand. The tick does the same on its own schedule: [[log:hashtags/store_refreshed]].",
-  "result": "Fresher like counts for choosing Instagram tags.",
-  "useful": "Partly. It spends the same weekly quota as the daemon, so it only moves work forward."
- },
  "cli:hashtags renominate": {
-  "hash": "c7c2bba22fa762dd0ea9a3ee98ecb2a86fc4e7afdad2a436aef22e08bcf15ab5",
+  "hash": "94ce87f8908a1033fd87e4ba33584b6061ecb1c647deb4f91a93306ab7e74cf4",
   "stage": "caption-tags",
   "works": "Clears one source's catalogue date, so the next tick names its tags again and judges its clips against the new names. Its posts wait meanwhile.",
   "used": "By hand, when a source's tag names are wrong.",
@@ -3600,9 +3152,9 @@
   "useful": "Yes. Tag names are chosen once per source, so a bad choice would otherwise stay for good."
  },
  "cli:hashtags scrape-login": {
-  "hash": "71fc891655a5cd113b0c864e474ce9b921cb3a0518d9120bf0ef08d6b9580d0d",
+  "hash": "9c43ee1a1be95708294ea477858d995a75e2acdfd54ec4fcfad4a45658fa60de",
   "stage": "caption-tags",
-  "works": "Opens each configured account's Safari profile on Instagram, checks that it is logged in and clears that account's hold.",
+  "works": "Opens each configured login's Safari profile on Instagram, checks that it is logged in and ends its hold.",
   "used": "By hand after logging in. Seen in the log: [[log:hashtags/scrape_login_ok]].",
   "result": "Restarts tag measurement for an account whose Instagram session had ended.",
   "useful": "Yes. An expired login stops tag measurement on its own, and only this clears the hold."
@@ -3991,14 +3543,6 @@
   "result": "A broken key shows before a post fails.",
   "useful": "Partly. `_zernio_account_items` makes the same request. Two code paths for one question can answer differently."
  },
- "http:fanops.ig_safari_shell.safari_xhr": {
-  "hash": "c1b6c353ae5041e31e9aa4f81bf3d3a45243ec105bb2f9b1d7be8a9ab74eb94c",
-  "stage": "caption-tags",
-  "works": "Runs a request inside a logged-in Instagram page in Safari and returns the answer: tag pages, music pages and caption edits.",
-  "used": "The tag refresh makes at most one visit per tick. `retag-live` edits captions with it.",
-  "result": "Like counts that Graph does not give, and corrected captions on live posts.",
-  "useful": "Yes. It works where the official API ends. It also depends on a login that expires and on pages Instagram can change any day."
- },
  "http:fanops.log.init_sentry": {
   "hash": "c73b4bc8c2ddb144c83af62745b8e80b7c75d340fa6383a83e1505a521cfe304",
   "stage": "health",
@@ -4006,14 +3550,6 @@
   "used": "Called at start. SENTRY_DSN is [[toggle:SENTRY_DSN]].",
   "result": "None today.",
   "useful": "Not today. It waits for a Sentry project. Secrets are removed before sending, by the same scrubber as in the log."
- },
- "http:fanops.meta_graph._default_get": {
-  "hash": "178637c70401ced7a7eb29151b853549b34848b40e6db61b958dfe48d73a99c8",
-  "stage": "caption-tags",
-  "works": "GET to Meta's Graph API: tag search, tag numbers, media and insights.",
-  "used": "The tag refresh uses it in every pass that is due. Media and insights are used only by commands.",
-  "result": "Like counts for Instagram tags.",
-  "useful": "Yes. It is the official way and needs no browser. Its weekly limit on new names is the bottleneck."
  },
  "http:fanops.post.metrics.youtube_read._videos": {
   "hash": "8d0dfaa42c178ab2d711fbdf70787ef36b311a5f6805e4d5583be3d0acffe6f8",
@@ -4136,7 +3672,7 @@
   "useful": "Yes. It is the only full run of ingest, transcribe, cut and publish against real binaries."
  },
  "job:ci-e2e.yml/launchd-e2e": {
-  "hash": "c4431cdb77b9206e4a99a5190ce14682a63d69754bce4790e05bbab628e24918",
+  "hash": "a7d9d957c57135d26ecaadcd830f733b9d005b7e9d07e9803e7a5b7919ce1fdb",
   "stage": "daemon-ops",
   "works": "On a GitHub Mac, runs the tests that load, reload and restart the Studio agent through the real `launchctl`.",
   "used": "Nightly, through `ci-e2e.yml`. It is cancelled when GitHub has no Mac free, which turns the whole workflow red.",
@@ -4152,7 +3688,7 @@
   "useful": "Partly. It guards an install that nobody runs today, and a red result stops nothing. It earns its place only if FanOps is to be installed elsewhere."
  },
  "job:ci.yml/render-smoke": {
-  "hash": "fd6952af857e6c0bff8d9dcae5703f938902923fa4b1c918e1796365830e7d52",
+  "hash": "c1602610ebfc0b7b92eb0ae601ac0075949d8db1e76fb317538b60f49dcc93c4",
   "stage": "clip-render",
   "works": "Installs ffmpeg and runs two integration files: one burns hooks into a real clip, the other serves a rendered clip through the Studio.",
   "used": "Required to merge. `FANOPS_REQUIRE_E2E=1` makes a skipped test fail the job.",
@@ -4160,7 +3696,7 @@
   "useful": "Yes. The unit suite never runs ffmpeg, so this is the only pre-merge proof that a render works."
  },
  "job:ci.yml/studio-smoke": {
-  "hash": "9ca5f4de5a9c97b7d78fe6e7194388dc47d64b008a8ebea4b292dfcb6bc13aeb",
+  "hash": "39e7e80f274c45e4ff1c826ec6d087d87d7fa36d7000c7814b74a4fc6f862985",
   "stage": "studio",
   "works": "Installs Chromium and loads the Studio's main pages in it, failing on a page that does not render or that raises a script error.",
   "used": "Required to merge. It runs `tests/smoke/test_studio_pages.py`.",
@@ -4168,7 +3704,7 @@
   "useful": "Yes. It is the only check that runs the page's JavaScript."
  },
  "job:ci.yml/unit": {
-  "hash": "40a3703c8f0edbc6fa3c2d52d96dd43222915ecd2686ab05df40a1263981a0a7",
+  "hash": "d64cc9ce6ddca1c2fe626f333bb6c15572630cf64652afbdb0c995ba3e5db7c5",
   "stage": "infra-ci",
   "works": "Scans the PR's commits for secrets, checks the lock file, then runs lint, format, types, a vulnerability audit and the whole unit suite in parallel. Last, it proves that a skipped end-to-end test would fail.",
   "used": "Required to merge. It runs every test that is not marked integration or smoke.",
@@ -4240,9 +3776,9 @@
   "useful": "Yes. One command shows locally what CI will refuse."
  },
  "make:sync": {
-  "hash": "9dc8b0444300df61baf2c975ce1cf534738b095c8667395f28c39cf558aaa20c",
+  "hash": "fb3113f638046188063f194118087f8427e3945dde0539561db052b8da2b3f45",
   "stage": "infra-ci",
-  "works": "Installs the locked environment with the dev, framing, igscrape, studio and youtube extras on Python 3.12, the same set as the unit job.",
+  "works": "Installs the locked environment with the dev, framing, studio and youtube extras on Python 3.12, the same set as the unit job.",
   "used": "Run once in every new worktree. It removes packages the lock does not list, so it must not run in the main checkout, which other tools share.",
   "result": "None directly.",
   "useful": "Yes. It makes a local test run mean the same as CI."
@@ -4312,7 +3848,7 @@
   "useful": "Yes. It is the only speech engine. Its docstring is out of date: `medium` is no longer the default model, and there is no older whisper command to fall back to."
  },
  "module:fanops.accounts": {
-  "hash": "4f69fa10a99ce94bb45124302dea7775e5db88e3d145f132d619851d8d6f0130",
+  "hash": "4651ada8909d5a47ca75321278ab7b8b4d46bf9ddb08dd72124252d8ae9a7ca2",
   "stage": "config",
   "works": "`Accounts.load` reads `accounts.json` row by row, skips a malformed row with a warning, and copies voice and levers from the linked persona. The setters rewrite the raw JSON under `accounts.lock`.",
   "used": "The tick takes the posting surfaces from it, publishing asks it for each channel's service, and the Go-Live and Personas tabs edit it. Skipped rows in the log: [[log:fanops.accounts/log]].",
@@ -4408,7 +3944,7 @@
   "useful": "Partly. The daemon needs it. `health` repeats `doctor`, `retry-metrics` changes nothing and `track --window` is ignored. An expired claude login stops the pump at its next start, sends included, though a missing claude does not."
  },
  "module:fanops.cli_dispatch": {
-  "hash": "edd8d22c29874f07a58ed6568ac2522d28a699ea22dcbf5f3094d5ad849fd365",
+  "hash": "48fea3b6b206201ac13787aa73bcf1e79b35fa68d616a79bec35d8ca93e0d938",
   "stage": "daemon-ops",
   "works": "One long chain of comparisons that sends a parsed command to its handler in `cli.py`, looked up at call time.",
   "used": "Every `fanops` command passes through it, launchd's included.",
@@ -4416,7 +3952,7 @@
   "useful": "Partly. It repeats every command name of `cli_parser`, so a new command must be added in two places. Letting the parser carry its handler would remove this module."
  },
  "module:fanops.cli_parser": {
-  "hash": "d2ac68af3bf9c268826770ab20f288cc9a90dbc52e5a8b1b3a88d323fa7f5577",
+  "hash": "13a5b9e9ff6dd1e5db4126837c7ed3ff15f3084e263388da3dfbf7e9a40d838e",
   "stage": "daemon-ops",
   "works": "Builds the argument parser: every command with its options, defaults and checks.",
   "used": "Used by `cli.main` for every call.",
@@ -4424,12 +3960,12 @@
   "useful": "Yes. Its fixed default for `--base-time` lies in the past, and two commands (`lever docs`, `threshold docs`) lead to the same function."
  },
  "module:fanops.cli_run": {
-  "hash": "029e0345198d0f4b5500a6e14452cc02ef9cb023ac5f3f9b870723a258b7e721",
+  "hash": "9fb3619386101672270721716adef1f31808f370d32813f1a376d4e8309e6a30",
   "stage": "daemon-ops",
-  "works": "`cmd_run_pass` takes the run lock, answers gates and calls `advance` up to ten times, until no gate is open. Then it pulls the numbers of live posts, asks for more clips of a winner if that is switched on, counts tags, judges their relevance and refreshes account numbers. A pause returns before all this.",
+  "works": "`cmd_run_pass` takes the run lock, answers gates and calls `advance` up to ten times, until no gate is open. Then it pulls the numbers of live posts, asks for more clips of a winner if that is switched on, takes the tag steps in `_tags_pass` and refreshes account numbers. A pause returns before all this.",
   "used": "`cli._tick` calls it once per tick. Passes that ended, paused ones included: [[log:heartbeat/ok]]. Paused: [[log:run/paused]]. Metric pulls that ended: [[log:learn/amplify_skipped]].",
   "result": "It is the daemon's work: captions, tags, sends and metrics all move on inside it.",
-  "useful": "Yes. Nothing unattended happens anywhere else. Its steps share one fate: any error in the metric pull, except a refused key, also skips tag counting, relevance and account numbers. While the one learning step is off, winners are ranked only for a log line."
+  "useful": "Yes. Nothing unattended happens anywhere else. Its steps share one fate: any error in the metric pull, except a refused key, also skips the tags and account numbers. While the one learning step is off, winners are ranked only for a log line."
  },
  "module:fanops.clip": {
   "hash": "1d530ba448fc4350f0209398a734b6349fff151183d244c81ac890a55903b2c0",
@@ -4448,7 +3984,7 @@
   "useful": "Partly. It is needed. But when ffmpeg rejects the stacked or per-speaker cut, a simpler crop is made without a log line. And in a vertical video, a cut per speaker only joins pieces of the same full picture."
  },
  "module:fanops.config": {
-  "hash": "ce4f223fd05821dfe61df5992aaba993b39f983698ed959a44ed34847e2e0c81",
+  "hash": "ab027107849579d1aac35ed99caec25e6e183c1d73d0aa80a689ba481d93081c",
   "stage": "config",
   "works": "Holds every path of the data folder and one property per setting, read fresh from `Config.env` at each access.",
   "used": "Imported by almost every module. The daemon loads `.env` again in each tick, so a change applies without a restart.",
@@ -4488,7 +4024,7 @@
   "useful": "Yes. Two weak spots: a channel without a caption is skipped for good, because the clip is marked `queued` anyway; and hardly any post gets the artist mention."
  },
  "module:fanops.daemon": {
-  "hash": "f832d861c0bd32855cd117be2d6a98927dc2b6b940f1f816aab64357ef9d5072",
+  "hash": "0df04016234815de9ca65d059f0b9c48fbdea48d9b2e5486b8dc84a88ce2ad92",
   "stage": "daemon-ops",
   "works": "Writes and loads the launchd jobs. `ensure` reloads a missing job, fast-forwards the code to `origin/main`, syncs packages, has the ledger migrated, restarts a process that runs old code and trims three large logs. `status` judges whether the daemon is alive.",
   "used": "launchd keeps `fanops run --loop` running and starts `fanops daemon ensure` every 120 seconds. Home, doctor and health read `status`. Warnings in the log: [[log:fanops.daemon/log]].",
@@ -4520,7 +4056,7 @@
   "useful": "Partly. The thumbnails are in use, the review folder is not. It would also lose a video: when two approved originals have the same file name, `intake` copies the first and marks the second as done."
  },
  "module:fanops.doctor": {
-  "hash": "4f8fe4f4a42864ad6723a451ed5bd03d4efa6ac0f01c0d356d03cc9e1389ec63",
+  "hash": "2e52c3f44cf9d4e4165daa2a479089559dbd8668e8b708f12e5d5bca01e1d125",
   "stage": "health",
   "works": "Makes some two dozen checks, each with a severity and a hint: tools, claude login, brief, accounts, keys, pump, queue, source files, tag counts. `setup_state` and `setup_next_action` name the operator's next step: a system that can send is ready, and live once publishing is on.",
   "used": "`fanops doctor`, `health`, `init`, `autopilot` and the Go-Live readiness list show them. The send loop takes its overdue window, `backlog_grace_s`, from here too.",
@@ -4551,14 +4087,6 @@
   "result": "The operator sees how the accounts grow.",
   "useful": "Partly. Only the latest number is kept, so growth over time cannot be shown. One more line per day would make it a curve."
  },
- "module:fanops.fanops_hashtags": {
-  "hash": "e67c4c9ab351105a7ccaca6faca3fd3cc476c6ccd0288999c5ef06d891b8515a",
-  "stage": "caption-tags",
-  "works": "Two commands. `fanops hashtags discover` prints the tag state of each video; `renominate` makes the next tick name one video again.",
-  "used": "By hand. Last listing: [[log:hashtags/discover_done]].",
-  "result": "A video with poor names can be named again.",
-  "useful": "Partly. `renominate` is the right tool for a bad catalogue. `discover` prints the old `lock` and not the catalogue that decides the tags, so it answers a question nobody has any more."
- },
  "module:fanops.framing": {
   "hash": "708066a8a138daac5932880797eadbc785c856107d4eab7636522d9c52f23abe",
   "stage": "clip-render",
@@ -4584,28 +4112,28 @@
   "useful": "Yes. Four callers share one small function instead of four copies."
  },
  "module:fanops.hashtag_refresh": {
-  "hash": "d11587469f79fe2c9c7bf8519737d95bff8a02d1dd57ea58ea560e15c01f0da8",
+  "hash": "742190a035e3fe341c514e201f1f8ba430e6240b2aa44ec9259eae5a8135e291",
   "stage": "caption-tags",
-  "works": "Measures Instagram tags into `hashtags.json`: first the names waiting posts need, through Meta's search, then one per account and pass in Safari. At most 30 different names in seven days.",
-  "used": "The tick calls it, at most twice a day. Handed over to Safari: [[log:hashtags/graph_quota]]. By hand: `refresh`, `scrape-login`.",
+  "works": "`measure_instagram` measures the names unsent Instagram posts can ship, the next post's first. Meta's search answers for thirty names in seven days, Instagram's own search in Safari for the rest, one name for each login in a tick. Each answer is stored at once. `cmd_hashtags_scrape_login` ends a login's hold.",
+  "used": "Every tick. Names measured: [[log:tags/measured]]. Times Meta stopped answering: [[log:tags/meta_stopped]]. By hand: `fanops hashtags scrape-login`.",
   "result": "Decides which tags an Instagram post may carry.",
-  "useful": "Partly. Instagram posts need it. The limit of 30 names is Meta's, yet it also caps Safari, so most names never get a number. Much of `_refresh_pass`, a function of some 600 lines, serves the old search for new tags, which only tests still start."
+  "useful": "Yes. Instagram posts are held without it. A name whose search gives no answer steps aside for a day, so it cannot hold up the others."
  },
  "module:fanops.hashtag_scrape_policy": {
-  "hash": "7cff6f3b1f5d4272030eef6029b4562181d3b9b23af1b196cdd7c2c36433bdb0",
+  "hash": "3004aab95bb024c77f1f8a8331f339eee90ecd030a19111aeab893a2b21b14ef",
   "stage": "caption-tags",
-  "works": "Protects each Instagram account: at most 40 requests a day, a pause of 30 minutes up to six hours after a refusal, and after a logout a hold that only the operator ends. It hands out the account that rested longest.",
-  "used": "Before every Instagram request, and by `doctor`. Ticks that reported a long stop: [[log:hashtags/scrape_outage]].",
+  "works": "Protects each Instagram login: at most 40 requests a day, a pause of 30 minutes up to six hours after a refusal, and after a logout a hold that only the operator ends. It hands out the login that rested longest.",
+  "used": "Before and after every Instagram request, and by `doctor`. Logins that stopped: [[log:tags/login_stopped]].",
   "result": "The fan accounts survive the measuring.",
-  "useful": "Yes. The requests run in the logins of the fan accounts themselves, so a lock would cost a channel. One docstring still says that the daily count blocks nothing; it does."
+  "useful": "Yes. The requests run in the logins of the fan accounts themselves, so a lock would cost a channel."
  },
  "module:fanops.hashtags": {
-  "hash": "fac62af8201ec6a5adda8b6718fa9758350b6c1f3f4cf6a68a4629973af6453f",
+  "hash": "6246a1b8b401598730a7b794eb5b79f7078c1b714185c7e9ba01da617eb11449",
   "stage": "caption-tags",
-  "works": "The basics for tags: one way of writing a tag, the reader of `hashtags.json`, orders by likes or by size, and a check that refuses nonsense.",
-  "used": "The tag modules, the personas and the hashtag page.",
+  "works": "The basics for tags: one way of writing a tag, the reader of `hashtags.json`, the order by likes, and a check that refuses nonsense in a persona's terms.",
+  "used": "The tag modules, the captions, the personas and the hashtag page.",
   "result": "A tag is written and compared the same way everywhere.",
-  "useful": "Partly. `norm_tag`, `load_measurements` and `tag_defect` are needed. The locks it reads choose tags that are never posted. `lock_from_shortlist` is test-only, `_rank_field` is dead."
+  "useful": "Yes. `tag_defect` serves only the persona's `niche`, which no running code uses."
  },
  "module:fanops.health": {
   "hash": "8a5dfe8af012565adfbfe38712a3091fc7fd37c8e56d056311cc87b7058d6b03",
@@ -4664,28 +4192,28 @@
   "useful": "Yes. This is what keeps a repeated tick from posting the same clip twice on one account. `content_id` is only a second name for `child_id`."
  },
  "module:fanops.ig_hashtag_scrape": {
-  "hash": "1a842ee358941aa310534a63ac02f32e66f0a7a2886f09d183c51c37e40a6f05",
+  "hash": "7d1d021bd62f74459622ca4ffb1c8528501f989f1c528586647436ae24587675",
   "stage": "caption-tags",
-  "works": "Finds or opens each account's Safari window, runs code in its Instagram page through AppleScript, and turns found posts into numbers: the middle like count and the best Reel of seven days.",
-  "used": "Under every Instagram measurement, the lock walk, `scrape-login` and `retag-live`.",
-  "result": "Like counts for Instagram tags without using up Meta's allowance.",
-  "useful": "Yes. It needs a logged-in Safari on this Mac. Leftovers: every start still looks for a Chrome that FanOps no longer opens, and the names of the Safari profiles stand in the code, so a new account may need a code change."
+  "works": "Finds or opens each login's Safari window and runs code in its Instagram page through AppleScript.",
+  "used": "Under every Instagram measurement, `scrape-login` and `retag-live`.",
+  "result": "Instagram is asked from the browser that holds the login.",
+  "useful": "Yes. It needs a logged-in Safari on this Mac. The names of the Safari profiles stand in the code, so a new account may need a code change."
  },
  "module:fanops.ig_safari_shell": {
-  "hash": "a1c5154e075ab3128dd344abe02a4eec908e755de59b41ba1fd2d9487a99c50c",
+  "hash": "357d6aaca38a9b1bd1c894a80a00aba8c2f79d524ce73f924f954f8552201732",
   "stage": "caption-tags",
-  "works": "Sends one request from inside Instagram's own page and reads the answer. It checks the account's allowance first, keeps a pause between requests, counts each one and names every refusal. Per tick, one job may use Safari.",
+  "works": "Sends one request from inside Instagram's own page and reads the answer. It checks the login's allowance first, keeps a pause between requests, counts each one and names every refusal.",
   "used": "`safari_keyword` under every tag search; `safari_fetch` only for changing captions of live posts.",
   "result": "Instagram's own page does the asking, at a slow pace.",
   "useful": "Yes. FanOps has no request format of its own to keep up to date. A change to Instagram's page can still stop it any day."
  },
  "module:fanops.ig_web_scrape": {
-  "hash": "a2f18515b5e8dae64553435dc587808eb3900939ffd360b7a5aa06a36982b955",
+  "hash": "160c28140a875ccfa27344cfa1e3144d51bb7536ee8add18bc40996425d4d748",
   "stage": "caption-tags",
-  "works": "Opens the Safari session of one account and offers the calls described at `IgWebSession`. It also works out a post's number from its link.",
-  "used": "The lock walk and the measurement open sessions. `retag-live` uses the link and the caption change.",
+  "works": "Opens the Safari session of one login and offers the two calls described at `IgWebSession`. It also works out a post's number from its link.",
+  "used": "The measurement opens a session for each search. `retag-live` uses the link and the caption change.",
   "result": "Numbers for Instagram tags, and new captions on live posts.",
-  "useful": "Yes. It is the only way to change the caption of a live Instagram post. Its shape still copies a library that no longer does the work; see `IgWebSession`."
+  "useful": "Yes. It is the only way to change the caption of a live Instagram post."
  },
  "module:fanops.ingest": {
   "hash": "0a8a36a259a740540568acbf953154aed87fe7f53a21b7983714778967136743",
@@ -4720,9 +4248,9 @@
   "useful": "Partly. The model needs the stills. But they are made again for every question, while the ledger is locked, and the early run in `produce` saves nothing, because only the grid has a cache."
  },
  "module:fanops.ledger": {
-  "hash": "0c3dc8cff1da45ba93ef84fd4223c649865328d50ae2d02448006464e4daf382",
+  "hash": "c79d72e7b42e99ee914d28192ac87f9fc1453d4c1c1a0ee307a6dede8289d5f1",
   "stage": "ledger",
-  "works": "`Ledger.load` turns every row of `ledger.sqlite` into typed units, and `Ledger.transaction` holds one lock across load, change and save. `Ledger.migrate` brings the file to this code's version. The module also has the approval moves, the cascade deletes, the snapshots and the shared `_file_lock`.",
+  "works": "`Ledger.load` turns every row of `ledger.sqlite` into typed units, and `Ledger.transaction` holds one lock across load, change and save. `Ledger.migrate` brings the file to this code's version. The module also has the approval moves, the cascade deletes, the snapshots and the shared `_file_lock`. Run as a program it migrates the ledger, and once the names of the videos.",
   "used": "The tick, the Studio and most commands read and write through it. It holds [[rows:posts]] posts, [[rows:clips]] clips and [[rows:moments]] moments.",
   "result": "Remembers which clips exist, what the operator approved and what was published, so each tick continues where the last one stopped.",
   "useful": "Yes. Nothing works without it. Six `Ledger` methods, `rebuild_catalog` among them, have no caller outside tests and can go. The docstring calls the file git-versioned, but the data folder is gitignored."
@@ -4744,7 +4272,7 @@
   "useful": "Partly. The wipe works. `purge` is blocked in practice: no code labels a moment's origin, so its two filters agree only when the chosen days cover the whole ledger."
  },
  "module:fanops.lever_docs": {
-  "hash": "1487e5c25c2b1e607c2ab6c4faf1bfb4ba011a80263c10909ce1167080b3fba0",
+  "hash": "bce64b37f05bff100c643758bccad151525e18b33ec2092b72d3e3e71fece9a6",
   "stage": "config",
   "works": "Writes `docs/LEVERS.md` and `docs/LEVER-THRESHOLDS.md` from the settings table and a few constants, and lists the shipped example personas.",
   "used": "`fanops lever docs`, typed by hand; last run: [[log:lever_docs/wrote]]. Tests compare both files with the code. The Personas page reads the example list.",
@@ -4752,7 +4280,7 @@
   "useful": "Partly. The tests keep both files true to the table. But the table is wrong about the hook angle, so the document is too. The row writers for scope and hook angle can never run, because those two have no options."
  },
  "module:fanops.llm": {
-  "hash": "c765d472aeb19d61ef3b5ad27fe02e0917a43ab8a89bb585f55b44c29f0f3ac8",
+  "hash": "a09518f80c44ac87a07b477be8bab29e140bbbd7b07c986690ea886e08d72796",
   "stage": "daemon-ops",
   "works": "Every model call is one `claude -p` in an empty folder, without tools, on the operator's Claude plan. Text and pictures go in over stdin, and a JSON schema shapes the answer. A refusal for rate, quota or login holds all calls for 15 minutes.",
   "used": "The responder, the tag nominator, the relevance judge and two Studio buttons call it. Calls by the responder: [[log:llm/call]].",
@@ -4792,9 +4320,9 @@
   "useful": "Yes. Two traps. The name filter matches inside words, so a song called \"Taxi\" or \"Bankroll\" is put aside. And the rotation flag of phone videos is not read, so an upright phone video would be cropped as a wide one."
  },
  "module:fanops.meta_graph": {
-  "hash": "3b6ce476feb14007e9ecf5534ad675eaf07c17825763db19b17624db42e48b93",
+  "hash": "74c2d41cb37fb8d652cad2aa342765a3101f23d28f381c8d97b7ea4a25f250fc",
   "stage": "caption-tags",
-  "works": "Reads from Meta: the id of a hashtag, the likes of its top posts, whether the token is valid, and numbers of Instagram posts. Each kind of failure has its own class, and the token never appears in a text.",
+  "works": "Reads from Meta: which hashtags count against the week's thirty, the id of a hashtag, the likes of its top Reel, whether the token is valid, and numbers of Instagram posts. Each kind of failure has its own class, and the token never appears in a text.",
   "used": "The tick measures tags through it, `doctor` checks the token. Numbers and existence of posts only by hand, in `map-media` and `verify-live`.",
   "result": "Like counts for Instagram tags from the official source.",
   "useful": "Partly. The hashtag half works for the tick. The half for posts and for tokens per account is only used by hand, and results come from Zernio now. `_now` is dead."
@@ -4840,7 +4368,7 @@
   "useful": "Not today. It waits for the data folder to move, and is needed then, because rendering uses the stored paths as they are. Run it after the old folder is gone: while a file still exists there, its path stays."
  },
  "module:fanops.persona_directives": {
-  "hash": "6701fb422570842b11ddcd159b3cb52348160e5a0363f4ea7702df2ebe6ef1a5",
+  "hash": "13ad6ffb52e1e119694fb65a9a53dc6221ae216429b9b0be8af047361c102384",
   "stage": "moments",
   "works": "Turns a persona's fields into the texts for picks, hooks and captions, and builds the explanation on the Personas page.",
   "used": "Each caption request takes the account's voice from it: [[log:captions/request_refreshed]]. A new video takes the pick rule too. The page shows `compose_breakdown` and `manifest`.",
@@ -4848,31 +4376,23 @@
   "useful": "Partly. Voice and pick rule reach the model. The hook angle does not, and a persona with a pick rule loses its voice in the pick question. The page still calls its text \"the EXACT instruction\", and the health mark in `manifest` is always ok."
  },
  "module:fanops.persona_levers": {
-  "hash": "27f1502ac1b3756cc46c29ef29e5bddd1e56e1cb1cbdcf3e09257485044721a5",
+  "hash": "42e293318e855351a2ae9cfdc1774a065ce8f0cb3ebb49b43136592d5b5df927",
   "stage": "config",
   "works": "One table of the persona settings: name, type, stage, options and their wording. The allowed values and the pick sentences of `cut_policy`, and the help on the Personas page, come from it.",
   "used": "`personas`, `persona_store` and `persona_directives` read it at import; the page and `lever_docs` print it.",
   "result": "A choice in `cut_policy` becomes a sentence in the pick question.",
   "useful": "Partly. One table instead of copies is right, but it misleads: `hook_angle` is said to steer the hook, which it does not. `INTENSITY_TIERS` and `all_channels` have no use."
  },
- "module:fanops.persona_research": {
-  "hash": "4ac0745a6c6fd3900f64a6b0b7813f00a8295cbee972c57404da75a59718172c",
-  "stage": "config",
-  "works": "`niche_terms` cleans a persona's niche words into the form of a tag.",
-  "used": "The Personas page shows them. The only other reader is the hashtag harvest in `refresh_store`, and only tests call that.",
-  "result": "Nothing. Posted tags come from each video's own catalogue.",
-  "useful": "No. The niche stopped steering anything when each video got its own tag catalogue, yet the page still requires it. The field, this file and the harvest can go together."
- },
  "module:fanops.persona_store": {
-  "hash": "681bbdc4c7cee82be9872c41ab6b82ddd1e97dd30dba36afa50c89fbe1d6cc0c",
+  "hash": "1763be8c7b835913b21b4f31cd776a2b6d73570a2d020591e9e0b1739b62996a",
   "stage": "config",
   "works": "Adds, edits and deletes personas in `personas.json` under a file lock and replaces the file in one step. It refuses unknown choices and rule texts over 200 characters before it writes.",
   "used": "The Studio's Personas page writes through it. The access log shows deletions, but no new persona and no edit. `lever_docs` reads the shipped examples with `baked_personas`.",
   "result": "Every pass reads the file again, so a changed voice or pick rule reaches the model with the next question.",
-  "useful": "Partly. The writers do their job. They insist on a `niche`, which no running code uses. `ensure_baked_personas`, `apply_auto_corpus` and `_CORPUS_CAP` are for tests only."
+  "useful": "Partly. The writers do their job. They insist on a `niche`, which only the persona's own page shows. `ensure_baked_personas`, `apply_auto_corpus` and `_CORPUS_CAP` are for tests only."
  },
  "module:fanops.personas": {
-  "hash": "10fc81eb5b7137f853f64624f91a822f5f6d00af119a2023ee792683b4c1b687",
+  "hash": "93efd7e7e6e32b4f123f2321080312f8a20eeabdc31b56b081557c15b1cf0703",
   "stage": "config",
   "works": "Reads `personas.json` into `Persona` records. A bad row is skipped, kept in `skipped_rows` and logged; a broken file raises `ControlFileError`.",
   "used": "`Accounts.load` copies the fields of each linked persona onto its account, so every pass reads it. `doctor` reports skipped rows.",
@@ -4880,7 +4400,7 @@
   "useful": "Yes. Every persona the tick uses comes through it. `CONTENT_FOCUS`, `SELECTION_SCOPE_LEVELS` and `HOOK_ANGLES` are always empty and only tests look at them; the comment above them describes choices that are free text now."
  },
  "module:fanops.pipeline": {
-  "hash": "6827c7178a7de704cc8fdc59080145c8945b8d969c8ff37403b5610cccf3f40f",
+  "hash": "a776cb1679c5db79752d4d46ab1b963ef3cabc74cf332655b94dd281b5544dd8",
   "stage": "daemon-ops",
   "works": "`advance` is one pass: it takes in the inbox, runs the slow tools, then in one ledger transaction moves each source, moment and clip a step: picks, hooks, renders, captions, new posts. After the commit it publishes and reconciles.",
   "used": "`cli_run` calls it up to ten times per tick; `fanops advance` and the Studio's Run page do too. Today it finds caption work: [[log:captions/request_refreshed]]. Renders skipped because the video file is gone: [[log:clip/render_skipped]].",
@@ -5112,7 +4632,7 @@
   "useful": "Yes. The YouTube channel tokens live only here. `CLAUDE_CODE_OAUTH_TOKEN` is not in `SECRET_KEYS`, so that one stays a plain line in `.env`."
  },
  "module:fanops.settings": {
-  "hash": "64a5b5fdff8a77eb1537599d591bd79e6e0387c22ad7b430807da5666906d2f2",
+  "hash": "0cd75e85bdce9ecb33fa76e93833a36362564655db0c9c175b125851e9159aaa",
   "stage": "config",
   "works": "Declares every setting once with type, default and marks for the Studio, and checks the environment strictly.",
   "used": "`Config.settings`, `fanops config`, the doctor and the Go-Live switches. Most of the running code still reads the older properties of `config.py`.",
@@ -5127,37 +4647,21 @@
   "result": "Shows the model where the energy is, line by line.",
   "useful": "Unproven. The model gets the list, and nothing compares picks made with it and without it. The docstring says loudness \"can be added later\", though `detect_signals` measures it already."
  },
- "module:fanops.source_tags_scrape": {
-  "hash": "88c322660e03660a845543f4554ba92277b5227c02b0f38ca3f0ad321d6101a6",
-  "stage": "caption-tags",
-  "works": "For one video: asks the model for its names, the catalogue. Then it searches these names on Instagram until up to twelve with likes form the `lock`, and asks Meta for one more number per name.",
-  "used": "The tick, one video at a time. Passes that ended early: [[log:source_tags/scrape_unfinished]].",
-  "result": "The catalogue, from which every posted tag comes.",
-  "useful": "Partly. Only the catalogue is needed; posted tags do not come from the `lock`. The search for it takes Safari time, and `graph_metric`, which decides nothing, uses up Meta's weekly searches that the real measurement needs. One write bypasses the file's lock."
- },
  "module:fanops.source_tags_shortlist": {
-  "hash": "01f1642c4d6c2c5cdb3e1d995e456fca7bf3b5add2aad7c5aafada1d94b35476",
+  "hash": "c93f1ada7535738e2759f9e44c4b85840f60fb1566f3dd6271f9fa392572d43a",
   "stage": "caption-tags",
-  "works": "Asks the model for up to twelve names that say what a video is about, from its title and transcript: people, event, topic, genre.",
-  "used": "The lock walk, once per video. `fanops hashtags renominate` makes it ask again.",
+  "works": "Asks the model for up to twelve names that say what a video is about, from its title and transcript: people, event, topic, genre. `name_next_source` picks the newest video without names, one in a tick.",
+  "used": "Every tick. Videos named: [[log:tags/named]]. Failed questions: [[log:tags/naming_failed]]. `fanops hashtags renominate` makes it ask again.",
   "result": "Every posted tag starts as one of these names.",
-  "useful": "Partly. `shortlist_source_tags` is the source of all tags. With twelve names per video, some clips have fewer than three that fit them, and their posts are held for good. The other half, which rebuilds locks from used tags, is reached only by tests and can go."
+  "useful": "Yes. It is the source of all tags. With twelve names per video, some clips have fewer than three that fit them, and their posts are held for good."
  },
  "module:fanops.source_tags_sidecar": {
-  "hash": "397a4f75a8d168257d5fb6840402f991c4bf6d0b16d948bd02e4f7c38ab85cc6",
+  "hash": "d6470a0a8a692c10c4cf9c9ba0e7b273d65a5da8fabbb33ecd732a3305db616c",
   "stage": "caption-tags",
-  "works": "Reads and writes the file with each video's names and `lock`, and a second one with Meta's hashtag ids and searches. If the first is damaged, reading fails loudly instead of looking empty.",
-  "used": "All tag modules, `fanops hashtags` and the hashtag page.",
+  "works": "Reads and writes `tag_catalogue.json`: the names of each video and when they were given, or when the question failed. If the file is damaged, reading fails loudly instead of looking empty. `convert_locks` takes the names over from the older file, once.",
+  "used": "All tag steps, `fanops hashtags renominate` and the hashtag page.",
   "result": "The names of a video are asked for once and kept.",
-  "useful": "Yes. A row is merged into the newest file under a lock. Two writers bypass that: `_hydrate_stamp`, which only tests use, and one line in `source_tags_scrape`, which can undo a `renominate` made meanwhile."
- },
- "module:fanops.source_tags_walk": {
-  "hash": "2a53a8fa761683dfab4037eb93cf467d18a88f1b31413c03a11e92231ad92062",
-  "stage": "caption-tags",
-  "works": "Goes through the videos, newest first, and lets one of them move on per tick: get its names, or have them searched in Safari. After the first try without a free window it opens no other.",
-  "used": "A stage of the tick, before the ledger is written. Tries without a window: [[log:source_tags/no_scrape]].",
-  "result": "A new video gets its tag names without anyone doing anything.",
-  "useful": "Partly. The naming is needed. The search in Safari only builds the `lock`, which no longer decides the posted tags; without it this module would be a short loop."
+  "useful": "Yes. Each change reads the file again under its lock, so none undoes another."
  },
  "module:fanops.speech_trust": {
   "hash": "674325ed635974d624379e072a5141e537d3ce08391ae4e12a5b8387341cf85c",
@@ -5224,7 +4728,7 @@
   "useful": "Yes. It is small and keeps the modules from importing each other."
  },
  "module:fanops.studio.actions_crosspost": {
-  "hash": "0c1ae5060629c233478ae48a4f94668ceb2993c088fc9ddb91377cef2ba85ff5",
+  "hash": "a4bad56b73eab7c37d5a0d3b8780d043457df7eb751413b99f82d23363ca3b31",
   "stage": "publish",
   "works": "Makes new posts from clips that exist: the same account again, another account, or all clips of an account. Each starts as a post waiting for approval. A clip that failed or still waits for its captions is refused. `retag_live_posts` changes the text of posts on Instagram.",
   "used": "`fanops repost` made most of the posts that wait today. The access log shows none of the buttons used.",
@@ -5312,9 +4816,9 @@
   "useful": "Partly. Four addresses draw the same panel. Of the buttons, only Discover, Adopt and Promote have ever been used, by the Studio's access log."
  },
  "module:fanops.studio.app_routes_hashtags": {
-  "hash": "63b14602768f4420c709afc482754d3c9becb2d6748ff122ea4ba4999d27a0c4",
+  "hash": "3156e67e6a21f813a4e8419d6a0d19a0d4bdc604d54aaf35af0c664045542c78",
   "stage": "caption-tags",
-  "works": "One route that shows the tag catalogues.",
+  "works": "One route that shows the names of each video and their numbers on Instagram.",
   "used": "Registered at start, and opened regularly.",
   "result": "Explains held posts.",
   "useful": "Yes. It is as small as it can be."
@@ -5344,7 +4848,7 @@
   "useful": "Yes. The path check is right for a page that reads files by id. Two of its routes are copies of others."
  },
  "module:fanops.studio.app_routes_personas": {
-  "hash": "c53c84111f6c9604083042c12fee21bf0a35519150524a980165e4aedd8673c2",
+  "hash": "dcd280d7dcdb8c62bb4c759a314f3a71fbd65e7aea1a7b245b01717d35000243",
   "stage": "config",
   "works": "The Personas page and its forms.",
   "used": "Registered at start. The page is opened regularly, the edit forms have not been used.",
@@ -5384,7 +4888,7 @@
   "useful": "Yes. The checks before going live are the best guarded part of the Studio. `refresh_zernio_accounts` is called only by tests."
  },
  "module:fanops.studio.personas": {
-  "hash": "3b0f3e53fec1455460ce1da50174dfc1ffa07dabf8429ecfdcbfc522edf959a5",
+  "hash": "63a82e0279b6246e9f26806d528ceb9119477896ff3cb2f8344e89100ea4fab0",
   "stage": "config",
   "works": "The actions behind the Personas page: create, change, delete, link, and a preview that saves nothing.",
   "used": "Called by the Personas routes.",
@@ -5408,7 +4912,7 @@
   "useful": "Yes. Its path check is a second copy of the one in `app_request`."
  },
  "module:fanops.studio.views": {
-  "hash": "37fb7e2d1b6576671ea81696bf07ccf6defe200111160ee7467b1b50d9c4f617",
+  "hash": "ecd7b24666bf13e9f89e1a45c94729e0b950744924f2290fab19e9b9419c68e9",
   "stage": "studio",
   "works": "What several pages share: the ledger of a request, the status strip, the daemon banner, account names and the Personas page.",
   "used": "Used by every page.",
@@ -5432,7 +4936,7 @@
   "useful": "Yes. One sentence per channel names the next step."
  },
  "module:fanops.studio.views_hashtags": {
-  "hash": "5a1b715b571e91396eec2b8a7327e8149fb21368d9e57feb3d6832cb2ac55a4f",
+  "hash": "829bcd754049348c679a2a8ca59924554fa05b3402b8d6f74463712427b93e53",
   "stage": "caption-tags",
   "works": "What the Hashtags page shows: each video's names and the stored Instagram measurements.",
   "used": "Called by the Hashtags route.",
@@ -5504,7 +5008,7 @@
   "useful": "No. A browser tab on the same address does the same. It is 24 lines, so it costs little, and it can go with the `desktop` extra and the `--app` option."
  },
  "module:fanops.tag_activity": {
-  "hash": "22e5d7c21bfee171047f79fcf705535a61880c8bab400822853f536410ae2b6b",
+  "hash": "787d2e0bc6ca8e0d36049daa26cc34745e047c837f406a8375f47a9147eba102",
   "stage": "caption-tags",
   "works": "Counts every catalogue name on TikTok and YouTube, up to four per platform and tick, and again before a count is seven days old. A refusing platform is paused, a bad name waits a day.",
   "used": "The tick counts, `tag_line` decides with it, `doctor` and the pages show stops. Counted: [[log:tag_activity/measured]]. YouTube's key: [[toggle:YOUTUBE_API_KEY]].",
@@ -5512,9 +5016,9 @@
   "useful": "Partly. It decides every send. TikTok's number is all views a tag ever had, so it shows size and not use in recent days. It comes from an address TikTok does not document; if that goes, TikTok posts are held once their counts expire."
  },
  "module:fanops.tag_line": {
-  "hash": "6a7c25af3b5c2829ef99b9430b957e168525461c3b35a106132d556a40a691d1",
+  "hash": "0719e3edb2e8cf7004ebb5f17aeb1b037e739aa65d69b45d0f2a99f1b9598bad",
   "stage": "caption-tags",
-  "works": "Decides the three tags of a post: names from the video's catalogue that the model judged to fit this clip, of those the ones with measured activity on the post's platform, best first. Fewer than three means the post is held, with the reason. One model call per tick judges one video's clips.",
+  "works": "Decides the three tags of a post: names from the video's catalogue that the model judged to fit this clip, of those the ones with measured activity on the post's platform, best first. Fewer than three means the post is held, with the reason. One model call per tick judges one video's clips. `demand` lists the names that waiting posts need, and `log_waiting` counts these posts.",
   "used": "Every send, preview and page that shows a post asks it. Videos judged: [[log:tag_relevance/judged]]. `doctor` counts what is held.",
   "result": "Every post goes out with three tags about this clip that people use now, or it does not go out.",
   "useful": "Yes. One function decides for the send and for every page, so they cannot disagree. A failed judgement of one video does not block the others."
@@ -5664,7 +5168,7 @@
   "useful": "Yes. It is shaped after measured output, and one place serves all files."
  },
  "module:tests.conftest": {
-  "hash": "51f811389b6f313db2e744803b99c1297e282cc6c65d5312b67f6b09a456b577",
+  "hash": "56253e4b8cae08ceb8b08e5ae61e24a159bc8a56b87aa4efdd0a670e3e07ceef",
   "stage": "infra-ci",
   "works": "Prepares every test: takes away the operator's settings and keys, gives it an empty home folder, and replaces the model and the waiting times.",
   "used": "Loaded by pytest before every test. Some files also import helpers from it.",
@@ -5735,14 +5239,6 @@
   "result": "None directly.",
   "useful": "Yes. It covers the way pages, routes and templates reach each other."
  },
- "module:tests.hashtag_scrape_fakes": {
-  "hash": "3507d5bfb90502c09ea9bdfa3a0a3f9d90c3779335b1f261968ca89724278601",
-  "stage": "caption-tags",
-  "works": "Imitates a session that searches and measures tags on Instagram, with prepared posts.",
-  "used": "Imported by many test files, such as `test_fanops_hashtags`.",
-  "result": "None.",
-  "useful": "Partly. Five files need it, and its three methods are those of the Safari session. Its errors still come from the old library `instagrapi`."
- },
  "module:tests.integration.test_asr_real": {
   "hash": "5f7159c8aa48657e913e1aad4afc1088c57750973a47e6f8d4eb4bd1e5072abd",
   "stage": "transcribe",
@@ -5800,7 +5296,7 @@
   "useful": "Yes. It is the only test that runs the pages' own JavaScript. It opens pages and presses nothing."
  },
  "module:tests.tag_line_fakes": {
-  "hash": "41b78b2f2135d70d3fa15830c6885ba3fc2b3db71954f8cbb2ae8b38ecba2f0a",
+  "hash": "9e20df7053bd265e3c01b8bd758804d395146089f420aa20a19d668e1b7d5ee7",
   "stage": "caption-tags",
   "works": "Writes the three files that make a post's tags count as complete.",
   "used": "Imported by many test files, such as `test_publish_track_loop`.",
@@ -6040,7 +5536,7 @@
   "useful": "Yes. Cursor runs the same hooks and would misread the answer."
  },
  "module:tests.test_cli": {
-  "hash": "cd5ee54fcca6e29df514443324260040ef322e38437761e21a1bfaf1c6207b64",
+  "hash": "4d2c143ec5b91d0c58c1585a1caf5b14787414e9631a6e3b8d7644c206e05b38",
   "stage": "daemon-ops",
   "works": "Covers the commands as a user types them: messages, exit codes, damaged files, and the halting of a run.",
   "used": "Runs on every pull request. Most of its calls go to `cli`.",
@@ -6104,12 +5600,12 @@
   "useful": "Yes. Leftover files used to stay on the disk for ever."
  },
  "module:tests.test_config": {
-  "hash": "2baf66973169c72a9fd02aeb0bfce768bb1a91d0fb86f04d3c5f511c15632580",
+  "hash": "cc6e60bb80ae502232c75dc27449bdd0f3f944910d4daddeb4b2d98a68a58935",
   "stage": "config",
   "works": "Covers most settings: the default, what counts as on, limits, and wrong values. Two configurations must not see each other's.",
   "used": "Runs on every pull request. Most of its calls go to `config`.",
   "result": "The system behaves as its settings say.",
-  "useful": "Yes. It also pins settings that nothing reads any more, such as the corpus target, and those tests can go with them."
+  "useful": "Yes. It also pins a setting that nothing reads any more, the corpus target, and that test can go with it."
  },
  "module:tests.test_config_doc_drift": {
   "hash": "f3a26f9c3a41242672c46e6e02f6c4744b6ae0d54016394b0ad88dc8f7dff6c3",
@@ -6304,7 +5800,7 @@
   "useful": "Yes. It replaced eleven hand-made copies of the rule. `is_retired_moment` is called only by tests."
  },
  "module:tests.test_doctor": {
-  "hash": "b3e5c9b3cb5b9954e1b9c21b28e0dc8fcd044b21d4640ccc646b68ed3f642b3a",
+  "hash": "2b6b3373e48f45f4771ba195d905e5694833f4d6432648400edfd58610f1792f",
   "stage": "health",
   "works": "Covers the checks of the doctor one by one, with the outside world replaced.",
   "used": "Runs on every pull request. Most of its calls go to `doctor`.",
@@ -6382,14 +5878,6 @@
   "used": "Runs on every pull request. Most of its calls go to `studio.preview_media`.",
   "result": "A quiet failure leaves a trace.",
   "useful": "Yes. Each function that goes on after an error has to say so here."
- },
- "module:tests.test_fanops_hashtags": {
-  "hash": "8fe9e620fb3eedbe085f415ad71a5c275a68612fa6f3e7cd4628290bce42894c",
-  "stage": "caption-tags",
-  "works": "Covers the tag measurements: which names are due, what is stored, crashes in the middle, refusals by Instagram and the waiting times after them.",
-  "used": "Runs on every pull request. Most of its calls go to `hashtag_refresh`.",
-  "result": "Instagram tags keep their numbers when a pass fails.",
-  "useful": "Partly. The tests of the tick guard live code. A third goes through `refresh_store`, the old full pass with a made-up client, which nothing but tests runs."
  },
  "module:tests.test_framing_cv2_required": {
   "hash": "9cfc0b2168f5d6b2d22b3bc51eba1db18b40474cbc9ff518dc5972fb7d5aa943",
@@ -6488,7 +5976,7 @@
   "useful": "Not today. Results come from Zernio, and this path runs only by command."
  },
  "module:tests.test_hashtag_attribution_severance": {
-  "hash": "54887d3ed699637edee2a60651431130de74747c824f23fafd18527294213657",
+  "hash": "bc149f22a4552f76c571a0a0998b11136783eba8b5a02e8f3a6fc90b5e8f2f21",
   "stage": "learning",
   "works": "Checks that neither the score nor the step that asks for more clips looks at tags.",
   "used": "Runs on every pull request. Most of its calls go to `track`.",
@@ -6496,44 +5984,28 @@
   "useful": "Yes. It turns a decision of the operator into a check."
  },
  "module:tests.test_hashtag_hygiene": {
-  "hash": "aca8896079d73dff399b227693dc9d637b946bb92911cc686aef7008c3f7fa19",
+  "hash": "1cffa13dbbe8624e5f6dc456a0e32eb865df80b29b9fb3451d0250f19a035d09",
   "stage": "caption-tags",
   "works": "Checks which tags are refused by form alone: key mashing, sentences, only digits.",
   "used": "Runs on every pull request. Most of its calls go to `hashtags`.",
   "result": "No broken tag under a clip.",
   "useful": "Yes. Such a tag did go out once."
  },
- "module:tests.test_hashtag_layer_b_tombstone": {
-  "hash": "110fbfd219eafbca221c71e205710240091537c7f7cf88fc12670a06e5c3484d",
-  "stage": "infra-ci",
-  "works": "Checks that an earlier way of choosing tags stays deleted.",
-  "used": "Runs on every pull request.",
-  "result": "None directly.",
-  "useful": "Partly. It guards an absence. The rule it protects is covered by `test_tag_line`."
- },
  "module:tests.test_hashtag_page": {
-  "hash": "40fc59b594e8eefea8f26fb62d5ced274b689f1d4adcd98ef680419545ffa8d4",
+  "hash": "3f2327fbe47521d315a085734f1e5170c2bb744e6eebfec47bbf8ee3ee205519",
   "stage": "caption-tags",
-  "works": "Checks the Hashtags page: videos, stored numbers, missing or damaged data, and that opening it sends nothing out.",
+  "works": "Checks the Hashtags page: videos with their names, stored numbers, missing or damaged files, and that opening it sends nothing out.",
   "used": "Runs on every pull request. Most of its calls go to `hashtags`.",
   "result": "None directly.",
   "useful": "Yes. The checks that the ban list is gone have done their job."
  },
- "module:tests.test_hashtag_platform_truth": {
-  "hash": "b2390bdf6390b9454d79182aeeed6acdcc07749baf0a5d8f9fdb22cef7c63e90",
-  "stage": "infra-ci",
-  "works": "Contains only a note that its tests were removed.",
-  "used": "Collected by pytest on every pull request, and empty.",
-  "result": "None.",
-  "useful": "No. Delete it."
- },
  "module:tests.test_hashtags": {
-  "hash": "bd62f9195bba3dd546e770eb16a69268b9abb10dadf8518f6abab4d45dcf7c67",
+  "hash": "0c8482df643628090df176a711b6aa4be39623053e40113f272c1591405c7e1e",
   "stage": "caption-tags",
   "works": "Checks reading the stored tag numbers, broken entries, and the order by likes.",
   "used": "Runs on every pull request. Most of its calls go to `hashtags`.",
   "result": "A broken entry never counts as a number.",
-  "useful": "Yes. The constant `STORE` is left over."
+  "useful": "Yes. Every held Instagram post waits for these numbers."
  },
  "module:tests.test_health": {
   "hash": "3a772f54d7f689b10d45b9e994820edb0f34d5f98269512a582bb68e7e574278",
@@ -6631,30 +6103,6 @@
   "result": "The same clip never gets two ids.",
   "useful": "Yes. A changed id would create every clip and post a second time."
  },
- "module:tests.test_ig_graph_activity": {
-  "hash": "e30b8def9e29f7092644e3bd0e5345ac88278d1ffcdbe1990f6edc9bbbb00ccd",
-  "stage": "caption-tags",
-  "works": "Checks measuring tags through Meta's official search: stored id, quota, missing token, and the handover to Safari.",
-  "used": "Runs on every pull request. Most of its calls go to `tag_activity`.",
-  "result": "Most Instagram tags get their numbers without a browser.",
-  "useful": "Yes. It also proves that the token never reaches a log or a message."
- },
- "module:tests.test_ig_hashtag_scrape": {
-  "hash": "6f8ba76a0e244a50ff6324e7bcdf5a991e57246ad3de9696385ebe8f74af62b9",
-  "stage": "caption-tags",
-  "works": "Checks measuring a tag on Instagram: which posts count, what a refusal does, and how Safari is used.",
-  "used": "Runs on every pull request. Most of its calls go to `ig_hashtag_scrape`.",
-  "result": "Instagram tags get honest numbers.",
-  "useful": "Yes. The rule that a refusal stops the pass protects the account."
- },
- "module:tests.test_ig_web_scrape": {
-  "hash": "97ae0a09ae54479bceaac9640e91b2b22d181feffe37b55ce63b64f117ced5d0",
-  "stage": "caption-tags",
-  "works": "Checks how Safari is driven: which window is used, when it is opened again, what counts as logged out, and the keyword search.",
-  "used": "Runs on every pull request. Most of its calls go to `ig_safari_shell`.",
-  "result": "Instagram numbers are read without risking the login.",
-  "useful": "Yes. Reloading a page costs the login, and the tests keep the code from doing it. Four of the calls belong to a session class that only a command uses."
- },
  "module:tests.test_imported_insights": {
   "hash": "d52dea6e28627996c264a70731fa2676883c1642e0d23d12a3bbc0bacf3745c8",
   "stage": "metrics",
@@ -6720,12 +6168,12 @@
   "useful": "Yes. Without the mark such a test would run on pull requests without its tools."
  },
  "module:tests.test_internal_prints_routed": {
-  "hash": "1a65af6b13dcce7fda1738145020548336229c42a6173c6080a7e4a092a88914",
+  "hash": "2c1e4181b52809176ed6095ddf914642cb88bf2108906d94a7eddb0cb40c1fdb",
   "stage": "health",
-  "works": "Checks that two reports write to the log instead of printing.",
-  "used": "Runs on every pull request. It calls the tag refresh and the ledger.",
+  "works": "Checks that a failed clean-up of a clip's file is written to the log.",
+  "used": "Runs on every pull request. It calls the ledger.",
   "result": "None directly.",
-  "useful": "Partly. ruff refuses a print by itself. What stays is that both failures leave a line."
+  "useful": "Partly. ruff refuses a print by itself. What stays is that the failure leaves a line."
  },
  "module:tests.test_keyframe_collision": {
   "hash": "e31cf464dbf3bf568ae82cab46fc3441e8bee605c3110bc70577f97d3683f12b",
@@ -6976,11 +6424,11 @@
   "useful": "Not today. Reading posts through Meta happens only by command, and `set_ig_user_id` is called only here."
  },
  "module:tests.test_meta_graph": {
-  "hash": "20c3dcbfd6a046e4caf04c1b57a88dcf1981e8f7de221043d3f4d5792db2a75e",
+  "hash": "ce0eca428057499974c496f0796df1367d3ecb0d5e3b993004bdbe451355b1c5",
   "stage": "caption-tags",
-  "works": "Checks asking Meta for a tag and its best posts, and each kind of refusal.",
+  "works": "Checks asking Meta which hashtags count, for a tag's id, and each kind of refusal.",
   "used": "Runs on every pull request. Most of its calls go to `meta_graph`.",
-  "result": "Most Instagram tags are measured this way.",
+  "result": "The names of the next posts are measured this way.",
   "useful": "Yes. It tells a used-up quota from a tag that does not exist."
  },
  "module:tests.test_meta_graph_contract": {
@@ -7200,7 +6648,7 @@
   "useful": "Partly. The name says test and it is a helper. It also calls `apply_auto_corpus`, which no running code uses."
  },
  "module:tests.test_persona_legibility": {
-  "hash": "80fce30ed8b439333338fcb5f70b39ba5d94591637c4e25469a8b0cc1b081d6d",
+  "hash": "2e12b606364d5a4b324d98ecff911a060785a218052157dc0edc67b631dbf215",
   "stage": "config",
   "works": "Checks that a persona card shows its three zones and that a form saves one field.",
   "used": "Runs on every pull request. Most of its calls go to `persona_store`.",
@@ -7216,7 +6664,7 @@
   "useful": "Yes. It changes each setting and looks for a change in the result."
  },
  "module:tests.test_persona_lever_editor_parity": {
-  "hash": "6e5997ded84e6ac0f95a1b8592fcff1810cc1a864487ec1f483e655a34087012",
+  "hash": "8e9e51a8a3acd52499a5c74aa38b4e9d2131e8686d3fc18527898b61dbc8eab7",
   "stage": "config",
   "works": "Checks that every setting shown in the editor is really saved.",
   "used": "Runs on every pull request. Most of its calls go to `persona_levers`.",
@@ -7224,7 +6672,7 @@
   "useful": "Yes. It goes through the real save function for each field."
  },
  "module:tests.test_persona_lever_exposure": {
-  "hash": "1394249eecc1d45ae211e6e34b7ce604040dc347477d123422c7593171f69211",
+  "hash": "3baa70630042bd78900d33a6bf21faf8960440ee81d9f510ff53688dcb4c19d4",
   "stage": "config",
   "works": "Checks that the editor shows the exact words a persona's settings put into the prompts.",
   "used": "Runs on every pull request. Most of its calls go to `persona_directives`.",
@@ -7232,7 +6680,7 @@
   "useful": "Yes. The text comes from the same function as the prompt, and the test proves it."
  },
  "module:tests.test_persona_lever_observability": {
-  "hash": "072ca13771db80b66cd4c65159228317f0009db56a64ace2ded9480f95eef823",
+  "hash": "2d6a7073bac2e28576eb2842c1acc10b9cd53e17ec15f2e8ec602afcc81dc1c2",
   "stage": "config",
   "works": "Checks that every sentence built from a persona names the setting it comes from.",
   "used": "Runs on every pull request. Most of its calls go to `persona_levers`.",
@@ -7248,7 +6696,7 @@
   "useful": "Partly. It pins exact text, so every wanted change breaks it."
  },
  "module:tests.test_persona_levers": {
-  "hash": "de22b46989af8ce1df455368bf73a4ecfbd027eca623a2b24dfa1869316f7069",
+  "hash": "423e5a039941ecb8ed760ae2674fa6b5bd7c4cec447b480ebaff915a762bc46d",
   "stage": "config",
   "works": "Covers the settings of a persona: building the text, limits, wrong values, and saving.",
   "used": "Runs on every pull request. Most of its calls go to `persona_directives`.",
@@ -7728,7 +7176,7 @@
   "useful": "Yes. It also checks that no page ranks tags, which is a rule of the operator."
  },
  "module:tests.test_retag_live": {
-  "hash": "62fc8629b3edd8e11991ca255256cdd73eb9102d6a5d87d014362688de7296fc",
+  "hash": "3ce0881d415f5396f2fd0e7e32da5201d6276eea8512cb8dc293b383f566c19e",
   "stage": "caption-tags",
   "works": "Checks changing the tags on posts that are already live: in place on Instagram, skipped when done or held.",
   "used": "Runs on every pull request. Most of its calls go to `studio.actions_crosspost`.",
@@ -7888,10 +7336,10 @@
   "useful": "Yes. It also covers the time limit, which grows with the length of the video."
  },
  "module:tests.test_skill_drift": {
-  "hash": "a0fd141c9b3bbab04753896c208eb3a9a80f3736ad247bebe162405e55f53017",
+  "hash": "6c8dce3204bf54c5f80494ef60d519655a543a5de1e8ded37206559a48afa7df",
   "stage": "infra-ci",
   "works": "Compares the written guide on hooks and tags with the constants in the code.",
-  "used": "Runs on every pull request. Most of its calls go to `hashtags`.",
+  "used": "Runs on every pull request. It reads the guide, `prompts`, `tag_line` and `tag_activity`.",
   "result": "An AI session does not follow old rules.",
   "useful": "Yes. Guides go out of date without anybody noticing, and this one is read before every change to captions."
  },
@@ -7950,22 +7398,6 @@
   "used": "Runs on every pull request; its parts with real tools run only at night. Most of its calls go to `ingest`.",
   "result": "None so far.",
   "useful": "Unproven. The threshold has never been reached by a video of this catalogue."
- },
- "module:tests.test_source_tag_lock": {
-  "hash": "459b647d2bac88f3d5230cb40aa8941bce3f04d07a335d9ca0c2fe0f7999fad5",
-  "stage": "caption-tags",
-  "works": "Checks how a video's names are chosen and ranked by recent Instagram likes, twelve at most.",
-  "used": "Runs on every pull request. Most of its calls go to `hashtags`.",
-  "result": "Tags that people look at now are preferred.",
-  "useful": "Yes. `lock_from_shortlist` is called only here and can go with its tests."
- },
- "module:tests.test_source_tags": {
-  "hash": "174ad93bb03a634e83c8c18a17303a6d10b6d37147e6cbab2ce12539a9255feb",
-  "stage": "caption-tags",
-  "works": "Covers finding a video's tag names: suggestions by the model, search, measuring, stopping and going on later.",
-  "used": "Runs on every pull request. Most of its calls go to `source_tags_sidecar`.",
-  "result": "Each video gets names that fit it.",
-  "useful": "Yes. It is the largest test file. `hydrate_locks_from_known` and `known_lock` are called only here."
  },
  "module:tests.test_source_titles": {
   "hash": "51c93e14ec60a55b972741dbb58aeeefc5a048f321bace07106bdc8fb57f2ed0",
@@ -8256,7 +7688,7 @@
   "useful": "No. Nothing opens the panel any more. The saving it tests is covered by `test_studio_personas`."
  },
  "module:tests.test_studio_personas": {
-  "hash": "33d6e393b1ab56acc9deebcab3c0155f5a7aefc345efc2ff2b328d4d891eab67",
+  "hash": "bd79b579e70f9877fa30393af576a37670ac197307bd86969111a47864ea2ba1",
   "stage": "config",
   "works": "Checks the Personas page and its actions: create, change, delete, link, and a clear message for wrong input.",
   "used": "Runs on every pull request. Most of its calls go to `studio.personas`.",
@@ -8304,7 +7736,7 @@
   "useful": "Partly. Pages are needed. The filter by upload is hardly used."
  },
  "module:tests.test_studio_reburn_hook": {
-  "hash": "353d413c24ef9af2824b0b3656d7a8e570ebae254613aaa9029f0494bf84b2c3",
+  "hash": "d2a60e85edee332913c8e9ef8d7cb3ca5801bde7cc8072d04ea57b9f276fc49d",
   "stage": "clip-render",
   "works": "Checks changing a hook and burning it again, and that a failed render keeps the old one.",
   "used": "Runs on every pull request. Most of its calls go to the Studio.",
@@ -8376,7 +7808,7 @@
   "useful": "Partly. Approving by row or column has no use while a clip has one owner."
  },
  "module:tests.test_studio_review_preview": {
-  "hash": "d445194b744e58c09aa44473296fde51d32035086768516bc7ac3ce9509a1ff5",
+  "hash": "3c47cdf33f9ccd6d1bdc1d4b895f8820627830e60212d3b752dbaa96173cce96",
   "stage": "review",
   "works": "Checks that a card shows the clip beside the hook and caption of each account.",
   "used": "Runs on every pull request. Most of its calls go to the Studio.",
@@ -8416,7 +7848,7 @@
   "useful": "Partly. The first test reads JavaScript as text. The browser test would be the right place for it."
  },
  "module:tests.test_studio_tag_consistency": {
-  "hash": "2656516d35efd37dd63061b58d2bda9d1be99bd42c3699c523224ac1dc1ed76c",
+  "hash": "b85572113ad052c8bf5fa90780cc36067a0f8739db497dec2ad1f51fb2fe5669",
   "stage": "caption-tags",
   "works": "Checks that every page shows the three tags that will be sent, with their numbers, or the reason why a post is held.",
   "used": "Runs on every pull request. Most of its calls go to the Studio.",
@@ -8448,7 +7880,7 @@
   "useful": "Yes. It is input from outside, and the path checks are tested hard."
  },
  "module:tests.test_studio_views": {
-  "hash": "b617cade7a63d29acc57fc8b772ce9411c7af9a5bf8753b09a6d659120775d45",
+  "hash": "661d67b07ed87c6d8aab94a708328d05e7a3f4a1426ff349497933cea5615dea",
   "stage": "studio",
   "works": "Covers what the pages compute: groups on Review, rows on Schedule and Results, previews, and broken data.",
   "used": "Runs on every pull request. Most of its calls go to `accounts`.",
@@ -8480,7 +7912,7 @@
   "useful": "Yes. The count proves that the map leaves out no function. Its judgements rest on people reading code."
  },
  "module:tests.test_tag_activity": {
-  "hash": "2557732b1647a2c8116b527c19890c45618c5bf39a0d38497a78adc22bae73b2",
+  "hash": "e214a37528bc8d06969af12dd802e08a09d90c1ec96b9d78be1bde10ebfe13e3",
   "stage": "caption-tags",
   "works": "Covers measuring how active a tag is: TikTok's page, YouTube's search, Instagram's likes, failures and waiting times.",
   "used": "Runs on every pull request. Most of its calls go to `tag_activity`.",
@@ -8488,7 +7920,7 @@
   "useful": "Yes. Every TikTok post waits for this number. The answers are modelled on real ones from TikTok."
  },
  "module:tests.test_tag_line": {
-  "hash": "53a05cd8a48af8e825e76dec4d192e079677e4a13b7532a0db3643dcf2f8f7ef",
+  "hash": "2b2242a0585bc4f749c14eb8b664f4cbb6ed43999f0ae93d7428f2c8dc0948ac",
   "stage": "caption-tags",
   "works": "Covers the rule of three tags: named by the clip, active on the platform, best first, and otherwise the post is held.",
   "used": "Runs on every pull request. Most of its calls go to `tag_line`.",
@@ -8672,7 +8104,7 @@
   "useful": "Yes. No channel is connected yet, and this is what makes the first one a small step."
  },
  "module:tests.test_zernio": {
-  "hash": "c451c4b4d26a1f1f909d2d5727d5b687799916371d7067a778a57affd37a9af7",
+  "hash": "7f6fb46dab7caa1663d0863121b1dd9ec0e730a64e6dde909c77f954a7e3fa39",
   "stage": "publish",
   "works": "Checks one send through Zernio: the form of the request, the answer, a refused key, and a missing id.",
   "used": "Runs on every pull request. Most of its calls go to `post.zernio`.",
@@ -8832,9 +8264,9 @@
   "useful": "Yes. Loading it afterwards is what made the page quick."
  },
  "route:GET /hashtags": {
-  "hash": "ce0c85f181b27199c9f0582d51fbd2ca7ea7fd5e2fda3070618b0d48152515ef",
+  "hash": "4f723badb52c7749da6b5d4e2e401de8025550b32c0379248d1b1a4880238210",
   "stage": "caption-tags",
-  "works": "Shows each video's tag catalogue with its measured numbers and what is missing.",
+  "works": "Shows each video's names and the numbers of the names on Instagram.",
   "used": "In the menu, and opened regularly.",
   "result": "Explains why a post is held for missing tags.",
   "useful": "Yes. Tags hold posts back more often than anything else, and this is where the reason can be seen."
@@ -9384,7 +8816,7 @@
   "useful": "No. Every account is linked to a record already. The move is over."
  },
  "route:POST /personas/niche": {
-  "hash": "6567376af655d196daef9b1ba16a01dbcada1f03ab0886ec77cad5301da438fc",
+  "hash": "894cdbc9e3aaba427a178f111cffb30fe231c38f12d702b6908e45de333eaa33",
   "stage": "config",
   "works": "Saves only a persona's niche terms.",
   "used": "Form on the Personas page. The Studio's access log, kept since July 2026, shows no use of it.",
@@ -9903,29 +9335,21 @@
   "result": "A broken login or key is visible at once.",
   "useful": "Yes. The page needs no probe of its own."
  },
- "store:00_control/graph_hashtag_cache.json": {
-  "hash": "48af5f4d29f42806b329d11660602396c4ccb0f382654b4e906f0564f81a77cc",
-  "stage": "caption-tags",
-  "works": "The ids Meta gave to tag names, and what Graph measured for them.",
-  "used": "Read and written by the tag refresh and by the search for each video's `lock`.",
-  "result": "Saves lookups from a small weekly quota.",
-  "useful": "Yes. Meta allows few new names per week, so each id is worth keeping. The number beside it, `graph_metric`, decides nothing."
- },
  "store:00_control/hashtags.json": {
-  "hash": "8199cc971b2db776e138fd132662ce5d460d12306634a7ca8d901430852d6212",
+  "hash": "24b7ab6597dca36a5a0ef810b3c7bc9a733ef85aa599cd6caf64e5298ee8c804",
   "stage": "caption-tags",
-  "works": "Like counts and activity of Instagram tags, with the time of each measurement.",
-  "used": "Written by the tag refresh, read when tags are chosen and by the Hashtags page.",
+  "works": "For each Instagram name that was asked for: when, the most likes of a Reel from the last seven days with its own date, and a failed try.",
+  "used": "Written by `measure_instagram`, read when tags are chosen and by the Hashtags page.",
   "result": "Decides which Instagram tags may be used.",
-  "useful": "Yes. An Instagram post is held unless three of its names have a fresh number here. At most thirty names get one per week."
+  "useful": "Yes. An Instagram post is held unless three of its names have a fresh number here."
  },
  "store:00_control/hashtags.lock": {
-  "hash": "b82dc80d4826d7aeae13a33d378254c554ba8c8a63a0bc7a61aeb16f8b05b939",
+  "hash": "d64b462078c3b4e6ecb7ae1f83a216def3b122fbc4d574ad80c728112667d465",
   "stage": "caption-tags",
-  "works": "The lock for a tag refresh.",
-  "used": "Taken without waiting. A second refresh gives up at once.",
+  "works": "The lock around each change of `hashtags.json`.",
+  "used": "Taken for a moment whenever a name is measured.",
   "result": "None directly.",
-  "useful": "Yes. Two refreshes would spend the same quota twice."
+  "useful": "Yes. A change reads the file again under it, so no number is lost."
  },
  "store:00_control/hook_rerender.json": {
   "hash": "a37c1cc7a554fb7a81fe7cfbc7e0db47960f8d9b8cc0ed2b3f270f642c9f944d",
@@ -10023,29 +9447,13 @@
   "result": "None.",
   "useful": "No. The command can no longer pick out a part of the posts."
  },
- "store:00_control/scrape_chrome/{}/SingletonLock": {
-  "hash": "4285ff39ded7520efaca4757c4d422ecbf8306982f0cb03d55af50daef4aa489",
-  "stage": "caption-tags",
-  "works": "The lock of a Chrome profile that an older version used for measuring.",
-  "used": "Read only when leftover Chrome processes are stopped.",
-  "result": "None.",
-  "useful": "No. Safari does this work now. The old profiles still take space on the disk."
- },
  "store:00_control/source_tag_locks.json": {
-  "hash": "c2a93738b353c434e19511870a24db0babd7676d8aebecc9d4f54b41d0297665",
+  "hash": "c126885fb549c6bccfdcd1c52d27716ca6982f80d382dfe9cf23b6806eb2540e",
   "stage": "caption-tags",
-  "works": "For each video: the names the model proposed (the catalogue), their measurements, and the older `lock`.",
-  "used": "Written by the source walk, read when tags are chosen and by the Hashtags page.",
-  "result": "The names a clip may be tagged with.",
-  "useful": "Yes. No post can be sent without its catalogue. The `lock` in it no longer decides any posted tag."
- },
- "store:00_control/source_tag_locks.json.lock": {
-  "hash": "dadaae8341166515ba57473ac43780da1f7b2a24a1de63c383140e4d2555ec8c",
-  "stage": "caption-tags",
-  "works": "The lock for that file.",
-  "used": "Taken for every change to one video's row.",
+  "works": "The older file with the names of the videos and lists that decided nothing.",
+  "used": "`convert_locks` reads it once, when the keeper migrates. Nothing writes it.",
   "result": "None directly.",
-  "useful": "Yes. The daemon and `hashtags renominate` both write it."
+  "useful": "Not today. Its names stand in `tag_catalogue.json`. It stays until the old files are cleaned up."
  },
  "store:00_control/strip_metrics.json": {
   "hash": "35489dab65e80c327562df2bc6eb49714d5fdb2e95cd81e5dfca355099732b40",
@@ -10064,7 +9472,7 @@
   "useful": "Yes. Several actions still leave no line, such as caption edits and single moves."
  },
  "store:00_control/tag_activity.json": {
-  "hash": "1175a89a6523c3616f7029035001a66852985f9507d823e8b96cd530d1a81f41",
+  "hash": "5f64441aa1cdd06ac92fb205d877d1abb0a4ff611be96b3fa2ff1e52363f189b",
   "stage": "caption-tags",
   "works": "For each tag TikTok's view count and YouTube's number of new videos, with the reason when a tag cannot be measured.",
   "used": "Written by the activity pass, read when tags are chosen.",
@@ -10640,20 +10048,12 @@
   "useful": "Yes. It costs nothing."
  },
  "subprocess:fanops.ig_hashtag_scrape._safari_osascript": {
-  "hash": "24a8d28deb4fb85f00a47a950b98779fcd94414a5328522b9473851bd0f1769f",
+  "hash": "4a80b8312cd765de941dc07559423d9b5d78a63d88397f13b2a11db906e77ae7",
   "stage": "caption-tags",
   "works": "Runs `osascript` to drive Safari: open a page, run a script in it, read the answer.",
   "used": "Under every Instagram measurement and caption edit.",
   "result": "Like counts and corrected captions.",
   "useful": "Yes. It uses the operator's own login, so no password is stored anywhere."
- },
- "subprocess:fanops.ig_hashtag_scrape.stop_scrape_chrome": {
-  "hash": "4285ff39ded7520efaca4757c4d422ecbf8306982f0cb03d55af50daef4aa489",
-  "stage": "caption-tags",
-  "works": "Asks `ps` for leftover Chrome processes of the old measuring method and ends them.",
-  "used": "Called each time an account's Safari is made ready for measuring.",
-  "result": "None.",
-  "useful": "No. Safari has replaced Chrome. The code and the old Chrome profiles on the disk can go."
  },
  "subprocess:fanops.ingest.download_url": {
   "hash": "1e873b71694b39a37fbb20c6d7abd499570067986891f2e4ff0e1c816711d63e",
@@ -10688,7 +10088,7 @@
   "useful": "Yes. Hooks that ignore the picture were the reason for it."
  },
  "subprocess:fanops.llm._claude_json_meta._attempt": {
-  "hash": "a5a896243972cd6684fae92442c0e6e455abccc9ddaeb65b1f0a536253be46a8",
+  "hash": "a62791efe86f7000af92bcd9d66d4e0234ed3ec1adbcfc4fe93ef54320b80cf4",
   "stage": "moments",
   "works": "Runs `claude -p` with a prompt, pictures and an answer format, in safe mode and with a time limit.",
   "used": "Every moment, hook, caption, tag name and relevance judgement goes through it.",
@@ -11039,14 +10439,6 @@
   "result": "A new video becomes visible to transcription in the same tick.",
   "useful": "Yes. Keeping it apart from the slow copy keeps the lock short."
  },
- "tick:judge_relevance_if_due": {
-  "hash": "e846700763a413fb0d256104bc6adae471546f0a7fca334b154e4025e971842d",
-  "stage": "caption-tags",
-  "works": "Takes the source whose unsent post is due soonest and asks the model, in one call, which of its catalogue names each unsent clip really mentions.",
-  "used": "Every pass, one source at a time. In the log: [[log:tag_relevance/judged]].",
-  "result": "Tags are about the clip and not only about the video it came from.",
-  "useful": "Yes. It is what makes the three tags specific."
- },
  "tick:learn_pass": {
   "hash": "32a2d4092f6a177767e8f92cd1018c2e5d9002d295205c6d6509a0cb4d54debe",
   "stage": "metrics",
@@ -11054,22 +10446,6 @@
   "used": "Every pass on a live system. The switch is off: [[log:learn/amplify_skipped]].",
   "result": "Brings views and likes back. Nothing that is made changes because of them.",
   "useful": "Partly. The measuring half works. The other half has never been switched on, so results do not influence new clips."
- },
- "tick:lock_ready_sources": {
-  "hash": "537085175464c1508868408b8b6d2bf0e356356fc711c1bb8a8e48c2db0c6ab6",
-  "stage": "caption-tags",
-  "works": "Walks transcribed sources, newest first, and finishes one source's tag names per pass: the model proposes names, the meters are read, the list is locked.",
-  "used": "Every pass, after production. In the log: [[log:source_tags/scrape_unfinished]].",
-  "result": "Gives each video the catalogue of names its clips may be tagged with.",
-  "useful": "Partly. No post can be sent without three names from this catalogue. The search in Safari that follows only builds the `lock`, which decides no posted tag."
- },
- "tick:measure_activity_if_due": {
-  "hash": "30c16a93d6739ff3f6f5eadd413ce21a53aa8d22a6010937d125fe7072eae13f",
-  "stage": "caption-tags",
-  "works": "Reads the recent activity of a few due tags per pass on TikTok and YouTube, and records the reason when a tag cannot be measured.",
-  "used": "Every pass. Measured: [[log:tag_activity/measured]]; not measurable: [[log:tag_activity/unmeasured]].",
-  "result": "Lets a TikTok post go out only with tags that people use now.",
-  "useful": "Yes. It is the gate in front of every TikTok post. YouTube's key is [[toggle:YOUTUBE_API_KEY]]; without it nothing is counted there."
  },
  "tick:paused": {
   "hash": "460a3012bda9f3bf1f773d1d78721ce1653b6b6cc785c482072a02cb8f8fd725",
@@ -11102,30 +10478,6 @@
   "used": "At the start and at the end of every loop tick.",
   "result": "The Studio's status strip loads without calling anyone.",
   "useful": "Yes. It moved slow probes out of page loads. Running it twice per tick costs one extra probe of each vendor."
- },
- "tick:refresh_store_if_due": {
-  "hash": "d160caacc3397b3aa149d22980893441c6e5d4041e7d61aed85c8e81e70bc7e6",
-  "stage": "caption-tags",
-  "works": "At most twice a day, measures Instagram tag names over the Meta Graph API and then through Safari, those that unsent posts need first.",
-  "used": "Every pass; most return early. In the log: [[log:hashtags/store_refreshed]], and stopped: [[log:hashtags/store_refresh_aborted]].",
-  "result": "Provides the like counts that decide whether an Instagram tag may be used.",
-  "useful": "Partly. Instagram posts are held without it. It gives at most thirty names a number per week, far fewer than the waiting posts could use."
- },
- "tick:reserve_seat_for_demand": {
-  "hash": "f5b62fd5f050845f79c51e94a06c965c785d5baa1b4c1b3abe087cc47e16d3e9",
-  "stage": "caption-tags",
-  "works": "When an unsent Instagram post waits for a tag name to be measured and quota allows, reserves this tick's one Safari visit for it, ahead of the source-tag walk.",
-  "used": "Every pass, before the pipeline. In the log: [[log:hashtags/seat_to_demand]].",
-  "result": "Posts that are held for a missing tag count are served first.",
-  "useful": "Yes. It gives the scarce visit to the tag that unblocks a post."
- },
- "tick:reset_safari_tick_slot": {
-  "hash": "834fdd6d30df3353e5feea3d6b8573cd61193abc49963118cd6ec426939fbda1",
-  "stage": "caption-tags",
-  "works": "Clears the flag that says Safari has already been used in this tick.",
-  "used": "Start of the pass. One Safari visit is allowed per tick, whichever part of the code takes it.",
-  "result": "Keeps Instagram measurement at a pace that does not look automated.",
-  "useful": "Yes. Without the reset the process would stop measuring after its first visit."
  },
  "tick:run_all": {
   "hash": "5832707a80b188148ad95a5e8b382200abdbbc37033f71a6bc6d510eeb9e834d",
@@ -11255,14 +10607,6 @@
   "result": "Protects recent renders from a clean-up.",
   "useful": "Partly. The command has an option for the same number, and nobody has set the variable."
  },
- "toggle:FANOPS_HASHTAG_SCRAPE_COTAG_ENQUEUE": {
-  "hash": "05de34fab6c6158106275acb7be826cecf2c0489e628dfde5f1cd23df88519c9",
-  "stage": "caption-tags",
-  "works": "How many new names, seen beside a measured tag, may join the queue in one refresh pass.",
-  "used": "It is [[toggle:FANOPS_HASHTAG_SCRAPE_COTAG_ENQUEUE]], so the default applies.",
-  "result": "Adds names to `hashtags.json` that no post can use.",
-  "useful": "No. It limits the old search for new tags, which only tests still start."
- },
  "toggle:FANOPS_HASHTAG_SCRAPE_DELAY": {
   "hash": "4b7a6c65429d9e0c729285be9901a9ff0b11a7fef9d8860c4ad81046cd759171",
   "stage": "caption-tags",
@@ -11270,22 +10614,6 @@
   "used": "It is [[toggle:FANOPS_HASHTAG_SCRAPE_DELAY]], so the default applies. Every Safari request waits by it.",
   "result": "Keeps the accounts that measure tags from being locked.",
   "useful": "Yes. An account was locked while this pacing was missing. The value 0 switches it off, which nobody should do."
- },
- "toggle:FANOPS_HASHTAG_SCRAPE_PARALLEL": {
-  "hash": "90a5ae54a18abaf9bef21258cf654e804c99ec633dd5401a9c7649ee8e9a1a30",
-  "stage": "caption-tags",
-  "works": "Read once per refresh pass, and the value is thrown away. Measuring is sequential.",
-  "used": "The code says so itself: the read was kept and the value is unused.",
-  "result": "None.",
-  "useful": "No. The setting, its accessor, its parser default and its test can go."
- },
- "toggle:FANOPS_HASHTAG_SCRAPE_TRY_CAP": {
-  "hash": "6f10023b0bde940dc2b65ea4f8dde5a81f256deb5ab4ce7a665599f348936c00",
-  "stage": "caption-tags",
-  "works": "The most tag names one Instagram account may try in one refresh pass. A misspelled value keeps the default.",
-  "used": "It is [[toggle:FANOPS_HASHTAG_SCRAPE_TRY_CAP]], so the default applies. The daily request budget is a separate limit in the scrape policy.",
-  "result": "Keeps one pass from using up an account.",
-  "useful": "Yes. Measuring too fast has already cost an account a lock, so a hard ceiling per pass is worth having."
  },
  "toggle:FANOPS_IG_SCRAPE_USER": {
   "hash": "de79e5b7a5795861d4a216339075f43b0069fff1d5d0d75fa4e93b08f6c59f85",
@@ -11326,14 +10654,6 @@
   "used": "It is [[toggle:FANOPS_LLM_MODEL]]. `resolve_llm_model` is its only reader.",
   "result": "Decides the quality and the cost of every hook and caption.",
   "useful": "Yes. It allows a quick change of model for everything, and the defaults are right for normal work."
- },
- "toggle:FANOPS_LOCK_TAGS_PER_PASS": {
-  "hash": "f78c970693375eb2a04ac71c6f8b0ed025104d8bed0bcde2600463aebac47115",
-  "stage": "caption-tags",
-  "works": "How many names of one video are measured in one pass before the walk stops for this tick. It never exceeds the refresh cap.",
-  "used": "It is [[toggle:FANOPS_LOCK_TAGS_PER_PASS]], so the default applies. `ensure_source_lock` reads it.",
-  "result": "Spreads the work on one video's catalogue over several ticks.",
-  "useful": "Partly. It keeps a new video from spending a day's requests at once. The search it limits only builds the `lock`, which decides no posted tag."
  },
  "toggle:FANOPS_MAX_POSTS_PER_ACCOUNT_PER_DAY": {
   "hash": "c8f5d746bcbd025332d412d176b3f8cd5666fe8df480276c2660e1b6376e9f52",
@@ -11536,7 +10856,7 @@
   "useful": "Yes. It costs three lines, and it lets the publishing client be tested without the network."
  },
  "workflow:ci-e2e.yml": {
-  "hash": "aec57ad914f0949ac8d163ff42cc3148a82d1701ee6a3f9eb21abc9648cbbaa2",
+  "hash": "bd880cfa0c58c531296efdcb163b06306ab5ad71bfbc86e2057d82fd2d10d864",
   "stage": "infra-ci",
   "works": "Runs at 04:00 UTC or by hand. One job runs the integration suite on real ffmpeg, whisper and speech synthesis; another runs the launchd tests on a Mac.",
   "used": "The only place where the integration tests run in full. It never runs on a pull request.",
@@ -11544,7 +10864,7 @@
   "useful": "Partly. It finds breakage that unit tests cannot, but a red run gates nothing, and some of its failures are GitHub having no Mac to give."
  },
  "workflow:ci.yml": {
-  "hash": "4eabb826a3e2814b95fe0225ffa72e5a3d038fd1802089d3c80194d7b6727a53",
+  "hash": "7acb9967aa40e03516728b77e23e5c27a21525d7ae45e745870667e82de1a2f0",
   "stage": "infra-ci",
   "works": "Runs on every pull request and every push to main. Four parallel jobs: unit, render smoke, studio smoke and an advisory base install. A newer push cancels the run before it.",
   "used": "GitHub requires unit, render smoke and studio smoke before a pull request can merge, and a merge is a deploy.",
@@ -11560,17 +10880,17 @@
   "useful": "Partly. The check matters, since production transcribes with these packages, but a red run stops nothing and it has stayed red for several nights in a row. It would be safer as a second job of `ci-e2e.yml`, with one place to look."
  },
  "module:fanops.host": {
-  "hash": "9a7dc4d4c7124a6a533adffeb0fe06f5b94a288a1f02c56fad0290342ea47e98",
+  "hash": "7d100105a816c86a842da5f6e5eb61c5559a364e12aa50422f14114837c1e907",
   "stage": "config",
-  "works": "One class, `Host`, for everything outside this process: starting programs, making requests, reading the clock, pausing, naming the platform.",
+  "works": "One class, `Host`, for everything outside this process: starting programs, making requests, reading the clock, pausing, naming the platform. `_IPv4Only` is how it reaches Meta.",
   "used": "`Config` makes one and carries it as `cfg.host`. The code that still starts programs or makes requests by itself moves over to it step by step.",
   "result": "None directly. What the system asks of the Mac and the network goes through here, so a test can answer in its place.",
   "useful": "Yes. Code that takes `cfg` needs nothing replaced to be tested."
  },
  "class:fanops.host.Host": {
-  "hash": "9165cb0bde8bc3ad3124a294bf04424233048e7e4fe655e2baa8a3b72280aada",
+  "hash": "c60efebf44acda19bbd32fce411e72dbc3c6841b811690b79f97000c581f5d77",
   "stage": "config",
-  "works": "`run` starts a program with a time limit and returns its exit code and text. `http` is a session that opens a new connection for each request. `now`, `monotonic` and `sleep` are the clock. `draws_text` keeps ffmpeg's answer whether it can draw text.",
+  "works": "`run` starts a program with a time limit and returns its exit code and text. `http` is a session that opens a new connection for each request and reaches Meta over IPv4. `now`, `monotonic` and `sleep` are the clock. `draws_text` keeps ffmpeg's answer whether it can draw text.",
   "used": "One per `Config`.",
   "result": "None directly.",
   "useful": "Yes. A program that is killed at its limit leaves one line with its name, and never its arguments."
@@ -11616,9 +10936,9 @@
   "useful": "Yes. A test neither waits nor replaces a name in a module."
  },
  "module:tests.test_host": {
-  "hash": "675a9e4480f553b8d04631ef9b71a887b71c72cbb9f08eeea748a935390bf95a",
+  "hash": "3c911008c20756d365a3753ad9ee3d4721394738f3387bd5b99d9f52c46efd03",
   "stage": "infra-ci",
-  "works": "Starts real programs and asks a real local server through `Host`, then checks the stand-ins themselves.",
+  "works": "Starts real programs and asks real local servers through `Host`, then checks the stand-ins themselves.",
   "used": "Runs on every pull request. Most of its calls go to `host` and `tests.fakes`.",
   "result": "None directly.",
   "useful": "Yes. It is the one place where the real door is tested, so every other test can use the stand-in."
@@ -11720,7 +11040,7 @@
   "useful": "Yes. The newest copy is not always a snapshot by name."
  },
  "module:tests.test_pipeline_render": {
-  "hash": "b3644c83a4d15f0b51ddf3853c6940dceb7684a7d4f2bbd703b24562f24ac07f",
+  "hash": "11a0f0d2a923069dc6556a4ee7e47b417f282a9bdbf8000c51acfa0ccbd502a8",
   "stage": "clip-render",
   "works": "Runs a whole pass with one decided moment and an ffmpeg from a table. A file named like the old recut lock must not stop the render, and three switches of formats that are gone must change nothing.",
   "used": "Runs on every pull request. It drives `pipeline.advance`.",
@@ -11728,7 +11048,7 @@
   "useful": "Yes. It replaces nothing in the code, so it also proves that the render reaches ffmpeg through `cfg.host`."
  },
  "module:tests.test_cli_run": {
-  "hash": "b241568254323a1ca9d8f33367281563339aabc64fa0f439390cb2df4c39d210",
+  "hash": "66a616164b241fe02f94f454d8fe84dc68f5dc42a8efcd87e575652faa073f92",
   "stage": "daemon-ops",
   "works": "Runs one whole pass of the pump on a folder with one live account and one measured post, and compares every line it logs with a list.",
   "used": "Runs on every pull request. It drives `cli_run.cmd_run_pass`.",
@@ -11736,7 +11056,7 @@
   "useful": "Yes. It replaces nothing in the code, and it fails for any new step, also one that only writes a log line."
  },
  "module:tests.test_cli_parser": {
-  "hash": "e643cea204dc53e3ff6d2a0a81793fa424068bc55871965f6a348a21c0408429",
+  "hash": "45b6118f02f93471574ab40816cd6aca14630e7fd13fb0bdd7aa8337ab9e13d2",
   "stage": "daemon-ops",
   "works": "Reads the help of `fanops` and of every group of commands, and compares the names with a written list.",
   "used": "Runs on every pull request. It drives `cli_parser.build_parser`.",
@@ -11822,5 +11142,165 @@
   "used": "Runs on every pull request.",
   "result": "A new installation can be tried out without sending anything.",
   "useful": "Yes. It is the only test that takes these steps in one go."
+ },
+ "class:fanops.host._IPv4Only": {
+  "hash": "035b267dcbeac9849f9118b10d2a66a8f4f1231b7adb3a161103b29d0b67c191",
+  "stage": "caption-tags",
+  "works": "Connects to a server over IPv4 alone, by binding each connection to an IPv4 address.",
+  "used": "`Host.http` uses it for Meta, and for nothing else.",
+  "result": "None directly.",
+  "useful": "Yes. Meta offers IPv6 addresses that this Mac cannot reach, and each connection lost about 20 seconds before it tried the other kind."
+ },
+ "tick:_tags_pass": {
+  "hash": "42c9262c5f528bfe136bbe2dfbd081eda861c2c2f1ad8eb61ed40ffddf2f7102",
+  "stage": "caption-tags",
+  "works": "The five tag steps of a tick, in this order: name one video, judge the clips of one video, measure names on Instagram, count names on TikTok and YouTube, and log how many posts still wait.",
+  "used": "Every pass, after the numbers of live posts. The last line of the newest: [[log:tags/waiting]].",
+  "result": "Waiting posts get their three tags.",
+  "useful": "Yes. A name goes from the transcript to a number within one tick, and the log shows whether the waiting posts become fewer."
+ },
+ "class:fanops.ig_safari_shell.NoAnswer": {
+  "hash": "0a93ce26cc9d3e149f296cb4965ae953133206495f8a410b457f2d8bcdcfb610",
+  "stage": "caption-tags",
+  "works": "Instagram's page gave no result for one request: nothing within ten seconds, an error body, or a page where data should be.",
+  "used": "Raised by the tag search and the caption change. The login pauses, and the name that was searched waits for a day.",
+  "result": "A name that never gets an answer does not stop the names behind it.",
+  "useful": "Yes. It keeps a doubtful answer apart from a logout and from \"no Reel carries this name\"."
+ },
+ "class:fanops.studio.views_hashtags.VideoNames": {
+  "hash": "fc206608a3a27bbc64b43fa724fef4aab5f22165c5d2e39ab59e7acf2d6e5a22",
+  "stage": "caption-tags",
+  "works": "One video on the Hashtags page: its title, its names and when they were given.",
+  "used": "Made by `hashtags_page` for each video.",
+  "result": "None directly.",
+  "useful": "Yes. It is a plain container."
+ },
+ "module:tests.instagram_fakes": {
+  "hash": "e35880dcbb31e228f00888d35060c840d4e7aa7b0dfa4f78482ef93cc6a7eb2d",
+  "stage": "caption-tags",
+  "works": "Safari and Meta as this Mac reaches them: `Safari` answers `osascript`, `Meta` answers its Hashtag Search. The answers have the shape of real ones.",
+  "used": "By the tests of the measurement, of a login, of Meta and of the doctor.",
+  "result": "None directly.",
+  "useful": "Yes. The real code runs down to the program and the request, so these tests replace nothing."
+ },
+ "class:tests.instagram_fakes.Safari": {
+  "hash": "b3e817878adb9119731b89f79469955bc61907cfcf5bace4095e671fa8e0f98c",
+  "stage": "caption-tags",
+  "works": "Profile windows with an Instagram tab. It runs the page's scripts by what they ask: a search, a request, a login check. It notes each search, each opened window and each loaded tab, and can refuse as Safari or the Mac does.",
+  "used": "`FakeHost(run={\"osascript\": Safari(…)})`.",
+  "result": "None directly.",
+  "useful": "Yes. It loads a live tab again only when the script forgets the check, so that mistake shows."
+ },
+ "class:tests.instagram_fakes.Meta": {
+  "hash": "14d774d5665d94e3f9030ab9c3e50b993b4d82d43b9ea22b27b30a482577d38f",
+  "stage": "caption-tags",
+  "works": "Meta's Hashtag Search for one login: it answers for thirty different names in seven days and refuses the next one with Meta's own code.",
+  "used": "`FakeHost(http=Meta(…).http)`.",
+  "result": "None directly.",
+  "useful": "Yes. A test sees which names were spent and whether the limit was ever hit."
+ },
+ "module:tests.test_tag_measure": {
+  "hash": "10a919cdee9089c50e5c18fe30370fde260a4bc0d1dbf7569379db341be8f2d4",
+  "stage": "caption-tags",
+  "works": "Checks the measuring of Instagram's names: the next post first, Meta's limit, one name for each login, refusals, a name without an answer, and what is stored.",
+  "used": "Runs on every pull request. It drives `hashtag_refresh.measure_instagram` and one whole tick.",
+  "result": "A name has its number before its post is due.",
+  "useful": "Yes. It replaces nothing in the code."
+ },
+ "module:tests.test_tag_catalogue": {
+  "hash": "2c3f8bfd91ed921eb6b63695cc3a8199445d92f84ec11091525a89ea3de00aa4",
+  "stage": "caption-tags",
+  "works": "Checks the naming of videos: one question each, what the question says, a failed one, a refused plan, a damaged file, and the one-time take-over of the older file.",
+  "used": "Runs on every pull request. It drives `source_tags_shortlist` and `source_tags_sidecar`.",
+  "result": "Every video gets its names once.",
+  "useful": "Yes. The model's answer comes from a stand-in for the program, so prompt and reader both run."
+ },
+ "module:tests.test_ig_safari_shell": {
+  "hash": "c2624af9587f848142524108e27de055dff981666c9f04a01261fc1537595355",
+  "stage": "caption-tags",
+  "works": "Checks a login in Safari: opening its window, never loading a live tab again, a search, a caption change, the pauses, the daily limit, and what each answer of Instagram means.",
+  "used": "Runs on every pull request. It drives `ig_hashtag_scrape`, `ig_safari_shell` and `ig_web_scrape`.",
+  "result": "No answer is mistaken for a logout, and no login is asked too often.",
+  "useful": "Yes. It protects the fan accounts themselves."
+ },
+ "module:tests.test_hashtag_scrape_policy": {
+  "hash": "738059817435019860a78ea3db3e7510d1019a38488b3a7485f9f8fbfba911a1",
+  "stage": "caption-tags",
+  "works": "Checks when a login may be asked: the growing pauses, the login that rested longest, the hold after a logout and how `scrape-login` ends it, and a damaged file.",
+  "used": "Runs on every pull request. Most of its calls go to `hashtag_scrape_policy`.",
+  "result": "A refused login is left alone long enough.",
+  "useful": "Yes. Hours pass on a stand-in clock."
+ },
+ "class:tests.test_host.test_meta_is_reached_over_ipv4_alone.Answers": {
+  "hash": "04ab81c6de07afabc699006b303e2bc14bd9f0f90210a95e088a15e32b0d2982",
+  "stage": "infra-ci",
+  "works": "Answers any request and notes over which kind of address it came.",
+  "used": "By the one test around it.",
+  "result": "None directly.",
+  "useful": "Yes. It shows which way the connection really went."
+ },
+ "class:tests.test_host.test_meta_is_reached_over_ipv4_alone.OverIPv6": {
+  "hash": "901b24f47de4fb7d8bf24d6854e9b630d27fec86eca960d081f8ed67f1985269",
+  "stage": "infra-ci",
+  "works": "A local server that listens on IPv6.",
+  "used": "Beside the IPv4 server of the same test, on the same port.",
+  "result": "None directly.",
+  "useful": "Yes. Without it the test could not tell the two ways apart."
+ },
+ "store:00_control/tag_catalogue.json": {
+  "hash": "81361f7728038c352f1aebbf26c6dc6ff13b1c95ce5e340fd7b978277a64ae23",
+  "stage": "caption-tags",
+  "works": "For each video the names the model gave it and when, or when the question failed.",
+  "used": "Written when a video is named or re-opened, read by every tag step and by the Hashtags page.",
+  "result": "The names a clip may be tagged with.",
+  "useful": "Yes. No post can be sent without its video's names."
+ },
+ "store:00_control/tag_catalogue.json.lock": {
+  "hash": "ef0917a5c8140a73724ff8b8c73fea13bc84cb6bc670b9712700d89a0a677269",
+  "stage": "caption-tags",
+  "works": "The lock around each change of `tag_catalogue.json`.",
+  "used": "Taken for a moment when a video is named or re-opened.",
+  "result": "None directly.",
+  "useful": "Yes. The operator can re-open a video while the tick names another one."
+ },
+ "store:00_control/.hashtag_scrape_cooldown.json.lock": {
+  "hash": "965fabbdff8f8c4dbd8643dd2d7a9487692993b305c4c0ae7aa40af064182674",
+  "stage": "caption-tags",
+  "works": "The lock around each change of a login's record.",
+  "used": "Taken for a moment after every Instagram request.",
+  "result": "None directly.",
+  "useful": "Yes. A command typed by hand and the tick can both count a request."
+ },
+ "http:fanops.ig_safari_shell.safari_fetch": {
+  "hash": "358c5a9e970a5274ad4d3136f71c5dcfb03b192e1639b7e222827d2782b08516",
+  "stage": "caption-tags",
+  "works": "Replaces the caption of a live Instagram post, from inside the login's own page.",
+  "used": "Only by `fanops retag-live`.",
+  "result": "A live post carries the right three tags.",
+  "useful": "Yes. Instagram offers no other way to change a published caption."
+ },
+ "http:fanops.meta_graph._hashtag_get": {
+  "hash": "d4d51986128c60063a0ceffc2169a6d37752fa2b8978f57b124ef228ef6c58f8",
+  "stage": "caption-tags",
+  "works": "Asks Meta's Hashtag Search, over IPv4 alone. A throttled request is tried again three times with growing pauses, and every refusal has its own class.",
+  "used": "For each name Meta measures, for the list of names that count, and by `doctor` to check the token.",
+  "result": "Like counts for Instagram names from the official source.",
+  "useful": "Yes. It keeps `no such hashtag`, `no more this week` and `no connection` apart."
+ },
+ "http:fanops.meta_graph._graph_get": {
+  "hash": "9b978b67b7485aa2c74a3fc5c735a3f8597aabd62a912159defa0f3b4af3c75d",
+  "stage": "metrics",
+  "works": "Reads one thing from Meta about an Instagram post. Any failure gives nothing.",
+  "used": "Only by hand, in `map-media` and `verify-live`.",
+  "result": "None directly.",
+  "useful": "No. Zernio's status and link replaced it, and only one account of three has a token."
+ },
+ "http:fanops.meta_graph.media_insights": {
+  "hash": "e805753f2b58b38730a1dd7096c4456de75db0f6114278ea9ba0df04b92786ec",
+  "stage": "metrics",
+  "works": "Reads the numbers of one Instagram post from Meta.",
+  "used": "Only by hand, in `map-media`. It needs a permission the token does not have.",
+  "result": "None directly.",
+  "useful": "No. The numbers of a post come from Zernio."
  }
 }

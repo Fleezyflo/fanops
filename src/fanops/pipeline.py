@@ -9,7 +9,6 @@ import copy
 import hashlib
 import json
 from datetime import UTC, datetime
-from functools import partial
 from pathlib import Path
 from typing import TypedDict
 
@@ -45,8 +44,6 @@ from fanops.post.run import publish_due
 from fanops.reconcile import reconcile_due
 from fanops.responder import _SCHEMA as _RESPONDER_SCHEMA  # the answerable-gate registry; GATE_KINDS derives from it
 from fanops.signals import detect_signals
-from fanops.source_tags_shortlist import shortlist_source_tags
-from fanops.source_tags_walk import lock_ready_sources
 from fanops.timeutil import _aware_utc
 from fanops.transcribe_engine import adopt_transcript_keep_state, transcribe_source
 
@@ -630,7 +627,6 @@ def advance(cfg: Config, *, base_time: str) -> RunSummary:
     # Lock-free; saves nothing; fail-open per source. Results carry missing-transcript errors
     # the reduce transaction stamps onto the real ledger.
     produce_results = produce.run_all(cfg, log)
-    lock_ready_sources(cfg, research_fn=partial(shortlist_source_tags, cfg=cfg))  # cfg: the root's LLM breaker
 
     # AUDIT B4: the load-mutate-save COMMIT runs inside ONE ledger transaction — the lock is acquired
     # BEFORE load and the single save happens on clean exit. This closes the lost-update window the

@@ -1,6 +1,6 @@
 ---
 name: fanops-hook-hashtag
-description: Use when writing or reviewing on-screen HOOKS or HASHTAGS for FanOps clips, or when vendor content, send_decision, posted_text_for, tag_line, compose_posted_caption, a held post (tags_incomplete), empty Zernio caption, or recaptioning already-minted rows is in play. The hook is one short line: what would you say to keep the viewer watching? Every post ships EXACTLY 3 tags (catalog names this clip names, each with measured recent activity on the post's own platform) or it is held — never invented words, never a stored hash, never the 80-pile / store∪corpus, never AR floor / mega composition.
+description: Use when writing or reviewing on-screen HOOKS or HASHTAGS for FanOps clips, or when vendor content, send_decision, posted_text_for, tag_line, compose_posted_caption, a held post (tags_incomplete), empty Zernio caption, or recaptioning already-minted rows is in play. The hook is one short line: what would you say to keep the viewer watching? Every post ships EXACTLY 3 tags (catalog names this clip names, each with measured recent activity on the post's own platform) or it is held — never invented words, never a stored hash, never a persona's list, never AR floor / mega composition.
 ---
 
 # FanOps Hooks & Hashtags — researched, platform-measured
@@ -11,7 +11,7 @@ description: Use when writing or reviewing on-screen HOOKS or HASHTAGS for FanOp
 > on the post's own platform, ranked by that value. Fewer than 3 → the post is held
 > (`tags_incomplete`). `caption_compose.send_decision` decides it at the claim; vendor
 > `content` is `posted_text_for` → `compose_posted_caption` — `src/fanops/post/CLAUDE.md`.
-> No AR floor, no mega slot, no store ∪ corpus. `tests/test_skill_drift.py` keeps hook
+> No AR floor, no mega slot. `tests/test_skill_drift.py` keeps hook
 > patterns and ship rules honest.
 
 The knowledge that drives two things the engine generates: the **on-screen hook**
@@ -24,13 +24,6 @@ Already-minted `Post.caption` is the sentence; its hashes never ship.
 <!-- DRIFT-GUARD:patterns — load-bearing phrases of prompts._hook_spec; each must appear lowercased in prompts._hook_spec -->
 ```text
 keep the viewer watching
-```
-
-<!-- DRIFT-GUARD:composition — size-band constants on the measurement cache (hashtags.py). Integers only; equals MEGA_MEDIA_FLOOR / MID_MEDIA_FLOOR / INT32_MEDIA_COUNT. NOT applied to the posted line. -->
-```text
-MEGA_MEDIA_FLOOR=2_000_000
-MID_MEDIA_FLOOR=10_000
-INT32_MEDIA_COUNT=2_147_483_647
 ```
 
 <!-- DRIFT-GUARD:ship — the posted tag line. TAGS_PER_POST = tag_line.TAGS_PER_POST; TAGS_INCOMPLETE = tag_line.TAGS_INCOMPLETE (the hold reason's leading token); RECENT_DAYS = tag_activity.MAX_AGE in days. -->
@@ -59,12 +52,14 @@ RECENT_DAYS=7
 3. **Each tag names something in THAT clip and is active on THAT post's platform.**
    Candidates are the source catalog: the names `shortlist_source_tags` gave the video
    (`catalog`, stamped `catalog_at`), artist-name tag removed. Never words the model
-   invents for the post, never the 80-pile / store ∪ corpus, never `Post.hashtags` or the
+   invents for the post, never a persona's list, never `Post.hashtags` or the
    hashes in `Post.caption`. Relevance: one LLM call per source judges which catalog names
    each clip names (`judge_relevance_if_due`, cached in `clip_tag_relevance.json` against
    `catalog_at`); a name off the catalog is dropped. Activity:
-   `tag_activity.recent_activity(post.platform, tag).value > 0` (Instagram: the 7-day top
-   Reel like max, from Meta Graph Hashtag Search, then Instagram's keyword search in each account's Safari window; TikTok: the tag's views from one tag-detail call; YouTube: Shorts published in 7 days). Rank by
+   `tag_activity.recent_activity(post.platform, tag).value > 0` (Instagram: the most likes of a
+   Reel posted under the name in 7 days, from Meta's Hashtag Search, then from Instagram's own search
+   in each login's Safari window; TikTok: the tag's views from one tag-detail call; YouTube: Shorts
+   published in 7 days). Rank by
    that value, highest first; the first 3 ship. Units differ per platform, so one line only
    compares one platform's numbers. `fanops hashtags renominate <source_id>` re-opens one
    source's catalog. No AR floor, no mega slot, no `VETTED` pool, no semantic ban-list on
@@ -118,53 +113,46 @@ field. Do not recaption the queue from `moment.hook`.
 - no `VETTED` / `_MEGA` pool, no semantic ban-list
 - no mega / relevance / discovery-slot recipe
 
-The source lock (`lock_from_pile`: positive `current_top_reel_like_max_7d`, `like_rank_key`, cap 12) is
-the Instagram measurement shortlist, not the posted line. `media_count` / `size_band` / `size_rank_key` may order
-cache chips; they are not the posted line either. **Never** the persona 80-pile
-(`_per_account_hashtag_stores` / `_aligned_pool`) or store ∪ corpus.
-
-`vet_hashtags` is deleted.
-
 ---
 
 ## Part 3 — The hashtag LIFECYCLE (where every posted tag comes from)
 
 Authority: `docs/CODEMAPS/hashtag-lifecycle.md`. Summary:
 
-1. **Source catalog + lock produce** (`shortlist_source_tags` names the video's
-   candidates — `catalog`, `catalog_at` — with no scrape seat; Safari scrape stamps the
-   lock with `lock_from_pile`) — per-source sidecar `source_tag_locks.json`.
-2. **Tick measure** — `fanops_hashtags.refresh_store_if_due` remesures on Instagram the
-   names unsent posts can ship first (`tag_line.demand`, most posts first, again before
-   they go stale), then the other sidecar names; a due demanded name takes the tick's
-   Safari slot ahead of the lock walk (`reserve_seat_for_demand`).
-   `tag_activity.measure_activity_if_due` measures catalog names on TikTok and
-   YouTube. **Not** persona discovery, **not** `persona_terms`, **not** vocab expand on
-   the loop (HV1-PR4).
-3. **Tick relevance** (`tag_line.judge_relevance_if_due`) — one source per tick, one LLM
+The run loop takes these steps in this order, once per tick (`cli_run._tags_pass`):
+
+1. **Name a video** (`source_tags_shortlist.name_next_source`) — one LLM call for the newest video that is
+   transcribed and has no names: `shortlist_source_tags` → `catalog`, `catalog_at` in `tag_catalogue.json`.
+2. **Judge its clips** (`tag_line.judge_relevance_if_due`) — one source per tick, one LLM
    call: which catalog names each unsent clip names.
-4. **Ship** (`_publish_one` claim → `send_decision` → `tag_line`) — exactly 3, ranked by
+3. **Measure** — `hashtag_refresh.measure_instagram` measures the names unsent Instagram posts can ship
+   (`tag_line.demand`), the next slot's first and again from day 6: Meta's Hashtag Search for the 30
+   names it answers in 7 days, then one search per login in Safari. `tag_activity.measure_activity_if_due`
+   measures catalog names on TikTok and YouTube.
+4. **Count** (`tag_line.log_waiting`) — `tags/waiting` in run.log: per platform, the posts due within
+   7 days and how many of them have no three tags yet.
+5. **Ship** (`_publish_one` claim → `send_decision` → `tag_line`) — exactly 3, ranked by
    the post's own platform's activity, or the post is held. That is every posted tag.
-5. **Attribution severance** — a tag's worth is the platform's own number for the
-   tag, never a post that used it (`tests/test_hashtag_attribution_severance.py`).
+
+**Attribution severance** — a tag's worth is the platform's own number for the
+tag, never a post that used it (`tests/test_hashtag_attribution_severance.py`).
 
 ## Wiring (where this lives in the engine)
 
-- [source_tags_scrape.py](../../../src/fanops/source_tags_scrape.py) — per-source lock produce; [source_tags_sidecar.py](../../../src/fanops/source_tags_sidecar.py) — the sidecar.
-- [fanops_hashtags.py](../../../src/fanops/fanops_hashtags.py) — tick remesure
-  (`refresh_store_if_due` / `_remesure_sidecar`); manual `refresh_store` for Layer A.
+- [source_tags_shortlist.py](../../../src/fanops/source_tags_shortlist.py) — names a video; [source_tags_sidecar.py](../../../src/fanops/source_tags_sidecar.py) — `tag_catalogue.json`.
+- [hashtag_refresh.py](../../../src/fanops/hashtag_refresh.py) — measures Instagram's names;
+  [hashtag_scrape_policy.py](../../../src/fanops/hashtag_scrape_policy.py) — when a login may be asked.
 - [tag_line.py](../../../src/fanops/tag_line.py) — `tag_line` (the posted line, held when short) and
   `judge_relevance_if_due` (which catalog names each clip names).
-- [tag_activity.py](../../../src/fanops/tag_activity.py) — `recent_activity` per platform.
+- [tag_activity.py](../../../src/fanops/tag_activity.py) — `recent_activity` per platform; measures TikTok and YouTube.
 - [caption_compose.py](../../../src/fanops/caption_compose.py) — `send_decision` / `posted_text_for` /
   `compose_posted_caption` (the vendor text).
 - [prompts_caption.py](../../../src/fanops/prompts_caption.py) `caption_prompt` — one sentence per surface, no tags.
 - [caption.py](../../../src/fanops/caption.py) — asks for it and stores it.
-- [persona_research.py](../../../src/fanops/persona_research.py) — niche terms only; not the posted line.
-- [ig_web_scrape.py](../../../src/fanops/ig_web_scrape.py) — Instagram keyword search in each account's Safari
-  window (`safari_keyword`) for lock + remesure.
-- [ig_hashtag_scrape.py](../../../src/fanops/ig_hashtag_scrape.py) — Layer A network helpers
-  (manual refresh / harvest).
+- [meta_graph.py](../../../src/fanops/meta_graph.py) — Meta's Hashtag Search.
+- [ig_web_scrape.py](../../../src/fanops/ig_web_scrape.py) — a login's session in Safari: a search, a caption edit;
+  [ig_safari_shell.py](../../../src/fanops/ig_safari_shell.py) — its requests;
+  [ig_hashtag_scrape.py](../../../src/fanops/ig_hashtag_scrape.py) — its window.
 
 ## Sources
 

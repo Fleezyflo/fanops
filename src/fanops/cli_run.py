@@ -80,10 +80,8 @@ def cmd_run_pass(cfg: Config, base_time: str) -> _CmdRunPassOutcome:
     """One respond+advance converge-then-learn pass. A failure in any step ends the pass at the tick boundary, `cli._tick`,
     which logs it with the functions it came through."""
     from fanops import cli
-    from fanops.ig_safari_shell import reset_safari_tick_slot
     from fanops.pipeline_run import paused, run_lease
 
-    reset_safari_tick_slot()
     # T1.3: the operator brake, checked BEFORE the lease is taken — a paused pump must not even
     # contend for the run flock, so `fanops advance` by hand stays unblocked while paused. Returning a
     # DICT (not None) is load-bearing twice over: the --loop path still emits its heartbeat (a silent
@@ -93,13 +91,6 @@ def cmd_run_pass(cfg: Config, base_time: str) -> _CmdRunPassOutcome:
     if paused(cfg):
         get_logger(cfg)("run", "-", "paused")
         return _CmdRunPassOutcome(status={"paused": True, "awaiting": {}})
-    # U3c: a due demanded Instagram name takes this tick's Safari slot ahead of the lock walk in advance()
-    # (a held post waits on it; tag_line reads nothing the walk's Safari visits make, and naming needs no
-    # seat). Reads only and marks the slot; the remesure itself runs after advance. Nothing demanded due:
-    # the lock walk goes first.
-    from fanops.hashtag_refresh import refresh_store_if_due, reserve_seat_for_demand
-
-    reserve_seat_for_demand(cfg)
     # Unattended: respond to gates, advance, repeat until no progress.
     # ONE responder serves the whole pass (built in round 1): a gate whose attempt failed is not called again
     # in a later round, so its attempt ceiling spans passes, not rounds.
@@ -121,7 +112,7 @@ def cmd_run_pass(cfg: Config, base_time: str) -> _CmdRunPassOutcome:
             "run", "-", "gates_blocked", **s["awaiting"]
         )  # WS2: log EVERY gate kind, not just moments/captions
     learn_skip_stderr = None
-    # Each step below runs once, after the converge loop. The first needs a live backend; the last four only measure.
+    # Each step below runs once, after the converge loop. The first needs a live backend.
     if cfg.is_live_backend:
         try:
             learn_pass(cfg)
@@ -130,29 +121,28 @@ def cmd_run_pass(cfg: Config, base_time: str) -> _CmdRunPassOutcome:
             # path, publish_due, halts the run.
             learn_skip_stderr = f"learn skipped: auth failure ({type(e).__name__}) — check the API key"
             get_logger(cfg)("learn", "-", "auth_error", err=f"{type(e).__name__}: {str(e)[:120]}")
-    # Remeasure sidecar names at most once per cadence. A skip or an abort is logged: a missing scrape session must
-    # not look like a correctly throttled tick (MOL-525).
-    r = refresh_store_if_due(cfg)
-    if r.get("aborted"):
-        get_logger(cfg)("hashtags", "-", "store_refresh_aborted", aborted=r.get("aborted"), reason=r.get("reason", ""))
-    elif r.get("refreshed"):
-        get_logger(cfg)("hashtags", "-", "store_refreshed", measured=r.get("measured", 0), total=r.get("total", 0))
-    elif r.get("reason") and r.get("reason") != "fresh":
-        get_logger(cfg)("hashtags", "-", "store_refresh_skipped", reason=r.get("reason", ""))
-    # Recent activity for candidate tags on TikTok and YouTube; Instagram is the remeasure above.
-    from fanops.tag_activity import measure_activity_if_due
-
-    measure_activity_if_due(cfg)
-    # Which catalog names each unsent clip names: one source per tick, one LLM call.
-    from fanops.tag_line import judge_relevance_if_due
-
-    judge_relevance_if_due(cfg)
+    _tags_pass(cfg)
     from fanops.fanops_account_stats import refresh_account_stats_if_due
 
     r = refresh_account_stats_if_due(cfg)
     if r.get("refreshed"):
         get_logger(cfg)("account_stats", "-", "refreshed", updated=r.get("updated", 0), total=r.get("total", 0))
     return _CmdRunPassOutcome(status=s, gates_stderr=gates_stderr, learn_skip_stderr=learn_skip_stderr)
+
+
+def _tags_pass(cfg: Config) -> None:
+    """The three hashtags of the waiting posts, one step after the other: name a video, decide which of the names each of
+    its clips names, measure these names on each platform, and count the posts that still wait."""
+    from fanops.hashtag_refresh import measure_instagram
+    from fanops.source_tags_shortlist import name_next_source
+    from fanops.tag_activity import measure_activity_if_due
+    from fanops.tag_line import judge_relevance_if_due, log_waiting
+
+    name_next_source(cfg)
+    judge_relevance_if_due(cfg)
+    measure_instagram(cfg)
+    measure_activity_if_due(cfg)
+    log_waiting(cfg)
 
 
 _RUNNING_CODE_SHA: tuple[str | None] | None = None  # process-lifetime snapshot; see running_code_sha

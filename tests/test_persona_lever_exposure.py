@@ -106,7 +106,7 @@ def test_breakdown_flags_selection_scope_open_noop(tmp_path):
 def test_breakdown_tags_from_the_real_resolver(tmp_path):
     cfg = Config(root=tmp_path)
     d = compose_breakdown(cfg, Persona(id="p", cut_policy=["punchlines", "emotional"], hashtag_corpus=["#myscene"]))
-    assert d["tags"]["lead"] == []  # posted tags are the source lock, not corpus leads
+    assert d["tags"]["lead"] == []  # posted tags are `tag_line`'s, not corpus leads
     assert "#myscene" in d["tags"]["corpus"]  # leftover field still copied for compose detail
 
 

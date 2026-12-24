@@ -16,8 +16,7 @@ _QUARANTINE = set()
 
 def test_every_editable_field_persists_through_the_save_route(tmp_path):
     # behavioral proof, field by field: set it via the real writer, reload from disk, assert it stuck.
-    # `hashtag_corpus` is DERIVED (exempt). `niche` owns the hashtags channel — niche_terms returns it
-    # (B-6), saved by the /personas/niche route.
+    # `hashtag_corpus` is DERIVED (exempt). `niche` owns the hashtags channel (B-6), saved by the /personas/niche route.
     cfg = Config(root=tmp_path)
     # MOL-523: content_focus/selection_scope/hook_angle are FREE TEXT; cut_policy carries the tokens.
     add_persona(

@@ -49,7 +49,7 @@ this document is corrected.
 ### STD-LAYOUT-02 — a growing module splits into a **prefixed flat family**, byte-identical at extraction
 - **Rule:** when a module outgrows one concern, split it into `<stem>_<concern>.py` siblings and keep the original as a **facade** (`STD-BOUND-01`). The extraction commit changes **no behavior** and says so.
 - **Rationale:** preserves import paths and review legibility; the byte-identical clause makes the split reviewable as a pure move.
-- **Evidence:** `persona_directives.py` / `persona_research.py` / `persona_store.py` each open "extracted from personas.py, audit #6 — behavior byte-identical"; same shape for `ledger*`, `variant_*`, `config*`, `cutover*`.
+- **Evidence:** `persona_directives.py` / `persona_store.py` each open "extracted from personas.py, audit #6 — behavior byte-identical"; same shape for `ledger*`, `variant_*`, `config*`, `cutover*`.
 
 ### STD-LAYOUT-03 — module size is budgeted, not capped
 - **Rule:** a module over **~1,200 lines** is a split candidate; exceeding it is allowed but should be a noted decision, not drift.
@@ -226,7 +226,7 @@ merge-quality authority.
 ### STD-OBS-02 — a log level matches blast radius
 - **Rule:** `get_logger(cfg)`'s `level=` is set when an event is a real skip/failure. Do not let a failure ride the `"info"` default.
 - **Rationale:** only **5 of 164** call sites pass `level=`; skips like `no_integration_id` and `cascade_unlink_failed` log at `info`, which makes level-based triage useless.
-- **Evidence:** `log.py` (`level="info"` default); the explicit sites, such as `fanops_hashtags`.
+- **Evidence:** `log.py` (`level="info"` default); the explicit sites, such as `hashtag_refresh`.
 
 ---
 

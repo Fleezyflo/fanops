@@ -87,72 +87,10 @@ which sits AFTER transcribe+signals+keyframes by construction (`pipeline._stage_
 
 ---
 
-## Lens 2 — Hashtags: derivation, persistence, presentation to the LLMs
+## Lens 2 — Hashtags
 
-> Live ship is `docs/CODEMAPS/hashtag-lifecycle.md` (`tag_line`). Live vendor
-> `content` is `src/fanops/post/CLAUDE.md` (`posted_text_for` / `compose_posted_caption`).
-> `vet_hashtags` / `derive_corpus` are deleted (`tests/test_hashtag_layer_b_tombstone.py`).
-> §§2.1–2.2 below are the 2026-07 snapshot of that deleted path, not current send.
-
-### 2.1 Sources a tag can enter from (end-to-end)
-
-1. **Composition floors** — `_ARABIC` only (`hashtags.py`). FORMAT, not a reach claim: one region tag on
-   Arabic clips. The frozen reach-ranked pools (`_MEGA`/`_RELEVANCE`/`_RANK`/`VETTED`) and `_DISCOVERY` were
-   DELETED 2026-07-26 — they asserted reach from desk research.
-2. **The platform measurement cache** — `fanops_hashtags.refresh_store` (implementation:
-   `hashtag_refresh.refresh_store`) derives search terms from each
-   posting persona's declared niche (`persona_research.persona_terms`), resolves them via
-   `meta_graph.resolve_hashtag`, and one `meta_graph.measure_and_harvest` call per tag returns both the
-   verbatim `like_count` and the co-occurring tags. Writes `00_control/hashtags.json` as
-   `{tag: {graph_id, like_count, measured_at, from}}` — measured tags only. Read side:
-   `hashtags.load_measurements` + `ranked_tags` (`hashtags.py:~101`). 12h throttle inside `run` via
-   `refresh_store_if_due`. No local budget: Meta's own throttle codes end a pass, and a cached `graph_id`
-   means a known tag never spends another search.
-3. **Per-persona DERIVED corpus** — `Persona.hashtag_corpus`, recomputed every tick by
-   `persona_research.derive_corpus` (zero network) as the top `corpus_target` of the persona's aligned,
-   measured pool; hydrated onto the account (`accounts._hydrate_from_personas`). Pre-derivation tags live
-   in `hashtag_corpus_deprecated` — visible, never shipped.
-4. **Per-clip content derivation** — `hashtags.content_tag_candidates` (`hashtags.py:~117`): deterministic,
-   pure, NO NLP — latin word tokens 3-20 chars, stopword-filtered, frequency-then-first-seen ordered,
-   capped at 6. Blank/Arabic/numbers → `[]` (byte-identical).
-5. **Operator actions** — Studio Personas niche edit (`/personas/niche`) roots Layer A via `persona_terms`.
-   Corpus add/remove / `research_corpus` / discovery auto-write paths are gone — the corpus is derived.
-
-### 2.2 Persistence locations + schemas (from code)
-
-- `00_control/hashtags.json` — `{tag: {graph_id, like_count, measured_at, from}}` (measured cache;
-  read `hashtags.load_measurements`). Provenance source label `graph-reach` (`hashtags._tag_source`
-  `hashtags.py:~236-245`).
-- `00_control/personas.json` — `Persona.hashtag_corpus: list[str]` (`personas.py::Persona.hashtag_corpus`).
-- `Clip.meta_captions[surface]` — `{"caption": sentence}` (`caption.py::ingest_captions`). Rows from before
-  Dec 2026 carry the picks and labels of an earlier design beside it; nothing reads them.
-
-### 2.4 The caption question
-
-`caption_prompt` (`prompts_caption.py::caption_prompt`) asks for one plain sentence per account and platform, and for
-no tags: `tag_line` decides the three of a post when it goes out.
-
-### 2.6 What determines rank; feedback; caption composition
-
-- **Rank everywhere**: by the platform metric desc (`ranked_tags`, `hashtags.py`). The frozen
-  `_MEGA`/`_RELEVANCE`/`_RANK`/`VETTED` pools were DELETED 2026-07-26 (§2.2) — NO static class-ranking
-  remains anywhere in the path.
-- **Post-performance feedback into tag selection: NONE.** The `lift_score` weight map `_W` (`track.py::_W`)
-  carries NO hashtag dimension; the store is ranked by the tag's OWN live Graph reach, never a post that used
-  it (`hashtag_refresh` / `fanops_hashtags` facade). Pinned by `tests/test_hashtag_attribution_severance.py`
-  (`test_lift_weights_carry_no_hashtag_dimension`, `test_no_learning_module_attributes_a_post_outcome_to_hashtags`).
-- **Vendor `content` is `posted_text_for` → `compose_posted_caption`, decided at the claim.** The stored
-  `Post.caption` with its hashes stripped, plus `tag_line`'s exactly-3 tags (after the sentence on IG/TT,
-  first on YouTube); fewer than 3 holds the post. No fallback to stored tags.
-  On-screen hook stays the moment gate.
-
-### 2.7 Tests pinning hashtag behavior
-
-`tests/test_hashtags.py` (hard cap at 4 `test_hard_caps_at_four`; drops non-vetted; reach ordering; Arabic
-floors; corpus float/floors), `tests/test_content_aware_hashtags.py` (content extraction, floor reserves a
-slot, every-kept-tag-has-a-source, byte-identical-without-content), `tests/test_hashtag_attribution_severance.py`
-(no post→hashtag feedback), `tests/test_fanops_hashtags.py`, `tests/test_hashtag_page.py`,
-`tests/test_persona_corpus.py`.
+One map holds it all, from naming a video to the vendor's text: [`hashtag-lifecycle.md`](hashtag-lifecycle.md). No
+persona field and no model decides a posted tag, and no post's performance feeds back into one.
 
 ---
 
@@ -166,7 +104,7 @@ slot, every-kept-tag-has-a-source, byte-identical-without-content), `tests/test_
 | `id` | str | (required) | slug (`_slug` `personas.py::_slug`) | the link key on `Account.persona_id` |
 | `name` | str | "" | none | operator display name |
 | `voice` | str | "" | none | the freeform string the pipeline reads |
-| `hashtag_corpus` | list[str] | `[]` | normalize/dedupe/cap at write (`persona_store.add_corpus_tag`) | SOLE per-account hashtag differentiator |
+| `hashtag_corpus` | nowhere | hydrated onto the account (`accounts.py::_hydrate_from_personas`); posted tags are `tag_line`'s |
 | `intake` | dict | `{}` | only live field `genre` (`studio/personas.py` `_intake`, since removed) | seeds Graph research |
 | `content_focus` | list[str] | `[]` | `CONTENT_FOCUS` = `_lever_vocab("content_focus")` (`personas.py::CONTENT_FOCUS`) | which moment KINDS (casting) |
 | `energy` | Optional[str] | None | `ENERGY_LEVELS` (`personas.py`, since removed) | casting energy |
@@ -189,7 +127,7 @@ into the corpus M3 (an M3 note in `hashtags.py`, since removed; `persona_levers.
 - **Live compose preview** — `preview_compose` (`studio/personas.py::preview_compose`) validates levers against
   `CONTENT_FOCUS/ENERGY_LEVELS/HOOK_ANGLES` (`studio/personas.py::preview_compose`); builds a TRANSIENT Persona, never
   persists.
-- **Niche** — declared niche via `/personas/niche` roots `persona_terms` (Layer A search + Layer B alignment).
+- **Niche** — declared niche via `/personas/niche`. Nothing reads it but the persona's own page.
 - **Migration** — `migrate_from_accounts` lifts inline persona strings into records + links
   (`studio/personas.py::run_migration`, `persona_store.migrate_from_accounts`).
 - **Load validation** — `Personas.load` raises `ControlFileError` on a hand-edit typo (`personas.py::Personas.load`);
@@ -228,7 +166,7 @@ id that falls open (`studio/personas.py::delete_persona`).
 | `energy` | casting energy clause | `_ENERGY_CLAUSE` → `casting_directive` (`persona_directives.py::casting_directive`) |
 | `hook_angle` | on-screen hook strategy | `_ANGLE_CLAUSE` → `hook_directive` (`persona_directives.py::hook_directive`) → `hook_author_slot` → owner-only hook gate (`moments._hook_personas_for_moment` `moments.py::_hook_personas_for_moment`) → `Moment.hook` → burned at render (`clip.py::render_moment`) → surfaced as `variant_hook` in Studio |
 | `hashtag_corpus` | caption hashtags (deterministic post-step) | hydrated `acc.hashtag_corpus` → `corpora[handle]` in caption request (`caption.py::request_captions`) → surface `corpus` key (`caption.py::request_captions`) → prompt "PREFER ... corpus" (`prompts_caption.py::caption_prompt`) AND `vet_hashtags(corpus=...)` float+floor+backfill (`caption.py::ingest_captions`, `hashtags.py` `vet_hashtags`, since removed) |
-| `niche` | Graph search roots + corpus alignment | `persona_terms` → Layer A anchors + Layer B `_aligned_pool` |
+| `niche` | the persona's own page | `persona_directives.persona_facts` |
 
 **Lever/vocabulary machinery + consistency.** One registry `LEVER_REGISTRY` (`persona_levers.py::LEVER_REGISTRY`) is the
 UPSTREAM of three projections: the validation vocabularies (`personas.CONTENT_FOCUS/ENERGY_LEVELS/HOOK_ANGLES`

@@ -8,7 +8,7 @@ pytest.importorskip("flask")
 from tag_line_fakes import TAGS, line, qualify
 
 from fanops.config import Config
-from fanops.ig_safari_shell import FeedbackRequired
+from fanops.ig_safari_shell import WebThrottled
 from fanops.ig_web_scrape import media_pk_from_url
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, Platform, Post, PostState, Source
@@ -23,7 +23,7 @@ class _Session:
 
     def edit_caption(self, pk, caption):
         if self.fail_at is not None and len(self.edits) == self.fail_at:
-            raise FeedbackRequired("web feedback_required")
+            raise WebThrottled("feedback_required")
         self.edits.append((pk, caption))
 
 
@@ -115,7 +115,7 @@ def test_the_first_session_error_stops_the_run(tmp_path):
     _seed(cfg)
     r = actions_crosspost.retag_live_posts(cfg, "a0", open_session=lambda c, user: _Session(fail_at=1))
     assert r.ok and r.detail["edited"] == ["p1"] and r.detail["stopped"]["post_id"] == "p2"
-    assert r.detail["stopped"]["error"].startswith("FeedbackRequired")
+    assert r.detail["stopped"]["error"].startswith("WebThrottled: feedback_required")
     led = Ledger.load(cfg)
     assert led.posts["p1"].sent_content == line() and led.posts["p2"].sent_content is None
     stuck = actions_crosspost.retag_live_posts(cfg, "a0", open_session=lambda c, user: _Session(fail_at=0))

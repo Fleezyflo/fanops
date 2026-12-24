@@ -83,15 +83,11 @@ Speech-trust filtering is **invariant always-on** — there is no env switch for
 | Var | Default | Effect | Set |
 |---|---|---|---|
 | `FANOPS_CORPUS_TARGET` | 80 | Ceiling on a persona's DERIVED corpus (never padded to reach it) | .env |
-| `FANOPS_IG_SCRAPE_USER` | None | Instagram username(s) for hashtag scrape. Comma-separated membership + LRU tiebreak. Lock picker is LRU + freeze-skip; lock/remesure through each account's own logged-in Safari profile window (`open_web_session`). After logging in there, `fanops hashtags scrape-login` checks the Safari login and clears that account's auth hold. Unattended tick: up to `FANOPS_LOCK_TAGS_PER_PASS` tags per pass, `delay_range` on each request | .env |
-| `FANOPS_LOCK_TAGS_PER_PASS` | 4 | Max tags the unattended source-lock walk admits per Safari open (capped by `FANOPS_HASHTAG_SCRAPE_TRY_CAP`). Incomplete lock does not stamp `researched_at` | .env |
-| `FANOPS_HASHTAG_SCRAPE_TRY_CAP` | 25 | Max tags per **injected/manual** remesure client this pass (`_user_attempt_room`). Lock walk budget is `FANOPS_LOCK_TAGS_PER_PASS` (≤ try_cap). Incomplete remesure does not advance `last_complete_pass` | .env |
-| `FANOPS_HASHTAG_SCRAPE_COTAG_ENQUEUE` | 40 | Max NEW co-tags enqueued to measure per Layer A scrape pass | .env |
-| `FANOPS_HASHTAG_SCRAPE_PARALLEL` | 1 | Tags per Layer A wave. Layer A is single-client and serialized (`client_lock`) since MOL-698 — the session-clone fan-out that made this concurrent on the wire earned an account lock, and instagrapi is not thread-safe. Raising it groups tags into a wave; it does NOT emit concurrent requests | .env |
-| `FANOPS_HASHTAG_SCRAPE_DELAY` | `1,3` | instagrapi `delay_range`: random sleep **after each request** (`Client.delay_range = [1, 3]`). Same pair on every live Safari request (`safari_fetch`, `safari_keyword`). `"lo,hi"` seconds. `0` disables. Malformed keeps `1,3`. Each live request also +1 `accounts[user].used`; a tag's keyword search is one request per session | .env |
-| `META_GRAPH_TOKEN` | None | Meta Graph token for IG insights / media verification and Instagram tag activity (the hashtag remesure measures through Hashtag Search first; write-only). Expired → `fanops doctor` FAILs | S |
+| `FANOPS_IG_SCRAPE_USER` | None | Instagram logins, comma-separated, each logged in in its own Safari profile window. They measure the names Meta has no room for, one search per login and tick and at most 40 requests a day, and they edit captions (`fanops retag-live`). After logging in again there, `fanops hashtags scrape-login` ends that login's hold | .env |
+| `FANOPS_HASHTAG_SCRAPE_DELAY` | `1,3` | Pause between two requests of one Instagram login: a random length between these `"lo,hi"` seconds. `0` disables. Malformed keeps `1,3` | .env |
+| `META_GRAPH_TOKEN` | None | Meta Graph token for IG insights / media verification and Instagram tag activity (Meta's Hashtag Search answers first; write-only). Expired → `fanops doctor` FAILs | S |
 | `META_GRAPH_TOKEN__<SLUG>` | falls back to global | Per-handle Graph token (dynamic key, write-only) | S |
-| `META_IG_USER_ID` | None | IG Business account id (insights; the `user_id` Hashtag Search requires for the Instagram tag remesure; set into accounts.json) | .env |
+| `META_IG_USER_ID` | None | IG Business account id (insights; the `user_id` Meta's Hashtag Search requires; set into accounts.json) | .env |
 | `META_GRAPH_URL` | `https://graph.facebook.com/v21.0` | Graph base (overridable) | .env |
 | `YOUTUBE_API_KEY` | None | YouTube Data API v3 key for per-tag recent activity (`tag_activity`: one `search.list` call per due tag; the project's own `search.list` quota is the only limit). Sent only as the `x-goog-api-key` header (write-only; never logged). Absent -> YouTube tags stay unmeasured (`key_missing`) | .env |
 

@@ -22,9 +22,9 @@ clip --crosspost--> Post(account_id = accounts.json integrations[platform])
   account id); **youtube** publishes YouTube (the OAuth client in `.env`, and the channel's refresh token in the Keychain).
 - A stored backend that does not publish its platform routes nowhere (`accounts.py::Accounts.effective_provider`).
   `Accounts.unserved_routes` feeds a doctor WARN and the Go-Live card; it blocks no other channel.
-- `meta_graph.py` (`META_GRAPH_TOKEN`) is **read-only** (Instagram tag activity remesure, `fanops map-media`,
+- `meta_graph.py` (`META_GRAPH_TOKEN`) is **read-only** (Instagram's hashtag numbers, `fanops map-media`,
   `fanops verify-live`) — no publish path, not referenced in `post/` or `crosspost.py`. A Meta token that can
-  publish does NOT make FanOps publish. Hashtag Layer A measures through Graph Hashtag Search first, then Safari.
+  publish does NOT make FanOps publish. Hashtags are measured through Meta's Hashtag Search first, then Safari.
 
 ## "Connected"
 

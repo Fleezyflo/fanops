@@ -71,15 +71,13 @@ def test_blank_clears_hint_renders(tmp_path):
 
 
 def test_personas_page_does_not_render_corpus_as_caption_menu(tmp_path):
-    from fanops.hashtags import SIZE_FIELD
-
     cfg = Config(root=tmp_path)
     pid = persona_store.add_persona(cfg, name="P1", voice="v1", niche=["hiphop"])
     persona_store.apply_auto_corpus(
         cfg,
         pid,
         tags=["#derivedtag", "#barenometa"],
-        meta={"#derivedtag": {SIZE_FIELD: 1500.0, "measured_at": "2026-07-01T00:00:00+00:00", "from": "#hiphop"}},
+        meta={"#derivedtag": {"media_count": 1500.0, "measured_at": "2026-07-01T00:00:00+00:00", "from": "#hiphop"}},
     )
     html = _panel(cfg)
     assert 'class="persona-corpus"' not in html

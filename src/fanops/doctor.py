@@ -3,8 +3,8 @@
 Composes existing guards (Accounts.validate, cutover-safety preflight, toolchain presence) into ONE
 operator view: PASS/FAIL per item with the exact next action, plus informational notes. Does not
 create platform accounts or obtain poster API keys. Scrape check (`_hashtag_scrape_check`) reads each scrape account's
-auth hold from the cooldown file (HT3) — no live Instagram probe. It does not call `_persist_cooldown` /
-`_freeze_for` (Layer A owns freeze).
+auth hold from the cooldown file (HT3) — no live Instagram probe. It never writes that file: what holds a login is
+Instagram's answer to a request (`ig_safari_shell`).
 """
 
 from __future__ import annotations
@@ -71,7 +71,7 @@ def _env_settings_check(cfg: Config) -> dict:
 
 
 def _hashtag_scrape_check(cfg: Config) -> dict | None:
-    """Hashtag Layer A: every scrape account's Safari seat that Instagram has not refused — judged from the
+    """Every scrape account's Safari seat that Instagram has not refused — judged from the
     cooldown file, without calling Instagram (HT3). The tick records a refusal as an auth hold on that account,
     cleared only by `fanops hashtags scrape-login`: FAIL when every scrape account is held, WARN when some are.
 
@@ -81,7 +81,7 @@ def _hashtag_scrape_check(cfg: Config) -> dict | None:
     from fanops.hashtag_scrape_policy import _account_rec, _is_auth_hold, _load_cooldown_blob
     from fanops.ig_hashtag_scrape import scrape_users
 
-    lbl = "hashtag Layer A scrape session present"
+    lbl = "Instagram logins in Safari accepted"
     users = scrape_users(cfg)
     if not users:
         return None  # N/A — setup incomplete, not a green PASS
@@ -110,6 +110,7 @@ def _instagram_graph_check(cfg: Config, *, get=None, probe_policy: str = "live")
     N/A (omitted) when Instagram tags are measured by nothing (no Graph credential, no scrape account), and on
     probe_policy='observe', which makes no network call. Never echoes the token."""
     from fanops.errors import redact
+    from fanops.hashtag_scrape_policy import _SCRAPE_DAY_BUDGET
     from fanops.ig_hashtag_scrape import scrape_users
     from fanops.meta_graph import GraphRefused, GraphThrottled, GraphUnreachable, check_graph_token
 
@@ -122,8 +123,8 @@ def _instagram_graph_check(cfg: Config, *, get=None, probe_policy: str = "live")
         return _check(
             lbl,
             severity="warn",
-            hint=f"{missing} unset — Instagram tags are measured only through Safari, whose endpoints "
-            "Instagram retired; paste a long-lived token into ~/FanOps/.env",
+            hint=f"{missing} unset — Instagram tags are measured only through Safari, {_SCRAPE_DAY_BUDGET} names a day "
+            "for each login; paste a long-lived token into ~/FanOps/.env",
         )
     if probe_policy == "observe":
         return None
@@ -570,7 +571,7 @@ def _tag_counting_checks(cfg: Config, now: datetime) -> list[dict]:
     led, reads, is_paused = Ledger.load(cfg), load_reads(cfg), paused(cfg)
     rows = []
     for plat, name in NAMES.items():
-        needed = demand(cfg, led, plat, locks=reads.locks, relevance=reads.relevance)
+        needed = demand(cfg, led, plat)
         if not needed:
             continue
         n = count_summary(plat, needed, store=reads.store, now=now)
@@ -636,7 +637,7 @@ _SENSOR_ERRORS = (*CONTROL_FILE_ERRORS, TypeError, ValueError)
 
 def _operational_sensor_checks(cfg: Config) -> list[dict]:
     """Operational sensors for live backlog. Progress-blocking classes emit Severity.FAIL so
-    report_is_healthy / doctor exit are NONZERO (MOL-960/MOL-965). Optional Layer A scrape cooldown
+    report_is_healthy / doctor exit are NONZERO (MOL-960/MOL-965). An Instagram login that has to wait
     is Severity.WARN (non-blocking); an unreadable cooldown file is Severity.FAIL (nothing scrapes until
     the operator repairs it). Any other cooldown-sensor error is Severity.FAIL. Other sensor read
     failures → Severity.UNKNOWN (required → unhealthy). TikTok / YouTube tag counting: `_tag_counting_checks`.
@@ -738,33 +739,28 @@ def _operational_sensor_checks(cfg: Config) -> list[dict]:
         else:
             raise
 
-    # 5. hashtag-scrape cooldown — optional enrichment; Severity.WARN (non-blocking). Surface WHY Layer A
-    #    is frozen with the honest remedy from _OUTAGE_REMEDY when NO healthy peer remains. An unreadable
-    #    cooldown file raises ControlFileError: Severity.FAIL with the remedy the tick's scrape_outage logs.
-    #    Any other sensor error is Severity.FAIL (a debug line must not hide it).
-    try:
-        from fanops.hashtag_scrape_policy import _OUTAGE_REMEDY, _read_active_cooldown
+    # 5. The Instagram logins — optional enrichment; Severity.WARN (non-blocking). Says why no login can be asked, with
+    #    the honest remedy from _OUTAGE_REMEDY, when none is left. An unreadable cooldown file raises
+    #    ControlFileError: Severity.FAIL. Any other sensor error is Severity.FAIL (a debug line must not hide it).
+    from fanops.hashtag_scrape_policy import _COOLDOWN_UNREADABLE_REMEDY, _OUTAGE_REMEDY, _read_active_cooldown
 
+    try:
         cool = _read_active_cooldown(cfg, datetime.now(UTC))
         if cool:
-            reason = cool.get("reason") or "cooldown"
-            remedy = _OUTAGE_REMEDY.get(reason, "wait for the cooldown to clear")
-            until = cool.get("until") or "?"
+            until = f" until {cool['until']}" if cool["until"] else ""
             out.append(
                 _check(
-                    "hashtag Layer A not in cooldown",
+                    "an Instagram login can be asked for hashtags",
                     severity="warn",
-                    hint=f"scrape frozen ({reason}) until {until} — {remedy}",
+                    hint=f"none can ({cool['reason']}){until} — {_OUTAGE_REMEDY.get(cool['reason'], 'it ends on its own')}",
                 )
             )
     except ControlFileError as e:
-        from fanops.hashtag_refresh import _COOLDOWN_UNREADABLE_REMEDY
-
         out.append(
             _check(
-                "hashtag Layer A not in cooldown",
+                "an Instagram login can be asked for hashtags",
                 severity="fail",
-                hint=f"scrape stopped: {e} — {_COOLDOWN_UNREADABLE_REMEDY}",
+                hint=f"none can: {e} — {_COOLDOWN_UNREADABLE_REMEDY}",
             )
         )
     except _SENSOR_ERRORS as e:
@@ -774,7 +770,7 @@ def _operational_sensor_checks(cfg: Config) -> list[dict]:
                     "hashtag scrape cooldown sensor readable",
                     severity="fail",
                     hint=f"scrape-cooldown sensor failed ({type(e).__name__}: {str(e)[:120]}) — "
-                    f"doctor cannot prove Layer A cooldown state",
+                    f"doctor cannot tell whether a login has to wait",
                 )
             )
         else:
@@ -956,7 +952,7 @@ def _assemble_doctor_checks(
             )
         )
 
-    # Hashtag Layer A Safari seat — omit when FANOPS_IG_SCRAPE_USER is unset (N/A, not green PASS).
+    # The Instagram logins in Safari — omit when FANOPS_IG_SCRAPE_USER is unset (N/A, not green PASS).
     htag = _hashtag_scrape_check(cfg)
     if htag is not None:
         checks.append(htag)
@@ -989,8 +985,8 @@ def _assemble_doctor_checks(
     dep = _deploy_code_check(cfg, daemon_status=daemon_status)
     if dep is not None:
         checks.append(dep)
-    # Operational sensors: progress-blocking backlog → ok=False (doctor exit NONZERO); Layer A cooldown
-    # stays warn-only unless its file is unreadable or the sensor itself errors (both FAIL).
+    # Operational sensors: progress-blocking backlog → ok=False (doctor exit NONZERO); an Instagram login's
+    # wait stays warn-only unless its file is unreadable or the sensor itself errors (both FAIL).
     # See _operational_sensor_checks.
     checks.extend(_operational_sensor_checks(cfg))
     checks.extend(_sibling_launchd_checks())

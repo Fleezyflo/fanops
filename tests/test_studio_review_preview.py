@@ -87,21 +87,6 @@ def _seed_personas(cfg, *, hooks=True, two_clips=False):
         )
     )
     led.add_clip(Clip(id="clip_1", parent_id="mom_1", path=str(base), state=ClipState.queued))
-    from fanops.source_tags_sidecar import source_tag_locks_path
-
-    lock_p = source_tag_locks_path(cfg)
-    lock_p.parent.mkdir(parents=True, exist_ok=True)
-    lock_p.write_text(
-        json.dumps(
-            {
-                "src_1": {
-                    "pile": ["#marktag", "#perctag"],
-                    "lock": ["#marktag", "#perctag"],
-                    "researched_at": "2026-08-17T00:00:00Z",
-                },
-            }
-        )
-    )
 
     def _post(pid, acct):
         tag = f"#{acct[:4]}tag"

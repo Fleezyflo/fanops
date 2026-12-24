@@ -3,7 +3,7 @@
 
 # The environment CI's unit job uses.
 sync:
-	uv sync --frozen --python 3.12 --extra dev --extra framing --extra igscrape --extra studio --extra youtube
+	uv sync --frozen --python 3.12 --extra dev --extra framing --extra studio --extra youtube
 
 # Format, then apply ruff's safe fixes.
 fmt:

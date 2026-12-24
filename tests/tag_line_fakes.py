@@ -33,7 +33,7 @@ def name_tags(cfg, led, post, tags, *, catalog=(), named=None, catalog_at=CATALO
     """The post's source catalog carries `tags` (and `catalog`), and its clip names `tags` (or exactly `named`)."""
     clip = led.clips[post.parent_id]
     sid = led.moments[clip.parent_id].parent_id
-    locks, save = _edit(cfg.control / "source_tag_locks.json")
+    locks, save = _edit(cfg.control / "tag_catalogue.json")
     row = dict(locks.get(sid) or {})
     row["catalog"] = _union(row.get("catalog") if row.get("catalog_at") == catalog_at else [], tags, catalog)
     row["catalog_at"] = catalog_at
@@ -67,7 +67,6 @@ def measure(cfg, platform, tag, value, *, now=None) -> None:
     if plat == "instagram":
         store, save = _edit(cfg.hashtags_path)
         store[tag] = {
-            "graph_id": f"g_{tag[1:]}",
             "measured_at": at,
             "current_top_reel_like_max_7d": value,
             "current_top_reel_like_max_7d_at": at,

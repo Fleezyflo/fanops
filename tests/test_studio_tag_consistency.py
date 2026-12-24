@@ -90,18 +90,6 @@ def _seed(cfg, posts, *, accounts=None):
     return led
 
 
-def _lock(cfg, lock, *, measurements=None):
-    """A completed lock-era source lock; `qualify` later adds the catalog to the same row."""
-    from fanops.source_tags_sidecar import source_tag_locks_path
-
-    row = {"pile": list(lock), "lock": list(lock), "researched_at": "2026-08-17T00:00:00Z"}
-    if measurements is not None:
-        row["measurements"] = measurements
-    path = source_tag_locks_path(cfg)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"src_1": row}))
-
-
 def _client(cfg):
     from fanops.studio.app import create_app
 
@@ -116,8 +104,7 @@ def _now():
 
 def test_review_chips_show_the_number_each_tag_was_ranked_by_in_its_platform_unit(cfg):
     """Each chip carries the post's own platform's recent-activity number (300/200/100 here), labelled with
-    exactly what that platform's reader measures, in that platform's column — not the lock row's lock-era
-    play counts (10 and 1 here)."""
+    exactly what that platform's reader measures, in that platform's column."""
     units = {
         "instagram": "top-Reel likes (7d)",  # current_top_reel_like_max_7d
         "tiktok": "tag views",  # statsV2.viewCount from one tag-detail call
@@ -125,7 +112,6 @@ def test_review_chips_show_the_number_each_tag_was_ranked_by_in_its_platform_uni
     }  # search.list totalResults, videoDuration=short
     plats = (Platform.instagram, Platform.tiktok, Platform.youtube)
     led = _seed(cfg, [(f"p_{p.value}", "c1", p, PostState.awaiting_approval, FUTURE) for p in plats])
-    _lock(cfg, list(TAGS), measurements={t: {"play_count": 10.0, "current_top_reel_play_max_7d": 1.0} for t in TAGS})
     for p in plats:
         qualify(cfg, led, led.posts[f"p_{p.value}"])
     html = _client(cfg).get("/review?account=all").data.decode()
@@ -166,9 +152,8 @@ def test_review_names_why_a_post_is_held(cfg):
 
 
 def test_review_shows_no_off_lock_badge_for_a_post_that_qualifies(cfg):
-    """The badge compared the send against the lock; the send is `tag_line`'s three, off the lock or not."""
+    """The badge compared the send against a list that decided nothing; the send is `tag_line`'s three."""
     led = _seed(cfg, [("p1", "c1", Platform.instagram, PostState.awaiting_approval, FUTURE)])
-    _lock(cfg, ["#keep"])
     qualify(cfg, led, led.posts["p1"])
     html = _client(cfg).get("/review?account=all").data.decode()
     assert 'id="card-c1"' in html

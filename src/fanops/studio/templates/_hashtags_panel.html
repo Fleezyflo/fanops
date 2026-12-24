@@ -1,53 +1,40 @@
-{# src/fanops/studio/templates/_hashtags_panel.html — source locks and the measurement cache (play-ranked
-   meters). Neither is the posted line: every post ships tag_line's three. Autoescape on. #}
+{# src/fanops/studio/templates/_hashtags_panel.html — each video's names, and what Instagram says about the names it
+   was asked for. Every post ships tag_line's three. Autoescape on. #}
 <div id="hashtags-panel" aria-live="polite">
-  {% if result %}
-    <div class="result {{ 'ok' if result.ok else 'err' }}">
-      {% if result.ok %}✓ done
-      {% else %}✗ {{ result.error }}{% endif %}
-    </div>
-  {% endif %}
-
-  <section class="hashtag-section locks-section">
-    <h3>Source locks</h3>
-    <p class="muted">{{ page.lock_ready }} of {{ page.lock_total }} sources have a completed lock.
-      The caption prompt sees that list; it is not the posted line.</p>
-    {% if page.locks %}
+  {% if page.error %}
+    <p class="result err">✗ {{ page.error }}. No post's tags can be decided until the file is repaired.</p>
+  {% else %}
+  <section class="hashtag-section">
+    <h3>Names of each video</h3>
+    <p class="muted">{{ page.named }} of {{ page.videos | length }} videos have their names. The model gives them once, from
+      the title and the transcript.</p>
+    {% if page.videos %}
       <table class="corpora-grid">
-        <thead><tr><th>Source</th><th>Lock</th><th>State</th><th>Tags</th></tr></thead>
+        <thead><tr><th>Video</th><th>Named</th><th>Names</th></tr></thead>
         <tbody>
-          {% for r in page.locks %}
+          {% for v in page.videos %}
             <tr>
-              <td>{{ r.title }}</td>
-              <td>{{ r.n }}</td>
-              <td>{{ r.state }}{% if r.researched_at %} · {{ r.researched_at | localdt }}{% endif %}</td>
-              <td>{% for t in r.tags %}<span class="chip tag ro">{{ t }}</span>{% else %}<span class="muted">—</span>{% endfor %}</td>
+              <td>{{ v.title }}</td>
+              <td>{% if v.at %}{{ v.at | localdt }}{% else %}not yet{% endif %}</td>
+              <td>{% for t in v.tags %}<span class="chip tag ro">{{ t }}</span>{% else %}<span class="muted">—</span>{% endfor %}</td>
             </tr>
           {% endfor %}
         </tbody>
       </table>
     {% else %}
-      <p class="muted">No native sources yet.</p>
+      <p class="muted">No videos yet.</p>
     {% endif %}
   </section>
 
-  <section class="hashtag-section store-section">
-    <h3>Measurement cache</h3>
-    {% if page.store.state == 'empty' %}
-      <p class="muted">Nothing remesured yet. This cache meters names — it is not the posted line.</p>
-    {% elif page.store.state == 'unreadable' %}
-      <p class="result err">✗ cache unreadable — the file could not be parsed. No post's tags can be decided
-        until it is rewritten; a breadcrumb was logged.</p>
-    {% else %}
-      <p class="muted">{{ page.store.tags | length }} tags, play_count first (same order as the lock). Each chip
-        shows Instagram's own <strong>{{ page.store.size_label }}</strong> and
-        <strong>{{ page.store.trend_label }}</strong> as numbers — never added together, never membership.
-        Last written {{ page.store.age | localdt or '—' }}{% if page.store.oldest %} · oldest measurement {{ page.store.oldest | localdt }}{% endif %}.</p>
-      <div class="store-tags">
-        {% for t in page.store.tags %}
-          <span class="chip tag">{{ t.tag }}{% if t.size is not none %}<span class="reach-n"> · {{ t.size | int }} posts</span>{% endif %}{% if t.trend is not none %}<span class="reach-n"> · {{ t.trend | int }} top-Reel plays (7d)</span>{% endif %}</span>
-        {% else %}<span class="muted">no measurements yet</span>{% endfor %}
-      </div>
-    {% endif %}
+  <section class="hashtag-section">
+    <h3>Numbers on Instagram</h3>
+    <p class="muted">{{ page.numbers | length }} names measured: the most likes of a Reel posted under the name in the
+      last seven days, highest first.</p>
+    <div class="store-tags">
+      {% for n in page.numbers %}
+        <span class="chip tag"{% if n.at %} title="{{ n.at | localdt }}"{% endif %}>{{ n.tag }}<span class="reach-n"> · {% if n.likes %}{{ n.likes | int }} likes{% else %}no recent Reel{% endif %}</span></span>
+      {% else %}<span class="muted">no measurements yet</span>{% endfor %}
+    </div>
   </section>
+  {% endif %}
 </div>

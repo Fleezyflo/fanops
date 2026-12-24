@@ -1,16 +1,25 @@
 # src/fanops/source_tags_shortlist.py
-"""LLM shortlist, transcript prose, and hydrate-from-known lock repair."""
+"""Names a video: which hashtags say what it is about. Asked of the model once per video, from its title and transcript."""
 
 from __future__ import annotations
 
-import json
-from pathlib import Path
-
-from fanops.hashtags import _dedupe_norm, _norm, _scrape_number, like_rank_key, load_measurements, lock_from_pile
-from fanops.source_tags_sidecar import _LOCK_N, _hydrate_stamp, _researched, _union_lock_meters, load_source_tag_locks
+from fanops.config import Config
+from fanops.errors import ToolchainMissingError
+from fanops.hashtags import _dedupe_norm
+from fanops.ledger import Ledger
+from fanops.llm_errors import LlmCallHeldError, LlmError, LlmRateLimitError
+from fanops.log import get_logger
+from fanops.models import Source
+from fanops.source_tags_sidecar import (
+    _has_catalog,
+    clear_catalog_at,
+    load_catalog,
+    note_catalog_failed,
+    retry_due,
+    store_names,
+)
 
 _RESEARCH_CAP = 12
-_CATALOG_CAP = 30
 _RESEARCH_SCHEMA = {
     "type": "object",
     "properties": {"names": {"type": "array", "items": {"type": "string"}}},
@@ -18,65 +27,22 @@ _RESEARCH_SCHEMA = {
 }
 
 
-def _prose(source, excerpt=None) -> str:
-    """Title/language stay on the source; this is transcript as PROSE — not ASR tokens."""
-    if isinstance(excerpt, str) and excerpt.strip():
-        return excerpt.strip()
-    raw = getattr(source, "transcript", None)
-    if isinstance(raw, str):
-        return raw.strip()
-    if not isinstance(raw, list):
-        return ""
-    parts: list[str] = []
-    for seg in raw:
-        t = seg.get("text") if isinstance(seg, dict) else None
-        if isinstance(t, str) and t.strip():
-            parts.append(t.strip())
-    return " ".join(parts)
+def _prose(source: Source) -> str:
+    """The transcript as running text."""
+    return " ".join(t for seg in source.transcript or [] if (t := str(seg.get("text") or "").strip()))
 
 
-def _transcript_json_path(cfg, source):
-    raw = getattr(source, "source_path", None) or ""
-    if not raw:
-        return None
-    return cfg.agent_io / "transcripts" / f"{Path(raw).stem}.json"
-
-
-def _transcript_file_prose(cfg, source) -> str:
-    """Whisper JSON when the ledger transcript is not adopted yet."""
-    p = _transcript_json_path(cfg, source)
-    if p is None or not p.exists():
-        return ""
-    try:
-        data = json.loads(p.read_text())
-    except (OSError, json.JSONDecodeError, TypeError, ValueError):
-        return ""
-    segs = data.get("segments") if isinstance(data, dict) else None
-    if not isinstance(segs, list):
-        return ""
-    parts: list[str] = []
-    for seg in segs:
-        t = seg.get("text") if isinstance(seg, dict) else None
-        if isinstance(t, str) and t.strip():
-            parts.append(t.strip())
-    return " ".join(parts)
-
-
-def shortlist_source_tags(source, excerpt, *, cfg) -> list[str]:
+def shortlist_source_tags(source: Source, excerpt: str, *, cfg: Config) -> list[str]:
     """One LLM pass: hashtag names for what THIS video is about, from its title and transcript.
 
-    Names only. Safari exact search admits them; a name it cannot find never reaches the lock.
-    Inner whitespace is removed: a hashtag holds none, and a spaced name is a permanent exact_miss.
+    Inner whitespace is removed: a hashtag holds none, and nobody finds a spaced name.
     A reply with no names list raises LlmSchemaError: it is not an answer, so nothing is recorded.
-    `cfg` is the root whose rate-limit breaker the call waits on (the walk's research_fn binds it).
+    `cfg` is the root whose rate-limit breaker the call waits on.
     """
     from fanops.llm import claude_json_meta
     from fanops.llm_errors import LlmSchemaError
 
-    raw_title = getattr(source, "title", None)
-    title = raw_title.strip() if isinstance(raw_title, str) and raw_title.strip() else ""
-    title_line = f"title: {title}\n" if title else ""
-    language = getattr(source, "language", None) or ""
+    title_line = f"title: {source.title.strip()}\n" if source.title and source.title.strip() else ""
     prompt = (
         "You name hashtags for THIS video for a fan account that reposts it.\n"
         "Every name must name something in THIS video: a person it shows or talks about, "
@@ -87,9 +53,9 @@ def shortlist_source_tags(source, excerpt, *, cfg) -> list[str]:
         "No slogans, no sentence or thesis glued into one tag, no made-up compounds, "
         "no #fyp or #viral padding.\n"
         f"{title_line}"
-        f"language: {language}\n"
-        f"transcript: {excerpt or ''}\n"
-        "Return at most 12 names, most specific first."
+        f"language: {source.language or ''}\n"
+        f"transcript: {excerpt}\n"
+        f"Return at most {_RESEARCH_CAP} names, most specific first."
     )
     data, _model, _unread = claude_json_meta(prompt, _RESEARCH_SCHEMA, cfg=cfg)
     names = data.get("names") if isinstance(data, dict) else None
@@ -98,104 +64,40 @@ def shortlist_source_tags(source, excerpt, *, cfg) -> list[str]:
     return _dedupe_norm(["".join(n.split()) for n in names if isinstance(n, str)])[:_RESEARCH_CAP]
 
 
-def used_tags_for_source(led, sid: str) -> list[str]:
-    """Hashtags already on THIS source's clips/posts. Not the global store."""
-    counts: dict[str, int] = {}
-    if led is None or not sid:
-        return []
-    clip_ids: set[str] = set()
-    for clip in getattr(led, "clips", {}).values():
-        mom = getattr(led, "moments", {}).get(getattr(clip, "parent_id", None))
-        if mom is None or str(getattr(mom, "parent_id", "") or "") != sid:
-            continue
-        cid = str(getattr(clip, "id", "") or "")
-        if cid:
-            clip_ids.add(cid)
-        meta = getattr(clip, "meta_captions", None)
-        if not isinstance(meta, dict):
-            continue
-        for rec in meta.values():
-            if not isinstance(rec, dict):
-                continue
-            for raw in rec.get("hashtags") or []:
-                n = _norm(raw) if isinstance(raw, str) else ""
-                if n:
-                    counts[n] = counts.get(n, 0) + 1
-    for post in getattr(led, "posts", {}).values():
-        if str(getattr(post, "parent_id", "") or "") not in clip_ids:
-            continue
-        for raw in getattr(post, "hashtags", None) or []:
-            n = _norm(raw) if isinstance(raw, str) else ""
-            if n:
-                counts[n] = counts.get(n, 0) + 1
-    return sorted(counts, key=lambda t: (-counts[t], t))
+def name_next_source(cfg: Config) -> None:
+    """The run loop's naming step: one question per tick, for the newest video that is transcribed and has no names. A
+    video whose question failed waits until `retry_due`, and the next tick names another one. A refusal for rate, quota
+    or login is not the video's, so nothing is noted against it."""
+    now, table = cfg.host.now(), load_catalog(cfg)
+    videos = Ledger.load(cfg).sources.values()
+    for source in sorted(videos, key=lambda s: (s.created_at or "", s.id), reverse=True):
+        row = table.get(source.id) or {}
+        if source.transcript is not None and not _has_catalog(row) and retry_due(row.get("catalog_failed_at"), now):
+            break
+    else:
+        return
+    log = get_logger(cfg)
+    try:
+        names = shortlist_source_tags(source, _prose(source), cfg=cfg)
+    except LlmCallHeldError:  # the breaker holds every call; it logged its trip
+        return
+    except (LlmError, ToolchainMissingError, OSError, ValueError, TypeError) as exc:
+        if not isinstance(exc, LlmRateLimitError):
+            note_catalog_failed(cfg, source.id, now)
+        log("tags", source.id, "naming_failed", level="error", err=type(exc).__name__, detail=str(exc)[:160])
+        return
+    store_names(cfg, source.id, names, now)
+    log("tags", source.id, "named", names=len(names), tags=" ".join(names))
 
 
-def known_lock(names, measurements, used, n=12, keep=None) -> list[str]:
-    """This-source used tags (measured first, 7d reel likes then likes), then keep, then like-ranked pile.
-
-    Unmeasured used tags still belong — they already shipped on this video. Cap at n (12).
-    The global store does not belong.
-    """
-    seen: set[str] = set()
-    out: list[str] = []
-    recs = measurements if isinstance(measurements, dict) else {}
-    used_n = _dedupe_norm(used)
-    used_n.sort(key=lambda t: (0 if _scrape_number(recs.get(t)) is not None else 1, like_rank_key(t, recs.get(t))))
-    for t in used_n:
-        if t not in seen:
-            seen.add(t)
-            out.append(t)
-        if len(out) >= n:
-            return out[:n]
-    for t in _dedupe_norm(keep):
-        if t not in seen:
-            seen.add(t)
-            out.append(t)
-        if len(out) >= n:
-            return out[:n]
-    for t in lock_from_pile(names, recs, n):
-        if t not in seen:
-            seen.add(t)
-            out.append(t)
-        if len(out) >= n:
-            return out[:n]
-    return out[:n]
-
-
-def hydrate_locks_from_known(cfg, led) -> int:
-    """Merge locks from tags this source already used. Zero network. Never researched_at.
-
-    Does not open the caption gate. Does not recaption. Returns rows written.
-    Not called from lock_ready_sources — optional / repair only.
-    """
-    if cfg is None or led is None:
-        return 0
-    table = load_source_tag_locks(cfg)
-    measurements = dict(load_measurements(cfg))
-    _union_lock_meters(table, measurements)
-    n = 0
-    for source in getattr(led, "sources", {}).values():
-        sid = str(getattr(source, "id", "") or "")
-        if not sid:
-            continue
-        if _researched(table, sid):
-            continue
-        used = used_tags_for_source(led, sid)
-        if not used:
-            continue
-        prior = table.get(sid) if isinstance(table.get(sid), dict) else {}
-        pile = _dedupe_norm(prior.get("pile") if isinstance(prior.get("pile"), list) else [])
-        verified = prior.get("verified") if isinstance(prior.get("verified"), list) else None
-        names = _dedupe_norm(verified if verified else (prior.get("lock") or pile))
-        keep = prior.get("lock") if _researched(table, sid) else []
-        lock = known_lock(names, measurements, used, _LOCK_N, keep=keep)
-        if not lock:
-            continue
-        if list(prior.get("lock") or []) == lock and (
-            _researched(table, sid) or isinstance(prior.get("hydrated_at"), str)
-        ):
-            continue
-        _hydrate_stamp(cfg, table, sid, pile, lock, measurements, prior=prior)
-        n += 1
-    return n
+def cmd_hashtags_renominate(cfg: Config, source_id: str) -> int:
+    """`fanops hashtags renominate <source_id>` — re-open one source's catalogue. The next tick names the
+    source again from its transcript and judges its clips against the new names; its posts are held
+    until three qualify. Exit 1 when there is nothing to re-open."""
+    log = get_logger(cfg)
+    if not clear_catalog_at(cfg, source_id):
+        why = "unknown id, or not named yet (it is named on its own)"
+        log("tags", source_id, "renominate_skipped", level="warning", reason=why)
+        return 1
+    log("tags", source_id, "renominate_queued", hint="the next tick names this source again")
+    return 0

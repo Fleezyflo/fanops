@@ -41,8 +41,6 @@ class PersonaCard:
     niche: list  # declared territory (identity lever; not caption tags)
     linked_handles: list  # accounts whose persona_id points at this persona
     discovery_roots: list = field(default_factory=list)  # unused; vocab expander is deleted
-    reach_tags: list = field(default_factory=list)  # leftover cache overlay on corpus; not membership
-    reach_means: dict = field(default_factory=dict)  # leftover {corpus tag -> media_count}
     # Lever engine: the per-characteristic levers + the COMPOSED instruction the pipeline will read
     # ("what the AI will read") — so the operator sees their config's exact downstream effect on the card.
     content_focus: str | None = None  # MOL-523: free-text editorial focus (was the token multi-select)
@@ -66,7 +64,7 @@ class PersonaCard:
         default_factory=list
     )  # [{key, label, value, catalog_does, option_effect, produces, health, crosswalk_note}]
     corpus_tags: list = field(default_factory=list)  # unused; templates do not render corpus chips
-    corpus_refreshed_at: str = ""  # unused; Layer B derive is deleted
+    corpus_refreshed_at: str = ""  # unused
 
 
 def _account_provenance(cfg: Config, persona, handles: list) -> list:
@@ -225,20 +223,6 @@ def personas_page(cfg: Config, *, led: Ledger | None = None) -> PersonasPage:
     for a in accts:
         if getattr(a, "persona_id", None):
             by_pid.setdefault(a.persona_id, []).append(a.handle)
-    # Surface each corpus BIGGEST FIRST (`ranked_tags` is size-first — MOL-692) and flag the tags that
-    # actually carry a measurement. A corpus tag should always be measured — it can only have entered by
-    # being measured — but a cache entry can expire between derivations, so the ★ still gates on a present
-    # measurement rather than assuming it.
-    from fanops.hashtags import _norm, load_measurements, ranked_tags, tag_size
-
-    cache = load_measurements(cfg)
-    store = ranked_tags(cache) or None
-    rank = {t: i for i, t in enumerate(store or [])}
-    means = {t: tag_size(r) for t, r in cache.items() if tag_size(r) is not None}
-
-    def _ranked(corpus):
-        return sorted((_norm(t) for t in corpus), key=lambda n: rank.get(n, 10**6))
-
     from fanops.persona_directives import lever_catalog
 
     _cat = lever_catalog()
@@ -260,12 +244,10 @@ def personas_page(cfg: Config, *, led: Ledger | None = None) -> PersonasPage:
                 id=p.id,
                 name=p.name,
                 voice=p.voice,
-                corpus=_ranked(p.hashtag_corpus),
+                corpus=list(p.hashtag_corpus),
                 niche=list(p.niche),
                 discovery_roots=[],
                 linked_handles=by_pid.get(p.id, []),
-                reach_tags=[_norm(t) for t in p.hashtag_corpus if _norm(t) in means],
-                reach_means={_norm(t): means[_norm(t)] for t in p.hashtag_corpus if _norm(t) in means},
                 content_focus=p.content_focus,
                 cut_policy=list(p.cut_policy or []),
                 selection_scope=p.selection_scope,
