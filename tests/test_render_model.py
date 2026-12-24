@@ -3,18 +3,10 @@
 # file + hook; Post.render_id is the single authoritative pointer. SCHEMA v5->v6 injects the top-level
 # `renders` map (additive, byte-for-byte the v1->v2 stitch_plans / v4->v5 batches injection — NO row
 # backfill, the ledger is NEVER wiped). Old ledgers load with renders={} and render_id None.
-import json
-
 from fanops.config import Config
 from fanops.ledger import SCHEMA_VERSION, Ledger
 from fanops.models import Platform, Post, Render, RenderState
-
-
-def _write(cfg, raw):
-    cfg.legacy_ledger_json_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.legacy_ledger_json_path.write_text(json.dumps(raw))
-    if cfg.ledger_path.exists():
-        cfg.ledger_path.unlink()
+from tests.conftest import migrated
 
 
 def test_schema_version_at_least_six():
@@ -116,8 +108,7 @@ def test_migration_v5_to_v6_injects_renders_and_keeps_rows(tmp_path):
         "stitch_plans": {},
         "batches": {},
     }
-    _write(cfg, raw)
-    led = Ledger.load(cfg)
+    led = migrated(cfg, raw)
     assert led.renders == {}  # injected
     assert set(led.posts) == {"p1"} and led.posts["p1"].render_id is None  # row survives, render_id defaults
     with Ledger.transaction(cfg):  # save re-stamps the current schema version

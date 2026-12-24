@@ -120,7 +120,7 @@
   "useful": "No. It goes with `compose_clip`, and nothing picks up the file it makes."
  },
  "class:fanops.config.Config": {
-  "hash": "75078021350222d4c2495ae01bde204e7f4da3ef80ae4d05d329dfacf79a37ce",
+  "hash": "c844b8112c4931f99e4b3b3ef529e897fe1f79877929b9074a0852fd551a3427",
   "stage": "config",
   "works": "The object that carries those paths and properties, the environment they are read from, the parsed `settings` and the `host`. Its root comes from an argument, FANOPS_ROOT or the current folder.",
   "used": "Made at the start of every command, tick and request.",
@@ -136,12 +136,12 @@
   "useful": "No. Approval no longer renders anything. It can go together with `render_moment_file` and `render_spec`."
  },
  "class:fanops.daemon.DeployRefused": {
-  "hash": "03a88d48404933d7bd696dd149538da3e50024b41664670c81b48f1600f67736",
+  "hash": "cd7bb0f8aba51d1def8d0c424bb4001f95e09422172ce817c2034716a2da9b08",
   "stage": "daemon-ops",
-  "works": "Raised when `git merge --ff-only origin/main` fails in the production checkout. The message names the files that blocked it.",
-  "used": "`daemon._fast_forward_checkout` raises it inside `ensure`. `fanops up` reports it; the keeper only prints it to `daemon-keeper.err` and exits with code 2.",
-  "result": "Leaves the running code as it was when a deploy cannot land cleanly.",
-  "useful": "Partly. It protects the checkout, but nobody is told. `run.log` gets no line, and doctor compares the pump with the disk, not with `origin/main`, so a blocked deploy looks healthy."
+  "works": "Raised when `git merge --ff-only origin/main` fails in the production checkout, or the ledger's migration does. The message names the files in the way, or the last line the migration said.",
+  "used": "`daemon._fast_forward_checkout` and `daemon._migrate_ledger` raise it. `fanops up` reports it; the keeper writes `daemon/failed` into `run.log` and exits with code 2.",
+  "result": "Leaves the running processes as they were when a deploy cannot land cleanly.",
+  "useful": "Partly. It protects the running system, but nobody is told: doctor compares the pump with the disk, not with `origin/main`, so a blocked deploy looks healthy."
  },
  "class:fanops.daemon._darwin_fd_stat._ProcFileinfo": {
   "hash": "fcb1b114cb4990eab46602481c86f70243e1f150177a736415d7808c73f6a1d6",
@@ -192,7 +192,7 @@
   "useful": "Yes. An earlier version matched on the message text, missed a reworded error and burned the whole queue."
  },
  "class:fanops.errors.ControlFileError": {
-  "hash": "7ef33257e18eb9d416f91fa4ee8a57f45b506736d018756ddeaf5f76425ec7cd",
+  "hash": "3afe3c070d619a72a1e45bf69ba56f8ea1da21cc10c1776fc78c3bce7dccee00",
   "stage": "config",
   "works": "Raised when the ledger or a control file cannot be read or does not fit its schema. The message is one line that names the file.",
   "used": "The ledger, accounts, personas, hashtag and tag stores raise it. `cli.main` exits with code 2, and the Studio shows a page that names the file.",
@@ -600,42 +600,26 @@
   "useful": "Yes. The order \"commit first, then move\" hangs on it."
  },
  "class:fanops.ledger.Ledger": {
-  "hash": "cd1a9a7c2448d5140ebb73953aa59e1382842f22bd8f6568bd6f71da81cb9da1",
+  "hash": "ab4e9b0b3116ee3aa97dce2d8f26c4ef54e368013c04d2dc0af47c1a25b1fd74",
   "stage": "ledger",
   "works": "Ten maps in memory with typed state setters. `approve_post` moves a reviewed post to the queue, `is_suppressed` says whether a lineage is dead, and `reconcile_moments` replaces a source's moments without deleting a protected post.",
-  "used": "The tick, the Studio and the commands change it inside `Ledger.transaction`; pages use a `Ledger.load` without the lock. Clip files it failed to delete, in the log: [[log:ledger/cascade_unlink_failed]].",
+  "used": "The tick, the Studio and the commands change it inside `Ledger.transaction`; pages use a `Ledger.load` without the lock. The keeper calls `migrate` through `python -m fanops.ledger migrate`. Migrations in the log: [[log:ledger/migrated]]. Clip files it failed to delete: [[log:ledger/cascade_unlink_failed]].",
   "result": "Keeps approved and published posts safe when a source is decided again, and keeps unapproved posts out of publishing.",
   "useful": "Yes. Every stage depends on it. Its weak spot is cost: each load and each save handles every row, so both slow down as the history grows. No caller outside tests: `add_render`, `get_imported_media`, `posts_of_account`, `is_retired_moment`, `is_retired_source`, `rebuild_catalog`, `batches_for_account`."
- },
- "class:fanops.ledger.LedgerStore": {
-  "hash": "ef6daa976a2ec9c1c89a17d72218bd47dff38a3f7c09a2100132b10e52288548",
-  "stage": "ledger",
-  "works": "A typing `Protocol` that lists what `Ledger` asks of its storage: `read_raw`, `write_raw`, `lock`, `snapshot` and `restore`.",
-  "used": "It annotates `Ledger.__init__`, `Ledger.load` and `_resolve_store`. `SqliteLedgerStore` is the only real implementation; the other is a stub in `ledger_bridge`.",
-  "result": "Nothing at run time. It only tells the type checker what a store must offer.",
-  "useful": "Partly. With one real store the interface buys little. It is also incomplete: `Ledger.restore_snapshot` calls `read_raw_from` and reads `db_path`, and it declares neither."
  },
  "class:fanops.ledger._NewerSchema": {
   "hash": "8946f9d4a96e8fd4f7ce5fcd145e988bd52bb3cd830f1f22ea1850af28439fc8",
   "stage": "ledger",
   "works": "Raised when the stored `schema_version` is higher than this code's `SCHEMA_VERSION`. It is a kind of `ControlFileError`, so a command ends with one line and exit code 2.",
-  "used": "`Ledger.load` and `ledger_bridge._expected_doc_from_json` raise it. `cli.main` and the Studio's error page catch it as a `ControlFileError`.",
+  "used": "`Ledger._fill` raises it. `cli.main` and the Studio's error page catch it as a `ControlFileError`.",
   "result": "Protects the ledger when an old checkout opens it after a newer one wrote it.",
   "useful": "Yes. The models ignore fields they do not know, so without it one save from older code would quietly erase the newer fields from every row."
  },
- "class:fanops.ledger_bridge._EphemeralLedgerStore": {
-  "hash": "d04bb9ebf784591a1d02bdd32502590e45cae6db952f0fb20c2fc09eac3a4cfa",
-  "stage": "ledger",
-  "works": "A stub store whose `read_raw` returns None and whose writes raise, so the bridge can build a `Ledger` in memory without touching the disk.",
-  "used": "`ledger_bridge._doc_from_migrated_raw` is its only user, to turn old JSON into the current document shape.",
-  "result": "Nothing by itself.",
-  "useful": "No. It exists for the JSON import and can go with it; nothing else builds a ledger this way."
- },
  "class:fanops.ledger_sqlite.SqliteLedgerStore": {
-  "hash": "7945919f84bfc3d9ec2b2db57dd1c0c21db0983b3ce7a16bf5910d623542f69a",
+  "hash": "8ab5bf666dd9595a3514be643e955c546977ad7c63996d2c8932daed6d9a3b4d",
   "stage": "ledger",
-  "works": "`lock` takes the file lock, then `BEGIN IMMEDIATE`, and commits or rolls back on exit. `read_raw` returns the whole document, `write_raw` stores the rows that differ, and `snapshot` makes an SQLite backup.",
-  "used": "`ledger._resolve_store` builds one for every load and transaction. `read_raw_from` and `restore` run only when somebody types `fanops restore`.",
+  "works": "`exists` refuses a folder that has lost its ledger. `lock` takes the file lock, then `BEGIN IMMEDIATE`, and commits or rolls back on exit. `read_raw` returns the whole document, `write_raw` stores the rows that differ, `snapshot` makes an SQLite backup, and `migrate` runs the pending steps after one.",
+  "used": "Every `Ledger` holds one. `restore` runs only when somebody types `fanops restore`.",
   "result": "Makes each change to a post all or nothing, so a crash in the middle of a send leaves a ledger that still opens.",
   "useful": "Yes. The daemon and the Studio write the same file, and this lock is what keeps one from overwriting the other."
  },
@@ -1824,7 +1808,7 @@
   "useful": "Yes. Imports under another name are resolved here once and for all callers."
  },
  "class:scripts.system_map.Walker": {
-  "hash": "4bb1bfd9c6cb1ab924040f4e449393b2063f5662401ba43d38bae063005465cc",
+  "hash": "cfd0e47bfaba89ed7996d317420bb749847e27f49a8cbad86c3793c388aba34d",
   "stage": "infra-ci",
   "works": "Goes through one function statement by statement, keeps the type of each name as far as it is known, and records every call, read, write and log line with its condition.",
   "used": "The map runs one per function.",
@@ -2622,14 +2606,6 @@
   "used": "Used by `test_concurrent_callers_extract_once`.",
   "result": "None directly.",
   "useful": "Partly. It does its job. `subprocess.CompletedProcess` from the standard library is the same thing, and other tests already use it."
- },
- "class:tests.test_ledger_json_to_sqlite_bridge.test_pre_v11_fixture_migrated_then_imported_matches_json_load._FrozenDatetime": {
-  "hash": "260385a879480c5dd1ae923f758d33d0dc0f6de79ca371e08a51859c2669c9fe",
-  "stage": "ledger",
-  "works": "A clock that stands still.",
-  "used": "Used by `test_pre_v11_fixture_migrated_then_imported_matches_json_load`.",
-  "result": "None directly.",
-  "useful": "Yes. Two ways of loading can be compared exactly."
  },
  "class:tests.test_ledger_sqlite.writes.Counting": {
   "hash": "8349732c0019703084ed190983b46eb2cbdd3b4d23b365e563c6c62cd91484d8",
@@ -4512,15 +4488,15 @@
   "useful": "Yes. With this many switches, reading `.env` is not enough to know the defaults."
  },
  "cli:daemon ensure": {
-  "hash": "28c35325181b4a78ea0d8842af49e83fdcdfd3e2b64adc8818600648ed275e55",
+  "hash": "08732a2550ad05656d17f53cbb3ad275edac9b560b767b14ae07536df16e6cd4",
   "stage": "daemon-ops",
-  "works": "Reloads the run agent if launchd dropped it, moves the production checkout to main, syncs dependencies when the lock changed and restarts a daemon or Studio that runs old code.",
+  "works": "Reloads the run agent if launchd dropped it, moves the production checkout to main, syncs dependencies, has the ledger migrated, and restarts a daemon or Studio that runs old code.",
   "used": "The keeper runs it every two minutes.",
   "result": "Every merged fix reaches the live accounts through this command.",
   "useful": "Yes. It is the whole deploy mechanism."
  },
  "cli:daemon install": {
-  "hash": "28c35325181b4a78ea0d8842af49e83fdcdfd3e2b64adc8818600648ed275e55",
+  "hash": "08732a2550ad05656d17f53cbb3ad275edac9b560b767b14ae07536df16e6cd4",
   "stage": "daemon-ops",
   "works": "Writes the run agent's plist and the keeper's, loads both and reports the interval, which must be at least 60 seconds.",
   "used": "By hand, once per machine. The Go-Live page and `autopilot` call the same function.",
@@ -4528,7 +4504,7 @@
   "useful": "Yes. Nothing runs unattended before it has been used."
  },
  "cli:daemon logs": {
-  "hash": "28c35325181b4a78ea0d8842af49e83fdcdfd3e2b64adc8818600648ed275e55",
+  "hash": "08732a2550ad05656d17f53cbb3ad275edac9b560b767b14ae07536df16e6cd4",
   "stage": "health",
   "works": "Prints the last lines of `run.log`.",
   "used": "By hand.",
@@ -4536,7 +4512,7 @@
   "useful": "Partly. It is `tail` with the right path filled in."
  },
  "cli:daemon status": {
-  "hash": "28c35325181b4a78ea0d8842af49e83fdcdfd3e2b64adc8818600648ed275e55",
+  "hash": "08732a2550ad05656d17f53cbb3ad275edac9b560b767b14ae07536df16e6cd4",
   "stage": "health",
   "works": "Shows whether the agent is loaded, its process, the age of the last heartbeat, whether it uses the same data folder, and one verdict.",
   "used": "By hand. It is the one command that still runs when the shell points at another data folder.",
@@ -4544,7 +4520,7 @@
   "useful": "Yes. It judges the heartbeat and not only whether launchd has the job, so a hung process shows."
  },
  "cli:daemon stop": {
-  "hash": "28c35325181b4a78ea0d8842af49e83fdcdfd3e2b64adc8818600648ed275e55",
+  "hash": "08732a2550ad05656d17f53cbb3ad275edac9b560b767b14ae07536df16e6cd4",
   "stage": "daemon-ops",
   "works": "Unloads the keeper first, then the run agent, and with `--remove` deletes both plists. It exits 1 if launchd still has the job.",
   "used": "By hand. The Go-Live page has the same action.",
@@ -4896,7 +4872,7 @@
   "useful": "Partly. It is only a faster version of what runs anyway."
  },
  "cli:unhold": {
-  "hash": "a1611d68a5204cf050a3144afca4979e4236bb4af512f58ed8118fa4bea277f1",
+  "hash": "751ea9bf5975ae6a64baf9c306d213be9da836f65175549115630f30f5867940",
   "stage": "caption-tags",
   "works": "Clears a clip's brand-risk hold and sends it back to the caption step, in one transaction.",
   "used": "By hand. The Review page has the same action on a held card.",
@@ -5496,7 +5472,7 @@
   "useful": "Yes. Captions and posts ask the same function, so the two cannot disagree about who gets a clip."
  },
  "module:fanops.cli": {
-  "hash": "1e91a0ec0bcc25dde6f646206ea39c250d2b7921bc3bda2216a5b916cc74d0ea",
+  "hash": "695106de57a4100e296d95824d611e87005cdc4f1b39c795d3491775d1e860dc",
   "stage": "daemon-ops",
   "works": "`main` reads the arguments, loads `.env` over the shell and stops if it guessed another data folder than the daemon's; `cli_dispatch` then calls one `cmd_*` function. `cmd_run --loop` is the daemon: `_tick` writes health snapshots, runs one pass, logs a heartbeat and catches every error.",
   "used": "All three launchd agents start here; the other commands are typed by hand. Ticks started, by the log: [[log:run/tick]]. Ticks an error stopped: [[log:run/halted]].",
@@ -5552,7 +5528,7 @@
   "useful": "No. The intro path waits for `intro_match`, which cannot work, and a composed file has no way into a post. Give it one, or drop the module with the `compose` extra. `timeout` is accepted and ignored."
  },
  "module:fanops.config": {
-  "hash": "4b1058154ab96992ed1660835c7eedf342319f6ec7b2ea59f1994deaa22744c8",
+  "hash": "a68ae6c09f6bf4f611c19814c6e406173d7bda2b61fb37c734422e123f5a78d7",
   "stage": "config",
   "works": "Holds every path of the data folder and one property per setting, read fresh from `Config.env` at each access. It also resolves accounts into provider, clip length and framing.",
   "used": "Imported by almost every module. The daemon loads `.env` again in each tick, so a change applies without a restart.",
@@ -5592,9 +5568,9 @@
   "useful": "Yes. Three weak spots: a channel without a caption is skipped for good, because the clip is marked `queued` anyway; hardly any post gets the artist mention; and `render_spec`, `RenderPlan` and `render_moment_file` serve renders per account, which only tests make."
  },
  "module:fanops.daemon": {
-  "hash": "d42ed5305e3d392e13b51160d77ffc23a1aac300df70f4a89b4280bc6b200888",
+  "hash": "5fd8d820025b1fa4d5edc429ed3cf4a9788f611188c15b7ae8280206a7265e7a",
   "stage": "daemon-ops",
-  "works": "Writes and loads the launchd jobs. `ensure` reloads a missing job, fast-forwards the code to `origin/main`, syncs packages, restarts a process that runs old code and trims three large logs. `status` judges whether the daemon is alive.",
+  "works": "Writes and loads the launchd jobs. `ensure` reloads a missing job, fast-forwards the code to `origin/main`, syncs packages, has the ledger migrated, restarts a process that runs old code and trims three large logs. `status` judges whether the daemon is alive.",
   "used": "launchd keeps `fanops run --loop` running and starts `fanops daemon ensure` every 120 seconds. Home, doctor and health read `status`. Warnings in the log: [[log:fanops.daemon/log]].",
   "result": "Keeps the tick alive and on current code, so clips are made and published with nobody at the keyboard.",
   "useful": "Yes. This is how merged code reaches the machine that posts; auto-deploy is [[toggle:FANOPS_AUTO_ADOPT]]. Its docstring still says it never publishes and leaves the pipeline alone, which is out of date."
@@ -5640,7 +5616,7 @@
   "useful": "Partly. Its checks name real causes. But any open gate fails the report, however fresh, and the `crash-looping` verdict of `daemon.status` is ignored. It loads the ledger six times, and checks Zernio and claude again although `health_probes` does."
  },
  "module:fanops.errors": {
-  "hash": "48ad2445c7ef3e99eff7d07af8a91a836ca4f7bc6f755ef72da6ee994fe2d96c",
+  "hash": "ba651752dd1e772429d07375b48f91b4eae5865f16aa158ad05698c01299c9bf",
   "stage": "health",
   "works": "One exception type for each failure that callers treat differently, tuples that group them (`LEDGER_ERRORS`, `RENDER_ERRORS`), and `redact` and `scrub_signed` to blank out keys.",
   "used": "Almost every module imports it. `cli.main` turns these types into one line and an exit code; the tick and the Studio catch the groups.",
@@ -5880,28 +5856,20 @@
   "useful": "No. `learning_validated` has opened on a real metric since, and `fanops health --json` prints the same `field_shape_report`. The docstring of `doctor` still says that this module writes a file, which it does not."
  },
  "module:fanops.ledger": {
-  "hash": "ea2e3cd608ed3cdd5e5045f67b3c16b8a018b6ab7004b0b3be7867042d06ee6c",
+  "hash": "82ceb30e7f5a5b148889201c687fc27d25c3d4e41e4ef8bed1c4c406dc353075",
   "stage": "ledger",
-  "works": "`Ledger.load` turns every row of `ledger.sqlite` into typed units, and `Ledger.transaction` holds one lock across load, change and save. The module also has the schema migrations, the approval moves, the cascade deletes, the snapshots and the shared `_file_lock`.",
+  "works": "`Ledger.load` turns every row of `ledger.sqlite` into typed units, and `Ledger.transaction` holds one lock across load, change and save. `Ledger.migrate` brings the file to this code's version. The module also has the approval moves, the cascade deletes, the snapshots and the shared `_file_lock`.",
   "used": "The tick, the Studio and most commands read and write through it. It holds [[rows:posts]] posts, [[rows:clips]] clips and [[rows:moments]] moments.",
   "result": "Remembers which clips exist, what the operator approved and what was published, so each tick continues where the last one stopped.",
   "useful": "Yes. Nothing works without it. Seven `Ledger` methods, `rebuild_catalog` among them, have no caller outside tests and can go. The docstring calls the file git-versioned, but the data folder is gitignored."
  },
- "module:fanops.ledger_bridge": {
-  "hash": "1ed652b114b711a66578cd4aedcecee5d92d07c46926a035612f4c346ae2dc94",
-  "stage": "ledger",
-  "works": "Reads a legacy `ledger.json`, migrates it, checks every row through the models, writes a temporary SQLite file, compares the two and renames it to `ledger.sqlite`.",
-  "used": "Only `ledger._resolve_store` calls it, and only when `ledger.sqlite` is missing and a `ledger.json` exists. Tests also load old schemas through it.",
-  "result": "Nothing today. It carried the ledger from JSON to SQLite once.",
-  "useful": "No. The store has been SQLite since that move. It is also a trap: if `ledger.sqlite` ever goes missing, the next read loads whatever old `ledger.json` lies beside it and logs nothing."
- },
  "module:fanops.ledger_sqlite": {
-  "hash": "e23922116e507f8876b0d83d8f69bece6044ece30288e80fc8e3bcb83acd07c4",
+  "hash": "2dced55dcd4f9a1101655bb404b9ec4a8076cb527a1b939ca33b64ef659b8353",
   "stage": "ledger",
-  "works": "Keeps one table per ledger map, each row as JSON, in WAL mode. A save compares all rows and writes those that changed. `PRAGMA user_version` tracks the layout, and each layout change first makes a full backup copy.",
-  "used": "`ledger._resolve_store` opens it for every load and save. The log shows the last layout change: [[log:ledger/store_migrated]].",
+  "works": "Keeps one table per ledger map, each row as JSON, in WAL mode. A save compares all rows and writes those that changed. `PRAGMA user_version` tracks the layout. A file that is gone or of another version is refused.",
+  "used": "`Ledger` opens it for every load and save. A missing ledger in the log: [[log:ledger/missing]].",
   "result": "Keeps posts and metrics whole through crashes and overlapping processes.",
-  "useful": "Yes. It is the only ledger store. Its generated columns and five indexes have no reader yet, because every load still reads whole tables. Nothing cleans up the backup copy or old snapshots."
+  "useful": "Yes. It is the only ledger store. Its generated columns and five indexes have no reader yet, because every load still reads whole tables. Nothing cleans up old snapshots."
  },
  "module:fanops.ledger_wipe": {
   "hash": "b126aba6c381d40077cfd141a9e9d43d079c1b8144769038ca09b268b5ad1bcb",
@@ -6936,7 +6904,7 @@
   "useful": "Yes. It gives an agent a fixed definition of done instead of its own opinion."
  },
  "module:scripts.system_map": {
-  "hash": "7d2954a6b5a5d9f8c0097613a2fdbe65953affd631cde317ac5e44a189336bb5",
+  "hash": "cc7dfebbb1d044a603ae06687fdb4ba46c587c3ad8d8003b2c9c42bdfa77794b",
   "stage": "infra-ci",
   "works": "Reads every tracked file with `ast` or as text, never importing `fanops`, and follows each call, import, route, template, toggle and file. From every entry point it searches what can be reached with today's toggles. It writes one HTML page with the data inside.",
   "used": "By hand, with the run log, the ledger, `.env` and the launchd files as read-only inputs. Nothing runs it by itself.",
@@ -6960,12 +6928,12 @@
   "useful": "Yes. It is shaped after measured output, and one place serves all files."
  },
  "module:tests.conftest": {
-  "hash": "65e54514922b5fc43c060b8c117a7569526fd5979e5737b1cca1697fafeae881",
+  "hash": "a2c2f1eff9dd03cd765da80da8664b7cc04808416bb52440dc8583d915bac5ad",
   "stage": "infra-ci",
   "works": "Prepares every test: takes away the operator's settings and keys, gives it an empty home folder, and replaces the model and the waiting times.",
   "used": "Loaded by pytest before every test. Some files also import helpers from it.",
   "result": "A test cannot read live settings or ask the real model.",
-  "useful": "Yes. It is the most important file of the suite. The settings it removes come mostly from the settings class, so a new switch is covered by itself."
+  "useful": "Yes. It is the most important file of the suite. The settings it removes come mostly from the settings class, so a new switch is covered by itself. `migrated` serves the tests of old schemas and can go with them."
  },
  "module:tests.fixtures.ffmpeg_stderr": {
   "hash": "b89cf8ac47e351c50355ca28162ece23ff55efb08d5da2db09638688cffd9417",
@@ -7096,7 +7064,7 @@
   "useful": "No. The step is off, and no hook is ever measured often enough for its condition."
  },
  "module:tests.integration.test_variant_learning_real": {
-  "hash": "1413b4712928972c6d54e61f6931108f91337131a0556b4f714f21e4cdddc28d",
+  "hash": "b7c2c90708a6101205b358083124863e9412c1754c406deca07fcfaa16421975",
   "stage": "learning",
   "works": "Checks on a real ledger file that a successful hook is passed to the caption request.",
   "used": "Runs only at night; a failure there blocks nothing. Most of its calls go to `caption`.",
@@ -7408,7 +7376,7 @@
   "useful": "Yes. Cursor runs the same hooks and would misread the answer."
  },
  "module:tests.test_cli": {
-  "hash": "12887965b9fd489ebe5ce4bda9bf3a838585f3ea9081687b5b412dcf3c4d0904",
+  "hash": "a1e19d3bfc5d65d3d5a37373e975e7bef072fcdddb8ae3a0b86f994d96d21627",
   "stage": "daemon-ops",
   "works": "Covers the commands as a user types them: messages, exit codes, damaged files, and the halting of a run.",
   "used": "Runs on every pull request. Most of its calls go to `cli`.",
@@ -7496,7 +7464,7 @@
   "useful": "Yes. Leftover files used to stay on the disk for ever."
  },
  "module:tests.test_config": {
-  "hash": "ec933c08e6041930806b68abed85930292beb462f80b589ba2d25d5d9a9bfb00",
+  "hash": "3d6a4d5a7eb9562ff348673de6b0e07bb836ea2bb184c0c5f38a633418e1e16e",
   "stage": "config",
   "works": "Covers most settings: the default, what counts as on, limits, and wrong values. Two configurations must not see each other's.",
   "used": "Runs on every pull request. Most of its calls go to `config`.",
@@ -7536,7 +7504,7 @@
   "useful": "Partly. The writers are used everywhere. `load_validated` and `write_bytes_atomic` are called only here."
  },
  "module:tests.test_corrupt_control_files": {
-  "hash": "6f4c26d03f8de1c3a8e4880aebfb7ddf4cd3adc15e64b5a0c2304a3d1bd2e22b",
+  "hash": "2a08400a4857dd194f0fe568a039074cf94b42ffb0eeb0c42f9330f316f1e754",
   "stage": "config",
   "works": "Damages the ledger, accounts and personas files and checks for a clear message or a skipped row.",
   "used": "Runs on every pull request. Most of its calls go to `accounts`.",
@@ -7592,7 +7560,7 @@
   "useful": "Yes. This failure leaves no other trace."
  },
  "module:tests.test_daemon_keeper": {
-  "hash": "d7ebb218fda9d630a68962a84c9e9fcb5dbd926ef63b48adaf6c697bcda7c113",
+  "hash": "11f22b2bc82b393309e48da5429ff05fdd8c6b5ec7fcf4a44fc8ee5fbde25216",
   "stage": "daemon-ops",
   "works": "Checks that the keeper loads the pipeline again when it is gone and leaves it alone when it runs.",
   "used": "Runs on every pull request. Most of its calls go to `daemon`.",
@@ -7608,7 +7576,7 @@
   "useful": "Yes. It is careful work. The largest file, `run.log`, is not covered by the cutting at all."
  },
  "module:tests.test_daemon_plist": {
-  "hash": "215a2053855e09fa6672cc64f7262198663b24aa0c9e72cf1430ff046f26a9d4",
+  "hash": "05f282114d2ca926e2e83d898ced8afba39558ae9fac85be957b7bebb97c8c49",
   "stage": "daemon-ops",
   "works": "Checks the agent's file: always running, the working folder, the search path and the interval.",
   "used": "Runs on every pull request. Most of its calls go to `daemon`.",
@@ -8128,7 +8096,7 @@
   "useful": "No. The table is empty. It goes with `pull_imported_insights` and `map-media`."
  },
  "module:tests.test_imported_media": {
-  "hash": "3b97b784b64fb3d9e9dd2552a66fe7a793ee37eb770edfa8099c57c68c4508f9",
+  "hash": "816716ffefce79733e90eb13c9d618a34f1f98faf8454254cbc998f96f863652",
   "stage": "ledger",
   "works": "Checks the table for posts that FanOps did not make, and the change of the ledger that added it.",
   "used": "Runs on every pull request. Most of its calls go to `ledger`.",
@@ -8248,7 +8216,7 @@
   "useful": "No. The command is not needed any more; `health --json` prints the same report."
  },
  "module:tests.test_ledger": {
-  "hash": "fcf7af9e2d6ac8b0b39461f5f815059e08399eb311a678f09a23d7a654993b04",
+  "hash": "da6e5865402fc4fd8a9f7e65db3e17a09cb03ccd9d7b42c0084803c6c0f4458b",
   "stage": "ledger",
   "works": "Covers the ledger: loading, saving, adding once, changing moments, and what is deleted along with them.",
   "used": "Runs on every pull request.",
@@ -8264,20 +8232,12 @@
   "useful": "Yes. It guards one of the rules that must never break."
  },
  "module:tests.test_ledger_drops_account_selections": {
-  "hash": "b884fb995960ba90cbd4bdd23847ed406c87b78e77a2c860ec8e616cea83284f",
+  "hash": "ae5cfb472854cf467d453fb951f84383a7d6e3aebb360af60aed3588805375de",
   "stage": "ledger",
   "works": "Checks the change of the ledger that removed two old tables.",
   "used": "Runs on every pull request. Most of its calls go to `ledger`.",
   "result": "None directly.",
   "useful": "Partly. An old snapshot still needs the step. The checks that old names are gone can go."
- },
- "module:tests.test_ledger_json_to_sqlite_bridge": {
-  "hash": "58fbe38089126213bda027e780fdb709e2d22ecb3d447245da7507ad41095c73",
-  "stage": "ledger",
-  "works": "Checks the one-time move from the old JSON file to the database.",
-  "used": "Runs on every pull request. Most of its calls go to `ledger_bridge`.",
-  "result": "None today.",
-  "useful": "Partly. The move is done. The same code runs silently if the database goes missing, and no test covers that dangerous case."
  },
  "module:tests.test_ledger_lock": {
   "hash": "aa48f240a1b5581bfd40b5812852c34b5f4efd64b13741ef696c6f2415eedea7",
@@ -8288,7 +8248,7 @@
   "useful": "Yes. It uses real processes."
  },
  "module:tests.test_ledger_migration": {
-  "hash": "4bce9c053d2696023e9d04d5657e5ca3e697eb9b80e4022105dbb77b357c8839",
+  "hash": "bf377924d3d286bb7f4279efbebd01f864fddc04e3363c5b44ce29519560dd8c",
   "stage": "ledger",
   "works": "Checks upgrading the ledger through all versions without losing a row.",
   "used": "Runs on every pull request. Most of its calls go to `ledger`.",
@@ -8312,9 +8272,9 @@
   "useful": "Partly. Every moment has the origin unknown, so the choice by origin selects nothing on the live ledger."
  },
  "module:tests.test_ledger_schema": {
-  "hash": "d98763105703e716ad5e2acacc5ea800ee1cb568eb98d24a3cf5185603a0140f",
+  "hash": "fd591836dc343bc80b6ed802ea7dbc570072cdbfc4a79b950cd06d7917c313a5",
   "stage": "ledger",
-  "works": "Checks the version number, refusal of a newer one, and that the documentation names every table.",
+  "works": "Checks the version number, that a newer ledger and an older one are both refused, and that the migration takes a copy, converts every row or none, and says so.",
   "used": "Runs on every pull request. Most of its calls go to `ledger`.",
   "result": "Old code never damages a newer ledger.",
   "useful": "Yes. That case is real between a merge and the restart."
@@ -8328,7 +8288,7 @@
   "useful": "Yes. These files had been lost before while the ledger was safe."
  },
  "module:tests.test_ledger_sqlite": {
-  "hash": "e925ce3b80c62ecd39cee10edb6b9d77f7efef26cb2894f0bfd7dad2c2b9285c",
+  "hash": "492bd7dbc207716ef10f24e64a118ee99378dc5ab64640fcd5723a56510ea861",
   "stage": "ledger",
   "works": "Checks the present layout with one table per kind, the move to it, and that only changed rows are written.",
   "used": "Runs on every pull request. Most of its calls go to `ledger_sqlite`.",
@@ -8342,14 +8302,6 @@
   "used": "Runs on every pull request. Most of its calls go to `ledger_sqlite`.",
   "result": "Nothing is lost when a process dies.",
   "useful": "Yes. It rebuilds what a crash in the middle of a write leaves on the disk, and opens that."
- },
- "module:tests.test_ledger_store_interface": {
-  "hash": "962a370a37642c93e71d3452af896af04b2cd9d0871597df20e0f5da7d57028d",
-  "stage": "ledger",
-  "works": "Checks that the database fits the interface the ledger expects.",
-  "used": "Runs on every pull request. Most of its calls go to `ledger_sqlite`.",
-  "result": "None directly.",
-  "useful": "Partly. There is only one store, so the interface has one user. `test_ledger` covers the behaviour."
  },
  "module:tests.test_ledger_wipe": {
   "hash": "fa51b1a0b46f8221eddb485d320f4555f57d9208703c9ba0fb5f22a629706748",
@@ -8584,7 +8536,7 @@
   "useful": "Partly. Nothing ever writes an origin, so the field says unknown for every moment."
  },
  "module:tests.test_moment_owns_the_hook": {
-  "hash": "f9dace9208a4b05377a08a6238bd40e3c9fc410262e6907187a526631305d300",
+  "hash": "226d4f4194aa4ec096f1e4c81abd0a8374f9d03b459eb85fb7ea23c0bd3a14a1",
   "stage": "moments",
   "works": "Checks that a clip's hook is stored on the moment and that old ledgers still load.",
   "used": "Runs on every pull request. Most of its calls go to `accounts`.",
@@ -8936,7 +8888,7 @@
   "useful": "Yes. It also proves that the check fails for a made-up state."
  },
  "module:tests.test_post_type_migration": {
-  "hash": "61b0ed3364a9a1cfdb8878ef10ba2c45285809eef59c362ea3b8f5b77311e3ef",
+  "hash": "a5d3eb64366aa051718b0875f561d7153f23c214f9bd58e744946f10e0a069bb",
   "stage": "ledger",
   "works": "Checks renaming one field of a post, and the ledger step for older data.",
   "used": "Runs on every pull request. Most of its calls go to `ledger`.",
@@ -9240,7 +9192,7 @@
   "useful": "Partly. Stamping the post is live. Two of the tests are about `render_spec`, which production never calls."
  },
  "module:tests.test_render_model": {
-  "hash": "d6e29086e2e7f78a169721338080b4529f22640f0f739e237f51bdbd95827858",
+  "hash": "0536a6c035a027d5d27e78699fe533e1b6ad00b18bef20014038b25077b8ced3",
   "stage": "ledger",
   "works": "Checks the table for renders per account and the ledger step that added it.",
   "used": "Runs on every pull request. Most of its calls go to `ledger`.",
@@ -9464,7 +9416,7 @@
   "useful": "Yes. It covers the worst case: a keyring that takes a key and forgets it."
  },
  "module:tests.test_self_adopt": {
-  "hash": "911acca8e8901efe114a9b7d798c52b751f50359a5580d320d56f642b7dc3762",
+  "hash": "21fe1286c9c043f24777ca64ed94504b0395dada4350e8f99acd1eec6bdefebb",
   "stage": "daemon-ops",
   "works": "Checks the whole takeover of new code: notice, fetch, wait for a free moment, restart once.",
   "used": "Runs on every pull request. Most of its calls go to `daemon`.",
@@ -9488,7 +9440,7 @@
   "useful": "Yes. It is short and proves that nothing is remembered from before."
  },
  "module:tests.test_shipped_provenance": {
-  "hash": "c078dd766ccba0ccddb7a9ece6206468954cb8c2f81f7f3a8fb3f3a426082d2d",
+  "hash": "08396073a0d7b9aebc567699fcda847b6e79f00b7d7a6bed63db4eb9b3b7a909",
   "stage": "clip-render",
   "works": "Checks a mark that says where a render's hook came from, and loading older ledgers.",
   "used": "Runs on every pull request.",
@@ -9712,7 +9664,7 @@
   "useful": "No. The page and its button are not used, and videos arrive in other ways."
  },
  "module:tests.test_studio_controlfile": {
-  "hash": "e5b358e408606e254c9987767f0c59ef7d9f3a32d39765bf77340fe7808e1e63",
+  "hash": "44af781a6347bebab8275b03dbbdd7d8ccd6a26668fca8138c598716f323788a",
   "stage": "studio",
   "works": "Damages the accounts and ledger files and checks that each page shows a clear message.",
   "used": "Runs on every pull request. Most of its calls go to the Studio.",
@@ -10136,7 +10088,7 @@
   "useful": "Yes. It tries every order in which work can be waiting."
  },
  "module:tests.test_system_map": {
-  "hash": "0853e476cab63f5b19c365e741a9c367c9d89a286ee60d229b12a16af1c93c6a",
+  "hash": "c227ca3c847e73a6b27eff5fdfde04676f82d0f0546eadbd4ff645013b7e5170",
   "stage": "infra-ci",
   "works": "Checks the generator of this map on a small package with one of each tricky shape, and counts the functions of the real source.",
   "used": "Runs on every pull request. Most of its calls go to `scripts.system_map`.",
@@ -11616,7 +11568,7 @@
   "useful": "Not today. It belongs to the upload in pieces."
  },
  "store:.env": {
-  "hash": "96658cca6efc54e45a40c83336ac00ae01abc64433f06319334f87c6ae211657",
+  "hash": "8f62db302666299d0d4877a9ed3bbe34f14818efed98d2eed006134fdf63ac86",
   "stage": "config",
   "works": "The settings and keys of this installation.",
   "used": "The daemon reads it again in every tick, and the Studio before it changes a value. `autopilot.set_env_var` rewrites single lines.",
@@ -11703,14 +11655,6 @@
   "result": "Opens the gate for the learning steps.",
   "useful": "Partly. It is set once and never taken back, so it no longer guards anything."
  },
- "store:00_control/daemon-exec-fail.json": {
-  "hash": "7e7e5f3c5011701a73c006b72e6d04a44e05104553a8a663b3e8faade99b0602",
-  "stage": "daemon-ops",
-  "works": "A failure mark that belonged to the old start script.",
-  "used": "The keeper deletes it if it finds one.",
-  "result": "None.",
-  "useful": "No. It is long gone. The clean-up code can go too."
- },
  "store:00_control/daemon_strip.json": {
   "hash": "679e8edae349f6307c4528291edc2dfa8c4b0f069307d2c2ab1445341fd4eef5",
   "stage": "health",
@@ -11726,14 +11670,6 @@
   "used": "Written by the daemon twice per tick, read by the status strip and the Go-Live page.",
   "result": "A broken login or key is visible at once.",
   "useful": "Yes. The page needs no probe of its own."
- },
- "store:00_control/fanops-run.sh": {
-  "hash": "7e7e5f3c5011701a73c006b72e6d04a44e05104553a8a663b3e8faade99b0602",
-  "stage": "daemon-ops",
-  "works": "A start script from before launchd ran the program directly.",
-  "used": "The keeper deletes it if it finds one.",
-  "result": "None.",
-  "useful": "No. It is long gone. The clean-up code can go too."
  },
  "store:00_control/graph_hashtag_cache.json": {
   "hash": "48af5f4d29f42806b329d11660602396c4ccb0f382654b4e906f0564f81a77cc",
@@ -11783,14 +11719,6 @@
   "result": "None.",
   "useful": "No. The command writes its verdict to the log. The path can go."
  },
- "store:00_control/ledger.json": {
-  "hash": "77efef89d44f804925cfa42428585d51bbe86dce00ef2541cf660e32bb7f5d0e",
-  "stage": "ledger",
-  "works": "The ledger's old JSON form.",
-  "used": "Read only if `ledger.sqlite` is missing. An old one still lies on this system.",
-  "result": "None.",
-  "useful": "No. It is a trap: if the real file went missing, this old state would be loaded without a word. Move it away."
- },
  "store:00_control/ledger.lock": {
   "hash": "d60daed4147b01de8d821a133a1df843ddb66809f6bc905094676f797d9efba7",
   "stage": "ledger",
@@ -11798,14 +11726,6 @@
   "used": "Taken by every writer and by `restore`.",
   "result": "None directly.",
   "useful": "Yes. It keeps the daemon and the Studio from overwriting each other."
- },
- "store:00_control/ledger.pre-store-v{}.sqlite": {
-  "hash": "5e2b47e82e38de0dc43e899c0ad405b88c8de68288061d7d44adadb21643b8a3",
-  "stage": "ledger",
-  "works": "A copy of the ledger from before a change of its table layout.",
-  "used": "Written once per layout change.",
-  "result": "A failed change can be undone.",
-  "useful": "Yes. It is the safety net of the riskiest kind of deploy."
  },
  "store:00_control/ledger.snapshot.{}.sqlite": {
   "hash": "711d65d612dc513597fcf7e06c3412fb258b7da2024256d031f8008d8c362b8c",
@@ -12263,14 +12183,6 @@
   "result": "None directly.",
   "useful": "Partly. It is needed as long as the manifests are."
  },
- "store:04_agent_io/manifests/{}": {
-  "hash": "b4f32014cbab7b1603606e9b300c885b1e1dfc64228b5ea0438c69551ff267f9",
-  "stage": "ledger",
-  "works": "One manifest, as the path correction reads and rewrites it.",
-  "used": "Used only by `paths-rebase`.",
-  "result": "None.",
-  "useful": "Not today. It matters only when the data folder moves."
- },
  "store:04_agent_io/manifests/{}.json": {
   "hash": "ff400945b664d9e18c56a25a5b17fa4cbf992eaa7138a8afe48944cdfba128a2",
   "stage": "moments",
@@ -12374,14 +12286,6 @@
   "used": "Read by `gc`. Nothing has been added since the system went live.",
   "result": "None.",
   "useful": "Partly. It serves rehearsals only."
- },
- "store:05_scheduled/{}": {
-  "hash": "c032a268d5a13a16c046286d4fcd973f72df4d2372deb8dbe71dc5a973f22bfe",
-  "stage": "publish",
-  "works": "One preview file of a post that would have been sent.",
-  "used": "Removed by `gc` once it is old.",
-  "result": "None.",
-  "useful": "Partly. It is written only while the system is not live."
  },
  "store:05_scheduled/{}.json": {
   "hash": "08ac80f97cff0f04120944cae70c6207458dc3c49350125dc1cb497f51ccffa7",
@@ -14080,7 +13984,7 @@
   "useful": "Yes. It shows that each request opens a connection of its own."
  },
  "module:tests.fixtures.system_map_pkg.seam": {
-  "hash": "005b51f45df56b5f2f185351e2968d25d2b6265330b903ceb351958ee31feacf",
+  "hash": "617d5b40c73cf4b7c3eec38240b21be2f59d4cb141f373ecf97af7ab3928eb72",
   "stage": "infra-ci",
   "works": "Reads settings, starts a program and makes a request through what `cfg` carries.",
   "used": "Read as text by `test_system_map`; nothing imports it.",
@@ -14126,5 +14030,53 @@
   "used": "Runs on every pull request. Most of its calls go to `studio.app`.",
   "result": "One unreadable file costs one line of a page, not the page.",
   "useful": "Yes. Both pages failed before December 2026."
+ },
+ "module:tests.test_keeper_migrates": {
+  "hash": "e2cfeab60962eef99afe141cb15b84e0aeda461a9d383f08cfe7d453eb83ce91",
+  "stage": "daemon-ops",
+  "works": "Gives a second copy of the code one more migration step and runs the keeper's command on a scratch ledger. Checks the order of merge, migration and restart, and that a failed migration restarts nothing.",
+  "used": "Runs on every pull request. Most of its calls go to `daemon`.",
+  "result": "A change of the ledger never leaves the pump on code that cannot read it.",
+  "useful": "Yes. It starts the real command in a real process."
+ },
+ "module:tests.test_ledger_missing": {
+  "hash": "47152d5e8d4c500292246812530ff94cab2aca8be5f24bcf70fbe03632cf65c5",
+  "stage": "ledger",
+  "works": "Takes the ledger away in several ways and opens it: each time it must be refused, with the newest copy named, and nothing may be created. A new installation must still start empty.",
+  "used": "Runs on every pull request. Most of its calls go to `ledger`.",
+  "result": "A lost ledger stops the system with the way back, not with an empty queue.",
+  "useful": "Yes. An old copy or an empty ledger was loaded without a word before December 2026."
+ },
+ "subprocess:fanops.daemon._migrate_ledger": {
+  "hash": "42596078ebbea60fd8a252d9484a40f27a4c2ba50de790268bda5b8bdfcdb5fb",
+  "stage": "daemon-ops",
+  "works": "Starts `python -m fanops.ledger migrate` with the data folder named in its environment. Any failure becomes a refused deploy.",
+  "used": "By the keeper on every quiet pass, and by `fanops up`. Usually there is nothing to do and it takes half a second.",
+  "result": "The ledger is at the deployed code's version before the pump or the Studio starts on that code.",
+  "useful": "Yes. A process of its own is needed, because the keeper still has the previous code in memory."
+ },
+ "store:00_control": {
+  "hash": "bfb2ac8f4f2c1d318fbe0f7c8a8ad3bd76095ed5559a6a18028267905faaabcb",
+  "stage": "ledger",
+  "works": "The list of file names in the control folder.",
+  "used": "Read when `ledger.sqlite` is missing, to tell a lost ledger from a new installation.",
+  "result": "None directly.",
+  "useful": "Yes. Only the names are read."
+ },
+ "store:00_control/ledger.{}.sqlite": {
+  "hash": "4ebfe43746bac5c849c6f558c9b0d573ed77febcdbce0bd660e08031e8435339",
+  "stage": "ledger",
+  "works": "Any copy of the ledger beside it: snapshots, and the copies that earlier migrations made under other names.",
+  "used": "Read when `ledger.sqlite` is missing, to name the newest one that can be restored.",
+  "result": "The error says how to get the ledger back.",
+  "useful": "Yes. The newest copy is not always a snapshot by name."
+ },
+ "store:canary/canary_{}/canary-run.json": {
+  "hash": "f81249e7c22deb9bba005dea88791bc7236095540a6a374636eb2f0ba2cae066",
+  "stage": "canary",
+  "works": "The record of one canary run, found by its folder's name.",
+  "used": "`canary` lists the runs with it. By hand.",
+  "result": "None directly.",
+  "useful": "No. It goes with the canary commands."
  }
 }

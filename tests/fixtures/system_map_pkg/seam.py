@@ -53,6 +53,8 @@ def env_bool(raw, *, default):
 def outside(cfg: Config):
     """Everything outside goes through `cfg`."""
     (cfg.control / "state.json").read_text()
+    for path in cfg.control.glob("state.*.json"):
+        path.read_text()
     cfg.host.run(["ffmpeg", "-version"], timeout=5)
     cfg.host.http.get("https://api.zernio.com/v2/accounts", timeout=5)
     if cfg.env.get("FANOPS_ASKED") and cfg.settings.FANOPS_NAME and cfg.polite:

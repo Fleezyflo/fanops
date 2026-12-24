@@ -13,9 +13,9 @@ if TYPE_CHECKING:
 
 
 class ControlFileError(Exception):
-    """A control file under 00_control/ (ledger.json, accounts.json) is unreadable —
-    malformed JSON or schema-violating content. Message is operator-facing and one-line:
-    e.g. 'ledger.json invalid: Expecting property name enclosed in double quotes'."""
+    """A control file under 00_control/ (ledger.sqlite, accounts.json) is unreadable — malformed or
+    schema-violating content — or missing where it must not be. Message is operator-facing and one-line:
+    e.g. 'accounts.json invalid: Expecting property name enclosed in double quotes'."""
 
 
 class LockBusyError(Exception):

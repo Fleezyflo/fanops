@@ -182,7 +182,7 @@ Owned by real mechanisms:
 ### STD-DOC-02 — a doc's home is its authority level, and a stale doc is corrected or banner'd — **[OWNED]**
 - **Rule:** `docs/` root = operator/reference (plus `docs/ENFORCEMENT.md`, the enforcement index); `docs/CODEMAPS/` = **frozen** structural snapshots; `docs/design/` = product plans; `docs/runbooks/` = operational runbooks; nested `CLAUDE.md` = edit-time rulebooks. A doc that is superseded gets a **superseded-by banner** or is deleted with its rationale recorded in the deleting PR — never silently.
 - **Rationale:** placement is currently ad hoc (`RUNBOOK.md`/`GOLIVE.md` sit at `docs/` root while `docs/runbooks/` holds only two files) and three docs were found describing code that had changed underneath them.
-- **Evidence:** `docs/CONTROL-FILES.md` still calls `00_control/ledger.json` "the only state store" while `ledger.py` declares SQLite the single source of truth and `ledger.json` read-only break-glass — a live, still-open drift @ `a79528d`. `anomalies.md`'s "all HOLD" headline is stale (R3/R8).
+- **Evidence:** `docs/CONTROL-FILES.md` named the old JSON file as "the only state store" for months after the ledger had moved to SQLite. `anomalies.md`'s "all HOLD" headline is stale (R3/R8).
 
 ---
 
@@ -232,9 +232,10 @@ merge-quality authority.
 
 ## 16 · Migrations — **[REFERENCE]**
 
-Owned by the runtime (`ledger.py` migrations + `tests/test_ledger_sqlite_store.py`):
-- **A migration is justified only by a real on-disk shape change** — additive, idempotent, copy-on-write, **never wipes**; a hop-chain (`SCHEMA_VERSION` v0→v11).
-- **Row shape and storage layout are versioned apart.** Shape: `SCHEMA_VERSION` and `_MIGRATIONS` in `ledger.py`. Layout: `PRAGMA user_version` and `_STORE_MIGRATIONS` in `ledger_sqlite.py` (one table per map since v1). A layout step first copies the file to `00_control/ledger.pre-store-v<N>.sqlite`, and refuses to start when that copy already exists (`tests/test_ledger_sqlite.py`).
+Owned by the runtime (`Ledger.migrate` + `tests/test_ledger_schema.py`, `tests/test_ledger_sqlite.py`):
+- **A migration is justified only by a real on-disk shape change** — additive, idempotent, copy-on-write, **never wipes**; a hop-chain up to `SCHEMA_VERSION`.
+- **Row shape and storage layout are versioned apart.** Shape: `SCHEMA_VERSION` and `_MIGRATIONS` in `ledger.py`. Layout: `PRAGMA user_version` and `_STORE_MIGRATIONS` in `ledger_sqlite.py` (one table per map since v1). The log writes both as one version, such as `1.12`.
+- **Only `Ledger.migrate` migrates.** It takes a snapshot, runs every pending step in one transaction, and fits each row to the models before it writes. The keeper has the deployed code run it before a restart (`tests/test_keeper_migrates.py`). Every other process refuses a file older than itself, so code from an unfinished branch cannot convert the live one.
 - **Forward-compat via `extra="ignore"`** — a shape is dropped **only after every consumer is gone** (the migration is the on-disk half of a teardown).
 - **A ledger newer than the running code is refused loudly**, never loaded-and-field-dropped.
 - **A new feature is byte-identical when its flag is off** (§20).

@@ -29,6 +29,10 @@
   `validation_gate.learning_validated(cfg)` (`validation_gate.py::learning_validated`). (`casting_bias` was removed with the
   P11 casting teardown.) Adding a new learning signal = same shape: off by default, frozen until validated,
   generation/schedule only.
+- **Opening the ledger neither replaces nor converts it.** A file that is gone is refused, never answered with an empty
+  one (`ledger_sqlite.py::SqliteLedgerStore.exists`). A file of another version is refused too: `Ledger.migrate` alone
+  migrates, and the keeper runs it on the deployed code. A new stored shape is a step in `_MIGRATIONS` and a higher
+  `SCHEMA_VERSION`, never a conversion while reading.
 - **Never run live `fanops` verbs speculatively** (they hit Zernio/Meta Graph).
 
 ## Traps that waste an edit or a deletion

@@ -1,7 +1,7 @@
 """Creative-variation v2 — the loop closing, proven END-TO-END ON DISK (the project's Integrate bar).
 
 The unit tests prove the gated scorer (`best_hooks`) and that `request_captions` injects the hint;
-this integration test proves the whole arrow lands on real artifacts: a REAL ledger.json on disk
+this integration test proves the whole arrow lands on real artifacts: a REAL ledger on disk
 where account @a's "WIN" hook clearly out-lifts @b's "LOSE" over >= MIN_POSTS analyzed posts, reloaded
 from disk (so the variant posts genuinely round-trip the on-disk ledger — no in-memory mocking), then
 `request_captions` with learning ON, then the ACTUAL caption request file read back from
@@ -58,7 +58,7 @@ def _add_analyzed(led, pid, account, aid, hook, lift, *, platform=Platform.insta
 
 
 def _seed_on_disk_ledger(cfg: Config) -> None:
-    """Build a real ledger.json on disk: a captionable clip plus per-hook analyzed lineages."""
+    """Build a real ledger on disk: a captionable clip plus per-hook analyzed lineages."""
     led = Ledger.load(cfg)
     led.add_source(Source(id="src_1", source_path="/s.mp4", language="en"))
     led.add_moment(

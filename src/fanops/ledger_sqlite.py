@@ -1,16 +1,19 @@
 """The ledger's SQLite store (WAL): one table per map, holding each row's JSON.
 
-`PRAGMA user_version` is the version of this layout; `_STORE_MIGRATIONS` moves a file to the current one when it is opened.
-The shape of the rows is versioned separately, by `ledger.SCHEMA_VERSION`."""
+`PRAGMA user_version` is the version of this layout, `ledger.SCHEMA_VERSION` that of the rows. Together they are the file's
+version, such as 1.12. Only `Ledger.migrate` moves a file to this code's version; opening one of another version is refused."""
 
 from __future__ import annotations
 
 import contextlib
 import json
 import os
+import shlex
 import sqlite3
+import sys
 from collections.abc import Callable
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 
 from fanops.config import Config
@@ -72,17 +75,32 @@ def _store_v1(conn: sqlite3.Connection) -> None:
 
 
 _STORE_MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [(1, _store_v1)]
+LAYOUT_VERSION = _STORE_MIGRATIONS[-1][0]
 
 
 def _count(conn: sqlite3.Connection, name: str) -> int:
     return conn.execute(f"SELECT COUNT(*) FROM {name}").fetchone()[0]
 
 
+def _rows_per_table(conn: sqlite3.Connection) -> str:
+    """`clips 10, posts 20`, for the tables of whatever layout the file has. An empty table is left out."""
+    tables = conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name != 'ledger_meta' ORDER BY name")
+    return ", ".join(f"{name} {n}" for (name,) in tables.fetchall() if (n := _count(conn, name))) or "no rows"
+
+
+def behind(have: str, need: str) -> ControlFileError:
+    """An older file is refused, not converted on the way: code from an unfinished branch would convert the live one."""
+    return ControlFileError(
+        f"ledger.sqlite has {have} and this code needs {need}. The keeper migrates the ledger when it deploys. By hand: "
+        + shlex.join([sys.executable, "-m", "fanops.ledger", "migrate"])
+    )
+
+
 def _pending(conn: sqlite3.Connection) -> list[tuple[int, Callable[[sqlite3.Connection], None]]]:
-    have, latest = conn.execute("PRAGMA user_version").fetchone()[0], _STORE_MIGRATIONS[-1][0]
-    if have > latest:
+    have = conn.execute("PRAGMA user_version").fetchone()[0]
+    if have > LAYOUT_VERSION:
         raise ControlFileError(
-            f"ledger.sqlite has layout v{have}, but this fanops knows only up to v{latest}. Upgrade."
+            f"ledger.sqlite has layout v{have}, but this fanops knows only up to v{LAYOUT_VERSION}. Upgrade."
         )
     return [(version, step) for version, step in _STORE_MIGRATIONS if version > have]
 
@@ -95,66 +113,90 @@ def _apply_pending(conn: sqlite3.Connection) -> None:
 
 
 class SqliteLedgerStore:
-    """SQLite/WAL persistence implementing LedgerStore."""
+    """The ledger file. Its lock lets one process write at a time."""
 
     def __init__(self, cfg: Config):
         self.cfg = cfg
         self.db_path = cfg.ledger_path
         self._conn: sqlite3.Connection | None = None
 
-    def _open(self, *, timeout: float | None = None, locked: bool = False) -> sqlite3.Connection:
-        """`locked`: the caller holds the ledger's file lock. It is not re-entrant, so it must not be taken again."""
-        from fanops.ledger import _file_lock  # deferred: ledger imports this module at load
+    def exists(self) -> bool:
+        """False in a new installation. A folder that still holds other files of a ledger has lost it, and is refused: an
+        empty ledger in its place would forget every post. An empty file, which any program that opens the path leaves
+        there, is no ledger. The lock and SQLite's journal come before the first one, so they prove nothing."""
+        if self.db_path.exists() and self.db_path.stat().st_size:
+            return True
+        folder = self.db_path.parent
+        first = {"ledger.sqlite", "ledger.sqlite-journal", "ledger.lock"}
+        if first.issuperset(p.name for p in folder.glob("ledger.*")):
+            return False
+        copy = self._newest_copy()
+        get_logger(self.cfg)("ledger", "-", "missing", level="error", copy=copy.name if copy else "none")
+        if copy:
+            day = datetime.fromtimestamp(copy.stat().st_mtime, tz=UTC).date()
+            command = shlex.join([str(Path(sys.executable).with_name("fanops")), "restore", str(copy)])
+            way_back = f"The newest copy is {copy.name}, from {day}. To bring it back: {command}"
+        else:
+            way_back = (
+                "No copy of it is there. To start with an empty one, move the other ledger.* files out of the folder"
+            )
+        raise ControlFileError(f"ledger.sqlite is missing from {folder}, which has held a ledger. {way_back}")
 
-        tout = timeout if timeout is not None else _DEFAULT_LOCK_TIMEOUT
+    def _newest_copy(self) -> Path | None:
+        """The youngest file beside the ledger that `fanops restore` can read. One from newer code is passed over."""
+        copies = self.db_path.parent.glob("ledger.*.sqlite")
+        for path in sorted(copies, key=lambda p: p.stat().st_mtime, reverse=True):
+            with contextlib.suppress(ControlFileError):
+                if self.read_raw_from(path) is not None:
+                    return path
+        return None
+
+    def _open(self, *, timeout: float | None = None, migrating: bool = False) -> sqlite3.Connection:
+        """Open the file, and lay out a new one. An older layout is refused to everyone but `Ledger.migrate`."""
+        self.exists()
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(self.db_path, timeout=tout)
+        conn = sqlite3.connect(self.db_path, timeout=timeout if timeout is not None else _DEFAULT_LOCK_TIMEOUT)
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA synchronous=FULL")
-        if _pending(conn):
-            with contextlib.nullcontext() if locked else _file_lock(self.cfg.lock_path, timeout=tout):
-                self._migrate(conn)
+        if _pending(conn) and not migrating:
+            if conn.execute("SELECT 1 FROM sqlite_master").fetchone():
+                have = conn.execute("PRAGMA user_version").fetchone()[0]
+                conn.close()
+                raise behind(f"layout v{have}", f"v{LAYOUT_VERSION}")
+            conn.execute("BEGIN IMMEDIATE")
+            _apply_pending(conn)  # looks again: another process may have been first
+            conn.commit()
         return conn
 
-    def _migrate(self, conn: sqlite3.Connection) -> None:
-        """Back up a file that holds anything, then apply the pending steps in one transaction. Under the file lock."""
-        pending = _pending(conn)
-        if not pending:
-            return  # another process did it while this one waited for the lock
-        have = conn.execute("PRAGMA user_version").fetchone()[0]
-        backup = None
-        if conn.execute("SELECT 1 FROM sqlite_master").fetchone():
-            backup = self.db_path.with_name(f"ledger.pre-store-v{pending[0][0]}.sqlite")
-            try:
-                os.close(os.open(backup, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
-            except FileExistsError as err:
-                raise ControlFileError(
-                    f"{backup} already exists, so an earlier ledger migration did not finish. The ledger is unchanged. "
-                    "Move that file aside and run the command again."
-                ) from err
+    def version(self) -> tuple[int, int]:
+        """(layout, rows) of the file, whatever they are. Rows 0: it holds no ledger yet."""
+        with contextlib.closing(sqlite3.connect(f"file:{self.db_path}?mode=ro", uri=True)) as conn:
+            layout = conn.execute("PRAGMA user_version").fetchone()[0]
+            meta = conn.execute("SELECT 1 FROM sqlite_master WHERE name='ledger_meta'").fetchone()
+            rows = conn.execute("SELECT value FROM ledger_meta WHERE key='schema_version'").fetchone() if meta else None
+        return layout, int(rows[0]) if rows else 0
+
+    def migrate(self, upgrade: Callable[[dict], dict], copy: Path) -> dict[str, str]:
+        """Bring the open file to this code's layout and its rows through `upgrade`, after writing `copy`. Under `lock`, whose
+        transaction it uses: a step that fails leaves the file as it was, and no copy. Returns what the log line says."""
+        conn = self._conn
+        if conn is None:
+            raise RuntimeError("SqliteLedgerStore.migrate() outside of lock()")
+        before = _rows_per_table(conn)
+        self.snapshot(copy)
         try:
-            if backup:
-                conn.execute("VACUUM INTO ?", (str(backup),))  # before BEGIN: SQLite refuses it inside a transaction
-                with backup.open("rb") as f:
-                    os.fsync(f.fileno())
-            conn.execute("BEGIN IMMEDIATE")
             _apply_pending(conn)
-            conn.commit()
-        except Exception:  # boundary: roll back, then re-raise
-            conn.rollback()
-            if backup:
-                backup.unlink()  # the ledger is as it was; a kept copy would refuse the next attempt
+            if (doc := self._read_doc(conn)) is not None:
+                self.write_raw(upgrade(doc))
+        except Exception:  # boundary: drop the copy, then re-raise
+            copy.unlink()
             raise
-        if backup:
-            rows = sum(_count(conn, name) for name in _MAP_NAMES)
-            get_logger(self.cfg)(
-                "ledger", "-", "store_migrated", from_version=have, to_version=pending[-1][0], rows=rows, backup=backup
-            )
+        return {"rows_before": before, "rows_after": _rows_per_table(conn), "copy": copy.name}
 
     def read_raw(self) -> dict | None:
         """The LIVE ledger. RAISES sqlite3.DatabaseError on a corrupt db so Ledger.load wraps it as a
         ControlFileError — a corrupt live ledger MUST surface, never read silently as an empty one."""
-        if not self.db_path.exists():
+        if not self.exists():
             return None
         conn = self._open()
         try:
@@ -163,10 +205,8 @@ class SqliteLedgerStore:
             conn.close()
 
     def read_raw_from(self, db_path: Path) -> dict | None:
-        """Read a ledger doc from an ARBITRARY sqlite file — a snapshot of any layout, or a readability PROBE of the
-        live db. The file is not touched: a copy in memory is brought to the current layout and read.
-        Unlike read_raw this returns None (never raises) on a missing / corrupt / non-ledger file, so
-        restore_snapshot can choose between an in-place serialized restore and the whole-file fallback."""
+        """The rows of a snapshot of any layout. The file is not touched: a copy in memory is brought to the current
+        layout and read. None for a file that is missing, corrupt or holds no ledger; a layout from newer code raises."""
         db_path = Path(db_path)
         if not db_path.exists():
             return None
@@ -228,14 +268,14 @@ class SqliteLedgerStore:
             os.chmod(self.db_path, 0o600)
 
     @contextmanager
-    def lock(self, timeout: float | None = None):
+    def lock(self, timeout: float | None = None, *, migrating: bool = False):
         if self._conn is not None:
             raise RuntimeError("SqliteLedgerStore.lock() nested on same instance")
         tout = timeout if timeout is not None else _DEFAULT_LOCK_TIMEOUT
         from fanops.ledger import _file_lock  # deferred: ledger imports this module at load
 
         with _file_lock(self.cfg.lock_path, timeout=tout):  # INV-07: fcntl before BEGIN IMMEDIATE
-            self._conn = self._open(timeout=tout, locked=True)
+            self._conn = self._open(timeout=tout, migrating=migrating)
             try:
                 try:
                     self._conn.execute("BEGIN IMMEDIATE")
@@ -255,6 +295,8 @@ class SqliteLedgerStore:
                 conn.close()
 
     def snapshot(self, dest: Path) -> None:
+        """Copy the file to `dest`. The copy gets its name only when it is whole: an interrupted one must not look like the
+        newest."""
         if dest.exists():
             raise ControlFileError(f"ledger snapshot already exists: {dest}")
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -264,11 +306,12 @@ class SqliteLedgerStore:
         try:
             if relock:
                 conn.commit()  # backup needs a quiesced txn (uncommitted write-txn deadlocks backup)
-            dest_conn = sqlite3.connect(dest)
-            try:
+            part = dest.with_name(f"{dest.name}.part")
+            part.unlink(missing_ok=True)
+            with contextlib.closing(sqlite3.connect(part)) as dest_conn:
                 conn.backup(dest_conn)
-            finally:
-                dest_conn.close()
+            part.chmod(0o600)
+            os.replace(part, dest)
             if relock:
                 conn.execute("BEGIN IMMEDIATE")
         finally:
@@ -304,5 +347,5 @@ class SqliteLedgerStore:
                 sidecar.unlink()
         os.replace(str(tmp), str(self.db_path))
         if relock:
-            self._conn = self._open(locked=True)
+            self._conn = self._open()
             self._conn.execute("BEGIN IMMEDIATE")

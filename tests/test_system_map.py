@@ -119,6 +119,7 @@ def shapes(repo):
         pytest.param(
             OUTSIDE, "reads", "store:00_control/state.json", id="file under a folder the class only annotates"
         ),
+        pytest.param(OUTSIDE, "reads", "store:00_control/state.{}.json", id="files a glob finds"),
         pytest.param(OUTSIDE, "external", "subprocess:system_map_pkg.seam.outside", id="program through cfg.host"),
         pytest.param(OUTSIDE, "external", "http:system_map_pkg.seam.outside", id="request through cfg.host"),
         pytest.param("state:awaiting_approval", "transitions", "state:queued", id="guarded state change"),

@@ -1,19 +1,12 @@
 # MOL-824: Post.product_type → Post.post_type with SCHEMA_VERSION 11→12 key migration.
 # P5: a row persisted under the old key keeps its declaration after load. Second migration is a no-op.
-import json
 from pathlib import Path
 
 import fanops.models as models_mod
 from fanops.config import Config
 from fanops.ledger import Ledger, _migrate_v12_rename_post_type
 from fanops.models import ImportedMedia, Post
-
-
-def _write_legacy_json(cfg, raw):
-    cfg.legacy_ledger_json_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.legacy_ledger_json_path.write_text(json.dumps(raw))
-    if cfg.ledger_path.exists():
-        cfg.ledger_path.unlink()
+from tests.conftest import migrated
 
 
 def test_post_has_post_type_not_product_type():
@@ -81,8 +74,7 @@ def test_v11_ledger_preserves_declaration_on_load(tmp_path):
         "renders": {},
         "imported_media": {"M1": {"media_id": "M1", "product_type": "REELS"}},
     }
-    _write_legacy_json(cfg, raw)
-    led = Ledger.load(cfg)
+    led = migrated(cfg, raw)
     assert led.posts["p1"].post_type == "post"
     assert "product_type" not in Post.model_fields
     assert led.imported_media["M1"].product_type == "REELS"

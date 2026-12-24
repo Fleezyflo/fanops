@@ -3,18 +3,10 @@
 # permalink, product_type, metrics, metrics_series; no Post.parent_id) held as an authoritative record.
 # The load-bearing safety: an old v9 ledger migrates 9->10 WITHOUT losing a row and gains an empty
 # imported_media map; the map SURVIVES a save/load round-trip (a naive add drops it on save).
-import json
-
 from fanops.config import Config
 from fanops.ledger import SCHEMA_VERSION, Ledger
 from fanops.models import ImportedMedia, Source, SourceState
-
-
-def _write(cfg, raw):
-    cfg.legacy_ledger_json_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.legacy_ledger_json_path.write_text(json.dumps(raw))
-    if cfg.ledger_path.exists():
-        cfg.ledger_path.unlink()
+from tests.conftest import migrated
 
 
 def test_imported_media_model_has_no_clip_lineage():
@@ -67,8 +59,7 @@ def test_v9_ledger_migrates_to_v10_with_empty_imported_media(tmp_path):
         "selection_facts": {},
         "account_selections": {},
     }
-    _write(cfg, raw)
-    led = Ledger.load(cfg)  # must NOT raise
+    led = migrated(cfg, raw)  # must NOT raise
     assert led.imported_media == {}  # v9->v10 injection (empty map)
     assert set(led.sources) == {"src_aaaaaaaaaaaa"}  # no source lost
     assert set(led.posts) == {"p_keep"}  # no post lost
@@ -122,9 +113,6 @@ def test_v9_migration_preserves_all_other_maps(tmp_path):
     raw = Ledger.load(cfg)._to_doc()
     raw["schema_version"] = 9
     raw.pop("imported_media", None)  # simulate a v9 ledger
-    cfg.legacy_ledger_json_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.ledger_path.unlink(missing_ok=True)
-    cfg.legacy_ledger_json_path.write_text(json.dumps(raw))
-    led = Ledger.load(cfg)
+    led = migrated(cfg, raw)
     assert led.imported_media == {} and "s1" in led.sources
     assert led.renders == {}

@@ -2,7 +2,6 @@
 # The load-bearing safety: the operator's live ledger (carrying awaiting_approval posts) migrates v2->v3
 # WITHOUT losing a single row and stamps created_at on every Source + Post. Idempotent; never raises on a
 # torn/naive/non-str row; the newer-ledger refusal + the v0 hop-chain stay intact.
-import json
 import os
 import time
 
@@ -12,13 +11,7 @@ from fanops.config import Config
 from fanops.errors import ControlFileError
 from fanops.ledger import SCHEMA_VERSION, Ledger
 from fanops.timeutil import parse_iso
-
-
-def _write(cfg, raw):
-    cfg.legacy_ledger_json_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.legacy_ledger_json_path.write_text(json.dumps(raw))
-    if cfg.ledger_path.exists():
-        cfg.ledger_path.unlink()
+from tests.conftest import migrated
 
 
 def test_schema_version_is_twelve():
@@ -70,8 +63,7 @@ def test_migration_v2_to_v3_round_trip(tmp_path):
         "variant_streaks": {},
         "stitch_plans": {},
     }
-    _write(cfg, raw)
-    led = Ledger.load(cfg)
+    led = migrated(cfg, raw)
     # NO row lost; the awaiting_approval posts survive with their state.
     assert set(led.sources) == {"src_aaaaaaaaaaaa", "src_bbbbbbbbbbbb"}
     assert set(led.posts) == {"p_sched", "p_nosched"}
@@ -122,8 +114,7 @@ def test_migration_v0_to_v5_full_chain(tmp_path):
         },
         "tag_log": {},
     }
-    _write(cfg, raw)
-    led = Ledger.load(cfg)
+    led = migrated(cfg, raw)
     assert led.stitch_plans == {}  # step-2 injection survives step 3
     assert led.batches == {}  # step-5 injection (empty batches map)
     assert led.renders == {}  # step-6 injection (empty renders map)
@@ -148,8 +139,7 @@ def test_migration_v0_source_missing_source_path_no_crash(tmp_path):
     # source_path is required by the model; supply it but as None to exercise the migration guard, then
     # the model default will reject None -> use a present-but-empty path instead (model requires str).
     raw["sources"]["src_dddddddddddd"]["source_path"] = ""
-    _write(cfg, raw)
-    led = Ledger.load(cfg)
+    led = migrated(cfg, raw)
     assert led.sources["src_dddddddddddd"].created_at  # stamped, no crash
 
 
@@ -177,8 +167,7 @@ def test_migration_naive_scheduled_time_uses_stamp_not_local_guess(tmp_path):
         "variant_streaks": {},
         "stitch_plans": {},
     }
-    _write(cfg, raw)
-    led = Ledger.load(cfg)
+    led = migrated(cfg, raw)
     ca = led.posts["p_naive"].created_at
     assert ca and parse_iso(ca).tzinfo is not None
     # the naive 2026-04-15 was NOT adopted as the day; the stamp is "now" (not that date)
@@ -209,8 +198,7 @@ def test_migration_null_and_integer_scheduled_time_no_crash(tmp_path):
         "variant_streaks": {},
         "stitch_plans": {},
     }
-    _write(cfg, raw)
-    led = Ledger.load(cfg)
+    led = migrated(cfg, raw)
     assert led.posts["p_null"].created_at  # stamped, no crash
 
 
@@ -245,8 +233,7 @@ def test_migration_idempotent_keeps_existing_created_at(tmp_path):
         "variant_streaks": {},
         "stitch_plans": {},
     }
-    _write(cfg, raw)
-    led = Ledger.load(cfg)
+    led = migrated(cfg, raw)
     assert led.sources["src_eeeeeeeeeeee"].created_at == "2020-01-01T00:00:00Z"
     assert led.posts["p_keep"].created_at == "2019-12-31T00:00:00Z"
 
@@ -255,9 +242,8 @@ def test_newer_schema_still_refused(tmp_path):
     # The v(N+1)+ refusal guard is untouched by the new step.
     cfg = Config(root=tmp_path)
     raw = {"schema_version": SCHEMA_VERSION + 1, "sources": {}, "moments": {}, "clips": {}, "posts": {}}
-    _write(cfg, raw)
     with pytest.raises(ControlFileError, match=r"schema|upgrade"):
-        Ledger.load(cfg)
+        migrated(cfg, raw)
 
 
 # ---- P3: v3->v4 metrics_series back-fill (a single `legacy` row for pre-P3 analyzed posts) ----
@@ -298,8 +284,7 @@ def test_migration_v3_to_v4_backfills_one_legacy_row_for_analyzed_post(tmp_path)
         "variant_streaks": {},
         "stitch_plans": {},
     }
-    _write(cfg, raw)
-    led = Ledger.load(cfg)
+    led = migrated(cfg, raw)
     p = led.posts["pa"]
     assert p.state.value == "analyzed"
     assert len(p.metrics_series) == 1
@@ -327,8 +312,7 @@ def test_migration_v3_to_v4_empty_metrics_post_gets_empty_series(tmp_path):
         "variant_streaks": {},
         "stitch_plans": {},
     }
-    _write(cfg, raw)
-    led = Ledger.load(cfg)
+    led = migrated(cfg, raw)
     assert led.posts["pq"].metrics_series == [] and led.posts["pp"].metrics_series == []
 
 
@@ -354,8 +338,7 @@ def test_migration_v3_to_v4_idempotent_existing_series_untouched(tmp_path):
         "variant_streaks": {},
         "stitch_plans": {},
     }
-    _write(cfg, raw)
-    led = Ledger.load(cfg)
+    led = migrated(cfg, raw)
     assert led.posts["pa"].metrics_series == existing  # no 'legacy' row added
 
 
@@ -383,8 +366,7 @@ def test_migration_v4_to_v5_injects_empty_batches(tmp_path):
         "variant_streaks": {},
         "stitch_plans": {"sp1": {"id": "sp1", "clip_id": "c1", "strategy_key": "impact_cut"}},
     }
-    _write(cfg, raw)
-    led = Ledger.load(cfg)
+    led = migrated(cfg, raw)
     assert led.batches == {}  # injected empty
     assert set(led.posts) == {"pa"} and led.posts["pa"].batch_id is None  # row survives; batch_id default None
     assert set(led.stitch_plans) == {"sp1"}  # stitch_plans untouched by the v5 step

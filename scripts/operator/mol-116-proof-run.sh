@@ -21,7 +21,7 @@ $FANOPS status
 if ! $PY -c "from fanops.config import Config; c=Config(); import sys; sys.exit(0 if c.is_live else 1)"; then
   echo "BLOCKED: FANOPS_LIVE is not set." >&2; exit 1
 fi
-if ! test -f MohFlow-FanOps/00_control/ledger.json; then
+if ! test -f MohFlow-FanOps/00_control/ledger.sqlite; then
   echo "BLOCKED: no operator ledger." >&2; exit 1
 fi
 mkdir -p "$EVIDENCE_DIR"

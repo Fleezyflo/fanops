@@ -3321,7 +3321,8 @@ class Walker:
             self.touch(path, "reads" if name in PATH_READS else "writes", line)
         self.add("library", f"Path.{name}", line)
         if name in ("iterdir", "glob", "rglob"):
-            return ("list", ("path", f"{path}/{'{file}'}"))
+            named = _strings(args[0]) if args and name == "glob" else []
+            return ("list", ("path", f"{path}/{named[0].replace('*', '{}') if len(named) == 1 else '{file}'}"))
         return ("ext", "builtins.str") if name == "read_text" else None
 
     def library(self, n, dotted: str, args: list, kws: dict, line: int) -> Type:

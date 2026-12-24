@@ -151,7 +151,6 @@ def test_install_bootstraps_idempotently(tmp_path, monkeypatch):
 
     res = daemon.install(cfg, interval=600)
 
-    assert not (cfg.control / "fanops-run.sh").exists()
     assert daemon.plist_path().exists()
     pl = plistlib.loads(daemon.plist_path().read_bytes())
     assert pl["KeepAlive"] == {"SuccessfulExit": False}

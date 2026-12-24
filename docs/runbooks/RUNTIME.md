@@ -77,7 +77,7 @@ OPTIONAL file (`cfg.tuning()`, `src/fanops/config.py`):
 An **absent file or a missing key falls back to the in-code default** (so existing behavior is
 unchanged and no new REQUIRED file is introduced). It is read at most once per stage and **not
 cached**, so an edit takes effect on the next stage with no process restart. Unlike a control
-file (`accounts.json`/`ledger.json`), a corrupt/unreadable `tuning.json` **never crashes** an
+file (`accounts.json`/`ledger.sqlite`), a corrupt/unreadable `tuning.json` **never crashes** an
 autonomous run — it logs a warning and falls back to all defaults.
 
 ### Cutover-safety preflight — the silent-zero-output guard (SAFETY feature)
@@ -298,7 +298,7 @@ target id doesn't exist or is in the wrong state — never a traceback. Source:
 | Verb | When | What it does |
 |---|---|---|
 | `fanops resolve <post_id> <published\|failed> [--url U]` | a post is stuck in `needs_reconcile`/`submitting` and `fanops reconcile` can't auto-resolve it (the scheduler never returns a terminal status), or you do not want to wait the day a post with no real submission id takes to go back in the queue — the operator checks the platform by hand | forces the post's state to ground truth. `published` (optionally records the live URL via `--url`) or `failed` (safe to re-queue). The documented human-reconcile escape hatch (audit H1). |
-| `fanops unhold <clip_id>` | a clip is parked `held` by the brand-risk gate and a human has reviewed/corrected the caption | clears `held`/`held_reason` and resets the clip to `captions_requested` so the next `advance` re-ingests the corrected captions. Replaces the old hand-edit of `ledger.json` (backlog (f), now done). |
+| `fanops unhold <clip_id>` | a clip is parked `held` by the brand-risk gate and a human has reviewed/corrected the caption | clears `held`/`held_reason` and resets the clip to `captions_requested` so the next `advance` re-ingests the corrected captions. |
 | `fanops retry-source <source_id> [--from-stage auto\|catalogued\|transcribed] [--force]` | a source is quarantined in `error` / `moments_empty`, or a terminal source (`moments_decided`, …) needs a full T0 rewind | **AUTO** (default): an errored source with a good transcript resumes at `transcribed` (re-enters at signals — MOL-121). `--from-stage catalogued` clears `meta["transcribed"]` for a full re-transcribe (but on-disk whisper JSON may still short-circuit adoption). **`--force --from-stage catalogued`** (MOL-471): explicit operator gate — purge transcript/signals/vocals caches, discard `moments` + `moment_hooks` gates, `reconcile_moments` away (respects protected posts), clear transcript/language, rewind to `catalogued`. Refuses terminal sources without `--force` (exit **2**). |
 | `fanops retry-metrics <post_id>` | a `published` post's metrics never landed in a `track` pass | a no-op state confirmation — the post stays `published` so the next `track` re-pulls its metrics. Exits **2** if the post isn't `published` (nothing to re-pull). |
 
@@ -641,7 +641,7 @@ These cannot be automated and gate a live run:
    (begging / "official" / "link in bio", EN or AR) are held with a reason and never
    post until a human clears them.
 
-   **Clearing a brand-risk hold:** a clip in `held` state is paused for human review (it appears in the digest's "Brand-risk holds" section with the matched reason). To clear it: (1) edit the offending caption(s) in the clip's `*.response.json` under `04_agent_io/requests/` so they pass the EN+AR brand-risk screen, then (2) run **`fanops unhold <clip_id>`** — it clears the hold and resets the clip to `captions_requested`; the next `fanops advance` re-ingests the corrected captions. (See *Recovery verbs* above. The old manual `ledger.json` edit for step 2 is no longer needed.)
+   **Clearing a brand-risk hold:** a clip in `held` state is paused for human review (it appears in the digest's "Brand-risk holds" section with the matched reason). To clear it: (1) edit the offending caption(s) in the clip's `*.response.json` under `04_agent_io/requests/` so they pass the EN+AR brand-risk screen, then (2) run **`fanops unhold <clip_id>`** — it clears the hold and resets the clip to `captions_requested`; the next `fanops advance` re-ingests the corrected captions. (See *Recovery verbs* above.)
 
 ---
 
@@ -850,7 +850,7 @@ deferred from the original plan, and surfaced during the build.
   (`_put_timeout_for`: ~2 s/MB over a 120 s base, clamped at a 600 s ceiling) so a flat 120 s no
   longer kills a large-but-valid upload mid-stream nor makes a tiny upload wait forever.
 - **(f) Operator-recovery verbs (`unhold` / `resolve` / `retry-source` / `retry-metrics`) — DONE (Phase F).**
-  The four states that previously required hand-editing `ledger.json` — a brand-risk `held` clip, an
+  The four states that previously required hand-editing the ledger — a brand-risk `held` clip, an
   ambiguous `needs_reconcile`/`submitting` post, a quarantined `error` source, a `published`-but-unmeasured
   post — each now have a one-verb operator path (see *Recovery verbs* above). This closes the audit's
   recurring "operability gap" (every recovery needed a manual ledger edit) and H1's missing human-reconcile
@@ -1052,18 +1052,26 @@ Then reinstall daemons against the restored tree before debugging further.
 
 ### Ledger restore (INV-07)
 
+When `ledger.sqlite` is gone, every command, the pump and the Studio stop with the name of the newest copy and the command
+that brings it back (`ledger/missing` in `run.log`). Nothing starts an empty ledger in its place.
+
 Before `fanops restore`, stop the pump: `fanops daemon stop` (unload `com.fanops.run`) — belt-and-
 suspenders. D3 unified the lock domain: `SqliteLedgerStore.lock()` nests `_file_lock(cfg.lock_path)`
-before `BEGIN IMMEDIATE`, and `restore_snapshot`'s os.replace fallback takes `store.lock()` — the
-same path `Ledger.transaction` uses — so a concurrent writer blocks restore with `LockBusyError`
-instead of racing it.
+before `BEGIN IMMEDIATE`, and `restore_snapshot`'s os.replace fallback takes the same file lock
+`Ledger.transaction` uses — so a concurrent writer blocks restore with `LockBusyError`
+instead of racing it. A file that holds no ledger is refused, and rows of an older version are migrated on the way.
 
 ### Deploy
 
 A merge to `main` is the deploy. The keeper (`fanops daemon ensure`, every 120 s) fast-forwards the production checkout,
 then on every pass where the pump is settled and no run holds the flock it syncs that venv to `uv.lock`
-(`daemon._sync_locked_deps`). When the code or a package changed it restarts the pump and Studio. A sync that changed
+(`daemon._sync_locked_deps`), and then has the deployed code migrate the ledger (`python -m fanops.ledger migrate`).
+When the code or a package changed it restarts the pump and Studio. A sync that changed
 something ends the keeper's line in `07_reports/daemon-keeper.out` with `; deps synced`.
+
+A migration takes a snapshot first and says so in `run.log`: `ledger/migrated`, with the rows per table before and after.
+If it fails, the ledger is as it was, nothing restarts, and `daemon/failed` says why every two minutes. A process on
+older code that opens a migrated ledger is refused, and so is one on newer code that opens an old one.
 
 The sync is exact: it removes every package outside `daemon._DEPLOY_EXTRAS`. `fanops up` runs the same sync on the venv
 it starts from, so run it from the production venv, never a development one.

@@ -19,6 +19,7 @@ import pytest
 import fanops.llm as _fanops_llm
 from fanops.errors import LockBusyError
 from fanops.ledger import Ledger
+from fanops.ledger_sqlite import SqliteLedgerStore
 from fanops.log import _RunLog
 from fanops.settings import BOOL_ENV_FIELDS
 
@@ -29,11 +30,19 @@ def ledger_lock_is_free(cfg) -> bool:
     """True iff the ledger store write lock can be acquired right now (i.e. NOT held). Used inside an
     injected network/subprocess closure to assert the lock is NOT held during slow work."""
     try:
-        with Ledger.load(cfg)._store.lock(timeout=0.01):
+        with SqliteLedgerStore(cfg).lock(timeout=0.01):
             pass
         return True
     except LockBusyError:
         return False
+
+
+def migrated(cfg, raw: dict) -> Ledger:
+    """The ledger this code makes of rows that an earlier version wrote, saved as the live one."""
+    led = Ledger(cfg)
+    led._fill(raw)
+    led.save()
+    return led
 
 
 # Vars the repo .env can leak that change publish/auth behavior — neutralized per test so a live .env
