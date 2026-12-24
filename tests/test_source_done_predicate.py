@@ -67,12 +67,9 @@ def test_the_two_classifications_are_disjoint():
     assert frozenset() == _WORK_REMAINING_CLIP & _NO_SOURCE_WORK_CLIP
 
 
-def test_work_set_is_exactly_the_four_decided_members():
+def test_work_set_is_exactly_the_decided_members():
     """The membership decision itself, pinned: `queued`/`held` are deliberately NOT work on the source."""
-    assert (
-        frozenset((ClipState.rendered, ClipState.captions_requested, ClipState.captioned, ClipState.stitch_draft))
-        == _WORK_REMAINING_CLIP
-    )
+    assert frozenset((ClipState.rendered, ClipState.captions_requested, ClipState.captioned)) == _WORK_REMAINING_CLIP
     assert ClipState.queued not in _WORK_REMAINING_CLIP
     assert ClipState.held not in _WORK_REMAINING_CLIP
 
@@ -182,7 +179,7 @@ def test_another_sources_open_clip_does_not_rescue_this_one(tmp_path):
 
 @pytest.mark.parametrize(
     "clip_state,expected_visible",
-    [(ClipState.queued, False), (ClipState.captioned, True), (ClipState.stitch_draft, True), (ClipState.held, False)],
+    [(ClipState.queued, False), (ClipState.captioned, True), (ClipState.held, False)],
 )
 def test_listing_and_census_agree_on_the_same_fixture(tmp_path, clip_state, expected_visible):
     """(g) `visible_source_ids` and `_source_bucket` share ONE helper deliberately — they ask the same

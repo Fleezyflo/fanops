@@ -98,7 +98,6 @@ def test_library_panel_renders_filename_duration_resolution(tmp_path, monkeypatc
                 id="src_native_1",
                 source_path="/footage/showtime_raw.mp4",
                 language="en",
-                origin_kind="native",
                 duration=92.5,
                 width=1920,
                 height=1080,

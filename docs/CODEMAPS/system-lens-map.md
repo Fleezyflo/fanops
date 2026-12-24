@@ -30,9 +30,6 @@ The main-txn saves ONLY on clean exit; an uncaught raise rolls the whole pass ba
   `studio/actions_run.save_uploads` (atomic `.uploadpart`→`os.replace`, 2 GiB cap) then the operator clicks
   Ingest inbox → `ingest_drops`. (Contract described in CLAUDE.md; the streamed file is just another inbox
   drop consumed by `ingest_drops`.)
-- **third-party intake** — `origin_kind="third_party"` staged in `01_thirdparty_inbox` (a PEER of `01_inbox`,
-  `config.py::_STAGE`); INERT to clip production (`pipeline._stage_source_to_moments` skips it,
-  `pipeline.py::_stage_source_to_moments`).
 
 **Stage-by-stage (owning fn | reads | writes | shells+timeout+absent | failure posture):**
 

@@ -179,14 +179,5 @@ def test_produce_source_ids_skips_inventory_and_orders_newest_first(tmp_path):
         led.add_source(
             Source(id="src_retired", source_path=path, state=SourceState.retired, created_at="2026-08-31T00:00:00Z")
         )
-        led.add_source(
-            Source(
-                id="src_third",
-                source_path=path,
-                state=SourceState.catalogued,
-                origin_kind="third_party",
-                created_at="2026-09-01T00:00:00Z",
-            )
-        )
     ids = produce_source_ids(Ledger.load(cfg))
     assert ids == ["src_new_work", "src_old_work"]

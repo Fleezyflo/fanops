@@ -811,57 +811,6 @@ def cmd_restore(cfg: Config, args) -> int:
     return 0
 
 
-def cmd_compose(cfg: Config, args) -> int:
-    # Produced-clip compositing (operator verb; runs OUTSIDE any ledger lock — a long MoviePy render
-    # must never sit inside advance()'s flock). Composes ONE rendered clip into <clip>_composed.mp4:
-    # intro/outro brand cards + a dynamic title (the clip's hook) + crossfades. FAILS OPEN (uses the
-    # base clip, composed=false) on missing MoviePy / render error. Needs the [compose] extra.
-    import os
-    from pathlib import Path
-
-    from fanops.compose import TemplateSpec, compose_clip
-
-    led = Ledger.load(cfg)
-    clip = led.clips.get(args.clip_id)
-    if clip is None or not clip.path:
-        print(f"no such clip (or unrendered): {args.clip_id}")
-        return 2
-    if not os.path.exists(clip.path):
-        print(f"clip file missing on disk: {clip.path}")
-        return 2
-    mom = led.moments.get(clip.parent_id)
-    title = args.title
-    if title is None and mom is not None:  # default title = the clip's on-screen hook ONLY
-        title = (
-            mom.hook
-        )  # RF5: no verbatim-transcript fallback; a hookless clip -> None -> the "nothing to compose" early-out below
-    intro = cfg.artist_name if args.intro is None else args.intro  # default branded intro; '' disables
-    spec = TemplateSpec(title=title or None, intro_text=(intro or None), outro_text=(args.outro or None))
-    if spec.is_empty():
-        print("nothing to compose (no title/intro/outro) — pass --title/--intro/--outro")
-        return 0
-    out = str(Path(clip.path).with_name(Path(clip.path).stem + "_composed.mp4"))
-    log = get_logger(cfg)
-    notes: list[str] = []
-    ok = compose_clip(
-        clip.path, out, spec, log=lambda m: notes.append(m) or log("compose", args.clip_id, "info", err=m)
-    )
-    result = {
-        "clip_id": args.clip_id,
-        "composed": ok,
-        "out": out,
-        "title": title,
-        "intro": intro or None,
-        "outro": args.outro or None,
-    }
-    if not ok and notes:  # surface WHY it fell back (e.g. MoviePy absent)
-        result["reason"] = notes[-1]
-    print(json.dumps(result, indent=2, ensure_ascii=False))
-    # Exit nonzero when we fell back to the base clip (composed=false): a scripted `compose && upload`
-    # must be able to tell a real produced render from the fail-open copy. The file still exists at out.
-    return 0 if ok else 1
-
-
 def cmd_gc(cfg: Config, keep_days: int) -> int:
     # FIX F83: reclaim disk — drop the .mp4 files of retired/analyzed clips older than keep_days
     # (the ledger record + the post's cached media_url persist; the local file is dead weight

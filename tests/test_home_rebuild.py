@@ -56,9 +56,7 @@ def test_home_renders_three_panels_no_legacy_sections(tmp_path):
     cfg = Config(root=tmp_path)
     _accounts(cfg)
     with Ledger.transaction(cfg) as led:
-        led.add_source(
-            Source(id="s1", source_path="/footage/clip.mp4", origin_kind="native", created_at="2026-06-01T10:00:00Z")
-        )
+        led.add_source(Source(id="s1", source_path="/footage/clip.mp4", created_at="2026-06-01T10:00:00Z"))
     html = _client(cfg).get("/").data.decode()
     assert "Accounts" in html and "Sources" in html and "Week ahead" in html
     assert "ops-board" not in html and "home-start-here" not in html
@@ -142,7 +140,6 @@ def test_home_source_gallery_ordering_and_pagination(tmp_path):
                 Source(
                     id=f"s{i}",
                     source_path=f"/v{i}.mp4",
-                    origin_kind="native",
                     created_at=f"2026-06-{i + 1:02d}T00:00:00Z",
                 )
             )
@@ -234,7 +231,6 @@ def test_gallery_htmx_pagination(tmp_path):
                 Source(
                     id=f"s{i}",
                     source_path=f"/v{i}.mp4",
-                    origin_kind="native",
                     created_at=f"2026-06-{i + 1:02d}T00:00:00Z",
                 )
             )

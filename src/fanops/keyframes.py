@@ -132,8 +132,7 @@ def extract_frames_grid(
     M2 cache (opt-in via source_id=): when source_id is provided, the output dir becomes the content-
     addressed cache_dir <agent_io>/keyframes/<source_id>/<hash>/ AND the call is bracketed by the per-
     (framing, source_id) stage_lock. A second concurrent caller blocks on the lock, finds the frames
-    inside the lock, short-circuits. Without source_id (callers that don't have one — intro_match,
-    casting), the function falls back to the legacy out_dir+stamp behaviour byte-for-byte.
+    inside the lock, short-circuits. Without source_id (callers that don't have one), the function falls back to the legacy out_dir+stamp behaviour byte-for-byte.
 
     The cfg= kwarg is for the cache-path resolution (cfg.agent_io); when omitted but source_id is
     present, a Config() with default root is used. PASS IT EXPLICITLY from any caller that must not

@@ -164,7 +164,7 @@ def _stage_status(
     """Build the 11-cell strip; status from ledger/artifacts only — manifest timestamps optional on detail."""
     from fanops.artifacts import manifest_stage_times
 
-    if src.origin_kind == "third_party" or src.state in (SourceState.retired, SourceState.discovered):
+    if src.state in (SourceState.retired, SourceState.discovered):
         return [{"key": s["key"], "label": s["label"], "status": "inert"} for s in STAGES]
     at = manifest_stage_times(cfg, src.id) if include_at else {}
     st = src.state
@@ -259,16 +259,15 @@ def library_catalog(cfg: Config) -> dict:
 
         pend = {k: set(pending(cfg, kind=k)) for k in _GATE_KINDS}
         gate_idx = _gate_page_index(cfg)
-        for bucket in ("native", "third_party"):
-            cat[bucket] = [
-                {
-                    **r,
-                    "stage_strip": _stage_strip(
-                        cfg, led, r, moms=moms, clips_bm=clips_bm, posts_bc=posts_bc, pend=pend, gate_idx=gate_idx
-                    ),
-                }
-                for r in cat[bucket]
-            ]
+        cat["sources"] = [
+            {
+                **r,
+                "stage_strip": _stage_strip(
+                    cfg, led, r, moms=moms, clips_bm=clips_bm, posts_bc=posts_bc, pend=pend, gate_idx=gate_idx
+                ),
+            }
+            for r in cat["sources"]
+        ]
         return cat
     except ControlFileError:
         raise
@@ -277,8 +276,7 @@ def library_catalog(cfg: Config) -> dict:
 
         get_logger(cfg)("library_catalog", "-", "error", err=str(exc)[:160])
         return {
-            "native": [],
-            "third_party": [],
+            "sources": [],
             "backlog": {"actionable": 0, "blocked_on_gates": 0, "recoverable": 0, "inventory": 0},
         }
 
@@ -369,7 +367,6 @@ def source_pipeline_map(cfg: Config, source_id: str, *, offset: int = 0) -> dict
     return {
         "source_id": source_id,
         "name": Path(src.source_path).name if src.source_path else source_id,
-        "origin_kind": src.origin_kind,
         "state": src.state.value,
         "stats": stats,
         "stage_strip": strip,

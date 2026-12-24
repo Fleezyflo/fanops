@@ -126,12 +126,6 @@ def hook_legibility_warnings(hook: str | None, *, width: int, height: int) -> li
     return warns
 
 
-# RF5: derive_hook (the verbatim-transcript fallback title) was DELETED — it lifted raw third-person
-# transcript as a title, exactly the anti-pattern this PRD starves at the source. cmd_compose now defaults
-# its title to the clip's real on-screen hook alone (mom.hook); a hookless clip yields None -> the "nothing
-# to compose" early-out, with no silent transcript substitute.
-
-
 def _chunk(items: list, size: int) -> list[list]:
     """Split `items` into consecutive groups of at most `size` (the last group may be shorter)."""
     size = max(1, size)

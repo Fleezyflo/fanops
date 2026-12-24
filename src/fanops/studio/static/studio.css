@@ -957,12 +957,6 @@ button.ghost:hover, .button.ghost:hover { color:var(--ink); background:transpare
 .publish-head { font-size:var(--t-meta); margin-bottom:.2rem; }
 .posted-action-dock .recover-bar { display:inline-flex; flex-wrap:wrap; gap:.35rem; margin:0; padding:0; border:none; background:transparent; }
 .posted-action-dock { gap:.5rem; }
-/* Stitches */
-.stitch-list { list-style:none; padding:0; margin:0 0 var(--s-2); display:grid; gap:.35rem; }
-.stitch-row { padding:.45rem .55rem; border:1px solid var(--line); border-radius:var(--r-sm); background:var(--surface-1); }   /* MOL-42: flat tier (list row) */
-.stitch-row label { display:flex; flex-wrap:wrap; gap:.35rem; align-items:baseline; cursor:pointer; }
-.stitch-actions { display:flex; gap:.5rem; margin-bottom:var(--s-4); }
-.rationale { color:var(--muted); font-size:var(--t-meta); }
 /* Go Live sub-blocks */
 .golive-discover { margin:var(--s-2) 0; padding:var(--s-2); border:1px solid var(--line); border-radius:var(--r-sm); }
 .routing-casting, .content-diff { margin-top:var(--s-2); }

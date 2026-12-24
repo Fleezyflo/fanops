@@ -21,7 +21,6 @@ from fanops.models import Platform
 from fanops.persona_directives import lever_catalog  # the code-derived lever catalog (every option + its real effect)
 from fanops.studio import (
     actions,
-    actions_approve,
     actions_publish,
     views,
     views_common,
@@ -310,38 +309,6 @@ def create_app(cfg: Config) -> Flask:
     from fanops.studio.app_routes_live import register_live_routes  # MOL-27: the Live library (imported_media)
 
     register_live_routes(app, cfg)
-
-    @app.get("/stitches")
-    def stitches():
-        # M3 approval spine + M4 release: suggestions awaiting approval AND rendered drafts awaiting release.
-        return render_template(
-            "stitches.html",
-            plans=views_run.pending_stitches(cfg),
-            drafts=views_run.pending_stitch_drafts(cfg),
-            tab="stitches",
-        )
-
-    def _stitches_panel(res):
-        return render_template(
-            "_stitches_panel.html",
-            plans=views_run.pending_stitches(cfg),
-            drafts=views_run.pending_stitch_drafts(cfg),
-            result=res,
-            tab="stitches",
-        )
-
-    @app.post("/stitches/approve")
-    def do_approve_stitches():
-        return _stitches_panel(actions_approve.approve_stitches(cfg, request.form.getlist("ids")))
-
-    @app.post("/stitches/dismiss")
-    def do_dismiss_stitches():
-        return _stitches_panel(actions_approve.dismiss_stitches(cfg, request.form.getlist("ids")))
-
-    @app.post("/stitches/release")
-    def do_release_stitches():
-        # M4 second gate: promote a reviewed rendered stitch_draft clip -> captioned (crosspost-eligible).
-        return _stitches_panel(actions_approve.release_stitches(cfg, request.form.getlist("ids")))
 
     @app.get("/candidates")
     def candidates():

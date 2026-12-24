@@ -114,14 +114,6 @@ def build_parser() -> argparse.ArgumentParser:
     p_disc = sub.add_parser("discover")
     p_disc.add_argument("folder")
     sub.add_parser("intake")
-    p_comp = sub.add_parser(
-        "compose",
-        help="produced clip: intro/outro brand cards + dynamic title + crossfades (MoviePy; needs .[compose])",
-    )
-    p_comp.add_argument("clip_id")
-    p_comp.add_argument("--title", default=None, help="on-screen title (default: the clip's hook)")
-    p_comp.add_argument("--intro", default=None, help="intro card text (default: artist name; pass '' to disable)")
-    p_comp.add_argument("--outro", default=None, help="outro card text, e.g. an @handle (default: none)")
     p_doctor = sub.add_parser(
         "doctor", help="read-only first-run health screen (toolchain/accounts/key/go-live readiness)"
     )

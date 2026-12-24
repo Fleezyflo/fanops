@@ -163,20 +163,6 @@ def _approve_ids_with_render(
 BULK_APPROVE_CONFIRM_AT = 15
 
 
-def _stitch_ids_action(
-    cfg: Config, ids: Sequence[str], *, verb: str, ledger_fn: Callable[[Ledger, str], None], detail_key: str
-) -> ActionResult:
-    sel = _normalize_ids(ids)
-    try:
-        with Ledger.transaction(cfg) as led:
-            for pid in sel:
-                ledger_fn(led, pid)
-    except LEDGER_ERRORS as exc:
-        get_logger(cfg)(verb, "-", f"{verb}_failed", err=str(exc)[:160])
-        return ActionResult(ok=False, error=f"{verb} failed: {str(exc)[:160]}")
-    return ActionResult(ok=True, detail={detail_key: len(sel)})
-
-
 def approve_posts(
     cfg: Config, ids: Sequence[str], *, now: datetime | None = None, confirmed: bool = False
 ) -> ActionResult:
@@ -465,59 +451,3 @@ def approve_as_is(cfg: Config, clip_id: str, *, now: datetime | None = None) -> 
     if not r.ok:
         return r
     return ActionResult(ok=True, detail={**r.detail, "hook": False})
-
-
-def approve_stitches(cfg: Config, ids: Sequence[str]) -> ActionResult:
-    return _stitch_ids_action(
-        cfg,
-        ids,
-        verb="approve_stitches",
-        ledger_fn=lambda led, pid: led.approve_stitch_plan(pid),
-        detail_key="approved",
-    )
-
-
-def dismiss_stitches(cfg: Config, ids: Sequence[str]) -> ActionResult:
-    return _stitch_ids_action(
-        cfg,
-        ids,
-        verb="dismiss_stitches",
-        ledger_fn=lambda led, pid: led.dismiss_stitch_plan(pid),
-        detail_key="dismissed",
-    )
-
-
-def release_stitches(cfg: Config, ids: Sequence[str]) -> ActionResult:
-    sel = _normalize_ids(ids)
-    released = 0
-    try:
-        with Ledger.transaction(cfg) as led:
-            for cid in sel:
-                c = led.clips.get(cid)
-                if c is None or c.state is not ClipState.stitch_draft:
-                    continue
-                base = _best_caption_sibling(led, c)
-                if base is not None:
-                    c.meta_captions = _inherit_captions(base.meta_captions)
-                led.set_clip_state(cid, ClipState.captioned)
-                released += 1
-    except LEDGER_ERRORS as exc:
-        get_logger(cfg)("release_stitches", "-", "release_failed", err=str(exc)[:160])
-        return ActionResult(ok=False, error=f"release failed: {str(exc)[:160]}")
-    return ActionResult(ok=True, detail={"released": released})
-
-
-def _best_caption_sibling(led, stitch):
-    sibs = [
-        c
-        for c in led.clips.values()
-        if c.parent_id == stitch.parent_id
-        and c.aspect is stitch.aspect
-        and c.id != stitch.id
-        and c.state is not ClipState.stitch_draft
-        and c.meta_captions
-    ]
-    if not sibs:
-        return None
-    sibs.sort(key=lambda c: (c.state is not ClipState.captioned, c.id))
-    return sibs[0]

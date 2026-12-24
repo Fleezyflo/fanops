@@ -1,7 +1,7 @@
 # tests/test_ledger_cascade_protect.py
 # content-lifecycle Phase 1 (wipe-safety): a re-decision's cascade must NEVER silently delete the
-# operator's awaiting_approval (un-reviewed) / queued (approved, not-yet-shipped) / retired (M4 stitch-
-# superseded) posts — those are the human/stitch worklist. They are PRESERVE-and-RETIRE exactly like a
+# operator's awaiting_approval (un-reviewed) / queued (approved, not-yet-shipped) / retired (taken
+# out of use) posts — those are the operator's worklist. They are PRESERVE-and-RETIRE exactly like a
 # live post: BOTH the post AND its clip survive (else the post is orphaned). _LIVE_POST_STATES stays put.
 from fanops.config import Config
 from fanops.ledger import Ledger
@@ -49,7 +49,7 @@ def test_cascade_preserves_queued_post_and_clip(tmp_path):
 def test_cascade_preserves_retired_post_and_clip(tmp_path):
     led = _seed(tmp_path, PostState.retired)
     led.reconcile_moments("s", {})
-    assert "p" in led.posts and "c" in led.clips, "an M4 stitch-superseded retired post must survive"
+    assert "p" in led.posts and "c" in led.clips, "a retired post must survive"
 
 
 def test_cascade_still_deletes_rejected_post(tmp_path):

@@ -1,5 +1,4 @@
 # tests/test_batches.py — Face 1: the Batch primitive (model + id helper; create_batch + ledger ops follow).
-# Mirrors the stitch_plan precedent: test_models.py:20-31 (StitchPlan defaults + stitch_plan_id determinism).
 import pytest
 
 from fanops.batches import create_batch

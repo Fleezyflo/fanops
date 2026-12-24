@@ -46,10 +46,10 @@ def test_preview_retire_cascade_counts_deletions(tmp_path):
 def test_asset_catalog_includes_retire_preview(tmp_path):
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
-        led.add_source(Source(id="src_x", source_path="/show.mp4", origin_kind="native", sha256="d"))
+        led.add_source(Source(id="src_x", source_path="/show.mp4", sha256="d"))
         led.add_moment(Moment(id="m0", parent_id="src_x", content_token="t", start=0, end=2, reason="a"))
         led.add_clip(Clip(id="c0", parent_id="m0", path="/c0.mp4", state=ClipState.rendered))
-    row = next(r for r in views_run.asset_catalog(cfg)["native"] if r["id"] == "src_x")
+    row = next(r for r in views_run.asset_catalog(cfg)["sources"] if r["id"] == "src_x")
     assert row["retire_preview"]["delete_moments"] == 1 and row["retire_preview"]["delete_clips"] == 1
 
 
@@ -57,7 +57,7 @@ def test_library_retire_confirm_mentions_deletions(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
-        led.add_source(Source(id="src_x", source_path="/clip.mp4", origin_kind="native", sha256="d"))
+        led.add_source(Source(id="src_x", source_path="/clip.mp4", sha256="d"))
         led.add_moment(Moment(id="m0", parent_id="src_x", content_token="t", start=0, end=2, reason="a"))
         led.add_clip(Clip(id="c0", parent_id="m0", path="/c0.mp4", state=ClipState.rendered))
     html = _client(cfg).get("/library").data.decode()

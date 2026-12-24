@@ -57,8 +57,6 @@ The pump re-reads a hand-edited `.env` at every tick, and Studio when its Go-Liv
 | `FANOPS_ISOLATE_VOCALS` | on | Demucs beat-stripping before Whisper | .env |
 | `FANOPS_BURN_SUBS` | on | Legacy transcript-caption toggle (render is hook-only since PR 994; flag ignored at render) | .env |
 | `FANOPS_SUBTITLE_FONT` | `Arial Unicode MS` | .ass subtitle font | .env |
-| `FANOPS_IMPACT_CUT` | off | Impact-cut stitch producer | .env |
-| `FANOPS_INTRO_TEASE` | off | Intro-tease stitch producer | .env |
 | `FANOPS_ARTIST_NAME` | `Moh Flow` | YouTube title fallback display name | .env |
 | `XDG_CACHE_HOME` | `~/.cache` | Whisper checkpoint cache root | .env |
 | `SSL_CERT_FILE` / `REQUESTS_CA_BUNDLE` | certifi | TLS bundle for the faster-whisper runner (setdefault) | .env |
@@ -79,7 +77,6 @@ Speech-trust filtering is **invariant always-on** — there is no env switch for
 | Var | Default | Effect | Set |
 |---|---|---|---|
 | `FANOPS_ACCOUNT_CASTING` | on | Per-account moment casting | S |
-| `FANOPS_HOOK_ROUTER` | off | Observe-only hook_strategy classifier | .env |
 
 ## Learning / bias switches (all default OFF, validation-frozen — see system-lens-map §C.3)
 | Var | Default | Effect | Set |

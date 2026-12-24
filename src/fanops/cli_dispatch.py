@@ -122,8 +122,6 @@ def dispatch(args, cfg: Config) -> int:
         return cli.cmd_canary(cfg, args)
     if args.cmd == "gc":
         return cli.cmd_gc(cfg, args.keep_days if args.keep_days is not None else cfg.gc_keep_days)
-    if args.cmd == "compose":
-        return cli.cmd_compose(cfg, args)
     if args.cmd == "resolve":
         return cli.cmd_resolve(cfg, args)
     if args.cmd == "audit":

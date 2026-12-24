@@ -9,7 +9,7 @@ import json
 import math
 import re
 from enum import StrEnum
-from typing import Literal, TypeGuard
+from typing import TypeGuard
 
 from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator, model_validator
 
@@ -145,9 +145,6 @@ class ClipState(StrEnum):
     held = "held"
     retired = "retired"
     error = "error"
-    stitch_draft = "stitch_draft"  # M3: a stitched clip is BORN here — structurally unpostable (absent from
-    # crosspost's captioned-selection AND _REUSABLE_CLIP_STATES) until an
-    # operator approval transitions it to captioned. Reusing `held` is forbidden.
 
 
 # T2.9 — the SOURCE-side reading of ClipState, owned by the enum itself (not scattered into the reader
@@ -160,8 +157,7 @@ class ClipState(StrEnum):
 # the terminal set (published/analyzed/retired/error) that used to key this: `queued` is a lifecycle state (it
 # can still become published) but it is DONE from the source's point of view — its posts are minted and the
 # daemon owns them; `held` is parked by the operator with its own release path (`fanops unhold`). Neither is
-# work on the source, so neither may veto the moments_decided -> inventory demotion. `stitch_draft` DOES veto:
-# it waits on an operator approval to become captioned.
+# work on the source, so neither may veto the moments_decided -> inventory demotion.
 _WORK_REMAINING_CLIP = frozenset(
     (
         ClipState.rendered,  # the caption request has not been written
@@ -169,9 +165,8 @@ _WORK_REMAINING_CLIP = frozenset(
         # blocked_on_gates first, so this catches a
         # STUCK gate — actionable)
         ClipState.captioned,  # crosspost has not minted its posts
-        ClipState.stitch_draft,
     )
-)  # only an operator approval moves it
+)
 # The complement, named rather than inferred — an unclassified member must be a test failure, not a default.
 _NO_SOURCE_WORK_CLIP = frozenset(
     (
@@ -194,7 +189,7 @@ class RenderState(StrEnum):
     # (a render is always `rendered`), an HONEST reserved-for-future-lifecycle surface, NOT an active arc.
     # Wiring an advancer + a retire-GC is a deferred lifecycle decision (YAGNI — don't build a speculative
     # GC for an enum). Pinned by test_render_model. Distinct enum (not ClipState) so the per-account
-    # artifact never entangles with the shared substrate Clip's caption/stitch states.
+    # artifact never entangles with the shared substrate Clip's caption states.
     rendered = "rendered"
     queued = "queued"
     published = "published"
@@ -229,7 +224,7 @@ class PostState(StrEnum):
     # awaiting_approval: a crossposted post is BORN here (post-approval-lifecycle). It is NOT publishable
     # — publish_due/publish_now iterate only `queued`, so an unapproved post is structurally never
     # submitted (even on a live backend). The operator promotes it to `queued` via Ledger.approve_post
-    # (the human gate, mirroring the M3/M4 stitch approve/release spine). `queued` thus means
+    # (the human gate). `queued` thus means
     # "approved + scheduled", not merely "created".
     awaiting_approval = "awaiting_approval"
     queued = "queued"
@@ -240,7 +235,7 @@ class PostState(StrEnum):
     failed = "failed"
     error = "error"
     # rejected: the operator discarded an awaiting_approval post (Ledger.reject_post). Terminal, never
-    # fires, kept as a record. Distinct from `retired` (a queued base post superseded by a stitch) and
+    # fires, kept as a record. Distinct from `retired` (taken out of use before it was sent) and
     # from `failed` (a publish attempt that didn't land, re-queueable).
     rejected = "rejected"
     # needs_reconcile: an ambiguous publish failure (5xx / network timeout AFTER the request body
@@ -249,10 +244,8 @@ class PostState(StrEnum):
     # checks GET /v2/posts/:id before resubmitting. Distinct from `failed` (definitely not posted,
     # safe to re-queue) for exactly that reason.
     needs_reconcile = "needs_reconcile"
-    # retired: a queued base post superseded by an operator-approved stitch (M4). The stitch is a NEW
-    # clip + NEW posts, so the bare post must NOT also publish (the feed would get both). publish_due
-    # only iterates `queued`, so a retired post is structurally never submitted. Distinct from `failed`
-    # (re-queueable) — retired is terminal + deliberate (the stitched version replaces it).
+    # retired: a post taken out of use on purpose before it was sent. publish_due only iterates `queued`,
+    # so it is never submitted. Distinct from `failed` (re-queueable).
     retired = "retired"
 
 
@@ -301,7 +294,7 @@ _NOT_LIVE_POST_STATES = frozenset(
 # Cascade-protection superset (content-lifecycle Phase 1). The separate tuple is for EXPLICITNESS + an
 # independent pin test, NOT because an external caller depends on the narrow set. A re-decided source's
 # cascade must NEVER silently delete the operator's awaiting_approval (un-reviewed) / queued (approved,
-# not-yet-shipped) / retired (M4 stitch-superseded base) posts — deliberate human/stitch records.
+# not-yet-shipped) / retired (taken out of use) posts — deliberate records.
 # PRESERVE-and-RETIRE exactly like a live post, at BOTH cascade checks (post-loop AND clip-drop).
 _PROTECTED_POST_STATES = (*_LIVE_POST_STATES, PostState.awaiting_approval, PostState.queued, PostState.retired)
 # The complement, named rather than inferred: the only rows a cascade may actually drop. Each is a dead end
@@ -320,8 +313,8 @@ _REVIEW_REVERT_BLOCKED = frozenset(
         PostState.submitted,
     }
 )
-# The complement, named rather than inferred. `retired` is revertable on purpose (an operator can pull a
-# stitch-superseded base post back into Review); `rejected` and the two dead ends are revertable because a
+# The complement, named rather than inferred. `retired` is revertable on purpose (an operator can pull such
+# a post back into Review); `rejected` and the two dead ends are revertable because a
 # revert is how the operator undoes a discard or re-opens a failure.
 _REVIEW_REVERT_ALLOWED = frozenset(
     {
@@ -406,11 +399,8 @@ class Source(BaseModel):
     state: SourceState = Field(default=SourceState.catalogued, frozen=True)
     source_path: str
     source_origin: str = "drop"  # drop | url | scan (HOW it arrived — intake channel)
-    origin_kind: Literal["native", "third_party"] = "native"  # M1: WHOSE it is — a THIRD axis, distinct from
-    # source_origin (channel) and P1 provenance (attribution). WRITE-ONCE
-    # at catalogue (add_source setdefault); old ledgers load native.
     batch_id: str | None = None  # Account-First Studio: the named ingest Batch this source belongs to.
-    # WRITE-ONCE at _mint_candidate (mirrors origin_kind); None == ungrouped.
+    # WRITE-ONCE at _mint_candidate; None == ungrouped.
     title: str | None = None  # U1: pipeline-generated descriptive title, write-once at first moment ingest.
     sha256: str | None = None
     duration: float | None = None
@@ -461,13 +451,6 @@ class Moment(BaseModel):
     # mechanical guard killed, not dead footage). None = nothing
     # was stripped (old ledgers load fine).
     signal_score: float = 0.0
-    hook_strategy: str | None = None  # M2 router: text | clean_final | clean_awaiting_strategy:<key>
-    # | stitch:<format>. Observe-only annotation; None = unrouted
-    # (router off / old ledgers load). One writer: router.route_moments.
-    intro_matches: list[dict] | None = None  # M6 intro-tease: the LLM-vision matcher's ranked pairings for
-    # this moment — [{asset_id, fit_score, rationale, tease_text}, ...],
-    # best-fit first. None = unmatched (matcher off / no answer / old
-    # ledgers load). One writer: intro_match.ingest_intro_match.
     affinities: list[str] = Field(default_factory=list)  # Account-First: handles this moment was CAST to.
     # the single-owner crosspost gate input (P5 pick + P13 operator
     # cast_add/cast_remove); [] = persona-blind -> fans to all.
@@ -751,46 +734,11 @@ def validate_account_handle(handle: str) -> str:
     return h
 
 
-# ---- M3 (structural-hooks): the stitch_plan entity — the operator-approval spine ----
-class StitchState(StrEnum):
-    suggested = "suggested"
-    approved = "approved"
-    in_use = "in_use"  # lifecycle
-    dismissed = "dismissed"
-    error = "error"  # terminal
-
-
-class StitchPlan(BaseModel):
-    id: str  # content-addressed (stitch_plan_id) — the durable dedup key
-    clip_id: str  # the base clip this stitch wraps / re-cuts
-    strategy_key: str  # a router.STRATEGY_KEYS member (impact_cut, intro_tease, ...)
-    asset_ids: list[str] = Field(default_factory=list)  # native/third-party assets the stitch pairs in
-    plan_params: dict = Field(default_factory=dict)  # format-specific params (cut window, intro id, ...)
-    state: StitchState = StitchState.suggested  # born suggested -> operator approval -> approved -> in_use
-    base_fingerprint: str | None = None  # base clip's render fingerprint, PINNED at approval (stale -> dismiss)
-    error_reason: str | None = None
-    rank_score: float | None = None  # M5: fit score the routine loop ranks suggestions by (higher first)
-    rationale: str | None = None  # M5: one-line human-readable WHY, shown in Studio (operator-facing)
-    render_attempts: int = 0  # M6: failed in-lock commit passes for a flaky (clip, asset) pair;
-    # at the cap the plan is PARKED (error) instead of retried forever.
-    # Resets implicitly when the clip/asset changes (a new plan id).
-
-
-def stitch_plan_id(clip_id: str, asset_ids: list[str], strategy_key: str, plan_params: dict) -> str:
-    """Content-addressed id keyed on the CLIP id + the sorted pairing inputs (NOT the render
-    fingerprint), so re-emitting the same pairing yields the same id (dedup) while re-rendering the
-    base clip never re-mints it. Deterministic across processes (ids.content_id)."""
-    token = json.dumps(
-        {"assets": sorted(asset_ids), "strategy": strategy_key, "params": plan_params}, sort_keys=True, default=str
-    )
-    return content_id("stitch", clip_id, token)
-
-
 # ---- Account-First Studio: the Batch entity — a named, account-targeted ingest grouping ----
 class BatchState(StrEnum):
     open = "open"
     closed = "closed"
-    error = "error"  # born open; this build only ever sets open (StitchState parity)
+    error = "error"  # born open; this build only ever sets open
 
 
 class Batch(BaseModel):
@@ -996,21 +944,3 @@ class CaptionItem(BaseModel):
 class CaptionSet(BaseModel):
     request_id: str | None = None  # gate-populated; not model-authored
     items: list[CaptionItem] = Field(default_factory=list)
-
-
-# M6 intro-tease: the LLM-vision pairing matcher (intro_match.py). The matcher sees a clean clip's context
-# (keyframes, router reason, transcript, hook) against candidate intro assets (thumbnail, origin_kind) and
-# returns RANKED pairings, each a {asset_id, fit_score, rationale, tease_text}. fit_score becomes the plan's
-# rank_score; tease_text is the "wait for it / [X] incoming" line the prepend burns. One+ items per moment_id;
-# ingest filters to real candidate asset_ids and orders best-fit first. Fail-open: no response -> no pairing.
-class IntroMatchItem(BaseModel):
-    moment_id: str
-    asset_id: str
-    fit_score: float = 0.0
-    rationale: str = ""
-    tease_text: str = ""
-
-
-class IntroMatchDecision(BaseModel):
-    request_id: str
-    items: list[IntroMatchItem] = Field(default_factory=list)

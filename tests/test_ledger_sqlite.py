@@ -12,7 +12,7 @@ from fanops.config import Config
 from fanops.errors import ControlFileError
 from fanops.ledger import SCHEMA_VERSION, Ledger, _file_lock
 from fanops.ledger_sqlite import SqliteLedgerStore
-from tests.test_ledger_sqlite_store import _populated_ledger
+from tests.test_ledger_sqlite_store import _populated_ledger, _stored
 
 # What the code before layout v1 ran on every open.
 _V0_OPEN = (
@@ -48,6 +48,11 @@ def _query(path, sql: str) -> list[tuple]:
         conn.close()
 
 
+def _held(cfg: Config) -> dict:
+    """What the ledger holds, read through the models; the table that the code no longer fills comes from the store."""
+    return {**SqliteLedgerStore(cfg).read_raw(), **Ledger.load(cfg)._to_doc()}
+
+
 def _migrations_logged(cfg: Config) -> list[dict]:
     lines = [json.loads(line) for line in cfg.log_path.read_text().splitlines()] if cfg.log_path.exists() else []
     return [r for r in lines if r["outcome"] == "migrated"]
@@ -55,8 +60,8 @@ def _migrations_logged(cfg: Config) -> list[dict]:
 
 @pytest.fixture
 def doc(tmp_path) -> dict:
-    """A ledger with a row in every one of the ten maps."""
-    doc = _populated_ledger(Config(root=tmp_path / "source"))._to_doc()
+    """A ledger with a row in every table."""
+    doc = _stored(Config(root=tmp_path / "source"))
     assert all(doc[name] for name in ledger_sqlite._MAP_NAMES)
     return doc
 
@@ -88,7 +93,7 @@ def test_a_v0_ledger_moves_to_one_table_per_map(tmp_path, doc):
     with pytest.raises(ControlFileError, match=r"layout v0 .* -m fanops\.ledger migrate"):
         Ledger.load(cfg)
     Ledger.migrate(cfg)
-    assert Ledger.load(cfg)._to_doc() == doc
+    assert _held(cfg) == doc
     assert _query(cfg.ledger_path, "PRAGMA user_version") == [(1,)]
     (copy,) = cfg.control.glob("ledger.snapshot.*")
     assert sorted(_query(copy, "SELECT * FROM ledger_rows")) == _rows(doc)
@@ -117,7 +122,7 @@ def test_a_process_on_the_old_code_reads_a_moved_ledger_and_cannot_write_it(tmp_
         conn.execute("DELETE FROM ledger_rows")
     conn.rollback()
     conn.close()
-    assert Ledger.load(cfg)._to_doc() == doc
+    assert _held(cfg) == doc
 
 
 def test_reopening_a_moved_ledger_changes_nothing(tmp_path, doc, writes):
@@ -126,7 +131,7 @@ def test_reopening_a_moved_ledger_changes_nothing(tmp_path, doc, writes):
     Ledger.migrate(cfg)
     layout = _query(cfg.ledger_path, "PRAGMA schema_version")
     writes.clear()
-    assert Ledger.load(cfg)._to_doc() == doc
+    assert _held(cfg) == doc
     with Ledger.transaction(cfg):
         pass
     assert set(writes) == {0}
@@ -167,7 +172,7 @@ def test_without_a_copy_nothing_is_migrated(tmp_path, doc):
         cfg.control.chmod(0o700)
     assert _query(cfg.ledger_path, "PRAGMA user_version") == [(0,)] and not list(cfg.control.glob("ledger.snapshot.*"))
     Ledger.migrate(cfg)
-    assert Ledger.load(cfg)._to_doc() == doc
+    assert _held(cfg) == doc
 
 
 def test_a_newer_layout_is_refused(tmp_path, doc):
@@ -188,7 +193,7 @@ def test_the_move_waits_for_the_ledger_lock(tmp_path, doc):
         move.join(0.3)
         assert move.is_alive() and _query(cfg.ledger_path, "PRAGMA user_version") == [(0,)]
     move.join(10)
-    assert Ledger.load(cfg)._to_doc() == doc
+    assert _held(cfg) == doc
 
 
 def test_a_transaction_writes_only_the_rows_it_changed(tmp_path, doc, writes):
@@ -223,7 +228,7 @@ def test_restoring_a_v0_snapshot_leaves_exactly_its_rows(tmp_path, doc, writes):
             led.sources[rid], led.sources["extra"] = row, row.model_copy(update={"id": "extra"})
     writes.clear()
     Ledger.restore_snapshot(cfg, snapshot)
-    assert Ledger.load(cfg)._to_doc() == doc
+    assert _held(cfg) == doc
     assert sum(writes) == 10  # nine maps' rows in, `extra` out; `src1` was already right
     assert _query(snapshot, "PRAGMA user_version") == [(0,)]
 
@@ -236,7 +241,7 @@ def test_a_whole_file_restore_of_a_v0_snapshot_opens(tmp_path, doc):
     cfg.ledger_path.write_bytes(b"this is not a sqlite database")
     Ledger.restore_snapshot(cfg, snapshot)
     assert _query(cfg.ledger_path, "PRAGMA user_version") == [(1,)]
-    assert Ledger.load(cfg)._to_doc() == doc
+    assert _held(cfg) == doc
 
 
 def test_a_state_query_uses_its_index(tmp_path, doc):

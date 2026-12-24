@@ -13,7 +13,6 @@ import subprocess
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal
 
 from fanops.config import Config
 from fanops.errors import DownloadError, ToolchainMissingError
@@ -63,7 +62,6 @@ class StagedCandidate:
     duration: float | None
     degraded_reason: str | None
     origin: str
-    origin_kind: Literal["native", "third_party"]
     batch_id: str | None
     bytes: int
     dedup_only: bool = False  # True when bytes already known — archive inbox, no new Source row
@@ -163,9 +161,7 @@ def _copy_in(cfg: Config, f: Path, dest: Path) -> bool:
     return True
 
 
-def _stage_candidate(
-    cfg: Config, f: Path, *, origin: str, origin_kind: Literal["native", "third_party"], batch_id: str | None
-) -> StagedCandidate | None:
+def _stage_candidate(cfg: Config, f: Path, *, origin: str, batch_id: str | None) -> StagedCandidate | None:
     """Lock-free half of catalogue: sha256 + atomic copy to sources/ + ffprobe. Returns None on copy failure."""
     digest = sha256_of(f)
     sid = make_id("src", digest)
@@ -184,7 +180,6 @@ def _stage_candidate(
         duration=dur or None,
         degraded_reason=degraded,
         origin=origin,
-        origin_kind=origin_kind,
         batch_id=batch_id,
         bytes=f.stat().st_size,
     )
@@ -200,8 +195,6 @@ def _mint_candidate(
             get_logger(cfg)("ingest", prior.id, "retired_dedup")
             if counts is not None and prior.id not in counts.retired_dedup:
                 counts.retired_dedup.append(prior.id)
-        if prior is not None and prior.origin_kind != c.origin_kind:
-            get_logger(cfg)("ingest", prior.id, "origin_conflict", want=c.origin_kind, have=prior.origin_kind)
         if prior is not None and c.batch_id and prior.batch_id != c.batch_id:
             get_logger(cfg)("ingest", prior.id, "batch_conflict", want=c.batch_id, have=prior.batch_id)
         if prior is not None and prior.source_origin != c.origin:
@@ -215,7 +208,6 @@ def _mint_candidate(
             state=birth,
             source_path=str(c.dest),
             source_origin=c.origin,
-            origin_kind=c.origin_kind,
             sha256=c.digest,
             width=c.width,
             height=c.height,
@@ -239,7 +231,6 @@ def stage_inbox_candidates(
     cfg: Config,
     *,
     origin: str = "drop",
-    origin_kind: Literal["native", "third_party"] = "native",
     inbox: Path | None = None,
     batch_id: str | None = None,
     origin_paths: set[Path] | None = None,
@@ -269,9 +260,9 @@ def stage_inbox_candidates(
             get_logger(cfg)("ingest", f.name, "pii_excluded")
             archive_paths.append(f)
             continue
-        if origin_kind == "native" and f.suffix.lower() in _STILL_EXT:
+        if f.suffix.lower() in _STILL_EXT:
             counts.skipped += 1
-            get_logger(cfg)("ingest", f.name, "skipped", why="native_still")
+            get_logger(cfg)("ingest", f.name, "skipped", why="still_image")
             archive_paths.append(f)
             continue
         probe = has_video_stream(f)
@@ -288,18 +279,12 @@ def stage_inbox_candidates(
         degraded_override: str | None = None
         shard_min_s = cfg.source_shard_min * 60
         _pw, _ph, dur = probe_dimensions(f)
-        if (
-            cfg.source_shard_min > 0
-            and origin_kind == "native"
-            and not _stem_is_shard_part(f.stem)
-            and dur
-            and dur > shard_min_s
-        ):
+        if cfg.source_shard_min > 0 and not _stem_is_shard_part(f.stem) and dur and dur > shard_min_s:
             points = shard_points(f, dur)
             parts = shard_file(cfg, f, points)
             if parts:
                 for part in parts:
-                    c = _stage_candidate(cfg, part, origin=file_origin, origin_kind=origin_kind, batch_id=batch_id)
+                    c = _stage_candidate(cfg, part, origin=file_origin, batch_id=batch_id)
                     if c is None:
                         counts.skipped += 1
                         continue
@@ -331,7 +316,6 @@ def stage_inbox_candidates(
                     duration=None,
                     degraded_reason=None,
                     origin=file_origin,
-                    origin_kind=origin_kind,
                     batch_id=batch_id,
                     bytes=f.stat().st_size,
                     dedup_only=True,
@@ -339,7 +323,7 @@ def stage_inbox_candidates(
             )
             archive_paths.append(f)
             continue
-        c = _stage_candidate(cfg, f, origin=file_origin, origin_kind=origin_kind, batch_id=batch_id)
+        c = _stage_candidate(cfg, f, origin=file_origin, batch_id=batch_id)
         if c is None:
             counts.skipped += 1
             continue
@@ -379,7 +363,6 @@ def ingest_staged(
                 duration=c.duration,
                 degraded_reason=c.degraded_reason,
                 origin=c.origin,
-                origin_kind=c.origin_kind,
                 batch_id=eff,
                 bytes=c.bytes,
                 dedup_only=c.dedup_only,
@@ -411,7 +394,6 @@ def ingest_drops(
     cfg: Config,
     *,
     origin: str = "drop",
-    origin_kind: Literal["native", "third_party"] = "native",
     inbox: Path | None = None,
     batch_id: str | None = None,
     origin_paths: set[Path] | None = None,
@@ -421,9 +403,7 @@ def ingest_drops(
     mints, and archives in one call. Production hot paths pass pre-staged rows and archive after commit."""
     owned = staged is None
     if owned:
-        staged = stage_inbox_candidates(
-            cfg, origin=origin, origin_kind=origin_kind, inbox=inbox, batch_id=batch_id, origin_paths=origin_paths
-        )
+        staged = stage_inbox_candidates(cfg, origin=origin, inbox=inbox, batch_id=batch_id, origin_paths=origin_paths)
     led, counts = ingest_staged(led, cfg, staged, batch_id=batch_id)
     if owned:
         _archive_staged(cfg, staged)

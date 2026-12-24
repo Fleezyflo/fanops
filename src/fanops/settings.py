@@ -198,9 +198,6 @@ class Settings(BaseModel):
     FANOPS_AWARE_REFRAME: BoolEnv = ""
     FANOPS_SUBTITLE_FONT: str = ""
     FANOPS_ACCOUNT_CASTING: BoolFlag = ""
-    FANOPS_HOOK_ROUTER: BoolEnv = ""
-    FANOPS_IMPACT_CUT: BoolEnv = ""
-    FANOPS_INTRO_TEASE: BoolEnv = ""
     FANOPS_VARIANT_LEARNING: BoolFlag = ""
     FANOPS_VARIANT_MIN_POSTS: int = 3
     FANOPS_VARIANT_MIN_GAP: float = 10.0

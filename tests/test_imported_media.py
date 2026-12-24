@@ -106,7 +106,7 @@ def test_add_imported_media_upserts_by_media_id(tmp_path):
 
 def test_v9_migration_preserves_all_other_maps(tmp_path):
     # The v9->v10 step is additive ONLY — it must not disturb any sibling map (renders/selection_facts/
-    # account_selections/batches/stitch_plans all round-trip untouched alongside the new one).
+    # account_selections/batches all round-trip untouched alongside the new one).
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
         led.add_source(Source(id="s1", source_path="x.mp4", state=SourceState.catalogued))

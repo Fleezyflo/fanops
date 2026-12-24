@@ -1,7 +1,4 @@
-# tests/test_studio_library.py — M1 (structural-hooks): the Studio Library tab (asset-memory surface)
-import io
-import subprocess
-import types
+# tests/test_studio_library.py — the Studio Library tab (asset-memory surface)
 
 import pytest
 
@@ -20,46 +17,22 @@ def _client(cfg):
     return app.test_client()
 
 
-def _seed_mixed(cfg):
+def _seed(cfg):
     with Ledger.transaction(cfg) as led:
         led.add_source(Source(id="src_n", source_path="/n.mp4", state=SourceState.catalogued))
-        led.add_source(
-            Source(id="src_t", source_path="/t.jpg", origin_kind="third_party", state=SourceState.catalogued)
-        )
-
-
-def _stub_ffprobe(monkeypatch, dims=(1080, 1920, 0.0)):
-    real = subprocess.run
-    w, h, dur = dims
-
-    def fake(cmd, **kw):
-        if cmd and cmd[0] == "ffprobe":
-            joined = " ".join(str(x) for x in cmd)
-            if "codec_type" in joined:
-                return subprocess.CompletedProcess(list(cmd), 0, stdout="video\n", stderr="")
-            return subprocess.CompletedProcess(list(cmd), 0, stdout=f"{w}\n{h}\n{dur}\n", stderr="")
-        return real(cmd, **kw)
-
-    monkeypatch.setattr(subprocess, "run", fake)
-
-
-def _no_spawn(monkeypatch):
-    monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: types.SimpleNamespace(pid=424242))
 
 
 # ---- read-models ----
-def test_asset_catalog_splits_native_and_third_party(tmp_path):
+def test_asset_catalog_lists_every_source(tmp_path):
     cfg = Config(root=tmp_path)
-    _seed_mixed(cfg)
-    cat = views_run.asset_catalog(cfg)
-    assert [s["id"] for s in cat["native"]] == ["src_n"]
-    assert len(cat["third_party"]) == 1 and cat["third_party"][0]["origin_kind"] == "third_party"
+    _seed(cfg)
+    assert [s["id"] for s in views_run.asset_catalog(cfg)["sources"]] == ["src_n"]
 
 
 def test_asset_catalog_fail_open_on_absent_ledger(tmp_path):
     # the tab must never 500 — an empty/torn ledger yields empty lists, not an exception
     cat = views_run.asset_catalog(Config(root=tmp_path))
-    assert cat["native"] == [] and cat["third_party"] == []
+    assert cat["sources"] == []
 
 
 def test_asset_catalog_records_read_failure_not_silent(tmp_path):
@@ -70,8 +43,7 @@ def test_asset_catalog_records_read_failure_not_silent(tmp_path):
     cfg.ledger_path.write_bytes(b"not a sqlite database")
     cat = views_run.asset_catalog(cfg)
     assert cat == {
-        "native": [],
-        "third_party": [],
+        "sources": [],
         "backlog": {"actionable": 0, "blocked_on_gates": 0, "recoverable": 0, "inventory": 0},
         "run_active": False,
     }
@@ -88,7 +60,7 @@ def test_asset_catalog_surfaces_degraded_reason(tmp_path):
         led.add_source(
             Source(id="src_bad", source_path="/bad.mp4", state=SourceState.catalogued, degraded_reason="probe_failed")
         )
-    row = views_run.asset_catalog(cfg)["native"][0]
+    row = views_run.asset_catalog(cfg)["sources"][0]
     assert row.get("degraded_reason") == "probe_failed"  # the degradation channel reaches the UI read-model
 
 
@@ -105,39 +77,22 @@ def test_library_route_shows_degraded_marker(tmp_path):
     assert b"degraded" in r.data and b"probe_failed" in r.data  # the marker + reason are rendered
 
 
-def test_pipeline_status_chain_count_excludes_third_party(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed_mixed(cfg)
-    st = views_run.pipeline_status(cfg)
-    assert st["sources"] == 1 and st["third_party"] == 1  # chain count native-only; third-party shown apart
-
-
 # ---- routes ----
-@pytest.mark.parametrize(
-    ("path", "marker"),
-    [
-        pytest.param("/library", b"Asset library", id="library_route_renders"),
-        # operator still sees uploaded assets on Run
-        pytest.param("/run", b"3rd-party", id="run_panel_shows_third_party_count"),
-    ],
-)
-def test_a_page_renders_its_library_part(tmp_path, path, marker):
+def test_the_library_lists_a_source_with_its_actions(tmp_path):
+    """One list, no upload form of its own: a video comes in through Run."""
     cfg = Config(root=tmp_path)
-    _seed_mixed(cfg)
-    r = _client(cfg).get(path)
-    assert r.status_code == 200 and marker in r.data
+    _seed(cfg)
+    html = _client(cfg).get("/library").data.decode()
+    assert "n.mp4" in html and "Retire" in html
+    assert 'type="file"' not in html
 
 
-def test_library_upload_catalogues_third_party(tmp_path, monkeypatch):
-    _stub_ffprobe(monkeypatch)
-    _no_spawn(monkeypatch)
+def test_a_library_action_says_what_happened(tmp_path):
     cfg = Config(root=tmp_path)
-    r = _client(cfg).post(
-        "/library/upload", data={"files": (io.BytesIO(b"P"), "hold.jpg")}, content_type="multipart/form-data"
-    )
-    assert r.status_code == 200
-    srcs = list(Ledger.load(cfg).sources.values())
-    assert len(srcs) == 1 and srcs[0].origin_kind == "third_party"  # one POST: validate -> land -> catalogue
+    _seed(cfg)
+    html = _client(cfg).post("/library/retire", data={"source_id": "src_n"}).data.decode()
+    assert "✓ saved" in html
+    assert Ledger.load(cfg).sources["src_n"].state is SourceState.retired
 
 
 def test_library_transcript_stamps_trust_tier(tmp_path):

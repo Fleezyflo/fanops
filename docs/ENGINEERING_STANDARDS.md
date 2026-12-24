@@ -276,7 +276,7 @@ Owned by real mechanisms (`tests/test_secret_provider.py`, `tests/test_secret_wr
 - **Evidence:** `uv lock --check` in the required `unit` job; `[tool.uv]` in `pyproject.toml`; `tests/test_deps_sync.py`.
 
 ### STD-DEP-02 — an optional dependency is lazy, and its absence is a **decided** direction
-- **Rule:** an optional extra (`[studio]`, `[compose]`, `[asr]`, `[framing]`, `[keyring]`, `[transcribe]`) is imported **lazily**, and the absent-extra behavior is an explicit decision recorded at the extra: **fail-open** (degrade + breadcrumb) or **fail-closed** (refuse loudly). `[framing]` is the standing example of fail-closed: with `smart_framing` on and cv2 absent the render **refuses** rather than silently centre-crop.
+- **Rule:** an optional extra (`[studio]`, `[asr]`, `[framing]`, `[keyring]`, `[transcribe]`) is imported **lazily**, and the absent-extra behavior is an explicit decision recorded at the extra: **fail-open** (degrade + breadcrumb) or **fail-closed** (refuse loudly). `[framing]` is the standing example of fail-closed: with `smart_framing` on and cv2 absent the render **refuses** rather than silently centre-crop.
 - **Rationale:** the direction follows consequence. A degradable feature degrades; a **correctness prerequisite** refuses.
 - **Evidence:** `pyproject.toml` (each extra's comment states lazy + fail direction); `framing.require_cv2` → `ToolchainMissingError` (exit 2); `scripts/base_install_smoke.py` proves the refusal on a no-extras install (the `base-install` job).
 

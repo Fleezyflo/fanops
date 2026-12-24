@@ -41,8 +41,8 @@ def test_library_catalog_wraps_asset_catalog_shape(tmp_path):
     cfg = Config(root=tmp_path)
     _seed(cfg, lambda led: _src(led, cfg))
     cat = views_library.library_catalog(cfg)
-    assert "native" in cat and "third_party" in cat and "backlog" in cat
-    assert cat["native"][0]["stage_strip"] and len(cat["native"][0]["stage_strip"]) == 11
+    assert "sources" in cat and "backlog" in cat
+    assert cat["sources"][0]["stage_strip"] and len(cat["sources"][0]["stage_strip"]) == 11
 
 
 def test_library_catalog_fail_open_on_read_error(tmp_path):
@@ -71,7 +71,7 @@ def test_strip_disk_artifact_transcribe_beats_empty_ledger(tmp_path):
             }
         )
     )
-    strip = views_library.library_catalog(cfg)["native"][0]["stage_strip"]
+    strip = views_library.library_catalog(cfg)["sources"][0]["stage_strip"]
     tx = next(c for c in strip if c["key"] == "transcribe")
     assert tx["status"] == "done"
 
@@ -88,25 +88,14 @@ def test_strip_ledger_transcribed_beats_missing_sidecar(tmp_path):
             transcript=[{"start": 0, "end": 1, "text": "hi"}],
         ),
     )
-    strip = views_library.library_catalog(cfg)["native"][0]["stage_strip"]
+    strip = views_library.library_catalog(cfg)["sources"][0]["stage_strip"]
     assert next(c for c in strip if c["key"] == "transcribe")["status"] == "done"
-
-
-def test_strip_third_party_inert(tmp_path):
-    cfg = Config(root=tmp_path)
-
-    def _fn(led):
-        led.add_source(Source(id="tp", source_path="/x.jpg", origin_kind="third_party", state=SourceState.catalogued))
-
-    _seed(cfg, _fn)
-    row = views_library.library_catalog(cfg)["third_party"][0]
-    assert all(c["status"] == "inert" for c in row["stage_strip"])
 
 
 def test_strip_retired_inventory_inert(tmp_path):
     cfg = Config(root=tmp_path)
     _seed(cfg, lambda led: _src(led, cfg, state=SourceState.retired))
-    row = views_library.library_catalog(cfg)["native"][0]
+    row = views_library.library_catalog(cfg)["sources"][0]
     assert all(c["status"] == "inert" for c in row["stage_strip"])
 
 
@@ -115,7 +104,7 @@ def test_strip_dotted_source_gate_prefix_not_split(tmp_path):
     sid = "artist.clip.01"
     _seed(cfg, lambda led: _src(led, cfg, sid=sid, state=SourceState.signalled, meta={"transcribed": True}))
     write_request(cfg, kind="moments", key=f"{sid}.acct_a", payload={"source_id": sid, "duration": 10})
-    strip = views_library.library_catalog(cfg)["native"][0]["stage_strip"]
+    strip = views_library.library_catalog(cfg)["sources"][0]["stage_strip"]
     moments = next(c for c in strip if c["key"] == "moments")
     assert moments["status"] == "pending" and moments["gate_key"] == f"{sid}.acct_a"
 
@@ -184,7 +173,7 @@ def test_transcript_unreadable_sidecar_degrades_and_logs(tmp_path, caplog):
 def test_eleven_stage_labels(tmp_path):
     cfg = Config(root=tmp_path)
     _seed(cfg, lambda led: _src(led, cfg))
-    labels = [c["label"] for c in views_library.library_catalog(cfg)["native"][0]["stage_strip"]]
+    labels = [c["label"] for c in views_library.library_catalog(cfg)["sources"][0]["stage_strip"]]
     assert labels == [s["label"] for s in views_library.STAGES]
 
 
@@ -323,14 +312,7 @@ def test_gates_deep_link_resolves_pending_row(tmp_path):
     _seed(cfg, lambda led: _src(led, cfg, state=SourceState.signalled, meta={"transcribed": True}))
     key = "src_1.a"
     write_request(cfg, kind="moments", key=key, payload={"source_id": "src_1", "duration": 10})
-    idx = views_library.library_catalog(cfg)["native"][0]["stage_strip"]
+    idx = views_library.library_catalog(cfg)["sources"][0]["stage_strip"]
     cell = next(c for c in idx if c.get("gate_key") == key)
     assert cell["gate_url"] == f"/gates#gate-{key}"
     assert key in pending(cfg, kind="moments")
-
-
-# ---- 20: existing library tests stay green (import smoke) ----
-def test_studio_library_module_still_importable():
-    import tests.test_studio_library as lib
-
-    assert hasattr(lib, "test_a_page_renders_its_library_part")

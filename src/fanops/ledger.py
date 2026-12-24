@@ -1,7 +1,6 @@
 # src/fanops/ledger.py
 """Single source of truth: SQLite/WAL ledger at 00_control/ledger.sqlite (SCHEMA_VERSION-stamped), git-versioned.
-Persists 8 id->unit (model) maps — sources, moments, clips, posts, stitch_plans, batches, renders,
-imported_media — plus 2 non-unit scalar/plain-dict maps: tag_log
+Persists 7 id->unit (model) maps — sources, moments, clips, posts, batches, renders, imported_media — plus 2 non-unit scalar/plain-dict maps: tag_log
 ("account|clip_id" -> ISO tag time) and variant_streaks ("account|platform" -> streak dict). Keep this
 inventory in sync with _to_doc() / _save_unlocked (the serialization truth) whenever a map is added/removed.
 Writes are ATOMIC (one BEGIN IMMEDIATE txn over the rows that changed) so the 're-run advance()'
@@ -50,8 +49,6 @@ from fanops.models import (
     Render,
     Source,
     SourceState,
-    StitchPlan,
-    StitchState,
     validate_account_handle,
 )
 from fanops.models import (
@@ -476,9 +473,6 @@ class Ledger:
         # (variant-amplify v3: sustained-win streak per surface;
         # deterministic, idempotent on unchanged evidence; inert
         # when FANOPS_VARIANT_AMPLIFY off)
-        self.stitch_plans: dict[str, StitchPlan] = {}  # M3: structural-hook plans (suggested->approved->
-        # in_use / dismissed / error); additive top-level map, the
-        # operator-approval spine. Empty until a format (M4+) emits one.
         self.batches: dict[str, Batch] = {}  # Account-First Studio: named, account-targeted ingest groups
         # (5th id->unit map; additive). Empty until a named ingest mints one.
         self.renders: dict[str, Render] = {}  # per-account Render foundation: the per-account shippable artifacts
@@ -521,7 +515,6 @@ class Ledger:
             self.posts = {k: Post(**v) for k, v in raw.get("posts", {}).items()}
             self.tag_log = raw.get("tag_log", {})
             self.variant_streaks = raw.get("variant_streaks", {})
-            self.stitch_plans = {k: StitchPlan(**v) for k, v in raw.get("stitch_plans", {}).items()}
             self.batches = {k: Batch(**v) for k, v in raw.get("batches", {}).items()}
             self.renders = {k: Render(**v) for k, v in raw.get("renders", {}).items()}
             self.imported_media = {k: ImportedMedia(**v) for k, v in raw.get("imported_media", {}).items()}
@@ -581,7 +574,6 @@ class Ledger:
             "posts": {k: v.model_dump() for k, v in self.posts.items()},
             "tag_log": self.tag_log,
             "variant_streaks": self.variant_streaks,
-            "stitch_plans": {k: v.model_dump() for k, v in self.stitch_plans.items()},
             "batches": {k: v.model_dump() for k, v in self.batches.items()},
             "renders": {k: v.model_dump() for k, v in self.renders.items()},
             "imported_media": {k: v.model_dump() for k, v in self.imported_media.items()},
@@ -741,12 +733,6 @@ class Ledger:
             upd["error_reason"] = error_reason
         self.batches[uid] = self.batches[uid].model_copy(update=upd)
 
-    def set_stitch_state(self, uid: str, st: StitchState, *, error_reason=_UNSET) -> None:
-        upd: dict = {"state": st}
-        if error_reason is not _UNSET:
-            upd["error_reason"] = error_reason
-        self.stitch_plans[uid] = self.stitch_plans[uid].model_copy(update=upd)
-
     # ---- post-approval gate (caller holds the transaction; in-lock guard => contended/wrong-state is a clean no-op) ----
     def approve_post(self, uid: str, *, now_iso: str, suggested_iso: str | None = None) -> None:
 
@@ -853,13 +839,8 @@ class Ledger:
 
     # ---- reconcile (FIX F08/F32): upsert keep-set, cascade-delete the rest for this source ----
     def reconcile_moments(self, source_id: str, keep: dict[str, Moment]) -> None:
-        from fanops.router import CLEAN_AWAITING  # local import: router has no ledger dep (avoid a cycle)
-
         existing = {m.id for m in self.moments_of(source_id)}
         for mid in existing - set(keep):
-            mom = self.moments.get(mid)  # M2: a clean clip reserved for a not-yet-built strategy
-            if mom is not None and (mom.hook_strategy or "").startswith(CLEAN_AWAITING):
-                continue  # is GC-preserved (its future strategy must still find it)
             self._delete_moment_cascade(mid)
         for mid, m in keep.items():
             prior = self.moments.get(mid)
@@ -927,13 +908,8 @@ class Ledger:
 
     def preview_retire_cascade(self, source_id: str) -> dict:
         """Read-only tally of what retire_source will destroy vs suppress — powers an honest Studio confirm."""
-        from fanops.router import CLEAN_AWAITING
-
         delete_moments = delete_clips = retire_moments = 0
         for mid in {m.id for m in self.moments_of(source_id)}:
-            mom = self.moments.get(mid)
-            if mom is not None and (mom.hook_strategy or "").startswith(CLEAN_AWAITING):
-                continue
             survived = False
             clips_deleted = 0
             for c in self.clips_of(mid):
@@ -1052,22 +1028,6 @@ class Ledger:
                     source_path=str(f),
                     created_at=iso_z(datetime.fromtimestamp(f.stat().st_mtime, tz=UTC)),
                 )
-
-    # ---- M3 (structural-hooks): stitch_plan ops (operator-approval spine; caller holds the transaction) ----
-    def add_stitch_plan(self, plan: StitchPlan) -> None:
-        self.stitch_plans.setdefault(plan.id, plan)  # idempotent by content-addressed id (dedup re-emit)
-
-    def approve_stitch_plan(self, plan_id: str) -> None:
-        p = self.stitch_plans.get(plan_id)  # in-lock re-check: ONLY a suggested plan approves, so a
-        if p is not None and p.state is StitchState.suggested:  # second/contended approval is a clean no-op
-            self.stitch_plans[plan_id] = p.model_copy(
-                update={"state": StitchState.approved}
-            )  # ECC fix #10 (never a second render in M4)
-
-    def dismiss_stitch_plan(self, plan_id: str) -> None:
-        p = self.stitch_plans.get(plan_id)  # suggested|approved -> dismissed (terminal); an in_use
-        if p is not None and p.state in (StitchState.suggested, StitchState.approved):  # plan is forward-only
-            self.stitch_plans[plan_id] = p.model_copy(update={"state": StitchState.dismissed})  # ECC fix #10
 
     # ---- Account-First Studio: batch ops (named, account-targeted ingest groups; caller holds the transaction) ----
     def add_batch(self, b: Batch) -> None:

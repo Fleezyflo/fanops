@@ -1,7 +1,7 @@
 {# Per-source pipeline detail body (poll target + full page). #}
 <div class="library-source-panel">
   <p class="meta"><a href="{{ url_for('library') }}">← Library</a> · <strong>{{ detail.name }}</strong>
-    <span class="muted">{{ detail.state }} · {{ detail.origin_kind }}</span></p>
+    <span class="muted">{{ detail.state }}</span></p>
   {% with strip=detail.stage_strip %}{% include "_stage_strip.html" %}{% endwith %}
   <dl class="source-stats meta">
     <dt>Moments</dt><dd>{{ detail.stats.moments }}</dd>

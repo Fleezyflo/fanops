@@ -233,17 +233,18 @@ class SqliteLedgerStore:
         return doc
 
     def write_raw(self, doc: dict) -> None:
-        """Make the store hold exactly `doc`, writing only the rows that differ."""
+        """Make the store hold exactly `doc`, writing only the rows that differ. A table that `doc` does not name is left
+        alone: dropping one is a migration's work, which copies the ledger first."""
         own = self._conn is None
         conn = self._conn or self._open()
         try:
             if own:
                 conn.execute("BEGIN IMMEDIATE")
-            for name in _MAP_NAMES:
+            for name in (n for n in _MAP_NAMES if n in doc):
                 held = dict(conn.execute(f"SELECT id, payload FROM {name}"))
                 rows = {
                     str(rid): json.dumps(val, separators=(",", ":"), default=str)
-                    for rid, val in (doc.get(name) or {}).items()
+                    for rid, val in (doc[name] or {}).items()
                 }
                 conn.executemany(f"DELETE FROM {name} WHERE id=?", [(rid,) for rid in held.keys() - rows.keys()])
                 conn.executemany(

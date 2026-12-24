@@ -171,7 +171,7 @@ def _decls(body):  # parse a rule body into a {prop: value} dict (last-wins, whi
     return out
 
 
-_FLAT_SELECTORS = [".asset-row", ".publish-row, .footage-row", ".stitch-row"]
+_FLAT_SELECTORS = [".asset-row", ".publish-row, .footage-row"]
 # The raised bucket: each of these carries the SAME elevation recipe (border / radius / shadow / bg).
 _RAISED_SELECTORS = [".card", ".persona-card", ".golive-step", ".schedule-account-block", ".stage-card"]
 _RAISED_KEYS = ("border", "border-radius", "box-shadow", "background")

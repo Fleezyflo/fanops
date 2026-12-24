@@ -132,8 +132,7 @@ def _failures(led: Ledger) -> list[str]:
                 ("source", led.sources),
                 ("moment", led.moments),
                 ("clip", led.clips),
-                ("stitch", led.stitch_plans),
-            )  # M3 structural-hooks
+            )
             for u in store.values()
             if u.state.value == "error"
         ]

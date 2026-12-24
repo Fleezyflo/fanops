@@ -1,6 +1,6 @@
 # tests/test_ingest_auto_batch.py — pin the contract: every catalogued Source carries a real batch_id.
 # Root fix at the chokepoint: ingest_drops auto-resolves/mints a daily drop-batch when the caller did not
-# pass one, so a Source.batch_id=None is unconstructable from any path (Studio, CLI, daemon, third-party).
+# pass one, so a Source.batch_id=None is unconstructable from any path (Studio, CLI, daemon).
 import datetime as _dt
 
 import pytest

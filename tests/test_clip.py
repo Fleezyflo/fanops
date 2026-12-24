@@ -1121,8 +1121,8 @@ def test_supercut_is_postable_and_advances_moment(tmp_path, mocker, monkeypatch)
     cfg, led = _supercut_moment_led(tmp_path, segments=[(10.0, 15.0), (30.0, 35.0)])
     mocker.patch("fanops.clip.subprocess.run", side_effect=_fake_run_writing_clip({}))
     led, clip = render_moment(led, cfg, "mom_1", aspect=Fmt.r9x16)
-    assert clip.state is ClipState.rendered  # postable — NOT stitch_draft
-    assert led.moments["mom_1"].state is MomentState.clipped  # advances moment (anti-stitch guard)
+    assert clip.state is ClipState.rendered  # postable
+    assert led.moments["mom_1"].state is MomentState.clipped  # advances the moment
 
 
 def test_supercut_cut_seconds_is_sum_of_spans(tmp_path, mocker, monkeypatch):
@@ -1219,8 +1219,7 @@ def test_single_window_render_byte_identical(tmp_path, mocker, monkeypatch):
 
 
 def test_native_default_render_has_no_template_overlay(tmp_path, mocker, monkeypatch):
-    # P1 T5: the default render is the base REFRAMED clip — no burned template card, no compose layer
-    # (the produced MoviePy layer stays opt-in via `fanops compose`). vf is exactly the reframe filter.
+    # P1 T5: the default render is the base REFRAMED clip — no burned template card. vf is exactly the reframe filter.
     monkeypatch.delenv("FANOPS_VISUAL_START", raising=False)  # ON (default)
     monkeypatch.setenv("FANOPS_BURN_SUBS", "0")  # transcript captions OFF (explicit)
     cfg = Config(root=tmp_path)

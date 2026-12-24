@@ -11,7 +11,7 @@ ebur128 `M:` console line — ffmpeg 8.x collapsed that to `Summary:` and no lon
 
 Like signals.py this module is PURE (parse + cmd build); the subprocess lives in signals.detect_signals.
 `rms_to_strength` maps dBFS into a [0,1] band so audio peaks become COMMENSURABLE with normalized
-scene-cut scores in impact_cut (without a common band, an energy peak can never out-rank a scene cut)."""
+scene-cut scores (without a common band, an energy peak can never out-rank a scene cut)."""
 
 from __future__ import annotations
 

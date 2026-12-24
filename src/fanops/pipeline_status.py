@@ -205,8 +205,6 @@ def source_backlog(led, cfg: Config, idx: PendingIndex | None = None) -> SourceB
     rows: list[SourceBacklogRow] = []
     counts = {"actionable": 0, "blocked_on_gates": 0, "recoverable": 0, "inventory": 0, "held": 0}
     for sid, s in sorted(led.sources.items()):
-        if s.origin_kind != "native":
-            continue
         bucket = _source_bucket(led, sid, s, idx)
         counts[bucket] += 1
         wl = source_wait_line(cfg, led, sid, idx)

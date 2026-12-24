@@ -92,8 +92,8 @@ def test_migration_v2_to_v3_round_trip(tmp_path):
 
 
 def test_migration_v0_to_v5_full_chain(tmp_path):
-    # A pre-versioning ledger (schema_version absent = v0, no stitch_plans, no created_at, no batches) hops
-    # v0->v1->v2->v3->v4->v5->v6->v7: stitch_plans by step 2 + batches by step 5 + renders by step 6 +
+    # A pre-versioning ledger (schema_version absent = v0, no created_at, no batches) hops
+    # v0->v1->v2->v3->v4->v5->v6->v7: batches by step 5 + renders by step 6 +
     # selection_facts by step 7 must NOT be undone by later steps; every row backfilled; saved version == 7.
     # (No metrics, so v4 leaves series [].)
     cfg = Config(root=tmp_path)
@@ -115,7 +115,6 @@ def test_migration_v0_to_v5_full_chain(tmp_path):
         "tag_log": {},
     }
     led = migrated(cfg, raw)
-    assert led.stitch_plans == {}  # step-2 injection survives step 3
     assert led.batches == {}  # step-5 injection (empty batches map)
     assert led.renders == {}  # step-6 injection (empty renders map)
     assert "src_cccccccccccc" in led.sources and led.sources["src_cccccccccccc"].created_at
@@ -353,7 +352,7 @@ def test_migration_v4_never_raises_on_torn_post_row():
 
 # ---- Account-First Studio: v4->v5 batches map injection (additive-map-only, NO Post backfill) ----
 def test_migration_v4_to_v5_injects_empty_batches(tmp_path):
-    # A v4 ledger with populated posts + stitch_plans migrates v4->v5: the empty `batches` map is injected,
+    # A v4 ledger with populated posts migrates v4->v5: the empty `batches` map is injected,
     # NO row lost or mutated, batch_id rides the pydantic default (no Post backfill), saved version == 5.
     cfg = Config(root=tmp_path)
     raw = {
@@ -364,12 +363,11 @@ def test_migration_v4_to_v5_injects_empty_batches(tmp_path):
         "posts": {"pa": _v3_post("pa", "queued")},
         "tag_log": {},
         "variant_streaks": {},
-        "stitch_plans": {"sp1": {"id": "sp1", "clip_id": "c1", "strategy_key": "impact_cut"}},
+        "stitch_plans": {},
     }
     led = migrated(cfg, raw)
     assert led.batches == {}  # injected empty
     assert set(led.posts) == {"pa"} and led.posts["pa"].batch_id is None  # row survives; batch_id default None
-    assert set(led.stitch_plans) == {"sp1"}  # stitch_plans untouched by the v5 step
     assert led.renders == {}  # v5->v6 step injects the empty renders map
     with Ledger.transaction(cfg):
         pass
